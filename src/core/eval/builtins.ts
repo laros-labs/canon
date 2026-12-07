@@ -1,0 +1,177 @@
+import { resolveNamedTypeRef, type AreaEnv, type ProgramEnv } from '../env.ts';
+import type { IrArea, IrExpr } from '../ir/types.ts';
+import { unwrapType, type SemType } from '../types.ts';
+import {
+  canonValueToSemTypeHint,
+  evalIrBalancedPair,
+  type EvalIrExprFn,
+} from './hints.ts';
+import {
+  canonValueEquals,
+  compareCanonValues,
+  EvalAbortError,
+  makeCanonMap,
+  makeCanonSet,
+  type CanonValue,
+  type StateReaderHooks,
+} from './values.ts';
+
+/** Evaluates a Canon built-in function call on Core IR argument expressions. */
+export function evalIrBuiltin(
+  name: string,
+  args: readonly IrExpr[],
+  env: ReadonlyMap<string, CanonValue>,
+  irArea: IrArea,
+  area: AreaEnv,
+  program: ProgramEnv,
+  selfVal: CanonValue | undefined,
+  depth: number,
+  expectedHint: SemType | undefined,
+  stateReader: StateReaderHooks | undefined,
+  evalExpr?: EvalIrExprFn,
+): CanonValue {
+  if (evalExpr === undefined) {
+    throw new EvalAbortError(`Builtin "${name}" requires an expression evaluator.`);
+  }
+  const ev = (e: IrExpr, hint?: SemType): CanonValue =>
+    evalExpr(e, env, irArea, area, program, selfVal, depth, stateReader, hint);
+  const hintU = expectedHint !== undefined ? unwrapType(expectedHint) : undefined;
+
+  switch (name) {
+    case 'live': {
+      if (stateReader === undefined) throw new EvalAbortError('live() requires state reader hooks.');
+      const h = ev(args[0]!);
+      if (h.kind !== 'handle') throw new EvalAbortError(`live() expects entity handle, got ${h.kind}.`);
+      return { kind: 'bool', value: stateReader.isLive(h) };
+    }
+    case 'instances': {
+      if (stateReader === undefined) throw new EvalAbortError('instances() requires state reader hooks.');
+      const arg = args[0]!;
+      const nameSeg =
+        arg.kind === 'type_ref'
+          ? arg.name
+          : arg.kind === 'unresolved'
+            ? arg.segments[arg.segments.length - 1]!
+            : undefined;
+      if (nameSeg === undefined) throw new EvalAbortError('instances() expects an entity or atom name.');
+      return makeCanonSet(stateReader.instancesOf(nameSeg));
+    }
+    case 'some':
+      return { kind: 'option', value: ev(args[0]!, hintU?.kind === 'option' ? hintU.elem : undefined) };
+    case 'ok':
+      return { kind: 'result', ok: true, value: ev(args[0]!, hintU?.kind === 'result' ? hintU.ok : undefined) };
+    case 'err':
+      return { kind: 'result', ok: false, value: ev(args[0]!, hintU?.kind === 'result' ? hintU.err : undefined) };
+    case 'is_ok': {
+      const r = ev(args[0]!);
+      if (r.kind !== 'result') throw new EvalAbortError('is_ok expects Result.');
+      return { kind: 'bool', value: r.ok };
+    }
+    case 'is_err': {
+      const r = ev(args[0]!);
+      if (r.kind !== 'result') throw new EvalAbortError('is_err expects Result.');
+      return { kind: 'bool', value: !r.ok };
+    }
+    case 'bottom':
+    case 'top': {
+      const arg = args[0]!;
+      let lt: SemType | undefined;
+      if (arg.kind === 'type_ref') {
+        lt = unwrapType(arg.type);
+      } else if (arg.kind === 'unresolved') {
+        const ref =
+          arg.segments.length === 2
+            ? {
+                area: { kind: 'ident' as const, name: arg.segments[0]!, span: arg.span },
+                name: { kind: 'ident' as const, name: arg.segments[1]!, span: arg.span },
+                span: arg.span,
+              }
+            : { name: { kind: 'ident' as const, name: arg.segments[0]!, span: arg.span }, span: arg.span };
+        lt = unwrapType(resolveNamedTypeRef(area, program, ref, []));
+      } else {
+        throw new EvalAbortError(`${name} expects a lattice name.`);
+      }
+      if (lt.kind !== 'lattice' || lt.members.length === 0) {
+        throw new EvalAbortError(`${name} requires a non-empty lattice.`);
+      }
+      const idx = name === 'bottom' ? 0 : lt.members.length - 1;
+      return { kind: 'lattice', area: lt.area, name: lt.name, member: lt.members[idx]!, ordinal: idx };
+    }
+    case 'min':
+    case 'max': {
+      const [a, b] = evalIrBalancedPair(
+        args[0]!, args[1]!, env, irArea, area, program, selfVal, depth, stateReader, evalExpr,
+      );
+      const cmp = compareCanonValues(a, b);
+      return name === 'min' ? (cmp <= 0 ? a : b) : cmp >= 0 ? a : b;
+    }
+    case 'min_of':
+    case 'max_of': {
+      const col = ev(args[0]!);
+      if (col.kind !== 'set' && col.kind !== 'list') throw new EvalAbortError(`${name} expects Set or List.`);
+      const items = col.elements;
+      const defHint = items.length > 0 ? canonValueToSemTypeHint(items[0]!, area, program) ?? expectedHint : expectedHint;
+      let best = ev(args[1]!, defHint);
+      if (items.length === 0) return best;
+      best = items[0]!;
+      for (let i = 1; i < items.length; i++) {
+        const cmp = compareCanonValues(items[i]!, best);
+        if (name === 'min_of' ? cmp < 0 : cmp > 0) best = items[i]!;
+      }
+      return best;
+    }
+    case 'size':
+    case 'is_empty': {
+      const col = ev(args[0]!);
+      if (col.kind !== 'set' && col.kind !== 'map') throw new EvalAbortError(`${name} expects Set or Map.`);
+      const count = col.kind === 'set' ? col.elements.length : col.entries.length;
+      return name === 'size' ? { kind: 'int', value: BigInt(count) } : { kind: 'bool', value: count === 0 };
+    }
+    case 'len': {
+      const val = ev(args[0]!);
+      if (val.kind === 'string') return { kind: 'int', value: BigInt([...val.value].length) };
+      if (val.kind === 'list') return { kind: 'int', value: BigInt(val.elements.length) };
+      throw new EvalAbortError(`len expects String or List, got ${val.kind}.`);
+    }
+    case 'contains': {
+      const hay = ev(args[0]!), needle = ev(args[1]!);
+      if (hay.kind !== 'string' || needle.kind !== 'string') throw new EvalAbortError('contains expects two Strings.');
+      return { kind: 'bool', value: hay.value.includes(needle.value) };
+    }
+    case 'concat': {
+      const a = ev(args[0]!), b = ev(args[1]!);
+      if (a.kind !== 'list' || b.kind !== 'list') throw new EvalAbortError('concat expects two Lists.');
+      return { kind: 'list', elements: [...a.elements, ...b.elements] };
+    }
+    case 'get': {
+      const m = ev(args[0]!), k = ev(args[1]!);
+      if (m.kind !== 'map') throw new EvalAbortError('get expects Map.');
+      const hit = m.entries.find((e) => canonValueEquals(e.key, k));
+      return { kind: 'option', value: hit !== undefined ? hit.value : null };
+    }
+    case 'put': {
+      const m = ev(args[0]!), k = ev(args[1]!), v = ev(args[2]!);
+      if (m.kind !== 'map') throw new EvalAbortError('put expects Map.');
+      return makeCanonMap([...m.entries, { key: k, value: v }]);
+    }
+    case 'remove': {
+      const m = ev(args[0]!), k = ev(args[1]!);
+      if (m.kind !== 'map') throw new EvalAbortError('remove expects Map.');
+      return makeCanonMap(m.entries.filter((e) => !canonValueEquals(e.key, k)));
+    }
+    case 'keys': {
+      const m = ev(args[0]!);
+      if (m.kind !== 'map') throw new EvalAbortError('keys expects Map.');
+      return makeCanonSet(m.entries.map((e) => e.key));
+    }
+    case 'unwrap_or': {
+      const opt = ev(args[0]!);
+      if (opt.kind !== 'option') throw new EvalAbortError('unwrap_or expects Option.');
+      return opt.value !== null ? opt.value : ev(args[1]!);
+    }
+    case 'map_empty':
+      return makeCanonMap([]);
+    default:
+      throw new EvalAbortError(`Unsupported built-in "${name}" in pure evaluator.`);
+  }
+}

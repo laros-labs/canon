@@ -1,0 +1,215 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import {
+  checkProgram,
+  diffPrograms,
+  formatDiagnosticsHuman,
+  makeDiagnostic,
+  makeSpan,
+  parse,
+  type CanonDiffReport,
+  type CheckedFileInput,
+  type Decl,
+  type Diagnostic,
+  type SourceFileInput,
+} from '../core/index.ts';
+import { formatCliUsageError } from './args.ts';
+import { loadTargetPlugin } from './cmd-check.ts';
+import { runGovernanceVerify } from './governance.ts';
+import {
+  discoverCanonFiles,
+  readChangedTsFiles,
+  readGitCanonSpecs,
+  resolveCliWorkspaceConfig,
+  runGit,
+} from './workspace.ts';
+
+export const DECLS_WITH_BECAUSE = new Set([
+  'rule', 'grid', 'action', 'law', 'assume', 'invariant', 'sweep', 'example',
+]);
+
+export function checkInMemorySpecs(files: readonly SourceFileInput[]): {
+  readonly specs: readonly CheckedFileInput[];
+  readonly contents: Map<string, string>;
+  readonly diags: readonly Diagnostic[];
+  readonly program: ReturnType<typeof checkProgram>['program'];
+} {
+  const contents = new Map<string, string>();
+  const specs: CheckedFileInput[] = [];
+  const diags: Diagnostic[] = [];
+
+  for (const f of files) {
+    contents.set(f.path, f.content);
+    const { ast, diagnostics } = parse(f.content, f.path);
+    if (ast !== null) specs.push({ file: f.path, ast });
+    diags.push(...diagnostics);
+  }
+  const checked = checkProgram(specs);
+  diags.push(...checked.diagnostics);
+  return { specs, contents, diags, program: checked.program };
+}
+
+export function formatHumanDiff(report: CanonDiffReport): string {
+  const lines: string[] = [`canon diff (vs ${report.base_ref}):`];
+  if (report.changed_symbols.length === 0) {
+    lines.push('  no changed symbols');
+  } else {
+    for (const s of report.changed_symbols) {
+      const decs =
+        s.new_decisions.length > 0 ? ` [${s.new_decisions.join(', ')}]` : '';
+      lines.push(`  ${s.change} ${s.area}::${s.name} (${s.kind})${decs}`);
+      if (s.grid_flips !== undefined) {
+        for (const flip of s.grid_flips) {
+          lines.push(
+            `    cell (${flip.inputs.join(', ')}): ${flip.old_outcome} -> ${flip.new_outcome}`,
+          );
+        }
+      }
+    }
+  }
+  if (report.code_surface !== undefined) {
+    const cs = report.code_surface;
+    if (cs.newExports.length > 0) lines.push(`  new exports: ${cs.newExports.join(', ')}`);
+    if (cs.newTypes.length > 0) lines.push(`  new types: ${cs.newTypes.join(', ')}`);
+    if (cs.newTables.length > 0) lines.push(`  new tables: ${cs.newTables.join(', ')}`);
+    for (const w of cs.warnings) lines.push(`  smell: ${w}`);
+  }
+  return lines.join('\n');
+}
+
+function matchesDeclName(d: Decl, kind: string, name: string): boolean {
+  if (d.kind === 'StateDecl') return kind === 'state' && name === 'state';
+  if (d.kind === 'ExampleDecl') return kind === 'example' && d.name.value === name;
+  return d.kind.slice(0, -4).toLowerCase() === kind && d.name.name === name;
+}
+
+/** Runs `canon diff` comparing HEAD specs and code surface against `<base_ref>`. */
+export async function runDiff(args: readonly string[]): Promise<number> {
+  const cwd = process.cwd();
+  const cfgRes = resolveCliWorkspaceConfig(args, cwd);
+  if (!cfgRes.ok) {
+    console.error(formatCliUsageError('diff', cfgRes.error));
+    return 2;
+  }
+
+  let json = false;
+  let strict = false;
+  let baseRef: string | undefined;
+
+  for (const arg of cfgRes.restArgs) {
+    if (arg === '--json') {
+      json = true;
+    } else if (arg === '--strict') {
+      strict = true;
+    } else if (arg.startsWith('-')) {
+      console.error(formatCliUsageError('diff', `unknown option "${arg}"`));
+      return 2;
+    } else if (baseRef === undefined) {
+      baseRef = arg;
+    } else {
+      console.error(formatCliUsageError('diff', `unexpected extra argument "${arg}"`));
+      return 2;
+    }
+  }
+
+  const workspaceRoot = cfgRes.workspaceRoot;
+  const ref = baseRef ?? 'origin/main';
+  const refCheck = runGit(workspaceRoot, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
+  if (!refCheck.ok) {
+    console.error(`canon diff: unknown git ref "${ref}"`);
+    return 2;
+  }
+
+  const baseSpecs = readGitCanonSpecs(workspaceRoot, ref, cfgRes.config.project.specs_dir).files;
+  const headPaths = discoverCanonFiles(workspaceRoot, cfgRes.config.project.specs_dir);
+  const headFiles: SourceFileInput[] = headPaths.map((p) => ({
+    path: p,
+    content: readFileSync(resolve(workspaceRoot, p), 'utf8'),
+  }));
+
+  const baseChecked = checkInMemorySpecs(baseSpecs);
+  const headChecked = checkInMemorySpecs(headFiles);
+  const report = diffPrograms(baseChecked.program, headChecked.program, ref);
+
+  const changedTs = readChangedTsFiles(workspaceRoot, ref, cfgRes.config.project.gen_dir);
+  let codeSurface;
+  if (changedTs.length > 0 || cfgRes.hasConfigFile) {
+    const loaded = await loadTargetPlugin(cfgRes.config.project.target);
+    if (!loaded.ok) {
+      console.error(`canon diff: ${loaded.error}`);
+      return 2;
+    }
+    if (loaded.plugin.analyzeCodeSurface !== undefined && changedTs.length > 0) {
+      codeSurface = loaded.plugin.analyzeCodeSurface({
+        program: headChecked.program,
+        config: cfgRes.config,
+        baseRef: ref,
+        changedFiles: changedTs,
+      });
+    }
+  }
+
+  const extraDiags: Diagnostic[] = [...report.diagnostics, ...headChecked.diags];
+  let govFailed = false;
+  if (strict) {
+    if (cfgRes.config.governance.enabled && cfgRes.config.governance.require_decisions) {
+      for (const sym of report.changed_symbols) {
+        const isUnapprovedAddOrMod =
+          (sym.change === 'added' || sym.change === 'modified') &&
+          DECLS_WITH_BECAUSE.has(sym.kind) &&
+          sym.new_decisions.length === 0;
+        const isRemoved = sym.change === 'removed';
+        if (isUnapprovedAddOrMod || isRemoved) {
+          const areaEnv = isRemoved
+            ? baseChecked.program.areas.get(sym.area)
+            : headChecked.program.areas.get(sym.area);
+          const file = areaEnv?.file ?? 'canon.toml';
+          const matchedDecl = areaEnv?.spec.decls.find((d) =>
+            matchesDeclName(d, sym.kind, sym.name),
+          );
+          const span =
+            matchedDecl?.span ??
+            makeSpan({ line: 1, col: 1, offset: 0 }, { line: 1, col: 1, offset: 0 });
+          const message = isRemoved
+            ? `Removed ${sym.kind} "${sym.area}::${sym.name}" requires governance approval when require_decisions is enabled.`
+            : `Changed ${sym.kind} "${sym.area}::${sym.name}" must cite at least one decision ID in "because [...]".`;
+          extraDiags.push(
+            makeDiagnostic('E701', file, span, message, { severity: 'error', area: sym.area }),
+          );
+        }
+      }
+    }
+
+    if (cfgRes.config.governance.enabled && cfgRes.config.governance.verify_cmd !== undefined) {
+      const gov = runGovernanceVerify(
+        cfgRes.config.governance.verify_cmd,
+        {
+          diff: { ...report, ...(codeSurface !== undefined ? { code_surface: codeSurface } : {}) },
+          cited_decisions: report.cited_decisions,
+        },
+        workspaceRoot,
+      );
+      extraDiags.push(...gov.diagnostics);
+      govFailed = !gov.ok;
+    }
+  }
+
+  const finalReport: CanonDiffReport = {
+    ...report,
+    diagnostics: extraDiags,
+    ...(codeSurface !== undefined ? { code_surface: codeSurface } : {}),
+  };
+
+  if (json) {
+    console.log(JSON.stringify(finalReport, null, 2));
+  } else {
+    console.log(formatHumanDiff(finalReport));
+    if (extraDiags.length > 0) {
+      const diagContents = new Map(baseChecked.contents);
+      for (const [k, v] of headChecked.contents) diagContents.set(k, v);
+      console.error(formatDiagnosticsHuman(extraDiags, diagContents));
+    }
+  }
+
+  return strict && (extraDiags.some((d) => d.severity === 'error') || govFailed) ? 1 : 0;
+}

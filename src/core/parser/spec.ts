@@ -1,0 +1,146 @@
+import type { Decl, SpecFile, UseDecl } from '../ast.ts';
+import { makeSpan } from '../diagnostics.ts';
+import { parseActionDecl } from './decls-actions.ts';
+import { parseExampleDecl } from './decls-examples.ts';
+import { parseLawDecl, parseSweepDecl } from './decls-laws.ts';
+import {
+  parseAssumeDecl,
+  parseGridDecl,
+  parseInvariantDecl,
+  parseRuleDecl,
+} from './decls-rules.ts';
+import {
+  parseAtomDecl,
+  parseEntityDecl,
+  parseEnumDecl,
+  parseLatticeDecl,
+  parseRecordDecl,
+  parseStateDecl,
+  parseTypeDecl,
+} from './decls-types.ts';
+import { parseAreaHeader, parseUseDecl, parseVersionHeader } from './header.ts';
+import type { ParserCursor } from './state.ts';
+
+const DECL_START_KEYWORDS = new Set([
+  'lattice',
+  'enum',
+  'record',
+  'type',
+  'atom',
+  'entity',
+  'state',
+  'assume',
+  'invariant',
+  'rule',
+  'grid',
+  'action',
+  'law',
+  'sweep',
+  'example',
+]);
+
+function synchronizeTopLevel(p: ParserCursor): void {
+  while (!p.atEof()) {
+    const tok = p.peek();
+    if (tok.kind === 'kw' && (DECL_START_KEYWORDS.has(tok.text) || tok.text === 'use')) {
+      return;
+    }
+    p.advance();
+  }
+}
+
+export function parseSpecFile(p: ParserCursor, checkFileName: boolean): SpecFile | null {
+  const startPos = p.peek().span.start;
+
+  const version = parseVersionHeader(p);
+  if (version === null) {
+    return null;
+  }
+
+  if (!p.atKw('area')) {
+    const tok = p.peek();
+    p.errorAt('E101', tok.span, `Expected "area" header, got ${p.describeToken(tok)}.`);
+    return null;
+  }
+
+  const area = parseAreaHeader(p, checkFileName);
+  const uses: UseDecl[] = [];
+  while (p.atKw('use')) {
+    uses.push(parseUseDecl(p));
+  }
+
+  const decls: Decl[] = [];
+  while (!p.atEof()) {
+    const prevPos = p.pos;
+    const decl = parseDecl(p);
+    if (decl !== null) {
+      decls.push(decl);
+    } else {
+      synchronizeTopLevel(p);
+      if (p.pos === prevPos && !p.atEof()) {
+        p.advance();
+      }
+    }
+  }
+
+  const endPos = p.prev().span.end;
+  return {
+    kind: 'SpecFile',
+    version,
+    area,
+    uses,
+    decls,
+    comments: p.comments,
+    span: makeSpan(startPos, endPos),
+  };
+}
+
+function parseDecl(p: ParserCursor): Decl | null {
+  const tok = p.peek();
+  if (tok.kind !== 'kw') {
+    p.errorAt(
+      'E101',
+      tok.span,
+      `Expected top-level declaration, got ${p.describeToken(tok)}.`,
+    );
+    p.advance();
+    return null;
+  }
+
+  switch (tok.text) {
+    case 'lattice':
+      return parseLatticeDecl(p);
+    case 'enum':
+      return parseEnumDecl(p);
+    case 'record':
+      return parseRecordDecl(p);
+    case 'type':
+      return parseTypeDecl(p);
+    case 'atom':
+      return parseAtomDecl(p);
+    case 'entity':
+      return parseEntityDecl(p);
+    case 'state':
+      return parseStateDecl(p);
+    case 'assume':
+      return parseAssumeDecl(p);
+    case 'invariant':
+      return parseInvariantDecl(p);
+    case 'rule':
+      return parseRuleDecl(p);
+    case 'grid':
+      return parseGridDecl(p);
+    case 'action':
+      return parseActionDecl(p);
+    case 'law':
+      return parseLawDecl(p);
+    case 'sweep':
+      return parseSweepDecl(p);
+    case 'example':
+      return parseExampleDecl(p);
+    default:
+      p.errorAt('E101', tok.span, `Unexpected keyword "${tok.text}" at top level.`);
+      p.advance();
+      return null;
+  }
+}

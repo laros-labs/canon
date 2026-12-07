@@ -1,0 +1,323 @@
+import type { IdentNode, TypeExpr } from '../ast.ts';
+import type { Diagnostic, Span } from '../diagnostics.ts';
+import {
+  addDiag,
+  resolveNamedTypeRef,
+  resolveTypeExpr,
+  type AreaEnv,
+  type ProgramEnv,
+} from '../env.ts';
+import {
+  BUILTIN_FUNCTION_NAMES,
+  BUILTIN_TYPE_NAMES,
+  formatSemType,
+  type SemEntityField,
+  type SemType,
+} from '../types.ts';
+
+function resolveParams(
+  area: AreaEnv,
+  program: ProgramEnv,
+  params: readonly { readonly name: IdentNode; readonly type: TypeExpr; readonly span: Span }[],
+  diags: Diagnostic[],
+) {
+  const seen = new Set<string>();
+  const out = [];
+  for (const p of params) {
+    if (seen.has(p.name.name)) {
+      addDiag(
+        diags,
+        'E202',
+        area.file,
+        p.name.span,
+        `Duplicate parameter name "${p.name.name}".`,
+        { area: area.areaName },
+      );
+      continue;
+    }
+    if (BUILTIN_FUNCTION_NAMES.has(p.name.name) || BUILTIN_TYPE_NAMES.has(p.name.name)) {
+      addDiag(
+        diags,
+        'E203',
+        area.file,
+        p.name.span,
+        `Parameter "${p.name.name}" shadows built-in "${p.name.name}".`,
+        { area: area.areaName },
+      );
+    }
+    seen.add(p.name.name);
+    const type = resolveTypeExpr(area, program, p.type, diags);
+    out.push({ name: p.name.name, type, span: p.span });
+  }
+  return out;
+}
+
+export function resolveAreaAliases(
+  area: AreaEnv,
+  program: ProgramEnv,
+  diags: Diagnostic[],
+): void {
+  for (const decl of area.spec.decls) {
+    if (decl.kind !== 'TypeDecl' || decl.def.kind !== 'alias') continue;
+    const entry = area.types.get(decl.name.name);
+    if (entry === undefined || entry.semType.kind !== 'error') continue;
+    const visited = new Set<string>([`${area.areaName}::${decl.name.name}`]);
+    const base = resolveTypeExpr(area, program, decl.def.base, diags, visited);
+    entry.semType =
+      entry.aliasWhere !== undefined && base.kind !== 'error'
+        ? {
+            kind: 'refined_alias',
+            area: area.areaName,
+            name: decl.name.name,
+            base,
+            where: entry.aliasWhere,
+          }
+        : base;
+  }
+}
+
+export function resolveAreaTypesAndSigs(
+  area: AreaEnv,
+  program: ProgramEnv,
+  diags: Diagnostic[],
+): void {
+  for (const clause of area.header.clauses) {
+    if (clause.kind === 'owns_enum') {
+      for (const e of clause.enums) {
+        const entry = area.types.get(e.name);
+        if (entry === undefined) {
+          const imported = area.importedTypes.get(e.name);
+          if (imported !== undefined) {
+            addDiag(
+              diags,
+              'E508',
+              area.file,
+              e.span,
+              `"owns enum" cannot claim "${e.name}" because it is imported from area "${imported.area}".`,
+              { area: area.areaName },
+            );
+          } else {
+            addDiag(
+              diags,
+              'E201',
+              area.file,
+              e.span,
+              `Unknown enum or lattice "${e.name}" in "owns enum".`,
+              { area: area.areaName },
+            );
+          }
+        } else if (entry.semType.kind !== 'enum' && entry.semType.kind !== 'lattice') {
+          addDiag(
+            diags,
+            'E508',
+            area.file,
+            e.span,
+            `"owns enum" target "${e.name}" must be an enum or lattice, got ${formatSemType(entry.semType)}.`,
+            { area: area.areaName },
+          );
+        } else if (!area.bindsSchemaTargets.has(e.name)) {
+          addDiag(
+            diags,
+            'E508',
+            area.file,
+            e.span,
+            `Owned enum "${e.name}" requires a matching "binds schema ${e.name} = ..." binding.`,
+            { area: area.areaName },
+          );
+        }
+      }
+    } else if (clause.kind === 'binds_schema') {
+      const t = resolveNamedTypeRef(area, program, clause.target, diags);
+      if (
+        t.kind !== 'error' &&
+        t.kind !== 'record' &&
+        t.kind !== 'entity' &&
+        t.kind !== 'atom' &&
+        t.kind !== 'enum' &&
+        t.kind !== 'lattice' &&
+        t.kind !== 'union' &&
+        t.kind !== 'subset'
+      ) {
+        addDiag(
+          diags,
+          'E508',
+          area.file,
+          clause.target.span,
+          `Invalid "binds schema" target "${clause.target.name.name}".`,
+          { area: area.areaName },
+        );
+      }
+    } else if (clause.kind === 'binds_fn' && clause.sig !== undefined) {
+      const entry = area.callables.get(clause.name.name);
+      if (entry !== undefined && entry.kind === 'binds_fn') {
+        entry.params = resolveParams(area, program, clause.sig.params, diags);
+        entry.returnType = resolveTypeExpr(area, program, clause.sig.returnType, diags);
+      }
+    }
+  }
+
+  for (const decl of area.spec.decls) {
+    switch (decl.kind) {
+      case 'RecordDecl': {
+        const entry = area.types.get(decl.name.name);
+        if (entry === undefined || entry.semType.kind !== 'record') break;
+        const fields = entry.semType.fields as Map<string, SemType>;
+        for (const f of decl.fields) {
+          if (fields.has(f.name.name)) {
+            addDiag(
+              diags,
+              'E202',
+              area.file,
+              f.name.span,
+              `Duplicate field "${f.name.name}" in record "${decl.name.name}".`,
+              { area: area.areaName },
+            );
+            continue;
+          }
+          fields.set(f.name.name, resolveTypeExpr(area, program, f.type, diags));
+        }
+        break;
+      }
+
+      case 'AtomDecl': {
+        const entry = area.types.get(decl.name.name);
+        if (entry === undefined || entry.semType.kind !== 'atom') break;
+        const fields = entry.semType.fields as Map<string, SemType>;
+        for (const f of decl.fields) {
+          if (fields.has(f.name.name)) {
+            addDiag(
+              diags,
+              'E202',
+              area.file,
+              f.name.span,
+              `Duplicate field "${f.name.name}" in atom "${decl.name.name}".`,
+              { area: area.areaName },
+            );
+            continue;
+          }
+          fields.set(f.name.name, resolveTypeExpr(area, program, f.type, diags));
+        }
+        break;
+      }
+
+      case 'EntityDecl': {
+        const entry = area.types.get(decl.name.name);
+        if (entry === undefined || entry.semType.kind !== 'entity') break;
+        const fields = entry.semType.fields as Map<string, SemEntityField>;
+        for (const f of decl.fields) {
+          if (fields.has(f.name.name)) {
+            addDiag(
+              diags,
+              'E202',
+              area.file,
+              f.name.span,
+              `Duplicate field "${f.name.name}" in entity "${decl.name.name}".`,
+              { area: area.areaName },
+            );
+            continue;
+          }
+          fields.set(f.name.name, {
+            mutability: f.mutability,
+            type: resolveTypeExpr(area, program, f.type, diags),
+          });
+        }
+        break;
+      }
+
+      case 'TypeDecl': {
+        const entry = area.types.get(decl.name.name);
+        if (entry === undefined) break;
+        if (decl.def.kind === 'union' && entry.semType.kind === 'union') {
+          const variants = entry.semType.variants as Map<string, readonly SemType[]>;
+          const seenVariants = new Set<string>();
+          for (const v of decl.def.variants) {
+            if (seenVariants.has(v.name.name)) continue;
+            seenVariants.add(v.name.name);
+            const argTypes = v.payload.map((p) => resolveTypeExpr(area, program, p, diags));
+            variants.set(v.name.name, argTypes);
+            const qCtor = area.qualifiedConstructors.get(`${decl.name.name}::${v.name.name}`);
+            if (qCtor !== undefined && qCtor.kind === 'union_variant') {
+              qCtor.argTypes = argTypes;
+              qCtor.unionType = entry.semType;
+            }
+          }
+        } else if (decl.def.kind === 'alias' && entry.semType.kind === 'error') {
+          const visited = new Set<string>([`${area.areaName}::${decl.name.name}`]);
+          const base = resolveTypeExpr(area, program, decl.def.base, diags, visited);
+          entry.semType =
+            entry.aliasWhere !== undefined && base.kind !== 'error'
+              ? {
+                  kind: 'refined_alias',
+                  area: area.areaName,
+                  name: decl.name.name,
+                  base,
+                  where: entry.aliasWhere,
+                }
+              : base;
+        }
+        break;
+      }
+
+      case 'StateDecl': {
+        for (const f of decl.fields) {
+          if (area.stateFields.has(f.name.name)) {
+            addDiag(
+              diags,
+              'E202',
+              area.file,
+              f.name.span,
+              `Duplicate state field "${f.name.name}" in area "${area.areaName}".`,
+              { area: area.areaName },
+            );
+            continue;
+          }
+          const type = resolveTypeExpr(area, program, f.type, diags);
+          area.stateFields.set(f.name.name, {
+            name: f.name.name,
+            type,
+            init: f.init,
+            span: f.name.span,
+          });
+        }
+        break;
+      }
+
+      case 'RuleDecl': {
+        const entry = area.callables.get(decl.name.name);
+        if (entry !== undefined && entry.kind === 'rule') {
+          entry.params = resolveParams(area, program, decl.params, diags);
+          entry.returnType = resolveTypeExpr(area, program, decl.returnType, diags);
+        }
+        break;
+      }
+
+      case 'GridDecl': {
+        const entry = area.callables.get(decl.name.name);
+        if (entry !== undefined && entry.kind === 'grid') {
+          entry.params = resolveParams(area, program, decl.params, diags);
+          entry.returnType = resolveTypeExpr(area, program, decl.returnType, diags);
+        }
+        break;
+      }
+
+      case 'ActionDecl': {
+        const entry = area.callables.get(decl.name.name);
+        if (entry !== undefined && entry.kind === 'action') {
+          entry.params = resolveParams(area, program, decl.params, diags);
+          entry.returnType =
+            decl.returnType !== undefined
+              ? resolveTypeExpr(area, program, decl.returnType, diags)
+              : { kind: 'unit' };
+          entry.errorType =
+            decl.errorType !== undefined
+              ? resolveTypeExpr(area, program, decl.errorType, diags)
+              : { kind: 'never' };
+        }
+        break;
+      }
+
+      default:
+        break;
+    }
+  }
+}

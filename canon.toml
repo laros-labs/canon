@@ -1,0 +1,19 @@
+[project]
+spec_version = "0.5"
+specs_dir = "specs"
+gen_dir = "tests/.canon-gen"
+target = "typescript"
+tsconfig = "tsconfig.cli.json"
+test_runner = "bun"
+
+[boundaries]
+only_in = [
+  { packages = ["typescript"], folders = ["src/targets/ts/"] },
+  { packages = ["node:*"], folders = ["src/targets/", "src/cli/", "tests/"] },
+]
+banned_calls = [
+  { folders = ["src/"], patterns = ["Bun.file", "Bun.write", "Bun.spawn", "Bun.spawnSync", "Bun.serve"] },
+]
+
+[hygiene]
+max_code_lines = 400

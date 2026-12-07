@@ -1,0 +1,235 @@
+import type {
+  AreaClause,
+  AreaHeader,
+  CodecOpts,
+  Endpoint,
+  IdentNode,
+  SpecFile,
+  UseDecl,
+} from '../ast.ts';
+import { makeSpan } from '../diagnostics.ts';
+import { parseFieldInit } from './expr.ts';
+import type { ParserCursor } from './state.ts';
+import { parseFnSig, parseIdentList, parseStringList, parseTypeRef } from './types.ts';
+
+function fileStem(path: string): string {
+  const normalized = path.replaceAll('\\', '/');
+  const base = normalized.slice(normalized.lastIndexOf('/') + 1);
+  const dot = base.lastIndexOf('.');
+  return dot > 0 ? base.slice(0, dot) : base;
+}
+
+export function parseVersionHeader(p: ParserCursor): SpecFile['version'] | null {
+  const start = p.peek().span.start;
+  if (!p.atKw('canon')) {
+    const tok = p.peek();
+    p.errorAt(
+      'E103',
+      tok.span,
+      `Expected version header "canon 0.5", got ${p.describeToken(tok)}.`,
+    );
+    if (tok.kind === 'ident' && tok.text === 'spec' && p.peek(1).kind === 'int') {
+      p.advance();
+    } else {
+      return null;
+    }
+  } else {
+    p.advance();
+  }
+  const major = p.expectInt();
+  p.expectPunct('.');
+  const minor = p.expectInt();
+  const span = makeSpan(start, minor.span.end);
+  if (major.raw !== '0' || minor.raw !== '5') {
+    p.errorAt(
+      'E103',
+      span,
+      `Unsupported spec version ${major.raw}.${minor.raw}; expected canon 0.5.`,
+    );
+  }
+  return { major: major.value, minor: minor.value, span };
+}
+
+export function parseAreaHeader(p: ParserCursor, checkFileName: boolean): AreaHeader {
+  const startTok = p.expectKw('area');
+  const name = p.expectIdent('snake', 'Area name');
+  p.areaName = name.name;
+  p.backfillAreaOnDiagnostics(name.name);
+
+  if (checkFileName && name.name !== '__error__') {
+    const stem = fileStem(p.file);
+    if (stem !== name.name) {
+      p.errorAt(
+        'E105',
+        name.span,
+        `Area name "${name.name}" does not match filename stem "${stem}".`,
+        `Rename file to "${name.name}.canon" or rename the area to "${stem}".`,
+      );
+    }
+  }
+
+  const clauses: AreaClause[] = [];
+  while (
+    p.atKw('owns') ||
+    p.atKw('guarded') ||
+    p.atKw('imports') ||
+    p.atKw('binds')
+  ) {
+    clauses.push(parseAreaClause(p));
+  }
+
+  const end = clauses.length > 0 ? clauses[clauses.length - 1]!.span.end : name.span.end;
+  return {
+    kind: 'AreaHeader',
+    name,
+    clauses,
+    span: makeSpan(startTok.span.start, end),
+  };
+}
+
+function parseAreaClause(p: ParserCursor): AreaClause {
+  const start = p.peek().span.start;
+  if (p.matchKw('owns')) {
+    if (p.matchKw('code')) {
+      const paths = parseStringList(p);
+      return { kind: 'owns_code', paths, span: makeSpan(start, p.prev().span.end) };
+    }
+    if (p.matchKw('enum')) {
+      const enums = parseIdentList(p, 'pascal', 'Owned enum');
+      return { kind: 'owns_enum', enums, span: makeSpan(start, p.prev().span.end) };
+    }
+    const tok = p.peek();
+    p.errorAt(
+      'E101',
+      tok.span,
+      `Expected "code" or "enum" after "owns", got ${p.describeToken(tok)}.`,
+    );
+    return { kind: 'owns_code', paths: [], span: makeSpan(start, tok.span.end) };
+  }
+
+  if (p.matchKw('guarded')) {
+    const paths = parseStringList(p);
+    return { kind: 'guarded', paths, span: makeSpan(start, p.prev().span.end) };
+  }
+
+  if (p.matchKw('imports')) {
+    if (p.matchKw('only')) {
+      const areas = parseIdentList(p, 'snake', 'Imported area');
+      return { kind: 'imports_only', areas, span: makeSpan(start, p.prev().span.end) };
+    }
+    if (p.matchKw('code')) {
+      const areas = parseIdentList(p, 'snake', 'Imported code area');
+      return { kind: 'imports_code', areas, span: makeSpan(start, p.prev().span.end) };
+    }
+    const tok = p.peek();
+    p.errorAt(
+      'E101',
+      tok.span,
+      `Expected "only" or "code" after "imports", got ${p.describeToken(tok)}.`,
+    );
+    return { kind: 'imports_only', areas: [], span: makeSpan(start, tok.span.end) };
+  }
+
+  p.expectKw('binds');
+  if (p.matchKw('schema')) {
+    const target = parseTypeRef(p, 'pascal');
+    p.expectPunct('=');
+    const endpoint = parseEndpoint(p);
+    const codecOpts = p.atKw('with') ? parseCodecOpts(p) : undefined;
+    return {
+      kind: 'binds_schema',
+      target,
+      endpoint,
+      ...(codecOpts !== undefined ? { codecOpts } : {}),
+      span: makeSpan(start, p.prev().span.end),
+    };
+  }
+  if (p.matchKw('fn')) {
+    const name = p.expectIdent('snake', 'Bound function');
+    const sig = p.atPunct('(') ? parseFnSig(p) : undefined;
+    p.expectPunct('=');
+    const endpoint = parseEndpoint(p);
+    const codecOpts = p.atKw('with') ? parseCodecOpts(p) : undefined;
+    return {
+      kind: 'binds_fn',
+      name,
+      ...(sig !== undefined ? { sig } : {}),
+      endpoint,
+      ...(codecOpts !== undefined ? { codecOpts } : {}),
+      span: makeSpan(start, p.prev().span.end),
+    };
+  }
+  if (p.matchKw('adapter')) {
+    const name = p.expectIdent('snake', 'Bound adapter');
+    p.expectPunct('=');
+    const endpoint = parseEndpoint(p);
+    return {
+      kind: 'binds_adapter',
+      name,
+      endpoint,
+      span: makeSpan(start, p.prev().span.end),
+    };
+  }
+
+  const tok = p.peek();
+  p.errorAt(
+    'E101',
+    tok.span,
+    `Expected "schema", "fn", or "adapter" after "binds", got ${p.describeToken(tok)}.`,
+  );
+  return {
+    kind: 'binds_adapter',
+    name: { name: '__error__', span: tok.span },
+    endpoint: { module: { value: '', span: tok.span }, exportName: { name: '', span: tok.span }, span: tok.span },
+    span: makeSpan(start, tok.span.end),
+  };
+}
+
+function parseEndpoint(p: ParserCursor): Endpoint {
+  const mod = p.expectString();
+  p.expectPunct('::');
+  const exportName = p.expectIdent('none', 'TypeScript export name');
+  return {
+    module: mod,
+    exportName,
+    span: makeSpan(mod.span.start, exportName.span.end),
+  };
+}
+
+function parseCodecOpts(p: ParserCursor): CodecOpts {
+  const start = p.expectKw('with').span.start;
+  p.expectPunct('{');
+  const fields = p.parseDelimited('}', () => parseFieldInit(p), {
+    trailingComma: true,
+    allowEmpty: false,
+    emptyMessage: 'Codec options "with { ... }" cannot be empty.',
+  });
+  const end = p.expectPunct('}').span.end;
+  return { fields, span: makeSpan(start, end) };
+}
+
+export function parseUseDecl(p: ParserCursor): UseDecl {
+  const start = p.expectKw('use').span.start;
+  const area = p.expectIdent('snake', 'Area name');
+  p.expectPunct('::');
+  let symbols: IdentNode[] = [];
+  let braced = false;
+  if (p.matchPunct('{')) {
+    braced = true;
+    symbols = p.parseDelimited('}', () => p.expectIdent('none', 'Imported symbol'), {
+      trailingComma: true,
+      allowEmpty: false,
+      emptyMessage: 'Braced "use" import list cannot be empty.',
+    });
+    p.expectPunct('}');
+  } else {
+    symbols.push(p.expectIdent('none', 'Imported symbol'));
+  }
+  return {
+    kind: 'UseDecl',
+    area,
+    symbols,
+    braced,
+    span: makeSpan(start, p.prev().span.end),
+  };
+}

@@ -312,21 +312,24 @@ describe('CLI exit codes and atomic fmt', () => {
   it('returns 0 on valid check and fmt --check, 2 on bad usage', async () => {
     const payments = join(ROOT, 'examples/payments.canon');
     const routing = join(ROOT, 'examples/routing.canon');
+    const origCwd = process.cwd();
     const dir = mkdtempSync(join(tmpdir(), 'canon-cli-sync-'));
     try {
       const plainSpec = join(dir, 'plain.canon');
       writeFileSync(plainSpec, 'canon 0.5\n\narea plain\n\nrule id(x: Int) -> Int because "Id." = x\n', 'utf8');
-      expect(cliMain(['check', plainSpec])).toBe(0);
+      expect(await cliMain(['check', plainSpec])).toBe(0);
+      process.chdir(dir);
+      expect(await cliMain(['check'])).toBe(2);
     } finally {
+      process.chdir(origCwd);
       rmSync(dir, { recursive: true, force: true });
     }
     expect(await mainAsync(['check', payments])).toBe(0);
-    expect(cliMain(['fmt', '--check', payments, routing])).toBe(0);
-    expect(cliMain(['unknown'])).toBe(2);
-    expect(cliMain(['check'])).toBe(2);
+    expect(await cliMain(['fmt', '--check', payments, routing])).toBe(0);
+    expect(await cliMain(['unknown'])).toBe(2);
   });
 
-  it('does not write any files in fmt when another file has syntax errors', () => {
+  it('does not write any files in fmt when another file has syntax errors', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'canon-atomic-fmt-'));
     try {
       const f1 = join(dir, 'good.canon');
@@ -335,7 +338,7 @@ describe('CLI exit codes and atomic fmt', () => {
       writeFileSync(f1, unformattedGood, 'utf8');
       writeFileSync(f2, 'canon 0.5\narea bad\nenum broken =\n', 'utf8');
 
-      const code = cliMain(['fmt', f1, f2]);
+      const code = await cliMain(['fmt', f1, f2]);
       expect(code).toBe(2);
       expect(readFileSync(f1, 'utf8')).toBe(unformattedGood);
     } finally {

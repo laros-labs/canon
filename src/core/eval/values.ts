@@ -1,0 +1,270 @@
+import { compareCodePoints } from '../tokens.ts';
+
+export type CanonValue =
+  | { readonly kind: 'unit' }
+  | { readonly kind: 'bool'; readonly value: boolean }
+  | { readonly kind: 'int'; readonly value: bigint }
+  | { readonly kind: 'string'; readonly value: string }
+  | {
+      readonly kind: 'enum';
+      readonly area: string;
+      readonly name: string;
+      readonly member: string;
+      readonly ordinal: number;
+    }
+  | {
+      readonly kind: 'lattice';
+      readonly area: string;
+      readonly name: string;
+      readonly member: string;
+      readonly ordinal: number;
+    }
+  | { readonly kind: 'option'; readonly value: CanonValue | null }
+  | { readonly kind: 'result'; readonly ok: boolean; readonly value: CanonValue }
+  | { readonly kind: 'set'; readonly elements: readonly CanonValue[] }
+  | { readonly kind: 'list'; readonly elements: readonly CanonValue[] }
+  | {
+      readonly kind: 'map';
+      readonly entries: readonly { readonly key: CanonValue; readonly value: CanonValue }[];
+    }
+  | {
+      readonly kind: 'record';
+      readonly typeName?: string;
+      readonly fields: readonly { readonly name: string; readonly value: CanonValue }[];
+    }
+  | {
+      readonly kind: 'union';
+      readonly typeName: string;
+      readonly variant: string;
+      readonly ordinal: number;
+      readonly args: readonly CanonValue[];
+    }
+  | { readonly kind: 'handle'; readonly entityKind: string; readonly id: number }
+  | { readonly kind: 'opaque'; readonly typeLabel: string };
+
+export type StateReaderHooks = {
+  readonly readStateField: (fieldName: string) => CanonValue;
+  readonly readEntityField: (
+    handle: { readonly entityKind: string; readonly id: number },
+    fieldName: string,
+  ) => CanonValue;
+  readonly instancesOf: (typeName: string) => readonly CanonValue[];
+  readonly isLive: (handle: { readonly entityKind: string; readonly id: number }) => boolean;
+};
+
+export class EvalAbortError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'EvalAbortError';
+  }
+}
+
+/**
+ * Returns `true` if `err` represents an abort caused by invoking an external `binds fn`
+ * during pure evaluation.
+ */
+export function isExternalCallAbort(err: unknown): boolean {
+  return err instanceof EvalAbortError && err.message.includes('is not a pure Canon rule/grid');
+}
+
+const KIND_ORDER: Record<CanonValue['kind'], number> = {
+  unit: 0,
+  bool: 1,
+  int: 2,
+  string: 3,
+  lattice: 4,
+  enum: 5,
+  handle: 6,
+  option: 7,
+  result: 8,
+  list: 9,
+  set: 10,
+  map: 11,
+  record: 12,
+  union: 13,
+  opaque: 14,
+};
+
+/** Compares two record field arrays lexicographically in declaration field order. */
+export function recordFieldOrderCompare(
+  aFields: readonly { readonly name: string; readonly value: CanonValue }[],
+  bFields: readonly { readonly name: string; readonly value: CanonValue }[],
+): number {
+  const len = Math.min(aFields.length, bFields.length);
+  for (let i = 0; i < len; i++) {
+    const cmp = compareCanonValues(aFields[i]!.value, bFields[i]!.value);
+    if (cmp !== 0) return cmp;
+  }
+  return aFields.length - bFields.length;
+}
+
+function compareValueArrays(a: readonly CanonValue[], b: readonly CanonValue[]): number {
+  const len = Math.min(a.length, b.length);
+  for (let i = 0; i < len; i++) {
+    const cmp = compareCanonValues(a[i]!, b[i]!);
+    if (cmp !== 0) return cmp;
+  }
+  return a.length - b.length;
+}
+
+/**
+ * Total order `<_canon` per DESIGN.md §4.4 (Unicode scalar code-point order
+ * for strings, `none < some`, `err < ok`, declaration order for enums/lattices/unions).
+ */
+export function compareCanonValues(a: CanonValue, b: CanonValue): number {
+  if (a === b) return 0;
+  if (a.kind !== b.kind) {
+    return KIND_ORDER[a.kind] - KIND_ORDER[b.kind];
+  }
+  switch (a.kind) {
+    case 'unit':
+      return 0;
+    case 'bool': {
+      const ob = b as typeof a;
+      return (a.value ? 1 : 0) - (ob.value ? 1 : 0);
+    }
+    case 'int': {
+      const ob = b as typeof a;
+      return a.value < ob.value ? -1 : a.value > ob.value ? 1 : 0;
+    }
+    case 'string':
+      return compareCodePoints(a.value, (b as typeof a).value);
+    case 'lattice':
+    case 'enum': {
+      const ob = b as typeof a;
+      const areaCmp = compareCodePoints(a.area, ob.area);
+      if (areaCmp !== 0) return areaCmp;
+      const nameCmp = compareCodePoints(a.name, ob.name);
+      if (nameCmp !== 0) return nameCmp;
+      return a.ordinal - ob.ordinal;
+    }
+    case 'option': {
+      const ob = b as typeof a;
+      if (a.value === null && ob.value === null) return 0;
+      if (a.value === null) return -1;
+      if (ob.value === null) return 1;
+      return compareCanonValues(a.value, ob.value);
+    }
+    case 'result': {
+      const ob = b as typeof a;
+      if (a.ok !== ob.ok) return (a.ok ? 1 : 0) - (ob.ok ? 1 : 0);
+      return compareCanonValues(a.value, ob.value);
+    }
+    case 'list':
+    case 'set':
+      return compareValueArrays(a.elements, (b as typeof a).elements);
+    case 'map': {
+      const ob = b as typeof a;
+      const len = Math.min(a.entries.length, ob.entries.length);
+      for (let i = 0; i < len; i++) {
+        const kCmp = compareCanonValues(a.entries[i]!.key, ob.entries[i]!.key);
+        if (kCmp !== 0) return kCmp;
+        const vCmp = compareCanonValues(a.entries[i]!.value, ob.entries[i]!.value);
+        if (vCmp !== 0) return vCmp;
+      }
+      return a.entries.length - ob.entries.length;
+    }
+    case 'record':
+      return recordFieldOrderCompare(a.fields, (b as typeof a).fields);
+    case 'union': {
+      const ob = b as typeof a;
+      if (a.ordinal !== ob.ordinal) return a.ordinal - ob.ordinal;
+      return compareValueArrays(a.args, ob.args);
+    }
+    case 'handle': {
+      const ob = b as typeof a;
+      const kindCmp = compareCodePoints(a.entityKind, ob.entityKind);
+      if (kindCmp !== 0) return kindCmp;
+      return a.id - ob.id;
+    }
+    case 'opaque':
+      return compareCodePoints(a.typeLabel, (b as typeof a).typeLabel);
+  }
+}
+
+export function canonValueEquals(a: CanonValue, b: CanonValue): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.kind === 'record') {
+    const ob = b as typeof a;
+    if (a.fields.length !== ob.fields.length) return false;
+    for (let i = 0; i < a.fields.length; i++) {
+      if (a.fields[i]!.name !== ob.fields[i]!.name) return false;
+      if (!canonValueEquals(a.fields[i]!.value, ob.fields[i]!.value)) return false;
+    }
+    return true;
+  }
+  if (a.kind === 'union') {
+    const ob = b as typeof a;
+    if (a.variant !== ob.variant || a.args.length !== ob.args.length) return false;
+    return a.args.every((v, i) => canonValueEquals(v, ob.args[i]!));
+  }
+  return compareCanonValues(a, b) === 0;
+}
+
+export function makeCanonSet(elements: readonly CanonValue[]): CanonValue {
+  const sorted = [...elements].sort(compareCanonValues);
+  const deduped: CanonValue[] = [];
+  for (const el of sorted) {
+    const prev = deduped[deduped.length - 1];
+    if (prev === undefined || !canonValueEquals(prev, el)) {
+      deduped.push(el);
+    }
+  }
+  return { kind: 'set', elements: deduped };
+}
+
+export function makeCanonMap(
+  entries: readonly { readonly key: CanonValue; readonly value: CanonValue }[],
+): CanonValue {
+  const deduped: { readonly key: CanonValue; readonly value: CanonValue }[] = [];
+  for (const entry of entries) {
+    const existingIdx = deduped.findIndex((e) => canonValueEquals(e.key, entry.key));
+    if (existingIdx >= 0) {
+      deduped[existingIdx] = entry;
+    } else {
+      deduped.push(entry);
+    }
+  }
+  deduped.sort((a, b) => compareCanonValues(a.key, b.key));
+  return { kind: 'map', entries: deduped };
+}
+
+export function formatCanonValue(v: CanonValue): string {
+  switch (v.kind) {
+    case 'unit':
+      return 'unit';
+    case 'bool':
+      return v.value ? 'true' : 'false';
+    case 'int':
+      return v.value.toString();
+    case 'string':
+      return JSON.stringify(v.value);
+    case 'enum':
+    case 'lattice':
+      return v.member;
+    case 'option':
+      return v.value === null ? 'none' : `some(${formatCanonValue(v.value)})`;
+    case 'result':
+      return v.ok ? `ok(${formatCanonValue(v.value)})` : `err(${formatCanonValue(v.value)})`;
+    case 'set':
+      return `{${v.elements.map(formatCanonValue).join(', ')}}`;
+    case 'list':
+      return `[${v.elements.map(formatCanonValue).join(', ')}]`;
+    case 'map':
+      return v.entries.length === 0
+        ? 'map_empty()'
+        : `map_of([${v.entries.map((e) => `${formatCanonValue(e.key)} -> ${formatCanonValue(e.value)}`).join(', ')}])`;
+    case 'record': {
+      const inner = v.fields.map((f) => `${f.name}: ${formatCanonValue(f.value)}`).join(', ');
+      return v.typeName !== undefined ? `${v.typeName} { ${inner} }` : `{ ${inner} }`;
+    }
+    case 'union':
+      return v.args.length === 0
+        ? v.variant
+        : `${v.variant}(${v.args.map(formatCanonValue).join(', ')})`;
+    case 'handle':
+      return `${v.entityKind}#${v.id}`;
+    case 'opaque':
+      return `<${v.typeLabel}>`;
+  }
+}

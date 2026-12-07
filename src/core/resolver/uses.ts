@@ -1,0 +1,163 @@
+import type { Diagnostic } from '../diagnostics.ts';
+import { addDiag, type AreaEnv, type ProgramEnv } from '../env.ts';
+
+export function resolveUses(area: AreaEnv, program: ProgramEnv, diags: Diagnostic[]): void {
+  const seenImports = new Set<string>();
+  for (const u of area.spec.uses) {
+    const targetAreaName = u.area.name;
+    const targetArea = program.areas.get(targetAreaName);
+    if (targetArea === undefined) {
+      addDiag(
+        diags,
+        'E201',
+        area.file,
+        u.area.span,
+        `Unknown area "${targetAreaName}" in use declaration.`,
+        { area: area.areaName },
+      );
+      continue;
+    }
+
+    for (const sym of u.symbols) {
+      const key = `${targetAreaName}::${sym.name}`;
+      if (seenImports.has(key)) {
+        addDiag(
+          diags,
+          'E202',
+          area.file,
+          sym.span,
+          `Duplicate import "${key}".`,
+          { area: area.areaName },
+        );
+        continue;
+      }
+      seenImports.add(key);
+
+      let resolvedAny = false;
+      const typeEntry = targetArea.types.get(sym.name);
+      if (typeEntry !== undefined) {
+        resolvedAny = true;
+        if (typeEntry.semType.kind === 'entity') {
+          addDiag(
+            diags,
+            'E220',
+            area.file,
+            sym.span,
+            `Cannot import stateful entity "${sym.name}" from area "${targetAreaName}"; cross-area imports must be pure values/types or pure rules/grids.`,
+            { area: area.areaName },
+          );
+        } else if (area.types.has(sym.name) || area.importedTypes.has(sym.name)) {
+          addDiag(
+            diags,
+            'E202',
+            area.file,
+            sym.span,
+            `Imported type "${sym.name}" conflicts with an existing declaration in scope.`,
+            { area: area.areaName },
+          );
+        } else {
+          area.importedTypes.set(sym.name, typeEntry);
+          area.importedTypeSpans.set(sym.name, sym.span);
+          for (const [qKey, cEntry] of targetArea.qualifiedConstructors) {
+            if (qKey.startsWith(`${sym.name}::`)) {
+              area.importedQualifiedConstructors.set(qKey, cEntry);
+              const list = area.importedConstructors.get(cEntry.name) ?? [];
+              list.push(cEntry);
+              area.importedConstructors.set(cEntry.name, list);
+            }
+          }
+          if (typeEntry.decl.kind === 'EnumDecl') {
+            const pKey = `${targetAreaName}::${sym.name}`;
+            const partList = targetArea.partitionsByEnum.get(pKey);
+            if (partList !== undefined) {
+              area.partitionsByEnum.set(pKey, partList);
+            }
+            for (const sub of typeEntry.decl.subDecls) {
+              if (sub.kind === 'subset') {
+                const subEntry = targetArea.types.get(sub.name.name);
+                if (
+                  subEntry !== undefined &&
+                  !area.types.has(sub.name.name) &&
+                  !area.importedTypes.has(sub.name.name)
+                ) {
+                  area.importedTypes.set(sub.name.name, subEntry);
+                  area.importedTypeSpans.set(sub.name.name, sym.span);
+                }
+              } else {
+                for (const arm of sub.arms) {
+                  const armEntry = targetArea.types.get(arm.name.name);
+                  if (
+                    armEntry !== undefined &&
+                    !area.types.has(arm.name.name) &&
+                    !area.importedTypes.has(arm.name.name)
+                  ) {
+                    area.importedTypes.set(arm.name.name, armEntry);
+                    area.importedTypeSpans.set(arm.name.name, sym.span);
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      const callEntry = targetArea.callables.get(sym.name);
+      if (callEntry !== undefined) {
+        resolvedAny = true;
+        if (callEntry.kind === 'action') {
+          addDiag(
+            diags,
+            'E220',
+            area.file,
+            sym.span,
+            `Cannot import action "${sym.name}" from area "${targetAreaName}"; cross-area calls must be pure rules/grids.`,
+            { area: area.areaName },
+          );
+        } else if (callEntry.kind === 'binds_fn') {
+          addDiag(
+            diags,
+            'E220',
+            area.file,
+            sym.span,
+            `Cannot import external binding "${sym.name}" from area "${targetAreaName}"; cross-area calls must be pure rules/grids.`,
+            { area: area.areaName },
+          );
+        } else if (area.callables.has(sym.name) || area.importedCallables.has(sym.name)) {
+          addDiag(
+            diags,
+            'E202',
+            area.file,
+            sym.span,
+            `Imported callable "${sym.name}" conflicts with an existing declaration in scope.`,
+            { area: area.areaName },
+          );
+        } else {
+          area.importedCallables.set(sym.name, callEntry);
+        }
+      }
+
+      if (targetArea.adapters.has(sym.name)) {
+        resolvedAny = true;
+        addDiag(
+          diags,
+          'E220',
+          area.file,
+          sym.span,
+          `Cannot import adapter "${sym.name}" from area "${targetAreaName}"; use only imports types and pure rules/grids.`,
+          { area: area.areaName },
+        );
+      }
+
+      if (!resolvedAny) {
+        addDiag(
+          diags,
+          'E201',
+          area.file,
+          sym.span,
+          `Symbol "${sym.name}" does not exist in area "${targetAreaName}".`,
+          { area: area.areaName },
+        );
+      }
+    }
+  }
+}

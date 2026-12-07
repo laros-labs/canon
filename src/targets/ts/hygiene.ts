@@ -1,68 +1,12 @@
 import ts from 'typescript';
 import { makeDiagnostic, makeSpan, type Diagnostic } from '../../core/diagnostics.ts';
+import { matchesGlobPattern } from '../../core/paths.ts';
 import { compareCodePoints } from '../../core/tokens.ts';
 import type {
   CodeSurfaceDelta,
   TargetAnalysisContext,
   TargetCodeSurfaceContext,
 } from '../../core/target.ts';
-
-function toPosixPath(p: string): string {
-  return p.replaceAll('\\', '/').replace(/^\.\//, '');
-}
-
-function globToRegExp(glob: string): RegExp {
-  const clean = toPosixPath(glob);
-  let regexStr = '^';
-  let i = 0;
-  while (i < clean.length) {
-    if (clean[i] === '*' && clean[i + 1] === '*') {
-      if (clean[i + 2] === '/') {
-        regexStr += '(?:.*/)?';
-        i += 3;
-      } else {
-        regexStr += '.*';
-        i += 2;
-      }
-    } else if (clean[i] === '*') {
-      regexStr += '[^/]*';
-      i += 1;
-    } else if (clean[i] === '?') {
-      regexStr += '[^/]';
-      i += 1;
-    } else {
-      regexStr += clean[i]!.replace(/[.+^${}()|[\]\\]/g, '\\$&');
-      i += 1;
-    }
-  }
-  regexStr += '$';
-  return new RegExp(regexStr);
-}
-
-function isTestFilePath(filePath: string, patterns: readonly string[]): boolean {
-  const norm = toPosixPath(filePath);
-  const base = norm.split('/').pop() ?? norm;
-  for (const pat of patterns) {
-    const clean = toPosixPath(pat);
-    if (clean.length === 0) continue;
-    const hasWildcard = clean.includes('*') || clean.includes('?');
-    if (!hasWildcard) {
-      if (clean.endsWith('/')) {
-        const dir = clean.replace(/\/+$/, '');
-        if (norm.startsWith(`${dir}/`) || norm.includes(`/${dir}/`)) return true;
-        continue;
-      }
-      if (!clean.includes('/')) {
-        if (norm.includes(clean)) return true;
-        continue;
-      }
-    }
-    const re = globToRegExp(clean);
-    if (re.test(norm)) return true;
-    if (!clean.includes('/') && re.test(base)) return true;
-  }
-  return false;
-}
 
 function countLines(content: string): number {
   if (content.length === 0) return 0;
@@ -85,7 +29,7 @@ export function analyzeTsHygiene(ctx: TargetAnalysisContext): readonly Diagnosti
   if (max_code_lines === undefined && max_test_lines === undefined) return diags;
 
   for (const file of ctx.files) {
-    const isTest = isTestFilePath(file.path, test_patterns);
+    const isTest = test_patterns.some((pat) => matchesGlobPattern(file.path, pat));
     const limit = isTest ? max_test_lines : max_code_lines;
     if (limit === undefined) continue;
     const lines = countLines(file.content);

@@ -1,0 +1,4 @@
+canon 0.5
+
+area canon_core
+  owns code "src/core/"

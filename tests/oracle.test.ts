@@ -1011,4 +1011,174 @@ law div_zero_in_body [reachable]
       rmSync(tmpDir, { recursive: true, force: true });
     }
   }, 15_000);
+
+  test('HIGH #1 & MEDIUM #4, #5, #6: nested option inference, transitive cross-area calls, nested temporal, and permutation laws', async () => {
+    const libSpec = `canon 0.5
+area lib
+
+enum Tier = low | high
+
+type PosScore = Int where self > 0
+
+record Tag {
+  tier: Tier
+  score: PosScore
+}
+
+rule helper_tag(t: Tag) -> Int
+  because "Unimported helper uses private Tier/PosScore/Tag types."
+  = match t.tier {
+    | low => t.score
+    | high => t.score * 10
+  }
+
+rule pub_fn(n: Int, flag: Bool) -> Int
+  because "Exported rule calls unimported lib::helper_tag."
+  = let s: PosScore = if flag then 4 else 3; let t = Tag { tier: if flag then high else low, score: s }; helper_tag(t) + n
+`;
+
+    const appSpec = `canon 0.5
+area app
+use lib::pub_fn
+
+state {
+  ok: Bool = true
+  items: List<Int> = [1, 2, 3]
+}
+
+rule classify(x: Option<Option<Int>>) -> Int
+  because "Classifies Option<Option<Int>> into distinct integers."
+  = match x {
+    | none => 0
+    | some(none) => 1
+    | some(some(let n)) => n
+  }
+
+rule branch_nested_opt(b: Bool) -> Int
+  because "HIGH #1: if-branch none vs some(some(7)) preserves boxed Option<Option<Int>>."
+  = let x = if b then none else some(some(7)); classify(x)
+
+rule list_nested_opt() -> List<Int>
+  because "HIGH #1: list literal [none, some(some(7))] preserves boxed Option<Option<Int>>."
+  = let xs = [none, some(some(7))]; [classify(x) for x in xs]
+
+rule cmp_some_none() -> Bool
+  because "HIGH #1: some(none) == none compares Option<Option<Int>> cleanly."
+  = some(none) == none
+
+rule call_pub(n: Int, flag: Bool) -> Int
+  because "Calls imported lib::pub_fn which transitively calls lib::helper_tag."
+  = pub_fn(n, flag)
+
+action set_ok(v: Bool)
+  because "Updates state.ok for temporal testing."
+{
+  state.ok := v
+}
+
+law nested_temporal [reachable]
+  because "MEDIUM #5: nested temporal once(historically(state.ok)) holds when initially true."
+{
+  once(historically(state.ok))
+}
+
+law perm_inv [reachable]
+  because "MEDIUM #6: permutation quantifier preserves length."
+{
+  for any p: permutation(state.items):
+    len(p) == len(state.items)
+}
+`;
+
+    const libParsed = parse(libSpec, 'lib.canon');
+    const appParsed = parse(appSpec, 'app.canon');
+    expect(libParsed.diagnostics).toEqual([]);
+    expect(appParsed.diagnostics).toEqual([]);
+
+    const checked = checkProgram([
+      { file: 'lib.canon', ast: libParsed.ast! },
+      { file: 'app.canon', ast: appParsed.ast! },
+    ]);
+    const errors = checked.diagnostics.filter((d) => d.severity === 'error');
+    expect(errors).toEqual([]);
+
+    const tmpDir = makeTempTestDir('oracle-medium-456');
+    try {
+      const appCode = generateOracleCode(checked.program.areas.get('app')!, checked.program);
+      const outFile = join(tmpDir, 'app.oracle.gen.ts');
+      writeFileSync(outFile, appCode, 'utf8');
+      runStrictTsc([outFile]);
+
+      const mod = await import(pathToFileURL(outFile).href);
+
+      // HIGH #1: nested Option<Option<Int>> across if, list_lit, and ==
+      expect(mod.branch_nested_opt(true)).toBe(0n);
+      expect(mod.branch_nested_opt(false)).toBe(7n);
+      expect(mod.list_nested_opt()).toEqual([0n, 7n]);
+      expect(mod.cmp_some_none()).toBe(false);
+
+      // MEDIUM #4: transitive cross-area rule call & unimported foreign types
+      expect(mod.call_pub(4n, false)).toBe(7n);
+      expect(mod.call_pub(4n, true)).toBe(44n);
+
+      // MEDIUM #5: nested temporal once(historically(state.ok))
+      const s0 = mod.createInitialState();
+      const mem0 = mod.initLawMemory(s0);
+      expect(mem0).toEqual([true, true]);
+      expect(mod.checkInitialLaws(s0, mem0)).toBeNull();
+
+      const step1 = mod.stepAction(s0, { action: 'set_ok', args: { v: false } });
+      const mem1 = mod.advanceLawMemory(mem0, step1.nextState);
+      expect(mem1).toEqual([false, true]);
+      expect(
+        mod.checkStepLaws(
+          s0,
+          { action: 'set_ok', args: { v: false } },
+          step1.nextState,
+          step1.outcome,
+          mem1,
+        ),
+      ).toBeNull();
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }, 15_000);
+
+  test('MEDIUM #6: permutation quantifier falsifies order-dependent property', async () => {
+    const spec = `canon 0.5
+area perm_fail
+
+state {
+  items: List<Int> = [1, 2, 3]
+}
+
+law order_sensitive [reachable]
+  because "Order-sensitive check must fail on non-identity permutation."
+{
+  for any p: permutation(state.items):
+    p == state.items
+}
+`;
+    const parsed = parse(spec, 'perm_fail.canon');
+    expect(parsed.diagnostics).toEqual([]);
+    const checked = checkProgram([{ file: 'perm_fail.canon', ast: parsed.ast! }]);
+    expect(checked.diagnostics).toEqual([]);
+
+    const tmpDir = makeTempTestDir('oracle-perm-fail');
+    try {
+      const code = generateOracleCode(checked.program.areas.get('perm_fail')!, checked.program);
+      const outFile = join(tmpDir, 'perm_fail.oracle.gen.ts');
+      writeFileSync(outFile, code, 'utf8');
+      runStrictTsc([outFile]);
+
+      const mod = await import(pathToFileURL(outFile).href);
+      const s0 = mod.createInitialState();
+      const fail = mod.checkInitialLaws(s0, mod.initLawMemory(s0));
+      expect(fail).not.toBeNull();
+      expect(fail.law).toBe('order_sensitive');
+      expect(fail.witness.p).toEqual([3n, 2n, 1n]);
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }, 15_000);
 });

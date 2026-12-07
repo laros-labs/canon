@@ -1,0 +1,253 @@
+import type {
+  AssumeDecl,
+  GridDecl,
+  GridRow,
+  IdentNode,
+  InvariantDecl,
+  Outcome,
+  Pattern,
+  RuleDecl,
+  SkipClause,
+  WhenClause,
+} from '../ast.ts';
+import { makeSpan } from '../diagnostics.ts';
+import { parseExpr } from './expr.ts';
+import { parseOutcome, parsePattern } from './patterns.ts';
+import type { ParserCursor } from './state.ts';
+import { parseParamList, parseTypeExpr } from './types.ts';
+
+export function parseSkipClause(p: ParserCursor): SkipClause {
+  const start = p.expectKw('skip').span.start;
+  p.expectKw('when');
+  const condition = parseExpr(p, true);
+  const becauseRes = p.expectBecause();
+  return {
+    condition,
+    because: becauseRes.because,
+    ...(becauseRes.decisions !== undefined ? { decisions: becauseRes.decisions } : {}),
+    span: makeSpan(start, becauseRes.endPos),
+  };
+}
+
+export function parseRuleDecl(p: ParserCursor): RuleDecl {
+  const start = p.expectKw('rule').span.start;
+  const name = p.expectIdent('snake', 'Rule name');
+  p.expectPunct('(');
+  const params = p.atPunct(')') ? [] : parseParamList(p);
+  p.expectPunct(')');
+  p.expectPunct('->');
+  const returnType = parseTypeExpr(p);
+
+  let byPriority = false;
+  if (p.matchKw('by')) {
+    p.expectKw('priority');
+    byPriority = true;
+  }
+
+  const becauseRes = p.expectBecause();
+
+  if (p.matchPunct('=')) {
+    const expr = parseExpr(p, true);
+    return {
+      kind: 'RuleDecl',
+      name,
+      params,
+      returnType,
+      byPriority,
+      because: becauseRes.because,
+      ...(becauseRes.decisions !== undefined ? { decisions: becauseRes.decisions } : {}),
+      body: { kind: 'expr', expr },
+      span: makeSpan(start, expr.span.end),
+    };
+  }
+
+  p.expectPunct('{');
+  const skips: SkipClause[] = [];
+  while (p.atKw('skip')) {
+    skips.push(parseSkipClause(p));
+  }
+  const whens: WhenClause[] = [];
+  while (p.atKw('when')) {
+    const wStart = p.advance().span.start;
+    const cond = parseExpr(p, true);
+    p.expectPunct('=>');
+    const outcome = parseOutcome(p);
+    whens.push({
+      condition: cond,
+      outcome,
+      span: makeSpan(wStart, outcome.span.end),
+    });
+  }
+  if (whens.length === 0) {
+    p.errorAt('E101', p.peek().span, 'Rule block requires at least one "when" clause.');
+  }
+  let otherwise: Outcome | undefined;
+  if (p.matchKw('otherwise')) {
+    const oTok = p.prev();
+    if (!byPriority) {
+      p.errorAt(
+        'E101',
+        oTok.span,
+        '"otherwise" is only allowed on rules declared with "by priority".',
+      );
+    }
+    p.expectPunct('=>');
+    otherwise = parseOutcome(p);
+  }
+  const end = p.expectPunct('}').span.end;
+  return {
+    kind: 'RuleDecl',
+    name,
+    params,
+    returnType,
+    byPriority,
+    because: becauseRes.because,
+    ...(becauseRes.decisions !== undefined ? { decisions: becauseRes.decisions } : {}),
+    body: {
+      kind: 'cases',
+      skips,
+      whens,
+      ...(otherwise !== undefined ? { otherwise } : {}),
+    },
+    span: makeSpan(start, end),
+  };
+}
+
+export function parseGridDecl(p: ParserCursor): GridDecl {
+  const start = p.expectKw('grid').span.start;
+  const name = p.expectIdent('snake', 'Grid name');
+  p.expectPunct('(');
+  const params = p.atPunct(')') ? [] : parseParamList(p);
+  p.expectPunct(')');
+  if (params.length === 0) {
+    p.errorAt('E106', name.span, 'Grid declaration requires at least one parameter.');
+  }
+  p.expectPunct('->');
+  const returnType = parseTypeExpr(p);
+  const becauseRes = p.expectBecause();
+  p.expectPunct('{');
+
+  const skips: SkipClause[] = [];
+  while (p.atKw('skip')) {
+    skips.push(parseSkipClause(p));
+  }
+
+  const headerStart = p.expectPunct('|').span.start;
+  const headerParams: IdentNode[] = [];
+  while (!p.atPunct('=>') && !p.atPunct('}') && !p.atEof()) {
+    const before = p.pos;
+    headerParams.push(p.expectIdent('snake', 'Grid header parameter'));
+    p.expectPunct('|');
+    if (p.pos === before) {
+      p.advance();
+    }
+  }
+  p.expectPunct('=>');
+  const outcomeLabel = p.expectIdent('snake', 'Grid outcome label');
+  const headerEnd = p.expectPunct('|').span.end;
+  const headerSpan = makeSpan(headerStart, headerEnd);
+
+  if (headerParams.length !== params.length) {
+    p.errorAt(
+      'E106',
+      headerSpan,
+      `Grid header has ${headerParams.length} parameter column(s), but grid declares ${params.length}.`,
+    );
+  } else {
+    for (let i = 0; i < params.length; i++) {
+      if (headerParams[i]!.name !== params[i]!.name.name) {
+        p.errorAt(
+          'E106',
+          headerParams[i]!.span,
+          `Grid header column ${i + 1} is "${headerParams[i]!.name}", expected "${params[i]!.name.name}".`,
+        );
+      }
+    }
+  }
+
+  const rows: GridRow[] = [];
+  while (p.atPunct('|')) {
+    const rStart = p.advance().span.start;
+    const patterns: Pattern[] = [];
+    while (!p.atPunct('=>') && !p.atPunct('}') && !p.atEof()) {
+      const before = p.pos;
+      patterns.push(parsePattern(p, true));
+      p.expectPunct('|');
+      if (p.pos === before) {
+        p.advance();
+      }
+    }
+    p.expectPunct('=>');
+    const outcome = parseOutcome(p);
+    const rEnd = p.expectPunct('|').span.end;
+    const rSpan = makeSpan(rStart, rEnd);
+    if (patterns.length !== params.length) {
+      p.errorAt(
+        'E106',
+        rSpan,
+        `Grid row has ${patterns.length} pattern cell(s), expected ${params.length}.`,
+      );
+    }
+    rows.push({ patterns, outcome, span: rSpan });
+  }
+
+  if (rows.length === 0) {
+    p.errorAt('E101', p.peek().span, 'Grid requires at least one row.');
+  }
+
+  const end = p.expectPunct('}').span.end;
+  return {
+    kind: 'GridDecl',
+    name,
+    params,
+    returnType,
+    because: becauseRes.because,
+    ...(becauseRes.decisions !== undefined ? { decisions: becauseRes.decisions } : {}),
+    skips,
+    headerParams,
+    outcomeLabel,
+    rows,
+    span: makeSpan(start, end),
+  };
+}
+
+export function parseAssumeDecl(p: ParserCursor): AssumeDecl {
+  const start = p.expectKw('assume').span.start;
+  const name = p.expectIdent('snake', 'Assume name');
+  const becauseRes = p.expectBecause();
+  p.expectPunct('{');
+  const expr = parseExpr(p, true);
+  const end = p.expectPunct('}').span.end;
+  return {
+    kind: 'AssumeDecl',
+    name,
+    because: becauseRes.because,
+    ...(becauseRes.decisions !== undefined ? { decisions: becauseRes.decisions } : {}),
+    expr,
+    span: makeSpan(start, end),
+  };
+}
+
+export function parseInvariantDecl(p: ParserCursor): InvariantDecl {
+  const start = p.expectKw('invariant').span.start;
+  const name = p.expectIdent('snake', 'Invariant name');
+  let inductive = false;
+  if (p.matchPunct('[')) {
+    p.expectKw('inductive');
+    p.expectPunct(']');
+    inductive = true;
+  }
+  const becauseRes = p.expectBecause();
+  p.expectPunct('{');
+  const expr = parseExpr(p, true);
+  const end = p.expectPunct('}').span.end;
+  return {
+    kind: 'InvariantDecl',
+    name,
+    inductive,
+    because: becauseRes.because,
+    ...(becauseRes.decisions !== undefined ? { decisions: becauseRes.decisions } : {}),
+    expr,
+    span: makeSpan(start, end),
+  };
+}

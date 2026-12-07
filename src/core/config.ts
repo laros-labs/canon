@@ -5,6 +5,16 @@
  * diff, and hooks share a single strongly-typed manifest contract.
  */
 
+import {
+  CanonConfigError,
+  isTomlTable,
+  parseTomlDocument,
+  type TomlTable,
+  type TomlValue,
+} from './toml.ts';
+
+export { CanonConfigError } from './toml.ts';
+
 export interface ProjectConfig {
   readonly spec_version: string;
   readonly specs_dir: string;
@@ -109,377 +119,6 @@ export const DEFAULT_CANON_CONFIG: CanonConfig = {
     require_decisions: false,
   },
 };
-
-export class CanonConfigError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'CanonConfigError';
-  }
-}
-
-class TomlFloatValue {
-  readonly value: number;
-  constructor(value: number) {
-    this.value = value;
-  }
-}
-
-type TomlValue = string | number | TomlFloatValue | boolean | readonly TomlValue[] | TomlTable;
-type TomlTable = { [key: string]: TomlValue };
-
-class TomlParser {
-  private pos = 0;
-  private line = 1;
-  private readonly src: string;
-
-  constructor(source: string) {
-    this.src = source.startsWith('\uFEFF') ? source.slice(1) : source;
-  }
-
-  parseDocument(): TomlTable {
-    const root = Object.create(null) as TomlTable;
-    let currentTable: TomlTable = root;
-    const seenHeaders = new Set<string>();
-
-    while (!this.eof()) {
-      this.skipWhitespaceAndComments(true);
-      if (this.eof()) break;
-
-      const ch = this.peek();
-      if (ch === '[') {
-        const headerPath = this.parseTableHeader();
-        const headerKey = headerPath.join('.');
-        if (seenHeaders.has(headerKey)) {
-          throw new CanonConfigError(`Duplicate TOML table header "[${headerKey}]" on line ${this.line}.`);
-        }
-        seenHeaders.add(headerKey);
-        currentTable = this.ensureTable(root, headerPath);
-        this.skipLineRest();
-        continue;
-      }
-
-      const keyPath = this.parseKeyPath();
-      this.skipSpaces();
-      this.expectChar('=');
-      this.skipSpaces();
-      const value = this.parseValue();
-      this.assignKeyPath(currentTable, keyPath, value);
-      this.skipLineRest();
-    }
-
-    return root;
-  }
-
-  private eof(): boolean {
-    return this.pos >= this.src.length;
-  }
-
-  private peek(offset = 0): string {
-    return this.src[this.pos + offset] ?? '';
-  }
-
-  private advance(): string {
-    const ch = this.src[this.pos] ?? '';
-    this.pos++;
-    if (ch === '\n') this.line++;
-    return ch;
-  }
-
-  private expectChar(expected: string): void {
-    if (this.peek() !== expected) {
-      throw new CanonConfigError(
-        `Invalid TOML on line ${this.line}: expected "${expected}", got "${this.peek() || 'EOF'}".`,
-      );
-    }
-    this.advance();
-  }
-
-  private skipSpaces(): void {
-    while (!this.eof()) {
-      const ch = this.peek();
-      if (ch === ' ' || ch === '\t') {
-        this.advance();
-      } else {
-        break;
-      }
-    }
-  }
-
-  private skipWhitespaceAndComments(skipNewlines: boolean): void {
-    while (!this.eof()) {
-      const ch = this.peek();
-      if (ch === ' ' || ch === '\t' || (skipNewlines && (ch === '\n' || ch === '\r'))) {
-        this.advance();
-      } else if (ch === '#') {
-        while (!this.eof() && this.peek() !== '\n') {
-          this.advance();
-        }
-      } else {
-        break;
-      }
-    }
-  }
-
-  private skipLineRest(): void {
-    this.skipSpaces();
-    if (this.peek() === '#') {
-      while (!this.eof() && this.peek() !== '\n') this.advance();
-    }
-    if (this.eof()) return;
-    if (this.peek() === '\r') this.advance();
-    if (this.peek() === '\n') {
-      this.advance();
-      return;
-    }
-    throw new CanonConfigError(
-      `Invalid TOML on line ${this.line}: unexpected trailing token "${this.peek()}".`,
-    );
-  }
-
-  private parseTableHeader(): string[] {
-    this.expectChar('[');
-    if (this.peek() === '[') {
-      throw new CanonConfigError(`Invalid TOML on line ${this.line}: array-of-tables [[...]] is not needed or supported; use key = [{ ... }].`);
-    }
-    const path = this.parseKeyPath();
-    this.skipSpaces();
-    this.expectChar(']');
-    return path;
-  }
-
-  private parseKeyPath(): string[] {
-    const parts: string[] = [];
-    while (true) {
-      this.skipSpaces();
-      parts.push(this.parseKeySegment());
-      this.skipSpaces();
-      if (this.peek() === '.') {
-        this.advance();
-        continue;
-      }
-      break;
-    }
-    return parts;
-  }
-
-  private parseKeySegment(): string {
-    const ch = this.peek();
-    if (ch === '"') return this.parseBasicString();
-    if (ch === "'") return this.parseLiteralString();
-    const start = this.pos;
-    while (!this.eof() && /[A-Za-z0-9_-]/.test(this.peek())) {
-      this.advance();
-    }
-    const key = this.src.slice(start, this.pos);
-    if (key.length === 0) {
-      throw new CanonConfigError(`Invalid TOML on line ${this.line}: expected key identifier.`);
-    }
-    return key;
-  }
-
-  private parseValue(): TomlValue {
-    this.skipSpaces();
-    const ch = this.peek();
-    if (ch === '"') return this.parseBasicString();
-    if (ch === "'") return this.parseLiteralString();
-    if (ch === '[') return this.parseArray();
-    if (ch === '{') return this.parseInlineTable();
-
-    const startLine = this.line;
-    const start = this.pos;
-    while (!this.eof() && !/[\s,\]}#]/.test(this.peek())) {
-      this.advance();
-    }
-    const raw = this.src.slice(start, this.pos);
-    if (raw === 'true') return true;
-    if (raw === 'false') return false;
-    if (/^[+-]?(?:0|[1-9](?:_?[0-9])*)$/.test(raw)) {
-      const n = Number(raw.replace(/_/g, ''));
-      if (!Number.isSafeInteger(n)) {
-        throw new CanonConfigError(`Invalid TOML on line ${startLine}: unsafe integer "${raw}".`);
-      }
-      return n;
-    }
-    if (/^[+-]?(?:0|[1-9](?:_?[0-9])*)\.[0-9](?:_?[0-9])*$/.test(raw)) {
-      return new TomlFloatValue(Number(raw.replace(/_/g, '')));
-    }
-    throw new CanonConfigError(`Invalid TOML value "${raw || this.peek()}" on line ${startLine}.`);
-  }
-
-  private parseBasicString(): string {
-    const startLine = this.line;
-    this.expectChar('"');
-    let out = '';
-    while (!this.eof()) {
-      const ch = this.advance();
-      if (ch === '"') return out;
-      if (ch === '\n') {
-        throw new CanonConfigError(`Unterminated string on line ${startLine}.`);
-      }
-      if (ch === '\\') {
-        if (this.eof()) {
-          throw new CanonConfigError(`Unterminated escape sequence on line ${startLine}.`);
-        }
-        const esc = this.advance();
-        switch (esc) {
-          case '"':
-            out += '"';
-            break;
-          case '\\':
-            out += '\\';
-            break;
-          case 'n':
-            out += '\n';
-            break;
-          case 'r':
-            out += '\r';
-            break;
-          case 't':
-            out += '\t';
-            break;
-          default:
-            throw new CanonConfigError(`Unsupported escape "\\${esc}" in TOML string on line ${startLine}.`);
-        }
-      } else {
-        out += ch;
-      }
-    }
-    throw new CanonConfigError(`Unterminated string starting on line ${startLine}.`);
-  }
-
-  private parseLiteralString(): string {
-    const startLine = this.line;
-    this.expectChar("'");
-    let out = '';
-    while (!this.eof()) {
-      const ch = this.advance();
-      if (ch === "'") return out;
-      if (ch === '\n') {
-        throw new CanonConfigError(`Unterminated literal string on line ${startLine}.`);
-      }
-      out += ch;
-    }
-    throw new CanonConfigError(`Unterminated literal string starting on line ${startLine}.`);
-  }
-
-  private parseArray(): readonly TomlValue[] {
-    const items: TomlValue[] = [];
-    this.expectChar('[');
-    while (true) {
-      this.skipWhitespaceAndComments(true);
-      if (this.eof()) {
-        throw new CanonConfigError(`Unterminated TOML array on line ${this.line}.`);
-      }
-      if (this.peek() === ']') {
-        this.advance();
-        return items;
-      }
-      items.push(this.parseValue());
-      this.skipWhitespaceAndComments(true);
-      if (this.peek() === ',') {
-        this.advance();
-        continue;
-      }
-      if (this.peek() === ']') {
-        this.advance();
-        return items;
-      }
-      throw new CanonConfigError(
-        `Invalid TOML array on line ${this.line}: expected "," or "]".`,
-      );
-    }
-  }
-
-  private parseInlineTable(): TomlTable {
-    const obj = Object.create(null) as TomlTable;
-    this.expectChar('{');
-    while (true) {
-      this.skipWhitespaceAndComments(true);
-      if (this.eof()) {
-        throw new CanonConfigError(`Unterminated TOML inline table on line ${this.line}.`);
-      }
-      if (this.peek() === '}') {
-        this.advance();
-        return obj;
-      }
-      const keyPath = this.parseKeyPath();
-      this.skipSpaces();
-      this.expectChar('=');
-      this.skipSpaces();
-      const val = this.parseValue();
-      this.assignKeyPath(obj, keyPath, val);
-      this.skipWhitespaceAndComments(true);
-      if (this.peek() === ',') {
-        this.advance();
-        continue;
-      }
-      if (this.peek() === '}') {
-        this.advance();
-        return obj;
-      }
-      throw new CanonConfigError(
-        `Invalid TOML inline table on line ${this.line}: expected "," or "}".`,
-      );
-    }
-  }
-
-  private assertSafeKey(seg: string, path: readonly string[]): void {
-    if (seg === '__proto__' || seg === 'constructor' || seg === 'prototype') {
-      throw new CanonConfigError(`Unsafe TOML key segment "${seg}" in "${path.join('.')}".`);
-    }
-  }
-
-  private ensureTable(root: TomlTable, path: readonly string[]): TomlTable {
-    let cur = root;
-    for (const seg of path) {
-      this.assertSafeKey(seg, path);
-      const existing = Object.hasOwn(cur, seg) ? cur[seg] : undefined;
-      if (existing === undefined) {
-        const next = Object.create(null) as TomlTable;
-        cur[seg] = next;
-        cur = next;
-      } else if (isTomlTable(existing)) {
-        cur = existing;
-      } else {
-        throw new CanonConfigError(`TOML key "${path.join('.')}" conflicts with a non-table value.`);
-      }
-    }
-    return cur;
-  }
-
-  private assignKeyPath(root: TomlTable, path: readonly string[], value: TomlValue): void {
-    let cur = root;
-    for (let i = 0; i < path.length - 1; i++) {
-      const seg = path[i]!;
-      this.assertSafeKey(seg, path);
-      const existing = Object.hasOwn(cur, seg) ? cur[seg] : undefined;
-      if (existing === undefined) {
-        const next = Object.create(null) as TomlTable;
-        cur[seg] = next;
-        cur = next;
-      } else if (isTomlTable(existing)) {
-        cur = existing;
-      } else {
-        throw new CanonConfigError(`TOML dotted key "${path.join('.')}" conflicts with non-table.`);
-      }
-    }
-    const leaf = path[path.length - 1]!;
-    this.assertSafeKey(leaf, path);
-    if (Object.hasOwn(cur, leaf)) {
-      throw new CanonConfigError(`Duplicate TOML key "${path.join('.')}".`);
-    }
-    cur[leaf] = value;
-  }
-}
-
-function isTomlTable(val: TomlValue | undefined): val is TomlTable {
-  return (
-    typeof val === 'object' &&
-    val !== null &&
-    !Array.isArray(val) &&
-    !(val instanceof TomlFloatValue)
-  );
-}
 
 function asTable(val: TomlValue | undefined, name: string): TomlTable {
   if (val === undefined) return {};
@@ -593,8 +232,27 @@ function assertKnownKeys(
   }
 }
 
+function parseRuleArray<T>(
+  rawVal: TomlValue | undefined,
+  fieldPath: string,
+  allowedKeys: ReadonlySet<string>,
+  mapRule: (table: TomlTable, itemPath: string) => T,
+): T[] {
+  if (rawVal === undefined) return [];
+  if (!Array.isArray(rawVal)) {
+    throw new CanonConfigError(`Expected "${fieldPath}" to be an array of inline tables.`);
+  }
+  return rawVal.map((item, i) => {
+    const itemPath = `${fieldPath}[${i}]`;
+    const ruleT = asTable(item, itemPath);
+    assertKnownKeys(ruleT, allowedKeys, itemPath);
+    return mapRule(ruleT, itemPath);
+  });
+}
+
+/** Parse and validate a `canon.toml` manifest string into a `CanonConfig`. */
 export function parseCanonConfig(source: string): CanonConfig {
-  const raw = new TomlParser(source).parseDocument();
+  const raw = parseTomlDocument(source);
   assertKnownKeys(raw, ALLOWED_ROOT_KEYS, '');
 
   const projT = asTable(raw.project, 'project');
@@ -625,7 +283,7 @@ export function parseCanonConfig(source: string): CanonConfig {
   assertKnownKeys(verT, ALLOWED_VERIFICATION_KEYS, 'verification');
   const solverRaw = asString(verT.alloy_solver, 'verification.alloy_solver', DEFAULT_CANON_CONFIG.verification.alloy_solver);
   if (solverRaw !== 'sat4j' && solverRaw !== 'minisat') {
-    throw new CanonConfigError(`Invalid "verification.alloy_solver": expected "sat4j" or "minisat".`);
+    throw new CanonConfigError('Invalid "verification.alloy_solver": expected "sat4j" or "minisat".');
   }
   const adaptersRaw = asTable(verT.adapters, 'verification.adapters');
   const adapters: Record<string, AdapterVerificationConfig> = {};
@@ -654,40 +312,16 @@ export function parseCanonConfig(source: string): CanonConfig {
 
   const bndT = asTable(raw.boundaries, 'boundaries');
   assertKnownKeys(bndT, ALLOWED_BOUNDARIES_KEYS, 'boundaries');
-  const onlyInRaw = bndT.only_in;
-  const onlyIn: OnlyInBoundaryRule[] = [];
-  if (onlyInRaw !== undefined) {
-    if (!Array.isArray(onlyInRaw)) {
-      throw new CanonConfigError('Expected "boundaries.only_in" to be an array of inline tables.');
-    }
-    for (let i = 0; i < onlyInRaw.length; i++) {
-      const ruleT = asTable(onlyInRaw[i], `boundaries.only_in[${i}]`);
-      assertKnownKeys(ruleT, ALLOWED_ONLY_IN_KEYS, `boundaries.only_in[${i}]`);
-      onlyIn.push({
-        packages: asStringArray(ruleT.packages, `boundaries.only_in[${i}].packages`, []),
-        folders: asStringArray(ruleT.folders, `boundaries.only_in[${i}].folders`, []),
-      });
-    }
-  }
-  const bannedRaw = bndT.banned_calls;
-  const bannedCalls: BannedCallRule[] = [];
-  if (bannedRaw !== undefined) {
-    if (!Array.isArray(bannedRaw)) {
-      throw new CanonConfigError('Expected "boundaries.banned_calls" to be an array of inline tables.');
-    }
-    for (let i = 0; i < bannedRaw.length; i++) {
-      const ruleT = asTable(bannedRaw[i], `boundaries.banned_calls[${i}]`);
-      assertKnownKeys(ruleT, ALLOWED_BANNED_CALLS_KEYS, `boundaries.banned_calls[${i}]`);
-      bannedCalls.push({
-        folders: asStringArray(ruleT.folders, `boundaries.banned_calls[${i}].folders`, []),
-        patterns: asStringArray(ruleT.patterns, `boundaries.banned_calls[${i}].patterns`, []),
-      });
-    }
-  }
   const boundaries: BoundariesConfig = {
     siblings_isolated: asStringArray(bndT.siblings_isolated, 'boundaries.siblings_isolated', []),
-    only_in: onlyIn,
-    banned_calls: bannedCalls,
+    only_in: parseRuleArray(bndT.only_in, 'boundaries.only_in', ALLOWED_ONLY_IN_KEYS, (ruleT, p) => ({
+      packages: asStringArray(ruleT.packages, `${p}.packages`, []),
+      folders: asStringArray(ruleT.folders, `${p}.folders`, []),
+    })),
+    banned_calls: parseRuleArray(bndT.banned_calls, 'boundaries.banned_calls', ALLOWED_BANNED_CALLS_KEYS, (ruleT, p) => ({
+      folders: asStringArray(ruleT.folders, `${p}.folders`, []),
+      patterns: asStringArray(ruleT.patterns, `${p}.patterns`, []),
+    })),
   };
 
   const hygT = asTable(raw.hygiene, 'hygiene');

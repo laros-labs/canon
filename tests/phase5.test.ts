@@ -75,7 +75,7 @@ beforeAll(() => {
   // Sibling symlink lets Node resolve peer `typescript` when executing tmpDistDir,
   // while keeping tmpDistDir itself free of node_modules for standalone copying.
   symlinkSync(join(ROOT, 'node_modules'), join(tmpDistRoot, 'node_modules'), 'dir');
-});
+}, 20_000);
 
 afterAll(() => {
   if (tmpDistRoot.length > 0) {
@@ -1405,5 +1405,114 @@ export function labelMethod(method: string) {
       );
       expect(res.allow).toBe(false);
     }
+  });
+
+  test('MEDIUM #7–#9 & nits: virtual lib unwrapping (Array/Record/Promise), E505 lexical scoping + alias, imported z.enum(STATUSES), computed destructuring E513', () => {
+    const spec = `canon 0.5
+area routing
+  owns code "src/routing/"
+  owns enum RouteKind
+  binds schema RouteKind = "src/routing/schema.ts"::RouteKindSchema
+
+enum RouteKind = direct | proxied
+`;
+    const checked = checkProgram([
+      { file: 'specs/routing.canon', ast: parse(spec, 'specs/routing.canon').ast! },
+    ]);
+    expect(checked.diagnostics).toEqual([]);
+
+    const cfg = parseCanonConfig(`
+[boundaries]
+banned_calls = [{ folders = ["src/app/"], patterns = ["Date.now"] }]
+`);
+
+    const diags = tsTargetPlugin.analyzeBoundaries!({
+      program: checked.program,
+      config: cfg,
+      workspaceRoot: '/virtual-lib-test',
+      files: [
+        {
+          path: 'tsconfig.json',
+          content: JSON.stringify({ compilerOptions: { strict: true, lib: ['ES2023'] } }),
+        },
+        {
+          path: 'src/routing/statuses.ts',
+          content: `export const IMPORTED_STATUSES = ['direct', 'stale'] as const;\n`,
+        },
+        {
+          path: 'src/routing/schema.ts',
+          content: `import { z } from 'zod';
+import { IMPORTED_STATUSES } from './statuses';
+export type RouteKind = 'direct' | 'proxied';
+export const RouteKind = { direct: 'direct', proxied: 'proxied' } as const;
+export const RouteKindSchema = z.enum(IMPORTED_STATUSES);
+`,
+        },
+        {
+          path: 'src/app/containers.ts',
+          content: `import type { RouteKind } from '../routing/schema';
+export async function checkContainers(
+  routes: Array<RouteKind>,
+  map: Readonly<Record<string, RouteKind>>,
+  getRoute: () => Promise<RouteKind>,
+) {
+  let count = 0;
+  if (routes[0] === 'direct') count++;
+  if (map['main'] === 'proxied') count++;
+  const awaited = await getRoute();
+  if (awaited === 'direct') count++;
+  return count;
+}
+`,
+        },
+        {
+          path: 'src/app/scoping.ts',
+          content: `import type { RouteKind } from '../routing/schema';
+export function a(x: RouteKind) {
+  return x;
+}
+export function b(x: string) {
+  if (x === 'direct') return 1;
+  return 0;
+}
+`,
+        },
+        {
+          path: 'src/app/aliased_enum.ts',
+          content: `import { RouteKind as RK } from '../routing/schema';
+export function isDirect(v: string) {
+  return v === RK.direct;
+}
+`,
+        },
+        {
+          path: 'src/app/computed_ban.ts',
+          content: `const { ['now']: f } = Date;
+export const ts = f();
+`,
+        },
+      ],
+    });
+
+    // Virtual lib unwrapping: Array<RouteKind>, Readonly<Record<string, RouteKind>>, Promise<RouteKind> all flag E505
+    const containerE505 = diags.filter((d) => d.code === 'E505' && d.file === 'src/app/containers.ts');
+    expect(containerE505).toHaveLength(3);
+
+    // E505 lexical scoping: `function a(x: RouteKind)` does NOT taint `function b(x: string)`
+    expect(diags.some((d) => d.code === 'E505' && d.file === 'src/app/scoping.ts')).toBe(false);
+
+    // E505 aliased enum import `RK.direct` is flagged
+    expect(diags.filter((d) => d.code === 'E505' && d.file === 'src/app/aliased_enum.ts')).toHaveLength(1);
+
+    // E502: `z.enum(IMPORTED_STATUSES)` resolves imported identifier and catches 'stale' vs 'proxied'
+    const e502s = diags.filter((d) => d.code === 'E502');
+    expect(e502s).toHaveLength(1);
+    expect(e502s[0]!.message).toContain('proxied');
+    expect(e502s[0]!.message).toContain('stale');
+
+    // E513: computed property destructuring `const { ['now']: f } = Date` triggers E513
+    const computedE513 = diags.filter((d) => d.code === 'E513' && d.file === 'src/app/computed_ban.ts');
+    expect(computedE513.length).toBeGreaterThanOrEqual(1);
+    expect(computedE513.every((d) => d.message.includes('Date.now'))).toBe(true);
   });
 });

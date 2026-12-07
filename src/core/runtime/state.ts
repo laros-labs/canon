@@ -1,0 +1,155 @@
+import type { Span } from '../diagnostics.ts';
+import type { AreaEnv, ProgramEnv } from '../env.ts';
+import { defaultPlaceholderValue, enumerateFiniteValues } from '../eval/enumerate.ts';
+import { evalIrExpr, evalPureExpr } from '../eval/ir-exec.ts';
+import { checkValueMatchesType as checkValueMatchesTypeWithEval, type EvalRefinementExprFn } from '../eval/refinement.ts';
+import type { CanonValue, StateReaderHooks } from '../eval/values.ts';
+import { getOrLowerArea } from '../ir/lower.ts';
+import type { IrArea, IrCreateField } from '../ir/types.ts';
+import { formatSemType, unwrapType, type SemType } from '../types.ts';
+import {
+  findDanglingEntityHandle,
+  makeStateReaderHooks,
+  type RuntimeEntityPool,
+  type RuntimeState,
+  type TentativeInstance,
+} from './types.ts';
+
+export function cloneRuntimeState(s: RuntimeState): RuntimeState {
+  const entities = new Map<string, RuntimeEntityPool>();
+  for (const [k, pool] of s.entities) {
+    const live = new Map<number, Map<string, CanonValue>>();
+    for (const [id, fields] of pool.live) live.set(id, new Map(fields));
+    entities.set(k, { bound: pool.bound, nextId: pool.nextId, live });
+  }
+  return { atoms: s.atoms, atomFields: s.atomFields, entities, state: new Map(s.state) };
+}
+
+const evalRefinementExpr: EvalRefinementExprFn = (expr, ownerArea, program, selfVal, stateReader) =>
+  evalPureExpr(expr, new Map(), ownerArea, program, selfVal, 0, { kind: 'bool' }, stateReader);
+
+/** Validates a runtime `CanonValue` against `type` (including dynamic refinements & live entities). */
+export function checkValueMatchesType(
+  val: CanonValue,
+  type: SemType,
+  area: AreaEnv,
+  program: ProgramEnv,
+  stateReader?: StateReaderHooks,
+  state?: RuntimeState,
+): { ok: true } | { ok: false; message: string } {
+  return checkValueMatchesTypeWithEval(val, type, area, program, stateReader, state, evalRefinementExpr);
+}
+
+/** Initializes the runtime state for `area` by populating atom/entity pools and Core IR state initializers. */
+export function createRuntimeInitialState(
+  area: AreaEnv,
+  program: ProgramEnv,
+): { readonly state: RuntimeState } | { readonly error: { code: 'E407'; message: string; span: Span } } {
+  const atoms = new Map<string, readonly CanonValue[]>();
+  const atomFields = new Map<string, Map<number, ReadonlyMap<string, CanonValue>>>();
+  const entities = new Map<string, RuntimeEntityPool>();
+  const stateMap = new Map<string, CanonValue>();
+
+  for (const tEntry of area.types.values()) {
+    const u = unwrapType(tEntry.semType);
+    if (u.kind === 'atom' && tEntry.area === area.areaName) {
+      const bound = tEntry.decl.kind === 'AtomDecl' && tEntry.decl.bound !== undefined ? Math.max(1, Number(tEntry.decl.bound.value)) : 3;
+      const handles: CanonValue[] = [];
+      const fMap = new Map<number, ReadonlyMap<string, CanonValue>>();
+      for (let i = 1; i <= bound; i++) {
+        handles.push({ kind: 'handle', entityKind: u.name, id: i });
+        const instFields = new Map<string, CanonValue>();
+        for (const [fName, fType] of u.fields) {
+          const finite = enumerateFiniteValues(fType, area, program, { allowOpaqueLeaf: false, maxSize: 16 });
+          const picked = finite !== null && finite.length > 0
+            ? finite[(i - 1) % finite.length]!
+            : defaultPlaceholderValue(fType, area, program) ?? { kind: 'opaque', typeLabel: formatSemType(fType) };
+          instFields.set(fName, picked);
+        }
+        fMap.set(i, instFields);
+      }
+      atoms.set(u.name, handles);
+      atomFields.set(u.name, fMap);
+    } else if (u.kind === 'entity' && tEntry.area === area.areaName) {
+      const bound = tEntry.decl.kind === 'EntityDecl' && tEntry.decl.bound !== undefined ? Math.max(1, Number(tEntry.decl.bound.value)) : 3;
+      entities.set(u.name, { bound, nextId: 1, live: new Map() });
+    }
+  }
+
+  const irArea = getOrLowerArea(area, program);
+  for (const sField of irArea.stateFields) {
+    try {
+      const val = evalIrExpr(sField.init, new Map(), irArea, area, program, undefined, 0, undefined, sField.type);
+      const valid = checkValueMatchesType(val, sField.type, area, program);
+      if (!valid.ok) {
+        return { error: { code: 'E407', message: `Initial value of state.${sField.name} violates type/refinement: ${valid.message}`, span: sField.span } };
+      }
+      stateMap.set(sField.name, val);
+    } catch (err) {
+      return { error: { code: 'E407', message: `Cannot evaluate initial value of state.${sField.name}: ${err instanceof Error ? err.message : String(err)}`, span: sField.span } };
+    }
+  }
+  return { state: { atoms, atomFields, entities, state: stateMap } };
+}
+
+/** Validates all state fields and live entity fields in `state` for dangling handles and refinements. */
+export function validatePostState(
+  state: RuntimeState,
+  area: AreaEnv,
+  program: ProgramEnv,
+): { ok: true } | { ok: false; message: string } {
+  const hooks = makeStateReaderHooks(state, area);
+  for (const [fName, sEntry] of area.stateFields) {
+    const val = state.state.get(fName)!;
+    const dangling = findDanglingEntityHandle(val, area, state);
+    if (dangling !== null) return { ok: false, message: `Dangling entity reference ${dangling.entityKind}#${dangling.id} stored in state.${fName}.` };
+    const valid = checkValueMatchesType(val, sEntry.type, area, program, hooks, state);
+    if (!valid.ok) return { ok: false, message: `state.${fName}: ${valid.message}` };
+  }
+  for (const [entName, pool] of state.entities) {
+    const tEntry = area.types.get(entName);
+    if (tEntry === undefined) continue;
+    const entSem = unwrapType(tEntry.semType);
+    if (entSem.kind !== 'entity') continue;
+    for (const [id, fields] of pool.live) {
+      for (const [fName, fInfo] of entSem.fields) {
+        const val = fields.get(fName);
+        if (val === undefined) return { ok: false, message: `Missing field ${entName}#${id}.${fName}.` };
+        const dangling = findDanglingEntityHandle(val, area, state);
+        if (dangling !== null) return { ok: false, message: `Dangling entity reference ${dangling.entityKind}#${dangling.id} stored in ${entName}#${id}.${fName}.` };
+        const valid = checkValueMatchesType(val, fInfo.type, area, program, hooks, state);
+        if (!valid.ok) return { ok: false, message: `${entName}#${id}.${fName}: ${valid.message}` };
+      }
+    }
+  }
+  return { ok: true };
+}
+
+/** Evaluates a Core IR `create` expression into a tentative entity instance. */
+export function evalIrCreateExpr(
+  entityName: string,
+  createFields: readonly IrCreateField[],
+  span: Span,
+  nextIdOffset: Map<string, number>,
+  env: ReadonlyMap<string, CanonValue>,
+  irArea: IrArea,
+  area: AreaEnv,
+  program: ProgramEnv,
+  state: RuntimeState,
+  hooks: StateReaderHooks,
+): { instance: TentativeInstance } | { error: string } {
+  const pool = state.entities.get(entityName);
+  const tEntry = area.types.get(entityName);
+  const entSem = tEntry !== undefined ? unwrapType(tEntry.semType) : undefined;
+  if (pool === undefined || entSem === undefined || entSem.kind !== 'entity') {
+    return { error: `Unknown entity "${entityName}" in create.` };
+  }
+  const offset = nextIdOffset.get(entityName) ?? 0;
+  const id = pool.nextId + offset;
+  nextIdOffset.set(entityName, offset + 1);
+  const fields = new Map<string, CanonValue>();
+  for (const init of createFields) {
+    fields.set(init.name, evalIrExpr(init.value, env, irArea, area, program, undefined, 0, hooks, init.fieldType));
+  }
+  return { instance: { entityKind: entityName, id, fields, span } };
+}

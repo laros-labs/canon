@@ -1,0 +1,5 @@
+canon 0.5
+
+area canon_cli
+  owns code "src/cli/"
+  imports only canon_core, canon_targets

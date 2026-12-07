@@ -1,0 +1,69 @@
+/**
+ * Pure POSIX path normalization, folder-prefix matching, and glob utilities shared
+ * across `src/core/`, `src/targets/`, and `src/cli/` (zero `node:` / `bun:` imports).
+ */
+
+export function toPosixPath(p: string): string {
+  return p.replaceAll('\\', '/').replace(/^(?:\.\/)+/, '').replace(/\/+/g, '/');
+}
+
+export function normalizeFolderPrefix(raw: string): string {
+  const clean = toPosixPath(raw).replace(/\/+$/, '');
+  if (clean === '.' || clean === '') return '';
+  return `${clean}/`;
+}
+
+export function matchesFolderPrefix(filePath: string, folder: string): boolean {
+  const cleanFile = toPosixPath(filePath);
+  const cleanFolder = toPosixPath(folder).replace(/\/+$/, '');
+  if (cleanFolder === '' || cleanFolder === '.') return true;
+  return cleanFile === cleanFolder || cleanFile.startsWith(`${cleanFolder}/`);
+}
+
+export function globToRegExp(glob: string): RegExp {
+  const clean = toPosixPath(glob);
+  let regexStr = '^';
+  let i = 0;
+  while (i < clean.length) {
+    if (clean[i] === '*' && clean[i + 1] === '*') {
+      if (clean[i + 2] === '/') {
+        regexStr += '(?:.*/)?';
+        i += 3;
+      } else {
+        regexStr += '.*';
+        i += 2;
+      }
+    } else if (clean[i] === '*') {
+      regexStr += '[^/]*';
+      i += 1;
+    } else if (clean[i] === '?') {
+      regexStr += '[^/]';
+      i += 1;
+    } else {
+      regexStr += clean[i]!.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+      i += 1;
+    }
+  }
+  regexStr += '$';
+  return new RegExp(regexStr);
+}
+
+export function matchesGlobPattern(filePath: string, pattern: string): boolean {
+  const norm = toPosixPath(filePath);
+  const base = norm.split('/').pop() ?? norm;
+  const clean = toPosixPath(pattern);
+  if (clean.length === 0) return false;
+  const hasWildcard = clean.includes('*') || clean.includes('?');
+  if (!hasWildcard) {
+    if (clean.endsWith('/')) {
+      const dir = clean.replace(/\/+$/, '');
+      return norm.startsWith(`${dir}/`) || norm.includes(`/${dir}/`);
+    }
+    if (!clean.includes('/')) {
+      return norm.includes(clean);
+    }
+  }
+  const re = globToRegExp(clean);
+  if (re.test(norm)) return true;
+  return !clean.includes('/') && re.test(base);
+}

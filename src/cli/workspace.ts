@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { join, posix as pathPosix, relative, resolve } from 'node:path';
+import { dirname, join, posix as pathPosix, relative, resolve } from 'node:path';
 import {
   DEFAULT_CANON_CONFIG,
   parseCanonConfig,
@@ -8,96 +8,97 @@ import {
   type ChangedSourceFile,
   type SourceFileInput,
 } from '../core/index.ts';
+import { toPosixPath } from '../core/paths.ts';
 
 function toPosixRel(p: string): string {
-  const clean = p.replaceAll('\\', '/').replace(/^(?:\.\/)+/, '').replace(/\/+$/, '');
+  const clean = toPosixPath(p).replace(/\/+$/, '');
   return clean === '.' ? '' : clean;
 }
 
-function normalizeSkipDir(dir: string): string {
-  return toPosixRel(dir);
-}
+export type CliWorkspaceConfig =
+  | {
+      readonly ok: true;
+      readonly config: CanonConfig;
+      readonly hasConfigFile: boolean;
+      readonly workspaceRoot: string;
+      readonly restArgs: readonly string[];
+    }
+  | {
+      readonly ok: false;
+      readonly error: string;
+      readonly isConfigParseError: boolean;
+      readonly workspaceRoot: string;
+      readonly restArgs: readonly string[];
+    };
 
 /**
  * Extracts `--config <path>` from CLI args and loads `canon.toml` (falling back
  * to {@link DEFAULT_CANON_CONFIG} if absent unless `--config` was explicitly passed).
  */
-export function resolveWorkspaceConfig(
-  args: readonly string[],
-  cwd: string,
-):
-  | {
-      readonly ok: true;
-      readonly config: CanonConfig;
-      readonly hasConfigFile: boolean;
-      readonly restArgs: readonly string[];
-    }
-  | { readonly ok: false; readonly error: string } {
+export function resolveCliWorkspaceConfig(args: readonly string[], cwd: string): CliWorkspaceConfig {
   let explicitPath: string | undefined;
+  let flagError: string | undefined;
   const restArgs: string[] = [];
 
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     if (arg === '--config') {
       const next = args[++i];
-      if (next === undefined || next.startsWith('-')) {
-        return { ok: false, error: '"--config" requires a file path' };
-      }
-      explicitPath = next;
+      if (next === undefined || next.startsWith('-')) flagError ??= '"--config" requires a file path';
+      else explicitPath = next;
     } else if (arg.startsWith('--config=')) {
       const val = arg.slice('--config='.length);
-      if (val.length === 0) {
-        return { ok: false, error: '"--config=" requires a non-empty file path' };
-      }
-      explicitPath = val;
+      if (val.length === 0) flagError ??= '"--config=" requires a non-empty file path';
+      else explicitPath = val;
     } else {
       restArgs.push(arg);
     }
   }
 
+  const fail = (error: string, isConfigParseError = false, workspaceRoot = cwd): CliWorkspaceConfig => ({
+    ok: false,
+    error,
+    isConfigParseError,
+    workspaceRoot,
+    restArgs,
+  });
+
+  if (flagError !== undefined) return fail(flagError);
+
   const targetPath = explicitPath !== undefined ? resolve(cwd, explicitPath) : resolve(cwd, 'canon.toml');
   if (!existsSync(targetPath)) {
-    if (explicitPath !== undefined) {
-      return { ok: false, error: `Config file not found: "${explicitPath}"` };
-    }
-    return { ok: true, config: DEFAULT_CANON_CONFIG, hasConfigFile: false, restArgs };
+    if (explicitPath !== undefined) return fail(`Config file not found: "${explicitPath}"`);
+    return { ok: true, config: DEFAULT_CANON_CONFIG, hasConfigFile: false, workspaceRoot: cwd, restArgs };
   }
 
+  const workspaceRoot = dirname(targetPath);
   try {
-    const raw = readFileSync(targetPath, 'utf8');
-    const config = parseCanonConfig(raw);
-    return { ok: true, config, hasConfigFile: true, restArgs };
+    const config = parseCanonConfig(readFileSync(targetPath, 'utf8'));
+    return { ok: true, config, hasConfigFile: true, workspaceRoot, restArgs };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    return { ok: false, error: `Failed to parse config "${targetPath}": ${msg}` };
+    return fail(`Failed to parse config "${targetPath}": ${msg}`, true, workspaceRoot);
   }
 }
 
-/**
- * Recursively discovers sorted `.canon` files inside `specsDir` relative to `cwd`.
- */
+/** Recursively discovers sorted `.canon` files inside `specsDir` relative to `cwd`. */
 export function discoverCanonFiles(cwd: string, specsDir: string): string[] {
   const root = resolve(cwd, specsDir);
   if (!existsSync(root)) return [];
   const out: string[] = [];
 
   const walk = (absDir: string, relDir: string): void => {
-    const entries = readdirSync(absDir, { withFileTypes: true }).sort((a, b) =>
-      a.name.localeCompare(b.name),
-    );
+    const entries = readdirSync(absDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of entries) {
       if (entry.name === 'node_modules' || entry.name === '.git' || entry.name === 'dist') continue;
       const abs = join(absDir, entry.name);
       const rel = relDir === '' ? entry.name : pathPosix.join(relDir, entry.name);
-      if (entry.isDirectory()) {
-        walk(abs, rel);
-      } else if (entry.isFile() && entry.name.endsWith('.canon')) {
-        out.push(rel);
-      }
+      if (entry.isDirectory()) walk(abs, rel);
+      else if (entry.isFile() && entry.name.endsWith('.canon')) out.push(rel);
     }
   };
 
-  walk(root, toPosixRel(specsDir).replace(/\/+$/, ''));
+  walk(root, toPosixRel(specsDir));
   return out;
 }
 
@@ -107,14 +108,12 @@ export function discoverCanonFiles(cwd: string, specsDir: string): string[] {
  */
 export function collectWorkspaceTsFiles(cwd: string, genDir: string): SourceFileInput[] {
   const out: SourceFileInput[] = [];
-  const skipPrefix = normalizeSkipDir(genDir);
+  const skipPrefix = toPosixRel(genDir);
 
   const walk = (absDir: string, relDir: string): void => {
     let entries;
     try {
-      entries = readdirSync(absDir, { withFileTypes: true }).sort((a, b) =>
-        a.name.localeCompare(b.name),
-      );
+      entries = readdirSync(absDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
     } catch {
       return;
     }
@@ -129,9 +128,7 @@ export function collectWorkspaceTsFiles(cwd: string, genDir: string): SourceFile
       }
       const abs = join(absDir, entry.name);
       const rel = relDir === '' ? entry.name : pathPosix.join(relDir, entry.name);
-      if (skipPrefix !== '' && (rel === skipPrefix || rel.startsWith(`${skipPrefix}/`))) {
-        continue;
-      }
+      if (skipPrefix !== '' && (rel === skipPrefix || rel.startsWith(`${skipPrefix}/`))) continue;
       if (entry.isDirectory()) {
         walk(abs, rel);
       } else if (entry.isFile() && /\.(ts|tsx|mts|cts)$/.test(entry.name) && !entry.name.endsWith('.d.ts')) {
@@ -150,14 +147,8 @@ export function collectWorkspaceTsFiles(cwd: string, genDir: string): SourceFile
 
 export function runGit(cwd: string, args: readonly string[]): { ok: boolean; stdout: string; stderr: string } {
   const proc = spawnSync('git', args, { cwd, encoding: 'utf8' });
-  if (proc.error) {
-    return { ok: false, stdout: '', stderr: proc.error.message };
-  }
-  return {
-    ok: proc.status === 0,
-    stdout: proc.stdout ?? '',
-    stderr: (proc.stderr ?? '').trim(),
-  };
+  if (proc.error) return { ok: false, stdout: '', stderr: proc.error.message };
+  return { ok: proc.status === 0, stdout: proc.stdout ?? '', stderr: (proc.stderr ?? '').trim() };
 }
 
 export function resolveGitTopLevel(cwd: string): string | null {
@@ -206,16 +197,13 @@ export function readGitCanonSpecs(
   const tree = runGit(repoRoot, ['ls-tree', '-r', '-z', '--name-only', ref]);
   if (!tree.ok) return { files: [] };
   const allPaths = tree.stdout.split('\0').filter((p) => p.length > 0 && p.endsWith('.canon'));
-  const cleanDir = toRepoRelativePrefix(cwd, repoRoot, normalizeSkipDir(specsDir) || '.');
-  const selected =
-    cleanDir !== '' ? allPaths.filter((p) => p.startsWith(`${cleanDir}/`)) : allPaths;
+  const cleanDir = toRepoRelativePrefix(cwd, repoRoot, toPosixRel(specsDir) || '.');
+  const selected = cleanDir !== '' ? allPaths.filter((p) => p.startsWith(`${cleanDir}/`)) : allPaths;
 
   const files: SourceFileInput[] = [];
   for (const repoRel of selected.sort()) {
     const show = runGit(repoRoot, ['show', `${ref}:${repoRel}`]);
-    if (show.ok) {
-      files.push({ path: fromRepoRelToCwd(cwd, repoRoot, repoRel), content: show.stdout });
-    }
+    if (show.ok) files.push({ path: fromRepoRelToCwd(cwd, repoRoot, repoRel), content: show.stdout });
   }
   return { files };
 }
@@ -232,13 +220,11 @@ export function readChangedTsFiles(cwd: string, baseRef: string, genDir: string)
   const repoPaths = new Set<string>();
   for (const raw of [diffRes.stdout, untrackedRes.stdout]) {
     for (const p of raw.split('\0')) {
-      if (p.length > 0 && /\.(ts|tsx|mts|cts)$/.test(p) && !p.endsWith('.d.ts')) {
-        repoPaths.add(p);
-      }
+      if (p.length > 0 && /\.(ts|tsx|mts|cts)$/.test(p) && !p.endsWith('.d.ts')) repoPaths.add(p);
     }
   }
 
-  const skipPrefix = toRepoRelativePrefix(cwd, repoRoot, normalizeSkipDir(genDir) || '.');
+  const skipPrefix = toRepoRelativePrefix(cwd, repoRoot, toPosixRel(genDir) || '.');
   const changed: ChangedSourceFile[] = [];
   for (const repoRel of [...repoPaths].sort()) {
     if (skipPrefix !== '' && (repoRel === skipPrefix || repoRel.startsWith(`${skipPrefix}/`))) continue;
