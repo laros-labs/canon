@@ -45,7 +45,7 @@ function advanceShellQuote(ch: string, st: QuoteState): boolean {
 }
 
 /** Tokenize a single shell command segment respecting quotes and backslash escapes. */
-export function tokenizeSegment(seg: string): string[] {
+function tokenizeSegment(seg: string): string[] {
   const tokens: string[] = [];
   let cur = '';
   let inToken = false;

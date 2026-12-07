@@ -12,10 +12,9 @@ import {
   buildParamEnv,
   forEachTuple,
   formatTupleWitness,
-  formatUncoveredSuffix,
+  formatUncoveredWitnesses,
   hasPriorErrorInSpan,
   MAX_PRODUCT_DOMAIN,
-  MAX_WITNESS_SAMPLES,
   recordOverlaps,
   type OverlapWitness,
 } from './common.ts';
@@ -74,12 +73,11 @@ export function checkGridDecision(
   const paramNames = entry.params.map((p) => p.name);
   const skipHits = new Array<number>(decl.skips.length).fill(0);
   const rowHits = new Array<number>(decl.rows.length).fill(0);
-  let uncoveredCount = 0;
-  const uncoveredSamples: string[] = [];
+  const uncoveredTuples: (readonly number[])[] = [];
   const overlapWitnesses = new Map<string, OverlapWitness>();
 
   let aborted = false;
-  forEachTuple(domains, (tuple) => {
+  forEachTuple(domains, (tuple, indices) => {
     const env = buildParamEnv(paramNames, tuple);
 
     let skipped = false;
@@ -126,10 +124,7 @@ export function checkGridDecision(
     }
 
     if (matched.length === 0) {
-      uncoveredCount += 1;
-      if (uncoveredSamples.length < MAX_WITNESS_SAMPLES) {
-        uncoveredSamples.push(formatTupleWitness(paramNames, tuple));
-      }
+      uncoveredTuples.push([...indices]);
     } else if (matched.length >= 2) {
       recordOverlaps(matched, overlapWitnesses, formatTupleWitness(paramNames, tuple));
     }
@@ -138,14 +133,14 @@ export function checkGridDecision(
 
   if (aborted) return;
 
-  if (uncoveredCount > 0) {
-    const suffix = formatUncoveredSuffix(uncoveredCount, uncoveredSamples.length);
+  if (uncoveredTuples.length > 0) {
+    const missing = formatUncoveredWitnesses(paramNames, domains, uncoveredTuples);
     addDiag(
       diags,
       'E302',
       area.file,
       decl.name.span,
-      `Grid "${decl.name.name}" does not cover all domain combinations; missing: ${uncoveredSamples.join(', ')}${suffix}.`,
+      `Grid "${decl.name.name}" does not cover all domain combinations; missing: ${missing}.`,
       { area: area.areaName },
     );
   }

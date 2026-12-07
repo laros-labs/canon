@@ -55,6 +55,7 @@ export function formatLawDecl(d: LawDecl, cc: CommentCursor): string {
       d.because,
       cc,
       d.decisions,
+      d.decisionsEnd,
     ),
     '{',
   ];
@@ -91,6 +92,7 @@ export function formatSweepDecl(d: SweepDecl, cc: CommentCursor): string {
       d.because,
       cc,
       d.decisions,
+      d.decisionsEnd,
     ),
     '{',
     `  seeds [${d.seeds.map((s) => escapeString(s.value)).join(', ')}]`,
@@ -166,6 +168,7 @@ export function formatExampleDecl(d: ExampleDecl, cc: CommentCursor): string {
       d.because,
       cc,
       d.decisions,
+      d.decisionsEnd,
     ),
     '{',
   ];

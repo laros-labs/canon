@@ -1,4 +1,5 @@
 import type { Expr, Outcome } from '../ast.ts';
+import { visitExpr, visitOutcome } from '../ast-visit.ts';
 import type { Diagnostic } from '../diagnostics.ts';
 import { addDiag, type AreaEnv, type ProgramEnv } from '../env.ts';
 import {
@@ -10,105 +11,34 @@ import {
 } from '../expr.ts';
 import { callableContainsEntityType } from './cross-area.ts';
 
-function collectRuleCallsInExpr(expr: Expr, out: Set<string>, area: AreaEnv): void {
-  switch (expr.kind) {
-    case 'int':
-    case 'string':
-    case 'bool':
-    case 'unit':
-    case 'none':
-    case 'self':
-    case 'unchanged_all':
-    case 'state_field':
-    case 'ref':
-      return;
-    case 'builtin':
-      for (const a of expr.args) collectRuleCallsInExpr(a, out, area);
-      return;
-    case 'map_of':
-      for (const e of expr.entries) {
-        collectRuleCallsInExpr(e.key, out, area);
-        collectRuleCallsInExpr(e.value, out, area);
+function recordRuleCall(node: Expr, out: Set<string>, area: AreaEnv): void {
+  if (node.kind === 'call' && node.callee.kind === 'ref') {
+    const segs = node.callee.name.segments;
+    const name =
+      segs.length === 1
+        ? segs[0]!.name
+        : segs.length === 2 && segs[0]!.name === area.areaName
+          ? segs[1]!.name
+          : null;
+    if (name !== null) {
+      const c = area.callables.get(name);
+      if (c !== undefined && (c.kind === 'rule' || c.kind === 'grid')) {
+        out.add(name);
       }
-      return;
-    case 'record_lit':
-      for (const f of expr.fields) collectRuleCallsInExpr(f.value, out, area);
-      return;
-    case 'set_lit':
-    case 'list_lit':
-      for (const el of expr.elements) collectRuleCallsInExpr(el, out, area);
-      return;
-    case 'list_comp':
-      collectRuleCallsInExpr(expr.expr, out, area);
-      collectRuleCallsInExpr(expr.iter, out, area);
-      if (expr.where !== undefined) collectRuleCallsInExpr(expr.where, out, area);
-      return;
-    case 'paren':
-      collectRuleCallsInExpr(expr.inner, out, area);
-      return;
-    case 'field':
-      collectRuleCallsInExpr(expr.target, out, area);
-      return;
-    case 'call': {
-      if (expr.callee.kind === 'ref') {
-        const segs = expr.callee.name.segments;
-        const name =
-          segs.length === 1
-            ? segs[0]!.name
-            : segs.length === 2 && segs[0]!.name === area.areaName
-              ? segs[1]!.name
-              : null;
-        if (name !== null) {
-          const c = area.callables.get(name);
-          if (c !== undefined && (c.kind === 'rule' || c.kind === 'grid')) {
-            out.add(name);
-          }
-        }
-      }
-      collectRuleCallsInExpr(expr.callee, out, area);
-      for (const a of expr.args) collectRuleCallsInExpr(a, out, area);
-      return;
     }
-    case 'with':
-      collectRuleCallsInExpr(expr.target, out, area);
-      for (const f of expr.fields) collectRuleCallsInExpr(f.value, out, area);
-      return;
-    case 'unary':
-      collectRuleCallsInExpr(expr.operand, out, area);
-      return;
-    case 'labeled':
-      collectRuleCallsInExpr(expr.expr, out, area);
-      return;
-    case 'binary':
-      collectRuleCallsInExpr(expr.left, out, area);
-      collectRuleCallsInExpr(expr.right, out, area);
-      return;
-    case 'quantified':
-      collectRuleCallsInExpr(expr.iter, out, area);
-      collectRuleCallsInExpr(expr.body, out, area);
-      return;
-    case 'if':
-      collectRuleCallsInExpr(expr.cond, out, area);
-      collectRuleCallsInExpr(expr.thenExpr, out, area);
-      collectRuleCallsInExpr(expr.elseExpr, out, area);
-      return;
-    case 'let':
-      collectRuleCallsInExpr(expr.value, out, area);
-      collectRuleCallsInExpr(expr.body, out, area);
-      return;
-    case 'match':
-      collectRuleCallsInExpr(expr.scrutinee, out, area);
-      for (const arm of expr.arms) {
-        collectRuleCallsInExpr(arm.expr, out, area);
-      }
-      return;
   }
 }
 
+function collectRuleCallsInExpr(expr: Expr, out: Set<string>, area: AreaEnv): void {
+  visitExpr(expr, (node) => {
+    recordRuleCall(node, out, area);
+  });
+}
+
 function collectRuleCallsInOutcome(outcome: Outcome, out: Set<string>, area: AreaEnv): void {
-  if (outcome.kind === 'expr') {
-    collectRuleCallsInExpr(outcome.expr, out, area);
-  }
+  visitOutcome(outcome, (node) => {
+    recordRuleCall(node, out, area);
+  });
 }
 
 export function checkAreaRulesAndPurity(

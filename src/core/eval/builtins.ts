@@ -2,7 +2,6 @@ import { resolveNamedTypeRef, type AreaEnv, type ProgramEnv } from '../env.ts';
 import type { IrArea, IrExpr } from '../ir/types.ts';
 import { unwrapType, type SemType } from '../types.ts';
 import {
-  canonValueToSemTypeHint,
   evalIrBalancedPair,
   type EvalIrExprFn,
 } from './hints.ts';
@@ -110,10 +109,8 @@ export function evalIrBuiltin(
       const col = ev(args[0]!);
       if (col.kind !== 'set' && col.kind !== 'list') throw new EvalAbortError(`${name} expects Set or List.`);
       const items = col.elements;
-      const defHint = items.length > 0 ? canonValueToSemTypeHint(items[0]!, area, program) ?? expectedHint : expectedHint;
-      let best = ev(args[1]!, defHint);
-      if (items.length === 0) return best;
-      best = items[0]!;
+      if (items.length === 0) return ev(args[1]!, expectedHint);
+      let best = items[0]!;
       for (let i = 1; i < items.length; i++) {
         const cmp = compareCanonValues(items[i]!, best);
         if (name === 'min_of' ? cmp < 0 : cmp > 0) best = items[i]!;

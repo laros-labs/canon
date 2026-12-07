@@ -1,10 +1,12 @@
 import type { Expr } from '../ast.ts';
+import { visitExpr } from '../ast-visit.ts';
 import type { Diagnostic } from '../diagnostics.ts';
 import { addDiag, type AreaEnv, type CallableEntry, type ProgramEnv } from '../env.ts';
 import { enumerateFiniteValues } from '../eval/enumerate.ts';
 import { formatCanonValue, makeCanonMap, makeCanonSet, type CanonValue } from '../eval/values.ts';
 import { getOrLowerArea } from '../ir/lower.ts';
 import type { IrAction, IrExpr } from '../ir/types.ts';
+import { visitIrExpr } from '../ir/visit.ts';
 import { unwrapType, type SemType } from '../types.ts';
 import { irExprUsesExternalBindsFn } from './examples.ts';
 import { checkValueMatchesType, createRuntimeInitialState } from './state.ts';
@@ -21,58 +23,30 @@ function addIntNeighbors(v: bigint, ints: Set<bigint>): void {
 
 /** Collects integer and string literals from an AST `Expr` for dead-action candidate hints. */
 export function collectExprLiterals(expr: Expr, ints: Set<bigint>, strings: Set<string>): void {
-  switch (expr.kind) {
-    case 'int': addIntNeighbors(BigInt(expr.value), ints); break;
-    case 'string': strings.add(expr.value); break;
-    case 'paren': case 'labeled': collectExprLiterals(expr.kind === 'paren' ? expr.inner : expr.expr, ints, strings); break;
-    case 'unary':
-      if (expr.op === '-' && expr.operand.kind === 'int') addIntNeighbors(-BigInt(expr.operand.value), ints);
-      else collectExprLiterals(expr.operand, ints, strings);
-      break;
-    case 'binary': collectExprLiterals(expr.left, ints, strings); collectExprLiterals(expr.right, ints, strings); break;
-    case 'field': collectExprLiterals(expr.target, ints, strings); break;
-    case 'call': case 'builtin': for (const a of expr.args) collectExprLiterals(a, ints, strings); break;
-    case 'if': collectExprLiterals(expr.cond, ints, strings); collectExprLiterals(expr.thenExpr, ints, strings); collectExprLiterals(expr.elseExpr, ints, strings); break;
-    case 'let': collectExprLiterals(expr.value, ints, strings); collectExprLiterals(expr.body, ints, strings); break;
-    case 'set_lit': case 'list_lit': for (const el of expr.elements) collectExprLiterals(el, ints, strings); break;
-    case 'record_lit': case 'with': for (const f of expr.fields) collectExprLiterals(f.value, ints, strings); break;
-    case 'match': collectExprLiterals(expr.scrutinee, ints, strings); for (const a of expr.arms) collectExprLiterals(a.expr, ints, strings); break;
-    case 'quantified': collectExprLiterals(expr.iter, ints, strings); collectExprLiterals(expr.body, ints, strings); break;
-    case 'list_comp':
-      collectExprLiterals(expr.expr, ints, strings); collectExprLiterals(expr.iter, ints, strings);
-      if (expr.where !== undefined) collectExprLiterals(expr.where, ints, strings);
-      break;
-    case 'map_of': for (const e of expr.entries) { collectExprLiterals(e.key, ints, strings); collectExprLiterals(e.value, ints, strings); } break;
-    default: break;
-  }
+  visitExpr(expr, (node) => {
+    if (node.kind === 'int') {
+      addIntNeighbors(BigInt(node.value), ints);
+    } else if (node.kind === 'string') {
+      strings.add(node.value);
+    } else if (node.kind === 'unary' && node.op === '-' && node.operand.kind === 'int') {
+      addIntNeighbors(-BigInt(node.operand.value), ints);
+      return false;
+    }
+  });
 }
 
 /** Collects integer and string literals from a Core IR `IrExpr` for dead-action candidate hints. */
 export function collectIrExprLiterals(expr: IrExpr, ints: Set<bigint>, strings: Set<string>): void {
-  switch (expr.kind) {
-    case 'int': addIntNeighbors(expr.value, ints); break;
-    case 'string': strings.add(expr.value); break;
-    case 'paren': case 'labeled': collectIrExprLiterals(expr.kind === 'paren' ? expr.inner : expr.expr, ints, strings); break;
-    case 'unary':
-      if (expr.op === '-' && expr.operand.kind === 'int') addIntNeighbors(-expr.operand.value, ints);
-      else collectIrExprLiterals(expr.operand, ints, strings);
-      break;
-    case 'binary': collectIrExprLiterals(expr.left, ints, strings); collectIrExprLiterals(expr.right, ints, strings); break;
-    case 'field': collectIrExprLiterals(expr.target, ints, strings); break;
-    case 'call': case 'builtin': for (const a of expr.args) collectIrExprLiterals(a, ints, strings); break;
-    case 'if': collectIrExprLiterals(expr.cond, ints, strings); collectIrExprLiterals(expr.thenExpr, ints, strings); collectIrExprLiterals(expr.elseExpr, ints, strings); break;
-    case 'let': collectIrExprLiterals(expr.value, ints, strings); collectIrExprLiterals(expr.body, ints, strings); break;
-    case 'set_lit': case 'list_lit': for (const el of expr.elements) collectIrExprLiterals(el, ints, strings); break;
-    case 'record_lit': case 'record_update': for (const f of expr.fields) collectIrExprLiterals(f.value, ints, strings); break;
-    case 'match': collectIrExprLiterals(expr.scrutinee, ints, strings); for (const a of expr.arms) collectIrExprLiterals(a.expr, ints, strings); break;
-    case 'quantified': collectIrExprLiterals(expr.iter, ints, strings); collectIrExprLiterals(expr.body, ints, strings); break;
-    case 'list_comp':
-      collectIrExprLiterals(expr.expr, ints, strings); collectIrExprLiterals(expr.iter, ints, strings);
-      if (expr.where !== undefined) collectIrExprLiterals(expr.where, ints, strings);
-      break;
-    case 'map_of': for (const e of expr.entries) { collectIrExprLiterals(e.key, ints, strings); collectIrExprLiterals(e.value, ints, strings); } break;
-    default: break;
-  }
+  visitIrExpr(expr, (node) => {
+    if (node.kind === 'int') {
+      addIntNeighbors(node.value, ints);
+    } else if (node.kind === 'string') {
+      strings.add(node.value);
+    } else if (node.kind === 'unary' && node.op === '-' && node.operand.kind === 'int') {
+      addIntNeighbors(-node.operand.value, ints);
+      return false;
+    }
+  });
 }
 
 /** Generates candidate `CanonValue` inputs for parameter type `type` under `state`. */

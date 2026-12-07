@@ -1,4 +1,5 @@
 import type { Expr, MatchArm, Param } from '../ast.ts';
+import { visitExpr } from '../ast-visit.ts';
 import type { AreaEnv, ProgramEnv } from '../env.ts';
 import {
   enumerateFiniteValues,
@@ -8,7 +9,7 @@ import {
 } from '../evaluator.ts';
 import { unwrapType, type SemType } from '../types.ts';
 
-export type EnumOrLatticeType = Extract<SemType, { kind: 'enum' | 'lattice' }>;
+type EnumOrLatticeType = Extract<SemType, { kind: 'enum' | 'lattice' }>;
 
 function collectProgramEnumMembers(
   program: ProgramEnv,
@@ -47,71 +48,9 @@ export function computeAddedEnumVariants(
 }
 
 export function collectMatchExprsInExpr(expr: Expr, out: Extract<Expr, { kind: 'match' }>[]): void {
-  switch (expr.kind) {
-    case 'match':
-      out.push(expr);
-      collectMatchExprsInExpr(expr.scrutinee, out);
-      for (const arm of expr.arms) collectMatchExprsInExpr(arm.expr, out);
-      return;
-    case 'if':
-      collectMatchExprsInExpr(expr.cond, out);
-      collectMatchExprsInExpr(expr.thenExpr, out);
-      collectMatchExprsInExpr(expr.elseExpr, out);
-      return;
-    case 'let':
-      collectMatchExprsInExpr(expr.value, out);
-      collectMatchExprsInExpr(expr.body, out);
-      return;
-    case 'binary':
-      collectMatchExprsInExpr(expr.left, out);
-      collectMatchExprsInExpr(expr.right, out);
-      return;
-    case 'unary':
-      collectMatchExprsInExpr(expr.operand, out);
-      return;
-    case 'labeled':
-      collectMatchExprsInExpr(expr.expr, out);
-      return;
-    case 'paren':
-      collectMatchExprsInExpr(expr.inner, out);
-      return;
-    case 'field':
-      collectMatchExprsInExpr(expr.target, out);
-      return;
-    case 'call':
-      collectMatchExprsInExpr(expr.callee, out);
-      for (const a of expr.args) collectMatchExprsInExpr(a, out);
-      return;
-    case 'builtin':
-      for (const a of expr.args) collectMatchExprsInExpr(a, out);
-      return;
-    case 'map_of':
-      for (const e of expr.entries) {
-        collectMatchExprsInExpr(e.key, out);
-        collectMatchExprsInExpr(e.value, out);
-      }
-      return;
-    case 'record_lit':
-    case 'with':
-      if (expr.kind === 'with') collectMatchExprsInExpr(expr.target, out);
-      for (const f of expr.fields) collectMatchExprsInExpr(f.value, out);
-      return;
-    case 'set_lit':
-    case 'list_lit':
-      for (const el of expr.elements) collectMatchExprsInExpr(el, out);
-      return;
-    case 'list_comp':
-      collectMatchExprsInExpr(expr.expr, out);
-      collectMatchExprsInExpr(expr.iter, out);
-      if (expr.where !== undefined) collectMatchExprsInExpr(expr.where, out);
-      return;
-    case 'quantified':
-      collectMatchExprsInExpr(expr.iter, out);
-      collectMatchExprsInExpr(expr.body, out);
-      return;
-    default:
-      return;
-  }
+  visitExpr(expr, (node) => {
+    if (node.kind === 'match') out.push(node);
+  });
 }
 
 export function inferSimpleScrutineeType(

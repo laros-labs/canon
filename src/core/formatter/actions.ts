@@ -98,6 +98,7 @@ export function formatActionDecl(d: ActionDecl, cc: CommentCursor): string {
       d.because,
       cc,
       d.decisions,
+      d.decisionsEnd,
     ),
     '{',
   ];

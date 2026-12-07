@@ -68,7 +68,7 @@ export function lex(source: string, file: string): LexResult {
   const comments: Comment[] = [];
   const diagnostics: Diagnostic[] = [];
 
-  let offset = 0;
+  let offset = source.charCodeAt(0) === 0xfeff ? 1 : 0;
   let line = 1;
   let col = 1;
 
@@ -78,11 +78,27 @@ export function lex(source: string, file: string): LexResult {
     for (let i = 0; i < count; i++) {
       if (offset >= source.length) return;
       const ch = source[offset]!;
-      offset += 1;
       if (ch === '\n') {
+        offset += 1;
         line += 1;
         col = 1;
+      } else if (ch === '\r') {
+        offset += 1;
+        if (source[offset] !== '\n') {
+          line += 1;
+          col = 1;
+        }
       } else {
+        const code = ch.charCodeAt(0);
+        if (code >= 0xd800 && code <= 0xdbff && offset + 1 < source.length) {
+          const next = source.charCodeAt(offset + 1);
+          if (next >= 0xdc00 && next <= 0xdfff) {
+            offset += 2;
+            col += 1;
+            continue;
+          }
+        }
+        offset += 1;
         col += 1;
       }
     }
@@ -221,19 +237,22 @@ export function lex(source: string, file: string): LexResult {
               );
             }
           } else {
+            const escCp = source.codePointAt(offset)!;
+            const escText = String.fromCodePoint(escCp);
             advance();
             diagnostics.push(
               makeDiagnostic(
                 'E102',
                 file,
                 makeSpan(escStart, pos()),
-                `Unknown string escape sequence "\\${esc}".`,
+                `Unknown string escape sequence "\\${escText}".`,
               ),
             );
           }
           continue;
         }
-        value += c;
+        const cp = source.codePointAt(offset)!;
+        value += String.fromCodePoint(cp);
         advance();
       }
 
@@ -318,13 +337,15 @@ export function lex(source: string, file: string): LexResult {
 
     // Unexpected character
     const start = pos();
+    const cp = source.codePointAt(offset)!;
+    const charText = String.fromCodePoint(cp);
     advance();
     diagnostics.push(
       makeDiagnostic(
         'E101',
         file,
         makeSpan(start, pos()),
-        `Unexpected character ${JSON.stringify(ch)}.`,
+        `Unexpected character ${JSON.stringify(charText)}.`,
       ),
     );
   }

@@ -1,7 +1,21 @@
 import { hasRefinement, needsBoxedOption } from '../ir/canonical.ts';
+import type { IrStateField } from '../ir/types.ts';
 import { containsEntityType, type SemType } from '../types.ts';
-import { nextTmp, type CompileContext } from './context.ts';
+import { nextTmp, type CompileContext, type LocalEntityInfo } from './context.ts';
 import { sanitizeIdent, typeKey } from './names.ts';
+
+function emitMapForOf(
+  kVar: string,
+  vVar: string,
+  kBody: string | null,
+  vBody: string | null,
+  valExpr: string,
+): string | null {
+  if (kBody === null && vBody === null) return null;
+  if (kBody !== null && vBody !== null) return `for (const [${kVar}, ${vVar}] of ${valExpr}) { ${kBody} ${vBody} }`;
+  if (kBody !== null) return `for (const [${kVar}] of ${valExpr}) { ${kBody} }`;
+  return `for (const [, ${vVar}] of ${valExpr}) { ${vBody!} }`;
+}
 
 /** Emits a runtime refinement check statement for `valExpr`, or `null` if unrefined. */
 export function compileRuntimeRefinementCheck(
@@ -64,8 +78,7 @@ export function compileRuntimeRefinementCheck(
     const vVar = nextTmp(ctx, '_rv');
     const kChk = compileRuntimeRefinementCheck(kVar, t.key, `${label}.key`, ctx);
     const vChk = compileRuntimeRefinementCheck(vVar, t.value, `${label}.val`, ctx);
-    if (kChk === null && vChk === null) return null;
-    return `for (const [${kVar}, ${vVar}] of ${valExpr}) { ${kChk ?? ''} ${vChk ?? ''} }`;
+    return emitMapForOf(kVar, vVar, kChk, vChk, valExpr);
   }
   if (t.kind === 'record') {
     const checks: string[] = [];
@@ -130,8 +143,7 @@ export function compileDanglingCheckForType(
       const vVar = nextTmp(ctx, '_dv');
       const kSub = compileDanglingCheckForType(kVar, t.key, path, ctx);
       const vSub = compileDanglingCheckForType(vVar, t.value, path, ctx);
-      if (kSub === null && vSub === null) return null;
-      return `for (const [${kVar}, ${vVar}] of ${valExpr}) { ${kSub ?? ''} ${vSub ?? ''} }`;
+      return emitMapForOf(kVar, vVar, kSub, vSub, valExpr);
     }
     case 'record': {
       const checks: string[] = [];
@@ -157,5 +169,52 @@ export function compileDanglingCheckForType(
     }
     default:
       return null;
+  }
+}
+
+/** Emits post-step dangling handle checks (when entities are destroyed) and state/entity refinement checks. */
+export function emitPostStateChecks(
+  lines: string[],
+  localEntities: readonly LocalEntityInfo[],
+  stateFields: readonly IrStateField[],
+  destroyedEntities: readonly string[],
+  baseCtx: CompileContext,
+): void {
+  if (destroyedEntities.length > 0) {
+    const danglingChecks: string[] = [];
+    for (const sf of stateFields) {
+      const dc = compileDanglingCheckForType(`nextState.state.${sf.name}`, sf.type, `state.${sf.name}`, baseCtx);
+      if (dc !== null) danglingChecks.push(`    ${dc}`);
+    }
+    for (const e of localEntities) {
+      const rowChecks: string[] = [];
+      for (const [fn, fi] of e.sem.fields) {
+        const dc = compileDanglingCheckForType(`row.${fn}`, fi.type, `${e.name}.${fn}`, baseCtx);
+        if (dc !== null) rowChecks.push(dc);
+      }
+      if (rowChecks.length > 0) {
+        danglingChecks.push(`    for (const [, row] of nextState.entities.${e.name}) { ${rowChecks.join(' ')} }`);
+      }
+    }
+    if (danglingChecks.length > 0) {
+      lines.push(`  if (${destroyedEntities.map((e) => `destroys_${e}.length > 0`).join(' || ')}) {`);
+      lines.push(...danglingChecks);
+      lines.push('  }');
+    }
+  }
+  for (const sf of stateFields) {
+    if (!sf.needsRefinement) continue;
+    const rf = compileRuntimeRefinementCheck(`nextState.state.${sf.name}`, sf.type, `state.${sf.name}`, baseCtx);
+    if (rf !== null) lines.push(`  ${rf}`);
+  }
+  for (const e of localEntities) {
+    const entChecks: string[] = [];
+    for (const [fn, fi] of e.sem.fields) {
+      const rf = compileRuntimeRefinementCheck(`row.${fn}`, fi.type, `${e.name}.${fn}`, baseCtx);
+      if (rf !== null) entChecks.push(rf);
+    }
+    if (entChecks.length > 0) {
+      lines.push(`  for (const [, row] of nextState.entities.${e.name}) { ${entChecks.join(' ')} }`);
+    }
   }
 }

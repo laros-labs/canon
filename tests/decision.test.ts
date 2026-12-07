@@ -31,9 +31,13 @@ function checkSrc(
   };
 }
 
-function expectCode(source: string, code: DiagnosticCode, options?: { draft?: boolean }) {
+function expectCode(
+  source: string,
+  expected: DiagnosticCode | readonly DiagnosticCode[],
+  options?: { draft?: boolean },
+) {
   const res = checkSrc(source, options);
-  expect(res.codes).toContain(code);
+  expect(res.codes).toEqual(Array.isArray(expected) ? [...expected] : [expected]);
   return res;
 }
 
@@ -216,7 +220,7 @@ grid g(a: A, flag: Bool) -> Int because "Skip makes row dead and second skip dea
   | a2 | _     | => 3   |
 }
 `,
-      'E304',
+      ['E304', 'E304'],
     );
     const deadDiags = res.diagnostics.filter((d) => d.code === 'E304');
     expect(deadDiags.length).toBe(2);
@@ -295,9 +299,7 @@ rule bad_rule(s: S, b: Bool) -> Int because "Overlaps, misses s3, and has dead w
   when s == s1 and not s == s1 => 3
 }
 `);
-    expect(res.codes).toContain('E302');
-    expect(res.codes).toContain('E303');
-    expect(res.codes).toContain('E304');
+    expect(res.codes).toEqual(['E302', 'E303', 'E304']);
   });
 
   test('by priority rule allows overlaps, requires otherwise for totality, and catches dead when/otherwise', () => {
@@ -311,7 +313,7 @@ rule partial(a: Bool, b: Bool) -> Int by priority because "Misses a=false, b=fal
 `,
       'E302',
     );
-    expect(missingOther.codes).not.toContain('E303');
+    expect(missingOther.codes).toEqual(['E302']);
 
     const deadClauses = checkSrc(`canon 0.5
 area sample
@@ -322,9 +324,7 @@ rule shadowed(a: Bool) -> Int by priority because "Second when and otherwise are
   otherwise => 4
 }
 `);
-    expect(deadClauses.codes.filter((c) => c === 'E304').length).toBe(2);
-    expect(deadClauses.codes).not.toContain('E303');
-    expect(deadClauses.codes).not.toContain('E302');
+    expect(deadClauses.codes).toEqual(['E304', 'E304']);
   });
 
   test('E306: non-finite when rule without by priority + otherwise fails; with otherwise passes', () => {
@@ -435,14 +435,13 @@ grid g(k: K) -> Int because "Misses c and duplicates a." {
 `,
       );
       const proc = Bun.spawnSync({
-        cmd: [process.execPath, 'src/cli/index.ts', 'check', '--json', file],
+        cmd: [process.execPath, 'src/cli/bin.ts', 'check', '--json', file],
         cwd: process.cwd(),
       });
       expect(proc.exitCode).toBe(1);
       const parsed = JSON.parse(proc.stdout.toString()) as { code: string }[];
       const codes = parsed.map((d) => d.code);
-      expect(codes).toContain('E302');
-      expect(codes).toContain('E303');
+      expect(codes).toEqual(['E302', 'E303']);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -465,7 +464,7 @@ rule decide(p: Priority, r: Pool, rs: Set<Pool>) -> Pool because "Uses ambiguous
 }
 `);
     // The 3 whens above might overlap/fail totality, wait: test unambiguous total rule so 0 diagnostics!
-    expect(res.codes).not.toContain('E306');
+    expect(res.codes).toEqual(['E302', 'E304']);
   });
 
   test('evaluator isolates expectedHint to tail positions and passes StateReader vs Pure when rules properly', () => {
@@ -482,7 +481,7 @@ rule classify(p: Priority) -> Pool by priority because "Tail hint is Pool while 
   otherwise => dedicated
 }
 `);
-    expect(clean.codes).not.toContain('E306');
+    expect(clean.codes).toEqual(['E304']);
 
     const badStateReader = expectCode(
       `canon 0.5
@@ -494,7 +493,7 @@ rule reader_cases(e: E) -> Int because "StateReader when rule without by priorit
 `,
       'E306',
     );
-    expect(badStateReader.codes).toContain('E306');
+    expect(badStateReader.codes).toEqual(['E306']);
 
     const okStateReader = checkSrc(`canon 0.5
 area sample
@@ -545,9 +544,9 @@ grid g(x: Broken) -> Int because "Div-by-zero in where aborts enumeration with E
   | b | => 2   |
 }
 `,
-      'E306',
+      ['W309', 'E306'],
     );
-    expect(abortedGrid.codes).toContain('E306');
+    expect(abortedGrid.codes).toEqual(['W309', 'E306']);
   });
 
   test('Audit #22: checkMatchDecision emits E306 on non-finite match without by priority catch-all', () => {
@@ -561,7 +560,7 @@ rule f(s: Set<Int>) -> Int because "Non-finite Set<Int> match without by priorit
 `,
       'E306',
     );
-    expect(nonFinite.codes).toContain('E306');
+    expect(nonFinite.codes).toEqual(['E306']);
 
     const withPriority = checkSrc(`canon 0.5
 area sample
@@ -582,7 +581,7 @@ rule f(x: EmptyBool) -> Int because "Empty finite domain is vacuously exhaustive
   | _ => 1
 }
 `);
-    expect(emptyMatch.codes).not.toContain('E306');
+    expect(emptyMatch.codes).toEqual(['W309', 'E304']);
 
     // 2. E306 abort reports guard condition span and witness tuple
     const abortRule = checkSrc(`canon 0.5
@@ -643,8 +642,7 @@ example "step arg div 0" because "EvalAbortError in step arg emits E401." {
   expect true
 }
 `);
-    expect(exAbort.codes.filter((c) => c === 'E401').length).toBeGreaterThanOrEqual(3);
-    expect(exAbort.codes).toContain('W411');
+    expect(exAbort.codes).toEqual(['E401', 'W411', 'E401', 'E401']);
 
     // 5. HIGH #12: finite exhaustive dead action -> E405; heuristic/truncated -> W412; 40-variant enum -> reachable
     const finiteDead = checkSrc(`canon 0.5
@@ -658,8 +656,7 @@ action dead_b(k: Color) because "Never reaches b." {
   requires state.c == b
 }
 `);
-    expect(finiteDead.codes).toContain('E405');
-    expect(finiteDead.codes).not.toContain('W412');
+    expect(finiteDead.codes).toEqual(['E405']);
 
     const heuristicDead = checkSrc(`canon 0.5
 area sample
@@ -674,8 +671,7 @@ action need_int(n: Int) because "Heuristic Int misses 42 when not a literal." {
   requires n * n == 1764
 }
 `);
-    expect(heuristicDead.codes).not.toContain('E405');
-    expect(heuristicDead.codes.filter((c) => c === 'W412').length).toBe(2);
+    expect(heuristicDead.codes).toEqual(['W412', 'W412']);
 
     const fortyVariants = Array.from({ length: 40 }, (_, i) => `v${i + 1}`).join(' | ');
     const fortyEnum = checkSrc(`canon 0.5
@@ -687,7 +683,6 @@ action hit_40(k: Forty) because "40-variant finite enum is within 64 cap." {
   state.ok_flag := true
 }
 `);
-    expect(fortyEnum.codes).not.toContain('E405');
-    expect(fortyEnum.codes).not.toContain('W412');
+    expect(fortyEnum.codes).toEqual([]);
   });
 });

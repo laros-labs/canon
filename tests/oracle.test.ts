@@ -1,8 +1,8 @@
-import { describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, test } from 'bun:test';
 import * as fc from 'fast-check';
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   checkProgram,
@@ -19,30 +19,58 @@ function checkSource(src: string, file = 'sample.canon', opts?: { draft?: boolea
 
 const TSC_JS = join(process.cwd(), 'node_modules', 'typescript', 'bin', 'tsc');
 
-function runStrictTsc(paths: readonly string[]): void {
-  const tsc = Bun.spawnSync({
-    cmd: [
-      process.execPath,
-      TSC_JS,
-      '--noEmit',
-      '--strict',
-      '--noUncheckedIndexedAccess',
-      '--erasableSyntaxOnly',
-      '--verbatimModuleSyntax',
-      '--target',
-      'ES2023',
-      '--module',
-      'preserve',
-      '--moduleResolution',
-      'bundler',
-      ...paths,
-    ],
-    cwd: process.cwd(),
-  });
-  if (tsc.exitCode !== 0) {
-    throw new Error(`tsc failed:\n${tsc.stderr.toString()}\n${tsc.stdout.toString()}`);
+let batchDir: string | null = null;
+let batchCounter = 0;
+const queuedTscFiles: string[] = [];
+
+function queueStrictTsc(paths: readonly string[]): void {
+  if (batchDir === null) {
+    batchDir = makeTempTestDir('oracle-tsc-batch');
+  }
+  const subDir = join(batchDir, `b${++batchCounter}`);
+  mkdirSync(subDir, { recursive: true });
+  for (const p of paths) {
+    const dest = join(subDir, basename(p));
+    copyFileSync(p, dest);
+    queuedTscFiles.push(dest);
   }
 }
+
+afterAll(() => {
+  try {
+    if (queuedTscFiles.length > 0) {
+      const tsc = Bun.spawnSync({
+        cmd: [
+          process.execPath,
+          TSC_JS,
+          '--noEmit',
+          '--strict',
+          '--noUncheckedIndexedAccess',
+          '--erasableSyntaxOnly',
+          '--verbatimModuleSyntax',
+          '--noUnusedLocals',
+          '--noPropertyAccessFromIndexSignature',
+          '--target',
+          'ES2023',
+          '--module',
+          'preserve',
+          '--moduleResolution',
+          'bundler',
+          ...queuedTscFiles,
+        ],
+        cwd: process.cwd(),
+      });
+      if (tsc.exitCode !== 0) {
+        throw new Error(`tsc failed:\n${tsc.stderr.toString()}\n${tsc.stdout.toString()}`);
+      }
+    }
+  } finally {
+    if (batchDir !== null) {
+      rmSync(batchDir, { recursive: true, force: true });
+      batchDir = null;
+    }
+  }
+}, 30_000);
 
 function makeTempTestDir(prefix: string): string {
   const dir = mkdtempSync(join(tmpdir(), `canon-${prefix}-`));
@@ -260,7 +288,7 @@ describe('Phase 4 TS Oracle Codegen & Execution', () => {
       writeFileSync(paymentsPath, paymentsOracleCode, 'utf8');
       writeFileSync(routingPath, routingOracleCode, 'utf8');
 
-      runStrictTsc([paymentsPath, routingPath]);
+      queueStrictTsc([paymentsPath, routingPath]);
 
       const paymentsMod = await import(pathToFileURL(paymentsPath).href);
       const routingMod = await import(pathToFileURL(routingPath).href);
@@ -414,7 +442,7 @@ law sticky_hist [reachable]
       const outFile = join(tmpDir, 'temporal_diag.oracle.gen.ts');
       writeFileSync(outFile, code, 'utf8');
 
-      runStrictTsc([outFile]);
+      queueStrictTsc([outFile]);
 
       const mod = await import(pathToFileURL(outFile).href);
 
@@ -471,7 +499,7 @@ law sticky_hist [reachable]
       const okProc = Bun.spawnSync({
         cmd: [
           process.execPath,
-          'src/cli/index.ts',
+          'src/cli/bin.ts',
           'codegen',
           '--out-dir',
           tmpDir,
@@ -485,7 +513,7 @@ law sticky_hist [reachable]
       expect(existsSync(join(tmpDir, 'routing.oracle.gen.ts'))).toBe(true);
 
       const badUsage = Bun.spawnSync({
-        cmd: [process.execPath, 'src/cli/index.ts', 'codegen', '--out-dir'],
+        cmd: [process.execPath, 'src/cli/bin.ts', 'codegen', '--out-dir'],
         cwd: process.cwd(),
       });
       expect(badUsage.exitCode).toBe(2);
@@ -534,7 +562,7 @@ action drop_row(r: Row) because "Destroys a Row without tainting String fields o
       const code = generateOracleCode(checked.program.areas.get('bug123')!, checked.program);
       const outFile = join(tmpDir, 'bug123.oracle.gen.ts');
       writeFileSync(outFile, code, 'utf8');
-      runStrictTsc([outFile]);
+      queueStrictTsc([outFile]);
 
       const mod = await import(pathToFileURL(outFile).href);
 
@@ -609,7 +637,7 @@ action act_bad_ret(flag: Bool) -> PosInt because "Action return refinement check
       const code = generateOracleCode(oracleSpec.program.areas.get('bug4oracle')!, oracleSpec.program);
       const outFile = join(tmpDir, 'bug4oracle.oracle.gen.ts');
       writeFileSync(outFile, code, 'utf8');
-      runStrictTsc([outFile]);
+      queueStrictTsc([outFile]);
 
       const mod = await import(pathToFileURL(outFile).href);
       expect(() => mod.rule_bad_let()).toThrow(mod.SpecRefinementError);
@@ -667,7 +695,7 @@ law closed_quant [reachable] because "Quantifies inside once() so state formula 
       const code = generateOracleCode(closedAndMultiArg.program.areas.get('bug56')!, closedAndMultiArg.program);
       const outFile = join(tmpDir, 'bug56.oracle.gen.ts');
       writeFileSync(outFile, code, 'utf8');
-      runStrictTsc([outFile]);
+      queueStrictTsc([outFile]);
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -776,7 +804,7 @@ law falsifiable_int [reachable] because "Must evaluate unenumerable Int quantifi
       const code = generateOracleCode(checked.program.areas.get('cg_audit')!, checked.program);
       const outFile = join(tmpDir, 'cg_audit.oracle.gen.ts');
       writeFileSync(outFile, code, 'utf8');
-      runStrictTsc([outFile]);
+      queueStrictTsc([outFile]);
 
       const mod = await import(pathToFileURL(outFile).href);
 
@@ -908,7 +936,7 @@ law unsat_domain_no_hang [reachable]
       const code = generateOracleCode(checked.program.areas.get('cg_fixes')!, checked.program);
       const outFile = join(tmpDir, 'cg_fixes.oracle.gen.ts');
       writeFileSync(outFile, code, 'utf8');
-      runStrictTsc([outFile]);
+      queueStrictTsc([outFile]);
 
       const mod = await import(pathToFileURL(outFile).href);
 
@@ -1002,7 +1030,7 @@ law div_zero_in_body [reachable]
       const code = generateOracleCode(checked.program.areas.get('cg_divzero')!, checked.program);
       const outFile = join(tmpDir, 'cg_divzero.oracle.gen.ts');
       writeFileSync(outFile, code, 'utf8');
-      runStrictTsc([outFile]);
+      queueStrictTsc([outFile]);
 
       const mod = await import(pathToFileURL(outFile).href);
       const s0 = mod.createInitialState();
@@ -1107,7 +1135,7 @@ law perm_inv [reachable]
       const appCode = generateOracleCode(checked.program.areas.get('app')!, checked.program);
       const outFile = join(tmpDir, 'app.oracle.gen.ts');
       writeFileSync(outFile, appCode, 'utf8');
-      runStrictTsc([outFile]);
+      queueStrictTsc([outFile]);
 
       const mod = await import(pathToFileURL(outFile).href);
 
@@ -1169,7 +1197,7 @@ law order_sensitive [reachable]
       const code = generateOracleCode(checked.program.areas.get('perm_fail')!, checked.program);
       const outFile = join(tmpDir, 'perm_fail.oracle.gen.ts');
       writeFileSync(outFile, code, 'utf8');
-      runStrictTsc([outFile]);
+      queueStrictTsc([outFile]);
 
       const mod = await import(pathToFileURL(outFile).href);
       const s0 = mod.createInitialState();

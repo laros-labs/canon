@@ -12,6 +12,12 @@ import { compileIrExpr } from './expr.ts';
 import { resolveTypeNameTS, sanitizeIdent, typeKey, type OrderedTypeEntry } from './names.ts';
 import { compileRuntimeRefinementCheck } from './refinements.ts';
 
+export interface TreeShakableItem {
+  readonly exported: boolean;
+  readonly name: string;
+  readonly lines: readonly string[];
+}
+
 /** Collects local atom and entity handle declarations in declaration order. */
 export function collectLocalHandles(
   ctx: CompileContext,
@@ -34,17 +40,17 @@ export function collectLocalHandles(
   return { localAtoms, localEntities };
 }
 
-/** Emits TypeScript type declarations and refinement predicates for all types in scope. */
-export function emitTypeDeclarations(
-  lines: string[],
+/** Builds individual type-declaration items so unexported imported helpers can be tree-shaken. */
+export function buildTypeDeclItems(
   orderedTypes: readonly OrderedTypeEntry[],
   baseCtx: CompileContext,
-): void {
+): TreeShakableItem[] {
+  const items: TreeShakableItem[] = [];
   for (const td of orderedTypes) {
     const exp = td.exported ? 'export ' : '';
     const u = unwrapType(td.semType);
     if (td.isAlias && td.aliasWhere !== undefined && td.semType.kind === 'refined_alias') {
-      lines.push(`${exp}type ${td.tsName} = ${resolveTypeNameTS(td.semType.base, baseCtx)};`);
+      items.push({ exported: td.exported, name: td.tsName, lines: [`${exp}type ${td.tsName} = ${resolveTypeNameTS(td.semType.base, baseCtx)};`] });
       const ownerArea = baseCtx.program.areas.get(td.areaName) ?? baseCtx.area;
       const whereIr = lowerExpr(
         td.aliasWhere,
@@ -55,45 +61,44 @@ export function emitTypeDeclarations(
         whereIr,
         cloneCompileCtx(baseCtx, { vars: new Map([['self', 'v_self']]), selfType: td.semType.base }),
       );
-      lines.push(`${exp}function wf_${td.tsName}(v_self: ${td.tsName}): boolean { return ${pred}; }`);
+      items.push({ exported: td.exported, name: `wf_${td.tsName}`, lines: [`${exp}function wf_${td.tsName}(v_self: ${td.tsName}): boolean { return ${pred}; }`] });
     } else if (td.isAlias) {
-      lines.push(`${exp}type ${td.tsName} = ${resolveTypeNameTS(td.semType, baseCtx)};`);
+      items.push({ exported: td.exported, name: td.tsName, lines: [`${exp}type ${td.tsName} = ${resolveTypeNameTS(td.semType, baseCtx)};`] });
     } else if (u.kind === 'enum') {
       const unionLit = u.members.map((m) => JSON.stringify(m)).join(' | ');
-      lines.push(`${exp}type ${td.tsName} = ${unionLit};`);
-      lines.push(`${exp}const MEMBERS_${td.tsName}: readonly ${td.tsName}[] = [${u.members.map((m) => JSON.stringify(m)).join(', ')}];`);
+      items.push({ exported: td.exported, name: td.tsName, lines: [`${exp}type ${td.tsName} = ${unionLit};`] });
+      items.push({ exported: td.exported, name: `MEMBERS_${td.tsName}`, lines: [`${exp}const MEMBERS_${td.tsName}: readonly ${td.tsName}[] = [${u.members.map((m) => JSON.stringify(m)).join(', ')}];`] });
       const ords = u.members.map((m, i) => `${m}: ${i}`).join(', ');
-      lines.push(`${exp}const ORDINAL_${td.tsName}: Readonly<Record<${td.tsName}, number>> = { ${ords} };`);
-      lines.push(`${exp}function is_${td.tsName}(v: unknown): v is ${td.tsName} { return (MEMBERS_${td.tsName} as readonly unknown[]).includes(v); }`);
+      items.push({ exported: td.exported, name: `ORDINAL_${td.tsName}`, lines: [`${exp}const ORDINAL_${td.tsName}: Readonly<Record<${td.tsName}, number>> = { ${ords} };`] });
+      items.push({ exported: td.exported, name: `is_${td.tsName}`, lines: [`${exp}function is_${td.tsName}(v: unknown): v is ${td.tsName} { return (MEMBERS_${td.tsName} as readonly unknown[]).includes(v); }`] });
     } else if (u.kind === 'subset') {
       const unionLit = u.members.map((m) => JSON.stringify(m)).join(' | ');
-      lines.push(`${exp}type ${td.tsName} = ${unionLit};`);
-      lines.push(`${exp}const MEMBERS_${td.tsName}: readonly ${td.tsName}[] = [${u.members.map((m) => JSON.stringify(m)).join(', ')}];`);
-      lines.push(`${exp}function is_${td.tsName}(v: unknown): v is ${td.tsName} { return (MEMBERS_${td.tsName} as readonly unknown[]).includes(v); }`);
+      items.push({ exported: td.exported, name: td.tsName, lines: [`${exp}type ${td.tsName} = ${unionLit};`] });
+      items.push({ exported: td.exported, name: `MEMBERS_${td.tsName}`, lines: [`${exp}const MEMBERS_${td.tsName}: readonly ${td.tsName}[] = [${u.members.map((m) => JSON.stringify(m)).join(', ')}];`] });
+      items.push({ exported: td.exported, name: `is_${td.tsName}`, lines: [`${exp}function is_${td.tsName}(v: unknown): v is ${td.tsName} { return (MEMBERS_${td.tsName} as readonly unknown[]).includes(v); }`] });
     } else if (u.kind === 'lattice') {
       const unionLit = u.members.map((m) => JSON.stringify(m)).join(' | ');
-      lines.push(`${exp}type ${td.tsName} = ${unionLit};`);
-      lines.push(`${exp}const MEMBERS_${td.tsName}: readonly ${td.tsName}[] = [${u.members.map((m) => JSON.stringify(m)).join(', ')}];`);
+      items.push({ exported: td.exported, name: td.tsName, lines: [`${exp}type ${td.tsName} = ${unionLit};`] });
+      items.push({ exported: td.exported, name: `MEMBERS_${td.tsName}`, lines: [`${exp}const MEMBERS_${td.tsName}: readonly ${td.tsName}[] = [${u.members.map((m) => JSON.stringify(m)).join(', ')}];`] });
       const ords = u.members.map((m, i) => `${m}: ${i}`).join(', ');
-      lines.push(`${exp}const ORDINAL_${td.tsName}: Readonly<Record<${td.tsName}, number>> = { ${ords} };`);
+      items.push({ exported: td.exported, name: `ORDINAL_${td.tsName}`, lines: [`${exp}const ORDINAL_${td.tsName}: Readonly<Record<${td.tsName}, number>> = { ${ords} };`] });
     } else if (u.kind === 'atom') {
-      lines.push(`${exp}type ${td.tsName} = EntityHandle<'${u.name}'>;`);
+      items.push({ exported: td.exported, name: td.tsName, lines: [`${exp}type ${td.tsName} = EntityHandle<'${u.name}'>;`] });
       const fieldLines = [...u.fields.entries()].map(
         ([fn, ft]) => `  readonly ${fn}: ${resolveTypeNameTS(ft, baseCtx)};`,
       );
-      lines.push(`${exp}interface ${td.tsName}_Fields {${fieldLines.length > 0 ? '\n' + fieldLines.join('\n') + '\n' : ''}}`);
+      items.push({ exported: td.exported, name: `${td.tsName}_Fields`, lines: [`${exp}interface ${td.tsName}_Fields {${fieldLines.length > 0 ? '\n' + fieldLines.join('\n') + '\n' : ''}}`] });
     } else if (u.kind === 'entity') {
-      lines.push(`${exp}type ${td.tsName} = EntityHandle<'${u.name}'>;`);
+      items.push({ exported: td.exported, name: td.tsName, lines: [`${exp}type ${td.tsName} = EntityHandle<'${u.name}'>;`] });
       const fieldLines = [...u.fields.entries()].map(
         ([fn, fi]) => `  readonly ${fn}: ${resolveTypeNameTS(fi.type, baseCtx)};`,
       );
-      lines.push(`${exp}interface ${td.tsName}_Fields {${fieldLines.length > 0 ? '\n' + fieldLines.join('\n') + '\n' : ''}}`);
+      items.push({ exported: td.exported, name: `${td.tsName}_Fields`, lines: [`${exp}interface ${td.tsName}_Fields {${fieldLines.length > 0 ? '\n' + fieldLines.join('\n') + '\n' : ''}}`] });
     } else if (u.kind === 'record') {
-      lines.push(`${exp}interface ${td.tsName} {`);
-      for (const [fn, ft] of u.fields) {
-        lines.push(`  readonly ${fn}: ${resolveTypeNameTS(ft, baseCtx)};`);
-      }
-      lines.push('}');
+      const recLines = [`${exp}interface ${td.tsName} {`];
+      for (const [fn, ft] of u.fields) recLines.push(`  readonly ${fn}: ${resolveTypeNameTS(ft, baseCtx)};`);
+      recLines.push('}');
+      items.push({ exported: td.exported, name: td.tsName, lines: recLines });
     } else if (u.kind === 'union') {
       const variants: string[] = [];
       const ords: string[] = [];
@@ -107,16 +112,27 @@ export function emitTypeDeclarations(
           variants.push(`  | { readonly kind: ${JSON.stringify(vn)}; readonly args: readonly [${tupleTs}] }`);
         }
       }
-      lines.push(`${exp}type ${td.tsName} =`);
-      lines.push(variants.join('\n') + ';');
-      lines.push(`${exp}const ORDINAL_${td.tsName}: Readonly<Record<${td.tsName}['kind'], number>> = { ${ords.join(', ')} };`);
+      items.push({ exported: td.exported, name: td.tsName, lines: [`${exp}type ${td.tsName} =`, variants.join('\n') + ';'] });
+      items.push({ exported: td.exported, name: `ORDINAL_${td.tsName}`, lines: [`${exp}const ORDINAL_${td.tsName}: Readonly<Record<${td.tsName}['kind'], number>> = { ${ords.join(', ')} };`] });
     }
-    lines.push('');
   }
+  return items;
 }
 
-/** Emits `AreaOracleState`, `ProjectedAreaState`, `EvalCtx`, state equality, and `createInitialState`. */
-export function emitStateAndInit(
+/** Emits TypeScript type declarations and refinement predicates for all types in scope. */
+export function emitTypeDeclarations(
+  lines: string[],
+  orderedTypes: readonly OrderedTypeEntry[],
+  baseCtx: CompileContext,
+): void {
+  for (const item of buildTypeDeclItems(orderedTypes, baseCtx)) {
+    lines.push(...item.lines);
+  }
+  if (orderedTypes.length > 0) lines.push('');
+}
+
+/** Emits `AreaOracleState`, `ProjectedAreaState`, and `EvalCtx` interfaces. */
+export function emitStateTypes(
   lines: string[],
   localAtoms: readonly LocalAtomInfo[],
   localEntities: readonly LocalEntityInfo[],
@@ -153,39 +169,69 @@ export function emitStateAndInit(
   lines.push('  readonly tentative?: Readonly<Record<string, ReadonlyMap<EntityHandle, unknown>>>;');
   lines.push('}');
   lines.push('');
-  lines.push("function readEntityField<K extends keyof AreaOracleState['entities']>(\n  ctx: EvalCtx,\n  kind: K,\n  handle: EntityHandle<K & string>,\n): AreaOracleState['entities'][K] extends ReadonlyMap<EntityHandle<K & string>, infer F> ? F : never {");
-  lines.push('  const tent = ctx.tentative?.[kind as string]?.get(handle);');
-  lines.push('  if (tent !== undefined) return tent as never;');
-  lines.push('  const liveMap = ctx.state.entities[kind] as ReadonlyMap<EntityHandle, unknown>;');
-  lines.push('  const row = liveMap.get(handle);');
-  lines.push('  if (row === undefined) {');
-  lines.push('    throw new SpecDanglingReferenceError(`Entity ${String(handle)} is not live`);');
-  lines.push('  }');
-  lines.push('  return row as never;');
-  lines.push('}');
-  lines.push('');
-  lines.push('function entityPoolEqual<K extends EntityHandle, V>(a: ReadonlyMap<K, V>, b: ReadonlyMap<K, V>): boolean {');
-  lines.push('  if (a.size !== b.size) return false;');
-  lines.push('  for (const [k, v] of a) {');
-  lines.push('    const bv = b.get(k);');
-  lines.push('    if (bv === undefined || !canonEq(v, bv)) return false;');
-  lines.push('  }');
-  lines.push('  return true;');
-  lines.push('}');
-  lines.push('');
-  lines.push('function statesEqual(a: AreaOracleState, b: AreaOracleState): boolean {');
-  lines.push('  if (!canonEq(a.state, b.state)) return false;');
-  for (const e of localEntities) {
-    lines.push(`  if (!entityPoolEqual(a.entities.${e.name}, b.entities.${e.name})) return false;`);
+}
+
+/** Emits internal state helpers (`readEntityField`, `entityPoolEqual`, `statesEqual`, `checkRefinement`) when referenced. */
+export function emitStateHelpers(
+  lines: string[],
+  localEntities: readonly LocalEntityInfo[],
+  usedIdents?: ReadonlySet<string>,
+): void {
+  const need = (name: string): boolean => usedIdents === undefined || usedIdents.has(name);
+  const needStatesEqual = need('statesEqual');
+  const needPoolEqual = need('entityPoolEqual') || (needStatesEqual && localEntities.length > 0);
+  if (need('readEntityField')) {
+    lines.push("function readEntityField<K extends keyof AreaOracleState['entities']>(\n  ctx: EvalCtx,\n  kind: K,\n  handle: EntityHandle<K & string>,\n): AreaOracleState['entities'][K] extends ReadonlyMap<EntityHandle<K & string>, infer F> ? F : never {");
+    lines.push('  const tent = ctx.tentative?.[kind as string]?.get(handle);');
+    lines.push('  if (tent !== undefined) return tent as never;');
+    lines.push('  const liveMap = ctx.state.entities[kind] as ReadonlyMap<EntityHandle, unknown>;');
+    lines.push('  const row = liveMap.get(handle);');
+    lines.push('  if (row === undefined) {');
+    lines.push('    throw new SpecDanglingReferenceError(`Entity ${String(handle)} is not live`);');
+    lines.push('  }');
+    lines.push('  return row as never;');
+    lines.push('}');
+    lines.push('');
   }
-  lines.push('  return true;');
-  lines.push('}');
-  lines.push('');
-  lines.push('function checkRefinement(okCond: boolean, message: string): void {');
-  lines.push('  if (!okCond) throw new SpecRefinementError(message);');
-  lines.push('}');
-  lines.push('');
+  if (needPoolEqual) {
+    lines.push('function entityPoolEqual<K extends EntityHandle, V>(a: ReadonlyMap<K, V>, b: ReadonlyMap<K, V>): boolean {');
+    lines.push('  if (a.size !== b.size) return false;');
+    lines.push('  for (const [k, v] of a) {');
+    lines.push('    const bv = b.get(k);');
+    lines.push('    if (bv === undefined || !canonEq(v, bv)) return false;');
+    lines.push('  }');
+    lines.push('  return true;');
+    lines.push('}');
+    lines.push('');
+  }
+  if (needStatesEqual) {
+    lines.push('function statesEqual(a: AreaOracleState, b: AreaOracleState): boolean {');
+    lines.push('  if (!canonEq(a.state, b.state)) return false;');
+    for (const e of localEntities) {
+      lines.push(`  if (!entityPoolEqual(a.entities.${e.name}, b.entities.${e.name})) return false;`);
+    }
+    lines.push('  return true;');
+    lines.push('}');
+    lines.push('');
+  }
+  if (need('checkRefinement')) {
+    lines.push('function checkRefinement(okCond: boolean, message: string): void {');
+    lines.push('  if (!okCond) throw new SpecRefinementError(message);');
+    lines.push('}');
+    lines.push('');
+  }
+}
+
+/** Emits `createInitialState` for `area`. */
+export function emitCreateInitialState(
+  lines: string[],
+  localAtoms: readonly LocalAtomInfo[],
+  localEntities: readonly LocalEntityInfo[],
+  stateFields: readonly IrStateField[],
+  baseCtx: CompileContext,
+): void {
   lines.push('export function createInitialState(bounds?: Partial<Record<string, number>>): AreaOracleState {');
+  if (localAtoms.length === 0 && localEntities.length === 0) lines.push('  void bounds;');
   for (const a of localAtoms) {
     lines.push(`  const bound_${a.name} = Math.max(1, bounds?.[${JSON.stringify(a.name)}] ?? ${a.bound});`);
     lines.push(`  const atoms_${a.name}: ${a.tsName}[] = [];`);
@@ -226,6 +272,19 @@ export function emitStateAndInit(
   lines.push('  };');
   lines.push('}');
   lines.push('');
+}
+
+/** Emits `AreaOracleState`, `ProjectedAreaState`, `EvalCtx`, state equality, and `createInitialState`. */
+export function emitStateAndInit(
+  lines: string[],
+  localAtoms: readonly LocalAtomInfo[],
+  localEntities: readonly LocalEntityInfo[],
+  stateFields: readonly IrStateField[],
+  baseCtx: CompileContext,
+): void {
+  emitStateTypes(lines, localAtoms, localEntities, stateFields, baseCtx);
+  emitStateHelpers(lines, localEntities);
+  emitCreateInitialState(lines, localAtoms, localEntities, stateFields, baseCtx);
 }
 
 function compileAtomDefaultField(t: SemType, ctx: CompileContext, indexExpr: string): string {

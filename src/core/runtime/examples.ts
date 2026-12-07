@@ -6,7 +6,8 @@ import { evalIrExpr } from '../eval/ir-exec.ts';
 import { formatCanonValue, isExternalCallAbort, type CanonValue } from '../eval/values.ts';
 import { getOrLowerArea } from '../ir/lower.ts';
 import { lowerExpr } from '../ir/lower-expr.ts';
-import type { IrArea, IrExample, IrExpr } from '../ir/types.ts';
+import type { IrArea, IrExample, IrExpr, IrOutcome } from '../ir/types.ts';
+import { visitIrExpr, visitIrOutcome } from '../ir/visit.ts';
 import { formatSemType, unwrapType } from '../types.ts';
 import { checkValueMatchesType, createRuntimeInitialState, evalIrCreateExpr, validatePostState } from './state.ts';
 import { runRuntimeAction } from './step.ts';
@@ -19,72 +20,45 @@ export function irExprUsesExternalBindsFn(
   program: ProgramEnv,
   visited: Set<string> = new Set(),
 ): boolean {
-  switch (expr.kind) {
-    case 'paren': case 'labeled':
-      return irExprUsesExternalBindsFn(expr.kind === 'paren' ? expr.inner : expr.expr, irArea, program, visited);
-    case 'unary': return irExprUsesExternalBindsFn(expr.operand, irArea, program, visited);
-    case 'binary':
-      return irExprUsesExternalBindsFn(expr.left, irArea, program, visited) ||
-        irExprUsesExternalBindsFn(expr.right, irArea, program, visited);
-    case 'field': return irExprUsesExternalBindsFn(expr.target, irArea, program, visited);
-    case 'record_update':
-      return irExprUsesExternalBindsFn(expr.target, irArea, program, visited) ||
-        expr.fields.some((f) => irExprUsesExternalBindsFn(f.value, irArea, program, visited));
-    case 'record_lit': return expr.fields.some((f) => irExprUsesExternalBindsFn(f.value, irArea, program, visited));
-    case 'set_lit': case 'list_lit': return expr.elements.some((el) => irExprUsesExternalBindsFn(el, irArea, program, visited));
-    case 'map_of':
-      return expr.entries.some((e) => irExprUsesExternalBindsFn(e.key, irArea, program, visited) || irExprUsesExternalBindsFn(e.value, irArea, program, visited));
-    case 'list_comp':
-      return irExprUsesExternalBindsFn(expr.expr, irArea, program, visited) ||
-        irExprUsesExternalBindsFn(expr.iter, irArea, program, visited) ||
-        (expr.where !== undefined && irExprUsesExternalBindsFn(expr.where, irArea, program, visited));
-    case 'quantified':
-      return irExprUsesExternalBindsFn(expr.iter, irArea, program, visited) ||
-        irExprUsesExternalBindsFn(expr.body, irArea, program, visited);
-    case 'if':
-      return irExprUsesExternalBindsFn(expr.cond, irArea, program, visited) ||
-        irExprUsesExternalBindsFn(expr.thenExpr, irArea, program, visited) ||
-        irExprUsesExternalBindsFn(expr.elseExpr, irArea, program, visited);
-    case 'let':
-      return irExprUsesExternalBindsFn(expr.value, irArea, program, visited) ||
-        irExprUsesExternalBindsFn(expr.body, irArea, program, visited);
-    case 'match':
-      return irExprUsesExternalBindsFn(expr.scrutinee, irArea, program, visited) ||
-        expr.arms.some((a) => irExprUsesExternalBindsFn(a.expr, irArea, program, visited));
-    case 'builtin': return expr.args.some((a) => irExprUsesExternalBindsFn(a, irArea, program, visited));
-    case 'call': {
-      if (expr.target.kind === 'binds_fn') return true;
-      if (expr.target.kind === 'rule' || expr.target.kind === 'grid') {
-        const owner = expr.target.area !== undefined ? program.areas.get(expr.target.area) : undefined;
-        const ownerIr = owner !== undefined ? getOrLowerArea(owner, program) : irArea;
-        const key = `${ownerIr.areaName}::${expr.target.name}`;
-        if (!visited.has(key)) {
-          visited.add(key);
-          const rule = ownerIr.rulesByName.get(expr.target.name);
-          if (rule !== undefined) {
-            if (rule.body.kind === 'expr') {
-              if (irExprUsesExternalBindsFn(rule.body.expr, ownerIr, program, visited)) return true;
-            } else {
-              for (const sk of rule.body.skips) {
-                if (irExprUsesExternalBindsFn(sk.condition, ownerIr, program, visited)) return true;
-              }
-              for (const br of rule.body.branches) {
-                if ((br.condition !== undefined && irExprUsesExternalBindsFn(br.condition, ownerIr, program, visited)) ||
-                  (br.outcome.kind === 'expr' && irExprUsesExternalBindsFn(br.outcome.expr, ownerIr, program, visited))) {
-                  return true;
-                }
-              }
-              if (rule.body.otherwise?.kind === 'expr' && irExprUsesExternalBindsFn(rule.body.otherwise.expr, ownerIr, program, visited)) {
-                return true;
-              }
+  let found = false;
+  const visitNode = (node: IrExpr, areaIr: IrArea): boolean | void => {
+    if (found) return false;
+    if (node.kind !== 'call') return;
+    if (node.target.kind === 'binds_fn') {
+      found = true;
+      return false;
+    }
+    if (node.target.kind === 'rule' || node.target.kind === 'grid') {
+      const owner = node.target.area !== undefined ? program.areas.get(node.target.area) : undefined;
+      const ownerIr = owner !== undefined ? getOrLowerArea(owner, program) : areaIr;
+      const key = `${ownerIr.areaName}::${node.target.name}`;
+      if (!visited.has(key)) {
+        visited.add(key);
+        const rule = ownerIr.rulesByName.get(node.target.name);
+        if (rule !== undefined) {
+          if (rule.body.kind === 'expr') {
+            checkExpr(rule.body.expr, ownerIr);
+          } else {
+            for (const sk of rule.body.skips) checkExpr(sk.condition, ownerIr);
+            for (const br of rule.body.branches) {
+              if (br.condition !== undefined) checkExpr(br.condition, ownerIr);
+              checkOutcome(br.outcome, ownerIr);
             }
+            if (rule.body.otherwise !== undefined) checkOutcome(rule.body.otherwise, ownerIr);
           }
         }
       }
-      return expr.args.some((a) => irExprUsesExternalBindsFn(a, irArea, program, visited));
     }
-    default: return false;
-  }
+    if (found) return false;
+  };
+  const checkExpr = (e: IrExpr, areaIr: IrArea): void => {
+    if (!found) visitIrExpr(e, (node) => visitNode(node, areaIr));
+  };
+  const checkOutcome = (o: IrOutcome, areaIr: IrArea): void => {
+    if (!found) visitIrOutcome(o, (node) => visitNode(node, areaIr));
+  };
+  checkExpr(expr, irArea);
+  return found;
 }
 
 /** Returns `true` if an AST `Expr` transitively references an external `binds fn`. */

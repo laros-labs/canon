@@ -107,6 +107,14 @@ function intersectSubsetWithBase(
       isInline: true,
     };
   }
+  if (
+    ub.kind === 'subset' &&
+    un.kind === 'enum' &&
+    ub.parentEnum.area === un.area &&
+    ub.parentEnum.name === un.name
+  ) {
+    return ub;
+  }
   return narrowed;
 }
 

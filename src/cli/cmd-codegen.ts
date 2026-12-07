@@ -12,7 +12,13 @@ import {
   type Diagnostic,
   type EmitterRegistry,
 } from '../core/index.ts';
-import { formatCliUsageError, readFiles } from './args.ts';
+import {
+  formatCliUsageError,
+  hasHelpFlag,
+  readFiles,
+  resolveExplicitDiskPath,
+  subcommandUsage,
+} from './args.ts';
 import { discoverCanonFiles, resolveCliWorkspaceConfig } from './workspace.ts';
 
 export interface ParsedCodegenArgs {
@@ -22,6 +28,9 @@ export interface ParsedCodegenArgs {
   readonly listTargets: boolean;
   readonly files: readonly string[];
   readonly filesBaseDir: string;
+  readonly usedExplicitFiles: boolean;
+  readonly hasConfigFile: boolean;
+  readonly diskPaths?: ReadonlyMap<string, string>;
   readonly defaultTarget: string;
 }
 
@@ -47,6 +56,7 @@ export function parseCodegenArgs(
   cwd: string,
   workspaceRoot: string,
   discoverFiles: () => readonly string[],
+  hasConfigFile = false,
 ): ParsedCodegenArgs | null {
   let outDir: string | undefined;
   const targets: string[] = [];
@@ -86,10 +96,19 @@ export function parseCodegenArgs(
     }
   }
 
-  const finalFiles = files.length > 0 ? files : [...discoverFiles()];
+  const usedExplicitFiles = files.length > 0;
+  const finalFiles = usedExplicitFiles ? files : [...discoverFiles()];
   if (!listTargets && finalFiles.length === 0) {
     console.error(formatCliUsageError('codegen', 'expected at least one file'));
     return null;
+  }
+
+  const diskPaths = new Map<string, string>();
+  for (const file of finalFiles) {
+    const resolved = usedExplicitFiles
+      ? resolveExplicitDiskPath(file, cwd, workspaceRoot, hasConfigFile)
+      : resolve(workspaceRoot, file);
+    diskPaths.set(file, resolved);
   }
 
   return {
@@ -98,7 +117,10 @@ export function parseCodegenArgs(
     emitters,
     listTargets,
     files: finalFiles,
-    filesBaseDir: files.length > 0 ? cwd : workspaceRoot,
+    filesBaseDir: usedExplicitFiles ? cwd : workspaceRoot,
+    usedExplicitFiles,
+    hasConfigFile,
+    diskPaths,
     defaultTarget,
   };
 }
@@ -190,7 +212,7 @@ export function executeCodegen(
     }
   }
 
-  const { contents, ok } = readFiles(parsed.files, parsed.filesBaseDir);
+  const { contents, ok } = readFiles(parsed.files, parsed.filesBaseDir, parsed.diskPaths);
   if (!ok) return 2;
 
   const allDiags: Diagnostic[] = [];
@@ -201,7 +223,10 @@ export function executeCodegen(
     allDiags.push(...diagnostics);
   }
 
-  const checkRes = checkProgram(parsedSpecs, { draft: false });
+  const checkRes = checkProgram(parsedSpecs, {
+    draft: false,
+    strictImportsOnly: parsed.hasConfigFile && !parsed.usedExplicitFiles,
+  });
   allDiags.push(...checkRes.diagnostics);
   if (allDiags.some((d) => d.severity === 'error')) {
     console.error(formatDiagnosticsHuman(allDiags, contents));
@@ -229,6 +254,10 @@ export function executeCodegen(
 
 /** Runs `canon codegen` (resolving config, loading emitters, and emitting target files). */
 export async function runCodegen(args: readonly string[]): Promise<number> {
+  if (hasHelpFlag(args)) {
+    console.log(subcommandUsage('codegen'));
+    return 0;
+  }
   const cwd = process.cwd();
   const cfgRes = resolveCliWorkspaceConfig(args, cwd);
   if (!cfgRes.ok) {
@@ -250,6 +279,7 @@ export async function runCodegen(args: readonly string[]): Promise<number> {
     cwd,
     cfgRes.workspaceRoot,
     () => (cfgRes.hasConfigFile ? discoverCanonFiles(cfgRes.workspaceRoot, cfgRes.config.project.specs_dir) : []),
+    cfgRes.hasConfigFile,
   );
   if (parsed === null) return 2;
 

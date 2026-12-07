@@ -9,11 +9,12 @@ import {
   parse,
   type CanonDiffReport,
   type CheckedFileInput,
+  type CheckOptions,
   type Decl,
   type Diagnostic,
   type SourceFileInput,
 } from '../core/index.ts';
-import { formatCliUsageError } from './args.ts';
+import { formatCliUsageError, hasHelpFlag, subcommandUsage } from './args.ts';
 import { loadTargetPlugin } from './cmd-check.ts';
 import { runGovernanceVerify } from './governance.ts';
 import {
@@ -21,6 +22,7 @@ import {
   readChangedTsFiles,
   readGitCanonSpecs,
   resolveCliWorkspaceConfig,
+  resolveGitTopLevel,
   runGit,
 } from './workspace.ts';
 
@@ -28,7 +30,10 @@ export const DECLS_WITH_BECAUSE = new Set([
   'rule', 'grid', 'action', 'law', 'assume', 'invariant', 'sweep', 'example',
 ]);
 
-export function checkInMemorySpecs(files: readonly SourceFileInput[]): {
+export function checkInMemorySpecs(
+  files: readonly SourceFileInput[],
+  options?: CheckOptions,
+): {
   readonly specs: readonly CheckedFileInput[];
   readonly contents: Map<string, string>;
   readonly diags: readonly Diagnostic[];
@@ -44,7 +49,7 @@ export function checkInMemorySpecs(files: readonly SourceFileInput[]): {
     if (ast !== null) specs.push({ file: f.path, ast });
     diags.push(...diagnostics);
   }
-  const checked = checkProgram(specs);
+  const checked = checkProgram(specs, options);
   diags.push(...checked.diagnostics);
   return { specs, contents, diags, program: checked.program };
 }
@@ -85,6 +90,10 @@ function matchesDeclName(d: Decl, kind: string, name: string): boolean {
 
 /** Runs `canon diff` comparing HEAD specs and code surface against `<base_ref>`. */
 export async function runDiff(args: readonly string[]): Promise<number> {
+  if (hasHelpFlag(args)) {
+    console.log(subcommandUsage('diff'));
+    return 0;
+  }
   const cwd = process.cwd();
   const cfgRes = resolveCliWorkspaceConfig(args, cwd);
   if (!cfgRes.ok) {
@@ -113,6 +122,10 @@ export async function runDiff(args: readonly string[]): Promise<number> {
   }
 
   const workspaceRoot = cfgRes.workspaceRoot;
+  if (resolveGitTopLevel(workspaceRoot) === null) {
+    console.error(`canon diff: not a git repository ("${workspaceRoot}")`);
+    return 2;
+  }
   const ref = baseRef ?? 'origin/main';
   const refCheck = runGit(workspaceRoot, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
   if (!refCheck.ok) {
@@ -127,8 +140,9 @@ export async function runDiff(args: readonly string[]): Promise<number> {
     content: readFileSync(resolve(workspaceRoot, p), 'utf8'),
   }));
 
-  const baseChecked = checkInMemorySpecs(baseSpecs);
-  const headChecked = checkInMemorySpecs(headFiles);
+  const checkOpts: CheckOptions = { strictImportsOnly: cfgRes.hasConfigFile };
+  const baseChecked = checkInMemorySpecs(baseSpecs, checkOpts);
+  const headChecked = checkInMemorySpecs(headFiles, checkOpts);
   const report = diffPrograms(baseChecked.program, headChecked.program, ref);
 
   const changedTs = readChangedTsFiles(workspaceRoot, ref, cfgRes.config.project.gen_dir);

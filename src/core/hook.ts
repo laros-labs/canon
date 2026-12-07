@@ -13,6 +13,14 @@ import {
 import { shellQuoteArg } from './hook-shell.ts';
 import { toPosixPath } from './paths.ts';
 
+/** Allowed pattern for `--decision` / `CANON_DECISION_UNLOCK` identifiers. */
+export const DECISION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+/** Returns `true` when `id` is a valid Canon decision unlock identifier. */
+export function isValidDecisionId(id: string): boolean {
+  return DECISION_ID_RE.test(id);
+}
+
 export interface PreToolHookOptions {
   readonly specsDir?: string;
   readonly workspaceRoot?: string;
@@ -168,11 +176,18 @@ export function evaluatePreToolHook(
   rawInput: string,
   options?: PreToolHookOptions,
 ): PreToolHookResult {
+  if (options?.decisionUnlock !== undefined && !isValidDecisionId(options.decisionUnlock)) {
+    return {
+      allow: false,
+      code: 'INVALID_HOOK_INPUT',
+      reason: 'canon hook pre-tool: invalid decision unlock ID; expected ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$.',
+    };
+  }
   const specsDir = options?.specsDir ?? 'specs';
   const workspaceRoot = options?.workspaceRoot;
   const unlocked =
     options?.specUnlocked === true ||
-    (options?.decisionUnlock !== undefined && options.decisionUnlock.trim().length > 0);
+    options?.decisionUnlock !== undefined;
 
   let parsed: unknown;
   try {

@@ -54,7 +54,7 @@ export const BASH_TOOLS = new Set([
   'execute_command',
 ]);
 
-export const FILE_MUTATOR_VERBS = new Set([
+const FILE_MUTATOR_VERBS = new Set([
   'mv',
   'rm',
   'truncate',
@@ -76,7 +76,7 @@ function isNoVerifyFlag(tok: string): boolean {
 }
 
 /** Parse leading git global options before the subcommand and detect `core.hookspath` overrides. */
-export function parseGitCommandTokens(tokens: readonly string[]): {
+function parseGitCommandTokens(tokens: readonly string[]): {
   readonly hasHooksPathOverride: boolean;
   readonly subcmd: string | undefined;
   readonly subArgs: readonly string[];
@@ -174,7 +174,7 @@ export function hasGitNoVerifyBypass(command: string, depth = 0): boolean {
 }
 
 /** Extract `-t` / `--target-directory` argument from coreutils-style command args. */
-export function extractTargetDirectory(args: readonly string[]): string | undefined {
+function extractTargetDirectory(args: readonly string[]): string | undefined {
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!;
     if (a === '-t' || a === '--target-directory') {

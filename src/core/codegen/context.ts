@@ -71,11 +71,103 @@ export function nextTmp(ctx: CompileContext, prefix = '_t'): string {
   return `${prefix}${++ctx.tmpCounter.value}`;
 }
 
-export function optionDepth(t: SemType): number {
-  const u = unwrapType(t);
-  if (u.kind === 'error' || u.kind === 'never') return 0;
-  if (u.kind === 'option') return 1 + optionDepth(u.elem);
-  return 100;
+/** Collects identifiers referenced as values/types in generated TS code, skipping strings, comments, and `.prop` accesses. */
+export function collectReferencedIdents(code: string): Set<string> {
+  const out = new Set<string>();
+  const n = code.length;
+  const tplBraceStack: number[] = [];
+  let i = 0;
+  let inTemplateText = false;
+
+  const isIdentStart = (c: number): boolean =>
+    (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 36;
+  const isIdentPart = (c: number): boolean =>
+    isIdentStart(c) || (c >= 48 && c <= 57);
+
+  while (i < n) {
+    if (inTemplateText) {
+      const ch = code.charCodeAt(i);
+      if (ch === 92) {
+        i += 2;
+        continue;
+      }
+      if (ch === 96) {
+        inTemplateText = false;
+        i++;
+        continue;
+      }
+      if (ch === 36 && i + 1 < n && code.charCodeAt(i + 1) === 123) {
+        inTemplateText = false;
+        tplBraceStack.push(1);
+        i += 2;
+        continue;
+      }
+      i++;
+      continue;
+    }
+
+    const ch = code.charCodeAt(i);
+    if (ch === 47 && i + 1 < n && code.charCodeAt(i + 1) === 47) {
+      while (i < n && code.charCodeAt(i) !== 10) i++;
+      continue;
+    }
+    if (ch === 39 || ch === 34) {
+      const q = ch;
+      i++;
+      while (i < n) {
+        const sc = code.charCodeAt(i);
+        if (sc === 92) {
+          i += 2;
+          continue;
+        }
+        i++;
+        if (sc === q) break;
+      }
+      continue;
+    }
+    if (ch === 96) {
+      inTemplateText = true;
+      i++;
+      continue;
+    }
+    if (tplBraceStack.length > 0) {
+      if (ch === 123) {
+        tplBraceStack[tplBraceStack.length - 1]!++;
+        i++;
+        continue;
+      }
+      if (ch === 125) {
+        const top = tplBraceStack[tplBraceStack.length - 1]! - 1;
+        if (top === 0) {
+          tplBraceStack.pop();
+          inTemplateText = true;
+        } else {
+          tplBraceStack[tplBraceStack.length - 1] = top;
+        }
+        i++;
+        continue;
+      }
+    }
+    if (isIdentStart(ch)) {
+      const start = i;
+      i++;
+      while (i < n && isIdentPart(code.charCodeAt(i))) i++;
+      let p = start - 1;
+      while (p >= 0 && (code.charCodeAt(p) === 32 || code.charCodeAt(p) === 9)) p--;
+      const isMemberAccess = p >= 0 && code.charCodeAt(p) === 46 && (p - 1 < 0 || code.charCodeAt(p - 1) !== 46);
+      if (!isMemberAccess) {
+        out.add(code.slice(start, i));
+      }
+      continue;
+    }
+    i++;
+  }
+  return out;
+}
+
+/** Returns `true` if `ident` is referenced in `code` outside strings, comments, and `.prop` accesses. */
+export function hasIdentUsage(code: string, ident: string): boolean {
+  return collectReferencedIdents(code).has(ident);
 }
 
 /** Emits a deterministic, type-directed TypeScript comparator expression for `t`. */

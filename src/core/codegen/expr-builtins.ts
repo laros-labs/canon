@@ -1,7 +1,8 @@
 import { needsBoxedOption } from '../ir/canonical.ts';
 import type { IrExpr } from '../ir/types.ts';
+import { optionDepth } from '../ir/unify.ts';
 import { unwrapType, type SemType } from '../types.ts';
-import { cloneCompileCtx, compareFnExprForType, optionDepth, type CompileContext } from './context.ts';
+import { cloneCompileCtx, compareFnExprForType, type CompileContext } from './context.ts';
 import { resolveTypeNameTS } from './names.ts';
 
 /** Compiles a Canon builtin function call using lowered `IrExpr` argument types. */
@@ -53,7 +54,7 @@ export function compileBuiltinCall(
       const cmp = compareFnExprForType(elemT, ctx);
       const col = compileExpr(args[0]!, ctx);
       const def = compileExpr(args[1]!, ctx);
-      return name === 'min_of' ? `minOf(${col}, ${def}, ${cmp})` : `maxOf(${col}, ${def}, ${cmp})`;
+      return name === 'min_of' ? `minOf(${col}, () => (${def}), ${cmp})` : `maxOf(${col}, () => (${def}), ${cmp})`;
     }
     case 'size':
       return `BigInt((${compileExpr(args[0]!, ctx)}).length)`;

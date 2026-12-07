@@ -102,7 +102,9 @@ export function parseLawDecl(p: ParserCursor): LawDecl {
     ...(steps !== undefined ? { steps } : {}),
     adapters,
     because: becauseRes.because,
-    ...(becauseRes.decisions !== undefined ? { decisions: becauseRes.decisions } : {}),
+    ...(becauseRes.decisions !== undefined
+      ? { decisions: becauseRes.decisions, decisionsEnd: becauseRes.endPos }
+      : {}),
     quantifiers,
     ...(where !== undefined ? { where } : {}),
     body,
@@ -235,7 +237,9 @@ export function parseSweepDecl(p: ParserCursor): SweepDecl {
     name,
     target,
     because: becauseRes.because,
-    ...(becauseRes.decisions !== undefined ? { decisions: becauseRes.decisions } : {}),
+    ...(becauseRes.decisions !== undefined
+      ? { decisions: becauseRes.decisions, decisionsEnd: becauseRes.endPos }
+      : {}),
     seeds,
     axes,
     skips,

@@ -47,10 +47,14 @@ function checkMulti(
   return { parseDiags, diagnostics: all, codes: all.map((d) => d.code), program: res.program };
 }
 
-function expectCode(source: string, code: DiagnosticCode, options?: { draft?: boolean }) {
+function expectCode(
+  source: string,
+  expected: DiagnosticCode | readonly DiagnosticCode[],
+  options?: { draft?: boolean },
+) {
   const res = checkSrc(source, 'sample.canon', options);
   expect(res.parseDiags).toEqual([]);
-  expect(res.codes).toContain(code);
+  expect(res.codes).toEqual(Array.isArray(expected) ? [...expected] : [expected]);
   return res;
 }
 
@@ -175,7 +179,7 @@ use a::X
 `,
       },
     ]);
-    expect(unauth.codes).toContain('E504');
+    expect(unauth.codes).toEqual(['E504']);
 
     const cycle = checkMulti([
       {
@@ -193,7 +197,7 @@ area b
 `,
       },
     ]);
-    expect(cycle.codes).toContain('E504');
+    expect(cycle.codes).toEqual(['E504']);
   });
 
   test('E220: rejects importing entity, action, or StateReader rule across areas', () => {
@@ -251,8 +255,7 @@ action bad_mutate(r: core::Row) because "Cannot mutate or destroy foreign entity
 `,
       },
     ]);
-    expect(res.codes).toContain('E225');
-    expect(res.codes.filter((c) => c === 'E216').length).toBeGreaterThanOrEqual(2);
+    expect(res.codes).toEqual(['E220', 'E225', 'E225', 'E225', 'E216', 'E216']);
   });
 });
 
@@ -296,7 +299,7 @@ enum A = shared | only_a
 enum B = shared | only_b
 rule f() -> Bool because "Ambiguous bare variant." = shared == shared
 `,
-      'E204',
+      ['E204', 'E204'],
     );
   });
 
@@ -432,7 +435,7 @@ grid g(k: K) -> Bool because "Calls StateReader." {
   | b | => true |
 }
 `,
-      'E212',
+      ['E212', 'E212'],
     );
     expectCode(
       `canon 0.5
@@ -567,9 +570,9 @@ grid g(k: K) -> Bool because "Has open hole." {
 }
 `;
     const normal = checkSrc(src);
-    expect(normal.codes).toContain('E305');
+    expect(normal.codes).toEqual(['E305']);
     const draft = checkSrc(src, 'sample.canon', { draft: true });
-    expect(draft.codes).not.toContain('E305');
+    expect(draft.codes).toEqual([]);
   });
 
   test('W309: filter refinement warns only for non-linear where predicates', () => {
@@ -577,14 +580,14 @@ grid g(k: K) -> Bool because "Has open hole." {
 area sample
 type Odd = Int where self mod 2 == 1
 `);
-    expect(warn.codes).toContain('W309');
+    expect(warn.codes).toEqual(['W309']);
     expect(warn.diagnostics.find((d) => d.code === 'W309')?.severity).toBe('warning');
 
     const clean = checkSrc(`canon 0.5
 area sample
 type Pos = Int where self >= 1 and self <= 100
 `);
-    expect(clean.codes).not.toContain('W309');
+    expect(clean.codes).toEqual([]);
   });
 
   test('E408 & E410: assume referencing mutable state and atom bound exceeded in example', () => {
@@ -666,14 +669,14 @@ describe('Phase 2 resolveProgram & CLI JSON integration', () => {
 
   test('CLI canon check --json reports clean examples and semantic errors accurately', () => {
     const okProc = Bun.spawnSync({
-      cmd: [process.execPath, 'src/cli/index.ts', 'check', '--json', 'examples/payments.canon'],
+      cmd: [process.execPath, 'src/cli/bin.ts', 'check', '--json', 'examples/payments.canon'],
       cwd: process.cwd(),
     });
     expect(okProc.exitCode).toBe(0);
     expect(JSON.parse(okProc.stdout.toString())).toEqual([]);
 
     const routingProc = Bun.spawnSync({
-      cmd: [process.execPath, 'src/cli/index.ts', 'check', '--json', 'examples/routing.canon'],
+      cmd: [process.execPath, 'src/cli/bin.ts', 'check', '--json', 'examples/routing.canon'],
       cwd: process.cwd(),
     });
     expect(routingProc.exitCode).toBe(1);
@@ -838,7 +841,7 @@ law bad_any_step [any] because "Missing at(s, ...) around next." {
     next(state.n) > 0
 }
 `,
-      'E218',
+      ['E218', 'E218'],
     );
   });
 
@@ -934,13 +937,13 @@ rule ok_dec(x: Int) -> Int because "Valid provenance." ["d_01J9X", "ADR-12"] = x
 area sample
 rule bad_empty(x: Int) -> Int because "Empty id." ["   "] = x
 `);
-    expect(emptyId.codes).toContain('E217');
+    expect(emptyId.codes).toEqual(['E217']);
 
     const dupId = checkSrc(`canon 0.5
 area sample
 rule bad_dup(x: Int) -> Int because "Dup id." ["ADR-1", "ADR-1"] = x
 `);
-    expect(dupId.codes).toContain('E217');
+    expect(dupId.codes).toEqual(['E217']);
   });
 
   test('Audit #16–#20: forward/self-ref skeletons, area::rule recursion/purity, core::Row E220, narrowing & with', () => {
@@ -985,7 +988,7 @@ record Wrapper { row: Row }
 `,
       },
     ]);
-    expect(crossOrder.codes).toContain('E220');
+    expect(crossOrder.codes).toEqual(['E220']);
 
     // #17: Qualified same-area rule calls trigger E210 recursion and E212 grid purity
     const qualRec = checkSrc(`canon 0.5
@@ -999,19 +1002,19 @@ grid bad_grid(b: Bool) -> Int because "Calls qualified StateReader rule." {
   | false | => 0           |
 }
 `);
-    expect(qualRec.codes).toContain('E210');
-    expect(qualRec.codes).toContain('E212');
+    expect(qualRec.codes).toEqual(['E210', 'E212', 'E212']);
 
     // #19a: == narrowing ignores local shadowing enum member
     const shadowEq = checkSrc(`canon 0.5
 area sample
 enum Color = red | blue
-subset OnlyRed = Color.red
+  subset OnlyRed = red
 rule need_red(c: OnlyRed) -> Int because "Requires OnlyRed." = 1
 rule test_shadow(c: Color, red: Color) -> Int because "Must not narrow when red is a local."
   = if c == red then need_red(c) else 0
 `);
-    expect(shadowEq.codes).toContain('E205');
+    expect(shadowEq.parseDiags).toEqual([]);
+    expect(shadowEq.codes).toEqual(['E205']);
 
     // #19b: Match binder cannot silently shadow outer local without E202
     const shadowMatch = checkSrc(`canon 0.5
@@ -1021,24 +1024,26 @@ rule bad_shadow(x: Int) -> Int because "Binder x shadows param x." = match some(
   | none => 0
 }
 `);
-    expect(shadowMatch.codes).toContain('E202');
+    expect(shadowMatch.parseDiags).toEqual([]);
+    expect(shadowMatch.codes).toEqual(['E202']);
 
     // #19c: next(...) drops pre-state mutable field narrowings
     const nextStale = checkSrc(`canon 0.5
 area sample
 enum Tag = a | b
-subset OnlyA = Tag.a
+  subset OnlyA = a
 entity Item bound 2 { var tag: Tag }
 rule need_a(t: OnlyA) -> Bool because "Requires OnlyA." = true
 action poke(i: Item) because "Mutates tag." {
   i.tag := b
 }
 law stale_next [reachable] because "i.tag after step is not guaranteed OnlyA." {
-  for any i: Item:
+  for any step, i: Item:
     i.tag == a implies next(need_a(i.tag))
 }
 `);
-    expect(nextStale.codes).toContain('E205');
+    expect(nextStale.parseDiags).toEqual([]);
+    expect(nextStale.codes).toEqual(['E205']);
 
     // #20: `with` drops refined alias wrapper
     const withRefined = checkSrc(`canon 0.5
@@ -1048,7 +1053,7 @@ type PosPt = RawPt where self.x > 0
 rule take_pos(p: PosPt) -> Int because "Requires PosPt." = p.x
 rule unsafe_with(p: PosPt) -> Int because "with may violate PosPt." = take_pos(p with { x: 0 - 5 })
 `);
-    expect(withRefined.codes).toContain('E205');
+    expect(withRefined.codes).toEqual(['W309', 'E205']);
   });
 
   test('HIGH #9: cross-area E220 completeness in actions, examples, sweeps, use, and qualified calls', () => {
@@ -1163,7 +1168,7 @@ rule route_qual(p: core::Phase) -> Bool because "Qualified partition arm also na
     const staleTemporal = checkSrc(`canon 0.5
 area sample
 enum Tag = a | b
-subset OnlyA = Tag.a
+  subset OnlyA = a
 state { tag: Tag = a }
 entity Item bound 2 { var tag: Tag }
 rule need_a(t: OnlyA) -> Bool because "Requires OnlyA." = true
@@ -1180,7 +1185,8 @@ law stale_hist [reachable] because "historically() must not reuse current i.tag 
     (all(i in instances(Item): i.tag == a)) implies historically(all(j in instances(Item): need_a(j.tag)))
 }
 `);
-    expect(staleTemporal.codes.filter((c) => c === 'E205').length).toBeGreaterThanOrEqual(1);
+    expect(staleTemporal.parseDiags).toEqual([]);
+    expect(staleTemporal.codes).toEqual(['E205', 'E205']);
 
     // 2. state initializer and where refinement forbid mutable state reads (E212)
     const stateInitRead = expectCode(
@@ -1193,7 +1199,7 @@ state {
 `,
       'E212',
     );
-    expect(stateInitRead.codes).toContain('E212');
+    expect(stateInitRead.codes).toEqual(['E212']);
 
     const whereRead = expectCode(
       `canon 0.5
@@ -1201,9 +1207,9 @@ area sample
 state { limit: Int = 10 }
 type Bounded = Int where self <= state.limit
 `,
-      'E212',
+      ['E212', 'W309'],
     );
-    expect(whereRead.codes).toContain('E212');
+    expect(whereRead.codes).toEqual(['E212', 'W309']);
 
     // 3. AnyResult == Result<T, E>
     const anyResultLaw = checkSrc(`canon 0.5
@@ -1242,9 +1248,7 @@ rule bad_qual(x: Int) -> Int because "Calls foreign binds_fn." = core::ext_fn(x)
 `,
       },
     ]);
-    expect(importsOnlyBad.codes).toContain('E504');
-    expect(importsOnlyBad.codes).toContain('E202');
-    expect(importsOnlyBad.codes.filter((c) => c === 'E220').length).toBeGreaterThanOrEqual(2);
+    expect(importsOnlyBad.codes).toEqual(['E504', 'E202', 'E220', 'E220', 'E219']);
 
     const qualCycle = checkMulti([
       {
@@ -1262,7 +1266,7 @@ rule fb(x: Int) -> Int because "Calls a::fa." = a::fa(x)
 `,
       },
     ]);
-    expect(qualCycle.codes).toContain('E504');
+    expect(qualCycle.codes).toEqual(['E504']);
 
     // 5. Grid skip when & row pattern narrowing into nested match
     const gridNarrow = checkSrc(`canon 0.5

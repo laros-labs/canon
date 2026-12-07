@@ -1,6 +1,7 @@
 export const VERSION = '0.1.0';
 
 export * from './ast.ts';
+export * from './ast-visit.ts';
 export * from './checker.ts';
 export * from './codegen.ts';
 export * from './config.ts';

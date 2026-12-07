@@ -10,7 +10,7 @@ import {
   type ProgramEnv,
   type TargetRegistry,
 } from '../core/index.ts';
-import { parseFileCommandArgs } from './args.ts';
+import { hasHelpFlag, parseFileCommandArgs, subcommandUsage } from './args.ts';
 import { runGovernanceVerify } from './governance.ts';
 import { collectWorkspaceTsFiles } from './workspace.ts';
 
@@ -80,6 +80,10 @@ export function finalizeCheckOutput(
 
 /** Runs `canon check` (parse, type/law check, optional target analysis, and governance verify). */
 export async function runCheck(args: readonly string[]): Promise<number> {
+  if (hasHelpFlag(args)) {
+    console.log(subcommandUsage('check'));
+    return 0;
+  }
   const prep = parseFileCommandArgs('check', args, new Set(['--json', '--draft']), true);
   if (prep === null) return 2;
 
@@ -97,7 +101,10 @@ export async function runCheck(args: readonly string[]): Promise<number> {
     allDiags.push(...diagnostics);
   }
 
-  const checkRes = checkProgram(parsedSpecs, { draft });
+  const checkRes = checkProgram(parsedSpecs, {
+    draft,
+    strictImportsOnly: cfgRes.hasConfigFile && !prep.usedExplicitFiles,
+  });
   allDiags.push(...checkRes.diagnostics);
 
   if (shouldRunTargetAnalysis(cfgRes.hasConfigFile, checkRes.program)) {

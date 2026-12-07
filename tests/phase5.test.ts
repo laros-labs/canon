@@ -27,19 +27,34 @@ import { tsTargetPlugin } from '../src/targets/ts/index.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 
+function getNodeMajorVersion(nodePath: string): number | null {
+  const ver = spawnSync(nodePath, ['-v'], { encoding: 'utf8' });
+  if (ver.status !== 0) return null;
+  const match = /^v(\d+)\./.exec(ver.stdout.trim());
+  return match !== null ? Number(match[1]) : null;
+}
+
 function resolveNodeBin(): string {
   const probe = spawnSync('which', ['node'], { encoding: 'utf8' });
   if (probe.status === 0 && probe.stdout.trim().length > 0) {
-    return probe.stdout.trim();
+    const candidate = probe.stdout.trim();
+    const major = getNodeMajorVersion(candidate);
+    if (major !== null && major >= 22) {
+      return candidate;
+    }
   }
   const nvmDir = join(homedir(), '.nvm', 'versions', 'node');
   if (existsSync(nvmDir)) {
     const versions = readdirSync(nvmDir)
-      .filter((v) => /^v(2[2-9]|[3-9]\d)\./.test(v))
-      .sort()
-      .reverse();
+      .map((dir) => {
+        const m = /^v(\d+)\.(\d+)\.(\d+)$/.exec(dir);
+        if (m === null) return null;
+        return { dir, major: Number(m[1]), minor: Number(m[2]), patch: Number(m[3]) };
+      })
+      .filter((v): v is { dir: string; major: number; minor: number; patch: number } => v !== null && v.major >= 22)
+      .sort((a, b) => b.major - a.major || b.minor - a.minor || b.patch - a.patch);
     for (const v of versions) {
-      const candidate = join(nvmDir, v, 'bin', 'node');
+      const candidate = join(nvmDir, v.dir, 'bin', 'node');
       if (existsSync(candidate)) return candidate;
     }
   }
@@ -84,7 +99,7 @@ afterAll(() => {
 });
 
 function runCli(args: readonly string[], options?: { cwd?: string; stdin?: string; env?: Record<string, string> }) {
-  return spawnSync(process.execPath, [join(ROOT, 'src/cli/index.ts'), ...args], {
+  return spawnSync(process.execPath, [join(ROOT, 'src/cli/bin.ts'), ...args], {
     cwd: options?.cwd ?? ROOT,
     input: options?.stdin,
     encoding: 'utf8',
@@ -485,8 +500,8 @@ rule can_delete(r: Role) -> Bool because "Audited delete." ["d_bad"] = r == admi
     }
   });
 
-  test('built dist/cli/index.js runs cleanly under Node 22+', () => {
-    const builtCli = join(tmpDistDir, 'cli/index.js');
+  test('built dist/cli/bin.js runs cleanly under Node 22+', () => {
+    const builtCli = join(tmpDistDir, 'cli/bin.js');
     const payments = join(ROOT, 'examples/payments.canon');
     const res = spawnSync(NODE_BIN, [builtCli, 'check', payments], {
       cwd: ROOT,
@@ -770,7 +785,7 @@ require_decisions = true
 });
 
 describe('Full-repo Audit Phase 5 HIGH fixes (#1, #3–#13)', () => {
-  test('#1 & #4: standalone dist/cli/index.js runs without node_modules/typescript for --version, fmt, check; exits 2 on missing typescript or unknown target', () => {
+  test('#1 & #4: standalone dist/cli/bin.js runs without node_modules/typescript for --version, fmt, check; exits 2 on missing typescript or unknown target', () => {
     const tmpPkg = mkdtempSync(join(tmpdir(), 'canon-no-ts-'));
     try {
       cpSync(tmpDistDir, join(tmpPkg, 'dist'), { recursive: true });
@@ -796,7 +811,7 @@ describe('Full-repo Audit Phase 5 HIGH fixes (#1, #3–#13)', () => {
       ].join('\n');
       writeFileSync(specPath, formattedSpec, 'utf8');
 
-      const cli = join(tmpPkg, 'dist/cli/index.js');
+      const cli = join(tmpPkg, 'dist/cli/bin.js');
       expect(spawnSync(NODE_BIN, [cli, '--version'], { cwd: tmpPkg, encoding: 'utf8' }).status).toBe(0);
       expect(spawnSync(NODE_BIN, [cli, 'fmt', '--check', 'specs/sample.canon'], { cwd: tmpPkg, encoding: 'utf8' }).status).toBe(0);
       // No canon.toml and no owns code/owns enum/binds schema -> exits 0 without typescript

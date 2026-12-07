@@ -62,30 +62,22 @@ export function enumerateFiniteValues(
           parentMembers = parentEntry.semType.members;
         }
       }
+      if (parentMembers === undefined) return null;
       const memberSet = new Set(t.members);
-      if (parentMembers !== undefined) {
-        const out: CanonValue[] = [];
-        for (let ordinal = 0; ordinal < parentMembers.length; ordinal++) {
-          const m = parentMembers[ordinal]!;
-          if (memberSet.has(m)) {
-            out.push({
-              kind: 'enum',
-              area: t.parentEnum.area,
-              name: t.parentEnum.name,
-              member: m,
-              ordinal,
-            });
-          }
+      const out: CanonValue[] = [];
+      for (let ordinal = 0; ordinal < parentMembers.length; ordinal++) {
+        const m = parentMembers[ordinal]!;
+        if (memberSet.has(m)) {
+          out.push({
+            kind: 'enum',
+            area: t.parentEnum.area,
+            name: t.parentEnum.name,
+            member: m,
+            ordinal,
+          });
         }
-        return out;
       }
-      return t.members.map((member, ordinal) => ({
-        kind: 'enum',
-        area: t.parentEnum.area,
-        name: t.parentEnum.name,
-        member,
-        ordinal,
-      }));
+      return out;
     }
     case 'option': {
       const elems = enumerateFiniteValues(t.elem, area, program, options, visited);

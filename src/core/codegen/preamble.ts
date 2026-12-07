@@ -2,12 +2,13 @@
 export function emitPreambleCore(lines: string[]): void {
   lines.push(`export type EntityHandle<Kind extends string = string> = \`\${Kind}#\${number}\`;`);
   lines.push('');
+  lines.push("const CANON_RESULT_BRAND = Symbol('CanonResult');");
   lines.push('export type CanonResult<T, E> =');
   lines.push('  | { readonly ok: true; readonly value: T }');
   lines.push('  | { readonly ok: false; readonly value: E };');
   lines.push('');
-  lines.push('export const ok = <T, E = never>(value: T): CanonResult<T, E> => ({ ok: true, value });');
-  lines.push('export const err = <E, T = never>(value: E): CanonResult<T, E> => ({ ok: false, value });');
+  lines.push('export const ok = <T, E = never>(value: T): CanonResult<T, E> => Object.defineProperty({ ok: true as const, value }, CANON_RESULT_BRAND, { value: true });');
+  lines.push('export const err = <E, T = never>(value: E): CanonResult<T, E> => Object.defineProperty({ ok: false as const, value }, CANON_RESULT_BRAND, { value: true });');
   lines.push('');
   lines.push("const CANON_OPTION_BRAND = Symbol('CanonOption');");
   lines.push('export type CanonOption<T> =');
@@ -40,65 +41,194 @@ export function emitPreambleCore(lines: string[]): void {
   lines.push('');
 }
 
-/** Emits set/map/arithmetic/JSON runtime helpers used by generated expressions. */
-export function emitPreambleHelpers(lines: string[]): void {
-  lines.push('function setUnion<T>(a: readonly T[], b: readonly T[], cmp: (x: T, y: T) => number): readonly T[] {');
-  lines.push('  return canonSort([...a, ...b], cmp);');
-  lines.push('}');
-  lines.push('function setInter<T>(a: readonly T[], b: readonly T[], cmp: (x: T, y: T) => number): readonly T[] {');
-  lines.push('  return canonSort(a.filter((x) => b.some((y) => cmp(x, y) === 0)), cmp);');
-  lines.push('}');
-  lines.push('function setDiff<T>(a: readonly T[], b: readonly T[], cmp: (x: T, y: T) => number): readonly T[] {');
-  lines.push('  return canonSort(a.filter((x) => !b.some((y) => cmp(x, y) === 0)), cmp);');
-  lines.push('}');
-  lines.push('function setSubset<T>(a: readonly T[], b: readonly T[]): boolean {');
-  lines.push('  return a.every((x) => b.some((y) => canonEq(x, y)));');
-  lines.push('}');
-  lines.push('function setStrictSubset<T>(a: readonly T[], b: readonly T[]): boolean {');
-  lines.push('  return a.length < b.length && setSubset(a, b);');
-  lines.push('}');
-  lines.push('function setSuperset<T>(a: readonly T[], b: readonly T[]): boolean {');
-  lines.push('  return setSubset(b, a);');
-  lines.push('}');
-  lines.push('function setStrictSuperset<T>(a: readonly T[], b: readonly T[]): boolean {');
-  lines.push('  return a.length > b.length && setSuperset(a, b);');
-  lines.push('}');
-  lines.push('function minVal<T>(a: T, b: T, cmp: (x: T, y: T) => number): T { return cmp(a, b) <= 0 ? a : b; }');
-  lines.push('function maxVal<T>(a: T, b: T, cmp: (x: T, y: T) => number): T { return cmp(a, b) >= 0 ? a : b; }');
-  lines.push('function minOf<T>(xs: readonly T[], def: T, cmp: (x: T, y: T) => number): T {');
-  lines.push('  if (xs.length === 0) return def;');
-  lines.push('  let best = xs[0]!;');
-  lines.push('  for (let i = 1; i < xs.length; i++) if (cmp(xs[i]!, best) < 0) best = xs[i]!;');
-  lines.push('  return best;');
-  lines.push('}');
-  lines.push('function maxOf<T>(xs: readonly T[], def: T, cmp: (x: T, y: T) => number): T {');
-  lines.push('  if (xs.length === 0) return def;');
-  lines.push('  let best = xs[0]!;');
-  lines.push('  for (let i = 1; i < xs.length; i++) if (cmp(xs[i]!, best) > 0) best = xs[i]!;');
-  lines.push('  return best;');
-  lines.push('}');
-  lines.push('function mapGet<K, V>(m: readonly (readonly [K, V])[], k: K): V | null {');
-  lines.push('  const hit = m.find(([ek]) => canonEq(ek, k));');
-  lines.push('  return hit !== undefined ? hit[1] : null;');
-  lines.push('}');
-  lines.push('function mapGetOpt<K, V>(m: readonly (readonly [K, V])[], k: K): CanonOption<V> {');
-  lines.push('  const hit = m.find(([ek]) => canonEq(ek, k));');
-  lines.push('  return hit !== undefined ? canonSome(hit[1]) : canonNone();');
-  lines.push('}');
-  lines.push('function mapPut<K, V>(m: readonly (readonly [K, V])[], k: K, v: V, cmp: (a: K, b: K) => number): readonly (readonly [K, V])[] {');
-  lines.push('  return canonSortEntries([...m, [k, v] as const], cmp);');
-  lines.push('}');
-  lines.push('function mapRemove<K, V>(m: readonly (readonly [K, V])[], k: K): readonly (readonly [K, V])[] {');
-  lines.push('  return m.filter(([ek]) => !canonEq(ek, k));');
-  lines.push('}');
-  lines.push('function divInt(a: bigint, b: bigint): bigint {');
-  lines.push("  if (b === 0n) throw new Error('Integer division by zero');");
-  lines.push('  return a / b;');
-  lines.push('}');
-  lines.push('function modInt(a: bigint, b: bigint): bigint {');
-  lines.push("  if (b === 0n) throw new Error('Integer modulo by zero');");
-  lines.push('  return a % b;');
-  lines.push('}');
+interface OptionalHelperSpec {
+  readonly name: string;
+  readonly deps: readonly string[];
+  readonly lines: readonly string[];
+}
+
+const OPTIONAL_HELPERS: readonly OptionalHelperSpec[] = [
+  {
+    name: 'setUnion',
+    deps: [],
+    lines: [
+      'function setUnion<T>(a: readonly T[], b: readonly T[], cmp: (x: T, y: T) => number): readonly T[] {',
+      '  return canonSort([...a, ...b], cmp);',
+      '}',
+    ],
+  },
+  {
+    name: 'setInter',
+    deps: [],
+    lines: [
+      'function setInter<T>(a: readonly T[], b: readonly T[], cmp: (x: T, y: T) => number): readonly T[] {',
+      '  return canonSort(a.filter((x) => b.some((y) => cmp(x, y) === 0)), cmp);',
+      '}',
+    ],
+  },
+  {
+    name: 'setDiff',
+    deps: [],
+    lines: [
+      'function setDiff<T>(a: readonly T[], b: readonly T[], cmp: (x: T, y: T) => number): readonly T[] {',
+      '  return canonSort(a.filter((x) => !b.some((y) => cmp(x, y) === 0)), cmp);',
+      '}',
+    ],
+  },
+  {
+    name: 'setSubset',
+    deps: [],
+    lines: [
+      'function setSubset<T>(a: readonly T[], b: readonly T[]): boolean {',
+      '  return a.every((x) => b.some((y) => canonEq(x, y)));',
+      '}',
+    ],
+  },
+  {
+    name: 'setStrictSubset',
+    deps: ['setSubset'],
+    lines: [
+      'function setStrictSubset<T>(a: readonly T[], b: readonly T[]): boolean {',
+      '  return a.length < b.length && setSubset(a, b);',
+      '}',
+    ],
+  },
+  {
+    name: 'setSuperset',
+    deps: ['setSubset'],
+    lines: [
+      'function setSuperset<T>(a: readonly T[], b: readonly T[]): boolean {',
+      '  return setSubset(b, a);',
+      '}',
+    ],
+  },
+  {
+    name: 'setStrictSuperset',
+    deps: ['setSuperset', 'setSubset'],
+    lines: [
+      'function setStrictSuperset<T>(a: readonly T[], b: readonly T[]): boolean {',
+      '  return a.length > b.length && setSuperset(a, b);',
+      '}',
+    ],
+  },
+  {
+    name: 'minVal',
+    deps: [],
+    lines: ['function minVal<T>(a: T, b: T, cmp: (x: T, y: T) => number): T { return cmp(a, b) <= 0 ? a : b; }'],
+  },
+  {
+    name: 'maxVal',
+    deps: [],
+    lines: ['function maxVal<T>(a: T, b: T, cmp: (x: T, y: T) => number): T { return cmp(a, b) >= 0 ? a : b; }'],
+  },
+  {
+    name: 'minOf',
+    deps: [],
+    lines: [
+      'function minOf<T>(xs: readonly T[], def: () => T, cmp: (x: T, y: T) => number): T {',
+      '  if (xs.length === 0) return def();',
+      '  let best = xs[0]!;',
+      '  for (let i = 1; i < xs.length; i++) if (cmp(xs[i]!, best) < 0) best = xs[i]!;',
+      '  return best;',
+      '}',
+    ],
+  },
+  {
+    name: 'maxOf',
+    deps: [],
+    lines: [
+      'function maxOf<T>(xs: readonly T[], def: () => T, cmp: (x: T, y: T) => number): T {',
+      '  if (xs.length === 0) return def();',
+      '  let best = xs[0]!;',
+      '  for (let i = 1; i < xs.length; i++) if (cmp(xs[i]!, best) > 0) best = xs[i]!;',
+      '  return best;',
+      '}',
+    ],
+  },
+  {
+    name: 'mapGet',
+    deps: [],
+    lines: [
+      'function mapGet<K, V>(m: readonly (readonly [K, V])[], k: K): V | null {',
+      '  const hit = m.find(([ek]) => canonEq(ek, k));',
+      '  return hit !== undefined ? hit[1] : null;',
+      '}',
+    ],
+  },
+  {
+    name: 'mapGetOpt',
+    deps: [],
+    lines: [
+      'function mapGetOpt<K, V>(m: readonly (readonly [K, V])[], k: K): CanonOption<V> {',
+      '  const hit = m.find(([ek]) => canonEq(ek, k));',
+      '  return hit !== undefined ? canonSome(hit[1]) : canonNone();',
+      '}',
+    ],
+  },
+  {
+    name: 'mapPut',
+    deps: [],
+    lines: [
+      'function mapPut<K, V>(m: readonly (readonly [K, V])[], k: K, v: V, cmp: (a: K, b: K) => number): readonly (readonly [K, V])[] {',
+      '  return canonSortEntries([...m, [k, v] as const], cmp);',
+      '}',
+    ],
+  },
+  {
+    name: 'mapRemove',
+    deps: [],
+    lines: [
+      'function mapRemove<K, V>(m: readonly (readonly [K, V])[], k: K): readonly (readonly [K, V])[] {',
+      '  return m.filter(([ek]) => !canonEq(ek, k));',
+      '}',
+    ],
+  },
+  {
+    name: 'divInt',
+    deps: [],
+    lines: [
+      'function divInt(a: bigint, b: bigint): bigint {',
+      "  if (b === 0n) throw new Error('Integer division by zero');",
+      '  return a / b;',
+      '}',
+    ],
+  },
+  {
+    name: 'modInt',
+    deps: [],
+    lines: [
+      'function modInt(a: bigint, b: bigint): bigint {',
+      "  if (b === 0n) throw new Error('Integer modulo by zero');",
+      '  return a % b;',
+      '}',
+    ],
+  },
+];
+
+/** Emits referenced set/map/arithmetic helpers and JSON serialization runtime helpers. */
+export function emitPreambleHelpers(lines: string[], usedIdents?: ReadonlySet<string>): void {
+  let needed: Set<string> | undefined;
+  if (usedIdents !== undefined) {
+    needed = new Set(usedIdents);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const h of OPTIONAL_HELPERS) {
+        if (!needed.has(h.name)) continue;
+        for (const dep of h.deps) {
+          if (!needed.has(dep)) {
+            needed.add(dep);
+            changed = true;
+          }
+        }
+      }
+    }
+  }
+  for (const h of OPTIONAL_HELPERS) {
+    if (needed === undefined || needed.has(h.name)) {
+      lines.push(...h.lines);
+    }
+  }
   lines.push('');
   lines.push('function toJsonSerializable(v: unknown): unknown {');
   lines.push("  if (typeof v === 'bigint') return { $int: v.toString(10) };");

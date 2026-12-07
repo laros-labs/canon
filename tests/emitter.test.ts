@@ -173,7 +173,7 @@ export const emitter = {
       );
 
       const listProc = Bun.spawnSync({
-        cmd: [process.execPath, 'src/cli/index.ts', 'codegen', '--emitter', customModPath, '--list-targets'],
+        cmd: [process.execPath, 'src/cli/bin.ts', 'codegen', '--emitter', customModPath, '--list-targets'],
         cwd: process.cwd(),
       });
       expect(listProc.exitCode).toBe(0);
@@ -186,7 +186,7 @@ export const emitter = {
       const bothProc = Bun.spawnSync({
         cmd: [
           process.execPath,
-          'src/cli/index.ts',
+          'src/cli/bin.ts',
           'codegen',
           '--out-dir',
           outBothDir,
@@ -206,7 +206,7 @@ export const emitter = {
       const goOnlyProc = Bun.spawnSync({
         cmd: [
           process.execPath,
-          'src/cli/index.ts',
+          'src/cli/bin.ts',
           'codegen',
           `--out-dir=${outGoDir}`,
           `--emitter=${customModPath}`,
@@ -222,7 +222,7 @@ export const emitter = {
 
       // Bad target & bad emitter module return exit code 2
       const badTarget = Bun.spawnSync({
-        cmd: [process.execPath, 'src/cli/index.ts', 'codegen', '--target', 'missing', 'examples/payments.canon'],
+        cmd: [process.execPath, 'src/cli/bin.ts', 'codegen', '--target', 'missing', 'examples/payments.canon'],
         cwd: process.cwd(),
       });
       expect(badTarget.exitCode).toBe(2);
@@ -230,7 +230,7 @@ export const emitter = {
       const badModPath = join(tmpDir, 'bad-emitter.mjs');
       writeFileSync(badModPath, 'export const notAnEmitter = 123;\n', 'utf8');
       const badMod = Bun.spawnSync({
-        cmd: [process.execPath, 'src/cli/index.ts', 'codegen', '--emitter', badModPath, 'examples/payments.canon'],
+        cmd: [process.execPath, 'src/cli/bin.ts', 'codegen', '--emitter', badModPath, 'examples/payments.canon'],
         cwd: process.cwd(),
       });
       expect(badMod.exitCode).toBe(2);

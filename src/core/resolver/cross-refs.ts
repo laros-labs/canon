@@ -2,11 +2,13 @@ import type {
   CreateExpr,
   EffectStmt,
   Expr,
+  Outcome,
   Pattern,
   QualifiedName,
   TypeExpr,
   TypeRef,
 } from '../ast.ts';
+import { visitExpr, visitOutcome, visitPattern } from '../ast-visit.ts';
 import type { AreaEnv } from '../env.ts';
 
 function collectQualifiedTypeRefsFromTypeExpr(te: TypeExpr, out: TypeRef[]): void {
@@ -25,33 +27,52 @@ function collectQualifiedTypeRefsFromPattern(
   out: TypeRef[],
   qnames: QualifiedName[],
 ): void {
-  if (pat.kind === 'any_of') {
-    for (const item of pat.items) collectQualifiedTypeRefsFromPattern(item, out, qnames);
-    return;
-  }
-  switch (pat.kind) {
-    case 'paren':
-    case 'some':
-    case 'ok':
-    case 'err':
-      collectQualifiedTypeRefsFromPattern(pat.inner, out, qnames);
+  visitPattern(pat, (node) => {
+    switch (node.kind) {
+      case 'in_subset':
+        if (node.subset.area !== undefined) out.push(node.subset);
+        return;
+      case 'binder':
+        if (node.subset?.area !== undefined) out.push(node.subset);
+        return;
+      case 'record':
+        if (node.typeRef.area !== undefined) out.push(node.typeRef);
+        return;
+      case 'variant':
+        if (node.name.segments.length >= 2) qnames.push(node.name);
+        return;
+    }
+  });
+}
+
+function visitCrossRefExprNode(
+  node: Expr,
+  out: TypeRef[],
+  qnames: QualifiedName[],
+): boolean | void {
+  switch (node.kind) {
+    case 'ref':
+      if (node.name.segments.length >= 2) qnames.push(node.name);
       return;
-    case 'in_subset':
-      if (pat.subset.area !== undefined) out.push(pat.subset);
+    case 'record_lit':
+      if (node.typeRef?.area !== undefined) out.push(node.typeRef);
       return;
-    case 'binder':
-      if (pat.subset?.area !== undefined) out.push(pat.subset);
+    case 'let':
+      if (node.type !== undefined) collectQualifiedTypeRefsFromTypeExpr(node.type, out);
       return;
-    case 'record':
-      if (pat.typeRef.area !== undefined) out.push(pat.typeRef);
-      for (const f of pat.fields) collectQualifiedTypeRefsFromPattern(f.pattern, out, qnames);
+    case 'builtin':
+      if (node.name === 'instances' && node.args[0]?.kind === 'ref' && node.args[0].name.segments.length === 2) {
+        const segs = node.args[0].name.segments;
+        out.push({ area: segs[0]!, name: segs[1]!, span: node.args[0].span });
+      }
       return;
-    case 'variant':
-      if (pat.name.segments.length >= 2) qnames.push(pat.name);
-      for (const a of pat.args) collectQualifiedTypeRefsFromPattern(a, out, qnames);
-      return;
-    default:
-      return;
+    case 'match':
+      collectQualifiedTypeRefsFromExpr(node.scrutinee, out, qnames);
+      for (const arm of node.arms) {
+        collectQualifiedTypeRefsFromPattern(arm.pattern, out, qnames);
+        collectQualifiedTypeRefsFromExpr(arm.expr, out, qnames);
+      }
+      return false;
   }
 }
 
@@ -60,84 +81,15 @@ function collectQualifiedTypeRefsFromExpr(
   out: TypeRef[],
   qnames: QualifiedName[],
 ): void {
-  switch (expr.kind) {
-    case 'ref':
-      if (expr.name.segments.length >= 2) qnames.push(expr.name);
-      return;
-    case 'record_lit':
-      if (expr.typeRef?.area !== undefined) out.push(expr.typeRef);
-      for (const f of expr.fields) collectQualifiedTypeRefsFromExpr(f.value, out, qnames);
-      return;
-    case 'with':
-      collectQualifiedTypeRefsFromExpr(expr.target, out, qnames);
-      for (const f of expr.fields) collectQualifiedTypeRefsFromExpr(f.value, out, qnames);
-      return;
-    case 'let':
-      if (expr.type !== undefined) collectQualifiedTypeRefsFromTypeExpr(expr.type, out);
-      collectQualifiedTypeRefsFromExpr(expr.value, out, qnames);
-      collectQualifiedTypeRefsFromExpr(expr.body, out, qnames);
-      return;
-    case 'builtin':
-      if (expr.name === 'instances' && expr.args[0]?.kind === 'ref' && expr.args[0].name.segments.length === 2) {
-        const segs = expr.args[0].name.segments;
-        out.push({ area: segs[0]!, name: segs[1]!, span: expr.args[0].span });
-      }
-      for (const a of expr.args) collectQualifiedTypeRefsFromExpr(a, out, qnames);
-      return;
-    case 'if':
-      collectQualifiedTypeRefsFromExpr(expr.cond, out, qnames);
-      collectQualifiedTypeRefsFromExpr(expr.thenExpr, out, qnames);
-      collectQualifiedTypeRefsFromExpr(expr.elseExpr, out, qnames);
-      return;
-    case 'match':
-      collectQualifiedTypeRefsFromExpr(expr.scrutinee, out, qnames);
-      for (const arm of expr.arms) {
-        collectQualifiedTypeRefsFromPattern(arm.pattern, out, qnames);
-        collectQualifiedTypeRefsFromExpr(arm.expr, out, qnames);
-      }
-      return;
-    case 'binary':
-      collectQualifiedTypeRefsFromExpr(expr.left, out, qnames);
-      collectQualifiedTypeRefsFromExpr(expr.right, out, qnames);
-      return;
-    case 'unary':
-      collectQualifiedTypeRefsFromExpr(expr.operand, out, qnames);
-      return;
-    case 'labeled':
-      collectQualifiedTypeRefsFromExpr(expr.expr, out, qnames);
-      return;
-    case 'paren':
-      collectQualifiedTypeRefsFromExpr(expr.inner, out, qnames);
-      return;
-    case 'field':
-      collectQualifiedTypeRefsFromExpr(expr.target, out, qnames);
-      return;
-    case 'call':
-      collectQualifiedTypeRefsFromExpr(expr.callee, out, qnames);
-      for (const a of expr.args) collectQualifiedTypeRefsFromExpr(a, out, qnames);
-      return;
-    case 'map_of':
-      for (const e of expr.entries) {
-        collectQualifiedTypeRefsFromExpr(e.key, out, qnames);
-        collectQualifiedTypeRefsFromExpr(e.value, out, qnames);
-      }
-      return;
-    case 'set_lit':
-    case 'list_lit':
-      for (const el of expr.elements) collectQualifiedTypeRefsFromExpr(el, out, qnames);
-      return;
-    case 'list_comp':
-      collectQualifiedTypeRefsFromExpr(expr.expr, out, qnames);
-      collectQualifiedTypeRefsFromExpr(expr.iter, out, qnames);
-      if (expr.where !== undefined) collectQualifiedTypeRefsFromExpr(expr.where, out, qnames);
-      return;
-    case 'quantified':
-      collectQualifiedTypeRefsFromExpr(expr.iter, out, qnames);
-      collectQualifiedTypeRefsFromExpr(expr.body, out, qnames);
-      return;
-    default:
-      return;
-  }
+  visitExpr(expr, (node) => visitCrossRefExprNode(node, out, qnames));
+}
+
+function collectQualifiedTypeRefsFromOutcome(
+  outcome: Outcome,
+  out: TypeRef[],
+  qnames: QualifiedName[],
+): void {
+  visitOutcome(outcome, (node) => visitCrossRefExprNode(node, out, qnames));
 }
 
 function collectQualifiedTypeRefsFromCreateExpr(
@@ -230,12 +182,10 @@ export function collectAreaCrossRefs(area: AreaEnv): {
           }
           for (const w of decl.body.whens) {
             collectQualifiedTypeRefsFromExpr(w.condition, refs, qualifiedNames);
-            if (w.outcome.kind === 'expr') {
-              collectQualifiedTypeRefsFromExpr(w.outcome.expr, refs, qualifiedNames);
-            }
+            collectQualifiedTypeRefsFromOutcome(w.outcome, refs, qualifiedNames);
           }
-          if (decl.body.otherwise?.kind === 'expr') {
-            collectQualifiedTypeRefsFromExpr(decl.body.otherwise.expr, refs, qualifiedNames);
+          if (decl.body.otherwise !== undefined) {
+            collectQualifiedTypeRefsFromOutcome(decl.body.otherwise, refs, qualifiedNames);
           }
         }
         break;
@@ -247,9 +197,7 @@ export function collectAreaCrossRefs(area: AreaEnv): {
         }
         for (const r of decl.rows) {
           for (const p of r.patterns) collectQualifiedTypeRefsFromPattern(p, refs, qualifiedNames);
-          if (r.outcome.kind === 'expr') {
-            collectQualifiedTypeRefsFromExpr(r.outcome.expr, refs, qualifiedNames);
-          }
+          collectQualifiedTypeRefsFromOutcome(r.outcome, refs, qualifiedNames);
         }
         break;
       case 'ActionDecl':

@@ -2,7 +2,7 @@ import { extractLinearIntBounds, needsBoxedOption } from '../ir/canonical.ts';
 import { lowerExpr } from '../ir/lower-expr.ts';
 import type { IrAction } from '../ir/types.ts';
 import { unwrapType, type SemType, type StringAlphabet } from '../types.ts';
-import { cloneCompileCtx, compareFnExprForType, type CompileContext } from './context.ts';
+import { cloneCompileCtx, compareFnExprForType, hasIdentUsage, type CompileContext } from './context.ts';
 import { compileIrExpr } from './expr.ts';
 import { resolveTypeNameTS, sanitizeIdent, typeKey, type OrderedTypeEntry } from './names.ts';
 
@@ -136,11 +136,11 @@ export function compileTypeArbitrary(
     }
     case 'atom': {
       const tsName = resolveTypeNameTS(t, ctx);
-      return `(${sVar}.atoms.${t.name}.length > 0 ? fc.constantFrom(...${sVar}.atoms.${t.name}) : fc.constant(undefined as unknown as ${tsName}).map((): ${tsName} => { throw new Error('Empty atom pool ${t.name}'); }))`;
+      return `(${sVar}.atoms.${t.name}.length > 0 ? fc.constantFrom(...${sVar}.atoms.${t.name}) : fc.constant(null).map((): ${tsName} => { throw new Error('Empty atom pool ${t.name}'); }))`;
     }
     case 'entity': {
       const tsName = resolveTypeNameTS(t, ctx);
-      return `(${sVar}.entities.${t.name}.size > 0 ? fc.constantFrom(...Array.from(${sVar}.entities.${t.name}.keys())) : fc.constant(undefined as unknown as ${tsName}).map((): ${tsName} => { throw new Error('Empty entity pool ${t.name}'); }))`;
+      return `(${sVar}.entities.${t.name}.size > 0 ? fc.constantFrom(...Array.from(${sVar}.entities.${t.name}.keys())) : fc.constant(null).map((): ${tsName} => { throw new Error('Empty entity pool ${t.name}'); }))`;
     }
     case 'int': return 'fc.bigInt({ min: -1_000_000n, max: 1_000_000n })';
     case 'string': return `fc.string({ minLength: 0, maxLength: 64, unit: 'grapheme-composite' })`;
@@ -258,7 +258,7 @@ export function compileTypeArbitrary(
       }
       return `fc.oneof(${branches.map((b) => b.expr).join(', ')})`;
     }
-    default: return 'fc.constant(undefined as unknown as never)';
+    default: return "fc.constant(null).map((): never => { throw new Error('Cannot synthesize arbitrary for unsupported type'); })";
   }
 }
 
@@ -277,10 +277,12 @@ export function emitArbitraries(
   for (const td of orderedTypes) {
     if (!td.exported) continue;
     const u = unwrapType(td.semType);
+    const arbExpr = compileTypeArbitrary(td.semType, baseCtx, 'state');
     if (u.kind === 'atom' || u.kind === 'entity') {
-      lines.push(`  ${td.origName}: (state: AreaOracleState): fc.Arbitrary<${td.tsName}> => ${compileTypeArbitrary(td.semType, baseCtx, 'state')},`);
+      lines.push(`  ${td.origName}: (state: AreaOracleState): fc.Arbitrary<${td.tsName}> => ${arbExpr},`);
     } else {
-      lines.push(`  ${td.origName}: (state: AreaOracleState = createInitialState()): fc.Arbitrary<${td.tsName}> => ${compileTypeArbitrary(td.semType, baseCtx, 'state')},`);
+      const param = hasIdentUsage(arbExpr, 'state') ? 'state' : '_state';
+      lines.push(`  ${td.origName}: (${param}: AreaOracleState = createInitialState()): fc.Arbitrary<${td.tsName}> => ${arbExpr},`);
     }
   }
   lines.push('};');
@@ -296,6 +298,7 @@ export function emitArbitraries(
   }
 
   lines.push('  const arbs: fc.Arbitrary<ActionCall>[] = [];');
+  const actLines: string[] = [];
   for (const act of actions) {
     const reqEntities = new Set<string>();
     const reqAtoms = new Set<string>();
@@ -308,13 +311,15 @@ export function emitArbitraries(
     const variantTs = `Extract<ActionCall, { action: ${JSON.stringify(act.name)} }>`;
     const actArb = `fc.record<${variantTs}>({ action: fc.constant(${JSON.stringify(act.name)} as const), args: ${argsArb} })`;
     if (guards.length > 0) {
-      lines.push(`  if (${guards.join(' && ')}) {`);
-      lines.push(`    arbs.push(${actArb});`);
-      lines.push('  }');
+      actLines.push(`  if (${guards.join(' && ')}) {`);
+      actLines.push(`    arbs.push(${actArb});`);
+      actLines.push('  }');
     } else {
-      lines.push(`  arbs.push(${actArb});`);
+      actLines.push(`  arbs.push(${actArb});`);
     }
   }
+  if (!hasIdentUsage(actLines.join('\n'), 'state')) lines.push('  void state;');
+  lines.push(...actLines);
   lines.push("  if (arbs.length === 0) throw new Error('No action calls available in current state');");
   lines.push('  return fc.oneof(...arbs);');
   lines.push('}');

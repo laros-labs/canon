@@ -39,9 +39,10 @@ function normalizeFileInputs(
 
 export function resolveProgram(
   files: readonly (SpecFile | CheckedFileInput)[],
-  _options?: CheckOptions,
+  options?: CheckOptions,
 ): ResolveResult {
   const inputs = normalizeFileInputs(files);
+  const strictImportsOnly = options?.strictImportsOnly === true;
   const diags: Diagnostic[] = [];
   const areas = new Map<string, AreaEnv>();
 
@@ -167,6 +168,26 @@ export function resolveProgram(
       }
     }
     if (area.importsOnly !== null) {
+      if (strictImportsOnly) {
+        const seenImports = new Set<string>();
+        for (const c of area.header.clauses) {
+          if (c.kind !== 'imports_only') continue;
+          for (const a of c.areas) {
+            if (a.name === area.areaName || seenImports.has(a.name)) continue;
+            seenImports.add(a.name);
+            if (!areas.has(a.name)) {
+              addDiag(
+                diags,
+                'E201',
+                area.file,
+                a.span,
+                `Unknown area "${a.name}" in "imports only" clause.`,
+                { area: area.areaName },
+              );
+            }
+          }
+        }
+      }
       for (const dep of area.importsOnly) {
         if (dep !== area.areaName && areas.has(dep)) {
           deps.add(dep);

@@ -10,6 +10,7 @@ test_runner = "bun"
 only_in = [
   { packages = ["typescript"], folders = ["src/targets/ts/"] },
   { packages = ["node:*"], folders = ["src/targets/", "src/cli/", "tests/"] },
+  { packages = ["bun:*"], folders = ["tests/"] },
 ]
 banned_calls = [
   { folders = ["src/"], patterns = ["Bun.file", "Bun.write", "Bun.spawn", "Bun.spawnSync", "Bun.serve"] },

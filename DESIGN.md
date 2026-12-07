@@ -84,7 +84,7 @@ scan_secrets   = false            # Deferred to Phase 9 (`@laros/canon/secrets`)
 | `canon test [--draft] [--adapter <id>] [--runs <n>]` | Generates `<gen_dir>/<area>.oracle.gen.ts`, acquires an OS lockdir slot (`max_parallel_slots`), replays `<area>.known.json` pins, and executes `SpecAdapter` & `fast-check` runs (Phase 6). | All active tests pass & open known failures fail | Unlisted failure, fixed pin regression, or open failure passing | `2`: usage/adapter missing; `3`: runtime crash |
 | `canon fmt [--check] [--config <path>] [<files...>]` | Formats `.canon` files canonically (2-space indent, aligned `grid` pipe columns, normalized `because "..." ["id"]` tags and imports). When `<files...>` is omitted, auto-discovers `.canon` files under `<specs_dir>`. | Formatted | Diff exists (`--check`) | `2`: syntax error |
 | `canon diff [<base_ref>] [--json] [--strict] [--config <path>]` | Compares `<base_ref>` (default `origin/main`) vs working tree at the checked AST + expanded finite-grid level, reporting `changed_symbols` (with `grid_flips`, `old_decisions`, `new_decisions`) and target `code_surface`. `--strict` enforces `[governance]` & `require_decisions`. | Report printed | Breaking/unapproved diff in `--strict` (`E701`) | `2`: git ref error |
-| `canon hook pre-tool [--config <path>] [--decision <id>]` | Reads agent `PreToolUse` JSON on stdin (`Edit`/`Write`/`Bash`); blocks writes to `<specs_dir>/**`, `*.canon`, `*.known.json`, `canon.toml` unless `CANON_SPEC_UNLOCK=1` or valid `--decision <id>`, and always blocks `git commit --no-verify` / `-n`. Truncates stderr block messages at `governance.max_hook_output_lines` (default `40`). | Tool call allowed | — | `2`: blocked with stderr explanation |
+| `canon hook pre-tool [--config <path>] [--decision <id>]` | Reads agent `PreToolUse` JSON on stdin (`Edit`/`Write`/`Bash`); blocks writes to `<specs_dir>/**`, `*.canon`, `*.known.json`, `canon.toml` unless `CANON_SPEC_UNLOCK=1`, `CANON_DECISION_UNLOCK=<id>`, or valid `--decision <id>`, and always blocks `git commit --no-verify` / `-n`. Truncates stderr block messages at `governance.max_hook_output_lines` (default `40`). | Tool call allowed | — | `2`: blocked with stderr explanation |
 | `canon doc [--out <dir>]` | Renders deterministic English + Markdown/HTML grids, decision provenance badges, and status badges from `.canon` + `.known.json` (zero LLM calls). | Docs written | Spec fails `check --draft` | `2`: I/O error |
 | `canon known add --finding <ref> <report.json>` | Validates synthetic-only inputs and records a new `open` entry in `<area>.known.json`. | Entry added | Duplicate or non-synthetic input | `2`: missing `--finding` |
 | `canon bless [<id>]` | Verifies that `open` entry `<id>` now passes across its scoped adapters, transitioning status `open` → `fixed`. | Entries blessed | Named entry still fails | `2`: unknown `<id>` |
@@ -536,13 +536,13 @@ area payments
   owns code "src/payments/"
   imports only core
   imports code ledger, models
-  binds adapter memory   = "./adapters/payments.memory.ts"::paymentsMemoryAdapter
+  binds adapter memory = "./adapters/payments.memory.ts"::paymentsMemoryAdapter
   binds adapter postgres = "./adapters/payments.postgres.ts"::paymentsPostgresAdapter
 
 enum HoldState = authorized | captured | expired
   partition Lifecycle {
     ActiveHold = authorized,
-    FinalHold  = captured | expired,
+    FinalHold = captured | expired,
   }
 
 enum ErrorCode = key_conflict
@@ -601,24 +601,14 @@ law expired_hold_cannot_capture [reachable, inductive, steps 1..6]
   because "Once an authorized hold passes its capture window, no subsequent transition can capture or delete it."
 {
   for any step, h: Hold:
-    (h.state == authorized and h.window_elapsed)
-      implies (
-        @still_live: next(live(h))
-        and @still_authorized: next(h.state) == authorized
-        and @window_sticky: next(h.window_elapsed)
-      )
+    (h.state == authorized and h.window_elapsed) implies (@still_live: next(live(h)) and @still_authorized: next(h.state) == authorized and @window_sticky: next(h.window_elapsed))
 }
 
 law retry_is_idempotent_or_conflicts [reachable, steps 1..6]
   because "A retry leaves every row unchanged, returning effective_status on key match or refusing key_conflict."
 {
   for any step retry_authorize(h, key) -> res:
-    @frame_unchanged: unchanged_all
-    and @outcome_matches: (
-      if key == h.idempotency_key
-      then res == ok(effective_status(h))
-      else res == err(key_conflict)
-    )
+    @frame_unchanged: unchanged_all and @outcome_matches: (if key == h.idempotency_key then res == ok(effective_status(h)) else res == err(key_conflict))
 }
 
 example "late capture after window expiry stays expired on retry"
@@ -663,7 +653,7 @@ Just as `src/core/emitter.ts` isolates code generation behind `CanonEmitter` + `
    }
    ```
 2. **`canon hook pre-tool [--config <path>] [--decision <id>]`**: Reads agent tool-call JSON on stdin (`Edit`/`Write`/`Bash`); exits `2` with stderr explanation (truncated to `governance.max_hook_output_lines`, defaulting to `40` lines when omitted) on:
-   - Any write/redirect/mutation targeting `<specs_dir>/**`, `*.canon`, `*.known.json`, or `canon.toml` unless `CANON_SPEC_UNLOCK=1` or a `--decision <id>` unlock token is present.
+   - Any write/redirect/mutation targeting `<specs_dir>/**`, `*.canon`, `*.known.json`, or `canon.toml` unless `CANON_SPEC_UNLOCK=1`, `CANON_DECISION_UNLOCK=<id>`, or a valid `--decision <id>` unlock token (`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`) is present.
    - Any `git commit --no-verify` / `-n` invocation (always blocked).
 3. **Optional `[governance]` `verify_cmd` Pipe**: In `DEFAULT_CANON_CONFIG`, `governance.enabled` defaults to `false` (and defaults to `true` when a `[governance]` table is present without `enabled = false`). When `governance.enabled` is `true` and `verify_cmd` is set, `canon check` and `canon diff --strict` pipe `{ diff, cited_decisions }` JSON on stdin and parse `{ ok: boolean, diagnostics: [{ symbol, status: "missing" | "undecided" | "superseded" | "rejected", message, superseded_by? }] }`, mapping errors to `E701` and superseded refs to `W702`. When `[governance]` is omitted or `enabled = false`, Canon makes zero external calls.
 

@@ -3,6 +3,7 @@ import type { AreaEnv, ProgramEnv } from '../env.ts';
 import { getOrLowerArea } from '../ir/lower.ts';
 import { lowerExpr } from '../ir/lower-expr.ts';
 import type { IrArea, IrEffect, IrExpr, IrOutcome, IrPat, IrRule } from '../ir/types.ts';
+import { visitIrExpr, visitIrOutcome } from '../ir/visit.ts';
 import { needsBoxedOption } from '../ir/canonical.ts';
 import type { SemType } from '../types.ts';
 
@@ -12,7 +13,7 @@ export const RESERVED_EXPORT_NAMES = new Set([
   'canonEq', 'canonSort', 'canonSortEntries', 'serializeCanonJson', 'AreaOracleState', 'ProjectedAreaState',
   'ActionCall', 'ActionOutcome', 'StepResult', 'LawFailure', 'createInitialState', 'canRunAction', 'stepAction',
   'initLawMemory', 'advanceLawMemory', 'checkInitialLaws', 'checkStepLaws', 'diagnoseLaw', 'arbitraries',
-  'arbActionCall', 'EvalCtx', 'CANON_OPTION_BRAND', 'HANDLE_RE', 'statesEqual', 'checkRefinement', 'divInt',
+  'arbActionCall', 'EvalCtx', 'CANON_OPTION_BRAND', 'CANON_RESULT_BRAND', 'HANDLE_RE', 'statesEqual', 'checkRefinement', 'divInt',
   'modInt', 'mapGet', 'mapGetOpt', 'mapPut', 'mapRemove', 'setUnion', 'setInter', 'setDiff', 'setSubset',
   'setStrictSubset', 'setSuperset', 'setStrictSuperset', 'minVal', 'maxVal', 'minOf', 'maxOf', 'fc', 'eval',
   'arguments', 'Record', 'Readonly', 'Partial', 'Required', 'Pick', 'Omit', 'Map', 'Set', 'ReadonlyArray',
@@ -237,50 +238,60 @@ export function buildNameTables(area: AreaEnv, program: ProgramEnv, irArea: IrAr
     }
   };
 
-  const walkExpr = (expr: IrExpr, defaultArea: string): void => {
-    ensureType(expr.type);
-    switch (expr.kind) {
-      case 'labeled': walkExpr(expr.expr, defaultArea); return;
-      case 'paren': walkExpr(expr.inner, defaultArea); return;
-      case 'field': walkExpr(expr.target, defaultArea); return;
-      case 'unary': walkExpr(expr.operand, defaultArea); return;
+  const visitExprNode = (node: IrExpr, defaultArea: string): boolean | void => {
+    ensureType(node.type);
+    switch (node.kind) {
       case 'record_lit':
-        if (expr.schema !== undefined) for (const ft of expr.schema.values()) ensureType(ft);
-        for (const f of expr.fields) walkExpr(f.value, defaultArea);
-        return;
       case 'record_update':
-        if (expr.schema !== undefined) for (const ft of expr.schema.values()) ensureType(ft);
-        walkExpr(expr.target, defaultArea); for (const f of expr.fields) walkExpr(f.value, defaultArea);
+        if (node.schema !== undefined) for (const ft of node.schema.values()) ensureType(ft);
         return;
-      case 'set_lit': case 'list_lit': ensureType(expr.elemType); for (const el of expr.elements) walkExpr(el, defaultArea); return;
+      case 'set_lit':
+      case 'list_lit':
+        ensureType(node.elemType);
+        return;
       case 'map_of':
-        ensureType(expr.keyType); ensureType(expr.valType);
-        for (const e of expr.entries) { walkExpr(e.key, defaultArea); walkExpr(e.value, defaultArea); }
+        ensureType(node.keyType);
+        ensureType(node.valType);
         return;
       case 'list_comp':
-        ensureType(expr.itemType); walkExpr(expr.expr, defaultArea); walkExpr(expr.iter, defaultArea);
-        if (expr.where !== undefined) walkExpr(expr.where, defaultArea);
+      case 'quantified':
+        ensureType(node.itemType);
         return;
-      case 'quantified': ensureType(expr.itemType); walkExpr(expr.iter, defaultArea); walkExpr(expr.body, defaultArea); return;
-      case 'binary': ensureType(expr.leftType); ensureType(expr.rightType); walkExpr(expr.left, defaultArea); walkExpr(expr.right, defaultArea); return;
-      case 'if': walkExpr(expr.cond, defaultArea); walkExpr(expr.thenExpr, defaultArea); walkExpr(expr.elseExpr, defaultArea); return;
-      case 'let': if (expr.declaredType !== undefined) ensureType(expr.declaredType); walkExpr(expr.value, defaultArea); walkExpr(expr.body, defaultArea); return;
-      case 'match': walkExpr(expr.scrutinee, defaultArea); for (const arm of expr.arms) { walkPat(arm.pattern); walkExpr(arm.expr, defaultArea); } return;
-      case 'builtin': for (const a of expr.args) walkExpr(a, defaultArea); return;
+      case 'binary':
+        ensureType(node.leftType);
+        ensureType(node.rightType);
+        return;
+      case 'let':
+        if (node.declaredType !== undefined) ensureType(node.declaredType);
+        return;
+      case 'match':
+        walkExpr(node.scrutinee, defaultArea);
+        for (const arm of node.arms) {
+          walkPat(arm.pattern);
+          walkExpr(arm.expr, defaultArea);
+        }
+        return false;
       case 'call':
-        for (const pt of expr.target.paramTypes) ensureType(pt);
-        if (expr.target.kind === 'rule' || expr.target.kind === 'grid') enqueueRule(expr.target.area ?? defaultArea, expr.target.name);
-        for (const a of expr.args) walkExpr(a, defaultArea);
+        for (const pt of node.target.paramTypes) ensureType(pt);
+        if (node.target.kind === 'rule' || node.target.kind === 'grid') {
+          enqueueRule(node.target.area ?? defaultArea, node.target.name);
+        }
         return;
       case 'type_ref': {
-        const te = program.areas.get(expr.area)?.types.get(expr.name);
+        const te = program.areas.get(node.area)?.types.get(node.name);
         if (te !== undefined) ensureType(te.semType);
         return;
       }
     }
   };
 
-  const walkOutcome = (o: IrOutcome, defaultArea: string): void => { if (o.kind === 'expr') walkExpr(o.expr, defaultArea); };
+  const walkExpr = (expr: IrExpr, defaultArea: string): void => {
+    visitIrExpr(expr, (node) => visitExprNode(node, defaultArea));
+  };
+
+  const walkOutcome = (o: IrOutcome, defaultArea: string): void => {
+    visitIrOutcome(o, (node) => visitExprNode(node, defaultArea));
+  };
   const walkRule = (irRule: IrRule): void => {
     for (const p of irRule.params) ensureType(p.type);
     ensureType(irRule.returnType);

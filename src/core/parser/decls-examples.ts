@@ -144,7 +144,9 @@ export function parseExampleDecl(p: ParserCursor): ExampleDecl {
     kind: 'ExampleDecl',
     name,
     because: becauseRes.because,
-    ...(becauseRes.decisions !== undefined ? { decisions: becauseRes.decisions } : {}),
+    ...(becauseRes.decisions !== undefined
+      ? { decisions: becauseRes.decisions, decisionsEnd: becauseRes.endPos }
+      : {}),
     givens,
     stmts,
     span: makeSpan(start, end),

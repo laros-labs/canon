@@ -1,6 +1,12 @@
 import type { AssumeDecl, GridDecl, InvariantDecl, RuleDecl } from '../ast.ts';
 import { formatBecauseHeader, formatSkipClause } from './because.ts';
-import { CommentCursor, appendComments, suffixTrailing } from './comments.ts';
+import {
+  CommentCursor,
+  appendComments,
+  displayWidth,
+  padEndDisplay,
+  suffixTrailing,
+} from './comments.ts';
 import { formatExpr, formatOutcome, formatParams, formatTypeExpr } from './expr.ts';
 import { formatPattern } from './patterns.ts';
 
@@ -12,6 +18,7 @@ export function formatAssumeDecl(d: AssumeDecl, cc: CommentCursor): string {
       d.because,
       cc,
       d.decisions,
+      d.decisionsEnd,
     ),
     '{',
   ];
@@ -36,6 +43,7 @@ export function formatInvariantDecl(d: InvariantDecl, cc: CommentCursor): string
       d.because,
       cc,
       d.decisions,
+      d.decisionsEnd,
     ),
     '{',
   ];
@@ -60,6 +68,7 @@ export function formatRuleDecl(d: RuleDecl, cc: CommentCursor): string {
     d.because,
     cc,
     d.decisions,
+    d.decisionsEnd,
   );
 
   if (d.body.kind === 'expr') {
@@ -109,6 +118,7 @@ export function formatGridDecl(d: GridDecl, cc: CommentCursor): string {
       d.because,
       cc,
       d.decisions,
+      d.decisionsEnd,
     ),
     '{',
   ];
@@ -120,7 +130,7 @@ export function formatGridDecl(d: GridDecl, cc: CommentCursor): string {
   const colWidths = new Array<number>(numCols).fill(0);
   const headerNames = d.headerParams.map((h) => h.name);
   for (let c = 0; c < numCols; c++) {
-    colWidths[c] = Math.max(colWidths[c] ?? 0, (headerNames[c] ?? '').length);
+    colWidths[c] = Math.max(colWidths[c] ?? 0, displayWidth(headerNames[c] ?? ''));
   }
 
   const formattedRows = d.rows.map((row) => ({
@@ -131,34 +141,36 @@ export function formatGridDecl(d: GridDecl, cc: CommentCursor): string {
 
   for (const item of formattedRows) {
     for (let c = 0; c < numCols; c++) {
-      colWidths[c] = Math.max(colWidths[c] ?? 0, (item.pats[c] ?? '').length);
+      colWidths[c] = Math.max(colWidths[c] ?? 0, displayWidth(item.pats[c] ?? ''));
     }
   }
 
   const headerOut = `=> ${d.outcomeLabel.name}`;
-  let outWidth = headerOut.length;
+  let outWidth = displayWidth(headerOut);
   for (const item of formattedRows) {
     if (!item.outMeasure.includes('\n')) {
-      outWidth = Math.max(outWidth, item.outMeasure.length);
+      outWidth = Math.max(outWidth, displayWidth(item.outMeasure));
     }
   }
 
   if (d.headerParams.length > 0) {
     appendComments(lines, cc.takeLeading(d.headerParams[0]!.span.start.offset), '  ');
   }
-  const headerCells = headerNames.map((h, c) => h.padEnd(colWidths[c] ?? h.length));
+  const headerCells = headerNames.map((h, c) =>
+    padEndDisplay(h, colWidths[c] ?? displayWidth(h)),
+  );
   lines.push(
     suffixTrailing(
-      `  | ${headerCells.join(' | ')} | ${headerOut.padEnd(outWidth)} |`,
+      `  | ${headerCells.join(' | ')} | ${padEndDisplay(headerOut, outWidth)} |`,
       cc.takeSameLineTrailing(d.outcomeLabel.span.end.line),
     ),
   );
 
   for (const item of formattedRows) {
     appendComments(lines, cc.takeLeading(item.row.span.start.offset), '  ');
-    const cells = item.pats.map((p, c) => p.padEnd(colWidths[c] ?? p.length));
+    const cells = item.pats.map((p, c) => padEndDisplay(p, colWidths[c] ?? displayWidth(p)));
     const outText = `=> ${formatOutcome(item.row.outcome, '  ', cc)}`;
-    const paddedOut = outText.includes('\n') ? outText : outText.padEnd(outWidth);
+    const paddedOut = outText.includes('\n') ? outText : padEndDisplay(outText, outWidth);
     lines.push(
       suffixTrailing(
         `  | ${cells.join(' | ')} | ${paddedOut} |`,

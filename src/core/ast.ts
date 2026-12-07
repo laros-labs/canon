@@ -1,4 +1,4 @@
-import type { Span } from './diagnostics.ts';
+import type { Position, Span } from './diagnostics.ts';
 import type { Comment } from './lexer.ts';
 import type {
   ActionLetStmt,
@@ -198,6 +198,7 @@ export interface RuleDecl {
   readonly byPriority: boolean;
   readonly because: StringNode;
   readonly decisions?: readonly StringNode[];
+  readonly decisionsEnd?: Position;
   readonly body:
     | { readonly kind: 'expr'; readonly expr: Expr }
     | {
@@ -216,6 +217,7 @@ export interface GridDecl {
   readonly returnType: TypeExpr;
   readonly because: StringNode;
   readonly decisions?: readonly StringNode[];
+  readonly decisionsEnd?: Position;
   readonly skips: readonly SkipClause[];
   readonly headerParams: readonly IdentNode[];
   readonly outcomeLabel: IdentNode;
@@ -266,6 +268,7 @@ export interface AssumeDecl {
   readonly name: IdentNode;
   readonly because: StringNode;
   readonly decisions?: readonly StringNode[];
+  readonly decisionsEnd?: Position;
   readonly expr: Expr;
   readonly span: Span;
 }
@@ -276,6 +279,7 @@ export interface InvariantDecl {
   readonly inductive: boolean;
   readonly because: StringNode;
   readonly decisions?: readonly StringNode[];
+  readonly decisionsEnd?: Position;
   readonly expr: Expr;
   readonly span: Span;
 }
@@ -288,6 +292,7 @@ export interface ActionDecl {
   readonly errorType?: TypeExpr;
   readonly because: StringNode;
   readonly decisions?: readonly StringNode[];
+  readonly decisionsEnd?: Position;
   readonly requires: readonly Expr[];
   readonly lets: readonly ActionLetStmt[];
   readonly refuses: readonly RefuseClause[];
@@ -305,6 +310,7 @@ export interface LawDecl {
   readonly adapters: readonly IdentNode[];
   readonly because: StringNode;
   readonly decisions?: readonly StringNode[];
+  readonly decisionsEnd?: Position;
   readonly quantifiers: readonly QuantItem[];
   readonly where?: Expr;
   readonly body: Expr;
@@ -317,6 +323,7 @@ export interface SweepDecl {
   readonly target: QualifiedName;
   readonly because: StringNode;
   readonly decisions?: readonly StringNode[];
+  readonly decisionsEnd?: Position;
   readonly seeds: readonly StringNode[];
   readonly axes: readonly QualifiedName[];
   readonly skips: readonly SweepSkip[];
@@ -331,6 +338,7 @@ export interface ExampleDecl {
   readonly name: StringNode;
   readonly because: StringNode;
   readonly decisions?: readonly StringNode[];
+  readonly decisionsEnd?: Position;
   readonly givens: readonly GivenStmt[];
   readonly stmts: readonly ExampleRunStmt[];
   readonly span: Span;

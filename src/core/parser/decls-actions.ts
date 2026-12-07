@@ -119,7 +119,9 @@ export function parseActionDecl(p: ParserCursor): ActionDecl {
     ...(returnType !== undefined ? { returnType } : {}),
     ...(errorType !== undefined ? { errorType } : {}),
     because: becauseRes.because,
-    ...(becauseRes.decisions !== undefined ? { decisions: becauseRes.decisions } : {}),
+    ...(becauseRes.decisions !== undefined
+      ? { decisions: becauseRes.decisions, decisionsEnd: becauseRes.endPos }
+      : {}),
     requires,
     lets,
     refuses,

@@ -1,9 +1,9 @@
 import type { IrAction, IrEffect, IrStateField } from '../ir/types.ts';
 import { unwrapType, type SemType } from '../types.ts';
-import { cloneCompileCtx, type CompileContext, type LocalEntityInfo } from './context.ts';
+import { cloneCompileCtx, hasIdentUsage, type CompileContext, type LocalEntityInfo } from './context.ts';
 import { compileIrExpr } from './expr.ts';
 import { resolveTypeNameTS, sanitizeIdent, vName } from './names.ts';
-import { compileDanglingCheckForType, compileRuntimeRefinementCheck } from './refinements.ts';
+import { compileRuntimeRefinementCheck, emitPostStateChecks } from './refinements.ts';
 
 /** Emits `ActionCall`, `ActionOutcome`, and `StepResult` type declarations. */
 export function emitActionTypesAndStepResult(
@@ -50,6 +50,13 @@ export function emitActionRuntimeFunctions(
   stateFields: readonly IrStateField[],
   baseCtx: CompileContext,
 ): void {
+  if (actions.length > 0) {
+    lines.push('type ActionRunResult =');
+    lines.push('  | { readonly enabled: true; readonly step?: StepResult }');
+    lines.push('  | { readonly enabled: false };');
+    lines.push('');
+  }
+
   lines.push('export function canRunAction(state: AreaOracleState, call: ActionCall): boolean {');
   if (actions.length === 0) {
     lines.push('  void state; void call;');
@@ -66,7 +73,7 @@ export function emitActionRuntimeFunctions(
 
   lines.push('  switch (call.action) {');
   for (const act of actions) {
-    lines.push(`    case ${JSON.stringify(act.name)}: return run_${sanitizeIdent(act.name)}(state, call.args, true) !== null;`);
+    lines.push(`    case ${JSON.stringify(act.name)}: return run_${sanitizeIdent(act.name)}(state, call.args, true).enabled;`);
   }
   lines.push('  }');
   lines.push('}');
@@ -76,8 +83,8 @@ export function emitActionRuntimeFunctions(
   for (const act of actions) {
     lines.push(`    case ${JSON.stringify(act.name)}: {`);
     lines.push(`      const res = run_${sanitizeIdent(act.name)}(state, call.args, false);`);
-    lines.push(`      if (res === null) throw new Error('Action ${act.name} is disabled in current state');`);
-    lines.push('      return res;');
+    lines.push(`      if (!res.enabled || res.step === undefined) throw new Error('Action ${act.name} is disabled in current state');`);
+    lines.push('      return res.step;');
     lines.push('    }');
   }
   lines.push('  }');
@@ -89,6 +96,40 @@ export function emitActionRuntimeFunctions(
   }
 }
 
+interface ActionEffectInfo {
+  readonly hasStateAssign: boolean;
+  readonly updatedEntities: readonly string[];
+  readonly destroyedEntities: readonly string[];
+}
+
+function collectActionEffectInfo(effects: readonly IrEffect[]): ActionEffectInfo {
+  let hasStateAssign = false;
+  const updated = new Set<string>();
+  const destroyed = new Set<string>();
+  const walk = (effs: readonly IrEffect[]): void => {
+    for (const eff of effs) {
+      switch (eff.kind) {
+        case 'assign_state': hasStateAssign = true; break;
+        case 'assign_entity': updated.add(eff.entityName); break;
+        case 'destroy': destroyed.add(eff.entityName); break;
+        case 'if':
+          walk(eff.thenEffects);
+          if (eff.elseEffects !== undefined) walk(eff.elseEffects);
+          break;
+        case 'for_each':
+          walk(eff.effects);
+          break;
+      }
+    }
+  };
+  walk(effects);
+  return { hasStateAssign, updatedEntities: [...updated], destroyedEntities: [...destroyed] };
+}
+
+type CompiledLet =
+  | { readonly kind: 'create'; readonly entName: string; readonly entTs: string; readonly vn: string; readonly fieldsCode: string; readonly refChecks: readonly string[] }
+  | { readonly kind: 'let'; readonly vn: string; readonly valCode: string; readonly rf: string | null };
+
 function emitSingleActionRunner(
   lines: string[],
   act: IrAction,
@@ -98,146 +139,189 @@ function emitSingleActionRunner(
 ): void {
   const fnName = `run_${sanitizeIdent(act.name)}`;
   const argsType = `Extract<ActionCall, { action: ${JSON.stringify(act.name)} }>['args']`;
-  lines.push(`function ${fnName}(state: AreaOracleState, args: ${argsType}, checkOnly: boolean): StepResult | null {`);
+  lines.push(`function ${fnName}(state: AreaOracleState, args: ${argsType}, checkOnly: boolean): ActionRunResult {`);
 
   const aVars = new Map<string, string>();
   const aTypes = new Map<string, SemType>();
   for (const p of act.params) {
-    const pn = vName(p.name);
-    aVars.set(p.name, pn);
+    aVars.set(p.name, vName(p.name));
     aTypes.set(p.name, p.type);
-    lines.push(`  const ${pn} = args.${p.name};`);
-    const pu = unwrapType(p.type);
-    if (pu.kind === 'entity') {
-      lines.push(`  if (!state.entities.${pu.name}.has(${pn})) return null;`);
-    } else {
-      const rf = compileRuntimeRefinementCheck(pn, p.type, `param ${p.name}`, baseCtx);
-      if (rf !== null) lines.push(`  try { ${rf} } catch { return null; }`);
-    }
   }
 
+  // Pre-compile sections into buffers so unused locals can be omitted
   const preCtx = cloneCompileCtx(baseCtx, { ctxVar: 'preCtx', vars: aVars, varTypes: aTypes });
-  lines.push('  const preCtx: EvalCtx = { state };');
-  lines.push('  void preCtx;');
+  const reqLines = act.requires.map((req) => `  if (!(${compileIrExpr(req, preCtx)})) return { enabled: false };`);
 
-  // Step 1 — Preconditions (requires)
-  for (const req of act.requires) {
-    lines.push(`  if (!(${compileIrExpr(req, preCtx)})) return null;`);
-  }
-
-  // Step 2 — Local bindings & tentative allocations (let / create)
   const stepVars = new Map(aVars);
   const stepTypes = new Map(aTypes);
-  lines.push('  const tentative: Record<string, Map<EntityHandle, unknown>> = {};');
-  lines.push('  const nextIdOffset: Record<string, number> = {};');
-  lines.push('  const createdQueue: EntityHandle[] = [];');
-  lines.push('  const createdRows: { readonly kind: string; readonly handle: EntityHandle; readonly fields: unknown }[] = [];');
-  lines.push('  const stepCtx: EvalCtx = { state, tentative };');
-  lines.push('  void stepCtx; void nextIdOffset;');
-
   const stepCtx = cloneCompileCtx(baseCtx, { ctxVar: 'stepCtx', vars: stepVars, varTypes: stepTypes });
+  const letCompiled: CompiledLet[] = [];
   for (const letStmt of act.lets) {
     const vn = vName(letStmt.name);
     if (letStmt.kind === 'create') {
       const entName = letStmt.entityName;
-      const entEntry = localEntities.find((e) => e.name === entName);
-      const entTs = entEntry?.tsName ?? sanitizeIdent(entName);
-      lines.push(`  const _off_${vn} = nextIdOffset[${JSON.stringify(entName)}] ?? 0;`);
-      lines.push(`  nextIdOffset[${JSON.stringify(entName)}] = _off_${vn} + 1;`);
-      lines.push(`  const ${vn} = \`${entName}#\${state.nextEntityIds.${entName} + _off_${vn}}\` as ${entTs};`);
-      const fieldsCode = letStmt.fields
-        .map((fi) => `${fi.name}: ${compileIrExpr(fi.value, stepCtx)}`)
-        .join(', ');
-      lines.push(`  const _row_${vn}: ${entTs}_Fields = { ${fieldsCode} };`);
+      const entTs = localEntities.find((e) => e.name === entName)?.tsName ?? sanitizeIdent(entName);
+      const fieldsCode = letStmt.fields.map((fi) => `${fi.name}: ${compileIrExpr(fi.value, stepCtx)}`).join(', ');
+      const refChecks: string[] = [];
       for (const fi of letStmt.fields) {
         if (!fi.needsRefinement) continue;
         const rf = compileRuntimeRefinementCheck(`_row_${vn}.${fi.name}`, fi.fieldType, `create ${entName}.${fi.name}`, baseCtx);
-        if (rf !== null) lines.push(`  ${rf}`);
+        if (rf !== null) refChecks.push(rf);
       }
-      lines.push(`  let _tmap_${vn} = tentative[${JSON.stringify(entName)}];`);
-      lines.push(`  if (_tmap_${vn} === undefined) { _tmap_${vn} = new Map(); tentative[${JSON.stringify(entName)}] = _tmap_${vn}; }`);
-      lines.push(`  _tmap_${vn}.set(${vn}, _row_${vn});`);
-      lines.push(`  createdQueue.push(${vn});`);
-      lines.push(`  createdRows.push({ kind: ${JSON.stringify(entName)}, handle: ${vn}, fields: _row_${vn} });`);
+      letCompiled.push({ kind: 'create', entName, entTs, vn, fieldsCode, refChecks });
       stepVars.set(letStmt.name, vn);
       stepTypes.set(letStmt.name, letStmt.entityType);
     } else {
-      lines.push(`  const ${vn} = ${compileIrExpr(letStmt.value, stepCtx)};`);
-      if (letStmt.needsRefinement && letStmt.declaredType !== undefined) {
-        const rf = compileRuntimeRefinementCheck(vn, letStmt.declaredType, `let ${letStmt.name}`, baseCtx);
-        if (rf !== null) lines.push(`  ${rf}`);
-      }
+      const valCode = compileIrExpr(letStmt.value, stepCtx);
+      const rf = letStmt.needsRefinement && letStmt.declaredType !== undefined
+        ? compileRuntimeRefinementCheck(vn, letStmt.declaredType, `let ${letStmt.name}`, baseCtx)
+        : null;
+      letCompiled.push({ kind: 'let', vn, valCode, rf });
       stepVars.set(letStmt.name, vn);
       stepTypes.set(letStmt.name, letStmt.type);
     }
   }
 
-  // Step 3 — Domain refusals (refuse when) — executes BEFORE pool bound check per §6.1
+  const refuseLines: string[] = [];
   for (const ref of act.refuses) {
     const condCode = compileIrExpr(ref.condition, stepCtx);
     const errCode = compileIrExpr(ref.errorExpr, stepCtx);
-    lines.push(`  if (${condCode}) {`);
-    lines.push('    if (checkOnly) return { nextState: state, outcome: undefined as unknown as ActionOutcome, createdQueue: [] };');
-    const errRf = ref.errorNeedsRefinement
-      ? compileRuntimeRefinementCheck('_errVal', act.errorType, `refusal of ${act.name}`, baseCtx)
-      : null;
+    refuseLines.push(`  if (${condCode}) {`);
+    refuseLines.push('    if (checkOnly) return { enabled: true };');
+    const errRf = ref.errorNeedsRefinement ? compileRuntimeRefinementCheck('_errVal', act.errorType, `refusal of ${act.name}`, baseCtx) : null;
     if (errRf !== null) {
-      lines.push(`    const _errVal = ${errCode};`);
-      lines.push(`    ${errRf}`);
-      lines.push(`    return { nextState: state, outcome: { action: ${JSON.stringify(act.name)}, result: err(_errVal) }, createdQueue: [] };`);
+      refuseLines.push(`    const _errVal = ${errCode};`);
+      refuseLines.push(`    ${errRf}`);
+      refuseLines.push(`    return { enabled: true, step: { nextState: state, outcome: { action: ${JSON.stringify(act.name)}, result: err(_errVal) }, createdQueue: [] } };`);
     } else {
-      lines.push(`    return { nextState: state, outcome: { action: ${JSON.stringify(act.name)}, result: err(${errCode}) }, createdQueue: [] };`);
+      refuseLines.push(`    return { enabled: true, step: { nextState: state, outcome: { action: ${JSON.stringify(act.name)}, result: err(${errCode}) }, createdQueue: [] } };`);
     }
-    lines.push('  }');
+    refuseLines.push('  }');
   }
 
-  // Step 4a — Bounded capacity guard
-  for (const entName of act.createdEntities) {
-    lines.push(`  if (state.entities.${entName}.size + (nextIdOffset[${JSON.stringify(entName)}] ?? 0) > state.bounds.${entName}) return null;`);
-  }
-  lines.push('  if (checkOnly) return { nextState: state, outcome: undefined as unknown as ActionOutcome, createdQueue: [] };');
+  const effectLines: string[] = [];
+  emitEffects(effectLines, act.effects, stepCtx, '  ');
+  const effInfo = collectActionEffectInfo(act.effects);
 
-  // Step 4b — Simultaneous effects & implicit frame
-  lines.push('  const stateWriteKeys = new Set<string>();');
-  lines.push('  const entityWriteKeys = new Set<string>();');
-  lines.push('  const nextStateFields = { ...state.state };');
-  lines.push(`  const nextEntities = { ${localEntities.map((e) => `${e.name}: new Map(state.entities.${e.name})`).join(', ')} };`);
-  lines.push('  const nextIds = { ...state.nextEntityIds };');
-  lines.push('  for (const cr of createdRows) {');
-  lines.push('    (nextEntities as unknown as Record<string, Map<EntityHandle, unknown>>)[cr.kind]!.set(cr.handle, { ...(cr.fields as Record<string, unknown>) });');
-  lines.push('    (nextIds as unknown as Record<string, number>)[cr.kind]!++;');
-  lines.push('  }');
-  lines.push('  const entityUpdates: { readonly kind: string; readonly handle: EntityHandle; readonly field: string; readonly value: unknown }[] = [];');
-  lines.push('  const destroys: { readonly kind: string; readonly handle: EntityHandle }[] = [];');
-
-  emitEffects(lines, act.effects, stepCtx, '  ');
-
-  lines.push('  for (const upd of entityUpdates) {');
-  lines.push('    const pool = (nextEntities as unknown as Record<string, Map<EntityHandle, Record<string, unknown>>>)[upd.kind]!;');
-  lines.push('    const cur = pool.get(upd.handle);');
-  lines.push('    if (cur !== undefined) pool.set(upd.handle, { ...cur, [upd.field]: upd.value });');
-  lines.push('  }');
-  lines.push('  for (const d of destroys) {');
-  lines.push('    (nextEntities as unknown as Record<string, Map<EntityHandle, unknown>>)[d.kind]!.delete(d.handle);');
-  lines.push('  }');
-  lines.push('  const nextState: AreaOracleState = {');
-  lines.push('    atoms: state.atoms, atomFields: state.atomFields, entities: nextEntities,');
-  lines.push('    state: nextStateFields, bounds: state.bounds, nextEntityIds: nextIds,');
-  lines.push('  };');
-
-  emitPostStateChecks(lines, localEntities, stateFields, baseCtx);
-
-  // Step 5 — Return
   const rawRet = act.returnExpr !== undefined ? compileIrExpr(act.returnExpr, stepCtx) : 'undefined';
   const retRf = compileRuntimeRefinementCheck('_retVal', act.returnType, `return of ${act.name}`, baseCtx);
+
+  const letExprText = (l: CompiledLet): string => (l.kind === 'create' ? `${l.fieldsCode}\n${l.refChecks.join('\n')}` : `${l.valCode}\n${l.rf ?? ''}`);
+  const stepText = [...letCompiled.map(letExprText), ...refuseLines, ...effectLines, rawRet].join('\n');
+  const fullBodyText = `${reqLines.join('\n')}\n${stepText}\n${retRf ?? ''}`;
+
+  let usedAnyArg = false;
+  for (const p of act.params) {
+    const pn = vName(p.name);
+    const pu = unwrapType(p.type);
+    const checkLine = pu.kind === 'entity'
+      ? `  if (!state.entities.${pu.name}.has(${pn})) return { enabled: false };`
+      : (() => {
+          const rf = compileRuntimeRefinementCheck(pn, p.type, `param ${p.name}`, baseCtx);
+          return rf !== null ? `  try { ${rf} } catch { return { enabled: false }; }` : null;
+        })();
+    if (checkLine !== null || hasIdentUsage(fullBodyText, pn)) {
+      usedAnyArg = true;
+      lines.push(`  const ${pn} = args.${p.name};`);
+      if (checkLine !== null) lines.push(checkLine);
+    }
+  }
+  if (!usedAnyArg) lines.push('  void args;');
+
+  if (hasIdentUsage(reqLines.join('\n'), 'preCtx')) lines.push('  const preCtx: EvalCtx = { state };');
+  lines.push(...reqLines);
+
+  const creates = letCompiled.filter((l): l is Extract<CompiledLet, { kind: 'create' }> => l.kind === 'create');
+  const hasCreates = creates.length > 0;
+  const usesStepCtx = hasIdentUsage(stepText, 'stepCtx');
+  if (hasCreates && usesStepCtx) lines.push('  const tentative: Record<string, Map<EntityHandle, unknown>> = {};');
+  if (hasCreates) {
+    lines.push('  const nextIdOffset: Record<string, number> = {};');
+    lines.push('  const createdQueue: EntityHandle[] = [];');
+  }
+  if (usesStepCtx) lines.push(`  const stepCtx: EvalCtx = { state${hasCreates ? ', tentative' : ''} };`);
+
+  for (let i = 0; i < letCompiled.length; i++) {
+    const lc = letCompiled[i]!;
+    if (lc.kind === 'create') {
+      lines.push(`  const _off_${lc.vn} = nextIdOffset[${JSON.stringify(lc.entName)}] ?? 0;`);
+      lines.push(`  nextIdOffset[${JSON.stringify(lc.entName)}] = _off_${lc.vn} + 1;`);
+      lines.push(`  const ${lc.vn} = \`${lc.entName}#\${state.nextEntityIds.${lc.entName} + _off_${lc.vn}}\` as ${lc.entTs};`);
+      lines.push(`  const _row_${lc.vn}: ${lc.entTs}_Fields = { ${lc.fieldsCode} };`);
+      for (const rc of lc.refChecks) lines.push(`  ${rc}`);
+      if (usesStepCtx) {
+        lines.push(`  let _tmap_${lc.vn} = tentative[${JSON.stringify(lc.entName)}];`);
+        lines.push(`  if (_tmap_${lc.vn} === undefined) { _tmap_${lc.vn} = new Map(); tentative[${JSON.stringify(lc.entName)}] = _tmap_${lc.vn}; }`);
+        lines.push(`  _tmap_${lc.vn}.set(${lc.vn}, _row_${lc.vn});`);
+      }
+      lines.push(`  createdQueue.push(${lc.vn});`);
+    } else {
+      lines.push(`  const ${lc.vn} = ${lc.valCode};`);
+      if (lc.rf !== null) {
+        lines.push(`  ${lc.rf}`);
+      } else {
+        const tailText = [...letCompiled.slice(i + 1).map(letExprText), ...refuseLines, ...effectLines, rawRet].join('\n');
+        if (!hasIdentUsage(tailText, lc.vn)) lines.push(`  void ${lc.vn};`);
+      }
+    }
+  }
+
+  lines.push(...refuseLines);
+  for (const entName of act.createdEntities) {
+    lines.push(`  if (state.entities.${entName}.size + (nextIdOffset[${JSON.stringify(entName)}] ?? 0) > state.bounds.${entName}) return { enabled: false };`);
+  }
+  lines.push('  if (checkOnly) return { enabled: true };');
+
+  const hasEntityMutations = hasCreates || effInfo.updatedEntities.length > 0 || effInfo.destroyedEntities.length > 0;
+  if (effInfo.hasStateAssign) {
+    lines.push('  const stateWriteKeys = new Set<string>();');
+    lines.push('  const nextStateFields = { ...state.state };');
+  }
+  if (effInfo.updatedEntities.length > 0) lines.push('  const entityWriteKeys = new Set<string>();');
+  if (hasEntityMutations) {
+    lines.push(`  const nextEntities = { ${localEntities.map((e) => `${e.name}: new Map(state.entities.${e.name})`).join(', ')} };`);
+  }
+  if (hasCreates) lines.push('  const nextIds = { ...state.nextEntityIds };');
+  for (const cr of creates) {
+    lines.push(`  nextEntities.${cr.entName}.set(${cr.vn}, { ..._row_${cr.vn} });`);
+    lines.push(`  nextIds.${cr.entName}++;`);
+  }
+  for (const e of effInfo.updatedEntities) {
+    const entTs = localEntities.find((le) => le.name === e)?.tsName ?? sanitizeIdent(e);
+    lines.push(`  const entityUpdates_${e}: { readonly handle: ${entTs}; readonly patch: Partial<${entTs}_Fields> }[] = [];`);
+  }
+  for (const e of effInfo.destroyedEntities) {
+    const entTs = localEntities.find((le) => le.name === e)?.tsName ?? sanitizeIdent(e);
+    lines.push(`  const destroys_${e}: ${entTs}[] = [];`);
+  }
+
+  lines.push(...effectLines);
+
+  for (const e of effInfo.updatedEntities) {
+    lines.push(`  for (const upd of entityUpdates_${e}) {`);
+    lines.push(`    const cur = nextEntities.${e}.get(upd.handle);`);
+    lines.push(`    if (cur !== undefined) nextEntities.${e}.set(upd.handle, { ...cur, ...upd.patch });`);
+    lines.push('  }');
+  }
+  for (const e of effInfo.destroyedEntities) {
+    lines.push(`  for (const h of destroys_${e}) nextEntities.${e}.delete(h);`);
+  }
+  lines.push('  const nextState: AreaOracleState = {');
+  lines.push(`    atoms: state.atoms, atomFields: state.atomFields, entities: ${hasEntityMutations ? 'nextEntities' : 'state.entities'},`);
+  lines.push(`    state: ${effInfo.hasStateAssign ? 'nextStateFields' : 'state.state'}, bounds: state.bounds, nextEntityIds: ${hasCreates ? 'nextIds' : 'state.nextEntityIds'},`);
+  lines.push('  };');
+
+  emitPostStateChecks(lines, localEntities, stateFields, effInfo.destroyedEntities, baseCtx);
+
+  const cqExpr = hasCreates ? 'createdQueue' : 'createdQueue: []';
   if (retRf !== null) {
     lines.push(`  const _retVal = ${rawRet};`);
     lines.push(`  ${retRf}`);
     const finalRet = act.errorType.kind !== 'never' ? 'ok(_retVal)' : '_retVal';
-    lines.push(`  return { nextState, outcome: { action: ${JSON.stringify(act.name)}, result: ${finalRet} }, createdQueue };`);
+    lines.push(`  return { enabled: true, step: { nextState, outcome: { action: ${JSON.stringify(act.name)}, result: ${finalRet} }, ${cqExpr} } };`);
   } else {
     const finalRet = act.errorType.kind !== 'never' ? `ok(${rawRet})` : rawRet;
-    lines.push(`  return { nextState, outcome: { action: ${JSON.stringify(act.name)}, result: ${finalRet} }, createdQueue };`);
+    lines.push(`  return { enabled: true, step: { nextState, outcome: { action: ${JSON.stringify(act.name)}, result: ${finalRet} }, ${cqExpr} } };`);
   }
   lines.push('}');
   lines.push('');
@@ -261,12 +345,12 @@ function emitEffects(
       case 'assign_entity': {
         const rootCode = eCtx.vars.get(eff.targetVar) ?? vName(eff.targetVar);
         const valCode = compileIrExpr(eff.value, eCtx);
-        lines.push(`${pad}{ const _lk = \`\${${rootCode}}.${eff.field}\`; if (entityWriteKeys.has(_lk)) throw new SpecDuplicateWriteError(\`Duplicate write to \${_lk}\`); entityWriteKeys.add(_lk); entityUpdates.push({ kind: ${JSON.stringify(eff.entityName)}, handle: ${rootCode}, field: ${JSON.stringify(eff.field)}, value: ${valCode} }); }`);
+        lines.push(`${pad}{ const _lk = \`\${${rootCode}}.${eff.field}\`; if (entityWriteKeys.has(_lk)) throw new SpecDuplicateWriteError(\`Duplicate write to \${_lk}\`); entityWriteKeys.add(_lk); entityUpdates_${eff.entityName}.push({ handle: ${rootCode}, patch: { ${eff.field}: ${valCode} } }); }`);
         break;
       }
       case 'destroy': {
         const tCode = eCtx.vars.get(eff.targetVar) ?? vName(eff.targetVar);
-        lines.push(`${pad}destroys.push({ kind: ${JSON.stringify(eff.entityName)}, handle: ${tCode} });`);
+        lines.push(`${pad}destroys_${eff.entityName}.push(${tCode});`);
         break;
       }
       case 'if': {
@@ -287,56 +371,17 @@ function emitEffects(
         subTypes.set(eff.item, eff.entityType);
         const loopCtx = cloneCompileCtx(eCtx, { vars: subVars, varTypes: subTypes });
         lines.push(`${pad}for (const ${iv} of canonSort([...state.entities.${eff.entityName}.keys()], compareHandles)) {`);
-        if (eff.where !== undefined) {
-          lines.push(`${pad}  if (!(${compileIrExpr(eff.where, loopCtx)})) continue;`);
+        const whereCode = eff.where !== undefined ? compileIrExpr(eff.where, loopCtx) : null;
+        const bodyLines: string[] = [];
+        emitEffects(bodyLines, eff.effects, loopCtx, pad + '  ');
+        if (!hasIdentUsage(`${whereCode ?? ''}\n${bodyLines.join('\n')}`, iv)) {
+          lines.push(`${pad}  void ${iv};`);
         }
-        emitEffects(lines, eff.effects, loopCtx, pad + '  ');
+        if (whereCode !== null) lines.push(`${pad}  if (!(${whereCode})) continue;`);
+        lines.push(...bodyLines);
         lines.push(`${pad}}`);
         break;
       }
-    }
-  }
-}
-
-function emitPostStateChecks(
-  lines: string[],
-  localEntities: readonly LocalEntityInfo[],
-  stateFields: readonly IrStateField[],
-  baseCtx: CompileContext,
-): void {
-  const danglingChecks: string[] = [];
-  for (const sf of stateFields) {
-    const dc = compileDanglingCheckForType(`nextState.state.${sf.name}`, sf.type, `state.${sf.name}`, baseCtx);
-    if (dc !== null) danglingChecks.push(`    ${dc}`);
-  }
-  for (const e of localEntities) {
-    const rowChecks: string[] = [];
-    for (const [fn, fi] of e.sem.fields) {
-      const dc = compileDanglingCheckForType(`row.${fn}`, fi.type, `${e.name}.${fn}`, baseCtx);
-      if (dc !== null) rowChecks.push(dc);
-    }
-    if (rowChecks.length > 0) {
-      danglingChecks.push(`    for (const [, row] of nextState.entities.${e.name}) { ${rowChecks.join(' ')} }`);
-    }
-  }
-  if (danglingChecks.length > 0) {
-    lines.push('  if (destroys.length > 0) {');
-    lines.push(...danglingChecks);
-    lines.push('  }');
-  }
-  for (const sf of stateFields) {
-    if (!sf.needsRefinement) continue;
-    const rf = compileRuntimeRefinementCheck(`nextState.state.${sf.name}`, sf.type, `state.${sf.name}`, baseCtx);
-    if (rf !== null) lines.push(`  ${rf}`);
-  }
-  for (const e of localEntities) {
-    const entChecks: string[] = [];
-    for (const [fn, fi] of e.sem.fields) {
-      const rf = compileRuntimeRefinementCheck(`row.${fn}`, fi.type, `${e.name}.${fn}`, baseCtx);
-      if (rf !== null) entChecks.push(rf);
-    }
-    if (entChecks.length > 0) {
-      lines.push(`  for (const [, row] of nextState.entities.${e.name}) { ${entChecks.join(' ')} }`);
     }
   }
 }

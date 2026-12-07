@@ -2,7 +2,7 @@ import { needsBoxedOption } from '../ir/canonical.ts';
 import type { IrExpr } from '../ir/types.ts';
 import { unwrapType } from '../types.ts';
 import { compileCallIrExpr, compileCtorRef } from './calls.ts';
-import { cloneCompileCtx, compareFnExprForType, nextTmp, type CompileContext } from './context.ts';
+import { cloneCompileCtx, compareFnExprForType, hasIdentUsage, nextTmp, type CompileContext } from './context.ts';
 import { compileBuiltinCall } from './expr-builtins.ts';
 import { resolveTypeNameTS, sanitizeIdent, typeKey, vName } from './names.ts';
 import { compilePatternCheck } from './patterns.ts';
@@ -101,7 +101,8 @@ export function compileIrExpr(expr: IrExpr, ctx: CompileContext): string {
       const resT = resolveTypeNameTS(expr.expr.type, ctx);
       if (expr.where !== undefined) {
         const whereCode = compileIrExpr(expr.where, subCtx);
-        return `(() => { const _out: (${resT})[] = []; for (const ${itemVar} of ${iterCode}) { if (${whereCode}) { _out.push(${bodyCode}); } } return _out; })()`;
+        const voidItem = hasIdentUsage(`${whereCode}\n${bodyCode}`, itemVar) ? '' : `void ${itemVar}; `;
+        return `(() => { const _out: (${resT})[] = []; for (const ${itemVar} of ${iterCode}) { ${voidItem}if (${whereCode}) { _out.push(${bodyCode}); } } return _out; })()`;
       }
       return `${iterCode}.map((${itemVar}) => ${bodyCode})`;
     }
@@ -143,7 +144,8 @@ export function compileIrExpr(expr: IrExpr, ctx: CompileContext): string {
       const subCtx = cloneCompileCtx(ctx, { vars: subVars, varTypes: subTypes });
       const bodyCode = compileIrExpr(expr.body, subCtx);
       const rfStmt = rf !== null ? ` ${rf}` : '';
-      return `(() => { const ${vn} = ${valCode};${rfStmt} return ${bodyCode}; })()`;
+      const voidUnused = hasIdentUsage(`${rfStmt}\n${bodyCode}`, vn) ? '' : ` void ${vn};`;
+      return `(() => { const ${vn} = ${valCode};${rfStmt}${voidUnused} return ${bodyCode}; })()`;
     }
     case 'match': {
       const scrVar = nextTmp(ctx, '_m');
@@ -153,19 +155,26 @@ export function compileIrExpr(expr: IrExpr, ctx: CompileContext): string {
         const matched = compilePatternCheck(arm.pattern, scrVar, ctx);
         const subVars = new Map(ctx.vars);
         const subTypes = new Map(ctx.varTypes);
-        const lets: string[] = [];
+        const pendingLets: { readonly vn: string; readonly expr: string }[] = [];
         for (const b of matched.bindings) {
           const vn = vName(b.name);
           subVars.set(b.name, vn);
           subTypes.set(b.name, b.type);
-          lets.push(`const ${vn} = ${b.expr};`);
+          pendingLets.push({ vn, expr: b.expr });
         }
         const subCtx = cloneCompileCtx(ctx, { vars: subVars, varTypes: subTypes });
         const rhsCode = compileIrExpr(arm.expr, subCtx);
+        const lets = pendingLets
+          .filter((l) => hasIdentUsage(rhsCode, l.vn))
+          .map((l) => `const ${l.vn} = ${l.expr};`);
         branches.push(`if (${matched.cond}) { ${lets.join(' ')} return ${rhsCode}; }`);
       }
       branches.push(`throw new Error('Non-exhaustive match in oracle');`);
-      return `(() => { const ${scrVar} = ${scrCode}; ${branches.join(' ')} })()`;
+      const branchesCode = branches.join(' ');
+      if (!hasIdentUsage(branchesCode, scrVar)) {
+        return `(() => { void (${scrCode}); ${branchesCode} })()`;
+      }
+      return `(() => { const ${scrVar} = ${scrCode}; ${branchesCode} })()`;
     }
     case 'builtin':
       return compileBuiltinCall(expr.name, expr.args, expr.type, ctx, compileIrExpr);

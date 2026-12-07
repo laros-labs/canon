@@ -146,7 +146,8 @@ export function formatDiagnosticsHuman(
     if (src !== undefined) {
       let srcLines = lineCache.get(d.file);
       if (srcLines === undefined) {
-        srcLines = src.split(/\r?\n/);
+        const normalizedSrc = src.charCodeAt(0) === 0xfeff ? src.slice(1) : src;
+        srcLines = normalizedSrc.split(/\r\n|\r|\n/);
         lineCache.set(d.file, srcLines);
       }
       const lineText = srcLines[d.span.start.line - 1];
@@ -158,8 +159,13 @@ export function formatDiagnosticsHuman(
           d.span.start.line === d.span.end.line
             ? Math.max(1, d.span.end.col - d.span.start.col)
             : 1;
+        const lineChars = Array.from(lineText);
+        let caretPrefix = '';
+        for (let i = 0; i < caretOffset; i++) {
+          caretPrefix += lineChars[i] === '\t' ? '\t' : ' ';
+        }
         lines.push(`  ${lineNum} | ${lineText}`);
-        lines.push(`  ${pad} | ${' '.repeat(caretOffset)}${'^'.repeat(caretLen)}`);
+        lines.push(`  ${pad} | ${caretPrefix}${'^'.repeat(caretLen)}`);
       }
     }
     if (d.because !== undefined) {

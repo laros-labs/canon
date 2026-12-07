@@ -1,7 +1,9 @@
 import type { IrExpr } from '../ir/types.ts';
+import { visitIrExpr } from '../ir/visit.ts';
 import {
   cloneCompileCtx,
   compareFnExprForType,
+  hasIdentUsage,
   type CompileContext,
   type TemporalEntry,
 } from './context.ts';
@@ -14,84 +16,23 @@ export function collectTemporalNodes(
   entries: TemporalEntry[],
   argSlotMap: Map<IrExpr, number>,
 ): void {
-  switch (expr.kind) {
-    case 'paren':
-      collectTemporalNodes(expr.inner, entries, argSlotMap);
-      return;
-    case 'labeled':
-      collectTemporalNodes(expr.expr, entries, argSlotMap);
-      return;
-    case 'unary':
-      collectTemporalNodes(expr.operand, entries, argSlotMap);
-      return;
-    case 'binary':
-      collectTemporalNodes(expr.left, entries, argSlotMap);
-      collectTemporalNodes(expr.right, entries, argSlotMap);
-      return;
-    case 'field':
-      collectTemporalNodes(expr.target, entries, argSlotMap);
-      return;
-    case 'record_update':
-      collectTemporalNodes(expr.target, entries, argSlotMap);
-      for (const f of expr.fields) collectTemporalNodes(f.value, entries, argSlotMap);
-      return;
-    case 'record_lit':
-      for (const f of expr.fields) collectTemporalNodes(f.value, entries, argSlotMap);
-      return;
-    case 'set_lit':
-    case 'list_lit':
-      for (const el of expr.elements) collectTemporalNodes(el, entries, argSlotMap);
-      return;
-    case 'map_of':
-      for (const e of expr.entries) {
-        collectTemporalNodes(e.key, entries, argSlotMap);
-        collectTemporalNodes(e.value, entries, argSlotMap);
-      }
-      return;
-    case 'list_comp':
-      collectTemporalNodes(expr.expr, entries, argSlotMap);
-      collectTemporalNodes(expr.iter, entries, argSlotMap);
-      if (expr.where !== undefined) collectTemporalNodes(expr.where, entries, argSlotMap);
-      return;
-    case 'quantified':
-      collectTemporalNodes(expr.iter, entries, argSlotMap);
-      collectTemporalNodes(expr.body, entries, argSlotMap);
-      return;
-    case 'if':
-      collectTemporalNodes(expr.cond, entries, argSlotMap);
-      collectTemporalNodes(expr.thenExpr, entries, argSlotMap);
-      collectTemporalNodes(expr.elseExpr, entries, argSlotMap);
-      return;
-    case 'let':
-      collectTemporalNodes(expr.value, entries, argSlotMap);
-      collectTemporalNodes(expr.body, entries, argSlotMap);
-      return;
-    case 'match':
-      collectTemporalNodes(expr.scrutinee, entries, argSlotMap);
-      for (const a of expr.arms) collectTemporalNodes(a.expr, entries, argSlotMap);
-      return;
-    case 'builtin':
-    case 'call': {
-      const name =
-        expr.kind === 'builtin'
-          ? expr.name
-          : expr.target.kind === 'builtin'
-            ? expr.target.name
-            : '';
-      if ((name === 'once' || name === 'historically') && expr.args.length === 1) {
-        const arg = expr.args[0]!;
-        collectTemporalNodes(arg, entries, argSlotMap);
-        const slot = entries.length;
-        entries.push({ slot, op: name, arg });
-        argSlotMap.set(arg, slot);
-        return;
-      }
-      for (const a of expr.args) collectTemporalNodes(a, entries, argSlotMap);
-      return;
+  visitIrExpr(expr, (node) => {
+    if (node.kind !== 'builtin' && node.kind !== 'call') return;
+    const name =
+      node.kind === 'builtin'
+        ? node.name
+        : node.target.kind === 'builtin'
+          ? node.target.name
+          : '';
+    if ((name === 'once' || name === 'historically') && node.args.length === 1) {
+      const arg = node.args[0]!;
+      collectTemporalNodes(arg, entries, argSlotMap);
+      const slot = entries.length;
+      entries.push({ slot, op: name, arg });
+      argSlotMap.set(arg, slot);
+      return false;
     }
-    default:
-      return;
-  }
+  });
 }
 
 /**
@@ -150,7 +91,8 @@ export function compileDiagnoseIrExpr(expr: IrExpr, ctx: CompileContext): string
         const bodyCond = compileIrExpr(expr.body, subCtx);
         const bodyDiag = compileDiagnoseIrExpr(expr.body, subCtx);
         if (bodyDiag === 'null') return 'null';
-        return `(() => { for (const ${itemVar} of ${sortedIter}) { if (!(${bodyCond})) return ${bodyDiag}; } return null; })()`;
+        const voidItem = hasIdentUsage(`${bodyCond}\n${bodyDiag}`, itemVar) ? '' : `void ${itemVar}; `;
+        return `(() => { for (const ${itemVar} of ${sortedIter}) { ${voidItem}if (!(${bodyCond})) return ${bodyDiag}; } return null; })()`;
       }
       return 'null';
     }
@@ -169,7 +111,9 @@ export function compileDiagnoseIrExpr(expr: IrExpr, ctx: CompileContext): string
       const subTypes = new Map(ctx.varTypes);
       subTypes.set(expr.name, expr.declaredType ?? expr.value.type);
       const subCtx = cloneCompileCtx(ctx, { vars: subVars, varTypes: subTypes });
-      return `(() => { const ${vn} = ${valCode}; return ${compileDiagnoseIrExpr(expr.body, subCtx)}; })()`;
+      const diagBody = compileDiagnoseIrExpr(expr.body, subCtx);
+      const voidUnused = hasIdentUsage(diagBody, vn) ? '' : ` void ${vn};`;
+      return `(() => { const ${vn} = ${valCode};${voidUnused} return ${diagBody}; })()`;
     }
     default:
       return 'null';
@@ -188,11 +132,14 @@ export function emitTemporalMemoryFns(
     lines.push('  return [];');
   } else {
     lines.push('  const mem: boolean[] = [];');
-    lines.push('  const ctx: EvalCtx = { state: s0, mem };');
     const lCtx = cloneCompileCtx(baseCtx, { ctxVar: 'ctx', memVar: 'mem' });
-    for (const te of temporalEntries) {
-      lines.push(`  mem.push(${compileIrExpr(te.arg, lCtx)});`);
+    const pushes = temporalEntries.map((te) => `  mem.push(${compileIrExpr(te.arg, lCtx)});`);
+    if (hasIdentUsage(pushes.join('\n'), 'ctx')) {
+      lines.push('  const ctx: EvalCtx = { state: s0, mem };');
+    } else {
+      lines.push('  void s0;');
     }
+    lines.push(...pushes);
     lines.push('  return mem;');
   }
   lines.push('}');
@@ -203,13 +150,18 @@ export function emitTemporalMemoryFns(
     lines.push('  return prevReg;');
   } else {
     lines.push('  const mem: boolean[] = [];');
-    lines.push('  const ctx: EvalCtx = { state: sNext, mem };');
     const lCtx = cloneCompileCtx(baseCtx, { ctxVar: 'ctx', memVar: 'mem' });
-    for (const te of temporalEntries) {
+    const pushes = temporalEntries.map((te) => {
       const curExpr = compileIrExpr(te.arg, lCtx);
       const op = te.op === 'once' ? '||' : '&&';
-      lines.push(`  mem.push((prevReg[${te.slot}] ?? false) ${op} (${curExpr}));`);
+      return `  mem.push((prevReg[${te.slot}] ?? false) ${op} (${curExpr}));`;
+    });
+    if (hasIdentUsage(pushes.join('\n'), 'ctx')) {
+      lines.push('  const ctx: EvalCtx = { state: sNext, mem };');
+    } else {
+      lines.push('  void sNext;');
     }
+    lines.push(...pushes);
     lines.push('  return mem;');
   }
   lines.push('}');
