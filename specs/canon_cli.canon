@@ -3,3 +3,189 @@ canon 0.5
 area canon_cli
   owns code "src/cli/"
   imports only canon_core, canon_targets
+
+use canon_core::{ CheckOutcome, DiagnosticSeverity }
+use canon_targets::HygieneVerdict
+
+enum CliExitCode = exit_ok | exit_spec_failure | exit_usage_or_block
+
+enum GovernanceStatus = approved | superseded | missing_ref | undecided | rejected | malformed_entry
+  partition GovStatusClass {
+    ApprovedStatus = approved,
+    SupersededStatus = superseded,
+    RejectedStatus = missing_ref | undecided | rejected | malformed_entry,
+  }
+
+enum GovernanceDiag = gov_ok | warn_superseded_w702 | error_unapproved_e701
+
+enum DiffChangeKind = unchanged_sym | added_sym | modified_sym | removed_sym
+  partition DiffChangeClass {
+    UnchangedClass = unchanged_sym,
+    MutatedClass = added_sym | modified_sym,
+    RemovedClass = removed_sym,
+  }
+
+enum FmtBatchStatus = validating | committed
+
+enum FmtFileState = pending | valid_clean | valid_dirty | syntax_error
+  partition FmtValidationResult {
+    ResolvedFile = valid_clean | valid_dirty | syntax_error,
+    PendingFile = pending,
+  }
+
+enum FmtError = invalid_file_in_batch
+
+state {
+  phase: FmtBatchStatus = validating
+  dirty_count: Int = 0
+  files_written: Int = 0
+}
+
+entity FmtTarget bound 3 {
+  var status: FmtFileState
+  var written: Bool
+}
+
+grid manifest_strict_imports(has_config_file: Bool, used_explicit_files: Bool) -> Bool
+  because "Closed-world strict imports_only checking activates in manifest discovery mode when canon.toml exists without explicit file overrides."
+{
+  | has_config_file | used_explicit_files | => strict |
+  | true            | false               | => true   |
+  | true            | true                | => false  |
+  | false           | _                   | => false  |
+}
+
+grid should_run_target_analysis(has_config_file: Bool, has_host_clause: Bool) -> Bool
+  because "Target plugin analysis runs whenever canon.toml is present or a spec declares owns code, owns enum, or binds schema."
+{
+  | has_config_file | has_host_clause | => run_target |
+  | true            | _               | => true       |
+  | false           | true            | => true       |
+  | false           | false           | => false      |
+}
+
+grid check_exit_code(outcome: CheckOutcome, governance_failed: Bool) -> CliExitCode
+  because "canon check exits 1 on compiler errors or governance failure, and exits 0 when clean or warnings-only."
+{
+  | outcome        | governance_failed | => exit_code         |
+  | errors_present | _                 | => exit_spec_failure |
+  | warnings_only  | true              | => exit_spec_failure |
+  | clean          | true              | => exit_spec_failure |
+  | warnings_only  | false             | => exit_ok           |
+  | clean          | false             | => exit_ok           |
+}
+
+grid governance_entry_verdict(status: GovernanceStatus) -> GovernanceDiag
+  because "External governance verification maps approved to ok, superseded to W702, and unapproved statuses to E701."
+{
+  | status              | => diag                  |
+  | in ApprovedStatus   | => gov_ok                |
+  | in SupersededStatus | => warn_superseded_w702  |
+  | in RejectedStatus   | => error_unapproved_e701 |
+}
+
+grid strict_diff_decision_check(strict_flag: Bool, gov_enabled: Bool, require_decisions: Bool, change: DiffChangeKind, has_because_clause: Bool, has_decision_id: Bool) -> GovernanceDiag
+  because "Strict canon diff with governance.require_decisions requires decision citations on changed or removed spec symbols."
+{
+  | strict_flag | gov_enabled | require_decisions | change            | has_because_clause | has_decision_id | => diag                  |
+  | false       | _           | _                 | _                 | _                  | _               | => gov_ok                |
+  | true        | false       | _                 | _                 | _                  | _               | => gov_ok                |
+  | true        | true        | false             | _                 | _                  | _               | => gov_ok                |
+  | true        | true        | true              | in UnchangedClass | _                  | _               | => gov_ok                |
+  | true        | true        | true              | in RemovedClass   | _                  | _               | => error_unapproved_e701 |
+  | true        | true        | true              | in MutatedClass   | false              | _               | => gov_ok                |
+  | true        | true        | true              | in MutatedClass   | true               | false           | => error_unapproved_e701 |
+  | true        | true        | true              | in MutatedClass   | true               | true            | => gov_ok                |
+}
+
+rule governance_severity(g: GovernanceDiag) -> Option<DiagnosticSeverity>
+  because "Superseded decision references warn (W702) while unapproved spec changes fail (E701)."
+  = match g {
+    | gov_ok => none
+    | warn_superseded_w702 => some(warning)
+    | error_unapproved_e701 => some(error)
+  }
+
+rule hygiene_blocks_check(v: HygieneVerdict) -> Bool
+  because "Hygiene line-limit findings emit W514 warnings and do not fail canon check."
+  = false and v != hygiene_ok
+
+action queue_file() -> FmtTarget
+  because "Registers a target file in the pending state before formatting validation begins."
+{
+  requires state.phase == validating
+  let f = create FmtTarget {
+    status: pending,
+    written: false,
+  }
+  return f
+}
+
+action validate_file(target: FmtTarget, result: ResolvedFile)
+  because "Records per-file in-memory formatting outcome without touching disk."
+{
+  requires state.phase == validating and target.status == pending
+  requires result != valid_dirty or state.dirty_count < 10
+  target.status := result
+  if result == valid_dirty {
+    state.dirty_count := state.dirty_count + 1
+  }
+}
+
+action commit_writes() -> Int ! FmtError
+  because "Commits disk writes for dirty files only after all queued files pass formatting validation."
+{
+  requires state.phase == validating and (exists(f in instances(FmtTarget): true))
+  requires all(f in instances(FmtTarget): f.status != pending)
+  refuse when exists(f in instances(FmtTarget): f.status == syntax_error) => invalid_file_in_batch
+  for each f: FmtTarget where f.status == valid_dirty {
+    f.written := true
+  }
+  state.phase := committed
+  state.files_written := state.dirty_count
+  return state.dirty_count
+}
+
+invariant no_writes_before_commit
+  because "Phase 1 validation must never mutate any file on disk and batch counters remain non-negative."
+{
+  state.dirty_count >= 0 and state.files_written >= 0 and (state.phase != committed implies (state.files_written == 0 and (all(f in instances(FmtTarget): not f.written))))
+}
+
+invariant syntax_error_prevents_all_writes
+  because "If any file in a batch has syntax errors, zero files are modified on disk."
+{
+  (exists(f in instances(FmtTarget): f.status == syntax_error)) implies (state.files_written == 0 and (all(f in instances(FmtTarget): not f.written)))
+}
+
+law committed_writes_match_dirty [reachable]
+  because "Committing a valid batch writes every dirty file and leaves clean files untouched."
+{
+  for any step:
+    next(state.phase) == committed implies (next(state.files_written) == next(state.dirty_count) and (all(f in instances(FmtTarget): next(f.written) == (next(f.status) == valid_dirty))))
+}
+
+example "canon fmt refuses all disk writes if any file in batch fails to parse"
+  because "Atomic two-phase formatting prevents partial disk mutations."
+{
+  step f1 = queue_file()
+  step f2 = queue_file()
+  step validate_file(f1, valid_dirty)
+  step validate_file(f2, syntax_error)
+  step err(reason) = commit_writes()
+  expect reason == invalid_file_in_batch
+  expect state.files_written == 0
+  expect not f1.written and not f2.written
+}
+
+example "canon fmt commits only dirty files once all queued files validate"
+  because "Clean files are skipped while dirty files are written atomically."
+{
+  step f_clean = queue_file()
+  step f_dirty = queue_file()
+  step validate_file(f_clean, valid_clean)
+  step validate_file(f_dirty, valid_dirty)
+  step ok(count) = commit_writes()
+  expect count == 1
+  expect not f_clean.written and f_dirty.written
+}

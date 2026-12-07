@@ -3,3 +3,92 @@ canon 0.5
 area canon_targets
   owns code "src/targets/"
   imports only canon_core
+
+use canon_core::DiagnosticSeverity
+
+enum BoundaryDiagnostic = boundary_ok | area_violation_e504 | enum_branch_e505 | sibling_violation_e511 | restricted_pkg_e512 | banned_call_e513
+
+enum ImportKind = area_import | sibling_import | restricted_pkg_import | allowed_import
+
+enum HygieneFileKind = source_file | test_file | generated_file
+  partition HygieneScope {
+    CheckedFile = source_file | test_file,
+    SkippedFile = generated_file,
+  }
+
+enum HygieneVerdict = hygiene_ok | file_too_long_w514
+
+enum SchemaCheckResult = schema_ok | missing_binding_e501 | variant_mismatch_e502
+
+grid import_boundary_verdict(kind: ImportKind, is_authorized: Bool) -> BoundaryDiagnostic
+  because "Unauthorized cross-area, sibling, and restricted-package imports emit distinct E5xx boundary diagnostics."
+{
+  | kind                  | is_authorized | => diagnostic             |
+  | area_import           | false         | => area_violation_e504    |
+  | sibling_import        | false         | => sibling_violation_e511 |
+  | restricted_pkg_import | false         | => restricted_pkg_e512    |
+  | _                     | true          | => boundary_ok            |
+  | allowed_import        | false         | => boundary_ok            |
+}
+
+grid owns_enum_branch_policy(is_owner_area: Bool, in_external_pkg: Bool, branches_on_enum: Bool) -> BoundaryDiagnostic
+  because "Branching exhaustively on an owned enum outside its owning area without an external package exempt emits E505."
+{
+  | is_owner_area | in_external_pkg | branches_on_enum | => diagnostic       |
+  | true          | _               | _                | => boundary_ok      |
+  | false         | true            | _                | => boundary_ok      |
+  | false         | false           | false            | => boundary_ok      |
+  | false         | false           | true             | => enum_branch_e505 |
+}
+
+grid banned_call_policy(in_restricted_folder: Bool, matches_pattern: Bool, is_shadowed_local: Bool) -> BoundaryDiagnostic
+  because "Banned global call expressions inside restricted folders emit E513 unless shadowed locally in lexical scope."
+{
+  | in_restricted_folder | matches_pattern | is_shadowed_local | => diagnostic       |
+  | false                | _               | _                 | => boundary_ok      |
+  | true                 | false           | _                 | => boundary_ok      |
+  | true                 | true            | true              | => boundary_ok      |
+  | true                 | true            | false             | => banned_call_e513 |
+}
+
+grid hygiene_line_budget(kind: HygieneFileKind, has_limit: Bool, exceeds_limit: Bool) -> HygieneVerdict
+  because "Source and test files exceeding configured line budgets emit W514 while generated oracle directories are excluded."
+{
+  | kind           | has_limit | exceeds_limit | => verdict            |
+  | in SkippedFile | _         | _             | => hygiene_ok         |
+  | in CheckedFile | false     | _             | => hygiene_ok         |
+  | in CheckedFile | true      | false         | => hygiene_ok         |
+  | in CheckedFile | true      | true          | => file_too_long_w514 |
+}
+
+rule boundary_severity(d: BoundaryDiagnostic) -> Option<DiagnosticSeverity>
+  because "Every non-ok target boundary violation is reported as an error."
+  = match d {
+    | boundary_ok => none
+    | area_violation_e504 => some(error)
+    | enum_branch_e505 => some(error)
+    | sibling_violation_e511 => some(error)
+    | restricted_pkg_e512 => some(error)
+    | banned_call_e513 => some(error)
+  }
+
+rule hygiene_severity(v: HygieneVerdict) -> Option<DiagnosticSeverity>
+  because "File-size budget breaches are non-fatal W514 warnings."
+  = match v {
+    | hygiene_ok => none
+    | file_too_long_w514 => some(warning)
+  }
+
+example "target boundary grids isolate shadowed locals, generated files, and severities"
+  because "Boundary checks fail loudly while shadowed locals and generated oracle outputs stay exempt."
+{
+  expect import_boundary_verdict(restricted_pkg_import, false) == restricted_pkg_e512
+  expect import_boundary_verdict(sibling_import, false) == sibling_violation_e511
+  expect owns_enum_branch_policy(false, false, true) == enum_branch_e505
+  expect banned_call_policy(true, true, true) == boundary_ok
+  expect banned_call_policy(true, true, false) == banned_call_e513
+  expect hygiene_line_budget(generated_file, true, true) == hygiene_ok
+  expect hygiene_line_budget(source_file, true, true) == file_too_long_w514
+  expect boundary_severity(area_violation_e504) == some(error)
+  expect hygiene_severity(file_too_long_w514) == some(warning)
+}

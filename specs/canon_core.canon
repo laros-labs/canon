@@ -2,3 +2,161 @@ canon 0.5
 
 area canon_core
   owns code "src/core/"
+
+lattice DiagnosticSeverity = warning < error
+
+enum CheckOutcome = clean | warnings_only | errors_present
+
+enum CoreTypeKind = unit_t | bool_t | int_t | string_t | enum_t | option_t | result_t | list_t | set_t | map_t | record_t | union_t | atom_t | entity_t
+  partition OptionBoxing {
+    BoxedElem = unit_t | option_t,
+    NullableElem = bool_t | int_t | string_t | enum_t | result_t | list_t | set_t | map_t | record_t | union_t | atom_t | entity_t,
+  }
+
+enum OptionRepr = boxed_option | nullable_option
+
+enum ImportTargetKind = self_area | duplicate_area | known_area | unknown_area
+
+enum ImportClauseVerdict = import_ok | reject_self_e504 | reject_dup_e202 | reject_unknown_e201
+
+enum HookToolKind = edit_tool | bash_tool | read_only_tool
+
+enum HookUnlockState = locked | unlocked | malformed_decision_id
+  partition ValidUnlock {
+    ValidUnlockState = locked | unlocked,
+    InvalidUnlockState = malformed_decision_id,
+  }
+
+enum HookDecision = allow_tool | block_spec_locked | block_no_verify | block_invalid_input
+
+enum EmitterError = id_conflicts_with_alias | already_registered | alias_taken_by_other
+
+atom TargetName bound 3
+
+entity RegisteredEmitter bound 3 {
+  static target_id: TargetName
+  var alias_name: Option<TargetName>
+  var revision: Int
+}
+
+grid option_representation(elem: CoreTypeKind) -> OptionRepr
+  because "Unit and nested Option types must be boxed as CanonOption tags while other types map cleanly to nullable TS unions."
+{
+  | elem            | => repr            |
+  | in BoxedElem    | => boxed_option    |
+  | in NullableElem | => nullable_option |
+}
+
+grid imports_only_policy(strict_mode: Bool, target: ImportTargetKind) -> ImportClauseVerdict
+  because "Closed-world manifest checks reject unknown areas in imports only with E201 while standalone single-file checks remain permissive."
+{
+  | strict_mode | target         | => verdict             |
+  | _           | self_area      | => reject_self_e504    |
+  | _           | duplicate_area | => reject_dup_e202     |
+  | _           | known_area     | => import_ok           |
+  | true        | unknown_area   | => reject_unknown_e201 |
+  | false       | unknown_area   | => import_ok           |
+}
+
+grid pre_tool_hook_policy(tool: HookToolKind, unlock: HookUnlockState, targets_protected: Bool, has_no_verify: Bool) -> HookDecision
+  because "Pre-tool hook always rejects malformed decision IDs and git --no-verify bypasses even when specs are unlocked."
+{
+  | tool           | unlock                | targets_protected | has_no_verify | => decision            |
+  | _              | malformed_decision_id | _                 | _             | => block_invalid_input |
+  | bash_tool      | in ValidUnlockState   | _                 | true          | => block_no_verify     |
+  | edit_tool      | locked                | true              | _             | => block_spec_locked   |
+  | edit_tool      | locked                | false             | _             | => allow_tool          |
+  | edit_tool      | unlocked              | _                 | _             | => allow_tool          |
+  | bash_tool      | locked                | true              | false         | => block_spec_locked   |
+  | bash_tool      | locked                | false             | false         | => allow_tool          |
+  | bash_tool      | unlocked              | _                 | false         | => allow_tool          |
+  | read_only_tool | in ValidUnlockState   | _                 | _             | => allow_tool          |
+}
+
+grid diagnostic_summary(has_error: Bool, has_warning: Bool) -> CheckOutcome
+  because "Compiler exit classification distinguishes clean runs, warning-only runs, and error failures."
+{
+  | has_error | has_warning | => outcome        |
+  | true      | _           | => errors_present |
+  | false     | true        | => warnings_only  |
+  | false     | false       | => clean          |
+}
+
+rule is_registered_id(name: TargetName) -> Bool
+  because "Checks whether an emitter target identifier is currently registered."
+  = exists(e in instances(RegisteredEmitter): e.target_id == name)
+
+rule is_registered_alias(name: TargetName) -> Bool
+  because "Checks whether a target alias is currently mapped by any registered emitter."
+  = exists(e in instances(RegisteredEmitter): e.alias_name == some(name))
+
+action register_emitter(id: TargetName, alias: Option<TargetName>) -> RegisteredEmitter ! EmitterError
+  because "Registers a new target emitter only if neither its ID nor its effective alias collides with existing IDs or aliases."
+{
+  let eff_alias = if alias == some(id) then none else alias
+  let entry = create RegisteredEmitter {
+    target_id: id,
+    alias_name: eff_alias,
+    revision: 1,
+  }
+  refuse when exists(e in instances(RegisteredEmitter): e != entry and e.alias_name == some(id)) => id_conflicts_with_alias
+  refuse when exists(e in instances(RegisteredEmitter): e != entry and e.target_id == id) => already_registered
+  refuse when eff_alias != none and (exists(e in instances(RegisteredEmitter): e != entry and (some(e.target_id) == eff_alias or e.alias_name == eff_alias))) => alias_taken_by_other
+  return entry
+}
+
+action override_emitter(existing: RegisteredEmitter, new_alias: Option<TargetName>) -> Int ! EmitterError
+  because "Replacing an existing emitter rejects aliases claimed by another target while cleanly replacing its own prior alias."
+{
+  requires existing.revision < 100
+  let eff_alias = if new_alias == some(existing.target_id) then none else new_alias
+  let next_rev = existing.revision + 1
+  refuse when eff_alias != none and (exists(other in instances(RegisteredEmitter): some(other.target_id) == eff_alias or (other != existing and other.alias_name == eff_alias))) => alias_taken_by_other
+  existing.alias_name := eff_alias
+  existing.revision := next_rev
+  return next_rev
+}
+
+invariant unique_emitter_ids
+  because "No two live emitters in a registry share the same target identifier and revisions stay positive."
+{
+  (all(e in instances(RegisteredEmitter): e.revision >= 1)) and (all(a in instances(RegisteredEmitter): all(b in instances(RegisteredEmitter): a != b implies a.target_id != b.target_id)))
+}
+
+invariant disjoint_ids_and_aliases
+  because "Registered target IDs and effective aliases never collide across or within emitters."
+{
+  all(a in instances(RegisteredEmitter): all(b in instances(RegisteredEmitter): a.alias_name != some(b.target_id) and (a != b implies (a.alias_name == none or a.alias_name != b.alias_name))))
+}
+
+law emitter_revision_monotonic [reachable]
+  because "Existing emitters remain registered with unchanged target_id and strictly non-decreasing revision."
+{
+  for any step, e: RegisteredEmitter:
+    @stays_live: next(live(e)) and @id_stable: next(e.target_id) == e.target_id and @rev_mono: next(e.revision) >= e.revision
+}
+
+example "register_emitter rejects id colliding with existing alias and override replaces safely"
+  because "EmitterRegistry rejects id/alias ambiguity and preserves bijection under override."
+{
+  given id_ts: TargetName
+  given alias_ts: TargetName
+  given alt_alias: TargetName
+  step ok(reg1) = register_emitter(id_ts, some(alias_ts))
+  step err(reason) = register_emitter(alias_ts, none)
+  expect reason == id_conflicts_with_alias
+  step ok(rev) = override_emitter(reg1, some(alt_alias))
+  expect rev == 2
+  step ok(reg2) = register_emitter(alias_ts, none)
+  expect reg2.revision == 1
+  expect is_registered_id(alias_ts)
+  expect not is_registered_alias(alias_ts)
+}
+
+example "pre-tool hook still blocks --no-verify when spec lock is unlocked"
+  because "CANON_SPEC_UNLOCK permits spec authoring but never weakens commit hook enforcement."
+{
+  expect pre_tool_hook_policy(edit_tool, unlocked, true, false) == allow_tool
+  expect pre_tool_hook_policy(bash_tool, unlocked, false, true) == block_no_verify
+  expect pre_tool_hook_policy(edit_tool, malformed_decision_id, false, false) == block_invalid_input
+}
