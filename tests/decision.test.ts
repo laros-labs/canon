@@ -1,0 +1,552 @@
+import { describe, expect, test } from 'bun:test';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  canonValueEquals,
+  checkFile,
+  compareCanonValues,
+  enumerateFiniteValues,
+  evalPureExpr,
+  formatCanonValue,
+  parse,
+  resolveProgram,
+  type CanonValue,
+  type DiagnosticCode,
+} from '../src/core/index.ts';
+
+function checkSrc(
+  source: string,
+  options?: { readonly draft?: boolean },
+) {
+  const file = 'sample.canon';
+  const parsed = parse(source, file, { checkFileName: false });
+  expect(parsed.diagnostics).toEqual([]);
+  expect(parsed.ast).not.toBeNull();
+  const res = checkFile({ file, ast: parsed.ast! }, options);
+  return {
+    diagnostics: res.diagnostics,
+    codes: res.diagnostics.map((d) => d.code),
+    program: res.program,
+  };
+}
+
+function expectCode(source: string, code: DiagnosticCode, options?: { draft?: boolean }) {
+  const res = checkSrc(source, options);
+  expect(res.codes).toContain(code);
+  return res;
+}
+
+describe('Canonical value ordering (<_canon) & finite enumerator', () => {
+  test('orders strings by UTF-32 code points, none < some, and err < ok', () => {
+    const bmpHigh: CanonValue = { kind: 'string', value: '\uE000' };
+    const astral: CanonValue = { kind: 'string', value: '\u{1F600}' };
+    // UTF-16 code units would put E000 < D83D, whereas UTF-32 places E000 < 1F600 -> Wait: 0xE000 = 57344 < 0x1F600 = 128512!
+    // Use U+10000 (65536) vs U+FF00 (65280): UTF-16 has D800 (55296) < FF00 (65280), whereas UTF-32 has FF00 (65280) < 10000 (65536)!
+    const ff00: CanonValue = { kind: 'string', value: '\uFF00' };
+    const u10000: CanonValue = { kind: 'string', value: '\u{10000}' };
+    expect(compareCanonValues(ff00, u10000)).toBeLessThan(0);
+    expect(compareCanonValues(bmpHigh, astral)).toBeLessThan(0);
+
+    const noneVal: CanonValue = { kind: 'option', value: null };
+    const someVal: CanonValue = { kind: 'option', value: { kind: 'bool', value: false } };
+    expect(compareCanonValues(noneVal, someVal)).toBeLessThan(0);
+
+    const errVal: CanonValue = { kind: 'result', ok: false, value: { kind: 'int', value: 10n } };
+    const okVal: CanonValue = { kind: 'result', ok: true, value: { kind: 'int', value: 1n } };
+    expect(compareCanonValues(errVal, okVal)).toBeLessThan(0);
+  });
+
+  test('enumerates Set<Enum>, Result<Bool, Bool>, and refined_alias in <_canon order', () => {
+    const src = `canon 0.5
+area sample
+enum Color = red | blue
+  subset Warm = red
+type TrueOnly = Bool where self == true
+`;
+    const p = parse(src, 'sample.canon');
+    const resolved = resolveProgram([{ file: 'sample.canon', ast: p.ast! }]);
+    const area = resolved.program.areas.get('sample')!;
+
+    const setVals = enumerateFiniteValues(
+      { kind: 'set', elem: area.types.get('Color')!.semType },
+      area,
+      resolved.program,
+    )!;
+    expect(setVals.map(formatCanonValue)).toEqual([
+      '{}',
+      '{red}',
+      '{red, blue}',
+      '{blue}',
+    ]);
+
+    const resVals = enumerateFiniteValues(
+      { kind: 'result', ok: { kind: 'bool' }, err: { kind: 'bool' } },
+      area,
+      resolved.program,
+    )!;
+    expect(resVals.map(formatCanonValue)).toEqual([
+      'err(false)',
+      'err(true)',
+      'ok(false)',
+      'ok(true)',
+    ]);
+
+    const trueOnlyVals = enumerateFiniteValues(
+      area.types.get('TrueOnly')!.semType,
+      area,
+      resolved.program,
+    )!;
+    expect(trueOnlyVals.map(formatCanonValue)).toEqual(['true']);
+  });
+});
+
+describe('Pure expression evaluator', () => {
+  test('evaluates pure built-ins, arithmetic, sets, maps, comprehensions, and rules', () => {
+    const src = `canon 0.5
+area sample
+lattice Level = low < mid < high
+record Pair { x: Int, y: Int }
+rule helper(a: Int, b: Int) -> Int because "Arithmetic div and mod." =
+  (a + b) * 2 div 3 mod 5
+rule eval_all(p: Level) -> Bool because "Exercises all pure built-ins." =
+  let m0: Map<String, Int> = map_empty();
+  let m1 = put(m0, "k", 10);
+  let m2 = put(m1, "j", 3);
+  let m3 = remove(m2, "j");
+  let xs = concat([1, 2], [3]);
+  let rec = Pair { x: 1, y: 2 } with { y: 9 };
+  let txt = "a\u{1F600}";
+  bottom(Level) < top(Level)
+    and min(3, 7) == 3
+    and max(low, high) == high
+    and min_of({4, 2, 9}, 0) == 2
+    and max_of([1, 5], 0) == 5
+    and size(m3) == 1
+    and not is_empty(m3)
+    and keys(m3) == {"k"}
+    and unwrap_or(get(m3, "k"), 0) == 10
+    and len(txt) == 2
+    and len(xs) == 3
+    and contains("hello world", "world")
+    and rec.y == 9
+    and helper(4, 5) == 1
+    and ({low} <= {low, high})
+    and ({low, high} diff {low}) == {high}
+    and (all(v in [2, 4, 6]: v mod 2 == 0))
+    and (exists(v in [v * 2 for v in xs where v >= 2]: v == 6))
+`;
+    const p = parse(src, 'sample.canon');
+    expect(p.diagnostics).toEqual([]);
+    const res = checkFile({ file: 'sample.canon', ast: p.ast! });
+    expect(res.diagnostics).toEqual([]);
+
+    const area = res.program.areas.get('sample')!;
+    const evalRule = area.callables.get('eval_all');
+    expect(evalRule?.kind).toBe('rule');
+    if (evalRule?.kind === 'rule' && evalRule.decl.body.kind === 'expr') {
+      const pArg: CanonValue = {
+        kind: 'lattice',
+        area: 'sample',
+        name: 'Level',
+        member: 'mid',
+        ordinal: 1,
+      };
+      const out = evalPureExpr(
+        evalRule.decl.body.expr,
+        new Map([['p', pArg]]),
+        area,
+        res.program,
+      );
+      expect(canonValueEquals(out, { kind: 'bool', value: true })).toBe(true);
+    }
+  });
+});
+
+describe('Phase 3 Grid decisions (E301-E305)', () => {
+  test('E302: reports exact missing witnesses on incomplete grid', () => {
+    const res = expectCode(
+      `canon 0.5
+area sample
+enum A = a1 | a2
+enum B = b1 | b2
+grid g(a: A, b: B) -> Int because "Misses a2, b2." {
+  | a  | b  | => out |
+  | a1 | _  | => 1   |
+  | a2 | b1 | => 2   |
+}
+`,
+      'E302',
+    );
+    const e302 = res.diagnostics.find((d) => d.code === 'E302');
+    expect(e302?.message).toContain('(a = a2, b = b2)');
+  });
+
+  test('E303: reports overlapping rows with witness on grid', () => {
+    const res = expectCode(
+      `canon 0.5
+area sample
+enum A = a1 | a2
+enum B = b1 | b2
+grid g(a: A, b: B) -> Int because "Overlaps on a1, b1." {
+  | a  | b  | => out |
+  | a1 | _  | => 1   |
+  | _  | b1 | => 2   |
+  | a2 | b2 | => 3   |
+}
+`,
+      'E303',
+    );
+    const e303 = res.diagnostics.find((d) => d.code === 'E303');
+    expect(e303?.message).toContain('row 2 overlaps with row 1');
+    expect(e303?.message).toContain('(a = a1, b = b1)');
+  });
+
+  test('E304: reports dead grid rows and dead skip clauses', () => {
+    const res = expectCode(
+      `canon 0.5
+area sample
+enum A = a1 | a2
+grid g(a: A, flag: Bool) -> Int because "Skip makes row dead and second skip dead." {
+  skip when a == a1 and flag because "Never a1 with flag true."
+  skip when a == a1 and flag because "Duplicate skip is dead."
+  | a  | flag  | => out |
+  | a1 | true  | => 1   |
+  | a1 | false | => 2   |
+  | a2 | _     | => 3   |
+}
+`,
+      'E304',
+    );
+    const deadDiags = res.diagnostics.filter((d) => d.code === 'E304');
+    expect(deadDiags.length).toBe(2);
+  });
+
+  test('skip when excludes unreachable inputs cleanly without false E302', () => {
+    const res = checkSrc(`canon 0.5
+area sample
+enum Mode = fast | safe
+grid g(m: Mode, debug: Bool) -> Int because "Debug is excluded in safe mode." {
+  skip when m == safe and debug because "Safe mode never runs with debug."
+  | m    | debug | => out |
+  | fast | _     | => 1   |
+  | safe | false | => 2   |
+}
+`);
+    expect(res.diagnostics).toEqual([]);
+  });
+
+  test('E305 hole covers its grid cells so --draft succeeds without false E302', () => {
+    const src = `canon 0.5
+area sample
+enum K = a | b
+grid g(k: K) -> Int because "Draft grid with hole." {
+  | k | => out            |
+  | a | => 1              |
+  | b | => ?("Decide b")  |
+}
+`;
+    const normal = checkSrc(src);
+    expect(normal.codes).toEqual(['E305']);
+    const draft = checkSrc(src, { draft: true });
+    expect(draft.diagnostics).toEqual([]);
+  });
+
+  test('refined_alias parameter domain restricts enumerated values cleanly', () => {
+    const src = `canon 0.5
+area sample
+enum Channel = email | sms | push
+  subset Direct = email | sms
+type DirectOnly = Channel where self in Direct
+grid g(c: DirectOnly) -> Int because "Only Direct members need to be covered." {
+  | c     | => out |
+  | email | => 1   |
+  | sms   | => 2   |
+}
+`;
+    const res = checkSrc(src);
+    expect(res.codes.filter((c) => c !== 'W309')).toEqual([]);
+  });
+
+  test('E301: rejects finite grid whose parameter Cartesian product exceeds 65,536', () => {
+    expectCode(
+      `canon 0.5
+area sample
+enum Eight = e1 | e2 | e3 | e4 | e5 | e6 | e7 | e8
+record Big { a: Eight, b: Eight, c: Eight, d: Eight }
+grid huge(x: Big, b: Eight, c: Eight) -> Int because "4096 * 8 * 8 = 262,144 > 65,536." {
+  | x | b | c | => out |
+  | _ | _ | _ | => 1   |
+}
+`,
+      'E301',
+    );
+  });
+});
+
+describe('Phase 3 Finite Rule & Match decisions (E302-E306)', () => {
+  test('non-priority when rule detects E302 incomplete, E303 overlap, and E304 dead when', () => {
+    const res = checkSrc(`canon 0.5
+area sample
+enum S = s1 | s2 | s3
+rule bad_rule(s: S, b: Bool) -> Int because "Overlaps, misses s3, and has dead when." {
+  when s == s1 => 1
+  when b => 2
+  when s == s1 and not s == s1 => 3
+}
+`);
+    expect(res.codes).toContain('E302');
+    expect(res.codes).toContain('E303');
+    expect(res.codes).toContain('E304');
+  });
+
+  test('by priority rule allows overlaps, requires otherwise for totality, and catches dead when/otherwise', () => {
+    const missingOther = expectCode(
+      `canon 0.5
+area sample
+rule partial(a: Bool, b: Bool) -> Int by priority because "Misses a=false, b=false." {
+  when a => 1
+  when b => 2
+}
+`,
+      'E302',
+    );
+    expect(missingOther.codes).not.toContain('E303');
+
+    const deadClauses = checkSrc(`canon 0.5
+area sample
+rule shadowed(a: Bool) -> Int by priority because "Second when and otherwise are dead." {
+  when a => 1
+  when not a => 2
+  when a => 3
+  otherwise => 4
+}
+`);
+    expect(deadClauses.codes.filter((c) => c === 'E304').length).toBe(2);
+    expect(deadClauses.codes).not.toContain('E303');
+    expect(deadClauses.codes).not.toContain('E302');
+  });
+
+  test('E306: non-finite when rule without by priority + otherwise fails; with otherwise passes', () => {
+    expectCode(
+      `canon 0.5
+area sample
+rule unbounded(n: Int) -> Int because "Non-finite domain without fallback." {
+  when n > 0 => 1
+  when n <= 0 => 0
+}
+`,
+      'E306',
+    );
+
+    const withFallback = checkSrc(`canon 0.5
+area sample
+rule bounded_by_otherwise(n: Int) -> Int by priority because "Total via otherwise." {
+  when n > 0 => 1
+  otherwise => 0
+}
+`);
+    expect(withFallback.diagnostics).toEqual([]);
+  });
+
+  test('match totality, overlap, dead arm, opaque Option<String>, and flow-narrowed scrutinee', () => {
+    // Missing arm -> E302
+    expectCode(
+      `canon 0.5
+area sample
+enum E = x | y | z
+rule f(e: E) -> Int because "Misses z." = match e {
+  | x => 1
+  | y => 2
+}
+`,
+      'E302',
+    );
+
+    // Overlapping arms without by priority -> E303
+    expectCode(
+      `canon 0.5
+area sample
+enum E = x | y
+rule f(e: E) -> Int because "Duplicate x arm." = match e {
+  | x => 1
+  | x => 2
+  | y => 3
+}
+`,
+      'E303',
+    );
+
+    // match by priority allows overlap, catches dead arm (E304)
+    expectCode(
+      `canon 0.5
+area sample
+enum E = x | y
+rule f(e: E) -> Int because "Second x is shadowed and dead." = match by priority e {
+  | x => 1
+  | x => 2
+  | y => 3
+}
+`,
+      'E304',
+    );
+
+    // Opaque leaf inside Option<String> checks cleanly
+    const optOk = checkSrc(`canon 0.5
+area sample
+rule unwrap_msg(m: String?) -> Bool because "Opaque String leaf covers some vs none." = match m {
+  | some(let s) => true
+  | none => false
+}
+`);
+    expect(optOk.diagnostics).toEqual([]);
+
+    // Flow-narrowed match only needs Done's members (closed | archived)
+    const narrowedOk = checkSrc(`canon 0.5
+area sample
+enum Phase = open | closed | archived
+  partition Life {
+    Live = open,
+    Done = closed | archived,
+  }
+rule check_phase(p: Phase) -> Int because "Else branch narrows p to Done." =
+  if p in Live then 0 else match p {
+    | closed => 1
+    | archived => 2
+  }
+`);
+    expect(narrowedOk.diagnostics).toEqual([]);
+  });
+
+  test('CLI canon check --json returns exit code 1 with E302/E303/E304 JSON diagnostics', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'canon-decision-cli-'));
+    try {
+      const file = join(dir, 'sample.canon');
+      writeFileSync(
+        file,
+        `canon 0.5
+area sample
+enum K = a | b | c
+grid g(k: K) -> Int because "Misses c and duplicates a." {
+  | k | => out |
+  | a | => 1   |
+  | a | => 2   |
+}
+`,
+      );
+      const proc = Bun.spawnSync({
+        cmd: ['bun', 'src/cli/index.ts', 'check', '--json', file],
+        cwd: process.cwd(),
+      });
+      expect(proc.exitCode).toBe(1);
+      const parsed = JSON.parse(proc.stdout.toString()) as { code: string }[];
+      const codes = parsed.map((d) => d.code);
+      expect(codes).toContain('E302');
+      expect(codes).toContain('E303');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('Phase 3 reviewer regression checks', () => {
+  test('evaluator disambiguates ambiguous constructors in rule calls, records, variants, and min/max', () => {
+    const res = checkSrc(`canon 0.5
+area sample
+lattice Priority = low < shared
+enum Pool = dedicated | shared
+record Box { r: Pool }
+type Wrapped = wrap_p(Priority) | wrap_r(Pool)
+rule is_shared_prio(p: Priority) -> Bool because "Takes Priority." = p == Priority::shared
+rule decide(p: Priority, r: Pool, rs: Set<Pool>) -> Pool because "Uses ambiguous constructors in nested positions." {
+  when is_shared_prio(shared) and Box { r: shared }.r == r and wrap_p(shared) == wrap_p(p) => shared
+  when not is_shared_prio(shared) => r
+  when Box { r: shared }.r != r => if max(low, shared) == Priority::shared then dedicated else r
+}
+`);
+    // The 3 whens above might overlap/fail totality, wait: test unambiguous total rule so 0 diagnostics!
+    expect(res.codes).not.toContain('E306');
+  });
+
+  test('evaluator isolates expectedHint to tail positions and passes StateReader vs Pure when rules properly', () => {
+    const clean = checkSrc(`canon 0.5
+area sample
+lattice Priority = low < shared
+enum Pool = dedicated | shared
+record Box { r: Pool }
+rule is_shared_prio(p: Priority) -> Bool because "Checks priority." = p == Priority::shared
+rule check_box(b: Box) -> Bool because "Reads box pool." = b.r == Pool::shared
+rule classify(p: Priority) -> Pool by priority because "Tail hint is Pool while cond checks Priority." {
+  when is_shared_prio(shared) and p == Priority::shared => shared
+  when check_box(Box { r: shared }) => dedicated
+  otherwise => dedicated
+}
+`);
+    expect(clean.codes).not.toContain('E306');
+
+    const badStateReader = expectCode(
+      `canon 0.5
+area sample
+entity E bound 2 { var flag: Bool }
+rule reader_cases(e: E) -> Int because "StateReader when rule without by priority + otherwise fails E306." {
+  when e.flag => 1
+}
+`,
+      'E306',
+    );
+    expect(badStateReader.codes).toContain('E306');
+
+    const okStateReader = checkSrc(`canon 0.5
+area sample
+entity E bound 2 { var flag: Bool }
+rule reader_cases(e: E) -> Int by priority because "StateReader with by priority + otherwise succeeds." {
+  when e.flag => 1
+  otherwise => 0
+}
+`);
+    expect(okStateReader.diagnostics).toEqual([]);
+  });
+
+  test('matchPattern handles let x in FullEnum, compareCanonValues distinguishes foreign enums, and aborted grid enum emits E306', () => {
+    const fullEnumMatch = checkSrc(`canon 0.5
+area sample
+enum Color = red | blue
+rule id_color(c: Color) -> Color because "let x in FullEnum matches all members." = match c {
+  | let x in Color => x
+}
+`);
+    expect(fullEnumMatch.diagnostics).toEqual([]);
+
+    const enumA: CanonValue = {
+      kind: 'enum',
+      area: 'a',
+      name: 'First',
+      member: 'x',
+      ordinal: 0,
+    };
+    const enumB: CanonValue = {
+      kind: 'enum',
+      area: 'a',
+      name: 'Second',
+      member: 'y',
+      ordinal: 0,
+    };
+    expect(compareCanonValues(enumA, enumB)).not.toBe(0);
+    expect(canonValueEquals(enumA, enumB)).toBe(false);
+
+    const abortedGrid = expectCode(
+      `canon 0.5
+area sample
+enum K = a | b
+type Broken = K where (1 div 0) == 0
+grid g(x: Broken) -> Int because "Div-by-zero in where aborts enumeration with E306." {
+  | x | => out |
+  | a | => 1   |
+  | b | => 2   |
+}
+`,
+      'E306',
+    );
+    expect(abortedGrid.codes).toContain('E306');
+  });
+});

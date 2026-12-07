@@ -1,0 +1,91 @@
+canon 0.5
+
+area payments
+  owns code "src/payments/"
+  imports only core
+  imports code ledger, models
+  binds adapter memory = "./adapters/payments.memory.ts"::paymentsMemoryAdapter
+  binds adapter postgres = "./adapters/payments.postgres.ts"::paymentsPostgresAdapter
+
+enum HoldState = authorized | captured | expired
+  partition Lifecycle {
+    ActiveHold = authorized,
+    FinalHold = captured | expired,
+  }
+
+enum ErrorCode = key_conflict
+
+atom IdempotencyKey bound 3
+
+entity Hold bound 3 {
+  static idempotency_key: IdempotencyKey
+  var state: HoldState
+  var window_elapsed: Bool
+}
+
+rule effective_status(h: Hold) -> HoldState
+  because "An uncaptured authorization hold past its capture window reads as expired without rewriting the row."
+  = if h.state == authorized and h.window_elapsed then expired else h.state
+
+action authorize(key: IdempotencyKey) -> Hold
+  because "First authorization allocates an active hold bound to the idempotency key."
+{
+  let h = create Hold {
+    idempotency_key: key,
+    state: authorized,
+    window_elapsed: false,
+  }
+  return h
+}
+
+action retry_authorize(h: Hold, key: IdempotencyKey) -> HoldState ! ErrorCode
+  because "Retrying an existing hold ID returns its status on key match, or refuses key_conflict."
+{
+  refuse when h.idempotency_key != key => key_conflict
+  return effective_status(h)
+}
+
+action inspect_hold(h: Hold) -> HoldState
+  because "Inspecting an existing hold projects capture-window expiry without mutating state."
+{
+  return effective_status(h)
+}
+
+action expire_window(h: Hold)
+  because "The capture-window boundary only fires once while a hold is still authorized."
+{
+  requires h.state == authorized and not h.window_elapsed
+  h.window_elapsed := true
+}
+
+action settle_hold(h: Hold, outcome: FinalHold)
+  because "A late settlement webhook arriving after window expiry must leave the expired hold untouched."
+{
+  requires h.state == authorized
+  h.state := if h.window_elapsed then authorized else outcome
+}
+
+law expired_hold_cannot_capture [reachable, inductive, steps 1..6]
+  because "Once an authorized hold passes its capture window, no subsequent transition can capture or delete it."
+{
+  for any step, h: Hold:
+    (h.state == authorized and h.window_elapsed) implies (@still_live: next(live(h)) and @still_authorized: next(h.state) == authorized and @window_sticky: next(h.window_elapsed))
+}
+
+law retry_is_idempotent_or_conflicts [reachable, steps 1..6]
+  because "A retry leaves every row unchanged, returning effective_status on key match or refusing key_conflict."
+{
+  for any step retry_authorize(h, key) -> res:
+    @frame_unchanged: unchanged_all and @outcome_matches: (if key == h.idempotency_key then res == ok(effective_status(h)) else res == err(key_conflict))
+}
+
+example "late capture after window expiry stays expired on retry"
+  because "A settlement webhook arriving after the capture window must not overwrite the expired state."
+{
+  given key: IdempotencyKey
+  step h = authorize(key)
+  step expire_window(h)
+  step settle_hold(h, captured)
+  step r = retry_authorize(h, key)
+  expect r == ok(expired)
+}

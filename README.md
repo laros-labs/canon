@@ -1,0 +1,263 @@
+# @laros/canon
+
+[GitHub](https://github.com/laros-labs/canon) · [npm](https://www.npmjs.com/package/@laros/canon) · [Language Specification](https://github.com/laros-labs/canon/blob/main/DESIGN.md)
+
+Canon is a typed, executable specification language and verification toolchain for human-and-agent software engineering.
+
+Prose specifications drift from code and hide missing cases behind ambiguous English. Hand-written tests check individual paths without proving that a decision table covers every combination or that state transitions preserve domain invariants. In Canon, `.canon` files are the single authored source of truth: the compiler verifies exhaustiveness, disjointness, area boundaries, and concrete examples at check time, then emits executable TypeScript oracles (with [`fast-check`](https://fast-check.dev/) arbitraries and law evaluators) or feeds custom target-language emitters.
+
+```sh
+npm install -D @laros/canon
+```
+
+## Quick example: pull-request merge gate
+
+Here is a GitHub-style branch-protection specification in `merge_gate.canon` — combining a total decision `grid` with stateful pull-request transitions, a reachability `law`, and a compile-time `example`:
+
+```canon
+canon 0.5
+
+area merge_gate
+
+enum PullState = open | merged | closed
+  partition Lifecycle {
+    ActivePull = open,
+    TerminalPull = merged | closed,
+  }
+
+enum ChecksState = pending | passing | failing
+
+enum ReviewState = unreviewed | approved | changes_requested
+  subset SubmittedVerdict = approved | changes_requested
+
+enum MergeRefusal = checks_not_passing | approval_required
+
+atom CommitSha bound 3
+
+entity PullRequest bound 3 {
+  var head: CommitSha
+  var status: PullState
+  var checks: ChecksState
+  var review: ReviewState
+}
+
+grid merge_decision(checks: ChecksState, review: ReviewState) -> Result<Unit, MergeRefusal>
+  because "Merging requires both a passing CI run on the current commit and an active approval."
+{
+  | checks  | review            | => decision                |
+  | passing | approved          | => ok(unit)                |
+  | passing | unreviewed        | => err(approval_required)  |
+  | passing | changes_requested | => err(approval_required)  |
+  | pending | _                 | => err(checks_not_passing) |
+  | failing | _                 | => err(checks_not_passing) |
+}
+
+action open_pr(commit: CommitSha) -> PullRequest
+  because "Opening a pull request starts in open state awaiting checks and review."
+{
+  let pr = create PullRequest {
+    head: commit,
+    status: open,
+    checks: pending,
+    review: unreviewed,
+  }
+  return pr
+}
+
+action record_checks(pr: PullRequest, outcome: ChecksState)
+  because "CI updates the check status for an open pull request."
+{
+  requires pr.status == open
+  pr.checks := outcome
+}
+
+action submit_review(pr: PullRequest, verdict: SubmittedVerdict)
+  because "A reviewer approves or requests changes on an open pull request."
+{
+  requires pr.status == open
+  pr.review := verdict
+}
+
+action push_commit(pr: PullRequest, next_commit: CommitSha)
+  because "Pushing a new commit invalidates prior check runs and stale approvals."
+{
+  requires pr.status == open and pr.head != next_commit
+  pr.head := next_commit
+  pr.checks := pending
+  pr.review := unreviewed
+}
+
+action merge_pr(pr: PullRequest) -> CommitSha ! MergeRefusal
+  because "Merges an open pull request only when merge_decision permits it."
+{
+  requires pr.status == open
+  let gate = merge_decision(pr.checks, pr.review)
+  refuse when gate == err(checks_not_passing) => checks_not_passing
+  refuse when gate == err(approval_required) => approval_required
+  pr.status := merged
+  return pr.head
+}
+
+action close_pr(pr: PullRequest)
+  because "Closing an open pull request abandons it without merging."
+{
+  requires pr.status == open
+  pr.status := closed
+}
+
+law merged_commit_is_immutable [reachable]
+  because "Once a pull request merges, its status and merged commit never change."
+{
+  for any step, pr: PullRequest:
+    pr.status == merged implies (@stays_live: next(live(pr)) and @stays_merged: next(pr.status) == merged and @head_locked: next(pr.head) == pr.head)
+}
+
+example "new commit after approval blocks merge until re-approved"
+  because "Pushing a commit resets review and CI status so stale approvals cannot merge untested code."
+{
+  given c1: CommitSha
+  given c2: CommitSha
+  step pr = open_pr(c1)
+  step record_checks(pr, passing)
+  step submit_review(pr, approved)
+  step push_commit(pr, c2)
+  step record_checks(pr, passing)
+  step err(reason) = merge_pr(pr)
+  expect reason == approval_required
+}
+```
+
+Check formatting, types, decision coverage, reachability, and inline examples, then emit the executable TypeScript oracle:
+
+```sh
+npx canon fmt --check merge_gate.canon
+npx canon check merge_gate.canon
+npx canon codegen --out-dir ./generated merge_gate.canon
+```
+
+If someone removes a row from `merge_decision` or adds an overlapping pattern, `canon check` fails immediately (`E302` / `E303`) and prints the exact `(ChecksState, ReviewState)` combination left uncovered or ambiguous.
+
+## What Canon checks and generates
+
+| Capability | What the compiler enforces |
+| --- | --- |
+| **Algebraic & refined types** | Finite `lattice` orderings, `enum` declarations with `subset` and exhaustive/disjoint `partition` checks (`E206`, `E207`), `record`s, tagged unions, inline subsets (`Method in {get, head}`), bounded `Int`/`String`/`List` constraints, and `where` predicate refinements over `self`. |
+| **Decision grids & rules** | Finite decision verification across `grid`, `rule`, and `match`: flags missing domain cases (`E302`), overlapping unordered `when` clauses (`E303`), and dead clauses or grid rows (`E304`) with concrete witness inputs. Supports `?("...")` open-question holes in `--draft` mode (`E305` otherwise). |
+| **Area boundaries & purity** | Enforces `PascalCase` types and `snake_case` callables/fields (`E108`), `because "..."` rationale strings (`E217`), `imports only` cross-area visibility (`E504`), immutable `static` entity fields (`E211`), cross-area mutation bans (`E216`), non-recursive rule graphs (`E210`), and pure vs state-reading contexts (`E212`). |
+| **Stateful semantics & examples** | Bounded `atom` and `entity` pools (`create`, `destroy`, `instances(T)`, `live(x)`), `state` singletons, `requires` preconditions, transactional `refuse when` rollbacks, dangling-handle and refinement checks (`E407`), compile-time `example` execution (`E401`, `E402`), and bounded BFS dead-action detection (`E405`). |
+| **Executable TS oracle (`target: "ts"`)** | Emits `<area>.oracle.gen.ts` with TypeScript types, canonical structural equality/sorting, pure rule/grid functions, `createInitialState`, `canRunAction`, `stepAction`, `[pure]`/`[any]`/`[reachable]` law and temporal (`once`, `historically`) evaluators with `@label:` failure pinpointing, and state-aware `fast-check` arbitraries (`arbitraries`, `arbActionCall`). |
+| **Pluggable target emitters** | Registers custom `CanonEmitter` modules via API or `--emitter <module>` to generate code, schemas, or test harnesses for any target language (Rust, Go, Python, SQL) from the checked `ProgramEnv`. |
+
+See [`examples/payments.canon`](https://github.com/laros-labs/canon/blob/main/examples/payments.canon) and [`examples/routing.canon`](https://github.com/laros-labs/canon/blob/main/examples/routing.canon) for additional complete specifications covering idempotent authorization holds, pool scheduling priority rules, `[any]` multi-state laws, and text-perturbation sweeps.
+
+## CLI usage
+
+```text
+canon check [--json] [--draft] <files...>
+canon fmt [--check] <files...>
+canon codegen [--out-dir <dir>] [--target <id>]... [--emitter <module>]... [--list-targets] <files...>
+canon --version
+```
+
+- **`canon check`** parses, resolves cross-area imports, typechecks, verifies decision completeness and disjointness, runs bounded dead-action checks, and executes every `example` block. Pass `--draft` while authoring to allow `?("open question")` outcomes; pass `--json` for machine-readable diagnostics (`{ code, severity, area, file, span, message, because?, hint? }`).
+- **`canon fmt`** formats `.canon` files canonically (2-space indentation, aligned `grid` pipe columns, sorted imports, preserved comments) and validates every input file in memory before writing to disk. Pass `--check` in CI to exit `1` on unformatted files.
+- **`canon codegen`** runs full non-draft verification and emits target files into `--out-dir` (default `.`). Built-in target `ts` (aliases `typescript`, `ts-oracle`) emits `<area>.oracle.gen.ts`. Load external emitters with `--emitter ./my-emitter.mjs` and inspect registered targets with `--list-targets`.
+
+Exit codes: `0` on success, `1` on specification/verification failures or unformatted files (`fmt --check`), `2` on CLI usage, I/O, or syntax errors in `fmt`.
+
+> **Running generated TypeScript oracles:** `@laros/canon` itself has zero runtime dependencies. Generated `<area>.oracle.gen.ts` files import [`fast-check`](https://www.npmjs.com/package/fast-check) for `arbitraries` and `arbActionCall`, so install `fast-check` (`npm install -D fast-check`) in the project that compiles and runs generated TS oracles.
+
+## Programmatic API
+
+`@laros/canon` ships zero-dependency ES modules and TypeScript declarations for Node.js (`>= 20`) and Bun.
+
+### Parse, check, format, and emit
+
+```ts
+import { checkProgram, emitProgram, format, parse } from '@laros/canon';
+
+const source = `
+canon 0.5
+
+area rbac
+
+lattice Role = viewer < editor < admin
+enum Permission = read | write | manage_members
+
+grid granted_permissions(role: Role) -> Set<Permission>
+  because "Roles inherit permissions monotonically along the Role lattice."
+{
+  | role   | => permissions                   |
+  | viewer | => {read}                        |
+  | editor | => {read, write}                 |
+  | admin  | => {read, write, manage_members} |
+}
+`;
+
+const parsed = parse(source, 'rbac.canon');
+if (parsed.ast === null || parsed.diagnostics.length > 0) {
+  throw new Error('Syntax error');
+}
+
+const canonicalSource = format(parsed.ast);
+const checked = checkProgram([{ file: 'rbac.canon', ast: parsed.ast }], { draft: false });
+
+if (checked.diagnostics.some((d) => d.severity === 'error')) {
+  console.error(checked.diagnostics);
+} else {
+  const outputs = emitProgram(checked.program, { targets: ['ts'] });
+  for (const target of outputs) {
+    for (const file of target.files) {
+      console.log(target.targetId, file.path, file.content.length);
+    }
+  }
+}
+```
+
+### Write a custom target emitter
+
+Any module exporting `default`, `emitter`, `emitters`, or `registerEmitters(registry)` can be passed to `canon codegen --emitter ./rust-emitter.mjs` or registered programmatically:
+
+```ts
+import {
+  createDefaultEmitterRegistry,
+  emitProgram,
+  type CanonEmitter,
+} from '@laros/canon';
+
+export const rustTypesEmitter: CanonEmitter = {
+  id: 'rust-types',
+  aliases: ['rs'],
+  description: 'Emit Rust enum stubs from checked Canon areas',
+  emitArea({ area }) {
+    const lines: string[] = [`// Generated from area ${area.areaName}`];
+    for (const [name, entry] of area.types) {
+      if (entry.area === area.areaName && entry.decl.kind === 'EnumDecl') {
+        const variants = entry.decl.variants.map((v) => `    ${v.name},`).join('\n');
+        lines.push(`#[derive(Debug, Clone, Copy, PartialEq, Eq)]\npub enum ${name} {\n${variants}\n}`);
+      }
+    }
+    return [{ path: `${area.areaName}.rs`, content: `${lines.join('\n\n')}\n` }];
+  },
+};
+
+// Programmatic registration:
+const registry = createDefaultEmitterRegistry().register(rustTypesEmitter);
+// emitProgram(checked.program, { registry, targets: ['ts', 'rust-types'] });
+```
+
+### Invoke the CLI runner programmatically
+
+```ts
+import { mainAsync } from '@laros/canon/cli';
+
+const exitCode = await mainAsync(['check', '--json', 'specs/merge_gate.canon']);
+```
+
+## Full language & compiler specification
+
+See [`DESIGN.md`](https://github.com/laros-labs/canon/blob/main/DESIGN.md) for the complete Canon v0.5 specification, including the formal EBNF grammar (§3), semantic type lattice and refinement rules (§4), decision verification semantics (§5), action step execution order (§6), temporal and hyperproperty laws (§7), TypeScript oracle codegen specification (§8), and the `E1xx`–`E6xx` diagnostic catalogue (§1.4).
+
+## License
+
+MIT. See [`LICENSE`](https://github.com/laros-labs/canon/blob/main/LICENSE).

@@ -1,0 +1,131 @@
+canon 0.5
+
+area routing
+  owns code "src/scheduler/routing/"
+  owns enum Priority, Workload
+  guarded "src/scheduler/routing/"
+  imports only auth, limits, quotas
+  imports code metrics, models
+  binds schema Priority = "acme/routing"::PrioritySchema
+  binds schema Workload = "acme/routing"::WorkloadSchema
+  binds fn select_pool = "acme/routing"::selectPool with {
+    option: "undefined",
+    int: "number",
+    variants: { assigned: { tag_field: "kind", tag: "assigned", fields: ["pool"] }, rejected: { tag_field: "kind", tag: "rejected", fields: ["reason"] } },
+  }
+  binds fn normalize_tag(text: String(len: 0..256, alphabet: ascii_printable)) -> String = "acme/routing"::normalizeTag
+
+lattice Priority = low < standard < dedicated
+
+enum Pool = shared | reserved
+
+enum Workload = build | test_run | deploy | migration | preview | cron_sync
+  partition Lane {
+    ReleaseLane = build | test_run | deploy | migration,
+    BackgroundLane = preview | cron_sync,
+  }
+
+enum RejectCode = empty_batch | no_capacity
+
+type SchedulePlan = assigned(Pool) | rejected(RejectCode)
+
+record TaskSpec {
+  priority: Priority
+  blocking: Bool
+}
+
+entity JobSlot bound 3 {
+  static tier: Priority
+  var label: String
+}
+
+state {
+  scheduled_batches: Int = 0
+  pool_dispatches: Int = 0
+}
+
+grid eligible_pools(tier: Priority, workload: Workload) -> Set<Pool>
+  because "Dedicated tasks require bare-metal runners outside cloud pools; standard tasks require reserved capacity on release lanes."
+{
+  | tier      | workload          | => pools              |
+  | dedicated | _                 | => {}                 |
+  | standard  | in ReleaseLane    | => {reserved}         |
+  | standard  | in BackgroundLane | => {}                 |
+  | low       | _                 | => {shared, reserved} |
+}
+
+rule select_pool(available: Set<Pool>, blocking_prios: Set<Priority>, optional_prios: Set<Priority>, workload: Workload) -> SchedulePlan by priority
+  because "Prefer shared capacity when nothing is dropped; escalate to reserved for release workloads; never drop blocking tasks."
+{
+  when blocking_prios == {} and optional_prios == {} => rejected(empty_batch)
+  when dedicated in blocking_prios => rejected(empty_batch)
+  when standard in blocking_prios and workload in BackgroundLane => rejected(empty_batch)
+  when shared in available and (blocking_prios union optional_prios) <= {low} => assigned(shared)
+  when reserved in available and workload in ReleaseLane => assigned(reserved)
+  when shared in available and blocking_prios == {low} => assigned(shared)
+  when shared in available and blocking_prios == {} and low in optional_prios => assigned(shared)
+  when blocking_prios == {} => rejected(empty_batch)
+  otherwise => rejected(no_capacity)
+}
+
+rule describe_schedule(res: SchedulePlan, w: Workload, note: String) -> String
+  because "Formats schedule outcome and validates pattern binders and contextual len(note)."
+  = let count = len(note); match res {
+    | assigned(let p) => if count > 0 then match w {
+      | let rel in ReleaseLane => "release_annotated"
+      | let bg in BackgroundLane => "background_annotated"
+    } else "unannotated"
+    | rejected(let c) => "rejected"
+  }
+
+rule active_slots() -> Set<JobSlot>
+  because "Reads current live job slots for hyperproperty projections."
+  = instances(JobSlot)
+
+action dispatch_batch(available: Set<Pool>, workload: Workload, tasks: List<TaskSpec>) -> SchedulePlan ! RejectCode
+  because "Evaluates the pool schedule once and increments batch and dispatch counters on assignment."
+{
+  let req_list = [t.priority for t in tasks where t.blocking]
+  let blocking_prios = (if dedicated in req_list then {dedicated} else {}) union (if standard in req_list then {standard} else {}) union (if low in req_list then {low} else {})
+  let opt_list = [t.priority for t in tasks where not t.blocking]
+  let optional_prios = (if dedicated in opt_list then {dedicated} else {}) union (if standard in opt_list then {standard} else {}) union (if low in opt_list then {low} else {})
+  let plan = select_pool(available, blocking_prios, optional_prios, workload)
+  refuse when plan == rejected(empty_batch) => empty_batch
+  refuse when plan == rejected(no_capacity) => no_capacity
+  state.scheduled_batches := state.scheduled_batches + 1
+  state.pool_dispatches := state.pool_dispatches + 1
+  return plan
+}
+
+law counter_parity [any]
+  because "States with identical scheduled batch counts must also have identical pool dispatch counts."
+{
+  for any s1, s2: state where at(s1, state.scheduled_batches) == at(s2, state.scheduled_batches):
+    @same_count: at(s1, state.pool_dispatches) == at(s2, state.pool_dispatches)
+}
+
+law rejection_leaves_no_trace [reachable]
+  because "A rejected batch increments zero counters and dispatches zero pool jobs."
+{
+  for any step dispatch_batch(available, workload, tasks) -> res:
+    is_err(res) implies unchanged_all
+}
+
+sweep semver_tag_normalization on normalize_tag
+  because "Every valid release tag variant normalizes cleanly without altering malformed double-dot tags."
+{
+  seeds ["v1.2.3-rc.1"]
+  axes [separators, neighbours, letter_case, unicode_forms, line_breaks, position]
+  skips [languages] because "Release tags are language-independent ASCII identifiers."
+  must_stay ["v1..2..3"]
+  expect (seed, variant, out): len(out) > 0 and not contains(out, " ")
+}
+
+example "dedicated blocking task rejects cloud batch"
+  because "A blocking task requiring dedicated bare-metal capacity rejects cloud pool dispatch with empty_batch."
+{
+  given pools = {shared, reserved}
+  given tasks = [TaskSpec { priority: dedicated, blocking: true }, TaskSpec { priority: low, blocking: false }]
+  step err(reason) = dispatch_batch(pools, deploy, tasks)
+  expect reason == empty_batch
+}

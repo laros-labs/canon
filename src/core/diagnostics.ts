@@ -1,0 +1,165 @@
+export interface Position {
+  readonly line: number;
+  readonly col: number;
+  readonly offset: number;
+}
+
+export interface Span {
+  readonly start: Position;
+  readonly end: Position;
+}
+
+export type Severity = 'error' | 'warning';
+
+export type DiagnosticCode =
+  | 'E101'
+  | 'E102'
+  | 'E103'
+  | 'E104'
+  | 'E105'
+  | 'E106'
+  | 'E107'
+  | 'E108'
+  | 'E201'
+  | 'E202'
+  | 'E203'
+  | 'E204'
+  | 'E205'
+  | 'E206'
+  | 'E207'
+  | 'E208'
+  | 'E209'
+  | 'E210'
+  | 'E211'
+  | 'E212'
+  | 'E213'
+  | 'E214'
+  | 'E215'
+  | 'E216'
+  | 'E217'
+  | 'E218'
+  | 'E219'
+  | 'E220'
+  | 'E221'
+  | 'E222'
+  | 'E223'
+  | 'E224'
+  | 'E225'
+  | 'E301'
+  | 'E302'
+  | 'E303'
+  | 'E304'
+  | 'E305'
+  | 'E306'
+  | 'W307'
+  | 'W308'
+  | 'W309'
+  | 'E401'
+  | 'E402'
+  | 'E403'
+  | 'E404'
+  | 'E405'
+  | 'W406'
+  | 'E407'
+  | 'E408'
+  | 'W409'
+  | 'E410'
+  | 'E501'
+  | 'E502'
+  | 'W503'
+  | 'E504'
+  | 'E505'
+  | 'E506'
+  | 'E507'
+  | 'E508'
+  | 'E509'
+  | 'E510'
+  | 'E601'
+  | 'E602'
+  | 'E603'
+  | 'E604'
+  | 'W605';
+
+export interface Diagnostic {
+  readonly code: DiagnosticCode;
+  readonly severity: Severity;
+  readonly area?: string;
+  readonly file: string;
+  readonly span: Span;
+  readonly message: string;
+  readonly because?: string;
+  readonly hint?: string;
+}
+
+export function makeSpan(start: Position, end: Position): Span {
+  return { start, end };
+}
+
+export function makeDiagnostic(
+  code: DiagnosticCode,
+  file: string,
+  span: Span,
+  message: string,
+  options?: {
+    readonly severity?: Severity;
+    readonly area?: string;
+    readonly because?: string;
+    readonly hint?: string;
+  },
+): Diagnostic {
+  return {
+    code,
+    severity: options?.severity ?? (code.startsWith('W') ? 'warning' : 'error'),
+    ...(options?.area !== undefined ? { area: options.area } : {}),
+    file,
+    span,
+    message,
+    ...(options?.because !== undefined ? { because: options.because } : {}),
+    ...(options?.hint !== undefined ? { hint: options.hint } : {}),
+  };
+}
+
+export function formatDiagnosticsJson(diagnostics: readonly Diagnostic[]): string {
+  return JSON.stringify(diagnostics, null, 2);
+}
+
+export function formatDiagnosticsHuman(
+  diagnostics: readonly Diagnostic[],
+  sources?: ReadonlyMap<string, string>,
+): string {
+  if (diagnostics.length === 0) return '';
+  const lineCache = new Map<string, readonly string[]>();
+  const lines: string[] = [];
+  for (const d of diagnostics) {
+    lines.push(
+      `${d.file}:${d.span.start.line}:${d.span.start.col}: ${d.severity} ${d.code}: ${d.message}`,
+    );
+    const src = sources?.get(d.file);
+    if (src !== undefined) {
+      let srcLines = lineCache.get(d.file);
+      if (srcLines === undefined) {
+        srcLines = src.split(/\r?\n/);
+        lineCache.set(d.file, srcLines);
+      }
+      const lineText = srcLines[d.span.start.line - 1];
+      if (lineText !== undefined) {
+        const lineNum = String(d.span.start.line);
+        const pad = ' '.repeat(lineNum.length);
+        const caretOffset = Math.max(0, d.span.start.col - 1);
+        const caretLen =
+          d.span.start.line === d.span.end.line
+            ? Math.max(1, d.span.end.col - d.span.start.col)
+            : 1;
+        lines.push(`  ${lineNum} | ${lineText}`);
+        lines.push(`  ${pad} | ${' '.repeat(caretOffset)}${'^'.repeat(caretLen)}`);
+      }
+    }
+    if (d.because !== undefined) {
+      lines.push(`  because: ${d.because}`);
+    }
+    if (d.hint !== undefined) {
+      lines.push(`  hint: ${d.hint}`);
+    }
+  }
+  return lines.join('\n');
+}

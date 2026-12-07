@@ -1,0 +1,69 @@
+{
+  "name": "@laros/canon",
+  "version": "0.1.0",
+  "description": "A typed, executable specification language and verification toolchain for human-and-agent software engineering.",
+  "author": "Martí Bravo",
+  "license": "MIT",
+  "homepage": "https://github.com/laros-labs/canon#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/laros-labs/canon.git"
+  },
+  "bugs": {
+    "url": "https://github.com/laros-labs/canon/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "keywords": [
+    "canon",
+    "specification",
+    "formal-methods",
+    "verification",
+    "codegen",
+    "oracle",
+    "property-based-testing",
+    "fast-check",
+    "decision-tables",
+    "state-machines",
+    "typescript"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "README.md"
+  ],
+  "bin": {
+    "canon": "./dist/cli/index.js"
+  },
+  "main": "./dist/core/index.js",
+  "types": "./dist/core/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/core/index.d.ts",
+      "default": "./dist/core/index.js"
+    },
+    "./cli": {
+      "types": "./dist/cli/index.d.ts",
+      "default": "./dist/cli/index.js"
+    }
+  },
+  "scripts": {
+    "clean": "rm -rf dist",
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "prepack": "npm run build",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.cli.json",
+    "test": "bun test",
+    "canon": "bun src/cli/index.ts"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "fast-check": "^4.0.0",
+    "typescript": "^5.8.0"
+  }
+}
