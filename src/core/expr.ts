@@ -23,6 +23,7 @@ import {
 } from './env.ts';
 import {
   BUILTIN_FUNCTION_NAMES,
+  containsEntityType,
   containsNeverType,
   formatSemType,
   isSubtype,
@@ -44,6 +45,8 @@ export type CheckContext = {
   readonly mode:
     | 'pure_rule'
     | 'state_rule'
+    | 'state_init'
+    | 'refinement'
     | 'grid'
     | 'action_pre'
     | 'action_effect'
@@ -514,6 +517,19 @@ function checkMatchExpr(
     const armCtx = cloneContext(ctx);
     const bindings = checkPattern(arm.pattern, scrT, armCtx);
     for (const [bName, bType] of bindings) {
+      if (ctx.locals.has(bName)) {
+        diag(
+          armCtx,
+          'E202',
+          arm.pattern.span,
+          `Match binder "${bName}" shadows an existing local binding.`,
+        );
+      }
+      for (const pk of [...armCtx.narrowedPaths.keys()]) {
+        if (pk === `v:${bName}` || pk.startsWith(`v:${bName}.`)) {
+          armCtx.narrowedPaths.delete(pk);
+        }
+      }
       armCtx.locals.set(bName, bType);
     }
 
@@ -591,6 +607,10 @@ export function checkStateAccessAllowed(
   ctx.onStateRead?.();
   if (ctx.mode === 'grid') {
     diag(ctx, 'E212', span, `Grids must be pure and cannot access ${subject}.`);
+  } else if (ctx.mode === 'state_init') {
+    diag(ctx, 'E212', span, `State initializers must be pure and cannot reference ${subject}.`);
+  } else if (ctx.mode === 'refinement') {
+    diag(ctx, 'E212', span, `Type refinement "where" predicates must be pure and cannot reference ${subject}.`);
   } else if (ctx.mode === 'law_pure') {
     diag(ctx, 'E212', span, `Pure law [pure] cannot reference ${subject}.`);
   } else if (ctx.mode === 'assume') {
@@ -603,6 +623,19 @@ export function checkStateAccessAllowed(
       'Hyperproperty law with explicit "state" parameters must qualify state reads via at(s, ...).',
     );
   }
+}
+
+function clearStateNarrowings(
+  ctx: CheckContext,
+  overrides?: Partial<Omit<CheckContext, 'area' | 'program' | 'diags' | 'seenLabels'>>,
+): CheckContext {
+  const innerCtx = cloneContext(ctx, overrides);
+  for (const pk of [...innerCtx.narrowedPaths.keys()]) {
+    if (pk.startsWith('state.') || pk.includes('.')) {
+      innerCtx.narrowedPaths.delete(pk);
+    }
+  }
+  return innerCtx;
 }
 
 function pathKeyForExpr(expr: Expr): string | null {
@@ -989,7 +1022,7 @@ export function synthExpr(
           checkExpr(f.value, fT, ctx);
         }
       }
-      return rawTgtT;
+      return rawTgtT.kind === 'refined_alias' ? tgtT : rawTgtT;
     }
 
     case 'set_lit': {
@@ -1585,7 +1618,7 @@ function checkBuiltinOrCall(
           'Hyperproperty [any] step law must qualify "next(...)" inside at(s, ...).',
         );
       }
-      const innerCtx = cloneContext(ctx, { inNext: true });
+      const innerCtx = clearStateNarrowings(ctx, { inNext: true });
       return expectedHint !== undefined
         ? checkExpr(args[0]!, expectedHint, innerCtx)
         : synthExpr(args[0]!, innerCtx);
@@ -1612,7 +1645,8 @@ function checkBuiltinOrCall(
           );
         }
       }
-      checkExpr(args[0]!, { kind: 'bool' }, ctx);
+      const innerCtx = clearStateNarrowings(ctx);
+      checkExpr(args[0]!, { kind: 'bool' }, innerCtx);
       return { kind: 'bool' };
     }
     case 'unchanged': {
@@ -1689,6 +1723,14 @@ function checkCallableInvocation(
     for (const a of args) synthExpr(a, ctx);
     return { kind: 'error' };
   }
+  if (entry.kind === 'binds_fn' && entry.area !== ctx.area.areaName) {
+    diag(
+      ctx,
+      'E220',
+      span,
+      `Cannot call external binding "${entry.area}::${entry.name}" across area boundary.`,
+    );
+  }
   if (entry.kind === 'binds_fn' && entry.external) {
     const allowedExternal =
       ctx.mode === 'sweep' || ctx.mode === 'law_pure' || ctx.mode === 'example';
@@ -1700,6 +1742,18 @@ function checkCallableInvocation(
         `External function "${entry.name}" cannot be called inside the TS oracle (${ctx.mode}); external binds fn calls are allowed only in sweep, [pure] law, and example.`,
       );
     }
+  }
+  if (
+    entry.area !== ctx.area.areaName &&
+    (entry.kind === 'rule' || entry.kind === 'grid' || entry.kind === 'binds_fn') &&
+    (containsEntityType(entry.returnType) || entry.params.some((p) => containsEntityType(p.type)))
+  ) {
+    diag(
+      ctx,
+      'E220',
+      span,
+      `Cannot call ${entry.kind === 'binds_fn' ? 'external binding' : entry.kind} "${entry.area}::${entry.name}" across area boundary because its signature references a stateful entity.`,
+    );
   }
   if (entry.kind === 'rule' && entry.purity === 'state_reader') {
     if (entry.area !== ctx.area.areaName) {
@@ -1773,7 +1827,12 @@ function synthBinaryExpr(
         rt = synthExpr(expr.right, ctx, hint);
       }
       if (lt.kind === 'error' || rt.kind === 'error') return { kind: 'bool' };
-      if (lub(lt, rt) === null) {
+      const ult = unwrapType(lt);
+      const urt = unwrapType(rt);
+      const anyResultCompat =
+        (ult.kind === 'any_result' && urt.kind === 'result') ||
+        (urt.kind === 'any_result' && ult.kind === 'result');
+      if (!anyResultCompat && lub(lt, rt) === null) {
         diag(
           ctx,
           'E205',
@@ -2024,15 +2083,16 @@ function findPartitionComplement(
   sub: Extract<SemType, { kind: 'subset' }>,
 ): Extract<SemType, { kind: 'subset' }> | null {
   const key = `${sub.parentEnum.area}::${sub.parentEnum.name}`;
-  const parts = ctx.area.partitionsByEnum.get(key) ?? [];
+  const ownerArea = ctx.program.areas.get(sub.parentEnum.area) ?? ctx.area;
+  const parts = ownerArea.partitionsByEnum.get(key) ?? [];
   for (const arms of parts) {
     if (arms.length === 2 && !sub.isInline) {
       if (arms[0]!.name === sub.name) {
-        const entry = lookupType(ctx.area, arms[1]!.name);
+        const entry = ownerArea.types.get(arms[1]!.name);
         if (entry?.semType.kind === 'subset') return entry.semType;
       }
       if (arms[1]!.name === sub.name) {
-        const entry = lookupType(ctx.area, arms[0]!.name);
+        const entry = ownerArea.types.get(arms[0]!.name);
         if (entry?.semType.kind === 'subset') return entry.semType;
       }
     }
@@ -2084,7 +2144,11 @@ export function narrowCondition(
     }
     if (e.kind === 'binary' && (e.op === '==' || e.op === '!=')) {
       const pk = pathKeyForExpr(e.left);
-      if (pk !== null && e.right.kind === 'ref') {
+      if (
+        pk !== null &&
+        e.right.kind === 'ref' &&
+        !(e.right.name.segments.length === 1 && ctx.locals.has(e.right.name.segments[0]!.name))
+      ) {
         const curT = synthTypeOfPathNoDiag(e.left, ctx);
         if (curT !== null && (curT.kind === 'enum' || curT.kind === 'subset')) {
           const ctor = resolveConstructor(ctx.area, ctx.program, e.right.name, curT);

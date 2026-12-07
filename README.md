@@ -143,9 +143,9 @@ If someone removes a row from `merge_decision` or adds an overlapping pattern, `
 | --- | --- |
 | **Algebraic & refined types** | Finite `lattice` orderings, `enum` declarations with `subset` and exhaustive/disjoint `partition` checks (`E206`, `E207`), `record`s, tagged unions, inline subsets (`Method in {get, head}`), bounded `Int`/`String`/`List` constraints, and `where` predicate refinements over `self`. |
 | **Decision grids & rules** | Finite decision verification across `grid`, `rule`, and `match`: flags missing domain cases (`E302`), overlapping unordered `when` clauses (`E303`), and dead clauses or grid rows (`E304`) with concrete witness inputs. Supports `?("...")` open-question holes in `--draft` mode (`E305` otherwise). |
-| **Area boundaries & purity** | Enforces `PascalCase` types and `snake_case` callables/fields (`E108`), `because "..."` rationale strings (`E217`), `imports only` cross-area visibility (`E504`), immutable `static` entity fields (`E211`), cross-area mutation bans (`E216`), non-recursive rule graphs (`E210`), and pure vs state-reading contexts (`E212`). |
+| **Area boundaries, purity & repo hygiene** | Enforces `PascalCase` types and `snake_case` callables/fields (`E108`), `because "..." ["decision_id"]` rationale/provenance strings (`E217`), `imports only` cross-area visibility (`E504`), `owns enum` foreign branching (`E505`), `[boundaries]` (`siblings_isolated`, `only_in`, `banned_calls`), `[hygiene]` line caps (`W514`), immutable `static` entity fields (`E211`), cross-area mutation bans (`E216`), non-recursive rule graphs (`E210`), and pure vs state-reading contexts (`E212`). |
 | **Stateful semantics & examples** | Bounded `atom` and `entity` pools (`create`, `destroy`, `instances(T)`, `live(x)`), `state` singletons, `requires` preconditions, transactional `refuse when` rollbacks, dangling-handle and refinement checks (`E407`), compile-time `example` execution (`E401`, `E402`), and bounded BFS dead-action detection (`E405`). |
-| **Executable TS oracle (`target: "ts"`)** | Emits `<area>.oracle.gen.ts` with TypeScript types, canonical structural equality/sorting, pure rule/grid functions, `createInitialState`, `canRunAction`, `stepAction`, `[pure]`/`[any]`/`[reachable]` law and temporal (`once`, `historically`) evaluators with `@label:` failure pinpointing, and state-aware `fast-check` arbitraries (`arbitraries`, `arbActionCall`). |
+| **Executable TS oracle (`target: "ts"`)** | Emits `<area>.oracle.gen.ts` with TypeScript types, canonical structural equality/sorting, pure rule/grid functions, `createInitialState`, `canRunAction`, `stepAction`, `[reachable]` law and invariant evaluators with past-temporal (`once`, `historically`) registers and `@label:` failure pinpointing (`[pure]` and `[any]` laws remain planned for Phases 7–9 solver verification and adapter interpreter passes), and state-aware `fast-check` arbitraries (`arbitraries`, `arbActionCall`). |
 | **Pluggable target emitters** | Registers custom `CanonEmitter` modules via API or `--emitter <module>` to generate code, schemas, or test harnesses for any target language (Rust, Go, Python, SQL) from the checked `ProgramEnv`. |
 
 See [`examples/payments.canon`](https://github.com/laros-labs/canon/blob/main/examples/payments.canon) and [`examples/routing.canon`](https://github.com/laros-labs/canon/blob/main/examples/routing.canon) for additional complete specifications covering idempotent authorization holds, pool scheduling priority rules, `[any]` multi-state laws, and text-perturbation sweeps.
@@ -153,23 +153,38 @@ See [`examples/payments.canon`](https://github.com/laros-labs/canon/blob/main/ex
 ## CLI usage
 
 ```text
-canon check [--json] [--draft] <files...>
-canon fmt [--check] <files...>
-canon codegen [--out-dir <dir>] [--target <id>]... [--emitter <module>]... [--list-targets] <files...>
+canon check [--json] [--draft] [--config <path>] [<files...>]
+canon fmt [--check] [--config <path>] [<files...>]
+canon codegen [--config <path>] [--out-dir <dir>] [--target <id>]... [--emitter <module>]... [--list-targets] [<files...>]
+canon diff [<base_ref>] [--json] [--strict] [--config <path>]
+canon hook pre-tool [--config <path>] [--decision <id>]
 canon --version
 ```
 
-- **`canon check`** parses, resolves cross-area imports, typechecks, verifies decision completeness and disjointness, runs bounded dead-action checks, and executes every `example` block. Pass `--draft` while authoring to allow `?("open question")` outcomes; pass `--json` for machine-readable diagnostics (`{ code, severity, area, file, span, message, because?, hint? }`).
-- **`canon fmt`** formats `.canon` files canonically (2-space indentation, aligned `grid` pipe columns, sorted imports, preserved comments) and validates every input file in memory before writing to disk. Pass `--check` in CI to exit `1` on unformatted files.
-- **`canon codegen`** runs full non-draft verification and emits target files into `--out-dir` (default `.`). Built-in target `ts` (aliases `typescript`, `ts-oracle`) emits `<area>.oracle.gen.ts`. Load external emitters with `--emitter ./my-emitter.mjs` and inspect registered targets with `--list-targets`.
+- **`canon check`** parses, resolves cross-area imports, typechecks, verifies decision completeness and disjointness, runs bounded dead-action checks, executes every `example` block, runs target-plugin boundary and hygiene rules (`[boundaries]`, `[hygiene]`, `owns code`, `owns enum`), and optionally pipes to `[governance].verify_cmd`. When `<files...>` is omitted, it discovers `.canon` files under `project.specs_dir` (default `specs`). Pass `--config <path>` to select an explicit `canon.toml`, `--draft` to allow `?("open question")` outcomes, or `--json` for machine-readable diagnostics (`{ code, severity, area, file, span, message, because?, hint? }`).
+- **`canon fmt`** formats `.canon` files canonically (2-space indentation, aligned `grid` pipe columns, sorted imports, normalized `because` decision tags, preserved comments) and validates every input file in memory before writing to disk. When `<files...>` is omitted, it auto-discovers `.canon` files under `project.specs_dir` (respecting `--config <path>`). Pass `--check` in CI to exit `1` on unformatted files.
+- **`canon codegen`** runs full non-draft verification and emits target files into `--out-dir` (default `.`, or auto-discovers `project.specs_dir` when `<files...>` is omitted). Built-in target `ts` (aliases `typescript`, `ts-oracle`) emits `<area>.oracle.gen.ts`. Load external emitters with `--emitter ./my-emitter.mjs`, inspect registered targets with `--list-targets`, and pass `--config <path>` to use a custom `canon.toml`.
+- **`canon diff`** compares `<base_ref>` (default `origin/main`) against the working tree at the checked AST and expanded finite-grid level (`changed_symbols`, `grid_flips`, `old_decisions`/`new_decisions`, `wildcard_absorptions`, and target `code_surface`). Pass `--json` for structured output, `--config <path>` for a custom manifest, and `--strict` to fail with exit `1` on parse/type errors, missing decision citations (when `governance.require_decisions` is enabled), or `[governance].verify_cmd` rejections (`E701`).
+- **`canon hook pre-tool`** reads agent `PreToolUse` JSON on stdin (`Edit`/`Write`/`Bash`) and exits `2` with a stderr explanation (truncated at `governance.max_hook_output_lines`, default `40`) when a tool call attempts to write `<specs_dir>/**`, `*.canon`, `*.known.json`, or `canon.toml` without `CANON_SPEC_UNLOCK=1` or `--decision <id>` (`CANON_DECISION_UNLOCK`), or attempts `git commit --no-verify` / `-n`.
 
-Exit codes: `0` on success, `1` on specification/verification failures or unformatted files (`fmt --check`), `2` on CLI usage, I/O, or syntax errors in `fmt`.
+Exit codes: `0` on success, `1` on specification/verification/strict-diff failures or unformatted files (`fmt --check`), `2` on CLI usage, I/O, syntax errors in `fmt`, or blocked `hook pre-tool` calls.
 
-> **Running generated TypeScript oracles:** `@laros/canon` itself has zero runtime dependencies. Generated `<area>.oracle.gen.ts` files import [`fast-check`](https://www.npmjs.com/package/fast-check) for `arbitraries` and `arbActionCall`, so install `fast-check` (`npm install -D fast-check`) in the project that compiles and runs generated TS oracles.
+> **Running generated TypeScript oracles:** `@laros/canon` itself has zero runtime dependencies (`typescript >= 5.0.0` is an optional peer dependency used for TypeScript boundary and AST hygiene checks). Generated `<area>.oracle.gen.ts` files import [`fast-check`](https://www.npmjs.com/package/fast-check) for `arbitraries` and `arbActionCall`, so install `fast-check` (`npm install -D fast-check`) in the project that compiles and runs generated TS oracles.
+
+### Project manifest (`canon.toml`)
+
+`canon.toml` at the workspace root (or passed via `--config <path>`) configures workspace paths, verification limits, target boundaries, hygiene, and optional governance:
+
+- **`[project]`**: `spec_version`, `specs_dir` (`"specs"`), `gen_dir` (`"tests/.canon-gen"`), `target` (`"typescript"`), `tsconfig` (`"tsconfig.json"`), `test_runner` (`"bun" | "vitest" | "node"`), `locales`.
+- **`[code_areas]`**: Maps code-only area names to source folder lists for `imports code` boundary checking.
+- **`[verification]`**: `default_bound`, `alloy_steps`, `alloy_int_bitwidth`, `alloy_jar`, `alloy_solver`, `z3_timeout_ms`, `fc_runs`, `fc_max_steps`, `max_parallel_slots`, and `[verification.adapters.<name>]`.
+- **`[boundaries]`**: Target-checked import and call rules — `siblings_isolated` (`E511`), `only_in = [{ packages, folders }]` (`E512`), and `banned_calls = [{ folders, patterns }]` (`E513`).
+- **`[hygiene]`**: `max_code_lines`, `max_test_lines`, `test_patterns` (`W514`), and `scan_secrets` (credential scanning deferred to Phase 9).
+- **`[governance]`**: Optional plugin seam (`enabled` defaults to `false` when `[governance]` is omitted, or `true` when `[governance]` is present unless `enabled = false`), `require_decisions`, `verify_cmd`, and `max_hook_output_lines` (CLI default `40`).
 
 ## Programmatic API
 
-`@laros/canon` ships zero-dependency ES modules and TypeScript declarations for Node.js (`>= 20`) and Bun.
+`@laros/canon` ships zero-dependency ES modules and TypeScript declarations for Node.js (`>= 22.0.0`) and Bun, with `typescript >= 5.0.0` as an optional peer dependency for `@laros/canon/targets/ts` TypeScript compiler analysis.
 
 ### Parse, check, format, and emit
 
@@ -182,6 +197,7 @@ canon 0.5
 area rbac
 
 lattice Role = viewer < editor < admin
+
 enum Permission = read | write | manage_members
 
 grid granted_permissions(role: Role) -> Set<Permission>
@@ -246,17 +262,21 @@ const registry = createDefaultEmitterRegistry().register(rustTypesEmitter);
 // emitProgram(checked.program, { registry, targets: ['ts', 'rust-types'] });
 ```
 
-### Invoke the CLI runner programmatically
+### Invoke the CLI runner or TypeScript target plugin programmatically
 
 ```ts
 import { mainAsync } from '@laros/canon/cli';
+import { createDefaultTargetRegistry } from '@laros/canon/targets/ts';
 
+const targets = createDefaultTargetRegistry();
 const exitCode = await mainAsync(['check', '--json', 'specs/merge_gate.canon']);
 ```
 
+`@laros/canon/targets/ts` exports `tsTargetPlugin`, `createDefaultTargetRegistry`, `analyzeTsBoundaries`, `analyzeTsHygiene`, and `analyzeTsCodeSurface`.
+
 ## Full language & compiler specification
 
-See [`DESIGN.md`](https://github.com/laros-labs/canon/blob/main/DESIGN.md) for the complete Canon v0.5 specification, including the formal EBNF grammar (§3), semantic type lattice and refinement rules (§4), decision verification semantics (§5), action step execution order (§6), temporal and hyperproperty laws (§7), TypeScript oracle codegen specification (§8), and the `E1xx`–`E6xx` diagnostic catalogue (§1.4).
+See [`DESIGN.md`](https://github.com/laros-labs/canon/blob/main/DESIGN.md) for the complete Canon v0.5 specification, including the project manifest and `E1xx`–`E7xx` diagnostic catalogue (§1), formal EBNF grammar (§3), built-in types, refinements, canonical ordering, and `div`/`mod` arithmetic (§4), name resolution, typechecking, and flow narrowing (§5), operational and action execution semantics (§6), the flagship `payments.canon` specification (§7), and target plugins, `canon diff`, `canon hook`, TS oracle codegen, `SpecAdapter`, and Alloy 6.2.0 backend specifications (§8).
 
 ## License
 

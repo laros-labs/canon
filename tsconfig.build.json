@@ -3,13 +3,13 @@
   "compilerOptions": {
     "module": "nodenext",
     "moduleResolution": "nodenext",
-    "types": ["bun"],
+    "types": ["node"],
     "noEmit": false,
     "rootDir": "src",
     "outDir": "dist",
     "declaration": true,
     "rewriteRelativeImportExtensions": true
   },
-  "include": ["src/core", "src/cli"],
+  "include": ["src/core", "src/targets", "src/cli"],
   "exclude": ["dist", "node_modules", "tests"]
 }

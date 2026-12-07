@@ -31,7 +31,7 @@
   "type": "module",
   "sideEffects": false,
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=22.0.0"
   },
   "files": [
     "dist",
@@ -51,6 +51,10 @@
     "./cli": {
       "types": "./dist/cli/index.d.ts",
       "default": "./dist/cli/index.js"
+    },
+    "./targets/ts": {
+      "types": "./dist/targets/ts/index.d.ts",
+      "default": "./dist/targets/ts/index.js"
     }
   },
   "scripts": {
@@ -61,8 +65,17 @@
     "test": "bun test",
     "canon": "bun src/cli/index.ts"
   },
+  "peerDependencies": {
+    "typescript": ">=5.0.0"
+  },
+  "peerDependenciesMeta": {
+    "typescript": {
+      "optional": true
+    }
+  },
   "devDependencies": {
     "@types/bun": "latest",
+    "@types/node": "^26.6.11",
     "fast-check": "^4.0.0",
     "typescript": "^5.8.0"
   }

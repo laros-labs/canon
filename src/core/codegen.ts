@@ -54,6 +54,9 @@ interface TemporalEntry {
 const RESERVED_EXPORT_NAMES = new Set([
   'EntityHandle',
   'CanonResult',
+  'CanonOption',
+  'canonSome',
+  'canonNone',
   'ok',
   'err',
   'SpecRefinementError',
@@ -82,6 +85,55 @@ const RESERVED_EXPORT_NAMES = new Set([
   'diagnoseLaw',
   'arbitraries',
   'arbActionCall',
+  'EvalCtx',
+  'CANON_OPTION_BRAND',
+  'HANDLE_RE',
+  'statesEqual',
+  'checkRefinement',
+  'divInt',
+  'modInt',
+  'mapGet',
+  'mapGetOpt',
+  'mapPut',
+  'mapRemove',
+  'setUnion',
+  'setInter',
+  'setDiff',
+  'setSubset',
+  'setStrictSubset',
+  'setSuperset',
+  'setStrictSuperset',
+  'minVal',
+  'maxVal',
+  'minOf',
+  'maxOf',
+  'fc',
+  'eval',
+  'arguments',
+  'Record',
+  'Readonly',
+  'Partial',
+  'Required',
+  'Pick',
+  'Omit',
+  'Map',
+  'Set',
+  'ReadonlyArray',
+  'ReadonlyMap',
+  'ReadonlySet',
+  'Array',
+  'Object',
+  'Error',
+  'Promise',
+  'Date',
+  'RegExp',
+  'Math',
+  'JSON',
+  'BigInt',
+  'String',
+  'Number',
+  'Boolean',
+  'Symbol',
   'break',
   'case',
   'catch',
@@ -135,6 +187,14 @@ const RESERVED_EXPORT_NAMES = new Set([
   'boolean',
   'number',
   'undefined',
+  'Extract',
+  'Exclude',
+  'NonNullable',
+  'ReturnType',
+  'Parameters',
+  'InstanceType',
+  'ConstructorParameters',
+  'Awaited',
 ]);
 
 function typeKey(areaName: string, typeName: string): string {
@@ -180,6 +240,18 @@ function cloneCompileCtx(
   };
 }
 
+function needsBoxedOption(elem: SemType): boolean {
+  const u = unwrapType(elem);
+  return u.kind === 'option' || u.kind === 'unit';
+}
+
+function optionDepth(t: SemType): number {
+  const u = unwrapType(t);
+  if (u.kind === 'error' || u.kind === 'never') return 0;
+  if (u.kind === 'option') return 1 + optionDepth(u.elem);
+  return 100;
+}
+
 function resolveTypeNameTS(t: SemType, ctx: CompileContext): string {
   switch (t.kind) {
     case 'unit':
@@ -221,7 +293,9 @@ function resolveTypeNameTS(t: SemType, ctx: CompileContext): string {
     case 'refined_alias':
       return ctx.tsNameByKey.get(typeKey(t.area, t.name)) ?? resolveTypeNameTS(t.base, ctx);
     case 'option':
-      return `${resolveTypeNameTS(t.elem, ctx)} | null`;
+      return needsBoxedOption(t.elem)
+        ? `CanonOption<${resolveTypeNameTS(t.elem, ctx)}>`
+        : `${resolveTypeNameTS(t.elem, ctx)} | null`;
     case 'result':
       return `CanonResult<${resolveTypeNameTS(t.ok, ctx)}, ${resolveTypeNameTS(t.err, ctx)}>`;
     case 'list':
@@ -495,7 +569,13 @@ function inferBuiltinType(
     }
     case 'unwrap_or': {
       const ot = args[0] !== undefined ? unwrapType(inferExprType(args[0], ctx)) : undefined;
-      return ot?.kind === 'option' ? ot.elem : args[1] !== undefined ? inferExprType(args[1], ctx, hint) : { kind: 'error' };
+      if (ot?.kind === 'option' && ot.elem.kind !== 'never' && ot.elem.kind !== 'error') {
+        if (optionDepth(ot.elem) >= 100) return ot.elem;
+        const fbT = args[1] !== undefined ? inferExprType(args[1], ctx, hint) : hint;
+        if (fbT !== undefined && optionDepth(fbT) > optionDepth(ot.elem)) return fbT;
+        return ot.elem;
+      }
+      return args[1] !== undefined ? inferExprType(args[1], ctx, hint) : (hint ?? { kind: 'error' });
     }
     case 'map_empty':
       return hint ?? { kind: 'map', key: { kind: 'never' }, value: { kind: 'never' } };
@@ -587,14 +667,24 @@ function bindSinglePatternTypes(
   }
 }
 
-function compareFnExprForType(t: SemType, ctx: CompileContext): string {
+function compareFnExprForType(t: SemType, ctx: CompileContext, depth = 0): string {
+  if (depth > 6) return 'canonCompare';
   const u = unwrapType(t);
-  if (u.kind === 'enum' || u.kind === 'lattice' || u.kind === 'union') {
+  if (u.kind === 'enum' || u.kind === 'lattice') {
     const tsName = ctx.tsNameByKey.get(typeKey(u.area, u.name)) ?? sanitizeIdent(u.name);
-    if (u.kind === 'union') {
-      return `((x: ${tsName}, y: ${tsName}) => (ORDINAL_${tsName}[x.kind] - ORDINAL_${tsName}[y.kind]) || canonCompare(x, y))`;
-    }
     return `((x: ${tsName}, y: ${tsName}) => ORDINAL_${tsName}[x] - ORDINAL_${tsName}[y])`;
+  }
+  if (u.kind === 'union') {
+    const tsName = ctx.tsNameByKey.get(typeKey(u.area, u.name)) ?? sanitizeIdent(u.name);
+    const armChecks: string[] = [];
+    for (const [vn, argTs] of u.variants) {
+      if (argTs.length === 0) continue;
+      const cmpParts = argTs.map(
+        (at, i) => `const c${i} = (${compareFnExprForType(at, ctx, depth + 1)})((x as { readonly args: readonly unknown[] }).args[${i}] as never, (y as { readonly args: readonly unknown[] }).args[${i}] as never); if (c${i} !== 0) return c${i};`,
+      );
+      armChecks.push(`if (x.kind === ${JSON.stringify(vn)}) { ${cmpParts.join(' ')} return 0; }`);
+    }
+    return `((x: ${tsName}, y: ${tsName}): number => { const ko = ORDINAL_${tsName}[x.kind] - ORDINAL_${tsName}[y.kind]; if (ko !== 0) return ko; ${armChecks.join(' ')} return 0; })`;
   }
   if (u.kind === 'subset') {
     const parentKey = typeKey(u.parentEnum.area, u.parentEnum.name);
@@ -606,6 +696,40 @@ function compareFnExprForType(t: SemType, ctx: CompileContext): string {
   }
   if (u.kind === 'atom' || u.kind === 'entity') {
     return 'compareHandles';
+  }
+  if (u.kind === 'record') {
+    const tsName = resolveTypeNameTS(u, ctx);
+    const steps: string[] = [];
+    for (const [fn, ft] of u.fields) {
+      const fCmp = compareFnExprForType(ft, ctx, depth + 1);
+      steps.push(`{ const c = (${fCmp})(x.${fn}, y.${fn}); if (c !== 0) return c; }`);
+    }
+    return `((x: ${tsName}, y: ${tsName}): number => { ${steps.join(' ')} return 0; })`;
+  }
+  if (u.kind === 'option') {
+    const tsName = resolveTypeNameTS(u, ctx);
+    const elemCmp = compareFnExprForType(u.elem, ctx, depth + 1);
+    if (needsBoxedOption(u.elem)) {
+      return `((x: ${tsName}, y: ${tsName}): number => { if (x.tag !== y.tag) return x.tag === 'none' ? -1 : 1; if (x.tag === 'none') return 0; return (${elemCmp})((x as { readonly value: never }).value, (y as { readonly value: never }).value); })`;
+    }
+    return `((x: ${tsName}, y: ${tsName}): number => { if (x === null && y === null) return 0; if (x === null) return -1; if (y === null) return 1; return (${elemCmp})(x as never, y as never); })`;
+  }
+  if (u.kind === 'result') {
+    const tsName = resolveTypeNameTS(u, ctx);
+    const okCmp = compareFnExprForType(u.ok, ctx, depth + 1);
+    const errCmp = compareFnExprForType(u.err, ctx, depth + 1);
+    return `((x: ${tsName}, y: ${tsName}): number => { if (x.ok !== y.ok) return (x.ok ? 1 : 0) - (y.ok ? 1 : 0); return x.ok ? (${okCmp})(x.value as never, y.value as never) : (${errCmp})(x.value as never, y.value as never); })`;
+  }
+  if (u.kind === 'list' || u.kind === 'set') {
+    const tsName = resolveTypeNameTS(u, ctx);
+    const elCmp = compareFnExprForType(u.elem, ctx, depth + 1);
+    return `((x: ${tsName}, y: ${tsName}): number => { const n = Math.min(x.length, y.length); for (let i = 0; i < n; i++) { const c = (${elCmp})(x[i]!, y[i]!); if (c !== 0) return c; } return x.length - y.length; })`;
+  }
+  if (u.kind === 'map') {
+    const tsName = resolveTypeNameTS(u, ctx);
+    const kCmp = compareFnExprForType(u.key, ctx, depth + 1);
+    const vCmp = compareFnExprForType(u.value, ctx, depth + 1);
+    return `((x: ${tsName}, y: ${tsName}): number => { const n = Math.min(x.length, y.length); for (let i = 0; i < n; i++) { const kc = (${kCmp})(x[i]![0], y[i]![0]); if (kc !== 0) return kc; const vc = (${vCmp})(x[i]![1], y[i]![1]); if (vc !== 0) return vc; } return x.length - y.length; })`;
   }
   return 'canonCompare';
 }
@@ -673,7 +797,13 @@ function compileSinglePatternCheck(
     case 'bool':
       return { cond: `(${scrExpr} === ${pat.value})`, bindings: [] };
     case 'none':
-      return { cond: `(${scrExpr} === null)`, bindings: [] };
+      return {
+        cond:
+          u.kind === 'option' && needsBoxedOption(u.elem)
+            ? `(${scrExpr}.tag === 'none')`
+            : `(${scrExpr} === null)`,
+        bindings: [],
+      };
     case 'paren':
       return compilePatternCheck(pat.inner, scrExpr, scrType, ctx);
     case 'in_subset': {
@@ -703,6 +833,13 @@ function compileSinglePatternCheck(
     }
     case 'some': {
       const innerT = u.kind === 'option' ? u.elem : { kind: 'error' as const };
+      if (u.kind === 'option' && needsBoxedOption(u.elem)) {
+        const inner = compilePatternCheck(pat.inner, `${scrExpr}.value`, innerT, ctx);
+        return {
+          cond: `(${scrExpr}.tag === 'some' && ${inner.cond})`,
+          bindings: inner.bindings,
+        };
+      }
       const inner = compilePatternCheck(pat.inner, `${scrExpr}`, innerT, ctx);
       return {
         cond: `(${scrExpr} !== null && ${inner.cond})`,
@@ -797,8 +934,13 @@ function compileExpr(expr: Expr, ctx: CompileContext, hint?: SemType): string {
       return `${expr.value}n`;
     case 'string':
       return JSON.stringify(expr.value);
-    case 'none':
+    case 'none': {
+      const hintU = hint !== undefined ? unwrapType(hint) : undefined;
+      if (hintU?.kind === 'option' && needsBoxedOption(hintU.elem)) {
+        return `(canonNone() as ${resolveTypeNameTS(hint!, ctx)})`;
+      }
       return hint !== undefined ? `(null as ${resolveTypeNameTS(hint, ctx)})` : 'null';
+    }
     case 'self':
       return ctx.vars.get('self') ?? 'v_self';
     case 'state_field':
@@ -844,7 +986,13 @@ function compileExpr(expr: Expr, ctx: CompileContext, hint?: SemType): string {
         const u = unwrapType(hint);
         if (u.kind === 'record') recT = u;
       }
-      const props = expr.fields.map((f) => {
+      const orderedFields =
+        recT !== undefined
+          ? [...recT.fields.keys()]
+              .map((fn) => expr.fields.find((f) => f.name.name === fn))
+              .filter((f): f is NonNullable<typeof f> => f !== undefined)
+          : expr.fields;
+      const props = orderedFields.map((f) => {
         const ft = recT?.fields.get(f.name.name);
         return `${f.name.name}: ${compileExpr(f.value, ctx, ft)}`;
       });
@@ -1070,7 +1218,7 @@ function compileBinaryExpr(
       const lt = inferExprType(expr.left, ctx);
       const rt = inferExprType(expr.right, ctx);
       const hint =
-        lt.kind !== 'error' && lt.kind !== 'never'
+        optionDepth(lt) >= optionDepth(rt) && lt.kind !== 'error' && lt.kind !== 'never'
           ? lt
           : rt.kind !== 'error' && rt.kind !== 'never'
             ? rt
@@ -1169,8 +1317,13 @@ function compileBuiltinCall(
 ): string {
   const hintU = hint !== undefined ? unwrapType(hint) : undefined;
   switch (name) {
-    case 'some':
-      return compileExpr(args[0]!, ctx, hintU?.kind === 'option' ? hintU.elem : undefined);
+    case 'some': {
+      const elemHint = hintU?.kind === 'option' ? hintU.elem : inferExprType(args[0]!, ctx);
+      const elemCode = compileExpr(args[0]!, ctx, elemHint);
+      const boxed =
+        (hintU?.kind === 'option' && needsBoxedOption(hintU.elem)) || needsBoxedOption(elemHint);
+      return boxed ? `canonSome(${elemCode})` : elemCode;
+    }
     case 'ok':
       return `ok(${compileExpr(args[0]!, ctx, hintU?.kind === 'result' ? hintU.ok : undefined)})`;
     case 'err':
@@ -1229,7 +1382,9 @@ function compileBuiltinCall(
     case 'get': {
       const mt = unwrapType(inferExprType(args[0]!, ctx));
       const keyT = mt.kind === 'map' ? mt.key : undefined;
-      return `mapGet(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx, keyT)})`;
+      const valT = mt.kind === 'map' ? mt.value : undefined;
+      const helper = valT !== undefined && needsBoxedOption(valT) ? 'mapGetOpt' : 'mapGet';
+      return `${helper}(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx, keyT)})`;
     }
     case 'put': {
       const mt = unwrapType(inferExprType(args[0]!, ctx, hint));
@@ -1247,8 +1402,28 @@ function compileBuiltinCall(
       const keyT = mt.kind === 'map' ? mt.key : { kind: 'error' as const };
       return `canonSort(${compileExpr(args[0]!, ctx)}.map(([k]) => k), ${compareFnExprForType(keyT, ctx)})`;
     }
-    case 'unwrap_or':
-      return `(${compileExpr(args[0]!, ctx)} ?? ${compileExpr(args[1]!, ctx, hint)})`;
+    case 'unwrap_or': {
+      const ot = unwrapType(inferExprType(args[0]!, ctx));
+      const fbT = args[1] !== undefined ? inferExprType(args[1], ctx, hint) : hint;
+      const fallbackElemT = hint ?? fbT;
+      const elemT =
+        ot.kind === 'option' &&
+        ot.elem.kind !== 'never' &&
+        ot.elem.kind !== 'error' &&
+        (fallbackElemT === undefined || optionDepth(ot.elem) >= optionDepth(fallbackElemT))
+          ? ot.elem
+          : fallbackElemT;
+      const boxed = elemT !== undefined && needsBoxedOption(elemT);
+      const optCode = compileExpr(
+        args[0]!,
+        ctx,
+        elemT !== undefined ? { kind: 'option', elem: elemT } : undefined,
+      );
+      const fbCode = compileExpr(args[1]!, ctx, elemT);
+      return boxed
+        ? `(((_o) => (_o.tag === 'some' ? _o.value : ${fbCode}))(${optCode}))`
+        : `(((_o) => (_o !== null ? _o : ${fbCode}))(${optCode}))`;
+    }
     case 'map_empty':
       return hint !== undefined
         ? `([] as ${resolveTypeNameTS(hint, ctx)})`
@@ -1546,8 +1721,8 @@ function extractLinearIntBounds(whereExpr: Expr | undefined, area: AreaEnv, prog
           else if (c.op === '<=') ub = ub === undefined || bk < ub ? bk : ub;
           else if (c.op === '<') ub = ub === undefined || bk - 1n < ub ? bk - 1n : ub;
           else {
-            lb = bk;
-            ub = bk;
+            lb = lb === undefined || bk > lb ? bk : lb;
+            ub = ub === undefined || bk < ub ? bk : ub;
           }
           continue;
         }
@@ -1560,8 +1735,8 @@ function extractLinearIntBounds(whereExpr: Expr | undefined, area: AreaEnv, prog
           else if (c.op === '>=') ub = ub === undefined || bk < ub ? bk : ub;
           else if (c.op === '>') ub = ub === undefined || bk - 1n < ub ? bk - 1n : ub;
           else {
-            lb = bk;
-            ub = bk;
+            lb = lb === undefined || bk > lb ? bk : lb;
+            ub = ub === undefined || bk < ub ? bk : ub;
           }
           continue;
         }
@@ -1596,11 +1771,30 @@ function stringUnitArb(alphabet: StringAlphabet): string {
   }
 }
 
+function entityAtomGuards(
+  t: SemType,
+  stateVar: string,
+  mandatoryOnly = false,
+): string[] {
+  const reqEntities = new Set<string>();
+  const reqAtoms = new Set<string>();
+  if (mandatoryOnly) {
+    collectMandatoryEntityOrAtomParams(t, reqEntities, reqAtoms);
+  } else {
+    collectReferencedEntityOrAtomParams(t, reqEntities, reqAtoms);
+  }
+  const guards: string[] = [];
+  for (const e of reqEntities) guards.push(`${stateVar}.entities.${e}.size > 0`);
+  for (const a of reqAtoms) guards.push(`${stateVar}.atoms.${a}.length > 0`);
+  return guards;
+}
+
 function compileTypeArbitrary(
   t: SemType,
   ctx: CompileContext,
   stateVarForEntities?: string,
 ): string {
+  const sVar = stateVarForEntities ?? 's0';
   const baseArb = (() => {
     switch (t.kind) {
       case 'unit':
@@ -1613,10 +1807,14 @@ function compileTypeArbitrary(
         const tsName = ctx.tsNameByKey.get(typeKey(t.area, t.name)) ?? sanitizeIdent(t.name);
         return `fc.constantFrom(...MEMBERS_${tsName})`;
       }
-      case 'atom':
-        return `fc.constantFrom(...${stateVarForEntities ?? 's0'}.atoms.${t.name})`;
-      case 'entity':
-        return `fc.constantFrom(...Array.from(${stateVarForEntities ?? 's0'}.entities.${t.name}.keys()))`;
+      case 'atom': {
+        const tsName = resolveTypeNameTS(t, ctx);
+        return `(${sVar}.atoms.${t.name}.length > 0 ? fc.constantFrom(...${sVar}.atoms.${t.name}) : fc.constant(undefined as unknown as ${tsName}).map((): ${tsName} => { throw new Error('Empty atom pool ${t.name}'); }))`;
+      }
+      case 'entity': {
+        const tsName = resolveTypeNameTS(t, ctx);
+        return `(${sVar}.entities.${t.name}.size > 0 ? fc.constantFrom(...Array.from(${sVar}.entities.${t.name}.keys())) : fc.constant(undefined as unknown as ${tsName}).map((): ${tsName} => { throw new Error('Empty entity pool ${t.name}'); }))`;
+      }
       case 'int':
         return 'fc.bigInt({ min: -1_000_000n, max: 1_000_000n })';
       case 'string':
@@ -1634,6 +1832,9 @@ function compileTypeArbitrary(
         const tsName = ctx.tsNameByKey.get(typeKey(t.area, t.name)) ?? sanitizeIdent(t.name);
         if (unwrapType(t.base).kind === 'int') {
           const { min, max, nonLinear } = extractLinearIntBounds(t.where, ctx.area, ctx.program);
+          if (min > max) {
+            return "fc.constant(0n).map((): bigint => { throw new Error('Unsatisfiable Int refinement domain'); })";
+          }
           let code = `fc.bigInt({ min: ${min}n, max: ${max}n })`;
           for (const nl of nonLinear) {
             const subVars = new Map<string, string>([['self', 'v_self']]);
@@ -1645,25 +1846,63 @@ function compileTypeArbitrary(
         const base = compileTypeArbitrary(t.base, ctx, stateVarForEntities);
         return `${base}.filter(wf_${tsName})`;
       }
-      case 'option':
-        return `fc.option(${compileTypeArbitrary(t.elem, ctx, stateVarForEntities)}, { nil: null })`;
+      case 'option': {
+        const boxed = needsBoxedOption(t.elem);
+        const fullArb = boxed
+          ? `fc.oneof(fc.constant(canonNone()), ${compileTypeArbitrary(t.elem, ctx, stateVarForEntities)}.map(canonSome))`
+          : `fc.option(${compileTypeArbitrary(t.elem, ctx, stateVarForEntities)}, { nil: null })`;
+        const guards = entityAtomGuards(t.elem, sVar);
+        if (guards.length > 0) {
+          const emptyFallback = boxed
+            ? `canonNone<${resolveTypeNameTS(t.elem, ctx)}>()`
+            : `(null as ${resolveTypeNameTS(t, ctx)})`;
+          return `((${guards.join(' && ')}) ? ${fullArb} : fc.constant(${emptyFallback}))`;
+        }
+        return fullArb;
+      }
       case 'result': {
         const okTs = resolveTypeNameTS(t.ok, ctx);
         const errTs = resolveTypeNameTS(t.err, ctx);
-        return `fc.oneof(${compileTypeArbitrary(t.ok, ctx, stateVarForEntities)}.map((v) => ok<${okTs}, ${errTs}>(v)), ${compileTypeArbitrary(t.err, ctx, stateVarForEntities)}.map((e) => err<${errTs}, ${okTs}>(e)))`;
+        const okBranch = `${compileTypeArbitrary(t.ok, ctx, stateVarForEntities)}.map((v) => ok<${okTs}, ${errTs}>(v))`;
+        const errBranch = `${compileTypeArbitrary(t.err, ctx, stateVarForEntities)}.map((e) => err<${errTs}, ${okTs}>(e))`;
+        const okGuards = entityAtomGuards(t.ok, sVar, true);
+        const errGuards = entityAtomGuards(t.err, sVar, true);
+        if (okGuards.length > 0 || errGuards.length > 0) {
+          const okCond = okGuards.length > 0 ? okGuards.join(' && ') : 'true';
+          const errCond = errGuards.length > 0 ? errGuards.join(' && ') : 'true';
+          return `(() => { const _bs: fc.Arbitrary<CanonResult<${okTs}, ${errTs}>>[] = []; if (${okCond}) _bs.push(${okBranch}); if (${errCond}) _bs.push(${errBranch}); return _bs.length > 0 ? fc.oneof(..._bs) : fc.oneof(${okBranch}, ${errBranch}); })()`;
+        }
+        return `fc.oneof(${okBranch}, ${errBranch})`;
       }
       case 'list': {
         const minLength = t.lenBounds?.min ?? 0;
         const maxLength = t.lenBounds?.max ?? Math.max(12, minLength);
-        return `fc.array(${compileTypeArbitrary(t.elem, ctx, stateVarForEntities)}, { minLength: ${minLength}, maxLength: ${maxLength} })`;
+        const fullArb = `fc.array(${compileTypeArbitrary(t.elem, ctx, stateVarForEntities)}, { minLength: ${minLength}, maxLength: ${maxLength} })`;
+        if (minLength === 0) {
+          const guards = entityAtomGuards(t.elem, sVar);
+          if (guards.length > 0) {
+            return `((${guards.join(' && ')}) ? ${fullArb} : fc.constant([] as (${resolveTypeNameTS(t.elem, ctx)})[]))`;
+          }
+        }
+        return fullArb;
       }
       case 'set': {
         const cmp = compareFnExprForType(t.elem, ctx);
-        return `fc.uniqueArray(${compileTypeArbitrary(t.elem, ctx, stateVarForEntities)}, { comparator: canonEq }).map((xs) => canonSort(xs, ${cmp}))`;
+        const fullArb = `fc.uniqueArray(${compileTypeArbitrary(t.elem, ctx, stateVarForEntities)}, { comparator: canonEq }).map((xs) => canonSort(xs, ${cmp}))`;
+        const guards = entityAtomGuards(t.elem, sVar);
+        if (guards.length > 0) {
+          return `((${guards.join(' && ')}) ? ${fullArb} : fc.constant([] as ${resolveTypeNameTS(t, ctx)}))`;
+        }
+        return fullArb;
       }
       case 'map': {
         const cmp = compareFnExprForType(t.key, ctx);
-        return `fc.uniqueArray(fc.tuple(${compileTypeArbitrary(t.key, ctx, stateVarForEntities)}, ${compileTypeArbitrary(t.value, ctx, stateVarForEntities)}), { selector: ([k]) => k, comparator: canonEq }).map((xs) => canonSortEntries(xs, ${cmp}))`;
+        const fullArb = `fc.uniqueArray(fc.tuple(${compileTypeArbitrary(t.key, ctx, stateVarForEntities)}, ${compileTypeArbitrary(t.value, ctx, stateVarForEntities)}), { selector: ([k]) => k, comparator: canonEq }).map((xs) => canonSortEntries(xs, ${cmp}))`;
+        const guards = [...new Set([...entityAtomGuards(t.key, sVar), ...entityAtomGuards(t.value, sVar)])];
+        if (guards.length > 0) {
+          return `((${guards.join(' && ')}) ? ${fullArb} : fc.constant([] as ${resolveTypeNameTS(t, ctx)}))`;
+        }
+        return fullArb;
       }
       case 'record': {
         const entries = [...t.fields.entries()]
@@ -1673,18 +1912,26 @@ function compileTypeArbitrary(
       }
       case 'union': {
         const tsName = ctx.tsNameByKey.get(typeKey(t.area, t.name)) ?? sanitizeIdent(t.name);
-        const branches: string[] = [];
+        const branches: { readonly expr: string; readonly guards: readonly string[] }[] = [];
         for (const [vNameStr, argTs] of t.variants) {
-          if (argTs.length === 0) {
-            branches.push(`fc.constant({ kind: ${JSON.stringify(vNameStr)} as const } as ${tsName})`);
-          } else {
-            const tupleArbs = argTs.map((at) => compileTypeArbitrary(at, ctx, stateVarForEntities)).join(', ');
-            branches.push(
-              `fc.tuple(${tupleArbs}).map((args) => ({ kind: ${JSON.stringify(vNameStr)} as const, args } as ${tsName}))`,
-            );
-          }
+          const expr =
+            argTs.length === 0
+              ? `fc.constant({ kind: ${JSON.stringify(vNameStr)} as const } as ${tsName})`
+              : `fc.tuple(${argTs.map((at) => compileTypeArbitrary(at, ctx, stateVarForEntities)).join(', ')}).map((args) => ({ kind: ${JSON.stringify(vNameStr)} as const, args } as ${tsName}))`;
+          const vGuards = [...new Set(argTs.flatMap((at) => entityAtomGuards(at, sVar, true)))];
+          branches.push({ expr, guards: vGuards });
         }
-        return `fc.oneof(${branches.join(', ')})`;
+        if (branches.some((b) => b.guards.length > 0)) {
+          const pushLines = branches
+            .map((b) =>
+              b.guards.length > 0
+                ? `if (${b.guards.join(' && ')}) _bs.push(${b.expr});`
+                : `_bs.push(${b.expr});`,
+            )
+            .join(' ');
+          return `(() => { const _bs: fc.Arbitrary<${tsName}>[] = []; ${pushLines} return _bs.length > 0 ? fc.oneof(..._bs) : fc.oneof(${branches.map((b) => b.expr).join(', ')}); })()`;
+        }
+        return `fc.oneof(${branches.map((b) => b.expr).join(', ')})`;
       }
       default:
         return 'fc.constant(undefined as unknown as never)';
@@ -1734,6 +1981,77 @@ function collectReferencedEntityOrAtomParams(
         for (const at of args) collectReferencedEntityOrAtomParams(at, outEntities, outAtoms, visited);
       }
       return;
+    default:
+      return;
+  }
+}
+
+function collectMandatoryEntityOrAtomParams(
+  t: SemType,
+  outEntities: Set<string>,
+  outAtoms: Set<string>,
+  visited = new Set<SemType>(),
+): void {
+  if (visited.has(t)) return;
+  visited.add(t);
+  switch (t.kind) {
+    case 'entity':
+      outEntities.add(t.name);
+      return;
+    case 'atom':
+      outAtoms.add(t.name);
+      return;
+    case 'refined_alias':
+      collectMandatoryEntityOrAtomParams(t.base, outEntities, outAtoms, visited);
+      return;
+    case 'option':
+    case 'set':
+    case 'map':
+      return;
+    case 'list':
+      if ((t.lenBounds?.min ?? 0) > 0) {
+        collectMandatoryEntityOrAtomParams(t.elem, outEntities, outAtoms, visited);
+      }
+      return;
+    case 'record':
+      for (const ft of t.fields.values()) {
+        collectMandatoryEntityOrAtomParams(ft, outEntities, outAtoms, visited);
+      }
+      return;
+    case 'result': {
+      const okEnt = new Set<string>();
+      const okAtom = new Set<string>();
+      collectMandatoryEntityOrAtomParams(t.ok, okEnt, okAtom, new Set(visited));
+      const errEnt = new Set<string>();
+      const errAtom = new Set<string>();
+      collectMandatoryEntityOrAtomParams(t.err, errEnt, errAtom, new Set(visited));
+      for (const e of okEnt) if (errEnt.has(e)) outEntities.add(e);
+      for (const a of okAtom) if (errAtom.has(a)) outAtoms.add(a);
+      return;
+    }
+    case 'union': {
+      let first = true;
+      let interEnt = new Set<string>();
+      let interAtom = new Set<string>();
+      for (const args of t.variants.values()) {
+        const vEnt = new Set<string>();
+        const vAtom = new Set<string>();
+        for (const at of args) {
+          collectMandatoryEntityOrAtomParams(at, vEnt, vAtom, new Set(visited));
+        }
+        if (first) {
+          interEnt = vEnt;
+          interAtom = vAtom;
+          first = false;
+        } else {
+          interEnt = new Set([...interEnt].filter((e) => vEnt.has(e)));
+          interAtom = new Set([...interAtom].filter((a) => vAtom.has(a)));
+        }
+      }
+      for (const e of interEnt) outEntities.add(e);
+      for (const a of interAtom) outAtoms.add(a);
+      return;
+    }
     default:
       return;
   }
@@ -1811,9 +2129,11 @@ export function generateOracleCode(area: AreaEnv, program: ProgramEnv): string {
     ruleFnByKey.set(k, fnName);
     isReaderByKey.set(k, entry.purity === 'state_reader');
     let exportedName: string | null = null;
-    if (isLocal && !RESERVED_EXPORT_NAMES.has(entry.name) && !usedFnNames.has(entry.name)) {
-      exportedName = entry.name;
-      usedFnNames.add(exportedName);
+    if (isLocal) {
+      let exp = sanitizeIdent(entry.name);
+      while (usedFnNames.has(exp)) exp = `Spec_${exp}`;
+      usedFnNames.add(exp);
+      exportedName = exp;
     }
     rulesToEmit.push({ entry, fnName, exportedName });
   };
@@ -1851,14 +2171,6 @@ export function generateOracleCode(area: AreaEnv, program: ProgramEnv): string {
     tmpCounter: { value: 0 },
   };
 
-  const localHandleKinds = [...area.types.values()]
-    .filter((t) => {
-      if (t.area !== area.areaName) return false;
-      const k = unwrapType(t.semType).kind;
-      return k === 'atom' || k === 'entity';
-    })
-    .map((t) => t.name);
-
   const lines: string[] = [];
   lines.push('// Generated by Canon Phase 4 TS Oracle Codegen — do not edit by hand.');
   lines.push(`// Area: ${area.areaName}`);
@@ -1874,6 +2186,14 @@ export function generateOracleCode(area: AreaEnv, program: ProgramEnv): string {
   lines.push('');
   lines.push('export const ok = <T, E = never>(value: T): CanonResult<T, E> => ({ ok: true, value });');
   lines.push('export const err = <E, T = never>(value: E): CanonResult<T, E> => ({ ok: false, value });');
+  lines.push('');
+  lines.push("const CANON_OPTION_BRAND = Symbol('CanonOption');");
+  lines.push('export type CanonOption<T> =');
+  lines.push("  | { readonly tag: 'none' }");
+  lines.push("  | { readonly tag: 'some'; readonly value: T };");
+  lines.push('');
+  lines.push("export const canonSome = <T>(value: T): CanonOption<T> => Object.assign({ tag: 'some' as const, value }, { [CANON_OPTION_BRAND]: true });");
+  lines.push("export const canonNone = <T = never>(): CanonOption<T> => Object.assign({ tag: 'none' as const }, { [CANON_OPTION_BRAND]: true });");
   lines.push('');
   lines.push('export class SpecRefinementError extends Error {');
   lines.push('  constructor(message: string) {');
@@ -1914,7 +2234,6 @@ export function generateOracleCode(area: AreaEnv, program: ProgramEnv): string {
   lines.push('}');
   lines.push('');
   lines.push('const HANDLE_RE = /^([A-Za-z_][A-Za-z0-9_]*)#([1-9][0-9]*)$/;');
-  lines.push(`const LOCAL_HANDLE_KINDS = new Set<string>([${localHandleKinds.map((n) => JSON.stringify(n)).join(', ')}]);`);
   lines.push('');
   lines.push('export function compareHandles(a: string, b: string): number {');
   lines.push('  const ma = HANDLE_RE.exec(a);');
@@ -1948,15 +2267,8 @@ export function generateOracleCode(area: AreaEnv, program: ProgramEnv): string {
   lines.push('    case 2: return (a ? 1 : 0) - (b ? 1 : 0);');
   lines.push('    case 3: return (a as bigint) < (b as bigint) ? -1 : (a as bigint) > (b as bigint) ? 1 : 0;');
   lines.push('    case 4: return (a as number) - (b as number);');
-  lines.push('    case 5: {');
-  lines.push('      const ma = HANDLE_RE.exec(a as string);');
-  lines.push('      const mb = HANDLE_RE.exec(b as string);');
-  lines.push('      if (ma !== null && mb !== null && LOCAL_HANDLE_KINDS.has(ma[1]!) && LOCAL_HANDLE_KINDS.has(mb[1]!)) {');
-  lines.push('        const kc = compareCodePoints(ma[1]!, mb[1]!);');
-  lines.push('        return kc !== 0 ? kc : Number(ma[2]) - Number(mb[2]);');
-  lines.push('      }');
+  lines.push('    case 5:');
   lines.push('      return compareCodePoints(a as string, b as string);');
-  lines.push('    }');
   lines.push('    case 6: {');
   lines.push('      const aa = a as readonly unknown[];');
   lines.push('      const ab = b as readonly unknown[];');
@@ -1982,12 +2294,17 @@ export function generateOracleCode(area: AreaEnv, program: ProgramEnv): string {
   lines.push('    default: {');
   lines.push('      const oa = a as Record<string, unknown>;');
   lines.push('      const ob = b as Record<string, unknown>;');
+  lines.push("      if (CANON_OPTION_BRAND in oa && CANON_OPTION_BRAND in ob) {");
+  lines.push("        if (oa.tag !== ob.tag) return oa.tag === 'none' ? -1 : 1;");
+  lines.push("        if (oa.tag === 'none') return 0;");
+  lines.push('        return canonCompare(oa.value, ob.value);');
+  lines.push('      }');
   lines.push("      if ('ok' in oa && 'value' in oa && 'ok' in ob && 'value' in ob) {");
   lines.push('        if (oa.ok !== ob.ok) return (oa.ok ? 1 : 0) - (ob.ok ? 1 : 0);');
   lines.push('        return canonCompare(oa.value, ob.value);');
   lines.push('      }');
-  lines.push('      const ka = Object.keys(oa).sort(compareCodePoints);');
-  lines.push('      const kb = Object.keys(ob).sort(compareCodePoints);');
+  lines.push('      const ka = Object.keys(oa);');
+  lines.push('      const kb = Object.keys(ob);');
   lines.push('      const kl = Math.min(ka.length, kb.length);');
   lines.push('      for (let i = 0; i < kl; i++) {');
   lines.push('        const kc = compareCodePoints(ka[i]!, kb[i]!);');
@@ -2090,6 +2407,10 @@ export function generateOracleCode(area: AreaEnv, program: ProgramEnv): string {
   lines.push('  const hit = m.find(([ek]) => canonEq(ek, k));');
   lines.push('  return hit !== undefined ? hit[1] : null;');
   lines.push('}');
+  lines.push('function mapGetOpt<K, V>(m: readonly (readonly [K, V])[], k: K): CanonOption<V> {');
+  lines.push('  const hit = m.find(([ek]) => canonEq(ek, k));');
+  lines.push('  return hit !== undefined ? canonSome(hit[1]) : canonNone();');
+  lines.push('}');
   lines.push('function mapPut<K, V>(m: readonly (readonly [K, V])[], k: K, v: V, cmp: (a: K, b: K) => number): readonly (readonly [K, V])[] {');
   lines.push('  return canonSortEntries([...m, [k, v] as const], cmp);');
   lines.push('}');
@@ -2139,6 +2460,8 @@ export function generateOracleCode(area: AreaEnv, program: ProgramEnv): string {
         { kind: 'bool' },
       );
       lines.push(`${exp}function wf_${td.tsName}(v_self: ${td.tsName}): boolean { return ${pred}; }`);
+    } else if (td.isAlias) {
+      lines.push(`${exp}type ${td.tsName} = ${resolveTypeNameTS(td.semType, baseCtx)};`);
     } else if (u.kind === 'enum') {
       const unionLit = u.members.map((m) => JSON.stringify(m)).join(' | ');
       lines.push(`${exp}type ${td.tsName} = ${unionLit};`);
@@ -2305,7 +2628,7 @@ export function generateOracleCode(area: AreaEnv, program: ProgramEnv): string {
       lines.push(`    atomFields_${a.name}.set(h, {});`);
     } else {
       const fDefaults = [...a.sem.fields.entries()]
-        .map(([fn, ft]) => `${fn}: ${compileAtomDefaultField(ft, baseCtx)}`)
+        .map(([fn, ft]) => `${fn}: ${compileAtomDefaultField(ft, baseCtx, 'i')}`)
         .join(', ');
       lines.push(`    atomFields_${a.name}.set(h, { ${fDefaults} });`);
     }
@@ -2508,31 +2831,55 @@ export function generateOracleCode(area: AreaEnv, program: ProgramEnv): string {
   return lines.join('\n') + '\n';
 }
 
-function compileAtomDefaultField(t: SemType, ctx: CompileContext): string {
+function compileAtomDefaultField(t: SemType, ctx: CompileContext, indexExpr: string): string {
+  if (t.kind === 'refined') {
+    if (t.base === 'int') {
+      const span = Math.min(16, Math.max(1, t.max - t.min + 1));
+      return `(BigInt(${t.min}) + BigInt(((${indexExpr}) - 1) % ${span}))`;
+    }
+    const len = Math.max(0, t.min);
+    const ch = t.alphabet === 'digits' || t.alphabet === 'hex' ? '0' : 'a';
+    return JSON.stringify(ch.repeat(len));
+  }
+  if (t.kind === 'refined_alias') {
+    if (unwrapType(t.base).kind === 'int') {
+      const { min, max } = extractLinearIntBounds(t.where, ctx.area, ctx.program);
+      if (min <= max) {
+        const range = max - min + 1n;
+        const span = Number(range > 16n ? 16n : range);
+        return `(${min}n + BigInt(((${indexExpr}) - 1) % ${span}))`;
+      }
+    }
+    return compileAtomDefaultField(t.base, ctx, indexExpr);
+  }
   const u = unwrapType(t);
   switch (u.kind) {
+    case 'unit':
+      return 'undefined';
     case 'bool':
-      return 'false';
+      return `((((${indexExpr}) - 1) % 2) === 1)`;
     case 'int':
       return '0n';
     case 'string':
       return JSON.stringify('');
     case 'enum':
     case 'lattice':
-    case 'subset':
-      return `${JSON.stringify(u.members[0]!)} as const`;
+    case 'subset': {
+      const tsName = ctx.tsNameByKey.get(typeKey(u.area, u.name)) ?? sanitizeIdent(u.name);
+      return `MEMBERS_${tsName}[((${indexExpr}) - 1) % MEMBERS_${tsName}.length]!`;
+    }
     case 'option':
-      return 'null';
+      return needsBoxedOption(u.elem) ? 'canonNone()' : 'null';
     case 'list':
     case 'set':
     case 'map':
       return '[]';
     case 'record':
-      return `{ ${[...u.fields.entries()].map(([k, ft]) => `${k}: ${compileAtomDefaultField(ft, ctx)}`).join(', ')} }`;
+      return `{ ${[...u.fields.entries()].map(([k, ft]) => `${k}: ${compileAtomDefaultField(ft, ctx, indexExpr)}`).join(', ')} }`;
     case 'union': {
       const first = [...u.variants.entries()][0]!;
       if (first[1].length === 0) return `{ kind: ${JSON.stringify(first[0])} as const }`;
-      return `{ kind: ${JSON.stringify(first[0])} as const, args: [${first[1].map((at) => compileAtomDefaultField(at, ctx)).join(', ')}] as const }`;
+      return `{ kind: ${JSON.stringify(first[0])} as const, args: [${first[1].map((at) => compileAtomDefaultField(at, ctx, indexExpr)).join(', ')}] as const }`;
     }
     default:
       return 'undefined as never';
@@ -2600,6 +2947,10 @@ function compileRuntimeRefinementCheck(
     return sub !== null ? `${sub} ${own}` : own;
   }
   if (t.kind === 'option') {
+    if (needsBoxedOption(t.elem)) {
+      const inner = compileRuntimeRefinementCheck(`${valExpr}.value`, t.elem, `${label}?`, ctx);
+      return inner !== null ? `if (${valExpr}.tag === 'some') { ${inner} }` : null;
+    }
     const inner = compileRuntimeRefinementCheck(valExpr, t.elem, `${label}?`, ctx);
     return inner !== null ? `if (${valExpr} !== null) { ${inner} }` : null;
   }
@@ -2669,6 +3020,10 @@ function compileDanglingCheckForType(
     case 'entity':
       return `if (!nextState.entities.${t.name}.has(${valExpr})) throw new SpecDanglingReferenceError(\`Dangling entity reference \${${valExpr}} at ${path}\`);`;
     case 'option': {
+      if (needsBoxedOption(t.elem)) {
+        const sub = compileDanglingCheckForType(`${valExpr}.value`, t.elem, path, ctx);
+        return sub !== null ? `if (${valExpr}.tag === 'some') { ${sub} }` : null;
+      }
       const sub = compileDanglingCheckForType(valExpr, t.elem, path, ctx);
       return sub !== null ? `if (${valExpr} !== null) { ${sub} }` : null;
     }
@@ -2822,6 +3177,18 @@ function emitActionRuntimeFunctions(
           })
           .join(', ');
         lines.push(`  const _row_${vn}: ${entTs}_Fields = { ${fieldsCode} };`);
+        for (const fi of letStmt.value.fields) {
+          const fInfo = entEntry?.sem.fields.get(fi.name.name);
+          if (fInfo?.type !== undefined) {
+            const rf = compileRuntimeRefinementCheck(
+              `_row_${vn}.${fi.name.name}`,
+              fInfo.type,
+              `create ${entName}.${fi.name.name}`,
+              baseCtx,
+            );
+            if (rf !== null) lines.push(`  ${rf}`);
+          }
+        }
         lines.push(`  let _tmap_${vn} = tentative[${JSON.stringify(entName)}];`);
         lines.push(`  if (_tmap_${vn} === undefined) { _tmap_${vn} = new Map(); tentative[${JSON.stringify(entName)}] = _tmap_${vn}; }`);
         lines.push(`  _tmap_${vn}.set(${vn}, _row_${vn});`);
@@ -2838,7 +3205,7 @@ function emitActionRuntimeFunctions(
         if (letStmt.type !== undefined) {
           const rf = compileRuntimeRefinementCheck(vn, annT, `let ${letStmt.name.name}`, baseCtx);
           if (rf !== null) {
-            lines.push(`  try { ${rf} } catch (_e) { if (checkOnly) return null; throw _e; }`);
+            lines.push(`  ${rf}`);
           }
         }
         stepVars.set(letStmt.name.name, vn);
@@ -3160,8 +3527,14 @@ function emitLawEvaluators(
             loopVarsForNames(ni + 1, curPad + '  ');
             lines.push(`${curPad}}`);
           } else {
-            // Non-enumerable reachable quantifier (guarded cleanly)
-            lines.push(`${curPad}{ /* skipped unenumerable domain ${formatSemType(vType)} */ }`);
+            // Deterministic sample verification for unenumerable [reachable] quantifiers
+            const sampleArb = compileTypeArbitrary(vType, baseCtx, 'prevCtx.state');
+            const sampleVar = nextTmp(baseCtx, '_samples');
+            lines.push(`${curPad}let ${sampleVar}: readonly (${resolveTypeNameTS(vType, baseCtx)})[] = [];`);
+            lines.push(`${curPad}try { ${sampleVar} = fc.sample(${sampleArb}, { numRuns: 32, seed: 42 }); } catch { ${sampleVar} = []; }`);
+            lines.push(`${curPad}for (const ${vn} of ${sampleVar}) {`);
+            loopVarsForNames(ni + 1, curPad + '  ');
+            lines.push(`${curPad}}`);
           }
         };
         loopVarsForNames(0, pad);
@@ -3250,12 +3623,10 @@ function emitArbitraries(
   for (const td of orderedTypes) {
     if (!td.exported) continue;
     const u = unwrapType(td.semType);
-    if (u.kind === 'atom') {
-      lines.push(`  ${td.origName}: (state: AreaOracleState): fc.Arbitrary<${td.tsName}> => fc.constantFrom(...state.atoms.${u.name}),`);
-    } else if (u.kind === 'entity') {
-      lines.push(`  ${td.origName}: (state: AreaOracleState): fc.Arbitrary<${td.tsName}> => fc.constantFrom(...Array.from(state.entities.${u.name}.keys())),`);
+    if (u.kind === 'atom' || u.kind === 'entity') {
+      lines.push(`  ${td.origName}: (state: AreaOracleState): fc.Arbitrary<${td.tsName}> => ${compileTypeArbitrary(td.semType, baseCtx, 'state')},`);
     } else {
-      lines.push(`  ${td.origName}: (): fc.Arbitrary<${td.tsName}> => ${compileTypeArbitrary(td.semType, baseCtx, 'createInitialState()')},`);
+      lines.push(`  ${td.origName}: (state: AreaOracleState = createInitialState()): fc.Arbitrary<${td.tsName}> => ${compileTypeArbitrary(td.semType, baseCtx, 'state')},`);
     }
   }
   lines.push('};');
@@ -3275,7 +3646,7 @@ function emitArbitraries(
     const reqEntities = new Set<string>();
     const reqAtoms = new Set<string>();
     for (const p of act.params) {
-      collectReferencedEntityOrAtomParams(p.type, reqEntities, reqAtoms);
+      collectMandatoryEntityOrAtomParams(p.type, reqEntities, reqAtoms);
     }
     const guards: string[] = [];
     for (const e of reqEntities) guards.push(`state.entities.${e}.size > 0`);

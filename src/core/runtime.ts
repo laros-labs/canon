@@ -1190,6 +1190,21 @@ function exprUsesExternalBindsFn(expr: Expr, area: AreaEnv, program: ProgramEnv,
   }
 }
 
+function warnSkippedExample(
+  diags: Diagnostic[],
+  area: AreaEnv,
+  decl: ExampleDecl,
+): void {
+  addDiag(
+    diags,
+    'W411',
+    area.file,
+    decl.span,
+    `Example "${decl.name.value}" skipped because it references external "binds fn" calls.`,
+    { severity: 'warning', area: area.areaName },
+  );
+}
+
 function verifySingleExample(
   decl: ExampleDecl,
   area: AreaEnv,
@@ -1200,18 +1215,32 @@ function verifySingleExample(
   for (const g of decl.givens) {
     if (g.kind === 'assigned') {
       if (g.value.kind === 'CreateExpr') {
-        if (g.value.fields.some((f) => exprUsesExternalBindsFn(f.value, area, program))) return;
+        if (g.value.fields.some((f) => exprUsesExternalBindsFn(f.value, area, program))) {
+          warnSkippedExample(diags, area, decl);
+          return;
+        }
       } else if (exprUsesExternalBindsFn(g.value, area, program)) {
+        warnSkippedExample(diags, area, decl);
         return;
       }
     } else if (g.fields?.some((f) => exprUsesExternalBindsFn(f.value, area, program))) {
+      warnSkippedExample(diags, area, decl);
       return;
     }
   }
   for (const s of decl.stmts) {
-    if (s.kind === 'let' && exprUsesExternalBindsFn(s.value, area, program)) return;
-    if (s.kind === 'expect' && exprUsesExternalBindsFn(s.expr, area, program)) return;
-    if (s.kind === 'step' && s.args.some((a) => exprUsesExternalBindsFn(a, area, program))) return;
+    if (s.kind === 'let' && exprUsesExternalBindsFn(s.value, area, program)) {
+      warnSkippedExample(diags, area, decl);
+      return;
+    }
+    if (s.kind === 'expect' && exprUsesExternalBindsFn(s.expr, area, program)) {
+      warnSkippedExample(diags, area, decl);
+      return;
+    }
+    if (s.kind === 'step' && s.args.some((a) => exprUsesExternalBindsFn(a, area, program))) {
+      warnSkippedExample(diags, area, decl);
+      return;
+    }
   }
 
   const init = createRuntimeInitialState(area, program);
@@ -1249,10 +1278,26 @@ function verifySingleExample(
           const customFields = new Map(state.atomFields.get(u.name)?.get(idx) ?? []);
           for (const fInit of g.fields) {
             const fType = u.fields.get(fInit.name.name);
-            customFields.set(
-              fInit.name.name,
-              evalPureExpr(fInit.value, env, area, program, undefined, 0, fType, hooks),
-            );
+            try {
+              customFields.set(
+                fInit.name.name,
+                evalPureExpr(fInit.value, env, area, program, undefined, 0, fType, hooks),
+              );
+            } catch (err) {
+              if (isExternalCallAbort(err)) {
+                warnSkippedExample(diags, area, decl);
+                return;
+              }
+              addDiag(
+                diags,
+                'E401',
+                area.file,
+                fInit.span,
+                `Given atom field "${fInit.name.name}" error: ${err instanceof Error ? err.message : String(err)}`,
+                { area: area.areaName },
+              );
+              return;
+            }
           }
           state.atomFields.get(u.name)?.set(idx, customFields);
         }
@@ -1276,10 +1321,28 @@ function verifySingleExample(
         for (const fInit of g.fields ?? []) initMap.set(fInit.name.name, fInit);
         for (const [fName, fInfo] of u.fields) {
           const fInit = initMap.get(fName);
-          const fv =
-            fInit !== undefined
-              ? evalPureExpr(fInit.value, env, area, program, undefined, 0, fInfo.type, hooks)
-              : defaultPlaceholderValue(fInfo.type, area, program, state);
+          let fv: CanonValue | null;
+          if (fInit !== undefined) {
+            try {
+              fv = evalPureExpr(fInit.value, env, area, program, undefined, 0, fInfo.type, hooks);
+            } catch (err) {
+              if (isExternalCallAbort(err)) {
+                warnSkippedExample(diags, area, decl);
+                return;
+              }
+              addDiag(
+                diags,
+                'E401',
+                area.file,
+                fInit.span,
+                `Given entity field "${fName}" error: ${err instanceof Error ? err.message : String(err)}`,
+                { area: area.areaName },
+              );
+              return;
+            }
+          } else {
+            fv = defaultPlaceholderValue(fInfo.type, area, program, state);
+          }
           if (fv === null) {
             addDiag(
               diags,
@@ -1300,10 +1363,26 @@ function verifySingleExample(
         for (const [fName, fType] of u.fields) {
           const fInit = g.fields.find((fi) => fi.name.name === fName);
           if (fInit !== undefined) {
-            fields.push({
-              name: fName,
-              value: evalPureExpr(fInit.value, env, area, program, undefined, 0, fType, hooks),
-            });
+            try {
+              fields.push({
+                name: fName,
+                value: evalPureExpr(fInit.value, env, area, program, undefined, 0, fType, hooks),
+              });
+            } catch (err) {
+              if (isExternalCallAbort(err)) {
+                warnSkippedExample(diags, area, decl);
+                return;
+              }
+              addDiag(
+                diags,
+                'E401',
+                area.file,
+                fInit.span,
+                `Given record field "${fName}" error: ${err instanceof Error ? err.message : String(err)}`,
+                { area: area.areaName },
+              );
+              return;
+            }
           }
         }
         env.set(g.name.name, { kind: 'record', ...(u.name !== undefined ? { typeName: u.name } : {}), fields });
@@ -1335,15 +1414,32 @@ function verifySingleExample(
         );
         return;
       }
-      const res = evalCreateExpr(
-        g.value,
-        new Map(),
-        env,
-        area,
-        program,
-        state,
-        hooks,
-      );
+      let res: ReturnType<typeof evalCreateExpr>;
+      try {
+        res = evalCreateExpr(
+          g.value,
+          new Map(),
+          env,
+          area,
+          program,
+          state,
+          hooks,
+        );
+      } catch (err) {
+        if (isExternalCallAbort(err)) {
+          warnSkippedExample(diags, area, decl);
+          return;
+        }
+        addDiag(
+          diags,
+          'E401',
+          area.file,
+          g.span,
+          `Given create evaluation error: ${err instanceof Error ? err.message : String(err)}`,
+          { area: area.areaName },
+        );
+        return;
+      }
       if ('error' in res) {
         addDiag(diags, 'E407', area.file, g.span, res.error, { area: area.areaName });
         return;
@@ -1356,10 +1452,13 @@ function verifySingleExample(
         const val = evalPureExpr(g.value, env, area, program, undefined, 0, undefined, hooks);
         env.set(g.name.name, val);
       } catch (err) {
-        if (isExternalCallAbort(err)) return;
+        if (isExternalCallAbort(err)) {
+          warnSkippedExample(diags, area, decl);
+          return;
+        }
         addDiag(
           diags,
-          'E407',
+          'E401',
           area.file,
           g.span,
           `Given evaluation error: ${err instanceof Error ? err.message : String(err)}`,
@@ -1394,10 +1493,13 @@ function verifySingleExample(
         }
         env.set(stmt.name.name, val);
       } catch (err) {
-        if (isExternalCallAbort(err)) return;
+        if (isExternalCallAbort(err)) {
+          warnSkippedExample(diags, area, decl);
+          return;
+        }
         addDiag(
           diags,
-          'E402',
+          'E401',
           area.file,
           stmt.span,
           `Error evaluating example let "${stmt.name.name}": ${err instanceof Error ? err.message : String(err)}`,
@@ -1414,10 +1516,13 @@ function verifySingleExample(
           evalPureExpr(a, env, area, program, undefined, 0, actEntry.params[i]?.type, hooks),
         );
       } catch (err) {
-        if (isExternalCallAbort(err)) return;
+        if (isExternalCallAbort(err)) {
+          warnSkippedExample(diags, area, decl);
+          return;
+        }
         addDiag(
           diags,
-          'E402',
+          'E401',
           area.file,
           stmt.span,
           `Cannot evaluate arguments for "${actEntry.name}": ${err instanceof Error ? err.message : String(err)}`,
@@ -1428,10 +1533,13 @@ function verifySingleExample(
 
       const res = runRuntimeAction(actEntry, argVals, curState, area, program);
       if (res.status === 'error') {
-        if (res.code === 'external_fn') return;
+        if (res.code === 'external_fn') {
+          warnSkippedExample(diags, area, decl);
+          return;
+        }
         addDiag(
           diags,
-          res.code === 'E407' ? 'E407' : 'E402',
+          res.code === 'E407' ? 'E407' : 'E401',
           area.file,
           stmt.span,
           res.message,
@@ -1510,7 +1618,10 @@ function verifySingleExample(
           );
         }
       } catch (err) {
-        if (isExternalCallAbort(err)) return;
+        if (isExternalCallAbort(err)) {
+          warnSkippedExample(diags, area, decl);
+          return;
+        }
         addDiag(
           diags,
           'E401',
@@ -1618,6 +1729,8 @@ function collectExprLiterals(
   }
 }
 
+const ACTION_ARG_TUPLE_LIMIT = 64;
+
 function generateParamCandidates(
   type: SemType,
   area: AreaEnv,
@@ -1626,8 +1739,8 @@ function generateParamCandidates(
   hintInts: ReadonlySet<bigint>,
   hintStrings: ReadonlySet<string>,
   depth = 0,
-): readonly CanonValue[] {
-  if (depth > 3) return [];
+): { readonly values: readonly CanonValue[]; readonly truncated: boolean } {
+  if (depth > 3) return { values: [], truncated: true };
   const u = unwrapType(type);
   const hooks = makeStateReaderHooks(state, area);
 
@@ -1636,23 +1749,33 @@ function generateParamCandidates(
 
   if (u.kind === 'entity') {
     const pool = state.entities.get(u.name);
-    if (pool === undefined) return [];
-    return [...pool.live.keys()]
-      .sort((a, b) => a - b)
-      .slice(0, 4)
-      .map((id) => ({ kind: 'handle' as const, entityKind: u.name, id }));
+    if (pool === undefined) return { values: [], truncated: false };
+    const ids = [...pool.live.keys()].sort((a, b) => a - b);
+    return {
+      values: ids
+        .slice(0, 4)
+        .map((id) => ({ kind: 'handle' as const, entityKind: u.name, id })),
+      truncated: ids.length > 4 || pool.bound > 4,
+    };
   }
 
   if (u.kind === 'atom') {
-    return (state.atoms.get(u.name) ?? []).slice(0, 3);
+    const atoms = state.atoms.get(u.name) ?? [];
+    return {
+      values: atoms.slice(0, 3),
+      truncated: atoms.length > 3 || u.fields.size > 0,
+    };
   }
 
   const finite = enumerateFiniteValues(type, area, program, {
     allowOpaqueLeaf: false,
-    maxSize: 12,
+    maxSize: ACTION_ARG_TUPLE_LIMIT,
   });
-  if (finite !== null && finite.length > 0) {
-    return finite.slice(0, 6);
+  if (finite !== null) {
+    return {
+      values: finite.slice(0, ACTION_ARG_TUPLE_LIMIT),
+      truncated: finite.length > ACTION_ARG_TUPLE_LIMIT,
+    };
   }
 
   switch (u.kind) {
@@ -1661,10 +1784,37 @@ function generateParamCandidates(
         type.kind === 'refined' && type.base === 'int'
           ? [BigInt(type.min), BigInt(type.max), BigInt(type.min) + 1n]
           : [];
-      const candidates: bigint[] = [...bounds, 0n, 1n, -1n, 2n, 10n, ...hintInts];
-      const vals = candidates.map((value) => ({ kind: 'int' as const, value }));
+      const derivedStateInts: bigint[] = [];
+      for (const sv of state.state.values()) {
+        if (sv.kind === 'int') {
+          derivedStateInts.push(sv.value, sv.value + 1n, sv.value - 1n);
+        }
+      }
+      const neighborHints: bigint[] = [];
+      for (const hi of hintInts) {
+        neighborHints.push(hi, hi + 1n, hi - 1n);
+      }
+      const rawCandidates: bigint[] = [
+        ...bounds,
+        ...neighborHints,
+        ...derivedStateInts,
+        0n,
+        1n,
+        -1n,
+        2n,
+        10n,
+      ];
+      const unique: bigint[] = [];
+      const seen = new Set<bigint>();
+      for (const c of rawCandidates) {
+        if (!seen.has(c)) {
+          seen.add(c);
+          unique.push(c);
+        }
+      }
+      const vals = unique.map((value) => ({ kind: 'int' as const, value }));
       const valid = filterValid(vals);
-      return valid.slice(0, 6);
+      return { values: valid.slice(0, 24), truncated: true };
     }
     case 'string': {
       const minLen = type.kind === 'refined' && type.base === 'string' ? Math.max(0, type.min) : 0;
@@ -1672,7 +1822,7 @@ function generateParamCandidates(
       const fill = alpha === 'digits' ? '0' : 'a';
       const base = ['', 'a', '0', fill.repeat(Math.max(minLen, 1)), ...hintStrings];
       const unique = [...new Set(base)].map((value) => ({ kind: 'string' as const, value }));
-      return filterValid(unique).slice(0, 5);
+      return { values: filterValid(unique).slice(0, 5), truncated: true };
     }
     case 'option': {
       const elemCands = generateParamCandidates(
@@ -1684,10 +1834,13 @@ function generateParamCandidates(
         hintStrings,
         depth + 1,
       );
-      return filterValid([
-        { kind: 'option', value: null },
-        ...elemCands.slice(0, 2).map((v) => ({ kind: 'option' as const, value: v })),
-      ]);
+      return {
+        values: filterValid([
+          { kind: 'option', value: null },
+          ...elemCands.values.slice(0, 2).map((v) => ({ kind: 'option' as const, value: v })),
+        ]),
+        truncated: elemCands.truncated || elemCands.values.length > 2,
+      };
     }
     case 'result': {
       const okCands = generateParamCandidates(u.ok, area, program, state, hintInts, hintStrings, depth + 1);
@@ -1700,10 +1853,17 @@ function generateParamCandidates(
         hintStrings,
         depth + 1,
       );
-      return filterValid([
-        ...okCands.slice(0, 2).map((value) => ({ kind: 'result' as const, ok: true, value })),
-        ...errCands.slice(0, 2).map((value) => ({ kind: 'result' as const, ok: false, value })),
-      ]);
+      return {
+        values: filterValid([
+          ...okCands.values.slice(0, 2).map((value) => ({ kind: 'result' as const, ok: true, value })),
+          ...errCands.values.slice(0, 2).map((value) => ({ kind: 'result' as const, ok: false, value })),
+        ]),
+        truncated:
+          okCands.truncated ||
+          errCands.truncated ||
+          okCands.values.length > 2 ||
+          errCands.values.length > 2,
+      };
     }
     case 'list': {
       const minLen = u.lenBounds?.min ?? 0;
@@ -1718,13 +1878,13 @@ function generateParamCandidates(
       );
       const out: CanonValue[] = [];
       if (minLen === 0) out.push({ kind: 'list', elements: [] });
-      if (elemCands.length > 0) {
+      if (elemCands.values.length > 0) {
         out.push({
           kind: 'list',
-          elements: Array.from({ length: Math.max(1, minLen) }, () => elemCands[0]!),
+          elements: Array.from({ length: Math.max(1, minLen) }, () => elemCands.values[0]!),
         });
       }
-      return filterValid(out);
+      return { values: filterValid(out), truncated: true };
     }
     case 'set': {
       const elemCands = generateParamCandidates(
@@ -1737,20 +1897,22 @@ function generateParamCandidates(
         depth + 1,
       );
       const out: CanonValue[] = [makeCanonSet([])];
-      if (elemCands.length > 0) {
-        out.push(makeCanonSet([elemCands[0]!]));
-        if (elemCands.length > 1) out.push(makeCanonSet([elemCands[0]!, elemCands[1]!]));
+      if (elemCands.values.length > 0) {
+        out.push(makeCanonSet([elemCands.values[0]!]));
+        if (elemCands.values.length > 1) {
+          out.push(makeCanonSet([elemCands.values[0]!, elemCands.values[1]!]));
+        }
       }
-      return filterValid(out);
+      return { values: filterValid(out), truncated: true };
     }
     case 'map':
-      return filterValid([makeCanonMap([])]);
+      return { values: filterValid([makeCanonMap([])]), truncated: true };
     case 'record': {
       const fieldLists: { name: string; vals: readonly CanonValue[] }[] = [];
       for (const [fName, fType] of u.fields) {
         const vals = generateParamCandidates(fType, area, program, state, hintInts, hintStrings, depth + 1);
-        if (vals.length === 0) return [];
-        fieldLists.push({ name: fName, vals: vals.slice(0, 2) });
+        if (vals.values.length === 0) return { values: [], truncated: true };
+        fieldLists.push({ name: fName, vals: vals.values.slice(0, 2) });
       }
       let combos: { name: string; value: CanonValue }[][] = [[]];
       for (const fl of fieldLists) {
@@ -1764,13 +1926,16 @@ function generateParamCandidates(
         }
         combos = next;
       }
-      return filterValid(
-        combos.map((fields) => ({
-          kind: 'record' as const,
-          ...(u.name !== undefined ? { typeName: u.name } : {}),
-          fields,
-        })),
-      );
+      return {
+        values: filterValid(
+          combos.map((fields) => ({
+            kind: 'record' as const,
+            ...(u.name !== undefined ? { typeName: u.name } : {}),
+            fields,
+          })),
+        ),
+        truncated: true,
+      };
     }
     case 'union': {
       const out: CanonValue[] = [];
@@ -1791,11 +1956,11 @@ function generateParamCandidates(
               hintStrings,
               depth + 1,
             );
-            if (cands.length === 0) {
+            if (cands.values.length === 0) {
               impossible = true;
               break;
             }
-            perArg.push(cands.slice(0, 2));
+            perArg.push(cands.values.slice(0, 2));
           }
           if (!impossible) {
             let combos: CanonValue[][] = [[]];
@@ -1817,10 +1982,10 @@ function generateParamCandidates(
         }
         ordinal++;
       }
-      return filterValid(out);
+      return { values: filterValid(out), truncated: true };
     }
     default:
-      return [];
+      return { values: [], truncated: true };
   }
 }
 
@@ -1829,9 +1994,9 @@ function buildActionArgTuples(
   area: AreaEnv,
   program: ProgramEnv,
   state: RuntimeState,
-  limit = 24,
-): readonly (readonly CanonValue[])[] {
-  if (actionEntry.params.length === 0) return [[]];
+  limit = ACTION_ARG_TUPLE_LIMIT,
+): { readonly tuples: readonly (readonly CanonValue[])[]; readonly exhaustive: boolean } {
+  if (actionEntry.params.length === 0) return { tuples: [[]], exhaustive: true };
   const hintInts = new Set<bigint>();
   const hintStrings = new Set<string>();
   for (const r of actionEntry.decl.requires) collectExprLiterals(r, hintInts, hintStrings);
@@ -1845,26 +2010,40 @@ function buildActionArgTuples(
     }
   }
 
+  let exhaustive = true;
   const perParam: (readonly CanonValue[])[] = [];
   for (const p of actionEntry.params) {
     const cands = generateParamCandidates(p.type, area, program, state, hintInts, hintStrings);
-    if (cands.length === 0) return [];
-    perParam.push(actionEntry.params.length >= 3 ? cands.slice(0, 4) : cands);
+    if (cands.truncated) exhaustive = false;
+    if (cands.values.length === 0) {
+      return { tuples: [], exhaustive: !cands.truncated };
+    }
+    if (actionEntry.params.length >= 3 && cands.values.length > 4) {
+      exhaustive = false;
+      perParam.push(cands.values.slice(0, 4));
+    } else {
+      perParam.push(cands.values);
+    }
   }
 
   let tuples: CanonValue[][] = [[]];
   for (const cands of perParam) {
     const next: CanonValue[][] = [];
+    let hitLimit = false;
     for (const prefix of tuples) {
       for (const c of cands) {
+        if (next.length >= limit) {
+          exhaustive = false;
+          hitLimit = true;
+          break;
+        }
         next.push([...prefix, c]);
-        if (next.length >= limit) break;
       }
-      if (next.length >= limit) break;
+      if (hitLimit) break;
     }
     tuples = next;
   }
-  return tuples;
+  return { tuples, exhaustive };
 }
 
 function fingerprintRuntimeState(state: RuntimeState): string {
@@ -1905,10 +2084,15 @@ export function checkDeadActions(
   const init = createRuntimeInitialState(area, program);
   if ('error' in init) return;
 
-  const MAX_DEPTH = 6;
-  const MAX_STATES = 256;
+  const MAX_DEPTH = 10;
+  const MAX_STATES = 512;
   const visited = new Set<string>();
   const enabledActions = new Set<string>();
+  const actionExhaustive = new Map<string, boolean>();
+  for (const act of actions) {
+    actionExhaustive.set(act.name, true);
+  }
+  let bfsExhaustive = true;
 
   for (const act of actions) {
     if (act.decl.requires.some((r) => exprUsesExternalBindsFn(r, area, program))) {
@@ -1927,13 +2111,21 @@ export function checkDeadActions(
     const { state, depth } = queue[head++]!;
 
     for (const act of actions) {
-      const argTuples = buildActionArgTuples(act, area, program, state);
+      const { tuples: argTuples, exhaustive: argsExhaustive } = buildActionArgTuples(
+        act,
+        area,
+        program,
+        state,
+      );
+      if (!argsExhaustive) {
+        actionExhaustive.set(act.name, false);
+        bfsExhaustive = false;
+      }
       for (const args of argTuples) {
         const res = runRuntimeAction(act, args, state, area, program);
         if (res.status === 'error') {
-          if (res.code === 'external_fn') {
-            enabledActions.add(act.name);
-          }
+          // Runtime execution passed all `requires` guards before failing (`1 div state.n`, etc.).
+          enabledActions.add(act.name);
           continue;
         }
         if (res.status === 'refused') {
@@ -1942,11 +2134,13 @@ export function checkDeadActions(
         }
         if (res.status === 'ok') {
           enabledActions.add(act.name);
-          if (depth < MAX_DEPTH && visited.size < MAX_STATES) {
-            const fp = fingerprintRuntimeState(res.nextState);
-            if (!visited.has(fp)) {
+          const fp = fingerprintRuntimeState(res.nextState);
+          if (!visited.has(fp)) {
+            if (depth < MAX_DEPTH && visited.size < MAX_STATES) {
               visited.add(fp);
               queue.push({ state: res.nextState, depth: depth + 1 });
+            } else {
+              bfsExhaustive = false;
             }
           }
           if (enabledActions.size === actions.length) break;
@@ -1958,17 +2152,33 @@ export function checkDeadActions(
 
   for (const act of actions) {
     if (!enabledActions.has(act.name)) {
-      addDiag(
-        diags,
-        'E405',
-        area.file,
-        act.span,
-        `Action "${act.name}" is never enabled within reachable BFS depth ${MAX_DEPTH} (${visited.size} state(s) explored).`,
-        {
-          area: area.areaName,
-          because: act.decl.because.value,
-        },
-      );
+      const isExhaustive = bfsExhaustive && (actionExhaustive.get(act.name) ?? false);
+      if (isExhaustive) {
+        addDiag(
+          diags,
+          'E405',
+          area.file,
+          act.span,
+          `Action "${act.name}" is never enabled within reachable BFS depth ${MAX_DEPTH} (${visited.size} state(s) explored).`,
+          {
+            area: area.areaName,
+            because: act.decl.because.value,
+          },
+        );
+      } else {
+        addDiag(
+          diags,
+          'W412',
+          area.file,
+          act.span,
+          `Action "${act.name}" was not enabled within bounded heuristic search (depth ${MAX_DEPTH}, ${visited.size} state(s)); cannot prove deadness.`,
+          {
+            severity: 'warning',
+            area: area.areaName,
+            because: act.decl.because.value,
+          },
+        );
+      }
     }
   }
 }

@@ -63,6 +63,7 @@ import {
   makeSpan,
   type Diagnostic,
   type DiagnosticCode,
+  type Position,
   type Span,
 } from './diagnostics.ts';
 import { lex, type Comment } from './lexer.ts';
@@ -121,7 +122,7 @@ function fileStem(path: string): string {
 }
 
 class Parser {
-  private readonly tokens: readonly Token[];
+  private readonly tokens: Token[];
   private readonly comments: readonly Comment[];
   private readonly file: string;
   private readonly diagnostics: Diagnostic[];
@@ -134,7 +135,7 @@ class Parser {
     file: string,
     initialDiagnostics: readonly Diagnostic[],
   ) {
-    this.tokens = tokens;
+    this.tokens = [...tokens];
     this.comments = comments;
     this.file = file;
     this.diagnostics = [...initialDiagnostics];
@@ -305,20 +306,67 @@ class Parser {
     return { value: '', span: tok.span };
   }
 
+  private splitClosingAngleIfNeeded(): void {
+    const tok = this.peek();
+    if (tok.kind === 'punct' && (tok.text === '>=' || tok.text === '>>')) {
+      const mid: Position = {
+        line: tok.span.start.line,
+        col: tok.span.start.col + 1,
+        offset: tok.span.start.offset + 1,
+      };
+      const closeTok: Token = {
+        kind: 'punct',
+        text: '>',
+        span: makeSpan(tok.span.start, mid),
+      };
+      const restTok: Token = {
+        kind: 'punct',
+        text: tok.text.slice(1),
+        span: makeSpan(mid, tok.span.end),
+      };
+      this.tokens.splice(this.pos, 1, closeTok, restTok);
+    }
+  }
+
   private expectInt(): IntNode {
     const tok = this.peek();
     if (tok.kind === 'int') {
       this.advance();
       const raw = tok.value ?? tok.text;
-      return { value: Number.parseInt(raw, 10), raw: tok.text, span: tok.span };
+      const val = Number(raw);
+      if (!Number.isSafeInteger(val)) {
+        this.errorAt('E101', tok.span, `Integer literal "${raw}" exceeds safe integer range.`);
+      }
+      return { value: val, raw: tok.text, span: tok.span };
     }
     this.errorAt('E101', tok.span, `Expected integer literal, got ${this.describeToken(tok)}.`);
     return { value: 0, raw: '0', span: tok.span };
   }
 
-  private expectBecause(): StringNode {
+  private expectBecause(): {
+    readonly because: StringNode;
+    readonly decisions?: readonly StringNode[];
+    readonly endPos: Position;
+  } {
     this.expectKw('because');
-    return this.expectString();
+    const because = this.expectString();
+    if (!this.matchPunct('[')) {
+      return { because, endPos: because.span.end };
+    }
+    const openStart = this.prev().span.start;
+    const decisions = this.parseDelimited(']', () => this.expectString(), {
+      trailingComma: true,
+      allowEmpty: true,
+    });
+    const closeTok = this.expectPunct(']');
+    if (decisions.length === 0) {
+      this.errorAt(
+        'E217',
+        makeSpan(openStart, closeTok.span.end),
+        'Decision provenance list after "because" cannot be empty.',
+      );
+    }
+    return { because, decisions, endPos: closeTok.span.end };
   }
 
   /**
@@ -338,17 +386,23 @@ class Parser {
     const trailing = options?.trailingComma ?? true;
     const allowEmpty = options?.allowEmpty ?? true;
     const openEnd = this.prev().span.end;
+    const isAtClose = (): boolean => {
+      if (closePunct === '>') {
+        this.splitClosingAngleIfNeeded();
+      }
+      return this.atPunct(closePunct);
+    };
 
-    while (!this.atPunct(closePunct) && !this.atEof()) {
+    while (!isAtClose() && !this.atEof()) {
       const before = this.pos;
       items.push(parseItem());
       if (this.matchPunct(',')) {
-        if (!trailing && this.atPunct(closePunct)) {
+        if (!trailing && isAtClose()) {
           this.errorAt('E101', this.prev().span, `Unexpected trailing "," before "${closePunct}".`);
           break;
         }
       } else {
-        if (!this.atPunct(closePunct) && !this.atEof()) {
+        if (!isAtClose() && !this.atEof()) {
           const tok = this.peek();
           this.errorAt(
             'E101',
@@ -412,6 +466,9 @@ class Parser {
     const startPos = this.peek().span.start;
 
     const version = this.parseVersionHeader();
+    if (version === null) {
+      return null;
+    }
 
     if (!this.atKw('area')) {
       const tok = this.peek();
@@ -451,7 +508,7 @@ class Parser {
     };
   }
 
-  private parseVersionHeader(): SpecFile['version'] {
+  private parseVersionHeader(): SpecFile['version'] | null {
     const start = this.peek().span.start;
     if (!this.atKw('canon')) {
       const tok = this.peek();
@@ -460,8 +517,10 @@ class Parser {
         tok.span,
         `Expected version header "canon 0.5", got ${this.describeToken(tok)}.`,
       );
-      if (tok.kind === 'ident' && tok.text === 'spec') {
+      if (tok.kind === 'ident' && tok.text === 'spec' && this.peek(1).kind === 'int') {
         this.advance();
+      } else {
+        return null;
       }
     } else {
       this.advance();
@@ -470,11 +529,11 @@ class Parser {
     this.expectPunct('.');
     const minor = this.expectInt();
     const span = makeSpan(start, minor.span.end);
-    if (major.value !== 0 || minor.value !== 5) {
+    if (major.raw !== '0' || minor.raw !== '5') {
       this.errorAt(
         'E103',
         span,
-        `Unsupported spec version ${major.value}.${minor.value}; expected canon 0.5.`,
+        `Unsupported spec version ${major.raw}.${minor.raw}; expected canon 0.5.`,
       );
     }
     return { major: major.value, minor: minor.value, span };
@@ -968,7 +1027,7 @@ class Parser {
     }
 
     const ref = this.parseTypeRef('pascal');
-    if (this.matchKw('in')) {
+    if (!this.atFieldColonAhead() && this.matchKw('in')) {
       this.expectPunct('{');
       const members = this.parseDelimited(
         '}',
@@ -1003,6 +1062,7 @@ class Parser {
         allowEmpty: false,
         emptyMessage: 'Type argument list "<...>" cannot be empty.',
       });
+      this.splitClosingAngleIfNeeded();
       this.expectPunct('>');
     }
 
@@ -1058,7 +1118,7 @@ class Parser {
       byPriority = true;
     }
 
-    const because = this.expectBecause();
+    const becauseRes = this.expectBecause();
 
     if (this.matchPunct('=')) {
       const expr = this.parseExpr(true);
@@ -1068,7 +1128,8 @@ class Parser {
         params,
         returnType,
         byPriority,
-        because,
+        because: becauseRes.because,
+        ...(becauseRes.decisions !== undefined ? { decisions: becauseRes.decisions } : {}),
         body: { kind: 'expr', expr },
         span: makeSpan(start, expr.span.end),
       };
@@ -1114,7 +1175,8 @@ class Parser {
       params,
       returnType,
       byPriority,
-      because,
+      because: becauseRes.because,
+      ...(becauseRes.decisions !== undefined ? { decisions: becauseRes.decisions } : {}),
       body: {
         kind: 'cases',
         skips,
@@ -1129,8 +1191,13 @@ class Parser {
     const start = this.expectKw('skip').span.start;
     this.expectKw('when');
     const condition = this.parseExpr(true);
-    const because = this.expectBecause();
-    return { condition, because, span: makeSpan(start, because.span.end) };
+    const becauseRes = this.expectBecause();
+    return {
+      condition,
+      because: becauseRes.because,
+      ...(becauseRes.decisions !== undefined ? { decisions: becauseRes.decisions } : {}),
+      span: makeSpan(start, becauseRes.endPos),
+    };
   }
 
   private parseGridDecl(): GridDecl {
@@ -1144,7 +1211,7 @@ class Parser {
     }
     this.expectPunct('->');
     const returnType = this.parseTypeExpr();
-    const because = this.expectBecause();
+    const becauseRes = this.expectBecause();
     this.expectPunct('{');
 
     const skips: SkipClause[] = [];
@@ -1221,7 +1288,8 @@ class Parser {
       name,
       params,
       returnType,
-      because,
+      because: becauseRes.because,
+      ...(becauseRes.decisions !== undefined ? { decisions: becauseRes.decisions } : {}),
       skips,
       headerParams,
       outcomeLabel,
@@ -1469,10 +1537,10 @@ class Parser {
       const fStart = this.peek().span.start;
       let mutability: 'static' | 'var' = 'static';
       let explicitMutability = false;
-      if (this.matchKw('static')) {
+      if (!this.atFieldColonAhead() && this.matchKw('static')) {
         mutability = 'static';
         explicitMutability = true;
-      } else if (this.matchKw('var')) {
+      } else if (!this.atFieldColonAhead() && this.matchKw('var')) {
         mutability = 'var';
         explicitMutability = true;
       }
@@ -1534,11 +1602,18 @@ class Parser {
   private parseAssumeDecl(): AssumeDecl {
     const start = this.expectKw('assume').span.start;
     const name = this.expectIdent('snake', 'Assume name');
-    const because = this.expectBecause();
+    const becauseRes = this.expectBecause();
     this.expectPunct('{');
     const expr = this.parseExpr(true);
     const end = this.expectPunct('}').span.end;
-    return { kind: 'AssumeDecl', name, because, expr, span: makeSpan(start, end) };
+    return {
+      kind: 'AssumeDecl',
+      name,
+      because: becauseRes.because,
+      ...(becauseRes.decisions !== undefined ? { decisions: becauseRes.decisions } : {}),
+      expr,
+      span: makeSpan(start, end),
+    };
   }
 
   private parseInvariantDecl(): InvariantDecl {
@@ -1550,11 +1625,19 @@ class Parser {
       this.expectPunct(']');
       inductive = true;
     }
-    const because = this.expectBecause();
+    const becauseRes = this.expectBecause();
     this.expectPunct('{');
     const expr = this.parseExpr(true);
     const end = this.expectPunct('}').span.end;
-    return { kind: 'InvariantDecl', name, inductive, because, expr, span: makeSpan(start, end) };
+    return {
+      kind: 'InvariantDecl',
+      name,
+      inductive,
+      because: becauseRes.because,
+      ...(becauseRes.decisions !== undefined ? { decisions: becauseRes.decisions } : {}),
+      expr,
+      span: makeSpan(start, end),
+    };
   }
 
   private parseActionDecl(): ActionDecl {
@@ -1571,7 +1654,7 @@ class Parser {
     if (this.matchPunct('!')) {
       errorType = this.parseTypeExpr();
     }
-    const because = this.expectBecause();
+    const becauseRes = this.expectBecause();
     this.expectPunct('{');
 
     const requires: Expr[] = [];
@@ -1662,7 +1745,8 @@ class Parser {
       params,
       ...(returnType !== undefined ? { returnType } : {}),
       ...(errorType !== undefined ? { errorType } : {}),
-      because,
+      because: becauseRes.because,
+      ...(becauseRes.decisions !== undefined ? { decisions: becauseRes.decisions } : {}),
       requires,
       lets,
       refuses,
@@ -1785,11 +1869,22 @@ class Parser {
     }
 
     let inductive = false;
+    let seenInductive = false;
     let steps: { min: IntNode; max?: IntNode } | undefined;
+    let seenSteps = false;
     while (this.matchPunct(',')) {
       if (this.matchKw('inductive')) {
+        if (seenInductive) {
+          this.errorAt('E101', this.prev().span, 'Duplicate "inductive" modifier in law declaration.');
+        }
+        seenInductive = true;
         inductive = true;
       } else if (this.matchKw('steps')) {
+        const stepsTok = this.prev();
+        if (seenSteps) {
+          this.errorAt('E101', stepsTok.span, 'Duplicate "steps" modifier in law declaration.');
+        }
+        seenSteps = true;
         const min = this.expectInt();
         let max: IntNode | undefined;
         if (this.matchPunct('..')) {
@@ -1816,7 +1911,7 @@ class Parser {
     }
     this.expectPunct(']');
 
-    const because = this.expectBecause();
+    const becauseRes = this.expectBecause();
     this.expectPunct('{');
 
     const quantifiers: QuantItem[] = [];
@@ -1842,7 +1937,8 @@ class Parser {
       inductive,
       ...(steps !== undefined ? { steps } : {}),
       adapters,
-      because,
+      because: becauseRes.because,
+      ...(becauseRes.decisions !== undefined ? { decisions: becauseRes.decisions } : {}),
       quantifiers,
       ...(where !== undefined ? { where } : {}),
       body,
@@ -1915,7 +2011,7 @@ class Parser {
     const name = this.expectIdent('snake', 'Sweep name');
     this.expectKw('on');
     const target = this.parseSweepQualifiedName('Sweep target');
-    const because = this.expectBecause();
+    const becauseRes = this.expectBecause();
     this.expectPunct('{');
 
     this.expectKw('seeds');
@@ -1946,11 +2042,12 @@ class Parser {
         emptyMessage: 'Sweep "skips" requires at least one axis.',
       });
       this.expectPunct(']');
-      const skBecause = this.expectBecause();
+      const skBecauseRes = this.expectBecause();
       skips.push({
         axes: skAxes,
-        because: skBecause,
-        span: makeSpan(skStart, skBecause.span.end),
+        because: skBecauseRes.because,
+        ...(skBecauseRes.decisions !== undefined ? { decisions: skBecauseRes.decisions } : {}),
+        span: makeSpan(skStart, skBecauseRes.endPos),
       });
     }
 
@@ -1959,7 +2056,8 @@ class Parser {
       this.expectPunct('[');
       mustStay = this.parseDelimited(']', () => this.expectString(), {
         trailingComma: true,
-        allowEmpty: true,
+        allowEmpty: false,
+        emptyMessage: 'Sweep "must_stay" requires at least one string.',
       });
       this.expectPunct(']');
     }
@@ -1980,7 +2078,8 @@ class Parser {
       kind: 'SweepDecl',
       name,
       target,
-      because,
+      because: becauseRes.because,
+      ...(becauseRes.decisions !== undefined ? { decisions: becauseRes.decisions } : {}),
       seeds,
       axes,
       skips,
@@ -1994,7 +2093,7 @@ class Parser {
   private parseExampleDecl(): ExampleDecl {
     const start = this.expectKw('example').span.start;
     const name = this.expectString();
-    const because = this.expectBecause();
+    const becauseRes = this.expectBecause();
     this.expectPunct('{');
 
     const givens: GivenStmt[] = [];
@@ -2121,7 +2220,8 @@ class Parser {
     return {
       kind: 'ExampleDecl',
       name,
-      because,
+      because: becauseRes.because,
+      ...(becauseRes.decisions !== undefined ? { decisions: becauseRes.decisions } : {}),
       givens,
       stmts,
       span: makeSpan(start, end),
@@ -2210,32 +2310,17 @@ class Parser {
       };
     }
 
-    if (this.atKw('all') || this.atKw('exists')) {
-      const qTok = this.advance();
-      const quantifier = qTok.text as 'all' | 'exists';
-      this.expectPunct('(');
-      const item = this.expectIdent('snake', 'Quantifier variable');
-      this.expectKw('in');
-      const iter = this.parseExpr(true);
-      this.expectPunct(':');
-      const body = this.parseExpr(true);
-      const end = this.expectPunct(')').span.end;
-      return {
-        kind: 'quantified',
-        quantifier,
-        item,
-        iter,
-        body,
-        span: makeSpan(qTok.span.start, end),
-      };
-    }
-
     return this.parseImplies(true);
+  }
+
+  private atFieldColonAhead(offset = 1): boolean {
+    const next = this.peek(offset);
+    return next.kind === 'punct' && next.text === ':';
   }
 
   private parseImplies(allowBrace: boolean): Expr {
     const left = this.parseOr(allowBrace);
-    if (this.matchKw('implies')) {
+    if (!this.atFieldColonAhead() && this.matchKw('implies')) {
       const right = this.parseImplies(allowBrace);
       return {
         kind: 'binary',
@@ -2251,14 +2336,14 @@ class Parser {
   private parseOr(allowBrace: boolean): Expr {
     return this.parseLeftAssoc(
       () => this.parseAnd(allowBrace),
-      () => (this.matchKw('or') ? 'or' : undefined),
+      () => (!this.atFieldColonAhead() && this.matchKw('or') ? 'or' : undefined),
     );
   }
 
   private parseAnd(allowBrace: boolean): Expr {
     return this.parseLeftAssoc(
       () => this.parseLabeledNot(allowBrace),
-      () => (this.matchKw('and') ? 'and' : undefined),
+      () => (!this.atFieldColonAhead() && this.matchKw('and') ? 'and' : undefined),
     );
   }
 
@@ -2301,8 +2386,8 @@ class Parser {
     else if (this.matchPunct('<=')) op = '<=';
     else if (this.matchPunct('>')) op = '>';
     else if (this.matchPunct('>=')) op = '>=';
-    else if (this.matchKw('in')) op = 'in';
-    else if (this.atKw('not') && this.atKw('in', 1)) {
+    else if (!this.atFieldColonAhead() && this.matchKw('in')) op = 'in';
+    else if (this.atKw('not') && this.atKw('in', 1) && !this.atFieldColonAhead(2)) {
       this.advance();
       this.advance();
       op = 'not in';
@@ -2325,7 +2410,7 @@ class Parser {
     return this.parseLeftAssoc(
       () => this.parseRange(allowBrace),
       () => {
-        if (this.atKw('union') || this.atKw('inter') || this.atKw('diff')) {
+        if ((this.atKw('union') || this.atKw('inter') || this.atKw('diff')) && !this.atFieldColonAhead()) {
           return this.advance().text as 'union' | 'inter' | 'diff';
         }
         return undefined;
@@ -2364,7 +2449,7 @@ class Parser {
     return this.parseLeftAssoc(
       () => this.parseUnary(allowBrace),
       () => {
-        if (this.atPunct('*') || this.atKw('div') || this.atKw('mod')) {
+        if (this.atPunct('*') || ((this.atKw('div') || this.atKw('mod')) && !this.atFieldColonAhead())) {
           return this.advance().text as '*' | 'div' | 'mod';
         }
         return undefined;
@@ -2406,7 +2491,7 @@ class Parser {
           args,
           span: makeSpan(expr.span.start, end),
         };
-      } else if (allowBrace && this.matchKw('with')) {
+      } else if (allowBrace && !this.atFieldColonAhead() && this.matchKw('with')) {
         this.expectPunct('{');
         const fields = this.parseDelimited('}', () => this.parseFieldInit(), {
           trailingComma: true,
@@ -2489,6 +2574,26 @@ class Parser {
         name: tok.text,
         args,
         span: makeSpan(tok.span.start, end),
+      };
+    }
+
+    if (this.atKw('all') || this.atKw('exists')) {
+      const qTok = this.advance();
+      const quantifier = qTok.text as 'all' | 'exists';
+      this.expectPunct('(');
+      const item = this.expectIdent('snake', 'Quantifier variable');
+      this.expectKw('in');
+      const iter = this.parseExpr(true);
+      this.expectPunct(':');
+      const body = this.parseExpr(true);
+      const end = this.expectPunct(')').span.end;
+      return {
+        kind: 'quantified',
+        quantifier,
+        item,
+        iter,
+        body,
+        span: makeSpan(qTok.span.start, end),
       };
     }
 

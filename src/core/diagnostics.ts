@@ -64,6 +64,8 @@ export type DiagnosticCode =
   | 'E408'
   | 'W409'
   | 'E410'
+  | 'W411'
+  | 'W412'
   | 'E501'
   | 'E502'
   | 'W503'
@@ -74,11 +76,17 @@ export type DiagnosticCode =
   | 'E508'
   | 'E509'
   | 'E510'
+  | 'E511'
+  | 'E512'
+  | 'E513'
+  | 'W514'
   | 'E601'
   | 'E602'
   | 'E603'
   | 'E604'
-  | 'W605';
+  | 'W605'
+  | 'E701'
+  | 'W702';
 
 export interface Diagnostic {
   readonly code: DiagnosticCode;

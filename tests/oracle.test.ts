@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import * as fc from 'fast-check';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
@@ -21,7 +22,7 @@ const TSC_JS = join(process.cwd(), 'node_modules', 'typescript', 'bin', 'tsc');
 function runStrictTsc(paths: readonly string[]): void {
   const tsc = Bun.spawnSync({
     cmd: [
-      'bun',
+      process.execPath,
       TSC_JS,
       '--noEmit',
       '--strict',
@@ -44,9 +45,9 @@ function runStrictTsc(paths: readonly string[]): void {
 }
 
 function makeTempTestDir(prefix: string): string {
-  const base = join(process.cwd(), `.tmp-${prefix}-${Math.random().toString(36).slice(2, 10)}`);
-  mkdirSync(base, { recursive: true });
-  return base;
+  const dir = mkdtempSync(join(tmpdir(), `canon-${prefix}-`));
+  symlinkSync(join(process.cwd(), 'node_modules'), join(dir, 'node_modules'), 'dir');
+  return dir;
 }
 
 describe('Phase 4 runtime examples (E401, E402, E405, E407)', () => {
@@ -115,12 +116,47 @@ example "unexpected refusal" because "Expects ok but refuses." {
     expect(failStepOk.diagnostics.some((d) => d.code === 'E402')).toBe(true);
   });
 
+  test('E401 vs E402: example step eval_error emits E401 while failed requires emits E402', () => {
+    const evalErrStep = checkSource(`canon 0.5
+area sample
+state { n: Int = 0 }
+action div_step() -> Int because "Passes requires then aborts with division by zero." {
+  requires state.n >= 0
+  let q = 1 div state.n
+  return q
+}
+example "step aborts on eval_error" because "Division by zero inside step must emit E401, not E402." {
+  step v = div_step()
+  expect v == 0
+}
+`);
+    expect(evalErrStep.diagnostics.some((d) => d.code === 'E401')).toBe(true);
+    expect(evalErrStep.diagnostics.some((d) => d.code === 'E402')).toBe(false);
+
+    const disabledStep = checkSource(`canon 0.5
+area sample
+state { n: Int = 0 }
+action guarded_div() -> Int because "Fails requires when state.n == 0." {
+  requires state.n > 0
+  let q = 1 div state.n
+  return q
+}
+example "step fails requires" because "Disabled step must still emit E402." {
+  step v = guarded_div()
+  expect v == 0
+}
+`);
+    expect(disabledStep.diagnostics.some((d) => d.code === 'E402')).toBe(true);
+    expect(disabledStep.diagnostics.some((d) => d.code === 'E401')).toBe(false);
+  });
+
   test('E405: detects unreachable actions via bounded BFS', () => {
     const dead = checkSource(`canon 0.5
 area sample
-state { x: Int = 0 }
+state { x: Int(min: 0, max: 1) = 0 }
 action alive() because "Reachable action." {
-  state.x := state.x + 1
+  requires state.x == 0
+  state.x := 1
 }
 action dead_one() because "Impossible precondition." {
   requires state.x < 0
@@ -385,7 +421,7 @@ law sticky_hist [reachable]
       // UTF-32 code point order & entity handle numeric ordering
       expect(mod.compareCodePoints('\u{E000}', '\u{1F600}')).toBeLessThan(0);
       expect(mod.canonCompare('Job#1', 'Job#2')).toBeLessThan(0);
-      expect(mod.canonCompare('Job#2', 'Job#10')).toBeLessThan(0);
+      expect(mod.compareHandles('Job#2', 'Job#10')).toBeLessThan(0);
       expect(JSON.parse(mod.serializeCanonJson({ count: 42n, ok: true }))).toEqual({
         count: { $int: '42' },
         ok: true,
@@ -434,7 +470,7 @@ law sticky_hist [reachable]
     try {
       const okProc = Bun.spawnSync({
         cmd: [
-          'bun',
+          process.execPath,
           'src/cli/index.ts',
           'codegen',
           '--out-dir',
@@ -449,7 +485,7 @@ law sticky_hist [reachable]
       expect(existsSync(join(tmpDir, 'routing.oracle.gen.ts'))).toBe(true);
 
       const badUsage = Bun.spawnSync({
-        cmd: ['bun', 'src/cli/index.ts', 'codegen', '--out-dir'],
+        cmd: [process.execPath, 'src/cli/index.ts', 'codegen', '--out-dir'],
         cwd: process.cwd(),
       });
       expect(badUsage.exitCode).toBe(2);
@@ -514,7 +550,7 @@ action drop_row(r: Row) because "Destroys a Row without tainting String fields o
 
       // Bug 3: exact string equality & UTF-32 string ordering vs handle ordering
       expect(mod.canonEq('Row#01', 'Row#1')).toBe(false);
-      expect(mod.canonCompare('Row#2', 'Row#10')).toBeLessThan(0);
+      expect(mod.canonCompare('Row#2', 'Row#10')).toBeGreaterThan(0);
       expect(mod.compareHandles('Row#2', 'Row#10')).toBeLessThan(0);
       expect(mod.compareCodePoints('Alpha', 'Ticket#2')).toBeLessThan(0);
       const arbSetStr = mod.canonSort(['Ticket#2', 'Alpha'], mod.compareCodePoints);
@@ -632,6 +668,345 @@ law closed_quant [reachable] because "Quantifies inside once() so state formula 
       const outFile = join(tmpDir, 'bug56.oracle.gen.ts');
       writeFileSync(outFile, code, 'utf8');
       runStrictTsc([outFile]);
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }, 15_000);
+});
+
+describe('Full-repo Audit Phase 3–4 HIGH fixes (#21, #23–#30)', () => {
+  test('#21, #23, #24: given EvalAbortError -> E401, errored actions not E405, 8-enum action reachable, and W411 on binds fn example', () => {
+    const spec = `canon 0.5
+area rt_audit
+  binds fn ext(x: Int) -> Int = "./ext.ts"::ext
+
+enum Eight = e1 | e2 | e3 | e4 | e5 | e6 | e7 | e8
+
+record DivBox {
+  n: Int
+}
+
+state {
+  denom: Int = 0
+}
+
+action only_eighth(k: Eight) because "Needs 8th variant beyond old 6-cap." {
+  requires k == e8
+  state.denom := 1
+}
+
+action div_action() because "Passes requires then fails with div-by-zero; must NOT trigger E405." {
+  requires true
+  let x = 1 div state.denom
+}
+
+example "given div by zero emits E401" because "Must not crash canon check." {
+  given b: DivBox { n: 1 div 0 }
+  expect b.n == 0
+}
+
+example "uses binds fn emits W411" because "Must warn instead of silently passing." {
+  let y = ext(1)
+  expect y == 2
+}
+`;
+    const res = checkSource(spec, 'rt_audit.canon');
+    const codes = res.diagnostics.map((d) => d.code);
+    expect(codes).toContain('E401');
+    expect(codes).toContain('W411');
+    expect(codes).not.toContain('E405');
+  });
+
+  test('#25–#30: nested Option<Option<Int>>/Option<Unit>, declaration-order & string ordering, reachable Int law, identifier collisions, == bounds, and entity arbitraries', async () => {
+    const spec = `canon 0.5
+area cg_audit
+
+enum Kind = second | first
+
+record OrderRec {
+  z_text: String
+  a_kind: Kind
+}
+
+type Record = Int where self >= 5 and self == 10
+type Contradict = Int where self >= 10 and self <= 5
+
+entity Box bound 2 {
+  var tag: String
+}
+
+record BoxHolder {
+  box: Box
+}
+
+rule fc(x: Int) -> Int because "Reserved identifier fc collides with fast-check import if unguarded." = x
+rule eval(x: Int) -> Int because "Reserved strict identifier eval." = x
+
+rule opt_distinguish(x: Option<Int?>) -> Int because "Nested Option<Option<Int>> preserves none vs some(none)."
+  = match x {
+    | none => 0
+    | some(none) => 1
+    | some(some(let n)) => n + 10
+  }
+
+rule opt_unit(x: Option<Unit>) -> Int because "Option<Unit> distinguishes none from some(())."
+  = match x {
+    | none => 0
+    | some(_) => 1
+  }
+
+rule sort_plain_str(s: Set<String>) -> Set<String> because "Plain strings never use handle numeric heuristics." = s
+
+action mk() -> Box because "Creates a Box." {
+  let b = create Box { tag: "Hold#10" }
+  return b
+}
+
+law falsifiable_int [reachable] because "Must evaluate unenumerable Int quantifier via fc.sample." {
+  for any x: Int:
+    x < 0 implies x != x
+}
+`;
+    const checked = checkSource(spec, 'cg_audit.canon');
+    const errors = checked.diagnostics.filter((d) => d.severity === 'error');
+    expect(errors).toEqual([]);
+
+    const tmpDir = makeTempTestDir('oracle-cg-audit');
+    try {
+      const code = generateOracleCode(checked.program.areas.get('cg_audit')!, checked.program);
+      const outFile = join(tmpDir, 'cg_audit.oracle.gen.ts');
+      writeFileSync(outFile, code, 'utf8');
+      runStrictTsc([outFile]);
+
+      const mod = await import(pathToFileURL(outFile).href);
+
+      // #25 Nested Option & Option<Unit>
+      expect(mod.opt_distinguish(mod.canonNone())).toBe(0n);
+      expect(mod.opt_distinguish(mod.canonSome(null))).toBe(1n);
+      expect(mod.opt_distinguish(mod.canonSome(5n))).toBe(15n);
+      expect(mod.opt_distinguish(mod.canonNone()) === mod.opt_distinguish(mod.canonSome(null))).toBe(false);
+      expect(mod.opt_unit(mod.canonNone())).toBe(0n);
+      expect(mod.opt_unit(mod.canonSome(undefined))).toBe(1n);
+
+      // #26 Plain String "Hold#10" < "Hold#2" and declaration-order record comparator
+      expect(mod.canonSort(['Hold#2', 'Hold#10'], mod.compareCodePoints)).toEqual(['Hold#10', 'Hold#2']);
+      expect(
+        mod.canonCompare({ z_text: 'a', a_kind: 'second' }, { z_text: 'b', a_kind: 'first' }),
+      ).toBeLessThan(0);
+
+      // #27 Reachable Int law executes and falsifies rather than skipping vacuously
+      const s0 = mod.createInitialState();
+      const lawFail = mod.checkInitialLaws(s0, mod.initLawMemory(s0));
+      expect(lawFail).not.toBeNull();
+      expect(lawFail.law).toBe('falsifiable_int');
+
+      // #28 Reserved exports work cleanly
+      expect(mod.Spec_fc(3n)).toBe(3n);
+      expect(mod.Spec_eval(4n)).toBe(4n);
+
+      // #29 Tightened Record arbitrary (=10) & unsat Contradict does not throw Minimum > Maximum on fc.bigInt
+      const recSample = mod.arbitraries.Record();
+      expect(recSample).toBeDefined();
+      expect(() => mod.arbitraries.Contradict()).not.toThrow();
+
+      // #30 BoxHolder arbitrary accepts active state containing Box handles without throwing
+      const s1 = mod.stepAction(s0, { action: 'mk', args: {} }).nextState;
+      const holderArb = mod.arbitraries.BoxHolder(s1);
+      expect(holderArb).toBeDefined();
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }, 15_000);
+});
+
+describe('Codegen HIGH #1–#5 & MEDIUM fixes', () => {
+  test('HIGH #1, #2, #4, #5 & MEDIUMs: unsat Int law, unwrap_or(none, ...), unrefined aliases + Extract, branded Option compare, empty pool arbActionCall, atom defaults, create/let refinements', async () => {
+    const spec = `canon 0.5
+area cg_fixes
+
+enum Color = red | blue
+  subset Primary = red | blue
+type PosInt = Int where self >= 1 and self <= 5
+type EmptyInt = Int where self >= 10 and self <= 5
+
+record Extract {
+  tag: String
+  name: String
+}
+
+type EvalCtx = Int
+type AliasRec = Extract
+type AliasColor = Color
+
+atom Slot bound 3 {
+  flag: Bool
+  color: Color
+  prim: Primary
+  n: Int(range: 2..4)
+  code: String(len: 3..4, alphabet: digits)
+  pos: PosInt
+}
+
+entity Box bound 2 {
+  var count: PosInt
+}
+
+rule u_nested() -> Option<Int>
+  because "unwrap_or(none, some(1)) on nested Option compiles and returns some(1)."
+  = unwrap_or(none, some(1))
+
+rule u_unit() -> Unit
+  because "unwrap_or(none, unit) on Option<Unit> compiles and returns unit."
+  = unwrap_or(none, unit)
+
+rule u_some_none(x: Option<Option<Int>>) -> Option<Int>
+  because "unwrap_or(x, some(2)) on nested Option<Option<Int>> preserves some(none)."
+  = unwrap_or(x, some(2))
+
+action accept_opt_box(b: Box?) -> Bool
+  because "Accepts optional Box even when Box pool is empty."
+{
+  return match b {
+    | none => false
+    | some(_) => true
+  }
+}
+
+action accept_list_box(bs: List<Box>) -> Int
+  because "Accepts List<Box> even when Box pool is empty."
+{
+  return len(bs)
+}
+
+action bad_create(flag: Bool) -> Box
+  because "Creates Box with possibly invalid PosInt field."
+{
+  let b = create Box { count: if flag then 1 else 0 }
+  return b
+}
+
+action bad_let(flag: Bool) -> Int
+  because "Checks let PosInt refinement in both stepAction and canRunAction."
+{
+  let x: PosInt = if flag then 1 else 0
+  return x
+}
+
+law unsat_domain_no_hang [reachable]
+  because "Unsatisfiable Int quantifier must terminate immediately rather than hang."
+{
+  for any x: EmptyInt:
+    x > 0
+}
+`;
+    const checked = checkSource(spec, 'cg_fixes.canon');
+    const errors = checked.diagnostics.filter((d) => d.severity === 'error');
+    expect(errors).toEqual([]);
+
+    const tmpDir = makeTempTestDir('oracle-cg-fixes');
+    try {
+      const code = generateOracleCode(checked.program.areas.get('cg_fixes')!, checked.program);
+      const outFile = join(tmpDir, 'cg_fixes.oracle.gen.ts');
+      writeFileSync(outFile, code, 'utf8');
+      runStrictTsc([outFile]);
+
+      const mod = await import(pathToFileURL(outFile).href);
+
+      // HIGH #1: unsat Int domain does not hang checkInitialLaws and throws immediately when sampled directly
+      const s0 = mod.createInitialState();
+      expect(mod.checkInitialLaws(s0, mod.initLawMemory(s0))).toBeNull();
+      expect(() => fc.sample(mod.arbitraries.EmptyInt(), { numRuns: 1, seed: 1 })).toThrow(
+        'Unsatisfiable Int refinement domain',
+      );
+
+      // HIGH #2: unwrap_or(none, some(1)) & unwrap_or(none, unit)
+      expect(mod.u_nested()).toBe(1n);
+      expect(mod.u_unit()).toBeUndefined();
+      expect(mod.u_some_none(mod.canonSome(null))).toBeNull();
+      expect(mod.u_some_none(mod.canonNone())).toBe(2n);
+
+      // HIGH #4: unrefined aliases & Extract collision guard
+      expect(fc.sample(mod.arbitraries.EvalCtx(), { numRuns: 2, seed: 1 }).length).toBe(2);
+      expect(fc.sample(mod.arbitraries.AliasRec(), { numRuns: 2, seed: 1 }).length).toBe(2);
+      expect(fc.sample(mod.arbitraries.AliasColor(), { numRuns: 2, seed: 1 }).length).toBe(2);
+
+      // HIGH #5: canonCompare does not confuse { tag: 'none', name } records with CanonOption
+      expect(mod.canonCompare({ tag: 'none', name: 'a' }, { tag: 'none', name: 'b' })).toBeLessThan(0);
+      expect(mod.canonCompare(mod.canonNone(), mod.canonSome(1n))).toBeLessThan(0);
+      expect(JSON.parse(mod.serializeCanonJson(mod.canonSome(1n)))).toEqual({
+        tag: 'some',
+        value: { $int: '1' },
+      });
+
+      // MEDIUM: atom default field initialization cycles/satisfies refinements
+      expect(s0.atomFields.Slot.get('Slot#1')).toEqual({
+        flag: false,
+        color: 'red',
+        prim: 'red',
+        n: 2n,
+        code: '000',
+        pos: 1n,
+      });
+      expect(s0.atomFields.Slot.get('Slot#2')).toEqual({
+        flag: true,
+        color: 'blue',
+        prim: 'blue',
+        n: 3n,
+        code: '000',
+        pos: 2n,
+      });
+      expect(s0.atomFields.Slot.get('Slot#3')).toEqual({
+        flag: false,
+        color: 'red',
+        prim: 'red',
+        n: 4n,
+        code: '000',
+        pos: 3n,
+      });
+
+      // MEDIUM: empty entity pool guards in arbActionCall & arbitraries
+      expect(() => mod.arbitraries.Box(s0)).not.toThrow();
+      expect(() => fc.sample(mod.arbitraries.Box(s0), { numRuns: 1, seed: 1 })).toThrow('Empty entity pool Box');
+      const sampledCalls = fc.sample(mod.arbActionCall(s0), { numRuns: 20, seed: 7 }) as { action: string }[];
+      expect(sampledCalls.length).toBe(20);
+      expect(sampledCalls.some((c) => c.action === 'accept_opt_box')).toBe(true);
+      expect(sampledCalls.some((c) => c.action === 'accept_list_box')).toBe(true);
+
+      // MEDIUM: create field refinement failure & canRunAction not swallowing let SpecRefinementError
+      expect(() => mod.stepAction(s0, { action: 'bad_create', args: { flag: false } })).toThrow(mod.SpecRefinementError);
+      expect(() => mod.canRunAction(s0, { action: 'bad_create', args: { flag: false } })).toThrow(mod.SpecRefinementError);
+      expect(() => mod.stepAction(s0, { action: 'bad_let', args: { flag: false } })).toThrow(mod.SpecRefinementError);
+      expect(() => mod.canRunAction(s0, { action: 'bad_let', args: { flag: false } })).toThrow(mod.SpecRefinementError);
+      expect(mod.canRunAction(s0, { action: 'bad_let', args: { flag: true } })).toBe(true);
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }, 15_000);
+
+  test('HIGH #3: unenumerable [reachable] law body exceptions propagate instead of passing vacuously', async () => {
+    const spec = `canon 0.5
+area cg_divzero
+
+law div_zero_in_body [reachable]
+  because "Division by zero inside law body must throw, not pass vacuously."
+{
+  for any x: Int:
+    (1 div 0) == 0
+}
+`;
+    const checked = checkSource(spec, 'cg_divzero.canon');
+    expect(checked.diagnostics).toEqual([]);
+
+    const tmpDir = makeTempTestDir('oracle-cg-divzero');
+    try {
+      const code = generateOracleCode(checked.program.areas.get('cg_divzero')!, checked.program);
+      const outFile = join(tmpDir, 'cg_divzero.oracle.gen.ts');
+      writeFileSync(outFile, code, 'utf8');
+      runStrictTsc([outFile]);
+
+      const mod = await import(pathToFileURL(outFile).href);
+      const s0 = mod.createInitialState();
+      expect(() => mod.checkInitialLaws(s0, mod.initLawMemory(s0))).toThrow('Integer division by zero');
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
     }

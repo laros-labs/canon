@@ -806,7 +806,7 @@ export function evalPureExpr(
     nextEnv: ReadonlyMap<string, CanonValue> = env,
     hint?: SemType,
   ): CanonValue =>
-    evalPureExpr(e, nextEnv, area, program, selfVal, depth + 1, hint, stateReader);
+    evalPureExpr(e, nextEnv, area, program, selfVal, depth, hint, stateReader);
 
   switch (expr.kind) {
     case 'unit':
@@ -990,7 +990,7 @@ export function evalPureExpr(
     }
 
     case 'binary':
-      return evalBinaryExpr(expr, env, area, program, selfVal, depth + 1, stateReader);
+      return evalBinaryExpr(expr, env, area, program, selfVal, depth, stateReader);
 
     case 'quantified': {
       const iterVal = ev(expr.iter);
@@ -1051,7 +1051,7 @@ export function evalPureExpr(
         area,
         program,
         selfVal,
-        depth + 1,
+        depth,
         expectedHint,
         stateReader,
       );
@@ -1089,7 +1089,7 @@ export function evalPureExpr(
             area,
             program,
             selfVal,
-            depth + 1,
+            depth,
             expectedHint,
             stateReader,
           );
@@ -1149,7 +1149,7 @@ function evalOutcome(
   if (outcome.kind === 'hole') {
     throw new EvalAbortError('Unresolved question hole "?" cannot be evaluated.');
   }
-  return evalPureExpr(outcome.expr, env, area, program, undefined, depth + 1, undefined, stateReader);
+  return evalPureExpr(outcome.expr, env, area, program, undefined, depth, undefined, stateReader);
 }
 
 function evalPureRuleBody(
@@ -1160,6 +1160,9 @@ function evalPureRuleBody(
   depth: number,
   stateReader?: StateReaderHooks,
 ): CanonValue {
+  if (depth > 256) {
+    throw new EvalAbortError('Maximum evaluation recursion depth exceeded.');
+  }
   if (entry.decl.body.kind === 'expr') {
     return evalPureExpr(
       entry.decl.body.expr,
@@ -1167,7 +1170,7 @@ function evalPureRuleBody(
       area,
       program,
       undefined,
-      depth + 1,
+      depth,
       undefined,
       stateReader,
     );
@@ -1179,7 +1182,7 @@ function evalPureRuleBody(
       area,
       program,
       undefined,
-      depth + 1,
+      depth,
       undefined,
       stateReader,
     );
@@ -1194,16 +1197,16 @@ function evalPureRuleBody(
       area,
       program,
       undefined,
-      depth + 1,
+      depth,
       undefined,
       stateReader,
     );
     if (cond.kind === 'bool' && cond.value) {
-      return evalOutcome(wh.outcome, env, area, program, depth + 1, stateReader);
+      return evalOutcome(wh.outcome, env, area, program, depth, stateReader);
     }
   }
   if (entry.decl.body.otherwise !== undefined) {
-    return evalOutcome(entry.decl.body.otherwise, env, area, program, depth + 1, stateReader);
+    return evalOutcome(entry.decl.body.otherwise, env, area, program, depth, stateReader);
   }
   throw new EvalAbortError(`Rule "${entry.name}" had no matching clause.`);
 }
@@ -1217,6 +1220,9 @@ function evalPureGrid(
   depth: number,
   stateReader?: StateReaderHooks,
 ): CanonValue {
+  if (depth > 256) {
+    throw new EvalAbortError('Maximum evaluation recursion depth exceeded.');
+  }
   for (const sk of entry.decl.skips) {
     const skipped = evalPureExpr(
       sk.condition,
@@ -1224,7 +1230,7 @@ function evalPureGrid(
       area,
       program,
       undefined,
-      depth + 1,
+      depth,
       undefined,
       stateReader,
     );
@@ -1234,7 +1240,7 @@ function evalPureGrid(
   }
   for (const row of entry.decl.rows) {
     if (row.patterns.every((p, i) => matchPattern(p, argVals[i]!, area, program) !== null)) {
-      return evalOutcome(row.outcome, env, area, program, depth + 1, stateReader);
+      return evalOutcome(row.outcome, env, area, program, depth, stateReader);
     }
   }
   throw new EvalAbortError(`Grid "${entry.name}" had no matching row.`);

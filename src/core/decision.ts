@@ -9,7 +9,7 @@ import {
   matchPattern,
   type CanonValue,
 } from './evaluator.ts';
-import type { SemType } from './types.ts';
+import { formatSemType, type SemType } from './types.ts';
 
 export const MAX_PRODUCT_DOMAIN = 65_536;
 const MAX_WITNESS_SAMPLES = 5;
@@ -187,8 +187,8 @@ function checkGridDecision(
             diags,
             'E306',
             area.file,
-            decl.skips[i]!.span,
-            `Cannot decide grid skip condition: ${e.message}`,
+            decl.skips[i]!.condition.span,
+            `Cannot decide grid "${decl.name.name}" skip condition on ${formatTupleWitness(paramNames, tuple)}: ${e.message}`,
             { area: area.areaName },
           );
           aborted = true;
@@ -382,8 +382,8 @@ function checkRuleDecision(
             diags,
             'E306',
             area.file,
-            decl.name.span,
-            `Cannot statically decide rule "${decl.name.name}": ${e.message}`,
+            body.skips[i]!.condition.span,
+            `Cannot statically decide rule "${decl.name.name}" on ${formatTupleWitness(paramNames, tuple)}: ${e.message}`,
             { area: area.areaName },
           );
           aborted = true;
@@ -410,8 +410,8 @@ function checkRuleDecision(
               diags,
               'E306',
               area.file,
-              decl.name.span,
-              `Cannot statically decide rule "${decl.name.name}": ${e.message}`,
+              body.whens[wIdx]!.condition.span,
+              `Cannot statically decide rule "${decl.name.name}" on ${formatTupleWitness(paramNames, tuple)}: ${e.message}`,
               { area: area.areaName },
             );
             aborted = true;
@@ -448,8 +448,8 @@ function checkRuleDecision(
             diags,
             'E306',
             area.file,
-            decl.name.span,
-            `Cannot statically decide rule "${decl.name.name}": ${e.message}`,
+            body.whens[wIdx]!.condition.span,
+            `Cannot statically decide rule "${decl.name.name}" on ${formatTupleWitness(paramNames, tuple)}: ${e.message}`,
             { area: area.areaName },
           );
           aborted = true;
@@ -559,7 +559,25 @@ function checkMatchDecision(
     allowOpaqueLeaf: true,
     maxSize: MAX_PRODUCT_DOMAIN,
   });
-  if (domain === null || domain.length === 0) return;
+  if (domain === null) {
+    const lastArm = expr.arms[expr.arms.length - 1];
+    const hasCatchAll =
+      expr.byPriority &&
+      lastArm !== undefined &&
+      (lastArm.pattern.kind === 'wildcard' ||
+        (lastArm.pattern.kind === 'binder' && lastArm.pattern.subset === undefined));
+    if (!hasCatchAll) {
+      addDiag(
+        diags,
+        'E306',
+        area.file,
+        expr.span,
+        `Non-finite match scrutinee (${formatSemType(scrutineeType)}) cannot be exhaustively verified; use "match by priority" with a trailing "_" arm.`,
+        { area: area.areaName },
+      );
+    }
+    return;
+  }
 
   const armHits = new Array<number>(expr.arms.length).fill(0);
   let uncoveredCount = 0;

@@ -186,6 +186,7 @@ export function checkBecause(
   file: string,
   areaName: string,
   diags: Diagnostic[],
+  decisions?: readonly StringNode[],
 ): void {
   const trimmed = because.value.trim();
   if (trimmed.length === 0) {
@@ -206,6 +207,34 @@ export function checkBecause(
       `Rationale ("because") for "${contextName}" is too short ("${trimmed}"); state why this rule or property exists.`,
       { area: areaName },
     );
+  }
+
+  if (decisions !== undefined) {
+    const seen = new Set<string>();
+    for (const d of decisions) {
+      const id = d.value.trim();
+      if (id.length === 0) {
+        addDiag(
+          diags,
+          'E217',
+          file,
+          d.span,
+          `Decision reference inside "because [...]" for "${contextName}" cannot be empty.`,
+          { area: areaName },
+        );
+      } else if (seen.has(id)) {
+        addDiag(
+          diags,
+          'E217',
+          file,
+          d.span,
+          `Duplicate decision reference "${id}" on "${contextName}".`,
+          { area: areaName },
+        );
+      } else {
+        seen.add(id);
+      }
+    }
   }
 }
 

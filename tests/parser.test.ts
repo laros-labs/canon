@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { main as cliMain } from '../src/cli/index.ts';
+import { main as cliMain, mainAsync } from '../src/cli/index.ts';
 import { parse } from '../src/core/index.ts';
 
 const ROOT = join(import.meta.dir, '..');
@@ -309,10 +309,18 @@ describe('parser error codes and infinite-loop resistance', () => {
 });
 
 describe('CLI exit codes and atomic fmt', () => {
-  it('returns 0 on valid check and fmt --check, 2 on bad usage', () => {
+  it('returns 0 on valid check and fmt --check, 2 on bad usage', async () => {
     const payments = join(ROOT, 'examples/payments.canon');
     const routing = join(ROOT, 'examples/routing.canon');
-    expect(cliMain(['check', payments, routing])).toBe(0);
+    const dir = mkdtempSync(join(tmpdir(), 'canon-cli-sync-'));
+    try {
+      const plainSpec = join(dir, 'plain.canon');
+      writeFileSync(plainSpec, 'canon 0.5\n\narea plain\n\nrule id(x: Int) -> Int because "Id." = x\n', 'utf8');
+      expect(cliMain(['check', plainSpec])).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    expect(await mainAsync(['check', payments])).toBe(0);
     expect(cliMain(['fmt', '--check', payments, routing])).toBe(0);
     expect(cliMain(['unknown'])).toBe(2);
     expect(cliMain(['check'])).toBe(2);
@@ -333,5 +341,228 @@ describe('CLI exit codes and atomic fmt', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('Because decision provenance refs', () => {
+  it('parses optional bracketed decision IDs with trailing comma across all 10 Because sites', () => {
+    const src = `canon 0.5
+area sample
+
+enum Mode = fast | safe
+atom Item bound 2 {
+  v: Mode
+}
+state {
+  count: Int = 0
+}
+assume s_ok because "Positive count." ["ADR-01"] {
+  state.count >= 0
+}
+invariant non_neg [inductive] because "Never negative." ["d_01", "ADR-02",] {
+  state.count >= 0
+}
+rule pick(m: Mode) -> Int because "Maps mode." ["d_03"] {
+  skip when m == fast because "Fast skipped." ["d_11"]
+  when m == safe => 2
+}
+grid table(m: Mode) -> Int because "Grid check." ["d_04", "ADR-05"] {
+  | m    | => out |
+  | fast | => 1   |
+  | safe | => 2   |
+}
+action bump(m: Mode) -> Int ! Mode because "Updates count." ["d_06"] {
+  state.count := state.count + 1
+  return state.count
+}
+law stay_safe [pure] because "Safe returns 2." ["d_07"] {
+  pick(safe) == 2
+}
+rule norm(s: String) -> String because "Identity." = s
+sweep sweep_norm on norm because "Sweep all." ["d_08"] {
+  seeds ["a"]
+  axes [letter_case]
+  skips [languages] because "Skip lang." ["d_09"]
+  must_stay ["b"]
+  expect (seed, variant, out): true
+}
+example "ex1" because "Example check." ["d_10"] {
+  given m = fast
+  step r = bump(m)
+  expect true
+}
+`;
+    const res = parse(src, 'sample.canon');
+    expect(res.diagnostics).toHaveLength(0);
+    expect(res.ast).not.toBeNull();
+    const decls = res.ast!.decls;
+    const assume = decls.find((d) => d.kind === 'AssumeDecl');
+    const inv = decls.find((d) => d.kind === 'InvariantDecl');
+    const rule = decls.find((d) => d.kind === 'RuleDecl' && d.name.name === 'pick');
+    const grid = decls.find((d) => d.kind === 'GridDecl');
+    const action = decls.find((d) => d.kind === 'ActionDecl');
+    const law = decls.find((d) => d.kind === 'LawDecl');
+    const sweep = decls.find((d) => d.kind === 'SweepDecl');
+    const ex = decls.find((d) => d.kind === 'ExampleDecl');
+
+    expect(assume?.kind === 'AssumeDecl' && assume.decisions?.map((d) => d.value)).toEqual(['ADR-01']);
+    expect(inv?.kind === 'InvariantDecl' && inv.decisions?.map((d) => d.value)).toEqual(['d_01', 'ADR-02']);
+    expect(rule?.kind === 'RuleDecl' && rule.decisions?.map((d) => d.value)).toEqual(['d_03']);
+    expect(
+      rule?.kind === 'RuleDecl' &&
+        rule.body.kind === 'cases' &&
+        rule.body.skips[0]?.decisions?.map((d) => d.value),
+    ).toEqual(['d_11']);
+    expect(grid?.kind === 'GridDecl' && grid.decisions?.map((d) => d.value)).toEqual(['d_04', 'ADR-05']);
+    expect(action?.kind === 'ActionDecl' && action.decisions?.map((d) => d.value)).toEqual(['d_06']);
+    expect(law?.kind === 'LawDecl' && law.decisions?.map((d) => d.value)).toEqual(['d_07']);
+    expect(sweep?.kind === 'SweepDecl' && sweep.decisions?.map((d) => d.value)).toEqual(['d_08']);
+    expect(
+      sweep?.kind === 'SweepDecl' && sweep.skips[0]?.decisions?.map((d) => d.value),
+    ).toEqual(['d_09']);
+    expect(ex?.kind === 'ExampleDecl' && ex.decisions?.map((d) => d.value)).toEqual(['d_10']);
+  });
+
+  it('emits E217 on empty bracketed decision provenance list', () => {
+    const res = parse(wrapArea('rule r() -> Int because "Reason." [] = 1'), 'sample.canon');
+    expect(res.diagnostics.some((d) => d.code === 'E217')).toBe(true);
+  });
+});
+
+describe('Keyword-named fields without semicolons', () => {
+  it('stops infix and subset parsing before field colon in state, record, and entity blocks', () => {
+    const src = `canon 0.5
+area sample
+
+record Metrics {
+  in: Int
+  diff: Int
+  union: String
+}
+
+entity Box bound 2 {
+  static base: Int
+  var diff: Int
+  var mod: Int
+}
+
+state {
+  base: Int = 0
+  diff: Int = 1
+  or: Bool = false
+  in: Set<Int> = {}
+  mod: Int = 2
+  union: Int = 3
+  with: Int = 4
+}
+`;
+    const res = parse(src, 'sample.canon');
+    expect(res.diagnostics).toHaveLength(0);
+    expect(res.ast?.decls.find((d) => d.kind === 'StateDecl')).toBeDefined();
+  });
+
+  it('allows static and var as entity field names without mutability prefix', () => {
+    const src = wrapArea(`
+entity Flags bound 2 {
+  static: Int
+  var: Bool
+}
+`);
+    const res = parse(src, 'sample.canon');
+    expect(res.diagnostics).toHaveLength(0);
+    const entity = res.ast?.decls.find((d) => d.kind === 'EntityDecl');
+    expect(entity?.kind).toBe('EntityDecl');
+    if (entity?.kind === 'EntityDecl') {
+      expect(entity.fields.map((f) => [f.name.name, f.mutability, f.explicitMutability])).toEqual([
+        ['static', 'static', false],
+        ['var', 'static', false],
+      ]);
+    }
+  });
+});
+
+describe('Parser edge cases and diagnostics', () => {
+  it('parses all(...) and exists(...) inside primary/boolean expressions', () => {
+    const src = wrapArea(`
+rule check(a: Bool, xs: List<Int>) -> Bool
+  because "Quantifiers compose with unary/binary operators."
+  = not all(x in xs: x > 0) and (a and exists(x in xs: x > 0))
+`);
+    const res = parse(src, 'sample.canon');
+    expect(res.diagnostics).toHaveLength(0);
+    const rule = res.ast?.decls[0];
+    expect(rule?.kind).toBe('RuleDecl');
+    if (rule?.kind === 'RuleDecl' && rule.body.kind === 'expr') {
+      expect(rule.body.expr.kind).toBe('binary');
+    }
+  });
+
+  it('splits >= and handles nested generics when closing TypeExpr', () => {
+    const src = wrapArea(`
+state {
+  a: Option<Int>=none
+  b: List<Option<Int>>=[none]
+}
+rule r(xs: List<Int>) -> Option<Int> because "Default." = let x: Option<Int>=none; x
+rule check(xs: List<Int>) -> Bool because "Nested." = len(xs) >= 0
+`);
+    const res = parse(src, 'sample.canon');
+    expect(res.diagnostics).toHaveLength(0);
+  });
+
+  it('rejects non-canonical version numbers like canon 0.05 and canon 00.5 with E103', () => {
+    const r1 = parse('canon 0.05\narea sample\n', 'sample.canon');
+    expect(r1.diagnostics.some((d) => d.code === 'E103')).toBe(true);
+
+    const r2 = parse('canon 00.5\narea sample\n', 'sample.canon');
+    expect(r2.diagnostics.some((d) => d.code === 'E103')).toBe(true);
+  });
+
+  it('returns early on missing canon header without cascading integer/dot errors while keeping spec 0.5 recovery', () => {
+    const missing = parse('area sample\nenum Color = red | blue\n', 'sample.canon');
+    expect(missing.ast).toBeNull();
+    expect(missing.diagnostics).toHaveLength(1);
+    expect(missing.diagnostics[0]?.code).toBe('E103');
+
+    const legacy = parse('spec 0.5\narea sample\nenum Color = red | blue\n', 'sample.canon');
+    expect(legacy.ast).not.toBeNull();
+    expect(legacy.diagnostics.some((d) => d.code === 'E103')).toBe(true);
+    expect(legacy.diagnostics.some((d) => d.code === 'E101')).toBe(false);
+  });
+
+  it('emits E101 for integer literals exceeding safe integer range in expectInt', () => {
+    const src = wrapArea('entity Huge bound 99999999999999999999 {\n  x: Int\n}\n');
+    const res = parse(src, 'sample.canon');
+    expect(res.diagnostics.some((d) => d.code === 'E101' && d.message.includes('safe integer'))).toBe(true);
+  });
+
+  it('emits E101 on empty must_stay [] in sweep declaration', () => {
+    const src = wrapArea(`
+rule norm(s: String) -> String because "Identity." = s
+sweep s on norm because "Check." {
+  seeds ["a"]
+  axes [letter_case]
+  must_stay []
+  expect (seed, variant, out): true
+}
+`);
+    const res = parse(src, 'sample.canon');
+    expect(res.diagnostics.some((d) => d.code === 'E101')).toBe(true);
+  });
+
+  it('emits E101 on duplicate inductive or steps modifiers in law declarations', () => {
+    const dupInd = wrapArea(`
+law l1 [pure, inductive, inductive] because "Dup ind." {
+  true
+}
+`);
+    expect(parse(dupInd, 'sample.canon').diagnostics.some((d) => d.code === 'E101')).toBe(true);
+
+    const dupSteps = wrapArea(`
+law l2 [pure, steps 1, steps 2] because "Dup steps." {
+  true
+}
+`);
+    expect(parse(dupSteps, 'sample.canon').diagnostics.some((d) => d.code === 'E101')).toBe(true);
   });
 });

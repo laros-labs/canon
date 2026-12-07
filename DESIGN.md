@@ -12,6 +12,7 @@ In this system, **`.canon` is the single authored source of truth**, and **Engli
 - Every specification file begins with `canon 0.5` and defines **exactly one** `area <name>`.
 - Files live under `<specs_dir>/<area>.canon` (default `specs/<area>.canon`), where the filename stem must equal `<area>` (`E105`).
 - In `binds` clauses (`"..." :: Export`), module specifiers starting with `./` or `../` resolve relative to the directory containing `<area>.canon`; bare package/subpath specifiers (`"acme/routing"`) resolve from the workspace root (`canon.toml` directory) using `tsconfig.json` module resolution.
+- **Package & Runtime Baseline**: Published as `@laros/canon` (`https://github.com/laros-labs/canon`, MIT license), 100% standalone with zero dependency on `laros`. All code in `src/` uses standard `node:*` built-ins only (`engines.node >= 22.0.0`) with zero `Bun.*` globals so it runs identically on Node 22+ and Bun, with `#!/usr/bin/env node` on `canon` CLI.
 
 ### 1.2 Project Manifest (`canon.toml`)
 
@@ -22,8 +23,9 @@ Placed at the repository root:
 spec_version = "0.5"
 specs_dir    = "specs"
 gen_dir      = "tests/.canon-gen"
+target       = "typescript"       # Target plugin id ("typescript" | "ts" | custom plugin)
 tsconfig     = "tsconfig.json"
-test_runner  = "bun"              # "bun" | "vitest"
+test_runner  = "bun"              # "bun" | "vitest" | "node"
 locales      = ["en", "es", "ca"] # Used by std::text_axes::languages
 
 # Code-only areas that have no .canon file yet (usable in `imports code`)
@@ -41,35 +43,63 @@ alloy_solver       = "sat4j"      # "sat4j" | "minisat"
 z3_timeout_ms      = 5000
 fc_runs            = 200          # Default property/sequence runs
 fc_max_steps       = 30           # Default max commands per sequence
+max_parallel_slots = 2            # OS lockdir semaphore limiting concurrent `canon test` workers
 
 # Optional per-adapter overrides for slower integration backends
 [verification.adapters.postgres]
 fc_runs            = 50
 fc_max_steps       = 25
+
+# Optional target-checked repo boundaries & hygiene rules (absorbed from Fabrica)
+[boundaries]
+siblings_isolated = ["packages/packs/"]
+only_in = [
+  { packages = ["@anthropic-ai/*"], folders = ["src/core/security/egress/"] },
+]
+banned_calls = [
+  { folders = ["src/core/"], patterns = ["Date.now", "Math.random"] },
+]
+
+[hygiene]
+max_code_lines = 400
+max_test_lines = 600
+test_patterns  = ["tests/", "*.test.ts", "*.spec.ts"]
+scan_secrets   = false            # Deferred to Phase 9 (`@laros/canon/secrets`)
+
+# Optional governance plugin seam (`governance.enabled` defaults to `false` in `DEFAULT_CANON_CONFIG`;
+# defaults to `true` when `[governance]` is present unless `enabled = false`)
+# [governance]
+# enabled               = true
+# require_decisions     = true
+# verify_cmd            = "laros canon-verify"
+# max_hook_output_lines = 40        # CLI default when omitted
 ```
 
 ### 1.3 CLI Commands & Exit Codes
 
 | Command | Behaviour | Exit `0` | Exit `1` | Exit `2` / `3` |
 | :--- | :--- | :--- | :--- | :--- |
-| `canon check [--draft] [--json]` | Parses, enforces identifier casing, typechecks, checks totality/disjointness (finite enumerator + Z3), runs dead-action/vacuity & Alloy checks (with integer bound saturation probes), runs `example`s on the TS oracle, checks `binds` schemas & code import/enum boundaries. `--draft` permits `?("...")` holes and prints an open-questions table. | All checks pass | Any spec, hole (non-draft), solver, Alloy, or boundary error | `2`: CLI/config error; `3`: solver crash |
-| `canon test [--draft] [--adapter <id>] [--runs <n>]` | Generates `<gen_dir>/<area>.oracle.gen.ts`, replays `<area>.known.json` pins per adapter (Phase 1), executes `example`s, differential `rule`/`grid` tests, `sweep`s, and stateful `fast-check` sequences against bound TS functions and adapters (Phase 2). | All active tests pass & open known failures still fail | Unlisted failure, fixed pin regression, or open known failure now passing | `2`: usage/adapter missing; `3`: runtime crash |
-| `canon fmt [--check]` | Formats `.canon` files canonically (2-space indent, aligned `grid` pipe columns, normalized imports). `--check` exits `1` on unformatted files without writing. | Formatted | Diff exists (`--check`) | `2`: syntax error |
-| `canon diff [<base_ref>]` | Compares expanded finite grids, public signatures, laws, and `_`-absorbed enum additions between `<base_ref>` (default `origin/main`) and `HEAD`. | Report printed | Breaking unacknowledged diff in `--strict` | `2`: git ref error |
-| `canon doc [--out <dir>]` | Renders deterministic English + Markdown/HTML grids and status badges from `.canon` + `.known.json` (zero LLM calls). | Docs written | Spec fails `check --draft` | `2`: I/O error |
-| `canon known add --finding <ref> <report.json>` | Validates synthetic-only inputs and records a new `open` entry in `<area>.known.json` from a `canon test --json` failure report. | Entry added | Duplicate or non-synthetic input | `2`: missing `--finding` |
-| `canon bless [<id>]` | Verifies that `open` entry `<id>` (or all passing `open` entries) now passes across its scoped adapters, transitioning status `open` → `fixed` at `HEAD` SHA. | Entries blessed | Named entry still fails | `2`: unknown `<id>` |
+| `canon check [--draft] [--json] [--config <path>] [<files...>]` | Parses, enforces identifier casing, typechecks, checks totality/disjointness, runs dead-action BFS & `example` checks, runs target plugin boundary & hygiene rules (`[boundaries]`, `[hygiene]`, `owns code`, `owns enum`), and pipes to `[governance].verify_cmd` when configured. | All checks pass | Any spec, hole (non-draft), boundary, governance (`E701`), or solver error | `2`: CLI/config error; `3`: solver crash |
+| `canon codegen [--config <path>] [--out-dir <dir>] [--target <id>]... [--emitter <module>]... [--list-targets] [<files...>]` | Generates artifacts for built-in (`ts`) or plugged `CanonEmitter` target modules cleanly inside `<out_dir>`. | Artifacts written | Parse/type error or path collision | `2`: usage/target/module error |
+| `canon test [--draft] [--adapter <id>] [--runs <n>]` | Generates `<gen_dir>/<area>.oracle.gen.ts`, acquires an OS lockdir slot (`max_parallel_slots`), replays `<area>.known.json` pins, and executes `SpecAdapter` & `fast-check` runs (Phase 6). | All active tests pass & open known failures fail | Unlisted failure, fixed pin regression, or open failure passing | `2`: usage/adapter missing; `3`: runtime crash |
+| `canon fmt [--check] [--config <path>] [<files...>]` | Formats `.canon` files canonically (2-space indent, aligned `grid` pipe columns, normalized `because "..." ["id"]` tags and imports). When `<files...>` is omitted, auto-discovers `.canon` files under `<specs_dir>`. | Formatted | Diff exists (`--check`) | `2`: syntax error |
+| `canon diff [<base_ref>] [--json] [--strict] [--config <path>]` | Compares `<base_ref>` (default `origin/main`) vs working tree at the checked AST + expanded finite-grid level, reporting `changed_symbols` (with `grid_flips`, `old_decisions`, `new_decisions`) and target `code_surface`. `--strict` enforces `[governance]` & `require_decisions`. | Report printed | Breaking/unapproved diff in `--strict` (`E701`) | `2`: git ref error |
+| `canon hook pre-tool [--config <path>] [--decision <id>]` | Reads agent `PreToolUse` JSON on stdin (`Edit`/`Write`/`Bash`); blocks writes to `<specs_dir>/**`, `*.canon`, `*.known.json`, `canon.toml` unless `CANON_SPEC_UNLOCK=1` or valid `--decision <id>`, and always blocks `git commit --no-verify` / `-n`. Truncates stderr block messages at `governance.max_hook_output_lines` (default `40`). | Tool call allowed | — | `2`: blocked with stderr explanation |
+| `canon doc [--out <dir>]` | Renders deterministic English + Markdown/HTML grids, decision provenance badges, and status badges from `.canon` + `.known.json` (zero LLM calls). | Docs written | Spec fails `check --draft` | `2`: I/O error |
+| `canon known add --finding <ref> <report.json>` | Validates synthetic-only inputs and records a new `open` entry in `<area>.known.json`. | Entry added | Duplicate or non-synthetic input | `2`: missing `--finding` |
+| `canon bless [<id>]` | Verifies that `open` entry `<id>` now passes across its scoped adapters, transitioning status `open` → `fixed`. | Entries blessed | Named entry still fails | `2`: unknown `<id>` |
 
 ### 1.4 Structured Diagnostics (`--json`) & Unique Error Code Catalogue
 
 Every diagnostic emits `{ code, severity: "error" | "warning", area, file, span: { start: { line, col, offset }, end: { line, col, offset } }, message, because?, hint? }`. Numeric IDs are unique across errors (`E`) and warnings (`W`):
 
 - **`1xx` Lexical & Syntax**: `E101 UnexpectedToken`, `E102 UnterminatedString`, `E103 UnsupportedSpecVersion`, `E104 ReservedKeyword`, `E105 AreaFileMismatch`, `E106 MalformedGridColumns`, `E107 BinderInGridPattern`, `E108 InvalidIdentifierCase`.
-- **`2xx` Resolution, Types & Purity**: `E201 UnresolvedName`, `E202 DuplicateDeclaration`, `E203 ShadowedBuiltin`, `E204 AmbiguousVariant`, `E205 TypeMismatch`, `E206 PartitionIncomplete`, `E207 PartitionOverlap`, `E208 TypeAnnotationRequired`, `E209 RecursiveType`, `E210 RecursiveRule`, `E211 StaticFieldMutation`, `E212 ImpureInPureContext`, `E213 TemporalOutsideReachable`, `E214 ActionCallInExpr`, `E215 DuplicateFieldAssign`, `E216 CrossAreaMutation`, `E217 RationalePolicyViolation`, `E218 UnqualifiedStateInHyperproperty`, `E219 ExternalFnInOracle`, `E220 StatefulCrossAreaImport`, `E221 MissingOrDuplicateFieldInit`, `E222 UnknownSubsetMember`, `E223 AtomReferencesEntity`, `E224 InconsistentPatternBinders`, `E225 CrossAreaAssume`.
+- **`2xx` Resolution, Types & Purity**: `E201 UnresolvedName`, `E202 DuplicateDeclaration`, `E203 ShadowedBuiltin`, `E204 AmbiguousVariant`, `E205 TypeMismatch`, `E206 PartitionIncomplete`, `E207 PartitionOverlap`, `E208 TypeAnnotationRequired`, `E209 RecursiveType`, `E210 RecursiveRule`, `E211 StaticFieldMutation`, `E212 ImpureInPureContext`, `E213 TemporalOutsideReachable`, `E214 ActionCallInExpr`, `E215 DuplicateFieldAssign`, `E216 CrossAreaMutation`, `E217 RationalePolicyViolation` *(including empty or duplicate decision IDs in `Because`)*, `E218 UnqualifiedStateInHyperproperty`, `E219 ExternalFnInOracle`, `E220 StatefulCrossAreaImport`, `E221 MissingOrDuplicateFieldInit`, `E222 UnknownSubsetMember`, `E223 AtomReferencesEntity`, `E224 InconsistentPatternBinders`, `E225 CrossAreaAssume`.
 - **`3xx` Decision Rules, Grids & Z3**: `E301 NonFiniteGridParam`, `E302 IncompleteDomain`, `E303 OverlappingClauses`, `E304 DeadClause`, `E305 UnresolvedQuestionHole`, `E306 UndecidableRuleDomain`, `W307 WildcardAbsorbedNewVariant`, `W308 SolverUnknownDeadClause`, `W309 FilterRefinementMayStarve`.
-- **`4xx` State, Alloy & Examples**: `E401 ExampleFailed`, `E402 ExampleDisabledRequires`, `E403 AlloyCounterexample`, `E404 AlloyUnsupportedConstruct`, `E405 DeadAction`, `W406 VacuousLaw`, `E407 DanglingEntityReference`, `E408 AssumeReferencesMutableState`, `W409 AlloyIntBoundReached`, `E410 AtomBoundExceeded`.
-- **`5xx` Binds, Zod & Boundaries**: `E501 MissingBoundExport`, `E502 ZodShapeMismatch`, `W503 UnverifiedZodRefinement`, `E504 UnauthorizedAreaImport`, `E505 ForeignEnumBranching`, `E506 OracleMismatch`, `E507 ImpureRuleBind`, `E508 UnboundOwnedEnum`, `E509 UnmappedEntityOrAtomHandle`, `E510 MissingAdapterCapability`.
+- **`4xx` State, Alloy & Examples**: `E401 ExampleFailed`, `E402 ExampleDisabledRequires`, `E403 AlloyCounterexample`, `E404 AlloyUnsupportedConstruct`, `E405 DeadAction`, `W406 VacuousLaw`, `E407 DanglingEntityReference`, `E408 AssumeReferencesMutableState`, `W409 AlloyIntBoundReached`, `E410 AtomBoundExceeded`, `W411 SkippedExternalFnExample`, `W412 PossiblyDeadAction`.
+- **`5xx` Binds, Boundaries & Hygiene**: `E501 MissingBoundExport`, `E502 ZodShapeMismatch`, `W503 UnverifiedZodRefinement`, `E504 UnauthorizedAreaImport`, `E505 ForeignEnumBranching`, `E506 OracleMismatch`, `E507 ImpureRuleBind`, `E508 UnboundOwnedEnum`, `E509 UnmappedEntityOrAtomHandle`, `E510 MissingAdapterCapability`, `E511 SiblingBoundaryViolation`, `E512 PackageBoundaryViolation`, `E513 BannedCallViolation`, `W514 FileSizeExceeded`.
 - **`6xx` Known-Failures Ledger**: `E601 MissingFindingLink`, `E602 NonSyntheticTestData`, `E603 OpenFailureNowPasses`, `E604 FixedPinRegression`, `W605 KnownBugSaturatedSearch`.
+- **`7xx` Governance & Provenance**: `E701 UnapprovedSpecChange`, `W702 SupersededDecisionRef`.
 
 ---
 
@@ -302,7 +332,7 @@ StepBind        ::= Ident
                   | "ok" "(" Ident ")"
                   | "err" "(" Ident ")"
 
-Because         ::= "because" StringLit
+Because         ::= "because" StringLit ("[" StringLit ("," StringLit)* ","? "]")?
 
 (* --- Expressions (lowest to highest precedence) --- *)
 Expr            ::= LetExpr
@@ -384,7 +414,9 @@ Literal         ::= IntLit | StringLit | BoolLit
 
 ### 4.1 Inductive Definition of Finite Types (for `grid`)
 
-A type $T$ is **Finite** (eligible as a `grid` parameter, with cardinality $|T| \le 16{,}384$, `E301`) iff $T$ is `Unit`, `Bool`, `lattice`, `enum` or subset, `U?` ($U$ Finite), `Result<A, B>` ($A, B$ Finite), `Set<U>` ($U$ Finite, $|U| \le 6$), `record` of Finite fields, or a non-recursive tagged union of Finite payloads.
+A type $T$ is **Finite** (eligible as a `grid` parameter, with per-parameter cardinality $|T| \le 16{,}384$ via `GRID_MAX_CARDINALITY`, `E301`) iff $T$ is `Unit`, `Bool`, `lattice`, `enum` or subset, `U?` ($U$ Finite), `Result<A, B>` ($A, B$ Finite), `Set<U>` ($U$ Finite, $|U| \le 6$), `record` of Finite fields, or a non-recursive tagged union of Finite payloads. Across all parameters of a `grid` or finite `rule`, the total Cartesian product is capped at `MAX_PRODUCT_DOMAIN = 65,536` combinations (`src/core/decision.ts`).
+
+The built-in opaque type `AnyResult` (assigned to wildcard `step -> res` result bindings in laws) represents the heterogeneous outcome of any action: it is non-finite (`finiteCardinality` is `null`), accepted by `is_ok(r)` and `is_err(r)`, lowers to `unknown` in generated TypeScript, and cannot be shadowed (`E203`).
 
 ### 4.2 Refinement Types (`where`), `GenBounds`, and Backend Handling
 
@@ -415,7 +447,7 @@ User declarations cannot shadow any built-in below (`E203`):
 | `put(m, k, v)` / `remove(m, k)` | `(Map<K, V>, K, V) -> Map<K, V>` | Functional map update / key removal |
 | `keys(m)` | `(Map<K, V>) -> Set<K>` | Set of keys present in `m` |
 | `unwrap_or(opt, fallback)` | `(T?, T) -> T` | Unwraps `some(v)` or returns `fallback` |
-| `is_ok(r)` / `is_err(r)` | `(Result<T, E>) -> Bool` | Result tag predicates |
+| `is_ok(r)` / `is_err(r)` | `(Result<T, E> \| AnyResult) -> Bool` | Result tag predicates |
 | `instances(X)` | `(type X: atom \| entity) -> Set<X>` | Fixed universe of `atom X` or current live set $\text{live}_X(S)$ of `entity X` |
 | `live(e)` | `(E: entity) -> Bool` | Equivalent to `e in instances(E)` |
 | `at(s_var, expr)` | `(state, T) -> T` *(multi-state `[any]` laws)* | Evaluates `StateReader` operations inside `expr` against state snapshot `s_var` |
@@ -429,6 +461,12 @@ User declarations cannot shadow any built-in below (`E203`):
 Set comprehensions `[f(x) for x in set_expr]`, `for each x: E`, and JSON set serialization iterate in canonical total order `<_canon`: `Unit` < `Bool` (`false < true`) < `Int` (numeric) < `String` (**Unicode scalar code-point order**) < `lattice`/`enum` (declaration order) < `atom`/`entity` handles (numeric index `E#1 < E#2 < E#10`) < `Option` (`none < some(x)`) < `Result` (`err < ok`) < `List`/`Set` (lexicographic) < `record` (field declaration order) < tagged `union` (variant declaration order, then payload tuple).
 
 *Implementation Warning for TS Oracle*: JavaScript `<` and `Array.prototype.sort()` compare UTF-16 code units, ordering BMP U+E000..U+FFFF *after* astral plane characters (U+10000+ surrogate pairs `0xD800..0xDFFF`). The generated TS oracle **must** compare strings by iterating Unicode code points (`for (const cp of str)` / `codePointAt`), never raw UTF-16 `<`.
+
+### 4.5 Integer `div` / `mod` Semantics
+
+Both `div` and `mod` operate on arbitrary-precision `Int` (`bigint`) values and abort/throw on a zero divisor (`b == 0`):
+- **`a div b`**: **Truncated integer division toward zero** (matching JS/TS `bigint` `/` via `divInt`: e.g., `-7 div 3 == -2`, `7 div -3 == -2`).
+- **`a mod b`**: **Truncated-division remainder** (matching JS/TS `bigint` `%` via `modInt`), retaining the sign of the dividend `a` so `(a div b) * b + (a mod b) == a` (e.g., `-7 mod 3 == -1`, `7 mod -3 == 1`).
 
 ---
 
@@ -597,7 +635,37 @@ example "late capture after window expiry stays expired on retry"
 
 ---
 
-## 8. Backend & Adapter Encoding Specifications (Phases 4–6)
+## 8. Backend, Target Plugin & Governance Specifications (Phases 4–7)
+
+### 8.0 Language-Agnostic Core (`src/core/`) vs. Target Plugins (`src/targets/`)
+
+Just as `src/core/emitter.ts` isolates code generation behind `CanonEmitter` + `EmitterRegistry`, static code analysis, test adaptation, boundary checking, and code hygiene sit behind `CanonTargetPlugin` + `TargetRegistry` in `src/core/target.ts`:
+- **`src/core/` (zero target-language dependencies)**: `.canon` lexer/parser/formatter, typechecker, finite decision engine, runtime verifier, `CanonEmitter` / `CanonTargetPlugin` contracts, `canon.toml` loader, `canon diff`, `canon hook`, `canon doc`, `.known.json` schema, and Alloy 6.2 / Z3 emitters.
+- **`src/targets/ts/` (`target = "typescript"`)**:
+  1. `tsOracleEmitter` + Phase 6 `SpecAdapter` runner (`canon test`, OS lockdir semaphore honoring `max_parallel_slots`).
+  2. `ts.TypeChecker` area boundary (`owns code`, `imports only`, `imports code` → `E504`), `owns enum` foreign branching linter (`E505`), and generic `canon.toml` `[boundaries]` rules (`siblings_isolated` → `E511`, `only_in` → `E512`, `banned_calls` → `E513`).
+  3. Zod `binds schema` shape inspector (`E501`, `E502`, `W503`).
+  4. Code hygiene (`[hygiene]`): `max_code_lines` / `max_test_lines` (`W514`) and AST structural surface delta (`newExports`, `newTypes`, `newTables`, per-function patch smells) emitted in `canon diff --json` `code_surface`.
+- **Standalone Credential Scanner (Phase 9)**: `"./secrets"` (`@laros/canon/secrets`) will provide a zero-dependency vendored gitleaks scanner (`findCredentials` / `scanRepository`) wired into `[hygiene] scan_secrets = true`.
+- **Non-Goal**: Canon never scrapes Markdown spec/task/area files or greps prose quotes; `.canon` replaces Markdown specs as the single authored truth.
+
+### 8.0a Phase 5 — Read-Only Spec Lock (`canon hook pre-tool`), `canon diff --json`, and Optional `[governance]`
+
+1. **`canon diff [<base_ref>] [--json] [--strict] [--config <path>]`**: Compares `<base_ref>` (default `origin/main`) against working tree/`HEAD` at the checked AST and expanded finite-grid level:
+   ```json
+   {
+     "base_ref": "origin/main",
+     "changed_symbols": [
+       { "area": "egress", "kind": "grid", "name": "item_routes", "change": "modified", "grid_flips": [...], "old_decisions": ["d_01..."], "new_decisions": ["d_01...", "ADR-12"] }
+     ],
+     "wildcard_absorptions": [],
+     "code_surface": { "newExports": [], "newTypes": [], "newTables": [], "warnings": [] }
+   }
+   ```
+2. **`canon hook pre-tool [--config <path>] [--decision <id>]`**: Reads agent tool-call JSON on stdin (`Edit`/`Write`/`Bash`); exits `2` with stderr explanation (truncated to `governance.max_hook_output_lines`, defaulting to `40` lines when omitted) on:
+   - Any write/redirect/mutation targeting `<specs_dir>/**`, `*.canon`, `*.known.json`, or `canon.toml` unless `CANON_SPEC_UNLOCK=1` or a `--decision <id>` unlock token is present.
+   - Any `git commit --no-verify` / `-n` invocation (always blocked).
+3. **Optional `[governance]` `verify_cmd` Pipe**: In `DEFAULT_CANON_CONFIG`, `governance.enabled` defaults to `false` (and defaults to `true` when a `[governance]` table is present without `enabled = false`). When `governance.enabled` is `true` and `verify_cmd` is set, `canon check` and `canon diff --strict` pipe `{ diff, cited_decisions }` JSON on stdin and parse `{ ok: boolean, diagnostics: [{ symbol, status: "missing" | "undecided" | "superseded" | "rejected", message, superseded_by? }] }`, mapping errors to `E701` and superseded refs to `W702`. When `[governance]` is omitted or `enabled = false`, Canon makes zero external calls.
 
 ### 8.1 Phase 4 — TS Oracle Exports, Law Evaluators, Temporal Registers, and Arbitraries
 
@@ -629,7 +697,7 @@ example "late capture after window expiry stays expired on retry"
    - Tagged union `v1(A1, ...) | v2` → `fc.oneof(fc.tuple(arbA1, ...).map(args => ({ kind: 'v1', args })), fc.constant({ kind: 'v2' }), ...)`.
    - JSON serialization in `CanonicalTrace` and `.known.json` encodes `bigint` as `{ "$int": "<decimal>" }`.
 
-### 8.2 Phase 5 — `SpecAdapter`, `InitHandles` vs `StepHandles`, and Multi-Create Order
+### 8.2 Phase 6 — `SpecAdapter`, `InitHandles` vs `StepHandles`, and Multi-Create Order
 
 ```ts
 export type EntityHandle<Kind extends string = string> = `${Kind}#${number}`;
@@ -666,7 +734,7 @@ export interface SpecAdapter<Driver, OracleState extends { atoms: unknown; entit
 - **Handle Completeness**: Any atom handle not explicitly bound during `init` defaults to its literal handle string (`'IdempotencyKey#1'`). During `hydrate(state, handles)`, **every** live entity handle in `state.entities` must be bound via `handles.bind(h, realId)` before `hydrate` resolves (`E509 UnmappedEntityOrAtomHandle`).
 - **Same-Kind Multi-Create Order**: If one action executes two or more `create E` expressions of the **same** entity kind `E` (`let e1 = create E ...` then `let e2 = create E ...`), the adapter must report `handles.created('E', id1)` and `handles.created('E', id2)` in that exact `let` order, **and `canon test` requires `adapter.project` to be implemented** (`E510 MissingAdapterCapability` if `project` is omitted on an area with same-kind multi-creates, since handle-swap inversions cannot be detected without field projection).
 
-### 8.3 Phase 6 — Complete Alloy 6.2.0 Encoding & Verified CLI
+### 8.3 Phase 7 — Complete Alloy 6.2.0 Encoding & Verified CLI
 
 1. **Atoms, Dynamic Entities & `World` Singleton**:
    - `atom A bound B { f: T }` → `sig A { f: one T_enc }` with scope `exactly B A` and `fact` blocks for `assume`s.
@@ -748,14 +816,16 @@ binds fn select_pool = "acme/routing"::selectPool with {
 | `at(s, e)` / `next(e)` | *"$\mathcal{E}(e)$ in state `s`"* / *"$\mathcal{E}(e)$ after the step"* |
 | `once(P)` / `historically(P)` | *"$\mathcal{E}(P)$ held at least once up to now"* / *"$\mathcal{E}(P)$ has held at every step up to now"* |
 | `unchanged_all` | *"every entity and state variable remains unchanged"* |
+| `because "..." ["d1"]` | *"Rationale: ... (Decisions: `d1`)"* *(rendered as provenance badges)* |
 | `?("question")` | **Open Question:** *"question"* *(amber badge; blocks non-draft merge)* |
 
 ### 10.2 Compiler Implementation Order
 1. **Phase 1 — Front-End**: Lexer (unsigned `IntLit`, contextual `FieldName`), `E108` case checker, recursive-descent parser (`HeaderExpr`, `let x = e1; e2`, `let v in Subset` binders, `given`-first examples), AST, and `canon fmt`.
 2. **Phase 2 — Static Semantics**: 4-namespace resolver, general `lub` + flow narrowing, `partition` checker, `Pure`/`StateReader` & `at(s, ...)` validator, DAG check, and `--json` diagnostics.
 3. **Phase 3 — Finite Decision Engine**: Exact finite enumerator for `grid`s and finite `rule`s (`E301..E305`).
-4. **Phase 4 — TS Oracle & Law Codegen**: `<area>.oracle.gen.ts` (code-point `<_canon`, past-temporal register bank, two-pass `@label` diagnoser, `fast-check` arbitrary synthesis, `example` verifier, dead-action BFS).
-5. **Phase 5 — `SpecAdapter` & Real Code Testing**: `InitHandles.bind` + `StepHandles.created`, `ProjectedAreaState` twin diffing, `[any]` hydrate/project runner, and `CodecOptions` marshaling.
-6. **Phase 6 — Alloy 6.2.0 Backend**: Full `.als` emitter (`exec -f -o $OUT -t none -s $SOLVER --nooverflow -q`, `$OUT/receipt.json` trace extractor, `wf_state` refinements, `W409` integer bound probes).
-7. **Phase 7 — `.known.json` Ratchet**: Adapter-scoped Phase 1 pin replay, Phase 2 action-excluding continuation + `W605` degraded-coverage warnings, `canon known add`, and `canon bless`.
-8. **Phase 8 — Extended Tooling**: Z3 `QF_DT + QF_LIA` solver, `std::text_axes` sweeps, Zod inspector, `ts.TypeChecker` boundary/enum linter, `canon diff`, and `canon doc`.
+4. **Phase 4 — TS Oracle, Law Codegen & Pluggable Emitters**: `<area>.oracle.gen.ts` (code-point `<_canon`, past-temporal register bank, two-pass `@label` diagnoser, `fast-check` arbitrary synthesis, `example` verifier, dead-action BFS), plus `CanonEmitter` / `EmitterRegistry` and `canon codegen`.
+5. **Phase 5 — Provenance, `canon.toml`, Target Boundaries/Hygiene, `canon diff`, `canon hook` & Governance Seam**: `Because` `["id"]` provenance refs, Node 22+ / Bun portability, `canon.toml` loader, `CanonTargetPlugin` + `src/targets/ts/` (`siblings_isolated`, `only_in`, `banned_calls`, `owns code`/`owns enum`, `[hygiene]` file sizes + AST `code_surface` delta), `canon diff [--json] [--strict]`, `canon hook pre-tool`, and optional `[governance]` `verify_cmd` pipe (`E701`/`W702`).
+6. **Phase 6 — `SpecAdapter` & Real Code Testing**: `InitHandles.bind` + `StepHandles.created`, `ProjectedAreaState` twin diffing, `[any]` hydrate/project runner, `CodecOptions` marshaling, and OS lockdir `max_parallel_slots`.
+7. **Phase 7 — Alloy 6.2.0 Backend**: Full `.als` emitter (`exec -f -o $OUT -t none -s $SOLVER --nooverflow -q`, `$OUT/receipt.json` trace extractor, `wf_state` refinements, `W409` integer bound probes).
+8. **Phase 8 — `.known.json` Ratchet**: Adapter-scoped Phase 1 pin replay, Phase 2 action-excluding continuation + `W605` degraded-coverage warnings, `canon known add`, and `canon bless`.
+9. **Phase 9 — Extended Tooling**: `@laros/canon/secrets` vendored credential scanner (`scan_secrets`), Z3 `QF_DT + QF_LIA` solver, `std::text_axes` sweeps, Zod runtime inspector, and `canon doc`.

@@ -435,7 +435,7 @@ grid g(k: K) -> Int because "Misses c and duplicates a." {
 `,
       );
       const proc = Bun.spawnSync({
-        cmd: ['bun', 'src/cli/index.ts', 'check', '--json', file],
+        cmd: [process.execPath, 'src/cli/index.ts', 'check', '--json', file],
         cwd: process.cwd(),
       });
       expect(proc.exitCode).toBe(1);
@@ -548,5 +548,146 @@ grid g(x: Broken) -> Int because "Div-by-zero in where aborts enumeration with E
       'E306',
     );
     expect(abortedGrid.codes).toContain('E306');
+  });
+
+  test('Audit #22: checkMatchDecision emits E306 on non-finite match without by priority catch-all', () => {
+    const nonFinite = expectCode(
+      `canon 0.5
+area sample
+rule f(s: Set<Int>) -> Int because "Non-finite Set<Int> match without by priority fails E306." = match s {
+  | {} => 0
+  | _ => 1
+}
+`,
+      'E306',
+    );
+    expect(nonFinite.codes).toContain('E306');
+
+    const withPriority = checkSrc(`canon 0.5
+area sample
+rule f(s: Set<Int>) -> Int because "match by priority with trailing _ is accepted." = match by priority s {
+  | {} => 0
+  | _ => 1
+}
+`);
+    expect(withPriority.diagnostics).toEqual([]);
+  });
+
+  test('Decision/Evaluator/Runtime MEDIUMs & HIGH #11–#12: empty match domain, E306 span+witness, deep AST eval, given create abort, E401 vs E402, E405 vs W412', () => {
+    // 1. Empty finite match domain does NOT emit E306
+    const emptyMatch = checkSrc(`canon 0.5
+area sample
+type EmptyBool = Bool where self == true and self == false
+rule f(x: EmptyBool) -> Int because "Empty finite domain is vacuously exhaustive." = match x {
+  | _ => 1
+}
+`);
+    expect(emptyMatch.codes).not.toContain('E306');
+
+    // 2. E306 abort reports guard condition span and witness tuple
+    const abortRule = checkSrc(`canon 0.5
+area sample
+enum K = a | b
+rule r(x: K) -> Int by priority because "Div by zero in when guard aborts." {
+  when (1 div 0) == 0 => 1
+  otherwise => 0
+}
+`);
+    const e306 = abortRule.diagnostics.find((d) => d.code === 'E306');
+    expect(e306).toBeDefined();
+    expect(e306!.span.start.line).toBe(5);
+    expect(e306!.message).toContain('(x = a)');
+
+    // 3. Deep non-recursive AST (>260 nested additions) evaluates without depth abort
+    let deepExprSrc = '1';
+    for (let i = 0; i < 280; i++) deepExprSrc += ' + 1';
+    const deepAstSpec = `canon 0.5
+area sample
+rule deep_sum() -> Int because "Deep non-recursive AST must not hit call-frame depth cap." = ${deepExprSrc}
+`;
+    const pDeep = parse(deepAstSpec, 'sample.canon');
+    expect(pDeep.diagnostics).toEqual([]);
+    const resolvedDeep = resolveProgram([{ file: 'sample.canon', ast: pDeep.ast! }]);
+    const areaDeep = resolvedDeep.program.areas.get('sample')!;
+    const ruleEntry = areaDeep.callables.get('deep_sum')!;
+    expect(ruleEntry.kind).toBe('rule');
+    if (ruleEntry.kind === 'rule' && ruleEntry.decl.body.kind === 'expr') {
+      const val = evalPureExpr(ruleEntry.decl.body.expr, new Map(), areaDeep, resolvedDeep.program);
+      expect(val).toEqual({ kind: 'int', value: 281n });
+    }
+
+    // 4. HIGH #11 + standardized E401 on runtime aborts in example given create / let / step args / expect
+    const exAbort = checkSrc(`canon 0.5
+area sample
+  binds fn ext(x: Int) -> Int = "./ext.ts"::ext
+entity Box bound 3 {
+  var n: Int
+}
+action noop(x: Int) because "Noop." {
+  requires x >= 0
+}
+example "create div 0" because "EvalAbortError in given create emits E401." {
+  given b = create Box { n: 1 div 0 }
+  expect true
+}
+example "create ext" because "External call in given create emits W411." {
+  given b = create Box { n: ext(1) }
+  expect true
+}
+example "let div 0" because "EvalAbortError in let emits E401." {
+  let x = 1 div 0
+  expect true
+}
+example "step arg div 0" because "EvalAbortError in step arg emits E401." {
+  step noop(1 div 0)
+  expect true
+}
+`);
+    expect(exAbort.codes.filter((c) => c === 'E401').length).toBeGreaterThanOrEqual(3);
+    expect(exAbort.codes).toContain('W411');
+
+    // 5. HIGH #12: finite exhaustive dead action -> E405; heuristic/truncated -> W412; 40-variant enum -> reachable
+    const finiteDead = checkSrc(`canon 0.5
+area sample
+enum Color = r | g | b
+state { c: Color = r }
+action move_g() because "Moves to g." {
+  state.c := g
+}
+action dead_b(k: Color) because "Never reaches b." {
+  requires state.c == b
+}
+`);
+    expect(finiteDead.codes).toContain('E405');
+    expect(finiteDead.codes).not.toContain('W412');
+
+    const heuristicDead = checkSrc(`canon 0.5
+area sample
+state { x: Int = 0 }
+action inc() because "Unbounded counter." {
+  state.x := state.x + 1
+}
+action need_15() because "Reachable at depth 15 beyond BFS depth 10." {
+  requires state.x == 15
+}
+action need_int(n: Int) because "Heuristic Int misses 42 when not a literal." {
+  requires n * n == 1764
+}
+`);
+    expect(heuristicDead.codes).not.toContain('E405');
+    expect(heuristicDead.codes.filter((c) => c === 'W412').length).toBe(2);
+
+    const fortyVariants = Array.from({ length: 40 }, (_, i) => `v${i + 1}`).join(' | ');
+    const fortyEnum = checkSrc(`canon 0.5
+area sample
+enum Forty = ${fortyVariants}
+state { ok_flag: Bool = false }
+action hit_40(k: Forty) because "40-variant finite enum is within 64 cap." {
+  requires k == v40
+  state.ok_flag := true
+}
+`);
+    expect(fortyEnum.codes).not.toContain('E405');
+    expect(fortyEnum.codes).not.toContain('W412');
   });
 });

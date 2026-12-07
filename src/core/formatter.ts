@@ -621,11 +621,21 @@ function formatStateDecl(d: StateDecl, cc: CommentCursor): string {
   return lines.join('\n');
 }
 
+function formatBecauseText(
+  because: StringNode,
+  decisions?: readonly StringNode[],
+): string {
+  const base = `because ${escapeString(because.value)}`;
+  if (decisions === undefined || decisions.length === 0) return base;
+  return `${base} [${decisions.map((d) => escapeString(d.value)).join(', ')}]`;
+}
+
 function formatBecauseHeader(
   headLine: string,
   headerEndLine: number,
   because: StringNode,
   cc: CommentCursor,
+  decisions?: readonly StringNode[],
 ): string[] {
   const pre = cc.takeLeading(because.span.start.offset);
   const sameLine: Comment[] = [];
@@ -634,12 +644,19 @@ function formatBecauseHeader(
     if (c.span.start.line <= headerEndLine) sameLine.push(c);
     else between.push(c);
   }
+  if (decisions !== undefined && decisions.length > 0) {
+    between.push(...cc.takeLeading(decisions[decisions.length - 1]!.span.end.offset));
+  }
   const out = [suffixTrailing(headLine, sameLine)];
   appendComments(out, between, '  ');
+  const endLine =
+    decisions !== undefined && decisions.length > 0
+      ? Math.max(because.span.end.line, ...decisions.map((d) => d.span.end.line))
+      : because.span.end.line;
   out.push(
     suffixTrailing(
-      `  because ${escapeString(because.value)}`,
-      cc.takeSameLineTrailing(because.span.end.line),
+      `  ${formatBecauseText(because, decisions)}`,
+      cc.takeSameLineTrailing(endLine),
     ),
   );
   return out;
@@ -647,7 +664,13 @@ function formatBecauseHeader(
 
 function formatAssumeDecl(d: AssumeDecl, cc: CommentCursor): string {
   const lines = [
-    ...formatBecauseHeader(`assume ${d.name.name}`, d.name.span.end.line, d.because, cc),
+    ...formatBecauseHeader(
+      `assume ${d.name.name}`,
+      d.name.span.end.line,
+      d.because,
+      cc,
+      d.decisions,
+    ),
     '{',
   ];
   appendComments(lines, cc.takeLeading(d.expr.span.start.offset), '  ');
@@ -670,6 +693,7 @@ function formatInvariantDecl(d: InvariantDecl, cc: CommentCursor): string {
       d.name.span.end.line,
       d.because,
       cc,
+      d.decisions,
     ),
     '{',
   ];
@@ -694,6 +718,7 @@ function formatSkipClause(s: SkipClause, indent: string, cc: CommentCursor): str
       s.condition.span.end.line,
       s.because,
       cc,
+      s.decisions,
     ),
   );
   return out;
@@ -702,7 +727,13 @@ function formatSkipClause(s: SkipClause, indent: string, cc: CommentCursor): str
 function formatRuleDecl(d: RuleDecl, cc: CommentCursor): string {
   const prio = d.byPriority ? ' by priority' : '';
   const head = `rule ${d.name.name}(${formatParams(d.params)}) -> ${formatTypeExpr(d.returnType)}${prio}`;
-  const headerLines = formatBecauseHeader(head, d.returnType.span.end.line, d.because, cc);
+  const headerLines = formatBecauseHeader(
+    head,
+    d.returnType.span.end.line,
+    d.because,
+    cc,
+    d.decisions,
+  );
 
   if (d.body.kind === 'expr') {
     const lines: string[] = [...headerLines];
@@ -750,6 +781,7 @@ function formatGridDecl(d: GridDecl, cc: CommentCursor): string {
       d.returnType.span.end.line,
       d.because,
       cc,
+      d.decisions,
     ),
     '{',
   ];
@@ -767,7 +799,7 @@ function formatGridDecl(d: GridDecl, cc: CommentCursor): string {
   const formattedRows = d.rows.map((row) => ({
     row,
     pats: row.patterns.map(formatPattern),
-    out: `=> ${formatOutcome(row.outcome, '  ', cc)}`,
+    outMeasure: `=> ${formatOutcome(row.outcome, '  ')}`,
   }));
 
   for (const item of formattedRows) {
@@ -779,7 +811,9 @@ function formatGridDecl(d: GridDecl, cc: CommentCursor): string {
   const headerOut = `=> ${d.outcomeLabel.name}`;
   let outWidth = headerOut.length;
   for (const item of formattedRows) {
-    outWidth = Math.max(outWidth, item.out.length);
+    if (!item.outMeasure.includes('\n')) {
+      outWidth = Math.max(outWidth, item.outMeasure.length);
+    }
   }
 
   if (d.headerParams.length > 0) {
@@ -796,9 +830,11 @@ function formatGridDecl(d: GridDecl, cc: CommentCursor): string {
   for (const item of formattedRows) {
     appendComments(lines, cc.takeLeading(item.row.span.start.offset), '  ');
     const cells = item.pats.map((p, c) => p.padEnd(colWidths[c] ?? p.length));
+    const outText = `=> ${formatOutcome(item.row.outcome, '  ', cc)}`;
+    const paddedOut = outText.includes('\n') ? outText : outText.padEnd(outWidth);
     lines.push(
       suffixTrailing(
-        `  | ${cells.join(' | ')} | ${item.out.padEnd(outWidth)} |`,
+        `  | ${cells.join(' | ')} | ${paddedOut} |`,
         cc.takeSameLineTrailing(item.row.span.end.line),
       ),
     );
@@ -902,6 +938,7 @@ function formatActionDecl(d: ActionDecl, cc: CommentCursor): string {
       headLine,
       d.because,
       cc,
+      d.decisions,
     ),
     '{',
   ];
@@ -985,6 +1022,7 @@ function formatLawDecl(d: LawDecl, cc: CommentCursor): string {
       d.name.span.end.line,
       d.because,
       cc,
+      d.decisions,
     ),
     '{',
   ];
@@ -1020,6 +1058,7 @@ function formatSweepDecl(d: SweepDecl, cc: CommentCursor): string {
       d.target.span.end.line,
       d.because,
       cc,
+      d.decisions,
     ),
     '{',
     `  seeds [${d.seeds.map((s) => escapeString(s.value)).join(', ')}]`,
@@ -1029,7 +1068,7 @@ function formatSweepDecl(d: SweepDecl, cc: CommentCursor): string {
     appendComments(lines, cc.takeLeading(sk.span.start.offset), '  ');
     lines.push(
       suffixTrailing(
-        `  skips [${sk.axes.map(formatQualifiedName).join(', ')}] because ${escapeString(sk.because.value)}`,
+        `  skips [${sk.axes.map(formatQualifiedName).join(', ')}] ${formatBecauseText(sk.because, sk.decisions)}`,
         cc.takeSameLineTrailing(sk.span.end.line),
       ),
     );
@@ -1094,6 +1133,7 @@ function formatExampleDecl(d: ExampleDecl, cc: CommentCursor): string {
       d.name.span.end.line,
       d.because,
       cc,
+      d.decisions,
     ),
     '{',
   ];
@@ -1152,6 +1192,10 @@ function attachLeadingBlock(leading: readonly Comment[], text: string, trailing:
   bodyLines[bodyLines.length - 1] = suffixTrailing(bodyLines[bodyLines.length - 1]!, trailing);
   lines.push(...bodyLines);
   return lines.join('\n');
+}
+
+export function formatDeclWithoutComments(decl: Decl): string {
+  return formatDecl(decl, new CommentCursor([]));
 }
 
 export function format(ast: SpecFile): string {

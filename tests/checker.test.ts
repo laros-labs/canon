@@ -231,6 +231,9 @@ area core
 atom Key bound 2 {
   val: Int
 }
+entity Row bound 2 {
+  var val: Int
+}
 `,
       },
       {
@@ -241,10 +244,15 @@ use core::Key
 assume positive_keys because "Foreign atom constraint should fail." {
   all(k in instances(Key): k.val > 0)
 }
+action bad_mutate(r: core::Row) because "Cannot mutate or destroy foreign entity." {
+  r.val := 2
+  destroy r
+}
 `,
       },
     ]);
     expect(res.codes).toContain('E225');
+    expect(res.codes.filter((c) => c === 'E216').length).toBeGreaterThanOrEqual(2);
   });
 });
 
@@ -658,11 +666,19 @@ describe('Phase 2 resolveProgram & CLI JSON integration', () => {
 
   test('CLI canon check --json reports clean examples and semantic errors accurately', () => {
     const okProc = Bun.spawnSync({
-      cmd: ['bun', 'src/cli/index.ts', 'check', '--json', 'examples/payments.canon', 'examples/routing.canon'],
+      cmd: [process.execPath, 'src/cli/index.ts', 'check', '--json', 'examples/payments.canon'],
       cwd: process.cwd(),
     });
     expect(okProc.exitCode).toBe(0);
     expect(JSON.parse(okProc.stdout.toString())).toEqual([]);
+
+    const routingProc = Bun.spawnSync({
+      cmd: [process.execPath, 'src/cli/index.ts', 'check', '--json', 'examples/routing.canon'],
+      cwd: process.cwd(),
+    });
+    expect(routingProc.exitCode).toBe(1);
+    const routingDiags = JSON.parse(routingProc.stdout.toString()) as { code: string }[];
+    expect(routingDiags.some((d) => d.code === 'E501')).toBe(true);
   });
 });
 
@@ -905,5 +921,372 @@ law dup_lbl [pure] because "Duplicate @label in one law." {
 `,
       'E202',
     );
+  });
+
+  test('E217 validates non-empty and unique Because decision IDs', () => {
+    const clean = checkSrc(`canon 0.5
+area sample
+rule ok_dec(x: Int) -> Int because "Valid provenance." ["d_01J9X", "ADR-12"] = x
+`);
+    expect(clean.codes).toEqual([]);
+
+    const emptyId = checkSrc(`canon 0.5
+area sample
+rule bad_empty(x: Int) -> Int because "Empty id." ["   "] = x
+`);
+    expect(emptyId.codes).toContain('E217');
+
+    const dupId = checkSrc(`canon 0.5
+area sample
+rule bad_dup(x: Int) -> Int because "Dup id." ["ADR-1", "ADR-1"] = x
+`);
+    expect(dupId.codes).toContain('E217');
+  });
+
+  test('Audit #16–#20: forward/self-ref skeletons, area::rule recursion/purity, core::Row E220, narrowing & with', () => {
+    // #16a: Forward record & self-referential entity
+    const fwdSelf = checkSrc(`canon 0.5
+area sample
+record Outer {
+  inner: Inner
+}
+record Inner {
+  n: Int
+}
+entity Node bound 3 {
+  var parent: Node?
+}
+rule get_n(o: Outer) -> Int because "Accesses forward record field." = o.inner.n
+action mk() -> Node because "Creates root node." {
+  let r = create Node { parent: none }
+  return r
+}
+action touch(n: Node) -> Node? because "Uses self-referential entity field." {
+  return n.parent
+}
+`);
+    expect(fwdSelf.codes).toEqual([]);
+
+    // #16b & #18: Reversed file order (app before core) still catches core::Wrapper E220 & resolves forward fields
+    const crossOrder = checkMulti([
+      {
+        file: 'app.canon',
+        source: `canon 0.5
+area app
+rule use_row(w: core::Wrapper) -> Int because "Should reject entity inside cross-area core::Wrapper." = 1
+`,
+      },
+      {
+        file: 'core.canon',
+        source: `canon 0.5
+area core
+entity Row bound 2 { var val: Int }
+record Wrapper { row: Row }
+`,
+      },
+    ]);
+    expect(crossOrder.codes).toContain('E220');
+
+    // #17: Qualified same-area rule calls trigger E210 recursion and E212 grid purity
+    const qualRec = checkSrc(`canon 0.5
+area sample
+state { n: Int = 0 }
+rule sr() -> Int because "Reads state." = state.n
+rule self_rec(x: Int) -> Int because "Self qualified recursion." = sample::self_rec(x)
+grid bad_grid(b: Bool) -> Int because "Calls qualified StateReader rule." {
+  | b    | => out          |
+  | true | => sample::sr() |
+  | false | => 0           |
+}
+`);
+    expect(qualRec.codes).toContain('E210');
+    expect(qualRec.codes).toContain('E212');
+
+    // #19a: == narrowing ignores local shadowing enum member
+    const shadowEq = checkSrc(`canon 0.5
+area sample
+enum Color = red | blue
+subset OnlyRed = Color.red
+rule need_red(c: OnlyRed) -> Int because "Requires OnlyRed." = 1
+rule test_shadow(c: Color, red: Color) -> Int because "Must not narrow when red is a local."
+  = if c == red then need_red(c) else 0
+`);
+    expect(shadowEq.codes).toContain('E205');
+
+    // #19b: Match binder cannot silently shadow outer local without E202
+    const shadowMatch = checkSrc(`canon 0.5
+area sample
+rule bad_shadow(x: Int) -> Int because "Binder x shadows param x." = match some(1) {
+  | some(let x) => x
+  | none => 0
+}
+`);
+    expect(shadowMatch.codes).toContain('E202');
+
+    // #19c: next(...) drops pre-state mutable field narrowings
+    const nextStale = checkSrc(`canon 0.5
+area sample
+enum Tag = a | b
+subset OnlyA = Tag.a
+entity Item bound 2 { var tag: Tag }
+rule need_a(t: OnlyA) -> Bool because "Requires OnlyA." = true
+action poke(i: Item) because "Mutates tag." {
+  i.tag := b
+}
+law stale_next [reachable] because "i.tag after step is not guaranteed OnlyA." {
+  for any i: Item:
+    i.tag == a implies next(need_a(i.tag))
+}
+`);
+    expect(nextStale.codes).toContain('E205');
+
+    // #20: `with` drops refined alias wrapper
+    const withRefined = checkSrc(`canon 0.5
+area sample
+record RawPt { x: Int, y: Int }
+type PosPt = RawPt where self.x > 0
+rule take_pos(p: PosPt) -> Int because "Requires PosPt." = p.x
+rule unsafe_with(p: PosPt) -> Int because "with may violate PosPt." = take_pos(p with { x: 0 - 5 })
+`);
+    expect(withRefined.codes).toContain('E205');
+  });
+
+  test('HIGH #9: cross-area E220 completeness in actions, examples, sweeps, use, and qualified calls', () => {
+    const actExSweep = checkMulti([
+      {
+        file: 'core.canon',
+        source: `canon 0.5
+area core
+entity Box bound 2 { var n: Int }
+record Wrap { b: Box }
+rule read_wrap(w: Wrap) -> Int because "Takes entity wrapper." = w.b.n
+rule mk_wrap(s: String) -> Int because "Pure string rule." = 1
+grid g_wrap(w: Wrap) -> Int because "Grid taking entity wrapper." {
+  | w | => out |
+  | _ | => 1   |
+}
+`,
+      },
+      {
+        file: 'app.canon',
+        source: `canon 0.5
+area app
+use core::{read_wrap, g_wrap, mk_wrap}
+entity Local bound 2 { var x: Int }
+action bad_act() because "References core::Wrap inside action body." {
+  requires size(instances(core::Box)) >= 0
+  let l = create Local { x: size(instances(core::Box)) }
+  refuse when size(instances(core::Box)) > 9 => "no"
+  if size(instances(core::Box)) > 10 then {
+    l.x := 1
+  }
+  for each item in core::Box {
+    l.x := 2
+  }
+}
+example "bad example" because "References core::Wrap in example." {
+  given w: core::Wrap
+  let x = size(instances(core::Box))
+  expect x >= 0
+}
+sweep bad_sweep on core::read_wrap because "Sweep target references entity." {
+  seeds ["a"]
+  axes [core::Wrap]
+  skips {
+    skip [core::Box] because "Skip axis references entity."
+  }
+  must stay "ok"
+  expect(s, v, o) => o >= 0
+}
+rule call_qual() -> Int because "Qualified entity-bearing call and valid pure call." =
+  core::read_wrap(core::Wrap { b: create_missing }) + core::mk_wrap("ok")
+`,
+      },
+    ]);
+    const e220s = actExSweep.codes.filter((c) => c === 'E220');
+    // Expect E220 from: use read_wrap, use g_wrap, action (requires, let, refuse, if, for_each), example (given, let), sweep (target, axis, skip), qualified call
+    expect(e220s.length).toBeGreaterThanOrEqual(10);
+
+    const validPureCall = checkMulti([
+      {
+        file: 'core.canon',
+        source: `canon 0.5
+area core
+enum Tier = low | high
+rule is_high(t: Tier) -> Bool because "Pure tier check." = t == high
+`,
+      },
+      {
+        file: 'app.canon',
+        source: `canon 0.5
+area app
+rule check_it() -> Bool because "Qualified pure call is allowed." = core::is_high(core::Tier::high)
+`,
+      },
+    ]);
+    expect(validPureCall.diagnostics).toEqual([]);
+  });
+
+  test('HIGH #10: imported 2-arm partition complement resolves from ownerArea without local collision', () => {
+    const res = checkMulti([
+      {
+        file: 'core.canon',
+        source: `canon 0.5
+area core
+enum Phase = open | closed | archived
+  partition Life {
+    Live = open,
+    Done = closed | archived,
+  }
+`,
+      },
+      {
+        file: 'app.canon',
+        source: `canon 0.5
+area app
+use core::Phase
+enum Other = x | y
+  subset Done = x
+rule need_core_done(d: core::Done) -> Bool because "Expects core::Done." = true
+rule route(p: Phase) -> Bool because "Else narrows to core::Done, not local app::Done." =
+  if p in Live then true else need_core_done(p)
+rule route_qual(p: core::Phase) -> Bool because "Qualified partition arm also narrows via ownerArea." =
+  if p in core::Live then true else need_core_done(p)
+`,
+      },
+    ]);
+    expect(res.diagnostics).toEqual([]);
+  });
+
+  test('Semantics MEDIUMs: once/historically clear state narrowing, E212 in state/where, AnyResult == Result, imports only & qualified cycles, grid narrowing', () => {
+    // 1. once/historically clear state.* and entity.* narrowings
+    const staleTemporal = checkSrc(`canon 0.5
+area sample
+enum Tag = a | b
+subset OnlyA = Tag.a
+state { tag: Tag = a }
+entity Item bound 2 { var tag: Tag }
+rule need_a(t: OnlyA) -> Bool because "Requires OnlyA." = true
+action poke(i: Item) because "Mutates state." {
+  state.tag := b
+  i.tag := b
+}
+law stale_once [reachable] because "once() must not reuse current state.tag == a narrowing." {
+  for any step:
+    state.tag == a implies once(need_a(state.tag))
+}
+law stale_hist [reachable] because "historically() must not reuse current i.tag == a narrowing." {
+  for any step:
+    (all(i in instances(Item): i.tag == a)) implies historically(all(j in instances(Item): need_a(j.tag)))
+}
+`);
+    expect(staleTemporal.codes.filter((c) => c === 'E205').length).toBeGreaterThanOrEqual(1);
+
+    // 2. state initializer and where refinement forbid mutable state reads (E212)
+    const stateInitRead = expectCode(
+      `canon 0.5
+area sample
+state {
+  a: Int = 0
+  b: Int = state.a
+}
+`,
+      'E212',
+    );
+    expect(stateInitRead.codes).toContain('E212');
+
+    const whereRead = expectCode(
+      `canon 0.5
+area sample
+state { limit: Int = 10 }
+type Bounded = Int where self <= state.limit
+`,
+      'E212',
+    );
+    expect(whereRead.codes).toContain('E212');
+
+    // 3. AnyResult == Result<T, E>
+    const anyResultLaw = checkSrc(`canon 0.5
+area sample
+enum Err = fail
+state { n: Int = 0 }
+action inc() -> Int ! Err because "Fallible action." {
+  refuse when state.n < 0 => fail
+  state.n := state.n + 1
+  return state.n
+}
+law res_eq [reachable] because "AnyResult compares cleanly with ok(1) and err(fail)." {
+  for any step -> r:
+    (r == ok(1) or err(fail) == r or r != ok(2)) implies true
+}
+`);
+    expect(anyResultLaw.diagnostics).toEqual([]);
+
+    // 4. imports only self (E504) & duplicate (E202), binds_fn in use/qualified call (E220), qualified cycle (E504)
+    const importsOnlyBad = checkMulti([
+      {
+        file: 'core.canon',
+        source: `canon 0.5
+area core
+  binds fn ext_fn(x: Int) -> Int = "mod"::extFn
+rule id_int(x: Int) -> Int because "Id." = x
+`,
+      },
+      {
+        file: 'app.canon',
+        source: `canon 0.5
+area app
+  imports only app, core, core
+use core::ext_fn
+rule bad_qual(x: Int) -> Int because "Calls foreign binds_fn." = core::ext_fn(x)
+`,
+      },
+    ]);
+    expect(importsOnlyBad.codes).toContain('E504');
+    expect(importsOnlyBad.codes).toContain('E202');
+    expect(importsOnlyBad.codes.filter((c) => c === 'E220').length).toBeGreaterThanOrEqual(2);
+
+    const qualCycle = checkMulti([
+      {
+        file: 'a.canon',
+        source: `canon 0.5
+area a
+rule fa(x: Int) -> Int because "Calls b::fb." = b::fb(x)
+`,
+      },
+      {
+        file: 'b.canon',
+        source: `canon 0.5
+area b
+rule fb(x: Int) -> Int because "Calls a::fa." = a::fa(x)
+`,
+      },
+    ]);
+    expect(qualCycle.codes).toContain('E504');
+
+    // 5. Grid skip when & row pattern narrowing into nested match
+    const gridNarrow = checkSrc(`canon 0.5
+area sample
+enum Mode = a | b | c | d
+  subset AB = a | b
+grid g(m: Mode) -> Int because "Grid narrowing makes nested matches exhaustive." {
+  skip when m == d because "d is excluded."
+  | m     | => out |
+  | in AB | => match m { | a => 1 | b => 2 } |
+  | c     | => match m { | c => 3 } |
+}
+grid g_any_of(m: Mode) -> Int because "any_of and skip when narrow nested match." {
+  skip when m == d because "d is excluded."
+  | m    | => out |
+  | a, b | => match m { | a => 1 | b => 2 } |
+  | c    | => match m { | c => 3 } |
+}
+grid g_skip_only(m: Mode) -> Int because "skip when narrows wildcard row nested match." {
+  skip when m == d because "d is excluded."
+  | m | => out |
+  | _ | => match m { | a => 1 | b => 2 | c => 3 } |
+}
+`);
+    expect(gridNarrow.diagnostics).toEqual([]);
   });
 });

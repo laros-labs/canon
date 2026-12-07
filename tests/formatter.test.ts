@@ -231,4 +231,76 @@ law past_check [reachable]
 `;
     assertIdempotent(full);
   });
+
+  it('normalizes Because provenance decision tags and round-trips idempotently', () => {
+    const raw = `canon 0.5
+area sample
+
+enum Mode = a | b
+
+rule pick(m: Mode) -> Int
+  because   "Provenance tag."  [ "d_01",  "ADR-12", ]
+  = match m {
+    | a => 1
+    | b => 2
+  }
+`;
+    const ast = parse(raw, 'sample.canon').ast!;
+    const out = format(ast);
+    expect(out).toContain('because "Provenance tag." ["d_01", "ADR-12"]');
+    assertIdempotent(out);
+  });
+
+  it('preserves grid header/row comments without stealing into multi-line match outcomes or bloating columns', () => {
+    const src = `canon 0.5
+
+area grid_cmts
+
+enum Mode = a | b
+
+grid pick(m: Mode, flag: Bool) -> Int
+  because "Keeps grid alignment and comments intact."
+{
+  -- header comment
+  | m | flag  | => out |
+  -- row 1 comment
+  | a | _     | => match flag {
+    | true => 1
+    | false => 2
+  } |
+  -- row 2 comment
+  | b | true  | => 3   |
+  | b | false | => 4   |
+}
+`;
+    const out = assertIdempotent(src);
+    expect(out).toContain('  -- header comment\n  | m | flag  | => out |');
+    expect(out).toContain('  -- row 1 comment\n  | a | _     | => match flag {');
+    expect(out).toContain('  -- row 2 comment\n  | b | true  | => 3   |');
+  });
+
+  it('preserves multi-line because decision comments and round-trips idempotently', () => {
+    const src = `canon 0.5
+
+area because_cmts
+
+rule pick(flag: Bool) -> Int -- sig comment
+  -- pre-because comment
+  because "Reasons." [ -- after bracket
+    -- first decision
+    "d_01", -- inline d1
+    -- second decision
+    "ADR-12", -- trailing d2
+  ]
+  = if flag then 1 else 2
+`;
+    const out = assertIdempotent(src);
+    expect(out).toContain('-- sig comment');
+    expect(out).toContain('-- pre-because comment');
+    expect(out).toContain('-- after bracket');
+    expect(out).toContain('-- first decision');
+    expect(out).toContain('-- inline d1');
+    expect(out).toContain('-- second decision');
+    expect(out).toContain('because "Reasons." ["d_01", "ADR-12"] -- trailing d2');
+  });
 });

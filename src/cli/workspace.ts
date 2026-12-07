@@ -1,0 +1,262 @@
+import { spawnSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { join, posix as pathPosix, relative, resolve } from 'node:path';
+import {
+  DEFAULT_CANON_CONFIG,
+  parseCanonConfig,
+  type CanonConfig,
+  type ChangedSourceFile,
+  type SourceFileInput,
+} from '../core/index.ts';
+
+function toPosixRel(p: string): string {
+  const clean = p.replaceAll('\\', '/').replace(/^(?:\.\/)+/, '').replace(/\/+$/, '');
+  return clean === '.' ? '' : clean;
+}
+
+function normalizeSkipDir(dir: string): string {
+  return toPosixRel(dir);
+}
+
+/**
+ * Extracts `--config <path>` from CLI args and loads `canon.toml` (falling back
+ * to {@link DEFAULT_CANON_CONFIG} if absent unless `--config` was explicitly passed).
+ */
+export function resolveWorkspaceConfig(
+  args: readonly string[],
+  cwd: string,
+):
+  | {
+      readonly ok: true;
+      readonly config: CanonConfig;
+      readonly hasConfigFile: boolean;
+      readonly restArgs: readonly string[];
+    }
+  | { readonly ok: false; readonly error: string } {
+  let explicitPath: string | undefined;
+  const restArgs: string[] = [];
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--config') {
+      const next = args[++i];
+      if (next === undefined || next.startsWith('-')) {
+        return { ok: false, error: '"--config" requires a file path' };
+      }
+      explicitPath = next;
+    } else if (arg.startsWith('--config=')) {
+      const val = arg.slice('--config='.length);
+      if (val.length === 0) {
+        return { ok: false, error: '"--config=" requires a non-empty file path' };
+      }
+      explicitPath = val;
+    } else {
+      restArgs.push(arg);
+    }
+  }
+
+  const targetPath = explicitPath !== undefined ? resolve(cwd, explicitPath) : resolve(cwd, 'canon.toml');
+  if (!existsSync(targetPath)) {
+    if (explicitPath !== undefined) {
+      return { ok: false, error: `Config file not found: "${explicitPath}"` };
+    }
+    return { ok: true, config: DEFAULT_CANON_CONFIG, hasConfigFile: false, restArgs };
+  }
+
+  try {
+    const raw = readFileSync(targetPath, 'utf8');
+    const config = parseCanonConfig(raw);
+    return { ok: true, config, hasConfigFile: true, restArgs };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { ok: false, error: `Failed to parse config "${targetPath}": ${msg}` };
+  }
+}
+
+/**
+ * Recursively discovers sorted `.canon` files inside `specsDir` relative to `cwd`.
+ */
+export function discoverCanonFiles(cwd: string, specsDir: string): string[] {
+  const root = resolve(cwd, specsDir);
+  if (!existsSync(root)) return [];
+  const out: string[] = [];
+
+  const walk = (absDir: string, relDir: string): void => {
+    const entries = readdirSync(absDir, { withFileTypes: true }).sort((a, b) =>
+      a.name.localeCompare(b.name),
+    );
+    for (const entry of entries) {
+      if (entry.name === 'node_modules' || entry.name === '.git' || entry.name === 'dist') continue;
+      const abs = join(absDir, entry.name);
+      const rel = relDir === '' ? entry.name : pathPosix.join(relDir, entry.name);
+      if (entry.isDirectory()) {
+        walk(abs, rel);
+      } else if (entry.isFile() && entry.name.endsWith('.canon')) {
+        out.push(rel);
+      }
+    }
+  };
+
+  walk(root, toPosixRel(specsDir).replace(/\/+$/, ''));
+  return out;
+}
+
+/**
+ * Walks TypeScript workspace source files (`.ts`, `.tsx`, `.mts`, `.cts`),
+ * skipping `node_modules`, `.git`, `dist`, and generated oracle output (`gen_dir`).
+ */
+export function collectWorkspaceTsFiles(cwd: string, genDir: string): SourceFileInput[] {
+  const out: SourceFileInput[] = [];
+  const skipPrefix = normalizeSkipDir(genDir);
+
+  const walk = (absDir: string, relDir: string): void => {
+    let entries;
+    try {
+      entries = readdirSync(absDir, { withFileTypes: true }).sort((a, b) =>
+        a.name.localeCompare(b.name),
+      );
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (
+        entry.name === 'node_modules' ||
+        entry.name === '.git' ||
+        entry.name === 'dist' ||
+        entry.name.startsWith('.tmp-')
+      ) {
+        continue;
+      }
+      const abs = join(absDir, entry.name);
+      const rel = relDir === '' ? entry.name : pathPosix.join(relDir, entry.name);
+      if (skipPrefix !== '' && (rel === skipPrefix || rel.startsWith(`${skipPrefix}/`))) {
+        continue;
+      }
+      if (entry.isDirectory()) {
+        walk(abs, rel);
+      } else if (entry.isFile() && /\.(ts|tsx|mts|cts)$/.test(entry.name) && !entry.name.endsWith('.d.ts')) {
+        try {
+          out.push({ path: rel, content: readFileSync(abs, 'utf8') });
+        } catch {
+          // Ignore unreadable transient files.
+        }
+      }
+    }
+  };
+
+  walk(cwd, '');
+  return out;
+}
+
+export function runGit(cwd: string, args: readonly string[]): { ok: boolean; stdout: string; stderr: string } {
+  const proc = spawnSync('git', args, { cwd, encoding: 'utf8' });
+  if (proc.error) {
+    return { ok: false, stdout: '', stderr: proc.error.message };
+  }
+  return {
+    ok: proc.status === 0,
+    stdout: proc.stdout ?? '',
+    stderr: (proc.stderr ?? '').trim(),
+  };
+}
+
+export function resolveGitTopLevel(cwd: string): string | null {
+  const res = runGit(cwd, ['rev-parse', '--show-toplevel']);
+  if (!res.ok) return null;
+  const top = res.stdout.trim();
+  if (top.length === 0) return null;
+  try {
+    return realpathSync(top);
+  } catch {
+    return resolve(top);
+  }
+}
+
+function toRepoRelativePrefix(cwd: string, repoRoot: string, subDir: string): string {
+  const absTarget = resolve(cwd, subDir);
+  let realTarget = absTarget;
+  try {
+    realTarget = realpathSync(absTarget);
+  } catch {
+    // Directory may not exist yet at HEAD or cwd.
+  }
+  return toPosixRel(relative(repoRoot, realTarget));
+}
+
+function fromRepoRelToCwd(cwd: string, repoRoot: string, repoRel: string): string {
+  let realCwd = resolve(cwd);
+  try {
+    realCwd = realpathSync(realCwd);
+  } catch {
+    // keep resolved
+  }
+  return toPosixRel(relative(realCwd, join(repoRoot, repoRel)));
+}
+
+/**
+ * Lists and reads `.canon` files at a git revision `<ref>` scoped to `specsDir`
+ * even when invoked from a subdirectory or when `specsDir = "."`.
+ */
+export function readGitCanonSpecs(
+  cwd: string,
+  ref: string,
+  specsDir: string,
+): { readonly files: readonly SourceFileInput[] } {
+  const repoRoot = resolveGitTopLevel(cwd) ?? cwd;
+  const tree = runGit(repoRoot, ['ls-tree', '-r', '-z', '--name-only', ref]);
+  if (!tree.ok) return { files: [] };
+  const allPaths = tree.stdout.split('\0').filter((p) => p.length > 0 && p.endsWith('.canon'));
+  const cleanDir = toRepoRelativePrefix(cwd, repoRoot, normalizeSkipDir(specsDir) || '.');
+  const selected =
+    cleanDir !== '' ? allPaths.filter((p) => p.startsWith(`${cleanDir}/`)) : allPaths;
+
+  const files: SourceFileInput[] = [];
+  for (const repoRel of selected.sort()) {
+    const show = runGit(repoRoot, ['show', `${ref}:${repoRel}`]);
+    if (show.ok) {
+      files.push({ path: fromRepoRelToCwd(cwd, repoRoot, repoRel), content: show.stdout });
+    }
+  }
+  return { files };
+}
+
+/**
+ * Collects changed `.ts`/`.tsx`/`.mts`/`.cts` files between `<baseRef>` and the working tree
+ * (including untracked files) for structural code-surface analysis, supporting subdirectories.
+ */
+export function readChangedTsFiles(cwd: string, baseRef: string, genDir: string): ChangedSourceFile[] {
+  const repoRoot = resolveGitTopLevel(cwd) ?? cwd;
+  const diffRes = runGit(repoRoot, ['diff', '--name-only', '-z', baseRef]);
+  const untrackedRes = runGit(repoRoot, ['ls-files', '--others', '--exclude-standard', '-z']);
+
+  const repoPaths = new Set<string>();
+  for (const raw of [diffRes.stdout, untrackedRes.stdout]) {
+    for (const p of raw.split('\0')) {
+      if (p.length > 0 && /\.(ts|tsx|mts|cts)$/.test(p) && !p.endsWith('.d.ts')) {
+        repoPaths.add(p);
+      }
+    }
+  }
+
+  const skipPrefix = toRepoRelativePrefix(cwd, repoRoot, normalizeSkipDir(genDir) || '.');
+  const changed: ChangedSourceFile[] = [];
+  for (const repoRel of [...repoPaths].sort()) {
+    if (skipPrefix !== '' && (repoRel === skipPrefix || repoRel.startsWith(`${skipPrefix}/`))) continue;
+    const baseShow = runGit(repoRoot, ['show', `${baseRef}:${repoRel}`]);
+    const abs = join(repoRoot, repoRel);
+    let headContent: string | undefined;
+    if (existsSync(abs)) {
+      try {
+        if (statSync(abs).isFile()) headContent = readFileSync(abs, 'utf8');
+      } catch {
+        headContent = undefined;
+      }
+    }
+    changed.push({
+      path: fromRepoRelToCwd(cwd, repoRoot, repoRel),
+      ...(baseShow.ok ? { baseContent: baseShow.stdout } : {}),
+      ...(headContent !== undefined ? { headContent } : {}),
+    });
+  }
+  return changed;
+}

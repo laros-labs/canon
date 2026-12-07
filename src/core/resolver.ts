@@ -1,9 +1,14 @@
 import type {
+  CreateExpr,
+  EffectStmt,
   Expr,
   IdentNode,
   Outcome,
+  Pattern,
+  QualifiedName,
   SpecFile,
   TypeExpr,
+  TypeRef,
 } from './ast.ts';
 import type { Diagnostic, Span } from './diagnostics.ts';
 import {
@@ -84,7 +89,29 @@ export function resolveProgram(
     for (const c of spec.area.clauses) {
       if (c.kind === 'imports_only') {
         if (importsOnly === null) importsOnly = new Set<string>();
-        for (const a of c.areas) importsOnly.add(a.name);
+        for (const a of c.areas) {
+          if (a.name === areaName) {
+            addDiag(
+              diags,
+              'E504',
+              file,
+              a.span,
+              `Area "${areaName}" cannot list itself in "imports only".`,
+              { area: areaName },
+            );
+          } else if (importsOnly.has(a.name)) {
+            addDiag(
+              diags,
+              'E202',
+              file,
+              a.span,
+              `Duplicate area "${a.name}" in "imports only".`,
+              { area: areaName },
+            );
+          } else {
+            importsOnly.add(a.name);
+          }
+        }
       } else if (c.kind === 'owns_enum') {
         for (const e of c.enums) ownsEnums.add(e.name);
       } else if (c.kind === 'binds_schema') {
@@ -168,6 +195,20 @@ export function resolveProgram(
         }
       }
     }
+    const crossRefs = collectAreaCrossRefs(area);
+    for (const r of crossRefs.refs) {
+      if (r.area !== undefined && r.area.name !== area.areaName && areas.has(r.area.name)) {
+        deps.add(r.area.name);
+      }
+    }
+    for (const qn of crossRefs.qualifiedNames) {
+      if (qn.segments.length >= 2) {
+        const target = qn.segments[0]!.name;
+        if (target !== area.areaName && areas.has(target)) {
+          deps.add(target);
+        }
+      }
+    }
     areaEdges.set(area.areaName, deps);
   }
 
@@ -184,12 +225,16 @@ export function resolveProgram(
     resolveUses(area, program, diags);
   }
 
-  // Step 5: Resolve field types, callable signatures, state fields, binds schema, owns enum
+  // Step 5: Resolve type aliases across all areas first, then field types, callable signatures,
+  // state fields, binds schema, owns enum (mutating skeletons in place for forward/cross-area refs).
+  for (const area of areaOrder) {
+    resolveAreaAliases(area, program, diags);
+  }
   for (const area of areaOrder) {
     resolveAreaTypesAndSigs(area, program, diags);
   }
 
-  // Step 5b: Reject imported types that transitively contain entity references (`E220`)
+  // Step 5b: Reject imported types & cross-area qualified TypeRefs that transitively contain entity references (`E220`)
   for (const area of areaOrder) {
     for (const [symName, typeEntry] of area.importedTypes) {
       if (containsEntityType(typeEntry.semType)) {
@@ -204,6 +249,7 @@ export function resolveProgram(
         );
       }
     }
+    checkCrossAreaQualifiedTypeRefs(area, program, diags);
   }
 
   // Step 6: Validate non-entity type cycles (E209), atom->entity (E223), rationale policy (E217)
@@ -825,6 +871,15 @@ function resolveUses(area: AreaEnv, program: ProgramEnv, diags: Diagnostic[]): v
             `Cannot import action "${sym.name}" from area "${targetAreaName}"; cross-area calls must be pure rules/grids.`,
             { area: area.areaName },
           );
+        } else if (callEntry.kind === 'binds_fn') {
+          addDiag(
+            diags,
+            'E220',
+            area.file,
+            sym.span,
+            `Cannot import external binding "${sym.name}" from area "${targetAreaName}"; cross-area calls must be pure rules/grids.`,
+            { area: area.areaName },
+          );
         } else if (area.callables.has(sym.name) || area.importedCallables.has(sym.name)) {
           addDiag(
             diags,
@@ -900,6 +955,426 @@ function resolveParams(
     out.push({ name: p.name.name, type, span: p.span });
   }
   return out;
+}
+
+function collectQualifiedTypeRefsFromTypeExpr(te: TypeExpr, out: TypeRef[]): void {
+  if (te.kind === 'inline_record') {
+    for (const f of te.fields) collectQualifiedTypeRefsFromTypeExpr(f.type, out);
+  } else if (te.kind === 'inline_subset') {
+    if (te.enumRef.area !== undefined) out.push(te.enumRef);
+  } else {
+    if (te.ref.area !== undefined) out.push(te.ref);
+    for (const arg of te.typeArgs) collectQualifiedTypeRefsFromTypeExpr(arg, out);
+  }
+}
+
+function collectQualifiedTypeRefsFromPattern(
+  pat: Pattern,
+  out: TypeRef[],
+  qnames: QualifiedName[],
+): void {
+  if (pat.kind === 'any_of') {
+    for (const item of pat.items) collectQualifiedTypeRefsFromPattern(item, out, qnames);
+    return;
+  }
+  switch (pat.kind) {
+    case 'paren':
+    case 'some':
+    case 'ok':
+    case 'err':
+      collectQualifiedTypeRefsFromPattern(pat.inner, out, qnames);
+      return;
+    case 'in_subset':
+      if (pat.subset.area !== undefined) out.push(pat.subset);
+      return;
+    case 'binder':
+      if (pat.subset?.area !== undefined) out.push(pat.subset);
+      return;
+    case 'record':
+      if (pat.typeRef.area !== undefined) out.push(pat.typeRef);
+      for (const f of pat.fields) collectQualifiedTypeRefsFromPattern(f.pattern, out, qnames);
+      return;
+    case 'variant':
+      if (pat.name.segments.length >= 2) qnames.push(pat.name);
+      for (const a of pat.args) collectQualifiedTypeRefsFromPattern(a, out, qnames);
+      return;
+    default:
+      return;
+  }
+}
+
+function collectQualifiedTypeRefsFromExpr(
+  expr: Expr,
+  out: TypeRef[],
+  qnames: QualifiedName[],
+): void {
+  switch (expr.kind) {
+    case 'ref':
+      if (expr.name.segments.length >= 2) qnames.push(expr.name);
+      return;
+    case 'record_lit':
+      if (expr.typeRef?.area !== undefined) out.push(expr.typeRef);
+      for (const f of expr.fields) collectQualifiedTypeRefsFromExpr(f.value, out, qnames);
+      return;
+    case 'with':
+      collectQualifiedTypeRefsFromExpr(expr.target, out, qnames);
+      for (const f of expr.fields) collectQualifiedTypeRefsFromExpr(f.value, out, qnames);
+      return;
+    case 'let':
+      if (expr.type !== undefined) collectQualifiedTypeRefsFromTypeExpr(expr.type, out);
+      collectQualifiedTypeRefsFromExpr(expr.value, out, qnames);
+      collectQualifiedTypeRefsFromExpr(expr.body, out, qnames);
+      return;
+    case 'builtin':
+      if (expr.name === 'instances' && expr.args[0]?.kind === 'ref' && expr.args[0].name.segments.length === 2) {
+        const segs = expr.args[0].name.segments;
+        out.push({ area: segs[0]!, name: segs[1]!, span: expr.args[0].span });
+      }
+      for (const a of expr.args) collectQualifiedTypeRefsFromExpr(a, out, qnames);
+      return;
+    case 'if':
+      collectQualifiedTypeRefsFromExpr(expr.cond, out, qnames);
+      collectQualifiedTypeRefsFromExpr(expr.thenExpr, out, qnames);
+      collectQualifiedTypeRefsFromExpr(expr.elseExpr, out, qnames);
+      return;
+    case 'match':
+      collectQualifiedTypeRefsFromExpr(expr.scrutinee, out, qnames);
+      for (const arm of expr.arms) {
+        collectQualifiedTypeRefsFromPattern(arm.pattern, out, qnames);
+        collectQualifiedTypeRefsFromExpr(arm.expr, out, qnames);
+      }
+      return;
+    case 'binary':
+      collectQualifiedTypeRefsFromExpr(expr.left, out, qnames);
+      collectQualifiedTypeRefsFromExpr(expr.right, out, qnames);
+      return;
+    case 'unary':
+      collectQualifiedTypeRefsFromExpr(expr.operand, out, qnames);
+      return;
+    case 'labeled':
+      collectQualifiedTypeRefsFromExpr(expr.expr, out, qnames);
+      return;
+    case 'paren':
+      collectQualifiedTypeRefsFromExpr(expr.inner, out, qnames);
+      return;
+    case 'field':
+      collectQualifiedTypeRefsFromExpr(expr.target, out, qnames);
+      return;
+    case 'call':
+      collectQualifiedTypeRefsFromExpr(expr.callee, out, qnames);
+      for (const a of expr.args) collectQualifiedTypeRefsFromExpr(a, out, qnames);
+      return;
+    case 'map_of':
+      for (const e of expr.entries) {
+        collectQualifiedTypeRefsFromExpr(e.key, out, qnames);
+        collectQualifiedTypeRefsFromExpr(e.value, out, qnames);
+      }
+      return;
+    case 'set_lit':
+    case 'list_lit':
+      for (const el of expr.elements) collectQualifiedTypeRefsFromExpr(el, out, qnames);
+      return;
+    case 'list_comp':
+      collectQualifiedTypeRefsFromExpr(expr.expr, out, qnames);
+      collectQualifiedTypeRefsFromExpr(expr.iter, out, qnames);
+      if (expr.where !== undefined) collectQualifiedTypeRefsFromExpr(expr.where, out, qnames);
+      return;
+    case 'quantified':
+      collectQualifiedTypeRefsFromExpr(expr.iter, out, qnames);
+      collectQualifiedTypeRefsFromExpr(expr.body, out, qnames);
+      return;
+    default:
+      return;
+  }
+}
+
+function collectQualifiedTypeRefsFromCreateExpr(
+  ce: CreateExpr,
+  out: TypeRef[],
+  qnames: QualifiedName[],
+): void {
+  for (const f of ce.fields) collectQualifiedTypeRefsFromExpr(f.value, out, qnames);
+}
+
+function collectQualifiedTypeRefsFromEffects(
+  effects: readonly EffectStmt[],
+  out: TypeRef[],
+  qnames: QualifiedName[],
+): void {
+  for (const stmt of effects) {
+    switch (stmt.kind) {
+      case 'assign':
+        collectQualifiedTypeRefsFromExpr(stmt.value, out, qnames);
+        break;
+      case 'destroy':
+        break;
+      case 'if':
+        collectQualifiedTypeRefsFromExpr(stmt.condition, out, qnames);
+        collectQualifiedTypeRefsFromEffects(stmt.thenEffects, out, qnames);
+        if (stmt.elseEffects !== undefined) {
+          collectQualifiedTypeRefsFromEffects(stmt.elseEffects, out, qnames);
+        }
+        break;
+      case 'for_each':
+        if (stmt.entityRef.area !== undefined) out.push(stmt.entityRef);
+        if (stmt.where !== undefined) collectQualifiedTypeRefsFromExpr(stmt.where, out, qnames);
+        collectQualifiedTypeRefsFromEffects(stmt.effects, out, qnames);
+        break;
+    }
+  }
+}
+
+function collectAreaCrossRefs(area: AreaEnv): {
+  readonly refs: TypeRef[];
+  readonly qualifiedNames: QualifiedName[];
+  readonly sweepTargets: QualifiedName[];
+  readonly sweepAxes: QualifiedName[];
+} {
+  const refs: TypeRef[] = [];
+  const qualifiedNames: QualifiedName[] = [];
+  const sweepTargets: QualifiedName[] = [];
+  const sweepAxes: QualifiedName[] = [];
+  for (const clause of area.header.clauses) {
+    if (clause.kind === 'binds_schema' && clause.target.area !== undefined) {
+      refs.push(clause.target);
+    } else if (clause.kind === 'binds_fn' && clause.sig !== undefined) {
+      for (const p of clause.sig.params) collectQualifiedTypeRefsFromTypeExpr(p.type, refs);
+      collectQualifiedTypeRefsFromTypeExpr(clause.sig.returnType, refs);
+    }
+  }
+  for (const decl of area.spec.decls) {
+    switch (decl.kind) {
+      case 'RecordDecl':
+      case 'AtomDecl':
+      case 'EntityDecl':
+        for (const f of decl.fields) collectQualifiedTypeRefsFromTypeExpr(f.type, refs);
+        break;
+      case 'StateDecl':
+        for (const f of decl.fields) {
+          collectQualifiedTypeRefsFromTypeExpr(f.type, refs);
+          collectQualifiedTypeRefsFromExpr(f.init, refs, qualifiedNames);
+        }
+        break;
+      case 'TypeDecl':
+        if (decl.def.kind === 'alias') {
+          collectQualifiedTypeRefsFromTypeExpr(decl.def.base, refs);
+          if (decl.def.where !== undefined) {
+            collectQualifiedTypeRefsFromExpr(decl.def.where, refs, qualifiedNames);
+          }
+        } else {
+          for (const v of decl.def.variants) {
+            for (const p of v.payload) collectQualifiedTypeRefsFromTypeExpr(p, refs);
+          }
+        }
+        break;
+      case 'RuleDecl':
+        for (const p of decl.params) collectQualifiedTypeRefsFromTypeExpr(p.type, refs);
+        collectQualifiedTypeRefsFromTypeExpr(decl.returnType, refs);
+        if (decl.body.kind === 'expr') {
+          collectQualifiedTypeRefsFromExpr(decl.body.expr, refs, qualifiedNames);
+        } else {
+          for (const sk of decl.body.skips) {
+            collectQualifiedTypeRefsFromExpr(sk.condition, refs, qualifiedNames);
+          }
+          for (const w of decl.body.whens) {
+            collectQualifiedTypeRefsFromExpr(w.condition, refs, qualifiedNames);
+            if (w.outcome.kind === 'expr') {
+              collectQualifiedTypeRefsFromExpr(w.outcome.expr, refs, qualifiedNames);
+            }
+          }
+          if (decl.body.otherwise?.kind === 'expr') {
+            collectQualifiedTypeRefsFromExpr(decl.body.otherwise.expr, refs, qualifiedNames);
+          }
+        }
+        break;
+      case 'GridDecl':
+        for (const p of decl.params) collectQualifiedTypeRefsFromTypeExpr(p.type, refs);
+        collectQualifiedTypeRefsFromTypeExpr(decl.returnType, refs);
+        for (const sk of decl.skips) {
+          collectQualifiedTypeRefsFromExpr(sk.condition, refs, qualifiedNames);
+        }
+        for (const r of decl.rows) {
+          for (const p of r.patterns) collectQualifiedTypeRefsFromPattern(p, refs, qualifiedNames);
+          if (r.outcome.kind === 'expr') {
+            collectQualifiedTypeRefsFromExpr(r.outcome.expr, refs, qualifiedNames);
+          }
+        }
+        break;
+      case 'ActionDecl':
+        for (const p of decl.params) collectQualifiedTypeRefsFromTypeExpr(p.type, refs);
+        if (decl.returnType !== undefined) collectQualifiedTypeRefsFromTypeExpr(decl.returnType, refs);
+        if (decl.errorType !== undefined) collectQualifiedTypeRefsFromTypeExpr(decl.errorType, refs);
+        for (const r of decl.requires) collectQualifiedTypeRefsFromExpr(r, refs, qualifiedNames);
+        for (const l of decl.lets) {
+          if (l.type !== undefined) collectQualifiedTypeRefsFromTypeExpr(l.type, refs);
+          if (l.value.kind === 'CreateExpr') {
+            collectQualifiedTypeRefsFromCreateExpr(l.value, refs, qualifiedNames);
+          } else {
+            collectQualifiedTypeRefsFromExpr(l.value, refs, qualifiedNames);
+          }
+        }
+        for (const r of decl.refuses) {
+          collectQualifiedTypeRefsFromExpr(r.condition, refs, qualifiedNames);
+          collectQualifiedTypeRefsFromExpr(r.errorExpr, refs, qualifiedNames);
+        }
+        collectQualifiedTypeRefsFromEffects(decl.effects, refs, qualifiedNames);
+        if (decl.returnExpr !== undefined) {
+          collectQualifiedTypeRefsFromExpr(decl.returnExpr, refs, qualifiedNames);
+        }
+        break;
+      case 'LawDecl':
+        for (const q of decl.quantifiers) {
+          if (q.kind === 'vars' && q.domain.kind === 'type') {
+            collectQualifiedTypeRefsFromTypeExpr(q.domain.type, refs);
+          }
+        }
+        if (decl.where !== undefined) collectQualifiedTypeRefsFromExpr(decl.where, refs, qualifiedNames);
+        collectQualifiedTypeRefsFromExpr(decl.body, refs, qualifiedNames);
+        break;
+      case 'AssumeDecl':
+      case 'InvariantDecl':
+        collectQualifiedTypeRefsFromExpr(decl.expr, refs, qualifiedNames);
+        break;
+      case 'SweepDecl':
+        if (decl.target.segments.length >= 2) {
+          qualifiedNames.push(decl.target);
+          sweepTargets.push(decl.target);
+        }
+        for (const ax of decl.axes) {
+          if (ax.segments.length >= 2) {
+            qualifiedNames.push(ax);
+            sweepAxes.push(ax);
+          }
+        }
+        for (const sk of decl.skips) {
+          for (const ax of sk.axes) {
+            if (ax.segments.length >= 2) {
+              qualifiedNames.push(ax);
+              sweepAxes.push(ax);
+            }
+          }
+        }
+        collectQualifiedTypeRefsFromExpr(decl.expectExpr, refs, qualifiedNames);
+        break;
+      case 'ExampleDecl':
+        for (const g of decl.givens) {
+          if (g.kind === 'typed') {
+            if (g.typeRef.area !== undefined) refs.push(g.typeRef);
+            if (g.fields !== undefined) {
+              for (const f of g.fields) collectQualifiedTypeRefsFromExpr(f.value, refs, qualifiedNames);
+            }
+          } else if (g.value.kind === 'CreateExpr') {
+            collectQualifiedTypeRefsFromCreateExpr(g.value, refs, qualifiedNames);
+          } else {
+            collectQualifiedTypeRefsFromExpr(g.value, refs, qualifiedNames);
+          }
+        }
+        for (const s of decl.stmts) {
+          if (s.kind === 'let') {
+            if (s.type !== undefined) collectQualifiedTypeRefsFromTypeExpr(s.type, refs);
+            collectQualifiedTypeRefsFromExpr(s.value, refs, qualifiedNames);
+          } else if (s.kind === 'step') {
+            for (const a of s.args) collectQualifiedTypeRefsFromExpr(a, refs, qualifiedNames);
+          } else if (s.kind === 'expect') {
+            collectQualifiedTypeRefsFromExpr(s.expr, refs, qualifiedNames);
+          }
+        }
+        break;
+      default:
+        break;
+    }
+  }
+  return { refs, qualifiedNames, sweepTargets, sweepAxes };
+}
+
+function callableContainsEntityType(entry: CallableEntry): boolean {
+  if (entry.kind === 'action') return true;
+  if (containsEntityType(entry.returnType)) return true;
+  return entry.params.some((p) => containsEntityType(p.type));
+}
+
+function checkCrossAreaQualifiedTypeRefs(
+  area: AreaEnv,
+  program: ProgramEnv,
+  diags: Diagnostic[],
+): void {
+  const { refs, qualifiedNames, sweepTargets, sweepAxes } = collectAreaCrossRefs(area);
+  for (const qn of qualifiedNames) {
+    if (qn.segments.length >= 3) {
+      refs.push({ area: qn.segments[0]!, name: qn.segments[1]!, span: qn.span });
+    }
+  }
+  for (const ax of sweepAxes) {
+    if (ax.segments.length >= 2) {
+      refs.push({ area: ax.segments[0]!, name: ax.segments[1]!, span: ax.span });
+    }
+  }
+  for (const tgt of sweepTargets) {
+    if (tgt.segments.length >= 2) {
+      const targetAreaName = tgt.segments[0]!.name;
+      if (targetAreaName !== area.areaName) {
+        const targetArea = program.areas.get(targetAreaName);
+        if (tgt.segments.length === 2) {
+          const symName = tgt.segments[1]!.name;
+          const typeEntry = targetArea?.types.get(symName);
+          if (typeEntry !== undefined && containsEntityType(typeEntry.semType)) {
+            refs.push({ area: tgt.segments[0]!, name: tgt.segments[1]!, span: tgt.span });
+          }
+          const callEntry = targetArea?.callables.get(symName);
+          if (callEntry !== undefined && callableContainsEntityType(callEntry)) {
+            addDiag(
+              diags,
+              'E220',
+              area.file,
+              tgt.span,
+              `Cannot reference callable "${targetAreaName}::${symName}" across area boundaries because it involves stateful entities.`,
+              { area: area.areaName },
+            );
+          }
+        }
+      }
+    }
+  }
+
+  for (const r of refs) {
+    if (r.area === undefined || r.area.name === area.areaName) continue;
+    const targetArea = program.areas.get(r.area.name);
+    const targetEntry = targetArea?.types.get(r.name.name);
+    if (targetEntry !== undefined && containsEntityType(targetEntry.semType)) {
+      addDiag(
+        diags,
+        'E220',
+        area.file,
+        r.span,
+        `Cannot reference stateful entity type "${r.area.name}::${r.name.name}" across area boundaries.`,
+        { area: area.areaName },
+      );
+    }
+  }
+}
+
+function resolveAreaAliases(
+  area: AreaEnv,
+  program: ProgramEnv,
+  diags: Diagnostic[],
+): void {
+  for (const decl of area.spec.decls) {
+    if (decl.kind !== 'TypeDecl' || decl.def.kind !== 'alias') continue;
+    const entry = area.types.get(decl.name.name);
+    if (entry === undefined || entry.semType.kind !== 'error') continue;
+    const visited = new Set<string>([`${area.areaName}::${decl.name.name}`]);
+    const base = resolveTypeExpr(area, program, decl.def.base, diags, visited);
+    entry.semType =
+      entry.aliasWhere !== undefined && base.kind !== 'error'
+        ? {
+            kind: 'refined_alias',
+            area: area.areaName,
+            name: decl.name.name,
+            base,
+            where: entry.aliasWhere,
+          }
+        : base;
+  }
 }
 
 function resolveAreaTypesAndSigs(
@@ -987,7 +1462,7 @@ function resolveAreaTypesAndSigs(
       case 'RecordDecl': {
         const entry = area.types.get(decl.name.name);
         if (entry === undefined || entry.semType.kind !== 'record') break;
-        const fields = new Map<string, SemType>();
+        const fields = entry.semType.fields as Map<string, SemType>;
         for (const f of decl.fields) {
           if (fields.has(f.name.name)) {
             addDiag(
@@ -1002,19 +1477,13 @@ function resolveAreaTypesAndSigs(
           }
           fields.set(f.name.name, resolveTypeExpr(area, program, f.type, diags));
         }
-        entry.semType = {
-          kind: 'record',
-          area: area.areaName,
-          name: decl.name.name,
-          fields,
-        };
         break;
       }
 
       case 'AtomDecl': {
         const entry = area.types.get(decl.name.name);
         if (entry === undefined || entry.semType.kind !== 'atom') break;
-        const fields = new Map<string, SemType>();
+        const fields = entry.semType.fields as Map<string, SemType>;
         for (const f of decl.fields) {
           if (fields.has(f.name.name)) {
             addDiag(
@@ -1029,19 +1498,13 @@ function resolveAreaTypesAndSigs(
           }
           fields.set(f.name.name, resolveTypeExpr(area, program, f.type, diags));
         }
-        entry.semType = {
-          kind: 'atom',
-          area: area.areaName,
-          name: decl.name.name,
-          fields,
-        };
         break;
       }
 
       case 'EntityDecl': {
         const entry = area.types.get(decl.name.name);
         if (entry === undefined || entry.semType.kind !== 'entity') break;
-        const fields = new Map<string, SemEntityField>();
+        const fields = entry.semType.fields as Map<string, SemEntityField>;
         for (const f of decl.fields) {
           if (fields.has(f.name.name)) {
             addDiag(
@@ -1059,12 +1522,6 @@ function resolveAreaTypesAndSigs(
             type: resolveTypeExpr(area, program, f.type, diags),
           });
         }
-        entry.semType = {
-          kind: 'entity',
-          area: area.areaName,
-          name: decl.name.name,
-          fields,
-        };
         break;
       }
 
@@ -1072,27 +1529,17 @@ function resolveAreaTypesAndSigs(
         const entry = area.types.get(decl.name.name);
         if (entry === undefined) break;
         if (decl.def.kind === 'union' && entry.semType.kind === 'union') {
-          const variants = new Map<string, readonly SemType[]>();
+          const variants = entry.semType.variants as Map<string, readonly SemType[]>;
+          const seenVariants = new Set<string>();
           for (const v of decl.def.variants) {
-            if (variants.has(v.name.name)) continue;
+            if (seenVariants.has(v.name.name)) continue;
+            seenVariants.add(v.name.name);
             const argTypes = v.payload.map((p) => resolveTypeExpr(area, program, p, diags));
             variants.set(v.name.name, argTypes);
             const qCtor = area.qualifiedConstructors.get(`${decl.name.name}::${v.name.name}`);
             if (qCtor !== undefined && qCtor.kind === 'union_variant') {
               qCtor.argTypes = argTypes;
-            }
-          }
-          const updatedUnion: SemType = {
-            kind: 'union',
-            area: area.areaName,
-            name: decl.name.name,
-            variants,
-          };
-          entry.semType = updatedUnion;
-          for (const vName of variants.keys()) {
-            const qCtor = area.qualifiedConstructors.get(`${decl.name.name}::${vName}`);
-            if (qCtor !== undefined && qCtor.kind === 'union_variant') {
-              qCtor.unionType = updatedUnion;
+              qCtor.unionType = entry.semType;
             }
           }
         } else if (decl.def.kind === 'alias' && entry.semType.kind === 'error') {
@@ -1315,39 +1762,39 @@ function checkDeclRationales(area: AreaEnv, diags: Diagnostic[]): void {
   for (const decl of area.spec.decls) {
     switch (decl.kind) {
       case 'RuleDecl':
-        checkBecause(decl.because, decl.name.name, area.file, area.areaName, diags);
+        checkBecause(decl.because, decl.name.name, area.file, area.areaName, diags, decl.decisions);
         if (decl.body.kind === 'cases') {
           for (const sk of decl.body.skips) {
-            checkBecause(sk.because, `${decl.name.name} skip`, area.file, area.areaName, diags);
+            checkBecause(sk.because, `${decl.name.name} skip`, area.file, area.areaName, diags, sk.decisions);
           }
         }
         break;
       case 'GridDecl':
-        checkBecause(decl.because, decl.name.name, area.file, area.areaName, diags);
+        checkBecause(decl.because, decl.name.name, area.file, area.areaName, diags, decl.decisions);
         for (const sk of decl.skips) {
-          checkBecause(sk.because, `${decl.name.name} skip`, area.file, area.areaName, diags);
+          checkBecause(sk.because, `${decl.name.name} skip`, area.file, area.areaName, diags, sk.decisions);
         }
         break;
       case 'ActionDecl':
-        checkBecause(decl.because, decl.name.name, area.file, area.areaName, diags);
+        checkBecause(decl.because, decl.name.name, area.file, area.areaName, diags, decl.decisions);
         break;
       case 'AssumeDecl':
-        checkBecause(decl.because, decl.name.name, area.file, area.areaName, diags);
+        checkBecause(decl.because, decl.name.name, area.file, area.areaName, diags, decl.decisions);
         break;
       case 'InvariantDecl':
-        checkBecause(decl.because, decl.name.name, area.file, area.areaName, diags);
+        checkBecause(decl.because, decl.name.name, area.file, area.areaName, diags, decl.decisions);
         break;
       case 'LawDecl':
-        checkBecause(decl.because, decl.name.name, area.file, area.areaName, diags);
+        checkBecause(decl.because, decl.name.name, area.file, area.areaName, diags, decl.decisions);
         break;
       case 'SweepDecl':
-        checkBecause(decl.because, decl.name.name, area.file, area.areaName, diags);
+        checkBecause(decl.because, decl.name.name, area.file, area.areaName, diags, decl.decisions);
         for (const sk of decl.skips) {
-          checkBecause(sk.because, `${decl.name.name} skip`, area.file, area.areaName, diags);
+          checkBecause(sk.because, `${decl.name.name} skip`, area.file, area.areaName, diags, sk.decisions);
         }
         break;
       case 'ExampleDecl':
-        checkBecause(decl.because, decl.name.value, area.file, area.areaName, diags);
+        checkBecause(decl.because, decl.name.value, area.file, area.areaName, diags, decl.decisions);
         break;
       default:
         break;
@@ -1395,11 +1842,19 @@ function collectRuleCallsInExpr(expr: Expr, out: Set<string>, area: AreaEnv): vo
       collectRuleCallsInExpr(expr.target, out, area);
       return;
     case 'call': {
-      if (expr.callee.kind === 'ref' && expr.callee.name.segments.length === 1) {
-        const name = expr.callee.name.segments[0]!.name;
-        const c = area.callables.get(name);
-        if (c !== undefined && (c.kind === 'rule' || c.kind === 'grid')) {
-          out.add(name);
+      if (expr.callee.kind === 'ref') {
+        const segs = expr.callee.name.segments;
+        const name =
+          segs.length === 1
+            ? segs[0]!.name
+            : segs.length === 2 && segs[0]!.name === area.areaName
+              ? segs[1]!.name
+              : null;
+        if (name !== null) {
+          const c = area.callables.get(name);
+          if (c !== undefined && (c.kind === 'rule' || c.kind === 'grid')) {
+            out.add(name);
+          }
         }
       }
       collectRuleCallsInExpr(expr.callee, out, area);
@@ -1632,13 +2087,23 @@ function checkAreaRulesAndPurity(
   for (const u of area.spec.uses) {
     for (const sym of u.symbols) {
       const imp = area.importedCallables.get(sym.name);
-      if (imp !== undefined && imp.kind === 'rule' && imp.purity === 'state_reader') {
+      if (imp === undefined || imp.area !== u.area.name) continue;
+      if (imp.kind === 'rule' && imp.purity === 'state_reader') {
         addDiag(
           diags,
           'E220',
           area.file,
           sym.span,
           `Cannot import StateReader rule "${sym.name}" from area "${imp.area}"; cross-area calls must be pure.`,
+          { area: area.areaName },
+        );
+      } else if (callableContainsEntityType(imp)) {
+        addDiag(
+          diags,
+          'E220',
+          area.file,
+          sym.span,
+          `Cannot import ${imp.kind} "${sym.name}" from area "${imp.area}" because its signature references a stateful entity.`,
           { area: area.areaName },
         );
       }

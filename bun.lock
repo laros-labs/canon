@@ -6,9 +6,16 @@
       "name": "@laros/canon",
       "devDependencies": {
         "@types/bun": "latest",
+        "@types/node": "^26.6.11",
         "fast-check": "^4.0.0",
         "typescript": "^5.8.0",
       },
+      "peerDependencies": {
+        "typescript": ">=5.0.0",
+      },
+      "optionalPeers": [
+        "typescript",
+      ],
     },
   },
   "packages": {

@@ -234,6 +234,7 @@ export interface RuleDecl {
   readonly returnType: TypeExpr;
   readonly byPriority: boolean;
   readonly because: StringNode;
+  readonly decisions?: readonly StringNode[];
   readonly body:
     | { readonly kind: 'expr'; readonly expr: Expr }
     | {
@@ -248,6 +249,7 @@ export interface RuleDecl {
 export interface SkipClause {
   readonly condition: Expr;
   readonly because: StringNode;
+  readonly decisions?: readonly StringNode[];
   readonly span: Span;
 }
 
@@ -263,6 +265,7 @@ export interface GridDecl {
   readonly params: readonly Param[];
   readonly returnType: TypeExpr;
   readonly because: StringNode;
+  readonly decisions?: readonly StringNode[];
   readonly skips: readonly SkipClause[];
   readonly headerParams: readonly IdentNode[];
   readonly outcomeLabel: IdentNode;
@@ -359,6 +362,7 @@ export interface AssumeDecl {
   readonly kind: 'AssumeDecl';
   readonly name: IdentNode;
   readonly because: StringNode;
+  readonly decisions?: readonly StringNode[];
   readonly expr: Expr;
   readonly span: Span;
 }
@@ -368,6 +372,7 @@ export interface InvariantDecl {
   readonly name: IdentNode;
   readonly inductive: boolean;
   readonly because: StringNode;
+  readonly decisions?: readonly StringNode[];
   readonly expr: Expr;
   readonly span: Span;
 }
@@ -379,6 +384,7 @@ export interface ActionDecl {
   readonly returnType?: TypeExpr;
   readonly errorType?: TypeExpr;
   readonly because: StringNode;
+  readonly decisions?: readonly StringNode[];
   readonly requires: readonly Expr[];
   readonly lets: readonly ActionLetStmt[];
   readonly refuses: readonly RefuseClause[];
@@ -444,6 +450,7 @@ export interface LawDecl {
   readonly steps?: { readonly min: IntNode; readonly max?: IntNode };
   readonly adapters: readonly IdentNode[];
   readonly because: StringNode;
+  readonly decisions?: readonly StringNode[];
   readonly quantifiers: readonly QuantItem[];
   readonly where?: Expr;
   readonly body: Expr;
@@ -471,6 +478,7 @@ export type QuantItem =
 export interface SweepSkip {
   readonly axes: readonly QualifiedName[];
   readonly because: StringNode;
+  readonly decisions?: readonly StringNode[];
   readonly span: Span;
 }
 
@@ -479,6 +487,7 @@ export interface SweepDecl {
   readonly name: IdentNode;
   readonly target: QualifiedName;
   readonly because: StringNode;
+  readonly decisions?: readonly StringNode[];
   readonly seeds: readonly StringNode[];
   readonly axes: readonly QualifiedName[];
   readonly skips: readonly SweepSkip[];
@@ -492,6 +501,7 @@ export interface ExampleDecl {
   readonly kind: 'ExampleDecl';
   readonly name: StringNode;
   readonly because: StringNode;
+  readonly decisions?: readonly StringNode[];
   readonly givens: readonly GivenStmt[];
   readonly stmts: readonly ExampleRunStmt[];
   readonly span: Span;
