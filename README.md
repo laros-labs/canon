@@ -265,11 +265,11 @@ const registry = createDefaultEmitterRegistry().register(rustTypesEmitter);
 ### Invoke the CLI runner or TypeScript target plugin programmatically
 
 ```ts
-import { mainAsync } from '@laros/canon/cli';
+import { main } from '@laros/canon/cli';
 import { createDefaultTargetRegistry } from '@laros/canon/targets/ts';
 
 const targets = createDefaultTargetRegistry();
-const exitCode = await mainAsync(['check', '--json', 'specs/merge_gate.canon']);
+const exitCode = await main(['check', '--json', 'specs/merge_gate.canon']);
 ```
 
 `@laros/canon/targets/ts` exports `tsTargetPlugin`, `createDefaultTargetRegistry`, `analyzeTsBoundaries`, `analyzeTsHygiene`, and `analyzeTsCodeSurface`.

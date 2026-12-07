@@ -39,7 +39,7 @@
     "README.md"
   ],
   "bin": {
-    "canon": "./dist/cli/bin.js"
+    "canon": "dist/cli/bin.js"
   },
   "main": "./dist/core/index.js",
   "types": "./dist/core/index.d.ts",
@@ -59,7 +59,7 @@
   },
   "scripts": {
     "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
-    "build": "npm run clean && tsc -p tsconfig.build.json",
+    "build": "npm run clean && tsc -p tsconfig.build.json && node -e \"require('node:fs').chmodSync('dist/cli/bin.js',0o755)\"",
     "prepack": "npm run build",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.cli.json",
     "test": "bun test",
@@ -78,5 +78,14 @@
     "@types/node": "^26.6.11",
     "fast-check": "^4.0.0",
     "typescript": "^5.8.0"
+  },
+  "directories": {
+    "example": "examples",
+    "test": "tests"
+  },
+  "dependencies": {
+    "bun-types": "^1.4.5",
+    "pure-rand": "^8.4.2",
+    "undici-types": "^8.9.0"
   }
 }
