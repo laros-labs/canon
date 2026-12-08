@@ -664,8 +664,11 @@ state { x: Int = 0 }
 action inc() because "Unbounded counter." {
   state.x := state.x + 1
 }
-action need_15() because "Reachable at depth 15 beyond BFS depth 10." {
+action need_15() because "Reachable at depth 15 within BFS depth 16." {
   requires state.x == 15
+}
+action need_25() because "Reachable at depth 25 beyond BFS depth 16." {
+  requires state.x == 25
 }
 action need_int(n: Int) because "Heuristic Int misses 42 when not a literal." {
   requires n * n == 1764

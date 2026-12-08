@@ -580,4 +580,48 @@ export const pgAdapter = {
 `);
     expect(diagsBadAdapter.some((d) => d.code === 'E502' && d.message.includes('pgAdapter') && d.message.includes('step'))).toBe(true);
   });
+
+  test('Lane 1 + Lane 2 integration: area-level canon 0.6 codec with { field_case: "camel" } governs binds schema', () => {
+    const spec = `canon 0.6
+area codec_area
+  codec with {
+    field_case: "camel",
+  }
+  binds schema PolicyCfg = "src/policy.ts"::PolicyCfgSchema
+
+record PolicyCfg {
+  allow_private: Bool,
+  max_tokens: Int,
+}
+`;
+    const checked = checkSrc(spec, 'specs/codec_area.canon');
+    expect(checked.diagnostics).toEqual([]);
+
+    const run = (policyTs: string) =>
+      tsTargetPlugin.analyzeBoundaries!({
+        program: checked.program,
+        config: DEFAULT_CANON_CONFIG,
+        workspaceRoot: '/virtual',
+        files: [{ path: 'src/policy.ts', content: policyTs }],
+      });
+
+    const okDiags = run(`
+import { z } from 'zod';
+export const PolicyCfgSchema = z.object({
+  allowPrivate: z.boolean(),
+  maxTokens: z.bigint(),
+});
+`);
+    expect(okDiags).toEqual([]);
+
+    const badDiags = run(`
+import { z } from 'zod';
+export const PolicyCfgSchema = z.object({
+  allow_private: z.boolean(),
+  maxTokens: z.bigint(),
+});
+`);
+    expect(badDiags.map((d) => d.code)).toEqual(['E502']);
+    expect(badDiags[0]!.message).toContain('allowPrivate');
+  });
 });
