@@ -1,6 +1,6 @@
 {
   "name": "@laros/canon",
-  "version": "0.8.0",
+  "version": "0.8.1-next.1",
   "description": "A typed, executable specification language and verification toolchain for human-and-agent software engineering.",
   "author": "Martí Bravo",
   "license": "MIT",
@@ -66,20 +66,12 @@
     "canon": "bun src/cli/bin.ts"
   },
   "dependencies": {
-    "fast-check": "^4.0.0"
-  },
-  "peerDependencies": {
-    "typescript": ">=5.0.0"
-  },
-  "peerDependenciesMeta": {
-    "typescript": {
-      "optional": true
-    }
+    "fast-check": "^4.0.0",
+    "typescript": "^5.8.0"
   },
   "devDependencies": {
     "@types/bun": "^1.4.5",
-    "@types/node": "^26.6.11",
-    "typescript": "^5.8.0"
+    "@types/node": "^26.6.11"
   },
   "directories": {
     "example": "examples",

@@ -495,8 +495,11 @@ describe('Polish Wave 2 — §5 CLI & Packaging Polish', () => {
       devDependencies?: Record<string, string>;
     };
     expect(VERSION).toBe(pkg.version);
-    expect(pkg.dependencies?.['fast-check']).toBeDefined();
+    expect(pkg.dependencies?.['fast-check']).toBe('^4.0.0');
+    expect(pkg.dependencies?.['typescript']).toBe('^5.8.0');
     expect(pkg.devDependencies?.['fast-check']).toBeUndefined();
+    expect(pkg.devDependencies?.['typescript']).toBeUndefined();
+    expect((pkg as Record<string, unknown>)['peerDependencies']).toBeUndefined();
 
     const script = [
       "import { createRequire } from 'node:module';",

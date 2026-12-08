@@ -1,3 +1,4 @@
+import ts from 'typescript';
 import { tsOracleEmitter } from '../../core/codegen.ts';
 import { TargetRegistry, type CanonTargetPlugin } from '../../core/target.ts';
 import { analyzeTsBoundaries } from './boundaries.ts';
@@ -20,5 +21,11 @@ export const tsTargetPlugin: CanonTargetPlugin = {
 };
 
 export function createDefaultTargetRegistry(): TargetRegistry {
+  if (typeof (ts as unknown as { createSourceFile?: unknown })?.createSourceFile !== 'function') {
+    const ver = (ts as unknown as { version?: string })?.version ?? 'unknown';
+    throw new Error(
+      `Loaded TypeScript (${ver}) lacks the in-process compiler API (ts.createSourceFile); @laros/canon requires TypeScript 5.x.`,
+    );
+  }
   return new TargetRegistry().register(tsTargetPlugin);
 }
