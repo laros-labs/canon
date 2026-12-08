@@ -1,0 +1,343 @@
+import type { CanonConfig } from '../config.ts';
+import { makeDiagnostic, makeSpan, type Diagnostic, type Span } from '../diagnostics.ts';
+import { diffPrograms, type CanonDiffReport, type ChangedSymbolDiff } from '../diff.ts';
+import { declKeyAndMeta } from '../diff/normalize.ts';
+import type { AreaEnv, ProgramEnv } from '../env.ts';
+import { formatAreaHeaderWithoutComments } from '../formatter.ts';
+import { matchesFolderPrefix, matchesGlobPattern, toPosixPath } from '../paths.ts';
+import { getEffectiveAllowSpec } from './resolve.ts';
+import type { AllowSpecItem, TaskContractFile } from './types.ts';
+
+export interface VerifyTaskSpecDiffOptions {
+  /** When false (live hook partial edits), skips `must_modify` / `must_add` completeness (`E706`). */
+  readonly checkCompleteness?: boolean;
+  /** Optional path to the task contract file for diagnostics. */
+  readonly taskFile?: string;
+}
+
+export interface VerifyTaskSpecDiffResult {
+  readonly diff: CanonDiffReport;
+  readonly diagnostics: readonly Diagnostic[];
+}
+
+function findDeclSpan(area: AreaEnv | undefined, kind: string, name: string): Span {
+  if (area === undefined) {
+    return makeSpan({ line: 1, col: 1, offset: 0 }, { line: 1, col: 1, offset: 0 });
+  }
+  if (kind === 'area_header') return area.header.span;
+  for (const decl of area.spec.decls) {
+    const meta = declKeyAndMeta(decl);
+    if (meta.kind === kind && meta.name === name) return decl.span;
+  }
+  return area.header.span;
+}
+
+function isPureUseImportHeaderChange(
+  areaName: string,
+  baseArea: AreaEnv | undefined,
+  headArea: AreaEnv | undefined,
+  effectiveAllowSpec: readonly AllowSpecItem[],
+): boolean {
+  if (baseArea === undefined || headArea === undefined) return false;
+  if (formatAreaHeaderWithoutComments(baseArea.header) !== formatAreaHeaderWithoutComments(headArea.header)) {
+    return false;
+  }
+  return effectiveAllowSpec.some((item) => item.area === areaName);
+}
+
+function matchesAllowSpec(sym: ChangedSymbolDiff, allowSpec: readonly AllowSpecItem[]): boolean {
+  for (const item of allowSpec) {
+    if (item.area !== sym.area) continue;
+    if (sym.change === 'added') {
+      if (item.kind === 'add_kind' && item.declKind === sym.kind) return true;
+      if (
+        item.kind === 'symbol' &&
+        item.add &&
+        item.symbol === sym.name &&
+        (item.declKind === undefined || item.declKind === sym.kind)
+      ) {
+        return true;
+      }
+    } else {
+      if (
+        item.kind === 'symbol' &&
+        !item.add &&
+        item.symbol === sym.name &&
+        (item.declKind === undefined || item.declKind === sym.kind)
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Verifies spec changes between `baseProgram` and `headProgram` against `contract`
+ * (`E704` scope, `E705` anti-weakening & promoted `W307`, and `E706` completeness).
+ */
+export function verifyTaskSpecDiff(
+  contract: TaskContractFile,
+  baseProgram: ProgramEnv,
+  headProgram: ProgramEnv,
+  _config?: CanonConfig,
+  options?: VerifyTaskSpecDiffOptions,
+): VerifyTaskSpecDiffResult {
+  const diff = diffPrograms(baseProgram, headProgram, contract.base);
+  const diags: Diagnostic[] = [];
+  const taskFile = options?.taskFile ?? '.canon/task.canon';
+  const checkCompleteness = options?.checkCompleteness ?? true;
+  const effectiveAllowSpec = getEffectiveAllowSpec(contract);
+  const allowWeakenSet = new Set(
+    contract.expectDiff.allowWeaken.map((w) => `${w.area}::${w.symbol}`),
+  );
+
+  const symLocation = (sym: ChangedSymbolDiff): { readonly file: string; readonly span: Span } => {
+    const areaEnv =
+      sym.change === 'removed' ? baseProgram.areas.get(sym.area) : headProgram.areas.get(sym.area);
+    return {
+      file: areaEnv?.file ?? taskFile,
+      span: findDeclSpan(areaEnv, sym.kind, sym.name),
+    };
+  };
+
+  if (contract.mode === 'refactor') {
+    for (const sym of diff.changed_symbols) {
+      const loc = symLocation(sym);
+      diags.push(
+        makeDiagnostic(
+          'E704',
+          loc.file,
+          loc.span,
+          `Task refactor forbids semantic spec changes (${sym.change} ${sym.area}::${sym.name}).`,
+          { area: sym.area },
+        ),
+      );
+    }
+    if (contract.expectDiff.noWildcardAbsorptions) {
+      for (const wa of diff.wildcard_absorptions) {
+        if (allowWeakenSet.has(`${wa.area}::${wa.grid}`)) continue;
+        const headArea = headProgram.areas.get(wa.area);
+        diags.push(
+          makeDiagnostic(
+            'E705',
+            headArea?.file ?? taskFile,
+            findDeclSpan(headArea, 'grid', wa.grid),
+            `Wildcard absorption W307 in "${wa.area}::${wa.grid}" is promoted to E705 under task contract.`,
+            { area: wa.area },
+          ),
+        );
+      }
+    }
+    return { diff, diagnostics: diags };
+  }
+
+  // Anti-weakening checks (E705)
+  const weakenedKeys = new Set<string>();
+  for (const sym of diff.changed_symbols) {
+    if (sym.change !== 'modified' && sym.change !== 'removed') continue;
+    const key = `${sym.area}::${sym.kind}::${sym.name}`;
+    const refKey = `${sym.area}::${sym.name}`;
+    const isExempt = allowWeakenSet.has(refKey);
+    const shouldPreserve =
+      (sym.kind === 'law' && contract.expectDiff.preserveLaws) ||
+      (sym.kind === 'invariant' && contract.expectDiff.preserveInvariants) ||
+      (sym.kind === 'example' && contract.expectDiff.preserveExamples);
+    if (shouldPreserve && !isExempt) {
+      weakenedKeys.add(key);
+      const loc = symLocation(sym);
+      diags.push(
+        makeDiagnostic(
+          'E705',
+          loc.file,
+          loc.span,
+          `Cannot ${sym.change === 'removed' ? 'remove' : 'modify'} existing ${sym.kind} "${refKey}" (exempt via expect_diff.allow_weaken if intentional).`,
+          { area: sym.area },
+        ),
+      );
+    }
+  }
+
+  if (contract.expectDiff.noWildcardAbsorptions) {
+    for (const wa of diff.wildcard_absorptions) {
+      const refKey = `${wa.area}::${wa.grid}`;
+      if (allowWeakenSet.has(refKey)) continue;
+      const headArea = headProgram.areas.get(wa.area);
+      diags.push(
+        makeDiagnostic(
+          'E705',
+          headArea?.file ?? taskFile,
+          findDeclSpan(headArea, 'grid', wa.grid),
+          `Wildcard "_" in "${refKey}" absorbed newly added variant(s) [${wa.new_variants.join(', ')}] (W307 promoted to E705).`,
+          { area: wa.area },
+        ),
+      );
+    }
+  }
+
+  // Scope check (E704)
+  for (const sym of diff.changed_symbols) {
+    const key = `${sym.area}::${sym.kind}::${sym.name}`;
+    if (weakenedKeys.has(key)) continue;
+
+    if (sym.kind === 'area_header') {
+      if (
+        isPureUseImportHeaderChange(
+          sym.area,
+          baseProgram.areas.get(sym.area),
+          headProgram.areas.get(sym.area),
+          effectiveAllowSpec,
+        )
+      ) {
+        continue;
+      }
+      if (matchesAllowSpec(sym, effectiveAllowSpec)) continue;
+      const loc = symLocation(sym);
+      diags.push(
+        makeDiagnostic(
+          'E704',
+          loc.file,
+          loc.span,
+          `Area header change in "${sym.area}" is outside task scope.allow_spec (pure "use" additions are auto-allowed only when the area has an allowed spec change).`,
+          { area: sym.area },
+        ),
+      );
+      continue;
+    }
+
+    if (
+      (sym.kind === 'law' || sym.kind === 'invariant' || sym.kind === 'example') &&
+      (sym.change === 'modified' || sym.change === 'removed') &&
+      allowWeakenSet.has(`${sym.area}::${sym.name}`)
+    ) {
+      continue;
+    }
+
+    if (!matchesAllowSpec(sym, effectiveAllowSpec)) {
+      const loc = symLocation(sym);
+      diags.push(
+        makeDiagnostic(
+          'E704',
+          loc.file,
+          loc.span,
+          `Spec ${sym.change} on "${sym.area}::${sym.name}" (${sym.kind}) is outside task scope.allow_spec.`,
+          { area: sym.area },
+        ),
+      );
+    }
+  }
+
+  // Completeness check (E706)
+  if (checkCompleteness) {
+    for (const req of contract.expectDiff.mustModify) {
+      const hit = diff.changed_symbols.some(
+        (s) => s.area === req.area && s.name === req.symbol && s.change === 'modified',
+      );
+      if (!hit) {
+        diags.push(
+          makeDiagnostic(
+            'E706',
+            taskFile,
+            req.span,
+            `Expected modification of "${req.area}::${req.symbol}" (expect_diff.must_modify) did not occur.`,
+            { area: req.area },
+          ),
+        );
+      }
+    }
+    for (const req of contract.expectDiff.mustAdd) {
+      const hit = diff.changed_symbols.some(
+        (s) => s.area === req.area && s.name === req.symbol && s.change === 'added',
+      );
+      if (!hit) {
+        diags.push(
+          makeDiagnostic(
+            'E706',
+            taskFile,
+            req.span,
+            `Expected addition of "${req.area}::${req.symbol}" (expect_diff.must_add) did not occur.`,
+            { area: req.area },
+          ),
+        );
+      }
+    }
+  }
+
+  return { diff, diagnostics: diags };
+}
+
+/** Expands `scope.allow_code` (`owns(area)` and glob/prefix patterns) into concrete matchers. */
+export function expandAllowCodeMatchers(
+  contract: TaskContractFile,
+  headProgram: ProgramEnv,
+  config?: CanonConfig,
+): readonly ((filePath: string) => boolean)[] {
+  const matchers: ((filePath: string) => boolean)[] = [];
+  for (const item of contract.scope.allowCode) {
+    if (item.kind === 'owns') {
+      const area = headProgram.areas.get(item.area);
+      const prefixes: string[] = [];
+      if (area !== undefined) {
+        for (const c of area.header.clauses) {
+          if (c.kind === 'owns_code') {
+            for (const p of c.paths) prefixes.push(p.value);
+          }
+        }
+      }
+      const cfgPaths = config?.code_areas[item.area];
+      if (cfgPaths !== undefined) prefixes.push(...cfgPaths);
+      for (const prefix of prefixes) {
+        matchers.push((fp) =>
+          prefix.includes('*') || prefix.includes('?')
+            ? matchesGlobPattern(fp, prefix)
+            : matchesFolderPrefix(fp, prefix),
+        );
+      }
+    } else {
+      const pat = item.pattern;
+      matchers.push((fp) =>
+        pat.includes('*') || pat.includes('?')
+          ? matchesGlobPattern(fp, pat)
+          : matchesGlobPattern(fp, pat) || matchesFolderPrefix(fp, pat),
+      );
+    }
+  }
+  return matchers;
+}
+
+/**
+ * Verifies changed non-spec file paths against expanded `scope.allow_code` (`E704`).
+ */
+export function verifyTaskCodeScope(
+  contract: TaskContractFile,
+  changedCodePaths: readonly string[],
+  headProgram: ProgramEnv,
+  config?: CanonConfig,
+  taskFile = '.canon/task.canon',
+): readonly Diagnostic[] {
+  const matchers = expandAllowCodeMatchers(contract, headProgram, config);
+  const specsPrefix = toPosixPath(config?.project.specs_dir ?? 'specs').replace(/\/+$/, '');
+  const taskPosix = toPosixPath(taskFile);
+  const zeroSpan = makeSpan({ line: 1, col: 1, offset: 0 }, { line: 1, col: 1, offset: 0 });
+  const diags: Diagnostic[] = [];
+
+  for (const rawPath of changedCodePaths) {
+    const p = toPosixPath(rawPath);
+    if (p === taskPosix || p.endsWith('.task.canon')) continue;
+    if (p.endsWith('.canon') && (specsPrefix === '' || specsPrefix === '.' || p.startsWith(`${specsPrefix}/`))) {
+      continue;
+    }
+    const allowed = matchers.some((m) => m(p));
+    if (!allowed) {
+      diags.push(
+        makeDiagnostic(
+          'E704',
+          p,
+          zeroSpan,
+          `Changed file "${p}" is outside task scope.allow_code.`,
+        ),
+      );
+    }
+  }
+  return diags;
+}

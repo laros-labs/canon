@@ -11,7 +11,14 @@ import {
   hasGitNoVerifyBypass,
 } from './hook-rules.ts';
 import { shellQuoteArg } from './hook-shell.ts';
+import {
+  evaluateTaskBashTool,
+  evaluateTaskEditTool,
+  type TaskHookContext,
+} from './hook-task.ts';
 import { toPosixPath } from './paths.ts';
+
+export type { TaskHookContext };
 
 /** Allowed pattern for `--decision` / `CANON_DECISION_UNLOCK` identifiers. */
 export const DECISION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -27,13 +34,20 @@ export interface PreToolHookOptions {
   /** Resolve a path on the host filesystem, relative to baseDir when supplied. */
   readonly canonicalizePath?: (path: string, baseDir?: string) => string;
   readonly specUnlocked?: boolean;
+  readonly taskUnlocked?: boolean;
   readonly decisionUnlock?: string;
   readonly maxHookOutputLines?: number;
+  readonly taskContext?: TaskHookContext;
 }
 
 export interface PreToolHookResult {
   readonly allow: boolean;
-  readonly code?: 'SPEC_LOCKED' | 'NO_VERIFY_BLOCKED' | 'INVALID_HOOK_INPUT';
+  readonly code?:
+    | 'SPEC_LOCKED'
+    | 'TASK_LOCKED'
+    | 'TASK_SCOPE_VIOLATION'
+    | 'NO_VERIFY_BLOCKED'
+    | 'INVALID_HOOK_INPUT';
   readonly targetPath?: string;
   readonly reason?: string;
 }
@@ -196,7 +210,7 @@ export function evaluatePreToolHook(
     options?.specUnlocked === true ||
     options?.decisionUnlock !== undefined;
   const canonRoot =
-    !unlocked && canonicalize !== undefined && workspaceRoot !== undefined
+    canonicalize !== undefined && workspaceRoot !== undefined
       ? canonicalize(workspaceRoot)
       : undefined;
   const canonSpecsDir = canonRoot !== undefined ? canonicalize!(specsDir, workspaceRoot) : undefined;
@@ -257,6 +271,14 @@ export function evaluatePreToolHook(
 
   if (EDIT_TOOLS.has(toolLower)) {
     const paths = collectToolInputPaths(inputObj);
+    const taskRes = evaluateTaskEditTool(paths, inputObj, options?.taskContext, {
+      specsDir,
+      workspaceRoot,
+      canonicalizePath: canonicalize,
+      taskUnlocked: options?.taskUnlocked,
+      isProtectedSpec: (p) => matchesProtectedPath(p, isProtectedSpecPath),
+    });
+    if (taskRes !== null) return taskRes;
     for (const p of paths) {
       if (!unlocked && matchesProtectedPath(p, isProtectedSpecPath)) {
         return {
@@ -286,6 +308,14 @@ export function evaluatePreToolHook(
         reason: 'Blocked git commit --no-verify / -n / HUSKY=0: verification hooks cannot be bypassed.',
       };
     }
+    const taskBashRes = evaluateTaskBashTool(command, options?.taskContext, {
+      workspaceRoot,
+      canonicalizePath: canonicalize,
+      taskUnlocked: options?.taskUnlocked,
+      isProtectedSpec: (t) => matchesProtectedPath(t, isProtectedSpecPath),
+      isFindSpecProtected: (p) => matchesProtectedPath(p, isFindPathTargetingProtected),
+    });
+    if (taskBashRes !== null) return taskBashRes;
     if (!unlocked) {
       const protectedHit = findBashProtectedWriteTarget(command, {
         isProtected: (t) => matchesProtectedPath(t, isProtectedSpecPath),

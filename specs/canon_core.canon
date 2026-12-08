@@ -2,6 +2,7 @@ canon 0.6
 
 area canon_core
   owns code "src/core/"
+  imports code canon_task
   binds schema CheckOutcome = "../tests/dogfood-adapters/schemas.ts"::CheckOutcomeSchema
   binds fn to_posix_path(raw: String) -> String = "../src/core/paths.ts"::toPosixPath
   binds fn snake_to_camel(raw: String) -> String = "../src/core/config-codec.ts"::snakeToCamel
@@ -300,10 +301,10 @@ law decision_id_and_camel_pure [pure]
 }
 
 law registry_lookup_agreement [any]
-  because "Any two registry states with identical ID and alias membership agree on whether lookup_registered_target succeeds."
+  because "Any two registry states with identical ID and alias membership agree on whether a registered target exists."
 {
   for any s1, s2: state, t: TargetName:
-    (at(s1, is_registered_id(t)) == at(s2, is_registered_id(t)) and at(s1, is_registered_alias(t)) == at(s2, is_registered_alias(t))) implies ((at(s1, lookup_registered_target(t)) != none) == (at(s2, lookup_registered_target(t)) != none))
+    (at(s1, is_registered_id(t)) == at(s2, is_registered_id(t)) and at(s1, is_registered_alias(t)) == at(s2, is_registered_alias(t))) implies (at(s1, exists(e in instances(RegisteredEmitter): e.target_id == t or t in e.aliases)) == at(s2, exists(e in instances(RegisteredEmitter): e.target_id == t or t in e.aliases)))
 }
 
 example "register_emitter rejects id colliding with existing alias and override replaces safely"

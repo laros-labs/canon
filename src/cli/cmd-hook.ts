@@ -1,9 +1,15 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { relative, resolve } from 'node:path';
 import {
   DEFAULT_CANON_CONFIG,
   evaluatePreToolHook,
   isValidDecisionId,
+  parseTaskContract,
+  toPosixPath,
   truncateHookOutput,
+  type CanonConfig,
+  type SourceFileInput,
+  type TaskHookContext,
 } from '../core/index.ts';
 import {
   canonicalDiskPath,
@@ -12,7 +18,46 @@ import {
   parseCliWithNodeUtil,
   subcommandUsage,
 } from './args.ts';
-import { resolveCliWorkspaceConfig } from './workspace.ts';
+import {
+  discoverCanonFiles,
+  readGitCanonSpecs,
+  resolveCliWorkspaceConfig,
+  resolveGitTopLevel,
+} from './workspace.ts';
+
+function loadActiveTaskHookContext(
+  workspaceRoot: string,
+  config: CanonConfig,
+): TaskHookContext | undefined {
+  const envTask = process.env.CANON_TASK_FILE;
+  const taskDiskPath =
+    envTask !== undefined && envTask.length > 0
+      ? resolve(workspaceRoot, envTask)
+      : resolve(workspaceRoot, '.canon/task.canon');
+  if (!existsSync(taskDiskPath)) return undefined;
+
+  const taskRel = toPosixPath(relative(workspaceRoot, taskDiskPath));
+  const rawTask = readFileSync(taskDiskPath, 'utf8');
+  const parsed = parseTaskContract(rawTask, taskRel);
+  const headPaths = discoverCanonFiles(workspaceRoot, config.project.specs_dir);
+  const headSpecFiles: SourceFileInput[] = headPaths.map((p) => ({
+    path: p,
+    content: readFileSync(resolve(workspaceRoot, p), 'utf8'),
+  }));
+  const baseSpecFiles =
+    parsed.ast !== null && resolveGitTopLevel(workspaceRoot) !== null
+      ? readGitCanonSpecs(workspaceRoot, parsed.ast.base, config.project.specs_dir).files
+      : [];
+
+  return {
+    taskFile: taskRel,
+    contract: parsed.ast,
+    parseDiagnostics: parsed.diagnostics,
+    config,
+    baseSpecFiles,
+    headSpecFiles,
+  };
+}
 
 /** Runs `canon hook pre-tool` evaluating stdin tool payload against spec protection rules. */
 export function runHook(args: readonly string[]): number {
@@ -66,12 +111,15 @@ export function runHook(args: readonly string[]): number {
 
   const rawStdin = readFileSync(0, 'utf8');
   const activeConfig = cfgRes.ok ? cfgRes.config : DEFAULT_CANON_CONFIG;
+  const taskContext = loadActiveTaskHookContext(cfgRes.workspaceRoot, activeConfig);
   const res = evaluatePreToolHook(rawStdin, {
     specsDir: activeConfig.project.specs_dir,
     workspaceRoot: cfgRes.workspaceRoot,
     canonicalizePath: canonicalDiskPath,
     specUnlocked: process.env.CANON_SPEC_UNLOCK === '1',
+    taskUnlocked: process.env.CANON_TASK_UNLOCK === '1',
     decisionUnlock: decisionFlag ?? envDecision,
+    ...(taskContext !== undefined ? { taskContext } : {}),
   });
 
   if (!res.allow) {

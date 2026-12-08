@@ -1,0 +1,196 @@
+canon 0.6
+
+area canon_task
+  owns code "src/core/task/"
+  imports only canon_core
+  binds fn valid_task_shape(mode: TaskMode, has_repro: Bool, has_allow_spec: Bool) -> Bool = "../src/core/task/resolve.ts"::isValidTaskContractShape
+  binds fn duplicate_diag_code(forbid_reimpl: Bool) -> String = "../src/core/task/resolve.ts"::classifyDuplicateSeverity
+  binds adapter task_lifecycle = "../tests/dogfood-adapters/task-adapter.ts"::taskLifecycleAdapter
+
+use canon_core::DiagnosticSeverity
+
+enum TaskMode = bugfix | feature | refactor
+  partition TaskModePolicy {
+    ReproRequiredMode = bugfix,
+    ExplicitFeatureMode = feature,
+    SpecLockedMode = refactor,
+  }
+
+enum TaskContractVerdict = valid_contract | invalid_e703
+
+enum SpecChangeClass = unchanged_header_use | allowed_spec_sym | disallowed_spec_sym | weakened_contract_or_w307
+
+enum AntiWeakeningVerdict = diff_allowed | scope_violation_e704 | weakening_violation_e705
+
+enum ReproOutcomeVerdict = repro_verified | base_passes_e707 | head_fails_e708
+
+enum DuplicatePromotionVerdict = duplicate_warn_w515 | duplicate_error_e709
+
+enum AlloyTargetKind = pure_law | inductive_or_invariant | stateful_non_inductive
+
+enum AlloySubsetVerdict = not_alloy_target | alloy_ok | slice_warn_w413 | error_e404
+
+enum TaskLifecyclePhase = draft_contract | repro_proven_red | verified_green | finished_cleaned
+
+enum TaskLifecycleError = missing_repro | base_already_passes | head_still_fails | invalid_transition
+
+state {
+  active_present: Bool = false
+  phase: TaskLifecyclePhase = draft_contract
+  mode: TaskMode = bugfix
+  repro_red: Bool = false
+  checks_green: Bool = false
+}
+
+grid task_contract_shape_verdict(mode: TaskMode, has_repro: Bool, has_allow_spec: Bool) -> TaskContractVerdict
+  because "Bugfix tasks require a repro block, while refactor tasks forbid both allow_spec and repro."
+{
+  | mode                   | has_repro | has_allow_spec | => verdict        |
+  | in ReproRequiredMode   | false     | _              | => invalid_e703   |
+  | in ReproRequiredMode   | true      | _              | => valid_contract |
+  | in ExplicitFeatureMode | _         | _              | => valid_contract |
+  | in SpecLockedMode      | true      | _              | => invalid_e703   |
+  | in SpecLockedMode      | false     | true           | => invalid_e703   |
+  | in SpecLockedMode      | false     | false          | => valid_contract |
+}
+
+grid spec_change_verdict(change: SpecChangeClass, area_has_allowed_edit: Bool, is_allow_weaken: Bool) -> AntiWeakeningVerdict
+  because "Pure use-import header updates are frictionless inside allowed areas; existing laws/invariants/examples and W307 require allow_weaken."
+{
+  | change                    | area_has_allowed_edit | is_allow_weaken | => verdict                  |
+  | unchanged_header_use      | true                  | _               | => diff_allowed             |
+  | unchanged_header_use      | false                 | _               | => scope_violation_e704     |
+  | allowed_spec_sym          | _                     | _               | => diff_allowed             |
+  | disallowed_spec_sym       | _                     | _               | => scope_violation_e704     |
+  | weakened_contract_or_w307 | _                     | true            | => diff_allowed             |
+  | weakened_contract_or_w307 | _                     | false           | => weakening_violation_e705 |
+}
+
+grid repro_outcome_verdict(base_passes: Bool, head_passes: Bool) -> ReproOutcomeVerdict
+  because "A bugfix repro witness must fail on base and pass on HEAD."
+{
+  | base_passes | head_passes | => verdict          |
+  | true        | _           | => base_passes_e707 |
+  | false       | false       | => head_fails_e708  |
+  | false       | true        | => repro_verified   |
+}
+
+grid duplicate_promotion_verdict(forbid_reimplementation: Bool) -> DuplicatePromotionVerdict
+  because "forbid_reimplementation promotes W515 warnings to fatal E709 errors."
+{
+  | forbid_reimplementation | => verdict              |
+  | true                    | => duplicate_error_e709 |
+  | false                   | => duplicate_warn_w515  |
+}
+
+grid alloy_subset_verdict(target: AlloyTargetKind, uses_oracle_only: Bool) -> AlloySubsetVerdict
+  because "Pure laws never enter Alloy; Oracle-only constructs produce E404 on inductive laws/invariants and W413 on non-inductive laws."
+{
+  | target                 | uses_oracle_only | => verdict          |
+  | pure_law               | _                | => not_alloy_target |
+  | inductive_or_invariant | true             | => error_e404       |
+  | inductive_or_invariant | false            | => alloy_ok         |
+  | stateful_non_inductive | true             | => slice_warn_w413  |
+  | stateful_non_inductive | false            | => alloy_ok         |
+}
+
+rule duplicate_severity(v: DuplicatePromotionVerdict) -> DiagnosticSeverity
+  because "W515 is a warning and E709 is a blocking error."
+  = match v {
+    | duplicate_warn_w515 => warning
+    | duplicate_error_e709 => error
+  }
+
+action create_contract(m: TaskMode, has_repro: Bool, has_allow_spec: Bool) ! TaskLifecycleError
+  because "Initializes a valid task contract on disk when mode-specific shape rules hold."
+{
+  requires not state.active_present
+  refuse when task_contract_shape_verdict(m, has_repro, has_allow_spec) == invalid_e703 => missing_repro
+  state.active_present := true
+  state.phase := draft_contract
+  state.mode := m
+  state.repro_red := false
+  state.checks_green := false
+}
+
+action prove_repro_red(base_passes: Bool, head_passes: Bool) ! TaskLifecycleError
+  because "Verifies that the repro witness reproduces the bug on base and passes on HEAD."
+{
+  requires state.active_present and state.phase == draft_contract
+  refuse when base_passes => base_already_passes
+  refuse when not head_passes => head_still_fails
+  state.phase := repro_proven_red
+  state.repro_red := true
+}
+
+action verify_task_green(all_gates_ok: Bool) ! TaskLifecycleError
+  because "Advances an active task to verified_green once scope, reuse, repro, check, and test gates pass."
+{
+  requires state.active_present and (state.phase == draft_contract or state.phase == repro_proven_red)
+  refuse when state.mode == bugfix and not state.repro_red => missing_repro
+  refuse when not all_gates_ok => invalid_transition
+  state.phase := verified_green
+  state.checks_green := true
+}
+
+action finish_task() ! TaskLifecycleError
+  because "Deletes .canon/task.canon after verification passes, leaving permanent examples in specs/."
+{
+  requires state.active_present
+  refuse when state.phase != verified_green => invalid_transition
+  state.active_present := false
+  state.phase := finished_cleaned
+}
+
+invariant finished_removes_active_task
+  because "Finishing a task removes .canon/task.canon from the workspace."
+{
+  state.phase == finished_cleaned implies not state.active_present
+}
+
+invariant verified_bugfix_requires_red_repro
+  because "A bugfix task cannot pass verification without proving its repro fails on base and passes on HEAD."
+{
+  (state.phase == verified_green and state.mode == bugfix) implies state.repro_red
+}
+
+law finish_cleans_contract_file [reachable]
+  because "Transitioning to finished_cleaned removes the active task contract."
+{
+  for any step:
+    next(state.phase) == finished_cleaned implies not next(state.active_present)
+}
+
+law pure_shape_and_duplicate_binds [pure]
+  because "Bound TS helpers agree with task_contract_shape_verdict and duplicate_promotion_verdict."
+{
+  for any m: TaskMode, r: Bool, a: Bool, f: Bool:
+    valid_task_shape(m, r, a) == (task_contract_shape_verdict(m, r, a) == valid_contract) and (duplicate_diag_code(f) == "E709") == (duplicate_promotion_verdict(f) == duplicate_error_e709)
+}
+
+example "bugfix task lifecycle from draft to red repro to green verify to cleaned finish"
+  because "A bugfix task proves red-to-green repro, passes verification, and cleans up .canon/task.canon."
+{
+  step ok(d1) = create_contract(bugfix, true, false)
+  step ok(d2) = prove_repro_red(false, true)
+  step ok(d3) = verify_task_green(true)
+  step ok(d4) = finish_task()
+  expect state.phase == finished_cleaned and not state.active_present and state.repro_red and state.checks_green
+}
+
+example "task verdicts classify scope, anti-weakening, repro, duplicate promotion, and Alloy subset"
+  because "All Phase 8 decision tables produce the specified diagnostics."
+{
+  expect task_contract_shape_verdict(refactor, false, true) == invalid_e703
+  expect task_contract_shape_verdict(refactor, false, false) == valid_contract
+  expect spec_change_verdict(unchanged_header_use, true, false) == diff_allowed
+  expect spec_change_verdict(weakened_contract_or_w307, true, false) == weakening_violation_e705
+  expect spec_change_verdict(weakened_contract_or_w307, true, true) == diff_allowed
+  expect repro_outcome_verdict(true, true) == base_passes_e707
+  expect repro_outcome_verdict(false, false) == head_fails_e708
+  expect repro_outcome_verdict(false, true) == repro_verified
+  expect duplicate_severity(duplicate_error_e709) == error
+  expect alloy_subset_verdict(pure_law, true) == not_alloy_target
+  expect alloy_subset_verdict(inductive_or_invariant, true) == error_e404
+  expect alloy_subset_verdict(stateful_non_inductive, true) == slice_warn_w413
+}

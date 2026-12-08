@@ -336,13 +336,42 @@ export function findBashProtectedWriteTarget(
       if (targetDir !== undefined && checkers.isProtected(targetDir)) return targetDir;
     }
 
-    const isFileMutator =
-      FILE_MUTATOR_VERBS.has(verb) ||
-      ((verb === 'sed' || verb === 'perl') &&
-        args.some((a) => a === '--in-place' || a.startsWith('--in-place=') || /^-[A-Za-z]*i/.test(a)));
+    const isInPlaceScripted =
+      (verb === 'sed' || verb === 'perl') &&
+      args.some((a) => a === '--in-place' || a.startsWith('--in-place=') || /^-[A-Za-z]*i/.test(a));
+    const isFileMutator = FILE_MUTATOR_VERBS.has(verb) || isInPlaceScripted;
 
     if (isFileMutator) {
-      for (const a of nonFlagArgs) {
+      let mutTargets = nonFlagArgs;
+      if (verb === 'chmod' || verb === 'chown') {
+        mutTargets = nonFlagArgs.slice(1);
+      } else if (isInPlaceScripted) {
+        const hasInlineFlag = args.some((a) => a === '-e' || a === '-f' || a.startsWith('-e') || a.startsWith('-f'));
+        if (!hasInlineFlag) {
+          mutTargets = nonFlagArgs.slice(1);
+        } else {
+          const filtered: string[] = [];
+          let skipNext = false;
+          let afterDash = false;
+          for (const a of args) {
+            if (skipNext) {
+              skipNext = false;
+              continue;
+            }
+            if (!afterDash && a === '--') {
+              afterDash = true;
+              continue;
+            }
+            if (!afterDash && (a === '-e' || a === '-f')) {
+              skipNext = true;
+              continue;
+            }
+            if (afterDash || !a.startsWith('-')) filtered.push(a);
+          }
+          mutTargets = filtered;
+        }
+      }
+      for (const a of mutTargets) {
         if (checkers.isProtected(a)) return a;
       }
     }

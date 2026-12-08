@@ -1,6 +1,12 @@
 import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { format, parse, type Diagnostic } from '../core/index.ts';
+import {
+  format,
+  formatTaskContract,
+  parse,
+  parseTaskContract,
+  type Diagnostic,
+} from '../core/index.ts';
 import {
   canonicalDiskPath,
   formatCliDiagnosticsHuman,
@@ -44,6 +50,20 @@ export function runFmt(args: readonly string[]): number {
 
   for (const { file, diskPath } of targetFiles) {
     const src = contents.get(file)!;
+    const isTaskFile =
+      file.endsWith('.task.canon') ||
+      /^\s*(?:--[^\n]*\n\s*)*canon\s+task\b/.test(src);
+    if (isTaskFile) {
+      const { ast, diagnostics } = parseTaskContract(src, file);
+      const errors = diagnostics.filter((d) => d.severity === 'error');
+      if (ast === null || errors.length > 0) {
+        syntaxErrors.push(...errors);
+      } else {
+        const formatted = formatTaskContract(ast);
+        pendingWrites.push({ file, diskPath, formatted, changed: formatted !== src });
+      }
+      continue;
+    }
     const { ast, diagnostics } = parse(src, file);
     const errors = diagnostics.filter(
       (d) => d.severity === 'error' && !FMT_IGNORED_PARSE_CODES.has(d.code),

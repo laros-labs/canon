@@ -5,6 +5,7 @@ import { runCodegen } from './cmd-codegen.ts';
 import { runDiff } from './cmd-diff.ts';
 import { runFmt } from './cmd-fmt.ts';
 import { runHook } from './cmd-hook.ts';
+import { runTask } from './cmd-task.ts';
 import { runTest } from './cmd-test.ts';
 
 /** Unified async entrypoint for the Canon CLI. */
@@ -26,6 +27,7 @@ export async function main(argv: readonly string[]): Promise<number> {
   if (cmd === 'fmt') return runFmt(rest);
   if (cmd === 'codegen') return runCodegen(rest);
   if (cmd === 'test') return runTest(rest);
+  if (cmd === 'task') return runTask(rest);
   if (cmd === 'diff') return runDiff(rest);
   if (cmd === 'hook') return runHook(rest);
   console.error(`canon: unknown subcommand "${cmd}"\n${usage()}`);

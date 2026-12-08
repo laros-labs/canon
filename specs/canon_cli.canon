@@ -2,7 +2,7 @@ canon 0.6
 
 area canon_cli
   owns code "src/cli/"
-  imports only canon_core, canon_targets
+  imports only canon_core, canon_targets, canon_task
   reads canon_core
   binds adapter cli_workspace = "../tests/dogfood-adapters/cli-adapter.ts"::cliWorkspaceAdapter
 

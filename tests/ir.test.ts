@@ -364,7 +364,7 @@ record Box {
   val: Int?
 }
 invariant non_empty_check because "Always true placeholder." {
-  all(x in [1, 2, 3]: x > 0)
+  all(x in {1, 2, 3}: x > 0)
 }
 rule inspect_res(r: Result<Box, Tag>, s: Set<Tag>, opt: Int?) -> Int
   because "Exercises match patterns and map_of."

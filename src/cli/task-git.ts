@@ -1,0 +1,303 @@
+import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
+import {
+  buildCanonicalTraceFromExample,
+  makeDiagnostic,
+  replayCanonicalTrace,
+  type CanonConfig,
+  type ChangedSourceFile,
+  type Diagnostic,
+  type ProgramEnv,
+  type SourceFileInput,
+  type TaskContractFile,
+} from '../core/index.ts';
+import { toPosixPath } from '../core/paths.ts';
+import {
+  discoverCanonFiles,
+  readChangedTsFiles,
+  readGitCanonSpecs,
+  resolveGitTopLevel,
+  runGit,
+} from './workspace.ts';
+
+export interface TaskGitSnapshot {
+  readonly repoRoot: string;
+  readonly baseSha: string;
+  readonly shortSha: string;
+  readonly changedPaths: readonly string[];
+  readonly baseSpecs: readonly SourceFileInput[];
+  readonly headSpecs: readonly SourceFileInput[];
+  readonly changedTs: readonly ChangedSourceFile[];
+}
+
+function repoRelToWorkspaceRel(workspaceRoot: string, repoRoot: string, repoRel: string): string {
+  const abs = join(repoRoot, repoRel);
+  return toPosixPath(relative(workspaceRoot, abs));
+}
+
+function isIgnoredGeneratedOrCachePath(relPath: string, genDir: string): boolean {
+  const clean = toPosixPath(relPath);
+  const genClean = toPosixPath(genDir).replace(/\/+$/, '');
+  if (genClean !== '' && genClean !== '.' && (clean === genClean || clean.startsWith(`${genClean}/`))) {
+    return true;
+  }
+  if (clean === '.canon/cache' || clean.startsWith('.canon/cache/')) return true;
+  if (clean === '.canon/locks' || clean.startsWith('.canon/locks/')) return true;
+  return false;
+}
+
+/** Collects git base SHA, changed working-tree paths (tracked + untracked), and base/HEAD spec snapshots. */
+export function collectTaskGitSnapshot(
+  workspaceRoot: string,
+  baseRef: string,
+  config: CanonConfig,
+): { readonly ok: true; readonly snapshot: TaskGitSnapshot } | { readonly ok: false; readonly error: string } {
+  const repoRoot = resolveGitTopLevel(workspaceRoot);
+  if (repoRoot === null) {
+    return { ok: false, error: `Not a git repository ("${workspaceRoot}").` };
+  }
+  const rev = runGit(repoRoot, ['rev-parse', '--verify', '--quiet', `${baseRef}^{commit}`]);
+  if (!rev.ok) {
+    return { ok: false, error: `Unknown git ref "${baseRef}".` };
+  }
+  const baseSha = rev.stdout.trim();
+  const shortSha = baseSha.slice(0, 7);
+
+  const diffRes = runGit(repoRoot, ['diff', '--name-only', '-z', baseSha]);
+  const untrackedRes = runGit(repoRoot, ['ls-files', '--others', '--exclude-standard', '-z']);
+  const relSet = new Set<string>();
+  for (const raw of [diffRes.stdout, untrackedRes.stdout]) {
+    for (const repoRel of raw.split('\0')) {
+      if (repoRel.length === 0) continue;
+      const wsRel = repoRelToWorkspaceRel(workspaceRoot, repoRoot, repoRel);
+      if (wsRel.startsWith('..')) continue;
+      if (isIgnoredGeneratedOrCachePath(wsRel, config.project.gen_dir)) continue;
+      relSet.add(wsRel);
+    }
+  }
+
+  const baseSpecs = readGitCanonSpecs(workspaceRoot, baseSha, config.project.specs_dir).files;
+  const headPaths = discoverCanonFiles(workspaceRoot, config.project.specs_dir);
+  const headSpecs: SourceFileInput[] = [];
+  for (const p of headPaths) {
+    const abs = resolve(workspaceRoot, p);
+    if (existsSync(abs) && statSync(abs).isFile()) {
+      headSpecs.push({ path: p, content: readFileSync(abs, 'utf8') });
+    }
+  }
+  const changedTs = readChangedTsFiles(workspaceRoot, baseSha, config.project.gen_dir);
+
+  return {
+    ok: true,
+    snapshot: {
+      repoRoot,
+      baseSha,
+      shortSha,
+      changedPaths: [...relSet].sort(),
+      baseSpecs,
+      headSpecs,
+      changedTs,
+    },
+  };
+}
+
+/** Creates or reuses a cached detached worktree at `<workspaceRoot>/.canon/cache/worktrees/<sha>`. */
+export function ensureCachedBaseWorktree(
+  workspaceRoot: string,
+  repoRoot: string,
+  baseSha: string,
+): { readonly ok: true; readonly worktreeDir: string } | { readonly ok: false; readonly error: string } {
+  const worktreeDir = resolve(workspaceRoot, '.canon/cache/worktrees', baseSha);
+  if (!existsSync(join(worktreeDir, '.git'))) {
+    mkdirSync(dirname(worktreeDir), { recursive: true });
+    let addRes = runGit(repoRoot, ['worktree', 'add', '--detach', worktreeDir, baseSha]);
+    if (!addRes.ok) {
+      runGit(repoRoot, ['worktree', 'prune']);
+      addRes = runGit(repoRoot, ['worktree', 'add', '--detach', '--force', worktreeDir, baseSha]);
+    }
+    if (!addRes.ok) {
+      return { ok: false, error: `Failed to create cached base worktree at "${worktreeDir}": ${addRes.stderr}` };
+    }
+  }
+  const rootNm = resolve(workspaceRoot, 'node_modules');
+  const wtNm = join(worktreeDir, 'node_modules');
+  if (existsSync(rootNm) && !existsSync(wtNm)) {
+    try {
+      symlinkSync(rootNm, wtNm, 'dir');
+    } catch {
+      // Ignore concurrent symlink race
+    }
+  }
+  return { ok: true, worktreeDir };
+}
+
+/** Verifies `repro { example ... on adapter("<id>") }` against HEAD and cached `base` worktree. */
+export async function verifyAdapterReproEntries(params: {
+  readonly contract: TaskContractFile;
+  readonly headProgram: ProgramEnv;
+  readonly baseProgram: ProgramEnv;
+  readonly config: CanonConfig;
+  readonly workspaceRoot: string;
+  readonly repoRoot: string;
+  readonly baseSha: string;
+  readonly taskFile: string;
+}): Promise<readonly Diagnostic[]> {
+  const { contract, headProgram, baseProgram, config, workspaceRoot, repoRoot, baseSha, taskFile } = params;
+  const adapterEntries = contract.repro.filter((r) => r.target.kind === 'adapter');
+  if (adapterEntries.length === 0) return [];
+
+  const { loadAreaBoundAdapters, writeAndLoadAreaOracle } = await import('../targets/ts/index.ts');
+  const diags: Diagnostic[] = [];
+  const outGenDir = resolve(workspaceRoot, config.project.gen_dir);
+
+  for (const entry of adapterEntries) {
+    if (entry.target.kind !== 'adapter') continue;
+    const adapterId = entry.target.adapterId;
+    const headArea = headProgram.areas.get(entry.area);
+    const irArea = headArea !== undefined ? headProgram.areas.get(entry.area) : undefined;
+    const exAst = headArea?.spec.decls.find(
+      (d) => d.kind === 'ExampleDecl' && d.name.value === entry.exampleName,
+    );
+    if (headArea === undefined || irArea === undefined || exAst === undefined) {
+      diags.push(
+        makeDiagnostic(
+          'E703',
+          taskFile,
+          entry.span,
+          `Repro example ${entry.area}::"${entry.exampleName}" not found in HEAD.`,
+          { area: entry.area },
+        ),
+      );
+      continue;
+    }
+
+    const lowerMod = await import('../core/ir/lower.ts');
+    const headIrArea = lowerMod.getOrLowerArea(headArea, headProgram);
+    const headIrEx = headIrArea.examples.find((e) => e.name === entry.exampleName);
+    if (headIrEx === undefined) {
+      diags.push(
+        makeDiagnostic('E708', headArea.file, exAst.span, `Failed to lower repro example "${entry.exampleName}".`, {
+          area: entry.area,
+        }),
+      );
+      continue;
+    }
+
+    const built = buildCanonicalTraceFromExample(headIrEx, headArea, headProgram);
+    if (!built.ok) {
+      diags.push(
+        makeDiagnostic('E708', headArea.file, exAst.span, `Adapter repro example fails on HEAD: ${built.message}`, {
+          area: entry.area,
+        }),
+      );
+      continue;
+    }
+
+    const { oracle } = await writeAndLoadAreaOracle(
+      headArea,
+      headProgram,
+      outGenDir,
+      workspaceRoot,
+      config.project.tsconfig,
+    );
+    const headAdapters = await loadAreaBoundAdapters(
+      headArea,
+      workspaceRoot,
+      config.project.tsconfig,
+      [adapterId],
+    );
+    if (headAdapters.diagnostics.length > 0 || headAdapters.adapters.length === 0) {
+      const msg = headAdapters.diagnostics.map((d) => d.message).join('; ') || `Adapter "${adapterId}" not found.`;
+      diags.push(
+        makeDiagnostic('E708', headArea.file, exAst.span, `HEAD adapter "${adapterId}" failed to load: ${msg}`, {
+          area: entry.area,
+        }),
+      );
+      continue;
+    }
+
+    try {
+      const headReplay = await replayCanonicalTrace({
+        trace: built.trace,
+        filePath: entry.exampleName,
+        area: headArea,
+        oracle,
+        adapter: headAdapters.adapters[0]!.adapter,
+      });
+      if (headReplay.diagnostics.some((d) => d.severity === 'error')) {
+        diags.push(
+          makeDiagnostic(
+            'E708',
+            headArea.file,
+            exAst.span,
+            `Adapter "${adapterId}" fails repro "${entry.exampleName}" on HEAD: ${headReplay.diagnostics.map((d) => d.message).join('; ')}`,
+            { area: entry.area },
+          ),
+        );
+        continue;
+      }
+    } catch (err) {
+      diags.push(
+        makeDiagnostic(
+          'E708',
+          headArea.file,
+          exAst.span,
+          `Adapter "${adapterId}" threw on HEAD repro "${entry.exampleName}": ${err instanceof Error ? err.message : String(err)}`,
+          { area: entry.area },
+        ),
+      );
+      continue;
+    }
+
+    // Run against base in cached detached worktree
+    const wt = ensureCachedBaseWorktree(workspaceRoot, repoRoot, baseSha);
+    if (!wt.ok) {
+      diags.push(makeDiagnostic('E703', taskFile, entry.span, wt.error, { area: entry.area }));
+      continue;
+    }
+
+    const baseArea = baseProgram.areas.get(entry.area);
+    if (baseArea === undefined) {
+      // Base lacked this area completely -> fails on base (repro verified).
+      continue;
+    }
+    const baseAdapters = await loadAreaBoundAdapters(
+      baseArea,
+      wt.worktreeDir,
+      config.project.tsconfig,
+      [adapterId],
+    );
+    if (baseAdapters.diagnostics.length > 0 || baseAdapters.adapters.length === 0) {
+      // Base adapter failed to load or didn't exist -> fails on base.
+      continue;
+    }
+
+    let basePassed = false;
+    try {
+      const baseReplay = await replayCanonicalTrace({
+        trace: built.trace,
+        filePath: entry.exampleName,
+        area: headArea,
+        oracle,
+        adapter: baseAdapters.adapters[0]!.adapter,
+      });
+      basePassed = !baseReplay.diagnostics.some((d) => d.severity === 'error');
+    } catch {
+      basePassed = false;
+    }
+
+    if (basePassed) {
+      diags.push(
+        makeDiagnostic(
+          'E707',
+          taskFile,
+          entry.span,
+          `Repro example ${entry.area}::"${entry.exampleName}" already passes on base adapter "${adapterId}" (${baseSha.slice(0, 7)}).`,
+          { area: entry.area },
+        ),
+      );
+    }
+  }
+
+  return diags;
+}

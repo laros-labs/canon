@@ -39,6 +39,7 @@ export function usage(): string {
     '  canon fmt [--check] [--config <path>] [<files...>]',
     '  canon codegen [--config <path>] [--out-dir <dir>] [--target <id>]... [--emitter <module>]... [--list-targets] [<files...>]',
     '  canon test [--json] [--draft] [--adapter <id>]... [--runs <n>] [--concurrency] [--replay-witnesses <dir>] [--config <path>] [<files...>]',
+    '  canon task <status|context|verify|finish> [--json] [--task <path>] [--config <path>]',
     '  canon diff [<base_ref>] [--json] [--strict] [--config <path>]',
     '  canon hook pre-tool [--config <path>] [--decision <id>]',
   ].join('\n');
@@ -116,6 +117,33 @@ const SUBCOMMAND_USAGE: Readonly<Record<string, readonly string[]>> = {
     '  --config <path>    Path to canon.toml',
     '  --decision <id>    Unlock protected spec paths for this decision ID',
     '  -h, --help         Show this help message',
+  ],
+  task: [
+    'Usage:',
+    '  canon task <status|context|verify|finish> [--json] [--task <path>] [--config <path>]',
+    '',
+    'Subcommands:',
+    '  status             Show task diff, changed files, and contract status',
+    '  context            Print type-directed Hoogle Reuse Brief for the active task',
+    '  verify             Verify scope, anti-weakening, reuse, repro, canon check, and canon test',
+    '  finish             Verify, remove .canon/task.canon, and print commit trailers',
+    '  -h, --help         Show this help message',
+  ],
+  'task status': [
+    'Usage:',
+    '  canon task status [--json] [--task <path>] [--config <path>]',
+  ],
+  'task context': [
+    'Usage:',
+    '  canon task context [--json] [--task <path>] [--config <path>]',
+  ],
+  'task verify': [
+    'Usage:',
+    '  canon task verify [--json] [--task <path>] [--config <path>]',
+  ],
+  'task finish': [
+    'Usage:',
+    '  canon task finish [--json] [--task <path>] [--config <path>]',
   ],
 };
 

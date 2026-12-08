@@ -4,6 +4,16 @@ All notable changes to `@laros/canon` will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0] - 2026-12-08
+
+### Added
+- **Task Contracts (`.task.canon`, `canon task 0.8`) (`v0.8` / DESIGN §8.4)**: added `parseTaskContract`, `formatTaskContract` (`canon fmt` support), `resolveTaskContract` (`E703`), `bugfix` / `feature` / `refactor` mode semantics, `scope { allow_spec, allow_code }` (`owns(area)` + globs), `repro`, `expect_diff` (`must_modify`, `must_add`, `must_reuse`, `preserve_laws`, `preserve_invariants`, `preserve_examples`, `no_wildcard_absorptions`, `forbid_reimplementation`, `allow_weaken`), and `verify { areas, concurrency }`.
+- **Scope, Anti-Weakening & Live Symbol-Scoped Hook Firewall (`E704`–`E706`)**: `verifyTaskSpecDiff` and `verifyTaskCodeScope` enforce spec/code blast radius, auto-allow legal `use` header imports in areas with allowed changes, promote `W307` wildcard absorptions to `E705`, and check `must_modify` / `must_add` completeness (`E706`). `canon hook pre-tool` adds `CANON_TASK_UNLOCK=1` self-protection on `*.task.canon`, `canon.toml`, and `*.known.json`, `scope.allow_code` checks, mutating `Bash` spec/code blocks, and in-memory `.canon` AST diff verification on `Edit`/`Write`/`MultiEdit` without needing `CANON_SPEC_UNLOCK=1`.
+- **Red-to-Green `repro` Runner & `canon task` CLI (`E707`–`E708`)**: added `canon task <status|context|verify|finish>` with in-memory `on spec` base AST oracle replay, cached detached-worktree (`.canon/cache/worktrees/<sha>`) `on adapter("<id>")` replay, and `finish` cleanup with `Canon-Task` / `Canon-Base` / `Canon-Decision` / `Canon-Verified-Areas` commit trailers.
+- **Static Alloy-Subset Pre-Linter (`W413` / `E404`)**: checks Core IR invariants, `[inductive]` laws, and `state`/`entity`/`atom` `rec` fields (`E404`) plus non-`[inductive]` stateful laws using `Oracle-only` constructs (`W413`), skipping `[pure]` laws and preserving equality-only `String`/`opaque` and set-backed `sum`/`len` comprehensions.
+- **Type-Directed Hoogle Reuse Brief & Dual IR/TS Anti-Duplication (`E709` / `W515`)**: `canon task context` surfaces import-legal `use` and TypeScript `import` candidates from domain `SemType`s; `must_reuse` verifies real IR / `ts.TypeChecker` call-graph usage (`E706`); and `checkIrReimplementation` + `analyzeTsReuse` flag IR α-equivalent / finite truth-table clones and TS AST-skeleton / domain-signature duplicates (`E709` / `W515`).
+- **Self-dogfooding (`specs/canon_task.canon`)**: formal Canon specification and live `task_lifecycle` `SpecAdapter` for Phase 8 task-contract rules, verdicts, and lifecycle transitions.
+
 ## [0.7.0] - 2026-12-08
 
 ### Added

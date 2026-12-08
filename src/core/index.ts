@@ -1,4 +1,4 @@
-export const VERSION = '0.7.0';
+export const VERSION = '0.8.0';
 
 export * from './adapter.ts';
 export * from './adapter-step.ts';
@@ -26,6 +26,7 @@ export * from './paths.ts';
 export * from './resolver.ts';
 export * from './runtime.ts';
 export * from './target.ts';
+export * from './task/index.ts';
 export * from './tokens.ts';
 export * from './types.ts';
 

@@ -2,7 +2,7 @@ canon 0.6
 
 area canon_targets
   owns code "src/targets/"
-  imports only canon_core
+  imports only canon_core, canon_task
   binds fn profile_self_clone_pct(seed: BoundedSeed) -> Int = "../tests/dogfood-adapters/targets-binds.ts"::profileSelfClonePct
 
 use canon_core::DiagnosticSeverity

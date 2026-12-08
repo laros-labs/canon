@@ -1,5 +1,6 @@
 import type { Decl, SpecFile } from './ast.ts';
 import { checkActionDecl, checkEffectDeclWithBody } from './checker/actions.ts';
+import { checkAreaAlloySubset } from './checker/alloy-subset.ts';
 import { checkCheckDecl, checkQueryDecl } from './checker/callables-v06.ts';
 import {
   checkAssumeDecl,
@@ -64,6 +65,7 @@ export function checkProgram(
 
   for (const area of program.areaOrder) {
     if (areaHasBlockingErrors(area)) continue;
+    checkAreaAlloySubset(area, program, diags);
     if (area.stateFields.size === 0 && !area.spec.decls.some(
       (decl) => decl.kind === 'ActionDecl' || decl.kind === 'QueryDecl' || decl.kind === 'ExampleDecl',
     )) continue;

@@ -1,0 +1,194 @@
+import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { relative, resolve } from 'node:path';
+import {
+  buildTaskReuseBrief,
+  formatDiagnosticsJson,
+  parseTaskContract,
+  resolveTaskContract,
+  resolveTaskVerifyAreas,
+  toPosixPath,
+  verifyTaskCodeScope,
+  verifyTaskSpecDiff,
+  type TaskContractFile,
+} from '../core/index.ts';
+import {
+  formatCliDiagnosticsHuman,
+  formatCliUsageError,
+  hasHelpFlag,
+  parseCliWithNodeUtil,
+  subcommandUsage,
+} from './args.ts';
+import { checkInMemorySpecs } from './cmd-diff.ts';
+import { collectTaskGitSnapshot } from './task-git.ts';
+import { executeTaskVerify, runOptionalTsReuse, type LoadedTaskSession } from './task-verify.ts';
+import { resolveCliWorkspaceConfig } from './workspace.ts';
+
+function loadTaskSession(
+  subcmd: string,
+  restArgs: readonly string[],
+  json: boolean,
+): { readonly ok: true; readonly session: LoadedTaskSession } | { readonly ok: false; readonly exitCode: number } {
+  const cwd = process.cwd();
+  const cfgRes = resolveCliWorkspaceConfig(restArgs, cwd);
+  if (!cfgRes.ok) {
+    console.error(formatCliUsageError(subcmd, cfgRes.error));
+    return { ok: false, exitCode: 2 };
+  }
+  const parsedFlags = parseCliWithNodeUtil(subcmd, cfgRes.restArgs, {
+    json: { type: 'boolean' },
+    task: { type: 'string' },
+  });
+  if (parsedFlags === null) return { ok: false, exitCode: 2 };
+  if (parsedFlags.positionals.length > 0) {
+    console.error(formatCliUsageError(subcmd, `unexpected argument "${parsedFlags.positionals[0]}"`));
+    return { ok: false, exitCode: 2 };
+  }
+
+  const workspaceRoot = cfgRes.workspaceRoot;
+  const taskArg = typeof parsedFlags.values.task === 'string' ? parsedFlags.values.task : undefined;
+  const taskDiskPath =
+    taskArg !== undefined ? resolve(cwd, taskArg) : resolve(workspaceRoot, '.canon/task.canon');
+  if (!existsSync(taskDiskPath)) {
+    console.error(`canon ${subcmd}: task contract not found at "${taskDiskPath}"`);
+    return { ok: false, exitCode: 2 };
+  }
+
+  const taskRelPath = toPosixPath(relative(workspaceRoot, taskDiskPath));
+  const taskSource = readFileSync(taskDiskPath, 'utf8');
+  const parsed = parseTaskContract(taskSource, taskRelPath);
+  if (parsed.ast === null) {
+    if (json) console.log(formatDiagnosticsJson(parsed.diagnostics));
+    else console.error(formatCliDiagnosticsHuman(parsed.diagnostics, new Map([[taskRelPath, taskSource]])));
+    return { ok: false, exitCode: 2 };
+  }
+
+  const gitRes = collectTaskGitSnapshot(workspaceRoot, parsed.ast.base, cfgRes.config);
+  if (!gitRes.ok) {
+    console.error(`canon ${subcmd}: ${gitRes.error}`);
+    return { ok: false, exitCode: 2 };
+  }
+
+  const opts = { strictImportsOnly: cfgRes.hasConfigFile };
+  return {
+    ok: true,
+    session: {
+      workspaceRoot,
+      hasConfigFile: cfgRes.hasConfigFile,
+      config: cfgRes.config,
+      taskDiskPath,
+      taskRelPath,
+      taskSource,
+      contract: parsed.ast,
+      git: gitRes.snapshot,
+      baseChecked: checkInMemorySpecs(gitRes.snapshot.baseSpecs, opts),
+      headChecked: checkInMemorySpecs(gitRes.snapshot.headSpecs, opts),
+    },
+  };
+}
+
+function buildDiagSourceMap(session: LoadedTaskSession): Map<string, string> {
+  const m = new Map<string, string>();
+  m.set(session.taskRelPath, session.taskSource);
+  for (const [k, v] of session.baseChecked.contents) m.set(k, v);
+  for (const [k, v] of session.headChecked.contents) m.set(k, v);
+  return m;
+}
+
+function formatCommitTrailers(contract: TaskContractFile, shortSha: string, areas: readonly string[]): string {
+  const lines = [
+    `Canon-Task: ${contract.title} (${contract.mode})`,
+    `Canon-Base: ${contract.base} (${shortSha})`,
+  ];
+  if (contract.decision !== undefined) lines.push(`Canon-Decision: ${contract.decision}`);
+  lines.push(`Canon-Verified-Areas: ${areas.join(', ') || '(none)'}`);
+  return lines.join('\n');
+}
+
+/** Runs `canon task <status|context|verify|finish>`. */
+export async function runTask(args: readonly string[]): Promise<number> {
+  const [subcmd, ...rest] = args;
+  if (subcmd === '--help' || subcmd === '-h') {
+    console.log(subcommandUsage('task'));
+    return 0;
+  }
+  if (subcmd !== 'status' && subcmd !== 'context' && subcmd !== 'verify' && subcmd !== 'finish') {
+    console.error(`canon task: unknown subcommand "${subcmd ?? ''}"\n${subcommandUsage('task')}`);
+    return 2;
+  }
+  if (hasHelpFlag(rest)) {
+    console.log(subcommandUsage(`task ${subcmd}`));
+    return 0;
+  }
+
+  const json = rest.includes('--json');
+  const loaded = loadTaskSession(`task ${subcmd}`, rest, json);
+  if (!loaded.ok) return loaded.exitCode;
+  const session = loaded.session;
+
+  if (subcmd === 'status') {
+    const resolveDiags = resolveTaskContract(
+      session.contract, session.headChecked.program, session.baseChecked.program, session.config, session.taskRelPath,
+    );
+    const codeDiags = verifyTaskCodeScope(
+      session.contract, session.git.changedPaths, session.headChecked.program, session.config, session.taskRelPath,
+    );
+    const specRes = verifyTaskSpecDiff(
+      session.contract, session.baseChecked.program, session.headChecked.program, session.config,
+      { checkCompleteness: true, taskFile: session.taskRelPath },
+    );
+    const allDiags = [...resolveDiags, ...codeDiags, ...specRes.diagnostics];
+    const verifiedAreas = resolveTaskVerifyAreas(session.contract, session.headChecked.program);
+    if (json) {
+      console.log(JSON.stringify({
+        title: session.contract.title, mode: session.contract.mode,
+        base: session.contract.base, base_sha: session.git.shortSha,
+        decision: session.contract.decision ?? null,
+        changed_files: session.git.changedPaths,
+        changed_symbols: specRes.diff.changed_symbols,
+        verify_areas: verifiedAreas,
+        diagnostics: allDiags,
+      }, null, 2));
+    } else {
+      console.log(`canon task status: "${session.contract.title}" (${session.contract.mode}) base=${session.contract.base} (${session.git.shortSha})`);
+      console.log(`  changed files (${session.git.changedPaths.length}): ${session.git.changedPaths.join(', ') || '(none)'}`);
+      console.log(`  changed spec symbols (${specRes.diff.changed_symbols.length}): ${specRes.diff.changed_symbols.map((s) => `${s.change} ${s.area}::${s.name}`).join(', ') || '(none)'}`);
+      console.log(`  verify areas: ${verifiedAreas.join(', ') || '(none)'}`);
+      if (allDiags.length > 0) console.error(formatCliDiagnosticsHuman(allDiags, buildDiagSourceMap(session)));
+    }
+    return 0;
+  }
+
+  if (subcmd === 'context') {
+    const tsReuse = await runOptionalTsReuse(session, []);
+    const brief = buildTaskReuseBrief(session.contract, session.headChecked.program, tsReuse?.suggestions ?? []);
+    if (json) console.log(JSON.stringify(brief, null, 2));
+    else console.log(brief.text);
+    return 0;
+  }
+
+  const verified = await executeTaskVerify(session);
+  if (subcmd === 'verify') {
+    if (json) console.log(formatDiagnosticsJson(verified.diagnostics));
+    else if (verified.diagnostics.length > 0) console.error(formatCliDiagnosticsHuman(verified.diagnostics, buildDiagSourceMap(session)));
+    else console.log(`canon task verify: "${session.contract.title}" (${session.contract.mode}) ok (${verified.verifiedAreas.length} area(s), ${verified.testsRun} run(s))`);
+    for (const c of verified.crashes) console.error(`canon task verify crash: ${c}`);
+    return verified.exitCode;
+  }
+
+  if (verified.exitCode !== 0) {
+    if (json) console.log(formatDiagnosticsJson(verified.diagnostics));
+    else if (verified.diagnostics.length > 0) console.error(formatCliDiagnosticsHuman(verified.diagnostics, buildDiagSourceMap(session)));
+    for (const c of verified.crashes) console.error(`canon task finish crash: ${c}`);
+    return verified.exitCode;
+  }
+
+  rmSync(session.taskDiskPath, { force: true });
+  const trailers = formatCommitTrailers(session.contract, session.git.shortSha, verified.verifiedAreas);
+  if (json) {
+    console.log(JSON.stringify({ ok: true, removed: session.taskRelPath, trailers: trailers.split('\n'), verified_areas: verified.verifiedAreas }, null, 2));
+  } else {
+    console.log(`Removed ${session.taskRelPath}`);
+    console.log(trailers);
+  }
+  return 0;
+}

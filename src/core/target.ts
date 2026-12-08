@@ -39,6 +39,31 @@ export interface CodeSurfaceDelta {
   readonly warnings: readonly string[];
 }
 
+export interface TsReuseSuggestion {
+  readonly file: string;
+  readonly exportName: string;
+  readonly signature: string;
+  readonly matchedTypes: readonly string[];
+}
+
+export interface TargetReuseContext {
+  readonly program: ProgramEnv;
+  readonly baseProgram: ProgramEnv;
+  readonly config: CanonConfig;
+  readonly workspaceRoot: string;
+  readonly files: readonly SourceFileInput[];
+  readonly changedFiles: readonly ChangedSourceFile[];
+  readonly domainTypeNames: readonly string[];
+  readonly mustReuseRefs: readonly { readonly area: string; readonly symbol: string }[];
+  readonly forbidReimplementation: boolean;
+}
+
+export interface TargetReuseResult {
+  readonly diagnostics: readonly Diagnostic[];
+  readonly satisfiedMustReuseKeys: readonly string[];
+  readonly suggestions: readonly TsReuseSuggestion[];
+}
+
 /**
  * Language-specific target plugin interface mirroring {@link CanonEmitter} for
  * code boundary checks, schema inspection, hygiene, and structural code surface diffs.
@@ -51,6 +76,7 @@ export interface CanonTargetPlugin {
   analyzeBoundaries?(ctx: TargetAnalysisContext): readonly Diagnostic[];
   analyzeHygiene?(ctx: TargetAnalysisContext): readonly Diagnostic[];
   analyzeCodeSurface?(ctx: TargetCodeSurfaceContext): CodeSurfaceDelta;
+  analyzeReuse?(ctx: TargetReuseContext): TargetReuseResult;
 }
 
 export function isCanonTargetPlugin(value: unknown): value is CanonTargetPlugin {
@@ -60,7 +86,8 @@ export function isCanonTargetPlugin(value: unknown): value is CanonTargetPlugin 
     value.emitter !== undefined ||
     typeof value.analyzeBoundaries === 'function' ||
     typeof value.analyzeHygiene === 'function' ||
-    typeof value.analyzeCodeSurface === 'function'
+    typeof value.analyzeCodeSurface === 'function' ||
+    typeof value.analyzeReuse === 'function'
   );
 }
 

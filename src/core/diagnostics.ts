@@ -85,13 +85,21 @@ export type DiagnosticCode =
   | 'E512'
   | 'E513'
   | 'W514'
+  | 'W515'
   | 'E601'
   | 'E602'
   | 'E603'
   | 'E604'
   | 'W605'
   | 'E701'
-  | 'W702';
+  | 'W702'
+  | 'E703'
+  | 'E704'
+  | 'E705'
+  | 'E706'
+  | 'E707'
+  | 'E708'
+  | 'E709';
 
 export interface Diagnostic {
   readonly code: DiagnosticCode;

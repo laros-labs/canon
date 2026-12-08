@@ -2,9 +2,11 @@ import { tsOracleEmitter } from '../../core/codegen.ts';
 import { TargetRegistry, type CanonTargetPlugin } from '../../core/target.ts';
 import { analyzeTsBoundaries } from './boundaries.ts';
 import { analyzeTsCodeSurface, analyzeTsHygiene } from './hygiene.ts';
+import { analyzeTsReuse } from './reuse-check.ts';
 
 export { analyzeTsBoundaries } from './boundaries.ts';
 export { analyzeTsCodeSurface, analyzeTsHygiene } from './hygiene.ts';
+export { analyzeTsReuse } from './reuse-check.ts';
 export { runConcurrencyTests } from './concurrency-runner.ts';
 export { runAreaLawTests } from './law-runners.ts';
 export { importBoundExport, loadAreaBoundAdapters, writeAndLoadAreaOracle } from './oracle-loader.ts';
@@ -24,6 +26,7 @@ export const tsTargetPlugin: CanonTargetPlugin = {
   analyzeBoundaries: analyzeTsBoundaries,
   analyzeHygiene: analyzeTsHygiene,
   analyzeCodeSurface: analyzeTsCodeSurface,
+  analyzeReuse: analyzeTsReuse,
 };
 
 export function createDefaultTargetRegistry(): TargetRegistry {

@@ -65,7 +65,7 @@ function buildShingles(tokens: readonly string[], width = SHINGLE_WIDTH): Readon
   return counts;
 }
 
-function multisetJaccard(a: ReadonlyMap<string, number>, b: ReadonlyMap<string, number>): number {
+export function multisetJaccard(a: ReadonlyMap<string, number>, b: ReadonlyMap<string, number>): number {
   let intersection = 0;
   let union = 0;
   for (const [gram, countA] of a) {

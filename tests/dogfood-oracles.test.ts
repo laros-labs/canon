@@ -34,6 +34,7 @@ let checkedDogfoodProgram: ReturnType<typeof checkProgram>['program'];
 beforeAll(async () => {
   const specPaths = [
     'specs/canon_core.canon',
+    'specs/canon_task.canon',
     'specs/canon_targets.canon',
     'specs/canon_cli.canon',
   ];
@@ -52,7 +53,7 @@ beforeAll(async () => {
 
   const emitted = emitProgram(checked.program, { targets: ['ts'] });
   expect(emitted.length).toBe(1);
-  expect(emitted[0]!.files.length).toBe(3);
+  expect(emitted[0]!.files.length).toBe(4);
 
   oracleTmpDir = mkdtempSync(join(tmpdir(), 'canon-dogfood-oracles-'));
   symlinkSync(join(ROOT, 'node_modules'), join(oracleTmpDir, 'node_modules'), 'dir');

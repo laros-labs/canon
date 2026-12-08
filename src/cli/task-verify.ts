@@ -1,0 +1,203 @@
+import { resolve } from 'node:path';
+import {
+  checkIrReimplementation,
+  collectCitedDecisions,
+  collectTaskDomainTypes,
+  resolveTaskContract,
+  resolveTaskVerifyAreas,
+  verifyMustReuseCalls,
+  verifySpecReproEntries,
+  verifyTaskCodeScope,
+  verifyTaskSpecDiff,
+  type CanonConfig,
+  type Diagnostic,
+  type TargetReuseResult,
+  type TaskContractFile,
+} from '../core/index.ts';
+import { loadTargetPlugin, shouldRunTargetAnalysis } from './cmd-check.ts';
+import type { checkInMemorySpecs } from './cmd-diff.ts';
+import { runGovernanceVerify } from './governance.ts';
+import { withWorkspaceLockSlot } from './lockdir-node.ts';
+import { verifyAdapterReproEntries, type TaskGitSnapshot } from './task-git.ts';
+import { collectWorkspaceTsFiles } from './workspace.ts';
+
+export interface LoadedTaskSession {
+  readonly workspaceRoot: string;
+  readonly hasConfigFile: boolean;
+  readonly config: CanonConfig;
+  readonly taskDiskPath: string;
+  readonly taskRelPath: string;
+  readonly taskSource: string;
+  readonly contract: TaskContractFile;
+  readonly git: TaskGitSnapshot;
+  readonly baseChecked: ReturnType<typeof checkInMemorySpecs>;
+  readonly headChecked: ReturnType<typeof checkInMemorySpecs>;
+}
+
+/** Runs TS target reuse discovery and call-graph/duplication analysis (dynamically importing `targets/ts`). */
+export async function runOptionalTsReuse(
+  session: LoadedTaskSession,
+  mustReuseRefs: readonly { readonly area: string; readonly symbol: string }[],
+): Promise<TargetReuseResult | undefined> {
+  const { contract, workspaceRoot, config, git, baseChecked, headChecked } = session;
+  const { names } = collectTaskDomainTypes(contract, headChecked.program);
+  const loaded = await loadTargetPlugin(config.project.target);
+  if (!loaded.ok || loaded.plugin.analyzeReuse === undefined) return undefined;
+  const tsFiles = collectWorkspaceTsFiles(workspaceRoot, config.project.gen_dir);
+  return loaded.plugin.analyzeReuse({
+    program: headChecked.program,
+    baseProgram: baseChecked.program,
+    config,
+    workspaceRoot,
+    files: tsFiles,
+    changedFiles: git.changedTs,
+    domainTypeNames: [...names],
+    mustReuseRefs,
+    forbidReimplementation: contract.expectDiff.forbidReimplementation,
+  });
+}
+
+async function runVerifyAreasTests(
+  session: LoadedTaskSession,
+  diags: Diagnostic[],
+  crashes: string[],
+): Promise<number> {
+  const { contract, workspaceRoot, config, headChecked } = session;
+  const verifyAreaNames = new Set(resolveTaskVerifyAreas(contract, headChecked.program));
+  if (verifyAreaNames.size === 0) return 0;
+
+  const { loadAreaBoundAdapters, writeAndLoadAreaOracle } = await import('../targets/ts/oracle-loader.ts');
+  const { runAdapterModelTests } = await import('../targets/ts/test-runner.ts');
+  const { runAreaLawTests } = await import('../targets/ts/law-runners.ts');
+  const { runTwinAdapterTests } = await import('../targets/ts/twin-runner.ts');
+  const { runConcurrencyTests } = await import('../targets/ts/concurrency-runner.ts');
+
+  const outGenDir = resolve(workspaceRoot, config.project.gen_dir);
+  let totalRuns = 0;
+
+  await withWorkspaceLockSlot(workspaceRoot, config.verification.max_parallel_slots, async () => {
+    for (const area of headChecked.program.areaOrder) {
+      if (!verifyAreaNames.has(area.areaName)) continue;
+      const { oraclePath, oracle } = await writeAndLoadAreaOracle(
+        area, headChecked.program, outGenDir, workspaceRoot, config.project.tsconfig,
+      );
+      const loadedAdapters = await loadAreaBoundAdapters(area, workspaceRoot, config.project.tsconfig);
+      diags.push(...loadedAdapters.diagnostics);
+
+      const areaCtx = {
+        area, program: headChecked.program, config, workspaceRoot, oracle, oraclePath,
+        boundAdapters: loadedAdapters.adapters,
+      };
+      const lawRes = await runAreaLawTests(areaCtx);
+      diags.push(...lawRes.diagnostics);
+      crashes.push(...lawRes.crashes);
+      totalRuns += lawRes.testsRun;
+
+      for (const bound of loadedAdapters.adapters) {
+        const modelRes = await runAdapterModelTests(areaCtx, bound);
+        diags.push(...modelRes.diagnostics);
+        crashes.push(...modelRes.crashes);
+        totalRuns += modelRes.testsRun;
+
+        if (contract.verify.concurrency) {
+          const concRes = await runConcurrencyTests(areaCtx, bound);
+          diags.push(...concRes.diagnostics);
+          crashes.push(...concRes.crashes);
+          totalRuns += concRes.testsRun;
+        }
+      }
+
+      if (loadedAdapters.adapters.length >= 2) {
+        const primary = loadedAdapters.adapters[0]!;
+        for (let i = 1; i < loadedAdapters.adapters.length; i++) {
+          const twinRes = await runTwinAdapterTests(areaCtx, primary, loadedAdapters.adapters[i]!);
+          diags.push(...twinRes.diagnostics);
+          crashes.push(...twinRes.crashes);
+          totalRuns += twinRes.testsRun;
+        }
+      }
+    }
+  });
+
+  return totalRuns;
+}
+
+/** Executes the full 6-stage `canon task verify` gate. */
+export async function executeTaskVerify(session: LoadedTaskSession): Promise<{
+  readonly diagnostics: readonly Diagnostic[];
+  readonly crashes: readonly string[];
+  readonly verifiedAreas: readonly string[];
+  readonly testsRun: number;
+  readonly exitCode: number;
+}> {
+  const { contract, config, workspaceRoot, taskRelPath, git, baseChecked, headChecked } = session;
+  const diags: Diagnostic[] = [];
+
+  // 1. Resolve task contract against HEAD & base
+  diags.push(...resolveTaskContract(contract, headChecked.program, baseChecked.program, config, taskRelPath));
+
+  // 2. Code scope (E704) & spec scope / anti-weakening / completeness (E704-E706)
+  diags.push(...verifyTaskCodeScope(contract, git.changedPaths, headChecked.program, config, taskRelPath));
+  const specDiffRes = verifyTaskSpecDiff(contract, baseChecked.program, headChecked.program, config, {
+    checkCompleteness: true,
+    taskFile: taskRelPath,
+  });
+  diags.push(...specDiffRes.diagnostics);
+
+  // 3. must_reuse call-graph (E706) & IR + TS anti-reimplementation (E709/W515)
+  const mustReuseRefs = contract.expectDiff.mustReuse.map((r) => ({ area: r.area, symbol: r.symbol }));
+  const shouldRunTsReuse =
+    git.changedTs.length > 0 || mustReuseRefs.length > 0 || shouldRunTargetAnalysis(session.hasConfigFile, headChecked.program);
+  const tsReuse = shouldRunTsReuse ? await runOptionalTsReuse(session, mustReuseRefs) : undefined;
+  diags.push(...verifyMustReuseCalls(contract, specDiffRes.diff, headChecked.program, tsReuse, taskRelPath));
+  if (contract.expectDiff.forbidReimplementation) {
+    diags.push(...checkIrReimplementation(specDiffRes.diff, baseChecked.program, headChecked.program));
+  }
+  if (tsReuse !== undefined) diags.push(...tsReuse.diagnostics);
+
+  // 4. Repro red-to-green (E707-E708)
+  diags.push(...verifySpecReproEntries(contract, headChecked.program, git.baseSpecs, config, taskRelPath));
+  diags.push(
+    ...(await verifyAdapterReproEntries({
+      contract, headProgram: headChecked.program, baseProgram: baseChecked.program,
+      config, workspaceRoot, repoRoot: git.repoRoot, baseSha: git.baseSha, taskFile: taskRelPath,
+    })),
+  );
+
+  // 5. canon check across workspace specs
+  diags.push(...headChecked.diags);
+  if (shouldRunTargetAnalysis(session.hasConfigFile, headChecked.program)) {
+    const loaded = await loadTargetPlugin(config.project.target);
+    if (loaded.ok) {
+      const tsFiles = collectWorkspaceTsFiles(workspaceRoot, config.project.gen_dir);
+      const tCtx = { program: headChecked.program, config, workspaceRoot, files: tsFiles };
+      if (loaded.plugin.analyzeBoundaries) diags.push(...loaded.plugin.analyzeBoundaries(tCtx));
+      if (loaded.plugin.analyzeHygiene) diags.push(...loaded.plugin.analyzeHygiene(tCtx));
+    }
+  }
+  let govFailed = false;
+  if (config.governance.enabled && config.governance.verify_cmd !== undefined) {
+    const gov = runGovernanceVerify(
+      config.governance.verify_cmd,
+      { cited_decisions: collectCitedDecisions(headChecked.program) },
+      workspaceRoot,
+    );
+    diags.push(...gov.diagnostics);
+    govFailed = !gov.ok;
+  }
+
+  // 6. canon test across verify.areas
+  const verifiedAreas = resolveTaskVerifyAreas(contract, headChecked.program);
+  const crashes: string[] = [];
+  let testsRun = 0;
+  if (!diags.some((d) => d.severity === 'error') && !govFailed) {
+    try {
+      testsRun = await runVerifyAreasTests(session, diags, crashes);
+    } catch (err) {
+      crashes.push(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  const exitCode = crashes.length > 0 ? 3 : diags.some((d) => d.severity === 'error') || govFailed ? 1 : 0;
+  return { diagnostics: diags, crashes, verifiedAreas, testsRun, exitCode };
+}
