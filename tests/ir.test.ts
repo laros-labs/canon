@@ -72,7 +72,7 @@ describe('Core IR canonical helpers', () => {
   });
 
   test('extractLinearIntBounds and isDirectLinearIntBoundsPredicate handle linear and non-linear predicates', () => {
-    const program = checkSource(`canon 0.5
+    const program = checkSource(`canon 0.6
 area bounds_test
 type Pos = Int where self >= 1 and self <= 100
 type EvenPos = Int where (self > 0 and self < 20) and (self mod 2 == 0)
@@ -222,7 +222,7 @@ describe('Core IR lowering on repository examples', () => {
 
 describe('Core IR lowering details and caching', () => {
   test('record_lit sorts fields in declaration order and with lowers to record_update', () => {
-    const program = checkSource(`canon 0.5
+    const program = checkSource(`canon 0.6
 area recs
 record Pair {
   first: Int
@@ -257,7 +257,7 @@ rule flip_pair(p: Pair) -> Pair because "Updates flag via with."
   });
 
   test('resolves call targets, ctor_ref ordinals, let refinements, and action effects', () => {
-    const program = checkSource(`canon 0.5
+    const program = checkSource(`canon 0.6
 area calls_test
 binds fn ext_hash(s: String) -> Int = "mod"::extHash
 lattice Level = low < mid < high
@@ -356,7 +356,7 @@ action wipe_items() because "Resets or destroys items." {
   });
 
   test('lowers match patterns, map_of, quantified, invariants, and bidirectional none hints', () => {
-    const program = checkSource(`canon 0.5
+    const program = checkSource(`canon 0.6
 area pats
 enum Tag = a | b | c
 record Box {
@@ -451,7 +451,7 @@ rule inspect_res(r: Result<Box, Tag>, s: Set<Tag>, opt: Int?) -> Int
   });
 
   test('unifies never/option-depth types across if, match, list, set, map_of, and binary ==', () => {
-    const program = checkSource(`canon 0.5
+    const program = checkSource(`canon 0.6
 area unify_test
 rule check_unify(b: Bool) -> Bool because "Exercises never-type unification without outer hints."
   = let r_if = if b then none else some(some(7));
@@ -536,7 +536,7 @@ rule is_some_check(x: Option<Option<Int>>, y: Option<Option<Int>>, m: Map<String
   });
 
   test('evalPureExpr enforces needsRefinement on Core IR let bindings', () => {
-    const program = checkSource(`canon 0.5
+    const program = checkSource(`canon 0.6
 area ref_let
 type Pos = Int where self >= 1
 rule bad_alias() -> Int because "Binds 0 to Pos in let."

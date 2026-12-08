@@ -8,7 +8,7 @@ import { parse } from '../src/core/index.ts';
 const ROOT = join(import.meta.dir, '..');
 
 function wrapArea(body: string, areaName = 'sample'): string {
-  return `canon 0.5\n\narea ${areaName}\n\n${body}\n`;
+  return `canon 0.6\n\narea ${areaName}\n\n${body}\n`;
 }
 
 describe('parser on flagship examples', () => {
@@ -74,7 +74,7 @@ describe('parser disambiguation, patterns, and qualified names', () => {
   });
 
   it('allows qualified enum variant patterns and 3-segment sweep paths', () => {
-    const src = `canon 0.5
+    const src = `canon 0.6
 
 area sample
   binds fn mask_text(s: String) -> String = "pkg/m"::maskText
@@ -236,7 +236,7 @@ describe('parser error codes and infinite-loop resistance', () => {
     expect(r.diagnostics[0]?.code).toBe('E103');
     expect(r.diagnostics[0]?.area).toBe('sample');
 
-    const r2 = parse('canon 0.5\narea sample\n  owns code "unterminated\n', 'sample.canon');
+    const r2 = parse('canon 0.6\narea sample\n  owns code "unterminated\n', 'sample.canon');
     expect(r2.diagnostics.some((d) => d.code === 'E102' && d.area === 'sample')).toBe(true);
   });
 
@@ -287,7 +287,7 @@ describe('parser error codes and infinite-loop resistance', () => {
 
   it('emits E108 on invalid PascalCase / snake_case names including lowercase record literals and patterns', () => {
     expect(parse(wrapArea('enum lower_case = a | b'), 'sample.canon').diagnostics.some((d) => d.code === 'E108')).toBe(true);
-    expect(parse('canon 0.5\narea Payments\n', 'Payments.canon').diagnostics.some((d) => d.code === 'E108')).toBe(true);
+    expect(parse('canon 0.6\narea Payments\n', 'Payments.canon').diagnostics.some((d) => d.code === 'E108')).toBe(true);
     expect(
       parse(wrapArea('rule r() -> Int because "bad" = item { f: 1 }'), 'sample.canon').diagnostics.some(
         (d) => d.code === 'E108',
@@ -316,7 +316,7 @@ describe('CLI exit codes and atomic fmt', () => {
     const dir = mkdtempSync(join(tmpdir(), 'canon-cli-sync-'));
     try {
       const plainSpec = join(dir, 'plain.canon');
-      writeFileSync(plainSpec, 'canon 0.5\n\narea plain\n\nrule id(x: Int) -> Int because "Id." = x\n', 'utf8');
+      writeFileSync(plainSpec, 'canon 0.6\n\narea plain\n\nrule id(x: Int) -> Int because "Id." = x\n', 'utf8');
       expect(await cliMain(['check', plainSpec])).toBe(0);
       process.chdir(dir);
       expect(await cliMain(['check'])).toBe(2);
@@ -334,9 +334,9 @@ describe('CLI exit codes and atomic fmt', () => {
     try {
       const f1 = join(dir, 'good.canon');
       const f2 = join(dir, 'bad.canon');
-      const unformattedGood = 'canon 0.5\narea good\nenum C = a|b\n';
+      const unformattedGood = 'canon 0.6\narea good\nenum C = a|b\n';
       writeFileSync(f1, unformattedGood, 'utf8');
-      writeFileSync(f2, 'canon 0.5\narea bad\nenum broken =\n', 'utf8');
+      writeFileSync(f2, 'canon 0.6\narea bad\nenum broken =\n', 'utf8');
 
       const code = await cliMain(['fmt', f1, f2]);
       expect(code).toBe(2);
@@ -349,7 +349,7 @@ describe('CLI exit codes and atomic fmt', () => {
 
 describe('Because decision provenance refs', () => {
   it('parses optional bracketed decision IDs with trailing comma across all 10 Because sites', () => {
-    const src = `canon 0.5
+    const src = `canon 0.6
 area sample
 
 enum Mode = fast | safe
@@ -434,7 +434,7 @@ example "ex1" because "Example check." ["d_10"] {
 
 describe('Keyword-named fields without semicolons', () => {
   it('stops infix and subset parsing before field colon in state, record, and entity blocks', () => {
-    const src = `canon 0.5
+    const src = `canon 0.6
 area sample
 
 record Metrics {
@@ -487,7 +487,7 @@ entity Flags bound 2 {
 describe('Parser edge cases and diagnostics', () => {
   it('parses all(...) and exists(...) inside primary/boolean expressions', () => {
     const src = wrapArea(`
-rule check(a: Bool, xs: List<Int>) -> Bool
+rule verify_list(a: Bool, xs: List<Int>) -> Bool
   because "Quantifiers compose with unary/binary operators."
   = not all(x in xs: x > 0) and (a and exists(x in xs: x > 0))
 `);
@@ -507,27 +507,27 @@ state {
   b: List<Option<Int>>=[none]
 }
 rule r(xs: List<Int>) -> Option<Int> because "Default." = let x: Option<Int>=none; x
-rule check(xs: List<Int>) -> Bool because "Nested." = len(xs) >= 0
+rule verify_list(xs: List<Int>) -> Bool because "Nested." = len(xs) >= 0
 `);
     const res = parse(src, 'sample.canon');
     expect(res.diagnostics).toHaveLength(0);
   });
 
-  it('rejects non-canonical version numbers like canon 0.05 and canon 00.5 with E103', () => {
-    const r1 = parse('canon 0.05\narea sample\n', 'sample.canon');
+  it('rejects non-canonical version numbers like canon 0.06 and canon 00.6 with E103', () => {
+    const r1 = parse('canon 0.06\narea sample\n', 'sample.canon');
     expect(r1.diagnostics.some((d) => d.code === 'E103')).toBe(true);
 
-    const r2 = parse('canon 00.5\narea sample\n', 'sample.canon');
+    const r2 = parse('canon 00.6\narea sample\n', 'sample.canon');
     expect(r2.diagnostics.some((d) => d.code === 'E103')).toBe(true);
   });
 
-  it('returns early on missing canon header without cascading integer/dot errors while keeping spec 0.5 recovery', () => {
+  it('returns early on missing canon header without cascading integer/dot errors while keeping spec 0.6 recovery', () => {
     const missing = parse('area sample\nenum Color = red | blue\n', 'sample.canon');
     expect(missing.ast).toBeNull();
     expect(missing.diagnostics).toHaveLength(1);
     expect(missing.diagnostics[0]?.code).toBe('E103');
 
-    const legacy = parse('spec 0.5\narea sample\nenum Color = red | blue\n', 'sample.canon');
+    const legacy = parse('spec 0.6\narea sample\nenum Color = red | blue\n', 'sample.canon');
     expect(legacy.ast).not.toBeNull();
     expect(legacy.diagnostics.some((d) => d.code === 'E103')).toBe(true);
     expect(legacy.diagnostics.some((d) => d.code === 'E101')).toBe(false);

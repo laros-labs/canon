@@ -3,7 +3,6 @@ import type { Diagnostic } from '../diagnostics.ts';
 import { addDiag, type AreaEnv, type ProgramEnv } from '../env.ts';
 import { formatCanonValue, type CanonValue } from '../evaluator.ts';
 import type { SemType } from '../types.ts';
-import type { GridCellFlip } from '../diff/types.ts';
 import {
   formatTupleWitness,
   formatUncoveredSuffix,
@@ -121,15 +120,21 @@ export function findUsefulWitness(
   return [headVal, ...restW];
 }
 
-export function collectUncoveredWitnesses(
+function collectUncoveredSymbolic(
   matrix: readonly (readonly MPat[])[],
   colTypes: readonly MType[],
-  maxSamples: number = MAX_WITNESS_SAMPLES,
-): CanonValue[][] {
+  maxSamples: number,
+  ctorArgDepth: number,
+  hasFixedPrefix: boolean,
+): (CanonValue | null)[][] {
   if (colTypes.length === 0) return matrix.length === 0 ? [[]] : [];
+  if (hasFixedPrefix && matrix.length === 0) {
+    return [colTypes.map((mt, idx) => (idx < ctorArgDepth ? defaultMWitness(mt) : null))];
+  }
   const col0Type = colTypes[0]!;
   const ctors = mTypeCtors(col0Type);
   const restCols = colTypes.slice(1);
+  const restArgDepth = Math.max(0, ctorArgDepth - 1);
   const present = new Set<string>();
   for (const row of matrix) {
     for (const h of expandCol0(row[0]!)) {
@@ -137,15 +142,22 @@ export function collectUncoveredWitnesses(
     }
   }
 
-  const results: CanonValue[][] = [];
+  const results: (CanonValue | null)[][] = [];
   if (ctors.length > 0 && ctors.every((c) => present.has(c.tag))) {
     for (const spec of ctors) {
       if (results.length >= maxSamples) break;
       const subMat = specializeMatrix(matrix, spec.tag, spec.argTypes.length);
       const subCols = [...spec.argTypes, ...restCols];
-      const subWitnesses = collectUncoveredWitnesses(subMat, subCols, maxSamples - results.length);
+      const subWitnesses = collectUncoveredSymbolic(
+        subMat,
+        subCols,
+        maxSamples - results.length,
+        spec.argTypes.length + restArgDepth,
+        hasFixedPrefix || spec.argTypes.length === 0,
+      );
       for (const sw of subWitnesses) {
-        const headVal = buildMWitness(col0Type, spec.tag, sw.slice(0, spec.argTypes.length));
+        const argVals = sw.slice(0, spec.argTypes.length).map((v, i) => v ?? defaultMWitness(spec.argTypes[i]!));
+        const headVal = buildMWitness(col0Type, spec.tag, argVals);
         results.push([headVal, ...sw.slice(spec.argTypes.length)]);
       }
     }
@@ -153,11 +165,11 @@ export function collectUncoveredWitnesses(
   }
 
   const defMat = defaultMatrix(matrix);
-  const restWitnesses = collectUncoveredWitnesses(defMat, restCols, maxSamples);
+  const restWitnesses = collectUncoveredSymbolic(defMat, restCols, maxSamples, restArgDepth, true);
   if (restWitnesses.length === 0) return [];
   const missingCtors = ctors.filter((c) => !present.has(c.tag));
-  for (const mc of missingCtors) {
-    for (const rw of restWitnesses) {
+  for (const rw of restWitnesses) {
+    for (const mc of missingCtors) {
       if (results.length >= maxSamples) break;
       const headVal = buildMWitness(col0Type, mc.tag, mc.argTypes.map(defaultMWitness));
       results.push([headVal, ...rw]);
@@ -165,6 +177,16 @@ export function collectUncoveredWitnesses(
     if (results.length >= maxSamples) break;
   }
   return results;
+}
+
+export function collectUncoveredWitnesses(
+  matrix: readonly (readonly MPat[])[],
+  colTypes: readonly MType[],
+  maxSamples: number = MAX_WITNESS_SAMPLES,
+): CanonValue[][] {
+  return collectUncoveredSymbolic(matrix, colTypes, maxSamples, colTypes.length, false).map((row) =>
+    row.map((v, i) => v ?? defaultMWitness(colTypes[i]!)),
+  );
 }
 
 export function intersectMPat(a: MPat, b: MPat, mt: MType): MPat | null {
@@ -211,9 +233,11 @@ export function checkGridWithMaranget(
   );
 
   // Exhaustiveness (E302)
-  const uncovered = collectUncoveredWitnesses(matrix, mTypes, MAX_WITNESS_SAMPLES + 1);
+  const uncovered = collectUncoveredSymbolic(matrix, mTypes, MAX_WITNESS_SAMPLES + 1, 0, false);
   if (uncovered.length > 0) {
-    const shown = uncovered.slice(0, MAX_WITNESS_SAMPLES).map((t) => formatTupleWitness(paramNames, t));
+    const shown = uncovered.slice(0, MAX_WITNESS_SAMPLES).map(
+      (t) => `(${paramNames.map((n, i) => `${n} = ${t[i] === null ? '_' : formatCanonValue(t[i]!)}`).join(', ')})`,
+    );
     const more = uncovered.length > MAX_WITNESS_SAMPLES ? ', ...' : '';
     addDiag(
       diags,
@@ -247,9 +271,9 @@ export function checkGridWithMaranget(
       { area: area.areaName });
   }
   for (let i = 0; i < matrix.length; i++) {
-    if (findUsefulWitness(matrix.slice(0, i), matrix[i]!, mTypes) === null) {
+    if (findUsefulWitness([], matrix[i]!, mTypes) === null) {
       addDiag(diags, 'E304', area.file, decl.rows[i]!.span,
-        `Dead grid row ${i + 1} in "${decl.name.name}": shadowed by prior rows or unreachable.`,
+        `Dead grid row ${i + 1} in "${decl.name.name}": matches no non-skipped input.`,
         { area: area.areaName });
     }
   }
@@ -292,88 +316,11 @@ export function checkMatchWithMaranget(
 
   const deadArms: number[] = [];
   for (let i = 0; i < matrix.length; i++) {
-    if (findUsefulWitness(matrix.slice(0, i), matrix[i]!, colTypes) === null) {
+    const prior = byPriority ? matrix.slice(0, i) : [];
+    if (findUsefulWitness(prior, matrix[i]!, colTypes) === null) {
       deadArms.push(i);
     }
   }
 
   return { uncovered: shown, uncoveredSuffix, overlaps, deadArms };
-}
-
-function intersectMTypes(baseMt: MType, headMt: MType): MType | null {
-  if (baseMt.kind !== headMt.kind) return null;
-  if (baseMt.kind === 'enum' && headMt.kind === 'enum') {
-    const baseSet = new Set(baseMt.members);
-    const shared = headMt.members.filter((m) => baseSet.has(m));
-    return shared.length === 0 ? null : { ...headMt, members: shared };
-  }
-  if (baseMt.kind === 'set_bits' && headMt.kind === 'set_bits') {
-    const baseLabels = new Set(baseMt.labels);
-    const elemValues: CanonValue[] = [];
-    const labels: string[] = [];
-    for (let i = 0; i < headMt.labels.length; i++) {
-      if (baseLabels.has(headMt.labels[i]!)) {
-        elemValues.push(headMt.elemValues[i]!);
-        labels.push(headMt.labels[i]!);
-      }
-    }
-    return { kind: 'set_bits', elemValues, labels };
-  }
-  return headMt;
-}
-
-export function computeSymbolicGridFlips(
-  baseGrid: GridDecl,
-  headGrid: GridDecl,
-  paramTypes: readonly SemType[],
-  baseArea: AreaEnv,
-  headArea: AreaEnv,
-  baseProgram: ProgramEnv,
-  headProgram: ProgramEnv,
-  evalCell: (grid: GridDecl, args: readonly CanonValue[], area: AreaEnv, program: ProgramEnv) => string | null,
-  maxSetElem: number,
-  baseParamTypes: readonly SemType[] = paramTypes,
-): readonly GridCellFlip[] {
-  const mTypes: MType[] = [];
-  for (let i = 0; i < paramTypes.length; i++) {
-    const bmt = compileMType(baseParamTypes[i]!, baseArea, baseProgram, { allowOpaqueLeaf: false, maxSetElem });
-    const hmt = compileMType(paramTypes[i]!, headArea, headProgram, { allowOpaqueLeaf: false, maxSetElem });
-    if (bmt === null || hmt === null) return [];
-    const shared = intersectMTypes(bmt, hmt);
-    if (shared === null) return [];
-    mTypes.push(shared);
-  }
-  const baseRows = baseGrid.rows.map((r) => r.patterns.map((p, i) => compileMPat(p, mTypes[i]!, baseParamTypes[i]!, baseArea, baseProgram)));
-  const headRows = headGrid.rows.map((r) => r.patterns.map((p, i) => compileMPat(p, mTypes[i]!, paramTypes[i]!, headArea, headProgram)));
-
-  const flips: GridCellFlip[] = [];
-  const seen = new Set<string>();
-  for (let bi = 0; bi < baseRows.length; bi++) {
-    for (let hi = 0; hi < headRows.length; hi++) {
-      const inter: MPat[] = [];
-      let ok = true;
-      for (let c = 0; c < mTypes.length; c++) {
-        const p = intersectMPat(baseRows[bi]![c]!, headRows[hi]![c]!, mTypes[c]!);
-        if (p === null) {
-          ok = false;
-          break;
-        }
-        inter.push(p);
-      }
-      if (!ok) continue;
-      const w = findUsefulWitness([], inter, mTypes);
-      if (w === null) continue;
-      const oldOut = evalCell(baseGrid, w, baseArea, baseProgram);
-      const newOut = evalCell(headGrid, w, headArea, headProgram);
-      if (oldOut !== null && newOut !== null && oldOut !== newOut) {
-        const inputs = w.map(formatCanonValue);
-        const key = inputs.join('\0');
-        if (!seen.has(key)) {
-          seen.add(key);
-          flips.push({ inputs, old_outcome: oldOut, new_outcome: newOut });
-        }
-      }
-    }
-  }
-  return flips;
 }

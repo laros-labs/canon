@@ -1,4 +1,4 @@
-canon 0.5
+canon 0.6
 
 area canon_core
   owns code "src/core/"
@@ -50,8 +50,8 @@ entity RegisteredEmitter bound 3 {
 
 -- Phase 1. Source headers and identifier roles (DESIGN §§1.1 and 3.1).
 rule supported_header(keyword: String, major: String, minor: String) -> Bool
-  because "The version header accepts the exact canon 0.5 tokens, including the raw integer spellings."
-  = keyword == "canon" and major == "0" and minor == "5"
+  because "The version header accepts the exact canon 0.6 tokens, including the raw integer spellings."
+  = keyword == "canon" and major == "0" and minor == "6"
 
 rule identifier_case_ok(role: IdentifierRole, pascal_case: Bool, snake_case: Bool) -> Bool
   because "Types use PascalCase, Canon names use snake_case, and host exports and contextual fields have their own lexical rules."
@@ -106,9 +106,9 @@ grid action_disposition(requires_met: Bool, refuses: Bool, capacity_available: B
   | true         | false   | true               | => applied              |
 }
 
-rule canonical_strings(first: String, second: String) -> List<String>
+rule canonical_strings(first_str: String, second_str: String) -> List<String>
   because "Canon-constructed string sets use Unicode scalar value order in both the interpreter and generated oracle."
-  = [value for value in {first, second}]
+  = [value for value in {first_str, second_str}]
 
 rule refinement_sampling_diagnostic(int_base: Bool, direct_linear_bounds: Bool) -> Option<String>
   because "A where refinement uses direct sampling for recognized linear Int bounds. Other where predicates use filtering and warn with W309."
@@ -247,13 +247,13 @@ example "register_emitter rejects id colliding with existing alias and override 
 example "a full emitter pool still reports duplicate registrations"
   because "Domain refusal takes precedence over bounded capacity and leaves every registration live."
 {
-  given first: TargetName
-  given second: TargetName
-  given third: TargetName
-  step ok(a) = register_emitter(first, {})
-  step ok(b) = register_emitter(second, {})
-  step ok(c) = register_emitter(third, {})
-  step err(reason) = register_emitter(first, {})
+  given first_target: TargetName
+  given second_target: TargetName
+  given third_target: TargetName
+  step ok(a) = register_emitter(first_target, {})
+  step ok(b) = register_emitter(second_target, {})
+  step ok(c) = register_emitter(third_target, {})
+  step err(reason) = register_emitter(first_target, {})
   expect reason == already_registered
   expect instances(RegisteredEmitter) == {a, b, c}
 }
@@ -261,8 +261,8 @@ example "a full emitter pool still reports duplicate registrations"
 example "source and finite-decision contracts"
   because "The front end enforces raw version tokens and identifier roles, and the decision checker classifies finite-domain failures."
 {
-  expect supported_header("canon", "0", "5")
-  expect not supported_header("canon", "0", "05")
+  expect supported_header("canon", "0", "6")
+  expect not supported_header("canon", "0", "06")
   expect not identifier_case_ok(type_name, false, true)
   expect identifier_case_ok(host_export, false, false)
   expect partition_errors({"on", "off"}, [{"on"}, {"on"}]) == {incomplete_e206, overlap_e207}

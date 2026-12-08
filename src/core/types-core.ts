@@ -86,8 +86,7 @@ export type SemType =
   | { readonly kind: 'map'; readonly key: SemType; readonly value: SemType };
 
 export const GRID_MAX_CARDINALITY = 16_384;
-export const GRID_SET_ELEM_MAX_CARDINALITY = 6;
-export const GRID_SET_ELEM_MAX_CARDINALITY_V06 = 12;
+export const GRID_SET_ELEM_MAX_CARDINALITY = 12;
 
 export const BUILTIN_TYPE_NAMES: ReadonlySet<string> = new Set([
   'Unit', 'Bool', 'Int', 'String', 'Option', 'Result', 'Set', 'List', 'Map', 'AnyResult',

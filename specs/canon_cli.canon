@@ -1,4 +1,4 @@
-canon 0.5
+canon 0.6
 
 area canon_cli
   owns code "src/cli/"
@@ -272,23 +272,23 @@ example "canon fmt commits only dirty files once all queued files validate"
   step f_dirty = queue_file()
   step validate_file(f_clean, valid_clean)
   step validate_file(f_dirty, valid_dirty)
-  step ok(count) = commit_writes()
-  expect count == 1
+  step ok(written_count) = commit_writes()
+  expect written_count == 1
   expect not f_clean.written and f_dirty.written
 }
 
 example "canon fmt stops at a failed write after validating the batch"
   because "Disk errors can leave an already-written prefix of the dirty files."
 {
-  step first = queue_file()
-  step second = queue_file()
-  step third = queue_file()
-  step validate_file(first, valid_dirty)
-  step validate_file(second, valid_dirty)
-  step validate_file(third, valid_dirty)
-  step count = record_write_failure(second)
-  expect count == 1 and state.phase == write_failed
-  expect first.written and not second.written and not third.written
+  step first_file = queue_file()
+  step second_file = queue_file()
+  step third_file = queue_file()
+  step validate_file(first_file, valid_dirty)
+  step validate_file(second_file, valid_dirty)
+  step validate_file(third_file, valid_dirty)
+  step written_count = record_write_failure(second_file)
+  expect written_count == 1 and state.phase == write_failed
+  expect first_file.written and not second_file.written and not third_file.written
 }
 
 example "command and diff outcomes preserve verification and usage exits"

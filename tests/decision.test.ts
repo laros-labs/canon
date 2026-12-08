@@ -62,7 +62,7 @@ describe('Canonical value ordering (<_canon) & finite enumerator', () => {
   });
 
   test('enumerates Set<Enum>, Result<Bool, Bool>, and refined_alias in <_canon order', () => {
-    const src = `canon 0.5
+    const src = `canon 0.6
 area sample
 enum Color = red | blue
   subset Warm = red
@@ -107,7 +107,7 @@ type TrueOnly = Bool where self == true
 
 describe('Pure expression evaluator', () => {
   test('evaluates pure built-ins, arithmetic, sets, maps, comprehensions, and rules', () => {
-    const src = `canon 0.5
+    const src = `canon 0.6
 area sample
 lattice Level = low < mid < high
 record Pair { x: Int, y: Int }
@@ -119,7 +119,7 @@ rule eval_all(p: Level) -> Bool because "Exercises all pure built-ins." =
   let m2 = put(m1, "j", 3);
   let m3 = remove(m2, "j");
   let xs = concat([1, 2], [3]);
-  let rec = Pair { x: 1, y: 2 } with { y: 9 };
+  let pair_rec = Pair { x: 1, y: 2 } with { y: 9 };
   let txt = "a\u{1F600}";
   bottom(Level) < top(Level)
     and min(3, 7) == 3
@@ -133,7 +133,7 @@ rule eval_all(p: Level) -> Bool because "Exercises all pure built-ins." =
     and len(txt) == 2
     and len(xs) == 3
     and contains("hello world", "world")
-    and rec.y == 9
+    and pair_rec.y == 9
     and helper(4, 5) == 1
     and ({low} <= {low, high})
     and ({low, high} diff {low}) == {high}
@@ -170,7 +170,7 @@ rule eval_all(p: Level) -> Bool because "Exercises all pure built-ins." =
 describe('Phase 3 Grid decisions (E301-E305)', () => {
   test('E302: reports exact missing witnesses on incomplete grid', () => {
     const res = expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
 enum A = a1 | a2
 enum B = b1 | b2
@@ -188,7 +188,7 @@ grid g(a: A, b: B) -> Int because "Misses a2, b2." {
 
   test('E303: reports overlapping rows with witness on grid', () => {
     const res = expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
 enum A = a1 | a2
 enum B = b1 | b2
@@ -208,7 +208,7 @@ grid g(a: A, b: B) -> Int because "Overlaps on a1, b1." {
 
   test('E304: reports dead grid rows and dead skip clauses', () => {
     const res = expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
 enum A = a1 | a2
 grid g(a: A, flag: Bool) -> Int because "Skip makes row dead and second skip dead." {
@@ -227,7 +227,7 @@ grid g(a: A, flag: Bool) -> Int because "Skip makes row dead and second skip dea
   });
 
   test('skip when excludes unreachable inputs cleanly without false E302', () => {
-    const res = checkSrc(`canon 0.5
+    const res = checkSrc(`canon 0.6
 area sample
 enum Mode = fast | safe
 grid g(m: Mode, debug: Bool) -> Int because "Debug is excluded in safe mode." {
@@ -241,7 +241,7 @@ grid g(m: Mode, debug: Bool) -> Int because "Debug is excluded in safe mode." {
   });
 
   test('E305 hole covers its grid cells so --draft succeeds without false E302', () => {
-    const src = `canon 0.5
+    const src = `canon 0.6
 area sample
 enum K = a | b
 grid g(k: K) -> Int because "Draft grid with hole." {
@@ -257,7 +257,7 @@ grid g(k: K) -> Int because "Draft grid with hole." {
   });
 
   test('refined_alias parameter domain restricts enumerated values cleanly', () => {
-    const src = `canon 0.5
+    const src = `canon 0.6
 area sample
 enum Channel = email | sms | push
   subset Direct = email | sms
@@ -272,25 +272,39 @@ grid g(c: DirectOnly) -> Int because "Only Direct members need to be covered." {
     expect(res.codes.filter((c) => c !== 'W309')).toEqual([]);
   });
 
-  test('E301: rejects finite grid whose parameter Cartesian product exceeds 65,536', () => {
-    expectCode(
-      `canon 0.5
+  test('Maranget accepts >65,536 finite grid without skip when, while skip when over >65,536 emits E306', () => {
+    const hugeNoSkip = checkSrc(
+      `canon 0.6
 area sample
 enum Eight = e1 | e2 | e3 | e4 | e5 | e6 | e7 | e8
 record Big { a: Eight, b: Eight, c: Eight, d: Eight }
-grid huge(x: Big, b: Eight, c: Eight) -> Int because "4096 * 8 * 8 = 262,144 > 65,536." {
+grid huge(x: Big, b: Eight, c: Eight) -> Int because "4096 * 8 * 8 = 262,144 > 65,536 checked symbolically." {
   | x | b | c | => out |
   | _ | _ | _ | => 1   |
 }
 `,
-      'E301',
+    );
+    expect(hugeNoSkip.codes).toEqual([]);
+
+    expectCode(
+      `canon 0.6
+area sample
+enum Eight = e1 | e2 | e3 | e4 | e5 | e6 | e7 | e8
+record Big { a: Eight, b: Eight, c: Eight, d: Eight }
+grid huge(x: Big, b: Eight, c: Eight) -> Int because "skip when over 262,144 > 65,536 fails E306." {
+  skip when b == e1 because "Skips e1."
+  | x | b | c | => out |
+  | _ | _ | _ | => 1   |
+}
+`,
+      'E306',
     );
   });
 });
 
 describe('Phase 3 Finite Rule & Match decisions (E302-E306)', () => {
   test('non-priority when rule detects E302 incomplete, E303 overlap, and E304 dead when', () => {
-    const res = checkSrc(`canon 0.5
+    const res = checkSrc(`canon 0.6
 area sample
 enum S = s1 | s2 | s3
 rule bad_rule(s: S, b: Bool) -> Int because "Overlaps, misses s3, and has dead when." {
@@ -304,7 +318,7 @@ rule bad_rule(s: S, b: Bool) -> Int because "Overlaps, misses s3, and has dead w
 
   test('by priority rule allows overlaps, requires otherwise for totality, and catches dead when/otherwise', () => {
     const missingOther = expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
 rule partial(a: Bool, b: Bool) -> Int by priority because "Misses a=false, b=false." {
   when a => 1
@@ -315,7 +329,7 @@ rule partial(a: Bool, b: Bool) -> Int by priority because "Misses a=false, b=fal
     );
     expect(missingOther.codes).toEqual(['E302']);
 
-    const deadClauses = checkSrc(`canon 0.5
+    const deadClauses = checkSrc(`canon 0.6
 area sample
 rule shadowed(a: Bool) -> Int by priority because "Second when and otherwise are dead." {
   when a => 1
@@ -329,7 +343,7 @@ rule shadowed(a: Bool) -> Int by priority because "Second when and otherwise are
 
   test('E306: non-finite when rule without by priority + otherwise fails; with otherwise passes', () => {
     expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
 rule unbounded(n: Int) -> Int because "Non-finite domain without fallback." {
   when n > 0 => 1
@@ -339,7 +353,7 @@ rule unbounded(n: Int) -> Int because "Non-finite domain without fallback." {
       'E306',
     );
 
-    const withFallback = checkSrc(`canon 0.5
+    const withFallback = checkSrc(`canon 0.6
 area sample
 rule bounded_by_otherwise(n: Int) -> Int by priority because "Total via otherwise." {
   when n > 0 => 1
@@ -352,7 +366,7 @@ rule bounded_by_otherwise(n: Int) -> Int by priority because "Total via otherwis
   test('match totality, overlap, dead arm, opaque Option<String>, and flow-narrowed scrutinee', () => {
     // Missing arm -> E302
     expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
 enum E = x | y | z
 rule f(e: E) -> Int because "Misses z." = match e {
@@ -365,7 +379,7 @@ rule f(e: E) -> Int because "Misses z." = match e {
 
     // Overlapping arms without by priority -> E303
     expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
 enum E = x | y
 rule f(e: E) -> Int because "Duplicate x arm." = match e {
@@ -379,7 +393,7 @@ rule f(e: E) -> Int because "Duplicate x arm." = match e {
 
     // match by priority allows overlap, catches dead arm (E304)
     expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
 enum E = x | y
 rule f(e: E) -> Int because "Second x is shadowed and dead." = match by priority e {
@@ -392,7 +406,7 @@ rule f(e: E) -> Int because "Second x is shadowed and dead." = match by priority
     );
 
     // Opaque leaf inside Option<String> checks cleanly
-    const optOk = checkSrc(`canon 0.5
+    const optOk = checkSrc(`canon 0.6
 area sample
 rule unwrap_msg(m: String?) -> Bool because "Opaque String leaf covers some vs none." = match m {
   | some(let s) => true
@@ -402,7 +416,7 @@ rule unwrap_msg(m: String?) -> Bool because "Opaque String leaf covers some vs n
     expect(optOk.diagnostics).toEqual([]);
 
     // Flow-narrowed match only needs Done's members (closed | archived)
-    const narrowedOk = checkSrc(`canon 0.5
+    const narrowedOk = checkSrc(`canon 0.6
 area sample
 enum Phase = open | closed | archived
   partition Life {
@@ -424,7 +438,7 @@ rule check_phase(p: Phase) -> Int because "Else branch narrows p to Done." =
       const file = join(dir, 'sample.canon');
       writeFileSync(
         file,
-        `canon 0.5
+        `canon 0.6
 area sample
 enum K = a | b | c
 grid g(k: K) -> Int because "Misses c and duplicates a." {
@@ -450,7 +464,7 @@ grid g(k: K) -> Int because "Misses c and duplicates a." {
 
 describe('Phase 3 reviewer regression checks', () => {
   test('evaluator disambiguates ambiguous constructors in rule calls, records, variants, and min/max', () => {
-    const res = checkSrc(`canon 0.5
+    const res = checkSrc(`canon 0.6
 area sample
 lattice Priority = low < shared
 enum Pool = dedicated | shared
@@ -468,7 +482,7 @@ rule decide(p: Priority, r: Pool, rs: Set<Pool>) -> Pool because "Uses ambiguous
   });
 
   test('evaluator isolates expectedHint to tail positions and passes StateReader vs Pure when rules properly', () => {
-    const clean = checkSrc(`canon 0.5
+    const clean = checkSrc(`canon 0.6
 area sample
 lattice Priority = low < shared
 enum Pool = dedicated | shared
@@ -484,7 +498,7 @@ rule classify(p: Priority) -> Pool by priority because "Tail hint is Pool while 
     expect(clean.codes).toEqual(['E304']);
 
     const badStateReader = expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
 entity E bound 2 { var flag: Bool }
 rule reader_cases(e: E) -> Int because "StateReader when rule without by priority + otherwise fails E306." {
@@ -495,7 +509,7 @@ rule reader_cases(e: E) -> Int because "StateReader when rule without by priorit
     );
     expect(badStateReader.codes).toEqual(['E306']);
 
-    const okStateReader = checkSrc(`canon 0.5
+    const okStateReader = checkSrc(`canon 0.6
 area sample
 entity E bound 2 { var flag: Bool }
 rule reader_cases(e: E) -> Int by priority because "StateReader with by priority + otherwise succeeds." {
@@ -507,7 +521,7 @@ rule reader_cases(e: E) -> Int by priority because "StateReader with by priority
   });
 
   test('matchPattern handles let x in FullEnum, compareCanonValues distinguishes foreign enums, and aborted grid enum emits E306', () => {
-    const fullEnumMatch = checkSrc(`canon 0.5
+    const fullEnumMatch = checkSrc(`canon 0.6
 area sample
 enum Color = red | blue
 rule id_color(c: Color) -> Color because "let x in FullEnum matches all members." = match c {
@@ -534,7 +548,7 @@ rule id_color(c: Color) -> Color because "let x in FullEnum matches all members.
     expect(canonValueEquals(enumA, enumB)).toBe(false);
 
     const abortedGrid = expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
 enum K = a | b
 type Broken = K where (1 div 0) == 0
@@ -551,7 +565,7 @@ grid g(x: Broken) -> Int because "Div-by-zero in where aborts enumeration with E
 
   test('Audit #22: checkMatchDecision emits E306 on non-finite match without by priority catch-all', () => {
     const nonFinite = expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
 rule f(s: Set<Int>) -> Int because "Non-finite Set<Int> match without by priority fails E306." = match s {
   | {} => 0
@@ -562,7 +576,7 @@ rule f(s: Set<Int>) -> Int because "Non-finite Set<Int> match without by priorit
     );
     expect(nonFinite.codes).toEqual(['E306']);
 
-    const withPriority = checkSrc(`canon 0.5
+    const withPriority = checkSrc(`canon 0.6
 area sample
 rule f(s: Set<Int>) -> Int because "match by priority with trailing _ is accepted." = match by priority s {
   | {} => 0
@@ -574,7 +588,7 @@ rule f(s: Set<Int>) -> Int because "match by priority with trailing _ is accepte
 
   test('Decision/Evaluator/Runtime MEDIUMs & HIGH #11–#12: empty match domain, E306 span+witness, deep AST eval, given create abort, E401 vs E402, E405 vs W412', () => {
     // 1. Empty finite match domain does NOT emit E306
-    const emptyMatch = checkSrc(`canon 0.5
+    const emptyMatch = checkSrc(`canon 0.6
 area sample
 type EmptyBool = Bool where self == true and self == false
 rule f(x: EmptyBool) -> Int because "Empty finite domain is vacuously exhaustive." = match x {
@@ -584,7 +598,7 @@ rule f(x: EmptyBool) -> Int because "Empty finite domain is vacuously exhaustive
     expect(emptyMatch.codes).toEqual(['W309', 'E304']);
 
     // 2. E306 abort reports guard condition span and witness tuple
-    const abortRule = checkSrc(`canon 0.5
+    const abortRule = checkSrc(`canon 0.6
 area sample
 enum K = a | b
 rule r(x: K) -> Int by priority because "Div by zero in when guard aborts." {
@@ -600,7 +614,7 @@ rule r(x: K) -> Int by priority because "Div by zero in when guard aborts." {
     // 3. Deep non-recursive AST (>260 nested additions) evaluates without depth abort
     let deepExprSrc = '1';
     for (let i = 0; i < 280; i++) deepExprSrc += ' + 1';
-    const deepAstSpec = `canon 0.5
+    const deepAstSpec = `canon 0.6
 area sample
 rule deep_sum() -> Int because "Deep non-recursive AST must not hit call-frame depth cap." = ${deepExprSrc}
 `;
@@ -616,7 +630,7 @@ rule deep_sum() -> Int because "Deep non-recursive AST must not hit call-frame d
     }
 
     // 4. HIGH #11 + standardized E401 on runtime aborts in example given create / let / step args / expect
-    const exAbort = checkSrc(`canon 0.5
+    const exAbort = checkSrc(`canon 0.6
 area sample
   binds fn ext(x: Int) -> Int = "./ext.ts"::ext
 entity Box bound 3 {
@@ -645,7 +659,7 @@ example "step arg div 0" because "EvalAbortError in step arg emits E401." {
     expect(exAbort.codes).toEqual(['E401', 'W411', 'E401', 'E401']);
 
     // 5. HIGH #12: finite exhaustive dead action -> E405; heuristic/truncated -> W412; 40-variant enum -> reachable
-    const finiteDead = checkSrc(`canon 0.5
+    const finiteDead = checkSrc(`canon 0.6
 area sample
 enum Color = r | g | b
 state { c: Color = r }
@@ -658,7 +672,7 @@ action dead_b(k: Color) because "Never reaches b." {
 `);
     expect(finiteDead.codes).toEqual(['E405']);
 
-    const heuristicDead = checkSrc(`canon 0.5
+    const heuristicDead = checkSrc(`canon 0.6
 area sample
 state { x: Int = 0 }
 action inc() because "Unbounded counter." {
@@ -677,7 +691,7 @@ action need_int(n: Int) because "Heuristic Int misses 42 when not a literal." {
     expect(heuristicDead.codes).toEqual(['W412', 'W412']);
 
     const fortyVariants = Array.from({ length: 40 }, (_, i) => `v${i + 1}`).join(' | ');
-    const fortyEnum = checkSrc(`canon 0.5
+    const fortyEnum = checkSrc(`canon 0.6
 area sample
 enum Forty = ${fortyVariants}
 state { ok_flag: Bool = false }

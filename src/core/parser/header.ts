@@ -26,7 +26,7 @@ export function parseVersionHeader(p: ParserCursor): SpecFile['version'] | null 
     p.errorAt(
       'E103',
       tok.span,
-      `Expected version header "canon 0.5", got ${p.describeToken(tok)}.`,
+      `Expected version header "canon 0.6", got ${p.describeToken(tok)}.`,
     );
     if (tok.kind === 'ident' && tok.text === 'spec' && p.peek(1).kind === 'int') {
       p.advance();
@@ -40,14 +40,13 @@ export function parseVersionHeader(p: ParserCursor): SpecFile['version'] | null 
   p.expectPunct('.');
   const minor = p.expectInt();
   const span = makeSpan(start, minor.span.end);
-  if (major.raw !== '0' || (minor.raw !== '5' && minor.raw !== '6')) {
+  if (major.raw !== '0' || minor.raw !== '6') {
     p.errorAt(
       'E103',
       span,
-      `Unsupported spec version ${major.raw}.${minor.raw}; expected canon 0.5 or 0.6.`,
+      `Unsupported spec version ${major.raw}.${minor.raw}; expected canon 0.6.`,
     );
   }
-  p.specMinor = Number(minor.value);
   return { major: major.value, minor: minor.value, span };
 }
 
@@ -75,8 +74,7 @@ export function parseAreaHeader(p: ParserCursor, checkFileName: boolean): AreaHe
     p.atKw('guarded') ||
     p.atKw('imports') ||
     p.atKw('binds') ||
-    p.atKw('codec') ||
-    (p.atIdent() && p.peek().text === 'codec')
+    p.atKw('codec')
   ) {
     clauses.push(parseAreaClause(p));
   }
@@ -133,11 +131,7 @@ function parseAreaClause(p: ParserCursor): AreaClause {
     return { kind: 'imports_only', areas: [], span: makeSpan(start, tok.span.end) };
   }
 
-  if (p.atKw('codec') || (p.atIdent() && p.peek().text === 'codec')) {
-    const tok = p.advance();
-    if (p.specMinor < 6) {
-      p.errorAt('E103', tok.span, 'Area "codec" clause requires canon 0.6.');
-    }
+  if (p.matchKw('codec')) {
     const codecOpts = parseCodecOpts(p);
     return { kind: 'codec', codecOpts, span: makeSpan(start, p.prev().span.end) };
   }

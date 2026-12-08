@@ -1,4 +1,4 @@
-canon 0.5
+canon 0.6
 
 area payments
   owns code "src/payments/"

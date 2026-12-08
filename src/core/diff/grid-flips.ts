@@ -1,6 +1,6 @@
 import type { GridDecl } from '../ast.ts';
 import { forEachTuple, MAX_PRODUCT_DOMAIN } from '../decision/common.ts';
-import { computeSymbolicGridFlips } from '../decision/maranget-witness.ts';
+import { computeSymbolicGridFlips } from '../decision/maranget-diff.ts';
 import { lookupCallable, type AreaEnv, type ProgramEnv } from '../env.ts';
 import {
   enumerateFiniteValues,
@@ -11,7 +11,6 @@ import {
 } from '../evaluator.ts';
 import {
   GRID_SET_ELEM_MAX_CARDINALITY,
-  GRID_SET_ELEM_MAX_CARDINALITY_V06,
   isFiniteType,
   typeEquals,
   type SemType,
@@ -77,8 +76,7 @@ export function computeGridFlips(
   }).entry;
   if (baseEntry?.kind !== 'grid' || headEntry?.kind !== 'grid') return [];
   if (baseEntry.params.length !== headEntry.params.length) return [];
-  const isV06 = baseArea.spec.version.minor >= 6 || headArea.spec.version.minor >= 6;
-  const maxSetElem = isV06 ? GRID_SET_ELEM_MAX_CARDINALITY_V06 : GRID_SET_ELEM_MAX_CARDINALITY;
+  const maxSetElem = GRID_SET_ELEM_MAX_CARDINALITY;
   for (let i = 0; i < baseEntry.params.length; i++) {
     if (!typeEquals(baseEntry.params[i]!.type, headEntry.params[i]!.type)) return [];
     if (!isFiniteType(headEntry.params[i]!.type, maxSetElem)) return [];
@@ -113,7 +111,7 @@ export function computeGridFlips(
   }
 
   if (productSize > MAX_PRODUCT_DOMAIN) {
-    if (isV06 && baseGrid.skips.length === 0 && headGrid.skips.length === 0) {
+    if (baseGrid.skips.length === 0 && headGrid.skips.length === 0) {
       return computeSymbolicGridFlips(
         baseGrid,
         headGrid,

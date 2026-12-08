@@ -11,7 +11,7 @@ In this system, **`.canon` is the single authored source of truth**, and **Engli
 ## 1. Project Layout, Manifest, CLI, and Diagnostics
 
 ### 1.1 File Discovery & Versioning
-- Every specification file begins with `canon 0.5` or `canon 0.6` (once Phase 6 lands) and defines **exactly one** `area <name>`. Using `v0.6`-only keywords or constructs inside a `canon 0.5` file emits `E103 UnsupportedSpecVersion` so existing `v0.5` specs remain strictly reproducible.
+- Every specification file begins with `canon 0.6` (the greenfield `v0.6` baseline; no legacy `0.5` dialect exists pre-`v1.0`) and defines **exactly one** `area <name>`. Using another version header emits `E103 UnsupportedSpecVersion`.
 - Files live under `<specs_dir>/<area>.canon` (default `specs/<area>.canon`), where the filename stem must equal `<area>` (`E105`).
 - In `binds` clauses (`"..." :: Export`), module specifiers starting with `./` or `../` resolve relative to the directory containing `<area>.canon`; bare package/subpath specifiers (`"acme/routing"`) resolve from the workspace root (`canon.toml` directory) using `tsconfig.json` module resolution.
 - **Package & Runtime Baseline**: Published as `@laros/canon` (`https://github.com/laros-labs/canon`, MIT license), 100% standalone with zero dependency on `laros`. All code in `src/` uses standard `node:*` built-ins only (`engines.node >= 22.0.0`) with zero `Bun.*` globals so it runs identically on Node 22+ and Bun, with `#!/usr/bin/env node` on `canon` CLI.
@@ -22,7 +22,7 @@ Placed at the repository root:
 
 ```toml
 [project]
-spec_version = "0.5"              # "0.5" (shipped) | "0.6" (Phase 6+)
+spec_version = "0.6"              # "0.6" (greenfield baseline)
 specs_dir    = "specs"
 gen_dir      = "tests/.canon-gen"
 target       = "typescript"       # Target plugin id ("typescript" | "ts" | custom plugin)
@@ -129,7 +129,7 @@ flowchart TD
 
 ---
 
-## 3. Lexical Rules & Complete Formal Grammar (v0.5 EBNF)
+## 3. Lexical Rules & Complete Formal Grammar (v0.6 EBNF)
 
 ### 3.1 Lexical & Case Rules
 
@@ -140,10 +140,9 @@ flowchart TD
    - **Type names** (`lattice`, `enum`, `subset`, `partition`, `record`, `type`, `atom`, `entity`) **must** match `PascalCase` (`^[A-Z][A-Za-z0-9]*$`).
    - **Area, callable, field, variant, label, and variable names** (`area`, `rule`, `grid`, `action`, `law`, `sweep`, `assume`, `invariant`, fields, enum/lattice variants, parameters, `let`/`for any`/`given`/`step` bindings, including state variables `s1, s2: state`) **must** match `snake_case` (`^[a-z][a-z0-9_]*$`). External TypeScript export names after `::` in `Endpoint` (`"module"::ExportName`) are exempt from `E108`.
 5. **Hard-Reserved Keywords vs Contextual Names**:
-   - **`v0.5` Hard-Reserved Keywords (100)** (alphabetical; active in both `canon 0.5` and `canon 0.6`; mechanically verified against §3.2):
-     `action`, `adapter`, `all`, `and`, `any`, `area`, `assume`, `at`, `atom`, `axes`, `because`, `binds`, `bottom`, `bound`, `by`, `canon`, `code`, `create`, `destroy`, `diff`, `div`, `each`, `else`, `entity`, `enum`, `err`, `example`, `exists`, `expect`, `false`, `fn`, `for`, `given`, `grid`, `guarded`, `historically`, `if`, `implies`, `imports`, `in`, `inductive`, `instances`, `inter`, `invariant`, `is_err`, `is_ok`, `lattice`, `law`, `let`, `live`, `map_empty`, `map_of`, `match`, `mod`, `must_stay`, `next`, `none`, `not`, `ok`, `on`, `once`, `only`, `or`, `otherwise`, `owns`, `partition`, `permutation`, `priority`, `pure`, `reachable`, `record`, `refuse`, `requires`, `return`, `rule`, `schema`, `seeds`, `self`, `skip`, `skips`, `some`, `state`, `static`, `step`, `steps`, `subset`, `sweep`, `then`, `top`, `true`, `type`, `unchanged`, `unchanged_all`, `union`, `unit`, `use`, `var`, `when`, `where`, `with`.
-   - **`v0.6` Keyword Additions (14, total 114 when `canon 0.6`)**:
-     `check`, `choose`, `closure`, `closure_inclusive`, `codec`, `create_each`, `depth`, `effect`, `env`, `opaque`, `query`, `reads`, `rec`, `tuple`. Using any of these as a keyword in `canon 0.5` triggers `E103 UnsupportedSpecVersion` (and using them as identifiers in `canon 0.6` triggers `E104`). Built-in `PascalCase` scalar names (`Timestamp`, `Duration`, `AnyResult`) are reserved type names (`E203`), not lexer keywords.
+   - **Hard-Reserved Keywords (114)** (alphabetical; mechanically verified against §3.2):
+     `action`, `adapter`, `all`, `and`, `any`, `area`, `assume`, `at`, `atom`, `axes`, `because`, `binds`, `bottom`, `bound`, `by`, `canon`, `check`, `choose`, `closure`, `closure_inclusive`, `code`, `codec`, `create`, `create_each`, `depth`, `destroy`, `diff`, `div`, `each`, `effect`, `else`, `entity`, `enum`, `env`, `err`, `example`, `exists`, `expect`, `false`, `fn`, `for`, `given`, `grid`, `guarded`, `historically`, `if`, `implies`, `imports`, `in`, `inductive`, `instances`, `inter`, `invariant`, `is_err`, `is_ok`, `lattice`, `law`, `let`, `live`, `map_empty`, `map_of`, `match`, `mod`, `must_stay`, `next`, `none`, `not`, `ok`, `on`, `once`, `only`, `opaque`, `or`, `otherwise`, `owns`, `partition`, `permutation`, `priority`, `pure`, `query`, `reachable`, `reads`, `rec`, `record`, `refuse`, `requires`, `return`, `rule`, `schema`, `seeds`, `self`, `skip`, `skips`, `some`, `state`, `static`, `step`, `steps`, `subset`, `sweep`, `then`, `top`, `true`, `tuple`, `type`, `unchanged`, `unchanged_all`, `union`, `unit`, `use`, `var`, `when`, `where`, `with`.
+     Using any hard-reserved keyword as an identifier triggers `E104 ReservedKeyword`. Built-in `PascalCase` scalar names (`Timestamp`, `Duration`, `AnyResult`) are reserved type names (`E203`), not lexer keywords.
    - **Contextual `FieldName` & `GenBounds` Keys**: `FieldName ::= Ident | Keyword`. Any keyword is legal after `.` (`a.state`, `res.ok`, `item.step`, `req.query`, `cfg.depth`) and before `:` in field declarations, record literals, `create` initializers, `GenBounds`, `CodecOpts`, and `with` updates. Type-bound keys (`len`, `alphabet`) and alphabet names (`ascii_printable`, `utf8`, `digits`, `hex`) are validated contextually inside `GenBounds` by the typechecker rather than reserved globally, keeping `len(x)` and variable names like `digits` or `hex` valid everywhere.
 6. **Syntactic Disambiguation Invariants**:
    - **No `{` ambiguity before block bodies**: `HeaderExpr` (used in `if <HeaderExpr> {`, `for each ... where <HeaderExpr> {`, and `match <HeaderExpr> {`) omits unparenthesized `TypeRef { ... }` record literals and `with { ... }` updates.
@@ -310,7 +309,7 @@ ActionBody      ::= RequiresClause*
                     ReturnStmt?
 
 RequiresClause  ::= "requires" Expr
-PreEffectStmt   ::= LetStmt | RefuseClause | CheckCallStmt       (* [v0.6] interleaved in v0.6; v0.5 requires Let* Refuse* *)
+PreEffectStmt   ::= LetStmt | RefuseClause | CheckCallStmt       (* interleaved top-to-bottom in v0.6 *)
 LetStmt         ::= "let" Ident (":" TypeExpr)? "=" (CreateExpr | CreateEachExpr | ChooseExpr | Expr)
 CreateExpr      ::= "create" Ident "{" FieldInitList? "}" ("when" Expr)? (* [v0.6] optional `when` *)
 CreateEachExpr  ::= "create_each" Ident "in" Expr "=>" Ident "{" FieldInitList? "}" (* [v0.6] *)
@@ -459,10 +458,9 @@ Literal         ::= IntLit | StringLit | BoolLit
 
 ### 4.1 Inductive Definition of Finite Types & Symbolic Decision Checking (Maranget)
 
-A type $T$ is **Finite** (eligible as a `grid` parameter, with per-parameter cardinality $|T| \le 16{,}384$ via `GRID_MAX_CARDINALITY`, `E301`) iff $T$ is `Unit`, `Bool`, `lattice` (linear or partial-order), `enum` or subset, `U?` ($U$ Finite), `Result<A, B>` ($A, B$ Finite), `Set<U>` ($U$ Finite, $|U| \le 6$ in `v0.5` raised to $|U| \le 12$ via `GRID_SET_ELEM_MAX_CARDINALITY = 12` in `v0.6`), `record` of Finite fields, tuple `(T_1, ..., T_k)` ($T_i$ Finite, `v0.6`), or a non-recursive tagged union of Finite payloads (`rec` ADTs are non-finite, `E301`).
+A type $T$ is **Finite** (eligible as a `grid` parameter, with per-parameter cardinality $|T| \le 16{,}384$ via `GRID_MAX_CARDINALITY`, `E301`) iff $T$ is `Unit`, `Bool`, `lattice` (linear or partial-order), `enum` or subset, `U?` ($U$ Finite), `Result<A, B>` ($A, B$ Finite), `Set<U>` ($U$ Finite, $|U| \le 12$ via `GRID_SET_ELEM_MAX_CARDINALITY = 12`), `record` of Finite fields, tuple `(T_1, ..., T_k)` ($T_i$ Finite), or a non-recursive tagged union of Finite payloads (`rec` ADTs are non-finite, `E301`).
 
-- **`v0.5` Product Enumerator vs `v0.6` Symbolic Pattern-Matrix Engine**:
-  - In `v0.5`, total Cartesian product combinations are capped at `MAX_PRODUCT_DOMAIN = 65,536` (`E306`).
+- **Symbolic Pattern-Matrix Engine (`skip`-free grids & `match`) vs Product Enumerator (`skip when`, `MAX_PRODUCT_DOMAIN = 65,536`)**:
   - In `v0.6` (`src/core/decision/maranget.ts`), structural `grid`s and `match` expressions replace brute-force Cartesian product enumeration with **Maranget's symbolic pattern-matrix usefulness algorithm** $\mathcal{U}(P, \vec{q})$:
     1. **Set Column Lowering**: Any column of type `Set<U>` with finite universe $U = \{u_1, \dots, u_m\}$ ($m \le 12$) expands symbolically into an $m$-column `Bool` tuple `(u_1 in s, ..., u_m in s)`, where set pattern `{a, b}` compiles to `(true_for_a, true_for_b, false_elsewhere)` and `in SubsetS` (or wildcard `_`) splits cleanly into constructor cases.
     2. **Checks (`E302`, `E303`, `E304`, `W307`)**:
@@ -594,7 +592,8 @@ Both `div` and `mod` operate on arbitrary-precision `Int` (`bigint`) values and 
 For `action a(params) -> Ret ! Err` (or `env action`) invoked in pre-state $S$:
 1. **Step 1 — Preconditions (`requires`)**: Evaluates all `requires` clauses in pre-state $S$ (with entity parameters in $\text{live}_E(S)$). If any `requires` is `false`, the transition is **disabled** (`E402` if called in `example`).
 2. **Step 2 & Step 3 — Interleaved Pre-Effects (`let`, `create`, `create_each`, `choose`, `check`, `refuse when`)**:
-   - In `canon 0.5`, all `let` bindings precede all `refuse when` clauses. In `canon 0.6`, `(LetStmt | RefuseClause | CheckCallStmt)*` execute top-to-bottom over immutable pre-state $S$ (and prior `let` bindings), allowing early refusal before expensive allocations and post-`choose` refusal guards:
+   - **Interleaved Pre-Effects (`let`, `create`, `create_each`, `choose`, `check`, `refuse when`)**:
+   - `(LetStmt | RefuseClause | CheckCallStmt)*` execute top-to-bottom over immutable pre-state $S$ (and prior `let` bindings), allowing early refusal before expensive allocations and post-`choose` refusal guards:
    - **`let x = create E { f: v, ... }`**: Allocates 1 tentative instance of `E`. With optional `when cond`, evaluates `cond` in $S$: binds `some(e)` (1 tentative allocation) when true, or `none` (0 allocations) when false (type `E?`).
    - **`let m = create_each k in coll => E { f: v, ... }`**: Iterates `coll` in deterministic order (`Set<K>` in `<_canon` order → returns `Map<K, E>`; `List<V>` in index order → returns `List<E>`), allocating one tentative instance per element and appending handles to `createdQueue` in that exact order. Automatically marks the area `requiresProjectCapability = true` (`E510`).
    - **`let w = choose x: T where P` / `choose x in coll where P`**: Computes the candidate set $C \subseteq D$ satisfying `P` in $S$. If $C = \emptyset$, the transition is **disabled** (`E402`). In standalone oracle execution (`example`, BFS), selects $\min_{<_canon}(C)$. In `SpecAdapter` execution (`canon test`), reads the real implementation's witness via `handles.chose('x', val)`, validates `val in C` (`E506` on mismatch), and binds `w = val`.
@@ -634,7 +633,7 @@ Let $A$ be the conjunction of area `assume`s (static `atom` facts) and $I_{\text
 Idempotent payment authorization holds with capture-window expiry:
 
 ```text
-canon 0.5
+canon 0.6
 
 area payments
   owns code "src/payments/"
@@ -814,7 +813,7 @@ Each unit (`6A`–`6I`) is scoped to one self-contained module cluster (`<= 400`
     - Verify `binds fn` and `binds adapter` module/export existence (`E501`) and check `binds fn` parameter arity/types + return type against `ts.TypeChecker` (`E502`).
     - Extend Zod inspector in `schema-check.ts` beyond flat `z.enum` / top-level keys to handle `lattice`, `subset`, `refined_alias`, `z.strictObject` vs `z.object`, `z.discriminatedUnion` / `z.union` (honoring `CodecOptions.variants`), nested `record`/`Option`/`List`/`Set`/`Map` value types, `field_case: "camel"` / `fields` aliases, and `.refine`/`.superRefine`/`.transform` (`W503 UnverifiedZodRefinement`).
 - **Unit 6D — Tuples, Partial-Order Lattices, Opaque Sorts & Nominal Time**:
-  - Gate the 14 `v0.6` keywords in `src/core/tokens.ts` (`E103` on `canon 0.5`).
+  - Reserve the 14 `v0.6` keywords directly in `src/core/tokens.ts` (`114` total, greenfield `canon 0.6`).
   - Add tuple parsing/types/patterns/`.0` projection (`src/core/parser/`, `src/core/types-core.ts`, `src/core/expr/`, `src/core/codegen/`).
   - Add partial-order `lattice { ... }` $O(|L|^3)$ Hasse validation (`E226`) and `join`/`meet`/`join_of`/`meet_of` in `src/core/resolver/validation.ts`, `src/core/expr/builtins.ts`, `src/core/eval/builtins.ts`, and codegen.
   - Add `opaque type`, `Timestamp`, `Duration`, `timestamp_of`, `duration_of`, `ticks_of`, and dimensional operator checks in `src/core/expr/binary.ts`.

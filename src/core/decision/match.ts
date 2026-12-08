@@ -4,7 +4,6 @@ import { enumerateFiniteValues, formatCanonValue, matchPattern } from '../evalua
 import {
   formatSemType,
   GRID_SET_ELEM_MAX_CARDINALITY,
-  GRID_SET_ELEM_MAX_CARDINALITY_V06,
 } from '../types.ts';
 import {
   formatUncoveredSuffix,
@@ -29,56 +28,53 @@ export function checkMatchDecision(
   const { expr, scrutineeType, area } = item;
   if (hasPriorErrorInSpan(expr.span, area.file, existingDiags)) return;
 
-  const isV06 = area.spec.version.minor >= 6;
-  const maxSetElem = isV06 ? GRID_SET_ELEM_MAX_CARDINALITY_V06 : GRID_SET_ELEM_MAX_CARDINALITY;
+  const maxSetElem = GRID_SET_ELEM_MAX_CARDINALITY;
   const domain = enumerateFiniteValues(scrutineeType, area, program, {
     allowOpaqueLeaf: true,
     maxSize: MAX_PRODUCT_DOMAIN,
     maxSetElem,
   });
   if (domain === null) {
-    if (isV06) {
-      const sym = checkMatchWithMaranget(
-        scrutineeType,
-        expr.arms.map((a) => a.pattern),
-        expr.byPriority,
-        area,
-        program,
-        maxSetElem,
-      );
-      if (sym !== null) {
-        if (sym.uncovered.length > 0) {
-          addDiag(
-            diags,
-            'E302',
-            area.file,
-            expr.span,
-            `Non-exhaustive match expression; uncovered case(s): ${sym.uncovered.join(', ')}${sym.uncoveredSuffix}.`,
-            { area: area.areaName },
-          );
-        }
-        for (const ov of sym.overlaps) {
-          addDiag(
-            diags,
-            'E303',
-            area.file,
-            expr.arms[ov.second]!.span,
-            `Match arm ${ov.second + 1} overlaps with arm ${ov.first + 1} on ${ov.witness}; use disjoint patterns or "match by priority".`,
-            { area: area.areaName },
-          );
-        }
-        for (const idx of sym.deadArms) {
-          addDiag(
-            diags,
-            'E304',
-            area.file,
-            expr.arms[idx]!.span,
-            `Dead match arm ${idx + 1}: matches no remaining case.`,
-            { area: area.areaName },
-          );
-        }
-        return;
+    const sym = checkMatchWithMaranget(
+      scrutineeType,
+      expr.arms.map((a) => a.pattern),
+      expr.byPriority,
+      area,
+      program,
+      maxSetElem,
+    );
+    if (sym !== null) {
+      if (sym.uncovered.length > 0) {
+        addDiag(
+          diags,
+          'E302',
+          area.file,
+          expr.span,
+          `Non-exhaustive match expression; uncovered case(s): ${sym.uncovered.join(', ')}${sym.uncoveredSuffix}.`,
+          { area: area.areaName },
+        );
       }
+      for (const ov of sym.overlaps) {
+        addDiag(
+          diags,
+          'E303',
+          area.file,
+          expr.arms[ov.second]!.span,
+          `Match arm ${ov.second + 1} overlaps with arm ${ov.first + 1} on ${ov.witness}; use disjoint patterns or "match by priority".`,
+          { area: area.areaName },
+        );
+      }
+      for (const idx of sym.deadArms) {
+        addDiag(
+          diags,
+          'E304',
+          area.file,
+          expr.arms[idx]!.span,
+          `Dead match arm ${idx + 1}: matches no remaining case.`,
+          { area: area.areaName },
+        );
+      }
+      return;
     }
     const lastArm = expr.arms[expr.arms.length - 1];
     const hasCatchAll =

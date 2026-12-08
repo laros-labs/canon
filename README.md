@@ -15,7 +15,7 @@ npm install -D @laros/canon
 Here is a GitHub-style branch-protection specification in `merge_gate.canon` — combining a total decision `grid` with stateful pull-request transitions, a reachability `law`, and a compile-time `example`:
 
 ```canon
-canon 0.5
+canon 0.6
 
 area merge_gate
 
@@ -192,7 +192,7 @@ Exit codes: `0` on success, `1` on specification/verification/strict-diff failur
 import { checkProgram, emitProgram, format, parse } from '@laros/canon';
 
 const source = `
-canon 0.5
+canon 0.6
 
 area rbac
 
@@ -276,7 +276,7 @@ const exitCode = await main(['check', '--json', 'specs/merge_gate.canon']);
 
 ## Full language & compiler specification
 
-See [`DESIGN.md`](https://github.com/laros-labs/canon/blob/main/DESIGN.md) for the complete Canon v0.5 specification, including the project manifest and `E1xx`–`E7xx` diagnostic catalogue (§1), formal EBNF grammar (§3), built-in types, refinements, canonical ordering, and `div`/`mod` arithmetic (§4), name resolution, typechecking, and flow narrowing (§5), operational and action execution semantics (§6), the flagship `payments.canon` specification (§7), and target plugins, `canon diff`, `canon hook`, TS oracle codegen, `SpecAdapter`, and Alloy 6.2.0 backend specifications (§8).
+See [`DESIGN.md`](https://github.com/laros-labs/canon/blob/main/DESIGN.md) for the complete Canon v0.6 specification, including the project manifest and `E1xx`–`E7xx` diagnostic catalogue (§1), formal EBNF grammar (§3), built-in types, refinements, canonical ordering, and `div`/`mod` arithmetic (§4), name resolution, typechecking, and flow narrowing (§5), operational and action execution semantics (§6), the flagship `payments.canon` specification (§7), and target plugins, `canon diff`, `canon hook`, TS oracle codegen, `SpecAdapter`, and Alloy 6.2.0 backend specifications (§8).
 
 ## License
 

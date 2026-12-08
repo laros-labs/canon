@@ -11,7 +11,6 @@ import {
 import {
   formatSemType,
   GRID_SET_ELEM_MAX_CARDINALITY,
-  GRID_SET_ELEM_MAX_CARDINALITY_V06,
 } from '../types.ts';
 import {
   buildParamEnv,
@@ -41,10 +40,9 @@ export function checkGridDecision(
   if (entry === undefined || entry.kind !== 'grid') return;
   if (entry.params.length === 0 || decl.rows.length === 0) return;
 
-  const isV06 = area.spec.version.minor >= 6;
-  const maxSetElem = isV06 ? GRID_SET_ELEM_MAX_CARDINALITY_V06 : GRID_SET_ELEM_MAX_CARDINALITY;
+  const maxSetElem = GRID_SET_ELEM_MAX_CARDINALITY;
 
-  if (isV06 && decl.skips.length === 0) {
+  if (decl.skips.length === 0) {
     const paramNames = entry.params.map((p) => p.name);
     const paramTypes = entry.params.map((p) => p.type);
     if (checkGridWithMaranget(decl, paramNames, paramTypes, area, program, maxSetElem, diags)) {
@@ -78,12 +76,10 @@ export function checkGridDecision(
     if (productSize > MAX_PRODUCT_DOMAIN) {
       addDiag(
         diags,
-        isV06 ? 'E306' : 'E301',
+        'E306',
         area.file,
         decl.name.span,
-        isV06
-          ? `Grid "${decl.name.name}" uses "skip when" over ${productSize} combinations (exceeds ${MAX_PRODUCT_DOMAIN}); remove "skip when" for symbolic Maranget checking.`
-          : `Grid "${decl.name.name}" parameter product exceeds ${MAX_PRODUCT_DOMAIN} finite combinations.`,
+        `Grid "${decl.name.name}" uses "skip when" over ${productSize} combinations (exceeds ${MAX_PRODUCT_DOMAIN}); remove "skip when" for symbolic Maranget checking.`,
         { area: area.areaName },
       );
       return;

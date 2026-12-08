@@ -1,4 +1,4 @@
-canon 0.5
+canon 0.6
 
 area routing
   owns code "src/scheduler/routing/"
@@ -70,8 +70,8 @@ rule select_pool(available: Set<Pool>, blocking_prios: Set<Priority>, optional_p
 
 rule describe_schedule(res: SchedulePlan, w: Workload, note: String) -> String
   because "Formats schedule outcome and validates pattern binders and contextual len(note)."
-  = let count = len(note); match res {
-    | assigned(let p) => if count > 0 then match w {
+  = let note_len = len(note); match res {
+    | assigned(let p) => if note_len > 0 then match w {
       | let rel in ReleaseLane => "release_annotated"
       | let bg in BackgroundLane => "background_annotated"
     } else "unannotated"

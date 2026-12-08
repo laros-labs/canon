@@ -117,7 +117,7 @@ describe('Canon SemType lattice, subtyping & lub', () => {
 
 describe('Flagship examples typecheck cleanly', () => {
   test('checks initial state without examples and permits unresolved initialization in draft mode', () => {
-    const invalid = checkSrc(`canon 0.5
+    const invalid = checkSrc(`canon 0.6
 area sample
 state { count: Int = 1 div 0 }
 `);
@@ -125,7 +125,7 @@ state { count: Int = 1 div 0 }
       expect.objectContaining({ code: 'E407', message: expect.stringContaining('Integer division by zero') }),
     ]);
 
-    const draft = `canon 0.5
+    const draft = `canon 0.6
 area sample
 rule initial(flag: Bool) -> Int by priority because "Still drafting the initial value." {
   when flag => 1
@@ -163,7 +163,7 @@ describe('Multi-file resolution, imports & area boundaries', () => {
     const res = checkMulti([
       {
         file: 'core.canon',
-        source: `canon 0.5
+        source: `canon 0.6
 area core
 enum Tier = low | high
 rule is_high(t: Tier) -> Bool because "Checks high tier." = t == high
@@ -171,7 +171,7 @@ rule is_high(t: Tier) -> Bool because "Checks high tier." = t == high
       },
       {
         file: 'app.canon',
-        source: `canon 0.5
+        source: `canon 0.6
 area app
   imports only core
 use core::{Tier, is_high}
@@ -186,14 +186,14 @@ rule check_tier(t: Tier) -> Bool because "Delegates to pure rule." = is_high(t)
     const unauth = checkMulti([
       {
         file: 'a.canon',
-        source: `canon 0.5
+        source: `canon 0.6
 area a
 enum X = x1 | x2
 `,
       },
       {
         file: 'b.canon',
-        source: `canon 0.5
+        source: `canon 0.6
 area b
   imports only c
 use a::X
@@ -205,14 +205,14 @@ use a::X
     const cycle = checkMulti([
       {
         file: 'a.canon',
-        source: `canon 0.5
+        source: `canon 0.6
 area a
   imports only b
 `,
       },
       {
         file: 'b.canon',
-        source: `canon 0.5
+        source: `canon 0.6
 area b
   imports only a
 `,
@@ -225,7 +225,7 @@ area b
     const res = checkMulti([
       {
         file: 'core.canon',
-        source: `canon 0.5
+        source: `canon 0.6
 area core
 entity Row bound 2 {
   var count: Int
@@ -237,7 +237,7 @@ action bump() because "Bumps total." { state.total := state.total + 1 }
       },
       {
         file: 'app.canon',
-        source: `canon 0.5
+        source: `canon 0.6
 area app
 use core::{Row, read_total, bump}
 `,
@@ -251,7 +251,7 @@ use core::{Row, read_total, bump}
     const res = checkMulti([
       {
         file: 'core.canon',
-        source: `canon 0.5
+        source: `canon 0.6
 area core
 atom Key bound 2 {
   val: Int
@@ -263,7 +263,7 @@ entity Row bound 2 {
       },
       {
         file: 'app.canon',
-        source: `canon 0.5
+        source: `canon 0.6
 area app
 use core::Key
 assume positive_keys because "Foreign atom constraint should fail." {
@@ -283,7 +283,7 @@ action bad_mutate(r: core::Row) because "Cannot mutate or destroy foreign entity
 describe('Phase 2 diagnostic catalogue (DESIGN.md §1.4)', () => {
   test('E201: unresolved name', () => {
     expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
 rule f() -> Int because "Unresolved." = missing_var
 `,
@@ -293,7 +293,7 @@ rule f() -> Int because "Unresolved." = missing_var
 
   test('E202: duplicate declaration', () => {
     expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
 enum A = x | y
 enum A = z | w
@@ -304,7 +304,7 @@ enum A = z | w
 
   test('E203: shadowed builtin', () => {
     expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
 rule len(x: Int) -> Int because "Shadows builtin len." = x
 `,
@@ -314,7 +314,7 @@ rule len(x: Int) -> Int because "Shadows builtin len." = x
 
   test('E204: ambiguous variant without qualification or contextual expectation', () => {
     expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
 enum A = shared | only_a
 enum B = shared | only_b
@@ -326,14 +326,14 @@ rule f() -> Bool because "Ambiguous bare variant." = shared == shared
 
   test('E205: type mismatch, invalid bounds, non-Bool where, and invalid TypeRef atom literal', () => {
     expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
 rule f(x: Bool) -> Int because "Returns Bool for Int." = x
 `,
       'E205',
     );
     expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
 atom A bound 2 { v: Int }
 rule f() -> A because "Atom cannot use record literal syntax." = A { v: 1 }
@@ -344,7 +344,7 @@ rule f() -> A because "Atom cannot use record literal syntax." = A { v: 1 }
 
   test('E206 & E207 & E222: partition incomplete, partition overlap, unknown subset member', () => {
     expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
 enum S = a | b | c
   partition P {
@@ -355,7 +355,7 @@ enum S = a | b | c
       'E206',
     );
     expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
 enum S = a | b
   partition P {
@@ -366,7 +366,7 @@ enum S = a | b
       'E207',
     );
     expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
 enum S = a | b
   subset Sub = a | ghost
@@ -377,7 +377,7 @@ enum S = a | b
 
   test('E208: type annotation required for empty bottom containers', () => {
     expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
 rule f() -> Set<Int> because "Untyped empty set binding." = let s = {}; s
 `,
@@ -387,14 +387,14 @@ rule f() -> Set<Int> because "Untyped empty set binding." = let s = {}; s
 
   test('E209: recursive non-entity type rejected while entity recursion allowed', () => {
     expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
 record A { b: B }
 record B { a: A }
 `,
       'E209',
     );
-    const okEntity = checkSrc(`canon 0.5
+    const okEntity = checkSrc(`canon 0.6
 area sample
 entity Node bound 2 {
   var parent: Node?
@@ -405,7 +405,7 @@ entity Node bound 2 {
 
   test('E210: recursive rule/grid call cycle', () => {
     expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
 rule a(n: Int) -> Int because "Calls b." = b(n)
 rule b(n: Int) -> Int because "Calls a." = a(n)
@@ -416,7 +416,7 @@ rule b(n: Int) -> Int because "Calls a." = a(n)
 
   test('E211, E215, E216: static field mutation and duplicate field assign', () => {
     expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
 entity E bound 2 {
   static id: Int
@@ -429,7 +429,7 @@ action mutate_static(e: E) because "Mutates static field." {
       'E211',
     );
     expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
 entity E bound 2 {
   var count: Int
@@ -445,7 +445,7 @@ action double_write(e: E) because "Writes same field twice." {
 
   test('E212 & E507: impure grid, impure [pure] law, and binds fn on StateReader rule', () => {
     expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
 state { flag: Bool = false }
 enum K = a | b
@@ -459,7 +459,7 @@ grid g(k: K) -> Bool because "Calls StateReader." {
       ['E212', 'E212'],
     );
     expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
   binds fn reader = "mod"::reader
 state { flag: Bool = false }
@@ -471,7 +471,7 @@ rule reader() -> Bool because "Reads state." = state.flag
 
   test('E213: temporal operators outside [reachable] laws', () => {
     expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
 state { x: Int = 0 }
 law bad_temporal [any] because "Once outside reachable." {
@@ -484,7 +484,7 @@ law bad_temporal [any] because "Once outside reachable." {
 
   test('E214: action called inside expression', () => {
     expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
 state { x: Int = 0 }
 action inc() -> Int because "Inc x." {
@@ -499,7 +499,7 @@ rule bad() -> Int because "Calls action in expr." = inc()
 
   test('E217: rationale policy violation on empty or stub because', () => {
     expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
 rule f() -> Bool because "no" = true
 `,
@@ -509,7 +509,7 @@ rule f() -> Bool because "no" = true
 
   test('E218: unqualified state access in hyperproperty [any] law', () => {
     expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
 state { x: Int = 0 }
 law hyper [any] because "Unqualified state read." {
@@ -523,7 +523,7 @@ law hyper [any] because "Unqualified state read." {
 
   test('E219: external binds fn called inside TS oracle rule/action', () => {
     expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
   binds fn ext_fn(s: String) -> String = "mod"::extFn
 rule f(s: String) -> String because "Cannot call external binds fn in oracle rule." = ext_fn(s)
@@ -534,7 +534,7 @@ rule f(s: String) -> String because "Cannot call external binds fn in oracle rul
 
   test('E221: missing or duplicate field init', () => {
     expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
 record R { a: Int, b: Int }
 rule f() -> R because "Missing field b." = R { a: 1 }
@@ -545,7 +545,7 @@ rule f() -> R because "Missing field b." = R { a: 1 }
 
   test('E223: atom referencing entity field', () => {
     expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
 entity E bound 2 { var x: Int }
 atom A bound 2 { e: E }
@@ -556,7 +556,7 @@ atom A bound 2 { e: E }
 
   test('E224: inconsistent pattern binders in disjunction pattern', () => {
     expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
 type U = left(Int) | right(Bool)
 rule f(u: U) -> Int because "Mismatched binders." = match u {
@@ -569,7 +569,7 @@ rule f(u: U) -> Int because "Mismatched binders." = match u {
 
   test('E301: non-finite grid parameter rejected', () => {
     expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
 grid g(n: Int) -> Bool because "Int is non-finite." {
   | n | => out |
@@ -581,7 +581,7 @@ grid g(n: Int) -> Bool because "Int is non-finite." {
   });
 
   test('E305: unresolved question hole fails by default and passes in draft mode', () => {
-    const src = `canon 0.5
+    const src = `canon 0.6
 area sample
 enum K = a | b
 grid g(k: K) -> Bool because "Has open hole." {
@@ -597,14 +597,14 @@ grid g(k: K) -> Bool because "Has open hole." {
   });
 
   test('W309: filter refinement warns only for non-linear where predicates', () => {
-    const warn = checkSrc(`canon 0.5
+    const warn = checkSrc(`canon 0.6
 area sample
 type Odd = Int where self mod 2 == 1
 `);
     expect(warn.codes).toEqual(['W309']);
     expect(warn.diagnostics.find((d) => d.code === 'W309')?.severity).toBe('warning');
 
-    const clean = checkSrc(`canon 0.5
+    const clean = checkSrc(`canon 0.6
 area sample
 type Pos = Int where self >= 1 and self <= 100
 `);
@@ -613,7 +613,7 @@ type Pos = Int where self >= 1 and self <= 100
 
   test('E408 & E410: assume referencing mutable state and atom bound exceeded in example', () => {
     expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
 state { n: Int = 0 }
 assume bad_assume because "Reads mutable state." { state.n >= 0 }
@@ -621,7 +621,7 @@ assume bad_assume because "Reads mutable state." { state.n >= 0 }
       'E408',
     );
     expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
 atom A bound 1
 example "too many atoms" because "Exceeds atom bound 1." {
@@ -636,7 +636,7 @@ example "too many atoms" because "Exceeds atom bound 1." {
 
   test('E508: owns enum requires matching binds schema', () => {
     expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
   owns enum Kind
 enum Kind = a | b
@@ -646,7 +646,7 @@ enum Kind = a | b
   });
 
   test('Flow narrowing: 2-arm partition complement in if and sequential action requires/refuse', () => {
-    const ok = checkSrc(`canon 0.5
+    const ok = checkSrc(`canon 0.6
 area sample
 enum Phase = open | closed | archived
   partition Life {
@@ -708,7 +708,7 @@ describe('Phase 2 resolveProgram & CLI JSON integration', () => {
 
 describe('Phase 2 reviewer regression checks', () => {
   test('finiteCardinality handles diamond DAG records cleanly and enforces §4.1 caps', () => {
-    const okDiamond = checkSrc(`canon 0.5
+    const okDiamond = checkSrc(`canon 0.6
 area sample
 record Inner { b: Bool }
 record Outer { x: Inner, y: Inner }
@@ -746,12 +746,12 @@ grid g(o: Outer) -> Bool because "Diamond record DAG has cardinality 4." {
     };
     expect(finiteCardinality(recOuter)).toBe(4);
 
-    // Set<Enum7> exceeds |U| <= 6 cap -> E301
+    // Set<Enum13> exceeds |U| <= 12 cap -> E301
     expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
-enum Seven = s1 | s2 | s3 | s4 | s5 | s6 | s7
-grid g(s: Set<Seven>) -> Bool because "Exceeds Set elem cap 6." {
+enum Thirteen = s1 | s2 | s3 | s4 | s5 | s6 | s7 | s8 | s9 | s10 | s11 | s12 | s13
+grid g(s: Set<Thirteen>) -> Bool because "Exceeds Set elem cap 12." {
   | s | => out |
   | _ | => true |
 }
@@ -761,7 +761,7 @@ grid g(s: Set<Seven>) -> Bool because "Exceeds Set elem cap 6." {
 
     // 8^5 = 32,768 > 16,384 -> E301
     expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
 enum Eight = e1 | e2 | e3 | e4 | e5 | e6 | e7 | e8
 record Huge { a: Eight, b: Eight, c: Eight, d: Eight, e: Eight }
@@ -781,7 +781,7 @@ grid g(h: Huge) -> Bool because "Exceeds grid 16,384 cardinality cap." {
     expect(isSubtype(strUtf8, strDefault)).toBe(false);
 
     // Arbitrary where predicates use the single real synthExpr/checkExpr (e.g., contains, if, let, rules)
-    const whereValid = checkSrc(`canon 0.5
+    const whereValid = checkSrc(`canon 0.6
 area sample
 type TagA = String where contains(self, "a")
 type NotFive = Int where self != 5
@@ -794,7 +794,7 @@ rule ok_lit() -> Nat because "Literal satisfies Int base." = 5
 
     // Passing unrefined Int where Nat is expected must fail E205
     expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
 type Nat = Int where self >= 0
 rule fail_int(x: Int) -> Nat because "Raw Int is not statically Nat." = x
@@ -803,7 +803,7 @@ rule fail_int(x: Int) -> Nat because "Raw Int is not statically Nat." = x
     );
 
     // Refined alias SemType preserves area/name/where metadata for Phase 4
-    const p = parse('canon 0.5\narea sample\ntype Nat = Int where self >= 0\n', 'sample.canon');
+    const p = parse('canon 0.6\narea sample\ntype Nat = Int where self >= 0\n', 'sample.canon');
     const resolved = resolveProgram([{ file: 'sample.canon', ast: p.ast! }]);
     const natType = resolved.program.areas.get('sample')!.types.get('Nat')!.semType;
     expect(natType.kind).toBe('refined_alias');
@@ -811,7 +811,7 @@ rule fail_int(x: Int) -> Nat because "Raw Int is not statically Nat." = x
 
   test('Purity classifies unwrap_or(E?, E).var_field as StateReader and allows binds fn on grid', () => {
     expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
   binds fn sneaky = "mod"::sneaky
 entity E bound 2 {
@@ -823,7 +823,7 @@ rule sneaky(opt: E?, fallback: E) -> Bool because "Reads var field via unwrap_or
       'E507',
     );
 
-    const gridBindOk = checkSrc(`canon 0.5
+    const gridBindOk = checkSrc(`canon 0.6
 area sample
   binds fn table = "mod"::table
 enum K = a | b
@@ -837,7 +837,7 @@ grid table(k: K) -> Bool because "Pure grids can bind via binds fn." {
   });
 
   test('Allow [any] step hyperproperties with at(s, next(...)) and catch unqualified next', () => {
-    const okAnyStep = checkSrc(`canon 0.5
+    const okAnyStep = checkSrc(`canon 0.6
 area sample
 state { n: Int = 0 }
 action bump() because "Increments n." {
@@ -851,7 +851,7 @@ law any_step [any] because "Step hyperproperty compares post-states via at(s, ne
     expect(okAnyStep.diagnostics).toEqual([]);
 
     expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
 state { n: Int = 0 }
 action bump() because "Increments n." {
@@ -870,7 +870,7 @@ law bad_any_step [any] because "Missing at(s, ...) around next." {
     const res = checkMulti([
       {
         file: 'secret.canon',
-        source: `canon 0.5
+        source: `canon 0.6
 area secret
 enum S = a | b
   subset Sub = a
@@ -878,7 +878,7 @@ enum S = a | b
       },
       {
         file: 'app.canon',
-        source: `canon 0.5
+        source: `canon 0.6
 area app
   imports only other
 rule r1() -> Bool because "Unauthorized qualified constructor." = secret::S::a == secret::S::a
@@ -889,7 +889,7 @@ rule r2(x: secret::S) -> Bool because "Unauthorized subset ref." = x in secret::
     expect(res.codes.filter((c) => c === 'E504').length).toBeGreaterThanOrEqual(2);
 
     expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
 rule bad() -> Bool because "Standalone range is invalid." = 1..5
 `,
@@ -901,7 +901,7 @@ rule bad() -> Bool because "Standalone range is invalid." = 1..5
     const res = checkMulti([
       {
         file: 'core.canon',
-        source: `canon 0.5
+        source: `canon 0.6
 area core
   binds adapter mem = "./mem.ts"::memAdapter
 entity Row bound 2 {
@@ -914,7 +914,7 @@ record Wrapper {
       },
       {
         file: 'app.canon',
-        source: `canon 0.5
+        source: `canon 0.6
 area app
 use core::{Wrapper, mem}
 `,
@@ -925,7 +925,7 @@ use core::{Wrapper, mem}
 
   test('Action typed create validates annotation (E205) and duplicate @label emits E202', () => {
     expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
 entity E1 bound 2 { var x: Int }
 entity E2 bound 2 { var y: Int }
@@ -937,7 +937,7 @@ action bad() because "Type annotation mismatches create." {
     );
 
     expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
 law dup_lbl [pure] because "Duplicate @label in one law." {
   (@same: true) and (@same: true)
@@ -948,19 +948,19 @@ law dup_lbl [pure] because "Duplicate @label in one law." {
   });
 
   test('E217 validates non-empty and unique Because decision IDs', () => {
-    const clean = checkSrc(`canon 0.5
+    const clean = checkSrc(`canon 0.6
 area sample
 rule ok_dec(x: Int) -> Int because "Valid provenance." ["d_01J9X", "ADR-12"] = x
 `);
     expect(clean.codes).toEqual([]);
 
-    const emptyId = checkSrc(`canon 0.5
+    const emptyId = checkSrc(`canon 0.6
 area sample
 rule bad_empty(x: Int) -> Int because "Empty id." ["   "] = x
 `);
     expect(emptyId.codes).toEqual(['E217']);
 
-    const dupId = checkSrc(`canon 0.5
+    const dupId = checkSrc(`canon 0.6
 area sample
 rule bad_dup(x: Int) -> Int because "Dup id." ["ADR-1", "ADR-1"] = x
 `);
@@ -969,7 +969,7 @@ rule bad_dup(x: Int) -> Int because "Dup id." ["ADR-1", "ADR-1"] = x
 
   test('Audit #16–#20: forward/self-ref skeletons, area::rule recursion/purity, core::Row E220, narrowing & with', () => {
     // #16a: Forward record & self-referential entity
-    const fwdSelf = checkSrc(`canon 0.5
+    const fwdSelf = checkSrc(`canon 0.6
 area sample
 record Outer {
   inner: Inner
@@ -995,14 +995,14 @@ action touch(n: Node) -> Node? because "Uses self-referential entity field." {
     const crossOrder = checkMulti([
       {
         file: 'app.canon',
-        source: `canon 0.5
+        source: `canon 0.6
 area app
 rule use_row(w: core::Wrapper) -> Int because "Should reject entity inside cross-area core::Wrapper." = 1
 `,
       },
       {
         file: 'core.canon',
-        source: `canon 0.5
+        source: `canon 0.6
 area core
 entity Row bound 2 { var val: Int }
 record Wrapper { row: Row }
@@ -1012,7 +1012,7 @@ record Wrapper { row: Row }
     expect(crossOrder.codes).toEqual(['E220']);
 
     // #17: Qualified same-area rule calls trigger E210 recursion and E212 grid purity
-    const qualRec = checkSrc(`canon 0.5
+    const qualRec = checkSrc(`canon 0.6
 area sample
 state { n: Int = 0 }
 rule sr() -> Int because "Reads state." = state.n
@@ -1026,7 +1026,7 @@ grid bad_grid(b: Bool) -> Int because "Calls qualified StateReader rule." {
     expect(qualRec.codes).toEqual(['E210', 'E212', 'E212']);
 
     // #19a: == narrowing ignores local shadowing enum member
-    const shadowEq = checkSrc(`canon 0.5
+    const shadowEq = checkSrc(`canon 0.6
 area sample
 enum Color = red | blue
   subset OnlyRed = red
@@ -1038,7 +1038,7 @@ rule test_shadow(c: Color, red: Color) -> Int because "Must not narrow when red 
     expect(shadowEq.codes).toEqual(['E205']);
 
     // #19b: Match binder cannot silently shadow outer local without E202
-    const shadowMatch = checkSrc(`canon 0.5
+    const shadowMatch = checkSrc(`canon 0.6
 area sample
 rule bad_shadow(x: Int) -> Int because "Binder x shadows param x." = match some(1) {
   | some(let x) => x
@@ -1049,7 +1049,7 @@ rule bad_shadow(x: Int) -> Int because "Binder x shadows param x." = match some(
     expect(shadowMatch.codes).toEqual(['E202']);
 
     // #19c: next(...) drops pre-state mutable field narrowings
-    const nextStale = checkSrc(`canon 0.5
+    const nextStale = checkSrc(`canon 0.6
 area sample
 enum Tag = a | b
   subset OnlyA = a
@@ -1067,7 +1067,7 @@ law stale_next [reachable] because "i.tag after step is not guaranteed OnlyA." {
     expect(nextStale.codes).toEqual(['E205']);
 
     // #20: `with` drops refined alias wrapper
-    const withRefined = checkSrc(`canon 0.5
+    const withRefined = checkSrc(`canon 0.6
 area sample
 record RawPt { x: Int, y: Int }
 type PosPt = RawPt where self.x > 0
@@ -1081,7 +1081,7 @@ rule unsafe_with(p: PosPt) -> Int because "with may violate PosPt." = take_pos(p
     const actExSweep = checkMulti([
       {
         file: 'core.canon',
-        source: `canon 0.5
+        source: `canon 0.6
 area core
 entity Box bound 2 { var n: Int }
 record Wrap { b: Box }
@@ -1095,7 +1095,7 @@ grid g_wrap(w: Wrap) -> Int because "Grid taking entity wrapper." {
       },
       {
         file: 'app.canon',
-        source: `canon 0.5
+        source: `canon 0.6
 area app
 use core::{read_wrap, g_wrap, mk_wrap}
 entity Local bound 2 { var x: Int }
@@ -1136,7 +1136,7 @@ rule call_qual() -> Int because "Qualified entity-bearing call and valid pure ca
     const validPureCall = checkMulti([
       {
         file: 'core.canon',
-        source: `canon 0.5
+        source: `canon 0.6
 area core
 enum Tier = low | high
 rule is_high(t: Tier) -> Bool because "Pure tier check." = t == high
@@ -1144,7 +1144,7 @@ rule is_high(t: Tier) -> Bool because "Pure tier check." = t == high
       },
       {
         file: 'app.canon',
-        source: `canon 0.5
+        source: `canon 0.6
 area app
 rule check_it() -> Bool because "Qualified pure call is allowed." = core::is_high(core::Tier::high)
 `,
@@ -1157,7 +1157,7 @@ rule check_it() -> Bool because "Qualified pure call is allowed." = core::is_hig
     const res = checkMulti([
       {
         file: 'core.canon',
-        source: `canon 0.5
+        source: `canon 0.6
 area core
 enum Phase = open | closed | archived
   partition Life {
@@ -1168,7 +1168,7 @@ enum Phase = open | closed | archived
       },
       {
         file: 'app.canon',
-        source: `canon 0.5
+        source: `canon 0.6
 area app
 use core::Phase
 enum Other = x | y
@@ -1186,7 +1186,7 @@ rule route_qual(p: core::Phase) -> Bool because "Qualified partition arm also na
 
   test('Semantics MEDIUMs: once/historically clear state narrowing, E212 in state/where, AnyResult == Result, imports only & qualified cycles, grid narrowing', () => {
     // 1. once/historically clear state.* and entity.* narrowings
-    const staleTemporal = checkSrc(`canon 0.5
+    const staleTemporal = checkSrc(`canon 0.6
 area sample
 enum Tag = a | b
   subset OnlyA = a
@@ -1211,7 +1211,7 @@ law stale_hist [reachable] because "historically() must not reuse current i.tag 
 
     // 2. state initializer and where refinement forbid mutable state reads (E212)
     const stateInitRead = expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
 state {
   a: Int = 0
@@ -1223,7 +1223,7 @@ state {
     expect(stateInitRead.codes).toEqual(['E212']);
 
     const whereRead = expectCode(
-      `canon 0.5
+      `canon 0.6
 area sample
 state { limit: Int = 10 }
 type Bounded = Int where self <= state.limit
@@ -1233,7 +1233,7 @@ type Bounded = Int where self <= state.limit
     expect(whereRead.codes).toEqual(['E212', 'W309']);
 
     // 3. AnyResult == Result<T, E>
-    const anyResultLaw = checkSrc(`canon 0.5
+    const anyResultLaw = checkSrc(`canon 0.6
 area sample
 enum Err = fail
 state { n: Int = 0 }
@@ -1253,7 +1253,7 @@ law res_eq [reachable] because "AnyResult compares cleanly with ok(1) and err(fa
     const importsOnlyBad = checkMulti([
       {
         file: 'core.canon',
-        source: `canon 0.5
+        source: `canon 0.6
 area core
   binds fn ext_fn(x: Int) -> Int = "mod"::extFn
 rule id_int(x: Int) -> Int because "Id." = x
@@ -1261,7 +1261,7 @@ rule id_int(x: Int) -> Int because "Id." = x
       },
       {
         file: 'app.canon',
-        source: `canon 0.5
+        source: `canon 0.6
 area app
   imports only app, core, core
 use core::ext_fn
@@ -1274,14 +1274,14 @@ rule bad_qual(x: Int) -> Int because "Calls foreign binds_fn." = core::ext_fn(x)
     const qualCycle = checkMulti([
       {
         file: 'a.canon',
-        source: `canon 0.5
+        source: `canon 0.6
 area a
 rule fa(x: Int) -> Int because "Calls b::fb." = b::fb(x)
 `,
       },
       {
         file: 'b.canon',
-        source: `canon 0.5
+        source: `canon 0.6
 area b
 rule fb(x: Int) -> Int because "Calls a::fa." = a::fa(x)
 `,
@@ -1290,7 +1290,7 @@ rule fb(x: Int) -> Int because "Calls a::fa." = a::fa(x)
     expect(qualCycle.codes).toEqual(['E504']);
 
     // 5. Grid skip when & row pattern narrowing into nested match
-    const gridNarrow = checkSrc(`canon 0.5
+    const gridNarrow = checkSrc(`canon 0.6
 area sample
 enum Mode = a | b | c | d
   subset AB = a | b

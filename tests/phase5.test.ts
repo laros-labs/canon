@@ -111,8 +111,8 @@ describe('Phase 5: diffPrograms AST + finite grid comparison', () => {
   test('reports ownership and use changes without counting comments or import order', () => {
     const programFor = (metadata: string) => {
       const inputs = [
-        { file: 'shared.canon', source: 'canon 0.5\narea shared\nenum Kind = first | second\nenum Other = x | y\n' },
-        { file: 'app.canon', source: `canon 0.5\narea app\n${metadata}\n` },
+        { file: 'shared.canon', source: 'canon 0.6\narea shared\nenum Kind = first | second\nenum Other = x | y\n' },
+        { file: 'app.canon', source: `canon 0.6\narea app\n${metadata}\n` },
       ];
       const checked = checkProgram(inputs.map(({ file, source }) => ({ file, ast: parse(source, file).ast! })));
       expect(checked.diagnostics).toEqual([]);
@@ -135,7 +135,7 @@ describe('Phase 5: diffPrograms AST + finite grid comparison', () => {
   test('compares valid grids beyond the former 4096-cell diff limit', () => {
     const names = Array.from({ length: 13 }, (_, index) => `input_${index}`);
     const programFor = (outcome: boolean) => {
-      const parsed = parse(`canon 0.5
+      const parsed = parse(`canon 0.6
 area sample
 grid decide(${names.map((name) => `${name}: Bool`).join(', ')}) -> Bool because "One outcome for all inputs." {
   | ${names.join(' | ')} | => result |
@@ -158,7 +158,7 @@ grid decide(${names.map((name) => `${name}: Bool`).join(', ')}) -> Bool because 
   });
 
   test('reports added, modified, removed symbols, finite grid_flips, decisions, and W307', () => {
-    const baseSrc = `canon 0.5
+    const baseSrc = `canon 0.6
 area route
 enum Mode = direct | proxied | blocked
 grid decide(m: Mode, trusted: Bool) -> Bool
@@ -170,7 +170,7 @@ grid decide(m: Mode, trusted: Bool) -> Bool
 
 rule legacy() -> Int because "Will be removed." = 1
 `;
-    const headSrc = `canon 0.5
+    const headSrc = `canon 0.6
 area route
 enum Mode = direct | proxied | blocked | audited
 grid decide(m: Mode, trusted: Bool) -> Bool
@@ -330,7 +330,7 @@ describe('Phase 5: canon hook pre-tool read-only spec lock & --no-verify protect
 describe('Phase 5: tsTargetPlugin boundaries, schemas, hygiene & code surface', () => {
   test('resolves bare schema bindings through workspace tsconfig paths before checking their members', () => {
     const file = 'specs/sample.canon';
-    const parsed = parse(`canon 0.5
+    const parsed = parse(`canon 0.6
 area sample
   binds schema Mode = "@app/shape"::ModeSchema
 enum Mode = ready | done
@@ -356,11 +356,11 @@ enum Mode = ready | done
   });
 
   test('enforces owns code (E504), owns enum (E505), binds schema (E501/E502), siblings_isolated (E511), only_in (E512), banned_calls (E513), and W514', () => {
-    const coreSpec = `canon 0.5
+    const coreSpec = `canon 0.6
 area egress
   owns code "src/core/security/egress/"
 `;
-    const routeSpec = `canon 0.5
+    const routeSpec = `canon 0.6
 area routing
   owns code "src/routing/"
   owns enum RouteKind
@@ -508,7 +508,7 @@ require_decisions = true
       );
       write(
         'specs/auth.canon',
-        `canon 0.5
+        `canon 0.6
 area auth
 enum Role = guest | admin
 rule can_edit(r: Role) -> Bool because "Admins only." ["ADR-1"] = r == admin
@@ -522,7 +522,7 @@ rule can_edit(r: Role) -> Bool because "Admins only." ["ADR-1"] = r == admin
       // Modify spec without a decision ID on a new rule & add TS export + table
       write(
         'specs/auth.canon',
-        `canon 0.5
+        `canon 0.6
 area auth
 enum Role = guest | admin
 rule can_edit(r: Role) -> Bool because "Admins only." ["ADR-1"] = r == admin
@@ -584,7 +584,7 @@ verify_cmd = "node scripts/gov.mjs"
       );
       write(
         'specs/auth.canon',
-        `canon 0.5
+        `canon 0.6
 area auth
 enum Role = guest | admin
 rule can_edit(r: Role) -> Bool because "Admins only." ["ADR-1"] = r == admin
@@ -616,7 +616,7 @@ rule can_delete(r: Role) -> Bool because "Audited delete." ["d_bad"] = r == admi
 
 describe('Phase 5 reviewer regression suite', () => {
   test('Bugs 1–3: ambiguous outcome grid_flips, no phantom flips on added variants, and multi-column W307', () => {
-    const baseSrc = `canon 0.5
+    const baseSrc = `canon 0.6
 area dec
 enum A = a1 | a2
 enum B = b1 | b2
@@ -630,7 +630,7 @@ grid g(flag: Bool, b: B) -> Out1 because "Test ambiguous & multi-col." ["d1"] {
   | false | _  | => shared |
 }
 `;
-    const headSrc = `canon 0.5
+    const headSrc = `canon 0.6
 area dec
 enum A = a1 | a2
 enum B = b1 | b2 | b3
@@ -708,7 +708,7 @@ grid g(flag: Bool, b: B) -> Out1 because "Test ambiguous & multi-col." ["d1"] {
   });
 
   test('Bugs 6–10 & Nits 5,7: POSIX line count, export {}, Zod chained/as const, packs root, Date.now.bind, enum scoping', () => {
-    const spec = `canon 0.5
+    const spec = `canon 0.6
 area routing
   owns code "src/routing/"
   owns enum RouteKind
@@ -818,7 +818,7 @@ max_code_lines = 3
 
       // Bug 11: governance.enabled = false disables verify_cmd & require_decisions
       // Nit 2: examples/ in baseRef must NOT appear as removed when specs_dir = "specs"
-      write('examples/sample.canon', 'canon 0.5\narea sample\n');
+      write('examples/sample.canon', 'canon 0.6\narea sample\n');
       write(
         'canon.toml',
         `[project]
@@ -838,7 +838,7 @@ verify_cmd = "exit 1"
 
       write(
         'specs/rules.canon',
-        `canon 0.5
+        `canon 0.6
 area rules
 rule always_ok(x: Bool) -> Bool because "No id yet." = x
 `,
@@ -902,7 +902,7 @@ describe('Full-repo Audit Phase 5 HIGH fixes (#1, #3–#13)', () => {
       const specPath = join(tmpPkg, 'specs/sample.canon');
       mkdirSync(join(tmpPkg, 'specs'), { recursive: true });
       const formattedSpec = [
-        'canon 0.5',
+        'canon 0.6',
         '',
         'area sample',
         '',
@@ -940,11 +940,11 @@ describe('Full-repo Audit Phase 5 HIGH fixes (#1, #3–#13)', () => {
   });
 
   test('#3, #5, #6: W514 test glob matching, E504 import=require / template / tsconfig paths, and binds_schema relative to .canon dir', () => {
-    const coreSpec = `canon 0.5
+    const coreSpec = `canon 0.6
 area payments
   owns code "src/payments/"
 `;
-    const appSpec = `canon 0.5
+    const appSpec = `canon 0.6
 area app
   owns code "src/app/"
   binds schema Item = "../src/app/schema.ts"::ItemSchema
@@ -1055,7 +1055,7 @@ max_test_lines = 4
     const dir = mkdtempSync(join(tmpdir(), 'canon-gov-hardening-'));
     try {
       mkdirSync(join(dir, 'specs'), { recursive: true });
-      writeFileSync(join(dir, 'specs/a.canon'), 'canon 0.5\narea a\nrule r() -> Int because "Ok." ["D1"] = 1\n');
+      writeFileSync(join(dir, 'specs/a.canon'), 'canon 0.6\narea a\nrule r() -> Int because "Ok." ["D1"] = 1\n');
 
       for (const scriptBody of [
         'console.log("null");',
@@ -1077,9 +1077,9 @@ max_test_lines = 4
 
   test('#12 & #13: canon diff works from subdirectories with specs_dir="." and catches cross-area W307 across match & otherwise', () => {
     // #13 cross-area enum W307 in grid, match wildcard, and rule otherwise
-    const baseCore = 'canon 0.5\narea core\nenum Kind = k1 | k2\n';
-    const headCore = 'canon 0.5\narea core\nenum Kind = k1 | k2 | k3\n';
-    const appSpec = `canon 0.5
+    const baseCore = 'canon 0.6\narea core\nenum Kind = k1 | k2\n';
+    const headCore = 'canon 0.6\narea core\nenum Kind = k1 | k2 | k3\n';
+    const appSpec = `canon 0.6
 area app
 use core::Kind
 grid g(k: Kind) -> Int because "Grid wildcard." {
@@ -1121,14 +1121,14 @@ rule r_cases(k: Kind) -> Int because "Rule otherwise." {
       git('config', 'user.name', 'Test');
       mkdirSync(join(repo, 'pkg/specs'), { recursive: true });
       writeFileSync(join(repo, 'pkg/canon.toml'), '[project]\nspecs_dir = "."\n', 'utf8');
-      writeFileSync(join(repo, 'pkg/a.canon'), 'canon 0.5\narea a\nrule keep() -> Int because "Stay." = 1\n', 'utf8');
+      writeFileSync(join(repo, 'pkg/a.canon'), 'canon 0.6\narea a\nrule keep() -> Int because "Stay." = 1\n', 'utf8');
       git('add', '.');
       git('commit', '-m', 'base');
       git('branch', '-M', 'main');
 
       writeFileSync(
         join(repo, 'pkg/a.canon'),
-        'canon 0.5\narea a\nrule keep() -> Int because "Stay." = 1\nrule add_one() -> Int because "Added." = 2\n',
+        'canon 0.6\narea a\nrule keep() -> Int because "Stay." = 1\nrule add_one() -> Int because "Added." = 2\n',
         'utf8',
       );
       const subDiff = runCli(['diff', 'main', '--json'], { cwd: join(repo, 'pkg') });
@@ -1184,11 +1184,11 @@ describe('Phase 5 Hook HIGHs (#6–#8) and Target/Hygiene/CLI MEDIUM regressions
   });
 
   test('Target boundaries MEDIUMs: union only_in, node:fs normalization, bracket/global/alias/shadowed banned_calls, E505 switch tightening, E504 ImportTypeNode, E502 export * + .extend/.omit + absolute area.file', () => {
-    const coreSpec = `canon 0.5
+    const coreSpec = `canon 0.6
 area payments
   owns code "src/payments/"
 `;
-    const appSpec = `canon 0.5
+    const appSpec = `canon 0.6
 area app
   owns code "src/app/"
   owns enum StatusKind
@@ -1360,7 +1360,7 @@ export const PartialUserSchema = BaseSchema.pick({ id: true }).extend({ wrong: z
       write('pkg/canon.toml', '[project]\nspecs_dir = "specs"\n');
       write(
         'pkg/specs/wrong_file.canon',
-        'canon 0.5\narea real_area\nrule BadName(x: Int)->Int because "Case."=x\n',
+        'canon 0.6\narea real_area\nrule BadName(x: Int)->Int because "Case."=x\n',
       );
       const fmtRes = runCli(['fmt', '--config', 'pkg/canon.toml'], { cwd: dir });
       expect(fmtRes.status).toBe(0);
@@ -1373,11 +1373,11 @@ export const PartialUserSchema = BaseSchema.pick({ id: true }).extend({ wrong: z
       mkdirSync(join(noTomlDir, 'src/b'), { recursive: true });
       writeFileSync(
         join(noTomlDir, 'specs/a.canon'),
-        'canon 0.5\narea a\n  owns code "src/a/"\n',
+        'canon 0.6\narea a\n  owns code "src/a/"\n',
       );
       writeFileSync(
         join(noTomlDir, 'specs/b.canon'),
-        'canon 0.5\narea b\n  owns code "src/b/"\n',
+        'canon 0.6\narea b\n  owns code "src/b/"\n',
       );
       writeFileSync(join(noTomlDir, 'src/a/index.ts'), "import { x } from '../b/index';\nexport { x };\n");
       writeFileSync(join(noTomlDir, 'src/b/index.ts'), 'export const x = 1;\n');
@@ -1395,7 +1395,7 @@ export const PartialUserSchema = BaseSchema.pick({ id: true }).extend({ wrong: z
       );
       write(
         'specs/auth.canon',
-        'canon 0.5\narea auth\nrule stay() -> Int because "Stay." ["D1"] = 1\nrule to_remove() -> Int because "Legacy." ["D1"] = 2\n',
+        'canon 0.6\narea auth\nrule stay() -> Int because "Stay." ["D1"] = 1\nrule to_remove() -> Int because "Legacy." ["D1"] = 2\n',
       );
       git('add', 'canon.toml', 'specs/auth.canon');
       git('commit', '-m', 'base');
@@ -1404,7 +1404,7 @@ export const PartialUserSchema = BaseSchema.pick({ id: true }).extend({ wrong: z
       // Remove `to_remove` AND introduce a type error `x + true` (or unknown var) for non-strict diff check
       write(
         'specs/auth.canon',
-        'canon 0.5\narea auth\nrule stay() -> Int because "Stay." ["D1"] = missing_var\n',
+        'canon 0.6\narea auth\nrule stay() -> Int because "Stay." ["D1"] = missing_var\n',
       );
       const nonStrict = runCli(['diff', 'main', '--json'], { cwd: dir });
       expect(nonStrict.status).toBe(0);
@@ -1413,7 +1413,7 @@ export const PartialUserSchema = BaseSchema.pick({ id: true }).extend({ wrong: z
 
       write(
         'specs/auth.canon',
-        'canon 0.5\narea auth\nrule stay() -> Int because "Stay." ["D1"] = 1\n',
+        'canon 0.6\narea auth\nrule stay() -> Int because "Stay." ["D1"] = 1\n',
       );
       const strictRemoved = runCli(['diff', 'main', '--json', '--strict'], { cwd: dir });
       expect(strictRemoved.status).toBe(1);
@@ -1456,7 +1456,7 @@ export const PartialUserSchema = BaseSchema.pick({ id: true }).extend({ wrong: z
 [boundaries]
 banned_calls = [{ folders = ["src/app/"], patterns = ["Date.now", "Math.random"] }]
 `);
-    const paySpec = `canon 0.5
+    const paySpec = `canon 0.6
 area payments
   owns code "src/payments/"
   owns enum HoldState
@@ -1525,7 +1525,7 @@ export function labelMethod(method: string) {
   });
 
   test('MEDIUM #7–#9 & nits: virtual lib unwrapping (Array/Record/Promise), E505 lexical scoping + alias, imported z.enum(STATUSES), computed destructuring E513', () => {
-    const spec = `canon 0.5
+    const spec = `canon 0.6
 area routing
   owns code "src/routing/"
   owns enum RouteKind

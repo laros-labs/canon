@@ -10,7 +10,7 @@ export interface Token {
 }
 
 /**
- * Exact 100 hard-reserved keywords specified in DESIGN.md §3.1 (alphabetical).
+ * Exact 114 hard-reserved keywords specified in DESIGN.md §3.1 (alphabetical).
  * Contextual GenBounds keys (`len`, `alphabet`, `ascii_printable`, `utf8`, `digits`, `hex`)
  * are intentionally excluded so `len(x)` and variables like `digits`/`hex` parse cleanly.
  */
@@ -31,15 +31,24 @@ export const KEYWORD_LIST = [
   'bound',
   'by',
   'canon',
+  'check',
+  'choose',
+  'closure',
+  'closure_inclusive',
   'code',
+  'codec',
   'create',
+  'create_each',
+  'depth',
   'destroy',
   'diff',
   'div',
   'each',
+  'effect',
   'else',
   'entity',
   'enum',
+  'env',
   'err',
   'example',
   'exists',
@@ -77,6 +86,7 @@ export const KEYWORD_LIST = [
   'on',
   'once',
   'only',
+  'opaque',
   'or',
   'otherwise',
   'owns',
@@ -84,7 +94,10 @@ export const KEYWORD_LIST = [
   'permutation',
   'priority',
   'pure',
+  'query',
   'reachable',
+  'reads',
+  'rec',
   'record',
   'refuse',
   'requires',
@@ -105,6 +118,7 @@ export const KEYWORD_LIST = [
   'then',
   'top',
   'true',
+  'tuple',
   'type',
   'unchanged',
   'unchanged_all',
@@ -118,32 +132,6 @@ export const KEYWORD_LIST = [
 ] as const;
 
 export const KEYWORDS: ReadonlySet<string> = new Set(KEYWORD_LIST);
-
-/**
- * Exact 14 additional hard-reserved keywords in `canon 0.6` (alphabetical, bringing total to 114).
- * Gated in `lex()` by the `canon 0.6` header so `canon 0.5` specs remain unaffected.
- */
-export const KEYWORD_LIST_V06_ADDITIONS = [
-  'check',
-  'choose',
-  'closure',
-  'closure_inclusive',
-  'codec',
-  'create_each',
-  'depth',
-  'effect',
-  'env',
-  'opaque',
-  'query',
-  'reads',
-  'rec',
-  'tuple',
-] as const;
-
-export const KEYWORDS_V06: ReadonlySet<string> = new Set([
-  ...KEYWORD_LIST,
-  ...KEYWORD_LIST_V06_ADDITIONS,
-]);
 
 export function isSnakeCase(name: string): boolean {
   return /^[a-z][a-z0-9_]*$/.test(name);

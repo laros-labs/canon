@@ -5,7 +5,7 @@ import {
   type Position,
   type Span,
 } from './diagnostics.ts';
-import { KEYWORDS, KEYWORDS_V06, type Token } from './tokens.ts';
+import { KEYWORDS, type Token } from './tokens.ts';
 
 const TWO_CHAR_PUNCTS = new Set(['::', '..', '->', '=>', ':=', '==', '!=', '<=', '>=']);
 const ONE_CHAR_PUNCTS = new Set([
@@ -352,23 +352,5 @@ export function lex(source: string, file: string): LexResult {
 
   const eofPos = pos();
   tokens.push({ kind: 'eof', text: '', span: makeSpan(eofPos, eofPos) });
-  // Promote v0.6-only keywords when file header begins with `canon 0.6`
-  if (
-    tokens[0]?.kind === 'kw' &&
-    tokens[0]?.text === 'canon' &&
-    tokens[1]?.kind === 'int' &&
-    tokens[1]?.value === '0' &&
-    tokens[2]?.kind === 'punct' &&
-    tokens[2]?.text === '.' &&
-    tokens[3]?.kind === 'int' &&
-    tokens[3]?.value === '6'
-  ) {
-    for (let i = 0; i < tokens.length; i++) {
-      const tok = tokens[i]!;
-      if (tok.kind === 'ident' && KEYWORDS_V06.has(tok.text)) {
-        tokens[i] = { kind: 'kw', text: tok.text, span: tok.span };
-      }
-    }
-  }
   return { tokens, comments, diagnostics };
 }

@@ -80,7 +80,7 @@ function makeTempTestDir(prefix: string): string {
 
 describe('Phase 4 runtime examples (E401, E402, E405, E407)', () => {
   test('E401: catches failing expect assertion and unexpected ok on step err(...)', () => {
-    const failExpect = checkSource(`canon 0.5
+    const failExpect = checkSource(`canon 0.6
 area sample
 enum Code = bad
 state { count: Int = 0 }
@@ -96,7 +96,7 @@ example "wrong expectation" because "Count should be 1, not 2." {
 `);
     expect(failExpect.diagnostics.some((d) => d.code === 'E401')).toBe(true);
 
-    const failStepErr = checkSource(`canon 0.5
+    const failStepErr = checkSource(`canon 0.6
 area sample
 enum Code = bad
 action ping() -> Bool ! Code because "Always succeeds." {
@@ -112,7 +112,7 @@ example "unexpected ok" because "Expects err but gets ok." {
   });
 
   test('E402: catches disabled requires and unexpected refusal on step ok(...)', () => {
-    const failRequires = checkSource(`canon 0.5
+    const failRequires = checkSource(`canon 0.6
 area sample
 state { ready: Bool = false }
 action unlock() because "Makes ready true." {
@@ -129,7 +129,7 @@ example "called while disabled" because "Fails requires check in step." {
 `);
     expect(failRequires.diagnostics.some((d) => d.code === 'E402')).toBe(true);
 
-    const failStepOk = checkSource(`canon 0.5
+    const failStepOk = checkSource(`canon 0.6
 area sample
 enum Code = barred
 action guard(flag: Bool) -> Bool ! Code because "Refuses when flag is false." {
@@ -145,7 +145,7 @@ example "unexpected refusal" because "Expects ok but refuses." {
   });
 
   test('E401 vs E402: example step eval_error emits E401 while failed requires emits E402', () => {
-    const evalErrStep = checkSource(`canon 0.5
+    const evalErrStep = checkSource(`canon 0.6
 area sample
 state { n: Int = 0 }
 action div_step() -> Int because "Passes requires then aborts with division by zero." {
@@ -161,7 +161,7 @@ example "step aborts on eval_error" because "Division by zero inside step must e
     expect(evalErrStep.diagnostics.some((d) => d.code === 'E401')).toBe(true);
     expect(evalErrStep.diagnostics.some((d) => d.code === 'E402')).toBe(false);
 
-    const disabledStep = checkSource(`canon 0.5
+    const disabledStep = checkSource(`canon 0.6
 area sample
 state { n: Int = 0 }
 action guarded_div() -> Int because "Fails requires when state.n == 0." {
@@ -179,7 +179,7 @@ example "step fails requires" because "Disabled step must still emit E402." {
   });
 
   test('E405: detects unreachable actions via bounded BFS', () => {
-    const dead = checkSource(`canon 0.5
+    const dead = checkSource(`canon 0.6
 area sample
 state { x: Int(min: 0, max: 1) = 0 }
 action alive() because "Reachable action." {
@@ -197,7 +197,7 @@ action dead_one() because "Impossible precondition." {
   });
 
   test('E407: detects dangling entity reference after destroy and refinement violation', () => {
-    const dangling = checkSource(`canon 0.5
+    const dangling = checkSource(`canon 0.6
 area sample
 entity Box bound 2 {
   var label: String
@@ -221,7 +221,7 @@ example "leaves dangling pointer" because "Destroying pinned entity violates E40
 `);
     expect(dangling.diagnostics.some((d) => d.code === 'E407')).toBe(true);
 
-    const refErr = checkSource(`canon 0.5
+    const refErr = checkSource(`canon 0.6
 area sample
 type PosInt = Int where self > 0
 state { n: PosInt = 1 }
@@ -237,7 +237,7 @@ example "negative fails PosInt" because "Triggers E407 on state update." {
   });
 
   test('§6.1 step order: refusal succeeds even at full bound B, and multi-create preserves let order', () => {
-    const src = `canon 0.5
+    const src = `canon 0.6
 area sample
 enum Code = dup
 entity Slot bound 2 {
@@ -265,7 +265,7 @@ example "refuses at full pool bound" because "Refusal precedes capacity guard at
 
 describe('Phase 4 TS Oracle Codegen & Execution', () => {
   test('keeps rule exports distinct, rejects dangling nested returns, and respects refined law domains', async () => {
-    const checked = checkSource(`canon 0.5
+    const checked = checkSource(`canon 0.6
 area sample
 type Enabled = Bool where self == true
 type Allowed = Enabled where true
@@ -431,7 +431,7 @@ law only_enabled [reachable] because "All Allowed values are true." {
   }, 15_000);
 
   test('temporal once/historically registers, two-pass @label diagnosis, duplicate write, multi-create & §8.1 helpers', async () => {
-    const spec = `canon 0.5
+    const spec = `canon 0.6
 area temporal_diag
 
 enum Code = full
@@ -567,7 +567,7 @@ law sticky_hist [reachable]
 
 describe('Phase 4 reviewer regression checks', () => {
   test('Bug 1–3: non-alpha enum set pattern, String content vs dangling ref, canonEq/canonSort string vs handle', async () => {
-    const spec = `canon 0.5
+    const spec = `canon 0.6
 area bug123
 
 enum NonAlpha = zed | alpha
@@ -631,7 +631,7 @@ action drop_row(r: Row) because "Destroys a Row without tainting String fields o
   }, 15_000);
 
   test('Bug 4: dynamic refinement checks run on typed let and return in both runtime and generated TS oracle', async () => {
-    const badLetRuntime = checkSource(`canon 0.5
+    const badLetRuntime = checkSource(`canon 0.6
 area bug4let
 type PosInt = Int where self > 0
 action do_bad_let() -> Int because "Typed let violates PosInt." {
@@ -645,7 +645,7 @@ example "catches let refinement" because "Should fail with E407." {
 `, 'bug4let.canon');
     expect(badLetRuntime.diagnostics.some((d) => d.code === 'E407')).toBe(true);
 
-    const badRetRuntime = checkSource(`canon 0.5
+    const badRetRuntime = checkSource(`canon 0.6
 area bug4ret
 type PosInt = Int where self > 0
 action bad_return() -> PosInt because "Return violates PosInt." {
@@ -658,7 +658,7 @@ example "catches return refinement" because "Should fail with E407." {
 `, 'bug4ret.canon');
     expect(badRetRuntime.diagnostics.some((d) => d.code === 'E407')).toBe(true);
 
-    const oracleSpec = checkSource(`canon 0.5
+    const oracleSpec = checkSource(`canon 0.6
 area bug4oracle
 type PosInt = Int where self > 0
 rule rule_bad_let() -> Int because "Inner let refinement check." =
@@ -699,7 +699,7 @@ action act_bad_ret(flag: Bool) -> PosInt because "Action return refinement check
   }, 15_000);
 
   test('Bug 5 & Bug 6: rejects non-closed once/historically (E213) and handles multi-arg unions in checkDeadActions', async () => {
-    const openTemporal = checkSource(`canon 0.5
+    const openTemporal = checkSource(`canon 0.6
 area bug5open
 entity Job bound 2 {
   var done: Bool
@@ -715,7 +715,7 @@ law bad_open [reachable] because "Uses free quantifier var j inside once()." {
 `, 'bug5open.canon');
     expect(openTemporal.diagnostics.some((d) => d.code === 'E213')).toBe(true);
 
-    const closedAndMultiArg = checkSource(`canon 0.5
+    const closedAndMultiArg = checkSource(`canon 0.6
 area bug56
 type Pair = pair(Int, Bool) | none_pair
 entity Job bound 2 {
@@ -746,7 +746,7 @@ law closed_quant [reachable] because "Quantifies inside once() so state formula 
 
 describe('Full-repo Audit Phase 3–4 HIGH fixes (#21, #23–#30)', () => {
   test('#21, #23, #24: given EvalAbortError -> E401, errored actions not E405, 8-enum action reachable, and W411 on binds fn example', () => {
-    const spec = `canon 0.5
+    const spec = `canon 0.6
 area rt_audit
   binds fn ext(x: Int) -> Int = "./ext.ts"::ext
 
@@ -788,7 +788,7 @@ example "uses binds fn emits W411" because "Must warn instead of silently passin
   });
 
   test('#25–#30: nested Option<Option<Int>>/Option<Unit>, declaration-order & string ordering, reachable Int law, identifier collisions, == bounds, and entity arbitraries', async () => {
-    const spec = `canon 0.5
+    const spec = `canon 0.6
 area cg_audit
 
 enum Kind = second | first
@@ -891,7 +891,7 @@ law falsifiable_int [reachable] because "Must evaluate unenumerable Int quantifi
 
 describe('Codegen HIGH #1–#5 & MEDIUM fixes', () => {
   test('HIGH #1, #2, #4, #5 & MEDIUMs: unsat Int law, unwrap_or(none, ...), unrefined aliases + Extract, branded Option compare, empty pool arbActionCall, atom defaults, create/let refinements', async () => {
-    const spec = `canon 0.5
+    const spec = `canon 0.6
 area cg_fixes
 
 enum Color = red | blue
@@ -1054,7 +1054,7 @@ law unsat_domain_no_hang [reachable]
   }, 15_000);
 
   test('HIGH #3: unenumerable [reachable] law body exceptions propagate instead of passing vacuously', async () => {
-    const spec = `canon 0.5
+    const spec = `canon 0.6
 area cg_divzero
 
 law div_zero_in_body [reachable]
@@ -1083,7 +1083,7 @@ law div_zero_in_body [reachable]
   }, 15_000);
 
   test('HIGH #1 & MEDIUM #4, #5, #6: nested option inference, transitive cross-area calls, nested temporal, and permutation laws', async () => {
-    const libSpec = `canon 0.5
+    const libSpec = `canon 0.6
 area lib
 
 enum Tier = low | high
@@ -1107,7 +1107,7 @@ rule pub_fn(n: Int, flag: Bool) -> Int
   = let s: PosScore = if flag then 4 else 3; let t = Tag { tier: if flag then high else low, score: s }; helper_tag(t) + n
 `;
 
-    const appSpec = `canon 0.5
+    const appSpec = `canon 0.6
 area app
 use lib::pub_fn
 
@@ -1215,7 +1215,7 @@ law perm_inv [reachable]
   }, 15_000);
 
   test('MEDIUM #6: permutation quantifier falsifies order-dependent property', async () => {
-    const spec = `canon 0.5
+    const spec = `canon 0.6
 area perm_fail
 
 state {

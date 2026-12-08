@@ -14,7 +14,7 @@ describe('canon.toml config parser', () => {
     const raw = `
 # Project settings
 [project]
-spec_version = "0.5"
+spec_version = "0.6"
 specs_dir = "specs"
 gen_dir = "tests/.canon-gen"
 target = "ts"
@@ -61,7 +61,7 @@ max_hook_output_lines = 30
 
     const cfg = parseCanonConfig(raw);
     expect(cfg.project).toEqual({
-      spec_version: '0.5',
+      spec_version: '0.6',
       specs_dir: 'specs',
       gen_dir: 'tests/.canon-gen',
       target: 'ts',

@@ -1,9 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   KEYWORD_LIST,
-  KEYWORD_LIST_V06_ADDITIONS,
   KEYWORDS,
-  KEYWORDS_V06,
   checkProgram,
   diffPrograms,
   format,
@@ -20,15 +18,10 @@ function checkSingle(src: string, file = 'sample.canon') {
   return { parsed, diags: [...parsed.diagnostics, ...checked.diagnostics] };
 }
 
-describe('Canon v0.6 Spine: Version-Gated Keywords & codec Header', () => {
-  test('v0.5 keywords remain exactly 100 and v0.6 adds 14 keywords only for canon 0.6', () => {
-    expect(KEYWORD_LIST.length).toBe(100);
-    expect(KEYWORDS.size).toBe(100);
-    expect(KEYWORD_LIST_V06_ADDITIONS.length).toBe(14);
-    expect(KEYWORDS_V06.size).toBe(114);
-
-    const v05 = lex('canon 0.5\narea a\nrule query() -> Bool because "Ok." = true\n', 'a.canon');
-    expect(v05.tokens.find((t) => t.text === 'query')?.kind).toBe('ident');
+describe('Canon v0.6 Spine: Keywords & codec Header', () => {
+  test('canon 0.6 defines 114 hard-reserved keywords including v0.6 additions', () => {
+    expect(KEYWORD_LIST.length).toBe(114);
+    expect(KEYWORDS.size).toBe(114);
 
     const v06 = lex('canon 0.6\narea a\nrule f() -> Bool because "Ok." = true\n', 'a.canon');
     expect(v06.tokens[0]?.kind).toBe('kw');
@@ -36,16 +29,7 @@ describe('Canon v0.6 Spine: Version-Gated Keywords & codec Header', () => {
     expect(v06Query.tokens.find((t) => t.text === 'query')?.kind).toBe('kw');
   });
 
-  test('codec with { ... } parses & formats idempotently in canon 0.6 and fails E103 in canon 0.5', () => {
-    const v05Bad = `canon 0.5
-area sample
-  codec with {
-    field_case: "camel",
-  }
-`;
-    const r05 = checkSingle(v05Bad);
-    expect(r05.diags.some((d) => d.code === 'E103')).toBe(true);
-
+  test('codec with { ... } parses & formats idempotently in canon 0.6', () => {
     const v06Good = `canon 0.6
 
 area sample
@@ -66,8 +50,9 @@ enum Flag = a | b
 });
 
 describe('Unit 6G: Maranget Symbolic Pattern-Matrix Decision Engine', () => {
-  test('Set<Enum> with 9 members is rejected in canon 0.5 (E301) and accepted in canon 0.6', () => {
-    const body = `area ops
+  test('Set<Enum> with 9 members (<= 12) is accepted symbolically', () => {
+    const body = `canon 0.6
+area ops
 enum ClaimOp = op1 | op2 | op3 | op4 | op5 | op6 | op7 | op8 | op9
 grid allow_empty(s: Set<ClaimOp>, flag: Bool) -> Bool
   because "Allow 9-element set parameter in v0.6 grid."
@@ -77,10 +62,7 @@ grid allow_empty(s: Set<ClaimOp>, flag: Bool) -> Bool
   | _ | false | => false |
 }
 `;
-    const r05 = checkSingle(`canon 0.5\n${body}`);
-    expect(r05.diags.some((d) => d.code === 'E301')).toBe(true);
-
-    const r06 = checkSingle(`canon 0.6\n${body}`);
+    const r06 = checkSingle(body);
     expect(r06.diags).toEqual([]);
   });
 
@@ -131,17 +113,15 @@ grid route(ops: Set<Op9>, roles: Set<Role8>, kind: Kind10) -> Bool
     const cleanRes = checkSingle(cleanSrc);
     expect(cleanRes.diags).toEqual([]);
 
-    const deadSrc = `${header}
-grid route(ops: Set<Op9>, roles: Set<Role8>, kind: Kind10) -> Bool
-  because "Dead row detection."
-{
-  | ops | roles | kind | => out |
-  | _ | _ | k1 | => true |
-  | { o1 } | _ | k1 | => true |
-  | _ | _ | k2, k3, k4, k5, k6, k7, k8, k9, k10 | => false |
-}
+    const deadMatchSrc = `${header}
+rule dead_arm(ops: Set<Op9>) -> Bool
+  because "Dead shadowed arm detection in priority match."
+  = match by priority ops {
+    | _ => true
+    | { o1 } => false
+  }
 `;
-    const deadRes = checkSingle(deadSrc);
+    const deadRes = checkSingle(deadMatchSrc);
     expect(deadRes.diags.some((d) => d.code === 'E304')).toBe(true);
   });
 
