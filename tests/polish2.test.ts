@@ -489,8 +489,14 @@ describe('Polish Wave 2 — §5 CLI & Packaging Polish', () => {
   });
 
   test('VERSION matches package.json and Node 22+ createRequire loads dist/cli/index.js without side effects', () => {
-    const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { version: string };
+    const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as {
+      version: string;
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
     expect(VERSION).toBe(pkg.version);
+    expect(pkg.dependencies?.['fast-check']).toBeDefined();
+    expect(pkg.devDependencies?.['fast-check']).toBeUndefined();
 
     const script = [
       "import { createRequire } from 'node:module';",

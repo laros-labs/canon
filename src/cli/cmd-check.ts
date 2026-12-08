@@ -35,16 +35,27 @@ export async function loadTargetPlugin(
 ): Promise<{ readonly ok: true; readonly plugin: CanonTargetPlugin } | { readonly ok: false; readonly error: string }> {
   let registry: TargetRegistry;
   try {
-    const mod = await import('../targets/ts/index.ts');
+    const mod = await import('../targets/ts/plugin.ts');
     registry = mod.createDefaultTargetRegistry();
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     const code = (err as { code?: unknown })?.code;
-    if (code === 'ERR_MODULE_NOT_FOUND' || msg.includes('typescript')) {
+    if (msg.includes('typescript')) {
       return {
         ok: false,
         error:
           'Target analysis requires "typescript" to be installed (npm install -D typescript).',
+      };
+    }
+    if (code === 'ERR_MODULE_NOT_FOUND') {
+      const missingMatch = /Cannot find package ['"]([^'"]+)['"]/.exec(msg);
+      const pkg = missingMatch?.[1];
+      return {
+        ok: false,
+        error:
+          pkg !== undefined
+            ? `Failed to load target plugin: missing package "${pkg}" (${msg}).`
+            : `Failed to load target plugin: ${msg}`,
       };
     }
     return { ok: false, error: `Failed to load target plugin: ${msg}` };
