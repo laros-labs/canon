@@ -13,6 +13,7 @@ import {
   type QueryCallLike,
 } from '../../core/adapter-step.ts';
 import type { AreaRunnerContext, LoadedBoundAdapter, SuiteRunSummary } from './runner-types.ts';
+import { buildAdaptiveCandidateBatchArb, pickFirstEnabledCall } from './example-seeds.ts';
 import {
   adapterErrorToDiagnostic,
   expectedStateProjection,
@@ -28,6 +29,7 @@ interface TwinModel {
   stateR: OracleStateLike;
   statesAligned: boolean;
   readonly trace: string[];
+  stepsExecuted: number;
 }
 
 interface TwinSystem {
@@ -121,6 +123,9 @@ export async function runTwinAdapterTests(
   );
   const allowEnv = left.adapter.supportsEnvActions === true && right.adapter.supportsEnvActions === true;
   const hasActions = hasRunnableActionKind(oracle, allowEnv);
+  const runnableActions = Object.entries(oracle.ACTION_META)
+    .filter(([, meta]) => allowEnv || !meta.isEnv)
+    .map(([name]) => name);
 
   const diagnostics = [];
   const crashes: string[] = [];
@@ -137,27 +142,33 @@ export async function runTwinAdapterTests(
           const callArb = hasActions
             ? rawCallArb.filter((c) => allowEnv || !(oracle.ACTION_META[c.action]?.isEnv === true))
             : null;
-          const cmdArb: fc.Arbitrary<fc.AsyncCommand<TwinModel, TwinSystem, false>> = callArb === null
+          const batchArb = callArb !== null
+            ? buildAdaptiveCandidateBatchArb(oracle, tpl, runnableActions, callArb)
+            : null;
+          const cmdArb: fc.Arbitrary<fc.AsyncCommand<TwinModel, TwinSystem, false>> = batchArb === null
             ? fc.constant({
                 check: () => false,
                 run: async () => {},
                 toString: () => 'noop',
               })
-            : callArb.map((call): fc.AsyncCommand<TwinModel, TwinSystem, false> => ({
-                check: (m) => {
-                  const callL = resolveActionCallForState(call, m.stateL, area, program, oracle.canonEq);
-                  if (m.statesAligned) return oracle.canRunAction(m.stateL, callL);
-                  const callR = resolveActionCallForState(call, m.stateR, area, program, oracle.canonEq);
-                  return (
-                    oracle.canonEq(callL, callR) &&
-                    oracle.canRunAction(m.stateL, callL) &&
-                    oracle.canRunAction(m.stateR, callR)
-                  );
-                },
-                run: async (m, sys) => {
-                  try {
-                    const effCall = resolveActionCallForState(call, m.stateL, area, program, oracle.canonEq);
-                    m.trace.push(oracle.serializeCanonJson(effCall));
+            : batchArb.map((batch): fc.AsyncCommand<TwinModel, TwinSystem, false> => {
+                let chosenLabel = 'twinStep(...)';
+                return {
+                  check: (m) => {
+                    if (m.stepsExecuted >= maxSteps) return false;
+                    const callL = pickFirstEnabledCall(batch.calls, batch.offset, m.stateL, area, program, oracle);
+                    if (callL === null) return false;
+                    if (m.statesAligned) return true;
+                    const callR = resolveActionCallForState(callL, m.stateR, area, program, oracle.canonEq);
+                    return oracle.canonEq(callL, callR) && oracle.canRunAction(m.stateR, callR);
+                  },
+                  run: async (m, sys) => {
+                    try {
+                      const effCall = pickFirstEnabledCall(batch.calls, batch.offset, m.stateL, area, program, oracle);
+                      if (effCall === null) return;
+                      chosenLabel = `${effCall.action}(${oracle.serializeCanonJson(effCall.args)})`;
+                      m.stepsExecuted++;
+                      m.trace.push(oracle.serializeCanonJson(effCall));
                     const traceHint = `Twin trace (${left.adapter.name} vs ${right.adapter.name}): ${m.trace.join(' -> ')}`;
                     const stepL = await executeVerifiedAdapterStep({
                       oracle,
@@ -223,11 +234,14 @@ export async function runTwinAdapterTests(
                     throw innerErr;
                   }
                 },
-                toString: () => `${call.action}(${oracle.serializeCanonJson(call.args)})`,
-              }));
+                  toString: () => chosenLabel,
+                };
+              });
           return fc.tuple(
             fc.constant(world),
-            hasActions && maxSteps > 0 ? fc.commands([cmdArb], { maxCommands: maxSteps }) : fc.constant([]),
+            hasActions && maxSteps > 0
+              ? fc.commands([cmdArb], { maxCommands: Math.max(maxSteps * 2, 24), size: 'max' })
+              : fc.constant([]),
           );
         }),
         async ([world, cmds]) => {
@@ -243,7 +257,7 @@ export async function runTwinAdapterTests(
             initRDone = true;
             handlesR.finalizeInit(world);
 
-            const model: TwinModel = { stateL: world, stateR: world, statesAligned: true, trace: [] };
+            const model: TwinModel = { stateL: world, stateR: world, statesAligned: true, trace: [], stepsExecuted: 0 };
             const sys: TwinSystem = { driverL, driverR, handlesL, handlesR };
             await fc.asyncModelRun(() => ({ model, real: sys }), cmds);
           } catch (innerErr) {

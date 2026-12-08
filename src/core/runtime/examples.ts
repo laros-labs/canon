@@ -28,11 +28,17 @@ export interface VerifyExampleOptions {
   readonly draft?: boolean;
 }
 
+export interface ExecutedExampleStep {
+  readonly action: string;
+  readonly argVals: readonly CanonValue[];
+}
+
 export interface SingleExampleTraceResult {
   readonly ok: boolean;
   readonly skippedW411: boolean;
   readonly hasCustomSetup: boolean;
   readonly executedActions: readonly string[];
+  readonly executedSteps?: readonly ExecutedExampleStep[];
   readonly reachableStates: readonly RuntimeState[];
   readonly validStates?: readonly RuntimeState[];
 }
@@ -43,6 +49,7 @@ export interface ExampleSeedInfo {
   readonly allValidStates: readonly RuntimeState[];
   readonly exampleProvenActions: ReadonlySet<string>;
   readonly executedExamples: readonly string[];
+  readonly exampleActionTraces?: readonly (readonly ExecutedExampleStep[])[];
 }
 
 function warnSkippedExample(diags: Diagnostic[], area: AreaEnv, ex: IrExample): void {
@@ -236,6 +243,7 @@ export function verifySingleExample(
 
   let curState = state;
   const executedActions: string[] = [];
+  const executedSteps: ExecutedExampleStep[] = [];
   const reachableStates: RuntimeState[] = [];
   const validStates: RuntimeState[] = [curState];
   const temporalMem = initExampleTemporalMemory(curState, irArea, area, program, callExt);
@@ -286,6 +294,7 @@ export function verifySingleExample(
       if (callEntry.kind === 'action' && callEntry.area === area.areaName) {
         executedActions.push(callEntry.name);
         if (res.status === 'ok') {
+          executedSteps.push({ action: callEntry.name, argVals });
           validStates.push(res.nextState);
           if (!hasCustomSetup) reachableStates.push(res.nextState);
         }
@@ -339,6 +348,7 @@ export function verifySingleExample(
     skippedW411: false,
     hasCustomSetup,
     executedActions: ok ? executedActions : [],
+    executedSteps: ok && !hasCustomSetup ? executedSteps : [],
     reachableStates: ok && !hasCustomSetup ? reachableStates : [],
     validStates: ok ? validStates : [],
   };
@@ -358,6 +368,7 @@ export function verifyExamples(
   const allValidStates: RuntimeState[] = [];
   const exampleProvenActions = new Set<string>();
   const executedExamples: string[] = [];
+  const exampleActionTraces: (readonly ExecutedExampleStep[])[] = [];
 
   for (const ex of irArea.examples) {
     if (options?.onlyExampleNames !== undefined && !options.onlyExampleNames.has(ex.name)) continue;
@@ -365,13 +376,16 @@ export function verifyExamples(
     if (!tr.skippedW411) executedExamples.push(ex.name);
     if (tr.validStates !== undefined && tr.validStates.length > 0) allValidStates.push(...tr.validStates);
     if (!tr.ok) continue;
+    if (!tr.hasCustomSetup && tr.executedSteps !== undefined && tr.executedSteps.length > 0) {
+      exampleActionTraces.push(tr.executedSteps);
+    }
     for (const a of tr.executedActions) {
       exampleProvenActions.add(a);
       if (!tr.hasCustomSetup) s0ReachableActions.add(a);
     }
     if (!tr.hasCustomSetup) s0ReachableStates.push(...tr.reachableStates);
   }
-  return { s0ReachableActions, s0ReachableStates, allValidStates, exampleProvenActions, executedExamples };
+  return { s0ReachableActions, s0ReachableStates, allValidStates, exampleProvenActions, executedExamples, exampleActionTraces };
 }
 
 export const verifyAreaExamples = verifyExamples;

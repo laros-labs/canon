@@ -33,6 +33,8 @@ enum SchemaCheckResult = schema_ok | schema_uninspected | missing_binding_e501 |
 
 enum TestBindsLawDisposition = run_pure_oracle_law | run_bound_law | skip_failed_bind_e501
 
+enum StepScheduleVerdict = replay_example_prefix | run_enabled_candidate | stop_step_budget
+
 record CodeSurface {
   exports: Set<String>
   types: Set<String>
@@ -169,6 +171,16 @@ grid test_binds_law_policy(uses_external_fn: Bool, bind_load_failed: Bool) -> Te
   | true             | true             | => skip_failed_bind_e501 |
 }
 
+grid adaptive_step_verdict(within_step_budget: Bool, has_example_prefix_step: Bool, has_enabled_candidate: Bool) -> StepScheduleVerdict
+  because "Stateful and oracle fuzzers replay passing example trace prefixes and select from currently enabled candidates instead of wasting step budget on rejected actions."
+{
+  | within_step_budget | has_example_prefix_step | has_enabled_candidate | => schedule              |
+  | false              | _                       | _                     | => stop_step_budget      |
+  | true               | true                    | _                     | => replay_example_prefix |
+  | true               | false                   | true                  | => run_enabled_candidate |
+  | true               | false                   | false                 | => stop_step_budget      |
+}
+
 law ast_skeleton_identifies_renamed_clone [pure]
   because "The TypeScript AST skeleton profiler detects renamed identical functions with 100 percent similarity."
 {
@@ -240,4 +252,13 @@ example "code surface lists added exports, types, and tables"
   expect clone_finding_severity(true, true, true) == none
   expect test_binds_law_policy(true, true) == skip_failed_bind_e501
   expect test_binds_law_policy(true, false) == run_bound_law
+}
+
+example "adaptive command scheduling and example trace seeding prevent step starvation"
+  because "Example trace seeding and enabled-candidate selection reach deep multi-entity states without starving."
+{
+  expect adaptive_step_verdict(false, true, true) == stop_step_budget
+  expect adaptive_step_verdict(true, true, false) == replay_example_prefix
+  expect adaptive_step_verdict(true, false, true) == run_enabled_candidate
+  expect adaptive_step_verdict(true, false, false) == stop_step_budget
 }

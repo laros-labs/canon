@@ -84,6 +84,7 @@ export interface OracleModuleLike {
   checkPureLaws(options?: LawCheckOptions): LawFailureLike | null;
   checkAnyLaws(states: readonly OracleStateLike[], options?: LawCheckOptions): LawFailureLike | null;
   arbActionCall(state: OracleStateLike): unknown;
+  readonly arbActionByName?: Readonly<Record<string, (state: OracleStateLike) => unknown>>;
   arbQueryCall?(state: OracleStateLike): unknown;
   arbValidWorld(bounds?: Partial<Record<string, number>>): unknown;
   canonEq(a: unknown, b: unknown): boolean;

@@ -8,6 +8,7 @@ import {
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
 import type { AreaRunnerContext } from './runner-types.ts';
+import { collectAreaExampleSeeds } from './example-seeds.ts';
 import { resolveEffectiveSeed, safeSample } from './runner-utils.ts';
 
 function isHoleError(err: unknown): boolean {
@@ -43,7 +44,9 @@ export function runUnboundReachableOracleLaws(params: {
   const effSeed = seed ?? resolveEffectiveSeed(ctx.cliSeed, undefined, config.verification.fc_seed);
   const maxSteps = Math.max(1, config.verification.fc_max_steps);
   const worldArb = oracle.arbValidWorld() as fc.Arbitrary<OracleStateLike>;
-  const worlds = safeSample(worldArb, Math.max(1, numRuns), effSeed);
+  const sampledWorlds = safeSample(worldArb, Math.max(1, numRuns), effSeed);
+  const { states: exampleStates } = collectAreaExampleSeeds(area, program, oracle, true, sampledWorlds);
+  const worlds = [...exampleStates, ...sampledWorlds];
   let abortedOnError = false;
 
   for (let wIdx = 0; wIdx < worlds.length; wIdx++) {
@@ -77,25 +80,58 @@ export function runUnboundReachableOracleLaws(params: {
 
     if (irArea.actions.length === 0) continue;
 
-    const template = buildFullPoolTemplateState(world, maxSteps);
-    let rawCalls: ActionCallLike[] = [];
-    try {
-      const callArb = oracle.arbActionCall(template) as fc.Arbitrary<ActionCallLike>;
-      rawCalls = safeSample(callArb, Math.max(maxSteps * 5, 40), (effSeed + 958 + wIdx) | 0);
-    } catch {
-      rawCalls = [];
-    }
-
     const trace: string[] = [];
-    let executed = 0;
-    for (const rawCall of rawCalls) {
-      if (executed >= maxSteps) break;
-      const effCall = resolveActionCallForState(rawCall, cur, area, program, oracle.canonEq);
-      if (!oracle.canRunAction(cur, effCall)) continue;
+    for (let st = 0; st < maxSteps && !abortedOnError; st++) {
+      const enabledByAction: ActionCallLike[] = [];
+      try {
+        if (oracle.arbActionByName !== undefined) {
+          const stepHash = (Math.imul((effSeed ^ (wIdx * 2654435761)) >>> 0, 1664525) + st * 1013904223) >>> 0;
+          for (const [ai, actName] of Object.keys(oracle.arbActionByName).entries()) {
+            const fn = oracle.arbActionByName[actName];
+            if (fn === undefined) continue;
+            try {
+              const sCands = safeSample(fn(cur) as fc.Arbitrary<ActionCallLike>, 3, (effSeed + wIdx * 131 + st * 17 + ai) | 0);
+              for (const rawCall of sCands) {
+                const mapped = resolveActionCallForState(rawCall, cur, area, program, oracle.canonEq);
+                if (oracle.canRunAction(cur, mapped)) {
+                  enabledByAction.push(mapped);
+                  break;
+                }
+              }
+            } catch {
+              // Empty entity/atom pool for this action in cur; skip cleanly.
+            }
+          }
+          if (enabledByAction.length > 1) {
+            const pickIdx = stepHash % enabledByAction.length;
+            const picked = enabledByAction.splice(pickIdx, 1)[0]!;
+            enabledByAction.unshift(picked);
+          }
+        } else {
+          const sCands = safeSample(oracle.arbActionCall(cur) as fc.Arbitrary<ActionCallLike>, 12, (effSeed + wIdx * 131 + st) | 0);
+          for (const rawCall of sCands) {
+            const mapped = resolveActionCallForState(rawCall, cur, area, program, oracle.canonEq);
+            if (oracle.canRunAction(cur, mapped)) { enabledByAction.push(mapped); break; }
+          }
+        }
+      } catch {
+        try {
+          const tpl = buildFullPoolTemplateState(cur, maxSteps);
+          const sCands = safeSample(oracle.arbActionCall(tpl) as fc.Arbitrary<ActionCallLike>, 12, (effSeed + wIdx * 131 + st) | 0);
+          for (const rawCall of sCands) {
+            const mapped = resolveActionCallForState(rawCall, cur, area, program, oracle.canonEq);
+            if (oracle.canRunAction(cur, mapped)) { enabledByAction.push(mapped); break; }
+          }
+        } catch {
+          // No callable actions in cur
+        }
+      }
+      const enabled = enabledByAction[0];
+      if (enabled === undefined) break;
+      const effCall = enabled;
       const stepLabel = `${effCall.action}(${oracle.serializeCanonJson(effCall.args)})`;
       try {
         const stepRes = oracle.stepAction(cur, effCall);
-        executed++;
         trace.push(stepLabel);
         const nextMem = oracle.advanceLawMemory(mem, stepRes.nextState);
         try {

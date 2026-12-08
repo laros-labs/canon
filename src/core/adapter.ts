@@ -144,7 +144,26 @@ function collectOracleAtoms(state: OracleStateLike): EntityHandle[] {
   return collectStateAndImported(state, 'atoms', collectAtomsFromRecord);
 }
 
-export function collectOracleLiveEntities(state: OracleStateLike): EntityHandle[] {
+export function collectOracleLiveEntities(
+  state: OracleStateLike,
+  scope: 'all' | 'local' | 'imported' = 'all',
+): EntityHandle[] {
+  if (scope === 'local') {
+    const out: EntityHandle[] = [];
+    collectLiveEntitiesFromRecord(state.entities, out);
+    return out;
+  }
+  if (scope === 'imported') {
+    const out: EntityHandle[] = [];
+    if (state.imported !== undefined && state.imported !== null && typeof state.imported === 'object') {
+      for (const dep of Object.values(state.imported)) {
+        if (dep !== null && typeof dep === 'object' && 'entities' in dep) {
+          collectLiveEntitiesFromRecord((dep as { entities?: unknown }).entities, out);
+        }
+      }
+    }
+    return out;
+  }
   return collectStateAndImported(state, 'entities', collectLiveEntitiesFromRecord);
 }
 
@@ -239,29 +258,28 @@ export class HandleTable {
     }
   }
 
+  private bindDefaultImportedEntities(oracleState: OracleStateLike): void {
+    let suffix = 1;
+    for (const eh of collectOracleLiveEntities(oracleState, 'imported')) {
+      if (this.specToReal.has(eh)) continue;
+      const kind = parseHandleKind(eh);
+      let realId: string = eh;
+      while (this.realToSpec.has(realKey(kind, realId))) {
+        realId = `${eh}__auto_${suffix++}`;
+      }
+      this.bind(eh, realId);
+    }
+  }
+
   finalizeInit(oracleState: OracleStateLike): void {
     this.bindDefaultAtoms(oracleState);
-    if (oracleState.imported !== undefined && oracleState.imported !== null && typeof oracleState.imported === 'object') {
-      const impEntities: EntityHandle[] = [];
-      for (const dep of Object.values(oracleState.imported)) {
-        if (dep !== null && typeof dep === 'object' && 'entities' in dep) {
-          collectLiveEntitiesFromRecord((dep as { entities?: unknown }).entities, impEntities);
-        }
-      }
-      for (const eh of impEntities) {
-        if (!this.specToReal.has(eh)) {
-          throw new AdapterDiagnosticError(
-            'E509',
-            `Imported entity handle "${eh}" was not bound via handles.bind during adapter.init.`,
-          );
-        }
-      }
-    }
+    this.bindDefaultImportedEntities(oracleState);
   }
 
   finalizeHydrate(oracleState: OracleStateLike): void {
     this.bindDefaultAtoms(oracleState);
-    for (const eh of collectOracleLiveEntities(oracleState)) {
+    this.bindDefaultImportedEntities(oracleState);
+    for (const eh of collectOracleLiveEntities(oracleState, 'local')) {
       if (!this.specToReal.has(eh)) {
         throw new AdapterDiagnosticError(
           'E509',

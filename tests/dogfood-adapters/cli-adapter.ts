@@ -78,9 +78,8 @@ async function withMutex<T>(d: CliDriver, fn: () => Promise<T>): Promise<T> {
 
 function seedImportedRegistry(imported: CliOracleState['imported'], handles: InitHandles, registry: EmitterRegistry): void {
   if (imported === undefined) return;
-  for (const [regH, row] of imported.canon_core.entities.RegisteredEmitter.entries()) {
+  for (const [, row] of imported.canon_core.entities.RegisteredEmitter.entries()) {
     const rid = handles.toReal(row.target_id);
-    if (handles.toSpec('RegisteredEmitter', rid) === undefined) handles.bind(regH, rid);
     const aliases = row.aliases.map((a) => handles.toReal(a));
     registry.register({ id: rid, aliases, emitArea: () => [] });
   }

@@ -16,6 +16,7 @@ import {
   subcommandUsage,
 } from './args.ts';
 import { runGovernanceVerify } from './governance.ts';
+import { expandExplicitSpecsWithWorkspaceDeps, type ParsedSpecEntry } from './test-selection.ts';
 import { collectWorkspaceTsFiles } from './workspace.ts';
 
 export function shouldRunTargetAnalysis(hasConfigFile: boolean, program: ProgramEnv): boolean {
@@ -97,19 +98,44 @@ export async function runCheck(args: readonly string[]): Promise<number> {
   const draft = flags.has('--draft');
 
   const allDiags: Diagnostic[] = [];
-  const parsedSpecs: CheckedFileInput[] = [];
+  const explicitEntries: ParsedSpecEntry[] = [];
   for (const file of targetFiles) {
     const src = contents.get(file)!;
     const { ast, diagnostics } = parse(src, file);
-    if (ast !== null) parsedSpecs.push({ file, ast });
+    explicitEntries.push({ file, ast, diagnostics });
     allDiags.push(...diagnostics);
+  }
+
+  let parsedSpecs: CheckedFileInput[];
+  let requestedAreas: ReadonlySet<string> | undefined;
+  if (prep.usedExplicitFiles && cfgRes.hasConfigFile) {
+    const exp = expandExplicitSpecsWithWorkspaceDeps({
+      explicitEntries,
+      contents,
+      explicitDiskPaths: prep.diskPaths ?? new Map<string, string>(),
+      workspaceRoot,
+      hasConfigFile: cfgRes.hasConfigFile,
+      specsDir: cfgRes.config.project.specs_dir,
+    });
+    parsedSpecs = [...exp.checkedSpecs];
+    requestedAreas = exp.requestedAreas;
+    allDiags.push(...exp.extraDiags);
+  } else {
+    parsedSpecs = explicitEntries
+      .filter((e): e is ParsedSpecEntry & { readonly ast: NonNullable<ParsedSpecEntry['ast']> } => e.ast !== null)
+      .map((e) => ({ file: e.file, ast: e.ast }));
   }
 
   const checkRes = checkProgram(parsedSpecs, {
     draft,
     strictImportsOnly: cfgRes.hasConfigFile && !prep.usedExplicitFiles,
   });
-  allDiags.push(...checkRes.diagnostics);
+  for (const d of checkRes.diagnostics) {
+    if (requestedAreas !== undefined && d.severity !== 'error' && d.area !== undefined && !requestedAreas.has(d.area)) {
+      continue;
+    }
+    allDiags.push(d);
+  }
 
   if (shouldRunTargetAnalysis(cfgRes.hasConfigFile, checkRes.program)) {
     const loaded = await loadTargetPlugin(cfgRes.config.project.target);

@@ -3,10 +3,8 @@ import { join, resolve } from 'node:path';
 import {
   checkProgram,
   formatDiagnosticsJson,
-  parse,
   parseCanonicalTraceJson,
   replayCanonicalTrace,
-  type CheckedFileInput,
   type Diagnostic,
   type WitnessFileInput,
 } from '../core/index.ts';
@@ -16,17 +14,12 @@ import {
   formatCliUsageError,
   hasHelpFlag,
   parseCliWithNodeUtil,
-  readFiles,
-  resolveExplicitDiskPath,
   subcommandUsage,
 } from './args.ts';
 import { loadTargetPlugin, shouldRunTargetAnalysis } from './cmd-check.ts';
 import { withWorkspaceLockSlot } from './lockdir-node.ts';
-import {
-  collectWorkspaceTsFiles,
-  discoverCanonFiles,
-  resolveCliWorkspaceConfig,
-} from './workspace.ts';
+import { loadAndSelectTestSpecs } from './test-selection.ts';
+import { collectWorkspaceTsFiles, resolveCliWorkspaceConfig } from './workspace.ts';
 
 function collectWitnessFiles(dirPath: string): { readonly witnesses: WitnessFileInput[] } | { readonly error: string } {
   if (!existsSync(dirPath)) {
@@ -95,7 +88,9 @@ export async function runTest(
   const parsed = parseCliWithNodeUtil('test', cfgRes.restArgs, {
     json: { type: 'boolean' },
     draft: { type: 'boolean' },
+    area: { type: 'string', multiple: true },
     adapter: { type: 'string', multiple: true },
+    all: { type: 'boolean' },
     runs: { type: 'string' },
     seed: { type: 'string' },
     concurrency: { type: 'boolean' },
@@ -105,6 +100,7 @@ export async function runTest(
 
   const json = parsed.values.json === true;
   const draft = parsed.values.draft === true;
+  const runAll = parsed.values.all === true;
   const concurrency = parsed.values.concurrency === true;
 
   let cliRuns: number | undefined;
@@ -126,6 +122,18 @@ export async function runTest(
       return 2;
     }
     cliSeed = n;
+  }
+
+  const selectedAreas: string[] = [];
+  const rawAreas = Array.isArray(parsed.values.area) ? parsed.values.area : [];
+  for (const val of rawAreas) {
+    if (typeof val !== 'string') continue;
+    const parts = val.split(',').map((s) => s.trim());
+    if (parts.some((p) => p.length === 0)) {
+      console.error(formatCliUsageError('test', '"--area" requires a non-empty area name'));
+      return 2;
+    }
+    selectedAreas.push(...parts);
   }
 
   const selectedAdapters: string[] = [];
@@ -152,42 +160,32 @@ export async function runTest(
   }
 
   const usedExplicitFiles = parsed.positionals.length > 0;
-  const targetFiles = usedExplicitFiles
-    ? parsed.positionals
-    : discoverCanonFiles(cfgRes.workspaceRoot, cfgRes.config.project.specs_dir);
-  if (targetFiles.length === 0) {
-    console.error(
-      !usedExplicitFiles && !cfgRes.hasConfigFile
-        ? formatCliUsageError('test', 'expected at least one file')
-        : `canon test: no .canon files found under "${cfgRes.config.project.specs_dir}"`,
-    );
-    return 2;
+  const sel = loadAndSelectTestSpecs({
+    explicitFiles: parsed.positionals,
+    selectedAreas,
+    selectedAdapters,
+    runAll,
+    cwd,
+    workspaceRoot: cfgRes.workspaceRoot,
+    hasConfigFile: cfgRes.hasConfigFile,
+    specsDir: cfgRes.config.project.specs_dir,
+  });
+  if (!sel.ok) {
+    if (sel.message.length > 0) console.error(sel.message);
+    return sel.exitCode;
   }
 
-  const filesBaseDir = usedExplicitFiles ? cwd : cfgRes.workspaceRoot;
-  const diskPaths = new Map<string, string>();
-  for (const file of targetFiles) {
-    const resolved = usedExplicitFiles
-      ? resolveExplicitDiskPath(file, cwd, cfgRes.workspaceRoot, cfgRes.hasConfigFile)
-      : resolve(cfgRes.workspaceRoot, file);
-    diskPaths.set(file, resolved);
-  }
-  const { contents, ok } = readFiles(targetFiles, filesBaseDir, diskPaths);
-  if (!ok) return 2;
-
-  const allDiags: Diagnostic[] = [];
-  const parsedSpecs: CheckedFileInput[] = [];
-  for (const file of targetFiles) {
-    const { ast, diagnostics } = parse(contents.get(file)!, file);
-    if (ast !== null) parsedSpecs.push({ file, ast });
-    allDiags.push(...diagnostics);
-  }
+  const { contents, parsedSpecs, activeAreaNames, isNarrowed } = sel;
+  const allDiags: Diagnostic[] = [...sel.parseDiags];
 
   const checkRes = checkProgram(parsedSpecs, {
     draft,
-    strictImportsOnly: cfgRes.hasConfigFile && !usedExplicitFiles,
+    strictImportsOnly: cfgRes.hasConfigFile && !usedExplicitFiles && !isNarrowed,
   });
-  allDiags.push(...checkRes.diagnostics);
+  for (const d of checkRes.diagnostics) {
+    if (isNarrowed && d.severity !== 'error' && d.area !== undefined && !activeAreaNames.has(d.area)) continue;
+    allDiags.push(d);
+  }
 
   if (shouldRunTargetAnalysis(cfgRes.hasConfigFile, checkRes.program)) {
     const loaded = await loadTargetPlugin(cfgRes.config.project.target);
@@ -255,6 +253,7 @@ export async function runTest(
       cfgRes.config.verification.max_parallel_slots,
       async () => {
         for (const area of checkRes.program.areaOrder) {
+          if (!activeAreaNames.has(area.areaName)) continue;
           const { oraclePath, oracle } = await writeAndLoadAreaOracle(
             area,
             checkRes.program,
@@ -356,7 +355,7 @@ export async function runTest(
       console.error(`canon test crash: ${c}`);
     }
     if (crashes.length === 0 && !allDiags.some((d) => d.severity === 'error')) {
-      console.log(`canon test: ${checkRes.program.areaOrder.length} area(s), ${totalRuns} run(s) ok`);
+      console.log(`canon test: ${activeAreaNames.size} area(s), ${totalRuns} run(s) ok`);
     }
   }
 

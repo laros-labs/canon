@@ -216,6 +216,29 @@ rule example_step_blocks_cli(verdict: ExampleStepVerdict) -> Bool
   because "Only error-severity example verdicts fail CLI check or test; W414 draft holes and W411 skips remain non-blocking warnings."
   = example_verdict_severity(verdict) == some(error)
 
+rule single_file_loads_transitive_deps(has_config_file: Bool, used_explicit_files: Bool, has_use_or_reads: Bool) -> Bool
+  because "When canon.toml exists, single-file check and test invocations load transitive use and reads dependencies from specs_dir."
+  = has_config_file and used_explicit_files and has_use_or_reads
+
+grid should_test_area(in_requested_files: Bool, has_area_filter: Bool, matches_area_filter: Bool, has_adapter_filter: Bool, run_all_flag: Bool, area_declares_adapter: Bool) -> Bool
+  because "canon test filters areas by explicit file/area selection and scopes --adapter runs to matching adapter areas unless --all is passed."
+{
+  | in_requested_files | has_area_filter | matches_area_filter | has_adapter_filter | run_all_flag | area_declares_adapter | => run_area |
+  | false              | _               | _                   | _                  | false        | _                     | => false    |
+  | false              | true            | false               | _                  | true         | _                     | => false    |
+  | true               | true            | false               | _                  | _            | _                     | => false    |
+  | true               | false           | _                   | false              | _            | _                     | => true     |
+  | true               | true            | true                | false              | _            | _                     | => true     |
+  | true               | false           | _                   | true               | true         | _                     | => true     |
+  | true               | true            | true                | true               | true         | _                     | => true     |
+  | false              | false           | _                   | _                  | true         | _                     | => true     |
+  | false              | true            | true                | _                  | true         | _                     | => true     |
+  | true               | false           | _                   | true               | false        | true                  | => true     |
+  | true               | true            | true                | true               | false        | true                  | => true     |
+  | true               | false           | _                   | true               | false        | false                 | => false    |
+  | true               | true            | true                | true               | false        | false                 | => false    |
+}
+
 grid test_exit_code(usage_valid: Bool, runtime_crashed: Bool, has_errors: Bool) -> TestCliExitCode
   because "Invalid test CLI options exit 2, unexpected runtime crashes exit 3, test/spec failures exit 1, and clean runs exit 0."
 {
@@ -450,4 +473,17 @@ example "canon test lockdir lifecycle seeds imported registry and verifies choos
   expect rem == 0
   step ok(pair) = acquire_pair(w1, w2)
   expect size(keys(pair)) == 2
+}
+
+example "single-file test loads transitive deps and --adapter scopes active areas"
+  because "Single-file cross-area tests load workspace dependencies and --adapter excludes unrelated areas unless --all is set."
+{
+  expect single_file_loads_transitive_deps(true, true, true)
+  expect not single_file_loads_transitive_deps(false, true, true)
+  expect not should_test_area(false, false, false, true, false, false)
+  expect should_test_area(true, false, false, true, false, true)
+  expect not should_test_area(true, false, false, true, false, false)
+  expect should_test_area(true, false, false, true, true, false)
+  expect should_test_area(true, true, true, false, false, false)
+  expect not should_test_area(true, true, false, false, false, false)
 }

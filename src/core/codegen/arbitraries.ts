@@ -247,6 +247,19 @@ export function emitCallArbitrary(
   lines.push(`  if (arbs.length === 0) throw new Error('No callable calls available in current state');`);
   lines.push('  return fc.oneof(...arbs);');
   lines.push('}');
+  if (fnName === 'arbActionCall') {
+    lines.push('');
+    lines.push(`export const arbActionByName: Readonly<Record<string, (state: AreaOracleState) => fc.Arbitrary<${callType}>>> = {`);
+    for (const cal of callables) {
+      const argEntries = cal.params.map((p) => `${p.name}: ${compileTypeArbitrary(p.type, baseCtx, 'state')}`).join(', ');
+      const argsArb = cal.params.length === 0 ? 'fc.constant({})' : `fc.record({ ${argEntries} })`;
+      const variantTs = `Extract<${callType}, { ${discriminator}: ${JSON.stringify(cal.name)} }>`;
+      const calArb = `fc.record<${variantTs}>({ ${discriminator}: fc.constant(${JSON.stringify(cal.name)} as const), args: ${argsArb} })`;
+      const paramName = hasIdentUsage(calArb, 'state') ? 'state' : '_state';
+      lines.push(`  ${JSON.stringify(cal.name)}: (${paramName}: AreaOracleState): fc.Arbitrary<${callType}> => ${calArb},`);
+    }
+    lines.push('};');
+  }
 }
 
 /** Emits `arbitraries`, `arbActionCall`, and `arbValidWorld` fast-check generators for `area`. */

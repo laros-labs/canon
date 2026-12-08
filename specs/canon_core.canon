@@ -262,6 +262,15 @@ grid handle_create_verdict(is_refused: Bool, has_creates: Bool, exact_queue_matc
   | false      | _           | true              | => handles_ok    |
 }
 
+grid imported_entity_handle_verdict(explicitly_bound: Bool, real_id_collides: Bool) -> HandleVerifyOutcome
+  because "Untouched reads imported entity handles auto-bind cleanly to default handles without throwing E509 unless an explicit binding collides."
+{
+  | explicitly_bound | real_id_collides | => verdict       |
+  | false            | _                | => handles_ok    |
+  | true             | false            | => handles_ok    |
+  | true             | true             | => mismatch_e509 |
+}
+
 check check_alias_conflicts(self_id: TargetName, effective_aliases: Set<TargetName>) ! EmitterError
   because "Rejects overrides or updates whose effective aliases overlap another registered emitter's ID or alias set."
 {
@@ -451,4 +460,13 @@ example "pre-tool hook still blocks --no-verify when spec lock is unlocked"
   expect action_liveness_verdict(false, false) == dead_action_w412
   expect owns_specificity_score(10, exact_file_pat) > owns_specificity_score(10, glob_pat)
   expect owns_specificity_score(10, glob_pat) > owns_specificity_score(10, dir_prefix_pat)
+}
+
+example "untouched imported entity handles auto-bind cleanly without E509"
+  because "Adapters reading dependency areas only need handles.bind for handles they explicitly customize."
+{
+  expect imported_entity_handle_verdict(false, false) == handles_ok
+  expect imported_entity_handle_verdict(false, true) == handles_ok
+  expect imported_entity_handle_verdict(true, false) == handles_ok
+  expect imported_entity_handle_verdict(true, true) == mismatch_e509
 }
