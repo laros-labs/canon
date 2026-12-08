@@ -55,6 +55,7 @@ export async function runAdapterModelTests(
 
   const adapterCfg = config.verification.adapters[adapter.name] ?? config.verification.adapters[specName];
   const numRuns = cliRuns ?? adapterCfg?.fc_runs ?? config.verification.fc_runs;
+  const seed = ctx.cliSeed ?? adapterCfg?.fc_seed ?? config.verification.fc_seed ?? 42;
   const maxSteps = adapterCfg?.fc_max_steps ?? config.verification.fc_max_steps;
   const allowEnv = adapter.supportsEnvActions === true;
 
@@ -98,7 +99,7 @@ export async function runAdapterModelTests(
             if (active && adapter.teardown !== undefined) await adapter.teardown(driver);
           }
         }),
-        { numRuns },
+        { numRuns, seed },
       );
     } else {
       const scenarioArb = worldArb.chain((world) => {
@@ -214,7 +215,7 @@ export async function runAdapterModelTests(
             }
           }
         }),
-        { numRuns },
+        { numRuns, seed },
       );
     }
   } catch (err) {

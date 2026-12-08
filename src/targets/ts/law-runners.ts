@@ -67,7 +67,7 @@ async function runSchemaRuntimeChecks(
     const codecOpts = resolveEffectiveCodecOptions(config, area.header, clause);
     const arbFactory = oracle.arbitraries[targetName];
     const samples = arbFactory !== undefined
-      ? safeSample(arbFactory(baseState) as fc.Arbitrary<unknown>, Math.min(numRuns, 20), 42)
+      ? safeSample(arbFactory(baseState) as fc.Arbitrary<unknown>, Math.min(numRuns, 20), ctx.cliSeed ?? ctx.config.verification.fc_seed ?? 42)
       : [];
 
     try {
@@ -168,12 +168,13 @@ export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunS
   const { area, program, config, oracle } = ctx;
   const irArea = getOrLowerArea(area, program);
   const numRuns = ctx.cliRuns ?? config.verification.fc_runs;
+  const seed = ctx.cliSeed ?? config.verification.fc_seed ?? 42;
   const diagnostics: Diagnostic[] = [];
   const crashes: string[] = [];
   let testsRun = 0;
   const addTestRun = (): void => { testsRun++; };
 
-  const baseStates = synthesizeReachableStates(oracle, Math.max(4, numRuns), config.verification.fc_max_steps, true, 42);
+  const baseStates = synthesizeReachableStates(oracle, Math.max(4, numRuns), config.verification.fc_max_steps, true, seed);
   const baseState = baseStates[0] ?? oracle.createInitialState();
 
   await runSchemaRuntimeChecks(ctx, baseState, numRuns, diagnostics, crashes, addTestRun);
@@ -202,7 +203,7 @@ export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunS
 
   // [pure] laws (oracle-compiled + external binds_fn laws)
   const pureStats = { runs: 0 };
-  const pureFail = oracle.checkPureLaws({ numRuns, hits, stats: pureStats });
+  const pureFail = oracle.checkPureLaws({ numRuns, seed, hits, stats: pureStats });
   testsRun += pureStats.runs;
   if (pureFail !== null) {
     diagnostics.push(
@@ -215,7 +216,7 @@ export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunS
       continue;
     }
     try {
-      await evaluateExternalOrHyperLaw({ law, ctx, states: [baseState], hits, callExternalFn, numRuns, addTestRun });
+      await evaluateExternalOrHyperLaw({ law, ctx, states: [baseState], hits, callExternalFn, numRuns, seed, addTestRun });
     } catch (err) {
       const adErr = extractAdapterError(err);
       if (adErr !== null) diagnostics.push(adapterErrorToDiagnostic(adErr, area));
@@ -228,7 +229,7 @@ export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunS
   if (untargetedAny.length > 0 && baseStates.length > 0) {
     for (const l of untargetedAny) runnableAnyLaws.add(l.name);
     const anyStats = { runs: 0 };
-    const anyFail = oracle.checkAnyLaws(baseStates, { numRuns, hits, stats: anyStats });
+    const anyFail = oracle.checkAnyLaws(baseStates, { numRuns, seed, hits, stats: anyStats });
     testsRun += anyStats.runs;
     if (anyFail !== null) {
       diagnostics.push(
@@ -241,7 +242,7 @@ export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunS
         continue;
       }
       try {
-        await evaluateExternalOrHyperLaw({ law, ctx, states: baseStates, hits, callExternalFn, numRuns, addTestRun });
+        await evaluateExternalOrHyperLaw({ law, ctx, states: baseStates, hits, callExternalFn, numRuns, seed, addTestRun });
       } catch (err) {
         const adErr = extractAdapterError(err);
         if (adErr !== null) diagnostics.push(adapterErrorToDiagnostic(adErr, area));
@@ -267,7 +268,7 @@ export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunS
   }
 
   if (ctx.boundAdapters.length === 0) {
-    runUnboundReachableOracleLaws({ ctx, hits, numRuns, diagnostics, crashes, addTestRun });
+    runUnboundReachableOracleLaws({ ctx, hits, numRuns, seed, diagnostics, crashes, addTestRun });
   }
 
   // W406 VacuousLaw on conditional [pure] and runnable [any] laws

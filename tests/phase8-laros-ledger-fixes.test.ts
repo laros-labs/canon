@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import * as fc from 'fast-check';
@@ -462,6 +462,107 @@ example "bulk upgrade rewrites matching vault entries"
       const testRes = runCli(dir, ['test', '--json']);
       expect(testRes.status).toBe(0);
       expect(JSON.parse(testRes.stdout)).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('6. fast-check adapter and law runs are deterministically seeded by default (42), fc_seed, and --seed', () => {
+    const spec = `canon 0.6
+
+area counter
+  binds adapter counter_live = "../src/counter.ts"::counterAdapter
+
+type SmallDelta = Int where self >= 1 and self <= 50
+
+state {
+  count: Int = 0
+}
+
+invariant nonneg
+  because "Count never drops below zero."
+  { state.count >= 0 }
+
+action add(delta: SmallDelta) -> Int
+  because "Adds delta."
+{
+  let nxt = state.count + delta
+  state.count := nxt
+  return nxt
+}
+
+action sub(delta: SmallDelta) -> Int
+  because "Subtracts delta when available."
+{
+  let nxt = if state.count >= delta then state.count - delta else state.count
+  state.count := nxt
+  return nxt
+}
+
+example "add then sub stays balanced"
+  because "Deterministic example trace."
+{
+  step a = add(10)
+  step b = sub(4)
+  expect a == 10 and b == 6 and state.count == 6
+}
+`;
+    const makeCfg = (extra = '') =>
+      `[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n[verification]\nfc_runs = 12\nfc_max_steps = 5\n${extra}`;
+
+    const dir = makeWorkspace({
+      'canon.toml': makeCfg(),
+      'specs/counter.canon': spec,
+      'src/counter.ts': '// placeholder\n',
+    });
+    const traceFile = join(dir, 'trace.log');
+    const adapterCode = `import { appendFileSync } from 'node:fs';
+const TRACE_FILE = ${JSON.stringify(traceFile)};
+export const counterAdapter = {
+  name: 'counter_live',
+  async init() {
+    appendFileSync(TRACE_FILE, 'init\\n', 'utf8');
+    return { count: 0n };
+  },
+  async step(drv: { count: bigint }, call: { action: string; args: { delta: bigint } }) {
+    appendFileSync(TRACE_FILE, call.action + ':' + String(call.args.delta) + '\\n', 'utf8');
+    if (call.action === 'add') drv.count += call.args.delta;
+    else if (call.action === 'sub' && drv.count >= call.args.delta) drv.count -= call.args.delta;
+    return { action: call.action, result: drv.count };
+  },
+  async project(drv: { count: bigint }) {
+    return { entities: {}, state: { count: drv.count } };
+  },
+  async teardown() {},
+};
+`;
+    writeFileSync(join(dir, 'src/counter.ts'), adapterCode, 'utf8');
+
+    const runAndReadTrace = (args: string[]): string => {
+      if (existsSync(traceFile)) unlinkSync(traceFile);
+      const res = runCli(dir, args);
+      expect(JSON.parse(res.stdout)).toEqual([]);
+      expect(res.status).toBe(0);
+      return readFileSync(traceFile, 'utf8');
+    };
+
+    try {
+      const badSeed = runCli(dir, ['test', '--seed', 'not_an_int']);
+      expect(badSeed.status).toBe(2);
+
+      const defaultRun1 = runAndReadTrace(['test', '--json']);
+      const defaultRun2 = runAndReadTrace(['test', '--json']);
+      expect(defaultRun1.length).toBeGreaterThan(20);
+      expect(defaultRun2).toBe(defaultRun1);
+
+      const seed999Run1 = runAndReadTrace(['test', '--seed', '999', '--json']);
+      const seed999Run2 = runAndReadTrace(['test', '--seed', '999', '--json']);
+      expect(seed999Run2).toBe(seed999Run1);
+      expect(seed999Run1).not.toBe(defaultRun1);
+
+      writeFileSync(join(dir, 'canon.toml'), makeCfg('fc_seed = 999\n'), 'utf8');
+      const configSeed999Run = runAndReadTrace(['test', '--json']);
+      expect(configSeed999Run).toBe(seed999Run1);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

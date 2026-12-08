@@ -29,19 +29,21 @@ export function runUnboundReachableOracleLaws(params: {
   readonly ctx: AreaRunnerContext;
   readonly hits: Record<string, number>;
   readonly numRuns: number;
+  readonly seed?: number;
   readonly diagnostics: Diagnostic[];
   readonly crashes: string[];
   readonly addTestRun: () => void;
 }): void {
-  const { ctx, hits, numRuns, diagnostics, crashes, addTestRun } = params;
+  const { ctx, hits, numRuns, seed, diagnostics, crashes, addTestRun } = params;
   const { area, program, config, oracle } = ctx;
   const irArea = getOrLowerArea(area, program);
   const reachableLaws = irArea.laws.filter((l) => l.mode === 'reachable' && l.adapters.length === 0);
   if (reachableLaws.length === 0) return;
 
+  const effSeed = seed ?? ctx.cliSeed ?? config.verification.fc_seed ?? 42;
   const maxSteps = Math.max(1, config.verification.fc_max_steps);
   const worldArb = oracle.arbValidWorld() as fc.Arbitrary<OracleStateLike>;
-  const worlds = safeSample(worldArb, Math.max(1, numRuns), 42);
+  const worlds = safeSample(worldArb, Math.max(1, numRuns), effSeed);
   let abortedOnError = false;
 
   for (let wIdx = 0; wIdx < worlds.length; wIdx++) {
@@ -79,7 +81,7 @@ export function runUnboundReachableOracleLaws(params: {
     let rawCalls: ActionCallLike[] = [];
     try {
       const callArb = oracle.arbActionCall(template) as fc.Arbitrary<ActionCallLike>;
-      rawCalls = safeSample(callArb, Math.max(maxSteps * 5, 40), 1000 + wIdx);
+      rawCalls = safeSample(callArb, Math.max(maxSteps * 5, 40), (effSeed + 958 + wIdx) | 0);
     } catch {
       rawCalls = [];
     }

@@ -140,10 +140,12 @@ export async function evaluateExternalOrHyperLaw(params: {
   readonly callExternalFn?: StateReaderHooks['callExternalFn'];
   readonly bound?: LoadedBoundAdapter;
   readonly numRuns: number;
+  readonly seed?: number;
   readonly addTestRun: () => void;
 }): Promise<void> {
   const { law, ctx, states, hits, callExternalFn, bound, numRuns, addTestRun } = params;
   const { area, program, oracle } = ctx;
+  const effSeed = params.seed ?? ctx.cliSeed ?? ctx.config.verification.fc_seed ?? 42;
   const irArea = getOrLowerArea(area, program);
   const needsProject = irExprUsesTemporalOrStateRefs(law.where) || irExprUsesTemporalOrStateRefs(law.body);
   const allowEnv = bound === undefined || bound.adapter.supportsEnvActions === true;
@@ -216,7 +218,7 @@ export async function evaluateExternalOrHyperLaw(params: {
     if (isSegStart) {
       const nf = collectSegmentNonFinite(qIdx);
       activePlan = nf.length > 0
-        ? { vars: nf, rows: sampleJointLawVarTuples(nf, oracle, curState, area, program, segRuns, 42 + qIdx * 97) }
+        ? { vars: nf, rows: sampleJointLawVarTuples(nf, oracle, curState, area, program, segRuns, (effSeed + qIdx * 97) | 0) }
         : undefined;
     }
     if (qIdx >= law.quantifiers.length) {
@@ -233,7 +235,7 @@ export async function evaluateExternalOrHyperLaw(params: {
     if (q.kind === 'step') {
       const actions = pickStepTargets(q, irArea, oracle, allowEnv);
       const tpl = buildFullPoolTemplateState(curState);
-      const calls = safeSample(oracle.arbActionCall(tpl) as fc.Arbitrary<ActionCallLike>, Math.min(numRuns, 16), qIdx + 71)
+      const calls = safeSample(oracle.arbActionCall(tpl) as fc.Arbitrary<ActionCallLike>, Math.min(numRuns, 16), (effSeed + qIdx + 29) | 0)
         .filter((c) => actions.some((a) => a.name === c.action));
       for (const call of calls.slice(0, 6)) {
         const stepped = await execDriverStep(curState, call);
@@ -276,7 +278,7 @@ export async function evaluateExternalOrHyperLaw(params: {
       }
       return;
     }
-    const vals = sampleLawVarValues(q.varType, oracle, curState, area, program, Math.min(numRuns, 12), 42 + qIdx);
+    const vals = sampleLawVarValues(q.varType, oracle, curState, area, program, Math.min(numRuns, 12), (effSeed + qIdx) | 0);
     const stepVarNames = async (ni: number): Promise<void> => {
       if (ni >= q.names.length) {
         await recurse(qIdx + 1, curState, hooksPre, hooksPost, stateHooksByVar, env, activePlan);
@@ -319,6 +321,7 @@ export async function runAdapterAnyLaws(params: {
   const irArea = getOrLowerArea(area, program);
   const cfg = resolveAdapterCfg(config.verification.adapters, bound);
   const numRuns = ctx.cliRuns ?? cfg?.fc_runs ?? config.verification.fc_runs;
+  const seed = ctx.cliSeed ?? cfg?.fc_seed ?? config.verification.fc_seed ?? 42;
   const matching = irArea.laws.filter((l) => l.mode === 'any' && isLawForAdapter(l, bound));
   const nonStep = matching.filter((l) => !l.hasStepQuantifier);
   const stepLaws = matching.filter((l) => l.hasStepQuantifier);
@@ -355,7 +358,7 @@ export async function runAdapterAnyLaws(params: {
           }
         }
         const anyStats = { runs: 0 };
-        const fail = oracle.checkAnyLaws(projectedStates, { numRuns, hits, adapter: bound.adapter.name, stats: anyStats });
+        const fail = oracle.checkAnyLaws(projectedStates, { numRuns, seed, hits, adapter: bound.adapter.name, stats: anyStats });
         for (let i = 0; i < anyStats.runs; i++) addTestRun();
         if (fail !== null) {
           diagnostics.push(makeDiagnostic('E506', area.file, area.header.span, `Law "${fail.law}" failed on adapter "${bound.adapter.name}": ${fail.label ?? 'falsified'} (${oracle.serializeCanonJson(fail.witness)})`, { area: area.areaName }));
@@ -363,7 +366,7 @@ export async function runAdapterAnyLaws(params: {
         for (const l of nonStep.filter((x) => (x.where !== undefined && irExprUsesExternalBindsFn(x.where, irArea, program)) || irExprUsesExternalBindsFn(x.body, irArea, program))) {
           if (failedFns !== undefined && failedFns.size > 0 && ((l.where !== undefined && irExprUsesExternalBindsFn(l.where, irArea, program, new Set(), failedFns)) || irExprUsesExternalBindsFn(l.body, irArea, program, new Set(), failedFns))) continue;
           if (callExternalFn === undefined) continue;
-          await evaluateExternalOrHyperLaw({ law: l, ctx, states: projectedStates, hits, callExternalFn, numRuns, addTestRun });
+          await evaluateExternalOrHyperLaw({ law: l, ctx, states: projectedStates, hits, callExternalFn, numRuns, seed, addTestRun });
         }
       } catch (err) {
         const adErr = extractAdapterError(err);
@@ -386,7 +389,7 @@ export async function runAdapterAnyLaws(params: {
     }
     runnableLawNames.add(law.name);
     try {
-      await evaluateExternalOrHyperLaw({ law, ctx, states, hits, callExternalFn, bound, numRuns, addTestRun });
+      await evaluateExternalOrHyperLaw({ law, ctx, states, hits, callExternalFn, bound, numRuns, seed, addTestRun });
     } catch (err) {
       const adErr = extractAdapterError(err);
       if (adErr !== null) diagnostics.push(adapterErrorToDiagnostic(adErr, area));

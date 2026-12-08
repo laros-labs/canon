@@ -224,15 +224,16 @@ function buildTrialPairs(
   allowEnv: boolean,
   maxStates: number,
   maxSteps: number,
+  trialSeed: number,
 ): readonly TrialTuple[] {
   const { oracle } = ctx;
   if (!hasRunnableActionKind(oracle, allowEnv)) return [];
-  const preStates = synthesizeReachableStates(oracle, maxStates, maxSteps, allowEnv, 101);
+  const preStates = synthesizeReachableStates(oracle, maxStates, maxSteps, allowEnv, trialSeed);
   const trials: TrialTuple[] = [];
   for (let i = 0; i < preStates.length; i++) {
     const preState = preStates[i]!;
     const tpl = buildFullPoolTemplateState(preState, maxSteps);
-    const cands = safeSample(oracle.arbActionCall(tpl) as fc.Arbitrary<ActionCallLike>, 16, 200 + i)
+    const cands = safeSample(oracle.arbActionCall(tpl) as fc.Arbitrary<ActionCallLike>, 16, (trialSeed + 99 + i) | 0)
       .filter((c) => (allowEnv || !(oracle.ACTION_META[c.action]?.isEnv === true)) && oracle.canRunAction(preState, c));
     if (cands.length === 0) continue;
     for (let a = 0; a < Math.min(cands.length, 4); a++) {
@@ -272,11 +273,13 @@ export async function runConcurrencyTests(
 
   const adapterCfg = resolveAdapterCfg(config.verification.adapters, bound);
   const schedulerRuns = ctx.cliRuns ?? adapterCfg?.fc_runs ?? Math.min(config.verification.fc_runs, 25);
+  const seed = ctx.cliSeed ?? adapterCfg?.fc_seed ?? config.verification.fc_seed ?? 42;
+  const trialSeed = (seed + 59) | 0;
   const unscheduledTrials = adapterCfg?.concurrency_trials ?? 1;
   const maxSteps = adapterCfg?.fc_max_steps ?? Math.min(config.verification.fc_max_steps, 5);
   const allowEnv = bound.adapter.supportsEnvActions === true;
 
-  const trialPool = buildTrialPairs(ctx, allowEnv, Math.max(4, Math.min(12, schedulerRuns)), maxSteps);
+  const trialPool = buildTrialPairs(ctx, allowEnv, Math.max(4, Math.min(12, schedulerRuns)), maxSteps, trialSeed);
   if (trialPool.length === 0) {
     return { diagnostics: [], testsRun: 0, crashes: [] };
   }
@@ -299,7 +302,7 @@ export async function runConcurrencyTests(
           throw innerErr;
         }
       }),
-      { numRuns: schedulerRuns },
+      { numRuns: schedulerRuns, seed },
     );
 
     const repeatPool = trialPool.slice(0, Math.min(trialPool.length, 6));

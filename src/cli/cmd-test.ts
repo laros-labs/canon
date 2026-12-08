@@ -97,6 +97,7 @@ export async function runTest(
     draft: { type: 'boolean' },
     adapter: { type: 'string', multiple: true },
     runs: { type: 'string' },
+    seed: { type: 'string' },
     concurrency: { type: 'boolean' },
     'replay-witnesses': { type: 'string' },
   });
@@ -114,6 +115,17 @@ export async function runTest(
       return 2;
     }
     cliRuns = n;
+  }
+
+  let cliSeed: number | undefined;
+  if (typeof parsed.values.seed === 'string') {
+    const rawSeed = parsed.values.seed.trim();
+    const n = Number(rawSeed);
+    if (!/^-?\d+$/.test(rawSeed) || !Number.isSafeInteger(n)) {
+      console.error(formatCliUsageError('test', '"--seed" requires an integer'));
+      return 2;
+    }
+    cliSeed = n;
   }
 
   const selectedAdapters: string[] = [];
@@ -266,6 +278,7 @@ export async function runTest(
             oracle,
             oraclePath,
             ...(cliRuns !== undefined ? { cliRuns } : {}),
+            ...(cliSeed !== undefined ? { cliSeed } : {}),
             ...(draft ? { draft: true } : {}),
             ...(selectedAdapters.length > 0 ? { selectedAdapterIds: selectedAdapters } : {}),
             boundAdapters: loadedAdapters.adapters,

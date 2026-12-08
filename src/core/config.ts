@@ -33,6 +33,7 @@ export interface ProjectConfig {
 
 export interface AdapterVerificationConfig {
   readonly fc_runs?: number;
+  readonly fc_seed?: number;
   readonly fc_max_steps?: number;
   readonly concurrency_trials?: number;
 }
@@ -45,6 +46,7 @@ export interface VerificationConfig {
   readonly alloy_solver: 'sat4j' | 'minisat';
   readonly z3_timeout_ms: number;
   readonly fc_runs: number;
+  readonly fc_seed?: number;
   readonly fc_max_steps: number;
   readonly max_parallel_slots: number;
   readonly adapters: Readonly<Record<string, AdapterVerificationConfig>>;
@@ -112,6 +114,7 @@ export const DEFAULT_CANON_CONFIG: CanonConfig = {
     alloy_solver: 'sat4j',
     z3_timeout_ms: 5000,
     fc_runs: 200,
+    fc_seed: 42,
     fc_max_steps: 30,
     max_parallel_slots: 2,
     adapters: {},
@@ -174,6 +177,14 @@ function asOptionalPosInt(val: TomlValue | undefined, path: string): number | un
   return val;
 }
 
+function asOptionalSeedInt(val: TomlValue | undefined, path: string): number | undefined {
+  if (val === undefined) return undefined;
+  if (typeof val !== 'number' || !Number.isSafeInteger(val)) {
+    throw new CanonConfigError(`Expected "${path}" to be a safe integer.`);
+  }
+  return val;
+}
+
 function asTsconfigValue(val: TomlValue | undefined, fallback: string | readonly string[]): string | readonly string[] {
   if (val === undefined) return fallback;
   if (typeof val === 'string') {
@@ -198,54 +209,15 @@ function asStringArray(
   return val as readonly string[];
 }
 
-const ALLOWED_ROOT_KEYS = new Set([
-  'project',
-  'codec',
-  'code_areas',
-  'verification',
-  'boundaries',
-  'hygiene',
-  'governance',
-]);
-const ALLOWED_PROJECT_KEYS = new Set([
-  'spec_version',
-  'specs_dir',
-  'gen_dir',
-  'target',
-  'tsconfig',
-  'test_runner',
-  'locales',
-]);
-const ALLOWED_VERIFICATION_KEYS = new Set([
-  'default_bound',
-  'alloy_steps',
-  'alloy_int_bitwidth',
-  'alloy_jar',
-  'alloy_solver',
-  'z3_timeout_ms',
-  'fc_runs',
-  'fc_max_steps',
-  'max_parallel_slots',
-  'adapters',
-]);
-const ALLOWED_ADAPTER_KEYS = new Set(['fc_runs', 'fc_max_steps', 'concurrency_trials']);
+const ALLOWED_ROOT_KEYS = new Set(['project', 'codec', 'code_areas', 'verification', 'boundaries', 'hygiene', 'governance']);
+const ALLOWED_PROJECT_KEYS = new Set(['spec_version', 'specs_dir', 'gen_dir', 'target', 'tsconfig', 'test_runner', 'locales']);
+const ALLOWED_VERIFICATION_KEYS = new Set(['default_bound', 'alloy_steps', 'alloy_int_bitwidth', 'alloy_jar', 'alloy_solver', 'z3_timeout_ms', 'fc_runs', 'fc_seed', 'fc_max_steps', 'max_parallel_slots', 'adapters']);
+const ALLOWED_ADAPTER_KEYS = new Set(['fc_runs', 'fc_seed', 'fc_max_steps', 'concurrency_trials']);
 const ALLOWED_BOUNDARIES_KEYS = new Set(['siblings_isolated', 'only_in', 'banned_calls']);
 const ALLOWED_ONLY_IN_KEYS = new Set(['packages', 'folders']);
 const ALLOWED_BANNED_CALLS_KEYS = new Set(['folders', 'patterns']);
-const ALLOWED_HYGIENE_KEYS = new Set([
-  'max_code_lines',
-  'max_test_lines',
-  'test_patterns',
-  'scan_secrets',
-  'min_clone_nodes',
-  'clone_allowlist',
-]);
-const ALLOWED_GOVERNANCE_KEYS = new Set([
-  'enabled',
-  'require_decisions',
-  'verify_cmd',
-  'max_hook_output_lines',
-]);
+const ALLOWED_HYGIENE_KEYS = new Set(['max_code_lines', 'max_test_lines', 'test_patterns', 'scan_secrets', 'min_clone_nodes', 'clone_allowlist']);
+const ALLOWED_GOVERNANCE_KEYS = new Set(['enabled', 'require_decisions', 'verify_cmd', 'max_hook_output_lines']);
 
 function assertKnownKeys(
   table: TomlTable,
@@ -318,10 +290,12 @@ export function parseCanonConfig(source: string): CanonConfig {
     const adT = asTable(adVal, `verification.adapters.${adName}`);
     assertKnownKeys(adT, ALLOWED_ADAPTER_KEYS, `verification.adapters.${adName}`);
     const fcRuns = asOptionalPosInt(adT.fc_runs, `verification.adapters.${adName}.fc_runs`);
+    const fcSeed = asOptionalSeedInt(adT.fc_seed, `verification.adapters.${adName}.fc_seed`);
     const fcMaxSteps = asOptionalPosInt(adT.fc_max_steps, `verification.adapters.${adName}.fc_max_steps`);
     const concurrencyTrials = asOptionalPosInt(adT.concurrency_trials, `verification.adapters.${adName}.concurrency_trials`);
     adapters[adName] = {
       ...(fcRuns !== undefined ? { fc_runs: fcRuns } : {}),
+      ...(fcSeed !== undefined ? { fc_seed: fcSeed } : {}),
       ...(fcMaxSteps !== undefined ? { fc_max_steps: fcMaxSteps } : {}),
       ...(concurrencyTrials !== undefined ? { concurrency_trials: concurrencyTrials } : {}),
     };
@@ -334,6 +308,7 @@ export function parseCanonConfig(source: string): CanonConfig {
     alloy_solver: solverRaw,
     z3_timeout_ms: asPosInt(verT.z3_timeout_ms, 'verification.z3_timeout_ms', DEFAULT_CANON_CONFIG.verification.z3_timeout_ms),
     fc_runs: asPosInt(verT.fc_runs, 'verification.fc_runs', DEFAULT_CANON_CONFIG.verification.fc_runs),
+    fc_seed: asOptionalSeedInt(verT.fc_seed, 'verification.fc_seed') ?? DEFAULT_CANON_CONFIG.verification.fc_seed ?? 42,
     fc_max_steps: asPosInt(verT.fc_max_steps, 'verification.fc_max_steps', DEFAULT_CANON_CONFIG.verification.fc_max_steps),
     max_parallel_slots: asPosInt(verT.max_parallel_slots, 'verification.max_parallel_slots', DEFAULT_CANON_CONFIG.verification.max_parallel_slots),
     adapters,

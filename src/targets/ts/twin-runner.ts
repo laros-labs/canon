@@ -113,6 +113,7 @@ export async function runTwinAdapterTests(
     leftCfg?.fc_runs ?? config.verification.fc_runs,
     rightCfg?.fc_runs ?? config.verification.fc_runs,
   );
+  const seed = ctx.cliSeed ?? leftCfg?.fc_seed ?? rightCfg?.fc_seed ?? config.verification.fc_seed ?? 42;
   const maxSteps = Math.min(
     leftCfg?.fc_max_steps ?? config.verification.fc_max_steps,
     rightCfg?.fc_max_steps ?? config.verification.fc_max_steps,
@@ -256,7 +257,7 @@ export async function runTwinAdapterTests(
           }
         },
       ),
-      { numRuns },
+      { numRuns, seed },
     );
   } catch (err) {
     const adErr = extractAdapterError(err) ?? lastAdapterError;
