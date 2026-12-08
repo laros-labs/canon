@@ -8,7 +8,7 @@ import type {
   TargetReuseResult,
   TsReuseSuggestion,
 } from '../../core/target.ts';
-import { extractFunctionSkeletons, multisetJaccard, type FunctionSkeleton } from './ast-skeleton.ts';
+import { extractFunctionSkeletons, isClonePairAllowed, multisetJaccard, type FunctionSkeleton } from './ast-skeleton.ts';
 import { buildOwnedFolders, collectModuleSpecifiers } from './import-boundaries.ts';
 import {
   collectNamedFunctionsInFile,
@@ -173,6 +173,7 @@ export function analyzeTsReuse(ctx: TargetReuseContext): TargetReuseResult {
   const diagnostics: Diagnostic[] = [];
   const diagCode = ctx.forbidReimplementation ? 'E709' : 'W515';
   const severity = ctx.forbidReimplementation ? 'error' : 'warning';
+  const cloneAllowlist = ctx.config.hygiene.clone_allowlist;
 
   for (const changed of ctx.changedFiles) {
     const relPath = toPosixPath(changed.path);
@@ -198,13 +199,18 @@ export function analyzeTsReuse(ctx: TargetReuseContext): TargetReuseResult {
       for (const ex of exportedFns) {
         if (ex.file === relPath && ex.name === cand.name) continue;
         if (!isBoundaryLegalImport(relPath, ex.file, ownedFolders, ctx)) continue;
+        if (isClonePairAllowed({ file: relPath, name: cand.name }, { file: ex.file, name: ex.name }, cloneAllowlist)) {
+          continue;
+        }
         if (cand.skeleton !== undefined && ex.skeleton !== undefined) {
           const ratio = Math.min(cand.skeleton.nodeCount, ex.skeleton.nodeCount) / Math.max(cand.skeleton.nodeCount, ex.skeleton.nodeCount);
-          const sim = cand.skeleton.exactKey === ex.skeleton.exactKey ? 1 : multisetJaccard(cand.skeleton.shingles, ex.skeleton.shingles);
-          if (ratio >= 0.65 && sim >= 0.85) {
-            matchedExisting = ex;
-            matchReason = `AST skeleton similarity ${(sim * 100).toFixed(0)}% with "${ex.exportName}"`;
-            break;
+          if (ratio >= 0.65) {
+            const sim = cand.skeleton.exactKey === ex.skeleton.exactKey ? 1 : multisetJaccard(cand.skeleton.shingles, ex.skeleton.shingles);
+            if (sim >= 0.85) {
+              matchedExisting = ex;
+              matchReason = `AST skeleton similarity ${(sim * 100).toFixed(0)}% with "${ex.exportName}"`;
+              break;
+            }
           }
         }
         if (cand.hasDomainType && ex.hasDomainType && cand.sigKey === ex.sigKey) {

@@ -424,6 +424,135 @@ export function sameDomainSig(entry: DomainItem): boolean {
       const warnDiags = JSON.parse(warnRes.stdout) as { code: string; severity: string }[];
       expect(warnDiags.some((d) => d.code === 'E706')).toBe(false);
       expect(warnDiags.some((d) => d.code === 'W515' && d.severity === 'warning')).toBe(true);
+
+      // 4. clone_allowlist exempts intentional structural twin in reuse-check
+      writeFileSync(join(dir, '.canon/task.canon'), `canon task 0.8
+task feature "Add app rule and handler with allowlist" {
+  base: "main"
+  scope { allow_spec: [+rule app] allow_code: [owns(app), "canon.toml"] }
+  expect_diff {
+    must_reuse: [shared::check_domain_policy]
+    forbid_reimplementation: false
+  }
+  verify { areas: [app] }
+}`, 'utf8');
+      writeFileSync(
+        join(dir, 'canon.toml'),
+        '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n[hygiene]\nclone_allowlist = ["checkDomainPolicy|sameDomainSig", "handle|sameDomainSig"]\n',
+        'utf8',
+      );
+      const allowRes = runCli(dir, ['task', 'verify', '--json']);
+      const allowDiags = JSON.parse(allowRes.stdout) as { code: string; message?: string }[];
+      expect(allowDiags.filter((d) => d.code === 'W515' || d.code === 'E709')).toEqual([]);
+      expect(allowRes.status).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('bugfix binds fn + cross-area use repro runs live TS against HEAD and cached base worktree', () => {
+    const dir = createTempGitRepo({
+      'canon.toml': '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n\n[verification]\nfc_runs = 5\nfc_max_steps = 4\n',
+      'specs/shared.canon': `canon 0.6
+
+area shared
+  owns code "src/shared/"
+
+enum RetryKind = ms | none_kind
+`,
+      'specs/models.canon': `canon 0.6
+
+area models
+  owns code "src/models/"
+  binds fn parse_retry(header: String?) -> Int? = "../src/models/retry.ts"::parseRetry with { option: "undefined", int: "number" }
+
+example "valid null header"
+  because "Already passes on base."
+{
+  expect parse_retry(none) == none
+}
+`,
+      'src/models/retry.ts': `export function parseRetry(header: string | undefined): number | undefined {
+  if (header === undefined) return undefined;
+  return undefined; // Bug on base: ignores numeric header!
+}
+`,
+    });
+
+    try {
+      mkdirSync(join(dir, '.canon'), { recursive: true });
+      // Wire cross-area `use shared::RetryKind` + add repro example on HEAD while bug still exists in TS -> E708
+      const wiredSpec = `canon 0.6
+
+area models
+  owns code "src/models/"
+  binds fn parse_retry(header: String?) -> Int? = "../src/models/retry.ts"::parseRetry with { option: "undefined", int: "number" }
+
+use shared::RetryKind
+
+example "valid null header"
+  because "Already passes on base."
+{
+  expect parse_retry(none) == none
+}
+
+example "parses numeric retry header"
+  because "Regression repro with cross-area type."
+{
+  let k: RetryKind = RetryKind::ms
+  expect k == RetryKind::ms and parse_retry(some("5")) == some(5)
+}
+`;
+      writeFileSync(join(dir, 'specs/models.canon'), wiredSpec, 'utf8');
+      const taskWith = (target: 'spec' | 'binds', exName: string) => `canon task 0.8
+
+task bugfix "Parse Retry-After numeric header" {
+  base: "main"
+  scope {
+    allow_spec: [+example models]
+    allow_code: [owns(models)]
+  }
+  repro {
+    example models::"${exName}" on ${target}
+  }
+  verify {
+    areas: [models]
+  }
+}
+`;
+      // 1. Broken on HEAD -> E708 for both `on spec` and `on binds`
+      writeFileSync(join(dir, '.canon/task.canon'), taskWith('spec', 'parses numeric retry header'), 'utf8');
+      const redHead = runCli(dir, ['task', 'verify', '--json']);
+      expect(redHead.status).toBe(1);
+      expect((JSON.parse(redHead.stdout) as { code: string }[]).some((d) => d.code === 'E708')).toBe(true);
+
+      writeFileSync(join(dir, '.canon/task.canon'), taskWith('binds', 'parses numeric retry header'), 'utf8');
+      const redBinds = runCli(dir, ['task', 'verify', '--json']);
+      expect(redBinds.status).toBe(1);
+      expect((JSON.parse(redBinds.stdout) as { code: string }[]).some((d) => d.code === 'E708')).toBe(true);
+
+      // 2. Fix src/models/retry.ts on HEAD -> green & 0 W411 warnings for BOTH `on spec` and `on binds`!
+      writeFileSync(join(dir, 'src/models/retry.ts'), `export function parseRetry(header: string | undefined): number | undefined {
+  if (header === undefined) return undefined;
+  const n = Number(header);
+  return Number.isFinite(n) ? n : undefined;
+}
+`, 'utf8');
+      const greenBinds = runCli(dir, ['task', 'verify', '--json']);
+      const greenDiags = JSON.parse(greenBinds.stdout) as { code: string; message?: string }[];
+      expect(greenDiags).toEqual([]);
+      expect(greenBinds.status).toBe(0);
+
+      writeFileSync(join(dir, '.canon/task.canon'), taskWith('spec', 'parses numeric retry header'), 'utf8');
+      const greenSpec = runCli(dir, ['task', 'verify', '--json']);
+      expect(greenSpec.status).toBe(0);
+      expect((JSON.parse(greenSpec.stdout) as { code: string }[]).some((d) => d.code === 'W411')).toBe(false);
+
+      // 3. Example that already passed on base -> E707!
+      writeFileSync(join(dir, '.canon/task.canon'), taskWith('binds', 'valid null header'), 'utf8');
+      const e707 = runCli(dir, ['task', 'verify', '--json']);
+      expect(e707.status).toBe(1);
+      expect((JSON.parse(e707.stdout) as { code: string }[]).some((d) => d.code === 'E707')).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -1,0 +1,204 @@
+import {
+  checkProgram,
+  exampleUsesExternalBindsFn,
+  getOrLowerArea,
+  makeDiagnostic,
+  transplantHeadExampleIntoBase,
+  verifySingleExample,
+  type CanonConfig,
+  type Diagnostic,
+  type ExampleDecl,
+  type ProgramEnv,
+  type ReproEntry,
+  type SourceFileInput,
+  type TaskContractFile,
+} from '../core/index.ts';
+import { ensureCachedBaseWorktree } from './task-git.ts';
+
+function isBindsReproCandidate(
+  entry: ReproEntry,
+  headProgram: ProgramEnv,
+): boolean {
+  if (entry.target.kind === 'binds') return true;
+  if (entry.target.kind !== 'spec') return false;
+  const headArea = headProgram.areas.get(entry.area);
+  if (headArea === undefined) return false;
+  const headIr = getOrLowerArea(headArea, headProgram);
+  const headIrEx = headIr.examples.find((e) => e.name === entry.exampleName);
+  return headIrEx !== undefined && exampleUsesExternalBindsFn(headIrEx, headIr, headProgram);
+}
+
+/**
+ * Verifies `repro { example ... on binds }` and `on spec` examples that transitively call `binds fn`
+ * against HEAD and cached `base` detached worktrees (`E703` / `E707` / `E708`).
+ */
+export async function verifyBindsReproEntries(params: {
+  readonly contract: TaskContractFile;
+  readonly headProgram: ProgramEnv;
+  readonly baseSpecFiles: readonly SourceFileInput[];
+  readonly config: CanonConfig;
+  readonly workspaceRoot: string;
+  readonly repoRoot: string;
+  readonly baseSha: string;
+  readonly taskFile: string;
+}): Promise<readonly Diagnostic[]> {
+  const { contract, headProgram, baseSpecFiles, config, workspaceRoot, repoRoot, baseSha, taskFile } = params;
+  const entries = contract.repro.filter((r) => isBindsReproCandidate(r, headProgram));
+  if (entries.length === 0) return [];
+
+  const { loadBoundExternalFns } = await import('../targets/ts/index.ts');
+  const diags: Diagnostic[] = [];
+
+  for (const entry of entries) {
+    const headArea = headProgram.areas.get(entry.area);
+    const exAst = headArea?.spec.decls.find(
+      (d): d is ExampleDecl => d.kind === 'ExampleDecl' && d.name.value === entry.exampleName,
+    );
+    if (headArea === undefined || exAst === undefined) {
+      if (entry.target.kind === 'binds') {
+        diags.push(
+          makeDiagnostic('E703', taskFile, entry.span, `Repro example ${entry.area}::"${entry.exampleName}" not found in HEAD.`, {
+            area: entry.area,
+          }),
+        );
+      }
+      continue;
+    }
+
+    const headIr = getOrLowerArea(headArea, headProgram);
+    const headIrEx = headIr.examples.find((e) => e.name === entry.exampleName);
+    if (headIrEx === undefined) {
+      diags.push(
+        makeDiagnostic('E708', headArea.file, exAst.span, `Repro example "${entry.exampleName}" could not be lowered on HEAD.`, {
+          area: entry.area,
+        }),
+      );
+      continue;
+    }
+
+    if (entry.target.kind === 'binds' && !exampleUsesExternalBindsFn(headIrEx, headIr, headProgram)) {
+      diags.push(
+        makeDiagnostic(
+          'E703',
+          taskFile,
+          entry.target.span,
+          `Repro example ${entry.area}::"${entry.exampleName}" specifies "on binds" but does not invoke any external "binds fn"; use "on spec" or "on adapter(...)" instead.`,
+          { area: entry.area },
+        ),
+      );
+      continue;
+    }
+
+    const headLoadDiags: Diagnostic[] = [];
+    const headLoaded = await loadBoundExternalFns(
+      { area: headArea, program: headProgram, config, workspaceRoot },
+      headLoadDiags,
+    );
+    if (
+      exampleUsesExternalBindsFn(headIrEx, headIr, headProgram, headLoaded.failedFns) ||
+      headLoaded.callExternalFn === undefined
+    ) {
+      const msg = headLoadDiags.map((d) => d.message).join('; ') || 'missing bound export';
+      diags.push(
+        makeDiagnostic(
+          'E708',
+          headArea.file,
+          exAst.span,
+          `HEAD bound function failed to load for repro "${entry.exampleName}": ${msg}`,
+          { area: entry.area },
+        ),
+      );
+      continue;
+    }
+
+    try {
+      const headExDiags: Diagnostic[] = [];
+      const headRes = verifySingleExample(headIrEx, headIr, headArea, headProgram, headExDiags, undefined, {
+        callExternalFn: headLoaded.callExternalFn,
+      });
+      if (!headRes.ok || headRes.skippedW411 || headExDiags.some((d) => d.severity === 'error')) {
+        diags.push(
+          makeDiagnostic(
+            'E708',
+            headArea.file,
+            exAst.span,
+            `Repro example ${entry.area}::"${entry.exampleName}" fails on HEAD: ${headExDiags.map((d) => d.message).join('; ')}`,
+            { area: entry.area },
+          ),
+        );
+        continue;
+      }
+    } catch (err) {
+      diags.push(
+        makeDiagnostic(
+          'E708',
+          headArea.file,
+          exAst.span,
+          `Repro example ${entry.area}::"${entry.exampleName}" threw on HEAD: ${err instanceof Error ? err.message : String(err)}`,
+          { area: entry.area },
+        ),
+      );
+      continue;
+    }
+
+    const wt = ensureCachedBaseWorktree(workspaceRoot, repoRoot, baseSha);
+    if (!wt.ok) {
+      diags.push(makeDiagnostic('E703', taskFile, entry.span, wt.error, { area: entry.area }));
+      continue;
+    }
+
+    const tx = transplantHeadExampleIntoBase(entry.area, entry.exampleName, headArea, exAst, baseSpecFiles);
+    if (!tx.transplanted) continue;
+
+    const baseChecked = checkProgram(tx.inputs);
+    if (baseChecked.diagnostics.some((d) => d.severity === 'error' && (d.area === entry.area || d.file === tx.targetFile))) {
+      continue;
+    }
+
+    const baseArea = baseChecked.program.areas.get(entry.area);
+    if (baseArea === undefined) continue;
+    const baseIr = getOrLowerArea(baseArea, baseChecked.program);
+    const baseIrEx = baseIr.examples.find((e) => e.name === entry.exampleName);
+    if (baseIrEx === undefined) continue;
+
+    let basePassed = false;
+    try {
+      const baseExDiags: Diagnostic[] = [];
+      if (exampleUsesExternalBindsFn(baseIrEx, baseIr, baseChecked.program)) {
+        const baseLoaded = await loadBoundExternalFns(
+          { area: baseArea, program: baseChecked.program, config, workspaceRoot: wt.baseWorkspaceRoot },
+          [],
+        );
+        if (
+          !exampleUsesExternalBindsFn(baseIrEx, baseIr, baseChecked.program, baseLoaded.failedFns) &&
+          baseLoaded.callExternalFn !== undefined
+        ) {
+          const baseRes = verifySingleExample(
+            baseIrEx, baseIr, baseArea, baseChecked.program, baseExDiags, undefined,
+            { callExternalFn: baseLoaded.callExternalFn },
+          );
+          basePassed = baseRes.ok && !baseRes.skippedW411 && !baseExDiags.some((d) => d.severity === 'error');
+        }
+      } else {
+        const baseRes = verifySingleExample(baseIrEx, baseIr, baseArea, baseChecked.program, baseExDiags);
+        basePassed = baseRes.ok && !baseRes.skippedW411 && !baseExDiags.some((d) => d.severity === 'error');
+      }
+    } catch {
+      basePassed = false;
+    }
+
+    if (basePassed) {
+      diags.push(
+        makeDiagnostic(
+          'E707',
+          taskFile,
+          entry.span,
+          `Repro example ${entry.area}::"${entry.exampleName}" already passes on base (${baseSha.slice(0, 7)}).`,
+          { area: entry.area },
+        ),
+      );
+    }
+  }
+
+  return diags;
+}

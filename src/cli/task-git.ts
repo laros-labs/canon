@@ -106,7 +106,7 @@ export function ensureCachedBaseWorktree(
   workspaceRoot: string,
   repoRoot: string,
   baseSha: string,
-): { readonly ok: true; readonly worktreeDir: string } | { readonly ok: false; readonly error: string } {
+): { readonly ok: true; readonly worktreeDir: string; readonly baseWorkspaceRoot: string } | { readonly ok: false; readonly error: string } {
   const worktreeDir = resolve(workspaceRoot, '.canon/cache/worktrees', baseSha);
   if (!existsSync(join(worktreeDir, '.git'))) {
     mkdirSync(dirname(worktreeDir), { recursive: true });
@@ -119,16 +119,24 @@ export function ensureCachedBaseWorktree(
       return { ok: false, error: `Failed to create cached base worktree at "${worktreeDir}": ${addRes.stderr}` };
     }
   }
-  const rootNm = resolve(workspaceRoot, 'node_modules');
-  const wtNm = join(worktreeDir, 'node_modules');
-  if (existsSync(rootNm) && !existsSync(wtNm)) {
-    try {
-      symlinkSync(rootNm, wtNm, 'dir');
-    } catch {
-      // Ignore concurrent symlink race
+  const relWs = relative(repoRoot, workspaceRoot);
+  const baseWorkspaceRoot = relWs === '' || relWs === '.' ? worktreeDir : resolve(worktreeDir, relWs);
+  const linkNm = (srcDir: string, dstDir: string): void => {
+    const srcNm = resolve(srcDir, 'node_modules');
+    const dstNm = join(dstDir, 'node_modules');
+    if (existsSync(srcNm) && existsSync(dstDir) && !existsSync(dstNm)) {
+      try {
+        symlinkSync(srcNm, dstNm, 'dir');
+      } catch {
+        // Ignore concurrent symlink race
+      }
     }
+  };
+  linkNm(repoRoot, worktreeDir);
+  if (baseWorkspaceRoot !== worktreeDir) {
+    linkNm(workspaceRoot, baseWorkspaceRoot);
   }
-  return { ok: true, worktreeDir };
+  return { ok: true, worktreeDir, baseWorkspaceRoot };
 }
 
 /** Verifies `repro { example ... on adapter("<id>") }` against HEAD and cached `base` worktree. */
@@ -263,7 +271,7 @@ export async function verifyAdapterReproEntries(params: {
     }
     const baseAdapters = await loadAreaBoundAdapters(
       baseArea,
-      wt.worktreeDir,
+      wt.baseWorkspaceRoot,
       config.project.tsconfig,
       [adapterId],
     );

@@ -76,6 +76,7 @@ export interface TaskSymbolRef {
 
 export type ReproTarget =
   | { readonly kind: 'spec' }
+  | { readonly kind: 'binds'; readonly span: Span }
   | { readonly kind: 'adapter'; readonly adapterId: string; readonly span: Span };
 
 export interface ReproEntry {

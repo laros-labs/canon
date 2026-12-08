@@ -133,24 +133,17 @@ function simulatePatchForFile(inputObj: Record<string, unknown>, currentContent:
     return { ok: true, content: working };
   }
 
-  const oldSingle =
-    typeof inputObj.old_string === 'string'
-      ? inputObj.old_string
-      : typeof inputObj.oldString === 'string'
-        ? inputObj.oldString
-        : typeof inputObj.TargetContent === 'string'
-          ? inputObj.TargetContent
-          : undefined;
-  const newSingle =
-    typeof inputObj.new_string === 'string'
-      ? inputObj.new_string
-      : typeof inputObj.newString === 'string'
-        ? inputObj.newString
-        : typeof inputObj.ReplacementContent === 'string'
-          ? inputObj.ReplacementContent
-          : undefined;
+  const pickString = (...keys: string[]): string | undefined => {
+    for (const k of keys) {
+      if (typeof inputObj[k] === 'string') return inputObj[k] as string;
+    }
+    return undefined;
+  };
+  const oldSingle = pickString('old_string', 'oldString', 'TargetContent', 'Target');
+  const newSingle = pickString('new_string', 'newString', 'ReplacementContent', 'Replacement');
   if (oldSingle !== undefined && newSingle !== undefined) {
-    const replaceAll = inputObj.replace_all === true || inputObj.AllowMultiple === true;
+    const isTargetEdit = typeof inputObj.Target === 'string' && typeof inputObj.Replacement === 'string';
+    const replaceAll = isTargetEdit || inputObj.replace_all === true || inputObj.AllowMultiple === true;
     const next = applySingleReplacement(working, oldSingle, newSingle, replaceAll);
     if (next === null) {
       return { ok: false, reason: 'Cannot simulate spec edit in memory: target string not found in file.' };

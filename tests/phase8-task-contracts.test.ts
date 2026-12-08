@@ -80,6 +80,14 @@ task bugfix "Reset review when new commit is pushed" {
     expect(p2.diagnostics).toEqual([]);
     expect(formatTaskContract(p2.ast!)).toBe(formatted);
 
+    // Explicit `on binds` round-trips cleanly
+    const bindsSrc = src.replace('on spec', 'on binds');
+    const pb1 = parseTaskContract(bindsSrc, '.canon/task.canon');
+    expect(pb1.diagnostics).toEqual([]);
+    const bFmt = formatTaskContract(pb1.ast!);
+    expect(bFmt).toContain('on binds');
+    expect(parseTaskContract(bFmt, '.canon/task.canon').diagnostics).toEqual([]);
+
     const tmp = mkdtempSync(join(tmpdir(), 'canon-task-fmt-'));
     try {
       const fPath = join(tmp, 'sample.task.canon');
@@ -285,6 +293,25 @@ task bugfix "Fix check_val" {
     );
     expect(badLawEdit.allow).toBe(false);
     expect(badLawEdit.reason).toContain('E705');
+
+    // In-memory spec Edit: Target/Replacement payload (edit_file style, replace-all) also works cleanly
+    const targetEditOk = evaluatePreToolHook(
+      JSON.stringify({
+        tool_name: 'Edit',
+        tool_input: { file_path: 'specs/gate.canon', Target: '= x > 0', Replacement: '= x >= 0' },
+      }),
+      { specUnlocked: false, taskContext: taskCtx },
+    );
+    expect(targetEditOk.allow).toBe(true);
+    const targetLawBad = evaluatePreToolHook(
+      JSON.stringify({
+        tool_name: 'Edit',
+        tool_input: { file_path: 'specs/gate.canon', Target: 'check_val(1)', Replacement: 'true' },
+      }),
+      { specUnlocked: false, taskContext: taskCtx },
+    );
+    expect(targetLawBad.allow).toBe(false);
+    expect(targetLawBad.reason).toContain('E705');
 
     // Bash: allows read-only/test commands; blocks mutating specs/** and out-of-scope writes
     expect(evaluatePreToolHook(

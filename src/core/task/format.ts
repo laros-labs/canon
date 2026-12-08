@@ -30,7 +30,9 @@ function formatReproEntry(entry: ReproEntry): string {
   const target =
     entry.target.kind === 'spec'
       ? 'spec'
-      : `adapter(${escapeString(entry.target.adapterId)})`;
+      : entry.target.kind === 'binds'
+        ? 'binds'
+        : `adapter(${escapeString(entry.target.adapterId)})`;
   return `    example ${entry.area}::${escapeString(entry.exampleName)} on ${target}`;
 }
 

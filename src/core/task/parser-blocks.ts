@@ -226,6 +226,14 @@ export function parseReproBlock(c: TaskCursor): { entries: ReproEntry[]; span: S
     if (targetTok.text === 'spec') {
       c.advance();
       entries.push({ area: areaTok.text, exampleName: nameTok.value ?? '', target: { kind: 'spec' }, span: makeSpan(kw.span.start, targetTok.span.end) });
+    } else if (targetTok.text === 'binds') {
+      c.advance();
+      entries.push({
+        area: areaTok.text,
+        exampleName: nameTok.value ?? '',
+        target: { kind: 'binds', span: targetTok.span },
+        span: makeSpan(kw.span.start, targetTok.span.end),
+      });
     } else if (targetTok.text === 'adapter') {
       c.advance();
       if (c.expectText('(') === null) { c.recoverToLineOrBrace(kw.span.start.line); continue; }
@@ -239,7 +247,7 @@ export function parseReproBlock(c: TaskCursor): { entries: ReproEntry[]; span: S
         span: makeSpan(kw.span.start, close.span.end),
       });
     } else {
-      c.err(targetTok.span, `Expected "spec" or adapter("<id>") after "on", got "${targetTok.text}".`);
+      c.err(targetTok.span, `Expected "spec", "binds", or adapter("<id>") after "on", got "${targetTok.text}".`);
       c.recoverToLineOrBrace(kw.span.start.line);
     }
   }

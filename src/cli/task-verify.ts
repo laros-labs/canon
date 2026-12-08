@@ -19,6 +19,7 @@ import type { checkInMemorySpecs } from './cmd-diff.ts';
 import { runGovernanceVerify } from './governance.ts';
 import { withWorkspaceLockSlot } from './lockdir-node.ts';
 import { verifyAdapterReproEntries, type TaskGitSnapshot } from './task-git.ts';
+import { verifyBindsReproEntries } from './task-repro-binds.ts';
 import { collectWorkspaceTsFiles } from './workspace.ts';
 
 export interface LoadedTaskSession {
@@ -61,6 +62,7 @@ async function runVerifyAreasTests(
   session: LoadedTaskSession,
   diags: Diagnostic[],
   crashes: string[],
+  resolvedW411ByArea: Map<string, Set<string>>,
 ): Promise<number> {
   const { contract, workspaceRoot, config, headChecked } = session;
   const verifyAreaNames = new Set(resolveTaskVerifyAreas(contract, headChecked.program));
@@ -89,6 +91,11 @@ async function runVerifyAreasTests(
         boundAdapters: loadedAdapters.adapters,
       };
       const lawRes = await runAreaLawTests(areaCtx);
+      if (lawRes.resolvedW411Examples !== undefined && lawRes.resolvedW411Examples.length > 0) {
+        const set = resolvedW411ByArea.get(area.areaName) ?? new Set<string>();
+        for (const name of lawRes.resolvedW411Examples) set.add(`Example "${name}" skipped`);
+        resolvedW411ByArea.set(area.areaName, set);
+      }
       diags.push(...lawRes.diagnostics);
       crashes.push(...lawRes.crashes);
       totalRuns += lawRes.testsRun;
@@ -156,7 +163,23 @@ export async function executeTaskVerify(session: LoadedTaskSession): Promise<{
   if (tsReuse !== undefined) diags.push(...tsReuse.diagnostics);
 
   // 4. Repro red-to-green (E707-E708)
-  diags.push(...verifySpecReproEntries(contract, headChecked.program, git.baseSpecs, config, taskRelPath));
+  diags.push(
+    ...verifySpecReproEntries(contract, headChecked.program, git.baseSpecs, config, taskRelPath, {
+      deferExternalBinds: true,
+    }),
+  );
+  diags.push(
+    ...(await verifyBindsReproEntries({
+      contract,
+      headProgram: headChecked.program,
+      baseSpecFiles: git.baseSpecs,
+      config,
+      workspaceRoot,
+      repoRoot: git.repoRoot,
+      baseSha: git.baseSha,
+      taskFile: taskRelPath,
+    })),
+  );
   diags.push(
     ...(await verifyAdapterReproEntries({
       contract, headProgram: headChecked.program, baseProgram: baseChecked.program,
@@ -192,7 +215,18 @@ export async function executeTaskVerify(session: LoadedTaskSession): Promise<{
   let testsRun = 0;
   if (!diags.some((d) => d.severity === 'error') && !govFailed) {
     try {
-      testsRun = await runVerifyAreasTests(session, diags, crashes);
+      const resolvedW411ByArea = new Map<string, Set<string>>();
+      testsRun = await runVerifyAreasTests(session, diags, crashes, resolvedW411ByArea);
+      if (resolvedW411ByArea.size > 0) {
+        for (let i = diags.length - 1; i >= 0; i--) {
+          const d = diags[i]!;
+          if (d.code !== 'W411' || d.area === undefined) continue;
+          const prefixes = resolvedW411ByArea.get(d.area);
+          if (prefixes !== undefined && [...prefixes].some((p) => d.message.startsWith(p))) {
+            diags.splice(i, 1);
+          }
+        }
+      }
     } catch (err) {
       crashes.push(err instanceof Error ? err.message : String(err));
     }

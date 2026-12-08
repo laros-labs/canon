@@ -152,8 +152,8 @@ function toAllowSet(allowlist?: ReadonlySet<string> | readonly string[]): Readon
 
 /** Returns `true` when `(a, b)` matches any entry in `allowlist` (`"fnA|fnB"`, `"fileA::fnA|fileB::fnB"`, or single symbol). */
 export function isClonePairAllowed(
-  a: FunctionSkeleton,
-  b: FunctionSkeleton,
+  a: Pick<FunctionSkeleton, 'file' | 'name'>,
+  b: Pick<FunctionSkeleton, 'file' | 'name'>,
   allowlist?: ReadonlySet<string> | readonly string[],
 ): boolean {
   const set = toAllowSet(allowlist);

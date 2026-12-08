@@ -97,8 +97,8 @@ async function runSchemaRuntimeChecks(
   }
 }
 
-async function loadBoundExternalFns(
-  ctx: AreaRunnerContext,
+export async function loadBoundExternalFns(
+  ctx: Pick<AreaRunnerContext, 'area' | 'program' | 'config' | 'workspaceRoot'>,
   diagnostics: Diagnostic[],
 ): Promise<{
   readonly callExternalFn: StateReaderHooks['callExternalFn'] | undefined;

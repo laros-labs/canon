@@ -122,7 +122,7 @@ action inspect_hold(h: Hold) -> Bool
 
     const config = {
       ...DEFAULT_CANON_CONFIG,
-      verification: { ...DEFAULT_CANON_CONFIG.verification, fc_runs: 40, fc_max_steps: 18 },
+      verification: { ...DEFAULT_CANON_CONFIG.verification, fc_runs: 100, fc_max_steps: 24 },
     };
     const ep = area.header.span;
     const fakeEndpoint = { kind: 'Endpoint' as const, module: { value: './a.ts', span: ep }, exportName: { name: 'a', span: ep }, span: ep };
