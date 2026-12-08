@@ -193,6 +193,36 @@ export function generateParamCandidates(
       }
       return { values: filterValid(out), truncated: true };
     }
+    case 'timestamp':
+    case 'duration': {
+      const raw: CanonValue[] = [0n, 1n, 10n, 100n, ...hintInts].map((ticks) => ({ kind: u.kind, ticks }));
+      return { values: filterValid(raw).slice(0, 8), truncated: true };
+    }
+    case 'opaque':
+      return {
+        values: [
+          { kind: 'opaque_val', area: u.area, typeName: u.name, id: `${u.name}#1` },
+          { kind: 'opaque_val', area: u.area, typeName: u.name, id: `${u.name}#2` },
+        ],
+        truncated: true,
+      };
+    case 'tuple': {
+      let combos: CanonValue[][] = [[]];
+      for (const el of u.elems) {
+        const vals = sub(el);
+        if (vals.values.length === 0) return { values: [], truncated: true };
+        const next: CanonValue[][] = [];
+        for (const prefix of combos) {
+          for (const v of vals.values.slice(0, 2)) {
+            next.push([...prefix, v]);
+            if (next.length >= 8) break;
+          }
+          if (next.length >= 8) break;
+        }
+        combos = next;
+      }
+      return { values: filterValid(combos.map((elements) => ({ kind: 'tuple' as const, elements }))), truncated: true };
+    }
     default: return { values: [], truncated: true };
   }
 }

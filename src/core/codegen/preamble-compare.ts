@@ -27,6 +27,10 @@ export function emitPreambleCompare(lines: string[]): void {
   lines.push('  return compareCodePoints(a, b);');
   lines.push('}');
   lines.push('');
+  lines.push('export function compareBigInt(a: bigint, b: bigint): number {');
+  lines.push('  return a < b ? -1 : a > b ? 1 : 0;');
+  lines.push('}');
+  lines.push('');
   lines.push('function typeTag(v: unknown): number {');
   lines.push('  if (v === undefined) return 0;');
   lines.push('  if (v === null) return 1;');

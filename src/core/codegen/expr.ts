@@ -110,8 +110,30 @@ export function compileIrExpr(expr: IrExpr, ctx: CompileContext): string {
       }
       return `canonSort(${iterCode}.map((${itemVar}) => ${bodyCode}), ${cmp})`;
     }
-    case 'closure':
-      throw new Error('closure codegen requires Wave 2B');
+    case 'closure': {
+      const itemVar = vName(expr.item);
+      const subVars = new Map(ctx.vars);
+      subVars.set(expr.item, itemVar);
+      const subTypes = new Map(ctx.varTypes);
+      subTypes.set(expr.item, expr.itemType);
+      const subCtx = cloneCompileCtx(ctx, { vars: subVars, varTypes: subTypes });
+      const rootsRaw = compileIrExpr(expr.roots, ctx);
+      const rootsCode = expr.rootsIsSet ? rootsRaw : `[${rootsRaw}]`;
+      const stepRaw = compileIrExpr(expr.step, subCtx);
+      const itemTs = resolveTypeNameTS(expr.itemType, ctx);
+      let stepFn: string;
+      if (expr.stepIsSet) {
+        stepFn = `(${itemVar}: ${itemTs}) => ${stepRaw}`;
+      } else {
+        const stVar = nextTmp(ctx, '_st');
+        const unwrap = needsBoxedOption(expr.itemType)
+          ? `{ const ${stVar} = ${stepRaw}; return ${stVar}.tag === 'some' ? [${stVar}.value] : []; }`
+          : `{ const ${stVar} = ${stepRaw}; return ${stVar} !== null ? [${stVar}] : []; }`;
+        stepFn = `(${itemVar}: ${itemTs}) => ${unwrap}`;
+      }
+      const cmp = compareFnExprForType(expr.itemType, ctx);
+      return `canonClosure(${rootsCode}, ${stepFn}, ${expr.inclusive}, ${cmp})`;
+    }
     case 'list_comp': {
       const itemVar = vName(expr.item);
       const subVars = new Map(ctx.vars);
@@ -249,6 +271,12 @@ function compileBinaryIrExpr(
       }
       if (t.kind === 'lattice') {
         const tsName = ctx.tsNameByKey.get(typeKey(t.area, t.name)) ?? sanitizeIdent(t.name);
+        if (t.leqMatrix !== undefined) {
+          if (expr.op === '<=') return `LATTICE_LEQ_${tsName}[ORDINAL_${tsName}[${l}]]![ORDINAL_${tsName}[${r}]]!`;
+          if (expr.op === '>=') return `LATTICE_LEQ_${tsName}[ORDINAL_${tsName}[${r}]]![ORDINAL_${tsName}[${l}]]!`;
+          const pair = expr.op === '<' ? `[${l}, ${r}]` : `[${r}, ${l}]`;
+          return `(((_p: readonly [${tsName}, ${tsName}]) => _p[0] !== _p[1] && LATTICE_LEQ_${tsName}[ORDINAL_${tsName}[_p[0]]]![ORDINAL_${tsName}[_p[1]]]!)(${pair}))`;
+        }
         return `(ORDINAL_${tsName}[${l}] ${expr.op} ORDINAL_${tsName}[${r}])`;
       }
       return `((${l}) ${expr.op} (${r}))`;

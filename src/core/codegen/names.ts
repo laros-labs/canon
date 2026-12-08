@@ -206,7 +206,8 @@ export function buildNameTables(area: AreaEnv, program: ProgramEnv, irArea: IrAr
     visitedTypes.add(t);
     switch (t.kind) {
       case 'refined_alias': registerType(t.area, t.name, t, false, true, t.where); ensureType(t.base); return;
-      case 'enum': case 'lattice': registerType(t.area, t.name, t, false); return;
+      case 'enum': case 'lattice': case 'opaque': registerType(t.area, t.name, t, false); return;
+      case 'tuple': for (const el of t.elems) ensureType(el); return;
       case 'subset': {
         registerType(t.area, t.name, t, false);
         const pe = program.areas.get(t.parentEnum.area)?.types.get(t.parentEnum.name);

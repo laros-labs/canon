@@ -88,6 +88,14 @@ export function compileRuntimeRefinementCheck(
     }
     return checks.length > 0 ? checks.join(' ') : null;
   }
+  if (t.kind === 'tuple') {
+    const checks: string[] = [];
+    for (let i = 0; i < t.elems.length; i++) {
+      const ec = compileRuntimeRefinementCheck(`${valExpr}[${i}]`, t.elems[i]!, `${label}[${i}]`, ctx);
+      if (ec !== null) checks.push(ec);
+    }
+    return checks.length > 0 ? checks.join(' ') : null;
+  }
   if (t.kind === 'union') {
     const cases: string[] = [];
     for (const [vn, argTs] of t.variants) {
@@ -149,6 +157,14 @@ export function compileDanglingCheckForType(
       const checks: string[] = [];
       for (const [fn, ft] of t.fields) {
         const sub = compileDanglingCheckForType(`${valExpr}.${fn}`, ft, `${path}.${fn}`, ctx);
+        if (sub !== null) checks.push(sub);
+      }
+      return checks.length > 0 ? checks.join(' ') : null;
+    }
+    case 'tuple': {
+      const checks: string[] = [];
+      for (let i = 0; i < t.elems.length; i++) {
+        const sub = compileDanglingCheckForType(`${valExpr}[${i}]`, t.elems[i]!, `${path}[${i}]`, ctx);
         if (sub !== null) checks.push(sub);
       }
       return checks.length > 0 ? checks.join(' ') : null;

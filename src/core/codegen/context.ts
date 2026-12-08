@@ -196,8 +196,14 @@ export function compareFnExprForType(t: SemType, ctx: CompileContext, depth = 0)
     const parentName = ctx.tsNameByKey.get(parentKey) ?? sanitizeIdent(u.parentEnum.name);
     return `((x: ${parentName}, y: ${parentName}) => ORDINAL_${parentName}[x] - ORDINAL_${parentName}[y])`;
   }
-  if (u.kind === 'string') return 'compareCodePoints';
+  if (u.kind === 'string' || u.kind === 'opaque') return 'compareCodePoints';
+  if (u.kind === 'int' || u.kind === 'timestamp' || u.kind === 'duration') return 'compareBigInt';
   if (u.kind === 'atom' || u.kind === 'entity') return 'compareHandles';
+  if (u.kind === 'tuple') {
+    const tsName = resolveTypeNameTS(u, ctx);
+    const steps = u.elems.map((et, i) => `{ const c = (${compareFnExprForType(et, ctx, depth + 1)})(x[${i}], y[${i}]); if (c !== 0) return c; }`);
+    return `((x: ${tsName}, y: ${tsName}): number => { ${steps.join(' ')} return 0; })`;
+  }
   if (u.kind === 'record') {
     const tsName = resolveTypeNameTS(u, ctx);
     const steps: string[] = [];

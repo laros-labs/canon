@@ -256,6 +256,33 @@ function buildRuntimeFieldCandidates(
       if (kCands.length > 0 && vCands.length > 0) out.push(makeCanonMap([{ key: kCands[0]!, value: vCands[0]! }]));
       return filterValid(out);
     }
+    case 'timestamp':
+    case 'duration': {
+      const raw: CanonValue[] = [0n, 1n, 10n, 100n, ...hintInts].map((ticks) => ({ kind: u.kind, ticks }));
+      return filterValid(raw).slice(0, 8);
+    }
+    case 'opaque':
+      return [
+        { kind: 'opaque_val', area: u.area, typeName: u.name, id: `${u.name}#1` },
+        { kind: 'opaque_val', area: u.area, typeName: u.name, id: `${u.name}#2` },
+      ];
+    case 'tuple': {
+      let combos: CanonValue[][] = [[]];
+      for (const el of u.elems) {
+        const vals = buildRuntimeFieldCandidates(el, ownerArea, program, state, hintInts, hintStrings, depth + 1);
+        if (vals.length === 0) return [];
+        const next: CanonValue[][] = [];
+        for (const prefix of combos) {
+          for (const v of vals.slice(0, 2)) {
+            next.push([...prefix, v]);
+            if (next.length >= 6) break;
+          }
+          if (next.length >= 6) break;
+        }
+        combos = next;
+      }
+      return filterValid(combos.map((elements) => ({ kind: 'tuple' as const, elements })));
+    }
     default: {
       const def = defaultPlaceholderValue(type, ownerArea, program, state);
       return def !== null ? [def] : [];

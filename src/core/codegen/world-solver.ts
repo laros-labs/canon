@@ -68,7 +68,8 @@ function compileAtomFieldCandidates(
   }
   if (t.kind === 'refined_alias') {
     const tsName = ctx.tsNameByKey.get(typeKey(t.area, t.name)) ?? sanitizeIdent(t.name);
-    if (unwrapType(t.base).kind === 'int') {
+    const bk = unwrapType(t.base).kind;
+    if (bk === 'int' || bk === 'timestamp' || bk === 'duration') {
       const { min, max, nonLinear } = extractLinearIntBounds(t.where, ctx.area, ctx.program);
       if (min > max) return '[]';
       const vals: bigint[] = [];
@@ -105,13 +106,26 @@ function compileAtomFieldCandidates(
       return `MEMBERS_${tsName}.slice(0, 16)`;
     }
     case 'atom': return `${stateVar}.atoms.${u.name}`;
-    case 'int': {
+    case 'int':
+    case 'timestamp':
+    case 'duration': {
       const seen = new Set<bigint>();
       const vals: bigint[] = [];
       for (const n of [0n, 1n, 2n, 3n, -1n, 4n, 10n, ...hintInts]) {
         if (!seen.has(n)) { seen.add(n); vals.push(n); }
       }
       return `[${vals.slice(0, 10).map((v) => `${v}n`).join(', ')}]`;
+    }
+    case 'opaque': {
+      const tsName = resolveTypeNameTS(u, ctx);
+      return `[${JSON.stringify(`${u.name}#1`)} as ${tsName}, ${JSON.stringify(`${u.name}#2`)} as ${tsName}]`;
+    }
+    case 'tuple': {
+      const argCands = u.elems.map((et) => compileAtomFieldCandidates(et, ctx, hintInts, hintStrings, stateVar, depth + 1));
+      const decls = argCands.map((c, i) => `const _tf${i} = ${c}.slice(0, 2);`).join(' ');
+      const nonEmpty = argCands.map((_, i) => `_tf${i}.length > 0`).join(' && ');
+      const elems = argCands.map((_, i) => `_tf${i}[0]!`).join(', ');
+      return `(() => { ${decls} return (${nonEmpty}) ? [[${elems}] as const] : ([] as ${resolveTypeNameTS(t, ctx)}[]); })()`;
     }
     case 'string': {
       const vals = [...new Set(['', 'a', 'b', '0', '1', ...hintStrings])].slice(0, 8);

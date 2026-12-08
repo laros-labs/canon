@@ -86,7 +86,26 @@ export function evalIrBinary(
           expr.op === '<' ? l.value < r.value : expr.op === '<=' ? l.value <= r.value : expr.op === '>' ? l.value > r.value : l.value >= r.value;
         return { kind: 'bool', value: v };
       }
+      if ((l.kind === 'timestamp' && r.kind === 'timestamp') || (l.kind === 'duration' && r.kind === 'duration')) {
+        const v =
+          expr.op === '<' ? l.ticks < r.ticks : expr.op === '<=' ? l.ticks <= r.ticks : expr.op === '>' ? l.ticks > r.ticks : l.ticks >= r.ticks;
+        return { kind: 'bool', value: v };
+      }
       if (l.kind === 'lattice' && r.kind === 'lattice') {
+        const rawT = (program.areas.get(l.area) ?? area).types.get(l.name);
+        const lu = rawT !== undefined ? unwrapType(rawT.semType) : undefined;
+        if (lu?.kind === 'lattice' && lu.leqMatrix !== undefined) {
+          const leq = (a: number, b: number) => lu.leqMatrix![a]![b]!;
+          const v =
+            expr.op === '<='
+              ? leq(l.ordinal, r.ordinal)
+              : expr.op === '<'
+                ? l.ordinal !== r.ordinal && leq(l.ordinal, r.ordinal)
+                : expr.op === '>='
+                  ? leq(r.ordinal, l.ordinal)
+                  : l.ordinal !== r.ordinal && leq(r.ordinal, l.ordinal);
+          return { kind: 'bool', value: v };
+        }
         const v =
           expr.op === '<' ? l.ordinal < r.ordinal : expr.op === '<=' ? l.ordinal <= r.ordinal : expr.op === '>' ? l.ordinal > r.ordinal : l.ordinal >= r.ordinal;
         return { kind: 'bool', value: v };
@@ -99,6 +118,25 @@ export function evalIrBinary(
     case 'div':
     case 'mod': {
       const l = ev(expr.left), r = ev(expr.right);
+      if (expr.op === '+') {
+        if ((l.kind === 'timestamp' && r.kind === 'duration') || (l.kind === 'duration' && r.kind === 'timestamp')) {
+          return { kind: 'timestamp', ticks: l.ticks + r.ticks };
+        }
+        if (l.kind === 'duration' && r.kind === 'duration') return { kind: 'duration', ticks: l.ticks + r.ticks };
+      } else if (expr.op === '-') {
+        if (l.kind === 'timestamp' && r.kind === 'duration') return { kind: 'timestamp', ticks: l.ticks - r.ticks };
+        if (l.kind === 'timestamp' && r.kind === 'timestamp') return { kind: 'duration', ticks: l.ticks - r.ticks };
+        if (l.kind === 'duration' && r.kind === 'duration') return { kind: 'duration', ticks: l.ticks - r.ticks };
+      } else if (expr.op === '*') {
+        if (l.kind === 'duration' && r.kind === 'int') return { kind: 'duration', ticks: l.ticks * r.value };
+        if (l.kind === 'int' && r.kind === 'duration') return { kind: 'duration', ticks: l.value * r.ticks };
+      } else if (expr.op === 'div' && l.kind === 'duration' && r.kind === 'int') {
+        try {
+          return { kind: 'duration', ticks: divInt(l.ticks, r.value) };
+        } catch (err) {
+          throw new EvalAbortError(err instanceof Error ? err.message : String(err));
+        }
+      }
       if (l.kind !== 'int' || r.kind !== 'int') throw new EvalAbortError(`Arithmetic "${expr.op}" expects Int.`);
       if (expr.op === '+') return { kind: 'int', value: l.value + r.value };
       if (expr.op === '-') return { kind: 'int', value: l.value - r.value };

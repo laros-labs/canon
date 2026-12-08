@@ -2,6 +2,7 @@ import ts from 'typescript';
 import { resolveWireFieldName, type CodecOptions } from '../../core/config-codec.ts';
 import { unwrapType, type SemType } from '../../core/types.ts';
 import { getDottedChain, unwrapTsExpr } from './ts-program.ts';
+import { checkZodV06FieldCompatibility } from './zod-deep-v06.ts';
 
 export const ZOD_PASSTHROUGH = new Set([
   'partial', 'deepPartial', 'required', 'readonly', 'describe',
@@ -236,7 +237,7 @@ const PRIMITIVE_COMPAT: Record<string, ReadonlySet<string>> = {
 };
 const KNOWN_ZOD_BASES = new Set([
   'z.string', 'z.number', 'z.bigint', 'z.boolean', 'z.date', 'z.undefined', 'z.void', 'z.null',
-  'z.array', 'z.set', 'z.map', 'z.record', 'z.object', 'z.strictObject', 'z.looseObject',
+  'z.array', 'z.tuple', 'z.set', 'z.map', 'z.record', 'z.object', 'z.strictObject', 'z.looseObject',
   'z.enum', 'z.union', 'z.discriminatedUnion', 'z.literal',
 ]);
 
@@ -368,6 +369,10 @@ export function checkZodFieldCompatibility(
   if (u.kind === 'int' || u.kind === 'string' || u.kind === 'bool' || u.kind === 'unit') {
     return PRIMITIVE_COMPAT[u.kind]!.has(info.baseDotted) ? null : `Canon ${u.kind} is incompatible with ${info.baseDotted}()`;
   }
+  const v06Err = checkZodV06FieldCompatibility(
+    u, info.baseDotted, info.baseCall, codecOpts, localInits, checker, visited, unwrapArrayArg, checkZodFieldCompatibility, onRefine,
+  );
+  if (v06Err !== undefined) return v06Err;
   if (u.kind === 'list' || u.kind === 'set') {
     if (info.baseDotted !== 'z.array' && info.baseDotted !== 'z.set') return `Canon ${u.kind} is incompatible with ${info.baseDotted}()`;
     const elemArg = info.baseCall?.arguments[0];

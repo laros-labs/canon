@@ -2,6 +2,7 @@ import { extractLinearIntBounds, needsBoxedOption } from '../ir/canonical.ts';
 import { lowerExpr } from '../ir/lower-expr.ts';
 import type { IrAction } from '../ir/types.ts';
 import { unwrapType, type SemType, type StringAlphabet } from '../types.ts';
+import { compileRecUnionArbitrary } from './arbitraries-rec.ts';
 import { cloneCompileCtx, compareFnExprForType, hasIdentUsage, type CompileContext, type LocalAtomInfo } from './context.ts';
 import { compileIrExpr } from './expr.ts';
 import { resolveTypeNameTS, sanitizeIdent, typeKey, type OrderedTypeEntry } from './names.ts';
@@ -43,6 +44,9 @@ function collectReferencedEntityOrAtomParams(
     case 'record':
       for (const ft of t.fields.values()) collectReferencedEntityOrAtomParams(ft, outEntities, outAtoms, visited);
       return;
+    case 'tuple':
+      for (const el of t.elems) collectReferencedEntityOrAtomParams(el, outEntities, outAtoms, visited);
+      return;
     case 'union':
       for (const args of t.variants.values()) {
         for (const at of args) collectReferencedEntityOrAtomParams(at, outEntities, outAtoms, visited);
@@ -73,6 +77,9 @@ function collectMandatoryEntityOrAtomParams(
       return;
     case 'record':
       for (const ft of t.fields.values()) collectMandatoryEntityOrAtomParams(ft, outEntities, outAtoms, visited);
+      return;
+    case 'tuple':
+      for (const el of t.elems) collectMandatoryEntityOrAtomParams(el, outEntities, outAtoms, visited);
       return;
     case 'result': {
       const okEnt = new Set<string>(), okAtom = new Set<string>();
@@ -123,8 +130,10 @@ export function compileTypeArbitrary(
   t: SemType,
   ctx: CompileContext,
   stateVarForEntities?: string,
+  recBindings?: ReadonlyMap<string, string>,
 ): string {
   const sVar = stateVarForEntities ?? 's0';
+  const rec = (subT: SemType, s = stateVarForEntities) => compileTypeArbitrary(subT, ctx, s, recBindings);
   switch (t.kind) {
     case 'unit': return 'fc.constant(undefined)';
     case 'bool': return 'fc.boolean()';
@@ -143,7 +152,17 @@ export function compileTypeArbitrary(
       return `(${sVar}.entities.${t.name}.size > 0 ? fc.constantFrom(...Array.from(${sVar}.entities.${t.name}.keys())) : fc.constant(null).map((): ${tsName} => { throw new Error('Empty entity pool ${t.name}'); }))`;
     }
     case 'int': return 'fc.bigInt({ min: -1_000_000n, max: 1_000_000n })';
+    case 'timestamp': return 'fc.bigInt({ min: 0n, max: 1_000_000n })';
+    case 'duration': return 'fc.bigInt({ min: -1_000_000n, max: 1_000_000n })';
     case 'string': return `fc.string({ minLength: 0, maxLength: 64, unit: 'grapheme-composite' })`;
+    case 'opaque': {
+      const tsName = resolveTypeNameTS(t, ctx);
+      return `fc.integer({ min: 1, max: 32 }).map((_n): ${tsName} => (${JSON.stringify(`${t.name}#`)} + _n) as ${tsName})`;
+    }
+    case 'tuple': {
+      const tsName = resolveTypeNameTS(t, ctx);
+      return `fc.tuple(${t.elems.map((e) => rec(e)).join(', ')}).map((_t): ${tsName} => _t)`;
+    }
     case 'refined': {
       if (t.base === 'int') return `fc.bigInt({ min: ${t.min}n, max: ${t.max}n })`;
       const minLength = Math.max(0, t.min);
@@ -152,10 +171,12 @@ export function compileTypeArbitrary(
     }
     case 'refined_alias': {
       const tsName = ctx.tsNameByKey.get(typeKey(t.area, t.name)) ?? sanitizeIdent(t.name);
-      if (unwrapType(t.base).kind === 'int') {
+      const bk = unwrapType(t.base).kind;
+      if (bk === 'int' || bk === 'timestamp' || bk === 'duration') {
         const { min, max, nonLinear } = extractLinearIntBounds(t.where, ctx.area, ctx.program);
         if (min > max) {
-          return "fc.constant(0n).map((): bigint => { throw new Error('Unsatisfiable Int refinement domain'); })";
+          const lbl = bk === 'int' ? 'Int' : bk === 'timestamp' ? 'Timestamp' : 'Duration';
+          return `fc.constant(0n).map((): bigint => { throw new Error('Unsatisfiable ${lbl} refinement domain'); })`;
         }
         let code = `fc.bigInt({ min: ${min}n, max: ${max}n })`;
         const ownerArea = ctx.program.areas.get(t.area) ?? ctx.area;
@@ -173,13 +194,13 @@ export function compileTypeArbitrary(
         }
         return code;
       }
-      return `${compileTypeArbitrary(t.base, ctx, stateVarForEntities)}.filter(wf_${tsName})`;
+      return `${rec(t.base)}.filter(wf_${tsName})`;
     }
     case 'option': {
       const boxed = needsBoxedOption(t.elem);
       const fullArb = boxed
-        ? `fc.oneof(fc.constant(canonNone()), ${compileTypeArbitrary(t.elem, ctx, stateVarForEntities)}.map(canonSome))`
-        : `fc.option(${compileTypeArbitrary(t.elem, ctx, stateVarForEntities)}, { nil: null })`;
+        ? `fc.oneof(fc.constant(canonNone()), ${rec(t.elem)}.map(canonSome))`
+        : `fc.option(${rec(t.elem)}, { nil: null })`;
       const guards = entityAtomGuards(t.elem, sVar);
       if (guards.length > 0) {
         const emptyFallback = boxed
@@ -192,8 +213,8 @@ export function compileTypeArbitrary(
     case 'result': {
       const okTs = resolveTypeNameTS(t.ok, ctx);
       const errTs = resolveTypeNameTS(t.err, ctx);
-      const okBranch = `${compileTypeArbitrary(t.ok, ctx, stateVarForEntities)}.map((v) => ok<${okTs}, ${errTs}>(v))`;
-      const errBranch = `${compileTypeArbitrary(t.err, ctx, stateVarForEntities)}.map((e) => err<${errTs}, ${okTs}>(e))`;
+      const okBranch = `${rec(t.ok)}.map((v) => ok<${okTs}, ${errTs}>(v))`;
+      const errBranch = `${rec(t.err)}.map((e) => err<${errTs}, ${okTs}>(e))`;
       const okGuards = entityAtomGuards(t.ok, sVar, true);
       const errGuards = entityAtomGuards(t.err, sVar, true);
       if (okGuards.length > 0 || errGuards.length > 0) {
@@ -206,7 +227,7 @@ export function compileTypeArbitrary(
     case 'list': {
       const minLength = t.lenBounds?.min ?? 0;
       const maxLength = t.lenBounds?.max ?? Math.max(12, minLength);
-      const fullArb = `fc.array(${compileTypeArbitrary(t.elem, ctx, stateVarForEntities)}, { minLength: ${minLength}, maxLength: ${maxLength} })`;
+      const fullArb = `fc.array(${rec(t.elem)}, { minLength: ${minLength}, maxLength: ${maxLength} })`;
       if (minLength === 0) {
         const guards = entityAtomGuards(t.elem, sVar);
         if (guards.length > 0) {
@@ -217,7 +238,7 @@ export function compileTypeArbitrary(
     }
     case 'set': {
       const cmp = compareFnExprForType(t.elem, ctx);
-      const fullArb = `fc.uniqueArray(${compileTypeArbitrary(t.elem, ctx, stateVarForEntities)}, { comparator: canonEq }).map((xs) => canonSort(xs, ${cmp}))`;
+      const fullArb = `fc.uniqueArray(${rec(t.elem)}, { comparator: canonEq }).map((xs) => canonSort(xs, ${cmp}))`;
       const guards = entityAtomGuards(t.elem, sVar);
       if (guards.length > 0) {
         return `((${guards.join(' && ')}) ? ${fullArb} : fc.constant([] as ${resolveTypeNameTS(t, ctx)}))`;
@@ -226,7 +247,7 @@ export function compileTypeArbitrary(
     }
     case 'map': {
       const cmp = compareFnExprForType(t.key, ctx);
-      const fullArb = `fc.uniqueArray(fc.tuple(${compileTypeArbitrary(t.key, ctx, stateVarForEntities)}, ${compileTypeArbitrary(t.value, ctx, stateVarForEntities)}), { selector: ([k]) => k, comparator: canonEq }).map((xs) => canonSortEntries(xs, ${cmp}))`;
+      const fullArb = `fc.uniqueArray(fc.tuple(${rec(t.key)}, ${rec(t.value)}), { selector: ([k]) => k, comparator: canonEq }).map((xs) => canonSortEntries(xs, ${cmp}))`;
       const guards = [...new Set([...entityAtomGuards(t.key, sVar), ...entityAtomGuards(t.value, sVar)])];
       if (guards.length > 0) {
         return `((${guards.join(' && ')}) ? ${fullArb} : fc.constant([] as ${resolveTypeNameTS(t, ctx)}))`;
@@ -235,18 +256,25 @@ export function compileTypeArbitrary(
     }
     case 'record': {
       const entries = [...t.fields.entries()]
-        .map(([fn, ft]) => `${fn}: ${compileTypeArbitrary(ft, ctx, stateVarForEntities)}`)
+        .map(([fn, ft]) => `${fn}: ${rec(ft)}`)
         .join(', ');
       return `fc.record({ ${entries} })`;
     }
     case 'union': {
+      const bound = recBindings?.get(typeKey(t.area, t.name));
+      if (bound !== undefined) return bound;
+      if (t.isRec) {
+        return compileRecUnionArbitrary(t, ctx, sVar, entityAtomGuards, (sub, c, sv, rb) =>
+          compileTypeArbitrary(sub, c, sv, rb),
+        );
+      }
       const tsName = ctx.tsNameByKey.get(typeKey(t.area, t.name)) ?? sanitizeIdent(t.name);
       const branches: { readonly expr: string; readonly guards: readonly string[] }[] = [];
       for (const [vNameStr, argTs] of t.variants) {
         const expr =
           argTs.length === 0
             ? `fc.constant({ kind: ${JSON.stringify(vNameStr)} as const } as ${tsName})`
-            : `fc.tuple(${argTs.map((at) => compileTypeArbitrary(at, ctx, stateVarForEntities)).join(', ')}).map((args) => ({ kind: ${JSON.stringify(vNameStr)} as const, args } as ${tsName}))`;
+            : `fc.tuple(${argTs.map((at) => rec(at)).join(', ')}).map((args) => ({ kind: ${JSON.stringify(vNameStr)} as const, args } as ${tsName}))`;
         const vGuards = [...new Set(argTs.flatMap((at) => entityAtomGuards(at, sVar, true)))];
         branches.push({ expr, guards: vGuards });
       }
@@ -275,6 +303,8 @@ export function emitArbitraries(
   lines.push('  Unit: () => fc.constant(undefined),');
   lines.push('  Bool: () => fc.boolean(),');
   lines.push('  Int: () => fc.bigInt({ min: -1_000_000n, max: 1_000_000n }),');
+  lines.push('  Timestamp: () => fc.bigInt({ min: 0n, max: 1_000_000n }),');
+  lines.push('  Duration: () => fc.bigInt({ min: -1_000_000n, max: 1_000_000n }),');
   lines.push("  String: () => fc.string({ minLength: 0, maxLength: 64, unit: 'grapheme-composite' }),");
   for (const td of orderedTypes) {
     if (!td.exported) continue;

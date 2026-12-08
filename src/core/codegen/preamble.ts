@@ -250,6 +250,30 @@ const OPTIONAL_HELPERS: readonly OptionalHelperSpec[] = [
       '}',
     ],
   },
+  {
+    name: 'canonClosure',
+    deps: [],
+    lines: [
+      'function canonClosure<T>(roots: readonly T[], step: (x: T) => readonly T[], inclusive: boolean, cmp: (a: T, b: T) => number): readonly T[] {',
+      '  const reached: T[] = [];',
+      '  const frontier: T[] = [];',
+      '  const expanded: T[] = [];',
+      '  const has = (arr: readonly T[], v: T): boolean => arr.some((x) => canonEq(x, v));',
+      '  for (const r of roots) {',
+      '    if (!has(frontier, r)) { frontier.push(r); expanded.push(r); }',
+      '    if (inclusive && !has(reached, r)) reached.push(r);',
+      '  }',
+      '  while (frontier.length > 0) {',
+      '    const cur = frontier.shift()!;',
+      '    for (const nxt of step(cur)) {',
+      '      if (!has(reached, nxt)) reached.push(nxt);',
+      '      if (!has(expanded, nxt)) { expanded.push(nxt); frontier.push(nxt); }',
+      '    }',
+      '  }',
+      '  return canonSort(reached, cmp);',
+      '}',
+    ],
+  },
 ];
 
 /** Emits referenced set/map/arithmetic helpers and JSON serialization runtime helpers. */

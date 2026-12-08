@@ -3,6 +3,7 @@ import type { IrExpr } from '../ir/types.ts';
 import { optionDepth } from '../ir/unify.ts';
 import { unwrapType, type SemType } from '../types.ts';
 import { cloneCompileCtx, compareFnExprForType, type CompileContext } from './context.ts';
+import { compileV06BuiltinCall } from './expr-builtins-v06.ts';
 import { resolveTypeNameTS } from './names.ts';
 
 /** Compiles a Canon builtin function call using lowered `IrExpr` argument types. */
@@ -34,8 +35,8 @@ export function compileBuiltinCall(
     case 'top': {
       const lt = args[0] !== undefined ? unwrapType(args[0].type) : undefined;
       if (lt?.kind === 'lattice' && lt.members.length > 0) {
-        const m = name === 'bottom' ? lt.members[0]! : lt.members[lt.members.length - 1]!;
-        return `${JSON.stringify(m)} as const`;
+        const idx = name === 'bottom' ? (lt.bottomOrdinal ?? 0) : (lt.topOrdinal ?? lt.members.length - 1);
+        return `${JSON.stringify(lt.members[idx]!)} as const`;
       }
       return 'undefined';
     }
@@ -168,6 +169,6 @@ export function compileBuiltinCall(
       return checks.length === 0 ? 'true' : `(${checks.join(' && ')})`;
     }
     default:
-      return 'undefined';
+      return compileV06BuiltinCall(name, args, resultType, ctx, compileExpr) ?? 'undefined';
   }
 }

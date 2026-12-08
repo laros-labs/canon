@@ -1,6 +1,7 @@
 import { resolveNamedTypeRef, type AreaEnv, type ProgramEnv } from '../env.ts';
 import type { IrArea, IrExpr } from '../ir/types.ts';
 import { unwrapType, type SemType } from '../types.ts';
+import { evalV06Builtin } from './builtins-v06.ts';
 import {
   evalIrBalancedPair,
   type EvalIrExprFn,
@@ -93,7 +94,7 @@ export function evalIrBuiltin(
       if (lt.kind !== 'lattice' || lt.members.length === 0) {
         throw new EvalAbortError(`${name} requires a non-empty lattice.`);
       }
-      const idx = name === 'bottom' ? 0 : lt.members.length - 1;
+      const idx = name === 'bottom' ? (lt.bottomOrdinal ?? 0) : (lt.topOrdinal ?? lt.members.length - 1);
       return { kind: 'lattice', area: lt.area, name: lt.name, member: lt.members[idx]!, ordinal: idx };
     }
     case 'min':
@@ -168,7 +169,10 @@ export function evalIrBuiltin(
     }
     case 'map_empty':
       return makeCanonMap([]);
-    default:
+    default: {
+      const v06 = evalV06Builtin(name, args, env, irArea, area, program, selfVal, depth, expectedHint, stateReader, evalExpr);
+      if (v06 !== undefined) return v06;
       throw new EvalAbortError(`Unsupported built-in "${name}" in pure evaluator.`);
+    }
   }
 }

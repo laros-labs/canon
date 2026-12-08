@@ -84,6 +84,21 @@ export function buildTypeDeclItems(
       items.push({ exported: td.exported, name: `MEMBERS_${td.tsName}`, lines: [`${exp}const MEMBERS_${td.tsName}: readonly ${td.tsName}[] = [${u.members.map((m) => JSON.stringify(m)).join(', ')}];`] });
       const ords = u.members.map((m, i) => `${m}: ${i}`).join(', ');
       items.push({ exported: td.exported, name: `ORDINAL_${td.tsName}`, lines: [`${exp}const ORDINAL_${td.tsName}: Readonly<Record<${td.tsName}, number>> = { ${ords} };`] });
+      const botIdx = u.bottomOrdinal ?? 0;
+      const topIdx = u.topOrdinal ?? u.members.length - 1;
+      items.push({ exported: td.exported, name: `BOTTOM_${td.tsName}`, lines: [`${exp}const BOTTOM_${td.tsName}: ${td.tsName} = MEMBERS_${td.tsName}[${botIdx}]!;`] });
+      items.push({ exported: td.exported, name: `TOP_${td.tsName}`, lines: [`${exp}const TOP_${td.tsName}: ${td.tsName} = MEMBERS_${td.tsName}[${topIdx}]!;`] });
+      if (u.leqMatrix !== undefined) {
+        items.push({ exported: td.exported, name: `LATTICE_LEQ_${td.tsName}`, lines: [`${exp}const LATTICE_LEQ_${td.tsName}: readonly (readonly boolean[])[] = ${JSON.stringify(u.leqMatrix)};`] });
+      }
+      if (u.joinMatrix !== undefined) {
+        items.push({ exported: td.exported, name: `LATTICE_JOIN_${td.tsName}`, lines: [`${exp}const LATTICE_JOIN_${td.tsName}: readonly (readonly number[])[] = ${JSON.stringify(u.joinMatrix)};`] });
+      }
+      if (u.meetMatrix !== undefined) {
+        items.push({ exported: td.exported, name: `LATTICE_MEET_${td.tsName}`, lines: [`${exp}const LATTICE_MEET_${td.tsName}: readonly (readonly number[])[] = ${JSON.stringify(u.meetMatrix)};`] });
+      }
+    } else if (u.kind === 'opaque') {
+      items.push({ exported: td.exported, name: td.tsName, lines: [`${exp}type ${td.tsName} = string & { readonly __brand: ${JSON.stringify(td.origName)} };`] });
     } else if (u.kind === 'atom') {
       items.push({ exported: td.exported, name: td.tsName, lines: [`${exp}type ${td.tsName} = EntityHandle<'${u.name}'>;`] });
       const fieldLines = [...u.fields.entries()].map(
@@ -312,7 +327,8 @@ function compileAtomDefaultField(t: SemType, ctx: CompileContext, indexExpr: str
     return JSON.stringify(ch.repeat(len));
   }
   if (t.kind === 'refined_alias') {
-    if (unwrapType(t.base).kind === 'int') {
+    const bk = unwrapType(t.base).kind;
+    if (bk === 'int' || bk === 'timestamp' || bk === 'duration') {
       const { min, max } = extractLinearIntBounds(t.where, ctx.area, ctx.program);
       if (min <= max) {
         const range = max - min + 1n;
@@ -326,8 +342,17 @@ function compileAtomDefaultField(t: SemType, ctx: CompileContext, indexExpr: str
   switch (u.kind) {
     case 'unit': return 'undefined';
     case 'bool': return `((((${indexExpr}) - 1) % 2) === 1)`;
-    case 'int': return '0n';
+    case 'int':
+    case 'timestamp':
+    case 'duration':
+      return '0n';
     case 'string': return JSON.stringify('');
+    case 'opaque': {
+      const tsName = resolveTypeNameTS(u, ctx);
+      return `(${JSON.stringify(`${u.name}#1`)} as ${tsName})`;
+    }
+    case 'tuple':
+      return `[${u.elems.map((e) => compileAtomDefaultField(e, ctx, indexExpr)).join(', ')}] as const`;
     case 'enum':
     case 'lattice':
     case 'subset': {
@@ -344,9 +369,10 @@ function compileAtomDefaultField(t: SemType, ctx: CompileContext, indexExpr: str
     case 'record':
       return `{ ${[...u.fields.entries()].map(([k, ft]) => `${k}: ${compileAtomDefaultField(ft, ctx, indexExpr)}`).join(', ')} }`;
     case 'union': {
-      const first = [...u.variants.entries()][0]!;
-      if (first[1].length === 0) return `{ kind: ${JSON.stringify(first[0])} as const }`;
-      return `{ kind: ${JSON.stringify(first[0])} as const, args: [${first[1].map((at) => compileAtomDefaultField(at, ctx, indexExpr)).join(', ')}] as const }`;
+      const entries = [...u.variants.entries()];
+      const leaf = entries.find(([, ats]) => ats.length === 0) ?? entries[0]!;
+      if (leaf[1].length === 0) return `{ kind: ${JSON.stringify(leaf[0])} as const }`;
+      return `{ kind: ${JSON.stringify(leaf[0])} as const, args: [${leaf[1].map((at) => compileAtomDefaultField(at, ctx, indexExpr)).join(', ')}] as const }`;
     }
     default: return 'undefined as never';
   }

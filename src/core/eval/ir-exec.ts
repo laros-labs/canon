@@ -11,6 +11,7 @@ import { getOrLowerArea } from '../ir/lower.ts';
 import type { IrArea, IrExpr, IrOutcome, IrRule } from '../ir/types.ts';
 import { BUILTIN_FUNCTION_NAMES, unwrapType, type SemType } from '../types.ts';
 import { evalIrBuiltin } from './builtins.ts';
+import { evalClosureExpr } from './builtins-v06.ts';
 import {
   canonValueToSemTypeHint,
   isIrPotentiallyAmbiguous,
@@ -153,7 +154,7 @@ export function evalIrExpr(
       return makeCanonSet(out);
     }
     case 'closure':
-      throw new EvalAbortError('closure evaluation requires Wave 2B.');
+      return evalClosureExpr(expr, env, irArea, area, program, selfVal, depth, stateReader, evalIrExpr);
     case 'list_comp': {
       const src = ev(expr.iter);
       if (src.kind !== 'list' && src.kind !== 'set') throw new EvalAbortError(`List comprehension source is not List/Set (${src.kind}).`);
@@ -188,7 +189,8 @@ export function evalIrExpr(
         if (val.kind !== 'bool') throw new EvalAbortError('Unary not requires bool.');
         return { kind: 'bool', value: !val.value };
       }
-      if (val.kind !== 'int') throw new EvalAbortError('Unary - requires int.');
+      if (val.kind === 'duration') return { kind: 'duration', ticks: -val.ticks };
+      if (val.kind !== 'int') throw new EvalAbortError('Unary - requires int or duration.');
       return { kind: 'int', value: -val.value };
     }
     case 'binary':

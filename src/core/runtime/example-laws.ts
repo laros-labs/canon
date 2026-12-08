@@ -90,7 +90,8 @@ function makeLawEvaluator(
           if (v.kind !== 'bool') throw new EvalAbortError('Unary not requires bool.');
           return { kind: 'bool', value: !v.value };
         }
-        if (v.kind !== 'int') throw new EvalAbortError('Unary - requires int.');
+        if (v.kind === 'duration') return { kind: 'duration', ticks: -v.ticks };
+        if (v.kind !== 'int') throw new EvalAbortError('Unary - requires int or duration.');
         return { kind: 'int', value: -v.value };
       }
       case 'binary': return evalIrBinary(expr, env, irArea, area, program, selfVal, depth, stateReader, evalLaw);
