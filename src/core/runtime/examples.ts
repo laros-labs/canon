@@ -1,79 +1,39 @@
-import type { Expr } from '../ast.ts';
 import type { Diagnostic } from '../diagnostics.ts';
 import { addDiag, type AreaEnv, type ProgramEnv } from '../env.ts';
 import { defaultPlaceholderValue } from '../eval/enumerate.ts';
 import { evalIrExpr } from '../eval/ir-exec.ts';
-import { formatCanonValue, isExternalCallAbort, type CanonValue } from '../eval/values.ts';
+import { formatCanonValue, isExternalCallAbort, type CanonValue, type StateReaderHooks } from '../eval/values.ts';
 import { getOrLowerArea } from '../ir/lower.ts';
-import { lowerExpr } from '../ir/lower-expr.ts';
-import type { IrArea, IrExample, IrExpr, IrOutcome } from '../ir/types.ts';
-import { visitIrExpr, visitIrOutcome } from '../ir/visit.ts';
+import type { IrArea, IrExample } from '../ir/types.ts';
 import { formatSemType, unwrapType } from '../types.ts';
 import { evaluateRuntimeAssumes } from './assumes.ts';
-import {
-  advanceExampleTemporalMemory,
-  checkInitialExampleLaws,
-  checkStepExampleLaws,
-  initExampleTemporalMemory,
-} from './example-laws.ts';
+import { exampleUsesExternalBindsFn, exprUsesExternalBindsFn, irExprUsesExternalBindsFn } from './example-external.ts';
+import { advanceExampleTemporalMemory, checkInitialExampleLaws, checkStepExampleLaws, initExampleTemporalMemory } from './example-laws.ts';
 import { validateImportedRuntimeStates } from './imported-seed.ts';
 import { checkValueMatchesType, cloneRuntimeState, createRuntimeInitialState, evalIrCreateExpr, validatePostState } from './state.ts';
 import { runRuntimeAction, stepRuntimeQuery } from './step.ts';
 import { makeStateReaderHooks, type RuntimeState } from './types.ts';
 
-/** Returns `true` if a Core IR expression transitively references an external `binds fn`. */
-export function irExprUsesExternalBindsFn(
-  expr: IrExpr,
-  irArea: IrArea,
-  program: ProgramEnv,
-  visited: Set<string> = new Set(),
-): boolean {
-  let found = false;
-  const visitNode = (node: IrExpr, areaIr: IrArea): boolean | void => {
-    if (found) return false;
-    if (node.kind !== 'call') return;
-    if (node.target.kind === 'binds_fn') {
-      found = true;
-      return false;
-    }
-    if (node.target.kind === 'rule' || node.target.kind === 'grid') {
-      const owner = node.target.area !== undefined ? program.areas.get(node.target.area) : undefined;
-      const ownerIr = owner !== undefined ? getOrLowerArea(owner, program) : areaIr;
-      const key = `${ownerIr.areaName}::${node.target.name}`;
-      if (!visited.has(key)) {
-        visited.add(key);
-        const rule = ownerIr.rulesByName.get(node.target.name);
-        if (rule !== undefined) {
-          if (rule.body.kind === 'expr') {
-            checkExpr(rule.body.expr, ownerIr);
-          } else {
-            for (const sk of rule.body.skips) checkExpr(sk.condition, ownerIr);
-            for (const br of rule.body.branches) {
-              if (br.condition !== undefined) checkExpr(br.condition, ownerIr);
-              checkOutcome(br.outcome, ownerIr);
-            }
-            if (rule.body.otherwise !== undefined) checkOutcome(rule.body.otherwise, ownerIr);
-          }
-        }
-      }
-    }
-    if (found) return false;
-  };
-  const checkExpr = (e: IrExpr, areaIr: IrArea): void => {
-    if (!found) visitIrExpr(e, (node) => visitNode(node, areaIr));
-  };
-  const checkOutcome = (o: IrOutcome, areaIr: IrArea): void => {
-    if (!found) visitIrOutcome(o, (node) => visitNode(node, areaIr));
-  };
-  checkExpr(expr, irArea);
-  return found;
+export { exampleUsesExternalBindsFn, exprUsesExternalBindsFn, irExprUsesExternalBindsFn };
+
+export interface VerifyExampleOptions {
+  readonly callExternalFn?: StateReaderHooks['callExternalFn'];
+  readonly onlyExampleNames?: ReadonlySet<string>;
 }
 
-/** Returns `true` if an AST `Expr` transitively references an external `binds fn`. */
-export function exprUsesExternalBindsFn(expr: Expr, area: AreaEnv, program: ProgramEnv): boolean {
-  const irArea = getOrLowerArea(area, program);
-  const irExpr = lowerExpr(expr, { area, program, vars: new Map() });
-  return irExprUsesExternalBindsFn(irExpr, irArea, program);
+export interface SingleExampleTraceResult {
+  readonly ok: boolean;
+  readonly skippedW411: boolean;
+  readonly hasCustomSetup: boolean;
+  readonly executedActions: readonly string[];
+  readonly reachableStates: readonly RuntimeState[];
+}
+
+export interface ExampleSeedInfo {
+  readonly s0ReachableActions: ReadonlySet<string>;
+  readonly s0ReachableStates: readonly RuntimeState[];
+  readonly exampleProvenActions: ReadonlySet<string>;
+  readonly executedExamples: readonly string[];
 }
 
 function warnSkippedExample(diags: Diagnostic[], area: AreaEnv, ex: IrExample): void {
@@ -81,19 +41,6 @@ function warnSkippedExample(diags: Diagnostic[], area: AreaEnv, ex: IrExample): 
     severity: 'warning',
     area: area.areaName,
   });
-}
-
-function exampleUsesExternalBindsFn(ex: IrExample, irArea: IrArea, program: ProgramEnv): boolean {
-  for (const g of ex.givens) {
-    if (g.kind === 'assigned' && irExprUsesExternalBindsFn(g.value, irArea, program)) return true;
-    if ((g.kind === 'create' || g.kind === 'typed') && g.fields?.some((f) => irExprUsesExternalBindsFn(f.value, irArea, program))) return true;
-  }
-  for (const s of ex.stmts) {
-    if (s.kind === 'let' && irExprUsesExternalBindsFn(s.value, irArea, program)) return true;
-    if (s.kind === 'expect' && irExprUsesExternalBindsFn(s.expr, irArea, program)) return true;
-    if (s.kind === 'step' && s.args.some((a) => irExprUsesExternalBindsFn(a, irArea, program))) return true;
-  }
-  return false;
 }
 
 /** Executes and verifies a single Core IR `IrExample` block, emitting `W411`/`E401`/`E402`/`E407`. */
@@ -104,22 +51,26 @@ export function verifySingleExample(
   program: ProgramEnv,
   diags: Diagnostic[],
   initialState?: RuntimeState,
-): void {
-  if (exampleUsesExternalBindsFn(ex, irArea, program)) {
+  options?: VerifyExampleOptions,
+): SingleExampleTraceResult {
+  const callExt = options?.callExternalFn;
+  if (callExt === undefined && exampleUsesExternalBindsFn(ex, irArea, program)) {
     warnSkippedExample(diags, area, ex);
-    return;
+    return { ok: false, skippedW411: true, hasCustomSetup: false, executedActions: [], reachableStates: [] };
   }
+  const diagsBefore = diags.length;
   const init = initialState === undefined ? createRuntimeInitialState(area, program) : { state: initialState };
   if ('error' in init) {
     addDiag(diags, init.error.code, area.file, init.error.span, init.error.message, { area: area.areaName });
-    return;
+    return { ok: false, skippedW411: false, hasCustomSetup: false, executedActions: [], reachableStates: [] };
   }
   const state = initialState === undefined ? init.state : cloneRuntimeState(init.state, true, true);
   const env = new Map<string, CanonValue>();
   const atomCursor = new Map<string, number>();
+  let hasCustomSetup = false;
 
   for (const g of ex.givens) {
-    const hooks = makeStateReaderHooks(state, area);
+    const hooks = makeStateReaderHooks(state, area, undefined, callExt);
     if (g.kind === 'typed') {
       const u = unwrapType(g.type);
       if (u.kind === 'atom') {
@@ -128,28 +79,30 @@ export function verifySingleExample(
         const list = state.atoms.get(u.name) ?? [];
         if (idx > list.length) {
           addDiag(diags, 'E402', area.file, g.span, `Example "${ex.name}" exceeds atom bound for "${u.name}".`, { area: area.areaName });
-          return;
+          return { ok: false, skippedW411: false, hasCustomSetup, executedActions: [], reachableStates: [] };
         }
         if (g.fields !== undefined && g.fields.length > 0) {
+          hasCustomSetup = true;
           const customFields = new Map(state.atomFields.get(u.name)?.get(idx) ?? []);
           for (const fInit of g.fields) {
             try {
               customFields.set(fInit.name, evalIrExpr(fInit.value, env, irArea, area, program, undefined, 0, hooks, u.fields.get(fInit.name)));
             } catch (err) {
-              if (isExternalCallAbort(err)) { warnSkippedExample(diags, area, ex); return; }
+              if (isExternalCallAbort(err)) { warnSkippedExample(diags, area, ex); return { ok: false, skippedW411: true, hasCustomSetup, executedActions: [], reachableStates: [] }; }
               addDiag(diags, 'E401', area.file, fInit.span, `Given atom field "${fInit.name}" error: ${err instanceof Error ? err.message : String(err)}`, { area: area.areaName });
-              return;
+              return { ok: false, skippedW411: false, hasCustomSetup, executedActions: [], reachableStates: [] };
             }
           }
           state.atomFields.get(u.name)?.set(idx, customFields);
         }
         env.set(g.name, list[idx - 1]!);
       } else if (u.kind === 'entity') {
+        hasCustomSetup = true;
         const targetState = u.area === area.areaName ? state : state.imported?.get(u.area);
         const pool = targetState?.entities.get(u.name);
         if (pool === undefined || pool.live.size >= pool.bound) {
           addDiag(diags, 'E402', area.file, g.span, `Example "${ex.name}" exceeds entity bound for "${u.name}".`, { area: area.areaName });
-          return;
+          return { ok: false, skippedW411: false, hasCustomSetup, executedActions: [], reachableStates: [] };
         }
         const id = pool.nextId++;
         const fields = new Map<string, CanonValue>();
@@ -161,16 +114,16 @@ export function verifySingleExample(
             try {
               fv = evalIrExpr(fInit.value, env, irArea, area, program, undefined, 0, hooks, fInfo.type);
             } catch (err) {
-              if (isExternalCallAbort(err)) { warnSkippedExample(diags, area, ex); return; }
+              if (isExternalCallAbort(err)) { warnSkippedExample(diags, area, ex); return { ok: false, skippedW411: true, hasCustomSetup, executedActions: [], reachableStates: [] }; }
               addDiag(diags, 'E401', area.file, fInit.span, `Given entity field "${fName}" error: ${err instanceof Error ? err.message : String(err)}`, { area: area.areaName });
-              return;
+              return { ok: false, skippedW411: false, hasCustomSetup, executedActions: [], reachableStates: [] };
             }
           } else {
             fv = defaultPlaceholderValue(fInfo.type, area, program, targetState!);
           }
           if (fv === null) {
             addDiag(diags, 'E407', area.file, g.span, `Cannot initialize field "${fName}" of entity "${u.name}" in given "${g.name}".`, { area: area.areaName });
-            return;
+            return { ok: false, skippedW411: false, hasCustomSetup, executedActions: [], reachableStates: [] };
           }
           fields.set(fName, fv);
         }
@@ -184,9 +137,9 @@ export function verifySingleExample(
             try {
               fields.push({ name: fName, value: evalIrExpr(fInit.value, env, irArea, area, program, undefined, 0, hooks, fType) });
             } catch (err) {
-              if (isExternalCallAbort(err)) { warnSkippedExample(diags, area, ex); return; }
+              if (isExternalCallAbort(err)) { warnSkippedExample(diags, area, ex); return { ok: false, skippedW411: true, hasCustomSetup, executedActions: [], reachableStates: [] }; }
               addDiag(diags, 'E401', area.file, fInit.span, `Given record field "${fName}" error: ${err instanceof Error ? err.message : String(err)}`, { area: area.areaName });
-              return;
+              return { ok: false, skippedW411: false, hasCustomSetup, executedActions: [], reachableStates: [] };
             }
           }
         }
@@ -195,26 +148,27 @@ export function verifySingleExample(
         const v = defaultPlaceholderValue(g.type, area, program, state);
         if (v === null) {
           addDiag(diags, 'E402', area.file, g.span, `Cannot synthesize value for given "${g.name}" (${formatSemType(g.type)}).`, { area: area.areaName });
-          return;
+          return { ok: false, skippedW411: false, hasCustomSetup, executedActions: [], reachableStates: [] };
         }
         env.set(g.name, v);
       }
     } else if (g.kind === 'create') {
+      hasCustomSetup = true;
       const targetState = g.entityArea === area.areaName ? state : state.imported?.get(g.entityArea);
       const pool = targetState?.entities.get(g.entityName);
       if (targetState === undefined || pool === undefined || pool.live.size >= pool.bound) {
         addDiag(diags, 'E402', area.file, g.span, `Example "${ex.name}" exceeds entity bound for "${g.entityName}".`, { area: area.areaName });
-        return;
+        return { ok: false, skippedW411: false, hasCustomSetup, executedActions: [], reachableStates: [] };
       }
       let res: ReturnType<typeof evalIrCreateExpr>;
       try {
         res = evalIrCreateExpr(g.entityName, g.fields, g.span, new Map(), env, irArea, area, program, targetState, hooks);
       } catch (err) {
-        if (isExternalCallAbort(err)) { warnSkippedExample(diags, area, ex); return; }
+        if (isExternalCallAbort(err)) { warnSkippedExample(diags, area, ex); return { ok: false, skippedW411: true, hasCustomSetup, executedActions: [], reachableStates: [] }; }
         addDiag(diags, 'E401', area.file, g.span, `Given create evaluation error: ${err instanceof Error ? err.message : String(err)}`, { area: area.areaName });
-        return;
+        return { ok: false, skippedW411: false, hasCustomSetup, executedActions: [], reachableStates: [] };
       }
-      if ('error' in res) { addDiag(diags, 'E407', area.file, g.span, res.error, { area: area.areaName }); return; }
+      if ('error' in res) { addDiag(diags, 'E407', area.file, g.span, res.error, { area: area.areaName }); return { ok: false, skippedW411: false, hasCustomSetup, executedActions: [], reachableStates: [] }; }
       pool.live.set(res.instance.id, res.instance.fields);
       pool.nextId = res.instance.id + 1;
       env.set(g.name, { kind: 'handle', entityKind: res.instance.entityKind, id: res.instance.id });
@@ -222,70 +176,79 @@ export function verifySingleExample(
       try {
         env.set(g.name, evalIrExpr(g.value, env, irArea, area, program, undefined, 0, hooks));
       } catch (err) {
-        if (isExternalCallAbort(err)) { warnSkippedExample(diags, area, ex); return; }
+        if (isExternalCallAbort(err)) { warnSkippedExample(diags, area, ex); return { ok: false, skippedW411: true, hasCustomSetup, executedActions: [], reachableStates: [] }; }
         addDiag(diags, 'E401', area.file, g.span, `Given evaluation error: ${err instanceof Error ? err.message : String(err)}`, { area: area.areaName });
-        return;
+        return { ok: false, skippedW411: false, hasCustomSetup, executedActions: [], reachableStates: [] };
       }
     }
   }
 
+  const failOut = (): SingleExampleTraceResult => ({
+    ok: false, skippedW411: false, hasCustomSetup, executedActions: [], reachableStates: [],
+  });
   const initialValid = validatePostState(state, area, program);
-  if (!initialValid.ok) { addDiag(diags, 'E407', area.file, ex.span, initialValid.message, { area: area.areaName }); return; }
+  if (!initialValid.ok) { addDiag(diags, 'E407', area.file, ex.span, initialValid.message, { area: area.areaName }); return failOut(); }
 
   const impValid = validateImportedRuntimeStates(state, area, program, validatePostState);
-  if (!impValid.ok) { addDiag(diags, impValid.code, area.file, ex.span, impValid.message, { area: area.areaName }); return; }
+  if (!impValid.ok) { addDiag(diags, impValid.code, area.file, ex.span, impValid.message, { area: area.areaName }); return failOut(); }
 
   const assumeRes = evaluateRuntimeAssumes(state, irArea, area, program);
   if (!assumeRes.ok) {
     addDiag(diags, 'E401', area.file, ex.span, `Example "${ex.name}" violates assume "${assumeRes.assumeName}": ${assumeRes.message}`, { area: area.areaName });
-    return;
+    return failOut();
   }
 
   let curState = state;
-  const temporalMem = initExampleTemporalMemory(curState, irArea, area, program);
-  const initLawRes = checkInitialExampleLaws(curState, temporalMem.values, ex, irArea, area, program);
+  const executedActions: string[] = [];
+  const reachableStates: RuntimeState[] = [];
+  const temporalMem = initExampleTemporalMemory(curState, irArea, area, program, callExt);
+  const initLawRes = checkInitialExampleLaws(curState, temporalMem.values, ex, irArea, area, program, callExt);
   if (!initLawRes.ok) {
     addDiag(diags, 'E401', area.file, ex.span, initLawRes.message, { area: area.areaName });
-    return;
+    return failOut();
   }
   for (const stmt of ex.stmts) {
-    const hooks = makeStateReaderHooks(curState, area);
+    const hooks = makeStateReaderHooks(curState, area, undefined, callExt);
     if (stmt.kind === 'let') {
       try {
         const val = evalIrExpr(stmt.value, env, irArea, area, program, undefined, 0, hooks, stmt.declaredType);
         if (stmt.declaredType !== undefined) {
           const validLet = checkValueMatchesType(val, stmt.declaredType, area, program, hooks, curState);
-          if (!validLet.ok) { addDiag(diags, 'E407', area.file, stmt.span, `let ${stmt.name}: ${validLet.message}`, { area: area.areaName }); return; }
+          if (!validLet.ok) { addDiag(diags, 'E407', area.file, stmt.span, `let ${stmt.name}: ${validLet.message}`, { area: area.areaName }); return failOut(); }
         }
         env.set(stmt.name, val);
       } catch (err) {
-        if (isExternalCallAbort(err)) { warnSkippedExample(diags, area, ex); return; }
+        if (isExternalCallAbort(err)) { warnSkippedExample(diags, area, ex); return { ok: false, skippedW411: true, hasCustomSetup, executedActions: [], reachableStates: [] }; }
         addDiag(diags, 'E401', area.file, stmt.span, `Error evaluating example let "${stmt.name}": ${err instanceof Error ? err.message : String(err)}`, { area: area.areaName });
-        return;
+        return failOut();
       }
     } else if (stmt.kind === 'step') {
       const targetArea = stmt.actionArea !== undefined ? (program.areas.get(stmt.actionArea) ?? area) : area;
       const callEntry = targetArea.callables.get(stmt.actionName) ?? area.callables.get(stmt.actionName) ?? area.importedCallables.get(stmt.actionName);
-      if (callEntry === undefined || (callEntry.kind !== 'action' && callEntry.kind !== 'query')) return;
+      if (callEntry === undefined || (callEntry.kind !== 'action' && callEntry.kind !== 'query')) return failOut();
       let argVals: CanonValue[];
       try {
         argVals = stmt.args.map((a, i) => evalIrExpr(a, env, irArea, area, program, undefined, 0, hooks, callEntry.params[i]?.type));
       } catch (err) {
-        if (isExternalCallAbort(err)) { warnSkippedExample(diags, area, ex); return; }
+        if (isExternalCallAbort(err)) { warnSkippedExample(diags, area, ex); return { ok: false, skippedW411: true, hasCustomSetup, executedActions: [], reachableStates: [] }; }
         addDiag(diags, 'E401', area.file, stmt.span, `Cannot evaluate arguments for "${callEntry.name}": ${err instanceof Error ? err.message : String(err)}`, { area: area.areaName });
-        return;
+        return failOut();
       }
       const res = callEntry.kind === 'query'
-        ? stepRuntimeQuery(callEntry, argVals, curState, area, program)
-        : runRuntimeAction(callEntry, argVals, curState, area, program);
+        ? stepRuntimeQuery(callEntry, argVals, curState, area, program, callExt)
+        : runRuntimeAction(callEntry, argVals, curState, area, program, undefined, callExt);
       if (res.status === 'error') {
-        if (res.code === 'external_fn') { warnSkippedExample(diags, area, ex); return; }
+        if (res.code === 'external_fn') { warnSkippedExample(diags, area, ex); return { ok: false, skippedW411: true, hasCustomSetup, executedActions: [], reachableStates: [] }; }
         addDiag(diags, res.code === 'E407' ? 'E407' : 'E401', area.file, stmt.span, res.message, { area: area.areaName });
-        return;
+        return failOut();
       }
       if (res.status === 'disabled') {
         addDiag(diags, 'E402', area.file, stmt.span, `Step "${callEntry.name}" is disabled in example "${ex.name}": ${res.detail}`, { area: area.areaName });
-        return;
+        return failOut();
+      }
+      if (callEntry.kind === 'action' && callEntry.area === area.areaName) {
+        executedActions.push(callEntry.name);
+        if (!hasCustomSetup && res.status === 'ok') reachableStates.push(res.nextState);
       }
       const prevState = curState;
       const fallible = callEntry.errorType.kind !== 'never';
@@ -298,26 +261,26 @@ export function verifySingleExample(
         } else if (stmt.bind.kind === 'ok') {
           if (res.status === 'refused') {
             addDiag(diags, 'E402', area.file, stmt.span, `Expected step "${callEntry.name}" to succeed (ok), but it refused with ${formatCanonValue(res.error)}.`, { area: area.areaName });
-            return;
+            return failOut();
           }
           env.set(stmt.bind.name, res.value);
         } else {
           if (res.status === 'ok') {
             addDiag(diags, 'E401', area.file, stmt.span, `Expected step "${callEntry.name}" to refuse (err), but it succeeded with ${formatCanonValue(res.value)}.`, { area: area.areaName });
-            return;
+            return failOut();
           }
           env.set(stmt.bind.name, res.error);
         }
       }
       curState = res.nextState;
-      advanceExampleTemporalMemory(temporalMem, prevState, curState, irArea, area, program);
+      advanceExampleTemporalMemory(temporalMem, prevState, curState, irArea, area, program, callExt);
       const stepLawRes = checkStepExampleLaws(
         prevState, curState, callEntry.name, argVals, outcomeVal, temporalMem.values, ex, irArea, area, program,
-        callEntry.kind, callEntry.area,
+        callEntry.kind, callEntry.area, callExt,
       );
       if (!stepLawRes.ok) {
         addDiag(diags, 'E401', area.file, stmt.span, stepLawRes.message, { area: area.areaName });
-        return;
+        return failOut();
       }
     } else if (stmt.kind === 'expect') {
       try {
@@ -326,22 +289,47 @@ export function verifySingleExample(
           addDiag(diags, 'E401', area.file, stmt.span, `Example "${ex.name}" assertion failed: expected true, got ${formatCanonValue(res)}.`, { area: area.areaName });
         }
       } catch (err) {
-        if (isExternalCallAbort(err)) { warnSkippedExample(diags, area, ex); return; }
+        if (isExternalCallAbort(err)) { warnSkippedExample(diags, area, ex); return { ok: false, skippedW411: true, hasCustomSetup, executedActions: [], reachableStates: [] }; }
         addDiag(diags, 'E401', area.file, stmt.span, `Example "${ex.name}" assertion error: ${err instanceof Error ? err.message : String(err)}`, { area: area.areaName });
       }
     }
   }
+  const ok = diags.length === diagsBefore;
+  return {
+    ok,
+    skippedW411: false,
+    hasCustomSetup,
+    executedActions: ok ? executedActions : [],
+    reachableStates: ok && !hasCustomSetup ? reachableStates : [],
+  };
 }
 
-/** Verifies every `IrExample` in `area` using lowered Core IR. */
+/** Verifies every `IrExample` in `area` using lowered Core IR and collects passing-trace seeds. */
 export function verifyExamples(
   area: AreaEnv,
   program: ProgramEnv,
   diags: Diagnostic[],
   initialState?: RuntimeState,
-): void {
+  options?: VerifyExampleOptions,
+): ExampleSeedInfo {
   const irArea = getOrLowerArea(area, program);
-  for (const ex of irArea.examples) verifySingleExample(ex, irArea, area, program, diags, initialState);
+  const s0ReachableActions = new Set<string>();
+  const s0ReachableStates: RuntimeState[] = [];
+  const exampleProvenActions = new Set<string>();
+  const executedExamples: string[] = [];
+
+  for (const ex of irArea.examples) {
+    if (options?.onlyExampleNames !== undefined && !options.onlyExampleNames.has(ex.name)) continue;
+    const tr = verifySingleExample(ex, irArea, area, program, diags, initialState, options);
+    if (!tr.skippedW411) executedExamples.push(ex.name);
+    if (!tr.ok) continue;
+    for (const a of tr.executedActions) {
+      exampleProvenActions.add(a);
+      if (!tr.hasCustomSetup) s0ReachableActions.add(a);
+    }
+    if (!tr.hasCustomSetup) s0ReachableStates.push(...tr.reachableStates);
+  }
+  return { s0ReachableActions, s0ReachableStates, exampleProvenActions, executedExamples };
 }
 
 export const verifyAreaExamples = verifyExamples;

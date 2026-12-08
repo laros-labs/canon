@@ -34,7 +34,7 @@ export function parseExampleDecl(p: ParserCursor): ExampleDecl {
           'All "given" statements must appear before "let", "step", and "expect" statements.',
         );
       }
-      const gName = p.expectIdent('snake', 'Given binding');
+      const gName = p.expectContextualIdent('snake', 'Given binding');
       if (p.matchPunct(':')) {
         const typeRef = parseTypeRef(p, 'pascal');
         let fields: readonly FieldInit[] | undefined;
@@ -62,7 +62,7 @@ export function parseExampleDecl(p: ParserCursor): ExampleDecl {
     } else if (p.matchKw('let')) {
       seenRunStmt = true;
       const lStart = p.prev().span.start;
-      const lName = p.expectIdent('snake', 'Local binding');
+      const lName = p.expectContextualIdent('snake', 'Local binding');
       let lType: TypeExpr | undefined;
       if (p.matchPunct(':')) {
         lType = parseTypeExpr(p);
@@ -85,18 +85,18 @@ export function parseExampleDecl(p: ParserCursor): ExampleDecl {
       if ((p.atKw('ok') || p.atKw('err')) && p.atPunct('(', 1)) {
         const isOk = p.advance().text === 'ok';
         p.expectPunct('(');
-        const bName = p.expectIdent('snake', 'Step result binding');
+        const bName = p.expectContextualIdent('snake', 'Step result binding');
         p.expectPunct(')');
         p.expectPunct('=');
         bind = { kind: isOk ? 'ok' : 'err', name: bName };
-        action = p.expectIdent('snake', 'Step action');
-      } else if (p.atIdent() && p.atPunct('=', 1)) {
-        const bName = p.expectIdent('snake', 'Step result binding');
+        action = p.expectContextualIdent('snake', 'Step action');
+      } else if (p.atContextualIdent() && p.atPunct('=', 1)) {
+        const bName = p.expectContextualIdent('snake', 'Step result binding');
         p.expectPunct('=');
         bind = { kind: 'plain', name: bName };
-        action = p.expectIdent('snake', 'Step action');
+        action = p.expectContextualIdent('snake', 'Step action');
       } else {
-        action = p.expectIdent('snake', 'Step action');
+        action = p.expectContextualIdent('snake', 'Step action');
       }
 
       p.expectPunct('(');

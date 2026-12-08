@@ -49,6 +49,7 @@ export type DiagnosticCode =
   | 'E227'
   | 'E228'
   | 'E229'
+  | 'W230'
   | 'E301'
   | 'E302'
   | 'E303'

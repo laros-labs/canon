@@ -28,4 +28,5 @@ export interface SuiteRunSummary {
   readonly diagnostics: readonly Diagnostic[];
   readonly testsRun: number;
   readonly crashes: readonly string[];
+  readonly resolvedW411Examples?: readonly string[];
 }

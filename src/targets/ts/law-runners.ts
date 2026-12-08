@@ -6,7 +6,11 @@ import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
 import type { AreaEnv } from '../../core/env.ts';
 import type { CanonValue, StateReaderHooks } from '../../core/eval/values.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
-import { irExprUsesExternalBindsFn } from '../../core/runtime/examples.ts';
+import {
+  exampleUsesExternalBindsFn,
+  irExprUsesExternalBindsFn,
+  verifySingleExample,
+} from '../../core/runtime/examples.ts';
 import type { SemType } from '../../core/types.ts';
 import {
   canonValueToWire,
@@ -96,14 +100,19 @@ async function runSchemaRuntimeChecks(
 async function loadBoundExternalFns(
   ctx: AreaRunnerContext,
   diagnostics: Diagnostic[],
-): Promise<StateReaderHooks['callExternalFn'] | undefined> {
+): Promise<{
+  readonly callExternalFn: StateReaderHooks['callExternalFn'] | undefined;
+  readonly failedFns: ReadonlySet<string>;
+}> {
   const { area, program, config, workspaceRoot } = ctx;
   const loadedMap = new Map<string, LoadedFnEntry>();
+  const failedFns = new Set<string>();
 
   for (const ownerArea of program.areaOrder) {
     for (const clause of ownerArea.header.clauses) {
       if (clause.kind !== 'binds_fn') continue;
       const fnName = clause.name.name;
+      const fnKey = `${ownerArea.areaName}::${fnName}`;
       const loaded = await importBoundExport(
         clause.endpoint,
         ownerArea,
@@ -113,10 +122,12 @@ async function loadBoundExternalFns(
         fnName,
       );
       if (!loaded.ok) {
+        failedFns.add(fnKey);
         if (ownerArea.areaName === area.areaName) diagnostics.push(loaded.diagnostic);
         continue;
       }
       if (typeof loaded.value !== 'function') {
+        failedFns.add(fnKey);
         if (ownerArea.areaName === area.areaName) {
           diagnostics.push(
             makeDiagnostic('E502', ownerArea.file, clause.span, `Bound fn "${clause.endpoint.exportName.name}" for "${fnName}" is not a function.`, { area: ownerArea.areaName }),
@@ -126,7 +137,7 @@ async function loadBoundExternalFns(
       }
       const callable = ownerArea.callables.get(fnName);
       if (callable === undefined || callable.kind !== 'binds_fn') continue;
-      loadedMap.set(`${ownerArea.areaName}::${fnName}`, {
+      loadedMap.set(fnKey, {
         fn: loaded.value as (...args: unknown[]) => unknown,
         ownerArea,
         codecOpts: resolveEffectiveCodecOptions(config, ownerArea.header, clause),
@@ -136,8 +147,8 @@ async function loadBoundExternalFns(
     }
   }
 
-  if (loadedMap.size === 0) return undefined;
-  return (areaName, fnName, argVals) => {
+  if (loadedMap.size === 0) return { callExternalFn: undefined, failedFns };
+  const callExternalFn: StateReaderHooks['callExternalFn'] = (areaName, fnName, argVals) => {
     const entry = loadedMap.get(`${areaName}::${fnName}`);
     if (entry === undefined) {
       throw new Error(`External bound function "${areaName}::${fnName}" is not loaded.`);
@@ -148,6 +159,7 @@ async function loadBoundExternalFns(
     const rawOut = entry.fn(...wireArgs);
     return wireToCanonValue(rawOut, entry.returnType, entry.codecOpts, entry.ownerArea, program);
   };
+  return { callExternalFn, failedFns };
 }
 
 /** Runs `binds schema` runtime validation, `[pure]` laws (including `binds fn`), and `[any]` hyperproperties. */
@@ -164,13 +176,25 @@ export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunS
   const baseState = baseStates[0] ?? oracle.createInitialState();
 
   await runSchemaRuntimeChecks(ctx, baseState, numRuns, diagnostics, crashes, addTestRun);
-  const callExternalFn = await loadBoundExternalFns(ctx, diagnostics);
+  const { callExternalFn, failedFns } = await loadBoundExternalFns(ctx, diagnostics);
 
   const hits: Record<string, number> = {};
   const runnableAnyLaws = new Set<string>();
-  const usesExternal = (l: (typeof irArea.laws)[number]): boolean =>
-    (l.where !== undefined && irExprUsesExternalBindsFn(l.where, irArea, program)) ||
-    irExprUsesExternalBindsFn(l.body, irArea, program);
+  const resolvedW411Examples: string[] = [];
+  const skippedFailedBindLaws = new Set<string>();
+  const usesExternal = (l: (typeof irArea.laws)[number], targetKeys?: ReadonlySet<string>): boolean =>
+    (l.where !== undefined && irExprUsesExternalBindsFn(l.where, irArea, program, new Set(), targetKeys)) ||
+    irExprUsesExternalBindsFn(l.body, irArea, program, new Set(), targetKeys);
+
+  // Execute `example` blocks that call `binds fn` (previously W411-skipped in static check)
+  for (const ex of irArea.examples) {
+    if (!exampleUsesExternalBindsFn(ex, irArea, program)) continue;
+    if (failedFns.size > 0 && exampleUsesExternalBindsFn(ex, irArea, program, failedFns)) continue;
+    if (callExternalFn === undefined) continue;
+    addTestRun();
+    const tr = verifySingleExample(ex, irArea, area, program, diagnostics, undefined, { callExternalFn });
+    if (!tr.skippedW411) resolvedW411Examples.push(ex.name);
+  }
 
   // [pure] laws (oracle-compiled + external binds_fn laws)
   const pureStats = { runs: 0 };
@@ -182,6 +206,10 @@ export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunS
     );
   }
   for (const law of irArea.laws.filter((l) => l.mode === 'pure' && usesExternal(l))) {
+    if ((failedFns.size > 0 && usesExternal(law, failedFns)) || callExternalFn === undefined) {
+      skippedFailedBindLaws.add(law.name);
+      continue;
+    }
     try {
       await evaluateExternalOrHyperLaw({ law, ctx, states: [baseState], hits, callExternalFn, numRuns, addTestRun });
     } catch (err) {
@@ -204,6 +232,10 @@ export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunS
       );
     }
     for (const law of untargetedAny.filter((l) => usesExternal(l))) {
+      if ((failedFns.size > 0 && usesExternal(law, failedFns)) || callExternalFn === undefined) {
+        skippedFailedBindLaws.add(law.name);
+        continue;
+      }
       try {
         await evaluateExternalOrHyperLaw({ law, ctx, states: baseStates, hits, callExternalFn, numRuns, addTestRun });
       } catch (err) {
@@ -222,6 +254,7 @@ export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunS
       states: baseStates,
       hits,
       callExternalFn,
+      failedFns,
       runnableLawNames: runnableAnyLaws,
       diagnostics,
       crashes,
@@ -233,6 +266,7 @@ export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunS
   const condMeta = oracle.CONDITIONAL_LAWS ?? [];
   for (const law of irArea.laws) {
     if (law.mode !== 'pure' && law.mode !== 'any') continue;
+    if (skippedFailedBindLaws.has(law.name)) continue;
     const isConditional = law.where !== undefined || unwrapTopImplies(law.body) !== null || condMeta.some((c) => c.name === law.name);
     if (!isConditional) continue;
     if (law.mode === 'any' && !runnableAnyLaws.has(law.name)) continue;
@@ -246,5 +280,10 @@ export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunS
     }
   }
 
-  return { diagnostics, testsRun, crashes };
+  return {
+    diagnostics,
+    testsRun,
+    crashes,
+    ...(resolvedW411Examples.length > 0 ? { resolvedW411Examples } : {}),
+  };
 }

@@ -30,6 +30,7 @@ export interface TargetCodeSurfaceContext {
   readonly config: CanonConfig;
   readonly baseRef: string;
   readonly changedFiles: readonly ChangedSourceFile[];
+  readonly workspaceFiles?: readonly SourceFileInput[];
 }
 
 export interface CodeSurfaceDelta {

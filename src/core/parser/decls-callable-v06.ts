@@ -27,7 +27,7 @@ import { parseParamList, parseTypeExpr, parseTypeRef } from './types.ts';
 
 export function parseCreateEachExpr(p: ParserCursor): CreateEachExpr {
   const start = p.expectKw('create_each').span.start;
-  const item = p.expectIdent('snake', 'Create-each item');
+  const item = p.expectContextualIdent('snake', 'Create-each item');
   p.expectKw('in');
   const iter = parseExpr(p, true);
   p.expectPunct('=>');
@@ -40,7 +40,7 @@ export function parseCreateEachExpr(p: ParserCursor): CreateEachExpr {
 
 export function parseChooseExpr(p: ParserCursor): ChooseExpr {
   const start = p.expectKw('choose').span.start;
-  const item = p.expectIdent('snake', 'Choose variable');
+  const item = p.expectContextualIdent('snake', 'Choose variable');
   let domain: ChooseExpr['domain'];
   if (p.matchPunct(':')) {
     domain = { kind: 'type', type: parseTypeExpr(p) };
@@ -84,7 +84,8 @@ function parseCallableBlockStmts(
       const clause = parsePreEffectRefuse(p, p.prev().span.start);
       if (handlers.onRefuse !== undefined) handlers.onRefuse(clause);
       else invalidPhaseStmts.push({ kind: 'pre_effect', message: `"${kindLabel}" "${ownerName}" cannot contain "refuse" clauses.`, span: clause.span });
-    } else if (p.matchKw('check')) {
+    } else if (p.atKw('check') && !p.atPunct('.', 1) && !p.atPunct(':=', 1)) {
+      p.advance();
       const cc = parseCheckCallStmt(p, p.prev().span.start);
       if (handlers.onCheck !== undefined) handlers.onCheck(cc);
       else invalidPhaseStmts.push({ kind: 'pre_effect', message: `"${kindLabel}" "${ownerName}" cannot contain "check" calls.`, span: cc.span });

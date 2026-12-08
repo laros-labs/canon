@@ -22,7 +22,9 @@ import { wireToCanonValue } from './codec-marshal.ts';
 import {
   evalLawIrExpr,
   irExprUsesTemporalOrStateRefs,
+  isFiniteLawVarDomain,
   makeOracleStateHooks,
+  sampleJointLawVarTuples,
   sampleLawVarValues,
 } from './eval-bridge.ts';
 import type { AreaRunnerContext, LoadedBoundAdapter } from './runner-types.ts';
@@ -179,6 +181,27 @@ export async function evaluateExternalOrHyperLaw(params: {
     }
   };
 
+  const isSep = (qItem: IrQuantItem): boolean => qItem.kind === 'step' || qItem.domainKind === 'state';
+  const collectSegmentNonFinite = (startIdx: number): { readonly qIdx: number; readonly name: string; readonly type: SemType }[] => {
+    const out: { readonly qIdx: number; readonly name: string; readonly type: SemType }[] = [];
+    for (let i = startIdx; i < law.quantifiers.length; i++) {
+      const qItem = law.quantifiers[i]!;
+      if (qItem.kind === 'step' || qItem.domainKind === 'state') break;
+      if (qItem.domainKind === 'type' && !isFiniteLawVarDomain(qItem.varType)) {
+        for (const name of qItem.names) out.push({ qIdx: i, name, type: qItem.varType });
+      }
+    }
+    return out;
+  };
+  let nonFiniteSegs = 0;
+  for (let i = 0; i < law.quantifiers.length;) {
+    if (isSep(law.quantifiers[i]!)) { i++; continue; }
+    const nf = collectSegmentNonFinite(i);
+    if (nf.length > 0) nonFiniteSegs++;
+    while (i < law.quantifiers.length && !isSep(law.quantifiers[i]!)) i++;
+  }
+  const segRuns = nonFiniteSegs <= 1 ? numRuns : Math.max(4, Math.ceil(Math.pow(numRuns, 1 / nonFiniteSegs)));
+
   const recurse = async (
     qIdx: number,
     curState: OracleStateLike,
@@ -186,7 +209,16 @@ export async function evaluateExternalOrHyperLaw(params: {
     hooksPost: StateReaderHooks | undefined,
     stateHooksByVar: Map<string, StateReaderHooks>,
     env: Map<string, CanonValue>,
+    segPlan?: { readonly vars: readonly { readonly qIdx: number; readonly name: string; readonly type: SemType }[]; readonly rows: readonly (readonly CanonValue[])[] },
   ): Promise<void> => {
+    let activePlan = segPlan;
+    const isSegStart = qIdx < law.quantifiers.length && (qIdx === 0 || isSep(law.quantifiers[qIdx - 1]!));
+    if (isSegStart) {
+      const nf = collectSegmentNonFinite(qIdx);
+      activePlan = nf.length > 0
+        ? { vars: nf, rows: sampleJointLawVarTuples(nf, oracle, curState, area, program, segRuns, 42 + qIdx * 97) }
+        : undefined;
+    }
     if (qIdx >= law.quantifiers.length) {
       addTestRun();
       try {
@@ -210,7 +242,7 @@ export async function evaluateExternalOrHyperLaw(params: {
         const nextEnv = new Map(env);
         bindStepParamsAndResult(q, call, (stepped.stepRes.outcome as { readonly result?: unknown }).result, act, area, program, nextEnv);
         const postHooks = makeOracleStateHooks(stepped.postState, area, program, callExternalFn);
-        await recurse(qIdx + 1, curState, hooksPre, postHooks, stateHooksByVar, nextEnv);
+        await recurse(qIdx + 1, curState, hooksPre, postHooks, stateHooksByVar, nextEnv, undefined);
       }
       return;
     }
@@ -218,7 +250,7 @@ export async function evaluateExternalOrHyperLaw(params: {
       const pickedStates = states.slice(0, Math.min(states.length, Math.max(2, Math.min(6, numRuns))));
       const stepStateNames = async (ni: number, curPre: OracleStateLike, curHooks: StateReaderHooks): Promise<void> => {
         if (ni >= q.names.length) {
-          await recurse(qIdx + 1, curPre, curHooks, hooksPost, stateHooksByVar, env);
+          await recurse(qIdx + 1, curPre, curHooks, hooksPost, stateHooksByVar, env, undefined);
           return;
         }
         const sName = q.names[ni]!;
@@ -231,10 +263,23 @@ export async function evaluateExternalOrHyperLaw(params: {
       await stepStateNames(0, curState, hooksPre);
       return;
     }
+    if (!isFiniteLawVarDomain(q.varType)) {
+      if (activePlan !== undefined && activePlan.vars[0]?.qIdx === qIdx) {
+        for (const tupleRow of activePlan.rows) {
+          for (let vi = 0; vi < activePlan.vars.length; vi++) {
+            env.set(activePlan.vars[vi]!.name, tupleRow[vi]!);
+          }
+          await recurse(qIdx + 1, curState, hooksPre, hooksPost, stateHooksByVar, env, activePlan);
+        }
+      } else {
+        await recurse(qIdx + 1, curState, hooksPre, hooksPost, stateHooksByVar, env, activePlan);
+      }
+      return;
+    }
     const vals = sampleLawVarValues(q.varType, oracle, curState, area, program, Math.min(numRuns, 12), 42 + qIdx);
     const stepVarNames = async (ni: number): Promise<void> => {
       if (ni >= q.names.length) {
-        await recurse(qIdx + 1, curState, hooksPre, hooksPost, stateHooksByVar, env);
+        await recurse(qIdx + 1, curState, hooksPre, hooksPost, stateHooksByVar, env, activePlan);
         return;
       }
       const vNameStr = q.names[ni]!;
@@ -263,12 +308,13 @@ export async function runAdapterAnyLaws(params: {
   readonly states: readonly OracleStateLike[];
   readonly hits: Record<string, number>;
   readonly callExternalFn?: StateReaderHooks['callExternalFn'];
+  readonly failedFns?: ReadonlySet<string>;
   readonly runnableLawNames: Set<string>;
   readonly diagnostics: Diagnostic[];
   readonly crashes: string[];
   readonly addTestRun: () => void;
 }): Promise<void> {
-  const { ctx, bound, states, hits, callExternalFn, runnableLawNames, diagnostics, crashes, addTestRun } = params;
+  const { ctx, bound, states, hits, callExternalFn, failedFns, runnableLawNames, diagnostics, crashes, addTestRun } = params;
   const { area, program, oracle, config } = ctx;
   const irArea = getOrLowerArea(area, program);
   const cfg = resolveAdapterCfg(config.verification.adapters, bound);
@@ -314,7 +360,9 @@ export async function runAdapterAnyLaws(params: {
         if (fail !== null) {
           diagnostics.push(makeDiagnostic('E506', area.file, area.header.span, `Law "${fail.law}" failed on adapter "${bound.adapter.name}": ${fail.label ?? 'falsified'} (${oracle.serializeCanonJson(fail.witness)})`, { area: area.areaName }));
         }
-        for (const l of nonStep.filter((x) => irExprUsesExternalBindsFn(x.where ?? x.body, irArea, program) || irExprUsesExternalBindsFn(x.body, irArea, program))) {
+        for (const l of nonStep.filter((x) => (x.where !== undefined && irExprUsesExternalBindsFn(x.where, irArea, program)) || irExprUsesExternalBindsFn(x.body, irArea, program))) {
+          if (failedFns !== undefined && failedFns.size > 0 && ((l.where !== undefined && irExprUsesExternalBindsFn(l.where, irArea, program, new Set(), failedFns)) || irExprUsesExternalBindsFn(l.body, irArea, program, new Set(), failedFns))) continue;
+          if (callExternalFn === undefined) continue;
           await evaluateExternalOrHyperLaw({ law: l, ctx, states: projectedStates, hits, callExternalFn, numRuns, addTestRun });
         }
       } catch (err) {
@@ -326,6 +374,7 @@ export async function runAdapterAnyLaws(params: {
   }
 
   for (const law of stepLaws) {
+    if (failedFns !== undefined && failedFns.size > 0 && ((law.where !== undefined && irExprUsesExternalBindsFn(law.where, irArea, program, new Set(), failedFns)) || irExprUsesExternalBindsFn(law.body, irArea, program, new Set(), failedFns))) continue;
     const needsProject = irExprUsesTemporalOrStateRefs(law.where) || irExprUsesTemporalOrStateRefs(law.body);
     const hasHydrate = typeof bound.adapter.hydrate === 'function';
     const hasProject = typeof bound.adapter.project === 'function';

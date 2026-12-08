@@ -7,6 +7,12 @@ import type {
   TargetAnalysisContext,
   TargetCodeSurfaceContext,
 } from '../../core/target.ts';
+import {
+  extractFunctionSkeletons,
+  findSimilarFunctionPairs,
+  findSimilarFunctionsAgainstCorpus,
+  type FunctionSkeleton,
+} from './ast-skeleton.ts';
 
 function countLines(content: string): number {
   if (content.length === 0) return 0;
@@ -25,25 +31,49 @@ function countLines(content: string): number {
  */
 export function analyzeTsHygiene(ctx: TargetAnalysisContext): readonly Diagnostic[] {
   const diags: Diagnostic[] = [];
-  const { max_code_lines, max_test_lines, test_patterns } = ctx.config.hygiene;
-  if (max_code_lines === undefined && max_test_lines === undefined) return diags;
-
-  for (const file of ctx.files) {
-    const isTest = test_patterns.some((pat) => matchesGlobPattern(file.path, pat));
-    const limit = isTest ? max_test_lines : max_code_lines;
-    if (limit === undefined) continue;
-    const lines = countLines(file.content);
-    if (lines > limit) {
-      const span = makeSpan(
-        { line: limit + 1, col: 1, offset: 0 },
-        { line: lines, col: 1, offset: file.content.length },
-      );
+  const { max_code_lines, max_test_lines, test_patterns, min_clone_nodes, clone_allowlist } = ctx.config.hygiene;
+  if (max_code_lines !== undefined || max_test_lines !== undefined) {
+    for (const file of ctx.files) {
+      const isTest = test_patterns.some((pat) => matchesGlobPattern(file.path, pat));
+      const limit = isTest ? max_test_lines : max_code_lines;
+      if (limit === undefined) continue;
+      const lines = countLines(file.content);
+      if (lines > limit) {
+        const span = makeSpan(
+          { line: limit + 1, col: 1, offset: 0 },
+          { line: lines, col: 1, offset: file.content.length },
+        );
+        diags.push(
+          makeDiagnostic(
+            'W514',
+            file.path,
+            span,
+            `${isTest ? 'Test' : 'Source'} file "${file.path}" has ${lines} lines (limit ${limit}).`,
+            { severity: 'warning' },
+          ),
+        );
+      }
+    }
+  }
+  if (min_clone_nodes !== undefined) {
+    const skeletons: FunctionSkeleton[] = [];
+    for (const file of ctx.files) {
+      if (!/\.(ts|tsx|mts|cts)$/.test(file.path)) continue;
+      if (test_patterns.some((pat) => matchesGlobPattern(file.path, pat))) continue;
+      skeletons.push(...extractFunctionSkeletons(file.path, file.content, min_clone_nodes));
+    }
+    const exactPairs = findSimilarFunctionPairs(skeletons, {
+      minNodes: min_clone_nodes,
+      minSimilarity: 1.0,
+      allowlist: clone_allowlist,
+    });
+    for (const p of exactPairs) {
       diags.push(
         makeDiagnostic(
-          'W514',
-          file.path,
-          span,
-          `${isTest ? 'Test' : 'Source'} file "${file.path}" has ${lines} lines (limit ${limit}).`,
+          'W515',
+          p.a.file,
+          makeSpan({ line: p.a.line, col: 1, offset: 0 }, { line: p.a.endLine, col: 1, offset: 0 }),
+          `Duplicate AST skeleton (${p.a.nodeCount} nodes): "${p.a.name}" in "${p.a.file}:${p.a.line}" matches "${p.b.name}" in "${p.b.file}:${p.b.line}".`,
           { severity: 'warning' },
         ),
       );
@@ -238,6 +268,12 @@ export function analyzeTsCodeSurface(ctx: TargetCodeSurfaceContext): CodeSurface
   const newTables: string[] = [];
   const warnings: string[] = [];
 
+  const testPatterns = ctx.config.hygiene.test_patterns;
+  const isNonTestTs = (p: string): boolean =>
+    /\.(ts|tsx|mts|cts)$/.test(p) && !testPatterns.some((pat) => matchesGlobPattern(p, pat));
+  const nearMinNodes = 25;
+  const changedQueries: FunctionSkeleton[] = [];
+
   for (const changed of ctx.changedFiles) {
     if (!/\.(ts|tsx|mts|cts)$/.test(changed.path)) continue;
     const head = changed.headContent;
@@ -281,6 +317,41 @@ export function analyzeTsCodeSurface(ctx: TargetCodeSurfaceContext): CodeSurface
       } else {
         warnings.push(w);
       }
+    }
+
+    if (isNonTestTs(changed.path)) {
+      const baseFnKeys = new Set(
+        (base.length > 0 ? extractFunctionSkeletons(changed.path, base, nearMinNodes) : [])
+          .map((s) => `${s.name}::${s.exactKey}`),
+      );
+      for (const s of extractFunctionSkeletons(changed.path, head, nearMinNodes)) {
+        if (!baseFnKeys.has(`${s.name}::${s.exactKey}`)) changedQueries.push(s);
+      }
+    }
+  }
+
+  if (changedQueries.length > 0) {
+    const contentByPath = new Map<string, string>();
+    for (const wf of ctx.workspaceFiles ?? []) {
+      if (isNonTestTs(wf.path)) contentByPath.set(wf.path, wf.content);
+    }
+    for (const cf of ctx.changedFiles) {
+      if (isNonTestTs(cf.path) && cf.headContent !== undefined) contentByPath.set(cf.path, cf.headContent);
+    }
+    const corpus: FunctionSkeleton[] = [];
+    for (const [p, text] of contentByPath) {
+      corpus.push(...extractFunctionSkeletons(p, text, nearMinNodes));
+    }
+    const nearPairs = findSimilarFunctionsAgainstCorpus(changedQueries, corpus, {
+      minNodes: nearMinNodes,
+      minSimilarity: 0.85,
+      minSizeRatio: 0.65,
+      allowlist: ctx.config.hygiene.clone_allowlist,
+    });
+    for (const p of nearPairs) {
+      warnings.push(
+        `${p.a.file}:${p.a.line}: function "${p.a.name}" is ${Math.round(p.similarity * 100)}% AST-similar to ${p.b.file}:${p.b.line} "${p.b.name}"`,
+      );
     }
   }
 

@@ -15,11 +15,15 @@ export {
 } from './runtime/state.ts';
 export { runRuntimeAction } from './runtime/step.ts';
 export {
+  exampleUsesExternalBindsFn,
   exprUsesExternalBindsFn,
   irExprUsesExternalBindsFn,
   verifyAreaExamples,
   verifyExamples,
   verifySingleExample,
+  type ExampleSeedInfo,
+  type SingleExampleTraceResult,
+  type VerifyExampleOptions,
 } from './runtime/examples.ts';
 export {
   buildActionArgTuples,

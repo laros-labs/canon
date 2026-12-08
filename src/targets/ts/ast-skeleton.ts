@@ -23,6 +23,7 @@ export interface SimilaritySearchOptions {
   readonly minNodes?: number;
   readonly minSimilarity?: number;
   readonly minSizeRatio?: number;
+  readonly allowlist?: ReadonlySet<string> | readonly string[];
 }
 
 const DEFAULT_MIN_NODES = 25;
@@ -144,9 +145,50 @@ export function extractFunctionSkeletons(
   return skeletons;
 }
 
+function toAllowSet(allowlist?: ReadonlySet<string> | readonly string[]): ReadonlySet<string> | undefined {
+  if (allowlist === undefined) return undefined;
+  return allowlist instanceof Set ? allowlist : new Set(allowlist);
+}
+
+/** Returns `true` when `(a, b)` matches any entry in `allowlist` (`"fnA|fnB"`, `"fileA::fnA|fileB::fnB"`, or single symbol). */
+export function isClonePairAllowed(
+  a: FunctionSkeleton,
+  b: FunctionSkeleton,
+  allowlist?: ReadonlySet<string> | readonly string[],
+): boolean {
+  const set = toAllowSet(allowlist);
+  if (set === undefined || set.size === 0) return false;
+  const qa = `${a.file}::${a.name}`;
+  const qb = `${b.file}::${b.name}`;
+  return (
+    set.has(`${a.name}|${b.name}`) ||
+    set.has(`${b.name}|${a.name}`) ||
+    set.has(`${qa}|${qb}`) ||
+    set.has(`${qb}|${qa}`) ||
+    set.has(a.name) ||
+    set.has(b.name) ||
+    set.has(qa) ||
+    set.has(qb)
+  );
+}
+
+function sameOrOverlapping(a: FunctionSkeleton, b: FunctionSkeleton): boolean {
+  return a.file === b.file && !(a.endLine < b.line || b.endLine < a.line);
+}
+
+function sortSimilarPairs(pairs: SimilarFunctionPair[]): SimilarFunctionPair[] {
+  return pairs.sort(
+    (x, y) =>
+      y.similarity - x.similarity ||
+      y.a.nodeCount + y.b.nodeCount - (x.a.nodeCount + x.b.nodeCount) ||
+      compareCodePoints(x.a.file, y.a.file) ||
+      x.a.line - y.a.line,
+  );
+}
+
 /**
  * Finds disjoint function pairs whose identifier-erased AST skeletons meet the
- * configured size-ratio and similarity thresholds.
+ * configured size-ratio and similarity thresholds (`O(N)` bucketed for exact clones).
  */
 export function findSimilarFunctionPairs(
   skeletons: readonly FunctionSkeleton[],
@@ -155,16 +197,43 @@ export function findSimilarFunctionPairs(
   const minNodes = options.minNodes ?? DEFAULT_MIN_NODES;
   const minSimilarity = options.minSimilarity ?? DEFAULT_MIN_SIMILARITY;
   const minSizeRatio = options.minSizeRatio ?? DEFAULT_MIN_SIZE_RATIO;
+  const allowSet = toAllowSet(options.allowlist);
   const filtered = skeletons.filter((s) => s.nodeCount >= minNodes);
   const pairs: SimilarFunctionPair[] = [];
 
-  for (let i = 0; i < filtered.length; i++) {
-    const a = filtered[i]!;
-    for (let j = i + 1; j < filtered.length; j++) {
-      const b = filtered[j]!;
-      if (a.file === b.file && !(a.endLine < b.line || b.endLine < a.line)) continue;
-      const ratio = Math.min(a.nodeCount, b.nodeCount) / Math.max(a.nodeCount, b.nodeCount);
-      if (ratio < minSizeRatio) continue;
+  if (minSimilarity >= 1.0) {
+    const buckets = new Map<string, FunctionSkeleton[]>();
+    for (const s of filtered) {
+      let arr = buckets.get(s.exactKey);
+      if (arr === undefined) {
+        arr = [];
+        buckets.set(s.exactKey, arr);
+      }
+      arr.push(s);
+    }
+    for (const bucket of buckets.values()) {
+      if (bucket.length < 2) continue;
+      for (let i = 0; i < bucket.length; i++) {
+        const a = bucket[i]!;
+        for (let j = i + 1; j < bucket.length; j++) {
+          const b = bucket[j]!;
+          if (sameOrOverlapping(a, b) || isClonePairAllowed(a, b, allowSet)) continue;
+          pairs.push({ similarity: 1, a, b });
+        }
+      }
+    }
+    return sortSimilarPairs(pairs);
+  }
+
+  const sorted = [...filtered].sort((x, y) => x.nodeCount - y.nodeCount);
+  const effRatio = Math.max(minSizeRatio, minSimilarity);
+  for (let i = 0; i < sorted.length; i++) {
+    const a = sorted[i]!;
+    for (let j = i + 1; j < sorted.length; j++) {
+      const b = sorted[j]!;
+      const ratio = a.nodeCount / b.nodeCount;
+      if (ratio < effRatio) break;
+      if (sameOrOverlapping(a, b) || isClonePairAllowed(a, b, allowSet)) continue;
       const similarity = a.exactKey === b.exactKey ? 1 : multisetJaccard(a.shingles, b.shingles);
       if (similarity >= minSimilarity) {
         pairs.push({ similarity, a, b });
@@ -172,11 +241,79 @@ export function findSimilarFunctionPairs(
     }
   }
 
-  return pairs.sort(
-    (x, y) =>
-      y.similarity - x.similarity ||
-      y.a.nodeCount + y.b.nodeCount - (x.a.nodeCount + x.b.nodeCount) ||
-      compareCodePoints(x.a.file, y.a.file) ||
-      x.a.line - y.a.line,
-  );
+  return sortSimilarPairs(pairs);
+}
+
+/**
+ * Matches changed-function `queries` against a full workspace `corpus` using `exactKey`
+ * buckets or `nodeCount`-sorted binary-search bounds (avoiding full `O(N^2)` corpus scans).
+ */
+export function findSimilarFunctionsAgainstCorpus(
+  queries: readonly FunctionSkeleton[],
+  corpus: readonly FunctionSkeleton[],
+  options: SimilaritySearchOptions = {},
+): readonly SimilarFunctionPair[] {
+  const minNodes = options.minNodes ?? DEFAULT_MIN_NODES;
+  const minSimilarity = options.minSimilarity ?? DEFAULT_MIN_SIMILARITY;
+  const minSizeRatio = options.minSizeRatio ?? DEFAULT_MIN_SIZE_RATIO;
+  const allowSet = toAllowSet(options.allowlist);
+  const filteredQueries = queries.filter((s) => s.nodeCount >= minNodes);
+  const filteredCorpus = corpus.filter((s) => s.nodeCount >= minNodes);
+  if (filteredQueries.length === 0 || filteredCorpus.length === 0) return [];
+
+  const pairs: SimilarFunctionPair[] = [];
+  const seen = new Set<string>();
+  const recordIfUnique = (a: FunctionSkeleton, b: FunctionSkeleton, similarity: number): void => {
+    const idA = `${a.file}:${a.line}:${a.name}`;
+    const idB = `${b.file}:${b.line}:${b.name}`;
+    const pairKey = compareCodePoints(idA, idB) <= 0 ? `${idA}|${idB}` : `${idB}|${idA}`;
+    if (seen.has(pairKey)) return;
+    seen.add(pairKey);
+    pairs.push({ similarity, a, b });
+  };
+
+  if (minSimilarity >= 1.0) {
+    const buckets = new Map<string, FunctionSkeleton[]>();
+    for (const c of filteredCorpus) {
+      let arr = buckets.get(c.exactKey);
+      if (arr === undefined) {
+        arr = [];
+        buckets.set(c.exactKey, arr);
+      }
+      arr.push(c);
+    }
+    for (const q of filteredQueries) {
+      for (const c of buckets.get(q.exactKey) ?? []) {
+        if (sameOrOverlapping(q, c) || isClonePairAllowed(q, c, allowSet)) continue;
+        recordIfUnique(q, c, 1);
+      }
+    }
+    return sortSimilarPairs(pairs);
+  }
+
+  const sortedCorpus = [...filteredCorpus].sort((x, y) => x.nodeCount - y.nodeCount);
+  const effRatio = Math.max(minSizeRatio, minSimilarity);
+  for (const q of filteredQueries) {
+    const minC = Math.floor(q.nodeCount * effRatio);
+    let lo = 0;
+    let hi = sortedCorpus.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (sortedCorpus[mid]!.nodeCount < minC) lo = mid + 1;
+      else hi = mid;
+    }
+    for (let j = lo; j < sortedCorpus.length; j++) {
+      const c = sortedCorpus[j]!;
+      const ratio = Math.min(q.nodeCount, c.nodeCount) / Math.max(q.nodeCount, c.nodeCount);
+      if (c.nodeCount > q.nodeCount && ratio < effRatio) break;
+      if (ratio < minSizeRatio) continue;
+      if (sameOrOverlapping(q, c) || isClonePairAllowed(q, c, allowSet)) continue;
+      const similarity = q.exactKey === c.exactKey ? 1 : multisetJaccard(q.shingles, c.shingles);
+      if (similarity >= minSimilarity) {
+        recordIfUnique(q, c, similarity);
+      }
+    }
+  }
+
+  return sortSimilarPairs(pairs);
 }

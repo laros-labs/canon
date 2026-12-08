@@ -17,7 +17,7 @@ import type { ParserCursor } from './state.ts';
 import { parseParamList, parseQualifiedName, parseTypeExpr, parseTypeRef } from './types.ts';
 
 export function parsePreEffectLet(p: ParserCursor, start: Position): ActionLetStmt {
-  const lName = p.expectIdent('snake', 'Local binding');
+  const lName = p.expectContextualIdent('snake', 'Local binding');
   let lType: TypeExpr | undefined;
   if (p.matchPunct(':')) lType = parseTypeExpr(p);
   p.expectPunct('=');
@@ -93,7 +93,8 @@ export function parseActionDecl(
       stage = Math.max(stage, 1);
       const clause = parsePreEffectRefuse(p, p.prev().span.start);
       preEffects.push({ kind: 'refuse', clause, span: clause.span });
-    } else if (p.matchKw('check')) {
+    } else if (p.atKw('check') && !p.atPunct('.', 1) && !p.atPunct(':=', 1)) {
+      p.advance();
       if (stage > 1) p.errorAt('E101', p.prev().span, '"check" calls must precede effect and return statements.');
       stage = Math.max(stage, 1);
       preEffects.push(parseCheckCallStmt(p, p.prev().span.start));
@@ -161,11 +162,11 @@ function parseEffectBlock(p: ParserCursor): readonly EffectStmt[] {
 export function parseEffectStmt(p: ParserCursor): EffectStmt | null {
   if (p.matchKw('destroy')) {
     const start = p.prev().span.start;
-    const target = p.expectIdent('snake', 'Destroyed entity');
+    const target = p.expectContextualIdent('snake', 'Destroyed entity');
     return { kind: 'destroy', target, span: makeSpan(start, target.span.end) };
   }
-  if (p.matchKw('effect')) {
-    const start = p.prev().span.start;
+  if (p.atKw('effect') && !p.atPunct('.', 1) && !p.atPunct(':=', 1)) {
+    const start = p.advance().span.start;
     const target = parseQualifiedName(p);
     for (const seg of target.segments) p.checkCase(seg, 'snake', 'Effect name');
     p.expectPunct('(');
@@ -189,7 +190,7 @@ export function parseEffectStmt(p: ParserCursor): EffectStmt | null {
   if (p.matchKw('for')) {
     const start = p.prev().span.start;
     p.expectKw('each');
-    const item = p.expectIdent('snake', 'Loop variable');
+    const item = p.expectContextualIdent('snake', 'Loop variable');
     p.expectPunct(':');
     const entityRef = parseTypeRef(p, 'pascal');
     let where: Expr | undefined;
@@ -201,8 +202,8 @@ export function parseEffectStmt(p: ParserCursor): EffectStmt | null {
       effects, span: makeSpan(start, p.prev().span.end),
     };
   }
-  if (p.atIdent() && p.atPunct('::', 1)) {
-    const area = p.expectIdent('snake', 'Area qualifier');
+  if (p.atContextualIdent() && p.atPunct('::', 1)) {
+    const area = p.expectContextualIdent('snake', 'Area qualifier');
     p.expectPunct('::');
     p.expectKw('state');
     p.expectPunct('.');
@@ -216,9 +217,9 @@ export function parseEffectStmt(p: ParserCursor): EffectStmt | null {
       span: makeSpan(area.span.start, value.span.end),
     };
   }
-  if (p.atKw('state') || p.atIdent()) {
+  if (p.atKw('state') || p.atContextualIdent()) {
     const start = p.peek().span.start;
-    const root: IdentNode | 'state' = p.matchKw('state') ? 'state' : p.expectIdent('snake', 'Mutation target');
+    const root: IdentNode | 'state' = p.matchKw('state') ? 'state' : p.expectContextualIdent('snake', 'Mutation target');
     p.expectPunct('.');
     const field = p.expectFieldName(true);
     p.expectPunct(':=');

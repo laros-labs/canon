@@ -75,6 +75,7 @@ export function makeStateReaderHooks(
   state: RuntimeState,
   area: AreaEnv,
   tentative?: ReadonlyMap<string, Map<number, Map<string, CanonValue>>>,
+  callExternalFn?: StateReaderHooks['callExternalFn'],
 ): StateReaderHooks {
   const resolveTargetState = (areaName?: string): RuntimeState => {
     if (areaName === undefined || areaName === area.areaName) return state;
@@ -162,5 +163,6 @@ export function makeStateReaderHooks(
       const targetState = resolveTargetState(effArea);
       return targetState.entities.get(handle.entityKind)?.live.has(handle.id) ?? false;
     },
+    ...(callExternalFn !== undefined ? { callExternalFn } : {}),
   };
 }

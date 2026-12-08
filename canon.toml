@@ -18,6 +18,8 @@ banned_calls = [
 
 [hygiene]
 max_code_lines = 400
+min_clone_nodes = 50
+clone_allowlist = ["visitIrPat|visitPattern"]
 
 [verification]
 fc_runs = 30

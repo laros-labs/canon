@@ -110,6 +110,7 @@ export function runRuntimeAction(
   area: AreaEnv,
   program: ProgramEnv,
   witnesses?: ReadonlyMap<string, CanonValue>,
+  callExternalFn?: StateReaderHooks['callExternalFn'],
 ): RuntimeStepResult {
   const irArea = getOrLowerArea(area, program);
   const irAction = irArea.actions.find((a) => a.name === actionEntry.name);
@@ -120,7 +121,7 @@ export function runRuntimeAction(
     return { status: 'error', code: 'eval_error', message: `Action "${irAction.name}" expects ${irAction.params.length} args, got ${argVals.length}.` };
   }
 
-  const hooksPre = makeStateReaderHooks(preState, area);
+  const hooksPre = makeStateReaderHooks(preState, area, undefined, callExternalFn);
   const paramEnv = new Map<string, CanonValue>();
   for (let i = 0; i < irAction.params.length; i++) {
     const p = irAction.params[i]!;
@@ -150,7 +151,7 @@ export function runRuntimeAction(
     const tentativeCreates: TentativeInstance[] = [];
     const tentativeByKind = new Map<string, Map<number, Map<string, CanonValue>>>();
     const nextIdOffset = new Map<string, number>();
-    const hooksWithTentative = makeStateReaderHooks(preState, area, tentativeByKind);
+    const hooksWithTentative = makeStateReaderHooks(preState, area, tentativeByKind, callExternalFn);
 
     const peOutcome = runRuntimePreEffects(
       irAction.preEffects, stepEnv, irArea, area, program, preState, irAction.name, irAction.errorType,
@@ -196,7 +197,7 @@ export function runRuntimeAction(
     if (!postValid.ok) return { status: 'error', code: 'E407', message: postValid.message };
 
     // Step 5 — Return (evaluated over pre-state S + step bindings, with next(...) over post-state S')
-    const hooksPost = makeStateReaderHooks(nextState, area);
+    const hooksPost = makeStateReaderHooks(nextState, area, undefined, callExternalFn);
     const retVal = irAction.returnExpr !== undefined
       ? evalActionReturnExpr(irAction.returnExpr, stepEnv, irArea, area, program, hooksWithTentative, hooksPost, irAction.returnType)
       : ({ kind: 'unit' } as const);
@@ -223,6 +224,7 @@ export function stepRuntimeQuery(
   state: RuntimeState,
   area: AreaEnv,
   program: ProgramEnv,
+  callExternalFn?: StateReaderHooks['callExternalFn'],
 ): RuntimeStepResult {
   const ownerArea = program.areas.get(queryEntry.area) ?? area;
   const ownerIrArea = getOrLowerArea(ownerArea, program);
@@ -230,7 +232,7 @@ export function stepRuntimeQuery(
   if (irQuery === undefined) {
     return { status: 'error', code: 'eval_error', message: `Query "${queryEntry.name}" not found in IR.` };
   }
-  const hooks = makeStateReaderHooks(state, area);
+  const hooks = makeStateReaderHooks(state, area, undefined, callExternalFn);
   try {
     const res = evalIrQuery(irQuery, argVals, ownerIrArea, ownerArea, program, 0, hooks, evalIrExpr);
     if (res.status === 'disabled') return { status: 'disabled', reason: 'requires', detail: res.detail };

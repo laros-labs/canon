@@ -183,6 +183,59 @@ export function evalLawIrExpr(
   return evalIrExpr(expr, env, irArea, area, program, undefined, 0, hooksPost ?? hooksPre);
 }
 
+/** Returns `true` when `vType` is an entity, atom, bool, enum, subset, or lattice finite domain. */
+export function isFiniteLawVarDomain(vType: SemType): boolean {
+  const k = unwrapType(vType).kind;
+  return k === 'entity' || k === 'atom' || k === 'bool' || k === 'enum' || k === 'subset' || k === 'lattice';
+}
+
+function buildFallbackLawArbitrary(
+  vType: SemType,
+  oracle: OracleModuleLike,
+  oracleState: OracleStateLike,
+  area: AreaEnv,
+  program: ProgramEnv,
+  seed: number,
+): fc.Arbitrary<CanonValue> | null {
+  const named = vType.kind === 'refined_alias' ? vType.name : ('name' in unwrapType(vType) ? (unwrapType(vType) as { readonly name?: string }).name : undefined);
+  if (named !== undefined && oracle.arbitraries[named] !== undefined) {
+    const arb = oracle.arbitraries[named]!(oracleState) as fc.Arbitrary<unknown>;
+    return arb.map((raw) => wireToCanonValue(raw, vType, {}, area, program));
+  }
+  const u = unwrapType(vType);
+  if (u.kind === 'int') return fc.bigInt({ min: -1000n, max: 1000n }).map((value) => ({ kind: 'int', value }));
+  if (u.kind === 'string') return fc.string({ maxLength: 16 }).map((value) => ({ kind: 'string', value }));
+  if (u.kind === 'refined') {
+    return u.base === 'int'
+      ? fc.bigInt({ min: BigInt(u.min), max: BigInt(u.max) }).map((value) => ({ kind: 'int', value }))
+      : fc.string({ minLength: Math.max(0, u.min), maxLength: Math.max(Math.max(0, u.min), u.max) }).map((value) => ({ kind: 'string', value }));
+  }
+  if (u.kind === 'timestamp' || u.kind === 'duration') {
+    const min = u.kind === 'timestamp' ? 0n : -1000n;
+    const k = u.kind;
+    return fc.bigInt({ min, max: 1000n }).map((ticks) => ({ kind: k, ticks }));
+  }
+  const sampled = sampleLawVarValues(vType, oracle, oracleState, area, program, 16, seed);
+  return sampled.length > 0 ? fc.constantFrom(...sampled) : null;
+}
+
+/** Samples non-finite variables jointly as a single `fc.tuple(...)` to avoid `O(numRuns^k)` loops. */
+export function sampleJointLawVarTuples(
+  bindings: readonly { readonly name: string; readonly type: SemType }[],
+  oracle: OracleModuleLike,
+  oracleState: OracleStateLike,
+  area: AreaEnv,
+  program: ProgramEnv,
+  numRuns: number,
+  seed: number,
+): readonly (readonly CanonValue[])[] {
+  if (bindings.length === 0) return [];
+  const arbs = bindings.map((b, i) => buildFallbackLawArbitrary(b.type, oracle, oracleState, area, program, seed + i * 17));
+  if (arbs.some((a) => a === null)) return [];
+  const validArbs = arbs as fc.Arbitrary<CanonValue>[];
+  return safeSample(fc.tuple(...validArbs), numRuns, seed);
+}
+
 /** Samples `CanonValue` instances for a quantified variable type `vType`. */
 export function sampleLawVarValues(
   vType: SemType,

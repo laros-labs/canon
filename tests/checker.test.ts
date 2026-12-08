@@ -489,7 +489,7 @@ area sample
 state { x: Int = 0 }
 action inc() -> Int because "Inc x." {
   state.x := state.x + 1
-  return state.x
+  return next(state.x)
 }
 rule bad() -> Int because "Calls action in expr." = inc()
 `,
@@ -1240,7 +1240,7 @@ state { n: Int = 0 }
 action inc() -> Int ! Err because "Fallible action." {
   refuse when state.n < 0 => fail
   state.n := state.n + 1
-  return state.n
+  return next(state.n)
 }
 law res_eq [reachable] because "AnyResult compares cleanly with ok(1) and err(fail)." {
   for any step -> r:

@@ -171,7 +171,7 @@ rule make_fake() -> FakeRes because "Record with ok/value/tag fields." = FakeRes
 action bump(k: String, v: Int) -> Int ! Err because "Updates map and returns Result." {
   refuse when v < 0 => bad
   state.scores := put(state.scores, k, v)
-  return unwrap_or(get(state.scores, k), 0)
+  return next(unwrap_or(get(state.scores, k), 0))
 }
 `;
     const minParsed = parse(minimalSrc, 'minimal.canon');

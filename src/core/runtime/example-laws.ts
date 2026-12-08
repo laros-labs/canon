@@ -187,7 +187,7 @@ function makeLawEvaluator(
 
 /** Creates initial temporal memory (`once`/`historically`) for `[reachable]` laws in `irArea`. */
 export function initExampleTemporalMemory(
-  state0: RuntimeState, irArea: IrArea, area: AreaEnv, program: ProgramEnv,
+  state0: RuntimeState, irArea: IrArea, area: AreaEnv, program: ProgramEnv, callExternalFn?: StateReaderHooks['callExternalFn'],
 ): ExampleTemporalMemory {
   const entries: TemporalSubExpr[] = [];
   const seen = new Set<IrExpr>();
@@ -198,7 +198,7 @@ export function initExampleTemporalMemory(
   }
   const values = new Map<IrExpr, boolean>();
   if (entries.length === 0) return { entries, values };
-  const hooks = makeStateReaderHooks(state0, area);
+  const hooks = makeStateReaderHooks(state0, area, undefined, callExternalFn);
   const evalLaw = makeLawEvaluator(state0, state0, hooks, values);
   for (const te of entries) {
     try {
@@ -212,10 +212,10 @@ export function initExampleTemporalMemory(
 /** Advances `once`/`historically` temporal memory across a transition to `nextState`. */
 export function advanceExampleTemporalMemory(
   mem: ExampleTemporalMemory, prevState: RuntimeState, nextState: RuntimeState,
-  irArea: IrArea, area: AreaEnv, program: ProgramEnv,
+  irArea: IrArea, area: AreaEnv, program: ProgramEnv, callExternalFn?: StateReaderHooks['callExternalFn'],
 ): void {
   if (mem.entries.length === 0) return;
-  const nextHooks = makeStateReaderHooks(nextState, area);
+  const nextHooks = makeStateReaderHooks(nextState, area, undefined, callExternalFn);
   const nextValues = new Map<IrExpr, boolean>();
   const evalLaw = makeLawEvaluator(prevState, nextState, nextHooks, nextValues);
   for (const te of mem.entries) {
@@ -284,8 +284,10 @@ function checkSingleLaw(
   law: IrLaw, prevState: RuntimeState, nextState: RuntimeState, mem: ReadonlyMap<IrExpr, boolean>,
   irArea: IrArea, area: AreaEnv, program: ProgramEnv,
   stepInfo?: { readonly callableKind: 'action' | 'query'; readonly actionArea: string; readonly actionName: string; readonly argVals: readonly CanonValue[]; readonly outcomeVal: CanonValue },
+  callExternalFn?: StateReaderHooks['callExternalFn'],
 ): boolean {
-  const prevHooks = makeStateReaderHooks(prevState, area), nextHooks = makeStateReaderHooks(nextState, area);
+  const prevHooks = makeStateReaderHooks(prevState, area, undefined, callExternalFn);
+  const nextHooks = makeStateReaderHooks(nextState, area, undefined, callExternalFn);
   const evalLaw = makeLawEvaluator(prevState, nextState, nextHooks, mem);
   const env = new Map<string, CanonValue>();
   const runQuant = (qi: number): boolean => {
@@ -334,17 +336,15 @@ function checkSingleLaw(
 }
 
 function checkInvariantsAndStateLaws(
-  state: RuntimeState, mem: ReadonlyMap<IrExpr, boolean>, ex: IrExample,
-  irArea: IrArea, area: AreaEnv, program: ProgramEnv, phaseLabel: string,
+  state: RuntimeState, mem: ReadonlyMap<IrExpr, boolean>, ex: IrExample, irArea: IrArea,
+  area: AreaEnv, program: ProgramEnv, phaseLabel: string, callExternalFn?: StateReaderHooks['callExternalFn'],
 ): { readonly ok: true } | { readonly ok: false; readonly message: string } {
-  const hooks = makeStateReaderHooks(state, area);
+  const hooks = makeStateReaderHooks(state, area, undefined, callExternalFn);
   const evalLaw = makeLawEvaluator(state, state, hooks, mem);
   for (const inv of irArea.invariants) {
     try {
       const res = evalLaw(inv.expr, new Map(), irArea, area, program, undefined, 0, hooks, { kind: 'bool' });
-      if (res.kind !== 'bool' || !res.value) {
-        return { ok: false, message: `Example "${ex.name}" violates invariant "${inv.name}" ${phaseLabel}.` };
-      }
+      if (res.kind !== 'bool' || !res.value) return { ok: false, message: `Example "${ex.name}" violates invariant "${inv.name}" ${phaseLabel}.` };
     } catch (err) {
       if (isExternalCallAbort(err) || err instanceof UnresolvedHoleError) continue;
       return { ok: false, message: `Example "${ex.name}" invariant "${inv.name}" error ${phaseLabel}: ${err instanceof Error ? err.message : String(err)}` };
@@ -353,7 +353,7 @@ function checkInvariantsAndStateLaws(
   for (const law of irArea.laws) {
     if (law.mode !== 'reachable' || law.hasStepQuantifier) continue;
     try {
-      if (!checkSingleLaw(law, state, state, mem, irArea, area, program)) {
+      if (!checkSingleLaw(law, state, state, mem, irArea, area, program, undefined, callExternalFn)) {
         return { ok: false, message: `Example "${ex.name}" violates law "${law.name}" ${phaseLabel}.` };
       }
     } catch (err) {
@@ -366,10 +366,10 @@ function checkInvariantsAndStateLaws(
 
 /** Checks invariants and `[reachable]` state laws at initial state `S0`. */
 export function checkInitialExampleLaws(
-  state0: RuntimeState, mem: ReadonlyMap<IrExpr, boolean>, ex: IrExample,
-  irArea: IrArea, area: AreaEnv, program: ProgramEnv,
+  state0: RuntimeState, mem: ReadonlyMap<IrExpr, boolean>, ex: IrExample, irArea: IrArea,
+  area: AreaEnv, program: ProgramEnv, callExternalFn?: StateReaderHooks['callExternalFn'],
 ): { readonly ok: true } | { readonly ok: false; readonly message: string } {
-  return checkInvariantsAndStateLaws(state0, mem, ex, irArea, area, program, 'in initial state');
+  return checkInvariantsAndStateLaws(state0, mem, ex, irArea, area, program, 'in initial state', callExternalFn);
 }
 
 /** Checks invariants, `[reachable]` state laws, and matching `[reachable]` step laws after a `step`. */
@@ -377,15 +377,14 @@ export function checkStepExampleLaws(
   prevState: RuntimeState, nextState: RuntimeState, actionName: string, argVals: readonly CanonValue[],
   outcomeVal: CanonValue, nextMem: ReadonlyMap<IrExpr, boolean>, ex: IrExample,
   irArea: IrArea, area: AreaEnv, program: ProgramEnv,
-  callableKind: 'action' | 'query' = 'action',
-  actionArea = area.areaName,
+  callableKind: 'action' | 'query' = 'action', actionArea = area.areaName, callExternalFn?: StateReaderHooks['callExternalFn'],
 ): { readonly ok: true } | { readonly ok: false; readonly message: string } {
-  const stRes = checkInvariantsAndStateLaws(nextState, nextMem, ex, irArea, area, program, `after step "${actionName}"`);
+  const stRes = checkInvariantsAndStateLaws(nextState, nextMem, ex, irArea, area, program, `after step "${actionName}"`, callExternalFn);
   if (!stRes.ok) return stRes;
   for (const law of irArea.laws) {
     if (law.mode !== 'reachable' || !law.hasStepQuantifier) continue;
     try {
-      if (!checkSingleLaw(law, prevState, nextState, nextMem, irArea, area, program, { callableKind, actionArea, actionName, argVals, outcomeVal })) {
+      if (!checkSingleLaw(law, prevState, nextState, nextMem, irArea, area, program, { callableKind, actionArea, actionName, argVals, outcomeVal }, callExternalFn)) {
         return { ok: false, message: `Example "${ex.name}" violates step law "${law.name}" after step "${actionName}".` };
       }
     } catch (err) {
