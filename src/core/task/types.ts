@@ -109,6 +109,7 @@ export interface TaskExpectDiffBlock {
 export interface TaskVerifyBlock {
   readonly areas?: readonly string[];
   readonly concurrency: boolean;
+  readonly draft?: boolean;
   readonly span?: Span;
 }
 

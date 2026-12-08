@@ -291,6 +291,7 @@ export function parseVerifyBlock(c: TaskCursor): TaskVerifyBlock {
   const seen = new Set<string>();
   let areas: string[] | undefined;
   let concurrency = false;
+  let draft = false;
   while (!c.atEof() && c.peek().text !== '}') {
     const keyTok = c.expectWord('verify field');
     if (keyTok === null) { c.recoverToLineOrBrace(c.peek().span.start.line); continue; }
@@ -299,8 +300,14 @@ export function parseVerifyBlock(c: TaskCursor): TaskVerifyBlock {
     c.expectText(':');
     if (keyTok.text === 'areas') areas = parseTaskList(c, () => c.expectWord('area name')?.text ?? null);
     else if (keyTok.text === 'concurrency') concurrency = c.expectBool('concurrency') ?? false;
-    else { c.err(keyTok.span, `Unknown field "${keyTok.text}" in verify block.`); c.recoverToLineOrBrace(keyTok.span.start.line); }
+    else if (keyTok.text === 'draft') draft = c.expectBool('draft') ?? false;
+    else { c.err(keyTok.span, `Unknown field "${keyTok.text}" in verify block (expected "areas", "concurrency", or "draft").`); c.recoverToLineOrBrace(keyTok.span.start.line); }
   }
   const close = c.expectText('}');
-  return { ...(areas !== undefined ? { areas } : {}), concurrency, span: open && close ? makeSpan(open.span.start, close.span.end) : c.peek().span };
+  return {
+    ...(areas !== undefined ? { areas } : {}),
+    concurrency,
+    draft,
+    span: open && close ? makeSpan(open.span.start, close.span.end) : c.peek().span,
+  };
 }

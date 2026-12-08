@@ -96,6 +96,9 @@ export function formatTaskContract(ast: TaskContractFile): string {
     lines.push(`    areas: [${ast.verify.areas.join(', ')}]`);
   }
   lines.push(`    concurrency: ${ast.verify.concurrency}`);
+  if (ast.verify.draft === true) {
+    lines.push('    draft: true');
+  }
   lines.push('  }');
   lines.push('}');
   lines.push('');

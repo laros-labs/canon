@@ -5,4 +5,5 @@ export * from './resolve.ts';
 export * from './verify-diff.ts';
 export * from './reuse-ir.ts';
 export * from './reuse.ts';
+export * from './context-brief.ts';
 export * from './repro.ts';

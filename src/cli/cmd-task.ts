@@ -27,7 +27,9 @@ function loadTaskSession(
   subcmd: string,
   restArgs: readonly string[],
   json: boolean,
-): { readonly ok: true; readonly session: LoadedTaskSession } | { readonly ok: false; readonly exitCode: number } {
+):
+  | { readonly ok: true; readonly session: LoadedTaskSession; readonly all: boolean }
+  | { readonly ok: false; readonly exitCode: number } {
   const cwd = process.cwd();
   const cfgRes = resolveCliWorkspaceConfig(restArgs, cwd);
   if (!cfgRes.ok) {
@@ -36,7 +38,9 @@ function loadTaskSession(
   }
   const parsedFlags = parseCliWithNodeUtil(subcmd, cfgRes.restArgs, {
     json: { type: 'boolean' },
+    draft: { type: 'boolean' },
     task: { type: 'string' },
+    ...(subcmd === 'task context' ? { all: { type: 'boolean' } } : {}),
   });
   if (parsedFlags === null) return { ok: false, exitCode: 2 };
   if (parsedFlags.positionals.length > 0) {
@@ -68,13 +72,16 @@ function loadTaskSession(
     return { ok: false, exitCode: 2 };
   }
 
-  const opts = { strictImportsOnly: cfgRes.hasConfigFile };
+  const effectiveDraft = parsedFlags.values.draft === true || parsed.ast.verify.draft === true;
+  const opts = { strictImportsOnly: cfgRes.hasConfigFile, draft: effectiveDraft };
   return {
     ok: true,
+    all: parsedFlags.values.all === true,
     session: {
       workspaceRoot,
       hasConfigFile: cfgRes.hasConfigFile,
       config: cfgRes.config,
+      draft: effectiveDraft,
       taskDiskPath,
       taskRelPath,
       taskSource,
@@ -142,6 +149,7 @@ export async function runTask(args: readonly string[]): Promise<number> {
       console.log(JSON.stringify({
         title: session.contract.title, mode: session.contract.mode,
         base: session.contract.base, base_sha: session.git.shortSha,
+        draft: session.draft,
         decision: session.contract.decision ?? null,
         changed_files: session.git.changedPaths,
         changed_symbols: specRes.diff.changed_symbols,
@@ -149,7 +157,8 @@ export async function runTask(args: readonly string[]): Promise<number> {
         diagnostics: allDiags,
       }, null, 2));
     } else {
-      console.log(`canon task status: "${session.contract.title}" (${session.contract.mode}) base=${session.contract.base} (${session.git.shortSha})`);
+      const draftTag = session.draft ? ' [draft]' : '';
+      console.log(`canon task status: "${session.contract.title}" (${session.contract.mode}${draftTag}) base=${session.contract.base} (${session.git.shortSha})`);
       console.log(`  changed files (${session.git.changedPaths.length}): ${session.git.changedPaths.join(', ') || '(none)'}`);
       console.log(`  changed spec symbols (${specRes.diff.changed_symbols.length}): ${specRes.diff.changed_symbols.map((s) => `${s.change} ${s.area}::${s.name}`).join(', ') || '(none)'}`);
       console.log(`  verify areas: ${verifiedAreas.join(', ') || '(none)'}`);
@@ -160,7 +169,10 @@ export async function runTask(args: readonly string[]): Promise<number> {
 
   if (subcmd === 'context') {
     const tsReuse = await runOptionalTsReuse(session, []);
-    const brief = buildTaskReuseBrief(session.contract, session.headChecked.program, tsReuse?.suggestions ?? []);
+    const brief = buildTaskReuseBrief(session.contract, session.headChecked.program, tsReuse?.suggestions ?? [], {
+      all: loaded.all,
+      baseProgram: session.baseChecked.program,
+    });
     if (json) console.log(JSON.stringify(brief, null, 2));
     else console.log(brief.text);
     return 0;

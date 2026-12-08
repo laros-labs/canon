@@ -2,10 +2,9 @@ import { makeDiagnostic, makeSpan, type Diagnostic } from '../diagnostics.ts';
 import type { CanonDiffReport } from '../diff.ts';
 import type { AreaEnv, ProgramEnv } from '../env.ts';
 import { getOrLowerArea } from '../ir/lower.ts';
-import type { TargetReuseResult, TsReuseSuggestion } from '../target.ts';
-import { compareCodePoints } from '../tokens.ts';
+import type { TargetReuseResult } from '../target.ts';
 import { forEachSemType, someSemType } from '../type-walk.ts';
-import { formatSemType, typeEquals, unwrapType, type SemType } from '../types.ts';
+import { typeEquals, unwrapType, type SemType } from '../types.ts';
 import { collectTaskReferencedAreas } from './resolve.ts';
 import {
   alphaNormalizeIrRule,
@@ -14,24 +13,8 @@ import {
 } from './reuse-ir.ts';
 import type { TaskContractFile } from './types.ts';
 
-export interface ReuseBriefSpecItem {
-  readonly kind: 'rule' | 'grid' | 'check' | 'query' | 'binds_fn' | 'type';
-  readonly area: string;
-  readonly symbol: string;
-  readonly signature: string;
-  readonly useHint: string;
-  readonly importHint?: string;
-}
-
-export interface TaskReuseBrief {
-  readonly targetAreas: readonly string[];
-  readonly domainTypes: readonly string[];
-  readonly specItems: readonly ReuseBriefSpecItem[];
-  readonly tsItems: readonly TsReuseSuggestion[];
-  readonly text: string;
-}
-
-function collectDomainTypeKeys(t: SemType, keys: Set<string>, names: Set<string>): void {
+/** Collects named domain `SemType` keys (`area::name`) and simple names from `t`. */
+export function collectDomainTypeKeys(t: SemType, keys: Set<string>, names: Set<string>): void {
   forEachSemType(t, (n) => {
     switch (n.kind) {
       case 'enum':
@@ -57,7 +40,8 @@ function collectDomainTypeKeys(t: SemType, keys: Set<string>, names: Set<string>
   });
 }
 
-function typeMentionsAnyDomainKey(t: SemType, keys: ReadonlySet<string>): boolean {
+/** Returns `true` when `t` transitively mentions any `area::name` in `keys`. */
+export function typeMentionsAnyDomainKey(t: SemType, keys: ReadonlySet<string>): boolean {
   return someSemType(t, (n) => {
     if (
       n.kind === 'enum' ||
@@ -78,7 +62,8 @@ function typeMentionsAnyDomainKey(t: SemType, keys: ReadonlySet<string>): boolea
   });
 }
 
-function isAreaImportLegalForAny(
+/** Returns `true` when `depArea` can legally be imported (and optionally read) by any target area. */
+export function isAreaImportLegalForAny(
   depArea: string,
   targetAreas: readonly AreaEnv[],
   isStateReader: boolean,
@@ -120,96 +105,6 @@ export function collectTaskDomainTypes(
     for (const sf of ta.stateFields.values()) collectDomainTypeKeys(sf.type, keys, names);
   }
   return { keys, names, targetAreas };
-}
-
-/** Builds a type-directed Hoogle-style Reuse Brief from `ProgramEnv` and optional TS target results. */
-export function buildTaskReuseBrief(
-  contract: TaskContractFile,
-  program: ProgramEnv,
-  tsItems: readonly TsReuseSuggestion[] = [],
-): TaskReuseBrief {
-  const { keys, names, targetAreas } = collectTaskDomainTypes(contract, program);
-  const specItems: ReuseBriefSpecItem[] = [];
-  const seen = new Set<string>();
-
-  for (const area of program.areaOrder) {
-    for (const te of area.types.values()) {
-      if (!isAreaImportLegalForAny(area.areaName, targetAreas, false)) continue;
-      const k = `${area.areaName}::${te.name}`;
-      if (!keys.has(k) && !typeMentionsAnyDomainKey(te.semType, keys)) continue;
-      if (seen.has(`type:${k}`)) continue;
-      seen.add(`type:${k}`);
-      specItems.push({
-        kind: 'type',
-        area: area.areaName,
-        symbol: te.name,
-        signature: `${te.semType.kind} ${te.name}`,
-        useHint: `use ${area.areaName}::${te.name}`,
-      });
-    }
-
-    const bindsByFn = new Map<string, { readonly module: string; readonly exportName: string }>();
-    for (const cl of area.header.clauses) {
-      if (cl.kind === 'binds_fn') {
-        bindsByFn.set(cl.name.name, { module: cl.endpoint.module.value, exportName: cl.endpoint.exportName.name });
-      }
-    }
-
-    for (const c of area.callables.values()) {
-      if (c.kind === 'action' || c.kind === 'effect') continue;
-      const isStateReader = c.kind === 'query' || (c.purity === 'state_reader');
-      if (!isAreaImportLegalForAny(area.areaName, targetAreas, isStateReader)) continue;
-      const retType: SemType =
-        'returnType' in c
-          ? c.returnType
-          : { kind: 'result', ok: { kind: 'unit' }, err: c.errorType };
-      const mentions =
-        keys.size === 0 ||
-        c.params.some((p) => typeMentionsAnyDomainKey(p.type, keys)) ||
-        typeMentionsAnyDomainKey(retType, keys);
-      if (!mentions) continue;
-      const key = `${area.areaName}::${c.name}`;
-      if (seen.has(`call:${key}`)) continue;
-      seen.add(`call:${key}`);
-      const sigParams = c.params.map((p) => `${p.name}: ${formatSemType(p.type)}`).join(', ');
-      const sig = `${c.name}(${sigParams}) -> ${formatSemType(retType)}`;
-      const bound = bindsByFn.get(c.name);
-      specItems.push({
-        kind: c.kind === 'binds_fn' ? 'binds_fn' : c.kind,
-        area: area.areaName,
-        symbol: c.name,
-        signature: sig,
-        useHint: `use ${area.areaName}::${c.name}`,
-        ...(bound !== undefined ? { importHint: `import { ${bound.exportName} } from "${bound.module}"` } : {}),
-      });
-    }
-  }
-
-  specItems.sort((a, b) => compareCodePoints(a.area, b.area) || compareCodePoints(a.symbol, b.symbol));
-  const lines: string[] = [`Reuse Brief for "${contract.title}" (${contract.mode}):`];
-  lines.push(`  Target areas: ${targetAreas.map((a) => a.areaName).join(', ') || '(none)'}`);
-  lines.push(`  Domain types: ${[...names].sort(compareCodePoints).join(', ') || '(none)'}`);
-  if (specItems.length > 0) {
-    lines.push('  Spec symbols:');
-    for (const item of specItems) {
-      const imp = item.importHint !== undefined ? ` | ${item.importHint}` : '';
-      lines.push(`    - ${item.useHint}: ${item.signature}${imp}`);
-    }
-  }
-  if (tsItems.length > 0) {
-    lines.push('  TypeScript exports:');
-    for (const tsItem of tsItems) {
-      lines.push(`    - import { ${tsItem.exportName} } from "${tsItem.file}": ${tsItem.signature}`);
-    }
-  }
-
-  return {
-    targetAreas: targetAreas.map((a) => a.areaName),
-    domainTypes: [...names].sort(compareCodePoints),
-    specItems,
-    tsItems,
-    text: lines.join('\n'),
-  };
 }
 
 /** Collects all `area::symbol` targets genuinely called in modified/added Canon IR declarations. */

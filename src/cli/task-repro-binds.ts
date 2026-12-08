@@ -41,8 +41,21 @@ export async function verifyBindsReproEntries(params: {
   readonly repoRoot: string;
   readonly baseSha: string;
   readonly taskFile: string;
+  readonly draft?: boolean;
+  readonly resolvedW411ByArea?: Map<string, Set<string>>;
 }): Promise<readonly Diagnostic[]> {
-  const { contract, headProgram, baseSpecFiles, config, workspaceRoot, repoRoot, baseSha, taskFile } = params;
+  const {
+    contract,
+    headProgram,
+    baseSpecFiles,
+    config,
+    workspaceRoot,
+    repoRoot,
+    baseSha,
+    taskFile,
+    draft,
+    resolvedW411ByArea,
+  } = params;
   const entries = contract.repro.filter((r) => isBindsReproCandidate(r, headProgram));
   if (entries.length === 0) return [];
 
@@ -115,7 +128,13 @@ export async function verifyBindsReproEntries(params: {
       const headExDiags: Diagnostic[] = [];
       const headRes = verifySingleExample(headIrEx, headIr, headArea, headProgram, headExDiags, undefined, {
         callExternalFn: headLoaded.callExternalFn,
+        draft,
       });
+      if (!headRes.skippedW411 && resolvedW411ByArea !== undefined) {
+        const set = resolvedW411ByArea.get(entry.area) ?? new Set<string>();
+        set.add(`Example "${entry.exampleName}" skipped`);
+        resolvedW411ByArea.set(entry.area, set);
+      }
       if (!headRes.ok || headRes.skippedW411 || headExDiags.some((d) => d.severity === 'error')) {
         diags.push(
           makeDiagnostic(
@@ -150,7 +169,7 @@ export async function verifyBindsReproEntries(params: {
     const tx = transplantHeadExampleIntoBase(entry.area, entry.exampleName, headArea, exAst, baseSpecFiles);
     if (!tx.transplanted) continue;
 
-    const baseChecked = checkProgram(tx.inputs);
+    const baseChecked = checkProgram(tx.inputs, { draft });
     if (baseChecked.diagnostics.some((d) => d.severity === 'error' && (d.area === entry.area || d.file === tx.targetFile))) {
       continue;
     }
@@ -175,12 +194,14 @@ export async function verifyBindsReproEntries(params: {
         ) {
           const baseRes = verifySingleExample(
             baseIrEx, baseIr, baseArea, baseChecked.program, baseExDiags, undefined,
-            { callExternalFn: baseLoaded.callExternalFn },
+            { callExternalFn: baseLoaded.callExternalFn, draft },
           );
           basePassed = baseRes.ok && !baseRes.skippedW411 && !baseExDiags.some((d) => d.severity === 'error');
         }
       } else {
-        const baseRes = verifySingleExample(baseIrEx, baseIr, baseArea, baseChecked.program, baseExDiags);
+        const baseRes = verifySingleExample(
+          baseIrEx, baseIr, baseArea, baseChecked.program, baseExDiags, undefined, { draft },
+        );
         basePassed = baseRes.ok && !baseRes.skippedW411 && !baseExDiags.some((d) => d.severity === 'error');
       }
     } catch {

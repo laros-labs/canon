@@ -149,8 +149,9 @@ export async function verifyAdapterReproEntries(params: {
   readonly repoRoot: string;
   readonly baseSha: string;
   readonly taskFile: string;
+  readonly draft?: boolean;
 }): Promise<readonly Diagnostic[]> {
-  const { contract, headProgram, baseProgram, config, workspaceRoot, repoRoot, baseSha, taskFile } = params;
+  const { contract, headProgram, baseProgram, config, workspaceRoot, repoRoot, baseSha, taskFile, draft } = params;
   const adapterEntries = contract.repro.filter((r) => r.target.kind === 'adapter');
   if (adapterEntries.length === 0) return [];
 
@@ -191,7 +192,7 @@ export async function verifyAdapterReproEntries(params: {
       continue;
     }
 
-    const built = buildCanonicalTraceFromExample(headIrEx, headArea, headProgram);
+    const built = buildCanonicalTraceFromExample(headIrEx, headArea, headProgram, { draft });
     if (!built.ok) {
       diags.push(
         makeDiagnostic('E708', headArea.file, exAst.span, `Adapter repro example fails on HEAD: ${built.message}`, {

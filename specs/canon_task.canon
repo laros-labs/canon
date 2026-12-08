@@ -107,6 +107,10 @@ rule map_comp_alloy_encodable(domain: MapCompDomainKind, body_in_alloy_subset: B
   because "Set-backed map comprehensions unroll to bounded Alloy relations when their key, value, and filter expressions stay within the Alloy subset."
   = domain == set_backed_domain and body_in_alloy_subset
 
+rule effective_task_draft(contract_draft: Bool, cli_draft: Bool) -> Bool
+  because "Draft mode is active for a task session whenever either verify.draft in the contract or --draft on the CLI is enabled."
+  = contract_draft or cli_draft
+
 action create_contract(m: TaskMode, has_repro: Bool, has_allow_spec: Bool) ! TaskLifecycleError
   because "Initializes a valid task contract on disk when mode-specific shape rules hold."
 {
@@ -201,4 +205,13 @@ example "task verdicts classify scope, anti-weakening, repro, duplicate promotio
   expect alloy_subset_verdict(stateful_non_inductive, true) == slice_warn_w413
   expect map_comp_alloy_encodable(set_backed_domain, true)
   expect not map_comp_alloy_encodable(open_type_domain, true)
+}
+
+example "effective task draft combines contract verify flag and CLI flag"
+  because "Both verify { draft: true } in .canon/task.canon and --draft on the CLI activate draft checking."
+{
+  expect not effective_task_draft(false, false)
+  expect effective_task_draft(true, false)
+  expect effective_task_draft(false, true)
+  expect effective_task_draft(true, true)
 }

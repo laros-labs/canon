@@ -13,8 +13,30 @@ import { createTsConfigResolver } from './tsconfig-resolver.ts';
 
 let loadNonce = 0;
 
+function collectTransitiveOracleAreas(target: AreaEnv, program: ProgramEnv): AreaEnv[] {
+  const needed = new Set<string>(target.transitiveReadsAreas);
+  const queue: AreaEnv[] = [target];
+  const visited = new Set<string>();
+  while (queue.length > 0) {
+    const cur = queue.pop()!;
+    if (visited.has(cur.areaName)) continue;
+    visited.add(cur.areaName);
+    needed.add(cur.areaName);
+    for (const u of cur.spec.uses) {
+      const dep = program.areas.get(u.area.name);
+      if (dep !== undefined && !visited.has(dep.areaName)) queue.push(dep);
+    }
+    for (const r of cur.readsAreas) {
+      const dep = program.areas.get(r);
+      if (dep !== undefined && !visited.has(dep.areaName)) queue.push(dep);
+    }
+  }
+  return program.areaOrder.filter((a) => needed.has(a.areaName));
+}
+
 /**
- * Generates `<outDir>/<area>.oracle.gen.ts` and dynamically imports the compiled oracle module.
+ * Generates `<outDir>/<area>.oracle.gen.ts` (and upstream `use`/`reads` dependency oracles)
+ * and dynamically imports the compiled oracle module.
  * Falls back cleanly when importing from an isolated temporary directory without `node_modules/fast-check`.
  */
 export async function writeAndLoadAreaOracle(
@@ -26,9 +48,16 @@ export async function writeAndLoadAreaOracle(
 ): Promise<{ readonly oraclePath: string; readonly oracle: OracleModuleLike }> {
   const absOutDir = resolve(outDir);
   mkdirSync(absOutDir, { recursive: true });
+  const transitiveAreas = collectTransitiveOracleAreas(area, program);
+  const generatedCodes = new Map<string, string>();
+  for (const depArea of transitiveAreas) {
+    const depPath = join(absOutDir, `${depArea.areaName}.oracle.gen.ts`);
+    const depCode = generateOracleCode(depArea, program);
+    generatedCodes.set(depArea.areaName, depCode);
+    writeFileSync(depPath, depCode, 'utf8');
+  }
   const oraclePath = join(absOutDir, `${area.areaName}.oracle.gen.ts`);
-  const code = generateOracleCode(area, program);
-  writeFileSync(oraclePath, code, 'utf8');
+  const code = generatedCodes.get(area.areaName) ?? generateOracleCode(area, program);
 
   if (!isRunningUnderBun()) {
     const wsRoot = workspaceRoot ?? dirname(absOutDir);
@@ -51,14 +80,16 @@ export async function writeAndLoadAreaOracle(
     const msg = err instanceof Error ? err.message : String(err);
     if (!msg.includes('fast-check')) throw err;
     const fcUrl = import.meta.resolve('fast-check');
-    const patched = code.replace(
-      "import * as fc from 'fast-check';",
-      `import * as fc from ${JSON.stringify(fcUrl)};`,
-    );
     const tmpDir = join(tmpdir(), `canon-oracle-load-${nonce}`);
     mkdirSync(tmpDir, { recursive: true });
+    for (const [depName, depCode] of generatedCodes) {
+      const patchedDep = depCode.replace(
+        "import * as fc from 'fast-check';",
+        `import * as fc from ${JSON.stringify(fcUrl)};`,
+      );
+      writeFileSync(join(tmpDir, `${depName}.oracle.gen.ts`), patchedDep, 'utf8');
+    }
     const tmpFile = join(tmpDir, `${area.areaName}.oracle.gen.ts`);
-    writeFileSync(tmpFile, patched, 'utf8');
     try {
       const mod = (await import(`${pathToFileURL(tmpFile).href}?v=${nonce}`)) as OracleModuleLike;
       return { oraclePath, oracle: mod };

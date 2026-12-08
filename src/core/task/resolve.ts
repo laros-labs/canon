@@ -41,19 +41,28 @@ function areaHasAdapter(area: AreaEnv, adapterId: string): boolean {
 }
 
 /**
- * Computes all areas referenced directly in `task` (repro, allow_spec, owns(...), verify.areas).
+ * Computes all areas referenced directly in `task` (repro, allow_spec, owns(...), expect_diff,
+ * and optionally verify.areas).
  */
-export function collectTaskReferencedAreas(task: TaskContractFile): readonly string[] {
+export function collectTaskReferencedAreas(
+  task: TaskContractFile,
+  includeVerifyAreas = true,
+): readonly string[] {
   const areas = new Set<string>();
   for (const r of task.repro) areas.add(r.area);
   for (const s of task.scope.allowSpec) areas.add(s.area);
   for (const c of task.scope.allowCode) {
     if (c.kind === 'owns') areas.add(c.area);
   }
-  for (const sym of [...task.expectDiff.mustModify, ...task.expectDiff.mustAdd, ...task.expectDiff.mustReuse]) {
+  for (const sym of [
+    ...task.expectDiff.mustModify,
+    ...task.expectDiff.mustAdd,
+    ...task.expectDiff.mustReuse,
+    ...task.expectDiff.allowWeaken,
+  ]) {
     areas.add(sym.area);
   }
-  if (task.verify.areas !== undefined) {
+  if (includeVerifyAreas && task.verify.areas !== undefined) {
     for (const a of task.verify.areas) areas.add(a);
   }
   return [...areas].sort(compareCodePoints);

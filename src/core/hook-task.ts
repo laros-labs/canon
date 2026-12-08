@@ -157,7 +157,10 @@ function simulatePatchForFile(inputObj: Record<string, unknown>, currentContent:
   };
 }
 
-function parseAndCheckSpecSet(files: readonly SourceFileInput[]): {
+function parseAndCheckSpecSet(
+  files: readonly SourceFileInput[],
+  draft = false,
+): {
   readonly diagnostics: readonly Diagnostic[];
   readonly program: ProgramEnv;
 } {
@@ -168,19 +171,19 @@ function parseAndCheckSpecSet(files: readonly SourceFileInput[]): {
     diags.push(...res.diagnostics);
     if (res.ast !== null) parsed.push({ file: f.path, ast: res.ast });
   }
-  const checked = checkProgram(parsed);
+  const checked = checkProgram(parsed, { draft });
   diags.push(...checked.diagnostics);
   return { diagnostics: diags, program: checked.program };
 }
 
 function getOrBuildHeadProgram(ctx: TaskHookContext): ProgramEnv {
   if (ctx.headProgram !== undefined) return ctx.headProgram;
-  return parseAndCheckSpecSet(ctx.headSpecFiles).program;
+  return parseAndCheckSpecSet(ctx.headSpecFiles, ctx.contract?.verify.draft === true).program;
 }
 
 function getOrBuildBaseProgram(ctx: TaskHookContext): ProgramEnv {
   if (ctx.baseProgram !== undefined) return ctx.baseProgram;
-  return parseAndCheckSpecSet(ctx.baseSpecFiles).program;
+  return parseAndCheckSpecSet(ctx.baseSpecFiles, ctx.contract?.verify.draft === true).program;
 }
 
 /** Evaluates an Edit/Write/patch tool call against active task self-locks, code scope, and in-memory spec AST diff. */
@@ -243,7 +246,7 @@ export function evaluateTaskEditTool(
       const nextFiles = existing
         ? ctx.headSpecFiles.map((f) => (toPosixPath(f.path) === relPath ? { path: f.path, content: sim.content } : f))
         : [...ctx.headSpecFiles, { path: relPath, content: sim.content }];
-      const proposed = parseAndCheckSpecSet(nextFiles);
+      const proposed = parseAndCheckSpecSet(nextFiles, ctx.contract.verify.draft === true);
       const parseErrors = proposed.diagnostics.filter(
         (d) => d.severity === 'error' && (d.code.startsWith('E1') || d.code.startsWith('E2')),
       );

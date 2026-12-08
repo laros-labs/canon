@@ -26,6 +26,7 @@ export interface LoadedTaskSession {
   readonly workspaceRoot: string;
   readonly hasConfigFile: boolean;
   readonly config: CanonConfig;
+  readonly draft: boolean;
   readonly taskDiskPath: string;
   readonly taskRelPath: string;
   readonly taskSource: string;
@@ -88,6 +89,7 @@ async function runVerifyAreasTests(
 
       const areaCtx = {
         area, program: headChecked.program, config, workspaceRoot, oracle, oraclePath,
+        draft: session.draft,
         boundAdapters: loadedAdapters.adapters,
       };
       const lawRes = await runAreaLawTests(areaCtx);
@@ -129,6 +131,18 @@ async function runVerifyAreasTests(
   return totalRuns;
 }
 
+function stripResolvedW411(diags: Diagnostic[], resolvedW411ByArea: ReadonlyMap<string, ReadonlySet<string>>): void {
+  if (resolvedW411ByArea.size === 0) return;
+  for (let i = diags.length - 1; i >= 0; i--) {
+    const d = diags[i]!;
+    if (d.code !== 'W411' || d.area === undefined) continue;
+    const prefixes = resolvedW411ByArea.get(d.area);
+    if (prefixes !== undefined && [...prefixes].some((p) => d.message.startsWith(p))) {
+      diags.splice(i, 1);
+    }
+  }
+}
+
 /** Executes the full 6-stage `canon task verify` gate. */
 export async function executeTaskVerify(session: LoadedTaskSession): Promise<{
   readonly diagnostics: readonly Diagnostic[];
@@ -137,8 +151,9 @@ export async function executeTaskVerify(session: LoadedTaskSession): Promise<{
   readonly testsRun: number;
   readonly exitCode: number;
 }> {
-  const { contract, config, workspaceRoot, taskRelPath, git, baseChecked, headChecked } = session;
+  const { contract, config, draft, workspaceRoot, taskRelPath, git, baseChecked, headChecked } = session;
   const diags: Diagnostic[] = [];
+  const resolvedW411ByArea = new Map<string, Set<string>>();
 
   // 1. Resolve task contract against HEAD & base
   diags.push(...resolveTaskContract(contract, headChecked.program, baseChecked.program, config, taskRelPath));
@@ -166,6 +181,7 @@ export async function executeTaskVerify(session: LoadedTaskSession): Promise<{
   diags.push(
     ...verifySpecReproEntries(contract, headChecked.program, git.baseSpecs, config, taskRelPath, {
       deferExternalBinds: true,
+      draft,
     }),
   );
   diags.push(
@@ -178,17 +194,20 @@ export async function executeTaskVerify(session: LoadedTaskSession): Promise<{
       repoRoot: git.repoRoot,
       baseSha: git.baseSha,
       taskFile: taskRelPath,
+      draft,
+      resolvedW411ByArea,
     })),
   );
   diags.push(
     ...(await verifyAdapterReproEntries({
       contract, headProgram: headChecked.program, baseProgram: baseChecked.program,
-      config, workspaceRoot, repoRoot: git.repoRoot, baseSha: git.baseSha, taskFile: taskRelPath,
+      config, workspaceRoot, repoRoot: git.repoRoot, baseSha: git.baseSha, taskFile: taskRelPath, draft,
     })),
   );
 
   // 5. canon check across workspace specs
   diags.push(...headChecked.diags);
+  stripResolvedW411(diags, resolvedW411ByArea);
   if (shouldRunTargetAnalysis(session.hasConfigFile, headChecked.program)) {
     const loaded = await loadTargetPlugin(config.project.target);
     if (loaded.ok) {
@@ -215,18 +234,8 @@ export async function executeTaskVerify(session: LoadedTaskSession): Promise<{
   let testsRun = 0;
   if (!diags.some((d) => d.severity === 'error') && !govFailed) {
     try {
-      const resolvedW411ByArea = new Map<string, Set<string>>();
       testsRun = await runVerifyAreasTests(session, diags, crashes, resolvedW411ByArea);
-      if (resolvedW411ByArea.size > 0) {
-        for (let i = diags.length - 1; i >= 0; i--) {
-          const d = diags[i]!;
-          if (d.code !== 'W411' || d.area === undefined) continue;
-          const prefixes = resolvedW411ByArea.get(d.area);
-          if (prefixes !== undefined && [...prefixes].some((p) => d.message.startsWith(p))) {
-            diags.splice(i, 1);
-          }
-        }
-      }
+      stripResolvedW411(diags, resolvedW411ByArea);
     } catch (err) {
       crashes.push(err instanceof Error ? err.message : String(err));
     }
