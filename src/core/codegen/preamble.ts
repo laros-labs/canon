@@ -39,6 +39,20 @@ export function emitPreambleCore(lines: string[]): void {
   lines.push('  }');
   lines.push('}');
   lines.push('');
+  lines.push('export class SpecChooseWitnessError extends Error {');
+  lines.push('  constructor(message: string) {');
+  lines.push('    super(message);');
+  lines.push("    this.name = 'SpecChooseWitnessError';");
+  lines.push('  }');
+  lines.push('}');
+  lines.push('');
+  lines.push('export class SpecExecutionAbortError extends Error {');
+  lines.push('  constructor(message: string) {');
+  lines.push('    super(message);');
+  lines.push("    this.name = 'SpecExecutionAbortError';");
+  lines.push('  }');
+  lines.push('}');
+  lines.push('');
 }
 
 interface OptionalHelperSpec {
@@ -48,6 +62,24 @@ interface OptionalHelperSpec {
 }
 
 const OPTIONAL_HELPERS: readonly OptionalHelperSpec[] = [
+  {
+    name: '$isOk',
+    deps: [],
+    lines: [
+      'function $isOk(v: unknown): boolean {',
+      "  return v !== null && typeof v === 'object' && CANON_RESULT_BRAND in v && 'ok' in v ? v.ok === true : true;",
+      '}',
+    ],
+  },
+  {
+    name: '$isErr',
+    deps: [],
+    lines: [
+      'function $isErr(v: unknown): boolean {',
+      "  return v !== null && typeof v === 'object' && CANON_RESULT_BRAND in v && 'ok' in v ? v.ok !== true : false;",
+      '}',
+    ],
+  },
   {
     name: 'setUnion',
     deps: [],

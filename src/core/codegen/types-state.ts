@@ -176,6 +176,9 @@ export function emitStateTypes(
   lines.push('  readonly nextEntityIds: {');
   for (const e of localEntities) lines.push(`    readonly ${e.name}: number;`);
   lines.push('  };');
+  if (baseCtx.area.transitiveReadsAreas.size > 0) {
+    lines.push('  readonly imported: ImportedStates;');
+  }
   lines.push('}');
   lines.push('');
   lines.push("export type ProjectedAreaState = Pick<AreaOracleState, 'entities' | 'state'>;");
@@ -248,9 +251,14 @@ export function emitCreateInitialState(
   baseCtx: CompileContext,
   assumes: readonly IrAssumeEntry[] = [],
 ): void {
+  const hasReads = baseCtx.area.transitiveReadsAreas.size > 0;
   emitAssumesHelpers(lines, localAtoms, assumes, baseCtx);
-  lines.push('export function createInitialState(bounds?: Partial<Record<string, number>>): AreaOracleState {');
-  if (localAtoms.length === 0 && localEntities.length === 0) lines.push('  void bounds;');
+  lines.push(
+    hasReads
+      ? 'export function createInitialState(bounds?: Partial<Record<string, number>>, imported?: Partial<ImportedStates>): AreaOracleState {'
+      : 'export function createInitialState(bounds?: Partial<Record<string, number>>): AreaOracleState {',
+  );
+  if (localAtoms.length === 0 && localEntities.length === 0 && !hasReads) lines.push('  void bounds;');
   // Pass 1: Declare and populate handle arrays for all local atoms first (supports atom-in-atom defaults).
   for (const a of localAtoms) {
     lines.push(`  const bound_${a.name} = Math.max(1, bounds?.[${JSON.stringify(a.name)}] ?? ${a.bound});`);
@@ -288,6 +296,10 @@ export function emitCreateInitialState(
     if (rf !== null) lines.push(`  ${rf}`);
   }
   const retKeyword = assumes.length > 0 ? '  const _initState: AreaOracleState = {' : '  return {';
+  if (hasReads) {
+    lines.push('  const _baseImported = $createImportedStates(bounds);');
+    lines.push('  const _imported: ImportedStates = imported !== undefined ? { ..._baseImported, ...imported } : _baseImported;');
+  }
   lines.push(retKeyword);
   lines.push(`    atoms: { ${localAtoms.map((a) => `${a.name}: atoms_${a.name}`).join(', ')} },`);
   lines.push(`    atomFields: { ${localAtoms.map((a) => `${a.name}: atomFields_${a.name}`).join(', ')} },`);
@@ -295,6 +307,7 @@ export function emitCreateInitialState(
   lines.push('    state: stateInit,');
   lines.push(`    bounds: { ${[...localAtoms.map((a) => `${a.name}: bound_${a.name}`), ...localEntities.map((e) => `${e.name}: bound_${e.name}`)].join(', ')} },`);
   lines.push(`    nextEntityIds: { ${localEntities.map((e) => `${e.name}: 1`).join(', ')} },`);
+  if (hasReads) lines.push('    imported: _imported,');
   lines.push('  };');
   if (assumes.length > 0) {
     lines.push('  return $solveInitialAtomWorld(_initState);');
@@ -316,7 +329,7 @@ export function emitStateAndInit(
   emitCreateInitialState(lines, localAtoms, localEntities, stateFields, baseCtx);
 }
 
-function compileAtomDefaultField(t: SemType, ctx: CompileContext, indexExpr: string): string {
+export function compileAtomDefaultField(t: SemType, ctx: CompileContext, indexExpr: string, atomPrefix = 'atoms_'): string {
   if (t.kind === 'refined') {
     if (t.base === 'int') {
       const span = Math.min(16, Math.max(1, t.max - t.min + 1));
@@ -360,7 +373,7 @@ function compileAtomDefaultField(t: SemType, ctx: CompileContext, indexExpr: str
       return `MEMBERS_${tsName}[((${indexExpr}) - 1) % MEMBERS_${tsName}.length]!`;
     }
     case 'atom':
-      return `atoms_${u.name}[(((${indexExpr}) - 1) % atoms_${u.name}.length)]!`;
+      return `${atomPrefix}${u.name}[(((${indexExpr}) - 1) % ${atomPrefix}${u.name}.length)]!`;
     case 'option': return needsBoxedOption(u.elem) ? 'canonNone()' : 'null';
     case 'list':
     case 'set':

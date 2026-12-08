@@ -14,6 +14,7 @@ export type RuntimeState = {
   readonly atomFields: Map<string, Map<number, ReadonlyMap<string, CanonValue>>>;
   readonly entities: Map<string, RuntimeEntityPool>;
   readonly state: Map<string, CanonValue>;
+  readonly imported?: ReadonlyMap<string, RuntimeState>;
 };
 
 export type TentativeInstance = {
@@ -37,9 +38,10 @@ export function findDanglingEntityHandle(
 ): { readonly entityKind: string; readonly id: number } | null {
   switch (val.kind) {
     case 'handle': {
-      const tEntry = area.types.get(val.entityKind);
+      const tEntry = area.types.get(val.entityKind) ?? area.importedTypes.get(val.entityKind);
       if (tEntry !== undefined && unwrapType(tEntry.semType).kind === 'entity') {
-        if (!(state.entities.get(val.entityKind)?.live.has(val.id) ?? false)) {
+        const ownerState = tEntry.area === area.areaName ? state : state.imported?.get(tEntry.area);
+        if (ownerState !== undefined && !(ownerState.entities.get(val.entityKind)?.live.has(val.id) ?? false)) {
           return { entityKind: val.entityKind, id: val.id };
         }
       }
@@ -74,49 +76,91 @@ export function makeStateReaderHooks(
   area: AreaEnv,
   tentative?: ReadonlyMap<string, Map<number, Map<string, CanonValue>>>,
 ): StateReaderHooks {
+  const resolveTargetState = (areaName?: string): RuntimeState => {
+    if (areaName === undefined || areaName === area.areaName) return state;
+    const imp = state.imported?.get(areaName);
+    if (imp === undefined) throw new EvalAbortError(`No imported runtime state for area "${areaName}".`);
+    return imp;
+  };
+  const resolveTypeArea = (typeName: string, explicitArea?: string): string => {
+    if (explicitArea !== undefined) return explicitArea;
+    const local = area.types.get(typeName);
+    if (local !== undefined) return local.area;
+    const imp = area.importedTypes.get(typeName);
+    return imp !== undefined ? imp.area : area.areaName;
+  };
   return {
-    readStateField: (fieldName) => {
-      const v = state.state.get(fieldName);
+    readStateField: (fieldName, areaName) => {
+      const targetState = resolveTargetState(areaName);
+      const v = targetState.state.get(fieldName);
       if (v === undefined) throw new EvalAbortError(`Unknown state field "state.${fieldName}".`);
       return v;
     },
-    readEntityField: (handle, fieldName) => {
-      const atomMap = state.atomFields.get(handle.entityKind)?.get(handle.id);
+    readEntityField: (handle, fieldName, areaName) => {
+      const effArea = resolveTypeArea(handle.entityKind, areaName);
+      if (effArea === area.areaName) {
+        const atomMap = state.atomFields.get(handle.entityKind)?.get(handle.id);
+        if (atomMap !== undefined) {
+          const v = atomMap.get(fieldName);
+          if (v === undefined) throw new EvalAbortError(`Missing field "${fieldName}" on ${handle.entityKind}#${handle.id}.`);
+          return v;
+        }
+        const tentFields = tentative?.get(handle.entityKind)?.get(handle.id);
+        if (tentFields !== undefined) {
+          const v = tentFields.get(fieldName);
+          if (v === undefined) throw new EvalAbortError(`Missing field "${fieldName}" on tentative ${handle.entityKind}#${handle.id}.`);
+          return v;
+        }
+        const liveFields = state.entities.get(handle.entityKind)?.live.get(handle.id);
+        if (liveFields === undefined) throw new EvalAbortError(`Entity ${handle.entityKind}#${handle.id} is not live.`);
+        const v = liveFields.get(fieldName);
+        if (v === undefined) throw new EvalAbortError(`Missing field "${fieldName}" on ${handle.entityKind}#${handle.id}.`);
+        return v;
+      }
+      const impState = state.imported?.get(effArea);
+      const atomMap = impState?.atomFields.get(handle.entityKind)?.get(handle.id)
+        ?? state.atomFields.get(handle.entityKind)?.get(handle.id);
       if (atomMap !== undefined) {
         const v = atomMap.get(fieldName);
         if (v === undefined) throw new EvalAbortError(`Missing field "${fieldName}" on ${handle.entityKind}#${handle.id}.`);
         return v;
       }
-      const tentFields = tentative?.get(handle.entityKind)?.get(handle.id);
-      if (tentFields !== undefined) {
-        const v = tentFields.get(fieldName);
-        if (v === undefined) throw new EvalAbortError(`Missing field "${fieldName}" on tentative ${handle.entityKind}#${handle.id}.`);
-        return v;
-      }
-      const liveFields = state.entities.get(handle.entityKind)?.live.get(handle.id);
-      if (liveFields === undefined) throw new EvalAbortError(`Entity ${handle.entityKind}#${handle.id} is not live.`);
+      const targetState = resolveTargetState(effArea);
+      const liveFields = targetState.entities.get(handle.entityKind)?.live.get(handle.id);
+      if (liveFields === undefined) throw new EvalAbortError(`Entity ${handle.entityKind}#${handle.id} in "${effArea}" is not live.`);
       const v = liveFields.get(fieldName);
       if (v === undefined) throw new EvalAbortError(`Missing field "${fieldName}" on ${handle.entityKind}#${handle.id}.`);
       return v;
     },
-    instancesOf: (typeName) => {
-      const atomList = state.atoms.get(typeName);
+    instancesOf: (typeName, areaName) => {
+      const effArea = resolveTypeArea(typeName, areaName);
+      const impState = effArea === area.areaName ? state : state.imported?.get(effArea);
+      const atomList = impState?.atoms.get(typeName) ?? state.atoms.get(typeName);
       if (atomList !== undefined) return atomList;
-      const pool = state.entities.get(typeName);
+      const tEntry = area.types.get(typeName) ?? area.importedTypes.get(typeName);
+      if (tEntry !== undefined && unwrapType(tEntry.semType).kind === 'atom') {
+        const aName = (unwrapType(tEntry.semType) as { name: string }).name;
+        const fromImp = impState?.atoms.get(aName) ?? state.atoms.get(aName);
+        if (fromImp !== undefined) return fromImp;
+      }
+      const targetState = resolveTargetState(effArea);
+      const pool = targetState.entities.get(typeName);
       if (pool !== undefined) {
         return [...pool.live.keys()].sort((a, b) => a - b).map((id) => ({ kind: 'handle' as const, entityKind: typeName, id }));
       }
-      const tEntry = area.types.get(typeName);
-      if (tEntry !== undefined && unwrapType(tEntry.semType).kind === 'atom') {
-        return state.atoms.get((unwrapType(tEntry.semType) as { name: string }).name) ?? [];
-      }
       throw new EvalAbortError(`instances() target "${typeName}" is not an Entity or Atom.`);
     },
-    isLive: (handle) => {
+    isLive: (handle, areaName) => {
+      const effArea = resolveTypeArea(handle.entityKind, areaName);
+      const impState = effArea === area.areaName ? state : state.imported?.get(effArea);
+      if (impState !== undefined && impState.atoms.has(handle.entityKind)) {
+        return (impState.atoms.get(handle.entityKind)?.length ?? 0) >= handle.id && handle.id >= 1;
+      }
       if (state.atoms.has(handle.entityKind)) {
         return (state.atoms.get(handle.entityKind)?.length ?? 0) >= handle.id && handle.id >= 1;
       }
-      return state.entities.get(handle.entityKind)?.live.has(handle.id) ?? false;
+      const targetState = resolveTargetState(effArea);
+      return targetState.entities.get(handle.entityKind)?.live.has(handle.id) ?? false;
     },
   };
 }

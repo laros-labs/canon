@@ -16,8 +16,9 @@ import {
   checkStepExampleLaws,
   initExampleTemporalMemory,
 } from './example-laws.ts';
+import { validateImportedRuntimeStates } from './imported-seed.ts';
 import { checkValueMatchesType, cloneRuntimeState, createRuntimeInitialState, evalIrCreateExpr, validatePostState } from './state.ts';
-import { runRuntimeAction } from './step.ts';
+import { runRuntimeAction, stepRuntimeQuery } from './step.ts';
 import { makeStateReaderHooks, type RuntimeState } from './types.ts';
 
 /** Returns `true` if a Core IR expression transitively references an external `binds fn`. */
@@ -113,7 +114,7 @@ export function verifySingleExample(
     addDiag(diags, init.error.code, area.file, init.error.span, init.error.message, { area: area.areaName });
     return;
   }
-  const state = initialState === undefined ? init.state : cloneRuntimeState(init.state, true);
+  const state = initialState === undefined ? init.state : cloneRuntimeState(init.state, true, true);
   const env = new Map<string, CanonValue>();
   const atomCursor = new Map<string, number>();
 
@@ -144,7 +145,8 @@ export function verifySingleExample(
         }
         env.set(g.name, list[idx - 1]!);
       } else if (u.kind === 'entity') {
-        const pool = state.entities.get(u.name);
+        const targetState = u.area === area.areaName ? state : state.imported?.get(u.area);
+        const pool = targetState?.entities.get(u.name);
         if (pool === undefined || pool.live.size >= pool.bound) {
           addDiag(diags, 'E402', area.file, g.span, `Example "${ex.name}" exceeds entity bound for "${u.name}".`, { area: area.areaName });
           return;
@@ -164,7 +166,7 @@ export function verifySingleExample(
               return;
             }
           } else {
-            fv = defaultPlaceholderValue(fInfo.type, area, program, state);
+            fv = defaultPlaceholderValue(fInfo.type, area, program, targetState!);
           }
           if (fv === null) {
             addDiag(diags, 'E407', area.file, g.span, `Cannot initialize field "${fName}" of entity "${u.name}" in given "${g.name}".`, { area: area.areaName });
@@ -198,14 +200,15 @@ export function verifySingleExample(
         env.set(g.name, v);
       }
     } else if (g.kind === 'create') {
-      const pool = state.entities.get(g.entityName);
-      if (pool === undefined || pool.live.size >= pool.bound) {
+      const targetState = g.entityArea === area.areaName ? state : state.imported?.get(g.entityArea);
+      const pool = targetState?.entities.get(g.entityName);
+      if (targetState === undefined || pool === undefined || pool.live.size >= pool.bound) {
         addDiag(diags, 'E402', area.file, g.span, `Example "${ex.name}" exceeds entity bound for "${g.entityName}".`, { area: area.areaName });
         return;
       }
       let res: ReturnType<typeof evalIrCreateExpr>;
       try {
-        res = evalIrCreateExpr(g.entityName, g.fields, g.span, new Map(), env, irArea, area, program, state, hooks);
+        res = evalIrCreateExpr(g.entityName, g.fields, g.span, new Map(), env, irArea, area, program, targetState, hooks);
       } catch (err) {
         if (isExternalCallAbort(err)) { warnSkippedExample(diags, area, ex); return; }
         addDiag(diags, 'E401', area.file, g.span, `Given create evaluation error: ${err instanceof Error ? err.message : String(err)}`, { area: area.areaName });
@@ -228,6 +231,9 @@ export function verifySingleExample(
 
   const initialValid = validatePostState(state, area, program);
   if (!initialValid.ok) { addDiag(diags, 'E407', area.file, ex.span, initialValid.message, { area: area.areaName }); return; }
+
+  const impValid = validateImportedRuntimeStates(state, area, program, validatePostState);
+  if (!impValid.ok) { addDiag(diags, impValid.code, area.file, ex.span, impValid.message, { area: area.areaName }); return; }
 
   const assumeRes = evaluateRuntimeAssumes(state, irArea, area, program);
   if (!assumeRes.ok) {
@@ -258,28 +264,31 @@ export function verifySingleExample(
         return;
       }
     } else if (stmt.kind === 'step') {
-      const actEntry = area.callables.get(stmt.actionName) ?? area.importedCallables.get(stmt.actionName);
-      if (actEntry === undefined || actEntry.kind !== 'action') return;
+      const targetArea = stmt.actionArea !== undefined ? (program.areas.get(stmt.actionArea) ?? area) : area;
+      const callEntry = targetArea.callables.get(stmt.actionName) ?? area.callables.get(stmt.actionName) ?? area.importedCallables.get(stmt.actionName);
+      if (callEntry === undefined || (callEntry.kind !== 'action' && callEntry.kind !== 'query')) return;
       let argVals: CanonValue[];
       try {
-        argVals = stmt.args.map((a, i) => evalIrExpr(a, env, irArea, area, program, undefined, 0, hooks, actEntry.params[i]?.type));
+        argVals = stmt.args.map((a, i) => evalIrExpr(a, env, irArea, area, program, undefined, 0, hooks, callEntry.params[i]?.type));
       } catch (err) {
         if (isExternalCallAbort(err)) { warnSkippedExample(diags, area, ex); return; }
-        addDiag(diags, 'E401', area.file, stmt.span, `Cannot evaluate arguments for "${actEntry.name}": ${err instanceof Error ? err.message : String(err)}`, { area: area.areaName });
+        addDiag(diags, 'E401', area.file, stmt.span, `Cannot evaluate arguments for "${callEntry.name}": ${err instanceof Error ? err.message : String(err)}`, { area: area.areaName });
         return;
       }
-      const res = runRuntimeAction(actEntry, argVals, curState, area, program);
+      const res = callEntry.kind === 'query'
+        ? stepRuntimeQuery(callEntry, argVals, curState, area, program)
+        : runRuntimeAction(callEntry, argVals, curState, area, program);
       if (res.status === 'error') {
         if (res.code === 'external_fn') { warnSkippedExample(diags, area, ex); return; }
         addDiag(diags, res.code === 'E407' ? 'E407' : 'E401', area.file, stmt.span, res.message, { area: area.areaName });
         return;
       }
       if (res.status === 'disabled') {
-        addDiag(diags, 'E402', area.file, stmt.span, `Step "${actEntry.name}" is disabled in example "${ex.name}": ${res.detail}`, { area: area.areaName });
+        addDiag(diags, 'E402', area.file, stmt.span, `Step "${callEntry.name}" is disabled in example "${ex.name}": ${res.detail}`, { area: area.areaName });
         return;
       }
       const prevState = curState;
-      const fallible = actEntry.errorType.kind !== 'never';
+      const fallible = callEntry.errorType.kind !== 'never';
       const outcomeVal: CanonValue = fallible
         ? (res.status === 'ok' ? { kind: 'result', ok: true, value: res.value } : { kind: 'result', ok: false, value: res.error })
         : (res.status === 'ok' ? res.value : res.error);
@@ -288,13 +297,13 @@ export function verifySingleExample(
           env.set(stmt.bind.name, outcomeVal);
         } else if (stmt.bind.kind === 'ok') {
           if (res.status === 'refused') {
-            addDiag(diags, 'E402', area.file, stmt.span, `Expected step "${actEntry.name}" to succeed (ok), but it refused with ${formatCanonValue(res.error)}.`, { area: area.areaName });
+            addDiag(diags, 'E402', area.file, stmt.span, `Expected step "${callEntry.name}" to succeed (ok), but it refused with ${formatCanonValue(res.error)}.`, { area: area.areaName });
             return;
           }
           env.set(stmt.bind.name, res.value);
         } else {
           if (res.status === 'ok') {
-            addDiag(diags, 'E401', area.file, stmt.span, `Expected step "${actEntry.name}" to refuse (err), but it succeeded with ${formatCanonValue(res.value)}.`, { area: area.areaName });
+            addDiag(diags, 'E401', area.file, stmt.span, `Expected step "${callEntry.name}" to refuse (err), but it succeeded with ${formatCanonValue(res.value)}.`, { area: area.areaName });
             return;
           }
           env.set(stmt.bind.name, res.error);
@@ -303,7 +312,8 @@ export function verifySingleExample(
       curState = res.nextState;
       advanceExampleTemporalMemory(temporalMem, prevState, curState, irArea, area, program);
       const stepLawRes = checkStepExampleLaws(
-        prevState, curState, actEntry.name, argVals, outcomeVal, temporalMem.values, ex, irArea, area, program,
+        prevState, curState, callEntry.name, argVals, outcomeVal, temporalMem.values, ex, irArea, area, program,
+        callEntry.kind, callEntry.area,
       );
       if (!stepLawRes.ok) {
         addDiag(diags, 'E401', area.file, stmt.span, stepLawRes.message, { area: area.areaName });

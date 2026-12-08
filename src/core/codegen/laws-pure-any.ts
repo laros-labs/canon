@@ -22,7 +22,7 @@ export function emitPureAndAnyLawEvaluators(
 ): void {
   const pureLaws = irArea.laws.filter((l) => l.mode === 'pure' && !lawUsesExternalBindsFn(l, irArea, baseCtx));
   const anyStateLaws = irArea.laws.filter(
-    (l) => l.mode === 'any' && !l.hasStepQuantifier && !lawUsesExternalBindsFn(l, irArea, baseCtx),
+    (l) => l.mode === 'any' && !lawUsesExternalBindsFn(l, irArea, baseCtx),
   );
 
   lines.push('export function checkPureLaws(');
@@ -103,6 +103,8 @@ export function emitPureAndAnyLawEvaluators(
           indent: '  ',
           baseCtx,
           statesVar,
+          stepMode: 'any_sample',
+          actions: irArea.actions,
         });
       } else {
         const stVar = nextTmp(baseCtx, '_st');
@@ -118,6 +120,8 @@ export function emitPureAndAnyLawEvaluators(
           isStep: false,
           indent: '    ',
           baseCtx,
+          stepMode: 'any_sample',
+          actions: irArea.actions,
         });
         bodyLines.push('  }');
       }

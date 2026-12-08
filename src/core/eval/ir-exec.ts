@@ -19,6 +19,7 @@ import {
 } from './hints.ts';
 import { evalIrBinary } from './ir-binary.ts';
 import { resolveIrExprForPureEval } from './ir-cache.ts';
+import { evalIrQueryExprCall } from './ir-query.ts';
 import { matchIrPattern } from './patterns.ts';
 import { checkValueMatchesType } from './refinement.ts';
 import { EvalAbortError, UnresolvedHoleError, makeCanonMap, makeCanonSet, type CanonValue, type StateReaderHooks } from './values.ts';
@@ -55,7 +56,7 @@ export function evalIrExpr(
       return selfVal;
     case 'state_field':
       if (stateReader === undefined) throw new EvalAbortError('Impure state field read in pure evaluator.');
-      return stateReader.readStateField(expr.field);
+      return stateReader.readStateField(expr.field, expr.area);
     case 'unchanged_all':
       throw new EvalAbortError('Impure or temporal construct in pure evaluator.');
     case 'paren': return ev(expr.inner, env, expectedHint);
@@ -64,7 +65,7 @@ export function evalIrExpr(
       const target = ev(expr.target);
       if (target.kind === 'handle') {
         if (stateReader === undefined) throw new EvalAbortError('Entity field read requires state reader hooks.');
-        return stateReader.readEntityField(target, expr.field);
+        return stateReader.readEntityField(target, expr.field, expr.targetArea);
       }
       if (target.kind !== 'record') throw new EvalAbortError(`Field access on non-record value ${target.kind}.`);
       const f = target.fields.find((entry) => entry.name === expr.field);
@@ -283,6 +284,9 @@ function evalIrCall(
       throw new EvalAbortError(`Callable "${t.name}" is not a pure Canon rule/grid.`);
     }
     return evalIrRule(targetRule, expr.args.map((a, i) => ev(a, t.paramTypes[i])), ownerIrArea, ownerArea, program, depth + 1, stateReader);
+  }
+  if (t.kind === 'query') {
+    return evalIrQueryExprCall(t, expr.args.map((a, i) => ev(a, t.paramTypes[i])), area, program, depth, stateReader, evalIrExpr);
   }
   if (t.kind === 'binds_fn') throw new EvalAbortError(`Callable "${t.name}" is not a pure Canon rule/grid.`);
   if (t.name !== '<expr>') {

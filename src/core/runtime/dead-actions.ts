@@ -9,6 +9,7 @@ import type { IrAction, IrExpr } from '../ir/types.ts';
 import { visitIrExpr } from '../ir/visit.ts';
 import { unwrapType, type SemType } from '../types.ts';
 import { irExprUsesExternalBindsFn } from './examples.ts';
+import { buildSeededImportedStates } from './imported-seed.ts';
 import { checkValueMatchesType, createRuntimeInitialState } from './state.ts';
 import { runRuntimeAction } from './step.ts';
 import { makeStateReaderHooks, type RuntimeState } from './types.ts';
@@ -66,7 +67,8 @@ export function generateParamCandidates(
     vals.filter((v) => checkValueMatchesType(v, type, area, program, hooks, state).ok);
 
   if (u.kind === 'entity') {
-    const pool = state.entities.get(u.name);
+    const ownerState = u.area === area.areaName ? state : state.imported?.get(u.area);
+    const pool = ownerState?.entities.get(u.name);
     if (pool === undefined) return { values: [], truncated: false };
     const ids = [...pool.live.keys()].sort((a, b) => a - b);
     return {
@@ -301,7 +303,14 @@ export function checkDeadActions(
   for (const c of area.callables.values()) if (c.kind === 'action') actions.push(c);
   if (actions.length === 0) return;
 
-  const init = initialState === undefined ? createRuntimeInitialState(area, program) : { state: initialState };
+  const hasSeededImported = initialState?.imported !== undefined
+    && [...initialState.imported.values()].some((ds) => [...ds.entities.values()].some((p) => p.live.size > 0));
+  const seeded = !hasSeededImported && area.transitiveReadsAreas.size > 0
+    ? buildSeededImportedStates(area, program, fingerprintRuntimeState, buildActionArgTuples)
+    : undefined;
+  const init = initialState === undefined
+    ? createRuntimeInitialState(area, program, seeded)
+    : { state: seeded !== undefined ? { ...initialState, imported: seeded } : initialState };
   if ('error' in init) return;
 
   const irArea = getOrLowerArea(area, program);

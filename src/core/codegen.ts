@@ -5,12 +5,14 @@ import type { IrExpr } from './ir/types.ts';
 import { emitActionRuntimeFunctions, emitActionTypesAndStepResult } from './codegen/actions.ts';
 import { emitArbitraries } from './codegen/arbitraries.ts';
 import { collectReferencedIdents, type CompileContext, type TemporalEntry } from './codegen/context.ts';
+import { emitCreateImportedStatesFn, emitImportedReadHelper, emitImportedStateTypes } from './codegen/imported-state.ts';
 import { emitLawEvaluators } from './codegen/laws.ts';
 import { emitPureAndAnyLawEvaluators } from './codegen/laws-pure-any.ts';
 import { collectTemporalNodes, emitTemporalMemoryFns } from './codegen/laws-diagnose.ts';
 import { buildNameTables } from './codegen/names.ts';
 import { emitPreambleCore, emitPreambleHelpers } from './codegen/preamble.ts';
 import { emitPreambleCompare } from './codegen/preamble-compare.ts';
+import { compileQueryLines } from './codegen/queries.ts';
 import { compileRuleLines } from './codegen/rules.ts';
 import {
   buildTypeDeclItems,
@@ -25,7 +27,7 @@ import { getAreaAssumes } from './runtime/assumes.ts';
 /** Generates standalone strict-TypeScript oracle code for `area` using lowered Core IR. */
 export function generateOracleCode(area: AreaEnv, program: ProgramEnv): string {
   const irArea = getOrLowerArea(area, program);
-  const { tsNameByKey, orderedTypes, ruleFnByKey, isReaderByKey, rulesToEmit } = buildNameTables(area, program, irArea);
+  const { tsNameByKey, orderedTypes, ruleFnByKey, isReaderByKey, rulesToEmit, queriesToEmit } = buildNameTables(area, program, irArea);
 
   const temporalEntries: TemporalEntry[] = [];
   const temporalSlots = new Map<IrExpr, number>();
@@ -54,9 +56,11 @@ export function generateOracleCode(area: AreaEnv, program: ProgramEnv): string {
   const assumes = getAreaAssumes(irArea, area, program);
   const { localAtoms, localEntities } = collectLocalHandles(baseCtx);
   const stateTypeLines: string[] = [];
+  emitImportedStateTypes(stateTypeLines, baseCtx);
   emitStateTypes(stateTypeLines, localAtoms, localEntities, irArea.stateFields, baseCtx);
 
   const initLines: string[] = [];
+  emitCreateImportedStatesFn(initLines, baseCtx);
   emitCreateInitialState(initLines, localAtoms, localEntities, irArea.stateFields, baseCtx, assumes);
 
   const tailLines: string[] = [];
@@ -74,7 +78,12 @@ export function generateOracleCode(area: AreaEnv, program: ProgramEnv): string {
     name: r.fnName,
     lines: compileRuleLines(r, baseCtx),
   }));
-  const allItems: TreeShakableItem[] = [...typeItems, ...ruleItems];
+  const queryItems: TreeShakableItem[] = queriesToEmit.map((q) => ({
+    exported: q.exportedName !== null,
+    name: q.fnName,
+    lines: compileQueryLines(q, baseCtx),
+  }));
+  const allItems: TreeShakableItem[] = [...typeItems, ...ruleItems, ...queryItems];
   const kept = new Array<boolean>(allItems.length).fill(false);
   const usedIdents = collectReferencedIdents(
     [...compareLines, ...stateTypeLines, ...initLines, ...tailLines].join('\n'),
@@ -108,6 +117,7 @@ export function generateOracleCode(area: AreaEnv, program: ProgramEnv): string {
 
   const stateHelperLines: string[] = [];
   emitStateHelpers(stateHelperLines, localEntities, usedIdents);
+  emitImportedReadHelper(stateHelperLines, baseCtx, usedIdents);
   for (const id of collectReferencedIdents(stateHelperLines.join('\n'))) usedIdents.add(id);
 
   const preambleHelperLines: string[] = [];
