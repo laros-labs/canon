@@ -1,5 +1,6 @@
 import type { GridDecl } from '../ast.ts';
 import { forEachTuple, MAX_PRODUCT_DOMAIN } from '../decision/common.ts';
+import { computeSymbolicGridFlips } from '../decision/maranget-witness.ts';
 import { lookupCallable, type AreaEnv, type ProgramEnv } from '../env.ts';
 import {
   enumerateFiniteValues,
@@ -8,7 +9,13 @@ import {
   matchPattern,
   type CanonValue,
 } from '../evaluator.ts';
-import { isFiniteType, typeEquals, type SemType } from '../types.ts';
+import {
+  GRID_SET_ELEM_MAX_CARDINALITY,
+  GRID_SET_ELEM_MAX_CARDINALITY_V06,
+  isFiniteType,
+  typeEquals,
+  type SemType,
+} from '../types.ts';
 import type { GridCellFlip } from './types.ts';
 
 function evalGridCell(
@@ -70,22 +77,27 @@ export function computeGridFlips(
   }).entry;
   if (baseEntry?.kind !== 'grid' || headEntry?.kind !== 'grid') return [];
   if (baseEntry.params.length !== headEntry.params.length) return [];
+  const isV06 = baseArea.spec.version.minor >= 6 || headArea.spec.version.minor >= 6;
+  const maxSetElem = isV06 ? GRID_SET_ELEM_MAX_CARDINALITY_V06 : GRID_SET_ELEM_MAX_CARDINALITY;
   for (let i = 0; i < baseEntry.params.length; i++) {
     if (!typeEquals(baseEntry.params[i]!.type, headEntry.params[i]!.type)) return [];
-    if (!isFiniteType(headEntry.params[i]!.type)) return [];
+    if (!isFiniteType(headEntry.params[i]!.type, maxSetElem)) return [];
   }
 
   // Intersect enumerated domains between base and head per parameter so newly added
   // enum/lattice variants never produce phantom flips against base wildcard `_` rows.
   const domains: (readonly { readonly baseVal: CanonValue; readonly headVal: CanonValue }[])[] = [];
+  let productSize = 1;
   for (let i = 0; i < headEntry.params.length; i++) {
     const baseVals = enumerateFiniteValues(baseEntry.params[i]!.type, baseArea, baseProgram, {
       allowOpaqueLeaf: false,
       maxSize: MAX_PRODUCT_DOMAIN,
+      maxSetElem,
     });
     const headVals = enumerateFiniteValues(headEntry.params[i]!.type, headArea, headProgram, {
       allowOpaqueLeaf: false,
       maxSize: MAX_PRODUCT_DOMAIN,
+      maxSetElem,
     });
     if (baseVals === null || headVals === null) return [];
     const baseByKey = new Map<string, CanonValue>();
@@ -96,7 +108,26 @@ export function computeGridFlips(
       if (bv !== undefined) shared.push({ baseVal: bv, headVal: hv });
     }
     if (shared.length === 0) return [];
+    productSize *= shared.length;
     domains.push(shared);
+  }
+
+  if (productSize > MAX_PRODUCT_DOMAIN) {
+    if (isV06 && baseGrid.skips.length === 0 && headGrid.skips.length === 0) {
+      return computeSymbolicGridFlips(
+        baseGrid,
+        headGrid,
+        headEntry.params.map((p) => p.type),
+        baseArea,
+        headArea,
+        baseProgram,
+        headProgram,
+        (g, args, a, p) => evalGridCell(g, args, a, p, g === baseGrid ? baseEntry.returnType : headEntry.returnType),
+        maxSetElem,
+        baseEntry.params.map((p) => p.type),
+      );
+    }
+    return [];
   }
 
   const flips: GridCellFlip[] = [];

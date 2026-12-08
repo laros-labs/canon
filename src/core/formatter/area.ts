@@ -55,6 +55,8 @@ function formatAreaClause(clause: AreaClause, cc: CommentCursor): string {
     }
     case 'binds_adapter':
       return `  binds adapter ${clause.name.name} = ${escapeString(clause.endpoint.module.value)}::${clause.endpoint.exportName.name}`;
+    case 'codec':
+      return `  codec ${formatCodecOpts(clause.codecOpts, '  ', cc)}`;
   }
 }
 

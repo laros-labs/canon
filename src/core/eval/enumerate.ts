@@ -12,6 +12,7 @@ import { compareCanonValues, makeCanonMap, makeCanonSet, type CanonValue } from 
 export type EnumerateOptions = {
   readonly allowOpaqueLeaf?: boolean;
   readonly maxSize?: number;
+  readonly maxSetElem?: number;
 };
 
 /**
@@ -103,7 +104,8 @@ export function enumerateFiniteValues(
         ? { ...options, allowOpaqueLeaf: false }
         : options;
       const elems = enumerateFiniteValues(t.elem, area, program, elemOptions, visited);
-      if (elems === null || elems.length > GRID_SET_ELEM_MAX_CARDINALITY) return null;
+      const setLimit = options?.maxSetElem ?? GRID_SET_ELEM_MAX_CARDINALITY;
+      if (elems === null || elems.length > setLimit) return null;
       const count = 2 ** elems.length;
       if (count > maxSize) return null;
       const out: CanonValue[] = [];

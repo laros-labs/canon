@@ -18,6 +18,8 @@ import {
 } from '../expr.ts';
 import {
   formatSemType,
+  GRID_SET_ELEM_MAX_CARDINALITY,
+  GRID_SET_ELEM_MAX_CARDINALITY_V06,
   isFiniteType,
   lub,
   unwrapType,
@@ -128,8 +130,10 @@ export function checkGridDecl(
   const entry = area.callables.get(decl.name.name);
   if (entry === undefined || entry.kind !== 'grid') return;
   const ctx = makeBaseContext(area, program, diags, 'grid', { onMatchExpr });
+  const maxSetElem =
+    area.spec.version.minor >= 6 ? GRID_SET_ELEM_MAX_CARDINALITY_V06 : GRID_SET_ELEM_MAX_CARDINALITY;
   for (const p of entry.params) {
-    if (p.type.kind !== 'error' && !isFiniteType(p.type)) {
+    if (p.type.kind !== 'error' && !isFiniteType(p.type, maxSetElem)) {
       diag(
         ctx,
         'E301',

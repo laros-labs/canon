@@ -89,6 +89,11 @@ export type AreaClause =
       readonly name: IdentNode;
       readonly endpoint: Endpoint;
       readonly span: Span;
+    }
+  | {
+      readonly kind: 'codec';
+      readonly codecOpts: CodecOpts;
+      readonly span: Span;
     };
 
 export interface FnSig {

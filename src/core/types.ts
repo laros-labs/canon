@@ -271,6 +271,7 @@ export function lub(a: SemType, b: SemType): SemType | null {
 export function finiteCardinality(
   t: SemType,
   visited: Set<string> = new Set(),
+  maxSetElem: number = GRID_SET_ELEM_MAX_CARDINALITY,
 ): number | null {
   switch (t.kind) {
     case 'error':
@@ -294,23 +295,23 @@ export function finiteCardinality(
     case 'entity':
       return null;
     case 'refined_alias':
-      return finiteCardinality(t.base, visited);
+      return finiteCardinality(t.base, visited, maxSetElem);
     case 'option': {
-      const c = finiteCardinality(t.elem, visited);
+      const c = finiteCardinality(t.elem, visited, maxSetElem);
       if (c === null) return null;
       const total = 1 + c;
       return total <= GRID_MAX_CARDINALITY ? total : null;
     }
     case 'result': {
-      const co = finiteCardinality(t.ok, visited);
-      const ce = finiteCardinality(t.err, visited);
+      const co = finiteCardinality(t.ok, visited, maxSetElem);
+      const ce = finiteCardinality(t.err, visited, maxSetElem);
       if (co === null || ce === null) return null;
       const total = co + ce;
       return total <= GRID_MAX_CARDINALITY ? total : null;
     }
     case 'set': {
-      const c = finiteCardinality(t.elem, visited);
-      if (c === null || c > GRID_SET_ELEM_MAX_CARDINALITY) return null;
+      const c = finiteCardinality(t.elem, visited, maxSetElem);
+      if (c === null || c > maxSetElem) return null;
       const total = 2 ** c;
       return total <= GRID_MAX_CARDINALITY ? total : null;
     }
@@ -322,7 +323,7 @@ export function finiteCardinality(
       }
       let prod = 1;
       for (const ft of t.fields.values()) {
-        const fc = finiteCardinality(ft, visited);
+        const fc = finiteCardinality(ft, visited, maxSetElem);
         if (fc === null) {
           if (key !== undefined) visited.delete(key);
           return null;
@@ -344,7 +345,7 @@ export function finiteCardinality(
       for (const args of t.variants.values()) {
         let variantProd = 1;
         for (const arg of args) {
-          const ac = finiteCardinality(arg, visited);
+          const ac = finiteCardinality(arg, visited, maxSetElem);
           if (ac === null) {
             visited.delete(key);
             return null;
@@ -363,7 +364,10 @@ export function finiteCardinality(
   }
 }
 
-export function isFiniteType(t: SemType): boolean {
+export function isFiniteType(
+  t: SemType,
+  maxSetElem: number = GRID_SET_ELEM_MAX_CARDINALITY,
+): boolean {
   if (t.kind === 'error' || t.kind === 'never') return true;
-  return finiteCardinality(t) !== null;
+  return finiteCardinality(t, new Set(), maxSetElem) !== null;
 }

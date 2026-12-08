@@ -9,6 +9,11 @@ import {
   type CanonValue,
 } from '../evaluator.ts';
 import {
+  formatSemType,
+  GRID_SET_ELEM_MAX_CARDINALITY,
+  GRID_SET_ELEM_MAX_CARDINALITY_V06,
+} from '../types.ts';
+import {
   buildParamEnv,
   forEachTuple,
   formatTupleWitness,
@@ -18,6 +23,7 @@ import {
   recordOverlaps,
   type OverlapWitness,
 } from './common.ts';
+import { checkGridWithMaranget } from './maranget-witness.ts';
 
 /**
  * Verifies exhaustiveness, disjointness, and dead clauses/rows for a grid declaration.
@@ -35,10 +41,22 @@ export function checkGridDecision(
   if (entry === undefined || entry.kind !== 'grid') return;
   if (entry.params.length === 0 || decl.rows.length === 0) return;
 
+  const isV06 = area.spec.version.minor >= 6;
+  const maxSetElem = isV06 ? GRID_SET_ELEM_MAX_CARDINALITY_V06 : GRID_SET_ELEM_MAX_CARDINALITY;
+
+  if (isV06 && decl.skips.length === 0) {
+    const paramNames = entry.params.map((p) => p.name);
+    const paramTypes = entry.params.map((p) => p.type);
+    if (checkGridWithMaranget(decl, paramNames, paramTypes, area, program, maxSetElem, diags)) {
+      return;
+    }
+  }
+
   const domains: (readonly CanonValue[])[] = [];
   for (const p of entry.params) {
     const vals = enumerateFiniteValues(p.type, area, program, {
       maxSize: MAX_PRODUCT_DOMAIN,
+      maxSetElem,
     });
     if (vals === null) {
       addDiag(
@@ -46,7 +64,7 @@ export function checkGridDecision(
         'E306',
         area.file,
         p.span,
-        `Cannot enumerate finite domain for grid parameter "${p.name}" of "${decl.name.name}".`,
+        `Cannot enumerate finite domain for grid parameter "${p.name}" (${formatSemType(p.type)}) of "${decl.name.name}".`,
         { area: area.areaName },
       );
       return;
@@ -60,10 +78,12 @@ export function checkGridDecision(
     if (productSize > MAX_PRODUCT_DOMAIN) {
       addDiag(
         diags,
-        'E301',
+        isV06 ? 'E306' : 'E301',
         area.file,
         decl.name.span,
-        `Grid "${decl.name.name}" parameter product exceeds ${MAX_PRODUCT_DOMAIN} finite combinations.`,
+        isV06
+          ? `Grid "${decl.name.name}" uses "skip when" over ${productSize} combinations (exceeds ${MAX_PRODUCT_DOMAIN}); remove "skip when" for symbolic Maranget checking.`
+          : `Grid "${decl.name.name}" parameter product exceeds ${MAX_PRODUCT_DOMAIN} finite combinations.`,
         { area: area.areaName },
       );
       return;

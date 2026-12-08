@@ -40,13 +40,14 @@ export function parseVersionHeader(p: ParserCursor): SpecFile['version'] | null 
   p.expectPunct('.');
   const minor = p.expectInt();
   const span = makeSpan(start, minor.span.end);
-  if (major.raw !== '0' || minor.raw !== '5') {
+  if (major.raw !== '0' || (minor.raw !== '5' && minor.raw !== '6')) {
     p.errorAt(
       'E103',
       span,
-      `Unsupported spec version ${major.raw}.${minor.raw}; expected canon 0.5.`,
+      `Unsupported spec version ${major.raw}.${minor.raw}; expected canon 0.5 or 0.6.`,
     );
   }
+  p.specMinor = Number(minor.value);
   return { major: major.value, minor: minor.value, span };
 }
 
@@ -73,7 +74,9 @@ export function parseAreaHeader(p: ParserCursor, checkFileName: boolean): AreaHe
     p.atKw('owns') ||
     p.atKw('guarded') ||
     p.atKw('imports') ||
-    p.atKw('binds')
+    p.atKw('binds') ||
+    p.atKw('codec') ||
+    (p.atIdent() && p.peek().text === 'codec')
   ) {
     clauses.push(parseAreaClause(p));
   }
@@ -128,6 +131,15 @@ function parseAreaClause(p: ParserCursor): AreaClause {
       `Expected "only" or "code" after "imports", got ${p.describeToken(tok)}.`,
     );
     return { kind: 'imports_only', areas: [], span: makeSpan(start, tok.span.end) };
+  }
+
+  if (p.atKw('codec') || (p.atIdent() && p.peek().text === 'codec')) {
+    const tok = p.advance();
+    if (p.specMinor < 6) {
+      p.errorAt('E103', tok.span, 'Area "codec" clause requires canon 0.6.');
+    }
+    const codecOpts = parseCodecOpts(p);
+    return { kind: 'codec', codecOpts, span: makeSpan(start, p.prev().span.end) };
   }
 
   p.expectKw('binds');

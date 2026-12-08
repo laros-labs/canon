@@ -119,6 +119,32 @@ export const KEYWORD_LIST = [
 
 export const KEYWORDS: ReadonlySet<string> = new Set(KEYWORD_LIST);
 
+/**
+ * Exact 14 additional hard-reserved keywords in `canon 0.6` (alphabetical, bringing total to 114).
+ * Gated in `lex()` by the `canon 0.6` header so `canon 0.5` specs remain unaffected.
+ */
+export const KEYWORD_LIST_V06_ADDITIONS = [
+  'check',
+  'choose',
+  'closure',
+  'closure_inclusive',
+  'codec',
+  'create_each',
+  'depth',
+  'effect',
+  'env',
+  'opaque',
+  'query',
+  'reads',
+  'rec',
+  'tuple',
+] as const;
+
+export const KEYWORDS_V06: ReadonlySet<string> = new Set([
+  ...KEYWORD_LIST,
+  ...KEYWORD_LIST_V06_ADDITIONS,
+]);
+
 export function isSnakeCase(name: string): boolean {
   return /^[a-z][a-z0-9_]*$/.test(name);
 }
