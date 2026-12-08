@@ -266,6 +266,7 @@ export async function runTest(
             oracle,
             oraclePath,
             ...(cliRuns !== undefined ? { cliRuns } : {}),
+            ...(draft ? { draft: true } : {}),
             ...(selectedAdapters.length > 0 ? { selectedAdapterIds: selectedAdapters } : {}),
             boundAdapters: loadedAdapters.adapters,
           };

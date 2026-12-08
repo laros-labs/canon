@@ -72,6 +72,7 @@ export type DiagnosticCode =
   | 'W411'
   | 'W412'
   | 'W413'
+  | 'W414'
   | 'E501'
   | 'E502'
   | 'W503'

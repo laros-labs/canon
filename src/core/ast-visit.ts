@@ -22,6 +22,13 @@ export function visitExpr(expr: Expr, visit: (node: Expr) => boolean | void): vo
       for (const arg of expr.args) visitExpr(arg, visit);
       return;
     case 'map_of':
+      if (expr.comp !== undefined) {
+        visitExpr(expr.comp.key, visit);
+        visitExpr(expr.comp.value, visit);
+        visitExpr(expr.comp.iter, visit);
+        if (expr.comp.where !== undefined) visitExpr(expr.comp.where, visit);
+        return;
+      }
       for (const entry of expr.entries) {
         visitExpr(entry.key, visit);
         visitExpr(entry.value, visit);

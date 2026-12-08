@@ -48,7 +48,7 @@ export function isEmptyOrAmbiguousExpr(expr: Expr, ctx: CheckContext): boolean {
   if (expr.kind === 'list_lit' && expr.elements.length === 0) return true;
   if (expr.kind === 'tuple_lit') return expr.elements.some((el) => isEmptyOrAmbiguousExpr(el, ctx));
   if (expr.kind === 'builtin' && expr.name === 'map_empty') return true;
-  if (expr.kind === 'map_of' && expr.entries.length === 0) return true;
+  if (expr.kind === 'map_of' && expr.comp === undefined && expr.entries.length === 0) return true;
   if (
     expr.kind === 'ref' &&
     (expr.name.segments.length > 1 || !ctx.locals.has(expr.name.segments[0]!.name))
@@ -260,6 +260,20 @@ export function findFreeOuterLocal(
       }
       return null;
     case 'map_of':
+      if (expr.comp !== undefined) {
+        const ih = findFreeOuterLocal(expr.comp.iter, outerLocals, shadowed);
+        if (ih !== null) return ih;
+        const innerShadow = new Set(shadowed);
+        innerShadow.add(expr.comp.item.name);
+        if (expr.comp.where !== undefined) {
+          const wh = findFreeOuterLocal(expr.comp.where, outerLocals, innerShadow);
+          if (wh !== null) return wh;
+        }
+        return (
+          findFreeOuterLocal(expr.comp.key, outerLocals, innerShadow) ??
+          findFreeOuterLocal(expr.comp.value, outerLocals, innerShadow)
+        );
+      }
       for (const e of expr.entries) {
         const kh = findFreeOuterLocal(e.key, outerLocals, shadowed);
         if (kh !== null) return kh;

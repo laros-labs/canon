@@ -13,7 +13,7 @@ import type {
   TypeExpr,
 } from '../ast.ts';
 import { formatBecauseHeader } from './because.ts';
-import { CommentCursor, appendComments, suffixTrailing } from './comments.ts';
+import { CommentCursor, appendComments, escapeString, suffixTrailing } from './comments.ts';
 import { formatExpr, formatHeaderExpr, formatParams, formatTypeExpr } from './expr.ts';
 import { formatQualifiedName, formatTypeRef } from './patterns.ts';
 
@@ -115,6 +115,11 @@ function formatEffectStmt(eff: EffectStmt, indent: string, cc: CommentCursor): s
       for (const s of eff.effects) lines.push(...formatEffectStmt(s, `${indent}  `, cc));
       appendComments(lines, cc.takeLeading(eff.span.end.offset), `${indent}  `);
       lines.push(suffixTrailing(`${indent}}`, cc.takeSameLineTrailing(eff.span.end.line)));
+      return lines;
+    }
+    case 'hole': {
+      const q = eff.question !== undefined ? `?(${escapeString(eff.question.value)})` : '?';
+      lines.push(suffixTrailing(`${indent}${q}`, cc.takeSameLineTrailing(eff.span.end.line)));
       return lines;
     }
   }

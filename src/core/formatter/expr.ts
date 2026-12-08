@@ -183,6 +183,10 @@ export function formatExpr(expr: Expr, indent = '', cc?: CommentCursor): string 
     case 'builtin':
       return `${expr.name}(${expr.args.map((a) => formatExpr(a, indent, cc)).join(', ')})`;
     case 'map_of': {
+      if (expr.comp !== undefined) {
+        const w = expr.comp.where !== undefined ? ` where ${formatExpr(expr.comp.where, indent, cc)}` : '';
+        return `map_of([${formatExpr(expr.comp.key, indent, cc)} -> ${formatExpr(expr.comp.value, indent, cc)} for ${expr.comp.item.name} in ${formatExpr(expr.comp.iter, indent, cc)}${w}])`;
+      }
       const entries = expr.entries
         .map((e) => `${formatExpr(e.key, indent, cc)} -> ${formatExpr(e.value, indent, cc)}`)
         .join(', ');

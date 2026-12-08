@@ -44,6 +44,13 @@ export function visitIrExpr(expr: IrExpr, visit: (node: IrExpr) => boolean | voi
       for (const el of expr.elements) visitIrExpr(el, visit);
       return;
     case 'map_of':
+      if (expr.comp !== undefined) {
+        visitIrExpr(expr.comp.key, visit);
+        visitIrExpr(expr.comp.value, visit);
+        visitIrExpr(expr.comp.iter, visit);
+        if (expr.comp.where !== undefined) visitIrExpr(expr.comp.where, visit);
+        return;
+      }
       for (const entry of expr.entries) {
         visitIrExpr(entry.key, visit);
         visitIrExpr(entry.value, visit);
@@ -119,6 +126,7 @@ export function visitIrEffect(effect: IrEffect, visit: (node: IrExpr) => boolean
       visitIrExpr(effect.value, visit);
       return;
     case 'destroy':
+    case 'hole':
       return;
     case 'block':
       for (const b of effect.bindings) visitIrExpr(b.value, visit);

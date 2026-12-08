@@ -319,6 +319,18 @@ export function checkEffectList(
         checkEffectList(stmt.effects, bodyCtx, new Set(written), nextLoopVars, mutatedEntityFields);
         break;
       }
+
+      case 'hole': {
+        diag(
+          ctx,
+          'E305',
+          stmt.span,
+          stmt.question !== undefined
+            ? `Open question: ${stmt.question.value}`
+            : 'Open question hole "?" requires resolution before verification.',
+        );
+        break;
+      }
     }
   }
 }

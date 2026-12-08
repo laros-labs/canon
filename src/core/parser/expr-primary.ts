@@ -118,10 +118,36 @@ export function parsePrimary(p: ParserCursor, allowBrace: boolean): Expr {
     p.advance();
     p.expectPunct('(');
     p.expectPunct('[');
-    const entries = p.parseDelimited(']', () => p.hooks.parseMapEntry(p), {
-      trailingComma: true,
-      allowEmpty: true,
-    });
+    if (p.matchPunct(']')) {
+      const end = p.expectPunct(')').span.end;
+      return { kind: 'map_of', entries: [], span: makeSpan(tok.span.start, end) };
+    }
+    const first = p.hooks.parseMapEntry(p);
+    if (p.matchKw('for')) {
+      const item = p.expectContextualIdent('snake', 'Comprehension variable');
+      p.expectKw('in');
+      const iter = p.hooks.parseExpr(p, true);
+      const where = p.matchKw('where') ? p.hooks.parseExpr(p, true) : undefined;
+      p.expectPunct(']');
+      const end = p.expectPunct(')').span.end;
+      return {
+        kind: 'map_of',
+        entries: [],
+        comp: {
+          key: first.key,
+          value: first.value,
+          item,
+          iter,
+          ...(where !== undefined ? { where } : {}),
+        },
+        span: makeSpan(tok.span.start, end),
+      };
+    }
+    const entries = [first];
+    while (p.matchPunct(',')) {
+      if (p.atPunct(']')) break;
+      entries.push(p.hooks.parseMapEntry(p));
+    }
     p.expectPunct(']');
     const end = p.expectPunct(')').span.end;
     return { kind: 'map_of', entries, span: makeSpan(tok.span.start, end) };

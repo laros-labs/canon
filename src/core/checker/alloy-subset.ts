@@ -169,7 +169,14 @@ class AlloySubsetAnalyzer {
       case 'list_lit': return 'Oracle-only List literal';
       case 'list_comp': return 'Oracle-only List comprehension';
       case 'set_lit': case 'tuple_lit': return this.firstIn(expr.elements, irArea);
-      case 'map_of': return this.firstIn(expr.entries.flatMap((e) => [e.key, e.value]), irArea);
+      case 'map_of':
+        if (expr.comp !== undefined) {
+          if (unwrapType(expr.comp.iter.type).kind !== 'set') {
+            return 'Oracle-only List-backed Map comprehension';
+          }
+          return this.firstIn([expr.comp.key, expr.comp.value, expr.comp.iter, expr.comp.where], irArea);
+        }
+        return this.firstIn(expr.entries.flatMap((e) => [e.key, e.value]), irArea);
       case 'set_comp': return this.firstIn([expr.expr, expr.iter, expr.where], irArea);
       case 'closure': return this.firstIn([expr.roots, expr.step], irArea);
       case 'quantified':

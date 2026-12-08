@@ -67,3 +67,12 @@ export function matchesGlobPattern(filePath: string, pattern: string): boolean {
   if (re.test(norm)) return true;
   return !clean.includes('/') && re.test(base);
 }
+
+/** Matches `filePath` against an ownership entry (folder prefix, exact file, or glob pattern). */
+export function matchesOwnedPathPattern(filePath: string, pattern: string): boolean {
+  const clean = toPosixPath(pattern).replace(/\/+$/, '');
+  if (clean === '' || clean === '.') return true;
+  return clean.includes('*') || clean.includes('?')
+    ? matchesGlobPattern(filePath, clean)
+    : matchesFolderPrefix(filePath, clean);
+}

@@ -87,6 +87,27 @@ export function compileIrExpr(expr: IrExpr, ctx: CompileContext): string {
       return `[${expr.elements.map((e) => compileIrExpr(e, ctx)).join(', ')}]`;
     }
     case 'map_of': {
+      if (expr.comp !== undefined) {
+        const c = expr.comp;
+        const itemVar = vName(c.item);
+        const subVars = new Map(ctx.vars);
+        subVars.set(c.item, itemVar);
+        const subTypes = new Map(ctx.varTypes);
+        subTypes.set(c.item, c.itemType);
+        const subCtx = cloneCompileCtx(ctx, { vars: subVars, varTypes: subTypes });
+        const iterCode = compileIrExpr(c.iter, ctx);
+        const kCode = compileIrExpr(c.key, subCtx);
+        const vCode = compileIrExpr(c.value, subCtx);
+        const pairTs = `readonly [${resolveTypeNameTS(expr.keyType, ctx)}, ${resolveTypeNameTS(expr.valType, ctx)}]`;
+        const cmp = compareFnExprForType(expr.keyType, ctx);
+        if (c.where !== undefined) {
+          const wCode = compileIrExpr(c.where, subCtx);
+          const voidItem = hasIdentUsage(`${wCode}\n${kCode}\n${vCode}`, itemVar) ? '' : `void ${itemVar}; `;
+          return `canonSortEntries((() => { const _out: (${pairTs})[] = []; for (const ${itemVar} of ${iterCode}) { ${voidItem}if (${wCode}) { _out.push([${kCode}, ${vCode}] as const); } } return _out; })(), ${cmp})`;
+        }
+        const voidItem = hasIdentUsage(`${kCode}\n${vCode}`, itemVar) ? '' : `void ${itemVar}; `;
+        return `canonSortEntries(${iterCode}.map((${itemVar}) => { ${voidItem}return [${kCode}, ${vCode}] as const; }), ${cmp})`;
+      }
       if (expr.entries.length === 0) {
         return `([] as readonly (readonly [${resolveTypeNameTS(expr.keyType, ctx)}, ${resolveTypeNameTS(expr.valType, ctx)}])[])`;
       }

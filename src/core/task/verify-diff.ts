@@ -4,7 +4,7 @@ import { diffPrograms, type CanonDiffReport, type ChangedSymbolDiff } from '../d
 import { declKeyAndMeta } from '../diff/normalize.ts';
 import type { AreaEnv, ProgramEnv } from '../env.ts';
 import { formatAreaHeaderWithoutComments } from '../formatter.ts';
-import { matchesFolderPrefix, matchesGlobPattern, toPosixPath } from '../paths.ts';
+import { matchesOwnedPathPattern, toPosixPath } from '../paths.ts';
 import { getEffectiveAllowSpec } from './resolve.ts';
 import type { AllowSpecItem, TaskContractFile } from './types.ts';
 
@@ -287,19 +287,11 @@ export function expandAllowCodeMatchers(
       const cfgPaths = config?.code_areas[item.area];
       if (cfgPaths !== undefined) prefixes.push(...cfgPaths);
       for (const prefix of prefixes) {
-        matchers.push((fp) =>
-          prefix.includes('*') || prefix.includes('?')
-            ? matchesGlobPattern(fp, prefix)
-            : matchesFolderPrefix(fp, prefix),
-        );
+        matchers.push((fp) => matchesOwnedPathPattern(fp, prefix));
       }
     } else {
       const pat = item.pattern;
-      matchers.push((fp) =>
-        pat.includes('*') || pat.includes('?')
-          ? matchesGlobPattern(fp, pat)
-          : matchesGlobPattern(fp, pat) || matchesFolderPrefix(fp, pat),
-      );
+      matchers.push((fp) => matchesOwnedPathPattern(fp, pat));
     }
   }
   return matchers;

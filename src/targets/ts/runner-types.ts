@@ -20,6 +20,7 @@ export interface AreaRunnerContext {
   readonly oracle: OracleModuleLike;
   readonly oraclePath: string;
   readonly cliRuns?: number;
+  readonly draft?: boolean;
   readonly selectedAdapterIds?: readonly string[];
   readonly boundAdapters: readonly LoadedBoundAdapter[];
 }

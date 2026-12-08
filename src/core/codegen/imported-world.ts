@@ -5,6 +5,7 @@ import { unwrapType } from '../types.ts';
 import { compileTypeArbitrary, entityAtomGuards } from './arbitraries.ts';
 import { cloneCompileCtx, hasIdentUsage, type CompileContext } from './context.ts';
 import { compileIrExpr } from './expr.ts';
+import { emitDepExampleSeedsFn } from './imported-seeds.ts';
 import {
   buildDepReaderCtxExpr,
   getSubDeps,
@@ -216,8 +217,18 @@ export function emitImportedWorldHelpers(lines: string[], baseCtx: CompileContex
     const depIr = getOrLowerArea(dep, baseCtx.program);
     const subDeps = getSubDeps(dep, deps);
     const depCtx = cloneCompileCtx(baseCtx, { area: dep, readEntityFn: `$readDep_${px}` });
+    const seedFnName = emitDepExampleSeedsFn(lines, dep, subDeps, iface, baseCtx);
     if (depIr.actions.length === 0) {
-      arbByDep.set(dep.areaName, `fc.constant(base.${dep.areaName})`);
+      if (seedFnName !== null) {
+        const arbName = `$arbDep_${px}`;
+        lines.push(`function ${arbName}(init: ${iface}): fc.Arbitrary<${iface}> {`);
+        lines.push(`  return fc.constantFrom(init, ...${seedFnName}(init));`);
+        lines.push('}');
+        lines.push('');
+        arbByDep.set(dep.areaName, `${arbName}(%INIT%)`);
+      } else {
+        arbByDep.set(dep.areaName, `fc.constant(base.${dep.areaName})`);
+      }
       continue;
     }
     const runnerNames = depIr.actions.map((act) =>
@@ -243,7 +254,13 @@ export function emitImportedWorldHelpers(lines: string[], baseCtx: CompileContex
     }
     lines.push('    return arbs.length > 0 ? fc.oneof(...arbs) : fc.constant(s);');
     lines.push('  };');
-    lines.push('  return fc.constant(init).chain(stepOne).chain(stepOne).chain(stepOne);');
+    const seedsExpr = seedFnName !== null ? `[init, ...${seedFnName}(init)]` : '[init]';
+    lines.push(`  const seeds = ${seedsExpr};`);
+    lines.push('  return fc.tuple(fc.constantFrom(...seeds), fc.integer({ min: 0, max: 10 })).chain(([_start, _depth]) => {');
+    lines.push(`    let _cur: fc.Arbitrary<${iface}> = fc.constant(_start);`);
+    lines.push('    for (let _i = 0; _i < _depth; _i++) _cur = _cur.chain(stepOne);');
+    lines.push('    return _cur;');
+    lines.push('  });');
     lines.push('}');
     lines.push('');
     arbByDep.set(dep.areaName, `${arbName}(%INIT%)`);

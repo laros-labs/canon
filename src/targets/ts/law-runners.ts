@@ -20,6 +20,7 @@ import {
   wireToCanonValue,
 } from './codec-marshal.ts';
 import { evaluateExternalOrHyperLaw, runAdapterAnyLaws } from './law-runners-hyper.ts';
+import { runUnboundReachableOracleLaws } from './law-runners-reachable.ts';
 import { importBoundExport } from './oracle-loader.ts';
 import type { AreaRunnerContext, SuiteRunSummary } from './runner-types.ts';
 import {
@@ -192,7 +193,10 @@ export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunS
     if (failedFns.size > 0 && exampleUsesExternalBindsFn(ex, irArea, program, failedFns)) continue;
     if (callExternalFn === undefined) continue;
     addTestRun();
-    const tr = verifySingleExample(ex, irArea, area, program, diagnostics, undefined, { callExternalFn });
+    const tr = verifySingleExample(ex, irArea, area, program, diagnostics, undefined, {
+      callExternalFn,
+      draft: ctx.draft === true,
+    });
     if (!tr.skippedW411) resolvedW411Examples.push(ex.name);
   }
 
@@ -260,6 +264,10 @@ export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunS
       crashes,
       addTestRun,
     });
+  }
+
+  if (ctx.boundAdapters.length === 0) {
+    runUnboundReachableOracleLaws({ ctx, hits, numRuns, diagnostics, crashes, addTestRun });
   }
 
   // W406 VacuousLaw on conditional [pure] and runnable [any] laws

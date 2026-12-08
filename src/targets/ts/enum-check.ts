@@ -6,7 +6,7 @@ import {
   resolveWireMemberName,
 } from '../../core/config-codec.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
-import { matchesFolderPrefix, toPosixPath } from '../../core/paths.ts';
+import { matchesOwnedPathPattern, toPosixPath } from '../../core/paths.ts';
 import type { TargetAnalysisContext } from '../../core/target.ts';
 import { spanFromTsNode, unwrapTsExpr, type TsTargetWorkspace } from './ts-program.ts';
 
@@ -321,7 +321,7 @@ export function checkOwnedEnumBranching(
     for (const owned of ownedEnums) {
       const isInOwningArea =
         owned.allowedPrefixes.length > 0 &&
-        owned.allowedPrefixes.some((p) => matchesFolderPrefix(clean, p));
+        owned.allowedPrefixes.some((p) => matchesOwnedPathPattern(clean, p));
       if (!isInOwningArea) {
         checkFileAgainstOwnedEnum(normPath, sf, owned, ws.checker, diags);
       }

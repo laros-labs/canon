@@ -65,6 +65,38 @@ export function synthCompExpr(
   return { kind: isSet ? 'set' : 'list', elem: elemT };
 }
 
+export function synthMapCompExpr(
+  expr: Extract<Expr, { kind: 'map_of' }>,
+  ctx: CheckContext,
+  expectedHint: SemType | undefined,
+  ops: SynthOps,
+): SemType {
+  const comp = expr.comp!;
+  const srcT = unwrapType(ops.synthExpr(comp.iter, ctx));
+  let itemT: SemType = { kind: 'error' };
+  if (srcT.kind === 'list' || srcT.kind === 'set') {
+    itemT = srcT.elem;
+  } else if (srcT.kind !== 'error') {
+    diag(ctx, 'E205', comp.iter.span, `Map comprehension source must be a List or Set, got ${formatSemType(srcT)}.`);
+  }
+  const compCtx = cloneContext(ctx);
+  bindLocal(compCtx, comp.item, itemT, 'Comprehension variable');
+  let bodyCtx = compCtx;
+  if (comp.where !== undefined) {
+    ops.checkExpr(comp.where, { kind: 'bool' }, compCtx);
+    bodyCtx = narrowCondition(comp.where, compCtx).thenCtx;
+  }
+  const hintU = expectedHint !== undefined ? unwrapType(expectedHint) : undefined;
+  if (hintU !== undefined && hintU.kind === 'map') {
+    const kT = ops.checkExpr(comp.key, hintU.key, bodyCtx);
+    const vT = ops.checkExpr(comp.value, hintU.value, bodyCtx);
+    return { kind: 'map', key: kT, value: vT };
+  }
+  const kT = ops.synthExpr(comp.key, bodyCtx);
+  const vT = ops.synthExpr(comp.value, bodyCtx);
+  return { kind: 'map', key: kT, value: vT };
+}
+
 export function synthClosureExpr(
   expr: Extract<Expr, { kind: 'closure' }>,
   ctx: CheckContext,

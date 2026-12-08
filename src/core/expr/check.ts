@@ -14,6 +14,7 @@ import { checkLetBinding, checkMatchExpr } from './forms.ts';
 import { matchesAlphabet } from './helpers.ts';
 import { narrowCondition } from './narrowing.ts';
 import { checkRecordFieldsWithOps } from './records.ts';
+import { synthMapCompExpr } from './v06-synth.ts';
 
 export function checkExprImpl(
   expr: Expr,
@@ -165,6 +166,10 @@ export function checkExprImpl(
 
     case 'map_of': {
       if (effExpected.kind === 'map') {
+        if (expr.comp !== undefined) {
+          synthMapCompExpr(expr, ctx, effExpected, ops);
+          return expected;
+        }
         for (const e of expr.entries) {
           checkExprImpl(e.key, effExpected.key, ctx, ops);
           checkExprImpl(e.value, effExpected.value, ctx, ops);

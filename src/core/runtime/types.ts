@@ -28,7 +28,7 @@ export type RuntimeStepResult =
   | { readonly status: 'disabled'; readonly reason: 'requires' | 'bound'; readonly detail: string }
   | { readonly status: 'refused'; readonly error: CanonValue; readonly nextState: RuntimeState; readonly createdQueue: readonly CanonValue[] }
   | { readonly status: 'ok'; readonly value: CanonValue; readonly nextState: RuntimeState; readonly createdQueue: readonly CanonValue[] }
-  | { readonly status: 'error'; readonly code: 'E407' | 'duplicate_write' | 'eval_error' | 'external_fn'; readonly message: string };
+  | { readonly status: 'error'; readonly code: 'E407' | 'duplicate_write' | 'eval_error' | 'external_fn' | 'unresolved_hole'; readonly message: string };
 
 /** Searches `val` recursively for any handle pointing to a destroyed/non-live entity. */
 export function findDanglingEntityHandle(

@@ -186,6 +186,11 @@ export type EffectStmt =
       readonly where?: Expr;
       readonly effects: readonly EffectStmt[];
       readonly span: Span;
+    }
+  | {
+      readonly kind: 'hole';
+      readonly question?: StringNode;
+      readonly span: Span;
     };
 
 export type QuantItem =
@@ -266,6 +271,14 @@ export interface MapEntry {
   readonly span: Span;
 }
 
+export interface MapCompClause {
+  readonly key: Expr;
+  readonly value: Expr;
+  readonly item: IdentNode;
+  readonly iter: Expr;
+  readonly where?: Expr;
+}
+
 export type BinaryOp =
   | 'implies'
   | 'or'
@@ -299,7 +312,7 @@ export type Expr =
   | { readonly kind: 'state_field'; readonly area?: IdentNode; readonly field: IdentNode; readonly span: Span }
   | { readonly kind: 'ref'; readonly name: QualifiedName; readonly span: Span }
   | { readonly kind: 'builtin'; readonly name: string; readonly args: readonly Expr[]; readonly span: Span }
-  | { readonly kind: 'map_of'; readonly entries: readonly MapEntry[]; readonly span: Span }
+  | { readonly kind: 'map_of'; readonly entries: readonly MapEntry[]; readonly comp?: MapCompClause; readonly span: Span }
   | {
       readonly kind: 'record_lit';
       readonly typeRef?: TypeRef;

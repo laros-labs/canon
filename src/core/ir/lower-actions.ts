@@ -259,6 +259,8 @@ export function lowerEffects(stmts: readonly EffectStmt[], ctx: LowerContext, ef
         const where = stmt.where !== undefined ? lowerExpr(stmt.where, loopCtx, { kind: 'bool' }) : undefined;
         return { kind: 'for_each', item: stmt.item.name, entityArea, entityName, entityType, ...(where !== undefined ? { where } : {}), effects: lowerEffects(stmt.effects, loopCtx, effCounter), span: stmt.span };
       }
+      case 'hole':
+        return { kind: 'hole', ...(stmt.question !== undefined ? { question: stmt.question.value } : {}), span: stmt.span };
     }
   });
 }

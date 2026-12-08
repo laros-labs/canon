@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { matchesFolderPrefix, normalizeFolderPrefix, toPosixPath } from '../../core/paths.ts';
+import { matchesOwnedPathPattern, normalizeFolderPrefix, toPosixPath } from '../../core/paths.ts';
 import type { TargetReuseContext } from '../../core/target.ts';
 import { extractFunctionSkeletons, type FunctionSkeleton } from './ast-skeleton.ts';
 import type { OwnedFoldersInfo } from './import-boundaries.ts';
@@ -177,7 +177,7 @@ export function isBoundaryLegalImport(
   }
   const findArea = (fp: string): string | undefined => {
     for (const e of ownedFolders.entries) {
-      if (e.prefix === '' || matchesFolderPrefix(fp, e.prefix)) return e.areaName;
+      if (e.prefix === '' || matchesOwnedPathPattern(fp, e.prefix)) return e.areaName;
     }
     return undefined;
   };

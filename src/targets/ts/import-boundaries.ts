@@ -3,6 +3,7 @@ import ts from 'typescript';
 import type { Diagnostic } from '../../core/diagnostics.ts';
 import {
   matchesFolderPrefix,
+  matchesOwnedPathPattern,
   normalizeFolderPrefix,
   toPosixPath,
 } from '../../core/paths.ts';
@@ -63,7 +64,12 @@ export function buildOwnedFolders(ctx: TargetAnalysisContext): OwnedFoldersInfo 
   const allowedImportsByArea = new Map<string, Set<string>>();
 
   const addPrefix = (areaName: string, rawPrefix: string) => {
-    const prefix = normalizeFolderPrefix(rawPrefix);
+    const isGlob = rawPrefix.includes('*') || rawPrefix.includes('?');
+    const prefix = isGlob
+      ? toPosixPath(rawPrefix)
+      : rawPrefix.trim().endsWith('/')
+        ? normalizeFolderPrefix(rawPrefix)
+        : toPosixPath(rawPrefix).replace(/\/+$/, '');
     entries.push({ prefix, areaName });
     const list = prefixesByArea.get(areaName) ?? [];
     if (!list.includes(prefix)) {
@@ -97,14 +103,20 @@ export function buildOwnedFolders(ctx: TargetAnalysisContext): OwnedFoldersInfo 
     }
   }
 
-  entries.sort((a, b) => b.prefix.length - a.prefix.length);
+  const specificity = (p: string): number => {
+    const literalLen = p.replace(/[*?]/g, '').length;
+    const isGlob = p.includes('*') || p.includes('?');
+    const isExactFile = !isGlob && !p.endsWith('/') && (p.split('/').pop()?.includes('.') ?? false);
+    return literalLen * 4 + (isExactFile ? 2 : isGlob ? 1 : 0);
+  };
+  entries.sort((a, b) => specificity(b.prefix) - specificity(a.prefix));
   return { entries, prefixesByArea, allowedImportsByArea };
 }
 
 function findOwningArea(filePath: string, entries: readonly OwnedFolderEntry[]): string | undefined {
   const clean = toPosixPath(filePath);
   for (const entry of entries) {
-    if (entry.prefix === '' || matchesFolderPrefix(clean, entry.prefix)) {
+    if (entry.prefix === '' || matchesOwnedPathPattern(clean, entry.prefix)) {
       return entry.areaName;
     }
   }
@@ -202,7 +214,7 @@ export function checkImportBoundaries(
       );
       if (matchingOnlyInRules.length > 0) {
         const allowed = matchingOnlyInRules.some((rule) =>
-          rule.folders.some((folder) => matchesFolderPrefix(normPath, folder)),
+          rule.folders.some((folder) => matchesOwnedPathPattern(normPath, folder)),
         );
         if (!allowed) {
           const allFolders = [...new Set(matchingOnlyInRules.flatMap((r) => r.folders))];

@@ -8,6 +8,7 @@ import type {
   IdentNode,
   PreEffectStmt,
   RefuseClause,
+  StringNode,
   TypeExpr,
 } from '../ast.ts';
 import { makeSpan, type Position } from '../diagnostics.ts';
@@ -160,6 +161,19 @@ function parseEffectBlock(p: ParserCursor): readonly EffectStmt[] {
 }
 
 export function parseEffectStmt(p: ParserCursor): EffectStmt | null {
+  if (p.matchPunct('?')) {
+    const start = p.prev().span.start;
+    let question: StringNode | undefined;
+    if (p.matchPunct('(')) {
+      question = p.expectString();
+      p.expectPunct(')');
+    }
+    return {
+      kind: 'hole',
+      ...(question !== undefined ? { question } : {}),
+      span: makeSpan(start, p.prev().span.end),
+    };
+  }
   if (p.matchKw('destroy')) {
     const start = p.prev().span.start;
     const target = p.expectContextualIdent('snake', 'Destroyed entity');

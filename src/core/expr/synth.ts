@@ -35,6 +35,7 @@ import {
 import {
   synthClosureExpr,
   synthCompExpr,
+  synthMapCompExpr,
   synthTupleProjExpr,
 } from './v06-synth.ts';
 
@@ -258,6 +259,9 @@ export function synthExprImpl(
     }
 
     case 'map_of': {
+      if (expr.comp !== undefined) {
+        return synthMapCompExpr(expr, ctx, expectedHint, ops);
+      }
       let kT: SemType = { kind: 'never' };
       let vT: SemType = { kind: 'never' };
       for (const e of expr.entries) {

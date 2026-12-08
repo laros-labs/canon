@@ -75,9 +75,21 @@ export class EvalAbortError extends Error {
 }
 
 export class UnresolvedHoleError extends EvalAbortError {
-  constructor() {
-    super('Unresolved question hole "?" cannot be evaluated.');
+  readonly question?: string;
+  constructor(question?: string) {
+    super(
+      question !== undefined
+        ? `Unresolved question hole ?(${JSON.stringify(question)}) cannot be evaluated.`
+        : 'Unresolved question hole "?" cannot be evaluated.',
+    );
+    this.name = 'UnresolvedHoleError';
+    if (question !== undefined) this.question = question;
   }
+}
+
+/** Returns `true` if `err` represents an unresolved `?` / `?("...")` open-question abort. */
+export function isUnresolvedHoleAbort(err: unknown): err is UnresolvedHoleError {
+  return err instanceof UnresolvedHoleError;
 }
 
 /**

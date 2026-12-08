@@ -5,6 +5,7 @@ import { evalIrBalancedPair, type EvalIrExprFn } from './hints.ts';
 import {
   canonValueEquals,
   EvalAbortError,
+  makeCanonMap,
   makeCanonSet,
   type CanonValue,
   type StateReaderHooks,
@@ -275,4 +276,72 @@ export function evalV06Builtin(
     default:
       return undefined;
   }
+}
+
+/** Evaluates `map_of` literals and `map_of([k -> v for x in iter where ...])` comprehensions. */
+export function evalMapOfIrExpr(
+  expr: Extract<IrExpr, { kind: 'map_of' }>,
+  env: ReadonlyMap<string, CanonValue>,
+  irArea: IrArea,
+  area: AreaEnv,
+  program: ProgramEnv,
+  selfVal: CanonValue | undefined,
+  depth: number,
+  stateReader: StateReaderHooks | undefined,
+  evalExpr: EvalIrExprFn,
+): CanonValue {
+  if (expr.comp === undefined) {
+    return makeCanonMap(
+      expr.entries.map((e) => ({
+        key: evalExpr(e.key, env, irArea, area, program, selfVal, depth, stateReader),
+        value: evalExpr(e.value, env, irArea, area, program, selfVal, depth, stateReader),
+      })),
+    );
+  }
+  const c = expr.comp;
+  const src = evalExpr(c.iter, env, irArea, area, program, selfVal, depth, stateReader);
+  if (src.kind !== 'list' && src.kind !== 'set') {
+    throw new EvalAbortError(`Map comprehension source is not List/Set (${src.kind}).`);
+  }
+  const pairs: { key: CanonValue; value: CanonValue }[] = [];
+  for (const item of src.elements) {
+    const nextEnv = new Map(env);
+    nextEnv.set(c.item, item);
+    if (c.where !== undefined) {
+      const keep = evalExpr(c.where, nextEnv, irArea, area, program, selfVal, depth, stateReader);
+      if (keep.kind !== 'bool' || !keep.value) continue;
+    }
+    pairs.push({
+      key: evalExpr(c.key, nextEnv, irArea, area, program, selfVal, depth, stateReader),
+      value: evalExpr(c.value, nextEnv, irArea, area, program, selfVal, depth, stateReader),
+    });
+  }
+  return makeCanonMap(pairs);
+}
+
+/** Evaluates `all(x in iter: body)` and `exists(x in iter: body)`. */
+export function evalQuantifiedIrExpr(
+  expr: Extract<IrExpr, { kind: 'quantified' }>,
+  env: ReadonlyMap<string, CanonValue>,
+  irArea: IrArea,
+  area: AreaEnv,
+  program: ProgramEnv,
+  selfVal: CanonValue | undefined,
+  depth: number,
+  stateReader: StateReaderHooks | undefined,
+  evalExpr: EvalIrExprFn,
+): CanonValue {
+  const iterVal = evalExpr(expr.iter, env, irArea, area, program, selfVal, depth, stateReader);
+  if (iterVal.kind !== 'set' && iterVal.kind !== 'list') {
+    throw new EvalAbortError(`Quantifier iterable is not Set/List (${iterVal.kind}).`);
+  }
+  const isAll = expr.quantifier === 'all';
+  for (const item of iterVal.elements) {
+    const nextEnv = new Map(env);
+    nextEnv.set(expr.item, item);
+    const b = evalExpr(expr.body, nextEnv, irArea, area, program, selfVal, depth, stateReader);
+    if (b.kind !== 'bool') throw new EvalAbortError('Quantifier body must be Bool.');
+    if (isAll ? !b.value : b.value) return { kind: 'bool', value: !isAll };
+  }
+  return { kind: 'bool', value: isAll };
 }

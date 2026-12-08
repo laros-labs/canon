@@ -130,6 +130,23 @@ function lowerExprUncached(expr: Expr, ctx: LowerContext, expectedHint?: SemType
     case 'map_of': {
       const hKey = hintU?.kind === 'map' && isUsableType(hintU.key) ? hintU.key : undefined;
       const hVal = hintU?.kind === 'map' && isUsableType(hintU.value) ? hintU.value : undefined;
+      if (expr.comp !== undefined) {
+        const iter = lowerExpr(expr.comp.iter, ctx);
+        const itemType = iterElemType(iter.type);
+        const subCtx = subLowerContext(ctx, new Map([[expr.comp.item.name, itemType]]));
+        const where = expr.comp.where !== undefined ? lowerExpr(expr.comp.where, subCtx, { kind: 'bool' }) : undefined;
+        const key = lowerExpr(expr.comp.key, subCtx, hKey);
+        const value = lowerExpr(expr.comp.value, subCtx, hVal);
+        return {
+          kind: 'map_of',
+          entries: [],
+          comp: { key, value, item: expr.comp.item.name, itemType, iter, ...(where !== undefined ? { where } : {}) },
+          keyType: key.type,
+          valType: value.type,
+          type: { kind: 'map', key: key.type, value: value.type },
+          span: expr.span,
+        };
+      }
       const { type: keyType, items: keys } = unifyRelower(expr.entries.map((e) => lowerExpr(e.key, ctx, hKey)), (k) => k.type, (_k, i, t) => lowerExpr(expr.entries[i]!.key, ctx, t), hKey, hintU?.kind === 'map' ? hintU.key : { kind: 'never' });
       const { type: valType, items: vals } = unifyRelower(expr.entries.map((e) => lowerExpr(e.value, ctx, hVal)), (v) => v.type, (_v, i, t) => lowerExpr(expr.entries[i]!.value, ctx, t), hVal, hintU?.kind === 'map' ? hintU.value : { kind: 'never' });
       return { kind: 'map_of', entries: expr.entries.map((e, i) => ({ key: keys[i]!, value: vals[i]!, span: e.span })), keyType, valType, type: { kind: 'map', key: keyType, value: valType }, span: expr.span };

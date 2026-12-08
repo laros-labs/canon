@@ -11,7 +11,7 @@ import { getOrLowerArea } from '../ir/lower.ts';
 import type { IrArea, IrExpr, IrOutcome, IrRule } from '../ir/types.ts';
 import { BUILTIN_FUNCTION_NAMES, unwrapType, type SemType } from '../types.ts';
 import { evalIrBuiltin } from './builtins.ts';
-import { evalClosureExpr } from './builtins-v06.ts';
+import { evalClosureExpr, evalMapOfIrExpr, evalQuantifiedIrExpr } from './builtins-v06.ts';
 import {
   canonValueToSemTypeHint,
   isIrPotentiallyAmbiguous,
@@ -22,7 +22,7 @@ import { resolveIrExprForPureEval } from './ir-cache.ts';
 import { evalIrQueryExprCall } from './ir-query.ts';
 import { matchIrPattern } from './patterns.ts';
 import { checkValueMatchesType } from './refinement.ts';
-import { EvalAbortError, UnresolvedHoleError, makeCanonMap, makeCanonSet, type CanonValue, type StateReaderHooks } from './values.ts';
+import { EvalAbortError, UnresolvedHoleError, makeCanonSet, type CanonValue, type StateReaderHooks } from './values.ts';
 
 /** Evaluates a lowered Core IR expression in the given runtime/pure environment. */
 export function evalIrExpr(
@@ -129,7 +129,7 @@ export function evalIrExpr(
       return k === 'set' ? makeCanonSet(vals) : { kind: 'list', elements: vals };
     }
     case 'map_of':
-      return makeCanonMap(expr.entries.map((e) => ({ key: ev(e.key), value: ev(e.value) })));
+      return evalMapOfIrExpr(expr, env, irArea, area, program, selfVal, depth, stateReader, evalIrExpr);
     case 'tuple_proj': {
       const target = ev(expr.target);
       if (target.kind !== 'tuple') throw new EvalAbortError(`Tuple projection on non-tuple ${target.kind}.`);
@@ -171,19 +171,8 @@ export function evalIrExpr(
       }
       return { kind: 'list', elements: out };
     }
-    case 'quantified': {
-      const iterVal = ev(expr.iter);
-      if (iterVal.kind !== 'set' && iterVal.kind !== 'list') throw new EvalAbortError(`Quantifier iterable is not Set/List (${iterVal.kind}).`);
-      const isAll = expr.quantifier === 'all';
-      for (const item of iterVal.elements) {
-        const nextEnv = new Map(env);
-        nextEnv.set(expr.item, item);
-        const b = ev(expr.body, nextEnv);
-        if (b.kind !== 'bool') throw new EvalAbortError('Quantifier body must be Bool.');
-        if (isAll ? !b.value : b.value) return { kind: 'bool', value: !isAll };
-      }
-      return { kind: 'bool', value: isAll };
-    }
+    case 'quantified':
+      return evalQuantifiedIrExpr(expr, env, irArea, area, program, selfVal, depth, stateReader, evalIrExpr);
     case 'unary': {
       const val = ev(expr.operand);
       if (expr.op === 'not') {
@@ -249,7 +238,7 @@ export function evalIrExpr(
       if (expr.segments.length === 1 && env.has(expr.segments[0]!)) return env.get(expr.segments[0]!)!;
       return resolveUnresolvedConstructor(expr.segments, expr.span, area, program, expectedHint);
     case 'hole':
-      throw new UnresolvedHoleError();
+      throw new UnresolvedHoleError(expr.question);
   }
 }
 
@@ -326,7 +315,7 @@ export function evalIrOutcome(
   stateReader?: StateReaderHooks,
   expectedHint?: SemType,
 ): CanonValue {
-  if (outcome.kind === 'hole') throw new UnresolvedHoleError();
+  if (outcome.kind === 'hole') throw new UnresolvedHoleError(outcome.question);
   return evalIrExpr(outcome.expr, env, irArea, area, program, undefined, depth, stateReader, expectedHint);
 }
 

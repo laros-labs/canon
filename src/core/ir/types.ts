@@ -38,6 +38,15 @@ export interface IrMapEntry {
   readonly span: Span;
 }
 
+export interface IrMapCompClause {
+  readonly key: IrExpr;
+  readonly value: IrExpr;
+  readonly item: string;
+  readonly itemType: SemType;
+  readonly iter: IrExpr;
+  readonly where?: IrExpr;
+}
+
 export interface IrMatchArm {
   readonly pattern: IrPat;
   readonly expr: IrExpr;
@@ -74,7 +83,7 @@ export type IrExpr =
   | { readonly kind: 'set_lit'; readonly elements: readonly IrExpr[]; readonly elemType: SemType; readonly type: SemType; readonly span: Span }
   | { readonly kind: 'list_lit'; readonly elements: readonly IrExpr[]; readonly elemType: SemType; readonly type: SemType; readonly span: Span }
   | { readonly kind: 'tuple_lit'; readonly elements: readonly IrExpr[]; readonly elemTypes: readonly SemType[]; readonly type: SemType; readonly span: Span }
-  | { readonly kind: 'map_of'; readonly entries: readonly IrMapEntry[]; readonly keyType: SemType; readonly valType: SemType; readonly type: SemType; readonly span: Span }
+  | { readonly kind: 'map_of'; readonly entries: readonly IrMapEntry[]; readonly comp?: IrMapCompClause; readonly keyType: SemType; readonly valType: SemType; readonly type: SemType; readonly span: Span }
   | { readonly kind: 'set_comp'; readonly expr: IrExpr; readonly item: string; readonly itemType: SemType; readonly iter: IrExpr; readonly where?: IrExpr; readonly type: SemType; readonly span: Span }
   | { readonly kind: 'list_comp'; readonly expr: IrExpr; readonly item: string; readonly itemType: SemType; readonly iter: IrExpr; readonly where?: IrExpr; readonly type: SemType; readonly span: Span }
   | { readonly kind: 'closure'; readonly inclusive: boolean; readonly item: string; readonly itemType: SemType; readonly roots: IrExpr; readonly rootsIsSet: boolean; readonly step: IrExpr; readonly stepIsSet: boolean; readonly type: SemType; readonly span: Span }
@@ -179,7 +188,8 @@ export type IrEffect =
   | { readonly kind: 'destroy'; readonly targetVar: string; readonly entityName: string; readonly span: Span }
   | { readonly kind: 'block'; readonly bindings: readonly { readonly name: string; readonly value: IrExpr; readonly type: SemType; readonly needsRefinement: boolean }[]; readonly effects: readonly IrEffect[]; readonly span: Span }
   | { readonly kind: 'if'; readonly condition: IrExpr; readonly thenEffects: readonly IrEffect[]; readonly elseEffects?: readonly IrEffect[]; readonly span: Span }
-  | { readonly kind: 'for_each'; readonly item: string; readonly entityArea: string; readonly entityName: string; readonly entityType: SemType; readonly where?: IrExpr; readonly effects: readonly IrEffect[]; readonly span: Span };
+  | { readonly kind: 'for_each'; readonly item: string; readonly entityArea: string; readonly entityName: string; readonly entityType: SemType; readonly where?: IrExpr; readonly effects: readonly IrEffect[]; readonly span: Span }
+  | { readonly kind: 'hole'; readonly question?: string; readonly span: Span };
 
 export interface IrQuery {
   readonly name: string;

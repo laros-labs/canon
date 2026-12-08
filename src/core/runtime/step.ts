@@ -1,7 +1,14 @@
 import type { AreaEnv, CallableEntry, ProgramEnv } from '../env.ts';
 import { evalIrExpr } from '../eval/ir-exec.ts';
 import { evalIrQuery } from '../eval/ir-query.ts';
-import { formatCanonValue, isExternalCallAbort, type CanonValue, type StateReaderHooks } from '../eval/values.ts';
+import {
+  formatCanonValue,
+  isExternalCallAbort,
+  isUnresolvedHoleAbort,
+  UnresolvedHoleError,
+  type CanonValue,
+  type StateReaderHooks,
+} from '../eval/values.ts';
 import { getOrLowerArea } from '../ir/lower.ts';
 import type { IrArea, IrEffect } from '../ir/types.ts';
 import { unwrapType } from '../types.ts';
@@ -94,6 +101,8 @@ function collectIrEffects(
         }
         break;
       }
+      case 'hole':
+        throw new UnresolvedHoleError(eff.question);
     }
   }
   return { ok: true };
@@ -213,6 +222,7 @@ export function runRuntimeAction(
     };
   } catch (err) {
     if (isExternalCallAbort(err)) return { status: 'error', code: 'external_fn', message: err instanceof Error ? err.message : String(err) };
+    if (isUnresolvedHoleAbort(err)) return { status: 'error', code: 'unresolved_hole', message: err.message };
     return { status: 'error', code: 'eval_error', message: err instanceof Error ? err.message : String(err) };
   }
 }
@@ -240,6 +250,7 @@ export function stepRuntimeQuery(
     return { status: 'ok', value: res.value, nextState: state, createdQueue: [] };
   } catch (err) {
     if (isExternalCallAbort(err)) return { status: 'error', code: 'external_fn', message: err instanceof Error ? err.message : String(err) };
+    if (isUnresolvedHoleAbort(err)) return { status: 'error', code: 'unresolved_hole', message: err.message };
     return { status: 'error', code: 'eval_error', message: err instanceof Error ? err.message : String(err) };
   }
 }

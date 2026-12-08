@@ -115,6 +115,19 @@ function normExpr(
     case 'tuple_lit':
       return join(expr.kind, expr.elements.map((e) => normExpr(e, env, counter)));
     case 'map_of': {
+      if (expr.comp !== undefined) {
+        const iter = normExpr(expr.comp.iter, env, counter);
+        const b = `$b${counter.n++}`;
+        const subEnv = new Map(env);
+        subEnv.set(expr.comp.item, b);
+        const key = normExpr(expr.comp.key, subEnv, counter);
+        const val = normExpr(expr.comp.value, subEnv, counter);
+        const w = expr.comp.where !== undefined ? normExpr(expr.comp.where, subEnv, counter) : undefined;
+        return {
+          key: `map_comp(${b};${iter.key};${key.key}=>${val.key};${w?.key ?? ''})`,
+          nodes: 1 + iter.nodes + key.nodes + val.nodes + (w?.nodes ?? 0),
+        };
+      }
       const parts = expr.entries.flatMap((e) => [
         normExpr(e.key, env, counter),
         normExpr(e.value, env, counter),

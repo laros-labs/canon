@@ -80,6 +80,11 @@ export function emitIrEffects(
         lines.push(`${pad}}`);
         break;
       }
+      case 'hole': {
+        const msg = eff.question !== undefined ? `Unresolved question hole ? (${eff.question})` : 'Unresolved question hole ?';
+        lines.push(`${pad}throw new Error(${JSON.stringify(msg)});`);
+        break;
+      }
     }
   }
 }

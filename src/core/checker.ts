@@ -79,7 +79,9 @@ export function checkProgram(
       }
       continue;
     }
-    const seedInfo = verifyAreaExamples(area, program, diags, initial.state);
+    const seedInfo = verifyAreaExamples(area, program, diags, initial.state, {
+      draft: options?.draft === true,
+    });
     checkDeadActions(area, program, diags, initial.state, seedInfo);
   }
 
