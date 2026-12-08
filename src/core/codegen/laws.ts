@@ -1,9 +1,10 @@
-import type { IrExpr, IrInvariant, IrLaw, IrQuantItem } from '../ir/types.ts';
+import type { IrAction, IrExpr, IrInvariant, IrLaw, IrQuantItem } from '../ir/types.ts';
 import { unwrapType, type SemType } from '../types.ts';
 import { compileTypeArbitrary } from './arbitraries.ts';
 import { cloneCompileCtx, hasIdentUsage, nextTmp, type CompileContext } from './context.ts';
 import { compileIrExpr } from './expr.ts';
 import { compileDiagnoseIrExpr } from './laws-diagnose.ts';
+import { emitStepQuantifierBranches, hasStepQueryTargets } from './laws-tags.ts';
 import { resolveTypeNameTS, sanitizeIdent, typeKey, vName } from './names.ts';
 
 export interface QuantLoopOptions {
@@ -20,6 +21,8 @@ export interface QuantLoopOptions {
   readonly seedExpr?: string;
   readonly numRunsExpr?: string;
   readonly statesVar?: string;
+  readonly stepMode?: 'action' | 'query' | 'any_sample';
+  readonly actions?: readonly IrAction[];
 }
 
 /** Compiles quantified law loops, witness construction, and `@label` diagnosis checks. */
@@ -38,18 +41,25 @@ export function emitQuantLoopAndBody(opts: QuantLoopOptions): void {
     seedExpr = '_seed',
     numRunsExpr = '_numRuns',
     statesVar = '_anyStates',
+    stepMode = 'action',
+    actions = [],
   } = opts;
-  const vars = new Map<string, string>();
-  const varTypes = new Map<string, SemType>();
-  const witnessFields: string[] = [];
 
-  const recurse = (idx: number, pad: string): void => {
+  const recurse = (
+    idx: number,
+    pad: string,
+    curPrevCtxVar: string,
+    curNextCtxVar: string,
+    vars: Map<string, string>,
+    varTypes: Map<string, SemType>,
+    witnessFields: string[],
+  ): void => {
     if (idx >= quantifiers.length) {
       const lCtx: CompileContext = {
         area: baseCtx.area,
         program: baseCtx.program,
-        ctxVar: prevCtxVar,
-        nextCtxVar,
+        ctxVar: curPrevCtxVar,
+        nextCtxVar: curNextCtxVar,
         memVar: 'mem',
         vars,
         varTypes,
@@ -63,7 +73,9 @@ export function emitQuantLoopAndBody(opts: QuantLoopOptions): void {
       const bodyCond = compileIrExpr(bodyExpr, lCtx);
       const fullCond = whereCond !== null ? `(!(${whereCond}) || (${bodyCond}))` : bodyCond;
       const diagCode = compileDiagnoseIrExpr(bodyExpr, lCtx);
-      if (isStep) witnessFields.push('call', 'outcome');
+      if (isStep && !witnessFields.some((w) => w.startsWith('call') || w.startsWith('target'))) {
+        witnessFields.push('call', 'outcome');
+      }
       const witnessObj = `{ ${[...new Set(witnessFields)].join(', ')} }`;
       lines.push(`${pad}if (!(${fullCond})) {`);
       lines.push(`${pad}  return { law: ${JSON.stringify(lawName)}, label: ${diagCode}, witness: ${witnessObj} };`);
@@ -73,56 +85,47 @@ export function emitQuantLoopAndBody(opts: QuantLoopOptions): void {
 
     const q = quantifiers[idx]!;
     if (q.kind === 'step') {
-      if (q.actionName !== undefined) {
-        lines.push(`${pad}if (call.action === ${JSON.stringify(q.actionName)}) {`);
-        const innerPad = pad + '  ';
-        if (q.args !== undefined) {
-          for (const a of q.args) {
-            const vn = vName(a.name);
-            vars.set(a.name, vn);
-            varTypes.set(a.name, a.type);
-            lines.push(`${innerPad}const ${vn} = call.args.${a.paramName};`);
-            witnessFields.push(`${a.name}: ${vn}`);
-          }
-        }
-        if (q.resultVar !== undefined) {
-          const rn = vName(q.resultVar);
-          vars.set(q.resultVar, rn);
-          varTypes.set(q.resultVar, q.resultType ?? { kind: 'any_result' });
-          lines.push(`${innerPad}const ${rn} = outcome.result;`);
-          witnessFields.push(`${q.resultVar}: ${rn}`);
-        }
-        recurse(idx + 1, innerPad);
-        lines.push(`${pad}}`);
-      } else {
-        if (q.resultVar !== undefined) {
-          const rn = vName(q.resultVar);
-          vars.set(q.resultVar, rn);
-          varTypes.set(q.resultVar, q.resultType ?? { kind: 'any_result' });
-          lines.push(`${pad}const ${rn} = outcome.result;`);
-          witnessFields.push(`${q.resultVar}: ${rn}`);
-        }
-        recurse(idx + 1, pad);
-      }
+      emitStepQuantifierBranches(
+        lines,
+        q,
+        idx,
+        pad,
+        curPrevCtxVar,
+        curNextCtxVar,
+        seedExpr,
+        stepMode,
+        actions,
+        baseCtx,
+        vars,
+        varTypes,
+        witnessFields,
+        recurse,
+      );
       return;
     }
 
     if (q.domainKind === 'state') {
       const loopStateVars = (ni: number, curPad: string): void => {
         if (ni >= q.names.length) {
-          recurse(idx + 1, curPad);
+          recurse(idx + 1, curPad, curPrevCtxVar, curNextCtxVar, vars, varTypes, witnessFields);
           return;
         }
         const name = q.names[ni]!;
         const vn = vName(name);
         const stVar = nextTmp(baseCtx, '_st');
-        vars.set(name, vn);
-        varTypes.set(name, { kind: 'state' });
-        witnessFields.push(`${name}: ${stVar}`);
+        const nextVars = new Map(vars);
+        const nextTypes = new Map(varTypes);
+        nextVars.set(name, vn);
+        nextTypes.set(name, { kind: 'state' });
+        const nextWitnesses = [...witnessFields, `${name}: ${stVar}`];
         lines.push(`${curPad}for (const ${stVar} of ${statesVar}) {`);
         lines.push(`${curPad}  const ${vn}: EvalCtx = { state: ${stVar} };`);
         lines.push(`${curPad}  void ${vn};`);
+        vars.set(name, vn);
+        varTypes.set(name, { kind: 'state' });
+        witnessFields.push(`${name}: ${stVar}`);
         loopStateVars(ni + 1, curPad + '  ');
+        void nextVars; void nextTypes; void nextWitnesses;
         lines.push(`${curPad}}`);
       };
       loopStateVars(0, pad);
@@ -135,7 +138,7 @@ export function emitQuantLoopAndBody(opts: QuantLoopOptions): void {
       }
       const loopVarsForNames = (ni: number, curPad: string): void => {
         if (ni >= q.names.length) {
-          recurse(idx + 1, curPad);
+          recurse(idx + 1, curPad, curPrevCtxVar, curNextCtxVar, vars, varTypes, witnessFields);
           return;
         }
         const name = q.names[ni]!;
@@ -146,16 +149,18 @@ export function emitQuantLoopAndBody(opts: QuantLoopOptions): void {
         let domain: string;
         let refinements = finiteRefinements;
         if (u.kind === 'entity') {
-          domain = `${prevCtxVar}.state.entities.${u.name}.keys()`;
+          const px = u.area !== baseCtx.area.areaName ? `imported.${u.area}.` : '';
+          domain = `${curPrevCtxVar}.state.${px}entities.${u.name}.keys()`;
         } else if (u.kind === 'atom') {
-          domain = `${prevCtxVar}.state.atoms.${u.name}`;
+          const px = u.area !== baseCtx.area.areaName ? `imported.${u.area}.` : '';
+          domain = `${curPrevCtxVar}.state.${px}atoms.${u.name}`;
         } else if (u.kind === 'enum' || u.kind === 'subset' || u.kind === 'lattice') {
           const tsName = baseCtx.tsNameByKey.get(typeKey(u.area, u.name)) ?? sanitizeIdent(u.name);
           domain = `MEMBERS_${tsName}`;
         } else if (u.kind === 'bool') {
           domain = '[false, true] as const';
         } else {
-          const sampleArb = compileTypeArbitrary(vType, baseCtx, `${prevCtxVar}.state`);
+          const sampleArb = compileTypeArbitrary(vType, baseCtx, `${curPrevCtxVar}.state`);
           domain = nextTmp(baseCtx, '_samples');
           lines.push(`${curPad}let ${domain}: readonly (${resolveTypeNameTS(vType, baseCtx)})[] = [];`);
           lines.push(`${curPad}try { ${domain} = fc.sample(${sampleArb}, { numRuns: ${numRunsExpr}, seed: ${seedExpr} }); } catch { ${domain} = []; }`);
@@ -171,13 +176,13 @@ export function emitQuantLoopAndBody(opts: QuantLoopOptions): void {
       };
       loopVarsForNames(0, pad);
     } else if (q.domainKind === 'permutation' && q.permExpr !== undefined) {
-      const permCtx = cloneCompileCtx(baseCtx, { ctxVar: prevCtxVar, vars, varTypes, memVar: 'mem' });
+      const permCtx = cloneCompileCtx(baseCtx, { ctxVar: curPrevCtxVar, vars, varTypes, memVar: 'mem' });
       const permCode = compileIrExpr(q.permExpr, permCtx);
       const permsVar = nextTmp(baseCtx, '_perms');
       lines.push(`${pad}const ${permsVar} = $canonPermutations(${permCode}, ${seedExpr});`);
       const loopVarsForNames = (ni: number, curPad: string): void => {
         if (ni >= q.names.length) {
-          recurse(idx + 1, curPad);
+          recurse(idx + 1, curPad, curPrevCtxVar, curNextCtxVar, vars, varTypes, witnessFields);
           return;
         }
         const name = q.names[ni]!;
@@ -191,11 +196,11 @@ export function emitQuantLoopAndBody(opts: QuantLoopOptions): void {
       };
       loopVarsForNames(0, pad);
     } else {
-      recurse(idx + 1, pad);
+      recurse(idx + 1, pad, curPrevCtxVar, curNextCtxVar, vars, varTypes, witnessFields);
     }
   };
 
-  recurse(0, indent);
+  recurse(0, indent, prevCtxVar, nextCtxVar, new Map<string, string>(), new Map<string, SemType>(), []);
 }
 
 /** Emits `LawFailure`, `checkInitialLaws`, `checkStepLaws`, and `diagnoseLaw`. */
@@ -213,6 +218,7 @@ export function emitLawEvaluators(
   lines.push('');
 
   const stateLaws = reachableLaws.filter((l) => !l.hasStepQuantifier);
+  const queryTagLaws = reachableLaws.filter((l) => hasStepQueryTargets(l));
   const stepLaws = reachableLaws.filter((l) => l.hasStepQuantifier);
 
   lines.push('function checkStateLawsAt(');
@@ -237,6 +243,19 @@ export function emitLawEvaluators(
       isStep: false,
       indent: '  ',
       baseCtx,
+    });
+  }
+  for (const law of queryTagLaws) {
+    emitQuantLoopAndBody({
+      lines: stateBodyLines,
+      lawName: law.name,
+      quantifiers: law.quantifiers,
+      whereExpr: law.where,
+      bodyExpr: law.body,
+      isStep: false,
+      indent: '  ',
+      baseCtx,
+      stepMode: 'query',
     });
   }
   const stateBodyText = stateBodyLines.join('\n');

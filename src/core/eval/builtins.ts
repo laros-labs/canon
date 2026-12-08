@@ -42,7 +42,9 @@ export function evalIrBuiltin(
       if (stateReader === undefined) throw new EvalAbortError('live() requires state reader hooks.');
       const h = ev(args[0]!);
       if (h.kind !== 'handle') throw new EvalAbortError(`live() expects entity handle, got ${h.kind}.`);
-      return { kind: 'bool', value: stateReader.isLive(h) };
+      const argT = unwrapType(args[0]!.type);
+      const targetArea = argT.kind === 'entity' || argT.kind === 'atom' ? argT.area : undefined;
+      return { kind: 'bool', value: stateReader.isLive(h, targetArea) };
     }
     case 'instances': {
       if (stateReader === undefined) throw new EvalAbortError('instances() requires state reader hooks.');
@@ -54,7 +56,8 @@ export function evalIrBuiltin(
             ? arg.segments[arg.segments.length - 1]!
             : undefined;
       if (nameSeg === undefined) throw new EvalAbortError('instances() expects an entity or atom name.');
-      return makeCanonSet(stateReader.instancesOf(nameSeg));
+      const targetArea = arg.kind === 'type_ref' ? arg.area : undefined;
+      return makeCanonSet(stateReader.instancesOf(nameSeg, targetArea));
     }
     case 'some':
       return { kind: 'option', value: ev(args[0]!, hintU?.kind === 'option' ? hintU.elem : undefined) };
@@ -64,13 +67,11 @@ export function evalIrBuiltin(
       return { kind: 'result', ok: false, value: ev(args[0]!, hintU?.kind === 'result' ? hintU.err : undefined) };
     case 'is_ok': {
       const r = ev(args[0]!);
-      if (r.kind !== 'result') throw new EvalAbortError('is_ok expects Result.');
-      return { kind: 'bool', value: r.ok };
+      return { kind: 'bool', value: r.kind === 'result' ? r.ok : true };
     }
     case 'is_err': {
       const r = ev(args[0]!);
-      if (r.kind !== 'result') throw new EvalAbortError('is_err expects Result.');
-      return { kind: 'bool', value: !r.ok };
+      return { kind: 'bool', value: r.kind === 'result' ? !r.ok : false };
     }
     case 'bottom':
     case 'top': {

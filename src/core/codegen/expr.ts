@@ -31,7 +31,9 @@ export function compileIrExpr(expr: IrExpr, ctx: CompileContext): string {
     case 'self':
       return ctx.vars.get('self') ?? 'v_self';
     case 'state_field':
-      return `${ctx.ctxVar}.state.state.${expr.field}`;
+      return expr.area === ctx.area.areaName
+        ? `${ctx.ctxVar}.state.state.${expr.field}`
+        : `${ctx.ctxVar}.state.imported.${expr.area}.state.${expr.field}`;
     case 'unchanged_all': {
       const nextCtx = ctx.nextCtxVar ?? ctx.ctxVar;
       return `statesEqual(${ctx.ctxVar}.state, ${nextCtx}.state)`;
@@ -42,11 +44,15 @@ export function compileIrExpr(expr: IrExpr, ctx: CompileContext): string {
       return compileIrExpr(expr.expr, ctx);
     case 'field': {
       const targetCode = compileIrExpr(expr.target, ctx);
+      const isForeign = expr.targetArea !== undefined && expr.targetArea !== ctx.area.areaName;
       if (expr.targetKind === 'entity' && expr.targetName !== undefined) {
-        return `readEntityField(${ctx.ctxVar}, ${JSON.stringify(expr.targetName)}, ${targetCode}).${expr.field}`;
+        return isForeign
+          ? `$readImportedEntityField(${ctx.ctxVar}, ${JSON.stringify(expr.targetArea)}, ${JSON.stringify(expr.targetName)}, ${targetCode}).${expr.field}`
+          : `${ctx.readEntityFn ?? 'readEntityField'}(${ctx.ctxVar}, ${JSON.stringify(expr.targetName)}, ${targetCode}).${expr.field}`;
       }
       if (expr.targetKind === 'atom' && expr.targetName !== undefined) {
-        return `(${ctx.ctxVar}.state.atomFields.${expr.targetName}.get(${targetCode})!).${expr.field}`;
+        const prefix = isForeign ? `imported.${expr.targetArea}.` : '';
+        return `(${ctx.ctxVar}.state.${prefix}atomFields.${expr.targetName}.get(${targetCode})!).${expr.field}`;
       }
       return `${targetCode}.${expr.field}`;
     }

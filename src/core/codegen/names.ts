@@ -2,14 +2,16 @@ import type { Expr } from '../ast.ts';
 import type { AreaEnv, ProgramEnv } from '../env.ts';
 import { getOrLowerArea } from '../ir/lower.ts';
 import { lowerExpr } from '../ir/lower-expr.ts';
-import type { IrArea, IrEffect, IrExpr, IrOutcome, IrPat, IrRule } from '../ir/types.ts';
-import { visitIrExpr, visitIrOutcome } from '../ir/visit.ts';
+import type { IrArea, IrQuery, IrRule } from '../ir/types.ts';
 import { needsBoxedOption } from '../ir/canonical.ts';
 import type { SemType } from '../types.ts';
+import { createIrWalker } from './names-walk.ts';
+import { type QueryToEmit } from './queries.ts';
 
 export const RESERVED_EXPORT_NAMES = new Set([
   'EntityHandle', 'CanonResult', 'CanonOption', 'canonSome', 'canonNone', 'ok', 'err', 'SpecRefinementError',
-  'SpecDuplicateWriteError', 'SpecDanglingReferenceError', 'compareCodePoints', 'compareHandles', 'canonCompare',
+  'SpecDuplicateWriteError', 'SpecDanglingReferenceError', 'SpecChooseWitnessError', 'SpecExecutionAbortError',
+  '$isOk', '$isErr', 'ACTION_META', 'StepOutcome', 'ImportedStates', 'compareCodePoints', 'compareHandles', 'canonCompare',
   'canonEq', 'canonSort', 'canonSortEntries', 'serializeCanonJson', 'AreaOracleState', 'ProjectedAreaState',
   'ActionCall', 'ActionOutcome', 'StepResult', 'LawFailure', 'createInitialState', 'canRunAction', 'stepAction',
   'initLawMemory', 'advanceLawMemory', 'checkInitialLaws', 'checkStepLaws', 'diagnoseLaw', 'arbitraries',
@@ -55,6 +57,7 @@ export interface NameTables {
   readonly ruleFnByKey: ReadonlyMap<string, string>;
   readonly isReaderByKey: ReadonlyMap<string, boolean>;
   readonly rulesToEmit: readonly RuleToEmit[];
+  readonly queriesToEmit: readonly QueryToEmit[];
 }
 
 export function typeKey(areaName: string, typeName: string): string {
@@ -168,6 +171,7 @@ export function buildNameTables(area: AreaEnv, program: ProgramEnv, irArea: IrAr
   const ruleFnByKey = new Map<string, string>();
   const isReaderByKey = new Map<string, boolean>();
   const rulesToEmit: RuleToEmit[] = [];
+  const queriesToEmit: QueryToEmit[] = [];
   const usedFnNames = new Set<string>(RESERVED_EXPORT_NAMES);
 
   const registerRule = (irRule: IrRule, isLocal: boolean): void => {
@@ -191,12 +195,36 @@ export function buildNameTables(area: AreaEnv, program: ProgramEnv, irArea: IrAr
     rulesToEmit.push({ irRule, fnName, exportedName });
   };
 
+  const registerQuery = (irQuery: IrQuery, isLocal: boolean): void => {
+    const k = callableKey(irQuery.area, irQuery.name);
+    if (ruleFnByKey.has(k)) return;
+    let fnName = isLocal
+      ? `fn_query_${sanitizeIdent(irQuery.name)}`
+      : `fn_${sanitizeIdent(irQuery.area)}__query_${sanitizeIdent(irQuery.name)}`;
+    while (usedFnNames.has(fnName)) fnName = `_${fnName}`;
+    usedFnNames.add(fnName);
+    ruleFnByKey.set(k, fnName);
+    isReaderByKey.set(k, true);
+    let exportedName: string | null = null;
+    if (isLocal) {
+      let exp = `query_${sanitizeIdent(irQuery.name)}`;
+      while (usedFnNames.has(exp)) exp = `Spec_${exp}`;
+      usedFnNames.add(exp);
+      exportedName = exp;
+    }
+    queriesToEmit.push({ irQuery, fnName, exportedName });
+  };
+
   for (const r of irArea.rules) registerRule(r, true);
   for (const c of area.importedCallables.values()) {
     if (c.kind === 'rule' || c.kind === 'grid') {
       const ownerArea = program.areas.get(c.area);
       const irRule = ownerArea !== undefined ? getOrLowerArea(ownerArea, program).rulesByName.get(c.name) : undefined;
       if (irRule !== undefined) registerRule(irRule, false);
+    } else if (c.kind === 'query') {
+      const ownerArea = program.areas.get(c.area);
+      const irQuery = ownerArea !== undefined ? getOrLowerArea(ownerArea, program).queriesByName.get(c.name) : undefined;
+      if (irQuery !== undefined) registerQuery(irQuery, false);
     }
   }
 
@@ -235,142 +263,27 @@ export function buildNameTables(area: AreaEnv, program: ProgramEnv, irArea: IrAr
     const calleeRule = ownerArea !== undefined ? getOrLowerArea(ownerArea, program).rulesByName.get(fnName) : undefined;
     if (calleeRule !== undefined) registerRule(calleeRule, ownerArea!.areaName === area.areaName);
   };
-
-  const walkPat = (pat: IrPat): void => {
-    ensureType(pat.type);
-    switch (pat.kind) {
-      case 'in_subset': ensureType(pat.subset); return;
-      case 'binder': if (pat.subset !== undefined) ensureType(pat.subset); return;
-      case 'some': case 'ok': case 'err': case 'paren': walkPat(pat.inner); return;
-      case 'set': ensureType(pat.elemType); return;
-      case 'record':
-        for (const ft of pat.fields.values()) ensureType(ft);
-        for (const fp of pat.fieldPats) { ensureType(fp.fieldType); walkPat(fp.pattern); }
-        return;
-      case 'variant': for (const at of pat.argTypes) ensureType(at); for (const a of pat.args) walkPat(a); return;
-      case 'any_of': for (const item of pat.items) walkPat(item); return;
-    }
+  const enqueueQuery = (areaName: string, qName: string): void => {
+    const ownerArea = program.areas.get(areaName);
+    const calleeQuery = ownerArea !== undefined ? getOrLowerArea(ownerArea, program).queriesByName.get(qName) : undefined;
+    if (calleeQuery !== undefined) registerQuery(calleeQuery, ownerArea!.areaName === area.areaName);
   };
 
-  const visitExprNode = (node: IrExpr, defaultArea: string): boolean | void => {
-    ensureType(node.type);
-    switch (node.kind) {
-      case 'record_lit':
-      case 'record_update':
-        if (node.schema !== undefined) for (const ft of node.schema.values()) ensureType(ft);
-        return;
-      case 'set_lit':
-      case 'list_lit':
-        ensureType(node.elemType);
-        return;
-      case 'map_of':
-        ensureType(node.keyType);
-        ensureType(node.valType);
-        return;
-      case 'list_comp':
-      case 'quantified':
-        ensureType(node.itemType);
-        return;
-      case 'binary':
-        ensureType(node.leftType);
-        ensureType(node.rightType);
-        return;
-      case 'let':
-        if (node.declaredType !== undefined) ensureType(node.declaredType);
-        return;
-      case 'match':
-        walkExpr(node.scrutinee, defaultArea);
-        for (const arm of node.arms) {
-          walkPat(arm.pattern);
-          walkExpr(arm.expr, defaultArea);
-        }
-        return false;
-      case 'call':
-        for (const pt of node.target.paramTypes) ensureType(pt);
-        if (node.target.kind === 'rule' || node.target.kind === 'grid') {
-          enqueueRule(node.target.area ?? defaultArea, node.target.name);
-        }
-        return;
-      case 'type_ref': {
-        const te = program.areas.get(node.area)?.types.get(node.name);
-        if (te !== undefined) ensureType(te.semType);
-        return;
-      }
-    }
-  };
+  const { walkExpr, walkRule, walkQuery, walkLocalArea } = createIrWalker({
+    program,
+    ensureType,
+    enqueueRule,
+    enqueueQuery,
+  });
 
-  const walkExpr = (expr: IrExpr, defaultArea: string): void => {
-    visitIrExpr(expr, (node) => visitExprNode(node, defaultArea));
-  };
-
-  const walkOutcome = (o: IrOutcome, defaultArea: string): void => {
-    visitIrOutcome(o, (node) => visitExprNode(node, defaultArea));
-  };
-  const walkRule = (irRule: IrRule): void => {
-    for (const p of irRule.params) ensureType(p.type);
-    ensureType(irRule.returnType);
-    if (irRule.body.kind === 'expr') { walkExpr(irRule.body.expr, irRule.area); return; }
-    for (const sk of irRule.body.skips) walkExpr(sk.condition, irRule.area);
-    for (const br of irRule.body.branches) {
-      if (br.patterns !== undefined) for (const p of br.patterns) walkPat(p);
-      if (br.condition !== undefined) walkExpr(br.condition, irRule.area);
-      walkOutcome(br.outcome, irRule.area);
-    }
-    if (irRule.body.otherwise !== undefined) walkOutcome(irRule.body.otherwise, irRule.area);
-  };
-
-  const walkEffect = (eff: IrEffect, defaultArea: string): void => {
-    if (eff.kind === 'assign_state' || eff.kind === 'assign_entity') { ensureType(eff.fieldType); walkExpr(eff.value, defaultArea); }
-    else if (eff.kind === 'if') {
-      walkExpr(eff.condition, defaultArea);
-      for (const e of eff.thenEffects) walkEffect(e, defaultArea);
-      if (eff.elseEffects !== undefined) for (const e of eff.elseEffects) walkEffect(e, defaultArea);
-    } else if (eff.kind === 'for_each') {
-      ensureType(eff.entityType);
-      if (eff.where !== undefined) walkExpr(eff.where, defaultArea);
-      for (const e of eff.effects) walkEffect(e, defaultArea);
-    }
-  };
-
-  for (const sf of irArea.stateFields) { ensureType(sf.type); walkExpr(sf.init, area.areaName); }
-  for (const inv of irArea.invariants) walkExpr(inv.expr, area.areaName);
-  for (const law of irArea.laws) {
-    for (const q of law.quantifiers) {
-      if (q.kind === 'vars') { ensureType(q.varType); if (q.permExpr !== undefined) walkExpr(q.permExpr, area.areaName); }
-      else { if (q.args !== undefined) for (const a of q.args) ensureType(a.type); if (q.resultType !== undefined) ensureType(q.resultType); }
-    }
-    if (law.where !== undefined) walkExpr(law.where, area.areaName);
-    walkExpr(law.body, area.areaName);
-  }
-  for (const act of irArea.actions) {
-    for (const p of act.params) ensureType(p.type);
-    ensureType(act.returnType); ensureType(act.errorType);
-    for (const req of act.requires) walkExpr(req, area.areaName);
-    for (const pe of act.preEffects) {
-      if (pe.kind === 'create' || pe.kind === 'create_each') {
-        ensureType(pe.entityType);
-        if (pe.kind === 'create_each') { ensureType(pe.itemType); walkExpr(pe.iter, area.areaName); }
-        else if (pe.when !== undefined) walkExpr(pe.when, area.areaName);
-        for (const f of pe.fields) { ensureType(f.fieldType); walkExpr(f.value, area.areaName); }
-      } else if (pe.kind === 'let_expr') {
-        ensureType(pe.type); if (pe.declaredType !== undefined) ensureType(pe.declaredType);
-        walkExpr(pe.value, area.areaName);
-      } else if (pe.kind === 'choose') {
-        ensureType(pe.itemType); if (pe.declaredType !== undefined) ensureType(pe.declaredType);
-        if (pe.domain.kind === 'type') ensureType(pe.domain.domainType); else walkExpr(pe.domain.iter, area.areaName);
-        if (pe.where !== undefined) walkExpr(pe.where, area.areaName);
-      } else {
-        walkExpr(pe.condition, area.areaName); walkExpr(pe.errorExpr, area.areaName);
-      }
-    }
-    for (const eff of act.effects) walkEffect(eff, area.areaName);
-    if (act.returnExpr !== undefined) walkExpr(act.returnExpr, area.areaName);
-  }
+  walkLocalArea(irArea, area);
 
   let ruleCursor = 0;
+  let queryCursor = 0;
   let typeCursor = 0;
-  while (ruleCursor < rulesToEmit.length || typeCursor < orderedTypes.length) {
+  while (ruleCursor < rulesToEmit.length || queryCursor < queriesToEmit.length || typeCursor < orderedTypes.length) {
     while (ruleCursor < rulesToEmit.length) walkRule(rulesToEmit[ruleCursor++]!.irRule);
+    while (queryCursor < queriesToEmit.length) walkQuery(queriesToEmit[queryCursor++]!.irQuery);
     while (typeCursor < orderedTypes.length) {
       const td = orderedTypes[typeCursor++]!;
       ensureType(td.semType);
@@ -386,5 +299,5 @@ export function buildNameTables(area: AreaEnv, program: ProgramEnv, irArea: IrAr
     }
   }
 
-  return { tsNameByKey, orderedTypes, ruleFnByKey, isReaderByKey, rulesToEmit };
+  return { tsNameByKey, orderedTypes, ruleFnByKey, isReaderByKey, rulesToEmit, queriesToEmit };
 }

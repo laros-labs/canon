@@ -3,6 +3,128 @@ import { unwrapType, type SemType } from '../types.ts';
 import type { CompileContext } from './context.ts';
 import { resolveTypeNameTS, sanitizeIdent, typeKey } from './names.ts';
 
+export function collectReferencedEntityOrAtomParams(
+  t: SemType,
+  outEntities: Set<string>,
+  outAtoms: Set<string>,
+  visited = new Set<SemType>(),
+): void {
+  if (visited.has(t)) return;
+  visited.add(t);
+  switch (t.kind) {
+    case 'entity': outEntities.add(`${t.area}::${t.name}`); return;
+    case 'atom': outAtoms.add(`${t.area}::${t.name}`); return;
+    case 'refined_alias': collectReferencedEntityOrAtomParams(t.base, outEntities, outAtoms, visited); return;
+    case 'option':
+    case 'list':
+    case 'set':
+      collectReferencedEntityOrAtomParams(t.elem, outEntities, outAtoms, visited);
+      return;
+    case 'result':
+      collectReferencedEntityOrAtomParams(t.ok, outEntities, outAtoms, visited);
+      collectReferencedEntityOrAtomParams(t.err, outEntities, outAtoms, visited);
+      return;
+    case 'map':
+      collectReferencedEntityOrAtomParams(t.key, outEntities, outAtoms, visited);
+      collectReferencedEntityOrAtomParams(t.value, outEntities, outAtoms, visited);
+      return;
+    case 'record':
+      for (const ft of t.fields.values()) collectReferencedEntityOrAtomParams(ft, outEntities, outAtoms, visited);
+      return;
+    case 'tuple':
+      for (const el of t.elems) collectReferencedEntityOrAtomParams(el, outEntities, outAtoms, visited);
+      return;
+    case 'union':
+      for (const args of t.variants.values()) {
+        for (const at of args) collectReferencedEntityOrAtomParams(at, outEntities, outAtoms, visited);
+      }
+      return;
+    default: return;
+  }
+}
+
+export function collectMandatoryEntityOrAtomParams(
+  t: SemType,
+  outEntities: Set<string>,
+  outAtoms: Set<string>,
+  visited = new Set<SemType>(),
+): void {
+  if (visited.has(t)) return;
+  visited.add(t);
+  switch (t.kind) {
+    case 'entity': outEntities.add(`${t.area}::${t.name}`); return;
+    case 'atom': outAtoms.add(`${t.area}::${t.name}`); return;
+    case 'refined_alias': collectMandatoryEntityOrAtomParams(t.base, outEntities, outAtoms, visited); return;
+    case 'option':
+    case 'set':
+    case 'map':
+      return;
+    case 'list':
+      if ((t.lenBounds?.min ?? 0) > 0) collectMandatoryEntityOrAtomParams(t.elem, outEntities, outAtoms, visited);
+      return;
+    case 'record':
+      for (const ft of t.fields.values()) collectMandatoryEntityOrAtomParams(ft, outEntities, outAtoms, visited);
+      return;
+    case 'tuple':
+      for (const el of t.elems) collectMandatoryEntityOrAtomParams(el, outEntities, outAtoms, visited);
+      return;
+    case 'result': {
+      const okEnt = new Set<string>(), okAtom = new Set<string>();
+      collectMandatoryEntityOrAtomParams(t.ok, okEnt, okAtom, new Set(visited));
+      const errEnt = new Set<string>(), errAtom = new Set<string>();
+      collectMandatoryEntityOrAtomParams(t.err, errEnt, errAtom, new Set(visited));
+      for (const e of okEnt) if (errEnt.has(e)) outEntities.add(e);
+      for (const a of okAtom) if (errAtom.has(a)) outAtoms.add(a);
+      return;
+    }
+    case 'union': {
+      let first = true;
+      let interEnt = new Set<string>();
+      let interAtom = new Set<string>();
+      for (const args of t.variants.values()) {
+        const vEnt = new Set<string>(), vAtom = new Set<string>();
+        for (const at of args) collectMandatoryEntityOrAtomParams(at, vEnt, vAtom, new Set(visited));
+        if (first) {
+          interEnt = vEnt;
+          interAtom = vAtom;
+          first = false;
+        } else {
+          interEnt = new Set([...interEnt].filter((e) => vEnt.has(e)));
+          interAtom = new Set([...interAtom].filter((a) => vAtom.has(a)));
+        }
+      }
+      for (const e of interEnt) outEntities.add(e);
+      for (const a of interAtom) outAtoms.add(a);
+      return;
+    }
+    default: return;
+  }
+}
+
+export function entityAtomGuards(
+  t: SemType,
+  stateVar: string,
+  mandatoryOnly = false,
+  localAreaName?: string,
+): string[] {
+  const reqEntities = new Set<string>();
+  const reqAtoms = new Set<string>();
+  if (mandatoryOnly) collectMandatoryEntityOrAtomParams(t, reqEntities, reqAtoms);
+  else collectReferencedEntityOrAtomParams(t, reqEntities, reqAtoms);
+  const guards: string[] = [];
+  for (const key of reqEntities) {
+    const [aName, eName] = key.split('::') as [string, string];
+    const px = localAreaName !== undefined && aName !== localAreaName ? `imported.${aName}.` : '';
+    guards.push(`${stateVar}.${px}entities.${eName}.size > 0`);
+  }
+  for (const key of reqAtoms) {
+    const [aName, atName] = key.split('::') as [string, string];
+    const px = localAreaName !== undefined && aName !== localAreaName ? `imported.${aName}.` : '';
+    guards.push(`${stateVar}.${px}atoms.${atName}.length > 0`);
+  }
+  return guards;
+}
+
 function ctxAreaFallback(targetKey: string): string {
   const idx = targetKey.indexOf('::');
   return idx >= 0 ? targetKey.slice(0, idx) : '';

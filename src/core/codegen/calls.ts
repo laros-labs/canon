@@ -23,10 +23,11 @@ export function compileCallIrExpr(
     case 'binds_fn':
       return `((() => { throw new Error('External binds fn "${t.name}" requires TypeScript bindings'); })() as ${resolveTypeNameTS(expr.type, ctx)})`;
     case 'rule':
-    case 'grid': {
+    case 'grid':
+    case 'query': {
       const fnKey = callableKey(t.area ?? ctx.area.areaName, t.name);
       const fnName = ctx.ruleFnByKey.get(fnKey) ?? `fn_${sanitizeIdent(t.name)}`;
-      const isReader = ctx.isReaderByKey.get(fnKey) ?? t.isStateReader;
+      const isReader = t.kind === 'query' ? true : (ctx.isReaderByKey.get(fnKey) ?? t.isStateReader);
       const argCodes = expr.args.map((a) => compileExpr(a, ctx));
       const fullArgs = isReader ? [ctx.ctxVar, ...argCodes] : argCodes;
       return `${fnName}(${fullArgs.join(', ')})`;
@@ -40,8 +41,6 @@ export function compileCallIrExpr(
     }
     case 'builtin':
       return compileBuiltin(t.name, expr.args, expr.type, ctx);
-    case 'query':
-      return `(() => { throw new Error('Query ${t.name} pending codegen'); })()`;
     case 'unresolved':
       return `(() => { throw new Error('Unresolved call ${t.name}'); })()`;
   }

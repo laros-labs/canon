@@ -52,13 +52,14 @@ export type CanonValue =
   | { readonly kind: 'opaque'; readonly typeLabel: string };
 
 export type StateReaderHooks = {
-  readonly readStateField: (fieldName: string) => CanonValue;
+  readonly readStateField: (fieldName: string, areaName?: string) => CanonValue;
   readonly readEntityField: (
     handle: { readonly entityKind: string; readonly id: number },
     fieldName: string,
+    areaName?: string,
   ) => CanonValue;
-  readonly instancesOf: (typeName: string) => readonly CanonValue[];
-  readonly isLive: (handle: { readonly entityKind: string; readonly id: number }) => boolean;
+  readonly instancesOf: (typeName: string, areaName?: string) => readonly CanonValue[];
+  readonly isLive: (handle: { readonly entityKind: string; readonly id: number }, areaName?: string) => boolean;
 };
 
 export class EvalAbortError extends Error {

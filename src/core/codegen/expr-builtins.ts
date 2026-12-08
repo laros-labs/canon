@@ -28,9 +28,9 @@ export function compileBuiltinCall(
     case 'err':
       return `err(${compileExpr(args[0]!, ctx)})`;
     case 'is_ok':
-      return `(${compileExpr(args[0]!, ctx)}).ok`;
+      return `$isOk(${compileExpr(args[0]!, ctx)})`;
     case 'is_err':
-      return `(!(${compileExpr(args[0]!, ctx)}).ok)`;
+      return `$isErr(${compileExpr(args[0]!, ctx)})`;
     case 'bottom':
     case 'top': {
       const lt = args[0] !== undefined ? unwrapType(args[0].type) : undefined;
@@ -110,17 +110,20 @@ export function compileBuiltinCall(
       const argT = unwrapType(args[0]!.type);
       const arg = compileExpr(args[0]!, ctx);
       if (argT.kind === 'entity') {
-        return `${ctx.ctxVar}.state.entities.${argT.name}.has(${arg})`;
+        const prefix = argT.area !== ctx.area.areaName ? `imported.${argT.area}.` : '';
+        return `${ctx.ctxVar}.state.${prefix}entities.${argT.name}.has(${arg})`;
       }
       return 'false';
     }
     case 'instances': {
       const u = args[0] !== undefined ? unwrapType(args[0].type) : undefined;
       if (u?.kind === 'entity') {
-        return `canonSort([...${ctx.ctxVar}.state.entities.${u.name}.keys()], compareHandles)`;
+        const prefix = u.area !== ctx.area.areaName ? `imported.${u.area}.` : '';
+        return `canonSort([...${ctx.ctxVar}.state.${prefix}entities.${u.name}.keys()], compareHandles)`;
       }
       if (u?.kind === 'atom') {
-        return `${ctx.ctxVar}.state.atoms.${u.name}`;
+        const prefix = u.area !== ctx.area.areaName ? `imported.${u.area}.` : '';
+        return `${ctx.ctxVar}.state.${prefix}atoms.${u.name}`;
       }
       return '([] as readonly never[])';
     }

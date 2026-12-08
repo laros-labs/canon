@@ -32,6 +32,7 @@ export interface CompileContext {
   readonly varTypes: Map<string, SemType>;
   readonly nextCtxVar?: string;
   readonly memVar?: string;
+  readonly readEntityFn?: string;
   readonly selfType?: SemType;
   readonly temporalSlots: Map<IrExpr, number>;
   readonly tsNameByKey: ReadonlyMap<string, string>;
@@ -43,21 +44,25 @@ export interface CompileContext {
 export function cloneCompileCtx(
   ctx: CompileContext,
   overrides?: Partial<{
+    area: AreaEnv;
     ctxVar: string;
     vars: Map<string, string>;
     varTypes: Map<string, SemType>;
+    nextCtxVar: string | undefined;
     memVar: string;
+    readEntityFn: string | undefined;
     selfType: SemType | undefined;
   }>,
 ): CompileContext {
   return {
-    area: ctx.area,
+    area: overrides?.area ?? ctx.area,
     program: ctx.program,
     ctxVar: overrides?.ctxVar ?? ctx.ctxVar,
     vars: overrides?.vars ?? new Map(ctx.vars),
     varTypes: overrides?.varTypes ?? new Map(ctx.varTypes),
-    nextCtxVar: ctx.nextCtxVar,
+    nextCtxVar: overrides !== undefined && 'nextCtxVar' in overrides ? overrides.nextCtxVar : ctx.nextCtxVar,
     memVar: overrides?.memVar ?? ctx.memVar,
+    readEntityFn: overrides !== undefined && 'readEntityFn' in overrides ? overrides.readEntityFn : ctx.readEntityFn,
     selfType: overrides !== undefined && 'selfType' in overrides ? overrides.selfType : ctx.selfType,
     temporalSlots: ctx.temporalSlots,
     tsNameByKey: ctx.tsNameByKey,

@@ -16,7 +16,11 @@ import {
   type TentativeInstance,
 } from './types.ts';
 
-export function cloneRuntimeState(s: RuntimeState, cloneAtomFields = false): RuntimeState {
+export function cloneRuntimeState(
+  s: RuntimeState,
+  cloneAtomFields = false,
+  cloneImported = false,
+): RuntimeState {
   const entities = new Map<string, RuntimeEntityPool>();
   for (const [k, pool] of s.entities) {
     const live = new Map<number, Map<string, CanonValue>>();
@@ -26,7 +30,19 @@ export function cloneRuntimeState(s: RuntimeState, cloneAtomFields = false): Run
   const atomFields = cloneAtomFields
     ? new Map([...s.atomFields].map(([k, rows]) => [k, new Map(rows)]))
     : s.atomFields;
-  return { atoms: s.atoms, atomFields, entities, state: new Map(s.state) };
+  let imported = s.imported;
+  if (cloneImported && s.imported !== undefined) {
+    const nextImp = new Map<string, RuntimeState>();
+    for (const [k, dep] of s.imported) nextImp.set(k, cloneRuntimeState(dep, cloneAtomFields, true));
+    imported = nextImp;
+  }
+  return {
+    atoms: s.atoms,
+    atomFields,
+    entities,
+    state: new Map(s.state),
+    ...(imported !== undefined ? { imported } : {}),
+  };
 }
 
 const evalRefinementExpr: EvalRefinementExprFn = (expr, ownerArea, program, selfVal, stateReader) =>
@@ -44,13 +60,28 @@ export function checkValueMatchesType(
   return checkValueMatchesTypeWithEval(val, type, area, program, stateReader, state, evalRefinementExpr);
 }
 
-/** Initializes the runtime state for `area` by populating atom/entity pools and Core IR state initializers. */
+/** Initializes the runtime state for `area` by populating atom/entity pools, imported `reads` states, and Core IR initializers. */
 export function createRuntimeInitialState(
   area: AreaEnv,
   program: ProgramEnv,
+  providedImported?: ReadonlyMap<string, RuntimeState>,
 ): { readonly state: RuntimeState } | {
   readonly error: { code: 'E407'; message: string; span: Span; unresolvedHole?: true };
 } {
+  const importedMap = new Map<string, RuntimeState>();
+  if (area.transitiveReadsAreas.size > 0) {
+    for (const depArea of program.areaOrder) {
+      if (!area.transitiveReadsAreas.has(depArea.areaName)) continue;
+      const provided = providedImported?.get(depArea.areaName);
+      if (provided !== undefined) {
+        importedMap.set(depArea.areaName, provided);
+        continue;
+      }
+      const depInit = createRuntimeInitialState(depArea, program, importedMap);
+      if ('error' in depInit) return depInit;
+      importedMap.set(depArea.areaName, depInit.state);
+    }
+  }
   const atoms = new Map<string, readonly CanonValue[]>();
   const atomFields = new Map<string, Map<number, ReadonlyMap<string, CanonValue>>>();
   const entities = new Map<string, RuntimeEntityPool>();
@@ -138,7 +169,13 @@ export function createRuntimeInitialState(
     }
   }
 
-  const runtimeState: RuntimeState = { atoms, atomFields, entities, state: stateMap };
+  const runtimeState: RuntimeState = {
+    atoms,
+    atomFields,
+    entities,
+    state: stateMap,
+    ...(importedMap.size > 0 ? { imported: importedMap } : {}),
+  };
   const assumeRes = solveRuntimeAtomAssumes(runtimeState, irArea, area, program);
   if (!assumeRes.ok) {
     return {
@@ -199,7 +236,7 @@ export function evalIrCreateExpr(
   hooks: StateReaderHooks,
 ): { instance: TentativeInstance } | { error: string } {
   const pool = state.entities.get(entityName);
-  const tEntry = area.types.get(entityName);
+  const tEntry = area.types.get(entityName) ?? area.importedTypes.get(entityName);
   const entSem = tEntry !== undefined ? unwrapType(tEntry.semType) : undefined;
   if (pool === undefined || entSem === undefined || entSem.kind !== 'entity') {
     return { error: `Unknown entity "${entityName}" in create.` };

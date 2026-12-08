@@ -262,7 +262,8 @@ function enumerateQuantValues(
   const u = unwrapType(q.varType);
   let raw: readonly CanonValue[] | null = null;
   if (u.kind === 'entity') {
-    const pool = state.entities.get(u.name);
+    const ownerState = u.area === area.areaName ? state : state.imported?.get(u.area);
+    const pool = ownerState?.entities.get(u.name);
     raw = pool !== undefined ? [...pool.live.keys()].sort((a, b) => a - b).map((id) => ({ kind: 'handle', entityKind: u.name, id })) : [];
   } else if (u.kind === 'atom') {
     raw = state.atoms.get(u.name) ?? [];
@@ -282,7 +283,7 @@ function enumerateQuantValues(
 function checkSingleLaw(
   law: IrLaw, prevState: RuntimeState, nextState: RuntimeState, mem: ReadonlyMap<IrExpr, boolean>,
   irArea: IrArea, area: AreaEnv, program: ProgramEnv,
-  stepInfo?: { readonly actionName: string; readonly argVals: readonly CanonValue[]; readonly outcomeVal: CanonValue },
+  stepInfo?: { readonly callableKind: 'action' | 'query'; readonly actionArea: string; readonly actionName: string; readonly argVals: readonly CanonValue[]; readonly outcomeVal: CanonValue },
 ): boolean {
   const prevHooks = makeStateReaderHooks(prevState, area), nextHooks = makeStateReaderHooks(nextState, area);
   const evalLaw = makeLawEvaluator(prevState, nextState, nextHooks, mem);
@@ -298,9 +299,18 @@ function checkSingleLaw(
     }
     const q = law.quantifiers[qi]!;
     if (q.kind === 'step') {
-      if (stepInfo === undefined || (q.actionName !== undefined && q.actionName !== stepInfo.actionName)) return true;
+      if (stepInfo === undefined) return true;
+      let boundParams: readonly { readonly name: string }[] | undefined;
+      if (q.targets !== undefined) {
+        const hit = q.targets.find((t) => t.kind === stepInfo.callableKind && t.area === stepInfo.actionArea && t.name === stepInfo.actionName);
+        if (hit === undefined) return true;
+        boundParams = hit.params;
+      } else {
+        if (q.actionName !== undefined && (stepInfo.callableKind !== 'action' || q.actionName !== stepInfo.actionName)) return true;
+        boundParams = q.args;
+      }
       const saved = new Map(env);
-      if (q.args !== undefined) for (let i = 0; i < q.args.length; i++) env.set(q.args[i]!.name, stepInfo.argVals[i]!);
+      if (boundParams !== undefined) for (let i = 0; i < boundParams.length; i++) env.set(boundParams[i]!.name, stepInfo.argVals[i]!);
       if (q.resultVar !== undefined) env.set(q.resultVar, stepInfo.outcomeVal);
       const ok = runQuant(qi + 1);
       env.clear(); for (const [k, v] of saved) env.set(k, v);
@@ -367,13 +377,15 @@ export function checkStepExampleLaws(
   prevState: RuntimeState, nextState: RuntimeState, actionName: string, argVals: readonly CanonValue[],
   outcomeVal: CanonValue, nextMem: ReadonlyMap<IrExpr, boolean>, ex: IrExample,
   irArea: IrArea, area: AreaEnv, program: ProgramEnv,
+  callableKind: 'action' | 'query' = 'action',
+  actionArea = area.areaName,
 ): { readonly ok: true } | { readonly ok: false; readonly message: string } {
   const stRes = checkInvariantsAndStateLaws(nextState, nextMem, ex, irArea, area, program, `after step "${actionName}"`);
   if (!stRes.ok) return stRes;
   for (const law of irArea.laws) {
     if (law.mode !== 'reachable' || !law.hasStepQuantifier) continue;
     try {
-      if (!checkSingleLaw(law, prevState, nextState, nextMem, irArea, area, program, { actionName, argVals, outcomeVal })) {
+      if (!checkSingleLaw(law, prevState, nextState, nextMem, irArea, area, program, { callableKind, actionArea, actionName, argVals, outcomeVal })) {
         return { ok: false, message: `Example "${ex.name}" violates step law "${law.name}" after step "${actionName}".` };
       }
     } catch (err) {
