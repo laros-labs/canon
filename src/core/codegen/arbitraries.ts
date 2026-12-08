@@ -2,7 +2,7 @@ import { extractLinearIntBounds, needsBoxedOption } from '../ir/canonical.ts';
 import { lowerExpr } from '../ir/lower-expr.ts';
 import type { IrAction } from '../ir/types.ts';
 import { unwrapType, type SemType, type StringAlphabet } from '../types.ts';
-import { compileRecUnionArbitrary } from './arbitraries-rec.ts';
+import { compileRecRecordArbitrary, compileRecUnionArbitrary } from './arbitraries-rec.ts';
 import { cloneCompileCtx, compareFnExprForType, hasIdentUsage, type CompileContext, type LocalAtomInfo } from './context.ts';
 import { compileIrExpr } from './expr.ts';
 import { resolveTypeNameTS, sanitizeIdent, typeKey, type OrderedTypeEntry } from './names.ts';
@@ -255,6 +255,16 @@ export function compileTypeArbitrary(
       return fullArb;
     }
     case 'record': {
+      const recKey = t.name !== undefined ? typeKey(t.area ?? ctx.area.areaName, t.name) : undefined;
+      if (recKey !== undefined) {
+        const bound = recBindings?.get(recKey);
+        if (bound !== undefined) return bound;
+        if (t.isRec) {
+          return compileRecRecordArbitrary(t, ctx, sVar, (sub, c, sv, rb) =>
+            compileTypeArbitrary(sub, c, sv, rb),
+          );
+        }
+      }
       const entries = [...t.fields.entries()]
         .map(([fn, ft]) => `${fn}: ${rec(ft)}`)
         .join(', ');

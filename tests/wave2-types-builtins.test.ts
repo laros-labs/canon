@@ -108,6 +108,11 @@ rec type Expr depth 2 =
   | neg(Expr)
   | add(Expr, Expr)
 
+rec record FolderNode depth 2 {
+  label: String(len: 1..4)
+  child: FolderNode?
+}
+
 rule either_int(x: Either<Int, Bool>) -> Int because "Pattern matches monomorphized union." = match x {
   | left(let n) => n
   | right(let b) => if b then 1 else 0
@@ -157,6 +162,7 @@ example "check_6d" because "Verifies rec AST, tuples, and cross-area monomorphiz
         box_sum: (b: { readonly item: readonly [bigint, bigint] }) => bigint;
         arbitraries: {
           Expr: () => fc.Arbitrary<unknown>;
+          FolderNode: () => fc.Arbitrary<{ readonly label: string; readonly child: unknown }>;
           Token: () => fc.Arbitrary<string>;
         };
       };
@@ -184,6 +190,12 @@ example "check_6d" because "Verifies rec AST, tuples, and cross-area monomorphiz
       }
       const tokens = fc.sample(mod.arbitraries.Token(), { numRuns: 5, seed: 3 });
       expect(tokens.every((t) => typeof t === 'string' && t.startsWith('Token#'))).toBe(true);
+      const folders = fc.sample(mod.arbitraries.FolderNode(), { numRuns: 15, seed: 11 });
+      const folderDepth = (n: { child: unknown } | null): number =>
+        n === null ? 0 : 1 + folderDepth(n.child as { child: unknown } | null);
+      for (const f of folders) {
+        expect(folderDepth(f)).toBeLessThanOrEqual(3);
+      }
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
     }

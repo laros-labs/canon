@@ -1,6 +1,12 @@
+import { needsBoxedOption } from '../ir/canonical.ts';
 import { unwrapType, type SemType } from '../types.ts';
 import type { CompileContext } from './context.ts';
-import { sanitizeIdent, typeKey } from './names.ts';
+import { resolveTypeNameTS, sanitizeIdent, typeKey } from './names.ts';
+
+function ctxAreaFallback(targetKey: string): string {
+  const idx = targetKey.indexOf('::');
+  return idx >= 0 ? targetKey.slice(0, idx) : '';
+}
 
 function typeReferencesKey(
   t: SemType,
@@ -31,6 +37,7 @@ function typeReferencesKey(
     case 'tuple':
       return u.elems.some((e) => typeReferencesKey(e, targetKey, visited));
     case 'record':
+      if (u.name !== undefined && typeKey(u.area ?? ctxAreaFallback(targetKey), u.name) === targetKey) return true;
       for (const ft of u.fields.values()) {
         if (typeReferencesKey(ft, targetKey, visited)) return true;
       }
@@ -88,4 +95,69 @@ export function compileRecUnionArbitrary(
   };
 
   return `((() => { const _rec = (d: number): fc.Arbitrary<${tsName}> => { if (d <= 0) return ${pickExpr(leafList)}; return ${pickExpr(allBranches)}; }; return _rec(${maxDepth}); })())`;
+}
+
+function compileLeafRecField(
+  t: SemType,
+  selfKey: string,
+  ctx: CompileContext,
+  stateVar: string,
+  compileArb: CompileArbFn,
+): string {
+  if (!typeReferencesKey(t, selfKey)) return compileArb(t, ctx, stateVar);
+  const u = unwrapType(t);
+  switch (u.kind) {
+    case 'option': {
+      const fallback = needsBoxedOption(u.elem)
+        ? `canonNone<${resolveTypeNameTS(u.elem, ctx)}>()`
+        : `(null as ${resolveTypeNameTS(t, ctx)})`;
+      return `fc.constant(${fallback})`;
+    }
+    case 'list':
+      if ((u.lenBounds?.min ?? 0) === 0) {
+        return `fc.constant([] as readonly (${resolveTypeNameTS(u.elem, ctx)})[])`;
+      }
+      return `fc.array(${compileLeafRecField(u.elem, selfKey, ctx, stateVar, compileArb)}, { minLength: ${u.lenBounds!.min}, maxLength: ${Math.max(u.lenBounds!.min, u.lenBounds!.max)} })`;
+    case 'set':
+    case 'map':
+      return `fc.constant([] as ${resolveTypeNameTS(t, ctx)})`;
+    case 'result': {
+      const okTs = resolveTypeNameTS(u.ok, ctx);
+      const errTs = resolveTypeNameTS(u.err, ctx);
+      if (!typeReferencesKey(u.ok, selfKey)) {
+        return `${compileArb(u.ok, ctx, stateVar)}.map((v) => ok<${okTs}, ${errTs}>(v))`;
+      }
+      return `${compileLeafRecField(u.err, selfKey, ctx, stateVar, compileArb)}.map((e) => err<${errTs}, ${okTs}>(e))`;
+    }
+    case 'tuple':
+      return `fc.tuple(${u.elems.map((e) => compileLeafRecField(e, selfKey, ctx, stateVar, compileArb)).join(', ')})`;
+    case 'record': {
+      const entries = [...u.fields.entries()]
+        .map(([fn, ft]) => `${fn}: ${compileLeafRecField(ft, selfKey, ctx, stateVar, compileArb)}`)
+        .join(', ');
+      return `fc.record({ ${entries} })`;
+    }
+    default:
+      return `fc.constant(null as never)`;
+  }
+}
+
+/** Compiles a depth-bounded fast-check arbitrary for a `rec record ... depth N` type. */
+export function compileRecRecordArbitrary(
+  t: Extract<SemType, { kind: 'record' }>,
+  ctx: CompileContext,
+  stateVar: string,
+  compileArb: CompileArbFn,
+): string {
+  const selfKey = typeKey(t.area ?? ctx.area.areaName, t.name ?? '');
+  const tsName = resolveTypeNameTS(t, ctx);
+  const maxDepth = Math.max(0, t.maxDepth ?? 4);
+  const recMap = new Map<string, string>([[selfKey, '_rec(d - 1)']]);
+  const recEntries = [...t.fields.entries()]
+    .map(([fn, ft]) => `${fn}: ${compileArb(ft, ctx, stateVar, recMap)}`)
+    .join(', ');
+  const leafEntries = [...t.fields.entries()]
+    .map(([fn, ft]) => `${fn}: ${compileLeafRecField(ft, selfKey, ctx, stateVar, compileArb)}`)
+    .join(', ');
+  return `((() => { const _rec = (d: number): fc.Arbitrary<${tsName}> => { if (d <= 0) return fc.record({ ${leafEntries} }); return fc.record({ ${recEntries} }); }; return _rec(${maxDepth}); })())`;
 }
