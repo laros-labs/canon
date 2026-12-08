@@ -497,4 +497,21 @@ enum Status = pending | finished
       { numRuns: 30, seed: 20261207 },
     );
   });
+
+  test('canon test dogfoods repo specs, twin adapters, concurrency, and witnesses cleanly', () => {
+    const res = Bun.spawnSync({
+      cmd: [
+        process.execPath,
+        join(ROOT, 'src/cli/bin.ts'),
+        'test',
+        '--concurrency',
+        '--replay-witnesses',
+        'tests/witnesses',
+        '--json',
+      ],
+      cwd: ROOT,
+    });
+    expect(res.exitCode).toBe(0);
+    expect(JSON.parse(res.stdout.toString())).toEqual([]);
+  });
 });

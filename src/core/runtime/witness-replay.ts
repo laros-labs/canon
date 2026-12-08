@@ -106,16 +106,49 @@ function reviveEntityPoolMap(
   return out;
 }
 
+function reviveImportedStates(
+  baseImported: Readonly<Record<string, unknown>> | undefined,
+  rawImported: Readonly<Record<string, unknown>> | undefined,
+): Readonly<Record<string, unknown>> | undefined {
+  if (rawImported === undefined) return baseImported;
+  const out: Record<string, unknown> = { ...(baseImported ?? {}) };
+  for (const [depName, rawVal] of Object.entries(rawImported)) {
+    if (rawVal === null || typeof rawVal !== 'object' || Array.isArray(rawVal)) {
+      out[depName] = deserializeCanonJsonValue(rawVal);
+      continue;
+    }
+    const rawDep = rawVal as Record<string, unknown>;
+    const baseDep = (out[depName] !== null && typeof out[depName] === 'object' ? out[depName] : {}) as Record<string, unknown>;
+    const baseEntities = (baseDep['entities'] ?? {}) as Readonly<Record<string, ReadonlyMap<EntityHandle, unknown>>>;
+    const baseAtomFields = (baseDep['atomFields'] ?? {}) as Readonly<Record<string, ReadonlyMap<EntityHandle, unknown>>>;
+    const baseState = (baseDep['state'] ?? {}) as Readonly<Record<string, unknown>>;
+    const rawEntities = rawDep['entities'] as Readonly<Record<string, Readonly<Record<string, unknown>>>> | undefined;
+    const rawAtomFields = rawDep['atomFields'] as Readonly<Record<string, Readonly<Record<string, unknown>>>> | undefined;
+    const rawState = rawDep['state'] as Readonly<Record<string, unknown>> | undefined;
+    out[depName] = {
+      ...baseDep,
+      ...(rawDep['atoms'] !== undefined ? { atoms: deserializeCanonJsonValue(rawDep['atoms']) } : {}),
+      atomFields: reviveEntityPoolMap(baseAtomFields, rawAtomFields),
+      entities: reviveEntityPoolMap(baseEntities, rawEntities),
+      state: rawState !== undefined ? { ...baseState, ...(deserializeCanonJsonValue(rawState) as Record<string, unknown>) } : baseState,
+    };
+  }
+  return out;
+}
+
 function buildInitialTraceState(trace: CanonicalTrace, oracle: OracleModuleLike): {
   readonly state: OracleStateLike;
   readonly usesCustomInitialState: boolean;
 } {
-  const revivedImported =
-    trace.imported !== undefined
-      ? (deserializeCanonJsonValue(trace.imported) as Readonly<Record<string, unknown>>)
-      : undefined;
-  let state = oracle.createInitialState(trace.bounds, revivedImported);
+  let state = oracle.createInitialState(trace.bounds);
   let usesCustomInitialState = false;
+  if (trace.imported !== undefined) {
+    state = {
+      ...state,
+      imported: reviveImportedStates(state.imported, trace.imported),
+    };
+    usesCustomInitialState = true;
+  }
 
   if (trace.atomFields !== undefined && state.atomFields !== undefined) {
     state = {

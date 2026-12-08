@@ -57,11 +57,18 @@ export function isLawForAdapter(law: IrLaw, bound: LoadedBoundAdapter): boolean 
 
 /** Samples up to `count` values from `arb`, returning `[]` if an empty-pool guard throws. */
 export function safeSample<T>(arb: fc.Arbitrary<T>, numRuns: number, seed = 42): T[] {
+  const out: T[] = [];
   try {
-    return fc.sample(arb, { numRuns, seed });
+    fc.assert(
+      fc.property(arb, (v) => {
+        out.push(v);
+      }),
+      { numRuns, seed, maxSkipsPerRun: 50 },
+    );
   } catch {
-    return [];
+    return out.slice(0, numRuns);
   }
+  return out.slice(0, numRuns);
 }
 
 /** Checks whether `oracle` exposes at least one action permitted under `allowEnv`. */
@@ -92,8 +99,9 @@ export function synthesizeReachableStates(
       s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
       return s;
     };
-    for (let i = 0; i < worlds.length && stepped.length < count; i++) {
-      let cur = worlds[i]!;
+    const trajectories = Math.max(worlds.length, Math.min(count, 4));
+    for (let i = 0; i < trajectories && stepped.length < count; i++) {
+      let cur = worlds[i % worlds.length]!;
       const steps = (nextRand() % maxSteps) + 1;
       for (let st = 0; st < steps; st++) {
         const tpl = buildFullPoolTemplateState(cur);

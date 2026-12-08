@@ -1,0 +1,28 @@
+{
+  "area": "canon_core",
+  "steps": [
+    {
+      "action": "register_emitter",
+      "args": { "id": "TargetName#1", "aliases": ["TargetName#2"] }
+    },
+    {
+      "query": "lookup_registered_target",
+      "args": { "name": "TargetName#2" },
+      "expectedOutcome": { "query": "lookup_registered_target", "result": "RegisteredEmitter#1" }
+    },
+    {
+      "action": "override_emitter",
+      "args": { "existing": "RegisteredEmitter#1", "aliases": ["TargetName#3"] }
+    },
+    {
+      "query": "lookup_registered_target",
+      "args": { "name": "TargetName#2" },
+      "expectedOutcome": { "query": "lookup_registered_target", "result": null }
+    },
+    {
+      "query": "lookup_registered_target",
+      "args": { "name": "TargetName#3" },
+      "expectedOutcome": { "query": "lookup_registered_target", "result": "RegisteredEmitter#1" }
+    }
+  ]
+}

@@ -80,14 +80,19 @@ export function emitPureAndAnyLawEvaluators(
           let statesVar = 'states';
           if (stateVarCount > 1) {
             statesVar = nextTmp(baseCtx, '_anyStates');
-            inner.push(`${indent}const ${statesVar} = states.length <= 16 ? states : (() => {`);
-            inner.push(`${indent}  const _cap = Math.min(states.length, Math.max(4, Math.ceil(Math.pow(Math.max(16, _numRuns * 4), 1 / ${stateVarCount}))));`);
-            inner.push(`${indent}  const _picked: AreaOracleState[] = [states[0]!];`);
+            inner.push(`${indent}const ${statesVar} = (() => {`);
+            inner.push(`${indent}  const _uniq = Array.from(new Set(states));`);
+            inner.push(`${indent}  const _cap = Math.min(_uniq.length, Math.max(4, Math.ceil(Math.pow(Math.max(16, _numRuns * 4), 1 / ${stateVarCount}))));`);
+            inner.push(`${indent}  if (_uniq.length <= _cap) return _uniq;`);
+            inner.push(`${indent}  const _picked: AreaOracleState[] = [_uniq[0]!];`);
             inner.push(`${indent}  let _s = (_seed >>> 0) || 1;`);
-            inner.push(`${indent}  while (_picked.length < _cap) {`);
+            inner.push(`${indent}  for (let _tries = 0; _picked.length < _cap && _tries < _uniq.length * 4; _tries++) {`);
             inner.push(`${indent}    _s = (Math.imul(_s, 1664525) + 1013904223) >>> 0;`);
-            inner.push(`${indent}    const _cand = states[_s % states.length]!;`);
+            inner.push(`${indent}    const _cand = _uniq[_s % _uniq.length]!;`);
             inner.push(`${indent}    if (!_picked.includes(_cand)) _picked.push(_cand);`);
+            inner.push(`${indent}  }`);
+            inner.push(`${indent}  for (let _i = 0; _picked.length < _cap && _i < _uniq.length; _i++) {`);
+            inner.push(`${indent}    if (!_picked.includes(_uniq[_i]!)) _picked.push(_uniq[_i]!);`);
             inner.push(`${indent}  }`);
             inner.push(`${indent}  return _picked;`);
             inner.push(`${indent}})();`);

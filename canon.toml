@@ -18,3 +18,13 @@ banned_calls = [
 
 [hygiene]
 max_code_lines = 400
+
+[verification]
+fc_runs = 30
+fc_max_steps = 12
+max_parallel_slots = 2
+
+[verification.adapters.cli_workspace]
+fc_runs = 600
+fc_max_steps = 16
+concurrency_trials = 2

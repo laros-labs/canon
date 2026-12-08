@@ -3,8 +3,13 @@ canon 0.6
 area canon_targets
   owns code "src/targets/"
   imports only canon_core
+  binds fn profile_self_clone_pct(seed: BoundedSeed) -> Int = "../tests/dogfood-adapters/targets-binds.ts"::profileSelfClonePct
 
 use canon_core::DiagnosticSeverity
+
+type BoundedSeed = Int where self >= 1 and self <= 8
+
+enum AdapterCapVerdict = capability_ok | missing_capability_e510
 
 -- Phase 5. TypeScript target capability, boundaries, and source analysis (DESIGN §8.0).
 enum BoundaryDiagnostic = boundary_ok | area_violation_e504 | enum_branch_e505 | sibling_violation_e511 | restricted_pkg_e512 | banned_call_e513
@@ -110,6 +115,50 @@ rule schema_diagnostic(verdict: SchemaCheckResult) -> Option<String>
 rule added_code_surface(base: CodeSurface, head: CodeSurface) -> CodeSurface
   because "The TypeScript code-surface diff reports newly introduced names per file and declaration category."
   = CodeSurface { exports: head.exports diff base.exports, types: head.types diff base.types, tables: head.tables diff base.tables }
+
+rule has_any_symbol<T>(xs: Set<T>) -> Bool
+  because "Generic set emptiness helper used across target code surface sets."
+  = not is_empty(xs)
+
+rule combined_severity(a: DiagnosticSeverity, b: DiagnosticSeverity) -> DiagnosticSeverity
+  because "Lattice join combines two diagnostic severities to the more severe level."
+  = join_of({a, b}, a)
+
+rule transitive_imports(roots: Set<String>, direct: Map<String, Set<String>>) -> Set<String>
+  because "Computes transitive area imports via relational closure over direct edges."
+  = closure(a in roots: unwrap_or(get(direct, a), {}))
+
+grid adapter_capability_verdict(needs_project: Bool, has_project: Bool, needs_hydrate: Bool, has_hydrate: Bool) -> AdapterCapVerdict
+  because "Adapters lacking project() for multi-create/hydrate checks or hydrate() for concurrency/replay fail with E510."
+{
+  | needs_project | has_project | needs_hydrate | has_hydrate | => verdict                 |
+  | true          | false       | _             | _           | => missing_capability_e510 |
+  | true          | true        | true          | false       | => missing_capability_e510 |
+  | false         | _           | true          | false       | => missing_capability_e510 |
+  | false         | _           | false         | _           | => capability_ok           |
+  | true          | true        | false         | _           | => capability_ok           |
+  | false         | _           | true          | true        | => capability_ok           |
+  | true          | true        | true          | true        | => capability_ok           |
+}
+
+law ast_skeleton_identifies_renamed_clone [pure]
+  because "The TypeScript AST skeleton profiler detects renamed identical functions with 100 percent similarity."
+{
+  for any seed: BoundedSeed:
+    profile_self_clone_pct(seed) == 100
+}
+
+example "v0.6 generic helpers, lattice join, transitive closure, and capability grid"
+  because "Polymorphic rules, lattice join, closure, and E510 capability grids compute exact results."
+{
+  given g = map_of(["cli" -> {"targets"}, "targets" -> {"core"}, "core" -> {}])
+  let empty_syms: Set<String> = {}
+  expect transitive_imports({"cli"}, g) == {"core", "targets"}
+  expect combined_severity(warning, error) == error
+  expect has_any_symbol({"canon_core"}) and not has_any_symbol(empty_syms)
+  expect adapter_capability_verdict(true, false, false, true) == missing_capability_e510
+  expect adapter_capability_verdict(true, true, true, true) == capability_ok
+}
 
 example "target boundary grids isolate shadowed locals, generated files, and severities"
   because "Boundary checks fail loudly while shadowed locals and generated oracle outputs stay exempt."

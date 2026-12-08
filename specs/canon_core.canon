@@ -2,6 +2,16 @@ canon 0.6
 
 area canon_core
   owns code "src/core/"
+  binds schema CheckOutcome = "../tests/dogfood-adapters/schemas.ts"::CheckOutcomeSchema
+  binds fn to_posix_path(raw: String) -> String = "../src/core/paths.ts"::toPosixPath
+  binds fn snake_to_camel(raw: String) -> String = "../src/core/config-codec.ts"::snakeToCamel
+  binds fn valid_decision_id(raw: String) -> Bool = "../src/core/hook.ts"::isValidDecisionId
+  binds fn resolve_wire_field(canon_field: String, spec: WireFieldSpec) -> String = "../tests/dogfood-adapters/core-binds.ts"::resolveWireFieldCamel with {
+    field_case: "camel",
+    option: "undefined",
+  }
+  binds adapter emitter_registry = "../tests/dogfood-adapters/core-adapters.ts"::emitterRegistryAdapter
+  binds adapter target_registry = "../tests/dogfood-adapters/core-adapters.ts"::targetRegistryAdapter
 
 lattice DiagnosticSeverity = warning < error
 
@@ -40,6 +50,13 @@ enum HookUnlockState = locked | unlocked | malformed_decision_id
 enum HookDecision = allow_tool | block_spec_locked | block_no_verify | block_invalid_input
 
 enum EmitterError = id_conflicts_with_alias | already_registered | alias_taken_by_other
+
+enum HandleVerifyOutcome = handles_ok | mismatch_e509
+
+record WireFieldSpec {
+  field_case: String
+  override_name: Option<String>
+}
 
 atom TargetName bound 3
 
@@ -179,7 +196,35 @@ rule is_registered_alias(name: TargetName) -> Bool
   because "Checks whether a target alias is currently mapped by any registered emitter."
   = exists(e in instances(RegisteredEmitter): name in e.aliases)
 
-action register_emitter(id: TargetName, aliases: Set<TargetName>) -> RegisteredEmitter ! EmitterError
+query lookup_registered_target(name: TargetName) -> Option<RegisteredEmitter>
+  because "Resolves an emitter entity matching either primary ID or registered alias without mutating registry state."
+{
+  return first([e for e in instances(RegisteredEmitter) where e.target_id == name or name in e.aliases])
+}
+
+grid handle_create_verdict(is_refused: Bool, has_creates: Bool, exact_queue_match: Bool) -> HandleVerifyOutcome
+  because "Post-step handle verification rejects any created() calls on refused outcomes and mismatched creation queues with E509."
+{
+  | is_refused | has_creates | exact_queue_match | => verdict       |
+  | true       | true        | _                 | => mismatch_e509 |
+  | true       | false       | _                 | => handles_ok    |
+  | false      | _           | false             | => mismatch_e509 |
+  | false      | _           | true              | => handles_ok    |
+}
+
+check check_alias_conflicts(self_id: TargetName, effective_aliases: Set<TargetName>) ! EmitterError
+  because "Rejects overrides or updates whose effective aliases overlap another registered emitter's ID or alias set."
+{
+  refuse when exists(other in instances(RegisteredEmitter): other.target_id != self_id and (other.target_id in effective_aliases or not is_empty(other.aliases inter effective_aliases))) => alias_taken_by_other
+}
+
+effect assign_emitter_aliases(existing: RegisteredEmitter, effective_aliases: Set<TargetName>)
+  because "Commits a collision-free alias set onto a registered emitter entity."
+{
+  existing.aliases := effective_aliases
+}
+
+@registry_op action register_emitter(id: TargetName, aliases: Set<TargetName>) -> RegisteredEmitter ! EmitterError
   because "Registers the target and its distinct aliases together after checking every name for collisions."
 {
   let effective_aliases = aliases diff {id}
@@ -189,16 +234,16 @@ action register_emitter(id: TargetName, aliases: Set<TargetName>) -> RegisteredE
   }
   refuse when exists(e in instances(RegisteredEmitter): e != entry and id in e.aliases) => id_conflicts_with_alias
   refuse when exists(e in instances(RegisteredEmitter): e != entry and e.target_id == id) => already_registered
-  refuse when exists(e in instances(RegisteredEmitter): e != entry and (e.target_id in effective_aliases or not is_empty(e.aliases inter effective_aliases))) => alias_taken_by_other
+  check check_alias_conflicts(id, effective_aliases)
   return entry
 }
 
-action override_emitter(existing: RegisteredEmitter, aliases: Set<TargetName>) ! EmitterError
+@registry_op action override_emitter(existing: RegisteredEmitter, aliases: Set<TargetName>) ! EmitterError
   because "Replacing an existing emitter retains its ID and replaces its entire alias set after checking every alias for collisions."
 {
   let effective_aliases = aliases diff {existing.target_id}
-  refuse when exists(other in instances(RegisteredEmitter): other != existing and (other.target_id in effective_aliases or not is_empty(other.aliases inter effective_aliases))) => alias_taken_by_other
-  existing.aliases := effective_aliases
+  check check_alias_conflicts(existing.target_id, effective_aliases)
+  effect assign_emitter_aliases(existing, effective_aliases)
 }
 
 invariant unique_emitter_ids
@@ -225,6 +270,40 @@ law refused_registration_preserves_registry [reachable]
 {
   for any step -> res:
     is_err(res) implies @registry_unchanged: unchanged_all
+}
+
+law registry_ops_bound_ok [reachable on @registry_op]
+  because "Registry operations never allocate past the bounded emitter pool."
+{
+  for any step:
+    size(instances(RegisteredEmitter)) <= 3
+}
+
+law posix_path_no_backslashes [pure]
+  because "POSIX path normalization strips backslashes and is idempotent."
+{
+  for any raw: String:
+    not contains(to_posix_path(raw), "\\") and to_posix_path(to_posix_path(raw)) == to_posix_path(raw)
+}
+
+law wire_field_override_takes_precedence [pure]
+  because "Explicit field overrides take precedence over snake-to-camel conversion in CodecOptions."
+{
+  for any canon_field: String, override_name: String:
+    resolve_wire_field(canon_field, WireFieldSpec { field_case: "camel", override_name: some(override_name) }) == override_name
+}
+
+law decision_id_and_camel_pure [pure]
+  because "Decision ID checks and snake_to_camel conversions behave deterministically on canonical inputs."
+{
+  valid_decision_id("ADR-007") and not valid_decision_id("bad id!") and snake_to_camel("max_code_lines") == "maxCodeLines"
+}
+
+law registry_lookup_agreement [any]
+  because "Any two registry states with identical ID and alias membership agree on whether lookup_registered_target succeeds."
+{
+  for any s1, s2: state, t: TargetName:
+    (at(s1, is_registered_id(t)) == at(s2, is_registered_id(t)) and at(s1, is_registered_alias(t)) == at(s2, is_registered_alias(t))) implies ((at(s1, lookup_registered_target(t)) != none) == (at(s2, lookup_registered_target(t)) != none))
 }
 
 example "register_emitter rejects id colliding with existing alias and override replaces safely"
@@ -303,4 +382,7 @@ example "pre-tool hook still blocks --no-verify when spec lock is unlocked"
   expect pre_tool_hook_policy(edit_tool, unlocked, true, false) == allow_tool
   expect pre_tool_hook_policy(bash_tool, unlocked, false, true) == block_no_verify
   expect pre_tool_hook_policy(edit_tool, malformed_decision_id, false, false) == block_invalid_input
+  expect handle_create_verdict(true, true, true) == mismatch_e509
+  expect handle_create_verdict(true, false, false) == handles_ok
+  expect handle_create_verdict(false, true, true) == handles_ok
 }

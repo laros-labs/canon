@@ -216,7 +216,7 @@ function isPairSequentiallyFeasible(
       return false;
     }
   };
-  return tryOne(c1, c2) || tryOne(c2, c1);
+  return tryOne(c1, c2) && tryOne(c2, c1);
 }
 
 function buildTrialPairs(
