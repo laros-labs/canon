@@ -7,7 +7,11 @@ import {
   type CheckOptions,
   type ProgramEnv,
 } from './env.ts';
-import { checkCrossAreaQualifiedTypeRefs } from './resolver/cross-area.ts';
+import {
+  allEntitiesAllowedInArea,
+  checkCrossAreaQualifiedTypeRefs,
+  detectReadsCycles,
+} from './resolver/cross-area.ts';
 import { collectAreaCrossRefs } from './resolver/cross-refs.ts';
 import { checkGenericExpandingCycles, checkRecTypes } from './resolver/generics.ts';
 import { checkAreaRulesAndPurity } from './resolver/purity.ts';
@@ -63,6 +67,7 @@ export function resolveProgram(
     }
 
     let importsOnly: Set<string> | null = null;
+    const readsAreas = new Set<string>();
     const ownsEnums = new Set<string>();
     const bindsSchemaTargets = new Set<string>();
     const adapters = new Map<string, Span>();
@@ -90,6 +95,16 @@ export function resolveProgram(
             );
           } else {
             importsOnly.add(a.name);
+          }
+        }
+      } else if (c.kind === 'reads') {
+        for (const a of c.areas) {
+          if (a.name === areaName) {
+            addDiag(diags, 'E229', file, a.span, `Area "${areaName}" cannot declare "reads" on itself.`, { area: areaName });
+          } else if (readsAreas.has(a.name)) {
+            addDiag(diags, 'E202', file, a.span, `Duplicate area "${a.name}" in "reads".`, { area: areaName });
+          } else {
+            readsAreas.add(a.name);
           }
         }
       } else if (c.kind === 'owns_enum') {
@@ -128,6 +143,8 @@ export function resolveProgram(
       adapters,
       bindsSchemaTargets,
       importsOnly,
+      readsAreas,
+      transitiveReadsAreas: new Set(),
       ownsEnums,
       importedTypes: new Map(),
       importedTypeSpans: new Map(),
@@ -137,10 +154,28 @@ export function resolveProgram(
     });
   }
 
-  // Step 2: Check area dependency graph & cycles (`E504`)
+  // Step 2: Check area dependency graph & cycles (`E504`, `E229`)
   const areaEdges = new Map<string, Set<string>>();
+  const readsEdges = new Map<string, Set<string>>();
   for (const area of areas.values()) {
     const deps = new Set<string>();
+    const rDeps = new Set<string>();
+    for (const c of area.header.clauses) {
+      if (c.kind !== 'reads') continue;
+      for (const a of c.areas) {
+        if (a.name === area.areaName) continue;
+        if (!areas.has(a.name)) {
+          addDiag(diags, 'E201', area.file, a.span, `Unknown area "${a.name}" in "reads" clause.`, { area: area.areaName });
+          continue;
+        }
+        if (area.importsOnly !== null && !area.importsOnly.has(a.name)) {
+          addDiag(diags, 'E504', area.file, a.span, `Area "${area.areaName}" cannot read "${a.name}" (not listed in "imports only").`, { area: area.areaName });
+        }
+        rDeps.add(a.name);
+        deps.add(a.name);
+      }
+    }
+    readsEdges.set(area.areaName, rDeps);
     for (const u of area.spec.uses) {
       const target = u.area.name;
       if (target === area.areaName) {
@@ -212,7 +247,16 @@ export function resolveProgram(
     areaEdges.set(area.areaName, deps);
   }
 
+  detectReadsCycles(areas, readsEdges, diags);
   const areaOrder = topoSortAreas(areas, areaEdges, diags);
+  for (const area of areaOrder) {
+    for (const depName of area.readsAreas) {
+      const dep = areas.get(depName);
+      if (dep === undefined) continue;
+      area.transitiveReadsAreas.add(depName);
+      for (const tr of dep.transitiveReadsAreas) area.transitiveReadsAreas.add(tr);
+    }
+  }
   const program: ProgramEnv = { areas, areaOrder };
 
   // Step 3: Populate skeleton declarations
@@ -234,17 +278,17 @@ export function resolveProgram(
     resolveAreaTypesAndSigs(area, program, diags);
   }
 
-  // Step 5b: Reject imported types & cross-area qualified TypeRefs that transitively contain entity references (`E220`)
+  // Step 5b: Reject imported types & cross-area qualified TypeRefs that reference entity types outside `reads` closure (`E220`)
   for (const area of areaOrder) {
     for (const [symName, typeEntry] of area.importedTypes) {
-      if (containsEntityType(typeEntry.semType)) {
+      if (containsEntityType(typeEntry.semType) && !allEntitiesAllowedInArea(typeEntry.semType, area)) {
         const span = area.importedTypeSpans.get(symName) ?? typeEntry.span;
         addDiag(
           diags,
           'E220',
           area.file,
           span,
-          `Cannot import type "${symName}" from area "${typeEntry.area}" because it references a stateful entity.`,
+          `Cannot import type "${symName}" from area "${typeEntry.area}" because it references a stateful entity outside "reads".`,
           { area: area.areaName },
         );
       }

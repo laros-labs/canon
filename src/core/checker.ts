@@ -1,5 +1,6 @@
 import type { Decl, SpecFile } from './ast.ts';
-import { checkActionDecl } from './checker/actions.ts';
+import { checkActionDecl, checkEffectDeclWithBody } from './checker/actions.ts';
+import { checkCheckDecl, checkQueryDecl } from './checker/callables-v06.ts';
 import {
   checkAssumeDecl,
   checkInvariantDecl,
@@ -64,7 +65,7 @@ export function checkProgram(
   for (const area of program.areaOrder) {
     if (areaHasBlockingErrors(area)) continue;
     if (area.stateFields.size === 0 && !area.spec.decls.some(
-      (decl) => decl.kind === 'ActionDecl' || decl.kind === 'ExampleDecl',
+      (decl) => decl.kind === 'ActionDecl' || decl.kind === 'QueryDecl' || decl.kind === 'ExampleDecl',
     )) continue;
 
     const initial = createRuntimeInitialState(area, program);
@@ -112,6 +113,15 @@ function checkDecl(
       break;
     case 'GridDecl':
       checkGridDecl(decl, area, program, diags, onMatchExpr);
+      break;
+    case 'CheckDecl':
+      checkCheckDecl(decl, area, program, diags, onMatchExpr);
+      break;
+    case 'EffectDecl':
+      checkEffectDeclWithBody(decl, area, program, diags, onMatchExpr);
+      break;
+    case 'QueryDecl':
+      checkQueryDecl(decl, area, program, diags, onMatchExpr);
       break;
     case 'ActionDecl':
       checkActionDecl(decl, area, program, diags, onMatchExpr);

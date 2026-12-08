@@ -1,6 +1,7 @@
-import type { Decl, SpecFile, UseDecl } from '../ast.ts';
+import type { Decl, IdentNode, SpecFile, UseDecl } from '../ast.ts';
 import { makeSpan } from '../diagnostics.ts';
 import { parseActionDecl } from './decls-actions.ts';
+import { parseCheckDecl, parseEffectDecl, parseQueryDecl } from './decls-callable-v06.ts';
 import { parseExampleDecl } from './decls-examples.ts';
 import { parseLawDecl, parseSweepDecl } from './decls-laws.ts';
 import {
@@ -35,6 +36,10 @@ const DECL_START_KEYWORDS = new Set([
   'invariant',
   'rule',
   'grid',
+  'check',
+  'effect',
+  'query',
+  'env',
   'action',
   'law',
   'sweep',
@@ -44,7 +49,10 @@ const DECL_START_KEYWORDS = new Set([
 function synchronizeTopLevel(p: ParserCursor): void {
   while (!p.atEof()) {
     const tok = p.peek();
-    if (tok.kind === 'kw' && (DECL_START_KEYWORDS.has(tok.text) || tok.text === 'use')) {
+    if (
+      (tok.kind === 'kw' && (DECL_START_KEYWORDS.has(tok.text) || tok.text === 'use')) ||
+      (tok.kind === 'punct' && tok.text === '@')
+    ) {
       return;
     }
     p.advance();
@@ -99,6 +107,9 @@ export function parseSpecFile(p: ParserCursor, checkFileName: boolean): SpecFile
 
 function parseDecl(p: ParserCursor): Decl | null {
   const tok = p.peek();
+  if (tok.kind === 'punct' && tok.text === '@') {
+    return parsePrefixedCallableDecl(p);
+  }
   if (tok.kind !== 'kw') {
     p.errorAt(
       'E101',
@@ -146,6 +157,13 @@ function parseDecl(p: ParserCursor): Decl | null {
       return parseRuleDecl(p);
     case 'grid':
       return parseGridDecl(p);
+    case 'check':
+      return parseCheckDecl(p);
+    case 'effect':
+      return parseEffectDecl(p);
+    case 'query':
+    case 'env':
+      return parsePrefixedCallableDecl(p);
     case 'action':
       return parseActionDecl(p);
     case 'law':
@@ -159,4 +177,26 @@ function parseDecl(p: ParserCursor): Decl | null {
       p.advance();
       return null;
   }
+}
+
+function parsePrefixedCallableDecl(p: ParserCursor): Decl | null {
+  const startPos = p.peek().span.start;
+  const isEnv = p.matchKw('env');
+  const tags: IdentNode[] = [];
+  while (p.matchPunct('@')) {
+    tags.push(p.expectIdent('snake', 'Callable tag'));
+  }
+  if (p.atKw('action')) {
+    return parseActionDecl(p, { isEnv, tags, startPos });
+  }
+  if (p.atKw('query')) {
+    return parseQueryDecl(p, { isEnv, tags, startPos });
+  }
+  const tok = p.peek();
+  p.errorAt(
+    'E101',
+    tok.span,
+    `Expected "action" or "query" after ${isEnv ? '"env"' : 'tag annotation'}, got ${p.describeToken(tok)}.`,
+  );
+  return null;
 }

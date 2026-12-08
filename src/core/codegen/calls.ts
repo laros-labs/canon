@@ -40,6 +40,8 @@ export function compileCallIrExpr(
     }
     case 'builtin':
       return compileBuiltin(t.name, expr.args, expr.type, ctx);
+    case 'query':
+      return `(() => { throw new Error('Query ${t.name} pending codegen'); })()`;
     case 'unresolved':
       return `(() => { throw new Error('Unresolved call ${t.name}'); })()`;
   }

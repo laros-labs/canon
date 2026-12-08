@@ -17,6 +17,10 @@ import {
   type SemType,
 } from '../types.ts';
 import {
+  allEntitiesAllowedInArea,
+  callableEntitiesAllowedInArea,
+} from '../resolver/cross-area.ts';
+import {
   containsTypeParam,
   inferTypeParams,
   instantiateGenericType,
@@ -80,6 +84,16 @@ function checkCallableInvocation(
     for (const a of args) ops.synthExpr(a, ctx);
     return { kind: 'error' };
   }
+  if (entry.kind === 'check' || entry.kind === 'effect') {
+    diag(
+      ctx,
+      'E214',
+      span,
+      `"${entry.kind}" "${entry.name}" cannot be called as a value expression; use a "${entry.kind} ${entry.name}(...)" statement.`,
+    );
+    for (const a of args) ops.synthExpr(a, ctx);
+    return { kind: 'error' };
+  }
   if (entry.kind === 'binds_fn' && entry.area !== ctx.area.areaName) {
     diag(
       ctx,
@@ -100,25 +114,45 @@ function checkCallableInvocation(
       );
     }
   }
+  if (entry.kind === 'query') {
+    if (entry.area !== ctx.area.areaName && !ctx.area.readsAreas.has(entry.area)) {
+      diag(
+        ctx,
+        'E220',
+        span,
+        `Cannot call query "${entry.area}::${entry.name}" across area boundary without "reads ${entry.area}".`,
+      );
+    }
+    checkStateAccessAllowed(span, ctx, `query "${entry.name}"`);
+    if (ctx.mode === 'state_rule' || ctx.mode === 'invariant') {
+      diag(
+        ctx,
+        'E214',
+        span,
+        `Query "${entry.name}" cannot be called inside a ${ctx.mode === 'state_rule' ? 'rule' : 'invariant'}.`,
+      );
+    }
+  }
   if (
     entry.area !== ctx.area.areaName &&
-    (entry.kind === 'rule' || entry.kind === 'grid' || entry.kind === 'binds_fn') &&
+    (entry.kind === 'rule' || entry.kind === 'grid' || entry.kind === 'binds_fn' || entry.kind === 'query') &&
+    !callableEntitiesAllowedInArea(entry, ctx.area) &&
     (containsEntityType(entry.returnType) || entry.params.some((p) => containsEntityType(p.type)))
   ) {
     diag(
       ctx,
       'E220',
       span,
-      `Cannot call ${entry.kind === 'binds_fn' ? 'external binding' : entry.kind} "${entry.area}::${entry.name}" across area boundary because its signature references a stateful entity.`,
+      `Cannot call ${entry.kind === 'binds_fn' ? 'external binding' : entry.kind} "${entry.area}::${entry.name}" across area boundary without "reads".`,
     );
   }
   if (entry.kind === 'rule' && entry.purity === 'state_reader') {
-    if (entry.area !== ctx.area.areaName) {
+    if (entry.area !== ctx.area.areaName && !ctx.area.readsAreas.has(entry.area)) {
       diag(
         ctx,
         'E220',
         span,
-        `Cannot call StateReader rule "${entry.area}::${entry.name}" across area boundary.`,
+        `Cannot call StateReader rule "${entry.area}::${entry.name}" across area boundary without "reads ${entry.area}".`,
       );
     }
     checkStateAccessAllowed(span, ctx, `StateReader rule "${entry.name}"`);
@@ -165,13 +199,13 @@ function checkCallableInvocation(
     const instRet = substituteSemType(entry.returnType, subst);
     if (
       entry.area !== ctx.area.areaName &&
-      (containsEntityType(instRet) || instParams.some((pt) => containsEntityType(pt)))
+      (!allEntitiesAllowedInArea(instRet, ctx.area) || instParams.some((pt) => !allEntitiesAllowedInArea(pt, ctx.area)))
     ) {
       diag(
         ctx,
         'E220',
         span,
-        `Cannot call rule "${entry.area}::${entry.name}" across area boundary because its instantiated signature references a stateful entity.`,
+        `Cannot call rule "${entry.area}::${entry.name}" across area boundary because its instantiated signature references a stateful entity outside "reads".`,
       );
     }
     for (let i = 0; i < args.length; i++) {
@@ -193,6 +227,9 @@ function checkCallableInvocation(
 
   for (let i = 0; i < args.length; i++) {
     ops.checkExpr(args[i]!, entry.params[i]!.type, ctx);
+  }
+  if (entry.kind === 'query' && entry.errorType.kind !== 'never') {
+    return { kind: 'result', ok: entry.returnType, err: entry.errorType };
   }
   return entry.returnType;
 }

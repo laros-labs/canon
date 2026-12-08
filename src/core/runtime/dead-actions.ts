@@ -241,7 +241,9 @@ export function buildActionArgTuples(
   const hintInts = new Set<bigint>(), hintStrings = new Set<string>();
   if (resolvedIr !== undefined) {
     for (const r of resolvedIr.requires) collectIrExprLiterals(r, hintInts, hintStrings);
-    for (const r of resolvedIr.refuses) collectIrExprLiterals(r.condition, hintInts, hintStrings);
+    for (const pe of resolvedIr.preEffects) {
+      if (pe.kind === 'refuse') collectIrExprLiterals(pe.condition, hintInts, hintStrings);
+    }
   }
   for (const p of actionEntry.params) {
     if (p.type.kind === 'refined_alias') collectExprLiterals(p.type.where, hintInts, hintStrings);

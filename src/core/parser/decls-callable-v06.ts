@@ -1,0 +1,302 @@
+import type {
+  ActionLetStmt,
+  CheckCallStmt,
+  CheckDecl,
+  ChooseExpr,
+  CreateEachExpr,
+  EffectDecl,
+  EffectStmt,
+  Expr,
+  IdentNode,
+  InvalidPhaseStmt,
+  PreEffectStmt,
+  QueryDecl,
+  RefuseClause,
+  TypeExpr,
+} from '../ast.ts';
+import { makeSpan } from '../diagnostics.ts';
+import {
+  parseEffectStmt,
+  parsePreEffectLet,
+  parsePreEffectRefuse,
+  parseCheckCallStmt,
+} from './decls-actions.ts';
+import { parseExpr, parseFieldInitList } from './expr.ts';
+import type { ParserCursor } from './state.ts';
+import { parseParamList, parseTypeExpr, parseTypeRef } from './types.ts';
+
+export function parseCreateEachExpr(p: ParserCursor): CreateEachExpr {
+  const start = p.expectKw('create_each').span.start;
+  const item = p.expectIdent('snake', 'Create-each item');
+  p.expectKw('in');
+  const iter = parseExpr(p, true);
+  p.expectPunct('=>');
+  const entityRef = parseTypeRef(p, 'pascal');
+  p.expectPunct('{');
+  const fields = p.atPunct('}') ? [] : parseFieldInitList(p);
+  const end = p.expectPunct('}').span.end;
+  return { kind: 'CreateEachExpr', item, iter, entityRef, fields, span: makeSpan(start, end) };
+}
+
+export function parseChooseExpr(p: ParserCursor): ChooseExpr {
+  const start = p.expectKw('choose').span.start;
+  const item = p.expectIdent('snake', 'Choose variable');
+  let domain: ChooseExpr['domain'];
+  if (p.matchPunct(':')) {
+    domain = { kind: 'type', type: parseTypeExpr(p) };
+  } else {
+    p.expectKw('in');
+    domain = { kind: 'in', expr: parseExpr(p, true) };
+  }
+  let where: Expr | undefined;
+  if (p.matchKw('where')) {
+    where = parseExpr(p, true);
+  }
+  return {
+    kind: 'ChooseExpr',
+    item,
+    domain,
+    ...(where !== undefined ? { where } : {}),
+    span: makeSpan(start, p.prev().span.end),
+  };
+}
+
+export function parseCheckDecl(p: ParserCursor): CheckDecl {
+  const start = p.expectKw('check').span.start;
+  const name = p.expectIdent('snake', 'Check name');
+  p.expectPunct('(');
+  const params = p.atPunct(')') ? [] : parseParamList(p);
+  p.expectPunct(')');
+  p.expectPunct('!');
+  const errorType = parseTypeExpr(p);
+  const becauseRes = p.expectBecause();
+  p.expectPunct('{');
+
+  const preEffects: PreEffectStmt[] = [];
+  const invalidPhaseStmts: InvalidPhaseStmt[] = [];
+
+  while (!p.atPunct('}') && !p.atEof()) {
+    const before = p.pos;
+    if (p.matchKw('let')) {
+      const stmt = parsePreEffectLet(p, p.prev().span.start);
+      if (stmt.value.kind === 'CreateExpr' || stmt.value.kind === 'CreateEachExpr' || stmt.value.kind === 'ChooseExpr') {
+        invalidPhaseStmts.push({
+          kind: 'alloc_let',
+          message: `"check" "${name.name}" cannot use create, create_each, or choose.`,
+          span: stmt.span,
+        });
+      }
+      preEffects.push({ kind: 'let', stmt, span: stmt.span });
+    } else if (p.matchKw('refuse')) {
+      const clause = parsePreEffectRefuse(p, p.prev().span.start);
+      preEffects.push({ kind: 'refuse', clause, span: clause.span });
+    } else if (p.matchKw('check')) {
+      preEffects.push(parseCheckCallStmt(p, p.prev().span.start));
+    } else if (p.matchKw('requires')) {
+      const expr = parseExpr(p, true);
+      invalidPhaseStmts.push({
+        kind: 'requires',
+        message: `"check" "${name.name}" cannot contain "requires" clauses.`,
+        span: expr.span,
+      });
+    } else if (p.matchKw('return')) {
+      const expr = parseExpr(p, true);
+      invalidPhaseStmts.push({
+        kind: 'return',
+        message: `"check" "${name.name}" cannot contain "return" statements.`,
+        span: expr.span,
+      });
+    } else {
+      const eff = parseEffectStmt(p);
+      if (eff !== null) {
+        invalidPhaseStmts.push({
+          kind: 'effect',
+          message: `"check" "${name.name}" cannot perform state mutations or effects.`,
+          span: eff.span,
+        });
+      }
+    }
+    if (p.pos === before && !p.atEof()) p.advance();
+  }
+
+  const end = p.expectPunct('}').span.end;
+  return {
+    kind: 'CheckDecl',
+    name,
+    params,
+    errorType,
+    because: becauseRes.because,
+    ...(becauseRes.decisions !== undefined
+      ? { decisions: becauseRes.decisions, decisionsEnd: becauseRes.endPos }
+      : {}),
+    preEffects,
+    ...(invalidPhaseStmts.length > 0 ? { invalidPhaseStmts } : {}),
+    span: makeSpan(start, end),
+  };
+}
+
+export function parseEffectDecl(p: ParserCursor): EffectDecl {
+  const start = p.expectKw('effect').span.start;
+  const name = p.expectIdent('snake', 'Effect name');
+  p.expectPunct('(');
+  const params = p.atPunct(')') ? [] : parseParamList(p);
+  p.expectPunct(')');
+  const becauseRes = p.expectBecause();
+  p.expectPunct('{');
+
+  const effects: EffectStmt[] = [];
+  const invalidPhaseStmts: InvalidPhaseStmt[] = [];
+
+  while (!p.atPunct('}') && !p.atEof()) {
+    const before = p.pos;
+    if (p.matchKw('requires')) {
+      const expr = parseExpr(p, true);
+      invalidPhaseStmts.push({
+        kind: 'requires',
+        message: `"effect" "${name.name}" cannot contain "requires" clauses.`,
+        span: expr.span,
+      });
+    } else if (p.matchKw('let')) {
+      const stmt: ActionLetStmt = parsePreEffectLet(p, p.prev().span.start);
+      invalidPhaseStmts.push({
+        kind: 'pre_effect',
+        message: `"effect" "${name.name}" cannot contain "let" bindings.`,
+        span: stmt.span,
+      });
+    } else if (p.matchKw('refuse')) {
+      const clause: RefuseClause = parsePreEffectRefuse(p, p.prev().span.start);
+      invalidPhaseStmts.push({
+        kind: 'pre_effect',
+        message: `"effect" "${name.name}" cannot contain "refuse" clauses.`,
+        span: clause.span,
+      });
+    } else if (p.matchKw('check')) {
+      const cc: CheckCallStmt = parseCheckCallStmt(p, p.prev().span.start);
+      invalidPhaseStmts.push({
+        kind: 'pre_effect',
+        message: `"effect" "${name.name}" cannot contain "check" calls.`,
+        span: cc.span,
+      });
+    } else if (p.matchKw('return')) {
+      const expr = parseExpr(p, true);
+      invalidPhaseStmts.push({
+        kind: 'return',
+        message: `"effect" "${name.name}" cannot contain "return" statements.`,
+        span: expr.span,
+      });
+    } else {
+      const eff = parseEffectStmt(p);
+      if (eff !== null) effects.push(eff);
+    }
+    if (p.pos === before && !p.atEof()) p.advance();
+  }
+
+  const end = p.expectPunct('}').span.end;
+  return {
+    kind: 'EffectDecl',
+    name,
+    params,
+    because: becauseRes.because,
+    ...(becauseRes.decisions !== undefined
+      ? { decisions: becauseRes.decisions, decisionsEnd: becauseRes.endPos }
+      : {}),
+    effects,
+    ...(invalidPhaseStmts.length > 0 ? { invalidPhaseStmts } : {}),
+    span: makeSpan(start, end),
+  };
+}
+
+export function parseQueryDecl(
+  p: ParserCursor,
+  prefix: { readonly isEnv: boolean; readonly tags: readonly IdentNode[]; readonly startPos?: ReturnType<ParserCursor['peek']>['span']['start'] } = { isEnv: false, tags: [] },
+): QueryDecl {
+  const start = prefix.startPos ?? p.peek().span.start;
+  const qTok = p.expectKw('query');
+  const name = p.expectIdent('snake', 'Query name');
+  p.expectPunct('(');
+  const params = p.atPunct(')') ? [] : parseParamList(p);
+  p.expectPunct(')');
+  let returnType: TypeExpr | undefined;
+  if (p.matchPunct('->')) returnType = parseTypeExpr(p);
+  let errorType: TypeExpr | undefined;
+  if (p.matchPunct('!')) errorType = parseTypeExpr(p);
+  const becauseRes = p.expectBecause();
+  p.expectPunct('{');
+
+  const requires: Expr[] = [];
+  const preEffects: PreEffectStmt[] = [];
+  const invalidPhaseStmts: InvalidPhaseStmt[] = [];
+  if (prefix.isEnv) {
+    invalidPhaseStmts.push({
+      kind: 'env_query',
+      message: `"query" "${name.name}" cannot be marked "env".`,
+      span: qTok.span,
+    });
+  }
+  let returnExpr: Expr | undefined;
+  let stage = 0; // 0: requires, 1: pre-effects, 2: return
+
+  while (!p.atPunct('}') && !p.atEof()) {
+    const before = p.pos;
+    if (p.matchKw('requires')) {
+      if (stage > 0) {
+        p.errorAt('E101', p.prev().span, '"requires" clauses must precede let, check, refuse, and return statements.');
+      }
+      requires.push(parseExpr(p, true));
+    } else if (p.matchKw('let')) {
+      if (stage >= 2) p.errorAt('E101', p.prev().span, 'Statements cannot follow "return" in a query.');
+      stage = Math.max(stage, 1);
+      const stmt = parsePreEffectLet(p, p.prev().span.start);
+      if (stmt.value.kind === 'CreateExpr' || stmt.value.kind === 'CreateEachExpr' || stmt.value.kind === 'ChooseExpr') {
+        invalidPhaseStmts.push({
+          kind: 'alloc_let',
+          message: `"query" "${name.name}" cannot use create, create_each, or choose.`,
+          span: stmt.span,
+        });
+      }
+      preEffects.push({ kind: 'let', stmt, span: stmt.span });
+    } else if (p.matchKw('check')) {
+      if (stage >= 2) p.errorAt('E101', p.prev().span, 'Statements cannot follow "return" in a query.');
+      stage = Math.max(stage, 1);
+      preEffects.push(parseCheckCallStmt(p, p.prev().span.start));
+    } else if (p.matchKw('refuse')) {
+      if (stage >= 2) p.errorAt('E101', p.prev().span, 'Statements cannot follow "return" in a query.');
+      stage = Math.max(stage, 1);
+      const clause = parsePreEffectRefuse(p, p.prev().span.start);
+      preEffects.push({ kind: 'refuse', clause, span: clause.span });
+    } else if (p.matchKw('return')) {
+      if (stage >= 2) p.errorAt('E101', p.prev().span, 'A query may have at most one "return" statement at the end.');
+      stage = 2;
+      returnExpr = parseExpr(p, true);
+    } else {
+      const eff = parseEffectStmt(p);
+      if (eff !== null) {
+        invalidPhaseStmts.push({
+          kind: 'effect',
+          message: `"query" "${name.name}" cannot perform state mutations or effects.`,
+          span: eff.span,
+        });
+      }
+    }
+    if (p.pos === before && !p.atEof()) p.advance();
+  }
+
+  const end = p.expectPunct('}').span.end;
+  return {
+    kind: 'QueryDecl',
+    tags: prefix.tags,
+    name,
+    params,
+    ...(returnType !== undefined ? { returnType } : {}),
+    ...(errorType !== undefined ? { errorType } : {}),
+    because: becauseRes.because,
+    ...(becauseRes.decisions !== undefined
+      ? { decisions: becauseRes.decisions, decisionsEnd: becauseRes.endPos }
+      : {}),
+    requires,
+    preEffects,
+    ...(returnExpr !== undefined ? { returnExpr } : {}),
+    ...(invalidPhaseStmts.length > 0 ? { invalidPhaseStmts } : {}),
+    span: makeSpan(start, end),
+  };
+}

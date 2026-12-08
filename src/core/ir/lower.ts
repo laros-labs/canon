@@ -1,18 +1,19 @@
 import type {
-  ActionDecl, EffectStmt, ExampleDecl, Expr, GridDecl, InvariantDecl, LawDecl, Outcome, RuleDecl,
+  ExampleDecl, Expr, GridDecl, InvariantDecl, Outcome, RuleDecl,
 } from '../ast.ts';
 import {
-  lookupType, resolveNamedTypeRef, resolveTypeExpr, type AreaEnv, type CallableEntry, type ProgramEnv,
+  resolveNamedTypeRef, resolveTypeExpr, type AreaEnv, type CallableEntry, type ProgramEnv,
 } from '../env.ts';
 import { unwrapType, type SemType } from '../types.ts';
 import { getLocalHandleKinds, hasRefinement } from './canonical.ts';
+import { lowerActionDecl, lowerCreateFields, lowerLawDecl, lowerQueryDecl } from './lower-actions.ts';
 import { lowerExpr, lowerPattern, subLowerContext, type LowerContext } from './lower-expr.ts';
 import {
   collectAreaGeneratedTypes, createProgramMonoState, resolveTypeInCtx, type ProgramMonoState,
 } from './monomorphize.ts';
 import type {
-  IrAction, IrActionLet, IrArea, IrCaseBranch, IrCreateField, IrEffect, IrExample, IrExampleStmt,
-  IrExpr, IrGiven, IrInvariant, IrLaw, IrOutcome, IrPat, IrProgram, IrQuantItem, IrRefuse, IrRule, IrSkip, IrStateField,
+  IrAction, IrArea, IrCaseBranch, IrExample, IrExampleStmt, IrGiven, IrInvariant, IrLaw,
+  IrOutcome, IrPat, IrProgram, IrQuery, IrRule, IrSkip, IrStateField,
 } from './types.ts';
 
 const programAreaIrCache = new WeakMap<ProgramEnv, WeakMap<AreaEnv, IrArea>>();
@@ -75,140 +76,6 @@ function lowerGridDecl(decl: GridDecl, entry: Extract<CallableEntry, { kind: 'gr
   };
 }
 
-function lowerCreateFields(
-  entityName: string,
-  fields: readonly { readonly name: { readonly name: string }; readonly value: Expr; readonly span: ActionDecl['span'] }[],
-  ctx: LowerContext,
-): { readonly entityType: SemType; readonly irFields: readonly IrCreateField[] } {
-  const entityType = lookupType(ctx.area, entityName)?.semType ?? { kind: 'error' };
-  const entU = unwrapType(entityType);
-  const entFields = entU.kind === 'entity' ? entU.fields : undefined;
-  const irFields: IrCreateField[] = fields.map((f) => {
-    const fieldType = entFields?.get(f.name.name)?.type ?? { kind: 'error' as const };
-    return { name: f.name.name, value: lowerExpr(f.value, ctx, fieldType), fieldType, needsRefinement: hasRefinement(fieldType), span: f.span };
-  });
-  return { entityType, irFields };
-}
-
-function lowerEffects(stmts: readonly EffectStmt[], ctx: LowerContext): readonly IrEffect[] {
-  return stmts.map((stmt): IrEffect => {
-    switch (stmt.kind) {
-      case 'assign': {
-        const fn = stmt.target.field.name;
-        if (stmt.target.root === 'state') {
-          const fieldType = ctx.area.stateFields.get(fn)?.type ?? { kind: 'error' as const };
-          return { kind: 'assign_state', field: fn, fieldType, value: lowerExpr(stmt.value, ctx, fieldType), span: stmt.span };
-        }
-        const targetVar = stmt.target.root.name, rootU = unwrapType(ctx.vars.get(targetVar) ?? { kind: 'error' });
-        const entityName = rootU.kind === 'entity' ? rootU.name : '';
-        const fieldType = rootU.kind === 'entity' ? (rootU.fields.get(fn)?.type ?? { kind: 'error' as const }) : { kind: 'error' as const };
-        return { kind: 'assign_entity', targetVar, entityName, field: fn, fieldType, value: lowerExpr(stmt.value, ctx, fieldType), span: stmt.span };
-      }
-      case 'destroy': {
-        const targetVar = stmt.target.name, rootU = unwrapType(ctx.vars.get(targetVar) ?? { kind: 'error' });
-        return { kind: 'destroy', targetVar, entityName: rootU.kind === 'entity' ? rootU.name : '', span: stmt.span };
-      }
-      case 'if':
-        return {
-          kind: 'if', condition: lowerExpr(stmt.condition, ctx, { kind: 'bool' }),
-          thenEffects: lowerEffects(stmt.thenEffects, ctx),
-          ...(stmt.elseEffects !== undefined ? { elseEffects: lowerEffects(stmt.elseEffects, ctx) } : {}),
-          span: stmt.span,
-        };
-      case 'for_each': {
-        const entityType = resolveNamedTypeRef(ctx.area, ctx.program, stmt.entityRef, []);
-        const u = unwrapType(entityType), entityName = u.kind === 'entity' ? u.name : stmt.entityRef.name.name;
-        const loopCtx = subLowerContext(ctx, new Map([[stmt.item.name, entityType]]));
-        const where = stmt.where !== undefined ? lowerExpr(stmt.where, loopCtx, { kind: 'bool' }) : undefined;
-        return { kind: 'for_each', item: stmt.item.name, entityName, entityType, ...(where !== undefined ? { where } : {}), effects: lowerEffects(stmt.effects, loopCtx), span: stmt.span };
-      }
-    }
-  });
-}
-
-function lowerActionDecl(decl: ActionDecl, entry: Extract<CallableEntry, { kind: 'action' }>, baseCtx: LowerContext): IrAction {
-  const preVars = new Map(entry.params.map((p) => [p.name, p.type] as const));
-  const requires = decl.requires.map((r) => lowerExpr(r, subLowerContext(baseCtx, preVars), { kind: 'bool' }));
-  const stepVars = new Map(preVars), createdSet = new Set<string>(), lets: IrActionLet[] = [];
-
-  for (const ls of decl.lets) {
-    const stepCtx = subLowerContext(baseCtx, stepVars);
-    if (ls.value.kind === 'CreateExpr') {
-      const entityName = ls.value.entityName.name;
-      createdSet.add(entityName);
-      const { entityType, irFields } = lowerCreateFields(entityName, ls.value.fields, stepCtx);
-      stepVars.set(ls.name.name, entityType);
-      lets.push({ kind: 'create', name: ls.name.name, entityName, entityType, fields: irFields, span: ls.span });
-    } else {
-      const declaredType = ls.type !== undefined ? resolveTypeExpr(baseCtx.area, baseCtx.program, ls.type, []) : undefined;
-      const value = lowerExpr(ls.value, stepCtx, declaredType), type = declaredType ?? value.type;
-      stepVars.set(ls.name.name, type);
-      lets.push({ kind: 'expr', name: ls.name.name, value, type, ...(declaredType !== undefined ? { declaredType } : {}), needsRefinement: declaredType !== undefined && hasRefinement(declaredType), span: ls.span });
-    }
-  }
-
-  const finalCtx = subLowerContext(baseCtx, stepVars), errRef = hasRefinement(entry.errorType);
-  const refuses: IrRefuse[] = decl.refuses.map((r) => ({
-    condition: lowerExpr(r.condition, finalCtx, { kind: 'bool' }),
-    errorExpr: lowerExpr(r.errorExpr, finalCtx, entry.errorType),
-    errorNeedsRefinement: errRef, span: r.span,
-  }));
-  const returnExpr = decl.returnExpr !== undefined ? lowerExpr(decl.returnExpr, finalCtx, entry.returnType) : undefined;
-  return {
-    name: entry.name, area: entry.area, params: entry.params, returnType: entry.returnType, errorType: entry.errorType,
-    requires, lets, refuses, createdEntities: [...createdSet], effects: lowerEffects(decl.effects, finalCtx),
-    ...(returnExpr !== undefined ? { returnExpr } : {}), span: decl.span,
-  };
-}
-
-function lowerLawDecl(decl: LawDecl, area: AreaEnv, program: ProgramEnv, baseCtx: LowerContext): IrLaw {
-  const vars = new Map<string, SemType>(), quantifiers: IrQuantItem[] = [];
-  let hasStepQuantifier = false, hasStateQuantifier = false;
-
-  for (const q of decl.quantifiers) {
-    if (q.kind === 'vars') {
-      let varType: SemType = { kind: 'error' }, permExpr: IrExpr | undefined;
-      if (q.domain.kind === 'state') { hasStateQuantifier = true; varType = { kind: 'state' }; }
-      else if (q.domain.kind === 'permutation') {
-        permExpr = lowerExpr(q.domain.expr, subLowerContext(baseCtx, vars));
-        const permU = unwrapType(permExpr.type);
-        varType = permU.kind === 'list' || permU.kind === 'set' ? { kind: 'list', elem: permU.elem } : { kind: 'error' };
-      } else { varType = resolveTypeExpr(area, program, q.domain.type, []); }
-      const names = q.names.map((n) => { vars.set(n.name, varType); return n.name; });
-      quantifiers.push({ kind: 'vars', names, domainKind: q.domain.kind, varType, ...(permExpr !== undefined ? { permExpr } : {}), span: q.span });
-    } else {
-      hasStepQuantifier = true;
-      const actEntry = q.action !== undefined ? (area.callables.get(q.action.name) ?? area.importedCallables.get(q.action.name)) : undefined;
-      const act = actEntry?.kind === 'action' ? actEntry : undefined;
-      const args = q.args?.map((a, i) => {
-        const param = act?.params[i], t = param?.type ?? { kind: 'error' as const };
-        vars.set(a.name, t);
-        return { name: a.name, paramName: param?.name ?? a.name, type: t };
-      });
-      let resultType: SemType | undefined;
-      if (q.resultVar !== undefined) {
-        resultType = act !== undefined ? (act.errorType.kind !== 'never' ? { kind: 'result', ok: act.returnType, err: act.errorType } : act.returnType) : { kind: 'any_result' };
-        vars.set(q.resultVar.name, resultType);
-      }
-      quantifiers.push({
-        kind: 'step', ...(q.action !== undefined ? { actionName: q.action.name } : {}),
-        ...(act !== undefined ? { actionArea: act.area } : {}), ...(args !== undefined ? { args } : {}),
-        ...(q.resultVar !== undefined ? { resultVar: q.resultVar.name } : {}), ...(resultType !== undefined ? { resultType } : {}), span: q.span,
-      });
-    }
-  }
-
-  const lawCtx = subLowerContext(baseCtx, vars);
-  const where = decl.where !== undefined ? lowerExpr(decl.where, lawCtx, { kind: 'bool' }) : undefined;
-  const steps = decl.steps !== undefined ? { min: decl.steps.min.value, ...(decl.steps.max !== undefined ? { max: decl.steps.max.value } : {}) } : undefined;
-  return {
-    name: decl.name.name, area: area.areaName, mode: decl.mode, inductive: decl.inductive,
-    ...(steps !== undefined ? { steps } : {}), adapters: decl.adapters.map((a) => a.name), quantifiers,
-    ...(where !== undefined ? { where } : {}), body: lowerExpr(decl.body, lawCtx, { kind: 'bool' }),
-    hasStepQuantifier, hasStateQuantifier, span: decl.span,
-  };
-}
-
 function lowerExampleDecl(decl: ExampleDecl, area: AreaEnv, program: ProgramEnv, baseCtx: LowerContext): IrExample {
   const vars = new Map<string, SemType>(), givens: IrGiven[] = [], stmts: IrExampleStmt[] = [];
 
@@ -223,9 +90,9 @@ function lowerExampleDecl(decl: ExampleDecl, area: AreaEnv, program: ProgramEnv,
       vars.set(g.name.name, t);
       givens.push({ kind: 'typed', name: g.name.name, type: t, ...(fields !== undefined ? { fields } : {}), span: g.span });
     } else if (g.value.kind === 'CreateExpr') {
-      const entityName = g.value.entityName.name, { entityType, irFields } = lowerCreateFields(entityName, g.value.fields, gCtx);
+      const { entityArea, entityName, entityType, irFields } = lowerCreateFields(g.value.entityRef, g.value.fields, gCtx);
       vars.set(g.name.name, entityType);
-      givens.push({ kind: 'create', name: g.name.name, entityName, entityType, fields: irFields, span: g.span });
+      givens.push({ kind: 'create', name: g.name.name, entityArea, entityName, entityType, fields: irFields, span: g.span });
     } else {
       const value = lowerExpr(g.value, gCtx);
       vars.set(g.name.name, value.type);
@@ -241,17 +108,18 @@ function lowerExampleDecl(decl: ExampleDecl, area: AreaEnv, program: ProgramEnv,
       vars.set(s.name.name, type);
       stmts.push({ kind: 'let', name: s.name.name, value, type, ...(declaredType !== undefined ? { declaredType } : {}), needsRefinement: declaredType !== undefined && hasRefinement(declaredType), span: s.span });
     } else if (s.kind === 'step') {
-      const actEntry = area.callables.get(s.action.name) ?? area.importedCallables.get(s.action.name);
-      const act = actEntry?.kind === 'action' ? actEntry : undefined;
-      const args = s.args.map((a, i) => lowerExpr(a, sCtx, act?.params[i]?.type));
+      const callEntry = area.callables.get(s.action.name) ?? area.importedCallables.get(s.action.name);
+      const callable = callEntry !== undefined && (callEntry.kind === 'action' || callEntry.kind === 'query') ? callEntry : undefined;
+      const callableKind: 'action' | 'query' = callable?.kind === 'query' ? 'query' : 'action';
+      const args = s.args.map((a, i) => lowerExpr(a, sCtx, callable?.params[i]?.type));
       let bind: { readonly kind: 'plain' | 'ok' | 'err'; readonly name: string; readonly type: SemType } | undefined;
       if (s.bind !== undefined) {
-        const fullRes: SemType = act !== undefined ? (act.errorType.kind !== 'never' ? { kind: 'result', ok: act.returnType, err: act.errorType } : act.returnType) : { kind: 'error' };
+        const fullRes: SemType = callable !== undefined ? (callable.errorType.kind !== 'never' ? { kind: 'result', ok: callable.returnType, err: callable.errorType } : callable.returnType) : { kind: 'error' };
         const bType = s.bind.kind === 'plain' ? fullRes : fullRes.kind === 'result' ? (s.bind.kind === 'ok' ? fullRes.ok : fullRes.err) : { kind: 'error' as const };
         vars.set(s.bind.name.name, bType);
         bind = { kind: s.bind.kind, name: s.bind.name.name, type: bType };
       }
-      stmts.push({ kind: 'step', actionName: s.action.name, ...(act !== undefined ? { actionArea: act.area } : {}), args, ...(bind !== undefined ? { bind } : {}), span: s.span });
+      stmts.push({ kind: 'step', callableKind, actionName: s.action.name, ...(callable !== undefined ? { actionArea: callable.area } : {}), args, ...(bind !== undefined ? { bind } : {}), span: s.span });
     } else {
       stmts.push({ kind: 'expect', expr: lowerExpr(s.expr, sCtx, { kind: 'bool' }), span: s.span });
     }
@@ -267,7 +135,7 @@ export function lowerArea(area: AreaEnv, program: ProgramEnv, sharedMono?: Progr
   const stateFields: IrStateField[] = [...area.stateFields.values()].map((sf) => ({
     name: sf.name, type: sf.type, init: lowerExpr(sf.init, baseCtx, sf.type), needsRefinement: hasRefinement(sf.type), span: sf.span,
   }));
-  const rules: IrRule[] = [], actions: IrAction[] = [], invariants: IrInvariant[] = [], laws: IrLaw[] = [], examples: IrExample[] = [];
+  const rules: IrRule[] = [], queries: IrQuery[] = [], actions: IrAction[] = [], invariants: IrInvariant[] = [], laws: IrLaw[] = [], examples: IrExample[] = [];
 
   for (const decl of area.spec.decls) {
     if (decl.kind === 'RuleDecl') {
@@ -277,6 +145,9 @@ export function lowerArea(area: AreaEnv, program: ProgramEnv, sharedMono?: Progr
     } else if (decl.kind === 'GridDecl') {
       const e = area.callables.get(decl.name.name);
       if (e?.kind === 'grid') rules.push(lowerGridDecl(decl, e, baseCtx));
+    } else if (decl.kind === 'QueryDecl') {
+      const e = area.callables.get(decl.name.name);
+      if (e?.kind === 'query') queries.push(lowerQueryDecl(decl, e, baseCtx));
     } else if (decl.kind === 'ActionDecl') {
       const e = area.callables.get(decl.name.name);
       if (e?.kind === 'action') actions.push(lowerActionDecl(decl, e, baseCtx));
@@ -294,7 +165,9 @@ export function lowerArea(area: AreaEnv, program: ProgramEnv, sharedMono?: Progr
   const generatedTypes = [...(monoState.generatedByArea.get(area.areaName)?.values() ?? [])];
   return {
     areaName: area.areaName, file: area.file, localHandleKinds: getLocalHandleKinds(area),
-    stateFields, rules, rulesByName: new Map(rules.map((r) => [r.name, r])), actions, invariants, laws, examples,
+    stateFields, rules, rulesByName: new Map(rules.map((r) => [r.name, r])),
+    queries, queriesByName: new Map(queries.map((q) => [q.name, q])),
+    actions, invariants, laws, examples,
     ...(generatedTypes.length > 0 ? { generatedTypes } : {}),
   };
 }
@@ -305,12 +178,7 @@ function drainMonoRules(monoState: ProgramMonoState, program: ProgramEnv): void 
     const ownerArea = program.areas.get(req.areaName);
     if (ownerArea === undefined) continue;
     const reqCtx: LowerContext = {
-      area: ownerArea,
-      program,
-      vars: new Map(),
-      pureCache: new WeakMap(),
-      typeSubst: req.subst,
-      monoState,
+      area: ownerArea, program, vars: new Map(), pureCache: new WeakMap(), typeSubst: req.subst, monoState,
     };
     const irRule = lowerRuleDecl(req.decl, req.entry, reqCtx, req.mangledName);
     let list = monoState.monoRulesByArea.get(req.areaName);
@@ -363,8 +231,7 @@ export function lowerProgram(program: ProgramEnv): IrProgram {
     const rules = extraRules.length > 0 ? [...raw.rules, ...extraRules] : raw.rules;
     const generatedTypes = [...(monoState.generatedByArea.get(raw.areaName)?.values() ?? [])];
     const done: IrArea = {
-      ...raw,
-      rules,
+      ...raw, rules,
       ...(extraRules.length > 0 ? { rulesByName: new Map(rules.map((r) => [r.name, r])) } : {}),
       ...(generatedTypes.length > 0 ? { generatedTypes } : {}),
     };

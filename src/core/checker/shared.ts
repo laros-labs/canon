@@ -1,5 +1,6 @@
-import type { FieldInit, IdentNode } from '../ast.ts';
+import type { Expr, FieldInit, TypeRef } from '../ast.ts';
 import type { Span } from '../diagnostics.ts';
+import { checkAreaImportAllowed, lookupType } from '../env.ts';
 import {
   checkExpr,
   diag,
@@ -11,36 +12,60 @@ import { formatSemType, unwrapType, type SemType } from '../types.ts';
 export type OnMatchExpr = NonNullable<CheckContext['onMatchExpr']>;
 
 export function checkCreateExprType(
-  entityName: IdentNode,
+  entityRef: TypeRef,
   fields: readonly FieldInit[],
   span: Span,
   ctx: CheckContext,
+  options?: { readonly allowReadsForeign?: boolean; readonly when?: Expr },
 ): SemType {
+  if (entityRef.area !== undefined) {
+    const impErr = checkAreaImportAllowed(ctx.area, entityRef.area.name);
+    if (impErr !== null) {
+      diag(ctx, 'E504', entityRef.area.span, impErr);
+      for (const f of fields) synthExpr(f.value, ctx);
+      if (options?.when !== undefined) checkExpr(options.when, { kind: 'bool' }, ctx);
+      return { kind: 'error' };
+    }
+  }
   const tEntry =
-    ctx.area.types.get(entityName.name) ?? ctx.area.importedTypes.get(entityName.name);
+    entityRef.area !== undefined
+      ? ctx.program.areas.get(entityRef.area.name)?.types.get(entityRef.name.name)
+      : lookupType(ctx.area, entityRef.name.name);
   if (tEntry === undefined) {
-    diag(ctx, 'E201', entityName.span, `Unknown entity "${entityName.name}" in "create".`);
+    const qLabel = entityRef.area !== undefined ? `${entityRef.area.name}::${entityRef.name.name}` : entityRef.name.name;
+    diag(ctx, 'E201', entityRef.span, `Unknown entity "${qLabel}" in "create".`);
     for (const f of fields) synthExpr(f.value, ctx);
+    if (options?.when !== undefined) checkExpr(options.when, { kind: 'bool' }, ctx);
     return { kind: 'error' };
   }
   const semEntity = unwrapType(tEntry.semType);
   if (semEntity.kind !== 'entity') {
-    diag(
-      ctx,
-      'E205',
-      entityName.span,
-      `"create" requires an entity type, got ${formatSemType(tEntry.semType)}.`,
-    );
+    diag(ctx, 'E205', entityRef.span, `"create" requires an entity type, got ${formatSemType(tEntry.semType)}.`);
     for (const f of fields) synthExpr(f.value, ctx);
+    if (options?.when !== undefined) checkExpr(options.when, { kind: 'bool' }, ctx);
     return { kind: 'error' };
   }
   if (tEntry.area !== ctx.area.areaName) {
-    diag(
-      ctx,
-      'E216',
-      span,
-      `Cross-area mutation: cannot create entity "${tEntry.name}" owned by area "${tEntry.area}".`,
-    );
+    if (options?.allowReadsForeign) {
+      if (!ctx.area.readsAreas.has(tEntry.area) && !ctx.area.transitiveReadsAreas.has(tEntry.area)) {
+        diag(
+          ctx,
+          'E220',
+          span,
+          `Cannot seed foreign entity "${tEntry.area}::${tEntry.name}" without "reads ${tEntry.area}".`,
+        );
+      }
+    } else {
+      diag(
+        ctx,
+        'E216',
+        span,
+        `Cross-area mutation: cannot create entity "${tEntry.name}" owned by area "${tEntry.area}".`,
+      );
+    }
+  }
+  if (options?.when !== undefined) {
+    checkExpr(options.when, { kind: 'bool' }, ctx);
   }
   const seen = new Set<string>();
   for (const f of fields) {
@@ -51,12 +76,7 @@ export function checkCreateExprType(
     seen.add(f.name.name);
     const fInfo = semEntity.fields.get(f.name.name);
     if (fInfo === undefined) {
-      diag(
-        ctx,
-        'E221',
-        f.name.span,
-        `Unknown field "${f.name.name}" on entity "${tEntry.name}".`,
-      );
+      diag(ctx, 'E221', f.name.span, `Unknown field "${f.name.name}" on entity "${tEntry.name}".`);
       synthExpr(f.value, ctx);
     } else {
       checkExpr(f.value, fInfo.type, ctx);
@@ -64,13 +84,8 @@ export function checkCreateExprType(
   }
   for (const reqField of semEntity.fields.keys()) {
     if (!seen.has(reqField)) {
-      diag(
-        ctx,
-        'E221',
-        span,
-        `Missing field "${reqField}" in create ${tEntry.name}.`,
-      );
+      diag(ctx, 'E221', span, `Missing field "${reqField}" in create ${tEntry.name}.`);
     }
   }
-  return tEntry.semType;
+  return options?.when !== undefined ? { kind: 'option', elem: tEntry.semType } : tEntry.semType;
 }

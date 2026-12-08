@@ -1,95 +1,16 @@
-import type { IdentNode } from '../ast.ts';
 import type { Diagnostic } from '../diagnostics.ts';
-import {
-  addDiag,
-  type AreaEnv,
-  type CallableEntry,
-  type TypeDeclEntry,
-} from '../env.ts';
-import {
-  BUILTIN_FUNCTION_NAMES,
-  BUILTIN_TYPE_NAMES,
-  type LatticeSemType,
-  type SemType,
-} from '../types.ts';
+import { addDiag, type AreaEnv } from '../env.ts';
+import type { LatticeSemType, SemType } from '../types.ts';
 import { populateEnumSkeleton, registerConstructor } from './enum-skeleton.ts';
 import { applyLatticeMatrices, buildAndValidateLatticeOrder } from './lattice-order.ts';
-
-function extractTypeParams(
-  area: AreaEnv,
-  rawParams: readonly IdentNode[] | undefined,
-  ownerLabel: string,
-  diags: Diagnostic[],
-): readonly string[] | undefined {
-  if (rawParams === undefined || rawParams.length === 0) return undefined;
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const tp of rawParams) {
-    if (BUILTIN_TYPE_NAMES.has(tp.name)) {
-      addDiag(diags, 'E203', area.file, tp.span, `Type parameter "${tp.name}" on ${ownerLabel} shadows built-in type.`, { area: area.areaName });
-    }
-    if (seen.has(tp.name)) {
-      addDiag(diags, 'E202', area.file, tp.span, `Duplicate type parameter "${tp.name}" on ${ownerLabel}.`, { area: area.areaName });
-      continue;
-    }
-    seen.add(tp.name);
-    out.push(tp.name);
-  }
-  return out;
-}
+import {
+  collectUniqueTags,
+  createSkeletonRegistrars,
+  extractTypeParams,
+} from './skeleton-helpers.ts';
 
 export function populateAreaSkeletons(area: AreaEnv, diags: Diagnostic[]): void {
-  const addType = (name: string, entry: TypeDeclEntry) => {
-    if (BUILTIN_TYPE_NAMES.has(name)) {
-      addDiag(
-        diags,
-        'E203',
-        area.file,
-        entry.span,
-        `Declaration "${name}" shadows built-in type "${name}".`,
-        { area: area.areaName },
-      );
-    }
-    if (area.types.has(name)) {
-      addDiag(
-        diags,
-        'E202',
-        area.file,
-        entry.span,
-        `Duplicate type declaration "${name}" in area "${area.areaName}".`,
-        { area: area.areaName },
-      );
-      return false;
-    }
-    area.types.set(name, entry);
-    return true;
-  };
-
-  const addCallable = (name: string, entry: CallableEntry) => {
-    if (BUILTIN_FUNCTION_NAMES.has(name)) {
-      addDiag(
-        diags,
-        'E203',
-        area.file,
-        entry.span,
-        `Callable "${name}" shadows built-in function "${name}".`,
-        { area: area.areaName },
-      );
-    }
-    if (area.callables.has(name)) {
-      addDiag(
-        diags,
-        'E202',
-        area.file,
-        entry.span,
-        `Duplicate callable declaration "${name}" in area "${area.areaName}".`,
-        { area: area.areaName },
-      );
-      return false;
-    }
-    area.callables.set(name, entry);
-    return true;
-  };
+  const { addType, addCallable } = createSkeletonRegistrars(area, diags);
 
   for (const clause of area.header.clauses) {
     if (clause.kind === 'binds_fn' && clause.sig !== undefined) {
@@ -320,11 +241,51 @@ export function populateAreaSkeletons(area: AreaEnv, diags: Diagnostic[]): void 
         });
         break;
 
+      case 'CheckDecl':
+        addCallable(decl.name.name, {
+          kind: 'check',
+          area: area.areaName,
+          name: decl.name.name,
+          params: [],
+          errorType: { kind: 'never' },
+          purity: 'pure',
+          decl,
+          span: decl.name.span,
+        });
+        break;
+
+      case 'EffectDecl':
+        addCallable(decl.name.name, {
+          kind: 'effect',
+          area: area.areaName,
+          name: decl.name.name,
+          params: [],
+          decl,
+          span: decl.name.span,
+        });
+        break;
+
+      case 'QueryDecl':
+        addCallable(decl.name.name, {
+          kind: 'query',
+          area: area.areaName,
+          name: decl.name.name,
+          tags: collectUniqueTags(area, decl.tags, `query "${decl.name.name}"`, diags),
+          params: [],
+          returnType: { kind: 'unit' },
+          errorType: { kind: 'never' },
+          decl,
+          span: decl.name.span,
+        });
+        break;
+
       case 'ActionDecl':
         addCallable(decl.name.name, {
           kind: 'action',
           area: area.areaName,
           name: decl.name.name,
+          isEnv: decl.isEnv,
+          tags: collectUniqueTags(area, decl.tags, `action "${decl.name.name}"`, diags),
           params: [],
           returnType: { kind: 'unit' },
           errorType: { kind: 'never' },

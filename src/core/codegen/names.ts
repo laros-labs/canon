@@ -346,16 +346,23 @@ export function buildNameTables(area: AreaEnv, program: ProgramEnv, irArea: IrAr
     for (const p of act.params) ensureType(p.type);
     ensureType(act.returnType); ensureType(act.errorType);
     for (const req of act.requires) walkExpr(req, area.areaName);
-    for (const l of act.lets) {
-      if (l.kind === 'create') {
-        ensureType(l.entityType);
-        for (const f of l.fields) { ensureType(f.fieldType); walkExpr(f.value, area.areaName); }
+    for (const pe of act.preEffects) {
+      if (pe.kind === 'create' || pe.kind === 'create_each') {
+        ensureType(pe.entityType);
+        if (pe.kind === 'create_each') { ensureType(pe.itemType); walkExpr(pe.iter, area.areaName); }
+        else if (pe.when !== undefined) walkExpr(pe.when, area.areaName);
+        for (const f of pe.fields) { ensureType(f.fieldType); walkExpr(f.value, area.areaName); }
+      } else if (pe.kind === 'let_expr') {
+        ensureType(pe.type); if (pe.declaredType !== undefined) ensureType(pe.declaredType);
+        walkExpr(pe.value, area.areaName);
+      } else if (pe.kind === 'choose') {
+        ensureType(pe.itemType); if (pe.declaredType !== undefined) ensureType(pe.declaredType);
+        if (pe.domain.kind === 'type') ensureType(pe.domain.domainType); else walkExpr(pe.domain.iter, area.areaName);
+        if (pe.where !== undefined) walkExpr(pe.where, area.areaName);
       } else {
-        ensureType(l.type); if (l.declaredType !== undefined) ensureType(l.declaredType);
-        walkExpr(l.value, area.areaName);
+        walkExpr(pe.condition, area.areaName); walkExpr(pe.errorExpr, area.areaName);
       }
     }
-    for (const ref of act.refuses) { walkExpr(ref.condition, area.areaName); walkExpr(ref.errorExpr, area.areaName); }
     for (const eff of act.effects) walkEffect(eff, area.areaName);
     if (act.returnExpr !== undefined) walkExpr(act.returnExpr, area.areaName);
   }

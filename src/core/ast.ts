@@ -1,7 +1,8 @@
 import type { Position, Span } from './diagnostics.ts';
 import type { Comment } from './lexer.ts';
 import type {
-  ActionLetStmt,
+  CheckDecl,
+  EffectDecl,
   EffectStmt,
   Expr,
   FieldDecl,
@@ -10,11 +11,13 @@ import type {
   GridRow,
   IdentNode,
   IntNode,
+  LawTarget,
   Outcome,
   Param,
+  PreEffectStmt,
   QualifiedName,
   QuantItem,
-  RefuseClause,
+  QueryDecl,
   SkipClause,
   StringNode,
   SweepSkip,
@@ -66,6 +69,11 @@ export type AreaClause =
     }
   | {
       readonly kind: 'imports_code';
+      readonly areas: readonly IdentNode[];
+      readonly span: Span;
+    }
+  | {
+      readonly kind: 'reads';
       readonly areas: readonly IdentNode[];
       readonly span: Span;
     }
@@ -133,6 +141,9 @@ export type Decl =
   | InvariantDecl
   | RuleDecl
   | GridDecl
+  | CheckDecl
+  | EffectDecl
+  | QueryDecl
   | ActionDecl
   | LawDecl
   | SweepDecl
@@ -300,6 +311,8 @@ export interface InvariantDecl {
 
 export interface ActionDecl {
   readonly kind: 'ActionDecl';
+  readonly isEnv: boolean;
+  readonly tags: readonly IdentNode[];
   readonly name: IdentNode;
   readonly params: readonly Param[];
   readonly returnType?: TypeExpr;
@@ -308,8 +321,7 @@ export interface ActionDecl {
   readonly decisions?: readonly StringNode[];
   readonly decisionsEnd?: Position;
   readonly requires: readonly Expr[];
-  readonly lets: readonly ActionLetStmt[];
-  readonly refuses: readonly RefuseClause[];
+  readonly preEffects: readonly PreEffectStmt[];
   readonly effects: readonly EffectStmt[];
   readonly returnExpr?: Expr;
   readonly span: Span;
@@ -321,7 +333,9 @@ export interface LawDecl {
   readonly mode: 'pure' | 'any' | 'reachable';
   readonly inductive: boolean;
   readonly steps?: { readonly min: IntNode; readonly max?: IntNode };
+  readonly targets: readonly LawTarget[];
   readonly adapters: readonly IdentNode[];
+  readonly tagTargets: readonly IdentNode[];
   readonly because: StringNode;
   readonly decisions?: readonly StringNode[];
   readonly decisionsEnd?: Position;

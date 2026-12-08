@@ -73,6 +73,7 @@ export function parseAreaHeader(p: ParserCursor, checkFileName: boolean): AreaHe
     p.atKw('owns') ||
     p.atKw('guarded') ||
     p.atKw('imports') ||
+    p.atKw('reads') ||
     p.atKw('binds') ||
     p.atKw('codec')
   ) {
@@ -129,6 +130,11 @@ function parseAreaClause(p: ParserCursor): AreaClause {
       `Expected "only" or "code" after "imports", got ${p.describeToken(tok)}.`,
     );
     return { kind: 'imports_only', areas: [], span: makeSpan(start, tok.span.end) };
+  }
+
+  if (p.matchKw('reads')) {
+    const areas = parseIdentList(p, 'snake', 'Read area');
+    return { kind: 'reads', areas, span: makeSpan(start, p.prev().span.end) };
   }
 
   if (p.matchKw('codec')) {

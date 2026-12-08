@@ -313,9 +313,27 @@ export function resolveAreaTypesAndSigs(
         break;
       }
 
+      case 'CheckDecl': {
+        const entry = area.callables.get(decl.name.name);
+        if (entry !== undefined && entry.kind === 'check') {
+          entry.params = resolveParams(area, program, decl.params, diags);
+          entry.errorType = resolveTypeExpr(area, program, decl.errorType, diags);
+        }
+        break;
+      }
+
+      case 'EffectDecl': {
+        const entry = area.callables.get(decl.name.name);
+        if (entry !== undefined && entry.kind === 'effect') {
+          entry.params = resolveParams(area, program, decl.params, diags);
+        }
+        break;
+      }
+
+      case 'QueryDecl':
       case 'ActionDecl': {
         const entry = area.callables.get(decl.name.name);
-        if (entry !== undefined && entry.kind === 'action') {
+        if (entry !== undefined && (entry.kind === 'action' || entry.kind === 'query')) {
           entry.params = resolveParams(area, program, decl.params, diags);
           entry.returnType =
             decl.returnType !== undefined

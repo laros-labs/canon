@@ -49,6 +49,12 @@ export function declKeyAndMeta(decl: Decl): { readonly kind: string; readonly na
       return { kind: 'rule', name: decl.name.name };
     case 'GridDecl':
       return { kind: 'grid', name: decl.name.name };
+    case 'CheckDecl':
+      return { kind: 'check', name: decl.name.name };
+    case 'EffectDecl':
+      return { kind: 'effect', name: decl.name.name };
+    case 'QueryDecl':
+      return { kind: 'query', name: decl.name.name };
     case 'ActionDecl':
       return { kind: 'action', name: decl.name.name };
     case 'LawDecl':

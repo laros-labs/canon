@@ -1,4 +1,7 @@
 import type { Span } from './diagnostics.ts';
+import type { ChooseExpr, CreateEachExpr, StepParam } from './ast-v06.ts';
+
+export * from './ast-v06.ts';
 
 export interface IdentNode {
   readonly name: string;
@@ -132,14 +135,15 @@ export type Outcome = OutcomeExpr | OutcomeHole;
 export interface ActionLetStmt {
   readonly name: IdentNode;
   readonly type?: TypeExpr;
-  readonly value: CreateExpr | Expr;
+  readonly value: CreateExpr | CreateEachExpr | ChooseExpr | Expr;
   readonly span: Span;
 }
 
 export interface CreateExpr {
   readonly kind: 'CreateExpr';
-  readonly entityName: IdentNode;
+  readonly entityRef: TypeRef;
   readonly fields: readonly FieldInit[];
+  readonly when?: Expr;
   readonly span: Span;
 }
 
@@ -152,13 +156,19 @@ export interface RefuseClause {
 export type EffectStmt =
   | {
       readonly kind: 'assign';
-      readonly target: { readonly root: IdentNode | 'state'; readonly field: IdentNode; readonly span: Span };
+      readonly target: { readonly area?: IdentNode; readonly root: IdentNode | 'state'; readonly field: IdentNode; readonly span: Span };
       readonly value: Expr;
       readonly span: Span;
     }
   | {
       readonly kind: 'destroy';
       readonly target: IdentNode;
+      readonly span: Span;
+    }
+  | {
+      readonly kind: 'effect_call';
+      readonly target: QualifiedName;
+      readonly args: readonly Expr[];
       readonly span: Span;
     }
   | {
@@ -191,7 +201,7 @@ export type QuantItem =
   | {
       readonly kind: 'step';
       readonly action?: IdentNode;
-      readonly args?: readonly IdentNode[];
+      readonly stepParams?: readonly StepParam[];
       readonly resultVar?: IdentNode;
       readonly span: Span;
     };
@@ -286,7 +296,7 @@ export type Expr =
   | { readonly kind: 'none'; readonly span: Span }
   | { readonly kind: 'self'; readonly span: Span }
   | { readonly kind: 'unchanged_all'; readonly span: Span }
-  | { readonly kind: 'state_field'; readonly field: IdentNode; readonly span: Span }
+  | { readonly kind: 'state_field'; readonly area?: IdentNode; readonly field: IdentNode; readonly span: Span }
   | { readonly kind: 'ref'; readonly name: QualifiedName; readonly span: Span }
   | { readonly kind: 'builtin'; readonly name: string; readonly args: readonly Expr[]; readonly span: Span }
   | { readonly kind: 'map_of'; readonly entries: readonly MapEntry[]; readonly span: Span }

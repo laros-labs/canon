@@ -55,7 +55,9 @@ export function pathKeyForExpr(expr: Expr): string | null {
     if (inner !== null) return `${inner}.${expr.field.name}`;
   }
   if (expr.kind === 'state_field') {
-    return `state.${expr.field.name}`;
+    return expr.area !== undefined
+      ? `state.${expr.area.name}.${expr.field.name}`
+      : `state.${expr.field.name}`;
   }
   return null;
 }

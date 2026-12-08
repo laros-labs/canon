@@ -123,12 +123,12 @@ describe('Core IR lowering on repository examples', () => {
 
     const auth = ir.actions.find((a) => a.name === 'authorize')!;
     expect(auth.createdEntities).toEqual(['Hold']);
-    expect(auth.lets[0]?.kind).toBe('create');
+    expect(auth.preEffects[0]?.kind).toBe('create');
     expect(auth.returnExpr?.kind).toBe('local');
     expect(auth.returnExpr?.type.kind).toBe('entity');
 
     const retry = ir.actions.find((a) => a.name === 'retry_authorize')!;
-    expect(retry.refuses.length).toBe(1);
+    expect(retry.preEffects.filter((p) => p.kind === 'refuse').length).toBe(1);
     expect(retry.returnExpr?.kind).toBe('call');
     if (retry.returnExpr?.kind === 'call') {
       expect(retry.returnExpr.target.kind).toBe('rule');

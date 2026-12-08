@@ -106,7 +106,7 @@ export function checkSweepDecl(
         `Sweep target "${entry.name}" must accept at least one String parameter.`,
       );
     }
-    returnType = entry.returnType;
+    returnType = 'returnType' in entry ? entry.returnType : { kind: 'error' };
   }
 
   for (const seed of decl.seeds) {

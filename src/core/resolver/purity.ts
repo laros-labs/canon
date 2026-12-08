@@ -1,82 +1,63 @@
-import type { Expr, Outcome } from '../ast.ts';
+import type { EffectStmt, Expr, Outcome, QualifiedName } from '../ast.ts';
 import { visitExpr, visitOutcome } from '../ast-visit.ts';
 import type { Diagnostic } from '../diagnostics.ts';
-import { addDiag, type AreaEnv, type ProgramEnv } from '../env.ts';
-import {
-  checkExpr,
-  checkOutcome,
-  checkPattern,
-  makeBaseContext,
-  narrowCondition,
-} from '../expr.ts';
-import { callableContainsEntityType } from './cross-area.ts';
+import { addDiag, lookupCallable, type AreaEnv, type CallableEntry, type ProgramEnv } from '../env.ts';
+import { checkExpr, checkOutcome, checkPattern, makeBaseContext, narrowCondition, synthExpr } from '../expr.ts';
+import { callableEntitiesAllowedInArea } from './cross-area.ts';
 import { withTypeParams } from './generics.ts';
 
-function recordRuleCall(node: Expr, out: Set<string>, area: AreaEnv): void {
-  if (node.kind === 'call' && node.callee.kind === 'ref') {
-    const segs = node.callee.name.segments;
-    const name =
-      segs.length === 1
-        ? segs[0]!.name
-        : segs.length === 2 && segs[0]!.name === area.areaName
-          ? segs[1]!.name
-          : null;
-    if (name !== null) {
-      const c = area.callables.get(name);
-      if (c !== undefined && (c.kind === 'rule' || c.kind === 'grid')) {
-        out.add(name);
-      }
-    }
-  }
+function localCallableName(qname: QualifiedName, area: AreaEnv): string | null {
+  const segs = qname.segments;
+  if (segs.length === 1) return segs[0]!.name;
+  if (segs.length === 2 && segs[0]!.name === area.areaName) return segs[1]!.name;
+  return null;
 }
 
-function collectRuleCallsInExpr(expr: Expr, out: Set<string>, area: AreaEnv): void {
-  visitExpr(expr, (node) => {
-    recordRuleCall(node, out, area);
-  });
-}
-
-function collectRuleCallsInOutcome(outcome: Outcome, out: Set<string>, area: AreaEnv): void {
-  visitOutcome(outcome, (node) => {
-    recordRuleCall(node, out, area);
-  });
-}
-
-export function checkAreaRulesAndPurity(
+function recordCallInExpr(
+  node: Expr,
+  out: Set<string>,
   area: AreaEnv,
-  program: ProgramEnv,
-  diags: Diagnostic[],
+  allowedKinds: ReadonlySet<CallableEntry['kind']>,
 ): void {
-  const ruleNames: string[] = [];
-  const edges = new Map<string, Set<string>>();
-  for (const [name, c] of area.callables) {
-    if (c.kind !== 'rule' && c.kind !== 'grid') continue;
-    ruleNames.push(name);
-    const deps = new Set<string>();
-    if (c.kind === 'rule') {
-      if (c.decl.body.kind === 'expr') {
-        collectRuleCallsInExpr(c.decl.body.expr, deps, area);
-      } else {
-        for (const sk of c.decl.body.skips) collectRuleCallsInExpr(sk.condition, deps, area);
-        for (const wh of c.decl.body.whens) {
-          collectRuleCallsInExpr(wh.condition, deps, area);
-          collectRuleCallsInOutcome(wh.outcome, deps, area);
-        }
-        if (c.decl.body.otherwise !== undefined) {
-          collectRuleCallsInOutcome(c.decl.body.otherwise, deps, area);
-        }
-      }
-    } else {
-      for (const sk of c.decl.skips) collectRuleCallsInExpr(sk.condition, deps, area);
-      for (const row of c.decl.rows) collectRuleCallsInOutcome(row.outcome, deps, area);
-    }
-    edges.set(name, deps);
-  }
+  if (node.kind !== 'call' || node.callee.kind !== 'ref') return;
+  const name = localCallableName(node.callee.name, area);
+  if (name === null) return;
+  const c = area.callables.get(name);
+  if (c !== undefined && allowedKinds.has(c.kind)) out.add(name);
+}
 
+function collectExprCalls(expr: Expr, out: Set<string>, area: AreaEnv, kinds: ReadonlySet<CallableEntry['kind']>): void {
+  visitExpr(expr, (node) => recordCallInExpr(node, out, area, kinds));
+}
+
+function collectOutcomeCalls(outcome: Outcome, out: Set<string>, area: AreaEnv, kinds: ReadonlySet<CallableEntry['kind']>): void {
+  visitOutcome(outcome, (node) => recordCallInExpr(node, out, area, kinds));
+}
+
+function collectEffectCalls(effects: readonly EffectStmt[], out: Set<string>, area: AreaEnv): void {
+  for (const eff of effects) {
+    if (eff.kind === 'effect_call') {
+      const name = localCallableName(eff.target, area);
+      if (name !== null && area.callables.get(name)?.kind === 'effect') out.add(name);
+    } else if (eff.kind === 'if') {
+      collectEffectCalls(eff.thenEffects, out, area);
+      if (eff.elseEffects !== undefined) collectEffectCalls(eff.elseEffects, out, area);
+    } else if (eff.kind === 'for_each') {
+      collectEffectCalls(eff.effects, out, area);
+    }
+  }
+}
+
+function topoSortCallables(
+  names: readonly string[],
+  edges: ReadonlyMap<string, ReadonlySet<string>>,
+  kindLabel: string,
+  area: AreaEnv,
+  diags: Diagnostic[],
+): string[] {
   const state = new Map<string, 0 | 1 | 2>();
   const topoOrder: string[] = [];
   const reportedCycle = new Set<string>();
-
   const dfs = (name: string, stack: string[]) => {
     const st = state.get(name) ?? 0;
     if (st === 2) return;
@@ -87,105 +68,148 @@ export function checkAreaRulesAndPurity(
         if (entry !== undefined) {
           const idx = stack.indexOf(name);
           const cycle = [...stack.slice(idx), name].join(' -> ');
-          addDiag(
-            diags,
-            'E210',
-            area.file,
-            entry.span,
-            `Recursive rule/grid call cycle: ${cycle}.`,
-            { area: area.areaName },
-          );
+          addDiag(diags, 'E210', area.file, entry.span, `Recursive ${kindLabel} call cycle: ${cycle}.`, { area: area.areaName });
         }
       }
       return;
     }
     state.set(name, 1);
     stack.push(name);
-    for (const dep of edges.get(name) ?? []) {
-      dfs(dep, stack);
-    }
+    for (const dep of edges.get(name) ?? []) dfs(dep, stack);
     stack.pop();
     state.set(name, 2);
     topoOrder.push(name);
   };
+  for (const name of names) dfs(name, []);
+  return topoOrder;
+}
 
-  for (const name of ruleNames) {
-    dfs(name, []);
+export function checkAreaRulesAndPurity(area: AreaEnv, program: ProgramEnv, diags: Diagnostic[]): void {
+  const ruleNames: string[] = [];
+  const ruleEdges = new Map<string, Set<string>>();
+  const ruleKinds = new Set<CallableEntry['kind']>(['rule', 'grid']);
+  const checkNames: string[] = [], checkEdges = new Map<string, Set<string>>();
+  const effectNames: string[] = [], effectEdges = new Map<string, Set<string>>();
+  const queryNames: string[] = [], queryEdges = new Map<string, Set<string>>();
+  const queryKinds = new Set<CallableEntry['kind']>(['query']);
+
+  for (const [name, c] of area.callables) {
+    if (c.kind === 'rule' || c.kind === 'grid') {
+      ruleNames.push(name);
+      const deps = new Set<string>();
+      if (c.kind === 'rule') {
+        if (c.decl.body.kind === 'expr') collectExprCalls(c.decl.body.expr, deps, area, ruleKinds);
+        else {
+          for (const sk of c.decl.body.skips) collectExprCalls(sk.condition, deps, area, ruleKinds);
+          for (const wh of c.decl.body.whens) {
+            collectExprCalls(wh.condition, deps, area, ruleKinds);
+            collectOutcomeCalls(wh.outcome, deps, area, ruleKinds);
+          }
+          if (c.decl.body.otherwise !== undefined) collectOutcomeCalls(c.decl.body.otherwise, deps, area, ruleKinds);
+        }
+      } else {
+        for (const sk of c.decl.skips) collectExprCalls(sk.condition, deps, area, ruleKinds);
+        for (const row of c.decl.rows) collectOutcomeCalls(row.outcome, deps, area, ruleKinds);
+      }
+      ruleEdges.set(name, deps);
+    } else if (c.kind === 'check') {
+      checkNames.push(name);
+      const deps = new Set<string>();
+      for (const pe of c.decl.preEffects) {
+        if (pe.kind === 'check_call') {
+          const target = localCallableName(pe.target, area);
+          if (target !== null && area.callables.get(target)?.kind === 'check') deps.add(target);
+        }
+      }
+      checkEdges.set(name, deps);
+    } else if (c.kind === 'effect') {
+      effectNames.push(name);
+      const deps = new Set<string>();
+      collectEffectCalls(c.decl.effects, deps, area);
+      effectEdges.set(name, deps);
+    } else if (c.kind === 'query') {
+      queryNames.push(name);
+      const deps = new Set<string>();
+      for (const r of c.decl.requires) collectExprCalls(r, deps, area, queryKinds);
+      for (const pe of c.decl.preEffects) {
+        if (pe.kind === 'let') {
+          if (pe.stmt.value.kind === 'CreateExpr' || pe.stmt.value.kind === 'CreateEachExpr' || pe.stmt.value.kind === 'ChooseExpr') continue;
+          collectExprCalls(pe.stmt.value, deps, area, queryKinds);
+        } else if (pe.kind === 'refuse') {
+          collectExprCalls(pe.clause.condition, deps, area, queryKinds);
+          collectExprCalls(pe.clause.errorExpr, deps, area, queryKinds);
+        } else {
+          for (const a of pe.args) collectExprCalls(a, deps, area, queryKinds);
+        }
+      }
+      if (c.decl.returnExpr !== undefined) collectExprCalls(c.decl.returnExpr, deps, area, queryKinds);
+      queryEdges.set(name, deps);
+    }
   }
 
-  // Classify each rule/grid bottom-up via the canonical `expr.ts` checker
-  // so every built-in (`unwrap_or`, `get`, `put`, `remove`, `min`, etc.) and narrowing rule matches.
-  for (const name of topoOrder) {
+  const ruleOrder = topoSortCallables(ruleNames, ruleEdges, 'rule/grid', area, diags);
+  const checkOrder = topoSortCallables(checkNames, checkEdges, 'check', area, diags);
+  topoSortCallables(effectNames, effectEdges, 'effect', area, diags);
+  topoSortCallables(queryNames, queryEdges, 'query', area, diags);
+
+  for (const name of ruleOrder) {
     const entry = area.callables.get(name);
     if (entry === undefined || (entry.kind !== 'rule' && entry.kind !== 'grid')) continue;
     let readsState = false;
-    const silentDiags: Diagnostic[] = [];
-    const ctx = makeBaseContext(area, program, silentDiags, 'state_rule', {
-      onStateRead: () => {
-        readsState = true;
-      },
-    });
-    for (const p of entry.params) {
-      ctx.locals.set(p.name, p.type);
-    }
-
+    const ctx = makeBaseContext(area, program, [], 'state_rule', { onStateRead: () => { readsState = true; } });
+    for (const p of entry.params) ctx.locals.set(p.name, p.type);
     if (entry.kind === 'rule') {
       withTypeParams(area, entry.typeParams, () => {
-        if (entry.decl.body.kind === 'expr') {
-          checkExpr(entry.decl.body.expr, entry.returnType, ctx);
-        } else {
+        if (entry.decl.body.kind === 'expr') checkExpr(entry.decl.body.expr, entry.returnType, ctx);
+        else {
           let curCtx = ctx;
-          for (const sk of entry.decl.body.skips) {
-            checkExpr(sk.condition, { kind: 'bool' }, curCtx);
-            curCtx = narrowCondition(sk.condition, curCtx).elseCtx;
-          }
+          for (const sk of entry.decl.body.skips) { checkExpr(sk.condition, { kind: 'bool' }, curCtx); curCtx = narrowCondition(sk.condition, curCtx).elseCtx; }
           for (const wh of entry.decl.body.whens) {
             checkExpr(wh.condition, { kind: 'bool' }, curCtx);
             const { thenCtx, elseCtx } = narrowCondition(wh.condition, curCtx);
             checkOutcome(wh.outcome, entry.returnType, thenCtx);
             curCtx = elseCtx;
           }
-          if (entry.decl.body.otherwise !== undefined) {
-            checkOutcome(entry.decl.body.otherwise, entry.returnType, curCtx);
-          }
+          if (entry.decl.body.otherwise !== undefined) checkOutcome(entry.decl.body.otherwise, entry.returnType, curCtx);
         }
       });
       entry.purity = readsState ? 'state_reader' : 'pure';
       if (readsState && entry.typeParams !== undefined && entry.typeParams.length > 0) {
-        addDiag(
-          diags,
-          'E212',
-          area.file,
-          entry.decl.name.span,
-          `Generic rule "${entry.name}" must be pure and cannot read mutable state or call StateReader rules.`,
-          { area: area.areaName },
-        );
+        addDiag(diags, 'E212', area.file, entry.decl.name.span, `Generic rule "${entry.name}" must be pure and cannot read mutable state or call StateReader rules.`, { area: area.areaName });
       }
     } else {
-      for (const sk of entry.decl.skips) {
-        checkExpr(sk.condition, { kind: 'bool' }, ctx);
-      }
+      for (const sk of entry.decl.skips) checkExpr(sk.condition, { kind: 'bool' }, ctx);
       for (const row of entry.decl.rows) {
-        for (let i = 0; i < row.patterns.length; i++) {
-          const pType = entry.params[i]?.type ?? { kind: 'error' as const };
-          checkPattern(row.patterns[i]!, pType, ctx);
-        }
+        for (let i = 0; i < row.patterns.length; i++) checkPattern(row.patterns[i]!, entry.params[i]?.type ?? { kind: 'error' as const }, ctx);
         checkOutcome(row.outcome, entry.returnType, ctx);
       }
       if (readsState) {
         entry.purity = 'state_reader';
-        addDiag(
-          diags,
-          'E212',
-          area.file,
-          entry.decl.name.span,
-          `Grid "${entry.name}" cannot read mutable state or call StateReader rules.`,
-          { area: area.areaName },
-        );
-      } else {
-        entry.purity = 'pure';
+        addDiag(diags, 'E212', area.file, entry.decl.name.span, `Grid "${entry.name}" cannot read mutable state or call StateReader rules.`, { area: area.areaName });
+      } else entry.purity = 'pure';
+    }
+  }
+
+  for (const name of checkOrder) {
+    const entry = area.callables.get(name);
+    if (entry === undefined || entry.kind !== 'check') continue;
+    let readsState = false;
+    const ctx = makeBaseContext(area, program, [], 'check', { onStateRead: () => { readsState = true; } });
+    for (const p of entry.params) ctx.locals.set(p.name, p.type);
+    for (const pe of entry.decl.preEffects) {
+      if (pe.kind === 'let' && pe.stmt.value.kind !== 'CreateExpr' && pe.stmt.value.kind !== 'CreateEachExpr' && pe.stmt.value.kind !== 'ChooseExpr') {
+        const lt = synthExpr(pe.stmt.value, ctx);
+        ctx.locals.set(pe.stmt.name.name, lt);
+      } else if (pe.kind === 'refuse') {
+        checkExpr(pe.clause.condition, { kind: 'bool' }, ctx);
+        checkExpr(pe.clause.errorExpr, entry.errorType, ctx);
+      } else if (pe.kind === 'check_call') {
+        for (const a of pe.args) synthExpr(a, ctx);
+        const sub = lookupCallable(area, program, pe.target).entry;
+        if (sub?.kind === 'check' && sub.purity === 'state_reader') readsState = true;
       }
     }
+    entry.purity = readsState ? 'state_reader' : 'pure';
   }
 
   const seenBareBindFns = new Set<string>();
@@ -193,54 +217,19 @@ export function checkAreaRulesAndPurity(
     if (clause.kind !== 'binds_fn' || clause.sig !== undefined) continue;
     const fnName = clause.name.name;
     if (seenBareBindFns.has(fnName)) {
-      addDiag(
-        diags,
-        'E202',
-        area.file,
-        clause.name.span,
-        `Duplicate "binds fn" declaration for "${fnName}".`,
-        { area: area.areaName },
-      );
+      addDiag(diags, 'E202', area.file, clause.name.span, `Duplicate "binds fn" declaration for "${fnName}".`, { area: area.areaName });
       continue;
     }
     seenBareBindFns.add(fnName);
     const target = area.callables.get(fnName);
     if (target === undefined) {
-      addDiag(
-        diags,
-        'E201',
-        area.file,
-        clause.name.span,
-        `"binds fn ${fnName}" does not match any rule or grid in area "${area.areaName}".`,
-        { area: area.areaName },
-      );
+      addDiag(diags, 'E201', area.file, clause.name.span, `"binds fn ${fnName}" does not match any rule or grid in area "${area.areaName}".`, { area: area.areaName });
     } else if (target.kind !== 'rule' && target.kind !== 'grid') {
-      addDiag(
-        diags,
-        'E507',
-        area.file,
-        clause.name.span,
-        `"binds fn ${fnName}" can only bind a pure rule or grid, not a ${target.kind}.`,
-        { area: area.areaName },
-      );
+      addDiag(diags, 'E507', area.file, clause.name.span, `"binds fn ${fnName}" can only bind a pure rule or grid, not a ${target.kind}.`, { area: area.areaName });
     } else if (target.purity === 'state_reader') {
-      addDiag(
-        diags,
-        'E507',
-        area.file,
-        clause.name.span,
-        `"binds fn ${fnName}" cannot bind StateReader rule "${fnName}".`,
-        { area: area.areaName },
-      );
+      addDiag(diags, 'E507', area.file, clause.name.span, `"binds fn ${fnName}" cannot bind StateReader rule "${fnName}".`, { area: area.areaName });
     } else if (target.kind === 'rule' && target.typeParams !== undefined && target.typeParams.length > 0) {
-      addDiag(
-        diags,
-        'E507',
-        area.file,
-        clause.name.span,
-        `"binds fn ${fnName}" cannot bind generic rule "${fnName}".`,
-        { area: area.areaName },
-      );
+      addDiag(diags, 'E507', area.file, clause.name.span, `"binds fn ${fnName}" cannot bind generic rule "${fnName}".`, { area: area.areaName });
     }
   }
 
@@ -248,24 +237,10 @@ export function checkAreaRulesAndPurity(
     for (const sym of u.symbols) {
       const imp = area.importedCallables.get(sym.name);
       if (imp === undefined || imp.area !== u.area.name) continue;
-      if (imp.kind === 'rule' && imp.purity === 'state_reader') {
-        addDiag(
-          diags,
-          'E220',
-          area.file,
-          sym.span,
-          `Cannot import StateReader rule "${sym.name}" from area "${imp.area}"; cross-area calls must be pure.`,
-          { area: area.areaName },
-        );
-      } else if (callableContainsEntityType(imp)) {
-        addDiag(
-          diags,
-          'E220',
-          area.file,
-          sym.span,
-          `Cannot import ${imp.kind} "${sym.name}" from area "${imp.area}" because its signature references a stateful entity.`,
-          { area: area.areaName },
-        );
+      if (imp.kind === 'rule' && imp.purity === 'state_reader' && !area.readsAreas.has(imp.area)) {
+        addDiag(diags, 'E220', area.file, sym.span, `Cannot import StateReader rule "${sym.name}" from area "${imp.area}" without "reads ${imp.area}".`, { area: area.areaName });
+      } else if (!callableEntitiesAllowedInArea(imp, area)) {
+        addDiag(diags, 'E220', area.file, sym.span, `Cannot import ${imp.kind} "${sym.name}" from area "${imp.area}" because its signature references a stateful entity outside "reads".`, { area: area.areaName });
       }
     }
   }

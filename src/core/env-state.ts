@@ -1,9 +1,11 @@
 import type {
-  ActionDecl, AreaHeader, Decl, Expr, GridDecl,
-  Outcome, QualifiedName, RuleDecl, SpecFile, StringNode,
+  ActionDecl, AreaHeader, CheckDecl, Decl, EffectDecl, Expr, GridDecl,
+  Outcome, QueryDecl, RuleDecl, SpecFile, StringNode,
 } from './ast.ts';
 import { makeDiagnostic, type Diagnostic, type DiagnosticCode, type Span } from './diagnostics.ts';
 import type { SemType } from './types.ts';
+
+export * from './env-lookup.ts';
 
 export type CheckOptions = {
   readonly draft?: boolean;
@@ -78,9 +80,40 @@ export type CallableEntry =
       readonly span: Span;
     }
   | {
+      readonly kind: 'check';
+      readonly area: string;
+      readonly name: string;
+      params: readonly ParamInfo[];
+      errorType: SemType;
+      purity: 'pure' | 'state_reader';
+      readonly decl: CheckDecl;
+      readonly span: Span;
+    }
+  | {
+      readonly kind: 'effect';
+      readonly area: string;
+      readonly name: string;
+      params: readonly ParamInfo[];
+      readonly decl: EffectDecl;
+      readonly span: Span;
+    }
+  | {
+      readonly kind: 'query';
+      readonly area: string;
+      readonly name: string;
+      readonly tags: readonly string[];
+      params: readonly ParamInfo[];
+      returnType: SemType;
+      errorType: SemType;
+      readonly decl: QueryDecl;
+      readonly span: Span;
+    }
+  | {
       readonly kind: 'action';
       readonly area: string;
       readonly name: string;
+      readonly isEnv: boolean;
+      readonly tags: readonly string[];
       params: readonly ParamInfo[];
       returnType: SemType;
       errorType: SemType;
@@ -133,6 +166,8 @@ export type AreaEnv = {
   readonly adapters: Map<string, Span>;
   readonly bindsSchemaTargets: Set<string>;
   readonly importsOnly: Set<string> | null;
+  readonly readsAreas: Set<string>;
+  readonly transitiveReadsAreas: Set<string>;
   readonly ownsEnums: Set<string>;
   readonly importedTypes: Map<string, TypeDeclEntry>;
   readonly importedTypeSpans: Map<string, Span>;
@@ -146,10 +181,6 @@ export type ProgramEnv = {
   readonly areas: Map<string, AreaEnv>;
   readonly areaOrder: readonly AreaEnv[];
 };
-
-export function ctorType(c: ConstructorEntry): SemType {
-  return c.kind === 'union_variant' ? c.unionType : c.type;
-}
 
 export function addDiag(
   diags: Diagnostic[],
@@ -217,140 +248,6 @@ export function lookupType(
   name: string,
 ): TypeDeclEntry | undefined {
   return area.types.get(name) ?? area.importedTypes.get(name);
-}
-
-export function lookupCallable(
-  area: AreaEnv,
-  program: ProgramEnv,
-  qname: QualifiedName,
-): { entry?: CallableEntry; error?: string; code?: DiagnosticCode } {
-  const segs = qname.segments;
-  if (segs.length === 1) {
-    const name = segs[0]!.name;
-    const entry = area.callables.get(name) ?? area.importedCallables.get(name);
-    return entry !== undefined ? { entry } : { error: `Unknown callable "${name}".` };
-  }
-  if (segs.length === 2) {
-    const areaQualifier = segs[0]!.name;
-    const name = segs[1]!.name;
-    const targetArea = program.areas.get(areaQualifier);
-    if (targetArea === undefined) {
-      return { error: `Unknown area "${areaQualifier}".`, code: 'E201' };
-    }
-    const importErr = checkAreaImportAllowed(area, areaQualifier);
-    if (importErr !== null) {
-      return { error: importErr, code: 'E504' };
-    }
-    const entry = targetArea.callables.get(name);
-    return entry !== undefined
-      ? { entry }
-      : { error: `Unknown callable "${name}" in area "${areaQualifier}".`, code: 'E201' };
-  }
-  return { error: `Invalid callable reference "${segs.map((s) => s.name).join('::')}".` };
-}
-
-export function resolveConstructor(
-  area: AreaEnv,
-  program: ProgramEnv,
-  qname: QualifiedName,
-  expectedType?: SemType,
-): { entry?: ConstructorEntry; ambiguous?: boolean; error?: string; code?: DiagnosticCode } {
-  const segs = qname.segments;
-  if (segs.length === 1) {
-    const name = segs[0]!.name;
-    const all = [
-      ...(area.constructors.get(name) ?? []),
-      ...(area.importedConstructors.get(name) ?? []),
-    ];
-    if (all.length === 0) {
-      return { error: `Unknown identifier or constructor "${name}".` };
-    }
-    if (all.length === 1) {
-      return { entry: all[0]! };
-    }
-    if (expectedType !== undefined && expectedType.kind !== 'error' && expectedType.kind !== 'never') {
-      const narrowed = all.filter((c) => matchesExpectedConstructor(c, expectedType));
-      if (narrowed.length === 1) return { entry: narrowed[0]! };
-    }
-    return {
-      ambiguous: true,
-      code: 'E204',
-      error: `Ambiguous variant/constructor "${name}"; qualify it as TypeName::${name}.`,
-    };
-  }
-
-  if (segs.length === 2) {
-    const left = segs[0]!.name;
-    const right = segs[1]!.name;
-    const key = `${left}::${right}`;
-    const qEntry =
-      area.qualifiedConstructors.get(key) ?? area.importedQualifiedConstructors.get(key);
-    if (qEntry !== undefined) return { entry: qEntry };
-    const targetArea = program.areas.get(left);
-    if (targetArea !== undefined) {
-      const importErr = checkAreaImportAllowed(area, left);
-      if (importErr !== null) return { code: 'E504', error: importErr };
-      const list = targetArea.constructors.get(right) ?? [];
-      if (list.length === 1) return { entry: list[0]! };
-      if (list.length > 1) {
-        if (expectedType !== undefined) {
-          const narrowed = list.filter((c) => matchesExpectedConstructor(c, expectedType));
-          if (narrowed.length === 1) return { entry: narrowed[0]! };
-        }
-        return {
-          ambiguous: true,
-          code: 'E204',
-          error: `Ambiguous constructor "${left}::${right}"; qualify it as ${left}::TypeName::${right}.`,
-        };
-      }
-      return { code: 'E201', error: `Unknown constructor "${right}" in area "${left}".` };
-    }
-    return { code: 'E201', error: `Unknown qualified constructor "${left}::${right}".` };
-  }
-
-  if (segs.length === 3) {
-    const [areaName, typeName, member] = [segs[0]!.name, segs[1]!.name, segs[2]!.name];
-    const targetArea = program.areas.get(areaName);
-    if (targetArea === undefined) {
-      return { code: 'E201', error: `Unknown area "${areaName}".` };
-    }
-    const importErr = checkAreaImportAllowed(area, areaName);
-    if (importErr !== null) return { code: 'E504', error: importErr };
-    const qEntry = targetArea.qualifiedConstructors.get(`${typeName}::${member}`);
-    if (qEntry === undefined) {
-      return { code: 'E201', error: `Unknown constructor "${areaName}::${typeName}::${member}".` };
-    }
-    return { entry: qEntry };
-  }
-
-  return { code: 'E201', error: `Invalid qualified name "${segs.map((s) => s.name).join('::')}".` };
-}
-
-function matchesExpectedConstructor(c: ConstructorEntry, expected: SemType): boolean {
-  if (expected.kind === 'refined_alias') {
-    return matchesExpectedConstructor(c, expected.base);
-  }
-  if (expected.kind === 'option' || expected.kind === 'set' || expected.kind === 'list') {
-    return matchesExpectedConstructor(c, expected.elem);
-  }
-  switch (c.kind) {
-    case 'enum_member':
-      if (expected.kind === 'enum') {
-        return expected.area === c.area && expected.name === c.enumName;
-      }
-      if (expected.kind === 'subset') {
-        return (
-          expected.parentEnum.area === c.area &&
-          expected.parentEnum.name === c.enumName &&
-          expected.members.includes(c.name)
-        );
-      }
-      return false;
-    case 'lattice_rung':
-      return expected.kind === 'lattice' && expected.area === c.area && expected.name === c.latticeName;
-    case 'union_variant':
-      return expected.kind === 'union' && expected.area === c.area && (expected.genericBaseName ?? expected.name) === c.unionName;
-  }
 }
 
 export function collectOutcomeCallTargets(

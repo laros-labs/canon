@@ -173,7 +173,9 @@ export function formatExpr(expr: Expr, indent = '', cc?: CommentCursor): string 
     case 'unchanged_all':
       return 'unchanged_all';
     case 'state_field':
-      return `state.${expr.field.name}`;
+      return expr.area !== undefined
+        ? `${expr.area.name}::state.${expr.field.name}`
+        : `state.${expr.field.name}`;
     case 'ref':
       return formatQualifiedName(expr.name);
     case 'builtin':

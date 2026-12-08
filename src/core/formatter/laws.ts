@@ -22,7 +22,13 @@ function formatQuantItem(q: QuantItem, indent = '', cc?: CommentCursor): string 
   if (q.kind === 'step') {
     let s = 'step';
     if (q.action !== undefined) {
-      s += ` ${q.action.name}(${(q.args ?? []).map((a) => a.name).join(', ')})`;
+      s += ` ${q.action.name}`;
+    }
+    if (q.stepParams !== undefined) {
+      const pList = q.stepParams.map((sp) =>
+        sp.type !== undefined ? `${sp.name.name}: ${formatTypeExpr(sp.type, indent, cc)}` : sp.name.name,
+      );
+      s += `(${pList.join(', ')})`;
     }
     if (q.resultVar !== undefined) {
       s += ` -> ${q.resultVar.name}`;
@@ -47,7 +53,8 @@ export function formatLawDecl(d: LawDecl, cc: CommentCursor): string {
         : `steps ${d.steps.min.raw}`,
     );
   }
-  const onPart = d.adapters.length > 0 ? ` on ${d.adapters.map((a) => a.name).join(', ')}` : '';
+  const targetList = d.targets.map((t) => (t.kind === 'tag' ? `@${t.name.name}` : t.name.name));
+  const onPart = targetList.length > 0 ? ` on ${targetList.join(', ')}` : '';
   const lines: string[] = [
     ...formatBecauseHeader(
       `law ${d.name.name} [${mods.join(', ')}${onPart}]`,

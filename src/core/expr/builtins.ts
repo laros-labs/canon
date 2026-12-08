@@ -114,26 +114,35 @@ export function checkBuiltinOrCall(
     case 'next': {
       if (!requireArity(1)) return { kind: 'error' };
       ctx.onStateRead?.();
-      if (ctx.inNext) {
-        diag(ctx, 'E213', span, 'Nested "next(...)" calls are not allowed.');
-      }
-      const allowedNext =
-        ctx.hasStepQuantifier &&
-        (ctx.mode === 'law_reachable' || ctx.mode === 'law_any');
-      if (!allowedNext) {
+      if (ctx.mode === 'query' || ctx.mode === 'check' || ctx.mode === 'effect') {
         diag(
           ctx,
-          'E213',
+          'E228',
           span,
-          '"next(...)" is only valid inside a step law.',
+          `"next(...)" is not allowed inside "${ctx.mode}"; only actions and step laws may read post-state.`,
         );
-      } else if (ctx.mode === 'law_any' && ctx.hasExplicitStateParam && !ctx.inAtState) {
-        diag(
-          ctx,
-          'E218',
-          span,
-          'Hyperproperty [any] step law must qualify "next(...)" inside at(s, ...).',
-        );
+      } else {
+        if (ctx.inNext) {
+          diag(ctx, 'E213', span, 'Nested "next(...)" calls are not allowed.');
+        }
+        const allowedNext =
+          ctx.mode === 'action_return' ||
+          (ctx.hasStepQuantifier && (ctx.mode === 'law_reachable' || ctx.mode === 'law_any'));
+        if (!allowedNext) {
+          diag(
+            ctx,
+            'E213',
+            span,
+            '"next(...)" is only valid inside a step law or action return statement.',
+          );
+        } else if (ctx.mode === 'law_any' && ctx.hasExplicitStateParam && !ctx.inAtState) {
+          diag(
+            ctx,
+            'E218',
+            span,
+            'Hyperproperty [any] step law must qualify "next(...)" inside at(s, ...).',
+          );
+        }
       }
       const innerCtx = clearStateNarrowings(ctx, { inNext: true });
       return expectedHint !== undefined

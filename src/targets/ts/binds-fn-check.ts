@@ -38,12 +38,15 @@ function findMultiCreateAction(
   const irArea = getOrLowerArea(area, program);
   for (const act of irArea.actions) {
     const counts = new Map<string, number>();
-    for (const l of act.lets) {
-      if (l.kind !== 'create') continue;
-      const next = (counts.get(l.entityName) ?? 0) + 1;
-      counts.set(l.entityName, next);
+    for (const pe of act.preEffects) {
+      if (pe.kind === 'create_each') {
+        return { actionName: act.name, entityName: pe.entityName, count: 2 };
+      }
+      if (pe.kind !== 'create') continue;
+      const next = (counts.get(pe.entityName) ?? 0) + 1;
+      counts.set(pe.entityName, next);
       if (next >= 2) {
-        return { actionName: act.name, entityName: l.entityName, count: next };
+        return { actionName: act.name, entityName: pe.entityName, count: next };
       }
     }
   }

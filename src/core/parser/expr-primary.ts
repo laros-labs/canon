@@ -261,6 +261,19 @@ export function parsePrimary(p: ParserCursor, allowBrace: boolean): Expr {
   }
 
   if (tok.kind === 'ident') {
+    if (p.atPunct('::', 1) && p.atKw('state', 2)) {
+      const area = p.expectIdent('snake', 'Area qualifier');
+      p.expectPunct('::');
+      p.expectKw('state');
+      p.expectPunct('.');
+      const field = p.expectFieldName(false);
+      return {
+        kind: 'state_field',
+        area,
+        field,
+        span: makeSpan(area.span.start, field.span.end),
+      };
+    }
     const qname = parseQualifiedName(p);
     const lastSeg = qname.segments[qname.segments.length - 1]!;
     if (allowBrace && isPascalCase(lastSeg.name) && looksLikeRecordTypeArgsBrace(p)) {

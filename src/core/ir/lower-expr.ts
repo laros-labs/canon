@@ -21,6 +21,7 @@ export interface LowerContext {
   readonly area: AreaEnv;
   readonly program: ProgramEnv;
   readonly vars: ReadonlyMap<string, SemType>;
+  readonly varNames?: ReadonlyMap<string, string>;
   readonly selfType?: SemType;
   readonly pureCache?: WeakMap<Expr, IrExpr>;
   readonly typeSubst?: ReadonlyMap<string, SemType>;
@@ -34,9 +35,14 @@ const STATE_READER_BUILTINS: ReadonlySet<string> = new Set([
 export function subLowerContext(ctx: LowerContext, extraVars: ReadonlyMap<string, SemType>): LowerContext {
   if (extraVars.size === 0) return ctx;
   const vars = new Map(ctx.vars);
-  for (const [k, v] of extraVars) vars.set(k, v);
+  const varNames = ctx.varNames !== undefined ? new Map(ctx.varNames) : undefined;
+  for (const [k, v] of extraVars) {
+    vars.set(k, v);
+    varNames?.delete(k);
+  }
   return {
     area: ctx.area, program: ctx.program, vars,
+    ...(varNames !== undefined && varNames.size > 0 ? { varNames } : {}),
     ...(ctx.selfType !== undefined ? { selfType: ctx.selfType } : {}),
     ...(ctx.pureCache !== undefined ? { pureCache: ctx.pureCache } : {}),
     ...(ctx.typeSubst !== undefined ? { typeSubst: ctx.typeSubst } : {}),
@@ -55,7 +61,7 @@ function iterElemType(t: SemType): SemType {
 
 /** Lowers an expression AST node into a typed, desugared `IrExpr`. */
 export function lowerExpr(expr: Expr, ctx: LowerContext, expectedHint?: SemType): IrExpr {
-  const canCache = ctx.pureCache !== undefined && ctx.vars.size === 0 && ctx.selfType === undefined && ctx.typeSubst === undefined && expectedHint === undefined;
+  const canCache = ctx.pureCache !== undefined && ctx.vars.size === 0 && (ctx.varNames?.size ?? 0) === 0 && ctx.selfType === undefined && ctx.typeSubst === undefined && expectedHint === undefined;
   if (canCache) { const cached = ctx.pureCache!.get(expr); if (cached !== undefined) return cached; }
   const result = lowerExprUncached(expr, ctx, expectedHint);
   if (canCache) ctx.pureCache!.set(expr, result);
@@ -72,7 +78,11 @@ function lowerExprUncached(expr: Expr, ctx: LowerContext, expectedHint?: SemType
     case 'none': return { kind: 'none', type: hintU?.kind === 'option' ? expectedHint! : { kind: 'option', elem: { kind: 'never' } }, span: expr.span };
     case 'self': return { kind: 'self', type: ctx.selfType ?? { kind: 'error' }, span: expr.span };
     case 'unchanged_all': return { kind: 'unchanged_all', type: { kind: 'bool' }, span: expr.span };
-    case 'state_field': return { kind: 'state_field', field: expr.field.name, type: ctx.area.stateFields.get(expr.field.name)?.type ?? { kind: 'error' }, span: expr.span };
+    case 'state_field': {
+      const targetAreaName = expr.area?.name ?? ctx.area.areaName;
+      const targetArea = targetAreaName === ctx.area.areaName ? ctx.area : ctx.program.areas.get(targetAreaName);
+      return { kind: 'state_field', area: targetAreaName, field: expr.field.name, type: targetArea?.stateFields.get(expr.field.name)?.type ?? { kind: 'error' }, span: expr.span };
+    }
     case 'ref': return lowerRefExpr(expr, ctx, expectedHint);
     case 'paren': { const inner = lowerExpr(expr.inner, ctx, expectedHint); return { kind: 'paren', inner, type: inner.type, span: expr.span }; }
     case 'labeled': { const inner = lowerExpr(expr.expr, ctx, expectedHint); return { kind: 'labeled', label: expr.label.name, expr: inner, type: inner.type, span: expr.span }; }
@@ -87,8 +97,8 @@ function lowerExprUncached(expr: Expr, ctx: LowerContext, expectedHint?: SemType
     case 'binary': return lowerBinaryExpr(expr, ctx, expectedHint);
     case 'field': {
       const target = lowerExpr(expr.target, ctx), tt = unwrapType(target.type), fn = expr.field.name;
-      if (tt.kind === 'entity') return { kind: 'field', target, field: fn, targetKind: 'entity', targetName: tt.name, type: tt.fields.get(fn)?.type ?? { kind: 'error' }, span: expr.span };
-      if (tt.kind === 'atom' || tt.kind === 'record') return { kind: 'field', target, field: fn, targetKind: tt.kind, ...(tt.name !== undefined ? { targetName: tt.name } : {}), type: tt.fields.get(fn) ?? { kind: 'error' }, span: expr.span };
+      if (tt.kind === 'entity') return { kind: 'field', target, field: fn, targetKind: 'entity', targetArea: tt.area, targetName: tt.name, type: tt.fields.get(fn)?.type ?? { kind: 'error' }, span: expr.span };
+      if (tt.kind === 'atom' || tt.kind === 'record') return { kind: 'field', target, field: fn, targetKind: tt.kind, targetArea: tt.area ?? ctx.area.areaName, ...(tt.name !== undefined ? { targetName: tt.name } : {}), type: tt.fields.get(fn) ?? { kind: 'error' }, span: expr.span };
       return { kind: 'field', target, field: fn, targetKind: 'unknown', type: { kind: 'error' }, span: expr.span };
     }
     case 'tuple_proj': {
@@ -176,7 +186,7 @@ function lowerExprUncached(expr: Expr, ctx: LowerContext, expectedHint?: SemType
 
 function lowerRefExpr(expr: Extract<Expr, { kind: 'ref' }>, ctx: LowerContext, expectedHint?: SemType): IrExpr {
   const segs = expr.name.segments;
-  if (segs.length === 1) { const local = ctx.vars.get(segs[0]!.name); if (local !== undefined) return { kind: 'local', name: segs[0]!.name, type: local, span: expr.span }; }
+  if (segs.length === 1) { const local = ctx.vars.get(segs[0]!.name); if (local !== undefined) return { kind: 'local', name: ctx.varNames?.get(segs[0]!.name) ?? segs[0]!.name, type: local, span: expr.span }; }
   const ctor = resolveConstructor(ctx.area, ctx.program, expr.name, expectedHint).entry;
   if (ctor !== undefined) {
     let t = ctor.kind === 'union_variant' ? ctor.unionType : ctor.type;
@@ -294,10 +304,17 @@ function lowerCallExpr(expr: Extract<Expr, { kind: 'call' }>, ctx: LowerContext,
       }
     }
     const paramTypes = cl.params.map((p) => rType(p.type, ctx)), args = expr.args.map((a, i) => lowerExpr(a, ctx, paramTypes[i]));
+    if (cl.kind === 'query') {
+      const retT = rType(cl.returnType, ctx);
+      const errT = rType(cl.errorType, ctx);
+      const fullT: SemType = errT.kind !== 'never' ? { kind: 'result', ok: retT, err: errT } : retT;
+      return { kind: 'call', target: { kind: 'query', area: cl.area, name: cl.name, isStateReader: true, paramTypes, errorType: errT }, args, type: fullT, span: expr.span };
+    }
     const target: IrCallTarget = cl.kind === 'rule' || cl.kind === 'grid' || cl.kind === 'binds_fn'
       ? { kind: cl.kind, area: cl.area, name: cl.name, isStateReader: cl.purity === 'state_reader', paramTypes }
       : { kind: 'unresolved', area: cl.area, name: cl.name, isStateReader: false, paramTypes };
-    return { kind: 'call', target, args, type: rType(cl.returnType, ctx), span: expr.span };
+    const retT = 'returnType' in cl ? rType(cl.returnType, ctx) : { kind: 'error' as const };
+    return { kind: 'call', target, args, type: retT, span: expr.span };
   }
   const ctor = resolveConstructor(ctx.area, ctx.program, qn, expectedHint).entry;
   if (ctor?.kind === 'union_variant') {

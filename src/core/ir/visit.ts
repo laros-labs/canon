@@ -120,6 +120,10 @@ export function visitIrEffect(effect: IrEffect, visit: (node: IrExpr) => boolean
       return;
     case 'destroy':
       return;
+    case 'block':
+      for (const b of effect.bindings) visitIrExpr(b.value, visit);
+      for (const stmt of effect.effects) visitIrEffect(stmt, visit);
+      return;
     case 'if':
       visitIrExpr(effect.condition, visit);
       for (const stmt of effect.thenEffects) visitIrEffect(stmt, visit);

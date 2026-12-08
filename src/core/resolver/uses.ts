@@ -37,13 +37,13 @@ export function resolveUses(area: AreaEnv, program: ProgramEnv, diags: Diagnosti
       const typeEntry = targetArea.types.get(sym.name);
       if (typeEntry !== undefined) {
         resolvedAny = true;
-        if (typeEntry.semType.kind === 'entity') {
+        if (typeEntry.semType.kind === 'entity' && !area.readsAreas.has(targetAreaName)) {
           addDiag(
             diags,
             'E220',
             area.file,
             sym.span,
-            `Cannot import stateful entity "${sym.name}" from area "${targetAreaName}"; cross-area imports must be pure values/types or pure rules/grids.`,
+            `Cannot import stateful entity "${sym.name}" from area "${targetAreaName}" without "reads ${targetAreaName}".`,
             { area: area.areaName },
           );
         } else if (area.types.has(sym.name) || area.importedTypes.has(sym.name)) {
@@ -104,13 +104,22 @@ export function resolveUses(area: AreaEnv, program: ProgramEnv, diags: Diagnosti
       const callEntry = targetArea.callables.get(sym.name);
       if (callEntry !== undefined) {
         resolvedAny = true;
-        if (callEntry.kind === 'action') {
+        if (callEntry.kind === 'action' || callEntry.kind === 'effect') {
           addDiag(
             diags,
             'E220',
             area.file,
             sym.span,
-            `Cannot import action "${sym.name}" from area "${targetAreaName}"; cross-area calls must be pure rules/grids.`,
+            `Cannot import ${callEntry.kind} "${sym.name}" from area "${targetAreaName}"; actions and effects are never importable across areas.`,
+            { area: area.areaName },
+          );
+        } else if ((callEntry.kind === 'check' || callEntry.kind === 'query') && !area.readsAreas.has(targetAreaName)) {
+          addDiag(
+            diags,
+            'E220',
+            area.file,
+            sym.span,
+            `Cannot import ${callEntry.kind} "${sym.name}" from area "${targetAreaName}" without "reads ${targetAreaName}".`,
             { area: area.areaName },
           );
         } else if (callEntry.kind === 'binds_fn') {

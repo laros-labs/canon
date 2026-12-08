@@ -209,7 +209,7 @@ export function collectAreaGeneratedTypes(area: AreaEnv, state: ProgramMonoState
   for (const c of area.callables.values()) {
     if (c.kind === 'rule' && c.typeParams !== undefined && c.typeParams.length > 0) continue;
     for (const p of c.params) recordGeneratedType(state, p.type);
-    recordGeneratedType(state, c.returnType);
-    if (c.kind === 'action') recordGeneratedType(state, c.errorType);
+    if ('returnType' in c) recordGeneratedType(state, c.returnType);
+    if ('errorType' in c) recordGeneratedType(state, c.errorType);
   }
 }

@@ -161,47 +161,46 @@ function emitSingleActionRunner(
   const stepTypes = new Map(aTypes);
   const stepCtx = cloneCompileCtx(baseCtx, { ctxVar: 'stepCtx', vars: stepVars, varTypes: stepTypes });
   const letCompiled: CompiledLet[] = [];
-  for (const letStmt of act.lets) {
-    const vn = vName(letStmt.name);
-    if (letStmt.kind === 'create') {
-      const entName = letStmt.entityName;
+  const refuseLines: string[] = [];
+  for (const pe of act.preEffects) {
+    if (pe.kind === 'create') {
+      const vn = vName(pe.name);
+      const entName = pe.entityName;
       const entTs = localEntities.find((e) => e.name === entName)?.tsName ?? sanitizeIdent(entName);
-      const fieldsCode = letStmt.fields.map((fi) => `${fi.name}: ${compileIrExpr(fi.value, stepCtx)}`).join(', ');
+      const fieldsCode = pe.fields.map((fi) => `${fi.name}: ${compileIrExpr(fi.value, stepCtx)}`).join(', ');
       const refChecks: string[] = [];
-      for (const fi of letStmt.fields) {
+      for (const fi of pe.fields) {
         if (!fi.needsRefinement) continue;
         const rf = compileRuntimeRefinementCheck(`_row_${vn}.${fi.name}`, fi.fieldType, `create ${entName}.${fi.name}`, baseCtx);
         if (rf !== null) refChecks.push(rf);
       }
       letCompiled.push({ kind: 'create', entName, entTs, vn, fieldsCode, refChecks });
-      stepVars.set(letStmt.name, vn);
-      stepTypes.set(letStmt.name, letStmt.entityType);
-    } else {
-      const valCode = compileIrExpr(letStmt.value, stepCtx);
-      const rf = letStmt.needsRefinement && letStmt.declaredType !== undefined
-        ? compileRuntimeRefinementCheck(vn, letStmt.declaredType, `let ${letStmt.name}`, baseCtx)
+      stepVars.set(pe.name, vn);
+      stepTypes.set(pe.name, pe.entityType);
+    } else if (pe.kind === 'let_expr') {
+      const vn = vName(pe.name);
+      const valCode = compileIrExpr(pe.value, stepCtx);
+      const rf = pe.needsRefinement && pe.declaredType !== undefined
+        ? compileRuntimeRefinementCheck(vn, pe.declaredType, `let ${pe.name}`, baseCtx)
         : null;
       letCompiled.push({ kind: 'let', vn, valCode, rf });
-      stepVars.set(letStmt.name, vn);
-      stepTypes.set(letStmt.name, letStmt.type);
+      stepVars.set(pe.name, vn);
+      stepTypes.set(pe.name, pe.type);
+    } else if (pe.kind === 'refuse') {
+      const condCode = compileIrExpr(pe.condition, stepCtx);
+      const errCode = compileIrExpr(pe.errorExpr, stepCtx);
+      refuseLines.push(`  if (${condCode}) {`);
+      refuseLines.push('    if (checkOnly) return { enabled: true };');
+      const errRf = pe.errorNeedsRefinement ? compileRuntimeRefinementCheck('_errVal', act.errorType, `refusal of ${act.name}`, baseCtx) : null;
+      if (errRf !== null) {
+        refuseLines.push(`    const _errVal = ${errCode};`);
+        refuseLines.push(`    ${errRf}`);
+        refuseLines.push(`    return { enabled: true, step: { nextState: state, outcome: { action: ${JSON.stringify(act.name)}, result: err(_errVal) }, createdQueue: [] } };`);
+      } else {
+        refuseLines.push(`    return { enabled: true, step: { nextState: state, outcome: { action: ${JSON.stringify(act.name)}, result: err(${errCode}) }, createdQueue: [] } };`);
+      }
+      refuseLines.push('  }');
     }
-  }
-
-  const refuseLines: string[] = [];
-  for (const ref of act.refuses) {
-    const condCode = compileIrExpr(ref.condition, stepCtx);
-    const errCode = compileIrExpr(ref.errorExpr, stepCtx);
-    refuseLines.push(`  if (${condCode}) {`);
-    refuseLines.push('    if (checkOnly) return { enabled: true };');
-    const errRf = ref.errorNeedsRefinement ? compileRuntimeRefinementCheck('_errVal', act.errorType, `refusal of ${act.name}`, baseCtx) : null;
-    if (errRf !== null) {
-      refuseLines.push(`    const _errVal = ${errCode};`);
-      refuseLines.push(`    ${errRf}`);
-      refuseLines.push(`    return { enabled: true, step: { nextState: state, outcome: { action: ${JSON.stringify(act.name)}, result: err(_errVal) }, createdQueue: [] } };`);
-    } else {
-      refuseLines.push(`    return { enabled: true, step: { nextState: state, outcome: { action: ${JSON.stringify(act.name)}, result: err(${errCode}) }, createdQueue: [] } };`);
-    }
-    refuseLines.push('  }');
   }
 
   const effectLines: string[] = [];

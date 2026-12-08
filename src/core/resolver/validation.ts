@@ -160,6 +160,9 @@ export function checkDeclRationales(area: AreaEnv, diags: Diagnostic[]): void {
           checkBecause(sk.because, `${decl.name.name} skip`, area.file, area.areaName, diags, sk.decisions);
         }
         break;
+      case 'CheckDecl':
+      case 'EffectDecl':
+      case 'QueryDecl':
       case 'ActionDecl':
         checkBecause(decl.because, decl.name.name, area.file, area.areaName, diags, decl.decisions);
         break;

@@ -128,17 +128,17 @@ export function runRuntimeAction(
       if (!res.value) return { status: 'disabled', reason: 'requires', detail: `Precondition failed in action "${irAction.name}".` };
     }
 
-    // Step 2 — Local bindings & tentative allocations (let / create)
+    // Step 2 & 3 — Interleaved pre-effects & refusals (Wave 3A interim runner; Wave 3B completes create_each/choose/when)
     const stepEnv = new Map(paramEnv);
     const tentativeCreates: TentativeInstance[] = [];
     const tentativeByKind = new Map<string, Map<number, Map<string, CanonValue>>>();
     const nextIdOffset = new Map<string, number>();
     const hooksWithTentative = makeStateReaderHooks(preState, area, tentativeByKind);
 
-    for (const letStmt of irAction.lets) {
-      if (letStmt.kind === 'create') {
+    for (const pe of irAction.preEffects) {
+      if (pe.kind === 'create') {
         const created = evalIrCreateExpr(
-          letStmt.entityName, letStmt.fields, letStmt.span, nextIdOffset, stepEnv, irArea, area, program, preState, hooksWithTentative,
+          pe.entityName, pe.fields, pe.span, nextIdOffset, stepEnv, irArea, area, program, preState, hooksWithTentative,
         );
         if ('error' in created) return { status: 'error', code: 'eval_error', message: created.error };
         const inst = created.instance;
@@ -149,26 +149,23 @@ export function runRuntimeAction(
           tentativeByKind.set(inst.entityKind, kindMap);
         }
         kindMap.set(inst.id, inst.fields);
-        stepEnv.set(letStmt.name, { kind: 'handle', entityKind: inst.entityKind, id: inst.id });
-      } else {
-        const val = evalIrExpr(letStmt.value, stepEnv, irArea, area, program, undefined, 0, hooksWithTentative, letStmt.declaredType);
-        if (letStmt.declaredType !== undefined) {
-          const validLet = checkValueMatchesType(val, letStmt.declaredType, area, program, hooksWithTentative, preState);
-          if (!validLet.ok) return { status: 'error', code: 'E407', message: `let ${letStmt.name}: ${validLet.message}` };
+        stepEnv.set(pe.name, { kind: 'handle', entityKind: inst.entityKind, id: inst.id });
+      } else if (pe.kind === 'let_expr') {
+        const val = evalIrExpr(pe.value, stepEnv, irArea, area, program, undefined, 0, hooksWithTentative, pe.declaredType);
+        if (pe.declaredType !== undefined) {
+          const validLet = checkValueMatchesType(val, pe.declaredType, area, program, hooksWithTentative, preState);
+          if (!validLet.ok) return { status: 'error', code: 'E407', message: `let ${pe.name}: ${validLet.message}` };
         }
-        stepEnv.set(letStmt.name, val);
-      }
-    }
-
-    // Step 3 — Domain refusals (refuse when) — discards tentative creates even if pool is full
-    for (const ref of irAction.refuses) {
-      const cond = evalIrExpr(ref.condition, stepEnv, irArea, area, program, undefined, 0, hooksWithTentative, { kind: 'bool' });
-      if (cond.kind !== 'bool') return { status: 'error', code: 'eval_error', message: 'refuse when guard did not evaluate to Bool.' };
-      if (cond.value) {
-        const errVal = evalIrExpr(ref.errorExpr, stepEnv, irArea, area, program, undefined, 0, hooksWithTentative, irAction.errorType);
-        const validErr = checkValueMatchesType(errVal, irAction.errorType, area, program, hooksWithTentative, preState);
-        if (!validErr.ok) return { status: 'error', code: 'E407', message: `refusal of "${irAction.name}": ${validErr.message}` };
-        return { status: 'refused', error: errVal, nextState: preState, createdQueue: [] };
+        stepEnv.set(pe.name, val);
+      } else if (pe.kind === 'refuse') {
+        const cond = evalIrExpr(pe.condition, stepEnv, irArea, area, program, undefined, 0, hooksWithTentative, { kind: 'bool' });
+        if (cond.kind !== 'bool') return { status: 'error', code: 'eval_error', message: 'refuse when guard did not evaluate to Bool.' };
+        if (cond.value) {
+          const errVal = evalIrExpr(pe.errorExpr, stepEnv, irArea, area, program, undefined, 0, hooksWithTentative, irAction.errorType);
+          const validErr = checkValueMatchesType(errVal, irAction.errorType, area, program, hooksWithTentative, preState);
+          if (!validErr.ok) return { status: 'error', code: 'E407', message: `refusal of "${irAction.name}": ${validErr.message}` };
+          return { status: 'refused', error: errVal, nextState: preState, createdQueue: [] };
+        }
       }
     }
 

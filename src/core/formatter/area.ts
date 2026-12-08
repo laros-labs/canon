@@ -41,6 +41,10 @@ function formatAreaClause(clause: AreaClause, cc: CommentCursor): string {
       const sorted = [...clause.areas].map((a) => a.name).sort(compareCodePoints);
       return `  imports code ${sorted.join(', ')}`;
     }
+    case 'reads': {
+      const sorted = [...clause.areas].map((a) => a.name).sort(compareCodePoints);
+      return `  reads ${sorted.join(', ')}`;
+    }
     case 'binds_schema': {
       const opts = clause.codecOpts !== undefined ? ` ${formatCodecOpts(clause.codecOpts, '  ', cc)}` : '';
       return `  binds schema ${formatTypeRef(clause.target)} = ${escapeString(clause.endpoint.module.value)}::${clause.endpoint.exportName.name}${opts}`;

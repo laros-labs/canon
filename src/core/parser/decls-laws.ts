@@ -3,10 +3,13 @@ import type {
   IdentNode,
   IntNode,
   LawDecl,
+  LawTarget,
   QuantItem,
+  StepParam,
   StringNode,
   SweepDecl,
   SweepSkip,
+  TypeExpr,
 } from '../ast.ts';
 import { makeSpan } from '../diagnostics.ts';
 import { parseExpr } from './expr.ts';
@@ -66,14 +69,34 @@ export function parseLawDecl(p: ParserCursor): LawDecl {
     }
   }
 
+  const targets: LawTarget[] = [];
   const adapters: IdentNode[] = [];
+  const tagTargets: IdentNode[] = [];
+  const parseTarget = (): void => {
+    const tStart = p.peek().span.start;
+    if (p.matchPunct('@')) {
+      const name = p.expectIdent('snake', 'Law tag target');
+      targets.push({ kind: 'tag', name, span: makeSpan(tStart, name.span.end) });
+      tagTargets.push(name);
+    } else {
+      const name = p.expectIdent('snake', 'Adapter name');
+      targets.push({ kind: 'adapter', name, span: makeSpan(tStart, name.span.end) });
+      adapters.push(name);
+    }
+  };
   if (p.matchKw('on')) {
-    adapters.push(p.expectIdent('snake', 'Adapter name'));
+    parseTarget();
     while (p.matchPunct(',')) {
-      adapters.push(p.expectIdent('snake', 'Adapter name'));
+      parseTarget();
     }
   }
   p.expectPunct(']');
+  if (targets.length === 0 && p.matchKw('on')) {
+    parseTarget();
+    while (p.matchPunct(',')) {
+      parseTarget();
+    }
+  }
 
   const becauseRes = p.expectBecause();
   p.expectPunct('{');
@@ -100,7 +123,9 @@ export function parseLawDecl(p: ParserCursor): LawDecl {
     mode,
     inductive,
     ...(steps !== undefined ? { steps } : {}),
+    targets,
     adapters,
+    tagTargets,
     because: becauseRes.because,
     ...(becauseRes.decisions !== undefined
       ? { decisions: becauseRes.decisions, decisionsEnd: becauseRes.endPos }
@@ -112,15 +137,29 @@ export function parseLawDecl(p: ParserCursor): LawDecl {
   };
 }
 
+function parseStepParam(p: ParserCursor): StepParam {
+  const name = p.expectIdent('snake', 'Step parameter');
+  let type: TypeExpr | undefined;
+  if (p.matchPunct(':')) {
+    type = parseTypeExpr(p);
+  }
+  return {
+    name,
+    ...(type !== undefined ? { type } : {}),
+    span: makeSpan(name.span.start, (type ?? name).span.end),
+  };
+}
+
 function parseQuantItem(p: ParserCursor): QuantItem {
   const start = p.peek().span.start;
   if (p.matchKw('step')) {
     let action: IdentNode | undefined;
-    let args: IdentNode[] | undefined;
+    let stepParams: StepParam[] | undefined;
     if (p.atIdent()) {
-      action = p.expectIdent('snake', 'Action name');
-      p.expectPunct('(');
-      args = p.parseDelimited(')', () => p.expectIdent('snake', 'Step argument variable'), {
+      action = p.expectIdent('snake', 'Action or query name');
+    }
+    if (p.matchPunct('(')) {
+      stepParams = p.parseDelimited(')', () => parseStepParam(p), {
         trailingComma: false,
         allowEmpty: true,
       });
@@ -133,7 +172,7 @@ function parseQuantItem(p: ParserCursor): QuantItem {
     return {
       kind: 'step',
       ...(action !== undefined ? { action } : {}),
-      ...(args !== undefined ? { args } : {}),
+      ...(stepParams !== undefined ? { stepParams } : {}),
       ...(resultVar !== undefined ? { resultVar } : {}),
       span: makeSpan(start, p.prev().span.end),
     };

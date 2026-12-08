@@ -45,12 +45,13 @@ export interface IrMatchArm {
 }
 
 export type IrCallTarget = {
-  readonly kind: 'rule' | 'grid' | 'binds_fn' | 'union_variant' | 'builtin' | 'unresolved';
+  readonly kind: 'rule' | 'grid' | 'binds_fn' | 'query' | 'union_variant' | 'builtin' | 'unresolved';
   readonly area?: string;
   readonly typeName?: string;
   readonly name: string;
   readonly isStateReader: boolean;
   readonly paramTypes: readonly SemType[];
+  readonly errorType?: SemType;
   readonly ordinal?: number;
 };
 
@@ -62,11 +63,11 @@ export type IrExpr =
   | { readonly kind: 'none'; readonly type: SemType; readonly span: Span }
   | { readonly kind: 'local'; readonly name: string; readonly type: SemType; readonly span: Span }
   | { readonly kind: 'self'; readonly type: SemType; readonly span: Span }
-  | { readonly kind: 'state_field'; readonly field: string; readonly type: SemType; readonly span: Span }
+  | { readonly kind: 'state_field'; readonly area: string; readonly field: string; readonly type: SemType; readonly span: Span }
   | { readonly kind: 'unchanged_all'; readonly type: SemType; readonly span: Span }
   | { readonly kind: 'labeled'; readonly label: string; readonly expr: IrExpr; readonly type: SemType; readonly span: Span }
   | { readonly kind: 'paren'; readonly inner: IrExpr; readonly type: SemType; readonly span: Span }
-  | { readonly kind: 'field'; readonly target: IrExpr; readonly field: string; readonly targetKind: 'record' | 'atom' | 'entity' | 'unknown'; readonly targetName?: string; readonly type: SemType; readonly span: Span }
+  | { readonly kind: 'field'; readonly target: IrExpr; readonly field: string; readonly targetKind: 'record' | 'atom' | 'entity' | 'unknown'; readonly targetArea?: string; readonly targetName?: string; readonly type: SemType; readonly span: Span }
   | { readonly kind: 'tuple_proj'; readonly target: IrExpr; readonly index: number; readonly type: SemType; readonly span: Span }
   | { readonly kind: 'record_lit'; readonly typeName?: string; readonly fields: readonly IrFieldInit[]; readonly schema?: ReadonlyMap<string, SemType>; readonly type: SemType; readonly span: Span }
   | { readonly kind: 'record_update'; readonly target: IrExpr; readonly fields: readonly IrFieldInit[]; readonly schema?: ReadonlyMap<string, SemType>; readonly type: SemType; readonly span: Span }
@@ -90,42 +91,14 @@ export type IrExpr =
   | { readonly kind: 'unresolved'; readonly segments: readonly string[]; readonly type: SemType; readonly span: Span }
   | { readonly kind: 'hole'; readonly question?: string; readonly type: SemType; readonly span: Span };
 
-export interface IrOutcomeExpr {
-  readonly kind: 'expr';
-  readonly expr: IrExpr;
-  readonly span: Span;
-}
-
-export interface IrOutcomeHole {
-  readonly kind: 'hole';
-  readonly question?: string;
-  readonly type: SemType;
-  readonly span: Span;
-}
-
+export interface IrOutcomeExpr { readonly kind: 'expr'; readonly expr: IrExpr; readonly span: Span }
+export interface IrOutcomeHole { readonly kind: 'hole'; readonly question?: string; readonly type: SemType; readonly span: Span }
 export type IrOutcome = IrOutcomeExpr | IrOutcomeHole;
-
-export interface IrSkip {
-  readonly condition: IrExpr;
-  readonly because: string;
-  readonly span: Span;
-}
-
-export interface IrCaseBranch {
-  readonly patterns?: readonly IrPat[];
-  readonly condition?: IrExpr;
-  readonly outcome: IrOutcome;
-  readonly span: Span;
-}
-
+export interface IrSkip { readonly condition: IrExpr; readonly because: string; readonly span: Span }
+export interface IrCaseBranch { readonly patterns?: readonly IrPat[]; readonly condition?: IrExpr; readonly outcome: IrOutcome; readonly span: Span }
 export type IrRuleBody =
   | { readonly kind: 'expr'; readonly expr: IrExpr }
-  | {
-      readonly kind: 'cases';
-      readonly skips: readonly IrSkip[];
-      readonly branches: readonly IrCaseBranch[];
-      readonly otherwise?: IrOutcome;
-    };
+  | { readonly kind: 'cases'; readonly skips: readonly IrSkip[]; readonly branches: readonly IrCaseBranch[]; readonly otherwise?: IrOutcome };
 
 export interface IrRule {
   readonly sourceKind: 'rule' | 'grid';
@@ -147,57 +120,108 @@ export interface IrCreateField {
   readonly span: Span;
 }
 
-export type IrActionLet =
+export type IrPreEffect =
   | {
-      readonly kind: 'create';
-      readonly name: string;
-      readonly entityName: string;
-      readonly entityType: SemType;
-      readonly fields: readonly IrCreateField[];
-      readonly span: Span;
-    }
-  | {
-      readonly kind: 'expr';
+      readonly kind: 'let_expr';
       readonly name: string;
       readonly value: IrExpr;
       readonly type: SemType;
       readonly declaredType?: SemType;
       readonly needsRefinement: boolean;
       readonly span: Span;
+    }
+  | {
+      readonly kind: 'create';
+      readonly name: string;
+      readonly entityArea: string;
+      readonly entityName: string;
+      readonly entityType: SemType;
+      readonly fields: readonly IrCreateField[];
+      readonly when?: IrExpr;
+      readonly type: SemType;
+      readonly span: Span;
+    }
+  | {
+      readonly kind: 'create_each';
+      readonly name: string;
+      readonly item: string;
+      readonly itemType: SemType;
+      readonly iter: IrExpr;
+      readonly collectionKind: 'set' | 'list';
+      readonly entityName: string;
+      readonly entityType: SemType;
+      readonly fields: readonly IrCreateField[];
+      readonly type: SemType;
+      readonly span: Span;
+    }
+  | {
+      readonly kind: 'choose';
+      readonly name: string;
+      readonly binderName: string;
+      readonly itemType: SemType;
+      readonly domain: { readonly kind: 'type'; readonly domainType: SemType } | { readonly kind: 'in'; readonly iter: IrExpr };
+      readonly where?: IrExpr;
+      readonly declaredType?: SemType;
+      readonly needsRefinement: boolean;
+      readonly span: Span;
+    }
+  | {
+      readonly kind: 'refuse';
+      readonly condition: IrExpr;
+      readonly errorExpr: IrExpr;
+      readonly errorNeedsRefinement: boolean;
+      readonly span: Span;
     };
-
-export interface IrRefuse {
-  readonly condition: IrExpr;
-  readonly errorExpr: IrExpr;
-  readonly errorNeedsRefinement: boolean;
-  readonly span: Span;
-}
 
 export type IrEffect =
   | { readonly kind: 'assign_state'; readonly field: string; readonly fieldType: SemType; readonly value: IrExpr; readonly span: Span }
   | { readonly kind: 'assign_entity'; readonly targetVar: string; readonly entityName: string; readonly field: string; readonly fieldType: SemType; readonly value: IrExpr; readonly span: Span }
   | { readonly kind: 'destroy'; readonly targetVar: string; readonly entityName: string; readonly span: Span }
+  | { readonly kind: 'block'; readonly bindings: readonly { readonly name: string; readonly value: IrExpr; readonly type: SemType; readonly needsRefinement: boolean }[]; readonly effects: readonly IrEffect[]; readonly span: Span }
   | { readonly kind: 'if'; readonly condition: IrExpr; readonly thenEffects: readonly IrEffect[]; readonly elseEffects?: readonly IrEffect[]; readonly span: Span }
-  | { readonly kind: 'for_each'; readonly item: string; readonly entityName: string; readonly entityType: SemType; readonly where?: IrExpr; readonly effects: readonly IrEffect[]; readonly span: Span };
+  | { readonly kind: 'for_each'; readonly item: string; readonly entityArea: string; readonly entityName: string; readonly entityType: SemType; readonly where?: IrExpr; readonly effects: readonly IrEffect[]; readonly span: Span };
 
-export interface IrAction {
+export interface IrQuery {
   readonly name: string;
   readonly area: string;
+  readonly tags: readonly string[];
   readonly params: readonly ParamInfo[];
   readonly returnType: SemType;
   readonly errorType: SemType;
   readonly requires: readonly IrExpr[];
-  readonly lets: readonly IrActionLet[];
-  readonly refuses: readonly IrRefuse[];
+  readonly preEffects: readonly IrPreEffect[];
+  readonly returnExpr?: IrExpr;
+  readonly span: Span;
+}
+
+export interface IrAction {
+  readonly name: string;
+  readonly area: string;
+  readonly isEnv: boolean;
+  readonly tags: readonly string[];
+  readonly params: readonly ParamInfo[];
+  readonly returnType: SemType;
+  readonly errorType: SemType;
+  readonly requires: readonly IrExpr[];
+  readonly preEffects: readonly IrPreEffect[];
   readonly createdEntities: readonly string[];
+  readonly hasChoose: boolean;
   readonly effects: readonly IrEffect[];
   readonly returnExpr?: IrExpr;
   readonly span: Span;
 }
 
+export interface IrStepTarget {
+  readonly kind: 'action' | 'query';
+  readonly area: string;
+  readonly name: string;
+  readonly params: readonly { readonly name: string; readonly paramName: string; readonly type: SemType }[];
+  readonly resultType: SemType;
+}
+
 export type IrQuantItem =
   | { readonly kind: 'vars'; readonly names: readonly string[]; readonly domainKind: 'state' | 'permutation' | 'type'; readonly varType: SemType; readonly permExpr?: IrExpr; readonly span: Span }
-  | { readonly kind: 'step'; readonly actionName?: string; readonly actionArea?: string; readonly args?: readonly { readonly name: string; readonly paramName: string; readonly type: SemType }[]; readonly resultVar?: string; readonly resultType?: SemType; readonly span: Span };
+  | { readonly kind: 'step'; readonly actionName?: string; readonly actionArea?: string; readonly args?: readonly { readonly name: string; readonly paramName: string; readonly type: SemType }[]; readonly targets?: readonly IrStepTarget[]; readonly resultVar?: string; readonly resultType?: SemType; readonly span: Span };
 
 export interface IrLaw {
   readonly name: string;
@@ -206,6 +230,7 @@ export interface IrLaw {
   readonly inductive: boolean;
   readonly steps?: { readonly min: number; readonly max?: number };
   readonly adapters: readonly string[];
+  readonly tagTargets: readonly string[];
   readonly quantifiers: readonly IrQuantItem[];
   readonly where?: IrExpr;
   readonly body: IrExpr;
@@ -214,39 +239,20 @@ export interface IrLaw {
   readonly span: Span;
 }
 
-export interface IrStateField {
-  readonly name: string;
-  readonly type: SemType;
-  readonly init: IrExpr;
-  readonly needsRefinement: boolean;
-  readonly span: Span;
-}
-
-export interface IrInvariant {
-  readonly name: string;
-  readonly area: string;
-  readonly inductive: boolean;
-  readonly expr: IrExpr;
-  readonly span: Span;
-}
+export interface IrStateField { readonly name: string; readonly type: SemType; readonly init: IrExpr; readonly needsRefinement: boolean; readonly span: Span }
+export interface IrInvariant { readonly name: string; readonly area: string; readonly inductive: boolean; readonly expr: IrExpr; readonly span: Span }
 
 export type IrGiven =
   | { readonly kind: 'typed'; readonly name: string; readonly type: SemType; readonly fields?: readonly IrFieldInit[]; readonly span: Span }
-  | { readonly kind: 'create'; readonly name: string; readonly entityName: string; readonly entityType: SemType; readonly fields: readonly IrCreateField[]; readonly span: Span }
+  | { readonly kind: 'create'; readonly name: string; readonly entityArea: string; readonly entityName: string; readonly entityType: SemType; readonly fields: readonly IrCreateField[]; readonly span: Span }
   | { readonly kind: 'assigned'; readonly name: string; readonly value: IrExpr; readonly type: SemType; readonly span: Span };
 
 export type IrExampleStmt =
   | { readonly kind: 'let'; readonly name: string; readonly value: IrExpr; readonly type: SemType; readonly declaredType?: SemType; readonly needsRefinement: boolean; readonly span: Span }
-  | { readonly kind: 'step'; readonly actionName: string; readonly actionArea?: string; readonly args: readonly IrExpr[]; readonly bind?: { readonly kind: 'plain' | 'ok' | 'err'; readonly name: string; readonly type: SemType }; readonly span: Span }
+  | { readonly kind: 'step'; readonly callableKind: 'action' | 'query'; readonly actionName: string; readonly actionArea?: string; readonly args: readonly IrExpr[]; readonly bind?: { readonly kind: 'plain' | 'ok' | 'err'; readonly name: string; readonly type: SemType }; readonly span: Span }
   | { readonly kind: 'expect'; readonly expr: IrExpr; readonly span: Span };
 
-export interface IrExample {
-  readonly name: string;
-  readonly area: string;
-  readonly givens: readonly IrGiven[];
-  readonly stmts: readonly IrExampleStmt[];
-  readonly span: Span;
-}
+export interface IrExample { readonly name: string; readonly area: string; readonly givens: readonly IrGiven[]; readonly stmts: readonly IrExampleStmt[]; readonly span: Span }
 
 export interface IrArea {
   readonly areaName: string;
@@ -255,6 +261,8 @@ export interface IrArea {
   readonly stateFields: readonly IrStateField[];
   readonly rules: readonly IrRule[];
   readonly rulesByName: ReadonlyMap<string, IrRule>;
+  readonly queries: readonly IrQuery[];
+  readonly queriesByName: ReadonlyMap<string, IrQuery>;
   readonly actions: readonly IrAction[];
   readonly invariants: readonly IrInvariant[];
   readonly laws: readonly IrLaw[];
@@ -262,7 +270,4 @@ export interface IrArea {
   readonly generatedTypes?: readonly { readonly key: string; readonly area: string; readonly name: string; readonly semType: SemType }[];
 }
 
-export interface IrProgram {
-  readonly areas: ReadonlyMap<string, IrArea>;
-  readonly areaOrder: readonly IrArea[];
-}
+export interface IrProgram { readonly areas: ReadonlyMap<string, IrArea>; readonly areaOrder: readonly IrArea[] }

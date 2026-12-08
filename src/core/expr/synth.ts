@@ -1,5 +1,5 @@
 import type { Expr } from '../ast.ts';
-import { resolveConstructor } from '../env.ts';
+import { checkAreaImportAllowed, resolveConstructor } from '../env.ts';
 import {
   containsNeverType,
   formatSemType,
@@ -75,6 +75,38 @@ export function synthExprImpl(
       return { kind: 'bool' };
     }
     case 'state_field': {
+      if (expr.area !== undefined && expr.area.name !== ctx.area.areaName) {
+        const targetAreaName = expr.area.name;
+        const targetArea = ctx.program.areas.get(targetAreaName);
+        if (targetArea === undefined) {
+          diag(ctx, 'E201', expr.area.span, `Unknown area "${targetAreaName}".`);
+          return { kind: 'error' };
+        }
+        const impErr = checkAreaImportAllowed(ctx.area, targetAreaName);
+        if (impErr !== null) {
+          diag(ctx, 'E504', expr.area.span, impErr);
+        } else if (!ctx.area.readsAreas.has(targetAreaName)) {
+          diag(
+            ctx,
+            'E220',
+            expr.span,
+            `Cannot read "${targetAreaName}::state.${expr.field.name}" without "reads ${targetAreaName}".`,
+          );
+        }
+        checkStateAccessAllowed(expr.span, ctx, `${targetAreaName}::state.${expr.field.name}`);
+        const sf = targetArea.stateFields.get(expr.field.name);
+        if (sf === undefined) {
+          diag(
+            ctx,
+            'E201',
+            expr.field.span,
+            `Unknown state field "${expr.field.name}" in area "${targetAreaName}".`,
+          );
+          return { kind: 'error' };
+        }
+        const pk = pathKeyForExpr(expr);
+        return (pk !== null ? ctx.narrowedPaths.get(pk) : undefined) ?? sf.type;
+      }
       checkStateAccessAllowed(expr.span, ctx, `state.${expr.field.name}`);
       const sf = ctx.area.stateFields.get(expr.field.name);
       if (sf === undefined) {

@@ -1,5 +1,10 @@
 import type { AreaHeader, Decl, SpecFile } from './ast.ts';
-import { formatActionDecl } from './formatter/actions.ts';
+import {
+  formatActionDecl,
+  formatCheckDecl,
+  formatEffectDecl,
+  formatQueryDecl,
+} from './formatter/actions.ts';
 import { formatAreaHeader, formatUseDecl } from './formatter/area.ts';
 import {
   CommentCursor,
@@ -51,6 +56,12 @@ function formatDecl(decl: Decl, cc: CommentCursor): string {
       return formatRuleDecl(decl, cc);
     case 'GridDecl':
       return formatGridDecl(decl, cc);
+    case 'CheckDecl':
+      return formatCheckDecl(decl, cc);
+    case 'EffectDecl':
+      return formatEffectDecl(decl, cc);
+    case 'QueryDecl':
+      return formatQueryDecl(decl, cc);
     case 'ActionDecl':
       return formatActionDecl(decl, cc);
     case 'LawDecl':

@@ -56,7 +56,7 @@ export function checkExampleDecl(
       }
       if (g.fields !== undefined) {
         if (t.kind === 'entity') {
-          checkCreateExprType(g.typeRef.name, g.fields, g.span, ctx);
+          checkCreateExprType(g.typeRef, g.fields, g.span, ctx, { allowReadsForeign: true });
         } else if (t.kind === 'record' || t.kind === 'atom') {
           checkRecordFields(g.fields, t.fields, rawT, g.span, ctx);
         } else if (t.kind !== 'error') {
@@ -70,7 +70,10 @@ export function checkExampleDecl(
       }
       bindLocal(ctx, g.name, rawT, 'Given binding');
     } else if (g.value.kind === 'CreateExpr') {
-      const entT = checkCreateExprType(g.value.entityName, g.value.fields, g.value.span, ctx);
+      if (g.value.when !== undefined) {
+        diag(ctx, 'E205', g.value.when.span, `"given create" cannot use a "when" clause; seed concrete instances directly.`);
+      }
+      const entT = checkCreateExprType(g.value.entityRef, g.value.fields, g.value.span, ctx, { allowReadsForeign: true });
       bindLocal(ctx, g.name, entT, 'Given binding');
     } else {
       const valT = synthExpr(g.value, ctx);
@@ -110,19 +113,19 @@ export function checkExampleDecl(
       const actEntry =
         area.callables.get(s.action.name) ?? area.importedCallables.get(s.action.name);
       if (actEntry === undefined) {
-        diag(ctx, 'E201', s.action.span, `Unknown action "${s.action.name}" in example step.`);
+        diag(ctx, 'E201', s.action.span, `Unknown action or query "${s.action.name}" in example step.`);
         for (const a of s.args) synthExpr(a, ctx);
         if (s.bind !== undefined) {
           bindLocal(ctx, s.bind.name, { kind: 'error' }, 'Step binding');
         }
         continue;
       }
-      if (actEntry.kind !== 'action') {
+      if (actEntry.kind !== 'action' && actEntry.kind !== 'query') {
         diag(
           ctx,
           'E205',
           s.action.span,
-          `"step" in example must invoke an action, got ${actEntry.kind} "${actEntry.name}".`,
+          `"step" in example must invoke an action or query, got ${actEntry.kind} "${actEntry.name}".`,
         );
         for (const a of s.args) synthExpr(a, ctx);
         if (s.bind !== undefined) {
@@ -135,7 +138,7 @@ export function checkExampleDecl(
           ctx,
           'E205',
           s.span,
-          `Action "${actEntry.name}" expects ${actEntry.params.length} argument(s), got ${s.args.length}.`,
+          `${actEntry.kind === 'query' ? 'Query' : 'Action'} "${actEntry.name}" expects ${actEntry.params.length} argument(s), got ${s.args.length}.`,
         );
       }
       for (let i = 0; i < s.args.length; i++) {
