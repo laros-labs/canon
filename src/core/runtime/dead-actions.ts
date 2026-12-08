@@ -13,7 +13,7 @@ import { checkValueMatchesType, createRuntimeInitialState } from './state.ts';
 import { runRuntimeAction } from './step.ts';
 import { makeStateReaderHooks, type RuntimeState } from './types.ts';
 
-const ACTION_ARG_TUPLE_LIMIT = 64;
+const ACTION_ARG_TUPLE_LIMIT = 128;
 
 function addIntNeighbors(v: bigint, ints: Set<bigint>): void {
   ints.add(v);
@@ -138,7 +138,13 @@ export function generateParamCandidates(
       }
       return { values: filterValid(out), truncated: true };
     }
-    case 'map': return { values: filterValid([makeCanonMap([])]), truncated: true };
+    case 'map': {
+      const kCands = sub(u.key), vCands = sub(u.value), out: CanonValue[] = [makeCanonMap([])];
+      if (kCands.values.length > 0 && vCands.values.length > 0) {
+        out.push(makeCanonMap([{ key: kCands.values[0]!, value: vCands.values[0]! }]));
+      }
+      return { values: filterValid(out), truncated: true };
+    }
     case 'record': {
       let combos: { name: string; value: CanonValue }[][] = [[]];
       for (const [fName, fType] of u.fields) {
@@ -268,7 +274,7 @@ export function checkDeadActions(
 
   const irArea = getOrLowerArea(area, program);
   const irByName = new Map(irArea.actions.map((a) => [a.name, a] as const));
-  const MAX_DEPTH = 10, MAX_STATES = 512;
+  const MAX_DEPTH = 16, MAX_STATES = 2048;
   const visited = new Set<string>([fingerprintRuntimeState(init.state)]);
   const enabledActions = new Set<string>();
   const actionExhaustive = new Map<string, boolean>(actions.map((a) => [a.name, true]));

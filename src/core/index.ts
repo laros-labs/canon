@@ -5,6 +5,7 @@ export * from './ast-visit.ts';
 export * from './checker.ts';
 export * from './codegen.ts';
 export * from './config.ts';
+export * from './config-codec.ts';
 export * from './decision.ts';
 export * from './diagnostics.ts';
 export * from './diff.ts';

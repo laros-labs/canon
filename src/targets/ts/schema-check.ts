@@ -1,28 +1,43 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute, resolve as resolveFsPath } from 'node:path';
 import ts from 'typescript';
-import { makeDiagnostic, type Diagnostic, type DiagnosticCode, type Span } from '../../core/diagnostics.ts';
+import {
+  extractRawCodecOpts,
+  mergeCodecOptions,
+  parseAstCodecOpts,
+  resolveWireFieldName,
+  type CodecOptions,
+} from '../../core/config-codec.ts';
+import { makeDiagnostic, type Diagnostic, type DiagnosticCode, type Severity, type Span } from '../../core/diagnostics.ts';
 import { toPosixPath } from '../../core/paths.ts';
 import type { SourceFileInput, TargetAnalysisContext } from '../../core/target.ts';
+import { unwrapType, type SemType } from '../../core/types.ts';
+import { resolveImportCandidates, type TsTargetWorkspace } from './ts-program.ts';
 import {
-  getDottedChain,
-  resolveImportCandidates,
-  unwrapTsExpr,
-  type TsTargetWorkspace,
-} from './ts-program.ts';
+  checkZodFieldCompatibility,
+  checkZodUnionShape,
+  evalZodEnumMembers,
+  evalZodObjectShape,
+  scanZodRefinements,
+} from './zod-deep.ts';
 
-const ZOD_PASSTHROUGH = new Set([
-  'partial', 'deepPartial', 'required', 'readonly', 'describe',
-  'strict', 'passthrough', 'strip', 'brand', 'refine', 'superRefine',
-]);
+export interface ResolvedBoundExport {
+  readonly found: boolean;
+  readonly sf: ts.SourceFile;
+  readonly normPath: string;
+  readonly symbol?: ts.Symbol;
+  readonly initializer?: ts.Expression;
+  readonly localInits: ReadonlyMap<string, ts.Expression>;
+}
 
-interface InspectedExport {
+interface AstExportInspectResult {
   readonly found: boolean;
   readonly initializer?: ts.Expression;
   readonly localInits: ReadonlyMap<string, ts.Expression>;
 }
 
-function loadBoundModuleFile(
+/** Loads a bound TypeScript/JavaScript module file from memory (`ctx.files`) or workspace disk. */
+export function loadBoundModuleFile(
   moduleSpec: string,
   containingFile: string,
   ws: TsTargetWorkspace,
@@ -76,7 +91,11 @@ function collectLocalInits(sf: ts.SourceFile): Map<string, ts.Expression> {
   return localInits;
 }
 
-function resolveExportViaChecker(sf: ts.SourceFile, exportName: string, checker: ts.TypeChecker): InspectedExport | null {
+function resolveExportViaChecker(
+  sf: ts.SourceFile,
+  exportName: string,
+  checker: ts.TypeChecker,
+): { symbol: ts.Symbol; initializer?: ts.Expression; localInits: ReadonlyMap<string, ts.Expression> } | null {
   const modSym = checker.getSymbolAtLocation(sf);
   if (modSym === undefined) return null;
   const expSym = checker.getExportsOfModule(modSym).find((s) => s.name === exportName);
@@ -94,7 +113,7 @@ function resolveExportViaChecker(sf: ts.SourceFile, exportName: string, checker:
     }
   }
   return {
-    found: true,
+    symbol: sym,
     ...(initializer !== undefined ? { initializer } : {}),
     localInits: collectLocalInits(ownerSf),
   };
@@ -106,7 +125,7 @@ function inspectBoundExportAst(
   exportName: string,
   ws: TsTargetWorkspace,
   visited: Set<string>,
-): InspectedExport {
+): AstExportInspectResult {
   const normFile = toPosixPath(filePath);
   if (visited.has(normFile)) return { found: false, localInits: new Map() };
   visited.add(normFile);
@@ -145,10 +164,7 @@ function inspectBoundExportAst(
           if (spec.name.text !== exportName) continue;
           const orig = spec.propertyName?.text ?? spec.name.text;
           if (modSpec !== undefined) namedReexports.push({ mod: modSpec, orig });
-          else {
-            found = true;
-            localName = orig;
-          }
+          else { found = true; localName = orig; }
         }
       }
     }
@@ -159,7 +175,7 @@ function inspectBoundExportAst(
     return { found: true, ...(initializer !== undefined ? { initializer } : {}), localInits };
   }
 
-  const follow = (modSpec: string, target: string): InspectedExport | null => {
+  const follow = (modSpec: string, target: string): AstExportInspectResult | null => {
     const sub = loadBoundModuleFile(modSpec, normFile, ws);
     if (sub === null) return null;
     const subPath = toPosixPath(sub.path);
@@ -180,179 +196,131 @@ function inspectBoundExportAst(
   return { found: false, localInits };
 }
 
-function lookupIdentInit(
-  ident: ts.Identifier,
-  localInits: ReadonlyMap<string, ts.Expression>,
-  checker: ts.TypeChecker,
-): ts.Expression | undefined {
-  const local = localInits.get(ident.text);
-  if (local !== undefined) return local;
-  const rawSym = checker.getSymbolAtLocation(ident);
-  const sym = rawSym && (rawSym.flags & ts.SymbolFlags.Alias) !== 0 ? checker.getAliasedSymbol(rawSym) : rawSym;
-  return sym?.declarations?.find(
-    (d): d is ts.VariableDeclaration => ts.isVariableDeclaration(d) && d.initializer !== undefined,
-  )?.initializer;
+/** Resolves a named export inside `boundFile` via `TypeChecker` with AST re-export fallback. */
+export function resolveBoundExport(
+  boundFile: SourceFileInput,
+  exportName: string,
+  ws: TsTargetWorkspace,
+): ResolvedBoundExport {
+  const normPath = toPosixPath(boundFile.path);
+  const sf = ws.parsedCache.get(normPath) ?? ts.createSourceFile(normPath, boundFile.content, ts.ScriptTarget.Latest, true);
+  ws.parsedCache.set(normPath, sf);
+
+  const viaChecker = resolveExportViaChecker(sf, exportName, ws.checker);
+  if (viaChecker !== null) {
+    return {
+      found: true,
+      sf,
+      normPath,
+      symbol: viaChecker.symbol,
+      ...(viaChecker.initializer !== undefined ? { initializer: viaChecker.initializer } : {}),
+      localInits: viaChecker.localInits,
+    };
+  }
+  const viaAst = inspectBoundExportAst(sf, normPath, exportName, ws, new Set());
+  return {
+    found: viaAst.found,
+    sf,
+    normPath,
+    ...(viaAst.initializer !== undefined ? { initializer: viaAst.initializer } : {}),
+    localInits: viaAst.localInits,
+  };
 }
 
-function resolveExprOrIdent(
-  expr: ts.Expression,
-  localInits: ReadonlyMap<string, ts.Expression>,
-  checker: ts.TypeChecker,
-  visited: Set<ts.Node>,
-): { call: ts.CallExpression; callee: ts.PropertyAccessExpression; nextVisited: Set<ts.Node> } | null {
-  let cur = unwrapTsExpr(expr);
-  const nextVisited = new Set(visited);
-  while (ts.isIdentifier(cur)) {
-    if (nextVisited.has(cur)) return null;
-    nextVisited.add(cur);
-    const init = lookupIdentInit(cur, localInits, checker);
-    if (init === undefined) return null;
-    cur = unwrapTsExpr(init);
-  }
-  if (!ts.isCallExpression(cur) || !ts.isPropertyAccessExpression(cur.expression)) return null;
-  return { call: cur, callee: cur.expression, nextVisited };
+/** Emits a TS target boundary/schema diagnostic. */
+export function emitTargetDiag(
+  diags: Diagnostic[],
+  code: DiagnosticCode,
+  file: string,
+  span: Span,
+  message: string,
+  area: string,
+  severity: Severity = 'error',
+): void {
+  diags.push(makeDiagnostic(code, file, span, message, { severity, area }));
 }
 
-function extractObjKeys(obj: ts.ObjectLiteralExpression, booleanFilter: boolean): Set<string> | null {
-  const keys = new Set<string>();
-  for (const prop of obj.properties) {
-    if (booleanFilter) {
-      if (!ts.isPropertyAssignment(prop) || (!ts.isIdentifier(prop.name) && !ts.isStringLiteral(prop.name))) return null;
-      const val = unwrapTsExpr(prop.initializer);
-      if (val.kind === ts.SyntaxKind.TrueKeyword) keys.add(prop.name.text);
-      else if (val.kind !== ts.SyntaxKind.FalseKeyword) return null;
-    } else if (
-      (ts.isPropertyAssignment(prop) || ts.isShorthandPropertyAssignment(prop)) &&
-      (ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name))
-    ) {
-      keys.add(prop.name.text);
-    }
-  }
-  return keys;
-}
-
-function evalZodEnumMembers(
-  expr: ts.Expression,
-  localInits: ReadonlyMap<string, ts.Expression>,
-  checker: ts.TypeChecker,
-  visited: Set<ts.Node>,
-): string[] | null {
-  const resolved = resolveExprOrIdent(expr, localInits, checker, visited);
-  if (resolved === null) return null;
-  const { call, callee, nextVisited } = resolved;
-  if (getDottedChain(callee) === 'z.enum') {
-    const rawArg = call.arguments[0];
-    if (rawArg === undefined) return null;
-    let arg = unwrapTsExpr(rawArg);
-    const argVisited = new Set(nextVisited);
-    while (ts.isIdentifier(arg)) {
-      if (argVisited.has(arg)) return null;
-      argVisited.add(arg);
-      const init = lookupIdentInit(arg, localInits, checker);
-      if (init === undefined) return null;
-      arg = unwrapTsExpr(init);
-    }
-    if (!ts.isArrayLiteralExpression(arg)) return null;
-    return arg.elements.map((e) => (ts.isExpression(e) ? unwrapTsExpr(e) : e)).filter(ts.isStringLiteral).map((s) => s.text);
-  }
-  return ZOD_PASSTHROUGH.has(callee.name.text)
-    ? evalZodEnumMembers(callee.expression, localInits, checker, nextVisited)
-    : null;
-}
-
-function evalZodObjectFields(
-  expr: ts.Expression,
-  localInits: ReadonlyMap<string, ts.Expression>,
-  checker: ts.TypeChecker,
-  visited: Set<ts.Node>,
-): Set<string> | null {
-  const resolved = resolveExprOrIdent(expr, localInits, checker, visited);
-  if (resolved === null) return null;
-  const { call, callee, nextVisited } = resolved;
-  const rawArg = call.arguments[0];
-  if (getDottedChain(callee) === 'z.object') {
-    const arg = rawArg !== undefined ? unwrapTsExpr(rawArg) : undefined;
-    return arg !== undefined && ts.isObjectLiteralExpression(arg) ? extractObjKeys(arg, false) : null;
-  }
-  const method = callee.name.text;
-  const baseFields = evalZodObjectFields(callee.expression, localInits, checker, nextVisited);
-  if (baseFields === null) return null;
-
-  if (method === 'extend' && rawArg !== undefined) {
-    const arg = unwrapTsExpr(rawArg);
-    const extra = ts.isObjectLiteralExpression(arg) ? extractObjKeys(arg, false) : null;
-    return extra !== null ? new Set([...baseFields, ...extra]) : null;
-  }
-  if (method === 'merge' && rawArg !== undefined) {
-    const other = evalZodObjectFields(rawArg, localInits, checker, nextVisited);
-    return other !== null ? new Set([...baseFields, ...other]) : null;
-  }
-  if ((method === 'pick' || method === 'omit') && rawArg !== undefined) {
-    const arg = unwrapTsExpr(rawArg);
-    const keys = ts.isObjectLiteralExpression(arg) ? extractObjKeys(arg, true) : null;
-    if (keys === null) return null;
-    return new Set([...baseFields].filter((k) => (method === 'pick' ? keys.has(k) : !keys.has(k))));
-  }
-  return ZOD_PASSTHROUGH.has(method) ? baseFields : null;
-}
-
-function emitSchemaDiag(diags: Diagnostic[], code: DiagnosticCode, file: string, span: Span, message: string, area: string): void {
-  diags.push(makeDiagnostic(code, file, span, message, { severity: 'error', area }));
-}
-
-/** Verifies Canon `binds schema` endpoints and Zod enum/record shapes (`E501`, `E502`). */
+/** Verifies Canon `binds schema` endpoints and deep Zod enum/lattice/subset/record/union shapes (`E501`, `E502`, `W503`). */
 export function checkBindsSchemas(ctx: TargetAnalysisContext, ws: TsTargetWorkspace, diags: Diagnostic[]): void {
+  const manifestLayer: CodecOptions = {
+    field_case: ctx.config.codec.field_case,
+    option: ctx.config.codec.option,
+    int: ctx.config.codec.int,
+  };
+
   for (const area of ctx.program.areaOrder) {
+    const areaCodecClause = area.header.clauses.find((c) => (c as { kind: string }).kind === 'codec');
+    const areaCodecLayer = parseAstCodecOpts(extractRawCodecOpts(areaCodecClause));
+
     for (const clause of area.header.clauses) {
       if (clause.kind !== 'binds_schema') continue;
       const modSpec = clause.endpoint.module.value;
       const exportName = clause.endpoint.exportName.name;
       const boundFile = loadBoundModuleFile(modSpec, area.file, ws, true);
       if (boundFile === null) {
-        emitSchemaDiag(diags, 'E501', area.file, clause.endpoint.module.span, `Bound schema module "${modSpec}" not found for "${clause.target.name.name}".`, area.areaName);
+        emitTargetDiag(diags, 'E501', area.file, clause.endpoint.module.span, `Bound schema module "${modSpec}" not found for "${clause.target.name.name}".`, area.areaName);
         continue;
       }
 
-      const normPath = toPosixPath(boundFile.path);
-      const sf = ws.parsedCache.get(normPath) ?? ts.createSourceFile(normPath, boundFile.content, ts.ScriptTarget.Latest, true);
-      ws.parsedCache.set(normPath, sf);
-
-      const inspected =
-        resolveExportViaChecker(sf, exportName, ws.checker) ??
-        inspectBoundExportAst(sf, normPath, exportName, ws, new Set());
-      if (!inspected.found) {
-        emitSchemaDiag(diags, 'E501', area.file, clause.endpoint.exportName.span, `Bound export "${exportName}" not found in "${modSpec}".`, area.areaName);
+      const resolved = resolveBoundExport(boundFile, exportName, ws);
+      if (!resolved.found) {
+        emitTargetDiag(diags, 'E501', area.file, clause.endpoint.exportName.span, `Bound export "${exportName}" not found in "${modSpec}".`, area.areaName);
         continue;
       }
 
       const targetEntry = area.types.get(clause.target.name.name);
-      if (targetEntry === undefined || inspected.initializer === undefined) continue;
-      const { semType } = targetEntry;
-      let label: string;
-      let canonKeys: readonly string[];
-      let tsKeys: readonly string[];
+      if (targetEntry === undefined || resolved.initializer === undefined) continue;
+      const codecOpts = mergeCodecOptions(manifestLayer, areaCodecLayer, parseAstCodecOpts(extractRawCodecOpts(clause)));
 
-      if (semType.kind === 'enum') {
-        const members = evalZodEnumMembers(inspected.initializer, inspected.localInits, ws.checker, new Set());
+      let emittedW503 = false;
+      const onRefine = (): void => {
+        if (emittedW503) return;
+        emittedW503 = true;
+        emitTargetDiag(
+          diags, 'W503', area.file, clause.span,
+          `Zod schema for "${area.areaName}::${clause.target.name.name}" uses .refine()/.superRefine() predicates not statically verified by Canon.`,
+          area.areaName, 'warning',
+        );
+      };
+      scanZodRefinements(resolved.initializer, resolved.localInits, ws.checker, onRefine);
+
+      const u = unwrapType(targetEntry.semType);
+      const qTarget = `${area.areaName}::${clause.target.name.name}`;
+      if (u.kind === 'enum' || u.kind === 'lattice' || u.kind === 'subset') {
+        const members = evalZodEnumMembers(resolved.initializer, resolved.localInits, ws.checker, new Set(), onRefine);
         if (members === null) continue;
-        label = `Zod schema for "${area.areaName}::${clause.target.name.name}" mismatches Canon enum members`;
-        canonKeys = semType.members;
-        tsKeys = members;
-      } else if (semType.kind === 'record') {
-        const fields = evalZodObjectFields(inspected.initializer, inspected.localInits, ws.checker, new Set());
+        const missing = u.members.filter((k) => !members.includes(k));
+        const extra = members.filter((k) => !u.members.includes(k));
+        if (missing.length > 0 || extra.length > 0) {
+          const diff = (missing.length > 0 ? ` (missing: ${missing.join(', ')})` : '') + (extra.length > 0 ? ` (extra: ${extra.join(', ')})` : '');
+          emitTargetDiag(diags, 'E502', area.file, clause.span, `Zod schema for "${qTarget}" mismatches Canon ${u.kind} members${diff}.`, area.areaName);
+        }
+      } else if (u.kind === 'record') {
+        const fields = evalZodObjectShape(resolved.initializer, resolved.localInits, ws.checker, new Set(), onRefine);
         if (fields === null) continue;
-        label = `Zod object schema for "${area.areaName}::${clause.target.name.name}" mismatches Canon record fields`;
-        canonKeys = [...semType.fields.keys()];
-        tsKeys = [...fields];
-      } else {
-        continue;
-      }
-
-      const missing = canonKeys.filter((k) => !tsKeys.includes(k));
-      const extra = tsKeys.filter((k) => !canonKeys.includes(k));
-      if (missing.length > 0 || extra.length > 0) {
-        const diff = (missing.length > 0 ? ` (missing: ${missing.join(', ')})` : '') + (extra.length > 0 ? ` (extra: ${extra.join(', ')})` : '');
-        emitSchemaDiag(diags, 'E502', area.file, clause.span, `${label}${diff}.`, area.areaName);
+        const canonWire = new Map<string, SemType>();
+        for (const [fn, ft] of u.fields) canonWire.set(resolveWireFieldName(fn, codecOpts), ft);
+        const canonKeys = [...canonWire.keys()];
+        const tsKeys = [...fields.keys()];
+        const missing = canonKeys.filter((k) => !tsKeys.includes(k));
+        const extra = tsKeys.filter((k) => !canonKeys.includes(k));
+        if (missing.length > 0 || extra.length > 0) {
+          const diff = (missing.length > 0 ? ` (missing: ${missing.join(', ')})` : '') + (extra.length > 0 ? ` (extra: ${extra.join(', ')})` : '');
+          emitTargetDiag(diags, 'E502', area.file, clause.span, `Zod object schema for "${qTarget}" mismatches Canon record fields${diff}.`, area.areaName);
+          continue;
+        }
+        for (const [wk, ft] of canonWire) {
+          const fieldErr = checkZodFieldCompatibility(ft, fields.get(wk)!, codecOpts, resolved.localInits, ws.checker, new Set(), onRefine);
+          if (fieldErr !== null) {
+            emitTargetDiag(diags, 'E502', area.file, clause.span, `Zod schema for "${qTarget}" field "${wk}" is incompatible: ${fieldErr}.`, area.areaName);
+            break;
+          }
+        }
+      } else if (u.kind === 'union') {
+        const unionErr = checkZodUnionShape(u, resolved.initializer, codecOpts, resolved.localInits, ws.checker, new Set(), onRefine);
+        if (unionErr !== null) {
+          emitTargetDiag(diags, 'E502', area.file, clause.span, `Zod union schema for "${qTarget}" mismatches Canon union: ${unionErr}.`, area.areaName);
+        }
       }
     }
   }
