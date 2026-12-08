@@ -106,6 +106,27 @@ function reviveEntityPoolMap(
   return out;
 }
 
+function computeBumpedNextEntityIds(
+  baseNextIds: Readonly<Record<string, number>> | undefined,
+  entities: Readonly<Record<string, ReadonlyMap<EntityHandle, unknown>>>,
+  explicitNextIds: Readonly<Record<string, number>> | undefined,
+): Readonly<Record<string, number>> {
+  const out: Record<string, number> = { ...(baseNextIds ?? {}), ...(explicitNextIds ?? {}) };
+  for (const [kind, pool] of Object.entries(entities)) {
+    let minNext = out[kind] ?? 1;
+    for (const handle of pool.keys()) {
+      const hashIdx = handle.lastIndexOf('#');
+      if (hashIdx === -1) continue;
+      const n = Number(handle.slice(hashIdx + 1));
+      if (Number.isInteger(n) && n >= minNext) {
+        minNext = n + 1;
+      }
+    }
+    out[kind] = minNext;
+  }
+  return out;
+}
+
 function reviveImportedStates(
   baseImported: Readonly<Record<string, unknown>> | undefined,
   rawImported: Readonly<Record<string, unknown>> | undefined,
@@ -122,15 +143,23 @@ function reviveImportedStates(
     const baseEntities = (baseDep['entities'] ?? {}) as Readonly<Record<string, ReadonlyMap<EntityHandle, unknown>>>;
     const baseAtomFields = (baseDep['atomFields'] ?? {}) as Readonly<Record<string, ReadonlyMap<EntityHandle, unknown>>>;
     const baseState = (baseDep['state'] ?? {}) as Readonly<Record<string, unknown>>;
+    const baseNextIds = (baseDep['nextEntityIds'] ?? {}) as Readonly<Record<string, number>>;
     const rawEntities = rawDep['entities'] as Readonly<Record<string, Readonly<Record<string, unknown>>>> | undefined;
     const rawAtomFields = rawDep['atomFields'] as Readonly<Record<string, Readonly<Record<string, unknown>>>> | undefined;
     const rawState = rawDep['state'] as Readonly<Record<string, unknown>> | undefined;
+    const rawNextIds = rawDep['nextEntityIds'] as Readonly<Record<string, number>> | undefined;
+    const rawSubImported = rawDep['imported'] as Readonly<Record<string, unknown>> | undefined;
+    const revivedEntities = reviveEntityPoolMap(baseEntities, rawEntities);
     out[depName] = {
       ...baseDep,
       ...(rawDep['atoms'] !== undefined ? { atoms: deserializeCanonJsonValue(rawDep['atoms']) } : {}),
       atomFields: reviveEntityPoolMap(baseAtomFields, rawAtomFields),
-      entities: reviveEntityPoolMap(baseEntities, rawEntities),
+      entities: revivedEntities,
+      nextEntityIds: computeBumpedNextEntityIds(baseNextIds, revivedEntities, rawNextIds),
       state: rawState !== undefined ? { ...baseState, ...(deserializeCanonJsonValue(rawState) as Record<string, unknown>) } : baseState,
+      ...(rawSubImported !== undefined || baseDep['imported'] !== undefined
+        ? { imported: reviveImportedStates(baseDep['imported'] as Readonly<Record<string, unknown>> | undefined, rawSubImported) }
+        : {}),
     };
   }
   return out;
@@ -160,11 +189,12 @@ function buildInitialTraceState(trace: CanonicalTrace, oracle: OracleModuleLike)
   if (trace.initialState !== undefined) {
     const init = trace.initialState;
     usesCustomInitialState = true;
+    const nextEntities = init.entities !== undefined ? reviveEntityPoolMap(state.entities, init.entities) : state.entities;
     state = {
       ...state,
-      ...(init.entities !== undefined ? { entities: reviveEntityPoolMap(state.entities, init.entities) } : {}),
+      entities: nextEntities,
       ...(init.state !== undefined ? { state: { ...state.state, ...(deserializeCanonJsonValue(init.state) as Record<string, unknown>) } } : {}),
-      ...(init.nextEntityIds !== undefined ? { nextEntityIds: { ...state.nextEntityIds, ...init.nextEntityIds } } : {}),
+      nextEntityIds: computeBumpedNextEntityIds(state.nextEntityIds, nextEntities, init.nextEntityIds),
     };
   }
   return { state, usesCustomInitialState };

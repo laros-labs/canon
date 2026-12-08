@@ -29,7 +29,7 @@ export function compileCallIrExpr(
       const fnName = ctx.ruleFnByKey.get(fnKey) ?? `fn_${sanitizeIdent(t.name)}`;
       const isReader = t.kind === 'query' ? true : (ctx.isReaderByKey.get(fnKey) ?? t.isStateReader);
       const argCodes = expr.args.map((a) => compileExpr(a, ctx));
-      const fullArgs = isReader ? [ctx.ctxVar, ...argCodes] : argCodes;
+      const fullArgs = isReader ? [ctx.readerCallCtxExpr ?? ctx.ctxVar, ...argCodes] : argCodes;
       return `${fnName}(${fullArgs.join(', ')})`;
     }
     case 'union_variant': {

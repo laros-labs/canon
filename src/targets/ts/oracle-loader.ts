@@ -10,6 +10,8 @@ import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
 import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
 import type { LoadedBoundAdapter } from './runner-types.ts';
 
+import { isRunningUnderBun, transpileAndLoadTsFile, transpileAndLoadTsSource } from './ts-node-loader.ts';
+
 let loadNonce = 0;
 
 function loadTsCompilerOptions(workspaceRoot: string, tsconfigRel: string): ts.CompilerOptions {
@@ -38,12 +40,21 @@ export async function writeAndLoadAreaOracle(
   area: AreaEnv,
   program: ProgramEnv,
   outDir: string,
+  workspaceRoot?: string,
+  tsconfigRel = 'tsconfig.json',
 ): Promise<{ readonly oraclePath: string; readonly oracle: OracleModuleLike }> {
   const absOutDir = resolve(outDir);
   mkdirSync(absOutDir, { recursive: true });
   const oraclePath = join(absOutDir, `${area.areaName}.oracle.gen.ts`);
   const code = generateOracleCode(area, program);
   writeFileSync(oraclePath, code, 'utf8');
+
+  if (!isRunningUnderBun()) {
+    const wsRoot = workspaceRoot ?? dirname(absOutDir);
+    const opts = loadTsCompilerOptions(wsRoot, tsconfigRel);
+    const mod = (await transpileAndLoadTsSource(code, oraclePath, wsRoot, opts)) as unknown as OracleModuleLike;
+    return { oraclePath, oracle: mod };
+  }
 
   const nonce = `${Date.now()}-${++loadNonce}`;
   try {
@@ -124,10 +135,14 @@ export async function importBoundExport(
 
   let modObj: Record<string, unknown>;
   try {
-    const href = isAbsolute(importTarget) || existsSync(importTarget)
-      ? `${pathToFileURL(resolve(importTarget)).href}?v=${Date.now()}-${++loadNonce}`
-      : importTarget;
-    modObj = (await import(href)) as Record<string, unknown>;
+    if (!isRunningUnderBun() && /\.[cm]?tsx?$/i.test(importTarget)) {
+      modObj = await transpileAndLoadTsFile(resolve(importTarget), workspaceRoot, opts);
+    } else {
+      const href = isAbsolute(importTarget) || existsSync(importTarget)
+        ? `${pathToFileURL(resolve(importTarget)).href}?v=${Date.now()}-${++loadNonce}`
+        : importTarget;
+      modObj = (await import(href)) as Record<string, unknown>;
+    }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     return {

@@ -1,10 +1,11 @@
 import type { AreaEnv, ProgramEnv } from '../env.ts';
 import { getOrLowerArea } from '../ir/lower.ts';
 import type { IrEffect, IrExpr, IrQuery } from '../ir/types.ts';
+import { getAreaAssumes } from '../runtime/assumes.ts';
 import type { SemType } from '../types.ts';
 import { emitCallableParamChecks } from './actions.ts';
 import { emitCallArbitrary } from './arbitraries.ts';
-import { cloneCompileCtx, hasIdentUsage, type CompileContext } from './context.ts';
+import { cloneCompileCtx, formatAreaReaderCtxParam, hasIdentUsage, type CompileContext } from './context.ts';
 import { compileIrExpr } from './expr.ts';
 import { resolveTypeNameTS, sanitizeIdent, vName } from './names.ts';
 import { compilePreEffectsSequential, suppressUnusedBindings } from './pre-effects.ts';
@@ -113,7 +114,7 @@ export function compileQueryLines(q: QueryToEmit, baseCtx: CompileContext): stri
   const ir = q.irQuery;
   const qVars = new Map<string, string>();
   const qTypes = new Map<string, SemType>();
-  const paramDecls: string[] = ['ctx: EvalCtx'];
+  const paramDecls: string[] = [formatAreaReaderCtxParam(ir.area, baseCtx)];
   for (const p of ir.params) {
     const pn = vName(p.name);
     qVars.set(p.name, pn);
@@ -175,6 +176,7 @@ export function walkQueriesEffectsAndReads(
   enqueueRule: (areaName: string, fnName: string) => void,
 ): void {
   const irArea = getOrLowerArea(area, program);
+  for (const asEntry of getAreaAssumes(irArea, area, program)) walkExpr(asEntry.expr, area.areaName);
   for (const q of irArea.queries) {
     enqueueQuery(q.area, q.name);
     for (const p of q.params) ensureType(p.type);
@@ -202,6 +204,7 @@ export function walkQueriesEffectsAndReads(
     }
     for (const sf of depIr.stateFields) { ensureType(sf.type); walkExpr(sf.init, depArea.areaName); }
     for (const inv of depIr.invariants) walkExpr(inv.expr, depArea.areaName);
+    for (const asEntry of getAreaAssumes(depIr, depArea, program)) walkExpr(asEntry.expr, depArea.areaName);
     for (const act of depIr.actions) {
       for (const p of act.params) ensureType(p.type);
       ensureType(act.returnType); ensureType(act.errorType);

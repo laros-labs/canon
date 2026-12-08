@@ -105,7 +105,10 @@ function compileAtomFieldCandidates(
       const tsName = ctx.tsNameByKey.get(typeKey(u.area, u.name)) ?? sanitizeIdent(u.name);
       return `MEMBERS_${tsName}.slice(0, 16)`;
     }
-    case 'atom': return `${stateVar}.atoms.${u.name}`;
+    case 'atom': {
+      const px = u.area !== ctx.area.areaName ? `imported.${u.area}.` : '';
+      return `${stateVar}.${px}atoms.${u.name}`;
+    }
     case 'int':
     case 'timestamp':
     case 'duration': {
@@ -185,24 +188,42 @@ function compileAtomFieldCandidates(
   }
 }
 
+export interface EmitAssumesOptions {
+  readonly stateTypeName?: string;
+  readonly checkFnName?: string;
+  readonly solveFnName?: string;
+  readonly evalCtxTypeDecl?: string;
+  readonly readerImpCtxExpr?: string;
+}
+
 /** Emits `$checkAssumes` and `$solveInitialAtomWorld` when `assumes.length > 0`. */
 export function emitAssumesHelpers(
   lines: string[],
   localAtoms: readonly LocalAtomInfo[],
   assumes: readonly IrAssumeEntry[],
   baseCtx: CompileContext,
+  opts?: EmitAssumesOptions,
 ): void {
   if (assumes.length === 0) return;
+  const stateTypeName = opts?.stateTypeName ?? 'AreaOracleState';
+  const checkFnName = opts?.checkFnName ?? '$checkAssumes';
+  const solveFnName = opts?.solveFnName ?? '$solveInitialAtomWorld';
+  const evalCtxTypeDecl = opts?.evalCtxTypeDecl ?? 'EvalCtx';
 
-  lines.push('function $checkAssumes(state: AreaOracleState): boolean {');
+  lines.push(`function ${checkFnName}(state: ${stateTypeName}): boolean {`);
   const checkBody: string[] = [];
   const evalCtx = cloneCompileCtx(baseCtx, { ctxVar: 'ctx' });
   for (const a of assumes) {
     checkBody.push(`  if (!(${compileIrExpr(a.expr, evalCtx)})) return false;`);
   }
-  if (hasIdentUsage(checkBody.join('\n'), 'ctx')) {
-    lines.push('  const ctx: EvalCtx = { state };');
-  } else {
+  const checkText = checkBody.join('\n');
+  if (hasIdentUsage(checkText, 'ctx')) {
+    lines.push(`  const ctx: ${evalCtxTypeDecl} = { state };`);
+  }
+  if (opts?.readerImpCtxExpr !== undefined && hasIdentUsage(checkText, '_impCtx')) {
+    lines.push(`  const _impCtx = ${opts.readerImpCtxExpr};`);
+  }
+  if (!hasIdentUsage(checkText, 'ctx') && !(opts?.readerImpCtxExpr !== undefined && hasIdentUsage(checkText, '_impCtx'))) {
     lines.push('  void state;');
   }
   lines.push(...checkBody);
@@ -211,8 +232,8 @@ export function emitAssumesHelpers(
   lines.push('');
 
   const atomsWithFields = localAtoms.filter((a) => a.sem.fields.size > 0);
-  lines.push('function $solveInitialAtomWorld(initial: AreaOracleState): AreaOracleState {');
-  lines.push('  if ($checkAssumes(initial)) return initial;');
+  lines.push(`function ${solveFnName}(initial: ${stateTypeName}): ${stateTypeName} {`);
+  lines.push(`  if (${checkFnName}(initial)) return initial;`);
   if (atomsWithFields.length === 0) {
     lines.push("  throw new Error('Cannot satisfy area assume clauses in createInitialState');");
     lines.push('}');
@@ -225,7 +246,7 @@ export function emitAssumesHelpers(
     lines.push(`  const _m_${a.name} = new Map(initial.atomFields.${a.name});`);
   }
   const mapOverrides = atomsWithFields.map((a) => `${a.name}: _m_${a.name}`).join(', ');
-  lines.push(`  const _draft: AreaOracleState = { ...initial, atomFields: { ...initial.atomFields, ${mapOverrides} } };`);
+  lines.push(`  const _draft: ${stateTypeName} = { ...initial, atomFields: { ...initial.atomFields, ${mapOverrides} } };`);
   lines.push('  const _slots: { readonly len: number; readonly instIdx: number; readonly apply: (idx: number) => void }[] = [];');
 
   for (const a of atomsWithFields) {
@@ -258,7 +279,7 @@ export function emitAssumesHelpers(
   lines.push('  const _MAX_EVALS = 512;');
   lines.push('  for (const _sl of _slots) _sl.apply(_sl.instIdx % _sl.len);');
   lines.push('  _evals++;');
-  lines.push('  if ($checkAssumes(_draft)) return _draft;');
+  lines.push(`  if (${checkFnName}(_draft)) return _draft;`);
   lines.push('  let _product = 1;');
   lines.push('  for (const _sl of _slots) _product = Math.min(1024, _product * _sl.len);');
   lines.push('  const _dfsBudget = _product <= 384 ? _MAX_EVALS : 384;');
@@ -267,7 +288,7 @@ export function emitAssumesHelpers(
   lines.push('    if (_evals >= _dfsBudget) return false;');
   lines.push('    if (_depth === _slots.length) {');
   lines.push('      _evals++;');
-  lines.push('      return $checkAssumes(_draft);');
+  lines.push(`      return ${checkFnName}(_draft);`);
   lines.push('    }');
   lines.push('    const _sl = _slots[_depth]!;');
   lines.push('    const _lim = Math.min(_sl.len, _maxPerSlot);');
@@ -286,7 +307,7 @@ export function emitAssumesHelpers(
   lines.push('      _seed = (Math.imul(_seed, 1664525) + 1013904223) >>> 0;');
   lines.push('      _sl.apply(_seed % _sl.len);');
   lines.push('    }');
-  lines.push('    if ($checkAssumes(_draft)) return _draft;');
+  lines.push(`    if (${checkFnName}(_draft)) return _draft;`);
   lines.push('  }');
   lines.push("  throw new Error('Cannot satisfy area assume clauses in createInitialState');");
   lines.push('}');

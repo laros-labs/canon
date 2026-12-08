@@ -6,6 +6,8 @@ import {
 import {
   buildFullPoolTemplateState,
   executeVerifiedAdapterStep,
+  resolveActionCallForState,
+  resolveQueryCallForState,
   type ActionCallLike,
   type OracleStateLike,
   type QueryCallLike,
@@ -21,7 +23,9 @@ import {
 } from './runner-utils.ts';
 
 interface TwinModel {
-  state: OracleStateLike;
+  stateL: OracleStateLike;
+  stateR: OracleStateLike;
+  statesAligned: boolean;
   readonly trace: string[];
 }
 
@@ -36,12 +40,12 @@ async function runQueryProbes(
   ctx: AreaRunnerContext,
   left: LoadedBoundAdapter,
   right: LoadedBoundAdapter,
-  state: OracleStateLike,
+  model: TwinModel,
   sys: TwinSystem,
   traceHint: string,
   countProbe: () => void,
 ): Promise<void> {
-  const { oracle } = ctx;
+  const { oracle, area, program } = ctx;
   if (
     typeof left.adapter.query !== 'function' ||
     typeof right.adapter.query !== 'function' ||
@@ -51,39 +55,45 @@ async function runQueryProbes(
   ) {
     return;
   }
-  const tpl = buildFullPoolTemplateState(state);
+  const tpl = buildFullPoolTemplateState(model.stateL);
   const qSamples = safeSample(oracle.arbQueryCall(tpl) as fc.Arbitrary<QueryCallLike>, 3, traceHint.length + 17);
-  const enabledQueries = qSamples.filter((q) => oracle.canRunQuery!(state, q)).slice(0, 2);
-  for (const qCall of enabledQueries) {
-    let expectedOutcome: unknown;
+  for (const rawQ of qSamples.slice(0, 2)) {
+    const qL = resolveQueryCallForState(rawQ, model.stateL, area, program, oracle.canonEq);
+    const qR = model.statesAligned
+      ? qL
+      : resolveQueryCallForState(rawQ, model.stateR, area, program, oracle.canonEq);
+    if (!oracle.canRunQuery(model.stateL, qL) || !oracle.canRunQuery(model.stateR, qR)) continue;
+    let expL: unknown;
+    let expR: unknown;
     try {
-      expectedOutcome = oracle.runQuery(state, qCall);
+      expL = oracle.runQuery(model.stateL, qL);
+      expR = oracle.runQuery(model.stateR, qR);
     } catch {
       continue;
     }
     const [outL, outR] = await Promise.all([
-      left.adapter.query(sys.driverL, qCall, sys.handlesL.asQueryHandles()),
-      right.adapter.query(sys.driverR, qCall, sys.handlesR.asQueryHandles()),
+      left.adapter.query(sys.driverL, qL, sys.handlesL.asQueryHandles()),
+      right.adapter.query(sys.driverR, qR, sys.handlesR.asQueryHandles()),
     ]);
     countProbe();
-    if (!oracle.canonEq(outL, expectedOutcome)) {
+    if (!oracle.canonEq(outL, expL)) {
       throw new AdapterDiagnosticError(
         'E506',
-        `Twin left adapter "${left.adapter.name}" query "${qCall.query}" diverged from oracle: expected ${oracle.serializeCanonJson(expectedOutcome)}, got ${oracle.serializeCanonJson(outL)}.`,
+        `Twin left adapter "${left.adapter.name}" query "${qL.query}" diverged from oracle: expected ${oracle.serializeCanonJson(expL)}, got ${oracle.serializeCanonJson(outL)}.`,
         { hint: traceHint },
       );
     }
-    if (!oracle.canonEq(outR, expectedOutcome)) {
+    if (!oracle.canonEq(outR, expR)) {
       throw new AdapterDiagnosticError(
         'E506',
-        `Twin right adapter "${right.adapter.name}" query "${qCall.query}" diverged from oracle: expected ${oracle.serializeCanonJson(expectedOutcome)}, got ${oracle.serializeCanonJson(outR)}.`,
+        `Twin right adapter "${right.adapter.name}" query "${qR.query}" diverged from oracle: expected ${oracle.serializeCanonJson(expR)}, got ${oracle.serializeCanonJson(outR)}.`,
         { hint: traceHint },
       );
     }
-    if (!oracle.canonEq(outL, outR)) {
+    if (model.statesAligned && oracle.canonEq(qL, qR) && !oracle.canonEq(outL, outR)) {
       throw new AdapterDiagnosticError(
         'E506',
-        `Twin adapters "${left.adapter.name}" and "${right.adapter.name}" diverged on query "${qCall.query}": left=${oracle.serializeCanonJson(outL)}, right=${oracle.serializeCanonJson(outR)}.`,
+        `Twin adapters "${left.adapter.name}" and "${right.adapter.name}" diverged on query "${qL.query}": left=${oracle.serializeCanonJson(outL)}, right=${oracle.serializeCanonJson(outR)}.`,
         { hint: traceHint },
       );
     }
@@ -96,7 +106,7 @@ export async function runTwinAdapterTests(
   left: LoadedBoundAdapter,
   right: LoadedBoundAdapter,
 ): Promise<SuiteRunSummary> {
-  const { config, oracle, area } = ctx;
+  const { config, oracle, area, program } = ctx;
   const leftCfg = resolveAdapterCfg(config.verification.adapters, left);
   const rightCfg = resolveAdapterCfg(config.verification.adapters, right);
   const numRuns = ctx.cliRuns ?? Math.min(
@@ -120,7 +130,7 @@ export async function runTwinAdapterTests(
     await fc.assert(
       fc.asyncProperty(
         worldArb.chain((world) => {
-          const tpl = buildFullPoolTemplateState(world);
+          const tpl = buildFullPoolTemplateState(world, maxSteps);
           const rawCallArb = oracle.arbActionCall(tpl) as fc.Arbitrary<ActionCallLike>;
           const callArb = hasActions
             ? rawCallArb.filter((c) => allowEnv || !(oracle.ACTION_META[c.action]?.isEnv === true))
@@ -132,18 +142,28 @@ export async function runTwinAdapterTests(
                 toString: () => 'noop',
               })
             : callArb.map((call): fc.AsyncCommand<TwinModel, TwinSystem, false> => ({
-                check: (m) => oracle.canRunAction(m.state, call),
+                check: (m) => {
+                  const callL = resolveActionCallForState(call, m.stateL, area, program, oracle.canonEq);
+                  if (m.statesAligned) return oracle.canRunAction(m.stateL, callL);
+                  const callR = resolveActionCallForState(call, m.stateR, area, program, oracle.canonEq);
+                  return (
+                    oracle.canonEq(callL, callR) &&
+                    oracle.canRunAction(m.stateL, callL) &&
+                    oracle.canRunAction(m.stateR, callR)
+                  );
+                },
                 run: async (m, sys) => {
                   try {
-                    m.trace.push(oracle.serializeCanonJson(call));
+                    const effCall = resolveActionCallForState(call, m.stateL, area, program, oracle.canonEq);
+                    m.trace.push(oracle.serializeCanonJson(effCall));
                     const traceHint = `Twin trace (${left.adapter.name} vs ${right.adapter.name}): ${m.trace.join(' -> ')}`;
                     const stepL = await executeVerifiedAdapterStep({
                       oracle,
                       adapter: left.adapter,
                       driver: sys.driverL,
-                      state: m.state,
+                      state: m.stateL,
                       handles: sys.handlesL,
-                      call,
+                      call: effCall,
                       checkProjection: true,
                       traceHint,
                     });
@@ -151,41 +171,48 @@ export async function runTwinAdapterTests(
                       oracle,
                       adapter: right.adapter,
                       driver: sys.driverR,
-                      state: m.state,
+                      state: m.stateR,
                       handles: sys.handlesR,
-                      call,
+                      call: effCall,
                       checkProjection: true,
                       traceHint,
                     });
                     testsRun++;
-                    if (!oracle.canonEq(stepL.outcome, stepR.outcome)) {
-                      throw new AdapterDiagnosticError(
-                        'E506',
-                        `Twin adapters "${left.adapter.name}" and "${right.adapter.name}" diverged in outcome on "${call.action}": left=${oracle.serializeCanonJson(stepL.outcome)}, right=${oracle.serializeCanonJson(stepR.outcome)}.`,
-                        { hint: traceHint },
-                      );
-                    }
-                    if (typeof left.adapter.project === 'function' && typeof right.adapter.project === 'function') {
-                      const [projL, projR] = await Promise.all([
-                        left.adapter.project(sys.driverL, sys.handlesL.asQueryHandles()),
-                        right.adapter.project(sys.driverR, sys.handlesR.asQueryHandles()),
-                      ]);
-                      if (!oracle.canonEq(projL, projR)) {
+                    const sameWitnesses = oracle.canonEq(stepL.witnesses ?? {}, stepR.witnesses ?? {});
+                    if (m.statesAligned && sameWitnesses) {
+                      if (!oracle.canonEq(stepL.outcome, stepR.outcome)) {
                         throw new AdapterDiagnosticError(
                           'E506',
-                          `Twin adapters "${left.adapter.name}" and "${right.adapter.name}" diverged in projected state after "${call.action}": left=${oracle.serializeCanonJson(projL)}, right=${oracle.serializeCanonJson(projR)}.`,
+                          `Twin adapters "${left.adapter.name}" and "${right.adapter.name}" diverged in outcome on "${effCall.action}": left=${oracle.serializeCanonJson(stepL.outcome)}, right=${oracle.serializeCanonJson(stepR.outcome)}.`,
                           { hint: traceHint },
                         );
                       }
-                    } else if (!oracle.canonEq(expectedStateProjection(stepL), expectedStateProjection(stepR))) {
-                      throw new AdapterDiagnosticError(
-                        'E506',
-                        `Twin adapters "${left.adapter.name}" and "${right.adapter.name}" diverged in post-state after "${call.action}".`,
-                        { hint: traceHint },
-                      );
+                      if (typeof left.adapter.project === 'function' && typeof right.adapter.project === 'function') {
+                        const [projL, projR] = await Promise.all([
+                          left.adapter.project(sys.driverL, sys.handlesL.asQueryHandles()),
+                          right.adapter.project(sys.driverR, sys.handlesR.asQueryHandles()),
+                        ]);
+                        if (!oracle.canonEq(projL, projR)) {
+                          throw new AdapterDiagnosticError(
+                            'E506',
+                            `Twin adapters "${left.adapter.name}" and "${right.adapter.name}" diverged in projected state after "${effCall.action}": left=${oracle.serializeCanonJson(projL)}, right=${oracle.serializeCanonJson(projR)}.`,
+                            { hint: traceHint },
+                          );
+                        }
+                      } else if (!oracle.canonEq(expectedStateProjection(stepL), expectedStateProjection(stepR))) {
+                        throw new AdapterDiagnosticError(
+                          'E506',
+                          `Twin adapters "${left.adapter.name}" and "${right.adapter.name}" diverged in post-state after "${effCall.action}".`,
+                          { hint: traceHint },
+                        );
+                      }
                     }
-                    m.state = stepL.nextState;
-                    await runQueryProbes(ctx, left, right, m.state, sys, traceHint, () => {
+                    m.stateL = stepL.nextState;
+                    m.stateR = stepR.nextState;
+                    m.statesAligned =
+                      oracle.canonEq(m.stateL.entities, m.stateR.entities) &&
+                      oracle.canonEq(m.stateL.state, m.stateR.state);
+                    await runQueryProbes(ctx, left, right, m, sys, traceHint, () => {
                       testsRun++;
                     });
                   } catch (innerErr) {
@@ -214,7 +241,7 @@ export async function runTwinAdapterTests(
             initRDone = true;
             handlesR.finalizeInit(world);
 
-            const model: TwinModel = { state: world, trace: [] };
+            const model: TwinModel = { stateL: world, stateR: world, statesAligned: true, trace: [] };
             const sys: TwinSystem = { driverL, driverR, handlesL, handlesR };
             await fc.asyncModelRun(() => ({ model, real: sys }), cmds);
           } catch (innerErr) {

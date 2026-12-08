@@ -12,6 +12,7 @@ import {
 } from './adapter.ts';
 import type { AreaEnv, ProgramEnv } from './env.ts';
 import { getOrLowerArea } from './ir/lower.ts';
+export { resolveActionCallForState, resolveQueryCallForState } from './adapter-remap.ts';
 
 export interface OracleStateLike {
   readonly atoms: Readonly<Record<string, readonly EntityHandle[]>>;
@@ -37,6 +38,7 @@ export interface StepResultLike {
   readonly nextState: OracleStateLike;
   readonly outcome: unknown;
   readonly createdQueue: readonly EntityHandle[];
+  readonly witnesses?: Readonly<Record<string, unknown>>;
 }
 
 export interface LawFailureLike {
@@ -123,15 +125,17 @@ export function findMultiCreateAction(
 }
 
 /**
- * Expands `world.entities` with placeholder handles `${kind}#1..${kind}#${bound}` so
- * `arbActionCall` / `arbQueryCall` can synthesize commands targeting future entities.
+ * Expands `world.entities` with placeholder handles `${kind}#1..${kind}#${maxId}` so
+ * `arbActionCall` / `arbQueryCall` can synthesize commands targeting current or future entities.
  */
-export function buildFullPoolTemplateState(world: OracleStateLike): OracleStateLike {
+export function buildFullPoolTemplateState(world: OracleStateLike, extraHandles = 0): OracleStateLike {
   const entities: Record<string, ReadonlyMap<EntityHandle, unknown>> = {};
   for (const [kind, liveMap] of Object.entries(world.entities)) {
     const bound = Math.max(1, world.bounds[kind] ?? 3);
+    const nextId = world.nextEntityIds[kind] ?? 1;
+    const maxId = Math.max(bound, nextId - 1 + Math.max(0, extraHandles));
     const expanded = new Map<EntityHandle, unknown>(liveMap);
-    for (let i = 1; i <= bound; i++) {
+    for (let i = 1; i <= maxId; i++) {
       const h = `${kind}#${i}` as EntityHandle;
       if (!expanded.has(h)) expanded.set(h, {});
     }
@@ -210,5 +214,5 @@ export async function executeVerifiedAdapterStep(params: VerifiedStepParams): Pr
     }
   }
 
-  return oracleStep;
+  return { ...oracleStep, witnesses: session.witnesses };
 }

@@ -4,6 +4,8 @@ import {
   buildFullPoolTemplateState,
   executeVerifiedAdapterStep,
   findMultiCreateAction,
+  resolveActionCallForState,
+  resolveQueryCallForState,
   type ActionCallLike,
   type OracleStateLike,
   type QueryCallLike,
@@ -100,7 +102,7 @@ export async function runAdapterModelTests(
       );
     } else {
       const scenarioArb = worldArb.chain((world) => {
-        const template = buildFullPoolTemplateState(world);
+        const template = buildFullPoolTemplateState(world, maxSteps);
         let actionArb: fc.Arbitrary<ActionCallLike> | null = null;
         try {
           const rawAct = oracle.arbActionCall(template) as fc.Arbitrary<ActionCallLike>;
@@ -127,9 +129,13 @@ export async function runAdapterModelTests(
         const stepCmdGen: fc.Arbitrary<fc.AsyncCommand<ModelState, RealState>> = fc
           .record({ call: actionArb, probeQuery: queryOptArb })
           .map(({ call, probeQuery }) => ({
-            check: (m: Readonly<ModelState>): boolean => oracle.canRunAction(m.state, call),
+            check: (m: Readonly<ModelState>): boolean => {
+              const effCall = resolveActionCallForState(call, m.state, area, program, oracle.canonEq);
+              return oracle.canRunAction(m.state, effCall);
+            },
             run: async (m: ModelState, r: RealState): Promise<void> => {
-              const stepText = `${call.action}(${oracle.serializeCanonJson(call.args)})`;
+              const effCall = resolveActionCallForState(call, m.state, area, program, oracle.canonEq);
+              const stepText = `${effCall.action}(${oracle.serializeCanonJson(effCall.args)})`;
               const nextTrace = [...m.trace, stepText];
               const traceHint = `Trace: ${nextTrace.join(' -> ')}`;
               const stepRes = await executeVerifiedAdapterStep({
@@ -138,11 +144,11 @@ export async function runAdapterModelTests(
                 driver: r.driver,
                 state: m.state,
                 handles: m.handles,
-                call,
+                call: effCall,
                 traceHint,
               });
               const nextMem = oracle.advanceLawMemory(m.mem, stepRes.nextState);
-              const fail = oracle.checkStepLaws(m.state, call, stepRes.nextState, stepRes.outcome, nextMem, {
+              const fail = oracle.checkStepLaws(m.state, effCall, stepRes.nextState, stepRes.outcome, nextMem, {
                 hits,
                 adapter: adapter.name,
               });
@@ -156,19 +162,17 @@ export async function runAdapterModelTests(
               m.state = stepRes.nextState;
               m.mem = nextMem;
               m.trace.push(stepText);
-              if (
-                probeQuery !== undefined &&
-                typeof adapter.query === 'function' &&
-                oracle.canRunQuery?.(m.state, probeQuery) &&
-                oracle.runQuery !== undefined
-              ) {
-                const expectedQ = oracle.runQuery(m.state, probeQuery);
-                const actualQ = await adapter.query(r.driver, probeQuery, m.handles.asQueryHandles());
-                if (!oracle.canonEq(actualQ, expectedQ)) {
-                  throw new AdapterDiagnosticError(
-                    'E506',
-                    `Adapter "${adapter.name}" query "${probeQuery.query}" mismatch: expected ${oracle.serializeCanonJson(expectedQ)}, got ${oracle.serializeCanonJson(actualQ)}. ${traceHint}`,
-                  );
+              if (probeQuery !== undefined && typeof adapter.query === 'function' && oracle.runQuery !== undefined) {
+                const effQuery = resolveQueryCallForState(probeQuery, m.state, area, program, oracle.canonEq);
+                if (oracle.canRunQuery?.(m.state, effQuery)) {
+                  const expectedQ = oracle.runQuery(m.state, effQuery);
+                  const actualQ = await adapter.query(r.driver, effQuery, m.handles.asQueryHandles());
+                  if (!oracle.canonEq(actualQ, expectedQ)) {
+                    throw new AdapterDiagnosticError(
+                      'E506',
+                      `Adapter "${adapter.name}" query "${effQuery.query}" mismatch: expected ${oracle.serializeCanonJson(expectedQ)}, got ${oracle.serializeCanonJson(actualQ)}. ${traceHint}`,
+                    );
+                  }
                 }
               }
             },

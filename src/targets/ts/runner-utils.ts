@@ -104,7 +104,7 @@ export function synthesizeReachableStates(
       let cur = worlds[i % worlds.length]!;
       const steps = (nextRand() % maxSteps) + 1;
       for (let st = 0; st < steps; st++) {
-        const tpl = buildFullPoolTemplateState(cur);
+        const tpl = buildFullPoolTemplateState(cur, maxSteps);
         const cands = safeSample(oracle.arbActionCall(tpl) as fc.Arbitrary<ActionCallLike>, 8, nextRand());
         const enabled = cands.find(
           (c) => (allowEnv || !(oracle.ACTION_META[c.action]?.isEnv === true)) && oracle.canRunAction(cur, c),

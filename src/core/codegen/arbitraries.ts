@@ -11,7 +11,7 @@ import {
 export { entityAtomGuards } from './arbitraries-rec.ts';
 import { cloneCompileCtx, compareFnExprForType, hasIdentUsage, type CompileContext, type LocalAtomInfo } from './context.ts';
 import { compileIrExpr } from './expr.ts';
-import { emitImportedWorldHelpers } from './imported-state.ts';
+import { emitImportedWorldHelpers } from './imported-world.ts';
 import { resolveTypeNameTS, sanitizeIdent, typeKey, type OrderedTypeEntry } from './names.ts';
 
 function stringUnitArb(alphabet: StringAlphabet): string {
@@ -285,15 +285,15 @@ export function emitArbitraries(
 
   emitCallArbitrary(lines, 'arbActionCall', 'ActionCall', 'action', 'No actions declared in area', actions, baseCtx);
   lines.push('');
-  const impEntries = emitImportedWorldHelpers(lines, baseCtx);
+  const hasImportedArb = emitImportedWorldHelpers(lines, baseCtx);
   lines.push('export function arbValidWorld(bounds?: Partial<Record<string, number>>): fc.Arbitrary<AreaOracleState> {');
   lines.push('  const base = createInitialState(bounds);');
   const atomsWithFields = localAtoms.filter((a) => a.sem.fields.size > 0);
-  if (impEntries.length > 0) {
-    lines.push(`  const impArb: fc.Arbitrary<ImportedStates> = fc.record({ ${impEntries.map((e) => `${e.depName}: ${e.arbCall}`).join(', ')} });`);
+  if (hasImportedArb) {
+    lines.push('  const impArb: fc.Arbitrary<ImportedStates> = $arbImportedStates(base.imported);');
   }
   if (atomsWithFields.length === 0) {
-    if (impEntries.length === 0) {
+    if (!hasImportedArb) {
       lines.push(hasAssumes ? '  return fc.constant(base).filter((s) => $checkAssumes(s));' : '  return fc.constant(base);');
     } else {
       lines.push('  const worldArb = impArb.map((imported): AreaOracleState => ({ ...base, imported }));');
@@ -311,7 +311,7 @@ export function emitArbitraries(
     recProps.push(`${a.name}: fc.array(fc.record({ ${fieldProps} }), { minLength: base.atoms.${a.name}.length, maxLength: base.atoms.${a.name}.length })`);
     mapAssigns.push(`${a.name}: new Map(base.atoms.${a.name}.map((h, idx) => [h, rows.${a.name}[idx]!]))`);
   }
-  if (impEntries.length > 0) {
+  if (hasImportedArb) {
     lines.push(`  const worldArb = fc.record({ rows: fc.record({ ${recProps.join(', ')} }), imported: impArb }).map(({ rows, imported }): AreaOracleState => ({`);
     lines.push('    ...base,');
     lines.push(`    atomFields: { ...base.atomFields, ${mapAssigns.join(', ')} },`);

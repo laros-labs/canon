@@ -4,6 +4,20 @@ All notable changes to `@laros/canon` will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] - 2026-12-08
+
+### Added
+- **`SpecAdapter` contract & handle virtualization (`v0.7` / DESIGN §8.3)**: `InitHandles`, `StepHandles`, `QueryHandles`, `SpecAdapter`, and bidirectional `HandleTable` verifying optimistic `created()`/`chose()` bindings (`E509`), adapter capabilities (`E510`), and step/outcome/projected-state parity (`E506`).
+- **`canon test` CLI command & OS lockdir semaphore**: runs bound `binds schema`, `[pure]` / `[any]` property & hyperproperty laws (including external `binds fn` with `CodecOptions`), stateful `fc.asyncModelRun` testing with shrinking and `W406` vacuity detection, twin-adapter differential testing, `--concurrency` 2-way `fc.scheduler()` linearizability, and zero-JVM JSON witness replay (`--replay-witnesses`), gated by an OS atomic `mkdir` lockdir semaphore (`max_parallel_slots`).
+- **Node 22+ TypeScript loader & CLI modernization**: transparent `ts.transpileModule` staging loader for `.oracle.gen.ts` and `.ts` adapter bindings under Node.js, `node:util` `parseArgs` CLI consolidation, and `node:util` `styleText` stderr formatting.
+- **Self-dogfooding suite**: updated `specs/canon_{core,targets,cli}.canon` with `v0.6`/`v0.7` contracts, twin `EmitterRegistry`/`TargetRegistry` adapters, live lockdir/formatter adapter bindings, AST clone profiling checks, and JSON witness replay.
+
+## [0.6.0] - 2026-12-08
+
+### Added
+- **Expressive types & modeling primitives (`v0.6` / DESIGN §4–6)**: `Timestamp`, `Duration`, `opaque` handles, tuples, parameterized generics, recursive types, multi-column Maranget symbolic decision engine (`>1,000,000`-cell grids), relational `closure`, nondeterministic `choose`, `create_each`, `query`, `check`, `effect`, cross-area `reads`, `[pure]` / `[any]` multi-state laws, and `assume` constraint solving (`arbValidWorld`).
+- **Deep TypeScript binding & AST hygiene checks**: `binds fn`, `binds schema` (Zod/Standard Schema deep AST inspection), `binds adapter`, `CodecOptions` (`field_case`, `option`, `rename`), and TypeScript AST skeleton clone profiler.
+
 ## [0.1.0] - 2026-12-07
 
 ### Added

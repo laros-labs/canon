@@ -33,12 +33,22 @@ export interface CompileContext {
   readonly nextCtxVar?: string;
   readonly memVar?: string;
   readonly readEntityFn?: string;
+  readonly readerCallCtxExpr?: string;
   readonly selfType?: SemType;
   readonly temporalSlots: Map<IrExpr, number>;
   readonly tsNameByKey: ReadonlyMap<string, string>;
   readonly ruleFnByKey: ReadonlyMap<string, string>;
   readonly isReaderByKey: ReadonlyMap<string, boolean>;
   readonly tmpCounter: { value: number };
+}
+
+/** Formats the `ctx` parameter declaration for a `StateReader` rule or query in `ownerAreaName`. */
+export function formatAreaReaderCtxParam(ownerAreaName: string, baseCtx: CompileContext): string {
+  if (ownerAreaName === baseCtx.area.areaName) return 'ctx: EvalCtx';
+  const ownerArea = baseCtx.program.areas.get(ownerAreaName);
+  const needed = [ownerAreaName, ...(ownerArea ? [...ownerArea.transitiveReadsAreas] : [])];
+  const pickKeys = needed.map((a) => JSON.stringify(a)).join(' | ');
+  return `ctx: { readonly state: { readonly imported: Pick<ImportedStates, ${pickKeys}> }; readonly tentative?: Readonly<Record<string, ReadonlyMap<EntityHandle, unknown>>>; readonly tentativeArea?: string }`;
 }
 
 export function cloneCompileCtx(
@@ -51,6 +61,7 @@ export function cloneCompileCtx(
     nextCtxVar: string | undefined;
     memVar: string;
     readEntityFn: string | undefined;
+    readerCallCtxExpr: string | undefined;
     selfType: SemType | undefined;
   }>,
 ): CompileContext {
@@ -63,6 +74,8 @@ export function cloneCompileCtx(
     nextCtxVar: overrides !== undefined && 'nextCtxVar' in overrides ? overrides.nextCtxVar : ctx.nextCtxVar,
     memVar: overrides?.memVar ?? ctx.memVar,
     readEntityFn: overrides !== undefined && 'readEntityFn' in overrides ? overrides.readEntityFn : ctx.readEntityFn,
+    readerCallCtxExpr:
+      overrides !== undefined && 'readerCallCtxExpr' in overrides ? overrides.readerCallCtxExpr : ctx.readerCallCtxExpr,
     selfType: overrides !== undefined && 'selfType' in overrides ? overrides.selfType : ctx.selfType,
     temporalSlots: ctx.temporalSlots,
     tsNameByKey: ctx.tsNameByKey,

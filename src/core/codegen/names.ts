@@ -2,7 +2,8 @@ import type { Expr } from '../ast.ts';
 import type { AreaEnv, ProgramEnv } from '../env.ts';
 import { getOrLowerArea } from '../ir/lower.ts';
 import { lowerExpr } from '../ir/lower-expr.ts';
-import type { IrArea, IrQuery, IrRule } from '../ir/types.ts';
+import type { IrArea, IrExpr, IrQuery, IrRule } from '../ir/types.ts';
+import { visitIrExpr, visitIrOutcome } from '../ir/visit.ts';
 import { needsBoxedOption } from '../ir/canonical.ts';
 import type { SemType } from '../types.ts';
 import { createIrWalker } from './names-walk.ts';
@@ -296,6 +297,71 @@ export function buildNameTables(area: AreaEnv, program: ProgramEnv, irArea: IrAr
           { kind: 'bool' },
         );
         walkExpr(whereIr, ownerArea.areaName);
+      }
+    }
+  }
+
+  const exprNeedsRuntimeCtx = (expr: IrExpr, defaultArea: string): boolean => {
+    let found = false;
+    visitIrExpr(expr, (node) => {
+      if (found) return false;
+      if (node.kind === 'state_field' || node.kind === 'unchanged_all') {
+        found = true;
+        return false;
+      }
+      if (node.kind === 'field' && (node.targetKind === 'entity' || node.targetKind === 'atom')) {
+        found = true;
+        return false;
+      }
+      if (node.kind === 'call') {
+        const tgt = node.target;
+        if (
+          tgt.kind === 'query' ||
+          (tgt.kind === 'builtin' && (tgt.name === 'instances' || tgt.name === 'live' || tgt.name === 'unchanged')) ||
+          ((tgt.kind === 'rule' || tgt.kind === 'grid') &&
+            isReaderByKey.get(callableKey(tgt.area ?? defaultArea, tgt.name)) === true)
+        ) {
+          found = true;
+          return false;
+        }
+      }
+      return undefined;
+    });
+    return found;
+  };
+
+  let readerChanged = true;
+  while (readerChanged) {
+    readerChanged = false;
+    for (const r of rulesToEmit) {
+      const k = callableKey(r.irRule.area, r.irRule.name);
+      if (isReaderByKey.get(k) === true) continue;
+      let needsCtx = false;
+      const body = r.irRule.body;
+      if (body.kind === 'expr') {
+        needsCtx = exprNeedsRuntimeCtx(body.expr, r.irRule.area);
+      } else {
+        for (const sk of body.skips) {
+          if (exprNeedsRuntimeCtx(sk.condition, r.irRule.area)) { needsCtx = true; break; }
+        }
+        if (!needsCtx) {
+          for (const br of body.branches) {
+            if (br.condition !== undefined && exprNeedsRuntimeCtx(br.condition, r.irRule.area)) { needsCtx = true; break; }
+            visitIrOutcome(br.outcome, (n) => {
+              if (!needsCtx && exprNeedsRuntimeCtx(n, r.irRule.area)) needsCtx = true;
+            });
+            if (needsCtx) break;
+          }
+        }
+        if (!needsCtx && body.otherwise !== undefined) {
+          visitIrOutcome(body.otherwise, (n) => {
+            if (!needsCtx && exprNeedsRuntimeCtx(n, r.irRule.area)) needsCtx = true;
+          });
+        }
+      }
+      if (needsCtx) {
+        isReaderByKey.set(k, true);
+        readerChanged = true;
       }
     }
   }

@@ -243,7 +243,13 @@ export async function runTest(
       cfgRes.config.verification.max_parallel_slots,
       async () => {
         for (const area of checkRes.program.areaOrder) {
-          const { oraclePath, oracle } = await writeAndLoadAreaOracle(area, checkRes.program, outGenDir);
+          const { oraclePath, oracle } = await writeAndLoadAreaOracle(
+            area,
+            checkRes.program,
+            outGenDir,
+            cfgRes.workspaceRoot,
+            cfgRes.config.project.tsconfig,
+          );
           const loadedAdapters = await loadAreaBoundAdapters(
             area,
             cfgRes.workspaceRoot,

@@ -1,8 +1,8 @@
 import type { IrOutcome } from '../ir/types.ts';
 import type { SemType } from '../types.ts';
-import { cloneCompileCtx, hasIdentUsage, type CompileContext } from './context.ts';
+import { cloneCompileCtx, formatAreaReaderCtxParam, hasIdentUsage, type CompileContext } from './context.ts';
 import { compileIrExpr } from './expr.ts';
-import { resolveTypeNameTS, vName, type RuleToEmit } from './names.ts';
+import { callableKey, resolveTypeNameTS, vName, type RuleToEmit } from './names.ts';
 import { compilePatternCheck } from './patterns.ts';
 import { compileRuntimeRefinementCheck } from './refinements.ts';
 
@@ -10,10 +10,10 @@ import { compileRuntimeRefinementCheck } from './refinements.ts';
 export function compileRuleLines(r: RuleToEmit, baseCtx: CompileContext): string[] {
   const lines: string[] = [];
   const ir = r.irRule;
-  const isReader = ir.purity === 'state_reader';
+  const isReader = baseCtx.isReaderByKey.get(callableKey(ir.area, ir.name)) ?? (ir.purity === 'state_reader');
   const rVars = new Map<string, string>();
   const rTypes = new Map<string, SemType>();
-  const paramDecls: string[] = isReader ? ['ctx: EvalCtx'] : [];
+  const paramDecls: string[] = isReader ? [formatAreaReaderCtxParam(ir.area, baseCtx)] : [];
   for (const p of ir.params) {
     const pn = vName(p.name);
     rVars.set(p.name, pn);
@@ -81,6 +81,9 @@ export function compileRuleLines(r: RuleToEmit, baseCtx: CompileContext): string
       const fallback = ir.sourceKind === 'grid' ? 'had no matching row' : 'had no matching clause';
       lines.push(`  throw new Error('${kindLabel} "${ir.name}" ${fallback}');`);
     }
+  }
+  if (isReader && !hasIdentUsage(lines.slice(1).join('\n'), 'ctx')) {
+    lines.splice(1, 0, '  void ctx;');
   }
   lines.push('}');
 

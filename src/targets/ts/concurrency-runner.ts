@@ -231,7 +231,7 @@ function buildTrialPairs(
   const trials: TrialTuple[] = [];
   for (let i = 0; i < preStates.length; i++) {
     const preState = preStates[i]!;
-    const tpl = buildFullPoolTemplateState(preState);
+    const tpl = buildFullPoolTemplateState(preState, maxSteps);
     const cands = safeSample(oracle.arbActionCall(tpl) as fc.Arbitrary<ActionCallLike>, 16, 200 + i)
       .filter((c) => (allowEnv || !(oracle.ACTION_META[c.action]?.isEnv === true)) && oracle.canRunAction(preState, c));
     if (cands.length === 0) continue;
