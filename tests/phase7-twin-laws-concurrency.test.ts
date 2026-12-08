@@ -1,6 +1,7 @@
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { describe, expect, test } from 'bun:test';
 import {
   checkProgram,
@@ -538,6 +539,18 @@ export const racyBankAdapter = makeBankAdapter('racy_bank', true);
     const racyRes = await runConcurrencyTests(ctx, racy);
     expect(racyRes.crashes).toEqual([]);
     expect(racyRes.diagnostics.some((d) => d.code === 'E506')).toBe(true);
+
+    const cliRoot = resolve(import.meta.dir, '..');
+    const cliDir = makeTempWorkspace({
+      'canon.toml': '[project]\nspecs_dir = "specs"\ngen_dir = "gen"\n\n[verification]\nfc_runs = 4\nfc_max_steps = 3\n',
+      'specs/conc_bank.canon': bankSpec.replaceAll('./bank-adapters.ts', '../bank-adapters.ts'),
+      'bank-adapters.ts': bankAdaptersTs,
+    });
+    const okCli = spawnSync(process.execPath, [join(cliRoot, 'src/cli/bin.ts'), 'test', '--adapter', 'safe_bank', '--concurrency', '--runs', '4', '--json'], { cwd: cliDir, encoding: 'utf8' });
+    expect(okCli.status).toBe(0);
+    const badCli = spawnSync(process.execPath, [join(cliRoot, 'src/cli/bin.ts'), 'test', '--adapter', 'racy_bank', '--concurrency', '--runs', '4', '--json'], { cwd: cliDir, encoding: 'utf8' });
+    expect(badCli.status).toBe(1);
+    expect(JSON.parse(badCli.stdout).some((d: { code: string }) => d.code === 'E506')).toBe(true);
   });
 });
 

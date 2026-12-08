@@ -5,6 +5,12 @@ import { analyzeTsCodeSurface, analyzeTsHygiene } from './hygiene.ts';
 
 export { analyzeTsBoundaries } from './boundaries.ts';
 export { analyzeTsCodeSurface, analyzeTsHygiene } from './hygiene.ts';
+export { runConcurrencyTests } from './concurrency-runner.ts';
+export { runAreaLawTests } from './law-runners.ts';
+export { importBoundExport, loadAreaBoundAdapters, writeAndLoadAreaOracle } from './oracle-loader.ts';
+export { runAdapterModelTests } from './test-runner.ts';
+export { runTwinAdapterTests } from './twin-runner.ts';
+export type { AreaRunnerContext, LoadedBoundAdapter, SuiteRunSummary } from './runner-types.ts';
 
 /**
  * Built-in TypeScript target plugin encapsulating codegen (`tsOracleEmitter`),

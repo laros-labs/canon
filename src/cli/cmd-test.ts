@@ -228,6 +228,12 @@ export async function runTest(
   const outGenDir = resolve(cfgRes.workspaceRoot, cfgRes.config.project.gen_dir);
   const { loadAreaBoundAdapters, writeAndLoadAreaOracle } = await import('../targets/ts/oracle-loader.ts');
   const { runAdapterModelTests } = await import('../targets/ts/test-runner.ts');
+  const { runAreaLawTests } = await import('../targets/ts/law-runners.ts');
+  const { runTwinAdapterTests } = await import('../targets/ts/twin-runner.ts');
+  const { runConcurrencyTests } = await import('../targets/ts/concurrency-runner.ts');
+  const runAreaLaws = hooks?.runAreaLaws ?? runAreaLawTests;
+  const runTwinAdapters = hooks?.runTwinAdapters ?? runTwinAdapterTests;
+  const runConcurrency = hooks?.runConcurrency ?? runConcurrencyTests;
   const crashes: string[] = [];
   let totalRuns = 0;
 
@@ -274,12 +280,10 @@ export async function runTest(
             }
           }
 
-          if (hooks?.runAreaLaws !== undefined) {
-            const lawRes = await hooks.runAreaLaws(areaCtx);
-            allDiags.push(...lawRes.diagnostics);
-            crashes.push(...lawRes.crashes);
-            totalRuns += lawRes.testsRun;
-          }
+          const lawRes = await runAreaLaws(areaCtx);
+          allDiags.push(...lawRes.diagnostics);
+          crashes.push(...lawRes.crashes);
+          totalRuns += lawRes.testsRun;
 
           for (const bound of loadedAdapters.adapters) {
             const modelRes = await runAdapterModelTests(areaCtx, bound);
@@ -287,18 +291,18 @@ export async function runTest(
             crashes.push(...modelRes.crashes);
             totalRuns += modelRes.testsRun;
 
-            if (concurrency && hooks?.runConcurrency !== undefined) {
-              const concRes = await hooks.runConcurrency(areaCtx, bound);
+            if (concurrency) {
+              const concRes = await runConcurrency(areaCtx, bound);
               allDiags.push(...concRes.diagnostics);
               crashes.push(...concRes.crashes);
               totalRuns += concRes.testsRun;
             }
           }
 
-          if (loadedAdapters.adapters.length >= 2 && hooks?.runTwinAdapters !== undefined) {
+          if (loadedAdapters.adapters.length >= 2) {
             const primary = loadedAdapters.adapters[0]!;
             for (let i = 1; i < loadedAdapters.adapters.length; i++) {
-              const twinRes = await hooks.runTwinAdapters(areaCtx, primary, loadedAdapters.adapters[i]!);
+              const twinRes = await runTwinAdapters(areaCtx, primary, loadedAdapters.adapters[i]!);
               allDiags.push(...twinRes.diagnostics);
               crashes.push(...twinRes.crashes);
               totalRuns += twinRes.testsRun;
