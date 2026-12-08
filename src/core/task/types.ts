@@ -110,6 +110,7 @@ export interface TaskVerifyBlock {
   readonly areas?: readonly string[];
   readonly concurrency: boolean;
   readonly draft?: boolean;
+  readonly allowHoles?: boolean;
   readonly span?: Span;
 }
 

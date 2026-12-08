@@ -29,6 +29,7 @@ import { checkDeadActions, createRuntimeInitialState, verifyAreaExamples } from 
 export type CheckResult = {
   readonly program: ProgramEnv;
   readonly diagnostics: readonly Diagnostic[];
+  readonly draftHoles?: readonly Diagnostic[];
 };
 
 export function checkProgram(
@@ -85,10 +86,11 @@ export function checkProgram(
     checkDeadActions(area, program, diags, initial.state, seedInfo);
   }
 
+  const draftHoles = options?.draft === true ? diags.filter((d) => d.code === 'E305') : undefined;
   const finalDiags =
     options?.draft === true ? diags.filter((d) => d.code !== 'E305') : diags;
 
-  return { program, diagnostics: finalDiags };
+  return { program, diagnostics: finalDiags, ...(draftHoles !== undefined ? { draftHoles } : {}) };
 }
 
 export function checkFile(

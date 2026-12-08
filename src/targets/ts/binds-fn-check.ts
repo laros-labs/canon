@@ -2,6 +2,7 @@ import ts from 'typescript';
 import { findMultiCreateAction } from '../../core/adapter-step.ts';
 import type { Diagnostic } from '../../core/diagnostics.ts';
 import type { TargetAnalysisContext } from '../../core/target.ts';
+import { unwrapType } from '../../core/types.ts';
 import { emitTargetDiag, loadBoundModuleFile, resolveBoundExport } from './schema-check.ts';
 import type { TsTargetWorkspace } from './ts-program.ts';
 
@@ -75,9 +76,19 @@ export function checkBindsFnsAndAdapters(
           );
           continue;
         }
+        const callable = area.callables.get(clause.name.name);
         if (isAnyOrGenericFunction(type)) continue;
         const sigs = type.getCallSignatures();
         if (sigs.length === 0) {
+          const isSchemaPred =
+            callable !== undefined &&
+            'returnType' in callable &&
+            callable.params.length === 1 &&
+            unwrapType(callable.returnType).kind === 'bool' &&
+            (type.getProperty('safeParse') !== undefined ||
+              type.getProperty('~standard') !== undefined ||
+              (type.flags & ts.TypeFlags.Unknown) !== 0);
+          if (isSchemaPred) continue;
           emitTargetDiag(
             diags, 'E502', area.file, clause.span,
             `Bound export "${exportName}" for "binds fn ${clause.name.name}" is not callable.`,
@@ -85,7 +96,6 @@ export function checkBindsFnsAndAdapters(
           );
           continue;
         }
-        const callable = area.callables.get(clause.name.name);
         if (callable !== undefined && (callable.kind === 'binds_fn' || callable.kind === 'rule' || callable.kind === 'grid')) {
           const canonParamCount = callable.params.length;
           if (!sigs.some((s) => minRequiredParams(s) <= canonParamCount)) {

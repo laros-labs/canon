@@ -5,6 +5,7 @@ export { runConcurrencyTests } from './concurrency-runner.ts';
 export { loadBoundExternalFns, runAreaLawTests } from './law-runners.ts';
 export { importBoundExport, loadAreaBoundAdapters, writeAndLoadAreaOracle } from './oracle-loader.ts';
 export { createDefaultTargetRegistry, tsTargetPlugin } from './plugin.ts';
+export { exampleUsesBoundSchema, validateExampleBoundSchemas } from './schema-repro.ts';
 export { runAdapterModelTests } from './test-runner.ts';
 export { runTwinAdapterTests } from './twin-runner.ts';
 export type { AreaRunnerContext, LoadedBoundAdapter, SuiteRunSummary } from './runner-types.ts';

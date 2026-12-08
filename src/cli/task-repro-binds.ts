@@ -15,9 +15,11 @@ import {
 } from '../core/index.ts';
 import { ensureCachedBaseWorktree } from './task-git.ts';
 
-function isBindsReproCandidate(
+/** Returns `true` when `entry` uses external TS bindings (`on binds`, or `on spec` with `binds fn` / `binds schema`). */
+export function isBindsReproCandidate(
   entry: ReproEntry,
   headProgram: ProgramEnv,
+  usesSchemaFn: (ex: ReturnType<typeof getOrLowerArea>['examples'][number], a: NonNullable<ReturnType<ProgramEnv['areas']['get']>>, p: ProgramEnv) => boolean,
 ): boolean {
   if (entry.target.kind === 'binds') return true;
   if (entry.target.kind !== 'spec') return false;
@@ -25,11 +27,12 @@ function isBindsReproCandidate(
   if (headArea === undefined) return false;
   const headIr = getOrLowerArea(headArea, headProgram);
   const headIrEx = headIr.examples.find((e) => e.name === entry.exampleName);
-  return headIrEx !== undefined && exampleUsesExternalBindsFn(headIrEx, headIr, headProgram);
+  if (headIrEx === undefined) return false;
+  return exampleUsesExternalBindsFn(headIrEx, headIr, headProgram) || usesSchemaFn(headIrEx, headArea, headProgram);
 }
 
 /**
- * Verifies `repro { example ... on binds }` and `on spec` examples that transitively call `binds fn`
+ * Verifies `repro { example ... on binds }` and `on spec` examples that use `binds fn` or `binds schema`
  * against HEAD and cached `base` detached worktrees (`E703` / `E707` / `E708`).
  */
 export async function verifyBindsReproEntries(params: {
@@ -56,10 +59,13 @@ export async function verifyBindsReproEntries(params: {
     draft,
     resolvedW411ByArea,
   } = params;
-  const entries = contract.repro.filter((r) => isBindsReproCandidate(r, headProgram));
+  const hasBindsOrSpec = contract.repro.some((r) => r.target.kind === 'binds' || r.target.kind === 'spec');
+  if (!hasBindsOrSpec) return [];
+
+  const { exampleUsesBoundSchema, loadBoundExternalFns, validateExampleBoundSchemas } = await import('../targets/ts/index.ts');
+  const entries = contract.repro.filter((r) => isBindsReproCandidate(r, headProgram, exampleUsesBoundSchema));
   if (entries.length === 0) return [];
 
-  const { loadBoundExternalFns } = await import('../targets/ts/index.ts');
   const diags: Diagnostic[] = [];
 
   for (const entry of entries) {
@@ -89,48 +95,54 @@ export async function verifyBindsReproEntries(params: {
       continue;
     }
 
-    if (entry.target.kind === 'binds' && !exampleUsesExternalBindsFn(headIrEx, headIr, headProgram)) {
+    const usesExtFn = exampleUsesExternalBindsFn(headIrEx, headIr, headProgram);
+    const usesBoundSchema = exampleUsesBoundSchema(headIrEx, headArea, headProgram);
+    if (entry.target.kind === 'binds' && !usesExtFn && !usesBoundSchema) {
       diags.push(
         makeDiagnostic(
           'E703',
           taskFile,
           entry.target.span,
-          `Repro example ${entry.area}::"${entry.exampleName}" specifies "on binds" but does not invoke any external "binds fn"; use "on spec" or "on adapter(...)" instead.`,
+          `Repro example ${entry.area}::"${entry.exampleName}" specifies "on binds" but neither calls external "binds fn" nor references a "binds schema" type; use "on spec" or "on adapter(...)" instead.`,
           { area: entry.area },
         ),
       );
       continue;
     }
 
-    const headLoadDiags: Diagnostic[] = [];
-    const headLoaded = await loadBoundExternalFns(
-      { area: headArea, program: headProgram, config, workspaceRoot },
-      headLoadDiags,
-    );
-    if (
-      exampleUsesExternalBindsFn(headIrEx, headIr, headProgram, headLoaded.failedFns) ||
-      headLoaded.callExternalFn === undefined
-    ) {
-      const msg = headLoadDiags.map((d) => d.message).join('; ') || 'missing bound export';
-      diags.push(
-        makeDiagnostic(
-          'E708',
-          headArea.file,
-          exAst.span,
-          `HEAD bound function failed to load for repro "${entry.exampleName}": ${msg}`,
-          { area: entry.area },
-        ),
+    let headCallExt: (Parameters<typeof verifySingleExample>[6] extends infer O ? O extends { callExternalFn?: infer F } ? F : never : never) | undefined = undefined;
+    if (usesExtFn) {
+      const headLoadDiags: Diagnostic[] = [];
+      const headLoaded = await loadBoundExternalFns(
+        { area: headArea, program: headProgram, config, workspaceRoot },
+        headLoadDiags,
       );
-      continue;
+      if (
+        exampleUsesExternalBindsFn(headIrEx, headIr, headProgram, headLoaded.failedFns) ||
+        headLoaded.callExternalFn === undefined
+      ) {
+        const msg = headLoadDiags.map((d) => d.message).join('; ') || 'missing bound export';
+        diags.push(
+          makeDiagnostic(
+            'E708',
+            headArea.file,
+            exAst.span,
+            `HEAD bound function failed to load for repro "${entry.exampleName}": ${msg}`,
+            { area: entry.area },
+          ),
+        );
+        continue;
+      }
+      headCallExt = headLoaded.callExternalFn;
     }
 
     try {
       const headExDiags: Diagnostic[] = [];
       const headRes = verifySingleExample(headIrEx, headIr, headArea, headProgram, headExDiags, undefined, {
-        callExternalFn: headLoaded.callExternalFn,
+        ...(headCallExt !== undefined ? { callExternalFn: headCallExt } : {}),
         draft,
       });
-      if (!headRes.skippedW411 && resolvedW411ByArea !== undefined) {
+      if (usesExtFn && !headRes.skippedW411 && resolvedW411ByArea !== undefined) {
         const set = resolvedW411ByArea.get(entry.area) ?? new Set<string>();
         set.add(`Example "${entry.exampleName}" skipped`);
         resolvedW411ByArea.set(entry.area, set);
@@ -146,6 +158,29 @@ export async function verifyBindsReproEntries(params: {
           ),
         );
         continue;
+      }
+      if (usesBoundSchema && !usesExtFn) {
+        const schemaRes = await validateExampleBoundSchemas({
+          irEx: headIrEx,
+          irArea: headIr,
+          area: headArea,
+          program: headProgram,
+          config,
+          workspaceRoot,
+          callExternalFn: headCallExt,
+        });
+        if (!schemaRes.ok) {
+          diags.push(
+            makeDiagnostic(
+              'E708',
+              headArea.file,
+              exAst.span,
+              `Repro example ${entry.area}::"${entry.exampleName}" fails schema validation on HEAD: ${schemaRes.message}`,
+              { area: entry.area },
+            ),
+          );
+          continue;
+        }
       }
     } catch (err) {
       diags.push(
@@ -183,6 +218,7 @@ export async function verifyBindsReproEntries(params: {
     let basePassed = false;
     try {
       const baseExDiags: Diagnostic[] = [];
+      let baseCallExt: typeof headCallExt = undefined;
       if (exampleUsesExternalBindsFn(baseIrEx, baseIr, baseChecked.program)) {
         const baseLoaded = await loadBoundExternalFns(
           { area: baseArea, program: baseChecked.program, config, workspaceRoot: wt.baseWorkspaceRoot },
@@ -192,9 +228,10 @@ export async function verifyBindsReproEntries(params: {
           !exampleUsesExternalBindsFn(baseIrEx, baseIr, baseChecked.program, baseLoaded.failedFns) &&
           baseLoaded.callExternalFn !== undefined
         ) {
+          baseCallExt = baseLoaded.callExternalFn;
           const baseRes = verifySingleExample(
             baseIrEx, baseIr, baseArea, baseChecked.program, baseExDiags, undefined,
-            { callExternalFn: baseLoaded.callExternalFn, draft },
+            { callExternalFn: baseCallExt, draft },
           );
           basePassed = baseRes.ok && !baseRes.skippedW411 && !baseExDiags.some((d) => d.severity === 'error');
         }
@@ -203,6 +240,23 @@ export async function verifyBindsReproEntries(params: {
           baseIrEx, baseIr, baseArea, baseChecked.program, baseExDiags, undefined, { draft },
         );
         basePassed = baseRes.ok && !baseRes.skippedW411 && !baseExDiags.some((d) => d.severity === 'error');
+      }
+      if (
+        basePassed &&
+        !exampleUsesExternalBindsFn(baseIrEx, baseIr, baseChecked.program) &&
+        (usesBoundSchema || exampleUsesBoundSchema(baseIrEx, baseArea, baseChecked.program, headProgram))
+      ) {
+        const baseSchemaRes = await validateExampleBoundSchemas({
+          irEx: baseIrEx,
+          irArea: baseIr,
+          area: baseArea,
+          program: baseChecked.program,
+          config,
+          workspaceRoot: wt.baseWorkspaceRoot,
+          callExternalFn: baseCallExt,
+          fallbackProgram: headProgram,
+        });
+        if (!baseSchemaRes.ok) basePassed = false;
       }
     } catch {
       basePassed = false;

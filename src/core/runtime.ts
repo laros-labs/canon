@@ -13,7 +13,7 @@ export {
   evalIrCreateExpr,
   validatePostState,
 } from './runtime/state.ts';
-export { runRuntimeAction } from './runtime/step.ts';
+export { runRuntimeAction, stepRuntimeQuery } from './runtime/step.ts';
 export {
   exampleUsesExternalBindsFn,
   exprUsesExternalBindsFn,

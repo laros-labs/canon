@@ -1,4 +1,4 @@
-export const VERSION = '0.8.1-next.2';
+export const VERSION = '0.8.1';
 
 export * from './adapter.ts';
 export * from './adapter-step.ts';

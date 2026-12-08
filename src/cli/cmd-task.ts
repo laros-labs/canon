@@ -7,6 +7,7 @@ import {
   resolveTaskContract,
   resolveTaskVerifyAreas,
   toPosixPath,
+  verifyScopedDraftHoles,
   verifyTaskCodeScope,
   verifyTaskSpecDiff,
   type TaskContractFile,
@@ -20,6 +21,7 @@ import {
 } from './args.ts';
 import { checkInMemorySpecs } from './cmd-diff.ts';
 import { collectTaskGitSnapshot } from './task-git.ts';
+import { runTaskInit, TASK_HELP_TEMPLATE } from './task-init.ts';
 import { executeTaskVerify, runOptionalTsReuse, type LoadedTaskSession } from './task-verify.ts';
 import { resolveCliWorkspaceConfig } from './workspace.ts';
 
@@ -111,12 +113,15 @@ function formatCommitTrailers(contract: TaskContractFile, shortSha: string, area
   return lines.join('\n');
 }
 
-/** Runs `canon task <status|context|verify|finish>`. */
+/** Runs `canon task <init|status|context|verify|finish>`. */
 export async function runTask(args: readonly string[]): Promise<number> {
   const [subcmd, ...rest] = args;
   if (subcmd === '--help' || subcmd === '-h') {
-    console.log(subcommandUsage('task'));
+    console.log(`${subcommandUsage('task')}\n\n${TASK_HELP_TEMPLATE}`);
     return 0;
+  }
+  if (subcmd === 'init') {
+    return runTaskInit(rest);
   }
   if (subcmd !== 'status' && subcmd !== 'context' && subcmd !== 'verify' && subcmd !== 'finish') {
     console.error(`canon task: unknown subcommand "${subcmd ?? ''}"\n${subcommandUsage('task')}`);
@@ -143,7 +148,10 @@ export async function runTask(args: readonly string[]): Promise<number> {
       session.contract, session.baseChecked.program, session.headChecked.program, session.config,
       { checkCompleteness: true, taskFile: session.taskRelPath },
     );
-    const allDiags = [...resolveDiags, ...codeDiags, ...specRes.diagnostics];
+    const holeDiags = verifyScopedDraftHoles(
+      session.contract, specRes.diff, session.headChecked.program, session.headChecked.draftHoles,
+    );
+    const allDiags = [...resolveDiags, ...codeDiags, ...specRes.diagnostics, ...holeDiags];
     const verifiedAreas = resolveTaskVerifyAreas(session.contract, session.headChecked.program);
     if (json) {
       console.log(JSON.stringify({

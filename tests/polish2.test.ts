@@ -22,7 +22,9 @@ import {
   evaluatePreToolHook,
   format,
   formatDiagnosticsHuman,
+  formatTaskContract,
   generateOracleCode,
+  parseTaskContract,
   lex,
   parse,
   resolveProgram,
@@ -610,6 +612,20 @@ describe('Polish Wave 2 — §6 Documentation .canon Snippet Sync', () => {
       }
     }
 
+    const taskBlockRe = /```[a-zA-Z0-9_-]*\r?\n(canon task 0\.[\s\S]*?)\r?\n```/g;
+    let taskBlocks = 0;
+    const readmeMd = readFileSync(join(ROOT, 'README.md'), 'utf8');
+    let tMatch: RegExpExecArray | null;
+    while ((tMatch = taskBlockRe.exec(readmeMd)) !== null) {
+      taskBlocks += 1;
+      const block = tMatch[1]!.replace(/\r\n/g, '\n');
+      const parsedTask = parseTaskContract(block, `README.md#task-${taskBlocks}`);
+      expect(parsedTask.diagnostics).toEqual([]);
+      expect(parsedTask.ast).not.toBeNull();
+      expect(formatTaskContract(parsedTask.ast!).trimEnd()).toBe(block.trimEnd());
+    }
+
     expect(totalBlocks).toBeGreaterThanOrEqual(2);
+    expect(taskBlocks).toBeGreaterThanOrEqual(1);
   });
 });

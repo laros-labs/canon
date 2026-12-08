@@ -16,6 +16,7 @@ import {
   parseCliWithNodeUtil,
   subcommandUsage,
 } from './args.ts';
+import { emitWorkspaceBindsBarrel } from './binds-barrel.ts';
 import { loadTargetPlugin, shouldRunTargetAnalysis } from './cmd-check.ts';
 import { withWorkspaceLockSlot } from './lockdir-node.ts';
 import { loadAndSelectTestSpecs } from './test-selection.ts';
@@ -236,6 +237,7 @@ export async function runTest(
   }
 
   const outGenDir = resolve(cfgRes.workspaceRoot, cfgRes.config.project.gen_dir);
+  emitWorkspaceBindsBarrel(checkRes.program, outGenDir, cfgRes.workspaceRoot);
   const { loadAreaBoundAdapters, writeAndLoadAreaOracle } = await import('../targets/ts/oracle-loader.ts');
   const { runAdapterModelTests } = await import('../targets/ts/test-runner.ts');
   const { runAreaLawTests } = await import('../targets/ts/law-runners.ts');

@@ -37,9 +37,9 @@ export function usage(): string {
     '  canon [--help | -h] [--version | -V]',
     '  canon check [--json] [--draft] [--config <path>] [<files...>]',
     '  canon fmt [--check] [--config <path>] [<files...>]',
-    '  canon codegen [--config <path>] [--out-dir <dir>] [--target <id>]... [--emitter <module>]... [--list-targets] [<files...>]',
+    '  canon codegen [--config <path>] [--out-dir <dir>] [--target <id>]... [--emitter <module>]... [--list-targets] [--draft] [<files...>]',
     '  canon test [--json] [--draft] [--area <name>]... [--adapter <id>]... [--all] [--runs <n>] [--seed <n>] [--concurrency] [--replay-witnesses <dir>] [--config <path>] [<files...>]',
-    "  canon task <status|context|verify|finish> [--json] [--draft] [--all] [--task <path>] [--config <path>]",
+    "  canon task <init|status|context|verify|finish> [--json] [--draft] [--all] [--task <path>] [--config <path>]",
     '  canon diff [<base_ref>] [--json] [--strict] [--config <path>]',
     '  canon hook pre-tool [--config <path>] [--decision <id>]',
   ].join('\n');
@@ -67,7 +67,7 @@ const SUBCOMMAND_USAGE: Readonly<Record<string, readonly string[]>> = {
   ],
   codegen: [
     'Usage:',
-    '  canon codegen [--config <path>] [--out-dir <dir>] [--target <id>]... [--emitter <module>]... [--list-targets] [<files...>]',
+    '  canon codegen [--config <path>] [--out-dir <dir>] [--target <id>]... [--emitter <module>]... [--list-targets] [--draft] [<files...>]',
     '',
     'Options:',
     '  --config <path>      Path to canon.toml',
@@ -75,6 +75,7 @@ const SUBCOMMAND_USAGE: Readonly<Record<string, readonly string[]>> = {
     '  --target <id>        Target emitter id (repeatable or comma-separated)',
     '  --emitter <module>   Load custom emitter module path or specifier',
     '  --list-targets       List available target emitters and exit',
+    '  --draft              Allow unresolved ?holes (E305) when emitting oracles',
     '  -h, --help           Show this help message',
   ],
   test: [
@@ -123,14 +124,19 @@ const SUBCOMMAND_USAGE: Readonly<Record<string, readonly string[]>> = {
   ],
   task: [
     'Usage:',
-    '  canon task <status|context|verify|finish> [--json] [--draft] [--all] [--task <path>] [--config <path>]',
+    '  canon task <init|status|context|verify|finish> [--json] [--draft] [--all] [--task <path>] [--config <path>]',
     '',
     'Subcommands:',
+    '  init               Scaffold a new .canon/task.canon contract',
     '  status             Show task diff, changed files, and contract status',
     '  context            Print focused Hoogle Reuse Brief (--all for full catalog)',
     '  verify             Verify scope, anti-weakening, reuse, repro, canon check, and canon test',
     '  finish             Verify, remove .canon/task.canon, and print commit trailers',
-    '  -h, --help         Show this help message',
+    '  -h, --help         Show command help and .canon/task.canon template',
+  ],
+  'task init': [
+    'Usage:',
+    '  canon task init [<bugfix|feature|refactor>] [<title>] [--mode <mode>] [--title <title>] [--base <ref>] [--area <name>]... [--draft] [--force] [--task <path>] [--config <path>]',
   ],
   'task status': [
     'Usage:',

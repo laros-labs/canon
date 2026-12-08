@@ -20,6 +20,7 @@ import {
   resolveExplicitDiskPath,
   subcommandUsage,
 } from './args.ts';
+import { emitWorkspaceBindsBarrel } from './binds-barrel.ts';
 import { discoverCanonFiles, resolveCliWorkspaceConfig } from './workspace.ts';
 
 export interface ParsedCodegenArgs {
@@ -27,6 +28,7 @@ export interface ParsedCodegenArgs {
   readonly targets: readonly string[];
   readonly emitters: readonly string[];
   readonly listTargets: boolean;
+  readonly draft?: boolean;
   readonly files: readonly string[];
   readonly filesBaseDir: string;
   readonly usedExplicitFiles: boolean;
@@ -49,6 +51,7 @@ export function parseCodegenArgs(
     target: { type: 'string', multiple: true },
     emitter: { type: 'string', multiple: true },
     'list-targets': { type: 'boolean' },
+    draft: { type: 'boolean' },
   });
   if (parsed === null) return null;
 
@@ -68,6 +71,7 @@ export function parseCodegenArgs(
     (s): s is string => typeof s === 'string',
   );
   const listTargets = parsed.values['list-targets'] === true;
+  const draft = parsed.values.draft === true;
   const files = parsed.positionals;
 
   const usedExplicitFiles = files.length > 0;
@@ -90,6 +94,7 @@ export function parseCodegenArgs(
     targets,
     emitters,
     listTargets,
+    draft,
     files: finalFiles,
     filesBaseDir: usedExplicitFiles ? cwd : workspaceRoot,
     usedExplicitFiles,
@@ -198,7 +203,7 @@ export function executeCodegen(
   }
 
   const checkRes = checkProgram(parsedSpecs, {
-    draft: false,
+    draft: parsed.draft === true,
     strictImportsOnly: parsed.hasConfigFile && !parsed.usedExplicitFiles,
   });
   allDiags.push(...checkRes.diagnostics);
@@ -222,6 +227,10 @@ export function executeCodegen(
       writeFileSync(outPath, file.content, 'utf8');
       console.log(`generated ${outPath}`);
     }
+  }
+  if (resolvedTargetIds.includes('ts')) {
+    const barrelPath = emitWorkspaceBindsBarrel(checkRes.program, parsed.outDir, parsed.filesBaseDir);
+    if (barrelPath !== null) console.log(`generated ${barrelPath}`);
   }
   return 0;
 }

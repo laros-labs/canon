@@ -11,12 +11,14 @@ import {
   irExprUsesExternalBindsFn,
   verifySingleExample,
 } from '../../core/runtime/examples.ts';
-import type { SemType } from '../../core/types.ts';
+import { unwrapType, type SemType } from '../../core/types.ts';
 import {
   canonValueToWire,
+  isSchemaValidatorLike,
   marshalOracleValueToWire,
   resolveEffectiveCodecOptions,
   validateAgainstBoundSchema,
+  validateAgainstBoundSchemaSync,
   wireToCanonValue,
 } from './codec-marshal.ts';
 import { evaluateExternalOrHyperLaw, runAdapterAnyLaws } from './law-runners-hyper.ts';
@@ -128,7 +130,26 @@ export async function loadBoundExternalFns(
         if (ownerArea.areaName === area.areaName) diagnostics.push(loaded.diagnostic);
         continue;
       }
-      if (typeof loaded.value !== 'function') {
+      const callable = ownerArea.callables.get(fnName);
+      if (callable === undefined || callable.kind !== 'binds_fn') continue;
+      let resolvedFn: ((...args: unknown[]) => unknown) | undefined;
+      if (typeof loaded.value === 'function') {
+        resolvedFn = loaded.value as (...args: unknown[]) => unknown;
+      } else if (
+        callable.params.length === 1 &&
+        unwrapType(callable.returnType).kind === 'bool' &&
+        isSchemaValidatorLike(loaded.value)
+      ) {
+        const schemaObj = loaded.value;
+        resolvedFn = (wireArg: unknown): boolean => {
+          const res = validateAgainstBoundSchemaSync(schemaObj, wireArg);
+          if (res === null) {
+            throw new Error(`Bound schema "${clause.endpoint.exportName.name}" for "${fnName}" must be synchronous (Zod .safeParse or sync ~standard).`);
+          }
+          return res.ok;
+        };
+      }
+      if (resolvedFn === undefined) {
         failedFns.add(fnKey);
         if (ownerArea.areaName === area.areaName) {
           diagnostics.push(
@@ -137,10 +158,8 @@ export async function loadBoundExternalFns(
         }
         continue;
       }
-      const callable = ownerArea.callables.get(fnName);
-      if (callable === undefined || callable.kind !== 'binds_fn') continue;
       loadedMap.set(fnKey, {
-        fn: loaded.value as (...args: unknown[]) => unknown,
+        fn: resolvedFn,
         ownerArea,
         codecOpts: resolveEffectiveCodecOptions(config, ownerArea.header, clause),
         paramTypes: callable.params.map((p) => p.type),

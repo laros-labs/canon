@@ -43,6 +43,7 @@ export function checkInMemorySpecs(
   readonly specs: readonly CheckedFileInput[];
   readonly contents: Map<string, string>;
   readonly diags: readonly Diagnostic[];
+  readonly draftHoles: readonly Diagnostic[];
   readonly program: ReturnType<typeof checkProgram>['program'];
 } {
   const contents = new Map<string, string>();
@@ -57,7 +58,7 @@ export function checkInMemorySpecs(
   }
   const checked = checkProgram(specs, options);
   diags.push(...checked.diagnostics);
-  return { specs, contents, diags, program: checked.program };
+  return { specs, contents, diags, draftHoles: checked.draftHoles ?? [], program: checked.program };
 }
 
 export function formatHumanDiff(report: CanonDiffReport): string {

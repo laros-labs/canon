@@ -99,6 +99,9 @@ export function formatTaskContract(ast: TaskContractFile): string {
   if (ast.verify.draft === true) {
     lines.push('    draft: true');
   }
+  if (ast.verify.allowHoles === true) {
+    lines.push('    allow_holes: true');
+  }
   lines.push('  }');
   lines.push('}');
   lines.push('');

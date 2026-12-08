@@ -314,6 +314,49 @@ export function marshalOracleValueToWire(
   return canonValueToWire(canon, type, opts, area, program);
 }
 
+/** Synchronous schema check for Zod `.safeParse()` or synchronous Standard Schema (`~standard`). Returns `null` if async or not a schema. */
+export function validateAgainstBoundSchemaSync(
+  schema: unknown,
+  wireVal: unknown,
+): { readonly ok: true } | { readonly ok: false; readonly message: string } | null {
+  if (schema === null || typeof schema !== 'object') return null;
+  if ('safeParse' in schema && typeof (schema as { readonly safeParse?: unknown }).safeParse === 'function') {
+    const res = (schema as { readonly safeParse: (v: unknown) => unknown }).safeParse(wireVal) as {
+      readonly success?: unknown;
+      readonly error?: { readonly message?: unknown };
+    };
+    if (res !== null && typeof res === 'object' && res.success === true) return { ok: true };
+    const msg =
+      res !== null && typeof res === 'object' && res.error !== undefined
+        ? String(res.error.message ?? 'Zod safeParse failed')
+        : 'Zod safeParse failed';
+    return { ok: false, message: msg };
+  }
+  if ('~standard' in schema) {
+    const std = (schema as { readonly '~standard'?: { readonly validate?: (v: unknown) => unknown } })['~standard'];
+    if (std !== undefined && std !== null && typeof std.validate === 'function') {
+      const res = std.validate(wireVal);
+      if (res !== null && typeof res === 'object' && typeof (res as { then?: unknown }).then === 'function') {
+        return null;
+      }
+      const typed = res as { readonly issues?: readonly { readonly message?: unknown }[] } | null;
+      if (typed !== null && typeof typed === 'object' && Array.isArray(typed.issues) && typed.issues.length > 0) {
+        return { ok: false, message: typed.issues.map((i) => String(i.message ?? 'Invalid value')).join('; ') };
+      }
+      return { ok: true };
+    }
+  }
+  return null;
+}
+
+/** Returns `true` when `schema` exposes `.safeParse()` or `~standard.validate()`. */
+export function isSchemaValidatorLike(schema: unknown): boolean {
+  if (schema === null || typeof schema !== 'object') return false;
+  if ('safeParse' in schema && typeof (schema as { readonly safeParse?: unknown }).safeParse === 'function') return true;
+  const std = (schema as { readonly '~standard'?: { readonly validate?: unknown } })['~standard'];
+  return std !== undefined && std !== null && typeof std.validate === 'function';
+}
+
 /** Validates `wireVal` against a bound runtime schema using Standard Schema (`~standard`) or Zod `.safeParse`. */
 export async function validateAgainstBoundSchema(
   schema: unknown,

@@ -3,9 +3,11 @@ import {
   checkIrReimplementation,
   collectCitedDecisions,
   collectTaskDomainTypes,
+  collectTaskReferencedAreas,
   resolveTaskContract,
   resolveTaskVerifyAreas,
   verifyMustReuseCalls,
+  verifyScopedDraftHoles,
   verifySpecReproEntries,
   verifyTaskCodeScope,
   verifyTaskSpecDiff,
@@ -15,6 +17,7 @@ import {
   type TaskContractFile,
 } from '../core/index.ts';
 import { loadTargetPlugin, shouldRunTargetAnalysis } from './cmd-check.ts';
+import { emitWorkspaceBindsBarrel } from './binds-barrel.ts';
 import type { checkInMemorySpecs } from './cmd-diff.ts';
 import { runGovernanceVerify } from './governance.ts';
 import { withWorkspaceLockSlot } from './lockdir-node.ts';
@@ -76,6 +79,7 @@ async function runVerifyAreasTests(
   const { runConcurrencyTests } = await import('../targets/ts/concurrency-runner.ts');
 
   const outGenDir = resolve(workspaceRoot, config.project.gen_dir);
+  emitWorkspaceBindsBarrel(headChecked.program, outGenDir, workspaceRoot);
   let totalRuns = 0;
 
   await withWorkspaceLockSlot(workspaceRoot, config.verification.max_parallel_slots, async () => {
@@ -165,6 +169,9 @@ export async function executeTaskVerify(session: LoadedTaskSession): Promise<{
     taskFile: taskRelPath,
   });
   diags.push(...specDiffRes.diagnostics);
+  diags.push(
+    ...verifyScopedDraftHoles(contract, specDiffRes.diff, headChecked.program, headChecked.draftHoles),
+  );
 
   // 3. must_reuse call-graph (E706) & IR + TS anti-reimplementation (E709/W515)
   const mustReuseRefs = contract.expectDiff.mustReuse.map((r) => ({ area: r.area, symbol: r.symbol }));
@@ -205,8 +212,15 @@ export async function executeTaskVerify(session: LoadedTaskSession): Promise<{
     })),
   );
 
-  // 5. canon check across workspace specs
-  diags.push(...headChecked.diags);
+  // 5. canon check across workspace specs (filter non-error warnings to task-relevant areas)
+  const verifiedAreas = resolveTaskVerifyAreas(contract, headChecked.program);
+  const relevantAreas = new Set<string>([...verifiedAreas, ...collectTaskReferencedAreas(contract)]);
+  for (const d of headChecked.diags) {
+    if (d.severity !== 'error' && d.area !== undefined && relevantAreas.size > 0 && !relevantAreas.has(d.area)) {
+      continue;
+    }
+    diags.push(d);
+  }
   stripResolvedW411(diags, resolvedW411ByArea);
   if (shouldRunTargetAnalysis(session.hasConfigFile, headChecked.program)) {
     const loaded = await loadTargetPlugin(config.project.target);
@@ -229,7 +243,6 @@ export async function executeTaskVerify(session: LoadedTaskSession): Promise<{
   }
 
   // 6. canon test across verify.areas
-  const verifiedAreas = resolveTaskVerifyAreas(contract, headChecked.program);
   const crashes: string[] = [];
   let testsRun = 0;
   if (!diags.some((d) => d.severity === 'error') && !govFailed) {
