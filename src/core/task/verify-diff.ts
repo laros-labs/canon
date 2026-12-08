@@ -45,6 +45,10 @@ function isPureUseImportHeaderChange(
   return effectiveAllowSpec.some((item) => item.area === areaName);
 }
 
+function symbolMatchesDiff(taskSymbol: string, sym: ChangedSymbolDiff): boolean {
+  return taskSymbol === sym.name || (sym.kind === 'area_header' && taskSymbol === 'area_header');
+}
+
 function matchesAllowSpec(sym: ChangedSymbolDiff, allowSpec: readonly AllowSpecItem[]): boolean {
   for (const item of allowSpec) {
     if (item.area !== sym.area) continue;
@@ -53,7 +57,7 @@ function matchesAllowSpec(sym: ChangedSymbolDiff, allowSpec: readonly AllowSpecI
       if (
         item.kind === 'symbol' &&
         item.add &&
-        item.symbol === sym.name &&
+        symbolMatchesDiff(item.symbol, sym) &&
         (item.declKind === undefined || item.declKind === sym.kind)
       ) {
         return true;
@@ -62,7 +66,7 @@ function matchesAllowSpec(sym: ChangedSymbolDiff, allowSpec: readonly AllowSpecI
       if (
         item.kind === 'symbol' &&
         !item.add &&
-        item.symbol === sym.name &&
+        symbolMatchesDiff(item.symbol, sym) &&
         (item.declKind === undefined || item.declKind === sym.kind)
       ) {
         return true;
@@ -198,7 +202,7 @@ export function verifyTaskSpecDiff(
           'E704',
           loc.file,
           loc.span,
-          `Area header change in "${sym.area}" is outside task scope.allow_spec (pure "use" additions are auto-allowed only when the area has an allowed spec change).`,
+          `Area header change in "${sym.area}" is outside task scope.allow_spec (add "${sym.area}::area_header" to allow_spec; pure "use" additions are auto-allowed only when the area has an allowed spec change).`,
           { area: sym.area },
         ),
       );
@@ -231,7 +235,7 @@ export function verifyTaskSpecDiff(
   if (checkCompleteness) {
     for (const req of contract.expectDiff.mustModify) {
       const hit = diff.changed_symbols.some(
-        (s) => s.area === req.area && s.name === req.symbol && s.change === 'modified',
+        (s) => s.area === req.area && symbolMatchesDiff(req.symbol, s) && s.change === 'modified',
       );
       if (!hit) {
         diags.push(
@@ -247,7 +251,7 @@ export function verifyTaskSpecDiff(
     }
     for (const req of contract.expectDiff.mustAdd) {
       const hit = diff.changed_symbols.some(
-        (s) => s.area === req.area && s.name === req.symbol && s.change === 'added',
+        (s) => s.area === req.area && symbolMatchesDiff(req.symbol, s) && s.change === 'added',
       );
       if (!hit) {
         diags.push(

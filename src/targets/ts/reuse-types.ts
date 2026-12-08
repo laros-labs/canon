@@ -118,27 +118,52 @@ export function normalizeTsType(
   }
 }
 
+function hasBindableParameters(fnNode: ts.SignatureDeclaration): boolean {
+  const isCtor = ts.isConstructorDeclaration(fnNode);
+  for (const p of fnNode.parameters) {
+    const sym = (p as unknown as { readonly symbol?: ts.Symbol }).symbol;
+    if (sym === undefined) return false;
+    // TS 5.9 getSignatureFromDeclaration crashes on non-ctor Property-flagged params when resolveName returns undefined.
+    if (
+      !isCtor &&
+      (sym.flags & ts.SymbolFlags.Property) !== 0 &&
+      !ts.isObjectBindingPattern(p.name) &&
+      !ts.isArrayBindingPattern(p.name)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function getCallSignatureKey(
   fnNode: ts.Node,
   ws: TsTargetWorkspace,
 ): { readonly sigKey: string; readonly sigText: string; readonly hasDomainType: boolean; readonly domainNames: string[] } | null {
-  const sig = ts.isFunctionLike(fnNode)
-    ? ws.checker.getSignatureFromDeclaration(fnNode)
-    : ws.checker.getSignaturesOfType(ws.checker.getTypeAtLocation(fnNode), ts.SignatureKind.Call)[0];
-  if (sig === undefined) return null;
+  try {
+    // Accessing ws.checker initializes prog.getTypeChecker(), binding parameter symbols on all program SourceFiles.
+    const checker = ws.checker;
+    if (ts.isFunctionLike(fnNode) && !hasBindableParameters(fnNode)) return null;
+    const sig = ts.isFunctionLike(fnNode)
+      ? checker.getSignatureFromDeclaration(fnNode)
+      : checker.getSignaturesOfType(checker.getTypeAtLocation(fnNode), ts.SignatureKind.Call)[0];
+    if (sig === undefined) return null;
 
-  const params = sig.getParameters().map((p) => {
-    const pt = ws.checker.getTypeOfSymbolAtLocation(p, fnNode);
-    return { name: p.name, norm: normalizeTsType(pt, ws.checker, ws), str: ws.checker.typeToString(pt) };
-  });
-  const retType = sig.getReturnType();
-  const retNorm = normalizeTsType(retType, ws.checker, ws);
-  return {
-    sigKey: `(${params.map((p) => p.norm.key).join(',')})=>${retNorm.key}`,
-    sigText: `(${params.map((p) => `${p.name}: ${p.str}`).join(', ')}) => ${ws.checker.typeToString(retType)}`,
-    hasDomainType: params.some((p) => p.norm.hasDomain) || retNorm.hasDomain,
-    domainNames: [...new Set([...params.flatMap((p) => p.norm.domainNames), ...retNorm.domainNames])],
-  };
+    const params = sig.getParameters().map((p) => {
+      const pt = checker.getTypeOfSymbolAtLocation(p, fnNode);
+      return { name: p.name, norm: normalizeTsType(pt, checker, ws), str: checker.typeToString(pt) };
+    });
+    const retType = sig.getReturnType();
+    const retNorm = normalizeTsType(retType, checker, ws);
+    return {
+      sigKey: `(${params.map((p) => p.norm.key).join(',')})=>${retNorm.key}`,
+      sigText: `(${params.map((p) => `${p.name}: ${p.str}`).join(', ')}) => ${checker.typeToString(retType)}`,
+      hasDomainType: params.some((p) => p.norm.hasDomain) || retNorm.hasDomain,
+      domainNames: [...new Set([...params.flatMap((p) => p.norm.domainNames), ...retNorm.domainNames])],
+    };
+  } catch {
+    return null;
+  }
 }
 
 function isInsideSpecAdapter(node: ts.Node, ws: TsTargetWorkspace): boolean {
@@ -152,9 +177,13 @@ function isInsideSpecAdapter(node: ts.Node, ws: TsTargetWorkspace): boolean {
       return true;
     }
     if (ts.isObjectLiteralExpression(cur)) {
-      const ctxType = ws.checker.getContextualType(cur);
-      const symName = ctxType?.aliasSymbol?.name ?? ctxType?.getSymbol()?.name;
-      if (symName === 'SpecAdapter') return true;
+      try {
+        const ctxType = ws.checker.getContextualType(cur);
+        const symName = ctxType?.aliasSymbol?.name ?? ctxType?.getSymbol()?.name;
+        if (symName === 'SpecAdapter') return true;
+      } catch {
+        // Ignore TypeChecker contextual-type failures on malformed nodes.
+      }
     }
     cur = cur.parent;
   }
@@ -201,16 +230,17 @@ export function collectNamedFunctionsInFile(
   const out: CandidateAddedFn[] = [];
   const push = (name: string, sigNode: ts.Node, declNode: ts.Node): void => {
     const sig = getCallSignatureKey(sigNode, ws);
-    if (sig === null) return;
     const line = ts.getLineAndCharacterOfPosition(sf, declNode.getStart(sf, false)).line + 1;
+    const skeleton = skelByNameAndLine.get(`${name}:${line}`);
+    if (sig === null && skeleton === undefined) return;
     out.push({
       file: relPath,
       name,
       node: declNode,
       line,
-      sigKey: sig.sigKey,
-      hasDomainType: sig.hasDomainType,
-      skeleton: skelByNameAndLine.get(`${name}:${line}`),
+      sigKey: sig?.sigKey ?? '',
+      hasDomainType: sig?.hasDomainType ?? false,
+      skeleton,
     });
   };
   const visit = (node: ts.Node): void => {

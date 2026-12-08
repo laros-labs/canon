@@ -140,6 +140,7 @@ export function collectWorkspaceTsFiles(cwd: string, genDir: string): SourceFile
         entry.name === 'node_modules' ||
         entry.name === '.git' ||
         entry.name === 'dist' ||
+        entry.name === '.canon' ||
         entry.name.startsWith('.tmp-')
       ) {
         continue;
@@ -245,7 +246,10 @@ export function readChangedTsFiles(cwd: string, baseRef: string, genDir: string)
   const skipPrefix = toRepoRelativePrefix(cwd, repoRoot, toPosixRel(genDir) || '.');
   const changed: ChangedSourceFile[] = [];
   for (const repoRel of [...repoPaths].sort()) {
+    if (repoRel === '.canon' || repoRel.startsWith('.canon/')) continue;
     if (skipPrefix !== '' && (repoRel === skipPrefix || repoRel.startsWith(`${skipPrefix}/`))) continue;
+    const wsRel = fromRepoRelToCwd(cwd, repoRoot, repoRel);
+    if (wsRel === '.canon' || wsRel.startsWith('.canon/')) continue;
     const baseShow = runGit(repoRoot, ['show', `${baseRef}:${repoRel}`]);
     const abs = join(repoRoot, repoRel);
     let headContent: string | undefined;
@@ -257,7 +261,7 @@ export function readChangedTsFiles(cwd: string, baseRef: string, genDir: string)
       }
     }
     changed.push({
-      path: fromRepoRelToCwd(cwd, repoRoot, repoRel),
+      path: wsRel,
       ...(baseShow.ok ? { baseContent: baseShow.stdout } : {}),
       ...(headContent !== undefined ? { headContent } : {}),
     });

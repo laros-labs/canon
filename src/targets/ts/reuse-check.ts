@@ -33,10 +33,15 @@ function relativeImportSpecifier(fromFile: string, toFile: string): string {
   return rel;
 }
 
+function getBoundSourceFile(ws: TsTargetWorkspace, rawSf: ts.SourceFile): ts.SourceFile {
+  return ws.program.getSourceFile(rawSf.fileName) ?? rawSf;
+}
+
 function collectExportedFunctions(ws: TsTargetWorkspace, ctx: TargetReuseContext): ExportedTsFnInfo[] {
   const out: ExportedTsFnInfo[] = [];
-  for (const [relPath, sf] of ws.sourceFiles) {
+  for (const [relPath, rawSf] of ws.sourceFiles) {
     if (isTestOrGenFile(relPath, ctx)) continue;
+    const sf = getBoundSourceFile(ws, rawSf);
     const exportedMap = getTargetExportedBindings(sf);
     if (exportedMap.size === 0) continue;
     const skelByNameAndLine = new Map<string, FunctionSkeleton>();
@@ -48,18 +53,19 @@ function collectExportedFunctions(ws: TsTargetWorkspace, ctx: TargetReuseContext
       const exportName = exportedMap.get(name);
       if (exportName === undefined) return;
       const sig = getCallSignatureKey(sigNode, ws);
-      if (sig === null) return;
       const line = ts.getLineAndCharacterOfPosition(sf, declNode.getStart(sf, false)).line + 1;
+      const skeleton = skelByNameAndLine.get(`${name}:${line}`);
+      if (sig === null && skeleton === undefined) return;
       out.push({
         file: relPath,
         name,
         exportName,
         line,
-        sigKey: sig.sigKey,
-        sigText: sig.sigText,
-        hasDomainType: sig.hasDomainType,
-        domainNames: sig.domainNames,
-        skeleton: skelByNameAndLine.get(`${name}:${line}`),
+        sigKey: sig?.sigKey ?? '',
+        sigText: sig?.sigText ?? '(...)',
+        hasDomainType: sig?.hasDomainType ?? false,
+        domainNames: sig?.domainNames ?? [],
+        skeleton,
       });
     };
 
@@ -98,8 +104,9 @@ function findSatisfiedTsMustReuse(ctx: TargetReuseContext, ws: TsTargetWorkspace
   for (const changed of ctx.changedFiles) {
     const norm = toPosixPath(changed.path);
     if (isTestOrGenFile(norm, ctx)) continue;
-    const sf = ws.sourceFiles.get(norm);
-    if (sf === undefined) continue;
+    const rawSf = ws.sourceFiles.get(norm);
+    if (rawSf === undefined) continue;
+    const sf = getBoundSourceFile(ws, rawSf);
 
     const importedIds = new Map<string, string>();
     for (const spec of collectModuleSpecifiers(sf)) {
@@ -115,8 +122,15 @@ function findSatisfiedTsMustReuse(ctx: TargetReuseContext, ws: TsTargetWorkspace
 
     const walkCalls = (node: ts.Node): void => {
       if (ts.isCallExpression(node)) {
-        let sym = ws.checker.getSymbolAtLocation(node.expression);
-        if (sym !== undefined && (sym.flags & ts.SymbolFlags.Alias) !== 0) sym = ws.checker.getAliasedSymbol(sym);
+        let sym: ts.Symbol | undefined;
+        try {
+          sym = ws.checker.getSymbolAtLocation(node.expression);
+          if (sym !== undefined && (sym.flags & ts.SymbolFlags.Alias) !== 0) {
+            sym = ws.checker.getAliasedSymbol(sym);
+          }
+        } catch {
+          sym = undefined;
+        }
         for (const t of targets) {
           const hitByChecker =
             sym !== undefined && sym.name === t.exportName &&
@@ -178,8 +192,9 @@ export function analyzeTsReuse(ctx: TargetReuseContext): TargetReuseResult {
   for (const changed of ctx.changedFiles) {
     const relPath = toPosixPath(changed.path);
     if (!/\.(ts|tsx|mts|cts)$/.test(relPath) || isTestOrGenFile(relPath, ctx)) continue;
-    const sf = ws.sourceFiles.get(relPath);
-    if (sf === undefined) continue;
+    const rawSf = ws.sourceFiles.get(relPath);
+    if (rawSf === undefined) continue;
+    const sf = getBoundSourceFile(ws, rawSf);
 
     const baseFnNames = new Set<string>();
     if (changed.baseContent !== undefined && changed.baseContent.length > 0) {

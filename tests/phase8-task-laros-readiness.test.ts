@@ -578,4 +578,150 @@ task bugfix "Fix extDouble multiplier" {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test('area_header in allow_spec and must_modify permits adding binds fn across hook, verify, and finish', () => {
+    const baseFilingSpec = `canon 0.6
+
+area filing
+  owns code "src/filing/"
+
+rule is_non_empty(s: String) -> Bool
+  because "Non-empty code check."
+  = s != ""
+`;
+    const headFilingSpec = `canon 0.6
+
+area filing
+  owns code "src/filing/"
+  binds fn normalize_code(s: String) -> String = "../src/filing/norm.ts"::normalizeCode
+
+rule is_non_empty(s: String) -> Bool
+  because "Non-empty code check."
+  = s != ""
+`;
+
+    const dir = createTempGitRepo({
+      'canon.toml': '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n',
+      'specs/filing.canon': baseFilingSpec,
+      'src/filing/norm.ts': 'export function normalizeCode(s: string): string { return s.trim(); }\n',
+    });
+
+    try {
+      mkdirSync(join(dir, '.canon'), { recursive: true });
+      writeFileSync(
+        join(dir, '.canon/task.canon'),
+        `canon task 0.8
+task feature "Bind normalize_code in filing area_header" {
+  base: "main"
+  scope {
+    allow_spec: [filing::area_header]
+    allow_code: [owns(filing)]
+  }
+  expect_diff {
+    must_modify: [filing::area_header]
+  }
+  verify {
+    areas: [filing]
+  }
+}
+`,
+        'utf8',
+      );
+
+      // Live hook must allow editing specs/filing.canon to add binds fn when filing::area_header is in allow_spec.
+      const hookOk = runCli(
+        dir,
+        ['hook', 'pre-tool'],
+        undefined,
+        JSON.stringify({
+          tool_name: 'Write',
+          tool_input: { file_path: join(dir, 'specs/filing.canon'), content: headFilingSpec },
+        }),
+      );
+      expect(hookOk.status).toBe(0);
+
+      writeFileSync(join(dir, 'specs/filing.canon'), headFilingSpec, 'utf8');
+
+      const st = runCli(dir, ['task', 'status', '--json']);
+      expect(st.status).toBe(0);
+      expect((JSON.parse(st.stdout) as { diagnostics: unknown[] }).diagnostics).toEqual([]);
+
+      const ver = runCli(dir, ['task', 'verify', '--json']);
+      expect(ver.status).toBe(0);
+      expect(JSON.parse(ver.stdout)).toEqual([]);
+
+      const fin = runCli(dir, ['task', 'finish']);
+      expect(fin.status).toBe(0);
+      expect(existsSync(join(dir, '.canon/task.canon'))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('analyzeTsReuse survives TS 5.9 parameter-property modifiers and ignores .canon/cache/worktrees', () => {
+    const dir = createTempGitRepo({
+      'canon.toml': '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n',
+      'specs/app.canon': `canon 0.6
+
+area app
+  owns code "src/app/"
+
+rule ok_rule(x: Bool) -> Bool
+  because "Simple rule."
+  = x
+`,
+      'src/app/existing.ts': 'export function validHelper(input: string): string { return input.trim(); }\n',
+    });
+
+    try {
+      mkdirSync(join(dir, '.canon/cache/worktrees/deadbeef/src/app'), { recursive: true });
+      // Put a cloned function inside .canon/cache/worktrees to verify it is ignored cleanly.
+      writeFileSync(
+        join(dir, '.canon/cache/worktrees/deadbeef/src/app/existing.ts'),
+        'export function clonedInWorktree(a: string, b: string): string {\n  const x = a.trim();\n  const y = b.trim();\n  if (x.length > y.length) return x + y;\n  return y + x;\n}\n',
+        'utf8',
+      );
+      // Modify a workspace TS file including an illegal non-constructor `readonly` parameter modifier
+      // that triggers TypeError: undefined is not an object (paramSymbol.escapedName) in TS 5.9 getSignatureFromDeclaration.
+      writeFileSync(
+        join(dir, 'src/app/new_code.ts'),
+        `export function paramPropCrashTrigger(readonly value: string) {
+  return value.trim();
+}
+export function safeAddedHelper(a: string, b: string): string {
+  const x = a.trim();
+  const y = b.trim();
+  if (x.length > y.length) return x + y;
+  return y + x;
+}
+`,
+        'utf8',
+      );
+      writeFileSync(
+        join(dir, '.canon/task.canon'),
+        `canon task 0.8
+task refactor "Touch TS files with unusual parameter signatures" {
+  base: "main"
+  scope {
+    allow_code: [owns(app)]
+  }
+  expect_diff {
+    forbid_reimplementation: true
+  }
+  verify {
+    areas: [app]
+  }
+}
+`,
+        'utf8',
+      );
+
+      const ver = runCli(dir, ['task', 'verify', '--json']);
+      expect(ver.stderr).toBe('');
+      expect(ver.status).toBe(0);
+      expect(JSON.parse(ver.stdout)).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
