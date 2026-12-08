@@ -76,6 +76,7 @@ function lowerExprUncached(expr: Expr, ctx: LowerContext, expectedHint?: SemType
     case 'int': return { kind: 'int', raw: expr.raw, value: BigInt(expr.value), type: { kind: 'int' }, span: expr.span };
     case 'string': return { kind: 'string', value: expr.value, type: { kind: 'string' }, span: expr.span };
     case 'none': return { kind: 'none', type: hintU?.kind === 'option' ? expectedHint! : { kind: 'option', elem: { kind: 'never' } }, span: expr.span };
+    case 'hole': return { kind: 'hole', ...(expr.question !== undefined ? { question: expr.question.value } : {}), type: expectedHint ?? { kind: 'never' }, span: expr.span };
     case 'self': return { kind: 'self', type: ctx.selfType ?? { kind: 'error' }, span: expr.span };
     case 'unchanged_all': return { kind: 'unchanged_all', type: { kind: 'bool' }, span: expr.span };
     case 'state_field': {

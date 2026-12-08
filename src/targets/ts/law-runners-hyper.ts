@@ -13,7 +13,7 @@ import {
 import { unwrapTopImplies } from '../../core/codegen/laws-diagnose.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
 import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
-import type { CanonValue, StateReaderHooks } from '../../core/eval/values.ts';
+import { UnresolvedHoleError, type CanonValue, type StateReaderHooks } from '../../core/eval/values.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
 import type { IrAction, IrArea, IrLaw, IrQuantItem } from '../../core/ir/types.ts';
 import { irExprUsesExternalBindsFn } from '../../core/runtime/examples.ts';
@@ -189,7 +189,12 @@ export async function evaluateExternalOrHyperLaw(params: {
   ): Promise<void> => {
     if (qIdx >= law.quantifiers.length) {
       addTestRun();
-      checkLawBodyAndHits(law, env, irArea, area, program, hooksPre, hooksPost, stateHooksByVar, hits);
+      try {
+        checkLawBodyAndHits(law, env, irArea, area, program, hooksPre, hooksPost, stateHooksByVar, hits);
+      } catch (err) {
+        if (err instanceof UnresolvedHoleError) return;
+        throw err;
+      }
       return;
     }
     const q = law.quantifiers[qIdx]!;
@@ -303,7 +308,9 @@ export async function runAdapterAnyLaws(params: {
             await bound.adapter.teardown?.(driver).catch(() => undefined);
           }
         }
-        const fail = oracle.checkAnyLaws(projectedStates, { numRuns, hits, adapter: bound.adapter.name });
+        const anyStats = { runs: 0 };
+        const fail = oracle.checkAnyLaws(projectedStates, { numRuns, hits, adapter: bound.adapter.name, stats: anyStats });
+        for (let i = 0; i < anyStats.runs; i++) addTestRun();
         if (fail !== null) {
           diagnostics.push(makeDiagnostic('E506', area.file, area.header.span, `Law "${fail.law}" failed on adapter "${bound.adapter.name}": ${fail.label ?? 'falsified'} (${oracle.serializeCanonJson(fail.witness)})`, { area: area.areaName }));
         }

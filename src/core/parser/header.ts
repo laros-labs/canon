@@ -3,6 +3,7 @@ import type {
   AreaHeader,
   CodecOpts,
   Endpoint,
+  FieldInit,
   IdentNode,
   SpecFile,
   UseDecl,
@@ -211,11 +212,18 @@ function parseEndpoint(p: ParserCursor): Endpoint {
 function parseCodecOpts(p: ParserCursor): CodecOpts {
   const start = p.expectKw('with').span.start;
   p.expectPunct('{');
-  const fields = p.parseDelimited('}', () => parseFieldInit(p), {
-    trailingComma: true,
-    allowEmpty: false,
-    emptyMessage: 'Codec options "with { ... }" cannot be empty.',
-  });
+  const prev = p.inCodecOpts;
+  p.inCodecOpts = true;
+  let fields: FieldInit[];
+  try {
+    fields = p.parseDelimited('}', () => parseFieldInit(p), {
+      trailingComma: true,
+      allowEmpty: false,
+      emptyMessage: 'Codec options "with { ... }" cannot be empty.',
+    });
+  } finally {
+    p.inCodecOpts = prev;
+  }
   const end = p.expectPunct('}').span.end;
   return { fields, span: makeSpan(start, end) };
 }

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
+import type { TsConfigResolver } from './tsconfig-resolver.ts';
 
 /** Returns `true` when running inside Bun (which executes `.ts` imports natively). */
 export function isRunningUnderBun(): boolean {
@@ -40,13 +41,16 @@ function resolveImportSpecifier(
   workspaceRoot: string,
   compilerOptions: ts.CompilerOptions,
   wsRequire: NodeRequire,
+  resolver?: TsConfigResolver,
 ): { readonly kind: 'stage_ts'; readonly path: string } | { readonly kind: 'rewrite'; readonly href: string } | { readonly kind: 'keep' } {
   if (spec.startsWith('node:') || spec.startsWith('file:') || spec.startsWith('data:')) {
     return { kind: 'keep' };
   }
-  const tsRes = ts.resolveModuleName(spec, fromAbsFile, compilerOptions, ts.sys);
-  const tsFile = tsRes.resolvedModule?.resolvedFileName;
-  if (tsFile !== undefined && existsSync(tsFile)) {
+  const tsFile =
+    resolver !== undefined
+      ? resolver.resolveModuleFile(spec, fromAbsFile, { includeExternal: true })
+      : ts.resolveModuleName(spec, fromAbsFile, compilerOptions, ts.sys).resolvedModule?.resolvedFileName;
+  if (tsFile !== undefined && tsFile !== null && existsSync(tsFile)) {
     const abs = resolve(tsFile);
     if (isTsFilePath(abs) && !isInNodeModules(abs)) return { kind: 'stage_ts', path: abs };
     if (!abs.endsWith('.d.ts')) return { kind: 'rewrite', href: pathToFileURL(abs).href };
@@ -123,20 +127,24 @@ async function transpileAndImportWithStage(
   workspaceRoot: string,
   compilerOptions: ts.CompilerOptions,
   inlineEntryCode?: string,
+  resolver?: TsConfigResolver,
 ): Promise<Record<string, unknown>> {
   const stageDir = mkdtempSync(join(tmpdir(), 'canon-ts-node-'));
   const stagedBySource = new Map<string, string>();
   const wsRequire = createRequire(join(resolve(workspaceRoot), '__canon_node_loader__.js'));
-  const transpileOpts: ts.CompilerOptions = {
-    ...compilerOptions,
-    module: ts.ModuleKind.ESNext,
-    target: ts.ScriptTarget.ES2022,
-    moduleResolution: compilerOptions.moduleResolution ?? ts.ModuleResolutionKind.Bundler,
-    verbatimModuleSyntax: false,
-    isolatedModules: false,
-    sourceMap: false,
-    inlineSourceMap: false,
-    declaration: false,
+  const makeTranspileOpts = (absFile: string): ts.CompilerOptions => {
+    const fileOpts = resolver !== undefined ? resolver.getContextForFile(absFile).options : compilerOptions;
+    return {
+      ...fileOpts,
+      module: ts.ModuleKind.ESNext,
+      target: ts.ScriptTarget.ES2022,
+      moduleResolution: fileOpts.moduleResolution ?? ts.ModuleResolutionKind.Bundler,
+      verbatimModuleSyntax: false,
+      isolatedModules: false,
+      sourceMap: false,
+      inlineSourceMap: false,
+      declaration: false,
+    };
   };
   let seq = 0;
 
@@ -147,9 +155,10 @@ async function transpileAndImportWithStage(
     const outMjs = join(stageDir, `m_${++seq}.mjs`);
     stagedBySource.set(key, outMjs);
     const src = overrideSrc ?? readFileSync(key, 'utf8');
+    const transpileOpts = makeTranspileOpts(key);
     const transpiled = ts.transpileModule(src, { fileName: key, compilerOptions: transpileOpts });
     const rewritten = collectSpecifierRewrites(transpiled.outputText, outMjs, (spec) => {
-      const res = resolveImportSpecifier(spec, key, workspaceRoot, transpileOpts, wsRequire);
+      const res = resolveImportSpecifier(spec, key, workspaceRoot, transpileOpts, wsRequire, resolver);
       if (res.kind === 'keep') return null;
       if (res.kind === 'rewrite') return res.href;
       return pathToFileURL(stageFile(res.path)).href;
@@ -173,8 +182,9 @@ export function transpileAndLoadTsSource(
   virtualFilePath: string,
   workspaceRoot: string,
   compilerOptions: ts.CompilerOptions,
+  resolver?: TsConfigResolver,
 ): Promise<Record<string, unknown>> {
-  return transpileAndImportWithStage(virtualFilePath, workspaceRoot, compilerOptions, code);
+  return transpileAndImportWithStage(virtualFilePath, workspaceRoot, compilerOptions, code, resolver);
 }
 
 /** Transpiles and imports an on-disk `.ts`/`.tsx`/`.mts`/`.cts` module and local `.ts` deps on Node 22+. */
@@ -182,6 +192,7 @@ export function transpileAndLoadTsFile(
   entryAbsPath: string,
   workspaceRoot: string,
   compilerOptions: ts.CompilerOptions,
+  resolver?: TsConfigResolver,
 ): Promise<Record<string, unknown>> {
-  return transpileAndImportWithStage(entryAbsPath, workspaceRoot, compilerOptions);
+  return transpileAndImportWithStage(entryAbsPath, workspaceRoot, compilerOptions, undefined, resolver);
 }

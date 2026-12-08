@@ -324,7 +324,8 @@ export type Expr =
   | { readonly kind: 'quantified'; readonly quantifier: 'all' | 'exists'; readonly item: IdentNode; readonly iter: Expr; readonly body: Expr; readonly span: Span }
   | { readonly kind: 'if'; readonly cond: Expr; readonly thenExpr: Expr; readonly elseExpr: Expr; readonly span: Span }
   | { readonly kind: 'let'; readonly name: IdentNode; readonly type?: TypeExpr; readonly value: Expr; readonly body: Expr; readonly span: Span }
-  | { readonly kind: 'match'; readonly byPriority: boolean; readonly scrutinee: Expr; readonly arms: readonly MatchArm[]; readonly span: Span };
+  | { readonly kind: 'match'; readonly byPriority: boolean; readonly scrutinee: Expr; readonly arms: readonly MatchArm[]; readonly span: Span }
+  | { readonly kind: 'hole'; readonly question?: StringNode; readonly span: Span };
 
 export interface MatchArm {
   readonly pattern: Pattern;

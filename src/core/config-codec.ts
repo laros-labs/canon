@@ -2,7 +2,8 @@ import type { CodecOpts, Expr, FieldInit } from './ast.ts';
 import { CanonConfigError, isTomlTable, type TomlValue } from './toml.ts';
 
 export type CodecFieldCase = 'preserve' | 'camel';
-export type CodecOptionMode = 'null' | 'undefined';
+export type CodecOptionMode = 'null' | 'undefined' | 'nullish';
+export type CodecFieldOptionMode = 'null' | 'undefined' | 'omit' | 'nullish';
 export type CodecIntMode = 'bigint' | 'number';
 export type CodecWireMode = 'string' | 'bytes';
 
@@ -23,8 +24,10 @@ export interface CodecOptions {
   readonly fields?: Readonly<Record<string, string>>;
   readonly wire?: CodecWireMode;
   readonly option?: CodecOptionMode;
+  readonly field_options?: Readonly<Record<string, CodecFieldOptionMode>>;
   readonly int?: CodecIntMode;
   readonly variants?: Readonly<Record<string, CodecVariantConfig>>;
+  readonly enum_variants?: Readonly<Record<string, string>>;
 }
 
 export const DEFAULT_CODEC_CONFIG: ManifestCodecConfig = {
@@ -52,8 +55,8 @@ export function parseManifestCodecConfig(rawVal: TomlValue | undefined): Manifes
     throw new CanonConfigError('Invalid "codec.field_case": expected "preserve" or "camel".');
   }
   const option = rawVal.option ?? DEFAULT_CODEC_CONFIG.option;
-  if (option !== 'null' && option !== 'undefined') {
-    throw new CanonConfigError('Invalid "codec.option": expected "null" or "undefined".');
+  if (option !== 'null' && option !== 'undefined' && option !== 'nullish') {
+    throw new CanonConfigError('Invalid "codec.option": expected "null", "undefined", or "nullish".');
   }
   const intMode = rawVal.int ?? DEFAULT_CODEC_CONFIG.int;
   if (intMode !== 'bigint' && intMode !== 'number') {
@@ -76,6 +79,46 @@ export function resolveWireFieldName(
     return opts.fields[canonField]!;
   }
   return opts?.field_case === 'camel' ? snakeToCamel(canonField) : canonField;
+}
+
+/** Resolves the TypeScript wire string literal for a Canon enum/lattice/subset member using `CodecOptions`. */
+export function resolveWireMemberName(
+  canonMember: string,
+  opts?: { readonly enum_variants?: Readonly<Record<string, string>> },
+): string {
+  if (opts?.enum_variants !== undefined && Object.prototype.hasOwnProperty.call(opts.enum_variants, canonMember)) {
+    return opts.enum_variants[canonMember]!;
+  }
+  return canonMember;
+}
+
+/** Reverse-maps a TypeScript wire string literal back to a Canon enum/lattice/subset member name. */
+export function resolveCanonMemberName(
+  wireMember: string,
+  canonMembers: readonly string[],
+  opts?: { readonly enum_variants?: Readonly<Record<string, string>> },
+): string {
+  for (const m of canonMembers) {
+    if (resolveWireMemberName(m, opts) === wireMember) return m;
+  }
+  return wireMember;
+}
+
+/** Resolves the wire option encoding mode (`"null" | "undefined" | "omit" | "nullish"`) for a record field. */
+export function resolveFieldOptionMode(
+  canonField: string,
+  wireField: string,
+  opts?: CodecOptions,
+): CodecFieldOptionMode {
+  if (opts?.field_options !== undefined) {
+    if (Object.prototype.hasOwnProperty.call(opts.field_options, canonField)) {
+      return opts.field_options[canonField]!;
+    }
+    if (Object.prototype.hasOwnProperty.call(opts.field_options, wireField)) {
+      return opts.field_options[wireField]!;
+    }
+  }
+  return opts?.option ?? 'null';
 }
 
 function unwrapExpr(e: Expr): Expr {
@@ -108,12 +151,46 @@ function parseFieldStringMap(e: Expr): Readonly<Record<string, string>> | undefi
   return out;
 }
 
-function parseVariantConfigMap(e: Expr): Readonly<Record<string, CodecVariantConfig>> | undefined {
+function isFieldOptionMode(s: string): s is CodecFieldOptionMode {
+  return s === 'null' || s === 'undefined' || s === 'omit' || s === 'nullish';
+}
+
+function parseFieldOptionMap(e: Expr): {
+  readonly defaultOpt?: CodecOptionMode;
+  readonly fieldOptions: Readonly<Record<string, CodecFieldOptionMode>>;
+} | undefined {
   const u = unwrapExpr(e);
   if (u.kind !== 'record_lit') return undefined;
-  const out: Record<string, CodecVariantConfig> = {};
+  let defaultOpt: CodecOptionMode | undefined;
+  const fieldOptions: Record<string, CodecFieldOptionMode> = {};
+  for (const f of u.fields) {
+    if (UNSAFE_KEYS.has(f.name.name)) continue;
+    const s = asStrLit(f.value);
+    if (s === undefined || !isFieldOptionMode(s)) continue;
+    if (f.name.name === 'default' && (s === 'null' || s === 'undefined' || s === 'nullish')) {
+      defaultOpt = s;
+    } else {
+      fieldOptions[f.name.name] = s;
+    }
+  }
+  return { ...(defaultOpt !== undefined ? { defaultOpt } : {}), fieldOptions };
+}
+
+function parseVariantsOrEnumMap(e: Expr): {
+  readonly variants?: Readonly<Record<string, CodecVariantConfig>>;
+  readonly enum_variants?: Readonly<Record<string, string>>;
+} | undefined {
+  const u = unwrapExpr(e);
+  if (u.kind !== 'record_lit') return undefined;
+  const variants: Record<string, CodecVariantConfig> = {};
+  const enumVariants: Record<string, string> = {};
   for (const vf of u.fields) {
     if (UNSAFE_KEYS.has(vf.name.name)) continue;
+    const strVal = asStrLit(vf.value);
+    if (strVal !== undefined) {
+      enumVariants[vf.name.name] = strVal;
+      continue;
+    }
     const vu = unwrapExpr(vf.value);
     if (vu.kind !== 'record_lit') continue;
     let tagField: string | undefined;
@@ -131,14 +208,17 @@ function parseVariantConfigMap(e: Expr): Readonly<Record<string, CodecVariantCon
       }
     }
     if (tagField !== undefined && tag !== undefined) {
-      out[vf.name.name] = {
+      variants[vf.name.name] = {
         tag_field: tagField,
         tag,
         ...(fields !== undefined ? { fields } : {}),
       };
     }
   }
-  return out;
+  return {
+    ...(Object.keys(variants).length > 0 ? { variants } : {}),
+    ...(Object.keys(enumVariants).length > 0 ? { enum_variants: enumVariants } : {}),
+  };
 }
 
 /** Parses an AST `CodecOpts` (`with { ... }`) node into structured `CodecOptions`. */
@@ -146,10 +226,12 @@ export function parseAstCodecOpts(opts: CodecOpts | undefined): CodecOptions {
   if (opts === undefined) return {};
   let field_case: CodecFieldCase | undefined;
   let option: CodecOptionMode | undefined;
+  let field_options: Record<string, CodecFieldOptionMode> | undefined;
   let intMode: CodecIntMode | undefined;
   let wire: CodecWireMode | undefined;
   let fields: Readonly<Record<string, string>> | undefined;
-  let variants: Readonly<Record<string, CodecVariantConfig>> | undefined;
+  let variants: Record<string, CodecVariantConfig> | undefined;
+  let enum_variants: Record<string, string> | undefined;
 
   for (const f of opts.fields) {
     switch (f.name.name) {
@@ -160,7 +242,24 @@ export function parseAstCodecOpts(opts: CodecOpts | undefined): CodecOptions {
       }
       case 'option': {
         const v = asStrLit(f.value);
-        if (v === 'null' || v === 'undefined') option = v;
+        if (v === 'null' || v === 'undefined' || v === 'nullish') {
+          option = v;
+        } else {
+          const m = parseFieldOptionMap(f.value);
+          if (m !== undefined) {
+            if (m.defaultOpt !== undefined) option = m.defaultOpt;
+            if (Object.keys(m.fieldOptions).length > 0) {
+              field_options = { ...(field_options ?? {}), ...m.fieldOptions };
+            }
+          }
+        }
+        break;
+      }
+      case 'field_options': {
+        const m = parseFieldOptionMap(f.value);
+        if (m !== undefined && Object.keys(m.fieldOptions).length > 0) {
+          field_options = { ...(field_options ?? {}), ...m.fieldOptions };
+        }
         break;
       }
       case 'int': {
@@ -176,9 +275,18 @@ export function parseAstCodecOpts(opts: CodecOpts | undefined): CodecOptions {
       case 'fields':
         fields = parseFieldStringMap(f.value);
         break;
-      case 'variants':
-        variants = parseVariantConfigMap(f.value);
+      case 'variants': {
+        const res = parseVariantsOrEnumMap(f.value);
+        if (res?.variants !== undefined) variants = { ...(variants ?? {}), ...res.variants };
+        if (res?.enum_variants !== undefined) enum_variants = { ...(enum_variants ?? {}), ...res.enum_variants };
         break;
+      }
+      case 'members':
+      case 'enum_variants': {
+        const m = parseFieldStringMap(f.value);
+        if (m !== undefined) enum_variants = { ...(enum_variants ?? {}), ...m };
+        break;
+      }
     }
   }
   return {
@@ -186,8 +294,10 @@ export function parseAstCodecOpts(opts: CodecOpts | undefined): CodecOptions {
     ...(fields !== undefined ? { fields } : {}),
     ...(wire !== undefined ? { wire } : {}),
     ...(option !== undefined ? { option } : {}),
+    ...(field_options !== undefined ? { field_options } : {}),
     ...(intMode !== undefined ? { int: intMode } : {}),
     ...(variants !== undefined ? { variants } : {}),
+    ...(enum_variants !== undefined ? { enum_variants } : {}),
   };
 }
 
@@ -206,26 +316,32 @@ export function extractRawCodecOpts(node: unknown): CodecOpts | undefined {
 export function mergeCodecOptions(...layers: readonly (CodecOptions | undefined)[]): CodecOptions {
   let field_case: CodecFieldCase | undefined;
   let option: CodecOptionMode | undefined;
+  let field_options: Record<string, CodecFieldOptionMode> | undefined;
   let intMode: CodecIntMode | undefined;
   let wire: CodecWireMode | undefined;
   let fields: Record<string, string> | undefined;
   let variants: Record<string, CodecVariantConfig> | undefined;
+  let enum_variants: Record<string, string> | undefined;
 
   for (const layer of layers) {
     if (layer === undefined) continue;
     if (layer.field_case !== undefined) field_case = layer.field_case;
     if (layer.option !== undefined) option = layer.option;
+    if (layer.field_options !== undefined) field_options = { ...(field_options ?? {}), ...layer.field_options };
     if (layer.int !== undefined) intMode = layer.int;
     if (layer.wire !== undefined) wire = layer.wire;
     if (layer.fields !== undefined) fields = { ...(fields ?? {}), ...layer.fields };
     if (layer.variants !== undefined) variants = { ...(variants ?? {}), ...layer.variants };
+    if (layer.enum_variants !== undefined) enum_variants = { ...(enum_variants ?? {}), ...layer.enum_variants };
   }
   return {
     ...(field_case !== undefined ? { field_case } : {}),
     ...(fields !== undefined ? { fields } : {}),
     ...(wire !== undefined ? { wire } : {}),
     ...(option !== undefined ? { option } : {}),
+    ...(field_options !== undefined ? { field_options } : {}),
     ...(intMode !== undefined ? { int: intMode } : {}),
     ...(variants !== undefined ? { variants } : {}),
+    ...(enum_variants !== undefined ? { enum_variants } : {}),
   };
 }

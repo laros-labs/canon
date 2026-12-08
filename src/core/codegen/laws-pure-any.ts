@@ -26,7 +26,7 @@ export function emitPureAndAnyLawEvaluators(
   );
 
   lines.push('export function checkPureLaws(');
-  lines.push('  options?: { readonly seed?: number; readonly numRuns?: number; readonly hits?: Record<string, number>; readonly adapter?: string },');
+  lines.push('  options?: { readonly seed?: number; readonly numRuns?: number; readonly hits?: Record<string, number>; readonly adapter?: string; readonly stats?: { runs: number } },');
   lines.push('): LawFailure | null {');
   if (pureLaws.length === 0) {
     lines.push('  void options;');
@@ -46,6 +46,7 @@ export function emitPureAndAnyLawEvaluators(
           baseCtx,
           prevCtxVar: 'pureCtx',
           nextCtxVar: 'pureCtx',
+          statsVar: '_stats',
         }),
       );
     }
@@ -61,7 +62,7 @@ export function emitPureAndAnyLawEvaluators(
 
   lines.push('export function checkAnyLaws(');
   lines.push('  states: readonly AreaOracleState[],');
-  lines.push('  options?: { readonly seed?: number; readonly numRuns?: number; readonly hits?: Record<string, number>; readonly adapter?: string },');
+  lines.push('  options?: { readonly seed?: number; readonly numRuns?: number; readonly hits?: Record<string, number>; readonly adapter?: string; readonly stats?: { runs: number } },');
   lines.push('): LawFailure | null {');
   if (anyStateLaws.length === 0) {
     lines.push('  void states;');
@@ -109,6 +110,7 @@ export function emitPureAndAnyLawEvaluators(
             statesVar,
             stepMode: 'any_sample',
             actions: irArea.actions,
+            statsVar: '_stats',
           });
         } else {
           const stVar = nextTmp(baseCtx, '_st');
@@ -126,6 +128,7 @@ export function emitPureAndAnyLawEvaluators(
             baseCtx,
             stepMode: 'any_sample',
             actions: irArea.actions,
+            statsVar: '_stats',
           });
           inner.push(`${indent}}`);
         }

@@ -1,4 +1,4 @@
-import type { Expr, TypeExpr } from '../ast.ts';
+import type { Expr, StringNode, TypeExpr } from '../ast.ts';
 import { makeSpan } from '../diagnostics.ts';
 import { isPascalCase } from '../tokens.ts';
 import type { ParserCursor } from './state.ts';
@@ -85,6 +85,18 @@ export function parsePrimary(p: ParserCursor, allowBrace: boolean): Expr {
   }
   if (p.matchKw('none')) {
     return { kind: 'none', span: tok.span };
+  }
+  if (p.matchPunct('?')) {
+    let question: StringNode | undefined;
+    if (p.matchPunct('(')) {
+      question = p.expectString();
+      p.expectPunct(')');
+    }
+    return {
+      kind: 'hole',
+      ...(question !== undefined ? { question } : {}),
+      span: makeSpan(tok.span.start, p.prev().span.end),
+    };
   }
   if (p.matchKw('self')) {
     return { kind: 'self', span: tok.span };
@@ -186,7 +198,7 @@ export function parsePrimary(p: ParserCursor, allowBrace: boolean): Expr {
         allowEmpty: false,
       });
       const end = p.expectPunct('}').span.end;
-      if (fields.length < 2) {
+      if (!p.inCodecOpts && fields.length < 2) {
         p.errorAt(
           'E101',
           makeSpan(tok.span.start, end),

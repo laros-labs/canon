@@ -275,6 +275,18 @@ export function checkExprImpl(
     case 'match':
       return checkMatchExpr(expr, expected, ctx, ops);
 
+    case 'hole': {
+      diag(
+        ctx,
+        'E305',
+        expr.span,
+        expr.question !== undefined
+          ? `Open question: ${expr.question.value}`
+          : 'Open question hole "?" requires resolution before verification.',
+      );
+      return expected;
+    }
+
     default:
       break;
   }

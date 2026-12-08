@@ -1,5 +1,4 @@
-import { existsSync } from 'node:fs';
-import { dirname, isAbsolute, posix as pathPosix, relative, resolve as resolveFsPath } from 'node:path';
+import { isAbsolute, posix as pathPosix, relative, resolve as resolveFsPath } from 'node:path';
 import ts from 'typescript';
 import {
   makeDiagnostic,
@@ -10,9 +9,16 @@ import {
 } from '../../core/diagnostics.ts';
 import { toPosixPath } from '../../core/paths.ts';
 import type { SourceFileInput, TargetAnalysisContext } from '../../core/target.ts';
+import {
+  createTsConfigResolver,
+  isPathEscaping,
+  resolveImportCandidates,
+  resolvePosixFallback,
+} from './tsconfig-resolver.ts';
+
+export { isPathEscaping, resolveImportCandidates } from './tsconfig-resolver.ts';
 
 const TS_JS_FILE_RE = /\.(?:[cm]?[tj]sx?)$/;
-const EXT_MAP: Record<string, string> = { '.js': '.ts', '.jsx': '.tsx', '.mjs': '.mts', '.cjs': '.cts' };
 const VIRTUAL_LIB_NAME = '/__canon_virtual_lib__.d.ts';
 const VIRTUAL_LIB_DTS = `
 interface Object {}
@@ -70,12 +76,12 @@ export interface TsTargetWorkspace {
   readonly program: ts.Program;
   readonly checker: ts.TypeChecker;
   readonly relInsideRoot: (fileName: string) => string | null;
-  readonly resolveModule: (importerRel: string, specifier: string, includeExternal?: boolean) => string | null;
-}
-
-/** Returns true if a normalized relative path escapes the workspace root. */
-export function isPathEscaping(rel: string): boolean {
-  return rel === '..' || rel.startsWith('../') || isAbsolute(rel) || /^[A-Za-z]:/.test(rel);
+  readonly resolveModule: (
+    importerRel: string,
+    specifier: string,
+    includeExternal?: boolean,
+    fromSpec?: boolean,
+  ) => string | null;
 }
 
 /** Extracts a Canon `Span` from a TypeScript AST node inside `sf`. */
@@ -134,89 +140,6 @@ export function addDiagWithDedup(
   diags.push(makeDiagnostic(code, file, span, message, opts));
 }
 
-/** Expands a module base path into TypeScript/JavaScript candidate paths (including `.js` -> `.ts`). */
-export function resolveImportCandidates(baseTarget: string): string[] {
-  const clean = toPosixPath(baseTarget);
-  const candidates = [clean];
-  const jsMatch = /\.(mjs|cjs|jsx|js)$/.exec(clean);
-  if (jsMatch !== null) {
-    const stem = clean.slice(0, -jsMatch[0].length);
-    const mapped = EXT_MAP[jsMatch[0]];
-    if (mapped !== undefined) candidates.push(`${stem}${mapped}`);
-    candidates.push(`${stem}.ts`, `${stem}.tsx`);
-  } else if (!/\.(ts|tsx|mts|cts|json)$/.test(clean)) {
-    candidates.push(
-      `${clean}.ts`,
-      `${clean}.tsx`,
-      `${clean}.mts`,
-      `${clean}.cts`,
-      `${clean}/index.ts`,
-      `${clean}/index.tsx`,
-    );
-  }
-  return candidates;
-}
-
-function resolveRelativeFallback(
-  importerPath: string,
-  specifier: string,
-  fileMap: ReadonlyMap<string, SourceFileInput>,
-): string | null {
-  if (!specifier.startsWith('./') && !specifier.startsWith('../')) return null;
-  const dir = pathPosix.dirname(toPosixPath(importerPath));
-  const joined = pathPosix.join(dir, specifier);
-  if (isPathEscaping(joined)) return null;
-  const clean = toPosixPath(joined);
-  for (const cand of resolveImportCandidates(clean)) {
-    if (fileMap.has(cand)) return cand;
-  }
-  return clean;
-}
-
-function loadCompilerOptions(
-  absRoot: string,
-  tsconfigRel: string,
-  fileMap: ReadonlyMap<string, SourceFileInput>,
-): ts.CompilerOptions {
-  const baseDefaults: ts.CompilerOptions = {
-    target: ts.ScriptTarget.ES2023,
-    module: ts.ModuleKind.ESNext,
-    moduleResolution: ts.ModuleResolutionKind.Bundler,
-    allowJs: true,
-  };
-  const tsconfigNorm = toPosixPath(tsconfigRel);
-  const tsconfigAbs = resolveFsPath(absRoot, tsconfigNorm);
-  const memCfg = fileMap.get(tsconfigNorm);
-  let merged = baseDefaults;
-
-  if (memCfg !== undefined || existsSync(tsconfigAbs)) {
-    const configRes =
-      memCfg !== undefined
-        ? ts.parseConfigFileTextToJson(tsconfigAbs, memCfg.content)
-        : ts.readConfigFile(tsconfigAbs, ts.sys.readFile);
-    if (configRes.error === undefined) {
-      const parseHost: ts.ParseConfigHost = {
-        useCaseSensitiveFileNames: ts.sys.useCaseSensitiveFileNames,
-        readDirectory: () => [],
-        fileExists: (f) => {
-          const rel = toPosixPath(relative(absRoot, f));
-          return (!isPathEscaping(rel) && fileMap.has(rel)) || ts.sys.fileExists(f);
-        },
-        readFile: (f) => {
-          const rel = toPosixPath(relative(absRoot, f));
-          const mem = !isPathEscaping(rel) ? fileMap.get(rel) : undefined;
-          return mem !== undefined ? mem.content : ts.sys.readFile(f);
-        },
-      };
-      const parsed = ts.parseJsonConfigFileContent(configRes.config, parseHost, dirname(tsconfigAbs));
-      merged = { ...baseDefaults, ...parsed.options };
-    }
-  }
-
-  const { lib: _lib, noLib: _noLib, ...rest } = merged;
-  return { ...rest, skipLibCheck: true, types: [], noEmit: true };
-}
-
 function buildVirtualDirs(fileMap: ReadonlyMap<string, SourceFileInput>): ReadonlySet<string> {
   const dirs = new Set<string>(['']);
   for (const norm of fileMap.keys()) {
@@ -242,7 +165,6 @@ export function createTsTargetWorkspace(ctx: TargetAnalysisContext): TsTargetWor
     fileMap.set(norm, { path: norm, content: f.content });
   }
 
-  const compilerOptions = loadCompilerOptions(absRoot, ctx.config.project.tsconfig, fileMap);
   const virtualDirs = buildVirtualDirs(fileMap);
   const parsedCache = new Map<string, ts.SourceFile>();
   const sourceFiles = new Map<string, ts.SourceFile>();
@@ -279,9 +201,14 @@ export function createTsTargetWorkspace(ctx: TargetAnalysisContext): TsTargetWor
     realpath: (p) => p,
   };
 
+  const cfgResolver = createTsConfigResolver(absRoot, ctx.config.project.tsconfig, {
+    fileMap,
+    resolutionHost,
+    forTypeChecker: true,
+  });
+  const compilerOptions = cfgResolver.primaryOptions;
   const getCanonicalFileName = (f: string): string =>
     ts.sys.useCaseSensitiveFileNames ? f : f.toLowerCase();
-  const resCache = ts.createModuleResolutionCache(absRoot, getCanonicalFileName, compilerOptions);
 
   let virtualLibSf: ts.SourceFile | undefined;
   const compilerHost: ts.CompilerHost = {
@@ -317,11 +244,13 @@ export function createTsTargetWorkspace(ctx: TargetAnalysisContext): TsTargetWor
     readFile: (fileName) => (fileName === VIRTUAL_LIB_NAME ? VIRTUAL_LIB_DTS : resolutionHost.readFile(fileName)),
     directoryExists: resolutionHost.directoryExists,
     realpath: resolutionHost.realpath,
-    resolveModuleNames: (moduleNames, containingFile) =>
-      moduleNames.map((m) => {
-        const rm = ts.resolveModuleName(m, containingFile, compilerOptions, resolutionHost, resCache).resolvedModule;
+    resolveModuleNames: (moduleNames, containingFile) => {
+      const fileCtx = cfgResolver.getContextForFile(containingFile);
+      return moduleNames.map((m) => {
+        const rm = ts.resolveModuleName(m, containingFile, fileCtx.options, resolutionHost, fileCtx.cache).resolvedModule;
         return rm !== undefined && !rm.isExternalLibraryImport ? rm : undefined;
-      }),
+      });
+    },
   };
 
   let cachedProgram: ts.Program | undefined;
@@ -335,20 +264,22 @@ export function createTsTargetWorkspace(ctx: TargetAnalysisContext): TsTargetWor
     return cachedChecker;
   };
 
-  const resolveModule = (importerRel: string, specifier: string, includeExternal = false): string | null => {
-    const importerAbs = resolveFsPath(absRoot, importerRel);
-    const rm = ts.resolveModuleName(
-      specifier,
-      importerAbs,
-      compilerOptions,
-      resolutionHost,
-      resCache,
-    ).resolvedModule;
-    if (rm !== undefined && (includeExternal || !rm.isExternalLibraryImport)) {
-      const rel = relInsideRoot(rm.resolvedFileName);
+  const resolveModule = (
+    importerRel: string,
+    specifier: string,
+    includeExternal = false,
+    fromSpec = false,
+  ): string | null => {
+    const importerAbs = isAbsolute(importerRel) ? importerRel : resolveFsPath(absRoot, importerRel);
+    const hit = cfgResolver.resolveModuleFile(specifier, importerAbs, {
+      fromSpec,
+      includeExternal,
+    });
+    if (hit !== null) {
+      const rel = relInsideRoot(hit);
       if (rel !== null && (includeExternal || !rel.includes('node_modules/'))) return rel;
     }
-    return resolveRelativeFallback(importerRel, specifier, fileMap);
+    return resolvePosixFallback(importerRel, specifier, fileMap);
   };
 
   return {

@@ -6,6 +6,7 @@ import {
   mergeCodecOptions,
   parseAstCodecOpts,
   resolveWireFieldName,
+  resolveWireMemberName,
   type CodecOptions,
 } from '../../core/config-codec.ts';
 import { makeDiagnostic, type Diagnostic, type DiagnosticCode, type Severity, type Span } from '../../core/diagnostics.ts';
@@ -58,8 +59,7 @@ export function loadBoundModuleFile(
     if (resolved === null) return null;
     baseSpec = resolved;
   } else {
-    const importer = fromSpec ? '__canon_schema__.ts' : containingFile;
-    baseSpec = ws.resolveModule(importer, moduleSpec, true) ?? baseSpec;
+    baseSpec = ws.resolveModule(containingFile, moduleSpec, true, fromSpec) ?? baseSpec;
   }
   const candidates = resolveImportCandidates(baseSpec);
   for (const cand of candidates) {
@@ -289,8 +289,9 @@ export function checkBindsSchemas(ctx: TargetAnalysisContext, ws: TsTargetWorksp
       if (u.kind === 'enum' || u.kind === 'lattice' || u.kind === 'subset') {
         const members = evalZodEnumMembers(resolved.initializer, resolved.localInits, ws.checker, new Set(), onRefine);
         if (members === null) continue;
-        const missing = u.members.filter((k) => !members.includes(k));
-        const extra = members.filter((k) => !u.members.includes(k));
+        const wireMembers = u.members.map((k) => resolveWireMemberName(k, codecOpts));
+        const missing = wireMembers.filter((k) => !members.includes(k));
+        const extra = members.filter((k) => !wireMembers.includes(k));
         if (missing.length > 0 || extra.length > 0) {
           const diff = (missing.length > 0 ? ` (missing: ${missing.join(', ')})` : '') + (extra.length > 0 ? ` (extra: ${extra.join(', ')})` : '');
           emitTargetDiag(diags, 'E502', area.file, clause.span, `Zod schema for "${qTarget}" mismatches Canon ${u.kind} members${diff}.`, area.areaName);

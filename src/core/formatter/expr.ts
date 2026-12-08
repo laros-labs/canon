@@ -168,6 +168,8 @@ export function formatExpr(expr: Expr, indent = '', cc?: CommentCursor): string 
       return 'unit';
     case 'none':
       return 'none';
+    case 'hole':
+      return expr.question !== undefined ? `?(${escapeString(expr.question.value)})` : '?';
     case 'self':
       return 'self';
     case 'unchanged_all':

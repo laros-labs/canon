@@ -16,6 +16,7 @@ export function visitExpr(expr: Expr, visit: (node: Expr) => boolean | void): vo
     case 'unchanged_all':
     case 'state_field':
     case 'ref':
+    case 'hole':
       return;
     case 'builtin':
       for (const arg of expr.args) visitExpr(arg, visit);

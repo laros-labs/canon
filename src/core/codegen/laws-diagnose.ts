@@ -1,5 +1,7 @@
+import type { AreaEnv, ProgramEnv } from '../env.ts';
+import { getOrLowerArea } from '../ir/lower.ts';
 import type { IrExpr } from '../ir/types.ts';
-import { visitIrExpr } from '../ir/visit.ts';
+import { visitIrExpr, visitIrOutcome } from '../ir/visit.ts';
 import {
   cloneCompileCtx,
   compareFnExprForType,
@@ -22,17 +24,44 @@ export function unwrapTopImplies(expr: IrExpr): { readonly antecedent: IrExpr; r
   return null;
 }
 
-/** Emits `options` unpacking (`_seed`, `_numRuns`, `_hits`, `_adapter`) while respecting `--noUnusedLocals`. */
+/** Returns `true` if any rule, grid, invariant, or law in `area` contains an unresolved `?` hole. */
+export function areaContainsHole(areaEnv: AreaEnv, program: ProgramEnv): boolean {
+  const irArea = getOrLowerArea(areaEnv, program);
+  let found = false;
+  const checkE = (e: IrExpr): void => {
+    if (!found) visitIrExpr(e, (n) => { if (n.kind === 'hole') { found = true; return false; } });
+  };
+  const checkO = (o: Parameters<typeof visitIrOutcome>[0]): void => {
+    if (o.kind === 'hole') { found = true; return; }
+    if (!found) visitIrOutcome(o, (n) => { if (n.kind === 'hole') { found = true; return false; } });
+  };
+  for (const r of irArea.rules) {
+    if (r.body.kind === 'expr') checkE(r.body.expr);
+    else {
+      for (const sk of r.body.skips) checkE(sk.condition);
+      for (const br of r.body.branches) { if (br.condition !== undefined) checkE(br.condition); checkO(br.outcome); }
+      if (r.body.otherwise !== undefined) checkO(r.body.otherwise);
+    }
+    if (found) return true;
+  }
+  for (const inv of irArea.invariants) checkE(inv.expr);
+  for (const l of irArea.laws) { if (l.where !== undefined) checkE(l.where); checkE(l.body); }
+  return found;
+}
+
+/** Emits `options` unpacking (`_seed`, `_numRuns`, `_hits`, `_adapter`, `_stats`) while respecting `--noUnusedLocals`. */
 export function emitLawOptionsSetup(lines: string[], bodyText: string, defaultNumRuns: number): void {
   const needSeed = hasIdentUsage(bodyText, '_seed');
   const needRuns = hasIdentUsage(bodyText, '_numRuns');
   const needHits = hasIdentUsage(bodyText, '_hits');
   const needAdapter = hasIdentUsage(bodyText, '_adapter');
+  const needStats = hasIdentUsage(bodyText, '_stats');
   if (needSeed) lines.push('  const _seed = options?.seed ?? 42;');
   if (needRuns) lines.push(`  const _numRuns = options?.numRuns ?? ${defaultNumRuns};`);
   if (needHits) lines.push('  const _hits = options?.hits;');
   if (needAdapter) lines.push('  const _adapter = options?.adapter;');
-  if (!needSeed && !needRuns && !needHits && !needAdapter) {
+  if (needStats) lines.push('  const _stats = options?.stats;');
+  if (!needSeed && !needRuns && !needHits && !needAdapter && !needStats) {
     lines.push('  void options;');
   }
 }

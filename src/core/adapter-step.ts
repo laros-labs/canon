@@ -52,6 +52,7 @@ export interface LawCheckOptions {
   readonly numRuns?: number;
   readonly hits?: Record<string, number>;
   readonly adapter?: string;
+  readonly stats?: { runs: number };
 }
 
 export interface ConditionalLawMeta {

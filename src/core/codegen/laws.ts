@@ -4,6 +4,7 @@ import { compileTypeArbitrary } from './arbitraries.ts';
 import { cloneCompileCtx, nextTmp, type CompileContext } from './context.ts';
 import { compileIrExpr } from './expr.ts';
 import {
+  areaContainsHole,
   compileDiagnoseIrExpr,
   emitLawOptionsSetup,
   emitWithAdapterGuard,
@@ -28,6 +29,7 @@ export interface QuantLoopOptions {
   readonly seedExpr?: string;
   readonly numRunsExpr?: string;
   readonly hitsVar?: string;
+  readonly statsVar?: string;
   readonly statesVar?: string;
   readonly stepMode?: 'action' | 'query' | 'any_sample';
   readonly actions?: readonly IrAction[];
@@ -49,10 +51,12 @@ export function emitQuantLoopAndBody(opts: QuantLoopOptions): void {
     seedExpr = '_seed',
     numRunsExpr = '_numRuns',
     hitsVar = '_hits',
+    statsVar,
     statesVar = '_anyStates',
     stepMode = 'action',
     actions = [],
   } = opts;
+  const catchHoles = areaContainsHole(baseCtx.area, baseCtx.program);
 
   const recurse = (
     idx: number,
@@ -86,23 +90,37 @@ export function emitQuantLoopAndBody(opts: QuantLoopOptions): void {
       }
       const witnessObj = `{ ${[...new Set(witnessFields)].join(', ')} }`;
       const failLine = `return { law: ${JSON.stringify(lawName)}, label: ${diagCode}, witness: ${witnessObj} };`;
+      const leafPad = catchHoles ? `${pad}  ` : pad;
+      const leafLines: string[] = [];
+      if (statsVar !== undefined) {
+        leafLines.push(`${leafPad}if (${statsVar} !== undefined) ${statsVar}.runs++;`);
+      }
       if (whereCond === null && topImp === null) {
         const bodyCond = compileIrExpr(bodyExpr, lCtx);
-        lines.push(`${pad}if (!(${bodyCond})) {`);
-        lines.push(`${pad}  ${failLine}`);
-        lines.push(`${pad}}`);
+        leafLines.push(`${leafPad}if (!(${bodyCond})) {`);
+        leafLines.push(`${leafPad}  ${failLine}`);
+        leafLines.push(`${leafPad}}`);
       } else {
         const guardExpr = topImp !== null
           ? (whereCond !== null ? `(${whereCond}) && (${compileIrExpr(topImp.antecedent, lCtx)})` : compileIrExpr(topImp.antecedent, lCtx))
           : whereCond!;
         const checkExpr = topImp !== null ? compileIrExpr(topImp.consequent, lCtx) : compileIrExpr(bodyExpr, lCtx);
         const lawJson = JSON.stringify(lawName);
-        lines.push(`${pad}if (${guardExpr}) {`);
-        lines.push(`${pad}  if (${hitsVar} !== undefined) ${hitsVar}[${lawJson}] = (${hitsVar}[${lawJson}] ?? 0) + 1;`);
-        lines.push(`${pad}  if (!(${checkExpr})) {`);
-        lines.push(`${pad}    ${failLine}`);
-        lines.push(`${pad}  }`);
+        leafLines.push(`${leafPad}if (${guardExpr}) {`);
+        leafLines.push(`${leafPad}  if (${hitsVar} !== undefined) ${hitsVar}[${lawJson}] = (${hitsVar}[${lawJson}] ?? 0) + 1;`);
+        leafLines.push(`${leafPad}  if (!(${checkExpr})) {`);
+        leafLines.push(`${leafPad}    ${failLine}`);
+        leafLines.push(`${leafPad}  }`);
+        leafLines.push(`${leafPad}}`);
+      }
+      if (catchHoles) {
+        lines.push(`${pad}try {`);
+        lines.push(...leafLines);
+        lines.push(`${pad}} catch (_e) {`);
+        lines.push(`${pad}  if (!(_e instanceof Error && _e.message.startsWith('Unresolved question hole ?'))) throw _e;`);
         lines.push(`${pad}}`);
+      } else {
+        lines.push(...leafLines);
       }
       return;
     }

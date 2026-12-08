@@ -26,7 +26,7 @@ export interface ProjectConfig {
   readonly specs_dir: string;
   readonly gen_dir: string;
   readonly target: string;
-  readonly tsconfig: string;
+  readonly tsconfig: string | readonly string[];
   readonly test_runner: 'bun' | 'vitest' | 'node';
   readonly locales: readonly string[];
 }
@@ -171,6 +171,18 @@ function asOptionalPosInt(val: TomlValue | undefined, path: string): number | un
   return val;
 }
 
+function asTsconfigValue(val: TomlValue | undefined, fallback: string | readonly string[]): string | readonly string[] {
+  if (val === undefined) return fallback;
+  if (typeof val === 'string') {
+    if (val.trim().length === 0) throw new CanonConfigError('Expected "project.tsconfig" to be non-empty.');
+    return val;
+  }
+  if (Array.isArray(val) && val.length > 0 && val.every((x) => typeof x === 'string' && x.trim().length > 0)) {
+    return val as readonly string[];
+  }
+  throw new CanonConfigError('Expected "project.tsconfig" to be a non-empty string or array of non-empty strings.');
+}
+
 function asStringArray(
   val: TomlValue | undefined,
   path: string,
@@ -278,7 +290,7 @@ export function parseCanonConfig(source: string): CanonConfig {
     specs_dir: asString(projT.specs_dir, 'project.specs_dir', DEFAULT_CANON_CONFIG.project.specs_dir),
     gen_dir: asString(projT.gen_dir, 'project.gen_dir', DEFAULT_CANON_CONFIG.project.gen_dir),
     target: asString(projT.target, 'project.target', DEFAULT_CANON_CONFIG.project.target),
-    tsconfig: asString(projT.tsconfig, 'project.tsconfig', DEFAULT_CANON_CONFIG.project.tsconfig),
+    tsconfig: asTsconfigValue(projT.tsconfig, DEFAULT_CANON_CONFIG.project.tsconfig),
     test_runner: runnerRaw,
     locales: asStringArray(projT.locales, 'project.locales', DEFAULT_CANON_CONFIG.project.locales),
   };

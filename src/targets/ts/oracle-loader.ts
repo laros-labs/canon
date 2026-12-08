@@ -2,35 +2,16 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import ts from 'typescript';
 import type { OracleModuleLike } from '../../core/adapter-step.ts';
 import type { Endpoint } from '../../core/ast.ts';
 import { generateOracleCode } from '../../core/codegen.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
 import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
 import type { LoadedBoundAdapter } from './runner-types.ts';
-
 import { isRunningUnderBun, transpileAndLoadTsFile, transpileAndLoadTsSource } from './ts-node-loader.ts';
+import { createTsConfigResolver } from './tsconfig-resolver.ts';
 
 let loadNonce = 0;
-
-function loadTsCompilerOptions(workspaceRoot: string, tsconfigRel: string): ts.CompilerOptions {
-  const tsconfigAbs = resolve(workspaceRoot, tsconfigRel);
-  if (!existsSync(tsconfigAbs)) {
-    return {
-      target: ts.ScriptTarget.ES2023,
-      module: ts.ModuleKind.Preserve,
-      moduleResolution: ts.ModuleResolutionKind.Bundler,
-      allowImportingTsExtensions: true,
-    };
-  }
-  const readRes = ts.readConfigFile(tsconfigAbs, (p) => readFileSync(p, 'utf8'));
-  if (readRes.error !== undefined || readRes.config === undefined) {
-    return {};
-  }
-  const parsed = ts.parseJsonConfigFileContent(readRes.config, ts.sys, dirname(tsconfigAbs));
-  return parsed.options;
-}
 
 /**
  * Generates `<outDir>/<area>.oracle.gen.ts` and dynamically imports the compiled oracle module.
@@ -41,7 +22,7 @@ export async function writeAndLoadAreaOracle(
   program: ProgramEnv,
   outDir: string,
   workspaceRoot?: string,
-  tsconfigRel = 'tsconfig.json',
+  tsconfigRel: string | readonly string[] = 'tsconfig.json',
 ): Promise<{ readonly oraclePath: string; readonly oracle: OracleModuleLike }> {
   const absOutDir = resolve(outDir);
   mkdirSync(absOutDir, { recursive: true });
@@ -51,8 +32,14 @@ export async function writeAndLoadAreaOracle(
 
   if (!isRunningUnderBun()) {
     const wsRoot = workspaceRoot ?? dirname(absOutDir);
-    const opts = loadTsCompilerOptions(wsRoot, tsconfigRel);
-    const mod = (await transpileAndLoadTsSource(code, oraclePath, wsRoot, opts)) as unknown as OracleModuleLike;
+    const resolver = createTsConfigResolver(wsRoot, tsconfigRel);
+    const mod = (await transpileAndLoadTsSource(
+      code,
+      oraclePath,
+      wsRoot,
+      resolver.primaryOptions,
+      resolver,
+    )) as unknown as OracleModuleLike;
     return { oraclePath, oracle: mod };
   }
 
@@ -89,7 +76,7 @@ export async function importBoundExport(
   endpoint: Endpoint,
   area: AreaEnv,
   workspaceRoot: string,
-  tsconfigRel: string,
+  tsconfigRel: string | readonly string[],
   kindLabel: string,
   symbolLabel: string,
 ): Promise<
@@ -99,49 +86,60 @@ export async function importBoundExport(
   const modSpec = endpoint.module.value;
   const exportName = endpoint.exportName.name;
   const containingAbs = resolve(workspaceRoot, area.file);
-  const opts = loadTsCompilerOptions(workspaceRoot, tsconfigRel);
+  const resolver = createTsConfigResolver(workspaceRoot, tsconfigRel);
 
-  let importTarget: string = modSpec;
-  if (isAbsolute(modSpec) || modSpec.startsWith('./') || modSpec.startsWith('../')) {
-    const tsResolved = ts.resolveModuleName(modSpec, containingAbs, opts, ts.sys);
-    const fileCandidate = tsResolved.resolvedModule?.resolvedFileName;
-    if (fileCandidate !== undefined && existsSync(fileCandidate) && !fileCandidate.endsWith('.d.ts')) {
-      importTarget = fileCandidate;
-    } else {
-      const direct = isAbsolute(modSpec) ? modSpec : resolve(dirname(containingAbs), modSpec);
-      const exts = ['', '.ts', '.tsx', '.mts', '.cts', '.js', '.mjs', '.cjs'];
-      const hit = exts.map((ext) => `${direct}${ext}`).find((p) => existsSync(p));
-      if (hit === undefined) {
-        return {
-          ok: false,
-          diagnostic: makeDiagnostic(
-            'E501',
-            area.file,
-            endpoint.module.span,
-            `Bound ${kindLabel} module "${modSpec}" not found for "${symbolLabel}".`,
-            { area: area.areaName },
-          ),
-        };
-      }
-      importTarget = hit;
+  const resolvedFile = resolver.resolveModuleFile(modSpec, containingAbs, {
+    fromSpec: true,
+    includeExternal: true,
+  });
+  let importTarget: string = resolvedFile ?? modSpec;
+
+  if (
+    resolvedFile === null &&
+    (isAbsolute(modSpec) || modSpec.startsWith('./') || modSpec.startsWith('../'))
+  ) {
+    const direct = isAbsolute(modSpec) ? modSpec : resolve(dirname(containingAbs), modSpec);
+    const exts = ['', '.ts', '.tsx', '.mts', '.cts', '.js', '.mjs', '.cjs'];
+    const hit = exts.map((ext) => `${direct}${ext}`).find((p) => existsSync(p));
+    if (hit === undefined) {
+      return {
+        ok: false,
+        diagnostic: makeDiagnostic(
+          'E501',
+          area.file,
+          endpoint.module.span,
+          `Bound ${kindLabel} module "${modSpec}" not found for "${symbolLabel}".`,
+          { area: area.areaName },
+        ),
+      };
     }
-  } else {
-    const tsResolved = ts.resolveModuleName(modSpec, containingAbs, opts, ts.sys);
-    const fileCandidate = tsResolved.resolvedModule?.resolvedFileName;
-    if (fileCandidate !== undefined && existsSync(fileCandidate) && !fileCandidate.endsWith('.d.ts')) {
-      importTarget = fileCandidate;
-    }
+    importTarget = hit;
   }
 
   let modObj: Record<string, unknown>;
   try {
-    if (!isRunningUnderBun() && /\.[cm]?tsx?$/i.test(importTarget)) {
-      modObj = await transpileAndLoadTsFile(resolve(importTarget), workspaceRoot, opts);
+    const isTsTarget = /\.[cm]?tsx?$/i.test(importTarget);
+    if (!isRunningUnderBun() && isTsTarget) {
+      const absTarget = resolve(importTarget);
+      modObj = await transpileAndLoadTsFile(absTarget, workspaceRoot, resolver.getContextForFile(absTarget).options, resolver);
     } else {
       const href = isAbsolute(importTarget) || existsSync(importTarget)
         ? `${pathToFileURL(resolve(importTarget)).href}?v=${Date.now()}-${++loadNonce}`
         : importTarget;
-      modObj = (await import(href)) as Record<string, unknown>;
+      try {
+        modObj = (await import(href)) as Record<string, unknown>;
+      } catch (nativeErr) {
+        if (!isTsTarget || (!existsSync(resolve(importTarget)) && !isAbsolute(importTarget))) {
+          throw nativeErr;
+        }
+        const absTarget = resolve(importTarget);
+        modObj = await transpileAndLoadTsFile(
+          absTarget,
+          workspaceRoot,
+          resolver.getContextForFile(absTarget).options,
+          resolver,
+        );
+      }
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -177,7 +175,7 @@ export async function importBoundExport(
 export async function loadAreaBoundAdapters(
   area: AreaEnv,
   workspaceRoot: string,
-  tsconfigRel: string,
+  tsconfigRel: string | readonly string[],
   selectedAdapterIds?: readonly string[],
 ): Promise<{ readonly adapters: readonly LoadedBoundAdapter[]; readonly diagnostics: readonly Diagnostic[] }> {
   const adapters: LoadedBoundAdapter[] = [];

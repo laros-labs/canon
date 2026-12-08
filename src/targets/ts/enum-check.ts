@@ -1,4 +1,10 @@
 import ts from 'typescript';
+import {
+  extractRawCodecOpts,
+  mergeCodecOptions,
+  parseAstCodecOpts,
+  resolveWireMemberName,
+} from '../../core/config-codec.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
 import { matchesFolderPrefix, toPosixPath } from '../../core/paths.ts';
 import type { TargetAnalysisContext } from '../../core/target.ts';
@@ -12,20 +18,25 @@ interface OwnedEnumEntry {
 }
 
 function buildOwnedEnums(
-  program: TargetAnalysisContext['program'],
+  ctx: TargetAnalysisContext,
   prefixesByArea: ReadonlyMap<string, readonly string[]>,
 ): readonly OwnedEnumEntry[] {
+  const { program, config } = ctx;
   const ownedEnums: OwnedEnumEntry[] = [];
   for (const area of program.areaOrder) {
     if (area.ownsEnums.size === 0) continue;
     const allowedPrefixes = prefixesByArea.get(area.areaName) ?? [];
+    const areaCodec = parseAstCodecOpts(extractRawCodecOpts(area.header.clauses.find((c) => c.kind === 'codec')));
     for (const enumName of area.ownsEnums) {
       const t = area.types.get(enumName);
       if (t !== undefined && t.semType.kind === 'enum') {
+        const schemaClause = area.header.clauses.find((c) => c.kind === 'binds_schema' && c.target.name.name === enumName);
+        const schemaCodec = parseAstCodecOpts(extractRawCodecOpts(schemaClause));
+        const codecOpts = mergeCodecOptions(config.codec, areaCodec, schemaCodec);
         ownedEnums.push({
           areaName: area.areaName,
           enumName,
-          members: new Set(t.semType.members),
+          members: new Set(t.semType.members.map((m) => resolveWireMemberName(m, codecOpts))),
           allowedPrefixes,
         });
       }
@@ -302,7 +313,7 @@ export function checkOwnedEnumBranching(
   prefixesByArea: ReadonlyMap<string, readonly string[]>,
   diags: Diagnostic[],
 ): void {
-  const ownedEnums = buildOwnedEnums(ctx.program, prefixesByArea);
+  const ownedEnums = buildOwnedEnums(ctx, prefixesByArea);
   if (ownedEnums.length === 0) return;
 
   for (const [normPath, sf] of ws.sourceFiles.entries()) {

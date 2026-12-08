@@ -55,6 +55,17 @@ export function synthExprImpl(
       return { kind: 'unit' };
     case 'none':
       return { kind: 'option', elem: { kind: 'never' } };
+    case 'hole': {
+      diag(
+        ctx,
+        'E305',
+        expr.span,
+        expr.question !== undefined
+          ? `Open question: ${expr.question.value}`
+          : 'Open question hole "?" requires resolution before verification.',
+      );
+      return expectedHint ?? { kind: 'never' };
+    }
     case 'self': {
       if (ctx.selfType !== undefined) {
         return ctx.selfType;

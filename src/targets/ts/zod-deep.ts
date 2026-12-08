@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { resolveWireFieldName, type CodecOptions } from '../../core/config-codec.ts';
+import { resolveWireFieldName, resolveWireMemberName, type CodecOptions } from '../../core/config-codec.ts';
 import { unwrapType, type SemType } from '../../core/types.ts';
 import { getDottedChain, unwrapTsExpr } from './ts-program.ts';
 import { checkZodV06FieldCompatibility } from './zod-deep-v06.ts';
@@ -351,8 +351,9 @@ export function checkZodFieldCompatibility(
   if (u.kind === 'enum' || u.kind === 'lattice' || u.kind === 'subset') {
     const members = evalZodEnumMembers(info.baseExpr, localInits, checker, visited, onRefine);
     if (members !== null) {
-      const missing = u.members.filter((m) => !members.includes(m));
-      const extra = members.filter((m) => !u.members.includes(m));
+      const wireMembers = u.members.map((m) => resolveWireMemberName(m, codecOpts));
+      const missing = wireMembers.filter((m) => !members.includes(m));
+      const extra = members.filter((m) => !wireMembers.includes(m));
       if (missing.length > 0 || extra.length > 0) {
         return `enum members mismatch${missing.length ? ` (missing: ${missing.join(', ')})` : ''}${extra.length ? ` (extra: ${extra.join(', ')})` : ''}`;
       }

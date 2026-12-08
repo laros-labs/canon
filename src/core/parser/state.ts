@@ -30,6 +30,7 @@ export class ParserCursor {
   readonly hooks: ParserHooks;
   pos = 0;
   areaName?: string;
+  inCodecOpts = false;
 
   constructor(
     tokens: readonly Token[],

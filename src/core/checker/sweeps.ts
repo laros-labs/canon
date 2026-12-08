@@ -67,6 +67,12 @@ function checkSweepAxis(
   return null;
 }
 
+function isSweepStringParam(type: SemType): boolean {
+  const u = unwrapType(type);
+  const inner = u.kind === 'option' ? unwrapType(u.elem) : u;
+  return inner.kind === 'string' || (inner.kind === 'refined' && inner.base === 'string');
+}
+
 export function checkSweepDecl(
   decl: SweepDecl,
   area: AreaEnv,
@@ -94,16 +100,13 @@ export function checkSweepDecl(
         `Sweep target "${entry.name}" must be a Pure rule, grid, or binds fn.`,
       );
     }
-    const hasStringParam = entry.params.some((p) => {
-      const u = unwrapType(p.type);
-      return u.kind === 'string' || (u.kind === 'refined' && u.base === 'string');
-    });
+    const hasStringParam = entry.params.some((p) => isSweepStringParam(p.type));
     if (!hasStringParam) {
       diag(
         ctx,
         'E205',
         decl.target.span,
-        `Sweep target "${entry.name}" must accept at least one String parameter.`,
+        `Sweep target "${entry.name}" must accept at least one String or String? parameter.`,
       );
     }
     returnType = 'returnType' in entry ? entry.returnType : { kind: 'error' };

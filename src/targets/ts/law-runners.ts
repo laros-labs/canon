@@ -173,8 +173,9 @@ export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunS
     irExprUsesExternalBindsFn(l.body, irArea, program);
 
   // [pure] laws (oracle-compiled + external binds_fn laws)
-  addTestRun();
-  const pureFail = oracle.checkPureLaws({ numRuns, hits });
+  const pureStats = { runs: 0 };
+  const pureFail = oracle.checkPureLaws({ numRuns, hits, stats: pureStats });
+  testsRun += pureStats.runs;
   if (pureFail !== null) {
     diagnostics.push(
       makeDiagnostic('E506', area.file, area.header.span, `Pure law "${pureFail.law}" failed: ${pureFail.label ?? 'falsified'} (${oracle.serializeCanonJson(pureFail.witness)})`, { area: area.areaName }),
@@ -194,8 +195,9 @@ export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunS
   const untargetedAny = irArea.laws.filter((l) => l.mode === 'any' && l.adapters.length === 0);
   if (untargetedAny.length > 0 && baseStates.length > 0) {
     for (const l of untargetedAny) runnableAnyLaws.add(l.name);
-    addTestRun();
-    const anyFail = oracle.checkAnyLaws(baseStates, { numRuns, hits });
+    const anyStats = { runs: 0 };
+    const anyFail = oracle.checkAnyLaws(baseStates, { numRuns, hits, stats: anyStats });
+    testsRun += anyStats.runs;
     if (anyFail !== null) {
       diagnostics.push(
         makeDiagnostic('E506', area.file, area.header.span, `Any-state law "${anyFail.law}" failed: ${anyFail.label ?? 'falsified'} (${oracle.serializeCanonJson(anyFail.witness)})`, { area: area.areaName }),

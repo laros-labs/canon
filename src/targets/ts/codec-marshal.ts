@@ -2,7 +2,10 @@ import {
   extractRawCodecOpts,
   mergeCodecOptions,
   parseAstCodecOpts,
+  resolveCanonMemberName,
+  resolveFieldOptionMode,
   resolveWireFieldName,
+  resolveWireMemberName,
   type CodecOptions,
 } from '../../core/config-codec.ts';
 import type { CanonConfig } from '../../core/config.ts';
@@ -102,7 +105,7 @@ export function canonValueToWire(
     case 'enum':
     case 'lattice':
     case 'subset':
-      return val.kind === 'enum' || val.kind === 'lattice' ? val.member : '';
+      return val.kind === 'enum' || val.kind === 'lattice' ? resolveWireMemberName(val.member, opts) : '';
     case 'atom':
     case 'entity':
       return val.kind === 'handle' ? `${val.entityKind}#${val.id}` : '';
@@ -143,7 +146,13 @@ export function canonValueToWire(
       for (const [fn, ft] of u.fields) {
         const fv = rawMap.get(fn);
         if (fv !== undefined) {
-          out[resolveWireFieldName(fn, opts)] = canonValueToWire(fv, ft, opts, area, program);
+          const wk = resolveWireFieldName(fn, opts);
+          if (unwrapType(ft).kind === 'option' && (fv.kind !== 'option' || fv.value === null)) {
+            const fMode = resolveFieldOptionMode(fn, wk, opts);
+            if (fMode !== 'omit') out[wk] = fMode === 'undefined' ? undefined : null;
+          } else {
+            out[wk] = canonValueToWire(fv, ft, opts, area, program);
+          }
         }
       }
       return out;
@@ -198,7 +207,7 @@ export function wireToCanonValue(
     case 'lattice':
     case 'subset': {
       const meta = resolveEnumMeta(u, area, program);
-      const member = String(raw);
+      const member = resolveCanonMemberName(String(raw), meta.members, opts);
       const ord = meta.members.indexOf(member);
       const ordinal = ord >= 0 ? ord : 0;
       return meta.isLattice
