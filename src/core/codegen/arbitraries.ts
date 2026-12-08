@@ -2,7 +2,7 @@ import { extractLinearIntBounds, needsBoxedOption } from '../ir/canonical.ts';
 import { lowerExpr } from '../ir/lower-expr.ts';
 import type { IrAction } from '../ir/types.ts';
 import { unwrapType, type SemType, type StringAlphabet } from '../types.ts';
-import { cloneCompileCtx, compareFnExprForType, hasIdentUsage, type CompileContext } from './context.ts';
+import { cloneCompileCtx, compareFnExprForType, hasIdentUsage, type CompileContext, type LocalAtomInfo } from './context.ts';
 import { compileIrExpr } from './expr.ts';
 import { resolveTypeNameTS, sanitizeIdent, typeKey, type OrderedTypeEntry } from './names.ts';
 
@@ -262,12 +262,14 @@ export function compileTypeArbitrary(
   }
 }
 
-/** Emits `arbitraries` and `arbActionCall` fast-check generators for `area`. */
+/** Emits `arbitraries`, `arbActionCall`, and `arbValidWorld` fast-check generators for `area`. */
 export function emitArbitraries(
   lines: string[],
   orderedTypes: readonly OrderedTypeEntry[],
   actions: readonly IrAction[],
   baseCtx: CompileContext,
+  localAtoms: readonly LocalAtomInfo[] = [],
+  hasAssumes = false,
 ): void {
   lines.push('export const arbitraries = {');
   lines.push('  Unit: () => fc.constant(undefined),');
@@ -293,34 +295,56 @@ export function emitArbitraries(
     lines.push('  void state;');
     lines.push("  throw new Error('No actions declared in area');");
     lines.push('}');
-    lines.push('');
+  } else {
+    lines.push('  const arbs: fc.Arbitrary<ActionCall>[] = [];');
+    const actLines: string[] = [];
+    for (const act of actions) {
+      const reqEntities = new Set<string>();
+      const reqAtoms = new Set<string>();
+      for (const p of act.params) collectMandatoryEntityOrAtomParams(p.type, reqEntities, reqAtoms);
+      const guards: string[] = [];
+      for (const e of reqEntities) guards.push(`state.entities.${e}.size > 0`);
+      for (const a of reqAtoms) guards.push(`state.atoms.${a}.length > 0`);
+      const argEntries = act.params.map((p) => `${p.name}: ${compileTypeArbitrary(p.type, baseCtx, 'state')}`).join(', ');
+      const argsArb = act.params.length === 0 ? 'fc.constant({})' : `fc.record({ ${argEntries} })`;
+      const variantTs = `Extract<ActionCall, { action: ${JSON.stringify(act.name)} }>`;
+      const actArb = `fc.record<${variantTs}>({ action: fc.constant(${JSON.stringify(act.name)} as const), args: ${argsArb} })`;
+      if (guards.length > 0) {
+        actLines.push(`  if (${guards.join(' && ')}) {`);
+        actLines.push(`    arbs.push(${actArb});`);
+        actLines.push('  }');
+      } else {
+        actLines.push(`  arbs.push(${actArb});`);
+      }
+    }
+    if (!hasIdentUsage(actLines.join('\n'), 'state')) lines.push('  void state;');
+    lines.push(...actLines);
+    lines.push("  if (arbs.length === 0) throw new Error('No action calls available in current state');");
+    lines.push('  return fc.oneof(...arbs);');
+    lines.push('}');
+  }
+  lines.push('');
+  lines.push('export function arbValidWorld(bounds?: Partial<Record<string, number>>): fc.Arbitrary<AreaOracleState> {');
+  lines.push('  const base = createInitialState(bounds);');
+  const atomsWithFields = localAtoms.filter((a) => a.sem.fields.size > 0);
+  if (atomsWithFields.length === 0) {
+    lines.push(hasAssumes ? '  return fc.constant(base).filter((s) => $checkAssumes(s));' : '  return fc.constant(base);');
+    lines.push('}');
     return;
   }
-
-  lines.push('  const arbs: fc.Arbitrary<ActionCall>[] = [];');
-  const actLines: string[] = [];
-  for (const act of actions) {
-    const reqEntities = new Set<string>();
-    const reqAtoms = new Set<string>();
-    for (const p of act.params) collectMandatoryEntityOrAtomParams(p.type, reqEntities, reqAtoms);
-    const guards: string[] = [];
-    for (const e of reqEntities) guards.push(`state.entities.${e}.size > 0`);
-    for (const a of reqAtoms) guards.push(`state.atoms.${a}.length > 0`);
-    const argEntries = act.params.map((p) => `${p.name}: ${compileTypeArbitrary(p.type, baseCtx, 'state')}`).join(', ');
-    const argsArb = act.params.length === 0 ? 'fc.constant({})' : `fc.record({ ${argEntries} })`;
-    const variantTs = `Extract<ActionCall, { action: ${JSON.stringify(act.name)} }>`;
-    const actArb = `fc.record<${variantTs}>({ action: fc.constant(${JSON.stringify(act.name)} as const), args: ${argsArb} })`;
-    if (guards.length > 0) {
-      actLines.push(`  if (${guards.join(' && ')}) {`);
-      actLines.push(`    arbs.push(${actArb});`);
-      actLines.push('  }');
-    } else {
-      actLines.push(`  arbs.push(${actArb});`);
-    }
+  const recProps: string[] = [];
+  const mapAssigns: string[] = [];
+  for (const a of atomsWithFields) {
+    const fieldProps = [...a.sem.fields.entries()]
+      .map(([fn, ft]) => `${fn}: ${compileTypeArbitrary(ft, baseCtx, 'base')}`)
+      .join(', ');
+    recProps.push(`${a.name}: fc.array(fc.record({ ${fieldProps} }), { minLength: base.atoms.${a.name}.length, maxLength: base.atoms.${a.name}.length })`);
+    mapAssigns.push(`${a.name}: new Map(base.atoms.${a.name}.map((h, idx) => [h, rows.${a.name}[idx]!]))`);
   }
-  if (!hasIdentUsage(actLines.join('\n'), 'state')) lines.push('  void state;');
-  lines.push(...actLines);
-  lines.push("  if (arbs.length === 0) throw new Error('No action calls available in current state');");
-  lines.push('  return fc.oneof(...arbs);');
+  lines.push(`  const worldArb = fc.record({ ${recProps.join(', ')} }).map((rows): AreaOracleState => ({`);
+  lines.push('    ...base,');
+  lines.push(`    atomFields: { ...base.atomFields, ${mapAssigns.join(', ')} },`);
+  lines.push('  }));');
+  lines.push(hasAssumes ? '  return worldArb.filter((s) => $checkAssumes(s));' : '  return worldArb;');
   lines.push('}');
 }

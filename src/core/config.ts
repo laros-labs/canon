@@ -6,6 +6,11 @@
  */
 
 import {
+  DEFAULT_CODEC_CONFIG,
+  parseManifestCodecConfig,
+  type ManifestCodecConfig,
+} from './config-codec.ts';
+import {
   CanonConfigError,
   isTomlTable,
   parseTomlDocument,
@@ -14,6 +19,7 @@ import {
 } from './toml.ts';
 
 export { CanonConfigError } from './toml.ts';
+export * from './config-codec.ts';
 
 export interface ProjectConfig {
   readonly spec_version: string;
@@ -75,6 +81,7 @@ export interface GovernanceConfig {
 
 export interface CanonConfig {
   readonly project: ProjectConfig;
+  readonly codec: ManifestCodecConfig;
   readonly code_areas: Readonly<Record<string, readonly string[]>>;
   readonly verification: VerificationConfig;
   readonly boundaries: BoundariesConfig;
@@ -92,6 +99,7 @@ export const DEFAULT_CANON_CONFIG: CanonConfig = {
     test_runner: 'bun',
     locales: ['en'],
   },
+  codec: DEFAULT_CODEC_CONFIG,
   code_areas: {},
   verification: {
     default_bound: 3,
@@ -176,6 +184,7 @@ function asStringArray(
 
 const ALLOWED_ROOT_KEYS = new Set([
   'project',
+  'codec',
   'code_areas',
   'verification',
   'boundaries',
@@ -347,8 +356,11 @@ export function parseCanonConfig(source: string): CanonConfig {
     ...(maxHookOutput !== undefined ? { max_hook_output_lines: maxHookOutput } : {}),
   };
 
+  const codec = parseManifestCodecConfig(raw.codec);
+
   return {
     project,
+    codec,
     code_areas: codeAreas,
     verification,
     boundaries,

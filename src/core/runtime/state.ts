@@ -1,5 +1,5 @@
 import type { Span } from '../diagnostics.ts';
-import type { AreaEnv, ProgramEnv } from '../env.ts';
+import type { AreaEnv, ProgramEnv, TypeDeclEntry } from '../env.ts';
 import { defaultPlaceholderValue, enumerateFiniteValues } from '../eval/enumerate.ts';
 import { evalIrExpr, evalPureExpr } from '../eval/ir-exec.ts';
 import { checkValueMatchesType as checkValueMatchesTypeWithEval, type EvalRefinementExprFn } from '../eval/refinement.ts';
@@ -7,6 +7,7 @@ import { UnresolvedHoleError, type CanonValue, type StateReaderHooks } from '../
 import { getOrLowerArea } from '../ir/lower.ts';
 import type { IrArea, IrCreateField } from '../ir/types.ts';
 import { formatSemType, unwrapType, type SemType } from '../types.ts';
+import { collectForeignAtomAreas, solveRuntimeAtomAssumes } from './assumes.ts';
 import {
   findDanglingEntityHandle,
   makeStateReaderHooks,
@@ -55,30 +56,65 @@ export function createRuntimeInitialState(
   const entities = new Map<string, RuntimeEntityPool>();
   const stateMap = new Map<string, CanonValue>();
 
+  const atomEntries: { readonly entry: TypeDeclEntry; readonly ownerArea: AreaEnv }[] = [];
+  const seenAtoms = new Set<string>();
+  const addAtomEntry = (entry: TypeDeclEntry, ownerArea: AreaEnv): void => {
+    const u = unwrapType(entry.semType);
+    if (u.kind !== 'atom' || seenAtoms.has(u.name)) return;
+    seenAtoms.add(u.name);
+    atomEntries.push({ entry, ownerArea });
+  };
+
   for (const tEntry of area.types.values()) {
     const u = unwrapType(tEntry.semType);
     if (u.kind === 'atom' && tEntry.area === area.areaName) {
-      const bound = tEntry.decl.kind === 'AtomDecl' && tEntry.decl.bound !== undefined ? Math.max(1, Number(tEntry.decl.bound.value)) : 3;
-      const handles: CanonValue[] = [];
-      const fMap = new Map<number, ReadonlyMap<string, CanonValue>>();
-      for (let i = 1; i <= bound; i++) {
-        handles.push({ kind: 'handle', entityKind: u.name, id: i });
-        const instFields = new Map<string, CanonValue>();
-        for (const [fName, fType] of u.fields) {
-          const finite = enumerateFiniteValues(fType, area, program, { allowOpaqueLeaf: false, maxSize: 16 });
-          const picked = finite !== null && finite.length > 0
-            ? finite[(i - 1) % finite.length]!
-            : defaultPlaceholderValue(fType, area, program) ?? { kind: 'opaque', typeLabel: formatSemType(fType) };
-          instFields.set(fName, picked);
-        }
-        fMap.set(i, instFields);
-      }
-      atoms.set(u.name, handles);
-      atomFields.set(u.name, fMap);
+      addAtomEntry(tEntry, area);
     } else if (u.kind === 'entity' && tEntry.area === area.areaName) {
       const bound = tEntry.decl.kind === 'EntityDecl' && tEntry.decl.bound !== undefined ? Math.max(1, Number(tEntry.decl.bound.value)) : 3;
       entities.set(u.name, { bound, nextId: 1, live: new Map() });
     }
+  }
+  for (const tEntry of area.importedTypes.values()) {
+    addAtomEntry(tEntry, program.areas.get(tEntry.area) ?? area);
+  }
+  for (const foreignName of collectForeignAtomAreas(area)) {
+    const foreignArea = program.areas.get(foreignName);
+    if (foreignArea === undefined) continue;
+    for (const tEntry of foreignArea.types.values()) {
+      if (tEntry.area === foreignName) addAtomEntry(tEntry, foreignArea);
+    }
+  }
+
+  // Pass 1: Populate atom handles for all atoms first (supports atom-in-atom fields).
+  for (const { entry } of atomEntries) {
+    const u = unwrapType(entry.semType);
+    if (u.kind !== 'atom') continue;
+    const bound = entry.decl.kind === 'AtomDecl' && entry.decl.bound !== undefined ? Math.max(1, Number(entry.decl.bound.value)) : 3;
+    const handles: CanonValue[] = [];
+    for (let i = 1; i <= bound; i++) {
+      handles.push({ kind: 'handle', entityKind: u.name, id: i });
+    }
+    atoms.set(u.name, handles);
+  }
+
+  // Pass 2: Populate atom field defaults across all atoms.
+  for (const { entry, ownerArea } of atomEntries) {
+    const u = unwrapType(entry.semType);
+    if (u.kind !== 'atom') continue;
+    const handles = atoms.get(u.name) ?? [];
+    const fMap = new Map<number, ReadonlyMap<string, CanonValue>>();
+    for (let i = 1; i <= handles.length; i++) {
+      const instFields = new Map<string, CanonValue>();
+      for (const [fName, fType] of u.fields) {
+        const finite = enumerateFiniteValues(fType, ownerArea, program, { allowOpaqueLeaf: false, maxSize: 16 });
+        const picked = finite !== null && finite.length > 0
+          ? finite[(i - 1) % finite.length]!
+          : defaultPlaceholderValue(fType, ownerArea, program, { atoms }) ?? { kind: 'opaque', typeLabel: formatSemType(fType) };
+        instFields.set(fName, picked);
+      }
+      fMap.set(i, instFields);
+    }
+    atomFields.set(u.name, fMap);
   }
 
   const irArea = getOrLowerArea(area, program);
@@ -101,7 +137,19 @@ export function createRuntimeInitialState(
       };
     }
   }
-  return { state: { atoms, atomFields, entities, state: stateMap } };
+
+  const runtimeState: RuntimeState = { atoms, atomFields, entities, state: stateMap };
+  const assumeRes = solveRuntimeAtomAssumes(runtimeState, irArea, area, program);
+  if (!assumeRes.ok) {
+    return {
+      error: {
+        code: 'E407',
+        message: `Cannot satisfy area assume "${assumeRes.assumeName}": ${assumeRes.message}`,
+        span: assumeRes.span,
+      },
+    };
+  }
+  return { state: runtimeState };
 }
 
 /** Validates all state fields and live entity fields in `state` for dangling handles and refinements. */

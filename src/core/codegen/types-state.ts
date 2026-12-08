@@ -1,6 +1,7 @@
 import { extractLinearIntBounds, getLocalHandleKinds, needsBoxedOption } from '../ir/canonical.ts';
 import { lowerExpr } from '../ir/lower-expr.ts';
 import type { IrStateField } from '../ir/types.ts';
+import type { IrAssumeEntry } from '../runtime/assumes.ts';
 import { unwrapType, type SemType } from '../types.ts';
 import {
   cloneCompileCtx,
@@ -11,6 +12,7 @@ import {
 import { compileIrExpr } from './expr.ts';
 import { resolveTypeNameTS, sanitizeIdent, typeKey, type OrderedTypeEntry } from './names.ts';
 import { compileRuntimeRefinementCheck } from './refinements.ts';
+import { emitAssumesHelpers } from './world-solver.ts';
 
 export interface TreeShakableItem {
   readonly exported: boolean;
@@ -222,23 +224,31 @@ export function emitStateHelpers(
   }
 }
 
-/** Emits `createInitialState` for `area`. */
+/** Emits `createInitialState` (and `$checkAssumes` / `$solveInitialAtomWorld` when `assumes` exist) for `area`. */
 export function emitCreateInitialState(
   lines: string[],
   localAtoms: readonly LocalAtomInfo[],
   localEntities: readonly LocalEntityInfo[],
   stateFields: readonly IrStateField[],
   baseCtx: CompileContext,
+  assumes: readonly IrAssumeEntry[] = [],
 ): void {
+  emitAssumesHelpers(lines, localAtoms, assumes, baseCtx);
   lines.push('export function createInitialState(bounds?: Partial<Record<string, number>>): AreaOracleState {');
   if (localAtoms.length === 0 && localEntities.length === 0) lines.push('  void bounds;');
+  // Pass 1: Declare and populate handle arrays for all local atoms first (supports atom-in-atom defaults).
   for (const a of localAtoms) {
     lines.push(`  const bound_${a.name} = Math.max(1, bounds?.[${JSON.stringify(a.name)}] ?? ${a.bound});`);
     lines.push(`  const atoms_${a.name}: ${a.tsName}[] = [];`);
+    lines.push(`  for (let i = 1; i <= bound_${a.name}; i++) {`);
+    lines.push(`    atoms_${a.name}.push(\`${a.name}#\${i}\` as ${a.tsName});`);
+    lines.push('  }');
+  }
+  // Pass 2: Initialize atom field maps after all atom handle arrays are declared.
+  for (const a of localAtoms) {
     lines.push(`  const atomFields_${a.name} = new Map<${a.tsName}, ${a.tsName}_Fields>();`);
     lines.push(`  for (let i = 1; i <= bound_${a.name}; i++) {`);
-    lines.push(`    const h = \`${a.name}#\${i}\` as ${a.tsName};`);
-    lines.push(`    atoms_${a.name}.push(h);`);
+    lines.push(`    const h = atoms_${a.name}[i - 1]!;`);
     if (a.sem.fields.size === 0) {
       lines.push(`    atomFields_${a.name}.set(h, {});`);
     } else {
@@ -262,7 +272,8 @@ export function emitCreateInitialState(
     const rf = compileRuntimeRefinementCheck(`stateInit.${sf.name}`, sf.type, `state.${sf.name}`, baseCtx);
     if (rf !== null) lines.push(`  ${rf}`);
   }
-  lines.push('  return {');
+  const retKeyword = assumes.length > 0 ? '  const _initState: AreaOracleState = {' : '  return {';
+  lines.push(retKeyword);
   lines.push(`    atoms: { ${localAtoms.map((a) => `${a.name}: atoms_${a.name}`).join(', ')} },`);
   lines.push(`    atomFields: { ${localAtoms.map((a) => `${a.name}: atomFields_${a.name}`).join(', ')} },`);
   lines.push(`    entities: { ${localEntities.map((e) => `${e.name}: new Map()`).join(', ')} },`);
@@ -270,6 +281,9 @@ export function emitCreateInitialState(
   lines.push(`    bounds: { ${[...localAtoms.map((a) => `${a.name}: bound_${a.name}`), ...localEntities.map((e) => `${e.name}: bound_${e.name}`)].join(', ')} },`);
   lines.push(`    nextEntityIds: { ${localEntities.map((e) => `${e.name}: 1`).join(', ')} },`);
   lines.push('  };');
+  if (assumes.length > 0) {
+    lines.push('  return $solveInitialAtomWorld(_initState);');
+  }
   lines.push('}');
   lines.push('');
 }
@@ -320,6 +334,8 @@ function compileAtomDefaultField(t: SemType, ctx: CompileContext, indexExpr: str
       const tsName = ctx.tsNameByKey.get(typeKey(u.area, u.name)) ?? sanitizeIdent(u.name);
       return `MEMBERS_${tsName}[((${indexExpr}) - 1) % MEMBERS_${tsName}.length]!`;
     }
+    case 'atom':
+      return `atoms_${u.name}[(((${indexExpr}) - 1) % atoms_${u.name}.length)]!`;
     case 'option': return needsBoxedOption(u.elem) ? 'canonNone()' : 'null';
     case 'list':
     case 'set':

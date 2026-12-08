@@ -9,6 +9,13 @@ import { lowerExpr } from '../ir/lower-expr.ts';
 import type { IrArea, IrExample, IrExpr, IrOutcome } from '../ir/types.ts';
 import { visitIrExpr, visitIrOutcome } from '../ir/visit.ts';
 import { formatSemType, unwrapType } from '../types.ts';
+import { evaluateRuntimeAssumes } from './assumes.ts';
+import {
+  advanceExampleTemporalMemory,
+  checkInitialExampleLaws,
+  checkStepExampleLaws,
+  initExampleTemporalMemory,
+} from './example-laws.ts';
 import { checkValueMatchesType, cloneRuntimeState, createRuntimeInitialState, evalIrCreateExpr, validatePostState } from './state.ts';
 import { runRuntimeAction } from './step.ts';
 import { makeStateReaderHooks, type RuntimeState } from './types.ts';
@@ -222,7 +229,19 @@ export function verifySingleExample(
   const initialValid = validatePostState(state, area, program);
   if (!initialValid.ok) { addDiag(diags, 'E407', area.file, ex.span, initialValid.message, { area: area.areaName }); return; }
 
+  const assumeRes = evaluateRuntimeAssumes(state, irArea, area, program);
+  if (!assumeRes.ok) {
+    addDiag(diags, 'E401', area.file, ex.span, `Example "${ex.name}" violates assume "${assumeRes.assumeName}": ${assumeRes.message}`, { area: area.areaName });
+    return;
+  }
+
   let curState = state;
+  const temporalMem = initExampleTemporalMemory(curState, irArea, area, program);
+  const initLawRes = checkInitialExampleLaws(curState, temporalMem.values, ex, irArea, area, program);
+  if (!initLawRes.ok) {
+    addDiag(diags, 'E401', area.file, ex.span, initLawRes.message, { area: area.areaName });
+    return;
+  }
   for (const stmt of ex.stmts) {
     const hooks = makeStateReaderHooks(curState, area);
     if (stmt.kind === 'let') {
@@ -259,13 +278,14 @@ export function verifySingleExample(
         addDiag(diags, 'E402', area.file, stmt.span, `Step "${actEntry.name}" is disabled in example "${ex.name}": ${res.detail}`, { area: area.areaName });
         return;
       }
-      curState = res.nextState;
+      const prevState = curState;
       const fallible = actEntry.errorType.kind !== 'never';
+      const outcomeVal: CanonValue = fallible
+        ? (res.status === 'ok' ? { kind: 'result', ok: true, value: res.value } : { kind: 'result', ok: false, value: res.error })
+        : (res.status === 'ok' ? res.value : res.error);
       if (stmt.bind !== undefined) {
         if (stmt.bind.kind === 'plain') {
-          env.set(stmt.bind.name, fallible
-            ? (res.status === 'ok' ? { kind: 'result', ok: true, value: res.value } : { kind: 'result', ok: false, value: res.error })
-            : (res.status === 'ok' ? res.value : res.error));
+          env.set(stmt.bind.name, outcomeVal);
         } else if (stmt.bind.kind === 'ok') {
           if (res.status === 'refused') {
             addDiag(diags, 'E402', area.file, stmt.span, `Expected step "${actEntry.name}" to succeed (ok), but it refused with ${formatCanonValue(res.error)}.`, { area: area.areaName });
@@ -279,6 +299,15 @@ export function verifySingleExample(
           }
           env.set(stmt.bind.name, res.error);
         }
+      }
+      curState = res.nextState;
+      advanceExampleTemporalMemory(temporalMem, prevState, curState, irArea, area, program);
+      const stepLawRes = checkStepExampleLaws(
+        prevState, curState, actEntry.name, argVals, outcomeVal, temporalMem.values, ex, irArea, area, program,
+      );
+      if (!stepLawRes.ok) {
+        addDiag(diags, 'E401', area.file, stmt.span, stepLawRes.message, { area: area.areaName });
+        return;
       }
     } else if (stmt.kind === 'expect') {
       try {

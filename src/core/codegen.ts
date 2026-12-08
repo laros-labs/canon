@@ -6,6 +6,7 @@ import { emitActionRuntimeFunctions, emitActionTypesAndStepResult } from './code
 import { emitArbitraries } from './codegen/arbitraries.ts';
 import { collectReferencedIdents, type CompileContext, type TemporalEntry } from './codegen/context.ts';
 import { emitLawEvaluators } from './codegen/laws.ts';
+import { emitPureAndAnyLawEvaluators } from './codegen/laws-pure-any.ts';
 import { collectTemporalNodes, emitTemporalMemoryFns } from './codegen/laws-diagnose.ts';
 import { buildNameTables } from './codegen/names.ts';
 import { emitPreambleCore, emitPreambleHelpers } from './codegen/preamble.ts';
@@ -19,6 +20,7 @@ import {
   emitStateTypes,
   type TreeShakableItem,
 } from './codegen/types-state.ts';
+import { getAreaAssumes } from './runtime/assumes.ts';
 
 /** Generates standalone strict-TypeScript oracle code for `area` using lowered Core IR. */
 export function generateOracleCode(area: AreaEnv, program: ProgramEnv): string {
@@ -49,19 +51,21 @@ export function generateOracleCode(area: AreaEnv, program: ProgramEnv): string {
   const compareLines: string[] = [];
   emitPreambleCompare(compareLines);
 
+  const assumes = getAreaAssumes(irArea, area, program);
   const { localAtoms, localEntities } = collectLocalHandles(baseCtx);
   const stateTypeLines: string[] = [];
   emitStateTypes(stateTypeLines, localAtoms, localEntities, irArea.stateFields, baseCtx);
 
   const initLines: string[] = [];
-  emitCreateInitialState(initLines, localAtoms, localEntities, irArea.stateFields, baseCtx);
+  emitCreateInitialState(initLines, localAtoms, localEntities, irArea.stateFields, baseCtx, assumes);
 
   const tailLines: string[] = [];
   emitActionTypesAndStepResult(tailLines, irArea.actions, baseCtx);
   emitActionRuntimeFunctions(tailLines, irArea.actions, localEntities, irArea.stateFields, baseCtx);
   emitTemporalMemoryFns(tailLines, temporalEntries, baseCtx);
   emitLawEvaluators(tailLines, irArea.invariants, reachableLaws, baseCtx);
-  emitArbitraries(tailLines, orderedTypes, irArea.actions, baseCtx);
+  emitPureAndAnyLawEvaluators(tailLines, irArea, baseCtx);
+  emitArbitraries(tailLines, orderedTypes, irArea.actions, baseCtx, localAtoms, assumes.length > 0);
 
   // Tree-shake unexported imported types/rules and unexported runtime helpers to satisfy --noUnusedLocals
   const typeItems = buildTypeDeclItems(orderedTypes, baseCtx);
