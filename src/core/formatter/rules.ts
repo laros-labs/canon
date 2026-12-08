@@ -10,53 +10,41 @@ import {
 import { formatExpr, formatOutcome, formatParams, formatTypeExpr } from './expr.ts';
 import { formatPattern } from './patterns.ts';
 
-export function formatAssumeDecl(d: AssumeDecl, cc: CommentCursor): string {
+function formatConstraintDecl(
+  head: string,
+  decl: AssumeDecl | InvariantDecl,
+  cc: CommentCursor,
+): string {
   const lines = [
     ...formatBecauseHeader(
-      `assume ${d.name.name}`,
-      d.name.span.end.line,
-      d.because,
+      head,
+      decl.name.span.end.line,
+      decl.because,
       cc,
-      d.decisions,
-      d.decisionsEnd,
+      decl.decisions,
+      decl.decisionsEnd,
     ),
     '{',
   ];
-  appendComments(lines, cc.takeLeading(d.expr.span.start.offset), '  ');
+  appendComments(lines, cc.takeLeading(decl.expr.span.start.offset), '  ');
   lines.push(
     suffixTrailing(
-      `  ${formatExpr(d.expr, '  ', cc)}`,
-      cc.takeSameLineTrailing(d.expr.span.end.line),
+      `  ${formatExpr(decl.expr, '  ', cc)}`,
+      cc.takeSameLineTrailing(decl.expr.span.end.line),
     ),
   );
-  appendComments(lines, cc.takeLeading(d.span.end.offset), '  ');
+  appendComments(lines, cc.takeLeading(decl.span.end.offset), '  ');
   lines.push('}');
   return lines.join('\n');
 }
 
+export function formatAssumeDecl(d: AssumeDecl, cc: CommentCursor): string {
+  return formatConstraintDecl(`assume ${d.name.name}`, d, cc);
+}
+
 export function formatInvariantDecl(d: InvariantDecl, cc: CommentCursor): string {
   const ind = d.inductive ? ' [inductive]' : '';
-  const lines = [
-    ...formatBecauseHeader(
-      `invariant ${d.name.name}${ind}`,
-      d.name.span.end.line,
-      d.because,
-      cc,
-      d.decisions,
-      d.decisionsEnd,
-    ),
-    '{',
-  ];
-  appendComments(lines, cc.takeLeading(d.expr.span.start.offset), '  ');
-  lines.push(
-    suffixTrailing(
-      `  ${formatExpr(d.expr, '  ', cc)}`,
-      cc.takeSameLineTrailing(d.expr.span.end.line),
-    ),
-  );
-  appendComments(lines, cc.takeLeading(d.span.end.offset), '  ');
-  lines.push('}');
-  return lines.join('\n');
+  return formatConstraintDecl(`invariant ${d.name.name}${ind}`, d, cc);
 }
 
 export function formatRuleDecl(d: RuleDecl, cc: CommentCursor): string {

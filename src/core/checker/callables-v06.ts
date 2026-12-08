@@ -204,6 +204,41 @@ export function checkPreEffectsSequence(
   return curCtx;
 }
 
+export function initCallableContext<K extends 'action' | 'check' | 'query' | 'effect'>(
+  kind: K,
+  mode: CheckContext['mode'],
+  decl: { readonly name: { readonly name: string }; readonly invalidPhaseStmts?: CheckDecl['invalidPhaseStmts'] },
+  area: AreaEnv,
+  program: ProgramEnv,
+  diags: Diagnostic[],
+  onMatchExpr: OnMatchExpr,
+): { readonly entry: Extract<import('../env.ts').CallableEntry, { readonly kind: K }>; readonly ctx: CheckContext } | null {
+  const entry = area.callables.get(decl.name.name);
+  if (entry === undefined || entry.kind !== kind) return null;
+  const ctx = makeBaseContext(area, program, diags, mode, { onMatchExpr });
+  for (const inv of decl.invalidPhaseStmts ?? []) diag(ctx, 'E228', inv.span, inv.message);
+  for (const p of entry.params) ctx.locals.set(p.name, p.type);
+  return { entry: entry as Extract<import('../env.ts').CallableEntry, { readonly kind: K }>, ctx };
+}
+
+export function checkCallableReturn(
+  label: string,
+  decl: Pick<QueryDecl, 'name' | 'returnType' | 'returnExpr'>,
+  entryReturnType: SemType,
+  ctx: CheckContext,
+): void {
+  if (decl.returnExpr !== undefined) {
+    if (decl.returnType === undefined) {
+      diag(ctx, 'E205', decl.returnExpr.span, `${label} "${decl.name.name}" has a return statement without declaring a return type.`);
+      synthExpr(decl.returnExpr, ctx);
+    } else {
+      checkExpr(decl.returnExpr, entryReturnType, ctx);
+    }
+  } else if (decl.returnType !== undefined && entryReturnType.kind !== 'unit') {
+    diag(ctx, 'E205', decl.name.span, `${label} "${decl.name.name}" declares return type ${formatSemType(entryReturnType)} but has no "return" statement.`);
+  }
+}
+
 export function checkCheckDecl(
   decl: CheckDecl,
   area: AreaEnv,
@@ -211,12 +246,9 @@ export function checkCheckDecl(
   diags: Diagnostic[],
   onMatchExpr: OnMatchExpr,
 ): void {
-  const entry = area.callables.get(decl.name.name);
-  if (entry === undefined || entry.kind !== 'check') return;
-  const ctx = makeBaseContext(area, program, diags, 'check', { onMatchExpr });
-  for (const inv of decl.invalidPhaseStmts ?? []) diag(ctx, 'E228', inv.span, inv.message);
-  for (const p of entry.params) ctx.locals.set(p.name, p.type);
-  checkPreEffectsSequence(decl.preEffects, entry.errorType, `Check "${decl.name.name}"`, ctx, false);
+  const init = initCallableContext('check', 'check', decl, area, program, diags, onMatchExpr);
+  if (init === null) return;
+  checkPreEffectsSequence(decl.preEffects, init.entry.errorType, `Check "${decl.name.name}"`, init.ctx, false);
 }
 
 export function checkQueryDecl(
@@ -226,26 +258,15 @@ export function checkQueryDecl(
   diags: Diagnostic[],
   onMatchExpr: OnMatchExpr,
 ): void {
-  const entry = area.callables.get(decl.name.name);
-  if (entry === undefined || entry.kind !== 'query') return;
-  let qCtx = makeBaseContext(area, program, diags, 'query', { onMatchExpr });
-  for (const inv of decl.invalidPhaseStmts ?? []) diag(qCtx, 'E228', inv.span, inv.message);
-  for (const p of entry.params) qCtx.locals.set(p.name, p.type);
+  const init = initCallableContext('query', 'query', decl, area, program, diags, onMatchExpr);
+  if (init === null) return;
+  let qCtx = init.ctx;
   for (const req of decl.requires) {
     checkExpr(req, { kind: 'bool' }, qCtx);
     qCtx = narrowCondition(req, qCtx).thenCtx;
   }
-  qCtx = checkPreEffectsSequence(decl.preEffects, entry.errorType, `Query "${decl.name.name}"`, qCtx, false);
-  if (decl.returnExpr !== undefined) {
-    if (decl.returnType === undefined) {
-      diag(qCtx, 'E205', decl.returnExpr.span, `Query "${decl.name.name}" has a return statement without declaring a return type.`);
-      synthExpr(decl.returnExpr, qCtx);
-    } else {
-      checkExpr(decl.returnExpr, entry.returnType, qCtx);
-    }
-  } else if (decl.returnType !== undefined && entry.returnType.kind !== 'unit') {
-    diag(qCtx, 'E205', decl.name.span, `Query "${decl.name.name}" declares return type ${formatSemType(entry.returnType)} but has no "return" statement.`);
-  }
+  qCtx = checkPreEffectsSequence(decl.preEffects, init.entry.errorType, `Query "${decl.name.name}"`, qCtx, false);
+  checkCallableReturn('Query', decl, init.entry.returnType, qCtx);
 }
 
 export function checkEffectDecl(
@@ -256,10 +277,7 @@ export function checkEffectDecl(
   onMatchExpr: OnMatchExpr,
   checkEffectsFn: (stmts: EffectDecl['effects'], ctx: CheckContext, written: Set<string>, loopVars: ReadonlySet<string>) => void,
 ): void {
-  const entry = area.callables.get(decl.name.name);
-  if (entry === undefined || entry.kind !== 'effect') return;
-  const ctx = makeBaseContext(area, program, diags, 'effect', { onMatchExpr });
-  for (const inv of decl.invalidPhaseStmts ?? []) diag(ctx, 'E228', inv.span, inv.message);
-  for (const p of entry.params) ctx.locals.set(p.name, p.type);
-  checkEffectsFn(decl.effects, ctx, new Set<string>(), new Set<string>());
+  const init = initCallableContext('effect', 'effect', decl, area, program, diags, onMatchExpr);
+  if (init === null) return;
+  checkEffectsFn(decl.effects, init.ctx, new Set<string>(), new Set<string>());
 }

@@ -14,6 +14,7 @@ import {
   type SynthOps,
 } from './context.ts';
 import { checkV06Builtin } from './builtins-v06.ts';
+import { requireBuiltinArity } from './helpers.ts';
 
 /** Typechecks standard (non-temporal/state) built-in functions. Returns undefined for unknown names. */
 export function checkStdBuiltin(
@@ -26,14 +27,7 @@ export function checkStdBuiltin(
 ): SemType | undefined {
   const v06Res = checkV06Builtin(name, args, span, ctx, ops, expectedHint);
   if (v06Res !== undefined) return v06Res;
-  const requireArity = (n: number): boolean => {
-    if (args.length !== n) {
-      diag(ctx, 'E205', span, `"${name}" expects ${n} argument(s), got ${args.length}.`);
-      for (const a of args) ops.synthExpr(a, ctx);
-      return false;
-    }
-    return true;
-  };
+  const requireArity = (n: number): boolean => requireBuiltinArity(name, args, n, span, ctx, ops);
 
   const hintUnwrapped = expectedHint !== undefined ? unwrapType(expectedHint) : undefined;
 

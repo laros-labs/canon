@@ -17,7 +17,7 @@ import {
   type CallableEntry,
   type ProgramEnv,
 } from '../env.ts';
-import { containsNeverType, lub, unwrapType, type SemType } from '../types.ts';
+import { callableOutcomeType, containsNeverType, lub, unwrapType, type SemType } from '../types.ts';
 import { hasRefinement } from './canonical.ts';
 import { lowerExpr, subLowerContext, type LowerContext } from './lower-expr.ts';
 import type {
@@ -294,10 +294,6 @@ export function lowerQueryDecl(decl: QueryDecl, entry: Extract<CallableEntry, { 
   };
 }
 
-function outcomeType(c: TaggedEntry): SemType {
-  return c.errorType.kind !== 'never' ? { kind: 'result', ok: c.returnType, err: c.errorType } : c.returnType;
-}
-
 export function lowerLawDecl(decl: LawDecl, area: AreaEnv, program: ProgramEnv, baseCtx: LowerContext): IrLaw {
   const vars = new Map<string, SemType>(), quantifiers: IrQuantItem[] = [];
   let hasStepQuantifier = false, hasStateQuantifier = false;
@@ -331,7 +327,7 @@ export function lowerLawDecl(decl: LawDecl, area: AreaEnv, program: ProgramEnv, 
             name: sp.name.name, paramName: named.params[i]?.name ?? sp.name.name,
             type: sp.type !== undefined ? resolveTypeExpr(area, program, sp.type, []) : (named.params[i]?.type ?? { kind: 'error' }),
           })),
-          resultType: outcomeType(named),
+          resultType: callableOutcomeType(named),
         }];
       } else if (tagSet.size > 0 && matchedTagEntries.length > 0) {
         targets = matchedTagEntries.map((mc) => ({
@@ -340,7 +336,7 @@ export function lowerLawDecl(decl: LawDecl, area: AreaEnv, program: ProgramEnv, 
             name: sp.name.name, paramName: mc.params[i]?.name ?? sp.name.name,
             type: sp.type !== undefined ? resolveTypeExpr(area, program, sp.type, []) : (mc.params[i]?.type ?? { kind: 'error' }),
           })),
-          resultType: outcomeType(mc),
+          resultType: callableOutcomeType(mc),
         }));
       }
       const args = q.stepParams?.map((sp, i) => {
@@ -357,7 +353,7 @@ export function lowerLawDecl(decl: LawDecl, area: AreaEnv, program: ProgramEnv, 
       });
       let resultType: SemType | undefined;
       if (q.resultVar !== undefined) {
-        if (named !== undefined) resultType = outcomeType(named);
+        if (named !== undefined) resultType = callableOutcomeType(named);
         else if (targets !== undefined && targets.length > 0) {
           let acc: SemType = targets[0]!.resultType;
           let okAll = true;

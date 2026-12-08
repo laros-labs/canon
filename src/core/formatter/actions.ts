@@ -130,65 +130,82 @@ function callablePrefix(isEnv: boolean, tags: readonly IdentNode[], kindKw: stri
   return parts.join(' ');
 }
 
-export function formatActionDecl(d: ActionDecl, cc: CommentCursor): string {
-  const headLine = (d.errorType ?? d.returnType ?? d.name).span.end.line;
+function formatCallableDeclShell(
+  prefix: string,
+  headLine: number,
+  decl: Pick<ActionDecl | QueryDecl | CheckDecl | EffectDecl, 'because' | 'decisions' | 'decisionsEnd' | 'span'>,
+  bodyLines: readonly string[],
+  cc: CommentCursor,
+): string {
   const lines: string[] = [
-    ...formatBecauseHeader(callablePrefix(d.isEnv, d.tags, 'action', d.name, formatParams(d.params), d.returnType, d.errorType), headLine, d.because, cc, d.decisions, d.decisionsEnd),
+    ...formatBecauseHeader(prefix, headLine, decl.because, cc, decl.decisions, decl.decisionsEnd),
     '{',
+    ...bodyLines,
   ];
-  for (const req of d.requires) {
-    appendComments(lines, cc.takeLeading(req.span.start.offset), '  ');
-    lines.push(suffixTrailing(`  requires ${formatExpr(req, '  ', cc)}`, cc.takeSameLineTrailing(req.span.end.line)));
-  }
-  for (const pe of d.preEffects) lines.push(...formatPreEffectStmt(pe, '  ', cc));
-  for (const eff of d.effects) lines.push(...formatEffectStmt(eff, '  ', cc));
-  if (d.returnExpr !== undefined) {
-    appendComments(lines, cc.takeLeading(d.returnExpr.span.start.offset), '  ');
-    lines.push(suffixTrailing(`  return ${formatExpr(d.returnExpr, '  ', cc)}`, cc.takeSameLineTrailing(d.returnExpr.span.end.line)));
-  }
-  appendComments(lines, cc.takeLeading(d.span.end.offset), '  ');
+  appendComments(lines, cc.takeLeading(decl.span.end.offset), '  ');
   lines.push('}');
   return lines.join('\n');
+}
+
+function formatExecutableBody(
+  requires: ActionDecl['requires'],
+  preEffects: ActionDecl['preEffects'],
+  effects: ActionDecl['effects'],
+  returnExpr: ActionDecl['returnExpr'],
+  cc: CommentCursor,
+): string[] {
+  const bodyLines: string[] = [];
+  for (const req of requires) {
+    appendComments(bodyLines, cc.takeLeading(req.span.start.offset), '  ');
+    bodyLines.push(suffixTrailing(`  requires ${formatExpr(req, '  ', cc)}`, cc.takeSameLineTrailing(req.span.end.line)));
+  }
+  for (const pe of preEffects) bodyLines.push(...formatPreEffectStmt(pe, '  ', cc));
+  for (const eff of effects) bodyLines.push(...formatEffectStmt(eff, '  ', cc));
+  if (returnExpr !== undefined) {
+    appendComments(bodyLines, cc.takeLeading(returnExpr.span.start.offset), '  ');
+    bodyLines.push(suffixTrailing(`  return ${formatExpr(returnExpr, '  ', cc)}`, cc.takeSameLineTrailing(returnExpr.span.end.line)));
+  }
+  return bodyLines;
+}
+
+export function formatActionDecl(d: ActionDecl, cc: CommentCursor): string {
+  const headLine = (d.errorType ?? d.returnType ?? d.name).span.end.line;
+  return formatCallableDeclShell(
+    callablePrefix(d.isEnv, d.tags, 'action', d.name, formatParams(d.params), d.returnType, d.errorType),
+    headLine,
+    d,
+    formatExecutableBody(d.requires, d.preEffects, d.effects, d.returnExpr, cc),
+    cc,
+  );
 }
 
 export function formatQueryDecl(d: QueryDecl, cc: CommentCursor): string {
   const headLine = (d.errorType ?? d.returnType ?? d.name).span.end.line;
-  const lines: string[] = [
-    ...formatBecauseHeader(callablePrefix(false, d.tags, 'query', d.name, formatParams(d.params), d.returnType, d.errorType), headLine, d.because, cc, d.decisions, d.decisionsEnd),
-    '{',
-  ];
-  for (const req of d.requires) {
-    appendComments(lines, cc.takeLeading(req.span.start.offset), '  ');
-    lines.push(suffixTrailing(`  requires ${formatExpr(req, '  ', cc)}`, cc.takeSameLineTrailing(req.span.end.line)));
-  }
-  for (const pe of d.preEffects) lines.push(...formatPreEffectStmt(pe, '  ', cc));
-  if (d.returnExpr !== undefined) {
-    appendComments(lines, cc.takeLeading(d.returnExpr.span.start.offset), '  ');
-    lines.push(suffixTrailing(`  return ${formatExpr(d.returnExpr, '  ', cc)}`, cc.takeSameLineTrailing(d.returnExpr.span.end.line)));
-  }
-  appendComments(lines, cc.takeLeading(d.span.end.offset), '  ');
-  lines.push('}');
-  return lines.join('\n');
+  return formatCallableDeclShell(
+    callablePrefix(false, d.tags, 'query', d.name, formatParams(d.params), d.returnType, d.errorType),
+    headLine,
+    d,
+    formatExecutableBody(d.requires, d.preEffects, [], d.returnExpr, cc),
+    cc,
+  );
 }
 
 export function formatCheckDecl(d: CheckDecl, cc: CommentCursor): string {
-  const lines: string[] = [
-    ...formatBecauseHeader(`check ${d.name.name}(${formatParams(d.params)}) ! ${formatTypeExpr(d.errorType)}`, d.errorType.span.end.line, d.because, cc, d.decisions, d.decisionsEnd),
-    '{',
-  ];
-  for (const pe of d.preEffects) lines.push(...formatPreEffectStmt(pe, '  ', cc));
-  appendComments(lines, cc.takeLeading(d.span.end.offset), '  ');
-  lines.push('}');
-  return lines.join('\n');
+  return formatCallableDeclShell(
+    `check ${d.name.name}(${formatParams(d.params)}) ! ${formatTypeExpr(d.errorType)}`,
+    d.errorType.span.end.line,
+    d,
+    formatExecutableBody([], d.preEffects, [], undefined, cc),
+    cc,
+  );
 }
 
 export function formatEffectDecl(d: EffectDecl, cc: CommentCursor): string {
-  const lines: string[] = [
-    ...formatBecauseHeader(`effect ${d.name.name}(${formatParams(d.params)})`, d.name.span.end.line, d.because, cc, d.decisions, d.decisionsEnd),
-    '{',
-  ];
-  for (const eff of d.effects) lines.push(...formatEffectStmt(eff, '  ', cc));
-  appendComments(lines, cc.takeLeading(d.span.end.offset), '  ');
-  lines.push('}');
-  return lines.join('\n');
+  return formatCallableDeclShell(
+    `effect ${d.name.name}(${formatParams(d.params)})`,
+    d.name.span.end.line,
+    d,
+    formatExecutableBody([], [], d.effects, undefined, cc),
+    cc,
+  );
 }

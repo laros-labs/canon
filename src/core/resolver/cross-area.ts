@@ -1,63 +1,15 @@
 import type { Diagnostic } from '../diagnostics.ts';
 import { addDiag, type AreaEnv, type CallableEntry, type ProgramEnv } from '../env.ts';
-import { containsEntityType, unwrapType, type SemType } from '../types.ts';
+import { containsEntityType, someSemType, type SemType } from '../types.ts';
 import { collectAreaCrossRefs } from './cross-refs.ts';
+import { topoSortDag } from './topo.ts';
 
-export function allEntitiesAllowedInArea(
-  t: SemType,
-  area: AreaEnv,
-  visited: Set<string> = new Set(),
-): boolean {
-  const u = unwrapType(t);
-  switch (u.kind) {
-    case 'entity':
-      return u.area === area.areaName || area.transitiveReadsAreas.has(u.area);
-    case 'error': case 'never': case 'unit': case 'bool': case 'int':
-    case 'timestamp': case 'duration': case 'string': case 'refined': case 'refined_alias':
-    case 'enum': case 'subset': case 'lattice': case 'opaque': case 'type_param':
-    case 'state': case 'any_result': case 'atom':
-      return true;
-    case 'tuple':
-      return u.elems.every((el) => allEntitiesAllowedInArea(el, area, visited));
-    case 'record': {
-      const key = u.name !== undefined ? `rec:${u.area ?? ''}::${u.name}` : undefined;
-      if (key !== undefined) {
-        if (visited.has(key)) return true;
-        visited.add(key);
-      }
-      for (const ft of u.fields.values()) {
-        if (!allEntitiesAllowedInArea(ft, area, visited)) {
-          if (key !== undefined) visited.delete(key);
-          return false;
-        }
-      }
-      if (key !== undefined) visited.delete(key);
-      return true;
-    }
-    case 'union': {
-      const key = `union:${u.area}::${u.name}`;
-      if (visited.has(key)) return true;
-      visited.add(key);
-      for (const args of u.variants.values()) {
-        for (const arg of args) {
-          if (!allEntitiesAllowedInArea(arg, area, visited)) {
-            visited.delete(key);
-            return false;
-          }
-        }
-      }
-      visited.delete(key);
-      return true;
-    }
-    case 'option':
-    case 'set':
-    case 'list':
-      return allEntitiesAllowedInArea(u.elem, area, visited);
-    case 'result':
-      return allEntitiesAllowedInArea(u.ok, area, visited) && allEntitiesAllowedInArea(u.err, area, visited);
-    case 'map':
-      return allEntitiesAllowedInArea(u.key, area, visited) && allEntitiesAllowedInArea(u.value, area, visited);
-  }
+export function allEntitiesAllowedInArea(t: SemType, area: AreaEnv): boolean {
+  return !someSemType(
+    t,
+    (u) => u.kind === 'entity' && u.area !== area.areaName && !area.transitiveReadsAreas.has(u.area),
+    { unwrap: true },
+  );
 }
 
 export function callableContainsEntityType(entry: CallableEntry): boolean {
@@ -79,38 +31,22 @@ export function detectReadsCycles(
   readsEdges: Map<string, Set<string>>,
   diags: Diagnostic[],
 ): void {
-  const state = new Map<string, 0 | 1 | 2>();
-  const reported = new Set<string>();
-  const dfs = (name: string, stack: string[]) => {
-    const st = state.get(name) ?? 0;
-    if (st === 2) return;
-    if (st === 1) {
-      if (!reported.has(name)) {
-        reported.add(name);
-        const area = areas.get(name)!;
-        const idx = stack.indexOf(name);
-        const cycle = [...stack.slice(idx), name].join(' -> ');
-        const readsClause = area.header.clauses.find((c) => c.kind === 'reads');
-        addDiag(
-          diags,
-          'E229',
-          area.file,
-          readsClause?.span ?? area.header.name.span,
-          `Circular "reads" dependency detected: ${cycle}.`,
-          { area: area.areaName },
-        );
-      }
-      return;
-    }
-    state.set(name, 1);
-    stack.push(name);
-    for (const dep of readsEdges.get(name) ?? []) {
-      dfs(dep, stack);
-    }
-    stack.pop();
-    state.set(name, 2);
-  };
-  for (const name of areas.keys()) dfs(name, []);
+  topoSortDag(
+    areas.keys(),
+    (name) => readsEdges.get(name) ?? [],
+    (cycle, name) => {
+      const area = areas.get(name)!;
+      const readsClause = area.header.clauses.find((c) => c.kind === 'reads');
+      addDiag(
+        diags,
+        'E229',
+        area.file,
+        readsClause?.span ?? area.header.name.span,
+        `Circular "reads" dependency detected: ${cycle.join(' -> ')}.`,
+        { area: area.areaName },
+      );
+    },
+  );
 }
 
 export function checkCrossAreaQualifiedTypeRefs(

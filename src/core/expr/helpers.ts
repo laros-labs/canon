@@ -9,6 +9,24 @@ import {
 import { lub, unwrapType, type SemType, type StringAlphabet } from '../types.ts';
 import { containsTypeParam } from '../resolver/generics.ts';
 import type { CheckContext } from './context.ts';
+import { diag, type SynthOps } from './context.ts';
+
+/** Verifies exact argument count for a built-in call, synthesizing arguments and emitting `E205` on mismatch. */
+export function requireBuiltinArity(
+  name: string,
+  args: readonly Expr[],
+  expected: number,
+  span: Span,
+  ctx: CheckContext,
+  ops: SynthOps,
+): boolean {
+  if (args.length !== expected) {
+    diag(ctx, 'E205', span, `"${name}" expects ${expected} argument(s), got ${args.length}.`);
+    for (const a of args) ops.synthExpr(a, ctx);
+    return false;
+  }
+  return true;
+}
 
 export function matchesAlphabet(value: string, alphabet: StringAlphabet): boolean {
   switch (alphabet) {

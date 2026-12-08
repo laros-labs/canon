@@ -5,6 +5,7 @@ import { addDiag, lookupCallable, type AreaEnv, type CallableEntry, type Program
 import { checkExpr, checkOutcome, checkPattern, makeBaseContext, narrowCondition, synthExpr } from '../expr.ts';
 import { callableEntitiesAllowedInArea } from './cross-area.ts';
 import { withTypeParams } from './generics.ts';
+import { topoSortDag } from './topo.ts';
 
 function localCallableName(qname: QualifiedName, area: AreaEnv): string | null {
   const segs = qname.segments;
@@ -55,33 +56,16 @@ function topoSortCallables(
   area: AreaEnv,
   diags: Diagnostic[],
 ): string[] {
-  const state = new Map<string, 0 | 1 | 2>();
-  const topoOrder: string[] = [];
-  const reportedCycle = new Set<string>();
-  const dfs = (name: string, stack: string[]) => {
-    const st = state.get(name) ?? 0;
-    if (st === 2) return;
-    if (st === 1) {
-      if (!reportedCycle.has(name)) {
-        reportedCycle.add(name);
-        const entry = area.callables.get(name);
-        if (entry !== undefined) {
-          const idx = stack.indexOf(name);
-          const cycle = [...stack.slice(idx), name].join(' -> ');
-          addDiag(diags, 'E210', area.file, entry.span, `Recursive ${kindLabel} call cycle: ${cycle}.`, { area: area.areaName });
-        }
+  return topoSortDag(
+    names,
+    (name) => edges.get(name) ?? [],
+    (cycle, name) => {
+      const entry = area.callables.get(name);
+      if (entry !== undefined) {
+        addDiag(diags, 'E210', area.file, entry.span, `Recursive ${kindLabel} call cycle: ${cycle.join(' -> ')}.`, { area: area.areaName });
       }
-      return;
-    }
-    state.set(name, 1);
-    stack.push(name);
-    for (const dep of edges.get(name) ?? []) dfs(dep, stack);
-    stack.pop();
-    state.set(name, 2);
-    topoOrder.push(name);
-  };
-  for (const name of names) dfs(name, []);
-  return topoOrder;
+    },
+  );
 }
 
 export function checkAreaRulesAndPurity(area: AreaEnv, program: ProgramEnv, diags: Diagnostic[]): void {

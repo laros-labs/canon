@@ -153,18 +153,27 @@ function parseLabeledNot(p: ParserCursor, allowBrace: boolean): Expr {
   return parseNot(p, allowBrace);
 }
 
-function parseNot(p: ParserCursor, allowBrace: boolean): Expr {
-  if (p.matchKw('not')) {
+function parsePrefixUnary(
+  p: ParserCursor,
+  op: 'not' | '-',
+  matchOp: () => boolean,
+  next: () => Expr,
+): Expr {
+  if (matchOp()) {
     const start = p.prev().span.start;
-    const operand = parseNot(p, allowBrace);
+    const operand = parsePrefixUnary(p, op, matchOp, next);
     return {
       kind: 'unary',
-      op: 'not',
+      op,
       operand,
       span: makeSpan(start, operand.span.end),
     };
   }
-  return parseCmp(p, allowBrace);
+  return next();
+}
+
+function parseNot(p: ParserCursor, allowBrace: boolean): Expr {
+  return parsePrefixUnary(p, 'not', () => p.matchKw('not'), () => parseCmp(p, allowBrace));
 }
 
 function parseCmp(p: ParserCursor, allowBrace: boolean): Expr {
@@ -248,17 +257,7 @@ function parseMul(p: ParserCursor, allowBrace: boolean): Expr {
 }
 
 function parseUnary(p: ParserCursor, allowBrace: boolean): Expr {
-  if (p.matchPunct('-')) {
-    const start = p.prev().span.start;
-    const operand = parseUnary(p, allowBrace);
-    return {
-      kind: 'unary',
-      op: '-',
-      operand,
-      span: makeSpan(start, operand.span.end),
-    };
-  }
-  return parsePostfix(p, allowBrace);
+  return parsePrefixUnary(p, '-', () => p.matchPunct('-'), () => parsePostfix(p, allowBrace));
 }
 
 function parsePostfix(p: ParserCursor, allowBrace: boolean): Expr {

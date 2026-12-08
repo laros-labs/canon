@@ -61,6 +61,51 @@ export function parseChooseExpr(p: ParserCursor): ChooseExpr {
   };
 }
 
+function parseCallableBlockStmts(
+  p: ParserCursor,
+  kindLabel: string,
+  ownerName: string,
+  handlers: {
+    readonly onLet?: (stmt: ActionLetStmt) => void;
+    readonly onRefuse?: (clause: RefuseClause) => void;
+    readonly onCheck?: (cc: CheckCallStmt) => void;
+    readonly onEffect?: (eff: EffectStmt) => void;
+  },
+  invalidPhaseStmts: InvalidPhaseStmt[],
+): ReturnType<ParserCursor['expectPunct']>['span']['end'] {
+  p.expectPunct('{');
+  while (!p.atPunct('}') && !p.atEof()) {
+    const before = p.pos;
+    if (p.matchKw('let')) {
+      const stmt = parsePreEffectLet(p, p.prev().span.start);
+      if (handlers.onLet !== undefined) handlers.onLet(stmt);
+      else invalidPhaseStmts.push({ kind: 'pre_effect', message: `"${kindLabel}" "${ownerName}" cannot contain "let" bindings.`, span: stmt.span });
+    } else if (p.matchKw('refuse')) {
+      const clause = parsePreEffectRefuse(p, p.prev().span.start);
+      if (handlers.onRefuse !== undefined) handlers.onRefuse(clause);
+      else invalidPhaseStmts.push({ kind: 'pre_effect', message: `"${kindLabel}" "${ownerName}" cannot contain "refuse" clauses.`, span: clause.span });
+    } else if (p.matchKw('check')) {
+      const cc = parseCheckCallStmt(p, p.prev().span.start);
+      if (handlers.onCheck !== undefined) handlers.onCheck(cc);
+      else invalidPhaseStmts.push({ kind: 'pre_effect', message: `"${kindLabel}" "${ownerName}" cannot contain "check" calls.`, span: cc.span });
+    } else if (p.matchKw('requires')) {
+      const expr = parseExpr(p, true);
+      invalidPhaseStmts.push({ kind: 'requires', message: `"${kindLabel}" "${ownerName}" cannot contain "requires" clauses.`, span: expr.span });
+    } else if (p.matchKw('return')) {
+      const expr = parseExpr(p, true);
+      invalidPhaseStmts.push({ kind: 'return', message: `"${kindLabel}" "${ownerName}" cannot contain "return" statements.`, span: expr.span });
+    } else {
+      const eff = parseEffectStmt(p);
+      if (eff !== null) {
+        if (handlers.onEffect !== undefined) handlers.onEffect(eff);
+        else invalidPhaseStmts.push({ kind: 'effect', message: `"${kindLabel}" "${ownerName}" cannot perform state mutations or effects.`, span: eff.span });
+      }
+    }
+    if (p.pos === before && !p.atEof()) p.advance();
+  }
+  return p.expectPunct('}').span.end;
+}
+
 export function parseCheckDecl(p: ParserCursor): CheckDecl {
   const start = p.expectKw('check').span.start;
   const name = p.expectIdent('snake', 'Check name');
@@ -70,56 +115,26 @@ export function parseCheckDecl(p: ParserCursor): CheckDecl {
   p.expectPunct('!');
   const errorType = parseTypeExpr(p);
   const becauseRes = p.expectBecause();
-  p.expectPunct('{');
 
   const preEffects: PreEffectStmt[] = [];
   const invalidPhaseStmts: InvalidPhaseStmt[] = [];
+  const end = parseCallableBlockStmts(
+    p,
+    'check',
+    name.name,
+    {
+      onLet: (stmt) => {
+        if (stmt.value.kind === 'CreateExpr' || stmt.value.kind === 'CreateEachExpr' || stmt.value.kind === 'ChooseExpr') {
+          invalidPhaseStmts.push({ kind: 'alloc_let', message: `"check" "${name.name}" cannot use create, create_each, or choose.`, span: stmt.span });
+        }
+        preEffects.push({ kind: 'let', stmt, span: stmt.span });
+      },
+      onRefuse: (clause) => preEffects.push({ kind: 'refuse', clause, span: clause.span }),
+      onCheck: (cc) => preEffects.push(cc),
+    },
+    invalidPhaseStmts,
+  );
 
-  while (!p.atPunct('}') && !p.atEof()) {
-    const before = p.pos;
-    if (p.matchKw('let')) {
-      const stmt = parsePreEffectLet(p, p.prev().span.start);
-      if (stmt.value.kind === 'CreateExpr' || stmt.value.kind === 'CreateEachExpr' || stmt.value.kind === 'ChooseExpr') {
-        invalidPhaseStmts.push({
-          kind: 'alloc_let',
-          message: `"check" "${name.name}" cannot use create, create_each, or choose.`,
-          span: stmt.span,
-        });
-      }
-      preEffects.push({ kind: 'let', stmt, span: stmt.span });
-    } else if (p.matchKw('refuse')) {
-      const clause = parsePreEffectRefuse(p, p.prev().span.start);
-      preEffects.push({ kind: 'refuse', clause, span: clause.span });
-    } else if (p.matchKw('check')) {
-      preEffects.push(parseCheckCallStmt(p, p.prev().span.start));
-    } else if (p.matchKw('requires')) {
-      const expr = parseExpr(p, true);
-      invalidPhaseStmts.push({
-        kind: 'requires',
-        message: `"check" "${name.name}" cannot contain "requires" clauses.`,
-        span: expr.span,
-      });
-    } else if (p.matchKw('return')) {
-      const expr = parseExpr(p, true);
-      invalidPhaseStmts.push({
-        kind: 'return',
-        message: `"check" "${name.name}" cannot contain "return" statements.`,
-        span: expr.span,
-      });
-    } else {
-      const eff = parseEffectStmt(p);
-      if (eff !== null) {
-        invalidPhaseStmts.push({
-          kind: 'effect',
-          message: `"check" "${name.name}" cannot perform state mutations or effects.`,
-          span: eff.span,
-        });
-      }
-    }
-    if (p.pos === before && !p.atEof()) p.advance();
-  }
-
-  const end = p.expectPunct('}').span.end;
   return {
     kind: 'CheckDecl',
     name,
@@ -142,56 +157,17 @@ export function parseEffectDecl(p: ParserCursor): EffectDecl {
   const params = p.atPunct(')') ? [] : parseParamList(p);
   p.expectPunct(')');
   const becauseRes = p.expectBecause();
-  p.expectPunct('{');
 
   const effects: EffectStmt[] = [];
   const invalidPhaseStmts: InvalidPhaseStmt[] = [];
+  const end = parseCallableBlockStmts(
+    p,
+    'effect',
+    name.name,
+    { onEffect: (eff) => effects.push(eff) },
+    invalidPhaseStmts,
+  );
 
-  while (!p.atPunct('}') && !p.atEof()) {
-    const before = p.pos;
-    if (p.matchKw('requires')) {
-      const expr = parseExpr(p, true);
-      invalidPhaseStmts.push({
-        kind: 'requires',
-        message: `"effect" "${name.name}" cannot contain "requires" clauses.`,
-        span: expr.span,
-      });
-    } else if (p.matchKw('let')) {
-      const stmt: ActionLetStmt = parsePreEffectLet(p, p.prev().span.start);
-      invalidPhaseStmts.push({
-        kind: 'pre_effect',
-        message: `"effect" "${name.name}" cannot contain "let" bindings.`,
-        span: stmt.span,
-      });
-    } else if (p.matchKw('refuse')) {
-      const clause: RefuseClause = parsePreEffectRefuse(p, p.prev().span.start);
-      invalidPhaseStmts.push({
-        kind: 'pre_effect',
-        message: `"effect" "${name.name}" cannot contain "refuse" clauses.`,
-        span: clause.span,
-      });
-    } else if (p.matchKw('check')) {
-      const cc: CheckCallStmt = parseCheckCallStmt(p, p.prev().span.start);
-      invalidPhaseStmts.push({
-        kind: 'pre_effect',
-        message: `"effect" "${name.name}" cannot contain "check" calls.`,
-        span: cc.span,
-      });
-    } else if (p.matchKw('return')) {
-      const expr = parseExpr(p, true);
-      invalidPhaseStmts.push({
-        kind: 'return',
-        message: `"effect" "${name.name}" cannot contain "return" statements.`,
-        span: expr.span,
-      });
-    } else {
-      const eff = parseEffectStmt(p);
-      if (eff !== null) effects.push(eff);
-    }
-    if (p.pos === before && !p.atEof()) p.advance();
-  }
-
-  const end = p.expectPunct('}').span.end;
   return {
     kind: 'EffectDecl',
     name,

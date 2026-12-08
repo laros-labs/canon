@@ -108,6 +108,18 @@ export function checkRuleDecl(
   });
 }
 
+function checkBoolDecl(
+  decl: AssumeDecl | InvariantDecl,
+  mode: 'assume' | 'invariant',
+  area: AreaEnv,
+  program: ProgramEnv,
+  diags: Diagnostic[],
+  onMatchExpr: OnMatchExpr,
+): void {
+  const ctx = makeBaseContext(area, program, diags, mode, { onMatchExpr });
+  checkExpr(decl.expr, { kind: 'bool' }, ctx);
+}
+
 export function checkAssumeDecl(
   decl: AssumeDecl,
   area: AreaEnv,
@@ -115,8 +127,7 @@ export function checkAssumeDecl(
   diags: Diagnostic[],
   onMatchExpr: OnMatchExpr,
 ): void {
-  const ctx = makeBaseContext(area, program, diags, 'assume', { onMatchExpr });
-  checkExpr(decl.expr, { kind: 'bool' }, ctx);
+  checkBoolDecl(decl, 'assume', area, program, diags, onMatchExpr);
 }
 
 export function checkInvariantDecl(
@@ -126,6 +137,5 @@ export function checkInvariantDecl(
   diags: Diagnostic[],
   onMatchExpr: OnMatchExpr,
 ): void {
-  const ctx = makeBaseContext(area, program, diags, 'invariant', { onMatchExpr });
-  checkExpr(decl.expr, { kind: 'bool' }, ctx);
+  checkBoolDecl(decl, 'invariant', area, program, diags, onMatchExpr);
 }

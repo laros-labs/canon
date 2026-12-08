@@ -11,14 +11,10 @@ import {
   synthExpr,
   type CheckContext,
 } from '../expr.ts';
-import { containsNeverType, formatSemType, isSubtype, lub, unwrapType, type SemType } from '../types.ts';
+import { callableOutcomeType, containsNeverType, formatSemType, isSubtype, lub, unwrapType, type SemType } from '../types.ts';
 import type { OnMatchExpr } from './shared.ts';
 
 type TaggedCallable = Extract<CallableEntry, { kind: 'action' | 'query' }>;
-
-function callableOutcomeType(c: TaggedCallable): SemType {
-  return c.errorType.kind !== 'never' ? { kind: 'result', ok: c.returnType, err: c.errorType } : c.returnType;
-}
 
 export function checkLawDecl(
   decl: LawDecl,

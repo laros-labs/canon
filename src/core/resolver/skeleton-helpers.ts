@@ -57,57 +57,44 @@ export function collectUniqueTags(
 
 /** Creates area type and callable registration helpers with built-in/duplicate checks. */
 export function createSkeletonRegistrars(area: AreaEnv, diags: Diagnostic[]) {
-  const addType = (name: string, entry: TypeDeclEntry) => {
-    if (BUILTIN_TYPE_NAMES.has(name)) {
+  const registerEntry = <T extends { readonly span: TypeDeclEntry['span'] }>(
+    table: Map<string, T>,
+    reservedBuiltins: ReadonlySet<string>,
+    shadowPrefix: string,
+    shadowTarget: string,
+    dupLabel: string,
+    name: string,
+    entry: T,
+  ): boolean => {
+    if (reservedBuiltins.has(name)) {
       addDiag(
         diags,
         'E203',
         area.file,
         entry.span,
-        `Declaration "${name}" shadows built-in type "${name}".`,
+        `${shadowPrefix} "${name}" shadows built-in ${shadowTarget} "${name}".`,
         { area: area.areaName },
       );
     }
-    if (area.types.has(name)) {
+    if (table.has(name)) {
       addDiag(
         diags,
         'E202',
         area.file,
         entry.span,
-        `Duplicate type declaration "${name}" in area "${area.areaName}".`,
+        `Duplicate ${dupLabel} "${name}" in area "${area.areaName}".`,
         { area: area.areaName },
       );
       return false;
     }
-    area.types.set(name, entry);
+    table.set(name, entry);
     return true;
   };
 
-  const addCallable = (name: string, entry: CallableEntry) => {
-    if (BUILTIN_FUNCTION_NAMES.has(name)) {
-      addDiag(
-        diags,
-        'E203',
-        area.file,
-        entry.span,
-        `Callable "${name}" shadows built-in function "${name}".`,
-        { area: area.areaName },
-      );
-    }
-    if (area.callables.has(name)) {
-      addDiag(
-        diags,
-        'E202',
-        area.file,
-        entry.span,
-        `Duplicate callable declaration "${name}" in area "${area.areaName}".`,
-        { area: area.areaName },
-      );
-      return false;
-    }
-    area.callables.set(name, entry);
-    return true;
+  return {
+    addType: (name: string, entry: TypeDeclEntry) =>
+      registerEntry(area.types, BUILTIN_TYPE_NAMES, 'Declaration', 'type', 'type declaration', name, entry),
+    addCallable: (name: string, entry: CallableEntry) =>
+      registerEntry(area.callables, BUILTIN_FUNCTION_NAMES, 'Callable', 'function', 'callable declaration', name, entry),
   };
-
-  return { addType, addCallable };
 }

@@ -2,7 +2,7 @@ import type { Expr } from '../ast.ts';
 import type { Span } from '../diagnostics.ts';
 import { formatSemType, lub, unwrapType, type SemType } from '../types.ts';
 import { diag, type CheckContext, type SynthOps } from './context.ts';
-import { isEmptyOrAmbiguousExpr } from './helpers.ts';
+import { isEmptyOrAmbiguousExpr, requireBuiltinArity } from './helpers.ts';
 
 function isIntOrDuration(t: SemType): 'int' | 'duration' | null {
   const u = unwrapType(t);
@@ -19,14 +19,7 @@ export function checkV06Builtin(
   ops: SynthOps,
   expectedHint?: SemType,
 ): SemType | undefined {
-  const requireArity = (n: number): boolean => {
-    if (args.length !== n) {
-      diag(ctx, 'E205', span, `"${name}" expects ${n} argument(s), got ${args.length}.`);
-      for (const a of args) ops.synthExpr(a, ctx);
-      return false;
-    }
-    return true;
-  };
+  const requireArity = (n: number): boolean => requireBuiltinArity(name, args, n, span, ctx, ops);
   const hintUnwrapped = expectedHint !== undefined ? unwrapType(expectedHint) : undefined;
 
   switch (name) {

@@ -9,7 +9,7 @@ import { getOrLowerArea } from '../ir/lower.ts';
 import { lowerExpr } from '../ir/lower-expr.ts';
 import type { IrArea, IrExpr } from '../ir/types.ts';
 import { visitIrExpr } from '../ir/visit.ts';
-import { unwrapType, type SemType } from '../types.ts';
+import { forEachSemType, unwrapType, type SemType } from '../types.ts';
 import { makeStateReaderHooks, type RuntimeState } from './types.ts';
 
 export interface IrAssumeEntry {
@@ -54,44 +54,14 @@ function collectAtomAreasFromType(
   t: SemType,
   localAreaName: string,
   outAreas: Set<string>,
-  visited: Set<SemType> = new Set(),
 ): void {
-  if (visited.has(t)) return;
-  visited.add(t);
-  switch (t.kind) {
-    case 'atom':
-      if (t.area !== localAreaName) outAreas.add(t.area);
-      return;
-    case 'refined_alias':
-      collectAtomAreasFromType(t.base, localAreaName, outAreas, visited);
-      return;
-    case 'option':
-    case 'list':
-    case 'set':
-      collectAtomAreasFromType(t.elem, localAreaName, outAreas, visited);
-      return;
-    case 'result':
-      collectAtomAreasFromType(t.ok, localAreaName, outAreas, visited);
-      collectAtomAreasFromType(t.err, localAreaName, outAreas, visited);
-      return;
-    case 'map':
-      collectAtomAreasFromType(t.key, localAreaName, outAreas, visited);
-      collectAtomAreasFromType(t.value, localAreaName, outAreas, visited);
-      return;
-    case 'record':
-      for (const ft of t.fields.values()) collectAtomAreasFromType(ft, localAreaName, outAreas, visited);
-      return;
-    case 'union':
-      for (const args of t.variants.values()) {
-        for (const at of args) collectAtomAreasFromType(at, localAreaName, outAreas, visited);
-      }
-      return;
-    case 'entity':
-      for (const fi of t.fields.values()) collectAtomAreasFromType(fi.type, localAreaName, outAreas, visited);
-      return;
-    default:
-      return;
-  }
+  forEachSemType(
+    t,
+    (n) => {
+      if (n.kind === 'atom' && n.area !== localAreaName) outAreas.add(n.area);
+    },
+    { enterEntity: true },
+  );
 }
 
 /** Lists foreign area names whose `atom` types are imported or referenced in `area`. */

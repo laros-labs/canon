@@ -15,6 +15,7 @@ import {
 import { collectAreaCrossRefs } from './resolver/cross-refs.ts';
 import { checkGenericExpandingCycles, checkRecTypes } from './resolver/generics.ts';
 import { checkAreaRulesAndPurity } from './resolver/purity.ts';
+import { topoSortDag } from './resolver/topo.ts';
 import { populateAreaSkeletons } from './resolver/skeletons.ts';
 import { resolveAreaAliases, resolveAreaTypesAndSigs } from './resolver/types.ts';
 import { resolveUses } from './resolver/uses.ts';
@@ -319,43 +320,20 @@ function topoSortAreas(
   edges: Map<string, Set<string>>,
   diags: Diagnostic[],
 ): AreaEnv[] {
-  const state = new Map<string, 0 | 1 | 2>();
-  const order: AreaEnv[] = [];
-  const reportedCycle = new Set<string>();
-
-  const dfs = (name: string, stack: string[]) => {
-    const st = state.get(name) ?? 0;
-    if (st === 2) return;
-    if (st === 1) {
-      if (!reportedCycle.has(name)) {
-        reportedCycle.add(name);
-        const area = areas.get(name)!;
-        const idx = stack.indexOf(name);
-        const cycle = [...stack.slice(idx), name].join(' -> ');
-        addDiag(
-          diags,
-          'E504',
-          area.file,
-          area.header.name.span,
-          `Circular area import dependency detected: ${cycle}.`,
-          { area: area.areaName },
-        );
-      }
-      return;
-    }
-    state.set(name, 1);
-    stack.push(name);
-    for (const dep of edges.get(name) ?? []) {
-      dfs(dep, stack);
-    }
-    stack.pop();
-    state.set(name, 2);
-    const a = areas.get(name);
-    if (a !== undefined) order.push(a);
-  };
-
-  for (const name of areas.keys()) {
-    dfs(name, []);
-  }
-  return order;
+  const names = topoSortDag(
+    areas.keys(),
+    (name) => edges.get(name) ?? [],
+    (cycle, name) => {
+      const area = areas.get(name)!;
+      addDiag(
+        diags,
+        'E504',
+        area.file,
+        area.header.name.span,
+        `Circular area import dependency detected: ${cycle.join(' -> ')}.`,
+        { area: area.areaName },
+      );
+    },
+  );
+  return names.map((name) => areas.get(name)!).filter((a) => a !== undefined);
 }

@@ -220,13 +220,36 @@ export function parseGridDecl(p: ParserCursor): GridDecl {
   };
 }
 
-export function parseAssumeDecl(p: ParserCursor): AssumeDecl {
-  const start = p.expectKw('assume').span.start;
-  const name = p.expectIdent('snake', 'Assume name');
+function parseConstraintBody(
+  p: ParserCursor,
+  kw: 'assume' | 'invariant',
+  label: string,
+  allowInductive: boolean,
+): {
+  readonly start: ReturnType<ParserCursor['expectKw']>['span']['start'];
+  readonly name: IdentNode;
+  readonly inductive: boolean;
+  readonly becauseRes: ReturnType<ParserCursor['expectBecause']>;
+  readonly expr: ReturnType<typeof parseExpr>;
+  readonly end: ReturnType<ParserCursor['expectPunct']>['span']['end'];
+} {
+  const start = p.expectKw(kw).span.start;
+  const name = p.expectIdent('snake', label);
+  let inductive = false;
+  if (allowInductive && p.matchPunct('[')) {
+    p.expectKw('inductive');
+    p.expectPunct(']');
+    inductive = true;
+  }
   const becauseRes = p.expectBecause();
   p.expectPunct('{');
   const expr = parseExpr(p, true);
   const end = p.expectPunct('}').span.end;
+  return { start, name, inductive, becauseRes, expr, end };
+}
+
+export function parseAssumeDecl(p: ParserCursor): AssumeDecl {
+  const { start, name, becauseRes, expr, end } = parseConstraintBody(p, 'assume', 'Assume name', false);
   return {
     kind: 'AssumeDecl',
     name,
@@ -240,18 +263,7 @@ export function parseAssumeDecl(p: ParserCursor): AssumeDecl {
 }
 
 export function parseInvariantDecl(p: ParserCursor): InvariantDecl {
-  const start = p.expectKw('invariant').span.start;
-  const name = p.expectIdent('snake', 'Invariant name');
-  let inductive = false;
-  if (p.matchPunct('[')) {
-    p.expectKw('inductive');
-    p.expectPunct(']');
-    inductive = true;
-  }
-  const becauseRes = p.expectBecause();
-  p.expectPunct('{');
-  const expr = parseExpr(p, true);
-  const end = p.expectPunct('}').span.end;
+  const { start, name, inductive, becauseRes, expr, end } = parseConstraintBody(p, 'invariant', 'Invariant name', true);
   return {
     kind: 'InvariantDecl',
     name,

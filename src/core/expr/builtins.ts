@@ -13,7 +13,7 @@ import {
   type CheckContext,
   type SynthOps,
 } from './context.ts';
-import { findFreeOuterLocal } from './helpers.ts';
+import { findFreeOuterLocal, requireBuiltinArity } from './helpers.ts';
 
 export function checkBuiltinOrCall(
   name: string,
@@ -26,14 +26,7 @@ export function checkBuiltinOrCall(
   const stdRes = checkStdBuiltin(name, args, span, ctx, ops, expectedHint);
   if (stdRes !== undefined) return stdRes;
 
-  const requireArity = (n: number): boolean => {
-    if (args.length !== n) {
-      diag(ctx, 'E205', span, `"${name}" expects ${n} argument(s), got ${args.length}.`);
-      for (const a of args) ops.synthExpr(a, ctx);
-      return false;
-    }
-    return true;
-  };
+  const requireArity = (n: number): boolean => requireBuiltinArity(name, args, n, span, ctx, ops);
 
   switch (name) {
     case 'instances': {

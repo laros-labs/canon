@@ -1,5 +1,5 @@
 import { needsBoxedOption } from '../ir/canonical.ts';
-import { unwrapType, type SemType } from '../types.ts';
+import { forEachSemType, unwrapType, type SemType } from '../types.ts';
 import type { CompileContext } from './context.ts';
 import { resolveTypeNameTS, sanitizeIdent, typeKey } from './names.ts';
 
@@ -7,40 +7,11 @@ export function collectReferencedEntityOrAtomParams(
   t: SemType,
   outEntities: Set<string>,
   outAtoms: Set<string>,
-  visited = new Set<SemType>(),
 ): void {
-  if (visited.has(t)) return;
-  visited.add(t);
-  switch (t.kind) {
-    case 'entity': outEntities.add(`${t.area}::${t.name}`); return;
-    case 'atom': outAtoms.add(`${t.area}::${t.name}`); return;
-    case 'refined_alias': collectReferencedEntityOrAtomParams(t.base, outEntities, outAtoms, visited); return;
-    case 'option':
-    case 'list':
-    case 'set':
-      collectReferencedEntityOrAtomParams(t.elem, outEntities, outAtoms, visited);
-      return;
-    case 'result':
-      collectReferencedEntityOrAtomParams(t.ok, outEntities, outAtoms, visited);
-      collectReferencedEntityOrAtomParams(t.err, outEntities, outAtoms, visited);
-      return;
-    case 'map':
-      collectReferencedEntityOrAtomParams(t.key, outEntities, outAtoms, visited);
-      collectReferencedEntityOrAtomParams(t.value, outEntities, outAtoms, visited);
-      return;
-    case 'record':
-      for (const ft of t.fields.values()) collectReferencedEntityOrAtomParams(ft, outEntities, outAtoms, visited);
-      return;
-    case 'tuple':
-      for (const el of t.elems) collectReferencedEntityOrAtomParams(el, outEntities, outAtoms, visited);
-      return;
-    case 'union':
-      for (const args of t.variants.values()) {
-        for (const at of args) collectReferencedEntityOrAtomParams(at, outEntities, outAtoms, visited);
-      }
-      return;
-    default: return;
-  }
+  forEachSemType(t, (n) => {
+    if (n.kind === 'entity') outEntities.add(`${n.area}::${n.name}`);
+    else if (n.kind === 'atom') outAtoms.add(`${n.area}::${n.name}`);
+  });
 }
 
 export function collectMandatoryEntityOrAtomParams(

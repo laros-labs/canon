@@ -174,45 +174,43 @@ export function buildNameTables(area: AreaEnv, program: ProgramEnv, irArea: IrAr
   const queriesToEmit: QueryToEmit[] = [];
   const usedFnNames = new Set<string>(RESERVED_EXPORT_NAMES);
 
-  const registerRule = (irRule: IrRule, isLocal: boolean): void => {
-    const k = callableKey(irRule.area, irRule.name);
-    if (ruleFnByKey.has(k)) return;
-    const baseFn = isLocal
-      ? `fn_${sanitizeIdent(irRule.name)}`
-      : `fn_${sanitizeIdent(irRule.area)}__${sanitizeIdent(irRule.name)}`;
-    let fnName = baseFn;
+  const allocateCallableNames = (
+    cArea: string,
+    cName: string,
+    isLocal: boolean,
+    localPrefix: string,
+    foreignSubPrefix: string,
+    exportPrefix: string,
+    isReader: boolean,
+  ): { readonly fnName: string; readonly exportedName: string | null } | null => {
+    const k = callableKey(cArea, cName);
+    if (ruleFnByKey.has(k)) return null;
+    const safeName = sanitizeIdent(cName);
+    let fnName = isLocal
+      ? `${localPrefix}${safeName}`
+      : `fn_${sanitizeIdent(cArea)}__${foreignSubPrefix}${safeName}`;
     while (usedFnNames.has(fnName)) fnName = `_${fnName}`;
     usedFnNames.add(fnName);
     ruleFnByKey.set(k, fnName);
-    isReaderByKey.set(k, irRule.purity === 'state_reader');
+    isReaderByKey.set(k, isReader);
     let exportedName: string | null = null;
     if (isLocal) {
-      let exp = sanitizeIdent(irRule.name);
+      let exp = `${exportPrefix}${safeName}`;
       while (usedFnNames.has(exp)) exp = `Spec_${exp}`;
       usedFnNames.add(exp);
       exportedName = exp;
     }
-    rulesToEmit.push({ irRule, fnName, exportedName });
+    return { fnName, exportedName };
+  };
+
+  const registerRule = (irRule: IrRule, isLocal: boolean): void => {
+    const allocated = allocateCallableNames(irRule.area, irRule.name, isLocal, 'fn_', '', '', irRule.purity === 'state_reader');
+    if (allocated !== null) rulesToEmit.push({ irRule, ...allocated });
   };
 
   const registerQuery = (irQuery: IrQuery, isLocal: boolean): void => {
-    const k = callableKey(irQuery.area, irQuery.name);
-    if (ruleFnByKey.has(k)) return;
-    let fnName = isLocal
-      ? `fn_query_${sanitizeIdent(irQuery.name)}`
-      : `fn_${sanitizeIdent(irQuery.area)}__query_${sanitizeIdent(irQuery.name)}`;
-    while (usedFnNames.has(fnName)) fnName = `_${fnName}`;
-    usedFnNames.add(fnName);
-    ruleFnByKey.set(k, fnName);
-    isReaderByKey.set(k, true);
-    let exportedName: string | null = null;
-    if (isLocal) {
-      let exp = `query_${sanitizeIdent(irQuery.name)}`;
-      while (usedFnNames.has(exp)) exp = `Spec_${exp}`;
-      usedFnNames.add(exp);
-      exportedName = exp;
-    }
-    queriesToEmit.push({ irQuery, fnName, exportedName });
+    const allocated = allocateCallableNames(irQuery.area, irQuery.name, isLocal, 'fn_query_', 'query_', 'query_', true);
+    if (allocated !== null) queriesToEmit.push({ irQuery, ...allocated });
   };
 
   for (const r of irArea.rules) registerRule(r, true);
@@ -258,22 +256,25 @@ export function buildNameTables(area: AreaEnv, program: ProgramEnv, irArea: IrAr
     }
   };
 
-  const enqueueRule = (areaName: string, fnName: string): void => {
+  const enqueueCallable = (kind: 'rule' | 'query', areaName: string, fnName: string): void => {
     const ownerArea = program.areas.get(areaName);
-    const calleeRule = ownerArea !== undefined ? getOrLowerArea(ownerArea, program).rulesByName.get(fnName) : undefined;
-    if (calleeRule !== undefined) registerRule(calleeRule, ownerArea!.areaName === area.areaName);
-  };
-  const enqueueQuery = (areaName: string, qName: string): void => {
-    const ownerArea = program.areas.get(areaName);
-    const calleeQuery = ownerArea !== undefined ? getOrLowerArea(ownerArea, program).queriesByName.get(qName) : undefined;
-    if (calleeQuery !== undefined) registerQuery(calleeQuery, ownerArea!.areaName === area.areaName);
+    if (ownerArea === undefined) return;
+    const lowered = getOrLowerArea(ownerArea, program);
+    const isLocal = ownerArea.areaName === area.areaName;
+    if (kind === 'rule') {
+      const r = lowered.rulesByName.get(fnName);
+      if (r !== undefined) registerRule(r, isLocal);
+    } else {
+      const q = lowered.queriesByName.get(fnName);
+      if (q !== undefined) registerQuery(q, isLocal);
+    }
   };
 
   const { walkExpr, walkRule, walkQuery, walkLocalArea } = createIrWalker({
     program,
     ensureType,
-    enqueueRule,
-    enqueueQuery,
+    enqueueRule: (aName, fnName) => enqueueCallable('rule', aName, fnName),
+    enqueueQuery: (aName, qName) => enqueueCallable('query', aName, qName),
   });
 
   walkLocalArea(irArea, area);

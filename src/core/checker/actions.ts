@@ -14,7 +14,7 @@ import {
   type CheckContext,
 } from '../expr.ts';
 import { formatSemType, unwrapType } from '../types.ts';
-import { checkEffectDecl, checkPreEffectsSequence } from './callables-v06.ts';
+import { checkCallableReturn, checkEffectDecl, checkPreEffectsSequence, initCallableContext } from './callables-v06.ts';
 import type { OnMatchExpr } from './shared.ts';
 
 export function checkActionDecl(
@@ -24,10 +24,10 @@ export function checkActionDecl(
   diags: Diagnostic[],
   onMatchExpr: OnMatchExpr,
 ): void {
-  const entry = area.callables.get(decl.name.name);
-  if (entry === undefined || entry.kind !== 'action') return;
-  let preCtx = makeBaseContext(area, program, diags, 'action_pre', { onMatchExpr });
-  for (const p of entry.params) preCtx.locals.set(p.name, p.type);
+  const init = initCallableContext('action', 'action_pre', decl, area, program, diags, onMatchExpr);
+  if (init === null) return;
+  const entry = init.entry;
+  let preCtx = init.ctx;
 
   for (const req of decl.requires) {
     checkExpr(req, { kind: 'bool' }, preCtx);
@@ -41,16 +41,7 @@ export function checkActionDecl(
   checkEffectList(decl.effects, effectCtx, written, new Set());
 
   const returnCtx = cloneContext(preCtx, { mode: 'action_return' });
-  if (decl.returnExpr !== undefined) {
-    if (decl.returnType === undefined) {
-      diag(returnCtx, 'E205', decl.returnExpr.span, `Action "${decl.name.name}" has a return statement without declaring a return type.`);
-      synthExpr(decl.returnExpr, returnCtx);
-    } else {
-      checkExpr(decl.returnExpr, entry.returnType, returnCtx);
-    }
-  } else if (decl.returnType !== undefined && entry.returnType.kind !== 'unit') {
-    diag(returnCtx, 'E205', decl.name.span, `Action "${decl.name.name}" declares return type ${formatSemType(entry.returnType)} but has no "return" statement.`);
-  }
+  checkCallableReturn('Action', decl, entry.returnType, returnCtx);
 }
 
 export function checkEffectDeclWithBody(

@@ -7,6 +7,7 @@ import {
 
 export * from './types-core.ts';
 export * from './types-cardinality.ts';
+export * from './type-walk.ts';
 
 export function isSubtype(sub: SemType, sup: SemType): boolean {
   if (sub.kind === 'error' || sup.kind === 'error') return true;

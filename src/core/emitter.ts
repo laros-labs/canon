@@ -1,4 +1,5 @@
 import type { AreaEnv, ProgramEnv } from './env.ts';
+import { AliasRegistry, hasValidPluginIdentity } from './plugin-registry.ts';
 
 /**
  * Per-area input passed to pluggable {@link CanonEmitter} implementations.
@@ -82,18 +83,9 @@ export function validateEmittedPath(relPath: string): void {
  * Runtime type guard verifying that an unknown value satisfies {@link CanonEmitter}.
  */
 export function isCanonEmitter(value: unknown): value is CanonEmitter {
-  if (value === null || typeof value !== 'object') return false;
-  const obj = value as Record<string, unknown>;
-  if (typeof obj.id !== 'string' || obj.id.trim().length === 0) return false;
-  if (obj.description !== undefined && typeof obj.description !== 'string') return false;
-  if (obj.aliases !== undefined) {
-    if (!Array.isArray(obj.aliases)) return false;
-    for (const a of obj.aliases) {
-      if (typeof a !== 'string' || a.trim().length === 0) return false;
-    }
-  }
-  const hasArea = typeof obj.emitArea === 'function';
-  const hasProgram = typeof obj.emitProgram === 'function';
+  if (!hasValidPluginIdentity(value)) return false;
+  const hasArea = typeof value.emitArea === 'function';
+  const hasProgram = typeof value.emitProgram === 'function';
   return hasArea || hasProgram;
 }
 
@@ -101,73 +93,34 @@ export function isCanonEmitter(value: unknown): value is CanonEmitter {
  * Registry of named {@link CanonEmitter} targets and their aliases.
  */
 export class EmitterRegistry {
-  private readonly emittersById = new Map<string, CanonEmitter>();
-  private readonly aliasToId = new Map<string, string>();
+  private readonly inner = new AliasRegistry<CanonEmitter>({
+    kindLabel: 'Emitter',
+    duplicateNoun: 'target',
+    invalidMessage:
+      'Invalid CanonEmitter: expected non-empty string "id" and at least one of emitArea or emitProgram.',
+    isValid: isCanonEmitter,
+  });
 
   register(emitter: CanonEmitter, options?: { readonly override?: boolean }): this {
-    if (!isCanonEmitter(emitter)) {
-      throw new Error(
-        'Invalid CanonEmitter: expected non-empty string "id" and at least one of emitArea or emitProgram.',
-      );
-    }
-    const override = options?.override === true;
-    const id = emitter.id;
-    const aliases = [...new Set(emitter.aliases ?? [])].filter((a) => a !== id);
-
-    const aliasOwner = this.aliasToId.get(id);
-    if (aliasOwner !== undefined) {
-      throw new Error(
-        `Emitter id "${id}" conflicts with existing alias for target "${aliasOwner}".`,
-      );
-    }
-    if (!override && this.emittersById.has(id)) {
-      throw new Error(`Emitter target "${id}" is already registered.`);
-    }
-
-    for (const alias of aliases) {
-      const existingOwner = this.emittersById.has(alias)
-        ? alias
-        : this.aliasToId.get(alias);
-      if (existingOwner !== undefined && (!override || existingOwner !== id)) {
-        throw new Error(
-          `Emitter alias "${alias}" for "${id}" conflicts with existing target "${existingOwner}".`,
-        );
-      }
-    }
-
-    if (override && this.emittersById.has(id)) {
-      for (const [alias, owner] of [...this.aliasToId.entries()]) {
-        if (owner === id) this.aliasToId.delete(alias);
-      }
-    }
-
-    this.emittersById.set(id, emitter);
-    for (const alias of aliases) {
-      this.aliasToId.set(alias, id);
-    }
+    this.inner.register(emitter, options);
     return this;
   }
 
   get(idOrAlias: string): CanonEmitter | undefined {
-    const direct = this.emittersById.get(idOrAlias);
-    if (direct !== undefined) return direct;
-    const mapped = this.aliasToId.get(idOrAlias);
-    return mapped !== undefined ? this.emittersById.get(mapped) : undefined;
+    return this.inner.get(idOrAlias);
   }
 
   has(idOrAlias: string): boolean {
-    return this.get(idOrAlias) !== undefined;
+    return this.inner.has(idOrAlias);
   }
 
   list(): readonly CanonEmitter[] {
-    return [...this.emittersById.values()];
+    return this.inner.list();
   }
 
   clone(): EmitterRegistry {
     const copy = new EmitterRegistry();
-    for (const emitter of this.emittersById.values()) {
-      copy.register(emitter);
-    }
+    this.inner.copyInto(copy.inner);
     return copy;
   }
 }
