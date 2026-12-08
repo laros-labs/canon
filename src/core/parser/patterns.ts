@@ -118,6 +118,19 @@ export function parsePatternAtom(p: ParserCursor, inGrid: boolean): PatternAtom 
     const end = p.expectPunct(')').span.end;
     return { kind: 'err', inner, span: makeSpan(start, end) };
   }
+  if (p.matchKw('tuple')) {
+    p.expectPunct('(');
+    const elements = p.parseDelimited(')', () => parsePattern(p, inGrid), {
+      trailingComma: false,
+      allowEmpty: false,
+      emptyMessage: 'Tuple pattern requires at least 2 elements.',
+    });
+    const end = p.expectPunct(')').span.end;
+    if (elements.length < 2) {
+      p.errorAt('E101', makeSpan(start, end), 'Tuple pattern "tuple(p1, p2, ...)" requires at least 2 elements.');
+    }
+    return { kind: 'tuple', elements, span: makeSpan(start, end) };
+  }
   if (p.matchPunct('{')) {
     const items = p.parseDelimited('}', () => p.expectIdent('snake', 'Set pattern member'), {
       trailingComma: false,

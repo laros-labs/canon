@@ -40,6 +40,7 @@ max_parallel_slots = 4
 [verification.adapters.postgres]
 fc_runs = 50
 fc_max_steps = 10
+concurrency_trials = 5
 
 [boundaries]
 siblings_isolated = ["packages/packs/"]
@@ -75,7 +76,7 @@ max_hook_output_lines = 30
     });
     expect(cfg.verification.default_bound).toBe(4);
     expect(cfg.verification.alloy_solver).toBe('minisat');
-    expect(cfg.verification.adapters.postgres).toEqual({ fc_runs: 50, fc_max_steps: 10 });
+    expect(cfg.verification.adapters.postgres).toEqual({ fc_runs: 50, fc_max_steps: 10, concurrency_trials: 5 });
     expect(cfg.boundaries.siblings_isolated).toEqual(['packages/packs/']);
     expect(cfg.boundaries.only_in).toEqual([
       { packages: ['@anthropic-ai/*'], folders: ['src/core/security/egress/'] },

@@ -7,15 +7,22 @@ export type SemEntityField = {
   readonly type: SemType;
 };
 
+export type LatticeSemType = Extract<SemType, { kind: 'lattice' }>;
+
 export type SemType =
   | { readonly kind: 'error' }
   | { readonly kind: 'never' }
   | { readonly kind: 'unit' }
   | { readonly kind: 'bool' }
   | { readonly kind: 'int' }
+  | { readonly kind: 'timestamp' }
+  | { readonly kind: 'duration' }
   | { readonly kind: 'string' }
   | { readonly kind: 'state' }
   | { readonly kind: 'any_result' }
+  | { readonly kind: 'type_param'; readonly name: string }
+  | { readonly kind: 'opaque'; readonly area: string; readonly name: string }
+  | { readonly kind: 'tuple'; readonly elems: readonly SemType[] }
   | {
       readonly kind: 'enum';
       readonly area: string;
@@ -36,6 +43,12 @@ export type SemType =
       readonly area: string;
       readonly name: string;
       readonly members: readonly string[];
+      readonly isPartial?: boolean;
+      readonly bottomOrdinal?: number;
+      readonly topOrdinal?: number;
+      readonly leqMatrix?: readonly (readonly boolean[])[];
+      readonly joinMatrix?: readonly (readonly number[])[];
+      readonly meetMatrix?: readonly (readonly number[])[];
     }
   | {
       readonly kind: 'refined';
@@ -55,12 +68,22 @@ export type SemType =
       readonly kind: 'record';
       readonly area?: string;
       readonly name?: string;
+      readonly displayName?: string;
+      readonly genericBaseName?: string;
+      readonly typeArgs?: readonly SemType[];
+      readonly isRec?: boolean;
+      readonly maxDepth?: number;
       readonly fields: ReadonlyMap<string, SemType>;
     }
   | {
       readonly kind: 'union';
       readonly area: string;
       readonly name: string;
+      readonly displayName?: string;
+      readonly genericBaseName?: string;
+      readonly typeArgs?: readonly SemType[];
+      readonly isRec?: boolean;
+      readonly maxDepth?: number;
       readonly variants: ReadonlyMap<string, readonly SemType[]>;
     }
   | {
@@ -89,13 +112,19 @@ export const GRID_MAX_CARDINALITY = 16_384;
 export const GRID_SET_ELEM_MAX_CARDINALITY = 12;
 
 export const BUILTIN_TYPE_NAMES: ReadonlySet<string> = new Set([
-  'Unit', 'Bool', 'Int', 'String', 'Option', 'Result', 'Set', 'List', 'Map', 'AnyResult',
+  'Unit', 'Bool', 'Int', 'Timestamp', 'Duration', 'String', 'Option', 'Result', 'Set', 'List', 'Map', 'AnyResult',
 ]);
 
 export const BUILTIN_FUNCTION_NAMES: ReadonlySet<string> = new Set([
-  'bottom', 'top', 'min', 'max', 'min_of', 'max_of',
-  'size', 'is_empty', 'len', 'contains', 'concat',
-  'get', 'put', 'remove', 'keys', 'unwrap_or', 'is_ok', 'is_err',
+  'bottom', 'top', 'join', 'meet', 'join_of', 'meet_of',
+  'min', 'max', 'min_of', 'max_of',
+  'closure', 'closure_inclusive',
+  'size', 'count', 'is_empty', 'union_all', 'disjoint', 'subset_of', 'to_set', 'to_list', 'sum',
+  'len', 'first', 'last', 'nth', 'slice', 'flatten', 'contains', 'starts_with', 'ends_with',
+  'concat', 'concat_str', 'trim', 'lower_ascii', 'upper_ascii',
+  'timestamp_of', 'duration_of', 'ticks_of',
+  'get', 'put', 'remove', 'keys', 'values', 'entries',
+  'unwrap_or', 'is_ok', 'is_err',
   'instances', 'live', 'at', 'next', 'once', 'historically', 'unchanged',
   'map_empty', 'map_of', 'some', 'ok', 'err',
 ]);
@@ -115,45 +144,39 @@ export function unwrapType(t: SemType): SemType {
 
 export function formatSemType(t: SemType): string {
   switch (t.kind) {
-    case 'error':
-      return '<error>';
-    case 'never':
-      return '<never>';
-    case 'unit':
-      return 'Unit';
-    case 'bool':
-      return 'Bool';
-    case 'int':
-      return 'Int';
-    case 'string':
-      return 'String';
-    case 'state':
-      return 'state';
-    case 'any_result':
-      return 'AnyResult';
+    case 'error': return '<error>';
+    case 'never': return '<never>';
+    case 'unit': return 'Unit';
+    case 'bool': return 'Bool';
+    case 'int': return 'Int';
+    case 'timestamp': return 'Timestamp';
+    case 'duration': return 'Duration';
+    case 'string': return 'String';
+    case 'state': return 'state';
+    case 'any_result': return 'AnyResult';
     case 'enum':
     case 'lattice':
-    case 'union':
+    case 'opaque':
+    case 'type_param':
     case 'atom':
     case 'entity':
     case 'refined_alias':
       return t.name;
+    case 'union':
+      return t.displayName ?? t.name;
+    case 'tuple':
+      return `(${t.elems.map(formatSemType).join(', ')})`;
     case 'subset':
       return t.isInline ? `${t.parentEnum.name}(${t.members.join(', ')})` : t.name;
     case 'refined':
-      if (t.base === 'int') {
-        return `Int(${t.min}..${t.max})`;
-      }
+      if (t.base === 'int') return `Int(${t.min}..${t.max})`;
       return t.alphabet !== undefined
         ? `String(len: ${t.min}..${t.max}, alphabet: ${t.alphabet})`
         : `String(len: ${t.min}..${t.max})`;
     case 'record': {
+      if (t.displayName !== undefined) return t.displayName;
       if (t.name !== undefined) return t.name;
-      const entries: string[] = [];
-      for (const [k, v] of t.fields) {
-        entries.push(`${k}: ${formatSemType(v)}`);
-      }
-      return `{ ${entries.join(', ')} }`;
+      return `{ ${[...t.fields.entries()].map(([k, v]) => `${k}: ${formatSemType(v)}`).join(', ')} }`;
     }
     case 'option':
       return `Option<${formatSemType(t.elem)}>`;
@@ -174,21 +197,18 @@ export function typeEquals(a: SemType, b: SemType): boolean {
   if (a === b) return true;
   if (a.kind !== b.kind) return false;
   switch (a.kind) {
-    case 'error':
-    case 'never':
-    case 'unit':
-    case 'bool':
-    case 'int':
-    case 'string':
-    case 'state':
-    case 'any_result':
+    case 'error': case 'never': case 'unit': case 'bool':
+    case 'int': case 'timestamp': case 'duration': case 'string':
+    case 'state': case 'any_result':
       return true;
-    case 'enum':
-    case 'lattice':
-    case 'union':
-    case 'atom':
-    case 'entity':
-    case 'refined_alias': {
+    case 'type_param':
+      return a.name === (b as typeof a).name;
+    case 'tuple': {
+      const other = b as typeof a;
+      return a.elems.length === other.elems.length && a.elems.every((el, i) => typeEquals(el, other.elems[i]!));
+    }
+    case 'enum': case 'lattice': case 'opaque':
+    case 'union': case 'atom': case 'entity': case 'refined_alias': {
       const other = b as typeof a;
       return a.area === other.area && a.name === other.name;
     }
@@ -261,20 +281,13 @@ export function containsEntityType(
   switch (t.kind) {
     case 'entity':
       return true;
-    case 'error':
-    case 'never':
-    case 'unit':
-    case 'bool':
-    case 'int':
-    case 'string':
-    case 'refined':
-    case 'enum':
-    case 'subset':
-    case 'lattice':
-    case 'state':
-    case 'any_result':
-    case 'atom':
+    case 'error': case 'never': case 'unit': case 'bool': case 'int':
+    case 'timestamp': case 'duration': case 'string': case 'refined':
+    case 'enum': case 'subset': case 'lattice': case 'opaque': case 'type_param':
+    case 'state': case 'any_result': case 'atom':
       return false;
+    case 'tuple':
+      return t.elems.some((el) => containsEntityType(el, visited));
     case 'refined_alias':
       return containsEntityType(t.base, visited);
     case 'record': {
@@ -322,21 +335,13 @@ export function containsNeverType(t: SemType): boolean {
   switch (t.kind) {
     case 'never':
       return true;
-    case 'error':
-    case 'unit':
-    case 'bool':
-    case 'int':
-    case 'string':
-    case 'refined':
-    case 'enum':
-    case 'subset':
-    case 'lattice':
-    case 'union':
-    case 'atom':
-    case 'entity':
-    case 'state':
-    case 'any_result':
+    case 'error': case 'unit': case 'bool': case 'int': case 'timestamp': case 'duration':
+    case 'string': case 'refined': case 'enum': case 'subset': case 'lattice':
+    case 'opaque': case 'type_param': case 'union': case 'atom': case 'entity':
+    case 'state': case 'any_result':
       return false;
+    case 'tuple':
+      return t.elems.some(containsNeverType);
     case 'refined_alias':
       return containsNeverType(t.base);
     case 'record': {

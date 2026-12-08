@@ -1,5 +1,5 @@
 import type { Expr } from '../ast.ts';
-import { ctorType, resolveConstructor } from '../env.ts';
+import { resolveConstructor } from '../env.ts';
 import {
   containsNeverType,
   formatSemType,
@@ -9,7 +9,7 @@ import {
 } from '../types.ts';
 import { synthBinaryExpr } from './binary.ts';
 import { checkBuiltinOrCall } from './builtins.ts';
-import { synthCallExpr } from './calls.ts';
+import { synthCallExpr, synthNullaryCtorRef } from './calls.ts';
 import {
   bindLocal,
   checkAssumeAtomArea,
@@ -32,6 +32,11 @@ import {
   synthRecordLitExpr,
   synthWithExpr,
 } from './records.ts';
+import {
+  synthClosureExpr,
+  synthCompExpr,
+  synthTupleProjExpr,
+} from './v06-synth.ts';
 
 export function synthExprImpl(
   expr: Expr,
@@ -113,7 +118,7 @@ export function synthExprImpl(
           );
           return { kind: 'error' };
         }
-        return ctorType(ctor.entry);
+        return synthNullaryCtorRef(ctor.entry, expectedHint, expr.span, ctx);
       }
       if (ctor.code === 'E504') {
         diag(ctx, 'E504', expr.span, ctor.error!);
@@ -149,8 +154,11 @@ export function synthExprImpl(
     case 'field':
       return synthFieldExpr(expr, ctx, ops);
 
+    case 'tuple_proj':
+      return synthTupleProjExpr(expr, ctx, ops);
+
     case 'record_lit':
-      return synthRecordLitExpr(expr, ctx, ops);
+      return synthRecordLitExpr(expr, ctx, ops, expectedHint);
 
     case 'with':
       return synthWithExpr(expr, ctx, ops);
@@ -197,6 +205,15 @@ export function synthExprImpl(
       return { kind: 'list', elem: elemT };
     }
 
+    case 'tuple_lit': {
+      const hintU = expectedHint !== undefined ? unwrapType(expectedHint) : undefined;
+      const hintTuple = hintU?.kind === 'tuple' ? hintU : undefined;
+      const elems = expr.elements.map((el, i) =>
+        synthExprImpl(el, ctx, hintTuple?.elems[i], ops),
+      );
+      return { kind: 'tuple', elems };
+    }
+
     case 'map_of': {
       let kT: SemType = { kind: 'never' };
       let vT: SemType = { kind: 'never' };
@@ -231,29 +248,12 @@ export function synthExprImpl(
       return { kind: 'map', key: kT, value: vT };
     }
 
-    case 'list_comp': {
-      const srcT = unwrapType(synthExprImpl(expr.iter, ctx, undefined, ops));
-      let itemT: SemType = { kind: 'error' };
-      if (srcT.kind === 'list' || srcT.kind === 'set') {
-        itemT = srcT.elem;
-      } else if (srcT.kind !== 'error') {
-        diag(
-          ctx,
-          'E205',
-          expr.iter.span,
-          `List comprehension source must be a List or Set, got ${formatSemType(srcT)}.`,
-        );
-      }
-      const compCtx = cloneContext(ctx);
-      bindLocal(compCtx, expr.item, itemT, 'Comprehension variable');
-      let bodyCtx = compCtx;
-      if (expr.where !== undefined) {
-        ops.checkExpr(expr.where, { kind: 'bool' }, compCtx);
-        bodyCtx = narrowCondition(expr.where, compCtx).thenCtx;
-      }
-      const elemT = synthExprImpl(expr.expr, bodyCtx, undefined, ops);
-      return { kind: 'list', elem: elemT };
-    }
+    case 'set_comp':
+    case 'list_comp':
+      return synthCompExpr(expr, ctx, expectedHint, ops);
+
+    case 'closure':
+      return synthClosureExpr(expr, ctx, expectedHint, ops);
 
     case 'unary': {
       if (expr.op === 'not') {
@@ -261,12 +261,13 @@ export function synthExprImpl(
         return { kind: 'bool' };
       }
       const opT = unwrapType(synthExprImpl(expr.operand, ctx, undefined, ops));
+      if (opT.kind === 'duration') return { kind: 'duration' };
       if (opT.kind !== 'error' && opT.kind !== 'int' && !(opT.kind === 'refined' && opT.base === 'int')) {
         diag(
           ctx,
           'E205',
           expr.operand.span,
-          `Unary "-" requires Int, got ${formatSemType(opT)}.`,
+          `Unary "-" requires Int or Duration, got ${formatSemType(opT)}.`,
         );
         return { kind: 'error' };
       }

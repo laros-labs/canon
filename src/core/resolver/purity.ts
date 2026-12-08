@@ -10,6 +10,7 @@ import {
   narrowCondition,
 } from '../expr.ts';
 import { callableContainsEntityType } from './cross-area.ts';
+import { withTypeParams } from './generics.ts';
 
 function recordRuleCall(node: Expr, out: Set<string>, area: AreaEnv): void {
   if (node.kind === 'call' && node.callee.kind === 'ref') {
@@ -129,25 +130,37 @@ export function checkAreaRulesAndPurity(
     }
 
     if (entry.kind === 'rule') {
-      if (entry.decl.body.kind === 'expr') {
-        checkExpr(entry.decl.body.expr, entry.returnType, ctx);
-      } else {
-        let curCtx = ctx;
-        for (const sk of entry.decl.body.skips) {
-          checkExpr(sk.condition, { kind: 'bool' }, curCtx);
-          curCtx = narrowCondition(sk.condition, curCtx).elseCtx;
+      withTypeParams(area, entry.typeParams, () => {
+        if (entry.decl.body.kind === 'expr') {
+          checkExpr(entry.decl.body.expr, entry.returnType, ctx);
+        } else {
+          let curCtx = ctx;
+          for (const sk of entry.decl.body.skips) {
+            checkExpr(sk.condition, { kind: 'bool' }, curCtx);
+            curCtx = narrowCondition(sk.condition, curCtx).elseCtx;
+          }
+          for (const wh of entry.decl.body.whens) {
+            checkExpr(wh.condition, { kind: 'bool' }, curCtx);
+            const { thenCtx, elseCtx } = narrowCondition(wh.condition, curCtx);
+            checkOutcome(wh.outcome, entry.returnType, thenCtx);
+            curCtx = elseCtx;
+          }
+          if (entry.decl.body.otherwise !== undefined) {
+            checkOutcome(entry.decl.body.otherwise, entry.returnType, curCtx);
+          }
         }
-        for (const wh of entry.decl.body.whens) {
-          checkExpr(wh.condition, { kind: 'bool' }, curCtx);
-          const { thenCtx, elseCtx } = narrowCondition(wh.condition, curCtx);
-          checkOutcome(wh.outcome, entry.returnType, thenCtx);
-          curCtx = elseCtx;
-        }
-        if (entry.decl.body.otherwise !== undefined) {
-          checkOutcome(entry.decl.body.otherwise, entry.returnType, curCtx);
-        }
-      }
+      });
       entry.purity = readsState ? 'state_reader' : 'pure';
+      if (readsState && entry.typeParams !== undefined && entry.typeParams.length > 0) {
+        addDiag(
+          diags,
+          'E212',
+          area.file,
+          entry.decl.name.span,
+          `Generic rule "${entry.name}" must be pure and cannot read mutable state or call StateReader rules.`,
+          { area: area.areaName },
+        );
+      }
     } else {
       for (const sk of entry.decl.skips) {
         checkExpr(sk.condition, { kind: 'bool' }, ctx);
@@ -217,6 +230,15 @@ export function checkAreaRulesAndPurity(
         area.file,
         clause.name.span,
         `"binds fn ${fnName}" cannot bind StateReader rule "${fnName}".`,
+        { area: area.areaName },
+      );
+    } else if (target.kind === 'rule' && target.typeParams !== undefined && target.typeParams.length > 0) {
+      addDiag(
+        diags,
+        'E507',
+        area.file,
+        clause.name.span,
+        `"binds fn ${fnName}" cannot bind generic rule "${fnName}".`,
         { area: area.areaName },
       );
     }

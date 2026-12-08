@@ -78,12 +78,20 @@ export function resolveTypeNameTS(t: SemType, ctx: NameLookupCtx): string {
   switch (t.kind) {
     case 'unit': return 'undefined';
     case 'bool': return 'boolean';
-    case 'int': return 'bigint';
+    case 'int':
+    case 'timestamp':
+    case 'duration':
+      return 'bigint';
     case 'string': return 'string';
     case 'never': return 'never';
     case 'error':
+    case 'type_param':
     case 'any_result':
       return 'unknown';
+    case 'tuple':
+      return `readonly [${t.elems.map((e) => resolveTypeNameTS(e, ctx)).join(', ')}]`;
+    case 'opaque':
+      return ctx.tsNameByKey.get(typeKey(t.area, t.name)) ?? sanitizeIdent(t.name);
     case 'state': return 'AreaOracleState';
     case 'enum':
     case 'subset':
@@ -146,10 +154,15 @@ export function buildNameTables(area: AreaEnv, program: ProgramEnv, irArea: IrAr
   };
 
   for (const [name, te] of area.types) {
+    if (te.typeParams !== undefined && te.typeParams.length > 0) continue;
     registerType(te.area, name, te.semType, true, te.isAlias, te.aliasWhere);
   }
   for (const [, te] of area.importedTypes) {
+    if (te.typeParams !== undefined && te.typeParams.length > 0) continue;
     registerType(te.area, te.name, te.semType, false, te.isAlias, te.aliasWhere);
+  }
+  for (const gt of irArea.generatedTypes ?? []) {
+    registerType(gt.area, gt.name, gt.semType, gt.area === area.areaName);
   }
 
   const ruleFnByKey = new Map<string, string>();

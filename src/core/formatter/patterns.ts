@@ -34,6 +34,8 @@ function formatPatternAtom(atom: PatternAtom): string {
       return atom.items.length === 0
         ? '{}'
         : `{${atom.items.map((i) => i.name).join(', ')}}`;
+    case 'tuple':
+      return `tuple(${atom.elements.map(formatPattern).join(', ')})`;
     case 'record': {
       const fs = atom.fields
         .map((f) => `${f.name.name}: ${formatSinglePattern(f.pattern)}`)

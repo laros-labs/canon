@@ -1,6 +1,8 @@
 import type { Expr, FieldInit } from '../ast.ts';
 import type { Span } from '../diagnostics.ts';
-import { formatSemType, unwrapType, type SemType } from '../types.ts';
+import { checkAreaImportAllowed, lookupType, resolveTypeExpr } from '../env.ts';
+import { containsNeverType, formatSemType, isSubtype, unwrapType, type SemType } from '../types.ts';
+import { containsTypeParam, inferTypeParams, instantiateGenericType } from '../resolver/generics.ts';
 import {
   checkAssumeAtomArea,
   checkStateAccessAllowed,
@@ -9,7 +11,7 @@ import {
   type CheckContext,
   type SynthOps,
 } from './context.ts';
-import { pathKeyForExpr } from './helpers.ts';
+import { isEmptyOrAmbiguousExpr, pathKeyForExpr } from './helpers.ts';
 
 export function checkRecordFieldsWithOps(
   inits: readonly FieldInit[],
@@ -112,9 +114,117 @@ export function synthRecordLitExpr(
   expr: Extract<Expr, { kind: 'record_lit' }>,
   ctx: CheckContext,
   ops: SynthOps,
+  expectedHint?: SemType,
 ): SemType {
   if (expr.typeRef !== undefined) {
+    if (expr.typeRef.area !== undefined) {
+      const importErr = checkAreaImportAllowed(ctx.area, expr.typeRef.area.name);
+      if (importErr !== null) {
+        diag(ctx, 'E504', expr.typeRef.area.span, importErr);
+        for (const f of expr.fields) ops.synthExpr(f.value, ctx);
+        return { kind: 'error' };
+      }
+    }
+    const entry =
+      expr.typeRef.area !== undefined
+        ? ctx.program.areas.get(expr.typeRef.area.name)?.types.get(expr.typeRef.name.name)
+        : lookupType(ctx.area, expr.typeRef.name.name);
+    if (entry !== undefined && entry.typeParams !== undefined && entry.typeParams.length > 0) {
+      const owner = ctx.program.areas.get(entry.area) ?? ctx.area;
+      const baseRec = unwrapType(entry.semType);
+      if (baseRec.kind !== 'record') {
+        diag(ctx, 'E205', expr.typeRef.span, `Expected record type, got ${formatSemType(entry.semType)}.`);
+        for (const f of expr.fields) ops.synthExpr(f.value, ctx);
+        return { kind: 'error' };
+      }
+      if (expr.typeArgs !== undefined && expr.typeArgs.length > 0) {
+        const resolvedArgs = expr.typeArgs.map((ta) => resolveTypeExpr(ctx.area, ctx.program, ta, ctx.diags));
+        const inst = instantiateGenericType(entry, resolvedArgs, owner, ctx.program, expr.span, ctx.diags);
+        const instU = unwrapType(inst);
+        if (instU.kind === 'record') {
+          checkRecordFieldsWithOps(expr.fields, instU.fields, inst, expr.span, ctx, ops);
+        }
+        return inst;
+      }
+      const h = expectedHint !== undefined ? unwrapType(expectedHint) : undefined;
+      if (
+        h?.kind === 'record' &&
+        h.area === entry.area &&
+        (h.genericBaseName ?? h.name) === entry.name &&
+        h.typeArgs !== undefined
+      ) {
+        const inst = instantiateGenericType(entry, h.typeArgs, owner, ctx.program, expr.span, ctx.diags);
+        const instU = unwrapType(inst);
+        if (instU.kind === 'record') {
+          checkRecordFieldsWithOps(expr.fields, instU.fields, inst, expr.span, ctx, ops);
+        }
+        return inst;
+      }
+      // Infer type parameters from fields
+      const seen = new Set<string>();
+      const patTypes: SemType[] = [];
+      const argTypes: SemType[] = [];
+      const synthMap = new Map<string, SemType>();
+      for (const f of expr.fields) {
+        const fName = f.name.name;
+        if (seen.has(fName)) {
+          diag(ctx, 'E221', f.name.span, `Duplicate field "${fName}" in ${entry.name} literal.`);
+          continue;
+        }
+        seen.add(fName);
+        const rawFieldT = baseRec.fields.get(fName);
+        if (rawFieldT === undefined) {
+          diag(ctx, 'E221', f.name.span, `Unknown field "${fName}" on ${entry.name}.`);
+          ops.synthExpr(f.value, ctx);
+          continue;
+        }
+        const ft = !containsTypeParam(rawFieldT)
+          ? ops.checkExpr(f.value, rawFieldT, ctx)
+          : ops.synthExpr(f.value, ctx);
+        synthMap.set(fName, ft);
+        if (containsTypeParam(rawFieldT)) {
+          patTypes.push(rawFieldT);
+          argTypes.push(ft);
+        }
+      }
+      const inferred = inferTypeParams(entry.typeParams, patTypes, argTypes);
+      if (inferred === null) {
+        diag(
+          ctx,
+          'E208',
+          expr.span,
+          `Cannot infer type arguments for generic record "${entry.name}"; specify "${entry.name}<...>" or add a type annotation.`,
+        );
+        return { kind: 'error' };
+      }
+      const inst = instantiateGenericType(entry, inferred, owner, ctx.program, expr.span, ctx.diags);
+      const instU = unwrapType(inst);
+      if (instU.kind === 'record') {
+        for (const reqName of instU.fields.keys()) {
+          if (!seen.has(reqName)) {
+            diag(ctx, 'E221', expr.span, `Missing field "${reqName}" in ${formatSemType(inst)} literal.`);
+          }
+        }
+        for (const f of expr.fields) {
+          const rawFieldT = baseRec.fields.get(f.name.name);
+          const instFieldT = instU.fields.get(f.name.name);
+          const sType = synthMap.get(f.name.name);
+          if (rawFieldT === undefined || instFieldT === undefined || sType === undefined) continue;
+          if (!containsTypeParam(rawFieldT)) continue;
+          if (isEmptyOrAmbiguousExpr(f.value, ctx) || containsNeverType(sType)) {
+            ops.checkExpr(f.value, instFieldT, ctx);
+          } else if (sType.kind !== 'error' && !isSubtype(sType, instFieldT)) {
+            diag(ctx, 'E205', f.value.span, `Expected ${formatSemType(instFieldT)}, got ${formatSemType(sType)}.`);
+          }
+        }
+      }
+      return inst;
+    }
+
     const rawRefT = resolveNamedTypeRefForExpr(ctx, expr.typeRef);
+    if (expr.typeArgs !== undefined && expr.typeArgs.length > 0 && rawRefT.kind !== 'error') {
+      diag(ctx, 'E205', expr.typeRef.span, `Type "${expr.typeRef.name.name}" does not take type arguments.`);
+    }
     if (rawRefT.kind === 'error') {
       for (const f of expr.fields) ops.synthExpr(f.value, ctx);
       return { kind: 'error' };

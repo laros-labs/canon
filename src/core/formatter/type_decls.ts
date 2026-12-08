@@ -3,6 +3,8 @@ import type {
   EntityDecl,
   EnumDecl,
   FieldDecl,
+  IdentNode,
+  IntNode,
   LatticeDecl,
   RecordDecl,
   StateDecl,
@@ -11,7 +13,25 @@ import type {
 import { CommentCursor, appendComments, suffixTrailing } from './comments.ts';
 import { formatExpr, formatTypeExpr } from './expr.ts';
 
+function formatRecGenericHeader(
+  kw: string,
+  name: string,
+  isRec?: boolean,
+  typeParams?: readonly IdentNode[],
+  maxDepth?: IntNode,
+): string {
+  const rec = isRec ? 'rec ' : '';
+  const tp = typeParams !== undefined && typeParams.length > 0
+    ? `<${typeParams.map((t) => t.name).join(', ')}>`
+    : '';
+  const dep = maxDepth !== undefined ? ` depth ${maxDepth.raw}` : '';
+  return `${rec}${kw} ${name}${tp}${dep}`;
+}
+
 export function formatLatticeDecl(d: LatticeDecl): string {
+  if (d.chains !== undefined) {
+    return `lattice ${d.name.name} { ${d.chains.map((ch) => ch.map((r) => r.name).join(' < ')).join(', ')} }`;
+  }
   return `lattice ${d.name.name} = ${d.rungs.map((r) => r.name).join(' < ')}`;
 }
 
@@ -54,8 +74,9 @@ function formatFieldDeclLine(f: FieldDecl, indent: string): string {
 }
 
 export function formatRecordDecl(d: RecordDecl, cc: CommentCursor): string {
-  if (d.fields.length === 0) return `record ${d.name.name} {}`;
-  const lines: string[] = [`record ${d.name.name} {`];
+  const head = formatRecGenericHeader('record', d.name.name, d.isRec, d.typeParams, d.maxDepth);
+  if (d.fields.length === 0) return `${head} {}`;
+  const lines: string[] = [`${head} {`];
   for (const f of d.fields) {
     appendComments(lines, cc.takeLeading(f.span.start.offset), '  ');
     lines.push(suffixTrailing(formatFieldDeclLine(f, '  '), cc.takeSameLineTrailing(f.span.end.line)));
@@ -66,16 +87,20 @@ export function formatRecordDecl(d: RecordDecl, cc: CommentCursor): string {
 }
 
 export function formatTypeDecl(d: TypeDecl): string {
+  if (d.def.kind === 'opaque') {
+    return `opaque type ${d.name.name}`;
+  }
+  const head = formatRecGenericHeader('type', d.name.name, d.isRec, d.typeParams, d.maxDepth);
   if (d.def.kind === 'union') {
     const vs = d.def.variants.map((v) =>
       v.payload.length === 0
         ? v.name.name
         : `${v.name.name}(${v.payload.map((p) => formatTypeExpr(p)).join(', ')})`,
     );
-    return `type ${d.name.name} = ${vs.join(' | ')}`;
+    return `${head} = ${vs.join(' | ')}`;
   }
   const w = d.def.where !== undefined ? ` where ${formatExpr(d.def.where)}` : '';
-  return `type ${d.name.name} = ${formatTypeExpr(d.def.base)}${w}`;
+  return `${head} = ${formatTypeExpr(d.def.base)}${w}`;
 }
 
 export function formatAtomDecl(d: AtomDecl, cc: CommentCursor): string {

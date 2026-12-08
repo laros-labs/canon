@@ -9,6 +9,7 @@ import {
 } from './env.ts';
 import { checkCrossAreaQualifiedTypeRefs } from './resolver/cross-area.ts';
 import { collectAreaCrossRefs } from './resolver/cross-refs.ts';
+import { checkGenericExpandingCycles, checkRecTypes } from './resolver/generics.ts';
 import { checkAreaRulesAndPurity } from './resolver/purity.ts';
 import { populateAreaSkeletons } from './resolver/skeletons.ts';
 import { resolveAreaAliases, resolveAreaTypesAndSigs } from './resolver/types.ts';
@@ -251,9 +252,11 @@ export function resolveProgram(
     checkCrossAreaQualifiedTypeRefs(area, program, diags);
   }
 
-  // Step 6: Validate non-entity type cycles (E209), atom->entity (E223), rationale policy (E217)
+  // Step 6: Validate non-entity type cycles (E209), generic expanding cycles / rec bounds (E227), atom->entity (E223), rationale policy (E217)
   for (const area of areaOrder) {
     checkNonEntityCycles(area, program, diags);
+    checkGenericExpandingCycles(area, program, diags);
+    checkRecTypes(area, diags);
     checkAtomEntities(area, diags);
     checkDeclRationales(area, diags);
   }

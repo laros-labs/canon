@@ -14,6 +14,7 @@ import {
   type SemEntityField,
   type SemType,
 } from '../types.ts';
+import { withTypeParams } from './generics.ts';
 
 function resolveParams(
   area: AreaEnv,
@@ -62,7 +63,10 @@ export function resolveAreaAliases(
     const entry = area.types.get(decl.name.name);
     if (entry === undefined || entry.semType.kind !== 'error') continue;
     const visited = new Set<string>([`${area.areaName}::${decl.name.name}`]);
-    const base = resolveTypeExpr(area, program, decl.def.base, diags, visited);
+    const def = decl.def;
+    const base = withTypeParams(area, decl.typeParams, () =>
+      resolveTypeExpr(area, program, def.base, diags, visited),
+    );
     entry.semType =
       entry.aliasWhere !== undefined && base.kind !== 'error'
         ? {
@@ -135,6 +139,7 @@ export function resolveAreaTypesAndSigs(
         t.kind !== 'atom' &&
         t.kind !== 'enum' &&
         t.kind !== 'lattice' &&
+        t.kind !== 'opaque' &&
         t.kind !== 'union' &&
         t.kind !== 'subset'
       ) {
@@ -162,20 +167,22 @@ export function resolveAreaTypesAndSigs(
         const entry = area.types.get(decl.name.name);
         if (entry === undefined || entry.semType.kind !== 'record') break;
         const fields = entry.semType.fields as Map<string, SemType>;
-        for (const f of decl.fields) {
-          if (fields.has(f.name.name)) {
-            addDiag(
-              diags,
-              'E202',
-              area.file,
-              f.name.span,
-              `Duplicate field "${f.name.name}" in record "${decl.name.name}".`,
-              { area: area.areaName },
-            );
-            continue;
+        withTypeParams(area, decl.typeParams, () => {
+          for (const f of decl.fields) {
+            if (fields.has(f.name.name)) {
+              addDiag(
+                diags,
+                'E202',
+                area.file,
+                f.name.span,
+                `Duplicate field "${f.name.name}" in record "${decl.name.name}".`,
+                { area: area.areaName },
+              );
+              continue;
+            }
+            fields.set(f.name.name, resolveTypeExpr(area, program, f.type, diags));
           }
-          fields.set(f.name.name, resolveTypeExpr(area, program, f.type, diags));
-        }
+        });
         break;
       }
 
@@ -230,20 +237,24 @@ export function resolveAreaTypesAndSigs(
         if (decl.def.kind === 'union' && entry.semType.kind === 'union') {
           const variants = entry.semType.variants as Map<string, readonly SemType[]>;
           const seenVariants = new Set<string>();
-          for (const v of decl.def.variants) {
-            if (seenVariants.has(v.name.name)) continue;
-            seenVariants.add(v.name.name);
-            const argTypes = v.payload.map((p) => resolveTypeExpr(area, program, p, diags));
-            variants.set(v.name.name, argTypes);
-            const qCtor = area.qualifiedConstructors.get(`${decl.name.name}::${v.name.name}`);
-            if (qCtor !== undefined && qCtor.kind === 'union_variant') {
-              qCtor.argTypes = argTypes;
-              qCtor.unionType = entry.semType;
+          withTypeParams(area, decl.typeParams, () => {
+            for (const v of decl.def.kind === 'union' ? decl.def.variants : []) {
+              if (seenVariants.has(v.name.name)) continue;
+              seenVariants.add(v.name.name);
+              const argTypes = v.payload.map((p) => resolveTypeExpr(area, program, p, diags));
+              variants.set(v.name.name, argTypes);
+              const qCtor = area.qualifiedConstructors.get(`${decl.name.name}::${v.name.name}`);
+              if (qCtor !== undefined && qCtor.kind === 'union_variant') {
+                qCtor.argTypes = argTypes;
+                qCtor.unionType = entry.semType;
+              }
             }
-          }
+          });
         } else if (decl.def.kind === 'alias' && entry.semType.kind === 'error') {
           const visited = new Set<string>([`${area.areaName}::${decl.name.name}`]);
-          const base = resolveTypeExpr(area, program, decl.def.base, diags, visited);
+          const base = withTypeParams(area, decl.typeParams, () =>
+            resolveTypeExpr(area, program, decl.def.kind === 'alias' ? decl.def.base : decl.def as never, diags, visited),
+          );
           entry.semType =
             entry.aliasWhere !== undefined && base.kind !== 'error'
               ? {
@@ -285,8 +296,10 @@ export function resolveAreaTypesAndSigs(
       case 'RuleDecl': {
         const entry = area.callables.get(decl.name.name);
         if (entry !== undefined && entry.kind === 'rule') {
-          entry.params = resolveParams(area, program, decl.params, diags);
-          entry.returnType = resolveTypeExpr(area, program, decl.returnType, diags);
+          withTypeParams(area, decl.typeParams, () => {
+            entry.params = resolveParams(area, program, decl.params, diags);
+            entry.returnType = resolveTypeExpr(area, program, decl.returnType, diags);
+          });
         }
         break;
       }

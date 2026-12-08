@@ -39,6 +39,7 @@ export type MType =
       readonly elemValues: readonly CanonValue[];
       readonly labels: readonly string[];
     }
+  | { readonly kind: 'tuple'; readonly elems: readonly MType[] }
   | { readonly kind: 'discrete'; readonly values: readonly CanonValue[] };
 
 export type MPat =
@@ -111,6 +112,7 @@ export function compileMType(
       return { kind: 'set_bits', elemValues: elems, labels };
     }
     case 'record': {
+      if (t.isRec) return null;
       const key = t.name !== undefined ? `rec:${t.area ?? ''}::${t.name}` : undefined;
       if (key !== undefined) {
         if (visited.has(key)) return null;
@@ -130,7 +132,17 @@ export function compileMType(
       if (key !== undefined) visited.delete(key);
       return { kind: 'record', ...(t.name !== undefined ? { typeName: t.name } : {}), fieldNames, fields };
     }
+    case 'tuple': {
+      const elems: MType[] = [];
+      for (const el of t.elems) {
+        const compiled = compileMType(el, area, program, options, visited);
+        if (compiled === null) return null;
+        elems.push(compiled);
+      }
+      return { kind: 'tuple', elems };
+    }
     case 'union': {
+      if (t.isRec) return null;
       const key = `union:${t.area}::${t.name}`;
       if (visited.has(key)) return null;
       visited.add(key);
@@ -195,6 +207,8 @@ export function mTypeCtors(mt: MType): readonly MCtorSpec[] {
       return mt.variants.map((v) => ({ tag: v.name, argTypes: v.args }));
     case 'set_bits':
       return [{ tag: 'set', argTypes: mt.elemValues.map((): MType => ({ kind: 'bool' })) }];
+    case 'tuple':
+      return [{ tag: 'tuple', argTypes: mt.elems }];
     case 'discrete':
       return mt.values.map((_, i) => ({ tag: String(i), argTypes: [] }));
   }
@@ -234,6 +248,8 @@ export function buildMWitness(mt: MType, tag: string, args: readonly CanonValue[
       }
       return makeCanonSet(chosen);
     }
+    case 'tuple':
+      return { kind: 'tuple', elements: args };
     case 'discrete':
       return mt.values[Number(tag)]!;
   }
@@ -321,6 +337,15 @@ export function compileMPat(
       if (matchedCount !== new Set(pat.items.map((i) => i.name)).size) return { kind: 'or', items: [] };
       const args: MPat[] = mt.labels.map((lbl) => ({ kind: 'ctor', tag: wanted.has(lbl) ? 'true' : 'false', args: [] }));
       return { kind: 'ctor', tag: 'set', args };
+    }
+    case 'tuple': {
+      if (mt.kind !== 'tuple' || pat.elements.length !== mt.elems.length) return { kind: 'or', items: [] };
+      const u = unwrapType(semType);
+      const elemSems = u.kind === 'tuple' ? u.elems : [];
+      const args = pat.elements.map((el, idx) =>
+        compileMPat(el, mt.elems[idx]!, elemSems[idx] ?? semType, area, program),
+      );
+      return { kind: 'ctor', tag: 'tuple', args };
     }
     case 'record': {
       if (mt.kind !== 'record') return { kind: 'or', items: [] };

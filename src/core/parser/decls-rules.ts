@@ -14,7 +14,7 @@ import { makeSpan } from '../diagnostics.ts';
 import { parseExpr } from './expr.ts';
 import { parseOutcome, parsePattern } from './patterns.ts';
 import type { ParserCursor } from './state.ts';
-import { parseParamList, parseTypeExpr } from './types.ts';
+import { parseOptionalTypeParams, parseParamList, parseTypeExpr } from './types.ts';
 
 export function parseSkipClause(p: ParserCursor): SkipClause {
   const start = p.expectKw('skip').span.start;
@@ -32,6 +32,7 @@ export function parseSkipClause(p: ParserCursor): SkipClause {
 export function parseRuleDecl(p: ParserCursor): RuleDecl {
   const start = p.expectKw('rule').span.start;
   const name = p.expectIdent('snake', 'Rule name');
+  const typeParams = parseOptionalTypeParams(p);
   p.expectPunct('(');
   const params = p.atPunct(')') ? [] : parseParamList(p);
   p.expectPunct(')');
@@ -51,6 +52,7 @@ export function parseRuleDecl(p: ParserCursor): RuleDecl {
     return {
       kind: 'RuleDecl',
       name,
+      ...(typeParams !== undefined ? { typeParams } : {}),
       params,
       returnType,
       byPriority,
@@ -100,6 +102,7 @@ export function parseRuleDecl(p: ParserCursor): RuleDecl {
   return {
     kind: 'RuleDecl',
     name,
+    ...(typeParams !== undefined ? { typeParams } : {}),
     params,
     returnType,
     byPriority,

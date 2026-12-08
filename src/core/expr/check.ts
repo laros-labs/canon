@@ -1,15 +1,7 @@
 import type { Expr } from '../ast.ts';
-import {
-  ctorType,
-  extractConstInt,
-  resolveConstructor,
-} from '../env.ts';
-import {
-  formatSemType,
-  isSubtype,
-  unwrapType,
-  type SemType,
-} from '../types.ts';
+import { extractConstInt, resolveConstructor } from '../env.ts';
+import { formatSemType, isSubtype, unwrapType, type SemType } from '../types.ts';
+import { synthNullaryCtorRef } from './calls.ts';
 import {
   bindLocal,
   cloneContext,
@@ -151,6 +143,26 @@ export function checkExprImpl(
       break;
     }
 
+    case 'tuple_lit': {
+      if (effExpected.kind === 'tuple') {
+        if (expr.elements.length !== effExpected.elems.length) {
+          diag(
+            ctx,
+            'E205',
+            expr.span,
+            `Expected ${effExpected.elems.length}-tuple, got ${expr.elements.length}-tuple.`,
+          );
+          for (const el of expr.elements) ops.synthExpr(el, ctx);
+          return { kind: 'error' };
+        }
+        for (let i = 0; i < expr.elements.length; i++) {
+          checkExprImpl(expr.elements[i]!, effExpected.elems[i]!, ctx, ops);
+        }
+        return expected;
+      }
+      break;
+    }
+
     case 'map_of': {
       if (effExpected.kind === 'map') {
         for (const e of expr.entries) {
@@ -204,7 +216,8 @@ export function checkExprImpl(
           );
           return { kind: 'error' };
         }
-        const cType = ctorType(ctor.entry);
+        const cType = synthNullaryCtorRef(ctor.entry, effExpected, expr.span, ctx);
+        if (cType.kind === 'error') return { kind: 'error' };
         if (
           ctor.entry.kind === 'enum_member' &&
           effExpected.kind === 'subset' &&

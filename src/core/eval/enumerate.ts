@@ -122,6 +122,9 @@ export function enumerateFiniteValues(
       return out;
     }
     case 'record': {
+      if (t.isRec) {
+        return options?.allowOpaqueLeaf ? [{ kind: 'opaque', typeLabel: formatSemType(t) }] : null;
+      }
       const key = t.name !== undefined ? `rec:${t.area ?? ''}::${t.name}` : undefined;
       if (key !== undefined) {
         if (visited.has(key)) return null;
@@ -150,7 +153,25 @@ export function enumerateFiniteValues(
         fields,
       }));
     }
+    case 'tuple': {
+      let acc: CanonValue[][] = [[]];
+      for (const elType of t.elems) {
+        const elVals = enumerateFiniteValues(elType, area, program, options, visited);
+        if (elVals === null || acc.length * elVals.length > maxSize) return null;
+        const next: CanonValue[][] = [];
+        for (const prefix of acc) {
+          for (const val of elVals) {
+            next.push([...prefix, val]);
+          }
+        }
+        acc = next;
+      }
+      return acc.map((elements): CanonValue => ({ kind: 'tuple', elements }));
+    }
     case 'union': {
+      if (t.isRec) {
+        return options?.allowOpaqueLeaf ? [{ kind: 'opaque', typeLabel: formatSemType(t) }] : null;
+      }
       const key = `union:${t.area}::${t.name}`;
       if (visited.has(key)) return null;
       visited.add(key);
@@ -212,6 +233,8 @@ export function enumerateFiniteValues(
       return filtered;
     }
     case 'int':
+    case 'timestamp':
+    case 'duration':
     case 'string':
     case 'refined':
     case 'list':
@@ -219,6 +242,8 @@ export function enumerateFiniteValues(
     case 'atom':
     case 'entity':
     case 'state':
+    case 'opaque':
+    case 'type_param':
     case 'any_result': {
       if (options?.allowOpaqueLeaf) {
         return [{ kind: 'opaque', typeLabel: formatSemType(t) }];
@@ -248,6 +273,21 @@ export function defaultPlaceholderValue(
       return { kind: 'bool', value: false };
     case 'int':
       return { kind: 'int', value: 0n };
+    case 'timestamp':
+      return { kind: 'timestamp', ticks: 0n };
+    case 'duration':
+      return { kind: 'duration', ticks: 0n };
+    case 'opaque':
+      return { kind: 'opaque_val', area: u.area, typeName: u.name, id: 'val#1' };
+    case 'tuple': {
+      const elements: CanonValue[] = [];
+      for (const el of u.elems) {
+        const ev = defaultPlaceholderValue(el, area, program, state);
+        if (ev === null) return null;
+        elements.push(ev);
+      }
+      return { kind: 'tuple', elements };
+    }
     case 'string': {
       const len = type.kind === 'refined' && type.base === 'string' ? Math.max(0, type.min) : 0;
       const ch = type.kind === 'refined' && type.alphabet === 'digits' ? '0' : 'a';

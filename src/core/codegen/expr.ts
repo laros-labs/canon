@@ -89,6 +89,29 @@ export function compileIrExpr(expr: IrExpr, ctx: CompileContext): string {
         .join(', ');
       return `canonSortEntries([${entries}], ${compareFnExprForType(expr.keyType, ctx)})`;
     }
+    case 'tuple_proj':
+      return `(${compileIrExpr(expr.target, ctx)})[${expr.index}]`;
+    case 'tuple_lit':
+      return `([${expr.elements.map((e) => compileIrExpr(e, ctx)).join(', ')}] as const)`;
+    case 'set_comp': {
+      const itemVar = vName(expr.item);
+      const subVars = new Map(ctx.vars);
+      subVars.set(expr.item, itemVar);
+      const subTypes = new Map(ctx.varTypes);
+      subTypes.set(expr.item, expr.itemType);
+      const subCtx = cloneCompileCtx(ctx, { vars: subVars, varTypes: subTypes });
+      const iterCode = compileIrExpr(expr.iter, ctx);
+      const bodyCode = compileIrExpr(expr.expr, subCtx);
+      const cmp = compareFnExprForType(expr.expr.type, ctx);
+      const resT = resolveTypeNameTS(expr.expr.type, ctx);
+      if (expr.where !== undefined) {
+        const whereCode = compileIrExpr(expr.where, subCtx);
+        return `canonSort((() => { const _out: (${resT})[] = []; for (const ${itemVar} of ${iterCode}) { if (${whereCode}) { _out.push(${bodyCode}); } } return _out; })(), ${cmp})`;
+      }
+      return `canonSort(${iterCode}.map((${itemVar}) => ${bodyCode}), ${cmp})`;
+    }
+    case 'closure':
+      throw new Error('closure codegen requires Wave 2B');
     case 'list_comp': {
       const itemVar = vName(expr.item);
       const subVars = new Map(ctx.vars);

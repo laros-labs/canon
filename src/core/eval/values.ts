@@ -4,6 +4,8 @@ export type CanonValue =
   | { readonly kind: 'unit' }
   | { readonly kind: 'bool'; readonly value: boolean }
   | { readonly kind: 'int'; readonly value: bigint }
+  | { readonly kind: 'timestamp'; readonly ticks: bigint }
+  | { readonly kind: 'duration'; readonly ticks: bigint }
   | { readonly kind: 'string'; readonly value: string }
   | {
       readonly kind: 'enum';
@@ -23,6 +25,7 @@ export type CanonValue =
   | { readonly kind: 'result'; readonly ok: boolean; readonly value: CanonValue }
   | { readonly kind: 'set'; readonly elements: readonly CanonValue[] }
   | { readonly kind: 'list'; readonly elements: readonly CanonValue[] }
+  | { readonly kind: 'tuple'; readonly elements: readonly CanonValue[] }
   | {
       readonly kind: 'map';
       readonly entries: readonly { readonly key: CanonValue; readonly value: CanonValue }[];
@@ -40,6 +43,12 @@ export type CanonValue =
       readonly args: readonly CanonValue[];
     }
   | { readonly kind: 'handle'; readonly entityKind: string; readonly id: number }
+  | {
+      readonly kind: 'opaque_val';
+      readonly area: string;
+      readonly typeName: string;
+      readonly id: string;
+    }
   | { readonly kind: 'opaque'; readonly typeLabel: string };
 
 export type StateReaderHooks = {
@@ -77,18 +86,22 @@ const KIND_ORDER: Record<CanonValue['kind'], number> = {
   unit: 0,
   bool: 1,
   int: 2,
-  string: 3,
-  lattice: 4,
-  enum: 5,
-  handle: 6,
-  option: 7,
-  result: 8,
-  list: 9,
-  set: 10,
-  map: 11,
-  record: 12,
-  union: 13,
-  opaque: 14,
+  timestamp: 3,
+  duration: 4,
+  string: 5,
+  lattice: 6,
+  enum: 7,
+  handle: 8,
+  opaque_val: 9,
+  option: 10,
+  result: 11,
+  list: 12,
+  set: 13,
+  map: 14,
+  tuple: 15,
+  record: 16,
+  union: 17,
+  opaque: 18,
 };
 
 /** Compares two record field arrays lexicographically in declaration field order. */
@@ -133,6 +146,11 @@ export function compareCanonValues(a: CanonValue, b: CanonValue): number {
       const ob = b as typeof a;
       return a.value < ob.value ? -1 : a.value > ob.value ? 1 : 0;
     }
+    case 'timestamp':
+    case 'duration': {
+      const ob = b as typeof a;
+      return a.ticks < ob.ticks ? -1 : a.ticks > ob.ticks ? 1 : 0;
+    }
     case 'string':
       return compareCodePoints(a.value, (b as typeof a).value);
     case 'lattice':
@@ -158,6 +176,7 @@ export function compareCanonValues(a: CanonValue, b: CanonValue): number {
     }
     case 'list':
     case 'set':
+    case 'tuple':
       return compareValueArrays(a.elements, (b as typeof a).elements);
     case 'map': {
       const ob = b as typeof a;
@@ -183,6 +202,12 @@ export function compareCanonValues(a: CanonValue, b: CanonValue): number {
       if (kindCmp !== 0) return kindCmp;
       return a.id - ob.id;
     }
+    case 'opaque_val': {
+      const ob = b as typeof a;
+      const tCmp = compareCodePoints(`${a.area}::${a.typeName}`, `${ob.area}::${ob.typeName}`);
+      if (tCmp !== 0) return tCmp;
+      return compareCodePoints(a.id, ob.id);
+    }
     case 'opaque':
       return compareCodePoints(a.typeLabel, (b as typeof a).typeLabel);
   }
@@ -190,6 +215,10 @@ export function compareCanonValues(a: CanonValue, b: CanonValue): number {
 
 export function canonValueEquals(a: CanonValue, b: CanonValue): boolean {
   if (a.kind !== b.kind) return false;
+  if (a.kind === 'tuple') {
+    const ob = b as typeof a;
+    return a.elements.length === ob.elements.length && a.elements.every((v, i) => canonValueEquals(v, ob.elements[i]!));
+  }
   if (a.kind === 'record') {
     const ob = b as typeof a;
     if (a.fields.length !== ob.fields.length) return false;
@@ -243,6 +272,10 @@ export function formatCanonValue(v: CanonValue): string {
       return v.value ? 'true' : 'false';
     case 'int':
       return v.value.toString();
+    case 'timestamp':
+      return `timestamp_of(${v.ticks.toString()})`;
+    case 'duration':
+      return `duration_of(${v.ticks.toString()})`;
     case 'string':
       return JSON.stringify(v.value);
     case 'enum':
@@ -256,6 +289,8 @@ export function formatCanonValue(v: CanonValue): string {
       return `{${v.elements.map(formatCanonValue).join(', ')}}`;
     case 'list':
       return `[${v.elements.map(formatCanonValue).join(', ')}]`;
+    case 'tuple':
+      return `(${v.elements.map(formatCanonValue).join(', ')})`;
     case 'map':
       return v.entries.length === 0
         ? 'map_empty()'
@@ -270,6 +305,8 @@ export function formatCanonValue(v: CanonValue): string {
         : `${v.variant}(${v.args.map(formatCanonValue).join(', ')})`;
     case 'handle':
       return `${v.entityKind}#${v.id}`;
+    case 'opaque_val':
+      return `<${v.typeName}:${v.id}>`;
     case 'opaque':
       return `<${v.typeLabel}>`;
   }

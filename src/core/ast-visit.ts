@@ -31,17 +31,24 @@ export function visitExpr(expr: Expr, visit: (node: Expr) => boolean | void): vo
       return;
     case 'set_lit':
     case 'list_lit':
+    case 'tuple_lit':
       for (const el of expr.elements) visitExpr(el, visit);
       return;
+    case 'set_comp':
     case 'list_comp':
       visitExpr(expr.expr, visit);
       visitExpr(expr.iter, visit);
       if (expr.where !== undefined) visitExpr(expr.where, visit);
       return;
+    case 'closure':
+      visitExpr(expr.roots, visit);
+      visitExpr(expr.step, visit);
+      return;
     case 'paren':
       visitExpr(expr.inner, visit);
       return;
     case 'field':
+    case 'tuple_proj':
       visitExpr(expr.target, visit);
       return;
     case 'call':
@@ -122,6 +129,9 @@ export function visitPattern(pattern: Pattern, visit: (node: Pattern) => boolean
       return;
     case 'record':
       for (const field of pattern.fields) visitPattern(field.pattern, visit);
+      return;
+    case 'tuple':
+      for (const el of pattern.elements) visitPattern(el, visit);
       return;
     case 'variant':
       for (const arg of pattern.args) visitPattern(arg, visit);

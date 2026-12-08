@@ -98,6 +98,16 @@ export function matchPattern(
       )
         ? new Map()
         : null;
+    case 'tuple': {
+      if (value.kind !== 'tuple' || value.elements.length !== pat.elements.length) return null;
+      const out = new Map<string, CanonValue>();
+      for (let i = 0; i < pat.elements.length; i++) {
+        const sub = matchPattern(pat.elements[i]!, value.elements[i]!, area, program);
+        if (sub === null) return null;
+        mergeBindings(out, sub);
+      }
+      return out;
+    }
     case 'record': {
       if (value.kind !== 'record') return null;
       const out = new Map<string, CanonValue>();
@@ -177,6 +187,16 @@ export function matchIrPattern(pat: IrPat, value: CanonValue): Map<string, Canon
       return new Map([[pat.name, value]]);
     case 'set':
       return matchSetMembers(pat.items, value) ? new Map() : null;
+    case 'tuple': {
+      if (value.kind !== 'tuple' || value.elements.length !== pat.elements.length) return null;
+      const out = new Map<string, CanonValue>();
+      for (let i = 0; i < pat.elements.length; i++) {
+        const sub = matchIrPattern(pat.elements[i]!, value.elements[i]!);
+        if (sub === null) return null;
+        mergeBindings(out, sub);
+      }
+      return out;
+    }
     case 'record': {
       if (value.kind !== 'record') return null;
       const out = new Map<string, CanonValue>();

@@ -17,22 +17,47 @@ import type {
   TypeExpr,
   VariantDecl,
 } from '../ast.ts';
+import type { Position } from '../diagnostics.ts';
 import { makeSpan } from '../diagnostics.ts';
 import { parseExpr } from './expr.ts';
 import type { ParserCursor } from './state.ts';
-import { parseFieldDecl, parseTypeExpr } from './types.ts';
+import { parseFieldDecl, parseOptionalTypeParams, parseTypeExpr } from './types.ts';
+
+function parseLatticeChain(p: ParserCursor): IdentNode[] {
+  const chain: IdentNode[] = [];
+  chain.push(p.expectIdent('snake', 'Lattice rung'));
+  p.expectPunct('<');
+  chain.push(p.expectIdent('snake', 'Lattice rung'));
+  while (p.matchPunct('<')) {
+    chain.push(p.expectIdent('snake', 'Lattice rung'));
+  }
+  return chain;
+}
 
 export function parseLatticeDecl(p: ParserCursor): LatticeDecl {
   const start = p.expectKw('lattice').span.start;
   const name = p.expectIdent('pascal', 'Lattice name');
-  p.expectPunct('=');
-  const rungs: IdentNode[] = [];
-  rungs.push(p.expectIdent('snake', 'Lattice rung'));
-  p.expectPunct('<');
-  rungs.push(p.expectIdent('snake', 'Lattice rung'));
-  while (p.matchPunct('<')) {
-    rungs.push(p.expectIdent('snake', 'Lattice rung'));
+  if (p.matchPunct('{')) {
+    const chains = p.parseDelimited('}', () => parseLatticeChain(p), {
+      trailingComma: true,
+      allowEmpty: false,
+      emptyMessage: 'Partial-order lattice block requires at least one "<" chain.',
+    });
+    const end = p.expectPunct('}').span.end;
+    const seen = new Set<string>();
+    const rungs: IdentNode[] = [];
+    for (const ch of chains) {
+      for (const r of ch) {
+        if (!seen.has(r.name)) {
+          seen.add(r.name);
+          rungs.push(r);
+        }
+      }
+    }
+    return { kind: 'LatticeDecl', name, rungs, chains, span: makeSpan(start, end) };
   }
+  p.expectPunct('=');
+  const rungs = parseLatticeChain(p);
   return { kind: 'LatticeDecl', name, rungs, span: makeSpan(start, p.prev().span.end) };
 }
 
@@ -104,9 +129,25 @@ export function parseEnumDecl(p: ParserCursor): EnumDecl {
   };
 }
 
-export function parseRecordDecl(p: ParserCursor): RecordDecl {
-  const start = p.expectKw('record').span.start;
+function parseRecDepthClause(p: ParserCursor, recStart: Position | undefined, ownerLabel: string, anchor: IdentNode): IntNode | undefined {
+  let maxDepth: IntNode | undefined;
+  if (p.matchKw('depth')) {
+    maxDepth = p.expectInt();
+    if (recStart === undefined) {
+      p.errorAt('E101', maxDepth.span, `"depth ${maxDepth.raw}" requires "rec ${ownerLabel}".`);
+    }
+  } else if (recStart !== undefined) {
+    p.errorAt('E101', anchor.span, `"rec ${ownerLabel} ${anchor.name}" requires "depth N".`);
+  }
+  return maxDepth;
+}
+
+export function parseRecordDecl(p: ParserCursor, recStart?: Position): RecordDecl {
+  const kwTok = p.expectKw('record');
+  const start = recStart ?? kwTok.span.start;
   const name = p.expectIdent('pascal', 'Record name');
+  const typeParams = parseOptionalTypeParams(p);
+  const maxDepth = parseRecDepthClause(p, recStart, 'record', name);
   p.expectPunct('{');
   const fields: FieldDecl[] = [];
   while (!p.atPunct('}') && !p.atEof()) {
@@ -117,7 +158,15 @@ export function parseRecordDecl(p: ParserCursor): RecordDecl {
     }
   }
   const end = p.expectPunct('}').span.end;
-  return { kind: 'RecordDecl', name, fields, span: makeSpan(start, end) };
+  return {
+    kind: 'RecordDecl',
+    ...(recStart !== undefined ? { isRec: true } : {}),
+    name,
+    ...(typeParams !== undefined ? { typeParams } : {}),
+    ...(maxDepth !== undefined ? { maxDepth } : {}),
+    fields,
+    span: makeSpan(start, end),
+  };
 }
 
 function looksLikeTaggedUnion(p: ParserCursor): boolean {
@@ -151,9 +200,12 @@ function parseVariantDecl(p: ParserCursor): VariantDecl {
   return { name, payload, span: makeSpan(name.span.start, p.prev().span.end) };
 }
 
-export function parseTypeDecl(p: ParserCursor): TypeDecl {
-  const start = p.expectKw('type').span.start;
+export function parseTypeDecl(p: ParserCursor, recStart?: Position): TypeDecl {
+  const kwTok = p.expectKw('type');
+  const start = recStart ?? kwTok.span.start;
   const name = p.expectIdent('pascal', 'Type name');
+  const typeParams = parseOptionalTypeParams(p);
+  const maxDepth = parseRecDepthClause(p, recStart, 'type', name);
   p.expectPunct('=');
 
   if (looksLikeTaggedUnion(p)) {
@@ -164,7 +216,10 @@ export function parseTypeDecl(p: ParserCursor): TypeDecl {
     }
     return {
       kind: 'TypeDecl',
+      ...(recStart !== undefined ? { isRec: true } : {}),
       name,
+      ...(typeParams !== undefined ? { typeParams } : {}),
+      ...(maxDepth !== undefined ? { maxDepth } : {}),
       def: { kind: 'union', variants },
       span: makeSpan(start, p.prev().span.end),
     };
@@ -177,7 +232,10 @@ export function parseTypeDecl(p: ParserCursor): TypeDecl {
   }
   return {
     kind: 'TypeDecl',
+    ...(recStart !== undefined ? { isRec: true } : {}),
     name,
+    ...(typeParams !== undefined ? { typeParams } : {}),
+    ...(maxDepth !== undefined ? { maxDepth } : {}),
     def: { kind: 'alias', base, ...(where !== undefined ? { where } : {}) },
     span: makeSpan(start, p.prev().span.end),
   };

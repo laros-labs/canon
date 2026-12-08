@@ -15,6 +15,7 @@ import {
   narrowCondition,
 } from '../expr.ts';
 import { isDirectLinearIntBoundsPredicate } from '../ir/canonical.ts';
+import { withTypeParams } from '../resolver/generics.ts';
 import { unwrapType } from '../types.ts';
 import type { OnMatchExpr } from './shared.ts';
 
@@ -35,6 +36,8 @@ export function checkTypeAliasWhere(
 
   const baseIsInt =
     selfType.kind === 'int' ||
+    selfType.kind === 'timestamp' ||
+    selfType.kind === 'duration' ||
     (selfType.kind === 'refined' && selfType.base === 'int');
   if (!baseIsInt || !isDirectLinearIntBoundsPredicate(decl.def.where)) {
     diag(
@@ -82,25 +85,27 @@ export function checkRuleDecl(
     ctx.locals.set(p.name, p.type);
   }
 
-  if (decl.body.kind === 'expr') {
-    checkExpr(decl.body.expr, entry.returnType, ctx);
-    return;
-  }
+  withTypeParams(area, entry.typeParams, () => {
+    if (decl.body.kind === 'expr') {
+      checkExpr(decl.body.expr, entry.returnType, ctx);
+      return;
+    }
 
-  let curCtx = ctx;
-  for (const sk of decl.body.skips) {
-    checkExpr(sk.condition, { kind: 'bool' }, curCtx);
-    curCtx = narrowCondition(sk.condition, curCtx).elseCtx;
-  }
-  for (const wh of decl.body.whens) {
-    checkExpr(wh.condition, { kind: 'bool' }, curCtx);
-    const { thenCtx, elseCtx } = narrowCondition(wh.condition, curCtx);
-    checkOutcome(wh.outcome, entry.returnType, thenCtx);
-    curCtx = elseCtx;
-  }
-  if (decl.body.otherwise !== undefined) {
-    checkOutcome(decl.body.otherwise, entry.returnType, curCtx);
-  }
+    let curCtx = ctx;
+    for (const sk of decl.body.skips) {
+      checkExpr(sk.condition, { kind: 'bool' }, curCtx);
+      curCtx = narrowCondition(sk.condition, curCtx).elseCtx;
+    }
+    for (const wh of decl.body.whens) {
+      checkExpr(wh.condition, { kind: 'bool' }, curCtx);
+      const { thenCtx, elseCtx } = narrowCondition(wh.condition, curCtx);
+      checkOutcome(wh.outcome, entry.returnType, thenCtx);
+      curCtx = elseCtx;
+    }
+    if (decl.body.otherwise !== undefined) {
+      checkOutcome(decl.body.otherwise, entry.returnType, curCtx);
+    }
+  });
 }
 
 export function checkAssumeDecl(

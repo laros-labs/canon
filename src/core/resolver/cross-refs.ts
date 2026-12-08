@@ -12,7 +12,9 @@ import { visitExpr, visitOutcome, visitPattern } from '../ast-visit.ts';
 import type { AreaEnv } from '../env.ts';
 
 function collectQualifiedTypeRefsFromTypeExpr(te: TypeExpr, out: TypeRef[]): void {
-  if (te.kind === 'inline_record') {
+  if (te.kind === 'tuple') {
+    for (const el of te.elems) collectQualifiedTypeRefsFromTypeExpr(el, out);
+  } else if (te.kind === 'inline_record') {
     for (const f of te.fields) collectQualifiedTypeRefsFromTypeExpr(f.type, out);
   } else if (te.kind === 'inline_subset') {
     if (te.enumRef.area !== undefined) out.push(te.enumRef);
@@ -56,6 +58,9 @@ function visitCrossRefExprNode(
       return;
     case 'record_lit':
       if (node.typeRef?.area !== undefined) out.push(node.typeRef);
+      if (node.typeArgs !== undefined) {
+        for (const a of node.typeArgs) collectQualifiedTypeRefsFromTypeExpr(a, out);
+      }
       return;
     case 'let':
       if (node.type !== undefined) collectQualifiedTypeRefsFromTypeExpr(node.type, out);
@@ -165,7 +170,7 @@ export function collectAreaCrossRefs(area: AreaEnv): {
           if (decl.def.where !== undefined) {
             collectQualifiedTypeRefsFromExpr(decl.def.where, refs, qualifiedNames);
           }
-        } else {
+        } else if (decl.def.kind === 'union') {
           for (const v of decl.def.variants) {
             for (const p of v.payload) collectQualifiedTypeRefsFromTypeExpr(p, refs);
           }

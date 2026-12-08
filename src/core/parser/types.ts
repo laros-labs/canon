@@ -117,8 +117,33 @@ export function toRecordTypeRef(
   return typeRef;
 }
 
+export function parseOptionalTypeParams(p: ParserCursor): readonly IdentNode[] | undefined {
+  if (!p.matchPunct('<')) return undefined;
+  const params = p.parseDelimited('>', () => p.expectIdent('pascal', 'Type parameter'), {
+    trailingComma: false,
+    allowEmpty: false,
+    emptyMessage: 'Type parameter list "<...>" cannot be empty.',
+  });
+  p.splitClosingAngleIfNeeded();
+  p.expectPunct('>');
+  return params;
+}
+
 export function parseTypeExpr(p: ParserCursor): TypeExpr {
   const start = p.peek().span.start;
+  if (p.matchPunct('(')) {
+    const elems = p.parseDelimited(')', () => parseTypeExpr(p), {
+      trailingComma: false,
+      allowEmpty: false,
+      emptyMessage: 'Tuple type requires at least 2 elements.',
+    });
+    const closeEnd = p.expectPunct(')').span.end;
+    if (elems.length < 2) {
+      p.errorAt('E101', makeSpan(start, closeEnd), 'Tuple type "(T1, T2, ...)" requires at least 2 elements.');
+    }
+    const optional = p.matchPunct('?');
+    return { kind: 'tuple', elems, optional, span: makeSpan(start, p.prev().span.end) };
+  }
   if (p.matchPunct('{')) {
     const fields: FieldDecl[] = [];
     if (!p.atPunct('}')) {

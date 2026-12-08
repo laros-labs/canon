@@ -34,6 +34,7 @@ export interface ProjectConfig {
 export interface AdapterVerificationConfig {
   readonly fc_runs?: number;
   readonly fc_max_steps?: number;
+  readonly concurrency_trials?: number;
 }
 
 export interface VerificationConfig {
@@ -212,7 +213,7 @@ const ALLOWED_VERIFICATION_KEYS = new Set([
   'max_parallel_slots',
   'adapters',
 ]);
-const ALLOWED_ADAPTER_KEYS = new Set(['fc_runs', 'fc_max_steps']);
+const ALLOWED_ADAPTER_KEYS = new Set(['fc_runs', 'fc_max_steps', 'concurrency_trials']);
 const ALLOWED_BOUNDARIES_KEYS = new Set(['siblings_isolated', 'only_in', 'banned_calls']);
 const ALLOWED_ONLY_IN_KEYS = new Set(['packages', 'folders']);
 const ALLOWED_BANNED_CALLS_KEYS = new Set(['folders', 'patterns']);
@@ -301,9 +302,11 @@ export function parseCanonConfig(source: string): CanonConfig {
     assertKnownKeys(adT, ALLOWED_ADAPTER_KEYS, `verification.adapters.${adName}`);
     const fcRuns = asOptionalPosInt(adT.fc_runs, `verification.adapters.${adName}.fc_runs`);
     const fcMaxSteps = asOptionalPosInt(adT.fc_max_steps, `verification.adapters.${adName}.fc_max_steps`);
+    const concurrencyTrials = asOptionalPosInt(adT.concurrency_trials, `verification.adapters.${adName}.concurrency_trials`);
     adapters[adName] = {
       ...(fcRuns !== undefined ? { fc_runs: fcRuns } : {}),
       ...(fcMaxSteps !== undefined ? { fc_max_steps: fcMaxSteps } : {}),
+      ...(concurrencyTrials !== undefined ? { concurrency_trials: concurrencyTrials } : {}),
     };
   }
   const verification: VerificationConfig = {

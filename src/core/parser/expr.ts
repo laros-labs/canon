@@ -265,13 +265,29 @@ function parsePostfix(p: ParserCursor, allowBrace: boolean): Expr {
   let expr = parsePrimary(p, allowBrace);
   while (true) {
     if (p.matchPunct('.')) {
-      const field = p.expectFieldName(false);
-      expr = {
-        kind: 'field',
-        target: expr,
-        field,
-        span: makeSpan(expr.span.start, field.span.end),
-      };
+      if (p.peek().kind === 'int') {
+        const idxTok = p.advance();
+        const index = Number(idxTok.value ?? idxTok.text);
+        if (!Number.isSafeInteger(index) || idxTok.text.includes('_')) {
+          p.errorAt('E101', idxTok.span, `Invalid tuple projection index ".${idxTok.text}".`);
+        }
+        expr = {
+          kind: 'tuple_proj',
+          target: expr,
+          index,
+          rawIndex: idxTok.text,
+          indexSpan: idxTok.span,
+          span: makeSpan(expr.span.start, idxTok.span.end),
+        };
+      } else {
+        const field = p.expectFieldName(false);
+        expr = {
+          kind: 'field',
+          target: expr,
+          field,
+          span: makeSpan(expr.span.start, field.span.end),
+        };
+      }
     } else if (p.matchPunct('(')) {
       const args = p.atPunct(')') ? [] : parseArgList(p);
       const end = p.expectPunct(')').span.end;

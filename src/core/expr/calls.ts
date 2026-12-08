@@ -1,15 +1,27 @@
 import type { Expr } from '../ast.ts';
 import type { Span } from '../diagnostics.ts';
 import {
+  ctorType,
   lookupCallable,
   resolveConstructor,
   type CallableEntry,
+  type ConstructorEntry,
 } from '../env.ts';
 import {
   BUILTIN_FUNCTION_NAMES,
   containsEntityType,
+  containsNeverType,
+  formatSemType,
+  isSubtype,
+  unwrapType,
   type SemType,
 } from '../types.ts';
+import {
+  containsTypeParam,
+  inferTypeParams,
+  instantiateGenericType,
+  substituteSemType,
+} from '../resolver/generics.ts';
 import { checkBuiltinOrCall } from './builtins.ts';
 import {
   checkStateAccessAllowed,
@@ -18,6 +30,37 @@ import {
   type CheckContext,
   type SynthOps,
 } from './context.ts';
+import { isEmptyOrAmbiguousExpr } from './helpers.ts';
+
+export function synthNullaryCtorRef(
+  entry: ConstructorEntry,
+  expectedHint: SemType | undefined,
+  span: Span,
+  ctx: CheckContext,
+): SemType {
+  if (entry.kind !== 'union_variant') return ctorType(entry);
+  const owner = ctx.program.areas.get(entry.area);
+  const tDecl = owner?.types.get(entry.unionName);
+  if (tDecl === undefined || tDecl.typeParams === undefined || tDecl.typeParams.length === 0) {
+    return ctorType(entry);
+  }
+  const h = expectedHint !== undefined ? unwrapType(expectedHint) : undefined;
+  if (
+    h?.kind === 'union' &&
+    h.area === entry.area &&
+    (h.genericBaseName ?? h.name) === entry.unionName &&
+    h.typeArgs !== undefined
+  ) {
+    return instantiateGenericType(tDecl, h.typeArgs, owner!, ctx.program, span, ctx.diags);
+  }
+  diag(
+    ctx,
+    'E208',
+    span,
+    `Cannot infer type arguments for generic union variant "${entry.name}"; add a type annotation.`,
+  );
+  return { kind: 'error' };
+}
 
 function checkCallableInvocation(
   entry: CallableEntry,
@@ -25,6 +68,7 @@ function checkCallableInvocation(
   span: Span,
   ctx: CheckContext,
   ops: SynthOps,
+  expectedHint?: SemType,
 ): SemType {
   if (entry.kind === 'action') {
     diag(
@@ -87,16 +131,154 @@ function checkCallableInvocation(
       span,
       `"${entry.name}" expects ${entry.params.length} argument(s), got ${args.length}.`,
     );
+    for (const a of args) ops.synthExpr(a, ctx);
+    return { kind: 'error' };
   }
-  for (let i = 0; i < args.length; i++) {
-    const param = entry.params[i];
-    if (param !== undefined) {
-      ops.checkExpr(args[i]!, param.type, ctx);
-    } else {
-      ops.synthExpr(args[i]!, ctx);
+
+  if (entry.kind === 'rule' && entry.typeParams !== undefined && entry.typeParams.length > 0) {
+    const argTypes: SemType[] = [];
+    for (let i = 0; i < args.length; i++) {
+      const pType = entry.params[i]!.type;
+      argTypes.push(
+        !containsTypeParam(pType) ? ops.checkExpr(args[i]!, pType, ctx) : ops.synthExpr(args[i]!, ctx),
+      );
     }
+    const inferred = inferTypeParams(
+      entry.typeParams,
+      entry.params.map((p) => p.type),
+      argTypes,
+      expectedHint !== undefined && expectedHint.kind !== 'error'
+        ? { pat: entry.returnType, expected: expectedHint }
+        : undefined,
+    );
+    if (inferred === null) {
+      diag(
+        ctx,
+        'E208',
+        span,
+        `Cannot infer type arguments for generic rule "${entry.name}"; add a type annotation.`,
+      );
+      return { kind: 'error' };
+    }
+    const subst = new Map<string, SemType>(entry.typeParams.map((tp, i) => [tp, inferred[i]!]));
+    const instParams = entry.params.map((p) => substituteSemType(p.type, subst));
+    const instRet = substituteSemType(entry.returnType, subst);
+    if (
+      entry.area !== ctx.area.areaName &&
+      (containsEntityType(instRet) || instParams.some((pt) => containsEntityType(pt)))
+    ) {
+      diag(
+        ctx,
+        'E220',
+        span,
+        `Cannot call rule "${entry.area}::${entry.name}" across area boundary because its instantiated signature references a stateful entity.`,
+      );
+    }
+    for (let i = 0; i < args.length; i++) {
+      const pType = entry.params[i]!.type;
+      if (!containsTypeParam(pType)) continue;
+      if (isEmptyOrAmbiguousExpr(args[i]!, ctx) || containsNeverType(argTypes[i]!)) {
+        ops.checkExpr(args[i]!, instParams[i]!, ctx);
+      } else if (argTypes[i]!.kind !== 'error' && !isSubtype(argTypes[i]!, instParams[i]!)) {
+        diag(
+          ctx,
+          'E205',
+          args[i]!.span,
+          `Expected ${formatSemType(instParams[i]!)}, got ${formatSemType(argTypes[i]!)}.`,
+        );
+      }
+    }
+    return instRet;
+  }
+
+  for (let i = 0; i < args.length; i++) {
+    ops.checkExpr(args[i]!, entry.params[i]!.type, ctx);
   }
   return entry.returnType;
+}
+
+function checkParameterizedVariant(
+  entry: Extract<ConstructorEntry, { kind: 'union_variant' }>,
+  args: readonly Expr[],
+  span: Span,
+  ctx: CheckContext,
+  ops: SynthOps,
+  expectedHint?: SemType,
+): SemType {
+  if (args.length !== entry.argTypes.length) {
+    diag(
+      ctx,
+      'E205',
+      span,
+      `Variant "${entry.name}" expects ${entry.argTypes.length} argument(s), got ${args.length}.`,
+    );
+    for (const a of args) ops.synthExpr(a, ctx);
+    return { kind: 'error' };
+  }
+  const owner = ctx.program.areas.get(entry.area);
+  const tDecl = owner?.types.get(entry.unionName);
+  if (tDecl === undefined || tDecl.typeParams === undefined || tDecl.typeParams.length === 0) {
+    for (let i = 0; i < args.length; i++) {
+      ops.checkExpr(args[i]!, entry.argTypes[i]!, ctx);
+    }
+    return entry.unionType;
+  }
+
+  const h = expectedHint !== undefined ? unwrapType(expectedHint) : undefined;
+  let typeArgs: readonly SemType[] | null = null;
+  let argTypes: SemType[] | null = null;
+  if (
+    h?.kind === 'union' &&
+    h.area === entry.area &&
+    (h.genericBaseName ?? h.name) === entry.unionName &&
+    h.typeArgs !== undefined
+  ) {
+    typeArgs = h.typeArgs;
+  } else {
+    argTypes = args.map((a, i) =>
+      !containsTypeParam(entry.argTypes[i]!)
+        ? ops.checkExpr(a, entry.argTypes[i]!, ctx)
+        : ops.synthExpr(a, ctx),
+    );
+    typeArgs = inferTypeParams(
+      tDecl.typeParams,
+      entry.argTypes,
+      argTypes,
+      expectedHint !== undefined && expectedHint.kind !== 'error'
+        ? { pat: entry.unionType, expected: expectedHint }
+        : undefined,
+    );
+  }
+  if (typeArgs === null) {
+    diag(
+      ctx,
+      'E208',
+      span,
+      `Cannot infer type arguments for generic variant "${entry.name}"; add a type annotation.`,
+    );
+    return { kind: 'error' };
+  }
+  const instUnion = instantiateGenericType(tDecl, typeArgs, owner!, ctx.program, span, ctx.diags);
+  const uInst = unwrapType(instUnion);
+  const instArgTypes =
+    uInst.kind === 'union' ? uInst.variants.get(entry.name) ?? entry.argTypes : entry.argTypes;
+  for (let i = 0; i < args.length; i++) {
+    if (argTypes === null) {
+      ops.checkExpr(args[i]!, instArgTypes[i]!, ctx);
+    } else if (containsTypeParam(entry.argTypes[i]!)) {
+      if (isEmptyOrAmbiguousExpr(args[i]!, ctx) || containsNeverType(argTypes[i]!)) {
+        ops.checkExpr(args[i]!, instArgTypes[i]!, ctx);
+      } else if (argTypes[i]!.kind !== 'error' && !isSubtype(argTypes[i]!, instArgTypes[i]!)) {
+        diag(
+          ctx,
+          'E205',
+          args[i]!.span,
+          `Expected ${formatSemType(instArgTypes[i]!)}, got ${formatSemType(argTypes[i]!)}.`,
+        );
+      }
+    }
+  }
+  return instUnion;
 }
 
 export function synthCallExpr(
@@ -127,7 +309,7 @@ export function synthCallExpr(
   }
   const callLookup = lookupCallable(ctx.area, ctx.program, qname);
   if (callLookup.entry !== undefined) {
-    return checkCallableInvocation(callLookup.entry, expr.args, expr.span, ctx, ops);
+    return checkCallableInvocation(callLookup.entry, expr.args, expr.span, ctx, ops, expectedHint);
   }
   if (callLookup.code === 'E504') {
     diag(ctx, 'E504', expr.callee.span, callLookup.error!);
@@ -146,23 +328,7 @@ export function synthCallExpr(
       for (const a of expr.args) ops.synthExpr(a, ctx);
       return { kind: 'error' };
     }
-    if (expr.args.length !== ctor.entry.argTypes.length) {
-      diag(
-        ctx,
-        'E205',
-        expr.span,
-        `Variant "${ctor.entry.name}" expects ${ctor.entry.argTypes.length} argument(s), got ${expr.args.length}.`,
-      );
-    }
-    for (let i = 0; i < expr.args.length; i++) {
-      const argT = ctor.entry.argTypes[i];
-      if (argT !== undefined) {
-        ops.checkExpr(expr.args[i]!, argT, ctx);
-      } else {
-        ops.synthExpr(expr.args[i]!, ctx);
-      }
-    }
-    return ctor.entry.unionType;
+    return checkParameterizedVariant(ctor.entry, expr.args, expr.span, ctx, ops, expectedHint);
   }
   if (ctor.code === 'E504') {
     diag(ctx, 'E504', expr.callee.span, ctor.error!);

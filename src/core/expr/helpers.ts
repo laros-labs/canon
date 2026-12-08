@@ -6,12 +6,8 @@ import {
   resolveConstructor,
   resolveNamedTypeRef,
 } from '../env.ts';
-import {
-  lub,
-  unwrapType,
-  type SemType,
-  type StringAlphabet,
-} from '../types.ts';
+import { lub, unwrapType, type SemType, type StringAlphabet } from '../types.ts';
+import { containsTypeParam } from '../resolver/generics.ts';
 import type { CheckContext } from './context.ts';
 
 export function matchesAlphabet(value: string, alphabet: StringAlphabet): boolean {
@@ -32,6 +28,7 @@ export function isEmptyOrAmbiguousExpr(expr: Expr, ctx: CheckContext): boolean {
   if (expr.kind === 'none') return true;
   if (expr.kind === 'set_lit' && expr.elements.length === 0) return true;
   if (expr.kind === 'list_lit' && expr.elements.length === 0) return true;
+  if (expr.kind === 'tuple_lit') return expr.elements.some((el) => isEmptyOrAmbiguousExpr(el, ctx));
   if (expr.kind === 'builtin' && expr.name === 'map_empty') return true;
   if (expr.kind === 'map_of' && expr.entries.length === 0) return true;
   if (
@@ -39,7 +36,11 @@ export function isEmptyOrAmbiguousExpr(expr: Expr, ctx: CheckContext): boolean {
     (expr.name.segments.length > 1 || !ctx.locals.has(expr.name.segments[0]!.name))
   ) {
     const ctor = resolveConstructor(ctx.area, ctx.program, expr.name);
-    return ctor.ambiguous === true;
+    if (ctor.ambiguous === true) return true;
+    if (ctor.entry?.kind === 'union_variant') {
+      const td = ctx.program.areas.get(ctor.entry.area)?.types.get(ctor.entry.unionName);
+      if (td?.typeParams !== undefined && td.typeParams.length > 0) return true;
+    }
   }
   return false;
 }
@@ -72,8 +73,20 @@ function synthUnambiguousProbe(expr: Expr, ctx: CheckContext): SemType | null {
     const c = resolveConstructor(ctx.area, ctx.program, expr.name);
     return c.entry !== undefined ? ctorType(c.entry) : null;
   }
-  if (expr.kind === 'record_lit' && expr.typeRef !== undefined) {
-    return resolveNamedTypeRef(ctx.area, ctx.program, expr.typeRef, []);
+  if (expr.kind === 'tuple_lit') {
+    const elems: SemType[] = [];
+    for (const el of expr.elements) {
+      const p = synthUnambiguousProbe(el, ctx);
+      if (p === null) return null;
+      elems.push(p);
+    }
+    return { kind: 'tuple', elems };
+  }
+  if (expr.kind === 'record_lit' && expr.typeRef !== undefined && expr.typeArgs === undefined) {
+    const t = resolveNamedTypeRef(ctx.area, ctx.program, expr.typeRef, []);
+    const u = unwrapType(t);
+    if (u.kind === 'error' || containsTypeParam(u)) return null;
+    return t;
   }
   return null;
 }
@@ -165,6 +178,9 @@ function collectPatternBinders(pat: Pattern, out: Set<string>): void {
     case 'record':
       for (const fp of pat.fields) collectPatternBinders(fp.pattern, out);
       return;
+    case 'tuple':
+      for (const el of pat.elements) collectPatternBinders(el, out);
+      return;
     case 'variant':
       for (const a of pat.args) collectPatternBinders(a, out);
       return;
@@ -198,6 +214,7 @@ export function findFreeOuterLocal(
         findFreeOuterLocal(expr.right, outerLocals, shadowed)
       );
     case 'field':
+    case 'tuple_proj':
       return findFreeOuterLocal(expr.target, outerLocals, shadowed);
     case 'with': {
       const t = findFreeOuterLocal(expr.target, outerLocals, shadowed);
@@ -216,6 +233,7 @@ export function findFreeOuterLocal(
       return null;
     case 'set_lit':
     case 'list_lit':
+    case 'tuple_lit':
       for (const el of expr.elements) {
         const eh = findFreeOuterLocal(el, outerLocals, shadowed);
         if (eh !== null) return eh;
@@ -229,6 +247,7 @@ export function findFreeOuterLocal(
         if (vh !== null) return vh;
       }
       return null;
+    case 'set_comp':
     case 'list_comp': {
       const ih = findFreeOuterLocal(expr.iter, outerLocals, shadowed);
       if (ih !== null) return ih;
@@ -239,6 +258,13 @@ export function findFreeOuterLocal(
         if (wh !== null) return wh;
       }
       return findFreeOuterLocal(expr.expr, outerLocals, innerShadow);
+    }
+    case 'closure': {
+      const rh = findFreeOuterLocal(expr.roots, outerLocals, shadowed);
+      if (rh !== null) return rh;
+      const innerShadow = new Set(shadowed);
+      innerShadow.add(expr.item.name);
+      return findFreeOuterLocal(expr.step, outerLocals, innerShadow);
     }
     case 'quantified': {
       const ih = findFreeOuterLocal(expr.iter, outerLocals, shadowed);

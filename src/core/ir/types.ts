@@ -20,6 +20,7 @@ export type IrPat =
   | { readonly kind: 'ok'; readonly inner: IrPat; readonly type: SemType; readonly span: Span }
   | { readonly kind: 'err'; readonly inner: IrPat; readonly type: SemType; readonly span: Span }
   | { readonly kind: 'set'; readonly items: readonly string[]; readonly elemType: SemType; readonly type: SemType; readonly span: Span }
+  | { readonly kind: 'tuple'; readonly elements: readonly IrPat[]; readonly elemTypes: readonly SemType[]; readonly type: SemType; readonly span: Span }
   | { readonly kind: 'record'; readonly typeName?: string; readonly fields: ReadonlyMap<string, SemType>; readonly fieldPats: readonly IrFieldPat[]; readonly type: SemType; readonly span: Span }
   | { readonly kind: 'variant'; readonly targetKind: 'enum' | 'union' | 'unknown'; readonly typeName?: string; readonly variantName: string; readonly args: readonly IrPat[]; readonly argTypes: readonly SemType[]; readonly ordinal?: number; readonly type: SemType; readonly span: Span }
   | { readonly kind: 'any_of'; readonly items: readonly IrPat[]; readonly type: SemType; readonly span: Span }
@@ -66,12 +67,16 @@ export type IrExpr =
   | { readonly kind: 'labeled'; readonly label: string; readonly expr: IrExpr; readonly type: SemType; readonly span: Span }
   | { readonly kind: 'paren'; readonly inner: IrExpr; readonly type: SemType; readonly span: Span }
   | { readonly kind: 'field'; readonly target: IrExpr; readonly field: string; readonly targetKind: 'record' | 'atom' | 'entity' | 'unknown'; readonly targetName?: string; readonly type: SemType; readonly span: Span }
+  | { readonly kind: 'tuple_proj'; readonly target: IrExpr; readonly index: number; readonly type: SemType; readonly span: Span }
   | { readonly kind: 'record_lit'; readonly typeName?: string; readonly fields: readonly IrFieldInit[]; readonly schema?: ReadonlyMap<string, SemType>; readonly type: SemType; readonly span: Span }
   | { readonly kind: 'record_update'; readonly target: IrExpr; readonly fields: readonly IrFieldInit[]; readonly schema?: ReadonlyMap<string, SemType>; readonly type: SemType; readonly span: Span }
   | { readonly kind: 'set_lit'; readonly elements: readonly IrExpr[]; readonly elemType: SemType; readonly type: SemType; readonly span: Span }
   | { readonly kind: 'list_lit'; readonly elements: readonly IrExpr[]; readonly elemType: SemType; readonly type: SemType; readonly span: Span }
+  | { readonly kind: 'tuple_lit'; readonly elements: readonly IrExpr[]; readonly elemTypes: readonly SemType[]; readonly type: SemType; readonly span: Span }
   | { readonly kind: 'map_of'; readonly entries: readonly IrMapEntry[]; readonly keyType: SemType; readonly valType: SemType; readonly type: SemType; readonly span: Span }
+  | { readonly kind: 'set_comp'; readonly expr: IrExpr; readonly item: string; readonly itemType: SemType; readonly iter: IrExpr; readonly where?: IrExpr; readonly type: SemType; readonly span: Span }
   | { readonly kind: 'list_comp'; readonly expr: IrExpr; readonly item: string; readonly itemType: SemType; readonly iter: IrExpr; readonly where?: IrExpr; readonly type: SemType; readonly span: Span }
+  | { readonly kind: 'closure'; readonly inclusive: boolean; readonly item: string; readonly itemType: SemType; readonly roots: IrExpr; readonly rootsIsSet: boolean; readonly step: IrExpr; readonly stepIsSet: boolean; readonly type: SemType; readonly span: Span }
   | { readonly kind: 'quantified'; readonly quantifier: 'all' | 'exists'; readonly item: string; readonly itemType: SemType; readonly iter: IrExpr; readonly body: IrExpr; readonly type: SemType; readonly span: Span }
   | { readonly kind: 'unary'; readonly op: 'not' | '-'; readonly operand: IrExpr; readonly type: SemType; readonly span: Span }
   | { readonly kind: 'binary'; readonly op: BinaryOp; readonly left: IrExpr; readonly right: IrExpr; readonly leftType: SemType; readonly rightType: SemType; readonly type: SemType; readonly span: Span }
@@ -254,6 +259,7 @@ export interface IrArea {
   readonly invariants: readonly IrInvariant[];
   readonly laws: readonly IrLaw[];
   readonly examples: readonly IrExample[];
+  readonly generatedTypes?: readonly { readonly key: string; readonly area: string; readonly name: string; readonly semType: SemType }[];
 }
 
 export interface IrProgram {

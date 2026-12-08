@@ -53,6 +53,8 @@ export function hasRefinement(
         if (hasRefinement(ft, visited)) return true;
       }
       return false;
+    case 'tuple':
+      return t.elems.some((el) => hasRefinement(el, visited));
     case 'union':
       for (const args of t.variants.values()) {
         for (const at of args) {
@@ -81,7 +83,33 @@ function unwrapParens(e: Expr): Expr {
 }
 
 function isSelfExpr(e: Expr): boolean {
-  return unwrapParens(e).kind === 'self';
+  const u = unwrapParens(e);
+  if (u.kind === 'self') return true;
+  return (
+    u.kind === 'call' &&
+    u.callee.kind === 'ref' &&
+    u.callee.name.segments.length === 1 &&
+    u.callee.name.segments[0]!.name === 'ticks_of' &&
+    u.args.length === 1 &&
+    unwrapParens(u.args[0]!).kind === 'self'
+  );
+}
+
+function extractConstBoundInt(e: Expr): number | null {
+  const n = extractConstInt(e);
+  if (n !== null) return n;
+  const u = unwrapParens(e);
+  if (
+    u.kind === 'call' &&
+    u.callee.kind === 'ref' &&
+    u.callee.name.segments.length === 1 &&
+    (u.callee.name.segments[0]!.name === 'timestamp_of' ||
+      u.callee.name.segments[0]!.name === 'duration_of') &&
+    u.args.length === 1
+  ) {
+    return extractConstInt(u.args[0]!);
+  }
+  return null;
 }
 
 function flattenAndConjuncts(e: Expr, out: Expr[]): void {
@@ -132,7 +160,7 @@ export function extractLinearIntBounds(
       (c.op === '<=' || c.op === '<' || c.op === '>=' || c.op === '>' || c.op === '==')
     ) {
       if (isSelfExpr(c.left)) {
-        const k = extractConstInt(c.right);
+        const k = extractConstBoundInt(c.right);
         if (k !== null) {
           const bk = BigInt(k);
           if (c.op === '>=') tightenLb(bk);
@@ -146,7 +174,7 @@ export function extractLinearIntBounds(
           continue;
         }
       } else if (isSelfExpr(c.right)) {
-        const k = extractConstInt(c.left);
+        const k = extractConstBoundInt(c.left);
         if (k !== null) {
           const bk = BigInt(k);
           if (c.op === '<=') tightenLb(bk);
@@ -191,10 +219,8 @@ export function isDirectLinearIntBoundsPredicate(expr: Expr): boolean {
     e.kind === 'binary' &&
     (e.op === '<' || e.op === '<=' || e.op === '>' || e.op === '>=' || e.op === '==')
   ) {
-    const l = unwrapParens(e.left);
-    const r = unwrapParens(e.right);
-    if (l.kind === 'self' && extractConstInt(r) !== null) return true;
-    if (r.kind === 'self' && extractConstInt(l) !== null) return true;
+    if (isSelfExpr(e.left) && extractConstBoundInt(e.right) !== null) return true;
+    if (isSelfExpr(e.right) && extractConstBoundInt(e.left) !== null) return true;
   }
   return false;
 }

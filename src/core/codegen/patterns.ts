@@ -77,6 +77,16 @@ export function compilePatternCheck(
       const inner = compilePatternCheck(pat.inner, `${scrExpr}.value`, ctx);
       return { cond: `(!${scrExpr}.ok && ${inner.cond})`, bindings: inner.bindings };
     }
+    case 'tuple': {
+      const bindings: PatternMatchCode['bindings'][number][] = [];
+      const conds: string[] = [];
+      pat.elements.forEach((el, idx) => {
+        const sub = compilePatternCheck(el, `${scrExpr}[${idx}]`, ctx);
+        if (sub.cond !== 'true') conds.push(sub.cond);
+        bindings.push(...sub.bindings);
+      });
+      return { cond: conds.length === 0 ? 'true' : `(${conds.join(' && ')})`, bindings };
+    }
     case 'set': {
       if (pat.items.length === 0) {
         return { cond: `(${scrExpr}.length === 0)`, bindings: [] };

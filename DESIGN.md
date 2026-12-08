@@ -57,6 +57,7 @@ max_parallel_slots = 2            # OS lockdir semaphore limiting concurrent `ca
 [verification.adapters.postgres]
 fc_runs            = 50
 fc_max_steps       = 25
+concurrency_trials = 5            # Parallel `Promise.all` trials in `--concurrency` mode (Phase 7 / v0.7)
 
 # Optional target-checked repo boundaries & hygiene rules (absorbed from Fabrica)
 [boundaries]
@@ -311,7 +312,7 @@ ActionBody      ::= RequiresClause*
 RequiresClause  ::= "requires" Expr
 PreEffectStmt   ::= LetStmt | RefuseClause | CheckCallStmt       (* interleaved top-to-bottom in v0.6 *)
 LetStmt         ::= "let" Ident (":" TypeExpr)? "=" (CreateExpr | CreateEachExpr | ChooseExpr | Expr)
-CreateExpr      ::= "create" Ident "{" FieldInitList? "}" ("when" Expr)? (* [v0.6] optional `when` *)
+CreateExpr      ::= "create" TypeRef "{" FieldInitList? "}" ("when" Expr)? (* `Area::Entity` valid only in `example` `given` seeding `reads`; `E216` in `action` *)
 CreateEachExpr  ::= "create_each" Ident "in" Expr "=>" Ident "{" FieldInitList? "}" (* [v0.6] *)
 ChooseExpr      ::= "choose" Ident (":" TypeExpr | "in" Expr) ("where" Expr)? (* [v0.6] *)
 CheckCallStmt   ::= "check" QualifiedName "(" ArgList? ")"       (* [v0.6] *)
@@ -341,8 +342,8 @@ LawBody         ::= ("for" "any" QuantItem ("," QuantItem)* ("where" Expr)? ":")
                     Expr
 
 QuantItem       ::= Ident ("," Ident)* ":" QuantDomain
-                  | "step" (Ident ("(" (StepParam ("," StepParam)*)? ")")?)? ("->" Ident)?
-StepParam       ::= Ident (":" TypeExpr)?                          (* [v0.6] optional type for `@tag` laws *)
+                  | "step" Ident? ("(" (StepParam ("," StepParam)*)? ")")? ("->" Ident)?
+StepParam       ::= Ident (":" TypeExpr)?                          (* optional type for `@tag` laws *)
 
 QuantDomain     ::= "state"
                   | "permutation" "(" Expr ")"
@@ -367,7 +368,7 @@ GivenStmt       ::= "given" Ident ":" TypeRef ("{" FieldInitList? "}")?
                   | "given" Ident "=" (CreateExpr | Expr)
 
 ExampleRunStmt  ::= "let" Ident (":" TypeExpr)? "=" Expr
-                  | "step" (StepBind "=")? Ident "(" ArgList? ")"
+                  | "step" (StepBind "=")? Ident "(" ArgList? ")" (* `Ident` names an `action` or `query` (state unchanged on `query`); `query`s are also callable inside `let`/`expect` *)
                   | "expect" Expr
 
 StepBind        ::= Ident
@@ -523,7 +524,7 @@ User declarations cannot shadow any built-in below (`E203`). **Backend Eligibili
 | `union_all(sets)` *(v0.6)* | `(Set<Set<T>> \| List<Set<T>>) -> Set<T>` | `Alloy+Oracle` | Distributed union over a collection of sets |
 | `disjoint(a, b)` / `subset_of(a, b)` *(v0.6)* | `(Set<T>, Set<T>) -> Bool` | `All` | `is_empty(a inter b)` / `size(a diff b) == 0` |
 | `to_set(xs)` / `to_list(s)` *(v0.6)* | `(List<T>) -> Set<T>` / `(Set<T>) -> List<T>` | `Oracle-only` | Set conversion / canonical `<_canon`-sorted list |
-| `sum(c)` *(v0.6)* | `(Set<T> \| List<T>) -> T` (`T: Int \| Duration`) | `Alloy+Oracle` | Arithmetic sum (`W409`-probed in Alloy) |
+| `sum(c)` *(v0.6)* | `(Set<T> \| List<T>) -> T` (`T: Int \| Duration`) | `Alloy+Oracle` | Arithmetic sum (`sum([expr for x in set_expr where?])` is first-class `Alloy+Oracle` bag comprehension without `W413`; `sum({ expr ... })` deduplicates equal values before summing; `W409`-probed in Alloy) |
 | `len(x)` | `(String \| List<T>) -> Int` | `Oracle-only` | Unicode code-point count of `String` or element count of `List<T>` |
 | `first(xs)` / `last(xs)` / `nth(xs, i)` *(v0.6)* | `(List<T>[, Int]) -> T?` | `Oracle-only` | Safe `none` on out-of-bounds |
 | `slice(xs, a, b)` / `flatten(xss)` *(v0.6)* | `(List<T>, Int, Int) -> List<T>` / `(List<List<T>>) -> List<T>` | `Oracle-only` | Clamped code/element slice / 1-level list flatten |
@@ -570,7 +571,10 @@ Both `div` and `mod` operate on arbitrary-precision `Int` (`bigint`) values and 
    - **`use other_area::Symbol` (`v0.5`)**: By default, imports only `Pure` types, `rule`s, and `grid`s (`E220` on `entity`, `state`, `StateReader` rules, or `action`s).
    - **Cross-Area `reads` Composition (`v0.6`)**: Declaring `reads area_a, area_b` in `AreaHeader` permits read-only imports from `area_a` (`use area_a::{Vault, effective_privacy}`): foreign `entity` types (usable in fields, parameters, `instances(area_a::E)`, `live(e)`), `state` fields (`area_a::state.field` or imported `StateReader` rules), `check`s, and `query`s.
      - **Acyclicity & Frame Ownership**: The transitive `reads` graph across areas must be a strict DAG (`E229 ReadsAreaCycle`). `E216 CrossAreaMutation` remains absolute — only the owning area can `create`, `create_each`, `destroy`, or `:=` on its entities/state, and `action` / `effect` declarations are never importable (`E220`).
-     - **Oracle & Alloy Representation**: Area `B`'s `AreaOracleState` embeds `readonly imported: { readonly area_a: ProjectedAreaState & { readonly atoms: ... } }`, bound in `InitHandles.bind` / `hydrate`. Alloy merges the `reads` closure into one combined `.als` world and includes cross-area entity references in `no_dangling_refs`.
+     - **Oracle & Alloy Representation**: Area `B`'s `AreaOracleState` embeds `readonly imported: { readonly area_a: ProjectedAreaState & { readonly atoms: ... } }`, bound in `InitHandles.bind` / `hydrate`. Because `B` cannot mutate `A` (`E216`), `reads`-imported entity pools cannot stay permanently empty:
+       - **`example` Seeding**: `B`'s `example` blocks accept `given x = create A::Entity { ... }`, `given x: A::Entity { ... }`, and `given a: A::Atom { ... }` to seed `state.imported.A` before Step 1, checking `A`'s `assume`s, `WF` (refinements + cross-area no-dangling-refs), and `A`'s `invariant`s (`E401`/`E407` on violation).
+       - **Runtime & `canon test` Seeding**: `createInitialState(bounds?, imported?)` accepts an optional `imported` snapshot. In `B`'s `arbValidWorld()`, `imported.A` is synthesized by running a short reachable prefix of `A`'s actions from `A`'s `arbValidWorld()` (guaranteeing `A`'s reachable invariants hold without filter starvation), and passed into `adapter.init(atoms, handles, imported)`. Dead-action BFS (`6H`) likewise seeds `imported.A` via bounded BFS on `A` (depth 4 / 16 states, selecting states maximizing populated `A` entity kinds) before searching `B`.
+       - **Alloy Combined `.als`**: When emitting `.als` for `B`, `init` constrains `A`'s `World` fields to an arbitrary snapshot satisfying `A.assumes and A.wf_state and A.inductive_invariants` (rather than `no World.live_A`) and keeps `A` framed across `B`'s steps while verifying cross-area `no_dangling_refs`.
    - External `binds fn f(...) -> T = ...` (no `.canon` body) may only be called in `sweep`, `[pure]` `law`, and `example` (`E219 ExternalFnInOracle`). `binds fn` on a `StateReader` rule is rejected (`E507`). `owns enum E` requires `binds schema E = ...` (`E508`).
 
 ### 5.2 Subtyping, General Join (`lub`), Pattern Binders, and Flow Narrowing
@@ -602,13 +606,13 @@ For `action a(params) -> Ret ! Err` (or `env action`) invoked in pre-state $S$:
 3. **Step 4 — Pool-Capacity Guard, Simultaneous Effects (`:=`, `destroy`, `effect`) & Implicit Frame**:
    - *Bounded Capacity Guard*: In bounded verification modes (Alloy and bounded `fast-check` pools), if committing Step 2's tentative `create` / `create_each` instances would exceed `bound B` ($|\text{live}_E(S)| + k_E > B$), the transition is **disabled** here (after non-refusal is confirmed).
    - *Simultaneous Effects*: All `if` headers, `for each` domains (`instances(E)` in $S$), `effect` helper calls (inlined at Core IR lowering), and `:=` RHS expressions read pre-state $S$ (plus Step 2 `let`s) and write to post-state $S'$ at most once per concrete `(instance, field)` or `state.field` (`E215` / `SpecDuplicateWriteError`). Tentative allocations enter $\text{live}_E(S')$; `destroy e` removes $e$ from $\text{live}_E(S')$. Unassigned locations retain $S'(l) = S(l)$.
-4. **Step 5 — Return (`return`)**: Evaluates over pre-state $S$ and Step 2 `let` bindings (default `unit`), except `next(expr)` inside `return` (`v0.6`) evaluates against committed post-state $S'$. Returns `(Ok(val), S')` (when `! Err` is declared) or `(val, S')` (when infallible).
+4. **Step 5 — Return (`return`)**: Evaluates over pre-state $S$ and Step 2 `let` bindings (default `unit`), except `next(expr)` inside `return` (typechecked in mode `'action_return'`) evaluates against committed post-state $S'$ (trapping cleanly with `E407` / `SpecDanglingReferenceError` if accessing an entity destroyed in Step 4). Returns `(Ok(val), S')` (when `! Err` is declared) or `(val, S')` (when infallible). In `'action_return'`, temporal operators `once`, `historically`, `unchanged`, and `unchanged_all` remain `E213`; `next(...)` remains `E228` in `query`/`check`/`effect` and `E213` in `requires`/`let`/`refuse`/`rule`/`invariant`.
 
 ### 6.1a (`v0.6`) Queries (`query`), Environment Actions (`env action`), and `@tag` Matrix Laws
 
-- **`query q(params) -> Ret ! Err`**: Shares Steps 1–3 and 5 without Step 4 effects (`create`, `create_each`, `choose`, `:=`, `destroy`, `effect`, and `next(...)` are rejected with `E228`). `query`s do not advance state (`S' == S`), do not consume Alloy `steps` or `fc_max_steps` trace budget, are checked as state-indexed predicates in Alloy, execute as read probes between commands in `canon test`, and can appear inside `at(s, q(...))` in `[any]` zero-oracle hyperproperties.
+- **`query q(params) -> Ret ! Err`**: Shares Steps 1–3 and 5 without Step 4 effects (`create`, `create_each`, `choose`, `:=`, `destroy`, `effect`, and `next(...)` are rejected with `E228`). `query`s do not advance state (`S' == S`), do not consume Alloy `steps` or `fc_max_steps` trace budget, are checked as state-indexed predicates in Alloy, execute as read probes between commands in `canon test`, can appear inside `at(s, q(...))` in `[any]` zero-oracle hyperproperties, and can be invoked in `example` `step` / `let` / `expect` statements (preserving state when stepped).
 - **`env action`**: Marks harness-driven transitions (clock advances, lease expiry, background failures, webhooks). Excluded from default public-API command weighting unless the adapter declares `supportsEnvActions = true` (and tracked separately in dead-action reports).
-- **`@tag` Refusal-Matrix Laws**: Declarations `@mutating action ...` or `@scoped query ...` can be targeted uniformly by `law L [reachable] on @scoped { for any step(scope: Scope) -> res: ... }`. Typechecking verifies every callable carrying `@tag` declares the matching prefix parameters `(scope: Scope, ...)` and expands the law across all tagged `action`s and `query`s.
+- **`@tag` Refusal-Matrix Laws**: Declarations `@mutating action ...` or `@scoped query ...` can be targeted uniformly by `law L [reachable] on @scoped { for any step(scope: Scope) -> res: ... }`. Unnamed `step(params...)` bindings without an action `Ident` are allowed **only** when `on @tag` is specified (`E205` otherwise); `@tag` must match at least one declared callable (`E201` otherwise); typechecking verifies every callable carrying `@tag` declares parameters starting at prefix position with those exact/compatible types (`E205` on mismatch) and expands the law across all tagged `action`s and `query`s (on `query`s, `prevState = nextState = state`, so `unchanged_all` holds vacuously and `next(expr)` equals `expr`).
 
 ### 6.2 Sound Joint Induction with State Well-Formedness Hypothesis ($\text{WF}(S)$)
 
@@ -765,7 +769,8 @@ Just as `src/core/emitter.ts` isolates code generation behind `CanonEmitter` + `
 `<gen_dir>/<area>.oracle.gen.ts` exports:
 
 1. **State & Transition Core**:
-   - `AreaOracleState` (including `readonly imported` snapshots for `reads` dependencies in `v0.6`), `ProjectedAreaState` (`Pick<AreaOracleState, 'entities' | 'state'>`), `createInitialState(bounds?)`, `canRunAction(state, call)`, `stepAction(state, call, witnesses?) -> { nextState, outcome, createdQueue }`, and `runQuery(state, call)` (`v0.6`).
+   - `AreaOracleState` (including `readonly imported` snapshots for `reads` dependencies and `nextEntityIds` counters in `v0.6`), `ProjectedAreaState` (`Pick<AreaOracleState, 'entities' | 'state'>`), `createInitialState(bounds?, imported?)`, `canRunAction(state, call)`, `stepAction(state, call, witnesses?) -> { nextState, outcome, createdQueue }`, and `runQuery(state, call)` (`v0.6`).
+   - When area `B` has `reads A`, `B`'s `arbValidWorld()` synthesizes valid `imported.A` snapshots by running a short reachable prefix of `A`'s actions from `A`'s `arbValidWorld()` via `A`'s oracle (guaranteeing `A`'s reachable invariants hold without filter starvation).
 2. **Past-Temporal Boolean Register Bank (`once` / `historically`)**:
    - Each `once(P_k)` or `historically(P_k)` AST subformula across all `[reachable]` laws is assigned a static integer slot `0 .. M-1`.
    - `initLawMemory(s0): ReadonlyArray<boolean>` computes `reg[k] = evalBool(P_k, s0)`.
@@ -828,11 +833,10 @@ Each unit (`6A`–`6I`) is scoped to one self-contained module cluster (`<= 400`
   - Raise `GRID_SET_ELEM_MAX_CARDINALITY` in `src/core/types-core.ts` from `6` to `12`.
   - Add `src/core/decision/maranget.ts` implementing pattern-matrix specialization, $m$-column `Bool` expansion for `Set<U>`, symbolic `E302`/`E303`/`E304`/`W307` checking, and symbolic `grid_flips` leaf intersection for `src/core/diff/grid-flips.ts`.
 - **Unit 6H — Cross-Area `reads` Stateful Composition**:
-  - Parse `reads` in `src/core/parser/header.ts`; enforce strict DAG (`E229`) in `src/core/resolver/cross-area.ts`; permit read-only imports of foreign `entity` / `state` / `StateReader` rules, `check`s, and `query`s in `src/core/resolver/uses.ts` and `purity.ts` while keeping `E216` / `E220` on `action` & `effect`.
-  - Emit `AreaOracleState.imported` and foreign state reader wiring in `src/core/codegen/types-state.ts`.
+  - Parse `reads` in `src/core/parser/header.ts` (and qualified `Area::Entity` in `example` `given` `CreateExpr`/`TypeRef` inside `decls-examples.ts`); enforce strict DAG (`E229`) in `src/core/resolver/cross-area.ts`; permit read-only imports of foreign `entity` / `state` / `StateReader` rules, `check`s, and `query`s in `src/core/resolver/uses.ts` and `purity.ts` while keeping `E216` / `E220` on `action` & `effect`.
+  - Support `given x = create A::Entity { ... }` / `given x: A::Entity { ... }` in `src/core/runtime/examples.ts` (validating `A`'s `assume`s, `WF`, and `invariant`s); seed `imported.A` via bounded BFS on `A` in `src/core/runtime/dead-actions.ts`; emit `AreaOracleState.imported`, `createInitialState(bounds?, imported?)`, and reachable `imported` prefix synthesis in `arbValidWorld()` inside `src/core/codegen/{types-state,arbitraries}.ts`.
 - **Unit 6I — `query`, `check`, `effect`, Interleaved Pre-Effects, `create ... when` / `create_each`, `choose`, `return next(...)` & `@tag` Laws**:
-  - Update `src/core/parser/decls-actions.ts`, `src/core/checker/actions.ts` (`E228`), `src/core/ir/lower.ts` (inline `check` and `effect` statements; tag `next(...)` inside `return`), `src/core/runtime/step.ts`, and `src/core/codegen/actions.ts`.
-  - Implement `@tag` expansion in `src/core/checker/laws.ts` and `src/core/codegen/laws.ts`.
+  - Update `src/core/parser/decls-actions.ts`, `decls-laws.ts` (allowing `step(params...) -> res` without action `Ident`), `decls-examples.ts` (`query` calls), `src/core/checker/{actions,examples,laws}.ts` (`E228`, `'action_return'` mode for `return next(...)`, `@tag` prefix matching + `E201`/`E205`), `src/core/ir/lower.ts` (inline `check` and `effect` statements; tag `next(...)` inside `return`), `src/core/runtime/{step,examples,example-laws}.ts`, and `src/core/codegen/{actions,laws}.ts` (`stepAction(state, call, witnesses?)` validating `chose` witnesses + `@tag` `query`/`action` law checking).
 
 ### 8.3 Phase 7 (`v0.7`, Wave 2) — `SpecAdapter`, `InitHandles` vs `StepHandles`, and `canon test`
 
@@ -847,39 +851,45 @@ export interface InitHandles {
   toSpec(kind: string, realId: string): EntityHandle | undefined;
 }
 
-/** Passed to `step`, `query`, and `project` during command execution */
+/** Passed to `step` and witness-bound actions during command execution */
 export interface StepHandles {
   toReal(handle: EntityHandle): string;
   toSpec(kind: string, realId: string): EntityHandle | undefined;
   /**
-   * Pops the next expected handle of `kind` from the oracle's `createdQueue` in lexical `let` evaluation order,
-   * binds `handle <-> realId`, and returns `handle`. Throws E509 if unexpected.
+   * Optimistically allocates the next tentative handle `${kind}#${cursor[kind]++}` during `adapter.step`
+   * and records `{ kind, handle, realId }` in `observedCreated` alongside a step-local binding.
+   * After `adapter.step` resolves and `stepAction(oracleState, call, witnesses)` runs, `observedCreated`
+   * is verified against `step.createdQueue` in exact length, kind, and order (`E509` on mismatch,
+   * including any `created()` call made during a refused outcome). Committed only on `ok`.
    */
   created<K extends string>(kind: K, realId: string): EntityHandle<K>;
-  /** Records an adapter's concrete choice for a witness-bound `choose` variable (`E506` if outside allowed set). */
+  /** Records an adapter's concrete choice for a witness-bound `choose` variable (`E506` if missing or outside allowed set `C`). */
   chose<T>(varName: string, realValue: T): void;
 }
+
+/** Read-only handle lookup interface passed to `query` and `project` */
+export type QueryHandles = Pick<StepHandles, 'toReal' | 'toSpec'>;
 
 export interface SpecAdapter<Driver, OracleState extends { atoms: unknown; entities: unknown; state: unknown; imported?: unknown }, ActionCall, ActionOutcome, QueryCall = never, QueryOutcome = never> {
   readonly name: string;
   readonly supportsEnvActions?: boolean;
   init(atoms: OracleState['atoms'], handles: InitHandles, imported?: OracleState['imported']): Promise<Driver>;
   step(driver: Driver, call: ActionCall, handles: StepHandles): Promise<ActionOutcome>;
-  query?(driver: Driver, call: QueryCall, handles: StepHandles): Promise<QueryOutcome>;
-  project?(driver: Driver, handles: StepHandles): Promise<Pick<OracleState, 'entities' | 'state'>>;
+  query?(driver: Driver, call: QueryCall, handles: QueryHandles): Promise<QueryOutcome>;
+  project?(driver: Driver, handles: QueryHandles): Promise<Pick<OracleState, 'entities' | 'state'>>;
   hydrate?(state: OracleState, handles: InitHandles): Promise<Driver>;
   teardown?(driver: Driver): Promise<void>;
 }
 ```
 
 - **Handle Completeness**: Any atom handle not explicitly bound during `init` defaults to its literal handle string (`'IdempotencyKey#1'`). During `hydrate(state, handles)`, **every** live entity handle in `state.entities` (and `state.imported`) must be bound via `handles.bind(h, realId)` before `hydrate` resolves (`E509 UnmappedEntityOrAtomHandle`).
-- **Same-Kind Multi-Create Order (`create` / `create_each`)**: If one action executes two or more `create E` expressions (or `create_each`) of the **same** entity kind `E`, the adapter must report `handles.created('E', id)` in exact lexical/`<_canon`/index order, **and `canon test` requires `adapter.project` to be implemented** (`E510 MissingAdapterCapability`).
+- **Same-Kind Multi-Create Order & Optimistic `created`/`chose` Order (`create` / `create_each` / `choose`)**: Before each `adapter.step`, the runner initializes per-kind handle counters from `oracleState.nextEntityIds[kind]` (`1` default) and collects `observedCreated` + `witnesses` while the adapter executes (allowing `choose` followed by `create_each` without precomputing `createdQueue`). Once `adapter.step` resolves, `stepAction(oracleState, call, witnesses)` validates every `chose` witness against candidate set $C$ (`E506`) and asserts `observedCreated.map(x => x.handle)` equals `step.createdQueue` in exact lexical/`<_canon`/index order (`E509` on extra, missing, refused, or reordered creates). Whenever one action can execute two or more `create E` expressions (or `create_each`) of the **same** entity kind `E`, `canon test` requires `adapter.project` to be implemented (`E510 MissingAdapterCapability`).
 - **`v0.7` Build Units**:
   - **7A (`src/cli/cmd-test.ts`, `src/cli/args.ts`, `src/core/lockdir.ts`)**: CLI `canon test` orchestration, per-adapter config overrides (`[verification.adapters.<name>]`), OS atomic `mkdir` lockdir semaphore honoring `max_parallel_slots` with stale-PID cleanup, and consolidating CLI flag/option parsing on `node:util` `parseArgs` (mapping `ERR_PARSE_ARGS_*` to exit `2` + Canon usage wording, guarding missing `--config` paths) + `styleText` applied **strictly at the CLI print edge** when `process.stderr.isTTY && !NO_COLOR` (never in `src/core/` or `--json`).
-  - **7B (`src/targets/ts/test-runner.ts`)**: `fast-check` `fc.asyncModelRun` + `fc.commands` runner executing `step` + interleaved `query` probes against `SpecAdapter`, shrinking failing sequences on `E506 OracleMismatch` or violated `[reachable]`/`invariant` laws, and counting `where`/`implies` antecedent hits (`W406 VacuousLaw` on 0 hits). Recommend `BEGIN`/`ROLLBACK` per-run transactions and reduced `[verification.adapters.<name>]` shrink budgets on DB adapters.
+  - **7B (`src/targets/ts/test-runner.ts`)**: `fast-check` `fc.asyncModelRun` + `fc.commands` runner implementing `StepHandles` (optimistic `created` + post-`stepAction` `createdQueue` & `chose` witness verification) and `QueryHandles`, executing `step` + interleaved `query` probes against `SpecAdapter`, shrinking failing sequences on `E506 OracleMismatch` or violated `[reachable]`/`invariant` laws, and counting `where`/`implies` antecedent hits (`W406 VacuousLaw` on 0 hits). Recommend `BEGIN`/`ROLLBACK` per-run transactions and reduced `[verification.adapters.<name>]` shrink budgets on DB adapters.
   - **7C (`src/targets/ts/twin-runner.ts`)**: Twin-adapter differential runner executing identical command sequences across two adapters (e.g., `memory` vs `postgres`) and diffing both `ActionOutcome` and `project`ed state.
   - **7D (`src/targets/ts/law-runners.ts`)**: `[pure]` `binds fn` property runner (marshaled via merged `CodecOptions`, plus dynamic `import()` validation of bound schema exports via `.safeParse()` / Standard Schema `['~standard'].validate` only — never Zod internal `_def`) and `[any]` multi-state `hydrate`/`project` hyperproperty runner (checking `at(s1, ...)` / `at(s2, ...)` and `query` indistinguishability).
-  - **7E (`src/targets/ts/concurrency-runner.ts`)**: `canon test --concurrency` 2-way linearizability mode using `fast-check` `fc.scheduler()` adversarial Promise interleaving (`Promise.all([adapter.step(d, c1), adapter.step(d, c2)])`, paired with repeated real `Promise.all` trials on external DB adapters like Postgres) from an identical hydrated state and verifying final `project`ed state + pair of outcomes match either sequential oracle linearization `(c1; c2)` or `(c2; c1)` (`E506` if neither matches).
+  - **7E (`src/targets/ts/concurrency-runner.ts`)**: `canon test --concurrency` 2-way linearizability mode (validating `adapter.hydrate` and `adapter.project` exist with `E510` first) using `fast-check` `fc.scheduler()` adversarial Promise interleaving (`Promise.all([adapter.step(d, c1), adapter.step(d, c2)])`, paired with repeated real `Promise.all` trials configured by `[verification.adapters.<name>] concurrency_trials` on external DB adapters like Postgres) from an identical hydrated state and verifying final `project`ed state + pair of outcomes match either sequential oracle linearization `(c1; c2)` or `(c2; c1)` (`E506` if neither matches). Concurrent `adapter.step` calls against the same `driver` must be transaction/session-safe (e.g., each opening a pooled DB transaction; adapters wishing to widen DB race windows may insert seeded pre-write jitter or barriers internally).
   - **7F (`src/core/runtime/witness-replay.ts`)**: Replays committed `CanonicalTrace` JSON witnesses (`--replay-witnesses <dir>`) against both the TS oracle and real `SpecAdapter`s with zero JVM dependency.
 
 ### 8.4 Phase 8 (`v0.8`, Wave 3a) — Complete Alloy 6.2.0 Encoding, Abstraction/Slicing & Witness Export
@@ -891,12 +901,13 @@ export interface SpecAdapter<Driver, OracleState extends { atoms: unknown; entit
      - **Inactive-entity invariant**: `all e: E - World.live_E | no e.s and no e.m` (and primed on `World.live_E'`).
      - **Static-field frame**: `all e: World.live_E & World.live_E' | e.s' = e.s` (initialized on `create`, immutable while live).
      - **Per-field unmodified dynamic frame**: Tracked **per `(Entity, var_field)` pair** (never per entity as a whole): for every `var` field `m` of `E`, `all e: (World.live_E & World.live_E') - touched_E_m | e.m' = e.m`.
-   - **Cross-Area `reads` Merging**: When checking area `B` that `reads A`, `src/core/alloy/emit.ts` emits one combined `.als` module over the transitive `reads` closure, keeping `A`'s fields framed (`unchanged`) during `B`'s actions and verifying cross-area `no_dangling_refs`.
+   - **Cross-Area `reads` Merging**: When checking area `B` that `reads A`, `src/core/alloy/emit.ts` emits one combined `.als` module over the transitive `reads` closure: `init` initializes `A`'s `World` fields to an arbitrary valid snapshot satisfying `A.assumes and A.wf_state and A.inductive_invariants` (never constraining `no World.live_A`, which would leave imported pools permanently empty), keeps `A`'s entities and `state` fields framed (`unchanged`) during `B`'s actions, and verifies cross-area `no_dangling_refs`.
 2. **Compound Type & `v0.6` Relational Lowering**:
    - Scalar `T?` → `lone T`; nested options or `Result<T, E>` flatten to `prefix_is_ok: one Bool, prefix_val: lone T, prefix_err: lone E` (`prefix_is_ok = True => no prefix_err else no prefix_val`).
    - `record R { f1: A, f2: B }` and `tuple (A, B)` flatten inline to `<prefix>_f1`, `<prefix>_f2` (or `_0`, `_1`); `Map<(A, B), V>` lowers to ternary relation `A -> B -> lone V`.
    - Tagged union `U = tag1(A) | tag2(B)` flattens to `<prefix>_tag: one U_Tag` plus payload fields constrained to `none` whenever `<prefix>_tag` is another tag.
    - `closure(x in roots: step)` / `closure_inclusive(x in roots: step)` → `roots.^( { a, b: T | b in step(a) } )` / `roots.*(...)` (optimizing single-field projections `x.parent` directly to `roots.^parent` / `roots.*parent`).
+   - `sum([expr for x in set_expr where?])` → lowers directly to Alloy's bag sum `sum x: set_expr | (where => expr else 0)` without `W413` slicing.
    - `create ... when` / `create_each` → conditional `one e: E - World.live_E` and injective allocation relation `alloc: keys -> lone (E - World.live_E)`.
    - Witness-bound `choose x in C where P` → existential `some x: C | P[x] and ...`.
 3. **Automatic Abstraction & Per-Law Slicing (`W413` vs `E404`)**:

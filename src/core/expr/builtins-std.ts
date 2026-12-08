@@ -13,6 +13,7 @@ import {
   type CheckContext,
   type SynthOps,
 } from './context.ts';
+import { checkV06Builtin } from './builtins-v06.ts';
 
 /** Typechecks standard (non-temporal/state) built-in functions. Returns undefined for unknown names. */
 export function checkStdBuiltin(
@@ -23,6 +24,8 @@ export function checkStdBuiltin(
   ops: SynthOps,
   expectedHint?: SemType,
 ): SemType | undefined {
+  const v06Res = checkV06Builtin(name, args, span, ctx, ops, expectedHint);
+  if (v06Res !== undefined) return v06Res;
   const requireArity = (n: number): boolean => {
     if (args.length !== n) {
       diag(ctx, 'E205', span, `"${name}" expects ${n} argument(s), got ${args.length}.`);
@@ -109,17 +112,28 @@ export function checkStdBuiltin(
         return { kind: 'error' };
       }
       const ju = unwrapType(joined);
+      if (ju.kind === 'lattice' && ju.isPartial) {
+        diag(
+          ctx,
+          'E226',
+          span,
+          `"${name}" cannot be used on partial-order lattice "${ju.name}"; use "${name === 'min' ? 'meet' : 'join'}" instead.`,
+        );
+        return { kind: 'error' };
+      }
       if (
         ju.kind !== 'error' &&
         ju.kind !== 'int' &&
         !(ju.kind === 'refined' && ju.base === 'int') &&
+        ju.kind !== 'timestamp' &&
+        ju.kind !== 'duration' &&
         ju.kind !== 'lattice'
       ) {
         diag(
           ctx,
           'E205',
           span,
-          `"${name}" requires Int or lattice values, got ${formatSemType(joined)}.`,
+          `"${name}" requires Int, Timestamp, Duration, or linear lattice values, got ${formatSemType(joined)}.`,
         );
         return { kind: 'error' };
       }
@@ -149,18 +163,29 @@ export function checkStdBuiltin(
           ? lub(elemHint, defT) ?? { kind: 'error' as const }
           : defT;
       const tu = unwrapType(targetT);
+      if (tu.kind === 'lattice' && tu.isPartial) {
+        diag(
+          ctx,
+          'E226',
+          span,
+          `"${name}" cannot be used on partial-order lattice "${tu.name}"; use "${name === 'min_of' ? 'meet_of' : 'join_of'}" instead.`,
+        );
+        return { kind: 'error' };
+      }
       if (
         tu.kind !== 'error' &&
         tu.kind !== 'never' &&
         tu.kind !== 'int' &&
         !(tu.kind === 'refined' && tu.base === 'int') &&
+        tu.kind !== 'timestamp' &&
+        tu.kind !== 'duration' &&
         tu.kind !== 'lattice'
       ) {
         diag(
           ctx,
           'E205',
           span,
-          `"${name}" element type must be Int or lattice, got ${formatSemType(targetT)}.`,
+          `"${name}" element type must be Int, Timestamp, Duration, or linear lattice, got ${formatSemType(targetT)}.`,
         );
         return { kind: 'error' };
       }

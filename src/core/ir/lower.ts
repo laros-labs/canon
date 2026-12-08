@@ -7,6 +7,9 @@ import {
 import { unwrapType, type SemType } from '../types.ts';
 import { getLocalHandleKinds, hasRefinement } from './canonical.ts';
 import { lowerExpr, lowerPattern, subLowerContext, type LowerContext } from './lower-expr.ts';
+import {
+  collectAreaGeneratedTypes, createProgramMonoState, resolveTypeInCtx, type ProgramMonoState,
+} from './monomorphize.ts';
 import type {
   IrAction, IrActionLet, IrArea, IrCaseBranch, IrCreateField, IrEffect, IrExample, IrExampleStmt,
   IrExpr, IrGiven, IrInvariant, IrLaw, IrOutcome, IrPat, IrProgram, IrQuantItem, IrRefuse, IrRule, IrSkip, IrStateField,
@@ -24,20 +27,31 @@ function lowerSkips(skips: readonly { readonly condition: Expr; readonly because
   return skips.map((sk) => ({ condition: lowerExpr(sk.condition, ctx, { kind: 'bool' }), because: sk.because.value, span: sk.span }));
 }
 
-function lowerRuleDecl(decl: RuleDecl, entry: Extract<CallableEntry, { kind: 'rule' }>, baseCtx: LowerContext): IrRule {
-  const ctx = subLowerContext(baseCtx, new Map(entry.params.map((p) => [p.name, p.type] as const)));
+function lowerRuleDecl(
+  decl: RuleDecl,
+  entry: Extract<CallableEntry, { kind: 'rule' }>,
+  baseCtx: LowerContext,
+  nameOverride?: string,
+): IrRule {
+  const params = entry.params.map((p) => ({
+    ...p,
+    type: resolveTypeInCtx(p.type, baseCtx.typeSubst, baseCtx.monoState),
+  }));
+  const returnType = resolveTypeInCtx(entry.returnType, baseCtx.typeSubst, baseCtx.monoState);
+  const ctx = subLowerContext(baseCtx, new Map(params.map((p) => [p.name, p.type] as const)));
+  const rName = nameOverride ?? entry.name;
   if (decl.body.kind === 'expr') {
-    return { sourceKind: 'rule', name: entry.name, area: entry.area, params: entry.params, returnType: entry.returnType, purity: entry.purity, byPriority: decl.byPriority, body: { kind: 'expr', expr: lowerExpr(decl.body.expr, ctx, entry.returnType) }, span: decl.span };
+    return { sourceKind: 'rule', name: rName, area: entry.area, params, returnType, purity: entry.purity, byPriority: decl.byPriority, body: { kind: 'expr', expr: lowerExpr(decl.body.expr, ctx, returnType) }, span: decl.span };
   }
   const branches: IrCaseBranch[] = decl.body.whens.map((w) => ({
     condition: lowerExpr(w.condition, ctx, { kind: 'bool' }),
-    outcome: lowerOutcome(w.outcome, ctx, entry.returnType),
+    outcome: lowerOutcome(w.outcome, ctx, returnType),
     span: w.span,
   }));
-  const otherwise = decl.body.otherwise !== undefined ? lowerOutcome(decl.body.otherwise, ctx, entry.returnType) : undefined;
+  const otherwise = decl.body.otherwise !== undefined ? lowerOutcome(decl.body.otherwise, ctx, returnType) : undefined;
   return {
-    sourceKind: 'rule', name: entry.name, area: entry.area, params: entry.params,
-    returnType: entry.returnType, purity: entry.purity, byPriority: decl.byPriority,
+    sourceKind: 'rule', name: rName, area: entry.area, params,
+    returnType, purity: entry.purity, byPriority: decl.byPriority,
     body: { kind: 'cases', skips: lowerSkips(decl.body.skips, ctx), branches, ...(otherwise !== undefined ? { otherwise } : {}) },
     span: decl.span,
   };
@@ -246,8 +260,10 @@ function lowerExampleDecl(decl: ExampleDecl, area: AreaEnv, program: ProgramEnv,
 }
 
 /** Lowers an entire checked `AreaEnv` into a typed, desugared `IrArea`. */
-export function lowerArea(area: AreaEnv, program: ProgramEnv): IrArea {
-  const baseCtx: LowerContext = { area, program, vars: new Map(), pureCache: new WeakMap() };
+export function lowerArea(area: AreaEnv, program: ProgramEnv, sharedMono?: ProgramMonoState): IrArea {
+  const monoState = sharedMono ?? createProgramMonoState();
+  collectAreaGeneratedTypes(area, monoState);
+  const baseCtx: LowerContext = { area, program, vars: new Map(), pureCache: new WeakMap(), monoState };
   const stateFields: IrStateField[] = [...area.stateFields.values()].map((sf) => ({
     name: sf.name, type: sf.type, init: lowerExpr(sf.init, baseCtx, sf.type), needsRefinement: hasRefinement(sf.type), span: sf.span,
   }));
@@ -255,6 +271,7 @@ export function lowerArea(area: AreaEnv, program: ProgramEnv): IrArea {
 
   for (const decl of area.spec.decls) {
     if (decl.kind === 'RuleDecl') {
+      if (decl.typeParams !== undefined && decl.typeParams.length > 0) continue;
       const e = area.callables.get(decl.name.name);
       if (e?.kind === 'rule') rules.push(lowerRuleDecl(decl, e, baseCtx));
     } else if (decl.kind === 'GridDecl') {
@@ -270,10 +287,39 @@ export function lowerArea(area: AreaEnv, program: ProgramEnv): IrArea {
     else if (decl.kind === 'ExampleDecl') { examples.push(lowerExampleDecl(decl, area, program, baseCtx)); }
   }
 
+  if (sharedMono === undefined) {
+    drainMonoRules(monoState, program);
+    rules.push(...(monoState.monoRulesByArea.get(area.areaName) ?? []));
+  }
+  const generatedTypes = [...(monoState.generatedByArea.get(area.areaName)?.values() ?? [])];
   return {
     areaName: area.areaName, file: area.file, localHandleKinds: getLocalHandleKinds(area),
     stateFields, rules, rulesByName: new Map(rules.map((r) => [r.name, r])), actions, invariants, laws, examples,
+    ...(generatedTypes.length > 0 ? { generatedTypes } : {}),
   };
+}
+
+function drainMonoRules(monoState: ProgramMonoState, program: ProgramEnv): void {
+  while (monoState.pendingRules.length > 0) {
+    const req = monoState.pendingRules.shift()!;
+    const ownerArea = program.areas.get(req.areaName);
+    if (ownerArea === undefined) continue;
+    const reqCtx: LowerContext = {
+      area: ownerArea,
+      program,
+      vars: new Map(),
+      pureCache: new WeakMap(),
+      typeSubst: req.subst,
+      monoState,
+    };
+    const irRule = lowerRuleDecl(req.decl, req.entry, reqCtx, req.mangledName);
+    let list = monoState.monoRulesByArea.get(req.areaName);
+    if (list === undefined) {
+      list = [];
+      monoState.monoRulesByArea.set(req.areaName, list);
+    }
+    list.push(irRule);
+  }
 }
 
 /** Returns the cached `IrArea` for `(program, area)`, lowering and caching it on first access. */
@@ -285,14 +331,45 @@ export function getOrLowerArea(area: AreaEnv, program: ProgramEnv): IrArea {
   }
   let cached = byArea.get(area);
   if (cached === undefined) {
-    cached = lowerArea(area, program);
-    byArea.set(area, cached);
+    if (program.areaOrder.includes(area)) {
+      lowerProgram(program);
+      cached = byArea.get(area);
+    }
+    if (cached === undefined) {
+      cached = lowerArea(area, program);
+      byArea.set(area, cached);
+    }
   }
   return cached;
 }
 
 /** Lowers every area in `program` (sharing the `WeakMap` cache via `getOrLowerArea`). */
 export function lowerProgram(program: ProgramEnv): IrProgram {
-  const areaOrder = program.areaOrder.map((a) => getOrLowerArea(a, program));
-  return { areas: new Map(areaOrder.map((a) => [a.areaName, a])), areaOrder };
+  let byArea = programAreaIrCache.get(program);
+  if (byArea === undefined) {
+    byArea = new WeakMap<AreaEnv, IrArea>();
+    programAreaIrCache.set(program, byArea);
+  }
+  const allCached = program.areaOrder.every((a) => byArea!.has(a));
+  if (allCached) {
+    const areaOrder = program.areaOrder.map((a) => byArea!.get(a)!);
+    return { areas: new Map(areaOrder.map((a) => [a.areaName, a])), areaOrder };
+  }
+  const monoState = createProgramMonoState();
+  const rawAreas = program.areaOrder.map((a) => lowerArea(a, program, monoState));
+  drainMonoRules(monoState, program);
+  const finalOrder: IrArea[] = rawAreas.map((raw, i) => {
+    const extraRules = monoState.monoRulesByArea.get(raw.areaName) ?? [];
+    const rules = extraRules.length > 0 ? [...raw.rules, ...extraRules] : raw.rules;
+    const generatedTypes = [...(monoState.generatedByArea.get(raw.areaName)?.values() ?? [])];
+    const done: IrArea = {
+      ...raw,
+      rules,
+      ...(extraRules.length > 0 ? { rulesByName: new Map(rules.map((r) => [r.name, r])) } : {}),
+      ...(generatedTypes.length > 0 ? { generatedTypes } : {}),
+    };
+    byArea!.set(program.areaOrder[i]!, done);
+    return done;
+  });
+  return { areas: new Map(finalOrder.map((a) => [a.areaName, a])), areaOrder: finalOrder };
 }

@@ -60,8 +60,11 @@ export function formatInvariantDecl(d: InvariantDecl, cc: CommentCursor): string
 }
 
 export function formatRuleDecl(d: RuleDecl, cc: CommentCursor): string {
+  const tp = d.typeParams !== undefined && d.typeParams.length > 0
+    ? `<${d.typeParams.map((t) => t.name).join(', ')}>`
+    : '';
   const prio = d.byPriority ? ' by priority' : '';
-  const head = `rule ${d.name.name}(${formatParams(d.params)}) -> ${formatTypeExpr(d.returnType)}${prio}`;
+  const head = `rule ${d.name.name}${tp}(${formatParams(d.params)}) -> ${formatTypeExpr(d.returnType)}${prio}`;
   const headerLines = formatBecauseHeader(
     head,
     d.returnType.span.end.line,

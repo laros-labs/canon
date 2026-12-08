@@ -142,6 +142,7 @@ export interface LatticeDecl {
   readonly kind: 'LatticeDecl';
   readonly name: IdentNode;
   readonly rungs: readonly IdentNode[];
+  readonly chains?: readonly (readonly IdentNode[])[];
   readonly span: Span;
 }
 
@@ -175,17 +176,24 @@ export interface SubsetBind {
 
 export interface RecordDecl {
   readonly kind: 'RecordDecl';
+  readonly isRec?: boolean;
   readonly name: IdentNode;
+  readonly typeParams?: readonly IdentNode[];
+  readonly maxDepth?: IntNode;
   readonly fields: readonly FieldDecl[];
   readonly span: Span;
 }
 
 export interface TypeDecl {
   readonly kind: 'TypeDecl';
+  readonly isRec?: boolean;
   readonly name: IdentNode;
+  readonly typeParams?: readonly IdentNode[];
+  readonly maxDepth?: IntNode;
   readonly def:
     | { readonly kind: 'union'; readonly variants: readonly VariantDecl[] }
-    | { readonly kind: 'alias'; readonly base: TypeExpr; readonly where?: Expr };
+    | { readonly kind: 'alias'; readonly base: TypeExpr; readonly where?: Expr }
+    | { readonly kind: 'opaque' };
   readonly span: Span;
 }
 
@@ -198,6 +206,7 @@ export interface VariantDecl {
 export interface RuleDecl {
   readonly kind: 'RuleDecl';
   readonly name: IdentNode;
+  readonly typeParams?: readonly IdentNode[];
   readonly params: readonly Param[];
   readonly returnType: TypeExpr;
   readonly byPriority: boolean;

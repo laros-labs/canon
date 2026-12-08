@@ -1,7 +1,49 @@
-import type { Expr } from '../ast.ts';
+import type { Expr, TypeExpr } from '../ast.ts';
 import { makeSpan } from '../diagnostics.ts';
+import { isPascalCase } from '../tokens.ts';
 import type { ParserCursor } from './state.ts';
-import { parseQualifiedName, toRecordTypeRef } from './types.ts';
+import { parseQualifiedName, parseTypeExpr, toRecordTypeRef } from './types.ts';
+
+function looksLikeRecordTypeArgsBrace(p: ParserCursor): boolean {
+  if (!p.atPunct('<')) return false;
+  let angle = 0;
+  let parens = 0;
+  let braces = 0;
+  for (let i = 0; i < 128; i++) {
+    const t = p.peek(i);
+    if (t.kind === 'eof') return false;
+    if (t.kind === 'punct') {
+      if (t.text === '<') angle += 1;
+      else if (t.text === '>') {
+        angle -= 1;
+        if (angle === 0 && parens === 0 && braces === 0) return p.atPunct('{', i + 1);
+        if (angle < 0) return false;
+      } else if (t.text === '>>') {
+        angle -= 2;
+        if (angle === 0 && parens === 0 && braces === 0) return p.atPunct('{', i + 1);
+        if (angle <= 0) return false;
+      } else if (t.text === '(') parens += 1;
+      else if (t.text === ')') parens -= 1;
+      else if (t.text === '{') braces += 1;
+      else if (t.text === '}') braces -= 1;
+      else if (
+        parens === 0 &&
+        braces === 0 &&
+        (t.text === ';' || t.text === '==' || t.text === '!=' || t.text === '=>' || t.text === '<=' || t.text === '>=')
+      ) {
+        return false;
+      }
+    } else if (
+      t.kind === 'kw' &&
+      parens === 0 &&
+      braces === 0 &&
+      (t.text === 'then' || t.text === 'else' || t.text === 'implies' || t.text === 'and' || t.text === 'or')
+    ) {
+      return false;
+    }
+  }
+  return false;
+}
 
 const BUILTIN_CALL_KEYWORDS = new Set([
   'some',
@@ -106,10 +148,32 @@ export function parsePrimary(p: ParserCursor, allowBrace: boolean): Expr {
     };
   }
 
-  if (p.matchPunct('(')) {
-    const inner = p.hooks.parseExpr(p, true);
+  if (p.atKw('closure') || p.atKw('closure_inclusive')) {
+    const cTok = p.advance();
+    const inclusive = cTok.text === 'closure_inclusive';
+    p.expectPunct('(');
+    const item = p.expectIdent('snake', 'Closure variable');
+    p.expectKw('in');
+    const roots = p.hooks.parseExpr(p, true);
+    p.expectPunct(':');
+    const step = p.hooks.parseExpr(p, true);
     const end = p.expectPunct(')').span.end;
-    return { kind: 'paren', inner, span: makeSpan(tok.span.start, end) };
+    return { kind: 'closure', inclusive, item, roots, step, span: makeSpan(cTok.span.start, end) };
+  }
+
+  if (p.matchPunct('(')) {
+    const first = p.hooks.parseExpr(p, true);
+    if (p.matchPunct(',')) {
+      const elements: Expr[] = [first];
+      elements.push(p.hooks.parseExpr(p, true));
+      while (p.matchPunct(',')) {
+        elements.push(p.hooks.parseExpr(p, true));
+      }
+      const end = p.expectPunct(')').span.end;
+      return { kind: 'tuple_lit', elements, span: makeSpan(tok.span.start, end) };
+    }
+    const end = p.expectPunct(')').span.end;
+    return { kind: 'paren', inner: first, span: makeSpan(tok.span.start, end) };
   }
 
   if (p.matchPunct('{')) {
@@ -132,10 +196,32 @@ export function parsePrimary(p: ParserCursor, allowBrace: boolean): Expr {
       }
       return { kind: 'record_lit', fields, span: makeSpan(tok.span.start, end) };
     }
-    const elements = p.parseDelimited('}', () => p.hooks.parseExpr(p, true), {
-      trailingComma: true,
-      allowEmpty: true,
-    });
+    const first = p.hooks.parseExpr(p, true);
+    if (p.matchKw('for')) {
+      const item = p.expectIdent('snake', 'Comprehension variable');
+      p.expectKw('in');
+      const iter = p.hooks.parseExpr(p, true);
+      let where: Expr | undefined;
+      if (p.matchKw('where')) {
+        where = p.hooks.parseExpr(p, true);
+      }
+      const end = p.expectPunct('}').span.end;
+      return {
+        kind: 'set_comp',
+        expr: first,
+        item,
+        iter,
+        ...(where !== undefined ? { where } : {}),
+        span: makeSpan(tok.span.start, end),
+      };
+    }
+    const elements: Expr[] = [first];
+    while (p.matchPunct(',')) {
+      if (p.atPunct('}')) break;
+      const before = p.pos;
+      elements.push(p.hooks.parseExpr(p, true));
+      if (p.pos === before) p.advance();
+    }
     const end = p.expectPunct('}').span.end;
     return { kind: 'set_lit', elements, span: makeSpan(tok.span.start, end) };
   }
@@ -176,6 +262,28 @@ export function parsePrimary(p: ParserCursor, allowBrace: boolean): Expr {
 
   if (tok.kind === 'ident') {
     const qname = parseQualifiedName(p);
+    const lastSeg = qname.segments[qname.segments.length - 1]!;
+    if (allowBrace && isPascalCase(lastSeg.name) && looksLikeRecordTypeArgsBrace(p)) {
+      p.expectPunct('<');
+      const typeArgs: TypeExpr[] = p.parseDelimited('>', () => parseTypeExpr(p), {
+        trailingComma: false,
+        allowEmpty: false,
+        emptyMessage: 'Type argument list "<...>" cannot be empty.',
+      });
+      p.splitClosingAngleIfNeeded();
+      p.expectPunct('>');
+      p.expectPunct('{');
+      const typeRef = toRecordTypeRef(p, qname, 'Record literal');
+      const fields = p.atPunct('}') ? [] : p.hooks.parseFieldInitList(p);
+      const end = p.expectPunct('}').span.end;
+      return {
+        kind: 'record_lit',
+        typeRef,
+        typeArgs,
+        fields,
+        span: makeSpan(tok.span.start, end),
+      };
+    }
     if (allowBrace && p.matchPunct('{')) {
       const typeRef = toRecordTypeRef(p, qname, 'Record literal');
       const fields = p.atPunct('}') ? [] : p.hooks.parseFieldInitList(p);

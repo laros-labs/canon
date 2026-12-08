@@ -128,6 +128,32 @@ export function evalIrExpr(
     }
     case 'map_of':
       return makeCanonMap(expr.entries.map((e) => ({ key: ev(e.key), value: ev(e.value) })));
+    case 'tuple_proj': {
+      const target = ev(expr.target);
+      if (target.kind !== 'tuple') throw new EvalAbortError(`Tuple projection on non-tuple ${target.kind}.`);
+      const el = target.elements[expr.index];
+      if (el === undefined) throw new EvalAbortError(`Tuple index ${expr.index} out of bounds.`);
+      return el;
+    }
+    case 'tuple_lit':
+      return { kind: 'tuple', elements: expr.elements.map((el) => ev(el)) };
+    case 'set_comp': {
+      const src = ev(expr.iter);
+      if (src.kind !== 'list' && src.kind !== 'set') throw new EvalAbortError(`Set comprehension source is not List/Set (${src.kind}).`);
+      const out: CanonValue[] = [];
+      for (const item of src.elements) {
+        const nextEnv = new Map(env);
+        nextEnv.set(expr.item, item);
+        if (expr.where !== undefined) {
+          const keep = ev(expr.where, nextEnv);
+          if (keep.kind !== 'bool' || !keep.value) continue;
+        }
+        out.push(ev(expr.expr, nextEnv));
+      }
+      return makeCanonSet(out);
+    }
+    case 'closure':
+      throw new EvalAbortError('closure evaluation requires Wave 2B.');
     case 'list_comp': {
       const src = ev(expr.iter);
       if (src.kind !== 'list' && src.kind !== 'set') throw new EvalAbortError(`List comprehension source is not List/Set (${src.kind}).`);

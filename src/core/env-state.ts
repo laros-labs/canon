@@ -34,6 +34,9 @@ export type TypeDeclEntry = {
       };
   readonly isAlias?: boolean;
   readonly aliasWhere?: Expr;
+  readonly typeParams?: readonly string[];
+  readonly isRec?: boolean;
+  readonly maxDepth?: number;
 };
 
 export type ParamInfo = {
@@ -47,6 +50,7 @@ export type CallableEntry =
       readonly kind: 'rule';
       readonly area: string;
       readonly name: string;
+      readonly typeParams?: readonly string[];
       params: readonly ParamInfo[];
       returnType: SemType;
       purity: 'pure' | 'state_reader';
@@ -135,6 +139,7 @@ export type AreaEnv = {
   readonly importedCallables: Map<string, CallableEntry>;
   readonly importedConstructors: Map<string, ConstructorEntry[]>;
   readonly importedQualifiedConstructors: Map<string, ConstructorEntry>;
+  activeTypeParams?: ReadonlySet<string>;
 };
 
 export type ProgramEnv = {
@@ -344,7 +349,7 @@ function matchesExpectedConstructor(c: ConstructorEntry, expected: SemType): boo
     case 'lattice_rung':
       return expected.kind === 'lattice' && expected.area === c.area && expected.name === c.latticeName;
     case 'union_variant':
-      return expected.kind === 'union' && expected.area === c.area && expected.name === c.unionName;
+      return expected.kind === 'union' && expected.area === c.area && (expected.genericBaseName ?? expected.name) === c.unionName;
   }
 }
 

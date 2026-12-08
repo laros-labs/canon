@@ -88,6 +88,23 @@ export function checkValueMatchesType(
       case 'unit': return curVal.kind === 'unit' ? { ok: true } : { ok: false, message: `Expected Unit, got ${curVal.kind}.` };
       case 'bool': return curVal.kind === 'bool' ? { ok: true } : { ok: false, message: `Expected Bool, got ${curVal.kind}.` };
       case 'int': return curVal.kind === 'int' ? { ok: true } : { ok: false, message: `Expected Int, got ${curVal.kind}.` };
+      case 'timestamp': return curVal.kind === 'timestamp' ? { ok: true } : { ok: false, message: `Expected Timestamp, got ${curVal.kind}.` };
+      case 'duration': return curVal.kind === 'duration' ? { ok: true } : { ok: false, message: `Expected Duration, got ${curVal.kind}.` };
+      case 'opaque':
+        return curVal.kind === 'opaque_val' && curVal.area === curType.area && curVal.typeName === curType.name
+          ? { ok: true } : { ok: false, message: `Expected ${curType.name}, got ${formatCanonValue(curVal)}.` };
+      case 'type_param':
+        return { ok: true };
+      case 'tuple': {
+        if (curVal.kind !== 'tuple' || curVal.elements.length !== curType.elems.length) {
+          return { ok: false, message: `Expected ${curType.elems.length}-tuple, got ${formatCanonValue(curVal)}.` };
+        }
+        for (let i = 0; i < curType.elems.length; i++) {
+          const eRes = check(curVal.elements[i]!, curType.elems[i]!);
+          if (!eRes.ok) return eRes;
+        }
+        return { ok: true };
+      }
       case 'string': return curVal.kind === 'string' ? { ok: true } : { ok: false, message: `Expected String, got ${curVal.kind}.` };
       case 'enum':
         return curVal.kind === 'enum' && curVal.name === curType.name && curType.members.includes(curVal.member)

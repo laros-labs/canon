@@ -28,6 +28,9 @@ export function formatFieldInitsInline(
 
 export function formatTypeExpr(te: TypeExpr, indent = '', cc?: CommentCursor): string {
   const opt = te.optional ? '?' : '';
+  if (te.kind === 'tuple') {
+    return `(${te.elems.map((e) => formatTypeExpr(e, indent, cc)).join(', ')})${opt}`;
+  }
   if (te.kind === 'inline_record') {
     const fs = te.fields
       .map((f) => `${f.name.name}: ${formatTypeExpr(f.type, indent, cc)}`)
@@ -73,6 +76,7 @@ function precedenceOf(expr: Expr): number {
     case 'unary':
       return expr.op === 'not' ? 6 : 12;
     case 'field':
+    case 'tuple_proj':
     case 'call':
     case 'with':
       return 13;
@@ -121,6 +125,7 @@ function containsUnparenStructBrace(expr: Expr): boolean {
     case 'with':
       return true;
     case 'field':
+    case 'tuple_proj':
       return containsUnparenStructBrace(expr.target);
     case 'call':
       return containsUnparenStructBrace(expr.callee);
@@ -180,7 +185,11 @@ export function formatExpr(expr: Expr, indent = '', cc?: CommentCursor): string 
       return `map_of([${entries}])`;
     }
     case 'record_lit': {
-      const prefix = expr.typeRef !== undefined ? `${formatTypeRef(expr.typeRef)} ` : '';
+      const ta =
+        expr.typeArgs !== undefined && expr.typeArgs.length > 0
+          ? `<${expr.typeArgs.map((a) => formatTypeExpr(a, indent, cc)).join(', ')}>`
+          : '';
+      const prefix = expr.typeRef !== undefined ? `${formatTypeRef(expr.typeRef)}${ta} ` : '';
       if (expr.fields.length === 0) return `${prefix}{}`;
       return `${prefix}{ ${formatFieldInitsInline(expr.fields, indent, cc)} }`;
     }
@@ -190,14 +199,26 @@ export function formatExpr(expr: Expr, indent = '', cc?: CommentCursor): string 
         : `{${expr.elements.map((e) => formatExpr(e, indent, cc)).join(', ')}}`;
     case 'list_lit':
       return `[${expr.elements.map((e) => formatExpr(e, indent, cc)).join(', ')}]`;
+    case 'tuple_lit':
+      return `(${expr.elements.map((e) => formatExpr(e, indent, cc)).join(', ')})`;
+    case 'set_comp': {
+      const w = expr.where !== undefined ? ` where ${formatExpr(expr.where, indent, cc)}` : '';
+      return `{${formatExpr(expr.expr, indent, cc)} for ${expr.item.name} in ${formatExpr(expr.iter, indent, cc)}${w}}`;
+    }
     case 'list_comp': {
       const w = expr.where !== undefined ? ` where ${formatExpr(expr.where, indent, cc)}` : '';
       return `[${formatExpr(expr.expr, indent, cc)} for ${expr.item.name} in ${formatExpr(expr.iter, indent, cc)}${w}]`;
+    }
+    case 'closure': {
+      const kw = expr.inclusive ? 'closure_inclusive' : 'closure';
+      return `${kw}(${expr.item.name} in ${formatExpr(expr.roots, indent, cc)}: ${formatExpr(expr.step, indent, cc)})`;
     }
     case 'paren':
       return `(${formatExpr(expr.inner, indent, cc)})`;
     case 'field':
       return `${formatChild(expr.target, 13, indent, cc)}.${expr.field.name}`;
+    case 'tuple_proj':
+      return `${formatChild(expr.target, 13, indent, cc)}.${expr.rawIndex}`;
     case 'call':
       return `${formatChild(expr.callee, 13, indent, cc)}(${expr.args.map((a) => formatExpr(a, indent, cc)).join(', ')})`;
     case 'with':

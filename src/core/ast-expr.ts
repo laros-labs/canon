@@ -54,6 +54,12 @@ export type TypeExpr =
       readonly members: readonly IdentNode[];
       readonly optional: false;
       readonly span: Span;
+    }
+  | {
+      readonly kind: 'tuple';
+      readonly elems: readonly TypeExpr[];
+      readonly optional: boolean;
+      readonly span: Span;
     };
 
 export interface Param {
@@ -99,6 +105,7 @@ export type PatternAtom =
   | { readonly kind: 'ok'; readonly inner: Pattern; readonly span: Span }
   | { readonly kind: 'err'; readonly inner: Pattern; readonly span: Span }
   | { readonly kind: 'set'; readonly items: readonly IdentNode[]; readonly span: Span }
+  | { readonly kind: 'tuple'; readonly elements: readonly Pattern[]; readonly span: Span }
   | { readonly kind: 'record'; readonly typeRef: TypeRef; readonly fields: readonly FieldPat[]; readonly span: Span }
   | { readonly kind: 'variant'; readonly name: QualifiedName; readonly args: readonly SinglePattern[]; readonly span: Span };
 
@@ -283,12 +290,22 @@ export type Expr =
   | { readonly kind: 'ref'; readonly name: QualifiedName; readonly span: Span }
   | { readonly kind: 'builtin'; readonly name: string; readonly args: readonly Expr[]; readonly span: Span }
   | { readonly kind: 'map_of'; readonly entries: readonly MapEntry[]; readonly span: Span }
-  | { readonly kind: 'record_lit'; readonly typeRef?: TypeRef; readonly fields: readonly FieldInit[]; readonly span: Span }
+  | {
+      readonly kind: 'record_lit';
+      readonly typeRef?: TypeRef;
+      readonly typeArgs?: readonly TypeExpr[];
+      readonly fields: readonly FieldInit[];
+      readonly span: Span;
+    }
   | { readonly kind: 'set_lit'; readonly elements: readonly Expr[]; readonly span: Span }
   | { readonly kind: 'list_lit'; readonly elements: readonly Expr[]; readonly span: Span }
+  | { readonly kind: 'tuple_lit'; readonly elements: readonly Expr[]; readonly span: Span }
+  | { readonly kind: 'set_comp'; readonly expr: Expr; readonly item: IdentNode; readonly iter: Expr; readonly where?: Expr; readonly span: Span }
   | { readonly kind: 'list_comp'; readonly expr: Expr; readonly item: IdentNode; readonly iter: Expr; readonly where?: Expr; readonly span: Span }
+  | { readonly kind: 'closure'; readonly inclusive: boolean; readonly item: IdentNode; readonly roots: Expr; readonly step: Expr; readonly span: Span }
   | { readonly kind: 'paren'; readonly inner: Expr; readonly span: Span }
   | { readonly kind: 'field'; readonly target: Expr; readonly field: IdentNode; readonly span: Span }
+  | { readonly kind: 'tuple_proj'; readonly target: Expr; readonly index: number; readonly rawIndex: string; readonly indexSpan: Span; readonly span: Span }
   | { readonly kind: 'call'; readonly callee: Expr; readonly args: readonly Expr[]; readonly span: Span }
   | { readonly kind: 'with'; readonly target: Expr; readonly fields: readonly FieldInit[]; readonly span: Span }
   | { readonly kind: 'unary'; readonly op: 'not' | '-'; readonly operand: Expr; readonly span: Span }

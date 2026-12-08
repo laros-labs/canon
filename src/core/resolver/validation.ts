@@ -4,6 +4,10 @@ import { addDiag, checkBecause, type AreaEnv, type ProgramEnv } from '../env.ts'
 import { BUILTIN_TYPE_NAMES, containsEntityType } from '../types.ts';
 
 function collectTypeExprRefs(te: TypeExpr, out: Set<string>, area: AreaEnv): void {
+  if (te.kind === 'tuple') {
+    for (const el of te.elems) collectTypeExprRefs(el, out, area);
+    return;
+  }
   if (te.kind === 'inline_record') {
     for (const f of te.fields) collectTypeExprRefs(f.type, out, area);
     return;
@@ -20,6 +24,7 @@ function collectTypeExprRefs(te: TypeExpr, out: Set<string>, area: AreaEnv): voi
     for (const arg of te.typeArgs) collectTypeExprRefs(arg, out, area);
     return;
   }
+  for (const arg of te.typeArgs) collectTypeExprRefs(arg, out, area);
   const targetArea =
     te.ref.area?.name ??
     area.types.get(te.ref.name.name)?.area ??
@@ -38,7 +43,7 @@ export function checkNonEntityCycles(
     const [aName, tName] = key.split('::');
     if (aName === undefined || tName === undefined) return false;
     const t = program.areas.get(aName)?.types.get(tName);
-    if (t === undefined) return false;
+    if (t === undefined || t.isRec) return false;
     return (
       t.decl.kind === 'RecordDecl' ||
       t.decl.kind === 'TypeDecl' ||
@@ -59,7 +64,7 @@ export function checkNonEntityCycles(
     } else if (d.kind === 'TypeDecl') {
       if (d.def.kind === 'alias') {
         collectTypeExprRefs(d.def.base, deps, owner);
-      } else {
+      } else if (d.def.kind === 'union') {
         for (const v of d.def.variants) {
           for (const p of v.payload) collectTypeExprRefs(p, deps, owner);
         }

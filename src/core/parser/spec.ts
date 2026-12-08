@@ -24,6 +24,8 @@ import type { ParserCursor } from './state.ts';
 const DECL_START_KEYWORDS = new Set([
   'lattice',
   'enum',
+  'opaque',
+  'rec',
   'record',
   'type',
   'atom',
@@ -112,6 +114,20 @@ function parseDecl(p: ParserCursor): Decl | null {
       return parseLatticeDecl(p);
     case 'enum':
       return parseEnumDecl(p);
+    case 'opaque': {
+      const start = p.advance().span.start;
+      p.expectKw('type');
+      const name = p.expectIdent('pascal', 'Opaque type name');
+      return { kind: 'TypeDecl', name, def: { kind: 'opaque' }, span: { start, end: name.span.end } };
+    }
+    case 'rec': {
+      const recStart = p.advance().span.start;
+      if (p.atKw('record')) return parseRecordDecl(p, recStart);
+      if (p.atKw('type')) return parseTypeDecl(p, recStart);
+      const next = p.peek();
+      p.errorAt('E101', next.span, `Expected "record" or "type" after "rec", got ${p.describeToken(next)}.`);
+      return null;
+    }
     case 'record':
       return parseRecordDecl(p);
     case 'type':

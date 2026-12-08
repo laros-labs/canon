@@ -28,6 +28,7 @@ export function visitIrExpr(expr: IrExpr, visit: (node: IrExpr) => boolean | voi
       visitIrExpr(expr.inner, visit);
       return;
     case 'field':
+    case 'tuple_proj':
       visitIrExpr(expr.target, visit);
       return;
     case 'record_lit':
@@ -39,6 +40,7 @@ export function visitIrExpr(expr: IrExpr, visit: (node: IrExpr) => boolean | voi
       return;
     case 'set_lit':
     case 'list_lit':
+    case 'tuple_lit':
       for (const el of expr.elements) visitIrExpr(el, visit);
       return;
     case 'map_of':
@@ -47,10 +49,15 @@ export function visitIrExpr(expr: IrExpr, visit: (node: IrExpr) => boolean | voi
         visitIrExpr(entry.value, visit);
       }
       return;
+    case 'set_comp':
     case 'list_comp':
       visitIrExpr(expr.expr, visit);
       visitIrExpr(expr.iter, visit);
       if (expr.where !== undefined) visitIrExpr(expr.where, visit);
+      return;
+    case 'closure':
+      visitIrExpr(expr.roots, visit);
+      visitIrExpr(expr.step, visit);
       return;
     case 'quantified':
       visitIrExpr(expr.iter, visit);
@@ -153,6 +160,9 @@ export function visitIrPat(pat: IrPat, visit: (node: IrPat) => boolean | void): 
       return;
     case 'record':
       for (const field of pat.fieldPats) visitIrPat(field.pattern, visit);
+      return;
+    case 'tuple':
+      for (const el of pat.elements) visitIrPat(el, visit);
       return;
     case 'variant':
       for (const arg of pat.args) visitIrPat(arg, visit);

@@ -89,6 +89,9 @@ export function synthBinaryExpr(
       const lIsInt = lt.kind === 'int' || (lt.kind === 'refined' && lt.base === 'int');
       const rIsInt = rt.kind === 'int' || (rt.kind === 'refined' && rt.base === 'int');
       if (lIsInt && rIsInt) return { kind: 'bool' };
+      if ((lt.kind === 'timestamp' && rt.kind === 'timestamp') || (lt.kind === 'duration' && rt.kind === 'duration')) {
+        return { kind: 'bool' };
+      }
       if (lt.kind === 'lattice' && rt.kind === 'lattice' && lt.area === rt.area && lt.name === rt.name) {
         return { kind: 'bool' };
       }
@@ -99,7 +102,7 @@ export function synthBinaryExpr(
         ctx,
         'E205',
         expr.span,
-        `Operator "${expr.op}" requires Int, same-type lattice, or compatible Set operands, got ${formatSemType(lt)} and ${formatSemType(rt)}.`,
+        `Operator "${expr.op}" requires Int, Timestamp, Duration, same-type lattice, or compatible Set operands, got ${formatSemType(lt)} and ${formatSemType(rt)}.`,
       );
       return { kind: 'bool' };
     }
@@ -111,25 +114,39 @@ export function synthBinaryExpr(
     case 'mod': {
       const lt = unwrapType(ops.synthExpr(expr.left, ctx));
       const rt = unwrapType(ops.synthExpr(expr.right, ctx));
-      const lIsInt = lt.kind === 'error' || lt.kind === 'int' || (lt.kind === 'refined' && lt.base === 'int');
-      const rIsInt = rt.kind === 'error' || rt.kind === 'int' || (rt.kind === 'refined' && rt.base === 'int');
-      if (!lIsInt) {
-        diag(
-          ctx,
-          'E205',
-          expr.left.span,
-          `Arithmetic operator "${expr.op}" requires Int, got ${formatSemType(lt)}.`,
-        );
+      if (lt.kind === 'error' || rt.kind === 'error') {
+        return lt.kind === 'timestamp' || rt.kind === 'timestamp'
+          ? { kind: 'timestamp' }
+          : lt.kind === 'duration' || rt.kind === 'duration'
+            ? { kind: 'duration' }
+            : { kind: 'int' };
       }
-      if (!rIsInt) {
-        diag(
-          ctx,
-          'E205',
-          expr.right.span,
-          `Arithmetic operator "${expr.op}" requires Int, got ${formatSemType(rt)}.`,
-        );
+      const lIsInt = lt.kind === 'int' || (lt.kind === 'refined' && lt.base === 'int');
+      const rIsInt = rt.kind === 'int' || (rt.kind === 'refined' && rt.base === 'int');
+      if (lIsInt && rIsInt) return { kind: 'int' };
+
+      if (expr.op === '+') {
+        if ((lt.kind === 'timestamp' && rt.kind === 'duration') || (lt.kind === 'duration' && rt.kind === 'timestamp')) {
+          return { kind: 'timestamp' };
+        }
+        if (lt.kind === 'duration' && rt.kind === 'duration') {
+          return { kind: 'duration' };
+        }
+      } else if (expr.op === '-') {
+        if (lt.kind === 'timestamp' && rt.kind === 'duration') return { kind: 'timestamp' };
+        if (lt.kind === 'timestamp' && rt.kind === 'timestamp') return { kind: 'duration' };
+        if (lt.kind === 'duration' && rt.kind === 'duration') return { kind: 'duration' };
+      } else if (expr.op === '*' || expr.op === 'div') {
+        if (lt.kind === 'duration' && rIsInt) return { kind: 'duration' };
       }
-      return { kind: 'int' };
+
+      diag(
+        ctx,
+        'E205',
+        expr.span,
+        `Operator "${expr.op}" cannot be applied to ${formatSemType(lt)} and ${formatSemType(rt)}.`,
+      );
+      return { kind: 'error' };
     }
 
     case '..': {
