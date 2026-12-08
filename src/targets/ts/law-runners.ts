@@ -1,0 +1,248 @@
+import type * as fc from 'fast-check';
+import type { OracleStateLike } from '../../core/adapter-step.ts';
+import type { CodecOptions } from '../../core/config-codec.ts';
+import { unwrapTopImplies } from '../../core/codegen/laws-diagnose.ts';
+import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
+import type { AreaEnv } from '../../core/env.ts';
+import type { CanonValue, StateReaderHooks } from '../../core/eval/values.ts';
+import { getOrLowerArea } from '../../core/ir/lower.ts';
+import { irExprUsesExternalBindsFn } from '../../core/runtime/examples.ts';
+import type { SemType } from '../../core/types.ts';
+import {
+  canonValueToWire,
+  marshalOracleValueToWire,
+  resolveEffectiveCodecOptions,
+  validateAgainstBoundSchema,
+  wireToCanonValue,
+} from './codec-marshal.ts';
+import { evaluateExternalOrHyperLaw, runAdapterAnyLaws } from './law-runners-hyper.ts';
+import { importBoundExport } from './oracle-loader.ts';
+import type { AreaRunnerContext, SuiteRunSummary } from './runner-types.ts';
+import {
+  adapterErrorToDiagnostic,
+  extractAdapterError,
+  safeSample,
+  synthesizeReachableStates,
+} from './runner-utils.ts';
+
+interface LoadedFnEntry {
+  readonly fn: (...args: unknown[]) => unknown;
+  readonly ownerArea: AreaEnv;
+  readonly codecOpts: CodecOptions;
+  readonly paramTypes: readonly SemType[];
+  readonly returnType: SemType;
+}
+
+async function runSchemaRuntimeChecks(
+  ctx: AreaRunnerContext,
+  baseState: OracleStateLike,
+  numRuns: number,
+  diagnostics: Diagnostic[],
+  crashes: string[],
+  addTestRun: () => void,
+): Promise<void> {
+  const { area, program, config, oracle, workspaceRoot } = ctx;
+  for (const clause of area.header.clauses) {
+    if (clause.kind !== 'binds_schema') continue;
+    const targetName = clause.target.name.name;
+    const loaded = await importBoundExport(
+      clause.endpoint,
+      area,
+      workspaceRoot,
+      config.project.tsconfig,
+      'schema',
+      targetName,
+    );
+    if (!loaded.ok) {
+      diagnostics.push(loaded.diagnostic);
+      continue;
+    }
+    const typeEntry = area.types.get(targetName);
+    if (typeEntry === undefined) continue;
+    const codecOpts = resolveEffectiveCodecOptions(config, area.header, clause);
+    const arbFactory = oracle.arbitraries[targetName];
+    const samples = arbFactory !== undefined
+      ? safeSample(arbFactory(baseState) as fc.Arbitrary<unknown>, Math.min(numRuns, 20), 42)
+      : [];
+
+    try {
+      if (samples.length === 0) {
+        addTestRun();
+        const chk = await validateAgainstBoundSchema(loaded.value, {});
+        if (!chk.ok && chk.invalidInterface === true) {
+          diagnostics.push(
+            makeDiagnostic('E502', area.file, clause.span, `Bound schema "${clause.endpoint.exportName.name}" for "${targetName}": ${chk.message}`, { area: area.areaName }),
+          );
+        }
+        continue;
+      }
+      for (const sample of samples) {
+        addTestRun();
+        const wireVal = marshalOracleValueToWire(sample, typeEntry.semType, codecOpts, area, program);
+        const chk = await validateAgainstBoundSchema(loaded.value, wireVal);
+        if (!chk.ok) {
+          diagnostics.push(
+            makeDiagnostic('E502', area.file, clause.span, `Bound schema "${clause.endpoint.exportName.name}" rejected valid Canon "${targetName}" value: ${chk.message}`, { area: area.areaName }),
+          );
+          break;
+        }
+      }
+    } catch (err) {
+      crashes.push(err instanceof Error ? err.message : String(err));
+    }
+  }
+}
+
+async function loadBoundExternalFns(
+  ctx: AreaRunnerContext,
+  diagnostics: Diagnostic[],
+): Promise<StateReaderHooks['callExternalFn'] | undefined> {
+  const { area, program, config, workspaceRoot } = ctx;
+  const loadedMap = new Map<string, LoadedFnEntry>();
+
+  for (const ownerArea of program.areaOrder) {
+    for (const clause of ownerArea.header.clauses) {
+      if (clause.kind !== 'binds_fn') continue;
+      const fnName = clause.name.name;
+      const loaded = await importBoundExport(
+        clause.endpoint,
+        ownerArea,
+        workspaceRoot,
+        config.project.tsconfig,
+        'function',
+        fnName,
+      );
+      if (!loaded.ok) {
+        if (ownerArea.areaName === area.areaName) diagnostics.push(loaded.diagnostic);
+        continue;
+      }
+      if (typeof loaded.value !== 'function') {
+        if (ownerArea.areaName === area.areaName) {
+          diagnostics.push(
+            makeDiagnostic('E502', ownerArea.file, clause.span, `Bound fn "${clause.endpoint.exportName.name}" for "${fnName}" is not a function.`, { area: ownerArea.areaName }),
+          );
+        }
+        continue;
+      }
+      const callable = ownerArea.callables.get(fnName);
+      if (callable === undefined || callable.kind !== 'binds_fn') continue;
+      loadedMap.set(`${ownerArea.areaName}::${fnName}`, {
+        fn: loaded.value as (...args: unknown[]) => unknown,
+        ownerArea,
+        codecOpts: resolveEffectiveCodecOptions(config, ownerArea.header, clause),
+        paramTypes: callable.params.map((p) => p.type),
+        returnType: callable.returnType,
+      });
+    }
+  }
+
+  if (loadedMap.size === 0) return undefined;
+  return (areaName, fnName, argVals) => {
+    const entry = loadedMap.get(`${areaName}::${fnName}`);
+    if (entry === undefined) {
+      throw new Error(`External bound function "${areaName}::${fnName}" is not loaded.`);
+    }
+    const wireArgs = argVals.map((v, i) =>
+      canonValueToWire(v, entry.paramTypes[i] ?? { kind: 'unit' }, entry.codecOpts, entry.ownerArea, program),
+    );
+    const rawOut = entry.fn(...wireArgs);
+    return wireToCanonValue(rawOut, entry.returnType, entry.codecOpts, entry.ownerArea, program);
+  };
+}
+
+/** Runs `binds schema` runtime validation, `[pure]` laws (including `binds fn`), and `[any]` hyperproperties. */
+export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunSummary> {
+  const { area, program, config, oracle } = ctx;
+  const irArea = getOrLowerArea(area, program);
+  const numRuns = ctx.cliRuns ?? config.verification.fc_runs;
+  const diagnostics: Diagnostic[] = [];
+  const crashes: string[] = [];
+  let testsRun = 0;
+  const addTestRun = (): void => { testsRun++; };
+
+  const baseStates = synthesizeReachableStates(oracle, Math.max(4, numRuns), config.verification.fc_max_steps, true, 42);
+  const baseState = baseStates[0] ?? oracle.createInitialState();
+
+  await runSchemaRuntimeChecks(ctx, baseState, numRuns, diagnostics, crashes, addTestRun);
+  const callExternalFn = await loadBoundExternalFns(ctx, diagnostics);
+
+  const hits: Record<string, number> = {};
+  const runnableAnyLaws = new Set<string>();
+  const usesExternal = (l: (typeof irArea.laws)[number]): boolean =>
+    (l.where !== undefined && irExprUsesExternalBindsFn(l.where, irArea, program)) ||
+    irExprUsesExternalBindsFn(l.body, irArea, program);
+
+  // [pure] laws (oracle-compiled + external binds_fn laws)
+  addTestRun();
+  const pureFail = oracle.checkPureLaws({ numRuns, hits });
+  if (pureFail !== null) {
+    diagnostics.push(
+      makeDiagnostic('E506', area.file, area.header.span, `Pure law "${pureFail.law}" failed: ${pureFail.label ?? 'falsified'} (${oracle.serializeCanonJson(pureFail.witness)})`, { area: area.areaName }),
+    );
+  }
+  for (const law of irArea.laws.filter((l) => l.mode === 'pure' && usesExternal(l))) {
+    try {
+      await evaluateExternalOrHyperLaw({ law, ctx, states: [baseState], hits, callExternalFn, numRuns, addTestRun });
+    } catch (err) {
+      const adErr = extractAdapterError(err);
+      if (adErr !== null) diagnostics.push(adapterErrorToDiagnostic(adErr, area));
+      else crashes.push(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  // [any] laws (untargeted)
+  const untargetedAny = irArea.laws.filter((l) => l.mode === 'any' && l.adapters.length === 0);
+  if (untargetedAny.length > 0 && baseStates.length > 0) {
+    for (const l of untargetedAny) runnableAnyLaws.add(l.name);
+    addTestRun();
+    const anyFail = oracle.checkAnyLaws(baseStates, { numRuns, hits });
+    if (anyFail !== null) {
+      diagnostics.push(
+        makeDiagnostic('E506', area.file, area.header.span, `Any-state law "${anyFail.law}" failed: ${anyFail.label ?? 'falsified'} (${oracle.serializeCanonJson(anyFail.witness)})`, { area: area.areaName }),
+      );
+    }
+    for (const law of untargetedAny.filter((l) => usesExternal(l))) {
+      try {
+        await evaluateExternalOrHyperLaw({ law, ctx, states: baseStates, hits, callExternalFn, numRuns, addTestRun });
+      } catch (err) {
+        const adErr = extractAdapterError(err);
+        if (adErr !== null) diagnostics.push(adapterErrorToDiagnostic(adErr, area));
+        else crashes.push(err instanceof Error ? err.message : String(err));
+      }
+    }
+  }
+
+  // [any] laws per bound adapter
+  for (const bound of ctx.boundAdapters) {
+    await runAdapterAnyLaws({
+      ctx,
+      bound,
+      states: baseStates,
+      hits,
+      callExternalFn,
+      runnableLawNames: runnableAnyLaws,
+      diagnostics,
+      crashes,
+      addTestRun,
+    });
+  }
+
+  // W406 VacuousLaw on conditional [pure] and runnable [any] laws
+  const condMeta = oracle.CONDITIONAL_LAWS ?? [];
+  for (const law of irArea.laws) {
+    if (law.mode !== 'pure' && law.mode !== 'any') continue;
+    const isConditional = law.where !== undefined || unwrapTopImplies(law.body) !== null || condMeta.some((c) => c.name === law.name);
+    if (!isConditional) continue;
+    if (law.mode === 'any' && !runnableAnyLaws.has(law.name)) continue;
+    if ((hits[law.name] ?? 0) === 0) {
+      diagnostics.push(
+        makeDiagnostic('W406', area.file, law.span, `Conditional law "${law.name}" was vacuously true across ${numRuns} run(s) (0 antecedent hits).`, {
+          area: area.areaName,
+          severity: 'warning',
+        }),
+      );
+    }
+  }
+
+  return { diagnostics, testsRun, crashes };
+}
