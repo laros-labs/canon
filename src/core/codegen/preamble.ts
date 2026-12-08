@@ -1,3 +1,5 @@
+import { OPTIONAL_FILTER_HELPER } from './preamble-compare.ts';
+
 /** Emits core Canon runtime types, option/result constructors, and error classes. */
 export function emitPreambleCore(lines: string[]): void {
   lines.push(`export type EntityHandle<Kind extends string = string> = \`\${Kind}#\${number}\`;`);
@@ -306,6 +308,7 @@ const OPTIONAL_HELPERS: readonly OptionalHelperSpec[] = [
       '}',
     ],
   },
+  OPTIONAL_FILTER_HELPER,
 ];
 
 /** Emits referenced set/map/arithmetic helpers and JSON serialization runtime helpers. */

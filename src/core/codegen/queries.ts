@@ -9,7 +9,7 @@ import { cloneCompileCtx, formatAreaReaderCtxParam, hasIdentUsage, type CompileC
 import { compileIrExpr } from './expr.ts';
 import { resolveTypeNameTS, sanitizeIdent, vName } from './names.ts';
 import { compilePreEffectsSequential, suppressUnusedBindings } from './pre-effects.ts';
-import { compileRuntimeRefinementCheck } from './refinements.ts';
+import { compileParamLivenessCheckForType, compileRuntimeRefinementCheck } from './refinements.ts';
 
 export interface QueryToEmit {
   readonly irQuery: IrQuery;
@@ -129,6 +129,16 @@ export function compileQueryLines(q: QueryToEmit, baseCtx: CompileContext): stri
 
   const qCtx = cloneCompileCtx(baseCtx, { ctxVar: 'ctx', vars: qVars, varTypes: qTypes });
   const bodyLines: string[] = [];
+  for (const p of ir.params) {
+    const live = compileParamLivenessCheckForType(
+      vName(p.name),
+      p.type,
+      'ctx.state',
+      `throw new SpecExecutionAbortError(${JSON.stringify(`Query parameter "${p.name}" is not live`)});`,
+      baseCtx,
+    );
+    if (live !== null) bodyLines.push(`  ${live}`);
+  }
   for (const req of ir.requires) {
     bodyLines.push(`  if (!(${compileIrExpr(req, qCtx)})) throw new SpecExecutionAbortError(${JSON.stringify(`Precondition failed in query "${ir.name}"`)});`);
   }

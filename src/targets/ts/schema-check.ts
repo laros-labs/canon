@@ -288,7 +288,11 @@ export function checkBindsSchemas(ctx: TargetAnalysisContext, ws: TsTargetWorksp
       const qTarget = `${area.areaName}::${clause.target.name.name}`;
       if (u.kind === 'enum' || u.kind === 'lattice' || u.kind === 'subset') {
         const members = evalZodEnumMembers(resolved.initializer, resolved.localInits, ws.checker, new Set(), onRefine);
-        if (members === null) continue;
+        if (members === null) {
+          const litErr = checkZodFieldCompatibility(u, resolved.initializer, codecOpts, resolved.localInits, ws.checker, new Set(), onRefine);
+          if (litErr !== null) emitTargetDiag(diags, 'E502', area.file, clause.span, `Zod schema for "${qTarget}" mismatches Canon ${u.kind}: ${litErr}.`, area.areaName);
+          continue;
+        }
         const wireMembers = u.members.map((k) => resolveWireMemberName(k, codecOpts));
         const missing = wireMembers.filter((k) => !members.includes(k));
         const extra = members.filter((k) => !wireMembers.includes(k));

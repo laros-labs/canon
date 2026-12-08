@@ -1,27 +1,19 @@
 import { extractLinearIntBounds, needsBoxedOption } from '../ir/canonical.ts';
 import { lowerExpr } from '../ir/lower-expr.ts';
 import type { IrAction } from '../ir/types.ts';
-import { unwrapType, type SemType, type StringAlphabet } from '../types.ts';
+import { unwrapType, type SemType } from '../types.ts';
 import {
   collectMandatoryEntityOrAtomParams,
   compileRecRecordArbitrary,
   compileRecUnionArbitrary,
   entityAtomGuards,
 } from './arbitraries-rec.ts';
+import { compileRefinedStringArbitrary, stringUnitArb } from './arbitraries-string.ts';
 export { entityAtomGuards } from './arbitraries-rec.ts';
 import { cloneCompileCtx, compareFnExprForType, hasIdentUsage, type CompileContext, type LocalAtomInfo } from './context.ts';
 import { compileIrExpr } from './expr.ts';
 import { emitImportedWorldHelpers } from './imported-world.ts';
 import { resolveTypeNameTS, sanitizeIdent, typeKey, type OrderedTypeEntry } from './names.ts';
-
-function stringUnitArb(alphabet: StringAlphabet): string {
-  switch (alphabet) {
-    case 'utf8': return "'grapheme-composite'";
-    case 'ascii_printable': return "'grapheme-ascii'";
-    case 'digits': return `fc.constantFrom(...'0123456789'.split(''))`;
-    case 'hex': return `fc.constantFrom(...'0123456789abcdef'.split(''))`;
-  }
-}
 
 /** Compiles a `fast-check` arbitrary expression for `t` with empty-pool & domain guards. */
 export function compileTypeArbitrary(
@@ -71,7 +63,8 @@ export function compileTypeArbitrary(
     }
     case 'refined_alias': {
       const tsName = ctx.tsNameByKey.get(typeKey(t.area, t.name)) ?? sanitizeIdent(t.name);
-      const bk = unwrapType(t.base).kind;
+      const bu = unwrapType(t.base);
+      const bk = bu.kind;
       if (bk === 'int' || bk === 'timestamp' || bk === 'duration') {
         const { min, max, nonLinear } = extractLinearIntBounds(t.where, ctx.area, ctx.program);
         if (min > max) {
@@ -90,11 +83,14 @@ export function compileTypeArbitrary(
             nlIr,
             cloneCompileCtx(ctx, { vars: new Map([['self', 'v_self']]), selfType: t.base }),
           );
-          code += `.filter((v_self) => ${pred})`;
+          code = `$canonFilter(${code}, (v_self) => ${pred})`;
         }
         return code;
       }
-      return `${rec(t.base)}.filter(wf_${tsName})`;
+      if (bk === 'string' || (bu.kind === 'refined' && bu.base === 'string')) {
+        return compileRefinedStringArbitrary(t, ctx);
+      }
+      return `$canonFilter(${rec(t.base)}, wf_${tsName})`;
     }
     case 'option': {
       const boxed = needsBoxedOption(t.elem);

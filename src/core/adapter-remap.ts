@@ -39,6 +39,56 @@ function getEntityPoolForArea(
   return depEntities?.[kind];
 }
 
+function hasUnliveEntity(
+  val: unknown,
+  type: SemType,
+  state: OracleStateLike,
+  localArea: string,
+): boolean {
+  const u = unwrapType(type);
+  switch (u.kind) {
+    case 'entity': {
+      if (typeof val !== 'string') return false;
+      const pool = getEntityPoolForArea(state, u.area, u.name, localArea);
+      return pool === undefined || !pool.has(val as EntityHandle);
+    }
+    case 'option': {
+      if (val === null || val === undefined) return false;
+      if (typeof val === 'object' && !Array.isArray(val)) {
+        const rec = val as Readonly<Record<string, unknown>>;
+        if (rec['tag'] === 'none') return false;
+        if (rec['tag'] === 'some') return hasUnliveEntity(rec['value'], u.elem, state, localArea);
+      }
+      return hasUnliveEntity(val, u.elem, state, localArea);
+    }
+    case 'list':
+    case 'set':
+      return Array.isArray(val) && val.some((el) => hasUnliveEntity(el, u.elem, state, localArea));
+    case 'map':
+      return Array.isArray(val) && (val as readonly (readonly [unknown, unknown])[]).some(
+        ([k, v]) => hasUnliveEntity(k, u.key, state, localArea) || hasUnliveEntity(v, u.value, state, localArea),
+      );
+    case 'tuple':
+      return Array.isArray(val) && u.elems.some((et, i) => hasUnliveEntity(val[i], et, state, localArea));
+    case 'record': {
+      if (val === null || typeof val !== 'object' || Array.isArray(val)) return false;
+      const rec = val as Readonly<Record<string, unknown>>;
+      for (const [fn, ft] of u.fields) {
+        if (Object.prototype.hasOwnProperty.call(rec, fn) && hasUnliveEntity(rec[fn], ft, state, localArea)) return true;
+      }
+      return false;
+    }
+    case 'union': {
+      if (val === null || typeof val !== 'object' || Array.isArray(val)) return false;
+      const rec = val as { readonly kind?: string; readonly args?: readonly unknown[] };
+      const argTs = typeof rec.kind === 'string' && Array.isArray(rec.args) ? u.variants.get(rec.kind) : undefined;
+      return argTs !== undefined && rec.args!.some((a, i) => argTs[i] !== undefined && hasUnliveEntity(a, argTs[i]!, state, localArea));
+    }
+    default:
+      return false;
+  }
+}
+
 function remapValueToLiveEntities(
   val: unknown,
   type: SemType,
@@ -63,19 +113,27 @@ function remapValueToLiveEntities(
         if (rec['tag'] === 'none') return val;
         if (rec['tag'] === 'some') {
           const nextV = remapValueToLiveEntities(rec['value'], u.elem, state, localArea, canonEq);
+          if (hasUnliveEntity(nextV, u.elem, state, localArea)) return { tag: 'none' };
           return nextV === rec['value'] ? val : { tag: 'some', value: nextV };
         }
       }
-      return remapValueToLiveEntities(val, u.elem, state, localArea, canonEq);
+      const nextV = remapValueToLiveEntities(val, u.elem, state, localArea, canonEq);
+      return hasUnliveEntity(nextV, u.elem, state, localArea) ? null : nextV;
     }
     case 'list': {
       if (!Array.isArray(val)) return val;
       let changed = false;
-      const out = val.map((el) => {
+      const dropDead = (u.lenBounds?.min ?? 0) === 0;
+      const out: unknown[] = [];
+      for (const el of val) {
         const nextEl = remapValueToLiveEntities(el, u.elem, state, localArea, canonEq);
+        if (dropDead && hasUnliveEntity(nextEl, u.elem, state, localArea)) {
+          changed = true;
+          continue;
+        }
         if (nextEl !== el) changed = true;
-        return nextEl;
-      });
+        out.push(nextEl);
+      }
       return changed ? out : val;
     }
     case 'set': {
@@ -84,6 +142,10 @@ function remapValueToLiveEntities(
       let changed = false;
       for (const el of val) {
         const nextEl = remapValueToLiveEntities(el, u.elem, state, localArea, canonEq);
+        if (hasUnliveEntity(nextEl, u.elem, state, localArea)) {
+          changed = true;
+          continue;
+        }
         if (nextEl !== el) changed = true;
         if (!out.some((prev) => canonEq(prev, nextEl))) out.push(nextEl);
         else changed = true;
@@ -100,6 +162,10 @@ function remapValueToLiveEntities(
       for (const pair of val as readonly (readonly [unknown, unknown])[]) {
         const nextK = remapValueToLiveEntities(pair[0], u.key, state, localArea, canonEq);
         const nextV = remapValueToLiveEntities(pair[1], u.value, state, localArea, canonEq);
+        if (hasUnliveEntity(nextK, u.key, state, localArea) || hasUnliveEntity(nextV, u.value, state, localArea)) {
+          changed = true;
+          continue;
+        }
         if (nextK !== pair[0] || nextV !== pair[1]) changed = true;
         const existingIdx = out.findIndex(([prevK]) => canonEq(prevK, nextK));
         if (existingIdx >= 0) {

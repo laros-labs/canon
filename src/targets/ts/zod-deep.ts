@@ -2,7 +2,7 @@ import ts from 'typescript';
 import { resolveWireFieldName, resolveWireMemberName, type CodecOptions } from '../../core/config-codec.ts';
 import { unwrapType, type SemType } from '../../core/types.ts';
 import { getDottedChain, unwrapTsExpr } from './ts-program.ts';
-import { checkZodV06FieldCompatibility } from './zod-deep-v06.ts';
+import { checkZodUnionShapeWithOps, checkZodV06FieldCompatibility } from './zod-deep-v06.ts';
 
 export const ZOD_PASSTHROUGH = new Set([
   'partial', 'deepPartial', 'required', 'readonly', 'describe',
@@ -93,7 +93,7 @@ function extractLiteralStringOrBool(
     : null;
 }
 
-/** Extracts string members from `z.enum([...])` or `z.union([z.literal(...), ...])`. */
+/** Extracts string members from `z.enum([...])`, `z.literal(...)`, or `z.union([z.literal(...), ...])`. */
 export function evalZodEnumMembers(
   expr: ts.Expression, localInits: ReadonlyMap<string, ts.Expression>, checker: ts.TypeChecker, visited: Set<ts.Node>, onRefine?: () => void,
 ): string[] | null {
@@ -105,6 +105,22 @@ export function evalZodEnumMembers(
     const arr = unwrapArrayArg(call.arguments[0], localInits, checker, nextVisited);
     if (arr === null) return null;
     return arr.elements.map((e) => (ts.isExpression(e) ? unwrapTsExpr(e) : e)).filter((e): e is ts.StringLiteral => ts.isStringLiteral(e)).map((s) => s.text);
+  }
+  if (dotted === 'z.literal') {
+    const rawArg = call.arguments[0] !== undefined ? unwrapTsExpr(call.arguments[0]) : undefined;
+    if (rawArg === undefined) return null;
+    if (ts.isStringLiteral(rawArg) || ts.isNoSubstitutionTemplateLiteral(rawArg)) return [rawArg.text];
+    const arr = unwrapArrayArg(rawArg, localInits, checker, nextVisited);
+    if (arr !== null) {
+      const members: string[] = [];
+      for (const el of arr.elements) {
+        const u = ts.isExpression(el) ? unwrapTsExpr(el) : el;
+        if (!ts.isStringLiteral(u) && !ts.isNoSubstitutionTemplateLiteral(u)) return null;
+        members.push(u.text);
+      }
+      return members;
+    }
+    return null;
   }
   if (dotted === 'z.union') {
     const arr = unwrapArrayArg(call.arguments[0], localInits, checker, nextVisited);
@@ -246,70 +262,18 @@ export function checkZodUnionShape(
   semType: Extract<SemType, { kind: 'union' }>, expr: ts.Expression, codecOpts: CodecOptions,
   localInits: ReadonlyMap<string, ts.Expression>, checker: ts.TypeChecker, visited: Set<ts.Node>, onRefine?: () => void,
 ): string | null {
-  const info = inspectZodChain(expr, localInits, checker, visited, onRefine);
-  if (info.hasTransform || info.baseCall === undefined) return null;
-  const dotted = info.baseDotted;
-  if (dotted !== 'z.discriminatedUnion' && dotted !== 'z.union') return null;
-
-  let discKey: string | undefined;
-  let rawArms: ts.Expression | undefined = info.baseCall.arguments[0];
-  if (dotted === 'z.discriminatedUnion') {
-    const dk = rawArms !== undefined ? unwrapTsExpr(rawArms) : undefined;
-    if (dk !== undefined && ts.isStringLiteral(dk)) discKey = dk.text;
-    rawArms = info.baseCall.arguments[1];
-  }
-  const arms = unwrapArrayArg(rawArms, localInits, checker, visited);
-  if (arms === null) return null;
-
-  const expectedByTagKey = new Map<string, { vName: string; tagField: string; fields?: readonly string[] }>();
-  for (const [vName] of semType.variants) {
-    const vc = codecOpts.variants?.[vName];
-    const tagField = vc?.tag_field ?? discKey ?? 'kind';
-    const tagVal = vc !== undefined ? vc.tag : vName;
-    if (discKey !== undefined && vc?.tag_field !== undefined && vc.tag_field !== discKey) {
-      return `discriminatedUnion key "${discKey}" mismatches CodecOptions tag_field "${vc.tag_field}" on variant "${vName}"`;
-    }
-    expectedByTagKey.set(`${tagField}:${String(tagVal)}`, { vName, tagField, ...(vc?.fields !== undefined ? { fields: vc.fields } : {}) });
-  }
-
-  const matched = new Set<string>(), extraTags: string[] = [];
-  for (const arm of arms.elements) {
-    if (!ts.isExpression(arm)) return null;
-    const armFields = evalZodObjectShape(arm, localInits, checker, visited, onRefine);
-    if (armFields === null) return null;
-    let foundTag: { field: string; val: string | boolean } | undefined;
-    for (const exp of expectedByTagKey.values()) {
-      const fExpr = armFields.get(exp.tagField);
-      if (fExpr !== undefined) {
-        const lit = extractLiteralStringOrBool(fExpr, localInits, checker, visited, onRefine);
-        if (lit !== null) { foundTag = { field: exp.tagField, val: lit }; break; }
-      }
-    }
-    if (foundTag === undefined) {
-      const fExpr = armFields.get(discKey ?? 'kind');
-      const lit = fExpr !== undefined ? extractLiteralStringOrBool(fExpr, localInits, checker, visited, onRefine) : null;
-      if (lit === null) return null;
-      extraTags.push(String(lit));
-      continue;
-    }
-    const hit = expectedByTagKey.get(`${foundTag.field}:${String(foundTag.val)}`);
-    if (hit === undefined) { extraTags.push(String(foundTag.val)); continue; }
-    matched.add(hit.vName);
-    if (hit.fields !== undefined) {
-      for (const reqField of hit.fields) {
-        if (!armFields.has(reqField) && !armFields.has(resolveWireFieldName(reqField, codecOpts))) {
-          return `variant "${hit.vName}" missing expected payload field "${reqField}"`;
-        }
-      }
-    }
-  }
-
-  const missing = [...semType.variants.keys()].filter((v) => !matched.has(v));
-  if (missing.length > 0 || extraTags.length > 0) {
-    return (missing.length > 0 ? `missing variants: ${missing.join(', ')}` : '') +
-      (extraTags.length > 0 ? `${missing.length > 0 ? '; ' : ''}extra variants: ${extraTags.join(', ')}` : '');
-  }
-  return null;
+  return checkZodUnionShapeWithOps(
+    semType,
+    expr,
+    codecOpts,
+    {
+      inspectChain: (e, r) => inspectZodChain(e, localInits, checker, visited, r),
+      unwrapArr: (a) => unwrapArrayArg(a, localInits, checker, visited),
+      evalObjShape: (e, r) => evalZodObjectShape(e, localInits, checker, visited, r),
+      extractLit: (e, r) => extractLiteralStringOrBool(e, localInits, checker, visited, r),
+    },
+    onRefine,
+  );
 }
 
 /** Recursively checks compatibility of a Canon `SemType` against a Zod schema expression. */
@@ -385,9 +349,11 @@ export function checkZodFieldCompatibility(
   if (u.kind === 'record' && info.baseDotted !== 'z.object' && info.baseDotted !== 'z.strictObject' && info.baseDotted !== 'z.looseObject') {
     return `Canon record is incompatible with ${info.baseDotted}()`;
   }
-  if ((u.kind === 'enum' || u.kind === 'lattice' || u.kind === 'subset') &&
-      info.baseDotted !== 'z.enum' && info.baseDotted !== 'z.string' && info.baseDotted !== 'z.union') {
-    return `Canon ${u.kind} is incompatible with ${info.baseDotted}()`;
+  if (u.kind === 'enum' || u.kind === 'lattice' || u.kind === 'subset') {
+    if (info.baseDotted === 'z.literal') return `Canon ${u.kind} requires string literal(s) in z.literal()`;
+    if (info.baseDotted !== 'z.enum' && info.baseDotted !== 'z.string' && info.baseDotted !== 'z.union') {
+      return `Canon ${u.kind} is incompatible with ${info.baseDotted}()`;
+    }
   }
   return null;
 }

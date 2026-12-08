@@ -1,10 +1,15 @@
 import type { IrAction, IrEffect, IrStateField } from '../ir/types.ts';
-import { unwrapType, type SemType } from '../types.ts';
+import { type SemType } from '../types.ts';
 import { cloneCompileCtx, hasIdentUsage, type CompileContext, type LocalEntityInfo } from './context.ts';
 import { compileIrExpr } from './expr.ts';
 import { resolveTypeNameTS, sanitizeIdent, vName } from './names.ts';
 import { compilePreEffectsSequential, emitIrEffects, suppressUnusedBindings } from './pre-effects.ts';
-import { compileDanglingCheckForType, compileRuntimeRefinementCheck, emitPostStateChecks } from './refinements.ts';
+import {
+  compileDanglingCheckForType,
+  compileParamLivenessCheckForType,
+  compileRuntimeRefinementCheck,
+  emitPostStateChecks,
+} from './refinements.ts';
 
 function actionRunnerName(name: string): string {
   return `$run_${sanitizeIdent(name)}`;
@@ -149,19 +154,14 @@ export function emitCallableParamChecks(
   let usedAnyArg = false;
   for (const p of params) {
     const pn = vName(p.name);
-    const pu = unwrapType(p.type);
-    const entCheck = pu.kind === 'entity'
-      ? (pu.area !== baseCtx.area.areaName
-          ? `  if (!state.imported.${pu.area}.entities.${pu.name}.has(${pn})) ${failReturnStmt}`
-          : `  if (!state.entities.${pu.name}.has(${pn})) ${failReturnStmt}`)
-      : (() => {
-          const rf = compileRuntimeRefinementCheck(pn, p.type, `param ${p.name}`, baseCtx);
-          return rf !== null ? `  try { ${rf} } catch { ${failReturnStmt} }` : null;
-        })();
-    if (entCheck !== null || hasIdentUsage(fullBodyText, pn)) {
+    const liveCheck = compileParamLivenessCheckForType(pn, p.type, 'state', failReturnStmt, baseCtx);
+    const rf = compileRuntimeRefinementCheck(pn, p.type, `param ${p.name}`, baseCtx);
+    const rfCheck = rf !== null ? `try { ${rf} } catch { ${failReturnStmt} }` : null;
+    if (liveCheck !== null || rfCheck !== null || hasIdentUsage(fullBodyText, pn)) {
       usedAnyArg = true;
       lines.push(`  const ${pn} = ${argsExprPrefix}.${p.name};`);
-      if (entCheck !== null) lines.push(entCheck);
+      if (liveCheck !== null) lines.push(`  ${liveCheck}`);
+      if (rfCheck !== null) lines.push(`  ${rfCheck}`);
     }
   }
   return usedAnyArg;

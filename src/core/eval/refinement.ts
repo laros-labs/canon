@@ -122,8 +122,14 @@ export function checkValueMatchesType(
         if (curVal.kind !== 'handle' || curVal.entityKind !== curType.name) {
           return { ok: false, message: `Expected entity ${curType.name}, got ${formatCanonValue(curVal)}.` };
         }
-        if (state !== undefined && !(state.entities.get(curType.name)?.live.has(curVal.id) ?? false)) {
+        if (stateReader !== undefined && !stateReader.isLive(curVal, curType.area)) {
           return { ok: false, message: `Dangling entity reference ${formatCanonValue(curVal)}.` };
+        }
+        if (state !== undefined) {
+          const targetState = curType.area === area.areaName ? state : state.imported?.get(curType.area);
+          if (!(targetState?.entities.get(curType.name)?.live.has(curVal.id) ?? false)) {
+            return { ok: false, message: `Dangling entity reference ${formatCanonValue(curVal)}.` };
+          }
         }
         return { ok: true };
       case 'option':

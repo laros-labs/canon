@@ -113,50 +113,51 @@ export function compileRuntimeRefinementCheck(
   return null;
 }
 
-/** Emits a runtime dangling entity handle check for `valExpr`, or `null` if none can exist. */
-export function compileDanglingCheckForType(
+type EntityLeafEmitter = (ent: Extract<SemType, { kind: 'entity' }>, handleExpr: string) => string;
+
+function compileEntityPresenceCheck(
   valExpr: string,
   t: SemType,
-  path: string,
   ctx: CompileContext,
+  emitLeaf: EntityLeafEmitter,
 ): string | null {
   if (!containsEntityType(t)) return null;
   switch (t.kind) {
     case 'refined_alias':
-      return compileDanglingCheckForType(valExpr, t.base, path, ctx);
+      return compileEntityPresenceCheck(valExpr, t.base, ctx, emitLeaf);
     case 'entity':
-      return `if (!nextState.entities.${t.name}.has(${valExpr})) throw new SpecDanglingReferenceError(\`Dangling entity reference \${${valExpr}} at ${path}\`);`;
+      return emitLeaf(t, valExpr);
     case 'option': {
       if (needsBoxedOption(t.elem)) {
-        const sub = compileDanglingCheckForType(`${valExpr}.value`, t.elem, path, ctx);
+        const sub = compileEntityPresenceCheck(`${valExpr}.value`, t.elem, ctx, emitLeaf);
         return sub !== null ? `if (${valExpr}.tag === 'some') { ${sub} }` : null;
       }
-      const sub = compileDanglingCheckForType(valExpr, t.elem, path, ctx);
+      const sub = compileEntityPresenceCheck(valExpr, t.elem, ctx, emitLeaf);
       return sub !== null ? `if (${valExpr} !== null) { ${sub} }` : null;
     }
     case 'result': {
-      const okSub = compileDanglingCheckForType(`${valExpr}.value`, t.ok, path, ctx);
-      const errSub = compileDanglingCheckForType(`${valExpr}.value`, t.err, path, ctx);
+      const okSub = compileEntityPresenceCheck(`${valExpr}.value`, t.ok, ctx, emitLeaf);
+      const errSub = compileEntityPresenceCheck(`${valExpr}.value`, t.err, ctx, emitLeaf);
       if (okSub === null && errSub === null) return null;
       return `if (${valExpr}.ok) { ${okSub ?? ''} } else { ${errSub ?? ''} }`;
     }
     case 'list':
     case 'set': {
       const elVar = nextTmp(ctx, '_dv');
-      const sub = compileDanglingCheckForType(elVar, t.elem, path, ctx);
+      const sub = compileEntityPresenceCheck(elVar, t.elem, ctx, emitLeaf);
       return sub !== null ? `for (const ${elVar} of ${valExpr}) { ${sub} }` : null;
     }
     case 'map': {
       const kVar = nextTmp(ctx, '_dk');
       const vVar = nextTmp(ctx, '_dv');
-      const kSub = compileDanglingCheckForType(kVar, t.key, path, ctx);
-      const vSub = compileDanglingCheckForType(vVar, t.value, path, ctx);
+      const kSub = compileEntityPresenceCheck(kVar, t.key, ctx, emitLeaf);
+      const vSub = compileEntityPresenceCheck(vVar, t.value, ctx, emitLeaf);
       return emitMapForOf(kVar, vVar, kSub, vSub, valExpr);
     }
     case 'record': {
       const checks: string[] = [];
       for (const [fn, ft] of t.fields) {
-        const sub = compileDanglingCheckForType(`${valExpr}.${fn}`, ft, `${path}.${fn}`, ctx);
+        const sub = compileEntityPresenceCheck(`${valExpr}.${fn}`, ft, ctx, emitLeaf);
         if (sub !== null) checks.push(sub);
       }
       return checks.length > 0 ? checks.join(' ') : null;
@@ -164,7 +165,7 @@ export function compileDanglingCheckForType(
     case 'tuple': {
       const checks: string[] = [];
       for (let i = 0; i < t.elems.length; i++) {
-        const sub = compileDanglingCheckForType(`${valExpr}[${i}]`, t.elems[i]!, `${path}[${i}]`, ctx);
+        const sub = compileEntityPresenceCheck(`${valExpr}[${i}]`, t.elems[i]!, ctx, emitLeaf);
         if (sub !== null) checks.push(sub);
       }
       return checks.length > 0 ? checks.join(' ') : null;
@@ -174,7 +175,7 @@ export function compileDanglingCheckForType(
       for (const [vn, argTs] of t.variants) {
         const argChecks: string[] = [];
         for (let i = 0; i < argTs.length; i++) {
-          const ac = compileDanglingCheckForType(`${valExpr}.args[${i}]`, argTs[i]!, `${path}.${vn}[${i}]`, ctx);
+          const ac = compileEntityPresenceCheck(`${valExpr}.args[${i}]`, argTs[i]!, ctx, emitLeaf);
           if (ac !== null) argChecks.push(ac);
         }
         if (argChecks.length > 0) {
@@ -186,6 +187,37 @@ export function compileDanglingCheckForType(
     default:
       return null;
   }
+}
+
+/** Emits a pre-state liveness guard for direct or nested (`Option<E>`, `List<E>`, etc.) entity parameters. */
+export function compileParamLivenessCheckForType(
+  valExpr: string,
+  t: SemType,
+  stateExpr: string,
+  failStmt: string,
+  ctx: CompileContext,
+): string | null {
+  return compileEntityPresenceCheck(valExpr, t, ctx, (ent, h) => {
+    const pool = ent.area !== ctx.area.areaName
+      ? `${stateExpr}.imported.${ent.area}.entities.${ent.name}`
+      : `${stateExpr}.entities.${ent.name}`;
+    return `if (!${pool}.has(${h})) ${failStmt}`;
+  });
+}
+
+/** Emits a runtime dangling entity handle check for `valExpr`, or `null` if none can exist. */
+export function compileDanglingCheckForType(
+  valExpr: string,
+  t: SemType,
+  path: string,
+  ctx: CompileContext,
+): string | null {
+  return compileEntityPresenceCheck(
+    valExpr,
+    t,
+    ctx,
+    (ent, h) => `if (!nextState.entities.${ent.name}.has(${h})) throw new SpecDanglingReferenceError(\`Dangling entity reference \${${h}} at ${path}\`);`,
+  );
 }
 
 /** Emits post-step dangling handle checks (when entities are destroyed) and state/entity refinement checks. */
