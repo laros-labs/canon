@@ -2,6 +2,8 @@ export const VERSION = '0.1.0';
 
 export * from './adapter.ts';
 export * from './adapter-step.ts';
+export * from './lockdir.ts';
+export * from './runtime/witness-replay.ts';
 export * from './ast.ts';
 export * from './ast-visit.ts';
 export * from './checker.ts';

@@ -1,10 +1,18 @@
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
+import { parseArgs, styleText } from 'node:util';
+import { formatDiagnosticsHuman, type Diagnostic } from '../core/index.ts';
 import {
   discoverCanonFiles,
   resolveCliWorkspaceConfig,
   type CliWorkspaceConfig,
 } from './workspace.ts';
+
+export interface CliOptionSchema {
+  readonly type: 'boolean' | 'string';
+  readonly short?: string;
+  readonly multiple?: boolean;
+}
 
 export interface ParsedCliArgs {
   readonly flags: ReadonlySet<string>;
@@ -30,6 +38,7 @@ export function usage(): string {
     '  canon check [--json] [--draft] [--config <path>] [<files...>]',
     '  canon fmt [--check] [--config <path>] [<files...>]',
     '  canon codegen [--config <path>] [--out-dir <dir>] [--target <id>]... [--emitter <module>]... [--list-targets] [<files...>]',
+    '  canon test [--json] [--draft] [--adapter <id>]... [--runs <n>] [--concurrency] [--replay-witnesses <dir>] [--config <path>] [<files...>]',
     '  canon diff [<base_ref>] [--json] [--strict] [--config <path>]',
     '  canon hook pre-tool [--config <path>] [--decision <id>]',
   ].join('\n');
@@ -66,6 +75,20 @@ const SUBCOMMAND_USAGE: Readonly<Record<string, readonly string[]>> = {
     '  --emitter <module>   Load custom emitter module path or specifier',
     '  --list-targets       List available target emitters and exit',
     '  -h, --help           Show this help message',
+  ],
+  test: [
+    'Usage:',
+    '  canon test [--json] [--draft] [--adapter <id>]... [--runs <n>] [--concurrency] [--replay-witnesses <dir>] [--config <path>] [<files...>]',
+    '',
+    'Options:',
+    '  --json                      Emit test diagnostics and summary as JSON',
+    '  --draft                     Allow unresolved ?holes (E305) during drafting',
+    '  --adapter <id>              Run only the named binds adapter(s) (repeatable or comma-separated)',
+    '  --runs <n>                  Override fast-check run budget per suite',
+    '  --concurrency               Run 2-way concurrency linearizability checks',
+    '  --replay-witnesses <dir>    Replay committed CanonicalTrace JSON witness files',
+    '  --config <path>             Path to canon.toml',
+    '  -h, --help                  Show this help message',
   ],
   diff: [
     'Usage:',
@@ -110,6 +133,73 @@ export function hasHelpFlag(args: readonly string[]): boolean {
 /** Formats a subcommand usage error with the CLI usage block appended. */
 export function formatCliUsageError(subcmd: string, message: string): string {
   return `canon ${subcmd}: ${message}\n${usage()}`;
+}
+
+/** Returns `true` when stderr is a TTY and `NO_COLOR` is unset. */
+export function shouldColorCliStderr(): boolean {
+  return Boolean(process.stderr.isTTY) && !process.env.NO_COLOR;
+}
+
+/** Formats diagnostics for stderr, applying `styleText` colors only on an interactive TTY without `NO_COLOR`. */
+export function formatCliDiagnosticsHuman(
+  diagnostics: readonly Diagnostic[],
+  sources?: ReadonlyMap<string, string>,
+): string {
+  const plain = formatDiagnosticsHuman(diagnostics, sources);
+  if (plain.length === 0 || !shouldColorCliStderr()) return plain;
+  return plain
+    .split('\n')
+    .map((line) => {
+      if (/: error [EW]\d{3}:/.test(line)) return styleText('red', line);
+      if (/: warning [EW]\d{3}:/.test(line)) return styleText('yellow', line);
+      if (/^\s+(?:because|hint):/.test(line)) return styleText('cyan', line);
+      return line;
+    })
+    .join('\n');
+}
+
+/**
+ * Parses CLI options via `node:util` `parseArgs`, mapping `ERR_PARSE_ARGS_*` and empty/flag-like
+ * option values to Canon exit-2 usage errors.
+ */
+export function parseCliWithNodeUtil(
+  subcmd: string,
+  args: readonly string[],
+  options: Readonly<Record<string, CliOptionSchema>>,
+): { readonly values: Readonly<Record<string, unknown>>; readonly positionals: readonly string[] } | null {
+  try {
+    const res = parseArgs({
+      args: [...args],
+      options: options as Record<string, { type: 'boolean' | 'string'; short?: string; multiple?: boolean }>,
+      strict: true,
+      allowPositionals: true,
+      tokens: true,
+    });
+    for (const tok of res.tokens) {
+      if (tok.kind !== 'option') continue;
+      if (options[tok.name]?.type === 'string') {
+        const val = typeof tok.value === 'string' ? tok.value : '';
+        if (val.length === 0) {
+          console.error(formatCliUsageError(subcmd, `"--${tok.name}" requires a non-empty value`));
+          return null;
+        }
+        if (!tok.inlineValue && val.startsWith('-')) {
+          console.error(formatCliUsageError(subcmd, `"--${tok.name}" requires a value`));
+          return null;
+        }
+      }
+    }
+    return { values: res.values as Readonly<Record<string, unknown>>, positionals: res.positionals };
+  } catch (err) {
+    const code = (err as { code?: unknown })?.code;
+    if (typeof code === 'string' && code.startsWith('ERR_PARSE_ARGS_')) {
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      const cleanMsg = rawMsg.replace(/\. To specify .*$/, '');
+      console.error(formatCliUsageError(subcmd, cleanMsg));
+      return null;
+    }
+    throw err;
+  }
 }
 
 /**
@@ -162,28 +252,24 @@ export function readFiles(
   return { contents, ok: true };
 }
 
-/** Parses allowed boolean flags and positional file arguments for a subcommand. */
+/** Parses allowed boolean flags and positional file arguments for a subcommand via `node:util` `parseArgs`. */
 export function parseOptionalFilesCommandArgs(
   subcmd: string,
   args: readonly string[],
   allowedFlags: ReadonlySet<string>,
 ): ParsedCliArgs | null {
-  const flags = new Set<string>();
-  const files: string[] = [];
-
-  for (const arg of args) {
-    if (arg.startsWith('-')) {
-      if (!allowedFlags.has(arg)) {
-        console.error(formatCliUsageError(subcmd, `unknown option "${arg}"`));
-        return null;
-      }
-      flags.add(arg);
-    } else {
-      files.push(arg);
-    }
+  const optSchema: Record<string, CliOptionSchema> = {};
+  for (const f of allowedFlags) {
+    if (f.startsWith('--')) optSchema[f.slice(2)] = { type: 'boolean' };
   }
+  const parsed = parseCliWithNodeUtil(subcmd, args, optSchema);
+  if (parsed === null) return null;
 
-  return { flags, files };
+  const flags = new Set<string>();
+  for (const [k, v] of Object.entries(parsed.values)) {
+    if (v === true) flags.add(`--${k}`);
+  }
+  return { flags, files: parsed.positionals };
 }
 
 /**

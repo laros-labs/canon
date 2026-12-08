@@ -1,7 +1,6 @@
 import {
   checkProgram,
   collectCitedDecisions,
-  formatDiagnosticsHuman,
   formatDiagnosticsJson,
   parse,
   type CanonTargetPlugin,
@@ -10,7 +9,12 @@ import {
   type ProgramEnv,
   type TargetRegistry,
 } from '../core/index.ts';
-import { hasHelpFlag, parseFileCommandArgs, subcommandUsage } from './args.ts';
+import {
+  formatCliDiagnosticsHuman,
+  hasHelpFlag,
+  parseFileCommandArgs,
+  subcommandUsage,
+} from './args.ts';
 import { runGovernanceVerify } from './governance.ts';
 import { collectWorkspaceTsFiles } from './workspace.ts';
 
@@ -67,7 +71,7 @@ export function finalizeCheckOutput(
   if (json) {
     console.log(formatDiagnosticsJson(allDiags));
   } else if (allDiags.length > 0) {
-    console.error(formatDiagnosticsHuman(allDiags, contents));
+    console.error(formatCliDiagnosticsHuman(allDiags, contents));
     if (!hasErrors) {
       console.log(`canon check: ${targetFiles.length} file(s) ok`);
     }

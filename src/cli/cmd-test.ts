@@ -1,0 +1,332 @@
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import {
+  checkProgram,
+  formatDiagnosticsJson,
+  parse,
+  parseCanonicalTraceJson,
+  replayCanonicalTrace,
+  type CheckedFileInput,
+  type Diagnostic,
+  type WitnessFileInput,
+} from '../core/index.ts';
+import type { AreaRunnerContext, SuiteRunSummary } from '../targets/ts/runner-types.ts';
+import {
+  formatCliDiagnosticsHuman,
+  formatCliUsageError,
+  hasHelpFlag,
+  parseCliWithNodeUtil,
+  readFiles,
+  resolveExplicitDiskPath,
+  subcommandUsage,
+} from './args.ts';
+import { loadTargetPlugin, shouldRunTargetAnalysis } from './cmd-check.ts';
+import { withWorkspaceLockSlot } from './lockdir-node.ts';
+import {
+  collectWorkspaceTsFiles,
+  discoverCanonFiles,
+  resolveCliWorkspaceConfig,
+} from './workspace.ts';
+
+function collectWitnessFiles(dirPath: string): { readonly witnesses: WitnessFileInput[] } | { readonly error: string } {
+  if (!existsSync(dirPath)) {
+    return { error: `Witness directory not found: "${dirPath}"` };
+  }
+  let st;
+  try {
+    st = statSync(dirPath);
+  } catch (err) {
+    return { error: `Cannot inspect witness directory "${dirPath}": ${err instanceof Error ? err.message : String(err)}` };
+  }
+  if (!st.isDirectory()) {
+    return { error: `Witness path "${dirPath}" is not a directory` };
+  }
+  const files: string[] = [];
+  const walk = (absDir: string): void => {
+    for (const entry of readdirSync(absDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const full = join(absDir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile() && entry.name.endsWith('.json')) files.push(full);
+    }
+  };
+  walk(dirPath);
+  const witnesses: WitnessFileInput[] = [];
+  for (const filePath of files) {
+    try {
+      const text = readFileSync(filePath, 'utf8');
+      witnesses.push({ path: filePath, trace: parseCanonicalTraceJson(text, filePath) });
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+  return { witnesses };
+}
+
+export interface CanonTestAreaRunnerHooks {
+  readonly runAreaLaws?: (ctx: AreaRunnerContext) => Promise<SuiteRunSummary>;
+  readonly runTwinAdapters?: (
+    ctx: AreaRunnerContext,
+    left: AreaRunnerContext['boundAdapters'][number],
+    right: AreaRunnerContext['boundAdapters'][number],
+  ) => Promise<SuiteRunSummary>;
+  readonly runConcurrency?: (
+    ctx: AreaRunnerContext,
+    bound: AreaRunnerContext['boundAdapters'][number],
+  ) => Promise<SuiteRunSummary>;
+}
+
+/** Runs `canon test` across all checked spec areas and bound TS adapters. */
+export async function runTest(
+  args: readonly string[],
+  hooks?: CanonTestAreaRunnerHooks,
+): Promise<number> {
+  if (hasHelpFlag(args)) {
+    console.log(subcommandUsage('test'));
+    return 0;
+  }
+
+  const cwd = process.cwd();
+  const cfgRes = resolveCliWorkspaceConfig(args, cwd);
+  if (!cfgRes.ok) {
+    console.error(formatCliUsageError('test', cfgRes.error));
+    return 2;
+  }
+
+  const parsed = parseCliWithNodeUtil('test', cfgRes.restArgs, {
+    json: { type: 'boolean' },
+    draft: { type: 'boolean' },
+    adapter: { type: 'string', multiple: true },
+    runs: { type: 'string' },
+    concurrency: { type: 'boolean' },
+    'replay-witnesses': { type: 'string' },
+  });
+  if (parsed === null) return 2;
+
+  const json = parsed.values.json === true;
+  const draft = parsed.values.draft === true;
+  const concurrency = parsed.values.concurrency === true;
+
+  let cliRuns: number | undefined;
+  if (typeof parsed.values.runs === 'string') {
+    const n = Number(parsed.values.runs);
+    if (!Number.isInteger(n) || n < 1) {
+      console.error(formatCliUsageError('test', '"--runs" requires a positive integer'));
+      return 2;
+    }
+    cliRuns = n;
+  }
+
+  const selectedAdapters: string[] = [];
+  const rawAdapters = Array.isArray(parsed.values.adapter) ? parsed.values.adapter : [];
+  for (const val of rawAdapters) {
+    if (typeof val !== 'string') continue;
+    const parts = val.split(',').map((s) => s.trim());
+    if (parts.some((p) => p.length === 0)) {
+      console.error(formatCliUsageError('test', '"--adapter" requires a non-empty adapter id'));
+      return 2;
+    }
+    selectedAdapters.push(...parts);
+  }
+
+  let witnesses: readonly WitnessFileInput[] = [];
+  if (typeof parsed.values['replay-witnesses'] === 'string') {
+    const witnessDir = resolve(cwd, parsed.values['replay-witnesses']);
+    const loadedWitnesses = collectWitnessFiles(witnessDir);
+    if ('error' in loadedWitnesses) {
+      console.error(`canon test: ${loadedWitnesses.error}`);
+      return 2;
+    }
+    witnesses = loadedWitnesses.witnesses;
+  }
+
+  const usedExplicitFiles = parsed.positionals.length > 0;
+  const targetFiles = usedExplicitFiles
+    ? parsed.positionals
+    : discoverCanonFiles(cfgRes.workspaceRoot, cfgRes.config.project.specs_dir);
+  if (targetFiles.length === 0) {
+    console.error(
+      !usedExplicitFiles && !cfgRes.hasConfigFile
+        ? formatCliUsageError('test', 'expected at least one file')
+        : `canon test: no .canon files found under "${cfgRes.config.project.specs_dir}"`,
+    );
+    return 2;
+  }
+
+  const filesBaseDir = usedExplicitFiles ? cwd : cfgRes.workspaceRoot;
+  const diskPaths = new Map<string, string>();
+  for (const file of targetFiles) {
+    const resolved = usedExplicitFiles
+      ? resolveExplicitDiskPath(file, cwd, cfgRes.workspaceRoot, cfgRes.hasConfigFile)
+      : resolve(cfgRes.workspaceRoot, file);
+    diskPaths.set(file, resolved);
+  }
+  const { contents, ok } = readFiles(targetFiles, filesBaseDir, diskPaths);
+  if (!ok) return 2;
+
+  const allDiags: Diagnostic[] = [];
+  const parsedSpecs: CheckedFileInput[] = [];
+  for (const file of targetFiles) {
+    const { ast, diagnostics } = parse(contents.get(file)!, file);
+    if (ast !== null) parsedSpecs.push({ file, ast });
+    allDiags.push(...diagnostics);
+  }
+
+  const checkRes = checkProgram(parsedSpecs, {
+    draft,
+    strictImportsOnly: cfgRes.hasConfigFile && !usedExplicitFiles,
+  });
+  allDiags.push(...checkRes.diagnostics);
+
+  if (shouldRunTargetAnalysis(cfgRes.hasConfigFile, checkRes.program)) {
+    const loaded = await loadTargetPlugin(cfgRes.config.project.target);
+    if (!loaded.ok) {
+      console.error(`canon test: ${loaded.error}`);
+      return 2;
+    }
+    const tsFiles = collectWorkspaceTsFiles(cfgRes.workspaceRoot, cfgRes.config.project.gen_dir);
+    for (const f of tsFiles) {
+      if (!contents.has(f.path)) contents.set(f.path, f.content);
+    }
+    const targetCtx = {
+      program: checkRes.program,
+      config: cfgRes.config,
+      workspaceRoot: cfgRes.workspaceRoot,
+      files: tsFiles,
+    };
+    if (loaded.plugin.analyzeBoundaries !== undefined) {
+      allDiags.push(...loaded.plugin.analyzeBoundaries(targetCtx));
+    }
+    if (loaded.plugin.analyzeHygiene !== undefined) {
+      allDiags.push(...loaded.plugin.analyzeHygiene(targetCtx));
+    }
+  }
+
+  if (allDiags.some((d) => d.severity === 'error')) {
+    if (json) console.log(formatDiagnosticsJson(allDiags));
+    else console.error(formatCliDiagnosticsHuman(allDiags, contents));
+    return 1;
+  }
+
+  if (selectedAdapters.length > 0) {
+    const knownAdapterIds = new Set<string>();
+    for (const area of checkRes.program.areaOrder) {
+      for (const c of area.header.clauses) {
+        if (c.kind === 'binds_adapter') knownAdapterIds.add(c.name.name);
+      }
+    }
+    for (const reqId of selectedAdapters) {
+      if (!knownAdapterIds.has(reqId)) {
+        const available = [...knownAdapterIds].join(', ');
+        console.error(
+          `canon test: unknown --adapter "${reqId}". Known adapter(s): ${available || '(none)'}`,
+        );
+        return 2;
+      }
+    }
+  }
+
+  const outGenDir = resolve(cfgRes.workspaceRoot, cfgRes.config.project.gen_dir);
+  const { loadAreaBoundAdapters, writeAndLoadAreaOracle } = await import('../targets/ts/oracle-loader.ts');
+  const { runAdapterModelTests } = await import('../targets/ts/test-runner.ts');
+  const crashes: string[] = [];
+  let totalRuns = 0;
+
+  try {
+    await withWorkspaceLockSlot(
+      cfgRes.workspaceRoot,
+      cfgRes.config.verification.max_parallel_slots,
+      async () => {
+        for (const area of checkRes.program.areaOrder) {
+          const { oraclePath, oracle } = await writeAndLoadAreaOracle(area, checkRes.program, outGenDir);
+          const loadedAdapters = await loadAreaBoundAdapters(
+            area,
+            cfgRes.workspaceRoot,
+            cfgRes.config.project.tsconfig,
+            selectedAdapters,
+          );
+          allDiags.push(...loadedAdapters.diagnostics);
+
+          const areaCtx: AreaRunnerContext = {
+            area,
+            program: checkRes.program,
+            config: cfgRes.config,
+            workspaceRoot: cfgRes.workspaceRoot,
+            oracle,
+            oraclePath,
+            ...(cliRuns !== undefined ? { cliRuns } : {}),
+            ...(selectedAdapters.length > 0 ? { selectedAdapterIds: selectedAdapters } : {}),
+            boundAdapters: loadedAdapters.adapters,
+          };
+
+          for (const w of witnesses) {
+            if (w.trace.area !== area.areaName) continue;
+            const repOracle = await replayCanonicalTrace({ trace: w.trace, filePath: w.path, area, oracle });
+            allDiags.push(...repOracle.diagnostics);
+            for (const b of loadedAdapters.adapters) {
+              const repAdapter = await replayCanonicalTrace({
+                trace: w.trace,
+                filePath: w.path,
+                area,
+                oracle,
+                adapter: b.adapter,
+              });
+              allDiags.push(...repAdapter.diagnostics);
+            }
+          }
+
+          if (hooks?.runAreaLaws !== undefined) {
+            const lawRes = await hooks.runAreaLaws(areaCtx);
+            allDiags.push(...lawRes.diagnostics);
+            crashes.push(...lawRes.crashes);
+            totalRuns += lawRes.testsRun;
+          }
+
+          for (const bound of loadedAdapters.adapters) {
+            const modelRes = await runAdapterModelTests(areaCtx, bound);
+            allDiags.push(...modelRes.diagnostics);
+            crashes.push(...modelRes.crashes);
+            totalRuns += modelRes.testsRun;
+
+            if (concurrency && hooks?.runConcurrency !== undefined) {
+              const concRes = await hooks.runConcurrency(areaCtx, bound);
+              allDiags.push(...concRes.diagnostics);
+              crashes.push(...concRes.crashes);
+              totalRuns += concRes.testsRun;
+            }
+          }
+
+          if (loadedAdapters.adapters.length >= 2 && hooks?.runTwinAdapters !== undefined) {
+            const primary = loadedAdapters.adapters[0]!;
+            for (let i = 1; i < loadedAdapters.adapters.length; i++) {
+              const twinRes = await hooks.runTwinAdapters(areaCtx, primary, loadedAdapters.adapters[i]!);
+              allDiags.push(...twinRes.diagnostics);
+              crashes.push(...twinRes.crashes);
+              totalRuns += twinRes.testsRun;
+            }
+          }
+        }
+      },
+    );
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    crashes.push(msg);
+  }
+
+  if (json) {
+    console.log(formatDiagnosticsJson(allDiags));
+    for (const c of crashes) console.error(`canon test crash: ${c}`);
+  } else {
+    if (allDiags.length > 0) {
+      console.error(formatCliDiagnosticsHuman(allDiags, contents));
+    }
+    for (const c of crashes) {
+      console.error(`canon test crash: ${c}`);
+    }
+    if (crashes.length === 0 && !allDiags.some((d) => d.severity === 'error')) {
+      console.log(`canon test: ${checkRes.program.areaOrder.length} area(s), ${totalRuns} run(s) ok`);
+    }
+  }
+
+  if (crashes.length > 0) return 3;
+  return allDiags.some((d) => d.severity === 'error') ? 1 : 0;
+}

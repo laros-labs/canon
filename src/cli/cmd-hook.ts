@@ -5,7 +5,13 @@ import {
   isValidDecisionId,
   truncateHookOutput,
 } from '../core/index.ts';
-import { canonicalDiskPath, formatCliUsageError, hasHelpFlag, subcommandUsage } from './args.ts';
+import {
+  canonicalDiskPath,
+  formatCliUsageError,
+  hasHelpFlag,
+  parseCliWithNodeUtil,
+  subcommandUsage,
+} from './args.ts';
 import { resolveCliWorkspaceConfig } from './workspace.ts';
 
 /** Runs `canon hook pre-tool` evaluating stdin tool payload against spec protection rules. */
@@ -31,28 +37,15 @@ export function runHook(args: readonly string[]): number {
     return 2;
   }
 
-  let decisionFlag: string | undefined;
-  for (let i = 0; i < cfgRes.restArgs.length; i++) {
-    const arg = cfgRes.restArgs[i]!;
-    if (arg === '--decision') {
-      const val = cfgRes.restArgs[++i];
-      if (val === undefined || val.length === 0) {
-        console.error('canon hook pre-tool: "--decision" requires an id');
-        return 2;
-      }
-      decisionFlag = val;
-    } else if (arg.startsWith('--decision=')) {
-      const val = arg.slice('--decision='.length);
-      if (val.length === 0) {
-        console.error('canon hook pre-tool: "--decision=" requires an id');
-        return 2;
-      }
-      decisionFlag = val;
-    } else {
-      console.error(formatCliUsageError('hook pre-tool', `unknown option "${arg}"`));
-      return 2;
-    }
+  const parsed = parseCliWithNodeUtil('hook pre-tool', cfgRes.restArgs, {
+    decision: { type: 'string' },
+  });
+  if (parsed === null) return 2;
+  if (parsed.positionals.length > 0) {
+    console.error(formatCliUsageError('hook pre-tool', `unexpected argument "${parsed.positionals[0]}"`));
+    return 2;
   }
+  const decisionFlag = typeof parsed.values.decision === 'string' ? parsed.values.decision : undefined;
 
   if (decisionFlag !== undefined && !isValidDecisionId(decisionFlag)) {
     console.error(

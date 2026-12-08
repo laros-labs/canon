@@ -3,7 +3,6 @@ import { resolve } from 'node:path';
 import {
   checkProgram,
   diffPrograms,
-  formatDiagnosticsHuman,
   makeDiagnostic,
   makeSpan,
   parse,
@@ -14,7 +13,13 @@ import {
   type Diagnostic,
   type SourceFileInput,
 } from '../core/index.ts';
-import { formatCliUsageError, hasHelpFlag, subcommandUsage } from './args.ts';
+import {
+  formatCliDiagnosticsHuman,
+  formatCliUsageError,
+  hasHelpFlag,
+  parseCliWithNodeUtil,
+  subcommandUsage,
+} from './args.ts';
 import { loadTargetPlugin } from './cmd-check.ts';
 import { runGovernanceVerify } from './governance.ts';
 import {
@@ -101,25 +106,18 @@ export async function runDiff(args: readonly string[]): Promise<number> {
     return 2;
   }
 
-  let json = false;
-  let strict = false;
-  let baseRef: string | undefined;
-
-  for (const arg of cfgRes.restArgs) {
-    if (arg === '--json') {
-      json = true;
-    } else if (arg === '--strict') {
-      strict = true;
-    } else if (arg.startsWith('-')) {
-      console.error(formatCliUsageError('diff', `unknown option "${arg}"`));
-      return 2;
-    } else if (baseRef === undefined) {
-      baseRef = arg;
-    } else {
-      console.error(formatCliUsageError('diff', `unexpected extra argument "${arg}"`));
-      return 2;
-    }
+  const parsed = parseCliWithNodeUtil('diff', cfgRes.restArgs, {
+    json: { type: 'boolean' },
+    strict: { type: 'boolean' },
+  });
+  if (parsed === null) return 2;
+  if (parsed.positionals.length > 1) {
+    console.error(formatCliUsageError('diff', `unexpected extra argument "${parsed.positionals[1]}"`));
+    return 2;
   }
+  const json = parsed.values.json === true;
+  const strict = parsed.values.strict === true;
+  const baseRef = parsed.positionals[0];
 
   const workspaceRoot = cfgRes.workspaceRoot;
   if (resolveGitTopLevel(workspaceRoot) === null) {
@@ -222,7 +220,7 @@ export async function runDiff(args: readonly string[]): Promise<number> {
     if (extraDiags.length > 0) {
       const diagContents = new Map(baseChecked.contents);
       for (const [k, v] of headChecked.contents) diagContents.set(k, v);
-      console.error(formatDiagnosticsHuman(extraDiags, diagContents));
+      console.error(formatCliDiagnosticsHuman(extraDiags, diagContents));
     }
   }
 

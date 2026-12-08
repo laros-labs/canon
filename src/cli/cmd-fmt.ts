@@ -1,7 +1,13 @@
 import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { format, formatDiagnosticsHuman, parse, type Diagnostic } from '../core/index.ts';
-import { canonicalDiskPath, hasHelpFlag, parseFileCommandArgs, subcommandUsage } from './args.ts';
+import { format, parse, type Diagnostic } from '../core/index.ts';
+import {
+  canonicalDiskPath,
+  formatCliDiagnosticsHuman,
+  hasHelpFlag,
+  parseFileCommandArgs,
+  subcommandUsage,
+} from './args.ts';
 
 const FMT_IGNORED_PARSE_CODES = new Set(['E105', 'E108']);
 
@@ -51,7 +57,7 @@ export function runFmt(args: readonly string[]): number {
   }
 
   if (syntaxErrors.length > 0) {
-    console.error(formatDiagnosticsHuman(syntaxErrors, contents));
+    console.error(formatCliDiagnosticsHuman(syntaxErrors, contents));
     return 2;
   }
 

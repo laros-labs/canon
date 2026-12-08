@@ -5,7 +5,6 @@ import {
   checkProgram,
   createDefaultEmitterRegistry,
   emitProgram,
-  formatDiagnosticsHuman,
   isCanonEmitter,
   parse,
   type CheckedFileInput,
@@ -13,8 +12,10 @@ import {
   type EmitterRegistry,
 } from '../core/index.ts';
 import {
+  formatCliDiagnosticsHuman,
   formatCliUsageError,
   hasHelpFlag,
+  parseCliWithNodeUtil,
   readFiles,
   resolveExplicitDiskPath,
   subcommandUsage,
@@ -34,21 +35,6 @@ export interface ParsedCodegenArgs {
   readonly defaultTarget: string;
 }
 
-function readOptionValue(
-  args: readonly string[],
-  index: number,
-  flag: string,
-  errMsg: string,
-): { readonly value: string; readonly nextIndex: number } | null {
-  const arg = args[index]!;
-  const value = arg === flag ? args[index + 1] : arg.slice(flag.length + 1);
-  if (value === undefined || value.length === 0) {
-    console.error(formatCliUsageError('codegen', errMsg));
-    return null;
-  }
-  return { value, nextIndex: arg === flag ? index + 1 : index };
-}
-
 export function parseCodegenArgs(
   args: readonly string[],
   defaultOutDir: string,
@@ -58,43 +44,31 @@ export function parseCodegenArgs(
   discoverFiles: () => readonly string[],
   hasConfigFile = false,
 ): ParsedCodegenArgs | null {
-  let outDir: string | undefined;
-  const targets: string[] = [];
-  const emitters: string[] = [];
-  let listTargets = false;
-  const files: string[] = [];
+  const parsed = parseCliWithNodeUtil('codegen', args, {
+    'out-dir': { type: 'string' },
+    target: { type: 'string', multiple: true },
+    emitter: { type: 'string', multiple: true },
+    'list-targets': { type: 'boolean' },
+  });
+  if (parsed === null) return null;
 
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i]!;
-    if (arg === '--out-dir' || arg.startsWith('--out-dir=')) {
-      const res = readOptionValue(args, i, '--out-dir', '"--out-dir" requires a directory path');
-      if (res === null) return null;
-      outDir = res.value;
-      i = res.nextIndex;
-    } else if (arg === '--target' || arg.startsWith('--target=')) {
-      const res = readOptionValue(args, i, '--target', '"--target" requires a non-empty target id');
-      if (res === null) return null;
-      const parts = res.value.split(',').map((s) => s.trim());
-      if (parts.some((p) => p.length === 0)) {
-        console.error(formatCliUsageError('codegen', '"--target" requires a non-empty target id'));
-        return null;
-      }
-      targets.push(...parts);
-      i = res.nextIndex;
-    } else if (arg === '--emitter' || arg.startsWith('--emitter=')) {
-      const res = readOptionValue(args, i, '--emitter', '"--emitter" requires a module path or specifier');
-      if (res === null) return null;
-      emitters.push(res.value);
-      i = res.nextIndex;
-    } else if (arg === '--list-targets') {
-      listTargets = true;
-    } else if (arg.startsWith('-')) {
-      console.error(formatCliUsageError('codegen', `unknown option "${arg}"`));
+  const outDir = typeof parsed.values['out-dir'] === 'string' ? parsed.values['out-dir'] : undefined;
+  const targets: string[] = [];
+  const rawTargets = Array.isArray(parsed.values.target) ? parsed.values.target : [];
+  for (const val of rawTargets) {
+    if (typeof val !== 'string') continue;
+    const parts = val.split(',').map((s) => s.trim());
+    if (parts.some((p) => p.length === 0)) {
+      console.error(formatCliUsageError('codegen', '"--target" requires a non-empty target id'));
       return null;
-    } else {
-      files.push(arg);
     }
+    targets.push(...parts);
   }
+  const emitters = (Array.isArray(parsed.values.emitter) ? parsed.values.emitter : []).filter(
+    (s): s is string => typeof s === 'string',
+  );
+  const listTargets = parsed.values['list-targets'] === true;
+  const files = parsed.positionals;
 
   const usedExplicitFiles = files.length > 0;
   const finalFiles = usedExplicitFiles ? files : [...discoverFiles()];
@@ -229,7 +203,7 @@ export function executeCodegen(
   });
   allDiags.push(...checkRes.diagnostics);
   if (allDiags.some((d) => d.severity === 'error')) {
-    console.error(formatDiagnosticsHuman(allDiags, contents));
+    console.error(formatCliDiagnosticsHuman(allDiags, contents));
     return 1;
   }
 

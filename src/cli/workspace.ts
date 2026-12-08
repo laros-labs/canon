@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, posix as pathPosix, relative, resolve } from 'node:path';
+import { parseArgs } from 'node:util';
 import {
   DEFAULT_CANON_CONFIG,
   parseCanonConfig,
@@ -38,22 +39,39 @@ export type CliWorkspaceConfig =
 export function resolveCliWorkspaceConfig(args: readonly string[], cwd: string): CliWorkspaceConfig {
   let explicitPath: string | undefined;
   let flagError: string | undefined;
-  const restArgs: string[] = [];
+  const skipIndexes = new Set<number>();
 
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i]!;
-    if (arg === '--config') {
-      const next = args[++i];
-      if (next === undefined || next.startsWith('-')) flagError ??= '"--config" requires a file path';
-      else explicitPath = next;
-    } else if (arg.startsWith('--config=')) {
-      const val = arg.slice('--config='.length);
-      if (val.length === 0) flagError ??= '"--config=" requires a non-empty file path';
-      else explicitPath = val;
+  try {
+    const parsed = parseArgs({
+      args: [...args],
+      options: { config: { type: 'string' } },
+      strict: false,
+      allowPositionals: true,
+      tokens: true,
+    });
+    for (const tok of parsed.tokens) {
+      if (tok.kind !== 'option' || tok.name !== 'config') continue;
+      skipIndexes.add(tok.index);
+      const val = typeof tok.value === 'string' ? tok.value : '';
+      if (val.length === 0) {
+        flagError ??= '"--config=" requires a non-empty file path';
+      } else if (!tok.inlineValue && val.startsWith('-')) {
+        flagError ??= '"--config" requires a file path';
+      } else {
+        if (!tok.inlineValue) skipIndexes.add(tok.index + 1);
+        explicitPath = val;
+      }
+    }
+  } catch (err) {
+    const code = (err as { code?: unknown })?.code;
+    if (typeof code === 'string' && code.startsWith('ERR_PARSE_ARGS_')) {
+      flagError ??= '"--config" requires a file path';
     } else {
-      restArgs.push(arg);
+      throw err;
     }
   }
+
+  const restArgs = args.filter((_, idx) => !skipIndexes.has(idx));
 
   const fail = (error: string, isConfigParseError = false, workspaceRoot = cwd): CliWorkspaceConfig => ({
     ok: false,
