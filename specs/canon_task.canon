@@ -34,6 +34,8 @@ enum TaskLifecyclePhase = draft_contract | repro_proven_red | verified_green | f
 
 enum TaskLifecycleError = missing_repro | base_already_passes | head_still_fails | invalid_transition
 
+enum MapCompDomainKind = set_backed_domain | open_type_domain
+
 state {
   active_present: Bool = false
   phase: TaskLifecyclePhase = draft_contract
@@ -100,6 +102,10 @@ rule duplicate_severity(v: DuplicatePromotionVerdict) -> DiagnosticSeverity
     | duplicate_warn_w515 => warning
     | duplicate_error_e709 => error
   }
+
+rule map_comp_alloy_encodable(domain: MapCompDomainKind, body_in_alloy_subset: Bool) -> Bool
+  because "Set-backed map comprehensions unroll to bounded Alloy relations when their key, value, and filter expressions stay within the Alloy subset."
+  = domain == set_backed_domain and body_in_alloy_subset
 
 action create_contract(m: TaskMode, has_repro: Bool, has_allow_spec: Bool) ! TaskLifecycleError
   because "Initializes a valid task contract on disk when mode-specific shape rules hold."
@@ -193,4 +199,6 @@ example "task verdicts classify scope, anti-weakening, repro, duplicate promotio
   expect alloy_subset_verdict(pure_law, true) == not_alloy_target
   expect alloy_subset_verdict(inductive_or_invariant, true) == error_e404
   expect alloy_subset_verdict(stateful_non_inductive, true) == slice_warn_w413
+  expect map_comp_alloy_encodable(set_backed_domain, true)
+  expect not map_comp_alloy_encodable(open_type_domain, true)
 }

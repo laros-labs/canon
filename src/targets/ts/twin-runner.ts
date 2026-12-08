@@ -19,6 +19,7 @@ import {
   extractAdapterError,
   hasRunnableActionKind,
   resolveAdapterCfg,
+  resolveEffectiveSeed,
   safeSample,
 } from './runner-utils.ts';
 
@@ -113,7 +114,7 @@ export async function runTwinAdapterTests(
     leftCfg?.fc_runs ?? config.verification.fc_runs,
     rightCfg?.fc_runs ?? config.verification.fc_runs,
   );
-  const seed = ctx.cliSeed ?? leftCfg?.fc_seed ?? rightCfg?.fc_seed ?? config.verification.fc_seed ?? 42;
+  const seed = resolveEffectiveSeed(ctx.cliSeed, leftCfg?.fc_seed ?? rightCfg?.fc_seed, config.verification.fc_seed);
   const maxSteps = Math.min(
     leftCfg?.fc_max_steps ?? config.verification.fc_max_steps,
     rightCfg?.fc_max_steps ?? config.verification.fc_max_steps,

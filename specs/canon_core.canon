@@ -11,6 +11,10 @@ area canon_core
     field_case: "camel",
     option: "undefined",
   }
+  binds fn matches_owned_path(file_path: String, pattern: String) -> Bool = "../src/core/paths.ts"::matchesOwnedPathPattern
+  binds fn owned_path_specificity(pattern: String) -> Int = "../src/core/paths.ts"::ownedPathSpecificity with {
+    int: "number",
+  }
   binds adapter emitter_registry = "../tests/dogfood-adapters/core-adapters.ts"::emitterRegistryAdapter
   binds adapter target_registry = "../tests/dogfood-adapters/core-adapters.ts"::targetRegistryAdapter
 
@@ -53,6 +57,14 @@ enum HookDecision = allow_tool | block_spec_locked | block_no_verify | block_inv
 enum EmitterError = id_conflicts_with_alias | already_registered | alias_taken_by_other
 
 enum HandleVerifyOutcome = handles_ok | mismatch_e509
+
+enum ExampleAbortKind = no_abort | unresolved_hole_abort | unbound_external_fn_abort | runtime_eval_abort
+
+enum ExampleStepVerdict = example_step_ok | skip_draft_hole_w414 | skip_external_fn_w411 | fail_example_e401
+
+enum ActionLivenessVerdict = action_live | dead_action_w412
+
+enum OwnsPatternKind = dir_prefix_pat | glob_pat | exact_file_pat
 
 record WireFieldSpec {
   field_case: String
@@ -108,6 +120,43 @@ rule decision_clause_errors(selected_inputs: Int) -> Set<DecisionError>
 rule decision_hole_errors(has_hole: Bool, draft: Bool) -> Set<DecisionError>
   because "An unresolved question hole is a separate error outside draft mode."
   = if has_hole and not draft then {hole_e305} else {}
+
+grid example_abort_verdict(abort: ExampleAbortKind, draft_mode: Bool, has_external_runner: Bool) -> ExampleStepVerdict
+  because "Under --draft, hitting an open expression or statement question hole emits W414 instead of E401; external binds fn calls skip with W411 statically and execute when a host runner is loaded in canon test."
+{
+  | abort                     | draft_mode | has_external_runner | => verdict               |
+  | no_abort                  | _          | _                   | => example_step_ok       |
+  | unresolved_hole_abort     | true       | _                   | => skip_draft_hole_w414  |
+  | unresolved_hole_abort     | false      | _                   | => fail_example_e401     |
+  | unbound_external_fn_abort | _          | false               | => skip_external_fn_w411 |
+  | unbound_external_fn_abort | _          | true                | => example_step_ok       |
+  | runtime_eval_abort        | _          | _                   | => fail_example_e401     |
+}
+
+rule example_verdict_severity(v: ExampleStepVerdict) -> Option<DiagnosticSeverity>
+  because "W414 draft hole stops and W411 static external-fn skips are warnings, while E401 aborts are errors."
+  = match v {
+    | example_step_ok => none
+    | skip_draft_hole_w414, skip_external_fn_w411 => some(warning)
+    | fail_example_e401 => some(error)
+  }
+
+grid action_liveness_verdict(proven_by_example: Bool, reached_by_bfs: Bool) -> ActionLivenessVerdict
+  because "An action is live if executed in any passing example trace or reached within the bounded BFS horizon; otherwise W412 warns."
+{
+  | proven_by_example | reached_by_bfs | => verdict          |
+  | true              | _              | => action_live      |
+  | false             | true           | => action_live      |
+  | false             | false          | => dead_action_w412 |
+}
+
+rule owns_specificity_score(literal_len: Int, kind: OwnsPatternKind) -> Int
+  because "Ownership specificity weights literal characters by 4 and breaks ties by exact file (2) over glob (1) over directory prefix (0)."
+  = literal_len * 4 + (match kind {
+    | exact_file_pat => 2
+    | glob_pat => 1
+    | dir_prefix_pat => 0
+  })
 
 rule grid_domain_ok(each_param_is_finite: Bool, largest_param: Int, tuple_count: Int) -> Bool
   because "A grid requires finite parameter domains of at most 16384 values each and a Cartesian product of at most 65536 tuples."
@@ -300,6 +349,12 @@ law decision_id_and_camel_pure [pure]
   valid_decision_id("ADR-007") and not valid_decision_id("bad id!") and snake_to_camel("max_code_lines") == "maxCodeLines"
 }
 
+law owned_path_specificity_precedence [pure]
+  because "Exact file ownership patterns outrank globs, globs outrank equal-length directory prefixes, and longer prefixes outrank shorter prefixes."
+{
+  owned_path_specificity("src/core/commands/file_.ts") == owns_specificity_score(26, exact_file_pat) and owned_path_specificity("src/core/commands/file_*.ts") == owns_specificity_score(26, glob_pat) and owned_path_specificity("src/core/commands/file_ts/") == owns_specificity_score(26, dir_prefix_pat) and owned_path_specificity("src/core/commands/file_.ts") > owned_path_specificity("src/core/commands/file_*.ts") and owned_path_specificity("src/core/commands/file_*.ts") > owned_path_specificity("src/core/commands/file_ts/") and owned_path_specificity("src/core/commands/") > owned_path_specificity("src/core/") and matches_owned_path("src/core/commands/file_x.ts", "src/core/commands/file_*.ts") and not matches_owned_path("src/core/commands/other.ts", "src/core/commands/file_*.ts")
+}
+
 law registry_lookup_agreement [any]
   because "Any two registry states with identical ID and alias membership agree on whether a registered target exists."
 {
@@ -386,4 +441,14 @@ example "pre-tool hook still blocks --no-verify when spec lock is unlocked"
   expect handle_create_verdict(true, true, true) == mismatch_e509
   expect handle_create_verdict(true, false, false) == handles_ok
   expect handle_create_verdict(false, true, true) == handles_ok
+  expect example_abort_verdict(unresolved_hole_abort, true, false) == skip_draft_hole_w414
+  expect example_abort_verdict(unresolved_hole_abort, false, false) == fail_example_e401
+  expect example_abort_verdict(unbound_external_fn_abort, false, false) == skip_external_fn_w411
+  expect example_abort_verdict(unbound_external_fn_abort, false, true) == example_step_ok
+  expect example_verdict_severity(skip_draft_hole_w414) == some(warning)
+  expect example_verdict_severity(fail_example_e401) == some(error)
+  expect action_liveness_verdict(true, false) == action_live
+  expect action_liveness_verdict(false, false) == dead_action_w412
+  expect owns_specificity_score(10, exact_file_pat) > owns_specificity_score(10, glob_pat)
+  expect owns_specificity_score(10, glob_pat) > owns_specificity_score(10, dir_prefix_pat)
 }

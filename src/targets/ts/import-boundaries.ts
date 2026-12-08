@@ -5,6 +5,8 @@ import {
   matchesFolderPrefix,
   matchesOwnedPathPattern,
   normalizeFolderPrefix,
+  normalizeOwnedPattern,
+  ownedPathSpecificity,
   toPosixPath,
 } from '../../core/paths.ts';
 import type { SourceFileInput, TargetAnalysisContext } from '../../core/target.ts';
@@ -64,12 +66,7 @@ export function buildOwnedFolders(ctx: TargetAnalysisContext): OwnedFoldersInfo 
   const allowedImportsByArea = new Map<string, Set<string>>();
 
   const addPrefix = (areaName: string, rawPrefix: string) => {
-    const isGlob = rawPrefix.includes('*') || rawPrefix.includes('?');
-    const prefix = isGlob
-      ? toPosixPath(rawPrefix)
-      : rawPrefix.trim().endsWith('/')
-        ? normalizeFolderPrefix(rawPrefix)
-        : toPosixPath(rawPrefix).replace(/\/+$/, '');
+    const prefix = normalizeOwnedPattern(rawPrefix);
     entries.push({ prefix, areaName });
     const list = prefixesByArea.get(areaName) ?? [];
     if (!list.includes(prefix)) {
@@ -103,13 +100,7 @@ export function buildOwnedFolders(ctx: TargetAnalysisContext): OwnedFoldersInfo 
     }
   }
 
-  const specificity = (p: string): number => {
-    const literalLen = p.replace(/[*?]/g, '').length;
-    const isGlob = p.includes('*') || p.includes('?');
-    const isExactFile = !isGlob && !p.endsWith('/') && (p.split('/').pop()?.includes('.') ?? false);
-    return literalLen * 4 + (isExactFile ? 2 : isGlob ? 1 : 0);
-  };
-  entries.sort((a, b) => specificity(b.prefix) - specificity(a.prefix));
+  entries.sort((a, b) => ownedPathSpecificity(b.prefix) - ownedPathSpecificity(a.prefix));
   return { entries, prefixesByArea, allowedImportsByArea };
 }
 

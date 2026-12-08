@@ -41,12 +41,21 @@ export function adapterErrorToDiagnostic(err: AdapterDiagnosticError, area: Area
   });
 }
 
-/** Looks up adapter verification config by runtime `adapter.name` or Canon binding `specName`. */
+/** Resolves adapter verification config by runtime `adapter.name` or Canon binding `specName`. */
 export function resolveAdapterCfg(
   adaptersCfg: Readonly<Record<string, AdapterVerificationConfig>>,
   bound: LoadedBoundAdapter,
 ): AdapterVerificationConfig | undefined {
   return adaptersCfg[bound.adapter.name] ?? adaptersCfg[bound.specName];
+}
+
+/** Resolves deterministic fast-check seed (`--seed` > adapter `fc_seed` > global `fc_seed` > `42`). */
+export function resolveEffectiveSeed(
+  cliSeed?: number,
+  adapterSeed?: number,
+  globalSeed?: number,
+): number {
+  return cliSeed ?? adapterSeed ?? globalSeed ?? 42;
 }
 
 /** Checks whether `law` applies to `bound` via empty `[any]` target list or matching adapter name. */

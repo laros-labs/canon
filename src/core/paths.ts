@@ -76,3 +76,21 @@ export function matchesOwnedPathPattern(filePath: string, pattern: string): bool
     ? matchesGlobPattern(filePath, clean)
     : matchesFolderPrefix(filePath, clean);
 }
+
+/** Normalizes a raw `owns code` path entry (preserving trailing `/` on directories and globs). */
+export function normalizeOwnedPattern(rawPattern: string): string {
+  const isGlob = rawPattern.includes('*') || rawPattern.includes('?');
+  if (isGlob) return toPosixPath(rawPattern);
+  return rawPattern.trim().endsWith('/')
+    ? normalizeFolderPrefix(rawPattern)
+    : toPosixPath(rawPattern).replace(/\/+$/, '');
+}
+
+/** Computes specificity score (`literalLen * 4 + kindRank`) so exact files outrank globs and prefixes. */
+export function ownedPathSpecificity(rawPattern: string): number {
+  const p = normalizeOwnedPattern(rawPattern);
+  const literalLen = p.replace(/[*?]/g, '').length;
+  const isGlob = p.includes('*') || p.includes('?');
+  const isExactFile = !isGlob && !p.endsWith('/') && (p.split('/').pop()?.includes('.') ?? false);
+  return literalLen * 4 + (isExactFile ? 2 : isGlob ? 1 : 0);
+}

@@ -26,6 +26,7 @@ import type { AreaRunnerContext, SuiteRunSummary } from './runner-types.ts';
 import {
   adapterErrorToDiagnostic,
   extractAdapterError,
+  resolveEffectiveSeed,
   safeSample,
   synthesizeReachableStates,
 } from './runner-utils.ts';
@@ -67,7 +68,7 @@ async function runSchemaRuntimeChecks(
     const codecOpts = resolveEffectiveCodecOptions(config, area.header, clause);
     const arbFactory = oracle.arbitraries[targetName];
     const samples = arbFactory !== undefined
-      ? safeSample(arbFactory(baseState) as fc.Arbitrary<unknown>, Math.min(numRuns, 20), ctx.cliSeed ?? ctx.config.verification.fc_seed ?? 42)
+      ? safeSample(arbFactory(baseState) as fc.Arbitrary<unknown>, Math.min(numRuns, 20), resolveEffectiveSeed(ctx.cliSeed, undefined, ctx.config.verification.fc_seed))
       : [];
 
     try {
@@ -168,7 +169,7 @@ export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunS
   const { area, program, config, oracle } = ctx;
   const irArea = getOrLowerArea(area, program);
   const numRuns = ctx.cliRuns ?? config.verification.fc_runs;
-  const seed = ctx.cliSeed ?? config.verification.fc_seed ?? 42;
+  const seed = resolveEffectiveSeed(ctx.cliSeed, undefined, config.verification.fc_seed);
   const diagnostics: Diagnostic[] = [];
   const crashes: string[] = [];
   let testsRun = 0;

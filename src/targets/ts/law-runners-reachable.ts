@@ -8,7 +8,7 @@ import {
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
 import type { AreaRunnerContext } from './runner-types.ts';
-import { safeSample } from './runner-utils.ts';
+import { resolveEffectiveSeed, safeSample } from './runner-utils.ts';
 
 function isHoleError(err: unknown): boolean {
   return err instanceof Error && err.message.startsWith('Unresolved question hole ?');
@@ -40,7 +40,7 @@ export function runUnboundReachableOracleLaws(params: {
   const reachableLaws = irArea.laws.filter((l) => l.mode === 'reachable' && l.adapters.length === 0);
   if (reachableLaws.length === 0) return;
 
-  const effSeed = seed ?? ctx.cliSeed ?? config.verification.fc_seed ?? 42;
+  const effSeed = seed ?? resolveEffectiveSeed(ctx.cliSeed, undefined, config.verification.fc_seed);
   const maxSteps = Math.max(1, config.verification.fc_max_steps);
   const worldArb = oracle.arbValidWorld() as fc.Arbitrary<OracleStateLike>;
   const worlds = safeSample(worldArb, Math.max(1, numRuns), effSeed);

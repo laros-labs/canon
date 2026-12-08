@@ -15,18 +15,21 @@ import {
   evaluatePreToolHook,
   format,
   needsBoxedOption,
+  ownedPathSpecificity,
   parse,
   validateEmittedPath,
   type CheckedFileInput,
   type SemType,
 } from '../src/core/index.ts';
 import { tsTargetPlugin } from '../src/targets/ts/index.ts';
+import { resolveEffectiveSeed } from '../src/targets/ts/runner-utils.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const TSC_JS = join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc');
 
 let oracleTmpDir = '';
 let coreMod: any;
+let taskMod: any;
 let targetsMod: any;
 let cliMod: any;
 let checkedDogfoodProgram: ReturnType<typeof checkProgram>['program'];
@@ -91,6 +94,7 @@ beforeAll(async () => {
   }
 
   coreMod = await import(pathToFileURL(join(oracleTmpDir, 'canon_core.oracle.gen.ts')).href);
+  taskMod = await import(pathToFileURL(join(oracleTmpDir, 'canon_task.oracle.gen.ts')).href);
   targetsMod = await import(pathToFileURL(join(oracleTmpDir, 'canon_targets.oracle.gen.ts')).href);
   cliMod = await import(pathToFileURL(join(oracleTmpDir, 'canon_cli.oracle.gen.ts')).href);
 }, 25_000);
@@ -514,5 +518,84 @@ enum Status = pending | finished
     });
     expect(res.exitCode).toBe(0);
     expect(JSON.parse(res.stdout.toString())).toEqual([]);
+  });
+
+  test('cross-area v0.8 dogfood parity: W414/W411/W412, owns specificity, map_of Alloy subset, fc_seed, clone promotion, and task verify exit codes', () => {
+    // 1. owns_specificity_score matches live ownedPathSpecificity on exact file, glob, and prefix
+    expect(coreMod.owns_specificity_score(BigInt('src/core/commands/file_.ts'.length), 'exact_file_pat')).toBe(
+      BigInt(ownedPathSpecificity('src/core/commands/file_.ts')),
+    );
+    expect(coreMod.owns_specificity_score(BigInt('src/core/commands/file_.ts'.length), 'glob_pat')).toBe(
+      BigInt(ownedPathSpecificity('src/core/commands/file_*.ts')),
+    );
+    expect(coreMod.owns_specificity_score(BigInt('src/core/commands/file_ts/'.length), 'dir_prefix_pat')).toBe(
+      BigInt(ownedPathSpecificity('src/core/commands/file_ts/')),
+    );
+    expect(targetsMod.prefers_first_owner(26n, 'exact_file_pat', 26n, 'glob_pat')).toBe(true);
+
+    // 2. W414 statement ?("...") holes under --draft vs E305/E401 blocking in strict mode
+    const gapSrc = `canon 0.6
+
+area draft_gap
+
+state {
+  active: Bool = true
+}
+
+action do_gap()
+  because "Deferred body."
+{
+  ?("deferred body")
+}
+
+example "hits gap"
+  because "Hits statement hole."
+{
+  step do_gap()
+  expect not state.active
+}
+`;
+    const gapParsed = parse(gapSrc, 'specs/draft_gap.canon');
+    expect(gapParsed.diagnostics).toEqual([]);
+    const draftDiags = checkProgram([{ file: 'specs/draft_gap.canon', ast: gapParsed.ast! }], { draft: true }).diagnostics;
+    const strictDiags = checkProgram([{ file: 'specs/draft_gap.canon', ast: gapParsed.ast! }], { draft: false }).diagnostics;
+    expect(draftDiags.find((d) => d.code === 'W414')?.severity).toBe('warning');
+    expect(draftDiags.some((d) => d.severity === 'error')).toBe(false);
+    expect(strictDiags.some((d) => d.severity === 'error')).toBe(true);
+    expect(cliMod.example_step_blocks_cli(coreMod.example_abort_verdict('unresolved_hole_abort', true, false))).toBe(false);
+    expect(cliMod.example_step_blocks_cli(coreMod.example_abort_verdict('unresolved_hole_abort', false, false))).toBe(true);
+    expect(coreMod.action_liveness_verdict(true, false)).toBe('action_live');
+
+    // 3. canon_task map_of Alloy subset
+    expect(taskMod.map_comp_alloy_encodable('set_backed_domain', true)).toBe(true);
+    expect(taskMod.map_comp_alloy_encodable('open_type_domain', true)).toBe(false);
+
+    // 4. effective_fc_seed & cli_test_seed match live resolveEffectiveSeed across all precedence levels
+    for (const [cliSeed, adapterSeed, globalSeed] of [
+      [999, 77, 55],
+      [undefined, 77, 55],
+      [undefined, undefined, 55],
+      [undefined, undefined, undefined],
+    ] as const) {
+      const expected = BigInt(resolveEffectiveSeed(cliSeed, adapterSeed, globalSeed));
+      const cArg = cliSeed === undefined ? null : BigInt(cliSeed);
+      const aArg = adapterSeed === undefined ? null : BigInt(adapterSeed);
+      const gArg = globalSeed === undefined ? null : BigInt(globalSeed);
+      expect(targetsMod.effective_fc_seed(cArg, aArg, gArg)).toBe(expected);
+      expect(cliMod.cli_test_seed(cArg, aArg, gArg)).toBe(expected);
+    }
+
+    // 5. Cross-area clone promotion (canon_task -> canon_targets) & binds fn skipping
+    expect(targetsMod.clone_finding_severity(true, false, false)).toBe('warning');
+    expect(targetsMod.clone_finding_severity(true, false, true)).toBe('error');
+    expect(targetsMod.clone_finding_severity(true, true, true)).toBeNull();
+    expect(targetsMod.test_binds_law_policy(true, true)).toBe('skip_failed_bind_e501');
+
+    // 6. Cross-area canon task verify exit codes (canon_task + canon_core -> canon_cli)
+    expect(cliMod.task_verify_exit_code(true, 'valid_contract', 'repro_verified', 'warnings_only', true)).toBe('exit_ok');
+    expect(cliMod.task_verify_exit_code(true, 'invalid_e703', 'repro_verified', 'clean', true)).toBe('exit_spec_failure');
+    expect(cliMod.task_verify_exit_code(true, 'valid_contract', 'base_passes_e707', 'clean', true)).toBe('exit_spec_failure');
+    expect(cliMod.task_verify_exit_code(true, 'valid_contract', 'head_fails_e708', 'clean', true)).toBe('exit_spec_failure');
+    expect(cliMod.task_verify_exit_code(false, 'valid_contract', 'repro_verified', 'clean', true)).toBe('exit_usage_or_block');
   });
 });

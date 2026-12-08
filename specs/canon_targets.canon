@@ -4,8 +4,13 @@ area canon_targets
   owns code "src/targets/"
   imports only canon_core, canon_task
   binds fn profile_self_clone_pct(seed: BoundedSeed) -> Int = "../tests/dogfood-adapters/targets-binds.ts"::profileSelfClonePct
+  binds fn resolve_runner_seed(cli_seed: Option<Int>, adapter_seed: Option<Int>, global_seed: Option<Int>) -> Int = "../src/targets/ts/runner-utils.ts"::resolveEffectiveSeed with {
+    int: "number",
+    option: "undefined",
+  }
 
-use canon_core::DiagnosticSeverity
+use canon_core::{ DiagnosticSeverity, OwnsPatternKind, owns_specificity_score }
+use canon_task::{ duplicate_promotion_verdict, duplicate_severity }
 
 type BoundedSeed = Int where self >= 1 and self <= 8
 
@@ -25,6 +30,8 @@ enum HygieneFileKind = source_file | test_file | generated_file
 enum HygieneVerdict = hygiene_ok | file_too_long_w514
 
 enum SchemaCheckResult = schema_ok | schema_uninspected | missing_binding_e501 | shape_mismatch_e502
+
+enum TestBindsLawDisposition = run_pure_oracle_law | run_bound_law | skip_failed_bind_e501
 
 record CodeSurface {
   exports: Set<String>
@@ -141,11 +148,39 @@ grid adapter_capability_verdict(needs_project: Bool, has_project: Bool, needs_hy
   | true          | true        | true          | true        | => capability_ok           |
 }
 
+rule effective_fc_seed(cli_seed: Option<Int>, adapter_seed: Option<Int>, global_seed: Option<Int>) -> Int
+  because "Runner fast-check seeding follows CLI --seed > adapter fc_seed > manifest fc_seed > default 42."
+  = unwrap_or(cli_seed, unwrap_or(adapter_seed, unwrap_or(global_seed, 42)))
+
+rule prefers_first_owner(first_len: Int, first_kind: OwnsPatternKind, second_len: Int, second_kind: OwnsPatternKind) -> Bool
+  because "Boundary analysis assigns each file to the most specific owns code pattern."
+  = owns_specificity_score(first_len, first_kind) > owns_specificity_score(second_len, second_kind)
+
+rule clone_finding_severity(exceeds_min_nodes: Bool, allowlisted: Bool, forbid_reimplementation: Bool) -> Option<DiagnosticSeverity>
+  because "Structural clones over min_clone_nodes not suppressed by clone_allowlist emit W515 normally and E709 when forbid_reimplementation is enabled."
+  = if not exceeds_min_nodes or allowlisted then none else some(duplicate_severity(duplicate_promotion_verdict(forbid_reimplementation)))
+
+grid test_binds_law_policy(uses_external_fn: Bool, bind_load_failed: Bool) -> TestBindsLawDisposition
+  because "Pure laws whose bound TS helper failed E501/E502 import-time loading are skipped cleanly instead of crashing canon test with exit 3."
+{
+  | uses_external_fn | bind_load_failed | => disposition           |
+  | false            | _                | => run_pure_oracle_law   |
+  | true             | false            | => run_bound_law         |
+  | true             | true             | => skip_failed_bind_e501 |
+}
+
 law ast_skeleton_identifies_renamed_clone [pure]
   because "The TypeScript AST skeleton profiler detects renamed identical functions with 100 percent similarity."
 {
   for any seed: BoundedSeed:
     profile_self_clone_pct(seed) == 100
+}
+
+law runner_seed_matches_bound_resolver [pure]
+  because "TypeScript runner seed resolution matches effective_fc_seed across all CLI, adapter, and global seed combinations."
+{
+  for any cli_seed: Option<Int>, adapter_seed: Option<Int>, global_seed: Option<Int>:
+    resolve_runner_seed(cli_seed, adapter_seed, global_seed) == effective_fc_seed(cli_seed, adapter_seed, global_seed)
 }
 
 example "v0.6 generic helpers, lattice join, transitive closure, and capability grid"
@@ -194,4 +229,15 @@ example "code surface lists added exports, types, and tables"
   expect added_code_surface(base, head) == CodeSurface { exports: {"add"}, types: {"NewType"}, tables: {"items"} }
   expect usable_target_plugin(true, false, true, false, false)
   expect not usable_target_plugin(true, false, false, false, false)
+  expect effective_fc_seed(some(999), some(77), some(55)) == 999
+  expect effective_fc_seed(none, some(77), some(55)) == 77
+  expect effective_fc_seed(none, none, some(55)) == 55
+  expect effective_fc_seed(none, none, none) == 42
+  expect prefers_first_owner(26, exact_file_pat, 26, glob_pat)
+  expect prefers_first_owner(26, glob_pat, 26, dir_prefix_pat)
+  expect clone_finding_severity(true, false, false) == some(warning)
+  expect clone_finding_severity(true, false, true) == some(error)
+  expect clone_finding_severity(true, true, true) == none
+  expect test_binds_law_policy(true, true) == skip_failed_bind_e501
+  expect test_binds_law_policy(true, false) == run_bound_law
 }

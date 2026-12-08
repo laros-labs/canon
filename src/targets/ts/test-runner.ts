@@ -13,6 +13,7 @@ import {
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
 import type { AreaRunnerContext, LoadedBoundAdapter, SuiteRunSummary } from './runner-types.ts';
+import { resolveEffectiveSeed } from './runner-utils.ts';
 
 interface ModelState {
   state: OracleStateLike;
@@ -55,7 +56,7 @@ export async function runAdapterModelTests(
 
   const adapterCfg = config.verification.adapters[adapter.name] ?? config.verification.adapters[specName];
   const numRuns = cliRuns ?? adapterCfg?.fc_runs ?? config.verification.fc_runs;
-  const seed = ctx.cliSeed ?? adapterCfg?.fc_seed ?? config.verification.fc_seed ?? 42;
+  const seed = resolveEffectiveSeed(ctx.cliSeed, adapterCfg?.fc_seed, config.verification.fc_seed);
   const maxSteps = adapterCfg?.fc_max_steps ?? config.verification.fc_max_steps;
   const allowEnv = adapter.supportsEnvActions === true;
 
