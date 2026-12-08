@@ -12,7 +12,7 @@ import { collectTemporalNodes, emitTemporalMemoryFns } from './codegen/laws-diag
 import { buildNameTables } from './codegen/names.ts';
 import { emitPreambleCore, emitPreambleHelpers } from './codegen/preamble.ts';
 import { emitPreambleCompare } from './codegen/preamble-compare.ts';
-import { compileQueryLines } from './codegen/queries.ts';
+import { compileQueryLines, emitQueryTypesAndRunner } from './codegen/queries.ts';
 import { compileRuleLines } from './codegen/rules.ts';
 import {
   buildTypeDeclItems,
@@ -66,8 +66,9 @@ export function generateOracleCode(area: AreaEnv, program: ProgramEnv): string {
   const tailLines: string[] = [];
   emitActionTypesAndStepResult(tailLines, irArea.actions, baseCtx);
   emitActionRuntimeFunctions(tailLines, irArea.actions, localEntities, irArea.stateFields, baseCtx);
+  emitQueryTypesAndRunner(tailLines, irArea.queries, baseCtx);
   emitTemporalMemoryFns(tailLines, temporalEntries, baseCtx);
-  emitLawEvaluators(tailLines, irArea.invariants, reachableLaws, baseCtx);
+  emitLawEvaluators(tailLines, irArea.invariants, reachableLaws, baseCtx, irArea.laws);
   emitPureAndAnyLawEvaluators(tailLines, irArea, baseCtx);
   emitArbitraries(tailLines, orderedTypes, irArea.actions, baseCtx, localAtoms, assumes.length > 0);
 

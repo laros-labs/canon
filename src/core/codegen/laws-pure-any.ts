@@ -1,7 +1,7 @@
 import type { IrArea, IrLaw } from '../ir/types.ts';
 import { irExprUsesExternalBindsFn } from '../runtime/examples.ts';
 import { hasIdentUsage, nextTmp, type CompileContext } from './context.ts';
-import { emitQuantLoopAndBody } from './laws.ts';
+import { emitLawOptionsSetup, emitQuantLoopAndBody, emitWithAdapterGuard } from './laws.ts';
 
 function lawUsesExternalBindsFn(law: IrLaw, irArea: IrArea, baseCtx: CompileContext): boolean {
   if (law.where !== undefined && irExprUsesExternalBindsFn(law.where, irArea, baseCtx.program)) return true;
@@ -26,7 +26,7 @@ export function emitPureAndAnyLawEvaluators(
   );
 
   lines.push('export function checkPureLaws(');
-  lines.push('  options?: { readonly seed?: number; readonly numRuns?: number },');
+  lines.push('  options?: { readonly seed?: number; readonly numRuns?: number; readonly hits?: Record<string, number>; readonly adapter?: string },');
   lines.push('): LawFailure | null {');
   if (pureLaws.length === 0) {
     lines.push('  void options;');
@@ -34,25 +34,23 @@ export function emitPureAndAnyLawEvaluators(
   } else {
     const bodyLines: string[] = [];
     for (const law of pureLaws) {
-      emitQuantLoopAndBody({
-        lines: bodyLines,
-        lawName: law.name,
-        quantifiers: law.quantifiers,
-        whereExpr: law.where,
-        bodyExpr: law.body,
-        isStep: false,
-        indent: '  ',
-        baseCtx,
-        prevCtxVar: 'pureCtx',
-        nextCtxVar: 'pureCtx',
-      });
+      emitWithAdapterGuard(bodyLines, law.adapters, '  ', (inner, indent) =>
+        emitQuantLoopAndBody({
+          lines: inner,
+          lawName: law.name,
+          quantifiers: law.quantifiers,
+          whereExpr: law.where,
+          bodyExpr: law.body,
+          isStep: false,
+          indent,
+          baseCtx,
+          prevCtxVar: 'pureCtx',
+          nextCtxVar: 'pureCtx',
+        }),
+      );
     }
     const bodyText = bodyLines.join('\n');
-    const needSeed = hasIdentUsage(bodyText, '_seed');
-    const needRuns = hasIdentUsage(bodyText, '_numRuns');
-    if (needSeed) lines.push('  const _seed = options?.seed ?? 42;');
-    if (needRuns) lines.push('  const _numRuns = options?.numRuns ?? 64;');
-    if (!needSeed && !needRuns) lines.push('  void options;');
+    emitLawOptionsSetup(lines, bodyText, 64);
     if (hasIdentUsage(bodyText, 'pureCtx')) lines.push('  const pureCtx: EvalCtx = { state: createInitialState() };');
     if (hasIdentUsage(bodyText, 'mem')) lines.push('  const mem: ReadonlyArray<boolean> = [];');
     lines.push(...bodyLines);
@@ -63,7 +61,7 @@ export function emitPureAndAnyLawEvaluators(
 
   lines.push('export function checkAnyLaws(');
   lines.push('  states: readonly AreaOracleState[],');
-  lines.push('  options?: { readonly seed?: number; readonly numRuns?: number },');
+  lines.push('  options?: { readonly seed?: number; readonly numRuns?: number; readonly hits?: Record<string, number>; readonly adapter?: string },');
   lines.push('): LawFailure | null {');
   if (anyStateLaws.length === 0) {
     lines.push('  void states;');
@@ -73,65 +71,63 @@ export function emitPureAndAnyLawEvaluators(
     lines.push('  if (states.length === 0) return null;');
     const bodyLines: string[] = [];
     for (const law of anyStateLaws) {
-      if (law.hasStateQuantifier) {
-        let stateVarCount = 0;
-        for (const q of law.quantifiers) {
-          if (q.kind === 'vars' && q.domainKind === 'state') stateVarCount += q.names.length;
+      emitWithAdapterGuard(bodyLines, law.adapters, '  ', (inner, indent) => {
+        if (law.hasStateQuantifier) {
+          let stateVarCount = 0;
+          for (const q of law.quantifiers) {
+            if (q.kind === 'vars' && q.domainKind === 'state') stateVarCount += q.names.length;
+          }
+          let statesVar = 'states';
+          if (stateVarCount > 1) {
+            statesVar = nextTmp(baseCtx, '_anyStates');
+            inner.push(`${indent}const ${statesVar} = states.length <= 16 ? states : (() => {`);
+            inner.push(`${indent}  const _cap = Math.min(states.length, Math.max(4, Math.ceil(Math.pow(Math.max(16, _numRuns * 4), 1 / ${stateVarCount}))));`);
+            inner.push(`${indent}  const _picked: AreaOracleState[] = [states[0]!];`);
+            inner.push(`${indent}  let _s = (_seed >>> 0) || 1;`);
+            inner.push(`${indent}  while (_picked.length < _cap) {`);
+            inner.push(`${indent}    _s = (Math.imul(_s, 1664525) + 1013904223) >>> 0;`);
+            inner.push(`${indent}    const _cand = states[_s % states.length]!;`);
+            inner.push(`${indent}    if (!_picked.includes(_cand)) _picked.push(_cand);`);
+            inner.push(`${indent}  }`);
+            inner.push(`${indent}  return _picked;`);
+            inner.push(`${indent}})();`);
+          }
+          emitQuantLoopAndBody({
+            lines: inner,
+            lawName: law.name,
+            quantifiers: law.quantifiers,
+            whereExpr: law.where,
+            bodyExpr: law.body,
+            isStep: false,
+            indent,
+            baseCtx,
+            statesVar,
+            stepMode: 'any_sample',
+            actions: irArea.actions,
+          });
+        } else {
+          const stVar = nextTmp(baseCtx, '_st');
+          inner.push(`${indent}for (const ${stVar} of states) {`);
+          inner.push(`${indent}  const prevCtx: EvalCtx = { state: ${stVar} };`);
+          inner.push(`${indent}  void prevCtx;`);
+          emitQuantLoopAndBody({
+            lines: inner,
+            lawName: law.name,
+            quantifiers: law.quantifiers,
+            whereExpr: law.where,
+            bodyExpr: law.body,
+            isStep: false,
+            indent: indent + '  ',
+            baseCtx,
+            stepMode: 'any_sample',
+            actions: irArea.actions,
+          });
+          inner.push(`${indent}}`);
         }
-        let statesVar = 'states';
-        if (stateVarCount > 1) {
-          statesVar = nextTmp(baseCtx, '_anyStates');
-          bodyLines.push(`  const ${statesVar} = states.length <= 16 ? states : (() => {`);
-          bodyLines.push(`    const _cap = Math.min(states.length, Math.max(4, Math.ceil(Math.pow(Math.max(16, _numRuns * 4), 1 / ${stateVarCount}))));`);
-          bodyLines.push('    const _picked: AreaOracleState[] = [states[0]!];');
-          bodyLines.push('    let _s = (_seed >>> 0) || 1;');
-          bodyLines.push('    while (_picked.length < _cap) {');
-          bodyLines.push('      _s = (Math.imul(_s, 1664525) + 1013904223) >>> 0;');
-          bodyLines.push('      const _cand = states[_s % states.length]!;');
-          bodyLines.push('      if (!_picked.includes(_cand)) _picked.push(_cand);');
-          bodyLines.push('    }');
-          bodyLines.push('    return _picked;');
-          bodyLines.push('  })();');
-        }
-        emitQuantLoopAndBody({
-          lines: bodyLines,
-          lawName: law.name,
-          quantifiers: law.quantifiers,
-          whereExpr: law.where,
-          bodyExpr: law.body,
-          isStep: false,
-          indent: '  ',
-          baseCtx,
-          statesVar,
-          stepMode: 'any_sample',
-          actions: irArea.actions,
-        });
-      } else {
-        const stVar = nextTmp(baseCtx, '_st');
-        bodyLines.push(`  for (const ${stVar} of states) {`);
-        bodyLines.push(`    const prevCtx: EvalCtx = { state: ${stVar} };`);
-        bodyLines.push('    void prevCtx;');
-        emitQuantLoopAndBody({
-          lines: bodyLines,
-          lawName: law.name,
-          quantifiers: law.quantifiers,
-          whereExpr: law.where,
-          bodyExpr: law.body,
-          isStep: false,
-          indent: '    ',
-          baseCtx,
-          stepMode: 'any_sample',
-          actions: irArea.actions,
-        });
-        bodyLines.push('  }');
-      }
+      });
     }
     const bodyText = bodyLines.join('\n');
-    const needSeed = hasIdentUsage(bodyText, '_seed');
-    const needRuns = hasIdentUsage(bodyText, '_numRuns');
-    if (needSeed) lines.push('  const _seed = options?.seed ?? 42;');
-    if (needRuns) lines.push('  const _numRuns = options?.numRuns ?? 64;');
-    if (!needSeed && !needRuns) lines.push('  void options;');
+    emitLawOptionsSetup(lines, bodyText, 64);
     if (hasIdentUsage(bodyText, 'prevCtx') && anyStateLaws.some((l) => l.hasStateQuantifier)) {
       lines.push('  const prevCtx: EvalCtx = { state: states[0]! };');
       lines.push('  void prevCtx;');

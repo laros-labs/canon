@@ -1,11 +1,18 @@
 import type { IrAction, IrExpr, IrInvariant, IrLaw, IrQuantItem } from '../ir/types.ts';
 import { unwrapType, type SemType } from '../types.ts';
 import { compileTypeArbitrary } from './arbitraries.ts';
-import { cloneCompileCtx, hasIdentUsage, nextTmp, type CompileContext } from './context.ts';
+import { cloneCompileCtx, nextTmp, type CompileContext } from './context.ts';
 import { compileIrExpr } from './expr.ts';
-import { compileDiagnoseIrExpr } from './laws-diagnose.ts';
+import {
+  compileDiagnoseIrExpr,
+  emitLawOptionsSetup,
+  emitWithAdapterGuard,
+  unwrapTopImplies,
+} from './laws-diagnose.ts';
 import { emitStepQuantifierBranches, hasStepQueryTargets } from './laws-tags.ts';
 import { resolveTypeNameTS, sanitizeIdent, typeKey, vName } from './names.ts';
+
+export { emitLawOptionsSetup, emitWithAdapterGuard, unwrapTopImplies } from './laws-diagnose.ts';
 
 export interface QuantLoopOptions {
   readonly lines: string[];
@@ -20,6 +27,7 @@ export interface QuantLoopOptions {
   readonly nextCtxVar?: string;
   readonly seedExpr?: string;
   readonly numRunsExpr?: string;
+  readonly hitsVar?: string;
   readonly statesVar?: string;
   readonly stepMode?: 'action' | 'query' | 'any_sample';
   readonly actions?: readonly IrAction[];
@@ -40,6 +48,7 @@ export function emitQuantLoopAndBody(opts: QuantLoopOptions): void {
     nextCtxVar = isStep ? 'nextCtx' : prevCtxVar,
     seedExpr = '_seed',
     numRunsExpr = '_numRuns',
+    hitsVar = '_hits',
     statesVar = '_anyStates',
     stepMode = 'action',
     actions = [],
@@ -70,16 +79,31 @@ export function emitQuantLoopAndBody(opts: QuantLoopOptions): void {
         tmpCounter: baseCtx.tmpCounter,
       };
       const whereCond = whereExpr !== undefined ? compileIrExpr(whereExpr, lCtx) : null;
-      const bodyCond = compileIrExpr(bodyExpr, lCtx);
-      const fullCond = whereCond !== null ? `(!(${whereCond}) || (${bodyCond}))` : bodyCond;
+      const topImp = unwrapTopImplies(bodyExpr);
       const diagCode = compileDiagnoseIrExpr(bodyExpr, lCtx);
       if (isStep && !witnessFields.some((w) => w.startsWith('call') || w.startsWith('target'))) {
         witnessFields.push('call', 'outcome');
       }
       const witnessObj = `{ ${[...new Set(witnessFields)].join(', ')} }`;
-      lines.push(`${pad}if (!(${fullCond})) {`);
-      lines.push(`${pad}  return { law: ${JSON.stringify(lawName)}, label: ${diagCode}, witness: ${witnessObj} };`);
-      lines.push(`${pad}}`);
+      const failLine = `return { law: ${JSON.stringify(lawName)}, label: ${diagCode}, witness: ${witnessObj} };`;
+      if (whereCond === null && topImp === null) {
+        const bodyCond = compileIrExpr(bodyExpr, lCtx);
+        lines.push(`${pad}if (!(${bodyCond})) {`);
+        lines.push(`${pad}  ${failLine}`);
+        lines.push(`${pad}}`);
+      } else {
+        const guardExpr = topImp !== null
+          ? (whereCond !== null ? `(${whereCond}) && (${compileIrExpr(topImp.antecedent, lCtx)})` : compileIrExpr(topImp.antecedent, lCtx))
+          : whereCond!;
+        const checkExpr = topImp !== null ? compileIrExpr(topImp.consequent, lCtx) : compileIrExpr(bodyExpr, lCtx);
+        const lawJson = JSON.stringify(lawName);
+        lines.push(`${pad}if (${guardExpr}) {`);
+        lines.push(`${pad}  if (${hitsVar} !== undefined) ${hitsVar}[${lawJson}] = (${hitsVar}[${lawJson}] ?? 0) + 1;`);
+        lines.push(`${pad}  if (!(${checkExpr})) {`);
+        lines.push(`${pad}    ${failLine}`);
+        lines.push(`${pad}  }`);
+        lines.push(`${pad}}`);
+      }
       return;
     }
 
@@ -203,18 +227,30 @@ export function emitQuantLoopAndBody(opts: QuantLoopOptions): void {
   recurse(0, indent, prevCtxVar, nextCtxVar, new Map<string, string>(), new Map<string, SemType>(), []);
 }
 
-/** Emits `LawFailure`, `checkInitialLaws`, `checkStepLaws`, and `diagnoseLaw`. */
+/** Emits `LawFailure`, `CONDITIONAL_LAWS`, `checkInitialLaws`, `checkStepLaws`, and `diagnoseLaw`. */
 export function emitLawEvaluators(
   lines: string[],
   invariants: readonly IrInvariant[],
   reachableLaws: readonly IrLaw[],
   baseCtx: CompileContext,
+  allLaws: readonly IrLaw[] = reachableLaws,
 ): void {
   lines.push('export interface LawFailure {');
   lines.push('  readonly law: string;');
   lines.push('  readonly label: string | null;');
   lines.push('  readonly witness: Readonly<Record<string, unknown>>;');
   lines.push('}');
+  lines.push('');
+  lines.push('export interface ConditionalLawInfo {');
+  lines.push('  readonly name: string;');
+  lines.push("  readonly mode: 'reachable' | 'pure' | 'any';");
+  lines.push('  readonly adapters: readonly string[];');
+  lines.push('}');
+  lines.push('');
+  const condLaws = allLaws
+    .filter((l) => l.where !== undefined || unwrapTopImplies(l.body) !== null)
+    .map((l) => ({ name: l.name, mode: l.mode, adapters: l.adapters }));
+  lines.push(`export const CONDITIONAL_LAWS: readonly ConditionalLawInfo[] = ${JSON.stringify(condLaws)};`);
   lines.push('');
 
   const stateLaws = reachableLaws.filter((l) => !l.hasStepQuantifier);
@@ -224,7 +260,7 @@ export function emitLawEvaluators(
   lines.push('function checkStateLawsAt(');
   lines.push('  state: AreaOracleState,');
   lines.push('  mem: ReadonlyArray<boolean>,');
-  lines.push('  options?: { readonly seed?: number; readonly numRuns?: number },');
+  lines.push('  options?: { readonly seed?: number; readonly numRuns?: number; readonly hits?: Record<string, number>; readonly adapter?: string },');
   lines.push('): LawFailure | null {');
   const stateBodyLines: string[] = [];
   for (const inv of invariants) {
@@ -234,40 +270,38 @@ export function emitLawEvaluators(
     stateBodyLines.push(`  if (!(${cond})) return { law: ${JSON.stringify(inv.name)}, label: ${diag}, witness: {} };`);
   }
   for (const law of stateLaws) {
-    emitQuantLoopAndBody({
-      lines: stateBodyLines,
-      lawName: law.name,
-      quantifiers: law.quantifiers,
-      whereExpr: law.where,
-      bodyExpr: law.body,
-      isStep: false,
-      indent: '  ',
-      baseCtx,
-    });
+    emitWithAdapterGuard(stateBodyLines, law.adapters, '  ', (inner, indent) =>
+      emitQuantLoopAndBody({
+        lines: inner,
+        lawName: law.name,
+        quantifiers: law.quantifiers,
+        whereExpr: law.where,
+        bodyExpr: law.body,
+        isStep: false,
+        indent,
+        baseCtx,
+      }),
+    );
   }
   for (const law of queryTagLaws) {
-    emitQuantLoopAndBody({
-      lines: stateBodyLines,
-      lawName: law.name,
-      quantifiers: law.quantifiers,
-      whereExpr: law.where,
-      bodyExpr: law.body,
-      isStep: false,
-      indent: '  ',
-      baseCtx,
-      stepMode: 'query',
-    });
+    emitWithAdapterGuard(stateBodyLines, law.adapters, '  ', (inner, indent) =>
+      emitQuantLoopAndBody({
+        lines: inner,
+        lawName: law.name,
+        quantifiers: law.quantifiers,
+        whereExpr: law.where,
+        bodyExpr: law.body,
+        isStep: false,
+        indent,
+        baseCtx,
+        stepMode: 'query',
+      }),
+    );
   }
   const stateBodyText = stateBodyLines.join('\n');
   lines.push('  const prevCtx: EvalCtx = { state, mem };');
   lines.push('  void prevCtx; void mem;');
-  if (hasIdentUsage(stateBodyText, '_seed') || hasIdentUsage(stateBodyText, '_numRuns')) {
-    lines.push('  const _seed = options?.seed ?? 42;');
-    lines.push('  const _numRuns = options?.numRuns ?? 32;');
-    lines.push('  void _seed; void _numRuns;');
-  } else {
-    lines.push('  void options;');
-  }
+  emitLawOptionsSetup(lines, stateBodyText, 32);
   lines.push(...stateBodyLines);
   lines.push('  return null;');
   lines.push('}');
@@ -276,7 +310,7 @@ export function emitLawEvaluators(
   lines.push('export function checkInitialLaws(');
   lines.push('  s0: AreaOracleState,');
   lines.push('  mem0: ReadonlyArray<boolean>,');
-  lines.push('  options?: { readonly seed?: number; readonly numRuns?: number },');
+  lines.push('  options?: { readonly seed?: number; readonly numRuns?: number; readonly hits?: Record<string, number>; readonly adapter?: string },');
   lines.push('): LawFailure | null {');
   lines.push('  return checkStateLawsAt(s0, mem0, options);');
   lines.push('}');
@@ -288,7 +322,7 @@ export function emitLawEvaluators(
   lines.push('  nextState: AreaOracleState,');
   lines.push('  outcome: ActionOutcome,');
   lines.push('  nextMem: ReadonlyArray<boolean>,');
-  lines.push('  options?: { readonly seed?: number; readonly numRuns?: number },');
+  lines.push('  options?: { readonly seed?: number; readonly numRuns?: number; readonly hits?: Record<string, number>; readonly adapter?: string },');
   lines.push('): LawFailure | null {');
   lines.push('  const stateFailure = checkStateLawsAt(nextState, nextMem, options);');
   lines.push('  if (stateFailure !== null) return stateFailure;');
@@ -297,27 +331,25 @@ export function emitLawEvaluators(
   } else {
     const stepBodyLines: string[] = [];
     for (const law of stepLaws) {
-      emitQuantLoopAndBody({
-        lines: stepBodyLines,
-        lawName: law.name,
-        quantifiers: law.quantifiers,
-        whereExpr: law.where,
-        bodyExpr: law.body,
-        isStep: true,
-        indent: '  ',
-        baseCtx,
-      });
+      emitWithAdapterGuard(stepBodyLines, law.adapters, '  ', (inner, indent) =>
+        emitQuantLoopAndBody({
+          lines: inner,
+          lawName: law.name,
+          quantifiers: law.quantifiers,
+          whereExpr: law.where,
+          bodyExpr: law.body,
+          isStep: true,
+          indent,
+          baseCtx,
+        }),
+      );
     }
     const stepBodyText = stepBodyLines.join('\n');
     lines.push('  const prevCtx: EvalCtx = { state: prevState, mem: nextMem };');
     lines.push('  const nextCtx: EvalCtx = { state: nextState, mem: nextMem };');
     lines.push('  const mem = nextMem;');
     lines.push('  void prevCtx; void nextCtx; void mem;');
-    if (hasIdentUsage(stepBodyText, '_seed') || hasIdentUsage(stepBodyText, '_numRuns')) {
-      lines.push('  const _seed = options?.seed ?? 42;');
-      lines.push('  const _numRuns = options?.numRuns ?? 32;');
-      lines.push('  void _seed; void _numRuns;');
-    }
+    emitLawOptionsSetup(lines, stepBodyText, 32);
     lines.push(...stepBodyLines);
   }
   lines.push('  return null;');

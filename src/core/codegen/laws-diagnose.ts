@@ -10,6 +10,51 @@ import {
 import { compileIrExpr } from './expr.ts';
 import { vName } from './names.ts';
 
+/** Extracts the antecedent and consequent of a top-level `A implies B` expression (unwrapping parens/labels). */
+export function unwrapTopImplies(expr: IrExpr): { readonly antecedent: IrExpr; readonly consequent: IrExpr } | null {
+  let cur = expr;
+  while (cur.kind === 'paren' || cur.kind === 'labeled') {
+    cur = cur.kind === 'paren' ? cur.inner : cur.expr;
+  }
+  if (cur.kind === 'binary' && cur.op === 'implies') {
+    return { antecedent: cur.left, consequent: cur.right };
+  }
+  return null;
+}
+
+/** Emits `options` unpacking (`_seed`, `_numRuns`, `_hits`, `_adapter`) while respecting `--noUnusedLocals`. */
+export function emitLawOptionsSetup(lines: string[], bodyText: string, defaultNumRuns: number): void {
+  const needSeed = hasIdentUsage(bodyText, '_seed');
+  const needRuns = hasIdentUsage(bodyText, '_numRuns');
+  const needHits = hasIdentUsage(bodyText, '_hits');
+  const needAdapter = hasIdentUsage(bodyText, '_adapter');
+  if (needSeed) lines.push('  const _seed = options?.seed ?? 42;');
+  if (needRuns) lines.push(`  const _numRuns = options?.numRuns ?? ${defaultNumRuns};`);
+  if (needHits) lines.push('  const _hits = options?.hits;');
+  if (needAdapter) lines.push('  const _adapter = options?.adapter;');
+  if (!needSeed && !needRuns && !needHits && !needAdapter) {
+    lines.push('  void options;');
+  }
+}
+
+/** Wraps emitted law lines in an `_adapter` filter block when `adapters` is non-empty. */
+export function emitWithAdapterGuard(
+  lines: string[],
+  adapters: readonly string[],
+  indent: string,
+  emitBody: (innerLines: string[], innerIndent: string) => void,
+): void {
+  if (adapters.length === 0) {
+    emitBody(lines, indent);
+    return;
+  }
+  const inner: string[] = [];
+  emitBody(inner, indent + '  ');
+  lines.push(`${indent}if (_adapter === undefined || ${JSON.stringify(adapters)}.includes(_adapter)) {`);
+  lines.push(...inner);
+  lines.push(`${indent}}`);
+}
+
 /** Collects `once`/`historically` temporal sub-expressions and assigns slot indices. */
 export function collectTemporalNodes(
   expr: IrExpr,

@@ -28,4 +28,6 @@ export {
   collectIrExprLiterals,
   generateParamCandidates,
 } from './runtime/dead-actions.ts';
+export * from './adapter.ts';
+export * from './adapter-step.ts';
 export { canonValueEquals, compareCanonValues } from './eval/values.ts';

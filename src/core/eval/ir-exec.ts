@@ -288,7 +288,13 @@ function evalIrCall(
   if (t.kind === 'query') {
     return evalIrQueryExprCall(t, expr.args.map((a, i) => ev(a, t.paramTypes[i])), area, program, depth, stateReader, evalIrExpr);
   }
-  if (t.kind === 'binds_fn') throw new EvalAbortError(`Callable "${t.name}" is not a pure Canon rule/grid.`);
+  if (t.kind === 'binds_fn') {
+    if (stateReader?.callExternalFn !== undefined) {
+      const argVals = expr.args.map((a, i) => ev(a, t.paramTypes[i]));
+      return stateReader.callExternalFn(t.area ?? area.areaName, t.name, argVals);
+    }
+    throw new EvalAbortError(`Callable "${t.name}" is not a pure Canon rule/grid.`);
+  }
   if (t.name !== '<expr>') {
     const segs = t.name.split('::');
     const qname = { kind: 'qname' as const, segments: segs.map((name) => ({ kind: 'ident' as const, name, span: expr.span })), span: expr.span };

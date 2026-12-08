@@ -60,6 +60,11 @@ export type StateReaderHooks = {
   ) => CanonValue;
   readonly instancesOf: (typeName: string, areaName?: string) => readonly CanonValue[];
   readonly isLive: (handle: { readonly entityKind: string; readonly id: number }, areaName?: string) => boolean;
+  readonly callExternalFn?: (
+    areaName: string,
+    fnName: string,
+    args: readonly CanonValue[],
+  ) => CanonValue;
 };
 
 export class EvalAbortError extends Error {

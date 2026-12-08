@@ -137,6 +137,36 @@ function collectActionEffectInfo(effects: readonly IrEffect[]): ActionEffectInfo
   return { hasStateAssign, updatedEntities: [...updated], destroyedEntities: [...destroyed] };
 }
 
+/** Emits `args` unpacking plus entity liveness & refinement guards, returning whether any arg was used. */
+export function emitCallableParamChecks(
+  lines: string[],
+  params: readonly { readonly name: string; readonly type: SemType }[],
+  fullBodyText: string,
+  baseCtx: CompileContext,
+  argsExprPrefix = 'args',
+  failReturnStmt = 'return { enabled: false };',
+): boolean {
+  let usedAnyArg = false;
+  for (const p of params) {
+    const pn = vName(p.name);
+    const pu = unwrapType(p.type);
+    const entCheck = pu.kind === 'entity'
+      ? (pu.area !== baseCtx.area.areaName
+          ? `  if (!state.imported.${pu.area}.entities.${pu.name}.has(${pn})) ${failReturnStmt}`
+          : `  if (!state.entities.${pu.name}.has(${pn})) ${failReturnStmt}`)
+      : (() => {
+          const rf = compileRuntimeRefinementCheck(pn, p.type, `param ${p.name}`, baseCtx);
+          return rf !== null ? `  try { ${rf} } catch { ${failReturnStmt} }` : null;
+        })();
+    if (entCheck !== null || hasIdentUsage(fullBodyText, pn)) {
+      usedAnyArg = true;
+      lines.push(`  const ${pn} = ${argsExprPrefix}.${p.name};`);
+      if (entCheck !== null) lines.push(entCheck);
+    }
+  }
+  return usedAnyArg;
+}
+
 function emitSingleActionRunner(
   lines: string[],
   act: IrAction,
@@ -176,24 +206,7 @@ function emitSingleActionRunner(
   const stepText = [...preLines, ...effectLines, rawRet].join('\n');
   const fullBodyText = `${reqLines.join('\n')}\n${stepText}\n${retRf ?? ''}`;
 
-  let usedAnyArg = false;
-  for (const p of act.params) {
-    const pn = vName(p.name);
-    const pu = unwrapType(p.type);
-    const entCheck = pu.kind === 'entity'
-      ? (pu.area !== baseCtx.area.areaName
-          ? `  if (!state.imported.${pu.area}.entities.${pu.name}.has(${pn})) return { enabled: false };`
-          : `  if (!state.entities.${pu.name}.has(${pn})) return { enabled: false };`)
-      : (() => {
-          const rf = compileRuntimeRefinementCheck(pn, p.type, `param ${p.name}`, baseCtx);
-          return rf !== null ? `  try { ${rf} } catch { return { enabled: false }; }` : null;
-        })();
-    if (entCheck !== null || hasIdentUsage(fullBodyText, pn)) {
-      usedAnyArg = true;
-      lines.push(`  const ${pn} = args.${p.name};`);
-      if (entCheck !== null) lines.push(entCheck);
-    }
-  }
+  const usedAnyArg = emitCallableParamChecks(lines, act.params, fullBodyText, baseCtx, 'args');
   if (!usedAnyArg) lines.push('  void args;');
   if (!hasIdentUsage(preLines.join('\n'), 'witnesses')) lines.push('  void witnesses;');
   if (hasIdentUsage(reqLines.join('\n'), 'preCtx')) lines.push('  const preCtx: EvalCtx = { state };');

@@ -1,7 +1,6 @@
 import ts from 'typescript';
+import { findMultiCreateAction } from '../../core/adapter-step.ts';
 import type { Diagnostic } from '../../core/diagnostics.ts';
-import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
-import { getOrLowerArea } from '../../core/ir/lower.ts';
 import type { TargetAnalysisContext } from '../../core/target.ts';
 import { emitTargetDiag, loadBoundModuleFile, resolveBoundExport } from './schema-check.ts';
 import type { TsTargetWorkspace } from './ts-program.ts';
@@ -29,28 +28,6 @@ function minRequiredParams(sig: ts.Signature): number {
     count++;
   }
   return count;
-}
-
-function findMultiCreateAction(
-  area: AreaEnv,
-  program: ProgramEnv,
-): { readonly actionName: string; readonly entityName: string; readonly count: number } | null {
-  const irArea = getOrLowerArea(area, program);
-  for (const act of irArea.actions) {
-    const counts = new Map<string, number>();
-    for (const pe of act.preEffects) {
-      if (pe.kind === 'create_each') {
-        return { actionName: act.name, entityName: pe.entityName, count: 2 };
-      }
-      if (pe.kind !== 'create') continue;
-      const next = (counts.get(pe.entityName) ?? 0) + 1;
-      counts.set(pe.entityName, next);
-      if (next >= 2) {
-        return { actionName: act.name, entityName: pe.entityName, count: next };
-      }
-    }
-  }
-  return null;
 }
 
 /** Verifies Canon `binds fn` and `binds adapter` endpoints and TypeScript signatures/capabilities (`E501`, `E502`, `E510`). */

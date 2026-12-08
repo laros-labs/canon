@@ -200,6 +200,59 @@ export function compileTypeArbitrary(
   }
 }
 
+/** Shared emitter for `arbActionCall` and `arbQueryCall` fast-check generators. */
+export function emitCallArbitrary(
+  lines: string[],
+  fnName: string,
+  callType: 'ActionCall' | 'QueryCall',
+  discriminator: 'action' | 'query',
+  emptyError: string,
+  callables: readonly { readonly name: string; readonly params: readonly { readonly name: string; readonly type: SemType }[] }[],
+  baseCtx: CompileContext,
+): void {
+  lines.push(`export function ${fnName}(state: AreaOracleState): fc.Arbitrary<${callType}> {`);
+  if (callables.length === 0) {
+    lines.push('  void state;');
+    lines.push(`  throw new Error(${JSON.stringify(emptyError)});`);
+    lines.push('}');
+    return;
+  }
+  lines.push(`  const arbs: fc.Arbitrary<${callType}>[] = [];`);
+  const callLines: string[] = [];
+  for (const cal of callables) {
+    const reqEntities = new Set<string>();
+    const reqAtoms = new Set<string>();
+    for (const p of cal.params) collectMandatoryEntityOrAtomParams(p.type, reqEntities, reqAtoms);
+    const guards: string[] = [];
+    for (const key of reqEntities) {
+      const [aName, eName] = key.split('::') as [string, string];
+      const px = aName !== baseCtx.area.areaName ? `imported.${aName}.` : '';
+      guards.push(`state.${px}entities.${eName}.size > 0`);
+    }
+    for (const key of reqAtoms) {
+      const [aName, atName] = key.split('::') as [string, string];
+      const px = aName !== baseCtx.area.areaName ? `imported.${aName}.` : '';
+      guards.push(`state.${px}atoms.${atName}.length > 0`);
+    }
+    const argEntries = cal.params.map((p) => `${p.name}: ${compileTypeArbitrary(p.type, baseCtx, 'state')}`).join(', ');
+    const argsArb = cal.params.length === 0 ? 'fc.constant({})' : `fc.record({ ${argEntries} })`;
+    const variantTs = `Extract<${callType}, { ${discriminator}: ${JSON.stringify(cal.name)} }>`;
+    const calArb = `fc.record<${variantTs}>({ ${discriminator}: fc.constant(${JSON.stringify(cal.name)} as const), args: ${argsArb} })`;
+    if (guards.length > 0) {
+      callLines.push(`  if (${guards.join(' && ')}) {`);
+      callLines.push(`    arbs.push(${calArb});`);
+      callLines.push('  }');
+    } else {
+      callLines.push(`  arbs.push(${calArb});`);
+    }
+  }
+  if (!hasIdentUsage(callLines.join('\n'), 'state')) lines.push('  void state;');
+  lines.push(...callLines);
+  lines.push(`  if (arbs.length === 0) throw new Error('No callable calls available in current state');`);
+  lines.push('  return fc.oneof(...arbs);');
+  lines.push('}');
+}
+
 /** Emits `arbitraries`, `arbActionCall`, and `arbValidWorld` fast-check generators for `area`. */
 export function emitArbitraries(
   lines: string[],
@@ -230,47 +283,7 @@ export function emitArbitraries(
   lines.push('};');
   lines.push('');
 
-  lines.push('export function arbActionCall(state: AreaOracleState): fc.Arbitrary<ActionCall> {');
-  if (actions.length === 0) {
-    lines.push('  void state;');
-    lines.push("  throw new Error('No actions declared in area');");
-    lines.push('}');
-  } else {
-    lines.push('  const arbs: fc.Arbitrary<ActionCall>[] = [];');
-    const actLines: string[] = [];
-    for (const act of actions) {
-      const reqEntities = new Set<string>();
-      const reqAtoms = new Set<string>();
-      for (const p of act.params) collectMandatoryEntityOrAtomParams(p.type, reqEntities, reqAtoms);
-      const guards: string[] = [];
-      for (const key of reqEntities) {
-        const [aName, eName] = key.split('::') as [string, string];
-        const px = aName !== baseCtx.area.areaName ? `imported.${aName}.` : '';
-        guards.push(`state.${px}entities.${eName}.size > 0`);
-      }
-      for (const key of reqAtoms) {
-        const [aName, atName] = key.split('::') as [string, string];
-        const px = aName !== baseCtx.area.areaName ? `imported.${aName}.` : '';
-        guards.push(`state.${px}atoms.${atName}.length > 0`);
-      }
-      const argEntries = act.params.map((p) => `${p.name}: ${compileTypeArbitrary(p.type, baseCtx, 'state')}`).join(', ');
-      const argsArb = act.params.length === 0 ? 'fc.constant({})' : `fc.record({ ${argEntries} })`;
-      const variantTs = `Extract<ActionCall, { action: ${JSON.stringify(act.name)} }>`;
-      const actArb = `fc.record<${variantTs}>({ action: fc.constant(${JSON.stringify(act.name)} as const), args: ${argsArb} })`;
-      if (guards.length > 0) {
-        actLines.push(`  if (${guards.join(' && ')}) {`);
-        actLines.push(`    arbs.push(${actArb});`);
-        actLines.push('  }');
-      } else {
-        actLines.push(`  arbs.push(${actArb});`);
-      }
-    }
-    if (!hasIdentUsage(actLines.join('\n'), 'state')) lines.push('  void state;');
-    lines.push(...actLines);
-    lines.push("  if (arbs.length === 0) throw new Error('No action calls available in current state');");
-    lines.push('  return fc.oneof(...arbs);');
-    lines.push('}');
-  }
+  emitCallArbitrary(lines, 'arbActionCall', 'ActionCall', 'action', 'No actions declared in area', actions, baseCtx);
   lines.push('');
   const impEntries = emitImportedWorldHelpers(lines, baseCtx);
   lines.push('export function arbValidWorld(bounds?: Partial<Record<string, number>>): fc.Arbitrary<AreaOracleState> {');

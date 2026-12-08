@@ -13,7 +13,7 @@ export const RESERVED_EXPORT_NAMES = new Set([
   'SpecDuplicateWriteError', 'SpecDanglingReferenceError', 'SpecChooseWitnessError', 'SpecExecutionAbortError',
   '$isOk', '$isErr', 'ACTION_META', 'StepOutcome', 'ImportedStates', 'compareCodePoints', 'compareHandles', 'canonCompare',
   'canonEq', 'canonSort', 'canonSortEntries', 'serializeCanonJson', 'AreaOracleState', 'ProjectedAreaState',
-  'ActionCall', 'ActionOutcome', 'StepResult', 'LawFailure', 'createInitialState', 'canRunAction', 'stepAction',
+  'ActionCall', 'ActionOutcome', 'StepResult', 'QueryCall', 'QueryOutcome', 'canRunQuery', 'runQuery', 'arbQueryCall', 'ConditionalLawInfo', 'CONDITIONAL_LAWS', 'LawFailure', 'createInitialState', 'canRunAction', 'stepAction',
   'initLawMemory', 'advanceLawMemory', 'checkInitialLaws', 'checkStepLaws', 'diagnoseLaw', 'arbitraries',
   'arbActionCall', 'EvalCtx', 'CANON_OPTION_BRAND', 'CANON_RESULT_BRAND', 'HANDLE_RE', 'statesEqual', 'checkRefinement', 'divInt',
   'modInt', 'mapGet', 'mapGetOpt', 'mapPut', 'mapRemove', 'setUnion', 'setInter', 'setDiff', 'setSubset',

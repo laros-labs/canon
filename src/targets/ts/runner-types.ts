@@ -1,0 +1,31 @@
+import type { AnySpecAdapter, OracleModuleLike } from '../../core/adapter-step.ts';
+import type { Endpoint } from '../../core/ast.ts';
+import type { CanonConfig } from '../../core/config.ts';
+import type { Diagnostic } from '../../core/diagnostics.ts';
+import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
+
+export interface LoadedBoundAdapter {
+  readonly specName: string;
+  readonly exportName: string;
+  readonly moduleSpec: string;
+  readonly endpoint: Endpoint;
+  readonly adapter: AnySpecAdapter;
+}
+
+export interface AreaRunnerContext {
+  readonly area: AreaEnv;
+  readonly program: ProgramEnv;
+  readonly config: CanonConfig;
+  readonly workspaceRoot: string;
+  readonly oracle: OracleModuleLike;
+  readonly oraclePath: string;
+  readonly cliRuns?: number;
+  readonly selectedAdapterIds?: readonly string[];
+  readonly boundAdapters: readonly LoadedBoundAdapter[];
+}
+
+export interface SuiteRunSummary {
+  readonly diagnostics: readonly Diagnostic[];
+  readonly testsRun: number;
+  readonly crashes: readonly string[];
+}
