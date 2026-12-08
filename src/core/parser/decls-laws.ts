@@ -138,7 +138,7 @@ export function parseLawDecl(p: ParserCursor): LawDecl {
 }
 
 function parseStepParam(p: ParserCursor): StepParam {
-  const name = p.expectIdent('snake', 'Step parameter');
+  const name = p.expectContextualIdent('snake', 'Step parameter');
   let type: TypeExpr | undefined;
   if (p.matchPunct(':')) {
     type = parseTypeExpr(p);
@@ -167,7 +167,7 @@ function parseQuantItem(p: ParserCursor): QuantItem {
     }
     let resultVar: IdentNode | undefined;
     if (p.matchPunct('->')) {
-      resultVar = p.expectIdent('snake', 'Step result variable');
+      resultVar = p.expectContextualIdent('snake', 'Step result variable');
     }
     return {
       kind: 'step',
@@ -179,9 +179,9 @@ function parseQuantItem(p: ParserCursor): QuantItem {
   }
 
   const names: IdentNode[] = [];
-  names.push(p.expectIdent('snake', 'Quantified variable'));
+  names.push(p.expectContextualIdent('snake', 'Quantified variable'));
   while (p.matchPunct(',')) {
-    names.push(p.expectIdent('snake', 'Quantified variable'));
+    names.push(p.expectContextualIdent('snake', 'Quantified variable'));
   }
   p.expectPunct(':');
   let domain: Extract<QuantItem, { kind: 'vars' }>['domain'];

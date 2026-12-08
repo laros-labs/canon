@@ -1,4 +1,5 @@
-import type { ActionDecl, EffectDecl, EffectStmt } from '../ast.ts';
+import type { ActionDecl, EffectDecl, EffectStmt, Expr } from '../ast.ts';
+import { visitExpr } from '../ast-visit.ts';
 import type { Diagnostic } from '../diagnostics.ts';
 import { lookupCallable, type AreaEnv, type ProgramEnv } from '../env.ts';
 import {
@@ -38,10 +39,69 @@ export function checkActionDecl(
 
   const effectCtx = cloneContext(preCtx, { mode: 'action_effect' });
   const written = new Set<string>();
-  checkEffectList(decl.effects, effectCtx, written, new Set());
+  const mutatedEntityFields = new Set<string>();
+  checkEffectList(decl.effects, effectCtx, written, new Set(), mutatedEntityFields);
 
   const returnCtx = cloneContext(preCtx, { mode: 'action_return' });
   checkCallableReturn('Action', decl, entry.returnType, returnCtx);
+  if (decl.returnExpr !== undefined && (written.size > 0 || mutatedEntityFields.size > 0)) {
+    warnStaleReturnReads(decl.name.name, decl.returnExpr, written, mutatedEntityFields, returnCtx);
+  }
+}
+
+function isNextBuiltinNode(expr: Expr): boolean {
+  if (expr.kind === 'builtin' && expr.name === 'next') return true;
+  return (
+    expr.kind === 'call' &&
+    expr.callee.kind === 'ref' &&
+    expr.callee.name.segments.length === 1 &&
+    expr.callee.name.segments[0]!.name === 'next'
+  );
+}
+
+function warnStaleReturnReads(
+  actionName: string,
+  returnExpr: Expr,
+  written: ReadonlySet<string>,
+  mutatedEntityFields: ReadonlySet<string>,
+  ctx: CheckContext,
+): void {
+  visitExpr(returnExpr, (node) => {
+    if (isNextBuiltinNode(node)) return false;
+    if (node.kind === 'state_field') {
+      if (node.area === undefined || node.area.name === ctx.area.areaName) {
+        const f = node.field.name;
+        if (written.has(`state.${f}`)) {
+          diag(
+            ctx,
+            'W230',
+            node.span,
+            `Action "${actionName}" mutates "state.${f}" and reads pre-mutation "state.${f}" in "return" without "next(...)"; wrap with "next(state.${f})" to return the post-mutation value.`,
+            'warning',
+          );
+        }
+      }
+      return;
+    }
+    if (node.kind === 'field' && node.target.kind === 'ref' && node.target.name.segments.length === 1) {
+      const rootName = node.target.name.segments[0]!.name;
+      const f = node.field.name;
+      const rootRaw = ctx.locals.get(rootName);
+      const rootU = rootRaw !== undefined ? unwrapType(rootRaw) : undefined;
+      const matchesVar = written.has(`var:${rootName}.${f}`);
+      const matchesEntityField =
+        rootU !== undefined && rootU.kind === 'entity' && rootU.area === ctx.area.areaName && mutatedEntityFields.has(`${rootU.name}.${f}`);
+      if (matchesVar || matchesEntityField) {
+        diag(
+          ctx,
+          'W230',
+          node.span,
+          `Action "${actionName}" mutates "${rootName}.${f}" and reads pre-mutation "${rootName}.${f}" in "return" without "next(...)"; wrap with "next(${rootName}.${f})" to return the post-mutation value.`,
+          'warning',
+        );
+      }
+    }
+  });
 }
 
 export function checkEffectDeclWithBody(
@@ -57,9 +117,11 @@ export function checkEffectDeclWithBody(
 function collectEffectStaticWrites(
   stmts: readonly EffectStmt[],
   paramNames: readonly string[],
+  paramTypes: readonly import('../types.ts').SemType[],
   argVars: readonly (string | null)[],
   loopVars: ReadonlySet<string>,
   written: Set<string>,
+  mutatedEntityFields: Set<string>,
   ctx: CheckContext,
   callSpan: EffectStmt['span'],
 ): void {
@@ -74,6 +136,11 @@ function collectEffectStaticWrites(
       } else {
         const pIdx = paramNames.indexOf(s.target.root.name);
         const mapped = pIdx >= 0 ? argVars[pIdx] : undefined;
+        const pType = pIdx >= 0 ? paramTypes[pIdx] : undefined;
+        if (pType !== undefined) {
+          const pu = unwrapType(pType);
+          if (pu.kind === 'entity') mutatedEntityFields.add(`${pu.name}.${s.target.field.name}`);
+        }
         if (mapped !== undefined && mapped !== null) {
           const key = `var:${mapped}.${s.target.field.name}`;
           if (written.has(key) || (loopVars.size > 0 && !loopVars.has(mapped))) {
@@ -84,10 +151,12 @@ function collectEffectStaticWrites(
       }
     } else if (s.kind === 'if') {
       const tw = new Set(written), ew = new Set(written);
-      collectEffectStaticWrites(s.thenEffects, paramNames, argVars, loopVars, tw, ctx, callSpan);
-      if (s.elseEffects !== undefined) collectEffectStaticWrites(s.elseEffects, paramNames, argVars, loopVars, ew, ctx, callSpan);
+      collectEffectStaticWrites(s.thenEffects, paramNames, paramTypes, argVars, loopVars, tw, mutatedEntityFields, ctx, callSpan);
+      if (s.elseEffects !== undefined) collectEffectStaticWrites(s.elseEffects, paramNames, paramTypes, argVars, loopVars, ew, mutatedEntityFields, ctx, callSpan);
       for (const k of tw) written.add(k);
       for (const k of ew) written.add(k);
+    } else if (s.kind === 'for_each') {
+      collectEffectStaticWrites(s.effects, paramNames, paramTypes, argVars, loopVars, new Set(written), mutatedEntityFields, ctx, callSpan);
     }
   }
 }
@@ -97,6 +166,7 @@ export function checkEffectList(
   ctx: CheckContext,
   written: Set<string>,
   loopVars: ReadonlySet<string>,
+  mutatedEntityFields: Set<string> = new Set(),
 ): void {
   for (const stmt of stmts) {
     switch (stmt.kind) {
@@ -156,6 +226,7 @@ export function checkEffectList(
             diag(ctx, 'E211', stmt.target.field.span, `Cannot mutate static field "${stmt.target.field.name}" on entity "${rootT.name}".`);
           }
           const key = `var:${rootName}.${stmt.target.field.name}`;
+          mutatedEntityFields.add(`${rootT.name}.${stmt.target.field.name}`);
           if (written.has(key) || (loopVars.size > 0 && !loopVars.has(rootName))) {
             diag(ctx, 'E215', stmt.target.span, `Field "${rootName}.${stmt.target.field.name}" can be assigned at most once per action path.`);
           }
@@ -204,7 +275,17 @@ export function checkEffectList(
         } else {
           for (let i = 0; i < stmt.args.length; i++) checkExpr(stmt.args[i]!, effEntry.params[i]!.type, ctx);
           const argVars = stmt.args.map((a) => (a.kind === 'ref' && a.name.segments.length === 1 ? a.name.segments[0]!.name : null));
-          collectEffectStaticWrites(effEntry.decl.effects, effEntry.params.map((p) => p.name), argVars, loopVars, written, ctx, stmt.span);
+          collectEffectStaticWrites(
+            effEntry.decl.effects,
+            effEntry.params.map((p) => p.name),
+            effEntry.params.map((p) => p.type),
+            argVars,
+            loopVars,
+            written,
+            mutatedEntityFields,
+            ctx,
+            stmt.span,
+          );
         }
         break;
       }
@@ -213,8 +294,8 @@ export function checkEffectList(
         checkExpr(stmt.condition, { kind: 'bool' }, ctx);
         const { thenCtx, elseCtx } = narrowCondition(stmt.condition, ctx);
         const thenWritten = new Set(written), elseWritten = new Set(written);
-        checkEffectList(stmt.thenEffects, thenCtx, thenWritten, loopVars);
-        if (stmt.elseEffects !== undefined) checkEffectList(stmt.elseEffects, elseCtx, elseWritten, loopVars);
+        checkEffectList(stmt.thenEffects, thenCtx, thenWritten, loopVars, mutatedEntityFields);
+        if (stmt.elseEffects !== undefined) checkEffectList(stmt.elseEffects, elseCtx, elseWritten, loopVars, mutatedEntityFields);
         for (const k of thenWritten) written.add(k);
         for (const k of elseWritten) written.add(k);
         break;
@@ -235,7 +316,7 @@ export function checkEffectList(
         }
         const nextLoopVars = new Set(loopVars);
         nextLoopVars.add(stmt.item.name);
-        checkEffectList(stmt.effects, bodyCtx, new Set(written), nextLoopVars);
+        checkEffectList(stmt.effects, bodyCtx, new Set(written), nextLoopVars, mutatedEntityFields);
         break;
       }
     }

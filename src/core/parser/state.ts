@@ -8,7 +8,7 @@ import {
   type Span,
 } from '../diagnostics.ts';
 import type { Comment } from '../lexer.ts';
-import { isPascalCase, isSnakeCase, type Token } from '../tokens.ts';
+import { CONTEXTUAL_VALUE_KEYWORDS, isPascalCase, isSnakeCase, type Token } from '../tokens.ts';
 
 export interface ParserHooks {
   readonly parseExpr: (p: ParserCursor, allowTrailingBrace: boolean) => Expr;
@@ -77,6 +77,11 @@ export class ParserCursor {
 
   atIdent(offset = 0): boolean {
     return this.peek(offset).kind === 'ident';
+  }
+
+  atContextualIdent(offset = 0): boolean {
+    const t = this.peek(offset);
+    return t.kind === 'ident' || (t.kind === 'kw' && CONTEXTUAL_VALUE_KEYWORDS.has(t.text));
   }
 
   atFieldColonAhead(offset = 1): boolean {
@@ -173,6 +178,17 @@ export class ParserCursor {
       `Expected identifier${context ? ` (${context})` : ''}, got ${this.describeToken(tok)}.`,
     );
     return { name: '__error__', span: tok.span };
+  }
+
+  expectContextualIdent(caseCheck?: 'snake' | 'pascal' | 'none', context?: string): IdentNode {
+    const tok = this.peek();
+    if (tok.kind === 'kw' && CONTEXTUAL_VALUE_KEYWORDS.has(tok.text)) {
+      this.advance();
+      const node: IdentNode = { name: tok.text, span: tok.span };
+      this.checkCase(node, caseCheck, context);
+      return node;
+    }
+    return this.expectIdent(caseCheck, context);
   }
 
   expectFieldName(enforceSnake = false): IdentNode {

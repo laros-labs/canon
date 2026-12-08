@@ -71,6 +71,8 @@ export interface HygieneConfig {
   readonly max_test_lines?: number;
   readonly test_patterns: readonly string[];
   readonly scan_secrets: boolean;
+  readonly min_clone_nodes?: number;
+  readonly clone_allowlist?: readonly string[];
 }
 
 export interface GovernanceConfig {
@@ -122,6 +124,7 @@ export const DEFAULT_CANON_CONFIG: CanonConfig = {
   hygiene: {
     test_patterns: ['tests/', '*.test.ts', '*.spec.ts', '.test.', '.spec.', '__tests__/'],
     scan_secrets: false,
+    clone_allowlist: [],
   },
   governance: {
     enabled: false,
@@ -234,6 +237,8 @@ const ALLOWED_HYGIENE_KEYS = new Set([
   'max_test_lines',
   'test_patterns',
   'scan_secrets',
+  'min_clone_nodes',
+  'clone_allowlist',
 ]);
 const ALLOWED_GOVERNANCE_KEYS = new Set([
   'enabled',
@@ -352,11 +357,14 @@ export function parseCanonConfig(source: string): CanonConfig {
   assertKnownKeys(hygT, ALLOWED_HYGIENE_KEYS, 'hygiene');
   const maxCodeLines = asOptionalPosInt(hygT.max_code_lines, 'hygiene.max_code_lines');
   const maxTestLines = asOptionalPosInt(hygT.max_test_lines, 'hygiene.max_test_lines');
+  const minCloneNodes = asOptionalPosInt(hygT.min_clone_nodes, 'hygiene.min_clone_nodes');
   const hygiene: HygieneConfig = {
     ...(maxCodeLines !== undefined ? { max_code_lines: maxCodeLines } : {}),
     ...(maxTestLines !== undefined ? { max_test_lines: maxTestLines } : {}),
     test_patterns: asStringArray(hygT.test_patterns, 'hygiene.test_patterns', DEFAULT_CANON_CONFIG.hygiene.test_patterns),
     scan_secrets: asBoolean(hygT.scan_secrets, 'hygiene.scan_secrets', false),
+    ...(minCloneNodes !== undefined ? { min_clone_nodes: minCloneNodes } : {}),
+    clone_allowlist: asStringArray(hygT.clone_allowlist, 'hygiene.clone_allowlist', []),
   };
 
   const hasGov = raw.governance !== undefined;

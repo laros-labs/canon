@@ -133,6 +133,63 @@ export const KEYWORD_LIST = [
 
 export const KEYWORDS: ReadonlySet<string> = new Set(KEYWORD_LIST);
 
+/**
+ * Subset of `KEYWORDS` (declarations, header clauses, law tags, and metadata keywords)
+ * permitted in value identifier, parameter, variant, binder, and grid header positions
+ * without emitting `E104`. Core control-flow, operator, and literal keywords (`refuse`,
+ * `ok`, `some`, `none`, `if`, `then`, `else`, `match`, `let`, `and`, `or`, `not`, `in`, ...)
+ * remain hard-reserved (`E104`).
+ */
+export const CONTEXTUAL_VALUE_KEYWORDS: ReadonlySet<string> = new Set([
+  'action',
+  'adapter',
+  'area',
+  'assume',
+  'atom',
+  'axes',
+  'binds',
+  'bound',
+  'check',
+  'code',
+  'codec',
+  'depth',
+  'diff',
+  'effect',
+  'entity',
+  'enum',
+  'env',
+  'err',
+  'example',
+  'fn',
+  'guarded',
+  'imports',
+  'inductive',
+  'invariant',
+  'lattice',
+  'law',
+  'must_stay',
+  'only',
+  'opaque',
+  'owns',
+  'partition',
+  'priority',
+  'pure',
+  'query',
+  'reachable',
+  'reads',
+  'rec',
+  'record',
+  'rule',
+  'schema',
+  'seeds',
+  'skip',
+  'skips',
+  'steps',
+  'subset',
+  'sweep',
+  'type',
+]);
+
 export function isSnakeCase(name: string): boolean {
   return /^[a-z][a-z0-9_]*$/.test(name);
 }

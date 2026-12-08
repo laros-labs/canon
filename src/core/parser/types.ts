@@ -65,11 +65,11 @@ export function parseTypeRef(
 
 export function parseQualifiedName(p: ParserCursor): QualifiedName {
   const segs: IdentNode[] = [];
-  segs.push(p.expectIdent('none', 'Qualified name'));
+  segs.push(p.expectContextualIdent('none', 'Qualified name'));
   if (p.matchPunct('::')) {
-    segs.push(p.expectIdent('none', 'Qualified name segment'));
+    segs.push(p.expectContextualIdent('none', 'Qualified name segment'));
     if (p.matchPunct('::')) {
-      segs.push(p.expectIdent('none', 'Qualified name segment'));
+      segs.push(p.expectContextualIdent('none', 'Qualified name segment'));
     }
   }
   return {
@@ -172,7 +172,7 @@ export function parseTypeExpr(p: ParserCursor): TypeExpr {
     p.expectPunct('{');
     const members = p.parseDelimited(
       '}',
-      () => p.expectIdent('snake', 'Enum subset member'),
+      () => p.expectContextualIdent('snake', 'Enum subset member'),
       {
         trailingComma: false,
         allowEmpty: false,
@@ -238,7 +238,7 @@ export function parseParamList(p: ParserCursor): readonly Param[] {
 }
 
 export function parseParam(p: ParserCursor): Param {
-  const name = p.expectIdent('snake', 'Parameter name');
+  const name = p.expectContextualIdent('snake', 'Parameter name');
   p.expectPunct(':');
   const type = parseTypeExpr(p);
   return { name, type, span: makeSpan(name.span.start, type.span.end) };

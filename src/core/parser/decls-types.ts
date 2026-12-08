@@ -25,11 +25,11 @@ import { parseFieldDecl, parseOptionalTypeParams, parseTypeExpr } from './types.
 
 function parseLatticeChain(p: ParserCursor): IdentNode[] {
   const chain: IdentNode[] = [];
-  chain.push(p.expectIdent('snake', 'Lattice rung'));
+  chain.push(p.expectContextualIdent('snake', 'Lattice rung'));
   p.expectPunct('<');
-  chain.push(p.expectIdent('snake', 'Lattice rung'));
+  chain.push(p.expectContextualIdent('snake', 'Lattice rung'));
   while (p.matchPunct('<')) {
-    chain.push(p.expectIdent('snake', 'Lattice rung'));
+    chain.push(p.expectContextualIdent('snake', 'Lattice rung'));
   }
   return chain;
 }
@@ -66,9 +66,9 @@ export function parseEnumDecl(p: ParserCursor): EnumDecl {
   const name = p.expectIdent('pascal', 'Enum name');
   p.expectPunct('=');
   const variants: IdentNode[] = [];
-  variants.push(p.expectIdent('snake', 'Enum variant'));
+  variants.push(p.expectContextualIdent('snake', 'Enum variant'));
   while (p.matchPunct('|')) {
-    variants.push(p.expectIdent('snake', 'Enum variant'));
+    variants.push(p.expectContextualIdent('snake', 'Enum variant'));
   }
   const subDecls: EnumSubDecl[] = [];
   while (p.atKw('subset') || p.atKw('partition')) {
@@ -76,9 +76,9 @@ export function parseEnumDecl(p: ParserCursor): EnumDecl {
       const sStart = p.prev().span.start;
       const sName = p.expectIdent('pascal', 'Subset name');
       p.expectPunct('=');
-      const members: IdentNode[] = [p.expectIdent('snake', 'Subset member')];
+      const members: IdentNode[] = [p.expectContextualIdent('snake', 'Subset member')];
       while (p.matchPunct('|')) {
-        members.push(p.expectIdent('snake', 'Subset member'));
+        members.push(p.expectContextualIdent('snake', 'Subset member'));
       }
       subDecls.push({
         kind: 'subset',
@@ -95,9 +95,9 @@ export function parseEnumDecl(p: ParserCursor): EnumDecl {
         (): SubsetBind => {
           const armName = p.expectIdent('pascal', 'Partition arm subset');
           p.expectPunct('=');
-          const members: IdentNode[] = [p.expectIdent('snake', 'Partition member')];
+          const members: IdentNode[] = [p.expectContextualIdent('snake', 'Partition member')];
           while (p.matchPunct('|')) {
-            members.push(p.expectIdent('snake', 'Partition member'));
+            members.push(p.expectContextualIdent('snake', 'Partition member'));
           }
           return {
             name: armName,
@@ -170,7 +170,7 @@ export function parseRecordDecl(p: ParserCursor, recStart?: Position): RecordDec
 }
 
 function looksLikeTaggedUnion(p: ParserCursor): boolean {
-  if (!p.atIdent()) return false;
+  if (!p.atContextualIdent()) return false;
   let offset = 1;
   if (p.atPunct('(', offset)) {
     let depth = 1;
@@ -187,7 +187,10 @@ function looksLikeTaggedUnion(p: ParserCursor): boolean {
 }
 
 function parseVariantDecl(p: ParserCursor): VariantDecl {
-  const name = p.expectIdent('snake', 'Union variant constructor');
+  const name = p.expectContextualIdent('snake', 'Union variant constructor');
+  if (name.name === 'err' && p.atPunct('(')) {
+    p.errorAt('E104', name.span, 'Variant "err(...)" with payload parentheses conflicts with Result "err(...)"; rename the variant or omit payload.');
+  }
   let payload: TypeExpr[] = [];
   if (p.matchPunct('(')) {
     payload = p.parseDelimited(')', () => parseTypeExpr(p), {

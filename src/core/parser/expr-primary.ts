@@ -127,7 +127,7 @@ export function parsePrimary(p: ParserCursor, allowBrace: boolean): Expr {
     return { kind: 'map_of', entries, span: makeSpan(tok.span.start, end) };
   }
 
-  if (tok.kind === 'kw' && BUILTIN_CALL_KEYWORDS.has(tok.text)) {
+  if (tok.kind === 'kw' && BUILTIN_CALL_KEYWORDS.has(tok.text) && (tok.text !== 'err' || p.atPunct('(', 1))) {
     p.advance();
     p.expectPunct('(');
     const args = p.atPunct(')') ? [] : p.hooks.parseArgList(p);
@@ -144,7 +144,7 @@ export function parsePrimary(p: ParserCursor, allowBrace: boolean): Expr {
     const qTok = p.advance();
     const quantifier = qTok.text as 'all' | 'exists';
     p.expectPunct('(');
-    const item = p.expectIdent('snake', 'Quantifier variable');
+    const item = p.expectContextualIdent('snake', 'Quantifier variable');
     p.expectKw('in');
     const iter = p.hooks.parseExpr(p, true);
     p.expectPunct(':');
@@ -164,7 +164,7 @@ export function parsePrimary(p: ParserCursor, allowBrace: boolean): Expr {
     const cTok = p.advance();
     const inclusive = cTok.text === 'closure_inclusive';
     p.expectPunct('(');
-    const item = p.expectIdent('snake', 'Closure variable');
+    const item = p.expectContextualIdent('snake', 'Closure variable');
     p.expectKw('in');
     const roots = p.hooks.parseExpr(p, true);
     p.expectPunct(':');
@@ -210,7 +210,7 @@ export function parsePrimary(p: ParserCursor, allowBrace: boolean): Expr {
     }
     const first = p.hooks.parseExpr(p, true);
     if (p.matchKw('for')) {
-      const item = p.expectIdent('snake', 'Comprehension variable');
+      const item = p.expectContextualIdent('snake', 'Comprehension variable');
       p.expectKw('in');
       const iter = p.hooks.parseExpr(p, true);
       let where: Expr | undefined;
@@ -244,7 +244,7 @@ export function parsePrimary(p: ParserCursor, allowBrace: boolean): Expr {
     }
     const first = p.hooks.parseExpr(p, true);
     if (p.matchKw('for')) {
-      const item = p.expectIdent('snake', 'Comprehension variable');
+      const item = p.expectContextualIdent('snake', 'Comprehension variable');
       p.expectKw('in');
       const iter = p.hooks.parseExpr(p, true);
       let where: Expr | undefined;
@@ -272,9 +272,9 @@ export function parsePrimary(p: ParserCursor, allowBrace: boolean): Expr {
     return { kind: 'list_lit', elements, span: makeSpan(tok.span.start, end) };
   }
 
-  if (tok.kind === 'ident') {
+  if (p.atContextualIdent()) {
     if (p.atPunct('::', 1) && p.atKw('state', 2)) {
-      const area = p.expectIdent('snake', 'Area qualifier');
+      const area = p.expectContextualIdent('snake', 'Area qualifier');
       p.expectPunct('::');
       p.expectKw('state');
       p.expectPunct('.');

@@ -80,7 +80,7 @@ export function parsePatternAtom(p: ParserCursor, inGrid: boolean): PatternAtom 
     return { kind: 'none', span: p.prev().span };
   }
   if (p.matchKw('let')) {
-    const name = p.expectIdent('snake', 'Pattern binder');
+    const name = p.expectContextualIdent('snake', 'Pattern binder');
     let subset: TypeRef | undefined;
     if (p.matchKw('in')) {
       subset = parseTypeRef(p, 'pascal');
@@ -112,7 +112,8 @@ export function parsePatternAtom(p: ParserCursor, inGrid: boolean): PatternAtom 
     const end = p.expectPunct(')').span.end;
     return { kind: 'ok', inner, span: makeSpan(start, end) };
   }
-  if (p.matchKw('err')) {
+  if (p.atKw('err') && p.atPunct('(', 1)) {
+    p.advance();
     p.expectPunct('(');
     const inner = parsePattern(p, inGrid);
     const end = p.expectPunct(')').span.end;
@@ -132,7 +133,7 @@ export function parsePatternAtom(p: ParserCursor, inGrid: boolean): PatternAtom 
     return { kind: 'tuple', elements, span: makeSpan(start, end) };
   }
   if (p.matchPunct('{')) {
-    const items = p.parseDelimited('}', () => p.expectIdent('snake', 'Set pattern member'), {
+    const items = p.parseDelimited('}', () => p.expectContextualIdent('snake', 'Set pattern member'), {
       trailingComma: false,
       allowEmpty: true,
     });

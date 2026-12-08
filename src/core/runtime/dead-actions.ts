@@ -9,6 +9,7 @@ import type { IrAction, IrExpr } from '../ir/types.ts';
 import { visitIrExpr } from '../ir/visit.ts';
 import { unwrapType, type SemType } from '../types.ts';
 import { irExprUsesExternalBindsFn } from './examples.ts';
+import type { ExampleSeedInfo } from './examples.ts';
 import { buildSeededImportedStates } from './imported-seed.ts';
 import { checkValueMatchesType, createRuntimeInitialState } from './state.ts';
 import { runRuntimeAction } from './step.ts';
@@ -298,6 +299,7 @@ export function checkDeadActions(
   program: ProgramEnv,
   diags: Diagnostic[],
   initialState?: RuntimeState,
+  seedInfo?: ExampleSeedInfo,
 ): void {
   const actions: Extract<CallableEntry, { kind: 'action' }>[] = [];
   for (const c of area.callables.values()) if (c.kind === 'action') actions.push(c);
@@ -317,7 +319,7 @@ export function checkDeadActions(
   const irByName = new Map(irArea.actions.map((a) => [a.name, a] as const));
   const MAX_DEPTH = 16, MAX_STATES = 2048;
   const visited = new Set<string>([fingerprintRuntimeState(init.state)]);
-  const enabledActions = new Set<string>();
+  const enabledActions = new Set<string>(seedInfo?.s0ReachableActions ?? []);
   const actionExhaustive = new Map<string, boolean>(actions.map((a) => [a.name, true]));
   let bfsExhaustive = true;
 
@@ -330,6 +332,13 @@ export function checkDeadActions(
   if (enabledActions.size === actions.length) return;
 
   const queue: { readonly state: RuntimeState; readonly depth: number }[] = [{ state: init.state, depth: 0 }];
+  if (seedInfo !== undefined) {
+    for (const st of seedInfo.s0ReachableStates) {
+      if (visited.size >= MAX_STATES) break;
+      const fp = fingerprintRuntimeState(st);
+      if (!visited.has(fp)) { visited.add(fp); queue.push({ state: st, depth: 0 }); }
+    }
+  }
   let head = 0;
   while (head < queue.length && enabledActions.size < actions.length) {
     const { state, depth } = queue[head++]!;
@@ -358,7 +367,7 @@ export function checkDeadActions(
     const isExhaustive = bfsExhaustive && (actionExhaustive.get(act.name) ?? false);
     if (isExhaustive) {
       addDiag(diags, 'E405', area.file, act.span, `Action "${act.name}" is never enabled within reachable BFS depth ${MAX_DEPTH} (${visited.size} state(s) explored).`, { area: area.areaName, because: act.decl.because.value });
-    } else {
+    } else if (!(seedInfo?.exampleProvenActions.has(act.name) ?? false)) {
       addDiag(diags, 'W412', area.file, act.span, `Action "${act.name}" was not enabled within bounded heuristic search (depth ${MAX_DEPTH}, ${visited.size} state(s)); cannot prove deadness.`, { severity: 'warning', area: area.areaName, because: act.decl.because.value });
     }
   }

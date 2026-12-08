@@ -143,14 +143,14 @@ export function parseGridDecl(p: ParserCursor): GridDecl {
   const headerParams: IdentNode[] = [];
   while (!p.atPunct('=>') && !p.atPunct('}') && !p.atEof()) {
     const before = p.pos;
-    headerParams.push(p.expectIdent('snake', 'Grid header parameter'));
+    headerParams.push(p.expectContextualIdent('snake', 'Grid header parameter'));
     p.expectPunct('|');
     if (p.pos === before) {
       p.advance();
     }
   }
   p.expectPunct('=>');
-  const outcomeLabel = p.expectIdent('snake', 'Grid outcome label');
+  const outcomeLabel = p.expectContextualIdent('snake', 'Grid outcome label');
   const headerEnd = p.expectPunct('|').span.end;
   const headerSpan = makeSpan(headerStart, headerEnd);
 

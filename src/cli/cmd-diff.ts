@@ -23,6 +23,7 @@ import {
 import { loadTargetPlugin } from './cmd-check.ts';
 import { runGovernanceVerify } from './governance.ts';
 import {
+  collectWorkspaceTsFiles,
   discoverCanonFiles,
   readChangedTsFiles,
   readGitCanonSpecs,
@@ -157,6 +158,7 @@ export async function runDiff(args: readonly string[]): Promise<number> {
         config: cfgRes.config,
         baseRef: ref,
         changedFiles: changedTs,
+        workspaceFiles: collectWorkspaceTsFiles(workspaceRoot, cfgRes.config.project.gen_dir),
       });
     }
   }

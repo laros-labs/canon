@@ -32,7 +32,7 @@ export function parseExpr(p: ParserCursor, allowTrailingBrace: boolean): Expr {
 
   if (p.matchKw('let')) {
     const start = p.prev().span.start;
-    const name = p.expectIdent('snake', 'Let variable');
+    const name = p.expectContextualIdent('snake', 'Let variable');
     let type: TypeExpr | undefined;
     if (p.matchPunct(':')) {
       type = parseTypeExpr(p);
@@ -209,7 +209,10 @@ function parseSet(p: ParserCursor, allowBrace: boolean): Expr {
   return parseLeftAssoc(
     () => parseRange(p, allowBrace),
     () => {
-      if ((p.atKw('union') || p.atKw('inter') || p.atKw('diff')) && !p.atFieldColonAhead()) {
+      if (
+        (p.atKw('union') || p.atKw('inter') || (p.atKw('diff') && !p.atPunct('.', 1) && !p.atPunct(':=', 1))) &&
+        !p.atFieldColonAhead()
+      ) {
         return p.advance().text as 'union' | 'inter' | 'diff';
       }
       return undefined;

@@ -77,8 +77,8 @@ export function checkProgram(
       }
       continue;
     }
-    verifyAreaExamples(area, program, diags, initial.state);
-    checkDeadActions(area, program, diags, initial.state);
+    const seedInfo = verifyAreaExamples(area, program, diags, initial.state);
+    checkDeadActions(area, program, diags, initial.state, seedInfo);
   }
 
   const finalDiags =

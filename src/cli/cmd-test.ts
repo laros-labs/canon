@@ -287,6 +287,15 @@ export async function runTest(
           }
 
           const lawRes = await runAreaLaws(areaCtx);
+          if (lawRes.resolvedW411Examples !== undefined && lawRes.resolvedW411Examples.length > 0) {
+            const resolvedSet = new Set(lawRes.resolvedW411Examples.map((n) => `Example "${n}" skipped`));
+            for (let di = allDiags.length - 1; di >= 0; di--) {
+              const d = allDiags[di]!;
+              if (d.code === 'W411' && d.area === area.areaName && [...resolvedSet].some((prefix) => d.message.startsWith(prefix))) {
+                allDiags.splice(di, 1);
+              }
+            }
+          }
           allDiags.push(...lawRes.diagnostics);
           crashes.push(...lawRes.crashes);
           totalRuns += lawRes.testsRun;
