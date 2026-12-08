@@ -214,9 +214,9 @@ export function formatUncoveredWitnesses(
  * Iterates the Cartesian product of `domains` without allocating an array of
  * all combinations in memory. Returns `false` if product exceeds `MAX_PRODUCT_DOMAIN`.
  */
-export function forEachTuple(
-  domains: readonly (readonly CanonValue[])[],
-  callback: (tuple: readonly CanonValue[], indices: readonly number[]) => boolean | void,
+export function forEachTuple<T>(
+  domains: readonly (readonly T[])[],
+  callback: (tuple: readonly T[], indices: readonly number[]) => boolean | void,
 ): boolean {
   let prod = 1;
   for (const dom of domains) {

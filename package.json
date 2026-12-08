@@ -82,10 +82,5 @@
   "directories": {
     "example": "examples",
     "test": "tests"
-  },
-  "dependencies": {
-    "bun-types": "^1.4.5",
-    "pure-rand": "^8.4.2",
-    "undici-types": "^8.9.0"
   }
 }

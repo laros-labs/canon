@@ -264,6 +264,48 @@ example "refuses at full pool bound" because "Refusal precedes capacity guard at
 });
 
 describe('Phase 4 TS Oracle Codegen & Execution', () => {
+  test('keeps rule exports distinct, rejects dangling nested returns, and respects refined law domains', async () => {
+    const checked = checkSource(`canon 0.5
+area sample
+type Enabled = Bool where self == true
+type Allowed = Enabled where true
+entity Job {
+  var active: Bool,
+}
+action start_job() -> Job because "Creates a live job." {
+  let job = create Job { active: true }
+  return job
+}
+action retire(job: Job) -> List<Job> because "Retires a job." {
+  destroy job
+  return [job]
+}
+rule run_start_job() -> Bool because "Has a public name matching the old runner." = true
+law only_enabled [reachable] because "All Allowed values are true." {
+  for any enabled: Allowed:
+    enabled
+}
+`);
+    expect(checked.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    const dir = makeTempTestDir('oracle-reviewed');
+    try {
+      const path = join(dir, 'sample.oracle.gen.ts');
+      writeFileSync(path, generateOracleCode(checked.program.areaOrder[0]!, checked.program));
+      queueStrictTsc([path]);
+      const oracle = await import(pathToFileURL(path).href);
+      const initial = oracle.createInitialState();
+      expect(oracle.run_start_job()).toBe(true);
+      expect(oracle.checkInitialLaws(initial, oracle.initLawMemory(initial))).toBeNull();
+      const started = oracle.stepAction(initial, { action: 'start_job', args: {} });
+      const job = started.outcome.result;
+      expect(() => oracle.stepAction(started.nextState, { action: 'retire', args: { job } }))
+        .toThrow(oracle.SpecDanglingReferenceError);
+      expect(started.nextState.entities.Job.has(job)).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('payments.oracle.gen.ts & routing.oracle.gen.ts pass strict tsc --noEmit and run fast-check fuzzing cleanly', async () => {
     const tmpDir = makeTempTestDir('oracle-examples');
     try {

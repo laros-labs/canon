@@ -3,7 +3,12 @@ import { unwrapType, type SemType } from '../types.ts';
 import { cloneCompileCtx, hasIdentUsage, type CompileContext, type LocalEntityInfo } from './context.ts';
 import { compileIrExpr } from './expr.ts';
 import { resolveTypeNameTS, sanitizeIdent, vName } from './names.ts';
-import { compileRuntimeRefinementCheck, emitPostStateChecks } from './refinements.ts';
+import { compileDanglingCheckForType, compileRuntimeRefinementCheck, emitPostStateChecks } from './refinements.ts';
+
+// The '$' prefix keeps private runners distinct from all valid Canon names.
+function actionRunnerName(name: string): string {
+  return `$run_${sanitizeIdent(name)}`;
+}
 
 /** Emits `ActionCall`, `ActionOutcome`, and `StepResult` type declarations. */
 export function emitActionTypesAndStepResult(
@@ -42,7 +47,7 @@ export function emitActionTypesAndStepResult(
   lines.push('');
 }
 
-/** Emits `canRunAction`, `stepAction`, and per-action `run_*` executors following §6.1 order. */
+/** Emits `canRunAction`, `stepAction`, and per-action executors following §6.1 order. */
 export function emitActionRuntimeFunctions(
   lines: string[],
   actions: readonly IrAction[],
@@ -73,7 +78,7 @@ export function emitActionRuntimeFunctions(
 
   lines.push('  switch (call.action) {');
   for (const act of actions) {
-    lines.push(`    case ${JSON.stringify(act.name)}: return run_${sanitizeIdent(act.name)}(state, call.args, true).enabled;`);
+    lines.push(`    case ${JSON.stringify(act.name)}: return ${actionRunnerName(act.name)}(state, call.args, true).enabled;`);
   }
   lines.push('  }');
   lines.push('}');
@@ -82,7 +87,7 @@ export function emitActionRuntimeFunctions(
   lines.push('  switch (call.action) {');
   for (const act of actions) {
     lines.push(`    case ${JSON.stringify(act.name)}: {`);
-    lines.push(`      const res = run_${sanitizeIdent(act.name)}(state, call.args, false);`);
+    lines.push(`      const res = ${actionRunnerName(act.name)}(state, call.args, false);`);
     lines.push(`      if (!res.enabled || res.step === undefined) throw new Error('Action ${act.name} is disabled in current state');`);
     lines.push('      return res.step;');
     lines.push('    }');
@@ -137,7 +142,7 @@ function emitSingleActionRunner(
   stateFields: readonly IrStateField[],
   baseCtx: CompileContext,
 ): void {
-  const fnName = `run_${sanitizeIdent(act.name)}`;
+  const fnName = actionRunnerName(act.name);
   const argsType = `Extract<ActionCall, { action: ${JSON.stringify(act.name)} }>['args']`;
   lines.push(`function ${fnName}(state: AreaOracleState, args: ${argsType}, checkOnly: boolean): ActionRunResult {`);
 
@@ -314,9 +319,11 @@ function emitSingleActionRunner(
   emitPostStateChecks(lines, localEntities, stateFields, effInfo.destroyedEntities, baseCtx);
 
   const cqExpr = hasCreates ? 'createdQueue' : 'createdQueue: []';
-  if (retRf !== null) {
+  const retDangling = compileDanglingCheckForType('_retVal', act.returnType, `return of ${act.name}`, baseCtx);
+  if (retRf !== null || retDangling !== null) {
     lines.push(`  const _retVal = ${rawRet};`);
-    lines.push(`  ${retRf}`);
+    if (retRf !== null) lines.push(`  ${retRf}`);
+    if (retDangling !== null) lines.push(`  ${retDangling}`);
     const finalRet = act.errorType.kind !== 'never' ? 'ok(_retVal)' : '_retVal';
     lines.push(`  return { enabled: true, step: { nextState, outcome: { action: ${JSON.stringify(act.name)}, result: ${finalRet} }, ${cqExpr} } };`);
   } else {

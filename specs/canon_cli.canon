@@ -5,15 +5,16 @@ area canon_cli
   imports only canon_core, canon_targets
 
 use canon_core::{ CheckOutcome, DiagnosticSeverity }
-use canon_targets::HygieneVerdict
+use canon_targets::{ HygieneVerdict, hygiene_severity }
 
+-- Command contracts for the formatter, checker, emitter, and Phase 5 diff.
 enum CliExitCode = exit_ok | exit_spec_failure | exit_usage_or_block
 
-enum GovernanceStatus = approved | superseded | missing_ref | undecided | rejected | malformed_entry
+enum GovernanceStatus = no_diagnostic | superseded | missing_ref | undecided | rejected | malformed_entry | other_status
   partition GovStatusClass {
-    ApprovedStatus = approved,
+    NoDiagnosticStatus = no_diagnostic,
     SupersededStatus = superseded,
-    RejectedStatus = missing_ref | undecided | rejected | malformed_entry,
+    RejectedStatus = missing_ref | undecided | rejected | malformed_entry | other_status,
   }
 
 enum GovernanceDiag = gov_ok | warn_superseded_w702 | error_unapproved_e701
@@ -25,7 +26,7 @@ enum DiffChangeKind = unchanged_sym | added_sym | modified_sym | removed_sym
     RemovedClass = removed_sym,
   }
 
-enum FmtBatchStatus = validating | committed
+enum FmtBatchStatus = validating | committed | write_failed
 
 enum FmtFileState = pending | valid_clean | valid_dirty | syntax_error
   partition FmtValidationResult {
@@ -37,14 +38,25 @@ enum FmtError = invalid_file_in_batch
 
 state {
   phase: FmtBatchStatus = validating
+  queued_count: Int = 0
   dirty_count: Int = 0
   files_written: Int = 0
 }
 
+-- The bounded batch models files after CLI path resolution and deduplication.
 entity FmtTarget bound 3 {
+  static position: Int
   var status: FmtFileState
   var written: Bool
 }
+
+rule selected_spec_files(explicit_files: List<String>, discovered_files: List<String>) -> List<String>
+  because "File-based commands use explicit spec paths when present and discovery otherwise."
+  = if len(explicit_files) > 0 then explicit_files else discovered_files
+
+rule codegen_output_dir(explicit_dir: Option<String>, configured_dir: Option<String>) -> String
+  because "Codegen prefers the output flag, then the manifest gen_dir resolved for the workspace, then the current directory."
+  = unwrap_or(explicit_dir, unwrap_or(configured_dir, "."))
 
 grid manifest_strict_imports(has_config_file: Bool, used_explicit_files: Bool) -> Bool
   because "Closed-world strict imports_only checking activates in manifest discovery mode when canon.toml exists without explicit file overrides."
@@ -64,30 +76,80 @@ grid should_run_target_analysis(has_config_file: Bool, has_host_clause: Bool) ->
   | false           | false           | => false      |
 }
 
-grid check_exit_code(outcome: CheckOutcome, governance_failed: Bool) -> CliExitCode
-  because "canon check exits 1 on compiler errors or governance failure, and exits 0 when clean or warnings-only."
+grid check_exit_code(request_valid: Bool, outcome: CheckOutcome, governance_failed: Bool) -> CliExitCode
+  because "An invalid check request exits 2. Compiler errors or governance failures exit 1, and clean or warnings-only checks exit 0."
 {
-  | outcome        | governance_failed | => exit_code         |
-  | errors_present | _                 | => exit_spec_failure |
-  | warnings_only  | true              | => exit_spec_failure |
-  | clean          | true              | => exit_spec_failure |
-  | warnings_only  | false             | => exit_ok           |
-  | clean          | false             | => exit_ok           |
+  | request_valid | outcome        | governance_failed | => exit_code           |
+  | false         | _              | _                 | => exit_usage_or_block |
+  | true          | errors_present | _                 | => exit_spec_failure   |
+  | true          | warnings_only  | true              | => exit_spec_failure   |
+  | true          | clean          | true              | => exit_spec_failure   |
+  | true          | warnings_only  | false             | => exit_ok             |
+  | true          | clean          | false             | => exit_ok             |
 }
+
+grid fmt_exit_code(inputs_valid: Bool, check_only: Bool, has_changes: Bool, writes_completed: Bool) -> CliExitCode
+  because "Formatting input and syntax errors exit 2. A check-only difference or an interrupted write pass exits 1."
+{
+  | inputs_valid | check_only | has_changes | writes_completed | => exit_code           |
+  | false        | _          | _           | _                | => exit_usage_or_block |
+  | true         | true       | true        | _                | => exit_spec_failure   |
+  | true         | true       | false       | _                | => exit_ok             |
+  | true         | false      | _           | false            | => exit_spec_failure   |
+  | true         | false      | _           | true             | => exit_ok             |
+}
+
+grid codegen_exit_code(invocation_ok: Bool, list_targets_only: Bool, can_emit: Bool) -> CliExitCode
+  because "Invalid command, target, or module inputs exit 2. Listing targets skips spec emission. Invalid specs or a rejected emission exit 1."
+{
+  | invocation_ok | list_targets_only | can_emit | => exit_code           |
+  | false         | _                 | _        | => exit_usage_or_block |
+  | true          | true              | _        | => exit_ok             |
+  | true          | false             | false    | => exit_spec_failure   |
+  | true          | false             | true     | => exit_ok             |
+}
+
+grid diff_exit_code(report_available: Bool, strict_mode: Bool, has_errors: Bool) -> CliExitCode
+  because "Failure to prepare a diff exits 2. Once a report exists, only a strict diff treats its errors as exit 1."
+{
+  | report_available | strict_mode | has_errors | => exit_code           |
+  | false            | _           | _          | => exit_usage_or_block |
+  | true             | true        | true       | => exit_spec_failure   |
+  | true             | true        | false      | => exit_ok             |
+  | true             | false       | _          | => exit_ok             |
+}
+
+rule symbol_change(base_symbol: Option<String>, head_symbol: Option<String>, cell_flip: Bool) -> DiffChangeKind by priority
+  because "A declaration is compared by normalized AST and any changed shared grid cell. Comments and formatting alone preserve the symbol."
+{
+  when base_symbol == none and head_symbol == none => unchanged_sym
+  when base_symbol == none => added_sym
+  when head_symbol == none => removed_sym
+  when base_symbol != head_symbol or cell_flip => modified_sym
+  otherwise => unchanged_sym
+}
+
+rule grid_cell_flipped(base_outcome: Option<String>, head_outcome: Option<String>) -> Bool
+  because "Only shared inputs with evaluated outcomes on both sides can produce grid flips."
+  = base_outcome != none and head_outcome != none and base_outcome != head_outcome
+
+rule wildcard_absorbed(added_variant: Bool, matched_catch_all: Bool) -> Option<String>
+  because "A new variant falling through to a wildcard, catch-all pattern, or otherwise clause produces W307."
+  = if added_variant and matched_catch_all then some("W307") else none
 
 grid governance_entry_verdict(status: GovernanceStatus) -> GovernanceDiag
-  because "External governance verification maps approved to ok, superseded to W702, and unapproved statuses to E701."
+  because "An absent diagnostic is fine. A superseded response entry warns with W702 and every other response entry fails with E701."
 {
-  | status              | => diag                  |
-  | in ApprovedStatus   | => gov_ok                |
-  | in SupersededStatus | => warn_superseded_w702  |
-  | in RejectedStatus   | => error_unapproved_e701 |
+  | status                | => diag                  |
+  | in NoDiagnosticStatus | => gov_ok                |
+  | in SupersededStatus   | => warn_superseded_w702  |
+  | in RejectedStatus     | => error_unapproved_e701 |
 }
 
-grid strict_diff_decision_check(strict_flag: Bool, gov_enabled: Bool, require_decisions: Bool, change: DiffChangeKind, has_because_clause: Bool, has_decision_id: Bool) -> GovernanceDiag
+grid strict_diff_decision_check(strict_flag: Bool, gov_enabled: Bool, require_decisions: Bool, change: DiffChangeKind, kind_has_rationale: Bool, has_decision_id: Bool) -> GovernanceDiag
   because "Strict canon diff with governance.require_decisions requires decision citations on changed or removed spec symbols."
 {
-  | strict_flag | gov_enabled | require_decisions | change            | has_because_clause | has_decision_id | => diag                  |
+  | strict_flag | gov_enabled | require_decisions | change            | kind_has_rationale | has_decision_id | => diag                  |
   | false       | _           | _                 | _                 | _                  | _               | => gov_ok                |
   | true        | false       | _                 | _                 | _                  | _               | => gov_ok                |
   | true        | true        | false             | _                 | _                  | _               | => gov_ok                |
@@ -108,16 +170,22 @@ rule governance_severity(g: GovernanceDiag) -> Option<DiagnosticSeverity>
 
 rule hygiene_blocks_check(v: HygieneVerdict) -> Bool
   because "Hygiene line-limit findings emit W514 warnings and do not fail canon check."
-  = false and v != hygiene_ok
+  = hygiene_severity(v) == some(error)
+
+rule governance_verifier_called(enabled: Bool, verify_command_present: Bool, is_diff: Bool, strict_mode: Bool) -> Bool
+  because "Check and strict diff invoke a configured governance verifier only when governance is enabled."
+  = enabled and verify_command_present and (not is_diff or strict_mode)
 
 action queue_file() -> FmtTarget
   because "Registers a target file in the pending state before formatting validation begins."
 {
   requires state.phase == validating
   let f = create FmtTarget {
+    position: state.queued_count,
     status: pending,
     written: false,
   }
+  state.queued_count := state.queued_count + 1
   return f
 }
 
@@ -125,7 +193,6 @@ action validate_file(target: FmtTarget, result: ResolvedFile)
   because "Records per-file in-memory formatting outcome without touching disk."
 {
   requires state.phase == validating and target.status == pending
-  requires result != valid_dirty or state.dirty_count < 10
   target.status := result
   if result == valid_dirty {
     state.dirty_count := state.dirty_count + 1
@@ -133,7 +200,7 @@ action validate_file(target: FmtTarget, result: ResolvedFile)
 }
 
 action commit_writes() -> Int ! FmtError
-  because "Commits disk writes for dirty files only after all queued files pass formatting validation."
+  because "When every disk write succeeds, all dirty files are written after every file passes formatting validation."
 {
   requires state.phase == validating and (exists(f in instances(FmtTarget): true))
   requires all(f in instances(FmtTarget): f.status != pending)
@@ -146,10 +213,24 @@ action commit_writes() -> Int ! FmtError
   return state.dirty_count
 }
 
-invariant no_writes_before_commit
-  because "Phase 1 validation must never mutate any file on disk and batch counters remain non-negative."
+action record_write_failure(target: FmtTarget) -> Int
+  because "A disk error stops sequential writes. The count tracks completed writes before the error."
 {
-  state.dirty_count >= 0 and state.files_written >= 0 and (state.phase != committed implies (state.files_written == 0 and (all(f in instances(FmtTarget): not f.written))))
+  requires state.phase == validating and target.status == valid_dirty
+  requires all(f in instances(FmtTarget): f.status in ResolvedFile and f.status != syntax_error)
+  let written_count = len([f for f in instances(FmtTarget) where f.position < target.position and f.status == valid_dirty])
+  for each f: FmtTarget where f.position < target.position and f.status == valid_dirty {
+    f.written := true
+  }
+  state.phase := write_failed
+  state.files_written := written_count
+  return written_count
+}
+
+invariant no_writes_during_validation
+  because "Validation leaves disk untouched and the write count matches the files already written."
+{
+  state.files_written == len([f for f in instances(FmtTarget) where f.written]) and (state.phase == validating implies state.files_written == 0)
 }
 
 invariant syntax_error_prevents_all_writes
@@ -165,8 +246,14 @@ law committed_writes_match_dirty [reachable]
     next(state.phase) == committed implies (next(state.files_written) == next(state.dirty_count) and (all(f in instances(FmtTarget): next(f.written) == (next(f.status) == valid_dirty))))
 }
 
+law syntax_failure_stays_write_free [reachable]
+  because "Once validation finds a syntax error, the write count remains zero throughout the batch."
+{
+  once(exists(f in instances(FmtTarget): f.status == syntax_error)) implies @no_disk_writes: state.files_written == 0
+}
+
 example "canon fmt refuses all disk writes if any file in batch fails to parse"
-  because "Atomic two-phase formatting prevents partial disk mutations."
+  because "Every syntax error is found before the first disk write."
 {
   step f1 = queue_file()
   step f2 = queue_file()
@@ -179,7 +266,7 @@ example "canon fmt refuses all disk writes if any file in batch fails to parse"
 }
 
 example "canon fmt commits only dirty files once all queued files validate"
-  because "Clean files are skipped while dirty files are written atomically."
+  because "A successful write pass updates the dirty files and skips clean files."
 {
   step f_clean = queue_file()
   step f_dirty = queue_file()
@@ -188,4 +275,45 @@ example "canon fmt commits only dirty files once all queued files validate"
   step ok(count) = commit_writes()
   expect count == 1
   expect not f_clean.written and f_dirty.written
+}
+
+example "canon fmt stops at a failed write after validating the batch"
+  because "Disk errors can leave an already-written prefix of the dirty files."
+{
+  step first = queue_file()
+  step second = queue_file()
+  step third = queue_file()
+  step validate_file(first, valid_dirty)
+  step validate_file(second, valid_dirty)
+  step validate_file(third, valid_dirty)
+  step count = record_write_failure(second)
+  expect count == 1 and state.phase == write_failed
+  expect first.written and not second.written and not third.written
+}
+
+example "command and diff outcomes preserve verification and usage exits"
+  because "Commands distinguish invalid requests, blocking verification, and successful reports."
+{
+  expect selected_spec_files(["one.canon"], ["two.canon"]) == ["one.canon"]
+  expect selected_spec_files([], ["two.canon"]) == ["two.canon"]
+  expect codegen_output_dir(some("out"), some("tests/.canon-gen")) == "out"
+  expect codegen_output_dir(none, some("tests/.canon-gen")) == "tests/.canon-gen"
+  expect codegen_output_dir(none, none) == "."
+  expect check_exit_code(false, clean, false) == exit_usage_or_block
+  expect check_exit_code(true, warnings_only, false) == exit_ok
+  expect fmt_exit_code(false, true, true, false) == exit_usage_or_block
+  expect fmt_exit_code(true, true, true, false) == exit_spec_failure
+  expect fmt_exit_code(true, false, true, true) == exit_ok
+  expect fmt_exit_code(true, false, true, false) == exit_spec_failure
+  expect codegen_exit_code(true, true, false) == exit_ok
+  expect codegen_exit_code(true, false, false) == exit_spec_failure
+  expect diff_exit_code(true, false, true) == exit_ok
+  expect diff_exit_code(true, true, true) == exit_spec_failure
+  expect not grid_cell_flipped(none, some("true"))
+  expect grid_cell_flipped(some("false"), some("true"))
+  expect symbol_change(some("same ast"), some("same ast"), true) == modified_sym
+  expect wildcard_absorbed(true, true) == some("W307")
+  expect not governance_verifier_called(true, true, true, false)
+  expect governance_verifier_called(true, true, false, false)
+  expect governance_entry_verdict(other_status) == error_unapproved_e701
 }

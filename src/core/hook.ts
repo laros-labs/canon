@@ -24,6 +24,8 @@ export function isValidDecisionId(id: string): boolean {
 export interface PreToolHookOptions {
   readonly specsDir?: string;
   readonly workspaceRoot?: string;
+  /** Resolve a path on the host filesystem, relative to baseDir when supplied. */
+  readonly canonicalizePath?: (path: string, baseDir?: string) => string;
   readonly specUnlocked?: boolean;
   readonly decisionUnlock?: string;
   readonly maxHookOutputLines?: number;
@@ -36,8 +38,12 @@ export interface PreToolHookResult {
   readonly reason?: string;
 }
 
+function stripOuterQuotes(p: string): string {
+  return p.trim().replace(/^['"]|['"]$/g, '');
+}
+
 function normalizePosix(p: string): string {
-  const stripped = p.trim().replace(/^['"]|['"]$/g, '');
+  const stripped = stripOuterQuotes(p);
   if (stripped.length === 0) return '';
   const cleaned = toPosixPath(stripped);
   let prefix = '';
@@ -185,9 +191,26 @@ export function evaluatePreToolHook(
   }
   const specsDir = options?.specsDir ?? 'specs';
   const workspaceRoot = options?.workspaceRoot;
+  const canonicalize = options?.canonicalizePath;
   const unlocked =
     options?.specUnlocked === true ||
     options?.decisionUnlock !== undefined;
+  const canonRoot =
+    !unlocked && canonicalize !== undefined && workspaceRoot !== undefined
+      ? canonicalize(workspaceRoot)
+      : undefined;
+  const canonSpecsDir = canonRoot !== undefined ? canonicalize!(specsDir, workspaceRoot) : undefined;
+
+  const matchesProtectedPath = (
+    path: string,
+    test: (path: string, specsDir: string, workspaceRoot?: string) => boolean,
+  ): boolean => {
+    if (test(path, specsDir, workspaceRoot)) return true;
+    if (canonRoot === undefined) return false;
+    const stripped = stripOuterQuotes(path);
+    if (stripped.length === 0) return false;
+    return test(canonicalize!(stripped), canonSpecsDir!, canonRoot);
+  };
 
   let parsed: unknown;
   try {
@@ -235,7 +258,7 @@ export function evaluatePreToolHook(
   if (EDIT_TOOLS.has(toolLower)) {
     const paths = collectToolInputPaths(inputObj);
     for (const p of paths) {
-      if (isProtectedSpecPath(p, specsDir, workspaceRoot) && !unlocked) {
+      if (!unlocked && matchesProtectedPath(p, isProtectedSpecPath)) {
         return {
           allow: false,
           code: 'SPEC_LOCKED',
@@ -265,8 +288,8 @@ export function evaluatePreToolHook(
     }
     if (!unlocked) {
       const protectedHit = findBashProtectedWriteTarget(command, {
-        isProtected: (t) => isProtectedSpecPath(t, specsDir, workspaceRoot),
-        isFindTargetProtected: (p) => isFindPathTargetingProtected(p, specsDir, workspaceRoot),
+        isProtected: (t) => matchesProtectedPath(t, isProtectedSpecPath),
+        isFindTargetProtected: (p) => matchesProtectedPath(p, isFindPathTargetingProtected),
       });
       if (protectedHit !== null) {
         return {

@@ -59,6 +59,12 @@ export class EvalAbortError extends Error {
   }
 }
 
+export class UnresolvedHoleError extends EvalAbortError {
+  constructor() {
+    super('Unresolved question hole "?" cannot be evaluated.');
+  }
+}
+
 /**
  * Returns `true` if `err` represents an abort caused by invoking an external `binds fn`
  * during pure evaluation.

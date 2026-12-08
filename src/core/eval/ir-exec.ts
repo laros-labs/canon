@@ -20,7 +20,7 @@ import { evalIrBinary } from './ir-binary.ts';
 import { resolveIrExprForPureEval } from './ir-cache.ts';
 import { matchIrPattern } from './patterns.ts';
 import { checkValueMatchesType } from './refinement.ts';
-import { EvalAbortError, makeCanonMap, makeCanonSet, type CanonValue, type StateReaderHooks } from './values.ts';
+import { EvalAbortError, UnresolvedHoleError, makeCanonMap, makeCanonSet, type CanonValue, type StateReaderHooks } from './values.ts';
 
 /** Evaluates a lowered Core IR expression in the given runtime/pure environment. */
 export function evalIrExpr(
@@ -220,7 +220,7 @@ export function evalIrExpr(
       if (expr.segments.length === 1 && env.has(expr.segments[0]!)) return env.get(expr.segments[0]!)!;
       return resolveUnresolvedConstructor(expr.segments, expr.span, area, program, expectedHint);
     case 'hole':
-      throw new EvalAbortError('Unresolved question hole "?" cannot be evaluated.');
+      throw new UnresolvedHoleError();
   }
 }
 
@@ -288,7 +288,7 @@ export function evalIrOutcome(
   stateReader?: StateReaderHooks,
   expectedHint?: SemType,
 ): CanonValue {
-  if (outcome.kind === 'hole') throw new EvalAbortError('Unresolved question hole "?" cannot be evaluated.');
+  if (outcome.kind === 'hole') throw new UnresolvedHoleError();
   return evalIrExpr(outcome.expr, env, irArea, area, program, undefined, depth, stateReader, expectedHint);
 }
 

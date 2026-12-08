@@ -253,12 +253,17 @@ function fingerprintRuntimeState(state: RuntimeState): string {
 }
 
 /** Runs bounded BFS from initial state to detect dead actions (`E405` exhaustive / `W412` heuristic). */
-export function checkDeadActions(area: AreaEnv, program: ProgramEnv, diags: Diagnostic[]): void {
+export function checkDeadActions(
+  area: AreaEnv,
+  program: ProgramEnv,
+  diags: Diagnostic[],
+  initialState?: RuntimeState,
+): void {
   const actions: Extract<CallableEntry, { kind: 'action' }>[] = [];
   for (const c of area.callables.values()) if (c.kind === 'action') actions.push(c);
   if (actions.length === 0) return;
 
-  const init = createRuntimeInitialState(area, program);
+  const init = initialState === undefined ? createRuntimeInitialState(area, program) : { state: initialState };
   if ('error' in init) return;
 
   const irArea = getOrLowerArea(area, program);

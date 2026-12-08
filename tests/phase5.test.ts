@@ -108,6 +108,55 @@ function runCli(args: readonly string[], options?: { cwd?: string; stdin?: strin
 }
 
 describe('Phase 5: diffPrograms AST + finite grid comparison', () => {
+  test('reports ownership and use changes without counting comments or import order', () => {
+    const programFor = (metadata: string) => {
+      const inputs = [
+        { file: 'shared.canon', source: 'canon 0.5\narea shared\nenum Kind = first | second\nenum Other = x | y\n' },
+        { file: 'app.canon', source: `canon 0.5\narea app\n${metadata}\n` },
+      ];
+      const checked = checkProgram(inputs.map(({ file, source }) => ({ file, ast: parse(source, file).ast! })));
+      expect(checked.diagnostics).toEqual([]);
+      return checked.program;
+    };
+    const base = programFor('  owns code "src/app/"\nuse shared::Kind\nuse shared::Other');
+    const reordered = programFor('  -- Ownership\n  owns code "src/app/"\nuse shared::{ Other, Kind }');
+    expect(diffPrograms(base, reordered).changed_symbols).toEqual([]);
+
+    for (const head of [
+      programFor('  owns code "src/new/"\nuse shared::Kind\nuse shared::Other'),
+      programFor('  owns code "src/app/"\nuse shared::Other'),
+    ]) {
+      expect(diffPrograms(base, head).changed_symbols).toEqual([
+        { area: 'app', kind: 'area_header', name: 'app', change: 'modified', old_decisions: [], new_decisions: [] },
+      ]);
+    }
+  });
+
+  test('compares valid grids beyond the former 4096-cell diff limit', () => {
+    const names = Array.from({ length: 13 }, (_, index) => `input_${index}`);
+    const programFor = (outcome: boolean) => {
+      const parsed = parse(`canon 0.5
+area sample
+grid decide(${names.map((name) => `${name}: Bool`).join(', ')}) -> Bool because "One outcome for all inputs." {
+  | ${names.join(' | ')} | => result |
+  | ${names.map(() => '_').join(' | ')} | => ${outcome} |
+}
+`, 'sample.canon');
+      expect(parsed.diagnostics).toEqual([]);
+      const checked = checkFile(parsed.ast!);
+      expect(checked.diagnostics).toEqual([]);
+      return checked.program;
+    };
+    const report = diffPrograms(programFor(false), programFor(true));
+    const flips = report.changed_symbols[0]?.grid_flips;
+    expect(flips).toHaveLength(8192);
+    expect(flips?.[0]).toEqual({
+      inputs: names.map(() => 'false'),
+      old_outcome: 'false',
+      new_outcome: 'true',
+    });
+  });
+
   test('reports added, modified, removed symbols, finite grid_flips, decisions, and W307', () => {
     const baseSrc = `canon 0.5
 area route
@@ -250,9 +299,62 @@ describe('Phase 5: canon hook pre-tool read-only spec lock & --no-verify protect
     });
     expect(unlockedCli.status).toBe(0);
   });
+
+  test('CLI spec lock recognizes workspace aliases for existing and new files', () => {
+    const root = mkdtempSync(join(tmpdir(), 'canon-hook-paths-'));
+    try {
+      const workspace = join(root, 'workspace');
+      const alias = join(root, 'workspace-alias');
+      mkdirSync(join(workspace, 'specs'), { recursive: true });
+      writeFileSync(join(workspace, 'canon.toml'), '');
+      symlinkSync(workspace, alias, 'dir');
+
+      for (const file of ['canon.toml', 'specs/draft.canon']) {
+        const blocked = runCli(['hook', 'pre-tool'], {
+          cwd: workspace,
+          stdin: JSON.stringify({ tool_name: 'Write', tool_input: { file_path: join(alias, file) } }),
+        });
+        expect(blocked.status).toBe(2);
+      }
+      const allowed = runCli(['hook', 'pre-tool'], {
+        cwd: workspace,
+        stdin: JSON.stringify({ tool_name: 'Write', tool_input: { file_path: join(alias, 'src/app.ts') } }),
+      });
+      expect(allowed.status).toBe(0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('Phase 5: tsTargetPlugin boundaries, schemas, hygiene & code surface', () => {
+  test('resolves bare schema bindings through workspace tsconfig paths before checking their members', () => {
+    const file = 'specs/sample.canon';
+    const parsed = parse(`canon 0.5
+area sample
+  binds schema Mode = "@app/shape"::ModeSchema
+enum Mode = ready | done
+`, file);
+    expect(parsed.diagnostics).toEqual([]);
+    const checked = checkFile({ file, ast: parsed.ast! });
+    expect(checked.diagnostics).toEqual([]);
+
+    const context = {
+      config: parseCanonConfig(''),
+      program: checked.program,
+      workspaceRoot: ROOT,
+    };
+    const analyze = (members: string) => tsTargetPlugin.analyzeBoundaries!({
+      ...context,
+      files: [
+        { path: 'tsconfig.json', content: '{"compilerOptions":{"baseUrl":".","paths":{"@app/*":["src/*"]}}}' },
+        { path: 'src/shape.ts', content: `export const ModeSchema = z.enum(${members});` },
+      ],
+    });
+    expect(analyze('["ready","done"]')).toEqual([]);
+    expect(analyze('["ready"]').map((d) => d.code)).toEqual(['E502']);
+  });
+
   test('enforces owns code (E504), owns enum (E505), binds schema (E501/E502), siblings_isolated (E511), only_in (E512), banned_calls (E513), and W514', () => {
     const coreSpec = `canon 0.5
 area egress

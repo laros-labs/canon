@@ -1,4 +1,5 @@
 import type { GridDecl } from '../ast.ts';
+import { forEachTuple, MAX_PRODUCT_DOMAIN } from '../decision/common.ts';
 import { lookupCallable, type AreaEnv, type ProgramEnv } from '../env.ts';
 import {
   enumerateFiniteValues,
@@ -77,15 +78,14 @@ export function computeGridFlips(
   // Intersect enumerated domains between base and head per parameter so newly added
   // enum/lattice variants never produce phantom flips against base wildcard `_` rows.
   const domains: (readonly { readonly baseVal: CanonValue; readonly headVal: CanonValue }[])[] = [];
-  let total = 1;
   for (let i = 0; i < headEntry.params.length; i++) {
     const baseVals = enumerateFiniteValues(baseEntry.params[i]!.type, baseArea, baseProgram, {
       allowOpaqueLeaf: false,
-      maxSize: 512,
+      maxSize: MAX_PRODUCT_DOMAIN,
     });
     const headVals = enumerateFiniteValues(headEntry.params[i]!.type, headArea, headProgram, {
       allowOpaqueLeaf: false,
-      maxSize: 512,
+      maxSize: MAX_PRODUCT_DOMAIN,
     });
     if (baseVals === null || headVals === null) return [];
     const baseByKey = new Map<string, CanonValue>();
@@ -96,36 +96,22 @@ export function computeGridFlips(
       if (bv !== undefined) shared.push({ baseVal: bv, headVal: hv });
     }
     if (shared.length === 0) return [];
-    total *= shared.length;
-    if (total > 4096) return [];
     domains.push(shared);
   }
 
-  let tuples: { baseArgs: CanonValue[]; headArgs: CanonValue[] }[] = [{ baseArgs: [], headArgs: [] }];
-  for (const dom of domains) {
-    const next: { baseArgs: CanonValue[]; headArgs: CanonValue[] }[] = [];
-    for (const prefix of tuples) {
-      for (const pair of dom) {
-        next.push({
-          baseArgs: [...prefix.baseArgs, pair.baseVal],
-          headArgs: [...prefix.headArgs, pair.headVal],
-        });
-      }
-    }
-    tuples = next;
-  }
-
   const flips: GridCellFlip[] = [];
-  for (const pair of tuples) {
-    const oldOut = evalGridCell(baseGrid, pair.baseArgs, baseArea, baseProgram, baseEntry.returnType);
-    const newOut = evalGridCell(headGrid, pair.headArgs, headArea, headProgram, headEntry.returnType);
+  forEachTuple(domains, (tuple) => {
+    const baseArgs = tuple.map((pair) => pair.baseVal);
+    const headArgs = tuple.map((pair) => pair.headVal);
+    const oldOut = evalGridCell(baseGrid, baseArgs, baseArea, baseProgram, baseEntry.returnType);
+    const newOut = evalGridCell(headGrid, headArgs, headArea, headProgram, headEntry.returnType);
     if (oldOut !== null && newOut !== null && oldOut !== newOut) {
       flips.push({
-        inputs: pair.headArgs.map(formatCanonValue),
+        inputs: headArgs.map(formatCanonValue),
         old_outcome: oldOut,
         new_outcome: newOut,
       });
     }
-  }
+  });
   return flips;
 }

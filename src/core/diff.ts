@@ -2,7 +2,7 @@ import type { Diagnostic } from './diagnostics.ts';
 import type { ProgramEnv } from './env.ts';
 import { compareCodePoints } from './tokens.ts';
 import { computeGridFlips } from './diff/grid-flips.ts';
-import { collectCitedDecisions, indexAreaDecls } from './diff/normalize.ts';
+import { collectCitedDecisions, indexAreaDecls, normalizeAreaHeader } from './diff/normalize.ts';
 import type {
   CanonDiffReport,
   ChangedSymbolDiff,
@@ -41,6 +41,16 @@ export function diffPrograms(
   for (const areaName of allAreaNames) {
     const baseArea = baseProgram.areas.get(areaName);
     const headArea = headProgram.areas.get(areaName);
+    if (normalizeAreaHeader(baseArea) !== normalizeAreaHeader(headArea)) {
+      changedSymbols.push({
+        area: areaName,
+        kind: 'area_header',
+        name: areaName,
+        change: baseArea === undefined ? 'added' : headArea === undefined ? 'removed' : 'modified',
+        old_decisions: [],
+        new_decisions: [],
+      });
+    }
     const baseMap = baseArea !== undefined ? indexAreaDecls(baseArea) : new Map<string, IndexedDecl>();
     const headMap = headArea !== undefined ? indexAreaDecls(headArea) : new Map<string, IndexedDecl>();
     const keys = [...new Set([...baseMap.keys(), ...headMap.keys()])].sort(compareCodePoints);

@@ -6,6 +6,7 @@ area canon_targets
 
 use canon_core::DiagnosticSeverity
 
+-- Phase 5. TypeScript target capability, boundaries, and source analysis (DESIGN §8.0).
 enum BoundaryDiagnostic = boundary_ok | area_violation_e504 | enum_branch_e505 | sibling_violation_e511 | restricted_pkg_e512 | banned_call_e513
 
 enum ImportKind = area_import | sibling_import | restricted_pkg_import | allowed_import
@@ -18,7 +19,17 @@ enum HygieneFileKind = source_file | test_file | generated_file
 
 enum HygieneVerdict = hygiene_ok | file_too_long_w514
 
-enum SchemaCheckResult = schema_ok | missing_binding_e501 | variant_mismatch_e502
+enum SchemaCheckResult = schema_ok | schema_uninspected | missing_binding_e501 | shape_mismatch_e502
+
+record CodeSurface {
+  exports: Set<String>
+  types: Set<String>
+  tables: Set<String>
+}
+
+rule usable_target_plugin(valid_id: Bool, emits: Bool, analyzes_boundaries: Bool, analyzes_hygiene: Bool, analyzes_surface: Bool) -> Bool
+  because "A target plugin must declare an ID and provide an emitter or at least one analysis capability."
+  = valid_id and (emits or analyzes_boundaries or analyzes_hygiene or analyzes_surface)
 
 grid import_boundary_verdict(kind: ImportKind, is_authorized: Bool) -> BoundaryDiagnostic
   because "Unauthorized cross-area, sibling, and restricted-package imports emit distinct E5xx boundary diagnostics."
@@ -79,6 +90,27 @@ rule hygiene_severity(v: HygieneVerdict) -> Option<DiagnosticSeverity>
     | file_too_long_w514 => some(warning)
   }
 
+rule schema_binding_verdict(module_found: Bool, export_found: Bool, expected: Set<String>, inspected: Option<Set<String>>) -> SchemaCheckResult by priority
+  because "Missing endpoints emit E501. Inspectable enum members and record fields must match exactly or emit E502."
+{
+  when not module_found or not export_found => missing_binding_e501
+  when inspected == none => schema_uninspected
+  when inspected == some(expected) => schema_ok
+  otherwise => shape_mismatch_e502
+}
+
+rule schema_diagnostic(verdict: SchemaCheckResult) -> Option<String>
+  because "The static TypeScript inspector reports missing endpoints and proven shape mismatches."
+  = match verdict {
+    | schema_ok, schema_uninspected => none
+    | missing_binding_e501 => some("E501")
+    | shape_mismatch_e502 => some("E502")
+  }
+
+rule added_code_surface(base: CodeSurface, head: CodeSurface) -> CodeSurface
+  because "The TypeScript code-surface diff reports newly introduced names per file and declaration category."
+  = CodeSurface { exports: head.exports diff base.exports, types: head.types diff base.types, tables: head.tables diff base.tables }
+
 example "target boundary grids isolate shadowed locals, generated files, and severities"
   because "Boundary checks fail loudly while shadowed locals and generated oracle outputs stay exempt."
 {
@@ -91,4 +123,26 @@ example "target boundary grids isolate shadowed locals, generated files, and sev
   expect hygiene_line_budget(source_file, true, true) == file_too_long_w514
   expect boundary_severity(area_violation_e504) == some(error)
   expect hygiene_severity(file_too_long_w514) == some(warning)
+}
+
+example "a schema binding checks endpoint presence before shape equality"
+  because "An unresolved endpoint, a verified match, and a verified mismatch have different diagnostics."
+{
+  given expected = {"open", "closed"}
+  expect schema_binding_verdict(false, false, expected, none) == missing_binding_e501
+  expect schema_binding_verdict(true, false, expected, none) == missing_binding_e501
+  expect schema_binding_verdict(true, true, expected, some({"closed", "open"})) == schema_ok
+  expect schema_binding_verdict(true, true, expected, some({"open", "pending"})) == shape_mismatch_e502
+  expect schema_binding_verdict(true, true, expected, none) == schema_uninspected
+  expect schema_diagnostic(schema_uninspected) == none
+}
+
+example "code surface lists added exports, types, and tables"
+  because "Existing declarations and removed declarations are absent from the additions."
+{
+  given base = CodeSurface { exports: {"keep", "remove"}, types: {"OldType"}, tables: {} }
+  given head = CodeSurface { exports: {"keep", "add"}, types: {"NewType"}, tables: {"items"} }
+  expect added_code_surface(base, head) == CodeSurface { exports: {"add"}, types: {"NewType"}, tables: {"items"} }
+  expect usable_target_plugin(true, false, true, false, false)
+  expect not usable_target_plugin(true, false, false, false, false)
 }

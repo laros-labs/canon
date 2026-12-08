@@ -183,6 +183,7 @@ export async function runDiff(args: readonly string[]): Promise<number> {
           );
           const span =
             matchedDecl?.span ??
+            (sym.kind === 'area_header' ? areaEnv?.header.span : undefined) ??
             makeSpan({ line: 1, col: 1, offset: 0 }, { line: 1, col: 1, offset: 0 });
           const message = isRemoved
             ? `Removed ${sym.kind} "${sym.area}::${sym.name}" requires governance approval when require_decisions is enabled.`

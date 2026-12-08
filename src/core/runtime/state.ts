@@ -3,7 +3,7 @@ import type { AreaEnv, ProgramEnv } from '../env.ts';
 import { defaultPlaceholderValue, enumerateFiniteValues } from '../eval/enumerate.ts';
 import { evalIrExpr, evalPureExpr } from '../eval/ir-exec.ts';
 import { checkValueMatchesType as checkValueMatchesTypeWithEval, type EvalRefinementExprFn } from '../eval/refinement.ts';
-import type { CanonValue, StateReaderHooks } from '../eval/values.ts';
+import { UnresolvedHoleError, type CanonValue, type StateReaderHooks } from '../eval/values.ts';
 import { getOrLowerArea } from '../ir/lower.ts';
 import type { IrArea, IrCreateField } from '../ir/types.ts';
 import { formatSemType, unwrapType, type SemType } from '../types.ts';
@@ -15,14 +15,17 @@ import {
   type TentativeInstance,
 } from './types.ts';
 
-export function cloneRuntimeState(s: RuntimeState): RuntimeState {
+export function cloneRuntimeState(s: RuntimeState, cloneAtomFields = false): RuntimeState {
   const entities = new Map<string, RuntimeEntityPool>();
   for (const [k, pool] of s.entities) {
     const live = new Map<number, Map<string, CanonValue>>();
     for (const [id, fields] of pool.live) live.set(id, new Map(fields));
     entities.set(k, { bound: pool.bound, nextId: pool.nextId, live });
   }
-  return { atoms: s.atoms, atomFields: s.atomFields, entities, state: new Map(s.state) };
+  const atomFields = cloneAtomFields
+    ? new Map([...s.atomFields].map(([k, rows]) => [k, new Map(rows)]))
+    : s.atomFields;
+  return { atoms: s.atoms, atomFields, entities, state: new Map(s.state) };
 }
 
 const evalRefinementExpr: EvalRefinementExprFn = (expr, ownerArea, program, selfVal, stateReader) =>
@@ -44,7 +47,9 @@ export function checkValueMatchesType(
 export function createRuntimeInitialState(
   area: AreaEnv,
   program: ProgramEnv,
-): { readonly state: RuntimeState } | { readonly error: { code: 'E407'; message: string; span: Span } } {
+): { readonly state: RuntimeState } | {
+  readonly error: { code: 'E407'; message: string; span: Span; unresolvedHole?: true };
+} {
   const atoms = new Map<string, readonly CanonValue[]>();
   const atomFields = new Map<string, Map<number, ReadonlyMap<string, CanonValue>>>();
   const entities = new Map<string, RuntimeEntityPool>();
@@ -86,7 +91,14 @@ export function createRuntimeInitialState(
       }
       stateMap.set(sField.name, val);
     } catch (err) {
-      return { error: { code: 'E407', message: `Cannot evaluate initial value of state.${sField.name}: ${err instanceof Error ? err.message : String(err)}`, span: sField.span } };
+      return {
+        error: {
+          code: 'E407',
+          message: `Cannot evaluate initial value of state.${sField.name}: ${err instanceof Error ? err.message : String(err)}`,
+          span: sField.span,
+          ...(err instanceof UnresolvedHoleError ? { unresolvedHole: true } : {}),
+        },
+      };
     }
   }
   return { state: { atoms, atomFields, entities, state: stateMap } };

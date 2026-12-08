@@ -9,9 +9,9 @@ import { lowerExpr } from '../ir/lower-expr.ts';
 import type { IrArea, IrExample, IrExpr, IrOutcome } from '../ir/types.ts';
 import { visitIrExpr, visitIrOutcome } from '../ir/visit.ts';
 import { formatSemType, unwrapType } from '../types.ts';
-import { checkValueMatchesType, createRuntimeInitialState, evalIrCreateExpr, validatePostState } from './state.ts';
+import { checkValueMatchesType, cloneRuntimeState, createRuntimeInitialState, evalIrCreateExpr, validatePostState } from './state.ts';
 import { runRuntimeAction } from './step.ts';
-import { makeStateReaderHooks } from './types.ts';
+import { makeStateReaderHooks, type RuntimeState } from './types.ts';
 
 /** Returns `true` if a Core IR expression transitively references an external `binds fn`. */
 export function irExprUsesExternalBindsFn(
@@ -95,17 +95,18 @@ export function verifySingleExample(
   area: AreaEnv,
   program: ProgramEnv,
   diags: Diagnostic[],
+  initialState?: RuntimeState,
 ): void {
   if (exampleUsesExternalBindsFn(ex, irArea, program)) {
     warnSkippedExample(diags, area, ex);
     return;
   }
-  const init = createRuntimeInitialState(area, program);
+  const init = initialState === undefined ? createRuntimeInitialState(area, program) : { state: initialState };
   if ('error' in init) {
     addDiag(diags, init.error.code, area.file, init.error.span, init.error.message, { area: area.areaName });
     return;
   }
-  const state = init.state;
+  const state = initialState === undefined ? init.state : cloneRuntimeState(init.state, true);
   const env = new Map<string, CanonValue>();
   const atomCursor = new Map<string, number>();
 
@@ -294,9 +295,14 @@ export function verifySingleExample(
 }
 
 /** Verifies every `IrExample` in `area` using lowered Core IR. */
-export function verifyExamples(area: AreaEnv, program: ProgramEnv, diags: Diagnostic[]): void {
+export function verifyExamples(
+  area: AreaEnv,
+  program: ProgramEnv,
+  diags: Diagnostic[],
+  initialState?: RuntimeState,
+): void {
   const irArea = getOrLowerArea(area, program);
-  for (const ex of irArea.examples) verifySingleExample(ex, irArea, area, program, diags);
+  for (const ex of irArea.examples) verifySingleExample(ex, irArea, area, program, diags, initialState);
 }
 
 export const verifyAreaExamples = verifyExamples;

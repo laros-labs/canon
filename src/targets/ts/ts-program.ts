@@ -69,7 +69,8 @@ export interface TsTargetWorkspace {
   readonly sourceFiles: ReadonlyMap<string, ts.SourceFile>;
   readonly program: ts.Program;
   readonly checker: ts.TypeChecker;
-  readonly resolveModule: (importerRel: string, specifier: string) => string | null;
+  readonly relInsideRoot: (fileName: string) => string | null;
+  readonly resolveModule: (importerRel: string, specifier: string, includeExternal?: boolean) => string | null;
 }
 
 /** Returns true if a normalized relative path escapes the workspace root. */
@@ -163,7 +164,7 @@ function resolveRelativeFallback(
 ): string | null {
   if (!specifier.startsWith('./') && !specifier.startsWith('../')) return null;
   const dir = pathPosix.dirname(toPosixPath(importerPath));
-  const joined = pathPosix.normalize(pathPosix.join(dir === '.' ? '' : dir, specifier));
+  const joined = pathPosix.join(dir, specifier);
   if (isPathEscaping(joined)) return null;
   const clean = toPosixPath(joined);
   for (const cand of resolveImportCandidates(clean)) {
@@ -334,7 +335,7 @@ export function createTsTargetWorkspace(ctx: TargetAnalysisContext): TsTargetWor
     return cachedChecker;
   };
 
-  const resolveModule = (importerRel: string, specifier: string): string | null => {
+  const resolveModule = (importerRel: string, specifier: string, includeExternal = false): string | null => {
     const importerAbs = resolveFsPath(absRoot, importerRel);
     const rm = ts.resolveModuleName(
       specifier,
@@ -343,9 +344,9 @@ export function createTsTargetWorkspace(ctx: TargetAnalysisContext): TsTargetWor
       resolutionHost,
       resCache,
     ).resolvedModule;
-    if (rm !== undefined && !rm.isExternalLibraryImport) {
+    if (rm !== undefined && (includeExternal || !rm.isExternalLibraryImport)) {
       const rel = relInsideRoot(rm.resolvedFileName);
-      if (rel !== null && !rel.includes('node_modules/')) return rel;
+      if (rel !== null && (includeExternal || !rel.includes('node_modules/'))) return rel;
     }
     return resolveRelativeFallback(importerRel, specifier, fileMap);
   };
@@ -361,6 +362,7 @@ export function createTsTargetWorkspace(ctx: TargetAnalysisContext): TsTargetWor
     get checker() {
       return getChecker();
     },
+    relInsideRoot,
     resolveModule,
   };
 }

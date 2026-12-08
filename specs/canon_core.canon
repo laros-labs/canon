@@ -7,6 +7,16 @@ lattice DiagnosticSeverity = warning < error
 
 enum CheckOutcome = clean | warnings_only | errors_present
 
+enum IdentifierRole = type_name | local_name | host_export | contextual_field
+
+enum UseSymbolKind = value_type | stateful_type | pure_rule | state_reader | action_symbol | adapter_symbol
+
+enum PartitionError = incomplete_e206 | overlap_e207 | unknown_member_e222
+
+enum DecisionError = gap_e302 | overlap_e303 | dead_clause_e304 | hole_e305
+
+enum ActionDisposition = disabled_by_requires | refused | disabled_by_capacity | applied
+
 enum CoreTypeKind = unit_t | bool_t | int_t | string_t | enum_t | option_t | result_t | list_t | set_t | map_t | record_t | union_t | atom_t | entity_t
   partition OptionBoxing {
     BoxedElem = unit_t | option_t,
@@ -35,9 +45,82 @@ atom TargetName bound 3
 
 entity RegisteredEmitter bound 3 {
   static target_id: TargetName
-  var alias_name: Option<TargetName>
-  var revision: Int
+  var aliases: Set<TargetName>
 }
+
+-- Phase 1. Source headers and identifier roles (DESIGN §§1.1 and 3.1).
+rule supported_header(keyword: String, major: String, minor: String) -> Bool
+  because "The version header accepts the exact canon 0.5 tokens, including the raw integer spellings."
+  = keyword == "canon" and major == "0" and minor == "5"
+
+rule identifier_case_ok(role: IdentifierRole, pascal_case: Bool, snake_case: Bool) -> Bool
+  because "Types use PascalCase, Canon names use snake_case, and host exports and contextual fields have their own lexical rules."
+  = match role {
+    | type_name => pascal_case
+    | local_name => snake_case
+    | host_export => true
+    | contextual_field => snake_case
+  }
+
+-- Phases 2 and 3. Static semantics and finite decision checking (DESIGN §§4–5).
+rule partition_errors(members: Set<String>, groups: List<Set<String>>) -> Set<PartitionError>
+  because "A partition covers every enum member exactly once and only names members of its own enum."
+  = (if exists(m in members: all(g in groups: m not in g)) then {incomplete_e206} else {}) union (if exists(m in members: len([g for g in groups where m in g]) > 1) then {overlap_e207} else {}) union (if exists(g in groups: not (g <= members)) then {unknown_member_e222} else {})
+
+rule cross_area_use_ok(kind: UseSymbolKind) -> Bool
+  because "A use declaration can import value types and pure callables. Stateful types, rules, actions, and adapters belong to their owning area."
+  = match kind {
+    | value_type, pure_rule => true
+    | stateful_type, state_reader, action_symbol, adapter_symbol => false
+  }
+
+rule decision_slot_errors(skipped: Bool, matching_clauses: Int, by_priority: Bool) -> Set<DecisionError> by priority
+  because "Each unskipped finite input needs a winner, and unordered matches must be disjoint."
+{
+  when skipped => {}
+  when matching_clauses == 0 => {gap_e302}
+  when matching_clauses > 1 and not by_priority => {overlap_e303}
+  otherwise => {}
+}
+
+rule decision_clause_errors(selected_inputs: Int) -> Set<DecisionError>
+  because "An unreachable decision clause is reported after checking its finite domain."
+  = if selected_inputs == 0 then {dead_clause_e304} else {}
+
+rule decision_hole_errors(has_hole: Bool, draft: Bool) -> Set<DecisionError>
+  because "An unresolved question hole is a separate error outside draft mode."
+  = if has_hole and not draft then {hole_e305} else {}
+
+rule grid_domain_ok(each_param_is_finite: Bool, largest_param: Int, tuple_count: Int) -> Bool
+  because "A grid requires finite parameter domains of at most 16384 values each and a Cartesian product of at most 65536 tuples."
+  = each_param_is_finite and largest_param <= 16_384 and tuple_count <= 65_536
+
+-- Phase 4. Runtime, law evaluation, and emitter contracts (DESIGN §§6 and 8.1).
+grid action_disposition(requires_met: Bool, refuses: Bool, capacity_available: Bool) -> ActionDisposition
+  because "Preconditions disable the action first. The first refusal discards tentative allocations before the capacity guard can disable a successful step."
+{
+  | requires_met | refuses | capacity_available | => disposition          |
+  | false        | _       | _                  | => disabled_by_requires |
+  | true         | true    | _                  | => refused              |
+  | true         | false   | false              | => disabled_by_capacity |
+  | true         | false   | true               | => applied              |
+}
+
+rule canonical_strings(first: String, second: String) -> List<String>
+  because "Canon-constructed string sets use Unicode scalar value order in both the interpreter and generated oracle."
+  = [value for value in {first, second}]
+
+rule refinement_sampling_diagnostic(int_base: Bool, direct_linear_bounds: Bool) -> Option<String>
+  because "A where refinement uses direct sampling for recognized linear Int bounds. Other where predicates use filtering and warn with W309."
+  = if int_base and direct_linear_bounds then none else some("W309")
+
+rule emitted_path_ok(path: String, segments: List<String>, has_drive_prefix: Bool) -> Bool
+  because "Generated artifacts must name files under the output directory using relative POSIX paths."
+  = not has_drive_prefix and not contains(path, "\\") and not contains(path, "\u{0}") and len(segments) > 0 and (all(segment in segments: segment != "" and segment != "." and segment != ".."))
+
+rule emitted_paths_unique(paths: List<String>) -> Bool
+  because "An emission request rejects collisions across output files and targets before the CLI writes artifacts."
+  = all(path in paths: len([entry for entry in paths where entry == path]) == 1)
 
 grid option_representation(elem: CoreTypeKind) -> OptionRepr
   because "Unit and nested Option types must be boxed as CanonOption tags while other types map cleanly to nullable TS unions."
@@ -47,6 +130,7 @@ grid option_representation(elem: CoreTypeKind) -> OptionRepr
   | in NullableElem | => nullable_option |
 }
 
+-- Phase 5. Manifest import restrictions and the authoring hook (DESIGN §§1 and 8.0a).
 grid imports_only_policy(strict_mode: Bool, target: ImportTargetKind) -> ImportClauseVerdict
   because "Closed-world manifest checks reject unknown areas in imports only with E201 while standalone single-file checks remain permissive."
 {
@@ -73,6 +157,10 @@ grid pre_tool_hook_policy(tool: HookToolKind, unlock: HookUnlockState, targets_p
   | read_only_tool | in ValidUnlockState   | _                 | _             | => allow_tool          |
 }
 
+rule protected_spec_path(in_workspace: Bool, in_specs_dir: Bool, is_manifest: Bool, canon_suffix: Bool, known_failure_suffix: Bool) -> Bool
+  because "The pre-tool hook protects the configured spec directory, the workspace manifest, and spec and known-failure files after path normalization."
+  = in_workspace and (in_specs_dir or is_manifest or canon_suffix or known_failure_suffix)
+
 grid diagnostic_summary(has_error: Bool, has_warning: Bool) -> CheckOutcome
   because "Compiler exit classification distinguishes clean runs, warning-only runs, and error failures."
 {
@@ -82,80 +170,136 @@ grid diagnostic_summary(has_error: Bool, has_warning: Bool) -> CheckOutcome
   | false     | false       | => clean          |
 }
 
+-- Bounded traces for the Phase 4 emitter registry.
 rule is_registered_id(name: TargetName) -> Bool
   because "Checks whether an emitter target identifier is currently registered."
   = exists(e in instances(RegisteredEmitter): e.target_id == name)
 
 rule is_registered_alias(name: TargetName) -> Bool
   because "Checks whether a target alias is currently mapped by any registered emitter."
-  = exists(e in instances(RegisteredEmitter): e.alias_name == some(name))
+  = exists(e in instances(RegisteredEmitter): name in e.aliases)
 
-action register_emitter(id: TargetName, alias: Option<TargetName>) -> RegisteredEmitter ! EmitterError
-  because "Registers a new target emitter only if neither its ID nor its effective alias collides with existing IDs or aliases."
+action register_emitter(id: TargetName, aliases: Set<TargetName>) -> RegisteredEmitter ! EmitterError
+  because "Registers the target and its distinct aliases together after checking every name for collisions."
 {
-  let eff_alias = if alias == some(id) then none else alias
+  let effective_aliases = aliases diff {id}
   let entry = create RegisteredEmitter {
     target_id: id,
-    alias_name: eff_alias,
-    revision: 1,
+    aliases: effective_aliases,
   }
-  refuse when exists(e in instances(RegisteredEmitter): e != entry and e.alias_name == some(id)) => id_conflicts_with_alias
+  refuse when exists(e in instances(RegisteredEmitter): e != entry and id in e.aliases) => id_conflicts_with_alias
   refuse when exists(e in instances(RegisteredEmitter): e != entry and e.target_id == id) => already_registered
-  refuse when eff_alias != none and (exists(e in instances(RegisteredEmitter): e != entry and (some(e.target_id) == eff_alias or e.alias_name == eff_alias))) => alias_taken_by_other
+  refuse when exists(e in instances(RegisteredEmitter): e != entry and (e.target_id in effective_aliases or not is_empty(e.aliases inter effective_aliases))) => alias_taken_by_other
   return entry
 }
 
-action override_emitter(existing: RegisteredEmitter, new_alias: Option<TargetName>) -> Int ! EmitterError
-  because "Replacing an existing emitter rejects aliases claimed by another target while cleanly replacing its own prior alias."
+action override_emitter(existing: RegisteredEmitter, aliases: Set<TargetName>) ! EmitterError
+  because "Replacing an existing emitter retains its ID and replaces its entire alias set after checking every alias for collisions."
 {
-  requires existing.revision < 100
-  let eff_alias = if new_alias == some(existing.target_id) then none else new_alias
-  let next_rev = existing.revision + 1
-  refuse when eff_alias != none and (exists(other in instances(RegisteredEmitter): some(other.target_id) == eff_alias or (other != existing and other.alias_name == eff_alias))) => alias_taken_by_other
-  existing.alias_name := eff_alias
-  existing.revision := next_rev
-  return next_rev
+  let effective_aliases = aliases diff {existing.target_id}
+  refuse when exists(other in instances(RegisteredEmitter): other != existing and (other.target_id in effective_aliases or not is_empty(other.aliases inter effective_aliases))) => alias_taken_by_other
+  existing.aliases := effective_aliases
 }
 
 invariant unique_emitter_ids
-  because "No two live emitters in a registry share the same target identifier and revisions stay positive."
+  because "No two live emitters in a registry share the same target identifier."
 {
-  (all(e in instances(RegisteredEmitter): e.revision >= 1)) and (all(a in instances(RegisteredEmitter): all(b in instances(RegisteredEmitter): a != b implies a.target_id != b.target_id)))
+  all(a in instances(RegisteredEmitter): all(b in instances(RegisteredEmitter): a != b implies a.target_id != b.target_id))
 }
 
 invariant disjoint_ids_and_aliases
   because "Registered target IDs and effective aliases never collide across or within emitters."
 {
-  all(a in instances(RegisteredEmitter): all(b in instances(RegisteredEmitter): a.alias_name != some(b.target_id) and (a != b implies (a.alias_name == none or a.alias_name != b.alias_name))))
+  all(a in instances(RegisteredEmitter): all(b in instances(RegisteredEmitter): b.target_id not in a.aliases and (a != b implies is_empty(a.aliases inter b.aliases))))
 }
 
-law emitter_revision_monotonic [reachable]
-  because "Existing emitters remain registered with unchanged target_id and strictly non-decreasing revision."
+law emitter_ids_stay_registered [reachable]
+  because "An accepted or refused registry step preserves the identities of existing emitters."
 {
   for any step, e: RegisteredEmitter:
-    @stays_live: next(live(e)) and @id_stable: next(e.target_id) == e.target_id and @rev_mono: next(e.revision) >= e.revision
+    @stays_live: next(live(e)) and @id_stable: next(e.target_id) == e.target_id
+}
+
+law refused_registration_preserves_registry [reachable]
+  because "Refusals discard tentative allocations and preserve all existing IDs and aliases."
+{
+  for any step -> res:
+    is_err(res) implies @registry_unchanged: unchanged_all
 }
 
 example "register_emitter rejects id colliding with existing alias and override replaces safely"
-  because "EmitterRegistry rejects id/alias ambiguity and preserves bijection under override."
+  because "Override drops obsolete aliases and releases their names for new emitters."
 {
   given id_ts: TargetName
   given alias_ts: TargetName
   given alt_alias: TargetName
-  step ok(reg1) = register_emitter(id_ts, some(alias_ts))
-  step err(reason) = register_emitter(alias_ts, none)
+  step ok(reg1) = register_emitter(id_ts, {id_ts, alias_ts, alt_alias})
+  step err(reason) = register_emitter(alias_ts, {})
   expect reason == id_conflicts_with_alias
-  step ok(rev) = override_emitter(reg1, some(alt_alias))
-  expect rev == 2
-  step ok(reg2) = register_emitter(alias_ts, none)
-  expect reg2.revision == 1
+  step ok(done) = override_emitter(reg1, {alt_alias})
+  expect reg1.aliases == {alt_alias}
+  step ok(reg2) = register_emitter(alias_ts, {})
+  expect reg2.target_id == alias_ts
   expect is_registered_id(alias_ts)
   expect not is_registered_alias(alias_ts)
+}
+
+example "a full emitter pool still reports duplicate registrations"
+  because "Domain refusal takes precedence over bounded capacity and leaves every registration live."
+{
+  given first: TargetName
+  given second: TargetName
+  given third: TargetName
+  step ok(a) = register_emitter(first, {})
+  step ok(b) = register_emitter(second, {})
+  step ok(c) = register_emitter(third, {})
+  step err(reason) = register_emitter(first, {})
+  expect reason == already_registered
+  expect instances(RegisteredEmitter) == {a, b, c}
+}
+
+example "source and finite-decision contracts"
+  because "The front end enforces raw version tokens and identifier roles, and the decision checker classifies finite-domain failures."
+{
+  expect supported_header("canon", "0", "5")
+  expect not supported_header("canon", "0", "05")
+  expect not identifier_case_ok(type_name, false, true)
+  expect identifier_case_ok(host_export, false, false)
+  expect partition_errors({"on", "off"}, [{"on"}, {"on"}]) == {incomplete_e206, overlap_e207}
+  expect cross_area_use_ok(pure_rule)
+  expect not cross_area_use_ok(state_reader)
+  expect decision_slot_errors(false, 0, false) == {gap_e302}
+  expect decision_slot_errors(false, 2, false) == {overlap_e303}
+  expect decision_slot_errors(false, 2, true) == {}
+  expect decision_hole_errors(true, false) == {hole_e305}
+  expect decision_hole_errors(true, true) == {}
+  expect decision_clause_errors(0) == {dead_clause_e304}
+  expect grid_domain_ok(true, 16_384, 65_536)
+  expect not grid_domain_ok(true, 16_385, 16_385)
+  expect not grid_domain_ok(true, 512, 65_537)
+  expect not grid_domain_ok(false, 0, 0)
+}
+
+example "oracle evaluation uses canonical strings and integer arithmetic"
+  because "The interpreter and generated TypeScript share Unicode scalar order and signed integer division semantics."
+{
+  expect canonical_strings("𐀀", "") == ["", "𐀀"]
+  expect -7 div 3 == -2 and -7 mod 3 == -1
+  expect refinement_sampling_diagnostic(true, true) == none
+  expect refinement_sampling_diagnostic(true, false) == some("W309")
+  expect action_disposition(true, true, false) == refused
+  expect action_disposition(false, true, true) == disabled_by_requires
+  expect emitted_path_ok("gen/core.ts", ["gen", "core.ts"], false)
+  expect not emitted_path_ok("gen/../core.ts", ["gen", "..", "core.ts"], false)
+  expect not emitted_paths_unique(["gen/core.ts", "gen/core.ts"])
 }
 
 example "pre-tool hook still blocks --no-verify when spec lock is unlocked"
   because "CANON_SPEC_UNLOCK permits spec authoring but never weakens commit hook enforcement."
 {
+  expect protected_spec_path(true, true, false, false, false)
+  expect protected_spec_path(true, false, true, false, false)
+  expect not protected_spec_path(false, false, false, true, false)
   expect pre_tool_hook_policy(edit_tool, unlocked, true, false) == allow_tool
   expect pre_tool_hook_policy(bash_tool, unlocked, false, true) == block_no_verify
   expect pre_tool_hook_policy(edit_tool, malformed_decision_id, false, false) == block_invalid_input

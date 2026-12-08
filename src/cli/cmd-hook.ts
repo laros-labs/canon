@@ -5,7 +5,7 @@ import {
   isValidDecisionId,
   truncateHookOutput,
 } from '../core/index.ts';
-import { formatCliUsageError, hasHelpFlag, subcommandUsage } from './args.ts';
+import { canonicalDiskPath, formatCliUsageError, hasHelpFlag, subcommandUsage } from './args.ts';
 import { resolveCliWorkspaceConfig } from './workspace.ts';
 
 /** Runs `canon hook pre-tool` evaluating stdin tool payload against spec protection rules. */
@@ -76,6 +76,7 @@ export function runHook(args: readonly string[]): number {
   const res = evaluatePreToolHook(rawStdin, {
     specsDir: activeConfig.project.specs_dir,
     workspaceRoot: cfgRes.workspaceRoot,
+    canonicalizePath: canonicalDiskPath,
     specUnlocked: process.env.CANON_SPEC_UNLOCK === '1',
     decisionUnlock: decisionFlag ?? envDecision,
   });

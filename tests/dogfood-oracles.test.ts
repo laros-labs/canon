@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import * as fc from 'fast-check';
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -10,11 +10,13 @@ import {
   DEFAULT_CANON_CONFIG,
   EmitterRegistry,
   checkProgram,
+  diffPrograms,
   emitProgram,
   evaluatePreToolHook,
   format,
   needsBoxedOption,
   parse,
+  validateEmittedPath,
   type CheckedFileInput,
   type SemType,
 } from '../src/core/index.ts';
@@ -99,6 +101,36 @@ afterAll(() => {
 });
 
 describe('Self-dogfooding Canon specs: generated TS oracles & differential parity', () => {
+  test('canon_core: source headers, finite diagnostics, and emitted paths agree with the compiler', () => {
+    for (const [keyword, rawMajor, rawMinor] of [['canon', '0', '5'], ['canon', '0', '05'], ['spec', '0', '5']] as const) {
+      const { diagnostics } = parse(`${keyword} ${rawMajor}.${rawMinor}\narea sample\n`, 'sample.canon');
+      expect(coreMod.supported_header(keyword, rawMajor, rawMinor)).toBe(!diagnostics.some((d) => d.code === 'E103'));
+    }
+
+    const invalid = parse(`canon 0.5
+area sample
+enum Flag = on_flag | off_flag partition Groups { First = on_flag, Second = on_flag }
+grid choose(flag: Bool) -> Bool because "This fixture leaves one input uncovered." {
+  | flag | => result |
+  | true | => true |
+}
+`, 'sample.canon');
+    expect(invalid.diagnostics).toEqual([]);
+    const expected = [
+      ...coreMod.partition_errors(['on_flag', 'off_flag'], [['on_flag'], ['on_flag']]),
+      ...coreMod.decision_slot_errors(false, 0n, false),
+    ].map((entry: string) => entry.slice(-4).toUpperCase()).sort();
+    const actual: string[] = checkProgram([invalid.ast!]).diagnostics.map((d) => d.code).sort();
+    expect(actual).toEqual(expected);
+
+    expect(coreMod.canonical_strings('\u{10000}', '\uE000')).toEqual(['\uE000', '\u{10000}']);
+    for (const path of ['gen/core.ts', 'gen/../core.ts', '/core.ts', 'gen//core.ts', 'gen\\core.ts', 'C:/core.ts', '']) {
+      const accepted = coreMod.emitted_path_ok(path, path.split('/'), /^[A-Za-z]:/.test(path));
+      if (accepted) expect(() => validateEmittedPath(path)).not.toThrow();
+      else expect(() => validateEmittedPath(path)).toThrow();
+    }
+  });
+
   test('canon_core: option_representation matches needsBoxedOption across all 14 SemType kinds', () => {
     const samples: ReadonlyArray<readonly [string, SemType]> = [
       ['unit_t', { kind: 'unit' }],
@@ -201,7 +233,7 @@ describe('Self-dogfooding Canon specs: generated TS oracles & differential parit
   test('canon_core: EmitterRegistry fast-check trace fuzzing + live parity', () => {
     fc.assert(
       fc.property(
-        fc.array(fc.tuple(fc.integer({ min: 0, max: 2 }), fc.option(fc.integer({ min: 0, max: 2 }), { nil: null })), {
+        fc.array(fc.tuple(fc.integer({ min: 0, max: 2 }), fc.array(fc.integer({ min: 0, max: 2 }), { maxLength: 4 }), fc.boolean()), {
           minLength: 1,
           maxLength: 12,
         }),
@@ -211,47 +243,109 @@ describe('Self-dogfooding Canon specs: generated TS oracles & differential parit
           expect(coreMod.checkInitialLaws(s, mem)).toBeNull();
 
           const liveReg = new EmitterRegistry();
-          const idByAtom = new Map<string, string>();
           const handleByAtom = new Map<string, string>();
           const atomNames: readonly string[] = s.atoms.TargetName;
 
-          for (const [idIdx, aliasIdx] of ops) {
+          for (const [idIdx, aliasIndices, override] of ops) {
             const idAtom = atomNames[idIdx]!;
-            const aliasAtom = aliasIdx !== null ? atomNames[aliasIdx]! : null;
-            const call =
-              handleByAtom.has(idAtom) && !liveReg.has(idAtom) === false && handleByAtom.get(idAtom) !== undefined
-                ? { action: 'override_emitter' as const, args: { existing: handleByAtom.get(idAtom)!, new_alias: aliasAtom } }
-                : { action: 'register_emitter' as const, args: { id: idAtom, alias: aliasAtom } };
+            const aliases = aliasIndices.map((index) => atomNames[index]!);
+            const handle = handleByAtom.get(idAtom);
+            const call = override && handle !== undefined
+              ? { action: 'override_emitter' as const, args: { existing: handle, aliases: [...new Set(aliases)] } }
+              : { action: 'register_emitter' as const, args: { id: idAtom, aliases: [...new Set(aliases)] } };
 
-            if (!coreMod.canRunAction(s, call)) continue;
+            expect(coreMod.canRunAction(s, call)).toBe(true);
             const step = coreMod.stepAction(s, call);
             mem = coreMod.advanceLawMemory(mem, step.nextState);
             expect(coreMod.checkStepLaws(s, call, step.nextState, step.outcome, mem)).toBeNull();
 
-            // Mirror same operation against real EmitterRegistry
-            const realAliases = aliasAtom !== null ? [aliasAtom] : [];
-            const realEmitter = { id: idAtom, aliases: realAliases, emitArea: () => [] };
-            if (call.action === 'register_emitter') {
-              if (step.outcome.result.ok) {
-                liveReg.register(realEmitter);
-                handleByAtom.set(idAtom, step.outcome.result.value);
-                idByAtom.set(idAtom, idAtom);
-              } else {
-                expect(() => liveReg.register(realEmitter)).toThrow();
-              }
+            const register = () => liveReg.register({ id: idAtom, aliases, emitArea: () => [] }, { override });
+            if (step.outcome.result.ok) {
+              register();
+              if (call.action === 'register_emitter') handleByAtom.set(idAtom, step.outcome.result.value);
             } else {
-              if (step.outcome.result.ok) {
-                liveReg.register(realEmitter, { override: true });
-              } else {
-                expect(() => liveReg.register(realEmitter, { override: true })).toThrow();
-              }
+              expect(register).toThrow();
             }
             s = step.nextState;
+            const modelByName = new Map<string, string>();
+            const entries: Iterable<{ target_id: string; aliases: readonly string[] }> = s.entities.RegisteredEmitter.values();
+            for (const { target_id, aliases } of entries) {
+              modelByName.set(target_id, target_id);
+              for (const alias of aliases) modelByName.set(alias, target_id);
+            }
+            for (const name of atomNames) expect(liveReg.get(name)?.id).toBe(modelByName.get(name));
           }
         },
       ),
       { numRuns: 50, seed: 20261207 },
     );
+  });
+
+  test('canon_cli: semantic diff reports shared flips and new wildcard absorptions', () => {
+    const program = (extraVariant: boolean, primaryOutcome: boolean) => {
+      const fallbacks = extraVariant ? ['secondary', 'added_route'] : ['secondary'];
+      const parsed = parse(`canon 0.5
+area sample
+enum Route = primary | ${fallbacks.join(' | ')}
+grid allow(route: Route) -> Bool because "The decision covers each route explicitly." {
+  | route | => result |
+  | primary | => ${primaryOutcome} |
+  | ${fallbacks.join(', ')} | => false |
+}
+grid fallback(route: Route) -> Bool because "The wildcard handles future routes." {
+  | route | => result |
+  | _ | => false |
+}
+`, 'sample.canon');
+      expect(parsed.diagnostics).toEqual([]);
+      const checked = checkProgram([parsed.ast!]);
+      expect(checked.diagnostics).toEqual([]);
+      return checked.program;
+    };
+    const report = diffPrograms(program(false, true), program(true, false));
+    const grid = report.changed_symbols.find((symbol) => symbol.name === 'allow');
+    expect(`${grid?.change}_sym`).toBe(cliMod.symbol_change('old grid', 'new grid', true));
+    expect(grid?.grid_flips).toEqual([{ inputs: ['primary'], old_outcome: 'true', new_outcome: 'false' }]);
+    expect(cliMod.grid_cell_flipped('true', 'false')).toBe(true);
+    expect(cliMod.grid_cell_flipped(null, 'false')).toBe(false);
+    expect(report.diagnostics.map((diag) => diag.code)).toEqual([cliMod.wildcard_absorbed(true, true)]);
+  });
+
+  test('canon_targets: schema binding and added code surface agree with TypeScript analysis', () => {
+    const file = 'specs/sample.canon';
+    const parsed = parse(`canon 0.5
+area sample
+  binds schema Status = "../src/sample-schema.ts"::StatusSchema
+enum Status = pending | finished
+`, file);
+    expect(parsed.diagnostics).toEqual([]);
+    const { program, diagnostics } = checkProgram([{ file, ast: parsed.ast! }]);
+    expect(diagnostics).toEqual([]);
+    const context = { program, config: DEFAULT_CANON_CONFIG, workspaceRoot: ROOT };
+    const expected = ['pending', 'finished'];
+    for (const observed of [null, expected, ['pending', 'skipped']]) {
+      const files = observed === null ? [] : [{
+        path: 'src/sample-schema.ts',
+        content: `import { z } from 'zod'; export const StatusSchema = z.enum(${JSON.stringify(observed)});`,
+      }];
+      const verdict = targetsMod.schema_binding_verdict(observed !== null, observed !== null, expected, observed);
+      const code = targetsMod.schema_diagnostic(verdict);
+      expect(tsTargetPlugin.analyzeBoundaries!({ ...context, files }).map((diag) => diag.code)).toEqual(code === null ? [] : [code]);
+    }
+
+    const path = 'src/sample-surface.ts';
+    const model = targetsMod.added_code_surface(
+      { exports: ['keep', 'remove'], types: ['OldType'], tables: [] },
+      { exports: ['keep', 'add'], types: ['NewType'], tables: ['items'] },
+    );
+    const surface = tsTargetPlugin.analyzeCodeSurface!({ ...context, baseRef: 'HEAD', changedFiles: [{
+      path,
+      baseContent: 'export const keep = 1; export const remove = 2; export type OldType = number;',
+      headContent: 'export const keep = 2; export const add = 3; export type NewType = number; const items = pgTable("items");',
+    }] });
+    expect(surface.newExports).toEqual(model.exports.map((name: string) => `${path}::${name}`));
+    expect(surface.newTypes).toEqual(model.types.map((name: string) => `${path}::${name}`));
+    expect(surface.newTables).toEqual(model.tables.map((name: string) => `${path}::${name}`));
   });
 
   test('canon_targets: boundary and hygiene grids match tsTargetPlugin behavior', () => {
@@ -309,7 +403,7 @@ describe('Self-dogfooding Canon specs: generated TS oracles & differential parit
     expect(targetsMod.hygiene_severity('file_too_long_w514')).toBe('warning');
   });
 
-  test('canon_cli: atomic fmt fast-check fuzzing + governance/target triggers match live CLI', () => {
+  test('canon_cli: fmt validation, writes, and governance/target triggers match live CLI', () => {
     // 1. Differential checks for should_run_target_analysis & governance_entry_verdict
     const plainAst = parse('canon 0.5\narea plain\n', 'plain.canon').ast!;
     const plainProg = checkProgram([{ file: 'plain.canon', ast: plainAst }]).program;
@@ -329,20 +423,20 @@ describe('Self-dogfooding Canon specs: generated TS oracles & differential parit
     expect(govRes.diagnostics.map((d) => d.code)).toEqual(['W702', 'E701']);
     expect(cliMod.hygiene_blocks_check('file_too_long_w514')).toBe(false);
 
-    // 2. Fast-check fuzzing of two-phase atomic fmt state machine
+    // 2. Compare the model's formatting batches with real CLI writes.
+    const fmtDir = join(oracleTmpDir, 'fmt-workspace');
+    mkdirSync(fmtDir);
     fc.assert(
       fc.property(fc.array(fc.constantFrom('valid_clean', 'valid_dirty', 'syntax_error'), { minLength: 1, maxLength: 3 }), (statuses) => {
         let s = cliMod.createInitialState();
         let mem = cliMod.initLawMemory(s);
         expect(cliMod.checkInitialLaws(s, mem)).toBeNull();
 
-        const handles: string[] = [];
         for (const st of statuses) {
           const q = cliMod.stepAction(s, { action: 'queue_file', args: {} });
           mem = cliMod.advanceLawMemory(mem, q.nextState);
           expect(cliMod.checkStepLaws(s, { action: 'queue_file', args: {} }, q.nextState, q.outcome, mem)).toBeNull();
           const h = q.outcome.result;
-          handles.push(h);
           s = q.nextState;
 
           const vCall = { action: 'validate_file' as const, args: { target: h, result: st } };
@@ -364,6 +458,40 @@ describe('Self-dogfooding Canon specs: generated TS oracles & differential parit
           const expectedDirty = BigInt(statuses.filter((x) => x === 'valid_dirty').length);
           expect(c.outcome.result).toEqual({ ok: true, value: expectedDirty });
           expect(c.nextState.state.files_written).toBe(expectedDirty);
+        }
+
+        const files = statuses.map((status, index) => {
+          const area = `sample_${index}`;
+          const filename = `${area}.canon`;
+          const formatted = `canon 0.5\n\narea ${area}\n`;
+          const original = status === 'valid_clean'
+            ? formatted
+            : `canon 0.5\narea ${area}\n${status === 'syntax_error' ? 'rule' : ''}\n`;
+          writeFileSync(join(fmtDir, filename), original);
+          return { filename, formatted, original };
+        });
+        const cli = join(ROOT, 'src/cli/bin.ts');
+        const names = files.map((file) => file.filename);
+        const exitNames = ['exit_ok', 'exit_spec_failure', 'exit_usage_or_block'];
+        const wouldChange = statuses.includes('valid_dirty');
+        const checked = Bun.spawnSync({
+          cmd: [process.execPath, cli, 'fmt', '--check', ...names],
+          cwd: fmtDir,
+        });
+        expect(exitNames[checked.exitCode]).toBe(cliMod.fmt_exit_code(c.outcome.result.ok, true, wouldChange, false));
+        for (const file of files) expect(readFileSync(join(fmtDir, file.filename), 'utf8')).toBe(file.original);
+
+        const live = Bun.spawnSync({
+          cmd: [process.execPath, cli, 'fmt', ...names],
+          cwd: fmtDir,
+        });
+        expect(exitNames[live.exitCode]).toBe(cliMod.fmt_exit_code(c.outcome.result.ok, false, wouldChange, true));
+        const writes = live.stdout.toString().split('\n').filter((line) => line.startsWith('formatted '));
+        expect(BigInt(writes.length)).toBe(c.nextState.state.files_written);
+        for (const file of files) {
+          expect(readFileSync(join(fmtDir, file.filename), 'utf8')).toBe(
+            c.outcome.result.ok ? file.formatted : file.original,
+          );
         }
       }),
       { numRuns: 30, seed: 20261207 },

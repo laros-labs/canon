@@ -1,6 +1,7 @@
 import type { Decl } from '../ast.ts';
 import type { AreaEnv, ProgramEnv } from '../env.ts';
-import { formatDeclWithoutComments } from '../formatter.ts';
+import { formatAreaHeaderWithoutComments, formatDeclWithoutComments } from '../formatter.ts';
+import { compareCodePoints } from '../tokens.ts';
 import type { CitedDecisionRecord, IndexedDecl } from './types.ts';
 
 export function extractDecisionsFromDecl(decl: Decl): readonly string[] {
@@ -74,6 +75,16 @@ export function indexAreaDecls(area: AreaEnv): Map<string, IndexedDecl> {
     });
   }
   return out;
+}
+
+export function normalizeAreaHeader(area: AreaEnv | undefined): string | undefined {
+  if (area === undefined || (area.header.clauses.length === 0 && area.spec.uses.length === 0)) {
+    return undefined;
+  }
+  const imports = area.spec.uses.flatMap((use) =>
+    use.symbols.map((symbol) => `use ${use.area.name}::${symbol.name}`),
+  ).sort(compareCodePoints);
+  return [formatAreaHeaderWithoutComments(area.header), ...imports].join('\n');
 }
 
 /**

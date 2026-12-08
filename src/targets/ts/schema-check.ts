@@ -1,12 +1,11 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { isAbsolute, posix as pathPosix, relative, resolve as resolveFsPath } from 'node:path';
+import { isAbsolute, resolve as resolveFsPath } from 'node:path';
 import ts from 'typescript';
 import { makeDiagnostic, type Diagnostic, type DiagnosticCode, type Span } from '../../core/diagnostics.ts';
 import { toPosixPath } from '../../core/paths.ts';
 import type { SourceFileInput, TargetAnalysisContext } from '../../core/target.ts';
 import {
   getDottedChain,
-  isPathEscaping,
   resolveImportCandidates,
   unwrapTsExpr,
   type TsTargetWorkspace,
@@ -25,26 +24,27 @@ interface InspectedExport {
 
 function loadBoundModuleFile(
   moduleSpec: string,
-  areaFile: string,
-  workspaceRoot: string,
-  fileMap: ReadonlyMap<string, SourceFileInput>,
+  containingFile: string,
+  ws: TsTargetWorkspace,
+  fromSpec = false,
 ): SourceFileInput | null {
-  const absRoot = resolveFsPath(workspaceRoot);
-  const toRel = (p: string): string | null => {
-    const rel = toPosixPath(relative(absRoot, p));
-    return isPathEscaping(rel) ? null : rel;
-  };
+  const { absRoot, fileMap } = ws;
   let baseSpec = toPosixPath(moduleSpec);
   if (isAbsolute(moduleSpec) || /^[A-Za-z]:/.test(moduleSpec)) {
-    const rel = toRel(moduleSpec);
+    const rel = ws.relInsideRoot(moduleSpec);
     if (rel === null) return null;
     baseSpec = rel;
   } else if (moduleSpec.startsWith('./') || moduleSpec.startsWith('../')) {
-    const areaRel = isAbsolute(areaFile) || /^[A-Za-z]:/.test(areaFile) ? toRel(areaFile) : toPosixPath(areaFile);
-    if (areaRel === null) return null;
-    const joined = pathPosix.normalize(pathPosix.join(pathPosix.dirname(areaRel) === '.' ? '' : pathPosix.dirname(areaRel), moduleSpec));
-    if (isPathEscaping(joined)) return null;
-    baseSpec = toPosixPath(joined);
+    const importerRel = isAbsolute(containingFile) || /^[A-Za-z]:/.test(containingFile)
+      ? ws.relInsideRoot(containingFile)
+      : ws.relInsideRoot(resolveFsPath(absRoot, containingFile));
+    if (importerRel === null) return null;
+    const resolved = ws.resolveModule(importerRel, moduleSpec, true);
+    if (resolved === null) return null;
+    baseSpec = resolved;
+  } else {
+    const importer = fromSpec ? '__canon_schema__.ts' : containingFile;
+    baseSpec = ws.resolveModule(importer, moduleSpec, true) ?? baseSpec;
   }
   const candidates = resolveImportCandidates(baseSpec);
   for (const cand of candidates) {
@@ -53,7 +53,7 @@ function loadBoundModuleFile(
   }
   for (const cand of candidates) {
     const abs = resolveFsPath(absRoot, cand);
-    if (isPathEscaping(toPosixPath(relative(absRoot, abs))) || !existsSync(abs)) continue;
+    if (ws.relInsideRoot(abs) === null || !existsSync(abs)) continue;
     try {
       return { path: cand, content: readFileSync(abs, 'utf8') };
     } catch {
@@ -105,7 +105,6 @@ function inspectBoundExportAst(
   filePath: string,
   exportName: string,
   ws: TsTargetWorkspace,
-  workspaceRoot: string,
   visited: Set<string>,
 ): InspectedExport {
   const normFile = toPosixPath(filePath);
@@ -161,12 +160,12 @@ function inspectBoundExportAst(
   }
 
   const follow = (modSpec: string, target: string): InspectedExport | null => {
-    const sub = loadBoundModuleFile(modSpec, normFile, workspaceRoot, ws.fileMap);
+    const sub = loadBoundModuleFile(modSpec, normFile, ws);
     if (sub === null) return null;
     const subPath = toPosixPath(sub.path);
     const subSf = ws.parsedCache.get(subPath) ?? ts.createSourceFile(subPath, sub.content, ts.ScriptTarget.Latest, true);
     ws.parsedCache.set(subPath, subSf);
-    const res = inspectBoundExportAst(subSf, subPath, target, ws, workspaceRoot, visited);
+    const res = inspectBoundExportAst(subSf, subPath, target, ws, visited);
     return res.found ? res : null;
   };
 
@@ -308,7 +307,7 @@ export function checkBindsSchemas(ctx: TargetAnalysisContext, ws: TsTargetWorksp
       if (clause.kind !== 'binds_schema') continue;
       const modSpec = clause.endpoint.module.value;
       const exportName = clause.endpoint.exportName.name;
-      const boundFile = loadBoundModuleFile(modSpec, area.file, ctx.workspaceRoot, ws.fileMap);
+      const boundFile = loadBoundModuleFile(modSpec, area.file, ws, true);
       if (boundFile === null) {
         emitSchemaDiag(diags, 'E501', area.file, clause.endpoint.module.span, `Bound schema module "${modSpec}" not found for "${clause.target.name.name}".`, area.areaName);
         continue;
@@ -320,7 +319,7 @@ export function checkBindsSchemas(ctx: TargetAnalysisContext, ws: TsTargetWorksp
 
       const inspected =
         resolveExportViaChecker(sf, exportName, ws.checker) ??
-        inspectBoundExportAst(sf, normPath, exportName, ws, ctx.workspaceRoot, new Set());
+        inspectBoundExportAst(sf, normPath, exportName, ws, new Set());
       if (!inspected.found) {
         emitSchemaDiag(diags, 'E501', area.file, clause.endpoint.exportName.span, `Bound export "${exportName}" not found in "${modSpec}".`, area.areaName);
         continue;

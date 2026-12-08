@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import {
   discoverCanonFiles,
   resolveCliWorkspaceConfig,
@@ -128,12 +128,17 @@ export function resolveExplicitDiskPath(
   return existsSync(fromWorkspace) ? fromWorkspace : fromCwd;
 }
 
-/** Returns a canonical disk path via `realpathSync`, falling back to `resolve`. */
-export function canonicalDiskPath(diskPath: string): string {
+/** Returns a canonical disk path via `realpathSync`, walking up missing parents on ENOENT. */
+export function canonicalDiskPath(diskPath: string, baseDir = process.cwd()): string {
+  const abs = resolve(baseDir, diskPath);
   try {
-    return realpathSync(diskPath);
-  } catch {
-    return resolve(diskPath);
+    return realpathSync(abs);
+  } catch (err) {
+    const parent = dirname(abs);
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT' && parent !== abs) {
+      return join(canonicalDiskPath(parent), basename(abs));
+    }
+    return abs;
   }
 }
 

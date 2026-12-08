@@ -14,14 +14,15 @@ import type { OnMatchExpr } from './checker/shared.ts';
 import { checkSweepDecl } from './checker/sweeps.ts';
 import { checkDecisions, type CollectedMatch } from './decision.ts';
 import type { Diagnostic } from './diagnostics.ts';
-import type {
-  AreaEnv,
-  CheckedFileInput,
-  CheckOptions,
-  ProgramEnv,
+import {
+  addDiag,
+  type AreaEnv,
+  type CheckedFileInput,
+  type CheckOptions,
+  type ProgramEnv,
 } from './env.ts';
 import { resolveProgram } from './resolver.ts';
-import { checkDeadActions, verifyAreaExamples } from './runtime.ts';
+import { checkDeadActions, createRuntimeInitialState, verifyAreaExamples } from './runtime.ts';
 
 export type CheckResult = {
   readonly program: ProgramEnv;
@@ -62,8 +63,21 @@ export function checkProgram(
 
   for (const area of program.areaOrder) {
     if (areaHasBlockingErrors(area)) continue;
-    verifyAreaExamples(area, program, diags);
-    checkDeadActions(area, program, diags);
+    if (area.stateFields.size === 0 && !area.spec.decls.some(
+      (decl) => decl.kind === 'ActionDecl' || decl.kind === 'ExampleDecl',
+    )) continue;
+
+    const initial = createRuntimeInitialState(area, program);
+    if ('error' in initial) {
+      if (!(options?.draft && initial.error.unresolvedHole)) {
+        addDiag(diags, initial.error.code, area.file, initial.error.span, initial.error.message, {
+          area: area.areaName,
+        });
+      }
+      continue;
+    }
+    verifyAreaExamples(area, program, diags, initial.state);
+    checkDeadActions(area, program, diags, initial.state);
   }
 
   const finalDiags =

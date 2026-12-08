@@ -102,6 +102,10 @@ export function emitLawEvaluators(
       if (q.domainKind === 'type') {
         const vType = q.varType;
         const u = unwrapType(vType);
+        const finiteRefinements: string[] = [];
+        for (let t = vType; t.kind === 'refined_alias'; t = t.base) {
+          finiteRefinements.unshift(`wf_${resolveTypeNameTS(t, baseCtx)}`);
+        }
         const loopVarsForNames = (ni: number, curPad: string): void => {
           if (ni >= q.names.length) {
             recurse(idx + 1, curPad);
@@ -112,21 +116,28 @@ export function emitLawEvaluators(
           vars.set(name, vn);
           varTypes.set(name, vType);
           witnessFields.push(`${name}: ${vn}`);
+          let domain: string;
+          let refinements = finiteRefinements;
           if (u.kind === 'entity') {
-            lines.push(`${curPad}for (const ${vn} of prevCtx.state.entities.${u.name}.keys()) {`);
+            domain = `prevCtx.state.entities.${u.name}.keys()`;
           } else if (u.kind === 'atom') {
-            lines.push(`${curPad}for (const ${vn} of prevCtx.state.atoms.${u.name}) {`);
+            domain = `prevCtx.state.atoms.${u.name}`;
           } else if (u.kind === 'enum' || u.kind === 'subset' || u.kind === 'lattice') {
             const tsName = baseCtx.tsNameByKey.get(typeKey(u.area, u.name)) ?? sanitizeIdent(u.name);
-            lines.push(`${curPad}for (const ${vn} of MEMBERS_${tsName}) {`);
+            domain = `MEMBERS_${tsName}`;
           } else if (u.kind === 'bool') {
-            lines.push(`${curPad}for (const ${vn} of [false, true] as const) {`);
+            domain = '[false, true] as const';
           } else {
             const sampleArb = compileTypeArbitrary(vType, baseCtx, 'prevCtx.state');
-            const sampleVar = nextTmp(baseCtx, '_samples');
-            lines.push(`${curPad}let ${sampleVar}: readonly (${resolveTypeNameTS(vType, baseCtx)})[] = [];`);
-            lines.push(`${curPad}try { ${sampleVar} = fc.sample(${sampleArb}, { numRuns: 32, seed: 42 }); } catch { ${sampleVar} = []; }`);
-            lines.push(`${curPad}for (const ${vn} of ${sampleVar}) {`);
+            domain = nextTmp(baseCtx, '_samples');
+            lines.push(`${curPad}let ${domain}: readonly (${resolveTypeNameTS(vType, baseCtx)})[] = [];`);
+            lines.push(`${curPad}try { ${domain} = fc.sample(${sampleArb}, { numRuns: 32, seed: 42 }); } catch { ${domain} = []; }`);
+            refinements = [];
+          }
+          lines.push(`${curPad}for (const ${vn} of ${domain}) {`);
+          if (refinements.length > 0) {
+            const allowed = refinements.map((predicate) => `${predicate}(${vn})`).join(' && ');
+            lines.push(`${curPad}  if (!(${allowed})) continue;`);
           }
           loopVarsForNames(ni + 1, curPad + '  ');
           lines.push(`${curPad}}`);

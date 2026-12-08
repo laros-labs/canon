@@ -116,6 +116,27 @@ describe('Canon SemType lattice, subtyping & lub', () => {
 });
 
 describe('Flagship examples typecheck cleanly', () => {
+  test('checks initial state without examples and permits unresolved initialization in draft mode', () => {
+    const invalid = checkSrc(`canon 0.5
+area sample
+state { count: Int = 1 div 0 }
+`);
+    expect(invalid.diagnostics).toEqual([
+      expect.objectContaining({ code: 'E407', message: expect.stringContaining('Integer division by zero') }),
+    ]);
+
+    const draft = `canon 0.5
+area sample
+rule initial(flag: Bool) -> Int by priority because "Still drafting the initial value." {
+  when flag => 1
+  otherwise => ?
+}
+state { count: Int = initial(false) }
+`;
+    expect(checkSrc(draft).codes).toEqual(['E305']);
+    expect(checkSrc(draft, 'sample.canon', { draft: true }).diagnostics).toEqual([]);
+  });
+
   test('examples/payments.canon passes with 0 errors and 0 warnings', () => {
     const paymentsPath = resolve('examples/payments.canon');
     const src = readFileSync(paymentsPath, 'utf8');

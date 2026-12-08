@@ -1,4 +1,4 @@
-import type { Decl, SpecFile } from './ast.ts';
+import type { AreaHeader, Decl, SpecFile } from './ast.ts';
 import { formatActionDecl } from './formatter/actions.ts';
 import { formatAreaHeader, formatUseDecl } from './formatter/area.ts';
 import {
@@ -64,6 +64,10 @@ function formatDecl(decl: Decl, cc: CommentCursor): string {
 
 export function formatDeclWithoutComments(decl: Decl): string {
   return formatDecl(decl, new CommentCursor([]));
+}
+
+export function formatAreaHeaderWithoutComments(header: AreaHeader): string {
+  return formatAreaHeader(header, new CommentCursor([]));
 }
 
 export function format(ast: SpecFile): string {
