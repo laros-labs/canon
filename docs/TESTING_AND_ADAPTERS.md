@@ -133,7 +133,7 @@ To turn a failing adapter trace into a regression test, save a `CanonicalTrace` 
 Pass the witness directory to `canon test` so fixed edge cases replay deterministically before randomized fuzzing starts:
 
 ```bash
-npx @laros/canon test --replay-witnesses tests/witnesses
+canon test --replay-witnesses tests/witnesses
 ```
 
 If the counter adapter still omits `call.args.delta`, witness replay stops on step 0 with `E506` (`Adapter "memory" outcome mismatch on "increment": expected {"action":"increment","result":{"$int":"2"}}, got {"action":"increment","result":{"$int":"0"}}.`).

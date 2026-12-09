@@ -59,7 +59,7 @@ grid decide_refund(plan: Plan, health: AccountHealth) -> RefundDecision
 Check it directly with the CLI:
 
 ```sh
-npx @laros/canon check refund_policy.canon
+canon check refund_policy.canon
 # canon check: 1 file(s) ok
 ```
 

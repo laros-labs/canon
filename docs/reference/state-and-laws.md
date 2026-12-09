@@ -34,7 +34,7 @@ Use `at(snapshot, expr)` to evaluate reads against a named snapshot. In a step l
 
 For adapter-targeted snapshot laws, implement `hydrate` and `project`. Step laws require `hydrate` and can also require `project` when they read post-state. See [Testing and Adapters](../TESTING_AND_ADAPTERS.md).
 
-The `[inductive]` modifier opts into the static Alloy-subset requirements. Canon v0.8.4 checks subset eligibility. The Alloy proof backend is [planned](../ROADMAP.md).
+The `[inductive]` modifier opts into the static Alloy-subset lint. The Alloy proof backend is [planned](../ROADMAP.md).
 
 See [Language Grammar](./grammar.md#state-actions-checks-and-queries).
 

@@ -209,13 +209,13 @@ with (
 
 ## Run the harness
 
-You can run `npx @laros/canon check` directly on the standalone `fixed_window` snippet above and execute the four standalone Python scripts for Bugs 1 to 4 with only `limits` installed. To run the full three-strategy `canon test` suite from a Canon checkout containing the [Python limits harness](../../examples/python-limits/canon.toml), use Node.js 22 or later and Python 3.12 or later:
+You can run `canon check` directly on the standalone `fixed_window` snippet above and execute the four standalone Python scripts for Bugs 1 to 4 with only `limits` installed. To run the full three-strategy `canon test` suite from a Canon checkout containing the [Python limits harness](../../examples/python-limits/canon.toml), use Node.js 22 or later and Python 3.12 or later:
 
 ```bash
 cd examples/python-limits
 python3 -m venv .venv
 .venv/bin/python -m pip install "limits @ git+https://github.com/alisaifee/limits.git@0492c4fb" hypothesis
-npx @laros/canon test
+canon test
 ```
 
 See [Testing and Adapters](../TESTING_AND_ADAPTERS.md) for how Canon compares results and replays witnesses.
