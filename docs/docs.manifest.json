@@ -1,0 +1,34 @@
+{
+  "product": "canon",
+  "home": "overview",
+  "nav": [
+    {
+      "group": "Start Here",
+      "items": [
+        { "page": "overview", "label": "Overview" },
+        { "page": "getting-started", "label": "Getting Started" }
+      ]
+    },
+    {
+      "group": "Core Guides",
+      "items": [
+        { "page": "testing-and-adapters", "label": "Testing & SpecAdapters" },
+        { "page": "task-workflow", "label": "Agent Task Workflow" }
+      ]
+    },
+    {
+      "group": "Reference",
+      "items": [
+        { "page": "specification", "label": "Language & CLI Spec" },
+        { "page": "architecture", "label": "Architecture" },
+        { "page": "roadmap", "label": "Roadmap" }
+      ]
+    },
+    {
+      "group": "Case Studies",
+      "items": [
+        { "page": "case-studies/python-limits", "label": "Python limits (4 Bugs)" }
+      ]
+    }
+  ]
+}
