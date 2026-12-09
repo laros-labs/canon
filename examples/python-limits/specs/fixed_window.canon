@@ -1,0 +1,59 @@
+canon 0.8
+
+area fixed_window
+  owns code "../adapters/"
+  binds adapter memory = "../adapters/limits_adapters.py"::FixedWindowMemoryAdapter
+
+type Cost = Int where self >= 1 and self <= 7
+
+record StatsCheck {
+  remaining: Int
+  reset_in_nonneg: Bool
+}
+
+state {
+  now_ms: Int = 0
+  used: Int = 0
+  has_window: Bool = false
+  window_end_ms: Int = 0
+}
+
+rule is_active() -> Bool
+  because "A fixed window is active only before its end timestamp."
+  = state.has_window and state.now_ms < state.window_end_ms
+
+rule active_used() -> Int
+  because "Used count resets to zero once the window expires."
+  = if is_active() then state.used else 0
+
+action hit(cost: Cost) -> Bool
+  because "Deducts cost from fixed window only if remaining quota allows it."
+{
+  let cur = active_used()
+  let allowed = cur + cost <= 5
+  let active_now = is_active()
+  state.has_window := if allowed and not active_now then true else state.has_window
+  state.window_end_ms := if allowed and not active_now then state.now_ms + 1000 else state.window_end_ms
+  state.used := if allowed then cur + cost else state.used
+  return allowed
+}
+
+action check_test(cost: Cost) -> Bool
+  because "Dry-run test matches whether hit(cost) would succeed without mutating state."
+{
+  return active_used() + cost <= 5
+}
+
+action stats() -> StatsCheck
+  because "Remaining quota matches oracle usage and reset time is not in the past."
+{
+  return StatsCheck { remaining: max(0, 5 - active_used()), reset_in_nonneg: true }
+}
+
+action clear_limit()
+  because "Clears active window usage."
+{
+  state.used := 0
+  state.has_window := false
+  state.window_end_ms := 0
+}

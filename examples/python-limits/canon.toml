@@ -1,0 +1,16 @@
+[project]
+spec_version = "0.8"
+specs_dir = "specs"
+gen_dir = ".canon-gen"
+target = "python"
+
+[targets.python]
+test_runner = "pytest"
+
+[hygiene]
+max_code_lines = 400
+
+[verification]
+fc_runs = 25
+fc_max_steps = 12
+fc_seed = 42

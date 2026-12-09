@@ -122,6 +122,24 @@ function collectSpecifierRewrites(
   return patched;
 }
 
+const activeStageDirs = new Set<string>();
+let exitCleanupRegistered = false;
+
+function registerStageExitCleanup(): void {
+  if (exitCleanupRegistered) return;
+  exitCleanupRegistered = true;
+  process.once('exit', () => {
+    for (const dir of activeStageDirs) {
+      try {
+        rmSync(dir, { recursive: true, force: true });
+      } catch {
+        // Ignore best-effort temp cleanup on process exit
+      }
+    }
+    activeStageDirs.clear();
+  });
+}
+
 async function transpileAndImportWithStage(
   entryAbsPath: string,
   workspaceRoot: string,
@@ -167,12 +185,16 @@ async function transpileAndImportWithStage(
     return outMjs;
   };
 
+  registerStageExitCleanup();
+  mkdirSync(stageDir, { recursive: true });
+  activeStageDirs.add(stageDir);
   try {
-    mkdirSync(stageDir, { recursive: true });
     const entryMjs = stageFile(entryAbsPath, inlineEntryCode);
     return (await import(pathToFileURL(entryMjs).href)) as Record<string, unknown>;
-  } finally {
+  } catch (err) {
+    activeStageDirs.delete(stageDir);
     rmSync(stageDir, { recursive: true, force: true });
+    throw err;
   }
 }
 

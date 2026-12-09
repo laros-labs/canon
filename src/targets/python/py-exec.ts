@@ -55,12 +55,23 @@ export function isPythonTargetId(targetId: string): boolean {
   return targetId === 'python' || targetId === 'py' || targetId === 'py-oracle';
 }
 
+let cachedDefaultPython: string | undefined;
+
+function supportsPython312(bin: string): boolean {
+  const probe = spawnSync(
+    bin,
+    ['-c', 'import sys; raise SystemExit(0 if sys.version_info >= (3, 12) else 1)'],
+    { encoding: 'utf8', timeout: 5000 },
+  );
+  return !probe.error && probe.status === 0;
+}
+
 /**
  * Resolves the Python executable for a workspace:
  * 1. `CANON_PYTHON` env var if non-empty
  * 2. Optional `configuredPython` from `[targets.python].python`
  * 3. Local `.venv` (`bin/python3`, `bin/python`, or `Scripts/python.exe`)
- * 4. `python3` on PATH, falling back to `python`.
+ * 4. First `python3` / `python3.14` / `python3.13` / `python3.12` on PATH (>= 3.12), falling back to `python3`/`python`.
  */
 export function resolvePythonExecutable(workspaceRoot: string, configuredPython?: string): string {
   const envPy = process.env.CANON_PYTHON?.trim();
@@ -78,9 +89,31 @@ export function resolvePythonExecutable(workspaceRoot: string, configuredPython?
     if (existsSync(cand)) return cand;
   }
 
-  const probe = spawnSync('python3', ['--version'], { encoding: 'utf8' });
-  if (!probe.error && probe.status === 0) return 'python3';
-  return 'python';
+  if (cachedDefaultPython !== undefined) return cachedDefaultPython;
+
+  const versionedCandidates = [
+    'python3',
+    'python3.14',
+    'python3.13',
+    'python3.12',
+    '/opt/homebrew/bin/python3.14',
+    '/opt/homebrew/bin/python3.13',
+    '/opt/homebrew/bin/python3.12',
+    '/usr/local/bin/python3.13',
+    '/usr/local/bin/python3.12',
+    'python',
+  ];
+  for (const cand of versionedCandidates) {
+    if (cand.startsWith('/') && !existsSync(cand)) continue;
+    if (supportsPython312(cand)) {
+      cachedDefaultPython = cand;
+      return cand;
+    }
+  }
+
+  const probe = spawnSync('python3', ['--version'], { encoding: 'utf8', timeout: 5000 });
+  cachedDefaultPython = !probe.error && probe.status === 0 ? 'python3' : 'python';
+  return cachedDefaultPython;
 }
 
 /**
@@ -95,8 +128,9 @@ export function runPythonJson<TReq, TRes>(
   configuredPython?: string,
 ): PythonExecResult<TRes> {
   const pyBin = resolvePythonExecutable(workspaceRoot, configuredPython);
-  const proc = spawnSync(pyBin, ['-c', pyScript], {
+  const proc = spawnSync(pyBin, ['-B', '-c', pyScript], {
     cwd: workspaceRoot,
+    env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' },
     input: JSON.stringify(payload),
     encoding: 'utf8',
     maxBuffer: 32 * 1024 * 1024,

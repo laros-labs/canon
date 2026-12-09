@@ -1,9 +1,7 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import {
   checkProgram,
   formatDiagnosticsJson,
-  parseCanonicalTraceJson,
   replayCanonicalTrace,
   type Diagnostic,
   type WitnessFileInput,
@@ -21,41 +19,8 @@ import { loadTargetPlugin, shouldRunTargetAnalysis } from './cmd-check.ts';
 import { withWorkspaceLockSlot } from './lockdir-node.ts';
 import { executePythonAreasTestRun } from './test-python.ts';
 import { loadAndSelectTestSpecs } from './test-selection.ts';
+import { collectWitnessFiles, validateLoadedWitnesses } from './witness-loader.ts';
 import { collectWorkspaceTargetFiles, isPythonTargetId, resolveCliWorkspaceConfig } from './workspace.ts';
-
-function collectWitnessFiles(dirPath: string): { readonly witnesses: WitnessFileInput[] } | { readonly error: string } {
-  if (!existsSync(dirPath)) {
-    return { error: `Witness directory not found: "${dirPath}"` };
-  }
-  let st;
-  try {
-    st = statSync(dirPath);
-  } catch (err) {
-    return { error: `Cannot inspect witness directory "${dirPath}": ${err instanceof Error ? err.message : String(err)}` };
-  }
-  if (!st.isDirectory()) {
-    return { error: `Witness path "${dirPath}" is not a directory` };
-  }
-  const files: string[] = [];
-  const walk = (absDir: string): void => {
-    for (const entry of readdirSync(absDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-      const full = join(absDir, entry.name);
-      if (entry.isDirectory()) walk(full);
-      else if (entry.isFile() && entry.name.endsWith('.json')) files.push(full);
-    }
-  };
-  walk(dirPath);
-  const witnesses: WitnessFileInput[] = [];
-  for (const filePath of files) {
-    try {
-      const text = readFileSync(filePath, 'utf8');
-      witnesses.push({ path: filePath, trace: parseCanonicalTraceJson(text, filePath) });
-    } catch (err) {
-      return { error: err instanceof Error ? err.message : String(err) };
-    }
-  }
-  return { witnesses };
-}
 
 export interface CanonTestAreaRunnerHooks {
   readonly runAreaLaws?: (ctx: AreaRunnerContext) => Promise<SuiteRunSummary>;
@@ -151,8 +116,10 @@ export async function runTest(
   }
 
   let witnesses: readonly WitnessFileInput[] = [];
+  let replayWitnessDir: string | undefined;
   if (typeof parsed.values['replay-witnesses'] === 'string') {
     const witnessDir = resolve(cwd, parsed.values['replay-witnesses']);
+    replayWitnessDir = witnessDir;
     const loadedWitnesses = collectWitnessFiles(witnessDir);
     if ('error' in loadedWitnesses) {
       console.error(`canon test: ${loadedWitnesses.error}`);
@@ -223,6 +190,16 @@ export async function runTest(
     return 1;
   }
 
+  if (replayWitnessDir !== undefined) {
+    const witnessAreaDiags = validateLoadedWitnesses(witnesses, checkRes.program, activeAreaNames, replayWitnessDir);
+    if (witnessAreaDiags.length > 0) {
+      allDiags.push(...witnessAreaDiags);
+      if (json) console.log(formatDiagnosticsJson(allDiags));
+      else console.error(formatCliDiagnosticsHuman(allDiags, contents));
+      return 1;
+    }
+  }
+
   if (selectedAdapters.length > 0) {
     const knownAdapterIds = new Set<string>();
     for (const area of checkRes.program.areaOrder) {
@@ -270,6 +247,7 @@ export async function runTest(
             ...(cliRuns !== undefined ? { cliRuns } : {}),
             ...(cliSeed !== undefined ? { cliSeed } : {}),
             ...(draft ? { draft: true } : {}),
+            ...(concurrency ? { concurrency: true } : {}),
             witnesses,
             allDiags,
             crashes,
@@ -322,9 +300,11 @@ export async function runTest(
 
           for (const w of witnesses) {
             if (w.trace.area !== area.areaName) continue;
+            totalRuns++;
             const repOracle = await replayCanonicalTrace({ trace: w.trace, filePath: w.path, area, oracle });
             allDiags.push(...repOracle.diagnostics);
             for (const b of loadedAdapters.adapters) {
+              totalRuns++;
               const repAdapter = await replayCanonicalTrace({
                 trace: w.trace,
                 filePath: w.path,

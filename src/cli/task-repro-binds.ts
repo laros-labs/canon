@@ -61,7 +61,20 @@ export async function verifyBindsReproEntries(params: {
     resolvedW411ByArea,
   } = params;
   const hasBindsOrSpec = contract.repro.some((r) => r.target.kind === 'binds' || r.target.kind === 'spec');
-  if (!hasBindsOrSpec || isPythonTargetId(config.project.target)) return [];
+  if (!hasBindsOrSpec) return [];
+
+  if (isPythonTargetId(config.project.target)) {
+    const { verifyPythonBindsReproEntries } = await import('../targets/python/task-repro.ts');
+    return verifyPythonBindsReproEntries({
+      ...params,
+      isBindsCandidate: isBindsReproCandidate,
+      ensureBaseWorktree: ensureCachedBaseWorktree,
+    });
+  }
+  if (config.project.target !== 'typescript' && config.project.target !== 'ts' && config.project.target !== 'ts-oracle') {
+    const first = contract.repro.find((r) => r.target.kind === 'binds' || r.target.kind === 'spec')!;
+    return [makeDiagnostic('E703', taskFile, first.span, `Unknown target plugin "${config.project.target}" for binds repro verification.`)];
+  }
 
   const { exampleUsesBoundSchema, loadBoundExternalFns, resolveTsTargetConfig, validateExampleBoundSchemas } = await import('../targets/ts/index.ts');
   void resolveTsTargetConfig(config);

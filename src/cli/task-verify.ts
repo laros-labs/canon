@@ -4,6 +4,7 @@ import {
   collectCitedDecisions,
   collectTaskDomainTypes,
   collectTaskReferencedAreas,
+  makeDiagnostic,
   resolveTaskContract,
   resolveTaskVerifyAreas,
   verifyMustReuseCalls,
@@ -86,6 +87,7 @@ async function runVerifyAreasTests(
         outGenDir,
         selectedAdapters: [],
         ...(session.draft ? { draft: true } : {}),
+        ...(contract.verify.concurrency ? { concurrency: true } : {}),
         allDiags: diags,
         crashes,
         onResolvedW411(areaName, resolved) {
@@ -183,6 +185,13 @@ export async function executeTaskVerify(session: LoadedTaskSession): Promise<{
   const diags: Diagnostic[] = [];
   const resolvedW411ByArea = new Map<string, Set<string>>();
 
+  // 0. Fail closed on unknown/misconfigured target plugin before running stages
+  const loadedTarget = await loadTargetPlugin(config.project.target, config);
+  if (!loadedTarget.ok) {
+    diags.push(makeDiagnostic('E703', taskRelPath, contract.span, loadedTarget.error));
+    return { diagnostics: diags, crashes: [], verifiedAreas: [], testsRun: 0, exitCode: 2 };
+  }
+
   // 1. Resolve task contract against HEAD & base
   diags.push(...resolveTaskContract(contract, headChecked.program, baseChecked.program, config, taskRelPath));
 
@@ -247,13 +256,10 @@ export async function executeTaskVerify(session: LoadedTaskSession): Promise<{
   }
   stripResolvedW411(diags, resolvedW411ByArea);
   if (shouldRunTargetAnalysis(session.hasConfigFile, headChecked.program)) {
-    const loaded = await loadTargetPlugin(config.project.target, config);
-    if (loaded.ok) {
-      const targetFiles = collectWorkspaceTargetFiles(workspaceRoot, config.project.gen_dir, config.project.target);
-      const tCtx = { program: headChecked.program, config, workspaceRoot, files: targetFiles };
-      if (loaded.plugin.analyzeBoundaries) diags.push(...loaded.plugin.analyzeBoundaries(tCtx));
-      if (loaded.plugin.analyzeHygiene) diags.push(...loaded.plugin.analyzeHygiene(tCtx));
-    }
+    const targetFiles = collectWorkspaceTargetFiles(workspaceRoot, config.project.gen_dir, config.project.target);
+    const tCtx = { program: headChecked.program, config, workspaceRoot, files: targetFiles };
+    if (loadedTarget.plugin.analyzeBoundaries) diags.push(...loadedTarget.plugin.analyzeBoundaries(tCtx));
+    if (loadedTarget.plugin.analyzeHygiene) diags.push(...loadedTarget.plugin.analyzeHygiene(tCtx));
   }
   let govFailed = false;
   if (config.governance.enabled && config.governance.verify_cmd !== undefined) {

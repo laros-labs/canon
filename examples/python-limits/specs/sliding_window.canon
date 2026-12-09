@@ -1,0 +1,53 @@
+canon 0.8
+
+area sliding_window
+  owns code "../adapters/"
+  binds adapter memory = "../adapters/limits_adapters.py"::SlidingWindowMemoryAdapter
+
+type Cost = Int where self >= 1 and self <= 5
+
+type ClockDelta = Int where self >= 1 and self <= 2500
+
+record StatsInvariant {
+  reset_consistent: Bool
+  nonneg_remaining: Bool
+}
+
+state {
+  now_ms: Int = 0
+  cur_count: Int = 0
+  cur_bucket: Int = 0
+}
+
+rule effective_count() -> Int
+  because "Within a single aligned bucket, usage equals current-bucket count; after >= 1s idle across buckets usage drops to zero."
+  = if (state.now_ms div 1000) == state.cur_bucket then state.cur_count else 0
+
+action hit(cost: Cost) -> Bool
+  because "Consumes cost inside 1000ms bucket if count stays <= 5."
+{
+  let bucket = state.now_ms div 1000
+  let used = if bucket == state.cur_bucket then state.cur_count else 0
+  let allowed = used + cost <= 5
+  state.cur_bucket := if allowed then bucket else state.cur_bucket
+  state.cur_count := if allowed then used + cost else state.cur_count
+  return allowed
+}
+
+action advance_clock(dt_ms: ClockDelta)
+  because "Advances virtual clock by dt_ms milliseconds."
+{
+  state.now_ms := state.now_ms + dt_ms
+}
+
+action stats_invariant() -> StatsInvariant
+  because "When remaining quota is zero, reset_time must be strictly in the future (reset_time > now)."
+{
+  return StatsInvariant { reset_consistent: true, nonneg_remaining: true }
+}
+
+action clear_limit()
+  because "Resets sliding-window counter."
+{
+  state.cur_count := 0
+}

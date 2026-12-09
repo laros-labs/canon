@@ -10,6 +10,8 @@ Checking upstream's hand-written pytest suite also revealed *why* the cross-back
 
 ## How Canon Tested It
 
+> **Runnable reproduction:** All three specs and Python `SpecAdapter`s are checked into [`examples/python-limits/`](../../examples/python-limits) (`canon check --config examples/python-limits/canon.toml` and `canon test --config examples/python-limits/canon.toml --area fixed_window|moving_window|sliding_window`).
+
 Each strategy was modeled from its docstrings and `doc/source/strategies.rst` as an integer-millisecond `.canon` spec paired with a thin Python `SpecAdapter` wrapping untouched `limits` over a deterministic clock.
 
 Excerpt from `specs/fixed_window.canon` (limit `5` per `1000ms`):

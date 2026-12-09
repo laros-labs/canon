@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [0.8.4] - 2026-12-09
 
+### Fixed
+- **Python verification soundness & parity (`@laros/canon/targets/python`, `src/cli/`)**:
+  - Enforced unbound `[reachable]` state exploration (with trace shrinking on `E506`) and genuine non-initial `[any]` world synthesis (`sample_valid_world`, `arb_valid_world`, plus adapter `hydrate`/`project` `[any]` checks).
+  - Enforced strict wire type validation in `_from_wire`, `_outcomes_equal`, `_query_outcomes_equal`, and `_proj_equal` so coerced types (`10.9` for `Int`, `bool` for `Int`, wrong record/union/tuple shapes) fail loudly (`E506`/`E502`).
+  - Wired fail-closed `canon task verify` target plugin checks (`E703`) and full Python red-to-green `repro` verification for both `on adapter` and `on binds` (`binds fn` + Pydantic `binds schema`).
+  - Bypassed stale `.pyc` bytecode caches via `SourceFileLoader.get_code` (`-B`, `PYTHONDONTWRITEBYTECODE=1`) across same-second/same-size Python edits, shared a single persistent asyncio event loop across async adapter lifecycles, enabled joint multi-variable quantifier sampling (`O(num_runs)`), added live `query` probes + Python 2-way `--concurrency` linearizability (`E506`/`E510`), hardened `--replay-witnesses` custom `initialState` hydration & unknown-area errors (`E506`), and kept staged TypeScript adapter modules alive until process exit so lazy dynamic imports work under Node 22+.
+
+### Added
+- **Runnable `limits` case-study harness ([`examples/python-limits/`](examples/python-limits)) & CI Python provisioning**: added complete `fixed_window`, `moving_window`, and `sliding_window` specs + virtual-clock adapters alongside Python 3.12 + `hypothesis`/`pydantic`/`limits` setup in CI and release workflows.
+
 ### Changed
 - **Unified `canon 0.8` specification header**: Bumped `.canon` source headers and default `project.spec_version` from `0.6` to `0.8` across the parser, config defaults, self-dogfooded specs, and examples so pre-`1.0` `.canon` and `.task.canon` contracts align on `0.8`.
 - **Documentation & Marketing Pass**: Split monolithic `DESIGN.md` into [`docs/SPECIFICATION.md`](docs/SPECIFICATION.md), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/ROADMAP.md`](docs/ROADMAP.md), and [`docs/case-studies/python-limits.md`](docs/case-studies/python-limits.md); refreshed `README.md` with **Canon, by Laros Systems** branding, etymology epigraph, comparison matrix, `alisaifee/limits` differential bug-hunt proof, progressive TypeScript and Python binding examples, and scannable CLI/`canon.toml` tables.

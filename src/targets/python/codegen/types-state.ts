@@ -120,7 +120,7 @@ function compilePyAtomDefaultField(t: SemType, ctx: PyCompileContext, idxExpr: s
     case 'bool': return `(((${idxExpr}) % 2) == 1)`;
     case 'int': case 'timestamp': case 'duration': return '0';
     case 'string': return '""';
-    case 'opaque': return JSON.stringify(`${u.name}#0`);
+    case 'opaque': return JSON.stringify(`${u.name}#1`);
     case 'tuple': return pyTuple(u.elems.map((e) => compilePyAtomDefaultField(e, ctx, idxExpr, atomsDict)));
     case 'enum': case 'lattice': case 'subset': {
       const pyName = ctx.pyNameByKey.get(pyTypeKey(u.area, u.name)) ?? pyIdent(u.name);
@@ -233,12 +233,12 @@ function emitAreaAtomAndStateInit(
 ): void {
   lines.push(`    ${prefix}atoms: dict[str, tuple[EntityHandle, ...]] = {}\n    ${prefix}atom_fields: dict[str, dict[EntityHandle, Any]] = {}`);
   lines.push(`    ${prefix}entities: dict[str, dict[EntityHandle, Any]] = {${localEntities.map((e) => `${JSON.stringify(e.name)}: {}`).join(', ')}}`);
-  lines.push(`    ${prefix}next_id: dict[str, int] = {${localEntities.map((e) => `${JSON.stringify(e.name)}: 0`).join(', ')}}\n    ${prefix}bounds: dict[str, int] = {}`);
+  lines.push(`    ${prefix}next_id: dict[str, int] = {${localEntities.map((e) => `${JSON.stringify(e.name)}: 1`).join(', ')}}\n    ${prefix}bounds: dict[str, int] = {}`);
   for (const a of localAtoms) {
     const k = JSON.stringify(a.name);
     lines.push(`    _raw_a = atom_init.get(${k}) if isinstance(atom_init, dict) else None`);
     lines.push(`    if isinstance(_raw_a, (list, tuple)): ${prefix}atoms[${k}] = tuple(_raw_a); ${prefix}bounds[${k}] = len(${prefix}atoms[${k}])`);
-    lines.push(`    else: _b = max(1, _raw_a) if isinstance(_raw_a, int) and not isinstance(_raw_a, bool) else ${a.bound}; ${prefix}atoms[${k}] = tuple(f'${a.name}#{_i}' for _i in range(_b)); ${prefix}bounds[${k}] = _b`);
+    lines.push(`    else: _b = max(1, _raw_a) if isinstance(_raw_a, int) and not isinstance(_raw_a, bool) else ${a.bound}; ${prefix}atoms[${k}] = tuple(f'${a.name}#{_i}' for _i in range(1, _b + 1)); ${prefix}bounds[${k}] = _b`);
   }
   for (const e of localEntities) {
     const k = JSON.stringify(e.name);

@@ -37,3 +37,9 @@ export * from './adapter-step.ts';
 export * from './lockdir.ts';
 export * from './runtime/witness-replay.ts';
 export { canonValueEquals, compareCanonValues } from './eval/values.ts';
+export {
+  collectBoundSchemaTargets,
+  collectExampleBoundSchemaItems,
+  exampleUsesBoundSchema,
+  type BoundSchemaTarget,
+} from './runtime/schema-collect.ts';

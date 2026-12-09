@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { findMultiCreateAction } from '../../core/adapter-step.ts';
 import type { CanonConfig } from '../../core/config.ts';
 import { extractRawCodecOpts, mergeCodecOptions, parseAstCodecOpts, type CodecOptions } from '../../core/config-codec.ts';
 import { makeDiagnostic, makeSpan, type Diagnostic, type DiagnosticCode, type Position, type Span } from '../../core/diagnostics.ts';
@@ -16,6 +17,8 @@ import { pyIdent, pyModuleName } from './codegen/context.ts';
 import { resolvePythonTargetConfig, runPythonJson } from './py-exec.ts';
 import { PY_RUNNER_ADAPTER_SCRIPT } from './py-runner-adapter.ts';
 import { PY_RUNNER_CORE_SCRIPT } from './py-runner-core.ts';
+import { PY_RUNNER_EXTRA_SCRIPT } from './py-runner-extra.ts';
+import { PY_RUNNER_WITNESS_SCRIPT } from './py-runner-witness.ts';
 
 export interface PythonAreaTestSummary {
   readonly diagnostics: readonly Diagnostic[];
@@ -47,6 +50,17 @@ function serializeSemType(t: SemType, seen: Set<SemType> = new Set()): Record<st
     const n = t as { readonly area?: string; readonly name?: string };
     return { kind: 'ref', ...(n.area !== undefined ? { area: n.area } : {}), ...(n.name !== undefined ? { name: n.name } : {}) };
   }
+  if (t.kind === 'refined_alias') {
+    const next = new Set(seen);
+    next.add(t);
+    return {
+      kind: 'refined_alias',
+      area: t.area,
+      name: t.name,
+      pyName: pyIdent(t.name),
+      base: serializeSemType(t.base, next),
+    };
+  }
   const u = unwrapType(t);
   const pyName = 'name' in u && typeof u.name === 'string' ? pyIdent(u.name) : undefined;
   const next = new Set(seen);
@@ -76,6 +90,32 @@ function serializeSemType(t: SemType, seen: Set<SemType> = new Set()): Record<st
     }
     default: return { ...u, ...(pyName !== undefined ? { pyName } : {}) } as Record<string, unknown>;
   }
+}
+
+function serializeAreaPoolSchemas(targetArea: AreaEnv): {
+  readonly stateFieldTypes: Readonly<Record<string, unknown>>;
+  readonly entityFieldTypes: Readonly<Record<string, unknown>>;
+  readonly atomFieldTypes: Readonly<Record<string, unknown>>;
+} {
+  const stateFieldTypes: Record<string, unknown> = {};
+  const entityFieldTypes: Record<string, unknown> = {};
+  const atomFieldTypes: Record<string, unknown> = {};
+  for (const [fn, sf] of targetArea.stateFields) {
+    stateFieldTypes[fn] = serializeSemType(sf.type);
+  }
+  for (const [tn, entry] of targetArea.types) {
+    const u = unwrapType(entry.semType);
+    if (u.kind === 'entity') {
+      const fields: Record<string, unknown> = {};
+      for (const [fn, fi] of u.fields) fields[fn] = serializeSemType(fi.type);
+      entityFieldTypes[tn] = { kind: 'record', name: `${tn}_Fields`, pyName: `${pyIdent(tn)}_Fields`, fields };
+    } else if (u.kind === 'atom') {
+      const fields: Record<string, unknown> = {};
+      for (const [fn, ft] of u.fields) fields[fn] = serializeSemType(ft);
+      atomFieldTypes[tn] = { kind: 'record', name: `${tn}_Fields`, pyName: `${pyIdent(tn)}_Fields`, fields };
+    }
+  }
+  return { stateFieldTypes, entityFieldTypes, atomFieldTypes };
 }
 
 function serializeIrValue(val: unknown): unknown {
@@ -130,11 +170,16 @@ export async function runPythonAreaTests(params: {
   readonly cliRuns?: number;
   readonly cliSeed?: number;
   readonly draft?: boolean;
+  readonly concurrency?: boolean;
   readonly witnesses?: readonly WitnessFileInput[];
+  readonly onlyWitnesses?: boolean;
+  readonly onlyExampleName?: string;
+  readonly schemaReproSamples?: readonly Record<string, unknown>[];
 }): Promise<PythonAreaTestSummary> {
   const {
     area, program, config, workspaceRoot, outGenDir, oracleCode, oracleFileName,
-    selectedAdapterIds, cliRuns, cliSeed, draft, witnesses = [],
+    selectedAdapterIds, cliRuns, cliSeed, draft, concurrency, witnesses = [],
+    onlyWitnesses, onlyExampleName, schemaReproSamples,
   } = params;
 
   mkdirSync(outGenDir, { recursive: true });
@@ -198,10 +243,25 @@ export async function runPythonAreaTests(params: {
     }),
   );
 
+  const areaSchemas = serializeAreaPoolSchemas(area);
+  const importedSchemas: Record<string, unknown> = {};
+  for (const depName of area.transitiveReadsAreas) {
+    const depArea = program.areas.get(depName);
+    if (depArea !== undefined) importedSchemas[depName] = serializeAreaPoolSchemas(depArea);
+  }
+  const lawSpans: Record<string, Span> = {};
+  for (const l of irArea.laws) lawSpans[l.name] = l.span;
+  for (const inv of irArea.invariants) lawSpans[inv.name] = inv.span;
+  const multiCreate = findMultiCreateAction(area, program);
+
   const payload = {
     workspaceRoot, outGenDir,
     oracleModuleName: oracleFileName.endsWith('.py') ? oracleFileName.slice(0, -3) : pyModuleName(area.areaName),
-    areaName: area.areaName, specFile: area.file, areaSpan: area.header.span, draft: Boolean(draft), codec: areaCodec,
+    areaName: area.areaName, specFile: area.file, areaSpan: area.header.span, draft: Boolean(draft), concurrency: Boolean(concurrency),
+    onlyWitnesses: Boolean(onlyWitnesses),
+    ...(onlyExampleName !== undefined ? { onlyExampleName } : {}),
+    ...(schemaReproSamples !== undefined ? { schemaReproSamples } : {}),
+    codec: areaCodec,
     verification: {
       fc_runs: cliRuns ?? config.verification.fc_runs,
       fc_seed: cliSeed ?? config.verification.fc_seed ?? 42,
@@ -209,9 +269,19 @@ export async function runPythonAreaTests(params: {
       adapters: config.verification.adapters,
     },
     schemas, bindsFns, adapters, externalExamples, exampleTraces,
+    lawSpans,
+    hasUnboundReachableLaws: irArea.laws.some((l) => l.mode === 'reachable' && l.adapters.length === 0) || irArea.invariants.length > 0,
+    anyLawsMeta: irArea.laws.filter((l) => l.mode === 'any').map((l) => ({ name: l.name, adapters: [...l.adapters] })),
+    multiCreateAction: multiCreate?.actionName ?? null,
+    ...areaSchemas,
+    importedSchemas,
     actionArgTypes: Object.fromEntries(irArea.actions.map((a) => [a.name, a.params.map((p) => [p.name, serializeSemType(p.type)])])),
     actionResultTypes: Object.fromEntries(irArea.actions.map((a) => [
       a.name, serializeSemType(a.errorType.kind !== 'never' ? { kind: 'result', ok: a.returnType, err: a.errorType } : a.returnType),
+    ])),
+    queryArgTypes: Object.fromEntries(irArea.queries.map((q) => [q.name, q.params.map((p) => [p.name, serializeSemType(p.type)])])),
+    queryResultTypes: Object.fromEntries(irArea.queries.map((q) => [
+      q.name, serializeSemType(q.errorType.kind !== 'never' ? { kind: 'result', ok: q.returnType, err: q.errorType } : q.returnType),
     ])),
     witnesses: witnesses.filter((w) => w.trace.area === area.areaName).map((w) => ({ path: w.path, trace: serializeIrValue(w.trace) })),
   };
@@ -219,7 +289,7 @@ export async function runPythonAreaTests(params: {
   const pyBin = resolvePythonTargetConfig(config).python;
   const res = runPythonJson<typeof payload, PyRunnerResponse>(
     workspaceRoot,
-    `${PY_RUNNER_CORE_SCRIPT}\n${PY_RUNNER_ADAPTER_SCRIPT}`,
+    `${PY_RUNNER_CORE_SCRIPT}\n${PY_RUNNER_ADAPTER_SCRIPT}\n${PY_RUNNER_WITNESS_SCRIPT}\n${PY_RUNNER_EXTRA_SCRIPT}`,
     payload,
     120_000,
     pyBin,

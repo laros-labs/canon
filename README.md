@@ -76,7 +76,7 @@ specs/moving_window.canon:4:3: error E506: Run 5 step 10: Adapter 'memory' outco
 - **Why unit tests missed it:** Upstream's `test_fixed_window_multiple_cost` asserted `assert not limiter.hit(limit, "k2", cost=6)` and stopped one line short — missing that rejected `cost > 1` hits unconditionally call `incr()` and silently drain the caller's quota across Memory, Redis, Memcached, and MongoDB.
 - **Why moving-window tests missed it:** After a window expires idle, `events[oldest - 1]` wraps to `events[-1]` in Python and returns a `reset_time` in the past; at the exact reset boundary, `test()` returns `True` while `hit()` returns `False`.
 
-[Read the full `limits` case study & standalone Python reproductions →](https://github.com/laros-labs/canon/blob/main/docs/case-studies/python-limits.md)
+[Read the full `limits` case study & standalone Python reproductions →](https://github.com/laros-labs/canon/blob/main/docs/case-studies/python-limits.md) · [Run the full `limits` spec + adapter harness →](https://github.com/laros-labs/canon/tree/main/examples/python-limits)
 
 ---
 

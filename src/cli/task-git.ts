@@ -12,14 +12,7 @@ import {
   type TaskContractFile,
 } from '../core/index.ts';
 import { toPosixPath } from '../core/paths.ts';
-import {
-  discoverCanonFiles,
-  isPythonTargetId,
-  readChangedTargetFiles,
-  readGitCanonSpecs,
-  resolveGitTopLevel,
-  runGit,
-} from './workspace.ts';
+import { isPythonTargetId, discoverCanonFiles, readChangedTargetFiles, readGitCanonSpecs, resolveGitTopLevel, runGit } from './workspace.ts';
 
 export interface TaskGitSnapshot {
   readonly repoRoot: string;
@@ -122,20 +115,22 @@ export function ensureCachedBaseWorktree(
   }
   const relWs = relative(repoRoot, workspaceRoot);
   const baseWorkspaceRoot = relWs === '' || relWs === '.' ? worktreeDir : resolve(worktreeDir, relWs);
-  const linkNm = (srcDir: string, dstDir: string): void => {
-    const srcNm = resolve(srcDir, 'node_modules');
-    const dstNm = join(dstDir, 'node_modules');
-    if (existsSync(srcNm) && existsSync(dstDir) && !existsSync(dstNm)) {
-      try {
-        symlinkSync(srcNm, dstNm, 'dir');
-      } catch {
-        // Ignore concurrent symlink race
+  const linkEnvDir = (srcDir: string, dstDir: string): void => {
+    for (const sub of ['node_modules', '.venv'] as const) {
+      const srcPath = resolve(srcDir, sub);
+      const dstPath = join(dstDir, sub);
+      if (existsSync(srcPath) && existsSync(dstDir) && !existsSync(dstPath)) {
+        try {
+          symlinkSync(srcPath, dstPath, 'dir');
+        } catch {
+          // Ignore concurrent symlink race
+        }
       }
     }
   };
-  linkNm(repoRoot, worktreeDir);
+  linkEnvDir(repoRoot, worktreeDir);
   if (baseWorkspaceRoot !== worktreeDir) {
-    linkNm(workspaceRoot, baseWorkspaceRoot);
+    linkEnvDir(workspaceRoot, baseWorkspaceRoot);
   }
   return { ok: true, worktreeDir, baseWorkspaceRoot };
 }
@@ -154,7 +149,15 @@ export async function verifyAdapterReproEntries(params: {
 }): Promise<readonly Diagnostic[]> {
   const { contract, headProgram, baseProgram, config, workspaceRoot, repoRoot, baseSha, taskFile, draft } = params;
   const adapterEntries = contract.repro.filter((r) => r.target.kind === 'adapter');
-  if (adapterEntries.length === 0 || isPythonTargetId(config.project.target)) return [];
+  if (adapterEntries.length === 0) return [];
+
+  if (isPythonTargetId(config.project.target)) {
+    const { verifyPythonAdapterReproEntries } = await import('../targets/python/task-repro.ts');
+    return verifyPythonAdapterReproEntries({ ...params, ensureBaseWorktree: ensureCachedBaseWorktree });
+  }
+  if (config.project.target !== 'typescript' && config.project.target !== 'ts' && config.project.target !== 'ts-oracle') {
+    return [makeDiagnostic('E703', taskFile, adapterEntries[0]!.span, `Unknown target plugin "${config.project.target}" for adapter repro verification.`)];
+  }
 
   const { loadAreaBoundAdapters, resolveTsTargetConfig, writeAndLoadAreaOracle } = await import('../targets/ts/index.ts');
   const tsConfigPath = resolveTsTargetConfig(config).tsconfig;

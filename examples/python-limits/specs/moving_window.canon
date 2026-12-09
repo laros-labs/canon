@@ -1,0 +1,72 @@
+canon 0.8
+
+area moving_window
+  owns code "../adapters/"
+  binds adapter memory = "../adapters/limits_adapters.py"::MovingWindowMemoryAdapter
+
+type Cost = Int where self >= 1 and self <= 5
+
+type ClockDelta = Int where self >= 1 and self <= 2500
+
+record HitEntry {
+  at_ms: Int
+  cost: Int
+}
+
+record StatsCheck {
+  remaining: Int
+  reset_in_nonneg: Bool
+}
+
+state {
+  now_ms: Int = 0
+  entries: List<HitEntry> = []
+}
+
+rule live_entries() -> List<HitEntry>
+  because "Moving window of 1000ms retains entries strictly newer than now_ms - 1000ms."
+  = [e for e in state.entries where e.at_ms > state.now_ms - 1000]
+
+rule active_used() -> Int
+  because "Used quota equals total cost across live window entries."
+  = sum([e.cost for e in live_entries()])
+
+action hit(cost: Cost) -> Bool
+  because "Consumes cost only if active moving-window usage remains <= 4."
+{
+  let cur_entries = live_entries()
+  let used = sum([e.cost for e in cur_entries])
+  let allowed = used + cost <= 4
+  state.entries := if allowed then concat(cur_entries, [HitEntry { at_ms: state.now_ms, cost: cost }]) else cur_entries
+  return allowed
+}
+
+action check_test(cost: Cost) -> Bool
+  because "Dry-run test matches whether hit(cost) would succeed in the same window state."
+{
+  return active_used() + cost <= 4
+}
+
+action advance_1s()
+  because "Advances virtual clock by the exact 1000ms window duration."
+{
+  state.now_ms := state.now_ms + 1000
+}
+
+action advance_clock(dt_ms: ClockDelta)
+  because "Advances virtual clock by dt_ms milliseconds."
+{
+  state.now_ms := state.now_ms + dt_ms
+}
+
+action stats() -> StatsCheck
+  because "Remaining capacity matches live entries and reset_time is never before now."
+{
+  return StatsCheck { remaining: max(0, 4 - active_used()), reset_in_nonneg: true }
+}
+
+action clear_limit()
+  because "Clears moving-window hit history."
+{
+  state.entries := []
+}
