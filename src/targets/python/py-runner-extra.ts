@@ -123,7 +123,7 @@ def _collect_reachable_states(om, payload: dict, runs: int, max_steps: int, seed
             except Exception: break
     return states
 
-def _run_laws(om, payload: dict, hits: dict, diags: list) -> tuple[int, list]:
+def _run_laws(om, payload: dict, hits: dict, diags: list, stats: dict | None = None) -> tuple[int, list]:
     area, sf, span, ver = payload["areaName"], payload["specFile"], payload["areaSpan"], payload["verification"]
     fc_runs, max_steps, seed, l_spans = int(ver["fc_runs"]), int(ver["fc_max_steps"]), int(ver["fc_seed"]), (payload.get("lawSpans") or {})
     ran, opts = 0, {"seed": seed, "num_runs": fc_runs, "hits": hits}
@@ -133,9 +133,12 @@ def _run_laws(om, payload: dict, hits: dict, diags: list) -> tuple[int, list]:
             ln = _get(fail, "law", default="pure")
             diags.append(_diag("E506", sf, l_spans.get(ln, span), f"Pure law '{ln}' failed: {_to_json_safe(_get(fail, 'witness', default={}))}", area))
     any_states = _collect_reachable_states(om, payload, fc_runs, max_steps, seed)
-    if callable(any_fn := getattr(om, "check_any_laws", None)):
+    if stats is not None: stats["states_evaluated"] = stats.get("states_evaluated", 0) + len(any_states)
+    any_meta = payload.get("anyLawsMeta") or []
+    oracle_only_laws = [l["name"] for l in any_meta if not l.get("adapters")]
+    if callable(any_fn := getattr(om, "check_any_laws", None)) and oracle_only_laws:
         ran += 1
-        if (fail := _call_law_fn(any_fn, any_states, opts=opts)) is not None:
+        if (fail := _call_law_fn(any_fn, any_states, opts={**opts, "only_laws": oracle_only_laws})) is not None:
             ln = _get(fail, "law", default="any")
             diags.append(_diag("E506", sf, l_spans.get(ln, span), f"Any-state law '{ln}' failed: {_to_json_safe(_get(fail, 'witness', default={}))}", area))
     for cl in (getattr(om, "CONDITIONAL_LAWS", ()) or ()):
@@ -160,7 +163,7 @@ def _run_unbound_reachable_laws(om, payload: dict, hits: dict, diags: list) -> i
     rng, ran, traces, lcg = random.Random(seed), 0, (payload.get("exampleTraces") or []), getattr(om, "_LcgRng", None)
     for r in range(runs):
         ran += 1
-        s0 = om.create_initial_state() if r == 0 else (om.sample_valid_world(lcg(seed + r * 97)) if callable(getattr(om, "sample_valid_world", None)) and lcg else om.create_initial_state())
+        s0 = om.sample_initial_state(lcg(seed + r * 97)) if (callable(getattr(om, "sample_initial_state", None)) and lcg) else om.create_initial_state()
         mem, cur, raw_calls = om.init_law_memory(s0), s0, []
         if (f0 := om.check_initial_laws(s0, mem, {"hits": hits})) is not None:
             ln = _get(f0, "law")
@@ -191,108 +194,93 @@ def _run_unbound_reachable_laws(om, payload: dict, hits: dict, diags: list) -> i
             ln = _get(cl, "name"); diags.append(_diag("W406", sf, l_spans.get(ln, span), f"Conditional law '{ln}' (reachable) had 0 hits across {runs} oracle runs.", area))
     return ran
 
-def _run_adapter_any_laws(om, ad_cfgs: list, any_states: list, payload: dict, hits: dict, diags: list) -> int:
+def _run_adapter_any_laws(om, ad_cfgs: list, any_states: list, payload: dict, hits: dict, diags: list, stats: dict | None = None) -> int:
     any_meta = payload.get("anyLawsMeta") or []
     if not ad_cfgs or not any_meta or not callable(getattr(om, "check_any_laws", None)): return 0
-    area, sf, ws, codec, l_spans = payload["areaName"], payload["specFile"], payload["workspaceRoot"], payload["codec"], (payload.get("lawSpans") or {})
-    ran = 0
+    area, sf, ws, codec, ver, l_spans = payload["areaName"], payload["specFile"], payload["workspaceRoot"], payload["codec"], payload["verification"], (payload.get("lawSpans") or {})
+    fc_runs, seed, q_rt, ran = int(ver["fc_runs"]), int(ver["fc_seed"]), (payload.get("queryResultTypes") or {}), 0
     for ad_cfg in ad_cfgs:
         ad_name = ad_cfg["name"]
         matching = [l for l in any_meta if not l["adapters"] or ad_name in l["adapters"]]
         if not matching: continue
         try: ad = _AdapterProxy(_load_python_symbol(ws, sf, ad_cfg["modulePath"], ad_cfg["exportName"]), ad_name)
         except _RunnerDiagError: continue
-        if not callable(ad.hydrate) or not callable(ad.project):
-            for l in matching:
-                if ad_name in l["adapters"]: diags.append(_diag("E510", sf, l_spans.get(l["name"], ad_cfg["span"]), f"Law '{l['name']}' targets adapter '{ad.name}', which is missing hydrate() or project().", area))
-            continue
-        proj_states = []
-        try:
-            for st_obj in any_states[:min(len(any_states), 12)]:
-                ran += 1; handles, driver, active = HandleTable(), None, False
+        non_step = [l for l in matching if not l.get("hasStepQuantifier")]
+        step_laws = [l for l in matching if l.get("hasStepQuantifier")]
+        if non_step:
+            if not callable(ad.hydrate) or not callable(ad.project):
+                for l in non_step:
+                    if ad_name in l["adapters"]: diags.append(_diag("E510", sf, l_spans.get(l["name"], ad_cfg["span"]), f"Law '{l['name']}' targets adapter '{ad.name}', which is missing hydrate() or project().", area))
+            else:
+                proj_states = []
                 try:
-                    driver = _invoke_maybe_async(ad.hydrate, st_obj, handles.create_init_handles(st_obj)); handles.finalize_hydrate(st_obj); active = True
-                    proj = _invoke_maybe_async(ad.project, driver, handles.as_query_handles())
-                    if not _proj_equal(om, proj, st_obj, payload, codec):
-                        raise _RunnerDiagError("E506", f"Adapter '{ad.name}' hydrate/project round-trip mismatch.")
-                    proj_states.append(st_obj)
-                finally:
-                    if active and callable(ad.teardown):
-                        try: _invoke_maybe_async(ad.teardown, driver)
-                        except Exception: pass
-            if (fail := om.check_any_laws(proj_states, {"adapter": ad.name, "hits": hits})) is not None:
-                ln = _get(fail, "law", default="any")
-                diags.append(_diag("E506", sf, l_spans.get(ln, ad_cfg["span"]), f"Any-state law '{ln}' failed on adapter '{ad.name}': {_to_json_safe(_get(fail, 'witness', default={}))}", area))
-        except _RunnerDiagError as err: diags.append(_diag(err.code, sf, ad_cfg["span"], err.message, area))
-        except Exception as exc: diags.append(_diag("E506", sf, ad_cfg["span"], f"Adapter '{ad.name}' any-law error: {exc}", area))
-    return ran
-
-def _try_linear_order(om, ad: _AdapterProxy, driver, base_h: HandleTable, pre_s, c1, o1, v1, oq1, c2, o2, v2, oq2, payload: dict, codec: dict) -> bool:
-    rt = payload.get("actionResultTypes") or {}
-    try: sa = om.step_action(pre_s, c1, v1)
-    except Exception: return False
-    cqa = tuple(_get(sa, "created_queue", "createdQueue") or ())
-    if len(oq1) != len(cqa) or any(obs[0] != _parse_handle_kind(qh) for obs, qh in zip(oq1, cqa)): return False
-    if not _outcomes_equal(om, o1, _get(sa, "outcome"), rt.get(_get(c1, "action")), codec): return False
-    nxt_a = _get(sa, "next_state", "nextState")
-    if not om.can_run_action(nxt_a, c2): return False
-    try: sb = om.step_action(nxt_a, c2, v2)
-    except Exception: return False
-    cqb = tuple(_get(sb, "created_queue", "createdQueue") or ())
-    if len(oq2) != len(cqb) or any(obs[0] != _parse_handle_kind(qh) for obs, qh in zip(oq2, cqb)): return False
-    if not _outcomes_equal(om, o2, _get(sb, "outcome"), rt.get(_get(c2, "action")), codec): return False
-    tbl = base_h.clone()
-    try:
-        for i, qh in enumerate(cqa): tbl.bind(qh, oq1[i][2])
-        for i, qh in enumerate(cqb): tbl.bind(qh, oq2[i][2])
-    except _RunnerDiagError: return False
-    proj = _invoke_maybe_async(ad.project, driver, tbl.as_query_handles())
-    return _proj_equal(om, proj, _get(sb, "next_state", "nextState"), payload, codec)
-
-def _run_concurrency_tests(om, ad_cfgs: list, payload: dict, diags: list) -> int:
-    if not payload.get("concurrency") or not ad_cfgs: return 0
-    area, sf, ws, codec, ver = payload["areaName"], payload["specFile"], payload["workspaceRoot"], payload["codec"], payload["verification"]
-    runs, max_steps, seed = min(int(ver["fc_runs"]), 20), min(int(ver["fc_max_steps"]), 6), int(ver["fc_seed"]) + 59
-    rng, ran = random.Random(seed), 0
-    for ad_cfg in ad_cfgs:
-        try: ad = _AdapterProxy(_load_python_symbol(ws, sf, ad_cfg["modulePath"], ad_cfg["exportName"]), ad_cfg["name"])
-        except _RunnerDiagError as err: diags.append(_diag(err.code, sf, ad_cfg["span"], err.message, area)); continue
-        if not callable(ad.hydrate) or not callable(ad.project):
-            diags.append(_diag("E510", sf, ad_cfg["span"], f"Adapter '{ad.name}' requires both hydrate() and project() for --concurrency verification.", area)); continue
-        pre_states, pairs = _collect_reachable_states(om, payload, max(4, min(runs, 10)), max_steps, seed, ad.supports_env), []
-        for ps in pre_states:
-            cands = [c for _ in range(12) if (c := _sample_action_call(om, ps, rng, payload, ad.supports_env)) is not None]
-            for i in range(min(len(cands), 4)):
-                c1, c2 = cands[i], cands[(i + 1) % len(cands)]
-                for a, b in ((c1, c2), (c1, c1)):
+                    for st_obj in any_states[:min(len(any_states), max(1, min(fc_runs, 12)))]:
+                        ran += 1; handles, driver, active = HandleTable(), None, False
+                        try:
+                            driver = _invoke_maybe_async(ad.hydrate, st_obj, handles.create_init_handles(st_obj)); handles.finalize_hydrate(st_obj); active = True
+                            proj = _invoke_maybe_async(ad.project, driver, handles.as_query_handles())
+                            if not _proj_equal(om, proj, st_obj, payload, codec):
+                                raise _RunnerDiagError("E506", f"Adapter '{ad.name}' hydrate/project round-trip mismatch.")
+                            proj_states.append(_proj_to_oracle_state(om, st_obj, proj, payload, codec))
+                        finally:
+                            if active and callable(ad.teardown):
+                                try: _invoke_maybe_async(ad.teardown, driver)
+                                except Exception: pass
+                    if (fail := om.check_any_laws(proj_states, {"adapter": ad.name, "hits": hits, "num_runs": fc_runs, "seed": seed, "only_laws": [l["name"] for l in non_step]})) is not None:
+                        ln = _get(fail, "law", default="any")
+                        diags.append(_diag("E506", sf, l_spans.get(ln, ad_cfg["span"]), f"Any-state law '{ln}' failed on adapter '{ad.name}': {_to_json_safe(_get(fail, 'witness', default={}))}", area))
+                except _RunnerDiagError as err: diags.append(_diag(err.code, sf, l_spans.get(err.law or "", ad_cfg["span"]), err.message, area))
+                except Exception as exc: diags.append(_diag("E506", sf, ad_cfg["span"], f"Adapter '{ad.name}' any-law error: {exc}", area))
+        for law in step_laws:
+            lname, needs_p, has_q = law["name"], bool(law.get("needsProject", True)), bool(law.get("hasQueryStep", False))
+            if not callable(ad.hydrate) or (needs_p and not callable(ad.project)) or (has_q and not callable(ad.query)):
+                if ad_name in law["adapters"]:
+                    miss = [m for cond, m in ((not callable(ad.hydrate), "hydrate()"), (needs_p and not callable(ad.project), "project()"), (has_q and not callable(ad.query), "query()")) if cond]
+                    diags.append(_diag("E510", sf, l_spans.get(lname, ad_cfg["span"]), f"Step law '{lname}' targets adapter '{ad.name}', which lacks required {', '.join(miss)}.", area))
+                continue
+            step_states = any_states[:max(2, min(len(any_states), min(fc_runs, 6)))]
+            def _make_execs(cur_ln: str, chk_p: bool):
+                def _step_exec(pre_st, call, law_nm):
+                    nonlocal ran
+                    ran += 1; h_tbl, drv, active = HandleTable(), None, False
                     try:
-                        if om.can_run_action(ps, a) and om.can_run_action(_get(om.step_action(ps, a), "next_state", "nextState"), b) and om.can_run_action(ps, b) and om.can_run_action(_get(om.step_action(ps, b), "next_state", "nextState"), a):
-                            pairs.append((ps, a, b))
-                    except Exception: pass
-        is_async = inspect.iscoroutinefunction(ad.step)
-        for idx in range(min(len(pairs), runs)):
-            pre_s, c1, c2 = pairs[idx % len(pairs)]; ran += 1; base_h, driver, active = HandleTable(), None, False
+                        drv = _invoke_maybe_async(ad.hydrate, pre_st, h_tbl.create_init_handles(pre_st)); h_tbl.finalize_hydrate(pre_st); active = True
+                        sr = _exec_verified_step(om, ad, drv, pre_st, h_tbl, call, payload, codec, hint=f"Law '{law_nm}': ", check_proj=chk_p, stats=stats)
+                        return sr
+                    except _RunnerDiagError as err:
+                        if err.law is None: err.law = law_nm or cur_ln
+                        raise
+                    finally:
+                        if active and callable(ad.teardown):
+                            try: _invoke_maybe_async(ad.teardown, drv)
+                            except Exception: pass
+                def _query_exec(pre_st, qname, qargs, law_nm):
+                    nonlocal ran
+                    qc = om.QueryCall(query=qname, args=qargs) if hasattr(om, "QueryCall") else {"query": qname, "args": qargs}
+                    if not om.can_run_query(pre_st, qc): raise om.SpecExecutionAbortError(f"Query '{qname}' disabled")
+                    exp_q = om.run_query(pre_st, qc); ran += 1; h_tbl, drv, active = HandleTable(), None, False
+                    try:
+                        drv = _invoke_maybe_async(ad.hydrate, pre_st, h_tbl.create_init_handles(pre_st)); h_tbl.finalize_hydrate(pre_st); active = True
+                        act_q = _invoke_maybe_async(ad.query, drv, _to_wire_query_call(qc, payload, codec), h_tbl.as_query_handles())
+                        if stats is not None: stats["queries_run"] = stats.get("queries_run", 0) + 1
+                        if not _query_outcomes_equal(om, act_q, exp_q, q_rt.get(qname), codec):
+                            raise _RunnerDiagError("E506", f"Law '{law_nm}': Adapter '{ad.name}' query '{qname}' mismatch: expected {_to_json_safe(exp_q)}, got {_to_json_safe(act_q)}.", law=law_nm or cur_ln)
+                        return _get(exp_q, "result")
+                    except _RunnerDiagError as err:
+                        if err.law is None: err.law = law_nm or cur_ln
+                        raise
+                    finally:
+                        if active and callable(ad.teardown):
+                            try: _invoke_maybe_async(ad.teardown, drv)
+                            except Exception: pass
+                return _step_exec, _query_exec
+            se, qe = _make_execs(lname, needs_p)
             try:
-                driver = _invoke_maybe_async(ad.hydrate, pre_s, base_h.create_init_handles(pre_s)); base_h.finalize_hydrate(pre_s); active = True
-                v1, w1, _, oq1 = base_h.begin_step(pre_s, None, True); v2, w2, _, oq2 = base_h.begin_step(pre_s, None, True)
-                wc1, wc2 = _to_wire_call(c1, payload, codec), _to_wire_call(c2, payload, codec)
-                if is_async:
-                    async def _both(): return await asyncio.gather(ad.step(driver, wc1, v1), ad.step(driver, wc2, v2))
-                    o1, o2 = _get_runner_loop().run_until_complete(_both())
-                else:
-                    bar = threading.Barrier(2)
-                    def _sync_step(wc, vw): bar.wait(timeout=5); return ad.step(driver, wc, vw)
-                    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
-                        f1, f2 = ex.submit(_sync_step, wc1, v1), ex.submit(_sync_step, wc2, v2)
-                        o1, o2 = f1.result(), f2.result()
-                if not (_try_linear_order(om, ad, driver, base_h, pre_s, c1, o1, w1, oq1, c2, o2, w2, oq2, payload, codec) or _try_linear_order(om, ad, driver, base_h, pre_s, c2, o2, w2, oq2, c1, o1, w1, oq1, payload, codec)):
-                    raise _RunnerDiagError("E506", f"Concurrent execution of ({_get(c1, 'action')}, {_get(c2, 'action')}) on adapter '{ad.name}' is not linearizable against either sequential order.")
-            except _RunnerDiagError as err: diags.append(_diag(err.code, sf, ad_cfg["span"], err.message, area)); break
-            except Exception as exc: diags.append(_diag("E506", sf, ad_cfg["span"], f"Concurrency error on adapter '{ad.name}': {exc}", area)); break
-            finally:
-                if active and callable(ad.teardown):
-                    try: _invoke_maybe_async(ad.teardown, driver)
-                    except Exception: pass
+                if (fail := om.check_any_laws(step_states, {"adapter": ad.name, "hits": hits, "num_runs": fc_runs, "seed": seed, "only_laws": [lname], "step_executor": se, "query_executor": qe})) is not None:
+                    ln = _get(fail, "law", default=lname)
+                    diags.append(_diag("E506", sf, l_spans.get(ln, ad_cfg["span"]), f"Step law '{ln}' failed on adapter '{ad.name}': {_to_json_safe(_get(fail, 'witness', default={}))}", area))
+            except _RunnerDiagError as err: diags.append(_diag(err.code, sf, l_spans.get(err.law or lname, ad_cfg["span"]), err.message, area))
+            except Exception as exc: diags.append(_diag("E506", sf, l_spans.get(lname, ad_cfg["span"]), f"Adapter '{ad.name}' step-law '{lname}' error: {exc}", area))
     return ran
 
 def main():
@@ -300,13 +288,14 @@ def main():
     for p in (payload["outGenDir"], payload["workspaceRoot"]):
         if p and p not in sys.path: sys.path.insert(0, p)
     diags, crashes, tests_run, resolved_w411, hits = [], [], 0, [], {}
+    stats = {"actions_run": 0, "queries_run": 0, "states_evaluated": 0, "concurrency_trials": 0}
     try:
         _install_fresh_source_loader(payload["outGenDir"], payload["workspaceRoot"])
         om = importlib.import_module(payload["oracleModuleName"])
         if _is_under_fresh_roots(getattr(om, "__file__", None)): om = importlib.reload(om)
         area, sf, ver, ad_cfgs = payload["areaName"], payload["specFile"], payload["verification"], (payload.get("adapters") or [])
         if payload.get("onlyWitnesses"):
-            tests_run += _replay_witnesses(om, payload.get("witnesses") or [], ad_cfgs, payload, diags)
+            tests_run += _replay_witnesses(om, payload.get("witnesses") or [], ad_cfgs, payload, diags, stats)
         elif (only_ex := payload.get("onlyExampleName")):
             bound_fns = _load_binds_fns(payload.get("bindsFns") or [], payload["codec"], om, payload["workspaceRoot"], sf, area, diags)
             exs = [ex for ex in (payload.get("externalExamples") or []) if ex["name"] == only_ex]
@@ -317,16 +306,20 @@ def main():
             bound_fns = _load_binds_fns(payload.get("bindsFns") or [], payload["codec"], om, payload["workspaceRoot"], sf, area, diags)
             ex_ran, resolved_w411 = _run_external_examples(om, payload.get("externalExamples") or [], bound_fns, area, sf, diags)
             tests_run += ex_ran
-            law_ran, any_states = _run_laws(om, payload, hits, diags); tests_run += law_ran
+            law_ran, any_states = _run_laws(om, payload, hits, diags, stats); tests_run += law_ran
             tests_run += _run_unbound_reachable_laws(om, payload, hits, diags)
-            tests_run += _replay_witnesses(om, payload.get("witnesses") or [], ad_cfgs, payload, diags)
-            for ad_cfg in ad_cfgs: tests_run += _run_adapter_model_tests(om, ad_cfg, payload, diags)
-            tests_run += _run_adapter_any_laws(om, ad_cfgs, any_states, payload, hits, diags)
-            tests_run += _run_concurrency_tests(om, ad_cfgs, payload, diags)
+            tests_run += _replay_witnesses(om, payload.get("witnesses") or [], ad_cfgs, payload, diags, stats)
+            for ad_cfg in ad_cfgs: tests_run += _run_adapter_model_tests(om, ad_cfg, payload, diags, stats)
+            tests_run += _run_adapter_any_laws(om, ad_cfgs, any_states, payload, hits, diags, stats)
+            c_trials = _run_concurrency_tests(om, ad_cfgs, payload, diags); tests_run += c_trials; stats["concurrency_trials"] += c_trials
             tests_run += _run_twin_adapters(om, ad_cfgs, payload, diags)
     except Exception as exc: crashes.append(f"{type(exc).__name__}: {exc}")
     finally: _close_runner_loop()
-    sys.stdout.write(json.dumps({"diagnostics": diags, "crashes": crashes, "testsRun": tests_run, "resolvedW411Examples": resolved_w411}))
+    sys.stdout.write(json.dumps({
+        "diagnostics": diags, "crashes": crashes, "testsRun": tests_run, "resolvedW411Examples": resolved_w411,
+        "actionsRun": stats["actions_run"], "queriesRun": stats["queries_run"],
+        "statesEvaluated": stats["states_evaluated"], "concurrencyTrials": stats["concurrency_trials"],
+    }))
 
 if __name__ == "__main__":
     main()

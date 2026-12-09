@@ -149,6 +149,12 @@ def _proj_equal(om, projected, next_state, payload: dict, codec: dict | None = N
         return True
     except (_WireTypeError, TypeError, ValueError): return False
 
+def _proj_to_oracle_state(om, base_st, projected, payload: dict, codec: dict):
+    st_types, ent_types = (payload.get("stateFieldTypes") or {}), (payload.get("entityFieldTypes") or {})
+    p_st = {k: (_from_wire(v, st_types.get(k), codec, om) if k in st_types else v) for k, v in _extract_dict(_get(projected, "state", default={})).items()}
+    p_ent = {ek: {h: (_from_wire(row, ent_types[ek], codec, om) if ek in ent_types else row) for h, row in _extract_dict(pool).items()} for ek, pool in _extract_dict(_get(projected, "entities", default={})).items()}
+    return dataclasses.replace(base_st, state=p_st, entities=p_ent) if dataclasses.is_dataclass(base_st) else om.AreaOracleState(atoms=_get(base_st, "atoms"), atom_fields=_get(base_st, "atom_fields"), entities=p_ent, next_id=_get(base_st, "next_id"), state=p_st, imported=_get(base_st, "imported"), bounds=_get(base_st, "bounds"))
+
 def _sample_action_call(om, state, rng: random.Random, payload: dict, allow_env: bool = True):
     sample_fn, lcg_cls = getattr(om, "sample_action_call", None), getattr(om, "_LcgRng", None)
     if callable(sample_fn) and lcg_cls is not None:
@@ -199,20 +205,23 @@ def _to_wire_query_call(qcall, payload: dict, codec: dict) -> dict:
     pts = dict((payload.get("queryArgTypes") or {}).get(qn) or [])
     return {"query": qn, "args": {k: _to_wire(v, pts.get(k), codec) for k, v in raw_args.items()}}
 
-def _probe_live_query(om, ad: _AdapterProxy, driver, cur, handles: HandleTable, rng: random.Random, payload: dict, codec: dict, hint: str = ""):
-    if not callable(ad.query) or not (payload.get("queryArgTypes") or {}): return
+def _probe_live_query(om, ad: _AdapterProxy, driver, cur, handles: HandleTable, rng: random.Random, payload: dict, codec: dict, hint: str = "", stats: dict | None = None) -> bool:
+    if not callable(ad.query) or not (payload.get("queryArgTypes") or {}): return False
     qcall = _sample_query_call(om, cur, rng, payload)
-    if qcall is None: return
+    if qcall is None: return False
     qn = _get(qcall, "query")
     exp_q = om.run_query(cur, qcall)
     actual_q = _invoke_maybe_async(ad.query, driver, _to_wire_query_call(qcall, payload, codec), handles.as_query_handles())
+    if stats is not None: stats["queries_run"] = stats.get("queries_run", 0) + 1
     q_res_type = (payload.get("queryResultTypes") or {}).get(qn)
     if not _query_outcomes_equal(om, actual_q, exp_q, q_res_type, codec):
         raise _RunnerDiagError("E506", f"{hint}Adapter '{ad.name}' query '{qn}' mismatch: expected {_to_json_safe(exp_q)}, got {_to_json_safe(actual_q)}.")
+    return True
 
-def _exec_verified_step(om, ad: _AdapterProxy, driver, state, handles: HandleTable, call, payload: dict, codec: dict, preset_w=None, hint: str = ""):
+def _exec_verified_step(om, ad: _AdapterProxy, driver, state, handles: HandleTable, call, payload: dict, codec: dict, preset_w=None, hint: str = "", check_proj: bool = True, stats: dict | None = None):
     view, witnesses, commit = handles.begin_step(state, preset_w)
     actual_out = _invoke_maybe_async(ad.step, driver, _to_wire_call(call, payload, codec), view)
+    if stats is not None: stats["actions_run"] = stats.get("actions_run", 0) + 1
     try: sr = om.step_action(state, call, witnesses)
     except Exception as exc:
         if type(exc).__name__ == "SpecChooseWitnessError": raise _RunnerDiagError("E506", f"{hint}{exc}") from exc
@@ -224,7 +233,7 @@ def _exec_verified_step(om, ad: _AdapterProxy, driver, state, handles: HandleTab
     if not _outcomes_equal(om, actual_out, exp_out, rtype, codec):
         raise _RunnerDiagError("E506", f"{hint}Adapter '{ad.name}' outcome mismatch on '{aname}': expected {_to_json_safe(exp_out)}, got {_to_json_safe(actual_out)}.")
     next_st = _get(sr, "next_state", "nextState")
-    if callable(ad.project):
+    if check_proj and callable(ad.project):
         proj = _invoke_maybe_async(ad.project, driver, handles.as_query_handles())
         if not _proj_equal(om, proj, next_st, payload, codec):
             exp_p = _to_json_safe({"entities": _get(next_st, "entities"), "state": _get(next_st, "state")})
@@ -262,7 +271,7 @@ def _shrink_adapter_trace(om, ad: _AdapterProxy, atom_init, trace_calls: list, p
                 cur, changed = cand, True; break
     return [_to_json_safe(c) for c in cur]
 
-def _run_adapter_model_tests(om, ad_cfg: dict, payload: dict, diags: list) -> int:
+def _run_adapter_model_tests(om, ad_cfg: dict, payload: dict, diags: list, stats: dict | None = None) -> int:
     area, sf, ws, codec, ver = payload["areaName"], payload["specFile"], payload["workspaceRoot"], payload["codec"], payload["verification"]
     ov = (ver.get("adapters") or {}).get(ad_cfg["name"]) or {}
     runs, max_steps, seed = int(ov.get("fc_runs", ver["fc_runs"])), int(ov.get("fc_max_steps", ver["fc_max_steps"])), int(ov.get("fc_seed", ver["fc_seed"]))
@@ -270,6 +279,8 @@ def _run_adapter_model_tests(om, ad_cfg: dict, payload: dict, diags: list) -> in
     except _RunnerDiagError as err: diags.append(_diag(err.code, sf, ad_cfg["span"], err.message, area)); return 0
     if (mc := payload.get("multiCreateAction")) is not None and not callable(ad.project):
         diags.append(_diag("E510", sf, ad_cfg["span"], f"Bound adapter '{ad.name}' is missing 'project' required by multi-create action '{mc}'.", area)); return 0
+    meta = getattr(om, "ACTION_META", {}) or {}
+    has_runnable = any(ad.supports_env or not (m or {}).get("is_env", False) for m in meta.values())
     rng, ran, traces, ad_hits, failed = random.Random(seed), 0, (payload.get("exampleTraces") or []), {}, False
     for r in range(runs):
         ran += 1; atom_init = ad.atoms() if callable(ad.atoms) else (ad.atoms if isinstance(ad.atoms, dict) else None)
@@ -280,22 +291,25 @@ def _run_adapter_model_tests(om, ad_cfg: dict, payload: dict, diags: list) -> in
             handles.finalize_init(s0); active = True; mem = om.init_law_memory(s0)
             if (f0 := om.check_initial_laws(s0, mem, {"adapter": ad.name, "hits": ad_hits})) is not None:
                 failed = True; diags.append(_diag("E506", sf, ad_cfg["span"], f"Adapter '{ad.name}' initial law '{_get(f0, 'law')}' failed: {_to_json_safe(_get(f0, 'witness'))}", area)); break
-            _probe_live_query(om, ad, driver, s0, handles, rng, payload, codec, hint=f"Run {r} init: ")
+            q_probes = 1 if has_runnable else max(1, min(max_steps, 4))
+            for _qp in range(q_probes):
+                _probe_live_query(om, ad, driver, s0, handles, rng, payload, codec, hint=f"Run {r} init: ", stats=stats)
             cur, prefix = s0, (traces[r] if r < len(traces) else [])
             for step_i in range(max_steps):
+                if not has_runnable: break
                 if step_i < len(prefix):
                     pcall = om.ActionCall(action=prefix[step_i]["action"], args=prefix[step_i].get("args") or {}) if hasattr(om, "ActionCall") else prefix[step_i]
                     call = pcall if om.can_run_action(cur, pcall) else _sample_action_call(om, cur, rng, payload, ad.supports_env)
                 else: call = _sample_action_call(om, cur, rng, payload, ad.supports_env)
                 if call is None: break
                 raw_calls.append(call)
-                sr = _exec_verified_step(om, ad, driver, cur, handles, call, payload, codec, hint=f"Run {r} step {step_i}: ")
+                sr = _exec_verified_step(om, ad, driver, cur, handles, call, payload, codec, hint=f"Run {r} step {step_i}: ", stats=stats)
                 next_st = _get(sr, "next_state", "nextState"); mem = om.advance_law_memory(cur, mem, call, next_st, _get(sr, "outcome"))
                 if (lf := om.check_step_laws(cur, call, next_st, _get(sr, "outcome"), mem, {"adapter": ad.name, "hits": ad_hits})) is not None:
                     shrunk = _shrink_adapter_trace(om, ad, atom_init, raw_calls, payload, codec)
                     failed = True; diags.append(_diag("E506", sf, ad_cfg["span"], f"Adapter '{ad.name}' law '{_get(lf, 'law')}' failed at step {step_i} (witness={shrunk}): {_to_json_safe(_get(lf, 'witness'))}", area)); return ran
                 cur = next_st
-                _probe_live_query(om, ad, driver, cur, handles, rng, payload, codec, hint=f"Run {r} step {step_i}: ")
+                _probe_live_query(om, ad, driver, cur, handles, rng, payload, codec, hint=f"Run {r} step {step_i}: ", stats=stats)
         except _RunnerDiagError as err:
             failed = True; msg = f"{err.message} (witness={_shrink_adapter_trace(om, ad, atom_init, raw_calls, payload, codec)})" if err.code == "E506" and raw_calls else err.message
             diags.append(_diag(err.code, sf, ad_cfg["span"], msg, area)); break

@@ -9,7 +9,7 @@ import type {
 } from '../../core/target.ts';
 import {
   extractFunctionSkeletons,
-  findSimilarFunctionPairs,
+  findExactCloneGroups,
   findSimilarFunctionsAgainstCorpus,
   type FunctionSkeleton,
 } from './ast-skeleton.ts';
@@ -62,18 +62,31 @@ export function analyzeTsHygiene(ctx: TargetAnalysisContext): readonly Diagnosti
       if (test_patterns.some((pat) => matchesGlobPattern(file.path, pat))) continue;
       skeletons.push(...extractFunctionSkeletons(file.path, file.content, min_clone_nodes));
     }
-    const exactPairs = findSimilarFunctionPairs(skeletons, {
+    const cloneGroups = findExactCloneGroups(skeletons, {
       minNodes: min_clone_nodes,
-      minSimilarity: 1.0,
       allowlist: clone_allowlist,
     });
-    for (const p of exactPairs) {
+    const maxGroups = 20;
+    const shownGroups = cloneGroups.slice(0, maxGroups);
+    const omittedGroups = cloneGroups.length - shownGroups.length;
+    for (let gi = 0; gi < shownGroups.length; gi++) {
+      const { anchor: a, duplicates } = shownGroups[gi]!;
+      const groupSuffix = gi === shownGroups.length - 1 && omittedGroups > 0 ? ` (${omittedGroups} additional clone group(s) omitted)` : '';
+      let msg: string;
+      if (duplicates.length === 1) {
+        const b = duplicates[0]!;
+        msg = `Duplicate AST skeleton (${a.nodeCount} nodes): "${a.name}" in "${a.file}:${a.line}" matches "${b.name}" in "${b.file}:${b.line}".${groupSuffix}`;
+      } else {
+        const preview = duplicates.slice(0, 3).map((b) => `"${b.name}" (${b.file}:${b.line})`).join(', ');
+        const extra = duplicates.length > 3 ? ` (+${duplicates.length - 3} more duplicate(s) omitted)` : '';
+        msg = `Duplicate AST skeleton (${a.nodeCount} nodes): "${a.name}" in "${a.file}:${a.line}" matches ${duplicates.length} clones: ${preview}${extra}.${groupSuffix}`;
+      }
       diags.push(
         makeDiagnostic(
           'W515',
-          p.a.file,
-          makeSpan({ line: p.a.line, col: 1, offset: 0 }, { line: p.a.endLine, col: 1, offset: 0 }),
-          `Duplicate AST skeleton (${p.a.nodeCount} nodes): "${p.a.name}" in "${p.a.file}:${p.a.line}" matches "${p.b.name}" in "${p.b.file}:${p.b.line}".`,
+          a.file,
+          makeSpan({ line: a.line, col: 1, offset: 0 }, { line: a.endLine, col: 1, offset: 0 }),
+          msg,
           { severity: 'warning' },
         ),
       );
@@ -280,7 +293,8 @@ export function analyzeTsCodeSurface(ctx: TargetCodeSurfaceContext): CodeSurface
     if (head === undefined) continue;
     const base = changed.baseContent ?? '';
 
-    const baseSurface = base.length > 0 ? extractTsSurface(changed.path, base) : {
+    const basePath = changed.previousPath ?? changed.path;
+    const baseSurface = base.length > 0 ? extractTsSurface(basePath, base) : {
       exports: new Set<string>(),
       types: new Set<string>(),
       tables: new Set<string>(),
@@ -300,9 +314,9 @@ export function analyzeTsCodeSurface(ctx: TargetCodeSurfaceContext): CodeSurface
     const baseSmellCounts = new Map<string, number>();
     if (base.length > 0) {
       const baseSmells: string[] = [];
-      collectPatchSmells(changed.path, base, baseSmells);
+      collectPatchSmells(basePath, base, baseSmells);
       for (const w of baseSmells) {
-        const sig = normalizeSmellSignature(changed.path, w);
+        const sig = normalizeSmellSignature(basePath, w);
         baseSmellCounts.set(sig, (baseSmellCounts.get(sig) ?? 0) + 1);
       }
     }
@@ -321,7 +335,7 @@ export function analyzeTsCodeSurface(ctx: TargetCodeSurfaceContext): CodeSurface
 
     if (isNonTestTs(changed.path)) {
       const baseFnKeys = new Set(
-        (base.length > 0 ? extractFunctionSkeletons(changed.path, base, nearMinNodes) : [])
+        (base.length > 0 ? extractFunctionSkeletons(basePath, base, nearMinNodes) : [])
           .map((s) => `${s.name}::${s.exactKey}`),
       );
       for (const s of extractFunctionSkeletons(changed.path, head, nearMinNodes)) {

@@ -1,9 +1,8 @@
 import {
-  checkProgram,
+  evaluateTransplantedBaseRepro,
   exampleUsesExternalBindsFn,
   getOrLowerArea,
   makeDiagnostic,
-  transplantHeadExampleIntoBase,
   verifySingleExample,
   type CanonConfig,
   type Diagnostic,
@@ -216,68 +215,82 @@ export async function verifyBindsReproEntries(params: {
       continue;
     }
 
-    const tx = transplantHeadExampleIntoBase(entry.area, entry.exampleName, headArea, exAst, baseSpecFiles);
-    if (!tx.transplanted) continue;
-
-    const baseChecked = checkProgram(tx.inputs, { draft });
-    if (baseChecked.diagnostics.some((d) => d.severity === 'error' && (d.area === entry.area || d.file === tx.targetFile))) {
+    const baseEval = evaluateTransplantedBaseRepro({
+      entry, headArea, headExampleAst: exAst, baseSpecFiles, baseSha, taskFile, draft,
+    });
+    if (baseEval.kind === 'baseline_error') {
+      diags.push(baseEval.diagnostic);
       continue;
     }
-
-    const baseArea = baseChecked.program.areas.get(entry.area);
-    if (baseArea === undefined) continue;
-    const baseIr = getOrLowerArea(baseArea, baseChecked.program);
-    const baseIrEx = baseIr.examples.find((e) => e.name === entry.exampleName);
-    if (baseIrEx === undefined) continue;
+    if (baseEval.kind === 'example_static_fail') continue;
+    const { program: baseProg, area: baseArea, irArea: baseIr, irEx: baseIrEx } = baseEval;
 
     let basePassed = false;
+    let baselineErr: string | undefined;
     try {
       const baseExDiags: Diagnostic[] = [];
       let baseCallExt: typeof headCallExt = undefined;
-      if (exampleUsesExternalBindsFn(baseIrEx, baseIr, baseChecked.program)) {
+      if (exampleUsesExternalBindsFn(baseIrEx, baseIr, baseProg)) {
+        const baseLoadDiags: Diagnostic[] = [];
         const baseLoaded = await loadBoundExternalFns(
-          { area: baseArea, program: baseChecked.program, config, workspaceRoot: wt.baseWorkspaceRoot },
-          [],
+          { area: baseArea, program: baseProg, config, workspaceRoot: wt.baseWorkspaceRoot },
+          baseLoadDiags,
         );
-        if (
-          !exampleUsesExternalBindsFn(baseIrEx, baseIr, baseChecked.program, baseLoaded.failedFns) &&
-          baseLoaded.callExternalFn !== undefined
-        ) {
+        if (exampleUsesExternalBindsFn(baseIrEx, baseIr, baseProg, baseLoaded.failedFns) || baseLoaded.callExternalFn === undefined) {
+          baselineErr = baseLoadDiags.map((d) => d.message).join('; ') || 'missing bound export on base';
+        } else {
           baseCallExt = baseLoaded.callExternalFn;
           const baseRes = verifySingleExample(
-            baseIrEx, baseIr, baseArea, baseChecked.program, baseExDiags, undefined,
+            baseIrEx, baseIr, baseArea, baseProg, baseExDiags, undefined,
             { callExternalFn: baseCallExt, draft },
           );
           basePassed = baseRes.ok && !baseRes.skippedW411 && !baseExDiags.some((d) => d.severity === 'error');
         }
       } else {
         const baseRes = verifySingleExample(
-          baseIrEx, baseIr, baseArea, baseChecked.program, baseExDiags, undefined, { draft },
+          baseIrEx, baseIr, baseArea, baseProg, baseExDiags, undefined, { draft },
         );
         basePassed = baseRes.ok && !baseRes.skippedW411 && !baseExDiags.some((d) => d.severity === 'error');
       }
       if (
+        baselineErr === undefined &&
         basePassed &&
-        !exampleUsesExternalBindsFn(baseIrEx, baseIr, baseChecked.program) &&
-        (usesBoundSchema || exampleUsesBoundSchema(baseIrEx, baseArea, baseChecked.program, headProgram))
+        !exampleUsesExternalBindsFn(baseIrEx, baseIr, baseProg) &&
+        (usesBoundSchema || exampleUsesBoundSchema(baseIrEx, baseArea, baseProg, headProgram))
       ) {
         const baseSchemaRes = await validateExampleBoundSchemas({
           irEx: baseIrEx,
           irArea: baseIr,
           area: baseArea,
-          program: baseChecked.program,
+          program: baseProg,
           config,
           workspaceRoot: wt.baseWorkspaceRoot,
           callExternalFn: baseCallExt,
           fallbackProgram: headProgram,
         });
-        if (!baseSchemaRes.ok) basePassed = false;
+        if (!baseSchemaRes.ok) {
+          if (baseSchemaRes.message.includes('Missing') || baseSchemaRes.message.includes('Failed to load')) {
+            baselineErr = baseSchemaRes.message;
+          } else {
+            basePassed = false;
+          }
+        }
       }
-    } catch {
-      basePassed = false;
+    } catch (err) {
+      baselineErr = err instanceof Error ? err.message : String(err);
     }
 
-    if (basePassed) {
+    if (baselineErr !== undefined) {
+      diags.push(
+        makeDiagnostic(
+          'E703',
+          taskFile,
+          entry.span,
+          `Baseline evaluation failed on base (${baseSha.slice(0, 7)}) for repro ${entry.area}::"${entry.exampleName}": ${baselineErr}`,
+          { area: entry.area },
+        ),
+      );
+    } else if (basePassed) {
       diags.push(
         makeDiagnostic(
           'E707',

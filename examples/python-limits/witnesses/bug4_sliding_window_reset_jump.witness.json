@@ -1,0 +1,7 @@
+{
+  "area": "sliding_window",
+  "steps": [
+    { "action": "hit", "args": { "cost": { "$int": "5" } } },
+    { "action": "stats_invariant", "args": {} }
+  ]
+}

@@ -21,6 +21,7 @@ export interface TargetAnalysisContext {
 
 export interface ChangedSourceFile {
   readonly path: string;
+  readonly previousPath?: string;
   readonly baseContent?: string;
   readonly headContent?: string;
 }

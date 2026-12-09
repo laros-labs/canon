@@ -1,8 +1,8 @@
 # Case Study: Finding 4 Bugs in Python's `limits` With a 60-Line Spec
 
-**Canon**, by [Laros Systems](https://laros.systems) — differential testing [`alisaifee/limits`](https://github.com/alisaifee/limits) (`0492c4fb`, the rate-limiting library behind `Flask-Limiter` and `slowapi`) with `@laros/canon/targets/python`.
+**Canon**, by [Laros Systems](https://laros.systems) — differential testing [`alisaifee/limits`](https://github.com/alisaifee/limits) (`limits==5.8.0`, upstream commit `0492c4fb`, the rate-limiting library behind `Flask-Limiter` and `slowapi`) with `@laros/canon/targets/python`.
 
-Writing short behavioural specs for its three strategies (`FixedWindow`, `MovingWindow`, `SlidingWindowCounter`) and running `canon test` against unmodified `limits` uncovered **4 distinct, unreported bugs** in under two seconds — one across **every storage backend** (Memory, Redis, Memcached, MongoDB, sync and async), plus three across memory-backed `MovingWindow` and `SlidingWindowCounter`.
+Writing short behavioural specs for its three strategies (`FixedWindow`, `MovingWindow`, `SlidingWindowCounter`) and running `canon test` against unmodified `limits==5.8.0` uncovered **4 distinct bugs**. In CI and the checked-in harness, all 4 findings are directly executed against sync `MemoryStorage` (`MovingWindow`, `SlidingWindowCounter`) and both sync and async `MemoryStorage` (`FixedWindow`); source inspection of `limits/strategies.py:156-163` and `limits/aio/strategies.py:159-166` shows the `FixedWindow.hit(cost > 1)` bug calls `storage.incr()` unconditionally across Redis, Memcached, and MongoDB as well (verifiable live by setting `CANON_LIMITS_STORAGE_URI`).
 
 Checking upstream's hand-written pytest suite also revealed *why* the cross-backend `FixedWindow` bug slipped through: `test_fixed_window_multiple_cost` literally stopped one assertion too early.
 
@@ -10,7 +10,7 @@ Checking upstream's hand-written pytest suite also revealed *why* the cross-back
 
 ## How Canon Tested It
 
-> **Runnable reproduction:** All three specs and Python `SpecAdapter`s are checked into [`examples/python-limits/`](../../examples/python-limits) (`canon check --config examples/python-limits/canon.toml` and `canon test --config examples/python-limits/canon.toml --area fixed_window|moving_window|sliding_window`).
+> **Runnable reproduction (pinned to `limits==5.8.0`):** All three specs, sync/async Python `SpecAdapter`s, `requirements.txt`, and committed regression witnesses for Bugs 1–4 are checked into [`examples/python-limits/`](../../examples/python-limits) (`canon check --config examples/python-limits/canon.toml`, `canon test --config examples/python-limits/canon.toml --area fixed_window|moving_window|sliding_window`, and `canon test --config examples/python-limits/canon.toml --replay-witnesses examples/python-limits/witnesses`).
 
 Each strategy was modeled from its docstrings and `doc/source/strategies.rst` as an integer-millisecond `.canon` spec paired with a thin Python `SpecAdapter` wrapping untouched `limits` over a deterministic clock.
 

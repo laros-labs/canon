@@ -1,0 +1,7 @@
+{
+  "area": "fixed_window",
+  "steps": [
+    { "action": "hit", "args": { "cost": { "$int": "6" } } },
+    { "action": "check_test", "args": { "cost": { "$int": "1" } } }
+  ]
+}

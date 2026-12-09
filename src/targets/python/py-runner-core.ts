@@ -7,8 +7,8 @@ from pathlib import Path
 try: import hypothesis; from hypothesis import strategies as st
 except ImportError: hypothesis = st = None
 class _RunnerDiagError(Exception):
-    def __init__(self, code: str, message: str, hint: str | None = None):
-        super().__init__(message); self.code, self.message, self.hint = code, message, hint
+    def __init__(self, code: str, message: str, hint: str | None = None, law: str | None = None):
+        super().__init__(message); self.code, self.message, self.hint, self.law = code, message, hint, law
 class _WireTypeError(ValueError): pass
 def _diag(code: str, file: str, span: dict, message: str, area: str | None = None, hint: str | None = None) -> dict:
     d = {"code": code, "severity": "warning" if code.startswith("W") else "error", "file": file, "span": span, "message": message}

@@ -6,7 +6,9 @@ import {
   GRID_SET_ELEM_MAX_CARDINALITY,
 } from '../types.ts';
 import {
+  emitGroupedOverlapDiagnostics,
   formatUncoveredSuffix,
+  groupOverlapWitnesses,
   hasPriorErrorInSpan,
   MAX_PRODUCT_DOMAIN,
   MAX_WITNESS_SAMPLES,
@@ -54,16 +56,18 @@ export function checkMatchDecision(
           { area: area.areaName },
         );
       }
-      for (const ov of sym.overlaps) {
-        addDiag(
-          diags,
-          'E303',
-          area.file,
-          expr.arms[ov.second]!.span,
-          `Match arm ${ov.second + 1} overlaps with arm ${ov.first + 1} on ${ov.witness}; use disjoint patterns or "match by priority".`,
-          { area: area.areaName },
-        );
-      }
+      emitGroupedOverlapDiagnostics({
+        groups: sym.overlaps,
+        diags,
+        file: area.file,
+        areaName: area.areaName,
+        spanForIndex: (idx) => expr.arms[idx]!.span,
+        pluralNoun: 'arms',
+        formatMessage: (g, omittedSuffix) => {
+          const extra = g.extraFirstCount > 0 ? ` (and ${g.extraFirstCount} other earlier arm${g.extraFirstCount === 1 ? '' : 's'})` : '';
+          return `Match arm ${g.second + 1} overlaps with arm ${g.first + 1}${extra} on ${g.witness}; use disjoint patterns or "match by priority".${omittedSuffix}`;
+        },
+      });
       for (const idx of sym.deadArms) {
         addDiag(
           diags,
@@ -148,16 +152,18 @@ export function checkMatchDecision(
     );
   }
 
-  for (const ov of overlapWitnesses.values()) {
-    addDiag(
-      diags,
-      'E303',
-      area.file,
-      expr.arms[ov.second]!.span,
-      `Match arm ${ov.second + 1} overlaps with arm ${ov.first + 1} on ${ov.witness}; use disjoint patterns or "match by priority".`,
-      { area: area.areaName },
-    );
-  }
+  emitGroupedOverlapDiagnostics({
+    groups: groupOverlapWitnesses(overlapWitnesses.values()),
+    diags,
+    file: area.file,
+    areaName: area.areaName,
+    spanForIndex: (idx) => expr.arms[idx]!.span,
+    pluralNoun: 'arms',
+    formatMessage: (g, omittedSuffix) => {
+      const extra = g.extraFirstCount > 0 ? ` (and ${g.extraFirstCount} other earlier arm${g.extraFirstCount === 1 ? '' : 's'})` : '';
+      return `Match arm ${g.second + 1} overlaps with arm ${g.first + 1}${extra} on ${g.witness}; use disjoint patterns or "match by priority".${omittedSuffix}`;
+    },
+  });
 
   for (let i = 0; i < expr.arms.length; i++) {
     if (armHits[i] === 0) {

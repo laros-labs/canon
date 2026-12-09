@@ -12,7 +12,7 @@ import {
   type TaskContractFile,
 } from '../core/index.ts';
 import { toPosixPath } from '../core/paths.ts';
-import { isPythonTargetId, discoverCanonFiles, readChangedTargetFiles, readGitCanonSpecs, resolveGitTopLevel, runGit } from './workspace.ts';
+import { isPythonTargetId, discoverCanonFiles, parseGitNameStatusZ, readChangedTargetFiles, readGitCanonSpecs, resolveGitTopLevel, runGit } from './workspace.ts';
 
 export interface TaskGitSnapshot {
   readonly repoRoot: string;
@@ -57,17 +57,25 @@ export function collectTaskGitSnapshot(
   const baseSha = rev.stdout.trim();
   const shortSha = baseSha.slice(0, 7);
 
-  const diffRes = runGit(repoRoot, ['diff', '--name-only', '-z', baseSha]);
+  const diffRes = runGit(repoRoot, ['diff', '--name-status', '-M', '-z', baseSha]);
+  const cachedRes = runGit(repoRoot, ['diff', '--name-status', '-M', '-z', '--cached', baseSha]);
   const untrackedRes = runGit(repoRoot, ['ls-files', '--others', '--exclude-standard', '-z']);
   const relSet = new Set<string>();
-  for (const raw of [diffRes.stdout, untrackedRes.stdout]) {
-    for (const repoRel of raw.split('\0')) {
-      if (repoRel.length === 0) continue;
-      const wsRel = repoRelToWorkspaceRel(workspaceRoot, repoRoot, repoRel);
-      if (wsRel.startsWith('..')) continue;
-      if (isIgnoredGeneratedOrCachePath(wsRel, config.project.gen_dir)) continue;
-      relSet.add(wsRel);
+  const addRepoRel = (repoRel: string): void => {
+    if (repoRel.length === 0) return;
+    const wsRel = repoRelToWorkspaceRel(workspaceRoot, repoRoot, repoRel);
+    if (wsRel.startsWith('..')) return;
+    if (isIgnoredGeneratedOrCachePath(wsRel, config.project.gen_dir)) return;
+    relSet.add(wsRel);
+  };
+  for (const ch of [...parseGitNameStatusZ(diffRes.stdout), ...parseGitNameStatusZ(cachedRes.stdout)]) {
+    addRepoRel(ch.repoRel);
+    if (ch.status.startsWith('R') && ch.oldRepoRel !== undefined) {
+      addRepoRel(ch.oldRepoRel);
     }
+  }
+  for (const repoRel of untrackedRes.stdout.split('\0')) {
+    addRepoRel(repoRel);
   }
 
   const baseSpecs = readGitCanonSpecs(workspaceRoot, baseSha, config.project.specs_dir).files;
@@ -282,7 +290,16 @@ export async function verifyAdapterReproEntries(params: {
       [adapterId],
     );
     if (baseAdapters.diagnostics.length > 0 || baseAdapters.adapters.length === 0) {
-      // Base adapter failed to load or didn't exist -> fails on base.
+      const msg = baseAdapters.diagnostics.map((d) => d.message).join('; ') || `Adapter "${adapterId}" not found.`;
+      diags.push(
+        makeDiagnostic(
+          'E703',
+          taskFile,
+          entry.span,
+          `Baseline adapter "${adapterId}" failed to load at base (${baseSha.slice(0, 7)}) for repro ${entry.area}::"${entry.exampleName}": ${msg}`,
+          { area: entry.area },
+        ),
+      );
       continue;
     }
 
@@ -296,8 +313,17 @@ export async function verifyAdapterReproEntries(params: {
         adapter: baseAdapters.adapters[0]!.adapter,
       });
       basePassed = !baseReplay.diagnostics.some((d) => d.severity === 'error');
-    } catch {
-      basePassed = false;
+    } catch (err) {
+      diags.push(
+        makeDiagnostic(
+          'E703',
+          taskFile,
+          entry.span,
+          `Baseline adapter "${adapterId}" crashed at base (${baseSha.slice(0, 7)}) for repro "${entry.exampleName}": ${err instanceof Error ? err.message : String(err)}`,
+          { area: entry.area },
+        ),
+      );
+      continue;
     }
 
     if (basePassed) {

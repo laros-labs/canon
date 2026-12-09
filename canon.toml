@@ -6,7 +6,6 @@ target = "typescript"
 
 [targets.typescript]
 tsconfig = "tsconfig.cli.json"
-test_runner = "bun"
 
 [boundaries]
 only_in = [

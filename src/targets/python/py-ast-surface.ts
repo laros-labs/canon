@@ -213,13 +213,24 @@ def run_hygiene_reuse(pl):
     buckets = {}
     for s in skels: buckets.setdefault(s["key"], []).append(s)
     if not run_reuse:
+      groups = []
       for b in buckets.values():
         if len(b) < 2: continue
-        for i in range(len(b)):
-          for j in range(i + 1, len(b)):
-            a, x = b[i], b[j]
-            if (a["file"] == x["file"] and not (a["endLine"] < x["line"] or x["endLine"] < a["line"])) or allow_pair(a["file"], a["name"], x["file"], x["name"], allow): continue
-            diags.append({"code": "W515", "severity": "warning", "file": a["file"], "line": a["line"], "col": 1, "endLine": a["endLine"], "endCol": 1, "message": f'Duplicate AST skeleton ({a["nodeCount"]} nodes): "{a["name"]}" in "{a["file"]}:{a["line"]}" matches "{x["name"]}" in "{x["file"]}:{x["line"]}".'})
+        sb = sorted(b, key=lambda x: (x["file"], x["line"]))
+        a = sb[0]
+        dups = [x for x in sb[1:] if not (a["file"] == x["file"] and not (a["endLine"] < x["line"] or x["endLine"] < a["line"])) and not allow_pair(a["file"], a["name"], x["file"], x["name"], allow)]
+        if dups: groups.append((a, dups))
+      shown_g, omit_g = groups[:20], max(0, len(groups) - 20)
+      for gi, (a, dups) in enumerate(shown_g):
+        gsuf = f" ({omit_g} additional clone group(s) omitted)" if gi == len(shown_g) - 1 and omit_g > 0 else ""
+        if len(dups) == 1:
+          x = dups[0]
+          msg = f'Duplicate AST skeleton ({a["nodeCount"]} nodes): "{a["name"]}" in "{a["file"]}:{a["line"]}" matches "{x["name"]}" in "{x["file"]}:{x["line"]}".{gsuf}'
+        else:
+          prev = ", ".join(f'"{x["name"]}" ({x["file"]}:{x["line"]})' for x in dups[:3])
+          extra = f" (+{len(dups) - 3} more duplicate(s) omitted)" if len(dups) > 3 else ""
+          msg = f'Duplicate AST skeleton ({a["nodeCount"]} nodes): "{a["name"]}" in "{a["file"]}:{a["line"]}" matches {len(dups)} clones: {prev}{extra}.{gsuf}'
+        diags.append({"code": "W515", "severity": "warning", "file": a["file"], "line": a["line"], "col": 1, "endLine": a["endLine"], "endCol": 1, "message": msg})
     else:
       code = "E709" if pl.get("forbidReimplementation") else "W515"
       sev = "error" if pl.get("forbidReimplementation") else "warning"
@@ -247,24 +258,24 @@ def run_code_surface(pl):
   allow, min_nodes = set(pl.get("cloneAllowlist", [])), pl.get("minCloneNodes") or 25
   changed_queries, corpus_files = [], {norm_path(f["path"]): f["content"] for f in pl.get("workspaceFiles", []) if norm_path(f["path"]).endswith(".py")}
   for cf in pl.get("changedFiles", []):
-    fp, hc = norm_path(cf["path"]), cf.get("headContent")
+    fp, prev_fp, hc = norm_path(cf["path"]), norm_path(cf.get("previousPath") or cf["path"]), cf.get("headContent")
     if not fp.endswith(".py") or hc is None: continue
     corpus_files[fp] = hc
     bc = cf.get("baseContent") or ""
-    be, bt, btbl = extract_surface(fp, bc) if bc else (set(), set(), set())
+    be, bt, btbl = extract_surface(prev_fp, bc) if bc else (set(), set(), set())
     he, ht, htbl = extract_surface(fp, hc)
     new_exp.extend(f"{fp}::{x}" for x in he - be)
     new_types.extend(f"{fp}::{x}" for x in ht - bt)
     new_tables.extend(f"{fp}::{x}" for x in htbl - btbl)
     base_cnt = {}
     if bc:
-      for w in collect_smells(fp, bc): base_cnt[smell_sig(fp, w)] = base_cnt.get(smell_sig(fp, w), 0) + 1
+      for w in collect_smells(prev_fp, bc): base_cnt[smell_sig(prev_fp, w)] = base_cnt.get(smell_sig(prev_fp, w), 0) + 1
     for w in collect_smells(fp, hc):
       sg = smell_sig(fp, w)
       if base_cnt.get(sg, 0) > 0: base_cnt[sg] -= 1
       else: warnings.append(w)
     if not is_test_or_gen(fp, test_pats, gen_dir):
-      bkeys = {(s["name"], s["key"]) for s in extract_skeletons(fp, bc, min_nodes)} if bc else set()
+      bkeys = {(s["name"], s["key"]) for s in extract_skeletons(prev_fp, bc, min_nodes)} if bc else set()
       changed_queries.extend(s for s in extract_skeletons(fp, hc, min_nodes) if (s["name"], s["key"]) not in bkeys)
   if changed_queries:
     buckets = {}

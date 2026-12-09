@@ -11,6 +11,6 @@ test_runner = "pytest"
 max_code_lines = 400
 
 [verification]
-fc_runs = 25
+fc_runs = 50
 fc_max_steps = 12
 fc_seed = 42

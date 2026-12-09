@@ -26,6 +26,7 @@ import {
   collectWorkspaceTargetFiles,
   discoverCanonFiles,
   readChangedTargetFiles,
+  readGitCanonConfig,
   readGitCanonSpecs,
   resolveCliWorkspaceConfig,
   resolveGitTopLevel,
@@ -133,7 +134,11 @@ export async function runDiff(args: readonly string[]): Promise<number> {
     return 2;
   }
 
-  const baseSpecs = readGitCanonSpecs(workspaceRoot, ref, cfgRes.config.project.specs_dir).files;
+  const zeroSpan = makeSpan({ line: 1, col: 1, offset: 0 }, { line: 1, col: 1, offset: 0 });
+  const baseConfigRes = readGitCanonConfig(workspaceRoot, ref, cfgRes.config, cfgRes.configFileName);
+  const baseSpecsDir = baseConfigRes.ok ? baseConfigRes.config.project.specs_dir : cfgRes.config.project.specs_dir;
+  const baseSpecsRead = readGitCanonSpecs(workspaceRoot, ref, baseSpecsDir);
+  const baseSpecs = baseSpecsRead.files;
   const headPaths = discoverCanonFiles(workspaceRoot, cfgRes.config.project.specs_dir);
   const headFiles: SourceFileInput[] = headPaths.map((p) => ({
     path: p,
@@ -144,6 +149,19 @@ export async function runDiff(args: readonly string[]): Promise<number> {
   const baseChecked = checkInMemorySpecs(baseSpecs, checkOpts);
   const headChecked = checkInMemorySpecs(headFiles, checkOpts);
   const report = diffPrograms(baseChecked.program, headChecked.program, ref);
+
+  const baselineErrors: Diagnostic[] = [];
+  const pushBaseErr = (file: string, message: string, span = zeroSpan, code: Diagnostic['code'] = 'E701', area?: string) => {
+    baselineErrors.push(makeDiagnostic(code, file, span, `[base ${ref}] ${message}`, {
+      severity: strict ? 'error' : 'warning',
+      ...(area !== undefined ? { area } : {}),
+    }));
+  };
+  if (!baseConfigRes.ok) pushBaseErr(cfgRes.configFileName, baseConfigRes.error);
+  for (const errMsg of baseSpecsRead.errors) pushBaseErr(cfgRes.configFileName, errMsg);
+  for (const bd of baseChecked.diags) {
+    if (bd.severity === 'error') pushBaseErr(bd.file, bd.message, bd.span, bd.code, bd.area);
+  }
 
   const changedTargetFiles = readChangedTargetFiles(
     workspaceRoot,
@@ -173,7 +191,7 @@ export async function runDiff(args: readonly string[]): Promise<number> {
     }
   }
 
-  const extraDiags: Diagnostic[] = [...report.diagnostics, ...headChecked.diags];
+  const extraDiags: Diagnostic[] = [...baselineErrors, ...report.diagnostics, ...headChecked.diags];
   let govFailed = false;
   if (strict) {
     if (cfgRes.config.governance.enabled && cfgRes.config.governance.require_decisions) {

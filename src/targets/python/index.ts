@@ -11,5 +11,5 @@ export {
   resolvePythonTargetConfig,
   type PythonTargetConfig,
 } from './plugin.ts';
-export { isPythonTargetId, resolvePythonExecutable, runPythonJson, type PythonExecResult } from './py-exec.ts';
+export { isPythonTargetId, RESERVED_PYTHON_TARGET_KEYS, resolvePythonExecutable, runPythonJson, type PythonExecResult } from './py-exec.ts';
 export { runPythonAreaTests, type PythonAreaTestSummary } from './test-runner.ts';

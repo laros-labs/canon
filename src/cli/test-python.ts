@@ -17,6 +17,7 @@ export interface PythonAreasTestParams {
   readonly allDiags: Diagnostic[];
   readonly crashes: string[];
   readonly onResolvedW411?: (areaName: string, resolved: readonly string[]) => void;
+  readonly onTelemetry?: (t: { readonly concurrencyTrials: number }) => void;
 }
 
 /**
@@ -39,6 +40,7 @@ export async function executePythonAreasTestRun(params: PythonAreasTestParams): 
     allDiags,
     crashes,
     onResolvedW411,
+    onTelemetry,
   } = params;
 
   const { generatePythonOracleCode } = await import('../targets/python/emitter.ts');
@@ -79,6 +81,7 @@ export async function executePythonAreasTestRun(params: PythonAreasTestParams): 
     allDiags.push(...res.diagnostics);
     crashes.push(...res.crashes);
     totalRuns += res.testsRun;
+    if (onTelemetry !== undefined) onTelemetry({ concurrencyTrials: res.concurrencyTrials ?? 0 });
   }
   return totalRuns;
 }

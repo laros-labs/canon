@@ -140,16 +140,15 @@ function emitPyQuantLoop(lines: string[], opts: PyQuantOpts): void {
     if (idx >= law.quantifiers.length) { emitLawBodyCheck(lines, pad, opts, curPrev, curNext, vars, varTypes, witnesses); return; }
     const segPlan = segPlans.get(idx);
     if (segPlan !== undefined) {
-      const rngV = nextPyTmp(baseCtx, '_srng'), riV = nextPyTmp(baseCtx, '_si');
-      const segRuns = segCount <= 1 ? '_num_runs' : `max(4, int((_num_runs ** (1.0 / ${segCount})) + 0.999999))`;
-      const nv = new Map(vars), nt = new Map(varTypes), nw = [...witnesses];
-      lines.push(`${pad}${rngV} = _LcgRng(_seed + ${idx})`, `${pad}for ${riV} in range(${segRuns}):`, `${pad}    try:`);
+      const tupleV = nextPyTmp(baseCtx, '_jtup'), segRuns = segCount <= 1 ? '_num_runs' : `max(4, int((_num_runs ** (1.0 / ${segCount})) + 0.999999))`;
+      const nv = new Map(vars), nt = new Map(varTypes), nw = [...witnesses], descsPy: string[] = [], lhsPy: string[] = [];
       for (const pv of segPlan) {
         nv.set(pv.name, pv.vn); nt.set(pv.name, pv.varType); nw.push(`${JSON.stringify(pv.name)}: ${pv.vn}`);
-        lines.push(`${pad}        ${pv.vn} = sample_value(${typeToPyDesc(pv.varType, baseCtx)}, ${rngV}, ${curPrev}.state)`);
+        descsPy.push(typeToPyDesc(pv.varType, baseCtx)); lhsPy.push(pv.vn);
       }
-      recurse(idx + 1, `${pad}        `, curPrev, curNext, nv, nt, nw);
-      lines.push(`${pad}    except (ValueError, SpecRefinementError): continue`);
+      lines.push(`${pad}for ${tupleV} in sample_joint_tuples(${pyTupleLit(descsPy)}, ${segRuns}, _seed + ${idx} * 97, ${curPrev}.state):`,
+        `${pad}    ${lhsPy.join(', ')}, = ${tupleV}`);
+      recurse(idx + 1, `${pad}    `, curPrev, curNext, nv, nt, nw);
       return;
     }
     const q: IrQuantItem = law.quantifiers[idx]!;
@@ -180,14 +179,16 @@ function emitPyQuantLoop(lines: string[], opts: PyQuantOpts): void {
         for (const p of fps) if (p.bindName !== undefined) { const vn = pyVar(p.bindName); nv.set(p.bindName, vn); nt.set(p.bindName, p.type); nw.push(`${JSON.stringify(p.bindName)}: ${vn}`); lines.push(`${ip}${vn} = ${argsV}[${JSON.stringify(p.paramName)}]`); }
         if (tgt.kind === 'query') {
           const fnName = baseCtx.ruleFnByKey.get(pyCallableKey(tgt.area, tgt.name)) ?? `fn_query_${pyIdent(tgt.name)}`, resV = nextPyTmp(baseCtx, '_qres');
-          lines.push(`${ip}${resV} = ${fnName}(${[curPrev, ...fps.map((p) => `${argsV}[${JSON.stringify(p.paramName)}]`)].join(', ')})`);
+          const dfltQ = `${fnName}(${[curPrev, ...fps.map((p) => `${argsV}[${JSON.stringify(p.paramName)}]`)].join(', ')})`;
+          lines.push(`${ip}${resV} = _query_exec(${curPrev}.state, ${JSON.stringify(tgt.name)}, ${argsV}, ${JSON.stringify(law.name)}) if _query_exec is not None else ${dfltQ}`);
           nw.push(`'target': ${JSON.stringify(tgt.name)}`);
           if (q.resultVar !== undefined) { const rn = pyVar(q.resultVar); nv.set(q.resultVar, rn); nt.set(q.resultVar, q.resultType ?? tgt.resultType); nw.push(`${JSON.stringify(q.resultVar)}: ${rn}`); lines.push(`${ip}${rn} = ${resV}`); }
           recurse(idx + 1, ip, curPrev, curPrev, nv, nt, nw);
         } else {
           const callV = nextPyTmp(baseCtx, '_qcall'), srV = nextPyTmp(baseCtx, '_qsr'), nxtC = nextPyTmp(baseCtx, '_qnxt');
           lines.push(`${ip}${callV} = ActionCall(${JSON.stringify(tgt.name)}, ${argsV})`, `${ip}if not can_run_action(${curPrev}.state, ${callV}): continue`,
-            `${ip}${srV} = step_action(${curPrev}.state, ${callV})`, `${ip}${nxtC} = EvalCtx(state=${srV}.next_state)`);
+            `${ip}${srV} = _step_exec(${curPrev}.state, ${callV}, ${JSON.stringify(law.name)}) if _step_exec is not None else step_action(${curPrev}.state, ${callV})`,
+            `${ip}if ${srV} is None: continue`, `${ip}${nxtC} = EvalCtx(state=${srV}.next_state)`);
           nw.push(`'call': ${callV}`, `'outcome': ${srV}.outcome`);
           if (q.resultVar !== undefined) { const rn = pyVar(q.resultVar); nv.set(q.resultVar, rn); nt.set(q.resultVar, q.resultType ?? tgt.resultType); nw.push(`${JSON.stringify(q.resultVar)}: ${rn}`); lines.push(`${ip}${rn} = ${srV}.outcome.result`); }
           recurse(idx + 1, ip, curPrev, nxtC, nv, nt, nw);
@@ -196,25 +197,32 @@ function emitPyQuantLoop(lines: string[], opts: PyQuantOpts): void {
       }
       return;
     }
-    const loopMany = (names: readonly string[], ni: number, p: string, setup: (name: string, vn: string, cp: string) => void, nxtType: () => SemType): void => {
-      if (ni >= names.length) { recurse(idx + 1, p, curPrev, curNext, vars, varTypes, witnesses); return; }
-      const name = names[ni]!, vn = pyVar(name); vars.set(name, vn); varTypes.set(name, nxtType()); setup(name, vn, p);
-      loopMany(names, ni + 1, `${p}    `, setup, nxtType);
+    const loopMany = (names: readonly string[], ni: number, p: string, cp: string, cn: string, setup: (name: string, vn: string, padCur: string) => readonly [string, string] | void, nxtType: () => SemType): void => {
+      if (ni >= names.length) { recurse(idx + 1, p, cp, cn, vars, varTypes, witnesses); return; }
+      const name = names[ni]!, vn = pyVar(name); vars.set(name, vn); varTypes.set(name, nxtType());
+      const nextCtxPair = setup(name, vn, p);
+      const [ncp, ncn] = nextCtxPair ?? [cp, cn];
+      loopMany(names, ni + 1, `${p}    `, ncp, ncn, setup, nxtType);
     };
     if (q.domainKind === 'state') {
-      return loopMany(q.names, 0, pad, (name, vn, p) => { const stV = nextPyTmp(baseCtx, '_st'); witnesses.push(`${JSON.stringify(name)}: ${stV}`); lines.push(`${p}for ${stV} in ${opts.statesVar ?? '_any_states'}:`, `${p}    ${vn} = EvalCtx(state=${stV})`); }, () => ({ kind: 'state' }));
+      return loopMany(q.names, 0, pad, curPrev, curNext, (name, vn, p) => {
+        const stV = nextPyTmp(baseCtx, '_st');
+        witnesses.push(`${JSON.stringify(name)}: ${stV}`);
+        lines.push(`${p}for ${stV} in ${opts.statesVar ?? '_any_states'}:`, `${p}    ${vn} = EvalCtx(state=${stV})`);
+        return name === q.names[0] ? [vn, vn] : [curPrev, curNext];
+      }, () => ({ kind: 'state' }));
     }
     if (q.domainKind === 'permutation' && q.permExpr !== undefined) {
       const pVar = nextPyTmp(baseCtx, '_perms');
       lines.push(`${pad}${pVar} = _canon_permutations(${compilePyExpr(q.permExpr, clonePyCtx(baseCtx, { ctxVar: curPrev, vars, varTypes, memVar: 'mem' }))}, _seed)`);
-      return loopMany(q.names, 0, pad, (name, vn, p) => { witnesses.push(`${JSON.stringify(name)}: ${vn}`); lines.push(`${p}for ${vn} in ${pVar}:`); }, () => q.varType);
+      return loopMany(q.names, 0, pad, curPrev, curNext, (name, vn, p) => { witnesses.push(`${JSON.stringify(name)}: ${vn}`); lines.push(`${p}for ${vn} in ${pVar}:`); }, () => q.varType);
     }
     if (q.domainKind === 'type') {
       const vType = q.varType, u = unwrapType(vType);
       if (isFiniteQuantTypePy(vType)) {
         const wfs: string[] = [];
         for (let t = vType; t.kind === 'refined_alias'; t = t.base) wfs.unshift(`wf_${baseCtx.pyNameByKey.get(pyTypeKey(t.area, t.name)) ?? pyIdent(t.name)}`);
-        return loopMany(q.names, 0, pad, (name, vn, p) => {
+        return loopMany(q.names, 0, pad, curPrev, curNext, (name, vn, p) => {
           witnesses.push(`${JSON.stringify(name)}: ${vn}`);
           let dom = '(False, True)';
           if (u.kind === 'entity' || u.kind === 'atom') {
@@ -254,6 +262,7 @@ export function emitPyLawsAndStrategies(
   const optsHeader = (d: number) => [
     `    _opts = options or {}; _seed = int(_opts.get("seed", 42)); _num_runs = int(_opts.get("num_runs", _opts.get("numRuns", ${d})))`,
     '    _hits = _opts.get("hits"); _adapter = _opts.get("adapter"); _stats = _opts.get("stats"); _include_ext = bool(_opts.get("include_external", False))',
+    '    _step_exec = _opts.get("step_executor"); _query_exec = _opts.get("query_executor"); _only_laws = _opts.get("only_laws")',
   ];
   const withAdapter = (adapters: readonly string[], pad: string, fn: (p: string) => void) => {
     if (adapters.length === 0) return fn(pad);
@@ -289,10 +298,11 @@ export function emitPyLawsAndStrategies(
   lines.push('def check_any_laws(states: list[AreaOracleState] | tuple[AreaOracleState, ...], options: dict[str, Any] | None = None) -> LawFailure | None:');
   if (anyLaws.length === 0) lines.push('    return None');
   else {
-    lines.push('    if not states: return None', ...optsHeader(64), '    mem: tuple[bool, ...] = ()');
+    lines.push('    if not states: return None', ...optsHeader(64), '    mem: tuple[bool, ...] = ()', '    prev_ctx = EvalCtx(state=states[0])');
     for (const l of anyLaws) {
       const ext = lawUsesExternalBinds(l, irArea, baseCtx), stCount = l.quantifiers.reduce((a, q) => a + (q.kind === 'vars' && q.domainKind === 'state' ? q.names.length : 0), 0);
-      withAdapter(l.adapters, '    ', (p) => {
+      lines.push(`    if _only_laws is None or ${JSON.stringify(l.name)} in _only_laws:`);
+      withAdapter(l.adapters, '        ', (p) => {
         const ip = ext ? `${p}    ` : p;
         if (ext) lines.push(`${p}if _include_ext or bool(_EXTERNAL_BINDS_FNS):`);
         if (l.hasStateQuantifier) {

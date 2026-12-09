@@ -3,6 +3,7 @@ canon 0.8
 area fixed_window
   owns code "../adapters/"
   binds adapter memory = "../adapters/limits_adapters.py"::FixedWindowMemoryAdapter
+  binds adapter async_memory = "../adapters/limits_adapters.py"::FixedWindowAsyncMemoryAdapter
 
 type Cost = Int where self >= 1 and self <= 7
 

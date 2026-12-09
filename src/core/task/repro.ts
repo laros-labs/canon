@@ -12,10 +12,10 @@ import type { ReproEntry, TaskContractFile } from './types.ts';
 
 export { buildCanonicalTraceFromExample };
 
-/** Transplants a HEAD `ExampleDecl` and its missing cross-area `use` imports into parsed `baseSpecFiles`. */
+/** Transplants a HEAD `ExampleDecl` and its missing cross-area `use` imports into parsed `baseSpecFiles`, isolating it from unrelated base examples. */
 export function transplantHeadExampleIntoBase(
   entryArea: string,
-  exampleName: string,
+  _exampleName: string,
   headArea: AreaEnv,
   headExampleAst: ExampleDecl,
   baseSpecFiles: readonly SourceFileInput[],
@@ -23,20 +23,27 @@ export function transplantHeadExampleIntoBase(
   readonly transplanted: boolean;
   readonly targetFile?: string;
   readonly inputs: readonly CheckedFileInput[];
+  readonly baseOnlyInputs: readonly CheckedFileInput[];
+  readonly baseParseDiagnostics: readonly Diagnostic[];
 } {
   const parsedList: { readonly file: string; readonly ast: SpecFile }[] = [];
   const baseAreaNames = new Set<string>();
+  const baseParseDiagnostics: Diagnostic[] = [];
   for (const bf of baseSpecFiles) {
     const parsed = parse(bf.content, bf.path);
+    baseParseDiagnostics.push(...parsed.diagnostics);
     if (parsed.ast === null) continue;
     parsedList.push({ file: bf.path, ast: parsed.ast });
     baseAreaNames.add(parsed.ast.area.name.name);
   }
 
   const inputs: CheckedFileInput[] = [];
+  const baseOnlyInputs: CheckedFileInput[] = [];
   let transplanted = false;
   let targetFile: string | undefined;
   for (const item of parsedList) {
+    const declsNoExamples = item.ast.decls.filter((d) => d.kind !== 'ExampleDecl');
+    baseOnlyInputs.push({ file: item.file, ast: { ...item.ast, decls: declsNoExamples } });
     if (item.ast.area.name.name === entryArea) {
       transplanted = true;
       targetFile = item.file;
@@ -52,19 +59,83 @@ export function transplantHeadExampleIntoBase(
         for (const s of missing) existingPairs.add(`${hu.area.name}::${s.name}`);
         mergedUses.push({ ...hu, symbols: missing, braced: hu.braced || missing.length > 1 });
       }
-      const filteredDecls = item.ast.decls.filter(
-        (d) => !(d.kind === 'ExampleDecl' && d.name.value === exampleName),
-      );
       inputs.push({
         file: item.file,
-        ast: { ...item.ast, uses: mergedUses, decls: [...filteredDecls, headExampleAst] },
+        ast: { ...item.ast, uses: mergedUses, decls: [...declsNoExamples, headExampleAst] },
       });
     } else {
-      inputs.push({ file: item.file, ast: item.ast });
+      inputs.push({ file: item.file, ast: { ...item.ast, decls: declsNoExamples } });
     }
   }
 
-  return { transplanted, ...(targetFile !== undefined ? { targetFile } : {}), inputs };
+  return {
+    transplanted,
+    ...(targetFile !== undefined ? { targetFile } : {}),
+    inputs,
+    baseOnlyInputs,
+    baseParseDiagnostics,
+  };
+}
+
+export type EvaluatedBaseReproResult =
+  | { readonly kind: 'baseline_error'; readonly diagnostic: Diagnostic }
+  | { readonly kind: 'example_static_fail' }
+  | {
+      readonly kind: 'ready';
+      readonly program: ProgramEnv;
+      readonly area: AreaEnv;
+      readonly irArea: ReturnType<typeof getOrLowerArea>;
+      readonly irEx: ReturnType<typeof getOrLowerArea>['examples'][number];
+    };
+
+/** Evaluates isolated transplanted `entry` against `baseSpecFiles`, surfacing baseline parse/check failures as `E703`. */
+export function evaluateTransplantedBaseRepro(params: {
+  readonly entry: ReproEntry;
+  readonly headArea: AreaEnv;
+  readonly headExampleAst: ExampleDecl;
+  readonly baseSpecFiles: readonly SourceFileInput[];
+  readonly baseSha: string;
+  readonly taskFile: string;
+  readonly draft?: boolean;
+}): EvaluatedBaseReproResult {
+  const { entry, headArea, headExampleAst, baseSpecFiles, baseSha, taskFile, draft } = params;
+  const shortSha = baseSha.slice(0, 7);
+  if (baseSpecFiles.length === 0) {
+    return {
+      kind: 'baseline_error',
+      diagnostic: makeDiagnostic('E703', taskFile, entry.span, `Baseline specs at "${shortSha}" are unavailable for repro ${entry.area}::"${entry.exampleName}".`, { area: entry.area }),
+    };
+  }
+  const tx = transplantHeadExampleIntoBase(entry.area, entry.exampleName, headArea, headExampleAst, baseSpecFiles);
+  const parseErrs = tx.baseParseDiagnostics.filter((d) => d.severity === 'error');
+  if (parseErrs.length > 0) {
+    return {
+      kind: 'baseline_error',
+      diagnostic: makeDiagnostic('E703', taskFile, entry.span, `Baseline spec parse error at "${shortSha}" prevents evaluating repro ${entry.area}::"${entry.exampleName}": ${parseErrs.map((d) => d.message).join('; ')}`, { area: entry.area }),
+    };
+  }
+  const baseOnly = checkProgram(tx.baseOnlyInputs, { draft });
+  const baseStaticErrs = baseOnly.diagnostics.filter((d) => d.severity === 'error' && !d.code.startsWith('E4'));
+  if (baseStaticErrs.length > 0) {
+    return {
+      kind: 'baseline_error',
+      diagnostic: makeDiagnostic('E703', taskFile, entry.span, `Baseline spec check error at "${shortSha}" prevents evaluating repro ${entry.area}::"${entry.exampleName}": ${baseStaticErrs.map((d) => d.message).join('; ')}`, { area: entry.area }),
+    };
+  }
+  if (!tx.transplanted) {
+    return { kind: 'example_static_fail' };
+  }
+  const txChecked = checkProgram(tx.inputs, { draft });
+  if (txChecked.diagnostics.some((d) => d.severity === 'error' && !d.code.startsWith('E4') && (d.area === entry.area || d.file === tx.targetFile))) {
+    return { kind: 'example_static_fail' };
+  }
+  const baseArea = txChecked.program.areas.get(entry.area);
+  const baseIr = baseArea !== undefined ? getOrLowerArea(baseArea, txChecked.program) : undefined;
+  const baseIrEx = baseIr?.examples.find((e) => e.name === entry.exampleName);
+  if (baseArea === undefined || baseIr === undefined || baseIrEx === undefined) {
+    return { kind: 'example_static_fail' };
+  }
+  return { kind: 'ready', program: txChecked.program, area: baseArea, irArea: baseIr, irEx: baseIrEx };
 }
 
 /** Verifies all `repro { ... on spec }` entries in `contract` (`E707` / `E708`). */
@@ -131,24 +202,17 @@ function runSingleSpecRepro(
     return;
   }
 
-  const tx = transplantHeadExampleIntoBase(entry.area, entry.exampleName, headArea, headExampleAst, baseSpecFiles);
-  if (!tx.transplanted) return;
-  const baseRes = checkProgram(tx.inputs, { draft });
-  const hasStaticError = baseRes.diagnostics.some(
-    (d) => d.severity === 'error' && !d.code.startsWith('E4') && (d.area === entry.area || d.file === tx.targetFile),
-  );
-  let baseFailed = hasStaticError;
-  if (!baseFailed) {
-    const baseArea = baseRes.program.areas.get(entry.area);
-    const baseIr = baseArea !== undefined ? getOrLowerArea(baseArea, baseRes.program) : undefined;
-    const baseIrEx = baseIr?.examples.find((e) => e.name === entry.exampleName);
-    if (baseArea === undefined || baseIr === undefined || baseIrEx === undefined) {
-      baseFailed = true;
-    } else {
-      const baseExDiags: Diagnostic[] = [];
-      const baseTrace = verifySingleExample(baseIrEx, baseIr, baseArea, baseRes.program, baseExDiags, undefined, { draft });
-      baseFailed = !baseTrace.ok || baseExDiags.some((d) => d.severity === 'error');
-    }
+  const shortSha = 'base';
+  const baseEval = evaluateTransplantedBaseRepro({ entry, headArea, headExampleAst, baseSpecFiles, baseSha: shortSha, taskFile, draft });
+  if (baseEval.kind === 'baseline_error') {
+    diags.push(baseEval.diagnostic);
+    return;
+  }
+  let baseFailed = baseEval.kind === 'example_static_fail';
+  if (baseEval.kind === 'ready') {
+    const baseExDiags: Diagnostic[] = [];
+    const baseTrace = verifySingleExample(baseEval.irEx, baseEval.irArea, baseEval.area, baseEval.program, baseExDiags, undefined, { draft });
+    baseFailed = !baseTrace.ok || baseExDiags.some((d) => d.severity === 'error');
   }
   if (!baseFailed) {
     diags.push(makeDiagnostic('E707', taskFile, entry.span,

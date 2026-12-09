@@ -193,7 +193,7 @@ async function runSingleConcurrentTrial(
 
     throw new AdapterDiagnosticError(
       'E506',
-      `Concurrent execution of (${c1.action}, ${c2.action}) on adapter "${bound.adapter.name}" is not linearizable against either sequential order.`,
+      `Concurrent execution of (${c1.action}, ${c2.action}) on adapter "${bound.adapter.name}" is not linearizable against any legal sequential order.`,
       {
         hint: `Call 1: ${ctx.oracle.serializeCanonJson(c1)} -> ${ctx.oracle.serializeCanonJson(out1)}; Call 2: ${ctx.oracle.serializeCanonJson(c2)} -> ${ctx.oracle.serializeCanonJson(out2)}`,
       },
@@ -210,6 +210,7 @@ function isPairSequentiallyFeasible(
   c2: ActionCallLike,
 ): boolean {
   const tryOne = (first: ActionCallLike, second: ActionCallLike): boolean => {
+    if (!oracle.canRunAction(preState, first) || !oracle.canRunAction(preState, second)) return false;
     try {
       const st = oracle.stepAction(preState, first);
       return oracle.canRunAction(st.nextState, second);
@@ -217,7 +218,7 @@ function isPairSequentiallyFeasible(
       return false;
     }
   };
-  return tryOne(c1, c2) && tryOne(c2, c1);
+  return tryOne(c1, c2) || tryOne(c2, c1);
 }
 
 function buildTrialPairs(
@@ -234,14 +235,19 @@ function buildTrialPairs(
   for (let i = 0; i < preStates.length; i++) {
     const preState = preStates[i]!;
     const tpl = buildFullPoolTemplateState(preState, maxSteps);
-    const cands = safeSample(oracle.arbActionCall(tpl) as fc.Arbitrary<ActionCallLike>, 16, (trialSeed + 99 + i) | 0)
+    const sampled = safeSample(oracle.arbActionCall(tpl) as fc.Arbitrary<ActionCallLike>, 24, (trialSeed + 99 + i) | 0)
       .filter((c) => (allowEnv || !(oracle.ACTION_META[c.action]?.isEnv === true)) && oracle.canRunAction(preState, c));
+    const cands: ActionCallLike[] = [];
+    for (const c of sampled) {
+      if (!cands.some((existing) => oracle.canonEq(existing, c))) cands.push(c);
+    }
     if (cands.length === 0) continue;
-    for (let a = 0; a < Math.min(cands.length, 4); a++) {
+    for (let a = 0; a < Math.min(cands.length, 6); a++) {
       const c1 = cands[a]!;
-      const c2 = cands[(a + 1) % cands.length]!;
-      if (isPairSequentiallyFeasible(oracle, preState, c1, c2)) trials.push({ preState, c1, c2 });
-      if (isPairSequentiallyFeasible(oracle, preState, c1, c1)) trials.push({ preState, c1, c2: c1 });
+      for (let b = a; b < Math.min(cands.length, 6); b++) {
+        const c2 = cands[b]!;
+        if (isPairSequentiallyFeasible(oracle, preState, c1, c2)) trials.push({ preState, c1, c2 });
+      }
     }
   }
   return trials;
@@ -282,7 +288,7 @@ export async function runConcurrencyTests(
 
   const trialPool = buildTrialPairs(ctx, allowEnv, Math.max(4, Math.min(12, schedulerRuns)), maxSteps, trialSeed);
   if (trialPool.length === 0) {
-    return { diagnostics: [], testsRun: 0, crashes: [] };
+    return { diagnostics: [], testsRun: 0, crashes: [], concurrencyTrials: 0 };
   }
 
   const diagnostics: Diagnostic[] = [];
@@ -319,5 +325,5 @@ export async function runConcurrencyTests(
     else crashes.push(err instanceof Error ? err.message : String(err));
   }
 
-  return { diagnostics, testsRun, crashes };
+  return { diagnostics, testsRun, crashes, concurrencyTrials: testsRun };
 }

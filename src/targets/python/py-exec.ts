@@ -4,8 +4,11 @@ import { join } from 'node:path';
 import { CanonConfigError, type CanonConfig } from '../../core/config.ts';
 import type { TomlValue } from '../../core/toml.ts';
 
+export const RESERVED_PYTHON_TARGET_KEYS = ['test_runner'] as const;
+
 export interface PythonTargetConfig {
   readonly python?: string;
+  /** @remarks Reserved for external test-framework wrappers; `canon test` executes Canon's built-in runner. */
   readonly test_runner: 'pytest' | 'unittest';
 }
 

@@ -2,103 +2,26 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import {
   buildCanonicalTraceFromExample,
-  checkProgram,
-  collectBoundSchemaTargets,
-  collectExampleBoundSchemaItems,
+  evaluateTransplantedBaseRepro,
   exampleUsesBoundSchema,
   exampleUsesExternalBindsFn,
-  extractRawCodecOpts,
   getOrLowerArea,
   makeDiagnostic,
-  mergeCodecOptions,
-  parseAstCodecOpts,
   toPosixPath,
-  transplantHeadExampleIntoBase,
-  unwrapType,
   verifySingleExample,
   type AreaEnv,
   type CanonConfig,
-  type CanonValue,
-  type CodecOptions,
   type Diagnostic,
   type ExampleDecl,
   type ProgramEnv,
   type ReproEntry,
-  type SemType,
   type SourceFileInput,
   type TaskContractFile,
 } from '../../core/index.ts';
 import { pyModuleName } from './codegen/context.ts';
 import { generatePythonOracleCode } from './emitter.ts';
+import { collectPythonSchemaReproSamples } from './task-repro-wire.ts';
 import { runPythonAreaTests } from './test-runner.ts';
-
-function resolveWireField(name: string, opts: CodecOptions): string {
-  const renamed = opts.fields?.[name];
-  if (renamed !== undefined) return renamed;
-  if (opts.field_case === 'camel') return name.replace(/_+([a-zA-Z0-9])/g, (_, ch: string) => ch.toUpperCase());
-  return name;
-}
-
-function canonValueToPyJsonWire(val: CanonValue, type: SemType, opts: CodecOptions): unknown {
-  if (val.kind === 'option') {
-    const ut = unwrapType(type);
-    return val.value === null ? null : canonValueToPyJsonWire(val.value, ut.kind === 'option' ? ut.elem : type, opts);
-  }
-  const u = unwrapType(type);
-  switch (u.kind) {
-    case 'unit': return null;
-    case 'bool': case 'string': case 'refined': case 'opaque':
-      return val.kind === 'bool' || val.kind === 'string' ? val.value : val.kind === 'opaque_val' ? val.id : null;
-    case 'int': return val.kind === 'int' ? { $int: val.value.toString() } : null;
-    case 'timestamp': case 'duration':
-      return val.kind === 'timestamp' || val.kind === 'duration' ? { $int: val.ticks.toString() } : null;
-    case 'enum': case 'lattice': case 'subset':
-      return val.kind === 'enum' || val.kind === 'lattice' ? (opts.enum_variants?.[val.member] ?? val.member) : null;
-    case 'result':
-      return val.kind === 'result'
-        ? { ok: val.ok, value: canonValueToPyJsonWire(val.value, val.ok ? u.ok : u.err, opts) }
-        : null;
-    case 'list': case 'set':
-      return val.kind === 'list' || val.kind === 'set' ? val.elements.map((e) => canonValueToPyJsonWire(e, u.elem, opts)) : [];
-    case 'tuple':
-      return val.kind === 'tuple' ? val.elements.map((e, i) => canonValueToPyJsonWire(e, u.elems[i] ?? { kind: 'unit' }, opts)) : [];
-    case 'map':
-      return val.kind === 'map'
-        ? val.entries.map((e) => [canonValueToPyJsonWire(e.key, u.key, opts), canonValueToPyJsonWire(e.value, u.value, opts)])
-        : [];
-    case 'record': {
-      if (val.kind !== 'record') return {};
-      const out: Record<string, unknown> = {};
-      for (const [fn, ft] of u.fields) {
-        const f = val.fields.find((x) => x.name === fn);
-        if (f === undefined) continue;
-        if (unwrapType(ft).kind === 'option' && f.value.kind === 'option' && f.value.value === null) {
-          const wf = resolveWireField(fn, opts);
-          const fOpt = opts.field_options?.[fn] ?? opts.field_options?.[wf] ?? opts.option;
-          if (fOpt === 'omit' || fOpt === 'undefined') continue;
-        }
-        out[resolveWireField(fn, opts)] = canonValueToPyJsonWire(f.value, ft, opts);
-      }
-      return out;
-    }
-    case 'union': {
-      if (val.kind !== 'union') return {};
-      const argTs = u.variants.get(val.variant) ?? [];
-      const vc = opts.variants?.[val.variant];
-      if (vc !== undefined) {
-        const out: Record<string, unknown> = { [vc.tag_field]: vc.tag };
-        for (let i = 0; i < val.args.length && i < argTs.length; i++) {
-          out[vc.fields?.[i] ?? resolveWireField(`arg${i}`, opts)] = canonValueToPyJsonWire(val.args[i]!, argTs[i]!, opts);
-        }
-        return out;
-      }
-      return val.args.length === 0
-        ? { kind: val.variant }
-        : { kind: val.variant, args: val.args.map((a, i) => canonValueToPyJsonWire(a, argTs[i]!, opts)) };
-    }
-    default: return null;
-  }
-}
 
 function writePythonOraclesForProgram(program: ProgramEnv, outDir: string): Map<string, { fileName: string; code: string }> {
   mkdirSync(outDir, { recursive: true });
@@ -196,42 +119,18 @@ export async function verifyPythonAdapterReproEntries(params: {
       oracleCode: oracle.code, oracleFileName: oracle.fileName, selectedAdapterIds: [adapterId], draft,
       witnesses: [{ path: entry.exampleName, trace: built.trace }], onlyWitnesses: true,
     });
-    const basePassed = baseRes.crashes.length === 0 && baseRes.testsRun > 0 && !baseRes.diagnostics.some((d) => d.severity === 'error');
+    const setupErr = baseRes.diagnostics.find((d) => d.code === 'E501');
+    if (baseRes.crashes.length > 0 || setupErr !== undefined || baseRes.testsRun === 0) {
+      const detail = [...baseRes.crashes, ...(setupErr ? [setupErr.message] : [])].join('; ') || 'runner produced 0 runs';
+      diags.push(makeDiagnostic('E703', taskFile, entry.span, `Baseline evaluation failed on base (${baseSha.slice(0, 7)}) for repro ${entry.area}::"${entry.exampleName}": ${detail}`, { area: entry.area }));
+      continue;
+    }
+    const basePassed = !baseRes.diagnostics.some((d) => d.severity === 'error');
     if (basePassed) {
       diags.push(makeDiagnostic('E707', taskFile, entry.span, `Repro example ${entry.area}::"${entry.exampleName}" already passes on base adapter "${adapterId}" (${baseSha.slice(0, 7)}).`, { area: entry.area }));
     }
   }
   return diags;
-}
-
-function collectPythonSchemaReproSamples(
-  irEx: ReturnType<typeof getOrLowerArea>['examples'][number],
-  irArea: ReturnType<typeof getOrLowerArea>,
-  area: AreaEnv,
-  program: ProgramEnv,
-  config: CanonConfig,
-  fallbackProgram?: ProgramEnv,
-): { readonly ok: true; readonly samples: readonly Record<string, unknown>[] } | { readonly ok: false; readonly message: string } {
-  const res = collectExampleBoundSchemaItems({ irEx, irArea, area, program });
-  if (!res.ok) return res;
-  const samples: Record<string, unknown>[] = [];
-  for (const item of res.items) {
-    for (const target of collectBoundSchemaTargets(item.type, program, fallbackProgram)) {
-      const u = unwrapType(item.type);
-      if (!('name' in u) || u.name !== target.typeName) continue;
-      const areaCodec = parseAstCodecOpts(extractRawCodecOpts(target.ownerArea.header.clauses.find((c) => c.kind === 'codec')));
-      const clauseCodec = parseAstCodecOpts(extractRawCodecOpts(target.clause));
-      const codecOpts = mergeCodecOptions(config.codec, areaCodec, clauseCodec);
-      samples.push({
-        targetName: target.typeName,
-        modulePath: target.clause.endpoint.module.value,
-        exportName: target.clause.endpoint.exportName.name,
-        span: target.clause.span,
-        wireVal: canonValueToPyJsonWire(item.val, item.type, codecOpts),
-      });
-    }
-  }
-  return { ok: true, samples };
 }
 
 /** Verifies Python `repro { example ... on binds }` and `on spec` examples referencing `binds fn`/`binds schema`. */
@@ -329,49 +228,64 @@ export async function verifyPythonBindsReproEntries(params: {
       continue;
     }
 
-    const tx = transplantHeadExampleIntoBase(entry.area, entry.exampleName, headArea, exAst, baseSpecFiles);
-    if (!tx.transplanted) continue;
-    const baseChecked = checkProgram(tx.inputs, { draft });
-    if (baseChecked.diagnostics.some((d) => d.severity === 'error' && (d.area === entry.area || d.file === tx.targetFile))) continue;
-    const baseArea = baseChecked.program.areas.get(entry.area);
-    if (baseArea === undefined) continue;
-    const baseIr = getOrLowerArea(baseArea, baseChecked.program);
-    const baseIrEx = baseIr.examples.find((e) => e.name === entry.exampleName);
-    if (baseIrEx === undefined) continue;
+    const baseEval = evaluateTransplantedBaseRepro({
+      entry, headArea, headExampleAst: exAst, baseSpecFiles, baseSha, taskFile, draft,
+    });
+    if (baseEval.kind === 'baseline_error') {
+      diags.push(baseEval.diagnostic);
+      continue;
+    }
+    if (baseEval.kind === 'example_static_fail') continue;
+    const { program: baseProg, area: baseArea, irArea: baseIr, irEx: baseIrEx } = baseEval;
 
     let basePassed = false;
+    let baselineErr: string | undefined;
     try {
-      if (exampleUsesExternalBindsFn(baseIrEx, baseIr, baseChecked.program)) {
+      if (exampleUsesExternalBindsFn(baseIrEx, baseIr, baseProg)) {
         const baseGenDir = resolve(wt.worktreeDir, '.canon/cache/repro-base-gen');
-        const baseOracles = writePythonOraclesForProgram(baseChecked.program, baseGenDir);
+        const baseOracles = writePythonOraclesForProgram(baseProg, baseGenDir);
         const bo = baseOracles.get(entry.area)!;
         const basePy = await runPythonAreaTests({
-          area: baseArea, program: baseChecked.program, config, workspaceRoot: wt.baseWorkspaceRoot, outGenDir: baseGenDir,
+          area: baseArea, program: baseProg, config, workspaceRoot: wt.baseWorkspaceRoot, outGenDir: baseGenDir,
           oracleCode: bo.code, oracleFileName: bo.fileName, draft, onlyExampleName: entry.exampleName, schemaReproSamples: [],
         });
-        basePassed = basePy.crashes.length === 0 && basePy.testsRun > 0 && !basePy.diagnostics.some((d) => d.severity === 'error');
+        const setupDiag = basePy.diagnostics.find((d) => d.code === 'E501');
+        if (basePy.crashes.length > 0 || setupDiag !== undefined || basePy.testsRun === 0) {
+          baselineErr = [...basePy.crashes, ...(setupDiag ? [setupDiag.message] : [])].join('; ') || 'runner produced 0 runs';
+        } else {
+          basePassed = !basePy.diagnostics.some((d) => d.severity === 'error');
+        }
       } else {
         const baseExDiags: Diagnostic[] = [];
-        const bRes = verifySingleExample(baseIrEx, baseIr, baseArea, baseChecked.program, baseExDiags, undefined, { draft });
+        const bRes = verifySingleExample(baseIrEx, baseIr, baseArea, baseProg, baseExDiags, undefined, { draft });
         basePassed = bRes.ok && !bRes.skippedW411 && !baseExDiags.some((d) => d.severity === 'error');
-        if (basePassed && (usesBoundSchema || exampleUsesBoundSchema(baseIrEx, baseArea, baseChecked.program, headProgram))) {
-          const baseSamples = collectPythonSchemaReproSamples(baseIrEx, baseIr, baseArea, baseChecked.program, config, headProgram);
+        if (basePassed && (usesBoundSchema || exampleUsesBoundSchema(baseIrEx, baseArea, baseProg, headProgram))) {
+          const baseSamples = collectPythonSchemaReproSamples(baseIrEx, baseIr, baseArea, baseProg, config, headProgram);
           if (!baseSamples.ok) basePassed = false;
           else if (baseSamples.samples.length > 0) {
             const baseGenDir = resolve(wt.worktreeDir, '.canon/cache/repro-base-gen');
-            const baseOracles = writePythonOraclesForProgram(baseChecked.program, baseGenDir);
+            const baseOracles = writePythonOraclesForProgram(baseProg, baseGenDir);
             const bo = baseOracles.get(entry.area)!;
             const pyBase = await runPythonAreaTests({
-              area: baseArea, program: baseChecked.program, config, workspaceRoot: wt.baseWorkspaceRoot, outGenDir: baseGenDir,
+              area: baseArea, program: baseProg, config, workspaceRoot: wt.baseWorkspaceRoot, outGenDir: baseGenDir,
               oracleCode: bo.code, oracleFileName: bo.fileName, draft, onlyExampleName: '__schema_only__', schemaReproSamples: baseSamples.samples,
             });
-            if (pyBase.crashes.length > 0 || pyBase.diagnostics.some((d) => d.severity === 'error')) basePassed = false;
+            const setupDiag = pyBase.diagnostics.find((d) => d.code === 'E501');
+            if (pyBase.crashes.length > 0 || setupDiag !== undefined) {
+              baselineErr = [...pyBase.crashes, ...(setupDiag ? [setupDiag.message] : [])].join('; ');
+            } else if (pyBase.diagnostics.some((d) => d.severity === 'error')) {
+              basePassed = false;
+            }
           }
         }
       }
-    } catch { basePassed = false; }
+    } catch (err) {
+      baselineErr = err instanceof Error ? err.message : String(err);
+    }
 
-    if (basePassed) {
+    if (baselineErr !== undefined) {
+      diags.push(makeDiagnostic('E703', taskFile, entry.span, `Baseline evaluation failed on base (${baseSha.slice(0, 7)}) for repro ${entry.area}::"${entry.exampleName}": ${baselineErr}`, { area: entry.area }));
+    } else if (basePassed) {
       diags.push(makeDiagnostic('E707', taskFile, entry.span, `Repro example ${entry.area}::"${entry.exampleName}" already passes on base (${baseSha.slice(0, 7)}).`, { area: entry.area }));
     }
   }

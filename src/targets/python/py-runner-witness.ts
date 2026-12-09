@@ -40,7 +40,7 @@ export const PY_RUNNER_WITNESS_SCRIPT: string = `def _build_witness_initial_stat
         if dataclasses.is_dataclass(imported): imported = type(imported)(**imp_fields)
     return om.AreaOracleState(atoms=atoms, atom_fields=atom_fields, entities=entities, next_id=next_id, state=st_dict, imported=imported, bounds=_get(s0, "bounds", default={}))
 
-def _replay_witnesses(om, witnesses: list, ad_cfgs: list, payload: dict, diags: list) -> int:
+def _replay_witnesses(om, witnesses: list, ad_cfgs: list, payload: dict, diags: list, stats: dict | None = None) -> int:
     area, sf, span, ws, codec = payload["areaName"], payload["specFile"], payload["areaSpan"], payload["workspaceRoot"], payload["codec"]
     ads = []
     for c in ad_cfgs:
@@ -49,7 +49,9 @@ def _replay_witnesses(om, witnesses: list, ad_cfgs: list, payload: dict, diags: 
     ran, act_t, act_rt, q_t, q_rt = 0, (payload.get("actionArgTypes") or {}), (payload.get("actionResultTypes") or {}), (payload.get("queryArgTypes") or {}), (payload.get("queryResultTypes") or {})
     for wf in witnesses:
         tr, wpath = _revive_json(wf["trace"]), wf["path"]
-        for ad in (ads if ads else [None]):
+        targets = ads if ads else [None]
+        if ads and not payload.get("onlyWitnesses"): targets = [None] + ads
+        for ad in targets:
             ran += 1
             custom = bool(tr.get("initialState") or tr.get("atomFields") or tr.get("imported"))
             handles, driver, active = HandleTable(), None, False
@@ -77,15 +79,17 @@ def _replay_witnesses(om, witnesses: list, ad_cfgs: list, payload: dict, diags: 
                         qo = om.run_query(cur, qc)
                         if stp.get("expectedOutcome") is not None and not _query_outcomes_equal(om, stp["expectedOutcome"], qo, q_rt.get(qn), {}):
                             raise _RunnerDiagError("E506", f"Witness '{wpath}' step {i}: query outcome mismatch.")
-                        if ad is not None and callable(ad.query):
+                        if ad is not None:
+                            if not callable(ad.query): raise _RunnerDiagError("E510", f"Adapter '{ad.name}' cannot replay query '{qn}' in witness '{wpath}' step {i} without query().")
                             aqo = _invoke_maybe_async(ad.query, driver, _to_wire_query_call(qc, payload, codec), handles.as_query_handles())
+                            if stats is not None: stats["queries_run"] = stats.get("queries_run", 0) + 1
                             if not _query_outcomes_equal(om, aqo, qo, q_rt.get(qn), codec): raise _RunnerDiagError("E506", f"Witness '{wpath}' step {i}: adapter query '{qn}' diverged.")
                         continue
                     an = stp.get("action") or ""; apts = dict(act_t.get(an) or [])
                     cargs = {k: _from_wire(v, apts.get(k), {}, om) for k, v in raw_a.items()}
                     call = om.ActionCall(action=an, args=cargs) if hasattr(om, "ActionCall") else {"action": an, "args": cargs}
                     if not om.can_run_action(cur, call): raise _RunnerDiagError("E506", f"Witness '{wpath}' step {i}: action '{an}' disabled.")
-                    sr = _exec_verified_step(om, ad, driver, cur, handles, call, payload, codec, stp.get("witnesses"), f"Witness '{wpath}' step {i}: ") if ad else om.step_action(cur, call, stp.get("witnesses"))
+                    sr = _exec_verified_step(om, ad, driver, cur, handles, call, payload, codec, stp.get("witnesses"), f"Witness '{wpath}' step {i}: ", stats=stats) if ad else om.step_action(cur, call, stp.get("witnesses"))
                     if stp.get("expectedOutcome") is not None and not _outcomes_equal(om, stp["expectedOutcome"], _get(sr, "outcome"), act_rt.get(an), {}):
                         raise _RunnerDiagError("E506", f"Witness '{wpath}' step {i}: outcome mismatch.")
                     nxt = _get(sr, "next_state", "nextState"); mem = om.advance_law_memory(cur, mem, call, nxt, _get(sr, "outcome"))

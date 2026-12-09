@@ -469,7 +469,7 @@ action add(x: Int) -> Int because "Adds x." {
     expect(JSON.parse(chk.stdout)).toEqual([]);
 
     for (const area of ['fixed_window', 'moving_window', 'sliding_window'] as const) {
-      const res = runCli(limitsDir, ['test', '--area', area, '--runs', '25', '--json']);
+      const res = runCli(limitsDir, ['test', '--area', area, '--json']);
       expect(res.status).toBe(1);
       const diags = JSON.parse(res.stdout) as { code: string; message: string }[];
       expect(diags.some((d) => d.code === 'E506' && d.message.includes('witness='))).toBe(true);

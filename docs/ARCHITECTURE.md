@@ -25,20 +25,20 @@ flowchart TD
 
 ## 2. Target-Agnostic Core vs. Modular Target Plugins
 
-Just as code generation isolates behind `CanonEmitter` + `EmitterRegistry` (`src/core/emitter.ts`), language-specific boundary checking, schema inspection, AST hygiene, and test execution isolate behind `CanonTargetPlugin` + `TargetRegistry` (`src/core/target.ts`).
+Just as code generation isolates behind `CanonEmitter` + `EmitterRegistry` (`src/core/emitter.ts`), language-specific boundary checking, schema inspection, hygiene, reuse analysis, and code-surface diffs isolate behind `CanonTargetPlugin` + `TargetRegistry` (`src/core/target.ts`). Both codegen and static target analysis are pluggable, while live test execution (`canon test` and `canon task verify` repros) currently dispatches directly to the built-in TypeScript and Python runners (`isPythonTargetId`).
 
 ### Core (`src/core/`, `@laros/canon`)
 
 Zero `node:*`, `Bun.*`, `typescript`, or target-runtime dependencies:
 - **Frontend & Formatter**: UTF-8 lexer, `E108` case checker, recursive-descent parser, deterministic formatter (`canon fmt`), `.canon/task.canon` contract parser/formatter.
-- **Static Verification**: 4-namespace cross-area resolver, `lub` + path flow narrowing, partial-order Hasse lattice validator (`E226`), `reads` DAG checker (`E229`), Symbolic Maranget pattern-matrix decision engine (`src/core/decision/maranget.ts`, handling $>1{,}000{,}000$-cell `Set<Enum>` domains via $m$-column Bool specialization), monomorphizer, and static Alloy-subset linter (`E404` / `W413`).
+- **Static Verification**: 4-namespace cross-area resolver, `lub` + path flow narrowing, partial-order Hasse lattice validator (`E226`), `reads` DAG checker (`E229`), Symbolic Maranget pattern-matrix decision engine (`src/core/decision/maranget.ts`, handling $>1{,}000{,}000$-cell `Set<Enum>` domains via $m$-column Bool specialization, with grouped/bounded `E303` overlap witnesses), monomorphizer, and static Alloy-subset linter (`E404` / `W413`).
 - **Core IR & Abstract Runtime**: Desugared IR (`src/core/ir/`), AST normalization (`alpha`), pure & action evaluator, compile-time `example` runner, dead-action BFS, structural diff (`diffPrograms` + `grid_flips`), task diff/reuse verification, and TOML config parser (`src/core/toml.ts`).
 
 ### TypeScript Target (`src/targets/ts/`, `@laros/canon/targets/ts`)
 
 - **`tsOracleEmitter`**: Emits `<area>.oracle.gen.ts` (strict TypeScript passing `--noUnusedLocals` and `--noPropertyAccessFromIndexSignature`, `BigInt` arbitrary-precision `Int`, `<_canon` UTF-32 code-point ordering, past-temporal `once`/`historically` register banks, two-pass `@label` diagnoser, and `fast-check` arbitraries) plus `<gen_dir>/canon-binds.gen.ts` (`knip` dead-export integration).
-- **Static Analyzer**: `ts.TypeChecker`-backed `owns code`, `owns enum`, `binds fn`, Zod/Standard Schema inspection (`E501`–`E513`), file-size caps (`W514`), `code_surface` diff extraction, and $O(N)$ bucketed AST-skeleton clone profiling (`W515`).
-- **Runner**: `fc.asyncModelRun` `SpecAdapter` runner, twin adapters, `[pure]`/`[any]`/`query` evaluators, and `--concurrency` 2-way `fc.scheduler()` linearizability checker.
+- **Static Analyzer**: `ts.TypeChecker`-backed `owns code`, `owns enum`, `binds fn`, Zod/Standard Schema inspection (`E501`–`E513`), file-size caps (`W514`), rename-aware `code_surface` diff extraction, and $O(N)$ hash-bucketed exact-clone grouping emitting bounded representative `W515` diagnostics ($O(N + P)$ when enumerating $P$ raw similarity pairs).
+- **Runner**: `fc.asyncModelRun` `SpecAdapter` runner, read-only & interleaved `query` probes, twin adapters, hydrated `[any]` step/non-step laws, witness replay (`E510` if missing `query()`/`hydrate()`), and `--concurrency` one-or-two-order linearizability checker.
 
 ### Python 3.12+ Target (`src/targets/python/`, `@laros/canon/targets/python`)
 

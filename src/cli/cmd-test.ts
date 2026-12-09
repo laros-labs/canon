@@ -221,6 +221,7 @@ export async function runTest(
   const outGenDir = resolve(cfgRes.workspaceRoot, cfgRes.config.project.gen_dir);
   const crashes: string[] = [];
   let totalRuns = 0;
+  let totalConcurrencyTrials = 0;
   const stripResolvedAreaW411 = (areaName: string, resolved: readonly string[]): void => {
     const resolvedSet = new Set(resolved.map((n) => `Example "${n}" skipped`));
     for (let di = allDiags.length - 1; di >= 0; di--) {
@@ -252,6 +253,7 @@ export async function runTest(
             allDiags,
             crashes,
             onResolvedW411: stripResolvedAreaW411,
+            onTelemetry: (t) => { totalConcurrencyTrials += t.concurrencyTrials; },
           });
           return;
         }
@@ -335,6 +337,7 @@ export async function runTest(
               allDiags.push(...concRes.diagnostics);
               crashes.push(...concRes.crashes);
               totalRuns += concRes.testsRun;
+              totalConcurrencyTrials += concRes.concurrencyTrials ?? concRes.testsRun;
             }
           }
 
@@ -366,7 +369,10 @@ export async function runTest(
       console.error(`canon test crash: ${c}`);
     }
     if (crashes.length === 0 && !allDiags.some((d) => d.severity === 'error')) {
-      console.log(`canon test: ${activeAreaNames.size} area(s), ${totalRuns} run(s) ok`);
+      const concNote = concurrency
+        ? `, ${totalConcurrencyTrials} concurrency trial(s)${totalConcurrencyTrials === 0 ? ' (no eligible concurrent pairs)' : ''}`
+        : '';
+      console.log(`canon test: ${activeAreaNames.size} area(s), ${totalRuns} run(s)${concNote} ok`);
     }
   }
 

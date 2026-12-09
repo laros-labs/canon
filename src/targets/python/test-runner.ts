@@ -8,6 +8,7 @@ import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
 import type { CanonValue } from '../../core/eval/values.ts';
 import { needsBoxedOption } from '../../core/ir/canonical.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
+import { irExprUsesTemporalOrStateRefs } from '../../core/ir/temporal.ts';
 import type { IrExampleStmt } from '../../core/ir/types.ts';
 import { exampleUsesExternalBindsFn } from '../../core/runtime/example-external.ts';
 import { verifyExamples } from '../../core/runtime/examples.ts';
@@ -16,6 +17,7 @@ import { unwrapType, type SemType } from '../../core/types.ts';
 import { pyIdent, pyModuleName } from './codegen/context.ts';
 import { resolvePythonTargetConfig, runPythonJson } from './py-exec.ts';
 import { PY_RUNNER_ADAPTER_SCRIPT } from './py-runner-adapter.ts';
+import { PY_RUNNER_CONCURRENCY_SCRIPT } from './py-runner-concurrency.ts';
 import { PY_RUNNER_CORE_SCRIPT } from './py-runner-core.ts';
 import { PY_RUNNER_EXTRA_SCRIPT } from './py-runner-extra.ts';
 import { PY_RUNNER_WITNESS_SCRIPT } from './py-runner-witness.ts';
@@ -25,6 +27,10 @@ export interface PythonAreaTestSummary {
   readonly crashes: readonly string[];
   readonly testsRun: number;
   readonly resolvedW411Examples: readonly string[];
+  readonly actionsRun?: number;
+  readonly queriesRun?: number;
+  readonly statesEvaluated?: number;
+  readonly concurrencyTrials?: number;
 }
 
 interface RawPyDiagnostic {
@@ -43,6 +49,10 @@ interface PyRunnerResponse {
   readonly crashes: readonly string[];
   readonly testsRun: number;
   readonly resolvedW411Examples: readonly string[];
+  readonly actionsRun?: number;
+  readonly queriesRun?: number;
+  readonly statesEvaluated?: number;
+  readonly concurrencyTrials?: number;
 }
 
 function serializeSemType(t: SemType, seen: Set<SemType> = new Set()): Record<string, unknown> {
@@ -271,7 +281,13 @@ export async function runPythonAreaTests(params: {
     schemas, bindsFns, adapters, externalExamples, exampleTraces,
     lawSpans,
     hasUnboundReachableLaws: irArea.laws.some((l) => l.mode === 'reachable' && l.adapters.length === 0) || irArea.invariants.length > 0,
-    anyLawsMeta: irArea.laws.filter((l) => l.mode === 'any').map((l) => ({ name: l.name, adapters: [...l.adapters] })),
+    anyLawsMeta: irArea.laws.filter((l) => l.mode === 'any').map((l) => ({
+      name: l.name,
+      adapters: [...l.adapters],
+      hasStepQuantifier: l.hasStepQuantifier,
+      needsProject: !l.hasStepQuantifier || irExprUsesTemporalOrStateRefs(l.where) || irExprUsesTemporalOrStateRefs(l.body),
+      hasQueryStep: l.quantifiers.some((q) => q.kind === 'step' && q.targets?.some((t) => t.kind === 'query') === true),
+    })),
     multiCreateAction: multiCreate?.actionName ?? null,
     ...areaSchemas,
     importedSchemas,
@@ -289,7 +305,7 @@ export async function runPythonAreaTests(params: {
   const pyBin = resolvePythonTargetConfig(config).python;
   const res = runPythonJson<typeof payload, PyRunnerResponse>(
     workspaceRoot,
-    `${PY_RUNNER_CORE_SCRIPT}\n${PY_RUNNER_ADAPTER_SCRIPT}\n${PY_RUNNER_WITNESS_SCRIPT}\n${PY_RUNNER_EXTRA_SCRIPT}`,
+    `${PY_RUNNER_CORE_SCRIPT}\n${PY_RUNNER_ADAPTER_SCRIPT}\n${PY_RUNNER_WITNESS_SCRIPT}\n${PY_RUNNER_CONCURRENCY_SCRIPT}\n${PY_RUNNER_EXTRA_SCRIPT}`,
     payload,
     120_000,
     pyBin,
@@ -310,5 +326,9 @@ export async function runPythonAreaTests(params: {
     crashes: res.data.crashes ?? [],
     testsRun: res.data.testsRun ?? 0,
     resolvedW411Examples: res.data.resolvedW411Examples ?? [],
+    actionsRun: res.data.actionsRun ?? 0,
+    queriesRun: res.data.queriesRun ?? 0,
+    statesEvaluated: res.data.statesEvaluated ?? 0,
+    concurrencyTrials: res.data.concurrencyTrials ?? 0,
   };
 }

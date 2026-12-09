@@ -13,11 +13,13 @@
 
 **Typed, executable specifications for TypeScript and Python.**
 
-Write domain rules, total decision tables, state machines, and invariants once in `.canon`. Canon proves every case is covered at compile time, enforces module and enum boundaries across your codebase, emits standalone **TypeScript** (`fast-check` + Zod) and **Python 3.12+** (`hypothesis` + Pydantic) test oracles, and locks coding agents inside scoped task contracts.
+Write domain rules, total decision tables, state machines, and invariants once in `.canon`. Canon proves every case is covered at compile time, enforces module and enum boundaries across your codebase, emits standalone **TypeScript** (`fast-check` + Zod) and **Python 3.12+** (`hypothesis` + Pydantic) test oracles, and validates coding-agent changes against scoped task contracts.
 
 ```sh
-npm install -D @laros/canon
+npm install -D @laros/canon@^0.8.4
 ```
+
+> Use `@laros/canon@^0.8.4` for the unified `canon 0.8` header (`0.8.3` expects `canon 0.6`).
 
 ---
 
@@ -48,7 +50,36 @@ grid decide_refund(plan: Plan, health: AccountHealth) -> RefundDecision
 }
 ```
 
-The moment an engineer or coding agent adds an enum variant or deletes a case without updating the policy, `canon check` fails at compile time (`E302` / `E303` / `E304`) with the exact uncovered tuple:
+Run it directly with zero `canon.toml` setup:
+
+```sh
+npx @laros/canon@^0.8.4 check refund_policy.canon
+```
+
+The moment an engineer or coding agent omits a case (for example deleting the final `| enterprise | flagged |` row) or adds an enum variant without updating the grid, `canon check` fails at compile time (`E302` / `E303` / `E304`) with the exact uncovered tuple:
+
+```canon
+-- Intentionally omit `| enterprise | flagged | => manual_review |` to trigger E302:
+canon 0.8
+
+area refund_policy
+
+enum Plan = free | pro | enterprise
+
+enum AccountHealth = good | flagged
+
+enum RefundDecision = instant_refund | manual_review | deny
+
+grid decide_refund(plan: Plan, health: AccountHealth) -> RefundDecision
+  because "Incomplete table missing enterprise + flagged."
+{
+  | plan       | health  | => decision       |
+  | free       | _       | => deny           |
+  | pro        | good    | => instant_refund |
+  | pro        | flagged | => manual_review  |
+  | enterprise | good    | => instant_refund |
+}
+```
 
 ```text
 refund_policy.canon:11:6: error E302: Grid "decide_refund" does not cover all domain combinations; missing: (plan = enterprise, health = flagged).
@@ -58,25 +89,33 @@ refund_policy.canon:11:6: error E302: Grid "decide_refund" does not cover all do
 
 ---
 
-## Real-world proof: 4 bugs found in Python's `limits` in < 2s
+## Three entry points
 
-Pointing `@laros/canon/targets/python` at [`alisaifee/limits`](https://github.com/alisaifee/limits) (the rate-limiting engine behind `Flask-Limiter` and `slowapi`) with three ~60-line specs immediately uncovered **4 unreported bugs** across all three rate-limiting strategies and shrunk multi-step fuzz traces down to minimal counterexamples:
+1. **Compiler & Decision Tables** — format (`canon fmt`), prove totality/disjointness/types (`canon check`), compare AST & grid flips across git refs (`canon diff --strict`), or emit target oracles (`canon codegen`).
+2. **Live Implementation Testing (TypeScript & Python)** — bind `binds schema`, `binds fn`, and `SpecAdapter` implementations to run property laws, live queries, witness replay (`--replay-witnesses`), and 2-way concurrency (`--concurrency`) via built-in TS and Python runners.
+3. **Agent Task Contracts** — scope edits, prevent test/law weakening, enforce red-to-green `repro` traces (`canon task verify`), and wire optional host-invoked PreToolUse checks (`canon hook pre-tool`).
+
+---
+
+## Real-world proof: 4 bugs found in Python's `limits` (`limits==5.8.0`) in < 2s
+
+Pointing `@laros/canon/targets/python` at [`alisaifee/limits`](https://github.com/alisaifee/limits) (`limits==5.8.0`, the rate-limiting engine behind `Flask-Limiter` and `slowapi`) with three ~60-line specs uncovered **4 distinct bugs** across sync & async `MemoryStorage` and shrunk multi-step fuzz traces down to minimal counterexamples:
 
 ```text
-specs/fixed_window.canon:4:3: error E506: Run 2 step 2: Adapter 'memory' outcome mismatch on 'check_test':
+specs/fixed_window.canon:4:3: error E506: Run 1 step 9: Adapter 'memory' outcome mismatch on 'check_test':
   expected {'action': 'check_test', 'result': True}, got {'action': 'check_test', 'result': False}.
-  (witness=[{'action': 'hit', 'args': {'cost': 6}}, {'action': 'check_test', 'args': {'cost': 2}}])
+  (witness=[{'action': 'hit', 'args': {'cost': 7}}, {'action': 'check_test', 'args': {'cost': 4}}])
 
-specs/moving_window.canon:4:3: error E506: Run 5 step 10: Adapter 'memory' outcome mismatch on 'stats':
+specs/moving_window.canon:5:3: error E506: Run 5 step 10: Adapter 'memory' outcome mismatch on 'stats':
   expected {'action': 'stats', 'result': {'remaining': 4, 'reset_in_nonneg': True}},
   got {'action': 'stats', 'result': {'remaining': 4, 'reset_in_nonneg': False}}.
   (witness=[{'action': 'hit', 'args': {'cost': 2}}, {'action': 'advance_clock', 'args': {'dt_ms': 1723}}, {'action': 'stats', 'args': {}}])
 ```
 
-- **Why unit tests missed it:** Upstream's `test_fixed_window_multiple_cost` asserted `assert not limiter.hit(limit, "k2", cost=6)` and stopped one line short — missing that rejected `cost > 1` hits unconditionally call `incr()` and silently drain the caller's quota across Memory, Redis, Memcached, and MongoDB.
+- **Why unit tests missed it:** Upstream's `test_fixed_window_multiple_cost` asserted `assert not limiter.hit(limit, "k2", cost=6)` and stopped one line short — missing that rejected `cost > 1` hits unconditionally call `self.storage.incr(..., amount=cost)` and drain the caller's quota (exercised directly on sync & async `MemoryStorage`, and shared at the strategy level in `limits/strategies.py` across Redis, Memcached, and MongoDB; runnable against live backends via `CANON_LIMITS_STORAGE_URI`).
 - **Why moving-window tests missed it:** After a window expires idle, `events[oldest - 1]` wraps to `events[-1]` in Python and returns a `reset_time` in the past; at the exact reset boundary, `test()` returns `True` while `hit()` returns `False`.
 
-[Read the full `limits` case study & standalone Python reproductions →](https://github.com/laros-labs/canon/blob/main/docs/case-studies/python-limits.md) · [Run the full `limits` spec + adapter harness →](https://github.com/laros-labs/canon/tree/main/examples/python-limits)
+[Read the full `limits` case study & standalone Python reproductions →](https://github.com/laros-labs/canon/blob/main/docs/case-studies/python-limits.md) · [Run the full `limits==5.8.0` spec + adapter + witness harness →](https://github.com/laros-labs/canon/tree/main/examples/python-limits)
 
 ---
 
@@ -300,7 +339,7 @@ task bugfix "Close filing edge cases" {
 ```
 
 - **`canon task context`** prints a type-directed Hoogle Reuse Brief listing existing callables and domain helpers before the agent writes duplicate code.
-- **`canon hook pre-tool`** intercepts `Edit`/`Write`/`Bash` calls in real time (exiting `2`), blocking edits outside `scope`, `.canon` law/example weakening (`E705`), wildcard swallowing (`W307`), and `git commit --no-verify`.
+- **`canon hook pre-tool`** intercepts `Edit`/`Write`/`Bash` JSON payloads on stdin and exits `2` when edits fall outside `scope`, touch protected spec/task files, or invoke `git commit --no-verify`. *(Enforcement in the agent loop depends on the host harness invoking the hook and honoring its exit-`2` verdict; pair with `canon task verify` and `canon diff --strict` in CI for host-independent checks.)*
 - **`canon task verify`** checks red-to-green `repro` traces across `base` vs `HEAD` (`E707`/`E708`), `must_reuse` (`E706`), IR/AST anti-reimplementation (`E709`/`W515`), `canon check`, and `canon test`.
 - **`canon task finish`** validates all gates, removes `.canon/task.canon`, and emits `Canon-Task:` commit trailers.
 
@@ -311,16 +350,16 @@ task bugfix "Close filing edge cases" {
 | Command | Purpose |
 | :--- | :--- |
 | `canon check [--json] [--draft] [--config <path>] [<files...>]` | Resolves imports, typechecks, runs Maranget totality/disjointness (`E301`–`E305`), executes `example` blocks, checks TS (`ts.TypeChecker`) or Python (`ast`) boundaries/schemas (`E501`–`E513`, `W514`–`W515`), and optionally pipes to `[governance].verify_cmd`. |
-| `canon test [--json] [--draft] [--area <name>]... [--adapter <id>]... [--runs <n>] [--seed <n>] [--concurrency] [--replay-witnesses <dir>]` | Emits TS (`<area>.oracle.gen.ts` + `<gen_dir>/canon-binds.gen.ts`) or Python (`<area>_oracle_gen.py`) oracles and runs `[pure]`/`[any]`/`[reachable]` laws, `binds schema`/`binds fn`, twin adapters, `--concurrency` linearizability, and shrunk `SpecAdapter` conformance. |
+| `canon test [--json] [--draft] [--area <name>]... [--adapter <id>]... [--runs <n>] [--seed <n>] [--concurrency] [--replay-witnesses <dir>]` | Emits TS (`<area>.oracle.gen.ts` + `<gen_dir>/canon-binds.gen.ts`) or Python (`<area>_oracle_gen.py`) oracles and runs `[pure]`/`[any]`/`[reachable]` laws, `binds schema`/`binds fn`, twin adapters, `--replay-witnesses`, `--concurrency` linearizability, and shrunk `SpecAdapter` conformance via the built-in TS and Python runners. |
 | `canon task <init\|status\|context\|verify\|finish> [--json] [--draft] [--all] [--task <path>]` | Manages `.canon/task.canon` contracts, reuse briefs, scoped `--draft` hole rules (`E305`), red-to-green `repro`, `E709` clone detection, and commit trailers. Pass `canon task --help` for the full reference. |
 | `canon codegen [--out-dir <dir>] [--target <id>]... [--emitter <module>]... [--list-targets] [--draft] [<files...>]` | Emits target artifacts for built-in `ts` / `python` or custom `--emitter` modules. |
-| `canon fmt [--check] [--config <path>] [<files...>]` | Formats `.canon` files canonically (2-space indent, aligned `grid` pipes, sorted imports, preserved comments); `--check` exits `1` on drift. |
-| `canon diff [<base_ref>] [--json] [--strict] [--config <path>]` | Compares ASTs, expanded grid flips, wildcard absorptions, and TS/Python `code_surface` against `<base_ref>` (default `origin/main`). |
-| `canon hook pre-tool [--config <path>] [--decision <id>]` | Reads `PreToolUse` JSON on stdin (`Edit`/`Write`/`Bash`); exits `2` on scope, spec-lock, or `--no-verify` violations. |
+| `canon fmt [--check] [--config <path>] [<files...>]` | Validates all target specs in memory before writing each changed file atomically via same-directory temp file + rename (`canon fmt`); `--check` exits `1` on drift. |
+| `canon diff [<base_ref>] [--json] [--strict] [--config <path>]` | Compares ASTs (using each revision's own `specs_dir`), expanded grid flips, wildcard absorptions, and TS/Python `code_surface` (rename-aware) against `<base_ref>` (default `origin/main`). `--strict` fails on invalid base specs as well as unapproved diffs. |
+| `canon hook pre-tool [--config <path>] [--decision <id>]` | Reads `PreToolUse` JSON on stdin (`Edit`/`Write`/`Bash`); exits `2` on scope, spec-lock, or `--no-verify` violations when invoked by the host harness. |
 
 Exit codes: `0` success · `1` check/test/fmt/strict-diff failure · `2` CLI usage, syntax, I/O, or blocked hook · `3` unexpected `canon test` runtime crash.
 
-> **TypeScript & Python packaging:** `@laros/canon` bundles `fast-check` and its own `typescript@^5.8.0` compiler (compatible with TypeScript 7 / `tsgo` workspaces) and emits `<gen_dir>/canon-binds.gen.ts` so `knip` keeps bound TS exports live. For Python (`target = "python"`), `@laros/canon/targets/python` adds zero npm dependencies and uses your external Python `>= 3.12` environment (`hypothesis` and optional `pydantic`) via `[targets.python].python`, `CANON_PYTHON`, or `.venv`.
+> **TypeScript & Python packaging:** `@laros/canon` bundles `fast-check` and its own `typescript@^5.8.0` compiler (compatible with TypeScript 7 / `tsgo` workspaces) and emits `<gen_dir>/canon-binds.gen.ts` so `knip` keeps bound TS exports live. For Python (`target = "python"`), `@laros/canon/targets/python` adds zero npm dependencies and uses your external Python `>= 3.12` environment (`hypothesis` and optional `pydantic`) via `[targets.python].python`, `CANON_PYTHON`, or `.venv`. Codegen emitters (`CanonEmitter`) and static analyzers (`CanonTargetPlugin`) are pluggable; live `canon test` / `canon task verify` execution currently dispatches directly to built-in TypeScript and Python targets.
 
 ---
 
@@ -328,13 +367,13 @@ Exit codes: `0` success · `1` check/test/fmt/strict-diff failure · `2` CLI usa
 
 | Section | Keys |
 | :--- | :--- |
-| `[project]` | `spec_version` (`"0.8"`), `specs_dir` (`"specs"`), `gen_dir` (`"tests/.canon-gen"`), `target` (`"typescript"` \| `"python"` \| custom id), `locales` |
-| `[targets.typescript]` | `tsconfig` (`"tsconfig.json"` or array of paths), `test_runner` (`"bun"` \| `"vitest"` \| `"node"`) |
-| `[targets.python]` | `python` (path to Python `>= 3.12` executable), `test_runner` (`"pytest"` \| `"unittest"`) |
+| `[project]` | `spec_version` (`"0.8"`), `specs_dir` (`"specs"`), `gen_dir` (`"tests/.canon-gen"`), `target` (`"typescript"` \| `"python"` \| custom id), `locales` *(reserved)* |
+| `[targets.typescript]` | `tsconfig` (`"tsconfig.json"` or array of paths), `test_runner` *(reserved metadata: `"bun"` \| `"vitest"` \| `"node"`)* |
+| `[targets.python]` | `python` (path to Python `>= 3.12` executable), `test_runner` *(reserved metadata: `"pytest"` \| `"unittest"`)* |
 | `[code_areas]` | Map of code-only area names to folder lists for `imports code` checks |
-| `[verification]` | `default_bound`, `fc_runs`, `fc_max_steps`, `fc_seed` (`42`), `max_parallel_slots`, `[verification.adapters.<name>]`, Alloy/Z3 knobs (`v0.9+`) |
+| `[verification]` | `default_bound`, `fc_runs`, `fc_max_steps`, `fc_seed` (`42`), `max_parallel_slots`, `[verification.adapters.<name>]`; `alloy_*` / `z3_timeout_ms` *(reserved for `v0.9+`)* |
 | `[boundaries]` | `siblings_isolated` (`E511`), `only_in = [{ packages, folders }]` (`E512`), `banned_calls = [{ folders, patterns }]` (`E513`) |
-| `[hygiene]` | `max_code_lines`, `max_test_lines`, `test_patterns` (`W514`), `min_clone_nodes`, `clone_allowlist` (`W515`), `scan_secrets` |
+| `[hygiene]` | `max_code_lines`, `max_test_lines`, `test_patterns` (`W514`), `min_clone_nodes`, `clone_allowlist` (`W515`), `scan_secrets` (`false` only; `true` rejected as reserved) |
 | `[governance]` | `enabled`, `require_decisions`, `verify_cmd`, `max_hook_output_lines` (`40`) |
 
 ---

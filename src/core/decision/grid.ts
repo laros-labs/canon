@@ -14,9 +14,11 @@ import {
 } from '../types.ts';
 import {
   buildParamEnv,
+  emitGroupedOverlapDiagnostics,
   forEachTuple,
   formatTupleWitness,
   formatUncoveredWitnesses,
+  groupOverlapWitnesses,
   hasPriorErrorInSpan,
   MAX_PRODUCT_DOMAIN,
   recordOverlaps,
@@ -161,16 +163,18 @@ export function checkGridDecision(
     );
   }
 
-  for (const ov of overlapWitnesses.values()) {
-    addDiag(
-      diags,
-      'E303',
-      area.file,
-      decl.rows[ov.second]!.span,
-      `Grid row ${ov.second + 1} overlaps with row ${ov.first + 1} in "${decl.name.name}" on ${ov.witness}.`,
-      { area: area.areaName },
-    );
-  }
+  emitGroupedOverlapDiagnostics({
+    groups: groupOverlapWitnesses(overlapWitnesses.values()),
+    diags,
+    file: area.file,
+    areaName: area.areaName,
+    spanForIndex: (idx) => decl.rows[idx]!.span,
+    pluralNoun: 'rows',
+    formatMessage: (g, omittedSuffix) => {
+      const extra = g.extraFirstCount > 0 ? ` (and ${g.extraFirstCount} other earlier row${g.extraFirstCount === 1 ? '' : 's'})` : '';
+      return `Grid row ${g.second + 1} overlaps with row ${g.first + 1}${extra} in "${decl.name.name}" on ${g.witness}.${omittedSuffix}`;
+    },
+  });
 
   for (let i = 0; i < decl.skips.length; i++) {
     if (skipHits[i] === 0) {

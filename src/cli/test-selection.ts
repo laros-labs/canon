@@ -6,8 +6,17 @@ import { discoverCanonFiles } from './workspace.ts';
 
 export interface ParsedSpecEntry {
   readonly file: string;
+  readonly areaName?: string;
   readonly ast: SpecFile | null;
   readonly diagnostics: readonly Diagnostic[];
+}
+
+function inferAreaNameFromSource(src: string, file: string, ast: SpecFile | null): string {
+  if (ast !== null) return ast.area.name.name;
+  const m = /^\s*(?:--[^\n]*\r?\n\s*)*canon\s+\d+\.\d+\s+area\s+([a-z][a-z0-9_]*)\b/.exec(src);
+  if (m?.[1] !== undefined) return m[1];
+  const base = file.replaceAll('\\', '/').split('/').pop() ?? file;
+  return base.endsWith('.canon') ? base.slice(0, -6) : base;
 }
 
 export interface TestSelectionParams {
@@ -77,7 +86,7 @@ function parseWorkspaceEntries(
   return files.map((file) => {
     const src = contents.get(file)!;
     const { ast, diagnostics } = parse(src, file);
-    return { file, ast, diagnostics };
+    return { file, areaName: inferAreaNameFromSource(src, file, ast), ast, diagnostics };
   });
 }
 
@@ -124,8 +133,9 @@ export function expandExplicitSpecsWithWorkspaceDeps(params: {
     if (seenDisk.has(canonPath)) continue;
     const text = readFileSync(wsDisk, 'utf8');
     const { ast, diagnostics } = parse(text, wsFile);
-    if (ast !== null && !wsByArea.has(ast.area.name.name)) {
-      wsByArea.set(ast.area.name.name, { file: wsFile, ast, diagnostics });
+    const aName = inferAreaNameFromSource(text, wsFile, ast);
+    if (!wsByArea.has(aName)) {
+      wsByArea.set(aName, { file: wsFile, areaName: aName, ast, diagnostics });
       if (!params.contents.has(wsFile)) params.contents.set(wsFile, text);
     }
   }
@@ -135,10 +145,11 @@ export function expandExplicitSpecsWithWorkspaceDeps(params: {
     for (const depName of collectDirectDeps(cur)) {
       if (loadedAreas.has(depName)) continue;
       const depEntry = wsByArea.get(depName);
-      if (depEntry === undefined || depEntry.ast === null) continue;
+      if (depEntry === undefined) continue;
       loadedAreas.add(depName);
-      checkedSpecs.push({ file: depEntry.file, ast: depEntry.ast });
       extraDiags.push(...depEntry.diagnostics);
+      if (depEntry.ast === null) continue;
+      checkedSpecs.push({ file: depEntry.file, ast: depEntry.ast });
       queue.push(depEntry.ast);
     }
   }
@@ -170,9 +181,9 @@ export function loadAndSelectTestSpecs(params: TestSelectionParams): LoadedTestS
   if (!ok) return { ok: false, exitCode: 2, message: '' };
 
   const entries = parseWorkspaceEntries(targetFiles, contents);
-  const parseDiags: Diagnostic[] = entries.flatMap((e) => e.diagnostics);
 
   if (usedExplicit) {
+    const parseDiags: Diagnostic[] = entries.flatMap((e) => e.diagnostics);
     const exp = expandExplicitSpecsWithWorkspaceDeps({
       explicitEntries: entries,
       contents,
@@ -196,8 +207,9 @@ export function loadAndSelectTestSpecs(params: TestSelectionParams): LoadedTestS
     .filter((e): e is ParsedSpecEntry & { readonly ast: SpecFile } => e.ast !== null)
     .map((e) => ({ file: e.file, ast: e.ast }));
   const knownAreas = new Set(allChecked.map((s) => s.ast.area.name.name));
+  const entryAreaNames = new Set(entries.map((e) => e.areaName ?? e.ast?.area.name.name ?? inferAreaNameFromSource(contents.get(e.file) ?? '', e.file, e.ast)));
   for (const reqArea of selectedAreas) {
-    if (!knownAreas.has(reqArea)) {
+    if (!knownAreas.has(reqArea) && !entryAreaNames.has(reqArea)) {
       return { ok: false, exitCode: 2, message: `canon test: unknown --area "${reqArea}". Known area(s): ${[...knownAreas].join(', ') || '(none)'}` };
     }
   }
@@ -212,9 +224,19 @@ export function loadAndSelectTestSpecs(params: TestSelectionParams): LoadedTestS
   }
 
   const active = computeActiveAreas(allChecked, knownAreas, selectedAreas, selectedAdapters, runAll);
+  for (const reqArea of selectedAreas) {
+    if (!runAll && entryAreaNames.has(reqArea)) active.add(reqArea);
+  }
   const isNarrowed = !runAll && (selectedAreas.length > 0 || selectedAdapters.length > 0);
-  const parsedSpecs = isNarrowed ? filterSpecsWithTransitiveDeps(allChecked, active) : allChecked;
-  return { ok: true, contents, parsedSpecs, parseDiags, activeAreaNames: active, isNarrowed };
+  if (!isNarrowed) {
+    return { ok: true, contents, parsedSpecs: allChecked, parseDiags: entries.flatMap((e) => e.diagnostics), activeAreaNames: active, isNarrowed: false };
+  }
+  const closureNames = collectClosureAreaNames(allChecked, active);
+  const parsedSpecs = allChecked.filter((s) => closureNames.has(s.ast.area.name.name));
+  const parseDiags = entries
+    .filter((e) => closureNames.has(e.areaName ?? e.ast?.area.name.name ?? inferAreaNameFromSource(contents.get(e.file) ?? '', e.file, e.ast)))
+    .flatMap((e) => e.diagnostics);
+  return { ok: true, contents, parsedSpecs, parseDiags, activeAreaNames: active, isNarrowed: true };
 }
 
 function computeActiveAreas(
@@ -244,10 +266,10 @@ function computeActiveAreas(
   return active;
 }
 
-function filterSpecsWithTransitiveDeps(
+function collectClosureAreaNames(
   allSpecs: readonly CheckedFileInput[],
   roots: ReadonlySet<string>,
-): CheckedFileInput[] {
+): Set<string> {
   const byArea = new Map(allSpecs.map((s) => [s.ast.area.name.name, s] as const));
   const needed = new Set<string>(roots);
   const q = [...roots];
@@ -255,11 +277,11 @@ function filterSpecsWithTransitiveDeps(
     const cur = byArea.get(q.shift()!);
     if (cur === undefined) continue;
     for (const dep of collectDirectDeps(cur.ast)) {
-      if (!needed.has(dep) && byArea.has(dep)) {
+      if (!needed.has(dep)) {
         needed.add(dep);
-        q.push(dep);
+        if (byArea.has(dep)) q.push(dep);
       }
     }
   }
-  return allSpecs.filter((s) => needed.has(s.ast.area.name.name));
+  return needed;
 }

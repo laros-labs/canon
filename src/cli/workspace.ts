@@ -21,6 +21,7 @@ export type CliWorkspaceConfig =
       readonly ok: true;
       readonly config: CanonConfig;
       readonly hasConfigFile: boolean;
+      readonly configFileName: string;
       readonly workspaceRoot: string;
       readonly restArgs: readonly string[];
     }
@@ -84,15 +85,16 @@ export function resolveCliWorkspaceConfig(args: readonly string[], cwd: string):
   if (flagError !== undefined) return fail(flagError);
 
   const targetPath = explicitPath !== undefined ? resolve(cwd, explicitPath) : resolve(cwd, 'canon.toml');
+  const configFileName = explicitPath !== undefined ? toPosixPath(explicitPath).split('/').pop() || 'canon.toml' : 'canon.toml';
   if (!existsSync(targetPath)) {
     if (explicitPath !== undefined) return fail(`Config file not found: "${explicitPath}"`);
-    return { ok: true, config: DEFAULT_CANON_CONFIG, hasConfigFile: false, workspaceRoot: cwd, restArgs };
+    return { ok: true, config: DEFAULT_CANON_CONFIG, hasConfigFile: false, configFileName, workspaceRoot: cwd, restArgs };
   }
 
   const workspaceRoot = dirname(targetPath);
   try {
     const config = parseCanonConfig(readFileSync(targetPath, 'utf8'));
-    return { ok: true, config, hasConfigFile: true, workspaceRoot, restArgs };
+    return { ok: true, config, hasConfigFile: true, configFileName, workspaceRoot, restArgs };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     return fail(`Failed to parse config "${targetPath}": ${msg}`, true, workspaceRoot);
@@ -209,7 +211,13 @@ export function resolveGitTopLevel(cwd: string): string | null {
 }
 
 function toRepoRelativePrefix(cwd: string, repoRoot: string, subDir: string): string {
-  const absTarget = resolve(cwd, subDir);
+  let realCwd = resolve(cwd);
+  try {
+    realCwd = realpathSync(realCwd);
+  } catch {
+    // keep resolved cwd
+  }
+  const absTarget = resolve(realCwd, subDir);
   let realTarget = absTarget;
   try {
     realTarget = realpathSync(absTarget);
@@ -229,6 +237,28 @@ function fromRepoRelToCwd(cwd: string, repoRoot: string, repoRel: string): strin
   return toPosixRel(relative(realCwd, join(repoRoot, repoRel)));
 }
 
+/** Reads `canon.toml` from git revision `<ref>` when present, or returns `fallbackConfig`. */
+export function readGitCanonConfig(
+  cwd: string,
+  ref: string,
+  fallbackConfig: CanonConfig,
+  configFileName = 'canon.toml',
+): { readonly ok: true; readonly config: CanonConfig } | { readonly ok: false; readonly error: string } {
+  const repoRoot = resolveGitTopLevel(cwd) ?? cwd;
+  const repoRel = toRepoRelativePrefix(cwd, repoRoot, configFileName);
+  const tree = runGit(repoRoot, ['ls-tree', '-z', '--name-only', ref, repoRel]);
+  if (!tree.ok) return { ok: false, error: `Failed to inspect git ref "${ref}": ${tree.stderr}` };
+  if (tree.stdout.trim().length === 0) return { ok: true, config: fallbackConfig };
+  const show = runGit(repoRoot, ['show', `${ref}:${repoRel}`]);
+  if (!show.ok) return { ok: false, error: `Failed to read "${repoRel}" at "${ref}": ${show.stderr}` };
+  try {
+    return { ok: true, config: parseCanonConfig(show.stdout) };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { ok: false, error: `Invalid "${repoRel}" at "${ref}": ${msg}` };
+  }
+}
+
 /**
  * Lists and reads `.canon` files at a git revision `<ref>` scoped to `specsDir`
  * even when invoked from a subdirectory or when `specsDir = "."`.
@@ -237,25 +267,54 @@ export function readGitCanonSpecs(
   cwd: string,
   ref: string,
   specsDir: string,
-): { readonly files: readonly SourceFileInput[] } {
+): { readonly files: readonly SourceFileInput[]; readonly errors: readonly string[] } {
   const repoRoot = resolveGitTopLevel(cwd) ?? cwd;
   const tree = runGit(repoRoot, ['ls-tree', '-r', '-z', '--name-only', ref]);
-  if (!tree.ok) return { files: [] };
+  if (!tree.ok) return { files: [], errors: [`Failed to list tree at "${ref}": ${tree.stderr}`] };
   const allPaths = tree.stdout.split('\0').filter((p) => p.length > 0 && p.endsWith('.canon'));
   const cleanDir = toRepoRelativePrefix(cwd, repoRoot, toPosixRel(specsDir) || '.');
   const selected = cleanDir !== '' ? allPaths.filter((p) => p.startsWith(`${cleanDir}/`)) : allPaths;
 
   const files: SourceFileInput[] = [];
+  const errors: string[] = [];
   for (const repoRel of selected.sort()) {
     const show = runGit(repoRoot, ['show', `${ref}:${repoRel}`]);
     if (show.ok) files.push({ path: fromRepoRelToCwd(cwd, repoRoot, repoRel), content: show.stdout });
+    else errors.push(`Failed to read "${repoRel}" at "${ref}": ${show.stderr}`);
   }
-  return { files };
+  return { files, errors };
+}
+
+export interface GitStatusChange {
+  readonly status: string;
+  readonly oldRepoRel?: string;
+  readonly repoRel: string;
+}
+
+/** Parses `git diff --name-status -M -z` output, preserving both endpoints for renames (`R*`) and copies (`C*`). */
+export function parseGitNameStatusZ(raw: string): GitStatusChange[] {
+  const parts = raw.split('\0');
+  const out: GitStatusChange[] = [];
+  for (let i = 0; i < parts.length;) {
+    const st = parts[i++] ?? '';
+    if (st.length === 0) continue;
+    if (st.startsWith('R') || st.startsWith('C')) {
+      const oldRepoRel = parts[i++] ?? '';
+      const repoRel = parts[i++] ?? '';
+      if (repoRel.length > 0) {
+        out.push({ status: st, ...(oldRepoRel.length > 0 ? { oldRepoRel } : {}), repoRel });
+      }
+    } else {
+      const repoRel = parts[i++] ?? '';
+      if (repoRel.length > 0) out.push({ status: st, repoRel });
+    }
+  }
+  return out;
 }
 
 /**
  * Collects changed target-language files between `<baseRef>` and the working tree
- * (including untracked files) for structural code-surface analysis, supporting subdirectories.
+ * (including untracked files) for structural code-surface analysis, supporting renames.
  */
 export function readChangedTargetFiles(
   cwd: string,
@@ -265,25 +324,31 @@ export function readChangedTargetFiles(
 ): ChangedSourceFile[] {
   const isPython = isPythonTargetId(targetId);
   const repoRoot = resolveGitTopLevel(cwd) ?? cwd;
-  const diffRes = runGit(repoRoot, ['diff', '--name-only', '-z', baseRef]);
+  const diffRes = runGit(repoRoot, ['diff', '--name-status', '-M', '-z', baseRef]);
   const untrackedRes = runGit(repoRoot, ['ls-files', '--others', '--exclude-standard', '-z']);
 
-  const repoPaths = new Set<string>();
-  for (const raw of [diffRes.stdout, untrackedRes.stdout]) {
-    for (const p of raw.split('\0')) {
-      if (p.length > 0 && isTargetSourcePath(p, isPython)) repoPaths.add(p);
+  const byRepoRel = new Map<string, string | undefined>();
+  for (const ch of parseGitNameStatusZ(diffRes.stdout)) {
+    if (isTargetSourcePath(ch.repoRel, isPython)) {
+      byRepoRel.set(ch.repoRel, ch.oldRepoRel);
+    }
+  }
+  for (const p of untrackedRes.stdout.split('\0')) {
+    if (p.length > 0 && isTargetSourcePath(p, isPython) && !byRepoRel.has(p)) {
+      byRepoRel.set(p, undefined);
     }
   }
 
   const skipPrefix = toRepoRelativePrefix(cwd, repoRoot, toPosixRel(genDir) || '.');
   const changed: ChangedSourceFile[] = [];
-  for (const repoRel of [...repoPaths].sort()) {
+  for (const repoRel of [...byRepoRel.keys()].sort()) {
+    const oldRepoRel = byRepoRel.get(repoRel);
     if (repoRel === '.canon' || repoRel.startsWith('.canon/')) continue;
     if (isPython && repoRel.split('/').some((seg) => PYTHON_SKIP_DIRS.has(seg))) continue;
     if (skipPrefix !== '' && (repoRel === skipPrefix || repoRel.startsWith(`${skipPrefix}/`))) continue;
     const wsRel = fromRepoRelToCwd(cwd, repoRoot, repoRel);
     if (wsRel === '.canon' || wsRel.startsWith('.canon/')) continue;
-    const baseShow = runGit(repoRoot, ['show', `${baseRef}:${repoRel}`]);
+    const baseShow = runGit(repoRoot, ['show', `${baseRef}:${oldRepoRel ?? repoRel}`]);
     const abs = join(repoRoot, repoRel);
     let headContent: string | undefined;
     if (existsSync(abs)) {
@@ -293,8 +358,10 @@ export function readChangedTargetFiles(
         headContent = undefined;
       }
     }
+    const prevWsRel = oldRepoRel !== undefined ? fromRepoRelToCwd(cwd, repoRoot, oldRepoRel) : undefined;
     changed.push({
       path: wsRel,
+      ...(prevWsRel !== undefined && prevWsRel !== wsRel ? { previousPath: prevWsRel } : {}),
       ...(baseShow.ok ? { baseContent: baseShow.stdout } : {}),
       ...(headContent !== undefined ? { headContent } : {}),
     });

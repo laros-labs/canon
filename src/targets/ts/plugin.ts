@@ -7,8 +7,11 @@ import { tsOracleEmitter } from './emitter.ts';
 import { analyzeTsCodeSurface, analyzeTsHygiene } from './hygiene.ts';
 import { analyzeTsReuse } from './reuse-check.ts';
 
+export const RESERVED_TS_TARGET_KEYS = ['test_runner'] as const;
+
 export interface TsTargetConfig {
   readonly tsconfig: string | readonly string[];
+  /** @remarks Reserved for external test-framework wrappers; `canon test` executes Canon's built-in runner. */
   readonly test_runner: 'bun' | 'vitest' | 'node';
 }
 

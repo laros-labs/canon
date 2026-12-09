@@ -9,9 +9,11 @@ import {
 } from '../evaluator.ts';
 import {
   buildParamEnv,
+  emitGroupedOverlapDiagnostics,
   forEachTuple,
   formatTupleWitness,
   formatUncoveredWitnesses,
+  groupOverlapWitnesses,
   hasPriorErrorInSpan,
   MAX_PRODUCT_DOMAIN,
   recordOverlaps,
@@ -225,16 +227,18 @@ export function checkRuleDecision(
     );
   }
 
-  for (const ov of overlapWitnesses.values()) {
-    addDiag(
-      diags,
-      'E303',
-      area.file,
-      body.whens[ov.second]!.span,
-      `Clause ${ov.second + 1} overlaps with clause ${ov.first + 1} in rule "${decl.name.name}" on ${ov.witness}; reorder or declare "by priority".`,
-      { area: area.areaName },
-    );
-  }
+  emitGroupedOverlapDiagnostics({
+    groups: groupOverlapWitnesses(overlapWitnesses.values()),
+    diags,
+    file: area.file,
+    areaName: area.areaName,
+    spanForIndex: (idx) => body.whens[idx]!.span,
+    pluralNoun: 'clauses',
+    formatMessage: (g, omittedSuffix) => {
+      const extra = g.extraFirstCount > 0 ? ` (and ${g.extraFirstCount} other earlier clause${g.extraFirstCount === 1 ? '' : 's'})` : '';
+      return `Clause ${g.second + 1} overlaps with clause ${g.first + 1}${extra} in rule "${decl.name.name}" on ${g.witness}; reorder or declare "by priority".${omittedSuffix}`;
+    },
+  });
 
   for (let i = 0; i < body.skips.length; i++) {
     if (skipHits[i] === 0) {

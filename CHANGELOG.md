@@ -7,6 +7,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [0.8.4] - 2026-12-09
 
 ### Fixed
+- **Verification & CLI soundness hardening (P1/P2 audit)**:
+  - Restricted Python unbound `[reachable]` runs to admissible initial worlds (`sample_initial_state`), replaced Python's LCG with SplitMix64 + exact small-product enumeration (`sample_joint_tuples`), and implemented hydrated `[any]` step/query execution (`_step_exec`, `_query_exec`, `E510`) with proper quantified `state` context binding.
+  - Isolated named `repro` baseline checks from unrelated base example failures and reported broken/unimportable baselines with `E703`.
+  - Enabled read-only/interleaved live `query` scheduling, `E510` on explicit query witness replay without `query()`, one-order concurrency linearizability (`tryOne(a,b) || tryOne(b,a)`) with visible `--concurrency` trial summaries, and rename-aware git diffing for `scope.allow_code` & `code_surface`.
+  - Fixed `canon diff --strict` to resolve each revision's `specs_dir` & propagate baseline errors, unified `--area` syntax/type dependency-closure scoping, made `canon fmt` atomic per file with clean I/O reporting, rejected unsupported `scan_secrets = true` / `spec_version != "0.8"`, added explicit `emitProgram()` registry error messaging, and grouped/bounded `E303` overlaps & `W515` clone warnings.
 - **Python verification soundness & parity (`@laros/canon/targets/python`, `src/cli/`)**:
   - Enforced unbound `[reachable]` state exploration (with trace shrinking on `E506`) and genuine non-initial `[any]` world synthesis (`sample_valid_world`, `arb_valid_world`, plus adapter `hydrate`/`project` `[any]` checks).
   - Enforced strict wire type validation in `_from_wire`, `_outcomes_equal`, `_query_outcomes_equal`, and `_proj_equal` so coerced types (`10.9` for `Int`, `bool` for `Int`, wrong record/union/tuple shapes) fail loudly (`E506`/`E502`).

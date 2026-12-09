@@ -186,9 +186,52 @@ function sortSimilarPairs(pairs: SimilarFunctionPair[]): SimilarFunctionPair[] {
   );
 }
 
+export interface CloneGroup {
+  readonly anchor: FunctionSkeleton;
+  readonly duplicates: readonly FunctionSkeleton[];
+}
+
+/**
+ * Groups exact identifier-erased AST clones by hash in `O(N)` without quadratic pair expansion.
+ */
+export function findExactCloneGroups(
+  skeletons: readonly FunctionSkeleton[],
+  options: SimilaritySearchOptions = {},
+): readonly CloneGroup[] {
+  const minNodes = options.minNodes ?? DEFAULT_MIN_NODES;
+  const allowSet = toAllowSet(options.allowlist);
+  const buckets = new Map<string, FunctionSkeleton[]>();
+  for (const s of skeletons) {
+    if (s.nodeCount < minNodes) continue;
+    let arr = buckets.get(s.exactKey);
+    if (arr === undefined) {
+      arr = [];
+      buckets.set(s.exactKey, arr);
+    }
+    arr.push(s);
+  }
+  const groups: CloneGroup[] = [];
+  for (const bucket of buckets.values()) {
+    if (bucket.length < 2) continue;
+    const sorted = [...bucket].sort((a, b) => compareCodePoints(a.file, b.file) || a.line - b.line);
+    const anchor = sorted[0]!;
+    const duplicates = sorted
+      .slice(1)
+      .filter((b) => !sameOrOverlapping(anchor, b) && !isClonePairAllowed(anchor, b, allowSet));
+    if (duplicates.length > 0) groups.push({ anchor, duplicates });
+  }
+  return groups.sort(
+    (x, y) =>
+      y.anchor.nodeCount - x.anchor.nodeCount ||
+      compareCodePoints(x.anchor.file, y.anchor.file) ||
+      x.anchor.line - y.anchor.line,
+  );
+}
+
 /**
  * Finds disjoint function pairs whose identifier-erased AST skeletons meet the
- * configured size-ratio and similarity thresholds (`O(N)` bucketed for exact clones).
+ * configured size-ratio and similarity thresholds (`O(N)` bucketing for exact clones,
+ * up to `O(P)` across emitted pairs within the size band).
  */
 export function findSimilarFunctionPairs(
   skeletons: readonly FunctionSkeleton[],
