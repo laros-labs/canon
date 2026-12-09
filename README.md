@@ -22,6 +22,8 @@ Write your domain rules, decision tables, state machines, and invariants once in
 > **Where Canon fits:** Bounded stateful cores and decision logic (rate limiters, payment holds, permission matrices, state machines)—not 100-table ORM apps with background jobs and external I/O.
 
 ```sh
+npm install -g @laros/canon   # global `canon` CLI (recommended for hooks & Python repos)
+# or project-local:
 npm install -D @laros/canon
 ```
 

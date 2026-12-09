@@ -6,9 +6,9 @@ Use task contracts and tool hooks to scope changes and verify them against a Git
 
 `canon hook pre-tool` reads tool-call JSON from stdin (`Edit`, `Write`, `MultiEdit`, `edit_file`, `write_file`, `Bash`, `run_command`), normalizes relative/symlinked paths, and enforces protections before tools mutate disk.
 
-### Antigravity (`.agents/hooks.json`)
+Install Canon globally once (`npm i -g @laros/canon`) so hooks call `canon` directly in ~200–250 ms without `npx` startup overhead—even in Python repos with no `node_modules/`. (For project-local installs, use `./node_modules/.bin/canon`.)
 
-Use the local `./node_modules/.bin/canon` binary (or a globally installed `canon`) rather than `npx @laros/canon` so every tool call runs in ~200–250 ms instead of paying `npx` resolution overhead:
+### Antigravity (`.agents/hooks.json`)
 
 ```json
 {
@@ -19,7 +19,7 @@ Use the local `./node_modules/.bin/canon` binary (or a globally installed `canon
         "hooks": [
           {
             "type": "command",
-            "command": "./node_modules/.bin/canon hook pre-tool --format antigravity",
+            "command": "canon hook pre-tool --format antigravity",
             "timeout": 5
           }
         ]
@@ -42,7 +42,7 @@ When `--format antigravity` is passed or when stdin carries an Antigravity `PreT
         "hooks": [
           {
             "type": "command",
-            "command": "./node_modules/.bin/canon hook pre-tool"
+            "command": "canon hook pre-tool"
           }
         ]
       }
@@ -66,17 +66,17 @@ Scaffold `.canon/task.canon` before starting a non-trivial change:
 
 ```bash
 # Bugfix (compact contract; preservation checks are enabled by default)
-./node_modules/.bin/canon task init bugfix "Reject negative balance holds" --area payments --draft
+canon task init bugfix "Reject negative balance holds" --area payments --draft
 
 # Feature (explicit allow_spec and allow_code scopes)
-./node_modules/.bin/canon task init feature "Add sliding window rate cap" \
+canon task init feature "Add sliding window rate cap" \
   --area limits \
   --allow-spec "+rule limits, limits::hit" \
   --allow-code "owns(limits), tests/" \
   --concurrency
 
 # Refactor (semantics locked: zero diff between base and HEAD specs)
-./node_modules/.bin/canon task init refactor "Extract rate-limiter bucket helper" --area limits
+canon task init refactor "Extract rate-limiter bucket helper" --area limits
 ```
 
 See the [command reference](./reference/task-contracts.md#commands) for all scaffold options.
@@ -130,8 +130,8 @@ Inspect the scope with `canon task status`. Run `canon task context` to find cal
 For a bugfix, replace the scaffold's example name with an example that fails against the base ref. Add `on adapter("memory")` if the example needs to exercise a named TypeScript or Python adapter. With the fix in place, run verification.
 
 ```bash
-./node_modules/.bin/canon task verify
-./node_modules/.bin/canon task finish
+canon task verify
+canon task finish
 ```
 
 Both commands run verification. On success, `finish` removes the task contract and prints commit trailers.
