@@ -111,7 +111,7 @@ export function canonValueToWire(
       return val.kind === 'handle' ? `${val.entityKind}#${val.id}` : '';
     case 'option':
       if (val.kind !== 'option' || val.value === null) {
-        return opts.option === 'undefined' ? undefined : null;
+        return opts.option === 'undefined' || opts.option === 'omit' ? undefined : null;
       }
       return canonValueToWire(val.value, u.elem, opts, area, program);
     case 'result': {

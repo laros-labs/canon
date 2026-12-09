@@ -14,7 +14,7 @@ record LogEntry {
 
 record StatsCheck {
   remaining: Int
-  reset_in_nonneg: Bool
+  reset_in_ms: Int
 }
 
 state {
@@ -47,22 +47,18 @@ action check_test(cost: Cost) -> Bool
 }
 
 action stats() -> StatsCheck
-  because "Remaining quota matches active count and reset_time is not in the past."
+  because "Remaining quota and milliseconds until oldest active entry expires must match oracle state."
 {
+  let act = active_entries()
   let rem = max(0, 4 - active_used())
-  return { remaining: rem, reset_in_nonneg: true }
+  let reset_in = min_of([e.at_ms + 1000 - state.now_ms for e in act], 0)
+  return { remaining: rem, reset_in_ms: reset_in }
 }
 
 action advance_clock(dt_ms: DtMs)
   because "Advances clock in milliseconds."
 {
   state.now_ms := state.now_ms + dt_ms
-}
-
-action advance_1s()
-  because "Advances clock cleanly past window expiry (1100ms)."
-{
-  state.now_ms := state.now_ms + 1100
 }
 
 action clear_limit()

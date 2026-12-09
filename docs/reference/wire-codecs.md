@@ -14,11 +14,11 @@ The workspace `[codec]` table accepts `field_case`, `option`, and `int`. The rem
 | :--- | :--- | :--- |
 | `field_case` | `"preserve"` \| `"camel"` | Converts spec `snake_case` record fields and argument names to `camelCase` on the wire. |
 | `fields` | `{ spec_field: "wireField" }` | Explicit field renames overriding `field_case`. |
-| `option` | `"null"` \| `"undefined"` \| `"nullish"` | Wire policy for absent optional values. |
+| `option` | `"null"` \| `"undefined"` \| `"omit"` \| `"nullish"` | Wire policy for absent optional values (`"omit"` drops absent record keys). |
 | `field_options` | Map of field names to `"null"`, `"undefined"`, `"omit"`, or `"nullish"` | Overrides the absence policy for individual fields. |
 | `int` | `"bigint"` \| `"number"` | Encodes/decodes Canon `Int` as `bigint` (default in TS) or `number` / Python `int`. |
 | `wire` | `"string"` \| `"bytes"` | Wire representation for byte-oriented custom codecs. |
-| `variants` | `{ var: { tag_field, tag, fields? } }` | Maps Canon `union` constructors to custom discriminated JS/Python objects. |
+| `variants` | `{ tag_field?, var: { tag_field?, tag, fields? } }` | Maps Canon `union` constructors to custom discriminated JS/Python objects (with optional union-level `tag_field` default). |
 | `enum_variants` | Map of Canon members to wire strings | Renames enum members on the wire. |
 
 ## Binding example
@@ -26,11 +26,12 @@ The workspace `[codec]` table accepts `field_case`, `option`, and `int`. The rem
 ```canon
 binds fn select_pool = "../src/routing.ts"::selectPool with {
   field_case: "camel",
-  option: "undefined",
+  option: "omit",
   int: "number",
   variants: {
-    assigned: { tag_field: "kind", tag: "assigned", fields: ["pool"] },
-    rejected: { tag_field: "kind", tag: "rejected", fields: ["code"] },
+    tag_field: "kind",
+    assigned: { tag: "assigned", fields: ["pool"] },
+    rejected: { tag: "rejected", fields: ["code"] },
   },
 }
 ```

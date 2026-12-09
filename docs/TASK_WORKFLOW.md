@@ -55,7 +55,7 @@ In Claude Code format, blocked calls write the explanation to stderr (truncated 
 
 - **Protected specs & manifests**: Without an active `.canon/task.canon` contract (or explicit `CANON_SPEC_UNLOCK=1` / `CANON_DECISION_UNLOCK=<id>` / `--decision <id>`), edits or shell writes to `<specs_dir>/**`, `*.canon`, `canon.toml`, and `*.known.json` are blocked.
 - **Active task tamper lock**: While `.canon/task.canon` exists, `.canon/task.canon`, `*.task.canon`, `canon.toml`, and `*.known.json` cannot be self-modified by the agent unless `CANON_TASK_UNLOCK=1` is explicitly set.
-- **Heredoc-aware shell inspection**: `src/core/hook-heredoc.ts` parses shell heredocs so read-only commands containing comparison operators like `>=` or spec text pass cleanly, while shell redirections (`cat <<'EOF' > specs/a.canon`) and interpreter write heredocs targeting protected paths remain blocked.
+- **Heredoc-aware shell inspection**: Shell heredocs are parsed so read-only commands containing comparison operators like `>=` or spec text pass cleanly, while shell redirections (`cat <<'EOF' > specs/a.canon`) and interpreter write heredocs targeting protected paths are blocked as a guardrail against accidental or lazy agent edits.
 - **Hook bypass attempts**: `git commit --no-verify`, `-n`, `HUSKY=0`, and `git -c core.hooksPath=...` are always blocked.
 
 ## Scaffold a contract

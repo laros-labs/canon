@@ -19,6 +19,7 @@ import {
   snakeToCamel,
   type Diagnostic,
 } from '../src/core/index.ts';
+import { canonValueToWire } from '../src/targets/ts/codec-marshal.ts';
 import { generateOracleCode, tsTargetPlugin } from '../src/targets/ts/index.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
@@ -425,6 +426,60 @@ record Item { item_id: String, created_at: Int, alt_name: String }
       expect(merged.field_case).toBe('camel');
       expect(resolveWireFieldName('created_at', merged)).toBe('createdAt');
       expect(resolveWireFieldName('item_id', merged)).toBe('id');
+    }
+  });
+
+  test('CodecOptions supports option: "omit" and union-level tag_field default', () => {
+    const cfg = parseCanonConfig(`
+[codec]
+option = "omit"
+`);
+    expect(cfg.codec.option).toBe('omit');
+
+    const src = `canon 0.8
+area codec_ergonomics
+  binds schema Item = "src/s.ts"::ItemSchema with {
+    option: "omit",
+    variants: {
+      tag_field: "kind",
+      ok_tag: { tag: "ok", fields: ["val"] },
+      err_tag: { tag_field: "status", tag: "err", fields: ["msg"] },
+    },
+  }
+record Item { required_id: String, note: Option<String> }
+`;
+    const parsed = parse(src, 'codec_ergonomics.canon');
+    expect(parsed.diagnostics).toEqual([]);
+    const checked = checkFile({ file: 'codec_ergonomics.canon', ast: parsed.ast! });
+    expect(checked.diagnostics).toEqual([]);
+    const clause = parsed.ast!.area.clauses[0]!;
+    expect(clause.kind).toBe('binds_schema');
+    if (clause.kind === 'binds_schema') {
+      const opts = parseAstCodecOpts(clause.codecOpts);
+      expect(opts).toEqual({
+        option: 'omit',
+        variants: {
+          ok_tag: { tag_field: 'kind', tag: 'ok', fields: ['val'] },
+          err_tag: { tag_field: 'status', tag: 'err', fields: ['msg'] },
+        },
+      });
+      const area = checked.program.areas.get('codec_ergonomics')!;
+      const itemType = area.types.get('Item')!.semType;
+      const wire = canonValueToWire(
+        {
+          kind: 'record',
+          fields: [
+            { name: 'required_id', value: { kind: 'string', value: 'abc' } },
+            { name: 'note', value: { kind: 'option', value: null } },
+          ],
+        },
+        itemType,
+        opts,
+        area,
+        checked.program,
+      );
+      expect(wire).toEqual({ required_id: 'abc' });
+      expect(Object.prototype.hasOwnProperty.call(wire, 'note')).toBe(false);
     }
   });
 

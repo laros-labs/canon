@@ -17,7 +17,7 @@ type Cost = Int where self >= 1 and self <= 7
 
 record StatsCheck {
   remaining: Int
-  reset_in_nonneg: Bool
+  reset_in_ms: Int
 }
 
 state {
@@ -54,9 +54,11 @@ action check_test(cost: Cost) -> Bool
 }
 
 action stats() -> StatsCheck
-  because "Remaining quota matches oracle usage and reset time is not in the past."
+  because "Remaining quota and milliseconds until window reset must match oracle state."
 {
-  return { remaining: max(0, 5 - active_used()), reset_in_nonneg: true }
+  let rem = max(0, 5 - active_used())
+  let reset_in = if is_active() then state.window_end_ms - state.now_ms else 0
+  return { remaining: rem, reset_in_ms: reset_in }
 }
 
 action clear_limit()
@@ -71,26 +73,26 @@ action clear_limit()
 ### Actual `canon test` output (shrunk counterexamples)
 
 ```text
-specs/fixed_window.canon:4:3: error E506: Run 2 step 2: Adapter 'memory' outcome mismatch on 'check_test':
+specs/fixed_window.canon:4:3: error: Run 2 step 2: Adapter 'memory' outcome mismatch on 'check_test':
   expected {'action': 'check_test', 'result': True}, got {'action': 'check_test', 'result': False}.
   (witness=[{'action': 'hit', 'args': {'cost': 6}}, {'action': 'check_test', 'args': {'cost': 2}}])
 
-specs/moving_window.canon:4:3: error E506: Run 0 step 10: Adapter 'memory' outcome mismatch on 'hit':
+specs/moving_window.canon:4:3: error: Run 0 step 10: Adapter 'memory' outcome mismatch on 'hit':
   expected {'action': 'hit', 'result': True}, got {'action': 'hit', 'result': False}.
-  (witness=[{'action': 'hit', 'args': {'cost': 2}}, {'action': 'advance_1s', 'args': {}}, {'action': 'hit', 'args': {'cost': 4}}])
+  (witness=[{'action': 'hit', 'args': {'cost': 2}}, {'action': 'advance_clock', 'args': {'dt_ms': 1000}}, {'action': 'hit', 'args': {'cost': 4}}])
 
-specs/moving_window.canon:4:3: error E506: Run 5 step 10: Adapter 'memory' outcome mismatch on 'stats':
-  expected {'action': 'stats', 'result': {'remaining': 4, 'reset_in_nonneg': True}},
-  got {'action': 'stats', 'result': {'remaining': 4, 'reset_in_nonneg': False}}.
+specs/moving_window.canon:4:3: error: Run 5 step 10: Adapter 'memory' outcome mismatch on 'stats':
+  expected {'action': 'stats', 'result': {'remaining': 4, 'reset_in_ms': 0}},
+  got {'action': 'stats', 'result': {'remaining': 4, 'reset_in_ms': -723}}.
   (witness=[{'action': 'hit', 'args': {'cost': 2}}, {'action': 'advance_clock', 'args': {'dt_ms': 1723}}, {'action': 'stats', 'args': {}}])
 
-specs/sliding_window.canon:4:3: error E506: Run 3 step 4: Adapter 'memory' outcome mismatch on 'stats_invariant':
-  expected {'action': 'stats_invariant', 'result': {'reset_consistent': True, 'nonneg_remaining': True}},
-  got {'action': 'stats_invariant', 'result': {'reset_consistent': False, 'nonneg_remaining': True}}.
-  (witness=[{'action': 'hit', 'args': {'cost': 5}}, {'action': 'stats_invariant', 'args': {}}])
+specs/sliding_window.canon:4:3: error: Run 3 step 4: Adapter 'memory' outcome mismatch on 'stats':
+  expected {'action': 'stats', 'result': {'remaining': 0, 'reset_in_ms': 1000}},
+  got {'action': 'stats', 'result': {'remaining': 0, 'reset_in_ms': 0}}.
+  (witness=[{'action': 'hit', 'args': {'cost': 5}}, {'action': 'stats', 'args': {}}])
 ```
 
-Every trace was shrunk automatically from multi-step randomized fuzzing down to 2–3 calls.
+Every trace was shrunk automatically from multi-step randomized fuzzing down to 2–3 calls. Bug 1 is in the strategy layer (affecting all backends); Bugs 2–4 are specific to `MemoryStorage`.
 
 ---
 
@@ -127,7 +129,7 @@ assert limiter.get_window_stats(limit, "user-1").remaining == 0  # expected 5
 
 ---
 
-## Bug 2: `MovingWindowRateLimiter.get_window_stats()` returns `reset_time` in the past after expiry
+## Bug 2 (`MemoryStorage`): `MovingWindowRateLimiter.get_window_stats()` returns `reset_time` in the past after expiry
 
 In `limits/storage/memory.py:77-81`, `MemoryStorage` uses a one-shot `threading.Timer(0.01, self.__expire_events)`. Once a window expires during an idle read-only period, `self.events[key]` retains expired entries. When `get_moving_window` (`limits/storage/memory.py:182-186` and `limits/aio/storage/memory.py:196-200`) computes `oldest = bisect_left(...) == 0`, `return events[oldest - 1].atime, oldest` indexes `events[-1]`, adding `expiry` to an expired timestamp.
 
@@ -151,7 +153,7 @@ assert stats.reset_time < now  # BUG: e.g. ~ -0.100s (reset_time in the past)
 
 ---
 
-## Bug 3: `MovingWindowRateLimiter` disagrees with itself at exact `reset_time`
+## Bug 3 (`MemoryStorage`): `MovingWindowRateLimiter` disagrees with itself at exact `reset_time`
 
 `acquire_entry` (`limits/storage/memory.py:159`, `limits/aio/storage/memory.py:170`) checks `entry.atime >= timestamp - expiry` (`>=`), while `get_moving_window` (`memory.py:183`, `aio/storage/memory.py:197`) uses `bisect_left` against `-(timestamp - expiry)` (strict `>`). At `timestamp == reset_time`, `get_window_stats().remaining` and `limiter.test()` both report full quota available, while `limiter.hit()` returns `False`.
 
@@ -180,7 +182,7 @@ with (
 
 ---
 
-## Bug 4: `SlidingWindowCounterRateLimiter.get_window_stats()` reports `reset_time == now` at bucket start
+## Bug 4 (`MemoryStorage`): `SlidingWindowCounterRateLimiter.get_window_stats()` reports `reset_time == now` at bucket start
 
 In `_get_sliding_window_info` (`limits/storage/memory.py:242`), when `now % expiry == 0`, `current_ttl == 2 * expiry`. `SlidingWindowCounterRateLimiter.get_window_stats()` (`limits/strategies.py:298`, `limits/aio/strategies.py:317`) computes `current_reset_in = current_expires_in % expiry`, wrapping `(2 * expiry) % expiry` to `0.0` and reporting `WindowStats(reset_time=now, remaining=0)` even though requests remain blocked for the full window.
 
@@ -219,7 +221,5 @@ python3 -m venv .venv
 .venv/bin/python -m pip install "limits @ git+https://github.com/alisaifee/limits.git@0492c4fb" hypothesis
 npx @laros/canon test
 ```
-
-The checked-in moving-window harness advances 1,100 ms to test past expiry. Set the increment in both the [moving-window spec](../../examples/python-limits/specs/moving_window.canon) and [its adapter](../../examples/python-limits/adapters/limits_adapters.py) to 1,000 ms to probe exact expiry.
 
 See [Testing and Adapters](../TESTING_AND_ADAPTERS.md) for how Canon compares results and replays witnesses.
