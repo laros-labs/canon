@@ -26,20 +26,20 @@ action increment(delta: Step) -> Int
 }
 ```
 
-Implement the adapter in `tests/counter.adapter.ts`.
+Implement the adapter in `tests/counter.adapter.ts` using ordinary JavaScript `number` values:
 
 ```ts
 import type { SpecAdapter } from '@laros/canon';
 
-type Driver = { count: bigint };
-type CounterState = { atoms: unknown; entities: unknown; state: { count: bigint } };
-type Call = { action: 'increment'; args: { delta: bigint } };
-type Outcome = { action: 'increment'; result: bigint };
+type Driver = { count: number };
+type CounterState = { atoms: unknown; entities: unknown; state: { count: number } };
+type Call = { action: 'increment'; args: { delta: number } };
+type Outcome = { action: 'increment'; result: number };
 
 export const counterAdapter: SpecAdapter<Driver, CounterState, Call, Outcome> = {
   name: 'memory',
   async init() {
-    return { count: 0n };
+    return { count: 0 };
   },
   async step(driver, call) {
     driver.count += call.args.delta;
@@ -51,14 +51,26 @@ export const counterAdapter: SpecAdapter<Driver, CounterState, Call, Outcome> = 
 };
 ```
 
-Set `target = "typescript"` (with `[targets.typescript]`) in `canon.toml` and run `npx @laros/canon test --area counter`. Canon generates an oracle for `counter`, drives `init`, `step`, and `project` with randomized `Step` inputs, and verifies that every returned count and projected state matches the spec. If `step` forgets to add `call.args.delta`, Canon shrinks the failing sequence to a single call and exits with `E506`:
+Configure `canon.toml` at the project root (`int = "number"` maps Canon `Int` to safe JS `number`s; omit it if you want the default `bigint`):
+
+```toml
+[project]
+target = "typescript"
+specs_dir = "specs"
+gen_dir = "tests/.canon-gen"
+
+[codec]
+int = "number"
+```
+
+Run `canon test --area counter`. Canon generates an oracle for `counter`, drives `init`, `step`, and `project` with randomized `Step` inputs, and verifies that every returned count and projected state matches the spec. If `step` forgets to add `call.args.delta`, Canon shrinks the failing sequence to a single call:
 
 ```text
-specs/counter.canon:4:26: error E506: Adapter "memory" outcome mismatch on "increment": expected {"action":"increment","result":{"$int":"1"}}, got {"action":"increment","result":{"$int":"0"}}.
+specs/counter.canon:4:26: error: Adapter "memory" outcome mismatch on "increment": expected {"action":"increment","result":{"$int":"1"}}, got {"action":"increment","result":{"$int":"0"}}.
   hint: Trace: increment({"delta":{"$int":"1"}})
 ```
 
-Beyond stateful adapter fuzzing, `canon test` verifies `binds schema` types against Zod, Standard Schema, or Pydantic v2 definitions (`E502`/`W503`), runs `[pure]` laws and `binds fn` exports, checks `[any]` state laws and `[reachable]` temporal properties (`once`, `historically`, `next(...)`), runs identical sequences against multiple `binds adapter` targets as twin checks, and tests overlapping action pairs for linearizability under `--concurrency`. Use `--area`, `--adapter`, `--all`, `--runs`, `--seed`, `--draft`, and `--replay-witnesses` to focus or reproduce runs.
+Beyond stateful adapter fuzzing, `canon test` verifies `binds schema` types against Zod, Standard Schema, or Pydantic v2 definitions, runs `[pure]` laws and `binds fn` exports, checks `[any]` state laws and `[reachable]` temporal properties (`once`, `historically`, `next(...)`), runs identical sequences against multiple `binds adapter` targets as twin checks, and tests overlapping action pairs for linearizability under `--concurrency`. Use `--area`, `--adapter`, `--all`, `--runs`, `--seed`, `--draft`, and `--replay-witnesses` to focus or reproduce runs.
 
 ## Implement an adapter
 
@@ -75,11 +87,11 @@ Import `SpecAdapter` from `@laros/canon`. Its type parameters describe the drive
 | `hydrate(state, handles)` | Optionally initialize a driver from an oracle snapshot. |
 | `teardown(driver)` | Optionally release driver resources. |
 
-An action outcome has an `action` name and either a `result` on success or an `error` on refusal. A `Unit` action can omit `result`. See [src/core/adapter.ts](../src/core/adapter.ts) for the full TypeScript signatures.
+An action outcome has an `action` name and either a `result` on success or an `error` on refusal. A `Unit` action can omit `result`.
 
 `InitHandles` exposes `bind(handle, realId)`, `toReal(handle)`, and `toSpec(kind, realId)` so `init` and `hydrate` can register existing atoms and entities. `StepHandles` adds `created(kind, realId)` and `chose(varName, realValue)` so optimistic allocations and `choose` witness choices match the oracle. Read-only `query` and `project` calls receive `QueryHandles` (`toReal` and `toSpec`), and adapters that handle `env action` transitions set `supportsEnvActions: true`.
 
-In TypeScript workspaces that run unused-export checks such as `knip`, `canon test` writes `<gen_dir>/canon-binds.gen.ts` referencing every bound export. Under Node.js 22+, bound TypeScript modules share in-process transpilation and module caches (`TRANSPILE_CACHE`, `boundModuleCache`), preserve `import.meta.dirname` and `import.meta.filename`, and map temporary staging paths back to workspace source paths on `E501`.
+In TypeScript workspaces that run unused-export checks such as `knip`, `canon test` writes `<gen_dir>/canon-binds.gen.ts` referencing every bound export. Under Node.js 22+, bound TypeScript modules are transpiled in-process while preserving `import.meta.dirname` and `import.meta.filename`.
 
 ### Python 3.12+ (`SpecAdapter` Protocol)
 
@@ -121,7 +133,7 @@ To turn a failing adapter trace into a regression test, save a `CanonicalTrace` 
 Pass the witness directory to `canon test` so fixed edge cases replay deterministically before randomized fuzzing starts:
 
 ```bash
-npx @laros/canon test --replay-witnesses tests/witnesses
+canon test --replay-witnesses tests/witnesses
 ```
 
 If the counter adapter still omits `call.args.delta`, witness replay stops on step 0 with `E506` (`Adapter "memory" outcome mismatch on "increment": expected {"action":"increment","result":{"$int":"2"}}, got {"action":"increment","result":{"$int":"0"}}.`).

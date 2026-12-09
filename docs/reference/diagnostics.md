@@ -67,4 +67,57 @@ Use the exit status to distinguish failed checks from CLI errors. See [CLI and M
 | `W307` | Wildcard absorbed new variant |
 | `W309` | Filter refinement may starve |
 
-`W308` is reserved for solver uncertainty. See [Verification Diagnostics](./verification-diagnostics.md) for runtime, binding, and task codes.
+`W308` is reserved for solver uncertainty.
+
+## State and verification
+
+| Code | Meaning |
+| --- | --- |
+| `E401` | Example failed |
+| `E402` | Example called an action whose requirements failed |
+| `E403` | Generated Python law failed or could not decode a value |
+| `E404` | Required construct outside the static Alloy subset |
+| `E405` | Dead action |
+| `W406` | Vacuous law |
+| `E407` | Dangling entity reference |
+| `E408` | Assume references mutable state |
+| `E410` | Atom bound exceeded |
+| `W411` | Example requires an external function during testing |
+| `W412` | Possibly dead action |
+| `W413` | Law outside the static Alloy subset |
+| `W414` | Draft statement hole hit |
+| `W415` | Cartesian law quantifier product |
+
+## Bindings and boundaries
+
+| Code | Meaning |
+| --- | --- |
+| `E501` | Missing bound export |
+| `E502` | Bound schema shape mismatch |
+| `W503` | Schema refinement could not be verified |
+| `E504` | Unauthorized area import |
+| `E505` | Foreign enum branching |
+| `E506` | Oracle mismatch |
+| `E507` | Impure rule bind |
+| `E508` | Unbound owned enum |
+| `E509` | Unmapped entity or atom handle |
+| `E510` | Missing adapter capability |
+| `E511` | Sibling boundary violation |
+| `E512` | Package boundary violation |
+| `E513` | Banned call violation |
+| `W514` | File size exceeded |
+| `W515` | Duplicate implementation |
+
+## Governance and tasks
+
+| Code | Meaning |
+| --- | --- |
+| `E701` | Unapproved spec change |
+| `W702` | Superseded decision ref |
+| `E703` | Invalid task contract |
+| `E704` | Task scope violation |
+| `E705` | Task weakening violation |
+| `E706` | Task incomplete diff |
+| `E707` | Repro already passes on base |
+| `E708` | Repro fails on head |
+| `E709` | Reimplemented existing symbol |

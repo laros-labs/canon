@@ -9,7 +9,7 @@ type DtMs = Int where self >= 0 and self <= 1500
 
 record StatsCheck {
   remaining: Int
-  reset_in_nonneg: Bool
+  reset_in_ms: Int
 }
 
 state {
@@ -46,10 +46,11 @@ action check_test(cost: Cost) -> Bool
 }
 
 action stats() -> StatsCheck
-  because "Remaining quota matches oracle usage and reset time is not in the past."
+  because "Remaining quota and milliseconds until window reset must match oracle state."
 {
   let rem = max(0, 5 - active_used())
-  return { remaining: rem, reset_in_nonneg: true }
+  let reset_in = if is_active() then state.window_end_ms - state.now_ms else 0
+  return { remaining: rem, reset_in_ms: reset_in }
 }
 
 action advance_clock(dt_ms: DtMs)

@@ -2,7 +2,7 @@ import type { CodecOpts, Expr, FieldInit } from './ast.ts';
 import { CanonConfigError, isTomlTable, type TomlValue } from './toml.ts';
 
 export type CodecFieldCase = 'preserve' | 'camel';
-export type CodecOptionMode = 'null' | 'undefined' | 'nullish';
+export type CodecOptionMode = 'null' | 'undefined' | 'omit' | 'nullish';
 export type CodecFieldOptionMode = 'null' | 'undefined' | 'omit' | 'nullish';
 export type CodecIntMode = 'bigint' | 'number';
 export type CodecWireMode = 'string' | 'bytes';
@@ -55,8 +55,8 @@ export function parseManifestCodecConfig(rawVal: TomlValue | undefined): Manifes
     throw new CanonConfigError('Invalid "codec.field_case": expected "preserve" or "camel".');
   }
   const option = rawVal.option ?? DEFAULT_CODEC_CONFIG.option;
-  if (option !== 'null' && option !== 'undefined' && option !== 'nullish') {
-    throw new CanonConfigError('Invalid "codec.option": expected "null", "undefined", or "nullish".');
+  if (option !== 'null' && option !== 'undefined' && option !== 'omit' && option !== 'nullish') {
+    throw new CanonConfigError('Invalid "codec.option": expected "null", "undefined", "omit", or "nullish".');
   }
   const intMode = rawVal.int ?? DEFAULT_CODEC_CONFIG.int;
   if (intMode !== 'bigint' && intMode !== 'number') {
@@ -167,7 +167,7 @@ function parseFieldOptionMap(e: Expr): {
     if (UNSAFE_KEYS.has(f.name.name)) continue;
     const s = asStrLit(f.value);
     if (s === undefined || !isFieldOptionMode(s)) continue;
-    if (f.name.name === 'default' && (s === 'null' || s === 'undefined' || s === 'nullish')) {
+    if (f.name.name === 'default') {
       defaultOpt = s;
     } else {
       fieldOptions[f.name.name] = s;
@@ -182,13 +182,23 @@ function parseVariantsOrEnumMap(e: Expr): {
 } | undefined {
   const u = unwrapExpr(e);
   if (u.kind !== 'record_lit') return undefined;
-  const variants: Record<string, CodecVariantConfig> = {};
+  let defaultTagField: string | undefined;
+  const rawVariants: Array<{
+    readonly name: string;
+    readonly tagField?: string;
+    readonly tag: string | boolean;
+    readonly fields?: readonly string[];
+  }> = [];
   const enumVariants: Record<string, string> = {};
   for (const vf of u.fields) {
     if (UNSAFE_KEYS.has(vf.name.name)) continue;
     const strVal = asStrLit(vf.value);
     if (strVal !== undefined) {
-      enumVariants[vf.name.name] = strVal;
+      if (vf.name.name === 'tag_field') {
+        defaultTagField = strVal;
+      } else {
+        enumVariants[vf.name.name] = strVal;
+      }
       continue;
     }
     const vu = unwrapExpr(vf.value);
@@ -207,13 +217,24 @@ function parseVariantsOrEnumMap(e: Expr): {
         }
       }
     }
-    if (tagField !== undefined && tag !== undefined) {
-      variants[vf.name.name] = {
-        tag_field: tagField,
+    if (tag !== undefined) {
+      rawVariants.push({
+        name: vf.name.name,
+        ...(tagField !== undefined ? { tagField } : {}),
         tag,
         ...(fields !== undefined ? { fields } : {}),
-      };
+      });
     }
+  }
+  const variants: Record<string, CodecVariantConfig> = {};
+  for (const rv of rawVariants) {
+    const resolvedTagField = rv.tagField ?? defaultTagField;
+    if (resolvedTagField === undefined) continue;
+    variants[rv.name] = {
+      tag_field: resolvedTagField,
+      tag: rv.tag,
+      ...(rv.fields !== undefined ? { fields: rv.fields } : {}),
+    };
   }
   return {
     ...(Object.keys(variants).length > 0 ? { variants } : {}),
@@ -242,7 +263,7 @@ export function parseAstCodecOpts(opts: CodecOpts | undefined): CodecOptions {
       }
       case 'option': {
         const v = asStrLit(f.value);
-        if (v === 'null' || v === 'undefined' || v === 'nullish') {
+        if (v === 'null' || v === 'undefined' || v === 'omit' || v === 'nullish') {
           option = v;
         } else {
           const m = parseFieldOptionMap(f.value);

@@ -65,6 +65,13 @@ function parseBigIntWire(raw: unknown, label: string): bigint {
   throw new Error(`Cannot decode ${label} from ${typeof raw}`);
 }
 
+function toWireInt(bv: bigint, opts: CodecOptions): bigint | number {
+  if (opts.int !== 'number') return bv;
+  const n = Number(bv);
+  if (!Number.isSafeInteger(n)) throw new Error(`Canon Int ${bv} exceeds JS safe integer range for int: "number"`);
+  return n;
+}
+
 /** Converts an internal `CanonValue` into a TypeScript/wire value governed by `opts`. */
 export function canonValueToWire(
   val: CanonValue,
@@ -81,22 +88,22 @@ export function canonValueToWire(
     case 'refined':
       if (u.kind === 'refined' && u.base === 'int') {
         const bv = val.kind === 'int' ? val.value : 0n;
-        return opts.int === 'number' ? Number(bv) : bv;
+        return toWireInt(bv, opts);
       }
       return val.kind === 'string' ? val.value : '';
     case 'int': {
       const bv = val.kind === 'int' ? val.value : 0n;
-      return opts.int === 'number' ? Number(bv) : bv;
+      return toWireInt(bv, opts);
     }
     case 'duration': {
       const tv = val.kind === 'duration' ? val.ticks : 0n;
-      return opts.int === 'number' ? Number(tv) : tv;
+      return toWireInt(tv, opts);
     }
     case 'timestamp': {
       const tv = val.kind === 'timestamp' ? val.ticks : 0n;
       if (opts.wire === 'bytes') return UTF8_ENCODER.encode(tv.toString());
       if (opts.wire === 'string') return tv.toString();
-      return opts.int === 'number' ? Number(tv) : tv;
+      return toWireInt(tv, opts);
     }
     case 'opaque': {
       const id = val.kind === 'opaque_val' ? val.id : '';
@@ -111,7 +118,7 @@ export function canonValueToWire(
       return val.kind === 'handle' ? `${val.entityKind}#${val.id}` : '';
     case 'option':
       if (val.kind !== 'option' || val.value === null) {
-        return opts.option === 'undefined' ? undefined : null;
+        return opts.option === 'undefined' || opts.option === 'omit' ? undefined : null;
       }
       return canonValueToWire(val.value, u.elem, opts, area, program);
     case 'result': {

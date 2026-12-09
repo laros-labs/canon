@@ -1,6 +1,7 @@
-# Canon (`@laros/canon`) — LLM Offline Reference (v0.8.4)
+# Canon (`@laros/canon`) — LLM Offline Reference
 
-Typed, executable specifications and differential verification for **TypeScript** (Node 22+ / Bun, `fast-check`, Zod) and **Python 3.12+** (`hypothesis`, Pydantic).
+Executable specifications, decision grids, and differential verification for **TypeScript** (Node 22+ / Bun, `fast-check`, Zod) and **Python 3.12+** (`hypothesis`, Pydantic).
+Install globally once (`npm i -g @laros/canon`) for bare `canon` commands (or use `./node_modules/.bin/canon` for project-local installs).
 Docs: https://docs.laros.systems/canon · Full online corpus: https://docs.laros.systems/llms-full.txt · Agent skill: `skills/canon/SKILL.md`.
 
 ---
@@ -9,13 +10,13 @@ Docs: https://docs.laros.systems/canon · Full online corpus: https://docs.laros
 
 | Command | Purpose |
 | :--- | :--- |
-| `npx @laros/canon check [--json] [--draft] [--config <path>] [files...]` | Parse, typecheck, Maranget grid coverage, `example` execution, TS/Python boundary & schema checks, `[governance]` pipe. |
-| `npx @laros/canon test [--json] [--draft] [--area <name>]... [--adapter <id>]... [--all] [--runs <n>] [--seed <n>] [--concurrency] [--replay-witnesses <dir>]` | Emit oracles and test `[pure]`/`[any]`/`[reachable]` laws, `binds schema`/`binds fn`, twin adapters, `SpecAdapter` fuzzing + shrinking, and 2-way concurrency. |
-| `npx @laros/canon fmt [--check] [files...]` | Deterministic 2-space canonical formatter (`--check` exits `1` on drift). |
-| `npx @laros/canon codegen [--out-dir <dir>] [--target <id>]... [--emitter <module>]... [--list-targets] [files...]` | Emit TS, Python, or custom `CanonEmitter` files. |
-| `npx @laros/canon diff [<base_ref>] [--json] [--strict]` | Semantic AST, `grid_flips`, `wildcard_absorptions`, and TS/Python `code_surface` diff vs `<base_ref>` (default `origin/main`). |
-| `npx @laros/canon task <init\|status\|context\|verify\|finish> [--json] [--draft] [--all] [--task <path>]` | Manage `.canon/task.canon` contracts (`--mode`, `--area`, `--allow-spec`, `--allow-code`, `--concurrency`). |
-| `npx @laros/canon hook pre-tool [--decision <id>] [--format <claude\|antigravity>]` | `PreToolUse` firewall for protected specs, active task scopes, heredoc-aware shell commands, and `--no-verify` blocks. |
+| `canon check [--json] [--draft] [--config <path>] [files...]` | Parse, typecheck, decision-grid completeness/disjointness, `example` execution, TS/Python boundary & schema checks, `[governance]` pipe. |
+| `canon test [--json] [--draft] [--area <name>]... [--adapter <id>]... [--all] [--runs <n>] [--seed <n>] [--concurrency] [--replay-witnesses <dir>]` | Emit oracles and test `[pure]`/`[any]`/`[reachable]` laws, `binds schema`/`binds fn`, twin adapters, `SpecAdapter` fuzzing + shrinking, and 2-way concurrency. |
+| `canon fmt [--check] [files...]` | Deterministic 2-space canonical formatter (`--check` exits `1` on drift). |
+| `canon codegen [--out-dir <dir>] [--target <id>]... [--emitter <module>]... [--list-targets] [files...]` | Emit TS, Python, or custom `CanonEmitter` files. |
+| `canon diff [<base_ref>] [--json] [--strict]` | Semantic AST, `grid_flips`, `wildcard_absorptions`, and TS/Python `code_surface` diff vs `<base_ref>` (default `origin/main`). |
+| `canon task <init\|status\|context\|verify\|finish> [--json] [--draft] [--all] [--task <path>]` | Manage `.canon/task.canon` contracts (`--mode`, `--area`, `--allow-spec`, `--allow-code`, `--concurrency`). |
+| `canon hook pre-tool [--decision <id>] [--format <claude\|antigravity>]` | `PreToolUse` guardrail for protected specs, active task scopes, heredoc-aware shell commands, and `--no-verify` blocks. |
 
 Exit codes: `0` ok (or Antigravity `{ decision: "allow" | "deny" }` JSON) · `1` spec/test/fmt/strict-diff failure · `2` usage/syntax/blocked Claude hook · `3` runner crash.
 
@@ -30,13 +31,14 @@ specs_dir = "specs"
 gen_dir = "tests/.canon-gen"
 target = "typescript"                 # or "python"
 
+[codec]
+int = "number"                        # or "bigint" (default in TS)
+
 [targets.typescript]
 tsconfig = "tsconfig.json"
-test_runner = "vitest"                # "bun" | "vitest" | "node"
 
 # [targets.python]
 # python = ".venv/bin/python"         # Python >= 3.12 with hypothesis
-# test_runner = "pytest"              # "pytest" | "unittest"
 
 [verification]
 default_bound = 3
@@ -89,7 +91,7 @@ interface SpecAdapter<Driver, OracleState, ActionCall, ActionOutcome, QueryCall 
 
 - **Python 3.12+**: Implement the same methods (sync or `async def`) receiving/returning `dict` payloads (`{"action": "...", "args": {...}}` -> `{"action": "...", "result": ...}` or `{"action": "...", "error": ...}`). Strict wire decoding rejects `float`/`str`/`bool` for `Int` and validates union variant arity.
 - **Handles (`E509` / `E510`)**: Call `handles.created(kind, realId)` on allocations (matching creation order; `project` required for `2+` allocations of one kind in one step). In `hydrate`, bind every local entity in `state.entities` via `handles.bind(h, realId)`.
-- **`CodecOptions`** (`binds ... with` > `codec with` > `[codec]`): `field_case` (`"preserve" | "camel"`), `fields`, `option` (`"null" | "undefined" | "nullish"`), `field_options`, `int` (`"bigint" | "number"`), `wire` (`"string" | "bytes"`), `variants`, `enum_variants`.
+- **`CodecOptions`** (`binds ... with` > `codec with` > `[codec]`): `field_case` (`"preserve" | "camel"`), `fields`, `option` (`"null" | "undefined" | "omit" | "nullish"`), `field_options`, `int` (`"bigint" | "number"` — `number` enforces `Number.isSafeInteger`), `wire` (`"string" | "bytes"`), `variants` (supports union-level `tag_field` default), `enum_variants`.
 
 ---
 
@@ -98,7 +100,7 @@ interface SpecAdapter<Driver, OracleState, ActionCall, ActionOutcome, QueryCall 
 - **`1xx` Syntax**: `E101`–`E108` (`E104` reserved keyword, `E105` area/file mismatch, `E108` PascalCase/snake_case).
 - **`2xx` Types & Purity**: `E201`–`E229`, `W230` (`return` reads mutated field without `next`).
 - **`3xx` Decisions**: `E301`–`E306`, `W307` wildcard absorption, `W309` filter starvation.
-- **`4xx` State & Laws**: `E401`–`E405`, `W406` vacuity, `E407`–`W408`, `E410`, `W411`–`W415` (`W413` Alloy subset slice, `W414` draft hole hit, `W415` Cartesian law product).
+- **`4xx` State & Laws**: `E401`–`E405`, `W406` vacuity, `E407`–`E408`, `E410`, `W411`–`W415` (`W413` Alloy subset slice, `W414` draft hole hit, `W415` Cartesian law product).
 - **`5xx` Bindings & Hygiene**: `E501` missing export, `E502` schema mismatch, `W503` unverified refinement, `E504`–`E505` boundary violations, `E506` oracle mismatch, `E507`–`E510` adapter/handle errors, `E511`–`E513` sibling/package/banned-call rules, `W514` line limit, `W515` duplicate implementation.
 - **`7xx` Governance & Tasks**: `E701`/`W702` (`[governance]`), `E703`–`E709` (task contract, scope, weakening, incomplete diff, `repro` base/head, IR/AST clone reimplementation).
 
@@ -106,8 +108,9 @@ interface SpecAdapter<Driver, OracleState, ActionCall, ActionOutcome, QueryCall 
 
 ## Task Contracts & `PreToolUse` Hooks
 
-- Antigravity `.agents/hooks.json`: `npx @laros/canon hook pre-tool --format antigravity` (stdout JSON `{"decision":"allow"|"deny"}`).
-- Claude Code `.claude/settings.json`: `npx @laros/canon hook pre-tool` (exit `2` + stderr).
+- Antigravity `.agents/hooks.json`: `canon hook pre-tool --format antigravity` (stdout JSON `{"decision":"allow"|"deny"}`).
+- Claude Code `.claude/settings.json`: `canon hook pre-tool` (exit `2` + stderr).
 - Lifecycle: `canon task init` -> `canon task context` -> edit scoped files/specs -> `canon task verify` -> `canon task finish`.
 - `allow_spec` entries: `area::symbol`, `+area::symbol`, `+rule area`, `+example area`, `area::area_header`.
 - `repro` targets: `example area::"name" on spec | binds | adapter("<id>")` (supported on both TypeScript and Python targets).
+- **Blind-to-code adapter pattern**: Keep `.canon` spec and stateful `SpecAdapter` authoring separate from implementation (`allow_code: [owns(<area>)]` excluding adapters) so an implementation agent cannot fudge `project()`.

@@ -77,7 +77,7 @@ class FixedWindowMemoryAdapter(_ClockMemoryAdapterBase):
                 "action": "stats",
                 "result": {
                     "remaining": int(ws.remaining),
-                    "reset_in_nonneg": bool(ws.reset_time >= drv["clock"][0] - 1e-9),
+                    "reset_in_ms": int(round((ws.reset_time - drv["clock"][0]) * 1000)),
                 },
             }
         if act == "advance_clock":
@@ -122,17 +122,13 @@ class MovingWindowMemoryAdapter(_ClockMemoryAdapterBase):
                 "action": "stats",
                 "result": {
                     "remaining": int(ws.remaining),
-                    "reset_in_nonneg": bool(ws.reset_time >= drv["clock"][0] - 1e-9),
+                    "reset_in_ms": int(round((ws.reset_time - drv["clock"][0]) * 1000)),
                 },
             }
         if act == "advance_clock":
             drv["now_ms"] += args["dt_ms"]
             drv["clock"][0] = 1000.0 + drv["now_ms"] / 1000.0
             return {"action": "advance_clock", "result": None}
-        if act == "advance_1s":
-            drv["now_ms"] += 1100
-            drv["clock"][0] = 1000.0 + drv["now_ms"] / 1000.0
-            return {"action": "advance_1s", "result": None}
         if act == "clear_limit":
             self._run_at_clock(drv, lambda: limiter.clear(item, "client-1"))
             return {"action": "clear_limit", "result": None}
@@ -161,17 +157,13 @@ class SlidingWindowMemoryAdapter(_ClockMemoryAdapterBase):
         if act == "check_test":
             res = self._run_at_clock(drv, lambda: limiter.test(item, "client-1", cost=args["cost"]))
             return {"action": "check_test", "result": bool(res)}
-        if act == "stats_invariant":
+        if act == "stats":
             ws = self._run_at_clock(drv, lambda: limiter.get_window_stats(item, "client-1"))
-            now = drv["clock"][0]
-            # If limit is exhausted (remaining == 0), reset_time MUST be strictly in the future
-            # unless the limiter is buggy at a bucket boundary / zero-remaining computation.
-            reset_ok = (ws.remaining > 0) or (ws.reset_time > now + 1e-9)
             return {
-                "action": "stats_invariant",
+                "action": "stats",
                 "result": {
-                    "reset_consistent": bool(reset_ok),
-                    "nonneg_remaining": bool(ws.remaining >= 0 and math.isfinite(ws.reset_time)),
+                    "remaining": int(ws.remaining),
+                    "reset_in_ms": int(round((ws.reset_time - drv["clock"][0]) * 1000)),
                 },
             }
         if act == "advance_clock":

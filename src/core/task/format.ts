@@ -71,38 +71,50 @@ export function formatTaskContract(ast: TaskContractFile): string {
   }
 
   const ed = ast.expectDiff;
-  lines.push('');
-  lines.push('  expect_diff {');
+  const edLines: string[] = [];
   if (ed.mustModify.length > 0) {
-    lines.push(`    must_modify: [${ed.mustModify.map(formatSymbolRef).join(', ')}]`);
+    edLines.push(`    must_modify: [${ed.mustModify.map(formatSymbolRef).join(', ')}]`);
   }
   if (ed.mustAdd.length > 0) {
-    lines.push(`    must_add: [${ed.mustAdd.map(formatSymbolRef).join(', ')}]`);
+    edLines.push(`    must_add: [${ed.mustAdd.map(formatSymbolRef).join(', ')}]`);
   }
   if (ed.mustReuse.length > 0) {
-    lines.push(`    must_reuse: [${ed.mustReuse.map(formatSymbolRef).join(', ')}]`);
+    edLines.push(`    must_reuse: [${ed.mustReuse.map(formatSymbolRef).join(', ')}]`);
   }
-  lines.push(`    preserve_laws: ${ed.preserveLaws}`);
-  lines.push(`    preserve_invariants: ${ed.preserveInvariants}`);
-  lines.push(`    preserve_examples: ${ed.preserveExamples}`);
-  lines.push(`    no_wildcard_absorptions: ${ed.noWildcardAbsorptions}`);
-  lines.push(`    forbid_reimplementation: ${ed.forbidReimplementation}`);
-  lines.push(`    allow_weaken: [${ed.allowWeaken.map(formatSymbolRef).join(', ')}]`);
-  lines.push('  }');
+  if (!ed.preserveLaws) edLines.push('    preserve_laws: false');
+  if (!ed.preserveInvariants) edLines.push('    preserve_invariants: false');
+  if (!ed.preserveExamples) edLines.push('    preserve_examples: false');
+  if (!ed.noWildcardAbsorptions) edLines.push('    no_wildcard_absorptions: false');
+  if (!ed.forbidReimplementation) edLines.push('    forbid_reimplementation: false');
+  if (ed.allowWeaken.length > 0) {
+    edLines.push(`    allow_weaken: [${ed.allowWeaken.map(formatSymbolRef).join(', ')}]`);
+  }
+  if (edLines.length > 0) {
+    lines.push('');
+    lines.push('  expect_diff {');
+    lines.push(...edLines);
+    lines.push('  }');
+  }
 
-  lines.push('');
-  lines.push('  verify {');
+  const verifyLines: string[] = [];
   if (ast.verify.areas !== undefined) {
-    lines.push(`    areas: [${ast.verify.areas.join(', ')}]`);
+    verifyLines.push(`    areas: [${ast.verify.areas.join(', ')}]`);
   }
-  lines.push(`    concurrency: ${ast.verify.concurrency}`);
+  if (ast.verify.concurrency) {
+    verifyLines.push('    concurrency: true');
+  }
   if (ast.verify.draft === true) {
-    lines.push('    draft: true');
+    verifyLines.push('    draft: true');
   }
   if (ast.verify.allowHoles === true) {
-    lines.push('    allow_holes: true');
+    verifyLines.push('    allow_holes: true');
   }
-  lines.push('  }');
+  if (verifyLines.length > 0) {
+    lines.push('');
+    lines.push('  verify {');
+    lines.push(...verifyLines);
+    lines.push('  }');
+  }
   lines.push('}');
   lines.push('');
   return lines.join('\n');

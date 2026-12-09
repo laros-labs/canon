@@ -17,13 +17,15 @@ Hosted docs & LLM index: `https://docs.laros.systems/canon` · `https://docs.lar
 
 ## 1. Essential CLI Commands
 
+Install globally once (`npm i -g @laros/canon`) or invoke `./node_modules/.bin/canon`:
+
 ```bash
-npx @laros/canon check [--json] [--draft] [files...]      # Static types, Maranget grids, examples, boundaries & schemas
-npx @laros/canon test [--json] [--area <name>] [--concurrency] [--runs <n>] [--seed <n>]
-npx @laros/canon fmt [--check] [files...]                 # Canonical 2-space formatting & aligned grid columns
-npx @laros/canon diff [<base_ref>] [--json] [--strict]    # AST, grid_flips, and target code_surface diff
-npx @laros/canon task <init|status|context|verify|finish> # Scoped task contract workflow
-npx @laros/canon hook pre-tool [--format claude|antigravity]
+canon check [--json] [--draft] [files...]      # Static types, decision grids, examples, boundaries & schemas
+canon test [--json] [--area <name>] [--concurrency] [--runs <n>] [--seed <n>]
+canon fmt [--check] [files...]                 # Canonical 2-space formatting & aligned grid columns
+canon diff [<base_ref>] [--json] [--strict]    # AST, grid_flips, and target code_surface diff
+canon task <init|status|context|verify|finish> # Scoped task contract workflow
+canon hook pre-tool [--format claude|antigravity]
 ```
 
 ## 2. `.canon` Syntax Rules & Common Traps
@@ -55,7 +57,7 @@ area billing
   binds adapter memory = "../tests/billing.adapter.ts"::billingAdapter
 ```
 
-- **Codec precedence**: `binds ... with { ... }` > `area codec with { ... }` > `[codec]` in `canon.toml` (`field_case: "camel"`, `option: "undefined" | "null"`, `int: "number" | "bigint"`, `variants`, `fields`).
+- **Codec precedence**: `binds ... with { ... }` > `area codec with { ... }` > `[codec]` in `canon.toml` (`field_case: "camel"`, `option: "omit" | "undefined" | "null" | "nullish"`, `int: "number" | "bigint"`, `variants` with optional union-level `tag_field`, `fields`).
 - **Python strict wire decoding**: Set `[codec] int = "number"` when using JSON/Python `int`. The Python runner rejects `float`, `str`, and `bool` for `Int`, and checks union variant payload arity strictly.
 - **Handles (`E509` / `E510`)**:
   - Unbound atoms in `init` default to their literal string (`"CommitSha#1"`).
@@ -69,9 +71,10 @@ When `.agents/hooks.json` or `.claude/settings.json` runs `canon hook pre-tool`:
 1. **Do not touch `specs/*.canon` or `canon.toml` unprompted** — edits without an active `.canon/task.canon` contract (or explicit user unlock) are blocked. Never pass `git commit --no-verify` / `-n` / `HUSKY=0`.
 2. **Start a scoped contract**:
    ```bash
-   npx @laros/canon task init bugfix "Short description" --area <area> --draft
-   npx @laros/canon task init feature "Short description" --area <area> --allow-spec "+rule <area>" --allow-code "owns(<area>), tests/"
+   canon task init bugfix "Short description" --area <area> --draft
+   canon task init feature "Short description" --area <area> --allow-spec "+rule <area>" --allow-code "owns(<area>), tests/"
    ```
    Syntax reminder: `--allow-spec` uses `+rule area`, `+example area`, `area::symbol`, `+area::symbol`, or `area::area_header` (not `area::+rule`).
-3. **Reuse before writing new helpers**: Run `npx @laros/canon task context` first to inspect matching `.canon` callables and target exports (`E709` / `W515` check against duplicate reimplementations).
-4. **Verify & finish**: Replace the scaffold `repro` placeholder with a failing `base` example, implement the fix, run `npx @laros/canon task verify`, then `npx @laros/canon task finish` before committing.
+3. **Separate adapter authoring from implementation**: Keep stateful `SpecAdapter` files outside the implementation agent's `allow_code` scope (blind-to-code adapter pattern) so implementation work cannot fudge `project()`.
+4. **Reuse before writing new helpers**: Run `canon task context` first to inspect matching `.canon` callables and target exports (`E709` / `W515` check against duplicate reimplementations).
+5. **Verify & finish**: Replace the scaffold `repro` placeholder with a failing `base` example, implement the fix, run `canon task verify`, then `canon task finish` before committing.

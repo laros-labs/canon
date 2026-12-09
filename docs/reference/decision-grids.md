@@ -75,7 +75,7 @@ PatternAtom     ::= "true" | "false" | "none"
                   | "some" "(" Pattern ")"
                   | "ok" "(" Pattern ")"
                   | "err" "(" Pattern ")"
-                  | "tuple" "(" Pattern ("," Pattern)+ ")"       (* [v0.6] tuple pattern *)
+                  | "tuple" "(" Pattern ("," Pattern)+ ")"       (* tuple pattern *)
                   | "{" (Ident ("," Ident)*)? "}"
                   | TypeRef "{" (FieldPat ("," FieldPat)* ","?)? "}"
                   | QualifiedName ("(" SinglePattern ("," SinglePattern)* ")")?

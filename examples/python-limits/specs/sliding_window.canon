@@ -8,8 +8,8 @@ type Cost = Int where self >= 1 and self <= 6
 type DtMs = Int where self >= 0 and self <= 1500
 
 record SlidingStatsCheck {
-  reset_consistent: Bool
-  nonneg_remaining: Bool
+  remaining: Int
+  reset_in_ms: Int
 }
 
 state {
@@ -63,10 +63,13 @@ action check_test(cost: Cost) -> Bool
   return weighted_floor + cost <= 5
 }
 
-action stats_invariant() -> SlidingStatsCheck
-  because "When remaining == 0, reset_time must be strictly in the future so retrying at reset_time has effect."
+action stats() -> SlidingStatsCheck
+  because "Remaining quota and milliseconds until current bucket ends must match oracle state."
 {
-  return { reset_consistent: true, nonneg_remaining: true }
+  let rem_ms = 1000 - (state.now_ms mod 1000)
+  let weighted_floor = ((state.prev_count * rem_ms) div 1000) + state.cur_count
+  let rem = max(0, 5 - weighted_floor)
+  return { remaining: rem, reset_in_ms: rem_ms }
 }
 
 action clear_limit()

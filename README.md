@@ -15,11 +15,15 @@
   <b>canon</b> <i>(/ˈkænən/, n.)</i> — From Ancient Greek <i>κανών</i> (<i>kanṓn</i>, “a builder’s straight measuring rod”), via Latin <i>canon</i> (“an authoritative rule or standard”); root of <i>canonical</i>: the single, unambiguous form against which every implementation is measured.
 </blockquote>
 
-**Typed, executable specifications for TypeScript and Python.**
+**Executable specifications and coding-agent guardrails for bounded stateful cores.**
 
-Write domain rules, total decision tables, state machines, and invariants once in `.canon`. Canon proves every case is covered at compile time, enforces module and enum boundaries across your codebase, generates standalone **TypeScript** (`fast-check` + Zod) and **Python 3.12+** (`hypothesis` + Pydantic) test oracles, and locks coding agents inside scoped task contracts.
+Write your domain rules, decision tables, state machines, and invariants once in `.canon` (paired with a thin `SpecAdapter` and `canon.toml` for live code). Canon proves decision tables are complete and disjoint at compile time, generates shrinking **TypeScript** (`fast-check` + Zod) and **Python 3.12+** (`hypothesis` + Pydantic) test oracles, and locks coding agents inside scoped task contracts.
+
+> **Where Canon fits:** Bounded stateful cores and decision logic (rate limiters, payment holds, permission matrices, state machines)—not 100-table ORM apps with background jobs and external I/O.
 
 ```sh
+npm install -g @laros/canon   # global `canon` CLI (recommended for hooks & Python repos)
+# or project-local:
 npm install -D @laros/canon
 ```
 
@@ -55,14 +59,14 @@ grid decide_refund(plan: Plan, health: AccountHealth) -> RefundDecision
 Check it directly with the CLI:
 
 ```sh
-npx @laros/canon check refund_policy.canon
+canon check refund_policy.canon
 # canon check: 1 file(s) ok
 ```
 
-The moment an engineer or coding agent adds an enum variant or deletes a case without updating the table, `canon check` fails at compile time (`E302` / `E303` / `E304`) with the exact uncovered tuple:
+The moment an engineer or coding agent adds an enum variant or deletes a case without updating the table, `canon check` fails at compile time with the exact uncovered tuple:
 
 ```text
-refund_policy.canon:11:6: error E302: Grid "decide_refund" does not cover all domain combinations; missing: (plan = enterprise, health = flagged).
+refund_policy.canon:11:6: error: Grid "decide_refund" does not cover all domain combinations; missing: (plan = enterprise, health = flagged).
   11 | grid decide_refund(plan: Plan, health: AccountHealth) -> RefundDecision
      |      ^^^^^^^^^^^^^
 ```
@@ -71,21 +75,21 @@ refund_policy.canon:11:6: error E302: Grid "decide_refund" does not cover all do
 
 ## Real-world proof: 4 bugs found in Python's `limits` in < 2s
 
-Pointing `@laros/canon/targets/python` at [`alisaifee/limits`](https://github.com/alisaifee/limits) (`0492c4fb`, behind `Flask-Limiter` and `slowapi`) with three short specs immediately uncovered **4 unreported bugs** across all three rate-limiting strategies and shrunk multi-step fuzz traces down to 2–3 calls:
+Pointing `@laros/canon/targets/python` at [`alisaifee/limits`](https://github.com/alisaifee/limits) (`0492c4fb`, behind `Flask-Limiter` and `slowapi`) with three `.canon` specs and a deterministic clock `SpecAdapter` uncovered **4 unreported bugs** across all three rate-limiting strategies (1 in the shared strategy layer, 3 in `MemoryStorage`) and shrunk multi-step fuzz traces down to 2–3 calls:
 
 ```text
-specs/fixed_window.canon:4:3: error E506: Run 2 step 2: Adapter 'memory' outcome mismatch on 'check_test':
+specs/fixed_window.canon:4:3: error: Run 2 step 2: Adapter 'memory' outcome mismatch on 'check_test':
   expected {'action': 'check_test', 'result': True}, got {'action': 'check_test', 'result': False}.
   (witness=[{'action': 'hit', 'args': {'cost': 6}}, {'action': 'check_test', 'args': {'cost': 2}}])
 
-specs/moving_window.canon:4:3: error E506: Run 5 step 10: Adapter 'memory' outcome mismatch on 'stats':
-  expected {'action': 'stats', 'result': {'remaining': 4, 'reset_in_nonneg': True}},
-  got {'action': 'stats', 'result': {'remaining': 4, 'reset_in_nonneg': False}}.
-  (witness=[{'action': 'hit', 'args': {'cost': 2}}, {'action': 'advance_clock', 'args': {'dt_ms': 1723}}, {'action': 'stats', 'args': {}}])
+specs/moving_window.canon:4:3: error: Run 4 step 3: Adapter 'memory' outcome mismatch on 'stats':
+  expected {'action': 'stats', 'result': {'remaining': 4, 'reset_in_ms': 1000}},
+  got {'action': 'stats', 'result': {'remaining': 4, 'reset_in_ms': -912}}.
+  (witness=[{'action': 'hit', 'args': {'cost': 1}}, {'action': 'advance_clock', 'args': {'dt_ms': 1912}}, {'action': 'stats', 'args': {}}])
 ```
 
 - **Why unit tests missed it:** Upstream's `test_fixed_window_multiple_cost` asserted `assert not limiter.hit(limit, "k2", cost=6)` and stopped one line short — missing that rejected `cost > 1` hits call `incr()` unconditionally and silently drain quota across Memory, Redis, Memcached, and MongoDB.
-- **Why moving-window tests missed it:** At expiry, `events[oldest - 1]` wraps to `events[-1]` in Python and returns `reset_time` in the past; at the exact reset boundary, `test()` returns `True` while `hit()` returns `False`.
+- **Why moving-window tests missed it:** In `MemoryStorage`, `events[oldest - 1]` wraps to `events[-1]` after expiry and returns `reset_time` in the past; at the exact reset boundary, `test()` returns `True` while `hit()` returns `False`.
 
 [Read the full `limits` case study & reproduction harness →](https://docs.laros.systems/canon/case-studies/python-limits) · ([local](./docs/case-studies/python-limits.md))
 
@@ -95,19 +99,19 @@ specs/moving_window.canon:4:3: error E506: Run 5 step 10: Adapter 'memory' outco
 
 | Capability | Prose Specs / PRDs | Unit Tests | TLA+ / Alloy | Canon |
 | :--- | :--- | :--- | :--- | :--- |
-| **Decision completeness** | Ambiguous English gaps | Sampled paths only | Proven on abstract model | **Symbolic Maranget `E302`/`E303`/`E304` with exact witnesses** |
+| **Decision completeness** | Ambiguous English gaps | Sampled paths only | Proven on abstract model | **Compile-time completeness & disjointness checks with exact missing tuples** |
 | **Bound to real code** | Drifts within days | Imports target code | Disconnected model | **`binds schema` (Zod/Pydantic), `binds fn`, & `SpecAdapter`** |
 | **Stateful sequence fuzzing** | None | Hand-written scenarios | Bounded exploration | **Generated `fast-check` (TS) & `hypothesis` (Python) oracles + shrinking** |
-| **Architecture & hygiene** | Conventions only | ESLint / Ruff | None | **`owns code`, `owns enum`, import/call firewalls (`E504`–`E513`), clones (`W515`)** |
-| **Coding-agent guardrails** | Prompting & hope | Agents weaken tests | None | **`.canon/task.canon` scope locks + `canon hook pre-tool` (`E704`–`E709`)** |
+| **Architecture & hygiene** | Conventions only | ESLint / Ruff | None | **Area/enum ownership, import/call firewalls, & clone detection** |
+| **Coding-agent guardrails** | Prompting & hope | Agents weaken tests | None | **`.canon/task.canon` scope locks, failing-to-green `repro` gates, & `--no-verify` blocks** |
 
 ---
 
 ## Built for TypeScript, Python & coding agents
 
-- **Live bindings & linearizability**: Attach `binds schema` (Zod / Pydantic), `binds fn`, and stateful `SpecAdapter` implementations with wire `CodecOptions`, 2-way `--concurrency` linearizability checking, and committed `--replay-witnesses` regression suites.
-- **Architectural firewalls**: Enforce `owns code`, `owns enum`, `siblings_isolated`, banned-call rules (`E504`–`E513`), file size budgets (`W514`), and AST-skeleton clone grouping (`W515`).
-- **Scoped agent execution**: Lock protected specs by default with Antigravity and Claude Code `PreToolUse` hooks (`canon hook pre-tool`), guide agents with Hoogle-style type reuse briefs (`canon task context`), and gate PRs with red-to-green `repro` contracts (`canon task verify`).
+- **Live bindings & linearizability**: Attach `binds schema` (Zod / Pydantic), `binds fn`, and stateful `SpecAdapter` implementations with declarative wire codecs, 2-way `--concurrency` linearizability checking, and committed `--replay-witnesses` regression suites.
+- **Architectural firewalls**: Enforce `owns code`, `owns enum`, `siblings_isolated`, banned-call rules, file size budgets, and AST-skeleton clone grouping.
+- **Scoped agent execution**: Guard protected specs with Antigravity and Claude Code `PreToolUse` hooks (`canon hook pre-tool`), guide agents with Hoogle-style type reuse briefs (`canon task context`), and gate PRs with failing-to-passing `repro` contracts (`canon task verify`).
 
 ---
 
