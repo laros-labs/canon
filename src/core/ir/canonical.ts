@@ -240,3 +240,32 @@ export function getLocalHandleKinds(area: AreaEnv): readonly string[] {
   }
   return kinds;
 }
+
+export interface AreaHandleDecl<T extends Extract<SemType, { kind: 'atom' | 'entity' }>> {
+  readonly name: string;
+  readonly area: string;
+  readonly bound: number;
+  readonly sem: T;
+}
+
+/** Collects local `atom` and `entity` declarations with resolved bounds in declaration order. */
+export function collectAreaHandleDecls(area: AreaEnv): {
+  readonly localAtoms: readonly AreaHandleDecl<Extract<SemType, { kind: 'atom' }>>[];
+  readonly localEntities: readonly AreaHandleDecl<Extract<SemType, { kind: 'entity' }>>[];
+} {
+  const localAtoms: AreaHandleDecl<Extract<SemType, { kind: 'atom' }>>[] = [];
+  const localEntities: AreaHandleDecl<Extract<SemType, { kind: 'entity' }>>[] = [];
+  for (const kind of getLocalHandleKinds(area)) {
+    const t = area.types.get(kind);
+    if (t === undefined) continue;
+    const u = unwrapType(t.semType);
+    if (u.kind === 'atom') {
+      const bound = t.decl.kind === 'AtomDecl' && t.decl.bound !== undefined ? Math.max(1, Number(t.decl.bound.value)) : 3;
+      localAtoms.push({ name: t.name, area: t.area, bound, sem: u });
+    } else if (u.kind === 'entity') {
+      const bound = t.decl.kind === 'EntityDecl' && t.decl.bound !== undefined ? Math.max(1, Number(t.decl.bound.value)) : 3;
+      localEntities.push({ name: t.name, area: t.area, bound, sem: u });
+    }
+  }
+  return { localAtoms, localEntities };
+}

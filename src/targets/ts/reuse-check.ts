@@ -6,7 +6,7 @@ import type {
   SourceFileInput,
   TargetReuseContext,
   TargetReuseResult,
-  TsReuseSuggestion,
+  TargetReuseSuggestion,
 } from '../../core/target.ts';
 import { extractFunctionSkeletons, isClonePairAllowed, multisetJaccard, type FunctionSkeleton } from './ast-skeleton.ts';
 import { buildOwnedFolders, collectModuleSpecifiers } from './import-boundaries.ts';
@@ -175,7 +175,7 @@ export function analyzeTsReuse(ctx: TargetReuseContext): TargetReuseResult {
 
   const exportedFns = collectExportedFunctions(ws, ctx);
   const domainSet = new Set(ctx.domainTypeNames);
-  const suggestions: TsReuseSuggestion[] = [];
+  const suggestions: TargetReuseSuggestion[] = [];
   for (const fn of exportedFns) {
     const matched = fn.domainNames.filter((n) => domainSet.has(n));
     if (matched.length > 0) {

@@ -8,11 +8,10 @@ import {
   checkFile,
   checkProgram,
   format,
-  generateOracleCode,
   parse,
 } from '../src/core/index.ts';
 import { extractFunctionSkeletons, findSimilarFunctionPairs } from '../src/targets/ts/ast-skeleton.ts';
-import { tsTargetPlugin } from '../src/targets/ts/index.ts';
+import { generateOracleCode, tsTargetPlugin } from '../src/targets/ts/index.ts';
 import { writeAndLoadAreaOracle } from '../src/targets/ts/oracle-loader.ts';
 
 const ROOT = resolve(import.meta.dir, '..');

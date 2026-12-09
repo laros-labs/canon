@@ -2,7 +2,7 @@ import { diffPrograms } from '../diff.ts';
 import type { AreaEnv, ProgramEnv } from '../env.ts';
 import { getOrLowerArea } from '../ir/lower.ts';
 import type { IrExpr } from '../ir/types.ts';
-import type { TsReuseSuggestion } from '../target.ts';
+import type { TargetReuseSuggestion } from '../target.ts';
 import { compareCodePoints } from '../tokens.ts';
 import { formatSemType, type SemType } from '../types.ts';
 import { collectTaskReferencedAreas } from './resolve.ts';
@@ -29,7 +29,7 @@ export interface TaskReuseBrief {
   readonly targetAreas: readonly string[];
   readonly domainTypes: readonly string[];
   readonly specItems: readonly ReuseBriefSpecItem[];
-  readonly tsItems: readonly TsReuseSuggestion[];
+  readonly targetItems: readonly TargetReuseSuggestion[];
   readonly text: string;
 }
 
@@ -40,12 +40,12 @@ export interface TaskContextBriefOptions {
   readonly baseProgram?: ProgramEnv;
   /** Maximum spec items shown in focused mode (defaults to 40). */
   readonly maxSpecItems?: number;
-  /** Maximum TS items shown in focused mode (defaults to 25). */
-  readonly maxTsItems?: number;
+  /** Maximum target code items shown in focused mode (defaults to 25). */
+  readonly maxTargetItems?: number;
 }
 
 const DEFAULT_MAX_SPEC_ITEMS = 40;
-const DEFAULT_MAX_TS_ITEMS = 25;
+const DEFAULT_MAX_TARGET_ITEMS = 25;
 
 function addSymbolTypes(
   area: AreaEnv,
@@ -246,7 +246,7 @@ function collectSpecCandidateItems(
 export function buildTaskReuseBrief(
   contract: TaskContractFile,
   program: ProgramEnv,
-  tsItems: readonly TsReuseSuggestion[] = [],
+  targetItems: readonly TargetReuseSuggestion[] = [],
   options?: TaskContextBriefOptions,
 ): TaskReuseBrief {
   const showAll = options?.all === true;
@@ -293,25 +293,25 @@ export function buildTaskReuseBrief(
   const omittedSpecs = Math.max(0, allSpecCount - keptSpecs.length);
 
   const allowCodeMatchers = expandAllowCodeMatchers(contract, program);
-  const rankedTs = tsItems.map((tsItem) => {
-    const inAllowCode = allowCodeMatchers.some((m) => m(tsItem.file));
-    const matchesFocusType = tsItem.matchedTypes.some((t) => activeNames.has(t));
+  const rankedTarget = targetItems.map((item) => {
+    const inAllowCode = allowCodeMatchers.some((m) => m(item.file));
+    const matchesFocusType = item.matchedTypes.some((t) => activeNames.has(t));
     const score = inAllowCode ? 3 : matchesFocusType ? 2 : 1;
-    return { tsItem, score };
+    return { item, score };
   });
-  const filteredTs =
-    !showAll && activeNames.size > 0 ? rankedTs.filter((entry) => entry.score >= 2) : rankedTs;
+  const filteredTarget =
+    !showAll && activeNames.size > 0 ? rankedTarget.filter((entry) => entry.score >= 2) : rankedTarget;
   if (!showAll) {
-    filteredTs.sort(
+    filteredTarget.sort(
       (a, b) =>
         b.score - a.score ||
-        compareCodePoints(a.tsItem.file, b.tsItem.file) ||
-        compareCodePoints(a.tsItem.exportName, b.tsItem.exportName),
+        compareCodePoints(a.item.file, b.item.file) ||
+        compareCodePoints(a.item.exportName, b.item.exportName),
     );
   }
-  const maxTs = showAll ? Number.POSITIVE_INFINITY : (options?.maxTsItems ?? DEFAULT_MAX_TS_ITEMS);
-  const keptTs = filteredTs.slice(0, maxTs).map((e) => e.tsItem);
-  const omittedTs = Math.max(0, tsItems.length - keptTs.length);
+  const maxTarget = showAll ? Number.POSITIVE_INFINITY : (options?.maxTargetItems ?? DEFAULT_MAX_TARGET_ITEMS);
+  const keptTarget = filteredTarget.slice(0, maxTarget).map((e) => e.item);
+  const omittedTarget = Math.max(0, targetItems.length - keptTarget.length);
 
   const domainTypes = [...activeNames].sort(compareCodePoints);
   const lines: string[] = [`Reuse Brief for "${contract.title}" (${contract.mode}${showAll ? ', all' : ''}):`];
@@ -327,21 +327,22 @@ export function buildTaskReuseBrief(
   if (omittedSpecs > 0) {
     lines.push(`  ... (${omittedSpecs} other workspace declaration(s) omitted; run \`canon task context --all\` for full catalog)`);
   }
-  if (keptTs.length > 0) {
-    lines.push('  TypeScript exports:');
-    for (const tsItem of keptTs) {
-      lines.push(`    - import { ${tsItem.exportName} } from "${tsItem.file}": ${tsItem.signature}`);
+  if (keptTarget.length > 0) {
+    lines.push('  Target code exports:');
+    for (const item of keptTarget) {
+      const imp = item.importHint ?? `import { ${item.exportName} } from "${item.file}"`;
+      lines.push(`    - ${imp}: ${item.signature}`);
     }
   }
-  if (omittedTs > 0) {
-    lines.push(`  ... (${omittedTs} other TS export(s) omitted; run \`canon task context --all\` for full catalog)`);
+  if (omittedTarget > 0) {
+    lines.push(`  ... (${omittedTarget} other target export(s) omitted; run \`canon task context --all\` for full catalog)`);
   }
 
   return {
     targetAreas: effectiveTargets.map((a) => a.areaName),
     domainTypes,
     specItems: keptSpecs,
-    tsItems: keptTs,
+    targetItems: keptTarget,
     text: lines.join('\n'),
   };
 }

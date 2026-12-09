@@ -8,11 +8,10 @@ import * as fc from 'fast-check';
 import {
   checkProgram,
   DEFAULT_CANON_CONFIG,
-  generateOracleCode,
   parse,
   type Diagnostic,
 } from '../src/core/index.ts';
-import { tsTargetPlugin } from '../src/targets/ts/index.ts';
+import { generateOracleCode, tsTargetPlugin } from '../src/targets/ts/index.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const TSC_JS = join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc');

@@ -26,8 +26,6 @@ export interface ProjectConfig {
   readonly specs_dir: string;
   readonly gen_dir: string;
   readonly target: string;
-  readonly tsconfig: string | readonly string[];
-  readonly test_runner: 'bun' | 'vitest' | 'node';
   readonly locales: readonly string[];
 }
 
@@ -86,6 +84,7 @@ export interface GovernanceConfig {
 
 export interface CanonConfig {
   readonly project: ProjectConfig;
+  readonly targets: Readonly<Record<string, Readonly<Record<string, TomlValue>>>>;
   readonly codec: ManifestCodecConfig;
   readonly code_areas: Readonly<Record<string, readonly string[]>>;
   readonly verification: VerificationConfig;
@@ -100,10 +99,9 @@ export const DEFAULT_CANON_CONFIG: CanonConfig = {
     specs_dir: 'specs',
     gen_dir: 'tests/.canon-gen',
     target: 'typescript',
-    tsconfig: 'tsconfig.json',
-    test_runner: 'bun',
     locales: ['en'],
   },
+  targets: {},
   codec: DEFAULT_CODEC_CONFIG,
   code_areas: {},
   verification: {
@@ -185,18 +183,6 @@ function asOptionalSeedInt(val: TomlValue | undefined, path: string): number | u
   return val;
 }
 
-function asTsconfigValue(val: TomlValue | undefined, fallback: string | readonly string[]): string | readonly string[] {
-  if (val === undefined) return fallback;
-  if (typeof val === 'string') {
-    if (val.trim().length === 0) throw new CanonConfigError('Expected "project.tsconfig" to be non-empty.');
-    return val;
-  }
-  if (Array.isArray(val) && val.length > 0 && val.every((x) => typeof x === 'string' && x.trim().length > 0)) {
-    return val as readonly string[];
-  }
-  throw new CanonConfigError('Expected "project.tsconfig" to be a non-empty string or array of non-empty strings.');
-}
-
 function asStringArray(
   val: TomlValue | undefined,
   path: string,
@@ -209,8 +195,8 @@ function asStringArray(
   return val as readonly string[];
 }
 
-const ALLOWED_ROOT_KEYS = new Set(['project', 'codec', 'code_areas', 'verification', 'boundaries', 'hygiene', 'governance']);
-const ALLOWED_PROJECT_KEYS = new Set(['spec_version', 'specs_dir', 'gen_dir', 'target', 'tsconfig', 'test_runner', 'locales']);
+const ALLOWED_ROOT_KEYS = new Set(['project', 'targets', 'codec', 'code_areas', 'verification', 'boundaries', 'hygiene', 'governance']);
+const ALLOWED_PROJECT_KEYS = new Set(['spec_version', 'specs_dir', 'gen_dir', 'target', 'locales']);
 const ALLOWED_VERIFICATION_KEYS = new Set(['default_bound', 'alloy_steps', 'alloy_int_bitwidth', 'alloy_jar', 'alloy_solver', 'z3_timeout_ms', 'fc_runs', 'fc_seed', 'fc_max_steps', 'max_parallel_slots', 'adapters']);
 const ALLOWED_ADAPTER_KEYS = new Set(['fc_runs', 'fc_seed', 'fc_max_steps', 'concurrency_trials']);
 const ALLOWED_BOUNDARIES_KEYS = new Set(['siblings_isolated', 'only_in', 'banned_calls']);
@@ -256,21 +242,25 @@ export function parseCanonConfig(source: string): CanonConfig {
 
   const projT = asTable(raw.project, 'project');
   assertKnownKeys(projT, ALLOWED_PROJECT_KEYS, 'project');
-  const runnerRaw = asString(projT.test_runner, 'project.test_runner', DEFAULT_CANON_CONFIG.project.test_runner);
-  if (runnerRaw !== 'bun' && runnerRaw !== 'vitest' && runnerRaw !== 'node') {
-    throw new CanonConfigError(
-      `Invalid "project.test_runner": expected "bun", "vitest", or "node", got "${runnerRaw}".`,
-    );
-  }
   const project: ProjectConfig = {
     spec_version: asString(projT.spec_version, 'project.spec_version', DEFAULT_CANON_CONFIG.project.spec_version),
     specs_dir: asString(projT.specs_dir, 'project.specs_dir', DEFAULT_CANON_CONFIG.project.specs_dir),
     gen_dir: asString(projT.gen_dir, 'project.gen_dir', DEFAULT_CANON_CONFIG.project.gen_dir),
     target: asString(projT.target, 'project.target', DEFAULT_CANON_CONFIG.project.target),
-    tsconfig: asTsconfigValue(projT.tsconfig, DEFAULT_CANON_CONFIG.project.tsconfig),
-    test_runner: runnerRaw,
     locales: asStringArray(projT.locales, 'project.locales', DEFAULT_CANON_CONFIG.project.locales),
   };
+
+  const targetsT = asTable(raw.targets, 'targets');
+  const targets: Record<string, Readonly<Record<string, TomlValue>>> = Object.create(null) as Record<
+    string,
+    Readonly<Record<string, TomlValue>>
+  >;
+  for (const [tId, tVal] of Object.entries(targetsT)) {
+    const subT = asTable(tVal, `targets.${tId}`);
+    const cleanSub: Record<string, TomlValue> = Object.create(null) as Record<string, TomlValue>;
+    for (const [k, v] of Object.entries(subT)) cleanSub[k] = v;
+    targets[tId] = cleanSub;
+  }
 
   const codeAreasT = asTable(raw.code_areas, 'code_areas');
   const codeAreas: Record<string, readonly string[]> = {};
@@ -358,6 +348,7 @@ export function parseCanonConfig(source: string): CanonConfig {
 
   return {
     project,
+    targets,
     codec,
     code_areas: codeAreas,
     verification,

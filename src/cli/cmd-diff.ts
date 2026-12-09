@@ -23,9 +23,9 @@ import {
 import { loadTargetPlugin } from './cmd-check.ts';
 import { runGovernanceVerify } from './governance.ts';
 import {
-  collectWorkspaceTsFiles,
+  collectWorkspaceTargetFiles,
   discoverCanonFiles,
-  readChangedTsFiles,
+  readChangedTargetFiles,
   readGitCanonSpecs,
   resolveCliWorkspaceConfig,
   resolveGitTopLevel,
@@ -145,21 +145,30 @@ export async function runDiff(args: readonly string[]): Promise<number> {
   const headChecked = checkInMemorySpecs(headFiles, checkOpts);
   const report = diffPrograms(baseChecked.program, headChecked.program, ref);
 
-  const changedTs = readChangedTsFiles(workspaceRoot, ref, cfgRes.config.project.gen_dir);
+  const changedTargetFiles = readChangedTargetFiles(
+    workspaceRoot,
+    ref,
+    cfgRes.config.project.gen_dir,
+    cfgRes.config.project.target,
+  );
   let codeSurface;
-  if (changedTs.length > 0 || cfgRes.hasConfigFile) {
-    const loaded = await loadTargetPlugin(cfgRes.config.project.target);
+  if (changedTargetFiles.length > 0 || cfgRes.hasConfigFile) {
+    const loaded = await loadTargetPlugin(cfgRes.config.project.target, cfgRes.config);
     if (!loaded.ok) {
       console.error(`canon diff: ${loaded.error}`);
       return 2;
     }
-    if (loaded.plugin.analyzeCodeSurface !== undefined && changedTs.length > 0) {
+    if (loaded.plugin.analyzeCodeSurface !== undefined && changedTargetFiles.length > 0) {
       codeSurface = loaded.plugin.analyzeCodeSurface({
         program: headChecked.program,
         config: cfgRes.config,
         baseRef: ref,
-        changedFiles: changedTs,
-        workspaceFiles: collectWorkspaceTsFiles(workspaceRoot, cfgRes.config.project.gen_dir),
+        changedFiles: changedTargetFiles,
+        workspaceFiles: collectWorkspaceTargetFiles(
+          workspaceRoot,
+          cfgRes.config.project.gen_dir,
+          cfgRes.config.project.target,
+        ),
       });
     }
   }

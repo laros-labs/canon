@@ -10,7 +10,7 @@ import {
   type OracleStateLike,
   type StepResultLike,
 } from '../../core/adapter-step.ts';
-import { unwrapTopImplies } from '../../core/codegen/laws-diagnose.ts';
+import { unwrapTopImplies } from '../../core/ir/temporal.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
 import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
 import { UnresolvedHoleError, type CanonValue, type StateReaderHooks } from '../../core/eval/values.ts';

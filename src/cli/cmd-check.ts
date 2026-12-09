@@ -1,13 +1,14 @@
 import {
+  CanonConfigError,
   checkProgram,
   collectCitedDecisions,
   formatDiagnosticsJson,
   parse,
+  type CanonConfig,
   type CanonTargetPlugin,
   type CheckedFileInput,
   type Diagnostic,
   type ProgramEnv,
-  type TargetRegistry,
 } from '../core/index.ts';
 import {
   formatCliDiagnosticsHuman,
@@ -17,7 +18,7 @@ import {
 } from './args.ts';
 import { runGovernanceVerify } from './governance.ts';
 import { expandExplicitSpecsWithWorkspaceDeps, type ParsedSpecEntry } from './test-selection.ts';
-import { collectWorkspaceTsFiles } from './workspace.ts';
+import { collectWorkspaceTargetFiles, isPythonTargetId } from './workspace.ts';
 
 export function shouldRunTargetAnalysis(hasConfigFile: boolean, program: ProgramEnv): boolean {
   return (
@@ -32,12 +33,29 @@ export function shouldRunTargetAnalysis(hasConfigFile: boolean, program: Program
 
 export async function loadTargetPlugin(
   targetId: string,
+  config?: CanonConfig,
 ): Promise<{ readonly ok: true; readonly plugin: CanonTargetPlugin } | { readonly ok: false; readonly error: string }> {
-  let registry: TargetRegistry;
+  let plugin: CanonTargetPlugin;
   try {
-    const mod = await import('../targets/ts/plugin.ts');
-    registry = mod.createDefaultTargetRegistry();
+    if (isPythonTargetId(targetId)) {
+      const mod = await import('../targets/python/plugin.ts');
+      plugin = mod.pythonTargetPlugin;
+    } else if (targetId === 'typescript' || targetId === 'ts' || targetId === 'ts-oracle') {
+      const mod = await import('../targets/ts/plugin.ts');
+      plugin = mod.createDefaultTargetRegistry().get(targetId) ?? mod.tsTargetPlugin;
+    } else {
+      return {
+        ok: false,
+        error: `Unknown target plugin "${targetId}". Available target(s): typescript, python`,
+      };
+    }
+    if (config !== undefined && plugin.validateConfig !== undefined) {
+      plugin.validateConfig(config);
+    }
   } catch (err) {
+    if (err instanceof CanonConfigError) {
+      return { ok: false, error: err.message };
+    }
     const msg = err instanceof Error ? err.message : String(err);
     const code = (err as { code?: unknown })?.code;
     if (msg.includes('typescript')) {
@@ -61,14 +79,6 @@ export async function loadTargetPlugin(
     return { ok: false, error: `Failed to load target plugin: ${msg}` };
   }
 
-  const plugin = registry.get(targetId);
-  if (plugin === undefined) {
-    const available = registry.list().map((p) => p.id).join(', ');
-    return {
-      ok: false,
-      error: `Unknown target plugin "${targetId}". Available target(s): ${available || '(none)'}`,
-    };
-  }
   return { ok: true, plugin };
 }
 
@@ -149,21 +159,25 @@ export async function runCheck(args: readonly string[]): Promise<number> {
   }
 
   if (shouldRunTargetAnalysis(cfgRes.hasConfigFile, checkRes.program)) {
-    const loaded = await loadTargetPlugin(cfgRes.config.project.target);
+    const loaded = await loadTargetPlugin(cfgRes.config.project.target, cfgRes.config);
     if (!loaded.ok) {
       console.error(`canon check: ${loaded.error}`);
       return 2;
     }
     const plugin = loaded.plugin;
-    const tsFiles = collectWorkspaceTsFiles(workspaceRoot, cfgRes.config.project.gen_dir);
-    for (const f of tsFiles) {
+    const targetFilesFound = collectWorkspaceTargetFiles(
+      workspaceRoot,
+      cfgRes.config.project.gen_dir,
+      cfgRes.config.project.target,
+    );
+    for (const f of targetFilesFound) {
       if (!contents.has(f.path)) contents.set(f.path, f.content);
     }
     const ctx = {
       program: checkRes.program,
       config: cfgRes.config,
       workspaceRoot,
-      files: tsFiles,
+      files: targetFilesFound,
     };
     if (plugin.analyzeBoundaries !== undefined) {
       allDiags.push(...plugin.analyzeBoundaries(ctx));

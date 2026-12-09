@@ -23,7 +23,8 @@ import { runGovernanceVerify } from './governance.ts';
 import { withWorkspaceLockSlot } from './lockdir-node.ts';
 import { verifyAdapterReproEntries, type TaskGitSnapshot } from './task-git.ts';
 import { verifyBindsReproEntries } from './task-repro-binds.ts';
-import { collectWorkspaceTsFiles } from './workspace.ts';
+import { executePythonAreasTestRun } from './test-python.ts';
+import { collectWorkspaceTargetFiles, isPythonTargetId } from './workspace.ts';
 
 export interface LoadedTaskSession {
   readonly workspaceRoot: string;
@@ -39,23 +40,23 @@ export interface LoadedTaskSession {
   readonly headChecked: ReturnType<typeof checkInMemorySpecs>;
 }
 
-/** Runs TS target reuse discovery and call-graph/duplication analysis (dynamically importing `targets/ts`). */
-export async function runOptionalTsReuse(
+/** Runs target reuse discovery and call-graph/duplication analysis via the active target plugin. */
+export async function runOptionalTargetReuse(
   session: LoadedTaskSession,
   mustReuseRefs: readonly { readonly area: string; readonly symbol: string }[],
 ): Promise<TargetReuseResult | undefined> {
   const { contract, workspaceRoot, config, git, baseChecked, headChecked } = session;
   const { names } = collectTaskDomainTypes(contract, headChecked.program);
-  const loaded = await loadTargetPlugin(config.project.target);
+  const loaded = await loadTargetPlugin(config.project.target, config);
   if (!loaded.ok || loaded.plugin.analyzeReuse === undefined) return undefined;
-  const tsFiles = collectWorkspaceTsFiles(workspaceRoot, config.project.gen_dir);
+  const targetFiles = collectWorkspaceTargetFiles(workspaceRoot, config.project.gen_dir, config.project.target);
   return loaded.plugin.analyzeReuse({
     program: headChecked.program,
     baseProgram: baseChecked.program,
     config,
     workspaceRoot,
-    files: tsFiles,
-    changedFiles: git.changedTs,
+    files: targetFiles,
+    changedFiles: git.changedTargetFiles,
     domainTypeNames: [...names],
     mustReuseRefs,
     forbidReimplementation: contract.expectDiff.forbidReimplementation,
@@ -72,23 +73,46 @@ async function runVerifyAreasTests(
   const verifyAreaNames = new Set(resolveTaskVerifyAreas(contract, headChecked.program));
   if (verifyAreaNames.size === 0) return 0;
 
-  const { loadAreaBoundAdapters, writeAndLoadAreaOracle } = await import('../targets/ts/oracle-loader.ts');
-  const { runAdapterModelTests } = await import('../targets/ts/test-runner.ts');
-  const { runAreaLawTests } = await import('../targets/ts/law-runners.ts');
-  const { runTwinAdapterTests } = await import('../targets/ts/twin-runner.ts');
-  const { runConcurrencyTests } = await import('../targets/ts/concurrency-runner.ts');
-
   const outGenDir = resolve(workspaceRoot, config.project.gen_dir);
-  emitWorkspaceBindsBarrel(headChecked.program, outGenDir, workspaceRoot);
   let totalRuns = 0;
 
   await withWorkspaceLockSlot(workspaceRoot, config.verification.max_parallel_slots, async () => {
+    if (isPythonTargetId(config.project.target)) {
+      totalRuns += await executePythonAreasTestRun({
+        program: headChecked.program,
+        activeAreaNames: verifyAreaNames,
+        config,
+        workspaceRoot,
+        outGenDir,
+        selectedAdapters: [],
+        ...(session.draft ? { draft: true } : {}),
+        allDiags: diags,
+        crashes,
+        onResolvedW411(areaName, resolved) {
+          const set = resolvedW411ByArea.get(areaName) ?? new Set<string>();
+          for (const name of resolved) set.add(`Example "${name}" skipped`);
+          resolvedW411ByArea.set(areaName, set);
+        },
+      });
+      return;
+    }
+
+    const { resolveTsTargetConfig } = await import('../targets/ts/plugin.ts');
+    const tsConfigPath = resolveTsTargetConfig(config).tsconfig;
+    const { loadAreaBoundAdapters, writeAndLoadAreaOracle } = await import('../targets/ts/oracle-loader.ts');
+    const { runAdapterModelTests } = await import('../targets/ts/test-runner.ts');
+    const { runAreaLawTests } = await import('../targets/ts/law-runners.ts');
+    const { runTwinAdapterTests } = await import('../targets/ts/twin-runner.ts');
+    const { runConcurrencyTests } = await import('../targets/ts/concurrency-runner.ts');
+
+    emitWorkspaceBindsBarrel(headChecked.program, outGenDir, workspaceRoot);
+
     for (const area of headChecked.program.areaOrder) {
       if (!verifyAreaNames.has(area.areaName)) continue;
       const { oraclePath, oracle } = await writeAndLoadAreaOracle(
-        area, headChecked.program, outGenDir, workspaceRoot, config.project.tsconfig,
+        area, headChecked.program, outGenDir, workspaceRoot, tsConfigPath,
       );
-      const loadedAdapters = await loadAreaBoundAdapters(area, workspaceRoot, config.project.tsconfig);
+      const loadedAdapters = await loadAreaBoundAdapters(area, workspaceRoot, tsConfigPath);
       diags.push(...loadedAdapters.diagnostics);
 
       const areaCtx = {
@@ -175,14 +199,14 @@ export async function executeTaskVerify(session: LoadedTaskSession): Promise<{
 
   // 3. must_reuse call-graph (E706) & IR + TS anti-reimplementation (E709/W515)
   const mustReuseRefs = contract.expectDiff.mustReuse.map((r) => ({ area: r.area, symbol: r.symbol }));
-  const shouldRunTsReuse =
-    git.changedTs.length > 0 || mustReuseRefs.length > 0 || shouldRunTargetAnalysis(session.hasConfigFile, headChecked.program);
-  const tsReuse = shouldRunTsReuse ? await runOptionalTsReuse(session, mustReuseRefs) : undefined;
-  diags.push(...verifyMustReuseCalls(contract, specDiffRes.diff, headChecked.program, tsReuse, taskRelPath));
+  const shouldRunTargetReuse =
+    git.changedTargetFiles.length > 0 || mustReuseRefs.length > 0 || shouldRunTargetAnalysis(session.hasConfigFile, headChecked.program);
+  const targetReuse = shouldRunTargetReuse ? await runOptionalTargetReuse(session, mustReuseRefs) : undefined;
+  diags.push(...verifyMustReuseCalls(contract, specDiffRes.diff, headChecked.program, targetReuse, taskRelPath));
   if (contract.expectDiff.forbidReimplementation) {
     diags.push(...checkIrReimplementation(specDiffRes.diff, baseChecked.program, headChecked.program));
   }
-  if (tsReuse !== undefined) diags.push(...tsReuse.diagnostics);
+  if (targetReuse !== undefined) diags.push(...targetReuse.diagnostics);
 
   // 4. Repro red-to-green (E707-E708)
   diags.push(
@@ -223,10 +247,10 @@ export async function executeTaskVerify(session: LoadedTaskSession): Promise<{
   }
   stripResolvedW411(diags, resolvedW411ByArea);
   if (shouldRunTargetAnalysis(session.hasConfigFile, headChecked.program)) {
-    const loaded = await loadTargetPlugin(config.project.target);
+    const loaded = await loadTargetPlugin(config.project.target, config);
     if (loaded.ok) {
-      const tsFiles = collectWorkspaceTsFiles(workspaceRoot, config.project.gen_dir);
-      const tCtx = { program: headChecked.program, config, workspaceRoot, files: tsFiles };
+      const targetFiles = collectWorkspaceTargetFiles(workspaceRoot, config.project.gen_dir, config.project.target);
+      const tCtx = { program: headChecked.program, config, workspaceRoot, files: targetFiles };
       if (loaded.plugin.analyzeBoundaries) diags.push(...loaded.plugin.analyzeBoundaries(tCtx));
       if (loaded.plugin.analyzeHygiene) diags.push(...loaded.plugin.analyzeHygiene(tCtx));
     }

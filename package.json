@@ -1,6 +1,6 @@
 {
   "name": "@laros/canon",
-  "version": "0.8.1",
+  "version": "0.8.3",
   "description": "A typed, executable specification language and verification toolchain for human-and-agent software engineering.",
   "author": "Martí Bravo",
   "license": "MIT",
@@ -26,7 +26,9 @@
     "fast-check",
     "decision-tables",
     "state-machines",
-    "typescript"
+    "typescript",
+    "python",
+    "hypothesis"
   ],
   "type": "module",
   "sideEffects": false,
@@ -55,6 +57,10 @@
     "./targets/ts": {
       "types": "./dist/targets/ts/index.d.ts",
       "default": "./dist/targets/ts/index.js"
+    },
+    "./targets/python": {
+      "types": "./dist/targets/python/index.d.ts",
+      "default": "./dist/targets/python/index.js"
     }
   },
   "scripts": {

@@ -1,4 +1,4 @@
-export const VERSION = '0.8.1';
+export const VERSION = '0.8.3';
 
 export * from './adapter.ts';
 export * from './adapter-step.ts';
@@ -7,7 +7,6 @@ export * from './runtime/witness-replay.ts';
 export * from './ast.ts';
 export * from './ast-visit.ts';
 export * from './checker.ts';
-export * from './codegen.ts';
 export * from './config.ts';
 export * from './config-codec.ts';
 export * from './decision.ts';
@@ -30,7 +29,6 @@ export * from './task/index.ts';
 export * from './tokens.ts';
 export * from './types.ts';
 
-import { tsOracleEmitter } from './codegen.ts';
 import {
   EmitterRegistry,
   emitWithRegistry,
@@ -40,7 +38,7 @@ import {
 import type { ProgramEnv } from './env.ts';
 
 export function createDefaultEmitterRegistry(): EmitterRegistry {
-  return new EmitterRegistry().register(tsOracleEmitter);
+  return new EmitterRegistry();
 }
 
 export const defaultEmitterRegistry: EmitterRegistry = createDefaultEmitterRegistry();

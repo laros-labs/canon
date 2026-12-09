@@ -21,7 +21,7 @@ import {
   type CheckedFileInput,
   type SemType,
 } from '../src/core/index.ts';
-import { tsTargetPlugin } from '../src/targets/ts/index.ts';
+import { tsOracleEmitter, tsTargetPlugin } from '../src/targets/ts/index.ts';
 import { resolveEffectiveSeed } from '../src/targets/ts/runner-utils.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
@@ -54,7 +54,10 @@ beforeAll(async () => {
   expect(checked.diagnostics).toEqual([]);
   checkedDogfoodProgram = checked.program;
 
-  const emitted = emitProgram(checked.program, { targets: ['ts'] });
+  const emitted = emitProgram(checked.program, {
+    registry: new EmitterRegistry().register(tsOracleEmitter),
+    targets: ['ts'],
+  });
   expect(emitted.length).toBe(1);
   expect(emitted[0]!.files.length).toBe(4);
 

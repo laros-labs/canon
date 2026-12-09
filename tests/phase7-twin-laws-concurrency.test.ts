@@ -16,6 +16,7 @@ import {
 import { runConcurrencyTests } from '../src/targets/ts/concurrency-runner.ts';
 import { runAreaLawTests } from '../src/targets/ts/law-runners.ts';
 import { loadAreaBoundAdapters, writeAndLoadAreaOracle } from '../src/targets/ts/oracle-loader.ts';
+import { resolveTsTargetConfig } from '../src/targets/ts/plugin.ts';
 import type { AreaRunnerContext } from '../src/targets/ts/runner-types.ts';
 import { runTwinAdapterTests } from '../src/targets/ts/twin-runner.ts';
 
@@ -47,7 +48,7 @@ async function setupAreaCtx(
   const checked = checkProgram([{ file: canonFile, ast: parsed.ast! }]);
   const area = checked.program.areaOrder[0]!;
   const config: CanonConfig = { ...DEFAULT_CANON_CONFIG, ...configOverride };
-  const loaded = await loadAreaBoundAdapters(area, dir, config.project.tsconfig);
+  const loaded = await loadAreaBoundAdapters(area, dir, resolveTsTargetConfig(config).tsconfig);
   expect(loaded.diagnostics).toEqual([]);
   const { oracle, oraclePath } = await writeAndLoadAreaOracle(area, checked.program, join(dir, 'gen'));
   return {

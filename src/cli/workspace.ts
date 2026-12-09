@@ -120,11 +120,37 @@ export function discoverCanonFiles(cwd: string, specsDir: string): string[] {
   return out;
 }
 
+const PYTHON_SKIP_DIRS = new Set(['.venv', 'venv', '__pycache__', '.pytest_cache', '.hypothesis', '.mypy_cache', '.ruff_cache']);
+
+/** Returns `true` when `targetId` selects the built-in Python target plugin. */
+export function isPythonTargetId(targetId: string): boolean {
+  return targetId === 'python' || targetId === 'py' || targetId === 'py-oracle';
+}
+
+function isTargetSourcePath(filePath: string, isPython: boolean): boolean {
+  if (isPython) return filePath.endsWith('.py');
+  return /\.(ts|tsx|mts|cts)$/.test(filePath) && !filePath.endsWith('.d.ts');
+}
+
+function shouldSkipTargetDir(name: string, isPython: boolean): boolean {
+  if (
+    name === 'node_modules' ||
+    name === '.git' ||
+    name === 'dist' ||
+    name === '.canon' ||
+    name.startsWith('.tmp-')
+  ) {
+    return true;
+  }
+  return isPython && PYTHON_SKIP_DIRS.has(name);
+}
+
 /**
- * Walks TypeScript workspace source files (`.ts`, `.tsx`, `.mts`, `.cts`),
- * skipping `node_modules`, `.git`, `dist`, and generated oracle output (`gen_dir`).
+ * Walks target-language workspace source files (`.ts`/`.tsx`/`.mts`/`.cts` for TS, `.py` for Python),
+ * skipping dependency/cache directories and generated oracle output (`gen_dir`).
  */
-export function collectWorkspaceTsFiles(cwd: string, genDir: string): SourceFileInput[] {
+export function collectWorkspaceTargetFiles(cwd: string, genDir: string, targetId: string): SourceFileInput[] {
+  const isPython = isPythonTargetId(targetId);
   const out: SourceFileInput[] = [];
   const skipPrefix = toPosixRel(genDir);
 
@@ -136,21 +162,13 @@ export function collectWorkspaceTsFiles(cwd: string, genDir: string): SourceFile
       return;
     }
     for (const entry of entries) {
-      if (
-        entry.name === 'node_modules' ||
-        entry.name === '.git' ||
-        entry.name === 'dist' ||
-        entry.name === '.canon' ||
-        entry.name.startsWith('.tmp-')
-      ) {
-        continue;
-      }
+      if (shouldSkipTargetDir(entry.name, isPython)) continue;
       const abs = join(absDir, entry.name);
       const rel = relDir === '' ? entry.name : pathPosix.join(relDir, entry.name);
       if (skipPrefix !== '' && (rel === skipPrefix || rel.startsWith(`${skipPrefix}/`))) continue;
       if (entry.isDirectory()) {
         walk(abs, rel);
-      } else if (entry.isFile() && /\.(ts|tsx|mts|cts)$/.test(entry.name) && !entry.name.endsWith('.d.ts')) {
+      } else if (entry.isFile() && isTargetSourcePath(entry.name, isPython)) {
         try {
           out.push({ path: rel, content: readFileSync(abs, 'utf8') });
         } catch {
@@ -162,6 +180,14 @@ export function collectWorkspaceTsFiles(cwd: string, genDir: string): SourceFile
 
   walk(cwd, '');
   return out;
+}
+
+/**
+ * Walks TypeScript workspace source files (`.ts`, `.tsx`, `.mts`, `.cts`),
+ * skipping `node_modules`, `.git`, `dist`, and generated oracle output (`gen_dir`).
+ */
+export function collectWorkspaceTsFiles(cwd: string, genDir: string): SourceFileInput[] {
+  return collectWorkspaceTargetFiles(cwd, genDir, 'ts');
 }
 
 export function runGit(cwd: string, args: readonly string[]): { ok: boolean; stdout: string; stderr: string } {
@@ -228,10 +254,16 @@ export function readGitCanonSpecs(
 }
 
 /**
- * Collects changed `.ts`/`.tsx`/`.mts`/`.cts` files between `<baseRef>` and the working tree
+ * Collects changed target-language files between `<baseRef>` and the working tree
  * (including untracked files) for structural code-surface analysis, supporting subdirectories.
  */
-export function readChangedTsFiles(cwd: string, baseRef: string, genDir: string): ChangedSourceFile[] {
+export function readChangedTargetFiles(
+  cwd: string,
+  baseRef: string,
+  genDir: string,
+  targetId: string,
+): ChangedSourceFile[] {
+  const isPython = isPythonTargetId(targetId);
   const repoRoot = resolveGitTopLevel(cwd) ?? cwd;
   const diffRes = runGit(repoRoot, ['diff', '--name-only', '-z', baseRef]);
   const untrackedRes = runGit(repoRoot, ['ls-files', '--others', '--exclude-standard', '-z']);
@@ -239,7 +271,7 @@ export function readChangedTsFiles(cwd: string, baseRef: string, genDir: string)
   const repoPaths = new Set<string>();
   for (const raw of [diffRes.stdout, untrackedRes.stdout]) {
     for (const p of raw.split('\0')) {
-      if (p.length > 0 && /\.(ts|tsx|mts|cts)$/.test(p) && !p.endsWith('.d.ts')) repoPaths.add(p);
+      if (p.length > 0 && isTargetSourcePath(p, isPython)) repoPaths.add(p);
     }
   }
 
@@ -247,6 +279,7 @@ export function readChangedTsFiles(cwd: string, baseRef: string, genDir: string)
   const changed: ChangedSourceFile[] = [];
   for (const repoRel of [...repoPaths].sort()) {
     if (repoRel === '.canon' || repoRel.startsWith('.canon/')) continue;
+    if (isPython && repoRel.split('/').some((seg) => PYTHON_SKIP_DIRS.has(seg))) continue;
     if (skipPrefix !== '' && (repoRel === skipPrefix || repoRel.startsWith(`${skipPrefix}/`))) continue;
     const wsRel = fromRepoRelToCwd(cwd, repoRoot, repoRel);
     if (wsRel === '.canon' || wsRel.startsWith('.canon/')) continue;
@@ -267,4 +300,12 @@ export function readChangedTsFiles(cwd: string, baseRef: string, genDir: string)
     });
   }
   return changed;
+}
+
+/**
+ * Collects changed `.ts`/`.tsx`/`.mts`/`.cts` files between `<baseRef>` and the working tree
+ * (including untracked files) for structural code-surface analysis, supporting subdirectories.
+ */
+export function readChangedTsFiles(cwd: string, baseRef: string, genDir: string): ChangedSourceFile[] {
+  return readChangedTargetFiles(cwd, baseRef, genDir, 'ts');
 }

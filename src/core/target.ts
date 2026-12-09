@@ -40,11 +40,12 @@ export interface CodeSurfaceDelta {
   readonly warnings: readonly string[];
 }
 
-export interface TsReuseSuggestion {
+export interface TargetReuseSuggestion {
   readonly file: string;
   readonly exportName: string;
   readonly signature: string;
   readonly matchedTypes: readonly string[];
+  readonly importHint?: string;
 }
 
 export interface TargetReuseContext {
@@ -62,7 +63,7 @@ export interface TargetReuseContext {
 export interface TargetReuseResult {
   readonly diagnostics: readonly Diagnostic[];
   readonly satisfiedMustReuseKeys: readonly string[];
-  readonly suggestions: readonly TsReuseSuggestion[];
+  readonly suggestions: readonly TargetReuseSuggestion[];
 }
 
 /**
@@ -74,6 +75,7 @@ export interface CanonTargetPlugin {
   readonly aliases?: readonly string[];
   readonly description?: string;
   readonly emitter?: CanonEmitter;
+  validateConfig?(config: CanonConfig): void;
   analyzeBoundaries?(ctx: TargetAnalysisContext): readonly Diagnostic[];
   analyzeHygiene?(ctx: TargetAnalysisContext): readonly Diagnostic[];
   analyzeCodeSurface?(ctx: TargetCodeSurfaceContext): CodeSurfaceDelta;
@@ -85,6 +87,7 @@ export function isCanonTargetPlugin(value: unknown): value is CanonTargetPlugin 
   if (value.emitter !== undefined && !isCanonEmitter(value.emitter)) return false;
   return (
     value.emitter !== undefined ||
+    typeof value.validateConfig === 'function' ||
     typeof value.analyzeBoundaries === 'function' ||
     typeof value.analyzeHygiene === 'function' ||
     typeof value.analyzeCodeSurface === 'function' ||

@@ -22,7 +22,7 @@ import {
 import { checkInMemorySpecs } from './cmd-diff.ts';
 import { collectTaskGitSnapshot } from './task-git.ts';
 import { runTaskInit, TASK_HELP_TEMPLATE } from './task-init.ts';
-import { executeTaskVerify, runOptionalTsReuse, type LoadedTaskSession } from './task-verify.ts';
+import { executeTaskVerify, runOptionalTargetReuse, type LoadedTaskSession } from './task-verify.ts';
 import { resolveCliWorkspaceConfig } from './workspace.ts';
 
 function loadTaskSession(
@@ -176,8 +176,8 @@ export async function runTask(args: readonly string[]): Promise<number> {
   }
 
   if (subcmd === 'context') {
-    const tsReuse = await runOptionalTsReuse(session, []);
-    const brief = buildTaskReuseBrief(session.contract, session.headChecked.program, tsReuse?.suggestions ?? [], {
+    const targetReuse = await runOptionalTargetReuse(session, []);
+    const brief = buildTaskReuseBrief(session.contract, session.headChecked.program, targetReuse?.suggestions ?? [], {
       all: loaded.all,
       baseProgram: session.baseChecked.program,
     });

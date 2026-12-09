@@ -23,13 +23,13 @@ import {
   format,
   formatDiagnosticsHuman,
   formatTaskContract,
-  generateOracleCode,
   parseTaskContract,
   lex,
   parse,
   resolveProgram,
   VERSION,
 } from '../src/core/index.ts';
+import { generateOracleCode } from '../src/targets/ts/emitter.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const TSC_JS = join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc');
@@ -133,7 +133,7 @@ describe('Polish Wave 2 — §1 Architecture, Dogfooding & Purity', () => {
   test('static architecture invariants hold across src/', () => {
     const coreFiles = collectTsFiles(join(ROOT, 'src', 'core'));
     const allSrcFiles = collectTsFiles(join(ROOT, 'src'));
-    const codegenFiles = collectTsFiles(join(ROOT, 'src', 'core', 'codegen'));
+    const codegenFiles = collectTsFiles(join(ROOT, 'src', 'targets', 'ts', 'codegen'));
 
     for (const file of coreFiles) {
       const txt = readFileSync(file, 'utf8');

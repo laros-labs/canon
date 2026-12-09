@@ -8,11 +8,10 @@ import {
   DEFAULT_CANON_CONFIG,
   checkProgram,
   format,
-  generateOracleCode,
   parse,
   type SourceFileInput,
 } from '../src/core/index.ts';
-import { analyzeTsBoundaries } from '../src/targets/ts/index.ts';
+import { analyzeTsBoundaries, generateOracleCode } from '../src/targets/ts/index.ts';
 
 const ROOT = resolve(import.meta.dir, '..');
 const BIN = join(ROOT, 'src/cli/bin.ts');

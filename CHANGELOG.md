@@ -4,6 +4,22 @@ All notable changes to `@laros/canon` will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.3] - 2026-12-09
+
+### Added
+- **First-class Python target (`@laros/canon/targets/python`, `target = "python"`)**: emits Python 3.12+ dataclass/TypedDict/Literal oracles (`<area>_oracle_gen.py`) with truncating `div_int`/`mod_int`, strict `bool` vs `int` equality (`canon_eq`), transactional `refuse`, temporal memory, and `hypothesis` strategies.
+- **Python static analyzer & live `canon test` runner**: uses Python stdlib `ast` for boundary (`E504`, `E505`, `E511`, `E512`, `E513`), hygiene (`W514`, `W515`), `binds fn` / Pydantic `binds schema` inspection (`E501`, `E502`), `must_reuse`, and `code_surface` diff checks; runs `canon test` across `[pure]`/`[any]`/`[reachable]` laws, Pydantic models, `binds fn` (`W411` resolution), twin adapters, JSON witnesses, and `SpecAdapter` fuzzing with oracle-refined parameter sampling and automatic greedy witness shrinking (`E506`).
+- **Standalone example (`examples/merge_gate.canon`)**: runnable pull-request merge-gate specification matching `README.md`.
+
+### Changed
+- **Target-agnostic core decoupling**: moved `tsOracleEmitter` and TypeScript codegen from `src/core/` into `src/targets/ts/`, moved target-specific `[project].tsconfig` / `[project].test_runner` settings into validated `[targets.<id>]` tables (`[targets.typescript]`, `[targets.python]`), and generalized `TargetReuseSuggestion` in task reuse briefs.
+
+## [0.8.1] - 2026-12-08
+
+### Added
+- **`canon task init` & `--help`**: scaffolds `.canon/task.canon` contracts cleanly and prints full contract reference templates.
+- **Scoped `--draft` `E305` & task verification ergonomics**: checks `?` holes only inside modified/added symbols under `verify { draft: true }` or `--draft`, filters unrelated non-error warnings outside `verify.areas`, permits `area_header` additions for `binds fn` workflows, generates `<gen_dir>/canon-binds.gen.ts` for `knip`, and bundles `typescript@^5.8.0`.
+
 ## [0.8.0] - 2026-12-08
 
 ### Added

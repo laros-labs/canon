@@ -7,12 +7,11 @@ import {
   DEFAULT_CANON_CONFIG,
   checkProgram,
   createRuntimeInitialState,
-  generateOracleCode,
   parse,
   runRuntimeAction,
 } from '../src/core/index.ts';
 import { stepRuntimeQuery } from '../src/core/runtime/step.ts';
-import { tsTargetPlugin } from '../src/targets/ts/index.ts';
+import { generateOracleCode, tsTargetPlugin } from '../src/targets/ts/index.ts';
 import { writeAndLoadAreaOracle } from '../src/targets/ts/oracle-loader.ts';
 
 const ROOT = resolve(import.meta.dir, '..');

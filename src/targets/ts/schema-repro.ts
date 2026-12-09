@@ -6,6 +6,7 @@ import { cloneRuntimeState, createRuntimeInitialState, makeStateReaderHooks, run
 import { forEachSemType, unwrapType, type SemType } from '../../core/types.ts';
 import { canonValueToWire, resolveEffectiveCodecOptions, validateAgainstBoundSchema } from './codec-marshal.ts';
 import { importBoundExport } from './oracle-loader.ts';
+import { resolveTsTargetConfig } from './plugin.ts';
 
 interface BoundSchemaTarget {
   readonly ownerArea: AreaEnv;
@@ -150,7 +151,7 @@ export async function validateExampleBoundSchemas(params: {
     for (const target of collectBoundSchemaTargets(item.type, program, fallbackProgram)) {
       const cacheKey = `${target.ownerArea.areaName}::${target.typeName}`;
       if (!loadedSchemas.has(cacheKey)) {
-        const loaded = await importBoundExport(target.clause.endpoint, target.ownerArea, workspaceRoot, config.project.tsconfig, 'schema', target.typeName);
+        const loaded = await importBoundExport(target.clause.endpoint, target.ownerArea, workspaceRoot, resolveTsTargetConfig(config).tsconfig, 'schema', target.typeName);
         if (!loaded.ok) return { ok: false, message: loaded.diagnostic.message };
         loadedSchemas.set(cacheKey, loaded.value);
       }

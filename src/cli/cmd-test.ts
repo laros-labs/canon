@@ -19,8 +19,9 @@ import {
 import { emitWorkspaceBindsBarrel } from './binds-barrel.ts';
 import { loadTargetPlugin, shouldRunTargetAnalysis } from './cmd-check.ts';
 import { withWorkspaceLockSlot } from './lockdir-node.ts';
+import { executePythonAreasTestRun } from './test-python.ts';
 import { loadAndSelectTestSpecs } from './test-selection.ts';
-import { collectWorkspaceTsFiles, resolveCliWorkspaceConfig } from './workspace.ts';
+import { collectWorkspaceTargetFiles, isPythonTargetId, resolveCliWorkspaceConfig } from './workspace.ts';
 
 function collectWitnessFiles(dirPath: string): { readonly witnesses: WitnessFileInput[] } | { readonly error: string } {
   if (!existsSync(dirPath)) {
@@ -189,20 +190,24 @@ export async function runTest(
   }
 
   if (shouldRunTargetAnalysis(cfgRes.hasConfigFile, checkRes.program)) {
-    const loaded = await loadTargetPlugin(cfgRes.config.project.target);
+    const loaded = await loadTargetPlugin(cfgRes.config.project.target, cfgRes.config);
     if (!loaded.ok) {
       console.error(`canon test: ${loaded.error}`);
       return 2;
     }
-    const tsFiles = collectWorkspaceTsFiles(cfgRes.workspaceRoot, cfgRes.config.project.gen_dir);
-    for (const f of tsFiles) {
+    const targetFilesFound = collectWorkspaceTargetFiles(
+      cfgRes.workspaceRoot,
+      cfgRes.config.project.gen_dir,
+      cfgRes.config.project.target,
+    );
+    for (const f of targetFilesFound) {
       if (!contents.has(f.path)) contents.set(f.path, f.content);
     }
     const targetCtx = {
       program: checkRes.program,
       config: cfgRes.config,
       workspaceRoot: cfgRes.workspaceRoot,
-      files: tsFiles,
+      files: targetFilesFound,
     };
     if (loaded.plugin.analyzeBoundaries !== undefined) {
       allDiags.push(...loaded.plugin.analyzeBoundaries(targetCtx));
@@ -237,23 +242,53 @@ export async function runTest(
   }
 
   const outGenDir = resolve(cfgRes.workspaceRoot, cfgRes.config.project.gen_dir);
-  emitWorkspaceBindsBarrel(checkRes.program, outGenDir, cfgRes.workspaceRoot);
-  const { loadAreaBoundAdapters, writeAndLoadAreaOracle } = await import('../targets/ts/oracle-loader.ts');
-  const { runAdapterModelTests } = await import('../targets/ts/test-runner.ts');
-  const { runAreaLawTests } = await import('../targets/ts/law-runners.ts');
-  const { runTwinAdapterTests } = await import('../targets/ts/twin-runner.ts');
-  const { runConcurrencyTests } = await import('../targets/ts/concurrency-runner.ts');
-  const runAreaLaws = hooks?.runAreaLaws ?? runAreaLawTests;
-  const runTwinAdapters = hooks?.runTwinAdapters ?? runTwinAdapterTests;
-  const runConcurrency = hooks?.runConcurrency ?? runConcurrencyTests;
   const crashes: string[] = [];
   let totalRuns = 0;
+  const stripResolvedAreaW411 = (areaName: string, resolved: readonly string[]): void => {
+    const resolvedSet = new Set(resolved.map((n) => `Example "${n}" skipped`));
+    for (let di = allDiags.length - 1; di >= 0; di--) {
+      const d = allDiags[di]!;
+      if (d.code === 'W411' && d.area === areaName && [...resolvedSet].some((prefix) => d.message.startsWith(prefix))) {
+        allDiags.splice(di, 1);
+      }
+    }
+  };
 
   try {
     await withWorkspaceLockSlot(
       cfgRes.workspaceRoot,
       cfgRes.config.verification.max_parallel_slots,
       async () => {
+        if (isPythonTargetId(cfgRes.config.project.target)) {
+          totalRuns += await executePythonAreasTestRun({
+            program: checkRes.program,
+            activeAreaNames,
+            config: cfgRes.config,
+            workspaceRoot: cfgRes.workspaceRoot,
+            outGenDir,
+            selectedAdapters,
+            ...(cliRuns !== undefined ? { cliRuns } : {}),
+            ...(cliSeed !== undefined ? { cliSeed } : {}),
+            ...(draft ? { draft: true } : {}),
+            witnesses,
+            allDiags,
+            crashes,
+            onResolvedW411: stripResolvedAreaW411,
+          });
+          return;
+        }
+        emitWorkspaceBindsBarrel(checkRes.program, outGenDir, cfgRes.workspaceRoot);
+        const { resolveTsTargetConfig } = await import('../targets/ts/plugin.ts');
+        const tsConfigPath = resolveTsTargetConfig(cfgRes.config).tsconfig;
+        const { loadAreaBoundAdapters, writeAndLoadAreaOracle } = await import('../targets/ts/oracle-loader.ts');
+        const { runAdapterModelTests } = await import('../targets/ts/test-runner.ts');
+        const { runAreaLawTests } = await import('../targets/ts/law-runners.ts');
+        const { runTwinAdapterTests } = await import('../targets/ts/twin-runner.ts');
+        const { runConcurrencyTests } = await import('../targets/ts/concurrency-runner.ts');
+        const runAreaLaws = hooks?.runAreaLaws ?? runAreaLawTests;
+        const runTwinAdapters = hooks?.runTwinAdapters ?? runTwinAdapterTests;
+        const runConcurrency = hooks?.runConcurrency ?? runConcurrencyTests;
+
         for (const area of checkRes.program.areaOrder) {
           if (!activeAreaNames.has(area.areaName)) continue;
           const { oraclePath, oracle } = await writeAndLoadAreaOracle(
@@ -261,12 +296,12 @@ export async function runTest(
             checkRes.program,
             outGenDir,
             cfgRes.workspaceRoot,
-            cfgRes.config.project.tsconfig,
+            tsConfigPath,
           );
           const loadedAdapters = await loadAreaBoundAdapters(
             area,
             cfgRes.workspaceRoot,
-            cfgRes.config.project.tsconfig,
+            tsConfigPath,
             selectedAdapters,
           );
           allDiags.push(...loadedAdapters.diagnostics);
@@ -303,13 +338,7 @@ export async function runTest(
 
           const lawRes = await runAreaLaws(areaCtx);
           if (lawRes.resolvedW411Examples !== undefined && lawRes.resolvedW411Examples.length > 0) {
-            const resolvedSet = new Set(lawRes.resolvedW411Examples.map((n) => `Example "${n}" skipped`));
-            for (let di = allDiags.length - 1; di >= 0; di--) {
-              const d = allDiags[di]!;
-              if (d.code === 'W411' && d.area === area.areaName && [...resolvedSet].some((prefix) => d.message.startsWith(prefix))) {
-                allDiags.splice(di, 1);
-              }
-            }
+            stripResolvedAreaW411(area.areaName, lawRes.resolvedW411Examples);
           }
           allDiags.push(...lawRes.diagnostics);
           crashes.push(...lawRes.crashes);

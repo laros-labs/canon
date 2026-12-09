@@ -197,7 +197,7 @@ example "inc increments from 0 to 1"
 `;
     const dir = createTempGitRepo({
       'tsconfig.json': JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true } }),
-      'canon.toml': '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\ntsconfig = "tsconfig.json"\n\n[verification]\nfc_runs = 10\nfc_max_steps = 5\n',
+      'canon.toml': '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n\n[targets.typescript]\ntsconfig = "tsconfig.json"\n\n[verification]\nfc_runs = 10\nfc_max_steps = 5\n',
       'specs/counter.canon': adapterSpec,
       'src/counter/adapter.ts': baseAdapter,
     });
@@ -265,7 +265,7 @@ describe('Phase 8E — Hoogle Reuse Brief, must_reuse Call-Graph & IR/TS Anti-Du
   test('surfaces Reuse Brief, enforces must_reuse (E706), and detects IR & TS duplicates (E709 / W515)', () => {
     const dir = createTempGitRepo({
       'tsconfig.json': JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true } }),
-      'canon.toml': '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\ntsconfig = "tsconfig.json"\n',
+      'canon.toml': '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n\n[targets.typescript]\ntsconfig = "tsconfig.json"\n',
       'specs/shared.canon': `canon 0.6
 
 area shared

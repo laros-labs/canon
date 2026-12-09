@@ -6,9 +6,9 @@ import { basename, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   checkProgram,
-  generateOracleCode,
   parse,
 } from '../src/core/index.ts';
+import { generateOracleCode } from '../src/targets/ts/emitter.ts';
 
 function checkSource(src: string, file = 'sample.canon', opts?: { draft?: boolean }) {
   const parsed = parse(src, file);

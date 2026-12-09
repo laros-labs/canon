@@ -274,11 +274,11 @@ law door_ok_matches [pure] because "Bound server shell fn uses #services import.
     handle_door(p) == p.ok_flag
 }
 `;
-    const cfg = parseCanonConfig(`[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntsx = "a"\n`.replace('tsx = "a"\n', 'tsconfig = ["tsconfig.json", "shells/server/tsconfig.json"]\n'));
-    expect(cfg.project.tsconfig).toEqual(['tsconfig.json', 'shells/server/tsconfig.json']);
+    const cfg = parseCanonConfig(`[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\n[targets.typescript]\ntsx = "a"\n`.replace('tsx = "a"\n', 'tsconfig = ["tsconfig.json", "shells/server/tsconfig.json"]\n'));
+    expect(cfg.targets.typescript?.tsconfig).toEqual(['tsconfig.json', 'shells/server/tsconfig.json']);
 
     const dir = makeWorkspace({
-      'canon.toml': `[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntsconfig = ["tsconfig.json", "shells/server/tsconfig.json"]\n\n[verification]\nfc_runs = 10\nfc_max_steps = 5\n`,
+      'canon.toml': `[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\n\n[targets.typescript]\ntsconfig = ["tsconfig.json", "shells/server/tsconfig.json"]\n\n[verification]\nfc_runs = 10\nfc_max_steps = 5\n`,
       'tsconfig.json': JSON.stringify({
         compilerOptions: { target: 'ES2023', module: 'ESNext', moduleResolution: 'Bundler' },
         include: ['src'],
@@ -412,7 +412,7 @@ area arith_law
   test('Node 22+ dist smoke: multi-tsconfig + codec remaps pass via node dist/cli/bin.js test', () => {
     if (!existsSync(CLI_DIST)) return;
     const dir = makeWorkspace({
-      'canon.toml': `[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntsx = 1\n`.replace('tsx = 1\n', 'tsconfig = ["tsconfig.json", "shells/server/tsconfig.json"]\n') + `\n[verification]\nfc_runs = 8\nfc_max_steps = 4\n`,
+      'canon.toml': `[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\n[targets.typescript]\ntsx = 1\n`.replace('tsx = 1\n', 'tsconfig = ["tsconfig.json", "shells/server/tsconfig.json"]\n') + `\n[verification]\nfc_runs = 8\nfc_max_steps = 4\n`,
       'tsconfig.json': JSON.stringify({ compilerOptions: { target: 'ES2023', module: 'ESNext', moduleResolution: 'Bundler' } }),
       'shells/server/tsconfig.json': JSON.stringify({
         compilerOptions: { target: 'ES2023', module: 'ESNext', moduleResolution: 'Bundler', paths: { '#services/*': ['./src/services/*'] } },

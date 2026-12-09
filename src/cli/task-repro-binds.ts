@@ -14,6 +14,7 @@ import {
   type TaskContractFile,
 } from '../core/index.ts';
 import { ensureCachedBaseWorktree } from './task-git.ts';
+import { isPythonTargetId } from './workspace.ts';
 
 /** Returns `true` when `entry` uses external TS bindings (`on binds`, or `on spec` with `binds fn` / `binds schema`). */
 export function isBindsReproCandidate(
@@ -60,9 +61,10 @@ export async function verifyBindsReproEntries(params: {
     resolvedW411ByArea,
   } = params;
   const hasBindsOrSpec = contract.repro.some((r) => r.target.kind === 'binds' || r.target.kind === 'spec');
-  if (!hasBindsOrSpec) return [];
+  if (!hasBindsOrSpec || isPythonTargetId(config.project.target)) return [];
 
-  const { exampleUsesBoundSchema, loadBoundExternalFns, validateExampleBoundSchemas } = await import('../targets/ts/index.ts');
+  const { exampleUsesBoundSchema, loadBoundExternalFns, resolveTsTargetConfig, validateExampleBoundSchemas } = await import('../targets/ts/index.ts');
+  void resolveTsTargetConfig(config);
   const entries = contract.repro.filter((r) => isBindsReproCandidate(r, headProgram, exampleUsesBoundSchema));
   if (entries.length === 0) return [];
 

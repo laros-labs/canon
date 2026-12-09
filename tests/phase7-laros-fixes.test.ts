@@ -9,12 +9,11 @@ import type { ActionCallLike, AnySpecAdapter, OracleStateLike } from '../src/cor
 import {
   DEFAULT_CANON_CONFIG,
   checkProgram,
-  generateOracleCode,
   parse,
   parseCanonicalTraceJson,
   replayCanonicalTrace,
 } from '../src/core/index.ts';
-import type { AreaRunnerContext, LoadedBoundAdapter } from '../src/targets/ts/index.ts';
+import { generateOracleCode, type AreaRunnerContext, type LoadedBoundAdapter } from '../src/targets/ts/index.ts';
 import { writeAndLoadAreaOracle } from '../src/targets/ts/oracle-loader.ts';
 import { runAdapterModelTests } from '../src/targets/ts/test-runner.ts';
 import { runTwinAdapterTests } from '../src/targets/ts/twin-runner.ts';

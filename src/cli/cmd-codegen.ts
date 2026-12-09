@@ -21,7 +21,7 @@ import {
   subcommandUsage,
 } from './args.ts';
 import { emitWorkspaceBindsBarrel } from './binds-barrel.ts';
-import { discoverCanonFiles, resolveCliWorkspaceConfig } from './workspace.ts';
+import { discoverCanonFiles, isPythonTargetId, resolveCliWorkspaceConfig } from './workspace.ts';
 
 export interface ParsedCodegenArgs {
   readonly outDir: string;
@@ -275,6 +275,19 @@ export async function runCodegen(args: readonly string[]): Promise<number> {
       console.error(`canon codegen: failed to load emitter "${spec}": ${err instanceof Error ? err.message : String(err)}`);
       return 2;
     }
+  }
+  const wantedTargets = parsed.targets.length > 0 ? parsed.targets : [parsed.defaultTarget];
+  const wantsTs =
+    parsed.listTargets ||
+    wantedTargets.some((t) => t === 'ts' || t === 'typescript' || t === 'ts-oracle');
+  if (wantsTs && !registry.has('ts') && !registry.has('typescript') && !registry.has('ts-oracle')) {
+    const { tsOracleEmitter } = await import('../targets/ts/emitter.ts');
+    registry.register(tsOracleEmitter);
+  }
+  const wantsPy = parsed.listTargets || wantedTargets.some((t) => isPythonTargetId(t));
+  if (wantsPy && !registry.has('python') && !registry.has('py') && !registry.has('py-oracle')) {
+    const { pythonOracleEmitter } = await import('../targets/python/emitter.ts');
+    registry.register(pythonOracleEmitter);
   }
   return executeCodegen(parsed, registry, loadedIds);
 }

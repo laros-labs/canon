@@ -14,7 +14,8 @@ import {
 import { toPosixPath } from '../core/paths.ts';
 import {
   discoverCanonFiles,
-  readChangedTsFiles,
+  isPythonTargetId,
+  readChangedTargetFiles,
   readGitCanonSpecs,
   resolveGitTopLevel,
   runGit,
@@ -27,7 +28,7 @@ export interface TaskGitSnapshot {
   readonly changedPaths: readonly string[];
   readonly baseSpecs: readonly SourceFileInput[];
   readonly headSpecs: readonly SourceFileInput[];
-  readonly changedTs: readonly ChangedSourceFile[];
+  readonly changedTargetFiles: readonly ChangedSourceFile[];
 }
 
 function repoRelToWorkspaceRel(workspaceRoot: string, repoRoot: string, repoRel: string): string {
@@ -85,7 +86,7 @@ export function collectTaskGitSnapshot(
       headSpecs.push({ path: p, content: readFileSync(abs, 'utf8') });
     }
   }
-  const changedTs = readChangedTsFiles(workspaceRoot, baseSha, config.project.gen_dir);
+  const changedTargetFiles = readChangedTargetFiles(workspaceRoot, baseSha, config.project.gen_dir, config.project.target);
 
   return {
     ok: true,
@@ -96,7 +97,7 @@ export function collectTaskGitSnapshot(
       changedPaths: [...relSet].sort(),
       baseSpecs,
       headSpecs,
-      changedTs,
+      changedTargetFiles,
     },
   };
 }
@@ -153,9 +154,10 @@ export async function verifyAdapterReproEntries(params: {
 }): Promise<readonly Diagnostic[]> {
   const { contract, headProgram, baseProgram, config, workspaceRoot, repoRoot, baseSha, taskFile, draft } = params;
   const adapterEntries = contract.repro.filter((r) => r.target.kind === 'adapter');
-  if (adapterEntries.length === 0) return [];
+  if (adapterEntries.length === 0 || isPythonTargetId(config.project.target)) return [];
 
-  const { loadAreaBoundAdapters, writeAndLoadAreaOracle } = await import('../targets/ts/index.ts');
+  const { loadAreaBoundAdapters, resolveTsTargetConfig, writeAndLoadAreaOracle } = await import('../targets/ts/index.ts');
+  const tsConfigPath = resolveTsTargetConfig(config).tsconfig;
   const diags: Diagnostic[] = [];
   const outGenDir = resolve(workspaceRoot, config.project.gen_dir);
 
@@ -207,12 +209,12 @@ export async function verifyAdapterReproEntries(params: {
       headProgram,
       outGenDir,
       workspaceRoot,
-      config.project.tsconfig,
+      tsConfigPath,
     );
     const headAdapters = await loadAreaBoundAdapters(
       headArea,
       workspaceRoot,
-      config.project.tsconfig,
+      tsConfigPath,
       [adapterId],
     );
     if (headAdapters.diagnostics.length > 0 || headAdapters.adapters.length === 0) {
@@ -273,7 +275,7 @@ export async function verifyAdapterReproEntries(params: {
     const baseAdapters = await loadAreaBoundAdapters(
       baseArea,
       wt.baseWorkspaceRoot,
-      config.project.tsconfig,
+      tsConfigPath,
       [adapterId],
     );
     if (baseAdapters.diagnostics.length > 0 || baseAdapters.adapters.length === 0) {

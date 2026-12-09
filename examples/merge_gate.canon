@@ -1,0 +1,110 @@
+canon 0.6
+
+area merge_gate
+
+enum PullState = open | merged | closed
+  partition Lifecycle {
+    ActivePull = open,
+    TerminalPull = merged | closed,
+  }
+
+enum ChecksState = pending | passing | failing
+
+enum ReviewState = unreviewed | approved | changes_requested
+  subset SubmittedVerdict = approved | changes_requested
+
+enum MergeRefusal = checks_not_passing | approval_required
+
+atom CommitSha bound 3
+
+entity PullRequest bound 3 {
+  var head: CommitSha
+  var status: PullState
+  var checks: ChecksState
+  var review: ReviewState
+}
+
+grid merge_decision(checks: ChecksState, review: ReviewState) -> Result<Unit, MergeRefusal>
+  because "Merging requires both a passing CI run on the current commit and an active approval."
+{
+  | checks  | review            | => decision                |
+  | passing | approved          | => ok(unit)                |
+  | passing | unreviewed        | => err(approval_required)  |
+  | passing | changes_requested | => err(approval_required)  |
+  | pending | _                 | => err(checks_not_passing) |
+  | failing | _                 | => err(checks_not_passing) |
+}
+
+action open_pr(commit: CommitSha) -> PullRequest
+  because "Opening a pull request starts in open state awaiting checks and review."
+{
+  let pr = create PullRequest {
+    head: commit,
+    status: open,
+    checks: pending,
+    review: unreviewed,
+  }
+  return pr
+}
+
+action record_checks(pr: PullRequest, outcome: ChecksState)
+  because "CI updates the check status for an open pull request."
+{
+  requires pr.status == open
+  pr.checks := outcome
+}
+
+action submit_review(pr: PullRequest, verdict: SubmittedVerdict)
+  because "A reviewer approves or requests changes on an open pull request."
+{
+  requires pr.status == open
+  pr.review := verdict
+}
+
+action push_commit(pr: PullRequest, next_commit: CommitSha)
+  because "Pushing a new commit invalidates prior check runs and stale approvals."
+{
+  requires pr.status == open and pr.head != next_commit
+  pr.head := next_commit
+  pr.checks := pending
+  pr.review := unreviewed
+}
+
+action merge_pr(pr: PullRequest) -> CommitSha ! MergeRefusal
+  because "Merges an open pull request only when merge_decision permits it."
+{
+  requires pr.status == open
+  let gate = merge_decision(pr.checks, pr.review)
+  refuse when gate == err(checks_not_passing) => checks_not_passing
+  refuse when gate == err(approval_required) => approval_required
+  pr.status := merged
+  return pr.head
+}
+
+action close_pr(pr: PullRequest)
+  because "Closing an open pull request abandons it without merging."
+{
+  requires pr.status == open
+  pr.status := closed
+}
+
+law merged_commit_is_immutable [reachable]
+  because "Once a pull request merges, its status and merged commit never change."
+{
+  for any step, pr: PullRequest:
+    pr.status == merged implies (@stays_live: next(live(pr)) and @stays_merged: next(pr.status) == merged and @head_locked: next(pr.head) == pr.head)
+}
+
+example "new commit after approval blocks merge until re-approved"
+  because "Pushing a commit resets review and CI status so stale approvals cannot merge untested code."
+{
+  given c1: CommitSha
+  given c2: CommitSha
+  step pr = open_pr(c1)
+  step record_checks(pr, passing)
+  step submit_review(pr, approved)
+  step push_commit(pr, c2)
+  step record_checks(pr, passing)
+  step err(reason) = merge_pr(pr)
+  expect reason == approval_required
+}

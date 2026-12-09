@@ -4,6 +4,7 @@ import {
   DEFAULT_CANON_CONFIG,
   parseCanonConfig,
 } from '../src/core/index.ts';
+import { resolveTsTargetConfig, tsTargetPlugin } from '../src/targets/ts/index.ts';
 
 describe('canon.toml config parser', () => {
   test('returns default configuration on empty TOML', () => {
@@ -18,9 +19,11 @@ spec_version = "0.6"
 specs_dir = "specs"
 gen_dir = "tests/.canon-gen"
 target = "ts"
+locales = ["en", "es", "ca"]
+
+[targets.typescript]
 tsconfig = "tsconfig.app.json"
 test_runner = "node"
-locales = ["en", "es", "ca"]
 
 [code_areas]
 models = ["src/models/"]
@@ -66,9 +69,11 @@ max_hook_output_lines = 30
       specs_dir: 'specs',
       gen_dir: 'tests/.canon-gen',
       target: 'ts',
+      locales: ['en', 'es', 'ca'],
+    });
+    expect(resolveTsTargetConfig(cfg)).toEqual({
       tsconfig: 'tsconfig.app.json',
       test_runner: 'node',
-      locales: ['en', 'es', 'ca'],
     });
     expect(cfg.code_areas).toEqual({
       models: ['src/models/'],
@@ -96,7 +101,10 @@ max_hook_output_lines = 30
   });
 
   test('throws CanonConfigError on invalid test_runner or malformed TOML', () => {
-    expect(() => parseCanonConfig('[project]\ntest_runner = "jest"\n')).toThrow(CanonConfigError);
+    expect(() => tsTargetPlugin.validateConfig!(parseCanonConfig('[targets.typescript]\ntest_runner = "jest"\n'))).toThrow(
+      CanonConfigError,
+    );
+    expect(() => parseCanonConfig('[project]\ntest_runner = "bun"\n')).toThrow(CanonConfigError);
     expect(() => parseCanonConfig('[boundaries]\nsiblings_isolated = "not-array"\n')).toThrow(
       CanonConfigError,
     );

@@ -25,10 +25,16 @@ Placed at the repository root:
 spec_version = "0.6"              # "0.6" (greenfield baseline)
 specs_dir    = "specs"
 gen_dir      = "tests/.canon-gen"
-target       = "typescript"       # Target plugin id ("typescript" | "ts" | custom plugin)
+target       = "typescript"       # Target plugin id ("typescript" | "python" | custom plugin)
+locales      = ["en", "es", "ca"] # Used by std::text_axes::languages
+
+[targets.typescript]
 tsconfig     = "tsconfig.json"
 test_runner  = "bun"              # "bun" | "vitest" | "node"
-locales      = ["en", "es", "ca"] # Used by std::text_axes::languages
+
+[targets.python]
+# python     = ".venv/bin/python3"
+test_runner  = "pytest"           # "pytest" | "unittest"
 
 # Optional project-wide wire codec defaults (Phase 6 / v0.6; overridden by area `codec with` and per-`binds` `with`)
 [codec]
@@ -89,8 +95,8 @@ scan_secrets   = false            # Deferred to Phase 11 / v0.11 (`@laros/canon/
 | Command | Behaviour | Exit `0` | Exit `1` | Exit `2` / `3` |
 | :--- | :--- | :--- | :--- | :--- |
 | `canon check [--draft] [--json] [--config <path>] [--export-witnesses <dir>] [<files...>]` | Parses, enforces identifier casing, typechecks, checks totality/disjointness, runs dead-action BFS & `example` checks (including `assume`, `invariant`, `[reachable]` laws), runs target plugin boundary/hygiene/`binds` rules, pipes to `[governance].verify_cmd`, runs static `W413`/`E404` Alloy-subset lint (`v0.8+`), and (in `v0.9+`) runs Alloy 6.2 & optionally exports `CanonicalTrace` JSON witnesses. | All checks pass | Any spec, hole (non-draft), boundary, governance (`E701`), or solver error | `2`: CLI/config error; `3`: solver crash |
-| `canon codegen [--config <path>] [--out-dir <dir>] [--target <id>]... [--emitter <module>]... [--list-targets] [<files...>]` | Generates artifacts for built-in (`ts`) or plugged `CanonEmitter` target modules cleanly inside `<out_dir>`. | Artifacts written | Parse/type error or path collision | `2`: usage/target/module error |
-| `canon test [--draft] [--adapter <id>] [--runs <n>] [--concurrency] [--replay-witnesses <dir>]` | Generates `<gen_dir>/<area>.oracle.gen.ts`, acquires an OS lockdir slot (`max_parallel_slots`), replays committed Alloy witnesses and `<area>.known.json` pins, and executes `SpecAdapter` / `[pure]` / `[any]` / `query` / `--concurrency` linearizability runs (Phase 7 / `v0.7`). | All active tests pass & open known failures fail | Unlisted failure, fixed pin regression, or open failure passing | `2`: usage/adapter missing; `3`: runtime crash |
+| `canon codegen [--config <path>] [--out-dir <dir>] [--target <id>]... [--emitter <module>]... [--list-targets] [<files...>]` | Generates artifacts for built-in (`ts`, `python`) or plugged `CanonEmitter` target modules cleanly inside `<out_dir>`. | Artifacts written | Parse/type error or path collision | `2`: usage/target/module error |
+| `canon test [--draft] [--adapter <id>] [--runs <n>] [--concurrency] [--replay-witnesses <dir>]` | Generates `<gen_dir>/<area>.oracle.gen.ts` (or `<area>_oracle_gen.py` for Python), acquires an OS lockdir slot (`max_parallel_slots`), replays committed Alloy witnesses and `<area>.known.json` pins, and executes `SpecAdapter` / `[pure]` / `[any]` / `query` / `--concurrency` linearizability runs (Phase 7 / `v0.7`). | All active tests pass & open known failures fail | Unlisted failure, fixed pin regression, or open failure passing | `2`: usage/adapter missing; `3`: runtime crash |
 | `canon task <status\|context\|verify\|finish> [--json] [--task <path>] [--config <path>]` | Enforces `.canon/task.canon` delta contracts: prints task diff/budget (`status`), outputs a type-directed Hoogle Reuse Brief (`context`), checks blast-radius scope, anti-weakening, `repro` red-to-green witnesses, IR/TS anti-duplication (`E709`/`W515`), `canon check`, and `canon test` (`verify`), or cleans up `.canon/task.canon` with commit trailers (`finish`) (Phase 8 / `v0.8`). | Gate / context / finish passes | Any contract, scope, weakening, repro, reuse, check, or test violation (`E703`–`E709`) | `2`: missing/malformed contract or git ref error |
 | `canon fmt [--check] [--config <path>] [<files...>]` | Formats `.canon` files canonically (2-space indent, aligned `grid` pipe columns, normalized `because "..." ["id"]` tags and imports). When `<files...>` is omitted, auto-discovers `.canon` files under `<specs_dir>`. | Formatted | Diff exists (`--check`) | `2`: syntax error |
 | `canon diff [<base_ref>] [--json] [--strict] [--config <path>]` | Compares `<base_ref>` (default `origin/main`) vs working tree at the checked AST + expanded finite-grid level, reporting `changed_symbols` (with `grid_flips`, `old_decisions`, `new_decisions`) and target `code_surface`. `--strict` enforces `[governance]` & `require_decisions`. | Report printed | Breaking/unapproved diff in `--strict` (`E701`) | `2`: git ref error |
@@ -1103,11 +1109,11 @@ Phase 11 (`v0.11`, Wave 3d) adds five self-contained backends:
    - **Locale, calendar & parsing engines**: ICU/CLDR formatting, IANA tzdata DST tables, RFC 5545 RRULE expansion, complex regex/tokenizers (tested via `sweep` + `binds fn` + external conformance tables).
    - **Visual UI, CSS & infrastructure**: React/Expo components, layout assertions, Dockerfiles, CI VM provisioning, and live LLM evals.
 2. **Dependency & Runtime Invariants (Explicitly Rejected Dependencies)**:
-   - **Zero runtime `"dependencies"` in `package.json`**: `dist/cli/bin.js` must execute standalone without `node_modules/` (`--version`, `fmt`, `check`); compiler-time/optional tools (`typescript`, `java`/Alloy, `z3`) stay peer/external binaries.
-   - **Keep `src/core/toml.ts` over `smol-toml`**: Preserves zero-dep standalone `dist/` and `TomlFloatValue` float-on-int rejection (`10.0` vs `10`).
+   - **Target-decoupled pure core (`src/core/`)**: `src/core/` uses zero `node:*`, `Bun.*`, `typescript`, or target-runtime dependencies (`dist/cli/bin.js` `--version`, `fmt`, and `check` run natively on Node 22+ and Bun). Runtime npm `"dependencies"` are limited strictly to `fast-check` and `typescript` for `@laros/canon/targets/ts`, while `@laros/canon/targets/python` drives external Python 3.12+ with zero npm dependencies; Alloy/Z3 remain external binaries.
+   - **Keep `src/core/toml.ts` over `smol-toml`**: Preserves zero-dep TOML parsing and `TomlFloatValue` float-on-int rejection (`10.0` vs `10`).
    - **Keep `readdirSync` walkers in `src/cli/workspace.ts` over `fs.globSync`**: Preserves $O(1)$ early pruning of `node_modules`/`.git`/`dist` and avoids Node 22.x vs Bun `exclude` compatibility drift.
    - **No parser generators (`chevrotain`/`tree-sitter`), `graphology`, `marked`, or `z3-solver` WASM**.
 3. **Post-`v0.11` Horizons (`v0.12+`)**:
    - **Alloy-only Liveness (`[liveness]`)**: Future-temporal LTL properties (`eventually`, `always`, fairness preconditions) verified solely in Alloy 6.2 (excluded from finite-prefix `SpecAdapter` runs).
-   - **Additional `CanonTargetPlugin`s & `CanonEmitter`s**: Rust, Go, Python, OpenAPI/wire, and SQL RLS emitters built modularly on `src/core/target.ts` and `src/core/emitter.ts`.
+   - **Additional `CanonTargetPlugin`s & `CanonEmitter`s**: Python shipped via `@laros/canon/targets/python` (`v0.8.3`); Rust, Go, OpenAPI/wire, and SQL RLS emitters build modularly on `src/core/target.ts` and `src/core/emitter.ts`.
    - **`canon lsp`**: Language Server Protocol server providing go-to-definition, hover types, live Maranget grid-gap diagnostics, and cross-area rename refactoring.

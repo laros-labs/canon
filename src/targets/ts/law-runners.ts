@@ -1,7 +1,7 @@
 import type * as fc from 'fast-check';
 import type { OracleStateLike } from '../../core/adapter-step.ts';
 import type { CodecOptions } from '../../core/config-codec.ts';
-import { unwrapTopImplies } from '../../core/codegen/laws-diagnose.ts';
+import { unwrapTopImplies } from '../../core/ir/temporal.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
 import type { AreaEnv } from '../../core/env.ts';
 import type { CanonValue, StateReaderHooks } from '../../core/eval/values.ts';
@@ -24,6 +24,7 @@ import {
 import { evaluateExternalOrHyperLaw, runAdapterAnyLaws } from './law-runners-hyper.ts';
 import { runUnboundReachableOracleLaws } from './law-runners-reachable.ts';
 import { importBoundExport } from './oracle-loader.ts';
+import { resolveTsTargetConfig } from './plugin.ts';
 import type { AreaRunnerContext, SuiteRunSummary } from './runner-types.ts';
 import {
   adapterErrorToDiagnostic,
@@ -57,7 +58,7 @@ async function runSchemaRuntimeChecks(
       clause.endpoint,
       area,
       workspaceRoot,
-      config.project.tsconfig,
+      resolveTsTargetConfig(config).tsconfig,
       'schema',
       targetName,
     );
@@ -121,7 +122,7 @@ export async function loadBoundExternalFns(
         clause.endpoint,
         ownerArea,
         workspaceRoot,
-        config.project.tsconfig,
+        resolveTsTargetConfig(config).tsconfig,
         'function',
         fnName,
       );

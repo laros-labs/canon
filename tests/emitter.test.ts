@@ -8,10 +8,10 @@ import {
   EmitterRegistry,
   isCanonEmitter,
   parse,
-  tsOracleEmitter,
   validateEmittedPath,
   type CanonEmitter,
 } from '../src/core/index.ts';
+import { tsOracleEmitter } from '../src/targets/ts/emitter.ts';
 
 function checkExamplesProgram() {
   const src = readFileSync(resolve('examples/payments.canon'), 'utf8');
@@ -56,7 +56,7 @@ describe('Phase 4.1 Pluggable Emitter Contract', () => {
     expect(isCanonEmitter({ id: 'empty' })).toBe(false);
     expect(isCanonEmitter({ id: '', emitArea: () => [] })).toBe(false);
 
-    const reg = createDefaultEmitterRegistry();
+    const reg = createDefaultEmitterRegistry().register(tsOracleEmitter);
     expect(reg.has('ts')).toBe(true);
     expect(reg.has('typescript')).toBe(true);
     expect(reg.has('ts-oracle')).toBe(true);
@@ -103,7 +103,8 @@ describe('Phase 4.1 Pluggable Emitter Contract', () => {
   test('emitProgram supports built-in TS alongside custom multi-file language emitters and catches collisions', () => {
     const program = checkExamplesProgram();
 
-    const deduped = emitProgram(program, { targets: ['ts', 'typescript'] });
+    const registry = new EmitterRegistry().register(tsOracleEmitter);
+    const deduped = emitProgram(program, { registry, targets: ['ts', 'typescript'] });
     expect(deduped).toHaveLength(1);
     expect(deduped[0]!.targetId).toBe('ts');
 
@@ -130,6 +131,7 @@ describe('Phase 4.1 Pluggable Emitter Contract', () => {
     };
 
     const outs = emitProgram(program, {
+      registry,
       targets: ['ts', customLang],
       targetOptions: { py: { modulePrefix: 'canon_specs' } },
     });
@@ -140,7 +142,7 @@ describe('Phase 4.1 Pluggable Emitter Contract', () => {
     expect(outs[1]!.files[0]!.content).toContain('# prefix=canon_specs');
     expect(JSON.parse(outs[1]!.files[1]!.content)).toEqual({ areas: ['payments'] });
 
-    expect(() => emitProgram(program, { targets: ['unknown-target'] })).toThrow(
+    expect(() => emitProgram(program, { registry, targets: ['unknown-target'] })).toThrow(
       /Unknown emitter target "unknown-target"/,
     );
 
@@ -148,7 +150,7 @@ describe('Phase 4.1 Pluggable Emitter Contract', () => {
       id: 'collide',
       emitArea: ({ area }) => [{ path: `${area.areaName}.oracle.gen.ts`, content: '// clash' }],
     };
-    expect(() => emitProgram(program, { targets: ['ts', collider] })).toThrow(
+    expect(() => emitProgram(program, { registry, targets: ['ts', collider] })).toThrow(
       /Duplicate emitted file path "payments\.oracle\.gen\.ts"/,
     );
   });

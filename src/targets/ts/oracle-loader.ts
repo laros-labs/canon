@@ -4,7 +4,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { OracleModuleLike } from '../../core/adapter-step.ts';
 import type { Endpoint } from '../../core/ast.ts';
-import { generateOracleCode } from '../../core/codegen.ts';
+import { generateOracleCode } from './emitter.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
 import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
 import type { LoadedBoundAdapter } from './runner-types.ts';

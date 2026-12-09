@@ -9,6 +9,7 @@ import {
 } from '../../core/diagnostics.ts';
 import { toPosixPath } from '../../core/paths.ts';
 import type { SourceFileInput, TargetAnalysisContext } from '../../core/target.ts';
+import { resolveTsTargetConfig } from './plugin.ts';
 import {
   createTsConfigResolver,
   isPathEscaping,
@@ -201,7 +202,7 @@ export function createTsTargetWorkspace(ctx: TargetAnalysisContext): TsTargetWor
     realpath: (p) => p,
   };
 
-  const cfgResolver = createTsConfigResolver(absRoot, ctx.config.project.tsconfig, {
+  const cfgResolver = createTsConfigResolver(absRoot, resolveTsTargetConfig(ctx.config).tsconfig, {
     fileMap,
     resolutionHost,
     forTypeChecker: true,
