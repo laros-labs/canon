@@ -51,7 +51,7 @@ action stats() -> StatsCheck
 {
   let act = active_entries()
   let rem = max(0, 4 - active_used())
-  let reset_in = min_of([e.at_ms + 1000 - state.now_ms for e in act], 0)
+  let reset_in = min_of([e.at_ms + 1000 - state.now_ms for e in act], 1000)
   return { remaining: rem, reset_in_ms: reset_in }
 }
 

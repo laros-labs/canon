@@ -77,19 +77,15 @@ specs/fixed_window.canon:4:3: error: Run 2 step 2: Adapter 'memory' outcome mism
   expected {'action': 'check_test', 'result': True}, got {'action': 'check_test', 'result': False}.
   (witness=[{'action': 'hit', 'args': {'cost': 6}}, {'action': 'check_test', 'args': {'cost': 2}}])
 
-specs/moving_window.canon:4:3: error: Run 0 step 10: Adapter 'memory' outcome mismatch on 'hit':
-  expected {'action': 'hit', 'result': True}, got {'action': 'hit', 'result': False}.
-  (witness=[{'action': 'hit', 'args': {'cost': 2}}, {'action': 'advance_clock', 'args': {'dt_ms': 1000}}, {'action': 'hit', 'args': {'cost': 4}}])
+specs/moving_window.canon:4:3: error: Run 4 step 3: Adapter 'memory' outcome mismatch on 'stats':
+  expected {'action': 'stats', 'result': {'remaining': 4, 'reset_in_ms': 1000}},
+  got {'action': 'stats', 'result': {'remaining': 4, 'reset_in_ms': -912}}.
+  (witness=[{'action': 'hit', 'args': {'cost': 1}}, {'action': 'advance_clock', 'args': {'dt_ms': 1912}}, {'action': 'stats', 'args': {}}])
 
-specs/moving_window.canon:4:3: error: Run 5 step 10: Adapter 'memory' outcome mismatch on 'stats':
-  expected {'action': 'stats', 'result': {'remaining': 4, 'reset_in_ms': 0}},
-  got {'action': 'stats', 'result': {'remaining': 4, 'reset_in_ms': -723}}.
-  (witness=[{'action': 'hit', 'args': {'cost': 2}}, {'action': 'advance_clock', 'args': {'dt_ms': 1723}}, {'action': 'stats', 'args': {}}])
-
-specs/sliding_window.canon:4:3: error: Run 3 step 4: Adapter 'memory' outcome mismatch on 'stats':
-  expected {'action': 'stats', 'result': {'remaining': 0, 'reset_in_ms': 1000}},
-  got {'action': 'stats', 'result': {'remaining': 0, 'reset_in_ms': 0}}.
-  (witness=[{'action': 'hit', 'args': {'cost': 5}}, {'action': 'stats', 'args': {}}])
+specs/sliding_window.canon:4:3: error: Run 0 step 4: Adapter 'memory' outcome mismatch on 'stats':
+  expected {'action': 'stats', 'result': {'remaining': 5, 'reset_in_ms': 1000}},
+  got {'action': 'stats', 'result': {'remaining': 5, 'reset_in_ms': 0}}.
+  (witness=[{'action': 'stats', 'args': {}}])
 ```
 
 Every trace was shrunk automatically from multi-step randomized fuzzing down to 2–3 calls. Bug 1 is in the strategy layer (affecting all backends); Bugs 2–4 are specific to `MemoryStorage`.

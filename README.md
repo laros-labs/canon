@@ -80,10 +80,10 @@ specs/fixed_window.canon:4:3: error: Run 2 step 2: Adapter 'memory' outcome mism
   expected {'action': 'check_test', 'result': True}, got {'action': 'check_test', 'result': False}.
   (witness=[{'action': 'hit', 'args': {'cost': 6}}, {'action': 'check_test', 'args': {'cost': 2}}])
 
-specs/moving_window.canon:4:3: error: Run 5 step 10: Adapter 'memory' outcome mismatch on 'stats':
-  expected {'action': 'stats', 'result': {'remaining': 4, 'reset_in_ms': 0}},
-  got {'action': 'stats', 'result': {'remaining': 4, 'reset_in_ms': -723}}.
-  (witness=[{'action': 'hit', 'args': {'cost': 2}}, {'action': 'advance_clock', 'args': {'dt_ms': 1723}}, {'action': 'stats', 'args': {}}])
+specs/moving_window.canon:4:3: error: Run 4 step 3: Adapter 'memory' outcome mismatch on 'stats':
+  expected {'action': 'stats', 'result': {'remaining': 4, 'reset_in_ms': 1000}},
+  got {'action': 'stats', 'result': {'remaining': 4, 'reset_in_ms': -912}}.
+  (witness=[{'action': 'hit', 'args': {'cost': 1}}, {'action': 'advance_clock', 'args': {'dt_ms': 1912}}, {'action': 'stats', 'args': {}}])
 ```
 
 - **Why unit tests missed it:** Upstream's `test_fixed_window_multiple_cost` asserted `assert not limiter.hit(limit, "k2", cost=6)` and stopped one line short — missing that rejected `cost > 1` hits call `incr()` unconditionally and silently drain quota across Memory, Redis, Memcached, and MongoDB.
