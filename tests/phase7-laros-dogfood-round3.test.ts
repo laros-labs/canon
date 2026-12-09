@@ -54,7 +54,7 @@ afterAll(() => {
 
 describe('Phase 7 Laros Round-3 Dogfooding Fixes', () => {
   test('1. constrained String refinements synthesize exact/seeded values without fc.string().filter hang and pass strict tsc', async () => {
-    const src = `canon 0.6
+    const src = `canon 0.8
 
 area egress
   binds fn merge_warnings(a: List<WarningCode>, b: List<WarningCode>) -> List<WarningCode> = "../src/egress.ts"::mergeWarnings
@@ -112,7 +112,7 @@ law impossible_terminates [pure] because "Unsatisfiable String refinement termin
   });
 
   test('2. 1-variant enum matches z.literal(...) statically & at runtime, and rejects mismatched z.literal values with E502', () => {
-    const src = `canon 0.6
+    const src = `canon 0.8
 
 area egress
   binds schema WarningCode = "../src/types.ts"::WarningCodeSchema
@@ -176,7 +176,7 @@ export const EgressWarningSchema = z.object({
   });
 
   test('3. Option<Entity> and nested Entity action/query params enforce pre-state liveness without explicit instances guard', async () => {
-    const src = `canon 0.6
+    const src = `canon 0.8
 
 area security_privacy
   binds adapter mem = "../src/sec-adapter.ts"::secAdapter

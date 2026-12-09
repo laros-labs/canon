@@ -145,7 +145,7 @@ export const liveEgress = {
 
     const dir = makeWs({
       'canon.toml': cfg,
-      'specs/egress.canon': `canon 0.6\narea egress\n${body}`,
+      'specs/egress.canon': `canon 0.8\narea egress\n${body}`,
       'src/adapter.ts': makeAdapterSrc(false),
     });
     try {
@@ -157,7 +157,7 @@ export const liveEgress = {
       // 1b. Bound SpecAdapter catches injected deep-chain E506 bug, and passes with 0 W406 once fixed
       writeFileSync(
         join(dir, 'specs/egress.canon'),
-        `canon 0.6\narea egress\n  binds adapter live_egress = "../src/adapter.ts"::liveEgress\n${body}`,
+        `canon 0.8\narea egress\n  binds adapter live_egress = "../src/adapter.ts"::liveEgress\n${body}`,
         'utf8',
       );
       writeFileSync(join(dir, 'src/adapter.ts'), makeAdapterSrc(true), 'utf8');
@@ -180,7 +180,7 @@ export const liveEgress = {
   test('1c. Example trace prefix seeding seeds adapter runs across deep narrow-guard states', () => {
     const dir = makeWs({
       'canon.toml': '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n[verification]\nfc_runs = 12\nfc_max_steps = 3\n',
-      'specs/deep_seed.canon': `canon 0.6
+      'specs/deep_seed.canon': `canon 0.8
 
 area deep_seed
   binds adapter ad = "../src/ad.ts"::ad
@@ -239,11 +239,11 @@ example "reach stage 4 via exact chain"
   test('2-4. Single-file transitive deps, --area, --adapter scoping (--all), and auto-bound reads handles (E509 only on local)', () => {
     const dir = makeWs({
       'canon.toml': '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n[verification]\nfc_runs = 8\nfc_max_steps = 4\n',
-      'specs/models.canon': `canon 0.6
+      'specs/models.canon': `canon 0.8
 area models
 enum Tier = free | pro
 `,
-      'specs/tenancy.canon': `canon 0.6
+      'specs/tenancy.canon': `canon 0.8
 area tenancy
 use models::Tier
 entity Account bound 2 { static label: String }
@@ -260,7 +260,7 @@ example "seed imported Account, Tenant, and Vault" because "Seeds reads tenancy.
   expect ok_v.active
 }
 `,
-      'specs/egress.canon': `canon 0.6
+      'specs/egress.canon': `canon 0.8
 area egress
   reads tenancy
   binds adapter live_egress = "../src/egress.ts"::liveEgress
@@ -284,7 +284,7 @@ example "send with pro tier" because "Covers action." {
   expect d.tier == pro
 }
 `,
-      'specs/security_privacy.canon': `canon 0.6
+      'specs/security_privacy.canon': `canon 0.8
 area security_privacy
 state { ok: Bool = true }
 law intentional_fail_to_verify_scope [reachable] because "Fails if security_privacy executes." {

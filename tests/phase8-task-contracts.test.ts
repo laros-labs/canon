@@ -114,7 +114,7 @@ task bugfix "Reset review when new commit is pushed" {
       expect(r.diagnostics.some((d) => d.code === 'E703')).toBe(true);
     }
 
-    const head = checkSources([{ path: 'specs/gate.canon', content: 'canon 0.6\narea gate\nowns code "src/gate/"\nrule id_ok(x: Bool) -> Bool because "Id." = x\n' }]);
+    const head = checkSources([{ path: 'specs/gate.canon', content: 'canon 0.8\narea gate\nowns code "src/gate/"\nrule id_ok(x: Bool) -> Bool because "Id." = x\n' }]);
     const badRes = parseTaskContract(`canon task 0.8
 task feature "Unknown refs" {
   scope { allow_spec: [missing::fn] allow_code: [owns(unknown_area)] }
@@ -128,7 +128,7 @@ task feature "Unknown refs" {
 });
 
 describe('Phase 8B — Spec/Code Scope, Anti-Weakening & Live Hook Firewall', () => {
-  const baseSpec = `canon 0.6
+  const baseSpec = `canon 0.8
 
 area helper
   owns code "src/helper/"
@@ -137,7 +137,7 @@ rule is_positive(x: Int) -> Bool
   because "Positive check."
   = x > 0
 `;
-  const baseGate = `canon 0.6
+  const baseGate = `canon 0.8
 
 area gate
   owns code "src/gate/"
@@ -333,7 +333,7 @@ describe('Phase 8D — Static Alloy-Subset Pre-Linter (W413 / E404)', () => {
   test('emits E404 on state rec and inductive/invariant oracle-only, W413 on non-inductive, 0 on pure/set-comp', () => {
     const res = checkSources([{
       path: 'specs/alloy_lint.canon',
-      content: `canon 0.6
+      content: `canon 0.8
 
 area alloy_lint
 

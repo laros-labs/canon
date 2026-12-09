@@ -1,4 +1,4 @@
-canon 0.6
+canon 0.8
 
 area canon_core
   owns code "src/core/"
@@ -80,8 +80,8 @@ entity RegisteredEmitter bound 3 {
 
 -- Phase 1. Source headers and identifier roles (DESIGN §§1.1 and 3.1).
 rule supported_header(keyword: String, major: String, minor: String) -> Bool
-  because "The version header accepts the exact canon 0.6 tokens, including the raw integer spellings."
-  = keyword == "canon" and major == "0" and minor == "6"
+  because "The version header accepts the exact canon 0.8 tokens, including the raw integer spellings."
+  = keyword == "canon" and major == "0" and minor == "8"
 
 rule identifier_case_ok(role: IdentifierRole, pascal_case: Bool, snake_case: Bool) -> Bool
   because "Types use PascalCase, Canon names use snake_case, and host exports and contextual fields have their own lexical rules."
@@ -405,8 +405,8 @@ example "a full emitter pool still reports duplicate registrations"
 example "source and finite-decision contracts"
   because "The front end enforces raw version tokens and identifier roles, and the decision checker classifies finite-domain failures."
 {
-  expect supported_header("canon", "0", "6")
-  expect not supported_header("canon", "0", "06")
+  expect supported_header("canon", "0", "8")
+  expect not supported_header("canon", "0", "08")
   expect not identifier_case_ok(type_name, false, true)
   expect identifier_case_ok(host_export, false, false)
   expect partition_errors({"on", "off"}, [{"on"}, {"on"}]) == {incomplete_e206, overlap_e207}

@@ -4,6 +4,12 @@ All notable changes to `@laros/canon` will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.4] - 2026-12-09
+
+### Changed
+- **Unified `canon 0.8` specification header**: Bumped `.canon` source headers and default `project.spec_version` from `0.6` to `0.8` across the parser, config defaults, self-dogfooded specs, and examples so pre-`1.0` `.canon` and `.task.canon` contracts align on `0.8`.
+- **Documentation & Marketing Pass**: Split monolithic `DESIGN.md` into [`docs/SPECIFICATION.md`](docs/SPECIFICATION.md), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/ROADMAP.md`](docs/ROADMAP.md), and [`docs/case-studies/python-limits.md`](docs/case-studies/python-limits.md); refreshed `README.md` with **Canon, by Laros Systems** branding, etymology epigraph, comparison matrix, `alisaifee/limits` differential bug-hunt proof, progressive TypeScript and Python binding examples, and scannable CLI/`canon.toml` tables.
+
 ## [0.8.3] - 2026-12-09
 
 ### Added

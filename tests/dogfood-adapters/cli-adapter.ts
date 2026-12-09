@@ -59,7 +59,7 @@ const err = <E>(value: E) => ({ ok: false as const, value });
 
 function makeFormattedSource(idx: bigint, dirty: boolean): string {
   const area = `fmt_${idx.toString()}`;
-  return dirty ? `canon 0.6\narea ${area}\n` : `canon 0.6\n\narea ${area}\n\nrule id(x: Int) -> Int\n  because "Id."\n  = x\n`;
+  return dirty ? `canon 0.8\narea ${area}\n` : `canon 0.8\n\narea ${area}\n\nrule id(x: Int) -> Int\n  because "Id."\n  = x\n`;
 }
 
 function compareWorkerHandles(a: string, b: string): number {

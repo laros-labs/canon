@@ -19,18 +19,18 @@ function checkSingle(src: string, file = 'sample.canon') {
 }
 
 describe('Canon v0.6 Spine: Keywords & codec Header', () => {
-  test('canon 0.6 defines 114 hard-reserved keywords including v0.6 additions', () => {
+  test('canon 0.8 defines 114 hard-reserved keywords including v0.6 additions', () => {
     expect(KEYWORD_LIST.length).toBe(114);
     expect(KEYWORDS.size).toBe(114);
 
-    const v06 = lex('canon 0.6\narea a\nrule f() -> Bool because "Ok." = true\n', 'a.canon');
+    const v06 = lex('canon 0.8\narea a\nrule f() -> Bool because "Ok." = true\n', 'a.canon');
     expect(v06.tokens[0]?.kind).toBe('kw');
-    const v06Query = lex('canon 0.6\narea a\nquery f() -> Bool because "Ok." = true\n', 'a.canon');
+    const v06Query = lex('canon 0.8\narea a\nquery f() -> Bool because "Ok." = true\n', 'a.canon');
     expect(v06Query.tokens.find((t) => t.text === 'query')?.kind).toBe('kw');
   });
 
-  test('codec with { ... } parses & formats idempotently in canon 0.6', () => {
-    const v06Good = `canon 0.6
+  test('codec with { ... } parses & formats idempotently in canon 0.8', () => {
+    const v06Good = `canon 0.8
 
 area sample
   codec with {
@@ -51,7 +51,7 @@ enum Flag = a | b
 
 describe('Unit 6G: Maranget Symbolic Pattern-Matrix Decision Engine', () => {
   test('Set<Enum> with 9 members (<= 12) is accepted symbolically', () => {
-    const body = `canon 0.6
+    const body = `canon 0.8
 area ops
 enum ClaimOp = op1 | op2 | op3 | op4 | op5 | op6 | op7 | op8 | op9
 grid allow_empty(s: Set<ClaimOp>, flag: Bool) -> Bool
@@ -66,8 +66,8 @@ grid allow_empty(s: Set<ClaimOp>, flag: Bool) -> Bool
     expect(r06.diags).toEqual([]);
   });
 
-  test('canon 0.6 validates a >1,000,000-cell grid symbolically (total, E302, E303, E304) under 100ms', () => {
-    const header = `canon 0.6
+  test('canon 0.8 validates a >1,000,000-cell grid symbolically (total, E302, E303, E304) under 100ms', () => {
+    const header = `canon 0.8
 area big
 enum Op9 = o1 | o2 | o3 | o4 | o5 | o6 | o7 | o8 | o9
 enum Role8 = r1 | r2 | r3 | r4 | r5 | r6 | r7 | r8
@@ -125,8 +125,8 @@ rule dead_arm(ops: Set<Op9>) -> Bool
     expect(deadRes.diags.some((d) => d.code === 'E304')).toBe(true);
   });
 
-  test('canon 0.6 match expression handles Set<Op9> symbolically without E306', () => {
-    const src = `canon 0.6
+  test('canon 0.8 match expression handles Set<Op9> symbolically without E306', () => {
+    const src = `canon 0.8
 area mtest
 enum Op9 = o1 | o2 | o3 | o4 | o5 | o6 | o7 | o8 | o9
 rule check_ops(s: Set<Op9>) -> Bool
@@ -140,7 +140,7 @@ rule check_ops(s: Set<Op9>) -> Bool
     expect(res.diags.some((d) => d.code === 'E303')).toBe(true);
     expect(res.diags.some((d) => d.code === 'E306')).toBe(false);
 
-    const prioSrc = `canon 0.6
+    const prioSrc = `canon 0.8
 area mtest
 enum Op9 = o1 | o2 | o3 | o4 | o5 | o6 | o7 | o8 | o9
 rule check_ops(s: Set<Op9>) -> Bool
@@ -153,8 +153,8 @@ rule check_ops(s: Set<Op9>) -> Bool
     expect(checkSingle(prioSrc).diags).toEqual([]);
   });
 
-  test('canon diff reports grid_flips on >1,000,000-cell canon 0.6 grids', () => {
-    const mk = (k10Out: string) => `canon 0.6
+  test('canon diff reports grid_flips on >1,000,000-cell canon 0.8 grids', () => {
+    const mk = (k10Out: string) => `canon 0.8
 area big
 enum Op9 = o1 | o2 | o3 | o4 | o5 | o6 | o7 | o8 | o9
 enum Role8 = r1 | r2 | r3 | r4 | r5 | r6 | r7 | r8

@@ -45,7 +45,7 @@ describe('Phase 8C — repro (on spec & on adapter) and canon task CLI', () => {
   test('bugfix on spec: E707 when base passes, E708 when HEAD fails, and finish cleans up with trailers', () => {
     const dir = createTempGitRepo({
       'canon.toml': '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n\n[verification]\nfc_runs = 10\nfc_max_steps = 6\n',
-      'specs/gate.canon': `canon 0.6
+      'specs/gate.canon': `canon 0.8
 
 area gate
   owns code "src/gate/"
@@ -159,7 +159,7 @@ task bugfix "Reset approval on push" {
   });
 
   test('bugfix on adapter("...") uses cached detached worktree to verify red-to-green & E707', () => {
-    const adapterSpec = `canon 0.6
+    const adapterSpec = `canon 0.8
 
 area counter
   owns code "src/counter/"
@@ -242,7 +242,7 @@ task bugfix "Fix adapter inc" {
   test('refactor mode enforces zero semantic spec diff (E704)', () => {
     const dir = createTempGitRepo({
       'canon.toml': '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\n',
-      'specs/calc.canon': 'canon 0.6\narea calc\nowns code "src/calc/"\nrule dbl(x: Int) -> Int because "Dbl." = x + x\n',
+      'specs/calc.canon': 'canon 0.8\narea calc\nowns code "src/calc/"\nrule dbl(x: Int) -> Int because "Dbl." = x + x\n',
       'src/calc/index.ts': 'export function dbl(x: number): number { return x + x; }\n',
     });
     try {
@@ -251,7 +251,7 @@ task bugfix "Fix adapter inc" {
       writeFileSync(join(dir, 'src/calc/index.ts'), 'export function dbl(x: number): number { return x * 2; }\n', 'utf8');
       expect(runCli(dir, ['task', 'verify']).status).toBe(0);
 
-      writeFileSync(join(dir, 'specs/calc.canon'), 'canon 0.6\narea calc\nowns code "src/calc/"\nrule dbl(x: Int) -> Int because "Dbl." = x * 3\n', 'utf8');
+      writeFileSync(join(dir, 'specs/calc.canon'), 'canon 0.8\narea calc\nowns code "src/calc/"\nrule dbl(x: Int) -> Int because "Dbl." = x * 3\n', 'utf8');
       const badRef = runCli(dir, ['task', 'verify', '--json']);
       expect(badRef.status).toBe(1);
       expect((JSON.parse(badRef.stdout) as { code: string }[]).some((d) => d.code === 'E704')).toBe(true);
@@ -266,7 +266,7 @@ describe('Phase 8E — Hoogle Reuse Brief, must_reuse Call-Graph & IR/TS Anti-Du
     const dir = createTempGitRepo({
       'tsconfig.json': JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true } }),
       'canon.toml': '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n\n[targets.typescript]\ntsconfig = "tsconfig.json"\n',
-      'specs/shared.canon': `canon 0.6
+      'specs/shared.canon': `canon 0.8
 
 area shared
   owns code "src/shared/"
@@ -303,7 +303,7 @@ export function checkDomainPolicy(item: DomainItem): boolean {
   return item.kind === 'alpha' && score > 0;
 }
 `,
-      'specs/app.canon': `canon 0.6
+      'specs/app.canon': `canon 0.8
 
 area app
   owns code "src/app/"
@@ -343,7 +343,7 @@ task feature "Add app rule and handler" {
       expect(ctxRes.stdout).toContain('import { checkDomainPolicy } from "../src/shared/policy.ts"');
 
       // 2. Dead import + comment does NOT satisfy must_reuse -> E706; IR duplicate -> E709; TS duplicate -> E709
-      writeFileSync(join(dir, 'specs/app.canon'), `canon 0.6
+      writeFileSync(join(dir, 'specs/app.canon'), `canon 0.8
 
 area app
   owns code "src/app/"
@@ -401,7 +401,7 @@ task feature "Add app rule and handler" {
   }
   verify { areas: [app] }
 }`, 'utf8');
-      writeFileSync(join(dir, 'specs/app.canon'), `canon 0.6
+      writeFileSync(join(dir, 'specs/app.canon'), `canon 0.8
 
 area app
   owns code "src/app/"
@@ -453,14 +453,14 @@ task feature "Add app rule and handler with allowlist" {
   test('bugfix binds fn + cross-area use repro runs live TS against HEAD and cached base worktree', () => {
     const dir = createTempGitRepo({
       'canon.toml': '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n\n[verification]\nfc_runs = 5\nfc_max_steps = 4\n',
-      'specs/shared.canon': `canon 0.6
+      'specs/shared.canon': `canon 0.8
 
 area shared
   owns code "src/shared/"
 
 enum RetryKind = ms | none_kind
 `,
-      'specs/models.canon': `canon 0.6
+      'specs/models.canon': `canon 0.8
 
 area models
   owns code "src/models/"
@@ -482,7 +482,7 @@ example "valid null header"
     try {
       mkdirSync(join(dir, '.canon'), { recursive: true });
       // Wire cross-area `use shared::RetryKind` + add repro example on HEAD while bug still exists in TS -> E708
-      const wiredSpec = `canon 0.6
+      const wiredSpec = `canon 0.8
 
 area models
   owns code "src/models/"

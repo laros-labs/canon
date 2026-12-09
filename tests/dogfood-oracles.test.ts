@@ -110,12 +110,12 @@ afterAll(() => {
 
 describe('Self-dogfooding Canon specs: generated TS oracles & differential parity', () => {
   test('canon_core: source headers, finite diagnostics, and emitted paths agree with the compiler', () => {
-    for (const [keyword, rawMajor, rawMinor] of [['canon', '0', '6'], ['canon', '0', '06'], ['spec', '0', '6']] as const) {
+    for (const [keyword, rawMajor, rawMinor] of [['canon', '0', '8'], ['canon', '0', '6'], ['canon', '0', '08'], ['spec', '0', '8']] as const) {
       const { diagnostics } = parse(`${keyword} ${rawMajor}.${rawMinor}\narea sample\n`, 'sample.canon');
       expect(coreMod.supported_header(keyword, rawMajor, rawMinor)).toBe(!diagnostics.some((d) => d.code === 'E103'));
     }
 
-    const invalid = parse(`canon 0.6
+    const invalid = parse(`canon 0.8
 area sample
 enum Flag = on_flag | off_flag partition Groups { First = on_flag, Second = on_flag }
 grid pick_flag(flag: Bool) -> Bool because "This fixture leaves one input uncovered." {
@@ -217,7 +217,7 @@ grid pick_flag(flag: Bool) -> Bool because "This fixture leaves one input uncove
         [
           {
             file: 'app.canon',
-            ast: parse('canon 0.6\narea app\n  imports only missing_area\n', 'app.canon').ast!,
+            ast: parse('canon 0.8\narea app\n  imports only missing_area\n', 'app.canon').ast!,
           },
         ],
         { strictImportsOnly: strictMode },
@@ -231,7 +231,7 @@ grid pick_flag(flag: Bool) -> Bool because "This fixture leaves one input uncove
     const selfRes = checkProgram([
       {
         file: 'app.canon',
-        ast: parse('canon 0.6\narea app\n  imports only app\n', 'app.canon').ast!,
+        ast: parse('canon 0.8\narea app\n  imports only app\n', 'app.canon').ast!,
       },
     ]);
     expect(coreMod.imports_only_policy(false, 'self_area')).toBe('reject_self_e504');
@@ -292,7 +292,7 @@ grid pick_flag(flag: Bool) -> Bool because "This fixture leaves one input uncove
   test('canon_cli: semantic diff reports shared flips and new wildcard absorptions', () => {
     const program = (extraVariant: boolean, primaryOutcome: boolean) => {
       const fallbacks = extraVariant ? ['secondary', 'added_route'] : ['secondary'];
-      const parsed = parse(`canon 0.6
+      const parsed = parse(`canon 0.8
 area sample
 enum Route = primary | ${fallbacks.join(' | ')}
 grid allow(route: Route) -> Bool because "The decision covers each route explicitly." {
@@ -321,7 +321,7 @@ grid fallback(route: Route) -> Bool because "The wildcard handles future routes.
 
   test('canon_targets: schema binding and added code surface agree with TypeScript analysis', () => {
     const file = 'specs/sample.canon';
-    const parsed = parse(`canon 0.6
+    const parsed = parse(`canon 0.8
 area sample
   binds schema Status = "../src/sample-schema.ts"::StatusSchema
 enum Status = pending | finished
@@ -367,8 +367,8 @@ enum Status = pending | finished
     expect(targetsMod.hygiene_line_budget('source_file', true, true)).toBe('file_too_long_w514');
 
     // Differential check against real tsTargetPlugin
-    const aSpec = parse('canon 0.6\narea a\n  owns code "src/a/"\n', 'a.canon').ast!;
-    const bSpec = parse('canon 0.6\narea b\n  owns code "src/b/"\n', 'b.canon').ast!;
+    const aSpec = parse('canon 0.8\narea a\n  owns code "src/a/"\n', 'a.canon').ast!;
+    const bSpec = parse('canon 0.8\narea b\n  owns code "src/b/"\n', 'b.canon').ast!;
     const prog = checkProgram([
       { file: 'a.canon', ast: aSpec },
       { file: 'b.canon', ast: bSpec },
@@ -413,7 +413,7 @@ enum Status = pending | finished
 
   test('canon_cli: fmt validation, writes, and governance/target triggers match live CLI', () => {
     // 1. Differential checks for should_run_target_analysis & governance_entry_verdict
-    const plainAst = parse('canon 0.6\narea plain\n', 'plain.canon').ast!;
+    const plainAst = parse('canon 0.8\narea plain\n', 'plain.canon').ast!;
     const plainProg = checkProgram([{ file: 'plain.canon', ast: plainAst }]).program;
     expect(cliMod.should_run_target_analysis(false, false)).toBe(shouldRunTargetAnalysis(false, plainProg));
     expect(cliMod.should_run_target_analysis(true, false)).toBe(shouldRunTargetAnalysis(true, plainProg));
@@ -471,10 +471,10 @@ enum Status = pending | finished
         const files = statuses.map((status, index) => {
           const area = `sample_${index}`;
           const filename = `${area}.canon`;
-          const formatted = `canon 0.6\n\narea ${area}\n`;
+          const formatted = `canon 0.8\n\narea ${area}\n`;
           const original = status === 'valid_clean'
             ? formatted
-            : `canon 0.6\narea ${area}\n${status === 'syntax_error' ? 'rule' : ''}\n`;
+            : `canon 0.8\narea ${area}\n${status === 'syntax_error' ? 'rule' : ''}\n`;
           writeFileSync(join(fmtDir, filename), original);
           return { filename, formatted, original };
         });
@@ -537,7 +537,7 @@ enum Status = pending | finished
     expect(targetsMod.prefers_first_owner(26n, 'exact_file_pat', 26n, 'glob_pat')).toBe(true);
 
     // 2. W414 statement ?("...") holes under --draft vs E305/E401 blocking in strict mode
-    const gapSrc = `canon 0.6
+    const gapSrc = `canon 0.8
 
 area draft_gap
 

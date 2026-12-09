@@ -101,7 +101,7 @@ describe('Phase 7 (7B & 7F): SpecAdapter Handles, Stateful Runner, Queries, W406
       mkdirSync(join(dir, 'specs'), { recursive: true });
       mkdirSync(join(dir, 'src'), { recursive: true });
 
-      const specSrc = `canon 0.6
+      const specSrc = `canon 0.8
 
 area alloc
   binds adapter good = "../src/adapters.ts"::goodAdapter

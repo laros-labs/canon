@@ -95,7 +95,7 @@ export interface CanonConfig {
 
 export const DEFAULT_CANON_CONFIG: CanonConfig = {
   project: {
-    spec_version: '0.6',
+    spec_version: '0.8',
     specs_dir: 'specs',
     gen_dir: 'tests/.canon-gen',
     target: 'typescript',

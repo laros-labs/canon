@@ -1,4 +1,4 @@
-canon 0.6
+canon 0.8
 
 area canon_cli
   owns code "src/cli/"

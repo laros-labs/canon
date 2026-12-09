@@ -62,7 +62,7 @@ afterAll(() => {
 
 describe('Phase 7 regressions reported before laros dogfooding', () => {
   test('Bug #1: destroy -> recreate targets entity handles beyond bound in canon test', async () => {
-    const spec = `canon 0.6
+    const spec = `canon 0.8
 area pool_churn
 entity Hold bound 2 {
   var inspected: Bool
@@ -142,7 +142,7 @@ action inspect_hold(h: Hold) -> Bool
   });
 
   test('Bug #2: $createImportedStates solves dep assumes and handles 2-hop transitive reads', async () => {
-    const tenancySpec = `canon 0.6
+    const tenancySpec = `canon 0.8
 area tenancy
 enum Tier = free | pro
 atom Tenant bound 2 {
@@ -164,7 +164,7 @@ action create_vault(t: Tenant) -> Vault
   return v
 }
 `;
-    const dataSpec = `canon 0.6
+    const dataSpec = `canon 0.8
 area data
   imports only tenancy
   reads tenancy
@@ -183,7 +183,7 @@ action create_dataset(v: Vault) -> Dataset
   return d
 }
 `;
-    const egressSpec = `canon 0.6
+    const egressSpec = `canon 0.8
 area egress
   imports only data
   reads data
@@ -248,7 +248,7 @@ action emit_egress(d_opt: Option<Dataset>) -> Bool
     mkdirSync(join(ws, 'specs'), { recursive: true });
     writeFileSync(
       join(ws, 'canon.toml'),
-      `[project]\nspec_version = "0.6"\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n\n[verification]\nfc_runs = 6\nfc_max_steps = 5\n`,
+      `[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n\n[verification]\nfc_runs = 6\nfc_max_steps = 5\n`,
       'utf8',
     );
     writeFileSync(
@@ -275,7 +275,7 @@ export const widgetAdapter: SpecAdapter<{ count: number; seq: number }, unknown,
     );
     writeFileSync(
       join(ws, 'specs/widget.canon'),
-      `canon 0.6
+      `canon 0.8
 
 area widget
   binds adapter widget_adapter = "../widget-adapter.ts"::widgetAdapter
@@ -304,7 +304,7 @@ action add_widget() -> Int
   }, 20_000);
 
   test('Bug #4: twin-runner permits distinct legal choose picks while flagging illegal picks', async () => {
-    const spec = `canon 0.6
+    const spec = `canon 0.8
 area twin_choose
 type Slot = Int where self >= 0 and self <= 1
 enum Err = full
@@ -431,7 +431,7 @@ action release(l: Lease)
   });
 
   test('Bug #5: witness-replay auto-bumps nextEntityIds past pre-hydrated handles', async () => {
-    const spec = `canon 0.6
+    const spec = `canon 0.8
 area witness_ids
 entity Hold bound 4 {
   var note: String

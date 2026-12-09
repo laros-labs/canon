@@ -27,7 +27,7 @@ export function parseVersionHeader(p: ParserCursor): SpecFile['version'] | null 
     p.errorAt(
       'E103',
       tok.span,
-      `Expected version header "canon 0.6", got ${p.describeToken(tok)}.`,
+      `Expected version header "canon 0.8", got ${p.describeToken(tok)}.`,
     );
     if (tok.kind === 'ident' && tok.text === 'spec' && p.peek(1).kind === 'int') {
       p.advance();
@@ -41,11 +41,11 @@ export function parseVersionHeader(p: ParserCursor): SpecFile['version'] | null 
   p.expectPunct('.');
   const minor = p.expectInt();
   const span = makeSpan(start, minor.span.end);
-  if (major.raw !== '0' || minor.raw !== '6') {
+  if (major.raw !== '0' || minor.raw !== '8') {
     p.errorAt(
       'E103',
       span,
-      `Unsupported spec version ${major.raw}.${minor.raw}; expected canon 0.6.`,
+      `Unsupported spec version ${major.raw}.${minor.raw}; expected canon 0.8.`,
     );
   }
   return { major: major.value, minor: minor.value, span };

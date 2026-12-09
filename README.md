@@ -1,21 +1,105 @@
-# @laros/canon
+# Canon
 
-[GitHub](https://github.com/laros-labs/canon) · [npm](https://www.npmjs.com/package/@laros/canon) · [Language Specification](https://github.com/laros-labs/canon/blob/main/DESIGN.md)
+**by [Laros Systems](https://laros.systems)** · [GitHub](https://github.com/laros-labs/canon) · [npm (`@laros/canon`)](https://www.npmjs.com/package/@laros/canon) · [Language Spec](https://github.com/laros-labs/canon/blob/main/docs/SPECIFICATION.md) · [Architecture](https://github.com/laros-labs/canon/blob/main/docs/ARCHITECTURE.md) · [Roadmap](https://github.com/laros-labs/canon/blob/main/docs/ROADMAP.md)
 
-`@laros-labs/canon` (`@laros/canon` on npm) is a typed, executable specification language and verification toolchain for human-and-agent software engineering.
+[![npm version](https://img.shields.io/npm/v/@laros/canon?style=flat-square&color=18181b)](https://www.npmjs.com/package/@laros/canon)
+[![License: MIT](https://img.shields.io/badge/license-MIT-18181b?style=flat-square)](https://github.com/laros-labs/canon/blob/main/LICENSE)
+[![Node >= 22](https://img.shields.io/badge/node-%3E%3D22.0.0-18181b?style=flat-square)](https://nodejs.org)
+[![Targets](https://img.shields.io/badge/targets-TypeScript%20%7C%20Python%203.12%2B-18181b?style=flat-square)](#bind-to-live-typescript-or-python)
 
-Prose specifications drift from code and hide missing cases behind ambiguous English. Hand-written tests check individual paths without proving that a decision table covers every combination or that state transitions preserve domain invariants. In `@laros-labs/canon`, `.canon` files are the single authored source of truth: the compiler verifies exhaustiveness, disjointness, area boundaries, and concrete examples at check time, then emits executable **TypeScript** ([`fast-check`](https://fast-check.dev/), Zod/Standard Schema, `ts.TypeChecker` boundaries) or **Python 3.12+** ([`hypothesis`](https://hypothesis.readthedocs.io/), Pydantic v2, stdlib `ast` boundaries) oracles — or feeds custom target-language emitters.
+<blockquote style="font-family: 'Times New Roman', Times, Georgia, serif;">
+  <b>canon</b> <i>(/ˈkænən/, n.)</i> — From Ancient Greek <i>κανών</i> (<i>kanṓn</i>, “a builder’s straight measuring rod”), via Latin <i>canon</i> (“an authoritative rule or standard”); root of <i>canonical</i>: the single, unambiguous form against which every implementation is measured.
+</blockquote>
+
+**Typed, executable specifications for TypeScript and Python.**
+
+Write domain rules, total decision tables, state machines, and invariants once in `.canon`. Canon proves every case is covered at compile time, enforces module and enum boundaries across your codebase, emits standalone **TypeScript** (`fast-check` + Zod) and **Python 3.12+** (`hypothesis` + Pydantic) test oracles, and locks coding agents inside scoped task contracts.
 
 ```sh
 npm install -D @laros/canon
 ```
 
-## Quick example: pull-request merge gate
+---
 
-Here is a runnable GitHub-style branch-protection specification in [`examples/merge_gate.canon`](https://github.com/laros-labs/canon/blob/main/examples/merge_gate.canon) — combining a total decision `grid` with stateful pull-request transitions, a reachability `law`, and a compile-time `example` (`canon 0.6` is the specification dialect version header):
+## The 10-second example
+
+In `refund_policy.canon`, every combination of inputs must be accounted for and disjoint:
 
 ```canon
-canon 0.6
+canon 0.8
+
+area refund_policy
+
+enum Plan = free | pro | enterprise
+
+enum AccountHealth = good | flagged
+
+enum RefundDecision = instant_refund | manual_review | deny
+
+grid decide_refund(plan: Plan, health: AccountHealth) -> RefundDecision
+  because "Paid accounts in good standing refund automatically; flagged paid accounts go to manual review."
+{
+  | plan       | health  | => decision       |
+  | free       | _       | => deny           |
+  | pro        | good    | => instant_refund |
+  | pro        | flagged | => manual_review  |
+  | enterprise | good    | => instant_refund |
+  | enterprise | flagged | => manual_review  |
+}
+```
+
+The moment an engineer or coding agent adds an enum variant or deletes a case without updating the policy, `canon check` fails at compile time (`E302` / `E303` / `E304`) with the exact uncovered tuple:
+
+```text
+refund_policy.canon:11:6: error E302: Grid "decide_refund" does not cover all domain combinations; missing: (plan = enterprise, health = flagged).
+  11 | grid decide_refund(plan: Plan, health: AccountHealth) -> RefundDecision
+     |      ^^^^^^^^^^^^^
+```
+
+---
+
+## Real-world proof: 4 bugs found in Python's `limits` in < 2s
+
+Pointing `@laros/canon/targets/python` at [`alisaifee/limits`](https://github.com/alisaifee/limits) (the rate-limiting engine behind `Flask-Limiter` and `slowapi`) with three ~60-line specs immediately uncovered **4 unreported bugs** across all three rate-limiting strategies and shrunk multi-step fuzz traces down to minimal counterexamples:
+
+```text
+specs/fixed_window.canon:4:3: error E506: Run 2 step 2: Adapter 'memory' outcome mismatch on 'check_test':
+  expected {'action': 'check_test', 'result': True}, got {'action': 'check_test', 'result': False}.
+  (witness=[{'action': 'hit', 'args': {'cost': 6}}, {'action': 'check_test', 'args': {'cost': 2}}])
+
+specs/moving_window.canon:4:3: error E506: Run 5 step 10: Adapter 'memory' outcome mismatch on 'stats':
+  expected {'action': 'stats', 'result': {'remaining': 4, 'reset_in_nonneg': True}},
+  got {'action': 'stats', 'result': {'remaining': 4, 'reset_in_nonneg': False}}.
+  (witness=[{'action': 'hit', 'args': {'cost': 2}}, {'action': 'advance_clock', 'args': {'dt_ms': 1723}}, {'action': 'stats', 'args': {}}])
+```
+
+- **Why unit tests missed it:** Upstream's `test_fixed_window_multiple_cost` asserted `assert not limiter.hit(limit, "k2", cost=6)` and stopped one line short — missing that rejected `cost > 1` hits unconditionally call `incr()` and silently drain the caller's quota across Memory, Redis, Memcached, and MongoDB.
+- **Why moving-window tests missed it:** After a window expires idle, `events[oldest - 1]` wraps to `events[-1]` in Python and returns a `reset_time` in the past; at the exact reset boundary, `test()` returns `True` while `hit()` returns `False`.
+
+[Read the full `limits` case study & standalone Python reproductions →](https://github.com/laros-labs/canon/blob/main/docs/case-studies/python-limits.md)
+
+---
+
+## Why Canon?
+
+| Capability | Prose Specs / PRDs | Unit Tests | TLA+ / Alloy | Canon |
+| :--- | :--- | :--- | :--- | :--- |
+| **Decision completeness** | Ambiguous English gaps | Sampled paths only | Proven on abstract model | **Symbolic Maranget `E302`/`E303`/`E304` with exact witnesses** |
+| **Bound to real code** | Drifts within days | Imports target code | Disconnected model | **`binds schema` (Zod/Pydantic), `binds fn`, & `SpecAdapter`** |
+| **Stateful sequence fuzzing** | None | Hand-written scenarios | Bounded state exploration | **Generated `fast-check` (TS) & `hypothesis` (Python) oracles + trace shrinking** |
+| **Architecture & hygiene** | Conventions only | ESLint / Ruff | None | **`owns code`, `owns enum`, import/call firewalls (`E504`–`E513`), AST clones (`W515`)** |
+| **Coding-agent guardrails** | Prompting & hope | Agents can weaken tests | None | **`.canon/task.canon` scope locks + `canon hook pre-tool` (`E704`–`E709`)** |
+
+---
+
+## Examples
+
+### 1. Stateful workflows, partitions, and temporal laws
+
+Here is [`examples/merge_gate.canon`](https://github.com/laros-labs/canon/blob/main/examples/merge_gate.canon) — combining finite partitions, a total decision `grid`, stateful pull-request transitions, a reachability `law`, and a compile-time `example`:
+
+```canon
+canon 0.8
 
 area merge_gate
 
@@ -127,7 +211,7 @@ example "new commit after approval blocks merge until re-approved"
 }
 ```
 
-Check formatting, types, decision coverage, reachability, and inline examples, then emit executable TypeScript and Python oracles:
+Format, verify, and emit both TypeScript and Python executable oracles in one command:
 
 ```sh
 npx canon fmt --check examples/merge_gate.canon
@@ -135,65 +219,49 @@ npx canon check examples/merge_gate.canon
 npx canon codegen --target ts --target python --out-dir ./generated examples/merge_gate.canon
 ```
 
-If someone removes a row from `merge_decision` or adds an overlapping pattern, `canon check` fails immediately (`E302` / `E303`) and prints the exact `(ChecksState, ReviewState)` combination left uncovered or ambiguous:
+See [`examples/payments.canon`](https://github.com/laros-labs/canon/blob/main/examples/payments.canon) and [`examples/routing.canon`](https://github.com/laros-labs/canon/blob/main/examples/routing.canon) for idempotent authorization holds, lattice priority rules, and multi-state hyperproperties.
 
-```text
-examples/merge_gate.canon:27:6: error E302: Grid "merge_decision" does not cover all domain combinations; missing: (checks = failing, review = _).
-  27 | grid merge_decision(checks: ChecksState, review: ReviewState) -> Result<Unit, MergeRefusal>
-     |      ^^^^^^^^^^^^^^
+### 2. Bind to live TypeScript or Python
+
+Specs are not standalone documentation — attach ownership, Zod/Pydantic schemas, pure functions, and differential `SpecAdapter` harnesses directly to your implementation:
+
+```canon
+-- Bind a Canon area to Python (Pydantic + SpecAdapter) or TypeScript (Zod + SpecAdapter):
+area billing
+  owns code "src/billing/"
+  owns enum BillingTier
+  binds schema Invoice = "../src/billing/models.py"::InvoiceModel
+  binds fn calc_fee(cents: Int) -> Int = "../src/billing/fees.py"::calc_fee
+  binds adapter memory = "../tests/billing_adapter.py"::BillingAdapter
 ```
 
-## What `@laros-labs/canon` checks and generates
+In Python (`target = "python"` in `canon.toml`), Canon inspects your Pydantic models and imports via Python's stdlib `ast` during `canon check`, then drives your live `SpecAdapter` with `hypothesis` during `canon test`:
 
-| Capability | What the compiler enforces |
-| --- | --- |
-| **Algebraic & refined types** | Finite `lattice` orderings, `enum` declarations with `subset` and exhaustive/disjoint `partition` checks (`E206`, `E207`), `record`s, tagged unions, tuples, generic/recursive types, `Timestamp`/`Duration`/`opaque`, inline subsets (`Method in {get, head}`), bounded `Int`/`String`/`List` constraints, and `where` predicate refinements over `self`. |
-| **Decision grids & rules** | Symbolic Maranget + finite decision verification across `grid`, `rule`, and `match`: flags missing domain cases (`E302`), overlapping unordered `when` clauses (`E303`), and dead clauses or grid rows (`E304`) with concrete witness inputs. Supports `?("...")` open-question holes in `--draft` mode (`E305` otherwise). |
-| **Area boundaries, purity & repo hygiene** | Enforces `PascalCase` types and `snake_case` callables/fields (`E108`), `because "..." ["decision_id"]` rationale/provenance strings (`E217`), `imports only` & read-only `reads` cross-area visibility (`E504`), `owns enum` foreign branching (`E505`), `[boundaries]` (`siblings_isolated`, `only_in`, `banned_calls`), `[hygiene]` line caps (`W514`) & AST skeleton clones (`W515`), immutable `static` entity fields (`E211`), cross-area mutation bans (`E216`), non-recursive rule graphs (`E210`), and pure vs state-reading contexts (`E212`). |
-| **Stateful semantics & examples** | Bounded `atom` (`assume` solver) and `entity` pools (`create`, `create_each`, `destroy`, `choose`, `instances(T)`, `live(x)`), `state` singletons, `query`/`check`/`effect` helpers, `requires` preconditions, transactional `refuse when` rollbacks, dangling-handle and refinement checks (`E407`), compile-time `example` execution (`E401`, `E402`), and bounded BFS dead-action detection (`E405`). |
-| **TS & Python oracles + live `canon test`** | Emits strict TypeScript (`<area>.oracle.gen.ts` with `fast-check`, `<gen_dir>/canon-binds.gen.ts`) or Python 3.12+ (`<area>_oracle_gen.py` with `hypothesis`) executables containing rule/grid/query functions, `create_initial_state`/`createInitialState`, `step_action`/`stepAction`, and `[reachable]`/`[pure]`/`[any]` laws; `canon test` verifies bound schemas (Zod/Standard Schema or Pydantic/`Enum`), functions, `SpecAdapter`s with shrunk witnesses, twin adapters, concurrency linearizability, and JSON witnesses. |
-| **Task contracts & live firewall (`v0.8`)** | Enforces `.canon/task.canon` contracts (`bugfix` \| `feature` \| `refactor`) across `canon task` and `canon hook pre-tool`: symbol-level `scope.allow_spec` & `scope.allow_code` (`E704`), anti-weakening & promoted `W307` (`E705`), Hoogle reuse briefs & `must_reuse` (`E706`), red-to-green `repro` (`on spec` / `on binds` / `on adapter`, `E707`/`E708`), anti-reimplementation (`E709`/`W515`), and scoped `E305` enforcement inside modified/added symbols even in `--draft` mode. |
-| **Pluggable target emitters** | Built-in targets `@laros/canon/targets/ts` (`ts`) and `@laros/canon/targets/python` (`python`), plus custom `CanonEmitter` modules loaded via API or `--emitter <module>` for any language (Rust, Go, SQL) from the checked `ProgramEnv`. |
+```python
+from pydantic import BaseModel
 
-See [`examples/payments.canon`](https://github.com/laros-labs/canon/blob/main/examples/payments.canon) and [`examples/routing.canon`](https://github.com/laros-labs/canon/blob/main/examples/routing.canon) for additional complete specifications covering idempotent authorization holds, pool scheduling priority rules, `[any]` multi-state laws, and text-perturbation sweeps.
+class InvoiceModel(BaseModel):
+    amount_cents: int
+    tier: str
 
-### Catching real bugs with `canon test`
+class BillingAdapter:
+    def init(self, _atoms, _handles):
+        return create_billing_service()
 
-Running differential `SpecAdapter` tests in `target = "python"` against a real production rate-limiting library (`alisaifee/limits`, backing `Flask-Limiter` and `slowapi`) immediately flagged four unreported bugs — automatically shrinking multi-step fuzz runs to minimal 2-to-3-call counterexamples such as a rejected `FixedWindowRateLimiter.hit(cost > 1)` draining quota:
-
-```text
-specs/fixed_window.canon:4:3: error E506: Run 2 step 2: Adapter 'memory' outcome mismatch on 'check_test': expected {'action': 'check_test', 'result': True}, got {'action': 'check_test', 'result': False}. (witness=[{'action': 'hit', 'args': {'cost': 6}}, {'action': 'check_test', 'args': {'cost': 2}}])
-specs/moving_window.canon:4:3: error E506: Run 5 step 10: Adapter 'memory' outcome mismatch on 'stats': expected {'action': 'stats', 'result': {'remaining': 4, 'reset_in_nonneg': True}}, got {'action': 'stats', 'result': {'remaining': 4, 'reset_in_nonneg': False}}. (witness=[{'action': 'hit', 'args': {'cost': 2}}, {'action': 'advance_clock', 'args': {'dt_ms': 1723}}, {'action': 'stats', 'args': {}}])
+    def step(self, service, call, _handles):
+        if call["action"] == "charge":
+            return {"action": "charge", "result": service.charge(call["args"]["amount"])}
+        raise ValueError(f"Unknown action: {call['action']}")
 ```
 
-## CLI usage
-
-```text
-canon check [--json] [--draft] [--config <path>] [<files...>]
-canon test [--json] [--draft] [--area <name>]... [--adapter <id>]... [--all] [--runs <n>] [--seed <n>] [--concurrency] [--replay-witnesses <dir>] [--config <path>] [<files...>]
-canon task <init|status|context|verify|finish> [--json] [--draft] [--all] [--task <path>] [--config <path>]
-canon fmt [--check] [--config <path>] [<files...>]
-canon codegen [--config <path>] [--out-dir <dir>] [--target <id>]... [--emitter <module>]... [--list-targets] [--draft] [<files...>]
-canon diff [<base_ref>] [--json] [--strict] [--config <path>]
-canon hook pre-tool [--config <path>] [--decision <id>]
-canon --version
+```sh
+npx canon check   # enforces E501/E502 schema parity, E504-E513 boundaries, W514/W515 hygiene
+npx canon test    # emits TS or Python oracles, fuzzes laws + SpecAdapter, shrinks counterexamples
 ```
 
-- **`canon check`** parses, resolves cross-area imports, typechecks, verifies decision completeness and disjointness, runs bounded dead-action checks, executes every `example` block, runs target-plugin boundary and hygiene rules (`[boundaries]`, `[hygiene]`, `owns code`, `owns enum`), checks `binds` TypeScript or Python signatures, and optionally pipes to `[governance].verify_cmd`. When `<files...>` is omitted, it discovers `.canon` files under `project.specs_dir` (default `specs`); single-file runs under `canon.toml` automatically load transitive `use`/`reads` dependencies. Pass `--config <path>` to select an explicit `canon.toml`, `--draft` to allow `?("open question")` outcomes, or `--json` for machine-readable diagnostics (`{ code, severity, area, file, span, message, because?, hint? }`).
-- **`canon test`** runs `canon check`, emits TypeScript (`<area>.oracle.gen.ts`, `<gen_dir>/canon-binds.gen.ts`) or Python (`<area>_oracle_gen.py`) oracles into `project.gen_dir`, and executes runtime conformance against bound `binds schema`, `binds fn`, and `SpecAdapter` implementations (scoping to matching areas when `--adapter <id>` is passed unless `--all` is given, deterministic `--seed` defaulting to `verification.fc_seed` or `42`, plus `--area`, `--concurrency`, and `--replay-witnesses <dir>`).
-- **`canon task`** manages `.canon/task.canon` contracts (`init` scaffolds `.canon/task.canon`; `status` inspects diffs/gates; `context` prints a focused type-directed Hoogle Reuse Brief or `--all` for every verified area; `verify` runs scope, anti-weakening, `must_reuse`, `E709` anti-reimplementation, red-to-green `repro`, `canon check`, and `canon test` across `verify.areas`; `finish` verifies, removes `.canon/task.canon`, and prints `Canon-Task:` commit trailers). Pass `canon task --help` to print the full `.canon/task.canon` reference template. Under `--draft` or `verify { draft: true }`, `?` holes in untouched declarations are ignored while holes inside modified/scoped symbols still fail with `E305` (unless `verify { allow_holes: true }` is set), and non-error warnings outside task-relevant areas (such as unrelated `W411`s) are filtered.
-- **`canon fmt`** formats `.canon` files canonically (2-space indentation, aligned `grid` pipe columns, sorted imports, normalized `because` decision tags, preserved comments) and validates every input file in memory before writing to disk. When `<files...>` is omitted, it auto-discovers `.canon` files under `project.specs_dir` (respecting `--config <path>`). Pass `--check` in CI to exit `1` on unformatted files.
-- **`canon codegen`** runs verification and emits target files into `--out-dir` (default `.`, or auto-discovers `project.specs_dir` when `<files...>` is omitted; pass `--draft` when emitting from specs with `?` holes). Built-in targets `ts` (aliases `typescript`, `ts-oracle`) and `python` (aliases `py`, `py-oracle`) emit `<area>.oracle.gen.ts` + `<gen_dir>/canon-binds.gen.ts` and `<area>_oracle_gen.py` respectively. Load external emitters with `--emitter ./my-emitter.mjs`, inspect registered targets with `--list-targets`, and pass `--config <path>` to use a custom `canon.toml`.
-- **`canon diff`** compares `<base_ref>` (default `origin/main`) against the working tree at the checked AST and expanded finite-grid level (`changed_symbols`, `grid_flips`, `old_decisions`/`new_decisions`, `wildcard_absorptions`, and target `code_surface`). Changes to area header clauses and `use` imports appear as `area_header` entries in `changed_symbols`. Pass `--json` for structured output, `--config <path>` for a custom manifest, and `--strict` to fail with exit `1` on parse/type errors, missing decision citations (when `governance.require_decisions` is enabled), or `[governance].verify_cmd` rejections (`E701`).
-- **`canon hook pre-tool`** reads agent `PreToolUse` JSON on stdin (`Edit`/`Write`/`Bash`) and exits `2` with a stderr explanation (truncated at `governance.max_hook_output_lines`, default `40`) enforcing read-only spec locks (or live in-memory `scope` / `expect_diff` diffing when `.canon/task.canon` is active) and blocking `git commit --no-verify` / `-n`.
+### 3. Guardrail coding agents with `.canon/task.canon` & `canon hook pre-tool`
 
-Exit codes: `0` on success, `1` on specification/verification/test/strict-diff failures or unformatted files (`fmt --check`), `2` on CLI usage, I/O, syntax errors in `fmt`, or blocked `hook pre-tool` calls, and `3` on unexpected `canon test` runtime crashes.
-
-> **Dependencies, Python & `knip` integration:** `@laros/canon` bundles `fast-check` and its own `typescript@^5.8.0` compiler dependency, so TypeScript 7 (`tsgo`) workspaces can run `@laros/canon` without downgrading their project compiler. Both `canon codegen --target ts` and `canon test` emit `<gen_dir>/canon-binds.gen.ts` re-exporting bound TS endpoints — include that file in your `knip` `entry` array so exports used solely by `.canon` specs stay live. For `target = "python"`, `@laros/canon/targets/python` adds zero npm dependencies and drives your Python `>= 3.12` environment (`hypothesis` and optional `pydantic` for `binds schema`) discovered via `[targets.python].python`, `CANON_PYTHON`, or `.venv`.
-
-### Task contracts (`.canon/task.canon`)
-
-Scaffold one with `canon task init feature "Short title" --area <name> --draft`, or inspect `canon task --help`:
+Scaffold a contract before delegating to a coding agent (`canon task init feature "Short title" --area <name> --draft`):
 
 ```canon
 canon task 0.8
@@ -231,22 +299,49 @@ task bugfix "Close filing edge cases" {
 }
 ```
 
-### Project manifest (`canon.toml`)
+- **`canon task context`** prints a type-directed Hoogle Reuse Brief listing existing callables and domain helpers before the agent writes duplicate code.
+- **`canon hook pre-tool`** intercepts `Edit`/`Write`/`Bash` calls in real time (exiting `2`), blocking edits outside `scope`, `.canon` law/example weakening (`E705`), wildcard swallowing (`W307`), and `git commit --no-verify`.
+- **`canon task verify`** checks red-to-green `repro` traces across `base` vs `HEAD` (`E707`/`E708`), `must_reuse` (`E706`), IR/AST anti-reimplementation (`E709`/`W515`), `canon check`, and `canon test`.
+- **`canon task finish`** validates all gates, removes `.canon/task.canon`, and emits `Canon-Task:` commit trailers.
 
-`canon.toml` at the workspace root (or passed via `--config <path>`) configures workspace paths, verification limits, target boundaries, hygiene, and optional governance:
+---
 
-- **`[project]`**: `spec_version`, `specs_dir` (`"specs"`), `gen_dir` (`"tests/.canon-gen"`), `target` (`"typescript"` \| `"python"` \| custom id), `locales`.
-- **`[targets.typescript]`**: `tsconfig` (`"tsconfig.json"` or list of paths), `test_runner` (`"bun"` \| `"vitest"` \| `"node"`).
-- **`[targets.python]`**: `python` (path to Python `>= 3.12` executable), `test_runner` (`"pytest"` \| `"unittest"`).
-- **`[code_areas]`**: Maps code-only area names to source folder lists for `imports code` boundary checking.
-- **`[verification]`**: `default_bound`, `alloy_steps`, `alloy_int_bitwidth`, `alloy_jar`, `alloy_solver`, `z3_timeout_ms`, `fc_runs`, `fc_max_steps`, `fc_seed` (default `42`), `max_parallel_slots`, and `[verification.adapters.<name>]`.
-- **`[boundaries]`**: Target-checked import and call rules — `siblings_isolated` (`E511`), `only_in = [{ packages, folders }]` (`E512`), and `banned_calls = [{ folders, patterns }]` (`E513`).
-- **`[hygiene]`**: `max_code_lines`, `max_test_lines`, `test_patterns` (`W514`), `min_clone_nodes`, `clone_allowlist` (`W515`), and `scan_secrets`.
-- **`[governance]`**: Optional plugin seam (`enabled` defaults to `false` when `[governance]` is omitted, or `true` when `[governance]` is present unless `enabled = false`), `require_decisions`, `verify_cmd`, and `max_hook_output_lines` (CLI default `40`).
+## CLI reference
+
+| Command | Purpose |
+| :--- | :--- |
+| `canon check [--json] [--draft] [--config <path>] [<files...>]` | Resolves imports, typechecks, runs Maranget totality/disjointness (`E301`–`E305`), executes `example` blocks, checks TS (`ts.TypeChecker`) or Python (`ast`) boundaries/schemas (`E501`–`E513`, `W514`–`W515`), and optionally pipes to `[governance].verify_cmd`. |
+| `canon test [--json] [--draft] [--area <name>]... [--adapter <id>]... [--runs <n>] [--seed <n>] [--concurrency] [--replay-witnesses <dir>]` | Emits TS (`<area>.oracle.gen.ts` + `<gen_dir>/canon-binds.gen.ts`) or Python (`<area>_oracle_gen.py`) oracles and runs `[pure]`/`[any]`/`[reachable]` laws, `binds schema`/`binds fn`, twin adapters, `--concurrency` linearizability, and shrunk `SpecAdapter` conformance. |
+| `canon task <init\|status\|context\|verify\|finish> [--json] [--draft] [--all] [--task <path>]` | Manages `.canon/task.canon` contracts, reuse briefs, scoped `--draft` hole rules (`E305`), red-to-green `repro`, `E709` clone detection, and commit trailers. Pass `canon task --help` for the full reference. |
+| `canon codegen [--out-dir <dir>] [--target <id>]... [--emitter <module>]... [--list-targets] [--draft] [<files...>]` | Emits target artifacts for built-in `ts` / `python` or custom `--emitter` modules. |
+| `canon fmt [--check] [--config <path>] [<files...>]` | Formats `.canon` files canonically (2-space indent, aligned `grid` pipes, sorted imports, preserved comments); `--check` exits `1` on drift. |
+| `canon diff [<base_ref>] [--json] [--strict] [--config <path>]` | Compares ASTs, expanded grid flips, wildcard absorptions, and TS/Python `code_surface` against `<base_ref>` (default `origin/main`). |
+| `canon hook pre-tool [--config <path>] [--decision <id>]` | Reads `PreToolUse` JSON on stdin (`Edit`/`Write`/`Bash`); exits `2` on scope, spec-lock, or `--no-verify` violations. |
+
+Exit codes: `0` success · `1` check/test/fmt/strict-diff failure · `2` CLI usage, syntax, I/O, or blocked hook · `3` unexpected `canon test` runtime crash.
+
+> **TypeScript & Python packaging:** `@laros/canon` bundles `fast-check` and its own `typescript@^5.8.0` compiler (compatible with TypeScript 7 / `tsgo` workspaces) and emits `<gen_dir>/canon-binds.gen.ts` so `knip` keeps bound TS exports live. For Python (`target = "python"`), `@laros/canon/targets/python` adds zero npm dependencies and uses your external Python `>= 3.12` environment (`hypothesis` and optional `pydantic`) via `[targets.python].python`, `CANON_PYTHON`, or `.venv`.
+
+---
+
+## Configuration (`canon.toml`)
+
+| Section | Keys |
+| :--- | :--- |
+| `[project]` | `spec_version` (`"0.8"`), `specs_dir` (`"specs"`), `gen_dir` (`"tests/.canon-gen"`), `target` (`"typescript"` \| `"python"` \| custom id), `locales` |
+| `[targets.typescript]` | `tsconfig` (`"tsconfig.json"` or array of paths), `test_runner` (`"bun"` \| `"vitest"` \| `"node"`) |
+| `[targets.python]` | `python` (path to Python `>= 3.12` executable), `test_runner` (`"pytest"` \| `"unittest"`) |
+| `[code_areas]` | Map of code-only area names to folder lists for `imports code` checks |
+| `[verification]` | `default_bound`, `fc_runs`, `fc_max_steps`, `fc_seed` (`42`), `max_parallel_slots`, `[verification.adapters.<name>]`, Alloy/Z3 knobs (`v0.9+`) |
+| `[boundaries]` | `siblings_isolated` (`E511`), `only_in = [{ packages, folders }]` (`E512`), `banned_calls = [{ folders, patterns }]` (`E513`) |
+| `[hygiene]` | `max_code_lines`, `max_test_lines`, `test_patterns` (`W514`), `min_clone_nodes`, `clone_allowlist` (`W515`), `scan_secrets` |
+| `[governance]` | `enabled`, `require_decisions`, `verify_cmd`, `max_hook_output_lines` (`40`) |
+
+---
 
 ## Programmatic API
 
-`@laros/canon` ships ES modules and TypeScript declarations for Node.js (`>= 22.0.0`) and Bun. Target compilers live under modular subpath exports (`@laros/canon/targets/ts` and `@laros/canon/targets/python`) so `@laros/canon` core stays target-agnostic.
+`@laros/canon` ships ES modules and TypeScript declarations for Node.js (`>= 22.0.0`) and Bun. Target plugins live under modular subpath exports (`@laros/canon/targets/ts` and `@laros/canon/targets/python`) so `@laros/canon` core stays target-agnostic.
 
 ### Parse, check, format, and emit
 
@@ -256,7 +351,7 @@ import { pythonOracleEmitter } from '@laros/canon/targets/python';
 import { tsOracleEmitter } from '@laros/canon/targets/ts';
 
 const source = `
-canon 0.6
+canon 0.8
 
 area rbac
 
@@ -297,21 +392,18 @@ if (checked.diagnostics.some((d) => d.severity === 'error')) {
 }
 ```
 
-### Write a custom target emitter
-
-Any module exporting `default`, `emitter`, `emitters`, or `registerEmitters(registry)` can be passed to `canon codegen --emitter ./rust-emitter.mjs` or registered programmatically:
+### Custom target emitters & CLI embedding
 
 ```ts
-import {
-  emitProgram,
-  EmitterRegistry,
-  type CanonEmitter,
-} from '@laros/canon';
+import { emitProgram, EmitterRegistry, type CanonEmitter } from '@laros/canon';
+import { main } from '@laros/canon/cli';
+import { pythonTargetPlugin } from '@laros/canon/targets/python';
+import { createDefaultTargetRegistry } from '@laros/canon/targets/ts';
 
 export const rustTypesEmitter: CanonEmitter = {
   id: 'rust-types',
   aliases: ['rs'],
-  description: 'Emit Rust enum stubs from checked canon areas',
+  description: 'Emit Rust enum stubs from checked Canon areas',
   emitArea({ area }) {
     const lines: string[] = [`// Generated from area ${area.areaName}`];
     for (const [name, entry] of area.types) {
@@ -324,28 +416,20 @@ export const rustTypesEmitter: CanonEmitter = {
   },
 };
 
-// Programmatic registration:
-const registry = new EmitterRegistry().register(rustTypesEmitter);
-// emitProgram(checked.program, { registry, targets: ['rust-types'] });
-```
-
-### Invoke the CLI runner or target plugins programmatically
-
-```ts
-import { main } from '@laros/canon/cli';
-import { pythonTargetPlugin } from '@laros/canon/targets/python';
-import { createDefaultTargetRegistry } from '@laros/canon/targets/ts';
-
+const emitters = new EmitterRegistry().register(rustTypesEmitter);
 const targets = createDefaultTargetRegistry().register(pythonTargetPlugin);
 const exitCode = await main(['check', '--json', 'examples/merge_gate.canon']);
 ```
 
-`@laros/canon/targets/ts` exports `tsTargetPlugin`, `tsOracleEmitter`, `createDefaultTargetRegistry`, `analyzeTsBoundaries`, `analyzeTsHygiene`, `analyzeTsCodeSurface`, and `analyzeTsReuse`. `@laros/canon/targets/python` exports `pythonTargetPlugin`, `pythonOracleEmitter`, `createPythonTargetRegistry`, `analyzePythonBoundaries`, `analyzePythonHygiene`, `analyzePythonCodeSurface`, and `analyzePythonReuse`.
+- `@laros/canon/targets/ts`: `tsTargetPlugin`, `tsOracleEmitter`, `createDefaultTargetRegistry`, `analyzeTsBoundaries`, `analyzeTsHygiene`, `analyzeTsCodeSurface`, `analyzeTsReuse`.
+- `@laros/canon/targets/python`: `pythonTargetPlugin`, `pythonOracleEmitter`, `createPythonTargetRegistry`, `analyzePythonBoundaries`, `analyzePythonHygiene`, `analyzePythonCodeSurface`, `analyzePythonReuse`.
 
-## Full language & compiler specification
+---
 
-See [`DESIGN.md`](https://github.com/laros-labs/canon/blob/main/DESIGN.md) for the complete `@laros-labs/canon` (`canon 0.6`) specification, including the project manifest and `E1xx`–`E7xx` diagnostic catalogue (§1), formal EBNF grammar (§3), built-in types, refinements, canonical ordering, and `div`/`mod` arithmetic (§4), name resolution, typechecking, and flow narrowing (§5), operational and action execution semantics (§6), the flagship `payments.canon` specification (§7), and target plugins, `canon diff`, `canon hook`, TS oracle codegen, `SpecAdapter`, and Alloy 6.2.0 backend specifications (§8).
+## Full specification & license
 
-## License
+- [`docs/SPECIFICATION.md`](https://github.com/laros-labs/canon/blob/main/docs/SPECIFICATION.md) — complete grammar, type system, `E1xx`–`E7xx` diagnostic catalogue, operational semantics, and task contracts
+- [`docs/ARCHITECTURE.md`](https://github.com/laros-labs/canon/blob/main/docs/ARCHITECTURE.md) — compiler pipeline, target-plugin separation, oracle design, and self-dogfooding
+- [`docs/ROADMAP.md`](https://github.com/laros-labs/canon/blob/main/docs/ROADMAP.md) — shipped milestones, `v0.9`–`v0.11` solver/ratchet roadmap, `v1.0` freeze, and non-goals
 
-MIT. See [`LICENSE`](https://github.com/laros-labs/canon/blob/main/LICENSE).
+MIT © [Laros Systems](https://laros.systems) — see [`LICENSE`](https://github.com/laros-labs/canon/blob/main/LICENSE).

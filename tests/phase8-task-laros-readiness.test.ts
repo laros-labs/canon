@@ -46,7 +46,7 @@ describe('Phase 8 — Laros task readiness (draft, cross-area adapter repros, fo
   test('verify { draft: true }, --draft CLI, pre-tool hook, and E707 hole immunity on specs with open ? holes', () => {
     const dir = createTempGitRepo({
       'canon.toml': '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n\n[verification]\nfc_runs = 10\nfc_max_steps = 6\n',
-      'specs/gate.canon': `canon 0.6
+      'specs/gate.canon': `canon 0.8
 
 area gate
   owns code "src/gate/"
@@ -77,7 +77,7 @@ action reset_noop()
       mkdirSync(join(dir, '.canon'), { recursive: true });
       writeFileSync(
         join(dir, 'specs/gate.canon'),
-        `canon 0.6
+        `canon 0.8
 
 area gate
   owns code "src/gate/"
@@ -305,7 +305,7 @@ export const liveEgressAdapter: SpecAdapter<any, any, any, any> = {
 
     const dir = createTempGitRepo({
       'canon.toml': '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n\n[verification]\nfc_runs = 15\nfc_max_steps = 4\n',
-      'specs/tenancy.canon': `canon 0.6
+      'specs/tenancy.canon': `canon 0.8
 
 area tenancy
   owns code "src/tenancy/"
@@ -332,7 +332,7 @@ action open_vault(locked: Bool) -> Vault
   return v
 }
 `,
-      'specs/egress.canon': `canon 0.6
+      'specs/egress.canon': `canon 0.8
 
 area egress
   owns code "src/egress/"
@@ -426,7 +426,7 @@ task bugfix "Fix egress record_vault counter" {
   test('canon task context focuses on edit scope by default and expands with --all', () => {
     const dir = createTempGitRepo({
       'canon.toml': '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n',
-      'specs/alpha.canon': `canon 0.6
+      'specs/alpha.canon': `canon 0.8
 
 area alpha
   owns code "src/alpha/"
@@ -437,7 +437,7 @@ rule is_alpha_fast(m: AlphaMode) -> Bool
   because "Alpha check."
   = m == a_fast
 `,
-      'specs/beta.canon': `canon 0.6
+      'specs/beta.canon': `canon 0.8
 
 area beta
   owns code "src/beta/"
@@ -448,7 +448,7 @@ rule is_beta_one(m: BetaMode) -> Bool
   because "Beta check."
   = m == b_one
 `,
-      'specs/gamma.canon': `canon 0.6
+      'specs/gamma.canon': `canon 0.8
 
 area gamma
   owns code "src/gamma/"
@@ -459,7 +459,7 @@ rule is_gamma_up(m: GammaMode) -> Bool
   because "Gamma check."
   = m == g_up
 `,
-      'specs/delta.canon': `canon 0.6
+      'specs/delta.canon': `canon 0.8
 
 area delta
   owns code "src/delta/"
@@ -514,7 +514,7 @@ task feature "Update alpha mode helper" {
   test('canon task verify suppresses W411 for repro on binds even outside verify.areas while canon check keeps W411', () => {
     const dir = createTempGitRepo({
       'canon.toml': '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n',
-      'specs/util.canon': `canon 0.6
+      'specs/util.canon': `canon 0.8
 
 area util
   owns code "src/util/"
@@ -580,7 +580,7 @@ task bugfix "Fix extDouble multiplier" {
   });
 
   test('area_header in allow_spec and must_modify permits adding binds fn across hook, verify, and finish', () => {
-    const baseFilingSpec = `canon 0.6
+    const baseFilingSpec = `canon 0.8
 
 area filing
   owns code "src/filing/"
@@ -589,7 +589,7 @@ rule is_non_empty(s: String) -> Bool
   because "Non-empty code check."
   = s != ""
 `;
-    const headFilingSpec = `canon 0.6
+    const headFilingSpec = `canon 0.8
 
 area filing
   owns code "src/filing/"
@@ -661,7 +661,7 @@ task feature "Bind normalize_code in filing area_header" {
   test('analyzeTsReuse survives TS 5.9 parameter-property modifiers and ignores .canon/cache/worktrees', () => {
     const dir = createTempGitRepo({
       'canon.toml': '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n',
-      'specs/app.canon': `canon 0.6
+      'specs/app.canon': `canon 0.8
 
 area app
   owns code "src/app/"

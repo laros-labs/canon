@@ -86,7 +86,7 @@ async function compileAndLoadOracle(
 
 describe('Unit 6D — rec ADTs, generics, opaque, tuples & Zod checks', () => {
   test('generics, monomorphized cross-area rules, rec depth ADT, opaque branding, and tuples', async () => {
-    const libSrc = `canon 0.6
+    const libSrc = `canon 0.8
 area shared
 opaque type AccountId
 record Box<T> {
@@ -94,7 +94,7 @@ record Box<T> {
 }
 rule swap<A, B>(p: (A, B)) -> (B, A) because "Swaps pair elements." = (p.1, p.0)
 `;
-    const mainSrc = `canon 0.6
+    const mainSrc = `canon 0.8
 area app
 use shared::{Box, swap}
 state { count: Int = 0 }
@@ -246,7 +246,7 @@ export const EventSchema = z.object({ id: z.string(), at: z.date(), ttl: z.bigin
         'utf8',
       );
 
-      const makeSpec = (bindsFile: string) => `canon 0.6
+      const makeSpec = (bindsFile: string) => `canon 0.8
 area api
   binds schema Event = ${JSON.stringify(bindsFile)}::EventSchema
 opaque type UserId
@@ -282,7 +282,7 @@ record Event {
 
 describe('Unit 6E — Partial-Order Lattice, Timestamp & Duration', () => {
   test('partial-order lattice order, bottom/top, join/meet, join_of/meet_of in evaluator & TS oracle', async () => {
-    const src = `canon 0.6
+    const src = `canon 0.8
 area acl
 state { ready: Bool = true }
 
@@ -345,7 +345,7 @@ example "lattice_ops" because "Checks partial-order lattice evaluation." {
   });
 
   test('Timestamp and Duration arithmetic, comparisons, refined bounds, and div-by-zero', async () => {
-    const src = `canon 0.6
+    const src = `canon 0.8
 area timing
 state { now: Timestamp = timestamp_of(100) }
 
@@ -399,7 +399,7 @@ example "time_math" because "Checks Timestamp/Duration math and comparisons." {
 
 describe('Unit 6F & Patch #5 — Comprehensions, Bag sum, Closure & New Built-ins', () => {
   test('set_comp, Patch #5 bag sum without dedup, cyclic closure, and all collection/string/map built-ins', async () => {
-    const src = `canon 0.6
+    const src = `canon 0.8
 area builtins_v06
 state { ready: Bool = true }
 

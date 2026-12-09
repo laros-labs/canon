@@ -58,7 +58,7 @@ afterAll(() => {
 
 describe('Phase 7 Laros Round-4 Dogfooding Fixes', () => {
   test('1. multi-var [pure] laws (5-var oracle & external binds fn) execute in O(numRuns) without O(numRuns^k) blowup', async () => {
-    const pure5Src = `canon 0.6
+    const pure5Src = `canon 0.8
 
 area multivar_pure
 
@@ -101,7 +101,7 @@ law five_var_linear [pure]
       'src/ext.ts': `export function mix4(a: bigint, b: bigint, c: string, d: string): bigint {
   return a + b + BigInt(c.length + d.length);
 }\n`,
-      'specs/ext_multi.canon': `canon 0.6
+      'specs/ext_multi.canon': `canon 0.8
 
 area ext_multi
   binds fn mix4(a: Int, b: Int, c: String, d: String) -> Int = "../src/ext.ts"::mix4 with { int: "bigint" }
@@ -130,7 +130,7 @@ law mix4_symmetric [pure]
 if (!booted) throw new Error('app.booted required at import time');
 export function calc(x: string): string { return x; }
 `,
-      'specs/fail_bind.canon': `canon 0.6
+      'specs/fail_bind.canon': `canon 0.8
 
 area fail_bind
   binds fn calc(x: String) -> String = "../src/booted.ts"::calc
@@ -161,7 +161,7 @@ example "example using unloaded binds fn"
       'canon.toml': `[project]\nspecs_dir = "specs"\n[verification]\nfc_runs = 10\n`,
       'tsconfig.json': `{ "compilerOptions": { "strict": true, "target": "ES2023", "module": "Preserve", "moduleResolution": "Bundler" }, "include": ["src"] }`,
       'src/math_ext.ts': `export function extDouble(x: bigint): bigint { return x * 2n; }\n`,
-      'specs/ext_ex.canon': `canon 0.6
+      'specs/ext_ex.canon': `canon 0.8
 
 area ext_ex
   binds fn ext_double(x: Int) -> Int = "../src/math_ext.ts"::extDouble with { int: "bigint" }
@@ -198,7 +198,7 @@ example "ext_double doubles 21"
   });
 
   test('4. dead-actions W412 is seeded by passing example traces while true E405 remains caught', () => {
-    const src = `canon 0.6
+    const src = `canon 0.8
 
 area deep_seed
 
@@ -250,7 +250,7 @@ example "deep chain exercises open_step and deep_activate"
     expect(w412Msgs.some((m) => m.includes('open_step') || m.includes('deep_activate'))).toBe(false);
     expect(w412Msgs.some((m) => m.includes('dead_unreachable'))).toBe(true);
 
-    const finiteDead = parse(`canon 0.6
+    const finiteDead = parse(`canon 0.8
 area finite_dead
 state { x: Bool = false }
 action live_act() because "Runs." { state.x := true }
@@ -260,7 +260,7 @@ action bad_finite() because "Impossible finite guard." { requires false; state.x
   });
 
   test('5. W230 warns when action return reads mutated field without next(...) and clears with next(...)', () => {
-    const src = `canon 0.6
+    const src = `canon 0.8
 
 area stale_ret
 
@@ -335,7 +335,7 @@ export function inspectPayload(p: { record: string; rec: number; diff: boolean; 
   return code.length >= 0 && p.code >= 0;
 }
 `,
-      'specs/ctx_kw.canon': `canon 0.6
+      'specs/ctx_kw.canon': `canon 0.8
 
 area ctx_kw
   binds schema WireTag = "../src/wire.ts"::WireTagSchema
@@ -406,7 +406,7 @@ law ext_ctx_params [pure]
     });
 
     // Ensure hard-reserved keywords like refuse/ok still emit E104
-    const hardBad = parse('canon 0.6\narea sample\nenum Bad = refuse | ok\n', 'sample.canon');
+    const hardBad = parse('canon 0.8\narea sample\nenum Bad = refuse | ok\n', 'sample.canon');
     expect(hardBad.diagnostics.some((d) => d.code === 'E104')).toBe(true);
 
     // Ensure formatting roundtrips cleanly and CLI check + test pass
@@ -475,7 +475,7 @@ law ext_ctx_params [pure]
       ...DEFAULT_CANON_CONFIG,
       hygiene: { ...DEFAULT_CANON_CONFIG.hygiene, min_clone_nodes: 20, clone_allowlist: [] as string[] },
     };
-    const prog = checkProgram([{ file: 'a.canon', ast: parse('canon 0.6\narea a\n', 'a.canon').ast! }]).program;
+    const prog = checkProgram([{ file: 'a.canon', ast: parse('canon 0.8\narea a\n', 'a.canon').ast! }]).program;
     const w515 = tsTargetPlugin.analyzeHygiene!({
       program: prog,
       config: cfgWithCloneCheck,

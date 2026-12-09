@@ -64,7 +64,7 @@ async function setupAreaCtx(
 }
 
 describe('Unit 7C — Twin-Adapter Differential Runner', () => {
-  const vaultSpec = `canon 0.6
+  const vaultSpec = `canon 0.8
 area twin_vault
   binds adapter mem_a = "./adapters.ts"::memAdapter
   binds adapter db_a = "./adapters.ts"::dbAdapter
@@ -197,7 +197,7 @@ export const envAdapter = mkAdapter('env_a', { supportsEnv: true });
 
 describe('Unit 7D — CodecOptions Marshaling, Runtime Schema Validation, [pure] & [any] Hyperproperties', () => {
   test('canonValueToWire and wireToCanonValue handle field_case camel, fields override, option undefined, int number, wire bytes, and variants', () => {
-    const src = `canon 0.6
+    const src = `canon 0.8
 area codec_unit
 enum Mode = fast | slow
 record Payload {
@@ -253,7 +253,7 @@ type Msg = ping(Int) | pong
   });
 
   test('runAreaLawTests validates safeParse & Standard schemas (E501/E502), evaluates [pure] binds fn + W406, and checks [any] adapter hyperproperties (E506/E510)', async () => {
-    const spec = `canon 0.6
+    const spec = `canon 0.8
 area pure_any_area
   codec with { field_case: "camel", option: "undefined", int: "number" }
   binds schema Entry = "./bindings.ts"::entryZodSchema
@@ -398,7 +398,7 @@ export const stubAdapter = {
     expect(badSummary.diagnostics.some((d) => d.code === 'E506' && d.message.includes('ext_pure_ok'))).toBe(true);
     expect(badSummary.diagnostics.some((d) => d.code === 'E506' && d.message.includes('good_ad'))).toBe(true);
 
-    const missingSpec = `canon 0.6
+    const missingSpec = `canon 0.8
 area missing_schema_area
   binds schema Item = "./missing.ts"::itemSchema
 record Item { id: Int }
@@ -411,7 +411,7 @@ record Item { id: Int }
 });
 
 describe('Unit 7E — --concurrency 2-Way Linearizability Runner', () => {
-  const bankSpec = `canon 0.6
+  const bankSpec = `canon 0.8
 area conc_bank
   binds adapter no_hyd = "./bank-adapters.ts"::noHydrateAdapter
   binds adapter safe_bank = "./bank-adapters.ts"::safeBankAdapter

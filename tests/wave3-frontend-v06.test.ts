@@ -13,7 +13,7 @@ function parseAndCheckAll(files: readonly { readonly file: string; readonly sour
 
 describe('Wave 3A frontend: Unit 6H reads & cross-area composition', () => {
   test('parses, formats idempotently, and checks reads with entity, state, rule, check, query imports', () => {
-    const areaA = `canon 0.6
+    const areaA = `canon 0.8
 
 area tenancy
 
@@ -50,7 +50,7 @@ action make_vault(id: String) -> Vault
   return v
 }
 `;
-    const areaB = `canon 0.6
+    const areaB = `canon 0.8
 
 area egress
   reads tenancy
@@ -93,15 +93,15 @@ law reads_preserves_check [reachable]
   });
 
   test('detects reads cycles (E229) and self-reads (E229)', () => {
-    const a = `canon 0.6
+    const a = `canon 0.8
 area alpha
   reads beta
 `;
-    const b = `canon 0.6
+    const b = `canon 0.8
 area beta
   reads alpha
 `;
-    const selfSpec = `canon 0.6
+    const selfSpec = `canon 0.8
 area solo
   reads solo
 `;
@@ -116,7 +116,7 @@ area solo
   });
 
   test('enforces E220 without reads and E216 on cross-area mutations even with reads', () => {
-    const base = `canon 0.6
+    const base = `canon 0.8
 area data_area
 entity Bucket bound 2 {
   var public_read: Bool
@@ -132,7 +132,7 @@ action make_bucket() -> Bucket because "mk" {
   return b
 }
 `;
-    const badNoReads = `canon 0.6
+    const badNoReads = `canon 0.8
 area consumer_no_reads
 use data_area::Bucket
 action poke(b: Bucket) -> Bool because "bad" {
@@ -145,7 +145,7 @@ action poke(b: Bucket) -> Bool because "bad" {
     ]);
     expect(resNoReads.check.diagnostics.filter((d) => d.code === 'E220').length).toBeGreaterThanOrEqual(2);
 
-    const badMutateWithReads = `canon 0.6
+    const badMutateWithReads = `canon 0.8
 area consumer_reads
   reads data_area
 use data_area::Bucket
@@ -167,7 +167,7 @@ action mutate_foreign(b: Bucket) because "forbidden" {
 
 describe('Wave 3A frontend: Unit 6I callables, pre-effects, @tag laws & IR lowering', () => {
   test('parses, formats, checks, and lowers check, effect, query, env action, @tag, create_each, create..when, choose', () => {
-    const src = `canon 0.6
+    const src = `canon 0.8
 
 area billing
 
@@ -279,7 +279,7 @@ example "query and action smoke check"
   });
 
   test('rejects invalid callable phase constructs (E228), duplicate choose (E202), and bad @tag steps (E201/E205)', () => {
-    const badSrc = `canon 0.6
+    const badSrc = `canon 0.8
 
 area phase_errs
 

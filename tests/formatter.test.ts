@@ -30,7 +30,7 @@ describe('formatter', () => {
   });
 
   it('aligns grid columns and sorts imports and use lists alphabetically', () => {
-    const messy = `canon 0.6
+    const messy = `canon 0.8
 area demo
 imports code zebra, alpha, middle
 imports only zed, core
@@ -59,7 +59,7 @@ because "Test alignment."
   });
 
   it('never collapses unary minus of unary minus (- -x) into a -- comment', () => {
-    const src = `canon 0.6
+    const src = `canon 0.8
 
 area unary_test
 
@@ -74,7 +74,7 @@ rule double_neg(x: Int) -> Int
 
   it('preserves leading, trailing, block, and EOF comments idempotently', () => {
     const src = `-- File header comment
-canon 0.6 -- version comment
+canon 0.8 -- version comment
 
 -- Area comment
 area commented
@@ -108,7 +108,7 @@ rule pick(c: Color, b: Bool) -> Int
 `;
     const out = assertIdempotent(src);
     expect(out).toContain('-- File header comment\n');
-    expect(out).toContain('canon 0.6 -- version comment');
+    expect(out).toContain('canon 0.8 -- version comment');
     expect(out).toContain('/* clause comment */');
     expect(out).toContain('-- Alpha comment\nuse alpha::Alpha\n-- Sortable use comment\nuse zeta::Zed -- trailing zed');
     expect(out).toContain('enum Color = red | blue -- enum comment');
@@ -118,7 +118,7 @@ rule pick(c: Color, b: Bool) -> Int
   });
 
   it('keeps comments in match arms, if/else branches, and before because without teleporting', () => {
-    const src = `canon 0.6
+    const src = `canon 0.8
 
 area stay_put
 
@@ -157,7 +157,7 @@ action flip(b: Bool)
   });
 
   it('round-trips every declaration and expression form idempotently', () => {
-    const full = `canon 0.6
+    const full = `canon 0.8
 
 area full_suite
   owns code "src/full/"
@@ -233,7 +233,7 @@ law past_check [reachable]
   });
 
   it('normalizes Because provenance decision tags and round-trips idempotently', () => {
-    const raw = `canon 0.6
+    const raw = `canon 0.8
 area sample
 
 enum Mode = a | b
@@ -252,7 +252,7 @@ rule pick(m: Mode) -> Int
   });
 
   it('preserves grid header/row comments without stealing into multi-line match outcomes or bloating columns', () => {
-    const src = `canon 0.6
+    const src = `canon 0.8
 
 area grid_cmts
 
@@ -280,7 +280,7 @@ grid pick(m: Mode, flag: Bool) -> Int
   });
 
   it('preserves multi-line because decision comments and round-trips idempotently', () => {
-    const src = `canon 0.6
+    const src = `canon 0.8
 
 area because_cmts
 

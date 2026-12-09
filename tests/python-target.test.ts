@@ -66,7 +66,7 @@ function checkSpecs(entries: readonly { readonly file: string; readonly source: 
   return checked.program;
 }
 
-const MERGE_GATE_SPEC = `canon 0.6
+const MERGE_GATE_SPEC = `canon 0.8
 
 area merge_gate
 
@@ -155,7 +155,7 @@ describe('Python target emitter, AST analyzer, and test runner', () => {
     const extraProg = checkSpecs([
       {
         file: 'base_cfg.canon',
-        source: `canon 0.6
+        source: `canon 0.8
 area base_cfg
 state {
   limit: Int = 10
@@ -167,7 +167,7 @@ rule neg_mod(a: Int, b: Int) -> Int because "Remainder keeps dividend sign." = a
       },
       {
         file: 'consumer.canon',
-        source: `canon 0.6
+        source: `canon 0.8
 area consumer
   reads base_cfg
 
@@ -292,14 +292,14 @@ banned_calls = [{ folders = ["src/billing/"], patterns = ["eval"] }]
 max_code_lines = 12
 min_clone_nodes = 15
 `,
-      'specs/auth.canon': `canon 0.6
+      'specs/auth.canon': `canon 0.8
 area auth
   owns code "src/auth/"
   owns enum Role
 
 enum Role = admin | user
 `,
-      'specs/billing.canon': `canon 0.6
+      'specs/billing.canon': `canon 0.8
 area billing
   owns code "src/billing/"
   binds schema Invoice = "../src/billing/models.py"::InvoiceModel
@@ -384,7 +384,7 @@ def clone_b(p: int, q: int) -> int:
   });
 
   test('Python canon test verifies Pydantic binds schema, resolves W411 binds fn, and catches buggy SpecAdapter (E506)', () => {
-    const adapterSpec = `canon 0.6
+    const adapterSpec = `canon 0.8
 
 area counter
   owns code "src/counter/"
@@ -491,7 +491,7 @@ fc_runs = 10
 fc_max_steps = 8
 fc_seed = 7
 `,
-      'specs/quota.canon': `canon 0.6
+      'specs/quota.canon': `canon 0.8
 
 area quota
   owns code "src/quota/"

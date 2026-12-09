@@ -45,7 +45,7 @@ afterAll(() => {
 
 describe('Phase 7 Laros Round-2 Dogfooding Fixes', () => {
   test('1. sweep accepts String? (Option<String>) and refined String? parameters without E205', () => {
-    const src = `canon 0.6
+    const src = `canon 0.8
 
 area retry_header
   binds fn retry_after_ms(header: String?, now_ms: Int) -> Int? = "./retry.ts"::retryAfterMs
@@ -79,7 +79,7 @@ sweep opt_rule on parse_opt because "Exercise refined String? rule." {
   });
 
   test('2. enum/lattice wire-name remapping works in with { variants: { ... } }, formatter, Zod check, E505, and binds fn marshal', () => {
-    const src = `canon 0.6
+    const src = `canon 0.8
 
 area reasons
   owns code "src/"
@@ -171,7 +171,7 @@ export function normalizeReason(r: 'secret' | 'private_needs_allowPrivate' | 'ty
   });
 
   test('3. per-field option overrides (null vs undefined vs omit vs nullish) handle mixed fields in AccessSubject/VaultRow', () => {
-    const src = `canon 0.6
+    const src = `canon 0.8
 
 area mixed_opts
   binds schema AccessSubject = "../src/subject.ts"::AccessSubjectSchema
@@ -256,7 +256,7 @@ export function echoSubject(s: { tokenId: string | null; allowedTypes?: string[]
   });
 
   test('4. multi-tsconfig in canon.toml + sub-package #services/* imports work in check and test', () => {
-    const doorCanon = `canon 0.6
+    const doorCanon = `canon 0.8
 
 area door
   binds schema DoorPayload = "#services/schema"::DoorPayloadSchema
@@ -331,7 +331,7 @@ export function handleDoor(p: { requestId: string; okFlag: boolean }): boolean {
       'shells/server/src/door.ts': `import { checkFlag } from '#services/schema';
 export function handleDoor(p: { okFlag: boolean }): boolean { return checkFlag(p.okFlag); }
 `,
-      'specs/auto_door.canon': `canon 0.6
+      'specs/auto_door.canon': `canon 0.8
 
 area auto_door
   binds fn handle_door(p: DoorPayload) -> Bool = "shells/server/src/door.ts"::handleDoor
@@ -356,7 +356,7 @@ law auto_door_ok [pure] because "Auto nearest tsconfig + package.json #imports w
   });
 
   test('5. ?("...") holes parse inside if/then/else, match, and rule = bodies, fmt cleanly, fail without --draft, and pass test --draft', () => {
-    const src = `canon 0.6
+    const src = `canon 0.8
 
 area draft_holes
   rule classify(flag: Bool, x: Int) -> Int because "Draft rule with conditional hole." =
@@ -390,7 +390,7 @@ area draft_holes
   });
 
   test('6. canon test reports actual fast-check evaluation run count for [pure] laws instead of 1', () => {
-    const src = `canon 0.6
+    const src = `canon 0.8
 
 area arith_law
   law add_comm [pure] because "Int addition commutes." {
@@ -421,7 +421,7 @@ area arith_law
       'shells/server/src/door.ts': `import { okVal } from '#services/helper';
 export function checkAllow(r: string): boolean { return okVal(r); }
 `,
-      'specs/door.canon': `canon 0.6
+      'specs/door.canon': `canon 0.8
 
 area door
   binds fn check_allow(r: Reason) -> Bool = "shells/server/src/door.ts"::checkAllow

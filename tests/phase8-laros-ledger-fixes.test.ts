@@ -69,7 +69,7 @@ describe('Phase 8 — Verified Laros Ledger Compiler Upgrades (#1–#5)', () => 
   test('1. Fuzzes [reachable] laws on oracle without SpecAdapter (E506) and emits W406 when conditional is vacuous', () => {
     const dir = makeWorkspace({
       'canon.toml': '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n[verification]\nfc_runs = 25\nfc_max_steps = 10\n',
-      'specs/lockbox.canon': `canon 0.6
+      'specs/lockbox.canon': `canon 0.8
 
 area lockbox
 
@@ -137,7 +137,7 @@ example "single step stays safe"
   test('2. Seeds $arbDep_* from dependency example traces and runs deep chains (strict tsc clean + >0 hits)', async () => {
     const dir = makeWorkspace({
       'canon.toml': '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n[verification]\nfc_runs = 20\nfc_max_steps = 8\n',
-      'specs/tenancy.canon': `canon 0.6
+      'specs/tenancy.canon': `canon 0.8
 
 area tenancy
 
@@ -209,7 +209,7 @@ example "secret vault and agent token setup"
   expect v.is_secret and tok.enabled
 }
 `,
-      'specs/egress.canon': `canon 0.6
+      'specs/egress.canon': `canon 0.8
 
 area egress
   reads tenancy
@@ -285,7 +285,7 @@ example "basic egress check"
   });
 
   test('3. Action/effect ?("...") statement holes parse, format, and emit W414 under --draft (not E401)', () => {
-    const spec = `canon 0.6
+    const spec = `canon 0.8
 
 area billing
 
@@ -351,18 +351,18 @@ example "rare edge path hits open hole"
   });
 
   test('4. Horizontal src/core/ files & globs work in owns code (E504) and owns enum (E505)', () => {
-    const sharedAst = parse(`canon 0.6
+    const sharedAst = parse(`canon 0.8
 area shared
   owns code "src/shared/"
   owns enum FilingMode
 enum FilingMode = quick | full
 `, 'specs/shared.canon').ast!;
-    const coreAst = parse(`canon 0.6
+    const coreAst = parse(`canon 0.8
 area core
   owns code "src/core/"
   imports only shared
 `, 'specs/core.canon').ast!;
-    const filingAst = parse(`canon 0.6
+    const filingAst = parse(`canon 0.8
 area filing
   owns code "src/filing/", "src/core/commands/file_*.ts", "src/core/**/filing*.ts"
   imports only shared
@@ -405,7 +405,7 @@ use shared::FilingMode
   });
 
   test('5. Set-backed map_of([k -> v for x in set where ...]) performs bulk Map update with 0 E215 and 0 E404/W413', () => {
-    const spec = `canon 0.6
+    const spec = `canon 0.8
 
 area access
 
@@ -467,7 +467,7 @@ example "bulk upgrade rewrites matching vault entries"
   });
 
   test('6. fast-check adapter and law runs are deterministically seeded by default (42), fc_seed, and --seed', () => {
-    const spec = `canon 0.6
+    const spec = `canon 0.8
 
 area counter
   binds adapter counter_live = "../src/counter.ts"::counterAdapter

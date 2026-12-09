@@ -52,7 +52,7 @@ describe('Phase 8 — v0.8.1 Laros friction & gap closures', () => {
 
     const dir = createTempGitRepo({
       'canon.toml': '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n',
-      'specs/filing.canon': `canon 0.6
+      'specs/filing.canon': `canon 0.8
 
 area filing
   owns code "src/filing/"
@@ -94,7 +94,7 @@ rule is_ready(x: Bool) -> Bool
   test('2. draft: true enforces E305 strictly inside task-scoped/modified symbols unless allow_holes: true', () => {
     const dir = createTempGitRepo({
       'canon.toml': '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n',
-      'specs/filing.canon': `canon 0.6
+      'specs/filing.canon': `canon 0.8
 
 area filing
   owns code "src/filing/"
@@ -135,7 +135,7 @@ task feature "Close target_rule hole" {
       // Edit target_rule while keeping a ? hole inside it -> E305 fires on target_rule (not untouched_hole).
       writeFileSync(
         join(dir, 'specs/filing.canon'),
-        `canon 0.6
+        `canon 0.8
 
 area filing
   owns code "src/filing/"
@@ -192,7 +192,7 @@ rule target_rule(x: Bool) -> Bool
   test('3. canon task verify filters out unrelated-area W411 warnings outside verify.areas', () => {
     const dir = createTempGitRepo({
       'canon.toml': '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n',
-      'specs/filing.canon': `canon 0.6
+      'specs/filing.canon': `canon 0.8
 
 area filing
   owns code "src/filing/"
@@ -201,7 +201,7 @@ rule ok_filing(x: Bool) -> Bool
   because "Filing rule."
   = x
 `,
-      'specs/metior.canon': `canon 0.6
+      'specs/metior.canon': `canon 0.8
 
 area metior
   owns code "src/metior/"
@@ -272,7 +272,7 @@ task refactor "Touch filing without unrelated metior W411 noise" {
 };
 `;
 
-    const baseSpec = `canon 0.6
+    const baseSpec = `canon 0.8
 
 area filing
   owns code "src/filing/"
