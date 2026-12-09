@@ -42,7 +42,6 @@ target = "typescript"
 
 [targets.typescript]
 tsconfig = "tsconfig.json"
-test_runner = "bun"
 
 [verification]
 default_bound = 3
@@ -57,7 +56,7 @@ fc_max_steps = 25
 concurrency_trials = 5
 ```
 
-Set `project.target = "python"` for Python and configure the optional `[targets.python]` table with `python` and `test_runner`. TypeScript accepts `"bun"`, `"vitest"`, or `"node"` in its target settings. Python accepts `"pytest"` or `"unittest"`. These settings are parsed as target configuration. The CLI drives its own verification runners. `max_parallel_slots` limits concurrent `canon test` workers for the workspace using a per-workspace OS `mkdir` lockdir queue in the system temporary directory.
+Set `project.target = "python"` for Python and optionally configure `[targets.python]` with `python = ".venv/bin/python"` if you want to override automatic `.venv` discovery. `max_parallel_slots` caps concurrent `canon test` workers for the workspace.
 
 ## Optional settings
 
@@ -68,5 +67,3 @@ Set `project.target = "python"` for Python and configure the optional `[targets.
 | `[boundaries]` | `siblings_isolated` lists directories whose siblings are isolated. `only_in` pairs package patterns with allowed folders. `banned_calls` pairs folders with disallowed call patterns. |
 | `[hygiene]` | `max_code_lines`, `max_test_lines`, `test_patterns`, `min_clone_nodes`, and `clone_allowlist` configure file and duplicate implementation checks. |
 | `[governance]` | `enabled`, `require_decisions`, `verify_cmd`, and `max_hook_output_lines` configure [decision checks and hook output](./task-contracts.md#decision-governance). |
-
-The manifest accepts `project.locales`, Alloy and Z3 settings, and `hygiene.scan_secrets` for features listed in the [roadmap](../ROADMAP.md).

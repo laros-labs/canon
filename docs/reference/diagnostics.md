@@ -121,7 +121,3 @@ Use the exit status to distinguish failed checks from CLI errors. See [CLI and M
 | `E707` | Repro already passes on base |
 | `E708` | Repro fails on head |
 | `E709` | Reimplemented existing symbol |
-
-## Reserved codes
-
-The diagnostic type reserves `W409` for Alloy integer saturation and `E601`, `E602`, `E603`, `E604`, and `W605` for the planned known-failures ledger.

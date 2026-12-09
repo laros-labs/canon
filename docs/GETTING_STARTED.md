@@ -4,14 +4,16 @@ Write a decision grid, check its coverage, and test a TypeScript or Python imple
 
 ## Install Canon
 
-Use Node.js 22 or later, or Bun. Install Canon in a project directory.
+Use Node.js 22 or later (or Bun). Install the `canon` CLI globally once so you can run it in any TypeScript or Python repository without adding `node_modules/` to Python projects:
 
 ```bash
-npm install --save-dev @laros/canon
+npm install -g @laros/canon
 mkdir -p specs src
 ```
 
-For the Python target, also create a Python 3.12 or later virtual environment and install Hypothesis.
+For TypeScript projects that pin dev tools locally, you can also run `npm install -D @laros/canon` and invoke `./node_modules/.bin/canon`.
+
+For the Python target, create a Python 3.12 or later virtual environment and install Hypothesis:
 
 ```bash
 python3 -m venv .venv
@@ -50,11 +52,11 @@ example "large parcels go to the counter"
 Check the example and all four input combinations, then apply Canon's formatter.
 
 ```bash
-npx @laros/canon check specs/parcel_route.canon
-npx @laros/canon fmt specs/parcel_route.canon
+canon check specs/parcel_route.canon
+canon fmt specs/parcel_route.canon
 ```
 
-Removing a row leaves an uncovered combination (`E302`). Adding a row that overlaps an existing row produces `E303`.
+Removing a row reports the exact uncovered input combination. Adding an overlapping row reports the conflict.
 
 ## Bind a TypeScript implementation
 
@@ -71,10 +73,10 @@ Create `src/parcel-route.ts`.
 
 ```ts
 export function routeParcel(
-  parcel_size: 'small' | 'large',
+  parcelSize: 'small' | 'large',
   staffed: boolean,
 ): 'locker' | 'counter' {
-  return parcel_size === 'small' && !staffed ? 'locker' : 'counter';
+  return parcelSize === 'small' && !staffed ? 'locker' : 'counter';
 }
 ```
 
@@ -121,10 +123,10 @@ law routes_agree [pure]
 With the manifest in place, Canon discovers specs in `specs/`. The test command checks the law against the live implementation.
 
 ```bash
-npx @laros/canon check
-npx @laros/canon test --area parcel_route --seed 42
+canon check
+canon test --area parcel_route --seed 42
 ```
 
-Try returning `counter` for every input. The test should report `E506` on the small parcel case with a closed counter.
+Try returning `'counter'` for every input. `canon test` reports the exact mismatch on `(small, false)`.
 
 For stateful code, continue with [Testing and Adapters](./TESTING_AND_ADAPTERS.md). For scoped changes and agent hooks, see [Task Workflow](./TASK_WORKFLOW.md).

@@ -17,15 +17,15 @@ Track shipped verification features and planned backends for Canon.
 
 ### 0.9 Alloy backend
 
-Generate Alloy models for state and transitions, check inductive properties, and export solver counterexamples as replayable witnesses. The current [state checks](./reference/state-and-laws.md#law-modes) include a static Alloy-subset lint.
+Generate Alloy models for state and transitions, check inductive properties, and export solver counterexamples as replayable witnesses. The current [state checks](./reference/state-and-laws.md#law-modes) include a static Alloy-subset lint; `W409` is reserved for Alloy integer saturation, and `[verification]` reserves Alloy settings.
 
 ### 0.10 Known failures
 
-Record synthetic counterexamples as open or fixed entries and check that fixed failures remain fixed. The proposed ledger uses per-area `<area>.known.json` files.
+Record synthetic counterexamples as open or fixed entries and check that fixed failures remain fixed. The proposed ledger uses per-area `<area>.known.json` files and reserves diagnostic codes `E601`–`E604` and `W605`.
 
 ### 0.11 Solver and tooling
 
-Use Z3 for supported infinite-domain guarded rules. Add text sweep execution, generated documentation, negative schema fuzzing, and secret scanning.
+Use Z3 for supported infinite-domain guarded rules (reserving `W308` for solver uncertainty and Z3 manifest settings). Add text `sweep` execution, generated documentation, negative schema fuzzing, `project.locales`, and `hygiene.scan_secrets`.
 
 ### 1.0 and beyond
 

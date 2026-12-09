@@ -4,8 +4,6 @@ area payments
   owns code "src/payments/"
   imports only core
   imports code ledger, models
-  binds adapter memory = "./adapters/payments.memory.ts"::paymentsMemoryAdapter
-  binds adapter postgres = "./adapters/payments.postgres.ts"::paymentsPostgresAdapter
 
 enum HoldState = authorized | captured | expired
   partition Lifecycle {
