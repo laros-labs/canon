@@ -1,0 +1,105 @@
+# Task Workflow and Hooks
+
+Use task contracts and tool hooks to scope changes and verify them against a Git baseline.
+
+## Install the hook
+
+`canon hook pre-tool` reads tool-call JSON from stdin (`Edit`, `Write`, `MultiEdit`, `Bash`), normalizes relative/symlinked paths, and enforces protections before tools mutate disk.
+
+### Claude Code (`.claude/settings.json`)
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "npx canon hook pre-tool"
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+In Claude Code format, blocked calls write the explanation to stderr (truncated at `[governance].max_hook_output_lines`, default `40`) and exit with code `2`.
+
+### What the Hook Blocks
+
+- **Protected specs & manifests**: Without an active `.canon/task.canon` contract (or explicit `CANON_SPEC_UNLOCK=1` / `CANON_DECISION_UNLOCK=<id>` / `--decision <id>`), edits or shell writes to `<specs_dir>/**`, `*.canon`, `canon.toml`, and `*.known.json` are blocked.
+- **Active task tamper lock**: While `.canon/task.canon` exists, `.canon/task.canon`, `*.task.canon`, `canon.toml`, and `*.known.json` cannot be self-modified by the agent unless `CANON_TASK_UNLOCK=1` is explicitly set.
+- **Hook bypass attempts**: `git commit --no-verify`, `-n`, `HUSKY=0`, and `git -c core.hooksPath=...` are always blocked.
+
+## Scaffold a contract
+
+Scaffold `.canon/task.canon` before starting a non-trivial change:
+
+```bash
+# Bugfix (requires a repro { ... } block)
+npx canon task init bugfix "Reject negative balance holds" --area payments --draft
+
+# Feature (explicit allow_spec and allow_code scopes)
+npx canon task init feature "Add sliding window rate cap" --area limits
+
+# Refactor (semantics locked: zero diff between base and HEAD specs)
+npx canon task init refactor "Extract rate-limiter bucket helper" --area limits
+```
+
+Edit `scope.allow_spec` and `scope.allow_code` in the generated contract before implementation. See the [command reference](./reference/task-contracts.md#commands) for all scaffold options.
+
+## Scope a bugfix
+
+```canon
+canon task 0.8
+
+task bugfix "Reset review when new commit is pushed" {
+  base: "origin/main"
+  decision: "ADR-042"
+
+  scope {
+    allow_spec: [merge_gate::push_commit, +example merge_gate]
+    allow_code: [owns(merge_gate), "tests/merge_gate/"]
+  }
+
+  repro {
+    example merge_gate::"new commit after approval blocks merge" on spec
+  }
+
+  expect_diff {
+    must_modify: [merge_gate::push_commit]
+    preserve_laws: true
+    preserve_invariants: true
+    preserve_examples: true
+    no_wildcard_absorptions: true
+    forbid_reimplementation: true
+    allow_weaken: []
+  }
+
+  verify {
+    areas: [merge_gate]
+    concurrency: false
+    draft: true
+  }
+}
+```
+
+With an active contract, the hook checks proposed edits to protected specs against the baseline. Scope and preservation failures can block the edit.
+
+## Verify and finish
+
+Inspect the scope with `canon task status`. Run `canon task context` to find callables and target exports that match the types used in the task. Use `--all` for the full reuse catalog.
+
+For a bugfix, replace the scaffold's example name with an example that fails against the base ref. Add `on adapter("memory")` if the example needs to exercise the named implementation. With the fix in place, run verification.
+
+```bash
+npx canon task verify
+npx canon task finish
+```
+
+Both commands run verification. On success, `finish` removes the task contract and prints commit trailers.
+
+See [Task Contracts](./reference/task-contracts.md) for mode rules, repro targets, decision governance, and supported command options.

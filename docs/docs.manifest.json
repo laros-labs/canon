@@ -5,29 +5,42 @@
     {
       "group": "Start Here",
       "items": [
-        { "page": "overview", "label": "Overview" },
+        { "page": "overview", "label": "Canon Overview" },
         { "page": "getting-started", "label": "Getting Started" }
       ]
     },
     {
       "group": "Core Guides",
       "items": [
-        { "page": "testing-and-adapters", "label": "Testing & SpecAdapters" },
-        { "page": "task-workflow", "label": "Agent Task Workflow" }
+        { "page": "testing-and-adapters", "label": "Testing and Adapters" },
+        { "page": "task-workflow", "label": "Task Workflow" },
+        { "page": "architecture", "label": "Canon Architecture" },
+        { "page": "roadmap", "label": "Canon Roadmap" }
       ]
     },
     {
       "group": "Reference",
       "items": [
-        { "page": "specification", "label": "Language & CLI Spec" },
-        { "page": "architecture", "label": "Architecture" },
-        { "page": "roadmap", "label": "Roadmap" }
+        { "page": "specification", "label": "Reference Index" },
+        { "page": "reference/language-and-types", "label": "Language and Types" },
+        { "page": "reference/decision-grids", "label": "Decision Grids" },
+        { "page": "reference/built-in-functions", "label": "Built-in Functions" },
+        { "page": "reference/state-and-laws", "label": "State and Laws" },
+        { "page": "reference/declaration-grammar", "label": "Declaration Grammar" },
+        { "page": "reference/expression-grammar", "label": "Expression Grammar" },
+        { "page": "reference/state-grammar", "label": "State Grammar" },
+        { "page": "reference/verification-grammar", "label": "Verification Grammar" },
+        { "page": "reference/diagnostics", "label": "Compiler Diagnostics" },
+        { "page": "reference/verification-diagnostics", "label": "Verification Diagnostics" },
+        { "page": "reference/wire-codecs", "label": "Wire Codecs" },
+        { "page": "reference/cli-and-manifest", "label": "CLI and Manifest" },
+        { "page": "reference/task-contracts", "label": "Task Contracts" }
       ]
     },
     {
       "group": "Case Studies",
       "items": [
-        { "page": "case-studies/python-limits", "label": "Python limits (4 Bugs)" }
+        { "page": "case-studies/python-limits", "label": "Python Rate Limits" }
       ]
     }
   ]

@@ -1,0 +1,130 @@
+# Getting Started with Canon
+
+Write a decision grid, check its coverage, and test a TypeScript or Python implementation against it.
+
+## Install Canon
+
+Use Node.js 22 or later, or Bun. Install Canon in a project directory.
+
+```bash
+npm install --save-dev @laros/canon
+mkdir -p specs src
+```
+
+For the Python target, also create a Python 3.12 or later virtual environment and install Hypothesis.
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install hypothesis
+```
+
+## Check a decision grid
+
+Save this spec as `specs/parcel_route.canon`.
+
+```canon
+canon 0.8
+
+area parcel_route
+
+enum Size = small | large
+
+enum Route = locker | counter
+
+grid route_parcel(parcel_size: Size, staffed: Bool) -> Route
+  because "Small parcels can use a locker when the counter is closed."
+{
+  | parcel_size | staffed | => route   |
+  | small       | false   | => locker  |
+  | small       | true    | => counter |
+  | large       | _       | => counter |
+}
+
+example "large parcels go to the counter"
+  because "Lockers accept small parcels only."
+{
+  expect route_parcel(large, false) == counter
+}
+```
+
+Check the example and all four input combinations, then apply Canon's formatter.
+
+```bash
+npx canon check specs/parcel_route.canon
+npx canon fmt specs/parcel_route.canon
+```
+
+Removing a row leaves an uncovered combination (`E302`). Adding a row that overlaps an existing row produces `E303`.
+
+## Bind a TypeScript implementation
+
+Add `canon.toml` at the project root.
+
+```toml
+[project]
+target = "typescript"
+specs_dir = "specs"
+gen_dir = "tests/.canon-gen"
+```
+
+Create `src/parcel-route.ts`.
+
+```ts
+export function routeParcel(
+  parcel_size: 'small' | 'large',
+  staffed: boolean,
+): 'locker' | 'counter' {
+  return parcel_size === 'small' && !staffed ? 'locker' : 'counter';
+}
+```
+
+Add the binding below the area declaration. The module path is relative to the spec.
+
+```canon
+area parcel_route
+  binds fn live_route(parcel_size: Size, staffed: Bool) -> Route = "../src/parcel-route.ts"::routeParcel
+```
+
+## Bind a Python implementation
+
+For Python, use `target = "python"` in the same manifest and create `src/parcel_route.py`. Canon looks for a local `.venv` if no interpreter is configured.
+
+```python
+from typing import Literal
+
+def route_parcel(
+    parcel_size: Literal["small", "large"], staffed: bool
+) -> Literal["locker", "counter"]:
+    return "locker" if parcel_size == "small" and not staffed else "counter"
+```
+
+Use the Python binding in the spec header.
+
+```canon
+area parcel_route
+  binds fn live_route(parcel_size: Size, staffed: Bool) -> Route = "../src/parcel_route.py"::route_parcel
+```
+
+## Verify the binding
+
+Add a law that compares the bound function with the grid for each input pair.
+
+```canon
+law routes_agree [pure]
+  because "The implementation must route parcels according to the grid."
+{
+  for any parcel_size: Size, staffed: Bool:
+    live_route(parcel_size, staffed) == route_parcel(parcel_size, staffed)
+}
+```
+
+With the manifest in place, Canon discovers specs in `specs/`. The test command checks the law against the live implementation.
+
+```bash
+npx canon check
+npx canon test --area parcel_route
+```
+
+Try returning `counter` for every input. The test should report `E506` on the small parcel case with a closed counter.
+
+For stateful code, continue with [Testing and Adapters](./TESTING_AND_ADAPTERS.md). For scoped changes and agent hooks, see [Task Workflow](./TASK_WORKFLOW.md).
