@@ -37,4 +37,4 @@ A subset can be used where its enum is expected, and a refined alias can be used
 
 An atom may refer to pure values and atoms. An area's `assume` declarations constrain its own atoms. A signature-only `binds fn` declares a host function for verification contexts such as examples and pure laws. A rule that reads state cannot be bound as a pure function.
 
-See [Declaration Grammar](./declaration-grammar.md), [Expression Grammar](./expression-grammar.md), and [Built-in Functions](./built-in-functions.md).
+See [Language Grammar](./grammar.md) and [Built-in Functions](./built-in-functions.md).

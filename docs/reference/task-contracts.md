@@ -40,7 +40,7 @@ In `expect_diff`, use `must_add` and `must_modify` to require specific changes. 
 
 The `verify` block sets `areas`, `concurrency`, and `draft`. If areas are omitted, Canon includes task-referenced areas and their transitive dependents. Draft verification tolerates holes outside the scoped changes.
 
-See the [workflow example](../TASK_WORKFLOW.md#scope-a-bugfix) and [task diagnostics](./verification-diagnostics.md#governance-and-tasks).
+See the [workflow example](../TASK_WORKFLOW.md#scope-a-bugfix) and [task diagnostics](./diagnostics.md#governance-and-tasks).
 
 ## Decision governance
 

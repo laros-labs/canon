@@ -7,16 +7,12 @@ Find the language, command, and verification references for Canon.
 - [Language and types](./reference/language-and-types.md)
 - [Decision grids and rules](./reference/decision-grids.md)
 - [Built-in functions](./reference/built-in-functions.md)
-- [Declaration grammar](./reference/declaration-grammar.md)
-- [Expression grammar](./reference/expression-grammar.md)
+- [Language grammar](./reference/grammar.md)
 
 ## Verification
 
 - [State and laws](./reference/state-and-laws.md)
-- [State and action grammar](./reference/state-grammar.md)
-- [Verification grammar](./reference/verification-grammar.md)
-- [Compiler diagnostics](./reference/diagnostics.md)
-- [Verification diagnostics](./reference/verification-diagnostics.md)
+- [Diagnostic codes](./reference/diagnostics.md)
 
 ## Tooling
 

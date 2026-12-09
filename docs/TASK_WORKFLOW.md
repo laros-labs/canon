@@ -8,6 +8,8 @@ Use task contracts and tool hooks to scope changes and verify them against a Git
 
 ### Antigravity (`.agents/hooks.json`)
 
+Use the local `./node_modules/.bin/canon` binary (or a globally installed `canon`) rather than `npx @laros/canon` so every tool call runs in ~200–250 ms instead of paying `npx` resolution overhead:
+
 ```json
 {
   "canon-spec-lock": {
@@ -17,8 +19,8 @@ Use task contracts and tool hooks to scope changes and verify them against a Git
         "hooks": [
           {
             "type": "command",
-            "command": "npx @laros/canon hook pre-tool --format antigravity",
-            "timeout": 15
+            "command": "./node_modules/.bin/canon hook pre-tool --format antigravity",
+            "timeout": 5
           }
         ]
       }
@@ -40,7 +42,7 @@ When `--format antigravity` is passed or when stdin carries an Antigravity `PreT
         "hooks": [
           {
             "type": "command",
-            "command": "npx @laros/canon hook pre-tool"
+            "command": "./node_modules/.bin/canon hook pre-tool"
           }
         ]
       }
@@ -63,30 +65,31 @@ In Claude Code format, blocked calls write the explanation to stderr (truncated 
 Scaffold `.canon/task.canon` before starting a non-trivial change:
 
 ```bash
-# Bugfix (requires a repro { ... } block)
-npx @laros/canon task init bugfix "Reject negative balance holds" --area payments --draft
+# Bugfix (compact contract; preservation checks are enabled by default)
+./node_modules/.bin/canon task init bugfix "Reject negative balance holds" --area payments --draft
 
 # Feature (explicit allow_spec and allow_code scopes)
-npx @laros/canon task init feature "Add sliding window rate cap" \
+./node_modules/.bin/canon task init feature "Add sliding window rate cap" \
   --area limits \
   --allow-spec "+rule limits, limits::hit" \
   --allow-code "owns(limits), tests/" \
   --concurrency
 
 # Refactor (semantics locked: zero diff between base and HEAD specs)
-npx @laros/canon task init refactor "Extract rate-limiter bucket helper" --area limits
+./node_modules/.bin/canon task init refactor "Extract rate-limiter bucket helper" --area limits
 ```
 
 See the [command reference](./reference/task-contracts.md#commands) for all scaffold options.
 
 ## Scope a bugfix
 
+All preservation checks (`preserve_laws`, `preserve_invariants`, `preserve_examples`, `no_wildcard_absorptions`, `forbid_reimplementation`) default to `true`, so a bugfix contract only needs to declare what changes:
+
 ```canon
 canon task 0.8
 
 task bugfix "Reset review when new commit is pushed" {
   base: "origin/main"
-  decision: "ADR-042"
 
   scope {
     allow_spec: [merge_gate::push_commit, +example merge_gate]
@@ -99,23 +102,26 @@ task bugfix "Reset review when new commit is pushed" {
 
   expect_diff {
     must_modify: [merge_gate::push_commit]
-    preserve_laws: true
-    preserve_invariants: true
-    preserve_examples: true
-    no_wildcard_absorptions: true
-    forbid_reimplementation: true
-    allow_weaken: []
   }
 
   verify {
     areas: [merge_gate]
-    concurrency: false
     draft: true
   }
 }
 ```
 
 With an active contract, the hook checks proposed edits to protected specs against the baseline. Scope and preservation failures can block the edit.
+
+## Blind-to-code adapter pattern
+
+Locking `specs/` stops an implementation agent from weakening the spec, but if the *same* agent writes a stateful `SpecAdapter`, it can still fudge `project()` to make a buggy implementation pass.
+
+Close that loop by separating authoring roles:
+
+1. **Human or spec/tester agent** writes the `.canon` spec and the `SpecAdapter` against the public API boundary (without reading the implementation internals).
+2. **Implementation agent** works under `.canon/task.canon` with `allow_code: [owns(<area>)]`—excluding both `specs/` and the adapter directory—so it can only edit production code to make `canon task verify` pass.
+3. For pure rules (`binds fn`) and schemas (`binds schema`), no adapter is needed at all.
 
 ## Verify and finish
 
@@ -124,8 +130,8 @@ Inspect the scope with `canon task status`. Run `canon task context` to find cal
 For a bugfix, replace the scaffold's example name with an example that fails against the base ref. Add `on adapter("memory")` if the example needs to exercise a named TypeScript or Python adapter. With the fix in place, run verification.
 
 ```bash
-npx @laros/canon task verify
-npx @laros/canon task finish
+./node_modules/.bin/canon task verify
+./node_modules/.bin/canon task finish
 ```
 
 Both commands run verification. On success, `finish` removes the task contract and prints commit trailers.

@@ -480,6 +480,15 @@ record Item { required_id: String, note: Option<String> }
       );
       expect(wire).toEqual({ required_id: 'abc' });
       expect(Object.prototype.hasOwnProperty.call(wire, 'note')).toBe(false);
+      expect(() =>
+        canonValueToWire(
+          { kind: 'int', value: BigInt(Number.MAX_SAFE_INTEGER) + 2n },
+          { kind: 'int' },
+          { int: 'number' },
+          area,
+          checked.program,
+        ),
+      ).toThrow('safe integer');
     }
   });
 

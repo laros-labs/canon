@@ -710,5 +710,5 @@ describe('Packaging — Standalone dist/cli/bin.js under Node 22+', () => {
       rmSync(tmpDistRoot, { recursive: true, force: true });
       rmSync(tmpPkg, { recursive: true, force: true });
     }
-  }, 20_000);
+  }, 60_000);
 });

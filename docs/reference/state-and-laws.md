@@ -36,7 +36,7 @@ For adapter-targeted snapshot laws, implement `hydrate` and `project`. Step laws
 
 The `[inductive]` modifier opts into the static Alloy-subset requirements. Canon v0.8.4 checks subset eligibility. The Alloy proof backend is [planned](../ROADMAP.md).
 
-See the [state grammar](./state-grammar.md) and [verification grammar](./verification-grammar.md).
+See [Language Grammar](./grammar.md#state-actions-checks-and-queries).
 
 ## Bound law input products
 
