@@ -1,0 +1,77 @@
+canon 0.8
+
+area sliding_window
+  binds adapter memory = "../adapters/limits_adapters.py"::SlidingWindowMemoryAdapter
+
+type Cost = Int where self >= 1 and self <= 6
+
+type DtMs = Int where self >= 0 and self <= 1500
+
+record SlidingStatsCheck {
+  reset_consistent: Bool
+  nonneg_remaining: Bool
+}
+
+state {
+  now_ms: Int = 1000
+  prev_count: Int = 0
+  cur_bucket: Int = 1
+  cur_count: Int = 0
+}
+
+rule bucket_of(t_ms: Int) -> Int
+  because "Each bucket spans 1000 milliseconds."
+  = t_ms div 1000
+
+action advance_clock(dt_ms: DtMs)
+  because "Advances clock and rolls buckets when crossing 1000ms boundaries."
+{
+  let next_t = state.now_ms + dt_ms
+  let b = bucket_of(next_t)
+  state.now_ms := next_t
+  state.prev_count := if b == state.cur_bucket then state.prev_count else (if b == state.cur_bucket + 1 then state.cur_count else 0)
+  state.cur_count := if b == state.cur_bucket then state.cur_count else 0
+  state.cur_bucket := b
+}
+
+action jump_to_bucket_start()
+  because "Advances clock to the exact start of the next 1000ms bucket."
+{
+  let next_b = bucket_of(state.now_ms) + 1
+  let next_t = next_b * 1000
+  state.now_ms := next_t
+  state.prev_count := state.cur_count
+  state.cur_count := 0
+  state.cur_bucket := next_b
+}
+
+action hit(cost: Cost) -> Bool
+  because "Consumes cost if floor(prev * prev_weight + cur) + cost <= 5."
+{
+  let rem_ms = 1000 - (state.now_ms mod 1000)
+  let weighted_floor = ((state.prev_count * rem_ms) div 1000) + state.cur_count
+  let allowed = weighted_floor + cost <= 5
+  state.cur_count := if allowed then state.cur_count + cost else state.cur_count
+  return allowed
+}
+
+action check_test(cost: Cost) -> Bool
+  because "Dry-run test matches hit(cost) allowability."
+{
+  let rem_ms = 1000 - (state.now_ms mod 1000)
+  let weighted_floor = ((state.prev_count * rem_ms) div 1000) + state.cur_count
+  return weighted_floor + cost <= 5
+}
+
+action stats_invariant() -> SlidingStatsCheck
+  because "When remaining == 0, reset_time must be strictly in the future so retrying at reset_time has effect."
+{
+  return { reset_consistent: true, nonneg_remaining: true }
+}
+
+action clear_limit()
+  because "Clears both sliding window buckets."
+{
+  state.prev_count := 0
+  state.cur_count := 0
+}

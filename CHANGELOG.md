@@ -6,9 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [0.8.4] - 2026-12-09
 
+### Added
+- **Python `on adapter` & `on binds` repro parity**: Extended `canon task verify` to execute Python `repro { example ... on adapter("<id>") }` and `on binds` (`binds fn` + `binds schema`) checks across `HEAD` and cached detached `base` worktrees, and documented `--format` and `--allow-spec`/`--allow-code`/`--concurrency` in `--help`.
+- **Python `--concurrency` linearizability parity**: Explores 2-way concurrent execution across `asyncio.gather` / `ThreadPoolExecutor` with reserved initial-state slots, shared event loop per trial batch, type-directed entity handle remapping, and proper async/coroutine vs synchronous method handling.
+- **Antigravity & heredoc-aware `PreToolUse` hooks**: Added `--format <claude|antigravity>` with automatic Antigravity envelope detection (`{"decision":"allow"|"deny"}`) and heredoc-aware shell command parsing (`src/core/hook-heredoc.ts`) that allows read-only heredocs while blocking writes to protected paths.
+- **Cartesian law protection (`W415`) & budgeted joint sampling**: Warns at check time when disjoint quantifier groups exceed `256` combinations or finite law domains exceed `1024`, and switches runtime finite law evaluation above `1024` tuples to budgeted joint sampling.
+- **`canon task init` scope & concurrency flags**: Added `--allow-spec`, `--allow-code`, and `--concurrency` options for one-shot contract scaffolding.
+- **Docs site & offline AI agent docs**: Added `docs.laros.systems` multi-page documentation (`docs/docs.manifest.json`, `docs/reference/*`, user guides, `.github/workflows/docs-dispatch.yml`) plus version-pinned [`LLMS.md`](LLMS.md) and [`skills/canon/SKILL.md`](skills/canon/SKILL.md) bundled in `@laros/canon`.
+
 ### Changed
 - **Unified `canon 0.8` specification header**: Bumped `.canon` source headers and default `project.spec_version` from `0.6` to `0.8` across the parser, config defaults, self-dogfooded specs, and examples so pre-`1.0` `.canon` and `.task.canon` contracts align on `0.8`.
-- **Documentation & Marketing Pass**: Split monolithic `DESIGN.md` into [`docs/SPECIFICATION.md`](docs/SPECIFICATION.md), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/ROADMAP.md`](docs/ROADMAP.md), and [`docs/case-studies/python-limits.md`](docs/case-studies/python-limits.md); refreshed `README.md` with **Canon, by Laros Systems** branding, etymology epigraph, comparison matrix, `alisaifee/limits` differential bug-hunt proof, progressive TypeScript and Python binding examples, and scannable CLI/`canon.toml` tables.
+- **Full self-dogfooding across `specs/*.canon`**: Expanded `specs/canon_{core,task,targets,cli}.canon` with bound compiler adapters under `tests/dogfood-adapters/`, replacing redundant handmade unit tests (`31 -> 20` test files).
+- **Node 22+ TypeScript staging loader performance**: Added in-process transpilation and per-run module caches (`TRANSPILE_CACHE`, `boundModuleCache`), AST rewrites preserving `import.meta.dirname` / `import.meta.filename`, and real workspace source paths on `E501` load failures.
+- **Documentation & Marketing Pass**: Split monolithic `DESIGN.md` into `docs/SPECIFICATION.md`, `docs/reference/*`, `docs/ARCHITECTURE.md`, `docs/ROADMAP.md`, `docs/GETTING_STARTED.md`, `docs/TESTING_AND_ADAPTERS.md`, `docs/TASK_WORKFLOW.md`, and `docs/case-studies/python-limits.md`; focused `README.md` on core value propositions and quick navigation.
+
+### Fixed
+- **Python strict wire & union decoding**: Rejected `float`, `str`, and `bool` payloads for `Int`, validated union variant payload arity strictly, and quoted mismatched values with `!r` in diagnostics.
+- **Refined negative literals**: Accepted signed negative integer literals (`-1`, `(-1)`, `-(1)`) directly against compatible `refined_alias` bounds (`E205` fix).
+- **Law failure diagnostics & crash isolation**: Included exact failing input bindings (`inputs: ...`) anchored at `law.span` on external `[pure]`/`[any]` `E506` diagnostics, and isolated per-law, per-example, and per-schema exceptions so one failure does not abort remaining checks.
+- **Git diff performance, target triggers & clones**: Batched `canon diff` git reads to avoid subprocess buffer truncation on large specs, propagated baseline read errors for both specs and source blobs, triggered target analysis on standalone `binds fn`/`binds adapter`, deferred workspace file discovery until needed, grouped exact `W515` clones cleanly with allowlist awareness, and routed stale Python interpreter startup errors through standard `--json` CLI diagnostics.
 
 ## [0.8.3] - 2026-12-09
 

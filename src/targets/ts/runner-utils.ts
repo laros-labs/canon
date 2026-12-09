@@ -13,7 +13,7 @@ import {
   type OracleStateLike,
   type StepResultLike,
 } from '../../core/adapter-step.ts';
-import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
+import { makeDiagnostic, type Diagnostic, type Span } from '../../core/diagnostics.ts';
 import type { AreaEnv } from '../../core/env.ts';
 import type { IrLaw } from '../../core/ir/types.ts';
 import type { AdapterVerificationConfig } from '../../core/config.ts';
@@ -33,12 +33,29 @@ export function extractAdapterError(err: unknown): AdapterDiagnosticError | null
   return null;
 }
 
-/** Converts an `AdapterDiagnosticError` into a Canon `Diagnostic` anchored on `area`. */
-export function adapterErrorToDiagnostic(err: AdapterDiagnosticError, area: AreaEnv): Diagnostic {
-  return makeDiagnostic(err.code, area.file, area.header.span, err.message, {
+/** Converts an `AdapterDiagnosticError` into a Canon `Diagnostic` anchored on `span` or `area`. */
+export function adapterErrorToDiagnostic(err: AdapterDiagnosticError, area: AreaEnv, span?: Span): Diagnostic {
+  return makeDiagnostic(err.code, area.file, span ?? area.header.span, err.message, {
     area: err.area ?? area.areaName,
     ...(err.hint !== undefined ? { hint: err.hint } : {}),
   });
+}
+
+/** Extracts an `AdapterDiagnosticError` or emits an `E506` diagnostic on `span`. */
+export function pushLawFailureDiagnostic(
+  err: unknown,
+  area: AreaEnv,
+  span: Span,
+  fallbackPrefix: string,
+  diagnostics: Diagnostic[],
+): void {
+  const adErr = extractAdapterError(err);
+  if (adErr !== null) {
+    diagnostics.push(adapterErrorToDiagnostic(adErr, area, span));
+    return;
+  }
+  const msg = err instanceof Error ? err.message : String(err);
+  diagnostics.push(makeDiagnostic('E506', area.file, span, `${fallbackPrefix}: ${msg}`, { area: area.areaName }));
 }
 
 /** Resolves adapter verification config by runtime `adapter.name` or Canon binding `specName`. */
@@ -137,7 +154,23 @@ export function synthesizeReachableStates(
       }
     }
   }
-  return [...stepped, ...worlds].slice(0, Math.max(count, 1));
+  const uniqueWorlds: OracleStateLike[] = [];
+  const seenWorlds = new Set<string>();
+  for (const w of worlds) {
+    const key = oracle.serializeCanonJson(w);
+    if (!seenWorlds.has(key)) {
+      seenWorlds.add(key);
+      uniqueWorlds.push(w);
+    }
+  }
+  const limit = Math.max(count, 1);
+  const initQuota = Math.min(uniqueWorlds.length, Math.max(1, Math.floor(limit / 3)));
+  const stepQuota = limit - initQuota;
+  const selected = [...uniqueWorlds.slice(0, initQuota), ...stepped.slice(0, stepQuota)];
+  if (selected.length < limit) {
+    selected.push(...uniqueWorlds.slice(initQuota, initQuota + (limit - selected.length)));
+  }
+  return selected.slice(0, limit);
 }
 
 /**

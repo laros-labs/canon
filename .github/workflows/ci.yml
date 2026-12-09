@@ -14,10 +14,15 @@ jobs:
         with:
           node-version: '22'
       - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Python test dependencies
+        run: python3 -m pip install --upgrade pip hypothesis pydantic
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
       - run: bun run build
-      - run: bun test
+      - run: bun test --timeout 20000
       - run: node dist/cli/bin.js check
       - run: node dist/cli/bin.js fmt --check specs/*.canon examples/payments.canon examples/routing.canon
       - run: npm pack --dry-run

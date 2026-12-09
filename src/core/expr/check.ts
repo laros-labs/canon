@@ -80,10 +80,12 @@ export function checkExprImpl(
       recordLabel(expr.label, ctx);
       return checkExprImpl(expr.expr, expected, ctx, ops);
 
+    case 'unary':
     case 'int':
     case 'string':
     case 'bool':
     case 'unit': {
+      if (expr.kind === 'unary' && extractConstInt(expr) === null) break;
       if (expected.kind === 'refined_alias') {
         const inferred = ops.synthExpr(expr, ctx);
         if (inferred.kind !== 'error' && isSubtype(inferred, effExpected)) {

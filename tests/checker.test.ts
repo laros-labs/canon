@@ -1314,4 +1314,97 @@ grid g_skip_only(m: Mode) -> Int because "skip when narrows wildcard row nested 
 `);
     expect(gridNarrow.diagnostics).toEqual([]);
   });
+
+  test('negative integer literals typecheck against refined Int aliases and bounds', () => {
+    const repro = checkSrc(`canon 0.8
+area refinement
+
+type Sample = Int where self >= -4 and self <= 4
+
+action observe(value: Sample) -> Int
+  because "Returns the supplied sample."
+{
+  return value
+}
+
+example "negative literal within bounds"
+  because "Negative one is within the Sample bounds."
+{
+  step actual = observe(-1)
+  expect actual == -1
+}
+`);
+    expect(repro.diagnostics).toEqual([]);
+
+    // Out-of-bounds negative literal fails runtime refinement validation in example step
+    const outOfBounds = checkSrc(`canon 0.8
+area refinement
+
+type Sample = Int where self >= -4 and self <= 4
+
+action observe(value: Sample) -> Int
+  because "Returns the supplied sample."
+{
+  return value
+}
+
+example "negative literal outside bounds"
+  because "Negative five violates the Sample lower bound."
+{
+  step actual = observe(-5)
+  expect actual == -5
+}
+`);
+    expect(outOfBounds.codes).toEqual(['E402']);
+
+    // Additional contexts: rule return, parenthesized forms, let, state, record field, list
+    const contexts = checkSrc(`canon 0.8
+area refinement
+
+type Sample = Int where self >= -4 and self <= 4
+record Box { item: Sample }
+record Pair { item: Sample, ok: Bool }
+
+state {
+  current: Sample = -1
+}
+
+rule neg_ret() -> Sample because "Negative literal returns Sample." = -1
+rule paren_ret() -> Sample because "Parenthesized negative literal returns Sample." = (-1)
+rule inner_paren_ret() -> Sample because "Negated parenthesized literal returns Sample." = -(1)
+rule neg_let() -> Sample because "Let-bound negative literal." =
+  let x: Sample = -1; x
+rule neg_box() -> Box because "Named record field negative literal." = Box { item: -1 }
+rule neg_anon() -> Pair because "Anonymous record field negative literal." = { item: -1, ok: true }
+rule neg_list() -> List<Sample> because "List of signed Sample literals." = [-1, 0, 1]
+`);
+    expect(contexts.diagnostics).toEqual([]);
+
+    // Non-literal negated Int expression must still be rejected with E205
+    expectCode(
+      `canon 0.8
+area refinement
+type Sample = Int where self >= -4 and self <= 4
+rule fail_neg(x: Int) -> Sample because "Negated raw Int variable is not statically Sample." = -x
+`,
+      'E205',
+    );
+
+    // Int(min: -4, max: 4) with parenthesized negative literal -(1) passes and -(5) fails E205
+    const bounded = checkSrc(`canon 0.8
+area refinement
+type Bounded = Int(min: -4, max: 4)
+rule ok_bounded() -> Bounded because "Within explicit Int bounds." = -(1)
+`);
+    expect(bounded.diagnostics).toEqual([]);
+
+    expectCode(
+      `canon 0.8
+area refinement
+type Bounded = Int(min: -4, max: 4)
+rule bad_bounded() -> Bounded because "Outside explicit Int bounds." = -(5)
+`,
+      'E205',
+    );
+  });
 });

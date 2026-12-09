@@ -133,7 +133,12 @@ export async function runDiff(args: readonly string[]): Promise<number> {
     return 2;
   }
 
-  const baseSpecs = readGitCanonSpecs(workspaceRoot, ref, cfgRes.config.project.specs_dir).files;
+  const baseRes = readGitCanonSpecs(workspaceRoot, ref, cfgRes.config.project.specs_dir);
+  if (!baseRes.ok) {
+    console.error(`canon diff: failed to read baseline specs at "${ref}": ${baseRes.error}`);
+    return 2;
+  }
+  const baseSpecs = baseRes.files;
   const headPaths = discoverCanonFiles(workspaceRoot, cfgRes.config.project.specs_dir);
   const headFiles: SourceFileInput[] = headPaths.map((p) => ({
     path: p,
@@ -145,12 +150,17 @@ export async function runDiff(args: readonly string[]): Promise<number> {
   const headChecked = checkInMemorySpecs(headFiles, checkOpts);
   const report = diffPrograms(baseChecked.program, headChecked.program, ref);
 
-  const changedTargetFiles = readChangedTargetFiles(
+  const changedRes = readChangedTargetFiles(
     workspaceRoot,
     ref,
     cfgRes.config.project.gen_dir,
     cfgRes.config.project.target,
   );
+  if (!changedRes.ok) {
+    console.error(`canon diff: failed to read baseline source files at "${ref}": ${changedRes.error}`);
+    return 2;
+  }
+  const changedTargetFiles = changedRes.files;
   let codeSurface;
   if (changedTargetFiles.length > 0 || cfgRes.hasConfigFile) {
     const loaded = await loadTargetPlugin(cfgRes.config.project.target, cfgRes.config);
@@ -159,17 +169,22 @@ export async function runDiff(args: readonly string[]): Promise<number> {
       return 2;
     }
     if (loaded.plugin.analyzeCodeSurface !== undefined && changedTargetFiles.length > 0) {
-      codeSurface = loaded.plugin.analyzeCodeSurface({
-        program: headChecked.program,
-        config: cfgRes.config,
-        baseRef: ref,
-        changedFiles: changedTargetFiles,
-        workspaceFiles: collectWorkspaceTargetFiles(
-          workspaceRoot,
-          cfgRes.config.project.gen_dir,
-          cfgRes.config.project.target,
-        ),
-      });
+      try {
+        codeSurface = loaded.plugin.analyzeCodeSurface({
+          program: headChecked.program,
+          config: cfgRes.config,
+          baseRef: ref,
+          changedFiles: changedTargetFiles,
+          workspaceFiles: collectWorkspaceTargetFiles(
+            workspaceRoot,
+            cfgRes.config.project.gen_dir,
+            cfgRes.config.project.target,
+          ),
+        });
+      } catch (err) {
+        console.error(`canon diff: ${err instanceof Error ? err.message : String(err)}`);
+        return 2;
+      }
     }
   }
 

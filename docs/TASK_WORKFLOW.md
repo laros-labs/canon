@@ -4,7 +4,30 @@ Use task contracts and tool hooks to scope changes and verify them against a Git
 
 ## Install the hook
 
-`canon hook pre-tool` reads tool-call JSON from stdin (`Edit`, `Write`, `MultiEdit`, `Bash`), normalizes relative/symlinked paths, and enforces protections before tools mutate disk.
+`canon hook pre-tool` reads tool-call JSON from stdin (`Edit`, `Write`, `MultiEdit`, `edit_file`, `write_file`, `Bash`, `run_command`), normalizes relative/symlinked paths, and enforces protections before tools mutate disk.
+
+### Antigravity (`.agents/hooks.json`)
+
+```json
+{
+  "canon-spec-lock": {
+    "PreToolUse": [
+      {
+        "matcher": "edit_file|write_file|run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "npx @laros/canon hook pre-tool --format antigravity",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+When `--format antigravity` is passed or when stdin carries an Antigravity `PreToolUse` envelope (`{ hookEventName: "PreToolUse", toolCall: { name, args } }`), the CLI prints `{"decision":"allow"}` or `{"decision":"deny","reason":"..."}` to stdout with exit `0`.
 
 ### Claude Code (`.claude/settings.json`)
 
@@ -17,7 +40,7 @@ Use task contracts and tool hooks to scope changes and verify them against a Git
         "hooks": [
           {
             "type": "command",
-            "command": "npx canon hook pre-tool"
+            "command": "npx @laros/canon hook pre-tool"
           }
         ]
       }
@@ -32,6 +55,7 @@ In Claude Code format, blocked calls write the explanation to stderr (truncated 
 
 - **Protected specs & manifests**: Without an active `.canon/task.canon` contract (or explicit `CANON_SPEC_UNLOCK=1` / `CANON_DECISION_UNLOCK=<id>` / `--decision <id>`), edits or shell writes to `<specs_dir>/**`, `*.canon`, `canon.toml`, and `*.known.json` are blocked.
 - **Active task tamper lock**: While `.canon/task.canon` exists, `.canon/task.canon`, `*.task.canon`, `canon.toml`, and `*.known.json` cannot be self-modified by the agent unless `CANON_TASK_UNLOCK=1` is explicitly set.
+- **Heredoc-aware shell inspection**: `src/core/hook-heredoc.ts` parses shell heredocs so read-only commands containing comparison operators like `>=` or spec text pass cleanly, while shell redirections (`cat <<'EOF' > specs/a.canon`) and interpreter write heredocs targeting protected paths remain blocked.
 - **Hook bypass attempts**: `git commit --no-verify`, `-n`, `HUSKY=0`, and `git -c core.hooksPath=...` are always blocked.
 
 ## Scaffold a contract
@@ -40,16 +64,20 @@ Scaffold `.canon/task.canon` before starting a non-trivial change:
 
 ```bash
 # Bugfix (requires a repro { ... } block)
-npx canon task init bugfix "Reject negative balance holds" --area payments --draft
+npx @laros/canon task init bugfix "Reject negative balance holds" --area payments --draft
 
 # Feature (explicit allow_spec and allow_code scopes)
-npx canon task init feature "Add sliding window rate cap" --area limits
+npx @laros/canon task init feature "Add sliding window rate cap" \
+  --area limits \
+  --allow-spec "+rule limits, limits::hit" \
+  --allow-code "owns(limits), tests/" \
+  --concurrency
 
 # Refactor (semantics locked: zero diff between base and HEAD specs)
-npx canon task init refactor "Extract rate-limiter bucket helper" --area limits
+npx @laros/canon task init refactor "Extract rate-limiter bucket helper" --area limits
 ```
 
-Edit `scope.allow_spec` and `scope.allow_code` in the generated contract before implementation. See the [command reference](./reference/task-contracts.md#commands) for all scaffold options.
+See the [command reference](./reference/task-contracts.md#commands) for all scaffold options.
 
 ## Scope a bugfix
 
@@ -93,11 +121,11 @@ With an active contract, the hook checks proposed edits to protected specs again
 
 Inspect the scope with `canon task status`. Run `canon task context` to find callables and target exports that match the types used in the task. Use `--all` for the full reuse catalog.
 
-For a bugfix, replace the scaffold's example name with an example that fails against the base ref. Add `on adapter("memory")` if the example needs to exercise the named implementation. With the fix in place, run verification.
+For a bugfix, replace the scaffold's example name with an example that fails against the base ref. Add `on adapter("memory")` if the example needs to exercise a named TypeScript or Python adapter. With the fix in place, run verification.
 
 ```bash
-npx canon task verify
-npx canon task finish
+npx @laros/canon task verify
+npx @laros/canon task finish
 ```
 
 Both commands run verification. On success, `finish` removes the task contract and prints commit trailers.

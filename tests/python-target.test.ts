@@ -479,6 +479,56 @@ fc_max_steps = 6
     expect(failDiags.some((d) => d.code === 'E506')).toBe(true);
   });
 
+  test.each([
+    [
+      'rejects incorrect projected state even when the outcome matches',
+      'return 1',
+      2,
+      'projected state mismatch after \'bump\'',
+    ],
+    [
+      'reports an unexpected exception from a sequential adapter step',
+      'raise RuntimeError("step sentinel")',
+      1,
+      'runtime error: step sentinel',
+    ],
+  ] as const)('Python canon test %s', (_name, step, projectedTotal, expectedMessage) => {
+    const dir = makeWorkspace({
+      'canon.toml': '[project]\ntarget = "python"\n[verification]\nfc_max_steps = 1\n',
+      'specs/counter.canon': `canon 0.8
+area counter
+  binds adapter demo = "../adapter.py"::Adapter
+
+state {
+  total: Int = 0
+}
+
+action bump() -> Int
+  because "Increments and returns the counter."
+{
+  state.total := state.total + 1
+  return next(state.total)
+}
+`,
+      'adapter.py': `class Adapter:
+    def init(self, _atoms, _handles):
+        return None
+
+    def step(self, _driver, _call, _handles):
+        ${step}
+
+    def project(self, _driver, _handles):
+        return {"state": {"total": ${projectedTotal}}}
+`,
+    });
+
+    const result = runCli(dir, ['test', '--runs', '1', '--json']);
+    expect(result.status).toBe(1);
+    expect(JSON.parse(result.stdout)).toEqual([
+      expect.objectContaining({ code: 'E506', message: expect.stringContaining(expectedMessage) }),
+    ]);
+  });
+
   test('Python SpecAdapter sampling respects refined action types and shrinks multi-step E506 witness traces', () => {
     const dir = makeWorkspace({
       'canon.toml': `[project]
@@ -544,4 +594,943 @@ action spend(amt: PosAmt) -> Bool
     expect(e506!.message).not.toContain('Unrefined amt leaked');
     expect(e506!.message).not.toContain("'noop'");
   });
+
+  test('Python --concurrency enforces E510, passes safe async/sync adapters with concurrent entity creation, and catches racy async/sync adapters (E506) including canon task verify', () => {
+    const bankSpec = `canon 0.8
+
+area conc_bank
+  owns code "src/bank/"
+  binds adapter no_hyd = "../src/bank/adapters.py"::no_hyd_adapter
+  binds adapter safe_async = "../src/bank/adapters.py"::safe_async_adapter
+  binds adapter racy_async = "../src/bank/adapters.py"::racy_async_adapter
+  binds adapter safe_sync = "../src/bank/adapters.py"::safe_sync_adapter
+  binds adapter racy_sync = "../src/bank/adapters.py"::racy_sync_adapter
+
+entity Bucket bound 3 {
+  var units: Int
+}
+
+type SmallInt = Int where self >= 1 and self <= 5
+
+state {
+  reserved: Int = 0
+}
+
+action open_bucket() -> Bucket
+  because "Creates a funded bucket."
+{
+  let b = create Bucket { units: 5 }
+  return b
+}
+
+action reserve(b: Bucket, n: SmallInt) -> Bool
+  because "Atomically reserves up to available bucket units."
+{
+  let can_take = b.units >= n
+  if can_take {
+    b.units := b.units - n
+    state.reserved := state.reserved + n
+  }
+  return can_take
+}
+`;
+
+    const adaptersPy = `import asyncio
+import threading
+import time
+
+class NoHydrateAdapter:
+    name = "no_hyd"
+    def init(self, _atoms, _handles):
+        return {}
+    def step(self, _drv, _call, _handles):
+        return True
+
+def _make_async_adapter(name: str, racy: bool):
+    class AsyncBankAdapter:
+        def __init__(self):
+            self.name = name
+        async def init(self, _atoms, _handles):
+            return {"seq": 0, "buckets": {}, "reserved": 0, "lock": asyncio.Lock()}
+        async def hydrate(self, s, handles):
+            buckets = {}
+            max_seq = 0
+            for h, row in s.entities["Bucket"].items():
+                rid = f"b-{h}"
+                handles.bind(h, rid)
+                buckets[rid] = row.units
+                max_seq += 1
+            return {"seq": max_seq, "buckets": buckets, "reserved": s.state["reserved"], "lock": asyncio.Lock()}
+        async def project(self, drv, handles):
+            return {
+                "entities": {"Bucket": {handles.to_spec("Bucket", rid): {"units": units} for rid, units in drv["buckets"].items()}},
+                "state": {"reserved": drv["reserved"]},
+            }
+        async def step(self, drv, call, handles):
+            async def _exec():
+                if call["action"] == "open_bucket":
+                    drv["seq"] += 1
+                    rid = f"b-{drv['seq']}-{len(drv['buckets'])}"
+                    drv["buckets"][rid] = 5
+                    return {"action": "open_bucket", "result": handles.created("Bucket", rid)}
+                if call["action"] == "reserve":
+                    rid = handles.to_real(call["args"]["b"])
+                    n = call["args"]["n"]
+                    avail = drv["buckets"].get(rid, 0)
+                    await asyncio.sleep(0)
+                    if avail >= n:
+                        drv["buckets"][rid] = avail - n
+                        drv["reserved"] += n
+                        return {"action": "reserve", "result": True}
+                    return {"action": "reserve", "result": False}
+                raise RuntimeError(f"Unknown action {call['action']}")
+            if racy:
+                return await _exec()
+            async with drv["lock"]:
+                return await _exec()
+    return AsyncBankAdapter()
+
+def _make_sync_adapter(name: str, racy: bool):
+    class SyncBankAdapter:
+        def __init__(self):
+            self.name = name
+        def init(self, _atoms, _handles):
+            return {"seq": 0, "buckets": {}, "reserved": 0, "lock": threading.Lock()}
+        def hydrate(self, s, handles):
+            buckets = {}
+            max_seq = 0
+            for h, row in s.entities["Bucket"].items():
+                rid = f"b-{h}"
+                handles.bind(h, rid)
+                buckets[rid] = row.units
+                max_seq += 1
+            return {"seq": max_seq, "buckets": buckets, "reserved": s.state["reserved"], "lock": threading.Lock()}
+        def project(self, drv, handles):
+            return {
+                "entities": {"Bucket": {handles.to_spec("Bucket", rid): {"units": units} for rid, units in drv["buckets"].items()}},
+                "state": {"reserved": drv["reserved"]},
+            }
+        def step(self, drv, call, handles):
+            def _exec():
+                if call["action"] == "open_bucket":
+                    drv["seq"] += 1
+                    rid = f"b-{drv['seq']}-{len(drv['buckets'])}"
+                    drv["buckets"][rid] = 5
+                    return {"action": "open_bucket", "result": handles.created("Bucket", rid)}
+                if call["action"] == "reserve":
+                    rid = handles.to_real(call["args"]["b"])
+                    n = call["args"]["n"]
+                    avail = drv["buckets"].get(rid, 0)
+                    if racy:
+                        time.sleep(0.002)
+                    if avail >= n:
+                        drv["buckets"][rid] = avail - n
+                        drv["reserved"] += n
+                        return {"action": "reserve", "result": True}
+                    return {"action": "reserve", "result": False}
+                raise RuntimeError(f"Unknown action {call['action']}")
+            if racy:
+                return _exec()
+            with drv["lock"]:
+                return _exec()
+    return SyncBankAdapter()
+
+no_hyd_adapter = NoHydrateAdapter()
+safe_async_adapter = _make_async_adapter("safe_async", False)
+racy_async_adapter = _make_async_adapter("racy_async", True)
+safe_sync_adapter = _make_sync_adapter("safe_sync", False)
+racy_sync_adapter = _make_sync_adapter("racy_sync", True)
+`;
+
+    const dir = makeWorkspace({
+      'canon.toml': `[project]
+specs_dir = "specs"
+gen_dir = "gen"
+target = "python"
+
+[verification]
+fc_runs = 6
+fc_max_steps = 4
+fc_seed = 42
+
+[verification.adapters.safe_async]
+concurrency_trials = 3
+
+[verification.adapters.racy_async]
+concurrency_trials = 4
+
+[verification.adapters.safe_sync]
+concurrency_trials = 3
+
+[verification.adapters.racy_sync]
+concurrency_trials = 4
+`,
+      'specs/conc_bank.canon': bankSpec,
+      'src/bank/adapters.py': adaptersPy,
+    });
+
+    // 1. Missing hydrate()/project() -> E510
+    const noHydRes = runCli(dir, ['test', '--adapter', 'no_hyd', '--concurrency', '--runs', '4', '--json']);
+    expect(noHydRes.status).toBe(1);
+    expect((JSON.parse(noHydRes.stdout) as { code: string }[]).some((d) => d.code === 'E510')).toBe(true);
+
+    // 2. Async mutexed adapter passes sequential & concurrency
+    const safeAsyncRes = runCli(dir, ['test', '--adapter', 'safe_async', '--concurrency', '--runs', '6', '--json']);
+    expect(safeAsyncRes.status).toBe(0);
+    expect(JSON.parse(safeAsyncRes.stdout)).toEqual([]);
+
+    // 3. Async racy adapter passes sequential but fails concurrency with E506
+    const racyAsyncSeq = runCli(dir, ['test', '--adapter', 'racy_async', '--runs', '6', '--json']);
+    expect(racyAsyncSeq.status).toBe(0);
+    const racyAsyncConc = runCli(dir, ['test', '--adapter', 'racy_async', '--concurrency', '--runs', '6', '--json']);
+    expect(racyAsyncConc.status).toBe(1);
+    expect((JSON.parse(racyAsyncConc.stdout) as { code: string }[]).some((d) => d.code === 'E506')).toBe(true);
+
+    // 4. Sync Lock-protected adapter passes sequential & concurrency
+    const safeSyncRes = runCli(dir, ['test', '--adapter', 'safe_sync', '--concurrency', '--runs', '6', '--json']);
+    expect(safeSyncRes.status).toBe(0);
+    expect(JSON.parse(safeSyncRes.stdout)).toEqual([]);
+
+    // 5. Sync racy adapter passes sequential but fails concurrency with E506
+    const racySyncSeq = runCli(dir, ['test', '--adapter', 'racy_sync', '--runs', '6', '--json']);
+    expect(racySyncSeq.status).toBe(0);
+    const racySyncConc = runCli(dir, ['test', '--adapter', 'racy_sync', '--concurrency', '--runs', '6', '--json']);
+    expect(racySyncConc.status).toBe(1);
+    expect((JSON.parse(racySyncConc.stdout) as { code: string }[]).some((d) => d.code === 'E506')).toBe(true);
+
+    // 6. canon task verify respects verify.concurrency on Python targets
+    const safeOnlySpec = bankSpec.split('\n').filter((l) => !l.includes('racy_') && !l.includes('no_hyd')).join('\n');
+    const taskDir = makeWorkspace({
+      'canon.toml': `[project]
+specs_dir = "specs"
+gen_dir = "gen"
+target = "python"
+
+[verification]
+fc_runs = 6
+fc_max_steps = 4
+fc_seed = 42
+`,
+      'specs/conc_bank.canon': safeOnlySpec,
+      'src/bank/adapters.py': adaptersPy,
+    });
+    spawnSync('git', ['init', '-b', 'main'], { cwd: taskDir });
+    spawnSync('git', ['config', 'user.email', 'test@laros.systems'], { cwd: taskDir });
+    spawnSync('git', ['config', 'user.name', 'Test'], { cwd: taskDir });
+    spawnSync('git', ['add', '.'], { cwd: taskDir });
+    spawnSync('git', ['commit', '-m', 'init'], { cwd: taskDir });
+
+    writeFileSync(
+      join(taskDir, 'src/bank/adapters.py'),
+      adaptersPy.replace('_make_async_adapter("safe_async", False)', '_make_async_adapter("safe_async", True)'),
+      'utf8',
+    );
+    mkdirSync(join(taskDir, '.canon'), { recursive: true });
+    writeFileSync(
+      join(taskDir, '.canon/task.canon'),
+      `canon task 0.8
+
+task refactor "Verify Python concurrency in task verify" {
+  base: "main"
+  decision: "ADR-099"
+  scope {
+    allow_code: [owns(conc_bank)]
+  }
+  verify {
+    areas: [conc_bank]
+    concurrency: true
+  }
+}
+`,
+      'utf8',
+    );
+    const taskVerifyRes = runCli(taskDir, ['task', 'verify', '--json']);
+    expect(taskVerifyRes.status).toBe(1);
+    expect((JSON.parse(taskVerifyRes.stdout) as { code: string }[]).some((d) => d.code === 'E506')).toBe(true);
+  }, 30_000);
+
+  test('Python --concurrency regression fixes: initial-state race, one-order pairs, empty-pool W406, typed handle remapping, shared self.lock, and wrapped async methods', () => {
+    const dir = makeWorkspace({
+      'canon.toml': `[project]
+specs_dir = "specs"
+gen_dir = "gen"
+target = "python"
+
+[verification]
+fc_runs = 8
+fc_max_steps = 4
+fc_seed = 42
+`,
+      'specs/init_race.canon': `canon 0.8
+
+area init_race
+  owns code "src/init_race/"
+  binds adapter init_ad = "../src/init_race/ad.py"::init_adapter
+
+type SmallInt = Int where self >= 1 and self <= 3
+
+state {
+  count: Int = 0
+}
+
+action inc(d: SmallInt) -> Int
+  because "Increments count."
+{
+  if state.count < 10 {
+    state.count := state.count + d
+  }
+  return next(state.count)
+}
+`,
+      'src/init_race/ad.py': `import asyncio
+
+class InitRaceAdapter:
+    def __init__(self):
+        self.lock = asyncio.Lock()
+
+    async def init(self, _a, _h):
+        return {"count": 0}
+
+    async def hydrate(self, s, _h):
+        return {"count": s.state["count"]}
+
+    async def project(self, drv, _h):
+        return {"state": {"count": drv["count"]}}
+
+    async def step(self, drv, call, _h):
+        d = call["args"]["d"]
+        if drv["count"] == 0:
+            cur = drv["count"]
+            await asyncio.sleep(0)
+            if cur < 10:
+                drv["count"] = cur + d
+            return {"action": "inc", "result": drv["count"]}
+        async with self.lock:
+            await asyncio.sleep(0)
+            if drv["count"] < 10:
+                drv["count"] += d
+            return {"action": "inc", "result": drv["count"]}
+
+init_adapter = InitRaceAdapter()
+`,
+      'specs/one_shot.canon': `canon 0.8
+
+area one_shot
+  owns code "src/one_shot/"
+  binds adapter shot_ad = "../src/one_shot/ad.py"::shot_adapter
+
+state {
+  claimed: Bool = false
+}
+
+action claim() -> Bool
+  because "One-shot claim disabled once claimed."
+{
+  requires not state.claimed
+  state.claimed := true
+  return true
+}
+`,
+      'src/one_shot/ad.py': `class OneShotAdapter:
+    def init(self, _a, _h):
+        return {"claimed": False}
+    def hydrate(self, s, _h):
+        return {"claimed": s.state["claimed"]}
+    def project(self, drv, _h):
+        return {"state": {"claimed": drv["claimed"]}}
+    def step(self, drv, _c, _h):
+        drv["claimed"] = True
+        return {"action": "claim", "result": True}
+
+shot_adapter = OneShotAdapter()
+`,
+      'specs/one_order.canon': `canon 0.8
+
+area one_order
+  owns code "src/one_order/"
+  binds adapter racy_order = "../src/one_order/ad.py"::racy_order
+
+state {
+  claimed: Bool = false
+  reads: Int = 0
+}
+
+action peek() -> Int
+  because "Reads counter while unclaimed."
+{
+  requires not state.claimed
+  state.reads := state.reads + 1
+  return next(state.reads)
+}
+
+action claim() -> Bool
+  because "Claims once."
+{
+  requires not state.claimed
+  state.claimed := true
+  return true
+}
+`,
+      'src/one_order/ad.py': `import asyncio
+
+class RacyOneOrderAdapter:
+    async def init(self, _a, _h):
+        return {"claimed": False, "reads": 0}
+    async def hydrate(self, s, _h):
+        return {"claimed": s.state["claimed"], "reads": s.state["reads"]}
+    async def project(self, drv, _h):
+        return {"state": {"claimed": drv["claimed"], "reads": drv["reads"]}}
+    async def step(self, drv, call, _h):
+        if call["action"] == "peek":
+            cur = drv["reads"]
+            await asyncio.sleep(0)
+            drv["reads"] = cur + 1
+            return {"action": "peek", "result": drv["reads"]}
+        await asyncio.sleep(0)
+        if drv["claimed"]:
+            raise RuntimeError("already claimed")
+        drv["claimed"] = True
+        return {"action": "claim", "result": True}
+
+racy_order = RacyOneOrderAdapter()
+`,
+      'specs/typed_str.canon': `canon 0.8
+
+area typed_str
+  owns code "src/typed_str/"
+  binds adapter lock_str = "../src/typed_str/ad.py"::lock_str
+  binds adapter safe_wrapped = "../src/typed_str/ad.py"::safe_wrapped
+  binds adapter racy_wrapped = "../src/typed_str/ad.py"::racy_wrapped
+
+entity Bucket bound 3 {
+  var label: String
+}
+
+action open_literal() -> List<String>
+  because "Creates a Bucket but returns literal strings including Bucket#0."
+{
+  let b = create Bucket { label: "x" }
+  return ["Bucket#0", "ok"]
+}
+`,
+      'src/typed_str/ad.py': `import asyncio
+
+class SharedLockStringAdapter:
+    def __init__(self):
+        self.lock = asyncio.Lock()
+
+    async def init(self, _a, _h):
+        return {"seq": 0, "buckets": {}}
+
+    async def hydrate(self, s, handles):
+        buckets = {}
+        for h, row in s.entities["Bucket"].items():
+            rid = f"b-{h}"
+            handles.bind(h, rid)
+            buckets[rid] = row.label
+        return {"seq": len(buckets), "buckets": buckets}
+
+    async def project(self, drv, handles):
+        return {
+            "entities": {"Bucket": {handles.to_spec("Bucket", rid): {"label": lbl} for rid, lbl in drv["buckets"].items()}},
+            "state": {},
+        }
+
+    async def step(self, drv, _call, handles):
+        async with self.lock:
+            await asyncio.sleep(0)
+            drv["seq"] += 1
+            rid = f"b-{drv['seq']}-{len(drv['buckets'])}"
+            drv["buckets"][rid] = "x"
+            handles.created("Bucket", rid)
+            return {"action": "open_literal", "result": ["Bucket#0", "ok"]}
+
+class WrappedAsyncAdapter:
+    def __init__(self, racy: bool):
+        self.racy = racy
+        self.lock = asyncio.Lock()
+
+    def init(self, _a, _h):
+        async def _fn():
+            return {"seq": 0, "buckets": {}}
+        return _fn()
+
+    def hydrate(self, s, handles):
+        async def _fn():
+            buckets = {}
+            for h, row in s.entities["Bucket"].items():
+                rid = f"w-{h}"
+                handles.bind(h, rid)
+                buckets[rid] = row.label
+            return {"seq": len(buckets), "buckets": buckets}
+        return _fn()
+
+    def project(self, drv, handles):
+        async def _fn():
+            return {
+                "entities": {"Bucket": {handles.to_spec("Bucket", rid): {"label": lbl} for rid, lbl in drv["buckets"].items()}},
+                "state": {},
+            }
+        return _fn()
+
+    def step(self, drv, _call, handles):
+        async def _fn():
+            if self.racy:
+                seq = drv["seq"]
+                await asyncio.sleep(0)
+                drv["seq"] = seq + 1
+                rid = f"w-{drv['seq']}-{len(drv['buckets'])}"
+                if len(drv["buckets"]) == 0:
+                    drv["buckets"][rid] = "x"
+                handles.created("Bucket", rid)
+                return {"action": "open_literal", "result": ["Bucket#0", "ok"]}
+            async with self.lock:
+                await asyncio.sleep(0)
+                drv["seq"] += 1
+                rid = f"w-{drv['seq']}-{len(drv['buckets'])}"
+                drv["buckets"][rid] = "x"
+                handles.created("Bucket", rid)
+                return {"action": "open_literal", "result": ["Bucket#0", "ok"]}
+        return _fn()
+
+lock_str = SharedLockStringAdapter()
+safe_wrapped = WrappedAsyncAdapter(False)
+racy_wrapped = WrappedAsyncAdapter(True)
+`,
+    });
+
+    // 1. Initial-state race (only count == 0 is racy) is caught under --concurrency
+    const initSeq = runCli(dir, ['test', '--area', 'init_race', '--runs', '8', '--json']);
+    expect(initSeq.status).toBe(0);
+    const initConc = runCli(dir, ['test', '--area', 'init_race', '--concurrency', '--runs', '8', '--json']);
+    expect(initConc.status).toBe(1);
+    expect((JSON.parse(initConc.stdout) as { code: string }[]).some((d) => d.code === 'E506')).toBe(true);
+
+    // 2. Empty concurrency trial pool emits explicit W406 warning
+    const emptyConc = runCli(dir, ['test', '--area', 'one_shot', '--concurrency', '--runs', '4', '--json']);
+    expect(emptyConc.status).toBe(0);
+    const emptyDiags = JSON.parse(emptyConc.stdout) as { code: string; message: string }[];
+    expect(emptyDiags.some((d) => d.code === 'W406' && d.message.includes('exercised 0 trials'))).toBe(true);
+
+    // 3. One-legal-order pair (peek -> claim) runs trials and catches racy adapter with E506
+    const oneOrderConc = runCli(dir, ['test', '--area', 'one_order', '--concurrency', '--runs', '6', '--json']);
+    expect(oneOrderConc.status).toBe(1);
+    expect((JSON.parse(oneOrderConc.stdout) as { code: string }[]).some((d) => d.code === 'E506')).toBe(true);
+
+    // 4. Shared self.lock across trials + type-directed handle remapping (literal "Bucket#0" preserved)
+    const lockStrConc = runCli(dir, ['test', '--area', 'typed_str', '--adapter', 'lock_str', '--concurrency', '--runs', '8', '--json']);
+    expect(lockStrConc.status).toBe(0);
+    expect(JSON.parse(lockStrConc.stdout)).toEqual([]);
+
+    // 5. Wrapped async def methods (returning coroutines) pass when safe and fail with E506 when racy
+    const safeWrapConc = runCli(dir, ['test', '--area', 'typed_str', '--adapter', 'safe_wrapped', '--concurrency', '--runs', '6', '--json']);
+    expect(safeWrapConc.status).toBe(0);
+    expect(JSON.parse(safeWrapConc.stdout)).toEqual([]);
+    const racyWrapConc = runCli(dir, ['test', '--area', 'typed_str', '--adapter', 'racy_wrapped', '--concurrency', '--runs', '6', '--json']);
+    expect(racyWrapConc.status).toBe(1);
+    expect((JSON.parse(racyWrapConc.stdout) as { code: string }[]).some((d) => d.code === 'E506')).toBe(true);
+  }, 30_000);
+
+  test('Python --concurrency preserves sync exceptions containing "event loop" (E506) and awaits wrapped async teardown', () => {
+    const dir = makeWorkspace({
+      'canon.toml': `[project]
+specs_dir = "specs"
+gen_dir = "gen"
+target = "python"
+
+[verification]
+fc_runs = 6
+fc_max_steps = 3
+fc_seed = 42
+`,
+      'specs/sync_wrap.canon': `canon 0.8
+
+area sync_wrap
+  owns code "src/sync_wrap/"
+  binds adapter sync_err = "../src/sync_wrap/ad.py"::sync_err
+  binds adapter sync_td = "../src/sync_wrap/ad.py"::sync_td
+
+state {
+  ticks: Int = 0
+}
+
+action tick() -> Int
+  because "Advances tick."
+{
+  state.ticks := state.ticks + 1
+  return next(state.ticks)
+}
+`,
+      'src/sync_wrap/ad.py': `import threading
+import time
+
+class SyncOverlapErrorAdapter:
+    def __init__(self):
+        self.guard = threading.Lock()
+        self.in_flight = 0
+
+    def init(self, _a, _h):
+        return {"ticks": 0}
+
+    def hydrate(self, s, _h):
+        return {"ticks": s.state["ticks"]}
+
+    def project(self, drv, _h):
+        return {"state": {"ticks": drv["ticks"]}}
+
+    def step(self, drv, _c, _h):
+        with self.guard:
+            self.in_flight += 1
+            concurrent = self.in_flight > 1
+        try:
+            time.sleep(0.005)
+            with self.guard:
+                concurrent = concurrent or self.in_flight > 1
+            if concurrent:
+                raise RuntimeError("overlapping sync step outside event loop")
+            with self.guard:
+                drv["ticks"] += 1
+                return {"action": "tick", "result": drv["ticks"]}
+        finally:
+            with self.guard:
+                self.in_flight -= 1
+
+class WrappedTeardownAdapter:
+    def __init__(self):
+        self.busy = False
+        self.lock = threading.Lock()
+
+    def init(self, _a, _h):
+        return {"ticks": 0}
+
+    def hydrate(self, s, _h):
+        if self.busy:
+            raise RuntimeError("previous trial teardown was skipped")
+        self.busy = True
+        return {"ticks": s.state["ticks"]}
+
+    def project(self, drv, _h):
+        return {"state": {"ticks": drv["ticks"]}}
+
+    def step(self, drv, _c, _h):
+        with self.lock:
+            drv["ticks"] += 1
+            return {"action": "tick", "result": drv["ticks"]}
+
+    def teardown(self, _drv):
+        async def _cleanup():
+            self.busy = False
+        return _cleanup()
+
+sync_err = SyncOverlapErrorAdapter()
+sync_td = WrappedTeardownAdapter()
+`,
+    });
+
+    // 1. Sync adapter throwing RuntimeError("...event loop...") on overlap must fail E506 (not retry serially on asyncio)
+    const errSeq = runCli(dir, ['test', '--adapter', 'sync_err', '--runs', '4', '--json']);
+    expect(errSeq.status).toBe(0);
+    const errConc = runCli(dir, ['test', '--adapter', 'sync_err', '--concurrency', '--runs', '6', '--json']);
+    expect(errConc.status).toBe(1);
+    const errDiags = JSON.parse(errConc.stdout) as { code: string; message: string }[];
+    expect(errDiags.some((d) => d.code === 'E506' && d.message.includes('overlapping sync step outside event loop'))).toBe(true);
+
+    // 2. Plain def teardown() returning a coroutine is awaited before the next trial starts
+    const tdConc = runCli(dir, ['test', '--adapter', 'sync_td', '--concurrency', '--runs', '6', '--json']);
+    expect(tdConc.status).toBe(0);
+    expect(JSON.parse(tdConc.stdout)).toEqual([]);
+  }, 20_000);
+
+  test('Python --concurrency remaps entity handles nested in record returns', () => {
+    const dir = makeWorkspace({
+      'canon.toml': '[project]\ntarget = "python"\n[verification]\nfc_max_steps = 3\n',
+      'specs/buckets.canon': `canon 0.8
+area buckets
+  binds adapter demo = "../adapter.py"::Adapter
+
+entity Bucket bound 3 {
+  var units: Int
+}
+
+record OpenedBucket {
+  refs: List<Bucket>
+  label: String
+}
+
+action open_bucket() -> OpenedBucket
+  because "Returns a new entity and an unrelated handle-shaped label."
+{
+  let b = create Bucket { units: 5 }
+  return OpenedBucket { refs: [b], label: "Bucket#0" }
+}
+`,
+      'adapter.py': `from threading import Lock
+
+class Adapter:
+    def init(self, _atoms, _handles):
+        return {}, Lock()
+
+    def hydrate(self, snapshot, handles):
+        rows = {}
+        for handle, bucket in snapshot.entities["Bucket"].items():
+            real_id = f"restored-{handle}"
+            handles.bind(handle, real_id)
+            rows[real_id] = bucket.units
+        return rows, Lock()
+
+    def step(self, driver, _call, handles):
+        rows, lock = driver
+        with lock:
+            real_id = f"new-{len(rows)}"
+            rows[real_id] = 5
+            handle = handles.created("Bucket", real_id)
+            return {"action": "open_bucket", "result": {"refs": [handle], "label": "Bucket#0"}}
+
+    def project(self, driver, handles):
+        rows, _ = driver
+        return {"entities": {"Bucket": {handles.to_spec("Bucket", real_id): {"units": units} for real_id, units in rows.items()}}}
+`,
+    });
+
+    const result = runCli(dir, ['test', '--concurrency', '--runs', '8', '--seed', '42', '--json']);
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual([]);
+  });
+
+  test.each([
+    ['rejects extra tuple items', {
+      declarations: '',
+      returnType: '(Int, Bool)',
+      oracleValue: '(7, true)',
+      validValue: '(7, True)',
+      invalidValue: '(7, True, 99)',
+    }],
+    ['rejects a numeric Result.ok tag', {
+      declarations: 'enum Failure = inactive\n\n',
+      returnType: 'Int ! Failure',
+      oracleValue: '7',
+      validValue: '{"ok": True, "value": 7}',
+      invalidValue: '{"ok": 1, "value": 7}',
+    }],
+  ] as const)('Python compound return decoding %s', (_name, fixture) => {
+    const workspaceFor = (adapterValue: string): string => makeWorkspace({
+      'canon.toml': '[project]\ntarget = "python"\n[verification]\nfc_max_steps = 1\n',
+      'specs/compound.canon': `canon 0.8
+area compound
+  binds adapter demo = "../adapter.py"::Adapter
+
+${fixture.declarations}action inspect_value() -> ${fixture.returnType}
+  because "Returns the expected compound value."
+{
+  return ${fixture.oracleValue}
+}
+`,
+      'adapter.py': `class Adapter:
+    def init(self, _atoms, _handles):
+        return None
+
+    def step(self, _driver, _call, _handles):
+        return {"action": "inspect_value", "result": ${adapterValue}}
+`,
+    });
+    const args = ['test', '--runs', '1', '--json'];
+
+    const valid = runCli(workspaceFor(fixture.validValue), args);
+    expect(valid.status).toBe(0);
+    expect(JSON.parse(valid.stdout)).toEqual([]);
+
+    const invalid = runCli(workspaceFor(fixture.invalidValue), args);
+    expect(invalid.status).toBe(1);
+    expect(JSON.parse(invalid.stdout)).toEqual([
+      expect.objectContaining({ code: 'E506', message: expect.stringContaining('outcome mismatch on \'inspect_value\'') }),
+    ]);
+  });
+
+  test('Python strict wire decoding rejects coerced Int/Bool/String/Unit in adapters and binds fn (E506/E401/E403)', () => {
+    const dir = makeWorkspace({
+      'canon.toml': `[project]
+target = "python"
+
+[codec]
+int = "number"
+`,
+      'specs/counting.canon': `canon 0.8
+area counting
+  binds adapter demo = "../adapter.py"::Adapter
+
+action count_items() -> Int
+  because "The count is one."
+{
+  return 1
+}
+`,
+      'adapter.py': `import os
+
+class Adapter:
+    def init(self, _atoms, _handles):
+        return None
+
+    def step(self, _driver, _call, _handles):
+        return {
+            "exact_int": 1,
+            "fraction": 1.5,
+            "whole_float": 1.0,
+            "string": "1",
+            "boolean": True,
+        }[os.environ["CASE"]]
+`,
+    });
+
+    const runWithCase = (cwd: string, variant: string, extraArgs: string[] = []) =>
+      spawnSync('bun', [BIN, 'test', '--runs', '1', '--json', ...extraArgs], {
+        cwd,
+        encoding: 'utf8',
+        env: { ...process.env, NO_COLOR: '1', CANON_PYTHON: PY_BIN, CASE: variant },
+      });
+
+    const passRes = runWithCase(dir, 'exact_int');
+    expect(passRes.status).toBe(0);
+    expect(JSON.parse(passRes.stdout)).toEqual([]);
+
+    const expectedGot: Record<string, string> = {
+      fraction: 'got 1.5.',
+      whole_float: 'got 1.0.',
+      string: "got '1'.",
+      boolean: 'got True.',
+    };
+    for (const variant of ['fraction', 'whole_float', 'string', 'boolean'] as const) {
+      const failRes = runWithCase(dir, variant);
+      expect(failRes.status).toBe(1);
+      const diags = JSON.parse(failRes.stdout) as { code: string; message: string }[];
+      expect(diags.some((d) => d.code === 'E506' && d.message.includes(expectedGot[variant]!))).toBe(true);
+    }
+
+    // Strict decoding for Bool, String, Unit actions and mistyped binds fn
+    const primDir = makeWorkspace({
+      'canon.toml': `[project]
+target = "python"
+
+[codec]
+int = "number"
+`,
+      'specs/prims.canon': `canon 0.8
+area prims
+  binds adapter demo = "../adapter.py"::PrimAdapter
+  binds fn ext_int() -> Int = "../adapter.py"::ext_int
+
+action get_bool() -> Bool because "Always true." { return true }
+action get_str() -> String because "Always ok." { return "ok" }
+action do_unit() -> Unit because "Returns unit." {}
+
+law ext_matches [pure] because "ext_int must return strict Int == 1." {
+  ext_int() == 1
+}
+
+example "ext_int strict check" because "Fails when ext_int returns mistyped value." {
+  expect ext_int() == 1
+}
+`,
+      'adapter.py': `import os
+
+def ext_int():
+    return {"ok": 1, "bool": True, "float": 1.5, "str": "1"}[os.environ.get("EXT_CASE", "ok")]
+
+class PrimAdapter:
+    def init(self, _atoms, _handles):
+        return None
+
+    def step(self, _driver, call, _handles):
+        act = call["action"]
+        bad = os.environ.get("BAD_ACT", "")
+        if act == "get_bool":
+            return {"int": 1, "str": "true"}.get(bad, True) if bad in ("int", "str") else True
+        if act == "get_str":
+            return 1 if bad == "get_str" else "ok"
+        if act == "do_unit":
+            return 1 if bad == "do_unit" else None
+        return None
+`,
+    });
+
+    const runPrim = (envVars: Record<string, string>) =>
+      spawnSync('bun', [BIN, 'test', '--runs', '5', '--json'], {
+        cwd: primDir,
+        encoding: 'utf8',
+        env: { ...process.env, NO_COLOR: '1', CANON_PYTHON: PY_BIN, ...envVars },
+      });
+
+    const primOk = runPrim({});
+    expect(primOk.status).toBe(0);
+    expect(JSON.parse(primOk.stdout)).toEqual([]);
+
+    for (const badAct of ['int', 'str', 'get_str', 'do_unit']) {
+      const res = runPrim({ BAD_ACT: badAct });
+      expect(res.status).toBe(1);
+      const diags = JSON.parse(res.stdout) as { code: string }[];
+      expect(diags.some((d) => d.code === 'E506')).toBe(true);
+    }
+
+    for (const extCase of ['bool', 'float', 'str']) {
+      const res = runPrim({ EXT_CASE: extCase });
+      expect(res.status).toBe(1);
+      const diags = JSON.parse(res.stdout) as { code: string }[];
+      expect(diags.some((d) => d.code === 'E401' || d.code === 'E403')).toBe(true);
+    }
+
+    // Union variant payload arity check (must reject extra, missing, or omitted args)
+    const unionDir = makeWorkspace({
+      'canon.toml': `[project]
+target = "python"
+
+[codec]
+int = "number"
+`,
+      'specs/events.canon': `canon 0.8
+area events
+  binds adapter demo = "../adapter.py"::EventAdapter
+
+type Event = empty | received(Int)
+
+action emit_received() -> Event because "Emits received(7)." { return received(7) }
+action emit_empty() -> Event because "Emits empty." { return empty }
+`,
+      'adapter.py': `import os
+
+class EventAdapter:
+    def init(self, _atoms, _handles):
+        return None
+
+    def step(self, _driver, call, _handles):
+        mode = os.environ.get("EV_MODE", "ok")
+        if call["action"] == "emit_received":
+            return {
+                "ok": {"kind": "received", "args": [7]},
+                "extra": {"kind": "received", "args": [7, 99]},
+                "missing": {"kind": "received", "args": []},
+                "omitted": {"kind": "received"},
+            }.get(mode, {"kind": "received", "args": [7]})
+        return {
+            "empty_extra": {"kind": "empty", "args": [1]},
+        }.get(mode, {"kind": "empty"})
+`,
+    });
+
+    const runUnion = (mode: string) =>
+      spawnSync('bun', [BIN, 'test', '--runs', '4', '--json'], {
+        cwd: unionDir,
+        encoding: 'utf8',
+        env: { ...process.env, NO_COLOR: '1', CANON_PYTHON: PY_BIN, EV_MODE: mode },
+      });
+
+    const uOk = runUnion('ok');
+    expect(uOk.status).toBe(0);
+    expect(JSON.parse(uOk.stdout)).toEqual([]);
+
+    for (const badMode of ['extra', 'missing', 'omitted', 'empty_extra']) {
+      const res = runUnion(badMode);
+      expect(res.status).toBe(1);
+      const diags = JSON.parse(res.stdout) as { code: string }[];
+      expect(diags.some((d) => d.code === 'E506')).toBe(true);
+    }
+  }, 20_000);
 });

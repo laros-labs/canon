@@ -61,7 +61,11 @@ export async function verifyBindsReproEntries(params: {
     resolvedW411ByArea,
   } = params;
   const hasBindsOrSpec = contract.repro.some((r) => r.target.kind === 'binds' || r.target.kind === 'spec');
-  if (!hasBindsOrSpec || isPythonTargetId(config.project.target)) return [];
+  if (!hasBindsOrSpec) return [];
+  if (isPythonTargetId(config.project.target)) {
+    const { verifyPythonReproEntries } = await import('./task-repro-python.ts');
+    return verifyPythonReproEntries({ ...params, mode: 'binds' });
+  }
 
   const { exampleUsesBoundSchema, loadBoundExternalFns, resolveTsTargetConfig, validateExampleBoundSchemas } = await import('../targets/ts/index.ts');
   void resolveTsTargetConfig(config);
@@ -161,7 +165,7 @@ export async function verifyBindsReproEntries(params: {
         );
         continue;
       }
-      if (usesBoundSchema && !usesExtFn) {
+      if (usesBoundSchema) {
         const schemaRes = await validateExampleBoundSchemas({
           irEx: headIrEx,
           irArea: headIr,
@@ -245,7 +249,6 @@ export async function verifyBindsReproEntries(params: {
       }
       if (
         basePassed &&
-        !exampleUsesExternalBindsFn(baseIrEx, baseIr, baseChecked.program) &&
         (usesBoundSchema || exampleUsesBoundSchema(baseIrEx, baseArea, baseChecked.program, headProgram))
       ) {
         const baseSchemaRes = await validateExampleBoundSchemas({

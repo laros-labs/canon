@@ -1,0 +1,113 @@
+# Canon (`@laros/canon`) — LLM Offline Reference (v0.8.4)
+
+Typed, executable specifications and differential verification for **TypeScript** (Node 22+ / Bun, `fast-check`, Zod) and **Python 3.12+** (`hypothesis`, Pydantic).
+Docs: https://docs.laros.systems/canon · Full online corpus: https://docs.laros.systems/llms-full.txt · Agent skill: `skills/canon/SKILL.md`.
+
+---
+
+## CLI Quick Reference
+
+| Command | Purpose |
+| :--- | :--- |
+| `npx @laros/canon check [--json] [--draft] [--config <path>] [files...]` | Parse, typecheck, Maranget grid coverage, `example` execution, TS/Python boundary & schema checks, `[governance]` pipe. |
+| `npx @laros/canon test [--json] [--draft] [--area <name>]... [--adapter <id>]... [--all] [--runs <n>] [--seed <n>] [--concurrency] [--replay-witnesses <dir>]` | Emit oracles and test `[pure]`/`[any]`/`[reachable]` laws, `binds schema`/`binds fn`, twin adapters, `SpecAdapter` fuzzing + shrinking, and 2-way concurrency. |
+| `npx @laros/canon fmt [--check] [files...]` | Deterministic 2-space canonical formatter (`--check` exits `1` on drift). |
+| `npx @laros/canon codegen [--out-dir <dir>] [--target <id>]... [--emitter <module>]... [--list-targets] [files...]` | Emit TS, Python, or custom `CanonEmitter` files. |
+| `npx @laros/canon diff [<base_ref>] [--json] [--strict]` | Semantic AST, `grid_flips`, `wildcard_absorptions`, and TS/Python `code_surface` diff vs `<base_ref>` (default `origin/main`). |
+| `npx @laros/canon task <init\|status\|context\|verify\|finish> [--json] [--draft] [--all] [--task <path>]` | Manage `.canon/task.canon` contracts (`--mode`, `--area`, `--allow-spec`, `--allow-code`, `--concurrency`). |
+| `npx @laros/canon hook pre-tool [--decision <id>] [--format <claude\|antigravity>]` | `PreToolUse` firewall for protected specs, active task scopes, heredoc-aware shell commands, and `--no-verify` blocks. |
+
+Exit codes: `0` ok (or Antigravity `{ decision: "allow" | "deny" }` JSON) · `1` spec/test/fmt/strict-diff failure · `2` usage/syntax/blocked Claude hook · `3` runner crash.
+
+---
+
+## Minimal `canon.toml`
+
+```toml
+[project]
+spec_version = "0.8"
+specs_dir = "specs"
+gen_dir = "tests/.canon-gen"
+target = "typescript"                 # or "python"
+
+[targets.typescript]
+tsconfig = "tsconfig.json"
+test_runner = "vitest"                # "bun" | "vitest" | "node"
+
+# [targets.python]
+# python = ".venv/bin/python"         # Python >= 3.12 with hypothesis
+# test_runner = "pytest"              # "pytest" | "unittest"
+
+[verification]
+default_bound = 3
+fc_runs = 200
+fc_seed = 42
+max_parallel_slots = 2
+
+[boundaries]
+siblings_isolated = ["src/packs/"]
+banned_calls = [{ folders = ["src/domain/"], patterns = ["Date.now", "Math.random"] }]
+
+[hygiene]
+max_code_lines = 400
+min_clone_nodes = 50
+```
+
+---
+
+## `canon 0.8` Language Cheat Sheet
+
+- **Header**: `canon 0.8` then `area <snake_case_name>` matching filename stem (`foo.canon` -> `area foo`).
+- **Area clauses**: `owns code "dir/"`, `owns enum TypeName`, `imports only a, b`, `imports code c`, `reads other_area`, `codec with { ... }`, `binds schema T = "./path"::Export with?`, `binds fn f(x: T) -> R = "./path"::export with?`, `binds adapter id = "./path"::adapter`.
+- **Types**: `Unit`, `Bool`, `Int`, `String`, `Timestamp`, `Duration`, `T?`, `Result<T, E>`, `Set<T>`, `List<T>`, `Map<K, V>`, `(A, B)`, `enum Name = a | b`, `subset Sub = a`, `partition P { A = a, B = b }`, `lattice L = low < mid < high`, `record R { f: T }`, `type U = v1(Int) | v2`, `type Pos = Int where self >= 0`, `opaque type Id`, `atom Key bound 3`, `entity E bound 3 { static k: Key, var st: Status }`, `state { count: Int = 0 }`.
+- **Callables & assertions**:
+  - `grid name(a: EnumA, b: Bool) -> Ret because "..." { | a | b | => out | ... }` (exhaustive & disjoint).
+  - `rule name(x: T) -> R because "..." = match x { | pat => expr }` or `{ when cond => expr }` (optional `by priority` + `otherwise => expr`).
+  - `check c(...) ! Err`, `effect e(...)`, `query q(...) -> Ret`, `action a(...) -> Ret ! Err because "..." { requires ... let ... refuse when c => e f := v return next(state.x) }` (newlines between statements, no `;`).
+  - `invariant inv because "..." { ... }`, `assume asm because "..." { ... }`.
+  - `law l [pure|any|reachable] because "..." { for any x: T: ... }`. Avoid >256 disjoint products (`W415`); domains >1024 switch to joint sampling.
+  - `example "desc" because "..." { given x: Key step r = act(x) expect r == ok(...) }` (`step` only calls `action` or `query`; call `rule`/`grid` directly in `expect`/`let`).
+- **Provenance tags**: Every `because "..."` accepts optional `["ADR-012", "d_123"]`.
+
+---
+
+## `SpecAdapter` Contract & Wire `CodecOptions`
+
+```ts
+// TypeScript (@laros/canon):
+interface SpecAdapter<Driver, OracleState, ActionCall, ActionOutcome, QueryCall = never, QueryOutcome = never> {
+  readonly name: string;
+  readonly supportsEnvActions?: boolean;
+  init(atoms: OracleState['atoms'], handles: InitHandles, imported?: OracleState['imported']): Promise<Driver>;
+  step(driver: Driver, call: ActionCall, handles: StepHandles): Promise<ActionOutcome>; // { action, result? | error? }
+  query?(driver: Driver, call: QueryCall, handles: QueryHandles): Promise<QueryOutcome>;
+  project?(driver: Driver, handles: QueryHandles): Promise<Pick<OracleState, 'entities' | 'state'>>;
+  hydrate?(state: OracleState, handles: InitHandles): Promise<Driver>;
+  teardown?(driver: Driver): Promise<void>;
+}
+```
+
+- **Python 3.12+**: Implement the same methods (sync or `async def`) receiving/returning `dict` payloads (`{"action": "...", "args": {...}}` -> `{"action": "...", "result": ...}` or `{"action": "...", "error": ...}`). Strict wire decoding rejects `float`/`str`/`bool` for `Int` and validates union variant arity.
+- **Handles (`E509` / `E510`)**: Call `handles.created(kind, realId)` on allocations (matching creation order; `project` required for `2+` allocations of one kind in one step). In `hydrate`, bind every local entity in `state.entities` via `handles.bind(h, realId)`.
+- **`CodecOptions`** (`binds ... with` > `codec with` > `[codec]`): `field_case` (`"preserve" | "camel"`), `fields`, `option` (`"null" | "undefined" | "nullish"`), `field_options`, `int` (`"bigint" | "number"`), `wire` (`"string" | "bytes"`), `variants`, `enum_variants`.
+
+---
+
+## Diagnostics Summary
+
+- **`1xx` Syntax**: `E101`–`E108` (`E104` reserved keyword, `E105` area/file mismatch, `E108` PascalCase/snake_case).
+- **`2xx` Types & Purity**: `E201`–`E229`, `W230` (`return` reads mutated field without `next`).
+- **`3xx` Decisions**: `E301`–`E306`, `W307` wildcard absorption, `W309` filter starvation.
+- **`4xx` State & Laws**: `E401`–`E405`, `W406` vacuity, `E407`–`W408`, `E410`, `W411`–`W415` (`W413` Alloy subset slice, `W414` draft hole hit, `W415` Cartesian law product).
+- **`5xx` Bindings & Hygiene**: `E501` missing export, `E502` schema mismatch, `W503` unverified refinement, `E504`–`E505` boundary violations, `E506` oracle mismatch, `E507`–`E510` adapter/handle errors, `E511`–`E513` sibling/package/banned-call rules, `W514` line limit, `W515` duplicate implementation.
+- **`7xx` Governance & Tasks**: `E701`/`W702` (`[governance]`), `E703`–`E709` (task contract, scope, weakening, incomplete diff, `repro` base/head, IR/AST clone reimplementation).
+
+---
+
+## Task Contracts & `PreToolUse` Hooks
+
+- Antigravity `.agents/hooks.json`: `npx @laros/canon hook pre-tool --format antigravity` (stdout JSON `{"decision":"allow"|"deny"}`).
+- Claude Code `.claude/settings.json`: `npx @laros/canon hook pre-tool` (exit `2` + stderr).
+- Lifecycle: `canon task init` -> `canon task context` -> edit scoped files/specs -> `canon task verify` -> `canon task finish`.
+- `allow_spec` entries: `area::symbol`, `+area::symbol`, `+rule area`, `+example area`, `area::area_header`.
+- `repro` targets: `example area::"name" on spec | binds | adapter("<id>")` (supported on both TypeScript and Python targets).

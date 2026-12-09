@@ -9,7 +9,7 @@ import type {
 } from '../../core/target.ts';
 import {
   extractFunctionSkeletons,
-  findSimilarFunctionPairs,
+  findExactCloneGroups,
   findSimilarFunctionsAgainstCorpus,
   type FunctionSkeleton,
 } from './ast-skeleton.ts';
@@ -62,18 +62,23 @@ export function analyzeTsHygiene(ctx: TargetAnalysisContext): readonly Diagnosti
       if (test_patterns.some((pat) => matchesGlobPattern(file.path, pat))) continue;
       skeletons.push(...extractFunctionSkeletons(file.path, file.content, min_clone_nodes));
     }
-    const exactPairs = findSimilarFunctionPairs(skeletons, {
+    const cloneGroups = findExactCloneGroups(skeletons, {
       minNodes: min_clone_nodes,
-      minSimilarity: 1.0,
       allowlist: clone_allowlist,
     });
-    for (const p of exactPairs) {
+    for (const group of cloneGroups) {
+      const anchor = group.members[0]!;
+      const peers = group.members.slice(1, 4).map((m) => `"${m.name}" in "${m.file}:${m.line}"`).join(', ');
+      const message =
+        group.members.length === 2
+          ? `Duplicate AST skeleton (${anchor.nodeCount} nodes): "${anchor.name}" in "${anchor.file}:${anchor.line}" matches ${peers}.`
+          : `Duplicate AST skeleton (${anchor.nodeCount} nodes, ${group.members.length} occurrences): "${anchor.name}" in "${anchor.file}:${anchor.line}" matches ${peers}${group.members.length > 4 ? `, and ${group.members.length - 4} more` : ''}.`;
       diags.push(
         makeDiagnostic(
           'W515',
-          p.a.file,
-          makeSpan({ line: p.a.line, col: 1, offset: 0 }, { line: p.a.endLine, col: 1, offset: 0 }),
-          `Duplicate AST skeleton (${p.a.nodeCount} nodes): "${p.a.name}" in "${p.a.file}:${p.a.line}" matches "${p.b.name}" in "${p.b.file}:${p.b.line}".`,
+          anchor.file,
+          makeSpan({ line: anchor.line, col: 1, offset: 0 }, { line: anchor.endLine, col: 1, offset: 0 }),
+          message,
           { severity: 'warning' },
         ),
       );

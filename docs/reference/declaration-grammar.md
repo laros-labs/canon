@@ -8,7 +8,7 @@ The productions show syntax. See [Language and Types](./language-and-types.md) f
 
 ```ebnf
 SpecFile        ::= VersionHeader AreaHeader UseDecl* Decl*
-VersionHeader   ::= "canon" "0" "." "8"
+VersionHeader   ::= "canon" "0" "." ("5" | "6" | "7" | "8")
 
 AreaHeader      ::= "area" Ident AreaClause*
 AreaClause      ::= "owns" "code" StringLit ("," StringLit)*

@@ -1,10 +1,16 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
 import type { TsConfigResolver } from './tsconfig-resolver.ts';
+
+const TRANSPILE_CACHE = new Map<string, { readonly src: string; readonly optsKey: string; readonly outputText: string }>();
+
+function getOptsCacheKey(opts: ts.CompilerOptions): string {
+  return JSON.stringify(opts);
+}
 
 /** Returns `true` when running inside Bun (which executes `.ts` imports natively). */
 export function isRunningUnderBun(): boolean {
@@ -87,6 +93,7 @@ function resolveImportSpecifier(
 function collectSpecifierRewrites(
   jsCode: string,
   outMjsPath: string,
+  origAbsPath: string,
   resolveSpec: (spec: string) => string | null,
 ): string {
   const sf = ts.createSourceFile(outMjsPath, jsCode, ts.ScriptTarget.ES2022, true);
@@ -110,6 +117,19 @@ function collectSpecifierRewrites(
       if (nextSpec !== null) {
         edits.push({ start: lit.getStart(sf), end: lit.getEnd(), text: JSON.stringify(nextSpec) });
       }
+    } else if (
+      ts.isPropertyAccessExpression(node) &&
+      node.expression.kind === ts.SyntaxKind.MetaProperty &&
+      (node.expression as ts.MetaProperty).keywordToken === ts.SyntaxKind.ImportKeyword
+    ) {
+      if (node.name.text === 'dirname') {
+        edits.push({ start: node.getStart(sf), end: node.getEnd(), text: JSON.stringify(dirname(origAbsPath)) });
+        return;
+      }
+      if (node.name.text === 'filename') {
+        edits.push({ start: node.getStart(sf), end: node.getEnd(), text: JSON.stringify(origAbsPath) });
+        return;
+      }
     }
     ts.forEachChild(node, visit);
   };
@@ -131,6 +151,7 @@ async function transpileAndImportWithStage(
 ): Promise<Record<string, unknown>> {
   const stageDir = mkdtempSync(join(tmpdir(), 'canon-ts-node-'));
   const stagedBySource = new Map<string, string>();
+  const sourceLabelByStaged = new Map<string, string>();
   const wsRequire = createRequire(join(resolve(workspaceRoot), '__canon_node_loader__.js'));
   const makeTranspileOpts = (absFile: string): ts.CompilerOptions => {
     const fileOpts = resolver !== undefined ? resolver.getContextForFile(absFile).options : compilerOptions;
@@ -154,10 +175,25 @@ async function transpileAndImportWithStage(
     if (existing !== undefined) return existing;
     const outMjs = join(stageDir, `m_${++seq}.mjs`);
     stagedBySource.set(key, outMjs);
+    const rel = relative(resolve(workspaceRoot), key).replaceAll('\\', '/');
+    const label = rel.length > 0 && !rel.startsWith('..') && !isAbsolute(rel) ? rel : key;
+    sourceLabelByStaged.set(outMjs, label);
     const src = overrideSrc ?? readFileSync(key, 'utf8');
     const transpileOpts = makeTranspileOpts(key);
-    const transpiled = ts.transpileModule(src, { fileName: key, compilerOptions: transpileOpts });
-    const rewritten = collectSpecifierRewrites(transpiled.outputText, outMjs, (spec) => {
+    let outputText: string;
+    if (overrideSrc === undefined) {
+      const optsKey = getOptsCacheKey(transpileOpts);
+      const cached = TRANSPILE_CACHE.get(key);
+      if (cached !== undefined && cached.src === src && cached.optsKey === optsKey) {
+        outputText = cached.outputText;
+      } else {
+        outputText = ts.transpileModule(src, { fileName: key, compilerOptions: transpileOpts }).outputText;
+        TRANSPILE_CACHE.set(key, { src, optsKey, outputText });
+      }
+    } else {
+      outputText = ts.transpileModule(src, { fileName: key, compilerOptions: transpileOpts }).outputText;
+    }
+    const rewritten = collectSpecifierRewrites(outputText, outMjs, key, (spec) => {
       const res = resolveImportSpecifier(spec, key, workspaceRoot, transpileOpts, wsRequire, resolver);
       if (res.kind === 'keep') return null;
       if (res.kind === 'rewrite') return res.href;
@@ -170,7 +206,27 @@ async function transpileAndImportWithStage(
   try {
     mkdirSync(stageDir, { recursive: true });
     const entryMjs = stageFile(entryAbsPath, inlineEntryCode);
-    return (await import(pathToFileURL(entryMjs).href)) as Record<string, unknown>;
+    try {
+      return (await import(pathToFileURL(entryMjs).href)) as Record<string, unknown>;
+    } catch (err) {
+      const origMsg = err instanceof Error ? err.message : String(err);
+      const rewritePaths = (text: string): string => {
+        let out = text;
+        for (const [stagedPath, origLabel] of sourceLabelByStaged) {
+          out = out.replaceAll(pathToFileURL(stagedPath).href, origLabel).replaceAll(stagedPath, origLabel);
+        }
+        return out;
+      };
+      const rewritten = rewritePaths(origMsg);
+      if (rewritten !== origMsg || err instanceof Error) {
+        const mapped = new Error(rewritten);
+        if (err instanceof Error && err.stack !== undefined) {
+          mapped.stack = rewritePaths(err.stack);
+        }
+        throw mapped;
+      }
+      throw err;
+    }
   } finally {
     rmSync(stageDir, { recursive: true, force: true });
   }

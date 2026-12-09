@@ -5,6 +5,14 @@ area canon_cli
   imports only canon_core, canon_targets, canon_task
   reads canon_core
   binds adapter cli_workspace = "../tests/dogfood-adapters/cli-adapter.ts"::cliWorkspaceAdapter
+  binds fn live_should_run_target_analysis(has_config_file: Bool, has_host_clause: Bool) -> Bool = "../tests/dogfood-adapters/cli-binds.ts"::liveShouldRunTargetAnalysis
+  binds fn live_needs_source_discovery(has_host_clause: Bool, has_boundaries: Bool, has_hygiene: Bool) -> Bool = "../tests/dogfood-adapters/cli-binds.ts"::liveNeedsSourceDiscovery
+  binds fn live_governance_entry_verdict(status: GovernanceStatus) -> GovernanceDiag = "../tests/dogfood-adapters/cli-binds.ts"::liveGovernanceEntryVerdict
+  binds fn live_semantic_diff_ok() -> Bool = "../tests/dogfood-adapters/cli-binds.ts"::liveSemanticDiffOk
+  binds fn live_baseline_read_fails() -> Bool = "../tests/dogfood-adapters/cli-binds.ts"::liveBaselineReadFails
+  binds fn live_cli_diff_case(c: CliDiffCase) -> Bool = "../tests/dogfood-adapters/cli-diff-binds.ts"::liveCliDiffCase
+  binds fn live_cli_gov_case(c: CliGovCase) -> Bool = "../tests/dogfood-adapters/cli-diff-binds.ts"::liveCliGovCase
+  binds fn live_cli_audit_case(c: CliAuditCase) -> Bool = "../tests/dogfood-adapters/cli-diff-binds.ts"::liveCliAuditCase
 
 use canon_core::{ CheckOutcome, DiagnosticSeverity, ExampleStepVerdict, RegisteredEmitter, TargetName, example_verdict_severity, is_registered_id }
 use canon_targets::{ HygieneVerdict, effective_fc_seed, hygiene_severity }
@@ -42,6 +50,12 @@ enum FmtError = invalid_file_in_batch
 enum TestCliExitCode = test_ok_0 | test_failure_1 | test_usage_2 | test_crash_3
 
 enum LockError = no_free_slots | duplicate_worker
+
+enum CliDiffCase = ownership_and_use_diff | large_grid_diff_8192_cells | symbols_flips_decisions_and_w307 | ambiguous_outcome_multicol_w307 | cross_area_w307_and_subdir_diff | cli_medium_fmt_no_toml_diff_and_hook
+
+enum CliGovCase = git_diff_strict_and_gov_pipe | gov_disabled_codegen_defaults_and_e701_span | gov_hardening_null_and_nonzero_exit | hook_targets_push_hooks_path_and_plugin_guard
+
+enum CliAuditCase = batch_git_1mb_diff_and_bad_ref | standalone_check_e501_without_manifest | deferred_python_discovery_and_stale_python_exit2 | corrupted_source_blob_diff_exit2 | cli_parse_args_no_color_and_lockdir | single_file_transitive_area_adapter_and_reads_bind
 
 type SlotIndex = Int where self >= 0 and self <= 1
 
@@ -85,7 +99,7 @@ grid manifest_strict_imports(has_config_file: Bool, used_explicit_files: Bool) -
 }
 
 grid should_run_target_analysis(has_config_file: Bool, has_host_clause: Bool) -> Bool
-  because "Target plugin analysis runs whenever canon.toml is present or a spec declares owns code, owns enum, or binds schema."
+  because "Target plugin analysis runs whenever canon.toml is present or a spec declares owns code, owns enum, binds schema, binds fn, or binds adapter."
 {
   | has_config_file | has_host_clause | => run_target |
   | true            | _               | => true       |
@@ -486,4 +500,67 @@ example "single-file test loads transitive deps and --adapter scopes active area
   expect should_test_area(true, false, false, true, true, false)
   expect should_test_area(true, true, true, false, false, false)
   expect not should_test_area(true, true, false, false, false, false)
+}
+
+grid needs_source_discovery(has_host_clause: Bool, has_boundaries: Bool, has_hygiene: Bool) -> Bool
+  because "Target source discovery and AST scanning are deferred until a spec declares host ownership/bindings or canon.toml configures boundaries or hygiene."
+{
+  | has_host_clause | has_boundaries | has_hygiene | => scan  |
+  | false           | false          | false       | => false |
+  | true            | _              | _           | => true  |
+  | false           | true           | _           | => true  |
+  | false           | false          | true        | => true  |
+}
+
+grid baseline_read_verdict(base_read_ok: Bool) -> CliExitCode
+  because "Git baseline spec or target read failures propagate cleanly and exit 2 instead of silently treating existing symbols as newly added."
+{
+  | base_read_ok | => exit_code           |
+  | false        | => exit_usage_or_block |
+  | true         | => exit_ok             |
+}
+
+grid interpreter_startup_verdict(startup_ok: Bool) -> CliExitCode
+  because "Target interpreter startup failures exit 2 with clean CLI diagnostics instead of crashing JSON output with stack traces."
+{
+  | startup_ok | => exit_code           |
+  | false      | => exit_usage_or_block |
+  | true       | => exit_ok             |
+}
+
+law live_cli_triggers_and_diff_parity [pure]
+  because "Live CLI target-analysis triggers, deferred discovery, governance mapping, semantic diff, and Git baseline failure handling agree with Canon CLI grids."
+{
+  for any cfg: Bool, hc: Bool, bd: Bool, hg: Bool, st: GovernanceStatus:
+    live_semantic_diff_ok() and live_baseline_read_fails() and live_should_run_target_analysis(cfg, hc) == should_run_target_analysis(cfg, hc) and live_needs_source_discovery(hc, bd, hg) == needs_source_discovery(hc, bd, hg) and live_governance_entry_verdict(st) == governance_entry_verdict(st)
+}
+
+example "deferred discovery, baseline error propagation, and interpreter failure exits"
+  because "Clean deferral skips unused scanners while missing baselines and broken interpreters fail with exit 2."
+{
+  expect not needs_source_discovery(false, false, false)
+  expect needs_source_discovery(true, false, false)
+  expect baseline_read_verdict(false) == exit_usage_or_block
+  expect interpreter_startup_verdict(false) == exit_usage_or_block
+}
+
+law live_cli_diff_cases_ok [pure]
+  because "Semantic AST diff, 8192-cell grid flips, cross-area W307, subdirectory diffs, and formatter/hook CLI contracts hold."
+{
+  for any c: CliDiffCase:
+    live_cli_diff_case(c)
+}
+
+law live_cli_gov_cases_ok [pure]
+  because "Governance strict diff enforcement, E701 spans, disabled bypass, malformed script hardening, and hook targets pass."
+{
+  for any c: CliGovCase:
+    live_cli_gov_case(c)
+}
+
+law live_cli_audit_cases_ok [pure]
+  because "Batched 1.1 MB diffs, standalone E501, deferred Python scans, corrupted baseline reads, lockdirs, and --area/--adapter scoping pass."
+{
+  for any c: CliAuditCase:
+    live_cli_audit_case(c)
 }

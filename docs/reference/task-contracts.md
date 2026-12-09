@@ -6,13 +6,13 @@ Task contracts define which workspace changes Canon accepts and how a task prove
 
 | Subcommand | Behavior |
 | --- | --- |
-| `init [mode] [title]` | Writes a contract scaffold. Accepts `--mode`, `--title`, `--base`, `--area`, `--draft`, and `--force`. |
+| `init [mode] [title]` | Writes a contract scaffold. Accepts `--mode`, `--title`, `--base`, `--area`, `--allow-spec`, `--allow-code`, `--concurrency`, `--draft`, and `--force`. |
 | `status` | Shows changed paths, changed symbols, and scope diagnostics. |
 | `context` | Lists existing callables and target exports matched to the scoped types. Use `--all` for the full catalog. |
 | `verify` | Checks scope, spec preservation, expected changes, repros, reuse, static checks, and tests for selected areas. |
 | `finish` | Runs verification, removes the contract on success, and prints commit trailers. |
 
-Omit `--base` on `init` to use the first resolvable ref among `origin/main`, `main`, and `HEAD`. Use repeatable or comma-separated `--area` values. Set scope and concurrency in the contract. `--force` replaces an existing scaffold.
+Omit `--base` on `init` to use the first resolvable ref among `origin/main`, `main`, and `HEAD`. Use repeatable or comma-separated `--area`, `--allow-spec`, and `--allow-code` values. `--force` replaces an existing scaffold.
 
 Every subcommand accepts `--task <path>` and `--config <path>`. The default contract is `.canon/task.canon` in the workspace root. `status`, `context`, `verify`, and `finish` also accept `--json` and `--draft`.
 
@@ -31,8 +31,8 @@ Every subcommand accepts `--task <path>` and `--config <path>`. The default cont
 A bugfix repro names an existing working-tree example. Verification requires it to fail against the baseline (`E707` if it already passes) and pass with the working-tree implementation (`E708` otherwise).
 
 - `example area::"name" on spec` evaluates the example against baseline and current specifications.
-- `example area::"name" on binds` exercises TypeScript function bindings.
-- `example area::"name" on adapter("memory")` exercises the named adapter. Baseline adapter runs can use a cached detached worktree.
+- `example area::"name" on binds` exercises TypeScript and Python function and schema bindings (`binds fn` and `binds schema`).
+- `example area::"name" on adapter("memory")` exercises the named TypeScript or Python adapter against HEAD and a cached detached `base` worktree.
 
 ## Expected changes and verification
 

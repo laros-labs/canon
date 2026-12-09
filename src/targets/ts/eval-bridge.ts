@@ -4,14 +4,15 @@ import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
 import { enumerateFiniteValues } from '../../core/eval/enumerate.ts';
 import { evalIrExpr } from '../../core/eval/ir-exec.ts';
 import {
+  formatCanonValue,
   type CanonValue,
   type StateReaderHooks,
 } from '../../core/eval/values.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
-import type { IrArea, IrExpr } from '../../core/ir/types.ts';
+import type { IrArea, IrExpr, IrQuantItem } from '../../core/ir/types.ts';
 import { visitIrExpr } from '../../core/ir/visit.ts';
 import { makeStateReaderHooks, type RuntimeEntityPool, type RuntimeState } from '../../core/runtime/types.ts';
-import { unwrapType, type SemType } from '../../core/types.ts';
+import { finiteCardinality, unwrapType, type SemType } from '../../core/types.ts';
 import { wireToCanonValue } from './codec-marshal.ts';
 import { safeSample } from './runner-utils.ts';
 
@@ -181,6 +182,65 @@ export function evalLawIrExpr(
     return evalLawIrExpr(expr.body, new Map([...env, [expr.name, val]]), irArea, area, program, hooksPre, hooksPost, stateHooksByVar);
   }
   return evalIrExpr(expr, env, irArea, area, program, undefined, 0, hooksPost ?? hooksPre);
+}
+
+export const FINITE_LAW_EXHAUSTIVE_CAP = 1024;
+
+/** Formats bound quantifier witness values as a parenthesized suffix for law failure diagnostics. */
+export function formatLawBindingsSuffix(env: ReadonlyMap<string, CanonValue>): string {
+  if (env.size === 0) return '';
+  return ' (' + [...env.entries()].map(([k, v]) => `${k} = ${formatCanonValue(v)}`).join(', ') + ')';
+}
+
+/** Returns `true` when the finite domain product of a quantifier segment exceeds `FINITE_LAW_EXHAUSTIVE_CAP`. */
+export function shouldJointSampleFiniteSegment(quantifiers: readonly IrQuantItem[], startIdx: number): boolean {
+  let prod = 1;
+  for (let i = startIdx; i < quantifiers.length; i++) {
+    const q = quantifiers[i]!;
+    if (q.kind === 'step' || q.domainKind === 'state') break;
+    if (q.kind === 'vars' && q.domainKind === 'type') {
+      const card = finiteCardinality(q.varType);
+      if (card === null) continue;
+      for (let k = 0; k < q.names.length; k++) {
+        prod *= card;
+        if (prod > FINITE_LAW_EXHAUSTIVE_CAP) return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** Returns `true` when `q` separates quantifier segments (`step` or `state` domain). */
+export function isQuantSegmentSep(q: IrQuantItem): boolean {
+  return q.kind === 'step' || q.domainKind === 'state';
+}
+
+/** Collects variables in a quantifier segment that require joint sampling (non-finite or capped-finite). */
+export function collectSegmentJointVars(
+  quantifiers: readonly IrQuantItem[],
+  startIdx: number,
+): { readonly qIdx: number; readonly name: string; readonly type: SemType }[] {
+  const capFinite = shouldJointSampleFiniteSegment(quantifiers, startIdx);
+  const out: { readonly qIdx: number; readonly name: string; readonly type: SemType }[] = [];
+  for (let i = startIdx; i < quantifiers.length; i++) {
+    const qItem = quantifiers[i]!;
+    if (isQuantSegmentSep(qItem)) break;
+    if (qItem.kind === 'vars' && qItem.domainKind === 'type' && (capFinite || !isFiniteLawVarDomain(qItem.varType))) {
+      for (const name of qItem.names) out.push({ qIdx: i, name, type: qItem.varType });
+    }
+  }
+  return out;
+}
+
+/** Counts quantifier segments that require joint sampling across `quantifiers`. */
+export function countJointSegments(quantifiers: readonly IrQuantItem[]): number {
+  let segs = 0;
+  for (let i = 0; i < quantifiers.length;) {
+    if (isQuantSegmentSep(quantifiers[i]!)) { i++; continue; }
+    if (collectSegmentJointVars(quantifiers, i).length > 0) segs++;
+    while (i < quantifiers.length && !isQuantSegmentSep(quantifiers[i]!)) i++;
+  }
+  return segs;
 }
 
 /** Returns `true` when `vType` is an entity, atom, bool, enum, subset, or lattice finite domain. */

@@ -17,11 +17,11 @@ import {
   subcommandUsage,
 } from './args.ts';
 import { emitWorkspaceBindsBarrel } from './binds-barrel.ts';
-import { loadTargetPlugin, shouldRunTargetAnalysis } from './cmd-check.ts';
+import { runTargetAnalysisChecks } from './cmd-check.ts';
 import { withWorkspaceLockSlot } from './lockdir-node.ts';
 import { executePythonAreasTestRun } from './test-python.ts';
 import { loadAndSelectTestSpecs } from './test-selection.ts';
-import { collectWorkspaceTargetFiles, isPythonTargetId, resolveCliWorkspaceConfig } from './workspace.ts';
+import { isPythonTargetId, resolveCliWorkspaceConfig } from './workspace.ts';
 
 function collectWitnessFiles(dirPath: string): { readonly witnesses: WitnessFileInput[] } | { readonly error: string } {
   if (!existsSync(dirPath)) {
@@ -189,33 +189,18 @@ export async function runTest(
     allDiags.push(d);
   }
 
-  if (shouldRunTargetAnalysis(cfgRes.hasConfigFile, checkRes.program)) {
-    const loaded = await loadTargetPlugin(cfgRes.config.project.target, cfgRes.config);
-    if (!loaded.ok) {
-      console.error(`canon test: ${loaded.error}`);
-      return 2;
-    }
-    const targetFilesFound = collectWorkspaceTargetFiles(
-      cfgRes.workspaceRoot,
-      cfgRes.config.project.gen_dir,
-      cfgRes.config.project.target,
-    );
-    for (const f of targetFilesFound) {
-      if (!contents.has(f.path)) contents.set(f.path, f.content);
-    }
-    const targetCtx = {
-      program: checkRes.program,
-      config: cfgRes.config,
-      workspaceRoot: cfgRes.workspaceRoot,
-      files: targetFilesFound,
-    };
-    if (loaded.plugin.analyzeBoundaries !== undefined) {
-      allDiags.push(...loaded.plugin.analyzeBoundaries(targetCtx));
-    }
-    if (loaded.plugin.analyzeHygiene !== undefined) {
-      allDiags.push(...loaded.plugin.analyzeHygiene(targetCtx));
-    }
+  const targetRes = await runTargetAnalysisChecks({
+    hasConfigFile: cfgRes.hasConfigFile,
+    program: checkRes.program,
+    config: cfgRes.config,
+    workspaceRoot: cfgRes.workspaceRoot,
+    contents,
+  });
+  if (!targetRes.ok) {
+    console.error(`canon test: ${targetRes.error}`);
+    return 2;
   }
+  allDiags.push(...targetRes.diagnostics);
 
   if (allDiags.some((d) => d.severity === 'error')) {
     if (json) console.log(formatDiagnosticsJson(allDiags));
@@ -270,6 +255,7 @@ export async function runTest(
             ...(cliRuns !== undefined ? { cliRuns } : {}),
             ...(cliSeed !== undefined ? { cliSeed } : {}),
             ...(draft ? { draft: true } : {}),
+            ...(concurrency ? { concurrency: true } : {}),
             witnesses,
             allDiags,
             crashes,
@@ -289,6 +275,7 @@ export async function runTest(
         const runTwinAdapters = hooks?.runTwinAdapters ?? runTwinAdapterTests;
         const runConcurrency = hooks?.runConcurrency ?? runConcurrencyTests;
 
+        const boundModuleCache = new Map<string, Record<string, unknown>>();
         for (const area of checkRes.program.areaOrder) {
           if (!activeAreaNames.has(area.areaName)) continue;
           const { oraclePath, oracle } = await writeAndLoadAreaOracle(
@@ -303,6 +290,7 @@ export async function runTest(
             cfgRes.workspaceRoot,
             tsConfigPath,
             selectedAdapters,
+            boundModuleCache,
           );
           allDiags.push(...loadedAdapters.diagnostics);
 
@@ -318,6 +306,7 @@ export async function runTest(
             ...(draft ? { draft: true } : {}),
             ...(selectedAdapters.length > 0 ? { selectedAdapterIds: selectedAdapters } : {}),
             boundAdapters: loadedAdapters.adapters,
+            boundModuleCache,
           };
 
           for (const w of witnesses) {

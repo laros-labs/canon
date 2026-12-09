@@ -1,0 +1,73 @@
+canon 0.8
+
+area fixed_window
+  binds adapter memory = "../adapters/limits_adapters.py"::FixedWindowMemoryAdapter
+
+type Cost = Int where self >= 1 and self <= 7
+
+type DtMs = Int where self >= 0 and self <= 1500
+
+record StatsCheck {
+  remaining: Int
+  reset_in_nonneg: Bool
+}
+
+state {
+  now_ms: Int = 0
+  used: Int = 0
+  has_window: Bool = false
+  window_end_ms: Int = 0
+}
+
+rule is_active() -> Bool
+  because "A fixed window is active only before its end timestamp."
+  = state.has_window and state.now_ms < state.window_end_ms
+
+rule active_used() -> Int
+  because "Used count resets to zero once the window expires."
+  = if is_active() then state.used else 0
+
+action hit(cost: Cost) -> Bool
+  because "Deducts cost from fixed window only if remaining quota allows it."
+{
+  let cur = active_used()
+  let allowed = cur + cost <= 5
+  let active_now = is_active()
+  state.has_window := if allowed and not active_now then true else state.has_window
+  state.window_end_ms := if allowed and not active_now then state.now_ms + 1000 else state.window_end_ms
+  state.used := if allowed then cur + cost else state.used
+  return allowed
+}
+
+action check_test(cost: Cost) -> Bool
+  because "Dry-run test must match whether hit(cost) would succeed without mutating state."
+{
+  return active_used() + cost <= 5
+}
+
+action stats() -> StatsCheck
+  because "Remaining quota matches oracle usage and reset time is not in the past."
+{
+  let rem = max(0, 5 - active_used())
+  return { remaining: rem, reset_in_nonneg: true }
+}
+
+action advance_clock(dt_ms: DtMs)
+  because "Advances monotonic wall clock in milliseconds."
+{
+  state.now_ms := state.now_ms + dt_ms
+}
+
+action advance_1s()
+  because "Advances wall clock by exact window expiry (1000ms)."
+{
+  state.now_ms := state.now_ms + 1000
+}
+
+action clear_limit()
+  because "Clears active window usage."
+{
+  state.used := 0
+  state.has_window := false
+  state.window_end_ms := 0
+}

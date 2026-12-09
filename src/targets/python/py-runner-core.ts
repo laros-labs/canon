@@ -2,13 +2,14 @@
  * Embedded Python 3.12+ core helpers for Canon verification:
  * symbol loading, codec marshaling, schema checks, external examples, and laws.
  */
-export const PY_RUNNER_CORE_SCRIPT: string = `import sys, json, os, inspect, asyncio, importlib, importlib.util, dataclasses, enum, re, random
+export const PY_RUNNER_CORE_SCRIPT: string = `import sys, json, os, inspect, asyncio, importlib, importlib.util, dataclasses, enum, re, random; sys.dont_write_bytecode = True
 from pathlib import Path
 try: import hypothesis; from hypothesis import strategies as st
 except ImportError: hypothesis = st = None
 class _RunnerDiagError(Exception):
     def __init__(self, code: str, message: str, hint: str | None = None):
         super().__init__(message); self.code, self.message, self.hint = code, message, hint
+class _WireDecodeError(ValueError): pass
 def _diag(code: str, file: str, span: dict, message: str, area: str | None = None, hint: str | None = None) -> dict:
     d = {"code": code, "severity": "warning" if code.startswith("W") else "error", "file": file, "span": span, "message": message}
     if area is not None: d["area"] = area
@@ -16,17 +17,19 @@ def _diag(code: str, file: str, span: dict, message: str, area: str | None = Non
     return d
 def _revive_json(v):
     if isinstance(v, list): return [_revive_json(x) for x in v]
-    return (int(v["$int"]) if len(v) == 1 and isinstance(v.get("$int"), str) else {k: _revive_json(x) for k, x in v.items()}) if isinstance(v, dict) else v
+    if isinstance(v, dict) and len(v) == 1 and isinstance(v.get("$int"), str): return int(v["$int"])
+    if isinstance(v, dict) and len(v) == 1 and isinstance(v.get("$map"), list):
+        ps = [[_revive_json(k), _revive_json(x)] for k, x in v["$map"]]
+        try: return {k: x for k, x in ps}
+        except TypeError: return ps
+    return {k: _revive_json(x) for k, x in v.items()} if isinstance(v, dict) else v
 def _get(obj, *names, default=None):
     for n in names:
         if isinstance(obj, dict) and n in obj: return obj[n]
         if hasattr(obj, n): return getattr(obj, n)
     return default
-
-def _is_none(v) -> bool:
-    return v is None or type(v).__name__ in ("CanonNone", "_CanonNone") or (isinstance(v, dict) and v.get("tag") == "none" and len(v) == 1)
-def _is_some(v) -> bool:
-    return type(v).__name__ == "CanonSome" or (isinstance(v, dict) and v.get("tag") == "some" and "value" in v)
+def _is_none(v) -> bool: return v is None or type(v).__name__ in ("CanonNone", "_CanonNone") or (isinstance(v, dict) and v.get("tag") == "none" and len(v) == 1)
+def _is_some(v) -> bool: return type(v).__name__ == "CanonSome" or (isinstance(v, dict) and v.get("tag") == "some" and "value" in v)
 def _to_json_safe(v):
     if v is None or isinstance(v, (bool, int, float, str)): return v
     if isinstance(v, enum.Enum): return v.value if isinstance(v.value, (str, int, bool)) else v.name
@@ -50,7 +53,6 @@ def _extract_dict(val) -> dict:
     if dataclasses.is_dataclass(val) and not isinstance(val, type): return {f.name: getattr(val, f.name) for f in dataclasses.fields(val)}
     return dict(vars(val)) if hasattr(val, "__dict__") else {}
 _MOD_CACHE: dict[str, object] = {}
-
 def _load_python_symbol(workspace_root: str, spec_file: str, module_path: str, export_name: str):
     ws = str(Path(workspace_root).resolve()); sdir = str(Path(spec_file).resolve().parent) if spec_file else ws
     for p in (sdir, ws):
@@ -113,22 +115,49 @@ def _to_wire(val, sem_type, codec: dict):
         items = list(val.items()) if isinstance(val, dict) else list(val or ())
         try: return {_to_wire(ki, t.get("key"), codec): _to_wire(vi, t.get("value"), codec) for ki, vi in items}
         except TypeError: return [[_to_wire(ki, t.get("key"), codec), _to_wire(vi, t.get("value"), codec)] for ki, vi in items]
-    if k in ("int", "timestamp", "duration") or (k == "refined" and t.get("base") == "int"): return int(val)
-    if k == "bool": return bool(val)
-    if k in ("string", "opaque", "atom", "entity") or (k == "refined" and t.get("base") == "string"): return str(val)
+    if k == "timestamp" and isinstance(val, int) and not isinstance(val, (bool, enum.Enum)):
+        if codec.get("wire") == "string": return str(val)
+        if codec.get("wire") == "bytes": return str(val).encode("utf-8")
+    if k == "opaque" and codec.get("wire") == "bytes" and isinstance(val, str): return val.encode("utf-8")
+    if k in ("int", "timestamp", "duration", "bool", "string", "opaque", "atom", "entity") or k == "refined": return val
     if dataclasses.is_dataclass(val) and not isinstance(val, type): return {f.name: _to_wire(getattr(val, f.name), None, codec) for f in dataclasses.fields(val)}
     if isinstance(val, (list, tuple, set, frozenset)): return [_to_wire(x, None, codec) for x in val]
     return {dk: _to_wire(dv, None, codec) for dk, dv in val.items()} if isinstance(val, dict) else val
+def _is_strict_int(val) -> bool: return isinstance(val, int) and not isinstance(val, (bool, enum.Enum))
 def _from_wire(val, sem_type, codec: dict, oracle_mod):
     t = _unwrap_type(sem_type) if isinstance(sem_type, dict) else None
     if not isinstance(t, dict): return val
     k = t.get("kind")
-    if k == "unit": return None
-    if k == "bool": return bool(val)
-    if k in ("int", "timestamp", "duration") or (k == "refined" and t.get("base") == "int"): return int(val)
-    if k in ("string", "opaque", "atom", "entity") or (k == "refined" and t.get("base") == "string"): return val.value if isinstance(val, enum.Enum) else str(val)
+    if k == "unit":
+        if val is not None: raise _WireDecodeError(f"Expected None for Unit, got {type(val).__name__}.")
+        return None
+    if k == "bool":
+        if not isinstance(val, bool): raise _WireDecodeError(f"Expected bool for Bool, got {type(val).__name__}.")
+        return val
+    if k in ("int", "timestamp", "duration") or (k == "refined" and t.get("base") == "int"):
+        if k == "timestamp" and codec.get("wire") == "string":
+            if isinstance(val, str) and re.fullmatch(r"-?[0-9]+", val): return int(val)
+            raise _WireDecodeError(f"Expected integer string for Timestamp, got {val!r}.")
+        if k == "timestamp" and codec.get("wire") == "bytes":
+            if isinstance(val, (bytes, bytearray)):
+                try:
+                    s = bytes(val).decode("utf-8")
+                    if re.fullmatch(r"-?[0-9]+", s): return int(s)
+                except UnicodeDecodeError: pass
+            raise _WireDecodeError(f"Expected integer UTF-8 bytes for Timestamp, got {type(val).__name__}.")
+        if not _is_strict_int(val): raise _WireDecodeError(f"Expected int for {k}, got {type(val).__name__}.")
+        return val
+    if k in ("string", "opaque", "atom", "entity") or (k == "refined" and t.get("base") == "string"):
+        if k == "opaque" and codec.get("wire") == "bytes" and isinstance(val, (bytes, bytearray)):
+            try: return bytes(val).decode("utf-8")
+            except UnicodeDecodeError as exc: raise _WireDecodeError("Invalid UTF-8 bytes for Opaque.") from exc
+        if isinstance(val, enum.Enum) and isinstance(val.value, str): return val.value
+        if isinstance(val, str): return val
+        raise _WireDecodeError(f"Expected str for {k}, got {type(val).__name__}.")
     if k in ("enum", "subset", "lattice"):
-        raw = (val.value if isinstance(val.value, str) else val.name) if isinstance(val, enum.Enum) else str(val)
+        if isinstance(val, enum.Enum): raw = val.value if isinstance(val.value, str) else val.name
+        elif isinstance(val, str): raw = val
+        else: raise _WireDecodeError(f"Expected str or Enum for {k}, got {type(val).__name__}.")
         cs = {v: ke for ke, v in (codec.get("enum_variants") or {}).items()}.get(raw, raw)
         cls = getattr(oracle_mod, t.get("pyName", ""), None) if oracle_mod else None
         if isinstance(cls, type) and issubclass(cls, enum.Enum):
@@ -141,17 +170,29 @@ def _from_wire(val, sem_type, codec: dict, oracle_mod):
         inner = _from_wire(_get(val, "value") if _is_some(val) else val, t.get("elem"), codec, oracle_mod)
         return oracle_mod.canon_some(inner) if (boxed and oracle_mod and hasattr(oracle_mod, "canon_some")) else inner
     if k == "result":
-        ok_v, inner = (bool(val.ok), val.value) if hasattr(val, "ok") else ((bool(val["ok"]), val.get("value")) if isinstance(val, dict) and "ok" in val else (True, val))
+        if hasattr(val, "ok"): ok_v, inner = val.ok, getattr(val, "value", None)
+        elif isinstance(val, dict) and "ok" in val: ok_v, inner = val["ok"], val.get("value")
+        else: ok_v, inner = True, val
+        if not isinstance(ok_v, bool): raise _WireDecodeError(f"Expected bool for Result.ok, got {type(ok_v).__name__}.")
         conv = _from_wire(inner, t["ok"] if ok_v else t["err"], codec, oracle_mod)
         return (oracle_mod.ok(conv) if ok_v else oracle_mod.err(conv)) if (oracle_mod and hasattr(oracle_mod, "ok")) else {"ok": ok_v, "value": conv}
     if k in ("list", "set"):
-        items = tuple(_from_wire(x, t.get("elem"), codec, oracle_mod) for x in (val or ()))
+        if not isinstance(val, (list, tuple, set, frozenset)): raise _WireDecodeError(f"Expected collection for {k}, got {type(val).__name__}.")
+        items = tuple(_from_wire(x, t.get("elem"), codec, oracle_mod) for x in val)
         return oracle_mod.canon_sort(items) if (k == "set" and oracle_mod and hasattr(oracle_mod, "canon_sort")) else items
-    if k == "tuple": return tuple(_from_wire(x, et, codec, oracle_mod) for x, et in zip(val or (), t.get("elems") or []))
+    if k == "tuple":
+        elems = t.get("elems") or []
+        if not isinstance(val, (list, tuple)) or len(val) != len(elems): raise _WireDecodeError(f"Expected {len(elems)}-tuple, got {type(val).__name__}.")
+        return tuple(_from_wire(x, et, codec, oracle_mod) for x, et in zip(val, elems))
     if k == "map":
-        pairs = tuple((_from_wire(ki, t["key"], codec, oracle_mod), _from_wire(vi, t["value"], codec, oracle_mod)) for ki, vi in (val.items() if isinstance(val, dict) else (val or ())))
+        if isinstance(val, dict): raw_pairs = val.items()
+        elif isinstance(val, (list, tuple)) and all(isinstance(p, (list, tuple)) and len(p) == 2 for p in val): raw_pairs = val
+        else: raise _WireDecodeError(f"Expected dict or pair sequence for map, got {type(val).__name__}.")
+        pairs = tuple((_from_wire(ki, t["key"], codec, oracle_mod), _from_wire(vi, t["value"], codec, oracle_mod)) for ki, vi in raw_pairs)
         return oracle_mod.canon_sort_entries(pairs) if (oracle_mod and hasattr(oracle_mod, "canon_sort_entries")) else pairs
     if k == "record":
+        if val is None or isinstance(val, (bool, int, float, str, bytes, bytearray, list, tuple, set, frozenset)):
+            raise _WireDecodeError(f"Expected record/dict, got {type(val).__name__}.")
         raw = _extract_dict(val); fout = {fn: _from_wire(raw.get(fn, raw.get(_wire_field(fn, codec))), ft, codec, oracle_mod) for fn, ft in (t.get("fields") or {}).items()}
         cls = getattr(oracle_mod, t.get("pyName", ""), None) if oracle_mod else None
         if isinstance(cls, type) and dataclasses.is_dataclass(cls): return cls(**fout)
@@ -162,7 +203,13 @@ def _from_wire(val, sem_type, codec: dict, oracle_mod):
             for vn, vc in (codec.get("variants") or {}).items():
                 if raw.get(vc["tag_field"]) == vc["tag"]:
                     tag, fns = vn, vc.get("fields") or []; args = [raw.get(_wire_field(fn, codec), raw.get(fn)) for fn in fns] if fns else raw.get("args", ()); break
-        conv = tuple(_from_wire(a, at, codec, oracle_mod) for a, at in zip(args or (), (t.get("variants") or {}).get(tag, [])))
+        variants = t.get("variants") or {}
+        if not isinstance(tag, str) or tag not in variants: raise _WireDecodeError(f"Invalid union variant {tag!r}.")
+        exp_args = variants[tag]
+        if args is None and len(exp_args) == 0: args = ()
+        if not isinstance(args, (list, tuple)) or len(args) != len(exp_args):
+            raise _WireDecodeError(f"Union variant '{tag}' expects {len(exp_args)} arg(s), got {args!r}.")
+        conv = tuple(_from_wire(a, at, codec, oracle_mod) for a, at in zip(args, exp_args))
         return oracle_mod.CanonVariant(tag, conv) if (oracle_mod and hasattr(oracle_mod, "CanonVariant")) else {"kind": tag, "args": conv}
     return val
 def _sample_fallback(sem_type, oracle_mod, rng: random.Random, depth=0):
@@ -180,6 +227,7 @@ def _sample_fallback(sem_type, oracle_mod, rng: random.Random, depth=0):
     if k == "result": b = rng.random() < 0.5; v = _sample_fallback(t["ok"] if b else t["err"], oracle_mod, rng, depth + 1); return oracle_mod.ok(v) if b else oracle_mod.err(v)
     if k in ("list", "set"): return tuple(_sample_fallback(t["elem"], oracle_mod, rng, depth + 1) for _ in range(rng.randint(0, 3)))
     if k == "tuple": return tuple(_sample_fallback(e, oracle_mod, rng, depth + 1) for e in (t.get("elems") or []))
+    if k == "map": ps = tuple((_sample_fallback(t["key"], oracle_mod, rng, depth + 1), _sample_fallback(t["value"], oracle_mod, rng, depth + 1)) for _ in range(rng.randint(0, 3))); return oracle_mod.canon_sort_entries(ps) if hasattr(oracle_mod, "canon_sort_entries") else ps
     if k == "record": return _from_wire({fn: _sample_fallback(ft, oracle_mod, rng, depth + 1) for fn, ft in (t.get("fields") or {}).items()}, t, {}, oracle_mod)
     if k == "union":
         vs = list((t.get("variants") or {}).items()); vn, ats = rng.choice(vs) if vs else (None, [])
@@ -190,14 +238,14 @@ def _run_binds_schema_checks(oracle_mod, schemas: list, base_codec: dict, seed: 
     for sc in schemas:
         try: sym = _load_python_symbol(ws, spec_file, sc["modulePath"], sc["exportName"])
         except _RunnerDiagError as err: diags.append(_diag(err.code, spec_file, sc["span"], err.message, area)); continue
-        eff, strat, samples = {**base_codec, **(sc.get("codec") or {})}, (arbs.get(sc["targetName"]) or arbs.get(sc["targetPyName"]) if isinstance(arbs, dict) else None), None
-        if callable(strat) and st is not None:
-            try:
-                if hasattr(so := strat(), "example"): samples = [so.example() for _ in range(20)]
+        eff, cw, strat = {**base_codec, **(sc.get("codec") or {})}, sc.get("customWireSamples"), (arbs.get(sc["targetName"]) or arbs.get(sc["targetPyName"]) if isinstance(arbs, dict) else None)
+        samples = list(cw) if cw is not None else None
+        if samples is None and callable(strat) and st is not None:
+            try: samples = [so.example() for _ in range(20)] if hasattr(so := strat(), "example") else None
             except Exception: samples = None
         if samples is None: samples = [_sample_fallback(sc["semType"], oracle_mod, rng) for _ in range(20)]
         for smp in samples:
-            ran += 1; wire = _to_wire(smp, sc["semType"], eff)
+            ran += 1; wire = _revive_json(smp) if cw is not None else _to_wire(smp, sc["semType"], eff)
             try:
                 if hasattr(sym, "model_validate"): sym.model_validate(wire)
                 elif isinstance(sym, type) and issubclass(sym, enum.Enum):
@@ -326,8 +374,10 @@ def _run_laws(oracle_mod, area: str, spec_file: str, area_span: dict, fc_runs: i
     ran, opts = 0, {"seed": seed, "num_runs": fc_runs, "hits": hits}
     if callable(pure_fn := getattr(oracle_mod, "check_pure_laws", None)):
         ran += 1
-        if (fail := _call_law_fn(pure_fn, opts=opts)) is not None:
-            diags.append(_diag("E403", spec_file, area_span, f"Pure law '{_get(fail, 'law', default='pure')}' failed: {_to_json_safe(_get(fail, 'witness', default={}))}", area))
+        try:
+            if (fail := _call_law_fn(pure_fn, opts=opts)) is not None:
+                diags.append(_diag("E403", spec_file, area_span, f"Pure law '{_get(fail, 'law', default='pure')}' failed: {_to_json_safe(_get(fail, 'witness', default={}))}", area))
+        except _WireDecodeError as exc: diags.append(_diag("E403", spec_file, area_span, f"Pure law wire decode error: {exc}", area))
     if callable(any_fn := getattr(oracle_mod, "check_any_laws", None)):
         states, arb_w = [oracle_mod.create_initial_state()], getattr(oracle_mod, "arb_valid_world", None)
         if callable(arb_w) and hypothesis is not None and st is not None:
@@ -339,8 +389,10 @@ def _run_laws(oracle_mod, area: str, spec_file: str, area_span: dict, fc_runs: i
                 _col()
             except Exception: pass
         ran += 1
-        if (fail := _call_law_fn(any_fn, states, opts=opts)) is not None:
-            diags.append(_diag("E403", spec_file, area_span, f"Any-state law '{_get(fail, 'law', default='any')}' failed: {_to_json_safe(_get(fail, 'witness', default={}))}", area))
+        try:
+            if (fail := _call_law_fn(any_fn, states, opts=opts)) is not None:
+                diags.append(_diag("E403", spec_file, area_span, f"Any-state law '{_get(fail, 'law', default='any')}' failed: {_to_json_safe(_get(fail, 'witness', default={}))}", area))
+        except _WireDecodeError as exc: diags.append(_diag("E403", spec_file, area_span, f"Any-state law wire decode error: {exc}", area))
     for cl in (getattr(oracle_mod, "CONDITIONAL_LAWS", ()) or ()):
         if _get(cl, "mode") in ("pure", "any") and hits.get(_get(cl, "name"), 0) == 0:
             diags.append(_diag("W406", spec_file, area_span, f"Conditional law '{_get(cl, 'name')}' ({_get(cl, 'mode')}) was never satisfied (vacuous across {fc_runs} runs).", area))

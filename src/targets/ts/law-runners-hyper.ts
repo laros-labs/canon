@@ -20,9 +20,13 @@ import { irExprUsesExternalBindsFn } from '../../core/runtime/examples.ts';
 import type { SemType } from '../../core/types.ts';
 import { wireToCanonValue } from './codec-marshal.ts';
 import {
+  collectSegmentJointVars,
+  countJointSegments,
   evalLawIrExpr,
+  formatLawBindingsSuffix,
   irExprUsesTemporalOrStateRefs,
   isFiniteLawVarDomain,
+  isQuantSegmentSep,
   makeOracleStateHooks,
   sampleJointLawVarTuples,
   sampleLawVarValues,
@@ -33,6 +37,7 @@ import {
   extractAdapterError,
   hydrateVerifiedDriver,
   isLawForAdapter,
+  pushLawFailureDiagnostic,
   resolveAdapterCfg,
   safeSample,
 } from './runner-utils.ts';
@@ -64,7 +69,6 @@ function bindStepParamsAndResult(
   program: ProgramEnv,
   env: Map<string, CanonValue>,
 ): void {
-  const paramTypeMap = new Map(act.params.map((p) => [p.name, p.type] as const));
   if (q.args !== undefined) {
     for (let i = 0; i < q.args.length; i++) {
       const a = q.args[i]!;
@@ -89,7 +93,6 @@ function bindStepParamsAndResult(
     );
     env.set(q.resultVar, wireToCanonValue(outcomeResult, resType, {}, area, program));
   }
-  void paramTypeMap;
 }
 
 function checkLawBodyAndHits(
@@ -107,6 +110,7 @@ function checkLawBodyAndHits(
     const w = evalLawIrExpr(law.where, env, irArea, area, program, hooksPre, hooksPost, stateHooksByVar);
     if (w.kind !== 'bool' || !w.value) return;
   }
+  const suffix = formatLawBindingsSuffix(env);
   const topImp = unwrapTopImplies(law.body);
   if (topImp !== null) {
     const ant = evalLawIrExpr(topImp.antecedent, env, irArea, area, program, hooksPre, hooksPost, stateHooksByVar);
@@ -114,7 +118,7 @@ function checkLawBodyAndHits(
     hits[law.name] = (hits[law.name] ?? 0) + 1;
     const cons = evalLawIrExpr(topImp.consequent, env, irArea, area, program, hooksPre, hooksPost, stateHooksByVar);
     if (cons.kind !== 'bool' || !cons.value) {
-      throw new AdapterDiagnosticError('E506', `Law "${law.name}" failed on consequent.`, {
+      throw new AdapterDiagnosticError('E506', `Law "${law.name}" failed on consequent${suffix}.`, {
         area: area.areaName,
         law: law.name,
       });
@@ -124,7 +128,7 @@ function checkLawBodyAndHits(
   hits[law.name] = (hits[law.name] ?? 0) + 1;
   const res = evalLawIrExpr(law.body, env, irArea, area, program, hooksPre, hooksPost, stateHooksByVar);
   if (res.kind !== 'bool' || !res.value) {
-    throw new AdapterDiagnosticError('E506', `Law "${law.name}" falsified.`, {
+    throw new AdapterDiagnosticError('E506', `Law "${law.name}" falsified${suffix}.`, {
       area: area.areaName,
       law: law.name,
     });
@@ -183,25 +187,7 @@ export async function evaluateExternalOrHyperLaw(params: {
     }
   };
 
-  const isSep = (qItem: IrQuantItem): boolean => qItem.kind === 'step' || qItem.domainKind === 'state';
-  const collectSegmentNonFinite = (startIdx: number): { readonly qIdx: number; readonly name: string; readonly type: SemType }[] => {
-    const out: { readonly qIdx: number; readonly name: string; readonly type: SemType }[] = [];
-    for (let i = startIdx; i < law.quantifiers.length; i++) {
-      const qItem = law.quantifiers[i]!;
-      if (qItem.kind === 'step' || qItem.domainKind === 'state') break;
-      if (qItem.domainKind === 'type' && !isFiniteLawVarDomain(qItem.varType)) {
-        for (const name of qItem.names) out.push({ qIdx: i, name, type: qItem.varType });
-      }
-    }
-    return out;
-  };
-  let nonFiniteSegs = 0;
-  for (let i = 0; i < law.quantifiers.length;) {
-    if (isSep(law.quantifiers[i]!)) { i++; continue; }
-    const nf = collectSegmentNonFinite(i);
-    if (nf.length > 0) nonFiniteSegs++;
-    while (i < law.quantifiers.length && !isSep(law.quantifiers[i]!)) i++;
-  }
+  const nonFiniteSegs = countJointSegments(law.quantifiers);
   const segRuns = nonFiniteSegs <= 1 ? numRuns : Math.max(4, Math.ceil(Math.pow(numRuns, 1 / nonFiniteSegs)));
 
   const recurse = async (
@@ -214,9 +200,9 @@ export async function evaluateExternalOrHyperLaw(params: {
     segPlan?: { readonly vars: readonly { readonly qIdx: number; readonly name: string; readonly type: SemType }[]; readonly rows: readonly (readonly CanonValue[])[] },
   ): Promise<void> => {
     let activePlan = segPlan;
-    const isSegStart = qIdx < law.quantifiers.length && (qIdx === 0 || isSep(law.quantifiers[qIdx - 1]!));
+    const isSegStart = qIdx < law.quantifiers.length && (qIdx === 0 || isQuantSegmentSep(law.quantifiers[qIdx - 1]!));
     if (isSegStart) {
-      const nf = collectSegmentNonFinite(qIdx);
+      const nf = collectSegmentJointVars(law.quantifiers, qIdx);
       activePlan = nf.length > 0
         ? { vars: nf, rows: sampleJointLawVarTuples(nf, oracle, curState, area, program, segRuns, (effSeed + qIdx * 97) | 0) }
         : undefined;
@@ -227,7 +213,12 @@ export async function evaluateExternalOrHyperLaw(params: {
         checkLawBodyAndHits(law, env, irArea, area, program, hooksPre, hooksPost, stateHooksByVar, hits);
       } catch (err) {
         if (err instanceof UnresolvedHoleError) return;
-        throw err;
+        if (err instanceof AdapterDiagnosticError) throw err;
+        throw new AdapterDiagnosticError(
+          'E506',
+          `Law "${law.name}" threw${formatLawBindingsSuffix(env)}: ${err instanceof Error ? err.message : String(err)}`,
+          { area: area.areaName, law: law.name },
+        );
       }
       return;
     }
@@ -265,7 +256,7 @@ export async function evaluateExternalOrHyperLaw(params: {
       await stepStateNames(0, curState, hooksPre);
       return;
     }
-    if (!isFiniteLawVarDomain(q.varType)) {
+    if ((activePlan !== undefined && activePlan.vars.some((v) => v.qIdx === qIdx)) || !isFiniteLawVarDomain(q.varType)) {
       if (activePlan !== undefined && activePlan.vars[0]?.qIdx === qIdx) {
         for (const tupleRow of activePlan.rows) {
           for (let vi = 0; vi < activePlan.vars.length; vi++) {
@@ -366,7 +357,11 @@ export async function runAdapterAnyLaws(params: {
         for (const l of nonStep.filter((x) => (x.where !== undefined && irExprUsesExternalBindsFn(x.where, irArea, program)) || irExprUsesExternalBindsFn(x.body, irArea, program))) {
           if (failedFns !== undefined && failedFns.size > 0 && ((l.where !== undefined && irExprUsesExternalBindsFn(l.where, irArea, program, new Set(), failedFns)) || irExprUsesExternalBindsFn(l.body, irArea, program, new Set(), failedFns))) continue;
           if (callExternalFn === undefined) continue;
-          await evaluateExternalOrHyperLaw({ law: l, ctx, states: projectedStates, hits, callExternalFn, numRuns, seed, addTestRun });
+          try {
+            await evaluateExternalOrHyperLaw({ law: l, ctx, states: projectedStates, hits, callExternalFn, numRuns, seed, addTestRun });
+          } catch (err) {
+            pushLawFailureDiagnostic(err, area, l.span, `Law "${l.name}" threw`, diagnostics);
+          }
         }
       } catch (err) {
         const adErr = extractAdapterError(err);
@@ -391,9 +386,7 @@ export async function runAdapterAnyLaws(params: {
     try {
       await evaluateExternalOrHyperLaw({ law, ctx, states, hits, callExternalFn, bound, numRuns, seed, addTestRun });
     } catch (err) {
-      const adErr = extractAdapterError(err);
-      if (adErr !== null) diagnostics.push(adapterErrorToDiagnostic(adErr, area));
-      else crashes.push(err instanceof Error ? err.message : String(err));
+      pushLawFailureDiagnostic(err, area, law.span, `Step law "${law.name}" failed on adapter "${bound.adapter.name}"`, diagnostics);
     }
   }
 }

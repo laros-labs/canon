@@ -41,7 +41,7 @@ export function usage(): string {
     '  canon test [--json] [--draft] [--area <name>]... [--adapter <id>]... [--all] [--runs <n>] [--seed <n>] [--concurrency] [--replay-witnesses <dir>] [--config <path>] [<files...>]',
     "  canon task <init|status|context|verify|finish> [--json] [--draft] [--all] [--task <path>] [--config <path>]",
     '  canon diff [<base_ref>] [--json] [--strict] [--config <path>]',
-    '  canon hook pre-tool [--config <path>] [--decision <id>]',
+    '  canon hook pre-tool [--config <path>] [--decision <id>] [--format <claude|antigravity>]',
   ].join('\n');
 }
 
@@ -107,7 +107,7 @@ const SUBCOMMAND_USAGE: Readonly<Record<string, readonly string[]>> = {
   ],
   hook: [
     'Usage:',
-    '  canon hook pre-tool [--config <path>] [--decision <id>]',
+    '  canon hook pre-tool [--config <path>] [--decision <id>] [--format <claude|antigravity>]',
     '',
     'Subcommands:',
     '  pre-tool         Evaluate PreToolUse JSON on stdin against spec protection rules',
@@ -115,12 +115,13 @@ const SUBCOMMAND_USAGE: Readonly<Record<string, readonly string[]>> = {
   ],
   'hook pre-tool': [
     'Usage:',
-    '  canon hook pre-tool [--config <path>] [--decision <id>]',
+    '  canon hook pre-tool [--config <path>] [--decision <id>] [--format <claude|antigravity>]',
     '',
     'Options:',
-    '  --config <path>    Path to canon.toml',
-    '  --decision <id>    Unlock protected spec paths for this decision ID',
-    '  -h, --help         Show this help message',
+    '  --config <path>                 Path to canon.toml',
+    '  --decision <id>                 Unlock protected spec paths for this decision ID',
+    '  --format <claude|antigravity>   Hook payload format (default: auto-detect)',
+    '  -h, --help                      Show this help message',
   ],
   task: [
     'Usage:',
@@ -136,7 +137,7 @@ const SUBCOMMAND_USAGE: Readonly<Record<string, readonly string[]>> = {
   ],
   'task init': [
     'Usage:',
-    '  canon task init [<bugfix|feature|refactor>] [<title>] [--mode <mode>] [--title <title>] [--base <ref>] [--area <name>]... [--draft] [--force] [--task <path>] [--config <path>]',
+    '  canon task init [<bugfix|feature|refactor>] [<title>] [--mode <mode>] [--title <title>] [--base <ref>] [--area <name>]... [--allow-spec <items>]... [--allow-code <globs>]... [--concurrency] [--draft] [--force] [--task <path>] [--config <path>]',
   ],
   'task status': [
     'Usage:',

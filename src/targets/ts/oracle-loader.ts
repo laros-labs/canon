@@ -110,6 +110,7 @@ export async function importBoundExport(
   tsconfigRel: string | readonly string[],
   kindLabel: string,
   symbolLabel: string,
+  moduleCache?: Map<string, Record<string, unknown>>,
 ): Promise<
   | { readonly ok: true; readonly value: unknown; readonly resolvedTarget: string }
   | { readonly ok: false; readonly diagnostic: Diagnostic }
@@ -147,43 +148,49 @@ export async function importBoundExport(
     importTarget = hit;
   }
 
+  const cacheKey = isAbsolute(importTarget) || existsSync(importTarget) ? resolve(importTarget) : importTarget;
   let modObj: Record<string, unknown>;
-  try {
-    const isTsTarget = /\.[cm]?tsx?$/i.test(importTarget);
-    if (!isRunningUnderBun() && isTsTarget) {
-      const absTarget = resolve(importTarget);
-      modObj = await transpileAndLoadTsFile(absTarget, workspaceRoot, resolver.getContextForFile(absTarget).options, resolver);
-    } else {
-      const href = isAbsolute(importTarget) || existsSync(importTarget)
-        ? `${pathToFileURL(resolve(importTarget)).href}?v=${Date.now()}-${++loadNonce}`
-        : importTarget;
-      try {
-        modObj = (await import(href)) as Record<string, unknown>;
-      } catch (nativeErr) {
-        if (!isTsTarget || (!existsSync(resolve(importTarget)) && !isAbsolute(importTarget))) {
-          throw nativeErr;
-        }
+  if (moduleCache !== undefined && moduleCache.has(cacheKey)) {
+    modObj = moduleCache.get(cacheKey)!;
+  } else {
+    try {
+      const isTsTarget = /\.[cm]?tsx?$/i.test(importTarget);
+      if (!isRunningUnderBun() && isTsTarget) {
         const absTarget = resolve(importTarget);
-        modObj = await transpileAndLoadTsFile(
-          absTarget,
-          workspaceRoot,
-          resolver.getContextForFile(absTarget).options,
-          resolver,
-        );
+        modObj = await transpileAndLoadTsFile(absTarget, workspaceRoot, resolver.getContextForFile(absTarget).options, resolver);
+      } else {
+        const href = isAbsolute(importTarget) || existsSync(importTarget)
+          ? `${pathToFileURL(resolve(importTarget)).href}?v=${Date.now()}-${++loadNonce}`
+          : importTarget;
+        try {
+          modObj = (await import(href)) as Record<string, unknown>;
+        } catch (nativeErr) {
+          if (!isTsTarget || (!existsSync(resolve(importTarget)) && !isAbsolute(importTarget))) {
+            throw nativeErr;
+          }
+          const absTarget = resolve(importTarget);
+          modObj = await transpileAndLoadTsFile(
+            absTarget,
+            workspaceRoot,
+            resolver.getContextForFile(absTarget).options,
+            resolver,
+          );
+        }
       }
+      moduleCache?.set(cacheKey, modObj);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return {
+        ok: false,
+        diagnostic: makeDiagnostic(
+          'E501',
+          area.file,
+          endpoint.module.span,
+          `Failed to load bound ${kindLabel} module "${modSpec}" for "${symbolLabel}": ${msg}`,
+          { area: area.areaName },
+        ),
+      };
     }
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return {
-      ok: false,
-      diagnostic: makeDiagnostic(
-        'E501',
-        area.file,
-        endpoint.module.span,
-        `Failed to load bound ${kindLabel} module "${modSpec}" for "${symbolLabel}": ${msg}`,
-        { area: area.areaName },
-      ),
-    };
   }
 
   if (!Object.prototype.hasOwnProperty.call(modObj, exportName) || modObj[exportName] === undefined) {
@@ -208,6 +215,7 @@ export async function loadAreaBoundAdapters(
   workspaceRoot: string,
   tsconfigRel: string | readonly string[],
   selectedAdapterIds?: readonly string[],
+  moduleCache?: Map<string, Record<string, unknown>>,
 ): Promise<{ readonly adapters: readonly LoadedBoundAdapter[]; readonly diagnostics: readonly Diagnostic[] }> {
   const adapters: LoadedBoundAdapter[] = [];
   const diagnostics: Diagnostic[] = [];
@@ -222,6 +230,7 @@ export async function loadAreaBoundAdapters(
       tsconfigRel,
       'adapter',
       clause.name.name,
+      moduleCache,
     );
     if (!loaded.ok) {
       diagnostics.push(loaded.diagnostic);

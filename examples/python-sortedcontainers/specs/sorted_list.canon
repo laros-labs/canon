@@ -1,0 +1,121 @@
+canon 0.8
+
+area sorted_list
+  owns code "adapter.py"
+  binds adapter sortedcontainers = "../adapter.py"::SortedListAdapter
+
+type Sample = Int where self >= -4 and self <= 4
+
+type Position = Int where self >= -8 and self <= 8
+
+enum ListError = missing_value | out_of_bounds
+
+state {
+  items: List<Int> = []
+}
+
+rule lower_rank(items: List<Int>, value: Int) -> Int
+  because "The left rank counts entries strictly smaller than the value."
+  = len([x for x in items where x < value])
+
+rule upper_rank(items: List<Int>, value: Int) -> Int
+  because "The right rank counts entries smaller than or equal to the value."
+  = len([x for x in items where x <= value])
+
+rule without_first(items: List<Int>, value: Int) -> List<Int>
+  because "Deleting by value removes only its first occurrence."
+  = let i = lower_rank(items, value); if i == upper_rank(items, value) then items else concat(slice(items, 0, i), slice(items, i + 1, len(items)))
+
+action add_value(value: Sample)
+  because "Insertion retains every occurrence and keeps the list sorted."
+{
+  let i = lower_rank(state.items, value)
+  state.items := concat(concat(slice(state.items, 0, i), [value]), slice(state.items, i, len(state.items)))
+}
+
+action discard_value(value: Sample)
+  because "Discard removes one occurrence if present."
+{
+  state.items := without_first(state.items, value)
+}
+
+action remove_value(value: Sample) -> Unit ! ListError
+  because "Remove reports an absent value and preserves the list on failure."
+{
+  refuse when lower_rank(state.items, value) == upper_rank(state.items, value) => missing_value
+  state.items := without_first(state.items, value)
+}
+
+action pop_value(index: Position) -> Int ! ListError
+  because "Pop uses Python indexing, including indices measured from the end."
+{
+  let i = if index < 0 then len(state.items) + index else index
+  refuse when i < 0 or i >= len(state.items) => out_of_bounds
+  let removed = unwrap_or(nth(state.items, i), 0)
+  state.items := concat(slice(state.items, 0, i), slice(state.items, i + 1, len(state.items)))
+  return removed
+}
+
+action bisect_left_of(value: Sample) -> Int
+  because "The left insertion point precedes all existing copies."
+{
+  return lower_rank(state.items, value)
+}
+
+action bisect_right_of(value: Sample) -> Int
+  because "The right insertion point follows all existing copies."
+{
+  return upper_rank(state.items, value)
+}
+
+action count_value(value: Sample) -> Int
+  because "Every matching occurrence contributes to the count."
+{
+  return len([x for x in state.items where x == value])
+}
+
+action between(lo: Sample, hi: Sample) -> List<Int>
+  because "The default irange includes both endpoints and preserves duplicates and order."
+{
+  return [x for x in state.items where lo <= x and x <= hi]
+}
+
+law ranks_span_duplicates [pure]
+  because "The gap between insertion points equals the multiplicity of the value."
+{
+  for any items: List<Sample>(len: 0..12), value: Sample:
+    upper_rank(items, value) - lower_rank(items, value) == len([x for x in items where x == value])
+}
+
+example "duplicate values and inclusive endpoints"
+  because "A singleton interval retains every copy of its boundary value."
+{
+  step add_value(2)
+  step add_value(-1)
+  step add_value(2)
+  step matches = between(2, 2)
+  expect matches == [2, 2]
+  step left = bisect_left_of(2)
+  step right = bisect_right_of(2)
+  expect left == 1 and right == 3
+  step discard_value(2)
+  step copies = count_value(2)
+  expect copies == 1
+  expect state.items == [-1, 2]
+}
+
+example "negative indexing and failed removals"
+  because "Failed removals preserve order and multiplicity."
+{
+  step add_value(2)
+  step add_value(0)
+  step add_value(-1)
+  step err(too_far) = pop_value(-4)
+  expect too_far == out_of_bounds
+  step err(absent) = remove_value(1)
+  expect absent == missing_value
+  expect state.items == [-1, 0, 2]
+  step ok(greatest) = pop_value(-1)
+  expect greatest == 2
+  expect state.items == [-1, 0]
+}

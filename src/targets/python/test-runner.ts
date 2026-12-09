@@ -15,7 +15,10 @@ import { unwrapType, type SemType } from '../../core/types.ts';
 import { pyIdent, pyModuleName } from './codegen/context.ts';
 import { resolvePythonTargetConfig, runPythonJson } from './py-exec.ts';
 import { PY_RUNNER_ADAPTER_SCRIPT } from './py-runner-adapter.ts';
+import { PY_RUNNER_CONCURRENCY_HELPERS_SCRIPT } from './py-runner-concurrency-helpers.ts';
+import { PY_RUNNER_CONCURRENCY_SCRIPT } from './py-runner-concurrency.ts';
 import { PY_RUNNER_CORE_SCRIPT } from './py-runner-core.ts';
+import { PY_RUNNER_WITNESS_SCRIPT } from './py-runner-witness.ts';
 
 export interface PythonAreaTestSummary {
   readonly diagnostics: readonly Diagnostic[];
@@ -64,7 +67,7 @@ function serializeSemType(t: SemType, seen: Set<SemType> = new Set()): Record<st
     case 'list': return { kind: 'list', elem: serializeSemType(u.elem, next), ...(u.lenBounds !== undefined ? { lenBounds: u.lenBounds } : {}) };
     case 'set': return { kind: 'set', elem: serializeSemType(u.elem, next) };
     case 'map': return { kind: 'map', key: serializeSemType(u.key, next), value: serializeSemType(u.value, next) };
-    case 'record': return { kind: 'record', ...(u.name !== undefined ? { name: u.name, pyName } : {}), fields: mapObj(u.fields) };
+    case 'record': return { kind: 'record', ...(u.area !== undefined ? { area: u.area } : {}), ...(u.name !== undefined ? { name: u.name, pyName } : {}), fields: mapObj(u.fields) };
     case 'atom': return { kind: 'atom', area: u.area, name: u.name, fields: mapObj(u.fields) };
     case 'entity': return { kind: 'entity', area: u.area, name: u.name, fields: mapObj([...u.fields].map(([k, f]) => [k, f.type])) };
     case 'enum': case 'subset': case 'lattice':
@@ -72,7 +75,7 @@ function serializeSemType(t: SemType, seen: Set<SemType> = new Set()): Record<st
     case 'union': {
       const variants: Record<string, unknown[]> = {};
       for (const [vn, ats] of u.variants) variants[vn] = ats.map((at) => serializeSemType(at, next));
-      return { kind: 'union', name: u.name, ...(pyName !== undefined ? { pyName } : {}), variants };
+      return { kind: 'union', ...(u.area !== undefined ? { area: u.area } : {}), name: u.name, ...(pyName !== undefined ? { pyName } : {}), variants };
     }
     default: return { ...u, ...(pyName !== undefined ? { pyName } : {}) } as Record<string, unknown>;
   }
@@ -90,7 +93,7 @@ function serializeIrValue(val: unknown): unknown {
   }
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(rec)) {
-    if (k === 'type' && v !== null && typeof v === 'object' && 'kind' in v) out[k] = serializeSemType(v as SemType);
+    if ((k === 'type' || k === 'declaredType') && v !== null && typeof v === 'object' && 'kind' in v) out[k] = serializeSemType(v as SemType);
     else if (v !== undefined) out[k] = serializeIrValue(v);
   }
   return out;
@@ -130,11 +133,21 @@ export async function runPythonAreaTests(params: {
   readonly cliRuns?: number;
   readonly cliSeed?: number;
   readonly draft?: boolean;
+  readonly concurrency?: boolean;
   readonly witnesses?: readonly WitnessFileInput[];
+  readonly reproMode?: 'witness-only' | 'binds-example-only';
+  readonly onlyExampleName?: string;
+  readonly onlySchemaNames?: readonly string[];
+  readonly customWireSamplesBySchema?: Readonly<Record<string, readonly unknown[]>>;
+  readonly pythonBinOverride?: string;
+  readonly adapterClauseOverrideArea?: AreaEnv;
+  readonly extraSchemaClauses?: readonly { readonly ownerArea: AreaEnv; readonly clause: Extract<AreaEnv['header']['clauses'][number], { kind: 'binds_schema' }> }[];
 }): Promise<PythonAreaTestSummary> {
   const {
     area, program, config, workspaceRoot, outGenDir, oracleCode, oracleFileName,
-    selectedAdapterIds, cliRuns, cliSeed, draft, witnesses = [],
+    selectedAdapterIds, cliRuns, cliSeed, draft, concurrency, witnesses = [],
+    reproMode, onlyExampleName, onlySchemaNames, customWireSamplesBySchema,
+    pythonBinOverride, adapterClauseOverrideArea, extraSchemaClauses,
   } = params;
 
   mkdirSync(outGenDir, { recursive: true });
@@ -151,13 +164,16 @@ export async function runPythonAreaTests(params: {
       areaCodec = mergeCodecOptions(areaCodec, parseAstCodecOpts(extractRawCodecOpts(clause)));
     } else if (clause.kind === 'binds_schema') {
       const targetName = clause.target.name.name;
+      if (onlySchemaNames !== undefined && !onlySchemaNames.includes(targetName)) continue;
       const targetArea = clause.target.area !== undefined ? (program.areas.get(clause.target.area.name) ?? area) : area;
       const tEntry = targetArea.types.get(targetName) ?? area.types.get(targetName) ?? area.importedTypes.get(targetName);
       if (tEntry === undefined) continue;
+      const customWireSamples = customWireSamplesBySchema?.[targetName];
       schemas.push({
-        targetName, targetPyName: pyIdent(targetName), semType: serializeSemType(tEntry.semType),
+        targetName, targetArea: targetArea.areaName, specFile: area.file, targetPyName: pyIdent(targetName), semType: serializeSemType(tEntry.semType),
         modulePath: clause.endpoint.module.value, exportName: clause.endpoint.exportName.name,
         span: clause.span, codec: parseAstCodecOpts(extractRawCodecOpts(clause)),
+        ...(customWireSamples !== undefined ? { customWireSamples } : {}),
       });
     } else if (clause.kind === 'binds_fn') {
       const fnEntry = area.callables.get(clause.name.name);
@@ -169,15 +185,41 @@ export async function runPythonAreaTests(params: {
         modulePath: clause.endpoint.module.value, exportName: clause.endpoint.exportName.name,
         span: clause.span, codec: parseAstCodecOpts(extractRawCodecOpts(clause)),
       });
-    } else if (clause.kind === 'binds_adapter') {
+    } else if (clause.kind === 'binds_adapter' && adapterClauseOverrideArea === undefined) {
       const adName = clause.name.name;
       if (selectedAdapterIds !== undefined && !selectedAdapterIds.includes(adName)) continue;
       adapters.push({ name: adName, modulePath: clause.endpoint.module.value, exportName: clause.endpoint.exportName.name, span: clause.span });
     }
   }
 
+  if (adapterClauseOverrideArea !== undefined) {
+    for (const clause of adapterClauseOverrideArea.header.clauses) {
+      if (clause.kind !== 'binds_adapter') continue;
+      const adName = clause.name.name;
+      if (selectedAdapterIds !== undefined && !selectedAdapterIds.includes(adName)) continue;
+      adapters.push({ name: adName, modulePath: clause.endpoint.module.value, exportName: clause.endpoint.exportName.name, span: clause.span });
+    }
+  }
+
+  if (extraSchemaClauses !== undefined) {
+    for (const extra of extraSchemaClauses) {
+      const targetName = extra.clause.target.name.name;
+      if (onlySchemaNames !== undefined && !onlySchemaNames.includes(targetName)) continue;
+      const tArea = extra.clause.target.area !== undefined ? (program.areas.get(extra.clause.target.area.name) ?? extra.ownerArea) : extra.ownerArea;
+      const tEntry = tArea.types.get(targetName) ?? extra.ownerArea.types.get(targetName);
+      if (tEntry === undefined) continue;
+      const customWireSamples = customWireSamplesBySchema?.[targetName];
+      schemas.push({
+        targetName, targetArea: tArea.areaName, specFile: extra.ownerArea.file, targetPyName: pyIdent(targetName), semType: serializeSemType(tEntry.semType),
+        modulePath: extra.clause.endpoint.module.value, exportName: extra.clause.endpoint.exportName.name,
+        span: extra.clause.span, codec: parseAstCodecOpts(extractRawCodecOpts(extra.clause)),
+        ...(customWireSamples !== undefined ? { customWireSamples } : {}),
+      });
+    }
+  }
+
   const externalExamples = irArea.examples
-    .filter((ex) => exampleUsesExternalBindsFn(ex, irArea, program))
+    .filter((ex) => (onlyExampleName !== undefined ? ex.name === onlyExampleName : exampleUsesExternalBindsFn(ex, irArea, program)))
     .map((ex) => ({
       name: ex.name, span: ex.span, givens: ex.givens.map(serializeIrValue),
       stmts: ex.stmts.map((st: IrExampleStmt) => {
@@ -189,8 +231,8 @@ export async function runPythonAreaTests(params: {
       }),
     }));
 
-  const seedInfo = verifyExamples(area, program, [], undefined, draft ? { draft: true } : undefined);
-  const exampleTraces = (seedInfo.exampleActionTraces ?? []).map((tr) =>
+  const seedInfo = reproMode !== undefined ? undefined : verifyExamples(area, program, [], undefined, draft ? { draft: true } : undefined);
+  const exampleTraces = (seedInfo?.exampleActionTraces ?? []).map((tr) =>
     tr.map((step) => {
       const act = irArea.actions.find((a) => a.name === step.action);
       const args = Object.fromEntries(step.argVals.map((av, idx) => [act?.params[idx]?.name ?? `arg${idx}`, canonValToJson(av)]));
@@ -201,11 +243,16 @@ export async function runPythonAreaTests(params: {
   const payload = {
     workspaceRoot, outGenDir,
     oracleModuleName: oracleFileName.endsWith('.py') ? oracleFileName.slice(0, -3) : pyModuleName(area.areaName),
-    areaName: area.areaName, specFile: area.file, areaSpan: area.header.span, draft: Boolean(draft), codec: areaCodec,
+    areaName: area.areaName, specFile: adapterClauseOverrideArea?.file ?? area.file, areaSpan: area.header.span,
+    draft: Boolean(draft), codec: areaCodec,
+    ...(reproMode !== undefined ? { reproMode } : {}),
     verification: {
       fc_runs: cliRuns ?? config.verification.fc_runs,
       fc_seed: cliSeed ?? config.verification.fc_seed ?? 42,
       fc_max_steps: config.verification.fc_max_steps,
+      ...(cliRuns !== undefined ? { cli_runs: cliRuns } : {}),
+      ...(cliSeed !== undefined ? { cli_seed: cliSeed } : {}),
+      concurrency: Boolean(concurrency),
       adapters: config.verification.adapters,
     },
     schemas, bindsFns, adapters, externalExamples, exampleTraces,
@@ -214,12 +261,26 @@ export async function runPythonAreaTests(params: {
       a.name, serializeSemType(a.errorType.kind !== 'never' ? { kind: 'result', ok: a.returnType, err: a.errorType } : a.returnType),
     ])),
     witnesses: witnesses.filter((w) => w.trace.area === area.areaName).map((w) => ({ path: w.path, trace: serializeIrValue(w.trace) })),
+    stateMeta: Object.fromEntries(program.areaOrder.map((a) => {
+      const entityTypes: Record<string, unknown> = {};
+      const atomTypes: Record<string, unknown> = {};
+      for (const [, te] of a.types) {
+        if (te.area !== a.areaName) continue;
+        if (te.semType.kind === 'entity') {
+          entityTypes[te.name] = { pyName: pyIdent(te.name), fields: Object.fromEntries([...te.semType.fields].map(([fn, fi]) => [fn, serializeSemType(fi.type)])) };
+        } else if (te.semType.kind === 'atom') {
+          atomTypes[te.name] = { pyName: pyIdent(te.name), fields: Object.fromEntries([...te.semType.fields].map(([fn, ft]) => [fn, serializeSemType(ft)])) };
+        }
+      }
+      const stateTypes = Object.fromEntries([...a.stateFields].map(([fn, sf]) => [fn, serializeSemType(sf.type)]));
+      return [a.areaName, { entityTypes, atomTypes, stateTypes }];
+    })),
   };
 
-  const pyBin = resolvePythonTargetConfig(config).python;
+  const pyBin = pythonBinOverride ?? resolvePythonTargetConfig(config).python;
   const res = runPythonJson<typeof payload, PyRunnerResponse>(
     workspaceRoot,
-    `${PY_RUNNER_CORE_SCRIPT}\n${PY_RUNNER_ADAPTER_SCRIPT}`,
+    `${PY_RUNNER_CORE_SCRIPT}\n${PY_RUNNER_WITNESS_SCRIPT}\n${PY_RUNNER_ADAPTER_SCRIPT}\n${PY_RUNNER_CONCURRENCY_HELPERS_SCRIPT}\n${PY_RUNNER_CONCURRENCY_SCRIPT}`,
     payload,
     120_000,
     pyBin,

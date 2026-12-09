@@ -40,31 +40,54 @@ See the [state grammar](./state-grammar.md) and [verification grammar](./verific
 
 ## Bound law input products
 
-Split independent properties into separate laws, or enumerate related scenarios in a single case enum.
+Canon warns with `W415` when independent quantifier groups produce more than 256 combinations or a finite Cartesian domain contains more than 1,024 tuples. TypeScript law evaluation can switch to joint sampling for large finite products. Split independent properties into separate laws, or enumerate related scenarios in a single case enum.
 
 ```canon
 canon 0.8
 
-area routing_laws
+area support_tiers
 
-enum RouteCase = direct_hit | fallback_hit | blocked_route
+enum Plan = free | pro | enterprise
 
-enum RouteVerdict = accept | fallback | reject
+enum SupportTier = community | priority | dedicated
 
-rule evaluate_case(c: RouteCase) -> RouteVerdict
-  because "Maps each routing test scenario to its expected outcome without cross-product noise."
+enum SupportedPlanCase = free_community | pro_community | pro_priority | enterprise_dedicated
+
+rule plan_for_case(c: SupportedPlanCase) -> Plan
+  because "Maps each valid support bundle to its billing plan."
   = match c {
-    | direct_hit => accept
-    | fallback_hit => fallback
-    | blocked_route => reject
+    | free_community => free
+    | pro_community => pro
+    | pro_priority => pro
+    | enterprise_dedicated => enterprise
   }
 
-law route_cases_hold [pure]
-  because "Each scenario produces its assigned route verdict."
+rule tier_for_case(c: SupportedPlanCase) -> SupportTier
+  because "Maps each valid support bundle to its support tier."
+  = match c {
+    | free_community => community
+    | pro_community => community
+    | pro_priority => priority
+    | enterprise_dedicated => dedicated
+  }
+
+grid tier_included(plan: Plan, tier: SupportTier) -> Bool
+  because "Each billing plan includes only its supported response tiers."
 {
-  for any c: RouteCase:
-    (c == direct_hit implies evaluate_case(c) == accept)
-    and (c == fallback_hit implies evaluate_case(c) == fallback)
-    and (c == blocked_route implies evaluate_case(c) == reject)
+  | plan       | tier      | => included |
+  | free       | community | => true     |
+  | free       | priority  | => false    |
+  | free       | dedicated | => false    |
+  | pro        | community | => true     |
+  | pro        | priority  | => true     |
+  | pro        | dedicated | => false    |
+  | enterprise | _         | => true     |
+}
+
+law supported_cases_included [pure]
+  because "Every supported bundle pairs a plan with an included support tier."
+{
+  for any c: SupportedPlanCase:
+    tier_included(plan_for_case(c), tier_for_case(c))
 }
 ```

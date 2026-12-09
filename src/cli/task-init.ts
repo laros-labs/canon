@@ -85,6 +85,49 @@ function discoverFirstAreaAndExample(
   return { areas, exampleName };
 }
 
+function collectFlagItems(raw: unknown): string[] {
+  const out: string[] = [];
+  for (const val of Array.isArray(raw) ? raw : []) {
+    if (typeof val !== 'string') continue;
+    for (const part of val.split(',').map((s) => s.trim()).filter((s) => s.length > 0)) {
+      out.push(part);
+    }
+  }
+  return out;
+}
+
+function parseScopeOverrides(
+  allowSpecRaw: string[],
+  allowCodeRaw: string[],
+):
+  | { readonly ok: true; readonly allowSpec?: readonly AllowSpecItem[]; readonly allowCode?: readonly AllowCodeItem[] }
+  | { readonly ok: false; readonly message: string } {
+  if (allowSpecRaw.length === 0 && allowCodeRaw.length === 0) return { ok: true };
+  const quotedCode = allowCodeRaw.map((item) =>
+    item.startsWith('owns(') || item.startsWith('"') ? item : JSON.stringify(item),
+  );
+  const snippet = `canon task 0.8
+task feature "init" {
+  scope {
+    ${allowSpecRaw.length > 0 ? `allow_spec: [${allowSpecRaw.join(', ')}]` : ''}
+    ${quotedCode.length > 0 ? `allow_code: [${quotedCode.join(', ')}]` : ''}
+  }
+}
+`;
+  const parsed = parseTaskContract(snippet, 'canon task init');
+  if (parsed.ast === null || parsed.diagnostics.some((d) => d.severity === 'error')) {
+    return {
+      ok: false,
+      message: parsed.diagnostics.map((d) => d.message).join('; ') || 'invalid scope item',
+    };
+  }
+  return {
+    ok: true,
+    ...(allowSpecRaw.length > 0 ? { allowSpec: parsed.ast.scope.allowSpec } : {}),
+    ...(quotedCode.length > 0 ? { allowCode: parsed.ast.scope.allowCode } : {}),
+  };
+}
+
 /** Scaffolds `.canon/task.canon` via `canon task init`. */
 export function runTaskInit(args: readonly string[]): number {
   if (hasHelpFlag(args)) {
@@ -104,6 +147,9 @@ export function runTaskInit(args: readonly string[]): number {
     title: { type: 'string' },
     base: { type: 'string' },
     area: { type: 'string', multiple: true },
+    'allow-spec': { type: 'string', multiple: true },
+    'allow-code': { type: 'string', multiple: true },
+    concurrency: { type: 'boolean' },
     draft: { type: 'boolean' },
     force: { type: 'boolean' },
     task: { type: 'string' },
@@ -133,12 +179,13 @@ export function runTaskInit(args: readonly string[]): number {
     return 2;
   }
 
-  const requestedAreas: string[] = [];
-  for (const val of Array.isArray(parsed.values.area) ? parsed.values.area : []) {
-    if (typeof val !== 'string') continue;
-    for (const part of val.split(',').map((s) => s.trim()).filter((s) => s.length > 0)) {
-      requestedAreas.push(part);
-    }
+  const requestedAreas = collectFlagItems(parsed.values.area);
+  const allowSpecRaw = collectFlagItems(parsed.values['allow-spec']);
+  const allowCodeRaw = collectFlagItems(parsed.values['allow-code']);
+  const scopeOverrides = parseScopeOverrides(allowSpecRaw, allowCodeRaw);
+  if (!scopeOverrides.ok) {
+    console.error(formatCliUsageError('task init', scopeOverrides.message));
+    return 2;
   }
 
   const workspaceRoot = cfgRes.workspaceRoot;
@@ -160,14 +207,16 @@ export function runTaskInit(args: readonly string[]): number {
   const primaryArea = areas[0] ?? 'core';
   const span = makeZeroReproSpan();
 
-  const allowSpec: AllowSpecItem[] =
-    mode === 'feature' ? [{ kind: 'add_kind', declKind: 'rule', area: primaryArea, span }] : [];
-  const allowCode: AllowCodeItem[] = [
-    ...(areas.length > 0
-      ? areas.map((area): AllowCodeItem => ({ kind: 'owns', area, span }))
-      : [{ kind: 'pattern' as const, pattern: 'src/', span }]),
-    { kind: 'pattern', pattern: 'tests/', span },
-  ];
+  const allowSpec: readonly AllowSpecItem[] =
+    scopeOverrides.allowSpec ??
+    (mode === 'feature' ? [{ kind: 'add_kind', declKind: 'rule', area: primaryArea, span }] : []);
+  const allowCode: readonly AllowCodeItem[] =
+    scopeOverrides.allowCode ?? [
+      ...(areas.length > 0
+        ? areas.map((area): AllowCodeItem => ({ kind: 'owns', area, span }))
+        : [{ kind: 'pattern' as const, pattern: 'src/', span }]),
+      { kind: 'pattern', pattern: 'tests/', span },
+    ];
 
   const contract: TaskContractFile = {
     version: { major: '0', minor: '8', span },
@@ -175,7 +224,7 @@ export function runTaskInit(args: readonly string[]): number {
     title,
     base,
     scope: {
-      allowSpecExplicit: mode === 'feature',
+      allowSpecExplicit: mode === 'feature' || scopeOverrides.allowSpec !== undefined,
       allowSpec,
       allowCode,
     },
@@ -196,7 +245,7 @@ export function runTaskInit(args: readonly string[]): number {
     },
     verify: {
       areas,
-      concurrency: false,
+      concurrency: parsed.values.concurrency === true,
       draft: parsed.values.draft === true,
     },
     comments: [],

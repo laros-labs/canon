@@ -11,7 +11,7 @@ Track shipped verification features and planned backends for Canon.
 | 0.6 | Symbolic matrix checking, query and effect declarations, cross-area reads, logical time, generics, and codecs |
 | 0.7 | Adapter testing, paired concurrency checks, witness replay, and duplicate implementation checks |
 | 0.8–0.8.1 | Task contracts, scoped hooks, baseline repros, reuse checks, and static Alloy-subset lint |
-| 0.8.3–0.8.4 | Python oracle generation, code analysis, and adapter testing |
+| 0.8.3–0.8.4 | Python target, stricter wire decoding, law counterexample bindings, and finite law sampling limits |
 
 ## Planned milestones
 

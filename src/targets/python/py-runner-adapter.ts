@@ -2,7 +2,7 @@
  * Embedded Python 3.12+ adapter, witness replay, and model-testing harness
  * concatenated after `PY_RUNNER_CORE_SCRIPT`.
  */
-export const PY_RUNNER_ADAPTER_SCRIPT: string = `_HANDLE_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)#([1-9][0-9]*)$")
+export const PY_RUNNER_ADAPTER_SCRIPT: string = `_HANDLE_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)#([0-9]+)$")
 
 def _parse_handle_kind(h: str) -> str:
     m = _HANDLE_RE.match(h) if isinstance(h, str) else None
@@ -26,6 +26,10 @@ class _HandleView:
 class HandleTable:
     def __init__(self):
         self._s2r: dict[str, object] = {}; self._r2s: dict[tuple, str] = {}; self._cursors: dict[str, int] = {}; self._witnesses: dict[str, object] = {}
+    def clone(self):
+        cp = HandleTable()
+        cp._s2r, cp._r2s, cp._cursors, cp._witnesses = dict(self._s2r), dict(self._r2s), dict(self._cursors), dict(self._witnesses)
+        return cp
     def bind(self, handle: str, real_id):
         kind = _parse_handle_kind(handle)
         if real_id is None or real_id == "": raise _RunnerDiagError("E509", f"Cannot bind '{handle}' to empty real ID.")
@@ -75,7 +79,7 @@ class HandleTable:
             rk = _rk(k, rid)
             if (ex := lr2s.get(rk) or self._r2s.get(rk)) is not None:
                 raise _RunnerDiagError("E509", f"Real ID {rid!r} of kind '{k}' already bound to '{ex}'.")
-            idx = cursors.get(k, 1); cursors[k] = idx + 1; h = f"{k}#{idx}"
+            idx = cursors.get(k, 0); cursors[k] = idx + 1; h = f"{k}#{idx}"
             ls2r[h], lr2s[rk] = rid, h; observed.append((k, h, rid)); return h
         def _chose(name: str, val): witnesses[name] = val; return val
         def _verify_and_commit(created_q):
@@ -111,9 +115,10 @@ def _outcomes_equal(om, actual, expected, res_type, codec: dict) -> bool:
     act_act = _get(actual, "action")
     act_res = _get(actual, "result") if (isinstance(actual, dict) and "result" in actual) or hasattr(actual, "result") else actual
     if exp_act is not None and act_act is not None and act_act != exp_act: return False
-    conv = _from_wire(act_res, res_type, codec, om) if res_type is not None else act_res
+    try: conv = _from_wire(act_res, res_type, codec, om) if res_type is not None else act_res
+    except _WireDecodeError: return False
     if ceq(conv, exp_res): return True
-    return _to_wire(conv, res_type, codec) == _to_wire(exp_res, res_type, codec)
+    return ceq(_to_wire(conv, res_type, codec), _to_wire(exp_res, res_type, codec))
 
 def _proj_equal(om, projected, next_state, payload: dict) -> bool:
     ceq = getattr(om, "canon_eq", lambda a, b: a == b)
@@ -122,7 +127,7 @@ def _proj_equal(om, projected, next_state, payload: dict) -> bool:
     p_ent, p_st = _extract_dict(_get(projected, "entities", default={})), _extract_dict(_get(projected, "state", default={}))
     e_ent, e_st = _extract_dict(exp["entities"]), _extract_dict(exp["state"])
     if set(p_ent.keys()) != set(e_ent.keys()) or set(p_st.keys()) != set(e_st.keys()): return False
-    return _to_json_safe(p_ent) == _to_json_safe(e_ent) and _to_json_safe(p_st) == _to_json_safe(e_st)
+    return ceq(_to_json_safe(p_ent), _to_json_safe(e_ent)) and ceq(_to_json_safe(p_st), _to_json_safe(e_st))
 
 def _sample_action_call(om, state, rng: random.Random, payload: dict):
     sample_fn, lcg_cls = getattr(om, "sample_action_call", None), getattr(om, "_LcgRng", None)
@@ -173,13 +178,13 @@ def _exec_verified_step(om, ad: _AdapterProxy, driver, state, handles: HandleTab
     rtype = (payload.get("actionResultTypes") or {}).get(aname)
     exp_out = _get(sr, "outcome")
     if not _outcomes_equal(om, actual_out, exp_out, rtype, codec):
-        raise _RunnerDiagError("E506", f"{hint}Adapter '{ad.name}' outcome mismatch on '{aname}': expected {_to_json_safe(exp_out)}, got {_to_json_safe(actual_out)}.")
+        raise _RunnerDiagError("E506", f"{hint}Adapter '{ad.name}' outcome mismatch on '{aname}': expected {_to_json_safe(exp_out)!r}, got {_to_json_safe(actual_out)!r}.")
     next_st = _get(sr, "next_state", "nextState")
     if callable(ad.project):
         proj = _invoke_maybe_async(ad.project, driver, handles.as_query_handles())
         if not _proj_equal(om, proj, next_st, payload):
             exp_p = _to_json_safe({"entities": _get(next_st, "entities"), "state": _get(next_st, "state")})
-            raise _RunnerDiagError("E506", f"{hint}Adapter '{ad.name}' projected state mismatch after '{aname}': expected {exp_p}, got {_to_json_safe(proj)}.")
+            raise _RunnerDiagError("E506", f"{hint}Adapter '{ad.name}' projected state mismatch after '{aname}': expected {exp_p!r}, got {_to_json_safe(proj)!r}.")
     return sr
 
 def _replay_trace_fails(om, ad: _AdapterProxy, atom_init, trace_calls: list, payload: dict, codec: dict) -> bool:
@@ -298,7 +303,7 @@ def _replay_witnesses(om, witnesses: list, ad_cfgs: list, payload: dict, diags: 
         tr, wpath = _revive_json(wf["trace"]), wf["path"]
         targets = ads if ads else [None]
         for ad in targets:
-            ran += 1; s0 = om.create_initial_state(tr.get("bounds"))
+            ran += 1; s0 = _apply_witness_initial_state(om, om.create_initial_state(tr.get("bounds")), tr, payload)
             custom = bool(tr.get("initialState") or tr.get("atomFields") or tr.get("imported"))
             handles, driver, active = HandleTable(), None, False
             try:
@@ -354,23 +359,29 @@ def main():
     diags, crashes, tests_run, resolved_w411, hits = [], [], 0, [], {}
     try:
         om = importlib.import_module(payload["oracleModuleName"])
-        area, sf, span, ver, codec = payload["areaName"], payload["specFile"], payload["areaSpan"], payload["verification"], payload["codec"]
-        tests_run += _run_binds_schema_checks(om, payload.get("schemas") or [], codec, int(ver["fc_seed"]), payload["workspaceRoot"], sf, area, diags)
-        bound_fns = _load_binds_fns(payload.get("bindsFns") or [], codec, om, payload["workspaceRoot"], sf, area, diags)
-        ex_ran, resolved_w411 = _run_external_examples(om, payload.get("externalExamples") or [], bound_fns, area, sf, diags)
-        tests_run += ex_ran
-        tests_run += _run_laws(om, area, sf, span, int(ver["fc_runs"]), int(ver["fc_seed"]), len(payload.get("bindsFns") or []) > 0, hits, diags)
+        area, sf, span, ver, codec, repro_mode = payload["areaName"], payload["specFile"], payload["areaSpan"], payload["verification"], payload["codec"], payload.get("reproMode")
         ad_cfgs = payload.get("adapters") or []
-        tests_run += _replay_witnesses(om, payload.get("witnesses") or [], ad_cfgs, payload, diags)
-        for ad_cfg in ad_cfgs: tests_run += _run_adapter_model_tests(om, ad_cfg, payload, hits, diags)
-        tests_run += _run_twin_adapters(om, ad_cfgs, payload, diags)
-        if ad_cfgs:
-            for cl in (getattr(om, "CONDITIONAL_LAWS", ()) or ()):
-                if _get(cl, "mode") == "reachable" and hits.get(_get(cl, "name"), 0) == 0:
-                    diags.append(_diag("W406", sf, span, f"Conditional law '{_get(cl, 'name')}' (reachable) was never satisfied.", area))
+        if repro_mode == "binds-example-only":
+            ran_b, resolved_w411 = _run_binds_repro_suite(om, payload, codec, area, sf, diags)
+            tests_run += ran_b
+        elif repro_mode != "witness-only":
+            tests_run += _run_binds_schema_checks(om, payload.get("schemas") or [], codec, int(ver["fc_seed"]), payload["workspaceRoot"], sf, area, diags)
+            bound_fns = _load_binds_fns(payload.get("bindsFns") or [], codec, om, payload["workspaceRoot"], sf, area, diags)
+            ex_ran, resolved_w411 = _run_external_examples(om, payload.get("externalExamples") or [], bound_fns, area, sf, diags)
+            tests_run += ex_ran
+        if repro_mode not in ("witness-only", "binds-example-only"):
+            tests_run += _run_laws(om, area, sf, span, int(ver["fc_runs"]), int(ver["fc_seed"]), len(payload.get("bindsFns") or []) > 0, hits, diags)
+        if repro_mode != "binds-example-only":
+            tests_run += _replay_witnesses(om, payload.get("witnesses") or [], ad_cfgs, payload, diags)
+        if repro_mode not in ("witness-only", "binds-example-only"):
+            for ad_cfg in ad_cfgs: tests_run += _run_adapter_model_tests(om, ad_cfg, payload, hits, diags)
+            if ver.get("concurrency"):
+                for ad_cfg in ad_cfgs: tests_run += _run_adapter_concurrency_tests(om, ad_cfg, payload, diags)
+            tests_run += _run_twin_adapters(om, ad_cfgs, payload, diags)
+            if ad_cfgs:
+                for cl in (getattr(om, "CONDITIONAL_LAWS", ()) or ()):
+                    if _get(cl, "mode") == "reachable" and hits.get(_get(cl, "name"), 0) == 0:
+                        diags.append(_diag("W406", sf, span, f"Conditional law '{_get(cl, 'name')}' (reachable) was never satisfied.", area))
     except Exception as exc: crashes.append(f"{type(exc).__name__}: {exc}")
     sys.stdout.write(json.dumps({"diagnostics": diags, "crashes": crashes, "testsRun": tests_run, "resolvedW411Examples": resolved_w411}))
-
-if __name__ == "__main__":
-    main()
 `;

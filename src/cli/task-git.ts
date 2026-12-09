@@ -77,7 +77,11 @@ export function collectTaskGitSnapshot(
     }
   }
 
-  const baseSpecs = readGitCanonSpecs(workspaceRoot, baseSha, config.project.specs_dir).files;
+  const baseSpecsRes = readGitCanonSpecs(workspaceRoot, baseSha, config.project.specs_dir);
+  if (!baseSpecsRes.ok) {
+    return { ok: false, error: `Failed to read baseline specs at "${baseSha}": ${baseSpecsRes.error}` };
+  }
+  const baseSpecs = baseSpecsRes.files;
   const headPaths = discoverCanonFiles(workspaceRoot, config.project.specs_dir);
   const headSpecs: SourceFileInput[] = [];
   for (const p of headPaths) {
@@ -86,7 +90,11 @@ export function collectTaskGitSnapshot(
       headSpecs.push({ path: p, content: readFileSync(abs, 'utf8') });
     }
   }
-  const changedTargetFiles = readChangedTargetFiles(workspaceRoot, baseSha, config.project.gen_dir, config.project.target);
+  const changedRes = readChangedTargetFiles(workspaceRoot, baseSha, config.project.gen_dir, config.project.target);
+  if (!changedRes.ok) {
+    return { ok: false, error: `Failed to read baseline source files at "${baseSha}": ${changedRes.error}` };
+  }
+  const changedTargetFiles = changedRes.files;
 
   return {
     ok: true,
@@ -154,7 +162,11 @@ export async function verifyAdapterReproEntries(params: {
 }): Promise<readonly Diagnostic[]> {
   const { contract, headProgram, baseProgram, config, workspaceRoot, repoRoot, baseSha, taskFile, draft } = params;
   const adapterEntries = contract.repro.filter((r) => r.target.kind === 'adapter');
-  if (adapterEntries.length === 0 || isPythonTargetId(config.project.target)) return [];
+  if (adapterEntries.length === 0) return [];
+  if (isPythonTargetId(config.project.target)) {
+    const { verifyPythonReproEntries } = await import('./task-repro-python.ts');
+    return verifyPythonReproEntries({ ...params, mode: 'adapter' });
+  }
 
   const { loadAreaBoundAdapters, resolveTsTargetConfig, writeAndLoadAreaOracle } = await import('../targets/ts/index.ts');
   const tsConfigPath = resolveTsTargetConfig(config).tsconfig;

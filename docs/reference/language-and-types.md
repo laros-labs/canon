@@ -4,7 +4,7 @@ Canon specifications define named types, decision rules, and state transitions i
 
 ## Files and names
 
-Start each spec with `canon 0.8` and one `area` declaration. Match the area name to the file stem.
+Start each spec with `canon 0.8` and one `area` declaration. The parser also accepts legacy headers from `canon 0.5` through `canon 0.7`. Match the area name to the file stem.
 
 Use PascalCase for types and snake_case for area, callable, and variable names. Binding export names retain the spelling used by the target language. Some keywords are accepted in contextual positions, including fields after a dot and fields before a colon.
 

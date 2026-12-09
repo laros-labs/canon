@@ -213,13 +213,41 @@ def run_hygiene_reuse(pl):
     buckets = {}
     for s in skels: buckets.setdefault(s["key"], []).append(s)
     if not run_reuse:
+      groups, has_allow = [], bool(allow)
       for b in buckets.values():
         if len(b) < 2: continue
-        for i in range(len(b)):
-          for j in range(i + 1, len(b)):
-            a, x = b[i], b[j]
-            if (a["file"] == x["file"] and not (a["endLine"] < x["line"] or x["endLine"] < a["line"])) or allow_pair(a["file"], a["name"], x["file"], x["name"], allow): continue
-            diags.append({"code": "W515", "severity": "warning", "file": a["file"], "line": a["line"], "col": 1, "endLine": a["endLine"], "endCol": 1, "message": f'Duplicate AST skeleton ({a["nodeCount"]} nodes): "{a["name"]}" in "{a["file"]}:{a["line"]}" matches "{x["name"]}" in "{x["file"]}:{x["line"]}".'})
+        b.sort(key=lambda s: (s["file"], s["line"]))
+        local_groups = []
+        for cand in b:
+          placed = False
+          for grp in local_groups:
+            anc = grp[0]
+            overlap = anc["file"] == cand["file"] and not (anc["endLine"] < cand["line"] or cand["endLine"] < anc["line"])
+            if not overlap and not allow_pair(anc["file"], anc["name"], cand["file"], cand["name"], allow):
+              if has_allow and placed and len(grp) > 1: continue
+              grp.append(cand)
+              placed = True
+              if not has_allow: break
+          if not placed and has_allow:
+            for grp in local_groups:
+              peer = next((m for m in grp[1:] if not (m["file"] == cand["file"] and not (m["endLine"] < cand["line"] or cand["endLine"] < m["line"])) and not allow_pair(m["file"], m["name"], cand["file"], cand["name"], allow)), None)
+              if peer is not None:
+                local_groups.append([peer, cand])
+                placed = True
+                break
+          if not placed: local_groups.append([cand])
+        for grp in local_groups:
+          if len(grp) >= 2: groups.append(grp)
+      groups.sort(key=lambda g: (-g[0]["nodeCount"], -len(g), g[0]["file"], g[0]["line"]))
+      for grp in groups:
+        a = grp[0]
+        peers = ", ".join(f'"{m["name"]}" in "{m["file"]}:{m["line"]}"' for m in grp[1:4])
+        if len(grp) == 2:
+          msg = f'Duplicate AST skeleton ({a["nodeCount"]} nodes): "{a["name"]}" in "{a["file"]}:{a["line"]}" matches {peers}.'
+        else:
+          more = f', and {len(grp) - 4} more' if len(grp) > 4 else ''
+          msg = f'Duplicate AST skeleton ({a["nodeCount"]} nodes, {len(grp)} occurrences): "{a["name"]}" in "{a["file"]}:{a["line"]}" matches {peers}{more}.'
+        diags.append({"code": "W515", "severity": "warning", "file": a["file"], "line": a["line"], "col": 1, "endLine": a["endLine"], "endCol": 1, "message": msg})
     else:
       code = "E709" if pl.get("forbidReimplementation") else "W515"
       sev = "error" if pl.get("forbidReimplementation") else "warning"

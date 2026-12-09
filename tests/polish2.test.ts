@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -589,12 +590,31 @@ describe('Polish Wave 2 — §5 CLI & Packaging Polish', () => {
   });
 });
 
+function collectDocMarkdownFiles(dir: string, prefix = 'docs'): string[] {
+  const out: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const rel = `${prefix}/${entry.name}`;
+    if (entry.isDirectory()) {
+      out.push(...collectDocMarkdownFiles(join(dir, entry.name), rel));
+    } else if (entry.isFile() && entry.name.endsWith('.md')) {
+      out.push(rel);
+    }
+  }
+  return out.sort();
+}
+
 describe('Polish Wave 2 — §6 Documentation .canon Snippet Sync', () => {
   test('all fenced canon 0.x blocks in README.md and docs/ parse, check, and format identically', () => {
+    const docFiles = [
+      'README.md',
+      'LLMS.md',
+      'skills/canon/SKILL.md',
+      ...collectDocMarkdownFiles(join(ROOT, 'docs')),
+    ];
     const blockRe = /```[a-zA-Z0-9_-]*\r?\n(canon 0\.[\s\S]*?)\r?\n```/g;
     let totalBlocks = 0;
 
-    for (const docName of ['README.md', 'docs/SPECIFICATION.md', 'docs/ARCHITECTURE.md', 'docs/ROADMAP.md', 'docs/case-studies/python-limits.md']) {
+    for (const docName of docFiles) {
       const md = readFileSync(join(ROOT, docName), 'utf8');
       let match: RegExpExecArray | null;
       let idx = 0;
@@ -614,18 +634,81 @@ describe('Polish Wave 2 — §6 Documentation .canon Snippet Sync', () => {
 
     const taskBlockRe = /```[a-zA-Z0-9_-]*\r?\n(canon task 0\.[\s\S]*?)\r?\n```/g;
     let taskBlocks = 0;
-    const readmeMd = readFileSync(join(ROOT, 'README.md'), 'utf8');
-    let tMatch: RegExpExecArray | null;
-    while ((tMatch = taskBlockRe.exec(readmeMd)) !== null) {
-      taskBlocks += 1;
-      const block = tMatch[1]!.replace(/\r\n/g, '\n');
-      const parsedTask = parseTaskContract(block, `README.md#task-${taskBlocks}`);
-      expect(parsedTask.diagnostics).toEqual([]);
-      expect(parsedTask.ast).not.toBeNull();
-      expect(formatTaskContract(parsedTask.ast!).trimEnd()).toBe(block.trimEnd());
+    for (const docName of docFiles) {
+      const md = readFileSync(join(ROOT, docName), 'utf8');
+      let tMatch: RegExpExecArray | null;
+      let idx = 0;
+      while ((tMatch = taskBlockRe.exec(md)) !== null) {
+        idx += 1;
+        taskBlocks += 1;
+        const block = tMatch[1]!.replace(/\r\n/g, '\n');
+        const label = `${docName}#task-${idx}`;
+        const parsedTask = parseTaskContract(block, label);
+        expect(parsedTask.diagnostics).toEqual([]);
+        expect(parsedTask.ast).not.toBeNull();
+        expect(formatTaskContract(parsedTask.ast!).trimEnd()).toBe(block.trimEnd());
+      }
     }
 
-    expect(totalBlocks).toBeGreaterThanOrEqual(2);
+    expect(totalBlocks).toBeGreaterThanOrEqual(5);
     expect(taskBlocks).toBeGreaterThanOrEqual(1);
   });
+});
+
+describe('Packaging — Standalone dist/cli/bin.js under Node 22+', () => {
+  test('built CLI runs payments.canon and operates without node_modules/typescript for non-TS commands', () => {
+    const nodeBin = resolveNodeBin();
+    const tmpDistRoot = mkdtempSync(join(tmpdir(), 'canon-dist-pkg-'));
+    const tmpPkg = mkdtempSync(join(tmpdir(), 'canon-no-ts-'));
+    try {
+      const distDir = join(tmpDistRoot, 'dist');
+      const buildRes = spawnSync(
+        nodeBin,
+        [TSC_JS, '-p', join(ROOT, 'tsconfig.build.json'), '--outDir', distDir],
+        { cwd: ROOT, encoding: 'utf8' },
+      );
+      expect(buildRes.status).toBe(0);
+      const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as Record<string, unknown>;
+      writeFileSync(join(tmpDistRoot, 'package.json'), JSON.stringify({ ...pkg, type: 'module' }, null, 2), 'utf8');
+      symlinkSync(join(ROOT, 'node_modules'), join(tmpDistRoot, 'node_modules'), 'dir');
+
+      const builtRes = spawnSync(nodeBin, [join(distDir, 'cli/bin.js'), 'check', join(ROOT, 'examples/payments.canon')], {
+        cwd: ROOT,
+        encoding: 'utf8',
+      });
+      expect(builtRes.status).toBe(0);
+      expect(builtRes.stdout).toContain('canon check: 1 file(s) ok');
+
+      cpSync(distDir, join(tmpPkg, 'dist'), { recursive: true });
+      writeFileSync(join(tmpPkg, 'package.json'), JSON.stringify({ ...pkg, type: 'module' }, null, 2), 'utf8');
+      expect(existsSync(join(tmpPkg, 'node_modules'))).toBe(false);
+      mkdirSync(join(tmpPkg, 'specs'), { recursive: true });
+      writeFileSync(
+        join(tmpPkg, 'specs/sample.canon'),
+        'canon 0.8\n\narea sample\n\nrule id(x: Int) -> Int\n  because "Identity."\n  = x\n',
+        'utf8',
+      );
+      const cli = join(tmpPkg, 'dist/cli/bin.js');
+      expect(spawnSync(nodeBin, [cli, '--version'], { cwd: tmpPkg, encoding: 'utf8' }).status).toBe(0);
+      expect(spawnSync(nodeBin, [cli, 'fmt', '--check', 'specs/sample.canon'], { cwd: tmpPkg, encoding: 'utf8' }).status).toBe(0);
+      expect(spawnSync(nodeBin, [cli, 'check', 'specs/sample.canon'], { cwd: tmpPkg, encoding: 'utf8' }).status).toBe(0);
+
+      writeFileSync(join(tmpPkg, 'canon.toml'), '[project]\ntarget = "typescript"\n', 'utf8');
+      const missingTs = spawnSync(nodeBin, [cli, 'check'], { cwd: tmpPkg, encoding: 'utf8' });
+      expect(missingTs.status).toBe(2);
+      expect(missingTs.stderr.toLowerCase()).toContain('typescript');
+
+      const srcCli = join(ROOT, 'src/cli/bin.ts');
+      writeFileSync(join(tmpPkg, 'canon.toml'), '[project]\ntarget = "rust"\n', 'utf8');
+      const unkTarget = spawnSync(process.execPath, [srcCli, 'check'], { cwd: tmpPkg, encoding: 'utf8' });
+      expect(unkTarget.status).toBe(2);
+      expect(unkTarget.stderr).toContain('Unknown target plugin');
+
+      writeFileSync(join(tmpPkg, 'canon.toml'), '[project]\ntarget = "ts-oracle"\n', 'utf8');
+      expect(spawnSync(process.execPath, [srcCli, 'check'], { cwd: tmpPkg, encoding: 'utf8' }).status).toBe(0);
+    } finally {
+      rmSync(tmpDistRoot, { recursive: true, force: true });
+      rmSync(tmpPkg, { recursive: true, force: true });
+    }
+  }, 20_000);
 });

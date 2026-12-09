@@ -5,6 +5,12 @@ area canon_task
   imports only canon_core
   binds fn valid_task_shape(mode: TaskMode, has_repro: Bool, has_allow_spec: Bool) -> Bool = "../src/core/task/resolve.ts"::isValidTaskContractShape
   binds fn duplicate_diag_code(forbid_reimpl: Bool) -> String = "../src/core/task/resolve.ts"::classifyDuplicateSeverity
+  binds fn live_task_parse_case(c: TaskParseCase) -> TaskParseVerdict = "../tests/dogfood-adapters/task-binds.ts"::liveTaskParseCase
+  binds fn live_task_diff_case(c: TaskDiffCase) -> TaskDiffVerdict = "../tests/dogfood-adapters/task-binds.ts"::liveTaskDiffCase
+  binds fn live_task_hook_case(c: TaskHookCase) -> TaskHookVerdict = "../tests/dogfood-adapters/task-binds.ts"::liveTaskHookCase
+  binds fn live_alloy_lint_case(c: AlloyLintCase) -> AlloyLintVerdict = "../tests/dogfood-adapters/task-binds.ts"::liveAlloyLintCase
+  binds fn live_task_v081_case(c: TaskV081Case) -> Bool = "../tests/dogfood-adapters/task-binds.ts"::liveTaskV081Case
+  binds fn live_py_task_repro_case(c: PyTaskReproCase) -> Bool = "../tests/dogfood-adapters/task-py-repro-binds.ts"::livePyTaskReproCase
   binds adapter task_lifecycle = "../tests/dogfood-adapters/task-adapter.ts"::taskLifecycleAdapter
 
 use canon_core::DiagnosticSeverity
@@ -35,6 +41,26 @@ enum TaskLifecyclePhase = draft_contract | repro_proven_red | verified_green | f
 enum TaskLifecycleError = missing_repro | base_already_passes | head_still_fails | invalid_transition
 
 enum MapCompDomainKind = set_backed_domain | open_type_domain
+
+enum TaskParseCase = full_roundtrip | on_binds_roundtrip | fmt_cli_ok | bad_version_07 | bugfix_no_repro | refactor_allow_spec | refactor_repro | bad_decision_id | dup_base | unknown_refs_resolve
+
+enum TaskParseVerdict = task_parse_ok | task_parse_e703
+
+enum TaskDiffCase = frictionless_use_ok | weakened_law_example_w307_e705 | allow_weaken_exempts | disallowed_sym_and_missing_must_e704_e706 | code_scope_violation_e704
+
+enum TaskDiffVerdict = task_diff_ok | task_diff_e705 | task_diff_e704_e706 | task_code_e704
+
+enum TaskHookCase = self_lock_task_file | self_lock_canon_toml | allowed_code_edit | disallowed_code_edit | in_memory_allowed_spec_edit | in_memory_weaken_law_edit | target_replacement_allowed | target_replacement_weaken_law | bash_readonly_ok | bash_spec_redir_block | bash_out_of_scope_block
+
+enum TaskHookVerdict = hook_allow | hook_self_locked | hook_scope_violation | hook_weaken_blocked
+
+enum AlloyLintCase = state_rec_e404 | invariant_oracle_only_e404 | inductive_oracle_only_e404 | non_inductive_w413 | pure_law_ok | set_comp_bag_sum_ok | set_backed_map_of_ok
+
+enum AlloyLintVerdict = alloy_lint_clean | alloy_lint_e404 | alloy_lint_w413
+
+enum TaskV081Case = help_and_init_scaffold | draft_scoped_e305_and_allow_holes | verify_filters_unrelated_w411 | binds_schema_repro_and_codegen_draft
+
+enum PyTaskReproCase = adapter_repro_red_to_green | adapter_repro_e707 | binds_fn_repro_red_to_green | binds_schema_repro_red_to_green | binds_fn_and_schema_rejects_partial_fix | adapter_repro_seeded_entity | binds_schema_map_repro_and_test
 
 state {
   active_present: Bool = false
@@ -214,4 +240,103 @@ example "effective task draft combines contract verify flag and CLI flag"
   expect effective_task_draft(true, false)
   expect effective_task_draft(false, true)
   expect effective_task_draft(true, true)
+}
+
+grid task_parse_policy(c: TaskParseCase) -> TaskParseVerdict
+  because "Task contract parsing, formatting, CLI fmt, and symbol resolution accept valid contracts and reject malformed modes/versions/refs with E703."
+{
+  | c                    | => verdict         |
+  | full_roundtrip       | => task_parse_ok   |
+  | on_binds_roundtrip   | => task_parse_ok   |
+  | fmt_cli_ok           | => task_parse_ok   |
+  | bad_version_07       | => task_parse_e703 |
+  | bugfix_no_repro      | => task_parse_e703 |
+  | refactor_allow_spec  | => task_parse_e703 |
+  | refactor_repro       | => task_parse_e703 |
+  | bad_decision_id      | => task_parse_e703 |
+  | dup_base             | => task_parse_e703 |
+  | unknown_refs_resolve | => task_parse_e703 |
+}
+
+grid task_diff_policy(c: TaskDiffCase) -> TaskDiffVerdict
+  because "Task spec and code diff verification permits frictionless use and allow_weaken while blocking E704/E705/E706 violations."
+{
+  | c                                         | => verdict             |
+  | frictionless_use_ok                       | => task_diff_ok        |
+  | weakened_law_example_w307_e705            | => task_diff_e705      |
+  | allow_weaken_exempts                      | => task_diff_ok        |
+  | disallowed_sym_and_missing_must_e704_e706 | => task_diff_e704_e706 |
+  | code_scope_violation_e704                 | => task_code_e704      |
+}
+
+grid task_hook_policy(c: TaskHookCase) -> TaskHookVerdict
+  because "Task-aware pre-tool hook enforces self-locks, code scopes, Bash guards, and in-memory spec weakening checks."
+{
+  | c                             | => verdict              |
+  | self_lock_task_file           | => hook_self_locked     |
+  | self_lock_canon_toml          | => hook_self_locked     |
+  | allowed_code_edit             | => hook_allow           |
+  | disallowed_code_edit          | => hook_scope_violation |
+  | in_memory_allowed_spec_edit   | => hook_allow           |
+  | in_memory_weaken_law_edit     | => hook_weaken_blocked  |
+  | target_replacement_allowed    | => hook_allow           |
+  | target_replacement_weaken_law | => hook_weaken_blocked  |
+  | bash_readonly_ok              | => hook_allow           |
+  | bash_spec_redir_block         | => hook_scope_violation |
+  | bash_out_of_scope_block       | => hook_scope_violation |
+}
+
+grid alloy_lint_policy(c: AlloyLintCase) -> AlloyLintVerdict
+  because "Alloy pre-linter rejects state rec and oracle-only invariants/inductive laws (E404), slices non-inductive laws (W413), and passes pure/set-comp/map_of laws."
+{
+  | c                          | => verdict          |
+  | state_rec_e404             | => alloy_lint_e404  |
+  | invariant_oracle_only_e404 | => alloy_lint_e404  |
+  | inductive_oracle_only_e404 | => alloy_lint_e404  |
+  | non_inductive_w413         | => alloy_lint_w413  |
+  | pure_law_ok                | => alloy_lint_clean |
+  | set_comp_bag_sum_ok        | => alloy_lint_clean |
+  | set_backed_map_of_ok       | => alloy_lint_clean |
+}
+
+law live_task_parse_parity [pure]
+  because "Task contract parsing, formatting, and symbol resolution match task_parse_policy."
+{
+  for any p: TaskParseCase:
+    live_task_parse_case(p) == task_parse_policy(p)
+}
+
+law live_task_diff_parity [pure]
+  because "Task spec and code diff verification matches task_diff_policy."
+{
+  for any d: TaskDiffCase:
+    live_task_diff_case(d) == task_diff_policy(d)
+}
+
+law live_task_hook_parity [pure]
+  because "Task-aware pre-tool hook firewall matches task_hook_policy."
+{
+  for any h: TaskHookCase:
+    live_task_hook_case(h) == task_hook_policy(h)
+}
+
+law live_alloy_lint_parity [pure]
+  because "Alloy pre-linter matches alloy_lint_policy."
+{
+  for any a: AlloyLintCase:
+    live_alloy_lint_case(a) == alloy_lint_policy(a)
+}
+
+law live_task_v081_cases_ok [pure]
+  because "All v0.8.1 task verify, base detection, and draft-hole workflows pass."
+{
+  for any v: TaskV081Case:
+    live_task_v081_case(v)
+}
+
+law live_py_task_repro_cases_ok [pure]
+  because "Python on adapter and on binds repro verification enforces red-to-green across HEAD and cached base worktrees."
+{
+  for any p: PyTaskReproCase:
+    live_py_task_repro_case(p)
 }

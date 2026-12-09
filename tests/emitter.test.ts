@@ -3,12 +3,9 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { join, resolve } from 'node:path';
 import {
   checkProgram,
-  createDefaultEmitterRegistry,
   emitProgram,
   EmitterRegistry,
-  isCanonEmitter,
   parse,
-  validateEmittedPath,
   type CanonEmitter,
 } from '../src/core/index.ts';
 import { tsOracleEmitter } from '../src/targets/ts/emitter.ts';
@@ -30,76 +27,6 @@ function makeTempDir(prefix: string): string {
 }
 
 describe('Phase 4.1 Pluggable Emitter Contract', () => {
-  test('validateEmittedPath accepts safe relative paths and rejects unsafe paths', () => {
-    expect(() => validateEmittedPath('payments.oracle.gen.ts')).not.toThrow();
-    expect(() => validateEmittedPath('rust/src/payments_spec.rs')).not.toThrow();
-
-    for (const bad of [
-      '',
-      '/etc/passwd',
-      '../escape.ts',
-      'sub/../escape.ts',
-      './dot.ts',
-      'sub//double.ts',
-      'dir\\file.ts',
-      'dir/',
-      'C:drive.ts',
-      'bad\0path.ts',
-    ]) {
-      expect(() => validateEmittedPath(bad)).toThrow();
-    }
-  });
-
-  test('EmitterRegistry validates, registers, resolves aliases, clones, and overrides cleanly', () => {
-    expect(isCanonEmitter(tsOracleEmitter)).toBe(true);
-    expect(isCanonEmitter(null)).toBe(false);
-    expect(isCanonEmitter({ id: 'empty' })).toBe(false);
-    expect(isCanonEmitter({ id: '', emitArea: () => [] })).toBe(false);
-
-    const reg = createDefaultEmitterRegistry().register(tsOracleEmitter);
-    expect(reg.has('ts')).toBe(true);
-    expect(reg.has('typescript')).toBe(true);
-    expect(reg.has('ts-oracle')).toBe(true);
-    expect(reg.get('typescript')?.id).toBe('ts');
-
-    const rust: CanonEmitter = {
-      id: 'rust',
-      aliases: ['rs'],
-      description: 'Rust model target',
-      emitArea: ({ area }) => [{ path: `${area.areaName}.rs`, content: `// ${area.areaName}` }],
-    };
-    reg.register(rust);
-    expect(reg.get('rs')?.id).toBe('rust');
-
-    expect(() => reg.register({ id: 'rust', emitArea: () => [] })).toThrow(/already registered/);
-    expect(() => reg.register({ id: 'rust2', aliases: ['rs'], emitArea: () => [] })).toThrow(/conflicts/);
-
-    const cloned = reg.clone();
-    expect(cloned.list().map((e) => e.id)).toEqual(['ts', 'rust']);
-
-    reg.register(
-      {
-        id: 'rust',
-        aliases: ['rs-next'],
-        emitArea: ({ area }) => [{ path: `${area.areaName}.v2.rs`, content: '// v2' }],
-      },
-      { override: true },
-    );
-    expect(reg.get('rs')).toBeUndefined();
-    expect(reg.get('rs-next')?.id).toBe('rust');
-    expect(cloned.get('rs')?.id).toBe('rust');
-
-    expect(() =>
-      reg.register(
-        {
-          id: 'ts-oracle',
-          emitArea: () => [],
-        },
-        { override: true },
-      ),
-    ).toThrow(/conflicts with existing alias/);
-  });
-
   test('emitProgram supports built-in TS alongside custom multi-file language emitters and catches collisions', () => {
     const program = checkExamplesProgram();
 

@@ -8,6 +8,17 @@ area canon_targets
     int: "number",
     option: "undefined",
   }
+  binds fn live_schema_verdict(module_found: Bool, export_found: Bool, expected_match: Bool, inspectable: Bool) -> SchemaCheckResult = "../tests/dogfood-adapters/targets-binds.ts"::liveSchemaVerdict
+  binds fn live_boundary_verdict(kind: ImportKind, is_authorized: Bool) -> BoundaryDiagnostic = "../tests/dogfood-adapters/targets-binds.ts"::liveBoundaryVerdict
+  binds fn live_banned_call_verdict(in_restricted: Bool, matches_pattern: Bool, is_shadowed: Bool) -> BoundaryDiagnostic = "../tests/dogfood-adapters/targets-binds.ts"::liveBannedCallVerdict
+  binds fn live_added_surface_match() -> Bool = "../tests/dogfood-adapters/targets-binds.ts"::liveAddedSurfaceMatch
+  binds fn live_py_wire_decode(c: PyWireCase) -> PyWireVerdict = "../tests/dogfood-adapters/targets-binds.ts"::livePyWireDecode
+  binds fn live_ts_boundary_case(c: TsBoundaryCase) -> Bool = "../tests/dogfood-adapters/targets-ts-binds.ts"::liveTsBoundaryCase
+  binds fn live_ts_hygiene_case(c: TsHygieneCase) -> Bool = "../tests/dogfood-adapters/targets-ts-binds.ts"::liveTsHygieneCase
+  binds fn live_ts_codec_case(c: TsCodecCase) -> Bool = "../tests/dogfood-adapters/targets-runner-binds.ts"::liveTsCodecCase
+  binds fn live_ts_runner_case(c: TsRunnerCase) -> Bool = "../tests/dogfood-adapters/targets-runner-binds.ts"::liveTsRunnerCase
+  binds fn live_target_rough_edge_case(c: TargetRoughEdgeCase) -> Bool = "../tests/dogfood-adapters/targets-engine-binds.ts"::liveTargetRoughEdgeCase
+  binds adapter target_analyzer = "../tests/dogfood-adapters/targets-adapter.ts"::targetAnalyzerAdapter
 
 use canon_core::{ DiagnosticSeverity, OwnsPatternKind, owns_specificity_score }
 use canon_task::{ duplicate_promotion_verdict, duplicate_severity }
@@ -34,6 +45,29 @@ enum SchemaCheckResult = schema_ok | schema_uninspected | missing_binding_e501 |
 enum TestBindsLawDisposition = run_pure_oracle_law | run_bound_law | skip_failed_bind_e501
 
 enum StepScheduleVerdict = replay_example_prefix | run_enabled_candidate | stop_step_budget
+
+enum PyWireCase = int_exact | int_fraction | int_whole_float | int_string | int_bool | bool_exact | bool_int | bool_str | str_exact | str_int | unit_none | unit_int | union_ok | union_extra_arg | union_missing_arg | union_omitted_args | union_nullary_ok | union_nullary_extra
+
+enum PyWireVerdict = decode_ok | decode_reject_e506
+
+enum ConcurrencyPoolState = empty_with_initial_slot | non_empty_one_order | non_empty_zero_pairs
+
+enum ConcurrencyPoolVerdict = run_initial_trials | run_single_order_pair | emit_vacuous_w406
+
+enum TsBoundaryCase = tsconfig_paths_schema | comprehensive_matrix | zod_chains_packs_root_bind_and_type_enum | require_template_tsconfig_and_relative_schema | union_only_in_fs_shadow_switch_import_type_export_star | virtual_lib_unwrap_lexical_scope_alias_computed | one_variant_z_literal | horizontal_core_globs
+
+enum TsHygieneCase = line_limits_and_posix_eof | surface_delta_and_export_brace | diff_smells_against_base_and_template | ast_skeleton_4500_scaling_and_w515_allowlist | ts_w515_grouping_200_and_allowlist | python_w515_grouping_50_and_allowlist
+
+enum TsCodecCase = codec_wire_roundtrip_and_variants | runtime_liveness_and_handle_table_finalize
+
+enum TsRunnerCase = constrained_string_refinements_and_tsc | option_and_list_entity_liveness_cli | multivar_pure_linear_oracle_and_cli | binds_fn_import_throw_e501_exit_1 | binds_fn_example_ok_and_e401 | dead_actions_w412_seed_and_finite_e405 | w230_mutated_field_without_next | contextual_keywords_roundtrip_and_cli | twelve_action_deep_chain_and_e506 | example_trace_prefix_seeding | unbound_oracle_reachable_e506_and_w406 | dep_arb_seed_from_example_traces | statement_hole_draft_vs_strict_cli | map_comprehension_bulk_update | deterministic_seed_default_and_override | twin_adapter_match_and_divergent_e506 | law_runners_schema_pure_any_and_e510 | ts_concurrency_safe_racy_empty_and_typed | step_handles_queries_env_witness_replay
+
+enum TargetRoughEdgeCase = pure_law_e506_witness_and_span | bound_fn_throw_isolated_no_crash | node_loader_real_paths_and_import_meta_dirname | large_finite_law_joint_samples_fast
+
+entity CloneFile bound 3 {
+  static identical: Bool
+  var in_allowlist_pair: Bool
+}
 
 record CodeSurface {
   exports: Set<String>
@@ -261,4 +295,160 @@ example "adaptive command scheduling and example trace seeding prevent step star
   expect adaptive_step_verdict(true, true, false) == replay_example_prefix
   expect adaptive_step_verdict(true, false, true) == run_enabled_candidate
   expect adaptive_step_verdict(true, false, false) == stop_step_budget
+}
+
+grid py_wire_decode_policy(c: PyWireCase) -> PyWireVerdict
+  because "Python wire decoding validates strict runtime types (no int()/bool()/str() coercion) and exact union variant payload arity before comparison."
+{
+  | c                   | => verdict            |
+  | int_exact           | => decode_ok          |
+  | int_fraction        | => decode_reject_e506 |
+  | int_whole_float     | => decode_reject_e506 |
+  | int_string          | => decode_reject_e506 |
+  | int_bool            | => decode_reject_e506 |
+  | bool_exact          | => decode_ok          |
+  | bool_int            | => decode_reject_e506 |
+  | bool_str            | => decode_reject_e506 |
+  | str_exact           | => decode_ok          |
+  | str_int             | => decode_reject_e506 |
+  | unit_none           | => decode_ok          |
+  | unit_int            | => decode_reject_e506 |
+  | union_ok            | => decode_ok          |
+  | union_extra_arg     | => decode_reject_e506 |
+  | union_missing_arg   | => decode_reject_e506 |
+  | union_omitted_args  | => decode_reject_e506 |
+  | union_nullary_ok    | => decode_ok          |
+  | union_nullary_extra | => decode_reject_e506 |
+}
+
+grid concurrency_pool_policy(pool: ConcurrencyPoolState) -> ConcurrencyPoolVerdict
+  because "Concurrency testing reserves initial-state slots, exercises one-legal-order pairs, and reports empty trial pools explicitly with W406."
+{
+  | pool                    | => verdict               |
+  | empty_with_initial_slot | => run_initial_trials    |
+  | non_empty_one_order     | => run_single_order_pair |
+  | non_empty_zero_pairs    | => emit_vacuous_w406     |
+}
+
+query has_clone_warning() -> Bool
+  because "Exact AST clone groups emit W515 whenever at least one pair of identical files is not covered by clone_allowlist."
+{
+  return exists(x in instances(CloneFile): exists(y in instances(CloneFile): x != y and x.identical and y.identical and not (x.in_allowlist_pair and y.in_allowlist_pair)))
+}
+
+action add_clone_file() -> CloneFile
+  because "Adds a source file containing a clone-eligible function into the target analyzer workspace."
+{
+  let f = create CloneFile {
+    identical: true,
+    in_allowlist_pair: false,
+  }
+  return f
+}
+
+action add_unique_file() -> CloneFile
+  because "Adds a source file with a distinct function body that never triggers W515."
+{
+  let f = create CloneFile {
+    identical: false,
+    in_allowlist_pair: false,
+  }
+  return f
+}
+
+action set_pair_allowlist(a: CloneFile, b: CloneFile)
+  because "Adds a single function-pair allowlist entry between two distinct identical files without hiding a third clone peer."
+{
+  requires a != b and a.identical and b.identical
+  requires not (exists(f in instances(CloneFile): f.in_allowlist_pair))
+  a.in_allowlist_pair := true
+  b.in_allowlist_pair := true
+}
+
+action clear_allowlist()
+  because "Clears any active pair allowlist entries across all clone files."
+{
+  requires exists(f in instances(CloneFile): f.in_allowlist_pair)
+  for each f: CloneFile where true {
+    f.in_allowlist_pair := false
+  }
+}
+
+invariant allowlist_pair_bounded
+  because "At most one pair (two identical files) is marked in_allowlist_pair at any time."
+{
+  len([f for f in instances(CloneFile) where f.in_allowlist_pair]) <= 2 and (all(f in instances(CloneFile): f.in_allowlist_pair implies f.identical))
+}
+
+law live_target_boundaries_match_specs [pure]
+  because "Live tsTargetPlugin boundary, schema, banned-call, and code-surface checks agree with Canon target grids."
+{
+  for any k: ImportKind, auth: Bool:
+    live_added_surface_match() and live_schema_verdict(false, false, false, true) == missing_binding_e501 and live_schema_verdict(true, false, false, true) == missing_binding_e501 and live_schema_verdict(true, true, true, true) == schema_ok and live_schema_verdict(true, true, false, true) == shape_mismatch_e502 and live_schema_verdict(true, true, false, false) == schema_uninspected and live_boundary_verdict(k, auth) == import_boundary_verdict(k, auth) and live_banned_call_verdict(true, true, true) == boundary_ok and live_banned_call_verdict(true, true, false) == banned_call_e513 and live_banned_call_verdict(false, true, false) == boundary_ok
+}
+
+law py_wire_decoder_matches_policy [pure]
+  because "Real Python _from_wire rejects mistyped primitives and mismatched union arity in exact agreement with py_wire_decode_policy."
+{
+  for any c: PyWireCase:
+    live_py_wire_decode(c) == py_wire_decode_policy(c)
+}
+
+example "grouped W515 emits one warning per clone family and preserves non-allowlisted peer matches"
+  because "Three clones with one allowlisted pair still trigger W515 rather than hiding the third peer or exploding quadratically."
+{
+  step f1 = add_clone_file()
+  step f2 = add_clone_file()
+  step f3 = add_clone_file()
+  expect has_clone_warning()
+  step set_pair_allowlist(f1, f3)
+  expect has_clone_warning()
+}
+
+example "concurrency pool policy and two-file allowlist suppress exact pair"
+  because "Suppressing the sole identical pair clears W515 while concurrency pool policies cover initial, single-order, and vacuous pools."
+{
+  expect concurrency_pool_policy(empty_with_initial_slot) == run_initial_trials
+  expect concurrency_pool_policy(non_empty_one_order) == run_single_order_pair
+  expect concurrency_pool_policy(non_empty_zero_pairs) == emit_vacuous_w406
+  step f1 = add_clone_file()
+  step f2 = add_clone_file()
+  expect has_clone_warning()
+  step set_pair_allowlist(f1, f2)
+  expect not has_clone_warning()
+}
+
+law live_ts_boundary_cases_ok [pure]
+  because "All TypeScript target boundary, tsconfig path, glob ownership, and Zod schema binding suites pass against real analyzer execution."
+{
+  for any c: TsBoundaryCase:
+    live_ts_boundary_case(c)
+}
+
+law live_ts_hygiene_cases_ok [pure]
+  because "All TypeScript and Python AST hygiene, POSIX line count, structural surface delta, and grouped W515 allowlist suites pass."
+{
+  for any c: TsHygieneCase:
+    live_ts_hygiene_case(c)
+}
+
+law live_ts_codec_cases_ok [pure]
+  because "TS wire codec roundtrips, runtime entity-handle liveness guards, and HandleTable hydrate completeness checks hold."
+{
+  for any c: TsCodecCase:
+    live_ts_codec_case(c)
+}
+
+law live_ts_runner_cases_ok [pure]
+  because "All stateful TypeScript runner, twin adapter, law runner, concurrency, deep seeding, and witness replay suites pass."
+{
+  for any c: TsRunnerCase:
+    live_ts_runner_case(c)
+}
+
+law live_target_rough_edge_cases_ok [pure]
+  because "External pure law failures report failing inputs and exact spans, bound throws isolate per-law without crashing, Node staging resolves real paths/import.meta.dirname, and >1024 finite Cartesian laws joint-sample fast."
+{
+  for any c: TargetRoughEdgeCase:
+    live_target_rough_edge_case(c)
 }

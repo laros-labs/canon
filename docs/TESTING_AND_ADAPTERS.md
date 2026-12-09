@@ -2,19 +2,63 @@
 
 Use generated oracles and adapters to compare a live implementation with its Canon spec.
 
-## What Canon tests
+## Your first stateful adapter
 
-Depending on what a spec declares, `canon test` executes up to seven verification layers inside an OS `mkdir` lockdir slot (`[verification].max_parallel_slots`):
+Save a minimal stateful spec as `specs/counter.canon`.
 
-1. **Schema parity (`binds schema`)** — Checks structural equivalence between Canon enums, records, and unions and Zod / Standard Schema types (TypeScript) or Pydantic v2 `BaseModel` / `Enum` classes (Python), reporting `E502` / `W503`.
-2. **Pure law & external function checks (`[pure]` / `binds fn`)** — Evaluates `[pure]` laws across finite quantifier domains or `fast-check` / `hypothesis` generators, and runs laws that call external `binds fn` functions (`E506`).
-3. **Hyperproperty laws (`[any]`)** — Verifies multi-state properties (`s1, s2: state`) across sampled pairs of states.
-4. **Reachability invariants (`[reachable]`)** — Evaluates trace properties with `once`, `historically`, and post-state reads via `next(...)` during generated stateful traces.
-5. **Stateful `SpecAdapter` fuzzing** — Generates randomized sequences of valid actions (guided by `requires` preconditions and `choose` steps), drives `adapter.step` and optional `adapter.query`, compares return values (`ok` / `err`) and projected state (`project`), and shrinks failing sequences to shorter counterexamples (`E506`).
-6. **Twin-adapter differential checks** — When an area binds multiple `binds adapter` targets (for example `memory` and `postgres`), runs identical generated sequences against both and verifies matching outcomes.
-7. **2-way Concurrency Linearizability (`--concurrency`)** — The TypeScript target explores overlapping pairs of concurrently enabled actions against hydrated states (`fc.scheduler()` and `Promise.all`) and searches for a valid sequential linearization order (`E506`).
+```canon
+canon 0.8
 
-See [CLI options](./reference/cli-and-manifest.md#commands) to select areas and adapters, set test budgets, or replay witnesses.
+area counter
+  binds adapter memory = "../tests/counter.adapter.ts"::counterAdapter
+
+type Step = Int where self >= 1 and self <= 5
+
+state {
+  count: Int = 0
+}
+
+action increment(delta: Step) -> Int
+  because "Advances the counter by the requested step."
+{
+  state.count := state.count + delta
+  return next(state.count)
+}
+```
+
+Implement the adapter in `tests/counter.adapter.ts`.
+
+```ts
+import type { SpecAdapter } from '@laros/canon';
+
+type Driver = { count: bigint };
+type CounterState = { atoms: unknown; entities: unknown; state: { count: bigint } };
+type Call = { action: 'increment'; args: { delta: bigint } };
+type Outcome = { action: 'increment'; result: bigint };
+
+export const counterAdapter: SpecAdapter<Driver, CounterState, Call, Outcome> = {
+  name: 'memory',
+  async init() {
+    return { count: 0n };
+  },
+  async step(driver, call) {
+    driver.count += call.args.delta;
+    return { action: 'increment', result: driver.count };
+  },
+  async project(driver) {
+    return { entities: {}, state: { count: driver.count } };
+  },
+};
+```
+
+Set `target = "typescript"` (with `[targets.typescript]`) in `canon.toml` and run `npx @laros/canon test --area counter`. Canon generates an oracle for `counter`, drives `init`, `step`, and `project` with randomized `Step` inputs, and verifies that every returned count and projected state matches the spec. If `step` forgets to add `call.args.delta`, Canon shrinks the failing sequence to a single call and exits with `E506`:
+
+```text
+specs/counter.canon:4:26: error E506: Adapter "memory" outcome mismatch on "increment": expected {"action":"increment","result":{"$int":"1"}}, got {"action":"increment","result":{"$int":"0"}}.
+  hint: Trace: increment({"delta":{"$int":"1"}})
+```
+
+Beyond stateful adapter fuzzing, `canon test` verifies `binds schema` types against Zod, Standard Schema, or Pydantic v2 definitions (`E502`/`W503`), runs `[pure]` laws and `binds fn` exports, checks `[any]` state laws and `[reachable]` temporal properties (`once`, `historically`, `next(...)`), runs identical sequences against multiple `binds adapter` targets as twin checks, and tests overlapping action pairs for linearizability under `--concurrency`. Use `--area`, `--adapter`, `--all`, `--runs`, `--seed`, `--draft`, and `--replay-witnesses` to focus or reproduce runs.
 
 ## Implement an adapter
 
@@ -31,30 +75,53 @@ Import `SpecAdapter` from `@laros/canon`. Its type parameters describe the drive
 | `hydrate(state, handles)` | Optionally initialize a driver from an oracle snapshot. |
 | `teardown(driver)` | Optionally release driver resources. |
 
-An action outcome has an `action` name and a `result` for a successful return or an `error` for a refusal. A Unit action can omit `result`. See the [adapter interface](../src/core/adapter.ts) for the full TypeScript signatures.
+An action outcome has an `action` name and either a `result` on success or an `error` on refusal. A `Unit` action can omit `result`. See [src/core/adapter.ts](../src/core/adapter.ts) for the full TypeScript signatures.
+
+`InitHandles` exposes `bind(handle, realId)`, `toReal(handle)`, and `toSpec(kind, realId)` so `init` and `hydrate` can register existing atoms and entities. `StepHandles` adds `created(kind, realId)` and `chose(varName, realValue)` so optimistic allocations and `choose` witness choices match the oracle. Read-only `query` and `project` calls receive `QueryHandles` (`toReal` and `toSpec`), and adapters that handle `env action` transitions set `supportsEnvActions: true`.
+
+In TypeScript workspaces that run unused-export checks such as `knip`, `canon test` writes `<gen_dir>/canon-binds.gen.ts` referencing every bound export. Under Node.js 22+, bound TypeScript modules share in-process transpilation and module caches (`TRANSPILE_CACHE`, `boundModuleCache`), preserve `import.meta.dirname` and `import.meta.filename`, and map temporary staging paths back to workspace source paths on `E501`.
 
 ### Python 3.12+ (`SpecAdapter` Protocol)
 
-In Python, an adapter class implements matching synchronous or `async def` methods (`init`, `step`, and optional `query`, `project`, `hydrate`, `teardown`):
+In Python, an adapter class implements synchronous or `async def` methods (`init`, `step`, and optional `query`, `project`, `hydrate`, `teardown`). `call` is a `dict` of the form `{"action": "<action_name>", "args": { ... }}` after `CodecOptions` conversion. `step` returns `{"action": "<action_name>", "result": ...}` or `{"action": "<action_name>", "error": ...}` for refused actions, omitting `"result"` for `Unit` actions.
 
-- `call` is a `dict`: `{"action": "<action_name>", "args": { ... }}` (after applying `CodecOptions`).
-- `step` returns `{"action": "<action_name>", "result": ...}` or `{"action": "<action_name>", "error": ...}` (for refused actions; actions returning `Unit` may omit `"result"`).
-- `handles` exposes snake_case or camelCase attributes: `bind(handle, real_id)`, `to_real` / `toReal`, `to_spec` / `toSpec`, `created(kind, real_id)`, and `chose(var_name, real_value)`.
+`handles` provides both snake_case and camelCase methods: `bind(handle, real_id)`, `to_real` / `toReal`, `to_spec` / `toSpec`, `created(kind, real_id)`, and `chose(var_name, real_value)`. The Python runner rejects `float`, `str`, and `bool` values where Canon expects `Int`, validates tagged-union payload arity strictly, and formats mismatches with `!r` quoting so `"1"` stays distinct from `1`. Under `--concurrency`, synchronous methods run in a `ThreadPoolExecutor`, while `async def` methods share an event loop per trial batch so `asyncio.Lock` instances on `self` exercise real contention.
 
 ## Map entity and atom handles
 
-Specs use symbolic handles like `PullRequest#1` or `CommitSha#1` so properties never depend on real UUIDs or auto-increment primary keys:
+Specs use symbolic handles like `PullRequest#1` or `CommitSha#1` so properties never depend on database primary keys or random UUIDs.
 
-- **Atom handles (`init`)**: Any pre-seeded `atom` handle not explicitly bound via `handles.bind(h, realId)` during `init` defaults to its literal handle string (`"CommitSha#1"`).
-- **Entity handles (`created`)**: When an action executes `create Foo { ... }`, your adapter calls `handles.created('Foo', realId)` and returns the created handle as needed. Before each `step`, Canon tracks exact creation order against `step.createdQueue` (`E509` on count, kind, or order mismatch). Any action capable of allocating multiple entities of the same kind (`create` twice or `create_each`) requires `adapter.project` (`E510 MissingAdapterCapability`).
-- **Hydrating states (`hydrate` for `--concurrency`)**: Before running concurrent action pairs, Canon hydrates a previously visited oracle state. Every live **local** entity in `state.entities` must be bound via `handles.bind(h, realId)` inside `hydrate` (`E509` if missed). Imported read-only entities from `reads` areas auto-bind if omitted.
+Pre-seeded `atom` handles not explicitly bound via `handles.bind(h, realId)` in `init` default to their literal handle string (for example `"CommitSha#1"`). When an action executes `create Foo { ... }`, the adapter calls `handles.created('Foo', realId)` and returns the handle where required. Canon checks creation count, kind, and order against `step.createdQueue` and reports `E509` on mismatch; any action that can allocate multiple entities of the same kind (`create` twice or `create_each`) requires `adapter.project` (`E510`).
+
+Before `--concurrency` runs overlapping action pairs, Canon calls `hydrate` on a previously visited oracle state. `hydrate` must bind every live local entity in `state.entities` via `handles.bind(h, realId)` (`E509` if missed), while imported read-only entities from `reads` areas auto-bind if omitted.
 
 ## Configure wire codecs
 
-Use [wire codecs](./reference/wire-codecs.md) to map field names, optional values, integers, and tagged unions to the implementation's representation. See [law input products](./reference/state-and-laws.md#bound-law-input-products) to control the size of generated test domains.
+Use [wire codecs](./reference/wire-codecs.md) to map field names, optional values, integers, and tagged unions to the implementation's representation. See [bound law input products](./reference/state-and-laws.md#bound-law-input-products) to keep generated test domains compact.
 
 ## Replay counterexamples
 
-- **Counterexample witness bindings on pure/hyper laws**: When an external `[pure]` or `[any]` law fails, inspect the `E506` diagnostic for the failing law.
-- **Crash isolation**: Exceptions inside one law, compile-time `example`, or schema inspection can surface as structured diagnostics (`E506`, `E401`, or `E502`) while the remaining suite continues.
-- **Shrunk stateful traces & witness replay**: Save failing `CanonicalTrace` JSON traces into a directory (for example `tests/witnesses/`) and pass `--replay-witnesses tests/witnesses` to `canon test` (and CI) so fixed edge cases replay deterministically on every run before randomized fuzzing starts.
+When an external `[pure]` or `[any]` law fails, the `E506` diagnostic includes the failing quantifier bindings. Exceptions inside a single law, compile-time `example`, or schema check surface as `E506`, `E401`, or `E502` diagnostics while the rest of the suite keeps running.
+
+To turn a failing adapter trace into a regression test, save a `CanonicalTrace` JSON file such as `tests/witnesses/counter.witness.json`:
+
+```json
+{
+  "area": "counter",
+  "steps": [
+    {
+      "action": "increment",
+      "args": { "delta": { "$int": "2" } },
+      "expectedOutcome": { "action": "increment", "result": { "$int": "2" } }
+    }
+  ]
+}
+```
+
+Pass the witness directory to `canon test` so fixed edge cases replay deterministically before randomized fuzzing starts:
+
+```bash
+npx @laros/canon test --replay-witnesses tests/witnesses
+```
+
+If the counter adapter still omits `call.args.delta`, witness replay stops on step 0 with `E506` (`Adapter "memory" outcome mismatch on "increment": expected {"action":"increment","result":{"$int":"2"}}, got {"action":"increment","result":{"$int":"0"}}.`).

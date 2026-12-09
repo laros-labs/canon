@@ -13,6 +13,8 @@ import { parseFieldInit } from './expr.ts';
 import type { ParserCursor } from './state.ts';
 import { parseFnSig, parseIdentList, parseStringList, parseTypeRef } from './types.ts';
 
+const SUPPORTED_MINOR_VERSIONS = new Set(['5', '6', '7', '8']);
+
 function fileStem(path: string): string {
   const normalized = path.replaceAll('\\', '/');
   const base = normalized.slice(normalized.lastIndexOf('/') + 1);
@@ -41,11 +43,11 @@ export function parseVersionHeader(p: ParserCursor): SpecFile['version'] | null 
   p.expectPunct('.');
   const minor = p.expectInt();
   const span = makeSpan(start, minor.span.end);
-  if (major.raw !== '0' || minor.raw !== '8') {
+  if (major.raw !== '0' || !SUPPORTED_MINOR_VERSIONS.has(minor.raw)) {
     p.errorAt(
       'E103',
       span,
-      `Unsupported spec version ${major.raw}.${minor.raw}; expected canon 0.8.`,
+      `Unsupported spec version ${major.raw}.${minor.raw}; expected canon 0.8 (or legacy 0.5–0.7).`,
     );
   }
   return { major: major.value, minor: minor.value, span };

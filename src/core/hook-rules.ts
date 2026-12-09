@@ -3,12 +3,8 @@
  * Canon's pre-tool hook validator (zero `node:` / `bun:` imports).
  */
 
-import {
-  MAX_SHELL_UNWRAP_DEPTH,
-  splitShellSegments,
-  stripRedirectionsAndCheck,
-  unwrapShellSegment,
-} from './hook-shell.ts';
+import { extractShellHeredocs, hasInlineRuntimeNoVerify, INLINE_RUNTIME_RE, SHELL_INTERPRETERS } from './hook-heredoc.ts';
+import { MAX_SHELL_UNWRAP_DEPTH, splitShellSegments, stripRedirectionsAndCheck, unwrapShellSegment } from './hook-shell.ts';
 
 export const EDIT_TOOLS = new Set([
   'edit',
@@ -131,7 +127,8 @@ function parseGitCommandTokens(tokens: readonly string[]): {
 /** Detect attempts to bypass git commit/push hooks (`--no-verify`, `-n`, `HUSKY=0`, `core.hookspath`). */
 export function hasGitNoVerifyBypass(command: string, depth = 0): boolean {
   if (depth > MAX_SHELL_UNWRAP_DEPTH) return false;
-  for (const seg of splitShellSegments(command)) {
+  const { stripped, bodies } = extractShellHeredocs(command);
+  for (const seg of splitShellSegments(stripped)) {
     const unwrapped = unwrapShellSegment(seg);
     if (unwrapped.hasHuskyOrConfigHooksBypass) return true;
 
@@ -142,19 +139,15 @@ export function hasGitNoVerifyBypass(command: string, depth = 0): boolean {
     const baseCmd = unwrapped.baseCmd;
     if (baseCmd === undefined) continue;
 
-    if (
-      /^(?:node|bun|python(?:\d+(?:\.\d+)*)?|perl|ruby)$/.test(baseCmd) &&
-      unwrapped.args.some((a) => /^-[A-Za-z]*[ecE]$/.test(a))
-    ) {
-      const body = unwrapped.args.join(' ');
-      if (
-        /\bgit\b[\s\S]{0,120}(?:--no-ver(?:i(?:f(?:y)?)?)?|core\.hookspath|\bcommit\b[\s\S]{0,80}(?:['"]-n['"]|\s-n\b))/i.test(
-          body,
-        ) ||
-        /\bHUSKY['"]?\s*[:=]\s*['"]?0\b/.test(body)
-      ) {
+    if (bodies.length > 0 && SHELL_INTERPRETERS.has(baseCmd) && bodies.some((b) => hasGitNoVerifyBypass(b, depth + 1))) {
+      return true;
+    }
+
+    if (INLINE_RUNTIME_RE.test(baseCmd)) {
+      if (unwrapped.args.some((a) => /^-[A-Za-z]*[ecE]$/.test(a)) && hasInlineRuntimeNoVerify(unwrapped.args.join(' '))) {
         return true;
       }
+      if (bodies.length > 0 && bodies.some((b) => hasInlineRuntimeNoVerify(b))) return true;
     }
 
     if (baseCmd !== 'git') continue;
@@ -233,6 +226,7 @@ function findInlineRuntimeProtectedTarget(
   verb: string,
   args: readonly string[],
   isProtected: (target: string) => boolean,
+  hasHeredocBody = false,
 ): string | null {
   const scriptBody = args.join(' ');
   const isJsInlineWrite =
@@ -252,7 +246,7 @@ function findInlineRuntimeProtectedTarget(
     );
   const isPerlInlineWrite =
     verb === 'perl' &&
-    args.some((a) => a === '-e' || a === '-E' || /^-[A-Za-z]*[eE]/.test(a)) &&
+    (hasHeredocBody || args.some((a) => a === '-e' || a === '-E' || /^-[A-Za-z]*[eE]/.test(a))) &&
     /(?:\bunlink\b|\brename\b|\btruncate\b|\bchmod\b|\bsysopen\b|\bspew\b|\bFile::Copy\b|\bopen\s*\([^)]*(?:>|>>|\+>|\+<))/.test(
       scriptBody,
     );
@@ -277,7 +271,8 @@ export function findBashProtectedWriteTarget(
   depth = 0,
 ): string | null {
   if (depth > MAX_SHELL_UNWRAP_DEPTH) return null;
-  for (const seg of splitShellSegments(command)) {
+  const { stripped, bodies } = extractShellHeredocs(command);
+  for (const seg of splitShellSegments(stripped)) {
     const { blockedTarget, cleaned } = stripRedirectionsAndCheck(seg, checkers.isProtected);
     if (blockedTarget !== null) return blockedTarget;
 
@@ -290,6 +285,12 @@ export function findBashProtectedWriteTarget(
     const verb = unwrapped.baseCmd;
     if (verb === undefined) continue;
     const args = unwrapped.args;
+    if (bodies.length > 0 && SHELL_INTERPRETERS.has(verb)) {
+      for (const body of bodies) {
+        const bodyHit = findBashProtectedWriteTarget(body, checkers, depth + 1);
+        if (bodyHit !== null) return bodyHit;
+      }
+    }
     const nonFlagArgs = collectNonFlagArgs(args);
 
     if (verb === 'cp') {
@@ -315,7 +316,7 @@ export function findBashProtectedWriteTarget(
       continue;
     }
 
-    const inlineHit = findInlineRuntimeProtectedTarget(verb, args, checkers.isProtected);
+    const inlineHit = findInlineRuntimeProtectedTarget(verb, bodies.length > 0 ? [...args, ...bodies] : args, checkers.isProtected, bodies.length > 0);
     if (inlineHit !== null) return inlineHit;
 
     if (verb === 'git') {

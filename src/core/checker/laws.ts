@@ -1,4 +1,5 @@
-import type { LawDecl } from '../ast.ts';
+import type { Expr, LawDecl } from '../ast.ts';
+import { visitExpr } from '../ast-visit.ts';
 import type { Diagnostic } from '../diagnostics.ts';
 import { addDiag, resolveTypeExpr, type AreaEnv, type CallableEntry, type ProgramEnv } from '../env.ts';
 import {
@@ -11,10 +12,124 @@ import {
   synthExpr,
   type CheckContext,
 } from '../expr.ts';
-import { callableOutcomeType, containsNeverType, formatSemType, isSubtype, lub, unwrapType, type SemType } from '../types.ts';
+import {
+  callableOutcomeType,
+  containsNeverType,
+  finiteCardinality,
+  formatSemType,
+  isSubtype,
+  lub,
+  unwrapType,
+  type SemType,
+} from '../types.ts';
 import type { OnMatchExpr } from './shared.ts';
 
 type TaggedCallable = Extract<CallableEntry, { kind: 'action' | 'query' }>;
+
+interface ValueQuantifier {
+  readonly name: string;
+  readonly type: SemType;
+}
+
+function collectConjuncts(expr: Expr, out: Expr[]): void {
+  let cur = expr;
+  while (cur.kind === 'paren' || cur.kind === 'labeled') {
+    cur = cur.kind === 'paren' ? cur.inner : cur.expr;
+  }
+  if (cur.kind === 'binary' && cur.op === 'and') {
+    collectConjuncts(cur.left, out);
+    collectConjuncts(cur.right, out);
+    return;
+  }
+  out.push(cur);
+}
+
+function checkLawQuantifierCartesian(
+  decl: LawDecl,
+  valueQuantifiers: readonly ValueQuantifier[],
+  hasStep: boolean,
+  hasStateParam: boolean,
+  area: AreaEnv,
+  diags: Diagnostic[],
+): void {
+  if (hasStep || hasStateParam) return;
+  const finiteVars: { readonly name: string; readonly card: number }[] = [];
+  for (const v of valueQuantifiers) {
+    if (v.type.kind === 'error') continue;
+    const card = finiteCardinality(v.type);
+    if (card !== null) finiteVars.push({ name: v.name, card });
+  }
+  if (finiteVars.length < 2) return;
+
+  const prod = finiteVars.reduce((acc, v) => acc * v.card, 1);
+  if (decl.where === undefined) {
+    const conjuncts: Expr[] = [];
+    collectConjuncts(decl.body, conjuncts);
+    const indexByName = new Map(finiteVars.map((v, i) => [v.name, i]));
+    const parent = finiteVars.map((_, i) => i);
+    const find = (x: number): number => {
+      while (parent[x] !== x) {
+        parent[x] = parent[parent[x]!]!;
+        x = parent[x]!;
+      }
+      return x;
+    };
+    const union = (a: number, b: number): void => {
+      const ra = find(a);
+      const rb = find(b);
+      if (ra !== rb) parent[rb] = ra;
+    };
+
+    for (const conj of conjuncts) {
+      const touched: number[] = [];
+      visitExpr(conj, (n) => {
+        if (n.kind === 'ref' && n.name.segments.length === 1) {
+          const idx = indexByName.get(n.name.segments[0]!.name);
+          if (idx !== undefined) touched.push(idx);
+        }
+      });
+      if (touched.length >= 2) {
+        const first = touched[0]!;
+        for (let i = 1; i < touched.length; i++) union(first, touched[i]!);
+      }
+    }
+
+    const byRoot = new Map<number, string[]>();
+    for (let i = 0; i < finiteVars.length; i++) {
+      const r = find(i);
+      let group = byRoot.get(r);
+      if (group === undefined) {
+        group = [];
+        byRoot.set(r, group);
+      }
+      group.push(finiteVars[i]!.name);
+    }
+    const components = [...byRoot.values()];
+    if (components.length >= 2 && prod > 256) {
+      const groups = components.map((c) => c.join(', ')).join(') x (');
+      addDiag(
+        diags,
+        'W415',
+        area.file,
+        decl.name.span,
+        `Law "${decl.name.name}" combines independent quantifier groups (${groups}) into a ${prod}-tuple Cartesian product; split into separate laws.`,
+        { area: area.areaName },
+      );
+      return;
+    }
+  }
+
+  if (prod > 1024) {
+    addDiag(
+      diags,
+      'W415',
+      area.file,
+      decl.name.span,
+      `Law "${decl.name.name}" has a ${prod}-tuple finite quantifier Cartesian product (> 1024); runtime will sample jointly or consider splitting.`,
+      { area: area.areaName },
+    );
+  }
+}
 
 export function checkLawDecl(
   decl: LawDecl,
@@ -70,6 +185,7 @@ export function checkLawDecl(
     hasExplicitStateParam: hasStateParam,
   });
 
+  const valueQuantifiers: ValueQuantifier[] = [];
   for (const q of decl.quantifiers) {
     if (q.kind === 'vars') {
       let varT: SemType = { kind: 'error' };
@@ -84,6 +200,9 @@ export function checkLawDecl(
         varT = resolveTypeExpr(area, program, q.domain.type, diags);
         if (decl.mode === 'pure' && unwrapType(varT).kind === 'entity') {
           diag(ctx, 'E212', q.domain.type.span, `Pure law cannot quantify over live entity "${formatSemType(varT)}".`);
+        }
+        if (q.domain.kind === 'type') {
+          for (const n of q.names) valueQuantifiers.push({ name: n.name, type: varT });
         }
       }
       for (const n of q.names) bindLocal(ctx, n, varT, 'Law quantifier');
@@ -175,4 +294,5 @@ export function checkLawDecl(
     bodyCtx = narrowCondition(decl.where, ctx).thenCtx;
   }
   checkExpr(decl.body, { kind: 'bool' }, bodyCtx);
+  checkLawQuantifierCartesian(decl, valueQuantifiers, hasStep, hasStateParam, area, diags);
 }

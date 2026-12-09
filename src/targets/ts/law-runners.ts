@@ -4,7 +4,7 @@ import type { CodecOptions } from '../../core/config-codec.ts';
 import { unwrapTopImplies } from '../../core/ir/temporal.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
 import type { AreaEnv } from '../../core/env.ts';
-import type { CanonValue, StateReaderHooks } from '../../core/eval/values.ts';
+import { UnresolvedHoleError, type StateReaderHooks } from '../../core/eval/values.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
 import {
   exampleUsesExternalBindsFn,
@@ -27,8 +27,7 @@ import { importBoundExport } from './oracle-loader.ts';
 import { resolveTsTargetConfig } from './plugin.ts';
 import type { AreaRunnerContext, SuiteRunSummary } from './runner-types.ts';
 import {
-  adapterErrorToDiagnostic,
-  extractAdapterError,
+  pushLawFailureDiagnostic,
   resolveEffectiveSeed,
   safeSample,
   synthesizeReachableStates,
@@ -47,7 +46,6 @@ async function runSchemaRuntimeChecks(
   baseState: OracleStateLike,
   numRuns: number,
   diagnostics: Diagnostic[],
-  crashes: string[],
   addTestRun: () => void,
 ): Promise<void> {
   const { area, program, config, oracle, workspaceRoot } = ctx;
@@ -97,19 +95,25 @@ async function runSchemaRuntimeChecks(
         }
       }
     } catch (err) {
-      crashes.push(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      diagnostics.push(
+        makeDiagnostic('E506', area.file, clause.span, `Bound schema "${clause.endpoint.exportName.name}" for "${targetName}" threw during validation: ${msg}`, { area: area.areaName }),
+      );
     }
   }
 }
 
 export async function loadBoundExternalFns(
-  ctx: Pick<AreaRunnerContext, 'area' | 'program' | 'config' | 'workspaceRoot'>,
+  ctx: Pick<AreaRunnerContext, 'area' | 'program' | 'config' | 'workspaceRoot'> & {
+    readonly boundModuleCache?: Map<string, Record<string, unknown>>;
+  },
   diagnostics: Diagnostic[],
 ): Promise<{
   readonly callExternalFn: StateReaderHooks['callExternalFn'] | undefined;
   readonly failedFns: ReadonlySet<string>;
 }> {
   const { area, program, config, workspaceRoot } = ctx;
+  const moduleCache = ctx.boundModuleCache ?? new Map<string, Record<string, unknown>>();
   const loadedMap = new Map<string, LoadedFnEntry>();
   const failedFns = new Set<string>();
 
@@ -125,6 +129,7 @@ export async function loadBoundExternalFns(
         resolveTsTargetConfig(config).tsconfig,
         'function',
         fnName,
+        moduleCache,
       );
       if (!loaded.ok) {
         failedFns.add(fnKey);
@@ -198,7 +203,7 @@ export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunS
   const baseStates = synthesizeReachableStates(oracle, Math.max(4, numRuns), config.verification.fc_max_steps, true, seed);
   const baseState = baseStates[0] ?? oracle.createInitialState();
 
-  await runSchemaRuntimeChecks(ctx, baseState, numRuns, diagnostics, crashes, addTestRun);
+  await runSchemaRuntimeChecks(ctx, baseState, numRuns, diagnostics, addTestRun);
   const { callExternalFn, failedFns } = await loadBoundExternalFns(ctx, diagnostics);
 
   const hits: Record<string, number> = {};
@@ -215,11 +220,19 @@ export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunS
     if (failedFns.size > 0 && exampleUsesExternalBindsFn(ex, irArea, program, failedFns)) continue;
     if (callExternalFn === undefined) continue;
     addTestRun();
-    const tr = verifySingleExample(ex, irArea, area, program, diagnostics, undefined, {
-      callExternalFn,
-      draft: ctx.draft === true,
-    });
-    if (!tr.skippedW411) resolvedW411Examples.push(ex.name);
+    try {
+      const tr = verifySingleExample(ex, irArea, area, program, diagnostics, undefined, {
+        callExternalFn,
+        draft: ctx.draft === true,
+      });
+      if (!tr.skippedW411) resolvedW411Examples.push(ex.name);
+    } catch (err) {
+      if (err instanceof UnresolvedHoleError) continue;
+      const msg = err instanceof Error ? err.message : String(err);
+      diagnostics.push(
+        makeDiagnostic('E401', area.file, ex.span, `Example "${ex.name}" threw during execution: ${msg}`, { area: area.areaName }),
+      );
+    }
   }
 
   // [pure] laws (oracle-compiled + external binds_fn laws)
@@ -239,9 +252,7 @@ export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunS
     try {
       await evaluateExternalOrHyperLaw({ law, ctx, states: [baseState], hits, callExternalFn, numRuns, seed, addTestRun });
     } catch (err) {
-      const adErr = extractAdapterError(err);
-      if (adErr !== null) diagnostics.push(adapterErrorToDiagnostic(adErr, area));
-      else crashes.push(err instanceof Error ? err.message : String(err));
+      pushLawFailureDiagnostic(err, area, law.span, `Law "${law.name}" threw`, diagnostics);
     }
   }
 
@@ -265,9 +276,7 @@ export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunS
       try {
         await evaluateExternalOrHyperLaw({ law, ctx, states: baseStates, hits, callExternalFn, numRuns, seed, addTestRun });
       } catch (err) {
-        const adErr = extractAdapterError(err);
-        if (adErr !== null) diagnostics.push(adapterErrorToDiagnostic(adErr, area));
-        else crashes.push(err instanceof Error ? err.message : String(err));
+        pushLawFailureDiagnostic(err, area, law.span, `Law "${law.name}" threw`, diagnostics);
       }
     }
   }

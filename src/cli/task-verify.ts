@@ -16,7 +16,7 @@ import {
   type TargetReuseResult,
   type TaskContractFile,
 } from '../core/index.ts';
-import { loadTargetPlugin, shouldRunTargetAnalysis } from './cmd-check.ts';
+import { loadTargetPlugin, runTargetAnalysisChecks, shouldRunTargetAnalysis } from './cmd-check.ts';
 import { emitWorkspaceBindsBarrel } from './binds-barrel.ts';
 import type { checkInMemorySpecs } from './cmd-diff.ts';
 import { runGovernanceVerify } from './governance.ts';
@@ -86,6 +86,7 @@ async function runVerifyAreasTests(
         outGenDir,
         selectedAdapters: [],
         ...(session.draft ? { draft: true } : {}),
+        ...(contract.verify.concurrency ? { concurrency: true } : {}),
         allDiags: diags,
         crashes,
         onResolvedW411(areaName, resolved) {
@@ -106,19 +107,21 @@ async function runVerifyAreasTests(
     const { runConcurrencyTests } = await import('../targets/ts/concurrency-runner.ts');
 
     emitWorkspaceBindsBarrel(headChecked.program, outGenDir, workspaceRoot);
+    const boundModuleCache = new Map<string, Record<string, unknown>>();
 
     for (const area of headChecked.program.areaOrder) {
       if (!verifyAreaNames.has(area.areaName)) continue;
       const { oraclePath, oracle } = await writeAndLoadAreaOracle(
         area, headChecked.program, outGenDir, workspaceRoot, tsConfigPath,
       );
-      const loadedAdapters = await loadAreaBoundAdapters(area, workspaceRoot, tsConfigPath);
+      const loadedAdapters = await loadAreaBoundAdapters(area, workspaceRoot, tsConfigPath, undefined, boundModuleCache);
       diags.push(...loadedAdapters.diagnostics);
 
       const areaCtx = {
         area, program: headChecked.program, config, workspaceRoot, oracle, oraclePath,
         draft: session.draft,
         boundAdapters: loadedAdapters.adapters,
+        boundModuleCache,
       };
       const lawRes = await runAreaLawTests(areaCtx);
       if (lawRes.resolvedW411Examples !== undefined && lawRes.resolvedW411Examples.length > 0) {
@@ -201,7 +204,15 @@ export async function executeTaskVerify(session: LoadedTaskSession): Promise<{
   const mustReuseRefs = contract.expectDiff.mustReuse.map((r) => ({ area: r.area, symbol: r.symbol }));
   const shouldRunTargetReuse =
     git.changedTargetFiles.length > 0 || mustReuseRefs.length > 0 || shouldRunTargetAnalysis(session.hasConfigFile, headChecked.program);
-  const targetReuse = shouldRunTargetReuse ? await runOptionalTargetReuse(session, mustReuseRefs) : undefined;
+  const crashes: string[] = [];
+  let targetReuse: TargetReuseResult | undefined;
+  if (shouldRunTargetReuse) {
+    try {
+      targetReuse = await runOptionalTargetReuse(session, mustReuseRefs);
+    } catch (err) {
+      crashes.push(err instanceof Error ? err.message : String(err));
+    }
+  }
   diags.push(...verifyMustReuseCalls(contract, specDiffRes.diff, headChecked.program, targetReuse, taskRelPath));
   if (contract.expectDiff.forbidReimplementation) {
     diags.push(...checkIrReimplementation(specDiffRes.diff, baseChecked.program, headChecked.program));
@@ -246,14 +257,16 @@ export async function executeTaskVerify(session: LoadedTaskSession): Promise<{
     diags.push(d);
   }
   stripResolvedW411(diags, resolvedW411ByArea);
-  if (shouldRunTargetAnalysis(session.hasConfigFile, headChecked.program)) {
-    const loaded = await loadTargetPlugin(config.project.target, config);
-    if (loaded.ok) {
-      const targetFiles = collectWorkspaceTargetFiles(workspaceRoot, config.project.gen_dir, config.project.target);
-      const tCtx = { program: headChecked.program, config, workspaceRoot, files: targetFiles };
-      if (loaded.plugin.analyzeBoundaries) diags.push(...loaded.plugin.analyzeBoundaries(tCtx));
-      if (loaded.plugin.analyzeHygiene) diags.push(...loaded.plugin.analyzeHygiene(tCtx));
-    }
+  const targetRes = await runTargetAnalysisChecks({
+    hasConfigFile: session.hasConfigFile,
+    program: headChecked.program,
+    config,
+    workspaceRoot,
+  });
+  if (!targetRes.ok) {
+    crashes.push(targetRes.error);
+  } else {
+    diags.push(...targetRes.diagnostics);
   }
   let govFailed = false;
   if (config.governance.enabled && config.governance.verify_cmd !== undefined) {
@@ -267,7 +280,6 @@ export async function executeTaskVerify(session: LoadedTaskSession): Promise<{
   }
 
   // 6. canon test across verify.areas
-  const crashes: string[] = [];
   let testsRun = 0;
   if (!diags.some((d) => d.severity === 'error') && !govFailed) {
     try {

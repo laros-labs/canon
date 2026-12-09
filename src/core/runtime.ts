@@ -15,6 +15,13 @@ export {
 } from './runtime/state.ts';
 export { runRuntimeAction, stepRuntimeQuery } from './runtime/step.ts';
 export {
+  collectBoundSchemaTargets,
+  collectCalledBindsFnEndpointKeys,
+  collectExampleEvaluatedValues,
+  exampleUsesBoundSchema,
+  type BoundSchemaTarget,
+} from './runtime/example-external.ts';
+export {
   exampleUsesExternalBindsFn,
   exprUsesExternalBindsFn,
   irExprUsesExternalBindsFn,

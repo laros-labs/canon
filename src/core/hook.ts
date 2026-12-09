@@ -246,14 +246,20 @@ export function evaluatePreToolHook(
   }
 
   const obj = parsed as Record<string, unknown>;
+  const toolCallObj =
+    obj.toolCall !== null && typeof obj.toolCall === 'object' && !Array.isArray(obj.toolCall)
+      ? (obj.toolCall as Record<string, unknown>)
+      : undefined;
   const toolNameRaw =
-    typeof obj.tool_name === 'string'
-      ? obj.tool_name
-      : typeof obj.tool === 'string'
-        ? obj.tool
-        : typeof obj.name === 'string'
-          ? obj.name
-          : '';
+    typeof toolCallObj?.name === 'string'
+      ? toolCallObj.name
+      : typeof obj.tool_name === 'string'
+        ? obj.tool_name
+        : typeof obj.tool === 'string'
+          ? obj.tool
+          : typeof obj.name === 'string'
+            ? obj.name
+            : '';
   if (toolNameRaw.trim().length === 0) {
     return {
       allow: false,
@@ -263,11 +269,16 @@ export function evaluatePreToolHook(
   }
   const toolLower = toolNameRaw.toLowerCase();
   const inputObj =
-    obj.tool_input !== null && typeof obj.tool_input === 'object' && !Array.isArray(obj.tool_input)
-      ? (obj.tool_input as Record<string, unknown>)
-      : obj.input !== null && typeof obj.input === 'object' && !Array.isArray(obj.input)
-        ? (obj.input as Record<string, unknown>)
-        : {};
+    toolCallObj !== undefined &&
+    toolCallObj.args !== null &&
+    typeof toolCallObj.args === 'object' &&
+    !Array.isArray(toolCallObj.args)
+      ? (toolCallObj.args as Record<string, unknown>)
+      : obj.tool_input !== null && typeof obj.tool_input === 'object' && !Array.isArray(obj.tool_input)
+        ? (obj.tool_input as Record<string, unknown>)
+        : obj.input !== null && typeof obj.input === 'object' && !Array.isArray(obj.input)
+          ? (obj.input as Record<string, unknown>)
+          : {};
 
   if (EDIT_TOOLS.has(toolLower)) {
     const paths = collectToolInputPaths(inputObj);

@@ -1,0 +1,16 @@
+{
+  "canon-spec-lock": {
+    "PreToolUse": [
+      {
+        "matcher": "edit_file|write_file|run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./hooks/canon-pre-tool.sh",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

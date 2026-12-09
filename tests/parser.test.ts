@@ -513,15 +513,18 @@ rule verify_list(xs: List<Int>) -> Bool because "Nested." = len(xs) >= 0
     expect(res.diagnostics).toHaveLength(0);
   });
 
-  it('rejects non-canonical version numbers like canon 0.08, canon 00.8, and canon 0.8 with E103', () => {
-    const r1 = parse('canon 0.08\narea sample\n', 'sample.canon');
-    expect(r1.diagnostics.some((d) => d.code === 'E103')).toBe(true);
+  it('accepts canon 0.5-0.8 headers while rejecting non-canonical and unsupported versions with E103', () => {
+    for (const ver of ['0.5', '0.6', '0.7', '0.8']) {
+      const ok = parse(`canon ${ver}\narea sample\n`, 'sample.canon');
+      expect(ok.diagnostics).toEqual([]);
+      expect(ok.ast?.version.major).toBe(0);
+      expect(ok.ast?.version.minor).toBe(Number(ver.slice(2)));
+    }
 
-    const r2 = parse('canon 00.8\narea sample\n', 'sample.canon');
-    expect(r2.diagnostics.some((d) => d.code === 'E103')).toBe(true);
-
-    const r3 = parse('canon 0.6\narea sample\n', 'sample.canon');
-    expect(r3.diagnostics.some((d) => d.code === 'E103')).toBe(true);
+    for (const bad of ['0.08', '00.8', '0.4', '0.9', '1.0']) {
+      const res = parse(`canon ${bad}\narea sample\n`, 'sample.canon');
+      expect(res.diagnostics.some((d) => d.code === 'E103')).toBe(true);
+    }
   });
 
   it('returns early on missing canon header without cascading integer/dot errors while keeping spec 0.8 recovery', () => {

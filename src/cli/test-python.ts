@@ -12,6 +12,7 @@ export interface PythonAreasTestParams {
   readonly cliRuns?: number;
   readonly cliSeed?: number;
   readonly draft?: boolean;
+  readonly concurrency?: boolean;
   readonly witnesses?: readonly WitnessFileInput[];
   readonly allDiags: Diagnostic[];
   readonly crashes: string[];
@@ -33,6 +34,7 @@ export async function executePythonAreasTestRun(params: PythonAreasTestParams): 
     cliRuns,
     cliSeed,
     draft,
+    concurrency,
     witnesses,
     allDiags,
     crashes,
@@ -68,6 +70,7 @@ export async function executePythonAreasTestRun(params: PythonAreasTestParams): 
       ...(cliRuns !== undefined ? { cliRuns } : {}),
       ...(cliSeed !== undefined ? { cliSeed } : {}),
       ...(draft ? { draft: true } : {}),
+      ...(concurrency ? { concurrency: true } : {}),
       ...(witnesses !== undefined ? { witnesses } : {}),
     });
     if (res.resolvedW411Examples.length > 0 && onResolvedW411 !== undefined) {

@@ -8,7 +8,7 @@ Look up Canon diagnostics for state checks, bindings, governance, and task contr
 | --- | --- |
 | `E401` | Example failed |
 | `E402` | Example called an action whose requirements failed |
-| `E403` | Generated Python law failed |
+| `E403` | Generated Python law failed or could not decode a value |
 | `E404` | Required construct outside the static Alloy subset |
 | `E405` | Dead action |
 | `W406` | Vacuous law |
@@ -19,6 +19,7 @@ Look up Canon diagnostics for state checks, bindings, governance, and task contr
 | `W412` | Possibly dead action |
 | `W413` | Law outside the static Alloy subset |
 | `W414` | Draft statement hole hit |
+| `W415` | Cartesian law quantifier product |
 
 ## Bindings and boundaries
 

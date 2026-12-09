@@ -176,7 +176,13 @@ export async function runTask(args: readonly string[]): Promise<number> {
   }
 
   if (subcmd === 'context') {
-    const targetReuse = await runOptionalTargetReuse(session, []);
+    let targetReuse;
+    try {
+      targetReuse = await runOptionalTargetReuse(session, []);
+    } catch (err) {
+      console.error(`canon task context: ${err instanceof Error ? err.message : String(err)}`);
+      return 2;
+    }
     const brief = buildTaskReuseBrief(session.contract, session.headChecked.program, targetReuse?.suggestions ?? [], {
       all: loaded.all,
       baseProgram: session.baseChecked.program,

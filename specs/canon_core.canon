@@ -15,6 +15,16 @@ area canon_core
   binds fn owned_path_specificity(pattern: String) -> Int = "../src/core/paths.ts"::ownedPathSpecificity with {
     int: "number",
   }
+  binds fn live_supported_header(keyword: String, raw_major: String, raw_minor: String) -> Bool = "../tests/dogfood-adapters/core-binds.ts"::liveSupportedHeader
+  binds fn live_needs_boxed_option(kind: CoreTypeKind) -> Bool = "../tests/dogfood-adapters/core-binds.ts"::liveNeedsBoxedOption
+  binds fn live_pre_tool_hook(tool: HookToolKind, unlock: HookUnlockState, targets_protected: Bool, has_no_verify: Bool) -> HookDecision = "../tests/dogfood-adapters/core-binds.ts"::livePreToolHook
+  binds fn live_imports_only(strict_mode: Bool, target: ImportTargetKind) -> ImportClauseVerdict = "../tests/dogfood-adapters/core-binds.ts"::liveImportsOnly
+  binds fn live_emitted_path_ok(path: String) -> Bool = "../tests/dogfood-adapters/core-binds.ts"::liveEmittedPathOk
+  binds fn live_check_refined_int(sample: RefinedIntSample) -> RefinedCheckVerdict = "../tests/dogfood-adapters/core-binds.ts"::liveCheckRefinedInt
+  binds fn live_config_case(c: ConfigCase) -> ConfigVerdict = "../tests/dogfood-adapters/core-config-binds.ts"::liveConfigCase
+  binds fn live_hook_firewall_case(c: HookFirewallCase) -> HookDecision = "../tests/dogfood-adapters/core-hook-binds.ts"::liveHookFirewallCase
+  binds fn live_core_regression_case(c: CoreRegressionCase) -> Bool = "../tests/dogfood-adapters/core-binds.ts"::liveCoreRegressionCase
+  binds fn live_core_rough_edge_case(c: CoreRoughEdgeCase) -> Bool = "../tests/dogfood-adapters/core-engine-binds.ts"::liveCoreRoughEdgeCase
   binds adapter emitter_registry = "../tests/dogfood-adapters/core-adapters.ts"::emitterRegistryAdapter
   binds adapter target_registry = "../tests/dogfood-adapters/core-adapters.ts"::targetRegistryAdapter
 
@@ -66,6 +76,20 @@ enum ActionLivenessVerdict = action_live | dead_action_w412
 
 enum OwnsPatternKind = dir_prefix_pat | glob_pat | exact_file_pat
 
+enum RefinedIntSample = pos_in_bounds | neg_in_bounds | paren_neg | inner_paren_neg | neg_out_of_bounds | pos_out_of_bounds | neg_variable
+
+enum RefinedCheckVerdict = refined_ok | runtime_disabled_e402 | type_mismatch_e205
+
+enum ConfigCase = empty_defaults | full_toml | bad_test_runner | bad_project_runner | bad_boundaries_type | malformed_line | unknown_hygiene_key | unknown_section | dup_section | disabled_gov_preserved | proto_pollution | bom_and_bad_ints_floats | codec_toml_and_ast
+
+enum ConfigVerdict = config_ok | config_error
+
+enum HookFirewallCase = protected_known_and_toml | unlock_env_and_decision | symlink_alias_protection | readonly_cat_allowed | no_verify_all_bypasses | bash_mutators_and_wrappers | argv_and_apply_patch | fail_closed_invalid_payload
+
+enum CoreRegressionCase = w230_mutated_field_next | contextual_keywords | statement_hole_draft_vs_strict | dead_actions_w412_vs_e405
+
+enum CoreRoughEdgeCase = w415_disjoint_quantifiers | w415_large_cartesian_product | heredoc_readonly_allowed | heredoc_writes_still_blocked
+
 record WireFieldSpec {
   field_case: String
   override_name: Option<String>
@@ -80,8 +104,8 @@ entity RegisteredEmitter bound 3 {
 
 -- Phase 1. Source headers and identifier roles (DESIGN §§1.1 and 3.1).
 rule supported_header(keyword: String, major: String, minor: String) -> Bool
-  because "The version header accepts the exact canon 0.8 tokens, including the raw integer spellings."
-  = keyword == "canon" and major == "0" and minor == "8"
+  because "The version header accepts canon 0.8 and stays backwards-compatible with legacy 0.5-0.7 raw integer spellings."
+  = keyword == "canon" and major == "0" and (minor == "8" or minor == "7" or minor == "6" or minor == "5")
 
 rule identifier_case_ok(role: IdentifierRole, pascal_case: Bool, snake_case: Bool) -> Bool
   because "Types use PascalCase, Canon names use snake_case, and host exports and contextual fields have their own lexical rules."
@@ -469,4 +493,112 @@ example "untouched imported entity handles auto-bind cleanly without E509"
   expect imported_entity_handle_verdict(false, true) == handles_ok
   expect imported_entity_handle_verdict(true, false) == handles_ok
   expect imported_entity_handle_verdict(true, true) == mismatch_e509
+}
+
+grid refined_int_literal_verdict(sample: RefinedIntSample) -> RefinedCheckVerdict
+  because "Signed negative integer literals (including parenthesized forms) typecheck against refined_alias targets and enforce bounds at runtime, while raw negated Int variables fail E205."
+{
+  | sample            | => verdict               |
+  | pos_in_bounds     | => refined_ok            |
+  | neg_in_bounds     | => refined_ok            |
+  | paren_neg         | => refined_ok            |
+  | inner_paren_neg   | => refined_ok            |
+  | neg_out_of_bounds | => runtime_disabled_e402 |
+  | pos_out_of_bounds | => runtime_disabled_e402 |
+  | neg_variable      | => type_mismatch_e205    |
+}
+
+law live_header_and_path_validation [pure]
+  because "Live parser header validation and emitter path validation agree with supported_header and emitted_path_ok."
+{
+  live_supported_header("canon", "0", "8") == supported_header("canon", "0", "8") and live_supported_header("canon", "0", "5") == supported_header("canon", "0", "5") and live_supported_header("canon", "0", "08") == supported_header("canon", "0", "08") and live_supported_header("spec", "0", "8") == supported_header("spec", "0", "8") and live_emitted_path_ok("gen/core.ts") == emitted_path_ok("gen/core.ts", ["gen", "core.ts"], false) and live_emitted_path_ok("gen/../core.ts") == emitted_path_ok("gen/../core.ts", ["gen", "..", "core.ts"], false) and live_emitted_path_ok("/core.ts") == emitted_path_ok("/core.ts", ["", "core.ts"], false) and live_emitted_path_ok("gen//core.ts") == emitted_path_ok("gen//core.ts", ["gen", "", "core.ts"], false) and live_emitted_path_ok("gen\\core.ts") == emitted_path_ok("gen\\core.ts", ["gen\\core.ts"], false) and live_emitted_path_ok("C:/core.ts") == emitted_path_ok("C:/core.ts", ["C:", "core.ts"], true) and live_emitted_path_ok("") == emitted_path_ok("", [], false)
+}
+
+law live_option_boxing_parity [pure]
+  because "needsBoxedOption matches option_representation across every CoreTypeKind."
+{
+  for any k: CoreTypeKind:
+    live_needs_boxed_option(k) == (option_representation(k) == boxed_option)
+}
+
+law live_pre_tool_hook_parity [pure]
+  because "evaluatePreToolHook agrees on both Claude Code and Antigravity payloads with pre_tool_hook_policy across all states."
+{
+  for any t: HookToolKind, u: HookUnlockState, p: Bool, n: Bool:
+    live_pre_tool_hook(t, u, p, n) == pre_tool_hook_policy(t, u, p, n)
+}
+
+law live_imports_only_parity [pure]
+  because "checkProgram imports only enforcement matches imports_only_policy in strict and standalone modes."
+{
+  for any strict_mode: Bool, target: ImportTargetKind:
+    live_imports_only(strict_mode, target) == imports_only_policy(strict_mode, target)
+}
+
+law live_refined_int_literal_parity [pure]
+  because "Live checker agrees with refined_int_literal_verdict for positive, negative, parenthesized, out-of-bounds, and variable forms."
+{
+  for any s: RefinedIntSample:
+    live_check_refined_int(s) == refined_int_literal_verdict(s)
+}
+
+grid config_parse_policy(c: ConfigCase) -> ConfigVerdict
+  because "canon.toml and codec config parsing accept empty/full/BOM/codec TOML and throw CanonConfigError on invalid keys, bad integers/floats, duplicate headers, and prototype-pollution keys."
+{
+  | c                       | => verdict      |
+  | empty_defaults          | => config_ok    |
+  | full_toml               | => config_ok    |
+  | bad_test_runner         | => config_error |
+  | bad_project_runner      | => config_error |
+  | bad_boundaries_type     | => config_error |
+  | malformed_line          | => config_error |
+  | unknown_hygiene_key     | => config_error |
+  | unknown_section         | => config_error |
+  | dup_section             | => config_error |
+  | disabled_gov_preserved  | => config_ok    |
+  | proto_pollution         | => config_error |
+  | bom_and_bad_ints_floats | => config_error |
+  | codec_toml_and_ast      | => config_ok    |
+}
+
+grid hook_firewall_policy(c: HookFirewallCase) -> HookDecision
+  because "Adversarial hook firewall rules protect known.json, canon.toml, symlinks, shell wrappers, and --no-verify aliases while unlocking intentionally."
+{
+  | c                           | => decision            |
+  | protected_known_and_toml    | => block_spec_locked   |
+  | unlock_env_and_decision     | => allow_tool          |
+  | symlink_alias_protection    | => block_spec_locked   |
+  | readonly_cat_allowed        | => allow_tool          |
+  | no_verify_all_bypasses      | => block_no_verify     |
+  | bash_mutators_and_wrappers  | => block_spec_locked   |
+  | argv_and_apply_patch        | => block_spec_locked   |
+  | fail_closed_invalid_payload | => block_invalid_input |
+}
+
+law live_config_parser_parity [pure]
+  because "parseCanonConfig and AST CodecOpts validation match config_parse_policy across all valid and invalid cases."
+{
+  for any c: ConfigCase:
+    live_config_case(c) == config_parse_policy(c)
+}
+
+law live_hook_firewall_parity [pure]
+  because "evaluatePreToolHook enforces hook_firewall_policy across symlinks, wrappers, argv arrays, apply_patch, and fail-closed inputs."
+{
+  for any c: HookFirewallCase:
+    live_hook_firewall_case(c) == hook_firewall_policy(c)
+}
+
+law live_core_regressions_ok [pure]
+  because "W230 next(), contextual keywords, draft W414 statement holes, and W412 seeded dead-actions hold in live checks."
+{
+  for any c: CoreRegressionCase:
+    live_core_regression_case(c)
+}
+
+law live_core_rough_edge_cases_ok [pure]
+  because "W415 disjoint/large Cartesian quantifier checks and heredoc-aware hook parsing enforce static & shell guardrails cleanly."
+{
+  for any c: CoreRoughEdgeCase:
+    live_core_rough_edge_case(c)
 }

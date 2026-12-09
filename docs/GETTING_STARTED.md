@@ -50,8 +50,8 @@ example "large parcels go to the counter"
 Check the example and all four input combinations, then apply Canon's formatter.
 
 ```bash
-npx canon check specs/parcel_route.canon
-npx canon fmt specs/parcel_route.canon
+npx @laros/canon check specs/parcel_route.canon
+npx @laros/canon fmt specs/parcel_route.canon
 ```
 
 Removing a row leaves an uncovered combination (`E302`). Adding a row that overlaps an existing row produces `E303`.
@@ -121,8 +121,8 @@ law routes_agree [pure]
 With the manifest in place, Canon discovers specs in `specs/`. The test command checks the law against the live implementation.
 
 ```bash
-npx canon check
-npx canon test --area parcel_route
+npx @laros/canon check
+npx @laros/canon test --area parcel_route --seed 42
 ```
 
 Try returning `counter` for every input. The test should report `E506` on the small parcel case with a closed counter.

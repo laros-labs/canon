@@ -20,15 +20,83 @@ import { runGovernanceVerify } from './governance.ts';
 import { expandExplicitSpecsWithWorkspaceDeps, type ParsedSpecEntry } from './test-selection.ts';
 import { collectWorkspaceTargetFiles, isPythonTargetId } from './workspace.ts';
 
-export function shouldRunTargetAnalysis(hasConfigFile: boolean, program: ProgramEnv): boolean {
-  return (
-    hasConfigFile ||
-    program.areaOrder.some((a) =>
-      a.header.clauses.some(
-        (c) => c.kind === 'owns_code' || c.kind === 'owns_enum' || c.kind === 'binds_schema',
-      ),
-    )
+export function hasTargetBindingsOrOwnership(program: ProgramEnv): boolean {
+  return program.areaOrder.some((a) =>
+    a.header.clauses.some(
+      (c) =>
+        c.kind === 'owns_code' ||
+        c.kind === 'owns_enum' ||
+        c.kind === 'binds_schema' ||
+        c.kind === 'binds_fn' ||
+        c.kind === 'binds_adapter',
+    ),
   );
+}
+
+export function shouldRunTargetAnalysis(hasConfigFile: boolean, program: ProgramEnv): boolean {
+  return hasConfigFile || hasTargetBindingsOrOwnership(program);
+}
+
+export function needsTargetBoundaryCheck(program: ProgramEnv, config: CanonConfig): boolean {
+  return (
+    hasTargetBindingsOrOwnership(program) ||
+    Object.keys(config.code_areas).length > 0 ||
+    config.boundaries.siblings_isolated.length > 0 ||
+    config.boundaries.only_in.length > 0 ||
+    config.boundaries.banned_calls.length > 0
+  );
+}
+
+export function needsTargetHygieneCheck(config: CanonConfig): boolean {
+  const { max_code_lines, max_test_lines, min_clone_nodes } = config.hygiene;
+  return max_code_lines !== undefined || max_test_lines !== undefined || min_clone_nodes !== undefined;
+}
+
+export async function runTargetAnalysisChecks(params: {
+  readonly hasConfigFile: boolean;
+  readonly program: ProgramEnv;
+  readonly config: CanonConfig;
+  readonly workspaceRoot: string;
+  readonly contents?: Map<string, string>;
+}): Promise<{ readonly ok: true; readonly diagnostics: readonly Diagnostic[] } | { readonly ok: false; readonly error: string }> {
+  const { hasConfigFile, program, config, workspaceRoot, contents } = params;
+  if (!shouldRunTargetAnalysis(hasConfigFile, program)) {
+    return { ok: true, diagnostics: [] };
+  }
+  const loaded = await loadTargetPlugin(config.project.target, config);
+  if (!loaded.ok) {
+    return { ok: false, error: loaded.error };
+  }
+  const runBoundaries = needsTargetBoundaryCheck(program, config);
+  const runHygiene = needsTargetHygieneCheck(config);
+  if (!runBoundaries && !runHygiene) {
+    return { ok: true, diagnostics: [] };
+  }
+
+  const plugin = loaded.plugin;
+  const targetFilesFound = collectWorkspaceTargetFiles(
+    workspaceRoot,
+    config.project.gen_dir,
+    config.project.target,
+  );
+  if (contents !== undefined) {
+    for (const f of targetFilesFound) {
+      if (!contents.has(f.path)) contents.set(f.path, f.content);
+    }
+  }
+  const ctx = { program, config, workspaceRoot, files: targetFilesFound };
+  const diagnostics: Diagnostic[] = [];
+  try {
+    if (runBoundaries && plugin.analyzeBoundaries !== undefined) {
+      diagnostics.push(...plugin.analyzeBoundaries(ctx));
+    }
+    if (runHygiene && plugin.analyzeHygiene !== undefined) {
+      diagnostics.push(...plugin.analyzeHygiene(ctx));
+    }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+  return { ok: true, diagnostics };
 }
 
 export async function loadTargetPlugin(
@@ -158,34 +226,18 @@ export async function runCheck(args: readonly string[]): Promise<number> {
     allDiags.push(d);
   }
 
-  if (shouldRunTargetAnalysis(cfgRes.hasConfigFile, checkRes.program)) {
-    const loaded = await loadTargetPlugin(cfgRes.config.project.target, cfgRes.config);
-    if (!loaded.ok) {
-      console.error(`canon check: ${loaded.error}`);
-      return 2;
-    }
-    const plugin = loaded.plugin;
-    const targetFilesFound = collectWorkspaceTargetFiles(
-      workspaceRoot,
-      cfgRes.config.project.gen_dir,
-      cfgRes.config.project.target,
-    );
-    for (const f of targetFilesFound) {
-      if (!contents.has(f.path)) contents.set(f.path, f.content);
-    }
-    const ctx = {
-      program: checkRes.program,
-      config: cfgRes.config,
-      workspaceRoot,
-      files: targetFilesFound,
-    };
-    if (plugin.analyzeBoundaries !== undefined) {
-      allDiags.push(...plugin.analyzeBoundaries(ctx));
-    }
-    if (plugin.analyzeHygiene !== undefined) {
-      allDiags.push(...plugin.analyzeHygiene(ctx));
-    }
+  const targetRes = await runTargetAnalysisChecks({
+    hasConfigFile: cfgRes.hasConfigFile,
+    program: checkRes.program,
+    config: cfgRes.config,
+    workspaceRoot,
+    contents,
+  });
+  if (!targetRes.ok) {
+    console.error(`canon check: ${targetRes.error}`);
+    return 2;
   }
+  allDiags.push(...targetRes.diagnostics);
 
   let govFailed = false;
   if (cfgRes.config.governance.enabled && cfgRes.config.governance.verify_cmd !== undefined) {

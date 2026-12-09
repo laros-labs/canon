@@ -38,9 +38,13 @@ export function extractConstInt(expr: Expr): number | null {
     const n = Number(expr.value);
     return Number.isSafeInteger(n) ? n : null;
   }
-  if (expr.kind === 'unary' && expr.op === '-' && expr.operand.kind === 'int') {
-    const n = -Number(expr.operand.value);
-    return Number.isSafeInteger(n) ? n : null;
+  if (expr.kind === 'unary' && expr.op === '-') {
+    let inner = expr.operand;
+    while (inner.kind === 'paren') inner = inner.inner;
+    if (inner.kind === 'int') {
+      const n = -Number(inner.value);
+      return Number.isSafeInteger(n) ? n : null;
+    }
   }
   if (expr.kind === 'paren') return extractConstInt(expr.inner);
   return null;

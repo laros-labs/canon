@@ -95,6 +95,9 @@ function simulatePatchForFile(inputObj: Record<string, unknown>, currentContent:
   if (typeof inputObj.CodeContent === 'string') {
     return { ok: true, content: inputObj.CodeContent };
   }
+  if (typeof inputObj.Content === 'string') {
+    return { ok: true, content: inputObj.Content };
+  }
 
   let working = currentContent ?? '';
   if (Array.isArray(inputObj.edits)) {

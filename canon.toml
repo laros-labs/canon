@@ -37,3 +37,8 @@ concurrency_trials = 2
 fc_runs = 300
 fc_max_steps = 16
 concurrency_trials = 2
+
+[verification.adapters.target_analyzer]
+fc_runs = 60
+fc_max_steps = 10
+concurrency_trials = 2

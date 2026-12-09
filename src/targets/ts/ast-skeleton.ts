@@ -19,6 +19,11 @@ export interface SimilarFunctionPair {
   readonly b: FunctionSkeleton;
 }
 
+export interface ExactCloneGroup {
+  readonly exactKey: string;
+  readonly members: readonly FunctionSkeleton[];
+}
+
 export interface SimilaritySearchOptions {
   readonly minNodes?: number;
   readonly minSimilarity?: number;
@@ -187,8 +192,73 @@ function sortSimilarPairs(pairs: SimilarFunctionPair[]): SimilarFunctionPair[] {
 }
 
 /**
+ * Groups exact identifier-erased AST clones (`exactKey` buckets) in linear time,
+ * filtering overlapping/allowlisted members per anchor so large clone families produce one group.
+ */
+export function findExactCloneGroups(
+  skeletons: readonly FunctionSkeleton[],
+  options: SimilaritySearchOptions = {},
+): readonly ExactCloneGroup[] {
+  const minNodes = options.minNodes ?? DEFAULT_MIN_NODES;
+  const allowSet = toAllowSet(options.allowlist);
+  const buckets = new Map<string, FunctionSkeleton[]>();
+  for (const s of skeletons) {
+    if (s.nodeCount < minNodes) continue;
+    let arr = buckets.get(s.exactKey);
+    if (arr === undefined) {
+      arr = [];
+      buckets.set(s.exactKey, arr);
+    }
+    arr.push(s);
+  }
+
+  const hasAllow = allowSet !== undefined && allowSet.size > 0;
+  const groups: ExactCloneGroup[] = [];
+  for (const [exactKey, bucket] of buckets.entries()) {
+    if (bucket.length < 2) continue;
+    bucket.sort((x, y) => compareCodePoints(x.file, y.file) || x.line - y.line);
+    const localGroups: FunctionSkeleton[][] = [];
+    for (const candidate of bucket) {
+      let attached = false;
+      for (const grp of localGroups) {
+        const anchor = grp[0]!;
+        if (!sameOrOverlapping(anchor, candidate) && !isClonePairAllowed(anchor, candidate, allowSet)) {
+          if (hasAllow && attached && grp.length > 1) continue;
+          grp.push(candidate);
+          attached = true;
+          if (!hasAllow) break;
+        }
+      }
+      if (!attached && hasAllow) {
+        for (const grp of localGroups) {
+          const peer = grp.slice(1).find((m) => !sameOrOverlapping(m, candidate) && !isClonePairAllowed(m, candidate, allowSet));
+          if (peer !== undefined) {
+            localGroups.push([peer, candidate]);
+            attached = true;
+            break;
+          }
+        }
+      }
+      if (!attached) localGroups.push([candidate]);
+    }
+    for (const members of localGroups) {
+      if (members.length >= 2) groups.push({ exactKey, members });
+    }
+  }
+
+  return groups.sort(
+    (x, y) =>
+      y.members[0]!.nodeCount - x.members[0]!.nodeCount ||
+      y.members.length - x.members.length ||
+      compareCodePoints(x.members[0]!.file, y.members[0]!.file) ||
+      x.members[0]!.line - y.members[0]!.line,
+  );
+}
+
+/**
  * Finds disjoint function pairs whose identifier-erased AST skeletons meet the
- * configured size-ratio and similarity thresholds (`O(N)` bucketed for exact clones).
+ * configured size-ratio and similarity thresholds (linear anchor pairs per exact-clone bucket,
+ * and size-bounded search for near-clones).
  */
 export function findSimilarFunctionPairs(
   skeletons: readonly FunctionSkeleton[],
@@ -202,24 +272,10 @@ export function findSimilarFunctionPairs(
   const pairs: SimilarFunctionPair[] = [];
 
   if (minSimilarity >= 1.0) {
-    const buckets = new Map<string, FunctionSkeleton[]>();
-    for (const s of filtered) {
-      let arr = buckets.get(s.exactKey);
-      if (arr === undefined) {
-        arr = [];
-        buckets.set(s.exactKey, arr);
-      }
-      arr.push(s);
-    }
-    for (const bucket of buckets.values()) {
-      if (bucket.length < 2) continue;
-      for (let i = 0; i < bucket.length; i++) {
-        const a = bucket[i]!;
-        for (let j = i + 1; j < bucket.length; j++) {
-          const b = bucket[j]!;
-          if (sameOrOverlapping(a, b) || isClonePairAllowed(a, b, allowSet)) continue;
-          pairs.push({ similarity: 1, a, b });
-        }
+    for (const group of findExactCloneGroups(skeletons, options)) {
+      const anchor = group.members[0]!;
+      for (let i = 1; i < group.members.length; i++) {
+        pairs.push({ similarity: 1, a: anchor, b: group.members[i]! });
       }
     }
     return sortSimilarPairs(pairs);

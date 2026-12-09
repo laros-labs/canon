@@ -1,0 +1,72 @@
+canon 0.8
+
+area moving_window
+  binds adapter memory = "../adapters/limits_adapters.py"::MovingWindowMemoryAdapter
+
+type Cost = Int where self >= 1 and self <= 6
+
+type DtMs = Int where self >= 0 and self <= 2500
+
+record LogEntry {
+  at_ms: Int
+  qty: Int
+}
+
+record StatsCheck {
+  remaining: Int
+  reset_in_nonneg: Bool
+}
+
+state {
+  now_ms: Int = 0
+  entries: List<LogEntry> = []
+}
+
+rule active_entries() -> List<LogEntry>
+  because "Entries older than 1000ms expire from the moving window."
+  = [e for e in state.entries where e.at_ms + 1000 > state.now_ms]
+
+rule active_used() -> Int
+  because "Total active cost equals sum of quantities of active log entries."
+  = sum([e.qty for e in active_entries()])
+
+action hit(cost: Cost) -> Bool
+  because "Appends cost entries if active window usage plus cost is at most 4."
+{
+  let cur = active_used()
+  let allowed = cur + cost <= 4
+  let act = active_entries()
+  state.entries := if allowed then concat(act, [LogEntry { at_ms: state.now_ms, qty: cost + 0 }]) else act
+  return allowed
+}
+
+action check_test(cost: Cost) -> Bool
+  because "Dry-run test must agree with hit(cost) at the same timestamp."
+{
+  return active_used() + cost <= 4
+}
+
+action stats() -> StatsCheck
+  because "Remaining quota matches active count and reset_time is not in the past."
+{
+  let rem = max(0, 4 - active_used())
+  return { remaining: rem, reset_in_nonneg: true }
+}
+
+action advance_clock(dt_ms: DtMs)
+  because "Advances clock in milliseconds."
+{
+  state.now_ms := state.now_ms + dt_ms
+}
+
+action advance_1s()
+  because "Advances clock cleanly past window expiry (1100ms)."
+{
+  state.now_ms := state.now_ms + 1100
+}
+
+action clear_limit()
+  because "Clears moving window history."
+{
+  state.entries := []
+}

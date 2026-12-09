@@ -13,6 +13,7 @@ import {
   type StepResultLike,
 } from '../../core/adapter-step.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
+import { remapBranchOutcome } from './concurrency-remap.ts';
 import type { AreaRunnerContext, LoadedBoundAdapter, SuiteRunSummary } from './runner-types.ts';
 import {
   adapterErrorToDiagnostic,
@@ -77,26 +78,6 @@ function isAbortErr(err: unknown): boolean {
   return err instanceof Error && (err.name === 'SpecExecutionAbortError' || isSpecChooseWitnessError(err));
 }
 
-function remapBranchValue(val: unknown, remap: ReadonlyMap<string, string>): unknown {
-  if (remap.size === 0) return val;
-  if (typeof val === 'string') return remap.get(val) ?? val;
-  if (Array.isArray(val)) return val.map((el) => remapBranchValue(el, remap));
-  if (val instanceof Map) {
-    const out = new Map<unknown, unknown>();
-    for (const [k, v] of val.entries()) out.set(remapBranchValue(k, remap), remapBranchValue(v, remap));
-    return out;
-  }
-  if (val !== null && typeof val === 'object') {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(val)) out[k] = remapBranchValue(v, remap);
-    for (const sym of Object.getOwnPropertySymbols(val)) {
-      (out as Record<symbol, unknown>)[sym] = (val as Record<symbol, unknown>)[sym];
-    }
-    return out;
-  }
-  return val;
-}
-
 function buildHandleRemap(
   observed: readonly { readonly handle: EntityHandle }[],
   createdQueue: readonly EntityHandle[],
@@ -131,7 +112,7 @@ async function tryLinearOrder(
   }
   if (!verifyCreatedHandlesOrder(firstBranch.observedCreated, stepA.createdQueue)) return false;
   const remapA = buildHandleRemap(firstBranch.observedCreated, stepA.createdQueue);
-  if (!oracle.canonEq(remapBranchValue(firstOut, remapA), stepA.outcome)) return false;
+  if (!oracle.canonEq(remapBranchOutcome(firstOut, ctx.area, firstCall.action, remapA), stepA.outcome)) return false;
   if (!oracle.canRunAction(stepA.nextState, secondCall)) return false;
 
   let stepB: StepResultLike;
@@ -143,7 +124,7 @@ async function tryLinearOrder(
   }
   if (!verifyCreatedHandlesOrder(secondBranch.observedCreated, stepB.createdQueue)) return false;
   const remapB = buildHandleRemap(secondBranch.observedCreated, stepB.createdQueue);
-  if (!oracle.canonEq(remapBranchValue(secondOut, remapB), stepB.outcome)) return false;
+  if (!oracle.canonEq(remapBranchOutcome(secondOut, ctx.area, secondCall.action, remapB), stepB.outcome)) return false;
 
   const table = baseHandles.clone();
   try {
@@ -217,7 +198,13 @@ function isPairSequentiallyFeasible(
       return false;
     }
   };
-  return tryOne(c1, c2) && tryOne(c2, c1);
+  return tryOne(c1, c2) || tryOne(c2, c1);
+}
+
+function callKey(call: ActionCallLike): string {
+  return JSON.stringify({ action: call.action, args: call.args ?? {} }, (_k, v) =>
+    typeof v === 'bigint' ? v.toString() : v,
+  );
 }
 
 function buildTrialPairs(
@@ -230,19 +217,49 @@ function buildTrialPairs(
   const { oracle } = ctx;
   if (!hasRunnableActionKind(oracle, allowEnv)) return [];
   const preStates = synthesizeReachableStates(oracle, maxStates, maxSteps, allowEnv, trialSeed);
-  const trials: TrialTuple[] = [];
+  const perState: TrialTuple[][] = [];
   for (let i = 0; i < preStates.length; i++) {
     const preState = preStates[i]!;
     const tpl = buildFullPoolTemplateState(preState, maxSteps);
-    const cands = safeSample(oracle.arbActionCall(tpl) as fc.Arbitrary<ActionCallLike>, 16, (trialSeed + 99 + i) | 0)
+    const rawCands = safeSample(oracle.arbActionCall(tpl) as fc.Arbitrary<ActionCallLike>, 16, (trialSeed + 99 + i) | 0)
       .filter((c) => (allowEnv || !(oracle.ACTION_META[c.action]?.isEnv === true)) && oracle.canRunAction(preState, c));
+    const cands: ActionCallLike[] = [];
+    const seenCalls = new Set<string>();
+    for (const c of rawCands) {
+      const k = callKey(c);
+      if (!seenCalls.has(k)) {
+        seenCalls.add(k);
+        cands.push(c);
+      }
+    }
     if (cands.length === 0) continue;
+    cands.sort((x, y) => Object.keys(y.args ?? {}).length - Object.keys(x.args ?? {}).length);
+    const seenPairs = new Set<string>();
+    const bucket: TrialTuple[] = [];
     for (let a = 0; a < Math.min(cands.length, 4); a++) {
       const c1 = cands[a]!;
       const c2 = cands[(a + 1) % cands.length]!;
-      if (isPairSequentiallyFeasible(oracle, preState, c1, c2)) trials.push({ preState, c1, c2 });
-      if (isPairSequentiallyFeasible(oracle, preState, c1, c1)) trials.push({ preState, c1, c2: c1 });
+      for (const [lhs, rhs] of [[c1, c2], [c1, c1]] as const) {
+        const pk = `${callKey(lhs)}\0${callKey(rhs)}`;
+        if (!seenPairs.has(pk) && isPairSequentiallyFeasible(oracle, preState, lhs, rhs)) {
+          seenPairs.add(pk);
+          bucket.push({ preState, c1: lhs, c2: rhs });
+        }
+      }
     }
+    if (bucket.length > 0) perState.push(bucket);
+  }
+  const trials: TrialTuple[] = [];
+  for (let idx = 0; ; idx++) {
+    let added = false;
+    for (const bucket of perState) {
+      const item = bucket[idx];
+      if (item !== undefined) {
+        trials.push(item);
+        added = true;
+      }
+    }
+    if (!added) break;
   }
   return trials;
 }
@@ -282,7 +299,23 @@ export async function runConcurrencyTests(
 
   const trialPool = buildTrialPairs(ctx, allowEnv, Math.max(4, Math.min(12, schedulerRuns)), maxSteps, trialSeed);
   if (trialPool.length === 0) {
-    return { diagnostics: [], testsRun: 0, crashes: [] };
+    return {
+      diagnostics: [
+        makeDiagnostic(
+          'W406',
+          area.file,
+          bound.endpoint.span,
+          `Concurrency verification for adapter "${bound.adapter.name}" exercised 0 trials: no sequentially feasible 2-way action pair was found.`,
+          {
+            area: area.areaName,
+            severity: 'warning',
+            hint: "Actions gated by 'requires' that disable follow-up calls cannot form a linearizable 2-way pair; use 'refuse' or conditional branches for contended states.",
+          },
+        ),
+      ],
+      testsRun: 0,
+      crashes: [],
+    };
   }
 
   const diagnostics: Diagnostic[] = [];

@@ -1,0 +1,77 @@
+---
+name: canon
+description: |
+  Write, check, format, bind, and verify `.canon` specifications and `.canon/task.canon` contracts with `@laros/canon`.
+  Use when authoring `.canon` files, implementing TypeScript or Python `SpecAdapter` bindings, running `canon check`/`test`, or working under `canon hook pre-tool`.
+license: MIT
+metadata:
+  version: "0.8.4"
+---
+
+# Working with Canon (`@laros/canon`)
+
+Canon specifies domain types, total decision grids, state transitions, and invariants in `.canon` files and checks live TypeScript and Python 3.12+ implementations against them.
+
+Offline single-file reference in any installed repo: `node_modules/@laros/canon/LLMS.md`.
+Hosted docs & LLM index: `https://docs.laros.systems/canon` · `https://docs.laros.systems/llms.txt`.
+
+## 1. Essential CLI Commands
+
+```bash
+npx @laros/canon check [--json] [--draft] [files...]      # Static types, Maranget grids, examples, boundaries & schemas
+npx @laros/canon test [--json] [--area <name>] [--concurrency] [--runs <n>] [--seed <n>]
+npx @laros/canon fmt [--check] [files...]                 # Canonical 2-space formatting & aligned grid columns
+npx @laros/canon diff [<base_ref>] [--json] [--strict]    # AST, grid_flips, and target code_surface diff
+npx @laros/canon task <init|status|context|verify|finish> # Scoped task contract workflow
+npx @laros/canon hook pre-tool [--format claude|antigravity]
+```
+
+## 2. `.canon` Syntax Rules & Common Traps
+
+Follow these rules closely — they eliminate almost every agent parse/check error:
+
+- **File header & casing (`E108`)**: Start files with `canon 0.8` and `area <file_stem>`. Types (`enum`, `lattice`, `record`, `type`, `atom`, `entity`, `subset`, `partition`) are `PascalCase`; areas, rules, grids, actions, fields, variants, and variables are `snake_case`.
+- **No semicolons between statements (`E101`)**: `action` and `example` bodies separate statements with newlines only. Semicolons appear *only* inside expression-level `let x = e1; e2`.
+- **Reserved words (`E104`)**: Never name enum variants or bindings `ok` or `refuse` (or any of the 114 reserved keywords); they *are* legal as record field names after `.` or before `:`.
+- **Rule bodies**: Expression rules use `= match x { | a => ... }` (2-space indent on `|` arms). Block rules `{ ... }` require `when cond => outcome` clauses.
+- **`example` statements (`E205`)**: `step` only invokes an `action` or `query`. Evaluate pure `rule` or `grid` functions directly inside `expect` or `let`:
+  - Good: `expect decide_refund(pro, good) == instant_refund`
+  - Bad: `step r = decide_refund(pro, good)`
+- **Action return state (`W230`)**: Field reads in `action` return expressions read pre-state unless wrapped in `next(...)` (`return next(state.total)`).
+- **Signed refined literals**: Negative literals like `-1` check directly against `Int where self >= -4` bounds.
+- **Avoid Cartesian `W415` blowups**: Do not stack unrelated quantified variables in one `law` (`for any a: A, b: B, c: C: ...`). Split independent checks into separate laws or dispatch over one scenario enum (`for any c: ScenarioCase: ...`). Disjoint products `> 256` and finite domains `> 1024` emit `W415`, and runtime evaluation joint-samples domains `> 1024`.
+- **Keep specs pure & discrete**: Keep floating-point math, byte crypto, regex/ICU engines, and IO behind `binds fn` or `SpecAdapter`.
+
+## 3. Binding Live Code (TypeScript & Python 3.12+)
+
+Header clauses inside `area <name>` (endpoints resolve relative to the `.canon` file):
+
+```text
+area billing
+  owns code "src/billing/"
+  owns enum BillingTier
+  binds schema BillingTier = "../src/billing/models.ts"::BillingTierSchema
+  binds fn calc_fee(cents: Int) -> Int = "../src/billing/fees.ts"::calcFee
+  binds adapter memory = "../tests/billing.adapter.ts"::billingAdapter
+```
+
+- **Codec precedence**: `binds ... with { ... }` > `area codec with { ... }` > `[codec]` in `canon.toml` (`field_case: "camel"`, `option: "undefined" | "null"`, `int: "number" | "bigint"`, `variants`, `fields`).
+- **Python strict wire decoding**: Set `[codec] int = "number"` when using JSON/Python `int`. The Python runner rejects `float`, `str`, and `bool` for `Int`, and checks union variant payload arity strictly.
+- **Handles (`E509` / `E510`)**:
+  - Unbound atoms in `init` default to their literal string (`"CommitSha#1"`).
+  - Actions creating instances must call `handles.created(kind, realId)` in exact creation order (`project` required when creating `2+` of one kind).
+  - In `hydrate`, bind every live local entity in `state.entities` with `handles.bind(h, realId)` (imported `reads` entities auto-bind if omitted).
+
+## 4. Working Inside a Locked Repo (`canon task`)
+
+When `.agents/hooks.json` or `.claude/settings.json` runs `canon hook pre-tool`:
+
+1. **Do not touch `specs/*.canon` or `canon.toml` unprompted** — edits without an active `.canon/task.canon` contract (or explicit user unlock) are blocked. Never pass `git commit --no-verify` / `-n` / `HUSKY=0`.
+2. **Start a scoped contract**:
+   ```bash
+   npx @laros/canon task init bugfix "Short description" --area <area> --draft
+   npx @laros/canon task init feature "Short description" --area <area> --allow-spec "+rule <area>" --allow-code "owns(<area>), tests/"
+   ```
+   Syntax reminder: `--allow-spec` uses `+rule area`, `+example area`, `area::symbol`, `+area::symbol`, or `area::area_header` (not `area::+rule`).
+3. **Reuse before writing new helpers**: Run `npx @laros/canon task context` first to inspect matching `.canon` callables and target exports (`E709` / `W515` check against duplicate reimplementations).
+4. **Verify & finish**: Replace the scaffold `repro` placeholder with a failing `base` example, implement the fix, run `npx @laros/canon task verify`, then `npx @laros/canon task finish` before committing.

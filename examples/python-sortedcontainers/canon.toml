@@ -1,0 +1,9 @@
+[project]
+target = "python"
+specs_dir = "specs"
+gen_dir = ".canon-gen"
+
+[verification]
+fc_runs = 200
+fc_max_steps = 30
+fc_seed = 42

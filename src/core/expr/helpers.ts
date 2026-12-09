@@ -83,6 +83,11 @@ export function pathKeyForExpr(expr: Expr): string | null {
 function synthUnambiguousProbe(expr: Expr, ctx: CheckContext): SemType | null {
   if (expr.kind === 'paren') return synthUnambiguousProbe(expr.inner, ctx);
   if (expr.kind === 'int') return { kind: 'int' };
+  if (expr.kind === 'unary' && expr.op === '-') {
+    let inner = expr.operand;
+    while (inner.kind === 'paren') inner = inner.inner;
+    if (inner.kind === 'int') return { kind: 'int' };
+  }
   if (expr.kind === 'string') return { kind: 'string' };
   if (expr.kind === 'bool') return { kind: 'bool' };
   if (expr.kind === 'unit') return { kind: 'unit' };

@@ -24,6 +24,7 @@ export interface AreaRunnerContext {
   readonly draft?: boolean;
   readonly selectedAdapterIds?: readonly string[];
   readonly boundAdapters: readonly LoadedBoundAdapter[];
+  readonly boundModuleCache?: Map<string, Record<string, unknown>>;
 }
 
 export interface SuiteRunSummary {

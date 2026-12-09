@@ -38,7 +38,9 @@
   "files": [
     "dist",
     "LICENSE",
-    "README.md"
+    "README.md",
+    "LLMS.md",
+    "skills/canon/SKILL.md"
   ],
   "bin": {
     "canon": "dist/cli/bin.js"

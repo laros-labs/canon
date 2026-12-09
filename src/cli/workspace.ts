@@ -1,4 +1,3 @@
-import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, posix as pathPosix, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -10,6 +9,14 @@ import {
   type SourceFileInput,
 } from '../core/index.ts';
 import { toPosixPath } from '../core/paths.ts';
+import {
+  listGitTreeBlobs,
+  readGitBlobsBatch,
+  runGit,
+  type GitTreeBlobEntry,
+} from './git-batch.ts';
+
+export { runGit };
 
 function toPosixRel(p: string): string {
   const clean = toPosixPath(p).replace(/\/+$/, '');
@@ -190,12 +197,6 @@ export function collectWorkspaceTsFiles(cwd: string, genDir: string): SourceFile
   return collectWorkspaceTargetFiles(cwd, genDir, 'ts');
 }
 
-export function runGit(cwd: string, args: readonly string[]): { ok: boolean; stdout: string; stderr: string } {
-  const proc = spawnSync('git', args, { cwd, encoding: 'utf8' });
-  if (proc.error) return { ok: false, stdout: '', stderr: proc.error.message };
-  return { ok: proc.status === 0, stdout: proc.stdout ?? '', stderr: (proc.stderr ?? '').trim() };
-}
-
 export function resolveGitTopLevel(cwd: string): string | null {
   const res = runGit(cwd, ['rev-parse', '--show-toplevel']);
   if (!res.ok) return null;
@@ -231,26 +232,34 @@ function fromRepoRelToCwd(cwd: string, repoRoot: string, repoRel: string): strin
 
 /**
  * Lists and reads `.canon` files at a git revision `<ref>` scoped to `specsDir`
- * even when invoked from a subdirectory or when `specsDir = "."`.
+ * via batched `git ls-tree` + `git cat-file --batch` even when invoked from a subdirectory
+ * or when `specsDir = "."`.
  */
 export function readGitCanonSpecs(
   cwd: string,
   ref: string,
   specsDir: string,
-): { readonly files: readonly SourceFileInput[] } {
+):
+  | { readonly ok: true; readonly files: readonly SourceFileInput[] }
+  | { readonly ok: false; readonly error: string; readonly files: readonly SourceFileInput[] } {
   const repoRoot = resolveGitTopLevel(cwd) ?? cwd;
-  const tree = runGit(repoRoot, ['ls-tree', '-r', '-z', '--name-only', ref]);
-  if (!tree.ok) return { files: [] };
-  const allPaths = tree.stdout.split('\0').filter((p) => p.length > 0 && p.endsWith('.canon'));
-  const cleanDir = toRepoRelativePrefix(cwd, repoRoot, toPosixRel(specsDir) || '.');
-  const selected = cleanDir !== '' ? allPaths.filter((p) => p.startsWith(`${cleanDir}/`)) : allPaths;
+  const tree = listGitTreeBlobs(repoRoot, ref);
+  if (!tree.ok) return { ok: false, error: tree.error, files: [] };
 
-  const files: SourceFileInput[] = [];
-  for (const repoRel of selected.sort()) {
-    const show = runGit(repoRoot, ['show', `${ref}:${repoRel}`]);
-    if (show.ok) files.push({ path: fromRepoRelToCwd(cwd, repoRoot, repoRel), content: show.stdout });
-  }
-  return { files };
+  const cleanDir = toRepoRelativePrefix(cwd, repoRoot, toPosixRel(specsDir) || '.');
+  const selected = tree.entries
+    .filter((e) => e.path.endsWith('.canon') && (cleanDir === '' || e.path.startsWith(`${cleanDir}/`)))
+    .sort((a, b) => a.path.localeCompare(b.path));
+  if (selected.length === 0) return { ok: true, files: [] };
+
+  const blobs = readGitBlobsBatch(repoRoot, selected);
+  if (!blobs.ok) return { ok: false, error: blobs.error, files: [] };
+
+  const files: SourceFileInput[] = selected.map((entry) => ({
+    path: fromRepoRelToCwd(cwd, repoRoot, entry.path),
+    content: blobs.byOid.get(entry.oid) ?? '',
+  }));
+  return { ok: true, files };
 }
 
 /**
@@ -262,11 +271,19 @@ export function readChangedTargetFiles(
   baseRef: string,
   genDir: string,
   targetId: string,
-): ChangedSourceFile[] {
+):
+  | { readonly ok: true; readonly files: readonly ChangedSourceFile[] }
+  | { readonly ok: false; readonly error: string; readonly files: readonly ChangedSourceFile[] } {
   const isPython = isPythonTargetId(targetId);
   const repoRoot = resolveGitTopLevel(cwd) ?? cwd;
   const diffRes = runGit(repoRoot, ['diff', '--name-only', '-z', baseRef]);
+  if (!diffRes.ok) {
+    return { ok: false, error: diffRes.stderr || `git diff failed for ref "${baseRef}".`, files: [] };
+  }
   const untrackedRes = runGit(repoRoot, ['ls-files', '--others', '--exclude-standard', '-z']);
+  if (!untrackedRes.ok) {
+    return { ok: false, error: untrackedRes.stderr || 'git ls-files failed.', files: [] };
+  }
 
   const repoPaths = new Set<string>();
   for (const raw of [diffRes.stdout, untrackedRes.stdout]) {
@@ -276,14 +293,38 @@ export function readChangedTargetFiles(
   }
 
   const skipPrefix = toRepoRelativePrefix(cwd, repoRoot, toPosixRel(genDir) || '.');
-  const changed: ChangedSourceFile[] = [];
+  const filteredPaths: { readonly repoRel: string; readonly wsRel: string }[] = [];
   for (const repoRel of [...repoPaths].sort()) {
     if (repoRel === '.canon' || repoRel.startsWith('.canon/')) continue;
     if (isPython && repoRel.split('/').some((seg) => PYTHON_SKIP_DIRS.has(seg))) continue;
     if (skipPrefix !== '' && (repoRel === skipPrefix || repoRel.startsWith(`${skipPrefix}/`))) continue;
     const wsRel = fromRepoRelToCwd(cwd, repoRoot, repoRel);
     if (wsRel === '.canon' || wsRel.startsWith('.canon/')) continue;
-    const baseShow = runGit(repoRoot, ['show', `${baseRef}:${repoRel}`]);
+    filteredPaths.push({ repoRel, wsRel });
+  }
+  if (filteredPaths.length === 0) return { ok: true, files: [] };
+
+  const baseBlobByPath = new Map<string, GitTreeBlobEntry>();
+  const baseContentsByOid = new Map<string, string>();
+  const tree = listGitTreeBlobs(repoRoot, baseRef);
+  if (!tree.ok) {
+    return { ok: false, error: tree.error, files: [] };
+  }
+  const wantedSet = new Set(filteredPaths.map((p) => p.repoRel));
+  const matchedEntries = tree.entries.filter((e) => wantedSet.has(e.path));
+  for (const e of matchedEntries) baseBlobByPath.set(e.path, e);
+  if (matchedEntries.length > 0) {
+    const blobs = readGitBlobsBatch(repoRoot, matchedEntries);
+    if (!blobs.ok) {
+      return { ok: false, error: blobs.error, files: [] };
+    }
+    for (const [oid, content] of blobs.byOid) baseContentsByOid.set(oid, content);
+  }
+
+  const changed: ChangedSourceFile[] = [];
+  for (const { repoRel, wsRel } of filteredPaths) {
+    const blobEntry = baseBlobByPath.get(repoRel);
+    const baseContent = blobEntry !== undefined ? baseContentsByOid.get(blobEntry.oid) : undefined;
     const abs = join(repoRoot, repoRel);
     let headContent: string | undefined;
     if (existsSync(abs)) {
@@ -295,17 +336,17 @@ export function readChangedTargetFiles(
     }
     changed.push({
       path: wsRel,
-      ...(baseShow.ok ? { baseContent: baseShow.stdout } : {}),
+      ...(baseContent !== undefined ? { baseContent } : {}),
       ...(headContent !== undefined ? { headContent } : {}),
     });
   }
-  return changed;
+  return { ok: true, files: changed };
 }
 
 /**
  * Collects changed `.ts`/`.tsx`/`.mts`/`.cts` files between `<baseRef>` and the working tree
  * (including untracked files) for structural code-surface analysis, supporting subdirectories.
  */
-export function readChangedTsFiles(cwd: string, baseRef: string, genDir: string): ChangedSourceFile[] {
+export function readChangedTsFiles(cwd: string, baseRef: string, genDir: string) {
   return readChangedTargetFiles(cwd, baseRef, genDir, 'ts');
 }
