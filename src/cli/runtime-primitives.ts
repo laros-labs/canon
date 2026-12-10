@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
 
 interface BunRuntimeLike {
-  readonly hash?: (input: string) => number | bigint;
+  readonly CryptoHasher?: new (alg: string) => {
+    update(input: string): { digest(enc: 'hex'): string };
+  };
   readonly Glob?: new (pattern: string) => {
     scanSync(opts: { readonly cwd: string; readonly onlyFiles?: boolean; readonly dot?: boolean }): Iterable<string>;
   };
@@ -17,15 +19,13 @@ export function isBunRuntime(): boolean {
 }
 
 /**
- * Computes a fast deterministic hex digest: uses native `Bun.hash` (Wyhash) on Bun,
- * falling back to Node `crypto.createHash('sha256')` on Node 22+.
+ * Computes a deterministic SHA-256 hex digest prefix that is bit-for-bit identical across
+ * Bun (`Bun.CryptoHasher`) and Node 22+ (`crypto.createHash('sha256')`).
  */
 export function fastHashHex(input: string, length = 16): string {
   const bun = getBunRuntime();
-  if (bun !== undefined && typeof bun.hash === 'function') {
-    const h = bun.hash(input);
-    const hex = typeof h === 'bigint' ? h.toString(16).padStart(16, '0') : h.toString(16).padStart(16, '0');
-    if (length <= hex.length) return hex.slice(0, length);
+  if (bun !== undefined && typeof bun.CryptoHasher === 'function') {
+    return new bun.CryptoHasher('sha256').update(input).digest('hex').slice(0, length);
   }
   return createHash('sha256').update(input).digest('hex').slice(0, length);
 }

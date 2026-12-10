@@ -8,30 +8,32 @@ import { oracleToWireValue, wireToOracleValue } from './adapter-codec-values.ts'
 
 export { oracleToWireValue, wireToOracleValue } from './adapter-codec-values.ts';
 
-function entityRecordType(area: AreaEnv, kind: string): SemType | undefined {
+function handleRecordType(area: AreaEnv, kind: string): SemType | undefined {
   const sem = area.types.get(kind)?.semType;
   if (sem === undefined) return undefined;
   const u = unwrapType(sem);
+  if (u.kind === 'atom') return { kind: 'record', fields: u.fields };
   if (u.kind !== 'entity') return undefined;
   const fields = new Map<string, SemType>();
   for (const [fn, ef] of u.fields) fields.set(fn, ef.type);
   return { kind: 'record', fields };
 }
 
-function marshalEntityMap(
-  entities: Readonly<Record<string, ReadonlyMap<EntityHandle, unknown>>>,
+function marshalHandleFieldMap(
+  pools: Readonly<Record<string, ReadonlyMap<EntityHandle, unknown>>>,
   area: AreaEnv,
   opts: CodecOptions,
   program: ProgramEnv,
+  prefix: 'entities' | 'atomFields',
 ): Readonly<Record<string, ReadonlyMap<EntityHandle, unknown>>> {
   const out: Record<string, ReadonlyMap<EntityHandle, unknown>> = {};
-  for (const [kind, pool] of Object.entries(entities)) {
-    const recType = entityRecordType(area, kind);
+  for (const [kind, pool] of Object.entries(pools)) {
+    const recType = handleRecordType(area, kind);
     const mapped = new Map<EntityHandle, unknown>();
     for (const [h, rec] of pool.entries()) {
       mapped.set(
         h,
-        recType !== undefined ? oracleToWireValue(rec, recType, opts, program, `entities.${kind}[${h}]`) : rec,
+        recType !== undefined ? oracleToWireValue(rec, recType, opts, program, `${prefix}.${kind}[${h}]`) : rec,
       );
     }
     out[kind] = mapped;
@@ -67,7 +69,10 @@ function marshalImported(
       const iv = impVal as OracleStateLike;
       out[impName] = {
         ...iv,
-        entities: marshalEntityMap(iv.entities ?? {}, impArea, opts, program),
+        ...(iv.atomFields !== undefined
+          ? { atomFields: marshalHandleFieldMap(iv.atomFields, impArea, opts, program, 'atomFields') }
+          : {}),
+        entities: marshalHandleFieldMap(iv.entities ?? {}, impArea, opts, program, 'entities'),
         state: marshalStateRecord(iv.state ?? {}, impArea, opts, program),
       };
     } else {
@@ -85,7 +90,10 @@ function marshalOracleState(
 ): OracleStateLike {
   return {
     ...world,
-    entities: marshalEntityMap(world.entities, area, opts, program),
+    ...(world.atomFields !== undefined
+      ? { atomFields: marshalHandleFieldMap(world.atomFields, area, opts, program, 'atomFields') }
+      : {}),
+    entities: marshalHandleFieldMap(world.entities, area, opts, program, 'entities'),
     state: marshalStateRecord(world.state, area, opts, program),
     ...(world.imported !== undefined ? { imported: marshalImported(world.imported, opts, program) } : {}),
   };
@@ -189,7 +197,7 @@ export function wrapAdapterWithCodec(
             const entitiesOut: Record<string, ReadonlyMap<EntityHandle, unknown>> = {};
             if (proj.entities !== null && typeof proj.entities === 'object') {
               for (const [kind, pool] of Object.entries(proj.entities as Record<string, unknown>)) {
-                const recType = entityRecordType(area, kind);
+                const recType = handleRecordType(area, kind);
                 const entries: readonly [string, unknown][] =
                   pool instanceof Map
                     ? [...pool.entries()]

@@ -46,6 +46,7 @@ try {
     'build',
     '--compile',
     '--aot',
+    '--aot-allow-code-from-disk',
     '--trim',
     '--no-compile-function-source',
     '--no-compile-autoload-dotenv',

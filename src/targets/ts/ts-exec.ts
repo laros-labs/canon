@@ -1,6 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -33,9 +32,13 @@ function isExecutableAvailable(cmd: string): boolean {
 /** Returns true when `canon test` should execute TypeScript tests in an isolated subprocess worker. */
 export function shouldUseTsSubprocessWorker(config: CanonConfig): boolean {
   if (process.env.CANON_TS_WORKER_ACTIVE === '1') return false;
-  if (isCompiledBunExecutable()) return true;
+  const tsCfg = resolveTsTargetConfig(config);
+  if (tsCfg.hasExplicitTestRunner) return true;
   if (process.env.CANON_TS_SUBPROCESS === '1') return true;
-  return resolveTsTargetConfig(config).hasExplicitTestRunner;
+  if (isCompiledBunExecutable()) {
+    return isExecutableAvailable('bun') || isExecutableAvailable('node');
+  }
+  return false;
 }
 
 function resolveWorkerRuntime(
@@ -73,16 +76,11 @@ function resolveWorkerRuntime(
   };
 }
 
-function resolveWorkerScriptPath(runtimeKind: 'bun' | 'node'): string | null {
+function resolveWorkerScriptPath(runtimeKind: 'bun' | 'node', privateRunDir: string): string | null {
   if (isCompiledBunExecutable()) {
     if (EMBEDDED_TS_WORKER === null) return null;
-    const hash = createHash('sha256').update(EMBEDDED_TS_WORKER).digest('hex').slice(0, 12);
-    const cacheDir = join(tmpdir(), `canon-ts-worker-${hash}`);
-    const workerPath = join(cacheDir, 'ts-worker.mjs');
-    if (!existsSync(workerPath)) {
-      mkdirSync(cacheDir, { recursive: true });
-      writeFileSync(workerPath, EMBEDDED_TS_WORKER, 'utf8');
-    }
+    const workerPath = join(privateRunDir, 'ts-worker.mjs');
+    writeFileSync(workerPath, EMBEDDED_TS_WORKER, { encoding: 'utf8', mode: 0o600 });
     return workerPath;
   }
 
@@ -119,40 +117,40 @@ export function executeTsAreasInSubprocess(params: TsSubprocessRunParams): TsWor
     };
   }
 
-  const scriptPath = resolveWorkerScriptPath(rt.kind);
-  if (scriptPath === null) {
-    return {
-      diagnostics: [],
-      testsRun: 0,
-      crashes: ['Failed to locate Canon TypeScript worker script (run `npm run build` or `bun run build:aot`).'],
-      resolvedW411ByArea: {},
-      concurrencyTrials: 0,
-      runtime: rt.kind,
-    };
-  }
-
   const tmpDir = mkdtempSync(join(tmpdir(), 'canon-ts-run-'));
   const payloadPath = join(tmpDir, 'payload.json');
   const resultPath = join(tmpDir, 'result.json');
 
-  const payload: TsWorkerPayload = {
-    specFiles: params.specFiles,
-    config: params.config,
-    tsconfig: resolveTsTargetConfig(params.config).tsconfig,
-    workspaceRoot: params.workspaceRoot,
-    outGenDir: params.outGenDir,
-    activeAreaNames: params.activeAreaNames,
-    selectedAdapters: params.selectedAdapters,
-    ...(params.cliRuns !== undefined ? { cliRuns: params.cliRuns } : {}),
-    ...(params.cliSeed !== undefined ? { cliSeed: params.cliSeed } : {}),
-    ...(params.draft ? { draft: true } : {}),
-    ...(params.concurrency ? { concurrency: true } : {}),
-    ...(params.strictImportsOnly ? { strictImportsOnly: true } : {}),
-    witnesses: params.witnesses,
-    resultPath,
-  };
-
   try {
+    const scriptPath = resolveWorkerScriptPath(rt.kind, tmpDir);
+    if (scriptPath === null) {
+      return {
+        diagnostics: [],
+        testsRun: 0,
+        crashes: ['Failed to locate Canon TypeScript worker script (run `npm run build` or `bun run build:aot`).'],
+        resolvedW411ByArea: {},
+        concurrencyTrials: 0,
+        runtime: rt.kind,
+      };
+    }
+
+    const payload: TsWorkerPayload = {
+      specFiles: params.specFiles,
+      config: params.config,
+      tsconfig: resolveTsTargetConfig(params.config).tsconfig,
+      workspaceRoot: params.workspaceRoot,
+      outGenDir: params.outGenDir,
+      activeAreaNames: params.activeAreaNames,
+      selectedAdapters: params.selectedAdapters,
+      ...(params.cliRuns !== undefined ? { cliRuns: params.cliRuns } : {}),
+      ...(params.cliSeed !== undefined ? { cliSeed: params.cliSeed } : {}),
+      ...(params.draft ? { draft: true } : {}),
+      ...(params.concurrency ? { concurrency: true } : {}),
+      ...(params.strictImportsOnly ? { strictImportsOnly: true } : {}),
+      witnesses: params.witnesses,
+      resultPath,
+    };
+
     writeFileSync(payloadPath, JSON.stringify(payload), 'utf8');
     const spawnArgs =
       rt.kind === 'node' && scriptPath.endsWith('.ts')

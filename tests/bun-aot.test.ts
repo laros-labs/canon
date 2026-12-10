@@ -221,6 +221,34 @@ describe('Standalone Bun Compiled / AOT Executable', () => {
       expect(tsTest.status).toBe(0);
       expect(tsTest.stdout).toContain('canon test: 1 area(s)');
 
+      // P2: Standalone zero-PATH execution falls back in-process without requiring Bun or Node on PATH
+      const zeroPathTest = spawnSync(binPath, ['test', '--runs', '5'], {
+        cwd: wsTs,
+        env: { PATH: '' },
+        encoding: 'utf8',
+      });
+      if (zeroPathTest.status !== 0) {
+        throw new Error(`zeroPathTest failed (${zeroPathTest.status}):\nstdout: ${zeroPathTest.stdout}\nstderr: ${zeroPathTest.stderr}`);
+      }
+      expect(zeroPathTest.status).toBe(0);
+      expect(zeroPathTest.stdout).toContain('canon test: 1 area(s)');
+
+      // P1: Custom local --emitter plugin still loads cleanly in AOT binary
+      writeFileSync(
+        join(wsTs, 'custom-emitter.mjs'),
+        `export default { id: 'custom-aot', emitArea({ area }) { return [{ path: area.areaName + '.txt', content: 'ok\\n' }]; } };\n`,
+        'utf8',
+      );
+      const customEmit = spawnSync(binPath, ['codegen', '--emitter', './custom-emitter.mjs', '--target', 'custom-aot'], {
+        cwd: wsTs,
+        encoding: 'utf8',
+      });
+      if (customEmit.status !== 0) {
+        throw new Error(`customEmit failed (${customEmit.status}):\nstdout: ${customEmit.stdout}\nstderr: ${customEmit.stderr}`);
+      }
+      expect(customEmit.status).toBe(0);
+      expect(readFileSync(join(wsTs, '.canon-gen/counter.txt'), 'utf8')).toBe('ok\n');
+
       // Zero-node_modules Python workspace (when Python 3.12+ + hypothesis is installed)
       const pyBin = detectPythonWithHypothesis();
       if (pyBin !== null) {

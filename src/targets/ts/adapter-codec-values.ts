@@ -91,14 +91,17 @@ export function oracleToWireValue(
     case 'subset':
       return typeof val === 'string' ? resolveWireMemberName(val, opts) : val;
     case 'option': {
+      const boxed = needsBoxedOption(u.elem);
       if (isOracleNone(val, u)) {
+        if (boxed) return { tag: 'none' };
         return opts.option === 'undefined' || opts.option === 'omit' ? undefined : null;
       }
       const inner =
-        needsBoxedOption(u.elem) && typeof val === 'object' && val !== null && 'tag' in val
+        boxed && typeof val === 'object' && val !== null && 'tag' in val
           ? (val as unknown as { readonly value: unknown }).value
           : val;
-      return oracleToWireValue(inner, u.elem, opts, program, label);
+      const encoded = oracleToWireValue(inner, u.elem, opts, program, label);
+      return boxed ? { tag: 'some', value: encoded } : encoded;
     }
     case 'result': {
       if (val === null || typeof val !== 'object') return val;

@@ -1,9 +1,11 @@
 import { describe, expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { format, parse } from '../src/core/index.ts';
+import { resolveWorkspaceLockRoot } from '../src/cli/lockdir-node.ts';
 
 const ROOT = join(import.meta.dir, '..');
 const BIN = join(ROOT, 'src/cli/bin.ts');
@@ -242,6 +244,123 @@ action add_item(payload: ItemPayload) -> AddOutcome
       expect(badRes.status).toBe(1);
       const diags = JSON.parse(badRes.stdout) as { code: string; message: string }[];
       expect(diags.some((d) => d.code === 'E506' && d.message.includes('safe integer'))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('review regressions: lockdir SHA-256 parity, unsafe bound fn integer rejection, boxed Option<Option<Int>>, and atomFields codec', () => {
+    // 1. P2: Bun and Node derive the exact same SHA-256 workspace lock key
+    const ws = '/tmp/canon-lock-parity-sample';
+    const expectedHash = createHash('sha256').update(resolve(ws)).digest('hex').slice(0, 16);
+    expect(resolveWorkspaceLockRoot(ws, '/tmp')).toBe(join('/tmp', `canon-locks-${expectedHash}`));
+
+    const dir = mkdtempSync(join(tmpdir(), 'canon-ts-codec-reg-'));
+    try {
+      mkdirSync(join(dir, 'specs'), { recursive: true });
+      mkdirSync(join(dir, 'src'), { recursive: true });
+      writeFileSync(
+        join(dir, 'canon.toml'),
+        `[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n[verification]\nfc_runs = 15\nfc_max_steps = 6\n`,
+        'utf8',
+      );
+      writeFileSync(
+        join(dir, 'tsconfig.json'),
+        '{"compilerOptions":{"target":"ES2022","module":"ESNext","moduleResolution":"bundler","strict":true}}\n',
+        'utf8',
+      );
+
+      // 2. P2: Bound fn returning unsafe rounded number 9007199254740993n fails live example
+      writeFileSync(
+        join(dir, 'src/unsafe.ts'),
+        `export function badUnsafe(): number { return Number(9007199254740993n); }\n`,
+        'utf8',
+      );
+      writeFileSync(
+        join(dir, 'specs/unsafe_fn.canon'),
+        `canon 0.8\narea unsafe_fn\n  binds fn bad_unsafe() -> Int = "../src/unsafe.ts"::badUnsafe\nexample "rejects unsafe int" because "Must reject rounded unsafe integer." {\n  expect bad_unsafe() == 9007199254740992\n}\n`,
+        'utf8',
+      );
+      const unsafeRes = runCanon(dir, ['test', '--area', 'unsafe_fn', '--json']);
+      expect(unsafeRes.status).toBe(1);
+      const unsafeDiags = JSON.parse(unsafeRes.stdout) as { code: string; message: string }[];
+      expect(unsafeDiags.some((d) => d.message.includes('safe integer'))).toBe(true);
+
+      // 3 & 4. P2: Boxed Option<Option<Int>> distinguishes none vs some(none) AND hydrate marshals atomFields
+      writeFileSync(
+        join(dir, 'src/nested.ts'),
+        `export const nestedAdapter = {
+  name: 'nested_ad',
+  async init() {
+    return { last: 0 };
+  },
+  async hydrate(world: { atomFields?: { Tag?: Map<string, { weight: number }> }; state: { last: number } }) {
+    for (const [, row] of world.atomFields?.Tag?.entries() ?? []) {
+      if (typeof row.weight !== 'number') {
+        throw new Error('Expected atomField weight to be JS number, got ' + typeof row.weight);
+      }
+    }
+    return { last: world.state.last };
+  },
+  async step(
+    d: { last: number },
+    call: { action: 'classify'; args: { x: { tag: 'none' } | { tag: 'some'; value: number | null } } },
+  ) {
+    const x = call.args.x;
+    if (x === null || typeof x !== 'object' || !('tag' in x)) {
+      throw new Error('Expected boxed Option<Option<Int>> tag object');
+    }
+    const code = x.tag === 'none' ? 0 : x.value === null ? 1 : 2;
+    d.last = code;
+    return { action: 'classify', result: code };
+  },
+  async project(d: { last: number }) {
+    return { entities: {}, state: { last: d.last } };
+  },
+};
+`,
+        'utf8',
+      );
+      writeFileSync(
+        join(dir, 'specs/nested_opt.canon'),
+        `canon 0.8
+
+area nested_opt
+  binds adapter nested_ad = "../src/nested.ts"::nestedAdapter
+
+atom Tag bound 2 {
+  weight: Int
+}
+
+state {
+  last: Int = 0
+}
+
+action classify(x: Option<Option<Int>>) -> Int
+  because "Distinguishes none (0), some(none) (1), and some(some(v)) (2)."
+{
+  let code = match x {
+    | none => 0
+    | some(none) => 1
+    | some(some(_)) => 2
+  }
+  state.last := code
+  return code
+}
+
+law last_bounded [any]
+  because "Triggers hydrate with atomFields."
+{
+  state.last >= 0 or state.last < 0
+}
+`,
+        'utf8',
+      );
+      const nestedRes = runCanon(dir, ['test', '--area', 'nested_opt', '--json']);
+      if (nestedRes.status !== 0) {
+        throw new Error(`nested_opt failed (${nestedRes.status}):\nstdout: ${nestedRes.stdout}\nstderr: ${nestedRes.stderr}`);
+      }
+      expect(nestedRes.status).toBe(0);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
