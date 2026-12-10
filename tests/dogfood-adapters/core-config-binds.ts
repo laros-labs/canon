@@ -170,6 +170,11 @@ record Item { item_id: String }
         astOpts?.variants?.ok_tag?.tag === 'ok';
       return ok ? 'config_ok' : 'config_error';
     }
+    case 'unsupported_version_and_secrets': {
+      const badVer = expectThrowsConfigError('[project]\nspec_version = "0.6"\n');
+      const badSec = expectThrowsConfigError('[hygiene]\nscan_secrets = true\n');
+      return badVer && badSec ? 'config_error' : 'config_ok';
+    }
     default:
       throw new Error(`Unknown ConfigCase "${c}"`);
   }

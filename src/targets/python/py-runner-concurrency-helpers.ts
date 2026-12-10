@@ -293,14 +293,14 @@ def _build_concurrency_trials(om, ad: _AdapterProxy, allow_env: bool, max_states
         cands.sort(key=lambda c: -len(_extract_dict(_get(c, "args", default={}))))
         seen_pairs = set()
         bucket: list = []
-        for a in range(min(len(cands), 4)):
+        for a in range(min(len(cands), 6)):
             c1 = cands[a]
-            c2 = cands[(a + 1) % len(cands)]
-            for lhs, rhs in ((c1, c2), (c1, c1)):
-                pk = (_call_sig(lhs), _call_sig(rhs))
-                if pk not in seen_pairs and _is_pair_sequentially_feasible(om, pre_state, lhs, rhs):
+            for b in range(a, min(len(cands), 6)):
+                c2 = cands[b]
+                pk = (_call_sig(c1), _call_sig(c2))
+                if pk not in seen_pairs and _is_pair_sequentially_feasible(om, pre_state, c1, c2):
                     seen_pairs.add(pk)
-                    bucket.append((pre_state, lhs, rhs))
+                    bucket.append((pre_state, c1, c2))
         if bucket:
             per_state.append(bucket)
     trials: list = []

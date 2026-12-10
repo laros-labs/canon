@@ -130,7 +130,7 @@ export async function loadTargetPlugin(
       return {
         ok: false,
         error:
-          'Target analysis requires "typescript" to be installed (npm install -D typescript).',
+          'Target analysis requires "typescript" to be installed (bun add -d typescript or npm install -D typescript).',
       };
     }
     if (code === 'ERR_MODULE_NOT_FOUND') {

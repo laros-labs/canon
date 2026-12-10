@@ -1,7 +1,11 @@
 node_modules/
 dist/
+build/
 .canon-gen/
 .canon/cache/
 .canon/task.canon
 *.tsbuildinfo
 *.tgz
+__pycache__/
+*.py[cod]
+examples/*/gen/

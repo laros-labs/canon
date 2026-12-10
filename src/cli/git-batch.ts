@@ -1,4 +1,11 @@
 import { spawnSync } from 'node:child_process';
+import { parseCanonConfig, type CanonConfig } from '../core/index.ts';
+
+export interface GitStatusChange {
+  readonly status: string;
+  readonly oldRepoRel?: string;
+  readonly repoRel: string;
+}
 
 export interface GitTreeBlobEntry {
   readonly path: string;
@@ -102,4 +109,45 @@ export function readGitBlobsBatch(
     }
   }
   return { ok: true, byOid };
+}
+
+/** Parses `git diff --name-status -M -z` output, preserving both endpoints for renames (`R*`) and copies (`C*`). */
+export function parseGitNameStatusZ(raw: string): GitStatusChange[] {
+  const parts = raw.split('\0');
+  const out: GitStatusChange[] = [];
+  for (let i = 0; i < parts.length;) {
+    const st = parts[i++] ?? '';
+    if (st.length === 0) continue;
+    if (st.startsWith('R') || st.startsWith('C')) {
+      const oldRepoRel = parts[i++] ?? '';
+      const repoRel = parts[i++] ?? '';
+      if (repoRel.length > 0) {
+        out.push({ status: st, ...(oldRepoRel.length > 0 ? { oldRepoRel } : {}), repoRel });
+      }
+    } else {
+      const repoRel = parts[i++] ?? '';
+      if (repoRel.length > 0) out.push({ status: st, repoRel });
+    }
+  }
+  return out;
+}
+
+/** Reads `<configFileName>` from git revision `<ref>` when present, or returns `fallbackConfig`. */
+export function readGitCanonConfig(
+  repoRoot: string,
+  repoRelConfig: string,
+  ref: string,
+  fallbackConfig: CanonConfig,
+): { readonly ok: true; readonly config: CanonConfig } | { readonly ok: false; readonly error: string } {
+  const tree = runGit(repoRoot, ['ls-tree', '-z', '--name-only', ref, repoRelConfig]);
+  if (!tree.ok) return { ok: false, error: `Failed to inspect git ref "${ref}": ${tree.stderr}` };
+  if (tree.stdout.trim().length === 0) return { ok: true, config: fallbackConfig };
+  const show = runGit(repoRoot, ['show', `${ref}:${repoRelConfig}`]);
+  if (!show.ok) return { ok: false, error: `Failed to read "${repoRelConfig}" at "${ref}": ${show.stderr}` };
+  try {
+    return { ok: true, config: parseCanonConfig(show.stdout) };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { ok: false, error: `Invalid "${repoRelConfig}" at "${ref}": ${msg}` };
+  }
 }

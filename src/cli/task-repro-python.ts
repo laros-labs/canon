@@ -2,10 +2,10 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  buildCanonicalTraceFromExample, checkProgram, collectBoundSchemaTargets, collectCalledBindsFnEndpointKeys,
-  collectExampleEvaluatedValues, exampleUsesBoundSchema, exampleUsesExternalBindsFn, extractRawCodecOpts, getOrLowerArea, makeDiagnostic,
+  buildCanonicalTraceFromExample, collectBoundSchemaTargets, collectCalledBindsFnEndpointKeys,
+  collectExampleEvaluatedValues, evaluateTransplantedBaseRepro, exampleUsesBoundSchema, exampleUsesExternalBindsFn, extractRawCodecOpts, getOrLowerArea, makeDiagnostic,
   mergeCodecOptions, parseAstCodecOpts, resolveFieldOptionMode, resolveWireFieldName, resolveWireMemberName,
-  transplantHeadExampleIntoBase, unwrapType, verifySingleExample,
+  unwrapType, verifySingleExample,
   type AreaEnv, type BoundSchemaTarget, type CanonConfig, type CanonValue, type CodecOptions,
   type Diagnostic, type ExampleDecl, type IrArea, type IrExample, type ProgramEnv, type SemType,
   type SourceFileInput, type TaskContractFile,
@@ -25,6 +25,7 @@ export type PythonReproParams =
       readonly contract: TaskContractFile;
       readonly headProgram: ProgramEnv;
       readonly baseProgram: ProgramEnv;
+      readonly baseDiagnostics?: readonly Diagnostic[];
       readonly config: CanonConfig;
       readonly workspaceRoot: string;
       readonly repoRoot: string;
@@ -137,7 +138,7 @@ function collectExampleSchemaTargets(irEx: IrExample, program: ProgramEnv, fallb
 async function runPyBindsCheck(
   irEx: IrExample, irArea: IrArea, area: AreaEnv, program: ProgramEnv, config: CanonConfig,
   wsRoot: string, pyBin: string, checkSchemas: boolean, draft?: boolean, fallbackProgram?: ProgramEnv,
-): Promise<{ readonly ok: boolean; readonly msg: string; readonly resolvedW411: readonly string[] }> {
+): Promise<{ readonly ok: boolean; readonly crashesOrImportErr?: boolean; readonly msg: string; readonly resolvedW411: readonly string[] }> {
   return withTempPyDir(async (tmpDir) => {
     if (exampleUsesExternalBindsFn(irEx, irArea, program)) {
       const { oracleCode, oracleFileName } = emitAllPythonOracles(program, area.areaName, tmpDir);
@@ -150,7 +151,8 @@ async function runPyBindsCheck(
       const extraSchemaClauses = schemaTargets.filter((t) => !area.header.clauses.includes(t.clause)).map((t) => ({ ownerArea: t.ownerArea, clause: t.clause }));
       const onlySchemaNames = schemaTargets.map((t) => t.typeName);
       const res = await runPythonAreaTests({ area, program, config, workspaceRoot: wsRoot, outGenDir: tmpDir, oracleCode, oracleFileName, reproMode: 'binds-example-only', onlyExampleName: irEx.name, onlySchemaNames, ...(extraSchemaClauses.length > 0 ? { extraSchemaClauses } : {}), draft, pythonBinOverride: pyBin });
-      return { ok: res.crashes.length === 0 && !res.diagnostics.some((d) => d.severity === 'error'), msg: res.crashes[0] ?? res.diagnostics.map((d) => d.message).join('; '), resolvedW411: res.resolvedW411Examples };
+      const badLoad = res.crashes.length > 0 || res.diagnostics.some((d) => d.code === 'E501');
+      return { ok: !badLoad && !res.diagnostics.some((d) => d.severity === 'error'), ...(badLoad ? { crashesOrImportErr: true } : {}), msg: res.crashes[0] ?? res.diagnostics.map((d) => d.message).join('; '), resolvedW411: res.resolvedW411Examples };
     }
     const exDiags: Diagnostic[] = [];
     const specRes = verifySingleExample(irEx, irArea, area, program, exDiags, undefined, { draft });
@@ -162,7 +164,8 @@ async function runPyBindsCheck(
       const targetArea = b.extraClauses.length > 0 ? { ...b.area, header: { ...b.area.header, clauses: [...b.area.header.clauses, ...b.extraClauses] } } : b.area;
       const { oracleCode, oracleFileName } = emitAllPythonOracles(program, b.area.areaName, tmpDir);
       const res = await runPythonAreaTests({ area: targetArea, program, config, workspaceRoot: wsRoot, outGenDir: tmpDir, oracleCode, oracleFileName, reproMode: 'binds-example-only', onlyExampleName: '__none__', onlySchemaNames: Object.keys(b.bySchema), customWireSamplesBySchema: b.bySchema, draft, pythonBinOverride: pyBin });
-      if (res.crashes.length > 0 || res.diagnostics.some((d) => d.severity === 'error')) return { ok: false, msg: res.crashes[0] ?? res.diagnostics.map((d) => d.message).join('; '), resolvedW411: [] };
+      if (res.crashes.length > 0 || res.diagnostics.some((d) => d.code === 'E501')) return { ok: false, crashesOrImportErr: true, msg: res.crashes[0] ?? res.diagnostics.map((d) => d.message).join('; '), resolvedW411: [] };
+      if (res.diagnostics.some((d) => d.severity === 'error')) return { ok: false, msg: res.diagnostics.map((d) => d.message).join('; '), resolvedW411: [] };
     }
     return { ok: true, msg: '', resolvedW411: [] };
   });
@@ -195,9 +198,25 @@ export async function verifyPythonReproEntries(params: PythonReproParams): Promi
         const wt = ensureCachedBaseWorktree(workspaceRoot, repoRoot, baseSha);
         if (!wt.ok) { diags.push(makeDiagnostic('E703', taskFile, entry.span, wt.error, { area: entry.area })); return; }
         const baseArea = params.baseProgram.areas.get(entry.area);
-        if (baseArea === undefined || !baseArea.header.clauses.some((c) => c.kind === 'binds_adapter' && c.name.name === adapterId)) return;
+        if (baseArea === undefined) {
+          const baseErrs = (params.baseDiagnostics ?? []).filter((d) => d.severity === 'error' && !d.code.startsWith('E4'));
+          if (baseErrs.length > 0) {
+            diags.push(makeDiagnostic('E703', taskFile, entry.span, `Baseline spec error at "${baseSha.slice(0, 7)}" prevents evaluating repro ${entry.area}::"${entry.exampleName}": ${baseErrs.map((d) => d.message).join('; ')}`, { area: entry.area }));
+          }
+          return;
+        }
+        if (!baseArea.header.clauses.some((c) => c.kind === 'binds_adapter' && c.name.name === adapterId)) return;
         const baseRes = await runPythonAreaTests({ area: headArea, program: headProgram, config, workspaceRoot: wt.baseWorkspaceRoot, outGenDir: tmpOutDir, oracleCode, oracleFileName, adapterClauseOverrideArea: baseArea, reproMode: 'witness-only', selectedAdapterIds: [adapterId], witnesses: [{ path: entry.exampleName, trace: built.trace }], draft, pythonBinOverride: pyBin });
-        if (baseRes.crashes.length === 0 && !baseRes.diagnostics.some((d) => d.severity === 'error')) diags.push(makeDiagnostic('E707', taskFile, entry.span, `Repro example ${entry.area}::"${entry.exampleName}" already passes on base adapter "${adapterId}" (${baseSha.slice(0, 7)}).`, { area: entry.area }));
+        if (baseRes.crashes.length > 0) {
+          diags.push(makeDiagnostic('E703', taskFile, entry.span, `Baseline Python adapter "${adapterId}" crashed at base (${baseSha.slice(0, 7)}) for repro "${entry.exampleName}": ${baseRes.crashes[0]}`, { area: entry.area }));
+          return;
+        }
+        if (baseRes.diagnostics.some((d) => d.code === 'E501')) {
+          const msg = baseRes.diagnostics.filter((d) => d.code === 'E501').map((d) => d.message).join('; ');
+          diags.push(makeDiagnostic('E703', taskFile, entry.span, `Baseline Python adapter "${adapterId}" failed to load at base (${baseSha.slice(0, 7)}) for repro "${entry.exampleName}": ${msg}`, { area: entry.area }));
+          return;
+        }
+        if (!baseRes.diagnostics.some((d) => d.severity === 'error')) diags.push(makeDiagnostic('E707', taskFile, entry.span, `Repro example ${entry.area}::"${entry.exampleName}" already passes on base adapter "${adapterId}" (${baseSha.slice(0, 7)}).`, { area: entry.area }));
       });
     }
     return diags;
@@ -222,15 +241,17 @@ export async function verifyPythonReproEntries(params: PythonReproParams): Promi
     }
     const wt = ensureCachedBaseWorktree(workspaceRoot, repoRoot, baseSha);
     if (!wt.ok) { diags.push(makeDiagnostic('E703', taskFile, entry.span, wt.error, { area: entry.area })); continue; }
-    const tx = transplantHeadExampleIntoBase(entry.area, entry.exampleName, headArea, exAst, params.baseSpecFiles);
-    if (!tx.transplanted) continue;
-    const baseChecked = checkProgram(tx.inputs, { draft });
-    if (baseChecked.diagnostics.some((d) => d.severity === 'error' && (d.area === entry.area || d.file === tx.targetFile))) continue;
-    const baseArea = baseChecked.program.areas.get(entry.area);
-    const baseIr = baseArea !== undefined ? getOrLowerArea(baseArea, baseChecked.program) : undefined;
-    const baseIrEx = baseIr?.examples.find((e) => e.name === entry.exampleName);
-    if (baseArea === undefined || baseIr === undefined || baseIrEx === undefined) continue;
-    const baseRes = await runPyBindsCheck(baseIrEx, baseIr, baseArea, baseChecked.program, config, wt.baseWorkspaceRoot, pyBin, usesBoundSchema || exampleUsesBoundSchema(baseIrEx, baseArea, baseChecked.program, headProgram), draft, headProgram);
+    const baseEval = evaluateTransplantedBaseRepro({
+      entry, headArea, headExampleAst: exAst, baseSpecFiles: params.baseSpecFiles, baseSha, taskFile, draft,
+    });
+    if (baseEval.kind === 'baseline_error') { diags.push(baseEval.diagnostic); continue; }
+    if (baseEval.kind === 'example_static_fail') continue;
+    const { program: baseProg, area: baseArea, irArea: baseIr, irEx: baseIrEx } = baseEval;
+    const baseRes = await runPyBindsCheck(baseIrEx, baseIr, baseArea, baseProg, config, wt.baseWorkspaceRoot, pyBin, usesBoundSchema || exampleUsesBoundSchema(baseIrEx, baseArea, baseProg, headProgram), draft, headProgram);
+    if (baseRes.crashesOrImportErr) {
+      diags.push(makeDiagnostic('E703', taskFile, entry.span, `Baseline Python bindings failed at base (${baseSha.slice(0, 7)}) for repro ${entry.area}::"${entry.exampleName}": ${baseRes.msg}`, { area: entry.area }));
+      continue;
+    }
     if (baseRes.ok) diags.push(makeDiagnostic('E707', taskFile, entry.span, `Repro example ${entry.area}::"${entry.exampleName}" already passes on base (${baseSha.slice(0, 7)}).`, { area: entry.area }));
   }
 

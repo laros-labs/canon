@@ -26,15 +26,15 @@ action increment(delta: Step) -> Int
 }
 ```
 
-Implement the adapter in `tests/counter.adapter.ts` using ordinary JavaScript `number` values:
+Implement the adapter in `tests/counter.adapter.ts` (TypeScript `SpecAdapter` models exchange spec `Int` values as `bigint` to preserve exact arithmetic precision across 64-bit values, while converting to ordinary `number`s inside the driver):
 
 ```ts
 import type { SpecAdapter } from '@laros/canon';
 
 type Driver = { count: number };
-type CounterState = { atoms: unknown; entities: unknown; state: { count: number } };
-type Call = { action: 'increment'; args: { delta: number } };
-type Outcome = { action: 'increment'; result: number };
+type CounterState = { atoms: unknown; entities: unknown; state: { count: bigint } };
+type Call = { action: 'increment'; args: { delta: bigint } };
+type Outcome = { action: 'increment'; result: bigint };
 
 export const counterAdapter: SpecAdapter<Driver, CounterState, Call, Outcome> = {
   name: 'memory',
@@ -42,26 +42,25 @@ export const counterAdapter: SpecAdapter<Driver, CounterState, Call, Outcome> = 
     return { count: 0 };
   },
   async step(driver, call) {
-    driver.count += call.args.delta;
-    return { action: 'increment', result: driver.count };
+    driver.count += Number(call.args.delta);
+    return { action: 'increment', result: BigInt(driver.count) };
   },
   async project(driver) {
-    return { entities: {}, state: { count: driver.count } };
+    return { entities: {}, state: { count: BigInt(driver.count) } };
   },
 };
 ```
 
-Configure `canon.toml` at the project root (`int = "number"` maps Canon `Int` to safe JS `number`s; omit it if you want the default `bigint`):
+Configure `canon.toml` at the project root:
 
 ```toml
 [project]
 target = "typescript"
 specs_dir = "specs"
 gen_dir = "tests/.canon-gen"
-
-[codec]
-int = "number"
 ```
+
+*(Need `number` wire values on `binds fn`, `binds schema`, or Python `SpecAdapter`? Set `int = "number"` under `[codec]` in `canon.toml` or per binding `with { int: "number" }`.)*
 
 Run `canon test --area counter`. Canon generates an oracle for `counter`, drives `init`, `step`, and `project` with randomized `Step` inputs, and verifies that every returned count and projected state matches the spec. If `step` forgets to add `call.args.delta`, Canon shrinks the failing sequence to a single call:
 
@@ -91,7 +90,7 @@ An action outcome has an `action` name and either a `result` on success or an `e
 
 `InitHandles` exposes `bind(handle, realId)`, `toReal(handle)`, and `toSpec(kind, realId)` so `init` and `hydrate` can register existing atoms and entities. `StepHandles` adds `created(kind, realId)` and `chose(varName, realValue)` so optimistic allocations and `choose` witness choices match the oracle. Read-only `query` and `project` calls receive `QueryHandles` (`toReal` and `toSpec`), and adapters that handle `env action` transitions set `supportsEnvActions: true`.
 
-In TypeScript workspaces that run unused-export checks such as `knip`, `canon test` writes `<gen_dir>/canon-binds.gen.ts` referencing every bound export. Under Node.js 22+, bound TypeScript modules are transpiled in-process while preserving `import.meta.dirname` and `import.meta.filename`.
+In TypeScript workspaces that run unused-export checks such as `knip`, `canon test` writes `<gen_dir>/canon-binds.gen.ts` referencing every bound export. Under Bun, bound TypeScript modules load natively; under Node.js 22+, they are transpiled in-process while preserving `import.meta.url`, `import.meta.dirname`, and `import.meta.filename`.
 
 ### Python 3.12+ (`SpecAdapter` Protocol)
 

@@ -1,5 +1,6 @@
-import { writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { accessSync, constants, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import {
   format,
   formatTaskContract,
@@ -89,11 +90,33 @@ export function runFmt(args: readonly string[]): number {
     return unformatted.length > 0 ? 1 : 0;
   }
 
-  // Phase 2: All files validated cleanly — commit writes.
+  // Phase 2: All files validated cleanly — replace each changed file atomically via temp file + rename.
+  const modifiedFiles: string[] = [];
   for (const w of pendingWrites) {
-    if (w.changed) {
-      writeFileSync(w.diskPath, w.formatted, 'utf8');
+    if (!w.changed) continue;
+    let tmpPath: string | undefined;
+    try {
+      const realTarget = realpathSync(w.diskPath);
+      accessSync(realTarget, constants.W_OK);
+      const mode = statSync(realTarget).mode & 0o777;
+      tmpPath = join(dirname(realTarget), `.canon-fmt-${process.pid}-${randomUUID()}.tmp`);
+      writeFileSync(tmpPath, w.formatted, { encoding: 'utf8', mode });
+      renameSync(tmpPath, realTarget);
+      tmpPath = undefined;
+      modifiedFiles.push(w.file);
       console.log(`formatted ${w.file}`);
+    } catch (err) {
+      if (tmpPath !== undefined) {
+        try { unlinkSync(tmpPath); } catch { /* ignore cleanup failure */ }
+      }
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error(`canon fmt: failed to write "${w.file}": ${msg}`);
+      console.error(
+        modifiedFiles.length > 0
+          ? `canon fmt: ${modifiedFiles.length} file(s) already modified (${modifiedFiles.join(', ')})`
+          : 'canon fmt: no files were modified',
+      );
+      return 2;
     }
   }
   return 0;

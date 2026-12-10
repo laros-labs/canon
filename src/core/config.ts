@@ -93,6 +93,18 @@ export interface CanonConfig {
   readonly governance: GovernanceConfig;
 }
 
+export const RESERVED_CANON_CONFIG_KEYS = [
+  'project.locales',
+  'targets.typescript.test_runner',
+  'targets.python.test_runner',
+  'hygiene.scan_secrets',
+  'verification.alloy_steps',
+  'verification.alloy_int_bitwidth',
+  'verification.alloy_jar',
+  'verification.alloy_solver',
+  'verification.z3_timeout_ms',
+] as const;
+
 export const DEFAULT_CANON_CONFIG: CanonConfig = {
   project: {
     spec_version: '0.8',
@@ -242,8 +254,14 @@ export function parseCanonConfig(source: string): CanonConfig {
 
   const projT = asTable(raw.project, 'project');
   assertKnownKeys(projT, ALLOWED_PROJECT_KEYS, 'project');
+  const specVersion = asString(projT.spec_version, 'project.spec_version', DEFAULT_CANON_CONFIG.project.spec_version);
+  if (specVersion !== '0.8') {
+    throw new CanonConfigError(
+      `Unsupported "project.spec_version = \"${specVersion}\"": expected "0.8" (legacy 0.5/0.6 headers are rejected by the parser).`,
+    );
+  }
   const project: ProjectConfig = {
-    spec_version: asString(projT.spec_version, 'project.spec_version', DEFAULT_CANON_CONFIG.project.spec_version),
+    spec_version: specVersion,
     specs_dir: asString(projT.specs_dir, 'project.specs_dir', DEFAULT_CANON_CONFIG.project.specs_dir),
     gen_dir: asString(projT.gen_dir, 'project.gen_dir', DEFAULT_CANON_CONFIG.project.gen_dir),
     target: asString(projT.target, 'project.target', DEFAULT_CANON_CONFIG.project.target),
@@ -323,11 +341,17 @@ export function parseCanonConfig(source: string): CanonConfig {
   const maxCodeLines = asOptionalPosInt(hygT.max_code_lines, 'hygiene.max_code_lines');
   const maxTestLines = asOptionalPosInt(hygT.max_test_lines, 'hygiene.max_test_lines');
   const minCloneNodes = asOptionalPosInt(hygT.min_clone_nodes, 'hygiene.min_clone_nodes');
+  const scanSecrets = asBoolean(hygT.scan_secrets, 'hygiene.scan_secrets', false);
+  if (scanSecrets) {
+    throw new CanonConfigError(
+      'Unsupported "hygiene.scan_secrets = true": secret scanning is reserved and not yet implemented (set scan_secrets = false or omit it).',
+    );
+  }
   const hygiene: HygieneConfig = {
     ...(maxCodeLines !== undefined ? { max_code_lines: maxCodeLines } : {}),
     ...(maxTestLines !== undefined ? { max_test_lines: maxTestLines } : {}),
     test_patterns: asStringArray(hygT.test_patterns, 'hygiene.test_patterns', DEFAULT_CANON_CONFIG.hygiene.test_patterns),
-    scan_secrets: asBoolean(hygT.scan_secrets, 'hygiene.scan_secrets', false),
+    scan_secrets: scanSecrets,
     ...(minCloneNodes !== undefined ? { min_clone_nodes: minCloneNodes } : {}),
     clone_allowlist: asStringArray(hygT.clone_allowlist, 'hygiene.clone_allowlist', []),
   };

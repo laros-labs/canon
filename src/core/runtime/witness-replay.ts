@@ -282,7 +282,11 @@ export async function replayCanonicalTrace(params: {
           pushE506(`Witness "${filePath}" step ${i}: query "${qName}" outcome did not match expectedOutcome.`);
           return { diagnostics: diags, stepsReplayed };
         }
-        if (adapter !== undefined && typeof adapter.query === 'function') {
+        if (adapter !== undefined) {
+          if (typeof adapter.query !== 'function') {
+            pushCode('E510', `Adapter "${adapter.name}" cannot replay query "${qName}" in witness "${filePath}" step ${i} without query().`);
+            return { diagnostics: diags, stepsReplayed };
+          }
           const actualQOut = await adapter.query(driver, qCall, handles.asQueryHandles());
           if (!oracle.canonEq(actualQOut, oracleQOut)) {
             pushE506(`Witness "${filePath}" step ${i}: adapter "${adapter.name}" query "${qName}" diverged from oracle.`);

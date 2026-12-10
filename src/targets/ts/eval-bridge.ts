@@ -9,8 +9,8 @@ import {
   type StateReaderHooks,
 } from '../../core/eval/values.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
+import { irExprUsesTemporalOrStateRefs } from '../../core/ir/temporal.ts';
 import type { IrArea, IrExpr, IrQuantItem } from '../../core/ir/types.ts';
-import { visitIrExpr } from '../../core/ir/visit.ts';
 import { makeStateReaderHooks, type RuntimeEntityPool, type RuntimeState } from '../../core/runtime/types.ts';
 import { finiteCardinality, unwrapType, type SemType } from '../../core/types.ts';
 import { wireToCanonValue } from './codec-marshal.ts';
@@ -104,22 +104,7 @@ export function makeOracleStateHooks(
 }
 
 /** Checks whether `expr` contains `next(...)`, `at(...)`, or `unchanged*` nodes. */
-export function irExprUsesTemporalOrStateRefs(expr: IrExpr | undefined): boolean {
-  if (expr === undefined) return false;
-  let found = false;
-  visitIrExpr(expr, (node) => {
-    if (node.kind === 'unchanged_all') { found = true; return false; }
-    if (node.kind === 'builtin' && (node.name === 'next' || node.name === 'at' || node.name === 'unchanged')) {
-      found = true;
-      return false;
-    }
-    if (node.kind === 'call' && node.target.kind === 'builtin' && (node.target.name === 'next' || node.target.name === 'at' || node.target.name === 'unchanged')) {
-      found = true;
-      return false;
-    }
-  });
-  return found;
-}
+export { irExprUsesTemporalOrStateRefs };
 
 function getBuiltinNameAndArgs(expr: IrExpr): { readonly name: string; readonly args: readonly IrExpr[] } | null {
   if (expr.kind === 'builtin') return { name: expr.name, args: expr.args };

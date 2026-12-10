@@ -32,4 +32,7 @@ export interface SuiteRunSummary {
   readonly testsRun: number;
   readonly crashes: readonly string[];
   readonly resolvedW411Examples?: readonly string[];
+  readonly actionsRun?: number;
+  readonly queriesRun?: number;
+  readonly concurrencyTrials?: number;
 }

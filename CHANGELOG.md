@@ -4,6 +4,21 @@ All notable changes to `@laros/canon` will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.5] - 2026-12-10
+
+### Added
+- **Standalone native Bun AOT executables & CDN installers**: Added `bun run build:aot` (`src/cli/bin.ts` compiled with Bun 1.4.6+ `--compile --aot --aot-allow-code-from-disk --trim`), a 5-platform GitHub Release binary pipeline (`canon-darwin-arm64`, `canon-darwin-x64`, `canon-linux-x64`, `canon-linux-arm64`, `canon-windows-x64`, `SHA256SUMS.txt`) with SHA-256-verified `install.sh` / `install.ps1` CDN installers, embedded offline agent docs & skills (`canon docs [--skill]`, `canon skill [print|install]`), and an in-process `globalThis` `/$bunfs/` bridge (`src/targets/ts/bundled-globals.ts`, `tests/bun-aot.test.ts`), cutting `canon hook pre-tool` latency to ~12 ms and enabling zero-JS-runtime Python usage.
+- **Cross-target verification conformance & `limits` reproduction harness**: Added shared conformance suites (`tests/conformance-p1.test.ts`, `tests/conformance-p2.test.ts`, `tests/python-adversarial.test.ts`) exercising core, TypeScript, and Python targets side by side, plus the runnable `examples/python-limits/` harness pinned to `limits==5.8.0`.
+
+### Changed
+- **Bun-first documentation & CLI hints**: Updated `README.md`, `LLMS.md`, `skills/canon/SKILL.md`, `docs/*`, and missing-`typescript` diagnostics to feature Bun (`bun install -g`, `bun add -d`, `bunx canon`) and standalone AOT binaries alongside Node 22+ compatibility.
+- **Automated release pipeline (`.github/workflows/release.yml`)**: Pushing a version bump to `main` now verifies the release commit cleanly, tags `v<version>` after verification, builds native AOT GitHub Release binaries, and publishes to npm via OIDC Trusted Publishing with provenance.
+- **Bounded diagnostic output & config strictness**: Grouped quadratic Maranget overlap (`E303`) and TypeScript/Python AST-skeleton clone (`W515`) diagnostics with omitted counts, rejected reserved `canon.toml` configuration keys cleanly, and added an explicit target-agnostic `EmitterRegistry` migration diagnostic when `emitProgram()` is called without `{ registry }`.
+
+### Fixed
+- **P1 verification soundness across Python, TypeScript & task contracts**: Fixed Python `[reachable]` runs to explore legal transitions from valid initial worlds instead of arbitrary sampled states; replaced LCG-coupled tuple draws with independent finite-product / joint sampling; enabled live hydrated adapter execution for Python `[any]` step laws (`E506`/`E510`); isolated named `on binds` baseline repro checks (`E707`/`E703`) from unrelated base failures; scheduled read-only adapter `query()` checks in TypeScript alongside explicit witness `E510` enforcement; included single-feasible-order pairs in `--concurrency` linearizability trials; and enforced rename-aware (`git diff --name-status -z -M`) task scopes and `code_surface` tracking.
+- **P2 CLI, loader & witness hardening**: Resolved revision-specific `canon.toml` settings and propagated baseline read/parse errors in `canon diff --strict`; unified `--area` dependency-closure selection across syntax and type diagnostics; made `canon fmt` writes atomic per file with clean path-level I/O diagnostics; shared persistent `asyncio` loops across Python async hooks/concurrency batches; preserved `import.meta.url` and lazy dynamic `import()` temp staging under Node 22+; validated witness area names; and wired `refined_alias` constraints into Python schema fuzzing.
+
 ## [0.8.4] - 2026-12-09
 
 ### Added

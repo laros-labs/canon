@@ -1,12 +1,7 @@
-import type { Expr } from '../../../core/ast.ts';
-import { visitExpr } from '../../../core/ast-visit.ts';
 import type { OrderedTypeEntry } from '../../../core/ir/name-tables.ts';
-import { extractConstInt } from '../../../core/env.ts';
-import { extractLinearIntBounds, needsBoxedOption } from '../../../core/ir/canonical.ts';
 import { getOrLowerArea } from '../../../core/ir/lower.ts';
 import type { IrArea, IrExpr, IrLaw, IrQuantItem, IrStepTarget } from '../../../core/ir/types.ts';
 import { visitIrExpr } from '../../../core/ir/visit.ts';
-import { getAreaAssumes } from '../../../core/runtime/assumes.ts';
 import { irExprUsesExternalBindsFn } from '../../../core/runtime/examples.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import {
@@ -14,6 +9,7 @@ import {
   type PyCompileContext, type PyLocalHandleInfo,
 } from './context.ts';
 import { compilePyExpr } from './expr.ts';
+import { emitPyWorldSamplers, typeToPyDesc } from './laws-worlds.ts';
 
 const pyTupleLit = (els: readonly string[]): string => (els.length === 0 ? '()' : els.length === 1 ? `(${els[0]!},)` : `(${els.join(', ')})`);
 const unwrapTopImplies = (expr: IrExpr): { antecedent: IrExpr; consequent: IrExpr } | null => {
@@ -73,76 +69,7 @@ function emitDiagnoseFn(lines: string[], fnName: string, expr: IrExpr, ctx: PyCo
   emitNode(expr, ctx, `${pad}    `);
 }
 
-function collectStrHints(where: Expr | undefined): { min: number; max: number; seeds: string[] } {
-  let min = 0, max = 64;
-  const seeds = new Set<string>(['', 'a', '0', 'ab']);
-  if (where !== undefined) {
-    visitExpr(where, (n) => {
-      if (n.kind === 'string') { seeds.add(n.value); seeds.add(`${n.value}a`); seeds.add(`a${n.value}`); }
-      if (n.kind === 'binary' && n.left.kind === 'builtin' && n.left.name === 'len' && n.left.args[0]?.kind === 'self') {
-        const k = extractConstInt(n.right);
-        if (k !== null) {
-          if (n.op === '>=') min = Math.max(min, k); else if (n.op === '>') min = Math.max(min, k + 1);
-          else if (n.op === '<=') max = Math.min(max, k); else if (n.op === '<') max = Math.min(max, k - 1);
-          else if (n.op === '==') { min = Math.max(min, k); max = Math.min(max, k); }
-        }
-      }
-    });
-    seeds.add('a'.repeat(Math.max(0, min)));
-  }
-  return { min: Math.max(0, min), max: Math.max(-1, max), seeds: [...seeds].slice(0, 24) };
-}
-
-function typeToPyDesc(t: SemType, ctx: PyCompileContext, recKeys = new Set<string>()): string {
-  switch (t.kind) {
-    case 'unit': return "('unit',)";
-    case 'bool': return "('bool',)";
-    case 'int': case 'duration': return "('int', -1000000, 1000000)";
-    case 'timestamp': return "('int', 0, 1000000)";
-    case 'string': return "('str', 0, 64, 'utf8', ())";
-    case 'opaque': return `('opaque', ${JSON.stringify(t.name)})`;
-    case 'enum': case 'lattice': case 'subset': return `('enum', ${pyTupleLit(t.members.map((m) => JSON.stringify(m)))})`;
-    case 'atom': case 'entity': return `(${JSON.stringify(t.kind)}, ${JSON.stringify(t.area)}, ${JSON.stringify(t.name)})`;
-    case 'refined':
-      return t.base === 'int' ? `('int', ${t.min}, ${t.max})` : `('str', ${Math.max(0, t.min)}, ${Math.max(0, t.min, t.max)}, ${JSON.stringify(t.alphabet ?? 'utf8')}, ())`;
-    case 'refined_alias': {
-      const pyName = ctx.pyNameByKey.get(pyTypeKey(t.area, t.name)) ?? pyIdent(t.name), bu = unwrapType(t.base);
-      if (bu.kind === 'int' || bu.kind === 'timestamp' || bu.kind === 'duration') {
-        const { min, max } = extractLinearIntBounds(t.where, ctx.area, ctx.program);
-        return min > max ? "('unsat', 'Int refinement domain')" : `('refined_alias', ('int', ${min}, ${max}), wf_${pyName}, ())`;
-      }
-      if (bu.kind === 'string' || (bu.kind === 'refined' && bu.base === 'string')) {
-        const bMin = bu.kind === 'refined' ? Math.max(0, bu.min) : 0, bMax = bu.kind === 'refined' ? Math.max(bMin, bu.max) : 64;
-        const alpha = bu.kind === 'refined' ? (bu.alphabet ?? 'utf8') : 'utf8', h = collectStrHints(t.where);
-        const lo = Math.max(bMin, h.min), hi = Math.min(bMax, h.max), seedsPy = pyTupleLit(h.seeds.map((s) => JSON.stringify(s)));
-        return lo > hi ? "('unsat', 'String refinement domain')" : `('refined_alias', ('str', ${lo}, ${hi}, ${JSON.stringify(alpha)}, ${seedsPy}), wf_${pyName}, ${seedsPy})`;
-      }
-      return `('refined_alias', ${typeToPyDesc(t.base, ctx, recKeys)}, wf_${pyName}, ())`;
-    }
-    case 'option': return `('option', ${typeToPyDesc(t.elem, ctx, recKeys)}, ${needsBoxedOption(t.elem) ? 'True' : 'False'})`;
-    case 'result': return `('result', ${typeToPyDesc(t.ok, ctx, recKeys)}, ${typeToPyDesc(t.err, ctx, recKeys)})`;
-    case 'list': return `('list', ${typeToPyDesc(t.elem, ctx, recKeys)}, ${t.lenBounds?.min ?? 0}, ${t.lenBounds?.max ?? Math.max(12, t.lenBounds?.min ?? 0)})`;
-    case 'set': return `('set', ${typeToPyDesc(t.elem, ctx, recKeys)}, ${pyCompareFnExprForType(t.elem, ctx)})`;
-    case 'map': return `('map', ${typeToPyDesc(t.key, ctx, recKeys)}, ${typeToPyDesc(t.value, ctx, recKeys)}, ${pyCompareFnExprForType(t.key, ctx)})`;
-    case 'tuple': return `('tuple', ${pyTupleLit(t.elems.map((e) => typeToPyDesc(e, ctx, recKeys)))})`;
-    case 'record': {
-      const key = t.name !== undefined ? pyTypeKey(t.area ?? ctx.area.areaName, t.name) : undefined;
-      if (key !== undefined && t.isRec && recKeys.has(key)) return `('rec', ${JSON.stringify(key)})`;
-      const nr = key !== undefined && t.isRec ? new Set([...recKeys, key]) : recKeys;
-      const ctor = t.name !== undefined ? (ctx.pyNameByKey.get(key!) ?? pyIdent(t.name)) : 'None';
-      const d = `('record', ${ctor}, ${pyTupleLit([...t.fields.entries()].map(([fn, ft]) => `(${JSON.stringify(fn)}, ${typeToPyDesc(ft, ctx, nr)})`))})`;
-      return key !== undefined && t.isRec ? `('rec_def', ${JSON.stringify(key)}, ${t.maxDepth ?? 4}, ${d})` : d;
-    }
-    case 'union': {
-      const key = pyTypeKey(t.area, t.name);
-      if (t.isRec && recKeys.has(key)) return `('rec', ${JSON.stringify(key)})`;
-      const nr = t.isRec ? new Set([...recKeys, key]) : recKeys;
-      const d = `('union', ${pyTupleLit([...t.variants.entries()].map(([vn, ats]) => `(${JSON.stringify(vn)}, ${pyTupleLit(ats.map((a) => typeToPyDesc(a, ctx, nr)))})`))})`;
-      return t.isRec ? `('rec_def', ${JSON.stringify(key)}, ${t.maxDepth ?? 4}, ${d})` : d;
-    }
-    default: return "('unit',)";
-  }
-}
+const FINITE_QUANT_KINDS = new Set<string>(['entity', 'atom', 'enum', 'subset', 'lattice', 'bool']);
 
 interface PyQuantOpts {
   readonly law: IrLaw; readonly indent: string; readonly baseCtx: PyCompileContext;
@@ -172,8 +99,35 @@ function emitLawBodyCheck(
   lines.push(`${pad}try:`, ...inner, `${pad}except SpecExecutionAbortError as _e:`, `${pad}    if not str(_e).startswith('Unresolved question hole ?'): raise`);
 }
 
+interface NonFinitePlanVar {
+  readonly qIdx: number;
+  readonly name: string;
+  readonly varType: SemType;
+  readonly vn: string;
+}
+
+function buildPySegmentPlans(quantifiers: readonly IrQuantItem[]): Map<number, readonly NonFinitePlanVar[]> {
+  const plans = new Map<number, readonly NonFinitePlanVar[]>();
+  let curVars: NonFinitePlanVar[] = [];
+  const flush = (): void => {
+    if (curVars.length > 0) plans.set(curVars[0]!.qIdx, curVars);
+    curVars = [];
+  };
+  for (let i = 0; i < quantifiers.length; i++) {
+    const q = quantifiers[i]!;
+    if (q.kind === 'step' || q.domainKind === 'state') { flush(); continue; }
+    if (q.domainKind === 'type' && !FINITE_QUANT_KINDS.has(unwrapType(q.varType).kind)) {
+      for (const name of q.names) curVars.push({ qIdx: i, name, varType: q.varType, vn: pyVar(name) });
+    }
+  }
+  flush();
+  return plans;
+}
+
 function emitPyQuantLoop(lines: string[], opts: PyQuantOpts): void {
   const { law, indent, baseCtx, prevCtxVar, nextCtxVar, stepMode } = opts;
+  const segPlans = buildPySegmentPlans(law.quantifiers);
+  const segCount = segPlans.size;
   const resolveParams = (tgt: IrStepTarget) => {
     const ownerArea = baseCtx.program.areas.get(tgt.area) ?? baseCtx.area, ownerIr = getOrLowerArea(ownerArea, baseCtx.program);
     const cal = tgt.kind === 'query' ? ownerIr.queriesByName.get(tgt.name) : ownerIr.actions.find((a) => a.name === tgt.name);
@@ -181,8 +135,21 @@ function emitPyQuantLoop(lines: string[], opts: PyQuantOpts): void {
     const bm = new Map(tgt.params.map((p) => [p.paramName, p.name] as const));
     return cal.params.map((p) => ({ paramName: p.name, bindName: bm.get(p.name), type: p.type }));
   };
-  const recurse = (idx: number, pad: string, curPrev: string, curNext: string, vars: Map<string, string>, varTypes: Map<string, SemType>, witnesses: string[]): void => {
+  const recurse = (idx: number, pad: string, curPrev: string, curNext: string, vars: Map<string, string>, varTypes: Map<string, SemType>, witnesses: string[], curStateName?: string): void => {
     if (idx >= law.quantifiers.length) { emitLawBodyCheck(lines, pad, opts, curPrev, curNext, vars, varTypes, witnesses); return; }
+    const segPlan = segPlans.get(idx);
+    if (segPlan !== undefined) {
+      const tupleV = nextPyTmp(baseCtx, '_jtup'), segRuns = segCount <= 1 ? '_num_runs' : `max(4, int((_num_runs ** (1.0 / ${segCount})) + 0.999999))`;
+      const nv = new Map(vars), nt = new Map(varTypes), nw = [...witnesses], descsPy: string[] = [], lhsPy: string[] = [];
+      for (const pv of segPlan) {
+        nv.set(pv.name, pv.vn); nt.set(pv.name, pv.varType); nw.push(`${JSON.stringify(pv.name)}: ${pv.vn}`);
+        descsPy.push(typeToPyDesc(pv.varType, baseCtx)); lhsPy.push(pv.vn);
+      }
+      lines.push(`${pad}for ${tupleV} in sample_joint_tuples(${pyTupleLit(descsPy)}, ${segRuns}, _seed + ${idx} * 97, ${curPrev}.state):`,
+        `${pad}    ${lhsPy.join(', ')}, = ${tupleV}`);
+      recurse(idx + 1, `${pad}    `, curPrev, curNext, nv, nt, nw, curStateName);
+      return;
+    }
     const q: IrQuantItem = law.quantifiers[idx]!;
     if (q.kind === 'step') {
       if (stepMode === 'action') {
@@ -190,7 +157,8 @@ function emitPyQuantLoop(lines: string[], opts: PyQuantOpts): void {
           const nv = new Map(vars), nt = new Map(varTypes), nw = [...witnesses];
           for (const p of params) { const vn = pyVar(p.name); nv.set(p.name, vn); nt.set(p.name, p.type); nw.push(`${JSON.stringify(p.name)}: ${vn}`); lines.push(`${ip}${vn} = call.args[${JSON.stringify(p.paramName)}]`); }
           if (q.resultVar !== undefined) { const rn = pyVar(q.resultVar); nv.set(q.resultVar, rn); nt.set(q.resultVar, q.resultType ?? resType); nw.push(`${JSON.stringify(q.resultVar)}: ${rn}`); lines.push(`${ip}${rn} = outcome.result`); }
-          recurse(idx + 1, ip, curPrev, curNext, nv, nt, nw);
+          if (curStateName !== undefined) nv.set(`__next_${curStateName}`, curNext);
+          recurse(idx + 1, ip, curPrev, curNext, nv, nt, nw, curStateName);
         };
         if (q.targets !== undefined) { for (const tgt of q.targets) if (tgt.kind === 'action') { lines.push(`${pad}if call.action == ${JSON.stringify(tgt.name)}:`); emitAct(tgt.params, tgt.resultType, `${pad}    `); } }
         else if (q.actionName !== undefined) { lines.push(`${pad}if call.action == ${JSON.stringify(q.actionName)}:`); emitAct(q.args ?? [], q.resultType ?? { kind: 'any_result' }, `${pad}    `); }
@@ -211,41 +179,52 @@ function emitPyQuantLoop(lines: string[], opts: PyQuantOpts): void {
         for (const p of fps) if (p.bindName !== undefined) { const vn = pyVar(p.bindName); nv.set(p.bindName, vn); nt.set(p.bindName, p.type); nw.push(`${JSON.stringify(p.bindName)}: ${vn}`); lines.push(`${ip}${vn} = ${argsV}[${JSON.stringify(p.paramName)}]`); }
         if (tgt.kind === 'query') {
           const fnName = baseCtx.ruleFnByKey.get(pyCallableKey(tgt.area, tgt.name)) ?? `fn_query_${pyIdent(tgt.name)}`, resV = nextPyTmp(baseCtx, '_qres');
-          lines.push(`${ip}${resV} = ${fnName}(${[curPrev, ...fps.map((p) => `${argsV}[${JSON.stringify(p.paramName)}]`)].join(', ')})`);
+          const dfltQ = `${fnName}(${[curPrev, ...fps.map((p) => `${argsV}[${JSON.stringify(p.paramName)}]`)].join(', ')})`;
+          lines.push(`${ip}${resV} = _query_exec(${curPrev}.state, ${JSON.stringify(tgt.name)}, ${argsV}, ${JSON.stringify(law.name)}) if _query_exec is not None else ${dfltQ}`);
           nw.push(`'target': ${JSON.stringify(tgt.name)}`);
           if (q.resultVar !== undefined) { const rn = pyVar(q.resultVar); nv.set(q.resultVar, rn); nt.set(q.resultVar, q.resultType ?? tgt.resultType); nw.push(`${JSON.stringify(q.resultVar)}: ${rn}`); lines.push(`${ip}${rn} = ${resV}`); }
-          recurse(idx + 1, ip, curPrev, curPrev, nv, nt, nw);
+          recurse(idx + 1, ip, curPrev, curPrev, nv, nt, nw, curStateName);
         } else {
           const callV = nextPyTmp(baseCtx, '_qcall'), srV = nextPyTmp(baseCtx, '_qsr'), nxtC = nextPyTmp(baseCtx, '_qnxt');
           lines.push(`${ip}${callV} = ActionCall(${JSON.stringify(tgt.name)}, ${argsV})`, `${ip}if not can_run_action(${curPrev}.state, ${callV}): continue`,
-            `${ip}${srV} = step_action(${curPrev}.state, ${callV})`, `${ip}${nxtC} = EvalCtx(state=${srV}.next_state)`);
+            `${ip}${srV} = _step_exec(${curPrev}.state, ${callV}, ${JSON.stringify(law.name)}) if _step_exec is not None else step_action(${curPrev}.state, ${callV})`,
+            `${ip}if ${srV} is None: continue`, `${ip}${nxtC} = EvalCtx(state=${srV}.next_state)`);
           nw.push(`'call': ${callV}`, `'outcome': ${srV}.outcome`);
           if (q.resultVar !== undefined) { const rn = pyVar(q.resultVar); nv.set(q.resultVar, rn); nt.set(q.resultVar, q.resultType ?? tgt.resultType); nw.push(`${JSON.stringify(q.resultVar)}: ${rn}`); lines.push(`${ip}${rn} = ${srV}.outcome.result`); }
-          recurse(idx + 1, ip, curPrev, nxtC, nv, nt, nw);
+          if (curStateName !== undefined) nv.set(`__next_${curStateName}`, nxtC);
+          recurse(idx + 1, ip, curPrev, nxtC, nv, nt, nw, curStateName);
         }
         lines.push(`${pad}    except (SpecExecutionAbortError, ValueError, ZeroDivisionError): continue`);
       }
       return;
     }
-    const loopMany = (names: readonly string[], ni: number, p: string, setup: (name: string, vn: string, cp: string) => void, nxtType: () => SemType): void => {
-      if (ni >= names.length) { recurse(idx + 1, p, curPrev, curNext, vars, varTypes, witnesses); return; }
-      const name = names[ni]!, vn = pyVar(name); vars.set(name, vn); varTypes.set(name, nxtType()); setup(name, vn, p);
-      loopMany(names, ni + 1, `${p}    `, setup, nxtType);
+    const loopMany = (names: readonly string[], ni: number, p: string, cp: string, cn: string, stNm: string | undefined, setup: (name: string, vn: string, padCur: string) => readonly [string, string] | void, nxtType: () => SemType): void => {
+      if (ni >= names.length) { recurse(idx + 1, p, cp, cn, vars, varTypes, witnesses, stNm); return; }
+      const name = names[ni]!, vn = pyVar(name); vars.set(name, vn); varTypes.set(name, nxtType());
+      const nextCtxPair = setup(name, vn, p);
+      const [ncp, ncn] = nextCtxPair ?? [cp, cn];
+      const nextStNm = nextCtxPair !== undefined ? name : stNm;
+      loopMany(names, ni + 1, `${p}    `, ncp, ncn, nextStNm, setup, nxtType);
     };
     if (q.domainKind === 'state') {
-      return loopMany(q.names, 0, pad, (name, vn, p) => { const stV = nextPyTmp(baseCtx, '_st'); witnesses.push(`${JSON.stringify(name)}: ${stV}`); lines.push(`${p}for ${stV} in ${opts.statesVar ?? '_any_states'}:`, `${p}    ${vn} = EvalCtx(state=${stV})`); }, () => ({ kind: 'state' }));
+      return loopMany(q.names, 0, pad, curPrev, curNext, curStateName, (name, vn, p) => {
+        const stV = nextPyTmp(baseCtx, '_st');
+        witnesses.push(`${JSON.stringify(name)}: ${stV}`);
+        lines.push(`${p}for ${stV} in ${opts.statesVar ?? '_any_states'}:`, `${p}    ${vn} = EvalCtx(state=${stV})`);
+        if (name === q.names[0]) return [vn, vn];
+      }, () => ({ kind: 'state' }));
     }
     if (q.domainKind === 'permutation' && q.permExpr !== undefined) {
       const pVar = nextPyTmp(baseCtx, '_perms');
       lines.push(`${pad}${pVar} = _canon_permutations(${compilePyExpr(q.permExpr, clonePyCtx(baseCtx, { ctxVar: curPrev, vars, varTypes, memVar: 'mem' }))}, _seed)`);
-      return loopMany(q.names, 0, pad, (name, vn, p) => { witnesses.push(`${JSON.stringify(name)}: ${vn}`); lines.push(`${p}for ${vn} in ${pVar}:`); }, () => q.varType);
+      return loopMany(q.names, 0, pad, curPrev, curNext, curStateName, (name, vn, p) => { witnesses.push(`${JSON.stringify(name)}: ${vn}`); lines.push(`${p}for ${vn} in ${pVar}:`); }, () => q.varType);
     }
     if (q.domainKind === 'type') {
       const vType = q.varType, u = unwrapType(vType);
-      if (['entity', 'atom', 'enum', 'subset', 'lattice', 'bool'].includes(u.kind)) {
+      if (FINITE_QUANT_KINDS.has(u.kind)) {
         const wfs: string[] = [];
         for (let t = vType; t.kind === 'refined_alias'; t = t.base) wfs.unshift(`wf_${baseCtx.pyNameByKey.get(pyTypeKey(t.area, t.name)) ?? pyIdent(t.name)}`);
-        return loopMany(q.names, 0, pad, (name, vn, p) => {
+        return loopMany(q.names, 0, pad, curPrev, curNext, curStateName, (name, vn, p) => {
           witnesses.push(`${JSON.stringify(name)}: ${vn}`);
           let dom = '(False, True)';
           if (u.kind === 'entity' || u.kind === 'atom') {
@@ -256,32 +235,18 @@ function emitPyQuantLoop(lines: string[], opts: PyQuantOpts): void {
           if (wfs.length > 0) lines.push(`${p}    if not (${wfs.map((w) => `${w}(${vn})`).join(' and ')}): continue`);
         }, () => vType);
       }
-      const rngV = nextPyTmp(baseCtx, '_srng'), riV = nextPyTmp(baseCtx, '_si'), desc = typeToPyDesc(vType, baseCtx);
-      lines.push(`${pad}${rngV} = _LcgRng(_seed + ${idx})`, `${pad}for ${riV} in range(_num_runs):`, `${pad}    try:`);
-      for (const name of q.names) { const vn = pyVar(name); vars.set(name, vn); varTypes.set(name, vType); witnesses.push(`${JSON.stringify(name)}: ${vn}`); lines.push(`${pad}        ${vn} = sample_value(${desc}, ${rngV}, ${curPrev}.state)`); }
-      recurse(idx + 1, `${pad}        `, curPrev, curNext, vars, varTypes, witnesses);
-      lines.push(`${pad}    except (ValueError, SpecRefinementError): continue`);
+      // Subsequent non-finite quantifier already sampled jointly at segment start
+      recurse(idx + 1, pad, curPrev, curNext, vars, varTypes, witnesses);
     }
   };
   recurse(0, indent, prevCtxVar, nextCtxVar, new Map(), new Map(), []);
 }
 
-const PY_SAMPLER_AND_STRAT_BODY = [
-  'class _LcgRng:\n    def __init__(self, seed: int = 42) -> None: self._s = (int(seed) & 0xFFFFFFFF) or 1\n    def next_u32(self) -> int: self._s = (self._s * 1664525 + 1013904223) & 0xFFFFFFFF; return self._s\n    def int_range(self, lo: int, hi: int) -> int: return lo if lo >= hi else lo + (self.next_u32() % (hi - lo + 1))\n    def bool(self) -> bool: return (self.next_u32() & 1) == 1\n    def choice(self, seq: Any) -> Any: return seq[self.next_u32() % len(seq)]',
-  'def _canon_permutations(xs: Any, seed: int = 42) -> list[tuple[Any, ...]]:\n    arr = list(xs)\n    if len(arr) <= 1: return [tuple(arr)]\n    out: list[tuple[Any, ...]] = []; rng = _LcgRng(seed)\n    push = lambda c: out.append(c) if len(out) < 24 and not any(canon_eq(p, c) for p in out) else None\n    push(tuple(arr)); push(tuple(reversed(arr)))\n    for _ in range(48):\n        if len(out) >= 24: break\n        cp = list(arr)\n        for i in range(len(cp) - 1, 0, -1): j = rng.int_range(0, i); cp[i], cp[j] = cp[j], cp[i]\n        push(tuple(cp))\n    return out',
-  "def _sample_str(lo: int, hi: int, alpha: str, seeds: tuple[str, ...], rng: _LcgRng) -> str:\n    if seeds and rng.int_range(0, 3) == 0: return rng.choice(seeds)\n    ch = '0123456789' if alpha == 'digits' else ('0123456789abcdef' if alpha == 'hex' else 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_- ')\n    return ''.join(rng.choice(ch) for _ in range(rng.int_range(max(0, lo), max(0, lo, min(hi, 32)))))",
-  "def sample_value(desc_or_name: Any, rng: _LcgRng, state: AreaOracleState | None = None, _rec_env: dict[str, Any] | None = None, _depth: int = 4) -> Any:\n    d = _NAMED_TYPE_DESCS[desc_or_name] if isinstance(desc_or_name, str) else desc_or_name; k = d[0]\n    if k == 'unit': return None\n    if k == 'bool': return rng.bool()\n    if k == 'int': return rng.int_range(d[1], d[2])\n    if k == 'str': return _sample_str(d[1], d[2], d[3], d[4], rng)\n    if k == 'opaque': return f'{d[1]}#{rng.int_range(1, 32)}'\n    if k == 'enum': return rng.choice(d[1])\n    if k in ('atom', 'entity'):\n        if state is None: raise ValueError(f'State required to sample {d[2]}')\n        src = state if d[1] == _LOCAL_AREA else (state.imported[d[1]] if isinstance(state.imported, dict) else getattr(state.imported, d[1]))\n        pool = src.atoms[d[2]] if k == 'atom' else list(src.entities[d[2]].keys())\n        if not pool: raise ValueError(f'Empty {k} pool {d[2]}')\n        return rng.choice(pool)\n    if k == 'unsat': raise SpecRefinementError(d[1])",
-  "    if k == 'refined_alias':\n        for _ in range(128):\n            v = sample_value(d[1], rng, state, _rec_env, _depth)\n            if d[2](v): return v\n        for sv in d[3]:\n            if d[2](sv): return sv\n        raise SpecRefinementError('Refinement filter exhausted')\n    if k == 'option':\n        if rng.int_range(0, 3) == 0: return CANON_NONE if d[2] else None\n        try: v = sample_value(d[1], rng, state, _rec_env, _depth); return canon_some(v) if d[2] else v\n        except ValueError: return CANON_NONE if d[2] else None\n    if k == 'result': return ok(sample_value(d[1], rng, state, _rec_env, _depth)) if rng.bool() else err(sample_value(d[2], rng, state, _rec_env, _depth))\n    if k == 'list': return () if (_depth <= 0 and d[2] == 0) else tuple(sample_value(d[1], rng, state, _rec_env, _depth) for _ in range(rng.int_range(d[2], min(d[3], max(d[2], 6)))))\n    if k == 'set': return () if _depth <= 0 else canon_sort([sample_value(d[1], rng, state, _rec_env, _depth) for _ in range(rng.int_range(0, 4))], d[2])\n    if k == 'map': return () if _depth <= 0 else canon_sort_entries([(sample_value(d[1], rng, state, _rec_env, _depth), sample_value(d[2], rng, state, _rec_env, _depth)) for _ in range(rng.int_range(0, 4))], d[3])\n    if k == 'tuple': return tuple(sample_value(e, rng, state, _rec_env, _depth) for e in d[1])\n    if k == 'record': kw = {fn: sample_value(fd, rng, state, _rec_env, _depth) for fn, fd in d[2]}; return canon_record_make(kw) if d[1] is None else d[1](**kw)\n    if k == 'rec_def': env = dict(_rec_env) if _rec_env else {}; env[d[1]] = d[3]; return sample_value(d[3], rng, state, env, d[2])\n    if k == 'rec': raise ValueError('Recursion depth exhausted') if _depth <= 0 else None; return sample_value(_rec_env[d[1]], rng, state, _rec_env, _depth - 1)\n    if k == 'union':\n        cands = ([v for v in d[1] if not any(isinstance(a, tuple) and a[0] == 'rec' for a in v[1])] or d[1]) if _depth <= 0 else d[1]\n        vn, ats = rng.choice(cands); return CanonVariant(vn, tuple(sample_value(a, rng, state, _rec_env, _depth) for a in ats))\n    return None",
-  "def _desc_to_strategy(desc: Any, state: AreaOracleState | None = None, rec_env: dict[str, Any] | None = None, depth: int = 4) -> Any:\n    if st is None: return None\n    d = _NAMED_TYPE_DESCS[desc] if isinstance(desc, str) else desc; k = d[0]\n    if k == 'unit': return st.none()\n    if k == 'bool': return st.booleans()\n    if k == 'int': return st.integers(min_value=d[1], max_value=d[2])\n    if k == 'str': return st.text(alphabet=('0123456789' if d[3] == 'digits' else ('0123456789abcdef' if d[3] == 'hex' else (st.characters(min_codepoint=32, max_codepoint=126) if d[3] == 'ascii_printable' else st.characters()))), min_size=d[1], max_size=d[2])\n    if k == 'opaque': return st.integers(min_value=1, max_value=32).map(lambda n, t=d[1]: f'{t}#{n}')\n    if k == 'enum': return st.sampled_from(d[1])\n    if k == 'atom': pool = () if state is None else (state if d[1] == _LOCAL_AREA else getattr(state.imported, d[1])).atoms[d[2]]; return st.sampled_from(pool) if pool else st.nothing()\n    if k == 'entity': pool = () if state is None else tuple(canon_sort(list((state if d[1] == _LOCAL_AREA else getattr(state.imported, d[1])).entities[d[2]].keys()), compare_handles)); return st.sampled_from(pool) if pool else st.nothing()\n    if k == 'unsat': return st.nothing()",
-  "    if k == 'refined_alias': bs = _desc_to_strategy(d[1], state, rec_env, depth).filter(d[2]); sds = tuple(sv for sv in d[3] if d[2](sv)); return st.one_of(st.sampled_from(sds), bs) if sds else bs\n    if k == 'option': sub = _desc_to_strategy(d[1], state, rec_env, depth); return st.one_of(st.just(CANON_NONE), sub.map(canon_some)) if d[2] else st.one_of(st.none(), sub)\n    if k == 'result': return st.one_of(_desc_to_strategy(d[1], state, rec_env, depth).map(ok), _desc_to_strategy(d[2], state, rec_env, depth).map(err))\n    if k == 'list': return st.lists(_desc_to_strategy(d[1], state, rec_env, depth), min_size=d[2], max_size=d[3]).map(tuple)\n    if k == 'set': return st.lists(_desc_to_strategy(d[1], state, rec_env, depth), max_size=8).map(lambda xs, c=d[2]: canon_sort(xs, c))\n    if k == 'map': return st.lists(st.tuples(_desc_to_strategy(d[1], state, rec_env, depth), _desc_to_strategy(d[2], state, rec_env, depth)), max_size=8).map(lambda xs, c=d[3]: canon_sort_entries(xs, c))\n    if k == 'tuple': return st.tuples(*(_desc_to_strategy(e, state, rec_env, depth) for e in d[1]))\n    if k == 'record': fs = {fn: _desc_to_strategy(fd, state, rec_env, depth) for fn, fd in d[2]}; return st.fixed_dictionaries(fs).map(canon_record_make if d[1] is None else (lambda kw, cls=d[1]: cls(**kw)))\n    if k == 'rec_def': env = dict(rec_env) if rec_env else {}; env[d[1]] = d[3]; return st.deferred(lambda: _desc_to_strategy(d[3], state, env, d[2]))\n    if k == 'rec': return st.nothing() if depth <= 0 else st.deferred(lambda: _desc_to_strategy(rec_env[d[1]], state, rec_env, depth - 1))\n    if k == 'union':\n        cands = ([v for v in d[1] if not any(isinstance(a, tuple) and a[0] == 'rec' for a in v[1])] or d[1]) if depth <= 0 else d[1]\n        bs = [st.just(CanonVariant(vn)) if not ats else st.tuples(*(_desc_to_strategy(a, state, rec_env, depth) for a in ats)).map(lambda xs, t=vn: CanonVariant(t, xs)) for vn, ats in cands]\n        return st.one_of(*bs) if bs else st.nothing()\n    return st.nothing()",
-  "def build_strategies(state: AreaOracleState | None = None) -> dict[str, Any]:\n    if st is None: return {}\n    s = state if state is not None else create_initial_state()\n    out: dict[str, Any] = {k: _desc_to_strategy(d, s) for k, d in _NAMED_TYPE_DESCS.items()}\n    _calls = lambda specs, cls: (lambda bs: st.one_of(*bs) if bs else st.nothing())([st.fixed_dictionaries({pn: _desc_to_strategy(pd, s) for pn, pd in ps}).map(lambda kw, n=nm, c=cls: c(n, kw)) for nm, ps in specs])\n    if _ACTION_SPECS: out['ActionCall'] = _calls(_ACTION_SPECS, ActionCall)\n    if _QUERY_SPECS: out['QueryCall'] = _calls(_QUERY_SPECS, QueryCall)\n    return out",
-].join('\n');
-
 /** Emits `LawFailure`, `CONDITIONAL_LAWS`, temporal memory, law evaluators, LCG sampler, and Hypothesis strategies. */
 export function emitPyLawsAndStrategies(
   lines: string[], irArea: IrArea, orderedTypes: readonly OrderedTypeEntry[],
   localAtoms: readonly (PyLocalHandleInfo & { readonly sem: Extract<SemType, { kind: 'atom' }> })[],
-  _localEntities: readonly (PyLocalHandleInfo & { readonly sem: Extract<SemType, { kind: 'entity' }> })[],
+  localEntities: readonly (PyLocalHandleInfo & { readonly sem: Extract<SemType, { kind: 'entity' }> })[],
   temporalEntries: readonly { readonly slot: number; readonly op: 'once' | 'historically'; readonly arg: IrExpr }[],
   hasAssumes: boolean, baseCtx: PyCompileContext,
 ): void {
@@ -299,6 +264,7 @@ export function emitPyLawsAndStrategies(
   const optsHeader = (d: number) => [
     `    _opts = options or {}; _seed = int(_opts.get("seed", 42)); _num_runs = int(_opts.get("num_runs", _opts.get("numRuns", ${d})))`,
     '    _hits = _opts.get("hits"); _adapter = _opts.get("adapter"); _stats = _opts.get("stats"); _include_ext = bool(_opts.get("include_external", False))',
+    '    _step_exec = _opts.get("step_executor"); _query_exec = _opts.get("query_executor"); _only_laws = _opts.get("only_laws")',
   ];
   const withAdapter = (adapters: readonly string[], pad: string, fn: (p: string) => void) => {
     if (adapters.length === 0) return fn(pad);
@@ -334,10 +300,11 @@ export function emitPyLawsAndStrategies(
   lines.push('def check_any_laws(states: list[AreaOracleState] | tuple[AreaOracleState, ...], options: dict[str, Any] | None = None) -> LawFailure | None:');
   if (anyLaws.length === 0) lines.push('    return None');
   else {
-    lines.push('    if not states: return None', ...optsHeader(64), '    mem: tuple[bool, ...] = ()');
+    lines.push('    if not states: return None', ...optsHeader(64), '    mem: tuple[bool, ...] = ()', '    prev_ctx = EvalCtx(state=states[0])');
     for (const l of anyLaws) {
       const ext = lawUsesExternalBinds(l, irArea, baseCtx), stCount = l.quantifiers.reduce((a, q) => a + (q.kind === 'vars' && q.domainKind === 'state' ? q.names.length : 0), 0);
-      withAdapter(l.adapters, '    ', (p) => {
+      lines.push(`    if _only_laws is None or ${JSON.stringify(l.name)} in _only_laws:`);
+      withAdapter(l.adapters, '        ', (p) => {
         const ip = ext ? `${p}    ` : p;
         if (ext) lines.push(`${p}if _include_ext or bool(_EXTERNAL_BINDS_FNS):`);
         if (l.hasStateQuantifier) {
@@ -349,15 +316,10 @@ export function emitPyLawsAndStrategies(
     lines.push('    return None');
   }
 
-  const typeDescs = orderedTypes.filter((td) => td.exported).map((td) => `${JSON.stringify(td.origName)}: ${typeToPyDesc(td.semType, baseCtx)}`);
-  lines.push(`_NAMED_TYPE_DESCS: dict[str, Any] = {'Unit': ('unit',), 'Bool': ('bool',), 'Int': ('int', -1000000, 1000000), 'Timestamp': ('int', 0, 1000000), 'Duration': ('int', -1000000, 1000000), 'String': ('str', 0, 64, 'utf8', ()), ${typeDescs.join(', ')}}`,
-    PY_SAMPLER_AND_STRAT_BODY,
-    `_ACTION_SPECS = ${pyTupleLit(irArea.actions.map((a) => `(${JSON.stringify(a.name)}, ${pyTupleLit(a.params.map((p) => `(${JSON.stringify(p.name)}, ${typeToPyDesc(p.type, baseCtx)})`))})`))}`,
-    `_QUERY_SPECS = ${pyTupleLit(irArea.queries.map((q) => `(${JSON.stringify(q.name)}, ${pyTupleLit(q.params.map((p) => `(${JSON.stringify(p.name)}, ${typeToPyDesc(p.type, baseCtx)})`))})`))}`);
-  if (hasAssumes) {
-    const ac = clonePyCtx(baseCtx, { ctxVar: '_ac' });
-    lines.push('def _check_assumes(state: AreaOracleState) -> bool:', '    _ac = EvalCtx(state=state)', ...getAreaAssumes(irArea, baseCtx.area, baseCtx.program).map((a) => `    if not (${compilePyExpr(a.expr, ac)}): return False`), '    return True');
-  }
-  const atomSpecs = localAtoms.filter((a) => a.sem.fields.size > 0).map((a) => `(${JSON.stringify(a.name)}, ${a.pyName}_Fields, ${pyTupleLit([...a.sem.fields.entries()].map(([fn, ft]) => `(${JSON.stringify(fn)}, ${typeToPyDesc(ft, baseCtx)})`))})`);
-  lines.push(`_ATOM_FIELD_SPECS = ${pyTupleLit(atomSpecs)}\ndef sample_initial_state(rng: _LcgRng | None = None) -> AreaOracleState:\n    r = rng if rng is not None else _LcgRng(42)\n    try: base = create_initial_state()\n    except SpecRefinementError: base = None\n    if base is not None and not _ATOM_FIELD_SPECS: return base\n    if base is not None:\n        for _ in range(64):\n            af = dict(base.atom_fields)\n            for aname, cls, fspecs in _ATOM_FIELD_SPECS: af[aname] = {h: cls(**{fn: sample_value(fd, r, base) for fn, fd in fspecs}) for h in base.atoms[aname]}\n            cand = AreaOracleState(atoms=base.atoms, atom_fields=af, entities=base.entities, next_id=base.next_id, state=base.state, imported=base.imported, bounds=base.bounds)\n            if ${hasAssumes ? '_check_assumes(cand)' : 'True'}: return cand\n        return base\n    return create_initial_state()\ndef sample_action_call(state: AreaOracleState, rng: _LcgRng | None = None) -> ActionCall | None:\n    r = rng if rng is not None else _LcgRng(42); cands: list[ActionCall] = []\n    for aname, pspecs in _ACTION_SPECS:\n        try: cands.append(ActionCall(aname, {pn: sample_value(pd, r, state) for pn, pd in pspecs}))\n        except (ValueError, SpecRefinementError): pass\n    return r.choice(cands) if cands else None`);
+  const orderedForDescs = [
+    ...orderedTypes.filter((td) => td.areaName !== baseCtx.area.areaName),
+    ...orderedTypes.filter((td) => td.areaName === baseCtx.area.areaName),
+  ];
+  const typeDescs = orderedForDescs.map((td) => `${JSON.stringify(td.origName)}: ${typeToPyDesc(td.semType, baseCtx)}`);
+  emitPyWorldSamplers(lines, irArea, typeDescs, localAtoms, localEntities, hasAssumes, baseCtx);
 }

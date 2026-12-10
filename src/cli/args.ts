@@ -42,6 +42,10 @@ export function usage(): string {
     "  canon task <init|status|context|verify|finish> [--json] [--draft] [--all] [--task <path>] [--config <path>]",
     '  canon diff [<base_ref>] [--json] [--strict] [--config <path>]',
     '  canon hook pre-tool [--config <path>] [--decision <id>] [--format <claude|antigravity>]',
+    '  canon docs [--skill]',
+    '  canon skill [print | install [--global] [--dir <path>]]',
+    '',
+    'AI agents: run "canon docs" for the offline .canon language reference, or "canon skill install" to install the agent skill.',
   ].join('\n');
 }
 

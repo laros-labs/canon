@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
+import { ensureBundledPackageShimMjs, isCompiledBunExecutable } from './bundled-globals.ts';
 import type { TsConfigResolver } from './tsconfig-resolver.ts';
 
 const TRANSPILE_CACHE = new Map<string, { readonly src: string; readonly optsKey: string; readonly outputText: string }>();
@@ -41,6 +42,24 @@ function resolveFileWithTsFallback(candidate: string): string | null {
   return null;
 }
 
+function resolveBundledOrFallback(
+  spec: string,
+  resolvedPathOrHref: string,
+  stageDir?: string,
+  isFilePath = false,
+): { readonly kind: 'rewrite'; readonly href: string } | { readonly kind: 'keep' } {
+  if (resolvedPathOrHref.includes('/$bunfs/') || resolvedPathOrHref.startsWith('file:///$bunfs/')) {
+    if (stageDir !== undefined && (spec === 'fast-check' || spec === 'typescript')) {
+      return { kind: 'rewrite', href: pathToFileURL(ensureBundledPackageShimMjs(stageDir, spec)).href };
+    }
+    return { kind: 'keep' };
+  }
+  return {
+    kind: 'rewrite',
+    href: isFilePath ? pathToFileURL(resolvedPathOrHref).href : resolvedPathOrHref,
+  };
+}
+
 function resolveImportSpecifier(
   spec: string,
   fromAbsFile: string,
@@ -48,9 +67,20 @@ function resolveImportSpecifier(
   compilerOptions: ts.CompilerOptions,
   wsRequire: NodeRequire,
   resolver?: TsConfigResolver,
+  stageDir?: string,
 ): { readonly kind: 'stage_ts'; readonly path: string } | { readonly kind: 'rewrite'; readonly href: string } | { readonly kind: 'keep' } {
   if (spec.startsWith('node:') || spec.startsWith('file:') || spec.startsWith('data:')) {
     return { kind: 'keep' };
+  }
+  if (
+    stageDir !== undefined &&
+    isCompiledBunExecutable() &&
+    (spec === 'fast-check' || spec === 'typescript')
+  ) {
+    return {
+      kind: 'rewrite',
+      href: pathToFileURL(ensureBundledPackageShimMjs(stageDir, spec)).href,
+    };
   }
   const tsFile =
     resolver !== undefined
@@ -59,7 +89,7 @@ function resolveImportSpecifier(
   if (tsFile !== undefined && tsFile !== null && existsSync(tsFile)) {
     const abs = resolve(tsFile);
     if (isTsFilePath(abs) && !isInNodeModules(abs)) return { kind: 'stage_ts', path: abs };
-    if (!abs.endsWith('.d.ts')) return { kind: 'rewrite', href: pathToFileURL(abs).href };
+    if (!abs.endsWith('.d.ts')) return resolveBundledOrFallback(spec, abs, stageDir, true);
   }
   if (isAbsolute(spec) || spec.startsWith('./') || spec.startsWith('../')) {
     const base = isAbsolute(spec) ? spec : resolve(dirname(fromAbsFile), spec);
@@ -67,21 +97,21 @@ function resolveImportSpecifier(
     if (hit !== null) {
       const abs = resolve(hit);
       if (isTsFilePath(abs) && !isInNodeModules(abs)) return { kind: 'stage_ts', path: abs };
-      return { kind: 'rewrite', href: pathToFileURL(abs).href };
+      return resolveBundledOrFallback(spec, abs, stageDir, true);
     }
     return { kind: 'keep' };
   }
   try {
     const reqResolved = wsRequire.resolve(spec);
     if (isTsFilePath(reqResolved) && !isInNodeModules(reqResolved)) return { kind: 'stage_ts', path: reqResolved };
-    return { kind: 'rewrite', href: pathToFileURL(reqResolved).href };
+    return resolveBundledOrFallback(spec, reqResolved, stageDir, true);
   } catch {
     try {
       const fromEntry = createRequire(fromAbsFile).resolve(spec);
-      return { kind: 'rewrite', href: pathToFileURL(fromEntry).href };
+      return resolveBundledOrFallback(spec, fromEntry, stageDir, true);
     } catch {
       try {
-        return { kind: 'rewrite', href: import.meta.resolve(spec) };
+        return resolveBundledOrFallback(spec, import.meta.resolve(spec), stageDir, false);
       } catch {
         void workspaceRoot;
         return { kind: 'keep' };
@@ -95,9 +125,10 @@ function collectSpecifierRewrites(
   outMjsPath: string,
   origAbsPath: string,
   resolveSpec: (spec: string) => string | null,
-): string {
+): { readonly code: string; readonly hasDynamicImport: boolean } {
   const sf = ts.createSourceFile(outMjsPath, jsCode, ts.ScriptTarget.ES2022, true);
   const edits: { readonly start: number; readonly end: number; readonly text: string }[] = [];
+  let hasDynamicImport = false;
   const visit = (node: ts.Node): void => {
     if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier !== undefined) {
       if (ts.isStringLiteral(node.moduleSpecifier)) {
@@ -108,14 +139,15 @@ function collectSpecifierRewrites(
       }
     } else if (
       ts.isCallExpression(node) &&
-      node.expression.kind === ts.SyntaxKind.ImportKeyword &&
-      node.arguments.length >= 1 &&
-      ts.isStringLiteral(node.arguments[0]!)
+      node.expression.kind === ts.SyntaxKind.ImportKeyword
     ) {
-      const lit = node.arguments[0]!;
-      const nextSpec = resolveSpec(lit.text);
-      if (nextSpec !== null) {
-        edits.push({ start: lit.getStart(sf), end: lit.getEnd(), text: JSON.stringify(nextSpec) });
+      hasDynamicImport = true;
+      if (node.arguments.length >= 1 && ts.isStringLiteral(node.arguments[0]!)) {
+        const lit = node.arguments[0]!;
+        const nextSpec = resolveSpec(lit.text);
+        if (nextSpec !== null) {
+          edits.push({ start: lit.getStart(sf), end: lit.getEnd(), text: JSON.stringify(nextSpec) });
+        }
       }
     } else if (
       ts.isPropertyAccessExpression(node) &&
@@ -130,16 +162,38 @@ function collectSpecifierRewrites(
         edits.push({ start: node.getStart(sf), end: node.getEnd(), text: JSON.stringify(origAbsPath) });
         return;
       }
+      if (node.name.text === 'url') {
+        edits.push({ start: node.getStart(sf), end: node.getEnd(), text: JSON.stringify(pathToFileURL(origAbsPath).href) });
+        return;
+      }
     }
     ts.forEachChild(node, visit);
   };
   visit(sf);
-  if (edits.length === 0) return jsCode;
+  if (edits.length === 0) return { code: jsCode, hasDynamicImport };
   let patched = jsCode;
   for (const ed of [...edits].sort((a, b) => b.start - a.start)) {
     patched = `${patched.slice(0, ed.start)}${ed.text}${patched.slice(ed.end)}`;
   }
-  return patched;
+  return { code: patched, hasDynamicImport };
+}
+
+const activeStageDirs = new Set<string>();
+let exitCleanupRegistered = false;
+
+function registerStageExitCleanup(): void {
+  if (exitCleanupRegistered) return;
+  exitCleanupRegistered = true;
+  process.once('exit', () => {
+    for (const dir of activeStageDirs) {
+      try {
+        rmSync(dir, { recursive: true, force: true });
+      } catch {
+        // Ignore best-effort temp cleanup on process exit
+      }
+    }
+    activeStageDirs.clear();
+  });
 }
 
 async function transpileAndImportWithStage(
@@ -168,6 +222,7 @@ async function transpileAndImportWithStage(
     };
   };
   let seq = 0;
+  let graphHasDynamicImport = false;
 
   const stageFile = (absPath: string, overrideSrc?: string): string => {
     const key = resolve(absPath);
@@ -194,41 +249,47 @@ async function transpileAndImportWithStage(
       outputText = ts.transpileModule(src, { fileName: key, compilerOptions: transpileOpts }).outputText;
     }
     const rewritten = collectSpecifierRewrites(outputText, outMjs, key, (spec) => {
-      const res = resolveImportSpecifier(spec, key, workspaceRoot, transpileOpts, wsRequire, resolver);
+      const res = resolveImportSpecifier(spec, key, workspaceRoot, transpileOpts, wsRequire, resolver, stageDir);
       if (res.kind === 'keep') return null;
       if (res.kind === 'rewrite') return res.href;
       return pathToFileURL(stageFile(res.path)).href;
     });
-    writeFileSync(outMjs, rewritten, 'utf8');
+    if (rewritten.hasDynamicImport) graphHasDynamicImport = true;
+    writeFileSync(outMjs, rewritten.code, 'utf8');
     return outMjs;
   };
 
+  mkdirSync(stageDir, { recursive: true });
   try {
-    mkdirSync(stageDir, { recursive: true });
     const entryMjs = stageFile(entryAbsPath, inlineEntryCode);
-    try {
-      return (await import(pathToFileURL(entryMjs).href)) as Record<string, unknown>;
-    } catch (err) {
-      const origMsg = err instanceof Error ? err.message : String(err);
-      const rewritePaths = (text: string): string => {
-        let out = text;
-        for (const [stagedPath, origLabel] of sourceLabelByStaged) {
-          out = out.replaceAll(pathToFileURL(stagedPath).href, origLabel).replaceAll(stagedPath, origLabel);
-        }
-        return out;
-      };
-      const rewritten = rewritePaths(origMsg);
-      if (rewritten !== origMsg || err instanceof Error) {
-        const mapped = new Error(rewritten);
-        if (err instanceof Error && err.stack !== undefined) {
-          mapped.stack = rewritePaths(err.stack);
-        }
-        throw mapped;
-      }
-      throw err;
+    const mod = (await import(pathToFileURL(entryMjs).href)) as Record<string, unknown>;
+    if (graphHasDynamicImport) {
+      registerStageExitCleanup();
+      activeStageDirs.add(stageDir);
+    } else {
+      rmSync(stageDir, { recursive: true, force: true });
     }
-  } finally {
+    return mod;
+  } catch (err) {
+    activeStageDirs.delete(stageDir);
     rmSync(stageDir, { recursive: true, force: true });
+    const origMsg = err instanceof Error ? err.message : String(err);
+    const rewritePaths = (text: string): string => {
+      let out = text;
+      for (const [stagedPath, origLabel] of sourceLabelByStaged) {
+        out = out.replaceAll(pathToFileURL(stagedPath).href, origLabel).replaceAll(stagedPath, origLabel);
+      }
+      return out;
+    };
+    const rewritten = rewritePaths(origMsg);
+    if (rewritten !== origMsg || err instanceof Error) {
+      const mapped = new Error(rewritten);
+      if (err instanceof Error && err.stack !== undefined) {
+        mapped.stack = rewritePaths(err.stack);
+      }
+      throw mapped;
+    }
+    throw err;
   }
 }
 

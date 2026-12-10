@@ -115,7 +115,7 @@ def _run_async_batch(om, ad: _AdapterProxy, trial_plan: list, payload: dict, cod
         for trial, schedule in trial_plan:
             ran += 1
             await _run_single_concurrent_trial_async(om, ad, trial, payload, codec, schedule)
-    asyncio.run(_batch())
+    _get_runner_loop().run_until_complete(_batch())
     return ran
 
 def _run_single_concurrent_trial_sync(om, ad: _AdapterProxy, trial: tuple, payload: dict, codec: dict, schedule) -> None:
@@ -184,14 +184,14 @@ def _run_single_concurrent_trial_sync(om, ad: _AdapterProxy, trial: tuple, paylo
             try:
                 td = ad.teardown(driver)
                 if inspect.isawaitable(td):
-                    asyncio.run(_maybe_await(td))
+                    _get_runner_loop().run_until_complete(_maybe_await(td))
             except Exception:
                 pass
 
 def _run_adapter_concurrency_tests(om, ad_cfg: dict, payload: dict, diags: list) -> int:
     area, sf, codec, ver = payload["areaName"], payload["specFile"], payload["codec"], payload["verification"]
     try:
-        ad = _AdapterProxy(_load_python_symbol(payload["workspaceRoot"], sf, ad_cfg["modulePath"], ad_cfg["exportName"]), ad_cfg["name"])
+        ad = _AdapterProxy(_load_python_symbol(payload["workspaceRoot"], ad_cfg.get("specFile") or sf, ad_cfg["modulePath"], ad_cfg["exportName"]), ad_cfg["name"])
     except _RunnerDiagError as err:
         diags.append(_diag(err.code, sf, ad_cfg["span"], err.message, area, err.hint))
         return 0

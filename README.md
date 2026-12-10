@@ -8,6 +8,7 @@
 
 [![npm version](https://img.shields.io/npm/v/@laros/canon?style=flat-square&color=18181b)](https://www.npmjs.com/package/@laros/canon)
 [![License: MIT](https://img.shields.io/badge/license-MIT-18181b?style=flat-square)](./LICENSE)
+[![Bun](https://img.shields.io/badge/bun-first-18181b?style=flat-square)](https://bun.sh)
 [![Node >= 22](https://img.shields.io/badge/node-%3E%3D22.0.0-18181b?style=flat-square)](https://nodejs.org)
 [![Targets](https://img.shields.io/badge/targets-TypeScript%20%7C%20Python%203.12%2B-18181b?style=flat-square)](https://docs.laros.systems/canon/getting-started)
 
@@ -22,9 +23,11 @@ Write your domain rules, decision tables, state machines, and invariants once in
 > **Where Canon fits:** Bounded stateful cores and decision logic (rate limiters, payment holds, permission matrices, state machines)—not 100-table ORM apps with background jobs and external I/O.
 
 ```sh
-npm install -g @laros/canon   # global `canon` CLI (recommended for hooks & Python repos)
-# or project-local:
-npm install -D @laros/canon
+# Standalone native AOT binary (~12 ms hook startup, zero JS runtime needed; macOS & Linux):
+curl -fsSL https://github.com/laros-labs/canon/releases/latest/download/install.sh | sh
+# Or via Bun (recommended for TypeScript repos) / npm:
+bun install -g @laros/canon   # global CLI (or: npm install -g @laros/canon)
+bun add -d @laros/canon       # project-local (run via `bunx canon` or `./node_modules/.bin/canon`)
 ```
 
 ---
@@ -117,8 +120,8 @@ specs/moving_window.canon:4:3: error: Run 4 step 3: Adapter 'memory' outcome mis
 
 ## For AI agents
 
-- **Offline context (zero network needed)**: After `npm install -D @laros/canon`, point agents at `node_modules/@laros/canon/LLMS.md` or [`LLMS.md`](./LLMS.md) for the complete version-pinned syntax, CLI, and `SpecAdapter` reference.
-- **Installable Agent Skill**: Compatible with Antigravity, Claude Code, and Codex via [`skills/canon/SKILL.md`](./skills/canon/SKILL.md) (`npx skills add laros-labs/canon`).
+- **Built into the binary (zero network, zero `node_modules/` needed)**: Run `canon docs` to print the complete version-pinned `.canon` language & `SpecAdapter` reference offline, or `canon skill install` (`--global` for user-wide) to write the version-pinned agent skill into `.agents/skills/canon/SKILL.md` and `.claude/skills/canon/SKILL.md`.
+- **Package / Skill installs**: After `bun add -d @laros/canon`, agents can also read `node_modules/@laros/canon/LLMS.md` or [`LLMS.md`](./LLMS.md), or add [`skills/canon/SKILL.md`](./skills/canon/SKILL.md) via `bunx skills add laros-labs/canon` (`npx skills add laros-labs/canon`).
 - **Hosted LLM corpus**: [`https://docs.laros.systems/llms.txt`](https://docs.laros.systems/llms.txt) (page index) and [`https://docs.laros.systems/llms-full.txt`](https://docs.laros.systems/llms-full.txt) (full Markdown corpus).
 
 ---

@@ -7,7 +7,16 @@ import { checkProgram, parse, type CheckedFileInput } from '../../src/core/index
 const DIR_CANDIDATE = resolve(import.meta.dirname, '..', '..');
 export const ROOT = existsSync(join(DIR_CANDIDATE, 'canon.toml')) ? DIR_CANDIDATE : process.cwd();
 
-export function resolveCliBin(): { readonly cmd: string; readonly entry: string } {
+function isCompiledBinaryHost(): boolean {
+  return (
+    import.meta.url.startsWith('file:///$bunfs/') ||
+    import.meta.url.includes('/$bunfs/') ||
+    (typeof process.argv[1] === 'string' && process.argv[1].startsWith('/$bunfs/'))
+  );
+}
+
+export function resolveCliBin(): { readonly cmd: string; readonly entry: string | null } {
+  if (isCompiledBinaryHost()) return { cmd: process.execPath, entry: null };
   const distBin = join(ROOT, 'dist', 'cli', 'bin.js');
   if (existsSync(distBin)) return { cmd: process.execPath, entry: distBin };
   return { cmd: 'bun', entry: join(ROOT, 'src', 'cli', 'bin.ts') };
@@ -67,7 +76,8 @@ export function runCanonCli(
   opts?: { readonly cwd?: string; readonly stdin?: string; readonly env?: Readonly<Record<string, string | undefined>> },
 ): SpawnSyncReturns<string> {
   const { cmd, entry } = resolveCliBin();
-  return spawnSync(cmd, [entry, ...args], {
+  const argv = entry === null ? [...args] : [entry, ...args];
+  return spawnSync(cmd, argv, {
     cwd: opts?.cwd ?? ROOT,
     input: opts?.stdin,
     encoding: 'utf8',
@@ -125,7 +135,8 @@ export function runStrictTscCheck(filePaths: readonly string[], cwd = ROOT): str
 export function runAsyncProbe<T>(dir: string, scriptBody: string): T {
   const scriptPath = join(dir, '__probe.mts');
   writeFileSync(scriptPath, scriptBody, 'utf8');
-  const res = spawnSync(process.execPath, [scriptPath], {
+  const runtimeCmd = isCompiledBinaryHost() ? 'bun' : process.execPath;
+  const res = spawnSync(runtimeCmd, [scriptPath], {
     cwd: dir,
     encoding: 'utf8',
     timeout: 45_000,

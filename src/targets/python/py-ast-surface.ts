@@ -43,7 +43,7 @@ def collect_local_names(fn_node):
       locals_set.add(n.name); return
     if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store, ast.Del)): locals_set.add(n.id)
     elif isinstance(n, ast.ExceptHandler) and n.name: locals_set.add(n.name)
-    elif isinstance(n, ast.MatchAs) and n.name: locals_set.add(n.name)
+    elif getattr(ast, "MatchAs", None) is not None and isinstance(n, ast.MatchAs) and n.name: locals_set.add(n.name)
     for ch in ast.iter_child_nodes(n): walk_locals(ch)
   for st in fn_node.body: walk_locals(st)
   return locals_set
@@ -275,24 +275,24 @@ def run_code_surface(pl):
   allow, min_nodes = set(pl.get("cloneAllowlist", [])), pl.get("minCloneNodes") or 25
   changed_queries, corpus_files = [], {norm_path(f["path"]): f["content"] for f in pl.get("workspaceFiles", []) if norm_path(f["path"]).endswith(".py")}
   for cf in pl.get("changedFiles", []):
-    fp, hc = norm_path(cf["path"]), cf.get("headContent")
+    fp, prev_fp, hc = norm_path(cf["path"]), norm_path(cf.get("previousPath") or cf["path"]), cf.get("headContent")
     if not fp.endswith(".py") or hc is None: continue
     corpus_files[fp] = hc
     bc = cf.get("baseContent") or ""
-    be, bt, btbl = extract_surface(fp, bc) if bc else (set(), set(), set())
+    be, bt, btbl = extract_surface(prev_fp, bc) if bc else (set(), set(), set())
     he, ht, htbl = extract_surface(fp, hc)
     new_exp.extend(f"{fp}::{x}" for x in he - be)
     new_types.extend(f"{fp}::{x}" for x in ht - bt)
     new_tables.extend(f"{fp}::{x}" for x in htbl - btbl)
     base_cnt = {}
     if bc:
-      for w in collect_smells(fp, bc): base_cnt[smell_sig(fp, w)] = base_cnt.get(smell_sig(fp, w), 0) + 1
+      for w in collect_smells(prev_fp, bc): base_cnt[smell_sig(prev_fp, w)] = base_cnt.get(smell_sig(prev_fp, w), 0) + 1
     for w in collect_smells(fp, hc):
       sg = smell_sig(fp, w)
       if base_cnt.get(sg, 0) > 0: base_cnt[sg] -= 1
       else: warnings.append(w)
     if not is_test_or_gen(fp, test_pats, gen_dir):
-      bkeys = {(s["name"], s["key"]) for s in extract_skeletons(fp, bc, min_nodes)} if bc else set()
+      bkeys = {(s["name"], s["key"]) for s in extract_skeletons(prev_fp, bc, min_nodes)} if bc else set()
       changed_queries.extend(s for s in extract_skeletons(fp, hc, min_nodes) if (s["name"], s["key"]) not in bkeys)
   if changed_queries:
     buckets = {}

@@ -22,6 +22,7 @@ interface ModelState {
   readonly handles: HandleTable;
   readonly trace: string[];
   stepsExecuted: number;
+  queriesExecuted: number;
 }
 
 interface RealState {
@@ -69,14 +70,49 @@ export async function runAdapterModelTests(
   );
 
   const worldArb = oracle.arbValidWorld() as fc.Arbitrary<OracleStateLike>;
+  const hasLiveQueries = irArea.queries.length > 0 && typeof adapter.query === 'function' && oracle.arbQueryCall !== undefined && oracle.runQuery !== undefined;
   let lastDiagnostic: AdapterDiagnosticError | null = null;
   let lastCrash: string | null = null;
   let testsRun = 0;
+  let actionsRun = 0;
+  let queriesRun = 0;
+
+  const runLiveQueryProbe = async (
+    driver: unknown,
+    state: OracleStateLike,
+    handles: HandleTable,
+    qCand: QueryCallLike,
+    hint: string,
+  ): Promise<void> => {
+    if (typeof adapter.query !== 'function' || oracle.runQuery === undefined) return;
+    const effQuery = resolveQueryCallForState(qCand, state, area, program, oracle.canonEq);
+    if (!oracle.canRunQuery?.(state, effQuery)) return;
+    const expectedQ = oracle.runQuery(state, effQuery);
+    queriesRun++;
+    const actualQ = await adapter.query(driver, effQuery, handles.asQueryHandles());
+    if (!oracle.canonEq(actualQ, expectedQ)) {
+      throw new AdapterDiagnosticError(
+        'E506',
+        `Adapter "${adapter.name}" query "${effQuery.query}" mismatch: expected ${oracle.serializeCanonJson(expectedQ)}, got ${oracle.serializeCanonJson(actualQ)}. ${hint}`,
+      );
+    }
+  };
 
   try {
     if (!hasRunnableActions) {
+      const readOnlyArb: fc.Arbitrary<readonly [OracleStateLike, readonly QueryCallLike[]]> = hasLiveQueries
+        ? worldArb.chain((w) =>
+            fc.tuple(
+              fc.constant(w),
+              fc.array(oracle.arbQueryCall!(buildFullPoolTemplateState(w, maxSteps)) as fc.Arbitrary<QueryCallLike>, {
+                minLength: 1,
+                maxLength: Math.max(1, Math.min(maxSteps, 6)),
+              }),
+            ),
+          )
+        : worldArb.map((w) => [w, [] as readonly QueryCallLike[]] as const);
       await fc.assert(
-        fc.asyncProperty(worldArb, async (world) => {
+        fc.asyncProperty(readOnlyArb, async ([world, qCalls]) => {
           testsRun++;
           const handles = new HandleTable();
           let driver: unknown;
@@ -93,6 +129,9 @@ export async function runAdapterModelTests(
                 `Initial law "${initFail.law}" failed${initFail.label ? ` [@${initFail.label}]` : ''}: ${oracle.serializeCanonJson(initFail.witness)}.`,
                 { law: initFail.law, ...(initFail.label !== null ? { label: initFail.label } : {}) },
               );
+            }
+            for (const qCand of qCalls) {
+              await runLiveQueryProbe(driver, world, handles, qCand, 'Read-only query probe');
             }
           } catch (err) {
             if (err instanceof AdapterDiagnosticError) lastDiagnostic = err;
@@ -113,6 +152,7 @@ export async function runAdapterModelTests(
         const stepText = `${effCall.action}(${oracle.serializeCanonJson(effCall.args)})`;
         const nextTrace = [...m.trace, stepText];
         const traceHint = `Trace: ${nextTrace.join(' -> ')}`;
+        actionsRun++;
         const stepRes = await executeVerifiedAdapterStep({
           oracle,
           adapter,
@@ -159,15 +199,17 @@ export async function runAdapterModelTests(
         }
         const batchArb = buildAdaptiveCandidateBatchArb(oracle, template, runnableActions, fallbackActionArb);
 
-        let queryOptArb: fc.Arbitrary<QueryCallLike | undefined> = fc.constant(undefined);
-        if (typeof adapter.query === 'function' && oracle.arbQueryCall !== undefined) {
+        let rawQueryArb: fc.Arbitrary<QueryCallLike> | null = null;
+        if (hasLiveQueries) {
           try {
-            const rawQ = oracle.arbQueryCall(template) as fc.Arbitrary<QueryCallLike>;
-            queryOptArb = fc.option(rawQ, { nil: undefined });
+            rawQueryArb = oracle.arbQueryCall!(template) as fc.Arbitrary<QueryCallLike>;
           } catch {
-            queryOptArb = fc.constant(undefined);
+            rawQueryArb = null;
           }
         }
+        const queryOptArb: fc.Arbitrary<QueryCallLike | undefined> = rawQueryArb !== null
+          ? fc.option(rawQueryArb, { nil: undefined })
+          : fc.constant(undefined);
 
         const stepCmdGen: fc.Arbitrary<fc.AsyncCommand<ModelState, RealState>> = fc
           .record({ batch: batchArb, probeQuery: queryOptArb })
@@ -186,30 +228,33 @@ export async function runAdapterModelTests(
                 chosenLabel = `${effCall.action}(${oracle.serializeCanonJson(effCall.args)})`;
                 m.stepsExecuted++;
                 await executeSingleStep(m, r, effCall);
-                if (probeQuery !== undefined && typeof adapter.query === 'function' && oracle.runQuery !== undefined) {
-                  const effQuery = resolveQueryCallForState(probeQuery, m.state, area, program, oracle.canonEq);
-                  if (oracle.canRunQuery?.(m.state, effQuery)) {
-                    const expectedQ = oracle.runQuery(m.state, effQuery);
-                    const actualQ = await adapter.query(r.driver, effQuery, m.handles.asQueryHandles());
-                    if (!oracle.canonEq(actualQ, expectedQ)) {
-                      throw new AdapterDiagnosticError(
-                        'E506',
-                        `Adapter "${adapter.name}" query "${effQuery.query}" mismatch: expected ${oracle.serializeCanonJson(expectedQ)}, got ${oracle.serializeCanonJson(actualQ)}. Trace: ${m.trace.join(' -> ')}`,
-                      );
-                    }
-                  }
+                if (probeQuery !== undefined) {
+                  await runLiveQueryProbe(r.driver, m.state, m.handles, probeQuery, `Trace: ${m.trace.join(' -> ')}`);
                 }
               },
               toString: () => chosenLabel,
             };
           });
 
+        const cmdArbs: fc.Arbitrary<fc.AsyncCommand<ModelState, RealState>>[] = [stepCmdGen];
+        if (rawQueryArb !== null) {
+          const queryCmdGen: fc.Arbitrary<fc.AsyncCommand<ModelState, RealState>> = rawQueryArb.map((qCand) => ({
+            check: (m: Readonly<ModelState>): boolean => m.queriesExecuted < Math.max(2, maxSteps),
+            run: async (m: ModelState, r: RealState): Promise<void> => {
+              m.queriesExecuted++;
+              await runLiveQueryProbe(r.driver, m.state, m.handles, qCand, `Trace: ${m.trace.join(' -> ') || '(init)'}`);
+            },
+            toString: () => `query:${qCand.query}`,
+          }));
+          cmdArbs.push(queryCmdGen);
+        }
+
         const prefixOptArb = examplePrefixes.length > 0
           ? fc.option(fc.constantFrom(...examplePrefixes), { freq: 2, nil: undefined })
           : fc.constant(undefined as readonly ActionCallLike[] | undefined);
         return fc.tuple(
           fc.constant(world),
-          fc.commands([stepCmdGen], { maxCommands: Math.max(maxSteps * 3, 36), size: 'max' }),
+          fc.commands(cmdArbs, { maxCommands: Math.max(maxSteps * 3, 36), size: 'max' }),
           prefixOptArb,
         );
       });
@@ -243,7 +288,7 @@ export async function runAdapterModelTests(
                   { law: initFail.law, ...(initFail.label !== null ? { label: initFail.label } : {}) },
                 );
               }
-              return { model: { state: world, mem: mem0, handles, trace: [], stepsExecuted: 0 }, real: { driver } };
+              return { model: { state: world, mem: mem0, handles, trace: [], stepsExecuted: 0, queriesExecuted: 0 }, real: { driver } };
             }, allCmds);
           } catch (err) {
             if (err instanceof AdapterDiagnosticError) lastDiagnostic = err;
@@ -296,5 +341,5 @@ export async function runAdapterModelTests(
     }
   }
 
-  return { diagnostics: diags, testsRun, crashes };
+  return { diagnostics: diags, testsRun, crashes, actionsRun, queriesRun };
 }

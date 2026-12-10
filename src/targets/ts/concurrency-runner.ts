@@ -315,6 +315,7 @@ export async function runConcurrencyTests(
       ],
       testsRun: 0,
       crashes: [],
+      concurrencyTrials: 0,
     };
   }
 
@@ -352,5 +353,5 @@ export async function runConcurrencyTests(
     else crashes.push(err instanceof Error ? err.message : String(err));
   }
 
-  return { diagnostics, testsRun, crashes };
+  return { diagnostics, testsRun, crashes, concurrencyTrials: testsRun };
 }

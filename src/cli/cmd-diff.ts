@@ -26,6 +26,7 @@ import {
   collectWorkspaceTargetFiles,
   discoverCanonFiles,
   readChangedTargetFiles,
+  readGitCanonConfig,
   readGitCanonSpecs,
   resolveCliWorkspaceConfig,
   resolveGitTopLevel,
@@ -133,7 +134,10 @@ export async function runDiff(args: readonly string[]): Promise<number> {
     return 2;
   }
 
-  const baseRes = readGitCanonSpecs(workspaceRoot, ref, cfgRes.config.project.specs_dir);
+  const zeroSpan = makeSpan({ line: 1, col: 1, offset: 0 }, { line: 1, col: 1, offset: 0 });
+  const baseConfigRes = readGitCanonConfig(workspaceRoot, ref, cfgRes.config, cfgRes.configFileName);
+  const baseSpecsDir = baseConfigRes.ok ? baseConfigRes.config.project.specs_dir : cfgRes.config.project.specs_dir;
+  const baseRes = readGitCanonSpecs(workspaceRoot, ref, baseSpecsDir);
   if (!baseRes.ok) {
     console.error(`canon diff: failed to read baseline specs at "${ref}": ${baseRes.error}`);
     return 2;
@@ -149,6 +153,21 @@ export async function runDiff(args: readonly string[]): Promise<number> {
   const baseChecked = checkInMemorySpecs(baseSpecs, checkOpts);
   const headChecked = checkInMemorySpecs(headFiles, checkOpts);
   const report = diffPrograms(baseChecked.program, headChecked.program, ref);
+
+  const baselineErrors: Diagnostic[] = [];
+  const baseDiagSet = new Set<Diagnostic>();
+  const pushBaseErr = (file: string, message: string, span = zeroSpan, code: Diagnostic['code'] = 'E701', area?: string) => {
+    const diag = makeDiagnostic(code, file, span, `[base ${ref}] ${message}`, {
+      severity: strict ? 'error' : 'warning',
+      ...(area !== undefined ? { area } : {}),
+    });
+    baselineErrors.push(diag);
+    baseDiagSet.add(diag);
+  };
+  if (!baseConfigRes.ok) pushBaseErr(cfgRes.configFileName, baseConfigRes.error);
+  for (const bd of baseChecked.diags) {
+    if (bd.severity === 'error') pushBaseErr(bd.file, bd.message, bd.span, bd.code, bd.area);
+  }
 
   const changedRes = readChangedTargetFiles(
     workspaceRoot,
@@ -188,7 +207,7 @@ export async function runDiff(args: readonly string[]): Promise<number> {
     }
   }
 
-  const extraDiags: Diagnostic[] = [...report.diagnostics, ...headChecked.diags];
+  const extraDiags: Diagnostic[] = [...baselineErrors, ...report.diagnostics, ...headChecked.diags];
   let govFailed = false;
   if (strict) {
     if (cfgRes.config.governance.enabled && cfgRes.config.governance.require_decisions) {
@@ -245,9 +264,18 @@ export async function runDiff(args: readonly string[]): Promise<number> {
   } else {
     console.log(formatHumanDiff(finalReport));
     if (extraDiags.length > 0) {
-      const diagContents = new Map(baseChecked.contents);
-      for (const [k, v] of headChecked.contents) diagContents.set(k, v);
-      console.error(formatCliDiagnosticsHuman(extraDiags, diagContents));
+      const baseDiags = extraDiags.filter((d) => baseDiagSet.has(d));
+      const otherDiags = extraDiags.filter((d) => !baseDiagSet.has(d));
+      if (baseDiags.length > 0) {
+        const baseContents = new Map(headChecked.contents);
+        for (const [k, v] of baseChecked.contents) baseContents.set(k, v);
+        console.error(formatCliDiagnosticsHuman(baseDiags, baseContents));
+      }
+      if (otherDiags.length > 0) {
+        const diagContents = new Map(baseChecked.contents);
+        for (const [k, v] of headChecked.contents) diagContents.set(k, v);
+        console.error(formatCliDiagnosticsHuman(otherDiags, diagContents));
+      }
     }
   }
 

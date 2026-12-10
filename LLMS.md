@@ -1,7 +1,7 @@
 # Canon (`@laros/canon`) — LLM Offline Reference
 
-Executable specifications, decision grids, and differential verification for **TypeScript** (Node 22+ / Bun, `fast-check`, Zod) and **Python 3.12+** (`hypothesis`, Pydantic).
-Install globally once (`npm i -g @laros/canon`) for bare `canon` commands (or use `./node_modules/.bin/canon` for project-local installs).
+Executable specifications, decision grids, and differential verification for **TypeScript** (Bun-first / Node 22+, `fast-check`, Zod) and **Python 3.12+** (`hypothesis`, Pydantic).
+Install globally via `curl -fsSL https://github.com/laros-labs/canon/releases/latest/download/install.sh | sh` (standalone native Bun AOT binary) or `bun install -g @laros/canon` / `npm i -g @laros/canon` for bare `canon` commands, or install locally (`bun add -d @laros/canon` → `bunx canon` / `./node_modules/.bin/canon`).
 Docs: https://docs.laros.systems/canon · Full online corpus: https://docs.laros.systems/llms-full.txt · Agent skill: `skills/canon/SKILL.md`.
 
 ---
@@ -17,6 +17,8 @@ Docs: https://docs.laros.systems/canon · Full online corpus: https://docs.laros
 | `canon diff [<base_ref>] [--json] [--strict]` | Semantic AST, `grid_flips`, `wildcard_absorptions`, and TS/Python `code_surface` diff vs `<base_ref>` (default `origin/main`). |
 | `canon task <init\|status\|context\|verify\|finish> [--json] [--draft] [--all] [--task <path>]` | Manage `.canon/task.canon` contracts (`--mode`, `--area`, `--allow-spec`, `--allow-code`, `--concurrency`). |
 | `canon hook pre-tool [--decision <id>] [--format <claude\|antigravity>]` | `PreToolUse` guardrail for protected specs, active task scopes, heredoc-aware shell commands, and `--no-verify` blocks. |
+| `canon docs [--skill]` | Print this offline `LLMS.md` reference (or `SKILL.md` with `--skill`) directly from the `canon` binary. |
+| `canon skill [print\|install [--global] [--dir <path>]]` | Print or install `SKILL.md` into `.agents/skills/canon/` and `.claude/skills/canon/` (or `--global` in `$HOME`). |
 
 Exit codes: `0` ok (or Antigravity `{ decision: "allow" | "deny" }` JSON) · `1` spec/test/fmt/strict-diff failure · `2` usage/syntax/blocked Claude hook · `3` runner crash.
 

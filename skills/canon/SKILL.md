@@ -5,19 +5,19 @@ description: |
   Use when authoring `.canon` files, implementing TypeScript or Python `SpecAdapter` bindings, running `canon check`/`test`, or working under `canon hook pre-tool`.
 license: MIT
 metadata:
-  version: "0.8.4"
+  version: "0.8.5"
 ---
 
 # Working with Canon (`@laros/canon`)
 
 Canon specifies domain types, total decision grids, state transitions, and invariants in `.canon` files and checks live TypeScript and Python 3.12+ implementations against them.
 
-Offline single-file reference in any installed repo: `node_modules/@laros/canon/LLMS.md`.
+Offline single-file reference built directly into the CLI binary (`canon docs`) or in any installed repo (`node_modules/@laros/canon/LLMS.md`).
 Hosted docs & LLM index: `https://docs.laros.systems/canon` · `https://docs.laros.systems/llms.txt`.
 
 ## 1. Essential CLI Commands
 
-Install globally once (`npm i -g @laros/canon`) or invoke `./node_modules/.bin/canon`:
+Install via `curl -fsSL https://github.com/laros-labs/canon/releases/latest/download/install.sh | sh`, `bun install -g @laros/canon` (or `npm i -g @laros/canon`), or invoke `bunx canon` / `./node_modules/.bin/canon`:
 
 ```bash
 canon check [--json] [--draft] [files...]      # Static types, decision grids, examples, boundaries & schemas
@@ -26,6 +26,8 @@ canon fmt [--check] [files...]                 # Canonical 2-space formatting & 
 canon diff [<base_ref>] [--json] [--strict]    # AST, grid_flips, and target code_surface diff
 canon task <init|status|context|verify|finish> # Scoped task contract workflow
 canon hook pre-tool [--format claude|antigravity]
+canon docs [--skill]                           # Print offline LLMS.md (or SKILL.md) built into binary
+canon skill [print|install [--global] [--dir <path>]]
 ```
 
 ## 2. `.canon` Syntax Rules & Common Traps

@@ -4,14 +4,23 @@ Write a decision grid, check its coverage, and test a TypeScript or Python imple
 
 ## Install Canon
 
-Use Node.js 22 or later (or Bun). Install the `canon` CLI globally once so you can run it in any TypeScript or Python repository without adding `node_modules/` to Python projects:
+Install the standalone native Bun AOT binary directly with zero JavaScript runtime required (~12 ms startup, ideal for hooks and pure Python repositories):
 
 ```bash
-npm install -g @laros/canon
+# macOS & Linux:
+curl -fsSL https://github.com/laros-labs/canon/releases/latest/download/install.sh | sh
 mkdir -p specs src
 ```
 
-For TypeScript projects that pin dev tools locally, you can also run `npm install -D @laros/canon` and invoke `./node_modules/.bin/canon`.
+On Windows PowerShell:
+
+```powershell
+irm https://github.com/laros-labs/canon/releases/latest/download/install.ps1 | iex
+```
+
+Or install via Bun / npm (`bun install -g @laros/canon` or `npm install -g @laros/canon`), or pin dev tools locally (`bun add -d @laros/canon` → `bunx canon`, or `npm install -D @laros/canon` → `./node_modules/.bin/canon`).
+
+If you use coding agents in the repository, run `canon docs` for the complete version-pinned offline language reference, or `canon skill install` to write the skill into `.agents/skills/canon/SKILL.md` and `.claude/skills/canon/SKILL.md`.
 
 For the Python target, create a Python 3.12 or later virtual environment and install Hypothesis:
 

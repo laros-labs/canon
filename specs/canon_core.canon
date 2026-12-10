@@ -80,7 +80,7 @@ enum RefinedIntSample = pos_in_bounds | neg_in_bounds | paren_neg | inner_paren_
 
 enum RefinedCheckVerdict = refined_ok | runtime_disabled_e402 | type_mismatch_e205
 
-enum ConfigCase = empty_defaults | full_toml | bad_test_runner | bad_project_runner | bad_boundaries_type | malformed_line | unknown_hygiene_key | unknown_section | dup_section | disabled_gov_preserved | proto_pollution | bom_and_bad_ints_floats | codec_toml_and_ast
+enum ConfigCase = empty_defaults | full_toml | bad_test_runner | bad_project_runner | bad_boundaries_type | malformed_line | unknown_hygiene_key | unknown_section | dup_section | disabled_gov_preserved | proto_pollution | bom_and_bad_ints_floats | codec_toml_and_ast | unsupported_version_and_secrets
 
 enum ConfigVerdict = config_ok | config_error
 
@@ -545,20 +545,27 @@ law live_refined_int_literal_parity [pure]
 grid config_parse_policy(c: ConfigCase) -> ConfigVerdict
   because "canon.toml and codec config parsing accept empty/full/BOM/codec TOML and throw CanonConfigError on invalid keys, bad integers/floats, duplicate headers, and prototype-pollution keys."
 {
-  | c                       | => verdict      |
-  | empty_defaults          | => config_ok    |
-  | full_toml               | => config_ok    |
-  | bad_test_runner         | => config_error |
-  | bad_project_runner      | => config_error |
-  | bad_boundaries_type     | => config_error |
-  | malformed_line          | => config_error |
-  | unknown_hygiene_key     | => config_error |
-  | unknown_section         | => config_error |
-  | dup_section             | => config_error |
-  | disabled_gov_preserved  | => config_ok    |
-  | proto_pollution         | => config_error |
-  | bom_and_bad_ints_floats | => config_error |
-  | codec_toml_and_ast      | => config_ok    |
+  | c                               | => verdict      |
+  | empty_defaults                  | => config_ok    |
+  | full_toml                       | => config_ok    |
+  | bad_test_runner                 | => config_error |
+  | bad_project_runner              | => config_error |
+  | bad_boundaries_type             | => config_error |
+  | malformed_line                  | => config_error |
+  | unknown_hygiene_key             | => config_error |
+  | unknown_section                 | => config_error |
+  | dup_section                     | => config_error |
+  | disabled_gov_preserved          | => config_ok    |
+  | proto_pollution                 | => config_error |
+  | bom_and_bad_ints_floats         | => config_error |
+  | codec_toml_and_ast              | => config_ok    |
+  | unsupported_version_and_secrets | => config_error |
+}
+
+example "rejects unsupported spec_version and scan_secrets"
+  because "Unsupported spec_version and scan_secrets = true fail closed with CanonConfigError."
+{
+  expect config_parse_policy(unsupported_version_and_secrets) == config_error
 }
 
 grid hook_firewall_policy(c: HookFirewallCase) -> HookDecision

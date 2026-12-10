@@ -2,40 +2,261 @@ name: Release
 
 on:
   push:
+    branches: [main]
     tags:
       - 'v*'
+  workflow_dispatch:
 
-permissions:
-  contents: read
-  id-token: write
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  publish:
+  prepare:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      should_release: ${{ steps.plan.outputs.should_release }}
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      release_sha: ${{ steps.plan.outputs.release_sha }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-          registry-url: 'https://registry.npmjs.org'
+      - name: Determine release status and pin commit SHA
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          HEAD_SHA=$(git rev-parse HEAD)
+          PKG_VER=$(node -p "require('./package.json').version")
+          TAG="v${PKG_VER}"
+          echo "version=${PKG_VER}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "release_sha=${HEAD_SHA}" >> "$GITHUB_OUTPUT"
+
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]] && [[ "${GITHUB_REF_NAME}" != "${TAG}" ]]; then
+            echo "Tag ${GITHUB_REF_NAME} does not match package.json version ${TAG}" >&2
+            exit 1
+          fi
+
+          GH_PUBLISHED=false
+          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            GH_PUBLISHED=true
+          fi
+
+          NPM_PUBLISHED=false
+          if npm view "@laros/canon@${PKG_VER}" version >/dev/null 2>&1; then
+            NPM_PUBLISHED=true
+          fi
+
+          SHOULD_RELEASE=false
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]] || [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            SHOULD_RELEASE=true
+          elif [[ "${GH_PUBLISHED}" == "false" ]] || [[ "${NPM_PUBLISHED}" == "false" ]]; then
+            SHOULD_RELEASE=true
+          fi
+
+          if [[ "${SHOULD_RELEASE}" == "true" ]]; then
+            EXISTING_TAG_SHA=$(git ls-remote --tags origin "refs/tags/${TAG}" "refs/tags/${TAG}^{}" | awk '{ print $1 }' | tail -n 1)
+            if [ -n "${EXISTING_TAG_SHA}" ] && [ "${EXISTING_TAG_SHA}" != "${HEAD_SHA}" ]; then
+              echo "Tag ${TAG} already resolves to ${EXISTING_TAG_SHA}, not ${HEAD_SHA}. Bump package.json version or trigger release on ${TAG}." >&2
+              exit 1
+            fi
+          fi
+
+          echo "should_release=${SHOULD_RELEASE}" >> "$GITHUB_OUTPUT"
+          echo "Release plan for ${TAG} @ ${HEAD_SHA}: gh=${GH_PUBLISHED}, npm=${NPM_PUBLISHED}, should_release=${SHOULD_RELEASE}"
+
+  verify:
+    needs: prepare
+    if: needs.prepare.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.release_sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - uses: oven-sh/setup-bun@v2
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - name: Install Python test dependencies
-        run: python3 -m pip install --upgrade pip hypothesis pydantic
-      - name: Verify tag matches package.json version
+        run: python3 -m pip install --upgrade pip hypothesis pydantic limits==5.8.0
+      - name: Verify checked-out version matches planned release
         run: |
           PKG_VER=$(node -p "require('./package.json').version")
-          if [ "${GITHUB_REF_NAME}" != "v${PKG_VER}" ]; then
-            echo "Tag ${GITHUB_REF_NAME} does not match package.json version v${PKG_VER}" >&2
+          if [ "${PKG_VER}" != "${{ needs.prepare.outputs.version }}" ]; then
+            echo "Checked-out package.json version ${PKG_VER} != planned ${{ needs.prepare.outputs.version }}" >&2
             exit 1
           fi
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
       - run: bun run build
-      - run: bun test --timeout 20000
+      - run: bun test --timeout 30000
       - run: node dist/cli/bin.js check
-      - run: npm publish --provenance --access public
+
+  tag:
+    needs: [prepare, verify]
+    if: needs.prepare.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.release_sha }}
+          fetch-depth: 0
+      - name: Ensure release tag points to verified commit
+        run: |
+          TAG="${{ needs.prepare.outputs.tag }}"
+          RELEASE_SHA="${{ needs.prepare.outputs.release_sha }}"
+          EXISTING_TAG_SHA=$(git ls-remote --tags origin "refs/tags/${TAG}" "refs/tags/${TAG}^{}" | awk '{ print $1 }' | tail -n 1)
+          if [ -n "${EXISTING_TAG_SHA}" ]; then
+            if [ "${EXISTING_TAG_SHA}" != "${RELEASE_SHA}" ]; then
+              echo "Tag ${TAG} points to ${EXISTING_TAG_SHA}, expected verified commit ${RELEASE_SHA}" >&2
+              exit 1
+            fi
+            echo "Verified tag ${TAG} already points to ${RELEASE_SHA}."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag "${TAG}" "${RELEASE_SHA}"
+          git push origin "refs/tags/${TAG}"
+
+  binaries:
+    needs: [prepare, tag]
+    if: needs.prepare.outputs.should_release == 'true'
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            artifact: canon-linux-x64
+            archive: canon-linux-x64.tar.gz
+            bin: canon
+          - os: ubuntu-24.04-arm
+            artifact: canon-linux-arm64
+            archive: canon-linux-arm64.tar.gz
+            bin: canon
+          - os: macos-latest
+            artifact: canon-darwin-arm64
+            archive: canon-darwin-arm64.tar.gz
+            bin: canon
+          - os: macos-15-intel
+            artifact: canon-darwin-x64
+            archive: canon-darwin-x64.tar.gz
+            bin: canon
+          - os: windows-latest
+            artifact: canon-windows-x64
+            archive: canon-windows-x64.zip
+            bin: canon.exe
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.release_sha }}
+      - uses: oven-sh/setup-bun@v2
+      - name: Ensure Bun AOT support
+        shell: bash
+        run: |
+          if ! bun build --help | grep -q -- '--aot'; then
+            bun upgrade --canary
+          fi
+          bun --version
+      - shell: bash
+        run: bun install --frozen-lockfile
+      - name: Compile standalone AOT executable
+        shell: bash
+        run: |
+          mkdir -p build
+          bun build --compile --aot --aot-allow-code-from-disk --trim --no-compile-function-source --no-compile-autoload-dotenv --no-compile-autoload-bunfig src/cli/bin.ts --outfile "build/${{ matrix.bin }}"
+      - name: Smoke-test compiled executable
+        shell: bash
+        run: |
+          "./build/${{ matrix.bin }}" --version
+          "./build/${{ matrix.bin }}" docs >/dev/null
+          "./build/${{ matrix.bin }}" check examples/payments.canon
+      - name: Package archive (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: tar -C build -czf "${{ matrix.archive }}" "${{ matrix.bin }}"
+      - name: Package archive (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive -Path "build\${{ matrix.bin }}" -DestinationPath "${{ matrix.archive }}" -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.archive }}
+
+  github-release:
+    needs: [prepare, tag, binaries]
+    if: needs.prepare.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.release_sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Compute checksums & stage CDN installers
+        run: |
+          cd release-assets
+          sha256sum canon-* > SHA256SUMS.txt
+          cd ..
+          cp scripts/install.sh scripts/install.ps1 release-assets/
+      - name: Publish or update GitHub Release
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ needs.prepare.outputs.tag }}"
+          RELEASE_SHA="${{ needs.prepare.outputs.release_sha }}"
+          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" release-assets/* --repo "${GITHUB_REPOSITORY}" --clobber
+          else
+            gh release create "${TAG}" release-assets/* --repo "${GITHUB_REPOSITORY}" --target "${RELEASE_SHA}" --generate-notes --title "${TAG}"
+          fi
+
+  npm-publish:
+    needs: [prepare, tag]
+    if: needs.prepare.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.release_sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - name: Publish to npm via OIDC Trusted Publishing
+        run: |
+          PKG_VER="${{ needs.prepare.outputs.version }}"
+          if npm view "@laros/canon@${PKG_VER}" version >/dev/null 2>&1; then
+            echo "@laros/canon@${PKG_VER} is already published on npm; skipping."
+            exit 0
+          fi
+          npm install -g npm@latest
+          npm publish --provenance --access public

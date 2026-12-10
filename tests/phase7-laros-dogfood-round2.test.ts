@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -20,6 +20,28 @@ const CLI_TS = join(ROOT, 'src/cli/bin.ts');
 const CLI_DIST = join(ROOT, 'dist/cli/bin.js');
 const tempDirs: string[] = [];
 
+const OFFLINE_ZOD_SHIM = `const wrap = (fn) => ({
+  safeParse(v) { const e = fn(v); return e === null ? { success: true, data: v } : { success: false, error: { message: e } }; },
+  nullable() { return wrap((v) => (v === null ? null : v === undefined ? 'Expected non-undefined' : fn(v))); },
+  optional() { return wrap((v) => (v === undefined ? null : v === null ? 'Expected non-null' : fn(v))); },
+  nullish() { return wrap((v) => (v == null ? null : fn(v))); },
+});
+export const z = {
+  string: () => wrap((v) => (typeof v === 'string' ? null : 'Expected string')),
+  boolean: () => wrap((v) => (typeof v === 'boolean' ? null : 'Expected boolean')),
+  enum: (vals) => wrap((v) => (typeof v === 'string' && vals.includes(v) ? null : 'Expected one of ' + vals.join(','))),
+  array: (item) => wrap((v) => (!Array.isArray(v) ? 'Expected array' : v.map((x) => item.safeParse(x)).find((r) => !r.success)?.error.message ?? null)),
+  object: (shape) => wrap((v) => {
+    if (typeof v !== 'object' || v === null || Array.isArray(v)) return 'Expected object';
+    for (const [k, s] of Object.entries(shape)) {
+      const r = s.safeParse(v[k]);
+      if (!r.success) return k + ': ' + r.error.message;
+    }
+    return null;
+  }),
+};
+`;
+
 function makeWorkspace(files: Record<string, string>): string {
   const dir = mkdtempSync(join(tmpdir(), 'canon-laros-r2-'));
   tempDirs.push(dir);
@@ -29,7 +51,20 @@ function makeWorkspace(files: Record<string, string>): string {
     writeFileSync(abs, content, 'utf8');
   }
   const nm = join(dir, 'node_modules');
-  if (!existsSync(nm)) symlinkSync(join(ROOT, 'node_modules'), nm, 'dir');
+  mkdirSync(nm, { recursive: true });
+  for (const entry of readdirSync(join(ROOT, 'node_modules'))) {
+    const dst = join(nm, entry);
+    if (!existsSync(dst)) symlinkSync(join(ROOT, 'node_modules', entry), dst);
+  }
+  if (!existsSync(join(nm, 'zod'))) {
+    mkdirSync(join(nm, 'zod'), { recursive: true });
+    writeFileSync(
+      join(nm, 'zod/package.json'),
+      JSON.stringify({ name: 'zod', version: '3.23.8', type: 'module', exports: './index.js' }),
+      'utf8',
+    );
+    writeFileSync(join(nm, 'zod/index.js'), OFFLINE_ZOD_SHIM, 'utf8');
+  }
   return dir;
 }
 

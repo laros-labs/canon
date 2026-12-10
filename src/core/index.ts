@@ -1,4 +1,4 @@
-export const VERSION = '0.8.4';
+export const VERSION = '0.8.5';
 
 export * from './adapter.ts';
 export * from './adapter-step.ts';
@@ -47,9 +47,16 @@ export function emitProgram(
   program: ProgramEnv,
   options?: EmitProgramOptions,
 ): readonly TargetEmitOutput[] {
-  return emitWithRegistry(
-    program,
-    options?.registry ?? defaultEmitterRegistry,
-    options,
-  );
+  const registry = options?.registry ?? defaultEmitterRegistry;
+  const targets = options?.targets ?? ['ts'];
+  if (
+    options?.registry === undefined &&
+    registry.list().length === 0 &&
+    targets.some((t) => typeof t === 'string')
+  ) {
+    throw new Error(
+      'emitProgram() requires an explicit EmitterRegistry (or inline CanonEmitter targets) because @laros/canon core is target-agnostic. Register tsOracleEmitter from "@laros/canon/targets/ts" or pythonOracleEmitter from "@laros/canon/targets/python" on an EmitterRegistry and pass { registry }.',
+    );
+  }
+  return emitWithRegistry(program, registry, options);
 }

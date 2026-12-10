@@ -4,10 +4,12 @@ import { addDiag, type AreaEnv, type ProgramEnv } from '../env.ts';
 import { formatCanonValue, type CanonValue } from '../evaluator.ts';
 import type { SemType } from '../types.ts';
 import {
+  emitGroupedOverlapDiagnostics,
   formatTupleWitness,
   formatUncoveredSuffix,
+  MAX_OVERLAP_DIAGNOSTICS,
   MAX_WITNESS_SAMPLES,
-  type OverlapWitness,
+  type GroupedOverlap,
 } from './common.ts';
 import {
   buildMWitness,
@@ -249,10 +251,12 @@ export function checkGridWithMaranget(
     );
   }
 
-  // Pairwise disjointness (E303)
-  const overlaps: OverlapWitness[] = [];
-  for (let i = 0; i < matrix.length; i++) {
-    for (let j = i + 1; j < matrix.length; j++) {
+  // Grouped pairwise disjointness (E303) bounded to prevent quadratic diagnostics
+  const overlapGroups: GroupedOverlap[] = [];
+  for (let j = 1; j < matrix.length; j++) {
+    let rep: { first: number; witness: string } | null = null;
+    let matchCount = 0;
+    for (let i = 0; i < j; i++) {
       const inter: MPat[] = [];
       let possible = true;
       for (let c = 0; c < mTypes.length; c++) {
@@ -262,14 +266,34 @@ export function checkGridWithMaranget(
       }
       if (!possible) continue;
       const witness = findUsefulWitness([], inter, mTypes);
-      if (witness !== null) overlaps.push({ first: i, second: j, witness: formatTupleWitness(paramNames, witness) });
+      if (witness === null) continue;
+      matchCount += 1;
+      if (rep === null) {
+        rep = { first: i, witness: formatTupleWitness(paramNames, witness) };
+        if (overlapGroups.length >= MAX_OVERLAP_DIAGNOSTICS) break;
+      }
+    }
+    if (rep !== null) {
+      overlapGroups.push({
+        first: rep.first,
+        second: j,
+        witness: rep.witness,
+        extraFirstCount: Math.max(0, matchCount - 1),
+      });
     }
   }
-  for (const ov of overlaps) {
-    addDiag(diags, 'E303', area.file, decl.rows[ov.second]!.span,
-      `Grid row ${ov.second + 1} overlaps with row ${ov.first + 1} in "${decl.name.name}" on ${ov.witness}.`,
-      { area: area.areaName });
-  }
+  emitGroupedOverlapDiagnostics({
+    groups: overlapGroups,
+    diags,
+    file: area.file,
+    areaName: area.areaName,
+    spanForIndex: (idx) => decl.rows[idx]!.span,
+    pluralNoun: 'rows',
+    formatMessage: (g, omittedSuffix) => {
+      const extra = g.extraFirstCount > 0 ? ` (and ${g.extraFirstCount} other earlier row${g.extraFirstCount === 1 ? '' : 's'})` : '';
+      return `Grid row ${g.second + 1} overlaps with row ${g.first + 1}${extra} in "${decl.name.name}" on ${g.witness}.${omittedSuffix}`;
+    },
+  });
   for (let i = 0; i < matrix.length; i++) {
     if (findUsefulWitness([], matrix[i]!, mTypes) === null) {
       addDiag(diags, 'E304', area.file, decl.rows[i]!.span,
@@ -290,7 +314,7 @@ export function checkMatchWithMaranget(
 ): {
   readonly uncovered: readonly string[];
   readonly uncoveredSuffix: string;
-  readonly overlaps: readonly OverlapWitness[];
+  readonly overlaps: readonly GroupedOverlap[];
   readonly deadArms: readonly number[];
 } | null {
   const mt = compileMType(scrutineeType, area, program, { allowOpaqueLeaf: true, maxSetElem });
@@ -302,14 +326,24 @@ export function checkMatchWithMaranget(
   const shown = uncoveredVals.slice(0, MAX_WITNESS_SAMPLES).map((w) => formatCanonValue(w[0]!));
   const uncoveredSuffix = uncoveredVals.length > MAX_WITNESS_SAMPLES ? formatUncoveredSuffix(uncoveredVals.length, MAX_WITNESS_SAMPLES) : '';
 
-  const overlaps: OverlapWitness[] = [];
+  const overlaps: GroupedOverlap[] = [];
   if (!byPriority) {
-    for (let i = 0; i < matrix.length; i++) {
-      for (let j = i + 1; j < matrix.length; j++) {
+    for (let j = 1; j < matrix.length; j++) {
+      let rep: { first: number; witness: string } | null = null;
+      let matchCount = 0;
+      for (let i = 0; i < j; i++) {
         const inter = intersectMPat(matrix[i]![0]!, matrix[j]![0]!, mt);
         if (inter === null) continue;
         const w = findUsefulWitness([], [inter], colTypes);
-        if (w !== null) overlaps.push({ first: i, second: j, witness: formatCanonValue(w[0]!) });
+        if (w === null) continue;
+        matchCount += 1;
+        if (rep === null) {
+          rep = { first: i, witness: formatCanonValue(w[0]!) };
+          if (overlaps.length >= MAX_OVERLAP_DIAGNOSTICS) break;
+        }
+      }
+      if (rep !== null) {
+        overlaps.push({ first: rep.first, second: j, witness: rep.witness, extraFirstCount: Math.max(0, matchCount - 1) });
       }
     }
   }

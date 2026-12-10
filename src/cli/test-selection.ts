@@ -6,8 +6,37 @@ import { discoverCanonFiles } from './workspace.ts';
 
 export interface ParsedSpecEntry {
   readonly file: string;
+  readonly areaName?: string;
   readonly ast: SpecFile | null;
   readonly diagnostics: readonly Diagnostic[];
+}
+
+function stripLineComments(src: string): string {
+  return src.replace(/"(?:\\.|[^"\\])*"|--[^\r\n]*/g, (m) => (m.startsWith('"') ? m : ''));
+}
+
+function inferAreaNameFromSource(src: string, file: string, ast: SpecFile | null): string {
+  if (ast !== null) return ast.area.name.name;
+  const m = /^\s*canon\s+\d+\.\d+[\s\S]*?\barea\s+([a-z][a-z0-9_]*)\b/.exec(stripLineComments(src));
+  if (m?.[1] !== undefined) return m[1];
+  const base = file.replaceAll('\\', '/').split('/').pop() ?? file;
+  return base.endsWith('.canon') ? base.slice(0, -6) : base;
+}
+
+function inferDirectDepsFromSource(src: string): string[] {
+  const clean = stripLineComments(src);
+  const deps = new Set<string>();
+  for (const m of clean.matchAll(/\buse\s+([a-z][a-z0-9_]*)\s*::/g)) {
+    if (m[1] !== undefined) deps.add(m[1]);
+  }
+  for (const m of clean.matchAll(/\breads\s+([a-z][a-z0-9_]*(?:\s*,\s*[a-z][a-z0-9_]*)*)/g)) {
+    if (m[1] === undefined) continue;
+    for (const part of m[1].split(',')) {
+      const id = part.trim();
+      if (id.length > 0) deps.add(id);
+    }
+  }
+  return [...deps];
 }
 
 export interface TestSelectionParams {
@@ -28,6 +57,7 @@ export type LoadedTestSelectionResult =
       readonly parsedSpecs: readonly CheckedFileInput[];
       readonly parseDiags: readonly Diagnostic[];
       readonly activeAreaNames: ReadonlySet<string>;
+      readonly allKnownAreaNames: ReadonlySet<string>;
       readonly isNarrowed: boolean;
     }
   | {
@@ -77,7 +107,7 @@ function parseWorkspaceEntries(
   return files.map((file) => {
     const src = contents.get(file)!;
     const { ast, diagnostics } = parse(src, file);
-    return { file, ast, diagnostics };
+    return { file, areaName: inferAreaNameFromSource(src, file, ast), ast, diagnostics };
   });
 }
 
@@ -96,23 +126,30 @@ export function expandExplicitSpecsWithWorkspaceDeps(params: {
   readonly checkedSpecs: readonly CheckedFileInput[];
   readonly extraDiags: readonly Diagnostic[];
   readonly requestedAreas: ReadonlySet<string>;
+  readonly loadedAreas: ReadonlySet<string>;
 } {
   const checkedSpecs: CheckedFileInput[] = [];
   const extraDiags: Diagnostic[] = [];
   const loadedAreas = new Set<string>();
   const requestedAreas = new Set<string>();
   const queue: SpecFile[] = [];
+  const qAreas: string[] = [];
 
   for (const e of params.explicitEntries) {
+    if (e.areaName !== undefined) requestedAreas.add(e.areaName);
     if (e.ast !== null) {
       checkedSpecs.push({ file: e.file, ast: e.ast });
       loadedAreas.add(e.ast.area.name.name);
       requestedAreas.add(e.ast.area.name.name);
       queue.push(e.ast);
+    } else {
+      for (const dep of inferDirectDepsFromSource(params.contents.get(e.file) ?? '')) {
+        if (!loadedAreas.has(dep)) qAreas.push(dep);
+      }
     }
   }
-  if (!params.hasConfigFile || queue.length === 0) {
-    return { checkedSpecs, extraDiags, requestedAreas };
+  if (!params.hasConfigFile || (queue.length === 0 && qAreas.length === 0)) {
+    return { checkedSpecs, extraDiags, requestedAreas, loadedAreas };
   }
 
   const seenDisk = new Set<string>([...params.explicitDiskPaths.values()].map((p) => canonicalDiskPath(p)));
@@ -124,26 +161,33 @@ export function expandExplicitSpecsWithWorkspaceDeps(params: {
     if (seenDisk.has(canonPath)) continue;
     const text = readFileSync(wsDisk, 'utf8');
     const { ast, diagnostics } = parse(text, wsFile);
-    if (ast !== null && !wsByArea.has(ast.area.name.name)) {
-      wsByArea.set(ast.area.name.name, { file: wsFile, ast, diagnostics });
+    const aName = inferAreaNameFromSource(text, wsFile, ast);
+    if (!wsByArea.has(aName)) {
+      wsByArea.set(aName, { file: wsFile, areaName: aName, ast, diagnostics });
       if (!params.contents.has(wsFile)) params.contents.set(wsFile, text);
     }
   }
 
-  while (queue.length > 0) {
-    const cur = queue.shift()!;
-    for (const depName of collectDirectDeps(cur)) {
+  while (queue.length > 0 || qAreas.length > 0) {
+    const deps = queue.length > 0 ? collectDirectDeps(queue.shift()!) : [qAreas.shift()!];
+    for (const depName of deps) {
       if (loadedAreas.has(depName)) continue;
       const depEntry = wsByArea.get(depName);
-      if (depEntry === undefined || depEntry.ast === null) continue;
+      if (depEntry === undefined) continue;
       loadedAreas.add(depName);
-      checkedSpecs.push({ file: depEntry.file, ast: depEntry.ast });
       extraDiags.push(...depEntry.diagnostics);
+      if (depEntry.ast === null) {
+        for (const sub of inferDirectDepsFromSource(params.contents.get(depEntry.file) ?? '')) {
+          if (!loadedAreas.has(sub)) qAreas.push(sub);
+        }
+        continue;
+      }
+      checkedSpecs.push({ file: depEntry.file, ast: depEntry.ast });
       queue.push(depEntry.ast);
     }
   }
 
-  return { checkedSpecs, extraDiags, requestedAreas };
+  return { checkedSpecs, extraDiags, requestedAreas, loadedAreas };
 }
 
 /** Loads spec files, resolves transitive dependencies, and computes active test areas. */
@@ -170,9 +214,9 @@ export function loadAndSelectTestSpecs(params: TestSelectionParams): LoadedTestS
   if (!ok) return { ok: false, exitCode: 2, message: '' };
 
   const entries = parseWorkspaceEntries(targetFiles, contents);
-  const parseDiags: Diagnostic[] = entries.flatMap((e) => e.diagnostics);
 
   if (usedExplicit) {
+    const parseDiags: Diagnostic[] = entries.flatMap((e) => e.diagnostics);
     const exp = expandExplicitSpecsWithWorkspaceDeps({
       explicitEntries: entries,
       contents,
@@ -183,21 +227,36 @@ export function loadAndSelectTestSpecs(params: TestSelectionParams): LoadedTestS
     });
     parseDiags.push(...exp.extraDiags);
     const knownAreas = new Set(exp.checkedSpecs.map((s) => s.ast.area.name.name));
+    const expEntryAreas = new Set([...exp.requestedAreas, ...exp.loadedAreas]);
     for (const reqArea of selectedAreas) {
-      if (!knownAreas.has(reqArea)) {
+      if (!knownAreas.has(reqArea) && !expEntryAreas.has(reqArea)) {
         return { ok: false, exitCode: 2, message: `canon test: unknown --area "${reqArea}". Known area(s): ${[...knownAreas].join(', ') || '(none)'}` };
       }
     }
     const active = computeActiveAreas(exp.checkedSpecs, exp.requestedAreas, selectedAreas, selectedAdapters, runAll);
-    return { ok: true, contents, parsedSpecs: exp.checkedSpecs, parseDiags, activeAreaNames: active, isNarrowed: true };
+    for (const reqArea of selectedAreas) {
+      if (!runAll && expEntryAreas.has(reqArea)) active.add(reqArea);
+    }
+    const allKnownAreaNames = new Set<string>([...knownAreas, ...expEntryAreas]);
+    if (hasConfigFile) {
+      for (const wsFile of discoverCanonFiles(workspaceRoot, specsDir)) {
+        const wsDisk = resolve(workspaceRoot, wsFile);
+        if (!existsSync(wsDisk)) continue;
+        const src = contents.get(wsFile) ?? readFileSync(wsDisk, 'utf8');
+        allKnownAreaNames.add(inferAreaNameFromSource(src, wsFile, null));
+      }
+    }
+    return { ok: true, contents, parsedSpecs: exp.checkedSpecs, parseDiags, activeAreaNames: active, allKnownAreaNames, isNarrowed: true };
   }
 
   const allChecked: CheckedFileInput[] = entries
     .filter((e): e is ParsedSpecEntry & { readonly ast: SpecFile } => e.ast !== null)
     .map((e) => ({ file: e.file, ast: e.ast }));
   const knownAreas = new Set(allChecked.map((s) => s.ast.area.name.name));
+  const entryAreaNames = new Set(entries.map((e) => e.areaName ?? e.ast?.area.name.name ?? inferAreaNameFromSource(contents.get(e.file) ?? '', e.file, e.ast)));
+  const allKnownAreaNames = new Set<string>([...knownAreas, ...entryAreaNames]);
   for (const reqArea of selectedAreas) {
-    if (!knownAreas.has(reqArea)) {
+    if (!knownAreas.has(reqArea) && !entryAreaNames.has(reqArea)) {
       return { ok: false, exitCode: 2, message: `canon test: unknown --area "${reqArea}". Known area(s): ${[...knownAreas].join(', ') || '(none)'}` };
     }
   }
@@ -212,9 +271,19 @@ export function loadAndSelectTestSpecs(params: TestSelectionParams): LoadedTestS
   }
 
   const active = computeActiveAreas(allChecked, knownAreas, selectedAreas, selectedAdapters, runAll);
+  for (const reqArea of selectedAreas) {
+    if (!runAll && entryAreaNames.has(reqArea)) active.add(reqArea);
+  }
   const isNarrowed = !runAll && (selectedAreas.length > 0 || selectedAdapters.length > 0);
-  const parsedSpecs = isNarrowed ? filterSpecsWithTransitiveDeps(allChecked, active) : allChecked;
-  return { ok: true, contents, parsedSpecs, parseDiags, activeAreaNames: active, isNarrowed };
+  if (!isNarrowed) {
+    return { ok: true, contents, parsedSpecs: allChecked, parseDiags: entries.flatMap((e) => e.diagnostics), activeAreaNames: active, allKnownAreaNames, isNarrowed: false };
+  }
+  const closureNames = collectClosureAreaNames(allChecked, active, entries, contents);
+  const parsedSpecs = allChecked.filter((s) => closureNames.has(s.ast.area.name.name));
+  const parseDiags = entries
+    .filter((e) => closureNames.has(e.areaName ?? e.ast?.area.name.name ?? inferAreaNameFromSource(contents.get(e.file) ?? '', e.file, e.ast)))
+    .flatMap((e) => e.diagnostics);
+  return { ok: true, contents, parsedSpecs, parseDiags, activeAreaNames: active, allKnownAreaNames, isNarrowed: true };
 }
 
 function computeActiveAreas(
@@ -244,22 +313,32 @@ function computeActiveAreas(
   return active;
 }
 
-function filterSpecsWithTransitiveDeps(
+function collectClosureAreaNames(
   allSpecs: readonly CheckedFileInput[],
   roots: ReadonlySet<string>,
-): CheckedFileInput[] {
+  allEntries: readonly ParsedSpecEntry[],
+  contents: ReadonlyMap<string, string>,
+): Set<string> {
   const byArea = new Map(allSpecs.map((s) => [s.ast.area.name.name, s] as const));
+  const rawEntryByArea = new Map<string, ParsedSpecEntry>();
+  for (const e of allEntries) {
+    const nm = e.areaName ?? e.ast?.area.name.name ?? inferAreaNameFromSource(contents.get(e.file) ?? '', e.file, e.ast);
+    if (!rawEntryByArea.has(nm)) rawEntryByArea.set(nm, e);
+  }
   const needed = new Set<string>(roots);
   const q = [...roots];
   while (q.length > 0) {
-    const cur = byArea.get(q.shift()!);
-    if (cur === undefined) continue;
-    for (const dep of collectDirectDeps(cur.ast)) {
-      if (!needed.has(dep) && byArea.has(dep)) {
+    const name = q.shift()!;
+    const cur = byArea.get(name);
+    const deps = cur !== undefined
+      ? collectDirectDeps(cur.ast)
+      : (rawEntryByArea.has(name) ? inferDirectDepsFromSource(contents.get(rawEntryByArea.get(name)!.file) ?? '') : []);
+    for (const dep of deps) {
+      if (!needed.has(dep)) {
         needed.add(dep);
-        q.push(dep);
+        if (byArea.has(dep) || rawEntryByArea.has(dep)) q.push(dep);
       }
     }
   }
-  return allSpecs.filter((s) => needed.has(s.ast.area.name.name));
+  return needed;
 }

@@ -237,7 +237,8 @@ export function compilePyBuiltin(
       const stateExpr = args[0];
       if (stateExpr !== undefined && stateExpr.kind === 'local') {
         const sVar = ctx.vars.get(stateExpr.name) ?? ctx.ctxVar;
-        return compileExpr(args[1]!, clonePyCtx(ctx, { ctxVar: sVar }));
+        const nVar = ctx.vars.get(`__next_${stateExpr.name}`);
+        return compileExpr(args[1]!, clonePyCtx(ctx, { ctxVar: sVar, ...(nVar !== undefined ? { nextCtxVar: nVar } : {}) }));
       }
       if (stateExpr !== undefined) {
         return compileExpr(args[1]!, clonePyCtx(ctx, { ctxVar: compileExpr(stateExpr, ctx) }));

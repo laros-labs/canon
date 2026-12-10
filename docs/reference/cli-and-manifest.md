@@ -13,6 +13,8 @@ Use the Canon CLI to check specifications, generate oracles, and run tests confi
 | `canon diff [base_ref]` | Compares the checked working tree against a Git ref, defaulting to `origin/main`. Use `--json` for structured output and `--strict` to enforce configured governance. |
 | `canon task <command>` | Creates or verifies a [task contract](./task-contracts.md). |
 | `canon hook pre-tool` | Evaluates tool-call JSON from standard input. Options are `--decision <id>` and `--format <claude\|antigravity>`. See the [hook setup guide](../TASK_WORKFLOW.md#install-the-hook). |
+| `canon docs [--skill]` | Prints the offline `LLMS.md` reference (or `SKILL.md` with `--skill`) embedded directly inside the `canon` binary. |
+| `canon skill [print \| install]` | Prints or installs the coding-agent skill (`--global` for `~/.agents/skills/` & `~/.claude/skills/`, `--dir <path>` for a custom directory). |
 
 All listed commands accept `--config <path>`. At the top level, `--help` or `-h` prints usage and `--version` or `-V` prints the package version.
 

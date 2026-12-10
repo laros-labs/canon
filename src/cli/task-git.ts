@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, symlinkSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import {
   buildCanonicalTraceFromExample,
@@ -15,7 +15,9 @@ import { toPosixPath } from '../core/paths.ts';
 import {
   discoverCanonFiles,
   isPythonTargetId,
+  parseGitNameStatusZ,
   readChangedTargetFiles,
+  readGitCanonConfig,
   readGitCanonSpecs,
   resolveGitTopLevel,
   runGit,
@@ -32,8 +34,14 @@ export interface TaskGitSnapshot {
 }
 
 function repoRelToWorkspaceRel(workspaceRoot: string, repoRoot: string, repoRel: string): string {
+  let realWs = resolve(workspaceRoot);
+  try {
+    realWs = realpathSync(realWs);
+  } catch {
+    // keep resolved workspaceRoot
+  }
   const abs = join(repoRoot, repoRel);
-  return toPosixPath(relative(workspaceRoot, abs));
+  return toPosixPath(relative(realWs, abs));
 }
 
 function isIgnoredGeneratedOrCachePath(relPath: string, genDir: string): boolean {
@@ -64,20 +72,30 @@ export function collectTaskGitSnapshot(
   const baseSha = rev.stdout.trim();
   const shortSha = baseSha.slice(0, 7);
 
-  const diffRes = runGit(repoRoot, ['diff', '--name-only', '-z', baseSha]);
+  const diffRes = runGit(repoRoot, ['diff', '--name-status', '-M', '-z', baseSha]);
+  const cachedRes = runGit(repoRoot, ['diff', '--name-status', '-M', '-z', '--cached', baseSha]);
   const untrackedRes = runGit(repoRoot, ['ls-files', '--others', '--exclude-standard', '-z']);
   const relSet = new Set<string>();
-  for (const raw of [diffRes.stdout, untrackedRes.stdout]) {
-    for (const repoRel of raw.split('\0')) {
-      if (repoRel.length === 0) continue;
-      const wsRel = repoRelToWorkspaceRel(workspaceRoot, repoRoot, repoRel);
-      if (wsRel.startsWith('..')) continue;
-      if (isIgnoredGeneratedOrCachePath(wsRel, config.project.gen_dir)) continue;
-      relSet.add(wsRel);
+  const addRepoRel = (repoRel: string): void => {
+    if (repoRel.length === 0) return;
+    const wsRel = repoRelToWorkspaceRel(workspaceRoot, repoRoot, repoRel);
+    if (wsRel.startsWith('..')) return;
+    if (isIgnoredGeneratedOrCachePath(wsRel, config.project.gen_dir)) return;
+    relSet.add(wsRel);
+  };
+  for (const ch of [...parseGitNameStatusZ(diffRes.stdout), ...parseGitNameStatusZ(cachedRes.stdout)]) {
+    addRepoRel(ch.repoRel);
+    if (ch.status.startsWith('R') && ch.oldRepoRel !== undefined) {
+      addRepoRel(ch.oldRepoRel);
     }
   }
+  for (const repoRel of untrackedRes.stdout.split('\0')) {
+    addRepoRel(repoRel);
+  }
 
-  const baseSpecsRes = readGitCanonSpecs(workspaceRoot, baseSha, config.project.specs_dir);
+  const baseCfgRes = readGitCanonConfig(workspaceRoot, baseSha, config);
+  const baseSpecsDir = baseCfgRes.ok ? baseCfgRes.config.project.specs_dir : config.project.specs_dir;
+  const baseSpecsRes = readGitCanonSpecs(workspaceRoot, baseSha, baseSpecsDir);
   if (!baseSpecsRes.ok) {
     return { ok: false, error: `Failed to read baseline specs at "${baseSha}": ${baseSpecsRes.error}` };
   }
@@ -153,6 +171,7 @@ export async function verifyAdapterReproEntries(params: {
   readonly contract: TaskContractFile;
   readonly headProgram: ProgramEnv;
   readonly baseProgram: ProgramEnv;
+  readonly baseDiagnostics?: readonly Diagnostic[];
   readonly config: CanonConfig;
   readonly workspaceRoot: string;
   readonly repoRoot: string;
@@ -160,7 +179,7 @@ export async function verifyAdapterReproEntries(params: {
   readonly taskFile: string;
   readonly draft?: boolean;
 }): Promise<readonly Diagnostic[]> {
-  const { contract, headProgram, baseProgram, config, workspaceRoot, repoRoot, baseSha, taskFile, draft } = params;
+  const { contract, headProgram, baseProgram, baseDiagnostics, config, workspaceRoot, repoRoot, baseSha, taskFile, draft } = params;
   const adapterEntries = contract.repro.filter((r) => r.target.kind === 'adapter');
   if (adapterEntries.length === 0) return [];
   if (isPythonTargetId(config.project.target)) {
@@ -281,7 +300,21 @@ export async function verifyAdapterReproEntries(params: {
 
     const baseArea = baseProgram.areas.get(entry.area);
     if (baseArea === undefined) {
-      // Base lacked this area completely -> fails on base (repro verified).
+      const baseErrs = (baseDiagnostics ?? []).filter((d) => d.severity === 'error' && !d.code.startsWith('E4'));
+      if (baseErrs.length > 0) {
+        diags.push(
+          makeDiagnostic(
+            'E703',
+            taskFile,
+            entry.span,
+            `Baseline spec error at "${baseSha.slice(0, 7)}" prevents evaluating repro ${entry.area}::"${entry.exampleName}": ${baseErrs.map((d) => d.message).join('; ')}`,
+            { area: entry.area },
+          ),
+        );
+      }
+      continue;
+    }
+    if (!baseArea.header.clauses.some((c) => c.kind === 'binds_adapter' && c.name.name === adapterId)) {
       continue;
     }
     const baseAdapters = await loadAreaBoundAdapters(
@@ -291,7 +324,16 @@ export async function verifyAdapterReproEntries(params: {
       [adapterId],
     );
     if (baseAdapters.diagnostics.length > 0 || baseAdapters.adapters.length === 0) {
-      // Base adapter failed to load or didn't exist -> fails on base.
+      const msg = baseAdapters.diagnostics.map((d) => d.message).join('; ') || `Adapter "${adapterId}" not found.`;
+      diags.push(
+        makeDiagnostic(
+          'E703',
+          taskFile,
+          entry.span,
+          `Baseline adapter "${adapterId}" failed to load at base (${baseSha.slice(0, 7)}) for repro ${entry.area}::"${entry.exampleName}": ${msg}`,
+          { area: entry.area },
+        ),
+      );
       continue;
     }
 
@@ -305,8 +347,17 @@ export async function verifyAdapterReproEntries(params: {
         adapter: baseAdapters.adapters[0]!.adapter,
       });
       basePassed = !baseReplay.diagnostics.some((d) => d.severity === 'error');
-    } catch {
-      basePassed = false;
+    } catch (err) {
+      diags.push(
+        makeDiagnostic(
+          'E703',
+          taskFile,
+          entry.span,
+          `Baseline adapter "${adapterId}" crashed at base (${baseSha.slice(0, 7)}) for repro "${entry.exampleName}": ${err instanceof Error ? err.message : String(err)}`,
+          { area: entry.area },
+        ),
+      );
+      continue;
     }
 
     if (basePassed) {

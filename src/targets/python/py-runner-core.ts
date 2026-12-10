@@ -2,13 +2,13 @@
  * Embedded Python 3.12+ core helpers for Canon verification:
  * symbol loading, codec marshaling, schema checks, external examples, and laws.
  */
-export const PY_RUNNER_CORE_SCRIPT: string = `import sys, json, os, inspect, asyncio, importlib, importlib.util, dataclasses, enum, re, random; sys.dont_write_bytecode = True
+export const PY_RUNNER_CORE_SCRIPT: string = `import sys, json, os, inspect, asyncio, concurrent.futures, importlib, importlib.util, dataclasses, enum, re, random; sys.dont_write_bytecode = True
 from pathlib import Path
 try: import hypothesis; from hypothesis import strategies as st
 except ImportError: hypothesis = st = None
 class _RunnerDiagError(Exception):
-    def __init__(self, code: str, message: str, hint: str | None = None):
-        super().__init__(message); self.code, self.message, self.hint = code, message, hint
+    def __init__(self, code: str, message: str, hint: str | None = None, law: str | None = None, qcall=None):
+        super().__init__(message); self.code, self.message, self.hint, self.law, self.qcall = code, message, hint, law, qcall
 class _WireDecodeError(ValueError): pass
 def _diag(code: str, file: str, span: dict, message: str, area: str | None = None, hint: str | None = None) -> dict:
     d = {"code": code, "severity": "warning" if code.startswith("W") else "error", "file": file, "span": span, "message": message}
@@ -53,27 +53,6 @@ def _extract_dict(val) -> dict:
     if dataclasses.is_dataclass(val) and not isinstance(val, type): return {f.name: getattr(val, f.name) for f in dataclasses.fields(val)}
     return dict(vars(val)) if hasattr(val, "__dict__") else {}
 _MOD_CACHE: dict[str, object] = {}
-def _load_python_symbol(workspace_root: str, spec_file: str, module_path: str, export_name: str):
-    ws = str(Path(workspace_root).resolve()); sdir = str(Path(spec_file).resolve().parent) if spec_file else ws
-    for p in (sdir, ws):
-        if p and p not in sys.path: sys.path.insert(0, p)
-    is_file = module_path.startswith(("./", "../", "/")) or module_path.endswith(".py") or "/" in module_path
-    try:
-        if is_file:
-            bases = [Path("/")] if module_path.startswith("/") else [Path(sdir), Path(ws)]
-            resolved = next((tp for bd in bases for cand in [(bd / module_path).resolve()] for tp in (cand, cand.with_suffix(".py"), cand / "__init__.py") if tp.is_file()), None)
-            if resolved is None: raise _RunnerDiagError("E501", f"Cannot locate Python module '{module_path}' from '{spec_file}'.")
-            key = str(resolved); mod = _MOD_CACHE.get(key)
-            if mod is None:
-                mname = "_canon_ext_" + re.sub(r"[^A-Za-z0-9_]", "_", resolved.stem) + "_" + str(abs(hash(key)) % 1000000)
-                sp = importlib.util.spec_from_file_location(mname, key)
-                if sp is None or sp.loader is None: raise _RunnerDiagError("E501", f"Cannot load spec for '{resolved}'.")
-                mod = importlib.util.module_from_spec(sp); sys.modules[mname] = mod; sp.loader.exec_module(mod); _MOD_CACHE[key] = mod
-        else: mod = importlib.import_module(module_path)
-    except _RunnerDiagError: raise
-    except Exception as exc: raise _RunnerDiagError("E501", f"Failed to import '{module_path}': {exc}") from exc
-    if not hasattr(mod, export_name): raise _RunnerDiagError("E501", f"Module '{module_path}' does not export '{export_name}'.")
-    return getattr(mod, export_name)
 def _wire_field(name: str, codec: dict) -> str:
     for mk in ("rename", "fields"):
         if name in (codec.get(mk) or {}): return codec[mk][name]
@@ -214,6 +193,12 @@ def _from_wire(val, sem_type, codec: dict, oracle_mod):
     return val
 def _sample_fallback(sem_type, oracle_mod, rng: random.Random, depth=0):
     if depth > 4 or not isinstance(sem_type, dict): return None
+    if sem_type.get("kind") == "refined_alias":
+        wf = getattr(oracle_mod, f"wf_{sem_type.get('pyName') or sem_type.get('name', '')}", None) if oracle_mod else None
+        for _ in range(64):
+            cand = _sample_fallback(sem_type.get("base"), oracle_mod, rng, depth)
+            if not callable(wf) or wf(cand): return cand
+        raise _WireDecodeError(f"Could not sample refined_alias '{sem_type.get('name')}'")
     t = _unwrap_type(sem_type); k = t.get("kind")
     if k == "bool": return rng.choice([True, False])
     if k in ("int", "duration", "timestamp"): return rng.randint(0 if k == "timestamp" else -100, 10000 if k == "timestamp" else 100)
@@ -240,10 +225,21 @@ def _run_binds_schema_checks(oracle_mod, schemas: list, base_codec: dict, seed: 
         except _RunnerDiagError as err: diags.append(_diag(err.code, spec_file, sc["span"], err.message, area)); continue
         eff, cw, strat = {**base_codec, **(sc.get("codec") or {})}, sc.get("customWireSamples"), (arbs.get(sc["targetName"]) or arbs.get(sc["targetPyName"]) if isinstance(arbs, dict) else None)
         samples = list(cw) if cw is not None else None
+        descs, sv_fn, lcg_cls = getattr(oracle_mod, "_NAMED_TYPE_DESCS", {}), getattr(oracle_mod, "sample_value", None), getattr(oracle_mod, "_LcgRng", None)
+        tkey = sc["targetName"] if (isinstance(descs, dict) and sc["targetName"] in descs) else (sc.get("targetPyName") if (isinstance(descs, dict) and sc.get("targetPyName") in descs) else None)
+        if samples is None and tkey is not None and callable(sv_fn) and lcg_cls is not None:
+            try:
+                lcg = lcg_cls(seed); s0 = oracle_mod.sample_initial_state(lcg) if hasattr(oracle_mod, "sample_initial_state") else None
+                samples = [sv_fn(tkey, lcg, s0) for _ in range(20)]
+            except Exception: samples = None
         if samples is None and callable(strat) and st is not None:
             try: samples = [so.example() for _ in range(20)] if hasattr(so := strat(), "example") else None
             except Exception: samples = None
-        if samples is None: samples = [_sample_fallback(sc["semType"], oracle_mod, rng) for _ in range(20)]
+        if samples is None:
+            samples = []
+            for _ in range(20):
+                try: samples.append(_sample_fallback(sc["semType"], oracle_mod, rng))
+                except Exception: pass
         for smp in samples:
             ran += 1; wire = _revive_json(smp) if cw is not None else _to_wire(smp, sc["semType"], eff)
             try:
@@ -268,8 +264,7 @@ def _load_binds_fns(binds_fns: list, base_codec: dict, oracle_mod, ws: str, spec
         def _wrap(raw_fn, pts, rt, cdc):
             def _fn(*args):
                 wa = [_to_wire(a, pt, cdc) for a, pt in zip(args, pts)]
-                res = asyncio.run(raw_fn(*wa)) if inspect.iscoroutinefunction(raw_fn) else raw_fn(*wa)
-                return _from_wire(asyncio.run(res) if inspect.isawaitable(res) else res, rt, cdc, oracle_mod)
+                return _from_wire(_invoke_maybe_async(raw_fn, *wa), rt, cdc, oracle_mod)
             return _fn
         bound[bf["name"]] = _wrap(fn, bf["paramTypes"], bf["returnType"], eff)
     if callable(setter := getattr(oracle_mod, "set_external_binds_fns", None)): setter(bound)
@@ -370,31 +365,4 @@ def _call_law_fn(fn, *args, opts: dict):
     params = list(inspect.signature(fn).parameters.values())
     if any(p.name == "options" for p in params): return fn(*args, options=opts)
     return fn(*args, **opts) if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params) else (fn(*args, opts) if len(params) > len(args) else fn(*args))
-def _run_laws(oracle_mod, area: str, spec_file: str, area_span: dict, fc_runs: int, seed: int, has_ext: bool, hits: dict, diags: list) -> int:
-    ran, opts = 0, {"seed": seed, "num_runs": fc_runs, "hits": hits}
-    if callable(pure_fn := getattr(oracle_mod, "check_pure_laws", None)):
-        ran += 1
-        try:
-            if (fail := _call_law_fn(pure_fn, opts=opts)) is not None:
-                diags.append(_diag("E403", spec_file, area_span, f"Pure law '{_get(fail, 'law', default='pure')}' failed: {_to_json_safe(_get(fail, 'witness', default={}))}", area))
-        except _WireDecodeError as exc: diags.append(_diag("E403", spec_file, area_span, f"Pure law wire decode error: {exc}", area))
-    if callable(any_fn := getattr(oracle_mod, "check_any_laws", None)):
-        states, arb_w = [oracle_mod.create_initial_state()], getattr(oracle_mod, "arb_valid_world", None)
-        if callable(arb_w) and hypothesis is not None and st is not None:
-            try:
-                @hypothesis.settings(max_examples=min(fc_runs, 16), database=None, deadline=None)
-                @hypothesis.seed(seed)
-                @hypothesis.given(w=arb_w())
-                def _col(w): states.append(w)
-                _col()
-            except Exception: pass
-        ran += 1
-        try:
-            if (fail := _call_law_fn(any_fn, states, opts=opts)) is not None:
-                diags.append(_diag("E403", spec_file, area_span, f"Any-state law '{_get(fail, 'law', default='any')}' failed: {_to_json_safe(_get(fail, 'witness', default={}))}", area))
-        except _WireDecodeError as exc: diags.append(_diag("E403", spec_file, area_span, f"Any-state law wire decode error: {exc}", area))
-    for cl in (getattr(oracle_mod, "CONDITIONAL_LAWS", ()) or ()):
-        if _get(cl, "mode") in ("pure", "any") and hits.get(_get(cl, "name"), 0) == 0:
-            diags.append(_diag("W406", spec_file, area_span, f"Conditional law '{_get(cl, 'name')}' ({_get(cl, 'mode')}) was never satisfied (vacuous across {fc_runs} runs).", area))
-    return ran
 `;

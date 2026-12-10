@@ -1,11 +1,19 @@
 import type { Expr } from '../ast.ts';
-import type { Diagnostic, Span } from '../diagnostics.ts';
+import { makeDiagnostic, type Diagnostic, type Span } from '../diagnostics.ts';
 import type { AreaEnv } from '../env.ts';
 import { formatCanonValue, type CanonValue } from '../evaluator.ts';
 import type { SemType } from '../types.ts';
 
 export const MAX_PRODUCT_DOMAIN = 65_536;
 export const MAX_WITNESS_SAMPLES = 5;
+export const MAX_OVERLAP_DIAGNOSTICS = 8;
+
+export interface GroupedOverlap {
+  readonly first: number;
+  readonly second: number;
+  readonly witness: string;
+  readonly extraFirstCount: number;
+}
 
 export type CollectedMatch = {
   readonly expr: Extract<Expr, { kind: 'match' }>;
@@ -245,4 +253,54 @@ export function forEachTuple<T>(
     if (pos < 0) break;
   }
   return true;
+}
+
+export function groupOverlapWitnesses(overlaps: Iterable<OverlapWitness>): GroupedOverlap[] {
+  const bySecond = new Map<number, { first: number; witness: string; count: number }>();
+  for (const ov of overlaps) {
+    const cur = bySecond.get(ov.second);
+    if (cur === undefined) {
+      bySecond.set(ov.second, { first: ov.first, witness: ov.witness, count: 1 });
+    } else {
+      cur.count += 1;
+      if (ov.first < cur.first) {
+        cur.first = ov.first;
+        cur.witness = ov.witness;
+      }
+    }
+  }
+  return [...bySecond.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([second, info]) => ({
+      first: info.first,
+      second,
+      witness: info.witness,
+      extraFirstCount: Math.max(0, info.count - 1),
+    }));
+}
+
+export function emitGroupedOverlapDiagnostics(params: {
+  readonly groups: readonly GroupedOverlap[];
+  readonly diags: Diagnostic[];
+  readonly file: string;
+  readonly areaName: string;
+  readonly spanForIndex: (idx: number) => Span;
+  readonly formatMessage: (g: GroupedOverlap, omittedSuffix: string) => string;
+  readonly pluralNoun: string;
+  readonly maxDiags?: number;
+}): void {
+  const limit = params.maxDiags ?? MAX_OVERLAP_DIAGNOSTICS;
+  const shown = params.groups.slice(0, limit);
+  const omitted = params.groups.length - shown.length;
+  for (let i = 0; i < shown.length; i++) {
+    const g = shown[i]!;
+    const suffix = i === shown.length - 1 && omitted > 0
+      ? ` (${omitted} additional overlapping ${params.pluralNoun} omitted)`
+      : '';
+    params.diags.push(
+      makeDiagnostic('E303', params.file, params.spanForIndex(g.second), params.formatMessage(g, suffix), {
+        area: params.areaName,
+      }),
+    );
+  }
 }

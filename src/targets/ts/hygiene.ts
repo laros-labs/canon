@@ -285,7 +285,8 @@ export function analyzeTsCodeSurface(ctx: TargetCodeSurfaceContext): CodeSurface
     if (head === undefined) continue;
     const base = changed.baseContent ?? '';
 
-    const baseSurface = base.length > 0 ? extractTsSurface(changed.path, base) : {
+    const basePath = changed.previousPath ?? changed.path;
+    const baseSurface = base.length > 0 ? extractTsSurface(basePath, base) : {
       exports: new Set<string>(),
       types: new Set<string>(),
       tables: new Set<string>(),
@@ -305,9 +306,9 @@ export function analyzeTsCodeSurface(ctx: TargetCodeSurfaceContext): CodeSurface
     const baseSmellCounts = new Map<string, number>();
     if (base.length > 0) {
       const baseSmells: string[] = [];
-      collectPatchSmells(changed.path, base, baseSmells);
+      collectPatchSmells(basePath, base, baseSmells);
       for (const w of baseSmells) {
-        const sig = normalizeSmellSignature(changed.path, w);
+        const sig = normalizeSmellSignature(basePath, w);
         baseSmellCounts.set(sig, (baseSmellCounts.get(sig) ?? 0) + 1);
       }
     }
@@ -326,7 +327,7 @@ export function analyzeTsCodeSurface(ctx: TargetCodeSurfaceContext): CodeSurface
 
     if (isNonTestTs(changed.path)) {
       const baseFnKeys = new Set(
-        (base.length > 0 ? extractFunctionSkeletons(changed.path, base, nearMinNodes) : [])
+        (base.length > 0 ? extractFunctionSkeletons(basePath, base, nearMinNodes) : [])
           .map((s) => `${s.name}::${s.exactKey}`),
       );
       for (const s of extractFunctionSkeletons(changed.path, head, nearMinNodes)) {

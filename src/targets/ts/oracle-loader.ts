@@ -8,6 +8,7 @@ import { generateOracleCode } from './emitter.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
 import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
 import type { LoadedBoundAdapter } from './runner-types.ts';
+import { isCompiledBunExecutable, patchGeneratedOracleFastCheckImport } from './bundled-globals.ts';
 import { isRunningUnderBun, transpileAndLoadTsFile, transpileAndLoadTsSource } from './ts-node-loader.ts';
 import { createTsConfigResolver } from './tsconfig-resolver.ts';
 
@@ -72,22 +73,15 @@ export async function writeAndLoadAreaOracle(
     return { oraclePath, oracle: mod };
   }
 
-  const nonce = `${Date.now()}-${++loadNonce}`;
-  try {
-    const mod = (await import(`${pathToFileURL(oraclePath).href}?v=${nonce}`)) as OracleModuleLike;
-    return { oraclePath, oracle: mod };
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (!msg.includes('fast-check')) throw err;
-    const fcUrl = import.meta.resolve('fast-check');
+  const loadPatchedOracleFromTmp = async (nonce: string): Promise<{ readonly oraclePath: string; readonly oracle: OracleModuleLike }> => {
     const tmpDir = join(tmpdir(), `canon-oracle-load-${nonce}`);
     mkdirSync(tmpDir, { recursive: true });
     for (const [depName, depCode] of generatedCodes) {
-      const patchedDep = depCode.replace(
-        "import * as fc from 'fast-check';",
-        `import * as fc from ${JSON.stringify(fcUrl)};`,
+      writeFileSync(
+        join(tmpDir, `${depName}.oracle.gen.ts`),
+        patchGeneratedOracleFastCheckImport(depCode),
+        'utf8',
       );
-      writeFileSync(join(tmpDir, `${depName}.oracle.gen.ts`), patchedDep, 'utf8');
     }
     const tmpFile = join(tmpDir, `${area.areaName}.oracle.gen.ts`);
     try {
@@ -96,6 +90,19 @@ export async function writeAndLoadAreaOracle(
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
     }
+  };
+
+  const nonce = `${Date.now()}-${++loadNonce}`;
+  if (isCompiledBunExecutable()) {
+    return await loadPatchedOracleFromTmp(nonce);
+  }
+  try {
+    const mod = (await import(`${pathToFileURL(oraclePath).href}?v=${nonce}`)) as OracleModuleLike;
+    return { oraclePath, oracle: mod };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!msg.includes('fast-check') && !msg.includes('$bunfs')) throw err;
+    return await loadPatchedOracleFromTmp(nonce);
   }
 }
 

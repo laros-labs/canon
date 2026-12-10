@@ -6,7 +6,7 @@ Use task contracts and tool hooks to scope changes and verify them against a Git
 
 `canon hook pre-tool` reads tool-call JSON from stdin (`Edit`, `Write`, `MultiEdit`, `edit_file`, `write_file`, `Bash`, `run_command`), normalizes relative/symlinked paths, and enforces protections before tools mutate disk.
 
-Install Canon globally once (`npm i -g @laros/canon`) so hooks call `canon` directly in ~200–250 ms without `npx` startup overhead—even in Python repos with no `node_modules/`. (For project-local installs, use `./node_modules/.bin/canon`.)
+Install the standalone native binary (`curl -fsSL https://github.com/laros-labs/canon/releases/latest/download/install.sh | sh`) or install Canon globally (`bun install -g @laros/canon` / `npm i -g @laros/canon`) — with ~12 ms hook latency on the native AOT binary and zero `npx` startup overhead — even in Python repos with no `node_modules/`. Run `canon skill install` to wire the offline coding-agent skill into `.agents/skills/` and `.claude/skills/`. (For project-local installs, use `bunx canon` or `./node_modules/.bin/canon`.)
 
 ### Antigravity (`.agents/hooks.json`)
 

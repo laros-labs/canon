@@ -1,9 +1,7 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import {
   checkProgram,
   formatDiagnosticsJson,
-  parseCanonicalTraceJson,
   replayCanonicalTrace,
   type Diagnostic,
   type WitnessFileInput,
@@ -21,41 +19,8 @@ import { runTargetAnalysisChecks } from './cmd-check.ts';
 import { withWorkspaceLockSlot } from './lockdir-node.ts';
 import { executePythonAreasTestRun } from './test-python.ts';
 import { loadAndSelectTestSpecs } from './test-selection.ts';
+import { collectWitnessFiles, validateLoadedWitnesses } from './witness-loader.ts';
 import { isPythonTargetId, resolveCliWorkspaceConfig } from './workspace.ts';
-
-function collectWitnessFiles(dirPath: string): { readonly witnesses: WitnessFileInput[] } | { readonly error: string } {
-  if (!existsSync(dirPath)) {
-    return { error: `Witness directory not found: "${dirPath}"` };
-  }
-  let st;
-  try {
-    st = statSync(dirPath);
-  } catch (err) {
-    return { error: `Cannot inspect witness directory "${dirPath}": ${err instanceof Error ? err.message : String(err)}` };
-  }
-  if (!st.isDirectory()) {
-    return { error: `Witness path "${dirPath}" is not a directory` };
-  }
-  const files: string[] = [];
-  const walk = (absDir: string): void => {
-    for (const entry of readdirSync(absDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-      const full = join(absDir, entry.name);
-      if (entry.isDirectory()) walk(full);
-      else if (entry.isFile() && entry.name.endsWith('.json')) files.push(full);
-    }
-  };
-  walk(dirPath);
-  const witnesses: WitnessFileInput[] = [];
-  for (const filePath of files) {
-    try {
-      const text = readFileSync(filePath, 'utf8');
-      witnesses.push({ path: filePath, trace: parseCanonicalTraceJson(text, filePath) });
-    } catch (err) {
-      return { error: err instanceof Error ? err.message : String(err) };
-    }
-  }
-  return { witnesses };
-}
 
 export interface CanonTestAreaRunnerHooks {
   readonly runAreaLaws?: (ctx: AreaRunnerContext) => Promise<SuiteRunSummary>;
@@ -151,8 +116,10 @@ export async function runTest(
   }
 
   let witnesses: readonly WitnessFileInput[] = [];
+  let replayWitnessDir: string | undefined;
   if (typeof parsed.values['replay-witnesses'] === 'string') {
     const witnessDir = resolve(cwd, parsed.values['replay-witnesses']);
+    replayWitnessDir = witnessDir;
     const loadedWitnesses = collectWitnessFiles(witnessDir);
     if ('error' in loadedWitnesses) {
       console.error(`canon test: ${loadedWitnesses.error}`);
@@ -208,6 +175,17 @@ export async function runTest(
     return 1;
   }
 
+  if (replayWitnessDir !== undefined) {
+    const knownAreas = new Set<string>([...checkRes.program.areas.keys(), ...sel.allKnownAreaNames]);
+    const witnessAreaDiags = validateLoadedWitnesses(witnesses, knownAreas, activeAreaNames, replayWitnessDir);
+    if (witnessAreaDiags.length > 0) {
+      allDiags.push(...witnessAreaDiags);
+      if (json) console.log(formatDiagnosticsJson(allDiags));
+      else console.error(formatCliDiagnosticsHuman(allDiags, contents));
+      return 1;
+    }
+  }
+
   if (selectedAdapters.length > 0) {
     const knownAdapterIds = new Set<string>();
     for (const area of checkRes.program.areaOrder) {
@@ -229,6 +207,7 @@ export async function runTest(
   const outGenDir = resolve(cfgRes.workspaceRoot, cfgRes.config.project.gen_dir);
   const crashes: string[] = [];
   let totalRuns = 0;
+  let totalConcurrencyTrials = 0;
   const stripResolvedAreaW411 = (areaName: string, resolved: readonly string[]): void => {
     const resolvedSet = new Set(resolved.map((n) => `Example "${n}" skipped`));
     for (let di = allDiags.length - 1; di >= 0; di--) {
@@ -260,6 +239,7 @@ export async function runTest(
             allDiags,
             crashes,
             onResolvedW411: stripResolvedAreaW411,
+            onTelemetry: (t) => { totalConcurrencyTrials += t.concurrencyTrials; },
           });
           return;
         }
@@ -344,6 +324,7 @@ export async function runTest(
               allDiags.push(...concRes.diagnostics);
               crashes.push(...concRes.crashes);
               totalRuns += concRes.testsRun;
+              totalConcurrencyTrials += concRes.concurrencyTrials ?? concRes.testsRun;
             }
           }
 
@@ -375,7 +356,10 @@ export async function runTest(
       console.error(`canon test crash: ${c}`);
     }
     if (crashes.length === 0 && !allDiags.some((d) => d.severity === 'error')) {
-      console.log(`canon test: ${activeAreaNames.size} area(s), ${totalRuns} run(s) ok`);
+      const concNote = concurrency
+        ? `, ${totalConcurrencyTrials} concurrency trial(s)${totalConcurrencyTrials === 0 ? ' (no eligible concurrent pairs)' : ''}`
+        : '';
+      console.log(`canon test: ${activeAreaNames.size} area(s), ${totalRuns} run(s)${concNote} ok`);
     }
   }
 

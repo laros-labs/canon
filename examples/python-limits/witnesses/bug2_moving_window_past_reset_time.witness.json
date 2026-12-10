@@ -1,0 +1,8 @@
+{
+  "area": "moving_window",
+  "steps": [
+    { "action": "hit", "args": { "cost": { "$int": "2" } } },
+    { "action": "advance_clock", "args": { "dt_ms": { "$int": "1723" } } },
+    { "action": "stats", "args": {} }
+  ]
+}

@@ -46,6 +46,28 @@ export function areaContainsHole(areaEnv: AreaEnv, program: ProgramEnv): boolean
   return found;
 }
 
+/** Checks whether `expr` contains `next(...)`, `at(...)`, or `unchanged*` nodes. */
+export function irExprUsesTemporalOrStateRefs(expr: IrExpr | undefined): boolean {
+  if (expr === undefined) return false;
+  let found = false;
+  visitIrExpr(expr, (node) => {
+    if (node.kind === 'unchanged_all') { found = true; return false; }
+    if (node.kind === 'builtin' && (node.name === 'next' || node.name === 'at' || node.name === 'unchanged')) {
+      found = true;
+      return false;
+    }
+    if (
+      node.kind === 'call' &&
+      node.target.kind === 'builtin' &&
+      (node.target.name === 'next' || node.target.name === 'at' || node.target.name === 'unchanged')
+    ) {
+      found = true;
+      return false;
+    }
+  });
+  return found;
+}
+
 /** Collects `once`/`historically` temporal sub-expressions and assigns slot indices. */
 export function collectTemporalNodes(
   expr: IrExpr,

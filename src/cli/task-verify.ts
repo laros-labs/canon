@@ -4,6 +4,7 @@ import {
   collectCitedDecisions,
   collectTaskDomainTypes,
   collectTaskReferencedAreas,
+  makeDiagnostic,
   resolveTaskContract,
   resolveTaskVerifyAreas,
   verifyMustReuseCalls,
@@ -186,6 +187,13 @@ export async function executeTaskVerify(session: LoadedTaskSession): Promise<{
   const diags: Diagnostic[] = [];
   const resolvedW411ByArea = new Map<string, Set<string>>();
 
+  // 0. Fail closed on unknown/misconfigured target plugin before running stages
+  const loadedTarget = await loadTargetPlugin(config.project.target, config);
+  if (!loadedTarget.ok) {
+    diags.push(makeDiagnostic('E703', taskRelPath, contract.span, loadedTarget.error));
+    return { diagnostics: diags, crashes: [], verifiedAreas: [], testsRun: 0, exitCode: 2 };
+  }
+
   // 1. Resolve task contract against HEAD & base
   diags.push(...resolveTaskContract(contract, headChecked.program, baseChecked.program, config, taskRelPath));
 
@@ -242,7 +250,7 @@ export async function executeTaskVerify(session: LoadedTaskSession): Promise<{
   );
   diags.push(
     ...(await verifyAdapterReproEntries({
-      contract, headProgram: headChecked.program, baseProgram: baseChecked.program,
+      contract, headProgram: headChecked.program, baseProgram: baseChecked.program, baseDiagnostics: baseChecked.diags,
       config, workspaceRoot, repoRoot: git.repoRoot, baseSha: git.baseSha, taskFile: taskRelPath, draft,
     })),
   );
