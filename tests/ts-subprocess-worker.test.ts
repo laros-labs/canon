@@ -23,6 +23,32 @@ describe('0.8.6 Subprocess TypeScript test worker ([targets.typescript].test_run
         'utf8',
       );
       writeFileSync(
+        join(dir, 'src/rt.js'),
+        `export const bunOnlyAdapter = { name: 'rt_check', async init() { throw new Error('Should prefer rt.ts over rt.js'); }, async step() { return { action: 'tick', result: 0 }; } };
+export const nodeOnlyAdapter = bunOnlyAdapter;
+`,
+        'utf8',
+      );
+      mkdirSync(join(dir, 'src/impl'), { recursive: true });
+      writeFileSync(
+        join(dir, 'src/impl/index.ts'),
+        `export const dirIndexAdapter = {
+  name: 'rt_check',
+  async init() {
+    if (typeof (globalThis as { Bun?: unknown }).Bun !== 'undefined') {
+      throw new Error('Expected Node runtime for directory index binding');
+    }
+    return { n: 0 };
+  },
+  async step(d: { n: number }) {
+    d.n += 1;
+    return { action: 'tick', result: d.n };
+  },
+};
+`,
+        'utf8',
+      );
+      writeFileSync(
         join(dir, 'src/rt.ts'),
         `export const bunOnlyAdapter = {
   name: 'rt_check',
@@ -97,6 +123,14 @@ action tick() -> Int
         throw new Error(`node worker failed (${nodeRes.status}):\nstdout: ${nodeRes.stdout}\nstderr: ${nodeRes.stderr}`);
       }
       expect(nodeRes.status).toBe(0);
+
+      // 2b. Directory index binding (../src/impl -> src/impl/index.ts) under Node worker
+      writeFileSync(join(dir, 'specs/rt.canon'), makeSpec('dirIndexAdapter', '../src/impl'), 'utf8');
+      const dirIdxRes = runCanon(dir, ['test', '--json']);
+      if (dirIdxRes.status !== 0) {
+        throw new Error(`dirIndex node worker failed (${dirIdxRes.status}):\nstdout: ${dirIdxRes.stdout}\nstderr: ${dirIdxRes.stderr}`);
+      }
+      expect(dirIdxRes.status).toBe(0);
 
       // 3. test_runner = "vitest" fails closed with clear message
       writeFileSync(

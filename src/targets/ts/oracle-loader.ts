@@ -129,39 +129,35 @@ export async function importBoundExport(
   const modSpec = endpoint.module.value;
   const exportName = endpoint.exportName.name;
   const containingAbs = resolve(workspaceRoot, area.file);
-  const isRelOrAbs = isAbsolute(modSpec) || modSpec.startsWith('./') || modSpec.startsWith('../');
+  const { createTsConfigResolver } = await import('./tsconfig-resolver.ts');
+  const resolver = createTsConfigResolver(workspaceRoot, tsconfigRel);
 
-  let resolvedFile: string | null = null;
-  if (isRelOrAbs) {
-    const direct = isAbsolute(modSpec) ? modSpec : resolve(dirname(containingAbs), modSpec);
-    const exts = ['', '.ts', '.tsx', '.mts', '.cts', '.js', '.mjs', '.cjs'];
-    resolvedFile = exts.map((ext) => `${direct}${ext}`).find((p) => existsSync(p)) ?? null;
-    if (resolvedFile === null) {
-      const tsSwapped = direct.replace(/\.([mc])?js(x)?$/i, (_, pfx?: string, x?: string) => `.${pfx ?? ''}ts${x ?? ''}`);
-      if (tsSwapped !== direct && existsSync(tsSwapped)) resolvedFile = tsSwapped;
-    }
-  }
-  if (resolvedFile === null) {
-    const { createTsConfigResolver } = await import('./tsconfig-resolver.ts');
-    const resolver = createTsConfigResolver(workspaceRoot, tsconfigRel);
-    resolvedFile = resolver.resolveModuleFile(modSpec, containingAbs, {
-      fromSpec: true,
-      includeExternal: true,
-    });
-  }
+  const resolvedFile = resolver.resolveModuleFile(modSpec, containingAbs, {
+    fromSpec: true,
+    includeExternal: true,
+  });
   let importTarget: string = resolvedFile ?? modSpec;
 
-  if (resolvedFile === null && isRelOrAbs) {
-    return {
-      ok: false,
-      diagnostic: makeDiagnostic(
-        'E501',
-        area.file,
-        endpoint.module.span,
-        `Bound ${kindLabel} module "${modSpec}" not found for "${symbolLabel}".`,
-        { area: area.areaName },
-      ),
-    };
+  if (
+    resolvedFile === null &&
+    (isAbsolute(modSpec) || modSpec.startsWith('./') || modSpec.startsWith('../'))
+  ) {
+    const direct = isAbsolute(modSpec) ? modSpec : resolve(dirname(containingAbs), modSpec);
+    const exts = ['', '.ts', '.tsx', '.mts', '.cts', '.js', '.mjs', '.cjs'];
+    const hit = exts.map((ext) => `${direct}${ext}`).find((p) => existsSync(p));
+    if (hit === undefined) {
+      return {
+        ok: false,
+        diagnostic: makeDiagnostic(
+          'E501',
+          area.file,
+          endpoint.module.span,
+          `Bound ${kindLabel} module "${modSpec}" not found for "${symbolLabel}".`,
+          { area: area.areaName },
+        ),
+      };
+    }
+    importTarget = hit;
   }
 
   const cacheKey = isAbsolute(importTarget) || existsSync(importTarget) ? resolve(importTarget) : importTarget;
