@@ -95,7 +95,6 @@ export interface CanonConfig {
 
 export const RESERVED_CANON_CONFIG_KEYS = [
   'project.locales',
-  'targets.typescript.test_runner',
   'targets.python.test_runner',
   'hygiene.scan_secrets',
   'verification.alloy_steps',

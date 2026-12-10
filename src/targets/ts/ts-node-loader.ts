@@ -3,19 +3,18 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import ts from 'typescript';
+import type ts from 'typescript';
 import { ensureBundledPackageShimMjs, isCompiledBunExecutable } from './bundled-globals.ts';
+import { isRunningUnderBun } from './config.ts';
 import type { TsConfigResolver } from './tsconfig-resolver.ts';
+import { getTypeScript } from './ts-lazy.ts';
+
+export { isRunningUnderBun };
 
 const TRANSPILE_CACHE = new Map<string, { readonly src: string; readonly optsKey: string; readonly outputText: string }>();
 
 function getOptsCacheKey(opts: ts.CompilerOptions): string {
   return JSON.stringify(opts);
-}
-
-/** Returns `true` when running inside Bun (which executes `.ts` imports natively). */
-export function isRunningUnderBun(): boolean {
-  return typeof process !== 'undefined' && process.versions !== undefined && 'bun' in process.versions;
 }
 
 function isTsFilePath(filePath: string): boolean {
@@ -82,6 +81,7 @@ function resolveImportSpecifier(
       href: pathToFileURL(ensureBundledPackageShimMjs(stageDir, spec)).href,
     };
   }
+  const ts = getTypeScript();
   const tsFile =
     resolver !== undefined
       ? resolver.resolveModuleFile(spec, fromAbsFile, { includeExternal: true })
@@ -113,6 +113,9 @@ function resolveImportSpecifier(
       try {
         return resolveBundledOrFallback(spec, import.meta.resolve(spec), stageDir, false);
       } catch {
+        if (stageDir !== undefined && spec === 'fast-check') {
+          return { kind: 'rewrite', href: pathToFileURL(ensureBundledPackageShimMjs(stageDir, 'fast-check')).href };
+        }
         void workspaceRoot;
         return { kind: 'keep' };
       }
@@ -126,6 +129,7 @@ function collectSpecifierRewrites(
   origAbsPath: string,
   resolveSpec: (spec: string) => string | null,
 ): { readonly code: string; readonly hasDynamicImport: boolean } {
+  const ts = getTypeScript();
   const sf = ts.createSourceFile(outMjsPath, jsCode, ts.ScriptTarget.ES2022, true);
   const edits: { readonly start: number; readonly end: number; readonly text: string }[] = [];
   let hasDynamicImport = false;
@@ -203,6 +207,7 @@ async function transpileAndImportWithStage(
   inlineEntryCode?: string,
   resolver?: TsConfigResolver,
 ): Promise<Record<string, unknown>> {
+  const ts = getTypeScript();
   const stageDir = mkdtempSync(join(tmpdir(), 'canon-ts-node-'));
   const stagedBySource = new Map<string, string>();
   const sourceLabelByStaged = new Map<string, string>();

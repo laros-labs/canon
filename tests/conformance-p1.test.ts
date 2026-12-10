@@ -364,7 +364,7 @@ example "unrelated_broken" because "Unrelated failing example on base." {
 }
 `;
       const implOk = target === 'typescript'
-        ? `export function add_one(x: bigint): bigint { return x + 1n; }\n`
+        ? `export function add_one(x: number): number { return x + 1; }\n`
         : `def add_one(x: int) -> int:\n    return x + 1\n`;
       const taskText = `canon task 0.8
 task bugfix "named repro test" {

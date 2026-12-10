@@ -498,14 +498,14 @@ console.log(JSON.stringify({ ok }));`,
     case 'single_file_transitive_area_adapter_and_reads_bind': {
       const okAdTs = `export const liveEgress = {
   name: 'live_egress',
-  async init() { return { seq: 0, count: 0n, rows: new Map<string, { vault: string; tier: string }>() }; },
+  async init() { return { seq: 0, count: 0, rows: new Map<string, { vault: string; tier: string }>() }; },
   async hydrate(s: any, handles: any) {
     const rows = new Map<string, { vault: string; tier: string }>();
     for (const [h, row] of s.entities.Delivery.entries()) { const rid = 'real-' + h; handles.bind(h, rid); rows.set(rid, { vault: row.vault, tier: row.tier }); }
     return { seq: rows.size, count: s.state.count, rows };
   },
   async step(d: any, c: { action: string; args: { v: string; t: string } }, h: any) {
-    const rid = 'del-' + (++d.seq); d.rows.set(rid, { vault: c.args.v, tier: c.args.t }); d.count += 1n;
+    const rid = 'del-' + (++d.seq); d.rows.set(rid, { vault: c.args.v, tier: c.args.t }); d.count += 1;
     return { action: 'send_one', result: h.created('Delivery', rid) };
   },
   async project(d: any, h: any) {

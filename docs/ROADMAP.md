@@ -1,6 +1,6 @@
 # Canon Roadmap
 
-Track shipped verification features and planned backends for Canon.
+Track shipped features and planned work for Canon.
 
 ## Shipped releases
 
@@ -13,17 +13,25 @@ Track shipped verification features and planned backends for Canon.
 | 0.8–0.8.1 | Task contracts, scoped hooks, baseline repros, reuse checks, and static Alloy-subset lint |
 | 0.8.3–0.8.4 | Python target, stricter wire decoding, law counterexample bindings, and finite law sampling limits |
 | 0.8.5 | Standalone Bun AOT executables, cross-target conformance suite, and Bun-first CLI polish |
+| 0.8.6 | Subprocess TypeScript `test_runner` worker, `SpecAdapter` wire codecs with `int = "number"` default, and Bun-first CLI primitives |
 
 ## Planned milestones
 
-### 0.8.6 Native AOT decoupling and TypeScript runtime symmetry
+### Generated application contracts
 
-Align the TypeScript target with Python's compiler-versus-runtime boundary and strip the standalone AOT executable down to pure compiler primitives:
+Generate importable interfaces from a `.canon` area for TypeScript and Python application code. Start with enums, records, action and query inputs and outcomes, typed handler interfaces, and runtime decoders. Use the binding's wire codecs for field names and representations. Type checkers catch stale callers and missing handlers after regeneration. Decoders reject invalid incoming values, and `canon test` verifies the declared behavior against the implementation. [Wire codecs](./reference/wire-codecs.md)
 
-- **Subprocess TypeScript test worker (`[targets.typescript].test_runner`)**: Execute `canon test` and live `repro` bindings inside a spawned `bun` or `node` worker in the managed repository—matching Python's `python3` runner—so user adapters, native N-API addons, and project `node_modules` run in full ABI isolation without `--aot-allow-code-from-disk` or `/$bunfs/` collisions.
-- **TypeScript 7 (`tsgo`) and pure-AST decoupling**: Replace the bundled `typescript@5.x` monolith with a lightweight pure-JS AST parser (`typescript/ast`) for boundary, hygiene, clone, and Zod checks (unlocking full Bun `--trim` binary size reductions), while delegating inferred `TypeChecker` queries (`owns enum`, Hoogle `reuse-types`) to the workspace's `tsgo` (`typescript/sync`) when present.
-- **Native Bun compiler internals**: Use native Bun primitives (`Bun.Glob`, `Bun.hash`, `Bun.spawn`) inside the CLI and AOT compiler binary while keeping `src/core/` 100% runtime-agnostic and isolating Node compatibility strictly to the thin `canon test` target worker.
-- **TypeScript `SpecAdapter` wire codecs and `number` ergonomics**: Plumb `codec-marshal` (`int = "number"`, `field_case`, `option`, union `variants`) across TypeScript `SpecAdapter` (`step`, `query`, `project`, `hydrate`) to match `binds fn` and Python `SpecAdapter`, and evaluate `int = "number"` (guarded by `Number.isSafeInteger`) as the default TypeScript wire integer mode.
+Add target-aware bindings so a TypeScript client and a Python service can use the same spec and each runner can select its own bindings. Codegen already supports multiple targets in one command. Extend verification to run both targets from one workspace configuration and replay the same counterexample against each implementation. A payments example can show a changed enum caught in the client and a late-capture bug caught in the service. [CLI and manifest](./reference/cli-and-manifest.md)
+
+Follow-on tooling could generate test fixtures and replay helpers and use `canon diff` to flag changes that require consumer updates.
+
+### Generated decisions and state transitions
+
+Let application code call compiled pure rules and decision tables. Explore generating state transitions as functions over explicit inputs and state. A payment spec can define when an expired hold stays expired while host code handles authentication, persistence, network calls, and retries. The spec captures guarantees that survive a change of framework, database, or language.
+
+### 0.8.x TypeScript 7.1 (`tsgo`) analysis backend
+
+Evaluate the TypeScript 7.1 compiler API for parsing, project snapshots, module resolution, and inferred type queries used by `owns enum`, schema bindings, and typed reuse checks. Prototype `typescript/async` for Bun and measure diagnostic parity, startup, and packaged size. Evaluate Oxc resolution and transpilation separately for the adapter worker. Generated application contracts can ship on the existing backend.
 
 ### 0.9 Alloy backend
 

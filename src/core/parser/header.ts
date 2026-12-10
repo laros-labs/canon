@@ -178,10 +178,12 @@ function parseAreaClause(p: ParserCursor): AreaClause {
     const name = p.expectIdent('snake', 'Bound adapter');
     p.expectPunct('=');
     const endpoint = parseEndpoint(p);
+    const codecOpts = p.atKw('with') ? parseCodecOpts(p) : undefined;
     return {
       kind: 'binds_adapter',
       name,
       endpoint,
+      ...(codecOpts !== undefined ? { codecOpts } : {}),
       span: makeSpan(start, p.prev().span.end),
     };
   }

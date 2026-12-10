@@ -4,13 +4,15 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { OracleModuleLike } from '../../core/adapter-step.ts';
 import type { Endpoint } from '../../core/ast.ts';
+import type { CanonConfig } from '../../core/config.ts';
 import { generateOracleCode } from './emitter.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
 import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
+import { wrapAdapterWithCodec } from './adapter-codec.ts';
+import { resolveEffectiveCodecOptions } from './codec-marshal.ts';
 import type { LoadedBoundAdapter } from './runner-types.ts';
 import { isCompiledBunExecutable, patchGeneratedOracleFastCheckImport } from './bundled-globals.ts';
-import { isRunningUnderBun, transpileAndLoadTsFile, transpileAndLoadTsSource } from './ts-node-loader.ts';
-import { createTsConfigResolver } from './tsconfig-resolver.ts';
+import { isRunningUnderBun } from './config.ts';
 
 let loadNonce = 0;
 
@@ -62,6 +64,8 @@ export async function writeAndLoadAreaOracle(
 
   if (!isRunningUnderBun()) {
     const wsRoot = workspaceRoot ?? dirname(absOutDir);
+    const { createTsConfigResolver } = await import('./tsconfig-resolver.ts');
+    const { transpileAndLoadTsSource } = await import('./ts-node-loader.ts');
     const resolver = createTsConfigResolver(wsRoot, tsconfigRel);
     const mod = (await transpileAndLoadTsSource(
       code,
@@ -125,6 +129,7 @@ export async function importBoundExport(
   const modSpec = endpoint.module.value;
   const exportName = endpoint.exportName.name;
   const containingAbs = resolve(workspaceRoot, area.file);
+  const { createTsConfigResolver } = await import('./tsconfig-resolver.ts');
   const resolver = createTsConfigResolver(workspaceRoot, tsconfigRel);
 
   const resolvedFile = resolver.resolveModuleFile(modSpec, containingAbs, {
@@ -163,6 +168,9 @@ export async function importBoundExport(
     try {
       const isTsTarget = /\.[cm]?tsx?$/i.test(importTarget);
       if (!isRunningUnderBun() && isTsTarget) {
+        const { createTsConfigResolver } = await import('./tsconfig-resolver.ts');
+        const { transpileAndLoadTsFile } = await import('./ts-node-loader.ts');
+        const resolver = createTsConfigResolver(workspaceRoot, tsconfigRel);
         const absTarget = resolve(importTarget);
         modObj = await transpileAndLoadTsFile(absTarget, workspaceRoot, resolver.getContextForFile(absTarget).options, resolver);
       } else {
@@ -175,6 +183,9 @@ export async function importBoundExport(
           if (!isTsTarget || (!existsSync(resolve(importTarget)) && !isAbsolute(importTarget))) {
             throw nativeErr;
           }
+          const { createTsConfigResolver } = await import('./tsconfig-resolver.ts');
+          const { transpileAndLoadTsFile } = await import('./ts-node-loader.ts');
+          const resolver = createTsConfigResolver(workspaceRoot, tsconfigRel);
           const absTarget = resolve(importTarget);
           modObj = await transpileAndLoadTsFile(
             absTarget,
@@ -223,6 +234,7 @@ export async function loadAreaBoundAdapters(
   tsconfigRel: string | readonly string[],
   selectedAdapterIds?: readonly string[],
   moduleCache?: Map<string, Record<string, unknown>>,
+  codecCtx?: { readonly config: CanonConfig; readonly program: ProgramEnv },
 ): Promise<{ readonly adapters: readonly LoadedBoundAdapter[]; readonly diagnostics: readonly Diagnostic[] }> {
   const adapters: LoadedBoundAdapter[] = [];
   const diagnostics: Diagnostic[] = [];
@@ -265,12 +277,22 @@ export async function loadAreaBoundAdapters(
     if (want !== null && !want.has(clause.name.name) && !want.has(adapterName)) {
       continue;
     }
+    const rawAdapter = candidate as unknown as LoadedBoundAdapter['adapter'];
+    const adapter =
+      codecCtx !== undefined
+        ? wrapAdapterWithCodec(
+            rawAdapter,
+            area,
+            codecCtx.program,
+            resolveEffectiveCodecOptions(codecCtx.config, area.header, clause),
+          )
+        : rawAdapter;
     adapters.push({
       specName: clause.name.name,
       exportName: clause.endpoint.exportName.name,
       moduleSpec: clause.endpoint.module.value,
       endpoint: clause.endpoint,
-      adapter: candidate as unknown as LoadedBoundAdapter['adapter'],
+      adapter,
     });
   }
 

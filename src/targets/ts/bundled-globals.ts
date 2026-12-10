@@ -1,7 +1,6 @@
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as bundledFastCheck from 'fast-check';
-import ts from 'typescript';
 
 /** Global registry key for the bundled `fast-check` module inside compiled binaries. */
 export const BUNDLED_FC_SYMBOL = Symbol.for('canon.bundled.fastCheck');
@@ -10,7 +9,6 @@ export const BUNDLED_TS_SYMBOL = Symbol.for('canon.bundled.typescript');
 
 const globalRegistry = globalThis as Record<symbol, unknown>;
 globalRegistry[BUNDLED_FC_SYMBOL] = bundledFastCheck;
-globalRegistry[BUNDLED_TS_SYMBOL] = ts;
 
 const SKIP_SHIM_KEYS = new Set(['default', '__esModule', '__proto__']);
 const IDENTIFIER_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
@@ -65,7 +63,7 @@ export function ensureBundledPackageShimMjs(
   if (existsSync(shimPath)) return shimPath;
 
   const symbolName = pkgName === 'fast-check' ? 'canon.bundled.fastCheck' : 'canon.bundled.typescript';
-  const modValue = pkgName === 'fast-check' ? bundledFastCheck : ts;
+  const modValue = pkgName === 'fast-check' ? bundledFastCheck : globalRegistry[BUNDLED_TS_SYMBOL];
   const exportKeys = collectExportableKeys(modValue);
 
   const lines: string[] = [

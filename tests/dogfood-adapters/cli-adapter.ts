@@ -25,10 +25,10 @@ type FmtPhase = 'validating' | 'committed' | 'write_failed';
 interface CliOracleState {
   readonly atoms: { readonly WorkerPid: readonly WorkerPidH[] };
   readonly entities: {
-    readonly FmtTarget: ReadonlyMap<FmtTargetH, { readonly position: bigint; readonly status: FmtStatus; readonly written: boolean }>;
-    readonly LockLease: ReadonlyMap<LockLeaseH, { readonly slot: bigint; readonly owner: WorkerPidH; readonly stale: boolean }>;
+    readonly FmtTarget: ReadonlyMap<FmtTargetH, { readonly position: number; readonly status: FmtStatus; readonly written: boolean }>;
+    readonly LockLease: ReadonlyMap<LockLeaseH, { readonly slot: number; readonly owner: WorkerPidH; readonly stale: boolean }>;
   };
-  readonly state: { readonly phase: FmtPhase; readonly queued_count: bigint; readonly dirty_count: bigint; readonly files_written: bigint };
+  readonly state: { readonly phase: FmtPhase; readonly queued_count: number; readonly dirty_count: number; readonly files_written: number };
   readonly imported?: {
     readonly canon_core: {
       readonly entities: { readonly RegisteredEmitter: ReadonlyMap<RegEmitterH, { readonly target_id: TargetNameH; readonly aliases: readonly TargetNameH[] }> };
@@ -36,8 +36,8 @@ interface CliOracleState {
   };
 }
 
-interface RealFmtFile { readonly path: string; readonly position: bigint; status: FmtStatus; written: boolean }
-interface RealLockEntry { readonly slot: bigint; readonly ownerReal: string; stale: boolean; readonly lease: LockdirLease }
+interface RealFmtFile { readonly path: string; readonly position: number; status: FmtStatus; written: boolean }
+interface RealLockEntry { readonly slot: number; readonly ownerReal: string; stale: boolean; readonly lease: LockdirLease }
 
 interface CliDriver {
   readonly tmpDir: string;
@@ -46,9 +46,9 @@ interface CliDriver {
   readonly fmtFiles: Map<string, RealFmtFile>;
   readonly lockLeases: Map<string, RealLockEntry>;
   phase: FmtPhase;
-  queuedCount: bigint;
-  dirtyCount: bigint;
-  filesWritten: bigint;
+  queuedCount: number;
+  dirtyCount: number;
+  filesWritten: number;
   nextFmtSeq: number;
   nextLeaseSeq: number;
   lock: Promise<void>;
@@ -57,7 +57,7 @@ interface CliDriver {
 const ok = <T>(value: T) => ({ ok: true as const, value });
 const err = <E>(value: E) => ({ ok: false as const, value });
 
-function makeFormattedSource(idx: bigint, dirty: boolean): string {
+function makeFormattedSource(idx: number, dirty: boolean): string {
   const area = `fmt_${idx.toString()}`;
   return dirty ? `canon 0.8\narea ${area}\n` : `canon 0.8\n\narea ${area}\n\nrule id(x: Int) -> Int\n  because "Id."\n  = x\n`;
 }
@@ -104,7 +104,7 @@ export const cliWorkspaceAdapter: SpecAdapter<
     return {
       tmpDir, locksDir, importedRegistry: registry,
       fmtFiles: new Map(), lockLeases: new Map(),
-      phase: 'validating', queuedCount: 0n, dirtyCount: 0n, filesWritten: 0n,
+      phase: 'validating', queuedCount: 0, dirtyCount: 0, filesWritten: 0,
       nextFmtSeq: 1, nextLeaseSeq: 1, lock: Promise.resolve(),
     };
   },
@@ -153,14 +153,14 @@ export const cliWorkspaceAdapter: SpecAdapter<
           const p = join(d.tmpDir, `${rid}.canon`);
           writeFileSync(p, makeFormattedSource(pos, true), 'utf8');
           d.fmtFiles.set(rid, { path: p, position: pos, status: 'pending', written: false });
-          d.queuedCount += 1n;
+          d.queuedCount += 1;
           return { action: 'queue_file', result: handles.created('FmtTarget', rid) };
         }
         case 'validate_file': {
           const entry = d.fmtFiles.get(handles.toReal(call.args.target as FmtTargetH))!;
           const st = call.args.result as FmtStatus;
           entry.status = st;
-          if (st === 'valid_dirty') d.dirtyCount += 1n;
+          if (st === 'valid_dirty') d.dirtyCount += 1;
           return { action: 'validate_file', result: undefined };
         }
         case 'commit_writes': {
@@ -180,9 +180,9 @@ export const cliWorkspaceAdapter: SpecAdapter<
         }
         case 'record_write_failure': {
           const target = d.fmtFiles.get(handles.toReal(call.args.target as FmtTargetH))!;
-          let written = 0n;
+          let written = 0;
           for (const f of d.fmtFiles.values()) {
-            if (f.position < target.position && f.status === 'valid_dirty') { f.written = true; written += 1n; }
+            if (f.position < target.position && f.status === 'valid_dirty') { f.written = true; written += 1; }
           }
           d.phase = 'write_failed';
           d.filesWritten = written;
@@ -191,9 +191,9 @@ export const cliWorkspaceAdapter: SpecAdapter<
         case 'acquire_slot': {
           if (d.lockLeases.size >= 2) return { action: 'acquire_slot', result: err('no_free_slots') };
           const lease = await acquireLockdirSlot(d.locksDir, 2, host, { pollIntervalMs: 2, timeoutMs: 200 });
-          handles.chose('s', BigInt(lease.slotIndex));
+          handles.chose('s', lease.slotIndex);
           const rid = `lease-${d.nextLeaseSeq++}`;
-          d.lockLeases.set(rid, { slot: BigInt(lease.slotIndex), ownerReal: handles.toReal(call.args.pid as WorkerPidH), stale: false, lease });
+          d.lockLeases.set(rid, { slot: lease.slotIndex, ownerReal: handles.toReal(call.args.pid as WorkerPidH), stale: false, lease });
           return { action: 'acquire_slot', result: ok(handles.created('LockLease', rid)) };
         }
         case 'acquire_pair': {
@@ -211,7 +211,7 @@ export const cliWorkspaceAdapter: SpecAdapter<
             const rid = `lease-${d.nextLeaseSeq++}`;
             const leaseH = handles.created('LockLease', rid);
             d.lockLeases.set(rid, {
-              slot: BigInt(slotIdx), ownerReal: handles.toReal(p), stale: false,
+              slot: slotIdx, ownerReal: handles.toReal(p), stale: false,
               lease: { slotIndex: slotIdx, slotPath, release: () => host.rmDirRecursive(slotPath) },
             });
             entries.push([p, leaseH]);
@@ -223,7 +223,7 @@ export const cliWorkspaceAdapter: SpecAdapter<
           const entry = d.lockLeases.get(rid)!;
           entry.lease.release();
           d.lockLeases.delete(rid);
-          return { action: 'release_slot', result: BigInt(d.lockLeases.size) };
+          return { action: 'release_slot', result: d.lockLeases.size };
         }
         default:
           throw new Error(`Unsupported action ${call.action}`);
@@ -238,12 +238,12 @@ export const cliWorkspaceAdapter: SpecAdapter<
     };
   },
   async project(d, handles) {
-    const FmtTarget = new Map<FmtTargetH, { readonly position: bigint; readonly status: FmtStatus; readonly written: boolean }>();
+    const FmtTarget = new Map<FmtTargetH, { readonly position: number; readonly status: FmtStatus; readonly written: boolean }>();
     for (const [rid, f] of d.fmtFiles) {
       const h = handles.toSpec('FmtTarget', rid) as FmtTargetH | undefined;
       if (h !== undefined) FmtTarget.set(h, { position: f.position, status: f.status, written: f.written });
     }
-    const LockLease = new Map<LockLeaseH, { readonly slot: bigint; readonly owner: WorkerPidH; readonly stale: boolean }>();
+    const LockLease = new Map<LockLeaseH, { readonly slot: number; readonly owner: WorkerPidH; readonly stale: boolean }>();
     for (const [rid, l] of d.lockLeases) {
       const h = handles.toSpec('LockLease', rid) as LockLeaseH | undefined;
       const ow = handles.toSpec('WorkerPid', l.ownerReal) as WorkerPidH | undefined;

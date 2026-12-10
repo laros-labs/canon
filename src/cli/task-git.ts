@@ -247,6 +247,8 @@ export async function verifyAdapterReproEntries(params: {
       workspaceRoot,
       tsConfigPath,
       [adapterId],
+      undefined,
+      { config, program: headProgram },
     );
     if (headAdapters.diagnostics.length > 0 || headAdapters.adapters.length === 0) {
       const msg = headAdapters.diagnostics.map((d) => d.message).join('; ') || `Adapter "${adapterId}" not found.`;
@@ -322,6 +324,8 @@ export async function verifyAdapterReproEntries(params: {
       wt.baseWorkspaceRoot,
       tsConfigPath,
       [adapterId],
+      undefined,
+      { config, program: baseProgram },
     );
     if (baseAdapters.diagnostics.length > 0 || baseAdapters.adapters.length === 0) {
       const msg = baseAdapters.diagnostics.map((d) => d.message).join('; ') || `Adapter "${adapterId}" not found.`;

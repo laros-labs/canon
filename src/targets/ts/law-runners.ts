@@ -24,7 +24,7 @@ import {
 import { evaluateExternalOrHyperLaw, runAdapterAnyLaws } from './law-runners-hyper.ts';
 import { runUnboundReachableOracleLaws } from './law-runners-reachable.ts';
 import { importBoundExport } from './oracle-loader.ts';
-import { resolveTsTargetConfig } from './plugin.ts';
+import { resolveTsTargetConfig } from './config.ts';
 import type { AreaRunnerContext, SuiteRunSummary } from './runner-types.ts';
 import {
   pushLawFailureDiagnostic,

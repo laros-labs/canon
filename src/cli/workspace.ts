@@ -9,6 +9,7 @@ import {
   type SourceFileInput,
 } from '../core/index.ts';
 import { toPosixPath } from '../core/paths.ts';
+import { bunGlobFilesSync } from './runtime-primitives.ts';
 import {
   listGitTreeBlobs,
   parseGitNameStatusZ,
@@ -115,6 +116,17 @@ export function resolveCliWorkspaceConfig(args: readonly string[], cwd: string):
 export function discoverCanonFiles(cwd: string, specsDir: string): string[] {
   const root = resolve(cwd, specsDir);
   if (!existsSync(root)) return [];
+  const baseRel = toPosixRel(specsDir);
+  const bunMatches = bunGlobFilesSync(root, '**/*.canon');
+  if (bunMatches !== null) {
+    return bunMatches
+      .filter((rel) => {
+        const segs = rel.split('/');
+        return !segs.some((s) => s === 'node_modules' || s === '.git' || s === 'dist');
+      })
+      .map((rel) => (baseRel === '' ? rel : pathPosix.join(baseRel, rel)))
+      .sort((a, b) => a.localeCompare(b));
+  }
   const out: string[] = [];
 
   const walk = (absDir: string, relDir: string): void => {
@@ -128,7 +140,7 @@ export function discoverCanonFiles(cwd: string, specsDir: string): string[] {
     }
   };
 
-  walk(root, toPosixRel(specsDir));
+  walk(root, baseRel);
   return out;
 }
 

@@ -115,7 +115,14 @@ async function runVerifyAreasTests(
       const { oraclePath, oracle } = await writeAndLoadAreaOracle(
         area, headChecked.program, outGenDir, workspaceRoot, tsConfigPath,
       );
-      const loadedAdapters = await loadAreaBoundAdapters(area, workspaceRoot, tsConfigPath, undefined, boundModuleCache);
+      const loadedAdapters = await loadAreaBoundAdapters(
+        area,
+        workspaceRoot,
+        tsConfigPath,
+        undefined,
+        boundModuleCache,
+        { config, program: headChecked.program },
+      );
       diags.push(...loadedAdapters.diagnostics);
 
       const areaCtx = {

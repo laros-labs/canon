@@ -45,19 +45,7 @@ describe('Standalone Bun Compiled / AOT Executable', () => {
       const outDir = makeTempDir('canon-aot-bin-');
       const binPath = join(outDir, `canon${BIN_EXT}`);
       const buildArgs = supportsAot
-        ? [
-            'build',
-            '--compile',
-            '--aot',
-            '--aot-allow-code-from-disk',
-            '--trim',
-            '--no-compile-function-source',
-            '--no-compile-autoload-dotenv',
-            '--no-compile-autoload-bunfig',
-            join(ROOT, 'src/cli/bin.ts'),
-            '--outfile',
-            binPath,
-          ]
+        ? [join(ROOT, 'scripts/build-aot.mjs'), '--outfile', binPath]
         : [
             'build',
             '--compile',
@@ -161,20 +149,18 @@ describe('Standalone Bun Compiled / AOT Executable', () => {
       writeFileSync(
         join(wsTs, 'src/counter.ts'),
         [
-          "import ts from 'typescript';",
           'export function clamp(x: number): number {',
-          '  void ts.ScriptTarget.Latest;',
           '  return x < 0 ? 0 : x;',
           '}',
           'export const counterAdapter = {',
           '  name: "mem",',
-          '  async init() { return { n: 0n }; },',
-          '  async hydrate(state: { state: { count: bigint } }) { return { n: state.state.count }; },',
-          '  async step(d: { n: bigint }, call: { action: "inc"; args: { delta: bigint } }) {',
+          '  async init() { return { n: 0 }; },',
+          '  async hydrate(state: { state: { count: number } }) { return { n: state.state.count }; },',
+          '  async step(d: { n: number }, call: { action: "inc"; args: { delta: number } }) {',
           '    d.n += call.args.delta;',
           '    return { action: "inc", result: d.n };',
           '  },',
-          '  async project(d: { n: bigint }) {',
+          '  async project(d: { n: number }) {',
           '    return { entities: {}, state: { count: d.n } };',
           '  },',
           '};',
@@ -234,6 +220,70 @@ describe('Standalone Bun Compiled / AOT Executable', () => {
       }
       expect(tsTest.status).toBe(0);
       expect(tsTest.stdout).toContain('canon test: 1 area(s)');
+
+      // P2: Standalone zero-PATH execution falls back in-process without requiring Bun or Node on PATH
+      const zeroPathTest = spawnSync(binPath, ['test', '--runs', '5'], {
+        cwd: wsTs,
+        env: { PATH: '' },
+        encoding: 'utf8',
+      });
+      if (zeroPathTest.status !== 0) {
+        throw new Error(`zeroPathTest failed (${zeroPathTest.status}):\nstdout: ${zeroPathTest.stdout}\nstderr: ${zeroPathTest.stderr}`);
+      }
+      expect(zeroPathTest.status).toBe(0);
+      expect(zeroPathTest.stdout).toContain('canon test: 1 area(s)');
+
+      // P1: Custom local --emitter plugin still loads cleanly in AOT binary
+      writeFileSync(
+        join(wsTs, 'custom-emitter.mjs'),
+        `export default { id: 'custom-aot', emitArea({ area }) { return [{ path: area.areaName + '.txt', content: 'ok\\n' }]; } };\n`,
+        'utf8',
+      );
+      const customEmit = spawnSync(binPath, ['codegen', '--emitter', './custom-emitter.mjs', '--target', 'custom-aot'], {
+        cwd: wsTs,
+        encoding: 'utf8',
+      });
+      if (customEmit.status !== 0) {
+        throw new Error(`customEmit failed (${customEmit.status}):\nstdout: ${customEmit.stdout}\nstderr: ${customEmit.stderr}`);
+      }
+      expect(customEmit.status).toBe(0);
+      expect(readFileSync(join(wsTs, '.canon-gen/counter.txt'), 'utf8')).toBe('ok\n');
+
+      // P1: AOT worker has Canon's pinned TypeScript 5.x bundled — explicit test_runner = "node"
+      // and tsconfig `paths` aliases both work in a zero-node_modules workspace under bun and node!
+      writeFileSync(
+        join(wsTs, 'tsconfig.json'),
+        '{"compilerOptions":{"target":"ES2022","module":"ESNext","moduleResolution":"Bundler","baseUrl":".","paths":{"@app/*":["./src/*"]},"strict":true}}\n',
+        'utf8',
+      );
+      writeFileSync(
+        join(wsTs, 'sp/counter.canon'),
+        readFileSync(join(wsTs, 'sp/counter.canon'), 'utf8')
+          .replace('binds fn clamp = "../src/counter.ts"::clamp', 'binds fn clamp = "@app/counter"::clamp')
+          .replace('binds adapter mem = "../src/counter.ts"::counterAdapter', 'binds adapter mem = "../src/counter.js"::counterAdapter'),
+        'utf8',
+      );
+      const aliasBunTest = spawnSync(binPath, ['test', '--runs', '5'], { cwd: wsTs, encoding: 'utf8' });
+      if (aliasBunTest.status !== 0) {
+        throw new Error(`aliasBunTest failed (${aliasBunTest.status}):\nstdout: ${aliasBunTest.stdout}\nstderr: ${aliasBunTest.stderr}`);
+      }
+      expect(aliasBunTest.status).toBe(0);
+
+      writeFileSync(
+        join(wsTs, 'canon.toml'),
+        '[project]\ntarget = "typescript"\nspecs_dir = "sp"\ngen_dir = ".canon-gen"\n\n[targets.typescript]\ntest_runner = "node"\n',
+        'utf8',
+      );
+      const aliasNodeTest = spawnSync(binPath, ['test', '--runs', '5'], { cwd: wsTs, encoding: 'utf8' });
+      if (supportsAot) {
+        if (aliasNodeTest.status !== 0) {
+          throw new Error(`aliasNodeTest failed (${aliasNodeTest.status}):\nstdout: ${aliasNodeTest.stdout}\nstderr: ${aliasNodeTest.stderr}`);
+        }
+        expect(aliasNodeTest.status).toBe(0);
+      } else {
+        expect(aliasNodeTest.status).toBe(3);
+        expect(aliasNodeTest.stderr).toContain('Failed to locate Canon TypeScript worker script');
+      }
 
       // Zero-node_modules Python workspace (when Python 3.12+ + hypothesis is installed)
       const pyBin = detectPythonWithHypothesis();

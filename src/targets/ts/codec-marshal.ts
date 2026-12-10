@@ -53,7 +53,7 @@ function resolveEnumMeta(
 function parseBigIntWire(raw: unknown, label: string): bigint {
   if (typeof raw === 'bigint') return raw;
   if (typeof raw === 'number') {
-    if (!Number.isInteger(raw)) throw new Error(`Expected integer number for ${label}, got ${String(raw)}`);
+    if (!Number.isInteger(raw) || !Number.isSafeInteger(raw)) throw new Error(`Expected safe integer for ${label}, got ${String(raw)}`);
     return BigInt(raw);
   }
   if (raw instanceof Uint8Array) {
