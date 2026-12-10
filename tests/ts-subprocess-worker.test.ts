@@ -55,10 +55,10 @@ export const nodeOnlyAdapter = {
         'utf8',
       );
 
-      const makeSpec = (exportName: string) => `canon 0.8
+      const makeSpec = (exportName: string, modPath = '../src/rt.ts') => `canon 0.8
 
 area rt
-  binds adapter rt_check = "../src/rt.ts"::${exportName}
+  binds adapter rt_check = ${JSON.stringify(modPath)}::${exportName}
 
 state {
   n: Int = 0
@@ -72,26 +72,26 @@ action tick() -> Int
 }
 `;
 
-      // 1. test_runner = "bun" runs inside Bun
+      // 1. test_runner = "bun" runs inside Bun (and resolves ESM .js specifier backed by .ts!)
       writeFileSync(
         join(dir, 'canon.toml'),
         `[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n[targets.typescript]\ntest_runner = "bun"\n[verification]\nfc_runs = 5\nfc_max_steps = 4\n`,
         'utf8',
       );
-      writeFileSync(join(dir, 'specs/rt.canon'), makeSpec('bunOnlyAdapter'), 'utf8');
+      writeFileSync(join(dir, 'specs/rt.canon'), makeSpec('bunOnlyAdapter', '../src/rt.js'), 'utf8');
       const bunRes = runCanon(dir, ['test', '--json']);
       if (bunRes.status !== 0) {
         throw new Error(`bun worker failed (${bunRes.status}):\nstdout: ${bunRes.stdout}\nstderr: ${bunRes.stderr}`);
       }
       expect(bunRes.status).toBe(0);
 
-      // 2. test_runner = "node" runs inside Node (not Bun!)
+      // 2. test_runner = "node" runs inside Node (not Bun!) and resolves .js -> .ts
       writeFileSync(
         join(dir, 'canon.toml'),
         `[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n[targets.typescript]\ntest_runner = "node"\n[verification]\nfc_runs = 5\nfc_max_steps = 4\n`,
         'utf8',
       );
-      writeFileSync(join(dir, 'specs/rt.canon'), makeSpec('nodeOnlyAdapter'), 'utf8');
+      writeFileSync(join(dir, 'specs/rt.canon'), makeSpec('nodeOnlyAdapter', '../src/rt.js'), 'utf8');
       const nodeRes = runCanon(dir, ['test', '--json']);
       if (nodeRes.status !== 0) {
         throw new Error(`node worker failed (${nodeRes.status}):\nstdout: ${nodeRes.stdout}\nstderr: ${nodeRes.stderr}`);

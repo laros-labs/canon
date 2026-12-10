@@ -32,6 +32,7 @@ function isExecutableAvailable(cmd: string): boolean {
 /** Returns true when `canon test` should execute TypeScript tests in an isolated subprocess worker. */
 export function shouldUseTsSubprocessWorker(config: CanonConfig): boolean {
   if (process.env.CANON_TS_WORKER_ACTIVE === '1') return false;
+  if (isCompiledBunExecutable() && EMBEDDED_TS_WORKER === null) return false;
   const tsCfg = resolveTsTargetConfig(config);
   if (tsCfg.hasExplicitTestRunner) return true;
   if (process.env.CANON_TS_SUBPROCESS === '1') return true;

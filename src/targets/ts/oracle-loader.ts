@@ -136,8 +136,12 @@ export async function importBoundExport(
     const direct = isAbsolute(modSpec) ? modSpec : resolve(dirname(containingAbs), modSpec);
     const exts = ['', '.ts', '.tsx', '.mts', '.cts', '.js', '.mjs', '.cjs'];
     resolvedFile = exts.map((ext) => `${direct}${ext}`).find((p) => existsSync(p)) ?? null;
+    if (resolvedFile === null) {
+      const tsSwapped = direct.replace(/\.([mc])?js(x)?$/i, (_, pfx?: string, x?: string) => `.${pfx ?? ''}ts${x ?? ''}`);
+      if (tsSwapped !== direct && existsSync(tsSwapped)) resolvedFile = tsSwapped;
+    }
   }
-  if (resolvedFile === null && !isRelOrAbs) {
+  if (resolvedFile === null) {
     const { createTsConfigResolver } = await import('./tsconfig-resolver.ts');
     const resolver = createTsConfigResolver(workspaceRoot, tsconfigRel);
     resolvedFile = resolver.resolveModuleFile(modSpec, containingAbs, {

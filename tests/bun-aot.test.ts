@@ -258,10 +258,9 @@ describe('Standalone Bun Compiled / AOT Executable', () => {
       );
       writeFileSync(
         join(wsTs, 'sp/counter.canon'),
-        readFileSync(join(wsTs, 'sp/counter.canon'), 'utf8').replace(
-          'binds fn clamp = "../src/counter.ts"::clamp',
-          'binds fn clamp = "@app/counter"::clamp',
-        ),
+        readFileSync(join(wsTs, 'sp/counter.canon'), 'utf8')
+          .replace('binds fn clamp = "../src/counter.ts"::clamp', 'binds fn clamp = "@app/counter"::clamp')
+          .replace('binds adapter mem = "../src/counter.ts"::counterAdapter', 'binds adapter mem = "../src/counter.js"::counterAdapter'),
         'utf8',
       );
       const aliasBunTest = spawnSync(binPath, ['test', '--runs', '5'], { cwd: wsTs, encoding: 'utf8' });
