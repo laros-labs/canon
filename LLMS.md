@@ -34,7 +34,7 @@ gen_dir = "tests/.canon-gen"
 target = "typescript"                 # or "python"
 
 [codec]
-int = "number"                        # or "bigint" (default in TS)
+int = "number"                        # default (safe-integer guarded); or "bigint"
 
 [targets.typescript]
 tsconfig = "tsconfig.json"
@@ -93,7 +93,7 @@ interface SpecAdapter<Driver, OracleState, ActionCall, ActionOutcome, QueryCall 
 
 - **Python 3.12+**: Implement the same methods (sync or `async def`) receiving/returning `dict` payloads (`{"action": "...", "args": {...}}` -> `{"action": "...", "result": ...}` or `{"action": "...", "error": ...}`). Strict wire decoding rejects `float`/`str`/`bool` for `Int` and validates union variant arity.
 - **Handles (`E509` / `E510`)**: Call `handles.created(kind, realId)` on allocations (matching creation order; `project` required for `2+` allocations of one kind in one step). In `hydrate`, bind every local entity in `state.entities` via `handles.bind(h, realId)`.
-- **`CodecOptions`** (`binds ... with` > `codec with` > `[codec]`): `field_case` (`"preserve" | "camel"`), `fields`, `option` (`"null" | "undefined" | "omit" | "nullish"`), `field_options`, `int` (`"bigint" | "number"` — `number` enforces `Number.isSafeInteger`), `wire` (`"string" | "bytes"`), `variants` (supports union-level `tag_field` default), `enum_variants`.
+- **`CodecOptions`** (`binds ... with` > `codec with` > `[codec]` — works on `binds fn`, `binds schema`, and `binds adapter`): `field_case` (`"preserve" | "camel"`), `fields`, `option` (`"null" | "undefined" | "omit" | "nullish"`), `field_options`, `int` (`"number" | "bigint"` — default `"number"` enforces `Number.isSafeInteger`), `wire` (`"string" | "bytes"`), `variants` (supports union-level `tag_field` default), `enum_variants`.
 
 ---
 

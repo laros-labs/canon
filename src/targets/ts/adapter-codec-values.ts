@@ -1,0 +1,353 @@
+import { AdapterDiagnosticError } from '../../core/adapter.ts';
+import {
+  resolveCanonMemberName,
+  resolveFieldOptionMode,
+  resolveWireFieldName,
+  resolveWireMemberName,
+  type CodecOptions,
+} from '../../core/config-codec.ts';
+import type { ProgramEnv } from '../../core/env.ts';
+import { needsBoxedOption } from '../../core/ir/canonical.ts';
+import { unwrapType, type SemType } from '../../core/types.ts';
+
+const UTF8_DECODER = new TextDecoder();
+const UTF8_ENCODER = new TextEncoder();
+
+function resolveEnumMembers(
+  t: Extract<SemType, { kind: 'enum' | 'lattice' | 'subset' }>,
+  program: ProgramEnv,
+): readonly string[] {
+  if (t.kind === 'subset') {
+    const parent = program.areas.get(t.parentEnum.area)?.types.get(t.parentEnum.name);
+    if (parent !== undefined) {
+      const pu = unwrapType(parent.semType);
+      if (pu.kind === 'enum') return pu.members;
+    }
+  }
+  return t.members;
+}
+
+function toWireInt(bv: bigint, opts: CodecOptions, label: string): bigint | number {
+  if (opts.int !== 'number') return bv;
+  const n = Number(bv);
+  if (!Number.isSafeInteger(n)) {
+    throw new AdapterDiagnosticError('E506', `Canon ${label} ${bv} exceeds JS safe integer range for int: "number".`);
+  }
+  return n;
+}
+
+function fromWireInt(raw: unknown, label: string): bigint {
+  if (typeof raw === 'bigint') return raw;
+  if (typeof raw === 'number') {
+    if (!Number.isInteger(raw) || !Number.isSafeInteger(raw)) {
+      throw new AdapterDiagnosticError('E506', `Expected safe integer for ${label}, got ${String(raw)}.`);
+    }
+    return BigInt(raw);
+  }
+  throw new AdapterDiagnosticError('E506', `Expected integer for ${label}, got ${typeof raw}.`);
+}
+
+function isOracleNone(val: unknown, optType: Extract<SemType, { kind: 'option' }>): boolean {
+  if (val === null || val === undefined) return true;
+  if (needsBoxedOption(optType.elem) && typeof val === 'object' && 'tag' in val) {
+    return (val as { readonly tag?: unknown }).tag === 'none';
+  }
+  return false;
+}
+
+/** Marshals an internal TS oracle value into its wire representation under `opts`. */
+export function oracleToWireValue(
+  val: unknown,
+  type: SemType,
+  opts: CodecOptions,
+  program: ProgramEnv,
+  label = 'value',
+): unknown {
+  const u = unwrapType(type);
+  switch (u.kind) {
+    case 'unit':
+      return undefined;
+    case 'bool':
+    case 'string':
+    case 'atom':
+    case 'entity':
+      return val;
+    case 'refined':
+      if (u.base === 'int') return typeof val === 'bigint' ? toWireInt(val, opts, label) : val;
+      return val;
+    case 'int':
+    case 'duration':
+      return typeof val === 'bigint' ? toWireInt(val, opts, label) : val;
+    case 'timestamp': {
+      const bv = typeof val === 'bigint' ? val : 0n;
+      if (opts.wire === 'bytes') return UTF8_ENCODER.encode(bv.toString());
+      if (opts.wire === 'string') return bv.toString();
+      return toWireInt(bv, opts, label);
+    }
+    case 'opaque':
+      return opts.wire === 'bytes' && typeof val === 'string' ? UTF8_ENCODER.encode(val) : val;
+    case 'enum':
+    case 'lattice':
+    case 'subset':
+      return typeof val === 'string' ? resolveWireMemberName(val, opts) : val;
+    case 'option': {
+      if (isOracleNone(val, u)) {
+        return opts.option === 'undefined' || opts.option === 'omit' ? undefined : null;
+      }
+      const inner =
+        needsBoxedOption(u.elem) && typeof val === 'object' && val !== null && 'tag' in val
+          ? (val as unknown as { readonly value: unknown }).value
+          : val;
+      return oracleToWireValue(inner, u.elem, opts, program, label);
+    }
+    case 'result': {
+      if (val === null || typeof val !== 'object') return val;
+      const r = val as { readonly ok: boolean; readonly value: unknown };
+      return {
+        ok: r.ok,
+        value: oracleToWireValue(r.value, r.ok ? u.ok : u.err, opts, program, `${label}.value`),
+      };
+    }
+    case 'list':
+    case 'set':
+      if (Array.isArray(val)) return val.map((el, i) => oracleToWireValue(el, u.elem, opts, program, `${label}[${i}]`));
+      if (val instanceof Set) return [...val].map((el, i) => oracleToWireValue(el, u.elem, opts, program, `${label}[${i}]`));
+      return val;
+    case 'tuple':
+      return Array.isArray(val)
+        ? u.elems.map((et, i) => oracleToWireValue(val[i], et, opts, program, `${label}[${i}]`))
+        : val;
+    case 'map': {
+      const pairs = val instanceof Map ? [...val.entries()] : Array.isArray(val) ? (val as readonly [unknown, unknown][]) : null;
+      if (pairs === null) return val;
+      return pairs.map(([k, v]) => [
+        oracleToWireValue(k, u.key, opts, program, `${label}.key`),
+        oracleToWireValue(v, u.value, opts, program, `${label}.value`),
+      ]);
+    }
+    case 'record': {
+      if (val === null || typeof val !== 'object') return val;
+      const obj = val as Record<string, unknown>;
+      const out: Record<string, unknown> = {};
+      for (const [fn, ft] of u.fields) {
+        const fv = obj[fn];
+        const wk = resolveWireFieldName(fn, opts);
+        const uft = unwrapType(ft);
+        if (uft.kind === 'option' && isOracleNone(fv, uft)) {
+          const fMode = resolveFieldOptionMode(fn, wk, opts);
+          if (fMode !== 'omit') out[wk] = fMode === 'undefined' ? undefined : null;
+        } else {
+          out[wk] = oracleToWireValue(fv, ft, opts, program, `${label}.${fn}`);
+        }
+      }
+      return out;
+    }
+    case 'union': {
+      if (val === null || typeof val !== 'object') return val;
+      const obj = val as { readonly kind?: unknown; readonly args?: readonly unknown[] };
+      const variant = String(obj.kind ?? '');
+      const argTs = u.variants.get(variant) ?? [];
+      const rawArgs = Array.isArray(obj.args) ? obj.args : [];
+      const vCfg = opts.variants?.[variant];
+      if (vCfg !== undefined) {
+        const out: Record<string, unknown> = { [vCfg.tag_field]: vCfg.tag };
+        for (let i = 0; i < argTs.length; i++) {
+          const fname = vCfg.fields?.[i] ?? resolveWireFieldName(`arg${i}`, opts);
+          out[fname] = oracleToWireValue(rawArgs[i], argTs[i]!, opts, program, `${label}.${fname}`);
+        }
+        return out;
+      }
+      if (argTs.length === 0) return { kind: variant };
+      return {
+        kind: variant,
+        args: argTs.map((at, i) => oracleToWireValue(rawArgs[i], at, opts, program, `${label}.args[${i}]`)),
+      };
+    }
+    default:
+      return val;
+  }
+}
+
+export interface WireDecodeContext {
+  readonly opts: CodecOptions;
+  readonly program: ProgramEnv;
+  readonly label?: string;
+}
+
+/** Strictly decodes a wire TS value governed by `ctx.opts` back into an internal TS oracle value. */
+export function wireToOracleValue(raw: unknown, type: SemType, ctx: WireDecodeContext): unknown {
+  const { opts, program, label = 'value' } = ctx;
+  const sub = (v: unknown, t: SemType, subLabel: string): unknown =>
+    wireToOracleValue(v, t, { opts, program, label: subLabel });
+  const u = unwrapType(type);
+  switch (u.kind) {
+    case 'unit':
+      if (raw !== undefined && raw !== null) {
+        throw new AdapterDiagnosticError('E506', `Expected unit (undefined/null) for ${label}, got ${typeof raw}.`);
+      }
+      return undefined;
+    case 'bool':
+      if (typeof raw !== 'boolean') {
+        throw new AdapterDiagnosticError('E506', `Expected boolean for ${label}, got ${typeof raw}.`);
+      }
+      return raw;
+    case 'string':
+      if (typeof raw !== 'string') {
+        throw new AdapterDiagnosticError('E506', `Expected string for ${label}, got ${typeof raw}.`);
+      }
+      return raw;
+    case 'refined':
+      if (u.base === 'int') return fromWireInt(raw, label);
+      if (typeof raw !== 'string') {
+        throw new AdapterDiagnosticError('E506', `Expected string for ${label}, got ${typeof raw}.`);
+      }
+      return raw;
+    case 'int':
+    case 'duration':
+      return fromWireInt(raw, label);
+    case 'timestamp': {
+      if (opts.wire === 'bytes' && raw instanceof Uint8Array) {
+        const s = UTF8_DECODER.decode(raw);
+        if (!/^-?[0-9]+$/.test(s)) throw new AdapterDiagnosticError('E506', `Invalid timestamp bytes for ${label}.`);
+        return BigInt(s);
+      }
+      if (opts.wire === 'string' && typeof raw === 'string') {
+        if (!/^-?[0-9]+$/.test(raw)) throw new AdapterDiagnosticError('E506', `Invalid timestamp string for ${label}.`);
+        return BigInt(raw);
+      }
+      return fromWireInt(raw, label);
+    }
+    case 'opaque':
+      if (raw instanceof Uint8Array) return UTF8_DECODER.decode(raw);
+      if (typeof raw === 'string') return raw;
+      throw new AdapterDiagnosticError('E506', `Expected opaque string/bytes for ${label}, got ${typeof raw}.`);
+    case 'enum':
+    case 'lattice':
+    case 'subset': {
+      if (typeof raw !== 'string') {
+        throw new AdapterDiagnosticError('E506', `Expected enum string for ${label}, got ${typeof raw}.`);
+      }
+      return resolveCanonMemberName(raw, resolveEnumMembers(u, program), opts);
+    }
+    case 'atom':
+    case 'entity':
+      if (typeof raw !== 'string') {
+        throw new AdapterDiagnosticError('E506', `Expected handle string for ${label}, got ${typeof raw}.`);
+      }
+      return raw;
+    case 'option': {
+      const boxed = needsBoxedOption(u.elem);
+      if (raw === null || raw === undefined) return boxed ? { tag: 'none' } : null;
+      if (typeof raw === 'object' && 'tag' in raw) {
+        const opt = raw as { readonly tag?: unknown; readonly value?: unknown };
+        if (opt.tag === 'none') return boxed ? { tag: 'none' } : null;
+        if (opt.tag === 'some') {
+          const inner = sub(opt.value, u.elem, label);
+          return boxed ? { tag: 'some', value: inner } : inner;
+        }
+      }
+      const inner = sub(raw, u.elem, label);
+      return boxed ? { tag: 'some', value: inner } : inner;
+    }
+    case 'result': {
+      if (raw === null || typeof raw !== 'object' || typeof (raw as { ok?: unknown }).ok !== 'boolean') {
+        throw new AdapterDiagnosticError('E506', `Expected Result object { ok, value } for ${label}.`);
+      }
+      const r = raw as { readonly ok: boolean; readonly value: unknown };
+      return {
+        ok: r.ok,
+        value: sub(r.value, r.ok ? u.ok : u.err, `${label}.value`),
+      };
+    }
+    case 'list':
+      if (!Array.isArray(raw)) {
+        throw new AdapterDiagnosticError('E506', `Expected Array for ${label}, got ${typeof raw}.`);
+      }
+      return raw.map((el, i) => sub(el, u.elem, `${label}[${i}]`));
+    case 'set':
+      if (Array.isArray(raw)) {
+        return raw.map((el, i) => sub(el, u.elem, `${label}[${i}]`));
+      }
+      if (raw instanceof Set) {
+        return [...raw].map((el, i) => sub(el, u.elem, `${label}[${i}]`));
+      }
+      throw new AdapterDiagnosticError('E506', `Expected Set or Array for ${label}, got ${typeof raw}.`);
+    case 'tuple':
+      if (!Array.isArray(raw) || raw.length !== u.elems.length) {
+        throw new AdapterDiagnosticError('E506', `Expected ${u.elems.length}-tuple for ${label}.`);
+      }
+      return u.elems.map((et, i) => sub(raw[i], et, `${label}[${i}]`));
+    case 'map': {
+      const pairs: readonly [unknown, unknown][] = raw instanceof Map
+        ? [...raw.entries()]
+        : Array.isArray(raw)
+          ? (raw as [unknown, unknown][])
+          : (() => {
+              throw new AdapterDiagnosticError('E506', `Expected Map or entries array for ${label}.`);
+            })();
+      return pairs.map(([k, v]) => [
+        sub(k, u.key, `${label}.key`),
+        sub(v, u.value, `${label}.value`),
+      ]);
+    }
+    case 'record': {
+      if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+        throw new AdapterDiagnosticError('E506', `Expected record object for ${label}.`);
+      }
+      const obj = raw as Record<string, unknown>;
+      const out: Record<string, unknown> = {};
+      for (const [fn, ft] of u.fields) {
+        const wk = resolveWireFieldName(fn, opts);
+        const hasKey = Object.prototype.hasOwnProperty.call(obj, wk);
+        const fv = hasKey ? obj[wk] : undefined;
+        if (!hasKey && unwrapType(ft).kind !== 'option') {
+          throw new AdapterDiagnosticError('E506', `Missing required field "${wk}" in ${label}.`);
+        }
+        out[fn] = sub(fv, ft, `${label}.${wk}`);
+      }
+      return out;
+    }
+    case 'union': {
+      if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+        throw new AdapterDiagnosticError('E506', `Expected union object for ${label}.`);
+      }
+      const obj = raw as Record<string, unknown>;
+      if (opts.variants !== undefined) {
+        for (const [vn, argTs] of u.variants) {
+          const vCfg = opts.variants[vn];
+          if (vCfg !== undefined && obj[vCfg.tag_field] === vCfg.tag) {
+            if (argTs.length === 0) return { kind: vn };
+            return {
+              kind: vn,
+              args: argTs.map((at, i) => {
+                const fname = vCfg.fields?.[i] ?? resolveWireFieldName(`arg${i}`, opts);
+                return sub(obj[fname], at, `${label}.${fname}`);
+              }),
+            };
+          }
+        }
+      }
+      const kind = obj.kind;
+      if (typeof kind !== 'string' || !u.variants.has(kind)) {
+        throw new AdapterDiagnosticError('E506', `Unknown union variant "${String(kind)}" for ${label}.`);
+      }
+      const argTs = u.variants.get(kind)!;
+      if (argTs.length === 0) {
+        if (obj.args !== undefined && (!Array.isArray(obj.args) || obj.args.length > 0)) {
+          throw new AdapterDiagnosticError('E506', `Nullary union variant "${kind}" received unexpected args in ${label}.`);
+        }
+        return { kind };
+      }
+      const rawArgs = obj.args;
+      if (!Array.isArray(rawArgs) || rawArgs.length !== argTs.length) {
+        throw new AdapterDiagnosticError('E506', `Union variant "${kind}" expected ${argTs.length} arg(s) in ${label}.`);
+      }
+      return {
+        kind,
+        args: argTs.map((at, i) => sub(rawArgs[i], at, `${label}.args[${i}]`)),
+      };
+    }
+    default:
+      return raw;
+  }
+}

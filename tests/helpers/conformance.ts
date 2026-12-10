@@ -103,7 +103,10 @@ export async function runTsFixture(params: {
   const area = checked.program.areaOrder[0]!;
   const outGenDir = join(dir, config.project.gen_dir);
   const { oraclePath, oracle } = await writeAndLoadAreaOracle(area, checked.program, outGenDir, dir, 'tsconfig.json');
-  const loaded = await loadAreaBoundAdapters(area, dir, 'tsconfig.json');
+  const loaded = await loadAreaBoundAdapters(area, dir, 'tsconfig.json', undefined, undefined, {
+    config,
+    program: checked.program,
+  });
   const diags: Diagnostic[] = [...checked.diagnostics, ...loaded.diagnostics];
   const crashes: string[] = [];
   let testsRun = 0, actionsRun = 0, queriesRun = 0, concurrencyTrials = 0;

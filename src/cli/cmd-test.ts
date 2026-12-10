@@ -244,6 +244,32 @@ export async function runTest(
           return;
         }
         emitWorkspaceBindsBarrel(checkRes.program, outGenDir, cfgRes.workspaceRoot);
+        const { shouldUseTsSubprocessWorker, executeTsAreasInSubprocess } = await import('../targets/ts/ts-exec.ts');
+        if (hooks === undefined && shouldUseTsSubprocessWorker(cfgRes.config)) {
+          const specFiles = [...contents.entries()].map(([file, content]) => ({ file, content }));
+          const subRes = executeTsAreasInSubprocess({
+            specFiles,
+            config: cfgRes.config,
+            workspaceRoot: cfgRes.workspaceRoot,
+            outGenDir,
+            activeAreaNames: [...activeAreaNames],
+            selectedAdapters,
+            ...(cliRuns !== undefined ? { cliRuns } : {}),
+            ...(cliSeed !== undefined ? { cliSeed } : {}),
+            ...(draft ? { draft: true } : {}),
+            ...(concurrency ? { concurrency: true } : {}),
+            strictImportsOnly: cfgRes.hasConfigFile && !usedExplicitFiles && !isNarrowed,
+            witnesses,
+          });
+          for (const [areaName, resolved] of Object.entries(subRes.resolvedW411ByArea)) {
+            stripResolvedAreaW411(areaName, resolved);
+          }
+          allDiags.push(...subRes.diagnostics);
+          crashes.push(...subRes.crashes);
+          totalRuns += subRes.testsRun;
+          totalConcurrencyTrials += subRes.concurrencyTrials;
+          return;
+        }
         const { resolveTsTargetConfig } = await import('../targets/ts/plugin.ts');
         const tsConfigPath = resolveTsTargetConfig(cfgRes.config).tsconfig;
         const { loadAreaBoundAdapters, writeAndLoadAreaOracle } = await import('../targets/ts/oracle-loader.ts');
@@ -271,6 +297,7 @@ export async function runTest(
             tsConfigPath,
             selectedAdapters,
             boundModuleCache,
+            { config: cfgRes.config, program: checkRes.program },
           );
           allDiags.push(...loadedAdapters.diagnostics);
 

@@ -26,15 +26,15 @@ action increment(delta: Step) -> Int
 }
 ```
 
-Implement the adapter in `tests/counter.adapter.ts` (TypeScript `SpecAdapter` models exchange spec `Int` values as `bigint` to preserve exact arithmetic precision across 64-bit values, while converting to ordinary `number`s inside the driver):
+Implement the adapter in `tests/counter.adapter.ts` (by default, TypeScript wire codecs marshal `Int` as safe-integer-guarded `number`; opt into `bigint` via `[codec] int = "bigint"` or `binds adapter ... with { int: "bigint" }`):
 
 ```ts
 import type { SpecAdapter } from '@laros/canon';
 
 type Driver = { count: number };
-type CounterState = { atoms: unknown; entities: unknown; state: { count: bigint } };
-type Call = { action: 'increment'; args: { delta: bigint } };
-type Outcome = { action: 'increment'; result: bigint };
+type CounterState = { atoms: unknown; entities: unknown; state: { count: number } };
+type Call = { action: 'increment'; args: { delta: number } };
+type Outcome = { action: 'increment'; result: number };
 
 export const counterAdapter: SpecAdapter<Driver, CounterState, Call, Outcome> = {
   name: 'memory',
@@ -42,11 +42,11 @@ export const counterAdapter: SpecAdapter<Driver, CounterState, Call, Outcome> = 
     return { count: 0 };
   },
   async step(driver, call) {
-    driver.count += Number(call.args.delta);
-    return { action: 'increment', result: BigInt(driver.count) };
+    driver.count += call.args.delta;
+    return { action: 'increment', result: driver.count };
   },
   async project(driver) {
-    return { entities: {}, state: { count: BigInt(driver.count) } };
+    return { entities: {}, state: { count: driver.count } };
   },
 };
 ```
@@ -58,9 +58,12 @@ Configure `canon.toml` at the project root:
 target = "typescript"
 specs_dir = "specs"
 gen_dir = "tests/.canon-gen"
+
+[targets.typescript]
+test_runner = "bun" # or "node" to isolate adapters in a Node subprocess
 ```
 
-*(Need `number` wire values on `binds fn`, `binds schema`, or Python `SpecAdapter`? Set `int = "number"` under `[codec]` in `canon.toml` or per binding `with { int: "number" }`.)*
+*(Need arbitrary-precision `bigint` wire values on `binds fn`, `binds schema`, or `binds adapter`? Set `int = "bigint"` under `[codec]` in `canon.toml` or per binding `with { int: "bigint" }`.)*
 
 Run `canon test --area counter`. Canon generates an oracle for `counter`, drives `init`, `step`, and `project` with randomized `Step` inputs, and verifies that every returned count and projected state matches the spec. If `step` forgets to add `call.args.delta`, Canon shrinks the failing sequence to a single call:
 

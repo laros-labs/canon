@@ -13,17 +13,13 @@ Track shipped verification features and planned backends for Canon.
 | 0.8–0.8.1 | Task contracts, scoped hooks, baseline repros, reuse checks, and static Alloy-subset lint |
 | 0.8.3–0.8.4 | Python target, stricter wire decoding, law counterexample bindings, and finite law sampling limits |
 | 0.8.5 | Standalone Bun AOT executables, cross-target conformance suite, and Bun-first CLI polish |
+| 0.8.6 | Subprocess TypeScript `test_runner` worker, `SpecAdapter` wire codecs with `int = "number"` default, lazy TS AST facade, and Bun-first CLI primitives |
 
 ## Planned milestones
 
-### 0.8.6 Native AOT decoupling and TypeScript runtime symmetry
+### 0.8.x TypeScript 7.1 (`tsgo`) AST backend
 
-Align the TypeScript target with Python's compiler-versus-runtime boundary and strip the standalone AOT executable down to pure compiler primitives:
-
-- **Subprocess TypeScript test worker (`[targets.typescript].test_runner`)**: Execute `canon test` and live `repro` bindings inside a spawned `bun` or `node` worker in the managed repository—matching Python's `python3` runner—so user adapters, native N-API addons, and project `node_modules` run in full ABI isolation without `--aot-allow-code-from-disk` or `/$bunfs/` collisions.
-- **TypeScript 7 (`tsgo`) and pure-AST decoupling**: Replace the bundled `typescript@5.x` monolith with a lightweight pure-JS AST parser (`typescript/ast`) for boundary, hygiene, clone, and Zod checks (unlocking full Bun `--trim` binary size reductions), while delegating inferred `TypeChecker` queries (`owns enum`, Hoogle `reuse-types`) to the workspace's `tsgo` (`typescript/sync`) when present.
-- **Native Bun compiler internals**: Use native Bun primitives (`Bun.Glob`, `Bun.hash`, `Bun.spawn`) inside the CLI and AOT compiler binary while keeping `src/core/` 100% runtime-agnostic and isolating Node compatibility strictly to the thin `canon test` target worker.
-- **TypeScript `SpecAdapter` wire codecs and `number` ergonomics**: Plumb `codec-marshal` (`int = "number"`, `field_case`, `option`, union `variants`) across TypeScript `SpecAdapter` (`step`, `query`, `project`, `hydrate`) to match `binds fn` and Python `SpecAdapter`, and evaluate `int = "number"` (guarded by `Number.isSafeInteger`) as the default TypeScript wire integer mode.
+Once TypeScript 7.1 stabilizes `typescript/ast` and `typescript/sync`, swap the lazy `src/targets/ts/ts-ast.ts` backend off bundled `typescript@5.x` to unlock full Bun `--trim` binary size reductions and delegate inferred `TypeChecker` queries (`owns enum`, Hoogle `reuse-types`) to the workspace's `tsgo` when present.
 
 ### 0.9 Alloy backend
 

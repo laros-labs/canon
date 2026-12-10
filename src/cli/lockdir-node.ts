@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -8,6 +7,7 @@ import {
   type LockdirHost,
   type LockdirLease,
 } from '../core/lockdir.ts';
+import { fastHashHex } from './runtime-primitives.ts';
 
 function isPidAliveNode(pid: number): boolean {
   try {
@@ -64,7 +64,7 @@ export function createNodeLockdirHost(): LockdirHost {
 
 /** Resolves a deterministic per-workspace lock root directory under `os.tmpdir()`. */
 export function resolveWorkspaceLockRoot(workspaceRoot: string, baseTmpDir = tmpdir()): string {
-  const hash = createHash('sha256').update(resolve(workspaceRoot)).digest('hex').slice(0, 16);
+  const hash = fastHashHex(resolve(workspaceRoot), 16);
   return join(baseTmpDir, `canon-locks-${hash}`);
 }
 

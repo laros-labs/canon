@@ -1,8 +1,9 @@
 import { existsSync } from 'node:fs';
 import { dirname, isAbsolute, join, posix as pathPosix, relative, resolve as resolveFsPath } from 'node:path';
-import ts from 'typescript';
+import type ts from 'typescript';
 import { toPosixPath } from '../../core/paths.ts';
 import type { SourceFileInput } from '../../core/target.ts';
+import { getTypeScript } from './ts-lazy.ts';
 
 const EXT_MAP: Record<string, string> = { '.js': '.ts', '.jsx': '.tsx', '.mjs': '.mts', '.cjs': '.cts' };
 const CANDIDATE_EXTS = ['', '.ts', '.tsx', '.mts', '.cts', '.js', '.mjs', '.cjs', '/index.ts', '/index.tsx', '/index.mts', '/index.js', '/index.mjs'];
@@ -54,7 +55,7 @@ export function resolveImportCandidates(baseTarget: string): string[] {
 }
 
 function getCanonicalFileName(f: string): string {
-  return ts.sys.useCaseSensitiveFileNames ? f : f.toLowerCase();
+  return getTypeScript().sys.useCaseSensitiveFileNames ? f : f.toLowerCase();
 }
 
 /** Creates a multi-`tsconfig.json` and nearest-enclosing-`tsconfig.json` resolver for TS targets. */
@@ -69,6 +70,7 @@ export function createTsConfigResolver(
 ): TsConfigResolver {
   const absRoot = resolveFsPath(workspaceRoot);
   const fileMap = opts?.fileMap;
+  const ts = getTypeScript();
   const host = opts?.resolutionHost ?? ts.sys;
   const forTypeChecker = opts?.forTypeChecker === true;
 

@@ -483,22 +483,22 @@ action add(x: SmallInt) -> Int because "Adds x." {
   return next(state.total)
 }
 `,
-      'src/helper.ts': `export function plus(a: bigint, b: bigint): bigint { return a + b; }\n`,
+      'src/helper.ts': `export function plus(a: number, b: number): number { return a + b; }\n`,
       'src/adapter.ts': `import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const COUNT_PATH = join(dirname(fileURLToPath(import.meta.url)), 'steps.txt');
 export const lazyAdapter = {
   name: 'memory',
-  init() { return { total: 0n }; },
-  async step(drv: { total: bigint }, call: { action: string; args: { x: bigint } }) {
+  init() { return { total: 0 }; },
+  async step(drv: { total: number }, call: { action: string; args: { x: number } }) {
     const mod = await import('./helper.ts');
     const prev = existsSync(COUNT_PATH) ? Number(readFileSync(COUNT_PATH, 'utf8')) : 0;
     writeFileSync(COUNT_PATH, String(prev + 1), 'utf8');
     drv.total = mod.plus(drv.total, call.args.x);
     return { action: 'add', result: drv.total };
   },
-  project(drv: { total: bigint }) { return { entities: {}, state: { total: drv.total } }; },
+  project(drv: { total: number }) { return { entities: {}, state: { total: drv.total } }; },
 };
 `,
     });

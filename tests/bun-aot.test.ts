@@ -45,19 +45,7 @@ describe('Standalone Bun Compiled / AOT Executable', () => {
       const outDir = makeTempDir('canon-aot-bin-');
       const binPath = join(outDir, `canon${BIN_EXT}`);
       const buildArgs = supportsAot
-        ? [
-            'build',
-            '--compile',
-            '--aot',
-            '--aot-allow-code-from-disk',
-            '--trim',
-            '--no-compile-function-source',
-            '--no-compile-autoload-dotenv',
-            '--no-compile-autoload-bunfig',
-            join(ROOT, 'src/cli/bin.ts'),
-            '--outfile',
-            binPath,
-          ]
+        ? [join(ROOT, 'scripts/build-aot.mjs'), '--outfile', binPath]
         : [
             'build',
             '--compile',
@@ -161,20 +149,18 @@ describe('Standalone Bun Compiled / AOT Executable', () => {
       writeFileSync(
         join(wsTs, 'src/counter.ts'),
         [
-          "import ts from 'typescript';",
           'export function clamp(x: number): number {',
-          '  void ts.ScriptTarget.Latest;',
           '  return x < 0 ? 0 : x;',
           '}',
           'export const counterAdapter = {',
           '  name: "mem",',
-          '  async init() { return { n: 0n }; },',
-          '  async hydrate(state: { state: { count: bigint } }) { return { n: state.state.count }; },',
-          '  async step(d: { n: bigint }, call: { action: "inc"; args: { delta: bigint } }) {',
+          '  async init() { return { n: 0 }; },',
+          '  async hydrate(state: { state: { count: number } }) { return { n: state.state.count }; },',
+          '  async step(d: { n: number }, call: { action: "inc"; args: { delta: number } }) {',
           '    d.n += call.args.delta;',
           '    return { action: "inc", result: d.n };',
           '  },',
-          '  async project(d: { n: bigint }) {',
+          '  async project(d: { n: number }) {',
           '    return { entities: {}, state: { count: d.n } };',
           '  },',
           '};',

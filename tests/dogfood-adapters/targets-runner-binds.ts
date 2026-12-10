@@ -1091,7 +1091,7 @@ action reserve(b: Bucket, n: SmallInt) -> Bool because "Reserves." {
 function mkBank(name: string, racy: boolean) {
   return {
     name,
-    async init() { return { seq: 0, buckets: new Map(), reserved: 0n, lock: Promise.resolve() }; },
+    async init() { return { seq: 0, buckets: new Map(), reserved: 0, lock: Promise.resolve() }; },
     async hydrate(s: any, handles: any) {
       const buckets = new Map(); let maxSeq = 0;
       for (const [h, row] of s.entities.Bucket.entries()) { const rid = 'b-' + h; handles.bind(h, rid); buckets.set(rid, row.units); maxSeq++; }
@@ -1103,9 +1103,9 @@ function mkBank(name: string, racy: boolean) {
     },
     async step(drv: any, call: any, handles: any) {
       const exec = async () => {
-        if (call.action === 'open_bucket') { const rid = 'b-' + (++drv.seq) + '-' + Math.random().toString(36).slice(2, 6); drv.buckets.set(rid, 5n); return { action: 'open_bucket', result: handles.created('Bucket', rid) }; }
+        if (call.action === 'open_bucket') { const rid = 'b-' + (++drv.seq) + '-' + Math.random().toString(36).slice(2, 6); drv.buckets.set(rid, 5); return { action: 'open_bucket', result: handles.created('Bucket', rid) }; }
         if (call.action === 'reserve') {
-          const rid = handles.toReal(call.args.b); const n = call.args.n; const avail = drv.buckets.get(rid) ?? 0n;
+          const rid = handles.toReal(call.args.b); const n = call.args.n; const avail = drv.buckets.get(rid) ?? 0;
           if (racy) await Promise.resolve();
           if (avail >= n) { drv.buckets.set(rid, avail - n); drv.reserved += n; return { action: 'reserve', result: true }; }
           return { action: 'reserve', result: false };
@@ -1146,9 +1146,9 @@ async function setup(sub: string, file: string, src: string, files: Record<strin
   for (const [k, v] of Object.entries(files)) writeFileSync(join(wd, k), v, 'utf8');
   const chk = checkProgram([{ file, ast: parse(src, file, { checkFileName: false }).ast! }]);
   const area = chk.program.areaOrder[0]!;
-  const loaded = await loadAreaBoundAdapters(area, wd, 'tsconfig.json');
-  const { oracle, oraclePath } = await writeAndLoadAreaOracle(area, chk.program, join(wd, 'gen'));
   const cfg = { ...DEFAULT_CANON_CONFIG, ...extraCfg };
+  const loaded = await loadAreaBoundAdapters(area, wd, 'tsconfig.json', undefined, undefined, { config: cfg, program: chk.program });
+  const { oracle, oraclePath } = await writeAndLoadAreaOracle(area, chk.program, join(wd, 'gen'));
   return { area, program: chk.program, config: cfg, workspaceRoot: wd, oracle, oraclePath, boundAdapters: loaded.adapters };
 }
 const bCtx = await setup('bank', 'conc_bank.canon', ${JSON.stringify(bankSpec)}, { 'bank-adapters.ts': ${JSON.stringify(bankAd)} }, {

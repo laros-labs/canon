@@ -524,14 +524,14 @@ rule is_gt_ten(v: Int) -> Bool
   because "Pure threshold rule."
   = v > 10
 `,
-      'src/util/math.ts': 'export function extDouble(x: bigint): bigint { return x; }\n',
+      'src/util/math.ts': 'export function extDouble(x: number): number { return x; }\n',
     });
 
     try {
       mkdirSync(join(dir, '.canon'), { recursive: true });
       writeFileSync(
         join(dir, 'src/util/math.ts'),
-        'export function extDouble(x: bigint): bigint { return x * 2n; }\n',
+        'export function extDouble(x: number): number { return x * 2; }\n',
         'utf8',
       );
       writeFileSync(

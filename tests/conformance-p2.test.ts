@@ -111,7 +111,7 @@ describe('Shared Conformance Suite — P2 CLI/Scale, Case Study, and Release Tar
     expect(() => parseCanonConfig('[hygiene]\nscan_secrets = true\n')).toThrow(/scan_secrets/);
     expect(() => parseCanonConfig('[project]\nspec_version = "0.6"\n')).toThrow(/spec_version/);
     expect(RESERVED_CANON_CONFIG_KEYS).toContain('hygiene.scan_secrets');
-    expect(RESERVED_TS_TARGET_KEYS).toContain('test_runner');
+    expect(RESERVED_TS_TARGET_KEYS).toEqual([]);
     expect(RESERVED_PYTHON_TARGET_KEYS).toContain('test_runner');
 
     const src = `canon 0.8\narea sample\nrule f(x: Int) -> Int because "Id." = x\n`;

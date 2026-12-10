@@ -152,7 +152,7 @@ jobs:
             artifact: canon-linux-arm64
             archive: canon-linux-arm64.tar.gz
             bin: canon
-          - os: macos-latest
+          - os: macos-15
             artifact: canon-darwin-arm64
             archive: canon-darwin-arm64.tar.gz
             bin: canon
@@ -182,7 +182,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p build
-          bun build --compile --aot --aot-allow-code-from-disk --trim --no-compile-function-source --no-compile-autoload-dotenv --no-compile-autoload-bunfig src/cli/bin.ts --outfile "build/${{ matrix.bin }}"
+          bun scripts/build-aot.mjs --outfile "build/${{ matrix.bin }}"
       - name: Smoke-test compiled executable
         shell: bash
         run: |

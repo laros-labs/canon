@@ -57,8 +57,10 @@ function formatAreaClause(clause: AreaClause, cc: CommentCursor): string {
       const opts = clause.codecOpts !== undefined ? ` ${formatCodecOpts(clause.codecOpts, '  ', cc)}` : '';
       return `  binds fn ${clause.name.name}${sig} = ${escapeString(clause.endpoint.module.value)}::${clause.endpoint.exportName.name}${opts}`;
     }
-    case 'binds_adapter':
-      return `  binds adapter ${clause.name.name} = ${escapeString(clause.endpoint.module.value)}::${clause.endpoint.exportName.name}`;
+    case 'binds_adapter': {
+      const opts = clause.codecOpts !== undefined ? ` ${formatCodecOpts(clause.codecOpts, '  ', cc)}` : '';
+      return `  binds adapter ${clause.name.name} = ${escapeString(clause.endpoint.module.value)}::${clause.endpoint.exportName.name}${opts}`;
+    }
     case 'codec':
       return `  codec ${formatCodecOpts(clause.codecOpts, '  ', cc)}`;
   }

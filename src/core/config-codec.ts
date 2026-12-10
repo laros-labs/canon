@@ -33,7 +33,7 @@ export interface CodecOptions {
 export const DEFAULT_CODEC_CONFIG: ManifestCodecConfig = {
   field_case: 'preserve',
   option: 'null',
-  int: 'bigint',
+  int: 'number',
 };
 
 const ALLOWED_CODEC_KEYS = new Set(['field_case', 'option', 'int']);

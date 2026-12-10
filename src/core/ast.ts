@@ -96,6 +96,7 @@ export type AreaClause =
       readonly kind: 'binds_adapter';
       readonly name: IdentNode;
       readonly endpoint: Endpoint;
+      readonly codecOpts?: CodecOpts;
       readonly span: Span;
     }
   | {

@@ -1,0 +1,114 @@
+import { describe, expect, test } from 'bun:test';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+
+const ROOT = join(import.meta.dir, '..');
+const BIN = join(ROOT, 'src/cli/bin.ts');
+
+function runCanon(cwd: string, args: readonly string[]) {
+  return spawnSync(process.execPath, [BIN, ...args], { cwd, encoding: 'utf8', timeout: 30000 });
+}
+
+describe('0.8.6 Subprocess TypeScript test worker ([targets.typescript].test_runner)', () => {
+  test('test_runner = "bun" runs adapter in Bun and test_runner = "node" runs adapter in Node', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'canon-ts-worker-rt-'));
+    try {
+      mkdirSync(join(dir, 'specs'), { recursive: true });
+      mkdirSync(join(dir, 'src'), { recursive: true });
+      writeFileSync(
+        join(dir, 'tsconfig.json'),
+        '{"compilerOptions":{"target":"ES2022","module":"ESNext","moduleResolution":"bundler","strict":true}}\n',
+        'utf8',
+      );
+      writeFileSync(
+        join(dir, 'src/rt.ts'),
+        `export const bunOnlyAdapter = {
+  name: 'rt_check',
+  async init() {
+    if (typeof (globalThis as { Bun?: unknown }).Bun === 'undefined') {
+      throw new Error('Expected Bun runtime inside bun worker');
+    }
+    return { n: 0 };
+  },
+  async step(d: { n: number }) {
+    d.n += 1;
+    return { action: 'tick', result: d.n };
+  },
+};
+
+export const nodeOnlyAdapter = {
+  name: 'rt_check',
+  async init() {
+    if (typeof (globalThis as { Bun?: unknown }).Bun !== 'undefined') {
+      throw new Error('Expected Node runtime (not Bun) inside node worker');
+    }
+    return { n: 0 };
+  },
+  async step(d: { n: number }) {
+    d.n += 1;
+    return { action: 'tick', result: d.n };
+  },
+};
+`,
+        'utf8',
+      );
+
+      const makeSpec = (exportName: string) => `canon 0.8
+
+area rt
+  binds adapter rt_check = "../src/rt.ts"::${exportName}
+
+state {
+  n: Int = 0
+}
+
+action tick() -> Int
+  because "Increments n."
+{
+  state.n := state.n + 1
+  return next(state.n)
+}
+`;
+
+      // 1. test_runner = "bun" runs inside Bun
+      writeFileSync(
+        join(dir, 'canon.toml'),
+        `[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n[targets.typescript]\ntest_runner = "bun"\n[verification]\nfc_runs = 5\nfc_max_steps = 4\n`,
+        'utf8',
+      );
+      writeFileSync(join(dir, 'specs/rt.canon'), makeSpec('bunOnlyAdapter'), 'utf8');
+      const bunRes = runCanon(dir, ['test', '--json']);
+      if (bunRes.status !== 0) {
+        throw new Error(`bun worker failed (${bunRes.status}):\nstdout: ${bunRes.stdout}\nstderr: ${bunRes.stderr}`);
+      }
+      expect(bunRes.status).toBe(0);
+
+      // 2. test_runner = "node" runs inside Node (not Bun!)
+      writeFileSync(
+        join(dir, 'canon.toml'),
+        `[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n[targets.typescript]\ntest_runner = "node"\n[verification]\nfc_runs = 5\nfc_max_steps = 4\n`,
+        'utf8',
+      );
+      writeFileSync(join(dir, 'specs/rt.canon'), makeSpec('nodeOnlyAdapter'), 'utf8');
+      const nodeRes = runCanon(dir, ['test', '--json']);
+      if (nodeRes.status !== 0) {
+        throw new Error(`node worker failed (${nodeRes.status}):\nstdout: ${nodeRes.stdout}\nstderr: ${nodeRes.stderr}`);
+      }
+      expect(nodeRes.status).toBe(0);
+
+      // 3. test_runner = "vitest" fails closed with clear message
+      writeFileSync(
+        join(dir, 'canon.toml'),
+        `[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n[targets.typescript]\ntest_runner = "vitest"\n`,
+        'utf8',
+      );
+      const vitestRes = runCanon(dir, ['test', '--json']);
+      expect(vitestRes.status).toBe(3);
+      expect(vitestRes.stderr).toContain('vitest');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
