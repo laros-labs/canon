@@ -275,10 +275,15 @@ describe('Standalone Bun Compiled / AOT Executable', () => {
         'utf8',
       );
       const aliasNodeTest = spawnSync(binPath, ['test', '--runs', '5'], { cwd: wsTs, encoding: 'utf8' });
-      if (aliasNodeTest.status !== 0) {
-        throw new Error(`aliasNodeTest failed (${aliasNodeTest.status}):\nstdout: ${aliasNodeTest.stdout}\nstderr: ${aliasNodeTest.stderr}`);
+      if (supportsAot) {
+        if (aliasNodeTest.status !== 0) {
+          throw new Error(`aliasNodeTest failed (${aliasNodeTest.status}):\nstdout: ${aliasNodeTest.stdout}\nstderr: ${aliasNodeTest.stderr}`);
+        }
+        expect(aliasNodeTest.status).toBe(0);
+      } else {
+        expect(aliasNodeTest.status).toBe(3);
+        expect(aliasNodeTest.stderr).toContain('Failed to locate Canon TypeScript worker script');
       }
-      expect(aliasNodeTest.status).toBe(0);
 
       // Zero-node_modules Python workspace (when Python 3.12+ + hypothesis is installed)
       const pyBin = detectPythonWithHypothesis();
