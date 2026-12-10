@@ -23,13 +23,12 @@ const passThrough = extraArgs.filter((_, i) => i !== outIdx && i !== outIdx + 1)
 mkdirSync(resolve(ROOT, 'build'), { recursive: true });
 runOrThrow(process.execPath, [resolve(ROOT, 'scripts/sync-embedded-docs.mjs')]);
 
-// Bundle self-contained TS worker (fast-check included; user repos run in their own bun/node subprocess)
+// Bundle self-contained TS worker (includes fast-check and Canon's pinned TypeScript 5.x for Node transpilation & tsconfig paths)
 runOrThrow('bun', [
   'build',
   '--target=node',
   '--format=esm',
   '--minify',
-  '--external=typescript',
   resolve(ROOT, 'src/targets/ts/ts-worker.ts'),
   '--outfile',
   WORKER_OUT,

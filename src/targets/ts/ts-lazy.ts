@@ -1,14 +1,6 @@
-import { createRequire } from 'node:module';
-import type ts from 'typescript';
+import ts from 'typescript';
 
-let cachedTs: typeof ts | null = null;
-
-/** Lazily loads the `typescript` compiler API on demand so Bun workers start with zero `typescript` dependency. */
+/** Returns Canon's pinned `typescript` 5.x compiler API (bundled into AOT workers and resolved from Canon's own dependencies in npm builds). */
 export function getTypeScript(): typeof ts {
-  if (cachedTs === null) {
-    const req = createRequire(import.meta.url);
-    const pkg = 'typescript';
-    cachedTs = req(pkg) as typeof ts;
-  }
-  return cachedTs;
+  return ts;
 }

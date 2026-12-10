@@ -113,6 +113,9 @@ function resolveImportSpecifier(
       try {
         return resolveBundledOrFallback(spec, import.meta.resolve(spec), stageDir, false);
       } catch {
+        if (stageDir !== undefined && spec === 'fast-check') {
+          return { kind: 'rewrite', href: pathToFileURL(ensureBundledPackageShimMjs(stageDir, 'fast-check')).href };
+        }
         void workspaceRoot;
         return { kind: 'keep' };
       }

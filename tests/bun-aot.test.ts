@@ -249,6 +249,38 @@ describe('Standalone Bun Compiled / AOT Executable', () => {
       expect(customEmit.status).toBe(0);
       expect(readFileSync(join(wsTs, '.canon-gen/counter.txt'), 'utf8')).toBe('ok\n');
 
+      // P1: AOT worker has Canon's pinned TypeScript 5.x bundled — explicit test_runner = "node"
+      // and tsconfig `paths` aliases both work in a zero-node_modules workspace under bun and node!
+      writeFileSync(
+        join(wsTs, 'tsconfig.json'),
+        '{"compilerOptions":{"target":"ES2022","module":"ESNext","moduleResolution":"Bundler","baseUrl":".","paths":{"@app/*":["./src/*"]},"strict":true}}\n',
+        'utf8',
+      );
+      writeFileSync(
+        join(wsTs, 'sp/counter.canon'),
+        readFileSync(join(wsTs, 'sp/counter.canon'), 'utf8').replace(
+          'binds fn clamp = "../src/counter.ts"::clamp',
+          'binds fn clamp = "@app/counter"::clamp',
+        ),
+        'utf8',
+      );
+      const aliasBunTest = spawnSync(binPath, ['test', '--runs', '5'], { cwd: wsTs, encoding: 'utf8' });
+      if (aliasBunTest.status !== 0) {
+        throw new Error(`aliasBunTest failed (${aliasBunTest.status}):\nstdout: ${aliasBunTest.stdout}\nstderr: ${aliasBunTest.stderr}`);
+      }
+      expect(aliasBunTest.status).toBe(0);
+
+      writeFileSync(
+        join(wsTs, 'canon.toml'),
+        '[project]\ntarget = "typescript"\nspecs_dir = "sp"\ngen_dir = ".canon-gen"\n\n[targets.typescript]\ntest_runner = "node"\n',
+        'utf8',
+      );
+      const aliasNodeTest = spawnSync(binPath, ['test', '--runs', '5'], { cwd: wsTs, encoding: 'utf8' });
+      if (aliasNodeTest.status !== 0) {
+        throw new Error(`aliasNodeTest failed (${aliasNodeTest.status}):\nstdout: ${aliasNodeTest.stdout}\nstderr: ${aliasNodeTest.stderr}`);
+      }
+      expect(aliasNodeTest.status).toBe(0);
+
       // Zero-node_modules Python workspace (when Python 3.12+ + hypothesis is installed)
       const pyBin = detectPythonWithHypothesis();
       if (pyBin !== null) {
