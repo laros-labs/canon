@@ -2,6 +2,19 @@
 
 Write a decision grid, check its coverage, and test a TypeScript or Python implementation against it.
 
+> Want to try totality and disjointness checks before installing? Open the [Browser Playground](https://laros.systems/canon/#playground) and remove a row from a decision grid.
+
+## Adopt one module at a time
+
+You do not need to spec your whole codebase. Pick **one** high-risk area—billing rules, RBAC permissions, rate limiters, or a sync state machine—and leave CRUD glue untouched.
+
+A fast workflow for existing repos:
+
+1. Point a fast, inexpensive model at your existing `.md` docs or source code for that module and have it draft a `.canon` file.
+2. Run `canon check` to surface missing input combinations (`E302`), overlapping clauses (`E303`), and missing `because` justifications (`E217`).
+3. Audit the `because` clauses yourself (or with a frontier model)—contradictions and guessed business rules jump out immediately.
+4. Bind the live code (`binds fn`, `binds schema`, or `binds adapter`) and run `canon test`.
+
 ## Install Canon
 
 Install the standalone native Bun AOT binary directly with zero JavaScript runtime required (~12 ms startup, ideal for hooks and pure Python repositories):

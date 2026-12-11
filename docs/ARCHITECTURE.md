@@ -29,7 +29,7 @@ The core also provides semantic diffs, contract parsing, scope and reuse checks,
 | TypeScript | `<area>.oracle.gen.ts` | TypeScript compiler API, schema bindings, and fast-check |
 | Python | `<area>_oracle_gen.py` | Python standard-library AST, Pydantic and enum bindings, and Hypothesis |
 
-`CanonEmitter` defines the code generation interface. `CanonTargetPlugin` defines target-specific analysis. The CLI handles filesystem access, module loading, test scheduling, and subprocesses. It runs on Node.js 22 or later and Bun.
+`CanonEmitter` defines the public pluggable code generation interface—Canon uses the same emitter API internally for its TypeScript and Python targets, so additional languages (such as Rust, Go, or Kotlin) can plug into the same pipeline. `CanonTargetPlugin` defines target-specific analysis. The CLI handles filesystem access, module loading, test scheduling, and subprocesses. It runs as a standalone native AOT binary (~9–12ms startup) or on Node.js 22+ and Bun.
 
 ## Canon's own specs
 

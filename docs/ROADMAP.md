@@ -1,6 +1,8 @@
 # Canon Roadmap
 
-Track shipped features and planned work for Canon.
+Track shipped 0.8 releases, active work, and planned milestones for Canon.
+
+Canon is `0.8` and **self-hosting**—Canon specs verify Canon's own compiler, CLI, and test engine.
 
 ## Shipped releases
 
@@ -15,13 +17,21 @@ Track shipped features and planned work for Canon.
 | 0.8.5 | Standalone Bun AOT executables, cross-target conformance suite, and Bun-first CLI polish |
 | 0.8.6 | Subprocess TypeScript `test_runner` worker, `SpecAdapter` wire codecs with `int = "number"` default, and Bun-first CLI primitives |
 
+## Currently in progress
+
+- **First-class `@decisions` governance workflows** — tighter provenance linking between spec `because "..." ["id"]` clauses, `canon diff --strict`, and external decision approval systems.
+- **Editor tooling and Language Server Protocol (LSP)** — live diagnostics, hover types, go-to-definition, and grid coverage hints directly in editors.
+- **Deterministic `.canon` → English prose documentation compiler** — zero-LLM generation of readable human documentation directly from checked specs and `because` clauses.
+- **Deep AST code-duplication analysis** — richer structural clone detection and reuse guidance across TypeScript and Python workspaces.
+- **Optional Z3 (SMT) and Alloy verification backends** — symbolic checking for infinite-domain guarded rules and bounded inductive state-space proofs.
+
 ## Planned milestones
 
 ### Generated application contracts
 
 Generate importable interfaces from a `.canon` area for TypeScript and Python application code. Start with enums, records, action and query inputs and outcomes, typed handler interfaces, and runtime decoders. Use the binding's wire codecs for field names and representations. Type checkers catch stale callers and missing handlers after regeneration. Decoders reject invalid incoming values, and `canon test` verifies the declared behavior against the implementation. [Wire codecs](./reference/wire-codecs.md)
 
-Add target-aware bindings so a TypeScript client and a Python service can use the same spec and each runner can select its own bindings. Codegen already supports multiple targets in one command. Extend verification to run both targets from one workspace configuration and replay the same counterexample against each implementation. A payments example can show a changed enum caught in the client and a late-capture bug caught in the service. [CLI and manifest](./reference/cli-and-manifest.md)
+Add target-aware bindings so a TypeScript client and a Python service can use the same spec and each runner can select its own bindings. Codegen already supports multiple targets in one command. Extend verification to run both targets from one workspace configuration and replay the same counterexample against each implementation. [CLI and manifest](./reference/cli-and-manifest.md)
 
 Follow-on tooling could generate test fixtures and replay helpers and use `canon diff` to flag changes that require consumer updates.
 
@@ -43,7 +53,7 @@ Record synthetic counterexamples as open or fixed entries and check that fixed f
 
 ### 0.11 Solver and tooling
 
-Use Z3 for supported infinite-domain guarded rules (reserving `W308` for solver uncertainty and Z3 manifest settings). Add text `sweep` execution, generated documentation, negative schema fuzzing, `project.locales`, and `hygiene.scan_secrets`.
+Use Z3 for supported infinite-domain guarded rules (reserving `W308` for solver uncertainty and Z3 manifest settings). Add text `sweep` execution, deterministic documentation generation, negative schema fuzzing, `project.locales`, and `hygiene.scan_secrets`.
 
 ### 1.0 and beyond
 
@@ -51,4 +61,13 @@ Stabilize the language and public interfaces. Longer-term work includes addition
 
 ## Scope
 
-Canon models discrete rules, state transitions, and architecture constraints. Keep decimal and floating-point algorithms, cryptographic primitives, calendar calculations, and infrastructure provisioning in host code. Use function bindings or adapters to specify the behavior that matters to the domain.
+Canon models discrete business rules, state transitions, and architecture constraints. Start with one high-risk module and leave the rest of the repository untouched.
+
+| Great Fit | Bad Fit |
+| --- | --- |
+| Billing, ledgers, refunds, and pricing rules | 100-table CRUD forms and admin dashboards |
+| Auth, RBAC, and complex permission matrices | Thin UI layout glue and styling |
+| Rate limiters, retries, queues, and protocol state machines | Unbounded third-party I/O scripts |
+| Cross-language SDK parity and service rewrites (Py ↔ TS) | Throwaway prototypes |
+
+Keep floating-point algorithms, cryptographic primitives, calendar calculations, and infrastructure provisioning in host code, and use function bindings or adapters to specify the domain behavior that matters.

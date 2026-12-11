@@ -1,6 +1,17 @@
 # Task Workflow and Hooks
 
-Use task contracts and tool hooks to scope changes and verify them against a Git baseline.
+Use task contracts, forced rationale, and ~12ms pre-tool hooks to stop coding agents from bluffing, weakening specs, or editing out of scope.
+
+## How the anti-bluff loop works
+
+Coding agents take shortcuts when tests fail—writing tautological unit tests, weakening assertions, or duplicating helpers instead of reusing existing code. Canon closes each escape hatch in sequence:
+
+- **Forced rationale (`because`):** Under Canon's rationale policy, every decision grid, rule, and invariant must explain *why* it exists (or fail with `E217`). Draft specs with a fast model, then audit the `because` clauses with a human or frontier model to catch contradictions before implementation starts.
+- **Blind-to-code oracles:** Author the `.canon` spec and `SpecAdapter` against the public API boundary without reading implementation internals, so the oracle cannot mirror implementation bugs.
+- **Scoped task contracts (`.canon/task.canon`):** Lock the implementation agent to `allow_code: [owns(<area>)]`, keeping `specs/`, `canon.toml`, and adapters strictly read-only.
+- **~12ms pre-tool hook (`canon hook pre-tool`):** Intercepts `Edit`, `Write`, `MultiEdit`, and heredoc/shell write commands in Claude Code and Antigravity *before* disk mutation, with zero `npx` startup lag.
+- **Anti-duplication catalog (`canon task context`):** Deterministically scans TypeScript and Python exports for callables matching the types in your task so subagents reuse existing helpers instead of inventing duplicates.
+- **Behavioral PR diffs (`canon diff`):** Reviews exact decision-table and contract changes per commit or PR so silent scope creep never slips through review.
 
 ## Install the hook
 

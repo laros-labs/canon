@@ -1,6 +1,6 @@
 ---
 title: Canon Overview
-description: Executable specification language for checking TypeScript and Python implementations against typed rules and state models.
+description: Compile business rules into exhaustive specs, shrinking TypeScript and Python property tests, and ~12ms anti-bluff guardrails for coding agents.
 ---
 
 # Canon Overview
@@ -11,23 +11,40 @@ description: Executable specification language for checking TypeScript and Pytho
   <img alt="Canon — Catch missing cases before your code runs." src="https://docs.laros.systems/headers/canon-light.svg" width="1200" height="300" />
 </picture>
 
-A decision grid with a missing row fails `canon check`, and Canon prints the exact input combination you forgot. Point `canon test` at a TypeScript or Python adapter and Canon shrinks failing multi-step sequences to minimal counterexamples.
+A decision grid with a missing row fails `canon check`, and Canon prints the exact input combination you forgot. Point `canon test` at a TypeScript or Python implementation and Canon shrinks failing multi-step sequences to minimal counterexamples—while a ~12ms native pre-tool hook keeps coding agents from weakening specs or editing out of scope.
+
+## Why Canon exists
+
+Markdown specs contradict themselves, drift out of sync, and burn thousands of reasoning tokens while coding agents still miss edge cases. When asked to test their own work, agents routinely write tautological unit tests, edit files outside scope, or weaken assertions to make CI green.
+
+Canon fixes the spec layer one high-risk module at a time:
+
+1. **Scope to one gnarly area.** Apply Canon to billing rules, permissions, rate limiters, or sync state machines, and leave boring CRUD glue untouched.
+2. **Translate with a fast model, verify with the compiler.** Have a cheap model draft `.canon` from existing `.md` or code; `canon check` immediately flags missing input combinations, overlapping rules, and broken state invariants.
+3. **Force rationale with `because`.** Under Canon's rationale policy (`E217`), agents cannot silently invent business rules to appease the compiler—contradictions and hallucinated assumptions surface immediately during human or multi-model review.
+4. **Cut reasoning tokens and review loops.** Implementation agents code against emitted TypeScript/Python types and a compact, unambiguous spec instead of re-reading thousands of lines of prose.
+5. **Fuzz live code and lock the agent in a box.** `canon test` drives shrinking property tests (`fast-check` + Zod for TypeScript, `Hypothesis` + Pydantic for Python 3.12+), and `canon hook pre-tool` blocks spec weakening, adapter bypasses, and out-of-scope edits before disk mutation.
+
+Try a decision grid in the [Browser Playground](https://laros.systems/canon/#playground) with zero install, or read how Canon uncovered [4 real bugs in Python's `limits`](./case-studies/python-limits.md).
+
+## Where Canon fits
+
+| Great Fit | Bad Fit |
+| --- | --- |
+| Billing, ledgers, refunds, and pricing rules | 100-table CRUD forms and admin dashboards |
+| Auth, RBAC, and complex permission matrices | Thin UI layout glue and styling |
+| Rate limiters, retries, queues, and protocol state machines | Unbounded third-party I/O scripts |
+| Cross-language SDK parity and service rewrites (Py ↔ TS) | Throwaway prototypes |
 
 ## Start here
 
-Follow [Getting Started](./GETTING_STARTED.md) to check a decision grid and bind a function. Use the [CLI and Manifest](./reference/cli-and-manifest.md) reference to configure a workspace.
+- [Getting Started](./GETTING_STARTED.md) — install the native binary, check a decision grid, and bind a TypeScript or Python function.
+- [Testing and Adapters](./TESTING_AND_ADAPTERS.md) — zero-adapter `binds fn` / `binds schema` checks, stateful `SpecAdapter` harnesses, twin checks, `--concurrency` linearizability, and witness replay.
+- [Task Workflow](./TASK_WORKFLOW.md) — `.canon/task.canon` contracts, ~12ms Claude Code and Antigravity pre-tool hooks, `canon task context` reuse catalogs, and the blind-to-code pattern.
+- [Python Rate Limits](./case-studies/python-limits.md) — how Canon found and shrank 4 unreported bugs in `alisaifee/limits`.
 
-## Verify an implementation
+## Reference and architecture
 
-Use `canon check` for static checks and spec examples. Use `canon test` to run generated laws, check bound functions, and compare stateful implementations through adapters. The [testing guide](./TESTING_AND_ADAPTERS.md) covers adapter methods, wire conversion, and replay.
-
-## Control changes
-
-Use `canon diff` to review changes to spec symbols and decision outcomes. The [task workflow](./TASK_WORKFLOW.md) adds scoped changes and red-to-green repros to a coding workflow.
-
-## Explore Canon
-
-- [Canon Reference](./SPECIFICATION.md) links to grammar, semantics, diagnostics, and CLI options.
-- [Canon Architecture](./ARCHITECTURE.md) describes the compiler and target plugins.
-- [Canon Roadmap](./ROADMAP.md) covers shipped features and planned backends.
-- [Python Rate Limits](./case-studies/python-limits.md) shows how a synthetic clock exposed disagreements in a rate limiter.
+- [Canon Reference](./SPECIFICATION.md) — language syntax, refinements, decision grids, state machines, diagnostics, wire codecs, CLI, and task contracts.
+- [Canon Architecture](./ARCHITECTURE.md) — target-independent core, built-in TypeScript and Python plugins, and the pluggable `CanonEmitter` contract.
+- [Canon Roadmap](./ROADMAP.md) — shipped 0.8 releases and planned milestones.
