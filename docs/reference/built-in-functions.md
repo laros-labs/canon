@@ -9,6 +9,7 @@ Look up built-in operations for values, collections, and state.
 | `bottom(L)` / `top(L)` | `(type L: lattice) -> L` | Least / greatest element of `lattice L` |
 | `join(a, b)` / `meet(a, b)` | `(L, L) -> L` (`L: lattice`) | Least upper bound / greatest lower bound in `lattice L` |
 | `join_of(c, d)` / `meet_of(c, d)` | `(Set<L> \| List<L>, L) -> L` | Order-independent lattice fold with `d` as the empty case |
+| `join_over(x in iter: expr)` | `(Set<T> \| List<T>, expr: L) -> L` | Maps `expr` over finite `iter` and joins in lattice `L` (`bottom(L)` if empty) |
 | `min(a, b)` / `max(a, b)` | `(T, T) -> T` (`T`: `Int \| Timestamp \| Duration \| linear lattice`) | Lesser / greater of two totally ordered values (`E226` on partial lattice) |
 | `min_of(c, default)` / `max_of(c, default)` | `(Set<T> \| List<T>, T) -> T` | Fold `min`/`max` over collection (`default` if empty) |
 
@@ -18,6 +19,7 @@ Look up built-in operations for values, collections, and state.
 | --- | --- | --- |
 | `closure(x in roots: step)` | `(roots: T \| Set<T>, step: T? \| Set<T>) -> Set<T>` | Strict non-reflexive transitive closure (one or more steps) from `roots` |
 | `closure_inclusive(x in roots: step)` | `(roots: T \| Set<T>, step: T? \| Set<T>) -> Set<T>` | Reflexive-transitive closure (zero or more steps) including `roots` |
+| `terminal(x in start: step_expr)` | `(start: T, step_expr: T?) -> T?` | Follows option-returning steps until termination, returning `none` on cycle |
 | `size(s)` / `count(s)` / `is_empty(s)` | `(Set<T> \| Map<K, V>) -> Int` / `Bool` | Cardinality / emptiness test |
 | `union_all(sets)` | `(Set<Set<T>> \| List<Set<T>>) -> Set<T>` | Distributed union over a collection of sets |
 | `disjoint(a, b)` / `subset_of(a, b)` | `(Set<T>, Set<T>) -> Bool` | `is_empty(a inter b)` / `size(a diff b) == 0` |

@@ -105,8 +105,10 @@ Use the exit status to distinguish failed checks from CLI errors. See [CLI and M
 | `E511` | Sibling boundary violation |
 | `E512` | Package boundary violation |
 | `E513` | Banned call violation |
-| `W514` | File size exceeded |
-| `W515` | Duplicate implementation |
+| `W514` | File size exceeded (source, test, spec, or bound adapter; error on `--ratchet` regression) |
+| `W515` | Duplicate or near-duplicate AST skeleton (source, spec, or bound adapter; error on `--ratchet` regression) |
+| `E516` | Circular import cycle (`[boundaries] no_cycles = true`) |
+| `E517` | Non-barrel cross-area import (`[boundaries] barrel`) |
 
 ## Governance and tasks
 

@@ -113,7 +113,20 @@ Before `--concurrency` runs overlapping action pairs, Canon calls `hydrate` on a
 
 Use [wire codecs](./reference/wire-codecs.md) to map field names, optional values, integers, and tagged unions to the implementation's representation. In mixed TypeScript/Python repositories, suffix `binds fn`, `binds schema`, or `binds adapter` with `for typescript` or `for python` and select targets via `[project].targets` or `--target <id>`. See [bound law input products](./reference/state-and-laws.md#bound-law-input-products) to keep generated test domains compact.
 
-To consume strict boundary validators, pure decision functions, and immutable state transitions directly in application code without `fast-check` or `hypothesis` dependencies, run `canon codegen --target ts-app` or `canon codegen --target python-app`.
+## Generate application contracts (`ts-app` & `python-app`)
+
+To consume strict boundary validators, pure decision functions, and immutable state transitions directly in application code without `fast-check` or `hypothesis` dependencies, run `canon codegen` with `--target ts-app` (`<area>.contract.gen.ts`) or `--target python-app` (`<area>_contract.py`):
+
+```bash
+canon codegen --target ts-app,python-app --out-dir gen specs/
+```
+
+Each generated module exports:
+- **Wire types & `DecodeResult` validators**: `decode<Type>` / `assert<Type>` in TypeScript (`decode_<type>` / `assert_<type>` in Python) honoring `[codec]`, area `codec with { ... }`, and per-type `binds schema` rules.
+- **Discriminated action & query envelopes**: `ActionInput`, `ActionOutcome`, `QueryInput`, `QueryOutcome`, `decodeActionInput` / `decode_action_input`, `decodeQueryInput` / `decode_query_input`, `<Area>Handlers`, and `dispatch<Area>Action` / `dispatch_<area>_action`.
+- **Pure decisions & immutable state engine**: wire-ergonomic wrappers for pure `rule`/`grid` callables plus `createInitial*State`, `canRun*Action`, `step*Action`, `run*Query`, and `check*Invariants`.
+
+For boundary and hygiene CI enforcement in the same `canon check` run, configure `[boundaries]` (`no_cycles = true` for `E516`, `barrel = "index.ts" | "__init__.py"` for `E517`) and downward-only `canon check --ratchet` / `--ratchet-update` against `[hygiene]` line budgets (`max_spec_lines`, `max_adapter_lines`) and AST clone detection (`W514`/`W515`).
 
 ## Replay counterexamples
 

@@ -18,9 +18,9 @@ AreaClause      ::= "owns" "code" StringLit ("," StringLit)*
                   | "imports" "code" Ident ("," Ident)*
                   | "reads" Ident ("," Ident)*                     (* read-only entity/state access *)
                   | "codec" CodecOpts                              (* area default CodecOptions *)
-                  | "binds" "schema" TypeRef "=" Endpoint CodecOpts?
-                  | "binds" "fn" Ident FnSig? "=" Endpoint CodecOpts?
-                  | "binds" "adapter" Ident "=" Endpoint
+                  | "binds" "schema" TypeRef ("for" Ident)? "=" Endpoint CodecOpts?
+                  | "binds" "fn" Ident FnSig? ("for" Ident)? "=" Endpoint CodecOpts?
+                  | "binds" "adapter" Ident ("for" Ident)? "=" Endpoint CodecOpts?
 
 FnSig           ::= "(" ParamList? ")" "->" TypeExpr
 Endpoint        ::= StringLit "::" Ident
@@ -152,7 +152,7 @@ BuiltinCall     ::= ("some" | "ok" | "err" | "is_ok" | "is_err" | "live" | "inst
                     | "bottom" | "top" | "at" | "next" | "once" | "historically"
                     | "map_empty" | "unchanged")
                     "(" ArgList? ")"
-                  | ("closure" | "closure_inclusive") "(" Ident "in" Expr ":" Expr ")"
+                  | ("closure" | "closure_inclusive" | "terminal" | "join_over") "(" Ident "in" Expr ":" Expr ")"
                   | "map_of" "(" "[" (MapEntry ("," MapEntry)* ","?)? "]" ")"
 
 Literal         ::= IntLit | StringLit | BoolLit
