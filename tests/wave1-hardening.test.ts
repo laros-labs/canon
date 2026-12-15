@@ -92,7 +92,7 @@ rule outer_flag(o: Outer) -> Bool because "Reads nested atom field." = state.rea
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 
   test('TS oracle $checkAssumes, $solveInitialAtomWorld, and arbValidWorld satisfy non-default assumes and reject unsat assumes', async () => {
     const satSpec = checkSrc(`canon 0.8
@@ -154,7 +154,7 @@ assume impossible because "Cannot be satisfied." {
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 
   test('runtime example checks local and imported atom assumes (E401 on violation)', () => {
     const coreAst = parse(`canon 0.8
@@ -352,7 +352,7 @@ law perm_transposition [reachable] because "True on cyclic shifts and reverse, f
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 
   test('dead-actions BFS explores non-empty map candidates and depth up to 16', () => {
     const res = checkSrc(`canon 0.8

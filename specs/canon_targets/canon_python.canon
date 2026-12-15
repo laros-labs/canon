@@ -1,0 +1,60 @@
+canon 0.8
+
+area canon_python
+  owns code "src/targets/python/"
+  imports only canon_core, canon_targets, canon_task
+  binds fn live_py_wire_decode(c: PyWireCase) -> PyWireVerdict = "../../tests/dogfood-adapters/targets-binds.ts"::livePyWireDecode
+  binds fn live_py_app_collision(c: PyAppCollisionCase) -> PyAppCollisionVerdict = "../../tests/dogfood-adapters/v087-app-edge-binds.ts"::livePyAppCollision
+
+enum PyWireCase = int_exact | int_fraction | int_whole_float | int_string | int_bool | bool_exact | bool_int | bool_str | str_exact | str_int | unit_none | unit_int | union_ok | union_extra_arg | union_missing_arg | union_omitted_args | union_nullary_ok | union_nullary_extra
+
+enum PyWireVerdict = decode_ok | decode_reject_e506
+
+enum PyAppCollisionCase = rule_named_decode_action_input | action_params_class_and_class_underscore | rule_param_helper_no_shadow | inline_single_field_record_roundtrip | record_option_timestamp_inherits_wire_opts | record_fields_class_and_class_underscore | actions_named_class_and_class_underscore
+
+enum PyAppCollisionVerdict = py_contract_ok | py_contract_failed
+
+grid py_wire_decode_policy(c: PyWireCase) -> PyWireVerdict
+  because "Python wire decoding validates strict runtime types (no int()/bool()/str() coercion) and exact union variant payload arity before comparison."
+{
+  | c                   | => verdict            |
+  | int_exact           | => decode_ok          |
+  | int_fraction        | => decode_reject_e506 |
+  | int_whole_float     | => decode_reject_e506 |
+  | int_string          | => decode_reject_e506 |
+  | int_bool            | => decode_reject_e506 |
+  | bool_exact          | => decode_ok          |
+  | bool_int            | => decode_reject_e506 |
+  | bool_str            | => decode_reject_e506 |
+  | str_exact           | => decode_ok          |
+  | str_int             | => decode_reject_e506 |
+  | unit_none           | => decode_ok          |
+  | unit_int            | => decode_reject_e506 |
+  | union_ok            | => decode_ok          |
+  | union_extra_arg     | => decode_reject_e506 |
+  | union_missing_arg   | => decode_reject_e506 |
+  | union_omitted_args  | => decode_reject_e506 |
+  | union_nullary_ok    | => decode_ok          |
+  | union_nullary_extra | => decode_reject_e506 |
+}
+
+law py_wire_decoder_matches_policy [pure]
+  because "Real Python _from_wire rejects mistyped primitives and mismatched union arity in exact agreement with py_wire_decode_policy."
+{
+  for any c: PyWireCase:
+    live_py_wire_decode(c) == py_wire_decode_policy(c)
+}
+
+grid py_app_collision_policy(c: PyAppCollisionCase) -> PyAppCollisionVerdict
+  because "Python app codegen prevents pure rule names from shadowing public contract decoders and keeps colliding escaped parameter names distinct."
+{
+  | c | => verdict        |
+  | _ | => py_contract_ok |
+}
+
+law live_py_app_collision_parity [pure]
+  because "Live generatePythonAppCode avoids decoder shadowing and duplicate parameter syntax errors."
+{
+  for any c: PyAppCollisionCase:
+    live_py_app_collision(c) == py_app_collision_policy(c)
+}

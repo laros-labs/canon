@@ -1,3 +1,4 @@
+import { buildTokenShingles, multisetJaccard } from '../clone-groups.ts';
 import { makeDiagnostic, makeSpan, type Diagnostic } from '../diagnostics.ts';
 import type { CanonDiffReport } from '../diff.ts';
 import type { AreaEnv, ProgramEnv } from '../env.ts';
@@ -7,6 +8,7 @@ import { forEachSemType, someSemType } from '../type-walk.ts';
 import { typeEquals, unwrapType, type SemType } from '../types.ts';
 import { collectTaskReferencedAreas } from './resolve.ts';
 import {
+  alphaNormalizeIrActionOrQuery,
   alphaNormalizeIrRule,
   areFiniteRulesTruthTableEquivalent,
   collectCalledTargetsFromIr,
@@ -200,7 +202,7 @@ export function verifyMustReuseCalls(
   return diags;
 }
 
-/** Detects newly added `rule`/`check`/`grid` declarations reimplementing existing import-legal symbols (`E709`). */
+/** Detects newly added `rule`/`check`/`grid`/`action`/`query` declarations reimplementing existing import-legal symbols (`E709`). */
 export function checkIrReimplementation(
   diff: CanonDiffReport,
   baseProgram: ProgramEnv,
@@ -211,68 +213,131 @@ export function checkIrReimplementation(
       .filter((s) => s.change === 'added' && (s.kind === 'rule' || s.kind === 'check' || s.kind === 'grid'))
       .map((s) => `${s.area}::${s.name}`),
   );
-  if (addedRuleKeys.size === 0) return [];
+  const addedAqKeys = new Set(
+    diff.changed_symbols
+      .filter((s) => s.change === 'added' && (s.kind === 'action' || s.kind === 'query'))
+      .map((s) => `${s.area}::${s.name}`),
+  );
+  if (addedRuleKeys.size === 0 && addedAqKeys.size === 0) return [];
 
-  const existingEntries: {
-    readonly key: string;
-    readonly area: AreaEnv;
-    readonly irArea: ReturnType<typeof getOrLowerArea>;
-    readonly rule: ReturnType<typeof getOrLowerArea>['rules'][number];
-    readonly alpha: ReturnType<typeof alphaNormalizeIrRule>;
-  }[] = [];
+  const diags: Diagnostic[] = [];
+  if (addedRuleKeys.size > 0) {
+    const existingRules: {
+      readonly key: string;
+      readonly area: AreaEnv;
+      readonly irArea: ReturnType<typeof getOrLowerArea>;
+      readonly rule: ReturnType<typeof getOrLowerArea>['rules'][number];
+      readonly alpha: ReturnType<typeof alphaNormalizeIrRule>;
+      readonly shingles: ReadonlyMap<string, number>;
+    }[] = [];
 
-  for (const area of headProgram.areaOrder) {
-    const baseArea = baseProgram.areas.get(area.areaName);
-    if (baseArea === undefined) continue;
-    const irArea = getOrLowerArea(area, headProgram);
-    for (const rule of irArea.rules) {
-      const key = `${area.areaName}::${rule.name}`;
-      if (addedRuleKeys.has(key)) continue;
-      if (!baseArea.callables.has(rule.name)) continue;
-      existingEntries.push({ key, area, irArea, rule, alpha: alphaNormalizeIrRule(rule) });
+    for (const area of headProgram.areaOrder) {
+      const baseArea = baseProgram.areas.get(area.areaName);
+      if (baseArea === undefined) continue;
+      const irArea = getOrLowerArea(area, headProgram);
+      for (const rule of irArea.rules) {
+        const key = `${area.areaName}::${rule.name}`;
+        if (addedRuleKeys.has(key) || !baseArea.callables.has(rule.name)) continue;
+        const alpha = alphaNormalizeIrRule(rule);
+        existingRules.push({ key, area, irArea, rule, alpha, shingles: buildTokenShingles(alpha.tokens) });
+      }
+    }
+
+    for (const symKey of addedRuleKeys) {
+      const [areaName, ruleName] = symKey.split('::') as [string, string];
+      const headArea = headProgram.areas.get(areaName);
+      if (headArea === undefined) continue;
+      const irArea = getOrLowerArea(headArea, headProgram);
+      const newRule = irArea.rulesByName.get(ruleName);
+      if (newRule === undefined) continue;
+      const newAlpha = alphaNormalizeIrRule(newRule);
+      const newShingles = buildTokenShingles(newAlpha.tokens);
+
+      for (const ex of existingRules) {
+        if (headArea.importsOnly !== null && !headArea.importsOnly.has(ex.area.areaName) && ex.area.areaName !== areaName) {
+          continue;
+        }
+        if (newRule.params.length !== ex.rule.params.length) continue;
+        if (!typeEquals(unwrapType(newRule.returnType), unwrapType(ex.rule.returnType))) continue;
+        if (!newRule.params.every((p, i) => typeEquals(unwrapType(p.type), unwrapType(ex.rule.params[i]!.type)))) continue;
+
+        const alphaMatch = newAlpha.nodes >= 4 && newAlpha.key === ex.alpha.key;
+        const nearMatch =
+          !alphaMatch &&
+          newAlpha.tokens.length >= 12 &&
+          ex.alpha.tokens.length >= 12 &&
+          multisetJaccard(newShingles, ex.shingles) >= 0.85;
+        const finiteMatch =
+          !alphaMatch &&
+          !nearMatch &&
+          areFiniteRulesTruthTableEquivalent(newRule, headArea, irArea, ex.rule, ex.area, ex.irArea, headProgram);
+
+        if (alphaMatch || nearMatch || finiteMatch) {
+          const reason = alphaMatch ? 'equivalent IR' : nearMatch ? 'near-duplicate IR' : 'identical finite truth table';
+          diags.push(makeDiagnostic('E709', headArea.file, newRule.span, `${newRule.sourceKind} "${symKey}" reimplements existing "${ex.key}" (${reason}).`, {
+            area: areaName,
+            hint: `Reuse existing symbol via "use ${ex.key}" instead of reimplementing.`,
+          }));
+          break;
+        }
+      }
     }
   }
 
-  const diags: Diagnostic[] = [];
-  for (const symKey of addedRuleKeys) {
-    const [areaName, ruleName] = symKey.split('::') as [string, string];
-    const headArea = headProgram.areas.get(areaName);
-    if (headArea === undefined) continue;
-    const irArea = getOrLowerArea(headArea, headProgram);
-    const newRule = irArea.rulesByName.get(ruleName);
-    if (newRule === undefined) continue;
-    const newAlpha = alphaNormalizeIrRule(newRule);
-
-    for (const ex of existingEntries) {
-      if (headArea.importsOnly !== null && !headArea.importsOnly.has(ex.area.areaName) && ex.area.areaName !== areaName) {
-        continue;
+  if (addedAqKeys.size > 0) {
+    const existingAq: {
+      readonly key: string;
+      readonly kind: 'action' | 'query';
+      readonly area: AreaEnv;
+      readonly decl: ReturnType<typeof getOrLowerArea>['actions'][number] | ReturnType<typeof getOrLowerArea>['queries'][number];
+      readonly alpha: ReturnType<typeof alphaNormalizeIrActionOrQuery>;
+      readonly shingles: ReadonlyMap<string, number>;
+    }[] = [];
+    for (const area of headProgram.areaOrder) {
+      const baseArea = baseProgram.areas.get(area.areaName);
+      if (baseArea === undefined) continue;
+      const irArea = getOrLowerArea(area, headProgram);
+      for (const q of irArea.queries) {
+        const key = `${area.areaName}::${q.name}`;
+        if (addedAqKeys.has(key) || !baseArea.callables.has(q.name)) continue;
+        const alpha = alphaNormalizeIrActionOrQuery(q, 'query');
+        existingAq.push({ key, kind: 'query', area, decl: q, alpha, shingles: buildTokenShingles(alpha.tokens) });
       }
-      if (newRule.params.length !== ex.rule.params.length) continue;
-      if (!typeEquals(unwrapType(newRule.returnType), unwrapType(ex.rule.returnType))) continue;
-      const paramsMatch = newRule.params.every((p, i) =>
-        typeEquals(unwrapType(p.type), unwrapType(ex.rule.params[i]!.type)),
-      );
-      if (!paramsMatch) continue;
-
-      const alphaMatch = newAlpha.nodes >= 4 && newAlpha.key === ex.alpha.key;
-      const finiteMatch =
-        !alphaMatch &&
-        areFiniteRulesTruthTableEquivalent(newRule, headArea, irArea, ex.rule, ex.area, ex.irArea, headProgram);
-
-      if (alphaMatch || finiteMatch) {
-        diags.push(
-          makeDiagnostic(
-            'E709',
-            headArea.file,
-            newRule.span,
-            `${newRule.sourceKind} "${symKey}" reimplements existing "${ex.key}" (${alphaMatch ? 'equivalent IR' : 'identical finite truth table'}).`,
-            {
-              area: areaName,
-              hint: `Reuse existing symbol via "use ${ex.key}" instead of reimplementing.`,
-            },
-          ),
-        );
-        break;
+      for (const a of irArea.actions) {
+        const key = `${area.areaName}::${a.name}`;
+        if (addedAqKeys.has(key) || !baseArea.callables.has(a.name)) continue;
+        const alpha = alphaNormalizeIrActionOrQuery(a, 'action');
+        existingAq.push({ key, kind: 'action', area, decl: a, alpha, shingles: buildTokenShingles(alpha.tokens) });
+      }
+    }
+    for (const symKey of addedAqKeys) {
+      const [areaName, name] = symKey.split('::') as [string, string];
+      const headArea = headProgram.areas.get(areaName);
+      if (headArea === undefined) continue;
+      const irArea = getOrLowerArea(headArea, headProgram);
+      const q = irArea.queriesByName.get(name);
+      const act = q === undefined ? irArea.actions.find((a) => a.name === name) : undefined;
+      const decl = q ?? act;
+      const kind: 'action' | 'query' | null = q !== undefined ? 'query' : act !== undefined ? 'action' : null;
+      if (decl === undefined || kind === null) continue;
+      const newAlpha = alphaNormalizeIrActionOrQuery(decl, kind);
+      const newShingles = buildTokenShingles(newAlpha.tokens);
+      for (const ex of existingAq) {
+        if (ex.kind !== kind) continue;
+        if (kind === 'action' && ex.area.areaName !== areaName) continue;
+        if (headArea.importsOnly !== null && !headArea.importsOnly.has(ex.area.areaName) && ex.area.areaName !== areaName) continue;
+        if (decl.params.length !== ex.decl.params.length) continue;
+        if (!typeEquals(unwrapType(decl.returnType), unwrapType(ex.decl.returnType))) continue;
+        if (!decl.params.every((p, i) => typeEquals(unwrapType(p.type), unwrapType(ex.decl.params[i]!.type)))) continue;
+        const alphaMatch = newAlpha.nodes >= 8 && newAlpha.key === ex.alpha.key;
+        const nearMatch =
+          !alphaMatch && newAlpha.nodes >= 12 && ex.alpha.nodes >= 12 && multisetJaccard(newShingles, ex.shingles) >= 0.85;
+        if (alphaMatch || nearMatch) {
+          diags.push(makeDiagnostic('E709', headArea.file, decl.span, `${kind} "${symKey}" duplicates existing "${ex.key}" (${alphaMatch ? 'equivalent IR' : 'near-duplicate IR'}).`, {
+            area: areaName,
+          }));
+          break;
+        }
       }
     }
   }

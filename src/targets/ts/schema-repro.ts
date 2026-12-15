@@ -1,14 +1,15 @@
 import type { CanonConfig } from '../../core/config.ts';
 import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
-import type { StateReaderHooks } from '../../core/evaluator.ts';
+import type { CanonValue, StateReaderHooks } from '../../core/evaluator.ts';
 import type { IrArea, IrExample } from '../../core/ir/types.ts';
 import {
   collectBoundSchemaTargets,
   collectCalledBindsFnEndpointKeys,
   collectExampleEvaluatedValues,
+  collectMatchingSchemaValues,
   exampleUsesBoundSchema,
 } from '../../core/runtime.ts';
-import { unwrapType } from '../../core/types.ts';
+import type { SemType } from '../../core/types.ts';
 import { canonValueToWire, resolveEffectiveCodecOptions, validateAgainstBoundSchema } from './codec-marshal.ts';
 import { importBoundExport } from './oracle-loader.ts';
 import { resolveTsTargetConfig } from './plugin.ts';
@@ -30,10 +31,10 @@ export async function validateExampleBoundSchemas(params: {
   const collected = collectExampleEvaluatedValues(irEx, irArea, area, program, callExternalFn);
   if (!collected.ok) return collected;
 
-  const calledFnEndpoints = collectCalledBindsFnEndpointKeys(irEx, irArea, program);
+  const calledFnEndpoints = collectCalledBindsFnEndpointKeys(irEx, irArea, program, 'typescript');
   const loadedSchemas = new Map<string, unknown>();
   for (const item of collected.values) {
-    for (const target of collectBoundSchemaTargets(item.type, program, fallbackProgram)) {
+    for (const target of collectBoundSchemaTargets(item.type, program, fallbackProgram, 'typescript')) {
       const endpointKey = `${target.ownerArea.file}::${target.clause.endpoint.module.value}::${target.clause.endpoint.exportName.name}`;
       if (calledFnEndpoints.has(endpointKey)) continue;
       const cacheKey = `${target.ownerArea.areaName}::${target.typeName}`;
@@ -49,17 +50,19 @@ export async function validateExampleBoundSchemas(params: {
         if (!loaded.ok) return { ok: false, message: loaded.diagnostic.message };
         loadedSchemas.set(cacheKey, loaded.value);
       }
-      const u = unwrapType(item.type);
-      const isDirect = 'name' in u && u.name === target.typeName;
-      if (!isDirect) continue;
+      const matches: { readonly val: CanonValue; readonly type: SemType }[] = [];
+      collectMatchingSchemaValues(item.val, item.type, target.ownerArea.areaName, target.typeName, matches);
+      if (matches.length === 0) continue;
       const codecOpts = resolveEffectiveCodecOptions(config, target.ownerArea.header, target.clause);
-      const wireVal = canonValueToWire(item.val, item.type, codecOpts, target.ownerArea, program);
-      const chk = await validateAgainstBoundSchema(loadedSchemas.get(cacheKey), wireVal);
-      if (!chk.ok) {
-        return {
-          ok: false,
-          message: `Bound schema "${target.clause.endpoint.exportName.name}" for "${target.typeName}" rejected value: ${chk.message}`,
-        };
+      for (const m of matches) {
+        const wireVal = canonValueToWire(m.val, m.type, codecOpts, target.ownerArea, program);
+        const chk = await validateAgainstBoundSchema(loadedSchemas.get(cacheKey), wireVal);
+        if (!chk.ok) {
+          return {
+            ok: false,
+            message: `Bound schema "${target.clause.endpoint.exportName.name}" for "${target.typeName}" rejected value: ${chk.message}`,
+          };
+        }
       }
     }
   }

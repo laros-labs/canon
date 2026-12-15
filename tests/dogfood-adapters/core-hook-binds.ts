@@ -57,6 +57,21 @@ function evalHookFirewallCase(c: string): string {
           !isProtectedSpecPath('/other/specs/a.canon', 'specs', '/repo');
         return !b1.allow && !b2.allow && ok.allow && anchoredOk ? 'block_spec_locked' : 'allow_tool';
       });
+    case 'symlink_specs_outside_root':
+      return withTempWorkspace('hook-sym-ext', {}, (root) => {
+        const ws = join(root, 'workspace');
+        const ext = join(root, 'external-specs');
+        mkdirSync(ws, { recursive: true });
+        mkdirSync(ext, { recursive: true });
+        writeFileSync(join(ext, 'foo.canon'), 'canon 0.8\narea foo\n');
+        symlinkSync(ext, join(ws, 'specs'), 'dir');
+        const opts = { specsDir: 'specs', workspaceRoot: ws, canonicalizePath: canonicalDiskPath };
+        const res = evaluatePreToolHook(
+          JSON.stringify({ tool_name: 'Write', tool_input: { file_path: join(ext, 'foo.canon') } }),
+          opts,
+        );
+        return !res.allow && res.code === 'SPEC_LOCKED' ? 'block_spec_locked' : 'allow_tool';
+      });
     case 'readonly_cat_allowed':
       return evaluatePreToolHook(
         JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'cat specs/auth.canon | head -n 20' } }),

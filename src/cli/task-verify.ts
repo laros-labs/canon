@@ -7,6 +7,7 @@ import {
   makeDiagnostic,
   resolveTaskContract,
   resolveTaskVerifyAreas,
+  resolveWorkspaceTargets,
   verifyMustReuseCalls,
   verifyScopedDraftHoles,
   verifySpecReproEntries,
@@ -48,20 +49,31 @@ export async function runOptionalTargetReuse(
 ): Promise<TargetReuseResult | undefined> {
   const { contract, workspaceRoot, config, git, baseChecked, headChecked } = session;
   const { names } = collectTaskDomainTypes(contract, headChecked.program);
-  const loaded = await loadTargetPlugin(config.project.target, config);
-  if (!loaded.ok || loaded.plugin.analyzeReuse === undefined) return undefined;
-  const targetFiles = collectWorkspaceTargetFiles(workspaceRoot, config.project.gen_dir, config.project.target);
-  return loaded.plugin.analyzeReuse({
-    program: headChecked.program,
-    baseProgram: baseChecked.program,
-    config,
-    workspaceRoot,
-    files: targetFiles,
-    changedFiles: git.changedTargetFiles,
-    domainTypeNames: [...names],
-    mustReuseRefs,
-    forbidReimplementation: contract.expectDiff.forbidReimplementation,
-  });
+  const diagnostics: Diagnostic[] = [];
+  const satisfied = new Set<string>();
+  const suggestions: TargetReuseResult['suggestions'][number][] = [];
+  let ranAny = false;
+  for (const targetId of resolveWorkspaceTargets(config)) {
+    const loaded = await loadTargetPlugin(targetId, config);
+    if (!loaded.ok || loaded.plugin.analyzeReuse === undefined) continue;
+    ranAny = true;
+    const targetFiles = collectWorkspaceTargetFiles(workspaceRoot, config.project.gen_dir, targetId);
+    const res = loaded.plugin.analyzeReuse({
+      program: headChecked.program,
+      baseProgram: baseChecked.program,
+      config,
+      workspaceRoot,
+      files: targetFiles,
+      changedFiles: git.changedTargetFiles,
+      domainTypeNames: [...names],
+      mustReuseRefs,
+      forbidReimplementation: contract.expectDiff.forbidReimplementation,
+    });
+    diagnostics.push(...res.diagnostics);
+    for (const k of res.satisfiedMustReuseKeys) satisfied.add(k);
+    suggestions.push(...res.suggestions);
+  }
+  return ranAny ? { diagnostics, satisfiedMustReuseKeys: [...satisfied], suggestions } : undefined;
 }
 
 async function runVerifyAreasTests(
@@ -78,90 +90,92 @@ async function runVerifyAreasTests(
   let totalRuns = 0;
 
   await withWorkspaceLockSlot(workspaceRoot, config.verification.max_parallel_slots, async () => {
-    if (isPythonTargetId(config.project.target)) {
-      totalRuns += await executePythonAreasTestRun({
-        program: headChecked.program,
-        activeAreaNames: verifyAreaNames,
-        config,
-        workspaceRoot,
-        outGenDir,
-        selectedAdapters: [],
-        ...(session.draft ? { draft: true } : {}),
-        ...(contract.verify.concurrency ? { concurrency: true } : {}),
-        allDiags: diags,
-        crashes,
-        onResolvedW411(areaName, resolved) {
-          const set = resolvedW411ByArea.get(areaName) ?? new Set<string>();
-          for (const name of resolved) set.add(`Example "${name}" skipped`);
-          resolvedW411ByArea.set(areaName, set);
-        },
-      });
-      return;
-    }
-
-    const { resolveTsTargetConfig } = await import('../targets/ts/plugin.ts');
-    const tsConfigPath = resolveTsTargetConfig(config).tsconfig;
-    const { loadAreaBoundAdapters, writeAndLoadAreaOracle } = await import('../targets/ts/oracle-loader.ts');
-    const { runAdapterModelTests } = await import('../targets/ts/test-runner.ts');
-    const { runAreaLawTests } = await import('../targets/ts/law-runners.ts');
-    const { runTwinAdapterTests } = await import('../targets/ts/twin-runner.ts');
-    const { runConcurrencyTests } = await import('../targets/ts/concurrency-runner.ts');
-
-    emitWorkspaceBindsBarrel(headChecked.program, outGenDir, workspaceRoot);
-    const boundModuleCache = new Map<string, Record<string, unknown>>();
-
-    for (const area of headChecked.program.areaOrder) {
-      if (!verifyAreaNames.has(area.areaName)) continue;
-      const { oraclePath, oracle } = await writeAndLoadAreaOracle(
-        area, headChecked.program, outGenDir, workspaceRoot, tsConfigPath,
-      );
-      const loadedAdapters = await loadAreaBoundAdapters(
-        area,
-        workspaceRoot,
-        tsConfigPath,
-        undefined,
-        boundModuleCache,
-        { config, program: headChecked.program },
-      );
-      diags.push(...loadedAdapters.diagnostics);
-
-      const areaCtx = {
-        area, program: headChecked.program, config, workspaceRoot, oracle, oraclePath,
-        draft: session.draft,
-        boundAdapters: loadedAdapters.adapters,
-        boundModuleCache,
-      };
-      const lawRes = await runAreaLawTests(areaCtx);
-      if (lawRes.resolvedW411Examples !== undefined && lawRes.resolvedW411Examples.length > 0) {
-        const set = resolvedW411ByArea.get(area.areaName) ?? new Set<string>();
-        for (const name of lawRes.resolvedW411Examples) set.add(`Example "${name}" skipped`);
-        resolvedW411ByArea.set(area.areaName, set);
+    for (const targetId of resolveWorkspaceTargets(config)) {
+      if (isPythonTargetId(targetId)) {
+        totalRuns += await executePythonAreasTestRun({
+          program: headChecked.program,
+          activeAreaNames: verifyAreaNames,
+          config,
+          workspaceRoot,
+          outGenDir,
+          selectedAdapters: [],
+          ...(session.draft ? { draft: true } : {}),
+          ...(contract.verify.concurrency ? { concurrency: true } : {}),
+          allDiags: diags,
+          crashes,
+          onResolvedW411(areaName, resolved) {
+            const set = resolvedW411ByArea.get(areaName) ?? new Set<string>();
+            for (const name of resolved) set.add(`Example "${name}" skipped`);
+            resolvedW411ByArea.set(areaName, set);
+          },
+        });
+        continue;
       }
-      diags.push(...lawRes.diagnostics);
-      crashes.push(...lawRes.crashes);
-      totalRuns += lawRes.testsRun;
 
-      for (const bound of loadedAdapters.adapters) {
-        const modelRes = await runAdapterModelTests(areaCtx, bound);
-        diags.push(...modelRes.diagnostics);
-        crashes.push(...modelRes.crashes);
-        totalRuns += modelRes.testsRun;
+      const { resolveTsTargetConfig } = await import('../targets/ts/plugin.ts');
+      const tsConfigPath = resolveTsTargetConfig(config).tsconfig;
+      const { loadAreaBoundAdapters, writeAndLoadAreaOracle } = await import('../targets/ts/oracle-loader.ts');
+      const { runAdapterModelTests } = await import('../targets/ts/test-runner.ts');
+      const { runAreaLawTests } = await import('../targets/ts/law-runners.ts');
+      const { runTwinAdapterTests } = await import('../targets/ts/twin-runner.ts');
+      const { runConcurrencyTests } = await import('../targets/ts/concurrency-runner.ts');
 
-        if (contract.verify.concurrency) {
-          const concRes = await runConcurrencyTests(areaCtx, bound);
-          diags.push(...concRes.diagnostics);
-          crashes.push(...concRes.crashes);
-          totalRuns += concRes.testsRun;
+      emitWorkspaceBindsBarrel(headChecked.program, outGenDir, workspaceRoot);
+      const boundModuleCache = new Map<string, Record<string, unknown>>();
+
+      for (const area of headChecked.program.areaOrder) {
+        if (!verifyAreaNames.has(area.areaName)) continue;
+        const { oraclePath, oracle } = await writeAndLoadAreaOracle(
+          area, headChecked.program, outGenDir, workspaceRoot, tsConfigPath,
+        );
+        const loadedAdapters = await loadAreaBoundAdapters(
+          area,
+          workspaceRoot,
+          tsConfigPath,
+          undefined,
+          boundModuleCache,
+          { config, program: headChecked.program },
+        );
+        diags.push(...loadedAdapters.diagnostics);
+
+        const areaCtx = {
+          area, program: headChecked.program, config, workspaceRoot, oracle, oraclePath,
+          draft: session.draft,
+          boundAdapters: loadedAdapters.adapters,
+          boundModuleCache,
+        };
+        const lawRes = await runAreaLawTests(areaCtx);
+        if (lawRes.resolvedW411Examples !== undefined && lawRes.resolvedW411Examples.length > 0) {
+          const set = resolvedW411ByArea.get(area.areaName) ?? new Set<string>();
+          for (const name of lawRes.resolvedW411Examples) set.add(`Example "${name}" skipped`);
+          resolvedW411ByArea.set(area.areaName, set);
         }
-      }
+        diags.push(...lawRes.diagnostics);
+        crashes.push(...lawRes.crashes);
+        totalRuns += lawRes.testsRun;
 
-      if (loadedAdapters.adapters.length >= 2) {
-        const primary = loadedAdapters.adapters[0]!;
-        for (let i = 1; i < loadedAdapters.adapters.length; i++) {
-          const twinRes = await runTwinAdapterTests(areaCtx, primary, loadedAdapters.adapters[i]!);
-          diags.push(...twinRes.diagnostics);
-          crashes.push(...twinRes.crashes);
-          totalRuns += twinRes.testsRun;
+        for (const bound of loadedAdapters.adapters) {
+          const modelRes = await runAdapterModelTests(areaCtx, bound);
+          diags.push(...modelRes.diagnostics);
+          crashes.push(...modelRes.crashes);
+          totalRuns += modelRes.testsRun;
+
+          if (contract.verify.concurrency) {
+            const concRes = await runConcurrencyTests(areaCtx, bound);
+            diags.push(...concRes.diagnostics);
+            crashes.push(...concRes.crashes);
+            totalRuns += concRes.testsRun;
+          }
+        }
+
+        if (loadedAdapters.adapters.length >= 2) {
+          const primary = loadedAdapters.adapters[0]!;
+          for (let i = 1; i < loadedAdapters.adapters.length; i++) {
+            const twinRes = await runTwinAdapterTests(areaCtx, primary, loadedAdapters.adapters[i]!);
+            diags.push(...twinRes.diagnostics);
+            crashes.push(...twinRes.crashes);
+            totalRuns += twinRes.testsRun;
+          }
         }
       }
     }
@@ -195,10 +209,12 @@ export async function executeTaskVerify(session: LoadedTaskSession): Promise<{
   const resolvedW411ByArea = new Map<string, Set<string>>();
 
   // 0. Fail closed on unknown/misconfigured target plugin before running stages
-  const loadedTarget = await loadTargetPlugin(config.project.target, config);
-  if (!loadedTarget.ok) {
-    diags.push(makeDiagnostic('E703', taskRelPath, contract.span, loadedTarget.error));
-    return { diagnostics: diags, crashes: [], verifiedAreas: [], testsRun: 0, exitCode: 2 };
+  for (const targetId of resolveWorkspaceTargets(config)) {
+    const loadedTarget = await loadTargetPlugin(targetId, config);
+    if (!loadedTarget.ok) {
+      diags.push(makeDiagnostic('E703', taskRelPath, contract.span, loadedTarget.error));
+      return { diagnostics: diags, crashes: [], verifiedAreas: [], testsRun: 0, exitCode: 2 };
+    }
   }
 
   // 1. Resolve task contract against HEAD & base

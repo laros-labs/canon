@@ -12,6 +12,7 @@ import type { IrArea, IrExpr, IrOutcome, IrRule } from '../ir/types.ts';
 import { BUILTIN_FUNCTION_NAMES, unwrapType, type SemType } from '../types.ts';
 import { evalIrBuiltin } from './builtins.ts';
 import { evalClosureExpr, evalMapOfIrExpr, evalQuantifiedIrExpr } from './builtins-v06.ts';
+import { evalV08BuiltinIrExpr } from './builtins-v08.ts';
 import {
   canonValueToSemTypeHint,
   isIrPotentiallyAmbiguous,
@@ -156,6 +157,9 @@ export function evalIrExpr(
     }
     case 'closure':
       return evalClosureExpr(expr, env, irArea, area, program, selfVal, depth, stateReader, evalIrExpr);
+    case 'terminal':
+    case 'join_over':
+      return evalV08BuiltinIrExpr({ expr, env, irArea, area, program, selfVal, depth, stateReader, evalExpr: evalIrExpr });
     case 'list_comp': {
       const src = ev(expr.iter);
       if (src.kind !== 'list' && src.kind !== 'set') throw new EvalAbortError(`List comprehension source is not List/Set (${src.kind}).`);

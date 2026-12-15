@@ -66,6 +66,14 @@ export function visitIrExpr(expr: IrExpr, visit: (node: IrExpr) => boolean | voi
       visitIrExpr(expr.roots, visit);
       visitIrExpr(expr.step, visit);
       return;
+    case 'terminal':
+      visitIrExpr(expr.start, visit);
+      visitIrExpr(expr.step, visit);
+      return;
+    case 'join_over':
+      visitIrExpr(expr.iter, visit);
+      visitIrExpr(expr.body, visit);
+      return;
     case 'quantified':
       visitIrExpr(expr.iter, visit);
       visitIrExpr(expr.body, visit);

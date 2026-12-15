@@ -4,6 +4,21 @@ All notable changes to `@laros/canon` will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.7] - 2026-12-15
+
+### Added
+- **Generated Application Contracts, Pure Decisions & State Transitions (`ts-app` & `python-app`)**: Added `canon codegen --target ts-app` (`<area>.contract.gen.ts`) and `--target python-app` / `py-app` (`<area>_contract.py`) emitters producing zero-test-dependency (no `fast-check` or `hypothesis` imports) wire-codec types, strict runtime `DecodeResult` validators (`decode*`/`assert*`), discriminated `ActionInput`/`ActionOutcome`/`QueryInput`/`QueryOutcome` envelopes, `<Area>Handlers` + dispatchers, wire-ergonomic pure decision functions, and immutable state-transition + `check*Invariants` engines.
+- **Deep AST Code-Duplication Analysis (`.canon` + Adapters)**: Expanded `W515` and task reuse (`E709`) analysis to alpha-normalize `.canon` IR callables (`rule`/`grid`/`check`/`action`/`query`, controlled via `min_canon_clone_nodes`), optionally detect workspace near-clones across `.canon`/TypeScript/Python via `[hygiene] near_clone_pct`, and include bound `SpecAdapter` implementations.
+- **Boundary Cycle & Barrel Enforcement (`E516` / `E517`)**: Added `[boundaries] no_cycles = true` (detecting circular runtime imports across TypeScript—excluding `import type`—and Python via `topoSortDag`) and `[boundaries] barrel = "index.ts" | "__init__.py"` (requiring cross-area imports to enter via area barrels while skipping test files).
+- **Hygiene Line Budgets & Downward-Only `--ratchet`**: Added `[hygiene] max_spec_lines` and `max_adapter_lines`, plus `canon check --ratchet` / `--ratchet-update` / `--ratchet-file` (protecting ratchet baselines under `canon hook pre-tool`) so existing `W514`/`W515` counts only shrink and new regressions fail with exit code `1`.
+- **`terminal(...)` and `join_over(...)` Built-ins**: Added `terminal(x in start: step_expr)` (cycle-safe option-chain traversal returning `none` on cycle) and `join_over(x in iter: expr)` (lattice join defaulting to bottom on empty sets) across parser, formatter, checker, core evaluator, and TypeScript/Python codegen.
+- **Target-Aware Multi-Target Bindings**: Added optional `for <target>` suffixes on `binds fn`, `binds schema`, and `binds adapter`, `[project].targets` workspace lists, and `--target <id>` selection across `canon check` and `canon test`.
+- **Interactive In-Chat Hook Prompts (`[hook] spec_lock_mode = "ask"`)**: Added `[hook]` manifest config and `canon hook pre-tool --spec-lock-mode <deny|ask>` so spec, manifest, and task-scope locks can trigger native in-chat confirmation prompts (`force_ask` in Antigravity, `permissionDecision: "ask"` in Claude Code) while `--no-verify` bypasses and malformed payloads remain hard-denied.
+
+### Fixed
+- **TypeScript Subprocess Worker Exit**: Forced clean `process.exit(0)` in `src/targets/ts/ts-worker.ts` immediately after flushing `result.json` so open DB/server pool handles held by tested adapters never hang `canon test`.
+- **TypeScript Adapter Wire Codec Isolation**: Isolated `[codec]` wire conversions on `binds adapter` and omitted `"result"` cleanly for `Unit` action outcomes.
+
 ## [0.8.6] - 2026-12-10
 
 ### Added

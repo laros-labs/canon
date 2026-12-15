@@ -87,6 +87,8 @@ export type IrExpr =
   | { readonly kind: 'set_comp'; readonly expr: IrExpr; readonly item: string; readonly itemType: SemType; readonly iter: IrExpr; readonly where?: IrExpr; readonly type: SemType; readonly span: Span }
   | { readonly kind: 'list_comp'; readonly expr: IrExpr; readonly item: string; readonly itemType: SemType; readonly iter: IrExpr; readonly where?: IrExpr; readonly type: SemType; readonly span: Span }
   | { readonly kind: 'closure'; readonly inclusive: boolean; readonly item: string; readonly itemType: SemType; readonly roots: IrExpr; readonly rootsIsSet: boolean; readonly step: IrExpr; readonly stepIsSet: boolean; readonly type: SemType; readonly span: Span }
+  | { readonly kind: 'terminal'; readonly item: string; readonly itemType: SemType; readonly start: IrExpr; readonly step: IrExpr; readonly type: SemType; readonly span: Span }
+  | { readonly kind: 'join_over'; readonly item: string; readonly itemType: SemType; readonly iter: IrExpr; readonly iterKind: 'set' | 'list'; readonly body: IrExpr; readonly type: SemType; readonly span: Span }
   | { readonly kind: 'quantified'; readonly quantifier: 'all' | 'exists'; readonly item: string; readonly itemType: SemType; readonly iter: IrExpr; readonly body: IrExpr; readonly type: SemType; readonly span: Span }
   | { readonly kind: 'unary'; readonly op: 'not' | '-'; readonly operand: IrExpr; readonly type: SemType; readonly span: Span }
   | { readonly kind: 'binary'; readonly op: BinaryOp; readonly left: IrExpr; readonly right: IrExpr; readonly leftType: SemType; readonly rightType: SemType; readonly type: SemType; readonly span: Span }

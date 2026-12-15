@@ -1,16 +1,17 @@
 import type { Diagnostic } from '../../core/diagnostics.ts';
-import type { TargetAnalysisContext } from '../../core/target.ts';
+import { clauseMatchesTarget, type TargetAnalysisContext } from '../../core/target.ts';
 import { checkBannedCalls } from './banned-calls.ts';
 import { checkBindsFnsAndAdapters } from './binds-fn-check.ts';
 import { checkOwnedEnumBranching } from './enum-check.ts';
 import { buildOwnedFolders, checkImportBoundaries } from './import-boundaries.ts';
+import { checkImportCyclesAndBarrels } from './import-cycles.ts';
 import { checkBindsSchemas } from './schema-check.ts';
 import { createTsTargetWorkspace } from './ts-program.ts';
 
 /**
  * TypeScript target boundary analyzer covering Canon area isolation (`E504`),
  * `owns enum` foreign branching (`E505`), Zod `binds schema` & `binds fn`/`adapter` inspection (`E501`, `E502`, `W503`, `E510`),
- * and generic `canon.toml` `[boundaries]` rules (`E511`, `E512`, `E513`).
+ * and generic `canon.toml` `[boundaries]` rules (`E511`, `E512`, `E513`, `E516`, `E517`).
  */
 export function analyzeTsBoundaries(ctx: TargetAnalysisContext): readonly Diagnostic[] {
   const ws = createTsTargetWorkspace(ctx);
@@ -19,14 +20,25 @@ export function analyzeTsBoundaries(ctx: TargetAnalysisContext): readonly Diagno
   const ownedFolders = buildOwnedFolders(ctx);
 
   checkImportBoundaries(ctx, ws, ownedFolders, seen, diags);
+  diags.push(...checkImportCyclesAndBarrels(ctx, ws));
   checkBannedCalls(ctx, ws, seen, diags);
   if (ctx.program.areaOrder.some((a) => a.ownsEnums.size > 0)) {
     checkOwnedEnumBranching(ctx, ws, ownedFolders.prefixesByArea, diags);
   }
-  if (ctx.program.areaOrder.some((a) => a.header.clauses.some((c) => c.kind === 'binds_schema'))) {
+  if (
+    ctx.program.areaOrder.some((a) =>
+      a.header.clauses.some((c) => c.kind === 'binds_schema' && clauseMatchesTarget(c.forTarget?.name, 'typescript')),
+    )
+  ) {
     checkBindsSchemas(ctx, ws, diags);
   }
-  if (ctx.program.areaOrder.some((a) => a.header.clauses.some((c) => c.kind === 'binds_fn' || c.kind === 'binds_adapter'))) {
+  if (
+    ctx.program.areaOrder.some((a) =>
+      a.header.clauses.some(
+        (c) => (c.kind === 'binds_fn' || c.kind === 'binds_adapter') && clauseMatchesTarget(c.forTarget?.name, 'typescript'),
+      ),
+    )
+  ) {
     checkBindsFnsAndAdapters(ctx, ws, diags);
   }
 

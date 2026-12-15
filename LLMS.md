@@ -10,17 +10,17 @@ Docs: https://docs.laros.systems/canon · Full online corpus: https://docs.laros
 
 | Command | Purpose |
 | :--- | :--- |
-| `canon check [--json] [--draft] [--config <path>] [files...]` | Parse, typecheck, decision-grid completeness/disjointness, `example` execution, TS/Python boundary & schema checks, `[governance]` pipe. |
-| `canon test [--json] [--draft] [--area <name>]... [--adapter <id>]... [--all] [--runs <n>] [--seed <n>] [--concurrency] [--replay-witnesses <dir>]` | Emit oracles and test `[pure]`/`[any]`/`[reachable]` laws, `binds schema`/`binds fn`, twin adapters, `SpecAdapter` fuzzing + shrinking, and 2-way concurrency. |
+| `canon check [--json] [--draft] [--config <path>] [--target <id>] [--ratchet] [--ratchet-update] [--ratchet-file <path>] [files...]` | Parse, typecheck, decision-grid completeness/disjointness, `example` execution, TS/Python boundary, clone & ratchet checks, `[governance]` pipe. |
+| `canon test [--json] [--draft] [--target <id>] [--area <name>]... [--adapter <id>]... [--all] [--runs <n>] [--seed <n>] [--concurrency] [--replay-witnesses <dir>]` | Emit oracles and test `[pure]`/`[any]`/`[reachable]` laws, `binds schema`/`binds fn`, twin adapters, `SpecAdapter` fuzzing + shrinking, and 2-way concurrency. |
 | `canon fmt [--check] [files...]` | Deterministic 2-space canonical formatter (`--check` exits `1` on drift). |
-| `canon codegen [--out-dir <dir>] [--target <id>]... [--emitter <module>]... [--list-targets] [files...]` | Emit TS, Python, or custom `CanonEmitter` files. |
+| `canon codegen [--out-dir <dir>] [--target <id>]... [--emitter <module>]... [--list-targets] [files...]` | Emit TS/Python oracles (`ts`, `python`), standalone app contracts (`ts-app`, `python-app`), or custom `CanonEmitter` files. |
 | `canon diff [<base_ref>] [--json] [--strict]` | Semantic AST, `grid_flips`, `wildcard_absorptions`, and TS/Python `code_surface` diff vs `<base_ref>` (default `origin/main`). |
 | `canon task <init\|status\|context\|verify\|finish> [--json] [--draft] [--all] [--task <path>]` | Manage `.canon/task.canon` contracts (`--mode`, `--area`, `--allow-spec`, `--allow-code`, `--concurrency`). |
-| `canon hook pre-tool [--decision <id>] [--format <claude\|antigravity>]` | `PreToolUse` guardrail for protected specs, active task scopes, heredoc-aware shell commands, and `--no-verify` blocks. |
+| `canon hook pre-tool [--decision <id>] [--format <claude\|antigravity>] [--spec-lock-mode <deny\|ask>]` | `PreToolUse` guardrail for protected specs, active task scopes, heredoc-aware shell commands, and `--no-verify` blocks. |
 | `canon docs [--skill]` | Print this offline `LLMS.md` reference (or `SKILL.md` with `--skill`) directly from the `canon` binary. |
 | `canon skill [print\|install [--global] [--dir <path>]]` | Print or install `SKILL.md` into `.agents/skills/canon/` and `.claude/skills/canon/` (or `--global` in `$HOME`). |
 
-Exit codes: `0` ok (or Antigravity `{ decision: "allow" | "deny" }` JSON) · `1` spec/test/fmt/strict-diff failure · `2` usage/syntax/blocked Claude hook · `3` runner crash.
+Exit codes: `0` ok (or Antigravity `{ decision: "allow" | "force_ask" | "deny" }` JSON) · `1` spec/test/fmt/strict-diff failure · `2` usage/syntax/blocked Claude hook · `3` runner crash.
 
 ---
 
@@ -50,11 +50,17 @@ max_parallel_slots = 2
 
 [boundaries]
 siblings_isolated = ["src/packs/"]
+no_cycles = true
+barrel = "index.ts"
 banned_calls = [{ folders = ["src/domain/"], patterns = ["Date.now", "Math.random"] }]
 
 [hygiene]
 max_code_lines = 400
+max_spec_lines = 400
+max_adapter_lines = 400
 min_clone_nodes = 50
+min_canon_clone_nodes = 50
+near_clone_pct = 85
 ```
 
 ---
@@ -62,7 +68,8 @@ min_clone_nodes = 50
 ## `canon 0.8` Language Cheat Sheet
 
 - **Header**: `canon 0.8` then `area <snake_case_name>` matching filename stem (`foo.canon` -> `area foo`).
-- **Area clauses**: `owns code "dir/"`, `owns enum TypeName`, `imports only a, b`, `imports code c`, `reads other_area`, `codec with { ... }`, `binds schema T = "./path"::Export with?`, `binds fn f(x: T) -> R = "./path"::export with?`, `binds adapter id = "./path"::adapter`.
+- **Area clauses**: `owns code "dir/"`, `owns enum TypeName`, `imports only a, b`, `imports code c`, `reads other_area`, `codec with { ... }`, `binds schema T [for <target>] = "./path"::Export with?`, `binds fn f(x: T) -> R [for <target>] = "./path"::export with?`, `binds adapter id [for <target>] = "./path"::adapter`.
+- **Graph & lattice built-ins**: `terminal(x in start: step_expr)` traverses linked option steps with cycle detection (`Option<T>`, `none` on cycle); `join_over(x in iter: lattice_expr)` joins across finite collections (defaulting empty to lattice bottom).
 - **Types**: `Unit`, `Bool`, `Int`, `String`, `Timestamp`, `Duration`, `T?`, `Result<T, E>`, `Set<T>`, `List<T>`, `Map<K, V>`, `(A, B)`, `enum Name = a | b`, `subset Sub = a`, `partition P { A = a, B = b }`, `lattice L = low < mid < high`, `record R { f: T }`, `type U = v1(Int) | v2`, `type Pos = Int where self >= 0`, `opaque type Id`, `atom Key bound 3`, `entity E bound 3 { static k: Key, var st: Status }`, `state { count: Int = 0 }`.
 - **Callables & assertions**:
   - `grid name(a: EnumA, b: Bool) -> Ret because "..." { | a | b | => out | ... }` (exhaustive & disjoint).
@@ -103,7 +110,7 @@ interface SpecAdapter<Driver, OracleState, ActionCall, ActionOutcome, QueryCall 
 - **`2xx` Types & Purity**: `E201`–`E229`, `W230` (`return` reads mutated field without `next`).
 - **`3xx` Decisions**: `E301`–`E306`, `W307` wildcard absorption, `W309` filter starvation.
 - **`4xx` State & Laws**: `E401`–`E405`, `W406` vacuity, `E407`–`E408`, `E410`, `W411`–`W415` (`W413` Alloy subset slice, `W414` draft hole hit, `W415` Cartesian law product).
-- **`5xx` Bindings & Hygiene**: `E501` missing export, `E502` schema mismatch, `W503` unverified refinement, `E504`–`E505` boundary violations, `E506` oracle mismatch, `E507`–`E510` adapter/handle errors, `E511`–`E513` sibling/package/banned-call rules, `W514` line limit, `W515` duplicate implementation.
+- **`5xx` Bindings & Hygiene**: `E501` missing export, `E502` schema mismatch, `W503` unverified refinement, `E504`–`E505` boundary violations, `E506` oracle mismatch, `E507`–`E510` adapter/handle errors, `E511`–`E513` sibling/package/banned-call rules, `W514` line limit (code/test/spec/adapter), `W515` duplicate AST skeleton (code, `.canon`, and adapters), `E516` circular import (`no_cycles`), `E517` non-barrel internal import (`barrel`).
 - **`7xx` Governance & Tasks**: `E701`/`W702` (`[governance]`), `E703`–`E709` (task contract, scope, weakening, incomplete diff, `repro` base/head, IR/AST clone reimplementation).
 
 ---

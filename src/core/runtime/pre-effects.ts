@@ -1,4 +1,6 @@
 import type { AreaEnv, ProgramEnv } from '../env.ts';
+import { evalClosureExpr } from '../eval/builtins-v06.ts';
+import { evalV08BuiltinIrExpr } from '../eval/builtins-v08.ts';
 import { evalIrBuiltin } from '../eval/builtins.ts';
 import type { EvalIrExprFn } from '../eval/hints.ts';
 import { evalIrBinary } from '../eval/ir-binary.ts';
@@ -245,6 +247,11 @@ export function evalActionReturnExpr(
         }
         return evalIrExpr(node, curEnv, irArea, area, program, selfVal, depth, hooks, hint);
       }
+      case 'terminal':
+      case 'join_over':
+        return evalV08BuiltinIrExpr({ expr: node, env: curEnv, irArea, area, program, selfVal, depth, stateReader: hooks, evalExpr: evalRet });
+      case 'closure':
+        return evalClosureExpr(node, curEnv, irArea, area, program, selfVal, depth, hooks, evalRet);
       default:
         return evalIrExpr(node, curEnv, irArea, area, program, selfVal, depth, hooks, hint);
     }

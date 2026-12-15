@@ -6,6 +6,7 @@ import {
   nextPyTmp,
   pyCallableKey,
   pyCompareFnExprForType,
+  pyFieldForType,
   pyIdent,
   pyTypeKey,
   pyVar,
@@ -192,18 +193,22 @@ export function compilePyExpr(expr: IrExpr, ctx: PyCompileContext): string {
     case 'field': {
       const targetCode = compilePyExpr(expr.target, ctx);
       const isForeign = expr.targetArea !== undefined && expr.targetArea !== ctx.area.areaName;
+      const targetContainer = (expr.targetKind === 'entity' || expr.targetKind === 'atom') && expr.targetName !== undefined
+        ? (ctx.program.areas.get(expr.targetArea ?? ctx.area.areaName) ?? ctx.area).types.get(expr.targetName)?.semType
+        : expr.target.type;
+      const pyField = pyFieldForType(expr.field, targetContainer);
       if (expr.targetKind === 'entity' && expr.targetName !== undefined) {
         return isForeign
-          ? `read_imported_entity_field(${ctx.ctxVar}, ${JSON.stringify(expr.targetArea)}, ${JSON.stringify(expr.targetName)}, ${targetCode}).${expr.field}`
-          : `${ctx.readEntityFn ?? 'read_entity_field'}(${ctx.ctxVar}, ${JSON.stringify(expr.targetName)}, ${targetCode}).${expr.field}`;
+          ? `read_imported_entity_field(${ctx.ctxVar}, ${JSON.stringify(expr.targetArea)}, ${JSON.stringify(expr.targetName)}, ${targetCode}).${pyField}`
+          : `${ctx.readEntityFn ?? 'read_entity_field'}(${ctx.ctxVar}, ${JSON.stringify(expr.targetName)}, ${targetCode}).${pyField}`;
       }
       if (expr.targetKind === 'atom' && expr.targetName !== undefined) {
         const root = isForeign
           ? `getattr(${ctx.ctxVar}.state.imported, ${JSON.stringify(expr.targetArea!)})`
           : `${ctx.ctxVar}.state`;
-        return `${root}.atom_fields[${JSON.stringify(expr.targetName)}][${targetCode}].${expr.field}`;
+        return `${root}.atom_fields[${JSON.stringify(expr.targetName)}][${targetCode}].${pyField}`;
       }
-      return `(${targetCode}).${expr.field}`;
+      return `(${targetCode}).${pyField}`;
     }
     case 'tuple_proj':
       return `(${compilePyExpr(expr.target, ctx)})[${expr.index}]`;
@@ -216,14 +221,15 @@ export function compilePyExpr(expr: IrExpr, ctx: PyCompileContext): string {
             ctx.pyNameByKey.get(pyTypeKey(ctx.area.areaName, expr.typeName)))
           : undefined;
       if (pyRecName !== undefined && recU.kind === 'record') {
-        const kwargs = expr.fields.map((f) => `${f.name}=${compilePyExpr(f.value, ctx)}`).join(', ');
+        const kwargs = expr.fields.map((f) => `${pyFieldForType(f.name, recU)}=${compilePyExpr(f.value, ctx)}`).join(', ');
         return `${pyRecName}(${kwargs})`;
       }
-      const entries = expr.fields.map((f) => `${JSON.stringify(f.name)}: ${compilePyExpr(f.value, ctx)}`).join(', ');
+      const entries = expr.fields.map((f) => `${JSON.stringify(pyFieldForType(f.name, recU))}: ${compilePyExpr(f.value, ctx)}`).join(', ');
       return `canon_record_make({${entries}})`;
     }
     case 'record_update': {
-      const updates = expr.fields.map((f) => `${JSON.stringify(f.name)}: ${compilePyExpr(f.value, ctx)}`).join(', ');
+      const recType = expr.target.type;
+      const updates = expr.fields.map((f) => `${JSON.stringify(pyFieldForType(f.name, recType))}: ${compilePyExpr(f.value, ctx)}`).join(', ');
       return `canon_record_update(${compilePyExpr(expr.target, ctx)}, {${updates}})`;
     }
     case 'set_lit':
@@ -270,6 +276,25 @@ export function compilePyExpr(expr: IrExpr, ctx: PyCompileContext): string {
         stepFn = `(lambda ${itemVar}: (${stepRaw},))`;
       }
       return `canon_closure(${rootsCode}, ${stepFn}, ${expr.inclusive ? 'True' : 'False'}, ${pyCompareFnExprForType(expr.itemType, ctx)})`;
+    }
+    case 'terminal': {
+      const { itemVar, subCtx } = subCtxWithItem(ctx, expr.item, expr.itemType);
+      const startCode = compilePyExpr(expr.start, ctx);
+      const stepCode = compilePyExpr(expr.step, subCtx);
+      const boxed = needsBoxedOption(expr.itemType) ? 'True' : 'False';
+      return `canon_terminal(${startCode}, (lambda ${itemVar}: ${stepCode}), ${boxed})`;
+    }
+    case 'join_over': {
+      const { itemVar, subCtx } = subCtxWithItem(ctx, expr.item, expr.itemType);
+      const iterCode = compilePyExpr(expr.iter, ctx);
+      const bodyCode = compilePyExpr(expr.body, subCtx);
+      const lt = unwrapType(expr.type);
+      if (lt.kind !== 'lattice') return bodyCode;
+      const pyName = ctx.pyNameByKey.get(pyTypeKey(lt.area, lt.name)) ?? pyIdent(lt.name);
+      const combine = lt.joinMatrix !== undefined
+        ? `(lambda _a, _b: MEMBERS_${pyName}[LATTICE_JOIN_${pyName}[ORDINAL_${pyName}[_a]][ORDINAL_${pyName}[_b]]])`
+        : `(lambda _a, _b: _a if ORDINAL_${pyName}[_a] >= ORDINAL_${pyName}[_b] else _b)`;
+      return `canon_join_over(${iterCode}, (lambda ${itemVar}: ${bodyCode}), BOTTOM_${pyName}, ${combine})`;
     }
     case 'quantified': {
       const { itemVar, subCtx } = subCtxWithItem(ctx, expr.item, expr.itemType);

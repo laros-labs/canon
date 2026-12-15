@@ -11,7 +11,7 @@ import {
 } from '../../core/config-codec.ts';
 import { makeDiagnostic, type Diagnostic, type DiagnosticCode, type Severity, type Span } from '../../core/diagnostics.ts';
 import { toPosixPath } from '../../core/paths.ts';
-import type { SourceFileInput, TargetAnalysisContext } from '../../core/target.ts';
+import { clauseMatchesTarget, type SourceFileInput, type TargetAnalysisContext } from '../../core/target.ts';
 import { unwrapType, type SemType } from '../../core/types.ts';
 import { resolveImportCandidates, type TsTargetWorkspace } from './ts-program.ts';
 import {
@@ -254,6 +254,7 @@ export function checkBindsSchemas(ctx: TargetAnalysisContext, ws: TsTargetWorksp
 
     for (const clause of area.header.clauses) {
       if (clause.kind !== 'binds_schema') continue;
+      if (!clauseMatchesTarget(clause.forTarget?.name, 'typescript')) continue;
       const modSpec = clause.endpoint.module.value;
       const exportName = clause.endpoint.exportName.name;
       const boundFile = loadBoundModuleFile(modSpec, area.file, ws, true);

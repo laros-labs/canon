@@ -80,6 +80,7 @@ export type AreaClause =
   | {
       readonly kind: 'binds_schema';
       readonly target: TypeRef;
+      readonly forTarget?: IdentNode;
       readonly endpoint: Endpoint;
       readonly codecOpts?: CodecOpts;
       readonly span: Span;
@@ -88,6 +89,7 @@ export type AreaClause =
       readonly kind: 'binds_fn';
       readonly name: IdentNode;
       readonly sig?: FnSig;
+      readonly forTarget?: IdentNode;
       readonly endpoint: Endpoint;
       readonly codecOpts?: CodecOpts;
       readonly span: Span;
@@ -95,6 +97,7 @@ export type AreaClause =
   | {
       readonly kind: 'binds_adapter';
       readonly name: IdentNode;
+      readonly forTarget?: IdentNode;
       readonly endpoint: Endpoint;
       readonly codecOpts?: CodecOpts;
       readonly span: Span;

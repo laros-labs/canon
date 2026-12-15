@@ -1,12 +1,15 @@
 import ts from 'typescript';
 import { makeDiagnostic, makeSpan, type Diagnostic } from '../../core/diagnostics.ts';
-import { matchesGlobPattern } from '../../core/paths.ts';
+import { collectBoundAdapterCandidatePaths, countLines } from '../../core/hygiene-canon.ts';
+import { attachCloneMembers } from '../../core/hygiene-ratchet.ts';
+import { matchesGlobPattern, toPosixPath } from '../../core/paths.ts';
 import { compareCodePoints } from '../../core/tokens.ts';
 import type {
   CodeSurfaceDelta,
   TargetAnalysisContext,
   TargetCodeSurfaceContext,
 } from '../../core/target.ts';
+import { findNearTsClonePairs } from './ast-clones.ts';
 import {
   extractFunctionSkeletons,
   findExactCloneGroups,
@@ -14,43 +17,31 @@ import {
   type FunctionSkeleton,
 } from './ast-skeleton.ts';
 
-function countLines(content: string): number {
-  if (content.length === 0) return 0;
-  const trimmed = content.endsWith('\r\n')
-    ? content.slice(0, -2)
-    : content.endsWith('\n')
-      ? content.slice(0, -1)
-      : content;
-  if (trimmed.length === 0) return 1;
-  return trimmed.split(/\r?\n/).length;
-}
-
 /**
  * Checks configured `[hygiene]` file-size budgets (`max_code_lines`, `max_test_lines`),
  * emitting `W514` warnings on offending files.
  */
 export function analyzeTsHygiene(ctx: TargetAnalysisContext): readonly Diagnostic[] {
   const diags: Diagnostic[] = [];
-  const { max_code_lines, max_test_lines, test_patterns, min_clone_nodes, clone_allowlist } = ctx.config.hygiene;
-  if (max_code_lines !== undefined || max_test_lines !== undefined) {
+  const { max_code_lines, max_test_lines, max_adapter_lines, test_patterns, min_clone_nodes, clone_allowlist } = ctx.config.hygiene;
+  const adapterCandidates = collectBoundAdapterCandidatePaths(ctx.program, false);
+
+  if (max_code_lines !== undefined || max_test_lines !== undefined || max_adapter_lines !== undefined) {
     for (const file of ctx.files) {
-      const isTest = test_patterns.some((pat) => matchesGlobPattern(file.path, pat));
-      const limit = isTest ? max_test_lines : max_code_lines;
+      const normPath = toPosixPath(file.path);
+      const isAdapter = adapterCandidates.has(normPath);
+      const isTest = test_patterns.some((pat) => matchesGlobPattern(normPath, pat));
+      const limit = isAdapter && max_adapter_lines !== undefined ? max_adapter_lines : isTest ? max_test_lines : max_code_lines;
       if (limit === undefined) continue;
       const lines = countLines(file.content);
       if (lines > limit) {
+        const label = isAdapter && max_adapter_lines !== undefined ? 'Adapter' : isTest ? 'Test' : 'Source';
         const span = makeSpan(
           { line: limit + 1, col: 1, offset: 0 },
           { line: lines, col: 1, offset: file.content.length },
         );
         diags.push(
-          makeDiagnostic(
-            'W514',
-            file.path,
-            span,
-            `${isTest ? 'Test' : 'Source'} file "${file.path}" has ${lines} lines (limit ${limit}).`,
-            { severity: 'warning' },
-          ),
+          makeDiagnostic('W514', file.path, span, `${label} file "${file.path}" has ${lines} lines (limit ${limit}).`, { severity: 'warning' }),
         );
       }
     }
@@ -59,13 +50,12 @@ export function analyzeTsHygiene(ctx: TargetAnalysisContext): readonly Diagnosti
     const skeletons: FunctionSkeleton[] = [];
     for (const file of ctx.files) {
       if (!/\.(ts|tsx|mts|cts)$/.test(file.path)) continue;
-      if (test_patterns.some((pat) => matchesGlobPattern(file.path, pat))) continue;
-      skeletons.push(...extractFunctionSkeletons(file.path, file.content, min_clone_nodes));
+      const normPath = toPosixPath(file.path);
+      const isAdapter = adapterCandidates.has(normPath);
+      if (!isAdapter && test_patterns.some((pat) => matchesGlobPattern(normPath, pat))) continue;
+      skeletons.push(...extractFunctionSkeletons(normPath, file.content, min_clone_nodes));
     }
-    const cloneGroups = findExactCloneGroups(skeletons, {
-      minNodes: min_clone_nodes,
-      allowlist: clone_allowlist,
-    });
+    const cloneGroups = findExactCloneGroups(skeletons, { minNodes: min_clone_nodes, allowlist: clone_allowlist });
     for (const group of cloneGroups) {
       const anchor = group.members[0]!;
       const peers = group.members.slice(1, 4).map((m) => `"${m.name}" in "${m.file}:${m.line}"`).join(', ');
@@ -74,14 +64,30 @@ export function analyzeTsHygiene(ctx: TargetAnalysisContext): readonly Diagnosti
           ? `Duplicate AST skeleton (${anchor.nodeCount} nodes): "${anchor.name}" in "${anchor.file}:${anchor.line}" matches ${peers}.`
           : `Duplicate AST skeleton (${anchor.nodeCount} nodes, ${group.members.length} occurrences): "${anchor.name}" in "${anchor.file}:${anchor.line}" matches ${peers}${group.members.length > 4 ? `, and ${group.members.length - 4} more` : ''}.`;
       diags.push(
-        makeDiagnostic(
-          'W515',
-          anchor.file,
-          makeSpan({ line: anchor.line, col: 1, offset: 0 }, { line: anchor.endLine, col: 1, offset: 0 }),
-          message,
-          { severity: 'warning' },
+        attachCloneMembers(
+          makeDiagnostic('W515', anchor.file, makeSpan({ line: anchor.line, col: 1, offset: 0 }, { line: anchor.endLine, col: 1, offset: 0 }), message, { severity: 'warning' }),
+          group.members.map((m) => `${m.file}::${m.name}`),
         ),
       );
+    }
+    const nearPct = ctx.config.hygiene.near_clone_pct;
+    if (nearPct !== undefined) {
+      const nearPairs = findNearTsClonePairs(skeletons, min_clone_nodes, nearPct / 100, clone_allowlist);
+      for (const pair of nearPairs) {
+        const pct = Math.round(pair.similarity * 100);
+        diags.push(
+          attachCloneMembers(
+            makeDiagnostic(
+              'W515',
+              pair.a.file,
+              makeSpan({ line: pair.a.line, col: 1, offset: 0 }, { line: pair.a.endLine, col: 1, offset: 0 }),
+              `Near-duplicate AST skeleton (${pct}% similar, ${pair.a.nodeCount}/${pair.b.nodeCount} nodes): "${pair.a.name}" in "${pair.a.file}:${pair.a.line}" resembles "${pair.b.name}" in "${pair.b.file}:${pair.b.line}".`,
+              { severity: 'warning' },
+            ),
+            [`${pair.a.file}::${pair.a.name}`, `${pair.b.file}::${pair.b.name}`],
+          ),
+        );
+      }
     }
   }
   return diags;
@@ -274,8 +280,10 @@ export function analyzeTsCodeSurface(ctx: TargetCodeSurfaceContext): CodeSurface
   const warnings: string[] = [];
 
   const testPatterns = ctx.config.hygiene.test_patterns;
-  const isNonTestTs = (p: string): boolean =>
-    /\.(ts|tsx|mts|cts)$/.test(p) && !testPatterns.some((pat) => matchesGlobPattern(p, pat));
+  const isNonTestTs = (p: string): boolean => {
+    const norm = toPosixPath(p);
+    return /\.(ts|tsx|mts|cts)$/.test(norm) && !testPatterns.some((pat) => matchesGlobPattern(norm, pat));
+  };
   const nearMinNodes = 25;
   const changedQueries: FunctionSkeleton[] = [];
 

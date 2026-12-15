@@ -174,7 +174,11 @@ def _from_wire(val, sem_type, codec: dict, oracle_mod):
             raise _WireDecodeError(f"Expected record/dict, got {type(val).__name__}.")
         raw = _extract_dict(val); fout = {fn: _from_wire(raw.get(fn, raw.get(_wire_field(fn, codec))), ft, codec, oracle_mod) for fn, ft in (t.get("fields") or {}).items()}
         cls = getattr(oracle_mod, t.get("pyName", ""), None) if oracle_mod else None
-        if isinstance(cls, type) and dataclasses.is_dataclass(cls): return cls(**fout)
+        if isinstance(cls, type) and dataclasses.is_dataclass(cls):
+            d_fields = [f.name for f in dataclasses.fields(cls)]
+            if len(d_fields) == len(fout) and not all(k in cls.__dataclass_fields__ for k in fout):
+                return cls(**{df: v for df, v in zip(d_fields, fout.values())})
+            return cls(**fout)
         return oracle_mod.canon_record_make(fout) if (oracle_mod and hasattr(oracle_mod, "canon_record_make")) else fout
     if k == "union":
         raw = _extract_dict(val) if not hasattr(val, "tag") else val; tag, args = _get(raw, "tag", "kind"), _get(raw, "args")
@@ -331,7 +335,18 @@ def _run_external_examples(oracle_mod, ext_examples: list, bound_fns: dict, area
     for ex in ext_examples:
         ran += 1; ex_name, ex_span, state, env, ok_flag = ex["name"], ex["span"], oracle_mod.create_initial_state(), {}, True
         try:
-            for g in ex.get("givens", []): env[g["name"]] = _eval_ir(g["value"], env, state, oracle_mod, bound_fns) if g["kind"] == "assigned" else _sample_fallback(g["type"], oracle_mod, random.Random(42))
+            for g in ex.get("givens", []):
+                gk = g.get("kind")
+                if gk == "assigned":
+                    env[g["name"]] = _eval_ir(g["value"], env, state, oracle_mod, bound_fns)
+                elif gk == "create":
+                    en = g["entityName"]; et = g["entityType"]; pool = state.entities[en]; nid = state.next_id.get(en, 1); state.next_id[en] = nid + 1; h = f"{en}#{nid}"
+                    finit = {fi["name"]: fi["value"] for fi in g.get("fields", [])}; row = {}
+                    for fn, ft in (et.get("fields") or {}).items(): row[fn] = _eval_ir(finit[fn], env, state, oracle_mod, bound_fns) if fn in finit else _sample_fallback(ft, oracle_mod, random.Random(42))
+                    fcls = getattr(oracle_mod, f"{en}_Fields", None)
+                    pool[h] = fcls(**row) if fcls is not None else oracle_mod.canon_record_make(row); env[g["name"]] = h
+                else:
+                    env[g["name"]] = _sample_fallback(g["type"], oracle_mod, random.Random(42))
             for st_item in ex.get("stmts", []):
                 sk = st_item["kind"]
                 if sk == "let": env[st_item["name"]] = _eval_ir(st_item["value"], env, state, oracle_mod, bound_fns)

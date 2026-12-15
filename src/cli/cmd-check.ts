@@ -1,9 +1,17 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import {
+  analyzeCanonSpecHygiene,
+  applyHygieneRatchet,
+  buildRatchetBaselineFromDiagnostics,
   CanonConfigError,
   checkProgram,
   collectCitedDecisions,
   formatDiagnosticsJson,
   parse,
+  parseHygieneRatchetJson,
+  resolveWorkspaceTargets,
+  serializeHygieneRatchetJson,
   type CanonConfig,
   type CanonTargetPlugin,
   type CheckedFileInput,
@@ -12,13 +20,22 @@ import {
 } from '../core/index.ts';
 import {
   formatCliDiagnosticsHuman,
+  formatCliUsageError,
   hasHelpFlag,
-  parseFileCommandArgs,
+  parseCliWithNodeUtil,
+  readFiles,
+  resolveExplicitDiskPath,
   subcommandUsage,
 } from './args.ts';
 import { runGovernanceVerify } from './governance.ts';
+import { parseTargetListFlag } from './target-select.ts';
 import { expandExplicitSpecsWithWorkspaceDeps, type ParsedSpecEntry } from './test-selection.ts';
-import { collectWorkspaceTargetFiles, isPythonTargetId } from './workspace.ts';
+import {
+  collectWorkspaceTargetFiles,
+  discoverCanonFiles,
+  isPythonTargetId,
+  resolveCliWorkspaceConfig,
+} from './workspace.ts';
 
 export function hasTargetBindingsOrOwnership(program: ProgramEnv): boolean {
   return program.areaOrder.some((a) =>
@@ -43,13 +60,20 @@ export function needsTargetBoundaryCheck(program: ProgramEnv, config: CanonConfi
     Object.keys(config.code_areas).length > 0 ||
     config.boundaries.siblings_isolated.length > 0 ||
     config.boundaries.only_in.length > 0 ||
-    config.boundaries.banned_calls.length > 0
+    config.boundaries.banned_calls.length > 0 ||
+    config.boundaries.no_cycles === true ||
+    config.boundaries.barrel !== undefined
   );
 }
 
 export function needsTargetHygieneCheck(config: CanonConfig): boolean {
-  const { max_code_lines, max_test_lines, min_clone_nodes } = config.hygiene;
-  return max_code_lines !== undefined || max_test_lines !== undefined || min_clone_nodes !== undefined;
+  const { max_code_lines, max_test_lines, max_adapter_lines, min_clone_nodes } = config.hygiene;
+  return (
+    max_code_lines !== undefined ||
+    max_test_lines !== undefined ||
+    max_adapter_lines !== undefined ||
+    min_clone_nodes !== undefined
+  );
 }
 
 export async function runTargetAnalysisChecks(params: {
@@ -58,43 +82,42 @@ export async function runTargetAnalysisChecks(params: {
   readonly config: CanonConfig;
   readonly workspaceRoot: string;
   readonly contents?: Map<string, string>;
+  readonly targets?: readonly string[];
 }): Promise<{ readonly ok: true; readonly diagnostics: readonly Diagnostic[] } | { readonly ok: false; readonly error: string }> {
-  const { hasConfigFile, program, config, workspaceRoot, contents } = params;
+  const { hasConfigFile, program, config, workspaceRoot, contents, targets } = params;
   if (!shouldRunTargetAnalysis(hasConfigFile, program)) {
     return { ok: true, diagnostics: [] };
   }
-  const loaded = await loadTargetPlugin(config.project.target, config);
-  if (!loaded.ok) {
-    return { ok: false, error: loaded.error };
-  }
+  const activeTargets = resolveWorkspaceTargets(config, targets);
   const runBoundaries = needsTargetBoundaryCheck(program, config);
   const runHygiene = needsTargetHygieneCheck(config);
-  if (!runBoundaries && !runHygiene) {
-    return { ok: true, diagnostics: [] };
-  }
-
-  const plugin = loaded.plugin;
-  const targetFilesFound = collectWorkspaceTargetFiles(
-    workspaceRoot,
-    config.project.gen_dir,
-    config.project.target,
-  );
-  if (contents !== undefined) {
-    for (const f of targetFilesFound) {
-      if (!contents.has(f.path)) contents.set(f.path, f.content);
-    }
-  }
-  const ctx = { program, config, workspaceRoot, files: targetFilesFound };
   const diagnostics: Diagnostic[] = [];
-  try {
-    if (runBoundaries && plugin.analyzeBoundaries !== undefined) {
-      diagnostics.push(...plugin.analyzeBoundaries(ctx));
+
+  for (const targetId of activeTargets) {
+    const loaded = await loadTargetPlugin(targetId, config);
+    if (!loaded.ok) {
+      return { ok: false, error: loaded.error };
     }
-    if (runHygiene && plugin.analyzeHygiene !== undefined) {
-      diagnostics.push(...plugin.analyzeHygiene(ctx));
+    if (!runBoundaries && !runHygiene) continue;
+
+    const plugin = loaded.plugin;
+    const targetFilesFound = collectWorkspaceTargetFiles(workspaceRoot, config.project.gen_dir, targetId);
+    if (contents !== undefined) {
+      for (const f of targetFilesFound) {
+        if (!contents.has(f.path)) contents.set(f.path, f.content);
+      }
     }
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    const ctx = { program, config, workspaceRoot, files: targetFilesFound };
+    try {
+      if (runBoundaries && plugin.analyzeBoundaries !== undefined) {
+        diagnostics.push(...plugin.analyzeBoundaries(ctx));
+      }
+      if (runHygiene && plugin.analyzeHygiene !== undefined) {
+        diagnostics.push(...plugin.analyzeHygiene(ctx));
+      }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
   }
   return { ok: true, diagnostics };
 }
@@ -103,14 +126,15 @@ export async function loadTargetPlugin(
   targetId: string,
   config?: CanonConfig,
 ): Promise<{ readonly ok: true; readonly plugin: CanonTargetPlugin } | { readonly ok: false; readonly error: string }> {
+  const normId = targetId.trim().toLowerCase();
   let plugin: CanonTargetPlugin;
   try {
-    if (isPythonTargetId(targetId)) {
+    if (isPythonTargetId(normId)) {
       const mod = await import('../targets/python/plugin.ts');
       plugin = mod.pythonTargetPlugin;
-    } else if (targetId === 'typescript' || targetId === 'ts' || targetId === 'ts-oracle') {
+    } else if (normId === 'typescript' || normId === 'ts' || normId === 'ts-oracle') {
       const mod = await import('../targets/ts/plugin.ts');
-      plugin = mod.createDefaultTargetRegistry().get(targetId) ?? mod.tsTargetPlugin;
+      plugin = mod.createDefaultTargetRegistry().get(normId) ?? mod.tsTargetPlugin;
     } else {
       return {
         ok: false,
@@ -172,19 +196,71 @@ export function finalizeCheckOutput(
   return hasErrors ? 1 : 0;
 }
 
-/** Runs `canon check` (parse, type/law check, optional target analysis, and governance verify). */
+/** Runs `canon check` (parse, type/law check, optional target analysis, hygiene ratchet, and governance verify). */
 export async function runCheck(args: readonly string[]): Promise<number> {
   if (hasHelpFlag(args)) {
     console.log(subcommandUsage('check'));
     return 0;
   }
-  const prep = parseFileCommandArgs('check', args, new Set(['--json', '--draft']), true);
-  if (prep === null) return 2;
+  const cwd = process.cwd();
+  const cfgRes = resolveCliWorkspaceConfig(args, cwd);
+  if (!cfgRes.ok) {
+    console.error(formatCliUsageError('check', cfgRes.error));
+    return 2;
+  }
+  const parsed = parseCliWithNodeUtil('check', cfgRes.restArgs, {
+    json: { type: 'boolean' },
+    draft: { type: 'boolean' },
+    ratchet: { type: 'boolean' },
+    'ratchet-update': { type: 'boolean' },
+    'ratchet-file': { type: 'string' },
+    target: { type: 'string', multiple: true },
+  });
+  if (parsed === null) return 2;
+  const cliTargets = parseTargetListFlag(parsed.values.target, 'check');
+  if (cliTargets === null) return 2;
+  for (const t of cliTargets) {
+    const clean = t.trim().toLowerCase();
+    if (!isPythonTargetId(clean) && clean !== 'typescript' && clean !== 'ts' && clean !== 'ts-oracle') {
+      console.error(`canon check: Unknown target plugin "${t}". Available target(s): typescript, python`);
+      return 2;
+    }
+  }
 
-  const { cfgRes, flags, files: targetFiles, contents } = prep;
+  const usedExplicitFiles = parsed.positionals.length > 0;
+  const targetFiles = usedExplicitFiles
+    ? parsed.positionals
+    : discoverCanonFiles(cfgRes.workspaceRoot, cfgRes.config.project.specs_dir);
+  if (targetFiles.length === 0) {
+    console.error(
+      !usedExplicitFiles && !cfgRes.hasConfigFile
+        ? formatCliUsageError('check', 'expected at least one file')
+        : `canon check: no .canon files found under "${cfgRes.config.project.specs_dir}"`,
+    );
+    return 2;
+  }
+  const filesBaseDir = usedExplicitFiles ? cwd : cfgRes.workspaceRoot;
+  const diskPaths = new Map<string, string>();
+  for (const file of targetFiles) {
+    diskPaths.set(
+      file,
+      usedExplicitFiles
+        ? resolveExplicitDiskPath(file, cwd, cfgRes.workspaceRoot, cfgRes.hasConfigFile)
+        : resolve(cfgRes.workspaceRoot, file),
+    );
+  }
+  const { contents, ok } = readFiles(targetFiles, filesBaseDir, diskPaths);
+  if (!ok) return 2;
+
   const workspaceRoot = cfgRes.workspaceRoot;
-  const json = flags.has('--json');
-  const draft = flags.has('--draft');
+  const json = parsed.values.json === true;
+  const draft = parsed.values.draft === true;
+  const ratchetFlag = parsed.values.ratchet === true;
+  const ratchetUpdate = parsed.values['ratchet-update'] === true;
+  const ratchetFileFlag =
+    typeof parsed.values['ratchet-file'] === 'string' && parsed.values['ratchet-file'].length > 0
+      ? parsed.values['ratchet-file']
+      : undefined;
 
   const allDiags: Diagnostic[] = [];
   const explicitEntries: ParsedSpecEntry[] = [];
@@ -197,11 +273,11 @@ export async function runCheck(args: readonly string[]): Promise<number> {
 
   let parsedSpecs: CheckedFileInput[];
   let requestedAreas: ReadonlySet<string> | undefined;
-  if (prep.usedExplicitFiles && cfgRes.hasConfigFile) {
+  if (usedExplicitFiles && cfgRes.hasConfigFile) {
     const exp = expandExplicitSpecsWithWorkspaceDeps({
       explicitEntries,
       contents,
-      explicitDiskPaths: prep.diskPaths ?? new Map<string, string>(),
+      explicitDiskPaths: diskPaths,
       workspaceRoot,
       hasConfigFile: cfgRes.hasConfigFile,
       specsDir: cfgRes.config.project.specs_dir,
@@ -217,7 +293,7 @@ export async function runCheck(args: readonly string[]): Promise<number> {
 
   const checkRes = checkProgram(parsedSpecs, {
     draft,
-    strictImportsOnly: cfgRes.hasConfigFile && !prep.usedExplicitFiles,
+    strictImportsOnly: cfgRes.hasConfigFile && !usedExplicitFiles,
   });
   for (const d of checkRes.diagnostics) {
     if (requestedAreas !== undefined && d.severity !== 'error' && d.area !== undefined && !requestedAreas.has(d.area)) {
@@ -225,6 +301,7 @@ export async function runCheck(args: readonly string[]): Promise<number> {
     }
     allDiags.push(d);
   }
+  allDiags.push(...analyzeCanonSpecHygiene(checkRes.program, cfgRes.config, contents));
 
   const targetRes = await runTargetAnalysisChecks({
     hasConfigFile: cfgRes.hasConfigFile,
@@ -232,6 +309,7 @@ export async function runCheck(args: readonly string[]): Promise<number> {
     config: cfgRes.config,
     workspaceRoot,
     contents,
+    targets: cliTargets,
   });
   if (!targetRes.ok) {
     console.error(`canon check: ${targetRes.error}`);
@@ -248,6 +326,37 @@ export async function runCheck(args: readonly string[]): Promise<number> {
     );
     allDiags.push(...gov.diagnostics);
     govFailed = !gov.ok;
+  }
+
+  const ratchetRel = ratchetFileFlag ?? cfgRes.config.hygiene.ratchet_file ?? '.canon/hygiene-ratchet.json';
+  const ratchetDiskPath = resolve(workspaceRoot, ratchetRel);
+  if (ratchetUpdate) {
+    if (usedExplicitFiles || cliTargets.length > 0 || allDiags.some((d) => d.severity === 'error')) {
+      console.error('canon check: --ratchet-update requires a full workspace check with zero errors.');
+      return 2;
+    }
+    const baseline = buildRatchetBaselineFromDiagnostics(allDiags);
+    mkdirSync(dirname(ratchetDiskPath), { recursive: true });
+    writeFileSync(ratchetDiskPath, serializeHygieneRatchetJson(baseline), 'utf8');
+    if (!json) {
+      console.log(
+        `canon check: updated ratchet baseline "${ratchetRel}" (${Object.keys(baseline.line_budgets).length} line budget(s), ${baseline.clones.length} clone(s))`,
+      );
+    }
+  } else if (ratchetFlag || cfgRes.config.hygiene.ratchet_file !== undefined || ratchetFileFlag !== undefined) {
+    if (!existsSync(ratchetDiskPath)) {
+      console.error(`canon check: ratchet baseline not found: "${ratchetRel}" (run with --ratchet-update to initialize)`);
+      return 2;
+    }
+    let baseline;
+    try {
+      baseline = parseHygieneRatchetJson(readFileSync(ratchetDiskPath, 'utf8'), ratchetRel);
+    } catch (err) {
+      console.error(`canon check: ${err instanceof Error ? err.message : String(err)}`);
+      return 2;
+    }
+    const ratcheted = applyHygieneRatchet(allDiags, baseline);
+    allDiags.splice(0, allDiags.length, ...ratcheted.diagnostics);
   }
 
   return finalizeCheckOutput(targetFiles, contents, allDiags, json, govFailed);

@@ -27,26 +27,17 @@ export interface TaskHookCheckResult {
   readonly reason?: string;
 }
 
-function normalizeRelativeToRoot(
-  rawPath: string,
-  workspaceRoot: string | undefined,
-  canonicalize?: (p: string, baseDir?: string) => string,
-): string {
+function normalizeRelativeToRoot(rawPath: string, workspaceRoot: string | undefined, canonicalize?: (p: string, baseDir?: string) => string): string {
   const cleaned = toPosixPath(rawPath.trim().replace(/^['"]|['"]$/g, ''));
-  const resolved = canonicalize !== undefined && workspaceRoot !== undefined
-    ? toPosixPath(canonicalize(cleaned, workspaceRoot))
-    : cleaned;
-  if (workspaceRoot === undefined) return resolved;
-  const rootPosix = toPosixPath(
-    canonicalize !== undefined ? canonicalize(workspaceRoot) : workspaceRoot,
-  ).replace(/\/+$/, '');
-  const lowerRes = resolved.toLowerCase();
-  const lowerRoot = rootPosix.toLowerCase();
-  if (lowerRes === lowerRoot) return '.';
-  if (lowerRes.startsWith(`${lowerRoot}/`)) {
-    return resolved.slice(rootPosix.length + 1);
+  const resolved = canonicalize !== undefined && workspaceRoot !== undefined ? toPosixPath(canonicalize(cleaned, workspaceRoot)) : cleaned;
+  let rel = resolved;
+  if (workspaceRoot !== undefined) {
+    const rootPosix = toPosixPath(canonicalize !== undefined ? canonicalize(workspaceRoot) : workspaceRoot).replace(/\/+$/, '');
+    const lowerRes = resolved.toLowerCase(), lowerRoot = rootPosix.toLowerCase();
+    if (lowerRes === lowerRoot) return '.';
+    rel = lowerRes.startsWith(`${lowerRoot}/`) ? resolved.slice(rootPosix.length + 1) : cleaned;
   }
-  return cleaned;
+  return rel.replace(/^(?:\.\/)+/, '');
 }
 
 export function isTaskContractSelfPath(pathStr: string, taskFile?: string): boolean {
@@ -58,15 +49,11 @@ export function isTaskContractSelfPath(pathStr: string, taskFile?: string): bool
   return false;
 }
 
-export function isActiveTaskProtectedSelfPath(
-  pathStr: string,
-  workspaceRoot?: string,
-  canonicalize?: (p: string, baseDir?: string) => string,
-  taskFile?: string,
-): boolean {
+export function isActiveTaskProtectedSelfPath(pathStr: string, workspaceRoot?: string, canonicalize?: (p: string, baseDir?: string) => string, taskFile?: string, ratchetFile?: string): boolean {
   const rel = normalizeRelativeToRoot(pathStr, workspaceRoot, canonicalize).toLowerCase();
   const base = rel.split('/').pop() ?? rel;
-  return isTaskContractSelfPath(rel, taskFile) || base === 'canon.toml' || rel.endsWith('.known.json');
+  if (ratchetFile !== undefined && rel === normalizeRelativeToRoot(ratchetFile, workspaceRoot, canonicalize).toLowerCase()) return true;
+  return isTaskContractSelfPath(rel, taskFile) || base === 'canon.toml' || rel.endsWith('.known.json') || rel.endsWith('.ratchet.json') || base === 'hygiene-ratchet.json';
 }
 
 function applySingleReplacement(
@@ -215,7 +202,7 @@ export function evaluateTaskEditTool(
     if (
       ctx !== undefined &&
       !taskUnlocked &&
-      isActiveTaskProtectedSelfPath(p, options.workspaceRoot, options.canonicalizePath, ctx.taskFile)
+      isActiveTaskProtectedSelfPath(p, options.workspaceRoot, options.canonicalizePath, ctx.taskFile, ctx.config.hygiene.ratchet_file)
     ) {
       return {
         allow: false,
@@ -238,7 +225,10 @@ export function evaluateTaskEditTool(
   }
 
   const headProgram = getOrBuildHeadProgram(ctx);
+  const isSelfProtected = (t: string): boolean =>
+    isActiveTaskProtectedSelfPath(t, options.workspaceRoot, options.canonicalizePath, ctx.taskFile, ctx.config.hygiene.ratchet_file);
   for (const rawPath of paths) {
+    if (isSelfProtected(rawPath) && taskUnlocked) continue;
     const relPath = normalizeRelativeToRoot(rawPath, options.workspaceRoot, options.canonicalizePath);
     if (options.isProtectedSpec(rawPath)) {
       const existing = ctx.headSpecFiles.find((f) => toPosixPath(f.path) === relPath);
@@ -310,12 +300,13 @@ export function evaluateTaskBashTool(
     const selfHit = findBashProtectedWriteTarget(command, {
       isProtected: (t) =>
         ctx !== undefined
-          ? isActiveTaskProtectedSelfPath(t, options.workspaceRoot, options.canonicalizePath, ctx.taskFile)
+          ? isActiveTaskProtectedSelfPath(t, options.workspaceRoot, options.canonicalizePath, ctx.taskFile, ctx.config.hygiene.ratchet_file)
           : isTaskContractSelfPath(t),
       isFindTargetProtected: (t) =>
         ctx !== undefined
-          ? isActiveTaskProtectedSelfPath(t, options.workspaceRoot, options.canonicalizePath, ctx.taskFile)
+          ? isActiveTaskProtectedSelfPath(t, options.workspaceRoot, options.canonicalizePath, ctx.taskFile, ctx.config.hygiene.ratchet_file)
           : isTaskContractSelfPath(t),
+      ratchetFile: ctx?.config.hygiene.ratchet_file,
     });
     if (selfHit !== null) {
       return {
@@ -337,9 +328,12 @@ export function evaluateTaskBashTool(
     };
   }
 
+  const isSelfProtected = (t: string): boolean =>
+    isActiveTaskProtectedSelfPath(t, options.workspaceRoot, options.canonicalizePath, ctx.taskFile, ctx.config.hygiene.ratchet_file);
   const specHit = findBashProtectedWriteTarget(command, {
-    isProtected: options.isProtectedSpec,
-    isFindTargetProtected: options.isFindSpecProtected,
+    isProtected: (t) => !(taskUnlocked && isSelfProtected(t)) && options.isProtectedSpec(t),
+    isFindTargetProtected: (p) => !(taskUnlocked && isSelfProtected(p)) && options.isFindSpecProtected(p),
+    ratchetFile: ctx.config.hygiene.ratchet_file,
   });
   if (specHit !== null) {
     return {
@@ -365,12 +359,13 @@ export function evaluateTaskBashTool(
   const isOutsideCodeScope = (raw: string): boolean => {
     if (isNonFileTarget(raw)) return false;
     const rel = normalizeRelativeToRoot(raw, options.workspaceRoot, options.canonicalizePath);
-    if (isActiveTaskProtectedSelfPath(rel) && taskUnlocked) return false;
+    if (isSelfProtected(rel) && taskUnlocked) return false;
     return verifyTaskCodeScope(ctx.contract!, [rel], headProgram, ctx.config, ctx.taskFile).length > 0;
   };
   const codeHit = findBashProtectedWriteTarget(command, {
     isProtected: isOutsideCodeScope,
     isFindTargetProtected: isOutsideCodeScope,
+    ratchetFile: ctx.config.hygiene.ratchet_file,
   });
   if (codeHit !== null) {
     return {

@@ -16,28 +16,26 @@ Canon is `0.8` and **self-hosting**—Canon specs verify Canon's own compiler, C
 | 0.8.3–0.8.4 | Python target, stricter wire decoding, law counterexample bindings, and finite law sampling limits |
 | 0.8.5 | Standalone Bun AOT executables, cross-target conformance suite, and Bun-first CLI polish |
 | 0.8.6 | Subprocess TypeScript `test_runner` worker, `SpecAdapter` wire codecs with `int = "number"` default, and Bun-first CLI primitives |
+| 0.8.7 | Zero-dependency `ts-app` / `python-app` application contracts, pure decisions, immutable state transitions, deep `.canon`/adapter clone analysis, `no_cycles`/`barrel` boundaries, `--ratchet` hygiene budgets, `terminal`/`join_over` built-ins, and `for <target>` multi-target bindings |
 
 ## Currently in progress
 
 - **First-class `@decisions` governance workflows** — tighter provenance linking between spec `because "..." ["id"]` clauses, `canon diff --strict`, and external decision approval systems.
 - **Editor tooling and Language Server Protocol (LSP)** — live diagnostics, hover types, go-to-definition, and grid coverage hints directly in editors.
 - **Deterministic `.canon` → English prose documentation compiler** — zero-LLM generation of readable human documentation directly from checked specs and `because` clauses.
-- **Deep AST code-duplication analysis** — richer structural clone detection and reuse guidance across TypeScript and Python workspaces.
 - **Optional Z3 (SMT) and Alloy verification backends** — symbolic checking for infinite-domain guarded rules and bounded inductive state-space proofs.
 
 ## Planned milestones
 
-### Generated application contracts
+### 0.8.8 Spec-first anti-bluff enforcement
 
-Generate importable interfaces from a `.canon` area for TypeScript and Python application code. Start with enums, records, action and query inputs and outcomes, typed handler interfaces, and runtime decoders. Use the binding's wire codecs for field names and representations. Type checkers catch stale callers and missing handlers after regeneration. Decoders reject invalid incoming values, and `canon test` verifies the declared behavior against the implementation. [Wire codecs](./reference/wire-codecs.md)
+Close the remaining shortcuts coding agents use to bypass declarative specs:
 
-Add target-aware bindings so a TypeScript client and a Python service can use the same spec and each runner can select its own bindings. Codegen already supports multiple targets in one command. Extend verification to run both targets from one workspace configuration and replay the same counterexample against each implementation. [CLI and manifest](./reference/cli-and-manifest.md)
-
-Follow-on tooling could generate test fixtures and replay helpers and use `canon diff` to flag changes that require consumer updates.
-
-### Generated decisions and state transitions
-
-Let application code call compiled pure rules and decision tables. Explore generating state transitions as functions over explicit inputs and state. A payment spec can define when an expired hold stays expired while host code handles authentication, persistence, network calls, and retries. The spec captures guarantees that survive a change of framework, database, or language.
+- **Opaque pass-through `Bool` law lint (`W416`)**: Warn (and optionally error via `[hygiene] forbid_opaque_bool_laws = true` or ratchet) when a pure `law` body only calls an external `binds fn(...) -> Bool` over quantified variable(s) instead of comparing implementation outputs against a spec-defined `grid`, `rule`, or algebraic property.
+- **Two-phase feature tasks (`--phase spec` → `canon task lock-spec`)**: Split feature contracts into a spec-authoring phase (where `allow_code` is locked so agents cannot edit `src/` first and retrofit `.canon` afterward) and a locked-spec implementation phase (where `specs/*.canon` is frozen while `allow_code` and adapter wiring unlock).
+- **Hook-enforced blind-to-code reads (`blind_spec_reads`)**: Optional `canon hook pre-tool` guard during `--phase spec` that blocks `Read`/`Grep` calls targeting paths under `owns code`, enforcing true blind-to-code spec authoring at the tool boundary.
+- **Task refactor & multi-file spec DX**: Recognize AST-identical cross-area moves in `verifyTaskSpecDiff` (so splitting large `.canon` files into <= 400-line areas never triggers false `E705`), ignore outside-workspace scratch paths in `allow_code`, and add `canon task abort` plus `canon task init --allow-weaken`.
+- **Differential emitter fuzzing & spec-quality audits**: Continuous property-based differential testing (`evalCanon` vs. `ts-app` under `tsc --strict --declaration` vs. `python-app`) plus explicit declarative-spec coverage checks during pre-release audits.
 
 ### 0.8.x TypeScript 7.1 (`tsgo`) analysis backend
 

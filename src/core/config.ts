@@ -11,10 +11,16 @@ import {
   type ManifestCodecConfig,
 } from './config-codec.ts';
 import {
+  asStringArray,
+  asTable,
+  assertKnownKeys,
+  parseRuleArray,
+  readTomlScalar,
+  validateBarrelFilename,
+} from './config-sections.ts';
+import {
   CanonConfigError,
-  isTomlTable,
   parseTomlDocument,
-  type TomlTable,
   type TomlValue,
 } from './toml.ts';
 
@@ -26,6 +32,7 @@ export interface ProjectConfig {
   readonly specs_dir: string;
   readonly gen_dir: string;
   readonly target: string;
+  readonly targets?: readonly string[];
   readonly locales: readonly string[];
 }
 
@@ -64,15 +71,28 @@ export interface BoundariesConfig {
   readonly siblings_isolated: readonly string[];
   readonly only_in: readonly OnlyInBoundaryRule[];
   readonly banned_calls: readonly BannedCallRule[];
+  readonly no_cycles?: boolean;
+  readonly barrel?: string;
 }
 
 export interface HygieneConfig {
   readonly max_code_lines?: number;
   readonly max_test_lines?: number;
+  readonly max_spec_lines?: number;
+  readonly max_adapter_lines?: number;
   readonly test_patterns: readonly string[];
   readonly scan_secrets: boolean;
   readonly min_clone_nodes?: number;
+  readonly min_canon_clone_nodes?: number;
+  readonly near_clone_pct?: number;
   readonly clone_allowlist?: readonly string[];
+  readonly ratchet_file?: string;
+}
+
+export type HookSpecLockMode = 'deny' | 'ask';
+
+export interface HookConfig {
+  readonly spec_lock_mode: HookSpecLockMode;
 }
 
 export interface GovernanceConfig {
@@ -91,6 +111,7 @@ export interface CanonConfig {
   readonly boundaries: BoundariesConfig;
   readonly hygiene: HygieneConfig;
   readonly governance: GovernanceConfig;
+  readonly hook: HookConfig;
 }
 
 export const RESERVED_CANON_CONFIG_KEYS = [
@@ -132,6 +153,7 @@ export const DEFAULT_CANON_CONFIG: CanonConfig = {
     siblings_isolated: [],
     only_in: [],
     banned_calls: [],
+    no_cycles: false,
   },
   hygiene: {
     test_patterns: ['tests/', '*.test.ts', '*.spec.ts', '.test.', '.spec.', '__tests__/'],
@@ -142,109 +164,25 @@ export const DEFAULT_CANON_CONFIG: CanonConfig = {
     enabled: false,
     require_decisions: false,
   },
+  hook: {
+    spec_lock_mode: 'deny',
+  },
 };
 
-function asTable(val: TomlValue | undefined, name: string): TomlTable {
-  if (val === undefined) return {};
-  if (!isTomlTable(val)) {
-    throw new CanonConfigError(`Expected [${name}] to be a TOML table.`);
-  }
-  return val;
-}
-
-function asString(val: TomlValue | undefined, path: string, fallback: string): string {
-  if (val === undefined) return fallback;
-  if (typeof val !== 'string') throw new CanonConfigError(`Expected "${path}" to be a string.`);
-  return val;
-}
-
-function asOptionalString(val: TomlValue | undefined, path: string): string | undefined {
-  if (val === undefined) return undefined;
-  if (typeof val !== 'string') throw new CanonConfigError(`Expected "${path}" to be a string.`);
-  return val;
-}
-
-function asBoolean(val: TomlValue | undefined, path: string, fallback: boolean): boolean {
-  if (val === undefined) return fallback;
-  if (typeof val !== 'boolean') throw new CanonConfigError(`Expected "${path}" to be a boolean.`);
-  return val;
-}
-
-function asPosInt(val: TomlValue | undefined, path: string, fallback: number): number {
-  if (val === undefined) return fallback;
-  if (typeof val !== 'number' || !Number.isInteger(val) || val < 1) {
-    throw new CanonConfigError(`Expected "${path}" to be a positive integer.`);
-  }
-  return val;
-}
-
-function asOptionalPosInt(val: TomlValue | undefined, path: string): number | undefined {
-  if (val === undefined) return undefined;
-  if (typeof val !== 'number' || !Number.isInteger(val) || val < 1) {
-    throw new CanonConfigError(`Expected "${path}" to be a positive integer.`);
-  }
-  return val;
-}
-
-function asOptionalSeedInt(val: TomlValue | undefined, path: string): number | undefined {
-  if (val === undefined) return undefined;
-  if (typeof val !== 'number' || !Number.isSafeInteger(val)) {
-    throw new CanonConfigError(`Expected "${path}" to be a safe integer.`);
-  }
-  return val;
-}
-
-function asStringArray(
-  val: TomlValue | undefined,
-  path: string,
-  fallback: readonly string[],
-): readonly string[] {
-  if (val === undefined) return fallback;
-  if (!Array.isArray(val) || val.some((x) => typeof x !== 'string')) {
-    throw new CanonConfigError(`Expected "${path}" to be an array of strings.`);
-  }
-  return val as readonly string[];
-}
-
-const ALLOWED_ROOT_KEYS = new Set(['project', 'targets', 'codec', 'code_areas', 'verification', 'boundaries', 'hygiene', 'governance']);
-const ALLOWED_PROJECT_KEYS = new Set(['spec_version', 'specs_dir', 'gen_dir', 'target', 'locales']);
+const ALLOWED_ROOT_KEYS = new Set(['project', 'targets', 'codec', 'code_areas', 'verification', 'boundaries', 'hygiene', 'governance', 'hook']);
+const ALLOWED_PROJECT_KEYS = new Set(['spec_version', 'specs_dir', 'gen_dir', 'target', 'targets', 'locales']);
 const ALLOWED_VERIFICATION_KEYS = new Set(['default_bound', 'alloy_steps', 'alloy_int_bitwidth', 'alloy_jar', 'alloy_solver', 'z3_timeout_ms', 'fc_runs', 'fc_seed', 'fc_max_steps', 'max_parallel_slots', 'adapters']);
 const ALLOWED_ADAPTER_KEYS = new Set(['fc_runs', 'fc_seed', 'fc_max_steps', 'concurrency_trials']);
-const ALLOWED_BOUNDARIES_KEYS = new Set(['siblings_isolated', 'only_in', 'banned_calls']);
+const ALLOWED_BOUNDARIES_KEYS = new Set(['siblings_isolated', 'only_in', 'banned_calls', 'no_cycles', 'barrel']);
 const ALLOWED_ONLY_IN_KEYS = new Set(['packages', 'folders']);
 const ALLOWED_BANNED_CALLS_KEYS = new Set(['folders', 'patterns']);
-const ALLOWED_HYGIENE_KEYS = new Set(['max_code_lines', 'max_test_lines', 'test_patterns', 'scan_secrets', 'min_clone_nodes', 'clone_allowlist']);
+const ALLOWED_HYGIENE_KEYS = new Set([
+  'max_code_lines', 'max_test_lines', 'max_spec_lines', 'max_adapter_lines',
+  'test_patterns', 'scan_secrets', 'min_clone_nodes', 'min_canon_clone_nodes',
+  'near_clone_pct', 'clone_allowlist', 'ratchet_file',
+]);
 const ALLOWED_GOVERNANCE_KEYS = new Set(['enabled', 'require_decisions', 'verify_cmd', 'max_hook_output_lines']);
-
-function assertKnownKeys(
-  table: TomlTable,
-  allowed: ReadonlySet<string>,
-  sectionName: string,
-): void {
-  for (const key of Object.keys(table)) {
-    if (!allowed.has(key)) {
-      throw new CanonConfigError(`Unknown canon.toml key "${sectionName ? `${sectionName}.` : ''}${key}".`);
-    }
-  }
-}
-
-function parseRuleArray<T>(
-  rawVal: TomlValue | undefined,
-  fieldPath: string,
-  allowedKeys: ReadonlySet<string>,
-  mapRule: (table: TomlTable, itemPath: string) => T,
-): T[] {
-  if (rawVal === undefined) return [];
-  if (!Array.isArray(rawVal)) {
-    throw new CanonConfigError(`Expected "${fieldPath}" to be an array of inline tables.`);
-  }
-  return rawVal.map((item, i) => {
-    const itemPath = `${fieldPath}[${i}]`;
-    const ruleT = asTable(item, itemPath);
-    assertKnownKeys(ruleT, allowedKeys, itemPath);
-    return mapRule(ruleT, itemPath);
-  });
-}
+const ALLOWED_HOOK_KEYS = new Set(['spec_lock_mode']);
 
 /** Parse and validate a `canon.toml` manifest string into a `CanonConfig`. */
 export function parseCanonConfig(source: string): CanonConfig {
@@ -253,17 +191,22 @@ export function parseCanonConfig(source: string): CanonConfig {
 
   const projT = asTable(raw.project, 'project');
   assertKnownKeys(projT, ALLOWED_PROJECT_KEYS, 'project');
-  const specVersion = asString(projT.spec_version, 'project.spec_version', DEFAULT_CANON_CONFIG.project.spec_version);
+  const specVersion = readTomlScalar(projT.spec_version, 'project.spec_version', 'string', DEFAULT_CANON_CONFIG.project.spec_version);
   if (specVersion !== '0.8') {
     throw new CanonConfigError(
       `Unsupported "project.spec_version = \"${specVersion}\"": expected "0.8" (legacy 0.5/0.6 headers are rejected by the parser).`,
     );
   }
+  const projTargets = projT.targets !== undefined ? asStringArray(projT.targets, 'project.targets', []) : undefined;
+  if (projTargets !== undefined && projTargets.length === 0) {
+    throw new CanonConfigError('Expected "project.targets" to contain at least one target id.');
+  }
   const project: ProjectConfig = {
     spec_version: specVersion,
-    specs_dir: asString(projT.specs_dir, 'project.specs_dir', DEFAULT_CANON_CONFIG.project.specs_dir),
-    gen_dir: asString(projT.gen_dir, 'project.gen_dir', DEFAULT_CANON_CONFIG.project.gen_dir),
-    target: asString(projT.target, 'project.target', DEFAULT_CANON_CONFIG.project.target),
+    specs_dir: readTomlScalar(projT.specs_dir, 'project.specs_dir', 'string', DEFAULT_CANON_CONFIG.project.specs_dir),
+    gen_dir: readTomlScalar(projT.gen_dir, 'project.gen_dir', 'string', DEFAULT_CANON_CONFIG.project.gen_dir),
+    target: readTomlScalar(projT.target, 'project.target', 'string', projTargets?.[0] ?? DEFAULT_CANON_CONFIG.project.target),
+    ...(projTargets !== undefined ? { targets: projTargets } : {}),
     locales: asStringArray(projT.locales, 'project.locales', DEFAULT_CANON_CONFIG.project.locales),
   };
 
@@ -287,7 +230,7 @@ export function parseCanonConfig(source: string): CanonConfig {
 
   const verT = asTable(raw.verification, 'verification');
   assertKnownKeys(verT, ALLOWED_VERIFICATION_KEYS, 'verification');
-  const solverRaw = asString(verT.alloy_solver, 'verification.alloy_solver', DEFAULT_CANON_CONFIG.verification.alloy_solver);
+  const solverRaw = readTomlScalar(verT.alloy_solver, 'verification.alloy_solver', 'string', DEFAULT_CANON_CONFIG.verification.alloy_solver);
   if (solverRaw !== 'sat4j' && solverRaw !== 'minisat') {
     throw new CanonConfigError('Invalid "verification.alloy_solver": expected "sat4j" or "minisat".');
   }
@@ -296,10 +239,10 @@ export function parseCanonConfig(source: string): CanonConfig {
   for (const [adName, adVal] of Object.entries(adaptersRaw)) {
     const adT = asTable(adVal, `verification.adapters.${adName}`);
     assertKnownKeys(adT, ALLOWED_ADAPTER_KEYS, `verification.adapters.${adName}`);
-    const fcRuns = asOptionalPosInt(adT.fc_runs, `verification.adapters.${adName}.fc_runs`);
-    const fcSeed = asOptionalSeedInt(adT.fc_seed, `verification.adapters.${adName}.fc_seed`);
-    const fcMaxSteps = asOptionalPosInt(adT.fc_max_steps, `verification.adapters.${adName}.fc_max_steps`);
-    const concurrencyTrials = asOptionalPosInt(adT.concurrency_trials, `verification.adapters.${adName}.concurrency_trials`);
+    const fcRuns = readTomlScalar(adT.fc_runs, `verification.adapters.${adName}.fc_runs`, 'opt_pos_int');
+    const fcSeed = readTomlScalar(adT.fc_seed, `verification.adapters.${adName}.fc_seed`, 'seed_int');
+    const fcMaxSteps = readTomlScalar(adT.fc_max_steps, `verification.adapters.${adName}.fc_max_steps`, 'opt_pos_int');
+    const concurrencyTrials = readTomlScalar(adT.concurrency_trials, `verification.adapters.${adName}.concurrency_trials`, 'opt_pos_int');
     adapters[adName] = {
       ...(fcRuns !== undefined ? { fc_runs: fcRuns } : {}),
       ...(fcSeed !== undefined ? { fc_seed: fcSeed } : {}),
@@ -308,21 +251,22 @@ export function parseCanonConfig(source: string): CanonConfig {
     };
   }
   const verification: VerificationConfig = {
-    default_bound: asPosInt(verT.default_bound, 'verification.default_bound', DEFAULT_CANON_CONFIG.verification.default_bound),
-    alloy_steps: asString(verT.alloy_steps, 'verification.alloy_steps', DEFAULT_CANON_CONFIG.verification.alloy_steps),
-    alloy_int_bitwidth: asPosInt(verT.alloy_int_bitwidth, 'verification.alloy_int_bitwidth', DEFAULT_CANON_CONFIG.verification.alloy_int_bitwidth),
-    alloy_jar: asString(verT.alloy_jar, 'verification.alloy_jar', DEFAULT_CANON_CONFIG.verification.alloy_jar),
+    default_bound: readTomlScalar(verT.default_bound, 'verification.default_bound', 'pos_int', DEFAULT_CANON_CONFIG.verification.default_bound),
+    alloy_steps: readTomlScalar(verT.alloy_steps, 'verification.alloy_steps', 'string', DEFAULT_CANON_CONFIG.verification.alloy_steps),
+    alloy_int_bitwidth: readTomlScalar(verT.alloy_int_bitwidth, 'verification.alloy_int_bitwidth', 'pos_int', DEFAULT_CANON_CONFIG.verification.alloy_int_bitwidth),
+    alloy_jar: readTomlScalar(verT.alloy_jar, 'verification.alloy_jar', 'string', DEFAULT_CANON_CONFIG.verification.alloy_jar),
     alloy_solver: solverRaw,
-    z3_timeout_ms: asPosInt(verT.z3_timeout_ms, 'verification.z3_timeout_ms', DEFAULT_CANON_CONFIG.verification.z3_timeout_ms),
-    fc_runs: asPosInt(verT.fc_runs, 'verification.fc_runs', DEFAULT_CANON_CONFIG.verification.fc_runs),
-    fc_seed: asOptionalSeedInt(verT.fc_seed, 'verification.fc_seed') ?? DEFAULT_CANON_CONFIG.verification.fc_seed ?? 42,
-    fc_max_steps: asPosInt(verT.fc_max_steps, 'verification.fc_max_steps', DEFAULT_CANON_CONFIG.verification.fc_max_steps),
-    max_parallel_slots: asPosInt(verT.max_parallel_slots, 'verification.max_parallel_slots', DEFAULT_CANON_CONFIG.verification.max_parallel_slots),
+    z3_timeout_ms: readTomlScalar(verT.z3_timeout_ms, 'verification.z3_timeout_ms', 'pos_int', DEFAULT_CANON_CONFIG.verification.z3_timeout_ms),
+    fc_runs: readTomlScalar(verT.fc_runs, 'verification.fc_runs', 'pos_int', DEFAULT_CANON_CONFIG.verification.fc_runs),
+    fc_seed: readTomlScalar(verT.fc_seed, 'verification.fc_seed', 'seed_int') ?? DEFAULT_CANON_CONFIG.verification.fc_seed ?? 42,
+    fc_max_steps: readTomlScalar(verT.fc_max_steps, 'verification.fc_max_steps', 'pos_int', DEFAULT_CANON_CONFIG.verification.fc_max_steps),
+    max_parallel_slots: readTomlScalar(verT.max_parallel_slots, 'verification.max_parallel_slots', 'pos_int', DEFAULT_CANON_CONFIG.verification.max_parallel_slots),
     adapters,
   };
 
   const bndT = asTable(raw.boundaries, 'boundaries');
   assertKnownKeys(bndT, ALLOWED_BOUNDARIES_KEYS, 'boundaries');
+  const barrel = validateBarrelFilename(bndT.barrel);
   const boundaries: BoundariesConfig = {
     siblings_isolated: asStringArray(bndT.siblings_isolated, 'boundaries.siblings_isolated', []),
     only_in: parseRuleArray(bndT.only_in, 'boundaries.only_in', ALLOWED_ONLY_IN_KEYS, (ruleT, p) => ({
@@ -333,14 +277,27 @@ export function parseCanonConfig(source: string): CanonConfig {
       folders: asStringArray(ruleT.folders, `${p}.folders`, []),
       patterns: asStringArray(ruleT.patterns, `${p}.patterns`, []),
     })),
+    no_cycles: readTomlScalar(bndT.no_cycles, 'boundaries.no_cycles', 'boolean', false),
+    ...(barrel !== undefined ? { barrel } : {}),
   };
 
   const hygT = asTable(raw.hygiene, 'hygiene');
   assertKnownKeys(hygT, ALLOWED_HYGIENE_KEYS, 'hygiene');
-  const maxCodeLines = asOptionalPosInt(hygT.max_code_lines, 'hygiene.max_code_lines');
-  const maxTestLines = asOptionalPosInt(hygT.max_test_lines, 'hygiene.max_test_lines');
-  const minCloneNodes = asOptionalPosInt(hygT.min_clone_nodes, 'hygiene.min_clone_nodes');
-  const scanSecrets = asBoolean(hygT.scan_secrets, 'hygiene.scan_secrets', false);
+  const maxCodeLines = readTomlScalar(hygT.max_code_lines, 'hygiene.max_code_lines', 'opt_pos_int');
+  const maxTestLines = readTomlScalar(hygT.max_test_lines, 'hygiene.max_test_lines', 'opt_pos_int');
+  const maxSpecLines = readTomlScalar(hygT.max_spec_lines, 'hygiene.max_spec_lines', 'opt_pos_int');
+  const maxAdapterLines = readTomlScalar(hygT.max_adapter_lines, 'hygiene.max_adapter_lines', 'opt_pos_int');
+  const minCloneNodes = readTomlScalar(hygT.min_clone_nodes, 'hygiene.min_clone_nodes', 'opt_pos_int');
+  const minCanonCloneNodes = readTomlScalar(hygT.min_canon_clone_nodes, 'hygiene.min_canon_clone_nodes', 'opt_pos_int');
+  const nearClonePct = readTomlScalar(hygT.near_clone_pct, 'hygiene.near_clone_pct', 'opt_pos_int');
+  if (nearClonePct !== undefined && (nearClonePct <= 50 || nearClonePct >= 100)) {
+    throw new CanonConfigError('Expected "hygiene.near_clone_pct" to be an integer between 51 and 99.');
+  }
+  const ratchetFile = readTomlScalar(hygT.ratchet_file, 'hygiene.ratchet_file', 'opt_string');
+  if (ratchetFile !== undefined && (ratchetFile.length === 0 || ratchetFile.includes('\0') || ratchetFile.split(/[\\/]/).includes('..'))) {
+    throw new CanonConfigError(`Invalid "hygiene.ratchet_file": expected a non-empty relative path without "..".`);
+  }
+  const scanSecrets = readTomlScalar(hygT.scan_secrets, 'hygiene.scan_secrets', 'boolean', false);
   if (scanSecrets) {
     throw new CanonConfigError(
       'Unsupported "hygiene.scan_secrets = true": secret scanning is reserved and not yet implemented (set scan_secrets = false or omit it).',
@@ -349,25 +306,40 @@ export function parseCanonConfig(source: string): CanonConfig {
   const hygiene: HygieneConfig = {
     ...(maxCodeLines !== undefined ? { max_code_lines: maxCodeLines } : {}),
     ...(maxTestLines !== undefined ? { max_test_lines: maxTestLines } : {}),
+    ...(maxSpecLines !== undefined ? { max_spec_lines: maxSpecLines } : {}),
+    ...(maxAdapterLines !== undefined ? { max_adapter_lines: maxAdapterLines } : {}),
     test_patterns: asStringArray(hygT.test_patterns, 'hygiene.test_patterns', DEFAULT_CANON_CONFIG.hygiene.test_patterns),
     scan_secrets: scanSecrets,
     ...(minCloneNodes !== undefined ? { min_clone_nodes: minCloneNodes } : {}),
+    ...(minCanonCloneNodes !== undefined ? { min_canon_clone_nodes: minCanonCloneNodes } : {}),
+    ...(nearClonePct !== undefined ? { near_clone_pct: nearClonePct } : {}),
     clone_allowlist: asStringArray(hygT.clone_allowlist, 'hygiene.clone_allowlist', []),
+    ...(ratchetFile !== undefined ? { ratchet_file: ratchetFile } : {}),
   };
 
   const hasGov = raw.governance !== undefined;
   const govT = asTable(raw.governance, 'governance');
   assertKnownKeys(govT, ALLOWED_GOVERNANCE_KEYS, 'governance');
-  const verifyCmd = asOptionalString(govT.verify_cmd, 'governance.verify_cmd');
-  const maxHookOutput = asOptionalPosInt(govT.max_hook_output_lines, 'governance.max_hook_output_lines');
+  const verifyCmd = readTomlScalar(govT.verify_cmd, 'governance.verify_cmd', 'opt_string');
+  const maxHookOutput = readTomlScalar(govT.max_hook_output_lines, 'governance.max_hook_output_lines', 'opt_pos_int');
   const governance: GovernanceConfig = {
-    enabled: asBoolean(govT.enabled, 'governance.enabled', hasGov),
-    require_decisions: asBoolean(govT.require_decisions, 'governance.require_decisions', false),
+    enabled: readTomlScalar(govT.enabled, 'governance.enabled', 'boolean', hasGov),
+    require_decisions: readTomlScalar(govT.require_decisions, 'governance.require_decisions', 'boolean', false),
     ...(verifyCmd !== undefined ? { verify_cmd: verifyCmd } : {}),
     ...(maxHookOutput !== undefined ? { max_hook_output_lines: maxHookOutput } : {}),
   };
 
   const codec = parseManifestCodecConfig(raw.codec);
+
+  const hookT = asTable(raw.hook, 'hook');
+  assertKnownKeys(hookT, ALLOWED_HOOK_KEYS, 'hook');
+  const rawLockMode = readTomlScalar(hookT.spec_lock_mode, 'hook.spec_lock_mode', 'opt_string');
+  if (rawLockMode !== undefined && rawLockMode !== 'deny' && rawLockMode !== 'ask') {
+    throw new CanonConfigError(`Expected "hook.spec_lock_mode" to be "deny" or "ask", got "${rawLockMode}".`);
+  }
+  const hook: HookConfig = {
+    spec_lock_mode: rawLockMode ?? 'deny',
+  };
 
   return {
     project,
@@ -378,5 +350,6 @@ export function parseCanonConfig(source: string): CanonConfig {
     boundaries,
     hygiene,
     governance,
+    hook,
   };
 }

@@ -1,11 +1,23 @@
 import { findMultiCreateAction } from '../../core/adapter-step.ts';
 import { extractRawCodecOpts, mergeCodecOptions, parseAstCodecOpts, resolveWireMemberName, type CodecOptions } from '../../core/config-codec.ts';
 import { makeDiagnostic, makeSpan, type Diagnostic, type DiagnosticCode, type Severity } from '../../core/diagnostics.ts';
+import { collectBoundAdapterCandidatePaths } from '../../core/hygiene-canon.ts';
+import { attachCloneMembers } from '../../core/hygiene-ratchet.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
 import type { IrExpr } from '../../core/ir/types.ts';
 import { visitIrExpr } from '../../core/ir/visit.ts';
 import { normalizeOwnedPattern, ownedPathSpecificity, toPosixPath } from '../../core/paths.ts';
-import type { ChangedSourceFile, CodeSurfaceDelta, SourceFileInput, TargetAnalysisContext, TargetCodeSurfaceContext, TargetReuseContext, TargetReuseResult, TargetReuseSuggestion } from '../../core/target.ts';
+import {
+  clauseMatchesTarget,
+  type ChangedSourceFile,
+  type CodeSurfaceDelta,
+  type SourceFileInput,
+  type TargetAnalysisContext,
+  type TargetCodeSurfaceContext,
+  type TargetReuseContext,
+  type TargetReuseResult,
+  type TargetReuseSuggestion,
+} from '../../core/target.ts';
 import { unwrapType } from '../../core/types.ts';
 import { PY_AST_BOUNDARIES_SCRIPT } from './py-ast-boundaries.ts';
 import { PY_AST_SURFACE_SCRIPT } from './py-ast-surface.ts';
@@ -22,16 +34,18 @@ interface PyDiag {
   readonly endCol: number;
   readonly message: string;
   readonly hint?: string;
+  readonly cloneMembers?: readonly string[];
 }
 
 function toDiagnostic(d: PyDiag): Diagnostic {
-  return makeDiagnostic(
+  const diag = makeDiagnostic(
     d.code,
     d.file,
     makeSpan({ line: d.line, col: d.col, offset: 0 }, { line: d.endLine, col: d.endCol, offset: 0 }),
     d.message,
     { severity: d.severity, ...(d.area !== undefined ? { area: d.area } : {}), ...(d.hint !== undefined ? { hint: d.hint } : {}) },
   );
+  return d.cloneMembers !== undefined ? attachCloneMembers(diag, d.cloneMembers) : diag;
 }
 
 function usesTemporalOrState(expr: IrExpr | undefined): boolean {
@@ -89,6 +103,7 @@ export function analyzePythonBoundaries(ctx: TargetAnalysisContext): readonly Di
       } else if (clause.kind === 'imports_code') {
         for (const a of clause.areas) importsCodeAreas.push(a.name);
       } else if (clause.kind === 'binds_schema') {
+        if (!clauseMatchesTarget(clause.forTarget?.name, 'python')) continue;
         const entry = area.types.get(clause.target.name.name);
         const unwrapped = entry !== undefined ? unwrapType(entry.semType) : undefined;
         const merged = mergeCodecOptions(manifestCodec, areaCodec, parseAstCodecOpts(extractRawCodecOpts(clause)));
@@ -99,6 +114,7 @@ export function analyzePythonBoundaries(ctx: TargetAnalysisContext): readonly Di
           line: clause.span.start.line, col: clause.span.start.col,
         });
       } else if (clause.kind === 'binds_fn') {
+        if (!clauseMatchesTarget(clause.forTarget?.name, 'python')) continue;
         const callable = area.callables.get(clause.name.name);
         const paramCount = callable !== undefined && 'params' in callable ? callable.params.length : (clause.sig?.params.length ?? 0);
         bindsFns.push({
@@ -106,6 +122,7 @@ export function analyzePythonBoundaries(ctx: TargetAnalysisContext): readonly Di
           paramCount, line: clause.span.start.line, col: clause.span.start.col,
         });
       } else if (clause.kind === 'binds_adapter') {
+        if (!clauseMatchesTarget(clause.forTarget?.name, 'python')) continue;
         const anyLaws = irArea.laws.filter((l) => l.mode === 'any' && l.adapters.includes(clause.name.name));
         bindsAdapters.push({
           name: clause.name.name, modulePath: clause.endpoint.module.value, exportName: clause.endpoint.exportName.name,
@@ -119,7 +136,9 @@ export function analyzePythonBoundaries(ctx: TargetAnalysisContext): readonly Di
     for (const enumName of area.ownsEnums) {
       const t = area.types.get(enumName);
       if (t !== undefined && t.semType.kind === 'enum') {
-        const sc = area.header.clauses.find((c) => c.kind === 'binds_schema' && c.target.name.name === enumName);
+        const sc = area.header.clauses.find(
+          (c) => c.kind === 'binds_schema' && c.target.name.name === enumName && clauseMatchesTarget(c.forTarget?.name, 'python'),
+        );
         const merged = mergeCodecOptions(manifestCodec, areaCodec, parseAstCodecOpts(extractRawCodecOpts(sc)));
         ownsEnums.push({ name: enumName, members: t.semType.members.map((m) => resolveWireMemberName(m, merged)) });
       }
@@ -138,7 +157,14 @@ export function analyzePythonBoundaries(ctx: TargetAnalysisContext): readonly Di
   const pyBin = resolvePythonTargetConfig(ctx.config).python;
   const out = execPy<Record<string, unknown>, { readonly diagnostics: readonly PyDiag[] }>(ctx.workspaceRoot, PY_AST_BOUNDARIES_SCRIPT, {
     workspaceRoot: ctx.workspaceRoot, files: mapFiles(ctx.files), areas, codeAreas,
-    boundaries: { siblingsIsolated: ctx.config.boundaries.siblings_isolated, onlyIn: ctx.config.boundaries.only_in, bannedCalls: ctx.config.boundaries.banned_calls },
+    boundaries: {
+      siblingsIsolated: ctx.config.boundaries.siblings_isolated,
+      onlyIn: ctx.config.boundaries.only_in,
+      bannedCalls: ctx.config.boundaries.banned_calls,
+      noCycles: ctx.config.boundaries.no_cycles === true,
+      barrel: ctx.config.boundaries.barrel ?? null,
+      testPatterns: ctx.config.hygiene.test_patterns,
+    },
     codec: ctx.config.codec,
   }, pyBin);
   return out.diagnostics.map(toDiagnostic);
@@ -146,12 +172,15 @@ export function analyzePythonBoundaries(ctx: TargetAnalysisContext): readonly Di
 
 /** Checks Python `[hygiene]` line budgets (`W514`) and AST skeleton clones (`W515`). */
 export function analyzePythonHygiene(ctx: TargetAnalysisContext): readonly Diagnostic[] {
-  const { max_code_lines, max_test_lines, test_patterns, min_clone_nodes, clone_allowlist } = ctx.config.hygiene;
+  const { max_code_lines, max_test_lines, max_adapter_lines, test_patterns, min_clone_nodes, near_clone_pct, clone_allowlist } = ctx.config.hygiene;
+  const adapterFiles = [...collectBoundAdapterCandidatePaths(ctx.program, true)];
   const pyBin = resolvePythonTargetConfig(ctx.config).python;
   const out = execPy<Record<string, unknown>, { readonly diagnostics: readonly PyDiag[] }>(ctx.workspaceRoot, PY_AST_SURFACE_SCRIPT, {
-    mode: 'hygiene_and_reuse', runLineBudgets: max_code_lines !== undefined || max_test_lines !== undefined, runReuse: false,
+    mode: 'hygiene_and_reuse', runLineBudgets: max_code_lines !== undefined || max_test_lines !== undefined || max_adapter_lines !== undefined, runReuse: false,
     files: mapFiles(ctx.files), changedFiles: [], maxCodeLines: max_code_lines ?? null, maxTestLines: max_test_lines ?? null,
+    maxAdapterLines: max_adapter_lines ?? null, adapterFiles,
     testPatterns: test_patterns, genDir: ctx.config.project.gen_dir, minCloneNodes: min_clone_nodes ?? null,
+    nearCloneThreshold: near_clone_pct !== undefined ? near_clone_pct / 100 : null,
     cloneAllowlist: clone_allowlist ?? [], forbidReimplementation: false, mustReuseRefs: [], domainTypeNames: [],
   }, pyBin);
   return out.diagnostics.map(toDiagnostic);
@@ -170,17 +199,21 @@ export function analyzePythonCodeSurface(ctx: TargetCodeSurfaceContext): CodeSur
 /** Performs Python reuse discovery, `must_reuse` checks, and duplicate detection (`W515`/`E709`). */
 export function analyzePythonReuse(ctx: TargetReuseContext): TargetReuseResult {
   const mustReuseRefs = ctx.mustReuseRefs.map((ref) => {
-    const clause = ctx.program.areas.get(ref.area)?.header.clauses.find((c) => c.kind === 'binds_fn' && c.name.name === ref.symbol);
+    const clause = ctx.program.areas
+      .get(ref.area)
+      ?.header.clauses.find((c) => c.kind === 'binds_fn' && c.name.name === ref.symbol && clauseMatchesTarget(c.forTarget?.name, 'python'));
     return {
       area: ref.area, symbol: ref.symbol,
       ...(clause !== undefined && clause.kind === 'binds_fn' ? { modulePath: clause.endpoint.module.value, exportName: clause.endpoint.exportName.name } : {}),
     };
   });
+  const adapterFiles = [...collectBoundAdapterCandidatePaths(ctx.program, true)];
   const pyBin = resolvePythonTargetConfig(ctx.config).python;
   const out = execPy<Record<string, unknown>, { readonly diagnostics: readonly PyDiag[]; readonly satisfiedMustReuseKeys: readonly string[]; readonly suggestions: readonly TargetReuseSuggestion[] }>(
     ctx.workspaceRoot, PY_AST_SURFACE_SCRIPT, {
       mode: 'hygiene_and_reuse', runLineBudgets: false, runReuse: true, files: mapFiles(ctx.files), changedFiles: mapChanged(ctx.changedFiles),
-      maxCodeLines: null, maxTestLines: null, testPatterns: ctx.config.hygiene.test_patterns, genDir: ctx.config.project.gen_dir,
+      maxCodeLines: null, maxTestLines: null, maxAdapterLines: null, adapterFiles,
+      testPatterns: ctx.config.hygiene.test_patterns, genDir: ctx.config.project.gen_dir,
       minCloneNodes: ctx.config.hygiene.min_clone_nodes ?? 20, cloneAllowlist: ctx.config.hygiene.clone_allowlist ?? [],
       forbidReimplementation: ctx.forbidReimplementation, mustReuseRefs, domainTypeNames: ctx.domainTypeNames,
     },

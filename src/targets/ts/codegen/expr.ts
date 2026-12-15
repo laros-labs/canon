@@ -161,6 +161,39 @@ export function compileIrExpr(expr: IrExpr, ctx: CompileContext): string {
       const cmp = compareFnExprForType(expr.itemType, ctx);
       return `canonClosure(${rootsCode}, ${stepFn}, ${expr.inclusive}, ${cmp})`;
     }
+    case 'terminal': {
+      const itemVar = vName(expr.item);
+      const subVars = new Map(ctx.vars);
+      subVars.set(expr.item, itemVar);
+      const subTypes = new Map(ctx.varTypes);
+      subTypes.set(expr.item, expr.itemType);
+      const subCtx = cloneCompileCtx(ctx, { vars: subVars, varTypes: subTypes });
+      const startCode = compileIrExpr(expr.start, ctx);
+      const stepCode = compileIrExpr(expr.step, subCtx);
+      const itemTs = resolveTypeNameTS(expr.itemType, ctx);
+      const voidItem = hasIdentUsage(stepCode, itemVar) ? '' : `void ${itemVar}; `;
+      const fnName = needsBoxedOption(expr.itemType) ? 'canonTerminalOpt' : 'canonTerminal';
+      return `${fnName}<${itemTs}>(${startCode}, (${itemVar}: ${itemTs}) => { ${voidItem}return ${stepCode}; })`;
+    }
+    case 'join_over': {
+      const itemVar = vName(expr.item);
+      const subVars = new Map(ctx.vars);
+      subVars.set(expr.item, itemVar);
+      const subTypes = new Map(ctx.varTypes);
+      subTypes.set(expr.item, expr.itemType);
+      const subCtx = cloneCompileCtx(ctx, { vars: subVars, varTypes: subTypes });
+      const iterCode = compileIrExpr(expr.iter, ctx);
+      const bodyCode = compileIrExpr(expr.body, subCtx);
+      const itemTs = resolveTypeNameTS(expr.itemType, ctx);
+      const lt = unwrapType(expr.type);
+      if (lt.kind !== 'lattice') return bodyCode;
+      const tsName = ctx.tsNameByKey.get(typeKey(lt.area, lt.name)) ?? sanitizeIdent(lt.name);
+      const voidItem = hasIdentUsage(bodyCode, itemVar) ? '' : `void ${itemVar}; `;
+      const step = lt.joinMatrix !== undefined
+        ? `MEMBERS_${tsName}[LATTICE_JOIN_${tsName}[ORDINAL_${tsName}[_acc]]![ORDINAL_${tsName}[_v]]!]!`
+        : `(ORDINAL_${tsName}[_acc] >= ORDINAL_${tsName}[_v] ? _acc : _v)`;
+      return `(((_xs: readonly (${itemTs})[]) => { let _acc: ${tsName} = BOTTOM_${tsName}; for (const ${itemVar} of _xs) { ${voidItem}const _v: ${tsName} = ${bodyCode}; _acc = ${step}; } return _acc; })(${iterCode}))`;
+    }
     case 'list_comp': {
       const itemVar = vName(expr.item);
       const subVars = new Map(ctx.vars);

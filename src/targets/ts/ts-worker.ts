@@ -157,17 +157,33 @@ async function runWorker(payload: TsWorkerPayload): Promise<TsWorkerResult> {
   };
 }
 
+function exitAfterFlush(code: number): void {
+  process.exitCode = code;
+  let done = false;
+  const finish = () => {
+    if (!done) {
+      done = true;
+      process.exit(code);
+    }
+  };
+  const timer = setTimeout(finish, 200);
+  timer.unref();
+  process.stdout.write('', () => process.stderr.write('', finish));
+}
+
 async function main(): Promise<void> {
   const payloadPath = process.argv[2];
   if (!payloadPath) {
     process.stderr.write('canon ts-worker: missing payload path argument\n');
-    process.exitCode = 2;
+    exitAfterFlush(2);
     return;
   }
   const payload = JSON.parse(readFileSync(payloadPath, 'utf8')) as TsWorkerPayload;
   try {
     const result = await runWorker(payload);
     writeFileSync(payload.resultPath, JSON.stringify(result), 'utf8');
+    exitAfterFlush(0);
+    return;
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     const result: TsWorkerResult = {
@@ -179,7 +195,7 @@ async function main(): Promise<void> {
       runtime: typeof (globalThis as { Bun?: unknown }).Bun !== 'undefined' ? 'bun' : 'node',
     };
     writeFileSync(payload.resultPath, JSON.stringify(result), 'utf8');
-    process.exitCode = 3;
+    exitAfterFlush(3);
   }
 }
 

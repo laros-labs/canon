@@ -3,6 +3,61 @@ import { collectAreaHandleDecls, needsBoxedOption } from '../../../core/ir/canon
 import type { IrExpr } from '../../../core/ir/types.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 
+export const PY_SYNTAX_KEYWORDS: ReadonlySet<string> = new Set([
+  'False', 'None', 'True', 'and', 'as', 'assert', 'async', 'await',
+  'break', 'class', 'continue', 'def', 'del', 'elif', 'else', 'except',
+  'finally', 'for', 'from', 'global', 'if', 'import', 'in', 'is',
+  'lambda', 'nonlocal', 'not', 'or', 'pass', 'raise', 'return',
+  'try', 'while', 'with', 'yield',
+]);
+
+/** Escapes Python record/atom/entity field names only when they collide with Python syntax keywords. */
+export function pyFieldIdent(name: string): string {
+  const clean = name.replace(/[^A-Za-z0-9_]/g, '_');
+  const prefixed = clean.length === 0 || /^[0-9]/.test(clean) ? `_${clean}` : clean;
+  return PY_SYNTAX_KEYWORDS.has(prefixed) ? `${prefixed}_` : prefixed;
+}
+
+/** Resolves a field's unique Python attribute name within its record/atom/entity container, preventing keyword clashes (e.g. `class` + `class_`). */
+export function pyFieldForType(fieldName: string, containerType?: SemType): string {
+  if (containerType !== undefined) {
+    const u = unwrapType(containerType);
+    if (u.kind === 'record' || u.kind === 'atom' || u.kind === 'entity') {
+      const keys = [...u.fields.keys()];
+      const idx = keys.indexOf(fieldName);
+      if (idx >= 0) return allocateUniquePyIdents(keys)[idx]!;
+    }
+  }
+  return pyFieldIdent(fieldName);
+}
+
+export function allocateUniquePyIdents(
+  rawNames: readonly string[],
+  reserved: ReadonlySet<string> = new Set(),
+): readonly string[] {
+  const cleanName = (name: string): string => {
+    const clean = name.replace(/[^A-Za-z0-9_]/g, '_');
+    return clean.length === 0 || /^[0-9]/.test(clean) ? `_${clean}` : clean;
+  };
+  const bases = rawNames.map(cleanName);
+  const claimed = new Set(
+    bases.filter((base) => !PY_SYNTAX_KEYWORDS.has(base) && !reserved.has(base)),
+  );
+  const assigned = new Set(reserved);
+  const outputs: string[] = [];
+  for (const base of bases) {
+    const mustEscape = PY_SYNTAX_KEYWORDS.has(base) || reserved.has(base);
+    const exact = !mustEscape && !assigned.has(base);
+    let candidate = mustEscape ? `${base}_` : base;
+    if (!exact) {
+      while (assigned.has(candidate) || claimed.has(candidate)) candidate += '_';
+    }
+    outputs.push(candidate);
+    assigned.add(candidate);
+  }
+  return outputs;
+}
+
 export const PY_KEYWORDS: ReadonlySet<string> = new Set([
   'False', 'None', 'True', 'and', 'as', 'assert', 'async', 'await',
   'break', 'class', 'continue', 'def', 'del', 'elif', 'else', 'except',
@@ -21,6 +76,7 @@ export const PY_KEYWORDS: ReadonlySet<string> = new Set([
   'set_superset', 'set_strict_superset', 'map_get', 'map_get_opt', 'map_put', 'map_remove',
   'min_val', 'max_val', 'min_of', 'max_of', 'check_refinement',
   'AreaOracleState', 'EvalCtx', 'ActionCall', 'ActionOutcome', 'StepResult', 'ACTION_META',
+  'ImportedStates', 'create_imported_states',
   'QueryCall', 'QueryOutcome', 'LawFailure', 'CONDITIONAL_LAWS',
   'create_initial_state', 'can_run_action', 'step_action', 'can_run_query', 'run_query',
   'init_law_memory', 'advance_law_memory', 'check_initial_laws', 'check_step_laws',
@@ -182,7 +238,7 @@ export function pyCompareFnExprForType(t: SemType, ctx: PyCompileContext, depth 
   }
   if (u.kind === 'record') {
     const pairs = [...u.fields.entries()]
-      .map(([fn, ft]) => `(${JSON.stringify(fn)}, ${pyCompareFnExprForType(ft, ctx, depth + 1)})`)
+      .map(([fn, ft]) => `(${JSON.stringify(pyFieldIdent(fn))}, ${pyCompareFnExprForType(ft, ctx, depth + 1)})`)
       .join(', ');
     return `(lambda x, y: _cmp_record(x, y, (${pairs}${u.fields.size === 1 ? ',' : ''})))`;
   }

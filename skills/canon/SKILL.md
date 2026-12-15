@@ -5,7 +5,7 @@ description: |
   Use when authoring `.canon` files, implementing TypeScript or Python `SpecAdapter` bindings, running `canon check`/`test`, or working under `canon hook pre-tool`.
 license: MIT
 metadata:
-  version: "0.8.6"
+  version: "0.8.7"
 ---
 
 # Working with Canon (`@laros/canon`)
@@ -20,8 +20,9 @@ Hosted docs & LLM index: `https://docs.laros.systems/canon` · `https://docs.lar
 Install via `curl -fsSL https://github.com/laros-labs/canon/releases/latest/download/install.sh | sh`, `bun install -g @laros/canon` (or `npm i -g @laros/canon`), or invoke `bunx canon` / `./node_modules/.bin/canon`:
 
 ```bash
-canon check [--json] [--draft] [files...]      # Static types, decision grids, examples, boundaries & schemas
-canon test [--json] [--area <name>] [--concurrency] [--runs <n>] [--seed <n>]
+canon check [--json] [--draft] [--target <id>] [--ratchet] [--ratchet-update] [files...]
+canon test [--json] [--target <id>] [--area <name>] [--concurrency] [--runs <n>] [--seed <n>]
+canon codegen [--out-dir <dir>] [--target ts-app,py-app] [files...]
 canon fmt [--check] [files...]                 # Canonical 2-space formatting & aligned grid columns
 canon diff [<base_ref>] [--json] [--strict]    # AST, grid_flips, and target code_surface diff
 canon task <init|status|context|verify|finish> # Scoped task contract workflow
@@ -55,7 +56,8 @@ area billing
   owns code "src/billing/"
   owns enum BillingTier
   binds schema BillingTier = "../src/billing/models.ts"::BillingTierSchema
-  binds fn calc_fee(cents: Int) -> Int = "../src/billing/fees.ts"::calcFee
+  binds fn calc_fee(cents: Int) -> Int for typescript = "../src/billing/fees.ts"::calcFee
+  binds fn calc_fee(cents: Int) -> Int for python = "../billing/fees.py"::calc_fee
   binds adapter memory = "../tests/billing.adapter.ts"::billingAdapter
 ```
 

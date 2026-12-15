@@ -11,6 +11,7 @@ import {
   type CheckedFileInput,
 } from '../src/core/index.ts';
 import { tsOracleEmitter } from '../src/targets/ts/index.ts';
+import { discoverCanonFiles } from '../src/cli/workspace.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const TSC_JS = join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc');
@@ -18,12 +19,7 @@ const TSC_JS = join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc');
 let oracleTmpDir = '';
 
 beforeAll(() => {
-  const specPaths = [
-    'specs/canon_core.canon',
-    'specs/canon_task.canon',
-    'specs/canon_targets.canon',
-    'specs/canon_cli.canon',
-  ];
+  const specPaths = discoverCanonFiles(ROOT, 'specs');
   const inputs: CheckedFileInput[] = specPaths.map((relPath) => {
     const src = readFileSync(join(ROOT, relPath), 'utf8');
     const parsed = parse(src, relPath);
@@ -41,7 +37,7 @@ beforeAll(() => {
     targets: ['ts'],
   });
   expect(emitted.length).toBe(1);
-  expect(emitted[0]!.files.length).toBe(4);
+  expect(emitted[0]!.files.length).toBe(specPaths.length);
 
   oracleTmpDir = mkdtempSync(join(tmpdir(), 'canon-dogfood-oracles-'));
   symlinkSync(join(ROOT, 'node_modules'), join(oracleTmpDir, 'node_modules'), 'dir');

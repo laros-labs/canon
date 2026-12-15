@@ -1,8 +1,10 @@
 import {
   evaluateTransplantedBaseRepro,
   exampleUsesExternalBindsFn,
+  exampleUsesExternalBindsFnForTarget,
   getOrLowerArea,
   makeDiagnostic,
+  resolveWorkspaceTargets,
   verifySingleExample,
   type CanonConfig,
   type Diagnostic,
@@ -19,16 +21,25 @@ import { isPythonTargetId } from './workspace.ts';
 export function isBindsReproCandidate(
   entry: ReproEntry,
   headProgram: ProgramEnv,
-  usesSchemaFn: (ex: ReturnType<typeof getOrLowerArea>['examples'][number], a: NonNullable<ReturnType<ProgramEnv['areas']['get']>>, p: ProgramEnv) => boolean,
+  usesSchemaFn: (
+    ex: ReturnType<typeof getOrLowerArea>['examples'][number],
+    a: NonNullable<ReturnType<ProgramEnv['areas']['get']>>,
+    p: ProgramEnv,
+    fallback?: ProgramEnv,
+    targetFilter?: string,
+  ) => boolean,
+  targetFilter?: string,
 ): boolean {
-  if (entry.target.kind === 'binds') return true;
-  if (entry.target.kind !== 'spec') return false;
+  if (entry.target.kind !== 'binds' && entry.target.kind !== 'spec') return false;
   const headArea = headProgram.areas.get(entry.area);
   if (headArea === undefined) return false;
   const headIr = getOrLowerArea(headArea, headProgram);
   const headIrEx = headIr.examples.find((e) => e.name === entry.exampleName);
-  if (headIrEx === undefined) return false;
-  return exampleUsesExternalBindsFn(headIrEx, headIr, headProgram) || usesSchemaFn(headIrEx, headArea, headProgram);
+  if (headIrEx === undefined) return entry.target.kind === 'binds';
+  const usesFn = targetFilter !== undefined
+    ? exampleUsesExternalBindsFnForTarget(headIrEx, headIr, headProgram, targetFilter)
+    : exampleUsesExternalBindsFn(headIrEx, headIr, headProgram);
+  return usesFn || usesSchemaFn(headIrEx, headArea, headProgram, undefined, targetFilter);
 }
 
 /**
@@ -61,19 +72,32 @@ export async function verifyBindsReproEntries(params: {
   } = params;
   const hasBindsOrSpec = contract.repro.some((r) => r.target.kind === 'binds' || r.target.kind === 'spec');
   if (!hasBindsOrSpec) return [];
-  if (isPythonTargetId(config.project.target)) {
-    const { verifyPythonReproEntries } = await import('./task-repro-python.ts');
-    return verifyPythonReproEntries({ ...params, mode: 'binds' });
-  }
-
   const { exampleUsesBoundSchema, loadBoundExternalFns, resolveTsTargetConfig, validateExampleBoundSchemas } = await import('../targets/ts/index.ts');
   void resolveTsTargetConfig(config);
-  const entries = contract.repro.filter((r) => isBindsReproCandidate(r, headProgram, exampleUsesBoundSchema));
-  if (entries.length === 0) return [];
-
+  const wsTargets = resolveWorkspaceTargets(config);
+  const wsHasPy = wsTargets.some((t) => isPythonTargetId(t));
+  const wsHasTs = wsTargets.some((t) => !isPythonTargetId(t));
   const diags: Diagnostic[] = [];
+  const pyEntries: ReproEntry[] = [];
+  const tsEntries: ReproEntry[] = [];
+  for (const r of contract.repro) {
+    if (r.target.kind !== 'binds' && r.target.kind !== 'spec') continue;
+    const forPy = wsHasPy && isBindsReproCandidate(r, headProgram, exampleUsesBoundSchema, 'python');
+    const forTs = wsHasTs && isBindsReproCandidate(r, headProgram, exampleUsesBoundSchema, 'typescript');
+    if (r.target.kind === 'binds' && !forPy && !forTs) {
+      diags.push(makeDiagnostic('E703', taskFile, r.target.span, `Repro example ${r.area}::"${r.exampleName}" specifies "on binds" but neither calls external "binds fn" nor references a "binds schema" type; use "on spec" or "on adapter(...)" instead.`, { area: r.area }));
+    } else {
+      if (forPy) pyEntries.push(r);
+      if (forTs) tsEntries.push(r);
+    }
+  }
+  if (pyEntries.length > 0) {
+    const { verifyPythonReproEntries } = await import('./task-repro-python.ts');
+    diags.push(...(await verifyPythonReproEntries({ ...params, mode: 'binds', onlyEntries: pyEntries })));
+  }
+  if (tsEntries.length === 0) return diags;
 
-  for (const entry of entries) {
+  for (const entry of tsEntries) {
     const headArea = headProgram.areas.get(entry.area);
     const exAst = headArea?.spec.decls.find(
       (d): d is ExampleDecl => d.kind === 'ExampleDecl' && d.name.value === entry.exampleName,
@@ -100,8 +124,8 @@ export async function verifyBindsReproEntries(params: {
       continue;
     }
 
-    const usesExtFn = exampleUsesExternalBindsFn(headIrEx, headIr, headProgram);
-    const usesBoundSchema = exampleUsesBoundSchema(headIrEx, headArea, headProgram);
+    const usesExtFn = exampleUsesExternalBindsFnForTarget(headIrEx, headIr, headProgram, 'typescript');
+    const usesBoundSchema = exampleUsesBoundSchema(headIrEx, headArea, headProgram, undefined, 'typescript');
     if (entry.target.kind === 'binds' && !usesExtFn && !usesBoundSchema) {
       diags.push(
         makeDiagnostic(
@@ -221,7 +245,7 @@ export async function verifyBindsReproEntries(params: {
     try {
       const baseExDiags: Diagnostic[] = [];
       let baseCallExt: typeof headCallExt = undefined;
-      if (exampleUsesExternalBindsFn(baseIrEx, baseIr, baseProg)) {
+      if (exampleUsesExternalBindsFnForTarget(baseIrEx, baseIr, baseProg, 'typescript')) {
         const baseLoadDiags: Diagnostic[] = [];
         const baseLoaded = await loadBoundExternalFns(
           { area: baseArea, program: baseProg, config, workspaceRoot: wt.baseWorkspaceRoot },
@@ -246,7 +270,7 @@ export async function verifyBindsReproEntries(params: {
       if (
         baselineErr === undefined &&
         basePassed &&
-        (usesBoundSchema || exampleUsesBoundSchema(baseIrEx, baseArea, baseProg, headProgram))
+        (usesBoundSchema || exampleUsesBoundSchema(baseIrEx, baseArea, baseProg, headProgram, 'typescript'))
       ) {
         const baseSchemaRes = await validateExampleBoundSchemas({
           irEx: baseIrEx,

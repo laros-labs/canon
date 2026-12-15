@@ -6,10 +6,10 @@ Use the Canon CLI to check specifications, generate oracles, and run tests confi
 
 | Command | Options and behavior |
 | --- | --- |
-| `canon check [files...]` | Checks types, coverage, examples, and configured target boundaries and bindings. Options are `--json` and `--draft`. |
+| `canon check [files...]` | Checks types, coverage, examples, configured target boundaries, clones, and bindings. Options are `--json`, `--draft`, `--target <id>`, `--ratchet`, `--ratchet-update`, and `--ratchet-file <path>`. |
 | `canon fmt [files...]` | Formats specs or, with `--check`, reports files that need formatting. Pass a task contract explicitly to format it. |
-| `canon codegen [files...]` | Writes generated artifacts. Options are `--out-dir <dir>`, `--target <id>`, `--emitter <module>`, `--list-targets`, and `--draft`. Repeat `--target` or pass comma-separated IDs. Repeat `--emitter` for multiple modules. Built-in IDs are `ts` and `python`. |
-| `canon test [files...]` | Runs generated oracles and bound implementations. Options are `--json`, `--draft`, `--area <name>`, `--adapter <id>`, `--all`, `--runs <n>`, `--seed <n>`, `--concurrency`, and `--replay-witnesses <dir>`. |
+| `canon codegen [files...]` | Writes generated artifacts. Options are `--out-dir <dir>`, `--target <id>`, `--emitter <module>`, `--list-targets`, and `--draft`. Repeat `--target` or pass comma-separated IDs. Built-in IDs are `ts`, `python`, `ts-app`, and `python-app`. |
+| `canon test [files...]` | Runs generated oracles and bound implementations. Options are `--json`, `--draft`, `--target <id>`, `--area <name>`, `--adapter <id>`, `--all`, `--runs <n>`, `--seed <n>`, `--concurrency`, and `--replay-witnesses <dir>`. |
 | `canon diff [base_ref]` | Compares the checked working tree against a Git ref, defaulting to `origin/main`. Use `--json` for structured output and `--strict` to enforce configured governance. |
 | `canon task <command>` | Creates or verifies a [task contract](./task-contracts.md). |
 | `canon hook pre-tool` | Evaluates tool-call JSON from standard input. Options are `--decision <id>` and `--format <claude\|antigravity>`. See the [hook setup guide](../TASK_WORKFLOW.md#install-the-hook). |
@@ -66,6 +66,7 @@ Set `project.target = "python"` for Python and optionally configure `[targets.py
 | --- | --- |
 | `[codec]` | Workspace defaults for [wire conversion](./wire-codecs.md). |
 | `[code_areas]` | Maps names used by `imports code` to lists of owned paths. |
-| `[boundaries]` | `siblings_isolated` lists directories whose siblings are isolated. `only_in` pairs package patterns with allowed folders. `banned_calls` pairs folders with disallowed call patterns. |
-| `[hygiene]` | `max_code_lines`, `max_test_lines`, `test_patterns`, `min_clone_nodes`, and `clone_allowlist` configure file and duplicate implementation checks. |
+| `[boundaries]` | `siblings_isolated`, `only_in`, `banned_calls`, `no_cycles` (`E516` circular import check), and `barrel` (`E517` area entrypoint check). |
+| `[hygiene]` | `max_code_lines`, `max_test_lines`, `max_spec_lines`, `max_adapter_lines`, `test_patterns`, `min_clone_nodes`, `min_canon_clone_nodes`, `near_clone_pct`, `clone_allowlist`, and `ratchet_file` (pair with `canon check --ratchet` / `--ratchet-update`; `canon check --ratchet` fails closed with exit code `2` if the ratchet baseline file does not yet exist — initialize it with `--ratchet-update`). |
+| `[hook]` | `spec_lock_mode` (`"deny"` \| `"ask"`, default `"deny"`). Set `"ask"` (or pass `--spec-lock-mode ask`) so protected spec, manifest, and task-scope locks trigger an in-chat confirmation prompt (`force_ask` in Antigravity, `permissionDecision: "ask"` in Claude Code) while `--no-verify` and malformed payloads always hard-deny. |
 | `[governance]` | `enabled`, `require_decisions`, `verify_cmd`, and `max_hook_output_lines` configure [decision checks and hook output](./task-contracts.md#decision-governance). |

@@ -70,6 +70,7 @@ In Claude Code format, blocked calls write the explanation to stderr (truncated 
 - **Active task tamper lock**: While `.canon/task.canon` exists, `.canon/task.canon`, `*.task.canon`, `canon.toml`, and `*.known.json` cannot be self-modified by the agent unless `CANON_TASK_UNLOCK=1` is explicitly set.
 - **Heredoc-aware shell inspection**: Shell heredocs are parsed so read-only commands containing comparison operators like `>=` or spec text pass cleanly, while shell redirections (`cat <<'EOF' > specs/a.canon`) and interpreter write heredocs targeting protected paths are blocked as a guardrail against accidental or lazy agent edits.
 - **Hook bypass attempts**: `git commit --no-verify`, `-n`, `HUSKY=0`, and `git -c core.hooksPath=...` are always blocked.
+- **Interactive in-chat unlock (`[hook] spec_lock_mode = "ask"`)**: Set `spec_lock_mode = "ask"` under `[hook]` in `canon.toml` (or pass `--spec-lock-mode ask`) to prompt for one-click in-chat confirmation (`force_ask` in Antigravity, `permissionDecision: "ask"` in Claude Code) on spec/manifest/task-scope locks instead of hard-denying; `--no-verify` bypasses and malformed inputs remain hard-denied.
 
 ## Scaffold a contract
 

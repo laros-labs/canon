@@ -118,7 +118,7 @@ export const BUILTIN_TYPE_NAMES: ReadonlySet<string> = new Set([
 export const BUILTIN_FUNCTION_NAMES: ReadonlySet<string> = new Set([
   'bottom', 'top', 'join', 'meet', 'join_of', 'meet_of',
   'min', 'max', 'min_of', 'max_of',
-  'closure', 'closure_inclusive',
+  'closure', 'closure_inclusive', 'terminal', 'join_over',
   'size', 'count', 'is_empty', 'union_all', 'disjoint', 'subset_of', 'to_set', 'to_list', 'sum',
   'len', 'first', 'last', 'nth', 'slice', 'flatten', 'contains', 'starts_with', 'ends_with',
   'concat', 'concat_str', 'trim', 'lower_ascii', 'upper_ascii',

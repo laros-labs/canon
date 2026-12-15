@@ -7,7 +7,7 @@ import {
 } from '../../core/config-codec.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
 import { matchesOwnedPathPattern, toPosixPath } from '../../core/paths.ts';
-import type { TargetAnalysisContext } from '../../core/target.ts';
+import { clauseMatchesTarget, type TargetAnalysisContext } from '../../core/target.ts';
 import { spanFromTsNode, unwrapTsExpr, type TsTargetWorkspace } from './ts-program.ts';
 
 interface OwnedEnumEntry {
@@ -30,7 +30,9 @@ function buildOwnedEnums(
     for (const enumName of area.ownsEnums) {
       const t = area.types.get(enumName);
       if (t !== undefined && t.semType.kind === 'enum') {
-        const schemaClause = area.header.clauses.find((c) => c.kind === 'binds_schema' && c.target.name.name === enumName);
+        const schemaClause = area.header.clauses.find(
+          (c) => c.kind === 'binds_schema' && c.target.name.name === enumName && clauseMatchesTarget(c.forTarget?.name, 'typescript'),
+        );
         const schemaCodec = parseAstCodecOpts(extractRawCodecOpts(schemaClause));
         const codecOpts = mergeCodecOptions(config.codec, areaCodec, schemaCodec);
         ownedEnums.push({

@@ -38,6 +38,7 @@ export interface PreToolHookOptions {
   readonly decisionUnlock?: string;
   readonly maxHookOutputLines?: number;
   readonly taskContext?: TaskHookContext;
+  readonly ratchetFile?: string;
 }
 
 export interface PreToolHookResult {
@@ -112,11 +113,22 @@ export function isProtectedSpecPath(
   pathStr: string,
   specsDir = 'specs',
   workspaceRoot?: string,
+  ratchetFile?: string,
 ): boolean {
   const norm = normalizePosix(pathStr);
   if (norm.length === 0) return false;
   const rootNorm = normalizeRootPrefix(workspaceRoot);
   let lower = norm.toLowerCase();
+  const cleanDir = normalizeCleanSpecsDir(specsDir, rootNorm);
+  const cleanRatchet = ratchetFile !== undefined && ratchetFile.length > 0 ? normalizeCleanSpecsDir(ratchetFile, rootNorm) : undefined;
+  if (isAbsolutePosixOrDrive(lower)) {
+    if (cleanDir.length > 0 && cleanDir !== '.' && isAbsolutePosixOrDrive(cleanDir) && (lower === cleanDir || lower.startsWith(`${cleanDir}/`))) {
+      return true;
+    }
+    if (cleanRatchet !== undefined && isAbsolutePosixOrDrive(cleanRatchet) && lower === cleanRatchet) {
+      return true;
+    }
+  }
   if (rootNorm !== undefined && isAbsolutePosixOrDrive(lower)) {
     if (lower !== rootNorm && !lower.startsWith(`${rootNorm}/`)) {
       return false;
@@ -125,9 +137,9 @@ export function isProtectedSpecPath(
   }
   if (lower.length === 0) return false;
 
-  const cleanDir = normalizeCleanSpecsDir(specsDir, rootNorm);
   if (lower === 'canon.toml') return true;
-  if (lower.endsWith('.canon') || lower.endsWith('.known.json')) return true;
+  if (lower.endsWith('.canon') || lower.endsWith('.known.json') || lower.endsWith('.ratchet.json') || lower === 'hygiene-ratchet.json' || lower.endsWith('/hygiene-ratchet.json')) return true;
+  if (cleanRatchet !== undefined && lower === cleanRatchet) return true;
   if (cleanDir.length > 0 && cleanDir !== '.') {
     if (lower === cleanDir || lower.startsWith(`${cleanDir}/`)) {
       return true;
@@ -140,8 +152,9 @@ function isFindPathTargetingProtected(
   rawPath: string,
   specsDir: string,
   workspaceRoot?: string,
+  ratchetFile?: string,
 ): boolean {
-  if (isProtectedSpecPath(rawPath, specsDir, workspaceRoot)) return true;
+  if (isProtectedSpecPath(rawPath, specsDir, workspaceRoot, ratchetFile)) return true;
   let norm = normalizePosix(rawPath).toLowerCase();
   if (norm === '.' || norm === '/') return true;
 
@@ -155,7 +168,12 @@ function isFindPathTargetingProtected(
   if (norm === '' || norm === '.') return true;
 
   const cleanDir = normalizeCleanSpecsDir(specsDir, rootNorm);
-  return cleanDir.length > 0 && cleanDir !== '.' && cleanDir.startsWith(`${norm}/`);
+  if (cleanDir.length > 0 && cleanDir !== '.' && cleanDir.startsWith(`${norm}/`)) return true;
+  if (ratchetFile !== undefined && ratchetFile.length > 0) {
+    const cleanRatchet = normalizeCleanSpecsDir(ratchetFile, rootNorm);
+    if (cleanRatchet.length > 0 && cleanRatchet !== '.' && (cleanRatchet === norm || cleanRatchet.startsWith(`${norm}/`))) return true;
+  }
+  return false;
 }
 
 /** Collect all file path targets from an edit/write/patch tool input payload. */
@@ -214,16 +232,16 @@ export function evaluatePreToolHook(
       ? canonicalize(workspaceRoot)
       : undefined;
   const canonSpecsDir = canonRoot !== undefined ? canonicalize!(specsDir, workspaceRoot) : undefined;
-
+  const canonRatchet = canonRoot !== undefined && options?.ratchetFile ? canonicalize!(options.ratchetFile, workspaceRoot) : options?.ratchetFile;
   const matchesProtectedPath = (
     path: string,
-    test: (path: string, specsDir: string, workspaceRoot?: string) => boolean,
+    test: (path: string, specsDir: string, workspaceRoot?: string, ratchetFile?: string) => boolean,
   ): boolean => {
-    if (test(path, specsDir, workspaceRoot)) return true;
+    if (test(path, specsDir, workspaceRoot, options?.ratchetFile)) return true;
     if (canonRoot === undefined) return false;
     const stripped = stripOuterQuotes(path);
     if (stripped.length === 0) return false;
-    return test(canonicalize!(stripped), canonSpecsDir!, canonRoot);
+    return test(canonicalize!(stripped, workspaceRoot), canonSpecsDir!, canonRoot, canonRatchet);
   };
 
   let parsed: unknown;
@@ -331,6 +349,7 @@ export function evaluatePreToolHook(
       const protectedHit = findBashProtectedWriteTarget(command, {
         isProtected: (t) => matchesProtectedPath(t, isProtectedSpecPath),
         isFindTargetProtected: (p) => matchesProtectedPath(p, isFindPathTargetingProtected),
+        ratchetFile: options?.ratchetFile,
       });
       if (protectedHit !== null) {
         return {
@@ -349,23 +368,10 @@ export function evaluatePreToolHook(
   return { allow: true };
 }
 
-/** Middle-truncate hook output when it exceeds `maxLines`. */
-export function truncateHookOutput(
-  text: string,
-  maxLines: number,
-): { readonly text: string; readonly truncated: boolean; readonly omittedLines: number } {
-  if (maxLines < 2) return { text, truncated: false, omittedLines: 0 };
-  const lines = text.split('\n');
-  if (lines.length <= maxLines) {
-    return { text, truncated: false, omittedLines: 0 };
-  }
-  const headCount = Math.ceil(maxLines / 2);
-  const tailCount = Math.floor(maxLines / 2);
-  const omitted = lines.length - headCount - tailCount;
-  const kept = [
-    ...lines.slice(0, headCount),
-    `... [${omitted} lines truncated by canon hook (max_hook_output_lines=${maxLines})] ...`,
-    ...lines.slice(lines.length - tailCount),
-  ];
-  return { text: kept.join('\n'), truncated: true, omittedLines: omitted };
-}
+export {
+  resolveHookWireResponse,
+  truncateHookOutput,
+  type HookHostFormat,
+  type HookWireResponse,
+  type HookWireVerdict,
+} from './hook-response.ts';

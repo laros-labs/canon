@@ -6,7 +6,7 @@ import type { IrArea } from '../../../core/ir/types.ts';
 import { getAreaAssumes } from '../../../core/runtime/assumes.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import {
-  clonePyCtx, pyCompareFnExprForType, pyIdent, pyTypeKey,
+  clonePyCtx, pyCompareFnExprForType, pyFieldForType, pyIdent, pyTypeKey,
   type PyCompileContext, type PyLocalHandleInfo,
 } from './context.ts';
 import { compilePyExpr } from './expr.ts';
@@ -72,7 +72,7 @@ export function typeToPyDesc(t: SemType, ctx: PyCompileContext, recKeys = new Se
       if (key !== undefined && t.isRec && recKeys.has(key)) return `('rec', ${JSON.stringify(key)})`;
       const nr = key !== undefined && t.isRec ? new Set([...recKeys, key]) : recKeys;
       const ctor = t.name !== undefined ? (ctx.pyNameByKey.get(key!) ?? pyIdent(t.name)) : 'None';
-      const d = `('record', ${ctor}, ${pyTupleLit([...t.fields.entries()].map(([fn, ft]) => `(${JSON.stringify(fn)}, ${typeToPyDesc(ft, ctx, nr)})`))})`;
+      const d = `('record', ${ctor}, ${pyTupleLit([...t.fields.entries()].map(([fn, ft]) => `(${JSON.stringify(pyFieldForType(fn, t))}, ${typeToPyDesc(ft, ctx, nr)})`))})`;
       return key !== undefined && t.isRec ? `('rec_def', ${JSON.stringify(key)}, ${t.maxDepth ?? 4}, ${d})` : d;
     }
     case 'union': {
@@ -115,8 +115,8 @@ export function emitPyWorldSamplers(
     const ac = clonePyCtx(baseCtx, { ctxVar: '_ac' });
     lines.push('def _check_assumes(state: AreaOracleState) -> bool:', '    _ac = EvalCtx(state=state)', ...getAreaAssumes(irArea, baseCtx.area, baseCtx.program).map((a) => `    if not (${compilePyExpr(a.expr, ac)}): return False`), '    return True');
   }
-  const atomSpecs = localAtoms.filter((a) => a.sem.fields.size > 0).map((a) => `(${JSON.stringify(a.name)}, ${a.pyName}_Fields, ${pyTupleLit([...a.sem.fields.entries()].map(([fn, ft]) => `(${JSON.stringify(fn)}, ${typeToPyDesc(ft, baseCtx)})`))})`);
-  const entSpecs = localEntities.map((e) => `(${JSON.stringify(e.name)}, ${e.pyName}_Fields, ${pyTupleLit([...e.sem.fields.entries()].map(([fn, fi]) => `(${JSON.stringify(fn)}, ${typeToPyDesc(fi.type, baseCtx)})`))})`);
+  const atomSpecs = localAtoms.filter((a) => a.sem.fields.size > 0).map((a) => `(${JSON.stringify(a.name)}, ${a.pyName}_Fields, ${pyTupleLit([...a.sem.fields.entries()].map(([fn, ft]) => `(${JSON.stringify(pyFieldForType(fn, a.sem))}, ${typeToPyDesc(ft, baseCtx)})`))})`);
+  const entSpecs = localEntities.map((e) => `(${JSON.stringify(e.name)}, ${e.pyName}_Fields, ${pyTupleLit([...e.sem.fields.entries()].map(([fn, fi]) => `(${JSON.stringify(pyFieldForType(fn, e.sem))}, ${typeToPyDesc(fi.type, baseCtx)})`))})`);
   const stSpecs = irArea.stateFields.map((sf) => `(${JSON.stringify(sf.name)}, ${typeToPyDesc(sf.type, baseCtx)})`);
 
   const wfLines: string[] = ['def _check_world_wf(cand: AreaOracleState) -> bool:'];
@@ -128,7 +128,7 @@ export function emitPyWorldSamplers(
   }
   for (const e of localEntities) {
     const rfs = [...e.sem.fields.entries()].filter(([, fi]) => hasRefinement(fi.type))
-      .map(([fn, fi]) => compilePyRefinementExpr(`_row.${fn}`, fi.type, `${e.name}.${fn}`, baseCtx)).filter((x): x is string => x !== null);
+      .map(([fn, fi]) => compilePyRefinementExpr(`_row.${pyFieldForType(fn, e.sem)}`, fi.type, `${e.name}.${fn}`, baseCtx)).filter((x): x is string => x !== null);
     if (rfs.length > 0) {
       wfLines.push(`    for _row in cand.entities[${JSON.stringify(e.name)}].values():`);
       for (const rc of rfs) wfLines.push(`        try: ${rc}\n        except SpecRefinementError: return False`);

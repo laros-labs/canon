@@ -1,8 +1,10 @@
 import { resolve } from 'node:path';
 import {
+  canonicalTargetId,
   checkProgram,
+  clauseMatchesTarget,
   formatDiagnosticsJson,
-  replayCanonicalTrace,
+  resolveWorkspaceTargets,
   type Diagnostic,
   type WitnessFileInput,
 } from '../core/index.ts';
@@ -14,9 +16,9 @@ import {
   parseCliWithNodeUtil,
   subcommandUsage,
 } from './args.ts';
-import { emitWorkspaceBindsBarrel } from './binds-barrel.ts';
 import { runTargetAnalysisChecks } from './cmd-check.ts';
 import { withWorkspaceLockSlot } from './lockdir-node.ts';
+import { executeTsAreasTestRun, parseTargetListFlag } from './target-select.ts';
 import { executePythonAreasTestRun } from './test-python.ts';
 import { loadAndSelectTestSpecs } from './test-selection.ts';
 import { collectWitnessFiles, validateLoadedWitnesses } from './witness-loader.ts';
@@ -57,6 +59,7 @@ export async function runTest(
     draft: { type: 'boolean' },
     area: { type: 'string', multiple: true },
     adapter: { type: 'string', multiple: true },
+    target: { type: 'string', multiple: true },
     all: { type: 'boolean' },
     runs: { type: 'string' },
     seed: { type: 'string' },
@@ -64,6 +67,17 @@ export async function runTest(
     'replay-witnesses': { type: 'string' },
   });
   if (parsed === null) return 2;
+
+  const cliTargets = parseTargetListFlag(parsed.values.target, 'test');
+  if (cliTargets === null) return 2;
+  const activeTargets = resolveWorkspaceTargets(cfgRes.config, cliTargets);
+  for (const t of activeTargets) {
+    const clean = t.trim().toLowerCase();
+    if (!isPythonTargetId(clean) && clean !== 'typescript' && clean !== 'ts' && clean !== 'ts-oracle') {
+      console.error(`canon test: Unknown target plugin "${t}". Available target(s): typescript, python`);
+      return 2;
+    }
+  }
 
   const json = parsed.values.json === true;
   const draft = parsed.values.draft === true;
@@ -145,6 +159,7 @@ export async function runTest(
   }
 
   const { contents, parsedSpecs, activeAreaNames, isNarrowed } = sel;
+  const specContents = new Map(contents);
   const allDiags: Diagnostic[] = [...sel.parseDiags];
 
   const checkRes = checkProgram(parsedSpecs, {
@@ -162,6 +177,7 @@ export async function runTest(
     config: cfgRes.config,
     workspaceRoot: cfgRes.workspaceRoot,
     contents,
+    targets: cliTargets,
   });
   if (!targetRes.ok) {
     console.error(`canon test: ${targetRes.error}`);
@@ -190,7 +206,9 @@ export async function runTest(
     const knownAdapterIds = new Set<string>();
     for (const area of checkRes.program.areaOrder) {
       for (const c of area.header.clauses) {
-        if (c.kind === 'binds_adapter') knownAdapterIds.add(c.name.name);
+        if (c.kind === 'binds_adapter' && activeTargets.some((t) => clauseMatchesTarget(c.forTarget?.name, t))) {
+          knownAdapterIds.add(c.name.name);
+        }
       }
     }
     for (const reqId of selectedAdapters) {
@@ -223,9 +241,30 @@ export async function runTest(
       cfgRes.workspaceRoot,
       cfgRes.config.verification.max_parallel_slots,
       async () => {
-        if (isPythonTargetId(cfgRes.config.project.target)) {
-          totalRuns += await executePythonAreasTestRun({
+        for (const targetId of activeTargets) {
+          if (canonicalTargetId(targetId) === 'python') {
+            totalRuns += await executePythonAreasTestRun({
+              program: checkRes.program,
+              activeAreaNames,
+              config: cfgRes.config,
+              workspaceRoot: cfgRes.workspaceRoot,
+              outGenDir,
+              selectedAdapters,
+              ...(cliRuns !== undefined ? { cliRuns } : {}),
+              ...(cliSeed !== undefined ? { cliSeed } : {}),
+              ...(draft ? { draft: true } : {}),
+              ...(concurrency ? { concurrency: true } : {}),
+              witnesses,
+              allDiags,
+              crashes,
+              onResolvedW411: stripResolvedAreaW411,
+              onTelemetry: (t) => { totalConcurrencyTrials += t.concurrencyTrials; },
+            });
+            continue;
+          }
+          totalRuns += await executeTsAreasTestRun({
             program: checkRes.program,
+            contents: specContents,
             activeAreaNames,
             config: cfgRes.config,
             workspaceRoot: cfgRes.workspaceRoot,
@@ -235,135 +274,14 @@ export async function runTest(
             ...(cliSeed !== undefined ? { cliSeed } : {}),
             ...(draft ? { draft: true } : {}),
             ...(concurrency ? { concurrency: true } : {}),
+            strictImportsOnly: cfgRes.hasConfigFile && !usedExplicitFiles && !isNarrowed,
             witnesses,
+            hooks,
             allDiags,
             crashes,
             onResolvedW411: stripResolvedAreaW411,
             onTelemetry: (t) => { totalConcurrencyTrials += t.concurrencyTrials; },
           });
-          return;
-        }
-        emitWorkspaceBindsBarrel(checkRes.program, outGenDir, cfgRes.workspaceRoot);
-        const { shouldUseTsSubprocessWorker, executeTsAreasInSubprocess } = await import('../targets/ts/ts-exec.ts');
-        if (hooks === undefined && shouldUseTsSubprocessWorker(cfgRes.config)) {
-          const specFiles = [...contents.entries()].map(([file, content]) => ({ file, content }));
-          const subRes = executeTsAreasInSubprocess({
-            specFiles,
-            config: cfgRes.config,
-            workspaceRoot: cfgRes.workspaceRoot,
-            outGenDir,
-            activeAreaNames: [...activeAreaNames],
-            selectedAdapters,
-            ...(cliRuns !== undefined ? { cliRuns } : {}),
-            ...(cliSeed !== undefined ? { cliSeed } : {}),
-            ...(draft ? { draft: true } : {}),
-            ...(concurrency ? { concurrency: true } : {}),
-            strictImportsOnly: cfgRes.hasConfigFile && !usedExplicitFiles && !isNarrowed,
-            witnesses,
-          });
-          for (const [areaName, resolved] of Object.entries(subRes.resolvedW411ByArea)) {
-            stripResolvedAreaW411(areaName, resolved);
-          }
-          allDiags.push(...subRes.diagnostics);
-          crashes.push(...subRes.crashes);
-          totalRuns += subRes.testsRun;
-          totalConcurrencyTrials += subRes.concurrencyTrials;
-          return;
-        }
-        const { resolveTsTargetConfig } = await import('../targets/ts/plugin.ts');
-        const tsConfigPath = resolveTsTargetConfig(cfgRes.config).tsconfig;
-        const { loadAreaBoundAdapters, writeAndLoadAreaOracle } = await import('../targets/ts/oracle-loader.ts');
-        const { runAdapterModelTests } = await import('../targets/ts/test-runner.ts');
-        const { runAreaLawTests } = await import('../targets/ts/law-runners.ts');
-        const { runTwinAdapterTests } = await import('../targets/ts/twin-runner.ts');
-        const { runConcurrencyTests } = await import('../targets/ts/concurrency-runner.ts');
-        const runAreaLaws = hooks?.runAreaLaws ?? runAreaLawTests;
-        const runTwinAdapters = hooks?.runTwinAdapters ?? runTwinAdapterTests;
-        const runConcurrency = hooks?.runConcurrency ?? runConcurrencyTests;
-
-        const boundModuleCache = new Map<string, Record<string, unknown>>();
-        for (const area of checkRes.program.areaOrder) {
-          if (!activeAreaNames.has(area.areaName)) continue;
-          const { oraclePath, oracle } = await writeAndLoadAreaOracle(
-            area,
-            checkRes.program,
-            outGenDir,
-            cfgRes.workspaceRoot,
-            tsConfigPath,
-          );
-          const loadedAdapters = await loadAreaBoundAdapters(
-            area,
-            cfgRes.workspaceRoot,
-            tsConfigPath,
-            selectedAdapters,
-            boundModuleCache,
-            { config: cfgRes.config, program: checkRes.program },
-          );
-          allDiags.push(...loadedAdapters.diagnostics);
-
-          const areaCtx: AreaRunnerContext = {
-            area,
-            program: checkRes.program,
-            config: cfgRes.config,
-            workspaceRoot: cfgRes.workspaceRoot,
-            oracle,
-            oraclePath,
-            ...(cliRuns !== undefined ? { cliRuns } : {}),
-            ...(cliSeed !== undefined ? { cliSeed } : {}),
-            ...(draft ? { draft: true } : {}),
-            ...(selectedAdapters.length > 0 ? { selectedAdapterIds: selectedAdapters } : {}),
-            boundAdapters: loadedAdapters.adapters,
-            boundModuleCache,
-          };
-
-          for (const w of witnesses) {
-            if (w.trace.area !== area.areaName) continue;
-            const repOracle = await replayCanonicalTrace({ trace: w.trace, filePath: w.path, area, oracle });
-            allDiags.push(...repOracle.diagnostics);
-            for (const b of loadedAdapters.adapters) {
-              const repAdapter = await replayCanonicalTrace({
-                trace: w.trace,
-                filePath: w.path,
-                area,
-                oracle,
-                adapter: b.adapter,
-              });
-              allDiags.push(...repAdapter.diagnostics);
-            }
-          }
-
-          const lawRes = await runAreaLaws(areaCtx);
-          if (lawRes.resolvedW411Examples !== undefined && lawRes.resolvedW411Examples.length > 0) {
-            stripResolvedAreaW411(area.areaName, lawRes.resolvedW411Examples);
-          }
-          allDiags.push(...lawRes.diagnostics);
-          crashes.push(...lawRes.crashes);
-          totalRuns += lawRes.testsRun;
-
-          for (const bound of loadedAdapters.adapters) {
-            const modelRes = await runAdapterModelTests(areaCtx, bound);
-            allDiags.push(...modelRes.diagnostics);
-            crashes.push(...modelRes.crashes);
-            totalRuns += modelRes.testsRun;
-
-            if (concurrency) {
-              const concRes = await runConcurrency(areaCtx, bound);
-              allDiags.push(...concRes.diagnostics);
-              crashes.push(...concRes.crashes);
-              totalRuns += concRes.testsRun;
-              totalConcurrencyTrials += concRes.concurrencyTrials ?? concRes.testsRun;
-            }
-          }
-
-          if (loadedAdapters.adapters.length >= 2) {
-            const primary = loadedAdapters.adapters[0]!;
-            for (let i = 1; i < loadedAdapters.adapters.length; i++) {
-              const twinRes = await runTwinAdapters(areaCtx, primary, loadedAdapters.adapters[i]!);
-              allDiags.push(...twinRes.diagnostics);
-              crashes.push(...twinRes.crashes);
-              totalRuns += twinRes.testsRun;
-            }
-          }
         }
       },
     );

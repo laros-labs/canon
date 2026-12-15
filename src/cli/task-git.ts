@@ -2,8 +2,10 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, symlinkSyn
 import { dirname, join, relative, resolve } from 'node:path';
 import {
   buildCanonicalTraceFromExample,
+  clauseMatchesTarget,
   makeDiagnostic,
   replayCanonicalTrace,
+  resolveWorkspaceTargets,
   type CanonConfig,
   type ChangedSourceFile,
   type Diagnostic,
@@ -108,11 +110,15 @@ export function collectTaskGitSnapshot(
       headSpecs.push({ path: p, content: readFileSync(abs, 'utf8') });
     }
   }
-  const changedRes = readChangedTargetFiles(workspaceRoot, baseSha, config.project.gen_dir, config.project.target);
-  if (!changedRes.ok) {
-    return { ok: false, error: `Failed to read baseline source files at "${baseSha}": ${changedRes.error}` };
+  const changedByPath = new Map<string, ChangedSourceFile>();
+  for (const targetId of resolveWorkspaceTargets(config)) {
+    const changedRes = readChangedTargetFiles(workspaceRoot, baseSha, config.project.gen_dir, targetId);
+    if (!changedRes.ok) {
+      return { ok: false, error: `Failed to read baseline source files at "${baseSha}": ${changedRes.error}` };
+    }
+    for (const f of changedRes.files) changedByPath.set(f.path, f);
   }
-  const changedTargetFiles = changedRes.files;
+  const changedTargetFiles = [...changedByPath.values()];
 
   return {
     ok: true,
@@ -182,36 +188,47 @@ export async function verifyAdapterReproEntries(params: {
   const { contract, headProgram, baseProgram, baseDiagnostics, config, workspaceRoot, repoRoot, baseSha, taskFile, draft } = params;
   const adapterEntries = contract.repro.filter((r) => r.target.kind === 'adapter');
   if (adapterEntries.length === 0) return [];
-  if (isPythonTargetId(config.project.target)) {
-    const { verifyPythonReproEntries } = await import('./task-repro-python.ts');
-    return verifyPythonReproEntries({ ...params, mode: 'adapter' });
+  const wsTargets = resolveWorkspaceTargets(config);
+  const wsHasPy = wsTargets.some((t) => isPythonTargetId(t));
+  const wsHasTs = wsTargets.some((t) => !isPythonTargetId(t));
+  const hasBoundAdapter = (areaName: string, id: string, tgt: string) =>
+    headProgram.areas.get(areaName)?.header.clauses.some(
+      (c) => c.kind === 'binds_adapter' && c.name.name === id && clauseMatchesTarget(c.forTarget?.name, tgt),
+    ) === true;
+  const diags: Diagnostic[] = [];
+  const pyEntries = [];
+  const tsEntries = [];
+  for (const entry of adapterEntries) {
+    if (entry.target.kind !== 'adapter') continue;
+    const headArea = headProgram.areas.get(entry.area);
+    const exAst = headArea?.spec.decls.find((d) => d.kind === 'ExampleDecl' && d.name.value === entry.exampleName);
+    const id = entry.target.adapterId;
+    const forPy = wsHasPy && hasBoundAdapter(entry.area, id, 'python');
+    const forTs = wsHasTs && hasBoundAdapter(entry.area, id, 'typescript');
+    if (headArea === undefined || exAst === undefined) {
+      diags.push(makeDiagnostic('E703', taskFile, entry.span, `Repro example ${entry.area}::"${entry.exampleName}" not found in HEAD.`, { area: entry.area }));
+    } else if (!forPy && !forTs) {
+      diags.push(makeDiagnostic('E708', headArea.file, exAst.span, `HEAD adapter "${id}" not bound in area "${entry.area}".`, { area: entry.area }));
+    } else {
+      if (forPy) pyEntries.push(entry);
+      if (forTs) tsEntries.push(entry);
+    }
   }
+  if (pyEntries.length > 0) {
+    const { verifyPythonReproEntries } = await import('./task-repro-python.ts');
+    diags.push(...(await verifyPythonReproEntries({ ...params, mode: 'adapter', onlyEntries: pyEntries })));
+  }
+  if (tsEntries.length === 0) return diags;
 
   const { loadAreaBoundAdapters, resolveTsTargetConfig, writeAndLoadAreaOracle } = await import('../targets/ts/index.ts');
   const tsConfigPath = resolveTsTargetConfig(config).tsconfig;
-  const diags: Diagnostic[] = [];
   const outGenDir = resolve(workspaceRoot, config.project.gen_dir);
 
-  for (const entry of adapterEntries) {
+  for (const entry of tsEntries) {
     if (entry.target.kind !== 'adapter') continue;
     const adapterId = entry.target.adapterId;
-    const headArea = headProgram.areas.get(entry.area);
-    const irArea = headArea !== undefined ? headProgram.areas.get(entry.area) : undefined;
-    const exAst = headArea?.spec.decls.find(
-      (d) => d.kind === 'ExampleDecl' && d.name.value === entry.exampleName,
-    );
-    if (headArea === undefined || irArea === undefined || exAst === undefined) {
-      diags.push(
-        makeDiagnostic(
-          'E703',
-          taskFile,
-          entry.span,
-          `Repro example ${entry.area}::"${entry.exampleName}" not found in HEAD.`,
-          { area: entry.area },
-        ),
-      );
-      continue;
-    }
+    const headArea = headProgram.areas.get(entry.area)!;
+    const exAst = headArea.spec.decls.find((d) => d.kind === 'ExampleDecl' && d.name.value === entry.exampleName)!;
 
     const lowerMod = await import('../core/ir/lower.ts');
     const headIrArea = lowerMod.getOrLowerArea(headArea, headProgram);
@@ -316,7 +333,7 @@ export async function verifyAdapterReproEntries(params: {
       }
       continue;
     }
-    if (!baseArea.header.clauses.some((c) => c.kind === 'binds_adapter' && c.name.name === adapterId)) {
+    if (!baseArea.header.clauses.some((c) => c.kind === 'binds_adapter' && c.name.name === adapterId && clauseMatchesTarget(c.forTarget?.name, 'typescript'))) {
       continue;
     }
     const baseAdapters = await loadAreaBoundAdapters(

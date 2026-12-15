@@ -111,7 +111,9 @@ Before `--concurrency` runs overlapping action pairs, Canon calls `hydrate` on a
 
 ## Configure wire codecs
 
-Use [wire codecs](./reference/wire-codecs.md) to map field names, optional values, integers, and tagged unions to the implementation's representation. See [bound law input products](./reference/state-and-laws.md#bound-law-input-products) to keep generated test domains compact.
+Use [wire codecs](./reference/wire-codecs.md) to map field names, optional values, integers, and tagged unions to the implementation's representation. In mixed TypeScript/Python repositories, suffix `binds fn`, `binds schema`, or `binds adapter` with `for typescript` or `for python` and select targets via `[project].targets` or `--target <id>`. See [bound law input products](./reference/state-and-laws.md#bound-law-input-products) to keep generated test domains compact.
+
+To consume strict boundary validators, pure decision functions, and immutable state transitions directly in application code without `fast-check` or `hypothesis` dependencies, run `canon codegen --target ts-app` or `canon codegen --target python-app`.
 
 ## Replay counterexamples
 

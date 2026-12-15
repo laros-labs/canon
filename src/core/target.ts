@@ -99,6 +99,70 @@ export function isCanonTargetPlugin(value: unknown): value is CanonTargetPlugin 
 /**
  * Registry of {@link CanonTargetPlugin} implementations keyed by id and alias.
  */
+export function canonicalTargetId(raw: string): string {
+  const clean = raw.trim().toLowerCase();
+  if (
+    clean === 'ts' ||
+    clean === 'typescript' ||
+    clean === 'ts-oracle' ||
+    clean === 'ts-app' ||
+    clean === 'ts-contract' ||
+    clean === 'ts-contracts' ||
+    clean === 'typescript-app'
+  ) {
+    return 'typescript';
+  }
+  if (
+    clean === 'py' ||
+    clean === 'python' ||
+    clean === 'py-oracle' ||
+    clean === 'python-app' ||
+    clean === 'py-app' ||
+    clean === 'py-contract' ||
+    clean === 'py-contracts'
+  ) {
+    return 'python';
+  }
+  return clean;
+}
+
+/** Returns `true` when `raw` matches any known built-in Canon target/emitter alias. */
+export function isKnownTargetAlias(raw: string): boolean {
+  const canon = canonicalTargetId(raw);
+  return canon === 'typescript' || canon === 'python';
+}
+
+/** Returns `true` when a `binds ...` clause's optional `for <target>` applies to `activeTarget`. */
+export function clauseMatchesTarget(
+  clauseTarget: string | undefined,
+  activeTarget: string,
+): boolean {
+  if (clauseTarget === undefined) return true;
+  return canonicalTargetId(clauseTarget) === canonicalTargetId(activeTarget);
+}
+
+/** Resolves ordered deduplicated workspace targets from `--target` overrides or `canon.toml`. */
+export function resolveWorkspaceTargets(
+  config: CanonConfig,
+  overrideTargets?: readonly string[],
+): readonly string[] {
+  const raw =
+    overrideTargets !== undefined && overrideTargets.length > 0
+      ? overrideTargets
+      : config.project.targets !== undefined && config.project.targets.length > 0
+        ? config.project.targets
+        : [config.project.target];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const t of raw) {
+    const canon = canonicalTargetId(t);
+    if (seen.has(canon)) continue;
+    seen.add(canon);
+    out.push(t);
+  }
+  return out.length > 0 ? out : [config.project.target];
+}
+
 export class TargetRegistry {
   private readonly inner = new AliasRegistry<CanonTargetPlugin>({
     kindLabel: 'Target',

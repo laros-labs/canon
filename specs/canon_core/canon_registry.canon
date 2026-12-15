@@ -1,0 +1,190 @@
+canon 0.8
+
+area canon_registry
+  imports only canon_core
+  binds fn live_emitted_path_ok(path: String) -> Bool = "../../tests/dogfood-adapters/core-binds.ts"::liveEmittedPathOk
+  binds adapter emitter_registry = "../../tests/dogfood-adapters/core-adapters.ts"::emitterRegistryAdapter
+  binds adapter target_registry = "../../tests/dogfood-adapters/core-adapters.ts"::targetRegistryAdapter
+
+enum EmitterError = id_conflicts_with_alias | already_registered | alias_taken_by_other
+
+enum HandleVerifyOutcome = handles_ok | mismatch_e509
+
+atom TargetName bound 3
+
+entity RegisteredEmitter bound 3 {
+  static target_id: TargetName
+  var aliases: Set<TargetName>
+}
+
+rule emitted_path_ok(path: String, segments: List<String>, has_drive_prefix: Bool) -> Bool
+  because "Generated artifacts must name files under the output directory using relative POSIX paths."
+  = not has_drive_prefix and not contains(path, "\\") and not contains(path, "\u{0}") and len(segments) > 0 and (all(segment in segments: segment != "" and segment != "." and segment != ".."))
+
+rule emitted_paths_unique(paths: List<String>) -> Bool
+  because "An emission request rejects collisions across output files and targets before the CLI writes artifacts."
+  = all(path in paths: len([entry for entry in paths where entry == path]) == 1)
+
+rule is_registered_id(name: TargetName) -> Bool
+  because "Checks whether an emitter target identifier is currently registered."
+  = exists(e in instances(RegisteredEmitter): e.target_id == name)
+
+rule is_registered_alias(name: TargetName) -> Bool
+  because "Checks whether a target alias is currently mapped by any registered emitter."
+  = exists(e in instances(RegisteredEmitter): name in e.aliases)
+
+query lookup_registered_target(name: TargetName) -> Option<RegisteredEmitter>
+  because "Resolves an emitter entity matching either primary ID or registered alias without mutating registry state."
+{
+  return first([e for e in instances(RegisteredEmitter) where e.target_id == name or name in e.aliases])
+}
+
+grid handle_create_verdict(is_refused: Bool, has_creates: Bool, exact_queue_match: Bool) -> HandleVerifyOutcome
+  because "Post-step handle verification rejects any created() calls on refused outcomes and mismatched creation queues with E509."
+{
+  | is_refused | has_creates | exact_queue_match | => verdict       |
+  | true       | true        | _                 | => mismatch_e509 |
+  | true       | false       | _                 | => handles_ok    |
+  | false      | _           | false             | => mismatch_e509 |
+  | false      | _           | true              | => handles_ok    |
+}
+
+grid imported_entity_handle_verdict(explicitly_bound: Bool, real_id_collides: Bool) -> HandleVerifyOutcome
+  because "Untouched reads imported entity handles auto-bind cleanly to default handles without throwing E509 unless an explicit binding collides."
+{
+  | explicitly_bound | real_id_collides | => verdict       |
+  | false            | _                | => handles_ok    |
+  | true             | false            | => handles_ok    |
+  | true             | true             | => mismatch_e509 |
+}
+
+check check_alias_conflicts(self_id: TargetName, effective_aliases: Set<TargetName>) ! EmitterError
+  because "Rejects overrides or updates whose effective aliases overlap another registered emitter's ID or alias set."
+{
+  refuse when exists(other in instances(RegisteredEmitter): other.target_id != self_id and (other.target_id in effective_aliases or not is_empty(other.aliases inter effective_aliases))) => alias_taken_by_other
+}
+
+effect assign_emitter_aliases(existing: RegisteredEmitter, effective_aliases: Set<TargetName>)
+  because "Commits a collision-free alias set onto a registered emitter entity."
+{
+  existing.aliases := effective_aliases
+}
+
+@registry_op action register_emitter(id: TargetName, aliases: Set<TargetName>) -> RegisteredEmitter ! EmitterError
+  because "Registers the target and its distinct aliases together after checking every name for collisions."
+{
+  let effective_aliases = aliases diff {id}
+  let entry = create RegisteredEmitter {
+    target_id: id,
+    aliases: effective_aliases,
+  }
+  refuse when exists(e in instances(RegisteredEmitter): e != entry and id in e.aliases) => id_conflicts_with_alias
+  refuse when exists(e in instances(RegisteredEmitter): e != entry and e.target_id == id) => already_registered
+  check check_alias_conflicts(id, effective_aliases)
+  return entry
+}
+
+@registry_op action override_emitter(existing: RegisteredEmitter, aliases: Set<TargetName>) ! EmitterError
+  because "Replacing an existing emitter retains its ID and replaces its entire alias set after checking every alias for collisions."
+{
+  let effective_aliases = aliases diff {existing.target_id}
+  check check_alias_conflicts(existing.target_id, effective_aliases)
+  effect assign_emitter_aliases(existing, effective_aliases)
+}
+
+invariant unique_emitter_ids
+  because "No two live emitters in a registry share the same target identifier."
+{
+  all(a in instances(RegisteredEmitter): all(b in instances(RegisteredEmitter): a != b implies a.target_id != b.target_id))
+}
+
+invariant disjoint_ids_and_aliases
+  because "Registered target IDs and effective aliases never collide across or within emitters."
+{
+  all(a in instances(RegisteredEmitter): all(b in instances(RegisteredEmitter): b.target_id not in a.aliases and (a != b implies is_empty(a.aliases inter b.aliases))))
+}
+
+law emitter_ids_stay_registered [reachable]
+  because "An accepted or refused registry step preserves the identities of existing emitters."
+{
+  for any step, e: RegisteredEmitter:
+    @stays_live: next(live(e)) and @id_stable: next(e.target_id) == e.target_id
+}
+
+law refused_registration_preserves_registry [reachable]
+  because "Refusals discard tentative allocations and preserve all existing IDs and aliases."
+{
+  for any step -> res:
+    is_err(res) implies @registry_unchanged: unchanged_all
+}
+
+law registry_ops_bound_ok [reachable on @registry_op]
+  because "Registry operations never allocate past the bounded emitter pool."
+{
+  for any step:
+    size(instances(RegisteredEmitter)) <= 3
+}
+
+law registry_lookup_agreement [any]
+  because "Any two registry states with identical ID and alias membership agree on whether a registered target exists."
+{
+  for any s1, s2: state, t: TargetName:
+    (at(s1, is_registered_id(t)) == at(s2, is_registered_id(t)) and at(s1, is_registered_alias(t)) == at(s2, is_registered_alias(t))) implies (at(s1, exists(e in instances(RegisteredEmitter): e.target_id == t or t in e.aliases)) == at(s2, exists(e in instances(RegisteredEmitter): e.target_id == t or t in e.aliases)))
+}
+
+law live_emitted_path_validation [pure]
+  because "Live emitter path validation agrees with emitted_path_ok."
+{
+  live_emitted_path_ok("gen/core.ts") == emitted_path_ok("gen/core.ts", ["gen", "core.ts"], false) and live_emitted_path_ok("gen/../core.ts") == emitted_path_ok("gen/../core.ts", ["gen", "..", "core.ts"], false) and live_emitted_path_ok("/core.ts") == emitted_path_ok("/core.ts", ["", "core.ts"], false) and live_emitted_path_ok("gen//core.ts") == emitted_path_ok("gen//core.ts", ["gen", "", "core.ts"], false) and live_emitted_path_ok("gen\\core.ts") == emitted_path_ok("gen\\core.ts", ["gen\\core.ts"], false) and live_emitted_path_ok("C:/core.ts") == emitted_path_ok("C:/core.ts", ["C:", "core.ts"], true) and live_emitted_path_ok("") == emitted_path_ok("", [], false)
+}
+
+example "register_emitter rejects id colliding with existing alias and override replaces safely"
+  because "Override drops obsolete aliases and releases their names for new emitters."
+{
+  given id_ts: TargetName
+  given alias_ts: TargetName
+  given alt_alias: TargetName
+  step ok(reg1) = register_emitter(id_ts, {id_ts, alias_ts, alt_alias})
+  step err(reason) = register_emitter(alias_ts, {})
+  expect reason == id_conflicts_with_alias
+  step ok(done) = override_emitter(reg1, {alt_alias})
+  expect reg1.aliases == {alt_alias}
+  step ok(reg2) = register_emitter(alias_ts, {})
+  expect reg2.target_id == alias_ts
+  expect is_registered_id(alias_ts)
+  expect not is_registered_alias(alias_ts)
+}
+
+example "a full emitter pool still reports duplicate registrations"
+  because "Domain refusal takes precedence over bounded capacity and leaves every registration live."
+{
+  given first_target: TargetName
+  given second_target: TargetName
+  given third_target: TargetName
+  step ok(a) = register_emitter(first_target, {})
+  step ok(b) = register_emitter(second_target, {})
+  step ok(c) = register_emitter(third_target, {})
+  step err(reason) = register_emitter(first_target, {})
+  expect reason == already_registered
+  expect instances(RegisteredEmitter) == {a, b, c}
+}
+
+example "emitted paths and handles reject mismatches"
+  because "Emitter paths must be relative POSIX paths without duplicates, and create queues match E509."
+{
+  expect emitted_path_ok("gen/core.ts", ["gen", "core.ts"], false)
+  expect not emitted_path_ok("gen/../core.ts", ["gen", "..", "core.ts"], false)
+  expect not emitted_paths_unique(["gen/core.ts", "gen/core.ts"])
+  expect handle_create_verdict(true, true, true) == mismatch_e509
+  expect handle_create_verdict(true, false, false) == handles_ok
+  expect handle_create_verdict(false, true, true) == handles_ok
+}
+
+example "untouched imported entity handles auto-bind cleanly without E509"
+  because "Adapters reading dependency areas only need handles.bind for handles they explicitly customize."
+{
+  expect imported_entity_handle_verdict(false, false) == handles_ok
+  expect imported_entity_handle_verdict(false, true) == handles_ok
+  expect imported_entity_handle_verdict(true, false) == handles_ok
+  expect imported_entity_handle_verdict(true, true) == mismatch_e509
+}

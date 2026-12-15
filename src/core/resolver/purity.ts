@@ -5,6 +5,7 @@ import { addDiag, lookupCallable, type AreaEnv, type CallableEntry, type Program
 import { checkExpr, checkOutcome, checkPattern, makeBaseContext, narrowCondition, synthExpr } from '../expr.ts';
 import { callableEntitiesAllowedInArea } from './cross-area.ts';
 import { withTypeParams } from './generics.ts';
+import { canonicalTargetId } from '../target.ts';
 import { topoSortDag } from './topo.ts';
 
 function localCallableName(qname: QualifiedName, area: AreaEnv): string | null {
@@ -196,15 +197,20 @@ export function checkAreaRulesAndPurity(area: AreaEnv, program: ProgramEnv, diag
     entry.purity = readsState ? 'state_reader' : 'pure';
   }
 
-  const seenBareBindFns = new Set<string>();
+  const bareBindKeys = new Set<string>();
+  const bareBindNames = new Set<string>();
   for (const clause of area.header.clauses) {
     if (clause.kind !== 'binds_fn' || clause.sig !== undefined) continue;
     const fnName = clause.name.name;
-    if (seenBareBindFns.has(fnName)) {
+    const tKey = clause.forTarget !== undefined ? canonicalTargetId(clause.forTarget.name) : '*';
+    const seenKey = `${fnName}::${tKey}`;
+    const starKey = `${fnName}::*`;
+    if (bareBindKeys.has(seenKey) || bareBindKeys.has(starKey) || (tKey === '*' && bareBindNames.has(fnName))) {
       addDiag(diags, 'E202', area.file, clause.name.span, `Duplicate "binds fn" declaration for "${fnName}".`, { area: area.areaName });
       continue;
     }
-    seenBareBindFns.add(fnName);
+    bareBindKeys.add(seenKey);
+    bareBindNames.add(fnName);
     const target = area.callables.get(fnName);
     if (target === undefined) {
       addDiag(diags, 'E201', area.file, clause.name.span, `"binds fn ${fnName}" does not match any rule or grid in area "${area.areaName}".`, { area: area.areaName });

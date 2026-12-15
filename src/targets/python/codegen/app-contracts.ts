@@ -1,0 +1,291 @@
+import { pascalAreaName, type AppCodecMeta, codecForType } from '../../../core/app-codec.ts';
+import { needsBoxedOption } from '../../../core/ir/canonical.ts';
+import { resolveFieldOptionMode } from '../../../core/config-codec.ts';
+import type { IrAction, IrQuery } from '../../../core/ir/types.ts';
+import { unwrapType } from '../../../core/types.ts';
+import { allocateUniquePyIdents, type PyCompileContext } from './context.ts';
+import { compilePyDecodeValueExpr, pyWireIdent, resolveWireFieldName, wireTypePy } from './app-codec.ts';
+
+/** Emits stdlib-only Python runtime decode helpers shared by generated contracts. */
+export function emitPyCodecPrimitives(lines: string[]): void {
+  lines.push(
+    '_MISSING = object()',
+    'def _jp(b: str, s: str) -> str: return f"{b}.{s}" if b else s',
+    'def _jpi(b: str, i: int) -> str: return f"{b}[{i}]"',
+    'def _d_obj(raw: Any, path: str, errs: list[DecodeError]) -> dict[str, Any] | None:',
+    '    if not isinstance(raw, dict):',
+    '        errs.append(DecodeError(path, "Expected object/dict"))',
+    '        return None',
+    '    return raw',
+    'def _d_unit(raw: Any, path: str, errs: list[DecodeError]) -> None:',
+    '    if raw is not None and raw is not _MISSING: errs.append(DecodeError(path, "Expected None"))',
+    '    return None',
+    'def _d_bool(raw: Any, path: str, errs: list[DecodeError]) -> bool:',
+    '    if not isinstance(raw, bool): errs.append(DecodeError(path, "Expected bool")); return False',
+    '    return raw',
+    'def _d_int(raw: Any, path: str, errs: list[DecodeError]) -> int:',
+    '    if isinstance(raw, bool) or not isinstance(raw, int): errs.append(DecodeError(path, "Expected int (not bool or float)")); return 0',
+    '    return raw',
+    'def _d_str(raw: Any, path: str, errs: list[DecodeError]) -> str:',
+    '    if not isinstance(raw, str): errs.append(DecodeError(path, "Expected str")); return ""',
+    '    return raw',
+    'def _d_handle(raw: Any, path: str, errs: list[DecodeError]) -> str:',
+    '    if not isinstance(raw, str) or len(raw) == 0: errs.append(DecodeError(path, "Expected non-empty entity handle str")); return ""',
+    '    return raw',
+    'def _d_bytes(raw: Any, path: str, errs: list[DecodeError]) -> bytes:',
+    '    if isinstance(raw, (bytes, bytearray)): return bytes(raw)',
+    '    errs.append(DecodeError(path, "Expected bytes")); return b""',
+    'def _d_ts_str(raw: Any, path: str, errs: list[DecodeError]) -> str:',
+    '    if not isinstance(raw, str) or re.fullmatch(r"-?\\d+", raw) is None:',
+    '        errs.append(DecodeError(path, "Expected integer timestamp str")); return "0"',
+    '    return raw',
+    'def _d_ts_bytes(raw: Any, path: str, errs: list[DecodeError]) -> bytes:',
+    '    if not isinstance(raw, (bytes, bytearray)): errs.append(DecodeError(path, "Expected bytes timestamp")); return b"0"',
+    '    b = bytes(raw)',
+    '    try:',
+    '        s = b.decode("utf-8")',
+    '        if re.fullmatch(r"-?\\d+", s) is None: errs.append(DecodeError(path, "Expected integer timestamp bytes"))',
+    '    except UnicodeDecodeError:',
+    '        errs.append(DecodeError(path, "Expected UTF-8 integer timestamp bytes"))',
+    '    return b',
+    'def _d_ref_int(raw: Any, path: str, errs: list[DecodeError], min_v: int, max_v: int) -> int:',
+    '    v = _d_int(raw, path, errs)',
+    '    if not isinstance(raw, bool) and isinstance(raw, int) and (v < min_v or v > max_v):',
+    '        errs.append(DecodeError(path, f"Integer {v} out of bounds [{min_v}, {max_v}]"))',
+    '    return v',
+    'def _d_ref_str(raw: Any, path: str, errs: list[DecodeError], min_l: int, max_l: int, pattern: str | None) -> str:',
+    '    s = _d_str(raw, path, errs)',
+    '    if not isinstance(raw, str): return s',
+    '    if len(s) < min_l or len(s) > max_l: errs.append(DecodeError(path, f"String length {len(s)} out of bounds [{min_l}, {max_l}]"))',
+    '    if pattern is not None and re.fullmatch(pattern, s) is None: errs.append(DecodeError(path, "String failed alphabet constraint"))',
+    '    return s',
+    'def _d_enum(raw: Any, path: str, errs: list[DecodeError], map_to: dict[str, str], mems: list[str], label: str) -> str:',
+    '    if not isinstance(raw, str) or raw not in map_to: errs.append(DecodeError(path, f"Expected {label} ({mems})")); return mems[0] if mems else ""',
+    '    return raw',
+    'def _d_opt(raw: Any, path: str, errs: list[DecodeError], mode: str, dec: Callable[[Any, str], Any]) -> Any:',
+    '    if raw is _MISSING:',
+    '        if mode == "null": errs.append(DecodeError(path, "Missing field for option=\'null\'"))',
+    '        return None',
+    '    if raw is None:',
+    '        if mode in ("omit", "undefined"): errs.append(DecodeError(path, f"Expected omitted field for option={mode!r} (got None)"))',
+    '        return None',
+    '    return dec(raw, path)',
+    'def _d_box_opt(raw: Any, path: str, errs: list[DecodeError], dec: Callable[[Any, str], Any]) -> dict[str, Any]:',
+    '    obj = _d_obj(raw, path, errs)',
+    '    if obj is None: return {"tag": "none"}',
+    '    tag = obj.get("tag")',
+    '    if tag == "none": return {"tag": "none"}',
+    '    if tag == "some" and "value" in obj: return {"tag": "some", "value": dec(obj["value"], _jp(path, "value"))}',
+    '    errs.append(DecodeError(_jp(path, "tag"), "Expected boxed option {tag: none|some, value}"))',
+    '    return {"tag": "none"}',
+    'def _d_rec_fields(raw: Any, path: str, errs: list[DecodeError], specs: tuple[tuple[str, Callable[[Any, str], Any], bool], ...]) -> dict[str, Any]:',
+    '    obj = _d_obj(raw, path, errs)',
+    '    if obj is None: return {}',
+    '    _out: dict[str, Any] = {}',
+    '    for wk, fn, omit_none in specs:',
+    '        _v = fn(obj.get(wk, _MISSING), _jp(path, wk))',
+    '        if not (omit_none and _v is None): _out[wk] = _v',
+    '    return _out',
+    'def _d_res(raw: Any, path: str, errs: list[DecodeError], dec_ok: Callable[[Any, str], Any], dec_err: Callable[[Any, str], Any]) -> CanonResult[Any, Any]:',
+    '    if isinstance(raw, CanonResult):',
+    '        if not isinstance(raw.ok, bool): errs.append(DecodeError(_jp(path, "ok"), "Expected bool ok flag")); return err(None)',
+    '        return ok(dec_ok(raw.value, _jp(path, "value"))) if raw.ok else err(dec_err(raw.value, _jp(path, "value")))',
+    '    obj = _d_obj(raw, path, errs)',
+    '    if obj is None or not isinstance(obj.get("ok"), bool):',
+    '        if obj is not None: errs.append(DecodeError(_jp(path, "ok"), "Expected bool ok flag"))',
+    '        return err(None)',
+    '    return ok(dec_ok(obj.get("value", _MISSING), _jp(path, "value"))) if obj["ok"] else err(dec_err(obj.get("value", _MISSING), _jp(path, "value")))',
+    'def _d_arr(raw: Any, path: str, errs: list[DecodeError], min_l: int, max_l: int | None, dec: Callable[[Any, str], Any]) -> list[Any]:',
+    '    if not isinstance(raw, (list, tuple)): errs.append(DecodeError(path, "Expected list/tuple")); return []',
+    '    if len(raw) < min_l or (max_l is not None and len(raw) > max_l): errs.append(DecodeError(path, f"Sequence length {len(raw)} out of bounds"))',
+    '    return [dec(el, _jpi(path, i)) for i, el in enumerate(raw)]',
+    'def _d_tup_seq(raw: Any, path: str, errs: list[DecodeError], length: int) -> list[Any]:',
+    '    if not isinstance(raw, (list, tuple)) or len(raw) != length: errs.append(DecodeError(path, f"Expected sequence of length {length}")); return []',
+    '    return list(raw)',
+    'def _d_tup(raw: Any, path: str, errs: list[DecodeError], decs: tuple[Callable[[Any, str], Any], ...]) -> tuple[Any, ...]:',
+    '    arr = _d_tup_seq(raw, path, errs, len(decs))',
+    '    return tuple(fn(arr[i], path) for i, fn in enumerate(decs)) if len(arr) == len(decs) else ()',
+    'def _d_map(raw: Any, path: str, errs: list[DecodeError], dec_k: Callable[[Any, str], Any], dec_v: Callable[[Any, str], Any]) -> list[tuple[Any, Any]]:',
+    '    if isinstance(raw, dict):',
+    '        return [(dec_k(k, _jpi(_jpi(path, i), 0)), dec_v(v, _jpi(_jpi(path, i), 1))) for i, (k, v) in enumerate(raw.items())]',
+    '    if not isinstance(raw, (list, tuple)): errs.append(DecodeError(path, "Expected list of [key, value] pairs or dict")); return []',
+    '    out: list[tuple[Any, Any]] = []',
+    '    for i, pair in enumerate(raw):',
+    '        ep = _jpi(path, i)',
+    '        if not isinstance(pair, (list, tuple)) or len(pair) != 2: errs.append(DecodeError(ep, "Expected [key, value] pair"))',
+    '        else: out.append((dec_k(pair[0], _jpi(ep, 0)), dec_v(pair[1], _jpi(ep, 1))))',
+    '    return out',
+    '',
+  );
+}
+
+/** Emits Python `ActionInput`, `ActionOutcome`, `QueryInput`, `QueryOutcome`, decoders, `Handlers(Protocol)`, and dispatcher. */
+export function emitPyAppContracts(
+  lines: string[],
+  areaName: string,
+  actions: readonly IrAction[],
+  queries: readonly IrQuery[],
+  wireCtx: PyCompileContext,
+  meta: AppCodecMeta,
+): void {
+  const areaPascal = pascalAreaName(areaName);
+  const areaStem = areaName.replace(/[^A-Za-z0-9_]/g, '_');
+
+  lines.push(
+    '@dataclass(frozen=True)',
+    'class ActionInput:',
+    '    action: str',
+    '    args: dict[str, Any]',
+    '',
+    '@dataclass(frozen=True)',
+    'class ActionOutcome:',
+    '    action: str',
+    '    result: Any',
+    '',
+    '@dataclass(frozen=True)',
+    'class QueryInput:',
+    '    query: str',
+    '    args: dict[str, Any]',
+    '',
+    '@dataclass(frozen=True)',
+    'class QueryOutcome:',
+    '    query: str',
+    '    result: Any',
+    '',
+  );
+
+  emitPyEnvelopeDecoder(
+    lines,
+    'decode_action_input',
+    'ActionInput',
+    'action',
+    actions.map((a) => ({ name: a.name, params: a.params })),
+    wireCtx,
+    meta,
+  );
+  emitPyEnvelopeDecoder(
+    lines,
+    'decode_query_input',
+    'QueryInput',
+    'query',
+    queries.map((q) => ({ name: q.name, params: q.params })),
+    wireCtx,
+    meta,
+  );
+
+  lines.push(`class ${areaPascal}Handlers(Protocol):`);
+  const actionMethods = allocateUniquePyIdents(actions.map((a) => a.name));
+  if (actions.length === 0) {
+    lines.push('    pass');
+  } else {
+    actions.forEach((act, actIdx) => {
+      const mName = actionMethods[actIdx]!;
+      const wireKeys = act.params.map((p) => resolveWireFieldName(p.name, meta.areaCodec));
+      const pyParamNames = allocateUniquePyIdents(wireKeys, new Set(['self']));
+      const params = [
+        'self',
+        ...pyParamNames.map((name, idx) =>
+          `${name}: ${wireTypePy(act.params[idx]!.type, wireCtx, codecForType(act.params[idx]!.type, meta))}`),
+      ];
+      const retAnn = act.errorType.kind !== 'never'
+        ? `CanonResult[${wireTypePy(act.returnType, wireCtx, codecForType(act.returnType, meta))}, ${wireTypePy(act.errorType, wireCtx, codecForType(act.errorType, meta))}]`
+        : wireTypePy(act.returnType, wireCtx, codecForType(act.returnType, meta));
+      lines.push(`    def ${mName}(${params.join(', ')}) -> ${retAnn}: ...`);
+    });
+  }
+  lines.push('');
+  lines.push(`def dispatch_${areaStem}_action(handlers: ${areaPascal}Handlers, action_input: ActionInput) -> ActionOutcome:`);
+  if (actions.length === 0) {
+    lines.push("    raise ValueError('Area declares no actions')");
+  } else {
+    actions.forEach((act, actIdx) => {
+      const mName = actionMethods[actIdx]!;
+      const wireKeys = act.params.map((p) => resolveWireFieldName(p.name, meta.areaCodec));
+      const pyParamNames = allocateUniquePyIdents(wireKeys, new Set(['self']));
+      const kwArgs = wireKeys
+        .map((wk, idx) => `${pyParamNames[idx]}=action_input.args.get(${JSON.stringify(wk)})`)
+        .join(', ');
+      lines.push(`    if action_input.action == ${JSON.stringify(act.name)}: return ActionOutcome(${JSON.stringify(act.name)}, handlers.${mName}(${kwArgs}))`);
+    });
+    lines.push("    raise ValueError(f'Unknown action: {action_input.action}')");
+  }
+  lines.push('');
+}
+
+function emitPyEnvelopeDecoder(
+  lines: string[],
+  fnName: string,
+  clsName: 'ActionInput' | 'QueryInput',
+  tagKey: 'action' | 'query',
+  entries: readonly { readonly name: string; readonly params: IrAction['params'] }[],
+  wireCtx: PyCompileContext,
+  meta: AppCodecMeta,
+): void {
+  lines.push(`def ${fnName}(raw: Any) -> DecodeResult[${clsName}]:`);
+  if (entries.length === 0) {
+    lines.push(`    return DecodeErr((DecodeError('', ${JSON.stringify(`Area declares no ${tagKey}s`)}),))`);
+    lines.push('');
+    return;
+  }
+  lines.push(
+    '    errs: list[DecodeError] = []',
+    `    if isinstance(raw, ${clsName}):`,
+    `        tag = raw.${tagKey}; raw_args = raw.args`,
+    '    else:',
+    '        obj = _d_obj(raw, "", errs)',
+    '        if obj is None: return DecodeErr(tuple(errs))',
+    `        tag = obj.get(${JSON.stringify(tagKey)}, _MISSING); raw_args = obj.get("args", {})`,
+    `    if not isinstance(tag, str): return DecodeErr((DecodeError(${JSON.stringify(tagKey)}, ${JSON.stringify(`Expected ${tagKey} str`)}),))`,
+    '    args_obj = _d_obj(raw_args, "args", errs)',
+    '    if args_obj is None: return DecodeErr(tuple(errs))',
+  );
+  for (const item of entries) {
+    const decodedLines: string[] = [];
+    item.params.forEach((p, idx) => {
+      const wk = resolveWireFieldName(p.name, meta.areaCodec);
+      const rawExpr = `args_obj.get(${JSON.stringify(wk)}, _MISSING)`;
+      const pathExpr = JSON.stringify(`args.${wk}`);
+      const valueVar = `_av_${idx}`;
+      const po = codecForType(p.type, meta);
+      const unwrapped = unwrapType(p.type);
+      if (unwrapped.kind === 'option' && !needsBoxedOption(unwrapped.elem)) {
+        const fMode = resolveFieldOptionMode(p.name, wk, meta.areaCodec);
+        const elementDec = compilePyDecodeValueExpr(
+          '_rv',
+          unwrapped.elem,
+          '_rp',
+          'errs',
+          wireCtx,
+          meta,
+          codecForType(unwrapped.elem, meta, po),
+        );
+        decodedLines.push(
+          `        ${valueVar} = _d_opt(${rawExpr}, ${pathExpr}, errs, ${JSON.stringify(fMode)}, lambda _rv, _rp: ${elementDec})`,
+        );
+        if (fMode === 'omit') {
+          decodedLines.push(
+            `        omit_none_${idx} = True`,
+            `        if not (omit_none_${idx} and ${valueVar} is None):`,
+            `            decoded_args[${JSON.stringify(wk)}] = ${valueVar}`,
+          );
+        } else {
+          decodedLines.push(`        decoded_args[${JSON.stringify(wk)}] = ${valueVar}`);
+        }
+        return;
+      }
+      const decoded = compilePyDecodeValueExpr(rawExpr, p.type, pathExpr, 'errs', wireCtx, meta, po);
+      decodedLines.push(
+        `        ${valueVar} = ${decoded}`,
+        `        decoded_args[${JSON.stringify(wk)}] = ${valueVar}`,
+      );
+    });
+    lines.push(
+      `    if tag == ${JSON.stringify(item.name)}:`,
+      '        decoded_args: dict[str, Any] = {}',
+      ...decodedLines,
+      `        val = ${clsName}(${tagKey}=${JSON.stringify(item.name)}, args=decoded_args)`,
+      '        return DecodeOk(val) if len(errs) == 0 else DecodeErr(tuple(errs))',
+    );
+  }
+  lines.push(`    return DecodeErr((DecodeError(${JSON.stringify(tagKey)}, f"Unknown ${tagKey}: {tag}"),))`, '');
+}

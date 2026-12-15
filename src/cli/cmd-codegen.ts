@@ -7,6 +7,7 @@ import {
   emitProgram,
   isCanonEmitter,
   parse,
+  resolveWorkspaceTargets,
   type CheckedFileInput,
   type Diagnostic,
   type EmitterRegistry,
@@ -164,6 +165,7 @@ export function executeCodegen(
   parsed: ParsedCodegenArgs,
   registry: EmitterRegistry,
   loadedIds: readonly string[],
+  targetOptions?: Readonly<Record<string, Readonly<Record<string, unknown>>>>,
 ): number {
   if (parsed.listTargets) {
     for (const e of registry.list()) {
@@ -179,10 +181,11 @@ export function executeCodegen(
   const resolvedTargetIds: string[] = [];
   const seenResolvedIds = new Set<string>();
   for (const t of rawTargets) {
-    const found = registry.get(t);
+    const clean = t.trim();
+    const found = registry.get(clean) ?? registry.get(clean.toLowerCase());
     if (found === undefined) {
-      const available = registry.list().map((e) => e.id).join(', ');
-      console.error(`canon codegen: unknown target "${t}". Available target(s): ${available || '(none)'}`);
+      const available = [...new Set(['ts', 'python', 'ts-app', 'python-app', ...registry.list().map((e) => e.id)])].join(', ');
+      console.error(`canon codegen: unknown target "${t}". Available target(s): ${available}`);
       return 2;
     }
     if (!seenResolvedIds.has(found.id)) {
@@ -214,7 +217,11 @@ export function executeCodegen(
 
   let outputs;
   try {
-    outputs = emitProgram(checkRes.program, { registry, targets: resolvedTargetIds });
+    outputs = emitProgram(checkRes.program, {
+      registry,
+      targets: resolvedTargetIds,
+      ...(targetOptions !== undefined ? { targetOptions } : {}),
+    });
   } catch (err) {
     console.error(`canon codegen: ${err instanceof Error ? err.message : String(err)}`);
     return 1;
@@ -253,7 +260,8 @@ export async function runCodegen(args: readonly string[]): Promise<number> {
       ? cfgRes.config.project.gen_dir
       : resolve(cfgRes.workspaceRoot, cfgRes.config.project.gen_dir)
     : '.';
-  const defaultTarget = cfgRes.hasConfigFile ? cfgRes.config.project.target : 'ts';
+  const defaultTargets = cfgRes.hasConfigFile ? resolveWorkspaceTargets(cfgRes.config) : ['ts'];
+  const defaultTarget = defaultTargets[0] ?? 'ts';
 
   const parsed = parseCodegenArgs(
     cfgRes.restArgs,
@@ -276,18 +284,40 @@ export async function runCodegen(args: readonly string[]): Promise<number> {
       return 2;
     }
   }
-  const wantedTargets = parsed.targets.length > 0 ? parsed.targets : [parsed.defaultTarget];
+  const effectiveTargets =
+    parsed.targets.length > 0 ? parsed.targets : [...new Set([...defaultTargets, ...loadedIds])];
+  const effectiveParsed = { ...parsed, targets: effectiveTargets };
+  const wantedTargets = effectiveTargets;
+  const lowerTargets = wantedTargets.map((t) => t.trim().toLowerCase());
   const wantsTs =
     parsed.listTargets ||
-    wantedTargets.some((t) => t === 'ts' || t === 'typescript' || t === 'ts-oracle');
+    lowerTargets.some((t) => t === 'ts' || t === 'typescript' || t === 'ts-oracle');
   if (wantsTs && !registry.has('ts') && !registry.has('typescript') && !registry.has('ts-oracle')) {
     const { tsOracleEmitter } = await import('../targets/ts/emitter.ts');
     registry.register(tsOracleEmitter);
   }
-  const wantsPy = parsed.listTargets || wantedTargets.some((t) => isPythonTargetId(t));
+  const wantsPy = parsed.listTargets || lowerTargets.some((t) => isPythonTargetId(t));
   if (wantsPy && !registry.has('python') && !registry.has('py') && !registry.has('py-oracle')) {
     const { pythonOracleEmitter } = await import('../targets/python/emitter.ts');
     registry.register(pythonOracleEmitter);
   }
-  return executeCodegen(parsed, registry, loadedIds);
+  const wantsTsApp =
+    parsed.listTargets ||
+    lowerTargets.some((t) => ['ts-app', 'ts-contract', 'ts-contracts', 'typescript-app'].includes(t));
+  if (wantsTsApp && !registry.has('ts-app')) {
+    const { tsAppEmitter } = await import('../targets/ts/app-emitter.ts');
+    registry.register(tsAppEmitter);
+  }
+  const wantsPyApp =
+    parsed.listTargets ||
+    lowerTargets.some((t) => ['python-app', 'py-app', 'py-contract', 'py-contracts'].includes(t));
+  if (wantsPyApp && !registry.has('python-app')) {
+    const { pythonAppEmitter } = await import('../targets/python/app-emitter.ts');
+    registry.register(pythonAppEmitter);
+  }
+  const targetOptions = {
+    'ts-app': { codec: cfgRes.config.codec },
+    'python-app': { codec: cfgRes.config.codec },
+  };
+  return executeCodegen(effectiveParsed, registry, loadedIds, targetOptions);
 }

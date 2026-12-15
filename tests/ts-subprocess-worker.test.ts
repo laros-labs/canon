@@ -145,4 +145,73 @@ action tick() -> Int
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test('ts-worker exits promptly after writing result.json even when an adapter leaves open handles (bun and node)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'canon-ts-worker-hang-'));
+    try {
+      mkdirSync(join(dir, 'specs'), { recursive: true });
+      mkdirSync(join(dir, 'src'), { recursive: true });
+      writeFileSync(
+        join(dir, 'tsconfig.json'),
+        '{"compilerOptions":{"target":"ES2022","module":"ESNext","moduleResolution":"bundler","strict":true}}\n',
+        'utf8',
+      );
+      writeFileSync(
+        join(dir, 'src/open-handle.ts'),
+        `export const openHandleAdapter = {
+  name: 'open_handle',
+  async init() {
+    setInterval(() => {}, 60_000);
+    return { count: 0 };
+  },
+  async step(d: { count: number }) {
+    d.count += 1;
+    return { action: 'tick', result: d.count };
+  },
+  async project(d: { count: number }) {
+    return { entities: {}, state: { count: d.count } };
+  },
+};
+`,
+        'utf8',
+      );
+      writeFileSync(
+        join(dir, 'specs/hang.canon'),
+        `canon 0.8
+
+area hang
+  binds adapter open_handle = "../src/open-handle.ts"::openHandleAdapter
+
+state {
+  count: Int = 0
+}
+
+action tick() -> Int
+  because "Increments count."
+{
+  state.count := state.count + 1
+  return next(state.count)
+}
+`,
+        'utf8',
+      );
+
+      for (const runner of ['bun', 'node'] as const) {
+        writeFileSync(
+          join(dir, 'canon.toml'),
+          `[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n[targets.typescript]\ntest_runner = "${runner}"\n[verification]\nfc_runs = 5\nfc_max_steps = 4\n`,
+          'utf8',
+        );
+        const res = spawnSync(process.execPath, [BIN, 'test', '--json'], {
+          cwd: dir,
+          encoding: 'utf8',
+          timeout: 20_000,
+        });
+        expect(res.signal).toBeNull();
+        expect(res.status).toBe(0);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

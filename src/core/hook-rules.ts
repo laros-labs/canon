@@ -65,6 +65,7 @@ const FILE_MUTATOR_VERBS = new Set([
 export interface ProtectedTargetCheckers {
   readonly isProtected: (target: string) => boolean;
   readonly isFindTargetProtected: (rawPath: string) => boolean;
+  readonly ratchetFile?: string;
 }
 
 function isNoVerifyFlag(tok: string): boolean {
@@ -318,6 +319,15 @@ export function findBashProtectedWriteTarget(
 
     const inlineHit = findInlineRuntimeProtectedTarget(verb, bodies.length > 0 ? [...args, ...bodies] : args, checkers.isProtected, bodies.length > 0);
     if (inlineHit !== null) return inlineHit;
+
+    if (args.includes('--ratchet-update') && ['canon', 'bun', 'node', 'npx', 'bunx', 'pnpm', 'npm'].includes(verb)) {
+      const rfIdx = args.findIndex((a) => a === '--ratchet-file' || a.startsWith('--ratchet-file='));
+      const rfTarget = rfIdx >= 0
+        ? (args[rfIdx]!.includes('=') ? args[rfIdx]!.slice('--ratchet-file='.length) : (args[rfIdx + 1] ?? ''))
+        : (checkers.ratchetFile ?? '.canon/hygiene-ratchet.json');
+      if (rfTarget.length > 0 && checkers.isProtected(rfTarget)) return rfTarget;
+      continue;
+    }
 
     if (verb === 'git') {
       const gitParsed = parseGitCommandTokens(args);

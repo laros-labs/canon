@@ -305,6 +305,20 @@ export function findFreeOuterLocal(
       innerShadow.add(expr.item.name);
       return findFreeOuterLocal(expr.step, outerLocals, innerShadow);
     }
+    case 'terminal': {
+      const sh = findFreeOuterLocal(expr.start, outerLocals, shadowed);
+      if (sh !== null) return sh;
+      const innerShadow = new Set(shadowed);
+      innerShadow.add(expr.item.name);
+      return findFreeOuterLocal(expr.step, outerLocals, innerShadow);
+    }
+    case 'join_over': {
+      const ih = findFreeOuterLocal(expr.iter, outerLocals, shadowed);
+      if (ih !== null) return ih;
+      const innerShadow = new Set(shadowed);
+      innerShadow.add(expr.item.name);
+      return findFreeOuterLocal(expr.body, outerLocals, innerShadow);
+    }
     case 'quantified': {
       const ih = findFreeOuterLocal(expr.iter, outerLocals, shadowed);
       if (ih !== null) return ih;

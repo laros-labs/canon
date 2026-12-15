@@ -9,9 +9,10 @@ import { needsBoxedOption } from '../../core/ir/canonical.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
 import { irExprUsesTemporalOrStateRefs } from '../../core/ir/temporal.ts';
 import type { IrExampleStmt } from '../../core/ir/types.ts';
-import { exampleUsesExternalBindsFn } from '../../core/runtime/example-external.ts';
+import { exampleUsesExternalBindsFnForTarget } from '../../core/runtime/example-external.ts';
 import { verifyExamples } from '../../core/runtime/examples.ts';
 import type { WitnessFileInput } from '../../core/runtime/witness-replay.ts';
+import { clauseMatchesTarget } from '../../core/target.ts';
 import { unwrapType, type SemType } from '../../core/types.ts';
 import { pyIdent, pyModuleName } from './codegen/context.ts';
 import { resolvePythonTargetConfig, runPythonJson } from './py-exec.ts';
@@ -184,6 +185,7 @@ export async function runPythonAreaTests(params: {
     if (clause.kind === 'codec') {
       areaCodec = mergeCodecOptions(areaCodec, parseAstCodecOpts(extractRawCodecOpts(clause)));
     } else if (clause.kind === 'binds_schema') {
+      if (!clauseMatchesTarget(clause.forTarget?.name, 'python')) continue;
       const targetName = clause.target.name.name;
       if (onlySchemaNames !== undefined && !onlySchemaNames.includes(targetName)) continue;
       const targetArea = clause.target.area !== undefined ? (program.areas.get(clause.target.area.name) ?? area) : area;
@@ -197,6 +199,7 @@ export async function runPythonAreaTests(params: {
         ...(customWireSamples !== undefined ? { customWireSamples } : {}),
       });
     } else if (clause.kind === 'binds_fn') {
+      if (!clauseMatchesTarget(clause.forTarget?.name, 'python')) continue;
       const fnEntry = area.callables.get(clause.name.name);
       if (fnEntry?.kind !== 'binds_fn') continue;
       bindsFns.push({
@@ -207,6 +210,7 @@ export async function runPythonAreaTests(params: {
         span: clause.span, codec: parseAstCodecOpts(extractRawCodecOpts(clause)),
       });
     } else if (clause.kind === 'binds_adapter' && adapterClauseOverrideArea === undefined) {
+      if (!clauseMatchesTarget(clause.forTarget?.name, 'python')) continue;
       const adName = clause.name.name;
       if (selectedAdapterIds !== undefined && !selectedAdapterIds.includes(adName)) continue;
       adapters.push({ name: adName, modulePath: clause.endpoint.module.value, exportName: clause.endpoint.exportName.name, span: clause.span, specFile: area.file });
@@ -216,6 +220,7 @@ export async function runPythonAreaTests(params: {
   if (adapterClauseOverrideArea !== undefined) {
     for (const clause of adapterClauseOverrideArea.header.clauses) {
       if (clause.kind !== 'binds_adapter') continue;
+      if (!clauseMatchesTarget(clause.forTarget?.name, 'python')) continue;
       const adName = clause.name.name;
       if (selectedAdapterIds !== undefined && !selectedAdapterIds.includes(adName)) continue;
       adapters.push({ name: adName, modulePath: clause.endpoint.module.value, exportName: clause.endpoint.exportName.name, span: clause.span, specFile: adapterClauseOverrideArea.file });
@@ -224,6 +229,7 @@ export async function runPythonAreaTests(params: {
 
   if (extraSchemaClauses !== undefined) {
     for (const extra of extraSchemaClauses) {
+      if (!clauseMatchesTarget(extra.clause.forTarget?.name, 'python')) continue;
       const targetName = extra.clause.target.name.name;
       if (onlySchemaNames !== undefined && !onlySchemaNames.includes(targetName)) continue;
       const tArea = extra.clause.target.area !== undefined ? (program.areas.get(extra.clause.target.area.name) ?? extra.ownerArea) : extra.ownerArea;
@@ -240,7 +246,7 @@ export async function runPythonAreaTests(params: {
   }
 
   const externalExamples = irArea.examples
-    .filter((ex) => (onlyExampleName !== undefined ? ex.name === onlyExampleName : exampleUsesExternalBindsFn(ex, irArea, program)))
+    .filter((ex) => (onlyExampleName !== undefined ? ex.name === onlyExampleName : exampleUsesExternalBindsFnForTarget(ex, irArea, program, 'python')))
     .map((ex) => ({
       name: ex.name, span: ex.span, givens: ex.givens.map(serializeIrValue),
       stmts: ex.stmts.map((st: IrExampleStmt) => {

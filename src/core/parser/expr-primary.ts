@@ -199,6 +199,25 @@ export function parsePrimary(p: ParserCursor, allowBrace: boolean): Expr {
     return { kind: 'closure', inclusive, item, roots, step, span: makeSpan(cTok.span.start, end) };
   }
 
+  if (
+    tok.kind === 'ident' &&
+    (tok.text === 'terminal' || tok.text === 'join_over') &&
+    p.atPunct('(', 1) &&
+    p.atKw('in', 3)
+  ) {
+    const head = p.advance();
+    p.expectPunct('(');
+    const item = p.expectContextualIdent('snake', head.text === 'terminal' ? 'Terminal variable' : 'Join variable');
+    p.expectKw('in');
+    const first = p.hooks.parseExpr(p, true);
+    p.expectPunct(':');
+    const second = p.hooks.parseExpr(p, true);
+    const end = p.expectPunct(')').span.end;
+    return head.text === 'terminal'
+      ? { kind: 'terminal', item, start: first, step: second, span: makeSpan(head.span.start, end) }
+      : { kind: 'join_over', item, iter: first, body: second, span: makeSpan(head.span.start, end) };
+  }
+
   if (p.matchPunct('(')) {
     const first = p.hooks.parseExpr(p, true);
     if (p.matchPunct(',')) {

@@ -9,6 +9,7 @@ import {
 import type { ProgramEnv } from '../../core/env.ts';
 import { needsBoxedOption } from '../../core/ir/canonical.ts';
 import { unwrapType, type SemType } from '../../core/types.ts';
+import { compareOracleByType } from './adapter-codec-helpers.ts';
 
 const UTF8_DECODER = new TextDecoder();
 const UTF8_ENCODER = new TextEncoder();
@@ -136,7 +137,7 @@ export function oracleToWireValue(
         const fv = obj[fn];
         const wk = resolveWireFieldName(fn, opts);
         const uft = unwrapType(ft);
-        if (uft.kind === 'option' && isOracleNone(fv, uft)) {
+        if (uft.kind === 'option' && !needsBoxedOption(uft.elem) && isOracleNone(fv, uft)) {
           const fMode = resolveFieldOptionMode(fn, wk, opts);
           if (fMode !== 'omit') out[wk] = fMode === 'undefined' ? undefined : null;
         } else {
@@ -241,7 +242,7 @@ export function wireToOracleValue(raw: unknown, type: SemType, ctx: WireDecodeCo
     case 'option': {
       const boxed = needsBoxedOption(u.elem);
       if (raw === null || raw === undefined) return boxed ? { tag: 'none' } : null;
-      if (typeof raw === 'object' && 'tag' in raw) {
+      if (boxed && typeof raw === 'object' && 'tag' in raw) {
         const opt = raw as { readonly tag?: unknown; readonly value?: unknown };
         if (opt.tag === 'none') return boxed ? { tag: 'none' } : null;
         if (opt.tag === 'some') {
@@ -267,31 +268,45 @@ export function wireToOracleValue(raw: unknown, type: SemType, ctx: WireDecodeCo
         throw new AdapterDiagnosticError('E506', `Expected Array for ${label}, got ${typeof raw}.`);
       }
       return raw.map((el, i) => sub(el, u.elem, `${label}[${i}]`));
-    case 'set':
-      if (Array.isArray(raw)) {
-        return raw.map((el, i) => sub(el, u.elem, `${label}[${i}]`));
+    case 'set': {
+      let rawEls: readonly unknown[];
+      if (Array.isArray(raw)) rawEls = raw;
+      else if (raw instanceof Set) rawEls = [...raw];
+      else throw new AdapterDiagnosticError('E506', `Expected Set or Array for ${label}, got ${typeof raw}.`);
+      const decoded = rawEls.map((el, i) => sub(el, u.elem, `${label}[${i}]`));
+      const enumLookup = (en: Extract<SemType, { kind: 'enum' | 'lattice' | 'subset' }>) => resolveEnumMembers(en, program);
+      decoded.sort((a, b) => compareOracleByType(a, b, u.elem, enumLookup));
+      const deduped: unknown[] = [];
+      for (const el of decoded) {
+        if (deduped.length === 0 || compareOracleByType(deduped[deduped.length - 1], el, u.elem, enumLookup) !== 0) deduped.push(el);
       }
-      if (raw instanceof Set) {
-        return [...raw].map((el, i) => sub(el, u.elem, `${label}[${i}]`));
-      }
-      throw new AdapterDiagnosticError('E506', `Expected Set or Array for ${label}, got ${typeof raw}.`);
+      return deduped;
+    }
     case 'tuple':
       if (!Array.isArray(raw) || raw.length !== u.elems.length) {
         throw new AdapterDiagnosticError('E506', `Expected ${u.elems.length}-tuple for ${label}.`);
       }
       return u.elems.map((et, i) => sub(raw[i], et, `${label}[${i}]`));
     case 'map': {
-      const pairs: readonly [unknown, unknown][] = raw instanceof Map
-        ? [...raw.entries()]
-        : Array.isArray(raw)
-          ? (raw as [unknown, unknown][])
-          : (() => {
-              throw new AdapterDiagnosticError('E506', `Expected Map or entries array for ${label}.`);
-            })();
-      return pairs.map(([k, v]) => [
-        sub(k, u.key, `${label}.key`),
-        sub(v, u.value, `${label}.value`),
-      ]);
+      let rawPairs: readonly unknown[];
+      if (raw instanceof Map) rawPairs = [...raw.entries()];
+      else if (Array.isArray(raw)) rawPairs = raw;
+      else throw new AdapterDiagnosticError('E506', `Expected Map or entries array for ${label}.`);
+      const converted: [unknown, unknown][] = rawPairs.map((pair, idx) => {
+        if (!Array.isArray(pair) || pair.length !== 2) {
+          throw new AdapterDiagnosticError('E506', `Expected [key, value] pair at ${label}[${idx}].`);
+        }
+        return [sub(pair[0], u.key, `${label}.key`), sub(pair[1], u.value, `${label}.value`)];
+      });
+      const deduped: [unknown, unknown][] = [];
+      const enumLookup = (en: Extract<SemType, { kind: 'enum' | 'lattice' | 'subset' }>) => resolveEnumMembers(en, program);
+      for (const entry of converted) {
+        const idx = deduped.findIndex(([k]) => compareOracleByType(k, entry[0], u.key, enumLookup) === 0);
+        if (idx >= 0) deduped[idx] = entry;
+        else deduped.push(entry);
+      }
+      deduped.sort((a, b) => compareOracleByType(a[0], b[0], u.key, enumLookup));
+      return deduped;
     }
     case 'record': {
       if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
@@ -303,8 +318,17 @@ export function wireToOracleValue(raw: unknown, type: SemType, ctx: WireDecodeCo
         const wk = resolveWireFieldName(fn, opts);
         const hasKey = Object.prototype.hasOwnProperty.call(obj, wk);
         const fv = hasKey ? obj[wk] : undefined;
-        if (!hasKey && unwrapType(ft).kind !== 'option') {
-          throw new AdapterDiagnosticError('E506', `Missing required field "${wk}" in ${label}.`);
+        const uft = unwrapType(ft);
+        if (uft.kind !== 'option') {
+          if (!hasKey) throw new AdapterDiagnosticError('E506', `Missing required field "${wk}" in ${label}.`);
+        } else if (!needsBoxedOption(uft.elem)) {
+          const fMode = resolveFieldOptionMode(fn, wk, opts);
+          if (!hasKey && fMode === 'null') {
+            throw new AdapterDiagnosticError('E506', `Missing option: "null" field "${wk}" in ${label}.`);
+          }
+          if (hasKey && fv === null && (fMode === 'omit' || fMode === 'undefined')) {
+            throw new AdapterDiagnosticError('E506', `Unexpected null for option: "${fMode}" field "${wk}" in ${label}.`);
+          }
         }
         out[fn] = sub(fv, ft, `${label}.${wk}`);
       }

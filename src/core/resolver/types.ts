@@ -11,6 +11,7 @@ import {
   BUILTIN_FUNCTION_NAMES,
   BUILTIN_TYPE_NAMES,
   formatSemType,
+  typeEquals,
   type SemEntityField,
   type SemType,
 } from '../types.ts';
@@ -85,6 +86,7 @@ export function resolveAreaTypesAndSigs(
   program: ProgramEnv,
   diags: Diagnostic[],
 ): void {
+  const seenExternalBindFns = new Set<string>();
   for (const clause of area.header.clauses) {
     if (clause.kind === 'owns_enum') {
       for (const e of clause.enums) {
@@ -155,8 +157,28 @@ export function resolveAreaTypesAndSigs(
     } else if (clause.kind === 'binds_fn' && clause.sig !== undefined) {
       const entry = area.callables.get(clause.name.name);
       if (entry !== undefined && entry.kind === 'binds_fn') {
-        entry.params = resolveParams(area, program, clause.sig.params, diags);
-        entry.returnType = resolveTypeExpr(area, program, clause.sig.returnType, diags);
+        const nextParams = resolveParams(area, program, clause.sig.params, diags);
+        const nextRet = resolveTypeExpr(area, program, clause.sig.returnType, diags);
+        if (seenExternalBindFns.has(clause.name.name)) {
+          const matches =
+            nextParams.length === entry.params.length &&
+            typeEquals(nextRet, entry.returnType) &&
+            nextParams.every((p, i) => typeEquals(p.type, entry.params[i]!.type));
+          if (!matches) {
+            addDiag(
+              diags,
+              'E205',
+              area.file,
+              clause.span,
+              `Conflicting "binds fn" signatures for "${clause.name.name}" across targets.`,
+              { area: area.areaName },
+            );
+          }
+        } else {
+          seenExternalBindFns.add(clause.name.name);
+          entry.params = nextParams;
+          entry.returnType = nextRet;
+        }
       }
     }
   }

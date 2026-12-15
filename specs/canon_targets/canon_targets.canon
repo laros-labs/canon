@@ -1,33 +1,18 @@
 canon 0.8
 
 area canon_targets
-  owns code "src/targets/"
   imports only canon_core, canon_task
-  binds fn profile_self_clone_pct(seed: BoundedSeed) -> Int = "../tests/dogfood-adapters/targets-binds.ts"::profileSelfClonePct
-  binds fn resolve_runner_seed(cli_seed: Option<Int>, adapter_seed: Option<Int>, global_seed: Option<Int>) -> Int = "../src/targets/ts/runner-utils.ts"::resolveEffectiveSeed with {
-    int: "number",
-    option: "undefined",
-  }
-  binds fn live_schema_verdict(module_found: Bool, export_found: Bool, expected_match: Bool, inspectable: Bool) -> SchemaCheckResult = "../tests/dogfood-adapters/targets-binds.ts"::liveSchemaVerdict
-  binds fn live_boundary_verdict(kind: ImportKind, is_authorized: Bool) -> BoundaryDiagnostic = "../tests/dogfood-adapters/targets-binds.ts"::liveBoundaryVerdict
-  binds fn live_banned_call_verdict(in_restricted: Bool, matches_pattern: Bool, is_shadowed: Bool) -> BoundaryDiagnostic = "../tests/dogfood-adapters/targets-binds.ts"::liveBannedCallVerdict
-  binds fn live_added_surface_match() -> Bool = "../tests/dogfood-adapters/targets-binds.ts"::liveAddedSurfaceMatch
-  binds fn live_py_wire_decode(c: PyWireCase) -> PyWireVerdict = "../tests/dogfood-adapters/targets-binds.ts"::livePyWireDecode
-  binds fn live_ts_boundary_case(c: TsBoundaryCase) -> Bool = "../tests/dogfood-adapters/targets-ts-binds.ts"::liveTsBoundaryCase
-  binds fn live_ts_hygiene_case(c: TsHygieneCase) -> Bool = "../tests/dogfood-adapters/targets-ts-binds.ts"::liveTsHygieneCase
-  binds fn live_ts_codec_case(c: TsCodecCase) -> Bool = "../tests/dogfood-adapters/targets-runner-binds.ts"::liveTsCodecCase
-  binds fn live_ts_runner_case(c: TsRunnerCase) -> Bool = "../tests/dogfood-adapters/targets-runner-binds.ts"::liveTsRunnerCase
-  binds fn live_target_rough_edge_case(c: TargetRoughEdgeCase) -> Bool = "../tests/dogfood-adapters/targets-engine-binds.ts"::liveTargetRoughEdgeCase
-  binds adapter target_analyzer = "../tests/dogfood-adapters/targets-adapter.ts"::targetAnalyzerAdapter
+  binds fn live_no_cycles_boundary(target: BoundaryTarget, shape: ImportGraphShape, no_cycles: Bool) -> StructuralBoundaryVerdict = "../../tests/dogfood-adapters/v087-targets-binds.ts"::liveNoCyclesBoundary
+  binds fn live_barrel_boundary(target: BoundaryTarget, importer: ImporterScope, import_path: ImportPathKind, barrel_configured: Bool) -> StructuralBoundaryVerdict = "../../tests/dogfood-adapters/v087-targets-binds.ts"::liveBarrelBoundary
+  binds fn live_codegen_target_resolution(target_input: CodegenTargetInput) -> CodegenTargetVerdict = "../../tests/dogfood-adapters/v087-targets-binds.ts"::liveCodegenTargetResolution
+  binds fn live_app_contract_emitter(target: AppEmitterTarget, is_stateful: Bool) -> AppContractVerdict = "../../tests/dogfood-adapters/v087-targets-binds.ts"::liveAppContractEmitter
+  binds fn live_cross_area_codec_and_args(target: AppEmitterTarget, c: CrossAreaCodecCase) -> CrossAreaCodecVerdict = "../../tests/dogfood-adapters/v087-app-edge-binds.ts"::liveCrossAreaCodecAndArgs
 
 use canon_core::{ DiagnosticSeverity, OwnsPatternKind, owns_specificity_score }
 use canon_task::{ duplicate_promotion_verdict, duplicate_severity }
 
-type BoundedSeed = Int where self >= 1 and self <= 8
-
 enum AdapterCapVerdict = capability_ok | missing_capability_e510
 
--- Phase 5. TypeScript target capability, boundaries, and source analysis (DESIGN §8.0).
 enum BoundaryDiagnostic = boundary_ok | area_violation_e504 | enum_branch_e505 | sibling_violation_e511 | restricted_pkg_e512 | banned_call_e513
 
 enum ImportKind = area_import | sibling_import | restricted_pkg_import | allowed_import
@@ -46,28 +31,31 @@ enum TestBindsLawDisposition = run_pure_oracle_law | run_bound_law | skip_failed
 
 enum StepScheduleVerdict = replay_example_prefix | run_enabled_candidate | stop_step_budget
 
-enum PyWireCase = int_exact | int_fraction | int_whole_float | int_string | int_bool | bool_exact | bool_int | bool_str | str_exact | str_int | unit_none | unit_int | union_ok | union_extra_arg | union_missing_arg | union_omitted_args | union_nullary_ok | union_nullary_extra
-
-enum PyWireVerdict = decode_ok | decode_reject_e506
-
 enum ConcurrencyPoolState = empty_with_initial_slot | non_empty_one_order | non_empty_zero_pairs
 
 enum ConcurrencyPoolVerdict = run_initial_trials | run_single_order_pair | emit_vacuous_w406
 
-enum TsBoundaryCase = tsconfig_paths_schema | comprehensive_matrix | zod_chains_packs_root_bind_and_type_enum | require_template_tsconfig_and_relative_schema | union_only_in_fs_shadow_switch_import_type_export_star | virtual_lib_unwrap_lexical_scope_alias_computed | one_variant_z_literal | horizontal_core_globs
+enum BoundaryTarget = typescript | python
 
-enum TsHygieneCase = line_limits_and_posix_eof | surface_delta_and_export_brace | diff_smells_against_base_and_template | ast_skeleton_4500_scaling_and_w515_allowlist | ts_w515_grouping_200_and_allowlist | python_w515_grouping_50_and_allowlist
+enum ImportGraphShape = acyclic | type_only_cycle | runtime_cycle
 
-enum TsCodecCase = codec_wire_roundtrip_and_variants | runtime_liveness_and_handle_table_finalize
+enum ImporterScope = same_area | cross_area_src | cross_area_test
 
-enum TsRunnerCase = constrained_string_refinements_and_tsc | option_and_list_entity_liveness_cli | multivar_pure_linear_oracle_and_cli | binds_fn_import_throw_e501_exit_1 | binds_fn_example_ok_and_e401 | dead_actions_w412_seed_and_finite_e405 | w230_mutated_field_without_next | contextual_keywords_roundtrip_and_cli | twelve_action_deep_chain_and_e506 | example_trace_prefix_seeding | unbound_oracle_reachable_e506_and_w406 | dep_arb_seed_from_example_traces | statement_hole_draft_vs_strict_cli | map_comprehension_bulk_update | deterministic_seed_default_and_override | twin_adapter_match_and_divergent_e506 | law_runners_schema_pure_any_and_e510 | ts_concurrency_safe_racy_empty_and_typed | step_handles_queries_env_witness_replay
+enum ImportPathKind = barrel_entry | deep_internal
 
-enum TargetRoughEdgeCase = pure_law_e506_witness_and_span | bound_fn_throw_isolated_no_crash | node_loader_real_paths_and_import_meta_dirname | large_finite_law_joint_samples_fast
+enum StructuralBoundaryVerdict = boundary_clean | error_e516 | error_e517
 
-entity CloneFile bound 3 {
-  static identical: Bool
-  var in_allowlist_pair: Bool
-}
+enum CodegenTargetInput = lower_ts | upper_ts | mixed_ts_app | upper_py_app | unknown_target
+
+enum CodegenTargetVerdict = resolves_ok | error_unknown_target
+
+enum AppEmitterTarget = ts_app_target | py_app_target
+
+enum AppContractVerdict = pure_contract_emitted | stateful_contract_emitted | invalid_contract_emitted
+
+enum CrossAreaCodecCase = imported_area_camel_codec | imported_schema_camel_codec | action_args_camel_case | query_args_camel_case
+
+enum CrossAreaCodecVerdict = wire_contract_ok | wire_contract_failed
 
 record CodeSurface {
   exports: Set<String>
@@ -148,7 +136,7 @@ rule schema_binding_verdict(module_found: Bool, export_found: Bool, expected: Se
 }
 
 rule schema_diagnostic(verdict: SchemaCheckResult) -> Option<String>
-  because "The static TypeScript inspector reports missing endpoints and proven shape mismatches."
+  because "The static target inspector reports missing endpoints and proven shape mismatches."
   = match verdict {
     | schema_ok, schema_uninspected => none
     | missing_binding_e501 => some("E501")
@@ -156,7 +144,7 @@ rule schema_diagnostic(verdict: SchemaCheckResult) -> Option<String>
   }
 
 rule added_code_surface(base: CodeSurface, head: CodeSurface) -> CodeSurface
-  because "The TypeScript code-surface diff reports newly introduced names per file and declaration category."
+  because "The code-surface diff reports newly introduced names per file and declaration category."
   = CodeSurface { exports: head.exports diff base.exports, types: head.types diff base.types, tables: head.tables diff base.tables }
 
 rule has_any_symbol<T>(xs: Set<T>) -> Bool
@@ -197,7 +185,7 @@ rule clone_finding_severity(exceeds_min_nodes: Bool, allowlisted: Bool, forbid_r
   = if not exceeds_min_nodes or allowlisted then none else some(duplicate_severity(duplicate_promotion_verdict(forbid_reimplementation)))
 
 grid test_binds_law_policy(uses_external_fn: Bool, bind_load_failed: Bool) -> TestBindsLawDisposition
-  because "Pure laws whose bound TS helper failed E501/E502 import-time loading are skipped cleanly instead of crashing canon test with exit 3."
+  because "Pure laws whose bound helper failed E501/E502 import-time loading are skipped cleanly instead of crashing canon test with exit 3."
 {
   | uses_external_fn | bind_load_failed | => disposition           |
   | false            | _                | => run_pure_oracle_law   |
@@ -215,18 +203,95 @@ grid adaptive_step_verdict(within_step_budget: Bool, has_example_prefix_step: Bo
   | true               | false                   | false                 | => stop_step_budget      |
 }
 
-law ast_skeleton_identifies_renamed_clone [pure]
-  because "The TypeScript AST skeleton profiler detects renamed identical functions with 100 percent similarity."
+grid concurrency_pool_policy(pool: ConcurrencyPoolState) -> ConcurrencyPoolVerdict
+  because "Concurrency testing reserves initial-state slots, exercises one-legal-order pairs, and reports empty trial pools explicitly with W406."
 {
-  for any seed: BoundedSeed:
-    profile_self_clone_pct(seed) == 100
+  | pool                    | => verdict               |
+  | empty_with_initial_slot | => run_initial_trials    |
+  | non_empty_one_order     | => run_single_order_pair |
+  | non_empty_zero_pairs    | => emit_vacuous_w406     |
 }
 
-law runner_seed_matches_bound_resolver [pure]
-  because "TypeScript runner seed resolution matches effective_fc_seed across all CLI, adapter, and global seed combinations."
+grid no_cycles_boundary_policy(target: BoundaryTarget, shape: ImportGraphShape, no_cycles: Bool) -> StructuralBoundaryVerdict
+  because "With boundaries.no_cycles = true, runtime import cycles emit E516 across TS and Python while acyclic graphs and type-only imports remain clean."
 {
-  for any cli_seed: Option<Int>, adapter_seed: Option<Int>, global_seed: Option<Int>:
-    resolve_runner_seed(cli_seed, adapter_seed, global_seed) == effective_fc_seed(cli_seed, adapter_seed, global_seed)
+  | target | shape           | no_cycles | => verdict        |
+  | _      | _               | false     | => boundary_clean |
+  | _      | acyclic         | true      | => boundary_clean |
+  | _      | type_only_cycle | true      | => boundary_clean |
+  | _      | runtime_cycle   | true      | => error_e516     |
+}
+
+grid barrel_boundary_policy(target: BoundaryTarget, importer: ImporterScope, import_path: ImportPathKind, barrel_configured: Bool) -> StructuralBoundaryVerdict
+  because "When boundaries.barrel is configured, cross-area production imports bypassing the barrel module emit E517 while same-area, barrel, and test imports stay allowed."
+{
+  | target | importer        | import_path   | barrel_configured | => verdict        |
+  | _      | _               | _             | false             | => boundary_clean |
+  | _      | _               | barrel_entry  | true              | => boundary_clean |
+  | _      | same_area       | deep_internal | true              | => boundary_clean |
+  | _      | cross_area_test | deep_internal | true              | => boundary_clean |
+  | _      | cross_area_src  | deep_internal | true              | => error_e517     |
+}
+
+grid codegen_target_resolution_policy(target_input: CodegenTargetInput) -> CodegenTargetVerdict
+  because "Codegen target normalization resolves canonical aliases case-insensitively across ts/ts-app/python/py-app and rejects unknown targets."
+{
+  | target_input   | => verdict              |
+  | lower_ts       | => resolves_ok          |
+  | upper_ts       | => resolves_ok          |
+  | mixed_ts_app   | => resolves_ok          |
+  | upper_py_app   | => resolves_ok          |
+  | unknown_target | => error_unknown_target |
+}
+
+grid app_contract_emitter_policy(target: AppEmitterTarget, is_stateful: Bool) -> AppContractVerdict
+  because "Both ts-app and py-app emitters generate runtime codecs and validators for pure specs plus adapter interfaces, dispatchers, and invariants when state or actions exist."
+{
+  | target | is_stateful | => verdict                   |
+  | _      | false       | => pure_contract_emitted     |
+  | _      | true        | => stateful_contract_emitted |
+}
+
+law live_no_cycles_boundary_parity [pure]
+  because "Live TS and Python boundary analyzers agree with no_cycles_boundary_policy across all graph shapes."
+{
+  for any t: BoundaryTarget, g: ImportGraphShape, nc: Bool:
+    live_no_cycles_boundary(t, g, nc) == no_cycles_boundary_policy(t, g, nc)
+}
+
+law live_barrel_boundary_parity [pure]
+  because "Live TS and Python boundary analyzers agree with barrel_boundary_policy across importer scopes and import paths."
+{
+  for any t: BoundaryTarget, imp: ImporterScope, p: ImportPathKind, b: Bool:
+    live_barrel_boundary(t, imp, p, b) == barrel_boundary_policy(t, imp, p, b)
+}
+
+law live_codegen_target_resolution_parity [pure]
+  because "Live codegen target lookup agrees with codegen_target_resolution_policy for case-insensitive aliases and unknown targets."
+{
+  for any ti: CodegenTargetInput:
+    live_codegen_target_resolution(ti) == codegen_target_resolution_policy(ti)
+}
+
+law live_app_contract_emitter_parity [pure]
+  because "Live generateTsAppCode and generatePythonAppCode agree with app_contract_emitter_policy across pure and stateful specs."
+{
+  for any tgt: AppEmitterTarget, st: Bool:
+    live_app_contract_emitter(tgt, st) == app_contract_emitter_policy(tgt, st)
+}
+
+grid cross_area_codec_and_args_policy(target: AppEmitterTarget, c: CrossAreaCodecCase) -> CrossAreaCodecVerdict
+  because "Imported area/schema types preserve their defining wire codecs and action/query envelope arguments apply configured field_case across ts-app and python-app."
+{
+  | target | c | => verdict          |
+  | _      | _ | => wire_contract_ok |
+}
+
+law live_cross_area_codec_and_args_parity [pure]
+  because "Live ts-app and python-app generated code preserves cross-area codecs and action/query wire argument casing."
+{
+  for any tgt: AppEmitterTarget, c: CrossAreaCodecCase:
+    live_cross_area_codec_and_args(tgt, c) == cross_area_codec_and_args_policy(tgt, c)
 }
 
 example "v0.6 generic helpers, lattice join, transitive closure, and capability grid"
@@ -267,8 +332,8 @@ example "a schema binding checks endpoint presence before shape equality"
   expect schema_diagnostic(schema_uninspected) == none
 }
 
-example "code surface lists added exports, types, and tables"
-  because "Existing declarations and removed declarations are absent from the additions."
+example "code surface, seeds, ownership tiebreak, clones, and adaptive step budgets"
+  because "Shared target rules compute exact code surface deltas, clone severities, and step budgets."
 {
   given base = CodeSurface { exports: {"keep", "remove"}, types: {"OldType"}, tables: {} }
   given head = CodeSurface { exports: {"keep", "add"}, types: {"NewType"}, tables: {"items"} }
@@ -286,169 +351,8 @@ example "code surface lists added exports, types, and tables"
   expect clone_finding_severity(true, true, true) == none
   expect test_binds_law_policy(true, true) == skip_failed_bind_e501
   expect test_binds_law_policy(true, false) == run_bound_law
-}
-
-example "adaptive command scheduling and example trace seeding prevent step starvation"
-  because "Example trace seeding and enabled-candidate selection reach deep multi-entity states without starving."
-{
   expect adaptive_step_verdict(false, true, true) == stop_step_budget
   expect adaptive_step_verdict(true, true, false) == replay_example_prefix
   expect adaptive_step_verdict(true, false, true) == run_enabled_candidate
   expect adaptive_step_verdict(true, false, false) == stop_step_budget
-}
-
-grid py_wire_decode_policy(c: PyWireCase) -> PyWireVerdict
-  because "Python wire decoding validates strict runtime types (no int()/bool()/str() coercion) and exact union variant payload arity before comparison."
-{
-  | c                   | => verdict            |
-  | int_exact           | => decode_ok          |
-  | int_fraction        | => decode_reject_e506 |
-  | int_whole_float     | => decode_reject_e506 |
-  | int_string          | => decode_reject_e506 |
-  | int_bool            | => decode_reject_e506 |
-  | bool_exact          | => decode_ok          |
-  | bool_int            | => decode_reject_e506 |
-  | bool_str            | => decode_reject_e506 |
-  | str_exact           | => decode_ok          |
-  | str_int             | => decode_reject_e506 |
-  | unit_none           | => decode_ok          |
-  | unit_int            | => decode_reject_e506 |
-  | union_ok            | => decode_ok          |
-  | union_extra_arg     | => decode_reject_e506 |
-  | union_missing_arg   | => decode_reject_e506 |
-  | union_omitted_args  | => decode_reject_e506 |
-  | union_nullary_ok    | => decode_ok          |
-  | union_nullary_extra | => decode_reject_e506 |
-}
-
-grid concurrency_pool_policy(pool: ConcurrencyPoolState) -> ConcurrencyPoolVerdict
-  because "Concurrency testing reserves initial-state slots, exercises one-legal-order pairs, and reports empty trial pools explicitly with W406."
-{
-  | pool                    | => verdict               |
-  | empty_with_initial_slot | => run_initial_trials    |
-  | non_empty_one_order     | => run_single_order_pair |
-  | non_empty_zero_pairs    | => emit_vacuous_w406     |
-}
-
-query has_clone_warning() -> Bool
-  because "Exact AST clone groups emit W515 whenever at least one pair of identical files is not covered by clone_allowlist."
-{
-  return exists(x in instances(CloneFile): exists(y in instances(CloneFile): x != y and x.identical and y.identical and not (x.in_allowlist_pair and y.in_allowlist_pair)))
-}
-
-action add_clone_file() -> CloneFile
-  because "Adds a source file containing a clone-eligible function into the target analyzer workspace."
-{
-  let f = create CloneFile {
-    identical: true,
-    in_allowlist_pair: false,
-  }
-  return f
-}
-
-action add_unique_file() -> CloneFile
-  because "Adds a source file with a distinct function body that never triggers W515."
-{
-  let f = create CloneFile {
-    identical: false,
-    in_allowlist_pair: false,
-  }
-  return f
-}
-
-action set_pair_allowlist(a: CloneFile, b: CloneFile)
-  because "Adds a single function-pair allowlist entry between two distinct identical files without hiding a third clone peer."
-{
-  requires a != b and a.identical and b.identical
-  requires not (exists(f in instances(CloneFile): f.in_allowlist_pair))
-  a.in_allowlist_pair := true
-  b.in_allowlist_pair := true
-}
-
-action clear_allowlist()
-  because "Clears any active pair allowlist entries across all clone files."
-{
-  requires exists(f in instances(CloneFile): f.in_allowlist_pair)
-  for each f: CloneFile where true {
-    f.in_allowlist_pair := false
-  }
-}
-
-invariant allowlist_pair_bounded
-  because "At most one pair (two identical files) is marked in_allowlist_pair at any time."
-{
-  len([f for f in instances(CloneFile) where f.in_allowlist_pair]) <= 2 and (all(f in instances(CloneFile): f.in_allowlist_pair implies f.identical))
-}
-
-law live_target_boundaries_match_specs [pure]
-  because "Live tsTargetPlugin boundary, schema, banned-call, and code-surface checks agree with Canon target grids."
-{
-  for any k: ImportKind, auth: Bool:
-    live_added_surface_match() and live_schema_verdict(false, false, false, true) == missing_binding_e501 and live_schema_verdict(true, false, false, true) == missing_binding_e501 and live_schema_verdict(true, true, true, true) == schema_ok and live_schema_verdict(true, true, false, true) == shape_mismatch_e502 and live_schema_verdict(true, true, false, false) == schema_uninspected and live_boundary_verdict(k, auth) == import_boundary_verdict(k, auth) and live_banned_call_verdict(true, true, true) == boundary_ok and live_banned_call_verdict(true, true, false) == banned_call_e513 and live_banned_call_verdict(false, true, false) == boundary_ok
-}
-
-law py_wire_decoder_matches_policy [pure]
-  because "Real Python _from_wire rejects mistyped primitives and mismatched union arity in exact agreement with py_wire_decode_policy."
-{
-  for any c: PyWireCase:
-    live_py_wire_decode(c) == py_wire_decode_policy(c)
-}
-
-example "grouped W515 emits one warning per clone family and preserves non-allowlisted peer matches"
-  because "Three clones with one allowlisted pair still trigger W515 rather than hiding the third peer or exploding quadratically."
-{
-  step f1 = add_clone_file()
-  step f2 = add_clone_file()
-  step f3 = add_clone_file()
-  expect has_clone_warning()
-  step set_pair_allowlist(f1, f3)
-  expect has_clone_warning()
-}
-
-example "concurrency pool policy and two-file allowlist suppress exact pair"
-  because "Suppressing the sole identical pair clears W515 while concurrency pool policies cover initial, single-order, and vacuous pools."
-{
-  expect concurrency_pool_policy(empty_with_initial_slot) == run_initial_trials
-  expect concurrency_pool_policy(non_empty_one_order) == run_single_order_pair
-  expect concurrency_pool_policy(non_empty_zero_pairs) == emit_vacuous_w406
-  step f1 = add_clone_file()
-  step f2 = add_clone_file()
-  expect has_clone_warning()
-  step set_pair_allowlist(f1, f2)
-  expect not has_clone_warning()
-}
-
-law live_ts_boundary_cases_ok [pure]
-  because "All TypeScript target boundary, tsconfig path, glob ownership, and Zod schema binding suites pass against real analyzer execution."
-{
-  for any c: TsBoundaryCase:
-    live_ts_boundary_case(c)
-}
-
-law live_ts_hygiene_cases_ok [pure]
-  because "All TypeScript and Python AST hygiene, POSIX line count, structural surface delta, and grouped W515 allowlist suites pass."
-{
-  for any c: TsHygieneCase:
-    live_ts_hygiene_case(c)
-}
-
-law live_ts_codec_cases_ok [pure]
-  because "TS wire codec roundtrips, runtime entity-handle liveness guards, and HandleTable hydrate completeness checks hold."
-{
-  for any c: TsCodecCase:
-    live_ts_codec_case(c)
-}
-
-law live_ts_runner_cases_ok [pure]
-  because "All stateful TypeScript runner, twin adapter, law runner, concurrency, deep seeding, and witness replay suites pass."
-{
-  for any c: TsRunnerCase:
-    live_ts_runner_case(c)
-}
-
-law live_target_rough_edge_cases_ok [pure]
-  because "External pure law failures report failing inputs and exact spans, bound throws isolate per-law without crashing, Node staging resolves real paths/import.meta.dirname, and >1024 finite Cartesian laws joint-sample fast."
-{
-  for any c: TargetRoughEdgeCase:
-    live_target_rough_edge_case(c)
 }

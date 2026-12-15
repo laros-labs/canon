@@ -1,4 +1,5 @@
 import type { SpecFile } from './ast.ts';
+import { canonicalTargetId, isKnownTargetAlias } from './target.ts';
 import type { Diagnostic, Span } from './diagnostics.ts';
 import {
   addDiag,
@@ -72,7 +73,18 @@ export function resolveProgram(
     const ownsEnums = new Set<string>();
     const bindsSchemaTargets = new Set<string>();
     const adapters = new Map<string, Span>();
+    const adapterTargetKeys = new Set<string>();
     for (const c of spec.area.clauses) {
+      if ((c.kind === 'binds_fn' || c.kind === 'binds_schema' || c.kind === 'binds_adapter') && c.forTarget !== undefined && !isKnownTargetAlias(c.forTarget.name)) {
+        addDiag(
+          diags,
+          'E508',
+          file,
+          c.forTarget.span,
+          `Unknown target "${c.forTarget.name}" in "for ${c.forTarget.name}" binding clause (expected ts/typescript or py/python).`,
+          { area: areaName },
+        );
+      }
       if (c.kind === 'imports_only') {
         if (importsOnly === null) importsOnly = new Set<string>();
         for (const a of c.areas) {
@@ -115,7 +127,10 @@ export function resolveProgram(
           bindsSchemaTargets.add(c.target.name.name);
         }
       } else if (c.kind === 'binds_adapter') {
-        if (adapters.has(c.name.name)) {
+        const tKey = c.forTarget !== undefined ? canonicalTargetId(c.forTarget.name) : '*';
+        const seenKey = `${c.name.name}::${tKey}`;
+        const untargetedKey = `${c.name.name}::*`;
+        if (adapterTargetKeys.has(seenKey) || adapterTargetKeys.has(untargetedKey) || (tKey === '*' && adapters.has(c.name.name))) {
           addDiag(
             diags,
             'E202',
@@ -125,7 +140,8 @@ export function resolveProgram(
             { area: areaName },
           );
         } else {
-          adapters.set(c.name.name, c.name.span);
+          adapterTargetKeys.add(seenKey);
+          if (!adapters.has(c.name.name)) adapters.set(c.name.name, c.name.span);
         }
       }
     }

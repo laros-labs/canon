@@ -12,6 +12,8 @@ import {
 } from '../eval/values.ts';
 import type { IrArea, IrExample, IrExpr, IrLaw, IrQuantItem } from '../ir/types.ts';
 import { visitIrExpr } from '../ir/visit.ts';
+import { evalClosureExpr, evalMapOfIrExpr, evalQuantifiedIrExpr } from '../eval/builtins-v06.ts';
+import { evalV08BuiltinIrExpr } from '../eval/builtins-v08.ts';
 import { unwrapType, type SemType } from '../types.ts';
 import { makeStateReaderHooks, type RuntimeEntityPool, type RuntimeState } from './types.ts';
 
@@ -47,19 +49,14 @@ function collectTemporalSubExprs(expr: IrExpr, out: TemporalSubExpr[], seen: Set
 
 function fieldMapsEqual(a: ReadonlyMap<string, CanonValue> | undefined, b: ReadonlyMap<string, CanonValue> | undefined): boolean {
   if (a === undefined || b === undefined || a.size !== b.size) return a === b;
-  for (const [fn, av] of a) {
-    const bv = b.get(fn);
-    if (bv === undefined || !canonValueEquals(av, bv)) return false;
-  }
+  for (const [fn, av] of a) { const bv = b.get(fn); if (bv === undefined || !canonValueEquals(av, bv)) return false; }
   return true;
 }
-
 function entityPoolsEqual(a: RuntimeEntityPool | undefined, b: RuntimeEntityPool | undefined): boolean {
   if (a === undefined || b === undefined || a.live.size !== b.live.size) return a === b;
   for (const [id, af] of a.live) if (!fieldMapsEqual(af, b.live.get(id))) return false;
   return true;
 }
-
 function runtimeStatesEqual(a: RuntimeState, b: RuntimeState): boolean {
   if (!fieldMapsEqual(a.state, b.state)) return false;
   for (const [ent, poolA] of a.entities) if (!entityPoolsEqual(poolA, b.entities.get(ent))) return false;
@@ -178,8 +175,10 @@ function makeLawEvaluator(
         }
         return evalIrExpr(expr, env, irArea, area, program, selfVal, depth, stateReader, expectedHint);
       }
-      default:
-        return evalIrExpr(expr, env, irArea, area, program, selfVal, depth, stateReader, expectedHint);
+      case 'terminal': case 'join_over': return evalV08BuiltinIrExpr({ expr, env, irArea, area, program, selfVal, depth, stateReader, evalExpr: evalLaw });
+      case 'closure': return evalClosureExpr(expr, env, irArea, area, program, selfVal, depth, stateReader, evalLaw);
+      case 'map_of': return evalMapOfIrExpr(expr, env, irArea, area, program, selfVal, depth, stateReader, evalLaw);
+      default: return evalIrExpr(expr, env, irArea, area, program, selfVal, depth, stateReader, expectedHint);
     }
   };
   return evalLaw;

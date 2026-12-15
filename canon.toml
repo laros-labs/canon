@@ -22,6 +22,8 @@ banned_calls = [
 max_code_lines = 400
 min_clone_nodes = 50
 clone_allowlist = ["visitIrPat|visitPattern"]
+max_spec_lines=400
+max_adapter_lines=500
 
 [verification]
 fc_runs = 30
@@ -42,3 +44,6 @@ concurrency_trials = 2
 fc_runs = 60
 fc_max_steps = 10
 concurrency_trials = 2
+
+[hook]
+spec_lock_mode = "ask"

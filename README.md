@@ -70,14 +70,18 @@ In `refund_policy.canon`, every combination of inputs must be accounted for, dis
 
 ```canon
 canon 0.8
+
 area refund_policy
 
 enum Plan = free | pro | enterprise
+
 enum AccountHealth = good | flagged
+
 enum RefundDecision = instant_refund | manual_review | deny
 
 grid decide_refund(plan: Plan, health: AccountHealth) -> RefundDecision
-  because "Paid accounts in good standing refund automatically; flagged paid accounts go to manual review." {
+  because "Paid accounts in good standing refund automatically; flagged paid accounts go to manual review."
+{
   | plan       | health  | => decision       |
   | free       | _       | => deny           |
   | pro        | good    | => instant_refund |
@@ -155,7 +159,6 @@ Currently in progress:
 * First-class `@decisions` governance workflows
 * Editor tooling & Language Server Protocol (LSP)
 * Deterministic `.canon` → English prose documentation compiler (zero LLM required)
-* Deep AST code-duplication analysis
 * Optional Z3 (SMT) and Alloy verification backends for complex state spaces
 
 Built by **[Laros Systems](https://laros.systems)** under one premise: *Don't give all the work to AI.*  

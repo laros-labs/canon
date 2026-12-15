@@ -52,6 +52,14 @@ export function visitExpr(expr: Expr, visit: (node: Expr) => boolean | void): vo
       visitExpr(expr.roots, visit);
       visitExpr(expr.step, visit);
       return;
+    case 'terminal':
+      visitExpr(expr.start, visit);
+      visitExpr(expr.step, visit);
+      return;
+    case 'join_over':
+      visitExpr(expr.iter, visit);
+      visitExpr(expr.body, visit);
+      return;
     case 'paren':
       visitExpr(expr.inner, visit);
       return;

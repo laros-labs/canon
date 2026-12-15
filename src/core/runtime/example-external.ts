@@ -7,8 +7,9 @@ import { getOrLowerArea } from '../ir/lower.ts';
 import { lowerExpr } from '../ir/lower-expr.ts';
 import type { IrArea, IrExample, IrExpr, IrOutcome } from '../ir/types.ts';
 import { visitIrExpr, visitIrOutcome } from '../ir/visit.ts';
+import { clauseMatchesTarget } from '../target.ts';
 import { forEachSemType, unwrapType, type SemType } from '../types.ts';
-import { cloneRuntimeState, createRuntimeInitialState } from './state.ts';
+import { cloneRuntimeState, createRuntimeInitialState, evalIrCreateExpr } from './state.ts';
 import { runRuntimeAction, stepRuntimeQuery } from './step.ts';
 import { makeStateReaderHooks } from './types.ts';
 
@@ -23,6 +24,7 @@ export function collectBoundSchemaTargets(
   t: SemType,
   program: ProgramEnv,
   fallbackProgram?: ProgramEnv,
+  targetFilter?: string,
 ): BoundSchemaTarget[] {
   const out: BoundSchemaTarget[] = [];
   const seen = new Set<string>();
@@ -44,9 +46,13 @@ export function collectBoundSchemaTargets(
     if (seen.has(key)) return;
     seen.add(key);
     const ownerArea = program.areas.get(typeArea);
+    const matchesTarget = (c: AreaEnv['header']['clauses'][number]) =>
+      c.kind === 'binds_schema' &&
+      c.target.name.name === typeName &&
+      (targetFilter === undefined || clauseMatchesTarget(c.forTarget?.name, targetFilter));
     const clause =
-      ownerArea?.header.clauses.find((c) => c.kind === 'binds_schema' && c.target.name.name === typeName) ??
-      fallbackProgram?.areas.get(typeArea)?.header.clauses.find((c) => c.kind === 'binds_schema' && c.target.name.name === typeName);
+      ownerArea?.header.clauses.find(matchesTarget) ??
+      fallbackProgram?.areas.get(typeArea)?.header.clauses.find(matchesTarget);
     if (ownerArea !== undefined && clause !== undefined && clause.kind === 'binds_schema') {
       out.push({ ownerArea, typeName, clause });
     }
@@ -60,15 +66,16 @@ export function exampleUsesBoundSchema(
   _area: AreaEnv,
   program: ProgramEnv,
   fallbackProgram?: ProgramEnv,
+  targetFilter?: string,
 ): boolean {
   for (const g of irEx.givens) {
-    if (g.kind !== 'create' && collectBoundSchemaTargets(g.type, program, fallbackProgram).length > 0) return true;
+    if (g.kind !== 'create' && collectBoundSchemaTargets(g.type, program, fallbackProgram, targetFilter).length > 0) return true;
   }
   for (const st of irEx.stmts) {
-    if (st.kind === 'let' && collectBoundSchemaTargets(st.declaredType ?? st.type, program, fallbackProgram).length > 0) {
+    if (st.kind === 'let' && collectBoundSchemaTargets(st.declaredType ?? st.type, program, fallbackProgram, targetFilter).length > 0) {
       return true;
     }
-    if (st.kind === 'step' && st.bind !== undefined && collectBoundSchemaTargets(st.bind.type, program, fallbackProgram).length > 0) {
+    if (st.kind === 'step' && st.bind !== undefined && collectBoundSchemaTargets(st.bind.type, program, fallbackProgram, targetFilter).length > 0) {
       return true;
     }
   }
@@ -80,17 +87,65 @@ export function collectCalledBindsFnEndpointKeys(
   irEx: IrExample,
   irArea: IrArea,
   program: ProgramEnv,
+  targetFilter?: string,
 ): ReadonlySet<string> {
   const keys = new Set<string>();
   for (const a of program.areaOrder) {
     for (const c of a.header.clauses) {
       if (c.kind !== 'binds_fn') continue;
+      if (targetFilter !== undefined && !clauseMatchesTarget(c.forTarget?.name, targetFilter)) continue;
       if (exampleUsesExternalBindsFn(irEx, irArea, program, new Set([`${a.areaName}::${c.name.name}`]))) {
         keys.add(`${a.file}::${c.endpoint.module.value}::${c.endpoint.exportName.name}`);
       }
     }
   }
   return keys;
+}
+
+/** Recursively collects evaluated values whose static type (or nested container element) matches `targetArea::targetName`. */
+export function collectMatchingSchemaValues(
+  val: CanonValue,
+  type: SemType,
+  targetArea: string,
+  targetName: string,
+  out: { readonly val: CanonValue; readonly type: SemType }[],
+): void {
+  const u = unwrapType(type);
+  if (
+    (type.kind === 'refined_alias' && type.area === targetArea && type.name === targetName) ||
+    ('name' in u && u.name === targetName && ('area' in u ? (u.area ?? targetArea) === targetArea : true))
+  ) {
+    out.push({ val, type });
+  }
+  if (u.kind === 'option' && val.kind === 'option' && val.value !== null) {
+    collectMatchingSchemaValues(val.value, u.elem, targetArea, targetName, out);
+  } else if ((u.kind === 'list' || u.kind === 'set') && (val.kind === 'list' || val.kind === 'set')) {
+    for (const el of val.elements) collectMatchingSchemaValues(el, u.elem, targetArea, targetName, out);
+  } else if (u.kind === 'tuple' && val.kind === 'tuple') {
+    val.elements.forEach((el, i) => {
+      if (u.elems[i] !== undefined) collectMatchingSchemaValues(el, u.elems[i]!, targetArea, targetName, out);
+    });
+  } else if (u.kind === 'result' && val.kind === 'result') {
+    collectMatchingSchemaValues(val.value, val.ok ? u.ok : u.err, targetArea, targetName, out);
+  } else if (u.kind === 'record' && val.kind === 'record') {
+    for (const f of val.fields) {
+      const ft = u.fields.get(f.name);
+      if (ft !== undefined) collectMatchingSchemaValues(f.value, ft, targetArea, targetName, out);
+    }
+  } else if (u.kind === 'map' && val.kind === 'map') {
+    for (const { key, value } of val.entries) {
+      collectMatchingSchemaValues(key, u.key, targetArea, targetName, out);
+      collectMatchingSchemaValues(value, u.value, targetArea, targetName, out);
+    }
+  } else if (u.kind === 'union' && val.kind === 'union') {
+    const vTypes = u.variants.get(val.variant);
+    if (vTypes !== undefined) {
+      val.args.forEach((arg, i) => {
+        const at = vTypes[i];
+        if (at !== undefined) collectMatchingSchemaValues(arg, at, targetArea, targetName, out);
+      });
+    }
+  }
 }
 
 /** Evaluates `irEx` steps and returns every bound `given`, `let`, and `step` value paired with its static type. */
@@ -109,6 +164,7 @@ export function collectExampleEvaluatedValues(
   let curState = cloneRuntimeState(init.state, true, true);
   const env = new Map<string, CanonValue>();
   const collected: { readonly val: CanonValue; readonly type: SemType }[] = [];
+  const atomCursor = new Map<string, number>();
 
   for (const g of irEx.givens) {
     const hooks = makeStateReaderHooks(curState, area, undefined, callExternalFn);
@@ -116,10 +172,51 @@ export function collectExampleEvaluatedValues(
       const val = evalIrExpr(g.value, env, irArea, area, program, undefined, 0, hooks, g.type);
       env.set(g.name, val);
       collected.push({ val, type: g.type });
+    } else if (g.kind === 'create') {
+      const targetState = g.entityArea === area.areaName ? curState : curState.imported?.get(g.entityArea);
+      const pool = targetState?.entities.get(g.entityName);
+      if (targetState === undefined || pool === undefined) continue;
+      const created = evalIrCreateExpr(g.entityName, g.fields, g.span, new Map(), env, irArea, area, program, targetState, hooks);
+      if ('error' in created) return { ok: false, message: created.error };
+      pool.live.set(created.instance.id, new Map(created.instance.fields));
+      const val: CanonValue = { kind: 'handle', entityKind: created.instance.entityKind, id: created.instance.id };
+      env.set(g.name, val);
+      collected.push({ val, type: g.entityType });
     } else if (g.kind === 'typed') {
       const u = unwrapType(g.type);
       let val: CanonValue | null = null;
-      if (u.kind === 'record' && g.fields !== undefined) {
+      if (u.kind === 'atom') {
+        const idx = atomCursor.get(u.name) ?? 1;
+        atomCursor.set(u.name, idx + 1);
+        const list = curState.atoms.get(u.name) ?? [];
+        if (idx <= list.length) {
+          if (g.fields !== undefined && g.fields.length > 0) {
+            const cf = new Map(curState.atomFields.get(u.name)?.get(idx) ?? []);
+            for (const fInit of g.fields) {
+              cf.set(fInit.name, evalIrExpr(fInit.value, env, irArea, area, program, undefined, 0, hooks, u.fields.get(fInit.name)));
+            }
+            curState.atomFields.get(u.name)?.set(idx, cf);
+          }
+          val = list[idx - 1] ?? null;
+        }
+      } else if (u.kind === 'entity') {
+        const targetState = u.area === area.areaName ? curState : curState.imported?.get(u.area);
+        const pool = targetState?.entities.get(u.name);
+        if (targetState !== undefined && pool !== undefined && pool.live.size < pool.bound) {
+          const id = pool.nextId++;
+          const fields = new Map<string, CanonValue>();
+          const initMap = new Map((g.fields ?? []).map((f) => [f.name, f] as const));
+          for (const [fName, fInfo] of u.fields) {
+            const fInit = initMap.get(fName);
+            const fv = fInit !== undefined
+              ? evalIrExpr(fInit.value, env, irArea, area, program, undefined, 0, hooks, fInfo.type)
+              : defaultPlaceholderValue(fInfo.type, area, program, targetState);
+            if (fv !== null) fields.set(fName, fv);
+          }
+          pool.live.set(id, fields);
+          val = { kind: 'handle', entityKind: u.name, id };
+        }
+      } else if (u.kind === 'record' && g.fields !== undefined) {
         const fields = [...u.fields.entries()].flatMap(([fName, fType]) => {
           const fi = g.fields!.find((x) => x.name === fName);
           return fi !== undefined
@@ -127,7 +224,7 @@ export function collectExampleEvaluatedValues(
             : [];
         });
         val = { kind: 'record', ...(u.name !== undefined ? { typeName: u.name } : {}), fields };
-      } else if (u.kind !== 'atom' && u.kind !== 'entity') {
+      } else {
         val = defaultPlaceholderValue(g.type, area, program, curState);
       }
       if (val !== null) {
@@ -251,4 +348,22 @@ export function exampleUsesExternalBindsFn(
     if (s.kind === 'step' && s.args.some((a) => uses(a))) return true;
   }
   return false;
+}
+
+/** Returns `true` if an `IrExample` block invokes any external `binds fn` targeting `targetFilter`. */
+export function exampleUsesExternalBindsFnForTarget(
+  ex: IrExample,
+  irArea: IrArea,
+  program: ProgramEnv,
+  targetFilter: string,
+): boolean {
+  const keys = new Set<string>();
+  for (const a of program.areaOrder) {
+    for (const c of a.header.clauses) {
+      if (c.kind === 'binds_fn' && c.sig !== undefined && clauseMatchesTarget(c.forTarget?.name, targetFilter)) {
+        keys.add(`${a.areaName}::${c.name.name}`);
+      }
+    }
+  }
+  return keys.size > 0 && exampleUsesExternalBindsFn(ex, irArea, program, keys);
 }

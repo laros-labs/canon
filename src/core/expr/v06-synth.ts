@@ -1,5 +1,6 @@
 import type { Expr } from '../ast.ts';
-import { formatSemType, lub, unwrapType, type SemType } from '../types.ts';
+import type { Diagnostic } from '../diagnostics.ts';
+import { formatSemType, lub, typeEquals, unwrapType, type SemType } from '../types.ts';
 import { bindLocal, cloneContext, diag, type CheckContext, type SynthOps } from './context.ts';
 import { narrowCondition } from './narrowing.ts';
 
@@ -145,4 +146,116 @@ export function synthClosureExpr(
     }
   }
   return { kind: 'set', elem: elemT };
+}
+
+export function synthV08Expr(
+  kind: 'terminal' | 'join_over',
+  expr: Extract<Expr, { kind: 'terminal' | 'join_over' }>,
+  ctx: CheckContext,
+  expectedHint: SemType | undefined,
+  ops: SynthOps,
+): SemType {
+  if (kind === 'terminal' && expr.kind === 'terminal') {
+    const hintU = expectedHint !== undefined ? unwrapType(expectedHint) : undefined;
+    const elemHint = hintU?.kind === 'option' && hintU.elem.kind !== 'never' ? hintU.elem : undefined;
+    const startRaw = ops.synthExpr(expr.start, ctx, elemHint);
+    if (startRaw.kind === 'error') return { kind: 'error' };
+    if (startRaw.kind === 'never') {
+      diag(ctx, 'E208', expr.start.span, 'Cannot infer element type of "terminal" start expression.');
+      return { kind: 'error' };
+    }
+    const probeDiags: Diagnostic[] = [];
+    const probeMatches: [Extract<Expr, { kind: 'match' }>, SemType][] = [];
+    const probeLabels = new Set(ctx.seenLabels);
+    const flushProbe = () => {
+      ctx.diags.push(...probeDiags);
+      for (const lbl of probeLabels) ctx.seenLabels.add(lbl);
+      for (const [mExpr, mScrutinee] of probeMatches) ctx.onMatchExpr?.(mExpr, mScrutinee);
+    };
+    const probeCtx: CheckContext = {
+      ...cloneContext(ctx),
+      diags: probeDiags,
+      seenLabels: probeLabels,
+      onMatchExpr: (mExpr, mScrutinee) => probeMatches.push([mExpr, mScrutinee]),
+    };
+    bindLocal(probeCtx, expr.item, startRaw, 'Terminal variable');
+    const stepHint = elemHint !== undefined ? { kind: 'option' as const, elem: lub(startRaw, elemHint) ?? elemHint } : undefined;
+    const stepRaw = ops.synthExpr(expr.step, probeCtx, stepHint);
+    const stepU = unwrapType(stepRaw);
+    if (stepU.kind === 'error') {
+      flushProbe();
+      return { kind: 'error' };
+    }
+    if (stepU.kind !== 'option') {
+      flushProbe();
+      diag(
+        ctx,
+        'E205',
+        expr.step.span,
+        `Terminal step expression must have type Option<T>, got ${formatSemType(stepRaw)}.`,
+      );
+      return { kind: 'error' };
+    }
+    if (stepU.elem.kind !== 'never' && stepU.elem.kind !== 'error') {
+      const unified = lub(startRaw, stepU.elem);
+      if (unified === null) {
+        flushProbe();
+        diag(
+          ctx,
+          'E205',
+          expr.step.span,
+          `Terminal step element type ${formatSemType(stepU.elem)} is incompatible with start type ${formatSemType(startRaw)}.`,
+        );
+        return { kind: 'error' };
+      }
+      if (!typeEquals(unified, startRaw)) {
+        const stepCtx2 = cloneContext(ctx);
+        bindLocal(stepCtx2, expr.item, unified, 'Terminal variable');
+        ops.checkExpr(expr.step, { kind: 'option', elem: unified }, stepCtx2);
+        return { kind: 'option', elem: unified };
+      }
+      flushProbe();
+      return { kind: 'option', elem: unified };
+    }
+    flushProbe();
+    return { kind: 'option', elem: startRaw };
+  }
+
+  const jExpr = expr as Extract<Expr, { kind: 'join_over' }>;
+  const iterRaw = ops.synthExpr(jExpr.iter, ctx);
+  let elemT: SemType = { kind: 'error' };
+  if (iterRaw.kind !== 'error') {
+    const iterU = unwrapType(iterRaw);
+    if (iterU.kind === 'set' || iterU.kind === 'list') {
+      if (iterU.elem.kind === 'never') {
+        diag(ctx, 'E208', jExpr.iter.span, 'Cannot infer element type of empty "join_over" iterable.');
+        return { kind: 'error' };
+      }
+      elemT = iterU.elem;
+    } else {
+      diag(
+        ctx,
+        'E205',
+        jExpr.iter.span,
+        `"join_over" requires a Set or List iterable, got ${formatSemType(iterRaw)}.`,
+      );
+    }
+  }
+  const bodyCtx = cloneContext(ctx);
+  bindLocal(bodyCtx, jExpr.item, elemT, 'Join variable');
+  const hintU = expectedHint !== undefined ? unwrapType(expectedHint) : undefined;
+  const bodyHint = hintU?.kind === 'lattice' ? expectedHint : undefined;
+  const bodyRaw = ops.synthExpr(jExpr.body, bodyCtx, bodyHint);
+  if (bodyRaw.kind === 'error') return { kind: 'error' };
+  const bodyU = unwrapType(bodyRaw);
+  if (bodyU.kind !== 'lattice') {
+    diag(
+      ctx,
+      'E205',
+      jExpr.body.span,
+      `"join_over" body must have a Lattice type, got ${formatSemType(bodyRaw)}.`,
+    );
+    return { kind: 'error' };
+  }
+  return bodyRaw;
 }

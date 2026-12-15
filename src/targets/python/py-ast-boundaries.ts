@@ -117,6 +117,9 @@ def main():
   files = {norm_path(f["path"]): f["content"] for f in pl.get("files", [])}
   areas, code_areas, bounds = pl.get("areas", []), pl.get("codeAreas", {}), pl.get("boundaries", {})
   sibs, only_in, banned_rules = bounds.get("siblingsIsolated", []), bounds.get("onlyIn", []), bounds.get("bannedCalls", [])
+  no_cycles, barrel, test_pats = bool(bounds.get("noCycles")), bounds.get("barrel"), bounds.get("testPatterns", [])
+  barrel_dirs = {posixpath.dirname(fp) for fp in files if barrel and posixpath.basename(fp) == barrel and posixpath.dirname(fp) not in ("", ".")}
+  cycle_adj = {}
   diags, seen, ast_cache = [], set(), {}
   def emit(code, fp, ln, cl, eln, ecl, msg, area=None):
     k = (code, fp, ln, cl, msg)
@@ -169,7 +172,7 @@ def main():
     mp = mod.replace(".", "/")
     flat.extend([f"{mp}.py", f"{mp}/__init__.py", f"src/{mp}.py", f"src/{mp}/__init__.py"])
     return resolve_cands(flat)
-  def check_imp(fp, imp_area, spec, res, node):
+  def check_imp(fp, imp_area, spec, res, node, type_only=False):
     ln, cl, eln, ecl = nspan(node)
     matched = [r for r in only_in if any(matches_pkg(spec, p) for p in r.get("packages", []))]
     if matched and not any(matches_owned(fp, f) for r in matched for f in r.get("folders", [])):
@@ -186,6 +189,19 @@ def main():
       ta = owner_of(res)
       if ta and ta != imp_area and ta not in allowed_map.get(imp_area, set()):
         emit("E504", fp, ln, cl, eln, ecl, f'Unauthorized cross-area import: "{imp_area}" ("{fp}") cannot import from "{ta}" ("{spec}").', area=imp_area)
+    if no_cycles and not type_only and res != fp:
+      cycle_adj.setdefault(fp, []).append((res, ln, cl, eln, ecl))
+    if barrel and res != fp and not any(matches_glob(fp, tp) for tp in test_pats):
+      parts, dirs = posixpath.dirname(res).split("/"), []
+      for i in range(1, len(parts) + 1):
+        d = "/".join(parts[:i])
+        if d and d != ".": dirs.append(d)
+      for d in dirs:
+        if d in barrel_dirs and not fp.startswith(d + "/"):
+          exp_b = f"{d}/{barrel}"
+          if res != exp_b:
+            emit("E517", fp, ln, cl, eln, ecl, f'Import "{res}" bypasses barrel "{exp_b}" from "{fp}".')
+            break
   def arg_names(a):
     return [x.arg for x in list(a.posonlyargs) + list(a.args) + list(a.kwonlyargs) + ([a.vararg] if a.vararg else []) + ([a.kwarg] if a.kwarg else [])]
   def scan_banned(node, fp, sh, al, pats):
@@ -219,18 +235,32 @@ def main():
       for ch in ([node.key, node.value] if isinstance(node, ast.DictComp) else [node.elt]): scan_banned(ch, fp, ns, na, pats)
       return
     for ch in ast.iter_child_nodes(node): scan_banned(ch, fp, sh, al, pats)
+  def is_type_checking_guard(test):
+    if isinstance(test, ast.Name): return test.id == "TYPE_CHECKING"
+    if isinstance(test, ast.Attribute): return test.attr == "TYPE_CHECKING"
+    if isinstance(test, ast.BoolOp) and isinstance(test.op, ast.And): return any(is_type_checking_guard(v) for v in test.values)
+    return False
+  def walk_imports(node, fp, imp_area, in_tc=False):
+    if isinstance(node, ast.Import):
+      for al in node.names: check_imp(fp, imp_area, al.name, resolve_imp(fp, al.name, 0), node, in_tc)
+      return
+    if isinstance(node, ast.ImportFrom):
+      spec = node.module or ("." * node.level)
+      for al in node.names: check_imp(fp, imp_area, spec, resolve_imp(fp, node.module, node.level, al.name), node, in_tc)
+      return
+    if isinstance(node, ast.If):
+      tc = in_tc or is_type_checking_guard(node.test)
+      for st in node.body: walk_imports(st, fp, imp_area, tc)
+      for st in node.orelse: walk_imports(st, fp, imp_area, in_tc)
+      return
+    for ch in ast.iter_child_nodes(node): walk_imports(ch, fp, imp_area, in_tc)
   owned_enums = [(a["areaName"], oe["name"], oe["members"], area_prefixes.get(a["areaName"], [])) for a in areas for oe in a.get("ownsEnums", []) if oe.get("members")]
   for fp in sorted(files):
     if not fp.endswith(".py"): continue
     tree = get_ast(fp)
     if tree is None: continue
     imp_area = owner_of(fp)
-    for node in ast.walk(tree):
-      if isinstance(node, ast.Import):
-        for al in node.names: check_imp(fp, imp_area, al.name, resolve_imp(fp, al.name, 0), node)
-      elif isinstance(node, ast.ImportFrom):
-        spec = node.module or ("." * node.level)
-        for al in node.names: check_imp(fp, imp_area, spec, resolve_imp(fp, node.module, node.level, al.name), node)
+    walk_imports(tree, fp, imp_area)
     act_banned = {p for r in banned_rules if any(matches_folder(fp, f) for f in r.get("folders", [])) for p in r.get("patterns", [])}
     if act_banned:
       ms, ma = set(), {}; collect_bindings(tree.body, ms, ma)
@@ -335,6 +365,24 @@ def main():
             if act is not None and set(act) != set(exp):
               miss, extra = [x for x in exp if x not in act], [x for x in act if x not in exp]
               emit("E502", sf, ln, cl, ln, cl, f'Python schema "{en}" for "{an}::{b["name"]}" mismatches Canon record fields (missing: {", ".join(miss)}; extra: {", ".join(extra)}).', area=an)
+
+  if no_cycles:
+    st, rep, stk = {}, set(), []
+    def dfs(u):
+      cur = st.get(u, 0)
+      if cur == 2: return
+      if cur == 1:
+        if u not in rep:
+          rep.add(u); cyc = [*stk[stk.index(u):], u]
+          nxt = cyc[1] if len(cyc) > 1 else u
+          edge = next((e for e in cycle_adj.get(u, []) if e[0] == nxt), None) or (cycle_adj.get(u) or [(u, 1, 1, 1, 1)])[0]
+          emit("E516", u, edge[1], edge[2], edge[3], edge[4], f'Circular import detected: {" -> ".join(cyc)}.')
+        return
+      st[u] = 1; stk.append(u)
+      for tgt, *_ in cycle_adj.get(u, []): dfs(tgt)
+      stk.pop(); st[u] = 2
+    for fp in sorted(files):
+      if fp.endswith(".py"): dfs(fp)
 
   print(json.dumps({"diagnostics": diags}))
 

@@ -5,9 +5,10 @@ import {
   evaluatePreToolHook,
   isValidDecisionId,
   parseTaskContract,
+  resolveHookWireResponse,
   toPosixPath,
-  truncateHookOutput,
   type CanonConfig,
+  type HookSpecLockMode,
   type SourceFileInput,
   type TaskHookContext,
 } from '../core/index.ts';
@@ -117,6 +118,7 @@ export function runHook(args: readonly string[]): number {
   const parsed = parseCliWithNodeUtil('hook pre-tool', cfgRes.restArgs, {
     decision: { type: 'string' },
     format: { type: 'string' },
+    'spec-lock-mode': { type: 'string' },
   });
   if (parsed === null) return 2;
   if (parsed.positionals.length > 0) {
@@ -129,6 +131,19 @@ export function runHook(args: readonly string[]): number {
     return 2;
   }
   const isAntigravity = formatFlag === 'antigravity' || (formatFlag === undefined && envelope.isAntigravityEnvelope);
+  const specLockFlag = typeof parsed.values['spec-lock-mode'] === 'string' ? parsed.values['spec-lock-mode'] : undefined;
+  const envLockRaw = process.env.CANON_HOOK_SPEC_LOCK_MODE;
+  const envLock = envLockRaw !== undefined && envLockRaw.length > 0 ? envLockRaw : undefined;
+  const rawSpecLockMode = specLockFlag ?? envLock;
+  if (rawSpecLockMode !== undefined && rawSpecLockMode !== 'deny' && rawSpecLockMode !== 'ask') {
+    const msg = `canon hook pre-tool: invalid spec lock mode "${rawSpecLockMode}"; expected "deny" or "ask".`;
+    if (isAntigravity) {
+      console.log(JSON.stringify({ decision: 'deny', reason: msg }));
+      return 0;
+    }
+    console.error(msg);
+    return 2;
+  }
   const decisionFlag = typeof parsed.values.decision === 'string' ? parsed.values.decision : undefined;
 
   if (decisionFlag !== undefined && !isValidDecisionId(decisionFlag)) {
@@ -155,9 +170,52 @@ export function runHook(args: readonly string[]): number {
   }
 
   const activeConfig = cfgRes.ok ? cfgRes.config : DEFAULT_CANON_CONFIG;
-  const taskCtxRes = loadActiveTaskHookContext(cfgRes.workspaceRoot, activeConfig);
-  if (!taskCtxRes.ok) {
-    const msg = `canon hook pre-tool: ${taskCtxRes.error}`;
+  const specLockMode: HookSpecLockMode =
+    !cfgRes.ok && cfgRes.isConfigParseError
+      ? 'deny'
+      : rawSpecLockMode ?? (cfgRes.ok ? activeConfig.hook.spec_lock_mode : 'deny');
+  try {
+    const taskCtxRes = loadActiveTaskHookContext(cfgRes.workspaceRoot, activeConfig);
+    if (!taskCtxRes.ok) {
+      const msg = `canon hook pre-tool: ${taskCtxRes.error}`;
+      if (isAntigravity) {
+        console.log(JSON.stringify({ decision: 'deny', reason: msg }));
+        return 0;
+      }
+      console.error(msg);
+      return 2;
+    }
+    const taskContext = taskCtxRes.context;
+    const res = evaluatePreToolHook(rawStdin, {
+      specsDir: activeConfig.project.specs_dir,
+      workspaceRoot: cfgRes.workspaceRoot,
+      canonicalizePath: canonicalDiskPath,
+      specUnlocked: process.env.CANON_SPEC_UNLOCK === '1',
+      taskUnlocked: process.env.CANON_TASK_UNLOCK === '1',
+      decisionUnlock: decisionFlag ?? envDecision,
+      ...(activeConfig.hygiene.ratchet_file !== undefined ? { ratchetFile: activeConfig.hygiene.ratchet_file } : {}),
+      ...(taskContext !== undefined ? { taskContext } : {}),
+    });
+
+    if (!res.allow) {
+      const maxLines = activeConfig.governance.max_hook_output_lines ?? 40;
+      const wire = resolveHookWireResponse(
+        res,
+        specLockMode,
+        isAntigravity ? 'antigravity' : 'claude',
+        maxLines,
+      );
+      if (wire.stdout !== undefined) console.log(wire.stdout);
+      if (wire.stderr !== undefined) console.error(wire.stderr);
+      return wire.exitCode;
+    }
+
+    if (isAntigravity) {
+      console.log(JSON.stringify({ decision: 'allow' }));
+    }
+    return 0;
+  } catch (err) {
+    const msg = `canon hook pre-tool: internal error (${err instanceof Error ? err.message : String(err)}).`;
     if (isAntigravity) {
       console.log(JSON.stringify({ decision: 'deny', reason: msg }));
       return 0;
@@ -165,30 +223,4 @@ export function runHook(args: readonly string[]): number {
     console.error(msg);
     return 2;
   }
-  const taskContext = taskCtxRes.context;
-  const res = evaluatePreToolHook(rawStdin, {
-    specsDir: activeConfig.project.specs_dir,
-    workspaceRoot: cfgRes.workspaceRoot,
-    canonicalizePath: canonicalDiskPath,
-    specUnlocked: process.env.CANON_SPEC_UNLOCK === '1',
-    taskUnlocked: process.env.CANON_TASK_UNLOCK === '1',
-    decisionUnlock: decisionFlag ?? envDecision,
-    ...(taskContext !== undefined ? { taskContext } : {}),
-  });
-
-  if (!res.allow) {
-    const maxLines = activeConfig.governance.max_hook_output_lines ?? 40;
-    const out = truncateHookOutput(res.reason ?? 'Blocked by Canon pre-tool hook.', maxLines);
-    if (isAntigravity) {
-      console.log(JSON.stringify({ decision: 'deny', reason: out.text }));
-      return 0;
-    }
-    console.error(out.text);
-    return 2;
-  }
-
-  if (isAntigravity) {
-    console.log(JSON.stringify({ decision: 'allow' }));
-  }
-  return 0;
 }

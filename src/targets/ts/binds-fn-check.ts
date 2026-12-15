@@ -1,7 +1,7 @@
 import ts from 'typescript';
 import { findMultiCreateAction } from '../../core/adapter-step.ts';
 import type { Diagnostic } from '../../core/diagnostics.ts';
-import type { TargetAnalysisContext } from '../../core/target.ts';
+import { clauseMatchesTarget, type TargetAnalysisContext } from '../../core/target.ts';
 import { unwrapType } from '../../core/types.ts';
 import { emitTargetDiag, loadBoundModuleFile, resolveBoundExport } from './schema-check.ts';
 import type { TsTargetWorkspace } from './ts-program.ts';
@@ -40,6 +40,7 @@ export function checkBindsFnsAndAdapters(
   for (const area of ctx.program.areaOrder) {
     for (const clause of area.header.clauses) {
       if (clause.kind !== 'binds_fn' && clause.kind !== 'binds_adapter') continue;
+      if (!clauseMatchesTarget(clause.forTarget?.name, 'typescript')) continue;
       const modSpec = clause.endpoint.module.value;
       const exportName = clause.endpoint.exportName.name;
       const kindLabel = clause.kind === 'binds_fn' ? 'function' : 'adapter';

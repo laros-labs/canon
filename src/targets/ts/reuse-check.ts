@@ -2,11 +2,12 @@ import { posix as pathPosix } from 'node:path';
 import ts from 'typescript';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
 import { matchesGlobPattern, toPosixPath } from '../../core/paths.ts';
-import type {
-  SourceFileInput,
-  TargetReuseContext,
-  TargetReuseResult,
-  TargetReuseSuggestion,
+import {
+  clauseMatchesTarget,
+  type SourceFileInput,
+  type TargetReuseContext,
+  type TargetReuseResult,
+  type TargetReuseSuggestion,
 } from '../../core/target.ts';
 import { extractFunctionSkeletons, isClonePairAllowed, multisetJaccard, type FunctionSkeleton } from './ast-skeleton.ts';
 import { buildOwnedFolders, collectModuleSpecifiers } from './import-boundaries.ts';
@@ -92,6 +93,7 @@ function findSatisfiedTsMustReuse(ctx: TargetReuseContext, ws: TsTargetWorkspace
     if (areaEnv === undefined) continue;
     for (const cl of areaEnv.header.clauses) {
       if (cl.kind !== 'binds_fn' || cl.name.name !== ref.symbol) continue;
+      if (!clauseMatchesTarget(cl.forTarget?.name, 'typescript')) continue;
       const resolved = ws.resolveModule(areaEnv.file, cl.endpoint.module.value, true, true);
       if (resolved !== null) {
         targets.push({ key: `${ref.area}::${ref.symbol}`, targetFile: toPosixPath(resolved), exportName: cl.endpoint.exportName.name });

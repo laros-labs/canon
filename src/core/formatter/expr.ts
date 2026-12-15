@@ -221,6 +221,10 @@ export function formatExpr(expr: Expr, indent = '', cc?: CommentCursor): string 
       const kw = expr.inclusive ? 'closure_inclusive' : 'closure';
       return `${kw}(${expr.item.name} in ${formatExpr(expr.roots, indent, cc)}: ${formatExpr(expr.step, indent, cc)})`;
     }
+    case 'terminal':
+      return `terminal(${expr.item.name} in ${formatExpr(expr.start, indent, cc)}: ${formatExpr(expr.step, indent, cc)})`;
+    case 'join_over':
+      return `join_over(${expr.item.name} in ${formatExpr(expr.iter, indent, cc)}: ${formatExpr(expr.body, indent, cc)})`;
     case 'paren':
       return `(${formatExpr(expr.inner, indent, cc)})`;
     case 'field':

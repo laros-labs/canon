@@ -37,6 +37,7 @@ import {
   synthCompExpr,
   synthMapCompExpr,
   synthTupleProjExpr,
+  synthV08Expr,
 } from './v06-synth.ts';
 
 export function synthExprImpl(
@@ -301,6 +302,12 @@ export function synthExprImpl(
 
     case 'closure':
       return synthClosureExpr(expr, ctx, expectedHint, ops);
+
+    case 'terminal':
+      return synthV08Expr('terminal', expr, ctx, expectedHint, ops);
+
+    case 'join_over':
+      return synthV08Expr('join_over', expr, ctx, expectedHint, ops);
 
     case 'unary': {
       if (expr.op === 'not') {

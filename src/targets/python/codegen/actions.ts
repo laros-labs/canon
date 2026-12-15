@@ -4,7 +4,7 @@ import { extractLinearIntBounds, hasRefinement, needsBoxedOption } from '../../.
 import type { IrAction, IrCreateField, IrEffect, IrPreEffect, IrStateField } from '../../../core/ir/types.ts';
 import { containsEntityType, unwrapType, type SemType } from '../../../core/types.ts';
 import {
-  clonePyCtx, nextPyTmp, pyCompareFnExprForType, pyIdent, pyTypeKey, pyVar,
+  clonePyCtx, nextPyTmp, pyCompareFnExprForType, pyFieldForType, pyIdent, pyTypeKey, pyVar,
   type PyCompileContext, type PyLocalHandleInfo,
 } from './context.ts';
 import { compilePyExpr } from './expr.ts';
@@ -51,9 +51,9 @@ function canonValToPyLit(val: CanonValue, t: SemType, ctx: PyCompileContext): st
     }
     if (u.kind === 'record' && u.name !== undefined) {
       const pyName = ctx.pyNameByKey.get(pyTypeKey(u.area ?? ctx.area.areaName, u.name)) ?? pyIdent(u.name);
-      return `${pyName}(${pairs.map(([k, v]) => `${k}=${v}`).join(', ')})`;
+      return `${pyName}(${pairs.map(([k, v]) => `${pyFieldForType(k, u)}=${v}`).join(', ')})`;
     }
-    return `canon_record_make({${pairs.map(([k, v]) => `${JSON.stringify(k)}: ${v}`).join(', ')}})`;
+    return `canon_record_make({${pairs.map(([k, v]) => `${JSON.stringify(pyFieldForType(k, u))}: ${v}`).join(', ')}})`;
   }
   if (val.kind === 'union') {
     const argTs = u.kind === 'union' ? (u.variants.get(val.variant) ?? []) : [];
@@ -77,7 +77,7 @@ function entityShapePy(t: SemType, visited = new Set<SemType>()): string | null 
     return a === 'None' && b === 'None' ? null : `('${t.kind === 'result' ? 'R' : 'M'}', ${a}, ${b})`;
   }
   if (t.kind === 'record') {
-    const fs = [...t.fields.entries()].map(([fn, ft]) => [fn, entityShapePy(ft, visited)] as const).filter((x): x is [string, string] => x[1] !== null);
+    const fs = [...t.fields.entries()].map(([fn, ft]) => [pyFieldForType(fn, t), entityShapePy(ft, visited)] as const).filter((x): x is [string, string] => x[1] !== null);
     return fs.length === 0 ? null : `('F', ${pyTupleLit(fs.map(([fn, s]) => `(${JSON.stringify(fn)}, ${s})`))})`;
   }
   if (t.kind === 'tuple') {
@@ -124,13 +124,13 @@ function compileChooseDomainPy(pe: Extract<IrPreEffect, { kind: 'choose' }>, ste
 
 function emitCreateAllocPy(
   lines: string[], pad: string, handleVar: string, entName: string, entPy: string,
-  fields: readonly IrCreateField[], evalCtx: PyCompileContext, baseCtx: PyCompileContext,
+  fields: readonly IrCreateField[], evalCtx: PyCompileContext, baseCtx: PyCompileContext, entType?: SemType,
 ): void {
-  const fArgs = fields.map((fi) => `${fi.name}=${compilePyExpr(fi.value, evalCtx)}`).join(', ');
+  const fArgs = fields.map((fi) => `${pyFieldForType(fi.name, entType)}=${compilePyExpr(fi.value, evalCtx)}`).join(', ');
   const idVar = nextPyTmp(baseCtx, '_nid'), rowVar = nextPyTmp(baseCtx, '_row');
   lines.push(`${pad}${idVar} = next_ids[${JSON.stringify(entName)}]; next_ids[${JSON.stringify(entName)}] = ${idVar} + 1`,
     `${pad}${handleVar} = f'${entName}#{${idVar}}'; ${rowVar} = ${entPy}_Fields(${fArgs})`);
-  for (const fi of fields) if (fi.needsRefinement) pushRf(lines, pad, `${rowVar}.${fi.name}`, fi.fieldType, `create ${entName}.${fi.name}`, baseCtx);
+  for (const fi of fields) if (fi.needsRefinement) pushRf(lines, pad, `${rowVar}.${pyFieldForType(fi.name, entType)}`, fi.fieldType, `create ${entName}.${fi.name}`, baseCtx);
   lines.push(`${pad}tentative_creates.setdefault(${JSON.stringify(entName)}, {})[${handleVar}] = ${rowVar}`,
     `${pad}tentative_entities[${JSON.stringify(entName)}][${handleVar}] = ${rowVar}; created_queue.append(${handleVar})`);
 }
@@ -166,19 +166,19 @@ function emitPreEffectsPy(
       if (pe.needsRefinement && pe.declaredType !== undefined) pushRf(lines, '    ', vn, pe.declaredType, `choose ${pe.name}`, baseCtx);
       c = withBinding(c, pe.name, vn, pe.itemType);
     } else if (pe.kind === 'create') {
-      const vn = pyVar(pe.name), entPy = localEntities.find((e) => e.name === pe.entityName)?.pyName ?? pyIdent(pe.entityName);
+      const vn = pyVar(pe.name), ent = localEntities.find((e) => e.name === pe.entityName), entPy = ent?.pyName ?? pyIdent(pe.entityName);
       if (pe.when !== undefined) {
         const boxed = needsBoxedOption(pe.entityType), hVar = nextPyTmp(baseCtx, '_ch');
         lines.push(`    ${vn}: Any = ${boxed ? 'CANON_NONE' : 'None'}`, `    if ${compilePyExpr(pe.when, c)}:`);
-        emitCreateAllocPy(lines, '        ', hVar, pe.entityName, entPy, pe.fields, c, baseCtx);
+        emitCreateAllocPy(lines, '        ', hVar, pe.entityName, entPy, pe.fields, c, baseCtx, ent?.sem);
         lines.push(`        ${vn} = ${boxed ? `canon_some(${hVar})` : hVar}`);
-      } else emitCreateAllocPy(lines, '    ', vn, pe.entityName, entPy, pe.fields, c, baseCtx);
+      } else emitCreateAllocPy(lines, '    ', vn, pe.entityName, entPy, pe.fields, c, baseCtx, ent?.sem);
       c = withBinding(c, pe.name, vn, pe.type);
     } else if (pe.kind === 'create_each') {
       const vn = pyVar(pe.name), itemVn = pyVar(pe.item), bufVar = nextPyTmp(baseCtx, '_ce'), hVar = nextPyTmp(baseCtx, '_ch');
-      const entPy = localEntities.find((e) => e.name === pe.entityName)?.pyName ?? pyIdent(pe.entityName);
+      const ent = localEntities.find((e) => e.name === pe.entityName), entPy = ent?.pyName ?? pyIdent(pe.entityName);
       lines.push(`    ${bufVar}: list[Any] = []`, `    for ${itemVn} in ${compilePyExpr(pe.iter, c)}:`);
-      emitCreateAllocPy(lines, '        ', hVar, pe.entityName, entPy, pe.fields, withBinding(c, pe.item, itemVn, pe.itemType), baseCtx);
+      emitCreateAllocPy(lines, '        ', hVar, pe.entityName, entPy, pe.fields, withBinding(c, pe.item, itemVn, pe.itemType), baseCtx, ent?.sem);
       lines.push(pe.collectionKind === 'set' ? `        ${bufVar}.append((${itemVn}, ${hVar}))` : `        ${bufVar}.append(${hVar})`,
         pe.collectionKind === 'set' ? `    ${vn} = canon_sort_entries(${bufVar}, ${pyCompareFnExprForType(pe.itemType, baseCtx)})` : `    ${vn} = tuple(${bufVar})`);
       c = withBinding(c, pe.name, vn, pe.type);
@@ -197,11 +197,12 @@ function emitEffectsPy(lines: string[], effects: readonly IrEffect[], eCtx: PyCo
         `${pad}_written_state.add(${fk}); next_state_dict[${fk}] = _sv`);
     } else if (eff.kind === 'assign_entity') {
       const hExpr = eCtx.vars.get(eff.targetVar) ?? pyVar(eff.targetVar), ek = JSON.stringify(eff.entityName), fk = JSON.stringify(eff.field);
+      const entSem = eCtx.area.types.get(eff.entityName)?.semType;
       lines.push(`${pad}_eh = ${hExpr}; _ev = ${compilePyExpr(eff.value, eCtx)}`,
         `${pad}if _eh not in tentative_entities[${ek}]: raise SpecDanglingReferenceError(f'Dangling entity reference {_eh}')`,
         `${pad}_wk = (${ek}, _eh, ${fk})`,
         `${pad}if _wk in _written_fields: raise SpecDuplicateWriteError(f'Duplicate write to {_eh}.${eff.field}')`,
-        `${pad}_written_fields.add(_wk); _entity_updates.append((${ek}, _eh, ${fk}, _ev))`);
+        `${pad}_written_fields.add(_wk); _entity_updates.append((${ek}, _eh, ${JSON.stringify(pyFieldForType(eff.field, entSem))}, _ev))`);
     } else if (eff.kind === 'destroy') {
       const ek = JSON.stringify(eff.entityName);
       lines.push(`${pad}_dh = ${eCtx.vars.get(eff.targetVar) ?? pyVar(eff.targetVar)}`,
@@ -289,14 +290,14 @@ function emitSinglePyAction(
     for (const sf of stateFields) { const sh = entityShapePy(sf.type); if (sh !== null) scanLines.push(`        _assert_no_dangling(next_state_dict[${JSON.stringify(sf.name)}], ${sh}, next_state, ${JSON.stringify(`state.${sf.name}`)})`); }
     for (const e of localEntities) {
       const fShapes = [...e.sem.fields.entries()].map(([fn, fi]) => [fn, entityShapePy(fi.type)] as const).filter((x): x is [string, string] => x[1] !== null);
-      if (fShapes.length > 0) scanLines.push(`        for _row in tentative_entities[${JSON.stringify(e.name)}].values():`, ...fShapes.map(([fn, sh]) => `            _assert_no_dangling(_row.${fn}, ${sh}, next_state, ${JSON.stringify(`${e.name}.${fn}`)})`));
+      if (fShapes.length > 0) scanLines.push(`        for _row in tentative_entities[${JSON.stringify(e.name)}].values():`, ...fShapes.map(([fn, sh]) => `            _assert_no_dangling(_row.${pyFieldForType(fn, e.sem)}, ${sh}, next_state, ${JSON.stringify(`${e.name}.${fn}`)})`));
     }
     if (scanLines.length > 0) lines.push('    if any(destroyed_handles.values()):', ...scanLines);
   }
   for (const sf of stateFields) if (sf.needsRefinement) pushRf(lines, '    ', `next_state_dict[${JSON.stringify(sf.name)}]`, sf.type, `state.${sf.name}`, baseCtx);
   for (const e of localEntities) {
     const rfChecks = [...e.sem.fields.entries()].filter(([, fi]) => hasRefinement(fi.type))
-      .map(([fn, fi]) => compilePyRefinementExpr(`_row.${fn}`, fi.type, `${e.name}.${fn}`, baseCtx)).filter((x): x is string => x !== null);
+      .map(([fn, fi]) => compilePyRefinementExpr(`_row.${pyFieldForType(fn, e.sem)}`, fi.type, `${e.name}.${fn}`, baseCtx)).filter((x): x is string => x !== null);
     if (rfChecks.length > 0) lines.push(`    for _row in next_state.entities[${JSON.stringify(e.name)}].values():`, ...rfChecks.map((rc) => `        ${rc}`));
   }
   lines.push('    _next_ctx = EvalCtx(state=next_state)', `    _ret_val = ${act.returnExpr !== undefined ? compilePyExpr(act.returnExpr, clonePyCtx(finalCtx, { nextCtxVar: '_next_ctx' })) : 'None'}`);

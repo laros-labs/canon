@@ -30,7 +30,7 @@ interface CliOracleState {
   };
   readonly state: { readonly phase: FmtPhase; readonly queued_count: number; readonly dirty_count: number; readonly files_written: number };
   readonly imported?: {
-    readonly canon_core: {
+    readonly canon_registry: {
       readonly entities: { readonly RegisteredEmitter: ReadonlyMap<RegEmitterH, { readonly target_id: TargetNameH; readonly aliases: readonly TargetNameH[] }> };
     };
   };
@@ -78,7 +78,7 @@ async function withMutex<T>(d: CliDriver, fn: () => Promise<T>): Promise<T> {
 
 function seedImportedRegistry(imported: CliOracleState['imported'], handles: InitHandles, registry: EmitterRegistry): void {
   if (imported === undefined) return;
-  for (const [, row] of imported.canon_core.entities.RegisteredEmitter.entries()) {
+  for (const [, row] of imported.canon_registry.entities.RegisteredEmitter.entries()) {
     const rid = handles.toReal(row.target_id);
     const aliases = row.aliases.map((a) => handles.toReal(a));
     registry.register({ id: rid, aliases, emitArea: () => [] });

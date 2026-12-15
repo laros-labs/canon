@@ -5,7 +5,7 @@ import { extractLinearIntBounds, needsBoxedOption } from '../../../core/ir/canon
 import type { IrOutcome, IrPat, IrPreEffect, IrQuery, IrRule } from '../../../core/ir/types.ts';
 import { containsEntityType, unwrapType, type SemType } from '../../../core/types.ts';
 import {
-  clonePyCtx, nextPyTmp, pyCallableKey, pyCompareFnExprForType, pyIdent, pyTypeKey, pyVar, resolveTypeNamePy,
+  clonePyCtx, nextPyTmp, pyCallableKey, pyCompareFnExprForType, pyFieldForType, pyIdent, pyTypeKey, pyVar, resolveTypeNamePy,
   type PyCompileContext,
 } from './context.ts';
 import { compilePyExpr } from './expr.ts';
@@ -63,7 +63,7 @@ export function compilePyPattern(pat: IrPat, targetExpr: string, ctx: PyCompileC
       return { cond: inner.cond === 'True' ? head : `(${head} and ${inner.cond})`, bindings: inner.bindings };
     }
     case 'tuple': return mergePatItems(pat.elements.map((p, i) => ({ pat: p, expr: `${targetExpr}[${i}]` })), ctx);
-    case 'record': return mergePatItems(pat.fieldPats.map((fp) => ({ pat: fp.pattern, expr: `${targetExpr}.${fp.name}` })), ctx);
+    case 'record': return mergePatItems(pat.fieldPats.map((fp) => ({ pat: fp.pattern, expr: `${targetExpr}.${pyFieldForType(fp.name, pat.type)}` })), ctx);
     case 'set': {
       if (pat.items.length === 0) return { cond: `(len(${targetExpr}) == 0)`, bindings: new Map() };
       const items = pat.items.map((i) => JSON.stringify(i));
@@ -209,7 +209,7 @@ function compilePyLivenessExpr(valExpr: string, t: SemType, stateExpr: string, c
     const cond = joinAnd([compilePyLivenessExpr(kv, t.key, stateExpr, ctx), compilePyLivenessExpr(vv, t.value, stateExpr, ctx)]);
     return cond !== null ? `all(${cond} for ${kv}, ${vv} in ${valExpr})` : null;
   }
-  if (t.kind === 'record') return joinAnd([...t.fields.entries()].map(([fn, ft]) => compilePyLivenessExpr(`${valExpr}.${fn}`, ft, stateExpr, ctx)));
+  if (t.kind === 'record') return joinAnd([...t.fields.entries()].map(([fn, ft]) => compilePyLivenessExpr(`${valExpr}.${pyFieldForType(fn, t)}`, ft, stateExpr, ctx)));
   if (t.kind === 'tuple') return joinAnd(t.elems.map((et, i) => compilePyLivenessExpr(`${valExpr}[${i}]`, et, stateExpr, ctx)));
   if (t.kind === 'union') return joinAnd([...t.variants.entries()].map(([vn, ats]) => {
     const ac = joinAnd(ats.map((at, i) => compilePyLivenessExpr(`${valExpr}.args[${i}]`, at, stateExpr, ctx)));

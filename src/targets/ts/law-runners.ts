@@ -3,9 +3,11 @@ import type { OracleStateLike } from '../../core/adapter-step.ts';
 import type { CodecOptions } from '../../core/config-codec.ts';
 import { unwrapTopImplies } from '../../core/ir/temporal.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
+import { clauseMatchesTarget } from '../../core/target.ts';
 import type { AreaEnv } from '../../core/env.ts';
 import { UnresolvedHoleError, type StateReaderHooks } from '../../core/eval/values.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
+import { exampleUsesExternalBindsFnForTarget } from '../../core/runtime/example-external.ts';
 import {
   exampleUsesExternalBindsFn,
   irExprUsesExternalBindsFn,
@@ -51,6 +53,7 @@ async function runSchemaRuntimeChecks(
   const { area, program, config, oracle, workspaceRoot } = ctx;
   for (const clause of area.header.clauses) {
     if (clause.kind !== 'binds_schema') continue;
+    if (!clauseMatchesTarget(clause.forTarget?.name, 'typescript')) continue;
     const targetName = clause.target.name.name;
     const loaded = await importBoundExport(
       clause.endpoint,
@@ -120,6 +123,7 @@ export async function loadBoundExternalFns(
   for (const ownerArea of program.areaOrder) {
     for (const clause of ownerArea.header.clauses) {
       if (clause.kind !== 'binds_fn') continue;
+      if (!clauseMatchesTarget(clause.forTarget?.name, 'typescript')) continue;
       const fnName = clause.name.name;
       const fnKey = `${ownerArea.areaName}::${fnName}`;
       const loaded = await importBoundExport(
@@ -216,7 +220,7 @@ export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunS
 
   // Execute `example` blocks that call `binds fn` (previously W411-skipped in static check)
   for (const ex of irArea.examples) {
-    if (!exampleUsesExternalBindsFn(ex, irArea, program)) continue;
+    if (!exampleUsesExternalBindsFnForTarget(ex, irArea, program, 'typescript')) continue;
     if (failedFns.size > 0 && exampleUsesExternalBindsFn(ex, irArea, program, failedFns)) continue;
     if (callExternalFn === undefined) continue;
     addTestRun();

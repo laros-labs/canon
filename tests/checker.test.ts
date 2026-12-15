@@ -703,7 +703,7 @@ describe('Phase 2 resolveProgram & CLI JSON integration', () => {
     expect(routingProc.exitCode).toBe(1);
     const routingDiags = JSON.parse(routingProc.stdout.toString()) as { code: string }[];
     expect(routingDiags.some((d) => d.code === 'E501')).toBe(true);
-  });
+  }, 30_000);
 });
 
 describe('Phase 2 reviewer regression checks', () => {

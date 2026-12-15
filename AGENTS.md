@@ -22,8 +22,11 @@ Every non-trivial change (bugfix, feature, refactor) must run under a `.canon/ta
 ## Spec-First Dogfooding Policy
 
 - The behavioral ground truth for Canon lives in `specs/*.canon` (`canon_core`, `canon_task`, `canon_targets`, `canon_cli`) wired to real implementations via `binds fn` and `binds adapter` in `tests/dogfood-adapters/`.
-- Add new invariants, decision grids, edge-case rules, and stateful behaviors to `specs/*.canon` + `tests/dogfood-adapters/*` so `canon test` verifies them directly, rather than adding redundant handmade unit tests.
-- Keep separate TypeScript test files focused on parser/lexer syntax, end-to-end CLI process behavior, and multi-target integration that cannot be expressed cleanly inside a bound adapter.
+- **Write specs before code — never retrofit**: For every new feature or policy change (compiler rules, decision grids, hook/ratchet semantics, codec inheritance, target filtering, state transitions), author and `canon check` the `.canon` contract in `specs/*.canon` *before* implementing under `src/`. Code must be built against a defined, locked spec — not the other way around.
+- **Avoid same-agent happy-path bluffing**: Do not rely on handmade tests written by the same implementation pass as primary verification for new features. Wire new invariants, edge-case rules, and stateful behaviors into `specs/*.canon` + `tests/dogfood-adapters/*` so `canon test` property-tests them directly, and lock the implementation contract to `allow_code` once the spec is set.
+- **Verify feature intersections (A × B) for compiler/codegen work**: Never stop at isolated single-feature showcase tests for emitters or codecs (`ts-app`, `python-app`, wire codecs, AST transforms). Always test cross-feature combinations (e.g., stateless vs. stateful areas, alias chains + refinements, per-type/inline wire codecs, keyword and helper name collisions, strict compiler flags like `tsc --strict --declaration`) using differential or property-based checks where possible.
+- **Keep separate TypeScript test files focused** on parser/lexer syntax, end-to-end CLI process behavior, and multi-target/compiler-boundary integration that cannot be expressed cleanly inside a bound adapter.
+- **Independent pre-release audit**: Before releasing a non-trivial feature batch, run an independent read-only review targeting host/compiler boundary glue and cross-feature interactions that bound domain specs do not cover.
 
 ## Codebase Invariants
 

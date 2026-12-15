@@ -74,6 +74,7 @@ function marshalImported(
           : {}),
         entities: marshalHandleFieldMap(iv.entities ?? {}, impArea, opts, program, 'entities'),
         state: marshalStateRecord(iv.state ?? {}, impArea, opts, program),
+        ...(iv.imported !== undefined ? { imported: marshalImported(iv.imported, opts, program) } : {}),
       };
     } else {
       out[impName] = impVal;
@@ -150,13 +151,17 @@ export function wrapAdapterWithCodec(
         },
       };
       const rawOut = await raw.step(driver, { action: call.action, args: wireArgs }, wrappedHandles);
-      if (rawOut === null || typeof rawOut !== 'object' || !('action' in rawOut) || !('result' in rawOut)) {
+      if (rawOut === null || typeof rawOut !== 'object' || !('action' in rawOut)) {
         throw new AdapterDiagnosticError('E506', `Adapter "${raw.name}" step("${call.action}") must return { action, result }.`);
       }
-      const outObj = rawOut as { readonly action: unknown; readonly result: unknown };
+      const outObj = rawOut as { readonly action: unknown; readonly result?: unknown };
       if (outObj.action !== call.action) return rawOut;
       const resType: SemType =
         act.errorType.kind !== 'never' ? { kind: 'result', ok: act.returnType, err: act.errorType } : act.returnType;
+      if (!('result' in rawOut)) {
+        if (unwrapType(resType).kind === 'unit') return { action: outObj.action, result: undefined };
+        throw new AdapterDiagnosticError('E506', `Adapter "${raw.name}" step("${call.action}") must return { action, result }.`);
+      }
       return {
         action: outObj.action,
         result: wireToOracleValue(outObj.result, resType, { opts, program, label: `${act.name}.result` }),
@@ -172,13 +177,17 @@ export function wrapAdapterWithCodec(
               wireArgs[p.name] = oracleToWireValue(call.args[p.name], p.type, opts, program, `${q.name}.${p.name}`);
             }
             const rawOut = await raw.query!(driver, { query: call.query, args: wireArgs }, handles);
-            if (rawOut === null || typeof rawOut !== 'object' || !('query' in rawOut) || !('result' in rawOut)) {
+            if (rawOut === null || typeof rawOut !== 'object' || !('query' in rawOut)) {
               throw new AdapterDiagnosticError('E506', `Adapter "${raw.name}" query("${call.query}") must return { query, result }.`);
             }
-            const outObj = rawOut as { readonly query: unknown; readonly result: unknown };
+            const outObj = rawOut as { readonly query: unknown; readonly result?: unknown };
             if (outObj.query !== call.query) return rawOut;
             const resType: SemType =
               q.errorType.kind !== 'never' ? { kind: 'result', ok: q.returnType, err: q.errorType } : q.returnType;
+            if (!('result' in rawOut)) {
+              if (unwrapType(resType).kind === 'unit') return { query: outObj.query, result: undefined };
+              throw new AdapterDiagnosticError('E506', `Adapter "${raw.name}" query("${call.query}") must return { query, result }.`);
+            }
             return {
               query: outObj.query,
               result: wireToOracleValue(outObj.result, resType, { opts, program, label: `${q.name}.result` }),

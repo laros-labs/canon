@@ -2,12 +2,12 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  buildCanonicalTraceFromExample, collectBoundSchemaTargets, collectCalledBindsFnEndpointKeys,
-  collectExampleEvaluatedValues, evaluateTransplantedBaseRepro, exampleUsesBoundSchema, exampleUsesExternalBindsFn, extractRawCodecOpts, getOrLowerArea, makeDiagnostic,
+  buildCanonicalTraceFromExample, clauseMatchesTarget, collectBoundSchemaTargets, collectCalledBindsFnEndpointKeys,
+  collectExampleEvaluatedValues, collectMatchingSchemaValues, evaluateTransplantedBaseRepro, exampleUsesBoundSchema, exampleUsesExternalBindsFnForTarget, extractRawCodecOpts, getOrLowerArea, makeDiagnostic,
   mergeCodecOptions, parseAstCodecOpts, resolveFieldOptionMode, resolveWireFieldName, resolveWireMemberName,
   unwrapType, verifySingleExample,
   type AreaEnv, type BoundSchemaTarget, type CanonConfig, type CanonValue, type CodecOptions,
-  type Diagnostic, type ExampleDecl, type IrArea, type IrExample, type ProgramEnv, type SemType,
+  type Diagnostic, type ExampleDecl, type IrArea, type IrExample, type ProgramEnv, type ReproEntry, type SemType,
   type SourceFileInput, type TaskContractFile,
 } from '../core/index.ts';
 import { pyModuleName } from '../targets/python/codegen/context.ts';
@@ -23,6 +23,7 @@ export type PythonReproParams =
   | {
       readonly mode: 'adapter';
       readonly contract: TaskContractFile;
+      readonly onlyEntries?: readonly ReproEntry[];
       readonly headProgram: ProgramEnv;
       readonly baseProgram: ProgramEnv;
       readonly baseDiagnostics?: readonly Diagnostic[];
@@ -36,6 +37,7 @@ export type PythonReproParams =
   | {
       readonly mode: 'binds';
       readonly contract: TaskContractFile;
+      readonly onlyEntries?: readonly ReproEntry[];
       readonly headProgram: ProgramEnv;
       readonly baseSpecFiles: readonly SourceFileInput[];
       readonly config: CanonConfig;
@@ -104,14 +106,15 @@ function groupExampleSchemaWireSamples(
   if (!evaluated.ok) return evaluated;
   const byArea = new Map<string, { readonly area: AreaEnv; readonly bySchema: Record<string, unknown[]>; readonly extraClauses: BindsSchemaClause[] }>();
   for (const item of evaluated.values) {
-    for (const target of collectBoundSchemaTargets(item.type, program, fallbackProgram)) {
-      const u = unwrapType(item.type);
-      if (!('name' in u && u.name === target.typeName)) continue;
+    for (const target of collectBoundSchemaTargets(item.type, program, fallbackProgram, 'python')) {
+      const matches: { readonly val: CanonValue; readonly type: SemType }[] = [];
+      collectMatchingSchemaValues(item.val, item.type, target.ownerArea.areaName, target.typeName, matches);
+      if (matches.length === 0) continue;
       const opts = mergeCodecOptions(config.codec, parseAstCodecOpts(extractRawCodecOpts(target.ownerArea.header.clauses.find((c) => c.kind === 'codec'))), parseAstCodecOpts(extractRawCodecOpts(target.clause)));
       let b = byArea.get(target.ownerArea.areaName);
       if (b === undefined) { b = { area: target.ownerArea, bySchema: {}, extraClauses: [] }; byArea.set(target.ownerArea.areaName, b); }
       if (!target.ownerArea.header.clauses.includes(target.clause) && !b.extraClauses.includes(target.clause)) b.extraClauses.push(target.clause);
-      b.bySchema[target.typeName] = [...(b.bySchema[target.typeName] ?? []), canonValToPyWire(item.val, item.type, opts)];
+      b.bySchema[target.typeName] = [...(b.bySchema[target.typeName] ?? []), ...matches.map((m) => canonValToPyWire(m.val, m.type, opts))];
     }
   }
   return { ok: true as const, byArea };
@@ -122,7 +125,7 @@ function collectExampleSchemaTargets(irEx: IrExample, program: ProgramEnv, fallb
   const out: BoundSchemaTarget[] = [];
   const addType = (t: SemType | undefined) => {
     if (t === undefined) return;
-    for (const target of collectBoundSchemaTargets(t, program, fallbackProgram)) {
+    for (const target of collectBoundSchemaTargets(t, program, fallbackProgram, 'python')) {
       const k = `${target.ownerArea.areaName}::${target.typeName}`;
       if (!seen.has(k)) { seen.add(k); out.push(target); }
     }
@@ -140,9 +143,9 @@ async function runPyBindsCheck(
   wsRoot: string, pyBin: string, checkSchemas: boolean, draft?: boolean, fallbackProgram?: ProgramEnv,
 ): Promise<{ readonly ok: boolean; readonly crashesOrImportErr?: boolean; readonly msg: string; readonly resolvedW411: readonly string[] }> {
   return withTempPyDir(async (tmpDir) => {
-    if (exampleUsesExternalBindsFn(irEx, irArea, program)) {
+    if (exampleUsesExternalBindsFnForTarget(irEx, irArea, program, 'python')) {
       const { oracleCode, oracleFileName } = emitAllPythonOracles(program, area.areaName, tmpDir);
-      const calledFnEndpoints = collectCalledBindsFnEndpointKeys(irEx, irArea, program);
+      const calledFnEndpoints = collectCalledBindsFnEndpointKeys(irEx, irArea, program, 'python');
       const schemaTargets = checkSchemas
         ? collectExampleSchemaTargets(irEx, program, fallbackProgram).filter(
             (t) => !calledFnEndpoints.has(`${t.ownerArea.file}::${t.clause.endpoint.module.value}::${t.clause.endpoint.exportName.name}`),
@@ -178,7 +181,7 @@ export async function verifyPythonReproEntries(params: PythonReproParams): Promi
   const diags: Diagnostic[] = [];
 
   if (params.mode === 'adapter') {
-    for (const entry of contract.repro) {
+    for (const entry of params.onlyEntries ?? contract.repro) {
       if (entry.target.kind !== 'adapter') continue;
       const adapterId = entry.target.adapterId;
       const headArea = headProgram.areas.get(entry.area);
@@ -188,7 +191,7 @@ export async function verifyPythonReproEntries(params: PythonReproParams): Promi
       if (headIrEx === undefined) { diags.push(makeDiagnostic('E708', headArea.file, exAst.span, `Failed to lower repro example "${entry.exampleName}".`, { area: entry.area })); continue; }
       const built = buildCanonicalTraceFromExample(headIrEx, headArea, headProgram, { draft });
       if (!built.ok) { diags.push(makeDiagnostic('E708', headArea.file, exAst.span, `Adapter repro example fails on HEAD: ${built.message}`, { area: entry.area })); continue; }
-      if (!headArea.header.clauses.some((c) => c.kind === 'binds_adapter' && c.name.name === adapterId)) { diags.push(makeDiagnostic('E708', headArea.file, exAst.span, `HEAD adapter "${adapterId}" not bound in area "${entry.area}".`, { area: entry.area })); continue; }
+      if (!headArea.header.clauses.some((c) => c.kind === 'binds_adapter' && c.name.name === adapterId && clauseMatchesTarget(c.forTarget?.name, 'python'))) { diags.push(makeDiagnostic('E708', headArea.file, exAst.span, `HEAD adapter "${adapterId}" not bound in area "${entry.area}".`, { area: entry.area })); continue; }
       await withTempPyDir(async (tmpOutDir) => {
         const { oracleCode, oracleFileName } = emitAllPythonOracles(headProgram, headArea.areaName, tmpOutDir);
         const headRes = await runPythonAreaTests({ area: headArea, program: headProgram, config, workspaceRoot, outGenDir: tmpOutDir, oracleCode, oracleFileName, reproMode: 'witness-only', selectedAdapterIds: [adapterId], witnesses: [{ path: entry.exampleName, trace: built.trace }], draft, pythonBinOverride: pyBin });
@@ -205,7 +208,7 @@ export async function verifyPythonReproEntries(params: PythonReproParams): Promi
           }
           return;
         }
-        if (!baseArea.header.clauses.some((c) => c.kind === 'binds_adapter' && c.name.name === adapterId)) return;
+        if (!baseArea.header.clauses.some((c) => c.kind === 'binds_adapter' && c.name.name === adapterId && clauseMatchesTarget(c.forTarget?.name, 'python'))) return;
         const baseRes = await runPythonAreaTests({ area: headArea, program: headProgram, config, workspaceRoot: wt.baseWorkspaceRoot, outGenDir: tmpOutDir, oracleCode, oracleFileName, adapterClauseOverrideArea: baseArea, reproMode: 'witness-only', selectedAdapterIds: [adapterId], witnesses: [{ path: entry.exampleName, trace: built.trace }], draft, pythonBinOverride: pyBin });
         if (baseRes.crashes.length > 0) {
           diags.push(makeDiagnostic('E703', taskFile, entry.span, `Baseline Python adapter "${adapterId}" crashed at base (${baseSha.slice(0, 7)}) for repro "${entry.exampleName}": ${baseRes.crashes[0]}`, { area: entry.area }));
@@ -222,15 +225,16 @@ export async function verifyPythonReproEntries(params: PythonReproParams): Promi
     return diags;
   }
 
-  for (const entry of contract.repro.filter((r) => isBindsReproCandidate(r, headProgram, exampleUsesBoundSchema))) {
+  const bindsEntries = params.onlyEntries ?? contract.repro.filter((r) => isBindsReproCandidate(r, headProgram, exampleUsesBoundSchema, 'python'));
+  for (const entry of bindsEntries) {
     const headArea = headProgram.areas.get(entry.area);
     const exAst = headArea?.spec.decls.find((d): d is ExampleDecl => d.kind === 'ExampleDecl' && d.name.value === entry.exampleName);
     if (headArea === undefined || exAst === undefined) { if (entry.target.kind === 'binds') diags.push(makeDiagnostic('E703', taskFile, entry.span, `Repro example ${entry.area}::"${entry.exampleName}" not found in HEAD.`, { area: entry.area })); continue; }
     const headIr = getOrLowerArea(headArea, headProgram);
     const headIrEx = headIr.examples.find((e) => e.name === entry.exampleName);
     if (headIrEx === undefined) { diags.push(makeDiagnostic('E708', headArea.file, exAst.span, `Repro example "${entry.exampleName}" could not be lowered on HEAD.`, { area: entry.area })); continue; }
-    const usesExtFn = exampleUsesExternalBindsFn(headIrEx, headIr, headProgram);
-    const usesBoundSchema = exampleUsesBoundSchema(headIrEx, headArea, headProgram);
+    const usesExtFn = exampleUsesExternalBindsFnForTarget(headIrEx, headIr, headProgram, 'python');
+    const usesBoundSchema = exampleUsesBoundSchema(headIrEx, headArea, headProgram, undefined, 'python');
     if (entry.target.kind === 'binds' && !usesExtFn && !usesBoundSchema) { diags.push(makeDiagnostic('E703', taskFile, entry.target.span, `Repro example ${entry.area}::"${entry.exampleName}" specifies "on binds" but neither calls external "binds fn" nor references a "binds schema" type; use "on spec" or "on adapter(...)" instead.`, { area: entry.area })); continue; }
     const headRes = await runPyBindsCheck(headIrEx, headIr, headArea, headProgram, config, workspaceRoot, pyBin, usesBoundSchema, draft);
     if (!headRes.ok) { diags.push(makeDiagnostic('E708', headArea.file, exAst.span, `Repro example ${entry.area}::"${entry.exampleName}" fails on HEAD: ${headRes.msg}`, { area: entry.area })); continue; }
@@ -247,7 +251,7 @@ export async function verifyPythonReproEntries(params: PythonReproParams): Promi
     if (baseEval.kind === 'baseline_error') { diags.push(baseEval.diagnostic); continue; }
     if (baseEval.kind === 'example_static_fail') continue;
     const { program: baseProg, area: baseArea, irArea: baseIr, irEx: baseIrEx } = baseEval;
-    const baseRes = await runPyBindsCheck(baseIrEx, baseIr, baseArea, baseProg, config, wt.baseWorkspaceRoot, pyBin, usesBoundSchema || exampleUsesBoundSchema(baseIrEx, baseArea, baseProg, headProgram), draft, headProgram);
+    const baseRes = await runPyBindsCheck(baseIrEx, baseIr, baseArea, baseProg, config, wt.baseWorkspaceRoot, pyBin, usesBoundSchema || exampleUsesBoundSchema(baseIrEx, baseArea, baseProg, headProgram, 'python'), draft, headProgram);
     if (baseRes.crashesOrImportErr) {
       diags.push(makeDiagnostic('E703', taskFile, entry.span, `Baseline Python bindings failed at base (${baseSha.slice(0, 7)}) for repro ${entry.area}::"${entry.exampleName}": ${baseRes.msg}`, { area: entry.area }));
       continue;

@@ -179,6 +179,8 @@ class AlloySubsetAnalyzer {
         return this.firstIn(expr.entries.flatMap((e) => [e.key, e.value]), irArea);
       case 'set_comp': return this.firstIn([expr.expr, expr.iter, expr.where], irArea);
       case 'closure': return this.firstIn([expr.roots, expr.step], irArea);
+      case 'terminal': return this.firstIn([expr.start, expr.step], irArea);
+      case 'join_over': return this.firstIn([expr.iter, expr.body], irArea);
       case 'quantified':
         if (containsRecValueAdt(expr.itemType)) return 'recursive "rec" value ADT in quantifier binder';
         return this.firstIn([expr.iter, expr.body], irArea);

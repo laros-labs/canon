@@ -7,6 +7,7 @@ import type { Endpoint } from '../../core/ast.ts';
 import type { CanonConfig } from '../../core/config.ts';
 import { generateOracleCode } from './emitter.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
+import { clauseMatchesTarget } from '../../core/target.ts';
 import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
 import { wrapAdapterWithCodec } from './adapter-codec.ts';
 import { resolveEffectiveCodecOptions } from './codec-marshal.ts';
@@ -242,6 +243,7 @@ export async function loadAreaBoundAdapters(
 
   for (const clause of area.header.clauses) {
     if (clause.kind !== 'binds_adapter') continue;
+    if (!clauseMatchesTarget(clause.forTarget?.name, 'typescript')) continue;
     const loaded = await importBoundExport(
       clause.endpoint,
       area,
@@ -278,13 +280,21 @@ export async function loadAreaBoundAdapters(
       continue;
     }
     const rawAdapter = candidate as unknown as LoadedBoundAdapter['adapter'];
+    // SpecAdapter defaults to spec-shaped preserve/null (inheriting only workspace [codec].int).
     const adapter =
       codecCtx !== undefined
         ? wrapAdapterWithCodec(
             rawAdapter,
             area,
             codecCtx.program,
-            resolveEffectiveCodecOptions(codecCtx.config, area.header, clause),
+            resolveEffectiveCodecOptions(
+              {
+                ...codecCtx.config,
+                codec: { field_case: 'preserve', option: 'null', int: codecCtx.config.codec.int },
+              },
+              area.header,
+              clause,
+            ),
           )
         : rawAdapter;
     adapters.push({

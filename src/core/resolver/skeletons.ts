@@ -1,3 +1,4 @@
+import { canonicalTargetId } from '../target.ts';
 import type { Diagnostic } from '../diagnostics.ts';
 import { addDiag, type AreaEnv } from '../env.ts';
 import type { LatticeSemType, SemType } from '../types.ts';
@@ -12,8 +13,16 @@ import {
 export function populateAreaSkeletons(area: AreaEnv, diags: Diagnostic[]): void {
   const { addType, addCallable } = createSkeletonRegistrars(area, diags);
 
+  const bindsFnTargets = new Map<string, Set<string>>();
   for (const clause of area.header.clauses) {
     if (clause.kind === 'binds_fn' && clause.sig !== undefined) {
+      const tKey = clause.forTarget !== undefined ? canonicalTargetId(clause.forTarget.name) : '*';
+      const seen = bindsFnTargets.get(clause.name.name);
+      if (seen !== undefined && !seen.has('*') && tKey !== '*' && !seen.has(tKey)) {
+        seen.add(tKey);
+        continue;
+      }
+      bindsFnTargets.set(clause.name.name, new Set([tKey]));
       addCallable(clause.name.name, {
         kind: 'binds_fn',
         area: area.areaName,

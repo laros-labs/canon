@@ -46,20 +46,23 @@ function formatAreaClause(clause: AreaClause, cc: CommentCursor): string {
       return `  reads ${sorted.join(', ')}`;
     }
     case 'binds_schema': {
+      const tgt = clause.forTarget !== undefined ? ` for ${clause.forTarget.name}` : '';
       const opts = clause.codecOpts !== undefined ? ` ${formatCodecOpts(clause.codecOpts, '  ', cc)}` : '';
-      return `  binds schema ${formatTypeRef(clause.target)} = ${escapeString(clause.endpoint.module.value)}::${clause.endpoint.exportName.name}${opts}`;
+      return `  binds schema ${formatTypeRef(clause.target)}${tgt} = ${escapeString(clause.endpoint.module.value)}::${clause.endpoint.exportName.name}${opts}`;
     }
     case 'binds_fn': {
       const sig =
         clause.sig !== undefined
           ? `(${formatParams(clause.sig.params)}) -> ${formatTypeExpr(clause.sig.returnType)}`
           : '';
+      const tgt = clause.forTarget !== undefined ? ` for ${clause.forTarget.name}` : '';
       const opts = clause.codecOpts !== undefined ? ` ${formatCodecOpts(clause.codecOpts, '  ', cc)}` : '';
-      return `  binds fn ${clause.name.name}${sig} = ${escapeString(clause.endpoint.module.value)}::${clause.endpoint.exportName.name}${opts}`;
+      return `  binds fn ${clause.name.name}${sig}${tgt} = ${escapeString(clause.endpoint.module.value)}::${clause.endpoint.exportName.name}${opts}`;
     }
     case 'binds_adapter': {
+      const tgt = clause.forTarget !== undefined ? ` for ${clause.forTarget.name}` : '';
       const opts = clause.codecOpts !== undefined ? ` ${formatCodecOpts(clause.codecOpts, '  ', cc)}` : '';
-      return `  binds adapter ${clause.name.name} = ${escapeString(clause.endpoint.module.value)}::${clause.endpoint.exportName.name}${opts}`;
+      return `  binds adapter ${clause.name.name}${tgt} = ${escapeString(clause.endpoint.module.value)}::${clause.endpoint.exportName.name}${opts}`;
     }
     case 'codec':
       return `  codec ${formatCodecOpts(clause.codecOpts, '  ', cc)}`;

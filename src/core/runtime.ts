@@ -18,7 +18,9 @@ export {
   collectBoundSchemaTargets,
   collectCalledBindsFnEndpointKeys,
   collectExampleEvaluatedValues,
+  collectMatchingSchemaValues,
   exampleUsesBoundSchema,
+  exampleUsesExternalBindsFnForTarget,
   type BoundSchemaTarget,
 } from './runtime/example-external.ts';
 export {

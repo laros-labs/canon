@@ -1,4 +1,7 @@
-export const VERSION = '0.8.6';
+export const VERSION = '0.8.7';
+
+export { codecForTypeEntry } from './app-codec.ts';
+export { attachCloneMembers, getCloneMembers } from './hygiene-ratchet.ts';
 
 export * from './adapter.ts';
 export * from './adapter-step.ts';
@@ -18,6 +21,8 @@ export * from './evaluator.ts';
 export * from './expr.ts';
 export * from './formatter.ts';
 export * from './hook.ts';
+export * from './hygiene-canon.ts';
+export * from './hygiene-ratchet.ts';
 export * from './ir/index.ts';
 export * from './lexer.ts';
 export * from './parser.ts';

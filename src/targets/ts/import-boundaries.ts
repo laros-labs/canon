@@ -31,6 +31,7 @@ export interface OwnedFoldersInfo {
 export interface CollectedModuleSpecifier {
   readonly specifier: string;
   readonly node: ts.StringLiteral | ts.NoSubstitutionTemplateLiteral;
+  readonly isTypeOnly: boolean;
 }
 
 const NODE_BUILTIN_MODULES = new Set(
@@ -142,13 +143,28 @@ export function collectModuleSpecifiers(sf: ts.SourceFile): readonly CollectedMo
   const out: CollectedModuleSpecifier[] = [];
   const visit = (node: ts.Node): void => {
     if (ts.isImportDeclaration(node) && isStringLikeLiteral(node.moduleSpecifier)) {
-      out.push({ specifier: node.moduleSpecifier.text, node: node.moduleSpecifier });
+      const cl = node.importClause;
+      const isTypeOnly = cl !== undefined && (
+        cl.isTypeOnly ||
+        (cl.name === undefined &&
+          cl.namedBindings !== undefined &&
+          ts.isNamedImports(cl.namedBindings) &&
+          cl.namedBindings.elements.length > 0 &&
+          cl.namedBindings.elements.every((el) => el.isTypeOnly))
+      );
+      out.push({ specifier: node.moduleSpecifier.text, node: node.moduleSpecifier, isTypeOnly });
     } else if (
       ts.isExportDeclaration(node) &&
       node.moduleSpecifier !== undefined &&
       isStringLikeLiteral(node.moduleSpecifier)
     ) {
-      out.push({ specifier: node.moduleSpecifier.text, node: node.moduleSpecifier });
+      const isTypeOnly =
+        node.isTypeOnly ||
+        (node.exportClause !== undefined &&
+          ts.isNamedExports(node.exportClause) &&
+          node.exportClause.elements.length > 0 &&
+          node.exportClause.elements.every((el) => el.isTypeOnly));
+      out.push({ specifier: node.moduleSpecifier.text, node: node.moduleSpecifier, isTypeOnly });
     } else if (
       ts.isImportEqualsDeclaration(node) &&
       ts.isExternalModuleReference(node.moduleReference) &&
@@ -157,6 +173,7 @@ export function collectModuleSpecifiers(sf: ts.SourceFile): readonly CollectedMo
       out.push({
         specifier: node.moduleReference.expression.text,
         node: node.moduleReference.expression,
+        isTypeOnly: false,
       });
     } else if (
       ts.isCallExpression(node) &&
@@ -165,13 +182,13 @@ export function collectModuleSpecifiers(sf: ts.SourceFile): readonly CollectedMo
       ((ts.isIdentifier(node.expression) && node.expression.text === 'require') ||
         node.expression.kind === ts.SyntaxKind.ImportKeyword)
     ) {
-      out.push({ specifier: node.arguments[0]!.text, node: node.arguments[0]! });
+      out.push({ specifier: node.arguments[0]!.text, node: node.arguments[0]!, isTypeOnly: false });
     } else if (
       ts.isImportTypeNode(node) &&
       ts.isLiteralTypeNode(node.argument) &&
       isStringLikeLiteral(node.argument.literal)
     ) {
-      out.push({ specifier: node.argument.literal.text, node: node.argument.literal });
+      out.push({ specifier: node.argument.literal.text, node: node.argument.literal, isTypeOnly: true });
     }
     ts.forEachChild(node, visit);
   };

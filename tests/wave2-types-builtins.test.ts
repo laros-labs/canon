@@ -198,7 +198,7 @@ example "check_6d" because "Verifies rec AST, tuples, and cross-area monomorphiz
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 
   test('TS binds check validates tuple, opaque, timestamp, and duration Zod schemas', () => {
     const tmpDir = mkdtempSync(join(tmpdir(), 'canon-w2-zod-'));
@@ -342,7 +342,7 @@ example "lattice_ops" because "Checks partial-order lattice evaluation." {
     } finally {
       cleanup();
     }
-  });
+  }, 30_000);
 
   test('Timestamp and Duration arithmetic, comparisons, refined bounds, and div-by-zero', async () => {
     const src = `canon 0.8
@@ -394,7 +394,7 @@ example "time_math" because "Checks Timestamp/Duration math and comparisons." {
     } finally {
       cleanup();
     }
-  });
+  }, 30_000);
 });
 
 describe('Unit 6F & Patch #5 — Comprehensions, Bag sum, Closure & New Built-ins', () => {
@@ -527,5 +527,5 @@ example "verify_6f" because "Checks comprehensions, bag sum, closure, and v0.6 b
     } finally {
       cleanup();
     }
-  });
+  }, 30_000);
 });

@@ -4,7 +4,7 @@ Configure how Canon values cross binding and adapter boundaries.
 
 ## Configuration precedence
 
-Canon applies binding-level `with { ... }` options over area-level `codec with { ... }` options, then falls back to workspace `[codec]` defaults.
+Canon applies binding-level `with { ... }` options over area-level `codec with { ... }` options, then falls back to workspace `[codec]` defaults. Built-in `ts-app` and `python-app` codegen targets use the same resolved codec rules for exported wire types, `DecodeResult` validators, and contract dispatchers.
 
 The workspace `[codec]` table accepts `field_case`, `option`, and `int`. The remaining keys apply in spec codec blocks.
 

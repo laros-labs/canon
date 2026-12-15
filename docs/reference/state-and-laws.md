@@ -16,7 +16,7 @@ Use `reads` to include read-only snapshots from another area. Examples can seed 
 4. Commit creations, updates, and destruction together. Effect expressions read the pre-state and earlier bindings. Unassigned fields keep their values. Writing the same location twice is an error.
 5. Evaluate the return expression. Ordinary reads use the pre-state. Use `next(expr)` to read committed state, such as `return next(state.total)`.
 
-`create_each` iterates lists in index order and sets in canonical order. It returns a list of newly created handles for a list input or a map from input values to handles for a set input.
+`create_each` iterates lists in index order and sets in canonical order. It returns a list of newly created handles for a list input or a map from input values to handles for a set input. Use `terminal(x in start: step_expr)` (`Option<T>`) to follow option-returning steps until termination or cycle (`none`), and `join_over(x in iter: expr)` to compute lattice joins over finite sets or lists (returning lattice bottom when empty).
 
 ## Queries and environment actions
 

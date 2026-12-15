@@ -326,6 +326,8 @@ export type Expr =
   | { readonly kind: 'set_comp'; readonly expr: Expr; readonly item: IdentNode; readonly iter: Expr; readonly where?: Expr; readonly span: Span }
   | { readonly kind: 'list_comp'; readonly expr: Expr; readonly item: IdentNode; readonly iter: Expr; readonly where?: Expr; readonly span: Span }
   | { readonly kind: 'closure'; readonly inclusive: boolean; readonly item: IdentNode; readonly roots: Expr; readonly step: Expr; readonly span: Span }
+  | { readonly kind: 'terminal'; readonly item: IdentNode; readonly start: Expr; readonly step: Expr; readonly span: Span }
+  | { readonly kind: 'join_over'; readonly item: IdentNode; readonly iter: Expr; readonly body: Expr; readonly span: Span }
   | { readonly kind: 'paren'; readonly inner: Expr; readonly span: Span }
   | { readonly kind: 'field'; readonly target: Expr; readonly field: IdentNode; readonly span: Span }
   | { readonly kind: 'tuple_proj'; readonly target: Expr; readonly index: number; readonly rawIndex: string; readonly indexSpan: Span; readonly span: Span }

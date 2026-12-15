@@ -1,0 +1,292 @@
+import { makeDiagnostic, type Diagnostic } from './diagnostics.ts';
+import { compareCodePoints } from './tokens.ts';
+
+/** Complete exact-clone member lists attached to `W515` diagnostics by emitters (line-number-independent). */
+const CLONE_MEMBERS = new WeakMap<Diagnostic, readonly string[]>();
+
+/** Attaches the complete member list (`file::name` keys) to a `W515` clone diagnostic. */
+export function attachCloneMembers(diag: Diagnostic, members: readonly string[]): Diagnostic {
+  CLONE_MEMBERS.set(diag, members);
+  return diag;
+}
+
+/** Returns the attached complete member list for a `W515` clone diagnostic, if any. */
+export function getCloneMembers(diag: Diagnostic): readonly string[] | undefined {
+  return CLONE_MEMBERS.get(diag);
+}
+
+export interface HygieneRatchetBaseline {
+  readonly version: 1;
+  readonly line_budgets: Readonly<Record<string, number>>;
+  readonly clones: readonly string[];
+}
+
+export interface RatchetApplyResult {
+  readonly diagnostics: readonly Diagnostic[];
+  readonly regressions: number;
+  readonly improvements: number;
+}
+
+function parseLineCountFromW514(message: string): number | null {
+  const m = /\bhas\s+(\d+)\s+lines\b/.exec(message);
+  if (m === null) return null;
+  const n = Number(m[1]);
+  return Number.isSafeInteger(n) ? n : null;
+}
+
+/**
+ * Computes a deterministic, line-number-independent signature for any `W515` clone warning
+ * so benign edits shifting line numbers never cause false ratchet regressions.
+ */
+export function cloneRatchetKey(diag: Diagnostic): string {
+  const attached = getCloneMembers(diag);
+  if (attached !== undefined && attached.length > 0) {
+    const sorted = [...attached].sort(compareCodePoints);
+    return `n=${attached.length}|${sorted.join('|')}`;
+  }
+  const occ = /\(\d+ nodes,\s*(\d+) occurrences\)/.exec(diag.message);
+  const quoted = [...diag.message.matchAll(/"([^"]+)"/g)].map((m) => m[1]!);
+  const refs: string[] = [];
+  for (let i = 0; i < quoted.length; i++) {
+    const q = quoted[i]!;
+    const colon = q.lastIndexOf(':');
+    const isFileLine = colon > 0 && /^\d+$/.test(q.slice(colon + 1));
+    if (isFileLine && i > 0) {
+      const prev = refs.pop();
+      refs.push(`${q.slice(0, colon)}::${prev ?? ''}`);
+    } else if (!isFileLine) {
+      refs.push(q);
+    }
+  }
+  const normalized = refs.map((r) => (r.includes('::') ? r : `${diag.file}::${r}`)).sort(compareCodePoints);
+  const base = normalized.length > 0 ? normalized.join('|') : `${diag.file}::${diag.message.replace(/:\d+/g, '')}`;
+  return occ !== null ? `n=${occ[1]}|${base}` : base;
+}
+
+/** Builds a sorted deterministic ratchet baseline from current `W514`/`W515` warnings. */
+export function buildRatchetBaselineFromDiagnostics(diags: readonly Diagnostic[]): HygieneRatchetBaseline {
+  const budgets: Record<string, number> = {};
+  const cloneSet = new Set<string>();
+
+  for (const d of diags) {
+    if (d.code === 'W514') {
+      const count = parseLineCountFromW514(d.message);
+      if (count !== null && (budgets[d.file] === undefined || count > budgets[d.file]!)) {
+        budgets[d.file] = count;
+      }
+    } else if (d.code === 'W515') {
+      cloneSet.add(cloneRatchetKey(d));
+    }
+  }
+
+  const sortedBudgets: Record<string, number> = {};
+  for (const k of Object.keys(budgets).sort(compareCodePoints)) {
+    sortedBudgets[k] = budgets[k]!;
+  }
+  return {
+    version: 1,
+    line_budgets: sortedBudgets,
+    clones: [...cloneSet].sort(compareCodePoints),
+  };
+}
+
+/** Serializes a {@link HygieneRatchetBaseline} with stable 2-space formatting and trailing newline. */
+export function serializeHygieneRatchetJson(baseline: HygieneRatchetBaseline): string {
+  return `${JSON.stringify(baseline, null, 2)}\n`;
+}
+
+/** Parses and validates a ratchet baseline JSON string. */
+export function parseHygieneRatchetJson(raw: string, label = 'hygiene-ratchet.json'): HygieneRatchetBaseline {
+  let obj: unknown;
+  try {
+    obj = JSON.parse(raw);
+  } catch (err) {
+    throw new Error(`Invalid ratchet JSON in "${label}": ${err instanceof Error ? err.message : String(err)}`);
+  }
+  if (obj === null || typeof obj !== 'object' || Array.isArray(obj)) {
+    throw new Error(`Invalid ratchet baseline "${label}": expected JSON object.`);
+  }
+  const rec = obj as Record<string, unknown>;
+  if (rec.version !== 1) {
+    throw new Error(`Unsupported ratchet baseline version in "${label}": expected 1.`);
+  }
+  if (rec.line_budgets === null || typeof rec.line_budgets !== 'object' || Array.isArray(rec.line_budgets)) {
+    throw new Error(`Invalid ratchet baseline "${label}": missing "line_budgets" map.`);
+  }
+  const budgets: Record<string, number> = {};
+  for (const [k, v] of Object.entries(rec.line_budgets as Record<string, unknown>)) {
+    if (typeof v !== 'number' || !Number.isInteger(v) || v < 1) {
+      throw new Error(`Invalid line budget for "${k}" in "${label}": expected positive integer.`);
+    }
+    budgets[k] = v;
+  }
+  if (!Array.isArray(rec.clones) || rec.clones.some((x) => typeof x !== 'string')) {
+    throw new Error(`Invalid ratchet baseline "${label}": "clones" must be a string array.`);
+  }
+  return { version: 1, line_budgets: budgets, clones: [...(rec.clones as string[])] };
+}
+
+/**
+ * Enforces downward-only hygiene ratcheting: new or worsening `W514`/`W515` findings
+ * are promoted to `severity: 'error'`, while grandfathered non-worsening findings remain warnings.
+ */
+export function applyHygieneRatchet(
+  diags: readonly Diagnostic[],
+  baseline: HygieneRatchetBaseline,
+): RatchetApplyResult {
+  const baselineClones = new Set(baseline.clones);
+  const out: Diagnostic[] = [];
+  let regressions = 0;
+  let improvements = 0;
+  const seenW514Files = new Set<string>();
+  const seenClones = new Set<string>();
+
+  const parsedBaselineClones = baseline.clones.map((c) => parseCloneRatchetKey(c));
+
+  for (const d of diags) {
+    if (d.code === 'W514') {
+      seenW514Files.add(d.file);
+      const count = parseLineCountFromW514(d.message);
+      const cap = baseline.line_budgets[d.file];
+      if (cap === undefined || count === null || count > cap) {
+        regressions += 1;
+        out.push(
+          makeDiagnostic(
+            'W514',
+            d.file,
+            d.span,
+            `${d.message} [ratchet failure: ${cap === undefined ? 'file not in baseline' : `exceeds baseline ${cap} lines`}]`,
+            { severity: 'error', ...(d.area !== undefined ? { area: d.area } : {}) },
+          ),
+        );
+      } else {
+        if (count < cap) improvements += 1;
+        out.push(
+          count < cap
+            ? makeDiagnostic('W514', d.file, d.span, d.message, {
+                severity: 'warning',
+                ...(d.area !== undefined ? { area: d.area } : {}),
+                hint: `Ratchet cap for "${d.file}" can be tightened from ${cap} to ${count} via "--ratchet-update".`,
+              })
+            : d,
+        );
+      }
+      continue;
+    }
+
+    if (d.code === 'W515') {
+      const key = cloneRatchetKey(d);
+      seenClones.add(key);
+      const exactKeyMatch = baselineClones.has(key);
+      const curParsed = parseCloneRatchetKey(key);
+      const exactBaseline = !exactKeyMatch
+        ? parsedBaselineClones.find((base) => isExactCloneMatch(base, curParsed))
+        : undefined;
+      if (exactBaseline !== undefined) {
+        seenClones.add(exactBaseline.raw);
+        out.push(d);
+        continue;
+      }
+      const shrunkFromBaseline = !exactKeyMatch
+        ? parsedBaselineClones.find((base) => isShrunkOfBaseline(base, curParsed))
+        : undefined;
+      if (shrunkFromBaseline) {
+        seenClones.add(shrunkFromBaseline.raw);
+        improvements += 1;
+        const shrunkDiag = makeDiagnostic('W515', d.file, d.span, d.message, {
+          severity: 'warning',
+          ...(d.area !== undefined ? { area: d.area } : {}),
+          hint: 'Duplicate group shrank compared to ratchet baseline; tighten via "--ratchet-update".',
+        });
+        const shrunkMembers = getCloneMembers(d);
+        out.push(shrunkMembers !== undefined ? attachCloneMembers(shrunkDiag, shrunkMembers) : shrunkDiag);
+      } else if (!exactKeyMatch) {
+        regressions += 1;
+        const failedDiag = makeDiagnostic('W515', d.file, d.span, `${d.message} [ratchet failure: new clone not in baseline]`, {
+          severity: 'error',
+          ...(d.area !== undefined ? { area: d.area } : {}),
+        });
+        const failedMembers = getCloneMembers(d);
+        out.push(failedMembers !== undefined ? attachCloneMembers(failedDiag, failedMembers) : failedDiag);
+      } else {
+        out.push(d);
+      }
+      continue;
+    }
+
+    out.push(d);
+  }
+
+  for (const f of Object.keys(baseline.line_budgets)) {
+    if (!seenW514Files.has(f)) improvements += 1;
+  }
+  for (const c of baseline.clones) {
+    if (!seenClones.has(c)) improvements += 1;
+  }
+
+  return { diagnostics: out, regressions, improvements };
+}
+
+function isExactCloneMatch(
+  base: { readonly count: number; readonly members: ReadonlyMap<string, number> },
+  cur: { readonly count: number; readonly members: ReadonlyMap<string, number> },
+): boolean {
+  if (base.count !== cur.count) return false;
+  const totalRecordedInBase = [...base.members.values()].reduce((acc, n) => acc + n, 0);
+  if (totalRecordedInBase >= base.count) {
+    if (base.members.size !== cur.members.size) return false;
+    for (const [m, c] of cur.members.entries()) {
+      if (base.members.get(m) !== c) return false;
+    }
+    return true;
+  }
+  if (base.members.size === 0) return false;
+  for (const [m, bc] of base.members.entries()) {
+    if ((cur.members.get(m) ?? 0) < bc) return false;
+  }
+  return true;
+}
+
+/**
+ * True when `cur` is a strict shrink of `base`: every current member still fits its recorded
+ * baseline count, and members absent from the (possibly legacy truncated) baseline count at
+ * most `unrecorded = max(0, base.count - totalRecordedInBase)` slots.
+ */
+function isShrunkOfBaseline(
+  base: { readonly count: number; readonly members: ReadonlyMap<string, number> },
+  cur: { readonly count: number; readonly members: ReadonlyMap<string, number> },
+): boolean {
+  if (base.count <= cur.count) return false;
+  const totalRecordedInBase = [...base.members.values()].reduce((acc, n) => acc + n, 0);
+  const unrecorded = Math.max(0, base.count - totalRecordedInBase);
+  let overlap = 0;
+  let missing = 0;
+  for (const [m, c] of cur.members.entries()) {
+    const baseCount = base.members.get(m) ?? 0;
+    overlap += Math.min(c, baseCount);
+    if (c > baseCount) {
+      missing += c - baseCount;
+      if (missing > unrecorded) return false;
+    }
+  }
+  if (unrecorded > 0 && overlap === 0) return false;
+  return true;
+}
+
+function parseCloneRatchetKey(key: string): {
+  readonly raw: string;
+  readonly count: number;
+  readonly members: ReadonlyMap<string, number>;
+} {
+  let rest = key;
+  let explicitCount: number | undefined;
+  const m = /^n=(\d+)\|(.*)$/.exec(key);
+  if (m !== null) {
+    explicitCount = Number(m[1]);
+    rest = m[2]!;
+  }
+  const tokens = rest.length > 0 ? rest.split('|') : [];
+  const members = new Map<string, number>();
+  for (const t of tokens) members.set(t, (members.get(t) ?? 0) + 1);
+  return { raw: key, count: explicitCount ?? tokens.length, members };
+}

@@ -76,13 +76,46 @@ def extract_skeletons(fp, txt, min_nodes):
   try: tree = ast.parse(txt, filename=fp)
   except SyntaxError: return []
   out = []
+  def sk_tokens(n):
+    toks = [type(n).__name__]
+    for ch in ast.iter_child_nodes(n):
+      if ch is not n and isinstance(ch, (ast.FunctionDef, ast.AsyncFunctionDef)): toks.append("FN_CHILD")
+      else: toks.extend(sk_tokens(ch))
+    return toks
   for n in ast.walk(tree):
     if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
       key, cnt = canonical_skeleton(n)
       if cnt >= min_nodes:
         ln = getattr(n, "lineno", 1)
-        out.append({"file": fp, "name": n.name, "line": ln, "endLine": getattr(n, "end_lineno", ln) or ln, "nodeCount": cnt, "key": key})
+        toks = sk_tokens(n); sh = {}
+        for i in range(max(0, len(toks) - 3)):
+          g = ">".join(toks[i:i + 4]); sh[g] = sh.get(g, 0) + 1
+        out.append({"file": fp, "name": n.name, "line": ln, "endLine": getattr(n, "end_lineno", ln) or ln, "nodeCount": cnt, "key": key, "shingles": sh})
   return out
+def jaccard(a, b):
+  inter = sum(min(c, b.get(g, 0)) for g, c in a.items())
+  uni = sum(max(c, b.get(g, 0)) for g, c in a.items()) + sum(c for g, c in b.items() if g not in a)
+  return 0.0 if uni == 0 else inter / uni
+def find_near_clones(skels, allow, min_sim=0.85, min_ratio=0.75):
+  posts, out, seen = {}, [], set()
+  for i, s in enumerate(skels):
+    for g in s["shingles"]: posts.setdefault(g, []).append(i)
+  for i, a in enumerate(skels):
+    cands = {}
+    for g in a["shingles"]:
+      lst = posts.get(g, [])[:64]
+      for j in lst:
+        if j > i: cands[j] = cands.get(j, 0) + 1
+    for j, sh_n in cands.items():
+      b = skels[j]
+      if sh_n < 2 or a["key"] == b["key"]: continue
+      if min(a["nodeCount"], b["nodeCount"]) / max(a["nodeCount"], b["nodeCount"]) < min_ratio: continue
+      if a["file"] == b["file"] and not (a["endLine"] < b["line"] or b["endLine"] < a["line"]): continue
+      if allow_pair(a["file"], a["name"], b["file"], b["name"], allow) or (i, j) in seen: continue
+      seen.add((i, j)); sim = jaccard(a["shingles"], b["shingles"])
+      if sim >= min_sim: out.append((sim, a, b))
+  out.sort(key=lambda x: (-x[0], -(x[1]["nodeCount"] + x[2]["nodeCount"]), x[1]["file"], x[1]["line"]))
+  return out[:200]
 
 def extract_typed_fns(fp, txt, domain_set):
   try: tree = ast.parse(txt, filename=fp)
@@ -192,24 +225,25 @@ def smell_sig(fp, w):
 
 def run_hygiene_reuse(pl):
   diags, test_pats, gen_dir = [], pl.get("testPatterns", []), pl.get("genDir", "")
-  allow = set(pl.get("cloneAllowlist", []))
+  allow, adapter_set = set(pl.get("cloneAllowlist", [])), {norm_path(p) for p in pl.get("adapterFiles", [])}
   files = {norm_path(f["path"]): f["content"] for f in pl.get("files", [])}
   changed = pl.get("changedFiles", [])
   for cf in changed:
     if cf.get("headContent") is not None: files[norm_path(cf["path"])] = cf["headContent"]
   if pl.get("runLineBudgets"):
-    max_code, max_test = pl.get("maxCodeLines"), pl.get("maxTestLines")
+    max_code, max_test, max_ad = pl.get("maxCodeLines"), pl.get("maxTestLines"), pl.get("maxAdapterLines")
     for fp, txt in sorted(files.items()):
-      is_t = any(matches_glob(fp, p) for p in test_pats)
-      lim = max_test if is_t else max_code
+      is_ad, is_t = fp in adapter_set, any(matches_glob(fp, p) for p in test_pats)
+      lim = max_ad if (is_ad and max_ad is not None) else (max_test if is_t else max_code)
       if lim is not None:
         cnt = count_lines(txt)
         if cnt > lim:
-          diags.append({"code": "W514", "severity": "warning", "file": fp, "line": lim + 1, "col": 1, "endLine": cnt, "endCol": 1, "message": f'{"Test" if is_t else "Source"} file "{fp}" has {cnt} lines (limit {lim}).'})
+          lbl = "Adapter" if (is_ad and max_ad is not None) else ("Test" if is_t else "Source")
+          diags.append({"code": "W514", "severity": "warning", "file": fp, "line": lim + 1, "col": 1, "endLine": cnt, "endCol": 1, "message": f'{lbl} file "{fp}" has {cnt} lines (limit {lim}).'})
   run_reuse = bool(pl.get("runReuse"))
   min_nodes = pl.get("minCloneNodes") or (20 if run_reuse else None)
   if min_nodes is not None:
-    skels = [s for fp, txt in sorted(files.items()) if fp.endswith(".py") and not is_test_or_gen(fp, test_pats, gen_dir) for s in extract_skeletons(fp, txt, min_nodes)]
+    skels = [s for fp, txt in sorted(files.items()) if fp.endswith(".py") and (fp in adapter_set or not is_test_or_gen(fp, test_pats, gen_dir)) for s in extract_skeletons(fp, txt, min_nodes)]
     buckets = {}
     for s in skels: buckets.setdefault(s["key"], []).append(s)
     if not run_reuse:
@@ -247,7 +281,11 @@ def run_hygiene_reuse(pl):
         else:
           more = f', and {len(grp) - 4} more' if len(grp) > 4 else ''
           msg = f'Duplicate AST skeleton ({a["nodeCount"]} nodes, {len(grp)} occurrences): "{a["name"]}" in "{a["file"]}:{a["line"]}" matches {peers}{more}.'
-        diags.append({"code": "W515", "severity": "warning", "file": a["file"], "line": a["line"], "col": 1, "endLine": a["endLine"], "endCol": 1, "message": msg})
+        diags.append({"code": "W515", "severity": "warning", "file": a["file"], "line": a["line"], "col": 1, "endLine": a["endLine"], "endCol": 1, "message": msg, "cloneMembers": [f"{m['file']}::{m['name']}" for m in grp]})
+      near_thresh = pl.get("nearCloneThreshold")
+      if near_thresh is not None:
+        for sim, a, b in find_near_clones(skels, allow, near_thresh):
+          diags.append({"code": "W515", "severity": "warning", "file": a["file"], "line": a["line"], "col": 1, "endLine": a["endLine"], "endCol": 1, "message": f'Near-duplicate AST skeleton ({round(sim * 100)}% similar, {a["nodeCount"]}/{b["nodeCount"]} nodes): "{a["name"]}" in "{a["file"]}:{a["line"]}" resembles "{b["name"]}" in "{b["file"]}:{b["line"]}".', "cloneMembers": [f"{a['file']}::{a['name']}", f"{b['file']}::{b['name']}"]})
     else:
       code = "E709" if pl.get("forbidReimplementation") else "W515"
       sev = "error" if pl.get("forbidReimplementation") else "warning"
@@ -258,10 +296,11 @@ def run_hygiene_reuse(pl):
         base_keys = {(s["name"], s["key"]) for s in extract_skeletons(fp, bc, min_nodes)} if bc else set()
         for cand in extract_skeletons(fp, hc, min_nodes):
           if (cand["name"], cand["key"]) in base_keys: continue
-          for ex in buckets.get(cand["key"], []):
-            if (ex["file"] == cand["file"] and ex["name"] == cand["name"]) or allow_pair(cand["file"], cand["name"], ex["file"], ex["name"], allow): continue
-            diags.append({"code": code, "severity": sev, "file": fp, "line": cand["line"], "col": 1, "endLine": cand["endLine"], "endCol": 1, "message": f'Function "{cand["name"]}" duplicates existing function "{ex["name"]}" in "{ex["file"]}:{ex["line"]}".'})
-            break
+          matched_ex = next((ex for ex in buckets.get(cand["key"], []) if not (ex["file"] == cand["file"] and ex["name"] == cand["name"]) and not allow_pair(cand["file"], cand["name"], ex["file"], ex["name"], allow)), None)
+          if matched_ex is None:
+            matched_ex = next((ex for ex in skels if ex["nodeCount"] >= min_nodes and min(cand["nodeCount"], ex["nodeCount"]) / max(cand["nodeCount"], ex["nodeCount"]) >= 0.75 and not (ex["file"] == cand["file"] and ex["name"] == cand["name"]) and not allow_pair(cand["file"], cand["name"], ex["file"], ex["name"], allow) and jaccard(cand["shingles"], ex["shingles"]) >= 0.85), None)
+          if matched_ex is not None:
+            diags.append({"code": code, "severity": sev, "file": fp, "line": cand["line"], "col": 1, "endLine": cand["endLine"], "endCol": 1, "message": f'Function "{cand["name"]}" duplicates existing function "{matched_ex["name"]}" in "{matched_ex["file"]}:{matched_ex["line"]}".'})
   if not run_reuse:
     return {"diagnostics": diags, "satisfiedMustReuseKeys": [], "suggestions": []}
   dom_set = set(pl.get("domainTypeNames", []))

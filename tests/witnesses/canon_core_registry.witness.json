@@ -1,5 +1,5 @@
 {
-  "area": "canon_core",
+  "area": "canon_registry",
   "steps": [
     {
       "action": "register_emitter",

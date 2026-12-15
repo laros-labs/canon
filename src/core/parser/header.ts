@@ -146,14 +146,18 @@ function parseAreaClause(p: ParserCursor): AreaClause {
   }
 
   p.expectKw('binds');
+  const parseForTarget = () =>
+    p.matchKw('for') ? p.expectContextualIdent('snake', 'Target name') : undefined;
   if (p.matchKw('schema')) {
     const target = parseTypeRef(p, 'pascal');
+    const forTarget = parseForTarget();
     p.expectPunct('=');
     const endpoint = parseEndpoint(p);
     const codecOpts = p.atKw('with') ? parseCodecOpts(p) : undefined;
     return {
       kind: 'binds_schema',
       target,
+      ...(forTarget !== undefined ? { forTarget } : {}),
       endpoint,
       ...(codecOpts !== undefined ? { codecOpts } : {}),
       span: makeSpan(start, p.prev().span.end),
@@ -162,6 +166,7 @@ function parseAreaClause(p: ParserCursor): AreaClause {
   if (p.matchKw('fn')) {
     const name = p.expectIdent('snake', 'Bound function');
     const sig = p.atPunct('(') ? parseFnSig(p) : undefined;
+    const forTarget = parseForTarget();
     p.expectPunct('=');
     const endpoint = parseEndpoint(p);
     const codecOpts = p.atKw('with') ? parseCodecOpts(p) : undefined;
@@ -169,6 +174,7 @@ function parseAreaClause(p: ParserCursor): AreaClause {
       kind: 'binds_fn',
       name,
       ...(sig !== undefined ? { sig } : {}),
+      ...(forTarget !== undefined ? { forTarget } : {}),
       endpoint,
       ...(codecOpts !== undefined ? { codecOpts } : {}),
       span: makeSpan(start, p.prev().span.end),
@@ -176,12 +182,14 @@ function parseAreaClause(p: ParserCursor): AreaClause {
   }
   if (p.matchKw('adapter')) {
     const name = p.expectIdent('snake', 'Bound adapter');
+    const forTarget = parseForTarget();
     p.expectPunct('=');
     const endpoint = parseEndpoint(p);
     const codecOpts = p.atKw('with') ? parseCodecOpts(p) : undefined;
     return {
       kind: 'binds_adapter',
       name,
+      ...(forTarget !== undefined ? { forTarget } : {}),
       endpoint,
       ...(codecOpts !== undefined ? { codecOpts } : {}),
       span: makeSpan(start, p.prev().span.end),

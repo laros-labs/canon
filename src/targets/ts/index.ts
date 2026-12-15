@@ -1,4 +1,5 @@
 export { generateOracleCode, tsOracleEmitter } from './emitter.ts';
+export { generateTsAppCode, tsAppEmitter } from './app-emitter.ts';
 export { analyzeTsBoundaries } from './boundaries.ts';
 export { analyzeTsCodeSurface, analyzeTsHygiene } from './hygiene.ts';
 export { analyzeTsReuse } from './reuse-check.ts';

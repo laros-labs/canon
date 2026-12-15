@@ -1,7 +1,7 @@
 {
-  "area": "canon_cli",
+  "area": "canon_cli_workspace",
   "imported": {
-    "canon_core": {
+    "canon_registry": {
       "entities": {
         "RegisteredEmitter": {
           "RegisteredEmitter#1": { "target_id": "TargetName#1", "aliases": [] }

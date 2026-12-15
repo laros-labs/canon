@@ -5,6 +5,7 @@ export {
   analyzePythonReuse,
 } from './analyzer.ts';
 export { generatePythonOracleCode, pythonOracleEmitter } from './emitter.ts';
+export { generatePythonAppCode, pythonAppEmitter } from './app-emitter.ts';
 export {
   createPythonTargetRegistry,
   pythonTargetPlugin,

@@ -1,17 +1,20 @@
-const PY_PREAMBLE_CODE = `from __future__ import annotations
+const PY_PREAMBLE_HYPOTHESIS = `
+try:
+    from hypothesis import strategies as st
+except ImportError:
+    st = None  # type: ignore[assignment]
+`;
+
+const PY_PREAMBLE_HEAD = `from __future__ import annotations
 
 from dataclasses import dataclass, field, fields as _dc_fields, is_dataclass, replace as _dc_replace
 import functools
 import itertools
 import re
 from typing import Any, Callable, Generic, Literal, TypeAlias, TypeVar
+`;
 
-try:
-    from hypothesis import strategies as st
-except ImportError:
-    st = None  # type: ignore[assignment]
-
-_T = TypeVar('_T')
+const PY_PREAMBLE_CODE = `_T = TypeVar('_T')
 _E = TypeVar('_E')
 EntityHandle: TypeAlias = str
 _HANDLE_RE = re.compile(r'^(.+)#(\\d+)$')
@@ -299,6 +302,30 @@ def canon_closure(roots: Any, step_fn: Callable[[Any], Any], inclusive: bool, cm
                 expanded.append(nxt); frontier.append(nxt)
     return canon_sort(reached, cmp)
 
+def canon_terminal(start: Any, step_fn: Callable[[Any], Any], boxed: bool) -> Any:
+    cur = start
+    visited: list[Any] = [cur]
+    steps = 0
+    while True:
+        nxt = step_fn(cur)
+        if boxed:
+            if isinstance(nxt, CanonNone): return canon_some(cur)
+            val = nxt.value
+        else:
+            if nxt is None: return cur
+            val = nxt
+        steps += 1
+        if steps > 10000 or any(canon_eq(v, val) for v in visited):
+            return CANON_NONE if boxed else None
+        visited.append(val)
+        cur = val
+
+def canon_join_over(xs: Any, fn: Callable[[Any], Any], bottom_val: Any, combine: Callable[[Any, Any], Any]) -> Any:
+    acc = bottom_val
+    for item in xs:
+        acc = combine(acc, fn(item))
+    return acc
+
 def check_refinement(val: _T, pred: bool | Callable[[_T], bool], msg: str) -> _T:
     ok_cond = pred(val) if callable(pred) else pred
     if not ok_cond: raise SpecRefinementError(msg)
@@ -322,6 +349,8 @@ def serialize_canon_json(val: Any) -> Any:
 `;
 
 /** Emits the Python 3.12+ Canon oracle runtime preamble into `lines`. */
-export function emitPyPreamble(lines: string[]): void {
+export function emitPyPreamble(lines: string[], includeHypothesis = true): void {
+  lines.push(PY_PREAMBLE_HEAD);
+  if (includeHypothesis) lines.push(PY_PREAMBLE_HYPOTHESIS);
   lines.push(PY_PREAMBLE_CODE);
 }

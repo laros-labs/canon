@@ -1,0 +1,174 @@
+import { disambiguateAppContractTypeNames } from '../../core/app-codec.ts';
+import type { CodecOptions } from '../../core/config-codec.ts';
+import type { CanonEmitter, EmitContext, EmittedFile } from '../../core/emitter.ts';
+import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
+import { getOrLowerArea } from '../../core/ir/lower.ts';
+import { collectReferencedIdents, type CompileContext } from './codegen/context.ts';
+import { buildNameTables } from './codegen/names.ts';
+import { emitPreambleCompare } from './codegen/preamble-compare.ts';
+import { emitPreambleCore, emitPreambleHelpers } from './codegen/preamble.ts';
+import { collectLocalHandles } from './codegen/types-state.ts';
+import { resolveAreaAppCodec } from './codegen/app-codec.ts';
+import { emitAppCodecDecls as emitAppWireDecls } from './codegen/app-codec-decls.ts';
+import { buildCodecHelperBlocks, emitAppContracts, pascalAreaName, type NamedHelperBlock } from './codegen/app-contracts.ts';
+import { APP_CONTRACT_RESERVED_NAMES, splitOracleStatefulBlocksSafe } from './codegen/app-rewrite.ts';
+import { buildTsAppRuntime } from './codegen/app-runtime.ts';
+
+function treeShakeHelperBlocks(
+  rootLines: readonly string[],
+  blocks: readonly NamedHelperBlock[],
+): readonly string[] {
+  const referenced = collectReferencedIdents(rootLines.join('\n'));
+  const kept = new Set<string>();
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const blk of blocks) {
+      if (kept.has(blk.name) || !referenced.has(blk.name)) continue;
+      kept.add(blk.name);
+      changed = true;
+      for (const id of collectReferencedIdents(blk.lines.join('\n'))) {
+        referenced.add(id);
+      }
+    }
+  }
+  const out: string[] = [];
+  for (const blk of blocks) {
+    if (kept.has(blk.name)) out.push(...blk.lines);
+  }
+  return out;
+}
+
+/** Splits top-level declarations using lexer-aware scanning (`splitOracleStatefulBlocksSafe`). */
+function splitOracleStatefulBlocks(lines: readonly string[]): {
+  readonly keepLines: readonly string[];
+  readonly fnBlocks: readonly NamedHelperBlock[];
+} {
+  return splitOracleStatefulBlocksSafe(lines);
+}
+
+/** Disambiguates wire type names that collide with public contract type/interface exports. */
+function buildWireNamesWithoutContractCollisions(
+  tables: ReturnType<typeof buildNameTables>,
+  areaName: string,
+): { readonly orderedTypes: typeof tables.orderedTypes; readonly wireTsNameByKey: Map<string, string> } {
+  const areaPascal = pascalAreaName(areaName);
+  const reserved = new Set<string>([
+    ...APP_CONTRACT_RESERVED_NAMES,
+    `${areaPascal}State`,
+    `${areaPascal}Handlers`,
+    `${areaPascal}StepOutcome`,
+  ]);
+  const res = disambiguateAppContractTypeNames(tables.orderedTypes, reserved);
+  return { orderedTypes: res.orderedTypes, wireTsNameByKey: res.nameByKey };
+}
+
+/** Generates standalone, zero-test-dependency TypeScript application contracts, decisions, and state transitions. */
+export function generateTsAppCode(
+  area: AreaEnv,
+  program: ProgramEnv,
+  manifestCodec?: CodecOptions,
+): string {
+  const irArea = getOrLowerArea(area, program);
+  const tables = buildNameTables(area, program, irArea);
+  const oracleTsNameByKey = new Map<string, string>();
+  for (const [k, v] of tables.tsNameByKey) oracleTsNameByKey.set(k, `_O_${v}`);
+  const { orderedTypes, wireTsNameByKey } = buildWireNamesWithoutContractCollisions(tables, area.areaName);
+
+  const baseShape = {
+    area,
+    program,
+    ctxVar: 'ctx',
+    vars: new Map<string, string>(),
+    varTypes: new Map(),
+    temporalSlots: new Map(),
+    ruleFnByKey: tables.ruleFnByKey,
+    isReaderByKey: tables.isReaderByKey,
+    tmpCounter: { value: 0 },
+  };
+  const wireCtx: CompileContext = { ...baseShape, tsNameByKey: wireTsNameByKey };
+  const oracleCtx: CompileContext = { ...baseShape, tsNameByKey: oracleTsNameByKey };
+  const { localAtoms, localEntities } = collectLocalHandles(oracleCtx);
+  const meta = resolveAreaAppCodec(area, manifestCodec, 'typescript', program);
+
+  const codecOut = emitAppWireDecls(orderedTypes, wireCtx, oracleCtx, oracleTsNameByKey, meta, area.areaName);
+  const contractLines: string[] = [];
+  emitAppContracts(contractLines, area.areaName, irArea.actions, irArea.queries, wireCtx, meta);
+
+  const reservedPublicNames = new Set<string>([
+    ...APP_CONTRACT_RESERVED_NAMES,
+    `${pascalAreaName(area.areaName)}State`,
+    `${pascalAreaName(area.areaName)}Handlers`,
+    `${pascalAreaName(area.areaName)}StepOutcome`,
+    'decodeActionInput',
+    'decodeQueryInput',
+    `dispatch${pascalAreaName(area.areaName)}Action`,
+    `createInitial${pascalAreaName(area.areaName)}State`,
+    `canRun${pascalAreaName(area.areaName)}Action`,
+    `step${pascalAreaName(area.areaName)}Action`,
+    `run${pascalAreaName(area.areaName)}Query`,
+    `check${pascalAreaName(area.areaName)}Invariants`,
+    ...orderedTypes.map((td) => td.tsName),
+    ...orderedTypes.filter((td) => td.areaName === area.areaName).flatMap((td) => [`decode${td.tsName}`, `assert${td.tsName}`]),
+  ]);
+  const rtOut = buildTsAppRuntime(area, program, irArea, tables, wireCtx, oracleCtx, localAtoms, localEntities, meta, reservedPublicNames);
+  const typeSplit = splitOracleStatefulBlocks(rtOut.oracleTypeLines);
+  const stateSplit = splitOracleStatefulBlocks(rtOut.statefulInternalLines);
+
+  const rootLines = [
+    ...codecOut.publicLines,
+    ...contractLines,
+    ...rtOut.publicRuntimeLines,
+    ...typeSplit.keepLines,
+    ...stateSplit.keepLines,
+  ];
+  const allBlocks: NamedHelperBlock[] = [
+    ...buildCodecHelperBlocks(),
+    ...codecOut.internalCodecBlocks,
+    ...typeSplit.fnBlocks,
+    ...rtOut.internalFnBlocks,
+    ...stateSplit.fnBlocks,
+  ];
+  const keptHelpers = treeShakeHelperBlocks(rootLines, allBlocks);
+
+  const bodyNoHelpers = [
+    '// Generated by Canon — Application Contracts, Pure Decisions, and State Transitions (do not edit).',
+    '',
+    ...typeSplit.keepLines,
+    ...stateSplit.keepLines,
+    ...codecOut.publicLines,
+    ...contractLines,
+    ...rtOut.publicRuntimeLines,
+    ...keptHelpers,
+  ];
+  const stateHelpers = rtOut.emitStatefulHelpersForIdents(collectReferencedIdents(bodyNoHelpers.join('\n')));
+  const bodyLines = [...bodyNoHelpers, ...stateHelpers];
+
+  const preambleLines: string[] = [];
+  emitPreambleCore(preambleLines);
+  emitPreambleCompare(preambleLines);
+  emitPreambleHelpers(preambleLines, collectReferencedIdents(bodyLines.join('\n')));
+
+  return [
+    bodyLines[0]!,
+    bodyLines[1]!,
+    ...preambleLines,
+    ...bodyLines.slice(2),
+  ].join('\n');
+}
+
+/** Built-in Canon emitter producing zero-test-dependency TypeScript application contracts (`ts-app`). */
+export const tsAppEmitter: CanonEmitter = {
+  id: 'ts-app',
+  aliases: ['ts-contract', 'ts-contracts', 'typescript-app'],
+  description: 'TypeScript application contracts, strict wire decoders, pure decisions, and immutable state transitions',
+  emitArea(ctx: EmitContext): readonly EmittedFile[] {
+    const manifestCodec = ctx.options?.codec as CodecOptions | undefined;
+    return [
+      {
+        path: `${ctx.area.areaName}.contract.gen.ts`,
+        content: generateTsAppCode(ctx.area, ctx.program, manifestCodec),
+      },
+    ];
+  },
+};

@@ -1,5 +1,13 @@
 import ts from 'typescript';
+import {
+  buildTokenShingles,
+  groupExactClones,
+  isCloneEntryAllowed,
+  multisetJaccard,
+} from '../../core/clone-groups.ts';
 import { compareCodePoints } from '../../core/tokens.ts';
+
+export { multisetJaccard };
 
 export interface FunctionSkeleton {
   readonly file: string;
@@ -62,29 +70,6 @@ function collectSkeletonTokens(body: ts.ConciseBody): readonly string[] {
   return tokens;
 }
 
-function buildShingles(tokens: readonly string[], width = SHINGLE_WIDTH): ReadonlyMap<string, number> {
-  const counts = new Map<string, number>();
-  for (let i = 0; i <= tokens.length - width; i++) {
-    const gram = tokens.slice(i, i + width).join('>');
-    counts.set(gram, (counts.get(gram) ?? 0) + 1);
-  }
-  return counts;
-}
-
-export function multisetJaccard(a: ReadonlyMap<string, number>, b: ReadonlyMap<string, number>): number {
-  let intersection = 0;
-  let union = 0;
-  for (const [gram, countA] of a) {
-    const countB = b.get(gram) ?? 0;
-    intersection += Math.min(countA, countB);
-    union += Math.max(countA, countB);
-  }
-  for (const [gram, countB] of b) {
-    if (!a.has(gram)) union += countB;
-  }
-  return union === 0 ? 0 : intersection / union;
-}
-
 function extractNamedFunctionTarget(
   node: ts.Node,
   sf: ts.SourceFile,
@@ -139,7 +124,7 @@ export function extractFunctionSkeletons(
           paramCount: target.paramCount,
           nodeCount: tokens.length,
           exactKey: tokens.join(','),
-          shingles: buildShingles(tokens),
+          shingles: buildTokenShingles(tokens, SHINGLE_WIDTH),
         });
       }
     }
@@ -161,20 +146,7 @@ export function isClonePairAllowed(
   b: Pick<FunctionSkeleton, 'file' | 'name'>,
   allowlist?: ReadonlySet<string> | readonly string[],
 ): boolean {
-  const set = toAllowSet(allowlist);
-  if (set === undefined || set.size === 0) return false;
-  const qa = `${a.file}::${a.name}`;
-  const qb = `${b.file}::${b.name}`;
-  return (
-    set.has(`${a.name}|${b.name}`) ||
-    set.has(`${b.name}|${a.name}`) ||
-    set.has(`${qa}|${qb}`) ||
-    set.has(`${qb}|${qa}`) ||
-    set.has(a.name) ||
-    set.has(b.name) ||
-    set.has(qa) ||
-    set.has(qb)
-  );
+  return isCloneEntryAllowed(a, b, toAllowSet(allowlist));
 }
 
 function sameOrOverlapping(a: FunctionSkeleton, b: FunctionSkeleton): boolean {
@@ -199,60 +171,7 @@ export function findExactCloneGroups(
   skeletons: readonly FunctionSkeleton[],
   options: SimilaritySearchOptions = {},
 ): readonly ExactCloneGroup[] {
-  const minNodes = options.minNodes ?? DEFAULT_MIN_NODES;
-  const allowSet = toAllowSet(options.allowlist);
-  const buckets = new Map<string, FunctionSkeleton[]>();
-  for (const s of skeletons) {
-    if (s.nodeCount < minNodes) continue;
-    let arr = buckets.get(s.exactKey);
-    if (arr === undefined) {
-      arr = [];
-      buckets.set(s.exactKey, arr);
-    }
-    arr.push(s);
-  }
-
-  const hasAllow = allowSet !== undefined && allowSet.size > 0;
-  const groups: ExactCloneGroup[] = [];
-  for (const [exactKey, bucket] of buckets.entries()) {
-    if (bucket.length < 2) continue;
-    bucket.sort((x, y) => compareCodePoints(x.file, y.file) || x.line - y.line);
-    const localGroups: FunctionSkeleton[][] = [];
-    for (const candidate of bucket) {
-      let attached = false;
-      for (const grp of localGroups) {
-        const anchor = grp[0]!;
-        if (!sameOrOverlapping(anchor, candidate) && !isClonePairAllowed(anchor, candidate, allowSet)) {
-          if (hasAllow && attached && grp.length > 1) continue;
-          grp.push(candidate);
-          attached = true;
-          if (!hasAllow) break;
-        }
-      }
-      if (!attached && hasAllow) {
-        for (const grp of localGroups) {
-          const peer = grp.slice(1).find((m) => !sameOrOverlapping(m, candidate) && !isClonePairAllowed(m, candidate, allowSet));
-          if (peer !== undefined) {
-            localGroups.push([peer, candidate]);
-            attached = true;
-            break;
-          }
-        }
-      }
-      if (!attached) localGroups.push([candidate]);
-    }
-    for (const members of localGroups) {
-      if (members.length >= 2) groups.push({ exactKey, members });
-    }
-  }
-
-  return groups.sort(
-    (x, y) =>
-      y.members[0]!.nodeCount - x.members[0]!.nodeCount ||
-      y.members.length - x.members.length ||
-      compareCodePoints(x.members[0]!.file, y.members[0]!.file) ||
-      x.members[0]!.line - y.members[0]!.line,
-  );
+  return groupExactClones(skeletons, options.minNodes ?? DEFAULT_MIN_NODES, toAllowSet(options.allowlist));
 }
 
 /**

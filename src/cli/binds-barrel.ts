@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
+import { clauseMatchesTarget } from '../core/target.ts';
 import { toPosixPath, type ProgramEnv } from '../core/index.ts';
 
 const CANDIDATE_SUFFIXES = ['', '.ts', '.tsx', '.mts', '.cts', '.js', '.mjs', '/index.ts', '/index.tsx', '/index.js'];
@@ -37,6 +38,7 @@ export function emitWorkspaceBindsBarrel(
       if (clause.kind !== 'binds_fn' && clause.kind !== 'binds_schema' && clause.kind !== 'binds_adapter') {
         continue;
       }
+      if (!clauseMatchesTarget(clause.forTarget?.name, 'typescript')) continue;
       const targetAbs = resolveExistingDiskTarget(areaAbs, clause.endpoint.module.value);
       if (targetAbs === null) continue;
       let relFromGen = toPosixPath(relative(absOutDir, targetAbs));

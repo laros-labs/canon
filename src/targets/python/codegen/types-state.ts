@@ -7,7 +7,7 @@ import { getAreaAssumes, type IrAssumeEntry } from '../../../core/runtime/assume
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import type { OrderedTypeEntry } from '../../../core/ir/name-tables.ts';
 import {
-  clonePyCtx, collectLocalHandlesPy, nextPyTmp, pyIdent, pyTypeKey,
+  clonePyCtx, collectLocalHandlesPy, nextPyTmp, pyFieldForType, pyIdent, pyTypeKey,
   resolveTypeNamePy, type PyCompileContext, type PyLocalHandleInfo,
 } from './context.ts';
 
@@ -57,7 +57,7 @@ function compilePyRefinementPred(vExpr: string, t: SemType, ctx: PyCompileContex
     return `all(${kP !== null && vP !== null ? `(${kP} and ${vP})` : (kP ?? vP!)} for ${kVar}, ${vVar} in ${vExpr})`;
   }
   if (t.kind === 'record') {
-    const checks = [...t.fields.entries()].map(([fn, ft]) => compilePyRefinementPred(`${vExpr}.${fn}`, ft, ctx)).filter((c): c is string => c !== null);
+    const checks = [...t.fields.entries()].map(([fn, ft]) => compilePyRefinementPred(`${vExpr}.${pyFieldForType(fn, t)}`, ft, ctx)).filter((c): c is string => c !== null);
     return checks.length > 0 ? `(${checks.join(' and ')})` : null;
   }
   if (t.kind === 'tuple') {
@@ -133,9 +133,9 @@ function compilePyAtomDefaultField(t: SemType, ctx: PyCompileContext, idxExpr: s
       const entries = [...u.fields.entries()];
       if (u.name !== undefined) {
         const pyName = ctx.pyNameByKey.get(pyTypeKey(u.area ?? ctx.area.areaName, u.name)) ?? pyIdent(u.name);
-        return `${pyName}(${entries.map(([k, ft]) => `${k}=${compilePyAtomDefaultField(ft, ctx, idxExpr, atomsDict)}`).join(', ')})`;
+        return `${pyName}(${entries.map(([k, ft]) => `${pyFieldForType(k, u)}=${compilePyAtomDefaultField(ft, ctx, idxExpr, atomsDict)}`).join(', ')})`;
       }
-      return `canon_record_make({${entries.map(([k, ft]) => `${JSON.stringify(k)}: ${compilePyAtomDefaultField(ft, ctx, idxExpr, atomsDict)}`).join(', ')}})`;
+      return `canon_record_make({${entries.map(([k, ft]) => `${JSON.stringify(pyFieldForType(k, u))}: ${compilePyAtomDefaultField(ft, ctx, idxExpr, atomsDict)}`).join(', ')}})`;
     }
     case 'union': {
       const entries = [...u.variants.entries()];
@@ -197,11 +197,11 @@ function emitPyTypeDeclarations(
     } else if (u.kind === 'atom' || u.kind === 'entity') {
       lines.push(`${pyName}: TypeAlias = EntityHandle\n@dataclass(frozen=True)\nclass ${pyName}_Fields:`);
       if (u.fields.size === 0) lines.push('    pass');
-      else for (const [fn, fv] of u.fields) lines.push(`    ${fn}: ${resolveTypeNamePy(u.kind === 'entity' ? (fv as { readonly type: SemType }).type : (fv as SemType), baseCtx)}`);
+      else for (const [fn, fv] of u.fields) lines.push(`    ${pyFieldForType(fn, u)}: ${resolveTypeNamePy(u.kind === 'entity' ? (fv as { readonly type: SemType }).type : (fv as SemType), baseCtx)}`);
     } else if (u.kind === 'record') {
       lines.push(`@dataclass(frozen=True)\nclass ${pyName}:`);
       if (u.fields.size === 0) lines.push('    pass');
-      else for (const [fn, ft] of u.fields) lines.push(`    ${fn}: ${resolveTypeNamePy(ft, baseCtx)}`);
+      else for (const [fn, ft] of u.fields) lines.push(`    ${pyFieldForType(fn, u)}: ${resolveTypeNamePy(ft, baseCtx)}`);
     } else if (u.kind === 'union') {
       let ord = 0;
       lines.push(`ORDINAL_${pyName}: dict[str, int] = {${[...u.variants.keys()].map((vn) => `${JSON.stringify(vn)}: ${ord++}`).join(', ')}}`);
@@ -247,7 +247,7 @@ function emitAreaAtomAndStateInit(
   }
   for (const a of localAtoms) {
     const k = JSON.stringify(a.name);
-    const fields = [...a.sem.fields.entries()].map(([fn, ft]) => `${fn}=${compilePyAtomDefaultField(ft, ctx, '_i', `${prefix}atoms`)}`);
+    const fields = [...a.sem.fields.entries()].map(([fn, ft]) => `${pyFieldForType(fn, a.sem)}=${compilePyAtomDefaultField(ft, ctx, '_i', `${prefix}atoms`)}`);
     lines.push(`    ${prefix}atom_fields[${k}] = {_h: ${a.pyName}_Fields(${fields.join(', ')}) for _i, _h in enumerate(${prefix}atoms[${k}])}`);
   }
   lines.push(`    ${prefix}ctx_init = EvalCtx(state=AreaOracleState(atoms=${prefix}atoms, atom_fields=${prefix}atom_fields, entities=${prefix}entities, next_id=${prefix}next_id, state={}, imported=${importedExpr}, bounds=${prefix}bounds))`);
@@ -299,6 +299,30 @@ def states_equal(s1: AreaOracleState, s2: AreaOracleState) -> bool:
     return True
 `;
 
+function compilePyAtomCandidates(t: SemType, ctx: PyCompileContext, idxExpr: string, atomsDict: string): string {
+  if (t.kind === 'refined' && t.base === 'int') {
+    const vals = [t.min, t.min + 1, 0n, 1n, 2n, -1n, 3n, 10n].filter((v) => v >= t.min && v <= t.max);
+    return `(${vals.map(String).join(', ')},)`;
+  }
+  if (t.kind === 'refined_alias') {
+    const bk = unwrapType(t.base).kind;
+    if (bk === 'int' || bk === 'timestamp' || bk === 'duration') {
+      const { min, max } = extractLinearIntBounds(t.where, ctx.area, ctx.program);
+      if (min <= max) return `(${[min, min + 1n, 0n, 1n, 2n, -1n].filter((v) => v >= min && v <= max).map(String).join(', ')},)`;
+    }
+    return compilePyAtomCandidates(t.base, ctx, idxExpr, atomsDict);
+  }
+  const u = unwrapType(t);
+  if (u.kind === 'bool') return '(False, True)';
+  if (u.kind === 'int' || u.kind === 'timestamp' || u.kind === 'duration') return '(0, 1, 2, -1, 3, 10)';
+  if (u.kind === 'string') return '("", "a", "b", "x")';
+  if (u.kind === 'enum' || u.kind === 'lattice' || u.kind === 'subset') {
+    const pyName = ctx.pyNameByKey.get(pyTypeKey(u.area, u.name)) ?? pyIdent(u.name);
+    return `tuple(MEMBERS_${pyName})`;
+  }
+  return `(${compilePyAtomDefaultField(t, ctx, idxExpr, atomsDict)},)`;
+}
+
 /** Emits Python type declarations, imported state dataclasses, `AreaOracleState`, `EvalCtx`, and `create_initial_state`. */
 export function emitPyTypesAndState(
   lines: string[],
@@ -348,7 +372,25 @@ export function emitPyTypesAndState(
   if (assumes.length > 0) {
     lines.push('    _assume_ctx = EvalCtx(state=_init_state)');
     const assumeCtx = clonePyCtx(baseCtx, { ctxVar: '_assume_ctx' });
-    for (const a of assumes) lines.push(`    check_refinement(True, bool(${compileExpr(a.expr, assumeCtx)}), ${JSON.stringify(`Assume "${a.name}" failed`)})`);
+    const checkLines = assumes.map((a) => `        check_refinement(True, bool(${compileExpr(a.expr, assumeCtx)}), ${JSON.stringify(`Assume "${a.name}" failed`)})`);
+    const solvableAtoms = localAtoms.filter((a) => a.sem.fields.size > 0);
+    if (solvableAtoms.length === 0) {
+      for (const cl of checkLines) lines.push(cl.slice(4));
+    } else {
+      const specsExpr = solvableAtoms.map((a) =>
+        `(${JSON.stringify(a.name)}, ${a.pyName}_Fields, (${[...a.sem.fields.entries()].map(([fn, ft]) => `(${JSON.stringify(pyFieldForType(fn, a.sem))}, ${compilePyAtomCandidates(ft, baseCtx, '_i', '_atoms')})`).join(', ')},))`,
+      ).join(', ');
+      lines.push(
+        '    def _check_all_assumes(_st: AreaOracleState) -> None:',
+        '        _assume_ctx = EvalCtx(state=_st)',
+        ...checkLines,
+        '    try:\n        _check_all_assumes(_init_state)\n        return _init_state',
+        `    except SpecRefinementError as _first_err:\n        _atom_cands = (${specsExpr},)\n        for _att in range(128):\n            _af = dict(_atom_fields); _s = _att`,
+        '            for _aname, _cls, _fcs in _atom_cands:\n                _rows = {}\n                for _h in _atoms[_aname]:',
+        '                    _kw = {}\n                    for _fn, _cs in _fcs: _kw[_fn] = _cs[_s % len(_cs)]; _s //= max(1, len(_cs))\n                    _rows[_h] = _cls(**_kw)\n                _af[_aname] = _rows',
+        '            _cand = AreaOracleState(atoms=_atoms, atom_fields=_af, entities=_entities, next_id=_next_id, state=_state_init, imported=_imported, bounds=_bounds)\n            try: _check_all_assumes(_cand); return _cand\n            except SpecRefinementError: pass\n        raise _first_err',
+      );
+    }
   }
   lines.push('    return _init_state\n');
 }

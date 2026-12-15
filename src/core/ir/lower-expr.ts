@@ -4,7 +4,7 @@ import {
   type AreaEnv, type ProgramEnv,
 } from '../env.ts';
 import { inferTypeParams } from '../resolver/generics.ts';
-import { BUILTIN_FUNCTION_NAMES, containsNeverType, unwrapType, type SemType } from '../types.ts';
+import { BUILTIN_FUNCTION_NAMES, containsNeverType, lub, unwrapType, type SemType } from '../types.ts';
 import { hasRefinement } from './canonical.ts';
 import { lowerBuiltinCall } from './lower-builtins.ts';
 import { lowerPattern } from './lower-patterns.ts';
@@ -167,6 +167,32 @@ function lowerExprUncached(expr: Expr, ctx: LowerContext, expectedHint?: SemType
       const step = lowerExpr(expr.step, subLowerContext(ctx, new Map([[expr.item.name, itemType]])), { kind: 'set', elem: itemType });
       const stepIsSet = unwrapType(step.type).kind === 'set';
       return { kind: 'closure', inclusive: expr.inclusive, item: expr.item.name, itemType, roots, rootsIsSet, step, stepIsSet, type: { kind: 'set', elem: itemType }, span: expr.span };
+    }
+    case 'terminal': {
+      const elemHint = hintU?.kind === 'option' && hintU.elem.kind !== 'never' ? hintU.elem : undefined;
+      let start = lowerExpr(expr.start, ctx, elemHint);
+      const initStepElem = elemHint !== undefined ? (lub(start.type, elemHint) ?? elemHint) : start.type;
+      let step = lowerExpr(expr.step, subLowerContext(ctx, new Map([[expr.item.name, start.type]])), { kind: 'option', elem: initStepElem });
+      const stepU = unwrapType(step.type);
+      let itemType = start.type;
+      if (stepU.kind === 'option' && stepU.elem.kind !== 'never' && stepU.elem.kind !== 'error') {
+        const unified = lub(start.type, stepU.elem);
+        if (unified !== null && unified.kind !== 'error') {
+          start = lowerExpr(expr.start, ctx, unified);
+          itemType = unified;
+          step = lowerExpr(expr.step, subLowerContext(ctx, new Map([[expr.item.name, itemType]])), { kind: 'option', elem: itemType });
+        }
+      }
+      return { kind: 'terminal', item: expr.item.name, itemType, start, step, type: { kind: 'option', elem: itemType }, span: expr.span };
+    }
+    case 'join_over': {
+      const iter = lowerExpr(expr.iter, ctx);
+      const iterU = unwrapType(iter.type);
+      const itemType = iterElemType(iter.type);
+      const iterKind = iterU.kind === 'list' ? 'list' : 'set';
+      const bodyHint = hintU?.kind === 'lattice' ? expectedHint : undefined;
+      const body = lowerExpr(expr.body, subLowerContext(ctx, new Map([[expr.item.name, itemType]])), bodyHint);
+      return { kind: 'join_over', item: expr.item.name, itemType, iter, iterKind, body, type: body.type, span: expr.span };
     }
     case 'quantified': {
       const iter = lowerExpr(expr.iter, ctx), itemType = iterElemType(iter.type);
