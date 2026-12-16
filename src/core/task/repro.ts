@@ -2,7 +2,7 @@ import type { ExampleDecl, SpecFile } from '../ast.ts';
 import { checkProgram } from '../checker.ts';
 import type { CanonConfig } from '../config.ts';
 import { makeDiagnostic, makeSpan, type Diagnostic } from '../diagnostics.ts';
-import type { AreaEnv, CheckedFileInput, ProgramEnv } from '../env.ts';
+import { fileForSpan, type AreaEnv, type CheckedFileInput, type ProgramEnv } from '../env.ts';
 import { getOrLowerArea } from '../ir/lower.ts';
 import { parse } from '../parser.ts';
 import { exampleUsesExternalBindsFn, verifySingleExample } from '../runtime/examples.ts';
@@ -44,7 +44,7 @@ export function transplantHeadExampleIntoBase(
   for (const item of parsedList) {
     const declsNoExamples = item.ast.decls.filter((d) => d.kind !== 'ExampleDecl');
     baseOnlyInputs.push({ file: item.file, ast: { ...item.ast, decls: declsNoExamples } });
-    if (item.ast.area.name.name === entryArea) {
+    if (item.ast.area.name.name === entryArea && !item.ast.area.isFragment) {
       transplanted = true;
       targetFile = item.file;
       const existingPairs = new Set<string>();
@@ -175,10 +175,11 @@ function runSingleSpecRepro(
     return;
   }
 
+  const headExFile = fileForSpan(headArea, headExampleAst.span);
   const headIr = getOrLowerArea(headArea, headProgram);
   const headIrEx = headIr.examples.find((e) => e.name === entry.exampleName);
   if (headIrEx === undefined) {
-    diags.push(makeDiagnostic('E708', headArea.file, headExampleAst.span,
+    diags.push(makeDiagnostic('E708', headExFile, headExampleAst.span,
       `Repro example "${entry.exampleName}" could not be lowered on HEAD.`, { area: entry.area }));
     return;
   }
@@ -189,14 +190,14 @@ function runSingleSpecRepro(
   const headExDiags: Diagnostic[] = [];
   const traceRes = verifySingleExample(headIrEx, headIr, headArea, headProgram, headExDiags, undefined, { draft });
   if (traceRes.skippedW411) {
-    diags.push(makeDiagnostic('E708', headArea.file, headExampleAst.span,
+    diags.push(makeDiagnostic('E708', headExFile, headExampleAst.span,
       `Repro example ${entry.area}::"${entry.exampleName}" calls external "binds fn" and cannot be verified in pure spec-only mode.`,
       { area: entry.area }));
     return;
   }
   if (!traceRes.ok || headExDiags.some((d) => d.severity === 'error')) {
     const detail = headExDiags.map((d) => d.message).join('; ') || 'example failed';
-    diags.push(makeDiagnostic('E708', headArea.file, headExampleAst.span,
+    diags.push(makeDiagnostic('E708', headExFile, headExampleAst.span,
       `Repro example ${entry.area}::"${entry.exampleName}" fails on HEAD: ${detail}`,
       { area: entry.area }));
     return;

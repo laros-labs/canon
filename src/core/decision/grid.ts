@@ -1,6 +1,6 @@
 import type { GridDecl } from '../ast.ts';
 import type { Diagnostic } from '../diagnostics.ts';
-import { addDiag, type AreaEnv, type ProgramEnv } from '../env.ts';
+import { addDiag, fileForSpan, type AreaEnv, type ProgramEnv } from '../env.ts';
 import {
   enumerateFiniteValues,
   evalPureExpr,
@@ -36,7 +36,8 @@ export function checkGridDecision(
   existingDiags: readonly Diagnostic[],
   diags: Diagnostic[],
 ): void {
-  if (hasPriorErrorInSpan(decl.span, area.file, existingDiags)) return;
+  const declFile = fileForSpan(area, decl.span);
+  if (hasPriorErrorInSpan(decl.span, declFile, existingDiags)) return;
 
   const entry = area.callables.get(decl.name.name);
   if (entry === undefined || entry.kind !== 'grid') return;
@@ -62,7 +63,7 @@ export function checkGridDecision(
       addDiag(
         diags,
         'E306',
-        area.file,
+        declFile,
         p.span,
         `Cannot enumerate finite domain for grid parameter "${p.name}" (${formatSemType(p.type)}) of "${decl.name.name}".`,
         { area: area.areaName },
@@ -79,7 +80,7 @@ export function checkGridDecision(
       addDiag(
         diags,
         'E306',
-        area.file,
+        declFile,
         decl.name.span,
         `Grid "${decl.name.name}" uses "skip when" over ${productSize} combinations (exceeds ${MAX_PRODUCT_DOMAIN}); remove "skip when" for symbolic Maranget checking.`,
         { area: area.areaName },
@@ -112,7 +113,7 @@ export function checkGridDecision(
           addDiag(
             diags,
             'E306',
-            area.file,
+            declFile,
             decl.skips[i]!.condition.span,
             `Cannot decide grid "${decl.name.name}" skip condition on ${formatTupleWitness(paramNames, tuple)}: ${e.message}`,
             { area: area.areaName },
@@ -156,7 +157,7 @@ export function checkGridDecision(
     addDiag(
       diags,
       'E302',
-      area.file,
+      declFile,
       decl.name.span,
       `Grid "${decl.name.name}" does not cover all domain combinations; missing: ${missing}.`,
       { area: area.areaName },
@@ -166,7 +167,7 @@ export function checkGridDecision(
   emitGroupedOverlapDiagnostics({
     groups: groupOverlapWitnesses(overlapWitnesses.values()),
     diags,
-    file: area.file,
+    file: declFile,
     areaName: area.areaName,
     spanForIndex: (idx) => decl.rows[idx]!.span,
     pluralNoun: 'rows',
@@ -181,7 +182,7 @@ export function checkGridDecision(
       addDiag(
         diags,
         'E304',
-        area.file,
+        declFile,
         decl.skips[i]!.span,
         `Dead "skip when" clause in grid "${decl.name.name}": condition matches no non-skipped input.`,
         { area: area.areaName },
@@ -194,7 +195,7 @@ export function checkGridDecision(
       addDiag(
         diags,
         'E304',
-        area.file,
+        declFile,
         decl.rows[rIdx]!.span,
         `Dead row ${rIdx + 1} in grid "${decl.name.name}": matches no non-skipped input.`,
         { area: area.areaName },

@@ -14,6 +14,7 @@
       "items": [
         { "page": "testing-and-adapters", "label": "Testing and Adapters" },
         { "page": "task-workflow", "label": "Task Workflow" },
+        { "page": "spec-review", "label": "Spec Review Checklist" },
         { "page": "architecture", "label": "Canon Architecture" },
         { "page": "roadmap", "label": "Canon Roadmap" }
       ]

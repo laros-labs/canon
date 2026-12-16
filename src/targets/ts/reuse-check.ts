@@ -1,5 +1,6 @@
 import { posix as pathPosix } from 'node:path';
 import ts from 'typescript';
+import { collectCodegenOutputDirs } from '../../core/config-codegen.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
 import { matchesGlobPattern, toPosixPath } from '../../core/paths.ts';
 import {
@@ -10,6 +11,7 @@ import {
   type TargetReuseSuggestion,
 } from '../../core/target.ts';
 import { extractFunctionSkeletons, isClonePairAllowed, multisetJaccard, type FunctionSkeleton } from './ast-skeleton.ts';
+import { isGeneratedHygieneExempt, loadWorkspaceGeneratedLockMap } from './hygiene-lock.ts';
 import { buildOwnedFolders, collectModuleSpecifiers } from './import-boundaries.ts';
 import {
   collectNamedFunctionsInFile,
@@ -20,10 +22,15 @@ import {
 } from './reuse-types.ts';
 import { createTsTargetWorkspace, spanFromTsNode, type TsTargetWorkspace } from './ts-program.ts';
 
-function isTestOrGenFile(relPath: string, ctx: TargetReuseContext): boolean {
+function isTestOrGenFile(
+  relPath: string,
+  content: string,
+  ctx: TargetReuseContext,
+  codegenDirs: readonly string[],
+  lockMap: ReadonlyMap<string, string> | null,
+): boolean {
   const clean = toPosixPath(relPath);
-  const gen = toPosixPath(ctx.config.project.gen_dir).replace(/\/+$/, '');
-  if (gen !== '' && (clean === gen || clean.startsWith(`${gen}/`))) return true;
+  if (isGeneratedHygieneExempt(clean, content, ctx.config, codegenDirs, lockMap)) return true;
   return ctx.config.hygiene.test_patterns.some((pat) => matchesGlobPattern(clean, pat));
 }
 
@@ -38,11 +45,16 @@ function getBoundSourceFile(ws: TsTargetWorkspace, rawSf: ts.SourceFile): ts.Sou
   return ws.program.getSourceFile(rawSf.fileName) ?? rawSf;
 }
 
-function collectExportedFunctions(ws: TsTargetWorkspace, ctx: TargetReuseContext): ExportedTsFnInfo[] {
+function collectExportedFunctions(
+  ws: TsTargetWorkspace,
+  ctx: TargetReuseContext,
+  codegenDirs: readonly string[],
+  lockMap: ReadonlyMap<string, string> | null,
+): ExportedTsFnInfo[] {
   const out: ExportedTsFnInfo[] = [];
   for (const [relPath, rawSf] of ws.sourceFiles) {
-    if (isTestOrGenFile(relPath, ctx)) continue;
     const sf = getBoundSourceFile(ws, rawSf);
+    if (isTestOrGenFile(relPath, sf.text, ctx, codegenDirs, lockMap)) continue;
     const exportedMap = getTargetExportedBindings(sf);
     if (exportedMap.size === 0) continue;
     const skelByNameAndLine = new Map<string, FunctionSkeleton>();
@@ -86,7 +98,12 @@ function collectExportedFunctions(ws: TsTargetWorkspace, ctx: TargetReuseContext
   return out;
 }
 
-function findSatisfiedTsMustReuse(ctx: TargetReuseContext, ws: TsTargetWorkspace): string[] {
+function findSatisfiedTsMustReuse(
+  ctx: TargetReuseContext,
+  ws: TsTargetWorkspace,
+  codegenDirs: readonly string[],
+  lockMap: ReadonlyMap<string, string> | null,
+): string[] {
   const targets: { readonly key: string; readonly targetFile: string; readonly exportName: string }[] = [];
   for (const ref of ctx.mustReuseRefs) {
     const areaEnv = ctx.program.areas.get(ref.area);
@@ -105,10 +122,10 @@ function findSatisfiedTsMustReuse(ctx: TargetReuseContext, ws: TsTargetWorkspace
   const satisfied = new Set<string>();
   for (const changed of ctx.changedFiles) {
     const norm = toPosixPath(changed.path);
-    if (isTestOrGenFile(norm, ctx)) continue;
     const rawSf = ws.sourceFiles.get(norm);
     if (rawSf === undefined) continue;
     const sf = getBoundSourceFile(ws, rawSf);
+    if (isTestOrGenFile(norm, sf.text, ctx, codegenDirs, lockMap)) continue;
 
     const importedIds = new Map<string, string>();
     for (const spec of collectModuleSpecifiers(sf)) {
@@ -175,7 +192,9 @@ export function analyzeTsReuse(ctx: TargetReuseContext): TargetReuseResult {
     files: filesWithChanged,
   });
 
-  const exportedFns = collectExportedFunctions(ws, ctx);
+  const codegenDirs = collectCodegenOutputDirs(ctx.config);
+  const lockMap = loadWorkspaceGeneratedLockMap(ctx.workspaceRoot);
+  const exportedFns = collectExportedFunctions(ws, ctx, codegenDirs, lockMap);
   const domainSet = new Set(ctx.domainTypeNames);
   const suggestions: TargetReuseSuggestion[] = [];
   for (const fn of exportedFns) {
@@ -185,7 +204,7 @@ export function analyzeTsReuse(ctx: TargetReuseContext): TargetReuseResult {
     }
   }
 
-  const satisfiedMustReuseKeys = findSatisfiedTsMustReuse(ctx, ws);
+  const satisfiedMustReuseKeys = findSatisfiedTsMustReuse(ctx, ws, codegenDirs, lockMap);
   const diagnostics: Diagnostic[] = [];
   const diagCode = ctx.forbidReimplementation ? 'E709' : 'W515';
   const severity = ctx.forbidReimplementation ? 'error' : 'warning';
@@ -193,10 +212,10 @@ export function analyzeTsReuse(ctx: TargetReuseContext): TargetReuseResult {
 
   for (const changed of ctx.changedFiles) {
     const relPath = toPosixPath(changed.path);
-    if (!/\.(ts|tsx|mts|cts)$/.test(relPath) || isTestOrGenFile(relPath, ctx)) continue;
     const rawSf = ws.sourceFiles.get(relPath);
-    if (rawSf === undefined) continue;
+    if (!/\.(ts|tsx|mts|cts)$/.test(relPath) || rawSf === undefined) continue;
     const sf = getBoundSourceFile(ws, rawSf);
+    if (isTestOrGenFile(relPath, sf.text, ctx, codegenDirs, lockMap)) continue;
 
     const baseFnNames = new Set<string>();
     if (changed.baseContent !== undefined && changed.baseContent.length > 0) {

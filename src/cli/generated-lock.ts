@@ -1,0 +1,153 @@
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
+import {
+  GENERATED_LOCK_REL_PATH,
+  matchesFolderPrefix,
+  parseGeneratedLock,
+  serializeGeneratedLock,
+  toPosixPath,
+  updateGeneratedLock,
+  type EmittedFile,
+} from '../core/index.ts';
+
+function normalizeLf(content: string): string {
+  return content.replaceAll('\r\n', '\n');
+}
+
+/** Computes the lowercase hex SHA-256 digest of LF-normalized UTF-8 file text. */
+export function sha256Text(content: string): string {
+  return createHash('sha256').update(normalizeLf(content), 'utf8').digest('hex');
+}
+
+/** Builds per-target relative-path -> SHA-256 maps for emitted files outside `projectGenDir`. */
+export function buildTargetLockEntries(
+  outputs: readonly { readonly targetId: string; readonly files: readonly EmittedFile[] }[],
+  resolveFileOutPath: (targetId: string, relPath: string) => string,
+  workspaceRoot: string,
+  projectGenDir?: string,
+): Record<string, Record<string, string>> {
+  const genDir =
+    projectGenDir !== undefined ? toPosixPath(projectGenDir.trim()).replace(/^(?:\.\/)+/, '').replace(/\/+$/, '') : '';
+  const out: Record<string, Record<string, string>> = Object.create(null) as Record<string, Record<string, string>>;
+  for (const targetOut of outputs) {
+    const targetFiles: Record<string, string> = Object.create(null) as Record<string, string>;
+    for (const file of targetOut.files) {
+      const absOut = resolveFileOutPath(targetOut.targetId, file.path);
+      const rel = toPosixPath(relative(workspaceRoot, absOut)).replace(/^(?:\.\/)+/, '');
+      if (rel.length === 0 || rel === '..' || rel.startsWith('../')) continue;
+      if (genDir.length > 0 && genDir !== '.' && matchesFolderPrefix(rel, genDir)) continue;
+      targetFiles[rel] = sha256Text(file.content);
+    }
+    if (Object.keys(targetFiles).length > 0) out[targetOut.targetId] = targetFiles;
+  }
+  return out;
+}
+
+/** Updates `canon.lock.json` under `workspaceRoot` with regenerated target digests. */
+export function writeGeneratedLockFile(
+  workspaceRoot: string,
+  updates: Readonly<Record<string, Readonly<Record<string, string>>>>,
+  partial = false,
+  pruneTargets: readonly string[] = [],
+): string {
+  const lockPath = join(workspaceRoot, GENERATED_LOCK_REL_PATH);
+  const existing = existsSync(lockPath) ? parseGeneratedLock(readFileSync(lockPath, 'utf8')) : null;
+  const nextLock = updateGeneratedLock(existing, updates, partial, pruneTargets);
+  mkdirSync(dirname(lockPath), { recursive: true });
+  writeFileSync(lockPath, serializeGeneratedLock(nextLock), 'utf8');
+  return lockPath;
+}
+
+/** Checks `canon.lock.json` under `workspaceRoot` against `expected` target digests. */
+export function checkGeneratedLockFile(
+  workspaceRoot: string,
+  expected: Readonly<Record<string, Readonly<Record<string, string>>>>,
+  partial = false,
+): readonly string[] {
+  const lockPath = join(workspaceRoot, GENERATED_LOCK_REL_PATH);
+  if (!existsSync(lockPath)) return [`missing: ${lockPath}`];
+  const parsed = parseGeneratedLock(readFileSync(lockPath, 'utf8'));
+  if (parsed === null) return [`stale: ${lockPath}`];
+  for (const [targetId, expFiles] of Object.entries(expected)) {
+    const curFiles = parsed.targets[targetId];
+    if (curFiles === undefined) return [`stale: ${lockPath}`];
+    const expKeys = Object.keys(expFiles).sort();
+    const curKeys = Object.keys(curFiles).sort();
+    if (!partial && expKeys.length !== curKeys.length) return [`stale: ${lockPath}`];
+    for (let i = 0; i < expKeys.length; i++) {
+      const k = expKeys[i]!;
+      if ((!partial && k !== curKeys[i]) || expFiles[k] !== curFiles[k]) {
+        return [`stale: ${lockPath}`];
+      }
+    }
+  }
+  return [];
+}
+
+/** Verifies emitted files on disk and `canon.lock.json` digests during `canon codegen --check`. */
+export function verifyCodegenOutputs(
+  outputs: readonly { readonly targetId: string; readonly files: readonly EmittedFile[] }[],
+  resolveFileOutPath: (targetId: string, relPath: string) => string,
+  workspaceRoot: string | undefined,
+  projectGenDir?: string,
+  partial = false,
+): { readonly checked: number; readonly diffs: readonly string[] } {
+  const diffs: string[] = [];
+  let checked = 0;
+  for (const targetOut of outputs) {
+    for (const file of targetOut.files) {
+      checked++;
+      const outPath = resolveFileOutPath(targetOut.targetId, file.path);
+      if (!existsSync(outPath)) diffs.push(`missing: ${outPath}`);
+      else if (normalizeLf(readFileSync(outPath, 'utf8')) !== normalizeLf(file.content)) diffs.push(`stale: ${outPath}`);
+    }
+  }
+  if (workspaceRoot !== undefined) {
+    const expectedLock = buildTargetLockEntries(outputs, resolveFileOutPath, workspaceRoot, projectGenDir);
+    const emittedTargetIds = outputs.map((o) => o.targetId);
+    if (Object.keys(expectedLock).length > 0) {
+      diffs.push(...checkGeneratedLockFile(workspaceRoot, expectedLock, partial));
+    } else if (!partial) {
+      const lockPath = join(workspaceRoot, GENERATED_LOCK_REL_PATH);
+      if (existsSync(lockPath)) {
+        const parsed = parseGeneratedLock(readFileSync(lockPath, 'utf8'));
+        if (parsed === null || emittedTargetIds.some((id) => parsed.targets[id] !== undefined)) {
+          diffs.push(`stale: ${lockPath}`);
+        }
+      }
+    }
+  }
+  return { checked, diffs };
+}
+
+/** Writes all emitted files and updates `canon.lock.json` when files outside `projectGenDir` are emitted or pruned. */
+export function writeCodegenOutputs(
+  outputs: readonly { readonly targetId: string; readonly files: readonly EmittedFile[] }[],
+  resolveFileOutPath: (targetId: string, relPath: string) => string,
+  workspaceRoot: string | undefined,
+  projectGenDir?: string,
+  partial = false,
+): readonly string[] {
+  const written: string[] = [];
+  for (const targetOut of outputs) {
+    for (const file of targetOut.files) {
+      const outPath = resolveFileOutPath(targetOut.targetId, file.path);
+      mkdirSync(dirname(outPath), { recursive: true });
+      writeFileSync(outPath, file.content, 'utf8');
+      written.push(outPath);
+    }
+  }
+  if (workspaceRoot !== undefined) {
+    const expectedLock = buildTargetLockEntries(outputs, resolveFileOutPath, workspaceRoot, projectGenDir);
+    const emittedTargetIds = outputs.map((o) => o.targetId);
+    const lockPath = join(workspaceRoot, GENERATED_LOCK_REL_PATH);
+    const existing = !partial && existsSync(lockPath) ? parseGeneratedLock(readFileSync(lockPath, 'utf8')) : null;
+    const hasPrune =
+      existing !== null && emittedTargetIds.some((id) => expectedLock[id] === undefined && existing.targets[id] !== undefined);
+    if (Object.keys(expectedLock).length > 0 || hasPrune) {
+      written.push(writeGeneratedLockFile(workspaceRoot, expectedLock, partial, partial ? [] : emittedTargetIds));
+    }
+  }
+  return written;
+}

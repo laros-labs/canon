@@ -11,6 +11,9 @@ area canon_task
   binds fn live_alloy_lint_case(c: AlloyLintCase) -> AlloyLintVerdict = "../tests/dogfood-adapters/task-binds.ts"::liveAlloyLintCase
   binds fn live_task_v081_case(c: TaskV081Case) -> Bool = "../tests/dogfood-adapters/task-binds.ts"::liveTaskV081Case
   binds fn live_py_task_repro_case(c: PyTaskReproCase) -> Bool = "../tests/dogfood-adapters/task-py-repro-binds.ts"::livePyTaskReproCase
+  binds fn live_two_phase_access(phase: TaskAuthoringPhase, blind_spec_reads: Bool, access: ToolAccessKind) -> PhaseAccessVerdict = "../tests/dogfood-adapters/v088-task-binds.ts"::liveTwoPhaseAccess
+  binds fn live_cross_area_move(move_kind: CrossAreaMoveKind, is_allow_weaken: Bool) -> AntiWeakeningVerdict = "../tests/dogfood-adapters/v088-task-binds.ts"::liveCrossAreaMove
+  binds fn live_task_abort_verdict(target_kind: TaskAbortTarget, via_hook: Bool, unlocked: Bool) -> TaskAbortVerdict = "../tests/dogfood-adapters/v088-task-binds.ts"::liveTaskAbortVerdict
   binds adapter task_lifecycle = "../tests/dogfood-adapters/task-adapter.ts"::taskLifecycleAdapter
 
 use canon_core::DiagnosticSeverity

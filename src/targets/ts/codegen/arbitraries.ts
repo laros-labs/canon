@@ -214,6 +214,11 @@ export function emitCallArbitrary(
     return;
   }
   lines.push(`  const arbs: fc.Arbitrary<${callType}>[] = [];`);
+  const entries: {
+    readonly name: string;
+    readonly guards: readonly string[];
+    readonly calArb: string;
+  }[] = [];
   const callLines: string[] = [];
   for (const cal of callables) {
     const reqEntities = new Set<string>();
@@ -234,6 +239,7 @@ export function emitCallArbitrary(
     const argsArb = cal.params.length === 0 ? 'fc.constant({})' : `fc.record({ ${argEntries} })`;
     const variantTs = `Extract<${callType}, { ${discriminator}: ${JSON.stringify(cal.name)} }>`;
     const calArb = `fc.record<${variantTs}>({ ${discriminator}: fc.constant(${JSON.stringify(cal.name)} as const), args: ${argsArb} })`;
+    entries.push({ name: cal.name, guards, calArb });
     if (guards.length > 0) {
       callLines.push(`  if (${guards.join(' && ')}) {`);
       callLines.push(`    arbs.push(${calArb});`);
@@ -249,14 +255,26 @@ export function emitCallArbitrary(
   lines.push('}');
   if (fnName === 'arbActionCall') {
     lines.push('');
+    lines.push('export const canSampleAction: Readonly<Record<string, (state: AreaOracleState) => boolean>> = {');
+    for (const { name, guards } of entries) {
+      if (guards.length > 0) {
+        lines.push(`  ${JSON.stringify(name)}: (state: AreaOracleState): boolean => ${guards.join(' && ')},`);
+      } else {
+        lines.push(`  ${JSON.stringify(name)}: (_state: AreaOracleState): boolean => true,`);
+      }
+    }
+    lines.push('};');
+    lines.push('');
     lines.push(`export const arbActionByName: Readonly<Record<string, (state: AreaOracleState) => fc.Arbitrary<${callType}>>> = {`);
-    for (const cal of callables) {
-      const argEntries = cal.params.map((p) => `${p.name}: ${compileTypeArbitrary(p.type, baseCtx, 'state')}`).join(', ');
-      const argsArb = cal.params.length === 0 ? 'fc.constant({})' : `fc.record({ ${argEntries} })`;
-      const variantTs = `Extract<${callType}, { ${discriminator}: ${JSON.stringify(cal.name)} }>`;
-      const calArb = `fc.record<${variantTs}>({ ${discriminator}: fc.constant(${JSON.stringify(cal.name)} as const), args: ${argsArb} })`;
-      const paramName = hasIdentUsage(calArb, 'state') ? 'state' : '_state';
-      lines.push(`  ${JSON.stringify(cal.name)}: (${paramName}: AreaOracleState): fc.Arbitrary<${callType}> => ${calArb},`);
+    for (const { name, guards, calArb } of entries) {
+      if (guards.length > 0) {
+        lines.push(
+          `  ${JSON.stringify(name)}: (state: AreaOracleState): fc.Arbitrary<${callType}> => { if (!(${guards.join(' && ')})) throw new Error(${JSON.stringify(`Empty entity or atom pool for action ${name}`)}); return ${calArb}; },`,
+        );
+      } else {
+        const paramName = hasIdentUsage(calArb, 'state') ? 'state' : '_state';
+        lines.push(`  ${JSON.stringify(name)}: (${paramName}: AreaOracleState): fc.Arbitrary<${callType}> => ${calArb},`);
+      }
     }
     lines.push('};');
   }

@@ -249,8 +249,9 @@ export function compileIrExpr(expr: IrExpr, ctx: CompileContext): string {
       const subCtx = cloneCompileCtx(ctx, { vars: subVars, varTypes: subTypes });
       const bodyCode = compileIrExpr(expr.body, subCtx);
       const rfStmt = rf !== null ? ` ${rf}` : '';
+      const typeAnn = rf !== null && expr.declaredType !== undefined ? `: ${resolveTypeNameTS(expr.declaredType, ctx)}` : '';
       const voidUnused = hasIdentUsage(`${rfStmt}\n${bodyCode}`, vn) ? '' : ` void ${vn};`;
-      return `(() => { const ${vn} = ${valCode};${rfStmt}${voidUnused} return ${bodyCode}; })()`;
+      return `(() => { const ${vn}${typeAnn} = ${valCode};${rfStmt}${voidUnused} return ${bodyCode}; })()`;
     }
     case 'match': {
       const scrVar = nextTmp(ctx, '_m');
@@ -279,7 +280,7 @@ export function compileIrExpr(expr: IrExpr, ctx: CompileContext): string {
       if (!hasIdentUsage(branchesCode, scrVar)) {
         return `(() => { void (${scrCode}); ${branchesCode} })()`;
       }
-      return `(() => { const ${scrVar} = ${scrCode}; ${branchesCode} })()`;
+      return `((${scrVar}: ${resolveTypeNameTS(expr.scrutinee.type, ctx)}) => { ${branchesCode} })(${scrCode})`;
     }
     case 'builtin':
       return compileBuiltinCall(expr.name, expr.args, expr.type, ctx, compileIrExpr);

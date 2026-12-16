@@ -132,10 +132,12 @@ export function expandExplicitSpecsWithWorkspaceDeps(params: {
   const extraDiags: Diagnostic[] = [];
   const loadedAreas = new Set<string>();
   const requestedAreas = new Set<string>();
+  const seenAddedFiles = new Set<string>();
   const queue: SpecFile[] = [];
   const qAreas: string[] = [];
 
   for (const e of params.explicitEntries) {
+    seenAddedFiles.add(e.file);
     if (e.areaName !== undefined) requestedAreas.add(e.areaName);
     if (e.ast !== null) {
       checkedSpecs.push({ file: e.file, ast: e.ast });
@@ -148,12 +150,12 @@ export function expandExplicitSpecsWithWorkspaceDeps(params: {
       }
     }
   }
-  if (!params.hasConfigFile || (queue.length === 0 && qAreas.length === 0)) {
+  if (!params.hasConfigFile || (queue.length === 0 && qAreas.length === 0 && requestedAreas.size === 0)) {
     return { checkedSpecs, extraDiags, requestedAreas, loadedAreas };
   }
 
   const seenDisk = new Set<string>([...params.explicitDiskPaths.values()].map((p) => canonicalDiskPath(p)));
-  const wsByArea = new Map<string, ParsedSpecEntry>();
+  const wsByArea = new Map<string, ParsedSpecEntry[]>();
   for (const wsFile of discoverCanonFiles(params.workspaceRoot, params.specsDir)) {
     const wsDisk = resolve(params.workspaceRoot, wsFile);
     if (!existsSync(wsDisk)) continue;
@@ -162,28 +164,42 @@ export function expandExplicitSpecsWithWorkspaceDeps(params: {
     const text = readFileSync(wsDisk, 'utf8');
     const { ast, diagnostics } = parse(text, wsFile);
     const aName = inferAreaNameFromSource(text, wsFile, ast);
-    if (!wsByArea.has(aName)) {
-      wsByArea.set(aName, { file: wsFile, areaName: aName, ast, diagnostics });
-      if (!params.contents.has(wsFile)) params.contents.set(wsFile, text);
+    let list = wsByArea.get(aName);
+    if (list === undefined) {
+      list = [];
+      wsByArea.set(aName, list);
     }
+    list.push({ file: wsFile, areaName: aName, ast, diagnostics });
+    if (!params.contents.has(wsFile)) params.contents.set(wsFile, text);
+  }
+
+  const enqueueAreaEntries = (areaName: string): void => {
+    for (const entry of wsByArea.get(areaName) ?? []) {
+      if (seenAddedFiles.has(entry.file)) continue;
+      seenAddedFiles.add(entry.file);
+      extraDiags.push(...entry.diagnostics);
+      if (entry.ast === null) {
+        for (const sub of inferDirectDepsFromSource(params.contents.get(entry.file) ?? '')) {
+          if (!loadedAreas.has(sub)) qAreas.push(sub);
+        }
+        continue;
+      }
+      checkedSpecs.push({ file: entry.file, ast: entry.ast });
+      queue.push(entry.ast);
+    }
+  };
+
+  for (const reqArea of requestedAreas) {
+    loadedAreas.add(reqArea);
+    enqueueAreaEntries(reqArea);
   }
 
   while (queue.length > 0 || qAreas.length > 0) {
     const deps = queue.length > 0 ? collectDirectDeps(queue.shift()!) : [qAreas.shift()!];
     for (const depName of deps) {
       if (loadedAreas.has(depName)) continue;
-      const depEntry = wsByArea.get(depName);
-      if (depEntry === undefined) continue;
       loadedAreas.add(depName);
-      extraDiags.push(...depEntry.diagnostics);
-      if (depEntry.ast === null) {
-        for (const sub of inferDirectDepsFromSource(params.contents.get(depEntry.file) ?? '')) {
-          if (!loadedAreas.has(sub)) qAreas.push(sub);
-        }
-        continue;
-      }
-      checkedSpecs.push({ file: depEntry.file, ast: depEntry.ast });
-      queue.push(depEntry.ast);
+      enqueueAreaEntries(depName);
     }
   }
 
@@ -319,20 +335,28 @@ function collectClosureAreaNames(
   allEntries: readonly ParsedSpecEntry[],
   contents: ReadonlyMap<string, string>,
 ): Set<string> {
-  const byArea = new Map(allSpecs.map((s) => [s.ast.area.name.name, s] as const));
-  const rawEntryByArea = new Map<string, ParsedSpecEntry>();
+  const byArea = new Map<string, CheckedFileInput[]>();
+  for (const s of allSpecs) {
+    const nm = s.ast.area.name.name;
+    let list = byArea.get(nm);
+    if (list === undefined) { list = []; byArea.set(nm, list); }
+    list.push(s);
+  }
+  const rawEntryByArea = new Map<string, ParsedSpecEntry[]>();
   for (const e of allEntries) {
     const nm = e.areaName ?? e.ast?.area.name.name ?? inferAreaNameFromSource(contents.get(e.file) ?? '', e.file, e.ast);
-    if (!rawEntryByArea.has(nm)) rawEntryByArea.set(nm, e);
+    let list = rawEntryByArea.get(nm);
+    if (list === undefined) { list = []; rawEntryByArea.set(nm, list); }
+    list.push(e);
   }
   const needed = new Set<string>(roots);
   const q = [...roots];
   while (q.length > 0) {
     const name = q.shift()!;
-    const cur = byArea.get(name);
-    const deps = cur !== undefined
-      ? collectDirectDeps(cur.ast)
-      : (rawEntryByArea.has(name) ? inferDirectDepsFromSource(contents.get(rawEntryByArea.get(name)!.file) ?? '') : []);
+    const specsForArea = byArea.get(name);
+    const deps = specsForArea !== undefined && specsForArea.length > 0
+      ? specsForArea.flatMap((cur) => collectDirectDeps(cur.ast))
+      : (rawEntryByArea.get(name) ?? []).flatMap((re) => inferDirectDepsFromSource(contents.get(re.file) ?? ''));
     for (const dep of deps) {
       if (!needed.has(dep)) {
         needed.add(dep);

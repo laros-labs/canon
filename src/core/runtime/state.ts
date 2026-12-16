@@ -20,7 +20,10 @@ export function cloneRuntimeState(
   s: RuntimeState,
   cloneAtomFields = false,
   cloneImported = false,
+  memo: Map<RuntimeState, RuntimeState> = new Map(),
 ): RuntimeState {
+  const cached = memo.get(s);
+  if (cached !== undefined) return cached;
   const entities = new Map<string, RuntimeEntityPool>();
   for (const [k, pool] of s.entities) {
     const live = new Map<number, Map<string, CanonValue>>();
@@ -30,19 +33,21 @@ export function cloneRuntimeState(
   const atomFields = cloneAtomFields
     ? new Map([...s.atomFields].map(([k, rows]) => [k, new Map(rows)]))
     : s.atomFields;
-  let imported = s.imported;
-  if (cloneImported && s.imported !== undefined) {
-    const nextImp = new Map<string, RuntimeState>();
-    for (const [k, dep] of s.imported) nextImp.set(k, cloneRuntimeState(dep, cloneAtomFields, true));
-    imported = nextImp;
-  }
-  return {
+  const nextImp = cloneImported && s.imported !== undefined ? new Map<string, RuntimeState>() : undefined;
+  const cloned: RuntimeState = {
     atoms: s.atoms,
     atomFields,
     entities,
     state: new Map(s.state),
-    ...(imported !== undefined ? { imported } : {}),
+    ...(nextImp !== undefined ? { imported: nextImp } : s.imported !== undefined ? { imported: s.imported } : {}),
   };
+  memo.set(s, cloned);
+  if (nextImp !== undefined && s.imported !== undefined) {
+    for (const [k, dep] of s.imported) {
+      nextImp.set(k, cloneRuntimeState(dep, cloneAtomFields, true, memo));
+    }
+  }
+  return cloned;
 }
 
 const evalRefinementExpr: EvalRefinementExprFn = (expr, ownerArea, program, selfVal, stateReader) =>

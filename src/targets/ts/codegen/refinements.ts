@@ -2,7 +2,7 @@ import { hasRefinement, needsBoxedOption } from '../../../core/ir/canonical.ts';
 import type { IrStateField } from '../../../core/ir/types.ts';
 import { containsEntityType, type SemType } from '../../../core/types.ts';
 import { nextTmp, type CompileContext, type LocalEntityInfo } from './context.ts';
-import { sanitizeIdent, typeKey } from './names.ts';
+import { resolveTypeNameTS, sanitizeIdent, typeKey } from './names.ts';
 
 function emitMapForOf(
   kVar: string,
@@ -15,6 +15,54 @@ function emitMapForOf(
   if (kBody !== null && vBody !== null) return `for (const [${kVar}, ${vVar}] of ${valExpr}) { ${kBody} ${vBody} }`;
   if (kBody !== null) return `for (const [${kVar}] of ${valExpr}) { ${kBody} }`;
   return `for (const [, ${vVar}] of ${valExpr}) { ${vBody!} }`;
+}
+
+function emitOptionCheck(
+  valExpr: string,
+  t: Extract<SemType, { kind: 'option' }>,
+  ctx: CompileContext,
+  emitElem: (elemExpr: string) => string | null,
+): string | null {
+  const v = nextTmp(ctx, '_rvo');
+  const oTs = resolveTypeNameTS(t, ctx);
+  if (needsBoxedOption(t.elem)) {
+    const inner = emitElem(`${v}.value`);
+    return inner !== null ? `((${v}: ${oTs}) => { if (${v}.tag === 'some') { ${inner} } })(${valExpr});` : null;
+  }
+  const inner = emitElem(v);
+  return inner !== null ? `((${v}: ${oTs}) => { if (${v} !== null) { ${inner} } })(${valExpr});` : null;
+}
+
+function emitResultCheck(
+  valExpr: string,
+  t: Extract<SemType, { kind: 'result' }>,
+  ctx: CompileContext,
+  emitBranch: (branchExpr: string, bt: SemType, isOk: boolean) => string | null,
+): string | null {
+  const v = nextTmp(ctx, '_rvr');
+  const okChk = emitBranch(`${v}.value`, t.ok, true);
+  const errChk = emitBranch(`${v}.value`, t.err, false);
+  if (okChk === null && errChk === null) return null;
+  return `((${v}: ${resolveTypeNameTS(t, ctx)}) => { if (${v}.ok) { ${okChk ?? ''} } else { ${errChk ?? ''} } })(${valExpr});`;
+}
+
+function emitUnionSwitchCheck(
+  valExpr: string,
+  t: Extract<SemType, { kind: 'union' }>,
+  ctx: CompileContext,
+  emitArg: (argExpr: string, at: SemType, vn: string, idx: number) => string | null,
+): string | null {
+  const v = nextTmp(ctx, '_rvu');
+  const cases: string[] = [];
+  for (const [vn, argTs] of t.variants) {
+    const argChecks: string[] = [];
+    for (let i = 0; i < argTs.length; i++) {
+      const ac = emitArg(`${v}.args[${i}]`, argTs[i]!, vn, i);
+      if (ac !== null) argChecks.push(ac);
+    }
+    if (argChecks.length > 0) cases.push(`case ${JSON.stringify(vn)}: { ${argChecks.join(' ')} break; }`);
+  }
+  return cases.length > 0 ? `((${v}: ${resolveTypeNameTS(t, ctx)}) => { switch (${v}.kind) { ${cases.join(' ')} } })(${valExpr});` : null;
 }
 
 /** Emits a runtime refinement check statement for `valExpr`, or `null` if unrefined. */
@@ -46,18 +94,10 @@ export function compileRuntimeRefinementCheck(
     return sub !== null ? `${sub} ${own}` : own;
   }
   if (t.kind === 'option') {
-    if (needsBoxedOption(t.elem)) {
-      const inner = compileRuntimeRefinementCheck(`${valExpr}.value`, t.elem, `${label}?`, ctx);
-      return inner !== null ? `if (${valExpr}.tag === 'some') { ${inner} }` : null;
-    }
-    const inner = compileRuntimeRefinementCheck(valExpr, t.elem, `${label}?`, ctx);
-    return inner !== null ? `if (${valExpr} !== null) { ${inner} }` : null;
+    return emitOptionCheck(valExpr, t, ctx, (el) => compileRuntimeRefinementCheck(el, t.elem, `${label}?`, ctx));
   }
   if (t.kind === 'result') {
-    const okChk = compileRuntimeRefinementCheck(`${valExpr}.value`, t.ok, `${label}.ok`, ctx);
-    const errChk = compileRuntimeRefinementCheck(`${valExpr}.value`, t.err, `${label}.err`, ctx);
-    if (okChk === null && errChk === null) return null;
-    return `if (${valExpr}.ok) { ${okChk ?? ''} } else { ${errChk ?? ''} }`;
+    return emitResultCheck(valExpr, t, ctx, (br, bt, ok) => compileRuntimeRefinementCheck(br, bt, `${label}.${ok ? 'ok' : 'err'}`, ctx));
   }
   if (t.kind === 'list' || t.kind === 'set') {
     const stmts: string[] = [];
@@ -97,18 +137,7 @@ export function compileRuntimeRefinementCheck(
     return checks.length > 0 ? checks.join(' ') : null;
   }
   if (t.kind === 'union') {
-    const cases: string[] = [];
-    for (const [vn, argTs] of t.variants) {
-      const argChecks: string[] = [];
-      for (let i = 0; i < argTs.length; i++) {
-        const ac = compileRuntimeRefinementCheck(`${valExpr}.args[${i}]`, argTs[i]!, `${label}.${vn}[${i}]`, ctx);
-        if (ac !== null) argChecks.push(ac);
-      }
-      if (argChecks.length > 0) {
-        cases.push(`case ${JSON.stringify(vn)}: { ${argChecks.join(' ')} break; }`);
-      }
-    }
-    return cases.length > 0 ? `switch (${valExpr}.kind) { ${cases.join(' ')} }` : null;
+    return emitUnionSwitchCheck(valExpr, t, ctx, (a, at, vn, i) => compileRuntimeRefinementCheck(a, at, `${label}.${vn}[${i}]`, ctx));
   }
   return null;
 }
@@ -127,20 +156,10 @@ function compileEntityPresenceCheck(
       return compileEntityPresenceCheck(valExpr, t.base, ctx, emitLeaf);
     case 'entity':
       return emitLeaf(t, valExpr);
-    case 'option': {
-      if (needsBoxedOption(t.elem)) {
-        const sub = compileEntityPresenceCheck(`${valExpr}.value`, t.elem, ctx, emitLeaf);
-        return sub !== null ? `if (${valExpr}.tag === 'some') { ${sub} }` : null;
-      }
-      const sub = compileEntityPresenceCheck(valExpr, t.elem, ctx, emitLeaf);
-      return sub !== null ? `if (${valExpr} !== null) { ${sub} }` : null;
-    }
-    case 'result': {
-      const okSub = compileEntityPresenceCheck(`${valExpr}.value`, t.ok, ctx, emitLeaf);
-      const errSub = compileEntityPresenceCheck(`${valExpr}.value`, t.err, ctx, emitLeaf);
-      if (okSub === null && errSub === null) return null;
-      return `if (${valExpr}.ok) { ${okSub ?? ''} } else { ${errSub ?? ''} }`;
-    }
+    case 'option':
+      return emitOptionCheck(valExpr, t, ctx, (el) => compileEntityPresenceCheck(el, t.elem, ctx, emitLeaf));
+    case 'result':
+      return emitResultCheck(valExpr, t, ctx, (br, bt) => compileEntityPresenceCheck(br, bt, ctx, emitLeaf));
     case 'list':
     case 'set': {
       const elVar = nextTmp(ctx, '_dv');
@@ -170,20 +189,8 @@ function compileEntityPresenceCheck(
       }
       return checks.length > 0 ? checks.join(' ') : null;
     }
-    case 'union': {
-      const cases: string[] = [];
-      for (const [vn, argTs] of t.variants) {
-        const argChecks: string[] = [];
-        for (let i = 0; i < argTs.length; i++) {
-          const ac = compileEntityPresenceCheck(`${valExpr}.args[${i}]`, argTs[i]!, ctx, emitLeaf);
-          if (ac !== null) argChecks.push(ac);
-        }
-        if (argChecks.length > 0) {
-          cases.push(`case ${JSON.stringify(vn)}: { ${argChecks.join(' ')} break; }`);
-        }
-      }
-      return cases.length > 0 ? `switch (${valExpr}.kind) { ${cases.join(' ')} }` : null;
-    }
+    case 'union':
+      return emitUnionSwitchCheck(valExpr, t, ctx, (a, at) => compileEntityPresenceCheck(a, at, ctx, emitLeaf));
     default:
       return null;
   }

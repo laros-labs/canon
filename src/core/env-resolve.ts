@@ -4,7 +4,7 @@ import {
   BUILTIN_TYPE_NAMES, formatSemType, type SemType,
 } from './types.ts';
 import {
-  addDiag, checkAreaImportAllowed, lookupType,
+  addDiag, checkAreaImportAllowed, fileForSpan, lookupType,
   type AreaEnv, type ProgramEnv, type TypeDeclEntry,
 } from './env-state.ts';
 import { instantiateGenericType } from './resolver/generics.ts';
@@ -19,7 +19,7 @@ function areaDiag(
   span: Span,
   message: string,
 ): void {
-  addDiag(diags, code, area.file, span, message, { area: area.areaName });
+  addDiag(diags, code, fileForSpan(area, span), span, message, { area: area.areaName });
 }
 
 export function resolveTypeExpr(

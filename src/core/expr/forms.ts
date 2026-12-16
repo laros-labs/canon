@@ -51,6 +51,7 @@ export function checkMatchExpr(
   for (const arm of expr.arms) {
     const armCtx = cloneContext(ctx);
     const bindings = ops.checkPattern(arm.pattern, scrT, armCtx);
+    let nextNonNone: Set<string> | undefined;
     for (const [bName, bType] of bindings) {
       if (ctx.locals.has(bName)) {
         diag(
@@ -65,7 +66,14 @@ export function checkMatchExpr(
           armCtx.narrowedPaths.delete(pk);
         }
       }
+      if (armCtx.nonNoneOptionVars?.has(bName)) {
+        nextNonNone ??= new Set(armCtx.nonNoneOptionVars);
+        nextNonNone.delete(bName);
+      }
       armCtx.locals.set(bName, bType);
+    }
+    if (nextNonNone !== undefined) {
+      (armCtx as { nonNoneOptionVars?: ReadonlySet<string> }).nonNoneOptionVars = nextNonNone;
     }
 
     if (expected !== undefined && expected.kind !== 'error') {

@@ -12,3 +12,4 @@ function emitEmbeddedTs(sourceRel, targetRel, exportName) {
 
 emitEmbeddedTs('LLMS.md', 'src/cli/embedded-llms.ts', 'EMBEDDED_LLMS_MD');
 emitEmbeddedTs('skills/canon/SKILL.md', 'src/cli/embedded-skill.ts', 'EMBEDDED_SKILL_MD');
+emitEmbeddedTs('docs/SPEC_REVIEW.md', 'src/cli/embedded-review.ts', 'EMBEDDED_REVIEW_MD');

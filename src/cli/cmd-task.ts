@@ -1,8 +1,9 @@
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
 import {
   buildTaskReuseBrief,
   formatDiagnosticsJson,
+  formatTaskContract,
   parseTaskContract,
   resolveTaskContract,
   resolveTaskVerifyAreas,
@@ -113,17 +114,56 @@ function formatCommitTrailers(contract: TaskContractFile, shortSha: string, area
   return lines.join('\n');
 }
 
-/** Runs `canon task <init|status|context|verify|finish>`. */
+function runTaskAbort(restArgs: readonly string[], json: boolean): number {
+  if (hasHelpFlag(restArgs)) {
+    console.log(subcommandUsage('task abort'));
+    return 0;
+  }
+  const cwd = process.cwd();
+  const cfgRes = resolveCliWorkspaceConfig(restArgs, cwd);
+  if (!cfgRes.ok) {
+    console.error(formatCliUsageError('task abort', cfgRes.error));
+    return 2;
+  }
+  const parsed = parseCliWithNodeUtil('task abort', cfgRes.restArgs, { json: { type: 'boolean' }, task: { type: 'string' } });
+  if (parsed === null) return 2;
+  if (parsed.positionals.length > 0) {
+    console.error(formatCliUsageError('task abort', `unexpected argument "${parsed.positionals[0]}"`));
+    return 2;
+  }
+  const taskArg = typeof parsed.values.task === 'string' ? parsed.values.task : undefined;
+  const taskDiskPath = taskArg !== undefined ? resolve(cwd, taskArg) : resolve(cfgRes.workspaceRoot, '.canon/task.canon');
+  if (!existsSync(taskDiskPath)) {
+    console.error(`canon task abort: task contract not found at "${taskDiskPath}"`);
+    return 2;
+  }
+  const taskRel = toPosixPath(relative(cfgRes.workspaceRoot, taskDiskPath));
+  const lowerBase = (taskRel.split('/').pop() ?? taskRel).toLowerCase();
+  if (lowerBase !== 'task.canon' && !lowerBase.endsWith('.task.canon')) {
+    console.error(`canon task abort: refusing to delete "${taskRel}" (not a task.canon or *.task.canon contract file).`);
+    return 2;
+  }
+  const rawTaskText = readFileSync(taskDiskPath, 'utf8');
+  if (parseTaskContract(rawTaskText, taskRel).ast === null && !/^\s*(?:#[^\n]*\n|\s)*canon\s+task\b/.test(rawTaskText)) {
+    console.error(`canon task abort: "${taskRel}" is not a canon task contract; refusing to delete.`);
+    return 2;
+  }
+  rmSync(taskDiskPath, { force: true });
+  if (json) console.log(JSON.stringify({ ok: true, aborted: taskRel }, null, 2));
+  else console.log(`canon task abort: removed ${taskRel}`);
+  return 0;
+}
+
+/** Runs `canon task <init|status|context|lock-spec|verify|finish|abort>`. */
 export async function runTask(args: readonly string[]): Promise<number> {
   const [subcmd, ...rest] = args;
   if (subcmd === '--help' || subcmd === '-h') {
     console.log(`${subcommandUsage('task')}\n\n${TASK_HELP_TEMPLATE}`);
     return 0;
   }
-  if (subcmd === 'init') {
-    return runTaskInit(rest);
-  }
-  if (subcmd !== 'status' && subcmd !== 'context' && subcmd !== 'verify' && subcmd !== 'finish') {
+  if (subcmd === 'init') return runTaskInit(rest);
+  if (subcmd === 'abort') return runTaskAbort(rest, rest.includes('--json'));
+  if (subcmd !== 'status' && subcmd !== 'context' && subcmd !== 'lock-spec' && subcmd !== 'verify' && subcmd !== 'finish') {
     console.error(`canon task: unknown subcommand "${subcmd ?? ''}"\n${subcommandUsage('task')}`);
     return 2;
   }
@@ -190,6 +230,44 @@ export async function runTask(args: readonly string[]): Promise<number> {
     if (json) console.log(JSON.stringify(brief, null, 2));
     else console.log(brief.text);
     return 0;
+  }
+
+  if (subcmd === 'lock-spec') {
+    if (session.contract.mode !== 'feature' || session.contract.phase !== 'spec') {
+      console.error(`canon task lock-spec: requires a "feature" task currently in "phase: spec".`);
+      return 2;
+    }
+    const resolveDiags = resolveTaskContract(
+      session.contract, session.headChecked.program, session.baseChecked.program, session.config, session.taskRelPath,
+    );
+    const specRes = verifyTaskSpecDiff(
+      session.contract, session.baseChecked.program, session.headChecked.program, session.config,
+      { checkCompleteness: true, taskFile: session.taskRelPath },
+    );
+    const holeDiags = verifyScopedDraftHoles(
+      session.contract, specRes.diff, session.headChecked.program, session.headChecked.draftHoles,
+    );
+    const checkErrors = session.headChecked.diags.filter(
+      (d) => d.severity === 'error' && !(session.draft && d.code === 'E305'),
+    );
+    const lockErrors = [...checkErrors, ...resolveDiags, ...specRes.diagnostics, ...holeDiags].filter(
+      (d) => d.severity === 'error',
+    );
+    if (lockErrors.length > 0) {
+      if (json) console.log(formatDiagnosticsJson(lockErrors));
+      else console.error(formatCliDiagnosticsHuman(lockErrors, buildDiagSourceMap(session)));
+      return 1;
+    }
+    const lockedText = formatTaskContract({ ...session.contract, phase: 'code' });
+    writeFileSync(session.taskDiskPath, lockedText, 'utf8');
+    if (json) console.log(JSON.stringify({ ok: true, task: session.taskRelPath, phase: 'code' }, null, 2));
+    else console.log(`canon task lock-spec: locked specs and transitioned "${session.contract.title}" to phase: code`);
+    return 0;
+  }
+
+  if (subcmd === 'finish' && session.contract.phase === 'spec') {
+    console.error(`canon task finish: task "${session.contract.title}" is still in "phase: spec"; run "canon task lock-spec" before finishing.`);
+    return 1;
   }
 
   const verified = await executeTaskVerify(session);

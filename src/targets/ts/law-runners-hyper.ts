@@ -12,7 +12,7 @@ import {
 } from '../../core/adapter-step.ts';
 import { unwrapTopImplies } from '../../core/ir/temporal.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
-import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
+import { fileForSpan, type AreaEnv, type ProgramEnv } from '../../core/env.ts';
 import { UnresolvedHoleError, type CanonValue, type StateReaderHooks } from '../../core/eval/values.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
 import type { IrAction, IrArea, IrLaw, IrQuantItem } from '../../core/ir/types.ts';
@@ -325,7 +325,7 @@ export async function runAdapterAnyLaws(params: {
       if (explicitTargeted) {
         for (const l of nonStep.filter((x) => x.adapters.length > 0)) {
           diagnostics.push(
-            makeDiagnostic('E510', area.file, l.span, `Law "${l.name}" targets adapter "${bound.adapter.name}", which is missing hydrate() or project().`, { area: area.areaName }),
+            makeDiagnostic('E510', fileForSpan(area, l.span), l.span, `Law "${l.name}" targets adapter "${bound.adapter.name}", which is missing hydrate() or project().`, { area: area.areaName }),
           );
         }
       }
@@ -352,7 +352,8 @@ export async function runAdapterAnyLaws(params: {
         const fail = oracle.checkAnyLaws(projectedStates, { numRuns, seed, hits, adapter: bound.adapter.name, stats: anyStats });
         for (let i = 0; i < anyStats.runs; i++) addTestRun();
         if (fail !== null) {
-          diagnostics.push(makeDiagnostic('E506', area.file, area.header.span, `Law "${fail.law}" failed on adapter "${bound.adapter.name}": ${fail.label ?? 'falsified'} (${oracle.serializeCanonJson(fail.witness)})`, { area: area.areaName }));
+          const failSpan = irArea.laws.find((l) => l.name === fail.law)?.span ?? area.header.span;
+          diagnostics.push(makeDiagnostic('E506', fileForSpan(area, failSpan), failSpan, `Law "${fail.law}" failed on adapter "${bound.adapter.name}": ${fail.label ?? 'falsified'} (${oracle.serializeCanonJson(fail.witness)})`, { area: area.areaName }));
         }
         for (const l of nonStep.filter((x) => (x.where !== undefined && irExprUsesExternalBindsFn(x.where, irArea, program)) || irExprUsesExternalBindsFn(x.body, irArea, program))) {
           if (failedFns !== undefined && failedFns.size > 0 && ((l.where !== undefined && irExprUsesExternalBindsFn(l.where, irArea, program, new Set(), failedFns)) || irExprUsesExternalBindsFn(l.body, irArea, program, new Set(), failedFns))) continue;
@@ -378,7 +379,7 @@ export async function runAdapterAnyLaws(params: {
     const hasProject = typeof bound.adapter.project === 'function';
     if (!hasHydrate || (needsProject && !hasProject)) {
       if (law.adapters.length > 0) {
-        diagnostics.push(makeDiagnostic('E510', area.file, law.span, `Step law "${law.name}" targets adapter "${bound.adapter.name}", which lacks required hydrate()${needsProject ? '/project()' : ''}.`, { area: area.areaName }));
+        diagnostics.push(makeDiagnostic('E510', fileForSpan(area, law.span), law.span, `Step law "${law.name}" targets adapter "${bound.adapter.name}", which lacks required hydrate()${needsProject ? '/project()' : ''}.`, { area: area.areaName }));
       }
       continue;
     }

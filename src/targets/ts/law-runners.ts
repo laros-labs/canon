@@ -4,7 +4,7 @@ import type { CodecOptions } from '../../core/config-codec.ts';
 import { unwrapTopImplies } from '../../core/ir/temporal.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
 import { clauseMatchesTarget } from '../../core/target.ts';
-import type { AreaEnv } from '../../core/env.ts';
+import { fileForSpan, type AreaEnv } from '../../core/env.ts';
 import { UnresolvedHoleError, type StateReaderHooks } from '../../core/eval/values.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
 import { exampleUsesExternalBindsFnForTarget } from '../../core/runtime/example-external.ts';
@@ -234,7 +234,7 @@ export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunS
       if (err instanceof UnresolvedHoleError) continue;
       const msg = err instanceof Error ? err.message : String(err);
       diagnostics.push(
-        makeDiagnostic('E401', area.file, ex.span, `Example "${ex.name}" threw during execution: ${msg}`, { area: area.areaName }),
+        makeDiagnostic('E401', fileForSpan(area, ex.span), ex.span, `Example "${ex.name}" threw during execution: ${msg}`, { area: area.areaName }),
       );
     }
   }
@@ -244,8 +244,9 @@ export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunS
   const pureFail = oracle.checkPureLaws({ numRuns, seed, hits, stats: pureStats });
   testsRun += pureStats.runs;
   if (pureFail !== null) {
+    const failSpan = irArea.laws.find((l) => l.name === pureFail.law)?.span ?? area.header.span;
     diagnostics.push(
-      makeDiagnostic('E506', area.file, area.header.span, `Pure law "${pureFail.law}" failed: ${pureFail.label ?? 'falsified'} (${oracle.serializeCanonJson(pureFail.witness)})`, { area: area.areaName }),
+      makeDiagnostic('E506', fileForSpan(area, failSpan), failSpan, `Pure law "${pureFail.law}" failed: ${pureFail.label ?? 'falsified'} (${oracle.serializeCanonJson(pureFail.witness)})`, { area: area.areaName }),
     );
   }
   for (const law of irArea.laws.filter((l) => l.mode === 'pure' && usesExternal(l))) {
@@ -268,8 +269,9 @@ export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunS
     const anyFail = oracle.checkAnyLaws(baseStates, { numRuns, seed, hits, stats: anyStats });
     testsRun += anyStats.runs;
     if (anyFail !== null) {
+      const failSpan = irArea.laws.find((l) => l.name === anyFail.law)?.span ?? area.header.span;
       diagnostics.push(
-        makeDiagnostic('E506', area.file, area.header.span, `Any-state law "${anyFail.law}" failed: ${anyFail.label ?? 'falsified'} (${oracle.serializeCanonJson(anyFail.witness)})`, { area: area.areaName }),
+        makeDiagnostic('E506', fileForSpan(area, failSpan), failSpan, `Any-state law "${anyFail.law}" failed: ${anyFail.label ?? 'falsified'} (${oracle.serializeCanonJson(anyFail.witness)})`, { area: area.areaName }),
       );
     }
     for (const law of untargetedAny.filter((l) => usesExternal(l))) {
@@ -315,7 +317,7 @@ export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunS
     if (law.mode === 'any' && !runnableAnyLaws.has(law.name)) continue;
     if ((hits[law.name] ?? 0) === 0) {
       diagnostics.push(
-        makeDiagnostic('W406', area.file, law.span, `Conditional law "${law.name}" was vacuously true across ${numRuns} run(s) (0 antecedent hits).`, {
+        makeDiagnostic('W406', fileForSpan(area, law.span), law.span, `Conditional law "${law.name}" was vacuously true across ${numRuns} run(s) (0 antecedent hits).`, {
           area: area.areaName,
           severity: 'warning',
         }),

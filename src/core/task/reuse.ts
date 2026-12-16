@@ -1,7 +1,7 @@
 import { buildTokenShingles, multisetJaccard } from '../clone-groups.ts';
 import { makeDiagnostic, makeSpan, type Diagnostic } from '../diagnostics.ts';
 import type { CanonDiffReport } from '../diff.ts';
-import type { AreaEnv, ProgramEnv } from '../env.ts';
+import { fileForSpan, type AreaEnv, type ProgramEnv } from '../env.ts';
 import { getOrLowerArea } from '../ir/lower.ts';
 import type { TargetReuseResult } from '../target.ts';
 import { forEachSemType, someSemType } from '../type-walk.ts';
@@ -274,7 +274,7 @@ export function checkIrReimplementation(
 
         if (alphaMatch || nearMatch || finiteMatch) {
           const reason = alphaMatch ? 'equivalent IR' : nearMatch ? 'near-duplicate IR' : 'identical finite truth table';
-          diags.push(makeDiagnostic('E709', headArea.file, newRule.span, `${newRule.sourceKind} "${symKey}" reimplements existing "${ex.key}" (${reason}).`, {
+          diags.push(makeDiagnostic('E709', fileForSpan(headArea, newRule.span), newRule.span, `${newRule.sourceKind} "${symKey}" reimplements existing "${ex.key}" (${reason}).`, {
             area: areaName,
             hint: `Reuse existing symbol via "use ${ex.key}" instead of reimplementing.`,
           }));
@@ -333,7 +333,7 @@ export function checkIrReimplementation(
         const nearMatch =
           !alphaMatch && newAlpha.nodes >= 12 && ex.alpha.nodes >= 12 && multisetJaccard(newShingles, ex.shingles) >= 0.85;
         if (alphaMatch || nearMatch) {
-          diags.push(makeDiagnostic('E709', headArea.file, decl.span, `${kind} "${symKey}" duplicates existing "${ex.key}" (${alphaMatch ? 'equivalent IR' : 'near-duplicate IR'}).`, {
+          diags.push(makeDiagnostic('E709', fileForSpan(headArea, decl.span), decl.span, `${kind} "${symKey}" duplicates existing "${ex.key}" (${alphaMatch ? 'equivalent IR' : 'near-duplicate IR'}).`, {
             area: areaName,
           }));
           break;

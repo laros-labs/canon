@@ -1,8 +1,8 @@
 import type { CanonConfig } from '../config.ts';
 import { makeDiagnostic, makeSpan, type Diagnostic, type Span } from '../diagnostics.ts';
 import { diffPrograms, type CanonDiffReport, type ChangedSymbolDiff } from '../diff.ts';
-import { declKeyAndMeta } from '../diff/normalize.ts';
-import type { AreaEnv, ProgramEnv } from '../env.ts';
+import { declKeyAndMeta, findCrossAreaIdenticalMoves } from '../diff/normalize.ts';
+import { fileForSpan, type AreaEnv, type ProgramEnv } from '../env.ts';
 import { formatAreaHeaderWithoutComments } from '../formatter.ts';
 import { matchesOwnedPathPattern, toPosixPath } from '../paths.ts';
 import { getEffectiveAllowSpec } from './resolve.ts';
@@ -95,18 +95,29 @@ export function verifyTaskSpecDiff(
   const allowWeakenSet = new Set(
     contract.expectDiff.allowWeaken.map((w) => `${w.area}::${w.symbol}`),
   );
+  const crossMoves = findCrossAreaIdenticalMoves(diff, baseProgram, headProgram);
+  const isCrossMoveUseHeader = (sym: ChangedSymbolDiff): boolean => {
+    if (sym.kind !== 'area_header' || !crossMoves.areas.has(sym.area)) return false;
+    const baseA = baseProgram.areas.get(sym.area);
+    const headA = headProgram.areas.get(sym.area);
+    return baseA !== undefined && headA !== undefined &&
+      formatAreaHeaderWithoutComments(baseA.header) === formatAreaHeaderWithoutComments(headA.header);
+  };
 
   const symLocation = (sym: ChangedSymbolDiff): { readonly file: string; readonly span: Span } => {
     const areaEnv =
       sym.change === 'removed' ? baseProgram.areas.get(sym.area) : headProgram.areas.get(sym.area);
+    const span = findDeclSpan(areaEnv, sym.kind, sym.name);
     return {
-      file: areaEnv?.file ?? taskFile,
-      span: findDeclSpan(areaEnv, sym.kind, sym.name),
+      file: areaEnv !== undefined ? fileForSpan(areaEnv, span) : taskFile,
+      span,
     };
   };
 
   if (contract.mode === 'refactor') {
     for (const sym of diff.changed_symbols) {
+      if (crossMoves.keys.has(`${sym.area}::${sym.kind}::${sym.name}::${sym.change}`)) continue;
+      if (isCrossMoveUseHeader(sym)) continue;
       const loc = symLocation(sym);
       diags.push(
         makeDiagnostic(
@@ -122,11 +133,12 @@ export function verifyTaskSpecDiff(
       for (const wa of diff.wildcard_absorptions) {
         if (allowWeakenSet.has(`${wa.area}::${wa.grid}`)) continue;
         const headArea = headProgram.areas.get(wa.area);
+        const span = findDeclSpan(headArea, 'grid', wa.grid);
         diags.push(
           makeDiagnostic(
             'E705',
-            headArea?.file ?? taskFile,
-            findDeclSpan(headArea, 'grid', wa.grid),
+            headArea !== undefined ? fileForSpan(headArea, span) : taskFile,
+            span,
             `Wildcard absorption W307 in "${wa.area}::${wa.grid}" is promoted to E705 under task contract.`,
             { area: wa.area },
           ),
@@ -140,6 +152,7 @@ export function verifyTaskSpecDiff(
   const weakenedKeys = new Set<string>();
   for (const sym of diff.changed_symbols) {
     if (sym.change !== 'modified' && sym.change !== 'removed') continue;
+    if (sym.change === 'removed' && crossMoves.keys.has(`${sym.area}::${sym.kind}::${sym.name}::removed`)) continue;
     const key = `${sym.area}::${sym.kind}::${sym.name}`;
     const refKey = `${sym.area}::${sym.name}`;
     const isExempt = allowWeakenSet.has(refKey);
@@ -167,11 +180,12 @@ export function verifyTaskSpecDiff(
       const refKey = `${wa.area}::${wa.grid}`;
       if (allowWeakenSet.has(refKey)) continue;
       const headArea = headProgram.areas.get(wa.area);
+      const span = findDeclSpan(headArea, 'grid', wa.grid);
       diags.push(
         makeDiagnostic(
           'E705',
-          headArea?.file ?? taskFile,
-          findDeclSpan(headArea, 'grid', wa.grid),
+          headArea !== undefined ? fileForSpan(headArea, span) : taskFile,
+          span,
           `Wildcard "_" in "${refKey}" absorbed newly added variant(s) [${wa.new_variants.join(', ')}] (W307 promoted to E705).`,
           { area: wa.area },
         ),
@@ -181,11 +195,13 @@ export function verifyTaskSpecDiff(
 
   // Scope check (E704)
   for (const sym of diff.changed_symbols) {
+    if (crossMoves.keys.has(`${sym.area}::${sym.kind}::${sym.name}::${sym.change}`)) continue;
     const key = `${sym.area}::${sym.kind}::${sym.name}`;
     if (weakenedKeys.has(key)) continue;
 
     if (sym.kind === 'area_header') {
       if (
+        isCrossMoveUseHeader(sym) ||
         isPureUseImportHeaderChange(
           sym.area,
           baseProgram.areas.get(sym.area),
@@ -321,6 +337,17 @@ export function verifyTaskCodeScope(
     const p = toPosixPath(rawPath);
     if (p === taskPosix || p.endsWith('.task.canon')) continue;
     if (p.endsWith('.canon') && (specsPrefix === '' || specsPrefix === '.' || p.startsWith(`${specsPrefix}/`))) {
+      continue;
+    }
+    if (contract.phase === 'spec') {
+      diags.push(
+        makeDiagnostic(
+          'E704',
+          p,
+          zeroSpan,
+          `Changed file "${p}" is locked while task is in "phase: spec" (run "canon task lock-spec" after finalizing specs).`,
+        ),
+      );
       continue;
     }
     const allowed = matchers.some((m) => m(p));

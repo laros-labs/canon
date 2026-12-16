@@ -6,14 +6,14 @@ Use the Canon CLI to check specifications, generate oracles, and run tests confi
 
 | Command | Options and behavior |
 | --- | --- |
-| `canon check [files...]` | Checks types, coverage, examples, configured target boundaries, clones, and bindings. Options are `--json`, `--draft`, `--target <id>`, `--ratchet`, `--ratchet-update`, and `--ratchet-file <path>`. |
-| `canon fmt [files...]` | Formats specs or, with `--check`, reports files that need formatting. Pass a task contract explicitly to format it. |
-| `canon codegen [files...]` | Writes generated artifacts. Options are `--out-dir <dir>`, `--target <id>`, `--emitter <module>`, `--list-targets`, and `--draft`. Repeat `--target` or pass comma-separated IDs. Built-in IDs are `ts`, `python`, `ts-app`, and `python-app`. |
-| `canon test [files...]` | Runs generated oracles and bound implementations. Options are `--json`, `--draft`, `--target <id>`, `--area <name>`, `--adapter <id>`, `--all`, `--runs <n>`, `--seed <n>`, `--concurrency`, and `--replay-witnesses <dir>`. |
+| `canon check [files...]` | Checks types, coverage, examples, configured target boundaries, clones, and bindings. Options are `--json`, `--draft`, `--target <id>`, `--jobs <n>`, `--no-cache`, `--profile`, `--ratchet`, `--ratchet-update`, and `--ratchet-file <path>`. |
+| `canon fmt [files...]` | Formats specs in place (`--write` accepted as a no-op alias) or, with `--check`, reports files that need formatting. Pass a task contract explicitly to format it. |
+| `canon codegen [files...]` | Writes generated artifacts. Options are `--out-dir <dir>`, `--target <id>`, `--emitter <module>`, `--list-targets`, `--draft`, and `--check` (exits `1` when any generated file is missing or stale). Repeat `--target` or pass comma-separated IDs. Built-in IDs are `ts`, `python`, `ts-app`, and `python-app`. With `[codegen.ts_app]`, `ts-app` routes split modules (`_runtime.gen.ts`, `*.types.gen.ts`, `*.rules.gen.ts`, `*.transitions.gen.ts`, `*.machine.gen.ts`) directly into configured package folders while leaving `project.gen_dir` for test oracles. |
+| `canon test [files...]` | Runs generated oracles and bound implementations. Options are `--json`, `--draft`, `--target <id>`, `--area <name>`, `--adapter <id>`, `--all`, `--runs <n>`, `--seed <n>`, `--concurrency`, and `--replay-witnesses <path>`. |
 | `canon diff [base_ref]` | Compares the checked working tree against a Git ref, defaulting to `origin/main`. Use `--json` for structured output and `--strict` to enforce configured governance. |
-| `canon task <command>` | Creates or verifies a [task contract](./task-contracts.md). |
+| `canon task <command>` | Manages a [task contract](./task-contracts.md): `init` (`--phase <spec\|code>`, `--blind-spec-reads`, `--allow-weaken`), `status`, `context`, `lock-spec`, `verify`, `finish`, or `abort`. |
 | `canon hook pre-tool` | Evaluates tool-call JSON from standard input. Options are `--decision <id>` and `--format <claude\|antigravity>`. See the [hook setup guide](../TASK_WORKFLOW.md#install-the-hook). |
-| `canon docs [--skill]` | Prints the offline `LLMS.md` reference (or `SKILL.md` with `--skill`) embedded directly inside the `canon` binary. |
+| `canon docs [--skill \| --review]` | Prints the offline `LLMS.md` reference (or `SKILL.md` with `--skill`, or the [Spec Review Checklist](../SPEC_REVIEW.md) with `--review`) embedded directly inside the `canon` binary. |
 | `canon skill [print \| install]` | Prints or installs the coding-agent skill (`--global` for `~/.agents/skills/` & `~/.claude/skills/`, `--dir <path>` for a custom directory). |
 
 All listed commands accept `--config <path>`. At the top level, `--help` or `-h` prints usage and `--version` or `-V` prints the package version.
@@ -65,8 +65,9 @@ Set `project.target = "python"` for Python and optionally configure `[targets.py
 | Table | Keys and behavior |
 | --- | --- |
 | `[codec]` | Workspace defaults for [wire conversion](./wire-codecs.md). |
+| `[codegen.ts_app]` | Modular `ts-app` routing and layout: `out_dir`, `runtime` (`"shared"` \| `"inline"`), `split` (`["types", "rules", "transitions", "machine"]`), `function_case` (`"snake"` \| `"camel"`), `file_suffix` (default `".gen.ts"`, e.g. `".canon.ts"`), `runtime_roots` (shared `_runtime<file_suffix>` parent folders), `[codegen.ts_app.areas]` (per-area package folders), and `[codegen.ts_app.imports]` (custom import specifier aliases applied only across different runtime/output roots; imports sharing a root stay relative). `canon codegen` writes SHA-256 digests to `canon.lock.json` at repo root (protected by `canon hook pre-tool` and verified by `canon check` and `canon codegen --check`) so only hash-matched generated files bypass `W514`/`W515`. |
 | `[code_areas]` | Maps names used by `imports code` to lists of owned paths. |
 | `[boundaries]` | `siblings_isolated`, `only_in`, `banned_calls`, `no_cycles` (`E516` circular import check), and `barrel` (`E517` area entrypoint check). |
 | `[hygiene]` | `max_code_lines`, `max_test_lines`, `max_spec_lines`, `max_adapter_lines`, `test_patterns`, `min_clone_nodes`, `min_canon_clone_nodes`, `near_clone_pct`, `clone_allowlist`, and `ratchet_file` (pair with `canon check --ratchet` / `--ratchet-update`; `canon check --ratchet` fails closed with exit code `2` if the ratchet baseline file does not yet exist — initialize it with `--ratchet-update`). |
-| `[hook]` | `spec_lock_mode` (`"deny"` \| `"ask"`, default `"deny"`). Set `"ask"` (or pass `--spec-lock-mode ask`) so protected spec, manifest, and task-scope locks trigger an in-chat confirmation prompt (`force_ask` in Antigravity, `permissionDecision: "ask"` in Claude Code) while `--no-verify` and malformed payloads always hard-deny. |
+| `[hook]` | `spec_lock_mode` (`"deny"` \| `"ask"`, default `"deny"`) and `blind_spec_reads` (boolean, default `false`). Set `spec_lock_mode = "ask"` (or pass `--spec-lock-mode ask`) for interactive confirmation on protected spec, manifest, and task-scope locks (`--no-verify` and malformed payloads always hard-deny); enable `blind_spec_reads` to enforce blind-to-code reads during `phase: spec`. |
 | `[governance]` | `enabled`, `require_decisions`, `verify_cmd`, and `max_hook_output_lines` configure [decision checks and hook output](./task-contracts.md#decision-governance). |

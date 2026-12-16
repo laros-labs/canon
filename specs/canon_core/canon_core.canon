@@ -22,6 +22,9 @@ area canon_core
   binds fn live_wire_codec_inheritance(type_override: TypeCodecOverride, parent_codec: ParentCodecContext, area_default: AreaDefaultCodec) -> ResolvedCodec = "../../tests/dogfood-adapters/v087-core-binds.ts"::liveWireCodecInheritance
   binds fn live_terminal_builtin(hops: ChainHops, has_cycle: Bool) -> TerminalOutcome = "../../tests/dogfood-adapters/v087-core-binds.ts"::liveTerminalBuiltin
   binds fn live_join_over_builtin(shape: LatticeSetShape) -> LatticeLevel = "../../tests/dogfood-adapters/v087-core-binds.ts"::liveJoinOverBuiltin
+  binds fn live_create_when_narrowing(pos: CreateWhenPosition) -> CreateWhenVerdict = "../../tests/dogfood-adapters/v088-core-binds.ts"::liveCreateWhenNarrowing
+  binds fn live_refined_int_subtyping(pair: RefinedIntPair) -> SubtypeVerdict = "../../tests/dogfood-adapters/v088-core-binds.ts"::liveRefinedIntSubtyping
+  binds fn live_fmt_effect_let(has_let_in_effect: Bool) -> FmtEffectVerdict = "../../tests/dogfood-adapters/v088-core-binds.ts"::liveFmtEffectLet
 
 lattice DiagnosticSeverity = warning < error
 

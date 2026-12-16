@@ -1,6 +1,6 @@
 import type { GridDecl, Pattern } from '../ast.ts';
 import type { Diagnostic } from '../diagnostics.ts';
-import { addDiag, type AreaEnv, type ProgramEnv } from '../env.ts';
+import { addDiag, fileForSpan, type AreaEnv, type ProgramEnv } from '../env.ts';
 import { formatCanonValue, type CanonValue } from '../evaluator.ts';
 import type { SemType } from '../types.ts';
 import {
@@ -234,6 +234,7 @@ export function checkGridWithMaranget(
     row.patterns.map((pat, idx) => compileMPat(pat, mTypes[idx]!, paramTypes[idx]!, area, program)),
   );
 
+  const declFile = fileForSpan(area, decl.span);
   // Exhaustiveness (E302)
   const uncovered = collectUncoveredSymbolic(matrix, mTypes, MAX_WITNESS_SAMPLES + 1, 0, false);
   if (uncovered.length > 0) {
@@ -244,7 +245,7 @@ export function checkGridWithMaranget(
     addDiag(
       diags,
       'E302',
-      area.file,
+      declFile,
       decl.name.span,
       `Grid "${decl.name.name}" does not cover all domain combinations; missing: ${shown.join(', ')}${more}.`,
       { area: area.areaName },
@@ -285,7 +286,7 @@ export function checkGridWithMaranget(
   emitGroupedOverlapDiagnostics({
     groups: overlapGroups,
     diags,
-    file: area.file,
+    file: declFile,
     areaName: area.areaName,
     spanForIndex: (idx) => decl.rows[idx]!.span,
     pluralNoun: 'rows',
@@ -296,7 +297,7 @@ export function checkGridWithMaranget(
   });
   for (let i = 0; i < matrix.length; i++) {
     if (findUsefulWitness([], matrix[i]!, mTypes) === null) {
-      addDiag(diags, 'E304', area.file, decl.rows[i]!.span,
+      addDiag(diags, 'E304', declFile, decl.rows[i]!.span,
         `Dead grid row ${i + 1} in "${decl.name.name}": matches no non-skipped input.`,
         { area: area.areaName });
     }

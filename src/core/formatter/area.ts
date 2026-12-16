@@ -71,7 +71,10 @@ function formatAreaClause(clause: AreaClause, cc: CommentCursor): string {
 
 export function formatAreaHeader(area: AreaHeader, cc: CommentCursor): string {
   const lines: string[] = [];
-  const headLine = suffixTrailing(`area ${area.name.name}`, cc.takeSameLineTrailing(area.name.span.end.line));
+  const headLine = suffixTrailing(
+    `${area.isFragment ? 'fragment area' : 'area'} ${area.name.name}`,
+    cc.takeSameLineTrailing(area.name.span.end.line),
+  );
   lines.push(headLine);
   for (const c of area.clauses) {
     appendComments(lines, cc.takeLeading(c.span.start.offset), '  ');

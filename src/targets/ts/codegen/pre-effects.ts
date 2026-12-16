@@ -181,6 +181,7 @@ export function compilePreEffectsSequential(
   errorType: SemType,
   isQuery: boolean,
   returnNullOnAbort = false,
+  onRefuse?: (errCodeExpr: string, hasErrorRefinement: boolean) => readonly string[],
 ): PreEffectCompileResult {
   const stepVars = new Map(stepCtx.vars);
   const stepTypes = new Map(stepCtx.varTypes);
@@ -194,11 +195,14 @@ export function compilePreEffectsSequential(
       case 'let_expr': {
         const vn = vName(pe.name);
         const valCode = compileIrExpr(pe.value, c);
-        lines.push(`  const ${vn} = ${valCode};`);
+        const rf = pe.needsRefinement && pe.declaredType !== undefined
+          ? compileRuntimeRefinementCheck(vn, pe.declaredType, `let ${pe.name}`, baseCtx)
+          : null;
+        const typeAnn = rf !== null && pe.declaredType !== undefined ? `: ${resolveTypeNameTS(pe.declaredType, baseCtx)}` : '';
+        lines.push(`  const ${vn}${typeAnn} = ${valCode};`);
         const declIdx = lines.length - 1;
-        if (pe.needsRefinement && pe.declaredType !== undefined) {
-          const rf = compileRuntimeRefinementCheck(vn, pe.declaredType, `let ${pe.name}`, baseCtx);
-          if (rf !== null) lines.push(`  ${rf}`);
+        if (rf !== null) {
+          lines.push(`  ${rf}`);
         } else {
           declaredBindings.push({ vn, lineIdx: declIdx });
         }
@@ -210,10 +214,13 @@ export function compilePreEffectsSequential(
         const condCode = compileIrExpr(pe.condition, c);
         const errCode = compileIrExpr(pe.errorExpr, c);
         lines.push(`  if (${condCode}) {`);
-        if (isQuery) {
+        if (onRefuse !== undefined) {
+          lines.push(...onRefuse(errCode, pe.errorNeedsRefinement));
+        } else if (isQuery) {
           if (pe.errorNeedsRefinement) {
             const errRf = compileRuntimeRefinementCheck('_errVal', errorType, `refusal of ${actionName}`, baseCtx);
-            lines.push(`    const _errVal = ${errCode};`);
+            const errTypeAnn = errRf !== null ? `: ${resolveTypeNameTS(errorType, baseCtx)}` : '';
+            lines.push(`    const _errVal${errTypeAnn} = ${errCode};`);
             if (errRf !== null) lines.push(`    ${errRf}`);
             lines.push('    return err(_errVal);');
           } else {
@@ -225,7 +232,8 @@ export function compilePreEffectsSequential(
           lines.push('    if (checkOnly) return { enabled: true };');
           if (pe.errorNeedsRefinement) {
             const errRf = compileRuntimeRefinementCheck('_errVal', errorType, `refusal of ${actionName}`, baseCtx);
-            lines.push(`    const _errVal = ${errCode};`);
+            const errTypeAnn = errRf !== null ? `: ${resolveTypeNameTS(errorType, baseCtx)}` : '';
+            lines.push(`    const _errVal${errTypeAnn} = ${errCode};`);
             if (errRf !== null) lines.push(`    ${errRf}`);
             lines.push(`    return { enabled: true, step: { nextState: state, outcome: { action: ${JSON.stringify(actionName)}, result: err(_errVal) }, createdQueue: [] } };`);
           } else {

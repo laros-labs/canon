@@ -1,6 +1,7 @@
 import { VERSION } from '../core/index.ts';
 import { usage } from './args.ts';
 import { runCheck } from './cmd-check.ts';
+import { runCheckWorkerFromStdin } from './check-parallel.ts';
 import { runCodegen } from './cmd-codegen.ts';
 import { runDiff } from './cmd-diff.ts';
 import { runDocs, runSkill } from './cmd-docs.ts';
@@ -25,6 +26,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     return 0;
   }
   if (cmd === 'check') return runCheck(rest);
+  if (cmd === '__check-worker') return runCheckWorkerFromStdin();
   if (cmd === 'fmt') return runFmt(rest);
   if (cmd === 'codegen') return runCodegen(rest);
   if (cmd === 'test') return runTest(rest);

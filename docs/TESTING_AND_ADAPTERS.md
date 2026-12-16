@@ -72,7 +72,7 @@ specs/counter.canon:4:26: error: Adapter "memory" outcome mismatch on "increment
   hint: Trace: increment({"delta":{"$int":"1"}})
 ```
 
-Beyond stateful adapter fuzzing, `canon test` verifies `binds schema` types against Zod, Standard Schema, or Pydantic v2 definitions, runs `[pure]` laws and `binds fn` exports, checks `[any]` state laws and `[reachable]` temporal properties (`once`, `historically`, `next(...)`), runs identical sequences against multiple `binds adapter` targets as twin checks, and tests overlapping action pairs for linearizability under `--concurrency`. Use `--area`, `--adapter`, `--all`, `--runs`, `--seed`, `--draft`, and `--replay-witnesses` to focus or reproduce runs.
+Beyond stateful adapter fuzzing, `canon test` verifies `binds schema` types against Zod, Standard Schema, or Pydantic v2 definitions, runs `[pure]` laws and `binds fn` exports, checks `[any]` state laws and `[reachable]` temporal properties (`once`, `historically`, `next(...)`), runs identical sequences against multiple `binds adapter` targets as twin checks, and tests overlapping action pairs for linearizability under `--concurrency`. Use `--area`, `--adapter`, `--all`, `--runs`, `--seed`, `--draft`, and `--replay-witnesses` to focus or reproduce runs. Declaration and oracle ordering is canonicalized by symbol name so moving declarations between `fragment area` files preserves seed exploration deterministically.
 
 ## Implement an adapter
 
@@ -126,13 +126,15 @@ Each generated module exports:
 - **Discriminated action & query envelopes**: `ActionInput`, `ActionOutcome`, `QueryInput`, `QueryOutcome`, `decodeActionInput` / `decode_action_input`, `decodeQueryInput` / `decode_query_input`, `<Area>Handlers`, and `dispatch<Area>Action` / `dispatch_<area>_action`.
 - **Pure decisions & immutable state engine**: wire-ergonomic wrappers for pure `rule`/`grid` callables plus `createInitial*State`, `canRun*Action`, `step*Action`, `run*Query`, and `check*Invariants`.
 
+For TypeScript monorepos, configuring `[codegen.ts_app]` in `canon.toml` emits modular split files (`_runtime<file_suffix>`, `<area>.types<file_suffix>`, `<area>.rules<file_suffix>`, `<area>.transitions<file_suffix>` for pure row-level DB transitions, and `<area>.machine<file_suffix>`, defaulting to `.gen.ts` or e.g. `.canon.ts`) directly into per-area package directories (`[codegen.ts_app.areas]` / `runtime_roots` / `[codegen.ts_app.imports]`), with optional `function_case = "camel"` and root `canon.lock.json` SHA-256 verification via `canon codegen --target ts-app --check` and `canon check`.
+
 For boundary and hygiene CI enforcement in the same `canon check` run, configure `[boundaries]` (`no_cycles = true` for `E516`, `barrel = "index.ts" | "__init__.py"` for `E517`) and downward-only `canon check --ratchet` / `--ratchet-update` against `[hygiene]` line budgets (`max_spec_lines`, `max_adapter_lines`) and AST clone detection (`W514`/`W515`).
 
 ## Replay counterexamples
 
 When an external `[pure]` or `[any]` law fails, the `E506` diagnostic includes the failing quantifier bindings. Exceptions inside a single law, compile-time `example`, or schema check surface as `E506`, `E401`, or `E502` diagnostics while the rest of the suite keeps running.
 
-To turn a failing adapter trace into a regression test, save a `CanonicalTrace` JSON file such as `tests/witnesses/counter.witness.json`:
+To turn a failing adapter trace into a regression test—or automatically capture one when an adapter fails—save a `CanonicalTrace` JSON file such as `tests/witnesses/counter.witness.json`:
 
 ```json
 {
@@ -147,10 +149,13 @@ To turn a failing adapter trace into a regression test, save a `CanonicalTrace` 
 }
 ```
 
-Pass the witness directory to `canon test` so fixed edge cases replay deterministically before randomized fuzzing starts:
+When an adapter fails with `E506` or `E509` during `canon test` (on either TypeScript or Python targets), Canon automatically shrinks the failing trace and writes a replayable `CanonicalTrace` JSON witness to `<gen_dir>/witnesses/<area>.<adapter>.failure.witness.json`, printing the exact `--replay-witnesses` command in the diagnostic hint.
+
+Pass a single witness `.json` file or a witness directory to `canon test` so fixed edge cases replay deterministically before randomized fuzzing starts:
 
 ```bash
 canon test --replay-witnesses tests/witnesses
+canon test --area counter --adapter memory --replay-witnesses tests/.canon-gen/witnesses/counter.memory.failure.witness.json
 ```
 
 If the counter adapter still omits `call.args.delta`, witness replay stops on step 0 with `E506` (`Adapter "memory" outcome mismatch on "increment": expected {"action":"increment","result":{"$int":"2"}}, got {"action":"increment","result":{"$int":"0"}}.`).

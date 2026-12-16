@@ -2,6 +2,7 @@ import type { IdentNode } from '../ast.ts';
 import type { Diagnostic } from '../diagnostics.ts';
 import {
   addDiag,
+  fileForSpan,
   type AreaEnv,
   type CallableEntry,
   type TypeDeclEntry,
@@ -23,10 +24,10 @@ export function extractTypeParams(
   const out: string[] = [];
   for (const tp of rawParams) {
     if (BUILTIN_TYPE_NAMES.has(tp.name)) {
-      addDiag(diags, 'E203', area.file, tp.span, `Type parameter "${tp.name}" on ${ownerLabel} shadows built-in type.`, { area: area.areaName });
+      addDiag(diags, 'E203', fileForSpan(area, tp.span), tp.span, `Type parameter "${tp.name}" on ${ownerLabel} shadows built-in type.`, { area: area.areaName });
     }
     if (seen.has(tp.name)) {
-      addDiag(diags, 'E202', area.file, tp.span, `Duplicate type parameter "${tp.name}" on ${ownerLabel}.`, { area: area.areaName });
+      addDiag(diags, 'E202', fileForSpan(area, tp.span), tp.span, `Duplicate type parameter "${tp.name}" on ${ownerLabel}.`, { area: area.areaName });
       continue;
     }
     seen.add(tp.name);
@@ -46,7 +47,7 @@ export function collectUniqueTags(
   const out: string[] = [];
   for (const t of rawTags) {
     if (seen.has(t.name)) {
-      addDiag(diags, 'E202', area.file, t.span, `Duplicate tag "@${t.name}" on ${ownerLabel}.`, { area: area.areaName });
+      addDiag(diags, 'E202', fileForSpan(area, t.span), t.span, `Duplicate tag "@${t.name}" on ${ownerLabel}.`, { area: area.areaName });
       continue;
     }
     seen.add(t.name);
@@ -70,7 +71,7 @@ export function createSkeletonRegistrars(area: AreaEnv, diags: Diagnostic[]) {
       addDiag(
         diags,
         'E203',
-        area.file,
+        fileForSpan(area, entry.span),
         entry.span,
         `${shadowPrefix} "${name}" shadows built-in ${shadowTarget} "${name}".`,
         { area: area.areaName },
@@ -80,7 +81,7 @@ export function createSkeletonRegistrars(area: AreaEnv, diags: Diagnostic[]) {
       addDiag(
         diags,
         'E202',
-        area.file,
+        fileForSpan(area, entry.span),
         entry.span,
         `Duplicate ${dupLabel} "${name}" in area "${area.areaName}".`,
         { area: area.areaName },

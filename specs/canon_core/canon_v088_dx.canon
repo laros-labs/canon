@@ -1,0 +1,76 @@
+canon 0.8
+
+fragment area canon_core
+
+enum CreateWhenPosition = non_option_field | option_field | option_rule_arg | nested_record_option_field | field_deref | option_equality
+
+enum CreateWhenVerdict = accepts_narrowed | keeps_option
+
+enum RefinedIntPair = narrow_range_to_wide_where | wide_where_to_narrow_range | where_alias_over_range_to_wide
+
+enum SubtypeVerdict = subtype_ok | subtype_e205
+
+enum FmtEffectVerdict = fmt_ok | fmt_reject_e101
+
+grid create_when_narrowing_policy(pos: CreateWhenPosition) -> CreateWhenVerdict
+  because "Type-directed narrowing in create ... when x != none unwraps x only at non-Option targets and field dereferences while preserving Option<T> at Option fields, rules, nested records, and option comparisons."
+{
+  | pos                        | => verdict          |
+  | non_option_field           | => accepts_narrowed |
+  | field_deref                | => accepts_narrowed |
+  | option_field               | => keeps_option     |
+  | option_rule_arg            | => keeps_option     |
+  | nested_record_option_field | => keeps_option     |
+  | option_equality            | => keeps_option     |
+}
+
+grid refined_int_subtype_policy(pair: RefinedIntPair) -> SubtypeVerdict
+  because "Exact-interval refined integer subtyping permits narrow-to-wide widening (including aliases adding where over Int(min, max)) while rejecting wide-to-narrow."
+{
+  | pair                           | => verdict      |
+  | narrow_range_to_wide_where     | => subtype_ok   |
+  | where_alias_over_range_to_wide | => subtype_ok   |
+  | wide_where_to_narrow_range     | => subtype_e205 |
+}
+
+grid fmt_effect_let_policy(has_let_in_effect: Bool) -> FmtEffectVerdict
+  because "Disallowed let bindings inside effect blocks surface E101 diagnostics rather than being silently stripped by formatting."
+{
+  | has_let_in_effect | => verdict         |
+  | true              | => fmt_reject_e101 |
+  | false             | => fmt_ok          |
+}
+
+law live_create_when_narrowing_matches [pure]
+  because "Live checker and IR lowering obey create_when_narrowing_policy across every expression position."
+{
+  for any p: CreateWhenPosition:
+    live_create_when_narrowing(p) == create_when_narrowing_policy(p)
+}
+
+law live_refined_int_subtyping_matches [pure]
+  because "Live isSubtype and extractRefinedIntRange obey refined_int_subtype_policy."
+{
+  for any p: RefinedIntPair:
+    live_refined_int_subtyping(p) == refined_int_subtype_policy(p)
+}
+
+law live_fmt_effect_let_matches [pure]
+  because "Live effect phase checking matches fmt_effect_let_policy."
+{
+  for any b: Bool:
+    live_fmt_effect_let(b) == fmt_effect_let_policy(b)
+}
+
+example "0.8.8 core DX policies"
+  because "Verify baseline examples for create-when narrowing, integer subtyping, and effect let diagnostics."
+{
+  expect create_when_narrowing_policy(non_option_field) == accepts_narrowed
+  expect create_when_narrowing_policy(option_rule_arg) == keeps_option
+  expect create_when_narrowing_policy(nested_record_option_field) == keeps_option
+  expect create_when_narrowing_policy(option_equality) == keeps_option
+  expect refined_int_subtype_policy(where_alias_over_range_to_wide) == subtype_ok
+  expect refined_int_subtype_policy(wide_where_to_narrow_range) == subtype_e205
+  expect fmt_effect_let_policy(true) == fmt_reject_e101
+  expect fmt_effect_let_policy(false) == fmt_ok
+}

@@ -1,5 +1,7 @@
 import type { Expr } from '../ast.ts';
+import { extractNonNoneVarNames } from '../expr.ts';
 import { containsNeverType, unwrapType, type SemType } from '../types.ts';
+import type { LowerContext } from './lower-expr.ts';
 import type { IrExpr } from './types.ts';
 import { optionDepth } from './unify.ts';
 
@@ -160,14 +162,28 @@ export function lowerBuiltinCall<C>(
       const a0 = lowerExpr(rawArgs[0]!, ctx, name === 'put' || name === 'remove' ? expectedHint : undefined);
       const mt = unwrapType(a0.type);
       const args: IrExpr[] = [a0];
-      if (rawArgs[1] !== undefined) args.push(lowerExpr(rawArgs[1], ctx, mt.kind === 'map' ? mt.key : undefined));
-      if (rawArgs[2] !== undefined) args.push(lowerExpr(rawArgs[2], ctx, mt.kind === 'map' ? mt.value : undefined));
+      if (rawArgs[1] !== undefined) {
+        const kHint = mt.kind === 'map' && mt.key.kind !== 'never' ? mt.key : undefined;
+        args.push(lowerExpr(rawArgs[1], ctx, kHint));
+      }
+      if (rawArgs[2] !== undefined) {
+        const vHint = mt.kind === 'map' && mt.value.kind !== 'never' ? mt.value : undefined;
+        args.push(lowerExpr(rawArgs[2], ctx, vHint));
+      }
+      const effMapType: SemType =
+        name === 'put' && mt.kind === 'map' && (mt.key.kind === 'never' || mt.value.kind === 'never')
+          ? {
+              kind: 'map',
+              key: mt.key.kind === 'never' && args[1] !== undefined ? args[1].type : mt.key,
+              value: mt.value.kind === 'never' && args[2] !== undefined ? args[2].type : mt.value,
+            }
+          : a0.type;
       const type: SemType =
         name === 'get' ? { kind: 'option', elem: mt.kind === 'map' ? mt.value : { kind: 'error' } }
           : name === 'keys' ? { kind: 'set', elem: mt.kind === 'map' ? mt.key : { kind: 'never' } }
           : name === 'values' ? { kind: 'set', elem: mt.kind === 'map' ? mt.value : { kind: 'never' } }
           : name === 'entries' ? { kind: 'list', elem: mt.kind === 'map' ? { kind: 'tuple', elems: [mt.key, mt.value] } : { kind: 'tuple', elems: [{ kind: 'never' }, { kind: 'never' }] } }
-          : a0.type;
+          : effMapType;
       return { args, type };
     }
     case 'unwrap_or': {
@@ -202,4 +218,19 @@ export function lowerBuiltinCall<C>(
     default:
       return { args: rawArgs.map((a) => lowerExpr(a, ctx)), type: expectedHint ?? { kind: 'error' } };
   }
+}
+
+/** Narrows `x != none` option locals from `whenExpr` into `unwrapOptionVars` so IR unwraps them on non-Option targets. */
+export function withNonNoneUnwraps(ctx: LowerContext, whenExpr: Expr | undefined): LowerContext {
+  if (whenExpr === undefined) return ctx;
+  const names = extractNonNoneVarNames(whenExpr);
+  if (names.length === 0) return ctx;
+  const unwraps = new Map(ctx.unwrapOptionVars ?? []);
+  for (const name of names) {
+    const t = ctx.vars.get(name);
+    if (t === undefined) continue;
+    const u = unwrapType(t);
+    if (u.kind === 'option') unwraps.set(name, { optType: t, elemType: u.elem });
+  }
+  return unwraps.size === (ctx.unwrapOptionVars?.size ?? 0) ? ctx : { ...ctx, unwrapOptionVars: unwraps };
 }

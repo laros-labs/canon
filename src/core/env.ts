@@ -4,4 +4,8 @@ export * from './env-resolve.ts';
 
 export type CheckOptions = BaseCheckOptions & {
   readonly strictImportsOnly?: boolean;
+  readonly skipStaticChecks?: boolean;
+  readonly skipRuntimeChecks?: boolean;
+  readonly onlyAreas?: ReadonlySet<string>;
+  readonly collectTimings?: boolean;
 };

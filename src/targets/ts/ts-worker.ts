@@ -87,6 +87,7 @@ async function runWorker(payload: TsWorkerPayload): Promise<TsWorkerResult> {
       workspaceRoot: payload.workspaceRoot,
       oracle,
       oraclePath,
+      outGenDir: payload.outGenDir,
       ...(payload.cliRuns !== undefined ? { cliRuns: payload.cliRuns } : {}),
       ...(payload.cliSeed !== undefined ? { cliSeed: payload.cliSeed } : {}),
       ...(payload.draft ? { draft: true } : {}),

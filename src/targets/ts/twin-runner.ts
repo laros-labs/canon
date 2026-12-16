@@ -13,6 +13,7 @@ import {
   type QueryCallLike,
 } from '../../core/adapter-step.ts';
 import type { AreaRunnerContext, LoadedBoundAdapter, SuiteRunSummary } from './runner-types.ts';
+import { compareCodePoints } from '../../core/tokens.ts';
 import { buildAdaptiveCandidateBatchArb, pickFirstEnabledCall } from './example-seeds.ts';
 import {
   adapterErrorToDiagnostic,
@@ -125,7 +126,8 @@ export async function runTwinAdapterTests(
   const hasActions = hasRunnableActionKind(oracle, allowEnv);
   const runnableActions = Object.entries(oracle.ACTION_META)
     .filter(([, meta]) => allowEnv || !meta.isEnv)
-    .map(([name]) => name);
+    .map(([name]) => name)
+    .sort(compareCodePoints);
 
   const diagnostics = [];
   const crashes: string[] = [];
@@ -138,10 +140,15 @@ export async function runTwinAdapterTests(
       fc.asyncProperty(
         worldArb.chain((world) => {
           const tpl = buildFullPoolTemplateState(world, maxSteps);
-          const rawCallArb = oracle.arbActionCall(tpl) as fc.Arbitrary<ActionCallLike>;
-          const callArb = hasActions
-            ? rawCallArb.filter((c) => allowEnv || !(oracle.ACTION_META[c.action]?.isEnv === true))
-            : null;
+          let callArb: fc.Arbitrary<ActionCallLike> | null = null;
+          if (hasActions) {
+            try {
+              const rawCallArb = oracle.arbActionCall(tpl) as fc.Arbitrary<ActionCallLike>;
+              callArb = rawCallArb.filter((c) => allowEnv || !(oracle.ACTION_META[c.action]?.isEnv === true));
+            } catch {
+              callArb = null;
+            }
+          }
           const batchArb = callArb !== null
             ? buildAdaptiveCandidateBatchArb(oracle, tpl, runnableActions, callArb)
             : null;

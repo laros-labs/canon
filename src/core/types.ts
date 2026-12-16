@@ -1,3 +1,4 @@
+import type { Expr } from './ast.ts';
 import {
   typeEquals,
   unwrapType,
@@ -9,11 +10,81 @@ export * from './types-core.ts';
 export * from './types-cardinality.ts';
 export * from './type-walk.ts';
 
+function intLiteralOf(e: Expr): number | null {
+  if (e.kind === 'int') {
+    const n = Number(e.value);
+    return Number.isSafeInteger(n) ? n : null;
+  }
+  if (e.kind === 'unary' && e.op === '-' && e.operand.kind === 'int') {
+    const n = -Number(e.operand.value);
+    return Number.isSafeInteger(n) ? n : null;
+  }
+  if (e.kind === 'paren') return intLiteralOf(e.inner);
+  return null;
+}
+
+function isSelfRefExpr(e: Expr): boolean {
+  return e.kind === 'self' || (e.kind === 'paren' && isSelfRefExpr(e.inner));
+}
+
+function extractIntBoundsFromWhere(expr: Expr): { readonly min: number; readonly max: number; readonly exact: boolean } {
+  let min = Number.NEGATIVE_INFINITY;
+  let max = Number.POSITIVE_INFINITY;
+  let exact = true;
+  const applyOp = (op: '<' | '<=' | '>' | '>=' | '==', k: number): void => {
+    if (op === '>=') min = Math.max(min, k);
+    else if (op === '>') min = Math.max(min, k + 1);
+    else if (op === '<=') max = Math.min(max, k);
+    else if (op === '<') max = Math.min(max, k - 1);
+    else { min = Math.max(min, k); max = Math.min(max, k); }
+  };
+  const flipOp = (op: '<' | '<=' | '>' | '>=' | '=='): '<' | '<=' | '>' | '>=' | '==' =>
+    op === '<' ? '>' : op === '<=' ? '>=' : op === '>' ? '<' : op === '>=' ? '<=' : '==';
+  const walk = (e: Expr): void => {
+    if (e.kind === 'paren') { walk(e.inner); return; }
+    if (e.kind === 'binary' && e.op === 'and') { walk(e.left); walk(e.right); return; }
+    if (e.kind === 'binary' && (e.op === '<' || e.op === '<=' || e.op === '>' || e.op === '>=' || e.op === '==')) {
+      if (isSelfRefExpr(e.left)) {
+        const k = intLiteralOf(e.right);
+        if (k !== null) { applyOp(e.op, k); return; }
+      }
+      if (isSelfRefExpr(e.right)) {
+        const k = intLiteralOf(e.left);
+        if (k !== null) { applyOp(flipOp(e.op), k); return; }
+      }
+    }
+    exact = false;
+  };
+  walk(expr);
+  return { min, max, exact };
+}
+
+function extractRefinedIntRange(t: SemType): { readonly min: number; readonly max: number; readonly exact: boolean } | null {
+  if (t.kind === 'refined' && t.base === 'int') return { min: t.min, max: t.max, exact: true };
+  if (t.kind === 'refined_alias') {
+    const baseU = unwrapType(t.base);
+    if (baseU.kind === 'int' || (baseU.kind === 'refined' && baseU.base === 'int')) {
+      const w = extractIntBoundsFromWhere(t.where);
+      const baseR = extractRefinedIntRange(t.base);
+      if (baseR === null) return w;
+      return { min: Math.max(w.min, baseR.min), max: Math.min(w.max, baseR.max), exact: w.exact && baseR.exact };
+    }
+  }
+  return null;
+}
+
 export function isSubtype(sub: SemType, sup: SemType): boolean {
   if (sub.kind === 'error' || sup.kind === 'error') return true;
   if (sub.kind === 'never') return true;
   if (sup.kind === 'never') return false;
   if (typeEquals(sub, sup)) return true;
+
+  // Sound interval inclusion between refined Int types / aliases when sup has exact bounds only
+  const subIntRange = extractRefinedIntRange(sub);
+  const supIntRange = extractRefinedIntRange(sup);
+  if (subIntRange !== null && supIntRange !== null && supIntRange.exact) {
+    return subIntRange.min >= supIntRange.min && subIntRange.max <= supIntRange.max;
+  }
 
   // `refined_alias` is strictly a subtype of its base, never a supertype of raw base
   if (sub.kind === 'refined_alias') {

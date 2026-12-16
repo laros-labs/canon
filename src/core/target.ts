@@ -29,6 +29,7 @@ export interface ChangedSourceFile {
 export interface TargetCodeSurfaceContext {
   readonly program: ProgramEnv;
   readonly config: CanonConfig;
+  readonly workspaceRoot?: string;
   readonly baseRef: string;
   readonly changedFiles: readonly ChangedSourceFile[];
   readonly workspaceFiles?: readonly SourceFileInput[];

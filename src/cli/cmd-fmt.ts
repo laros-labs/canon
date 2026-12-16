@@ -4,6 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import {
   format,
   formatTaskContract,
+  makeDiagnostic,
   parse,
   parseTaskContract,
   type Diagnostic,
@@ -24,7 +25,7 @@ export function runFmt(args: readonly string[]): number {
     console.log(subcommandUsage('fmt'));
     return 0;
   }
-  const prep = parseFileCommandArgs('fmt', args, new Set(['--check']), false);
+  const prep = parseFileCommandArgs('fmt', args, new Set(['--check', '--write']), false);
   if (prep === null) return 2;
 
   const { flags, files: rawTargetFiles, filesBaseDir, diskPaths, contents } = prep;
@@ -69,6 +70,15 @@ export function runFmt(args: readonly string[]): number {
     const errors = diagnostics.filter(
       (d) => d.severity === 'error' && !FMT_IGNORED_PARSE_CODES.has(d.code),
     );
+    if (ast !== null) {
+      for (const decl of ast.decls) {
+        if ('invalidPhaseStmts' in decl && decl.invalidPhaseStmts !== undefined) {
+          for (const inv of decl.invalidPhaseStmts) {
+            errors.push(makeDiagnostic('E101', file, inv.span, inv.message));
+          }
+        }
+      }
+    }
     if (ast === null || errors.length > 0) {
       syntaxErrors.push(...(errors.length > 0 ? errors : diagnostics.filter((d) => d.severity === 'error')));
     } else {

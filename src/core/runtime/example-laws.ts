@@ -20,8 +20,11 @@ import { makeStateReaderHooks, type RuntimeEntityPool, type RuntimeState } from 
 interface TemporalSubExpr { readonly op: 'once' | 'historically'; readonly arg: IrExpr; }
 export interface ExampleTemporalMemory { readonly entries: readonly TemporalSubExpr[]; values: ReadonlyMap<IrExpr, boolean>; }
 const STEP_TEMPORAL_NAMES = new Set(['next', 'once', 'historically', 'unchanged']);
+const HAS_STEP_TEMPORAL_CACHE = new WeakMap<IrExpr, boolean>();
 
 function hasStepOrTemporal(expr: IrExpr): boolean {
+  const cached = HAS_STEP_TEMPORAL_CACHE.get(expr);
+  if (cached !== undefined) return cached;
   let found = false;
   visitIrExpr(expr, (node) => {
     if (found) return false;
@@ -31,6 +34,7 @@ function hasStepOrTemporal(expr: IrExpr): boolean {
       return false;
     }
   });
+  HAS_STEP_TEMPORAL_CACHE.set(expr, found);
   return found;
 }
 
@@ -112,8 +116,8 @@ function makeLawEvaluator(
         const iterVal = ev(expr.iter);
         if (iterVal.kind !== 'set' && iterVal.kind !== 'list') throw new EvalAbortError('Quantifier expects Set or List.');
         const isAll = expr.quantifier === 'all';
+        const nextEnv = new Map(env);
         for (const item of iterVal.elements) {
-          const nextEnv = new Map(env);
           nextEnv.set(expr.item, item);
           const b = ev(expr.body, nextEnv);
           if (b.kind !== 'bool') throw new EvalAbortError('Quantifier body must be Bool.');

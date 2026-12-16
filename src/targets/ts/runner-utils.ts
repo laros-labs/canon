@@ -1,3 +1,5 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
 import * as fc from 'fast-check';
 import {
   AdapterDiagnosticError,
@@ -14,7 +16,10 @@ import {
   type StepResultLike,
 } from '../../core/adapter-step.ts';
 import { makeDiagnostic, type Diagnostic, type Span } from '../../core/diagnostics.ts';
-import type { AreaEnv } from '../../core/env.ts';
+import { fileForSpan, type AreaEnv } from '../../core/env.ts';
+import { toPosixPath } from '../../core/paths.ts';
+import type { CanonicalTrace } from '../../core/runtime/witness-replay.ts';
+import { failureWitnessFileName } from '../../core/runtime/witness-trace.ts';
 import type { IrLaw } from '../../core/ir/types.ts';
 import type { AdapterVerificationConfig } from '../../core/config.ts';
 import type { LoadedBoundAdapter } from './runner-types.ts';
@@ -35,7 +40,8 @@ export function extractAdapterError(err: unknown): AdapterDiagnosticError | null
 
 /** Converts an `AdapterDiagnosticError` into a Canon `Diagnostic` anchored on `span` or `area`. */
 export function adapterErrorToDiagnostic(err: AdapterDiagnosticError, area: AreaEnv, span?: Span): Diagnostic {
-  return makeDiagnostic(err.code, area.file, span ?? area.header.span, err.message, {
+  const s = span ?? area.header.span;
+  return makeDiagnostic(err.code, fileForSpan(area, s), s, err.message, {
     area: err.area ?? area.areaName,
     ...(err.hint !== undefined ? { hint: err.hint } : {}),
   });
@@ -55,7 +61,7 @@ export function pushLawFailureDiagnostic(
     return;
   }
   const msg = err instanceof Error ? err.message : String(err);
-  diagnostics.push(makeDiagnostic('E506', area.file, span, `${fallbackPrefix}: ${msg}`, { area: area.areaName }));
+  diagnostics.push(makeDiagnostic('E506', fileForSpan(area, span), span, `${fallbackPrefix}: ${msg}`, { area: area.areaName }));
 }
 
 /** Resolves adapter verification config by runtime `adapter.name` or Canon binding `specName`. */
@@ -213,4 +219,23 @@ export function expectedStateProjection(stepRes: StepResultLike): {
   readonly state: OracleStateLike['state'];
 } {
   return { entities: stepRes.nextState.entities, state: stepRes.nextState.state };
+}
+
+/** Writes an emitted failure `CanonicalTrace` JSON witness under `<outGenDir>/witnesses/` and returns its workspace-relative path. */
+export function writeFailureWitnessFile(params: {
+  readonly outGenDir: string;
+  readonly workspaceRoot: string;
+  readonly areaName: string;
+  readonly adapterName: string;
+  readonly trace: CanonicalTrace;
+}): string | null {
+  try {
+    const dir = join(params.outGenDir, 'witnesses');
+    mkdirSync(dir, { recursive: true });
+    const absPath = join(dir, failureWitnessFileName(params.areaName, params.adapterName));
+    writeFileSync(absPath, `${JSON.stringify(params.trace, null, 2)}\n`, 'utf8');
+    return toPosixPath(relative(params.workspaceRoot, absPath));
+  } catch {
+    return null;
+  }
 }

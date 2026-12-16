@@ -3,11 +3,13 @@ import { canonicalTargetId, isKnownTargetAlias } from './target.ts';
 import type { Diagnostic, Span } from './diagnostics.ts';
 import {
   addDiag,
+  fileForSpan,
   type AreaEnv,
   type CheckedFileInput,
   type CheckOptions,
   type ProgramEnv,
 } from './env.ts';
+import { partitionAndMergeAreaFiles } from './resolver/fragments.ts';
 import {
   allEntitiesAllowedInArea,
   checkCrossAreaQualifiedTypeRefs,
@@ -53,20 +55,10 @@ export function resolveProgram(
   const diags: Diagnostic[] = [];
   const areas = new Map<string, AreaEnv>();
 
-  // Step 1: Create AreaEnvs & check duplicate area names
-  for (const { file, ast: spec } of inputs) {
-    const areaName = spec.area.name.name;
-    if (areas.has(areaName)) {
-      addDiag(
-        diags,
-        'E202',
-        file,
-        spec.area.name.span,
-        `Duplicate area declaration "${areaName}".`,
-        { area: areaName },
-      );
-      continue;
-    }
+  // Step 1: Partition primary/fragment files, merge area specs, and create AreaEnvs
+  for (const merged of partitionAndMergeAreaFiles(inputs, diags)) {
+    const { areaName, primary, fragments, files, fileSet, mergedSpec: spec } = merged;
+    const file = primary.file;
 
     let importsOnly: Set<string> | null = null;
     const readsAreas = new Set<string>();
@@ -148,6 +140,9 @@ export function resolveProgram(
 
     areas.set(areaName, {
       file,
+      files,
+      fileSet,
+      fragments,
       spec,
       areaName,
       header: spec.area,
@@ -199,7 +194,7 @@ export function resolveProgram(
         addDiag(
           diags,
           'E504',
-          area.file,
+          fileForSpan(area, u.span),
           u.span,
           `Area "${area.areaName}" cannot import from itself.`,
           { area: area.areaName },
@@ -210,7 +205,7 @@ export function resolveProgram(
         addDiag(
           diags,
           'E504',
-          area.file,
+          fileForSpan(area, u.area.span),
           u.area.span,
           `Area "${area.areaName}" cannot import from "${target}" (not listed in "imports only").`,
           { area: area.areaName },
@@ -303,7 +298,7 @@ export function resolveProgram(
         addDiag(
           diags,
           'E220',
-          area.file,
+          fileForSpan(area, span),
           span,
           `Cannot import type "${symName}" from area "${typeEntry.area}" because it references a stateful entity outside "reads".`,
           { area: area.areaName },

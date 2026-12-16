@@ -5,7 +5,7 @@ description: |
   Use when authoring `.canon` files, implementing TypeScript or Python `SpecAdapter` bindings, running `canon check`/`test`, or working under `canon hook pre-tool`.
 license: MIT
 metadata:
-  version: "0.8.7"
+  version: "0.8.8"
 ---
 
 # Working with Canon (`@laros/canon`)
@@ -20,14 +20,14 @@ Hosted docs & LLM index: `https://docs.laros.systems/canon` · `https://docs.lar
 Install via `curl -fsSL https://github.com/laros-labs/canon/releases/latest/download/install.sh | sh`, `bun install -g @laros/canon` (or `npm i -g @laros/canon`), or invoke `bunx canon` / `./node_modules/.bin/canon`:
 
 ```bash
-canon check [--json] [--draft] [--target <id>] [--ratchet] [--ratchet-update] [files...]
-canon test [--json] [--target <id>] [--area <name>] [--concurrency] [--runs <n>] [--seed <n>]
-canon codegen [--out-dir <dir>] [--target ts-app,py-app] [files...]
-canon fmt [--check] [files...]                 # Canonical 2-space formatting & aligned grid columns
+canon check [--json] [--draft] [--target <id>] [--jobs <n>] [--no-cache] [--profile] [--ratchet] [--ratchet-update] [files...]
+canon test [--json] [--target <id>] [--area <name>] [--concurrency] [--runs <n>] [--seed <n>] [--replay-witnesses <path>]
+canon codegen [--out-dir <dir>] [--target ts-app,py-app] [--check] [files...]
+canon fmt [--check | --write] [files...]       # Canonical 2-space formatting & aligned grid columns
 canon diff [<base_ref>] [--json] [--strict]    # AST, grid_flips, and target code_surface diff
-canon task <init|status|context|verify|finish> # Scoped task contract workflow
+canon task <init|status|context|lock-spec|verify|finish|abort> # Scoped task contract workflow
 canon hook pre-tool [--format claude|antigravity]
-canon docs [--skill]                           # Print offline LLMS.md (or SKILL.md) built into binary
+canon docs [--skill | --review]                # Print offline LLMS.md, SKILL.md, or review checklist
 canon skill [print|install [--global] [--dir <path>]]
 ```
 
@@ -35,7 +35,7 @@ canon skill [print|install [--global] [--dir <path>]]
 
 Follow these rules closely — they eliminate almost every agent parse/check error:
 
-- **File header & casing (`E108`)**: Start files with `canon 0.8` and `area <file_stem>`. Types (`enum`, `lattice`, `record`, `type`, `atom`, `entity`, `subset`, `partition`) are `PascalCase`; areas, rules, grids, actions, fields, variants, and variables are `snake_case`.
+- **File header & casing (`E108`)**: Start files with `canon 0.8` and `area <file_stem>`, or split an area across multiple files with `fragment area <name>` (any filename stem; shares the primary's namespace, merged `state {}`, and adapter without `use` boilerplate; forbids header clauses `E101`; preserves diagnostics on the declaring fragment file and canonical `--seed` stability across file moves). Types (`enum`, `lattice`, `record`, `type`, `atom`, `entity`, `subset`, `partition`) are `PascalCase`; areas, rules, grids, actions, fields, variants, and variables are `snake_case`.
 - **No semicolons between statements (`E101`)**: `action` and `example` bodies separate statements with newlines only. Semicolons appear *only* inside expression-level `let x = e1; e2`.
 - **Reserved words (`E104`)**: Never name enum variants or bindings `ok` or `refuse` (or any of the 114 reserved keywords); they *are* legal as record field names after `.` or before `:`.
 - **Rule bodies**: Expression rules use `= match x { | a => ... }` (2-space indent on `|` arms). Block rules `{ ... }` require `when cond => outcome` clauses.
@@ -67,6 +67,7 @@ area billing
   - Unbound atoms in `init` default to their literal string (`"CommitSha#1"`).
   - Actions creating instances must call `handles.created(kind, realId)` in exact creation order (`project` required when creating `2+` of one kind).
   - In `hydrate`, bind every live local entity in `state.entities` with `handles.bind(h, realId)` (imported `reads` entities auto-bind if omitted).
+- **Automatic failure witnesses**: On TypeScript or Python adapter `E506`/`E509` failures, Canon shrinks the trace and writes a replayable `CanonicalTrace` witness to `<gen_dir>/witnesses/<area>.<adapter>.failure.witness.json`; replay any single `.json` file or witness directory via `canon test --replay-witnesses <path>`.
 
 ## 4. Working Inside a Locked Repo (`canon task`)
 
@@ -77,8 +78,9 @@ When `.agents/hooks.json` or `.claude/settings.json` runs `canon hook pre-tool`:
    ```bash
    canon task init bugfix "Short description" --area <area> --draft
    canon task init feature "Short description" --area <area> --allow-spec "+rule <area>" --allow-code "owns(<area>), tests/"
+   canon task init feature "Spec first" --area <area> --phase spec --blind-spec-reads
    ```
-   Syntax reminder: `--allow-spec` uses `+rule area`, `+example area`, `area::symbol`, `+area::symbol`, or `area::area_header` (not `area::+rule`).
+   Syntax reminder: `--allow-spec` uses `+rule area`, `+example area`, `area::symbol`, `+area::symbol`, or `area::area_header` (not `area::+rule`). Use `--allow-weaken` for intentional contract weakening overrides, `canon task lock-spec` to freeze specs and unlock `allow_code` (`phase: code`), `canon task abort` to drop an active task contract, and `[hook] blind_spec_reads = true` in `canon.toml` to block reading owned code during `--phase spec`.
 3. **Separate adapter authoring from implementation**: Keep stateful `SpecAdapter` files outside the implementation agent's `allow_code` scope (blind-to-code adapter pattern) so implementation work cannot fudge `project()`.
 4. **Reuse before writing new helpers**: Run `canon task context` first to inspect matching `.canon` callables and target exports (`E709` / `W515` check against duplicate reimplementations).
 5. **Verify & finish**: Replace the scaffold `repro` placeholder with a failing `base` example, implement the fix, run `canon task verify`, then `canon task finish` before committing.

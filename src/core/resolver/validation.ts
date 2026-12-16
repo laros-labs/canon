@@ -1,6 +1,6 @@
 import type { TypeExpr } from '../ast.ts';
 import type { Diagnostic } from '../diagnostics.ts';
-import { addDiag, checkBecause, type AreaEnv, type ProgramEnv } from '../env.ts';
+import { addDiag, checkBecause, fileForSpan, type AreaEnv, type ProgramEnv } from '../env.ts';
 import { BUILTIN_TYPE_NAMES, containsEntityType } from '../types.ts';
 
 function collectTypeExprRefs(te: TypeExpr, out: Set<string>, area: AreaEnv): void {
@@ -96,7 +96,7 @@ export function checkNonEntityCycles(
           addDiag(
             diags,
             'E209',
-            area.file,
+            fileForSpan(area, entry.span),
             entry.span,
             `Recursive non-entity type definition: ${cycle}.`,
             { area: area.areaName },
@@ -133,7 +133,7 @@ export function checkAtomEntities(area: AreaEnv, diags: Diagnostic[]): void {
         addDiag(
           diags,
           'E223',
-          area.file,
+          fileForSpan(area, f.span),
           f.span,
           `Atom "${decl.name.name}" cannot contain entity reference in field "${f.name.name}".`,
           { area: area.areaName },
@@ -145,44 +145,45 @@ export function checkAtomEntities(area: AreaEnv, diags: Diagnostic[]): void {
 
 export function checkDeclRationales(area: AreaEnv, diags: Diagnostic[]): void {
   for (const decl of area.spec.decls) {
+    const f = fileForSpan(area, decl.span);
     switch (decl.kind) {
       case 'RuleDecl':
-        checkBecause(decl.because, decl.name.name, area.file, area.areaName, diags, decl.decisions);
+        checkBecause(decl.because, decl.name.name, f, area.areaName, diags, decl.decisions);
         if (decl.body.kind === 'cases') {
           for (const sk of decl.body.skips) {
-            checkBecause(sk.because, `${decl.name.name} skip`, area.file, area.areaName, diags, sk.decisions);
+            checkBecause(sk.because, `${decl.name.name} skip`, fileForSpan(area, sk.because.span), area.areaName, diags, sk.decisions);
           }
         }
         break;
       case 'GridDecl':
-        checkBecause(decl.because, decl.name.name, area.file, area.areaName, diags, decl.decisions);
+        checkBecause(decl.because, decl.name.name, f, area.areaName, diags, decl.decisions);
         for (const sk of decl.skips) {
-          checkBecause(sk.because, `${decl.name.name} skip`, area.file, area.areaName, diags, sk.decisions);
+          checkBecause(sk.because, `${decl.name.name} skip`, fileForSpan(area, sk.because.span), area.areaName, diags, sk.decisions);
         }
         break;
       case 'CheckDecl':
       case 'EffectDecl':
       case 'QueryDecl':
       case 'ActionDecl':
-        checkBecause(decl.because, decl.name.name, area.file, area.areaName, diags, decl.decisions);
+        checkBecause(decl.because, decl.name.name, f, area.areaName, diags, decl.decisions);
         break;
       case 'AssumeDecl':
-        checkBecause(decl.because, decl.name.name, area.file, area.areaName, diags, decl.decisions);
+        checkBecause(decl.because, decl.name.name, f, area.areaName, diags, decl.decisions);
         break;
       case 'InvariantDecl':
-        checkBecause(decl.because, decl.name.name, area.file, area.areaName, diags, decl.decisions);
+        checkBecause(decl.because, decl.name.name, f, area.areaName, diags, decl.decisions);
         break;
       case 'LawDecl':
-        checkBecause(decl.because, decl.name.name, area.file, area.areaName, diags, decl.decisions);
+        checkBecause(decl.because, decl.name.name, f, area.areaName, diags, decl.decisions);
         break;
       case 'SweepDecl':
-        checkBecause(decl.because, decl.name.name, area.file, area.areaName, diags, decl.decisions);
+        checkBecause(decl.because, decl.name.name, f, area.areaName, diags, decl.decisions);
         for (const sk of decl.skips) {
-          checkBecause(sk.because, `${decl.name.name} skip`, area.file, area.areaName, diags, sk.decisions);
+          checkBecause(sk.because, `${decl.name.name} skip`, fileForSpan(area, sk.because.span), area.areaName, diags, sk.decisions);
         }
         break;
       case 'ExampleDecl':
-        checkBecause(decl.because, decl.name.value, area.file, area.areaName, diags, decl.decisions);
+        checkBecause(decl.because, decl.name.value, f, area.areaName, diags, decl.decisions);
         break;
       default:
         break;

@@ -3,6 +3,7 @@
  * `--no-verify` protection (Claude Code & generic agent `PreToolUse` JSON).
  */
 
+import { checkHookBlindAccess, READ_TOOLS } from './hook-blind.ts';
 import {
   BASH_TOOLS,
   EDIT_TOOLS,
@@ -47,6 +48,7 @@ export interface PreToolHookResult {
     | 'SPEC_LOCKED'
     | 'TASK_LOCKED'
     | 'TASK_SCOPE_VIOLATION'
+    | 'BLIND_SPEC_READ_BLOCKED'
     | 'NO_VERIFY_BLOCKED'
     | 'INVALID_HOOK_INPUT';
   readonly targetPath?: string;
@@ -137,7 +139,7 @@ export function isProtectedSpecPath(
   }
   if (lower.length === 0) return false;
 
-  if (lower === 'canon.toml') return true;
+  if (lower === 'canon.toml' || lower === 'canon.lock.json') return true;
   if (lower.endsWith('.canon') || lower.endsWith('.known.json') || lower.endsWith('.ratchet.json') || lower === 'hygiene-ratchet.json' || lower.endsWith('/hygiene-ratchet.json')) return true;
   if (cleanRatchet !== undefined && lower === cleanRatchet) return true;
   if (cleanDir.length > 0 && cleanDir !== '.') {
@@ -344,6 +346,9 @@ export function evaluatePreToolHook(
       isProtectedSpec: (t) => matchesProtectedPath(t, isProtectedSpecPath),
       isFindSpecProtected: (p) => matchesProtectedPath(p, isFindPathTargetingProtected),
     });
+    if (taskBashRes !== null && !taskBashRes.allow) return taskBashRes;
+    const blindBash = checkHookBlindAccess(toolLower, inputObj, command, options?.taskContext, workspaceRoot, canonicalize);
+    if (blindBash !== null) return blindBash;
     if (taskBashRes !== null) return taskBashRes;
     if (!unlocked) {
       const protectedHit = findBashProtectedWriteTarget(command, {
@@ -363,6 +368,11 @@ export function evaluatePreToolHook(
       }
     }
     return { allow: true };
+  }
+
+  if (READ_TOOLS.has(toolLower)) {
+    const blindRead = checkHookBlindAccess(toolLower, inputObj, undefined, options?.taskContext, workspaceRoot, canonicalize);
+    if (blindRead !== null) return blindRead;
   }
 
   return { allow: true };

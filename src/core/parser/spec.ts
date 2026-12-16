@@ -67,13 +67,22 @@ export function parseSpecFile(p: ParserCursor, checkFileName: boolean): SpecFile
     return null;
   }
 
-  if (!p.atKw('area')) {
+  let area;
+  if (p.peek().kind === 'ident' && p.peek().text === 'fragment') {
+    const fragTok = p.advance();
+    if (!p.atKw('area')) {
+      const tok = p.peek();
+      p.errorAt('E101', tok.span, `Expected "area" after "fragment", got ${p.describeToken(tok)}.`);
+      return null;
+    }
+    area = parseAreaHeader(p, false, { isFragment: true, startPos: fragTok.span.start });
+  } else if (!p.atKw('area')) {
     const tok = p.peek();
     p.errorAt('E101', tok.span, `Expected "area" header, got ${p.describeToken(tok)}.`);
     return null;
+  } else {
+    area = parseAreaHeader(p, checkFileName);
   }
-
-  const area = parseAreaHeader(p, checkFileName);
   const uses: UseDecl[] = [];
   while (p.atKw('use')) {
     uses.push(parseUseDecl(p));

@@ -3,6 +3,8 @@ import type { Comment } from '../lexer.ts';
 
 export type TaskMode = 'bugfix' | 'feature' | 'refactor';
 
+export type TaskPhase = 'spec' | 'code';
+
 export type TaskSpecDeclKind =
   | 'example'
   | 'rule'
@@ -117,6 +119,9 @@ export interface TaskVerifyBlock {
 export interface TaskContractFile {
   readonly version: { readonly major: string; readonly minor: string; readonly span: Span };
   readonly mode: TaskMode;
+  readonly phase?: TaskPhase;
+  readonly phaseSpan?: Span;
+  readonly blindSpecReads?: boolean;
   readonly title: string;
   readonly base: string;
   readonly baseSpan?: Span;

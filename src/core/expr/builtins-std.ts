@@ -276,9 +276,11 @@ export function checkStdBuiltin(
         ops.synthExpr(args[2]!, ctx);
         return { kind: 'error' };
       }
-      ops.checkExpr(args[1]!, mT.key, ctx);
-      ops.checkExpr(args[2]!, mT.value, ctx);
-      return mT;
+      const keyT = mT.key.kind === 'never' ? ops.synthExpr(args[1]!, ctx) : (ops.checkExpr(args[1]!, mT.key, ctx), mT.key);
+      const valT = mT.value.kind === 'never' ? ops.synthExpr(args[2]!, ctx) : (ops.checkExpr(args[2]!, mT.value, ctx), mT.value);
+      return mT.key.kind === 'never' || mT.value.kind === 'never'
+        ? { kind: 'map', key: keyT, value: valT }
+        : mT;
     }
     case 'remove': {
       if (!requireArity(2)) return { kind: 'error' };

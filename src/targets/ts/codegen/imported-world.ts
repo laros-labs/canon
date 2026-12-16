@@ -227,7 +227,7 @@ export function emitImportedWorldHelpers(lines: string[], baseCtx: CompileContex
         lines.push('');
         arbByDep.set(dep.areaName, `${arbName}(%INIT%)`);
       } else {
-        arbByDep.set(dep.areaName, `fc.constant(base.${dep.areaName})`);
+        arbByDep.set(dep.areaName, 'fc.constant(%INIT%)');
       }
       continue;
     }

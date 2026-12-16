@@ -1,4 +1,5 @@
 import { buildTokenShingles, type CloneCandidateSkeleton } from '../clone-groups.ts';
+import type { Span } from '../diagnostics.ts';
 import type { IrAction, IrArea, IrEffect, IrExpr, IrOutcome, IrPat, IrPreEffect, IrQuery, IrRule } from './types.ts';
 
 export interface AlphaResult {
@@ -323,14 +324,18 @@ export function alphaNormalizeIrActionOrQuery(decl: IrAction | IrQuery, kind: 'a
 }
 
 /** Extracts alpha-normalized skeletons + 4-gram shingles for all rules, grids, actions, and queries in `irArea`. */
-export function extractAreaIrSkeletons(areaFile: string, irArea: IrArea): CanonDeclSkeleton[] {
+export function extractAreaIrSkeletons(
+  resolveFile: string | ((span: Span) => string),
+  irArea: IrArea,
+): CanonDeclSkeleton[] {
+  const fileFor = typeof resolveFile === 'string' ? () => resolveFile : resolveFile;
   const out: CanonDeclSkeleton[] = [];
   for (const r of irArea.rules) {
     const alpha = alphaNormalizeIrRule(r);
     out.push({
       area: irArea.areaName,
       kind: r.sourceKind,
-      file: areaFile,
+      file: fileFor(r.span),
       name: r.name,
       line: r.span.start.line,
       endLine: r.span.end.line,
@@ -345,7 +350,7 @@ export function extractAreaIrSkeletons(areaFile: string, irArea: IrArea): CanonD
     out.push({
       area: irArea.areaName,
       kind: 'query',
-      file: areaFile,
+      file: fileFor(q.span),
       name: q.name,
       line: q.span.start.line,
       endLine: q.span.end.line,
@@ -360,7 +365,7 @@ export function extractAreaIrSkeletons(areaFile: string, irArea: IrArea): CanonD
     out.push({
       area: irArea.areaName,
       kind: 'action',
-      file: areaFile,
+      file: fileFor(a.span),
       name: a.name,
       line: a.span.start.line,
       endLine: a.span.end.line,

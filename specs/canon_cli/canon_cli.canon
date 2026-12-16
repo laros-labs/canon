@@ -13,6 +13,8 @@ area canon_cli
   binds fn live_cli_audit_case(c: CliAuditCase) -> Bool = "../../tests/dogfood-adapters/cli-diff-binds.ts"::liveCliAuditCase
   binds fn live_ratchet_cli_outcome(mode: RatchetCliMode, state_kind: RatchetWorkspaceState) -> RatchetCliOutcome = "../../tests/dogfood-adapters/v087-cli-binds.ts"::liveRatchetCliOutcome
   binds fn live_workspace_target_selection(manifest_targets: ManifestTargetConfig, cli_override: CliTargetOverride) -> ResolvedTargetSet = "../../tests/dogfood-adapters/v087-cli-binds.ts"::liveWorkspaceTargetSelection
+  binds fn live_boundary_cache_invalidation(mutation: BoundaryCacheMutation) -> CacheKeyVerdict = "../../tests/dogfood-adapters/v088-cli-binds.ts"::liveBoundaryCacheInvalidation
+  binds fn live_hygiene_cache_case_norm(a: TargetCaseVariant, b: TargetCaseVariant) -> CacheKeyVerdict = "../../tests/dogfood-adapters/v088-cli-binds.ts"::liveHygieneCacheCaseNorm
 
 use canon_core::{ CheckOutcome, DiagnosticSeverity, ExampleStepVerdict, example_verdict_severity }
 use canon_targets::{ HygieneVerdict, hygiene_severity }

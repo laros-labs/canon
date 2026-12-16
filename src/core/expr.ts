@@ -25,7 +25,7 @@ export {
   type NarrowingMap,
 } from './expr/context.ts';
 export { findFreeOuterLocal } from './expr/helpers.ts';
-export { narrowCondition } from './expr/narrowing.ts';
+export { extractNonNoneVarNames, narrowCondition } from './expr/narrowing.ts';
 export { checkPattern } from './expr/patterns.ts';
 
 const ops: SynthOps = {

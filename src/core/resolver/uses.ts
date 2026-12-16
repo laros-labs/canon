@@ -1,8 +1,9 @@
 import type { Diagnostic } from '../diagnostics.ts';
-import { addDiag, type AreaEnv, type ProgramEnv } from '../env.ts';
+import { addDiag, fileForSpan, type AreaEnv, type ProgramEnv } from '../env.ts';
 
 export function resolveUses(area: AreaEnv, program: ProgramEnv, diags: Diagnostic[]): void {
-  const seenImports = new Set<string>();
+  const seenPerFile = new Map<string, Set<string>>();
+  const seenInArea = new Set<string>();
   for (const u of area.spec.uses) {
     const targetAreaName = u.area.name;
     const targetArea = program.areas.get(targetAreaName);
@@ -10,7 +11,7 @@ export function resolveUses(area: AreaEnv, program: ProgramEnv, diags: Diagnosti
       addDiag(
         diags,
         'E201',
-        area.file,
+        fileForSpan(area, u.area.span),
         u.area.span,
         `Unknown area "${targetAreaName}" in use declaration.`,
         { area: area.areaName },
@@ -20,18 +21,28 @@ export function resolveUses(area: AreaEnv, program: ProgramEnv, diags: Diagnosti
 
     for (const sym of u.symbols) {
       const key = `${targetAreaName}::${sym.name}`;
-      if (seenImports.has(key)) {
+      const useFile = fileForSpan(area, sym.span);
+      let fileSeen = seenPerFile.get(useFile);
+      if (fileSeen === undefined) {
+        fileSeen = new Set<string>();
+        seenPerFile.set(useFile, fileSeen);
+      }
+      if (fileSeen.has(key)) {
         addDiag(
           diags,
           'E202',
-          area.file,
+          useFile,
           sym.span,
           `Duplicate import "${key}".`,
           { area: area.areaName },
         );
         continue;
       }
-      seenImports.add(key);
+      fileSeen.add(key);
+      if (seenInArea.has(key)) {
+        continue;
+      }
+      seenInArea.add(key);
 
       let resolvedAny = false;
       const typeEntry = targetArea.types.get(sym.name);
@@ -41,7 +52,7 @@ export function resolveUses(area: AreaEnv, program: ProgramEnv, diags: Diagnosti
           addDiag(
             diags,
             'E220',
-            area.file,
+            useFile,
             sym.span,
             `Cannot import stateful entity "${sym.name}" from area "${targetAreaName}" without "reads ${targetAreaName}".`,
             { area: area.areaName },
@@ -50,7 +61,7 @@ export function resolveUses(area: AreaEnv, program: ProgramEnv, diags: Diagnosti
           addDiag(
             diags,
             'E202',
-            area.file,
+            useFile,
             sym.span,
             `Imported type "${sym.name}" conflicts with an existing declaration in scope.`,
             { area: area.areaName },
@@ -108,7 +119,7 @@ export function resolveUses(area: AreaEnv, program: ProgramEnv, diags: Diagnosti
           addDiag(
             diags,
             'E220',
-            area.file,
+            useFile,
             sym.span,
             `Cannot import ${callEntry.kind} "${sym.name}" from area "${targetAreaName}"; actions and effects are never importable across areas.`,
             { area: area.areaName },
@@ -117,7 +128,7 @@ export function resolveUses(area: AreaEnv, program: ProgramEnv, diags: Diagnosti
           addDiag(
             diags,
             'E220',
-            area.file,
+            useFile,
             sym.span,
             `Cannot import ${callEntry.kind} "${sym.name}" from area "${targetAreaName}" without "reads ${targetAreaName}".`,
             { area: area.areaName },
@@ -126,7 +137,7 @@ export function resolveUses(area: AreaEnv, program: ProgramEnv, diags: Diagnosti
           addDiag(
             diags,
             'E220',
-            area.file,
+            useFile,
             sym.span,
             `Cannot import external binding "${sym.name}" from area "${targetAreaName}"; cross-area calls must be pure rules/grids.`,
             { area: area.areaName },
@@ -135,7 +146,7 @@ export function resolveUses(area: AreaEnv, program: ProgramEnv, diags: Diagnosti
           addDiag(
             diags,
             'E202',
-            area.file,
+            useFile,
             sym.span,
             `Imported callable "${sym.name}" conflicts with an existing declaration in scope.`,
             { area: area.areaName },
@@ -150,7 +161,7 @@ export function resolveUses(area: AreaEnv, program: ProgramEnv, diags: Diagnosti
         addDiag(
           diags,
           'E220',
-          area.file,
+          useFile,
           sym.span,
           `Cannot import adapter "${sym.name}" from area "${targetAreaName}"; use only imports types and pure rules/grids.`,
           { area: area.areaName },
@@ -161,7 +172,7 @@ export function resolveUses(area: AreaEnv, program: ProgramEnv, diags: Diagnosti
         addDiag(
           diags,
           'E201',
-          area.file,
+          useFile,
           sym.span,
           `Symbol "${sym.name}" does not exist in area "${targetAreaName}".`,
           { area: area.areaName },

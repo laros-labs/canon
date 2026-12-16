@@ -1,5 +1,5 @@
 import type { Diagnostic } from '../diagnostics.ts';
-import { addDiag, type ProgramEnv } from '../env.ts';
+import { addDiag, fileForSpan, type ProgramEnv } from '../env.ts';
 import { enumerateFiniteValues, formatCanonValue, matchPattern } from '../evaluator.ts';
 import {
   formatSemType,
@@ -28,7 +28,8 @@ export function checkMatchDecision(
   diags: Diagnostic[],
 ): void {
   const { expr, scrutineeType, area } = item;
-  if (hasPriorErrorInSpan(expr.span, area.file, existingDiags)) return;
+  const exprFile = fileForSpan(area, expr.span);
+  if (hasPriorErrorInSpan(expr.span, exprFile, existingDiags)) return;
 
   const maxSetElem = GRID_SET_ELEM_MAX_CARDINALITY;
   const domain = enumerateFiniteValues(scrutineeType, area, program, {
@@ -50,7 +51,7 @@ export function checkMatchDecision(
         addDiag(
           diags,
           'E302',
-          area.file,
+          exprFile,
           expr.span,
           `Non-exhaustive match expression; uncovered case(s): ${sym.uncovered.join(', ')}${sym.uncoveredSuffix}.`,
           { area: area.areaName },
@@ -59,7 +60,7 @@ export function checkMatchDecision(
       emitGroupedOverlapDiagnostics({
         groups: sym.overlaps,
         diags,
-        file: area.file,
+        file: exprFile,
         areaName: area.areaName,
         spanForIndex: (idx) => expr.arms[idx]!.span,
         pluralNoun: 'arms',
@@ -72,7 +73,7 @@ export function checkMatchDecision(
         addDiag(
           diags,
           'E304',
-          area.file,
+          exprFile,
           expr.arms[idx]!.span,
           `Dead match arm ${idx + 1}: matches no remaining case.`,
           { area: area.areaName },
@@ -90,7 +91,7 @@ export function checkMatchDecision(
       addDiag(
         diags,
         'E306',
-        area.file,
+        exprFile,
         expr.span,
         `Non-finite match scrutinee (${formatSemType(scrutineeType)}) cannot be exhaustively verified; use "match by priority" with a trailing "_" arm.`,
         { area: area.areaName },
@@ -145,7 +146,7 @@ export function checkMatchDecision(
     addDiag(
       diags,
       'E302',
-      area.file,
+      exprFile,
       expr.span,
       `Non-exhaustive match expression; uncovered case(s): ${uncoveredSamples.join(', ')}${suffix}.`,
       { area: area.areaName },
@@ -155,7 +156,7 @@ export function checkMatchDecision(
   emitGroupedOverlapDiagnostics({
     groups: groupOverlapWitnesses(overlapWitnesses.values()),
     diags,
-    file: area.file,
+    file: exprFile,
     areaName: area.areaName,
     spanForIndex: (idx) => expr.arms[idx]!.span,
     pluralNoun: 'arms',
@@ -170,7 +171,7 @@ export function checkMatchDecision(
       addDiag(
         diags,
         'E304',
-        area.file,
+        exprFile,
         expr.arms[i]!.span,
         `Dead match arm ${i + 1}: matches no remaining case.`,
         { area: area.areaName },

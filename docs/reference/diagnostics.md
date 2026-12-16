@@ -10,7 +10,7 @@ Use the exit status to distinguish failed checks from CLI errors. See [CLI and M
 
 | Code | Meaning |
 | --- | --- |
-| `E101` | Unexpected token |
+| `E101` | Unexpected token (including header clauses on a `fragment area`) |
 | `E102` | Unterminated string |
 | `E103` | Unsupported spec version |
 | `E104` | Reserved keyword |
@@ -23,7 +23,7 @@ Use the exit status to distinguish failed checks from CLI errors. See [CLI and M
 
 | Code | Meaning |
 | --- | --- |
-| `E201` | Unresolved name |
+| `E201` | Unresolved name (including orphan `fragment area` without a primary file) |
 | `E202` | Duplicate declaration |
 | `E203` | Shadowed builtin |
 | `E204` | Ambiguous variant |

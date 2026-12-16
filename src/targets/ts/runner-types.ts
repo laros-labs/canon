@@ -19,6 +19,7 @@ export interface AreaRunnerContext {
   readonly workspaceRoot: string;
   readonly oracle: OracleModuleLike;
   readonly oraclePath: string;
+  readonly outGenDir?: string;
   readonly cliRuns?: number;
   readonly cliSeed?: number;
   readonly draft?: boolean;

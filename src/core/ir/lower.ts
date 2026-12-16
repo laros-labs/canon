@@ -1,6 +1,7 @@
 import type {
   ExampleDecl, Expr, GridDecl, InvariantDecl, Outcome, RuleDecl,
 } from '../ast.ts';
+import { compareCodePoints } from '../tokens.ts';
 import {
   resolveNamedTypeRef, resolveTypeExpr, type AreaEnv, type CallableEntry, type ProgramEnv,
 } from '../env.ts';
@@ -162,6 +163,13 @@ export function lowerArea(area: AreaEnv, program: ProgramEnv, sharedMono?: Progr
     drainMonoRules(monoState, program);
     rules.push(...(monoState.monoRulesByArea.get(area.areaName) ?? []));
   }
+  stateFields.sort((a, b) => compareCodePoints(a.name, b.name));
+  rules.sort((a, b) => compareCodePoints(a.name, b.name));
+  queries.sort((a, b) => compareCodePoints(a.name, b.name));
+  actions.sort((a, b) => compareCodePoints(a.name, b.name));
+  invariants.sort((a, b) => compareCodePoints(a.name, b.name));
+  laws.sort((a, b) => compareCodePoints(a.name, b.name));
+  examples.sort((a, b) => compareCodePoints(a.name, b.name) || a.span.start.offset - b.span.start.offset);
   const generatedTypes = [...(monoState.generatedByArea.get(area.areaName)?.values() ?? [])];
   return {
     areaName: area.areaName, file: area.file, localHandleKinds: getLocalHandleKinds(area),
@@ -228,7 +236,7 @@ export function lowerProgram(program: ProgramEnv): IrProgram {
   drainMonoRules(monoState, program);
   const finalOrder: IrArea[] = rawAreas.map((raw, i) => {
     const extraRules = monoState.monoRulesByArea.get(raw.areaName) ?? [];
-    const rules = extraRules.length > 0 ? [...raw.rules, ...extraRules] : raw.rules;
+    const rules = extraRules.length > 0 ? [...raw.rules, ...extraRules].sort((a, b) => compareCodePoints(a.name, b.name)) : raw.rules;
     const generatedTypes = [...(monoState.generatedByArea.get(raw.areaName)?.values() ?? [])];
     const done: IrArea = {
       ...raw, rules,

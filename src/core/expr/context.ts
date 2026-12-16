@@ -7,6 +7,7 @@ import type {
 import type { Diagnostic, DiagnosticCode, Span } from '../diagnostics.ts';
 import {
   addDiag,
+  fileForSpan,
   resolveTypeExpr,
   type AreaEnv,
   type ProgramEnv,
@@ -44,6 +45,7 @@ export type CheckContext = {
   readonly diags: Diagnostic[];
   readonly locals: Map<string, SemType>;
   readonly narrowedPaths: NarrowingMap;
+  readonly nonNoneOptionVars?: ReadonlySet<string>;
   readonly seenLabels: Set<string>;
   readonly mode: CheckMode;
   readonly hasStepQuantifier: boolean;
@@ -106,6 +108,10 @@ export function cloneContext(
   overrides?: Partial<Omit<CheckContext, 'area' | 'program' | 'diags' | 'seenLabels'>>,
 ): CheckContext {
   const selfType = overrides?.selfType ?? ctx.selfType;
+  const nonNoneOptionVars =
+    overrides !== undefined && 'nonNoneOptionVars' in overrides
+      ? overrides.nonNoneOptionVars
+      : ctx.nonNoneOptionVars;
   const onStateRead = overrides?.onStateRead ?? ctx.onStateRead;
   const onMatchExpr = overrides?.onMatchExpr ?? ctx.onMatchExpr;
   return {
@@ -120,6 +126,7 @@ export function cloneContext(
     hasExplicitStateParam: overrides?.hasExplicitStateParam ?? ctx.hasExplicitStateParam,
     inAtState: overrides?.inAtState ?? ctx.inAtState,
     inNext: overrides?.inNext ?? ctx.inNext,
+    ...(nonNoneOptionVars !== undefined ? { nonNoneOptionVars } : {}),
     ...(selfType !== undefined ? { selfType } : {}),
     ...(onStateRead !== undefined ? { onStateRead } : {}),
     ...(onMatchExpr !== undefined ? { onMatchExpr } : {}),
@@ -133,7 +140,7 @@ export function diag(
   message: string,
   severity: 'error' | 'warning' = 'error',
 ): void {
-  addDiag(ctx.diags, code, ctx.area.file, span, message, {
+  addDiag(ctx.diags, code, fileForSpan(ctx.area, span), span, message, {
     severity,
     area: ctx.area.areaName,
   });
@@ -171,6 +178,11 @@ export function bindLocal(
       name.span,
       `Duplicate local binding "${name.name}" in the same scope.`,
     );
+  }
+  if (ctx.nonNoneOptionVars?.has(name.name)) {
+    const nextNonNone = new Set(ctx.nonNoneOptionVars);
+    nextNonNone.delete(name.name);
+    (ctx as { nonNoneOptionVars?: ReadonlySet<string> }).nonNoneOptionVars = nextNonNone;
   }
   ctx.locals.set(name.name, type);
 }

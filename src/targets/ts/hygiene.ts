@@ -1,8 +1,9 @@
 import ts from 'typescript';
+import { collectCodegenOutputDirs } from '../../core/config-codegen.ts';
 import { makeDiagnostic, makeSpan, type Diagnostic } from '../../core/diagnostics.ts';
 import { collectBoundAdapterCandidatePaths, countLines } from '../../core/hygiene-canon.ts';
 import { attachCloneMembers } from '../../core/hygiene-ratchet.ts';
-import { matchesGlobPattern, toPosixPath } from '../../core/paths.ts';
+import { matchesFolderPrefix, matchesGlobPattern, toPosixPath } from '../../core/paths.ts';
 import { compareCodePoints } from '../../core/tokens.ts';
 import type {
   CodeSurfaceDelta,
@@ -10,6 +11,7 @@ import type {
   TargetCodeSurfaceContext,
 } from '../../core/target.ts';
 import { findNearTsClonePairs } from './ast-clones.ts';
+import { isGeneratedHygieneExempt, loadWorkspaceGeneratedLockMap } from './hygiene-lock.ts';
 import {
   extractFunctionSkeletons,
   findExactCloneGroups,
@@ -17,18 +19,17 @@ import {
   type FunctionSkeleton,
 } from './ast-skeleton.ts';
 
-/**
- * Checks configured `[hygiene]` file-size budgets (`max_code_lines`, `max_test_lines`),
- * emitting `W514` warnings on offending files.
- */
 export function analyzeTsHygiene(ctx: TargetAnalysisContext): readonly Diagnostic[] {
   const diags: Diagnostic[] = [];
   const { max_code_lines, max_test_lines, max_adapter_lines, test_patterns, min_clone_nodes, clone_allowlist } = ctx.config.hygiene;
   const adapterCandidates = collectBoundAdapterCandidatePaths(ctx.program, false);
+  const codegenDirs = collectCodegenOutputDirs(ctx.config);
+  const lockMap = loadWorkspaceGeneratedLockMap(ctx.workspaceRoot);
 
   if (max_code_lines !== undefined || max_test_lines !== undefined || max_adapter_lines !== undefined) {
     for (const file of ctx.files) {
       const normPath = toPosixPath(file.path);
+      if (isGeneratedHygieneExempt(normPath, file.content, ctx.config, codegenDirs, lockMap)) continue;
       const isAdapter = adapterCandidates.has(normPath);
       const isTest = test_patterns.some((pat) => matchesGlobPattern(normPath, pat));
       const limit = isAdapter && max_adapter_lines !== undefined ? max_adapter_lines : isTest ? max_test_lines : max_code_lines;
@@ -51,6 +52,7 @@ export function analyzeTsHygiene(ctx: TargetAnalysisContext): readonly Diagnosti
     for (const file of ctx.files) {
       if (!/\.(ts|tsx|mts|cts)$/.test(file.path)) continue;
       const normPath = toPosixPath(file.path);
+      if (isGeneratedHygieneExempt(normPath, file.content, ctx.config, codegenDirs, lockMap)) continue;
       const isAdapter = adapterCandidates.has(normPath);
       if (!isAdapter && test_patterns.some((pat) => matchesGlobPattern(normPath, pat))) continue;
       skeletons.push(...extractFunctionSkeletons(normPath, file.content, min_clone_nodes));
@@ -280,6 +282,8 @@ export function analyzeTsCodeSurface(ctx: TargetCodeSurfaceContext): CodeSurface
   const warnings: string[] = [];
 
   const testPatterns = ctx.config.hygiene.test_patterns;
+  const codegenDirs = collectCodegenOutputDirs(ctx.config);
+  const lockMap = ctx.workspaceRoot !== undefined ? loadWorkspaceGeneratedLockMap(ctx.workspaceRoot) : null;
   const isNonTestTs = (p: string): boolean => {
     const norm = toPosixPath(p);
     return /\.(ts|tsx|mts|cts)$/.test(norm) && !testPatterns.some((pat) => matchesGlobPattern(norm, pat));
@@ -291,6 +295,7 @@ export function analyzeTsCodeSurface(ctx: TargetCodeSurfaceContext): CodeSurface
     if (!/\.(ts|tsx|mts|cts)$/.test(changed.path)) continue;
     const head = changed.headContent;
     if (head === undefined) continue;
+    if (isGeneratedHygieneExempt(toPosixPath(changed.path), head, ctx.config, codegenDirs, lockMap)) continue;
     const base = changed.baseContent ?? '';
 
     const basePath = changed.previousPath ?? changed.path;

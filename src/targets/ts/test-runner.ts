@@ -1,3 +1,4 @@
+import { dirname } from 'node:path';
 import * as fc from 'fast-check';
 import { AdapterDiagnosticError, HandleTable } from '../../core/adapter.ts';
 import {
@@ -11,16 +12,22 @@ import {
   type QueryCallLike,
 } from '../../core/adapter-step.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
+import { fileForSpan } from '../../core/env.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
+import type { CanonicalTrace, CanonicalTraceStep } from '../../core/runtime/witness-replay.ts';
+import { buildFailureCanonicalTrace, formatWitnessReplayHint, makeActionTraceStep, makeQueryTraceStep, serializeOracleValueForTrace } from '../../core/runtime/witness-trace.ts';
+import { compareCodePoints } from '../../core/tokens.ts';
 import type { AreaRunnerContext, LoadedBoundAdapter, SuiteRunSummary } from './runner-types.ts';
 import { buildAdaptiveCandidateBatchArb, collectAreaExampleSeeds, pickFirstEnabledCall } from './example-seeds.ts';
-import { resolveEffectiveSeed } from './runner-utils.ts';
+import { resolveEffectiveSeed, writeFailureWitnessFile } from './runner-utils.ts';
 
 interface ModelState {
   state: OracleStateLike;
   mem: readonly boolean[];
   readonly handles: HandleTable;
   readonly trace: string[];
+  readonly steps: CanonicalTraceStep[];
+  pendingStep?: CanonicalTraceStep;
   stepsExecuted: number;
   queriesExecuted: number;
 }
@@ -72,6 +79,7 @@ export async function runAdapterModelTests(
   const worldArb = oracle.arbValidWorld() as fc.Arbitrary<OracleStateLike>;
   const hasLiveQueries = irArea.queries.length > 0 && typeof adapter.query === 'function' && oracle.arbQueryCall !== undefined && oracle.runQuery !== undefined;
   let lastDiagnostic: AdapterDiagnosticError | null = null;
+  let lastFailureTrace: CanonicalTrace | null = null;
   let lastCrash: string | null = null;
   let testsRun = 0;
   let actionsRun = 0;
@@ -83,11 +91,13 @@ export async function runAdapterModelTests(
     handles: HandleTable,
     qCand: QueryCallLike,
     hint: string,
+    setPendingQuery?: (step: CanonicalTraceStep | undefined) => void,
   ): Promise<void> => {
     if (typeof adapter.query !== 'function' || oracle.runQuery === undefined) return;
     const effQuery = resolveQueryCallForState(qCand, state, area, program, oracle.canonEq);
     if (!oracle.canRunQuery?.(state, effQuery)) return;
     const expectedQ = oracle.runQuery(state, effQuery);
+    setPendingQuery?.(makeQueryTraceStep(effQuery));
     queriesRun++;
     const actualQ = await adapter.query(driver, effQuery, handles.asQueryHandles());
     if (!oracle.canonEq(actualQ, expectedQ)) {
@@ -96,20 +106,20 @@ export async function runAdapterModelTests(
         `Adapter "${adapter.name}" query "${effQuery.query}" mismatch: expected ${oracle.serializeCanonJson(expectedQ)}, got ${oracle.serializeCanonJson(actualQ)}. ${hint}`,
       );
     }
+    setPendingQuery?.(undefined);
   };
 
   try {
     if (!hasRunnableActions) {
       const readOnlyArb: fc.Arbitrary<readonly [OracleStateLike, readonly QueryCallLike[]]> = hasLiveQueries
-        ? worldArb.chain((w) =>
-            fc.tuple(
-              fc.constant(w),
-              fc.array(oracle.arbQueryCall!(buildFullPoolTemplateState(w, maxSteps)) as fc.Arbitrary<QueryCallLike>, {
-                minLength: 1,
-                maxLength: Math.max(1, Math.min(maxSteps, 6)),
-              }),
-            ),
-          )
+        ? worldArb.chain((w) => {
+            try {
+              const qArb = oracle.arbQueryCall!(buildFullPoolTemplateState(w, maxSteps)) as fc.Arbitrary<QueryCallLike>;
+              return fc.tuple(fc.constant(w), fc.array(qArb, { minLength: 1, maxLength: Math.max(1, Math.min(maxSteps, 6)) }));
+            } catch {
+              return fc.tuple(fc.constant(w), fc.constant([] as readonly QueryCallLike[]));
+            }
+          })
         : worldArb.map((w) => [w, [] as readonly QueryCallLike[]] as const);
       await fc.assert(
         fc.asyncProperty(readOnlyArb, async ([world, qCalls]) => {
@@ -117,6 +127,7 @@ export async function runAdapterModelTests(
           const handles = new HandleTable();
           let driver: unknown;
           let active = false;
+          let pendingQueryStep: CanonicalTraceStep | undefined;
           try {
             driver = await adapter.init(world.atoms, handles.createInitHandles(world), world.imported);
             active = true;
@@ -131,11 +142,18 @@ export async function runAdapterModelTests(
               );
             }
             for (const qCand of qCalls) {
-              await runLiveQueryProbe(driver, world, handles, qCand, 'Read-only query probe');
+              await runLiveQueryProbe(driver, world, handles, qCand, 'Read-only query probe', (s) => { pendingQueryStep = s; });
             }
           } catch (err) {
-            if (err instanceof AdapterDiagnosticError) lastDiagnostic = err;
-            else lastCrash = err instanceof Error ? err.message : String(err);
+            if (err instanceof AdapterDiagnosticError) {
+              lastDiagnostic = err;
+              lastFailureTrace = buildFailureCanonicalTrace({
+                areaName: area.areaName,
+                world,
+                oracle,
+                steps: pendingQueryStep !== undefined ? [pendingQueryStep] : [],
+              });
+            } else lastCrash = err instanceof Error ? err.message : String(err);
             throw err;
           } finally {
             if (active && adapter.teardown !== undefined) await adapter.teardown(driver);
@@ -146,12 +164,14 @@ export async function runAdapterModelTests(
     } else {
       const runnableActions = irArea.actions
         .map((a) => a.name)
-        .filter((name) => allowEnv || !(oracle.ACTION_META[name]?.isEnv ?? false));
+        .filter((name) => allowEnv || !(oracle.ACTION_META[name]?.isEnv ?? false))
+        .sort(compareCodePoints);
       const { prefixes: examplePrefixes } = collectAreaExampleSeeds(area, program, oracle, allowEnv);
       const executeSingleStep = async (m: ModelState, r: RealState, effCall: ActionCallLike): Promise<void> => {
         const stepText = `${effCall.action}(${oracle.serializeCanonJson(effCall.args)})`;
         const nextTrace = [...m.trace, stepText];
         const traceHint = `Trace: ${nextTrace.join(' -> ')}`;
+        m.pendingStep = makeActionTraceStep(effCall);
         actionsRun++;
         const stepRes = await executeVerifiedAdapterStep({
           oracle,
@@ -162,6 +182,8 @@ export async function runAdapterModelTests(
           call: effCall,
           traceHint,
         });
+        m.pendingStep = undefined;
+        m.steps.push(makeActionTraceStep(effCall, stepRes.witnesses));
         const nextMem = oracle.advanceLawMemory(m.mem, stepRes.nextState);
         const fail = oracle.checkStepLaws(m.state, effCall, stepRes.nextState, stepRes.outcome, nextMem, {
           hits,
@@ -190,14 +212,16 @@ export async function runAdapterModelTests(
         } catch {
           fallbackActionArb = null;
         }
-        if (fallbackActionArb === null) {
+        const batchArb = fallbackActionArb !== null
+          ? buildAdaptiveCandidateBatchArb(oracle, template, runnableActions, fallbackActionArb)
+          : null;
+        if (batchArb === null) {
           return fc.tuple(
             fc.constant(world),
             fc.constant([] as fc.AsyncCommand<ModelState, RealState>[]),
             fc.constant(undefined as readonly ActionCallLike[] | undefined),
           );
         }
-        const batchArb = buildAdaptiveCandidateBatchArb(oracle, template, runnableActions, fallbackActionArb);
 
         let rawQueryArb: fc.Arbitrary<QueryCallLike> | null = null;
         if (hasLiveQueries) {
@@ -229,7 +253,7 @@ export async function runAdapterModelTests(
                 m.stepsExecuted++;
                 await executeSingleStep(m, r, effCall);
                 if (probeQuery !== undefined) {
-                  await runLiveQueryProbe(r.driver, m.state, m.handles, probeQuery, `Trace: ${m.trace.join(' -> ')}`);
+                  await runLiveQueryProbe(r.driver, m.state, m.handles, probeQuery, `Trace: ${m.trace.join(' -> ')}`, (s) => { m.pendingStep = s; });
                 }
               },
               toString: () => chosenLabel,
@@ -242,7 +266,7 @@ export async function runAdapterModelTests(
             check: (m: Readonly<ModelState>): boolean => m.queriesExecuted < Math.max(2, maxSteps),
             run: async (m: ModelState, r: RealState): Promise<void> => {
               m.queriesExecuted++;
-              await runLiveQueryProbe(r.driver, m.state, m.handles, qCand, `Trace: ${m.trace.join(' -> ') || '(init)'}`);
+              await runLiveQueryProbe(r.driver, m.state, m.handles, qCand, `Trace: ${m.trace.join(' -> ') || '(init)'}`, (s) => { m.pendingStep = s; });
             },
             toString: () => `query:${qCand.query}`,
           }));
@@ -262,7 +286,7 @@ export async function runAdapterModelTests(
       await fc.assert(
         fc.asyncProperty(scenarioArb, async ([world, cmds, prefixCalls]) => {
           testsRun++;
-          const activeRef: { driver: unknown; active: boolean } = { driver: undefined, active: false };
+          const activeRef: { driver: unknown; active: boolean; model?: ModelState } = { driver: undefined, active: false };
           try {
             const prefixCmds: fc.AsyncCommand<ModelState, RealState>[] = (prefixCalls ?? []).map((rawCall) => ({
               check: (m) => oracle.canRunAction(m.state, resolveActionCallForState(rawCall, m.state, area, program, oracle.canonEq)),
@@ -288,11 +312,25 @@ export async function runAdapterModelTests(
                   { law: initFail.law, ...(initFail.label !== null ? { label: initFail.label } : {}) },
                 );
               }
-              return { model: { state: world, mem: mem0, handles, trace: [], stepsExecuted: 0, queriesExecuted: 0 }, real: { driver } };
+              const model: ModelState = { state: world, mem: mem0, handles, trace: [], steps: [], stepsExecuted: 0, queriesExecuted: 0 };
+              activeRef.model = model;
+              return { model, real: { driver } };
             }, allCmds);
           } catch (err) {
-            if (err instanceof AdapterDiagnosticError) lastDiagnostic = err;
-            else lastCrash = err instanceof Error ? err.message : String(err);
+            if (err instanceof AdapterDiagnosticError) {
+              lastDiagnostic = err;
+              const m = activeRef.model;
+              const pending = m?.pendingStep !== undefined
+                ? {
+                    ...m.pendingStep,
+                    ...(err.witness !== undefined && m.pendingStep.witnesses === undefined
+                      ? { witnesses: serializeOracleValueForTrace(err.witness) as Readonly<Record<string, unknown>> }
+                      : {}),
+                  }
+                : undefined;
+              const steps = m !== undefined ? [...m.steps, ...(pending !== undefined ? [pending] : [])] : [];
+              lastFailureTrace = buildFailureCanonicalTrace({ areaName: area.areaName, world, oracle, steps });
+            } else lastCrash = err instanceof Error ? err.message : String(err);
             throw err;
           } finally {
             if (activeRef.active && adapter.teardown !== undefined) {
@@ -306,10 +344,23 @@ export async function runAdapterModelTests(
   } catch (err) {
     if (lastDiagnostic !== null) {
       const diagErr = lastDiagnostic as AdapterDiagnosticError;
+      const lawSpan = diagErr.law !== undefined ? irArea.laws.find((l) => l.name === diagErr.law)?.span : undefined;
+      const diagSpan = lawSpan ?? bound.endpoint.span;
+      let hint = diagErr.hint;
+      if (lastFailureTrace !== null) {
+        const relWitness = writeFailureWitnessFile({
+          outGenDir: ctx.outGenDir ?? dirname(ctx.oraclePath),
+          workspaceRoot: ctx.workspaceRoot,
+          areaName: area.areaName,
+          adapterName: adapter.name,
+          trace: lastFailureTrace,
+        });
+        if (relWitness !== null) hint = formatWitnessReplayHint(hint, relWitness, area.areaName, adapter.name);
+      }
       diags.push(
-        makeDiagnostic(diagErr.code, area.file, bound.endpoint.span, diagErr.message, {
+        makeDiagnostic(diagErr.code, fileForSpan(area, diagSpan), diagSpan, diagErr.message, {
           area: area.areaName,
-          ...(diagErr.hint !== undefined ? { hint: diagErr.hint } : {}),
+          ...(hint !== undefined ? { hint } : {}),
         }),
       );
     } else if (lastCrash !== null) {
@@ -328,11 +379,12 @@ export async function runAdapterModelTests(
         const lawAst = area.spec.decls.find(
           (d) => d.kind === 'LawDecl' && d.name.name === condLaw.name,
         );
+        const lawSpan = lawAst?.span ?? area.header.span;
         diags.push(
           makeDiagnostic(
             'W406',
-            area.file,
-            lawAst?.span ?? area.header.span,
+            fileForSpan(area, lawSpan),
+            lawSpan,
             `Conditional law "${condLaw.name}" had 0 antecedent hits during ${numRuns} runs on adapter "${adapter.name}" (vacuous check).`,
             { area: area.areaName, severity: 'warning' },
           ),

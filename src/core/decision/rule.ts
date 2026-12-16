@@ -1,6 +1,6 @@
 import type { Expr, RuleDecl } from '../ast.ts';
 import type { Diagnostic } from '../diagnostics.ts';
-import { addDiag, type AreaEnv, type ProgramEnv } from '../env.ts';
+import { addDiag, fileForSpan, type AreaEnv, type ProgramEnv } from '../env.ts';
 import {
   enumerateFiniteValues,
   evalPureExpr,
@@ -38,7 +38,7 @@ function evalRuleCondition(
       addDiag(
         diags,
         'E306',
-        area.file,
+        fileForSpan(area, expr.span),
         expr.span,
         `Cannot statically decide rule "${ruleName}" on ${formatTupleWitness(paramNames, tuple)}: ${e.message}`,
         { area: area.areaName },
@@ -60,7 +60,8 @@ export function checkRuleDecision(
   diags: Diagnostic[],
 ): void {
   if (decl.body.kind !== 'cases') return;
-  if (hasPriorErrorInSpan(decl.span, area.file, existingDiags)) return;
+  const declFile = fileForSpan(area, decl.span);
+  if (hasPriorErrorInSpan(decl.span, declFile, existingDiags)) return;
 
   const entry = area.callables.get(decl.name.name);
   if (entry === undefined || entry.kind !== 'rule') return;
@@ -71,7 +72,7 @@ export function checkRuleDecision(
       addDiag(
         diags,
         'E306',
-        area.file,
+        declFile,
         decl.name.span,
         `StateReader rule "${decl.name.name}" cannot be finitely enumerated and must use "by priority" with an "otherwise" fallback.`,
         { area: area.areaName },
@@ -105,7 +106,7 @@ export function checkRuleDecision(
       addDiag(
         diags,
         'E306',
-        area.file,
+        declFile,
         decl.name.span,
         `Rule "${decl.name.name}" has a non-finite or unbounded parameter domain and must use "by priority" with an "otherwise" fallback.`,
         { area: area.areaName },
@@ -220,7 +221,7 @@ export function checkRuleDecision(
     addDiag(
       diags,
       'E302',
-      area.file,
+      declFile,
       decl.name.span,
       `Rule "${decl.name.name}" does not cover all domain combinations; missing: ${missing}.`,
       { area: area.areaName },
@@ -230,7 +231,7 @@ export function checkRuleDecision(
   emitGroupedOverlapDiagnostics({
     groups: groupOverlapWitnesses(overlapWitnesses.values()),
     diags,
-    file: area.file,
+    file: declFile,
     areaName: area.areaName,
     spanForIndex: (idx) => body.whens[idx]!.span,
     pluralNoun: 'clauses',
@@ -245,7 +246,7 @@ export function checkRuleDecision(
       addDiag(
         diags,
         'E304',
-        area.file,
+        declFile,
         body.skips[i]!.span,
         `Dead "skip when" clause in rule "${decl.name.name}": condition matches no non-skipped input.`,
         { area: area.areaName },
@@ -258,7 +259,7 @@ export function checkRuleDecision(
       addDiag(
         diags,
         'E304',
-        area.file,
+        declFile,
         body.whens[wIdx]!.span,
         `Dead "when" clause ${wIdx + 1} in rule "${decl.name.name}": reachable inputs are already handled or excluded.`,
         { area: area.areaName },
@@ -270,7 +271,7 @@ export function checkRuleDecision(
     addDiag(
       diags,
       'E304',
-      area.file,
+      declFile,
       body.otherwise.span,
       `Dead "otherwise" clause in rule "${decl.name.name}": earlier "when" clauses already cover all remaining inputs.`,
       { area: area.areaName },

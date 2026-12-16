@@ -2,6 +2,7 @@ import { checkProgram } from './checker.ts';
 import type { CanonConfig } from './config.ts';
 import { formatDiagnosticsHuman, type Diagnostic } from './diagnostics.ts';
 import type { CheckedFileInput, ProgramEnv } from './env.ts';
+import { isOutsideWorkspacePath } from './hook-blind.ts';
 import { findBashProtectedWriteTarget } from './hook-rules.ts';
 import { parse } from './parser.ts';
 import { toPosixPath } from './paths.ts';
@@ -53,7 +54,7 @@ export function isActiveTaskProtectedSelfPath(pathStr: string, workspaceRoot?: s
   const rel = normalizeRelativeToRoot(pathStr, workspaceRoot, canonicalize).toLowerCase();
   const base = rel.split('/').pop() ?? rel;
   if (ratchetFile !== undefined && rel === normalizeRelativeToRoot(ratchetFile, workspaceRoot, canonicalize).toLowerCase()) return true;
-  return isTaskContractSelfPath(rel, taskFile) || base === 'canon.toml' || rel.endsWith('.known.json') || rel.endsWith('.ratchet.json') || base === 'hygiene-ratchet.json';
+  return isTaskContractSelfPath(rel, taskFile) || base === 'canon.toml' || rel === 'canon.lock.json' || rel.endsWith('.known.json') || rel.endsWith('.ratchet.json') || base === 'hygiene-ratchet.json';
 }
 
 function applySingleReplacement(
@@ -166,7 +167,7 @@ function parseAndCheckSpecSet(
   return { diagnostics: diags, program: checked.program };
 }
 
-function getOrBuildHeadProgram(ctx: TaskHookContext): ProgramEnv {
+export function getOrBuildHeadProgram(ctx: TaskHookContext): ProgramEnv {
   if (ctx.headProgram !== undefined) return ctx.headProgram;
   return parseAndCheckSpecSet(ctx.headSpecFiles, ctx.contract?.verify.draft === true).program;
 }
@@ -231,6 +232,14 @@ export function evaluateTaskEditTool(
     if (isSelfProtected(rawPath) && taskUnlocked) continue;
     const relPath = normalizeRelativeToRoot(rawPath, options.workspaceRoot, options.canonicalizePath);
     if (options.isProtectedSpec(rawPath)) {
+      if (ctx.contract.phase === 'code') {
+        return {
+          allow: false,
+          code: 'TASK_SCOPE_VIOLATION',
+          targetPath: rawPath,
+          reason: `Specs are frozen in "phase: code" (after canon task lock-spec): cannot modify "${relPath}".`,
+        };
+      }
       const existing = ctx.headSpecFiles.find((f) => toPosixPath(f.path) === relPath);
       const sim = simulatePatchForFile(inputObj, existing?.content);
       if (!sim.ok) {
@@ -268,6 +277,7 @@ export function evaluateTaskEditTool(
         };
       }
     } else {
+      if (isOutsideWorkspacePath(rawPath, options.workspaceRoot, options.canonicalizePath)) continue;
       const codeDiags = verifyTaskCodeScope(ctx.contract, [relPath], headProgram, ctx.config, ctx.taskFile);
       if (codeDiags.length > 0) {
         return {
@@ -340,7 +350,10 @@ export function evaluateTaskBashTool(
       allow: false,
       code: 'TASK_SCOPE_VIOLATION',
       targetPath: specHit,
-      reason: `Blocked mutating shell command targeting spec path "${specHit}" under active task contract. Use Edit/Write so Canon can verify the symbol diff in memory.`,
+      reason:
+        ctx.contract.phase === 'code'
+          ? `Specs are frozen in "phase: code" (after canon task lock-spec): cannot modify "${specHit}".`
+          : `Blocked mutating shell command targeting spec path "${specHit}" under active task contract. Use Edit/Write so Canon can verify the symbol diff in memory.`,
     };
   }
 
@@ -358,6 +371,7 @@ export function evaluateTaskBashTool(
   };
   const isOutsideCodeScope = (raw: string): boolean => {
     if (isNonFileTarget(raw)) return false;
+    if (isOutsideWorkspacePath(raw, options.workspaceRoot, options.canonicalizePath)) return false;
     const rel = normalizeRelativeToRoot(raw, options.workspaceRoot, options.canonicalizePath);
     if (isSelfProtected(rel) && taskUnlocked) return false;
     return verifyTaskCodeScope(ctx.contract!, [rel], headProgram, ctx.config, ctx.taskFile).length > 0;

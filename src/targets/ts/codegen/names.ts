@@ -25,7 +25,7 @@ export const RESERVED_EXPORT_NAMES = new Set([
   'canonEq', 'canonSort', 'canonSortEntries', 'serializeCanonJson', 'AreaOracleState', 'ProjectedAreaState',
   'ActionCall', 'ActionOutcome', 'StepResult', 'ActionRunResult', 'QueryCall', 'QueryOutcome', 'canRunQuery', 'runQuery', 'arbQueryCall', 'ConditionalLawInfo', 'CONDITIONAL_LAWS', 'LawFailure', 'createInitialState', 'canRunAction', 'stepAction',
   'initLawMemory', 'advanceLawMemory', 'checkInitialLaws', 'checkStepLaws', 'diagnoseLaw', 'arbitraries',
-  'arbActionCall', 'EvalCtx', 'CANON_OPTION_BRAND', 'CANON_RESULT_BRAND', 'HANDLE_RE', 'statesEqual', 'checkRefinement', 'divInt',
+  'arbActionCall', 'arbActionByName', 'canSampleAction', 'EvalCtx', 'CANON_OPTION_BRAND', 'CANON_RESULT_BRAND', 'HANDLE_RE', 'statesEqual', 'checkRefinement', 'divInt',
   'modInt', 'mapGet', 'mapGetOpt', 'mapPut', 'mapRemove', 'setUnion', 'setInter', 'setDiff', 'setSubset',
   'setStrictSubset', 'setSuperset', 'setStrictSuperset', 'minVal', 'maxVal', 'minOf', 'maxOf', 'canonClosure', 'canonTerminal', 'canonTerminalOpt', 'fc', 'eval',
   'arguments', 'Record', 'Readonly', 'Partial', 'Required', 'Pick', 'Omit', 'Map', 'Set', 'ReadonlyArray',

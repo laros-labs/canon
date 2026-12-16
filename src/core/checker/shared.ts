@@ -3,7 +3,10 @@ import type { Span } from '../diagnostics.ts';
 import { checkAreaImportAllowed, lookupType } from '../env.ts';
 import {
   checkExpr,
+  cloneContext,
   diag,
+  extractNonNoneVarNames,
+  narrowCondition,
   synthExpr,
   type CheckContext,
 } from '../expr.ts';
@@ -64,8 +67,21 @@ export function checkCreateExprType(
       );
     }
   }
+  let fieldCtx = options?.when !== undefined ? narrowCondition(options.when, ctx).thenCtx : ctx;
   if (options?.when !== undefined) {
     checkExpr(options.when, { kind: 'bool' }, ctx);
+    const nonNoneSet = new Set(fieldCtx.nonNoneOptionVars ?? []);
+    let added = false;
+    for (const varName of extractNonNoneVarNames(options.when)) {
+      const curT = fieldCtx.locals.get(varName);
+      if (curT !== undefined && unwrapType(curT).kind === 'option' && !nonNoneSet.has(varName)) {
+        nonNoneSet.add(varName);
+        added = true;
+      }
+    }
+    if (added) {
+      fieldCtx = cloneContext(fieldCtx, { nonNoneOptionVars: nonNoneSet });
+    }
   }
   const seen = new Set<string>();
   for (const f of fields) {
@@ -77,9 +93,9 @@ export function checkCreateExprType(
     const fInfo = semEntity.fields.get(f.name.name);
     if (fInfo === undefined) {
       diag(ctx, 'E221', f.name.span, `Unknown field "${f.name.name}" on entity "${tEntry.name}".`);
-      synthExpr(f.value, ctx);
+      synthExpr(f.value, fieldCtx);
     } else {
-      checkExpr(f.value, fInfo.type, ctx);
+      checkExpr(f.value, fInfo.type, fieldCtx);
     }
   }
   for (const reqField of semEntity.fields.keys()) {

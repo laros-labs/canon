@@ -168,6 +168,11 @@ export function evalIrBuiltin(
       if (opt.kind !== 'option') throw new EvalAbortError('unwrap_or expects Option.');
       return opt.value !== null ? opt.value : ev(args[1]!);
     }
+    case '__unwrap_some': {
+      const opt = ev(args[0]!);
+      if (opt.kind !== 'option' || opt.value === null) throw new EvalAbortError('__unwrap_some expects non-none Option.');
+      return opt.value;
+    }
     case 'map_empty':
       return makeCanonMap([]);
     default: {

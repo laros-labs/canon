@@ -10,6 +10,8 @@ import {
   type AllowSpecItem,
   type TaskContractFile,
   type TaskMode,
+  type TaskPhase,
+  type TaskSymbolRef,
 } from '../core/index.ts';
 import { formatCliUsageError, hasHelpFlag, parseCliWithNodeUtil, subcommandUsage } from './args.ts';
 import { discoverCanonFiles, resolveCliWorkspaceConfig, resolveGitTopLevel, runGit } from './workspace.ts';
@@ -99,10 +101,16 @@ function collectFlagItems(raw: unknown): string[] {
 function parseScopeOverrides(
   allowSpecRaw: string[],
   allowCodeRaw: string[],
+  allowWeakenRaw: string[],
 ):
-  | { readonly ok: true; readonly allowSpec?: readonly AllowSpecItem[]; readonly allowCode?: readonly AllowCodeItem[] }
+  | {
+      readonly ok: true;
+      readonly allowSpec?: readonly AllowSpecItem[];
+      readonly allowCode?: readonly AllowCodeItem[];
+      readonly allowWeaken?: readonly TaskSymbolRef[];
+    }
   | { readonly ok: false; readonly message: string } {
-  if (allowSpecRaw.length === 0 && allowCodeRaw.length === 0) return { ok: true };
+  if (allowSpecRaw.length === 0 && allowCodeRaw.length === 0 && allowWeakenRaw.length === 0) return { ok: true };
   const quotedCode = allowCodeRaw.map((item) =>
     item.startsWith('owns(') || item.startsWith('"') ? item : JSON.stringify(item),
   );
@@ -112,6 +120,7 @@ task feature "init" {
     ${allowSpecRaw.length > 0 ? `allow_spec: [${allowSpecRaw.join(', ')}]` : ''}
     ${quotedCode.length > 0 ? `allow_code: [${quotedCode.join(', ')}]` : ''}
   }
+  ${allowWeakenRaw.length > 0 ? `expect_diff {\n    allow_weaken: [${allowWeakenRaw.join(', ')}]\n  }` : ''}
 }
 `;
   const parsed = parseTaskContract(snippet, 'canon task init');
@@ -125,6 +134,7 @@ task feature "init" {
     ok: true,
     ...(allowSpecRaw.length > 0 ? { allowSpec: parsed.ast.scope.allowSpec } : {}),
     ...(quotedCode.length > 0 ? { allowCode: parsed.ast.scope.allowCode } : {}),
+    ...(allowWeakenRaw.length > 0 ? { allowWeaken: parsed.ast.expectDiff.allowWeaken } : {}),
   };
 }
 
@@ -149,6 +159,9 @@ export function runTaskInit(args: readonly string[]): number {
     area: { type: 'string', multiple: true },
     'allow-spec': { type: 'string', multiple: true },
     'allow-code': { type: 'string', multiple: true },
+    'allow-weaken': { type: 'string', multiple: true },
+    phase: { type: 'string' },
+    'blind-spec-reads': { type: 'boolean' },
     concurrency: { type: 'boolean' },
     draft: { type: 'boolean' },
     force: { type: 'boolean' },
@@ -165,6 +178,24 @@ export function runTaskInit(args: readonly string[]): number {
     return 2;
   }
   const mode: TaskMode = rawMode;
+  const rawPhase = typeof parsed.values.phase === 'string' ? parsed.values.phase.trim() : undefined;
+  let phase: TaskPhase | undefined;
+  if (rawPhase !== undefined) {
+    if (rawPhase !== 'spec' && rawPhase !== 'code') {
+      console.error(formatCliUsageError('task init', `invalid --phase "${rawPhase}"; expected spec or code`));
+      return 2;
+    }
+    if (mode !== 'feature') {
+      console.error(formatCliUsageError('task init', `"--phase ${rawPhase}" is only supported for feature tasks`));
+      return 2;
+    }
+    phase = rawPhase;
+  }
+  const blindSpecReads = parsed.values['blind-spec-reads'] === true;
+  if (blindSpecReads && phase !== 'spec') {
+    console.error(formatCliUsageError('task init', '"--blind-spec-reads" requires "--phase spec"'));
+    return 2;
+  }
 
   const titlePositionalIdx = typeof parsed.values.mode === 'string' ? 0 : 1;
   const title =
@@ -182,7 +213,8 @@ export function runTaskInit(args: readonly string[]): number {
   const requestedAreas = collectFlagItems(parsed.values.area);
   const allowSpecRaw = collectFlagItems(parsed.values['allow-spec']);
   const allowCodeRaw = collectFlagItems(parsed.values['allow-code']);
-  const scopeOverrides = parseScopeOverrides(allowSpecRaw, allowCodeRaw);
+  const allowWeakenRaw = collectFlagItems(parsed.values['allow-weaken']);
+  const scopeOverrides = parseScopeOverrides(allowSpecRaw, allowCodeRaw, allowWeakenRaw);
   if (!scopeOverrides.ok) {
     console.error(formatCliUsageError('task init', scopeOverrides.message));
     return 2;
@@ -221,6 +253,8 @@ export function runTaskInit(args: readonly string[]): number {
   const contract: TaskContractFile = {
     version: { major: '0', minor: '8', span },
     mode,
+    ...(phase !== undefined ? { phase } : {}),
+    ...(blindSpecReads ? { blindSpecReads: true } : {}),
     title,
     base,
     scope: {
@@ -241,7 +275,7 @@ export function runTaskInit(args: readonly string[]): number {
       preserveExamples: true,
       noWildcardAbsorptions: true,
       forbidReimplementation: true,
-      allowWeaken: [],
+      allowWeaken: scopeOverrides.allowWeaken ?? [],
     },
     verify: {
       areas,

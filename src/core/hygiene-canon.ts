@@ -1,7 +1,7 @@
 import { findNearClonePairsIndexed, groupExactClones } from './clone-groups.ts';
 import type { CanonConfig } from './config.ts';
 import { makeDiagnostic, makeSpan, type Diagnostic } from './diagnostics.ts';
-import type { ProgramEnv } from './env.ts';
+import { fileForSpan, type ProgramEnv } from './env.ts';
 import { getOrLowerArea } from './ir/lower.ts';
 import { extractAreaIrSkeletons, type CanonDeclSkeleton } from './ir/skeleton.ts';
 import { toPosixPath } from './paths.ts';
@@ -93,20 +93,22 @@ export function analyzeCanonSpecHygiene(
 
   if (max_spec_lines !== undefined) {
     for (const area of program.areaOrder) {
-      const raw = contents.get(area.file);
-      if (raw === undefined) continue;
-      const lines = countLines(raw);
-      if (lines > max_spec_lines) {
-        const span = makeSpan({ line: max_spec_lines + 1, col: 1, offset: 0 }, { line: lines, col: 1, offset: raw.length });
-        diags.push(
-          makeDiagnostic(
-            'W514',
-            area.file,
-            span,
-            `Spec file "${area.file}" has ${lines} lines (limit ${max_spec_lines}).`,
-            { severity: 'warning', area: area.areaName },
-          ),
-        );
+      for (const specFile of area.files) {
+        const raw = contents.get(specFile);
+        if (raw === undefined) continue;
+        const lines = countLines(raw);
+        if (lines > max_spec_lines) {
+          const span = makeSpan({ line: max_spec_lines + 1, col: 1, offset: 0 }, { line: lines, col: 1, offset: raw.length });
+          diags.push(
+            makeDiagnostic(
+              'W514',
+              specFile,
+              span,
+              `Spec file "${specFile}" has ${lines} lines (limit ${max_spec_lines}).`,
+              { severity: 'warning', area: area.areaName },
+            ),
+          );
+        }
       }
     }
   }
@@ -117,7 +119,7 @@ export function analyzeCanonSpecHygiene(
     const skeletons: CanonDeclSkeleton[] = [];
     for (const area of program.areaOrder) {
       const irArea = getOrLowerArea(area, program);
-      skeletons.push(...extractAreaIrSkeletons(area.file, irArea));
+      skeletons.push(...extractAreaIrSkeletons((span) => fileForSpan(area, span), irArea));
     }
     const allowSet = new Set(clone_allowlist ?? []);
     const exactGroups = groupExactClones(skeletons, canonMinNodes, allowSet);

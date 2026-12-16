@@ -1,17 +1,12 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import {
   analyzeCanonSpecHygiene,
-  applyHygieneRatchet,
-  buildRatchetBaselineFromDiagnostics,
   CanonConfigError,
   checkProgram,
   collectCitedDecisions,
   formatDiagnosticsJson,
   parse,
-  parseHygieneRatchetJson,
   resolveWorkspaceTargets,
-  serializeHygieneRatchetJson,
   type CanonConfig,
   type CanonTargetPlugin,
   type CheckedFileInput,
@@ -27,14 +22,19 @@ import {
   resolveExplicitDiskPath,
   subcommandUsage,
 } from './args.ts';
+import {
+  computeTargetBoundariesCacheKey, computeTargetHygieneCacheKey,
+  loadCheckCache, runCachedTargetStep, saveCheckCache, type CheckCacheStore,
+} from './check-cache.ts';
+import {
+  formatCheckProfileReport, handleCheckRatchet,
+  resolveCheckJobCount, runParallelAreaRuntimeChecks,
+} from './check-parallel.ts';
 import { runGovernanceVerify } from './governance.ts';
 import { parseTargetListFlag } from './target-select.ts';
 import { expandExplicitSpecsWithWorkspaceDeps, type ParsedSpecEntry } from './test-selection.ts';
 import {
-  collectWorkspaceTargetFiles,
-  discoverCanonFiles,
-  isPythonTargetId,
-  resolveCliWorkspaceConfig,
+  collectWorkspaceTargetFiles, discoverCanonFiles, isPythonTargetId, resolveCliWorkspaceConfig,
 } from './workspace.ts';
 
 export function hasTargetBindingsOrOwnership(program: ProgramEnv): boolean {
@@ -83,8 +83,12 @@ export async function runTargetAnalysisChecks(params: {
   readonly workspaceRoot: string;
   readonly contents?: Map<string, string>;
   readonly targets?: readonly string[];
-}): Promise<{ readonly ok: true; readonly diagnostics: readonly Diagnostic[] } | { readonly ok: false; readonly error: string }> {
-  const { hasConfigFile, program, config, workspaceRoot, contents, targets } = params;
+  readonly cache?: CheckCacheStore;
+}): Promise<
+  | { readonly ok: true; readonly diagnostics: readonly Diagnostic[]; readonly cacheHits?: number; readonly cacheTotal?: number }
+  | { readonly ok: false; readonly error: string }
+> {
+  const { hasConfigFile, program, config, workspaceRoot, contents, targets, cache } = params;
   if (!shouldRunTargetAnalysis(hasConfigFile, program)) {
     return { ok: true, diagnostics: [] };
   }
@@ -92,6 +96,7 @@ export async function runTargetAnalysisChecks(params: {
   const runBoundaries = needsTargetBoundaryCheck(program, config);
   const runHygiene = needsTargetHygieneCheck(config);
   const diagnostics: Diagnostic[] = [];
+  const targetStats = { hits: 0, total: 0 };
 
   for (const targetId of activeTargets) {
     const loaded = await loadTargetPlugin(targetId, config);
@@ -110,16 +115,18 @@ export async function runTargetAnalysisChecks(params: {
     const ctx = { program, config, workspaceRoot, files: targetFilesFound };
     try {
       if (runBoundaries && plugin.analyzeBoundaries !== undefined) {
-        diagnostics.push(...plugin.analyzeBoundaries(ctx));
+        const bKey = computeTargetBoundariesCacheKey(targetId, config, workspaceRoot, targetFilesFound, program);
+        diagnostics.push(...runCachedTargetStep(cache, 'targetBoundaries', bKey, () => plugin.analyzeBoundaries!(ctx), targetStats));
       }
       if (runHygiene && plugin.analyzeHygiene !== undefined) {
-        diagnostics.push(...plugin.analyzeHygiene(ctx));
+        const hKey = computeTargetHygieneCacheKey(targetId, config, targetFilesFound, program, workspaceRoot);
+        diagnostics.push(...runCachedTargetStep(cache, 'targetHygiene', hKey, () => plugin.analyzeHygiene!(ctx), targetStats));
       }
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
   }
-  return { ok: true, diagnostics };
+  return { ok: true, diagnostics, cacheHits: targetStats.hits, cacheTotal: targetStats.total };
 }
 
 export async function loadTargetPlugin(
@@ -211,12 +218,23 @@ export async function runCheck(args: readonly string[]): Promise<number> {
   const parsed = parseCliWithNodeUtil('check', cfgRes.restArgs, {
     json: { type: 'boolean' },
     draft: { type: 'boolean' },
+    jobs: { type: 'string' },
+    profile: { type: 'boolean' },
+    'no-cache': { type: 'boolean' },
     ratchet: { type: 'boolean' },
     'ratchet-update': { type: 'boolean' },
     'ratchet-file': { type: 'string' },
     target: { type: 'string', multiple: true },
   });
   if (parsed === null) return 2;
+  const jobs = resolveCheckJobCount(parsed.values.jobs);
+  if (jobs === null) {
+    console.error(formatCliUsageError('check', '"--jobs" requires a positive integer'));
+    return 2;
+  }
+  const profile = parsed.values.profile === true || process.env.CANON_PROFILE === '1';
+  const noCache = parsed.values['no-cache'] === true || process.env.CANON_NO_CACHE === '1';
+  const tTotalStart = profile ? Date.now() : 0;
   const cliTargets = parseTargetListFlag(parsed.values.target, 'check');
   if (cliTargets === null) return 2;
   for (const t of cliTargets) {
@@ -263,6 +281,7 @@ export async function runCheck(args: readonly string[]): Promise<number> {
       : undefined;
 
   const allDiags: Diagnostic[] = [];
+  const tParseStart = profile ? Date.now() : 0;
   const explicitEntries: ParsedSpecEntry[] = [];
   for (const file of targetFiles) {
     const src = contents.get(file)!;
@@ -270,6 +289,7 @@ export async function runCheck(args: readonly string[]): Promise<number> {
     explicitEntries.push({ file, ast, diagnostics });
     allDiags.push(...diagnostics);
   }
+  const parseMs = profile ? Date.now() - tParseStart : 0;
 
   let parsedSpecs: CheckedFileInput[];
   let requestedAreas: ReadonlySet<string> | undefined;
@@ -291,26 +311,40 @@ export async function runCheck(args: readonly string[]): Promise<number> {
       .map((e) => ({ file: e.file, ast: e.ast }));
   }
 
-  const checkRes = checkProgram(parsedSpecs, {
-    draft,
-    strictImportsOnly: cfgRes.hasConfigFile && !usedExplicitFiles,
-  });
-  for (const d of checkRes.diagnostics) {
+  const strictImportsOnly = cfgRes.hasConfigFile && !usedExplicitFiles;
+  const checkCache = cfgRes.hasConfigFile && !noCache ? loadCheckCache(workspaceRoot) : undefined;
+  const staticRes = checkProgram(parsedSpecs, { draft, strictImportsOnly, skipRuntimeChecks: true, collectTimings: profile });
+
+  const tParallelStart = profile ? Date.now() : 0;
+  let runtimeWallMs = 0;
+  let targetWallMs = 0;
+  const [runtimeRes, targetRes] = await Promise.all([
+    runParallelAreaRuntimeChecks({
+      program: staticRes.program, parsedSpecs, contents, staticDiags: staticRes.diagnostics,
+      draft, strictImportsOnly, jobs, collectTimings: profile, cache: checkCache,
+    }).then((r) => {
+      if (profile) runtimeWallMs = Date.now() - tParallelStart;
+      return r;
+    }),
+    runTargetAnalysisChecks({
+      hasConfigFile: cfgRes.hasConfigFile, program: staticRes.program, config: cfgRes.config,
+      workspaceRoot, contents, targets: cliTargets, cache: checkCache,
+    }).then((r) => {
+      if (profile) targetWallMs = Date.now() - tParallelStart;
+      return r;
+    }),
+  ]);
+  if (checkCache !== undefined) saveCheckCache(workspaceRoot, checkCache);
+  for (const d of [...staticRes.diagnostics, ...runtimeRes.diagnostics]) {
     if (requestedAreas !== undefined && d.severity !== 'error' && d.area !== undefined && !requestedAreas.has(d.area)) {
       continue;
     }
     allDiags.push(d);
   }
-  allDiags.push(...analyzeCanonSpecHygiene(checkRes.program, cfgRes.config, contents));
+  const tHygieneStart = profile ? Date.now() : 0;
+  allDiags.push(...analyzeCanonSpecHygiene(staticRes.program, cfgRes.config, contents));
+  const hygieneMs = profile ? Date.now() - tHygieneStart : 0;
 
-  const targetRes = await runTargetAnalysisChecks({
-    hasConfigFile: cfgRes.hasConfigFile,
-    program: checkRes.program,
-    config: cfgRes.config,
-    workspaceRoot,
-    contents,
-    targets: cliTargets,
-  });
   if (!targetRes.ok) {
     console.error(`canon check: ${targetRes.error}`);
     return 2;
@@ -321,43 +355,38 @@ export async function runCheck(args: readonly string[]): Promise<number> {
   if (cfgRes.config.governance.enabled && cfgRes.config.governance.verify_cmd !== undefined) {
     const gov = runGovernanceVerify(
       cfgRes.config.governance.verify_cmd,
-      { cited_decisions: collectCitedDecisions(checkRes.program) },
+      { cited_decisions: collectCitedDecisions(staticRes.program) },
       workspaceRoot,
     );
     allDiags.push(...gov.diagnostics);
     govFailed = !gov.ok;
   }
 
-  const ratchetRel = ratchetFileFlag ?? cfgRes.config.hygiene.ratchet_file ?? '.canon/hygiene-ratchet.json';
-  const ratchetDiskPath = resolve(workspaceRoot, ratchetRel);
-  if (ratchetUpdate) {
-    if (usedExplicitFiles || cliTargets.length > 0 || allDiags.some((d) => d.severity === 'error')) {
-      console.error('canon check: --ratchet-update requires a full workspace check with zero errors.');
-      return 2;
-    }
-    const baseline = buildRatchetBaselineFromDiagnostics(allDiags);
-    mkdirSync(dirname(ratchetDiskPath), { recursive: true });
-    writeFileSync(ratchetDiskPath, serializeHygieneRatchetJson(baseline), 'utf8');
-    if (!json) {
-      console.log(
-        `canon check: updated ratchet baseline "${ratchetRel}" (${Object.keys(baseline.line_budgets).length} line budget(s), ${baseline.clones.length} clone(s))`,
-      );
-    }
-  } else if (ratchetFlag || cfgRes.config.hygiene.ratchet_file !== undefined || ratchetFileFlag !== undefined) {
-    if (!existsSync(ratchetDiskPath)) {
-      console.error(`canon check: ratchet baseline not found: "${ratchetRel}" (run with --ratchet-update to initialize)`);
-      return 2;
-    }
-    let baseline;
-    try {
-      baseline = parseHygieneRatchetJson(readFileSync(ratchetDiskPath, 'utf8'), ratchetRel);
-    } catch (err) {
-      console.error(`canon check: ${err instanceof Error ? err.message : String(err)}`);
-      return 2;
-    }
-    const ratcheted = applyHygieneRatchet(allDiags, baseline);
-    allDiags.splice(0, allDiags.length, ...ratcheted.diagnostics);
+  if (profile) {
+    const cacheSummary =
+      checkCache !== undefined
+        ? `area:${runtimeRes.cacheHits}/${runtimeRes.cacheTotal},target:${targetRes.cacheHits ?? 0}/${targetRes.cacheTotal ?? 0}`
+        : undefined;
+    console.error(formatCheckProfileReport({
+      totalMs: Date.now() - tTotalStart,
+      parseMs,
+      resolveMs: staticRes.timings?.resolveMs ?? 0,
+      declsMs: staticRes.timings?.declsMs ?? 0,
+      decisionsMs: staticRes.timings?.decisionsMs ?? 0,
+      runtimeWallMs,
+      hygieneMs,
+      targetWallMs,
+      workerCount: runtimeRes.workerCount,
+      ...(cacheSummary !== undefined ? { cacheSummary } : {}),
+      areas: runtimeRes.areaTimings,
+    }));
   }
+
+  const ratchetExit = handleCheckRatchet({
+    workspaceRoot, config: cfgRes.config, ratchetFlag, ratchetUpdate, ratchetFileFlag,
+    usedExplicitFiles, cliTargets, json, allDiags,
+  });
+  if (ratchetExit !== 0) return ratchetExit;
 
   return finalizeCheckOutput(targetFiles, contents, allDiags, json, govFailed);
 }

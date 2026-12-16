@@ -42,6 +42,7 @@ export interface SpecFile {
 export interface AreaHeader {
   readonly kind: 'AreaHeader';
   readonly name: IdentNode;
+  readonly isFragment?: boolean;
   readonly clauses: readonly AreaClause[];
   readonly span: Span;
 }

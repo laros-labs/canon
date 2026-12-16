@@ -282,7 +282,7 @@ function emitSingleActionRunner(
   const cqExpr = hasCreates ? 'createdQueue' : 'createdQueue: []';
   const retDangling = compileDanglingCheckForType('_retVal', act.returnType, `return of ${act.name}`, baseCtx);
   if (retRf !== null || retDangling !== null) {
-    lines.push(`  const _retVal = ${rawRet};`);
+    lines.push(`  const _retVal: ${resolveTypeNameTS(act.returnType, baseCtx)} = ${rawRet};`);
     if (retRf !== null) lines.push(`  ${retRf}`);
     if (retDangling !== null) lines.push(`  ${retDangling}`);
     const finalRet = act.errorType.kind !== 'never' ? 'ok(_retVal)' : '_retVal';

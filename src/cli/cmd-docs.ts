@@ -2,15 +2,17 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { EMBEDDED_LLMS_MD } from './embedded-llms.ts';
+import { EMBEDDED_REVIEW_MD } from './embedded-review.ts';
 import { EMBEDDED_SKILL_MD } from './embedded-skill.ts';
 
 function docsUsage(): string {
   return [
     'Usage:',
-    '  canon docs [--skill]',
+    '  canon docs [--skill | --review]',
     '',
     'Options:',
     '  --skill      Print SKILL.md instead of LLMS.md',
+    '  --review     Print SPEC_REVIEW.md (spec-reviewer checklist) instead of LLMS.md',
     '  -h, --help   Show this help message',
   ].join('\n');
 }
@@ -35,22 +37,29 @@ function writeOutText(text: string): void {
   process.stdout.write(text.endsWith('\n') ? text : `${text}\n`);
 }
 
-/** Handles `canon docs [--skill]` and alias `canon llms`. */
+/** Handles `canon docs [--skill | --review]` and alias `canon llms`. */
 export function runDocs(argv: readonly string[]): number {
-  let showSkill = false;
+  let mode: 'llms' | 'skill' | 'review' | null = null;
   for (const arg of argv) {
     if (arg === '--help' || arg === '-h') {
       console.log(docsUsage());
       return 0;
     }
-    if (arg === '--skill') {
-      showSkill = true;
+    if (arg === '--skill' || arg === '--review') {
+      const nextMode = arg === '--skill' ? 'skill' : 'review';
+      if (mode !== null && mode !== nextMode) {
+        console.error(`canon docs: "--skill" and "--review" cannot be combined\n${docsUsage()}`);
+        return 2;
+      }
+      mode = nextMode;
       continue;
     }
     console.error(`canon docs: unknown option "${arg}"\n${docsUsage()}`);
     return 2;
   }
-  writeOutText(showSkill ? EMBEDDED_SKILL_MD : EMBEDDED_LLMS_MD);
+  const text =
+    mode === 'skill' ? EMBEDDED_SKILL_MD : mode === 'review' ? EMBEDDED_REVIEW_MD : EMBEDDED_LLMS_MD;
+  writeOutText(text);
   return 0;
 }
 

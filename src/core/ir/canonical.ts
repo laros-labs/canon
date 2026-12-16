@@ -1,5 +1,6 @@
 import type { Expr } from '../ast.ts';
 import { extractConstInt, type AreaEnv, type ProgramEnv } from '../env.ts';
+import { compareCodePoints } from '../tokens.ts';
 import { unwrapType, type SemType } from '../types.ts';
 
 const DEFAULT_INT_MIN = -1_000_000n;
@@ -238,7 +239,7 @@ export function getLocalHandleKinds(area: AreaEnv): readonly string[] {
       kinds.push(t.name);
     }
   }
-  return kinds;
+  return kinds.sort(compareCodePoints);
 }
 
 export interface AreaHandleDecl<T extends Extract<SemType, { kind: 'atom' | 'entity' }>> {

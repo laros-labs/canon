@@ -73,7 +73,8 @@ def _to_wire(val, sem_type, codec: dict):
     if k == "record":
         raw, out, fo = _extract_dict(val), {}, codec.get("field_options") or {}
         for fn, ft in (t.get("fields") or {}).items():
-            wf, fv = _wire_field(fn, codec), raw.get(fn, raw.get(_wire_field(fn, codec)))
+            wf = _wire_field(fn, codec)
+            fv = next((raw[k] for k in (fn, wf, f"{fn}_") if k in raw), None)
             ft_u = _unwrap_type(ft) if isinstance(ft, dict) else None
             if isinstance(ft_u, dict) and ft_u.get("kind") == "option" and _is_none(fv) and fo.get(fn, fo.get(wf, codec.get("option", "null"))) in ("omit", "undefined"): continue
             out[wf] = _to_wire(fv, ft, codec)
@@ -172,7 +173,7 @@ def _from_wire(val, sem_type, codec: dict, oracle_mod):
     if k == "record":
         if val is None or isinstance(val, (bool, int, float, str, bytes, bytearray, list, tuple, set, frozenset)):
             raise _WireDecodeError(f"Expected record/dict, got {type(val).__name__}.")
-        raw = _extract_dict(val); fout = {fn: _from_wire(raw.get(fn, raw.get(_wire_field(fn, codec))), ft, codec, oracle_mod) for fn, ft in (t.get("fields") or {}).items()}
+        raw = _extract_dict(val); fout = {fn: _from_wire(next((raw[k] for k in (fn, _wire_field(fn, codec), f"{fn}_") if k in raw), None), ft, codec, oracle_mod) for fn, ft in (t.get("fields") or {}).items()}
         cls = getattr(oracle_mod, t.get("pyName", ""), None) if oracle_mod else None
         if isinstance(cls, type) and dataclasses.is_dataclass(cls):
             d_fields = [f.name for f in dataclasses.fields(cls)]
@@ -327,6 +328,7 @@ def _eval_ir(e: dict, env: dict, st_obj, om, bfns: dict):
                 "trim": lambda: str(args[0]).strip(), "lower_ascii": lambda: str(args[0]).lower(), "upper_ascii": lambda: str(args[0]).upper(),
                 "contains": lambda: args[1] in args[0], "timestamp_of": lambda: int(args[0]), "duration_of": lambda: int(args[0]), "ticks_of": lambda: int(args[0]),
                 "unwrap_or": lambda: args[1] if _is_none(args[0]) else (_get(args[0], "value") if _is_some(args[0]) else args[0]),
+                "__unwrap_some": lambda: _get(args[0], "value") if _is_some(args[0]) else args[0],
                 "some": lambda: om.canon_some(args[0]) if (isinstance(e.get("type"), dict) and e["type"].get("boxed") and hasattr(om, "canon_some")) else args[0]}
         if bn in bmap: return bmap[bn]()
     raise _RunnerDiagError("E401", f"Unsupported expression '{k}' in external example.")
@@ -372,8 +374,8 @@ def _run_external_examples(oracle_mod, ext_examples: list, bound_fns: dict, area
                             env[b["name"]] = out_val.value
                 elif sk == "expect" and _eval_ir(st_item["expr"], env, state, oracle_mod, bound_fns) is not True:
                     raise _RunnerDiagError("E401", f"Example '{ex_name}' assertion failed.")
-        except _RunnerDiagError as err: ok_flag = False; diags.append(_diag(err.code, spec_file, ex_span, err.message, area))
-        except Exception as exc: ok_flag = False; diags.append(_diag("E401", spec_file, ex_span, f"Example '{ex_name}' failed: {exc}", area))
+        except _RunnerDiagError as err: ok_flag = False; diags.append(_diag(err.code, ex.get("specFile") or spec_file, ex_span, err.message, area))
+        except Exception as exc: ok_flag = False; diags.append(_diag("E401", ex.get("specFile") or spec_file, ex_span, f"Example '{ex_name}' failed: {exc}", area))
         if ok_flag: resolved.append(ex_name)
     return ran, resolved
 def _call_law_fn(fn, *args, opts: dict):

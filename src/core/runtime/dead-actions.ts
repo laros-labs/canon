@@ -1,55 +1,18 @@
-import type { Expr } from '../ast.ts';
-import { visitExpr } from '../ast-visit.ts';
 import type { Diagnostic } from '../diagnostics.ts';
-import { addDiag, type AreaEnv, type CallableEntry, type ProgramEnv } from '../env.ts';
+import { addDiag, fileForSpan, type AreaEnv, type CallableEntry, type ProgramEnv } from '../env.ts';
 import { enumerateFiniteValues } from '../eval/enumerate.ts';
 import { formatCanonValue, makeCanonMap, makeCanonSet, type CanonValue } from '../eval/values.ts';
 import { getOrLowerArea } from '../ir/lower.ts';
-import type { IrAction, IrExpr } from '../ir/types.ts';
-import { visitIrExpr } from '../ir/visit.ts';
+import type { IrAction } from '../ir/types.ts';
 import { unwrapType, type SemType } from '../types.ts';
 import { irExprUsesExternalBindsFn } from './examples.ts';
 import type { ExampleSeedInfo } from './examples.ts';
-import { buildSeededImportedStates } from './imported-seed.ts';
+import { buildSeededImportedStates, collectExprLiterals, collectIrExprLiterals } from './imported-seed.ts';
 import { checkValueMatchesType, createRuntimeInitialState } from './state.ts';
 import { runRuntimeAction } from './step.ts';
 import { makeStateReaderHooks, type RuntimeState } from './types.ts';
 
 const ACTION_ARG_TUPLE_LIMIT = 128;
-
-function addIntNeighbors(v: bigint, ints: Set<bigint>): void {
-  ints.add(v);
-  ints.add(v - 1n);
-  ints.add(v + 1n);
-}
-
-/** Collects integer and string literals from an AST `Expr` for dead-action candidate hints. */
-export function collectExprLiterals(expr: Expr, ints: Set<bigint>, strings: Set<string>): void {
-  visitExpr(expr, (node) => {
-    if (node.kind === 'int') {
-      addIntNeighbors(BigInt(node.value), ints);
-    } else if (node.kind === 'string') {
-      strings.add(node.value);
-    } else if (node.kind === 'unary' && node.op === '-' && node.operand.kind === 'int') {
-      addIntNeighbors(-BigInt(node.operand.value), ints);
-      return false;
-    }
-  });
-}
-
-/** Collects integer and string literals from a Core IR `IrExpr` for dead-action candidate hints. */
-export function collectIrExprLiterals(expr: IrExpr, ints: Set<bigint>, strings: Set<string>): void {
-  visitIrExpr(expr, (node) => {
-    if (node.kind === 'int') {
-      addIntNeighbors(node.value, ints);
-    } else if (node.kind === 'string') {
-      strings.add(node.value);
-    } else if (node.kind === 'unary' && node.op === '-' && node.operand.kind === 'int') {
-      addIntNeighbors(-node.operand.value, ints);
-      return false;
-    }
-  });
-}
 
 /** Generates candidate `CanonValue` inputs for parameter type `type` under `state`. */
 export function generateParamCandidates(
@@ -230,6 +193,25 @@ export function generateParamCandidates(
   }
 }
 
+/** Collects static literal hints once per action so BFS iterations do not re-walk AST/IR. */
+export function collectActionStaticHints(
+  actionEntry: Extract<CallableEntry, { kind: 'action' }>,
+  irAction?: IrAction,
+): { readonly ints: ReadonlySet<bigint>; readonly strings: ReadonlySet<string> } {
+  const ints = new Set<bigint>(), strings = new Set<string>();
+  if (irAction !== undefined) {
+    for (const r of irAction.requires) collectIrExprLiterals(r, ints, strings);
+    for (const pe of irAction.preEffects) {
+      if (pe.kind === 'refuse') collectIrExprLiterals(pe.condition, ints, strings);
+    }
+  }
+  for (const p of actionEntry.params) {
+    if (p.type.kind === 'refined_alias') collectExprLiterals(p.type.where, ints, strings);
+    else if (p.type.kind === 'refined' && p.type.base === 'int') { ints.add(BigInt(p.type.min)); ints.add(BigInt(p.type.max)); }
+  }
+  return { ints, strings };
+}
+
 /** Builds bounded argument tuples for `actionEntry` using Core IR guard literals and state hints. */
 export function buildActionArgTuples(
   actionEntry: Extract<CallableEntry, { kind: 'action' }>,
@@ -238,20 +220,11 @@ export function buildActionArgTuples(
   state: RuntimeState,
   limit = ACTION_ARG_TUPLE_LIMIT,
   irAction?: IrAction,
+  precomputedHints?: { readonly ints: ReadonlySet<bigint>; readonly strings: ReadonlySet<string> },
 ): { readonly tuples: readonly (readonly CanonValue[])[]; readonly exhaustive: boolean } {
   if (actionEntry.params.length === 0) return { tuples: [[]], exhaustive: true };
   const resolvedIr = irAction ?? getOrLowerArea(area, program).actions.find((a) => a.name === actionEntry.name);
-  const hintInts = new Set<bigint>(), hintStrings = new Set<string>();
-  if (resolvedIr !== undefined) {
-    for (const r of resolvedIr.requires) collectIrExprLiterals(r, hintInts, hintStrings);
-    for (const pe of resolvedIr.preEffects) {
-      if (pe.kind === 'refuse') collectIrExprLiterals(pe.condition, hintInts, hintStrings);
-    }
-  }
-  for (const p of actionEntry.params) {
-    if (p.type.kind === 'refined_alias') collectExprLiterals(p.type.where, hintInts, hintStrings);
-    else if (p.type.kind === 'refined' && p.type.base === 'int') { hintInts.add(BigInt(p.type.min)); hintInts.add(BigInt(p.type.max)); }
-  }
+  const { ints: hintInts, strings: hintStrings } = precomputedHints ?? collectActionStaticHints(actionEntry, resolvedIr);
 
   let exhaustive = true;
   const perParam: (readonly CanonValue[])[] = [];
@@ -317,11 +290,18 @@ export function checkDeadActions(
 
   const irArea = getOrLowerArea(area, program);
   const irByName = new Map(irArea.actions.map((a) => [a.name, a] as const));
+  const hintsByName = new Map(actions.map((a) => [a.name, collectActionStaticHints(a, irByName.get(a.name))] as const));
   const MAX_DEPTH = 16, MAX_STATES = 2048;
   const visited = new Set<string>([fingerprintRuntimeState(init.state)]);
   const enabledActions = new Set<string>(seedInfo?.s0ReachableActions ?? []);
+  const exampleProven = seedInfo?.exampleProvenActions;
   const actionExhaustive = new Map<string, boolean>(actions.map((a) => [a.name, true]));
   let bfsExhaustive = true;
+  const allRemainingProven = (): boolean => {
+    if (enabledActions.size === actions.length) return true;
+    if (bfsExhaustive || exampleProven === undefined) return false;
+    return actions.every((a) => enabledActions.has(a.name) || exampleProven.has(a.name));
+  };
 
   for (const act of actions) {
     const irAct = irByName.get(act.name);
@@ -329,7 +309,7 @@ export function checkDeadActions(
       enabledActions.add(act.name);
     }
   }
-  if (enabledActions.size === actions.length) return;
+  if (allRemainingProven()) return;
 
   const queue: { readonly state: RuntimeState; readonly depth: number }[] = [{ state: init.state, depth: 0 }];
   if (seedInfo !== undefined) {
@@ -340,10 +320,12 @@ export function checkDeadActions(
     }
   }
   let head = 0;
-  while (head < queue.length && enabledActions.size < actions.length) {
+  while (head < queue.length && !allRemainingProven()) {
     const { state, depth } = queue[head++]!;
     for (const act of actions) {
-      const { tuples: argTuples, exhaustive: argsExhaustive } = buildActionArgTuples(act, area, program, state, ACTION_ARG_TUPLE_LIMIT, irByName.get(act.name));
+      const { tuples: argTuples, exhaustive: argsExhaustive } = buildActionArgTuples(
+        act, area, program, state, ACTION_ARG_TUPLE_LIMIT, irByName.get(act.name), hintsByName.get(act.name),
+      );
       if (!argsExhaustive) { actionExhaustive.set(act.name, false); bfsExhaustive = false; }
       for (const args of argTuples) {
         const res = runRuntimeAction(act, args, state, area, program);
@@ -355,10 +337,28 @@ export function checkDeadActions(
             if (depth < MAX_DEPTH && visited.size < MAX_STATES) { visited.add(fp); queue.push({ state: res.nextState, depth: depth + 1 }); }
             else bfsExhaustive = false;
           }
-          if (enabledActions.size === actions.length) break;
+          if (allRemainingProven()) break;
         }
       }
-      if (enabledActions.size === actions.length) break;
+      if (allRemainingProven()) break;
+    }
+  }
+
+  // Probe valid custom-setup example states as heuristic W412 witnesses without affecting E405 soundness from S0.
+  if (!bfsExhaustive && !allRemainingProven() && seedInfo !== undefined && seedInfo.allValidStates.length > 0) {
+    for (const st of seedInfo.allValidStates.slice(0, 16)) {
+      for (const act of actions) {
+        if (enabledActions.has(act.name)) continue;
+        const { tuples } = buildActionArgTuples(act, area, program, st, ACTION_ARG_TUPLE_LIMIT, irByName.get(act.name), hintsByName.get(act.name));
+        for (const args of tuples) {
+          const res = runRuntimeAction(act, args, st, area, program);
+          if (res.status === 'ok' || res.status === 'refused' || res.status === 'error') {
+            enabledActions.add(act.name);
+            break;
+          }
+        }
+      }
+      if (allRemainingProven()) break;
     }
   }
 
@@ -366,9 +366,9 @@ export function checkDeadActions(
     if (enabledActions.has(act.name)) continue;
     const isExhaustive = bfsExhaustive && (actionExhaustive.get(act.name) ?? false);
     if (isExhaustive) {
-      addDiag(diags, 'E405', area.file, act.span, `Action "${act.name}" is never enabled within reachable BFS depth ${MAX_DEPTH} (${visited.size} state(s) explored).`, { area: area.areaName, because: act.decl.because.value });
+      addDiag(diags, 'E405', fileForSpan(area, act.span), act.span, `Action "${act.name}" is never enabled within reachable BFS depth ${MAX_DEPTH} (${visited.size} state(s) explored).`, { area: area.areaName, because: act.decl.because.value });
     } else if (!(seedInfo?.exampleProvenActions.has(act.name) ?? false)) {
-      addDiag(diags, 'W412', area.file, act.span, `Action "${act.name}" was not enabled within bounded heuristic search (depth ${MAX_DEPTH}, ${visited.size} state(s)); cannot prove deadness.`, { severity: 'warning', area: area.areaName, because: act.decl.because.value });
+      addDiag(diags, 'W412', fileForSpan(area, act.span), act.span, `Action "${act.name}" was not enabled within bounded heuristic search (depth ${MAX_DEPTH}, ${visited.size} state(s)); cannot prove deadness.`, { severity: 'warning', area: area.areaName, because: act.decl.because.value });
     }
   }
 }

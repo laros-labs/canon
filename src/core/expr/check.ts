@@ -210,6 +210,13 @@ export function checkExprImpl(
 
     case 'ref': {
       if (expr.name.segments.length === 1 && ctx.locals.has(expr.name.segments[0]!.name)) {
+        const localName = expr.name.segments[0]!.name;
+        if (effExpected.kind !== 'option' && ctx.nonNoneOptionVars?.has(localName)) {
+          const localU = unwrapType(ctx.locals.get(localName)!);
+          if (localU.kind === 'option' && isSubtype(localU.elem, expected)) {
+            return expected;
+          }
+        }
         break;
       }
       const ctor = resolveConstructor(ctx.area, ctx.program, expr.name, effExpected);

@@ -84,6 +84,7 @@ export interface OracleModuleLike {
   checkPureLaws(options?: LawCheckOptions): LawFailureLike | null;
   checkAnyLaws(states: readonly OracleStateLike[], options?: LawCheckOptions): LawFailureLike | null;
   arbActionCall(state: OracleStateLike): unknown;
+  readonly canSampleAction?: Readonly<Record<string, (state: OracleStateLike) => boolean>>;
   readonly arbActionByName?: Readonly<Record<string, (state: OracleStateLike) => unknown>>;
   arbQueryCall?(state: OracleStateLike): unknown;
   arbValidWorld(bounds?: Partial<Record<string, number>>): unknown;
@@ -174,6 +175,7 @@ export async function executeVerifiedAdapterStep(params: VerifiedStepParams): Pr
   const { oracle, adapter, driver, state, handles, call, presetWitnesses, checkProjection = true, traceHint } = params;
   const session = handles.beginStep(state, presetWitnesses);
   const actualOutcome = await adapter.step(driver, call, session.handles);
+  const witnessOpt = Object.keys(session.witnesses).length > 0 ? { witness: session.witnesses } : {};
 
   let oracleStep: StepResultLike;
   try {
@@ -182,12 +184,27 @@ export async function executeVerifiedAdapterStep(params: VerifiedStepParams): Pr
     if (isSpecChooseWitnessError(err)) {
       throw new AdapterDiagnosticError('E506', err instanceof Error ? err.message : String(err), {
         ...(traceHint !== undefined ? { hint: traceHint } : {}),
+        ...witnessOpt,
       });
     }
     throw err;
   }
 
-  session.verifyAndCommit(oracleStep.createdQueue);
+  try {
+    session.verifyAndCommit(oracleStep.createdQueue);
+  } catch (err) {
+    if (
+      err instanceof AdapterDiagnosticError &&
+      ((err.witness === undefined && witnessOpt.witness !== undefined) ||
+        (err.hint === undefined && traceHint !== undefined))
+    ) {
+      throw new AdapterDiagnosticError(err.code, err.message, {
+        ...(err.hint !== undefined ? { hint: err.hint } : traceHint !== undefined ? { hint: traceHint } : {}),
+        ...(err.witness !== undefined ? { witness: err.witness } : witnessOpt),
+      });
+    }
+    throw err;
+  }
 
   if (!oracle.canonEq(actualOutcome, oracleStep.outcome)) {
     throw new AdapterDiagnosticError(
@@ -195,6 +212,7 @@ export async function executeVerifiedAdapterStep(params: VerifiedStepParams): Pr
       `Adapter "${adapter.name}" outcome mismatch on "${call.action}": expected ${oracle.serializeCanonJson(oracleStep.outcome)}, got ${oracle.serializeCanonJson(actualOutcome)}.`,
       {
         ...(traceHint !== undefined ? { hint: traceHint } : {}),
+        ...witnessOpt,
       },
     );
   }
@@ -211,6 +229,7 @@ export async function executeVerifiedAdapterStep(params: VerifiedStepParams): Pr
         `Adapter "${adapter.name}" projected state mismatch after "${call.action}": expected ${oracle.serializeCanonJson(expectedProjected)}, got ${oracle.serializeCanonJson(projected)}.`,
         {
           ...(traceHint !== undefined ? { hint: traceHint } : {}),
+          ...witnessOpt,
         },
       );
     }

@@ -1,6 +1,6 @@
 import type { LatticeDecl } from '../ast.ts';
 import type { Diagnostic } from '../diagnostics.ts';
-import { addDiag, type AreaEnv } from '../env-state.ts';
+import { addDiag, fileForSpan, type AreaEnv } from '../env-state.ts';
 import type { LatticeSemType } from '../types-core.ts';
 
 export type LatticeOrderMatrices = {
@@ -77,7 +77,7 @@ export function buildAndValidateLatticeOrder(
       addDiag(
         diags,
         'E226',
-        area.file,
+        fileForSpan(area, decl.name.span),
         decl.name.span,
         `Lattice "${decl.name.name}" contains an ordering cycle involving "${members[i]}".`,
         { area: area.areaName },
@@ -107,7 +107,7 @@ export function buildAndValidateLatticeOrder(
     addDiag(
       diags,
       'E226',
-      area.file,
+      fileForSpan(area, decl.name.span),
       decl.name.span,
       `Partial-order lattice "${decl.name.name}" must have a unique bottom element (found ${bottoms.length}).`,
       { area: area.areaName },
@@ -118,7 +118,7 @@ export function buildAndValidateLatticeOrder(
     addDiag(
       diags,
       'E226',
-      area.file,
+      fileForSpan(area, decl.name.span),
       decl.name.span,
       `Partial-order lattice "${decl.name.name}" must have a unique top element (found ${tops.length}).`,
       { area: area.areaName },
@@ -146,7 +146,7 @@ export function buildAndValidateLatticeOrder(
         addDiag(
           diags,
           'E226',
-          area.file,
+          fileForSpan(area, decl.name.span),
           decl.name.span,
           `Pair (${members[i]}, ${members[j]}) in lattice "${decl.name.name}" has no unique least upper bound (join).`,
           { area: area.areaName },
@@ -160,7 +160,7 @@ export function buildAndValidateLatticeOrder(
         addDiag(
           diags,
           'E226',
-          area.file,
+          fileForSpan(area, decl.name.span),
           decl.name.span,
           `Pair (${members[i]}, ${members[j]}) in lattice "${decl.name.name}" has no unique greatest lower bound (meet).`,
           { area: area.areaName },

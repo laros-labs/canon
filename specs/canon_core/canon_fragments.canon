@@ -1,0 +1,153 @@
+canon 0.8
+
+area canon_fragments
+  imports only canon_core
+  binds fn live_fragment_header(hdr: FragmentHeaderCase) -> FragmentVerdict = "../../tests/dogfood-adapters/fragments-binds.ts"::liveFragmentHeader
+  binds fn live_area_assembly(shape: AreaAssemblyShape) -> FragmentVerdict = "../../tests/dogfood-adapters/fragments-binds.ts"::liveAreaAssembly
+  binds fn live_cross_file_use(shape: CrossFileUseShape) -> FragmentVerdict = "../../tests/dogfood-adapters/fragments-binds.ts"::liveCrossFileUse
+  binds fn live_diagnostic_file_provenance(origin: SpanOriginKind) -> ProvenanceFile = "../../tests/dogfood-adapters/fragments-binds.ts"::liveDiagnosticFileProvenance
+  binds fn live_cross_area_action_import(in_fragment: Bool, is_action_or_effect: Bool) -> FragmentVerdict = "../../tests/dogfood-adapters/fragments-binds.ts"::liveCrossAreaActionImport
+  binds fn live_seed_stability(c: SeedStabilityCase) -> SeedStabilityVerdict = "../../tests/dogfood-adapters/fragments-binds.ts"::liveSeedStability
+
+enum FragmentHeaderCase = primary_matching_stem | primary_mismatched_stem | fragment_any_stem | fragment_with_header_clause | fragment_missing_area_kw
+
+enum AreaAssemblyShape = single_primary | primary_plus_fragments | duplicate_primary | orphan_fragment
+
+enum CrossFileUseShape = distinct_use | same_file_dup | different_file_same_area_dup
+
+enum SpanOriginKind = span_in_fragment | span_in_primary | span_outside_area
+
+enum ProvenanceFile = primary_file | declaring_fragment
+
+enum FragmentVerdict = frag_ok | reject_e101 | reject_e105 | reject_e201 | reject_e202 | reject_e220
+
+enum SeedStabilityCase = action_decl_reordered | query_decl_reordered | atom_and_entity_reordered | example_prefix_reordered | multi_file_fragment_split
+
+enum SeedStabilityVerdict = stable_seed_ok | seed_drift
+
+grid fragment_header_verdict(hdr: FragmentHeaderCase) -> FragmentVerdict
+  because "Primary area files must match their filename stem (E105), whereas fragment area headers allow any stem and forbid area header clauses (E101)."
+{
+  | hdr                         | => verdict     |
+  | primary_matching_stem       | => frag_ok     |
+  | primary_mismatched_stem     | => reject_e105 |
+  | fragment_any_stem           | => frag_ok     |
+  | fragment_with_header_clause | => reject_e101 |
+  | fragment_missing_area_kw    | => reject_e101 |
+}
+
+grid area_assembly_verdict(shape: AreaAssemblyShape) -> FragmentVerdict
+  because "An area accepts one primary declaration plus any number of fragments, rejects multiple primary declarations with E202, and rejects orphan fragments with E201."
+{
+  | shape                  | => verdict     |
+  | single_primary         | => frag_ok     |
+  | primary_plus_fragments | => frag_ok     |
+  | duplicate_primary      | => reject_e202 |
+  | orphan_fragment        | => reject_e201 |
+}
+
+grid cross_file_use_verdict(shape: CrossFileUseShape) -> FragmentVerdict
+  because "Duplicate use imports in the same file fail with E202, while identical imports across sibling fragment files deduplicate idempotently."
+{
+  | shape                        | => verdict     |
+  | distinct_use                 | => frag_ok     |
+  | same_file_dup                | => reject_e202 |
+  | different_file_same_area_dup | => frag_ok     |
+}
+
+grid diagnostic_file_provenance(origin: SpanOriginKind) -> ProvenanceFile
+  because "Diagnostics blame the declaring fragment file whenever the AST span belongs to that area's file set, falling back to the primary file otherwise."
+{
+  | origin            | => file               |
+  | span_in_fragment  | => declaring_fragment |
+  | span_in_primary   | => primary_file       |
+  | span_outside_area | => primary_file       |
+}
+
+rule cross_area_action_import_verdict(in_fragment: Bool, is_action_or_effect: Bool) -> FragmentVerdict
+  because "Cross-area action and effect imports remain forbidden (E220) regardless of whether the use sits in a primary area file or a fragment."
+  = if is_action_or_effect then reject_e220 else frag_ok
+
+grid seed_stability_verdict(c: SeedStabilityCase) -> SeedStabilityVerdict
+  because "Canonical IR and arbitrary ordering ensure declaration moves and multi-file fragment splits never alter seeded exploration."
+{
+  | c                         | => verdict        |
+  | action_decl_reordered     | => stable_seed_ok |
+  | query_decl_reordered      | => stable_seed_ok |
+  | atom_and_entity_reordered | => stable_seed_ok |
+  | example_prefix_reordered  | => stable_seed_ok |
+  | multi_file_fragment_split | => stable_seed_ok |
+}
+
+law fragments_preserve_single_writer [pure]
+  because "Fragments share one area boundary with their primary without opening cross-area writes."
+{
+  for any in_frag: Bool:
+    cross_area_action_import_verdict(in_frag, true) == reject_e220
+}
+
+law fragment_provenance_exact [pure]
+  because "Fragment spans always report diagnostics on their declaring file while non-member spans fall back to primary."
+{
+  diagnostic_file_provenance(span_in_fragment) == declaring_fragment and diagnostic_file_provenance(span_outside_area) == primary_file
+}
+
+law live_fragment_specs_match [pure]
+  because "Live compiler parser, resolver, and provenance checks match every declarative fragment rule."
+{
+  for any h: FragmentHeaderCase:
+    live_fragment_header(h) == fragment_header_verdict(h)
+}
+
+law live_area_assembly_matches [pure]
+  because "Live compiler assembly matches the declarative area assembly verdicts."
+{
+  for any s: AreaAssemblyShape:
+    live_area_assembly(s) == area_assembly_verdict(s)
+}
+
+law live_cross_file_use_matches [pure]
+  because "Live cross-file use resolution matches the declarative verdicts."
+{
+  for any u: CrossFileUseShape:
+    live_cross_file_use(u) == cross_file_use_verdict(u)
+}
+
+law live_diagnostic_provenance_matches [pure]
+  because "Live diagnostic file provenance matches the declaring file rules."
+{
+  for any o: SpanOriginKind:
+    live_diagnostic_file_provenance(o) == diagnostic_file_provenance(o)
+}
+
+law live_cross_area_action_boundary_matches [pure]
+  because "Live cross-area action refusal holds identically inside primaries and fragments."
+{
+  for any in_frag: Bool, is_act: Bool:
+    live_cross_area_action_import(in_frag, is_act) == cross_area_action_import_verdict(in_frag, is_act)
+}
+
+law live_seed_stability_matches [pure]
+  because "Live TS and Python oracle emission and seed extraction remain identical across reordered declarations and fragment splits."
+{
+  for any c: SeedStabilityCase:
+    live_seed_stability(c) == seed_stability_verdict(c)
+}
+
+example "fragment rules verify headers, assembly, use deduplication, and provenance"
+  because "Documents baseline expectations for multi-file area fragments before live compiler wiring."
+{
+  expect fragment_header_verdict(primary_matching_stem) == frag_ok
+  expect fragment_header_verdict(primary_mismatched_stem) == reject_e105
+  expect fragment_header_verdict(fragment_any_stem) == frag_ok
+  expect fragment_header_verdict(fragment_with_header_clause) == reject_e101
+  expect fragment_header_verdict(fragment_missing_area_kw) == reject_e101
+  expect area_assembly_verdict(primary_plus_fragments) == frag_ok
+  expect area_assembly_verdict(duplicate_primary) == reject_e202
+  expect area_assembly_verdict(orphan_fragment) == reject_e201
+  expect cross_file_use_verdict(same_file_dup) == reject_e202
+  expect cross_file_use_verdict(different_file_same_area_dup) == frag_ok
+  expect diagnostic_file_provenance(span_in_fragment) == declaring_fragment
+  expect cross_area_action_import_verdict(true, true) == reject_e220
+  expect seed_stability_verdict(multi_file_fragment_split) == stable_seed_ok
+}

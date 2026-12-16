@@ -11,6 +11,11 @@ import {
   type ManifestCodecConfig,
 } from './config-codec.ts';
 import {
+  DEFAULT_CODEGEN_CONFIG,
+  parseManifestCodegenConfig,
+  type CodegenConfig,
+} from './config-codegen.ts';
+import {
   asStringArray,
   asTable,
   assertKnownKeys,
@@ -93,6 +98,7 @@ export type HookSpecLockMode = 'deny' | 'ask';
 
 export interface HookConfig {
   readonly spec_lock_mode: HookSpecLockMode;
+  readonly blind_spec_reads: boolean;
 }
 
 export interface GovernanceConfig {
@@ -106,6 +112,7 @@ export interface CanonConfig {
   readonly project: ProjectConfig;
   readonly targets: Readonly<Record<string, Readonly<Record<string, TomlValue>>>>;
   readonly codec: ManifestCodecConfig;
+  readonly codegen: CodegenConfig;
   readonly code_areas: Readonly<Record<string, readonly string[]>>;
   readonly verification: VerificationConfig;
   readonly boundaries: BoundariesConfig;
@@ -135,6 +142,7 @@ export const DEFAULT_CANON_CONFIG: CanonConfig = {
   },
   targets: {},
   codec: DEFAULT_CODEC_CONFIG,
+  codegen: DEFAULT_CODEGEN_CONFIG,
   code_areas: {},
   verification: {
     default_bound: 3,
@@ -166,10 +174,11 @@ export const DEFAULT_CANON_CONFIG: CanonConfig = {
   },
   hook: {
     spec_lock_mode: 'deny',
+    blind_spec_reads: false,
   },
 };
 
-const ALLOWED_ROOT_KEYS = new Set(['project', 'targets', 'codec', 'code_areas', 'verification', 'boundaries', 'hygiene', 'governance', 'hook']);
+const ALLOWED_ROOT_KEYS = new Set(['project', 'targets', 'codec', 'codegen', 'code_areas', 'verification', 'boundaries', 'hygiene', 'governance', 'hook']);
 const ALLOWED_PROJECT_KEYS = new Set(['spec_version', 'specs_dir', 'gen_dir', 'target', 'targets', 'locales']);
 const ALLOWED_VERIFICATION_KEYS = new Set(['default_bound', 'alloy_steps', 'alloy_int_bitwidth', 'alloy_jar', 'alloy_solver', 'z3_timeout_ms', 'fc_runs', 'fc_seed', 'fc_max_steps', 'max_parallel_slots', 'adapters']);
 const ALLOWED_ADAPTER_KEYS = new Set(['fc_runs', 'fc_seed', 'fc_max_steps', 'concurrency_trials']);
@@ -182,7 +191,7 @@ const ALLOWED_HYGIENE_KEYS = new Set([
   'near_clone_pct', 'clone_allowlist', 'ratchet_file',
 ]);
 const ALLOWED_GOVERNANCE_KEYS = new Set(['enabled', 'require_decisions', 'verify_cmd', 'max_hook_output_lines']);
-const ALLOWED_HOOK_KEYS = new Set(['spec_lock_mode']);
+const ALLOWED_HOOK_KEYS = new Set(['spec_lock_mode', 'blind_spec_reads']);
 
 /** Parse and validate a `canon.toml` manifest string into a `CanonConfig`. */
 export function parseCanonConfig(source: string): CanonConfig {
@@ -330,6 +339,7 @@ export function parseCanonConfig(source: string): CanonConfig {
   };
 
   const codec = parseManifestCodecConfig(raw.codec);
+  const codegen = parseManifestCodegenConfig(raw.codegen);
 
   const hookT = asTable(raw.hook, 'hook');
   assertKnownKeys(hookT, ALLOWED_HOOK_KEYS, 'hook');
@@ -337,14 +347,17 @@ export function parseCanonConfig(source: string): CanonConfig {
   if (rawLockMode !== undefined && rawLockMode !== 'deny' && rawLockMode !== 'ask') {
     throw new CanonConfigError(`Expected "hook.spec_lock_mode" to be "deny" or "ask", got "${rawLockMode}".`);
   }
+  const blindSpecReads = readTomlScalar(hookT.blind_spec_reads, 'hook.blind_spec_reads', 'boolean', false);
   const hook: HookConfig = {
     spec_lock_mode: rawLockMode ?? 'deny',
+    blind_spec_reads: blindSpecReads,
   };
 
   return {
     project,
     targets,
     codec,
+    codegen,
     code_areas: codeAreas,
     verification,
     boundaries,

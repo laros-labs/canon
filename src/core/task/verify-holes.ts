@@ -1,7 +1,7 @@
 import { makeDiagnostic, type Diagnostic } from '../diagnostics.ts';
 import type { CanonDiffReport } from '../diff.ts';
 import { declKeyAndMeta } from '../diff/normalize.ts';
-import type { ProgramEnv } from '../env.ts';
+import { fileForSpan, type ProgramEnv } from '../env.ts';
 import type { TaskContractFile } from './types.ts';
 
 /**
@@ -52,8 +52,9 @@ export function verifyScopedDraftHoles(
       const matches = meta.name === symName || (symName === 'state' && decl.kind === 'StateDecl');
       if (!matches) continue;
 
+      const declFile = fileForSpan(area, decl.span);
       for (const h of draftHoles) {
-        if (h.file !== area.file) continue;
+        if (h.file !== declFile) continue;
         if (h.span.start.offset < decl.span.start.offset || h.span.end.offset > decl.span.end.offset) {
           continue;
         }

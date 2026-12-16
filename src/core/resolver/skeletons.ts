@@ -1,6 +1,6 @@
 import { canonicalTargetId } from '../target.ts';
 import type { Diagnostic } from '../diagnostics.ts';
-import { addDiag, type AreaEnv } from '../env.ts';
+import { addDiag, fileForSpan, type AreaEnv } from '../env.ts';
 import type { LatticeSemType, SemType } from '../types.ts';
 import { populateEnumSkeleton, registerConstructor } from './enum-skeleton.ts';
 import { applyLatticeMatrices, buildAndValidateLatticeOrder } from './lattice-order.ts';
@@ -47,7 +47,7 @@ export function populateAreaSkeletons(area: AreaEnv, diags: Diagnostic[]): void 
               addDiag(
                 diags,
                 'E202',
-                area.file,
+                fileForSpan(area, r.span),
                 r.span,
                 `Duplicate lattice rung "${r.name}" in lattice "${decl.name.name}".`,
                 { area: area.areaName },
@@ -187,7 +187,7 @@ export function populateAreaSkeletons(area: AreaEnv, diags: Diagnostic[]): void 
               addDiag(
                 diags,
                 'E202',
-                area.file,
+                fileForSpan(area, v.name.span),
                 v.name.span,
                 `Duplicate variant "${v.name.name}" in union type "${decl.name.name}".`,
                 { area: area.areaName },

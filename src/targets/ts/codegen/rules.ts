@@ -28,7 +28,7 @@ export function compileRuleLines(r: RuleToEmit, baseCtx: CompileContext): string
   const emitReturnExpr = (exprCode: string, pad: string): string =>
     retRfCheck === null
       ? `${pad}return ${exprCode};`
-      : `${pad}const _ret = ${exprCode}; ${retRfCheck} return _ret;`;
+      : `${pad}const _ret: ${retTs} = ${exprCode}; ${retRfCheck} return _ret;`;
   const emitOutcome = (outcome: IrOutcome, evalCtx: CompileContext, pad: string): string =>
     outcome.kind === 'hole'
       ? `${pad}throw new Error('Unresolved question hole ? in ${ir.sourceKind} "${ir.name}"');`
@@ -82,9 +82,14 @@ export function compileRuleLines(r: RuleToEmit, baseCtx: CompileContext): string
       lines.push(`  throw new Error('${kindLabel} "${ir.name}" ${fallback}');`);
     }
   }
-  if (isReader && !hasIdentUsage(lines.slice(1).join('\n'), 'ctx')) {
-    lines.splice(1, 0, '  void ctx;');
+  const bodyText = lines.slice(1).join('\n');
+  const voidStmts: string[] = [];
+  if (isReader && !hasIdentUsage(bodyText, 'ctx')) voidStmts.push('  void ctx;');
+  for (const p of ir.params) {
+    const pn = vName(p.name);
+    if (!hasIdentUsage(bodyText, pn)) voidStmts.push(`  void ${pn};`);
   }
+  if (voidStmts.length > 0) lines.splice(1, 0, ...voidStmts);
   lines.push('}');
 
   if (r.exportedName !== null) {

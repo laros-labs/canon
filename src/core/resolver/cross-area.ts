@@ -1,5 +1,5 @@
 import type { Diagnostic } from '../diagnostics.ts';
-import { addDiag, type AreaEnv, type CallableEntry, type ProgramEnv } from '../env.ts';
+import { addDiag, fileForSpan, type AreaEnv, type CallableEntry, type ProgramEnv } from '../env.ts';
 import { containsEntityType, someSemType, type SemType } from '../types.ts';
 import { collectAreaCrossRefs } from './cross-refs.ts';
 import { topoSortDag } from './topo.ts';
@@ -81,7 +81,7 @@ export function checkCrossAreaQualifiedTypeRefs(
             addDiag(
               diags,
               'E220',
-              area.file,
+              fileForSpan(area, tgt.span),
               tgt.span,
               `Cannot reference callable "${targetAreaName}::${symName}" across area boundaries because it involves stateful entities.`,
               { area: area.areaName },
@@ -101,7 +101,7 @@ export function checkCrossAreaQualifiedTypeRefs(
         addDiag(
           diags,
           'E220',
-          area.file,
+          fileForSpan(area, r.span),
           r.span,
           `Cannot reference stateful entity type "${r.area.name}::${r.name.name}" across area boundaries without "reads ${r.area.name}".`,
           { area: area.areaName },

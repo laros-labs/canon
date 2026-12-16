@@ -8,7 +8,7 @@ import type {
   SpecFile,
   UseDecl,
 } from '../ast.ts';
-import { makeSpan } from '../diagnostics.ts';
+import { makeSpan, type Position } from '../diagnostics.ts';
 import { parseFieldInit } from './expr.ts';
 import type { ParserCursor } from './state.ts';
 import { parseFnSig, parseIdentList, parseStringList, parseTypeRef } from './types.ts';
@@ -53,13 +53,17 @@ export function parseVersionHeader(p: ParserCursor): SpecFile['version'] | null 
   return { major: major.value, minor: minor.value, span };
 }
 
-export function parseAreaHeader(p: ParserCursor, checkFileName: boolean): AreaHeader {
+export function parseAreaHeader(
+  p: ParserCursor,
+  checkFileName: boolean,
+  fragmentOpts?: { readonly isFragment: true; readonly startPos: Position },
+): AreaHeader {
   const startTok = p.expectKw('area');
   const name = p.expectIdent('snake', 'Area name');
   p.areaName = name.name;
   p.backfillAreaOnDiagnostics(name.name);
 
-  if (checkFileName && name.name !== '__error__') {
+  if (checkFileName && !fragmentOpts?.isFragment && name.name !== '__error__') {
     const stem = fileStem(p.file);
     if (stem !== name.name) {
       p.errorAt(
@@ -80,7 +84,26 @@ export function parseAreaHeader(p: ParserCursor, checkFileName: boolean): AreaHe
     p.atKw('binds') ||
     p.atKw('codec')
   ) {
-    clauses.push(parseAreaClause(p));
+    const clause = parseAreaClause(p);
+    if (fragmentOpts?.isFragment) {
+      p.errorAt(
+        'E101',
+        clause.span,
+        `Area header clauses are only allowed on the primary "area ${name.name}" declaration, not on a "fragment area ${name.name}".`,
+      );
+    } else {
+      clauses.push(clause);
+    }
+  }
+
+  if (fragmentOpts?.isFragment) {
+    return {
+      kind: 'AreaHeader',
+      name,
+      isFragment: true,
+      clauses: [],
+      span: makeSpan(fragmentOpts.startPos, name.span.end),
+    };
   }
 
   const end = clauses.length > 0 ? clauses[clauses.length - 1]!.span.end : name.span.end;

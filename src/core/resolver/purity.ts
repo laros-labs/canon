@@ -1,7 +1,7 @@
 import type { EffectStmt, Expr, Outcome, QualifiedName } from '../ast.ts';
 import { visitExpr, visitOutcome } from '../ast-visit.ts';
 import type { Diagnostic } from '../diagnostics.ts';
-import { addDiag, lookupCallable, type AreaEnv, type CallableEntry, type ProgramEnv } from '../env.ts';
+import { addDiag, fileForSpan, lookupCallable, type AreaEnv, type CallableEntry, type ProgramEnv } from '../env.ts';
 import { checkExpr, checkOutcome, checkPattern, makeBaseContext, narrowCondition, synthExpr } from '../expr.ts';
 import { callableEntitiesAllowedInArea } from './cross-area.ts';
 import { withTypeParams } from './generics.ts';
@@ -63,7 +63,7 @@ function topoSortCallables(
     (cycle, name) => {
       const entry = area.callables.get(name);
       if (entry !== undefined) {
-        addDiag(diags, 'E210', area.file, entry.span, `Recursive ${kindLabel} call cycle: ${cycle.join(' -> ')}.`, { area: area.areaName });
+        addDiag(diags, 'E210', fileForSpan(area, entry.span), entry.span, `Recursive ${kindLabel} call cycle: ${cycle.join(' -> ')}.`, { area: area.areaName });
       }
     },
   );
@@ -160,7 +160,7 @@ export function checkAreaRulesAndPurity(area: AreaEnv, program: ProgramEnv, diag
       });
       entry.purity = readsState ? 'state_reader' : 'pure';
       if (readsState && entry.typeParams !== undefined && entry.typeParams.length > 0) {
-        addDiag(diags, 'E212', area.file, entry.decl.name.span, `Generic rule "${entry.name}" must be pure and cannot read mutable state or call StateReader rules.`, { area: area.areaName });
+        addDiag(diags, 'E212', fileForSpan(area, entry.decl.name.span), entry.decl.name.span, `Generic rule "${entry.name}" must be pure and cannot read mutable state or call StateReader rules.`, { area: area.areaName });
       }
     } else {
       for (const sk of entry.decl.skips) checkExpr(sk.condition, { kind: 'bool' }, ctx);
@@ -170,7 +170,7 @@ export function checkAreaRulesAndPurity(area: AreaEnv, program: ProgramEnv, diag
       }
       if (readsState) {
         entry.purity = 'state_reader';
-        addDiag(diags, 'E212', area.file, entry.decl.name.span, `Grid "${entry.name}" cannot read mutable state or call StateReader rules.`, { area: area.areaName });
+        addDiag(diags, 'E212', fileForSpan(area, entry.decl.name.span), entry.decl.name.span, `Grid "${entry.name}" cannot read mutable state or call StateReader rules.`, { area: area.areaName });
       } else entry.purity = 'pure';
     }
   }
@@ -228,9 +228,9 @@ export function checkAreaRulesAndPurity(area: AreaEnv, program: ProgramEnv, diag
       const imp = area.importedCallables.get(sym.name);
       if (imp === undefined || imp.area !== u.area.name) continue;
       if (imp.kind === 'rule' && imp.purity === 'state_reader' && !area.readsAreas.has(imp.area)) {
-        addDiag(diags, 'E220', area.file, sym.span, `Cannot import StateReader rule "${sym.name}" from area "${imp.area}" without "reads ${imp.area}".`, { area: area.areaName });
+        addDiag(diags, 'E220', fileForSpan(area, sym.span), sym.span, `Cannot import StateReader rule "${sym.name}" from area "${imp.area}" without "reads ${imp.area}".`, { area: area.areaName });
       } else if (!callableEntitiesAllowedInArea(imp, area)) {
-        addDiag(diags, 'E220', area.file, sym.span, `Cannot import ${imp.kind} "${sym.name}" from area "${imp.area}" because its signature references a stateful entity outside "reads".`, { area: area.areaName });
+        addDiag(diags, 'E220', fileForSpan(area, sym.span), sym.span, `Cannot import ${imp.kind} "${sym.name}" from area "${imp.area}" because its signature references a stateful entity outside "reads".`, { area: area.areaName });
       }
     }
   }

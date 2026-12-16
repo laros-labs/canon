@@ -104,6 +104,16 @@ export function compileBuiltinCall(
         ? `(((_o) => (_o.tag === 'some' ? _o.value : ${fbCode}))(${optCode}))`
         : `(((_o) => (_o !== null ? _o : ${fbCode}))(${optCode}))`;
     }
+    case '__unwrap_some': {
+      const ot = unwrapType(args[0]!.type);
+      const elemT = ot.kind === 'option' && ot.elem.kind !== 'never' && ot.elem.kind !== 'error' ? ot.elem : resultType;
+      const boxed = elemT.kind !== 'error' && elemT.kind !== 'never' && needsBoxedOption(elemT);
+      const optTs = resolveTypeNameTS(args[0]!.type, ctx);
+      const optCode = compileExpr(args[0]!, ctx);
+      return boxed
+        ? `(((_o: ${optTs}) => { if (_o.tag !== 'some') throw new Error('Expected some option'); return _o.value; })(${optCode}))`
+        : `(((_o: ${optTs}) => { if (_o === null) throw new Error('Expected non-null option'); return _o; })(${optCode}))`;
+    }
     case 'map_empty':
       return `([] as ${resolveTypeNameTS(resultType, ctx)})`;
     case 'live': {

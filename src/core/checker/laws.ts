@@ -1,7 +1,7 @@
 import type { Expr, LawDecl } from '../ast.ts';
 import { visitExpr } from '../ast-visit.ts';
 import type { Diagnostic } from '../diagnostics.ts';
-import { addDiag, resolveTypeExpr, type AreaEnv, type CallableEntry, type ProgramEnv } from '../env.ts';
+import { addDiag, fileForSpan, resolveTypeExpr, type AreaEnv, type CallableEntry, type ProgramEnv } from '../env.ts';
 import {
   bindLocal,
   checkExpr,
@@ -110,7 +110,7 @@ function checkLawQuantifierCartesian(
       addDiag(
         diags,
         'W415',
-        area.file,
+        fileForSpan(area, decl.name.span),
         decl.name.span,
         `Law "${decl.name.name}" combines independent quantifier groups (${groups}) into a ${prod}-tuple Cartesian product; split into separate laws.`,
         { area: area.areaName },
@@ -123,7 +123,7 @@ function checkLawQuantifierCartesian(
     addDiag(
       diags,
       'W415',
-      area.file,
+      fileForSpan(area, decl.name.span),
       decl.name.span,
       `Law "${decl.name.name}" has a ${prod}-tuple finite quantifier Cartesian product (> 1024); runtime will sample jointly or consider splitting.`,
       { area: area.areaName },
@@ -138,9 +138,10 @@ export function checkLawDecl(
   diags: Diagnostic[],
   onMatchExpr: OnMatchExpr,
 ): void {
+  const lawFile = fileForSpan(area, decl.name.span);
   for (const a of decl.adapters) {
     if (!area.adapters.has(a.name)) {
-      addDiag(diags, 'E201', area.file, a.span, `Unknown adapter "${a.name}" in law "${decl.name.name}".`, { area: area.areaName });
+      addDiag(diags, 'E201', lawFile, a.span, `Unknown adapter "${a.name}" in law "${decl.name.name}".`, { area: area.areaName });
     }
   }
 
@@ -156,7 +157,7 @@ export function checkLawDecl(
       (c) => (c.kind === 'action' || c.kind === 'query') && c.tags.includes(tg.name),
     );
     if (!anyForTag) {
-      addDiag(diags, 'E201', area.file, tg.span, `Tag "@${tg.name}" on law "${decl.name.name}" does not match any action or query in area "${area.areaName}".`, { area: area.areaName });
+      addDiag(diags, 'E201', lawFile, tg.span, `Tag "@${tg.name}" on law "${decl.name.name}" does not match any action or query in area "${area.areaName}".`, { area: area.areaName });
     }
   }
 
@@ -171,13 +172,13 @@ export function checkLawDecl(
   }
 
   if (decl.mode === 'pure' && hasStep) {
-    addDiag(diags, 'E213', area.file, decl.name.span, `Pure law "${decl.name.name}" cannot quantify over "step".`, { area: area.areaName });
+    addDiag(diags, 'E213', lawFile, decl.name.span, `Pure law "${decl.name.name}" cannot quantify over "step".`, { area: area.areaName });
   }
   if (decl.mode === 'pure' && hasStateParam) {
-    addDiag(diags, 'E212', area.file, decl.name.span, `Pure law "${decl.name.name}" cannot quantify over "state".`, { area: area.areaName });
+    addDiag(diags, 'E212', lawFile, decl.name.span, `Pure law "${decl.name.name}" cannot quantify over "state".`, { area: area.areaName });
   }
   if (decl.mode === 'reachable' && hasStateParam) {
-    addDiag(diags, 'E205', area.file, decl.name.span, `Reachable law "${decl.name.name}" cannot quantify explicitly over "state" variables; use [any].`, { area: area.areaName });
+    addDiag(diags, 'E205', lawFile, decl.name.span, `Reachable law "${decl.name.name}" cannot quantify explicitly over "state" variables; use [any].`, { area: area.areaName });
   }
 
   const ctx = cloneContext(makeBaseContext(area, program, diags, lawMode, { onMatchExpr }), {

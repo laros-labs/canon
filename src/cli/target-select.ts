@@ -147,6 +147,7 @@ export async function executeTsAreasTestRun(params: {
       workspaceRoot,
       oracle,
       oraclePath,
+      outGenDir,
       ...(cliRuns !== undefined ? { cliRuns } : {}),
       ...(cliSeed !== undefined ? { cliSeed } : {}),
       ...(draft ? { draft: true } : {}),

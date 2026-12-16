@@ -7,59 +7,21 @@ import { extractShellHeredocs, hasInlineRuntimeNoVerify, INLINE_RUNTIME_RE, SHEL
 import { MAX_SHELL_UNWRAP_DEPTH, splitShellSegments, stripRedirectionsAndCheck, unwrapShellSegment } from './hook-shell.ts';
 
 export const EDIT_TOOLS = new Set([
-  'edit',
-  'write',
-  'write_file',
-  'multiedit',
-  'notebookedit',
-  'write_to_file',
-  'replace_file_content',
-  'multi_replace_file_content',
-  'edit_file',
-  'create_file',
-  'replace',
-  'apply_patch',
-  'patch_file',
-  'create_or_update_file',
+  'edit', 'write', 'write_file', 'multiedit', 'notebookedit', 'write_to_file', 'replace_file_content',
+  'multi_replace_file_content', 'edit_file', 'create_file', 'replace', 'apply_patch', 'patch_file', 'create_or_update_file',
 ]);
 
 export const PATH_INPUT_KEYS = new Set([
-  'file_path',
-  'filepath',
-  'path',
-  'target_file',
-  'targetfile',
-  'notebook_path',
-  'notebookpath',
-  'absolutepath',
-  'absolute_path',
-  'file',
-  'filename',
-  'destination',
-  'dest',
+  'file_path', 'filepath', 'path', 'target_file', 'targetfile', 'notebook_path',
+  'notebookpath', 'absolutepath', 'absolute_path', 'file', 'filename', 'destination', 'dest',
 ]);
 
 export const BASH_TOOLS = new Set([
-  'bash',
-  'sh',
-  'shell',
-  'run_command',
-  'run_shell_command',
-  'shell_command',
-  'terminal',
-  'execute_command',
+  'bash', 'sh', 'shell', 'run_command', 'run_shell_command', 'shell_command', 'terminal', 'execute_command',
 ]);
 
 const FILE_MUTATOR_VERBS = new Set([
-  'mv',
-  'rm',
-  'truncate',
-  'touch',
-  'chmod',
-  'chown',
-  'tee',
-  'ln',
-  'install',
+  'mv', 'rm', 'truncate', 'touch', 'chmod', 'chown', 'tee', 'ln', 'install',
 ]);
 
 export interface ProtectedTargetCheckers {
@@ -320,13 +282,29 @@ export function findBashProtectedWriteTarget(
     const inlineHit = findInlineRuntimeProtectedTarget(verb, bodies.length > 0 ? [...args, ...bodies] : args, checkers.isProtected, bodies.length > 0);
     if (inlineHit !== null) return inlineHit;
 
-    if (args.includes('--ratchet-update') && ['canon', 'bun', 'node', 'npx', 'bunx', 'pnpm', 'npm'].includes(verb)) {
-      const rfIdx = args.findIndex((a) => a === '--ratchet-file' || a.startsWith('--ratchet-file='));
-      const rfTarget = rfIdx >= 0
-        ? (args[rfIdx]!.includes('=') ? args[rfIdx]!.slice('--ratchet-file='.length) : (args[rfIdx + 1] ?? ''))
-        : (checkers.ratchetFile ?? '.canon/hygiene-ratchet.json');
-      if (rfTarget.length > 0 && checkers.isProtected(rfTarget)) return rfTarget;
-      continue;
+    if (['canon', 'bun', 'node', 'npx', 'bunx', 'pnpm', 'npm'].includes(verb)) {
+      if (args.includes('--ratchet-update')) {
+        const rfIdx = args.findIndex((a) => a === '--ratchet-file' || a.startsWith('--ratchet-file='));
+        const rfTarget = rfIdx >= 0
+          ? (args[rfIdx]!.includes('=') ? args[rfIdx]!.slice('--ratchet-file='.length) : (args[rfIdx + 1] ?? ''))
+          : (checkers.ratchetFile ?? '.canon/hygiene-ratchet.json');
+        if (rfTarget.length > 0 && checkers.isProtected(rfTarget)) return rfTarget;
+        continue;
+      }
+      const taskIdx = args.indexOf('task');
+      if (
+        taskIdx >= 0 &&
+        !args.includes('--help') &&
+        !args.includes('-h') &&
+        (args[taskIdx + 1] === 'abort' || (args[taskIdx + 1] === 'init' && args.includes('--force')))
+      ) {
+        const tIdx = args.findIndex((a) => a === '--task' || a.startsWith('--task='));
+        const tTarget = tIdx >= 0
+          ? (args[tIdx]!.includes('=') ? args[tIdx]!.slice('--task='.length) : (args[tIdx + 1] ?? ''))
+          : '.canon/task.canon';
+        if (tTarget.length > 0 && checkers.isProtected(tTarget)) return tTarget;
+        continue;
+      }
     }
 
     if (verb === 'git') {

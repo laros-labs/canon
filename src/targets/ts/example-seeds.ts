@@ -10,6 +10,7 @@ import type { CanonValue } from '../../core/eval/values.ts';
 import { needsBoxedOption } from '../../core/ir/canonical.ts';
 import { verifyExamples } from '../../core/runtime/examples.ts';
 import { createRuntimeInitialState } from '../../core/runtime/state.ts';
+import { compareCodePoints } from '../../core/tokens.ts';
 import { unwrapType, type SemType } from '../../core/types.ts';
 
 export interface AreaExampleSeeds {
@@ -131,7 +132,7 @@ export function collectAreaExampleSeeds(
 
   const baseStates = collectSeedBaseStates(oracle, worldsHint);
   const seenPrefixes = new Set<string>();
-  const prefixes: ActionCallLike[][] = [];
+  const prefixEntries: { readonly key: string; readonly seq: ActionCallLike[] }[] = [];
   const states: OracleStateLike[] = [];
   const seenStates = new Set<string>();
 
@@ -139,7 +140,7 @@ export function collectAreaExampleSeeds(
     const key = seq.map((c) => `${c.action}:${oracle.serializeCanonJson(c.args)}`).join('|');
     if (seenPrefixes.has(key)) return;
     seenPrefixes.add(key);
-    prefixes.push(seq);
+    prefixEntries.push({ key, seq });
   };
 
   for (const calls of rawTracesAsCalls) {
@@ -170,8 +171,8 @@ export function collectAreaExampleSeeds(
     }
   }
 
-  prefixes.sort((a, b) => b.length - a.length);
-  return { prefixes: prefixes.slice(0, 16), states: states.slice(0, 24) };
+  prefixEntries.sort((a, b) => b.seq.length - a.seq.length || compareCodePoints(a.key, b.key));
+  return { prefixes: prefixEntries.slice(0, 16).map((e) => e.seq), states: states.slice(0, 24) };
 }
 
 const UNIFORM_OFFSETS = Array.from({ length: 120 }, (_, i) => i) as [number, ...number[]];
@@ -182,7 +183,7 @@ export function buildAdaptiveCandidateBatchArb(
   template: OracleStateLike,
   runnableActionNames: readonly string[],
   fallbackArb: fc.Arbitrary<ActionCallLike>,
-): fc.Arbitrary<AdaptiveCandidateBatch> {
+): fc.Arbitrary<AdaptiveCandidateBatch> | null {
   const byName = oracle.arbActionByName;
   if (byName === undefined || runnableActionNames.length === 0) {
     return fallbackArb.map((c) => ({ calls: [c], offset: 0 }));
@@ -190,6 +191,7 @@ export function buildAdaptiveCandidateBatchArb(
 
   const perAction: fc.Arbitrary<ActionCallLike>[] = [];
   for (const name of runnableActionNames) {
+    if (oracle.canSampleAction?.[name]?.(template) === false) continue;
     const factory = byName[name];
     if (factory === undefined) continue;
     try {
@@ -199,7 +201,7 @@ export function buildAdaptiveCandidateBatchArb(
     }
   }
   if (perAction.length === 0) {
-    return fallbackArb.map((c) => ({ calls: [c], offset: 0 }));
+    return null;
   }
 
   const repeat = perAction.length <= 4 ? 2 : 1;

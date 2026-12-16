@@ -65,9 +65,17 @@ export function synthFieldExpr(
   ops: SynthOps,
 ): SemType {
   const pk = pathKeyForExpr(expr);
-  const rawTgtT = ops.synthExpr(expr.target, ctx);
+  let rawTgtT = ops.synthExpr(expr.target, ctx);
   if (rawTgtT.kind === 'error') return { kind: 'error' };
-  const tgtT = unwrapType(rawTgtT);
+  let tgtT = unwrapType(rawTgtT);
+  if (tgtT.kind === 'option' && ctx.nonNoneOptionVars !== undefined) {
+    let curTgt = expr.target;
+    while (curTgt.kind === 'paren') curTgt = curTgt.inner;
+    if (curTgt.kind === 'ref' && curTgt.name.segments.length === 1 && ctx.nonNoneOptionVars.has(curTgt.name.segments[0]!.name)) {
+      rawTgtT = tgtT.elem;
+      tgtT = unwrapType(rawTgtT);
+    }
+  }
   const fName = expr.field.name;
   if (tgtT.kind === 'atom' && ctx.mode === 'assume') {
     checkAssumeAtomArea(tgtT, expr.span, ctx);

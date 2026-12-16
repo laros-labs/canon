@@ -1,6 +1,6 @@
 import type { TypeExpr } from '../ast.ts';
 import type { Diagnostic, Span } from '../diagnostics.ts';
-import { addDiag, type AreaEnv, type ProgramEnv } from '../env.ts';
+import { addDiag, fileForSpan, type AreaEnv, type ProgramEnv } from '../env.ts';
 import type { SemType } from '../types.ts';
 
 function astTypeExprContainsWrapping(
@@ -101,7 +101,7 @@ export function checkGenericExpandingCycles(
       for (const e of edgesByKey.get(cur.key) ?? []) {
         const nextExp = cur.expanded || e.expanding;
         if (e.targetKey === startKey && nextExp) {
-          addDiag(diags, 'E227', area.file, e.span, `Expanding polymorphic recursion on generic type "${entry.name}" cannot be monomorphized.`, { area: area.areaName });
+          addDiag(diags, 'E227', fileForSpan(area, e.span), e.span, `Expanding polymorphic recursion on generic type "${entry.name}" cannot be monomorphized.`, { area: area.areaName });
           flagged = true;
           break;
         }
@@ -155,10 +155,10 @@ export function checkRecTypes(area: AreaEnv, diags: Diagnostic[]): void {
   for (const entry of area.types.values()) {
     if (!entry.isRec) continue;
     if ((entry.maxDepth ?? 0) < 1) {
-      addDiag(diags, 'E227', area.file, entry.span, `Recursive type "${entry.name}" requires "depth N" with N >= 1.`, { area: area.areaName });
+      addDiag(diags, 'E227', fileForSpan(area, entry.span), entry.span, `Recursive type "${entry.name}" requires "depth N" with N >= 1.`, { area: area.areaName });
     }
     if (!canInhabitAtDepth1(entry.semType, new Set())) {
-      addDiag(diags, 'E227', area.file, entry.span, `Recursive type "${entry.name}" has no inhabited base case at depth 1.`, { area: area.areaName });
+      addDiag(diags, 'E227', fileForSpan(area, entry.span), entry.span, `Recursive type "${entry.name}" has no inhabited base case at depth 1.`, { area: area.areaName });
     }
   }
 }

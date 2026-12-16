@@ -37,7 +37,7 @@ beforeAll(() => {
     targets: ['ts'],
   });
   expect(emitted.length).toBe(1);
-  expect(emitted[0]!.files.length).toBe(specPaths.length);
+  expect(emitted[0]!.files.length).toBe(checked.program.areaOrder.length);
 
   oracleTmpDir = mkdtempSync(join(tmpdir(), 'canon-dogfood-oracles-'));
   symlinkSync(join(ROOT, 'node_modules'), join(oracleTmpDir, 'node_modules'), 'dir');

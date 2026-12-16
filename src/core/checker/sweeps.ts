@@ -2,6 +2,7 @@ import type { QualifiedName, SweepDecl } from '../ast.ts';
 import type { Diagnostic } from '../diagnostics.ts';
 import {
   addDiag,
+  fileForSpan,
   lookupCallable,
   type AreaEnv,
   type ProgramEnv,
@@ -120,7 +121,7 @@ export function checkSweepDecl(
 
   const activeAxes = new Set<string>();
   for (const ax of decl.axes) {
-    const resolved = checkSweepAxis(ax, area.areaName, area.file, diags);
+    const resolved = checkSweepAxis(ax, area.areaName, fileForSpan(area, ax.span), diags);
     if (resolved !== null) {
       if (activeAxes.has(resolved)) {
         diag(ctx, 'E205', ax.span, `Duplicate axis "${resolved}" in sweep "${decl.name.name}".`);
@@ -130,7 +131,7 @@ export function checkSweepDecl(
   }
   for (const sk of decl.skips) {
     for (const ax of sk.axes) {
-      const resolved = checkSweepAxis(ax, area.areaName, area.file, diags);
+      const resolved = checkSweepAxis(ax, area.areaName, fileForSpan(area, ax.span), diags);
       if (resolved !== null && activeAxes.has(resolved)) {
         diag(
           ctx,

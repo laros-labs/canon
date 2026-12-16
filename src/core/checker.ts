@@ -18,6 +18,7 @@ import { checkDecisions, type CollectedMatch } from './decision.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import {
   addDiag,
+  fileForSpan,
   type AreaEnv,
   type CheckedFileInput,
   type CheckOptions,
@@ -26,71 +27,139 @@ import {
 import { resolveProgram } from './resolver.ts';
 import { checkDeadActions, createRuntimeInitialState, verifyAreaExamples } from './runtime.ts';
 
+export interface AreaCheckTiming {
+  readonly area: string;
+  readonly totalMs: number;
+  readonly alloyMs: number;
+  readonly examplesMs: number;
+  readonly deadActionsMs: number;
+}
+
+export interface CheckTimings {
+  readonly resolveMs: number;
+  readonly declsMs: number;
+  readonly decisionsMs: number;
+  readonly runtimeMs: number;
+  readonly areas: readonly AreaCheckTiming[];
+}
+
 export type CheckResult = {
   readonly program: ProgramEnv;
   readonly diagnostics: readonly Diagnostic[];
   readonly draftHoles?: readonly Diagnostic[];
+  readonly timings?: CheckTimings;
 };
+
+export function areaNeedsRuntimeCheck(area: AreaEnv): boolean {
+  return (
+    area.stateFields.size > 0 ||
+    area.spec.decls.some(
+      (decl) => decl.kind === 'ActionDecl' || decl.kind === 'QueryDecl' || decl.kind === 'ExampleDecl',
+    )
+  );
+}
 
 export function checkProgram(
   files: readonly (SpecFile | CheckedFileInput)[],
   options?: CheckOptions,
 ): CheckResult {
+  const collectTimings = options?.collectTimings === true;
+  const tResolveStart = collectTimings ? Date.now() : 0;
   const { program, diagnostics: resolveDiags } = resolveProgram(files, options);
-  const diags = [...resolveDiags];
+  const resolveMs = collectTimings ? Date.now() - tResolveStart : 0;
+  const diags = options?.skipStaticChecks === true ? [] : [...resolveDiags];
   const collectedMatches: CollectedMatch[] = [];
   const seenMatchOffsets = new Set<string>();
 
-  for (const area of program.areaOrder) {
-    const onMatchExpr: OnMatchExpr = (expr, scrutineeType) => {
-      const key = `${area.file}:${expr.span.start.offset}:${expr.span.end.offset}`;
-      if (seenMatchOffsets.has(key)) return;
-      seenMatchOffsets.add(key);
-      collectedMatches.push({ expr, scrutineeType, area });
-    };
-    for (const decl of area.spec.decls) {
-      checkDecl(decl, area, program, diags, onMatchExpr);
-    }
-  }
-
-  const decisionDiags = checkDecisions(program, diags, collectedMatches);
-  diags.push(...decisionDiags);
-
   const areaHasBlockingErrors = (area: AreaEnv): boolean =>
-    diags.some(
+    (options?.skipStaticChecks === true ? [...resolveDiags, ...diags] : diags).some(
       (d) =>
         d.severity === 'error' &&
-        (d.area === area.areaName || d.file === area.file) &&
+        (d.area === area.areaName || area.fileSet.has(d.file)) &&
         !(options?.draft === true && d.code === 'E305'),
     );
 
-  for (const area of program.areaOrder) {
-    if (areaHasBlockingErrors(area)) continue;
-    checkAreaAlloySubset(area, program, diags);
-    if (area.stateFields.size === 0 && !area.spec.decls.some(
-      (decl) => decl.kind === 'ActionDecl' || decl.kind === 'QueryDecl' || decl.kind === 'ExampleDecl',
-    )) continue;
+  const tDeclsStart = collectTimings ? Date.now() : 0;
+  if (options?.skipStaticChecks !== true) {
+    for (const area of program.areaOrder) {
+      const onMatchExpr: OnMatchExpr = (expr, scrutineeType) => {
+        const key = `${fileForSpan(area, expr.span)}:${expr.span.start.offset}:${expr.span.end.offset}`;
+        if (seenMatchOffsets.has(key)) return;
+        seenMatchOffsets.add(key);
+        collectedMatches.push({ expr, scrutineeType, area });
+      };
+      for (const decl of area.spec.decls) {
+        checkDecl(decl, area, program, diags, onMatchExpr);
+      }
+    }
+  }
+  const declsMs = collectTimings ? Date.now() - tDeclsStart : 0;
 
-    const initial = createRuntimeInitialState(area, program);
-    if ('error' in initial) {
-      if (!(options?.draft && initial.error.unresolvedHole)) {
-        addDiag(diags, initial.error.code, area.file, initial.error.span, initial.error.message, {
+  const tDecisionsStart = collectTimings ? Date.now() : 0;
+  const alloyMsByArea = new Map<string, number>();
+  if (options?.skipStaticChecks !== true) {
+    const decisionDiags = checkDecisions(program, diags, collectedMatches);
+    diags.push(...decisionDiags);
+    for (const area of program.areaOrder) {
+      if (areaHasBlockingErrors(area)) continue;
+      const tAlloyStart = collectTimings ? Date.now() : 0;
+      checkAreaAlloySubset(area, program, diags);
+      if (collectTimings) alloyMsByArea.set(area.areaName, Date.now() - tAlloyStart);
+    }
+  }
+  const decisionsMs = collectTimings ? Date.now() - tDecisionsStart : 0;
+
+  const areaTimings: AreaCheckTiming[] = [];
+  const tRuntimeStart = collectTimings ? Date.now() : 0;
+  if (options?.skipRuntimeChecks !== true) {
+    for (const area of program.areaOrder) {
+      if (options?.onlyAreas !== undefined && !options.onlyAreas.has(area.areaName)) continue;
+      if (areaHasBlockingErrors(area)) continue;
+      if (!areaNeedsRuntimeCheck(area)) continue;
+
+      const tAreaStart = collectTimings ? Date.now() : 0;
+      const initial = createRuntimeInitialState(area, program);
+      if ('error' in initial) {
+        if (!(options?.draft && initial.error.unresolvedHole)) {
+          addDiag(diags, initial.error.code, fileForSpan(area, initial.error.span), initial.error.span, initial.error.message, {
+            area: area.areaName,
+          });
+        }
+        continue;
+      }
+      const tExStart = collectTimings ? Date.now() : 0;
+      const seedInfo = verifyAreaExamples(area, program, diags, initial.state, {
+        draft: options?.draft === true,
+      });
+      const examplesMs = collectTimings ? Date.now() - tExStart : 0;
+      const tDeadStart = collectTimings ? Date.now() : 0;
+      checkDeadActions(area, program, diags, initial.state, seedInfo);
+      const deadActionsMs = collectTimings ? Date.now() - tDeadStart : 0;
+      if (collectTimings) {
+        areaTimings.push({
           area: area.areaName,
+          totalMs: Date.now() - tAreaStart,
+          alloyMs: alloyMsByArea.get(area.areaName) ?? 0,
+          examplesMs,
+          deadActionsMs,
         });
       }
-      continue;
     }
-    const seedInfo = verifyAreaExamples(area, program, diags, initial.state, {
-      draft: options?.draft === true,
-    });
-    checkDeadActions(area, program, diags, initial.state, seedInfo);
   }
+  const runtimeMs = collectTimings ? Date.now() - tRuntimeStart : 0;
 
   const draftHoles = options?.draft === true ? diags.filter((d) => d.code === 'E305') : undefined;
   const finalDiags =
     options?.draft === true ? diags.filter((d) => d.code !== 'E305') : diags;
 
-  return { program, diagnostics: finalDiags, ...(draftHoles !== undefined ? { draftHoles } : {}) };
+  return {
+    program,
+    diagnostics: finalDiags,
+    ...(draftHoles !== undefined ? { draftHoles } : {}),
+    ...(collectTimings
+      ? { timings: { resolveMs, declsMs, decisionsMs, runtimeMs, areas: areaTimings } }
+      : {}),
+  };
 }
 
 export function checkFile(

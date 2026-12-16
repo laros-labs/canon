@@ -1,12 +1,45 @@
+import type { Expr } from '../ast.ts';
+import { visitExpr } from '../ast-visit.ts';
 import type { AreaEnv, CallableEntry, ProgramEnv } from '../env.ts';
 import { evalIrExpr } from '../eval/ir-exec.ts';
 import { formatCanonValue, type CanonValue } from '../eval/values.ts';
 import { getOrLowerArea } from '../ir/lower.ts';
-import type { IrAction } from '../ir/types.ts';
+import type { IrAction, IrExpr } from '../ir/types.ts';
+import { visitIrExpr } from '../ir/visit.ts';
 import { evaluateRuntimeAssumes } from './assumes.ts';
 import { createRuntimeInitialState } from './state.ts';
 import { runRuntimeAction } from './step.ts';
 import { makeStateReaderHooks, type RuntimeState } from './types.ts';
+
+function addIntNeighbors(v: bigint, ints: Set<bigint>): void {
+  ints.add(v);
+  ints.add(v - 1n);
+  ints.add(v + 1n);
+}
+
+/** Collects integer and string literals from an AST `Expr` for dead-action candidate hints. */
+export function collectExprLiterals(expr: Expr, ints: Set<bigint>, strings: Set<string>): void {
+  visitExpr(expr, (node) => {
+    if (node.kind === 'int') addIntNeighbors(BigInt(node.value), ints);
+    else if (node.kind === 'string') strings.add(node.value);
+    else if (node.kind === 'unary' && node.op === '-' && node.operand.kind === 'int') {
+      addIntNeighbors(-BigInt(node.operand.value), ints);
+      return false;
+    }
+  });
+}
+
+/** Collects integer and string literals from a Core IR `IrExpr` for dead-action candidate hints. */
+export function collectIrExprLiterals(expr: IrExpr, ints: Set<bigint>, strings: Set<string>): void {
+  visitIrExpr(expr, (node) => {
+    if (node.kind === 'int') addIntNeighbors(node.value, ints);
+    else if (node.kind === 'string') strings.add(node.value);
+    else if (node.kind === 'unary' && node.op === '-' && node.operand.kind === 'int') {
+      addIntNeighbors(-node.operand.value, ints);
+      return false;
+    }
+  });
+}
 
 /** Validates `assume` clauses, `WF` post-state constraints, and `invariant`s across every read area in `state.imported`. */
 export function validateImportedRuntimeStates(
@@ -60,6 +93,8 @@ function scoreEntityPopulation(s: RuntimeState): number {
   return score;
 }
 
+const SEEDED_IMPORT_CACHE = new WeakMap<ProgramEnv, Map<string, RuntimeState>>();
+
 /** Runs bounded BFS on read dependencies in topological order so `dead-actions` sees reachable foreign entities. */
 export function buildSeededImportedStates(
   area: AreaEnv,
@@ -75,15 +110,26 @@ export function buildSeededImportedStates(
   ) => { readonly tuples: readonly (readonly CanonValue[])[] },
 ): ReadonlyMap<string, RuntimeState> | undefined {
   if (area.transitiveReadsAreas.size === 0) return undefined;
+  let progCache = SEEDED_IMPORT_CACHE.get(program);
+  if (progCache === undefined) {
+    progCache = new Map();
+    SEEDED_IMPORT_CACHE.set(program, progCache);
+  }
   const seeded = new Map<string, RuntimeState>();
   for (const depArea of program.areaOrder) {
     if (!area.transitiveReadsAreas.has(depArea.areaName)) continue;
+    const cached = progCache.get(depArea.areaName);
+    if (cached !== undefined) {
+      seeded.set(depArea.areaName, cached);
+      continue;
+    }
     const initRes = createRuntimeInitialState(depArea, program, seeded);
     if ('error' in initRes) continue;
     const actions: Extract<CallableEntry, { kind: 'action' }>[] = [];
     for (const c of depArea.callables.values()) if (c.kind === 'action') actions.push(c);
     if (actions.length === 0) {
       seeded.set(depArea.areaName, initRes.state);
+      progCache.set(depArea.areaName, initRes.state);
       continue;
     }
     const depIr = getOrLowerArea(depArea, program);
@@ -112,6 +158,7 @@ export function buildSeededImportedStates(
       }
     }
     seeded.set(depArea.areaName, best);
+    progCache.set(depArea.areaName, best);
   }
   return seeded;
 }

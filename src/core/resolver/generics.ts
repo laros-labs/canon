@@ -1,6 +1,6 @@
 import type { IdentNode } from '../ast.ts';
 import type { Diagnostic, Span } from '../diagnostics.ts';
-import { addDiag, type AreaEnv, type ProgramEnv, type TypeDeclEntry } from '../env-state.ts';
+import { addDiag, fileForSpan, type AreaEnv, type ProgramEnv, type TypeDeclEntry } from '../env-state.ts';
 import { formatSemType, lub, type SemType } from '../types.ts';
 
 function sanitizePart(raw: string): string {
@@ -170,7 +170,7 @@ export function instantiateGenericType(
   const params = entry.typeParams ?? [];
   if (params.length !== typeArgs.length) {
     if (diags !== undefined && span !== undefined) {
-      addDiag(diags, 'E205', area.file, span, `Generic type "${entry.name}" expects ${params.length} type argument(s), got ${typeArgs.length}.`, { area: area.areaName });
+      addDiag(diags, 'E205', fileForSpan(area, span), span, `Generic type "${entry.name}" expects ${params.length} type argument(s), got ${typeArgs.length}.`, { area: area.areaName });
     }
     return { kind: 'error' };
   }

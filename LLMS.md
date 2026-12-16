@@ -10,14 +10,14 @@ Docs: https://docs.laros.systems/canon · Full online corpus: https://docs.laros
 
 | Command | Purpose |
 | :--- | :--- |
-| `canon check [--json] [--draft] [--config <path>] [--target <id>] [--ratchet] [--ratchet-update] [--ratchet-file <path>] [files...]` | Parse, typecheck, decision-grid completeness/disjointness, `example` execution, TS/Python boundary, clone & ratchet checks, `[governance]` pipe. |
-| `canon test [--json] [--draft] [--target <id>] [--area <name>]... [--adapter <id>]... [--all] [--runs <n>] [--seed <n>] [--concurrency] [--replay-witnesses <dir>]` | Emit oracles and test `[pure]`/`[any]`/`[reachable]` laws, `binds schema`/`binds fn`, twin adapters, `SpecAdapter` fuzzing + shrinking, and 2-way concurrency. |
-| `canon fmt [--check] [files...]` | Deterministic 2-space canonical formatter (`--check` exits `1` on drift). |
-| `canon codegen [--out-dir <dir>] [--target <id>]... [--emitter <module>]... [--list-targets] [files...]` | Emit TS/Python oracles (`ts`, `python`), standalone app contracts (`ts-app`, `python-app`), or custom `CanonEmitter` files. |
+| `canon check [--json] [--draft] [--config <path>] [--target <id>] [--jobs <n>] [--no-cache] [--profile] [--ratchet] [--ratchet-update] [--ratchet-file <path>] [files...]` | Parse, typecheck, decision-grid completeness/disjointness, `example` execution, cached/parallel runtime checks, TS/Python boundary, clone & ratchet checks, `[governance]` pipe. |
+| `canon test [--json] [--draft] [--target <id>] [--area <name>]... [--adapter <id>]... [--all] [--runs <n>] [--seed <n>] [--concurrency] [--replay-witnesses <path>]` | Emit oracles and test `[pure]`/`[any]`/`[reachable]` laws, `binds schema`/`binds fn`, twin adapters, `SpecAdapter` fuzzing + shrinking (auto-saving shrunk witnesses on `E506`/`E509`), single-file or directory witness replay, and 2-way concurrency. Seed exploration is invariant across `fragment area` moves. |
+| `canon fmt [--check | --write] [files...]` | Deterministic 2-space canonical formatter (`--check` exits `1` on drift; `--write` formats in place as a no-op alias). |
+| `canon codegen [--out-dir <dir>] [--target <id>]... [--emitter <module>]... [--list-targets] [--draft] [--check] [files...]` | Emit TS/Python oracles (`ts`, `python`), standalone app contracts (`ts-app`, `python-app`), or custom `CanonEmitter` files (`--check` exits `1` if missing or stale; `[codegen.ts_app]` supports `file_suffix`, `runtime_roots`, per-root split files, pure row transitions, and `canon.lock.json` SHA-256 verification). |
 | `canon diff [<base_ref>] [--json] [--strict]` | Semantic AST, `grid_flips`, `wildcard_absorptions`, and TS/Python `code_surface` diff vs `<base_ref>` (default `origin/main`). |
-| `canon task <init\|status\|context\|verify\|finish> [--json] [--draft] [--all] [--task <path>]` | Manage `.canon/task.canon` contracts (`--mode`, `--area`, `--allow-spec`, `--allow-code`, `--concurrency`). |
+| `canon task <init\|status\|context\|lock-spec\|verify\|finish\|abort> [--json] [--draft] [--all] [--task <path>]` | Manage `.canon/task.canon` contracts (`--mode`, `--area`, `--allow-spec`, `--allow-code`, `--allow-weaken`, `--phase <spec\|code>`, `--blind-spec-reads`, `--concurrency`). |
 | `canon hook pre-tool [--decision <id>] [--format <claude\|antigravity>] [--spec-lock-mode <deny\|ask>]` | `PreToolUse` guardrail for protected specs, active task scopes, heredoc-aware shell commands, and `--no-verify` blocks. |
-| `canon docs [--skill]` | Print this offline `LLMS.md` reference (or `SKILL.md` with `--skill`) directly from the `canon` binary. |
+| `canon docs [--skill \| --review]` | Print this offline `LLMS.md` reference (or `SKILL.md` / spec-reviewer checklist) directly from the `canon` binary. |
 | `canon skill [print\|install [--global] [--dir <path>]]` | Print or install `SKILL.md` into `.agents/skills/canon/` and `.claude/skills/canon/` (or `--global` in `$HOME`). |
 
 Exit codes: `0` ok (or Antigravity `{ decision: "allow" | "force_ask" | "deny" }` JSON) · `1` spec/test/fmt/strict-diff failure · `2` usage/syntax/blocked Claude hook · `3` runner crash.
@@ -67,7 +67,7 @@ near_clone_pct = 85
 
 ## `canon 0.8` Language Cheat Sheet
 
-- **Header**: `canon 0.8` then `area <snake_case_name>` matching filename stem (`foo.canon` -> `area foo`).
+- **Header**: `canon 0.8` then `area <snake_case_name>` matching filename stem (`foo.canon` -> `area foo`). Split large areas across files using `fragment area <name>` (any filename stem; shares namespace, merged `state {}`, and single-writer `E220` boundary with its primary `area`; forbids header clauses `E101`; reports diagnostics on the declaring fragment file; preserves canonical seed ordering across file moves).
 - **Area clauses**: `owns code "dir/"`, `owns enum TypeName`, `imports only a, b`, `imports code c`, `reads other_area`, `codec with { ... }`, `binds schema T [for <target>] = "./path"::Export with?`, `binds fn f(x: T) -> R [for <target>] = "./path"::export with?`, `binds adapter id [for <target>] = "./path"::adapter`.
 - **Graph & lattice built-ins**: `terminal(x in start: step_expr)` traverses linked option steps with cycle detection (`Option<T>`, `none` on cycle); `join_over(x in iter: lattice_expr)` joins across finite collections (defaulting empty to lattice bottom).
 - **Types**: `Unit`, `Bool`, `Int`, `String`, `Timestamp`, `Duration`, `T?`, `Result<T, E>`, `Set<T>`, `List<T>`, `Map<K, V>`, `(A, B)`, `enum Name = a | b`, `subset Sub = a`, `partition P { A = a, B = b }`, `lattice L = low < mid < high`, `record R { f: T }`, `type U = v1(Int) | v2`, `type Pos = Int where self >= 0`, `opaque type Id`, `atom Key bound 3`, `entity E bound 3 { static k: Key, var st: Status }`, `state { count: Int = 0 }`.
@@ -100,6 +100,7 @@ interface SpecAdapter<Driver, OracleState, ActionCall, ActionOutcome, QueryCall 
 
 - **Python 3.12+**: Implement the same methods (sync or `async def`) receiving/returning `dict` payloads (`{"action": "...", "args": {...}}` -> `{"action": "...", "result": ...}` or `{"action": "...", "error": ...}`). Strict wire decoding rejects `float`/`str`/`bool` for `Int` and validates union variant arity.
 - **Handles (`E509` / `E510`)**: Call `handles.created(kind, realId)` on allocations (matching creation order; `project` required for `2+` allocations of one kind in one step). In `hydrate`, bind every local entity in `state.entities` via `handles.bind(h, realId)`.
+- **Automatic Failure Witnesses**: On TS or Python `SpecAdapter` `E506`/`E509` failures, Canon shrinks the counterexample and writes `<gen_dir>/witnesses/<area>.<adapter>.failure.witness.json`, printing the `--replay-witnesses <path>` command in the diagnostic hint (`--replay-witnesses` accepts either a single `.json` file or a directory).
 - **`CodecOptions`** (`binds ... with` > `codec with` > `[codec]` — works on `binds fn`, `binds schema`, and `binds adapter`): `field_case` (`"preserve" | "camel"`), `fields`, `option` (`"null" | "undefined" | "omit" | "nullish"`), `field_options`, `int` (`"number" | "bigint"` — default `"number"` enforces `Number.isSafeInteger`), `wire` (`"string" | "bytes"`), `variants` (supports union-level `tag_field` default), `enum_variants`.
 
 ---
@@ -109,7 +110,7 @@ interface SpecAdapter<Driver, OracleState, ActionCall, ActionOutcome, QueryCall 
 - **`1xx` Syntax**: `E101`–`E108` (`E104` reserved keyword, `E105` area/file mismatch, `E108` PascalCase/snake_case).
 - **`2xx` Types & Purity**: `E201`–`E229`, `W230` (`return` reads mutated field without `next`).
 - **`3xx` Decisions**: `E301`–`E306`, `W307` wildcard absorption, `W309` filter starvation.
-- **`4xx` State & Laws**: `E401`–`E405`, `W406` vacuity, `E407`–`E408`, `E410`, `W411`–`W415` (`W413` Alloy subset slice, `W414` draft hole hit, `W415` Cartesian law product).
+- **`4xx` State & Laws**: `E401`–`E405`, `W406` vacuity, `E407`–`E408`, `E410`, `W411`–`W416` (`W413` Alloy subset slice, `W414` draft hole hit, `W415` Cartesian law product, `W416` opaque pass-through `Bool` law).
 - **`5xx` Bindings & Hygiene**: `E501` missing export, `E502` schema mismatch, `W503` unverified refinement, `E504`–`E505` boundary violations, `E506` oracle mismatch, `E507`–`E510` adapter/handle errors, `E511`–`E513` sibling/package/banned-call rules, `W514` line limit (code/test/spec/adapter), `W515` duplicate AST skeleton (code, `.canon`, and adapters), `E516` circular import (`no_cycles`), `E517` non-barrel internal import (`barrel`).
 - **`7xx` Governance & Tasks**: `E701`/`W702` (`[governance]`), `E703`–`E709` (task contract, scope, weakening, incomplete diff, `repro` base/head, IR/AST clone reimplementation).
 
@@ -119,7 +120,7 @@ interface SpecAdapter<Driver, OracleState, ActionCall, ActionOutcome, QueryCall 
 
 - Antigravity `.agents/hooks.json`: `canon hook pre-tool --format antigravity` (stdout JSON `{"decision":"allow"|"deny"}`).
 - Claude Code `.claude/settings.json`: `canon hook pre-tool` (exit `2` + stderr).
-- Lifecycle: `canon task init` -> `canon task context` -> edit scoped files/specs -> `canon task verify` -> `canon task finish`.
+- Lifecycle: `canon task init [--phase spec --blind-spec-reads]` -> `canon task context` -> edit scoped specs -> `canon task lock-spec` -> implement scoped code -> `canon task verify` -> `canon task finish` (or `canon task abort` to remove a task contract). Enable `[hook] blind_spec_reads = true` in `canon.toml` to block reading `owns code` paths during `--phase spec`.
 - `allow_spec` entries: `area::symbol`, `+area::symbol`, `+rule area`, `+example area`, `area::area_header`.
 - `repro` targets: `example area::"name" on spec | binds | adapter("<id>")` (supported on both TypeScript and Python targets).
 - **Blind-to-code adapter pattern**: Keep `.canon` spec and stateful `SpecAdapter` authoring separate from implementation (`allow_code: [owns(<area>)]` excluding adapters) so an implementation agent cannot fudge `project()`.

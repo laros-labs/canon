@@ -191,6 +191,7 @@ export async function runDiff(args: readonly string[]): Promise<number> {
           const delta = loaded.plugin.analyzeCodeSurface({
             program: headChecked.program,
             config: cfgRes.config,
+            workspaceRoot,
             baseRef: ref,
             changedFiles: changedRes.files,
             workspaceFiles: collectWorkspaceTargetFiles(workspaceRoot, cfgRes.config.project.gen_dir, targetId),

@@ -3,12 +3,12 @@ import { join } from 'node:path';
 import type { CanonConfig } from '../../core/config.ts';
 import { extractRawCodecOpts, mergeCodecOptions, parseAstCodecOpts, type CodecOptions } from '../../core/config-codec.ts';
 import { makeDiagnostic, makeSpan, type Diagnostic, type DiagnosticCode, type Position, type Span } from '../../core/diagnostics.ts';
-import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
+import { fileForSpan, type AreaEnv, type ProgramEnv } from '../../core/env.ts';
 import type { CanonValue } from '../../core/eval/values.ts';
 import { needsBoxedOption } from '../../core/ir/canonical.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
 import { irExprUsesTemporalOrStateRefs } from '../../core/ir/temporal.ts';
-import type { IrExampleStmt } from '../../core/ir/types.ts';
+import type { IrExampleStmt, IrPreEffect } from '../../core/ir/types.ts';
 import { exampleUsesExternalBindsFnForTarget } from '../../core/runtime/example-external.ts';
 import { verifyExamples } from '../../core/runtime/examples.ts';
 import type { WitnessFileInput } from '../../core/runtime/witness-replay.ts';
@@ -22,6 +22,7 @@ import { PY_RUNNER_CONCURRENCY_SCRIPT } from './py-runner-concurrency.ts';
 import { PY_RUNNER_CORE_SCRIPT } from './py-runner-core.ts';
 import { PY_RUNNER_EXTRA_SCRIPT } from './py-runner-extra.ts';
 import { PY_RUNNER_WITNESS_SCRIPT } from './py-runner-witness.ts';
+import { attachPythonFailureWitnesses, type RawPyFailedWitness } from './py-witness-out.ts';
 
 export interface PythonAreaTestSummary {
   readonly diagnostics: readonly Diagnostic[];
@@ -32,6 +33,7 @@ export interface PythonAreaTestSummary {
   readonly queriesRun?: number;
   readonly statesEvaluated?: number;
   readonly concurrencyTrials?: number;
+  readonly failedWitnesses?: readonly RawPyFailedWitness[];
 }
 
 interface RawPyDiagnostic {
@@ -54,6 +56,7 @@ interface PyRunnerResponse {
   readonly queriesRun?: number;
   readonly statesEvaluated?: number;
   readonly concurrencyTrials?: number;
+  readonly failedWitnesses?: readonly RawPyFailedWitness[];
 }
 
 function serializeSemType(t: SemType, seen: Set<SemType> = new Set()): Record<string, unknown> {
@@ -248,7 +251,7 @@ export async function runPythonAreaTests(params: {
   const externalExamples = irArea.examples
     .filter((ex) => (onlyExampleName !== undefined ? ex.name === onlyExampleName : exampleUsesExternalBindsFnForTarget(ex, irArea, program, 'python')))
     .map((ex) => ({
-      name: ex.name, span: ex.span, givens: ex.givens.map(serializeIrValue),
+      name: ex.name, specFile: fileForSpan(area, ex.span), span: ex.span, givens: ex.givens.map(serializeIrValue),
       stmts: ex.stmts.map((st: IrExampleStmt) => {
         if (st.kind !== 'step') return serializeIrValue(st);
         const owner = st.actionArea !== undefined ? (program.areas.get(st.actionArea) ?? area) : area;
@@ -268,8 +271,15 @@ export async function runPythonAreaTests(params: {
   );
 
   const lawSpans: Record<string, Span> = {};
-  for (const l of irArea.laws) lawSpans[l.name] = l.span;
-  for (const inv of irArea.invariants) lawSpans[inv.name] = inv.span;
+  const lawFiles: Record<string, string> = {};
+  for (const l of irArea.laws) {
+    lawSpans[l.name] = l.span;
+    lawFiles[l.name] = fileForSpan(area, l.span);
+  }
+  for (const inv of irArea.invariants) {
+    lawSpans[inv.name] = inv.span;
+    lawFiles[inv.name] = fileForSpan(area, inv.span);
+  }
 
   const payload = {
     workspaceRoot, outGenDir,
@@ -287,7 +297,7 @@ export async function runPythonAreaTests(params: {
       adapters: config.verification.adapters,
     },
     schemas, bindsFns, adapters, externalExamples, exampleTraces,
-    lawSpans,
+    lawSpans, lawFiles,
     hasUnboundReachableLaws: irArea.laws.some((l) => l.mode === 'reachable' && l.adapters.length === 0) || irArea.invariants.length > 0,
     anyLawsMeta: irArea.laws.filter((l) => l.mode === 'any').map((l) => ({
       name: l.name,
@@ -297,6 +307,10 @@ export async function runPythonAreaTests(params: {
       hasQueryStep: l.quantifiers.some((q) => q.kind === 'step' && q.targets?.some((t) => t.kind === 'query') === true),
     })),
     actionArgTypes: Object.fromEntries(irArea.actions.map((a) => [a.name, a.params.map((p) => [p.name, serializeSemType(p.type)])])),
+    actionWitnessTypes: Object.fromEntries(irArea.actions.map((a) => [
+      a.name,
+      Object.fromEntries(a.preEffects.filter((pe): pe is Extract<IrPreEffect, { kind: 'choose' }> => pe.kind === 'choose').map((pe) => [pe.binderName, serializeSemType(pe.itemType)])),
+    ])),
     actionResultTypes: Object.fromEntries(irArea.actions.map((a) => [
       a.name, serializeSemType(a.errorType.kind !== 'never' ? { kind: 'result', ok: a.returnType, err: a.errorType } : a.returnType),
     ])),
@@ -331,14 +345,31 @@ export async function runPythonAreaTests(params: {
   );
   if (!res.ok) return { diagnostics: [], crashes: [res.error], testsRun: 0, resolvedW411Examples: [] };
 
-  const diagnostics = (res.data.diagnostics ?? []).map((d) =>
-    makeDiagnostic(d.code as DiagnosticCode, d.file || area.file, makeSpan(toPos(d.span?.start), toPos(d.span?.end)), d.message, {
+  const diagnostics = (res.data.diagnostics ?? []).map((d) => {
+    const rawSpan = makeSpan(toPos(d.span?.start), toPos(d.span?.end));
+    const lawMatch = /(?:Conditional law|initial law|Adapter '[^']+' law) '([^']+)'/.exec(d.message);
+    const matchedLawName = lawMatch?.[1];
+    const matchedLawFile = matchedLawName !== undefined ? lawFiles[matchedLawName] : undefined;
+    const diagSpan =
+      matchedLawName !== undefined && matchedLawFile !== undefined && rawSpan.start.offset === area.header.span.start.offset
+        ? (lawSpans[matchedLawName] ?? rawSpan)
+        : rawSpan;
+    const resolvedFile = (d.file && d.file !== area.file ? d.file : undefined) ?? matchedLawFile ?? (d.file || area.file);
+    return makeDiagnostic(d.code as DiagnosticCode, resolvedFile, diagSpan, d.message, {
       ...(d.severity !== undefined ? { severity: d.severity } : {}),
       area: d.area ?? area.areaName,
       ...(d.because !== undefined ? { because: d.because } : {}),
       ...(d.hint !== undefined ? { hint: d.hint } : {}),
-    }),
-  );
+    });
+  });
+
+  attachPythonFailureWitnesses({
+    failedWitnesses: res.data.failedWitnesses,
+    diagnostics,
+    outGenDir,
+    workspaceRoot,
+    areaName: area.areaName,
+  });
 
   return {
     diagnostics,

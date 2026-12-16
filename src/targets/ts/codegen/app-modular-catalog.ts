@@ -1,0 +1,163 @@
+import { disambiguateAppContractTypeNames } from '../../../core/app-codec.ts';
+import {
+  DEFAULT_TS_APP_FILE_SUFFIX,
+  resolveTsAppRuntimeDir,
+  type TsAppCodegenConfig,
+} from '../../../core/config-codegen.ts';
+import type { CodecOptions } from '../../../core/config-codec.ts';
+import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
+import { getOrLowerArea } from '../../../core/ir/lower.ts';
+import { callableKey } from '../../../core/ir/name-tables.ts';
+import { resolveAreaAppCodec } from './app-codec.ts';
+import { pascalAreaName } from './app-contracts.ts';
+import { isLocallyEmittedModularType, type AreaModularEntry } from './app-modular-imports.ts';
+import { APP_CONTRACT_RESERVED_NAMES } from './app-rewrite.ts';
+import { analyzeRowLevelAction } from './app-row-analysis.ts';
+import { SHARED_RUNTIME_TYPES, SHARED_RUNTIME_VALUES } from './app-shared-runtime.ts';
+import type { CompileContext } from './context.ts';
+import { buildNameTables, sanitizeIdent, typeKey } from './names.ts';
+import { buildTypeDeclItems, collectLocalHandles } from './types-state.ts';
+
+export function buildReservedPublicNames(
+  areaName: string,
+  tables: ReturnType<typeof buildNameTables>,
+): Set<string> {
+  const areaPascal = pascalAreaName(areaName);
+  return new Set<string>([
+    ...APP_CONTRACT_RESERVED_NAMES,
+    ...SHARED_RUNTIME_TYPES,
+    ...SHARED_RUNTIME_VALUES,
+    `${areaPascal}State`,
+    `${areaPascal}Handlers`,
+    `${areaPascal}StepOutcome`,
+    'decodeActionInput',
+    'decodeQueryInput',
+    `dispatch${areaPascal}Action`,
+    `createInitial${areaPascal}State`,
+    `canRun${areaPascal}Action`,
+    `step${areaPascal}Action`,
+    `run${areaPascal}Query`,
+    `check${areaPascal}Invariants`,
+    ...tables.orderedTypes.map((td) => td.tsName),
+    ...tables.orderedTypes.filter((td) => td.areaName === areaName).flatMap((td) => [`decode${td.tsName}`, `assert${td.tsName}`]),
+  ]);
+}
+
+export function buildCatalogEntry(
+  area: AreaEnv,
+  program: ProgramEnv,
+  manifestCodec: CodecOptions | undefined,
+  tsAppCfg: TsAppCodegenConfig | undefined,
+  hasRulesSplit: boolean,
+  fallbackOutDir = '',
+): AreaModularEntry {
+  const areaPascal = pascalAreaName(area.areaName);
+  const irArea = getOrLowerArea(area, program);
+  const tables = buildNameTables(area, program, irArea);
+  const reserved = new Set<string>([
+    ...APP_CONTRACT_RESERVED_NAMES,
+    ...SHARED_RUNTIME_TYPES,
+    ...SHARED_RUNTIME_VALUES,
+    `${areaPascal}State`,
+    `${areaPascal}Handlers`,
+    `${areaPascal}StepOutcome`,
+  ]);
+  const wireRes = disambiguateAppContractTypeNames(tables.orderedTypes, reserved);
+  const wireTsNameByKey = new Map(wireRes.nameByKey);
+  const oracleTsNameByKey = new Map<string, string>();
+  for (const [k, v] of tables.tsNameByKey) oracleTsNameByKey.set(k, `_O_${v}`);
+
+  for (const depName of area.transitiveReadsAreas) {
+    const dep = program.areas.get(depName);
+    if (dep === undefined) continue;
+    for (const [tName] of dep.types) {
+      const k = typeKey(depName, tName);
+      if (!oracleTsNameByKey.has(k)) oracleTsNameByKey.set(k, `_O_${sanitizeIdent(depName)}__${sanitizeIdent(tName)}`);
+      if (!wireTsNameByKey.has(k)) wireTsNameByKey.set(k, `${sanitizeIdent(depName)}__${sanitizeIdent(tName)}`);
+    }
+  }
+
+  const baseShape = {
+    area,
+    program,
+    ctxVar: 'ctx',
+    vars: new Map<string, string>(),
+    varTypes: new Map(),
+    temporalSlots: new Map(),
+    ruleFnByKey: tables.ruleFnByKey,
+    isReaderByKey: tables.isReaderByKey,
+    tmpCounter: { value: 0 },
+  };
+  const wireCtx: CompileContext = { ...baseShape, tsNameByKey: wireTsNameByKey };
+  const oracleCtx: CompileContext = { ...baseShape, tsNameByKey: oracleTsNameByKey };
+  const { localAtoms, localEntities } = collectLocalHandles(oracleCtx);
+
+  const isStateful =
+    irArea.stateFields.length > 0 ||
+    localEntities.length > 0 ||
+    localAtoms.length > 0 ||
+    irArea.actions.length > 0 ||
+    irArea.queries.length > 0 ||
+    irArea.invariants.length > 0 ||
+    area.transitiveReadsAreas.size > 0;
+
+  const hasPureLocalRule = tables.rulesToEmit.some((r) => {
+    const isReader = tables.isReaderByKey.get(callableKey(r.irRule.area, r.irRule.name)) ?? (r.irRule.purity === 'state_reader');
+    return !isReader && r.irRule.area === area.areaName && r.exportedName !== null;
+  });
+
+  const rowActions = irArea.actions
+    .map((action) => ({ action, analysis: analyzeRowLevelAction(action, area, program) }))
+    .filter((ra) => ra.analysis.eligible);
+
+  const ownedOracleOrdered = wireRes.orderedTypes
+    .filter((td) => isLocallyEmittedModularType(td, area.areaName, program))
+    .map((td) => ({
+      ...td,
+      exported: true,
+      tsName: oracleTsNameByKey.get(typeKey(td.areaName, td.origName)) ?? `_O_${td.tsName}`,
+    }));
+  const ownedTypeExports = new Map<string, boolean>();
+  for (const td of wireRes.orderedTypes) {
+    if (!isLocallyEmittedModularType(td, area.areaName, program)) continue;
+    ownedTypeExports.set(td.tsName, true);
+    if (td.areaName === area.areaName) {
+      ownedTypeExports.set(`decode${td.tsName}`, false);
+      ownedTypeExports.set(`assert${td.tsName}`, false);
+    }
+    ownedTypeExports.set(`_dec_${td.tsName}`, false);
+    ownedTypeExports.set(`_toI_${td.tsName}`, false);
+    ownedTypeExports.set(`_fromI_${td.tsName}`, false);
+  }
+  for (const item of buildTypeDeclItems(ownedOracleOrdered, oracleCtx)) {
+    const first = item.lines[0] ?? '';
+    const isType = first.startsWith('export type ') || first.startsWith('export interface ');
+    ownedTypeExports.set(item.name, isType);
+  }
+
+  const outDir = tsAppCfg?.areas?.[area.areaName] ?? tsAppCfg?.out_dir ?? fallbackOutDir;
+  const runtimeDir = resolveTsAppRuntimeDir(outDir, tsAppCfg?.runtime_roots ?? []);
+  const fileSuffix = tsAppCfg?.file_suffix ?? DEFAULT_TS_APP_FILE_SUFFIX;
+
+  return {
+    areaName: area.areaName,
+    area,
+    program,
+    irArea,
+    tables: { ...tables, orderedTypes: wireRes.orderedTypes },
+    wireCtx,
+    oracleCtx,
+    wireTsNameByKey,
+    oracleTsNameByKey,
+    localAtoms,
+    localEntities,
+    meta: resolveAreaAppCodec(area, manifestCodec, 'typescript', program),
+    outDir,
+    runtimeDir,
+    fileSuffix,
+    isStateful,
+    hasRulesFile: hasRulesSplit && hasPureLocalRule,
+    rowActions,
+    ownedTypeExports,
+  };
+}

@@ -41,6 +41,7 @@ Try a decision grid in the [Browser Playground](https://laros.systems/canon/#pla
 - [Getting Started](./GETTING_STARTED.md) — install the native binary, check a decision grid, and bind a TypeScript or Python function.
 - [Testing and Adapters](./TESTING_AND_ADAPTERS.md) — zero-adapter `binds fn` / `binds schema` checks, stateful `SpecAdapter` harnesses, twin checks, `--concurrency` linearizability, and witness replay.
 - [Task Workflow](./TASK_WORKFLOW.md) — `.canon/task.canon` contracts, ~12ms Claude Code and Antigravity pre-tool hooks, `canon task context` reuse catalogs, and the blind-to-code pattern.
+- [Spec Review Checklist](./SPEC_REVIEW.md) — best-practices checklist for reviewing `.canon` specs, area boundaries, honest contracts, and live bindings (also via `canon docs --review`).
 - [Python Rate Limits](./case-studies/python-limits.md) — how Canon found and shrank 4 unreported bugs in `alisaifee/limits`.
 
 ## Reference and architecture

@@ -1,0 +1,136 @@
+canon 0.8
+
+fragment area canon_typescript
+
+type SplitEmissionSet = { emit_types: Bool, emit_rules: Bool, emit_transitions: Bool, emit_machine: Bool, emit_action_stubs: Bool, emit_query_stubs: Bool }
+
+enum ImportPathMode = alias_prefix | same_root_relative | cross_root_relative
+
+enum OutRootMode = cli_out_dir | workspace_routed | project_gen_dir
+
+enum RuntimeDirMode = configured_runtime_root | area_out_dir
+
+grid ts_app_hygiene_exempt(is_gen_suffix: Bool, in_codegen_dir: Bool) -> Bool
+  because "Generated *<file_suffix> (default *.gen.*) files and files inside configured [codegen.*] or project.gen_dir directories bypass W514 and W515 hygiene warnings."
+{
+  | is_gen_suffix | in_codegen_dir | => exempt |
+  | true          | _              | => true   |
+  | false         | true           | => true   |
+  | false         | false          | => false  |
+}
+
+grid ts_app_lock_hygiene_exempt(in_project_gen_dir: Bool, lock_hash_matches: Bool) -> Bool
+  because "When canon.lock.json is present, files outside project.gen_dir are hygiene-exempt iff their path and SHA-256 content hash match canon.lock.json."
+{
+  | in_project_gen_dir | lock_hash_matches | => exempt |
+  | true               | _                 | => true   |
+  | false              | true              | => true   |
+  | false              | false             | => false  |
+}
+
+grid ts_app_row_eligible(uses_state_field: Bool, uses_table_scan: Bool, uses_choose: Bool, uses_state_reader: Bool, hops_foreign_entity: Bool) -> Bool
+  because "Actions whose preconditions and effects only touch parameter or freshly created local entities qualify for pure row-level DB transitions."
+{
+  | uses_state_field | uses_table_scan | uses_choose | uses_state_reader | hops_foreign_entity | => eligible |
+  | false            | false           | false       | false             | false               | => true     |
+  | true             | _               | _           | _                 | _                   | => false    |
+  | false            | true            | _           | _                 | _                   | => false    |
+  | false            | false           | true        | _                 | _                   | => false    |
+  | false            | false           | false       | true              | _                   | => false    |
+  | false            | false           | false       | false             | true                | => false    |
+}
+
+rule ts_app_split_policy(has_actions: Bool, has_queries: Bool, has_rules: Bool, is_stateful: Bool, has_row_actions: Bool) -> SplitEmissionSet
+  because "Stateless leaf areas omit empty ActionInput/QueryInput/Handlers/dispatch stubs and emit only the split modules needed for their declarations."
+  = { emit_types: true, emit_rules: has_rules, emit_transitions: has_row_actions, emit_machine: is_stateful, emit_action_stubs: has_actions, emit_query_stubs: has_queries }
+
+grid ts_app_import_path_policy(has_alias: Bool, same_root: Bool) -> ImportPathMode
+  because "Imports sharing a runtime/output root always use relative paths; cross-root imports use [codegen.ts_app.imports] aliases when configured, otherwise relative POSIX paths."
+{
+  | has_alias | same_root | => mode                |
+  | _         | true      | => same_root_relative  |
+  | true      | false     | => alias_prefix        |
+  | false     | false     | => cross_root_relative |
+}
+
+grid ts_app_codegen_check_exit(missing_files: Bool, stale_files: Bool) -> Int
+  because "canon codegen --check exits 0 iff no emitted files are missing or stale against disk."
+{
+  | missing_files | stale_files | => code |
+  | false         | false       | => 0    |
+  | true          | _           | => 1    |
+  | false         | true        | => 1    |
+}
+
+grid ts_app_out_root_mode(explicit_out_dir: Bool, has_ts_app_config: Bool) -> OutRootMode
+  because "Explicit --out-dir overrides routing; otherwise [codegen.ts_app] routes relative to workspace root while test oracles stay in project.gen_dir."
+{
+  | explicit_out_dir | has_ts_app_config | => mode             |
+  | true             | _                 | => cli_out_dir      |
+  | false            | true              | => workspace_routed |
+  | false            | false             | => project_gen_dir  |
+}
+
+grid ts_app_runtime_dir_policy(matches_runtime_root: Bool) -> RuntimeDirMode
+  because "Areas under a configured [codegen.ts_app].runtime_roots prefix share that root's _runtime module via relative imports; otherwise _runtime is emitted beside the area."
+{
+  | matches_runtime_root | => mode                    |
+  | true                 | => configured_runtime_root |
+  | false                | => area_out_dir            |
+}
+
+example "modular ts-app split, row eligibility, import routing, check exit, and hygiene exemptions hold"
+  because "Stateless leaf areas emit only types (and rules if present) without empty action/query stubs, while generated dirs and *.gen.ts files are hygiene-exempt."
+{
+  let leaf = ts_app_split_policy(false, false, true, false, false)
+  expect leaf.emit_types and leaf.emit_rules and not leaf.emit_machine and not leaf.emit_transitions
+  expect not leaf.emit_action_stubs and not leaf.emit_query_stubs
+  let stateful = ts_app_split_policy(true, true, true, true, true)
+  expect stateful.emit_types and stateful.emit_rules and stateful.emit_transitions and stateful.emit_machine
+  expect stateful.emit_action_stubs and stateful.emit_query_stubs
+  expect ts_app_row_eligible(false, false, false, false, false)
+  expect not ts_app_row_eligible(true, false, false, false, false)
+  expect not ts_app_row_eligible(false, true, false, false, false)
+  expect not ts_app_row_eligible(false, false, true, false, false)
+  expect not ts_app_row_eligible(false, false, false, true, false)
+  expect not ts_app_row_eligible(false, false, false, false, true)
+  expect ts_app_hygiene_exempt(true, false)
+  expect ts_app_hygiene_exempt(false, true)
+  expect not ts_app_hygiene_exempt(false, false)
+  expect ts_app_import_path_policy(true, true) == same_root_relative
+  expect ts_app_import_path_policy(true, false) == alias_prefix
+  expect ts_app_import_path_policy(false, true) == same_root_relative
+  expect ts_app_import_path_policy(false, false) == cross_root_relative
+  expect ts_app_codegen_check_exit(false, false) == 0
+  expect ts_app_codegen_check_exit(true, false) == 1
+  expect ts_app_codegen_check_exit(false, true) == 1
+  expect ts_app_out_root_mode(true, true) == cli_out_dir
+  expect ts_app_out_root_mode(false, true) == workspace_routed
+  expect ts_app_out_root_mode(false, false) == project_gen_dir
+  expect ts_app_runtime_dir_policy(true) == configured_runtime_root
+  expect ts_app_runtime_dir_policy(false) == area_out_dir
+  expect ts_app_lock_hygiene_exempt(true, false)
+  expect ts_app_lock_hygiene_exempt(false, true)
+  expect not ts_app_lock_hygiene_exempt(false, false)
+}
+
+law live_ts_app_hygiene_matches_spec [pure]
+  because "analyzeTsHygiene skips W514 and W515 for *.gen.* files and configured [codegen.*] output dirs."
+{
+  for any g: Bool, d: Bool:
+    live_ts_app_hygiene_exempt(g, d) == ts_app_hygiene_exempt(g, d)
+}
+
+law live_ts_app_row_eligibility_matches_spec [pure]
+  because "analyzeRowLevelAction allows actions touching only parameter or newly created rows."
+{
+  for any sf: Bool, ts: Bool, ch: Bool, sr: Bool, hop: Bool:
+    live_ts_app_row_eligible(sf, ts, ch, sr, hop) == ts_app_row_eligible(sf, ts, ch, sr, hop)
+}
+
+law live_ts_app_codegen_check_exit_matches_spec [pure]
+  because "canon codegen --target ts-app --check exits 0 iff generated files are complete and up to date."
+{
+  for any m: Bool, s: Bool:
+    live_ts_app_codegen_check_exit(m, s) == ts_app_codegen_check_exit(m, s)
+}

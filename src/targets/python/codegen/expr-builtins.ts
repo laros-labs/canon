@@ -58,6 +58,8 @@ export function compilePyBuiltin(
         ? `(lambda _o: _o.value if isinstance(_o, CanonSome) else (${fbCode}))(${optCode})`
         : `(lambda _o: _o if _o is not None else (${fbCode}))(${optCode})`;
     }
+    case '__unwrap_some':
+      return `(lambda _o: _o.value if isinstance(_o, CanonSome) else _o)(${compileExpr(args[0]!, ctx)})`;
     case 'bottom':
     case 'top': {
       const lt = args[0] !== undefined ? unwrapType(args[0].type) : undefined;

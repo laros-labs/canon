@@ -1,5 +1,5 @@
 import { makeDiagnostic, type Diagnostic } from '../diagnostics.ts';
-import type { AreaEnv, ProgramEnv } from '../env.ts';
+import { fileForSpan, type AreaEnv, type ProgramEnv } from '../env.ts';
 import { getOrLowerArea } from '../ir/lower.ts';
 import type { IrArea, IrExpr, IrOutcome, IrQuantItem } from '../ir/types.ts';
 import { someSemType } from '../type-walk.ts';
@@ -223,7 +223,7 @@ export function checkAreaAlloySubset(
 ): void {
   for (const [fieldName, fieldInfo] of area.stateFields) {
     if (containsRecValueAdt(fieldInfo.type)) {
-      diags.push(makeDiagnostic('E404', area.file, fieldInfo.span,
+      diags.push(makeDiagnostic('E404', fileForSpan(area, fieldInfo.span), fieldInfo.span,
         `State field "${fieldName}" uses a recursive "rec" value ADT, which cannot be encoded in Alloy; use entity/atom links instead.`,
         { area: area.areaName }));
     }
@@ -239,7 +239,8 @@ export function checkAreaAlloySubset(
     for (const [fName, fType] of entries) {
       if (!containsRecValueAdt(fType)) continue;
       const astField = decl.fields.find((f) => f.name.name === fName);
-      diags.push(makeDiagnostic('E404', area.file, astField?.span ?? decl.span,
+      const diagSpan = astField?.span ?? decl.span;
+      diags.push(makeDiagnostic('E404', fileForSpan(area, diagSpan), diagSpan,
         `${sem.kind === 'entity' ? 'Entity' : 'Atom'} "${decl.name.name}" field "${fName}" uses a recursive "rec" value ADT, which cannot be encoded in Alloy.`,
         { area: area.areaName }));
     }
@@ -249,7 +250,7 @@ export function checkAreaAlloySubset(
   for (const inv of irArea.invariants) {
     const reason = analyzer.findInExpr(inv.expr, irArea);
     if (reason !== null) {
-      diags.push(makeDiagnostic('E404', area.file, inv.span,
+      diags.push(makeDiagnostic('E404', fileForSpan(area, inv.span), inv.span,
         `Invariant "${inv.name}" uses ${reason}, which cannot be encoded in Alloy.`, { area: area.areaName }));
     }
   }
@@ -260,7 +261,7 @@ export function checkAreaAlloySubset(
       (law.where !== undefined ? analyzer.findInExpr(law.where, irArea) : null) ??
       analyzer.findInExpr(law.body, irArea);
     if (reason === null) continue;
-    diags.push(makeDiagnostic(law.inductive ? 'E404' : 'W413', area.file, law.span,
+    diags.push(makeDiagnostic(law.inductive ? 'E404' : 'W413', fileForSpan(area, law.span), law.span,
       law.inductive
         ? `[inductive] law "${law.name}" uses ${reason}, which cannot be encoded in Alloy.`
         : `Law "${law.name}" uses ${reason} and will be sliced out of Alloy and verified via fast-check.`,

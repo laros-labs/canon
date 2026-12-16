@@ -144,7 +144,7 @@ export function compileQueryLines(q: QueryToEmit, baseCtx: CompileContext): stri
   const retRf = compileRuntimeRefinementCheck('_retVal', ir.returnType, `return of ${ir.name}`, baseCtx);
   suppressUnusedBindings(bodyLines, declaredBindings, `${rawRet}\n${retRf ?? ''}`);
   if (retRf !== null) {
-    bodyLines.push(`  const _retVal = ${rawRet};`);
+    bodyLines.push(`  const _retVal: ${resolveTypeNameTS(ir.returnType, baseCtx)} = ${rawRet};`);
     bodyLines.push(`  ${retRf}`);
     bodyLines.push(`  return ${ir.errorType.kind !== 'never' ? 'ok(_retVal)' : '_retVal'};`);
   } else {

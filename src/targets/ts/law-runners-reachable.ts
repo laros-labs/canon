@@ -5,8 +5,10 @@ import {
   type ActionCallLike,
   type OracleStateLike,
 } from '../../core/adapter-step.ts';
+import { fileForSpan } from '../../core/env.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
+import { compareCodePoints } from '../../core/tokens.ts';
 import type { AreaRunnerContext } from './runner-types.ts';
 import { collectAreaExampleSeeds } from './example-seeds.ts';
 import { resolveEffectiveSeed, safeSample } from './runner-utils.ts';
@@ -58,11 +60,12 @@ export function runUnboundReachableOracleLaws(params: {
     try {
       const initFail = oracle.checkInitialLaws(cur, mem, { hits });
       if (initFail !== null) {
+        const failSpan = findLawSpan(ctx, initFail.law);
         diagnostics.push(
           makeDiagnostic(
             'E506',
-            area.file,
-            findLawSpan(ctx, initFail.law),
+            fileForSpan(area, failSpan),
+            failSpan,
             `Reachable initial law "${initFail.law}" failed${initFail.label ? ` [@${initFail.label}]` : ''}: ${oracle.serializeCanonJson(initFail.witness)}.`,
             { area: area.areaName },
           ),
@@ -86,7 +89,8 @@ export function runUnboundReachableOracleLaws(params: {
       try {
         if (oracle.arbActionByName !== undefined) {
           const stepHash = (Math.imul((effSeed ^ (wIdx * 2654435761)) >>> 0, 1664525) + st * 1013904223) >>> 0;
-          for (const [ai, actName] of Object.keys(oracle.arbActionByName).entries()) {
+          for (const [ai, actName] of Object.keys(oracle.arbActionByName).sort(compareCodePoints).entries()) {
+            if (oracle.canSampleAction?.[actName]?.(cur) === false) continue;
             const fn = oracle.arbActionByName[actName];
             if (fn === undefined) continue;
             try {
@@ -137,11 +141,12 @@ export function runUnboundReachableOracleLaws(params: {
         try {
           const stepFail = oracle.checkStepLaws(cur, effCall, stepRes.nextState, stepRes.outcome, nextMem, { hits });
           if (stepFail !== null) {
+            const failSpan = findLawSpan(ctx, stepFail.law);
             diagnostics.push(
               makeDiagnostic(
                 'E506',
-                area.file,
-                findLawSpan(ctx, stepFail.law),
+                fileForSpan(area, failSpan),
+                failSpan,
                 `Reachable law "${stepFail.law}" failed${stepFail.label ? ` [@${stepFail.label}]` : ''}: ${oracle.serializeCanonJson(stepFail.witness)}. Trace: ${trace.join(' -> ')}`,
                 { area: area.areaName },
               ),
@@ -161,11 +166,12 @@ export function runUnboundReachableOracleLaws(params: {
       } catch (stepErr) {
         if (isHoleError(stepErr)) continue;
         if (stepErr instanceof Error && stepErr.name === 'SpecExecutionAbortError') continue;
+        const firstLawSpan = findLawSpan(ctx, reachableLaws[0]!.name);
         diagnostics.push(
           makeDiagnostic(
             'E506',
-            area.file,
-            findLawSpan(ctx, reachableLaws[0]!.name),
+            fileForSpan(area, firstLawSpan),
+            firstLawSpan,
             `Oracle action "${effCall.action}" violated invariant/check: ${stepErr instanceof Error ? stepErr.message : String(stepErr)}. Trace: ${[...trace, stepLabel].join(' -> ')}`,
             { area: area.areaName },
           ),
@@ -181,11 +187,12 @@ export function runUnboundReachableOracleLaws(params: {
     for (const condLaw of oracle.CONDITIONAL_LAWS ?? []) {
       if (condLaw.mode !== 'reachable' || condLaw.adapters.length > 0) continue;
       if ((hits[condLaw.name] ?? 0) === 0) {
+        const condSpan = findLawSpan(ctx, condLaw.name);
         diagnostics.push(
           makeDiagnostic(
             'W406',
-            area.file,
-            findLawSpan(ctx, condLaw.name),
+            fileForSpan(area, condSpan),
+            condSpan,
             `Conditional law "${condLaw.name}" was vacuously true across ${worlds.length} oracle fuzz run(s) (0 antecedent hits).`,
             { area: area.areaName, severity: 'warning' },
           ),

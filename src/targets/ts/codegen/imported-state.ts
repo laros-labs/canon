@@ -1,7 +1,8 @@
 import type { AreaEnv } from '../../../core/env.ts';
 import { getOrLowerArea } from '../../../core/ir/lower.ts';
+import { compareCodePoints } from '../../../core/tokens.ts';
 import { getAreaAssumes } from '../../../core/runtime/assumes.ts';
-import { cloneCompileCtx, hasIdentUsage, type CompileContext } from './context.ts';
+import { cloneCompileCtx, type CompileContext } from './context.ts';
 import { compileIrExpr } from './expr.ts';
 import { resolveTypeNameTS, sanitizeIdent } from './names.ts';
 import { collectLocalHandles, compileAtomDefaultField } from './types-state.ts';
@@ -14,7 +15,9 @@ export function importedStateInterfaceName(areaName: string): string {
 /** Returns transitive `reads` dependency areas in topological order (roots before dependents). */
 export function getTransitiveDepsInOrder(baseCtx: CompileContext): readonly AreaEnv[] {
   if (baseCtx.area.transitiveReadsAreas.size === 0) return [];
-  const deps = baseCtx.program.areaOrder.filter((a) => baseCtx.area.transitiveReadsAreas.has(a.areaName));
+  const deps = baseCtx.program.areaOrder
+    .filter((a) => baseCtx.area.transitiveReadsAreas.has(a.areaName))
+    .sort((a, b) => compareCodePoints(a.areaName, b.areaName));
   const visited = new Set<string>();
   const ordered: AreaEnv[] = [];
   const visit = (a: AreaEnv): void => {
@@ -185,9 +188,11 @@ export function emitCreateImportedStatesFn(lines: string[], baseCtx: CompileCont
 
   lines.push('function $createImportedStates(bounds?: Partial<Record<string, number>>): ImportedStates {');
   const body: string[] = [];
+  let usesBounds = false;
   for (const dep of deps) {
     const depCtx = cloneCompileCtx(baseCtx, { area: dep });
     const { localAtoms, localEntities } = collectLocalHandles(depCtx);
+    if (localAtoms.length > 0 || localEntities.length > 0) usesBounds = true;
     const depIr = getOrLowerArea(dep, baseCtx.program);
     const subDeps = getSubDeps(dep, deps);
     const iface = importedStateInterfaceName(dep.areaName);
@@ -239,7 +244,7 @@ export function emitCreateImportedStatesFn(lines: string[], baseCtx: CompileCont
       body.push(`  const imp_${px}: ${iface} = $solveInitialAtomWorld_${px}(${rawVar});`);
     }
   }
-  if (!hasIdentUsage(body.join('\n'), 'bounds')) lines.push('  void bounds;');
+  if (!usesBounds) lines.push('  void bounds;');
   lines.push(...body);
   lines.push(`  return { ${deps.map((d) => `${d.areaName}: imp_${sanitizeIdent(d.areaName)}`).join(', ')} };`);
   lines.push('}');

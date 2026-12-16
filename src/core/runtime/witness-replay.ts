@@ -127,9 +127,38 @@ function computeBumpedNextEntityIds(
   return out;
 }
 
+function relinkDiamondImported(root: Record<string, unknown>): Record<string, unknown> {
+  const canonical = new Map<string, Record<string, unknown>>();
+  const queue: Record<string, unknown>[] = [root];
+  for (let qi = 0; qi < queue.length; qi++) {
+    for (const [name, v] of Object.entries(queue[qi]!)) {
+      if (v === null || typeof v !== 'object' || Array.isArray(v)) continue;
+      const rec = v as Record<string, unknown>;
+      if (!canonical.has(name)) canonical.set(name, { ...rec });
+      if (rec['imported'] !== null && typeof rec['imported'] === 'object' && !Array.isArray(rec['imported'])) {
+        queue.push(rec['imported'] as Record<string, unknown>);
+      }
+    }
+  }
+  const rewrite = (m: Record<string, unknown>, visiting: Set<string>): Record<string, unknown> => {
+    const out: Record<string, unknown> = {};
+    for (const [name, v] of Object.entries(m)) {
+      const t = canonical.get(name);
+      if (t === undefined) { out[name] = v; continue; }
+      if (!visiting.has(name) && t['imported'] !== null && typeof t['imported'] === 'object' && !Array.isArray(t['imported'])) {
+        visiting.add(name); t['imported'] = rewrite(t['imported'] as Record<string, unknown>, visiting); visiting.delete(name);
+      }
+      out[name] = t;
+    }
+    return out;
+  };
+  return rewrite(root, new Set());
+}
+
 function reviveImportedStates(
   baseImported: Readonly<Record<string, unknown>> | undefined,
   rawImported: Readonly<Record<string, unknown>> | undefined,
+  isTopLevel = true,
 ): Readonly<Record<string, unknown>> | undefined {
   if (rawImported === undefined) return baseImported;
   const out: Record<string, unknown> = { ...(baseImported ?? {}) };
@@ -158,46 +187,40 @@ function reviveImportedStates(
       nextEntityIds: computeBumpedNextEntityIds(baseNextIds, revivedEntities, rawNextIds),
       state: rawState !== undefined ? { ...baseState, ...(deserializeCanonJsonValue(rawState) as Record<string, unknown>) } : baseState,
       ...(rawSubImported !== undefined || baseDep['imported'] !== undefined
-        ? { imported: reviveImportedStates(baseDep['imported'] as Readonly<Record<string, unknown>> | undefined, rawSubImported) }
+        ? { imported: reviveImportedStates(baseDep['imported'] as Readonly<Record<string, unknown>> | undefined, rawSubImported, false) }
         : {}),
     };
   }
-  return out;
+  return isTopLevel ? relinkDiamondImported(out) : out;
 }
 
 function buildInitialTraceState(trace: CanonicalTrace, oracle: OracleModuleLike): {
   readonly state: OracleStateLike;
-  readonly usesCustomInitialState: boolean;
+  readonly hasCustomLocalOrAtomState: boolean;
+  readonly hasCustomImported: boolean;
 } {
   let state = oracle.createInitialState(trace.bounds);
-  let usesCustomInitialState = false;
+  let hasCustomLocalOrAtomState = false;
+  let hasCustomImported = false;
   if (trace.imported !== undefined) {
     state = {
       ...state,
       imported: reviveImportedStates(state.imported, trace.imported),
     };
-    usesCustomInitialState = true;
+    hasCustomImported = true;
   }
 
   if (trace.atomFields !== undefined && state.atomFields !== undefined) {
-    state = {
-      ...state,
-      atomFields: reviveEntityPoolMap(state.atomFields, trace.atomFields),
-    };
-    usesCustomInitialState = true;
+    state = { ...state, atomFields: reviveEntityPoolMap(state.atomFields, trace.atomFields) };
+    hasCustomLocalOrAtomState = true;
   }
   if (trace.initialState !== undefined) {
     const init = trace.initialState;
-    usesCustomInitialState = true;
+    hasCustomLocalOrAtomState = true;
     const nextEntities = init.entities !== undefined ? reviveEntityPoolMap(state.entities, init.entities) : state.entities;
-    state = {
-      ...state,
-      entities: nextEntities,
-      ...(init.state !== undefined ? { state: { ...state.state, ...(deserializeCanonJsonValue(init.state) as Record<string, unknown>) } } : {}),
-      nextEntityIds: computeBumpedNextEntityIds(state.nextEntityIds, nextEntities, init.nextEntityIds),
-    };
+    state = { ...state, entities: nextEntities, ...(init.state !== undefined ? { state: { ...state.state, ...(deserializeCanonJsonValue(init.state) as Record<string, unknown>) } } : {}), nextEntityIds: computeBumpedNextEntityIds(state.nextEntityIds, nextEntities, init.nextEntityIds) };
   }
-  return { state, usesCustomInitialState };
+  return { state, hasCustomLocalOrAtomState, hasCustomImported };
 }
 
 function countLiveEntities(state: OracleStateLike): number {
@@ -221,10 +244,10 @@ export async function replayCanonicalTrace(params: {
   const diags: Diagnostic[] = [];
   const pushE506 = (msg: string) =>
     diags.push(makeDiagnostic('E506', area.file, area.header.span, msg, { area: area.areaName }));
-  const pushCode = (code: 'E506' | 'E509' | 'E510', msg: string) =>
-    diags.push(makeDiagnostic(code, area.file, area.header.span, msg, { area: area.areaName }));
+  const pushCode = (code: 'E506' | 'E509' | 'E510', msg: string, hint?: string) =>
+    diags.push(makeDiagnostic(code, area.file, area.header.span, msg, { area: area.areaName, ...(hint !== undefined ? { hint } : {}) }));
 
-  const { state: s0, usesCustomInitialState } = buildInitialTraceState(trace, oracle);
+  const { state: s0, hasCustomLocalOrAtomState, hasCustomImported } = buildInitialTraceState(trace, oracle);
   const handles = new HandleTable();
   let driver: unknown;
   let active = false;
@@ -232,7 +255,8 @@ export async function replayCanonicalTrace(params: {
 
   try {
     if (adapter !== undefined) {
-      if (usesCustomInitialState || countLiveEntities(s0) > 0) {
+      const needsHydrate = hasCustomLocalOrAtomState || countLiveEntities(s0) > 0;
+      if (needsHydrate) {
         if (typeof adapter.hydrate !== 'function') {
           pushCode(
             'E510',
@@ -240,6 +264,9 @@ export async function replayCanonicalTrace(params: {
           );
           return { diagnostics: diags, stepsReplayed: 0 };
         }
+        driver = await adapter.hydrate(s0, handles.createInitHandles(s0));
+        handles.finalizeHydrate(s0);
+      } else if (hasCustomImported && typeof adapter.hydrate === 'function') {
         driver = await adapter.hydrate(s0, handles.createInitHandles(s0));
         handles.finalizeHydrate(s0);
       } else {
@@ -352,7 +379,7 @@ export async function replayCanonicalTrace(params: {
     }
   } catch (err) {
     if (err instanceof AdapterDiagnosticError) {
-      pushCode(err.code, err.message);
+      pushCode(err.code, err.message, err.hint);
     } else {
       throw err;
     }

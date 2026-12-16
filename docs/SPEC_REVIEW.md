@@ -1,0 +1,74 @@
+# Spec Review Checklist
+
+Review Canon specifications for architectural hygiene, honest contract semantics, state-machine soundness, and live binding fidelity.
+
+Use this checklist for human spec PR reviews, automated review passes, or `canon docs --review` offline lookups.
+
+## 1. Architecture and Area Boundaries
+
+- **One canonical owner per entity.** Define core entities (such as `Record`, `Claim`, `Account`) once in their owning area rather than duplicating shadow entities across multiple areas.
+- **Split large areas with `fragment area`, not cross-area splits.** When an owning area nears the 400-line hygiene cap, split it into `fragment area <name>` files rather than inventing secondary areas that cannot mutate the owner's entities (`E216` / `E220`). Keep `area` headers, `reads`, `owns`, and `binds` in the primary file only.
+- **Break `reads` cycles with stateless leaf type areas.** If area `a` needs pure types or rules from area `b` while `b` needs `reads a`, extract the shared pure types and rules into a stateless leaf area (for example `privacy_types`) so the `reads` graph stays an acyclic DAG.
+- **Use thin sidecars for downstream per-entity state.** When a downstream area tracks its own state against `reads owner`, define a thin local entity referencing the foreign entity (`static target: OwnerEntity`) instead of cloning the owner's fields.
+- **Keep specs pure and discrete.** Leave floating-point math, cryptographic bytes, regex/ICU internals, and IO behind `binds fn` or a `SpecAdapter`, modeling their discrete domain contract in `.canon`.
+
+## 2. Honest Contracts (Anti-Bluffing Checks)
+
+- **Reject tautological `binds fn` laws.** A `law` that invokes a bound function and checks that the same bound function equals itself (or wraps `binds fn` inside a rule tested against itself) proves nothing. State the declarative rule, grid, or postcondition independently in `.canon`, and verify `binds fn` / `binds adapter` against it.
+- **Reject pre-computed booleans that hide real logic.** Flag inputs like `has_cycle: Bool` or `is_valid: Bool` on stateful decisions when the area already holds the state or graph needed to compute that condition. Stateful areas should derive the condition from real state (`terminal(...)`, entity lookups, or a stateful action + adapter probe).
+- **Keep specs implementation-first, not bug-retrofitted.** Reject invariants or examples that codify incidental implementation quirks, leaky internal IDs, or exact error-message prose as domain law.
+- **Audit diffs for weakened contracts.** Inspect `canon diff --strict` output for silent `grid_flips`, `wildcard_absorptions`, dropped `invariant` clauses, or relaxed `where` bounds.
+
+## 3. Types, Refinements, and Domain Modeling
+
+- **Make invalid states unrepresentable.** Prefer `enum`, `subset`, `partition`, `lattice`, tagged unions (`type U = a(T) | b`), and refined aliases (`type Cents = Int where self >= 0`) over unconstrained `Int` or `String` fields.
+- **Model monotonic floors with `lattice` and `join_over`.** Privacy tiers, severity levels, and permission floors belong in a `lattice` with `join_over` rather than manual integer comparisons.
+- **Traverse alias/parent chains with `terminal`.** Use `terminal(x in start: step_expr)` for linked optional lookups with automatic cycle detection (`none` on cycle) instead of hand-unrolling fixed-hop `match` pyramids.
+- **Pick tight `bound` values.** Keep `atom` and `entity` bounds small (typically 2–4) so exhaustive checks and property runs stay fast without starving multi-entity scenarios (`bound 3` covers chains like `a -> b -> c` and cycles `c -> a`).
+- **Enforce casing and reserved-word rules.** Types (`enum`, `lattice`, `record`, `type`, `atom`, `entity`, `subset`, `partition`) use `PascalCase`; areas, rules, grids, actions, fields, variants, and variables use `snake_case` (`E108`). Never name enum variants or bindings `ok` or `refuse` (`E104`).
+
+## 4. Decisions, Rules, and Grids
+
+- **Prefer `grid` for multi-factor policy.** `grid` verifies exhaustiveness and disjointness statically (`E301`–`E306`).
+- **Scrutinize wildcards and `otherwise` (`W307`).** Ensure every wildcard `_` or `otherwise` arm is intentional and narrow. If a new enum variant should force an explicit decision update later, enumerate variants explicitly instead of absorbing them into `otherwise`.
+- **Use `by priority` only for genuinely ordered overlap.** Do not add `by priority` to a block rule solely to suppress overlap errors before checking whether its `when` guards ought to be disjoint.
+- **Keep pure logic out of `query` and `action`.** Express pure computations as `rule` or `grid` so laws, invariants, and actions can compose them directly.
+
+## 5. State, Actions, and Invariants
+
+- **Separate `requires` from `refuse when`.** Use `requires` for caller/state preconditions outside the domain, and `refuse when cond => Err` for expected business rejections that return `Result` errors and preserve state.
+- **Verify `next(...)` in action returns (`W230`).** Any `return` expression reading a field modified earlier in the same action must wrap it in `next(...)` (for example `return next(state.n)`), otherwise it reads pre-state.
+- **Verify state preservation on refusal.** Keep `refuse when` guards before state mutations so refused calls never leave partial updates behind.
+- **Do not over-constrain `assume`.** Overly narrow `assume` blocks silently exclude valid reachable/hydrated states and hide bugs. Put guaranteed domain properties in `invariant` instead. See [State and Laws](./reference/state-and-laws.md).
+- **Write structural `invariant` blocks.** Stateful areas should assert global invariants that must hold after every step (referential integrity, conservation, monotonicity, uniqueness), not only per-action return expectations.
+
+## 6. Laws, Examples, and Exploration Health
+
+- **Check for vacuity (`W406`) and filter starvation (`W309`).** Narrow input types with refined aliases or scenario enums instead of filtering wide `Int` ranges with sparse `where` guards or rare `a => b` implications.
+- **Prevent Cartesian blowups (`W415`).** Avoid stacking 4+ unrelated quantified variables in one `law` (`for any a: A, b: B, c: C, d: D: ...`). Split independent checks into separate laws or dispatch over a single scenario `enum`.
+- **Match the law mode to the property:**
+  - `[pure]` for stateless algebraic properties (idempotence, commutativity, monotonicity, round-trips).
+  - `[any]` for invariants and rules evaluated from any hydrated valid state.
+  - `[reachable]` for multi-step histories reachable from initial state and live stateful adapter fuzzing.
+- **Keep `example` blocks grounded (`E205`).** Use `example` for readable regression traces and bug `repro` steps. Only `action` and `query` calls use `step`; call pure `rule` and `grid` functions directly inside `expect` or `let`.
+
+## 7. Live Bindings, Adapters, and Codecs
+
+- **Bind production implementations.** Point `binds fn`, `binds schema`, and `binds adapter` at real modules rather than test-only mirrors of the oracle.
+- **Separate adapter authoring from implementation under `canon task`.** Keep `SpecAdapter` files out of the implementation agent's `allow_code` scope so implementation edits cannot adjust `project()` to mask discrepancies. See [Task Workflow](./TASK_WORKFLOW.md).
+- **Implement `project()` whenever possible.** Action return values alone miss silent state drift. `project()` compares real state against oracle state after every step and is required whenever a single step creates 2+ entities of one kind. See [Testing and Adapters](./TESTING_AND_ADAPTERS.md).
+- **Enforce handle discipline (`E509` / `E510`).** Call `handles.created(kind, realId)` in exact creation order, and bind every local entity in `state.entities` during `hydrate` with `handles.bind(h, realId)`.
+- **Verify explicit wire codecs.** Set `[codec]`, `area codec with { ... }`, or `binds ... with { ... }` explicitly (`int = "number"` for JSON/Python `int`, `field_case = "camel"` for camelCase JS APIs, explicit `option` mode), and verify cross-area imported types retain their expected codec. See [Wire Codecs](./reference/wire-codecs.md).
+
+## 8. Hygiene, Provenance, and Diff Review
+
+- **Write informative `because` rationales.** Each `because "..."` should document the domain rationale (and provenance tags such as `["ADR-012"]` when applicable) rather than restating the symbol name.
+- **Enforce line and clone ratchets (`W514` / `W515`).** Keep `.canon` specs and `SpecAdapter` files at or below 400 lines (`[hygiene] max_spec_lines` and `max_adapter_lines`) and run `canon check --ratchet` in CI so size and duplicate AST skeletons never regress.
+- **Require clean formatting and clean verification gates.** Before approving, confirm all gates pass with no unexplained warnings (`W230`, `W307`, `W309`, `W406`, `W415`, `W503`, `W514`, `W515`; see [Diagnostic Codes](./reference/diagnostics.md) and [CLI and Manifest](./reference/cli-and-manifest.md)):
+
+```bash
+canon fmt --check
+canon check --ratchet
+canon test
+canon diff --strict
+```

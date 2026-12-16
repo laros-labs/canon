@@ -194,15 +194,18 @@ export function emitAppContracts(
   queries: readonly IrQuery[],
   wireCtx: CompileContext,
   meta: AppCodecMeta,
+  omitEmptyStubs = false,
 ): void {
   const areaPascal = pascalAreaName(areaName);
 
   if (actions.length === 0) {
-    lines.push('export type ActionInput = never;');
-    lines.push('export type ActionOutcome = never;');
-    lines.push('export function decodeActionInput(raw: unknown): DecodeResult<ActionInput> { void raw; return { ok: false, errors: [{ path: "", message: "Area declares no actions" }] }; }');
-    lines.push(`export interface ${areaPascal}Handlers {}`);
-    lines.push(`export async function dispatch${areaPascal}Action(_handlers: ${areaPascal}Handlers, input: ActionInput): Promise<ActionOutcome> { void input; throw new Error('Area declares no actions'); }`);
+    if (!omitEmptyStubs) {
+      lines.push('export type ActionInput = never;');
+      lines.push('export type ActionOutcome = never;');
+      lines.push('export function decodeActionInput(raw: unknown): DecodeResult<ActionInput> { void raw; return { ok: false, errors: [{ path: "", message: "Area declares no actions" }] }; }');
+      lines.push(`export interface ${areaPascal}Handlers {}`);
+      lines.push(`export async function dispatch${areaPascal}Action(_handlers: ${areaPascal}Handlers, input: ActionInput): Promise<ActionOutcome> { void input; throw new Error('Area declares no actions'); }`);
+    }
   } else {
     lines.push('export type ActionInput =');
     for (const act of actions) {
@@ -227,9 +230,11 @@ export function emitAppContracts(
   lines.push('');
 
   if (queries.length === 0) {
-    lines.push('export type QueryInput = never;');
-    lines.push('export type QueryOutcome = never;');
-    lines.push('export function decodeQueryInput(raw: unknown): DecodeResult<QueryInput> { void raw; return { ok: false, errors: [{ path: "", message: "Area declares no queries" }] }; }');
+    if (!omitEmptyStubs) {
+      lines.push('export type QueryInput = never;');
+      lines.push('export type QueryOutcome = never;');
+      lines.push('export function decodeQueryInput(raw: unknown): DecodeResult<QueryInput> { void raw; return { ok: false, errors: [{ path: "", message: "Area declares no queries" }] }; }');
+    }
   } else {
     lines.push('export type QueryInput =');
     for (const q of queries) {

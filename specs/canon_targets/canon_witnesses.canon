@@ -1,0 +1,91 @@
+canon 0.8
+
+area canon_witnesses
+  imports only canon_core
+  binds fn live_witness_input(kind: WitnessInputKind) -> WitnessInputVerdict = "../../tests/dogfood-adapters/witness-binds.ts"::liveWitnessInput
+  binds fn live_witness_init_strategy(has_init_state: Bool, has_live_entities: Bool, has_atom_fields: Bool, has_imported: Bool, has_hydrate: Bool) -> WitnessInitStrategy = "../../tests/dogfood-adapters/witness-binds.ts"::liveWitnessInitStrategy
+  binds fn live_failure_witness_roundtrip(c: FailureWitnessCase) -> FailureWitnessVerdict = "../../tests/dogfood-adapters/witness-binds.ts"::liveFailureWitnessRoundtrip
+
+enum WitnessInputKind = single_json_file | directory_with_json | empty_directory | missing_path | invalid_json_file
+
+enum WitnessInputVerdict = load_ok | reject_empty_e506 | reject_usage
+
+enum WitnessInitStrategy = use_hydrate | use_init | reject_e510
+
+enum FailureWitnessCase = ts_outcome_e506 | ts_projection_e506 | ts_query_e506 | ts_handle_e509 | ts_initial_law_e506 | py_outcome_e506
+
+enum FailureWitnessVerdict = witness_reproduces_failure | witness_failed
+
+grid witness_input_policy(kind: WitnessInputKind) -> WitnessInputVerdict
+  because "The --replay-witnesses flag accepts either a single JSON witness file or a directory containing JSON witnesses, rejecting empty directories with E506 and missing or malformed inputs as usage errors."
+{
+  | kind                | => verdict           |
+  | single_json_file    | => load_ok           |
+  | directory_with_json | => load_ok           |
+  | empty_directory     | => reject_empty_e506 |
+  | missing_path        | => reject_usage      |
+  | invalid_json_file   | => reject_usage      |
+}
+
+grid witness_init_policy(has_init_state: Bool, has_live_entities: Bool, has_atom_fields: Bool, has_imported: Bool, has_hydrate: Bool) -> WitnessInitStrategy
+  because "Witnesses with custom local initialState, live entities, or atomFields require hydrate() (E510 if missing), while imported-only worlds prefer hydrate() if implemented and fall back to init() otherwise."
+{
+  | has_init_state | has_live_entities | has_atom_fields | has_imported | has_hydrate | => strategy    |
+  | true           | _                 | _               | _            | true        | => use_hydrate |
+  | true           | _                 | _               | _            | false       | => reject_e510 |
+  | false          | true              | _               | _            | true        | => use_hydrate |
+  | false          | true              | _               | _            | false       | => reject_e510 |
+  | false          | false             | true            | _            | true        | => use_hydrate |
+  | false          | false             | true            | _            | false       | => reject_e510 |
+  | false          | false             | false           | true         | true        | => use_hydrate |
+  | false          | false             | false           | true         | false       | => use_init    |
+  | false          | false             | false           | false        | _           | => use_init    |
+}
+
+grid failure_witness_policy(c: FailureWitnessCase) -> FailureWitnessVerdict
+  because "Every adapter E506/E509 failure emits a CanonicalTrace witness file that deterministically reproduces the failure on replay."
+{
+  | c                   | => verdict                    |
+  | ts_outcome_e506     | => witness_reproduces_failure |
+  | ts_projection_e506  | => witness_reproduces_failure |
+  | ts_query_e506       | => witness_reproduces_failure |
+  | ts_handle_e509      | => witness_reproduces_failure |
+  | ts_initial_law_e506 | => witness_reproduces_failure |
+  | py_outcome_e506     | => witness_reproduces_failure |
+}
+
+law live_witness_input_matches [pure]
+  because "Live witness loader handles single files, directories, empty dirs, and invalid inputs per policy."
+{
+  for any k: WitnessInputKind:
+    live_witness_input(k) == witness_input_policy(k)
+}
+
+law live_witness_init_strategy_matches [pure]
+  because "Live witness replay initialization chooses hydrate(), init(), or E510 identically to witness_init_policy."
+{
+  for any a: Bool, b: Bool, c: Bool, d: Bool, e: Bool:
+    live_witness_init_strategy(a, b, c, d, e) == witness_init_policy(a, b, c, d, e)
+}
+
+law live_failure_witness_roundtrip_matches [pure]
+  because "Live emitted TS and Python failure witnesses reproduce each failure case on replay."
+{
+  for any c: FailureWitnessCase:
+    live_failure_witness_roundtrip(c) == failure_witness_policy(c)
+}
+
+example "witness input loading, init strategy, and roundtrip expectations"
+  because "Documents baseline expectations for failure witness emission and single-file replay."
+{
+  expect witness_input_policy(single_json_file) == load_ok
+  expect witness_input_policy(directory_with_json) == load_ok
+  expect witness_input_policy(empty_directory) == reject_empty_e506
+  expect witness_input_policy(missing_path) == reject_usage
+  expect witness_input_policy(invalid_json_file) == reject_usage
+  expect witness_init_policy(false, false, false, true, false) == use_init
+  expect witness_init_policy(false, false, false, true, true) == use_hydrate
+  expect witness_init_policy(true, false, false, false, false) == reject_e510
+  expect failure_witness_policy(ts_outcome_e506) == witness_reproduces_failure
+  expect failure_witness_policy(py_outcome_e506) == witness_reproduces_failure
+}

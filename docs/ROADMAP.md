@@ -17,6 +17,7 @@ Canon is `0.8` and **self-hosting**—Canon specs verify Canon's own compiler, C
 | 0.8.5 | Standalone Bun AOT executables, cross-target conformance suite, and Bun-first CLI polish |
 | 0.8.6 | Subprocess TypeScript `test_runner` worker, `SpecAdapter` wire codecs with `int = "number"` default, and Bun-first CLI primitives |
 | 0.8.7 | Zero-dependency `ts-app` / `python-app` application contracts, pure decisions, immutable state transitions, deep `.canon`/adapter clone analysis, `no_cycles`/`barrel` boundaries, `--ratchet` hygiene budgets, `terminal`/`join_over` built-ins, and `for <target>` multi-target bindings |
+| 0.8.8 | Multi-file `fragment area` declarations, canonical seed stability, auto-emitted replayable failure witnesses, modular `ts-app` codegen (`[codegen.ts_app]`, split files, `file_suffix`, `runtime_roots`, pure row-level DB transitions, `--check`, `function_case`, tamper-resistant `canon.lock.json`), `W416` opaque Bool law lint, two-phase `--phase spec` / `lock-spec` & `blind_spec_reads` hooks, parallel & cached `canon check` (`--jobs`, `--no-cache`, `--profile`), type-directed `Option` narrowing, refined `Int` range subtyping, and `map_empty()` inference |
 
 ## Currently in progress
 
@@ -27,15 +28,10 @@ Canon is `0.8` and **self-hosting**—Canon specs verify Canon's own compiler, C
 
 ## Planned milestones
 
-### 0.8.8 Spec-first anti-bluff enforcement
+### 0.8.9 Generated `SpecAdapter` factories & app contract testgen
 
-Close the remaining shortcuts coding agents use to bypass declarative specs:
-
-- **Opaque pass-through `Bool` law lint (`W416`)**: Warn (and optionally error via `[hygiene] forbid_opaque_bool_laws = true` or ratchet) when a pure `law` body only calls an external `binds fn(...) -> Bool` over quantified variable(s) instead of comparing implementation outputs against a spec-defined `grid`, `rule`, or algebraic property.
-- **Two-phase feature tasks (`--phase spec` → `canon task lock-spec`)**: Split feature contracts into a spec-authoring phase (where `allow_code` is locked so agents cannot edit `src/` first and retrofit `.canon` afterward) and a locked-spec implementation phase (where `specs/*.canon` is frozen while `allow_code` and adapter wiring unlock).
-- **Hook-enforced blind-to-code reads (`blind_spec_reads`)**: Optional `canon hook pre-tool` guard during `--phase spec` that blocks `Read`/`Grep` calls targeting paths under `owns code`, enforcing true blind-to-code spec authoring at the tool boundary.
-- **Task refactor & multi-file spec DX**: Recognize AST-identical cross-area moves in `verifyTaskSpecDiff` (so splitting large `.canon` files into <= 400-line areas never triggers false `E705`), ignore outside-workspace scratch paths in `allow_code`, and add `canon task abort` plus `canon task init --allow-weaken`.
-- **Differential emitter fuzzing & spec-quality audits**: Continuous property-based differential testing (`evalCanon` vs. `ts-app` under `tsc --strict --declaration` vs. `python-app`) plus explicit declarative-spec coverage checks during pre-release audits.
+- **Generated `<area>.adapter<file_suffix>` factories (`create<Area>SpecAdapter(hooks)`)**: Auto-generate all `SpecAdapter` plumbing (`step`/`query` dispatch, `handles.toReal`/`toSpec`/`created`/`chose` translation, wire/outcome wrapping) so stateful areas only wire ~15 lines of real app functions with compile-time completeness checks.
+- **App-glue contract testgen**: Optionally emit `bun test` / Vitest contract test factories that replay `.canon` `example` scenarios, refusals, wire-boundary checks, and saved `*.witness.json` regressions against real DB/HTTP glue.
 
 ### 0.8.x TypeScript 7.1 (`tsgo`) analysis backend
 
@@ -55,7 +51,10 @@ Use Z3 for supported infinite-domain guarded rules (reserving `W308` for solver 
 
 ### 1.0 and beyond
 
-Stabilize the language and public interfaces. Longer-term work includes additional code generation targets, an editor language server, and future-temporal Alloy properties.
+Stabilize the language and public interfaces. Longer-term work includes additional code generation targets, an editor language server, and future-temporal Alloy properties:
+
+- **Storage schema emitters and conformance checks**: Emit baseline storage schemas (such as PostgreSQL DDL / ORM table fragments and MongoDB `$jsonSchema` validators) from entities, nullability, entity references, refinements, and translatable `CHECK` / `UNIQUE` invariants, paired with static schema-vs-spec conformance checking so physical databases do not drift from domain rules.
+- **Verified migrations as `canon task` workflows**: Use semantic spec diffs to classify baseline → target schema transitions (additive, tightening/backfill, or destructive), capture explicit rename/backfill intent in the task contract, and property-test migrations by hydrating valid baseline states, executing the migration, and asserting target invariants and data-preservation laws (including chained expand-and-contract tasks).
 
 ## Scope
 

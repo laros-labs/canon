@@ -32,6 +32,7 @@ import {
 } from '../src/core/index.ts';
 import { generateOracleCode } from '../src/targets/ts/emitter.ts';
 import { EMBEDDED_LLMS_MD } from '../src/cli/embedded-llms.ts';
+import { EMBEDDED_REVIEW_MD } from '../src/cli/embedded-review.ts';
 import { EMBEDDED_SKILL_MD } from '../src/cli/embedded-skill.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
@@ -547,8 +548,11 @@ describe('Polish Wave 2 — §5 CLI & Packaging Polish', () => {
     expect(runCli(['--help']).stdout).toContain('--version');
     expect(EMBEDDED_LLMS_MD).toBe(readFileSync(join(ROOT, 'LLMS.md'), 'utf8'));
     expect(EMBEDDED_SKILL_MD).toBe(readFileSync(join(ROOT, 'skills/canon/SKILL.md'), 'utf8'));
+    expect(EMBEDDED_REVIEW_MD).toBe(readFileSync(join(ROOT, 'docs/SPEC_REVIEW.md'), 'utf8'));
     expect(runCli(['docs']).stdout.trimEnd()).toBe(EMBEDDED_LLMS_MD.trimEnd());
     expect(runCli(['docs', '--skill']).stdout.trimEnd()).toBe(EMBEDDED_SKILL_MD.trimEnd());
+    expect(runCli(['docs', '--review']).stdout.trimEnd()).toBe(EMBEDDED_REVIEW_MD.trimEnd());
+    expect(runCli(['docs', '--skill', '--review']).status).toBe(2);
 
     const tmpDir = mkdtempSync(join(tmpdir(), 'canon-cli-ux-'));
     try {

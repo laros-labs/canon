@@ -1,6 +1,7 @@
 import { disambiguateAppContractTypeNames } from '../../core/app-codec.ts';
+import { DEFAULT_TS_APP_FILE_SUFFIX, type TsAppCodegenConfig } from '../../core/config-codegen.ts';
 import type { CodecOptions } from '../../core/config-codec.ts';
-import type { CanonEmitter, EmitContext, EmittedFile } from '../../core/emitter.ts';
+import type { CanonEmitter, EmittedFile } from '../../core/emitter.ts';
 import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
 import { collectReferencedIdents, type CompileContext } from './codegen/context.ts';
@@ -11,8 +12,10 @@ import { collectLocalHandles } from './codegen/types-state.ts';
 import { resolveAreaAppCodec } from './codegen/app-codec.ts';
 import { emitAppCodecDecls as emitAppWireDecls } from './codegen/app-codec-decls.ts';
 import { buildCodecHelperBlocks, emitAppContracts, pascalAreaName, type NamedHelperBlock } from './codegen/app-contracts.ts';
+import { emitTsAppProgram } from './codegen/app-modular.ts';
 import { APP_CONTRACT_RESERVED_NAMES, splitOracleStatefulBlocksSafe } from './codegen/app-rewrite.ts';
 import { buildTsAppRuntime } from './codegen/app-runtime.ts';
+import { SHARED_RUNTIME_TYPES, SHARED_RUNTIME_VALUES } from './codegen/app-shared-runtime.ts';
 
 function treeShakeHelperBlocks(
   rootLines: readonly string[],
@@ -68,6 +71,7 @@ export function generateTsAppCode(
   area: AreaEnv,
   program: ProgramEnv,
   manifestCodec?: CodecOptions,
+  functionCase: 'snake' | 'camel' = 'snake',
 ): string {
   const irArea = getOrLowerArea(area, program);
   const tables = buildNameTables(area, program, irArea);
@@ -97,6 +101,8 @@ export function generateTsAppCode(
 
   const reservedPublicNames = new Set<string>([
     ...APP_CONTRACT_RESERVED_NAMES,
+    ...SHARED_RUNTIME_TYPES,
+    ...SHARED_RUNTIME_VALUES,
     `${pascalAreaName(area.areaName)}State`,
     `${pascalAreaName(area.areaName)}Handlers`,
     `${pascalAreaName(area.areaName)}StepOutcome`,
@@ -111,7 +117,7 @@ export function generateTsAppCode(
     ...orderedTypes.map((td) => td.tsName),
     ...orderedTypes.filter((td) => td.areaName === area.areaName).flatMap((td) => [`decode${td.tsName}`, `assert${td.tsName}`]),
   ]);
-  const rtOut = buildTsAppRuntime(area, program, irArea, tables, wireCtx, oracleCtx, localAtoms, localEntities, meta, reservedPublicNames);
+  const rtOut = buildTsAppRuntime(area, program, irArea, tables, wireCtx, oracleCtx, localAtoms, localEntities, meta, reservedPublicNames, functionCase);
   const typeSplit = splitOracleStatefulBlocks(rtOut.oracleTypeLines);
   const stateSplit = splitOracleStatefulBlocks(rtOut.statefulInternalLines);
 
@@ -162,13 +168,22 @@ export const tsAppEmitter: CanonEmitter = {
   id: 'ts-app',
   aliases: ['ts-contract', 'ts-contracts', 'typescript-app'],
   description: 'TypeScript application contracts, strict wire decoders, pure decisions, and immutable state transitions',
-  emitArea(ctx: EmitContext): readonly EmittedFile[] {
-    const manifestCodec = ctx.options?.codec as CodecOptions | undefined;
-    return [
-      {
-        path: `${ctx.area.areaName}.contract.gen.ts`,
-        content: generateTsAppCode(ctx.area, ctx.program, manifestCodec),
-      },
-    ];
+  emitProgram(program: ProgramEnv, options?: Readonly<Record<string, unknown>>): readonly EmittedFile[] {
+    const manifestCodec = options?.codec as CodecOptions | undefined;
+    const codegenCfg = options?.codegen as TsAppCodegenConfig | undefined;
+    const fallbackOutDir = typeof options?.defaultOutDir === 'string' ? options.defaultOutDir : '';
+    if (codegenCfg !== undefined && codegenCfg.runtime !== 'inline') {
+      return emitTsAppProgram(program, manifestCodec, codegenCfg, fallbackOutDir);
+    }
+    const fnCase = codegenCfg?.function_case ?? 'snake';
+    const defaultDir = codegenCfg?.out_dir ?? fallbackOutDir;
+    return program.areaOrder.map((area) => {
+      const dir = codegenCfg?.areas?.[area.areaName] ?? defaultDir;
+      const file = `${area.areaName}.contract${codegenCfg?.file_suffix ?? DEFAULT_TS_APP_FILE_SUFFIX}`;
+      return {
+        path: dir.length > 0 ? `${dir}/${file}` : file,
+        content: generateTsAppCode(area, program, manifestCodec, fnCase),
+      };
+    });
   },
 };

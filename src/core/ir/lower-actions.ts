@@ -19,6 +19,7 @@ import {
 } from '../env.ts';
 import { callableOutcomeType, containsNeverType, lub, unwrapType, type SemType } from '../types.ts';
 import { hasRefinement } from './canonical.ts';
+import { withNonNoneUnwraps } from './lower-builtins.ts';
 import { lowerExpr, subLowerContext, type LowerContext } from './lower-expr.ts';
 import type {
   IrAction,
@@ -39,6 +40,7 @@ export function lowerCreateFields(
   entityRef: TypeRef,
   fields: readonly { readonly name: { readonly name: string }; readonly value: Expr; readonly span: Span }[],
   ctx: LowerContext,
+  whenExpr?: Expr,
 ): { readonly entityArea: string; readonly entityName: string; readonly entityType: SemType; readonly irFields: readonly IrCreateField[] } {
   const tEntry = entityRef.area !== undefined
     ? ctx.program.areas.get(entityRef.area.name)?.types.get(entityRef.name.name)
@@ -48,9 +50,10 @@ export function lowerCreateFields(
   const entityArea = tEntry?.area ?? entityRef.area?.name ?? ctx.area.areaName;
   const entityName = entU.kind === 'entity' ? entU.name : entityRef.name.name;
   const entFields = entU.kind === 'entity' ? entU.fields : undefined;
+  const fieldCtx = whenExpr !== undefined ? withNonNoneUnwraps(ctx, whenExpr) : ctx;
   const irFields: IrCreateField[] = fields.map((f) => {
     const fieldType = entFields?.get(f.name.name)?.type ?? { kind: 'error' as const };
-    return { name: f.name.name, value: lowerExpr(f.value, ctx, fieldType), fieldType, needsRefinement: hasRefinement(fieldType), span: f.span };
+    return { name: f.name.name, value: lowerExpr(f.value, fieldCtx, fieldType), fieldType, needsRefinement: hasRefinement(fieldType), span: f.span };
   });
   return { entityArea, entityName, entityType, irFields };
 }
@@ -81,7 +84,7 @@ function lowerPreEffects(
       const ls = pe.stmt;
       const outName = renamePrefix !== undefined ? `${renamePrefix}_${ls.name.name}` : ls.name.name;
       if (ls.value.kind === 'CreateExpr') {
-        const { entityArea, entityName, entityType, irFields } = lowerCreateFields(ls.value.entityRef, ls.value.fields, curCtx);
+        const { entityArea, entityName, entityType, irFields } = lowerCreateFields(ls.value.entityRef, ls.value.fields, curCtx, ls.value.when);
         createdSet.add(entityName);
         const when = ls.value.when !== undefined ? lowerExpr(ls.value.when, curCtx, { kind: 'bool' }) : undefined;
         const resultType: SemType = when !== undefined ? { kind: 'option', elem: entityType } : entityType;

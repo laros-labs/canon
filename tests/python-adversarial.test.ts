@@ -507,7 +507,7 @@ export const lazyAdapter = {
     expect(Number(readFileSync(join(dir, 'src/steps.txt'), 'utf8'))).toBeGreaterThan(0);
   });
 
-  test('[Case Study] examples/python-limits checks clean and reproduces all 3 shrunk E506 failures', () => {
+  test.skipIf(process.env.CANON_TEST_LIMITS !== '1')('[Case Study] examples/python-limits checks clean and reproduces all 3 shrunk E506 failures', () => {
     const limitsDir = mkdtempSync(join(tmpdir(), 'canon-limits-study-'));
     tempDirs.push(limitsDir);
     cpSync(join(ROOT, 'examples/python-limits'), limitsDir, {

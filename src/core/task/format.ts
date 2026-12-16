@@ -43,6 +43,12 @@ export function formatTaskContract(ast: TaskContractFile): string {
   lines.push('');
   lines.push(`task ${ast.mode} ${escapeString(ast.title)} {`);
   lines.push(`  base: ${escapeString(ast.base)}`);
+  if (ast.phase !== undefined) {
+    lines.push(`  phase: ${ast.phase}`);
+  }
+  if (ast.blindSpecReads === true) {
+    lines.push('  blind_spec_reads: true');
+  }
   if (ast.decision !== undefined) {
     lines.push(`  decision: ${escapeString(ast.decision)}`);
   }

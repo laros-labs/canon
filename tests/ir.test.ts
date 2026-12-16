@@ -109,8 +109,8 @@ describe('Core IR lowering on repository examples', () => {
     const ir = irProg.areas.get('payments')!;
 
     expect(ir.areaName).toBe('payments');
-    expect(ir.localHandleKinds).toEqual(['IdempotencyKey', 'Hold']);
-    expect(getLocalHandleKinds(program.areas.get('payments')!)).toEqual(['IdempotencyKey', 'Hold']);
+    expect(ir.localHandleKinds).toEqual(['Hold', 'IdempotencyKey']);
+    expect(getLocalHandleKinds(program.areas.get('payments')!)).toEqual(['Hold', 'IdempotencyKey']);
 
     expect(ir.rules.length).toBe(1);
     const eff = ir.rulesByName.get('effective_status')!;
@@ -158,7 +158,7 @@ describe('Core IR lowering on repository examples', () => {
     const ir = lowerProgram(program).areas.get('routing')!;
 
     expect(ir.localHandleKinds).toEqual(['JobSlot']);
-    expect(ir.stateFields.map((s) => s.name)).toEqual(['scheduled_batches', 'pool_dispatches']);
+    expect(ir.stateFields.map((s) => s.name)).toEqual(['pool_dispatches', 'scheduled_batches']);
 
     const gridRule = ir.rulesByName.get('eligible_pools')!;
     expect(gridRule.sourceKind).toBe('grid');

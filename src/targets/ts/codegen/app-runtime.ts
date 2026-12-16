@@ -1,3 +1,4 @@
+import { toCamelFunctionName } from '../../../core/config-codegen.ts';
 import { resolveWireFieldName } from '../../../core/config-codec.ts';
 import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
 import { callableKey, type NameTables } from '../../../core/ir/name-tables.ts';
@@ -60,6 +61,7 @@ export function buildTsAppRuntime(
   localEntities: readonly LocalEntityInfo[],
   meta: AppCodecMeta,
   reservedPublicNames?: ReadonlySet<string>,
+  functionCase: 'snake' | 'camel' = 'snake',
 ): TsAppRuntimeOutput {
   const oracleTypeLines: string[] = [];
   const internalFnBlocks: NamedHelperBlock[] = [];
@@ -133,7 +135,7 @@ export function buildTsAppRuntime(
   }
 
   const publicRuntimeLines: string[] = [];
-  emitPublicPureRules(publicRuntimeLines, tables, wireCtx, oracleCtx, meta, reservedPublicNames);
+  emitPublicPureRules(publicRuntimeLines, tables, wireCtx, oracleCtx, meta, reservedPublicNames, functionCase);
   if (isStateful) {
     emitPublicStatefulApi(publicRuntimeLines, area, irArea, tables, wireCtx, oracleCtx, meta);
   }
@@ -145,21 +147,24 @@ const TS_RULE_PARAM_RESERVED = new Set([
   'BigInt', 'String', 'Number', 'TextEncoder', 'TextDecoder', 'Uint8Array', 'Object', 'Array',
 ]);
 
-function emitPublicPureRules(
+export function emitPublicPureRules(
   lines: string[],
   tables: NameTables,
   wireCtx: CompileContext,
   oracleCtx: CompileContext,
   meta: AppCodecMeta,
   reservedPublicNames?: ReadonlySet<string>,
+  functionCase: 'snake' | 'camel' = 'snake',
+  localAreaOnly?: string,
 ): void {
   let emitted = false;
   const usedNames = new Set(reservedPublicNames ?? []);
   for (const r of tables.rulesToEmit) {
     const isReader = tables.isReaderByKey.get(callableKey(r.irRule.area, r.irRule.name)) ?? (r.irRule.purity === 'state_reader');
     if (isReader || r.exportedName === null) continue;
+    if (localAreaOnly !== undefined && r.irRule.area !== localAreaOnly) continue;
     emitted = true;
-    let pubName = r.exportedName;
+    let pubName = functionCase === 'camel' ? toCamelFunctionName(r.exportedName) : r.exportedName;
     if (usedNames.has(pubName)) {
       pubName = `${pubName}_rule`;
       while (usedNames.has(pubName)) pubName += '_';
@@ -188,7 +193,7 @@ function emitPublicPureRules(
   if (emitted) lines.push('');
 }
 
-function emitPublicStatefulApi(
+export function emitPublicStatefulApi(
   lines: string[],
   area: AreaEnv,
   irArea: IrArea,
@@ -196,6 +201,7 @@ function emitPublicStatefulApi(
   wireCtx: CompileContext,
   oracleCtx: CompileContext,
   meta: AppCodecMeta,
+  omitEmptyStubs = false,
 ): void {
   const areaPascal = pascalAreaName(area.areaName);
   const hasReads = area.transitiveReadsAreas.size > 0;
@@ -207,8 +213,10 @@ function emitPublicStatefulApi(
   );
 
   if (irArea.actions.length === 0) {
-    lines.push(`export function canRun${areaPascal}Action(state: ${areaPascal}State, input: ActionInput): boolean { void state; void input; return false; }`);
-    lines.push(`export function step${areaPascal}Action(state: ${areaPascal}State, input: ActionInput): { readonly ok: false; readonly reason: 'disabled'; readonly action: string } { void state; void input; return { ok: false, reason: 'disabled', action: '' }; }`);
+    if (!omitEmptyStubs) {
+      lines.push(`export function canRun${areaPascal}Action(state: ${areaPascal}State, input: ActionInput): boolean { void state; void input; return false; }`);
+      lines.push(`export function step${areaPascal}Action(state: ${areaPascal}State, input: ActionInput): { readonly ok: false; readonly reason: 'disabled'; readonly action: string } { void state; void input; return { ok: false, reason: 'disabled', action: '' }; }`);
+    }
   } else {
     emitActionBridgeFns(lines, irArea, wireCtx, oracleCtx, meta);
     lines.push(`export function canRun${areaPascal}Action(state: ${areaPascal}State, input: ActionInput): boolean { return _O_canRunAction(state, _toI_ActionInput(input)); }`);
@@ -222,7 +230,9 @@ function emitPublicStatefulApi(
   }
 
   if (irArea.queries.length === 0) {
-    lines.push(`export function run${areaPascal}Query(state: ${areaPascal}State, input: QueryInput): QueryOutcome { void state; void input; throw new Error('Area declares no queries'); }`);
+    if (!omitEmptyStubs) {
+      lines.push(`export function run${areaPascal}Query(state: ${areaPascal}State, input: QueryInput): QueryOutcome { void state; void input; throw new Error('Area declares no queries'); }`);
+    }
   } else {
     lines.push(`export function run${areaPascal}Query(state: ${areaPascal}State, input: QueryInput): QueryOutcome {`);
     lines.push('  switch (input.query) {');

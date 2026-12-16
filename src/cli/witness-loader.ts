@@ -10,21 +10,29 @@ import {
 
 const ZERO_SPAN = makeSpan({ line: 1, col: 1, offset: 0 }, { line: 1, col: 1, offset: 0 });
 
-/** Recursively collects and parses all `.json` witness traces under `dirPath`. */
+/** Collects and parses a single `.json` witness file or all `.json` witness traces recursively under a directory. */
 export function collectWitnessFiles(
-  dirPath: string,
+  targetPath: string,
 ): { readonly witnesses: WitnessFileInput[] } | { readonly error: string } {
-  if (!existsSync(dirPath)) {
-    return { error: `Witness directory not found: "${dirPath}"` };
+  if (!existsSync(targetPath)) {
+    return { error: `Witness path not found: "${targetPath}"` };
   }
   let st;
   try {
-    st = statSync(dirPath);
+    st = statSync(targetPath);
   } catch (err) {
-    return { error: `Cannot inspect witness directory "${dirPath}": ${err instanceof Error ? err.message : String(err)}` };
+    return { error: `Cannot inspect witness path "${targetPath}": ${err instanceof Error ? err.message : String(err)}` };
+  }
+  if (st.isFile()) {
+    try {
+      const text = readFileSync(targetPath, 'utf8');
+      return { witnesses: [{ path: targetPath, trace: parseCanonicalTraceJson(text, targetPath) }] };
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : String(err) };
+    }
   }
   if (!st.isDirectory()) {
-    return { error: `Witness path "${dirPath}" is not a directory` };
+    return { error: `Witness path "${targetPath}" is neither a file nor a directory` };
   }
   const files: string[] = [];
   const walk = (absDir: string): void => {
@@ -34,7 +42,7 @@ export function collectWitnessFiles(
       else if (entry.isFile() && entry.name.endsWith('.json')) files.push(full);
     }
   };
-  walk(dirPath);
+  walk(targetPath);
   const witnesses: WitnessFileInput[] = [];
   for (const filePath of files) {
     try {

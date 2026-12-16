@@ -2,6 +2,7 @@ import type { IdentNode, TypeExpr } from '../ast.ts';
 import type { Diagnostic, Span } from '../diagnostics.ts';
 import {
   addDiag,
+  fileForSpan,
   resolveNamedTypeRef,
   resolveTypeExpr,
   type AreaEnv,
@@ -30,7 +31,7 @@ function resolveParams(
       addDiag(
         diags,
         'E202',
-        area.file,
+        fileForSpan(area, p.name.span),
         p.name.span,
         `Duplicate parameter name "${p.name.name}".`,
         { area: area.areaName },
@@ -41,7 +42,7 @@ function resolveParams(
       addDiag(
         diags,
         'E203',
-        area.file,
+        fileForSpan(area, p.name.span),
         p.name.span,
         `Parameter "${p.name.name}" shadows built-in "${p.name.name}".`,
         { area: area.areaName },
@@ -195,7 +196,7 @@ export function resolveAreaTypesAndSigs(
               addDiag(
                 diags,
                 'E202',
-                area.file,
+                fileForSpan(area, f.name.span),
                 f.name.span,
                 `Duplicate field "${f.name.name}" in record "${decl.name.name}".`,
                 { area: area.areaName },
@@ -217,7 +218,7 @@ export function resolveAreaTypesAndSigs(
             addDiag(
               diags,
               'E202',
-              area.file,
+              fileForSpan(area, f.name.span),
               f.name.span,
               `Duplicate field "${f.name.name}" in atom "${decl.name.name}".`,
               { area: area.areaName },
@@ -238,7 +239,7 @@ export function resolveAreaTypesAndSigs(
             addDiag(
               diags,
               'E202',
-              area.file,
+              fileForSpan(area, f.name.span),
               f.name.span,
               `Duplicate field "${f.name.name}" in entity "${decl.name.name}".`,
               { area: area.areaName },
@@ -297,7 +298,7 @@ export function resolveAreaTypesAndSigs(
             addDiag(
               diags,
               'E202',
-              area.file,
+              fileForSpan(area, f.name.span),
               f.name.span,
               `Duplicate state field "${f.name.name}" in area "${area.areaName}".`,
               { area: area.areaName },

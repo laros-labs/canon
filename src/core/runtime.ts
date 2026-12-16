@@ -37,10 +37,9 @@ export {
 export {
   buildActionArgTuples,
   checkDeadActions,
-  collectExprLiterals,
-  collectIrExprLiterals,
   generateParamCandidates,
 } from './runtime/dead-actions.ts';
+export { collectExprLiterals, collectIrExprLiterals } from './runtime/imported-seed.ts';
 export * from './adapter.ts';
 export * from './adapter-step.ts';
 export * from './lockdir.ts';

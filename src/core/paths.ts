@@ -94,3 +94,31 @@ export function ownedPathSpecificity(rawPattern: string): number {
   const isExactFile = !isGlob && !p.endsWith('/') && (p.split('/').pop()?.includes('.') ?? false);
   return literalLen * 4 + (isExactFile ? 2 : isGlob ? 1 : 0);
 }
+
+/** Computes a POSIX module-import relative path from directory `fromDir` to file `toFile`. */
+export function relativePosixPath(fromDir: string, toFile: string): string {
+  const splitNorm = (raw: string): string[] => {
+    const clean = toPosixPath(raw).replace(/\/+$/, '');
+    if (clean === '' || clean === '.') return [];
+    const segs: string[] = [];
+    for (const s of clean.split('/')) {
+      if (s === '' || s === '.') continue;
+      if (s === '..' && segs.length > 0 && segs[segs.length - 1] !== '..') {
+        segs.pop();
+      } else {
+        segs.push(s);
+      }
+    }
+    return segs;
+  };
+  const fromSegs = splitNorm(fromDir);
+  const toSegs = splitNorm(toFile);
+  let common = 0;
+  while (common < fromSegs.length && common < toSegs.length && fromSegs[common] === toSegs[common]) {
+    common++;
+  }
+  const ups = Array.from({ length: fromSegs.length - common }, () => '..');
+  const tail = toSegs.slice(common);
+  const rel = [...ups, ...tail].join('/');
+  return ups.length === 0 ? `./${rel}` : rel;
+}

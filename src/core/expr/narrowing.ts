@@ -8,6 +8,35 @@ import {
 } from './context.ts';
 import { pathKeyForExpr, tryResolveSubsetOrEnumRef } from './helpers.ts';
 
+function isNoneLiteralRef(e: Expr): boolean {
+  return (e.kind === 'none') || (e.kind === 'ref' && e.name.segments.length === 1 && e.name.segments[0]!.name === 'none');
+}
+
+/** Extracts simple local variable names asserted `x != none` (or `none != x`) under conjunctions in `cond`. */
+export function extractNonNoneVarNames(cond: Expr): readonly string[] {
+  const names: string[] = [];
+  const seen = new Set<string>();
+  const add = (n: string): void => {
+    if (!seen.has(n)) {
+      seen.add(n);
+      names.push(n);
+    }
+  };
+  const walk = (e: Expr): void => {
+    if (e.kind === 'paren') { walk(e.inner); return; }
+    if (e.kind === 'binary' && e.op === 'and') { walk(e.left); walk(e.right); return; }
+    if (e.kind === 'binary' && e.op === '!=') {
+      if (e.left.kind === 'ref' && e.left.name.segments.length === 1 && isNoneLiteralRef(e.right)) {
+        add(e.left.name.segments[0]!.name);
+      } else if (e.right.kind === 'ref' && e.right.name.segments.length === 1 && isNoneLiteralRef(e.left)) {
+        add(e.right.name.segments[0]!.name);
+      }
+    }
+  };
+  walk(cond);
+  return names;
+}
+
 function findPartitionComplement(
   ctx: CheckContext,
   sub: Extract<SemType, { kind: 'subset' }>,

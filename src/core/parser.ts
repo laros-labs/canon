@@ -10,6 +10,7 @@ import {
 } from './parser/expr.ts';
 import { parseSpecFile } from './parser/spec.ts';
 import { ParserCursor, type ParserHooks } from './parser/state.ts';
+import { registerAstSpans } from './span-files.ts';
 
 export interface ParseOptions {
   readonly checkFileName?: boolean;
@@ -36,6 +37,9 @@ export function parse(source: string, file: string, options?: ParseOptions): Par
   const checkFileName = options?.checkFileName ?? file.endsWith('.canon');
   const cursor = new ParserCursor(tokens, comments, file, lexDiags, PARSER_HOOKS);
   const ast = parseSpecFile(cursor, checkFileName);
+  if (ast !== null) {
+    registerAstSpans(ast, file);
+  }
   return {
     ast,
     diagnostics: cursor.diagnostics,

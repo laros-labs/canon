@@ -1,7 +1,7 @@
 import type { Expr, FieldInit, TypeExpr } from './ast.ts';
 import type { Diagnostic, DiagnosticCode, Span } from './diagnostics.ts';
 import type { SemType, StringAlphabet } from './types.ts';
-import { addDiag, type AreaEnv, type ProgramEnv } from './env-state.ts';
+import { addDiag, fileForSpan, type AreaEnv, type ProgramEnv } from './env-state.ts';
 
 const VALID_ALPHABETS: ReadonlySet<string> = new Set([
   'ascii_printable', 'utf8', 'digits', 'hex',
@@ -14,7 +14,7 @@ function areaDiag(
   span: Span,
   message: string,
 ): void {
-  addDiag(diags, code, area.file, span, message, { area: area.areaName });
+  addDiag(diags, code, fileForSpan(area, span), span, message, { area: area.areaName });
 }
 
 function uniqueBoundKey(

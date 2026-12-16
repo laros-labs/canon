@@ -3,6 +3,7 @@ import type {
   Outcome, QueryDecl, RuleDecl, SpecFile, StringNode,
 } from './ast.ts';
 import { makeDiagnostic, type Diagnostic, type DiagnosticCode, type Span } from './diagnostics.ts';
+import { getSpanFile } from './span-files.ts';
 import type { SemType } from './types.ts';
 
 export * from './env-lookup.ts';
@@ -154,6 +155,9 @@ export type StateFieldEntry = {
 
 export type AreaEnv = {
   readonly file: string;
+  readonly files: readonly string[];
+  readonly fileSet: ReadonlySet<string>;
+  readonly fragments: readonly CheckedFileInput[];
   readonly spec: SpecFile;
   readonly areaName: string;
   readonly header: AreaHeader;
@@ -241,6 +245,14 @@ export function checkAreaImportAllowed(
     return `Area "${area.areaName}" cannot reference "${targetAreaName}" (not listed in "imports only").`;
   }
   return null;
+}
+
+export function fileForSpan(area: AreaEnv, span?: Span): string {
+  if (span !== undefined) {
+    const f = getSpanFile(span);
+    if (f !== undefined && area.fileSet.has(f)) return f;
+  }
+  return area.file;
 }
 
 export function lookupType(

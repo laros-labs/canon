@@ -1,6 +1,10 @@
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { findMultiCreateAction } from '../../core/adapter-step.ts';
 import { extractRawCodecOpts, mergeCodecOptions, parseAstCodecOpts, resolveWireMemberName, type CodecOptions } from '../../core/config-codec.ts';
 import { makeDiagnostic, makeSpan, type Diagnostic, type DiagnosticCode, type Severity } from '../../core/diagnostics.ts';
+import { flattenGeneratedLock, GENERATED_LOCK_REL_PATH, parseGeneratedLock } from '../../core/generated-lock.ts';
 import { collectBoundAdapterCandidatePaths } from '../../core/hygiene-canon.ts';
 import { attachCloneMembers } from '../../core/hygiene-ratchet.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
@@ -174,10 +178,23 @@ export function analyzePythonBoundaries(ctx: TargetAnalysisContext): readonly Di
 export function analyzePythonHygiene(ctx: TargetAnalysisContext): readonly Diagnostic[] {
   const { max_code_lines, max_test_lines, max_adapter_lines, test_patterns, min_clone_nodes, near_clone_pct, clone_allowlist } = ctx.config.hygiene;
   const adapterFiles = [...collectBoundAdapterCandidatePaths(ctx.program, true)];
+  let filteredFiles = ctx.files;
+  const lockPath = ctx.workspaceRoot.trim().length > 0 ? join(ctx.workspaceRoot, GENERATED_LOCK_REL_PATH) : '';
+  if (lockPath.length > 0 && existsSync(lockPath)) {
+    const parsed = parseGeneratedLock(readFileSync(lockPath, 'utf8'));
+    if (parsed !== null) {
+      const lockMap = flattenGeneratedLock(parsed);
+      filteredFiles = ctx.files.filter((f) => {
+        const expected = lockMap.get(toPosixPath(f.path));
+        if (expected === undefined) return true;
+        return createHash('sha256').update(f.content.replaceAll('\r\n', '\n'), 'utf8').digest('hex') !== expected;
+      });
+    }
+  }
   const pyBin = resolvePythonTargetConfig(ctx.config).python;
   const out = execPy<Record<string, unknown>, { readonly diagnostics: readonly PyDiag[] }>(ctx.workspaceRoot, PY_AST_SURFACE_SCRIPT, {
     mode: 'hygiene_and_reuse', runLineBudgets: max_code_lines !== undefined || max_test_lines !== undefined || max_adapter_lines !== undefined, runReuse: false,
-    files: mapFiles(ctx.files), changedFiles: [], maxCodeLines: max_code_lines ?? null, maxTestLines: max_test_lines ?? null,
+    files: mapFiles(filteredFiles), changedFiles: [], maxCodeLines: max_code_lines ?? null, maxTestLines: max_test_lines ?? null,
     maxAdapterLines: max_adapter_lines ?? null, adapterFiles,
     testPatterns: test_patterns, genDir: ctx.config.project.gen_dir, minCloneNodes: min_clone_nodes ?? null,
     nearCloneThreshold: near_clone_pct !== undefined ? near_clone_pct / 100 : null,

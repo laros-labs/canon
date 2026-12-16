@@ -1,5 +1,6 @@
 import type { AssumeDecl } from '../ast.ts';
 import type { Span } from '../diagnostics.ts';
+import { compareCodePoints } from '../tokens.ts';
 import type { AreaEnv, ProgramEnv } from '../env.ts';
 import { defaultPlaceholderValue, enumerateFiniteValues } from '../eval/enumerate.ts';
 import { evalIrExpr, evalPureExpr } from '../eval/ir-exec.ts';
@@ -46,6 +47,7 @@ export function getAreaAssumes(irArea: IrArea, area: AreaEnv, program: ProgramEn
       });
     }
   }
+  entries.sort((a, b) => compareCodePoints(a.name, b.name));
   loweredAssumeCache.set(area, entries);
   return entries;
 }
@@ -70,7 +72,7 @@ export function collectForeignAtomAreas(area: AreaEnv): readonly string[] {
   for (const te of area.importedTypes.values()) collectAtomAreasFromType(te.semType, area.areaName, out);
   for (const te of area.types.values()) collectAtomAreasFromType(te.semType, area.areaName, out);
   for (const sf of area.stateFields.values()) collectAtomAreasFromType(sf.type, area.areaName, out);
-  return [...out];
+  return [...out].sort(compareCodePoints);
 }
 
 function collectRelevantAssumeSuites(

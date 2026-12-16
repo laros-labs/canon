@@ -2,6 +2,7 @@ import type { Decl, IdentNode } from '../ast.ts';
 import type { Diagnostic, Span } from '../diagnostics.ts';
 import {
   addDiag,
+  fileForSpan,
   type AreaEnv,
   type ConstructorEntry,
   type PartitionArmInfo,
@@ -36,7 +37,7 @@ export function populateEnumSkeleton(
       addDiag(
         diags,
         'E202',
-        area.file,
+        fileForSpan(area, v.span),
         v.span,
         `Duplicate enum variant "${v.name}" in enum "${decl.name.name}".`,
         { area: area.areaName },
@@ -80,7 +81,7 @@ export function populateEnumSkeleton(
         addDiag(
           diags,
           'E222',
-          area.file,
+          fileForSpan(area, m.span),
           m.span,
           `Unknown enum member "${m.name}" in subset "${subName.name}" of enum "${decl.name.name}".`,
           { area: area.areaName },
@@ -91,7 +92,7 @@ export function populateEnumSkeleton(
         addDiag(
           diags,
           'E222',
-          area.file,
+          fileForSpan(area, m.span),
           m.span,
           `Duplicate member "${m.name}" in subset "${subName.name}".`,
           { area: area.areaName },
@@ -104,7 +105,7 @@ export function populateEnumSkeleton(
       addDiag(
         diags,
         'E222',
-        area.file,
+        fileForSpan(area, span),
         span,
         `Subset "${subName.name}" cannot be empty.`,
         { area: area.areaName },
@@ -144,7 +145,7 @@ export function populateEnumSkeleton(
         addDiag(
           diags,
           'E202',
-          area.file,
+          fileForSpan(area, sub.name.span),
           sub.name.span,
           `Duplicate partition "${sub.name.name}" on enum "${decl.name.name}".`,
           { area: area.areaName },
@@ -165,7 +166,7 @@ export function populateEnumSkeleton(
             addDiag(
               diags,
               'E207',
-              area.file,
+              fileForSpan(area, arm.span),
               arm.span,
               `Partition "${sub.name.name}" overlaps on member "${m}" (already in "${prevArm}").`,
               { area: area.areaName },
@@ -180,7 +181,7 @@ export function populateEnumSkeleton(
         addDiag(
           diags,
           'E206',
-          area.file,
+          fileForSpan(area, sub.span),
           sub.span,
           `Partition "${sub.name.name}" of enum "${decl.name.name}" omits member(s): ${missing.join(', ')}.`,
           { area: area.areaName },

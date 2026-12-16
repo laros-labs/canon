@@ -36,14 +36,25 @@ export function emitAppCodecDecls(
   oracleTsNameByKey: ReadonlyMap<string, string>,
   meta: AppCodecMeta,
   localAreaName: string,
+  options?: {
+    readonly skipDecodeResultTypes?: boolean;
+    readonly localTypesOnly?: boolean;
+    readonly shouldEmitType?: (td: OrderedTypeEntry) => boolean;
+  },
 ): AppCodecOutput {
   const publicLines: string[] = [];
   const blocks: NamedHelperBlock[] = [];
-  publicLines.push('export interface DecodeError { readonly path: string; readonly message: string; }');
-  publicLines.push('export type DecodeResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly errors: readonly DecodeError[] };');
-  publicLines.push('');
+  if (options?.skipDecodeResultTypes !== true) {
+    publicLines.push('export interface DecodeError { readonly path: string; readonly message: string; }');
+    publicLines.push('export type DecodeResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly errors: readonly DecodeError[] };');
+    publicLines.push('');
+  }
 
   for (const td of orderedTypes) {
+    const emitThis = options?.shouldEmitType !== undefined
+      ? options.shouldEmitType(td)
+      : (options?.localTypesOnly === true ? td.areaName === localAreaName : true);
+    if (!emitThis) continue;
     const opts = codecForTypeEntry(td.areaName, td.origName, meta);
     const wName = td.tsName;
     const oName = oracleTsNameByKey.get(typeKey(td.areaName, td.origName)) ?? wName;

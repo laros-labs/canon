@@ -11,6 +11,7 @@ SpecFile        ::= VersionHeader AreaHeader UseDecl* Decl*
 VersionHeader   ::= "canon" "0" "." ("5" | "6" | "7" | "8")
 
 AreaHeader      ::= "area" Ident AreaClause*
+                  | "fragment" "area" Ident                      (* companion fragment file; no header clauses *)
 AreaClause      ::= "owns" "code" StringLit ("," StringLit)*
                   | "owns" "enum" Ident ("," Ident)*
                   | "guarded" StringLit ("," StringLit)*

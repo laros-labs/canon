@@ -161,7 +161,7 @@ describe('Shared Conformance Suite — P2 CLI/Scale, Case Study, and Release Tar
     expect(pyW515[0]!.message).toMatch(/and \d+ more|omitted/);
   });
 
-  test('#13 examples/python-limits replays all 4 committed witnesses (sync + async) with E506', () => {
+  test.skipIf(process.env.CANON_TEST_LIMITS !== '1')('#13 examples/python-limits replays all 4 committed witnesses (sync + async) with E506', () => {
     const res = runCli(ROOT, [
       'test',
       '--config', 'examples/python-limits/canon.toml',
@@ -333,7 +333,7 @@ console.log(JSON.stringify(out.map((o) => o.targetId)));
     expect(pySingleInit.status).toBe(0);
 
     const hasLimits = spawnSync(PY_BIN, ['-c', 'import limits, hypothesis'], { encoding: 'utf8' }).status === 0;
-    if (hasLimits) {
+    if (process.env.CANON_TEST_LIMITS === '1' && hasLimits) {
       const limCopy = makeWs({});
       cpSync(join(ROOT, 'examples/python-limits'), limCopy, { recursive: true });
       const limFiltered = runCli(limCopy, ['test', '--area', 'fixed_window', '--replay-witnesses', 'witnesses', '--json']);

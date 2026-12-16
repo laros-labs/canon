@@ -1,6 +1,6 @@
 import type { Expr, GridDecl, RuleDecl } from '../ast.ts';
 import { makeDiagnostic, type Diagnostic } from '../diagnostics.ts';
-import { lookupCallable, type AreaEnv, type ProgramEnv } from '../env.ts';
+import { fileForSpan, lookupCallable, type AreaEnv, type ProgramEnv } from '../env.ts';
 import { evalPureExpr, matchPattern } from '../evaluator.ts';
 import { unwrapType, type SemType } from '../types.ts';
 import type { WildcardAbsorption } from './types.ts';
@@ -72,7 +72,7 @@ function checkGridWildcardAbsorption(
       diffDiags.push(
         makeDiagnostic(
           'W307',
-          headArea.file,
+          fileForSpan(headArea, decl.span),
           decl.span,
           `Wildcard pattern "_" in grid "${decl.name.name}" absorbed newly added enum variant(s) ${absorbed.join(', ')} of "${pt.name}".`,
           { severity: 'warning', area: areaName },
@@ -132,7 +132,7 @@ function checkRuleWildcardAbsorption(
       diffDiags.push(
         makeDiagnostic(
           'W307',
-          headArea.file,
+          fileForSpan(headArea, m.span),
           m.span,
           `Wildcard pattern in match inside "${decl.name.name}" absorbed newly added enum variant(s) ${absorbed.join(', ')} of "${pt.name}".`,
           { severity: 'warning', area: areaName },
@@ -180,7 +180,7 @@ function checkRuleWildcardAbsorption(
         diffDiags.push(
           makeDiagnostic(
             'W307',
-            headArea.file,
+            fileForSpan(headArea, otherwiseSpan),
             otherwiseSpan,
             `"otherwise" fallback in rule "${decl.name.name}" absorbed newly added enum variant(s) ${absorbed.join(', ')} of "${pt.name}".`,
             { severity: 'warning', area: areaName },

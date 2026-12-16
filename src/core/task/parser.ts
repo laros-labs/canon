@@ -15,6 +15,7 @@ import {
   type TaskExpectDiffBlock,
   type TaskMode,
   type TaskParseResult,
+  type TaskPhase,
   type TaskScopeBlock,
   type TaskVerifyBlock,
 } from './types.ts';
@@ -74,6 +75,9 @@ export function parseTaskContract(source: string, file = '.canon/task.canon'): T
   const seenKeys = new Set<string>();
   let base = 'origin/main';
   let baseSpan: Span | undefined;
+  let phase: TaskPhase | undefined;
+  let phaseSpan: Span | undefined;
+  let blindSpecReads: boolean | undefined;
   let decision: string | undefined;
   let decisionSpan: Span | undefined;
   let scope: TaskScopeBlock = { allowSpecExplicit: false, allowSpec: [], allowCode: [] };
@@ -96,6 +100,25 @@ export function parseTaskContract(source: string, file = '.canon/task.canon'): T
         base = valTok.value ?? '';
         baseSpan = valTok.span;
         if (base.trim().length === 0) c.err(valTok.span, 'Task "base" git ref cannot be empty.');
+      }
+    } else if (keyTok.text === 'phase') {
+      c.expectText(':');
+      const pTok = c.expectWord('task phase (spec | code)');
+      if (pTok !== null) {
+        phaseSpan = pTok.span;
+        if (pTok.text === 'spec' || pTok.text === 'code') {
+          phase = pTok.text;
+        } else {
+          c.err(pTok.span, `Invalid task phase "${pTok.text}"; expected "spec" or "code".`);
+        }
+      }
+    } else if (keyTok.text === 'blind_spec_reads') {
+      c.expectText(':');
+      const bTok = c.expectWord('boolean (true | false)');
+      if (bTok !== null) {
+        if (bTok.text === 'true') blindSpecReads = true;
+        else if (bTok.text === 'false') blindSpecReads = false;
+        else c.err(bTok.span, `Invalid blind_spec_reads "${bTok.text}"; expected true or false.`);
       }
     } else if (keyTok.text === 'decision') {
       c.expectText(':');
@@ -130,6 +153,12 @@ export function parseTaskContract(source: string, file = '.canon/task.canon'): T
     (taskDeclKw ?? canonKw ?? c.peek()).span.start,
     (bodyClose ?? c.peek()).span.end,
   );
+  if (phase !== undefined && mode !== 'feature') {
+    c.err(phaseSpan ?? taskSpan, `Task "phase: ${phase}" is only valid in "task feature" contracts.`);
+  }
+  if (blindSpecReads === true && phase === undefined) {
+    c.err(phaseSpan ?? taskSpan, 'Task "blind_spec_reads: true" requires "phase: spec" (two-phase feature task).');
+  }
   if (mode === 'bugfix' && repro.length === 0) {
     c.err(reproSpan ?? taskSpan, 'Task mode "bugfix" requires a "repro" block with at least one example.');
   }
@@ -146,6 +175,9 @@ export function parseTaskContract(source: string, file = '.canon/task.canon'): T
   const ast: TaskContractFile = {
     version: { major, minor, span: verSpan },
     mode,
+    ...(phase !== undefined ? { phase } : {}),
+    ...(phaseSpan !== undefined ? { phaseSpan } : {}),
+    ...(blindSpecReads !== undefined ? { blindSpecReads } : {}),
     title,
     base,
     ...(baseSpan !== undefined ? { baseSpan } : {}),

@@ -19,6 +19,9 @@ area canon_typescript
   binds fn live_target_rough_edge_case(c: TargetRoughEdgeCase) -> Bool = "../../tests/dogfood-adapters/targets-engine-binds.ts"::liveTargetRoughEdgeCase
   binds fn live_adapter_hygiene(over_limit: Bool, clones_src: Bool) -> AdapterHygieneVerdict = "../../tests/dogfood-adapters/v087-targets-binds.ts"::liveAdapterHygiene
   binds fn live_ts_app_runtime_edge(c: TsAppRuntimeEdgeCase) -> TsAppRuntimeEdgeVerdict = "../../tests/dogfood-adapters/v087-app-edge-binds.ts"::liveTsAppRuntimeEdge
+  binds fn live_ts_app_hygiene_exempt(is_gen_suffix: Bool, in_codegen_dir: Bool) -> Bool = "../../tests/dogfood-adapters/v088-ts-app-binds.ts"::liveTsAppHygieneExempt
+  binds fn live_ts_app_row_eligible(uses_state_field: Bool, uses_table_scan: Bool, uses_choose: Bool, uses_state_reader: Bool, hops_foreign_entity: Bool) -> Bool = "../../tests/dogfood-adapters/v088-ts-app-binds.ts"::liveTsAppRowEligible
+  binds fn live_ts_app_codegen_check_exit(missing_files: Bool, stale_files: Bool) -> Int = "../../tests/dogfood-adapters/v088-ts-app-binds.ts"::liveTsAppCodegenCheckExit
   binds adapter target_analyzer = "../../tests/dogfood-adapters/targets-adapter.ts"::targetAnalyzerAdapter
 
 use canon_targets::{ BoundaryDiagnostic, ConcurrencyPoolState, ConcurrencyPoolVerdict, ImportKind, SchemaCheckResult, concurrency_pool_policy, effective_fc_seed, import_boundary_verdict }
