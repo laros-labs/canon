@@ -21,6 +21,8 @@ jobs:
       version: ${{ steps.plan.outputs.version }}
       tag: ${{ steps.plan.outputs.tag }}
       release_sha: ${{ steps.plan.outputs.release_sha }}
+      is_prerelease: ${{ steps.plan.outputs.is_prerelease }}
+      npm_tag: ${{ steps.plan.outputs.npm_tag }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -36,9 +38,17 @@ jobs:
           HEAD_SHA=$(git rev-parse HEAD)
           PKG_VER=$(node -p "require('./package.json').version")
           TAG="v${PKG_VER}"
+          IS_PRERELEASE=false
+          NPM_TAG="latest"
+          if [[ "${PKG_VER}" == *-* ]]; then
+            IS_PRERELEASE=true
+            NPM_TAG="next"
+          fi
           echo "version=${PKG_VER}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "release_sha=${HEAD_SHA}" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=${IS_PRERELEASE}" >> "$GITHUB_OUTPUT"
+          echo "npm_tag=${NPM_TAG}" >> "$GITHUB_OUTPUT"
 
           if [[ "${GITHUB_REF}" == refs/tags/v* ]] && [[ "${GITHUB_REF_NAME}" != "${TAG}" ]]; then
             echo "Tag ${GITHUB_REF_NAME} does not match package.json version ${TAG}" >&2
@@ -71,7 +81,7 @@ jobs:
           fi
 
           echo "should_release=${SHOULD_RELEASE}" >> "$GITHUB_OUTPUT"
-          echo "Release plan for ${TAG} @ ${HEAD_SHA}: gh=${GH_PUBLISHED}, npm=${NPM_PUBLISHED}, should_release=${SHOULD_RELEASE}"
+          echo "Release plan for ${TAG} @ ${HEAD_SHA}: gh=${GH_PUBLISHED}, npm=${NPM_PUBLISHED}, should_release=${SHOULD_RELEASE}, prerelease=${IS_PRERELEASE}, npm_tag=${NPM_TAG}"
 
   verify:
     needs: prepare
@@ -228,10 +238,14 @@ jobs:
         run: |
           TAG="${{ needs.prepare.outputs.tag }}"
           RELEASE_SHA="${{ needs.prepare.outputs.release_sha }}"
+          PRERELEASE_FLAG=""
+          if [[ "${{ needs.prepare.outputs.is_prerelease }}" == "true" ]]; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
           if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             gh release upload "${TAG}" release-assets/* --repo "${GITHUB_REPOSITORY}" --clobber
           else
-            gh release create "${TAG}" release-assets/* --repo "${GITHUB_REPOSITORY}" --target "${RELEASE_SHA}" --generate-notes --title "${TAG}"
+            gh release create "${TAG}" release-assets/* --repo "${GITHUB_REPOSITORY}" --target "${RELEASE_SHA}" --generate-notes --title "${TAG}" ${PRERELEASE_FLAG}
           fi
 
   npm-publish:
@@ -254,9 +268,10 @@ jobs:
       - name: Publish to npm via OIDC Trusted Publishing
         run: |
           PKG_VER="${{ needs.prepare.outputs.version }}"
+          NPM_TAG="${{ needs.prepare.outputs.npm_tag }}"
           if npm view "@laros/canon@${PKG_VER}" version >/dev/null 2>&1; then
             echo "@laros/canon@${PKG_VER} is already published on npm; skipping."
             exit 0
           fi
           npm install -g npm@latest
-          npm publish --provenance --access public
+          npm publish --provenance --access public --tag "${NPM_TAG}"
