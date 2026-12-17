@@ -24,7 +24,7 @@ export function pickLabel(primary: (string | null), fallback: string): string {
 }
 
 function fn_match_mode_nested(v_m: _O_Mode, v_bonus: bigint): bigint {
-  return v_bonus + (() => { switch (v_m) {   case "mode_fast": return 3n;   case "mode_safe": return 2n;   case "mode_off": return 1n; } throw new Error('Non-exhaustive match in oracle'); })();
+  return v_bonus + (() => { switch (v_m as string) {   case "mode_fast": return 3n;   case "mode_safe": return 2n;   case "mode_off": return 1n; } throw new Error('Non-exhaustive match in oracle'); })();
 }
 
 

@@ -36,6 +36,6 @@ export function supportedHeader(keyword: string, major: string, minor: string): 
 }
 
 function fn_owns_specificity_score(v_literal_len: bigint, v_kind: _O_OwnsPatternKind): bigint {
-  return v_literal_len * 4n + (() => { switch (v_kind) {   case "exact_file_pat": return 2n;   case "glob_pat": return 1n;   case "dir_prefix_pat": return 0n; } throw new Error('Non-exhaustive match in oracle'); })();
+  return v_literal_len * 4n + (() => { switch (v_kind as string) {   case "exact_file_pat": return 2n;   case "glob_pat": return 1n;   case "dir_prefix_pat": return 0n; } throw new Error('Non-exhaustive match in oracle'); })();
 }
 

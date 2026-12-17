@@ -138,7 +138,7 @@ export function compilePatternCheck(
     }
     case 'variant': {
       if (pat.targetKind === 'enum') {
-        return { cond: `${scrExpr} === ${JSON.stringify(pat.variantName)}`, bindings: [] };
+        return { cond: `(${scrExpr} as string) === ${JSON.stringify(pat.variantName)}`, bindings: [] };
       }
       if (pat.targetKind === 'union') {
         const unionTs =

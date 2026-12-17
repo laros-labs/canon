@@ -72,7 +72,16 @@ export function compileRuleLines(r: RuleToEmit, baseCtx: CompileContext): string
       curCtx = nextCtx;
     }
     if (cur.kind === 'match' && retRfCheck === null) {
-      lines.push(...compileMatchStatements(cur, curCtx, compileIrExpr, '  ', (rhs, armCtx) => emitReturnExpr(compileIrExpr(rhs, armCtx), '')));
+      lines.push(
+        ...compileMatchStatements(
+          cur,
+          curCtx,
+          compileIrExpr,
+          '  ',
+          (rhs, armCtx) => emitReturnExpr(compileIrExpr(rhs, armCtx), ''),
+          true,
+        ),
+      );
     } else {
       lines.push(emitReturnExpr(compileIrExpr(cur, curCtx), '  '));
     }

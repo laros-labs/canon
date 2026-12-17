@@ -82,6 +82,7 @@ export function compileMatchStatements(
   compileExpr: CompileExprFn,
   pad: string,
   onArmExpr: (armExpr: IrExpr, armCtx: CompileContext, armPad: string) => string,
+  topLevel = false,
 ): readonly string[] {
   const sw = extractSwitchableMatch(expr.arms);
   const canReuseIdent = expr.scrutinee.kind === 'local' || expr.scrutinee.kind === 'self';
@@ -93,7 +94,19 @@ export function compileMatchStatements(
     ? scrVar
     : compileExpr(expr.scrutinee, ctx, sw === null && isUnionScr ? PREC_POSTFIX : PREC_LOWEST);
   if (sw !== null) {
-    const out: string[] = [`${pad}switch (${scrCode}) {`];
+    const scrKind = unwrapType(expr.scrutinee.type).kind;
+    const needsWiden = !topLevel || scrKind === 'subset';
+    const widenType =
+      needsWiden && (scrKind === 'enum' || scrKind === 'lattice' || scrKind === 'subset')
+        ? 'string'
+        : needsWiden && scrKind === 'bool'
+          ? 'boolean'
+          : null;
+    const swExpr =
+      widenType !== null
+        ? (simpleLocal ? `${scrCode} as ${widenType}` : `(${scrCode}) as ${widenType}`)
+        : scrCode;
+    const out: string[] = [`${pad}switch (${swExpr}) {`];
     for (const c of sw.cases) {
       const labels = c.labels.map((lb) => `case ${lb}:`).join(' ');
       out.push(`${pad}  ${labels} ${onArmExpr(c.expr, ctx, '')}`);

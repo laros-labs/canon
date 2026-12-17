@@ -495,4 +495,96 @@ exports = "pub_only"
     const letCode = compileRuleLines({ irRule: rLet, fnName: 'fn_r_let', exportedName: null }, ctx).join('\n');
     expect(letCode).not.toContain('const v_x = v_x + 1n;');
   });
+
+  test('regression: narrowed enum, bool, and subset matches avoid TS2678 and TS2367 under tsc --strict', async () => {
+    const spec = `canon 0.8
+
+area narrowed_match
+
+enum Standing = st_withdrawn | st_active | st_retired
+subset LiveStanding = st_active
+
+pub rule is_usable(flag: Bool, standing: Standing) -> Bool
+  because "Ternary else-branch match on already-checked enum variant must widen switch scrutinee."
+  = if flag or standing == st_withdrawn then false else match standing {
+      | st_withdrawn => false
+      | st_active    => true
+      | st_retired   => false
+    }
+
+pub rule bool_narrowed(other: Bool, flag: Bool) -> Int
+  because "Narrowed boolean switch widens scrutinee to boolean."
+  = if other or flag then 1 else match flag {
+      | true  => 10
+      | false => 2
+    }
+
+pub rule mixed_narrowed(flag: Bool, standing: Standing) -> Int
+  because "Narrowed non-switchable match with subset and variant arms widens equality."
+  = if flag or standing == st_withdrawn then 0 else match standing {
+      | in LiveStanding => 1
+      | st_withdrawn    => -1
+      | st_retired      => 2
+    }
+
+pub rule subset_switch(st: LiveStanding) -> Int
+  because "Subset scrutinee even at top-level widens switch to string."
+  = match st {
+      | st_active => 42
+    }
+`;
+    const ws = makeWs('narrowed-match', {
+      'canon.toml': `[project]
+spec_version = "0.8"
+specs_dir = "specs"
+target = "typescript"
+
+[codec]
+field_case = "camel"
+
+[codegen.ts_app]
+out_dir = "src/gen"
+runtime = "shared"
+split = ["types", "rules"]
+file_suffix = ".canon.ts"
+function_case = "camel"
+exports = "pub_only"
+`,
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: {
+          target: 'ES2022',
+          module: 'ESNext',
+          moduleResolution: 'bundler',
+          strict: true,
+          noEmit: true,
+          noUncheckedIndexedAccess: true,
+          allowImportingTsExtensions: true,
+          noUnusedLocals: true,
+          noUnusedParameters: true,
+          erasableSyntaxOnly: true,
+          verbatimModuleSyntax: true,
+          skipLibCheck: true,
+        },
+        include: ['src/**/*'],
+      }),
+      'specs/narrowed_match.canon': spec,
+    });
+
+    const gen = spawnSync('bun', [BIN, 'codegen', '--target', 'ts-app'], { cwd: ws, encoding: 'utf8' });
+    expect({ status: gen.status, err: gen.stderr }).toEqual({ status: 0, err: '' });
+    const tsc = spawnSync(process.execPath, [TSC_BIN, '--project', join(ws, 'tsconfig.json')], { cwd: ws, encoding: 'utf8' });
+    expect({ status: tsc.status, out: tsc.stdout, err: tsc.stderr }).toEqual({ status: 0, out: '', err: '' });
+
+    const rulesMod = await import(join(ws, 'src/gen/narrowed_match.rules.canon.ts'));
+    expect(rulesMod.isUsable(false, 'st_withdrawn')).toBe(false);
+    expect(rulesMod.isUsable(false, 'st_active')).toBe(true);
+    expect(rulesMod.isUsable(false, 'st_retired')).toBe(false);
+    expect(rulesMod.isUsable(true, 'st_active')).toBe(false);
+    expect(rulesMod.boolNarrowed(false, true)).toBe(1);
+    expect(rulesMod.boolNarrowed(false, false)).toBe(2);
+    expect(rulesMod.mixedNarrowed(false, 'st_withdrawn')).toBe(0);
+    expect(rulesMod.mixedNarrowed(false, 'st_active')).toBe(1);
+    expect(rulesMod.mixedNarrowed(false, 'st_retired')).toBe(2);
+    expect(rulesMod.subsetSwitch('st_active')).toBe(42);
+  });
 });
