@@ -1,0 +1,73 @@
+canon 0.8
+
+fragment area canon_typescript
+
+pub grid boundary_rule_applies(in_folders: Bool, in_except: Bool) -> Bool
+  because "A folder-scoped boundary rule applies only when the file matches folders and does not match except."
+{
+  | in_folders | in_except | => applies |
+  | true       | false     | => true    |
+  | true       | true      | => false   |
+  | false      | _         | => false   |
+}
+
+pub grid require_owned_verdict(in_governed: Bool, is_test_or_gen: Bool, has_owner: Bool) -> Bool
+  because "Flag E519 when a non-test, non-generated source file inside a require_owned root is not claimed by any area."
+{
+  | in_governed | is_test_or_gen | has_owner | => fail_e519 |
+  | true        | false          | false     | => true      |
+  | false       | _              | _         | => false     |
+  | true        | true           | _         | => false     |
+  | true        | false          | true      | => false     |
+}
+
+pub grid relative_ext_verdict(in_rule: Bool, is_relative: Bool, has_allowed_ext: Bool) -> Bool
+  because "Flag E520 when a relative import inside a require_extensions scope omits one of the configured extensions."
+{
+  | in_rule | is_relative | has_allowed_ext | => fail_e520 |
+  | true    | true        | false           | => true      |
+  | false   | _           | _               | => false     |
+  | true    | false       | _               | => false     |
+  | true    | true        | true            | => false     |
+}
+
+pub grid test_location_verdict(strict_enabled: Bool, is_test_file_or_import: Bool, in_test_patterns: Bool) -> Bool
+  because "Flag E521 when test_location_strict is enabled and a test file or test-framework import sits outside test_patterns."
+{
+  | strict_enabled | is_test_file_or_import | in_test_patterns | => fail_e521 |
+  | true           | true                   | false            | => true      |
+  | false          | _                      | _                | => false     |
+  | true           | false                  | _                | => false     |
+  | true           | true                   | true             | => false     |
+}
+
+pub grid forbid_import_verdict(in_rule: Bool, matches_forbidden: Bool) -> Bool
+  because "Flag E522 when a file inside a forbid_imports scope imports a disallowed target path or package."
+{
+  | in_rule | matches_forbidden | => fail_e522 |
+  | true    | true              | => true      |
+  | false   | _                 | => false     |
+  | true    | false             | => false     |
+}
+
+example "v0.8.9 extended boundary rules hold"
+  because "All five extended boundary grids enforce folder/except scoping, unclaimed files, extensions, test placement, and forbidden imports."
+{
+  expect boundary_rule_applies(true, false)
+  expect not boundary_rule_applies(true, true)
+  expect not boundary_rule_applies(false, false)
+  expect require_owned_verdict(true, false, false)
+  expect not require_owned_verdict(true, true, false)
+  expect not require_owned_verdict(true, false, true)
+  expect not require_owned_verdict(false, false, false)
+  expect relative_ext_verdict(true, true, false)
+  expect not relative_ext_verdict(true, true, true)
+  expect not relative_ext_verdict(true, false, false)
+  expect not relative_ext_verdict(false, true, false)
+  expect test_location_verdict(true, true, false)
+  expect not test_location_verdict(true, true, true)
+  expect not test_location_verdict(false, true, false)
+  expect forbid_import_verdict(true, true)
+  expect not forbid_import_verdict(true, false)
+  expect not forbid_import_verdict(false, true)
+}

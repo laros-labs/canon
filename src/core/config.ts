@@ -16,12 +16,15 @@ import {
   type CodegenConfig,
 } from './config-codegen.ts';
 import {
+  DEFAULT_BOUNDARIES_CONFIG,
+  parseBoundariesConfig,
+  type BoundariesConfig,
+} from './config-boundaries.ts';
+import {
   asStringArray,
   asTable,
   assertKnownKeys,
-  parseRuleArray,
   readTomlScalar,
-  validateBarrelFilename,
 } from './config-sections.ts';
 import {
   CanonConfigError,
@@ -30,6 +33,7 @@ import {
 } from './toml.ts';
 
 export { CanonConfigError } from './toml.ts';
+export * from './config-boundaries.ts';
 export * from './config-codec.ts';
 
 export interface ProjectConfig {
@@ -60,24 +64,6 @@ export interface VerificationConfig {
   readonly fc_max_steps: number;
   readonly max_parallel_slots: number;
   readonly adapters: Readonly<Record<string, AdapterVerificationConfig>>;
-}
-
-export interface OnlyInBoundaryRule {
-  readonly packages: readonly string[];
-  readonly folders: readonly string[];
-}
-
-export interface BannedCallRule {
-  readonly folders: readonly string[];
-  readonly patterns: readonly string[];
-}
-
-export interface BoundariesConfig {
-  readonly siblings_isolated: readonly string[];
-  readonly only_in: readonly OnlyInBoundaryRule[];
-  readonly banned_calls: readonly BannedCallRule[];
-  readonly no_cycles?: boolean;
-  readonly barrel?: string;
 }
 
 export interface HygieneConfig {
@@ -157,12 +143,7 @@ export const DEFAULT_CANON_CONFIG: CanonConfig = {
     max_parallel_slots: 2,
     adapters: {},
   },
-  boundaries: {
-    siblings_isolated: [],
-    only_in: [],
-    banned_calls: [],
-    no_cycles: false,
-  },
+  boundaries: DEFAULT_BOUNDARIES_CONFIG,
   hygiene: {
     test_patterns: ['tests/', '*.test.ts', '*.spec.ts', '.test.', '.spec.', '__tests__/'],
     scan_secrets: false,
@@ -182,9 +163,6 @@ const ALLOWED_ROOT_KEYS = new Set(['project', 'targets', 'codec', 'codegen', 'co
 const ALLOWED_PROJECT_KEYS = new Set(['spec_version', 'specs_dir', 'gen_dir', 'target', 'targets', 'locales']);
 const ALLOWED_VERIFICATION_KEYS = new Set(['default_bound', 'alloy_steps', 'alloy_int_bitwidth', 'alloy_jar', 'alloy_solver', 'z3_timeout_ms', 'fc_runs', 'fc_seed', 'fc_max_steps', 'max_parallel_slots', 'adapters']);
 const ALLOWED_ADAPTER_KEYS = new Set(['fc_runs', 'fc_seed', 'fc_max_steps', 'concurrency_trials']);
-const ALLOWED_BOUNDARIES_KEYS = new Set(['siblings_isolated', 'only_in', 'banned_calls', 'no_cycles', 'barrel']);
-const ALLOWED_ONLY_IN_KEYS = new Set(['packages', 'folders']);
-const ALLOWED_BANNED_CALLS_KEYS = new Set(['folders', 'patterns']);
 const ALLOWED_HYGIENE_KEYS = new Set([
   'max_code_lines', 'max_test_lines', 'max_spec_lines', 'max_adapter_lines',
   'test_patterns', 'scan_secrets', 'min_clone_nodes', 'min_canon_clone_nodes',
@@ -273,22 +251,7 @@ export function parseCanonConfig(source: string): CanonConfig {
     adapters,
   };
 
-  const bndT = asTable(raw.boundaries, 'boundaries');
-  assertKnownKeys(bndT, ALLOWED_BOUNDARIES_KEYS, 'boundaries');
-  const barrel = validateBarrelFilename(bndT.barrel);
-  const boundaries: BoundariesConfig = {
-    siblings_isolated: asStringArray(bndT.siblings_isolated, 'boundaries.siblings_isolated', []),
-    only_in: parseRuleArray(bndT.only_in, 'boundaries.only_in', ALLOWED_ONLY_IN_KEYS, (ruleT, p) => ({
-      packages: asStringArray(ruleT.packages, `${p}.packages`, []),
-      folders: asStringArray(ruleT.folders, `${p}.folders`, []),
-    })),
-    banned_calls: parseRuleArray(bndT.banned_calls, 'boundaries.banned_calls', ALLOWED_BANNED_CALLS_KEYS, (ruleT, p) => ({
-      folders: asStringArray(ruleT.folders, `${p}.folders`, []),
-      patterns: asStringArray(ruleT.patterns, `${p}.patterns`, []),
-    })),
-    no_cycles: readTomlScalar(bndT.no_cycles, 'boundaries.no_cycles', 'boolean', false),
-    ...(barrel !== undefined ? { barrel } : {}),
-  };
+  const boundaries = parseBoundariesConfig(raw.boundaries);
 
   const hygT = asTable(raw.hygiene, 'hygiene');
   assertKnownKeys(hygT, ALLOWED_HYGIENE_KEYS, 'hygiene');

@@ -3,6 +3,21 @@
 import { _toSafeNum } from "../_runtime.canon.ts";
 import type { CodecDir, EqualityStrategy, GridLoweringMode, ImportPathMode, InternalExportAction, OutRootMode, RuntimeShakeMode, UnusedPubMode, UnusedPubVerdict } from "./canon_typescript.types.canon.ts";
 
+export function boundaryRuleApplies(in_folders: boolean, in_except: boolean): boolean {
+  return in_folders && !in_except;
+}
+export function forbidImportVerdict(in_rule: boolean, matches_forbidden: boolean): boolean {
+  return in_rule && matches_forbidden;
+}
+export function relativeExtVerdict(in_rule: boolean, is_relative: boolean, has_allowed_ext: boolean): boolean {
+  return in_rule && is_relative && !has_allowed_ext;
+}
+export function requireOwnedVerdict(in_governed: boolean, is_test_or_gen: boolean, has_owner: boolean): boolean {
+  return in_governed && !is_test_or_gen && !has_owner;
+}
+export function testLocationVerdict(strict_enabled: boolean, is_test_file_or_import: boolean, in_test_patterns: boolean): boolean {
+  return strict_enabled && is_test_file_or_import && !in_test_patterns;
+}
 export function tsAppCodegenCheckExit(missing_files: boolean, stale_files: boolean): number { return _toSafeNum(fn_ts_app_codegen_check_exit(missing_files, stale_files)); }
 export function tsAppEqualityStrategy(left_primitive: boolean, right_primitive: boolean, boxed_option: boolean): EqualityStrategy {
   if (left_primitive) {

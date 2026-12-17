@@ -5,6 +5,7 @@ import {
   checkProgram,
   collectCitedDecisions,
   formatDiagnosticsJson,
+  hasConfiguredBoundaries,
   parse,
   resolveWorkspaceTargets,
   type CanonConfig,
@@ -61,11 +62,7 @@ export function needsTargetBoundaryCheck(program: ProgramEnv, config: CanonConfi
   return (
     hasTargetBindingsOrOwnership(program) ||
     Object.keys(config.code_areas).length > 0 ||
-    config.boundaries.siblings_isolated.length > 0 ||
-    config.boundaries.only_in.length > 0 ||
-    config.boundaries.banned_calls.length > 0 ||
-    config.boundaries.no_cycles === true ||
-    config.boundaries.barrel !== undefined
+    hasConfiguredBoundaries(config.boundaries)
   );
 }
 

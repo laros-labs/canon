@@ -10,6 +10,7 @@ import {
   toPosixPath,
 } from '../../core/paths.ts';
 import type { SourceFileInput, TargetAnalysisContext } from '../../core/target.ts';
+import { boundaryRuleApplies } from './canon_typescript.rules.canon.ts';
 import {
   addDiagWithDedup,
   resolveImportCandidates,
@@ -76,8 +77,12 @@ export function buildOwnedFolders(ctx: TargetAnalysisContext): OwnedFoldersInfo 
     }
   };
 
+  const sharedSet = new Set(ctx.config.boundaries.shared_areas ?? []);
   for (const area of ctx.program.areaOrder) {
     const allowed = new Set<string>([area.areaName]);
+    if (!sharedSet.has(area.areaName)) {
+      for (const shared of sharedSet) allowed.add(shared);
+    }
     if (area.importsOnly !== null) {
       for (const target of area.importsOnly) allowed.add(target);
     }
@@ -105,7 +110,7 @@ export function buildOwnedFolders(ctx: TargetAnalysisContext): OwnedFoldersInfo 
   return { entries, prefixesByArea, allowedImportsByArea };
 }
 
-function findOwningArea(filePath: string, entries: readonly OwnedFolderEntry[]): string | undefined {
+export function findOwningArea(filePath: string, entries: readonly OwnedFolderEntry[]): string | undefined {
   const clean = toPosixPath(filePath);
   for (const entry of entries) {
     if (entry.prefix === '' || matchesOwnedPathPattern(clean, entry.prefix)) {
@@ -221,9 +226,11 @@ export function checkImportBoundaries(
         rule.packages.some((pkg) => matchesPackagePattern(specifier, pkg)),
       );
       if (matchingOnlyInRules.length > 0) {
-        const allowed = matchingOnlyInRules.some((rule) =>
-          rule.folders.some((folder) => matchesOwnedPathPattern(normPath, folder)),
-        );
+        const allowed = matchingOnlyInRules.some((rule) => {
+          const inFolders = rule.folders.some((folder) => matchesOwnedPathPattern(normPath, folder));
+          const inExcept = (rule.except ?? []).some((pat) => matchesOwnedPathPattern(normPath, pat));
+          return boundaryRuleApplies(inFolders, inExcept);
+        });
         if (!allowed) {
           const allFolders = [...new Set(matchingOnlyInRules.flatMap((r) => r.folders))];
           addDiagWithDedup(

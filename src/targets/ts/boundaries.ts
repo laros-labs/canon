@@ -2,6 +2,7 @@ import type { Diagnostic } from '../../core/diagnostics.ts';
 import { clauseMatchesTarget, type TargetAnalysisContext } from '../../core/target.ts';
 import { checkBannedCalls } from './banned-calls.ts';
 import { checkBindsFnsAndAdapters } from './binds-fn-check.ts';
+import { checkExtendedBoundaries } from './boundary-rules.ts';
 import { checkOwnedEnumBranching } from './enum-check.ts';
 import { buildOwnedFolders, checkImportBoundaries } from './import-boundaries.ts';
 import { checkImportCyclesAndBarrels } from './import-cycles.ts';
@@ -20,6 +21,7 @@ export function analyzeTsBoundaries(ctx: TargetAnalysisContext): readonly Diagno
   const ownedFolders = buildOwnedFolders(ctx);
 
   checkImportBoundaries(ctx, ws, ownedFolders, seen, diags);
+  checkExtendedBoundaries({ ctx, ws, ownedFolders, seen, diags });
   diags.push(...checkImportCyclesAndBarrels(ctx, ws));
   checkBannedCalls(ctx, ws, seen, diags);
   if (ctx.program.areaOrder.some((a) => a.ownsEnums.size > 0)) {

@@ -336,6 +336,8 @@ export function computeTargetBoundariesCacheKey(
   }
   if (tsCfgPaths.length === 0) tsCfgPaths.push('tsconfig.json');
   const sortedFiles = [...files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  const lockPath = join(workspaceRoot, GENERATED_LOCK_REL_PATH);
+  const lockText = existsSync(lockPath) ? `1:${readOptionalText(lockPath)}` : '0';
   const parts = [
     VERSION,
     targetId.trim().toLowerCase(),
@@ -345,7 +347,9 @@ export function computeTargetBoundariesCacheKey(
       targets: config.targets,
       codec: config.codec,
       gen_dir: config.project.gen_dir,
+      test_patterns: config.hygiene.test_patterns,
     }),
+    lockText,
     readOptionalText(join(workspaceRoot, 'package.json')),
     ...[...new Set(tsCfgPaths)].sort().map((p) => `${p}:${readOptionalText(resolve(workspaceRoot, p))}`),
     serializeSpecBoundarySurface(program, config),

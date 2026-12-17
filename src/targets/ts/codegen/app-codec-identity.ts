@@ -22,7 +22,7 @@ function classifyCodecProps(
     const k = `ra:${dir}:${typeKey(t.area, t.name)}`;
     if (seen.has(k)) return { isBrandedHandle: false, requiresSorting: false, representationMatches: true };
     seen.add(k);
-    const baseOpts = codecForType(t, meta, opts);
+    const baseOpts = codecForType(t, meta);
     const mergedOpts = opts.option !== undefined ? { ...baseOpts, option: opts.option } : baseOpts;
     return {
       isBrandedHandle: false,

@@ -23,7 +23,7 @@ jobs:
       - run: bun audit
       - run: bun run typecheck
       - run: bun run build
-      - run: bun test --timeout 30000
+      - run: bun test --parallel --timeout 30000
       - run: node dist/cli/bin.js check
       - run: node dist/cli/bin.js codegen --target ts-app --check
       - run: node dist/cli/bin.js fmt --check && node dist/cli/bin.js fmt --check examples/payments.canon examples/routing.canon

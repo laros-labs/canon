@@ -72,7 +72,7 @@
     "build:aot": "bun scripts/build-aot.mjs",
     "prepack": "bun run build",
     "typecheck": "bun check -p tsconfig.json && bun check -p tsconfig.cli.json",
-    "test": "bun test",
+    "test": "bun test --parallel",
     "canon": "bun src/cli/bin.ts"
   },
   "dependencies": {

@@ -1,7 +1,8 @@
 import ts from 'typescript';
 import type { Diagnostic } from '../../core/diagnostics.ts';
-import { matchesFolderPrefix } from '../../core/paths.ts';
+import { matchesOwnedPathPattern } from '../../core/paths.ts';
 import type { TargetAnalysisContext } from '../../core/target.ts';
+import { boundaryRuleApplies } from './canon_typescript.rules.canon.ts';
 import {
   addDiagWithDedup,
   spanFromTsNode,
@@ -128,7 +129,10 @@ function predeclareHoistedBindings(statements: readonly ts.Statement[], scope: L
         scope.declared.add(nb.name.text);
       } else if (nb !== undefined && ts.isNamedImports(nb)) {
         for (const spec of nb.elements) {
-          if (!spec.isTypeOnly) scope.declared.add(spec.name.text);
+          if (!spec.isTypeOnly) {
+            const origName = (spec.propertyName ?? spec.name).text;
+            scope.aliases.set(spec.name.text, origName);
+          }
         }
       }
     } else if (ts.isImportEqualsDeclaration(stmt) && !stmt.isTypeOnly) {
@@ -189,7 +193,16 @@ function checkBannedCallsInFile(
   };
 
   const visit = (node: ts.Node, scope: LexicalScope): void => {
-    if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
+    if (ts.isNewExpression(node)) {
+      const chain = resolveExpressionChain(node.expression, scope);
+      if (chain !== null) {
+        emitBanned('call', chain, node.expression);
+        emitBanned('constructor call', `new ${chain}`, node);
+        if ((node.arguments?.length ?? 0) === 0) {
+          emitBanned('constructor call', `new ${chain}()`, node);
+        }
+      }
+    } else if (ts.isCallExpression(node)) {
       const chain = resolveExpressionChain(node.expression, scope);
       if (chain !== null) emitBanned('call', chain, node.expression);
     } else if (
@@ -277,9 +290,11 @@ export function checkBannedCalls(
   if (ctx.config.boundaries.banned_calls.length === 0) return;
 
   for (const [normPath, sf] of ws.sourceFiles.entries()) {
-    const activeCallRules = ctx.config.boundaries.banned_calls.filter((r) =>
-      r.folders.some((folder) => matchesFolderPrefix(normPath, folder)),
-    );
+    const activeCallRules = ctx.config.boundaries.banned_calls.filter((r) => {
+      const inFolders = r.folders.some((folder) => matchesOwnedPathPattern(normPath, folder));
+      const inExcept = (r.except ?? []).some((pat) => matchesOwnedPathPattern(normPath, pat));
+      return boundaryRuleApplies(inFolders, inExcept);
+    });
     if (activeCallRules.length === 0) continue;
 
     const bannedSet = new Set<string>();
