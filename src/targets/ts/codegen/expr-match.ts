@@ -1,7 +1,7 @@
 import type { IrExpr, IrMatchArm, IrPat } from '../../../core/ir/types.ts';
 import { unwrapType } from '../../../core/types.ts';
 import { cloneCompileCtx, hasIdentUsage, nextTmp, type CompileContext } from './context.ts';
-import { PREC_ATOM, PREC_LOWEST, type CompileExprFn } from './expr-binary.ts';
+import { PREC_ATOM, PREC_LOWEST, PREC_POSTFIX, type CompileExprFn } from './expr-binary.ts';
 import { resolveTypeNameTS, vName } from './names.ts';
 import { compilePatternCheck } from './patterns.ts';
 
@@ -88,7 +88,10 @@ export function compileMatchStatements(
   const scrCandidate = canReuseIdent ? compileExpr(expr.scrutinee, ctx, PREC_ATOM) : '';
   const simpleLocal = canReuseIdent && (sw !== null || !expr.arms.some((a) => patBindsVar(a.pattern, scrCandidate)));
   const scrVar = simpleLocal ? scrCandidate : nextTmp(ctx, '_m');
-  const scrCode = simpleLocal ? scrVar : compileExpr(expr.scrutinee, ctx, PREC_LOWEST);
+  const isUnionScr = unwrapType(expr.scrutinee.type).kind === 'union';
+  const scrCode = simpleLocal
+    ? scrVar
+    : compileExpr(expr.scrutinee, ctx, sw === null && isUnionScr ? PREC_POSTFIX : PREC_LOWEST);
   if (sw !== null) {
     const out: string[] = [`${pad}switch (${scrCode}) {`];
     for (const c of sw.cases) {
@@ -139,10 +142,6 @@ export function compileMatchStatements(
   if (!hasIdentUsage(bodyStr, scrVar)) {
     return [`${pad}void (${scrCode});`, ...branchLines];
   }
-  const isUnion = unwrapType(expr.scrutinee.type).kind === 'union';
-  const wrapAs = isUnion && (expr.scrutinee.kind === 'if' || expr.scrutinee.kind === 'binary' || expr.scrutinee.kind === 'let');
-  const scrRhs = isUnion
-    ? `${wrapAs ? `(${scrCode})` : scrCode} as ${resolveTypeNameTS(expr.scrutinee.type, ctx)}`
-    : scrCode;
+  const scrRhs = isUnionScr ? `${scrCode} as ${resolveTypeNameTS(expr.scrutinee.type, ctx)}` : scrCode;
   return [`${pad}const ${scrVar} = ${scrRhs};`, ...branchLines];
 }
