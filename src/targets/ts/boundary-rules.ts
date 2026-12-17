@@ -149,14 +149,14 @@ export function checkExtendedBoundaries({
       }
 
       if (activeForbidRules.length > 0) {
-        const resolvedRel = ws.resolveModule(normPath, specifier);
+        const resolvedRel = ws.resolveModule(normPath, cleanSpec);
         const fallbackRel =
           resolvedRel === null && isRelative
             ? toPosixPath(posix.join(posix.dirname(normPath), cleanSpec))
             : null;
         const targetPath = resolvedRel ?? fallbackRel;
         for (const rule of activeForbidRules) {
-          const pkgHit = rule.packages.some((pkg) => matchesPackagePattern(specifier, pkg));
+          const pkgHit = rule.packages.some((pkg) => matchesPackagePattern(cleanSpec, pkg));
           const targetHit = targetPath !== null && rule.targets.some((t) => matchesOwnedPathPattern(targetPath, t));
           if (forbidImportVerdict(true, pkgHit || targetHit)) {
             addDiagWithDedup(

@@ -6,7 +6,7 @@ import {
   readTomlScalar,
   validateBarrelFilename,
 } from './config-sections.ts';
-import type { TomlValue } from './toml.ts';
+import { CanonConfigError, type TomlValue } from './toml.ts';
 
 export interface OnlyInBoundaryRule {
   readonly packages: readonly string[];
@@ -95,41 +95,60 @@ const ALLOWED_REQUIRE_EXT_KEYS = new Set(['folders', 'extensions', 'except']);
 const ALLOWED_FORBID_IMPORTS_KEYS = new Set(['folders', 'targets', 'packages', 'except']);
 
 /** Parses and validates the `[boundaries]` section of `canon.toml`. */
+function asNonEmptyStringArray(raw: TomlValue | undefined, path: string, def: string[]): readonly string[] {
+  const arr = asStringArray(raw, path, def);
+  for (let i = 0; i < arr.length; i++) {
+    if (arr[i]!.trim() === '') {
+      throw new CanonConfigError(`${path}[${i}] must not be empty`);
+    }
+  }
+  return arr;
+}
+
 export function parseBoundariesConfig(rawBoundaries: TomlValue | undefined): BoundariesConfig {
   const bndT = asTable(rawBoundaries, 'boundaries');
   assertKnownKeys(bndT, ALLOWED_BOUNDARIES_KEYS, 'boundaries');
   const barrel = validateBarrelFilename(bndT.barrel);
   return {
-    siblings_isolated: asStringArray(bndT.siblings_isolated, 'boundaries.siblings_isolated', []),
+    siblings_isolated: asNonEmptyStringArray(bndT.siblings_isolated, 'boundaries.siblings_isolated', []),
     only_in: parseRuleArray(bndT.only_in, 'boundaries.only_in', ALLOWED_ONLY_IN_KEYS, (ruleT, p) => {
-      const except = ruleT.except !== undefined ? asStringArray(ruleT.except, `${p}.except`, []) : undefined;
+      const except = ruleT.except !== undefined ? asNonEmptyStringArray(ruleT.except, `${p}.except`, []) : undefined;
       return {
-        packages: asStringArray(ruleT.packages, `${p}.packages`, []),
-        folders: asStringArray(ruleT.folders, `${p}.folders`, []),
+        packages: asNonEmptyStringArray(ruleT.packages, `${p}.packages`, []),
+        folders: asNonEmptyStringArray(ruleT.folders, `${p}.folders`, []),
         ...(except !== undefined ? { except } : {}),
       };
     }),
     banned_calls: parseRuleArray(bndT.banned_calls, 'boundaries.banned_calls', ALLOWED_BANNED_CALLS_KEYS, (ruleT, p) => {
-      const except = ruleT.except !== undefined ? asStringArray(ruleT.except, `${p}.except`, []) : undefined;
+      const except = ruleT.except !== undefined ? asNonEmptyStringArray(ruleT.except, `${p}.except`, []) : undefined;
       return {
-        folders: asStringArray(ruleT.folders, `${p}.folders`, []),
-        patterns: asStringArray(ruleT.patterns, `${p}.patterns`, []),
+        folders: asNonEmptyStringArray(ruleT.folders, `${p}.folders`, []),
+        patterns: asNonEmptyStringArray(ruleT.patterns, `${p}.patterns`, []),
         ...(except !== undefined ? { except } : {}),
       };
     }),
-    shared_areas: asStringArray(bndT.shared_areas, 'boundaries.shared_areas', []),
-    require_owned: asStringArray(bndT.require_owned, 'boundaries.require_owned', []),
-    require_extensions: parseRuleArray(bndT.require_extensions, 'boundaries.require_extensions', ALLOWED_REQUIRE_EXT_KEYS, (ruleT, p) => ({
-      folders: asStringArray(ruleT.folders, `${p}.folders`, []),
-      extensions: ruleT.extensions !== undefined ? asStringArray(ruleT.extensions, `${p}.extensions`, []) : [...DEFAULT_REQUIRE_EXTENSIONS],
-      except: ruleT.except !== undefined ? asStringArray(ruleT.except, `${p}.except`, []) : [...DEFAULT_EXTENSION_EXCEPT],
-    })),
+    shared_areas: asNonEmptyStringArray(bndT.shared_areas, 'boundaries.shared_areas', []),
+    require_owned: asNonEmptyStringArray(bndT.require_owned, 'boundaries.require_owned', []),
+    require_extensions: parseRuleArray(bndT.require_extensions, 'boundaries.require_extensions', ALLOWED_REQUIRE_EXT_KEYS, (ruleT, p) => {
+      const extensions =
+        ruleT.extensions !== undefined
+          ? asNonEmptyStringArray(ruleT.extensions, `${p}.extensions`, [])
+          : [...DEFAULT_REQUIRE_EXTENSIONS];
+      if (extensions.length === 0) {
+        throw new CanonConfigError(`${p}.extensions must not be empty`);
+      }
+      return {
+        folders: asNonEmptyStringArray(ruleT.folders, `${p}.folders`, []),
+        extensions,
+        except: ruleT.except !== undefined ? asNonEmptyStringArray(ruleT.except, `${p}.except`, []) : [...DEFAULT_EXTENSION_EXCEPT],
+      };
+    }),
     test_location_strict: readTomlScalar(bndT.test_location_strict, 'boundaries.test_location_strict', 'boolean', false),
     forbid_imports: parseRuleArray(bndT.forbid_imports, 'boundaries.forbid_imports', ALLOWED_FORBID_IMPORTS_KEYS, (ruleT, p) => ({
-      folders: asStringArray(ruleT.folders, `${p}.folders`, []),
-      targets: asStringArray(ruleT.targets, `${p}.targets`, []),
-      packages: asStringArray(ruleT.packages, `${p}.packages`, []),
-      except: asStringArray(ruleT.except, `${p}.except`, []),
+      folders: asNonEmptyStringArray(ruleT.folders, `${p}.folders`, []),
+      targets: asNonEmptyStringArray(ruleT.targets, `${p}.targets`, []),
+      packages: asNonEmptyStringArray(ruleT.packages, `${p}.packages`, []),
+      except: asNonEmptyStringArray(ruleT.except, `${p}.except`, []),
     })),
     no_cycles: readTomlScalar(bndT.no_cycles, 'boundaries.no_cycles', 'boolean', false),
     ...(barrel !== undefined ? { barrel } : {}),

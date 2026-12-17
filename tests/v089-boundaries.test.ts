@@ -3,6 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { afterAll, describe, expect, test } from 'bun:test';
+import { computeTargetBoundariesCacheKey } from '../src/cli/check-cache.ts';
+import { CanonConfigError, parseCanonConfig } from '../src/core/index.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const BIN = join(ROOT, 'src/cli/bin.ts');
@@ -245,5 +247,115 @@ pub rule check_ok() -> Bool because "Stateless pure area with no owns code." = t
     const out = runCheckJson(ws);
     expect(out.status).toBe(1);
     expect(out.diagnostics.filter((d) => d.code === 'E521').map((d) => d.file)).toEqual(['src/stray.test.ts']);
+  });
+
+  test('regression: banned_calls catches new globalThis/window, default imports, and namespace calls/destructuring', () => {
+    const ws = makeWs('banned-imports-global', {
+      'canon.toml': `[project]
+spec_version = "0.8"
+specs_dir = "specs"
+target = "typescript"
+
+[boundaries]
+banned_calls = [
+  { folders = ["src/core/"], patterns = ["new Date()", "createTokenJudge", "defaultBanned"] },
+]
+`,
+      'tsconfig.json': JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true } }),
+      'specs/core.canon': `canon 0.8
+area core
+  owns code "src/core/"
+pub rule check_ok() -> Bool because "Core area." = true
+`,
+      'src/core/judge.ts': `export function createTokenJudge() { return 1; }\nexport default function defaultBanned() { return 2; }\n`,
+      'src/core/hit.ts': `import defaultBanned from './judge.ts';
+import * as ns from './judge.ts';
+const { createTokenJudge: aliasFn } = ns;
+const nsAlias = ns;
+export function run() {
+  const a = new globalThis.Date();
+  const b = new window.Date();
+  return [a, b, defaultBanned(), ns.createTokenJudge(), ns['createTokenJudge'](), aliasFn(), nsAlias.createTokenJudge()];
+}
+`,
+      'src/core/clean.ts': `import * as ns from './judge.ts';
+export function shadowed() {
+  const ns = { createTokenJudge: () => 42 };
+  return ns.createTokenJudge();
+}
+`,
+    });
+
+    const out = runCheckJson(ws);
+    expect(out.status).toBe(1);
+    const e513 = out.diagnostics.filter((d) => d.code === 'E513');
+    expect(e513.every((d) => d.file === 'src/core/hit.ts')).toBe(true);
+    expect(e513.length).toBeGreaterThanOrEqual(7);
+  });
+
+  test('regression: forbid_imports strips ?query / #hash suffixes via cleanSpec', () => {
+    const ws = makeWs('forbid-query', {
+      'canon.toml': `[project]
+spec_version = "0.8"
+specs_dir = "specs"
+target = "typescript"
+
+[boundaries]
+forbid_imports = [
+  { folders = ["src/core/"], targets = ["src/secret/"], packages = ["forbidden-pkg"] },
+]
+`,
+      'tsconfig.json': JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true } }),
+      'specs/core.canon': `canon 0.8
+area core
+  owns code "src/core/"
+pub rule check_ok() -> Bool because "Core area." = true
+`,
+      'specs/secret.canon': `canon 0.8
+area secret
+  owns code "src/secret/"
+pub rule check_ok() -> Bool because "Secret area." = true
+`,
+      'src/secret/data.txt': `hidden\n`,
+      'src/core/use.ts': `import rawData from '../secret/data.txt?raw';
+import pkgVal from 'forbidden-pkg/sub?inline';
+export const out = [rawData, pkgVal];
+`,
+    });
+
+    const out = runCheckJson(ws);
+    expect(out.status).toBe(1);
+    const e522 = out.diagnostics.filter((d) => d.code === 'E522');
+    expect(e522).toHaveLength(2);
+    expect(e522.every((d) => d.file === 'src/core/use.ts')).toBe(true);
+  });
+
+  test('regression: boundaries cache key includes codegen and parser rejects empty boundary entries', () => {
+    const cfgA = parseCanonConfig(`[project]
+spec_version = "0.8"
+specs_dir = "specs"
+[codegen.ts_app]
+out_dir = "src/gen-a"
+`);
+    const cfgB = parseCanonConfig(`[project]
+spec_version = "0.8"
+specs_dir = "specs"
+[codegen.ts_app]
+out_dir = "src/gen-b"
+`);
+    const emptyProg = { areaOrder: [] } as never;
+    const keyA = computeTargetBoundariesCacheKey('typescript', cfgA, '/tmp/ws', [], emptyProg);
+    const keyB = computeTargetBoundariesCacheKey('typescript', cfgB, '/tmp/ws', [], emptyProg);
+    expect(keyA).not.toBe(keyB);
+
+    expect(() =>
+      parseCanonConfig(`[project]\nspec_version = "0.8"\n[boundaries]\nshared_areas = [""]\n`),
+    ).toThrow(CanonConfigError);
+    expect(() =>
+      parseCanonConfig(`[project]\nspec_version = "0.8"\n[boundaries]\nforbid_imports = [{ folders = ["  "], targets = ["src/a/"] }]\n`),
+    ).toThrow(CanonConfigError);
+    expect(() =>
+      parseCanonConfig(`[project]\nspec_version = "0.8"\n[boundaries]\nrequire_extensions = [{ folders = ["src/"], extensions = [] }]\n`),
+    ).toThrow(CanonConfigError);
   });
 });

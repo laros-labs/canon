@@ -15,6 +15,7 @@ interface LexicalScope {
   readonly isFunctionScope: boolean;
   readonly declared: Set<string>;
   readonly aliases: Map<string, string>;
+  readonly namespaces: Set<string>;
 }
 
 const createScope = (parent: LexicalScope | null, isFunctionScope: boolean): LexicalScope => ({
@@ -22,6 +23,7 @@ const createScope = (parent: LexicalScope | null, isFunctionScope: boolean): Lex
   isFunctionScope,
   declared: new Set(),
   aliases: new Map(),
+  namespaces: new Set(),
 });
 
 function lookupScopeIdent(name: string, scope: LexicalScope): { found: boolean; alias?: string } {
@@ -31,6 +33,14 @@ function lookupScopeIdent(name: string, scope: LexicalScope): { found: boolean; 
     if (cur.declared.has(name)) return { found: true };
   }
   return { found: false };
+}
+
+function isNamespaceIdent(name: string, scope: LexicalScope): boolean {
+  for (let cur: LexicalScope | null = scope; cur !== null; cur = cur.parent) {
+    if (cur.namespaces.has(name)) return true;
+    if (cur.aliases.has(name) || cur.declared.has(name)) return false;
+  }
+  return false;
 }
 
 function getStringLiteralText(node: ts.Node): string | null {
@@ -44,19 +54,24 @@ function resolveExpressionChain(expr: ts.Expression, scope: LexicalScope): strin
     return info.found ? (info.alias ?? null) : cur.text;
   }
   if (ts.isPropertyAccessExpression(cur)) {
+    const base = unwrapTsExpr(cur.expression);
+    if (ts.isIdentifier(base) && isNamespaceIdent(base.text, scope)) return cur.name.text;
     const left = resolveExpressionChain(cur.expression, scope);
     return left !== null ? `${left}.${cur.name.text}` : null;
   }
   if (ts.isElementAccessExpression(cur)) {
     const prop = getStringLiteralText(unwrapTsExpr(cur.argumentExpression));
-    const left = prop !== null ? resolveExpressionChain(cur.expression, scope) : null;
-    return left !== null && prop !== null ? `${left}.${prop}` : null;
+    if (prop === null) return null;
+    const base = unwrapTsExpr(cur.expression);
+    if (ts.isIdentifier(base) && isNamespaceIdent(base.text, scope)) return prop;
+    const left = resolveExpressionChain(cur.expression, scope);
+    return left !== null ? `${left}.${prop}` : null;
   }
   return null;
 }
 
 function matchBannedChain(chain: string, bannedSet: ReadonlySet<string>): string | null {
-  for (const c of [chain, chain.replace(/^(?:globalThis|window)\./, '')]) {
+  for (const c of [chain, chain.replace(/^(new\s+)?(?:globalThis|window)\./, '$1')]) {
     if (bannedSet.has(c)) return c;
     const stripped = c.replace(/\.(?:bind|call|apply)$/, '');
     if (stripped !== c && bannedSet.has(stripped)) return stripped;
@@ -81,8 +96,14 @@ function bindPattern(
 ): void {
   if (ts.isIdentifier(name)) {
     targetScope.declared.add(name.text);
-    if (initChain !== null) targetScope.aliases.set(name.text, initChain);
-    else targetScope.aliases.delete(name.text);
+    if (initChain === '') {
+      targetScope.namespaces.add(name.text);
+      targetScope.aliases.delete(name.text);
+    } else {
+      targetScope.namespaces.delete(name.text);
+      if (initChain !== null) targetScope.aliases.set(name.text, initChain);
+      else targetScope.aliases.delete(name.text);
+    }
     return;
   }
   if (ts.isObjectBindingPattern(name)) {
@@ -99,7 +120,7 @@ function bindPattern(
                 ? getStringLiteralText(unwrapTsExpr(elem.propertyName.expression))
                 : getStringLiteralText(elem.propertyName);
         if (propName !== null) {
-          propChain = `${initChain}.${propName}`;
+          propChain = initChain === '' ? propName : `${initChain}.${propName}`;
           onBannedChain?.(propChain, elem);
         }
       }
@@ -122,21 +143,33 @@ function predeclareHoistedBindings(statements: readonly ts.Statement[], scope: L
     ) {
       scope.declared.add(stmt.name.text);
       scope.aliases.delete(stmt.name.text);
+      scope.namespaces.delete(stmt.name.text);
     } else if (ts.isImportDeclaration(stmt) && stmt.importClause !== undefined && !stmt.importClause.isTypeOnly) {
-      if (stmt.importClause.name !== undefined) scope.declared.add(stmt.importClause.name.text);
+      if (stmt.importClause.name !== undefined) {
+        const defName = stmt.importClause.name.text;
+        scope.declared.add(defName);
+        scope.aliases.set(defName, defName);
+        scope.namespaces.delete(defName);
+      }
       const nb = stmt.importClause.namedBindings;
       if (nb !== undefined && ts.isNamespaceImport(nb)) {
         scope.declared.add(nb.name.text);
+        scope.aliases.delete(nb.name.text);
+        scope.namespaces.add(nb.name.text);
       } else if (nb !== undefined && ts.isNamedImports(nb)) {
         for (const spec of nb.elements) {
           if (!spec.isTypeOnly) {
             const origName = (spec.propertyName ?? spec.name).text;
+            scope.declared.add(spec.name.text);
             scope.aliases.set(spec.name.text, origName);
+            scope.namespaces.delete(spec.name.text);
           }
         }
       }
     } else if (ts.isImportEqualsDeclaration(stmt) && !stmt.isTypeOnly) {
       scope.declared.add(stmt.name.text);
+      scope.aliases.delete(stmt.name.text);
+      scope.namespaces.delete(stmt.name.text);
     }
   }
 }
@@ -266,8 +299,13 @@ function checkBannedCallsInFile(
     if (ts.isVariableDeclarationList(node)) {
       const targetScope = getVarTargetScope(scope, node);
       for (const decl of node.declarations) {
+        const unwrapInit = decl.initializer !== undefined ? unwrapTsExpr(decl.initializer) : undefined;
         const initChain =
-          decl.initializer !== undefined ? resolveExpressionChain(decl.initializer, scope) : null;
+          unwrapInit !== undefined && ts.isIdentifier(unwrapInit) && isNamespaceIdent(unwrapInit.text, scope)
+            ? ''
+            : decl.initializer !== undefined
+              ? resolveExpressionChain(decl.initializer, scope)
+              : null;
         if (decl.initializer !== undefined) visit(decl.initializer, scope);
         bindPattern(decl.name, targetScope, initChain, (c, n) => emitBanned('reference', c, n));
       }

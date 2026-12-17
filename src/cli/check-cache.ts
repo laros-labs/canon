@@ -343,6 +343,7 @@ export function computeTargetBoundariesCacheKey(
     targetId.trim().toLowerCase(),
     JSON.stringify({
       boundaries: config.boundaries,
+      codegen: config.codegen,
       code_areas: config.code_areas,
       targets: config.targets,
       codec: config.codec,

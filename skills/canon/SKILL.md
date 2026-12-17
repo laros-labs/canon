@@ -5,7 +5,7 @@ description: |
   Use when authoring `.canon` files, implementing TypeScript or Python `SpecAdapter` bindings, running `canon check`/`test`, or working under `canon hook pre-tool`.
 license: MIT
 metadata:
-  version: "0.8.9-next1"
+  version: "0.8.9-next2"
 ---
 
 # Working with Canon (`@laros/canon`)
