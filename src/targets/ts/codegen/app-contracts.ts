@@ -167,6 +167,26 @@ export function buildCodecHelperBlocks(): readonly NamedHelperBlock[] {
         '}',
       ],
     },
+    {
+      name: '_runDecoder',
+      lines: [
+        'function _runDecoder<T>(dec: (raw: unknown, path: string, errs: DecodeError[]) => T, raw: unknown): DecodeResult<T> {',
+        '  const errors: DecodeError[] = [];',
+        "  const value = dec(raw, '', errors);",
+        '  return errors.length === 0 ? { ok: true, value } : { ok: false, errors };',
+        '}',
+      ],
+    },
+    {
+      name: '_runAsserter',
+      lines: [
+        'function _runAsserter<T>(label: string, decodeFn: (raw: unknown) => DecodeResult<T>, raw: unknown): T {',
+        '  const r = decodeFn(raw);',
+        "  if (!r.ok) throw new Error(`Invalid ${label}: ${r.errors.map((e) => (e.path ? e.path + ': ' : '') + e.message).join('; ')}`);",
+        '  return r.value;',
+        '}',
+      ],
+    },
   ];
 }
 

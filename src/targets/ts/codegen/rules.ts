@@ -1,9 +1,10 @@
-import type { IrOutcome } from '../../../core/ir/types.ts';
+import type { IrExpr, IrOutcome } from '../../../core/ir/types.ts';
 import type { SemType } from '../../../core/types.ts';
 import { cloneCompileCtx, formatAreaReaderCtxParam, hasIdentUsage, type CompileContext } from './context.ts';
 import { compileIrExpr } from './expr.ts';
+import { compileMatchStatements } from './expr-match.ts';
 import { callableKey, resolveTypeNameTS, vName, type RuleToEmit } from './names.ts';
-import { compilePatternCheck } from './patterns.ts';
+import { compilePatternCheck, joinPatternAnd } from './patterns.ts';
 import { compileRuntimeRefinementCheck } from './refinements.ts';
 
 /** Compiles a single lowered `IrRule` (rule or grid) into TypeScript lines. */
@@ -25,17 +26,57 @@ export function compileRuleLines(r: RuleToEmit, baseCtx: CompileContext): string
   lines.push(`function ${r.fnName}(${paramDecls.join(', ')}): ${retTs} {`);
 
   const retRfCheck = compileRuntimeRefinementCheck('_ret', ir.returnType, `return of ${ir.name}`, baseCtx);
-  const emitReturnExpr = (exprCode: string, pad: string): string =>
-    retRfCheck === null
-      ? `${pad}return ${exprCode};`
+  const emitReturnExpr = (exprCode: string, pad: string): string => {
+    const clean = retRfCheck === null && /^"(?:[^"\\]|\\.)*" as const$/.test(exprCode)
+      ? exprCode.slice(0, -' as const'.length)
+      : exprCode;
+    return retRfCheck === null
+      ? `${pad}return ${clean};`
       : `${pad}const _ret: ${retTs} = ${exprCode}; ${retRfCheck} return _ret;`;
+  };
   const emitOutcome = (outcome: IrOutcome, evalCtx: CompileContext, pad: string): string =>
     outcome.kind === 'hole'
       ? `${pad}throw new Error('Unresolved question hole ? in ${ir.sourceKind} "${ir.name}"');`
       : emitReturnExpr(compileIrExpr(outcome.expr, evalCtx), pad);
 
+  const emitExprReturnStmts = (expr: IrExpr, evalCtx: CompileContext): void => {
+    let cur: IrExpr = expr;
+    let curCtx = evalCtx;
+    const letLocals: { readonly vn: string; readonly afterIdx: number }[] = [];
+    while (cur.kind === 'paren' || cur.kind === 'labeled' || (cur.kind === 'let' && retRfCheck === null)) {
+      if (cur.kind === 'paren') { cur = cur.inner; continue; }
+      if (cur.kind === 'labeled') { cur = cur.expr; continue; }
+      const valCode = compileIrExpr(cur.value, curCtx);
+      const vn = vName(cur.name);
+      const rf =
+        cur.needsRefinement && cur.declaredType !== undefined
+          ? compileRuntimeRefinementCheck(vn, cur.declaredType, `let ${cur.name}`, curCtx)
+          : null;
+      const subVars = new Map(curCtx.vars);
+      subVars.set(cur.name, vn);
+      const subTypes = new Map(curCtx.varTypes);
+      subTypes.set(cur.name, cur.declaredType ?? cur.value.type);
+      const nextCtx = cloneCompileCtx(curCtx, { vars: subVars, varTypes: subTypes });
+      const typeAnn = rf !== null && cur.declaredType !== undefined ? `: ${resolveTypeNameTS(cur.declaredType, curCtx)}` : '';
+      lines.push(`  const ${vn}${typeAnn} = ${valCode};`);
+      if (rf !== null) lines.push(`  ${rf}`);
+      letLocals.push({ vn, afterIdx: lines.length });
+      cur = cur.body;
+      curCtx = nextCtx;
+    }
+    if (cur.kind === 'match' && retRfCheck === null) {
+      lines.push(...compileMatchStatements(cur, curCtx, compileIrExpr, '  ', (rhs, armCtx) => emitReturnExpr(compileIrExpr(rhs, armCtx), '')));
+    } else {
+      lines.push(emitReturnExpr(compileIrExpr(cur, curCtx), '  '));
+    }
+    for (let i = letLocals.length - 1; i >= 0; i--) {
+      const { vn, afterIdx } = letLocals[i]!;
+      if (!hasIdentUsage(lines.slice(afterIdx).join('\n'), vn)) lines.splice(afterIdx, 0, `  void ${vn};`);
+    }
+  };
+
   if (ir.body.kind === 'expr') {
-    lines.push(emitReturnExpr(compileIrExpr(ir.body.expr, rCtx), '  '));
+    emitExprReturnStmts(ir.body.expr, rCtx);
   } else {
     const kindLabel = ir.sourceKind === 'grid' ? 'Grid' : 'Rule';
     for (const sk of ir.body.skips) {
@@ -64,7 +105,7 @@ export function compileRuleLines(r: RuleToEmit, baseCtx: CompileContext): string
       } else if (br.condition !== undefined) {
         condParts.push(compileIrExpr(br.condition, rCtx));
       }
-      const guard = condParts.length === 0 ? 'true' : condParts.join(' && ');
+      const guard = joinPatternAnd(condParts);
       const bodyStmt = emitOutcome(br.outcome, branchCtx, '');
       const letStmts = pendingLets
         .filter((l) => hasIdentUsage(bodyStmt, l.bn))

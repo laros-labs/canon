@@ -15,8 +15,9 @@ export function compileCtorRef(expr: Extract<IrExpr, { kind: 'ctor_ref' }>): str
 export function compileCallIrExpr(
   expr: Extract<IrExpr, { kind: 'call' }>,
   ctx: CompileContext,
-  compileExpr: (e: IrExpr, c: CompileContext) => string,
-  compileBuiltin: (name: string, args: readonly IrExpr[], resultType: SemType, c: CompileContext) => string,
+  compileExpr: (e: IrExpr, c: CompileContext, p?: number) => string,
+  compileBuiltin: (name: string, args: readonly IrExpr[], resultType: SemType, c: CompileContext, p?: number) => string,
+  parentPrec = 0,
 ): string {
   const t = expr.target;
   switch (t.kind) {
@@ -28,19 +29,19 @@ export function compileCallIrExpr(
       const fnKey = callableKey(t.area ?? ctx.area.areaName, t.name);
       const fnName = ctx.ruleFnByKey.get(fnKey) ?? `fn_${sanitizeIdent(t.name)}`;
       const isReader = t.kind === 'query' ? true : (ctx.isReaderByKey.get(fnKey) ?? t.isStateReader);
-      const argCodes = expr.args.map((a) => compileExpr(a, ctx));
+      const argCodes = expr.args.map((a) => compileExpr(a, ctx, 0));
       const fullArgs = isReader ? [ctx.readerCallCtxExpr ?? ctx.ctxVar, ...argCodes] : argCodes;
       return `${fnName}(${fullArgs.join(', ')})`;
     }
     case 'union_variant': {
-      const argCodes = expr.args.map((a) => compileExpr(a, ctx));
+      const argCodes = expr.args.map((a) => compileExpr(a, ctx, 0));
       if (argCodes.length === 0) {
         return `{ kind: ${JSON.stringify(t.name)} as const }`;
       }
       return `{ kind: ${JSON.stringify(t.name)} as const, args: [${argCodes.join(', ')}] as const }`;
     }
     case 'builtin':
-      return compileBuiltin(t.name, expr.args, expr.type, ctx);
+      return compileBuiltin(t.name, expr.args, expr.type, ctx, parentPrec);
     case 'unresolved':
       return `(() => { throw new Error('Unresolved call ${t.name}'); })()`;
   }

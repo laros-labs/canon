@@ -2,9 +2,9 @@
 
 import { _fromSafeNum, _toSafeNum } from "./_runtime.canon.ts";
 
-export function effectiveFcSeed(cli_seed: (number | null), adapter_seed: (number | null), global_seed: (number | null)): number { return _toSafeNum(fn_effective_fc_seed(((_ow) => _ow === null || _ow === undefined ? null : ((_ov) => _fromSafeNum(_ov))(_ow))(cli_seed), ((_ow) => _ow === null || _ow === undefined ? null : ((_ov) => _fromSafeNum(_ov))(_ow))(adapter_seed), ((_ow) => _ow === null || _ow === undefined ? null : ((_ov) => _fromSafeNum(_ov))(_ow))(global_seed))); }
+export function effectiveFcSeed(cli_seed: (number | null), adapter_seed: (number | null), global_seed: (number | null)): number { return _toSafeNum(fn_effective_fc_seed(cli_seed === null ? null : _fromSafeNum(cli_seed), adapter_seed === null ? null : _fromSafeNum(adapter_seed), global_seed === null ? null : _fromSafeNum(global_seed))); }
 
-export function fn_effective_fc_seed(v_cli_seed: bigint | null, v_adapter_seed: bigint | null, v_global_seed: bigint | null): bigint {
-  return (((_o) => (_o !== null ? _o : (((_o) => (_o !== null ? _o : (((_o) => (_o !== null ? _o : 42n))(v_global_seed))))(v_adapter_seed))))(v_cli_seed));
+function fn_effective_fc_seed(v_cli_seed: bigint | null, v_adapter_seed: bigint | null, v_global_seed: bigint | null): bigint {
+  return v_cli_seed ?? (v_adapter_seed ?? (v_global_seed ?? 42n));
 }
 

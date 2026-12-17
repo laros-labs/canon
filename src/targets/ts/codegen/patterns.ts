@@ -15,6 +15,20 @@ export interface PatternMatchCode {
   readonly bindings: readonly PatternBinding[];
 }
 
+function wrapOrForAnd(cond: string): string {
+  return cond.includes(' || ') || cond.includes(' ? ') ? `(${cond})` : cond;
+}
+
+export function joinPatternAnd(conds: readonly string[]): string {
+  if (conds.length === 0) return 'true';
+  if (conds.length === 1) return conds[0]!;
+  return conds.map(wrapOrForAnd).join(' && ');
+}
+
+function isSimplePatExpr(expr: string): boolean {
+  return /^[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)*$/.test(expr);
+}
+
 /** Compiles a lowered `IrPat` into a boolean guard expression and binder extractions. */
 export function compilePatternCheck(
   pat: IrPat,
@@ -25,14 +39,16 @@ export function compilePatternCheck(
   switch (pat.kind) {
     case 'wildcard':
       return { cond: 'true', bindings: [] };
-    case 'bool':
-      return { cond: `(${scrExpr} === ${pat.value})`, bindings: [] };
+    case 'bool': {
+      const safeScr = isSimplePatExpr(scrExpr) ? scrExpr : `(${scrExpr})`;
+      return { cond: pat.value ? scrExpr : `!${safeScr}`, bindings: [] };
+    }
     case 'none':
       return {
         cond:
           u.kind === 'option' && needsBoxedOption(u.elem)
-            ? `(${scrExpr}.tag === 'none')`
-            : `(${scrExpr} === null)`,
+            ? `${scrExpr}.tag === 'none'`
+            : `${scrExpr} === null`,
         bindings: [],
       };
     case 'paren':
@@ -64,18 +80,30 @@ export function compilePatternCheck(
     case 'some': {
       if (u.kind === 'option' && needsBoxedOption(u.elem)) {
         const inner = compilePatternCheck(pat.inner, `${scrExpr}.value`, ctx);
-        return { cond: `(${scrExpr}.tag === 'some' && ${inner.cond})`, bindings: inner.bindings };
+        return {
+          cond: inner.cond === 'true' ? `${scrExpr}.tag === 'some'` : joinPatternAnd([`${scrExpr}.tag === 'some'`, inner.cond]),
+          bindings: inner.bindings,
+        };
       }
       const inner = compilePatternCheck(pat.inner, `${scrExpr}`, ctx);
-      return { cond: `(${scrExpr} !== null && ${inner.cond})`, bindings: inner.bindings };
+      return {
+        cond: inner.cond === 'true' ? `${scrExpr} !== null` : joinPatternAnd([`${scrExpr} !== null`, inner.cond]),
+        bindings: inner.bindings,
+      };
     }
     case 'ok': {
       const inner = compilePatternCheck(pat.inner, `${scrExpr}.value`, ctx);
-      return { cond: `(${scrExpr}.ok && ${inner.cond})`, bindings: inner.bindings };
+      return {
+        cond: inner.cond === 'true' ? `${scrExpr}.ok` : joinPatternAnd([`${scrExpr}.ok`, inner.cond]),
+        bindings: inner.bindings,
+      };
     }
     case 'err': {
       const inner = compilePatternCheck(pat.inner, `${scrExpr}.value`, ctx);
-      return { cond: `(!${scrExpr}.ok && ${inner.cond})`, bindings: inner.bindings };
+      return {
+        cond: inner.cond === 'true' ? `!${scrExpr}.ok` : joinPatternAnd([`!${scrExpr}.ok`, inner.cond]),
+        bindings: inner.bindings,
+      };
     }
     case 'tuple': {
       const bindings: PatternMatchCode['bindings'][number][] = [];
@@ -85,11 +113,11 @@ export function compilePatternCheck(
         if (sub.cond !== 'true') conds.push(sub.cond);
         bindings.push(...sub.bindings);
       });
-      return { cond: conds.length === 0 ? 'true' : `(${conds.join(' && ')})`, bindings };
+      return { cond: joinPatternAnd(conds), bindings };
     }
     case 'set': {
       if (pat.items.length === 0) {
-        return { cond: `(${scrExpr}.length === 0)`, bindings: [] };
+        return { cond: `${scrExpr}.length === 0`, bindings: [] };
       }
       const cmp = compareFnExprForType(pat.elemType, ctx);
       const members = pat.items.map((i) => `${JSON.stringify(i)} as const`);
@@ -106,14 +134,11 @@ export function compilePatternCheck(
         if (sub.cond !== 'true') conds.push(sub.cond);
         bindings.push(...sub.bindings);
       }
-      return {
-        cond: conds.length === 0 ? 'true' : `(${conds.join(' && ')})`,
-        bindings,
-      };
+      return { cond: joinPatternAnd(conds), bindings };
     }
     case 'variant': {
       if (pat.targetKind === 'enum') {
-        return { cond: `(${scrExpr} === ${JSON.stringify(pat.variantName)})`, bindings: [] };
+        return { cond: `${scrExpr} === ${JSON.stringify(pat.variantName)}`, bindings: [] };
       }
       if (pat.targetKind === 'union') {
         const unionTs =
@@ -130,11 +155,11 @@ export function compilePatternCheck(
           if (sub.cond !== 'true') conds.push(sub.cond);
           bindings.push(...sub.bindings);
         }
-        return { cond: `(${conds.join(' && ')})`, bindings };
+        return { cond: joinPatternAnd(conds), bindings };
       }
       if (pat.args.length === 0) {
         return {
-          cond: `(typeof ${scrExpr} === 'string' ? ${scrExpr} === ${JSON.stringify(pat.variantName)} : (${scrExpr} as { kind: string }).kind === ${JSON.stringify(pat.variantName)})`,
+          cond: `typeof ${scrExpr} === 'string' ? ${scrExpr} === ${JSON.stringify(pat.variantName)} : (${scrExpr} as { kind: string }).kind === ${JSON.stringify(pat.variantName)}`,
           bindings: [],
         };
       }
@@ -143,7 +168,7 @@ export function compilePatternCheck(
     case 'any_of': {
       const subResults = pat.items.map((item) => compilePatternCheck(item, scrExpr, ctx));
       const binderNames = subResults[0]?.bindings.map((b) => b.name) ?? [];
-      const cond = `(${subResults.map((r) => r.cond).join(' || ')})`;
+      const cond = subResults.map((r) => r.cond).join(' || ');
       if (binderNames.length === 0) {
         return { cond, bindings: [] };
       }

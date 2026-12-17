@@ -18,6 +18,14 @@ enum UnusedPubMode = unused_pub_off | unused_pub_warn | unused_pub_error
 
 enum UnusedPubVerdict = unused_pub_ok | unused_pub_w518 | unused_pub_e518
 
+pub enum CodecDir = codec_to | codec_from
+
+pub enum EqualityStrategy = eq_strict | eq_canon
+
+pub enum RuntimeShakeMode = shake_per_root | emit_full_runtime
+
+pub enum InternalExportAction = export_internal | keep_private | prune_internal
+
 pub grid ts_app_hygiene_exempt(is_gen_suffix: Bool, in_codegen_dir: Bool) -> Bool
   because "Generated *<file_suffix> (default *.gen.*) files and files inside configured [codegen.*] or project.gen_dir directories bypass W514 and W515 hygiene warnings."
 {
@@ -130,6 +138,56 @@ pub grid ts_app_unused_pub_policy(mode: UnusedPubMode, area_ignored: Bool, has_c
   | unused_pub_error | false        | false      | => unused_pub_e518 |
 }
 
+pub grid ts_app_identity_codec_policy(dir: CodecDir, is_branded_handle: Bool, requires_sorting: Bool, representation_matches: Bool) -> Bool
+  because "Codec conversion can be elided iff runtime representations match, except wire-to-oracle conversions still require casts on branded handles and canonical sorting on sets/maps."
+{
+  | dir        | is_branded_handle | requires_sorting | representation_matches | => elide |
+  | codec_to   | true              | _                | _                      | => false |
+  | codec_to   | false             | true             | _                      | => false |
+  | codec_to   | false             | false            | true                   | => true  |
+  | codec_to   | false             | false            | false                  | => false |
+  | codec_from | _                 | _                | true                   | => true  |
+  | codec_from | _                 | _                | false                  | => false |
+}
+
+pub grid ts_app_equality_strategy(left_primitive: Bool, right_primitive: Bool, boxed_option: Bool) -> EqualityStrategy
+  because "Emit strict JS === / !== only when both operands have primitive/enum/handle/unboxed-option types without boxed Option wrappers."
+{
+  | left_primitive | right_primitive | boxed_option | => strategy  |
+  | true           | true            | false        | => eq_strict |
+  | false          | _               | _            | => eq_canon  |
+  | true           | false           | _            | => eq_canon  |
+  | true           | true            | true         | => eq_canon  |
+}
+
+pub grid ts_app_runtime_shake_policy(is_partial_run: Bool) -> RuntimeShakeMode
+  because "Full-program ts-app codegen tree-shakes each _runtime module to helpers used in that runtime_root; partial explicit-file codegen preserves the full runtime."
+{
+  | is_partial_run | => mode              |
+  | true           | => emit_full_runtime |
+  | false          | => shake_per_root    |
+}
+
+pub grid ts_app_internal_export_policy(imported_by_other_file: Bool, used_locally: Bool) -> InternalExportAction
+  because "Internal codegen helpers (_O_*, fn_*, _toI_*, _fromI_*, _dec_*) are exported only when imported by another emitted file, kept unexported when used locally, and pruned otherwise."
+{
+  | imported_by_other_file | used_locally | => action          |
+  | true                   | _            | => export_internal |
+  | false                  | true         | => keep_private    |
+  | false                  | false        | => prune_internal  |
+}
+
+pub grid ts_app_inline_passthrough_policy(is_passthrough_call: Bool, imported_by_other_file: Bool, has_other_callers: Bool, has_param_collision: Bool) -> Bool
+  because "Inline fn_* into its public wrapper only when it is a conversion-free pass-through with no cross-file imports, no other callers (including recursion), and no parameter name collision."
+{
+  | is_passthrough_call | imported_by_other_file | has_other_callers | has_param_collision | => inline |
+  | true                | false                  | false             | false               | => true   |
+  | false               | _                      | _                 | _                   | => false  |
+  | true                | true                   | _                 | _                   | => false  |
+  | true                | false                  | true              | _                   | => false  |
+  | true                | false                  | false             | true                | => false  |
+}
+
 example "modular ts-app split, row eligibility, import routing, check exit, and hygiene exemptions hold"
   because "Stateless leaf areas emit only types (and rules if present) without empty action/query stubs, while generated dirs and *.gen.ts files are hygiene-exempt."
 {
@@ -180,6 +238,28 @@ example "modular ts-app split, row eligibility, import routing, check exit, and 
   expect ts_app_unused_pub_policy(unused_pub_warn, false, true) == unused_pub_ok
   expect ts_app_unused_pub_policy(unused_pub_warn, false, false) == unused_pub_w518
   expect ts_app_unused_pub_policy(unused_pub_error, false, false) == unused_pub_e518
+}
+
+example "ts-app quality policy rules hold"
+  because "Generated ts-app quality gates cover identity elision, primitive equality, runtime tree-shaking, internal export visibility, and pass-through inlining."
+{
+  expect ts_app_identity_codec_policy(codec_to, false, false, true)
+  expect not ts_app_identity_codec_policy(codec_to, true, false, true)
+  expect not ts_app_identity_codec_policy(codec_to, false, true, true)
+  expect ts_app_identity_codec_policy(codec_from, true, true, true)
+  expect not ts_app_identity_codec_policy(codec_from, false, false, false)
+  expect ts_app_equality_strategy(true, true, false) == eq_strict
+  expect ts_app_equality_strategy(true, false, false) == eq_canon
+  expect ts_app_equality_strategy(true, true, true) == eq_canon
+  expect ts_app_runtime_shake_policy(true) == emit_full_runtime
+  expect ts_app_runtime_shake_policy(false) == shake_per_root
+  expect ts_app_internal_export_policy(true, false) == export_internal
+  expect ts_app_internal_export_policy(false, true) == keep_private
+  expect ts_app_internal_export_policy(false, false) == prune_internal
+  expect ts_app_inline_passthrough_policy(true, false, false, false)
+  expect not ts_app_inline_passthrough_policy(true, true, false, false)
+  expect not ts_app_inline_passthrough_policy(true, false, true, false)
+  expect not ts_app_inline_passthrough_policy(true, false, false, true)
 }
 
 law live_ts_app_hygiene_matches_spec [pure]

@@ -3,13 +3,22 @@ import type { IrExpr } from '../../../core/ir/types.ts';
 import { unwrapType } from '../../../core/types.ts';
 import { compileCallIrExpr, compileCtorRef } from './calls.ts';
 import { cloneCompileCtx, compareFnExprForType, hasIdentUsage, nextTmp, type CompileContext } from './context.ts';
+import {
+  compileBinaryIrExpr,
+  PREC_LOWEST,
+  PREC_OR,
+  PREC_POSTFIX,
+  PREC_TERNARY,
+  PREC_UNARY,
+  wrapPrec,
+} from './expr-binary.ts';
 import { compileBuiltinCall } from './expr-builtins.ts';
+import { compileMatchStatements } from './expr-match.ts';
 import { resolveTypeNameTS, sanitizeIdent, typeKey, vName } from './names.ts';
-import { compilePatternCheck } from './patterns.ts';
 import { compileRuntimeRefinementCheck } from './refinements.ts';
 
 /** Compiles a lowered `IrExpr` node into a TypeScript expression string. */
-export function compileIrExpr(expr: IrExpr, ctx: CompileContext): string {
+export function compileIrExpr(expr: IrExpr, ctx: CompileContext, parentPrec = PREC_LOWEST): string {
   switch (expr.kind) {
     case 'unit':
       return 'undefined';
@@ -39,22 +48,23 @@ export function compileIrExpr(expr: IrExpr, ctx: CompileContext): string {
       return `statesEqual(${ctx.ctxVar}.state, ${nextCtx}.state)`;
     }
     case 'paren':
-      return `(${compileIrExpr(expr.inner, ctx)})`;
+      return compileIrExpr(expr.inner, ctx, parentPrec);
     case 'labeled':
-      return compileIrExpr(expr.expr, ctx);
+      return compileIrExpr(expr.expr, ctx, parentPrec);
     case 'field': {
-      const targetCode = compileIrExpr(expr.target, ctx);
       const isForeign = expr.targetArea !== undefined && expr.targetArea !== ctx.area.areaName;
       if (expr.targetKind === 'entity' && expr.targetName !== undefined) {
+        const targetCode = compileIrExpr(expr.target, ctx, PREC_LOWEST);
         return isForeign
           ? `$readImportedEntityField(${ctx.ctxVar}, ${JSON.stringify(expr.targetArea)}, ${JSON.stringify(expr.targetName)}, ${targetCode}).${expr.field}`
           : `${ctx.readEntityFn ?? 'readEntityField'}(${ctx.ctxVar}, ${JSON.stringify(expr.targetName)}, ${targetCode}).${expr.field}`;
       }
       if (expr.targetKind === 'atom' && expr.targetName !== undefined) {
+        const targetCode = compileIrExpr(expr.target, ctx, PREC_LOWEST);
         const prefix = isForeign ? `imported.${expr.targetArea}.` : '';
         return `(${ctx.ctxVar}.state.${prefix}atomFields.${expr.targetName}.get(${targetCode})!).${expr.field}`;
       }
-      return `${targetCode}.${expr.field}`;
+      return `${compileIrExpr(expr.target, ctx, PREC_POSTFIX)}.${expr.field}`;
     }
     case 'record_lit': {
       const props = expr.fields.map((f) => `${f.name}: ${compileIrExpr(f.value, ctx)}`);
@@ -117,9 +127,9 @@ export function compileIrExpr(expr: IrExpr, ctx: CompileContext): string {
       return `canonSortEntries([${entries}], ${compareFnExprForType(expr.keyType, ctx)})`;
     }
     case 'tuple_proj':
-      return `(${compileIrExpr(expr.target, ctx)})[${expr.index}]`;
+      return `${compileIrExpr(expr.target, ctx, PREC_POSTFIX)}[${expr.index}]`;
     case 'tuple_lit':
-      return `([${expr.elements.map((e) => compileIrExpr(e, ctx)).join(', ')}] as const)`;
+      return `([${expr.elements.map((e) => compileIrExpr(e, ctx, PREC_LOWEST)).join(', ')}] as const)`;
     case 'set_comp': {
       const itemVar = vName(expr.item);
       const subVars = new Map(ctx.vars);
@@ -192,7 +202,7 @@ export function compileIrExpr(expr: IrExpr, ctx: CompileContext): string {
       const step = lt.joinMatrix !== undefined
         ? `MEMBERS_${tsName}[LATTICE_JOIN_${tsName}[ORDINAL_${tsName}[_acc]]![ORDINAL_${tsName}[_v]]!]!`
         : `(ORDINAL_${tsName}[_acc] >= ORDINAL_${tsName}[_v] ? _acc : _v)`;
-      return `(((_xs: readonly (${itemTs})[]) => { let _acc: ${tsName} = BOTTOM_${tsName}; for (const ${itemVar} of _xs) { ${voidItem}const _v: ${tsName} = ${bodyCode}; _acc = ${step}; } return _acc; })(${iterCode}))`;
+      return `((_xs: readonly (${itemTs})[]) => { let _acc: ${tsName} = BOTTOM_${tsName}; for (const ${itemVar} of _xs) { ${voidItem}const _v: ${tsName} = ${bodyCode}; _acc = ${step}; } return _acc; })(${iterCode})`;
     }
     case 'list_comp': {
       const itemVar = vName(expr.item);
@@ -224,19 +234,21 @@ export function compileIrExpr(expr: IrExpr, ctx: CompileContext): string {
       return `${iterCode}.${fn}((${itemVar}) => ${bodyCode})`;
     }
     case 'unary': {
-      const inner = compileIrExpr(expr.operand, ctx);
-      return expr.op === 'not' ? `(!(${inner}))` : `(-(${inner}))`;
+      if (expr.op === 'not') {
+        return wrapPrec(`!${compileIrExpr(expr.operand, ctx, PREC_UNARY)}`, PREC_UNARY, parentPrec);
+      }
+      return wrapPrec(`-${compileIrExpr(expr.operand, ctx, PREC_POSTFIX)}`, PREC_UNARY, parentPrec);
     }
     case 'binary':
-      return compileBinaryIrExpr(expr, ctx);
+      return compileBinaryIrExpr(expr, ctx, compileIrExpr, parentPrec);
     case 'if': {
-      const c = compileIrExpr(expr.cond, ctx);
-      const t = compileIrExpr(expr.thenExpr, ctx);
-      const e = compileIrExpr(expr.elseExpr, ctx);
-      return `((${c}) ? (${t}) : (${e}))`;
+      const c = compileIrExpr(expr.cond, ctx, PREC_OR);
+      const t = compileIrExpr(expr.thenExpr, ctx, PREC_LOWEST);
+      const e = compileIrExpr(expr.elseExpr, ctx, PREC_TERNARY);
+      return wrapPrec(`${c} ? ${t} : ${e}`, PREC_TERNARY, parentPrec);
     }
     case 'let': {
-      const valCode = compileIrExpr(expr.value, ctx);
+      const valCode = compileIrExpr(expr.value, ctx, PREC_LOWEST);
       const vn = vName(expr.name);
       const rf =
         expr.needsRefinement && expr.declaredType !== undefined
@@ -247,46 +259,31 @@ export function compileIrExpr(expr: IrExpr, ctx: CompileContext): string {
       const subTypes = new Map(ctx.varTypes);
       subTypes.set(expr.name, expr.declaredType ?? expr.value.type);
       const subCtx = cloneCompileCtx(ctx, { vars: subVars, varTypes: subTypes });
-      const bodyCode = compileIrExpr(expr.body, subCtx);
+      const bodyCode = compileIrExpr(expr.body, subCtx, PREC_LOWEST);
       const rfStmt = rf !== null ? ` ${rf}` : '';
       const typeAnn = rf !== null && expr.declaredType !== undefined ? `: ${resolveTypeNameTS(expr.declaredType, ctx)}` : '';
       const voidUnused = hasIdentUsage(`${rfStmt}\n${bodyCode}`, vn) ? '' : ` void ${vn};`;
       return `(() => { const ${vn}${typeAnn} = ${valCode};${rfStmt}${voidUnused} return ${bodyCode}; })()`;
     }
     case 'match': {
-      const scrVar = nextTmp(ctx, '_m');
-      const scrCode = compileIrExpr(expr.scrutinee, ctx);
-      const branches: string[] = [];
-      for (const arm of expr.arms) {
-        const matched = compilePatternCheck(arm.pattern, scrVar, ctx);
-        const subVars = new Map(ctx.vars);
-        const subTypes = new Map(ctx.varTypes);
-        const pendingLets: { readonly vn: string; readonly expr: string }[] = [];
-        for (const b of matched.bindings) {
-          const vn = vName(b.name);
-          subVars.set(b.name, vn);
-          subTypes.set(b.name, b.type);
-          pendingLets.push({ vn, expr: b.expr });
-        }
-        const subCtx = cloneCompileCtx(ctx, { vars: subVars, varTypes: subTypes });
-        const rhsCode = compileIrExpr(arm.expr, subCtx);
-        const lets = pendingLets
-          .filter((l) => hasIdentUsage(rhsCode, l.vn))
-          .map((l) => `const ${l.vn} = ${l.expr};`);
-        branches.push(`if (${matched.cond}) { ${lets.join(' ')} return ${rhsCode}; }`);
-      }
-      branches.push(`throw new Error('Non-exhaustive match in oracle');`);
-      const branchesCode = branches.join(' ');
-      if (!hasIdentUsage(branchesCode, scrVar)) {
-        return `(() => { void (${scrCode}); ${branchesCode} })()`;
-      }
-      return `((${scrVar}: ${resolveTypeNameTS(expr.scrutinee.type, ctx)}) => { ${branchesCode} })(${scrCode})`;
+      const stmts = compileMatchStatements(
+        expr,
+        ctx,
+        compileIrExpr,
+        '',
+        (rhs, armCtx) => `return ${compileIrExpr(rhs, armCtx, PREC_LOWEST)};`,
+      );
+      return `(() => { ${stmts.join(' ')} })()`;
     }
     case 'builtin':
-      return compileBuiltinCall(expr.name, expr.args, expr.type, ctx, compileIrExpr);
+      return compileBuiltinCall(expr.name, expr.args, expr.type, ctx, compileIrExpr, parentPrec);
     case 'call':
-      return compileCallIrExpr(expr, ctx, compileIrExpr, (name, args, resT, c) =>
-        compileBuiltinCall(name, args, resT, c, compileIrExpr),
+      return compileCallIrExpr(
+        expr,
+        ctx,
+        compileIrExpr,
+        (name, args, resT, c, p) => compileBuiltinCall(name, args, resT, c, compileIrExpr, p),
+        parentPrec,
       );
     case 'ctor_ref':
       return compileCtorRef(expr);
@@ -296,88 +293,5 @@ export function compileIrExpr(expr: IrExpr, ctx: CompileContext): string {
       return vName(expr.segments[expr.segments.length - 1] ?? '_');
     case 'hole':
       return `(() => { throw new Error('Unresolved question hole ?'); })()`;
-  }
-}
-
-function compileBinaryIrExpr(
-  expr: Extract<IrExpr, { kind: 'binary' }>,
-  ctx: CompileContext,
-): string {
-  switch (expr.op) {
-    case 'and':
-      return `((${compileIrExpr(expr.left, ctx)}) && (${compileIrExpr(expr.right, ctx)}))`;
-    case 'or':
-      return `((${compileIrExpr(expr.left, ctx)}) || (${compileIrExpr(expr.right, ctx)}))`;
-    case 'implies':
-      return `(!(${compileIrExpr(expr.left, ctx)}) || (${compileIrExpr(expr.right, ctx)}))`;
-    case '==':
-    case '!=': {
-      const l = compileIrExpr(expr.left, ctx);
-      const r = compileIrExpr(expr.right, ctx);
-      return expr.op === '==' ? `canonEq(${l}, ${r})` : `(!canonEq(${l}, ${r}))`;
-    }
-    case '<':
-    case '<=':
-    case '>':
-    case '>=': {
-      const lt = unwrapType(expr.leftType);
-      const rt = unwrapType(expr.rightType);
-      const t = lt.kind !== 'error' && lt.kind !== 'never' ? lt : rt;
-      const l = compileIrExpr(expr.left, ctx);
-      const r = compileIrExpr(expr.right, ctx);
-      if (t.kind === 'set') {
-        const helper =
-          expr.op === '<=' ? 'setSubset' : expr.op === '<' ? 'setStrictSubset' : expr.op === '>=' ? 'setSuperset' : 'setStrictSuperset';
-        return `${helper}(${l}, ${r})`;
-      }
-      if (t.kind === 'lattice') {
-        const tsName = ctx.tsNameByKey.get(typeKey(t.area, t.name)) ?? sanitizeIdent(t.name);
-        if (t.leqMatrix !== undefined) {
-          if (expr.op === '<=') return `LATTICE_LEQ_${tsName}[ORDINAL_${tsName}[${l}]]![ORDINAL_${tsName}[${r}]]!`;
-          if (expr.op === '>=') return `LATTICE_LEQ_${tsName}[ORDINAL_${tsName}[${r}]]![ORDINAL_${tsName}[${l}]]!`;
-          const pair = expr.op === '<' ? `[${l}, ${r}]` : `[${r}, ${l}]`;
-          return `(((_p: readonly [${tsName}, ${tsName}]) => _p[0] !== _p[1] && LATTICE_LEQ_${tsName}[ORDINAL_${tsName}[_p[0]]]![ORDINAL_${tsName}[_p[1]]]!)(${pair}))`;
-        }
-        return `(ORDINAL_${tsName}[${l}] ${expr.op} ORDINAL_${tsName}[${r}])`;
-      }
-      return `((${l}) ${expr.op} (${r}))`;
-    }
-    case '+':
-    case '-':
-    case '*':
-      return `((${compileIrExpr(expr.left, ctx)}) ${expr.op} (${compileIrExpr(expr.right, ctx)}))`;
-    case 'div':
-      return `divInt(${compileIrExpr(expr.left, ctx)}, ${compileIrExpr(expr.right, ctx)})`;
-    case 'mod':
-      return `modInt(${compileIrExpr(expr.left, ctx)}, ${compileIrExpr(expr.right, ctx)})`;
-    case 'in':
-    case 'not in': {
-      const rt = unwrapType(expr.rightType);
-      if (expr.right.kind === 'type_ref' && (rt.kind === 'subset' || rt.kind === 'enum')) {
-        const tsName = ctx.tsNameByKey.get(typeKey(rt.area, rt.name)) ?? sanitizeIdent(rt.name);
-        const l = compileIrExpr(expr.left, ctx);
-        return expr.op === 'in' ? `is_${tsName}(${l})` : `!is_${tsName}(${l})`;
-      }
-      const l = compileIrExpr(expr.left, ctx);
-      const r = compileIrExpr(expr.right, ctx);
-      const check =
-        rt.kind === 'map'
-          ? `${r}.some(([ek]) => canonEq(ek, ${l}))`
-          : `${r}.some((el) => canonEq(el, ${l}))`;
-      return expr.op === 'in' ? check : `(!(${check}))`;
-    }
-    case 'union':
-    case 'inter':
-    case 'diff': {
-      const setT = unwrapType(expr.type);
-      const elemT = setT.kind === 'set' ? setT.elem : ({ kind: 'never' } as const);
-      const l = compileIrExpr(expr.left, ctx);
-      const r = compileIrExpr(expr.right, ctx);
-      const cmp = compareFnExprForType(elemT, ctx);
-      const helper = expr.op === 'union' ? 'setUnion' : expr.op === 'inter' ? 'setInter' : 'setDiff';
-      return `${helper}(${l}, ${r}, ${cmp})`;
-    }
-    case '..':
-      return `([] as readonly bigint[])`;
   }
 }

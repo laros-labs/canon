@@ -6,6 +6,7 @@ import {
 } from '../../../core/config-codec.ts';
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
+import { isIdentityCodec } from './app-codec-identity.ts';
 import { compareFnExprForType, type CompileContext } from './context.ts';
 import { sanitizeIdent, typeKey } from './names.ts';
 import { tsHasOwnProp, tsObjPropKey, tsPropAccess, tsTypePropKey } from './app-rewrite.ts';
@@ -139,6 +140,14 @@ export function compileTsRecordFromInternalExpr(
   return `{ ${props.join(', ')} }`;
 }
 
+function isSimpleIdentExpr(expr: string): boolean {
+  return /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(expr);
+}
+
+function wrapNullishOperand(expr: string): string {
+  return /^[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)*$/.test(expr) ? expr : `(${expr})`;
+}
+
 /** Emits expression converting a wire-shaped `expr` of type `t` to/from internal oracle representation. */
 export function compileCodecConvertExpr(
   expr: string,
@@ -150,6 +159,7 @@ export function compileCodecConvertExpr(
   oracleCtx?: CompileContext,
   skipNamedRef = false,
 ): string {
+  if (isIdentityCodec(t, meta, opts, dir)) return expr;
   const prefix = dir === 'to' ? '_toI_' : '_fromI_';
   const oCtx = oracleCtx ?? wireCtx;
   const recur = (e: string, st: SemType, subOpts = codecForType(st, meta, opts)) =>
@@ -203,7 +213,11 @@ export function compileCodecConvertExpr(
         if (dir === 'from') return `((_cv) => (${compileTsRecordFromInternalExpr('_cv', u, wireCtx, oCtx, meta, opts)}))(${expr})`;
         const fields = [...u.fields.entries()].map(([f, ft]) => {
           const wk = resolveWireFieldName(f, opts);
-          return `${tsObjPropKey(f)}: ${recur(tsPropAccess('_cv', wk), ft, codecForType(ft, meta, opts))}`;
+          const uf = unwrapType(ft);
+          const fOpts: CodecOptions = uf.kind === 'option' && !needsBoxedOption(uf.elem)
+            ? { ...opts, option: resolveFieldOptionMode(f, wk, opts) }
+            : codecForType(ft, meta, opts);
+          return `${tsObjPropKey(f)}: ${recur(tsPropAccess('_cv', wk), ft, fOpts)}`;
         });
         return `((_cv) => ({ ${fields.join(', ')} }))(${expr})`;
       }
@@ -211,38 +225,56 @@ export function compileCodecConvertExpr(
     }
     case 'option': {
       const elemOpts = codecForType(u.elem, meta, opts);
-      const inner = recur('_ov', u.elem, elemOpts);
       if (needsBoxedOption(u.elem)) {
         if (dir === 'to') {
-          return `((_ow) => _ow.tag === 'none' ? canonNone() : canonSome(((_ov) => ${inner})(_ow.value)))(${expr})`;
+          return `((_ow) => _ow.tag === 'none' ? canonNone() : canonSome(${recur('_ow.value', u.elem, elemOpts)}))(${expr})`;
         }
-        return `((_oi) => _oi.tag === 'none' ? { tag: 'none' as const } : { tag: 'some' as const, value: ((_ov) => ${inner})(_oi.value) })(${expr})`;
+        return `((_oi) => _oi.tag === 'none' ? { tag: 'none' as const } : { tag: 'some' as const, value: ${recur('_oi.value', u.elem, elemOpts)} })(${expr})`;
+      }
+      const elemIsId = isIdentityCodec(u.elem, meta, elemOpts, dir);
+      const fallback = optionDefaultExpr(opts.option ?? 'null');
+      if (elemIsId) {
+        if (dir === 'to') return `${wrapNullishOperand(expr)} ?? null`;
+        return fallback === 'null' ? expr : `${wrapNullishOperand(expr)} ?? undefined`;
       }
       if (dir === 'to') {
-        return `((_ow) => _ow === null || _ow === undefined ? null : ((_ov) => ${inner})(_ow))(${expr})`;
+        const mode = opts.option ?? 'null';
+        if (isSimpleIdentExpr(expr)) {
+          const nullCond = mode === 'null' ? `${expr} === null` : `${expr} === null || ${expr} === undefined`;
+          return `${nullCond} ? null : ${recur(expr, u.elem, elemOpts)}`;
+        }
+        const owCond = mode === 'null' ? '_ow === null' : '_ow === null || _ow === undefined';
+        return `((_ow) => ${owCond} ? null : ${recur('_ow', u.elem, elemOpts)})(${expr})`;
       }
-      const fallback = optionDefaultExpr(opts.option ?? 'null');
-      return `((_oi) => _oi === null ? ${fallback} : ((_ov) => ${inner})(_oi))(${expr})`;
+      if (isSimpleIdentExpr(expr)) {
+        return `${expr} === null ? ${fallback} : ${recur(expr, u.elem, elemOpts)}`;
+      }
+      return `((_oi) => _oi === null ? ${fallback} : ${recur('_oi', u.elem, elemOpts)})(${expr})`;
     }
     case 'result': {
-      const okFn = recur('_rv', u.ok);
-      const errFn = recur('_rv', u.err);
+      const okExpr = recur('_rw.value', u.ok);
+      const errExpr = recur('_rw.value', u.err);
       return dir === 'to'
-        ? `((_rw) => _rw.ok ? ok(((_rv) => ${okFn})(_rw.value)) : err(((_rv) => ${errFn})(_rw.value)))(${expr})`
-        : `((_rw) => _rw.ok ? { ok: true as const, value: ((_rv) => ${okFn})(_rw.value) } : { ok: false as const, value: ((_rv) => ${errFn})(_rw.value) })(${expr})`;
+        ? `((_rw) => _rw.ok ? ok(${okExpr}) : err(${errExpr}))(${expr})`
+        : `((_rw) => _rw.ok ? { ok: true as const, value: ${okExpr} } : { ok: false as const, value: ${errExpr} })(${expr})`;
     }
-    case 'list':
-      return `(${expr}).map((_el) => ${recur('_el', u.elem)})`;
-    case 'set':
-      return dir === 'to'
-        ? `canonSort((${expr}).map((_el) => ${recur('_el', u.elem)}), ${compareFnExprForType(u.elem, oCtx)})`
-        : `(${expr}).map((_el) => ${recur('_el', u.elem)})`;
+    case 'list': {
+      const elConv = recur('_el', u.elem);
+      return elConv === '_el' ? expr : `(${expr}).map((_el) => ${elConv})`;
+    }
+    case 'set': {
+      const elConv = recur('_el', u.elem);
+      const arr = elConv === '_el' ? expr : `(${expr}).map((_el) => ${elConv})`;
+      return dir === 'to' ? `canonSort(${arr}, ${compareFnExprForType(u.elem, oCtx)})` : arr;
+    }
     case 'tuple':
       return `((_cv) => [${u.elems.map((et, i) => recur(`_cv[${i}]`, et)).join(', ')}])(${expr})`;
-    case 'map':
-      return dir === 'to'
-        ? `canonSortEntries((${expr}).map(([_mk, _mv]) => [${recur('_mk', u.key)}, ${recur('_mv', u.value)}] as const), ${compareFnExprForType(u.key, oCtx)})`
-        : `(${expr}).map(([_mk, _mv]) => [${recur('_mk', u.key)}, ${recur('_mv', u.value)}] as const)`;
+    case 'map': {
+      const kConv = recur('_mk', u.key);
+      const vConv = recur('_mv', u.value);
+      const mapped = kConv === '_mk' && vConv === '_mv' ? expr : `(${expr}).map(([_mk, _mv]) => [${kConv}, ${vConv}] as const)`;
+      return dir === 'to' ? `canonSortEntries(${mapped}, ${compareFnExprForType(u.key, oCtx)})` : mapped;
+    }
     default:
       return expr;
   }

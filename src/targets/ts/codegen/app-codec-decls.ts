@@ -134,13 +134,14 @@ function emitTypeCodecHelpers(
     const base = td.semType.base;
     blocks.push({ name: `_toI_${wName}`, lines: [`function _toI_${wName}(v: ${wName}): ${oName} { return ${compileCodecConvertExpr('v', base, wireCtx, meta, opts, 'to', oracleCtx, false)}; }`] });
     blocks.push({ name: `_fromI_${wName}`, lines: [`function _fromI_${wName}(v: ${oName}): ${wName} { return ${compileCodecConvertExpr('v', base, wireCtx, meta, opts, 'from', oracleCtx, false)}; }`] });
+    const toOracleV = compileCodecConvertExpr('v', base, wireCtx, meta, opts, 'to', oracleCtx, false);
     blocks.push({
       name: `_dec_${wName}`,
       lines: [
         `function _dec_${wName}(raw: unknown, path: string, errs: DecodeError[]): ${wName} {`,
         '  const before = errs.length;',
         `  const v = ${compileDecodeValueExpr('raw', base, 'path', 'errs', wireCtx, meta, opts, false)} as ${wName};`,
-        `  if (errs.length === before && !wf_${oName}(_toI_${wName}(v))) errs.push({ path, message: ${JSON.stringify(`Refinement failed for ${td.origName}`)} });`,
+        `  if (errs.length === before && !wf_${oName}(${toOracleV})) errs.push({ path, message: ${JSON.stringify(`Refinement failed for ${td.origName}`)} });`,
         '  return v;',
         '}',
       ],
@@ -170,16 +171,8 @@ function emitTypeCodecHelpers(
   }
 
   if (isLocal) {
-    publicLines.push(`export function decode${wName}(raw: unknown): DecodeResult<${wName}> {`);
-    publicLines.push('  const errors: DecodeError[] = [];');
-    publicLines.push(`  const value = _dec_${wName}(raw, '', errors);`);
-    publicLines.push('  return errors.length === 0 ? { ok: true, value } : { ok: false, errors };');
-    publicLines.push('}');
-    publicLines.push(`export function assert${wName}(raw: unknown): ${wName} {`);
-    publicLines.push(`  const r = decode${wName}(raw);`);
-    publicLines.push(`  if (!r.ok) throw new Error(\`Invalid ${wName}: \${r.errors.map((e) => (e.path ? e.path + ': ' : '') + e.message).join('; ')}\`);`);
-    publicLines.push('  return r.value;');
-    publicLines.push('}');
+    publicLines.push(`export function decode${wName}(raw: unknown): DecodeResult<${wName}> { return _runDecoder(_dec_${wName}, raw); }`);
+    publicLines.push(`export function assert${wName}(raw: unknown): ${wName} { return _runAsserter(${JSON.stringify(wName)}, decode${wName}, raw); }`);
     publicLines.push('');
   }
 }
@@ -191,7 +184,11 @@ function emitRecordHelpers(
   const fields = [...u.fields.entries()];
   const toProps = fields.map(([fn, ft]) => {
     const wk = resolveWireFieldName(fn, opts);
-    return `${tsObjPropKey(fn)}: ${compileCodecConvertExpr(tsPropAccess('v', wk), ft, wireCtx, meta, opts, 'to', oracleCtx)}`;
+    const uf = unwrapType(ft);
+    const fOpts: CodecOptions = uf.kind === 'option' && !needsBoxedOption(uf.elem)
+      ? { ...opts, option: resolveFieldOptionMode(fn, wk, opts) }
+      : opts;
+    return `${tsObjPropKey(fn)}: ${compileCodecConvertExpr(tsPropAccess('v', wk), ft, wireCtx, meta, fOpts, 'to', oracleCtx)}`;
   });
   blocks.push({ name: `_toI_${wName}`, lines: [`function _toI_${wName}(v: ${wName}): ${oName} { return { ${toProps.join(', ')} }; }`] });
   blocks.push({ name: `_fromI_${wName}`, lines: [`function _fromI_${wName}(v: ${oName}): ${wName} { return ${compileTsRecordFromInternalExpr('v', u, wireCtx, oracleCtx, meta, opts)}; }`] });

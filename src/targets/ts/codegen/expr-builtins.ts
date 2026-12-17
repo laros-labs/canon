@@ -3,6 +3,15 @@ import type { IrExpr } from '../../../core/ir/types.ts';
 import { optionDepth } from '../../../core/ir/unify.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import { cloneCompileCtx, compareFnExprForType, type CompileContext } from './context.ts';
+import {
+  PREC_AND,
+  PREC_EQ,
+  PREC_LOWEST,
+  PREC_NULLISH,
+  PREC_POSTFIX,
+  wrapPrec,
+  type CompileExprFn,
+} from './expr-binary.ts';
 import { compileV06BuiltinCall } from './expr-builtins-v06.ts';
 import { resolveTypeNameTS } from './names.ts';
 
@@ -12,16 +21,17 @@ export function compileBuiltinCall(
   args: readonly IrExpr[],
   resultType: SemType,
   ctx: CompileContext,
-  compileExpr: (expr: IrExpr, c: CompileContext) => string,
+  compileExpr: CompileExprFn,
+  parentPrec = PREC_LOWEST,
 ): string {
   const resU = unwrapType(resultType);
   switch (name) {
     case 'some': {
       const a0 = args[0]!;
-      const elemCode = compileExpr(a0, ctx);
+      const elemCode = compileExpr(a0, ctx, parentPrec);
       const boxed =
         (resU.kind === 'option' && needsBoxedOption(resU.elem)) || needsBoxedOption(a0.type);
-      return boxed ? `canonSome(${elemCode})` : elemCode;
+      return boxed ? `canonSome(${compileExpr(a0, ctx, PREC_LOWEST)})` : elemCode;
     }
     case 'ok':
       return `ok(${compileExpr(args[0]!, ctx)})`;
@@ -58,35 +68,36 @@ export function compileBuiltinCall(
       return name === 'min_of' ? `minOf(${col}, () => (${def}), ${cmp})` : `maxOf(${col}, () => (${def}), ${cmp})`;
     }
     case 'size':
-      return `BigInt((${compileExpr(args[0]!, ctx)}).length)`;
+      return `BigInt(${compileExpr(args[0]!, ctx, PREC_POSTFIX)}.length)`;
     case 'is_empty':
-      return `((${compileExpr(args[0]!, ctx)}).length === 0)`;
+      return wrapPrec(`${compileExpr(args[0]!, ctx, PREC_POSTFIX)}.length === 0`, PREC_EQ, parentPrec);
     case 'len': {
       const at = unwrapType(args[0]!.type);
-      const arg = compileExpr(args[0]!, ctx);
-      return at.kind === 'string' ? `BigInt([...(${arg})].length)` : `BigInt((${arg}).length)`;
+      return at.kind === 'string'
+        ? `BigInt([...${compileExpr(args[0]!, ctx, PREC_LOWEST)}].length)`
+        : `BigInt(${compileExpr(args[0]!, ctx, PREC_POSTFIX)}.length)`;
     }
     case 'contains':
-      return `(${compileExpr(args[0]!, ctx)}).includes(${compileExpr(args[1]!, ctx)})`;
+      return `${compileExpr(args[0]!, ctx, PREC_POSTFIX)}.includes(${compileExpr(args[1]!, ctx, PREC_LOWEST)})`;
     case 'concat':
-      return `[...(${compileExpr(args[0]!, ctx)}), ...(${compileExpr(args[1]!, ctx)})]`;
+      return `[...${compileExpr(args[0]!, ctx, PREC_LOWEST)}, ...${compileExpr(args[1]!, ctx, PREC_LOWEST)}]`;
     case 'get': {
       const mt = unwrapType(args[0]!.type);
       const valT = mt.kind === 'map' ? mt.value : undefined;
       const helper = valT !== undefined && needsBoxedOption(valT) ? 'mapGetOpt' : 'mapGet';
-      return `${helper}(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)})`;
+      return `${helper}(${compileExpr(args[0]!, ctx, PREC_LOWEST)}, ${compileExpr(args[1]!, ctx, PREC_LOWEST)})`;
     }
     case 'put': {
       const mt = unwrapType(args[0]!.type);
       const keyT = mt.kind === 'map' ? mt.key : { kind: 'error' as const };
-      return `mapPut(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)}, ${compileExpr(args[2]!, ctx)}, ${compareFnExprForType(keyT, ctx)})`;
+      return `mapPut(${compileExpr(args[0]!, ctx, PREC_LOWEST)}, ${compileExpr(args[1]!, ctx, PREC_LOWEST)}, ${compileExpr(args[2]!, ctx, PREC_LOWEST)}, ${compareFnExprForType(keyT, ctx)})`;
     }
     case 'remove':
-      return `mapRemove(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)})`;
+      return `mapRemove(${compileExpr(args[0]!, ctx, PREC_LOWEST)}, ${compileExpr(args[1]!, ctx, PREC_LOWEST)})`;
     case 'keys': {
       const mt = unwrapType(args[0]!.type);
       const keyT = mt.kind === 'map' ? mt.key : { kind: 'error' as const };
-      return `canonSort(${compileExpr(args[0]!, ctx)}.map(([k]) => k), ${compareFnExprForType(keyT, ctx)})`;
+      return `canonSort(${compileExpr(args[0]!, ctx, PREC_POSTFIX)}.map(([k]) => k), ${compareFnExprForType(keyT, ctx)})`;
     }
     case 'unwrap_or': {
       const ot = unwrapType(args[0]!.type);
@@ -98,27 +109,31 @@ export function compileBuiltinCall(
           ? ot.elem
           : resultType;
       const boxed = elemT.kind !== 'error' && elemT.kind !== 'never' && needsBoxedOption(elemT);
-      const optCode = compileExpr(args[0]!, ctx);
-      const fbCode = compileExpr(args[1]!, ctx);
-      return boxed
-        ? `(((_o) => (_o.tag === 'some' ? _o.value : ${fbCode}))(${optCode}))`
-        : `(((_o) => (_o !== null ? _o : ${fbCode}))(${optCode}))`;
+      if (boxed) {
+        const optCode = compileExpr(args[0]!, ctx, PREC_LOWEST);
+        const fbCode = compileExpr(args[1]!, ctx, PREC_LOWEST);
+        return `((_o) => _o.tag === 'some' ? _o.value : ${fbCode})(${optCode})`;
+      }
+      const optCode = compileExpr(args[0]!, ctx, PREC_EQ);
+      const fbIsUnwrap = args[1]!.kind === 'builtin' && args[1]!.name === 'unwrap_or';
+      const fbCode = compileExpr(args[1]!, ctx, fbIsUnwrap ? PREC_NULLISH : PREC_EQ);
+      return wrapPrec(`${optCode} ?? ${fbCode}`, PREC_NULLISH, parentPrec);
     }
     case '__unwrap_some': {
       const ot = unwrapType(args[0]!.type);
       const elemT = ot.kind === 'option' && ot.elem.kind !== 'never' && ot.elem.kind !== 'error' ? ot.elem : resultType;
       const boxed = elemT.kind !== 'error' && elemT.kind !== 'never' && needsBoxedOption(elemT);
       const optTs = resolveTypeNameTS(args[0]!.type, ctx);
-      const optCode = compileExpr(args[0]!, ctx);
+      const optCode = compileExpr(args[0]!, ctx, PREC_LOWEST);
       return boxed
-        ? `(((_o: ${optTs}) => { if (_o.tag !== 'some') throw new Error('Expected some option'); return _o.value; })(${optCode}))`
-        : `(((_o: ${optTs}) => { if (_o === null) throw new Error('Expected non-null option'); return _o; })(${optCode}))`;
+        ? `((_o: ${optTs}) => { if (_o.tag !== 'some') throw new Error('Expected some option'); return _o.value; })(${optCode})`
+        : `((_o: ${optTs}) => { if (_o === null) throw new Error('Expected non-null option'); return _o; })(${optCode})`;
     }
     case 'map_empty':
       return `([] as ${resolveTypeNameTS(resultType, ctx)})`;
     case 'live': {
       const argT = unwrapType(args[0]!.type);
-      const arg = compileExpr(args[0]!, ctx);
+      const arg = compileExpr(args[0]!, ctx, PREC_LOWEST);
       if (argT.kind === 'entity') {
         const prefix = argT.area !== ctx.area.areaName ? `imported.${argT.area}.` : '';
         return `${ctx.ctxVar}.state.${prefix}entities.${argT.name}.has(${arg})`;
@@ -139,24 +154,24 @@ export function compileBuiltinCall(
     }
     case 'next': {
       const nextVar = ctx.nextCtxVar ?? ctx.ctxVar;
-      return compileExpr(args[0]!, cloneCompileCtx(ctx, { ctxVar: nextVar }));
+      return compileExpr(args[0]!, cloneCompileCtx(ctx, { ctxVar: nextVar }), parentPrec);
     }
     case 'at': {
       const stateExpr = args[0];
       if (stateExpr !== undefined && stateExpr.kind === 'local') {
         const sVar = ctx.vars.get(stateExpr.name) ?? ctx.ctxVar;
-        return compileExpr(args[1]!, cloneCompileCtx(ctx, { ctxVar: sVar }));
+        return compileExpr(args[1]!, cloneCompileCtx(ctx, { ctxVar: sVar }), parentPrec);
       }
-      return compileExpr(args[1]!, ctx);
+      return compileExpr(args[1]!, ctx, parentPrec);
     }
     case 'once':
     case 'historically': {
       const slot = ctx.temporalSlots.get(args[0]!);
       if (slot !== undefined) {
         const memVar = ctx.memVar ?? '_mem';
-        return `(${memVar}[${slot}] ?? false)`;
+        return wrapPrec(`${memVar}[${slot}] ?? false`, PREC_NULLISH, parentPrec);
       }
-      return compileExpr(args[0]!, ctx);
+      return compileExpr(args[0]!, ctx, parentPrec);
     }
     case 'unchanged': {
       const nextVar = ctx.nextCtxVar ?? ctx.ctxVar;
@@ -172,16 +187,18 @@ export function compileBuiltinCall(
         } else {
           const at = unwrapType(a.type);
           if (at.kind === 'entity') {
-            const code = compileExpr(a, ctx);
+            const code = compileExpr(a, ctx, PREC_LOWEST);
             checks.push(
-              `(canonEq(${ctx.ctxVar}.state.entities.${at.name}.get(${code}) ?? null, ${nextVar}.state.entities.${at.name}.get(${code}) ?? null))`,
+              `canonEq(${ctx.ctxVar}.state.entities.${at.name}.get(${code}) ?? null, ${nextVar}.state.entities.${at.name}.get(${code}) ?? null)`,
             );
           }
         }
       }
-      return checks.length === 0 ? 'true' : `(${checks.join(' && ')})`;
+      if (checks.length === 0) return 'true';
+      if (checks.length === 1) return checks[0]!;
+      return wrapPrec(checks.join(' && '), PREC_AND, parentPrec);
     }
     default:
-      return compileV06BuiltinCall(name, args, resultType, ctx, compileExpr) ?? 'undefined';
+      return compileV06BuiltinCall(name, args, resultType, ctx, compileExpr, parentPrec) ?? 'undefined';
   }
 }

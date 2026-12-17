@@ -1,6 +1,7 @@
 import { toCamelFunctionName } from '../../../core/config-codegen.ts';
-import { resolveWireFieldName } from '../../../core/config-codec.ts';
+import { resolveFieldOptionMode, resolveWireFieldName } from '../../../core/config-codec.ts';
 import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
+import { needsBoxedOption } from '../../../core/ir/canonical.ts';
 import { callableKey, type NameTables } from '../../../core/ir/name-tables.ts';
 import type { IrArea } from '../../../core/ir/types.ts';
 import { getAreaAssumes } from '../../../core/runtime/assumes.ts';
@@ -37,8 +38,12 @@ import {
 import { pascalAreaName, type NamedHelperBlock } from './app-contracts.ts';
 import { allocateUniqueTsParamIdents, rewriteOracleLinesSafe, tsObjPropKey, tsPropAccess } from './app-rewrite.ts';
 
-function rewriteOracleInternalLine(line: string): string {
-  return rewriteOracleLinesSafe([line])[0]!;
+function rewriteOracleInternalLine(line: string, areaPascal?: string): string {
+  const rw = rewriteOracleLinesSafe([line])[0]!;
+  if (areaPascal === undefined) return rw;
+  return rw
+    .replace(/\b_O_AreaOracleState\b/g, `${areaPascal}State`)
+    .replace(/\b_O_ImportedStates\b/g, `${areaPascal}ImportedStates`);
 }
 
 export interface TsAppRuntimeOutput {
@@ -68,6 +73,7 @@ export function buildTsAppRuntime(
   const oracleTypeLines: string[] = [];
   const internalFnBlocks: NamedHelperBlock[] = [];
 
+  const areaPascal = pascalAreaName(area.areaName);
   const oracleOrderedTypes = tables.orderedTypes.map((td) => ({
     ...td,
     exported: false,
@@ -75,7 +81,7 @@ export function buildTsAppRuntime(
   }));
   for (const item of buildTypeDeclItems(oracleOrderedTypes, oracleCtx)) {
     const clean = item.lines.map((l) => {
-      const rw = rewriteOracleInternalLine(l);
+      const rw = rewriteOracleInternalLine(l, areaPascal);
       return rw.startsWith('interface ') || rw.startsWith('type ') ? `export ${rw}` : rw;
     });
     if (item.name.startsWith('wf_')) {
@@ -87,7 +93,7 @@ export function buildTsAppRuntime(
 
   for (const r of tables.rulesToEmit) {
     const raw = compileRuleLines({ ...r, exportedName: `_o_pure_${r.exportedName}` }, oracleCtx);
-    const body = raw.filter((l) => !l.startsWith('export function _o_pure_')).map(rewriteOracleInternalLine);
+    const body = raw.filter((l) => !l.startsWith('export function _o_pure_')).map((l) => rewriteOracleInternalLine(l, areaPascal));
     internalFnBlocks.push({ name: r.fnName, lines: body });
   }
 
@@ -109,7 +115,7 @@ export function buildTsAppRuntime(
     } else if (used.has('checkRefinement')) {
       emitStateHelpers(hl, [], used);
     }
-    return hl.map(rewriteOracleInternalLine);
+    return hl.map((l) => rewriteOracleInternalLine(l, areaPascal));
   };
   if (isStateful) {
     const rawStateLines: string[] = [];
@@ -125,13 +131,17 @@ export function buildTsAppRuntime(
     }
     for (const ln of rawStateLines) {
       if (ln.startsWith('export const ACTION_META') || ln.startsWith('export type StepOutcome')) continue;
-      const keepExport = ln.startsWith('export interface ') || ln.startsWith('export type ');
-      const rw = rewriteOracleInternalLine(ln);
-      statefulInternalLines.push(keepExport ? `export ${rw}` : rw);
+      const isPublicStateDecl =
+        includeStatefulPublic &&
+        (ln.startsWith('export interface AreaOracleState') ||
+          ln.startsWith('export interface ImportedStates') ||
+          ln.startsWith('export type ImportedStates'));
+      const rw = rewriteOracleInternalLine(ln, areaPascal);
+      statefulInternalLines.push(isPublicStateDecl ? `export ${rw}` : rw);
     }
     for (const q of tables.queriesToEmit) {
       const raw = compileQueryLines({ ...q, exportedName: `_o_q_${q.exportedName ?? q.irQuery.name}` }, oracleCtx);
-      const body = raw.filter((l) => !l.startsWith('export function _o_q_')).map(rewriteOracleInternalLine);
+      const body = raw.filter((l) => !l.startsWith('export function _o_q_')).map((l) => rewriteOracleInternalLine(l, areaPascal));
       internalFnBlocks.push({ name: q.fnName, lines: body });
     }
   }
@@ -209,10 +219,9 @@ export function emitPublicStatefulApi(
 ): void {
   const areaPascal = pascalAreaName(area.areaName);
   const hasReads = area.transitiveReadsAreas.size > 0;
-  lines.push(`export type ${areaPascal}State = _O_AreaOracleState;`);
   lines.push(
     hasReads
-      ? `export function createInitial${areaPascal}State(bounds?: Partial<Record<string, number>>, imported?: Partial<_O_ImportedStates>): ${areaPascal}State { return _O_createInitialState(bounds, imported); }`
+      ? `export function createInitial${areaPascal}State(bounds?: Partial<Record<string, number>>, imported?: Partial<${areaPascal}ImportedStates>): ${areaPascal}State { return _O_createInitialState(bounds, imported); }`
       : `export function createInitial${areaPascal}State(bounds?: Partial<Record<string, number>>): ${areaPascal}State { return _O_createInitialState(bounds); }`,
   );
 
@@ -243,17 +252,15 @@ export function emitPublicStatefulApi(
     for (const iq of irArea.queries) {
       const q = tables.queriesToEmit.find((qt) => qt.irQuery.area === area.areaName && qt.irQuery.name === iq.name);
       const qFn = q?.fnName ?? `fn_query_${sanitizeIdent(iq.name)}`;
-      const argsList = ['{ state }', ...iq.params.map((p) =>
-        compileCodecConvertExpr(
-          tsPropAccess('input.args', resolveWireFieldName(p.name, meta.areaCodec)),
-          p.type,
-          wireCtx,
-          meta,
-          codecForType(p.type, meta),
-          'to',
-          oracleCtx,
-        ),
-      )];
+      const argsList = ['{ state }', ...iq.params.map((p) => {
+        const wk = resolveWireFieldName(p.name, meta.areaCodec);
+        const po = codecForType(p.type, meta);
+        const uf = unwrapType(p.type);
+        const paramOpts = uf.kind === 'option' && !needsBoxedOption(uf.elem)
+          ? { ...po, option: resolveFieldOptionMode(p.name, wk, meta.areaCodec) }
+          : po;
+        return compileCodecConvertExpr(tsPropAccess('input.args', wk), p.type, wireCtx, meta, paramOpts, 'to', oracleCtx);
+      })];
       const qCall = `${qFn}(${argsList.join(', ')})`;
       if (iq.errorType.kind !== 'never') {
         const okC = compileCodecConvertExpr('_qr.value', iq.returnType, wireCtx, meta, codecForType(iq.returnType, meta), 'from', oracleCtx);
@@ -304,7 +311,12 @@ function emitActionBridgeFns(
   for (const act of irArea.actions) {
     const props = act.params.map((p) => {
       const wk = resolveWireFieldName(p.name, meta.areaCodec);
-      return `${tsObjPropKey(p.name)}: ${compileCodecConvertExpr(tsPropAccess('input.args', wk), p.type, wireCtx, meta, codecForType(p.type, meta), 'to', oracleCtx)}`;
+      const po = codecForType(p.type, meta);
+      const uf = unwrapType(p.type);
+      const paramOpts = uf.kind === 'option' && !needsBoxedOption(uf.elem)
+        ? { ...po, option: resolveFieldOptionMode(p.name, wk, meta.areaCodec) }
+        : po;
+      return `${tsObjPropKey(p.name)}: ${compileCodecConvertExpr(tsPropAccess('input.args', wk), p.type, wireCtx, meta, paramOpts, 'to', oracleCtx)}`;
     });
     lines.push(`    case ${JSON.stringify(act.name)}: return { action: ${JSON.stringify(act.name)}, args: { ${props.join(', ')} } };`);
   }

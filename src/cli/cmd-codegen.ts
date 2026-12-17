@@ -245,12 +245,15 @@ export function executeCodegen(
     return 1;
   }
 
+  const effectiveTargetOpts = parsed.usedExplicitFiles
+    ? { ...targetOptions, 'ts-app': { ...(targetOptions?.['ts-app'] ?? {}), skipRuntimeShake: true } }
+    : targetOptions;
   let outputs;
   try {
     outputs = emitProgram(checkRes.program, {
       registry,
       targets: resolvedTargetIds,
-      ...(targetOptions !== undefined ? { targetOptions } : {}),
+      ...(effectiveTargetOpts !== undefined ? { targetOptions: effectiveTargetOpts } : {}),
     });
   } catch (err) {
     console.error(`canon codegen: ${err instanceof Error ? err.message : String(err)}`);

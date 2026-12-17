@@ -208,8 +208,9 @@ export const tsAppEmitter: CanonEmitter = {
     const codegenCfg = options?.codegen as TsAppCodegenConfig | undefined;
     validateTsAppBigintTypes(program, codegenCfg);
     const fallbackOutDir = typeof options?.defaultOutDir === 'string' ? options.defaultOutDir : '';
+    const skipRuntimeShake = options?.skipRuntimeShake === true;
     if (codegenCfg !== undefined && codegenCfg.runtime !== 'inline') {
-      return emitTsAppProgram(program, manifestCodec, codegenCfg, fallbackOutDir);
+      return emitTsAppProgram(program, manifestCodec, codegenCfg, fallbackOutDir, skipRuntimeShake);
     }
     const fnCase = codegenCfg?.function_case ?? 'snake';
     const defaultDir = codegenCfg?.out_dir ?? fallbackOutDir;
