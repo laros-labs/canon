@@ -37,6 +37,10 @@ export type InternalExportAction = "export_internal" | "keep_private" | "prune_i
 export function decodeInternalExportAction(raw: unknown): DecodeResult<InternalExportAction> { return _runDecoder(_dec_InternalExportAction, raw); }
 export function assertInternalExportAction(raw: unknown): InternalExportAction { return _runAsserter("InternalExportAction", decodeInternalExportAction, raw); }
 
+export type GridLoweringMode = "grid_decision_tree" | "grid_flat_if";
+export function decodeGridLoweringMode(raw: unknown): DecodeResult<GridLoweringMode> { return _runDecoder(_dec_GridLoweringMode, raw); }
+export function assertGridLoweringMode(raw: unknown): GridLoweringMode { return _runAsserter("GridLoweringMode", decodeGridLoweringMode, raw); }
+
 
 
 type _O_ImportPathMode = "alias_prefix" | "same_root_relative" | "cross_root_relative";
@@ -47,6 +51,7 @@ type _O_CodecDir = "codec_to" | "codec_from";
 type _O_EqualityStrategy = "eq_strict" | "eq_canon";
 type _O_RuntimeShakeMode = "shake_per_root" | "emit_full_runtime";
 type _O_InternalExportAction = "export_internal" | "keep_private" | "prune_internal";
+type _O_GridLoweringMode = "grid_decision_tree" | "grid_flat_if";
 const _mapTo_ImportPathMode: Readonly<Record<string, _O_ImportPathMode>> = { alias_prefix: "alias_prefix", same_root_relative: "same_root_relative", cross_root_relative: "cross_root_relative" };
 function _dec_ImportPathMode(raw: unknown, path: string, errs: DecodeError[]): ImportPathMode { return _dEnum(raw, path, errs, _mapTo_ImportPathMode, ["alias_prefix","same_root_relative","cross_root_relative"], "ImportPathMode") as ImportPathMode; }
 const _mapTo_OutRootMode: Readonly<Record<string, _O_OutRootMode>> = { cli_out_dir: "cli_out_dir", workspace_routed: "workspace_routed", project_gen_dir: "project_gen_dir" };
@@ -63,3 +68,5 @@ const _mapTo_RuntimeShakeMode: Readonly<Record<string, _O_RuntimeShakeMode>> = {
 function _dec_RuntimeShakeMode(raw: unknown, path: string, errs: DecodeError[]): RuntimeShakeMode { return _dEnum(raw, path, errs, _mapTo_RuntimeShakeMode, ["shake_per_root","emit_full_runtime"], "RuntimeShakeMode") as RuntimeShakeMode; }
 const _mapTo_InternalExportAction: Readonly<Record<string, _O_InternalExportAction>> = { export_internal: "export_internal", keep_private: "keep_private", prune_internal: "prune_internal" };
 function _dec_InternalExportAction(raw: unknown, path: string, errs: DecodeError[]): InternalExportAction { return _dEnum(raw, path, errs, _mapTo_InternalExportAction, ["export_internal","keep_private","prune_internal"], "InternalExportAction") as InternalExportAction; }
+const _mapTo_GridLoweringMode: Readonly<Record<string, _O_GridLoweringMode>> = { grid_decision_tree: "grid_decision_tree", grid_flat_if: "grid_flat_if" };
+function _dec_GridLoweringMode(raw: unknown, path: string, errs: DecodeError[]): GridLoweringMode { return _dEnum(raw, path, errs, _mapTo_GridLoweringMode, ["grid_decision_tree","grid_flat_if"], "GridLoweringMode") as GridLoweringMode; }

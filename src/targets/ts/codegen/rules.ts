@@ -3,6 +3,7 @@ import type { SemType } from '../../../core/types.ts';
 import { cloneCompileCtx, formatAreaReaderCtxParam, hasIdentUsage, type CompileContext } from './context.ts';
 import { compileIrExpr } from './expr.ts';
 import { compileMatchStatements } from './expr-match.ts';
+import { tryCompileGridDecisionTree } from './grid-tree.ts';
 import { callableKey, resolveTypeNameTS, vName, type RuleToEmit } from './names.ts';
 import { compilePatternCheck, joinPatternAnd } from './patterns.ts';
 import { compileRuntimeRefinementCheck } from './refinements.ts';
@@ -42,12 +43,18 @@ export function compileRuleLines(r: RuleToEmit, baseCtx: CompileContext): string
   const emitExprReturnStmts = (expr: IrExpr, evalCtx: CompileContext): void => {
     let cur: IrExpr = expr;
     let curCtx = evalCtx;
+    const declaredVars = new Set<string>(rVars.values());
     const letLocals: { readonly vn: string; readonly afterIdx: number }[] = [];
-    while (cur.kind === 'paren' || cur.kind === 'labeled' || (cur.kind === 'let' && retRfCheck === null)) {
+    while (
+      cur.kind === 'paren' ||
+      cur.kind === 'labeled' ||
+      (cur.kind === 'let' && retRfCheck === null && !declaredVars.has(vName(cur.name)))
+    ) {
       if (cur.kind === 'paren') { cur = cur.inner; continue; }
       if (cur.kind === 'labeled') { cur = cur.expr; continue; }
       const valCode = compileIrExpr(cur.value, curCtx);
       const vn = vName(cur.name);
+      declaredVars.add(vn);
       const rf =
         cur.needsRefinement && cur.declaredType !== undefined
           ? compileRuntimeRefinementCheck(vn, cur.declaredType, `let ${cur.name}`, curCtx)
@@ -78,49 +85,60 @@ export function compileRuleLines(r: RuleToEmit, baseCtx: CompileContext): string
   if (ir.body.kind === 'expr') {
     emitExprReturnStmts(ir.body.expr, rCtx);
   } else {
-    const kindLabel = ir.sourceKind === 'grid' ? 'Grid' : 'Rule';
-    for (const sk of ir.body.skips) {
-      const cond = compileIrExpr(sk.condition, rCtx);
-      lines.push(`  if (${cond}) throw new Error('${kindLabel} "${ir.name}" hit skipped condition');`);
-    }
-    for (const br of ir.body.branches) {
-      const condParts: string[] = [];
-      const pendingLets: { readonly bn: string; readonly expr: string }[] = [];
-      let branchCtx = rCtx;
-      if (br.patterns !== undefined) {
-        const subVars = new Map(rVars);
-        const subTypes = new Map(rTypes);
-        for (let i = 0; i < br.patterns.length; i++) {
-          const p = ir.params[i]!;
-          const m = compilePatternCheck(br.patterns[i]!, vName(p.name), rCtx);
-          if (m.cond !== 'true') condParts.push(m.cond);
-          for (const b of m.bindings) {
-            const bn = vName(b.name);
-            subVars.set(b.name, bn);
-            subTypes.set(b.name, b.type);
-            pendingLets.push({ bn, expr: b.expr });
-          }
-        }
-        branchCtx = cloneCompileCtx(rCtx, { vars: subVars, varTypes: subTypes });
-      } else if (br.condition !== undefined) {
-        condParts.push(compileIrExpr(br.condition, rCtx));
-      }
-      const guard = joinPatternAnd(condParts);
-      const bodyStmt = emitOutcome(br.outcome, branchCtx, '');
-      const letStmts = pendingLets
-        .filter((l) => hasIdentUsage(bodyStmt, l.bn))
-        .map((l) => `const ${l.bn} = ${l.expr};`);
-      if (letStmts.length > 0) {
-        lines.push(`  if (${guard}) { ${letStmts.join(' ')} ${bodyStmt} }`);
-      } else {
-        lines.push(`  if (${guard}) { ${bodyStmt} }`);
-      }
-    }
-    if (ir.body.otherwise !== undefined) {
-      lines.push(emitOutcome(ir.body.otherwise, rCtx, '  '));
+    const treeLines = tryCompileGridDecisionTree(
+      ir,
+      rCtx,
+      retRfCheck,
+      emitOutcome,
+      (e, evalCtx) => compileIrExpr(e, evalCtx),
+    );
+    if (treeLines !== null) {
+      lines.push(...treeLines);
     } else {
-      const fallback = ir.sourceKind === 'grid' ? 'had no matching row' : 'had no matching clause';
-      lines.push(`  throw new Error('${kindLabel} "${ir.name}" ${fallback}');`);
+      const kindLabel = ir.sourceKind === 'grid' ? 'Grid' : 'Rule';
+      for (const sk of ir.body.skips) {
+        const cond = compileIrExpr(sk.condition, rCtx);
+        lines.push(`  if (${cond}) throw new Error('${kindLabel} "${ir.name}" hit skipped condition');`);
+      }
+      for (const br of ir.body.branches) {
+        const condParts: string[] = [];
+        const pendingLets: { readonly bn: string; readonly expr: string }[] = [];
+        let branchCtx = rCtx;
+        if (br.patterns !== undefined) {
+          const subVars = new Map(rVars);
+          const subTypes = new Map(rTypes);
+          for (let i = 0; i < br.patterns.length; i++) {
+            const p = ir.params[i]!;
+            const m = compilePatternCheck(br.patterns[i]!, vName(p.name), rCtx);
+            if (m.cond !== 'true') condParts.push(m.cond);
+            for (const b of m.bindings) {
+              const bn = vName(b.name);
+              subVars.set(b.name, bn);
+              subTypes.set(b.name, b.type);
+              pendingLets.push({ bn, expr: b.expr });
+            }
+          }
+          branchCtx = cloneCompileCtx(rCtx, { vars: subVars, varTypes: subTypes });
+        } else if (br.condition !== undefined) {
+          condParts.push(compileIrExpr(br.condition, rCtx));
+        }
+        const guard = joinPatternAnd(condParts);
+        const bodyStmt = emitOutcome(br.outcome, branchCtx, '');
+        const letStmts = pendingLets
+          .filter((l) => hasIdentUsage(bodyStmt, l.bn))
+          .map((l) => `const ${l.bn} = ${l.expr};`);
+        if (letStmts.length > 0) {
+          lines.push(`  if (${guard}) { ${letStmts.join(' ')} ${bodyStmt} }`);
+        } else {
+          lines.push(`  if (${guard}) { ${bodyStmt} }`);
+        }
+      }
+      if (ir.body.otherwise !== undefined) {
+        lines.push(emitOutcome(ir.body.otherwise, rCtx, '  '));
+      } else {
+        const fallback = ir.sourceKind === 'grid' ? 'had no matching row' : 'had no matching clause';
+        lines.push(`  throw new Error('${kindLabel} "${ir.name}" ${fallback}');`);
+      }
     }
   }
   const bodyText = lines.slice(1).join('\n');

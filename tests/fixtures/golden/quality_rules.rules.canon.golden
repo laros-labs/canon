@@ -3,6 +3,9 @@
 import { _fromSafeNum, _toSafeNum } from "./_runtime.canon.ts";
 import type { _O_Mode, Mode } from "./quality_rules.types.canon.ts";
 
+export function accessOk(is_admin: boolean, is_owner: boolean, suspended: boolean): boolean {
+  return !suspended && (is_admin || is_owner);
+}
 export function headerOk(kw: string, ver: string, flag: boolean): boolean {
   return kw === "canon" && (ver === "0.8" || ver === "0.7") && flag;
 }
@@ -26,11 +29,10 @@ function fn_match_mode_nested(v_m: _O_Mode, v_bonus: bigint): bigint {
 
 
 function fn_mode_weight(v_m: _O_Mode, v_active: boolean): bigint {
-  if (v_m === "mode_fast" && v_active) { return 10n; }
-  if (v_m === "mode_fast" && !v_active) { return 5n; }
-  if (v_m === "mode_safe" && v_active) { return 4n; }
-  if (v_m === "mode_safe" && !v_active) { return 2n; }
-  if (v_m === "mode_off") { return 0n; }
-  throw new Error('Grid "mode_weight" had no matching row');
+  switch (v_m) {
+    case "mode_fast": return v_active ? 10n : 5n;
+    case "mode_safe": return v_active ? 4n : 2n;
+    case "mode_off": return 0n;
+  }
 }
 

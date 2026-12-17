@@ -135,6 +135,7 @@ export function buildTsAppRuntime(
         includeStatefulPublic &&
         (ln.startsWith('export interface AreaOracleState') ||
           ln.startsWith('export interface ImportedStates') ||
+          ln.startsWith('export interface $ImportedState_') ||
           ln.startsWith('export type ImportedStates'));
       const rw = rewriteOracleInternalLine(ln, areaPascal);
       statefulInternalLines.push(isPublicStateDecl ? `export ${rw}` : rw);

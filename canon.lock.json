@@ -3,22 +3,22 @@
   "targets": {
     "ts-app": {
       "src/cli/_runtime.canon.ts": "193cb07fd8c28ce594ed69ec0fe15fa1e6881cdfc7d2cefb8e9f399c4830b13b",
-      "src/cli/canon_cli.rules.canon.ts": "ee42c5372115ad748b5d54716655e2ec53455c1bafcf78206e00cf4aa245048d",
+      "src/cli/canon_cli.rules.canon.ts": "6412c6ef0323945d7836dcd0b99b982be461e6df58c5a661d69e2a829f0b7a6c",
       "src/cli/canon_cli.types.canon.ts": "7c10d88e5b19cfca0cd6b9c84bce3d819f47713722db7f856586db25a13bd16e",
-      "src/cli/canon_cli_workspace.rules.canon.ts": "d048244ef51a7df63733be3b9b38c9180209e356f563d9d78996de43f92cd833",
+      "src/cli/canon_cli_workspace.rules.canon.ts": "49cd17c055e5fd6923443d11741a03784bc12b4698d6cfc874113bc5b72a4d93",
       "src/cli/canon_cli_workspace.types.canon.ts": "85ebf37242f7adee194248d123399e3d3782842e6ec4f2323b1cc4747f10a811",
       "src/core/_runtime.canon.ts": "3853d3cae7625687307994b25da5387a7f8c8463beea73c911159905491b281f",
-      "src/core/canon_core.rules.canon.ts": "77189058c6e222522efca9f772b0d1433872d91c096eb840cf75465b6d9ceed5",
+      "src/core/canon_core.rules.canon.ts": "cc510974cef2a2c2a599511c28ded01d314daec0d10d8feb120cbf75c17e73c1",
       "src/core/canon_core.types.canon.ts": "bb7bb9f0cb6d96ac3024ea1f66d0eae579bcaeb8e6dcd7874e5a99ae7dbf4968",
-      "src/core/canon_guardrails.rules.canon.ts": "1c4b37e1d4e71bb8e8d9db974375f4a73266956804b5581b208a31e7fadcf216",
+      "src/core/canon_guardrails.rules.canon.ts": "e3853a11483e6251d39abe6c9b2fbaa361a38d568290c94e322d7264a2c76b57",
       "src/core/canon_guardrails.types.canon.ts": "066e1b33d470f65172b1974e4f1c4cc7ab45b9079a20ba777791378c8d609bae",
       "src/core/canon_registry.rules.canon.ts": "a5f3ab476ca8246fc22c5c3a13dbaa9d574b13a8f3c1b8c6f07e144c35f1ed32",
-      "src/core/task/canon_task.rules.canon.ts": "f5cdb7cc24afd630640957b585090b67fb1e4f812ec59c5ed56a3a90c6760d9d",
+      "src/core/task/canon_task.rules.canon.ts": "b245f7a6748f4e2ad280edd0cf569df7c0c6d78f79431324ac00c713b26ec80c",
       "src/core/task/canon_task.types.canon.ts": "12f0c7622fa1b2daf25ddcae19ed9d247d4f148174c5da9933e470142b50376c",
       "src/targets/_runtime.canon.ts": "3853d3cae7625687307994b25da5387a7f8c8463beea73c911159905491b281f",
       "src/targets/canon_targets.rules.canon.ts": "8f6d48f327ada8122958258517e87c3fdaee4672265e17bb5172f6192a7a933c",
-      "src/targets/ts/canon_typescript.rules.canon.ts": "780f9f3a0f7237c830fcd494288cbc836a11bea7d611e95296ad6877e15e3af7",
-      "src/targets/ts/canon_typescript.types.canon.ts": "ff62d5675bf08c897284d8a47898b5ef3c7b2e0e569162d7e578b4b6a864c855"
+      "src/targets/ts/canon_typescript.rules.canon.ts": "cd52b3a994b9de0d23ca3afa756c8f8ff259261782fe975e86c5754de3468306",
+      "src/targets/ts/canon_typescript.types.canon.ts": "8d98649ce0e088c3c1a67124ca4cf8d86c3b4646f779a54a5b5917c430b76a56"
     }
   }
 }

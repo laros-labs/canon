@@ -26,6 +26,8 @@ pub enum RuntimeShakeMode = shake_per_root | emit_full_runtime
 
 pub enum InternalExportAction = export_internal | keep_private | prune_internal
 
+pub enum GridLoweringMode = grid_decision_tree | grid_flat_if
+
 pub grid ts_app_hygiene_exempt(is_gen_suffix: Bool, in_codegen_dir: Bool) -> Bool
   because "Generated *<file_suffix> (default *.gen.*) files and files inside configured [codegen.*] or project.gen_dir directories bypass W514 and W515 hygiene warnings."
 {
@@ -188,6 +190,17 @@ pub grid ts_app_inline_passthrough_policy(is_passthrough_call: Bool, imported_by
   | true                | false                  | false             | true                | => false  |
 }
 
+pub grid ts_app_grid_lowering_policy(is_grid: Bool, has_skips: Bool, has_otherwise: Bool, all_finite_simple_cols: Bool) -> GridLoweringMode
+  because "Compile exhaustive finite-domain grids without skips or otherwise clauses as decision trees; fall back to flat if-chains otherwise."
+{
+  | is_grid | has_skips | has_otherwise | all_finite_simple_cols | => mode               |
+  | true    | false     | false         | true                   | => grid_decision_tree |
+  | false   | _         | _             | _                      | => grid_flat_if       |
+  | true    | true      | _             | _                      | => grid_flat_if       |
+  | true    | false     | true          | _                      | => grid_flat_if       |
+  | true    | false     | false         | false                  | => grid_flat_if       |
+}
+
 example "modular ts-app split, row eligibility, import routing, check exit, and hygiene exemptions hold"
   because "Stateless leaf areas emit only types (and rules if present) without empty action/query stubs, while generated dirs and *.gen.ts files are hygiene-exempt."
 {
@@ -260,6 +273,16 @@ example "ts-app quality policy rules hold"
   expect not ts_app_inline_passthrough_policy(true, true, false, false)
   expect not ts_app_inline_passthrough_policy(true, false, true, false)
   expect not ts_app_inline_passthrough_policy(true, false, false, true)
+}
+
+example "ts-app grid lowering policy holds"
+  because "Exhaustive finite-domain grids without skips or otherwise clauses lower to decision trees, while non-grids or unsupported features stay flat if-chains."
+{
+  expect ts_app_grid_lowering_policy(true, false, false, true) == grid_decision_tree
+  expect ts_app_grid_lowering_policy(false, false, false, true) == grid_flat_if
+  expect ts_app_grid_lowering_policy(true, true, false, true) == grid_flat_if
+  expect ts_app_grid_lowering_policy(true, false, true, true) == grid_flat_if
+  expect ts_app_grid_lowering_policy(true, false, false, false) == grid_flat_if
 }
 
 law live_ts_app_hygiene_matches_spec [pure]

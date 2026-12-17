@@ -1,7 +1,8 @@
 import type { IrExpr, IrMatchArm, IrPat } from '../../../core/ir/types.ts';
+import { unwrapType } from '../../../core/types.ts';
 import { cloneCompileCtx, hasIdentUsage, nextTmp, type CompileContext } from './context.ts';
 import { PREC_ATOM, PREC_LOWEST, type CompileExprFn } from './expr-binary.ts';
-import { vName } from './names.ts';
+import { resolveTypeNameTS, vName } from './names.ts';
 import { compilePatternCheck } from './patterns.ts';
 
 function unwrapIrPat(p: IrPat): IrPat {
@@ -52,6 +53,28 @@ export function extractSwitchableMatch(arms: readonly IrMatchArm[]): SwitchableM
   return { cases, ...(defaultExpr !== undefined ? { defaultExpr } : {}) };
 }
 
+function patBindsVar(p: IrPat, targetVn: string): boolean {
+  const u = unwrapIrPat(p);
+  switch (u.kind) {
+    case 'binder':
+      return vName(u.name) === targetVn;
+    case 'some':
+    case 'ok':
+    case 'err':
+      return patBindsVar(u.inner, targetVn);
+    case 'tuple':
+      return u.elements.some((el) => patBindsVar(el, targetVn));
+    case 'record':
+      return u.fieldPats.some((fp) => patBindsVar(fp.pattern, targetVn));
+    case 'variant':
+      return u.args.some((a) => patBindsVar(a, targetVn));
+    case 'any_of':
+      return u.items.some((it) => patBindsVar(it, targetVn));
+    default:
+      return false;
+  }
+}
+
 /** Compiles a `match` expression into statements using `onArmExpr` for each branch outcome. */
 export function compileMatchStatements(
   expr: Extract<IrExpr, { kind: 'match' }>,
@@ -60,10 +83,12 @@ export function compileMatchStatements(
   pad: string,
   onArmExpr: (armExpr: IrExpr, armCtx: CompileContext, armPad: string) => string,
 ): readonly string[] {
-  const simpleLocal = expr.scrutinee.kind === 'local' || expr.scrutinee.kind === 'self';
-  const scrVar = simpleLocal ? compileExpr(expr.scrutinee, ctx, PREC_ATOM) : nextTmp(ctx, '_m');
-  const scrCode = simpleLocal ? scrVar : compileExpr(expr.scrutinee, ctx, PREC_LOWEST);
   const sw = extractSwitchableMatch(expr.arms);
+  const canReuseIdent = expr.scrutinee.kind === 'local' || expr.scrutinee.kind === 'self';
+  const scrCandidate = canReuseIdent ? compileExpr(expr.scrutinee, ctx, PREC_ATOM) : '';
+  const simpleLocal = canReuseIdent && (sw !== null || !expr.arms.some((a) => patBindsVar(a.pattern, scrCandidate)));
+  const scrVar = simpleLocal ? scrCandidate : nextTmp(ctx, '_m');
+  const scrCode = simpleLocal ? scrVar : compileExpr(expr.scrutinee, ctx, PREC_LOWEST);
   if (sw !== null) {
     const out: string[] = [`${pad}switch (${scrCode}) {`];
     for (const c of sw.cases) {
@@ -99,7 +124,7 @@ export function compileMatchStatements(
       .map((l) => `const ${l.vn} = ${l.expr};`);
     const body = lets.length > 0 ? `${lets.join(' ')} ${rhsStmt}` : rhsStmt;
     if (matched.cond === 'true') {
-      branchLines.push(`${pad}${body}`);
+      branchLines.push(lets.length > 0 ? `${pad}{ ${body} }` : `${pad}${body}`);
     } else {
       branchLines.push(`${pad}if (${matched.cond}) { ${body} }`);
     }
@@ -114,5 +139,10 @@ export function compileMatchStatements(
   if (!hasIdentUsage(bodyStr, scrVar)) {
     return [`${pad}void (${scrCode});`, ...branchLines];
   }
-  return [`${pad}const ${scrVar} = ${scrCode};`, ...branchLines];
+  const isUnion = unwrapType(expr.scrutinee.type).kind === 'union';
+  const wrapAs = isUnion && (expr.scrutinee.kind === 'if' || expr.scrutinee.kind === 'binary' || expr.scrutinee.kind === 'let');
+  const scrRhs = isUnion
+    ? `${wrapAs ? `(${scrCode})` : scrCode} as ${resolveTypeNameTS(expr.scrutinee.type, ctx)}`
+    : scrCode;
+  return [`${pad}const ${scrVar} = ${scrRhs};`, ...branchLines];
 }

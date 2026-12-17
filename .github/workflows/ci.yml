@@ -20,9 +20,11 @@ jobs:
       - name: Install Python test dependencies
         run: python3 -m pip install --upgrade pip hypothesis pydantic limits==5.8.0
       - run: bun install --frozen-lockfile
+      - run: bun audit
       - run: bun run typecheck
       - run: bun run build
       - run: bun test --timeout 30000
       - run: node dist/cli/bin.js check
+      - run: node dist/cli/bin.js codegen --target ts-app --check
       - run: node dist/cli/bin.js fmt --check && node dist/cli/bin.js fmt --check examples/payments.canon examples/routing.canon
       - run: npm pack --dry-run

@@ -22,10 +22,12 @@ function classifyCodecProps(
     const k = `ra:${dir}:${typeKey(t.area, t.name)}`;
     if (seen.has(k)) return { isBrandedHandle: false, requiresSorting: false, representationMatches: true };
     seen.add(k);
+    const baseOpts = codecForType(t, meta, opts);
+    const mergedOpts = opts.option !== undefined ? { ...baseOpts, option: opts.option } : baseOpts;
     return {
       isBrandedHandle: false,
       requiresSorting: false,
-      representationMatches: isIdentityCodec(t.base, meta, codecForType(t, meta, opts), dir, seen),
+      representationMatches: isIdentityCodec(t.base, meta, mergedOpts, dir, seen),
     };
   }
   const u = unwrapType(t);
@@ -48,8 +50,10 @@ function classifyCodecProps(
     case 'atom':
     case 'entity':
       return { isBrandedHandle: true, requiresSorting: false, representationMatches: true };
-    case 'opaque':
-      return { isBrandedHandle: true, requiresSorting: false, representationMatches: opts.wire !== 'bytes' };
+    case 'opaque': {
+      const tOpts = codecForType(u, meta, opts);
+      return { isBrandedHandle: true, requiresSorting: false, representationMatches: tOpts.wire !== 'bytes' };
+    }
     case 'enum':
     case 'lattice':
     case 'subset': {

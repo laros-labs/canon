@@ -3,28 +3,16 @@
 import type { TestCliExitCode } from "./canon_cli_workspace.types.canon.ts";
 
 export function shouldTestArea(in_requested_files: boolean, has_area_filter: boolean, matches_area_filter: boolean, has_adapter_filter: boolean, run_all_flag: boolean, area_declares_adapter: boolean): boolean {
-  if (!in_requested_files && !run_all_flag) { return false; }
-  if (!in_requested_files && has_area_filter && !matches_area_filter && run_all_flag) { return false; }
-  if (in_requested_files && has_area_filter && !matches_area_filter) { return false; }
-  if (in_requested_files && !has_area_filter && !has_adapter_filter) { return true; }
-  if (in_requested_files && has_area_filter && matches_area_filter && !has_adapter_filter) { return true; }
-  if (in_requested_files && !has_area_filter && has_adapter_filter && run_all_flag) { return true; }
-  if (in_requested_files && has_area_filter && matches_area_filter && has_adapter_filter && run_all_flag) { return true; }
-  if (!in_requested_files && !has_area_filter && run_all_flag) { return true; }
-  if (!in_requested_files && has_area_filter && matches_area_filter && run_all_flag) { return true; }
-  if (in_requested_files && !has_area_filter && has_adapter_filter && !run_all_flag && area_declares_adapter) { return true; }
-  if (in_requested_files && has_area_filter && matches_area_filter && has_adapter_filter && !run_all_flag && area_declares_adapter) { return true; }
-  if (in_requested_files && !has_area_filter && has_adapter_filter && !run_all_flag && !area_declares_adapter) { return false; }
-  if (in_requested_files && has_area_filter && matches_area_filter && has_adapter_filter && !run_all_flag && !area_declares_adapter) { return false; }
-  throw new Error('Grid "should_test_area" had no matching row');
+  if (in_requested_files) { return has_area_filter ? matches_area_filter && (!has_adapter_filter || run_all_flag || area_declares_adapter) : !has_adapter_filter || run_all_flag || area_declares_adapter; }
+  return run_all_flag && (!has_area_filter || matches_area_filter);
 }
 export function singleFileLoadsTransitiveDeps(has_config_file: boolean, used_explicit_files: boolean, has_use_or_reads: boolean): boolean {
   return has_config_file && used_explicit_files && has_use_or_reads;
 }
 export function testExitCode(usage_valid: boolean, runtime_crashed: boolean, has_errors: boolean): TestCliExitCode {
-  if (!usage_valid) { return "test_usage_2"; }
-  if (usage_valid && runtime_crashed) { return "test_crash_3"; }
-  if (usage_valid && !runtime_crashed && has_errors) { return "test_failure_1"; }
-  if (usage_valid && !runtime_crashed && !has_errors) { return "test_ok_0"; }
-  throw new Error('Grid "test_exit_code" had no matching row');
+  if (usage_valid) {
+    if (runtime_crashed) { return "test_crash_3"; }
+    return has_errors ? "test_failure_1" : "test_ok_0";
+  }
+  return "test_usage_2";
 }

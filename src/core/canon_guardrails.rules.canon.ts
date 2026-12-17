@@ -6,21 +6,26 @@ export function protectedSpecPath(in_workspace: boolean, in_specs_dir: boolean, 
   return in_workspace && (in_specs_dir || is_manifest || canon_suffix || known_failure_suffix);
 }
 export function ratchetCloneGroupVerdict(relation: RatchetCloneRelation): RatchetVerdict {
-  if (relation === "clone_absent") { return "fail_regression"; }
-  if (relation === "clone_exact_match") { return "pass_clean"; }
-  if (relation === "clone_new_or_expanded") { return "fail_regression"; }
-  if (relation === "clone_shrunk") { return "pass_improved"; }
-  if (relation === "clone_shrunk_from_5_group") { return "pass_improved"; }
-  if (relation === "clone_legacy_2_member_exact") { return "pass_clean"; }
-  if (relation === "clone_legacy_truncated_unchanged") { return "pass_clean"; }
-  if (relation === "clone_unrelated_with_unrecorded_slots") { return "fail_regression"; }
-  if (relation === "clone_duplicate_name_same_file_unrelated") { return "fail_regression"; }
-  throw new Error('Grid "ratchet_clone_group_verdict" had no matching row');
+  switch (relation) {
+    case "clone_absent":
+    case "clone_new_or_expanded":
+    case "clone_unrelated_with_unrecorded_slots":
+    case "clone_duplicate_name_same_file_unrelated": {
+      return "fail_regression";
+    }
+    case "clone_exact_match": case "clone_legacy_2_member_exact": case "clone_legacy_truncated_unchanged": return "pass_clean";
+    case "clone_shrunk": case "clone_shrunk_from_5_group": return "pass_improved";
+  }
 }
 export function ratchetLineLimitVerdict(baseline: RatchetBaselineState, delta: RatchetLineDelta): RatchetVerdict {
-  if (baseline === "baseline_absent") { return "fail_regression"; }
-  if (baseline === "baseline_present" && delta === "delta_lower") { return "pass_improved"; }
-  if (baseline === "baseline_present" && delta === "delta_equal") { return "pass_clean"; }
-  if (baseline === "baseline_present" && delta === "delta_higher") { return "fail_regression"; }
-  throw new Error('Grid "ratchet_line_limit_verdict" had no matching row');
+  switch (baseline) {
+    case "baseline_absent": return "fail_regression";
+    case "baseline_present": {
+      switch (delta) {
+        case "delta_lower": return "pass_improved";
+        case "delta_equal": return "pass_clean";
+        case "delta_higher": return "fail_regression";
+      }
+    }
+  }
 }

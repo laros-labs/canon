@@ -14,7 +14,6 @@ import {
 
 const ROOT = resolve(import.meta.dirname, '..');
 const BIN = join(ROOT, 'src/cli/bin.ts');
-const TSC_BIN = join(ROOT, 'node_modules/.bin/tsc');
 const PY_BIN = existsSync('/tmp/canon-py-venv/bin/python3')
   ? '/tmp/canon-py-venv/bin/python3'
   : 'python3';
@@ -360,8 +359,8 @@ describe('Multi-file area fragments (fragment area <name>)', () => {
         include: ['data.contract.gen.ts'],
       }),
     );
-    const tscRes = spawnSync(TSC_BIN, ['-p', join(dir, 'gen/tsconfig.json')], { encoding: 'utf8' });
-    expect(tscRes.status).toBe(0);
+    const tsChkRes = spawnSync(process.execPath, ['check', '-p', join(dir, 'gen/tsconfig.json')], { encoding: 'utf8' });
+    expect(tsChkRes.status).toBe(0);
 
     // Live TS adapter tests pass (runs write -> bin -> undo -> restore + [reachable] laws)
     const testRes = runCli(dir, ['test', '--adapter', 'live_data', '--runs', '10']);

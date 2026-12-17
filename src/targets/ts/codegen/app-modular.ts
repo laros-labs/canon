@@ -56,12 +56,15 @@ function buildPendingTypesFile(
   entry: AreaModularEntry,
   catalog: ReadonlyMap<string, AreaModularEntry>,
   path: string,
+  includeAllOracleTypes = false,
 ): PendingTypesFile {
   const isLocal = (td: (typeof entry.tables.orderedTypes)[number]) =>
     isLocallyEmittedModularType(td, entry.areaName, entry.program) &&
     (entry.emittedTypeKeys === undefined || entry.emittedTypeKeys.has(typeKey(td.areaName, td.origName)));
+  const isOracleLocal = (td: (typeof entry.tables.orderedTypes)[number]) =>
+    includeAllOracleTypes ? isLocallyEmittedModularType(td, entry.areaName, entry.program) : isLocal(td);
   const ownedOracle = entry.tables.orderedTypes
-    .filter(isLocal)
+    .filter(isOracleLocal)
     .map((td) => ({
       ...td,
       exported: false,
@@ -251,7 +254,7 @@ export function emitTsAppProgram(
     if (entry.hasTypesFile) {
       const p = joinDirFile(entry.outDir, `${entry.areaName}.types${entry.fileSuffix}`);
       filePathByBasename.set(`${entry.areaName}.types${entry.fileSuffix}`, p);
-      pendingTypes.push(buildPendingTypesFile(entry, catalog, p));
+      pendingTypes.push(buildPendingTypesFile(entry, catalog, p, skipRuntimeShake));
       anyForArea = true;
     }
     if (entry.hasRulesFile) {
@@ -290,12 +293,12 @@ export function emitTsAppProgram(
 
   // Two-pass finalization for rules + preliminary types pass so cross-area rule & type->rule imports prevent premature fn_* inlining/unexporting.
   const prelimRules = pendingRules.map((pr) =>
-    finalizePendingRulesFile(pr, catalog, importsCfg, importedByFile.get(pr.path) ?? new Set()),
+    finalizePendingRulesFile(pr, catalog, importsCfg, importedByFile.get(pr.path) ?? new Set(), skipRuntimeShake),
   );
   for (const f of prelimRules) recordModularImports(f.path, f.content, importedByFile, filePathByBasename);
   for (let pass = 0; pass <= pendingTypes.length; pass++) {
     const preTypes = pendingTypes.map((pt) =>
-      finalizePendingTypesFile(pt, catalog, importsCfg, importedByFile.get(pt.path) ?? new Set()),
+      finalizePendingTypesFile(pt, catalog, importsCfg, importedByFile.get(pt.path) ?? new Set(), skipRuntimeShake),
     );
     let added = false;
     for (const f of preTypes) {
@@ -304,7 +307,7 @@ export function emitTsAppProgram(
     if (!added) break;
   }
   const finalRules = pendingRules.map((pr) =>
-    finalizePendingRulesFile(pr, catalog, importsCfg, importedByFile.get(pr.path) ?? new Set()),
+    finalizePendingRulesFile(pr, catalog, importsCfg, importedByFile.get(pr.path) ?? new Set(), skipRuntimeShake),
   );
 
   // Rebuild non-type cross-imports cleanly from finalRules + immediateFiles, then iterate types to fixed point.
@@ -315,7 +318,7 @@ export function emitTsAppProgram(
   let finalTypes: EmittedFile[] = [];
   for (let pass = 0; pass <= pendingTypes.length; pass++) {
     finalTypes = pendingTypes.map((pt) =>
-      finalizePendingTypesFile(pt, catalog, importsCfg, importedByFile.get(pt.path) ?? new Set()),
+      finalizePendingTypesFile(pt, catalog, importsCfg, importedByFile.get(pt.path) ?? new Set(), skipRuntimeShake),
     );
     let added = false;
     for (const f of finalTypes) {

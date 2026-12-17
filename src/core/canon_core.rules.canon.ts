@@ -4,24 +4,28 @@ import { _fromSafeNum, _toSafeNum } from "./_runtime.canon.ts";
 import type { _O_OwnsPatternKind, ActionLivenessVerdict, ActiveTarget, CheckOutcome, ClauseTargetQualifier, OwnsPatternKind } from "./canon_core.types.canon.ts";
 
 export function actionLivenessVerdict(proven_by_example: boolean, reached_by_bfs: boolean): ActionLivenessVerdict {
-  if (proven_by_example) { return "action_live"; }
-  if (!proven_by_example && reached_by_bfs) { return "action_live"; }
-  if (!proven_by_example && !reached_by_bfs) { return "dead_action_w412"; }
-  throw new Error('Grid "action_liveness_verdict" had no matching row');
+  return proven_by_example || reached_by_bfs ? "action_live" : "dead_action_w412";
 }
 export function clauseMatchesTargetPolicy(clause_target: ClauseTargetQualifier, active_target: ActiveTarget): boolean {
-  if (clause_target === "unqualified") { return true; }
-  if (clause_target === "for_typescript" && active_target === "typescript") { return true; }
-  if (clause_target === "for_typescript" && active_target === "python") { return false; }
-  if (clause_target === "for_python" && active_target === "typescript") { return false; }
-  if (clause_target === "for_python" && active_target === "python") { return true; }
-  throw new Error('Grid "clause_matches_target_policy" had no matching row');
+  switch (clause_target) {
+    case "unqualified": return true;
+    case "for_typescript": {
+      switch (active_target) {
+        case "typescript": return true;
+        case "python": return false;
+      }
+    }
+    case "for_python": {
+      switch (active_target) {
+        case "typescript": return false;
+        case "python": return true;
+      }
+    }
+  }
 }
 export function diagnosticSummary(has_error: boolean, has_warning: boolean): CheckOutcome {
   if (has_error) { return "errors_present"; }
-  if (!has_error && has_warning) { return "warnings_only"; }
-  if (!has_error && !has_warning) { return "clean"; }
-  throw new Error('Grid "diagnostic_summary" had no matching row');
+  return has_warning ? "warnings_only" : "clean";
 }
 export function ownsSpecificityScore(literal_len: number, kind: OwnsPatternKind): number { return _toSafeNum(fn_owns_specificity_score(_fromSafeNum(literal_len), kind)); }
 export function refinementSamplingDiagnostic(int_base: boolean, direct_linear_bounds: boolean): (string | null) {

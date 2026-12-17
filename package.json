@@ -71,7 +71,7 @@
     "build": "bun run sync:docs && bun run clean && tsc -p tsconfig.build.json && bun -e \"require('node:fs').chmodSync('dist/cli/bin.js',0o755)\"",
     "build:aot": "bun scripts/build-aot.mjs",
     "prepack": "bun run build",
-    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.cli.json",
+    "typecheck": "bun check -p tsconfig.json && bun check -p tsconfig.cli.json",
     "test": "bun test",
     "canon": "bun src/cli/bin.ts"
   },

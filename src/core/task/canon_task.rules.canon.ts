@@ -3,9 +3,7 @@
 import type { DuplicatePromotionVerdict } from "./canon_task.types.canon.ts";
 
 export function duplicatePromotionVerdict(forbid_reimplementation: boolean): DuplicatePromotionVerdict {
-  if (forbid_reimplementation) { return "duplicate_error_e709"; }
-  if (!forbid_reimplementation) { return "duplicate_warn_w515"; }
-  throw new Error('Grid "duplicate_promotion_verdict" had no matching row');
+  return forbid_reimplementation ? "duplicate_error_e709" : "duplicate_warn_w515";
 }
 export function effectiveTaskDraft(contract_draft: boolean, cli_draft: boolean): boolean {
   return contract_draft || cli_draft;

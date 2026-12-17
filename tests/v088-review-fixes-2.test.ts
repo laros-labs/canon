@@ -378,11 +378,11 @@ example "checks ok" because "All calls execute cleanly."
       }),
     });
     if (existsSync(join(ROOT, 'node_modules'))) symlinkSync(join(ROOT, 'node_modules'), join(dir, 'node_modules'), 'dir');
-    const tsc = spawnSync(process.execPath, [join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc'), '--project', join(dir, 'tsconfig.json')], {
+    const tsChk = spawnSync(process.execPath, ['check', '-p', join(dir, 'tsconfig.json')], {
       cwd: dir,
       encoding: 'utf8',
     });
-    expect({ status: tsc.status, out: tsc.stdout, err: tsc.stderr }).toEqual({ status: 0, out: '', err: '' });
+    expect({ status: tsChk.status, msg: tsChk.status === 0 ? '' : `${tsChk.stdout}\n${tsChk.stderr}` }).toEqual({ status: 0, msg: '' });
   });
 
   test('canon test guards arbActionByName and queries when reads / imported entity pools are empty', async () => {

@@ -159,7 +159,7 @@ export function compilePatternCheck(
       }
       if (pat.args.length === 0) {
         return {
-          cond: `typeof ${scrExpr} === 'string' ? ${scrExpr} === ${JSON.stringify(pat.variantName)} : (${scrExpr} as { kind: string }).kind === ${JSON.stringify(pat.variantName)}`,
+          cond: `(typeof ${scrExpr} === 'string' ? ${scrExpr} === ${JSON.stringify(pat.variantName)} : (${scrExpr} as { kind: string }).kind === ${JSON.stringify(pat.variantName)})`,
           bindings: [],
         };
       }

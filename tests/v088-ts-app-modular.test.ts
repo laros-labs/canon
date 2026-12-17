@@ -231,8 +231,8 @@ min_clone_nodes = 5
       }),
       'utf8',
     );
-    const tsc = spawnSync(process.execPath, [TSC_BIN, '--project', join(ws, 'tsconfig.json')], { cwd: ws, encoding: 'utf8' });
-    expect({ status: tsc.status, out: tsc.stdout, err: tsc.stderr }).toEqual({ status: 0, out: '', err: '' });
+    const chk = spawnSync(process.execPath, ['check', '-p', join(ws, 'tsconfig.json')], { cwd: ws, encoding: 'utf8' });
+    expect({ status: chk.status, msg: chk.status === 0 ? '' : `${chk.stdout}\n${chk.stderr}` }).toEqual({ status: 0, msg: '' });
 
     // 6. Execute camelCase pure rules & pure row-level DB transitions
     const privacyRules = await import(join(ws, 'src/core/gen/privacy_types.rules.gen.ts'));
@@ -556,8 +556,8 @@ action check_item(it: RecallItem, r: RetiredProvenanceStanding) -> Bool
       }),
       'utf8',
     );
-    const tsc = spawnSync(process.execPath, [TSC_BIN, '--project', join(ws, 'tsconfig.json')], { cwd: ws, encoding: 'utf8' });
-    expect({ status: tsc.status, out: tsc.stdout, err: tsc.stderr }).toEqual({ status: 0, out: '', err: '' });
+    const chk = spawnSync(process.execPath, ['check', '-p', join(ws, 'tsconfig.json')], { cwd: ws, encoding: 'utf8' });
+    expect({ status: chk.status, msg: chk.status === 0 ? '' : `${chk.stdout}\n${chk.stderr}` }).toEqual({ status: 0, msg: '' });
 
     const recallTypes = await import(join(ws, 'src/core/gen/recall.types.gen.ts'));
     expect(recallTypes.decodeElidableStanding('replaced')).toEqual({ ok: true, value: 'replaced' });
@@ -673,7 +673,6 @@ rule open_door(req: DoorReq) -> Bool because "Door rejects active when elidable.
           target: 'ES2022',
           module: 'ESNext',
           moduleResolution: 'bundler',
-          baseUrl: '.',
           paths: { 'laros/core/recall/*': ['./src/core/recall/*'] },
           noEmit: true,
           skipLibCheck: true,
@@ -682,8 +681,8 @@ rule open_door(req: DoorReq) -> Bool because "Door rejects active when elidable.
       }),
       'utf8',
     );
-    const tsc = spawnSync(process.execPath, [TSC_BIN, '--project', join(ws, 'tsconfig.json')], { cwd: ws, encoding: 'utf8' });
-    expect({ status: tsc.status, out: tsc.stdout, err: tsc.stderr }).toEqual({ status: 0, out: '', err: '' });
+    const chk = spawnSync(process.execPath, ['check', '-p', join(ws, 'tsconfig.json')], { cwd: ws, encoding: 'utf8' });
+    expect({ status: chk.status, msg: chk.status === 0 ? '' : `${chk.stdout}\n${chk.stderr}` }).toEqual({ status: 0, msg: '' });
 
     // 4. Root canon.lock.json written and --check passes
     expect(existsSync(join(ws, 'canon.lock.json'))).toBe(true);
@@ -810,8 +809,8 @@ action keep(p: PosInt) -> PosInt because "Uses refined PosInt." { return p }
       }),
       'utf8',
     );
-    const tscTypesOnly = spawnSync(process.execPath, [TSC_BIN, '--project', join(ws, 'tsconfig.json')], { cwd: ws, encoding: 'utf8' });
-    expect({ status: tscTypesOnly.status, out: tscTypesOnly.stdout, err: tscTypesOnly.stderr }).toEqual({ status: 0, out: '', err: '' });
+    const chkTypesOnly = spawnSync(process.execPath, ['check', '-p', join(ws, 'tsconfig.json')], { cwd: ws, encoding: 'utf8' });
+    expect({ status: chkTypesOnly.status, msg: chkTypesOnly.status === 0 ? '' : `${chkTypesOnly.stdout}\n${chkTypesOnly.stderr}` }).toEqual({ status: 0, msg: '' });
 
     writeFileSync(
       join(ws, 'canon.toml'),
@@ -820,8 +819,8 @@ action keep(p: PosInt) -> PosInt because "Uses refined PosInt." { return p }
     );
     const cgFull = spawnSync('bun', [BIN, 'codegen', '--target', 'ts-app'], { cwd: ws, encoding: 'utf8' });
     expect({ status: cgFull.status, err: cgFull.stderr }).toEqual({ status: 0, err: '' });
-    const tscFull = spawnSync(process.execPath, [TSC_BIN, '--project', join(ws, 'tsconfig.json')], { cwd: ws, encoding: 'utf8' });
-    expect({ status: tscFull.status, out: tscFull.stdout, err: tscFull.stderr }).toEqual({ status: 0, out: '', err: '' });
+    const chkFull = spawnSync(process.execPath, ['check', '-p', join(ws, 'tsconfig.json')], { cwd: ws, encoding: 'utf8' });
+    expect({ status: chkFull.status, msg: chkFull.status === 0 ? '' : `${chkFull.stdout}\n${chkFull.stderr}` }).toEqual({ status: 0, msg: '' });
   });
 
   test('supports enum_strip_prefix, enum_prefixes, bigint_types, and bigint_areas in ts-app 0.8.9-next1', async () => {

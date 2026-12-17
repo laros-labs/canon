@@ -4,45 +4,34 @@ import type { CheckOutcome as canon_core__CheckOutcome } from "../core/canon_cor
 import type { CliExitCode } from "./canon_cli.types.canon.ts";
 
 export function checkExitCode(request_valid: boolean, outcome: canon_core__CheckOutcome, governance_failed: boolean): CliExitCode {
-  if (!request_valid) { return "exit_usage_or_block"; }
-  if (request_valid && outcome === "errors_present") { return "exit_spec_failure"; }
-  if (request_valid && outcome === "warnings_only" && governance_failed) { return "exit_spec_failure"; }
-  if (request_valid && outcome === "clean" && governance_failed) { return "exit_spec_failure"; }
-  if (request_valid && outcome === "warnings_only" && !governance_failed) { return "exit_ok"; }
-  if (request_valid && outcome === "clean" && !governance_failed) { return "exit_ok"; }
-  throw new Error('Grid "check_exit_code" had no matching row');
+  if (request_valid) {
+    switch (outcome) {
+      case "clean": case "warnings_only": return governance_failed ? "exit_spec_failure" : "exit_ok";
+      case "errors_present": return "exit_spec_failure";
+    }
+  }
+  return "exit_usage_or_block";
 }
 export function codegenOutputDir(explicit_dir: (string | null), configured_dir: (string | null)): string {
   return explicit_dir ?? (configured_dir ?? ".");
 }
 export function diffExitCode(report_available: boolean, strict_mode: boolean, has_errors: boolean): CliExitCode {
-  if (!report_available) { return "exit_usage_or_block"; }
-  if (report_available && strict_mode && has_errors) { return "exit_spec_failure"; }
-  if (report_available && strict_mode && !has_errors) { return "exit_ok"; }
-  if (report_available && !strict_mode) { return "exit_ok"; }
-  throw new Error('Grid "diff_exit_code" had no matching row');
+  if (report_available) { return strict_mode && has_errors ? "exit_spec_failure" : "exit_ok"; }
+  return "exit_usage_or_block";
 }
 export function fmtExitCode(inputs_valid: boolean, check_only: boolean, has_changes: boolean, writes_completed: boolean): CliExitCode {
-  if (!inputs_valid) { return "exit_usage_or_block"; }
-  if (inputs_valid && check_only && has_changes) { return "exit_spec_failure"; }
-  if (inputs_valid && check_only && !has_changes) { return "exit_ok"; }
-  if (inputs_valid && !check_only && !writes_completed) { return "exit_spec_failure"; }
-  if (inputs_valid && !check_only && writes_completed) { return "exit_ok"; }
-  throw new Error('Grid "fmt_exit_code" had no matching row');
+  if (inputs_valid) {
+    if (check_only) { return has_changes ? "exit_spec_failure" : "exit_ok"; }
+    return writes_completed ? "exit_ok" : "exit_spec_failure";
+  }
+  return "exit_usage_or_block";
 }
 export function governanceVerifierCalled(enabled: boolean, verify_command_present: boolean, is_diff: boolean, strict_mode: boolean): boolean {
   return enabled && verify_command_present && (!is_diff || strict_mode);
 }
 export function needsSourceDiscovery(has_host_clause: boolean, has_boundaries: boolean, has_hygiene: boolean): boolean {
-  if (!has_host_clause && !has_boundaries && !has_hygiene) { return false; }
-  if (has_host_clause) { return true; }
-  if (!has_host_clause && has_boundaries) { return true; }
-  if (!has_host_clause && !has_boundaries && has_hygiene) { return true; }
-  throw new Error('Grid "needs_source_discovery" had no matching row');
+  return has_host_clause || has_boundaries || has_hygiene;
 }
 export function shouldRunTargetAnalysis(has_config_file: boolean, has_host_clause: boolean): boolean {
-  if (has_config_file) { return true; }
-  if (!has_config_file && has_host_clause) { return true; }
-  if (!has_config_file && !has_host_clause) { return false; }
-  throw new Error('Grid "should_run_target_analysis" had no matching row');
+  return has_config_file || has_host_clause;
 }

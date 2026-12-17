@@ -105,7 +105,7 @@ export function compileIrExpr(expr: IrExpr, ctx: CompileContext, parentPrec = PR
         const subTypes = new Map(ctx.varTypes);
         subTypes.set(c.item, c.itemType);
         const subCtx = cloneCompileCtx(ctx, { vars: subVars, varTypes: subTypes });
-        const iterCode = compileIrExpr(c.iter, ctx);
+        const iterCode = compileIrExpr(c.iter, ctx, c.where !== undefined ? PREC_LOWEST : PREC_POSTFIX);
         const kCode = compileIrExpr(c.key, subCtx);
         const vCode = compileIrExpr(c.value, subCtx);
         const pairTs = `readonly [${resolveTypeNameTS(expr.keyType, ctx)}, ${resolveTypeNameTS(expr.valType, ctx)}]`;
@@ -137,7 +137,7 @@ export function compileIrExpr(expr: IrExpr, ctx: CompileContext, parentPrec = PR
       const subTypes = new Map(ctx.varTypes);
       subTypes.set(expr.item, expr.itemType);
       const subCtx = cloneCompileCtx(ctx, { vars: subVars, varTypes: subTypes });
-      const iterCode = compileIrExpr(expr.iter, ctx);
+      const iterCode = compileIrExpr(expr.iter, ctx, expr.where !== undefined ? PREC_LOWEST : PREC_POSTFIX);
       const bodyCode = compileIrExpr(expr.expr, subCtx);
       const cmp = compareFnExprForType(expr.expr.type, ctx);
       const resT = resolveTypeNameTS(expr.expr.type, ctx);
@@ -192,7 +192,7 @@ export function compileIrExpr(expr: IrExpr, ctx: CompileContext, parentPrec = PR
       const subTypes = new Map(ctx.varTypes);
       subTypes.set(expr.item, expr.itemType);
       const subCtx = cloneCompileCtx(ctx, { vars: subVars, varTypes: subTypes });
-      const iterCode = compileIrExpr(expr.iter, ctx);
+      const iterCode = compileIrExpr(expr.iter, ctx, PREC_POSTFIX);
       const bodyCode = compileIrExpr(expr.body, subCtx);
       const itemTs = resolveTypeNameTS(expr.itemType, ctx);
       const lt = unwrapType(expr.type);
@@ -211,7 +211,7 @@ export function compileIrExpr(expr: IrExpr, ctx: CompileContext, parentPrec = PR
       const subTypes = new Map(ctx.varTypes);
       subTypes.set(expr.item, expr.itemType);
       const subCtx = cloneCompileCtx(ctx, { vars: subVars, varTypes: subTypes });
-      const iterCode = compileIrExpr(expr.iter, ctx);
+      const iterCode = compileIrExpr(expr.iter, ctx, expr.where !== undefined ? PREC_LOWEST : PREC_POSTFIX);
       const bodyCode = compileIrExpr(expr.expr, subCtx);
       const resT = resolveTypeNameTS(expr.expr.type, ctx);
       if (expr.where !== undefined) {
@@ -228,7 +228,7 @@ export function compileIrExpr(expr: IrExpr, ctx: CompileContext, parentPrec = PR
       const subTypes = new Map(ctx.varTypes);
       subTypes.set(expr.item, expr.itemType);
       const subCtx = cloneCompileCtx(ctx, { vars: subVars, varTypes: subTypes });
-      const iterCode = compileIrExpr(expr.iter, ctx);
+      const iterCode = compileIrExpr(expr.iter, ctx, PREC_POSTFIX);
       const bodyCode = compileIrExpr(expr.body, subCtx);
       const fn = expr.quantifier === 'all' ? 'every' : 'some';
       return `${iterCode}.${fn}((${itemVar}) => ${bodyCode})`;

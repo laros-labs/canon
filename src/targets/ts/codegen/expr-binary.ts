@@ -97,7 +97,10 @@ export function compileBinaryIrExpr(
         const l = compileExpr(expr.left, ctx, PREC_EQ + 1);
         const r = compileExpr(expr.right, ctx, PREC_EQ + 1);
         const op = expr.op === '==' ? '===' : '!==';
-        return wrapPrec(`${l} ${op} ${r}`, PREC_EQ, parentPrec);
+        const needsStringWiden =
+          lu.kind === 'subset' || ru.kind === 'subset' || (expr.left.kind === 'ctor_ref' && expr.right.kind === 'ctor_ref');
+        const lhs = needsStringWiden ? `(${l} as string)` : l;
+        return wrapPrec(`${lhs} ${op} ${r}`, PREC_EQ, parentPrec);
       }
       const l = compileExpr(expr.left, ctx, PREC_LOWEST);
       const r = compileExpr(expr.right, ctx, PREC_LOWEST);
@@ -154,11 +157,22 @@ export function compileBinaryIrExpr(
         const l = compileExpr(expr.left, ctx, PREC_LOWEST);
         return expr.op === 'in' ? `is_${tsName}(${l})` : wrapPrec(`!is_${tsName}(${l})`, PREC_UNARY, parentPrec);
       }
-      const l = compileExpr(expr.left, ctx, PREC_LOWEST);
-      const r = compileExpr(expr.right, ctx, PREC_POSTFIX);
+      const elemType =
+        rt.kind === 'map'
+          ? rt.key
+          : rt.kind === 'set' || rt.kind === 'list'
+            ? rt.elem
+            : expr.leftType;
       const lc = classifyEqOperand(expr.leftType);
-      const useStrictEq = tsAppEqualityStrategy(lc.primitive, lc.primitive, lc.boxedOption) === 'eq_strict';
-      const eqExpr = (item: string): string => (useStrictEq ? `${item} === ${l}` : `canonEq(${item}, ${l})`);
+      const rc = classifyEqOperand(elemType);
+      const useStrictEq = tsAppEqualityStrategy(lc.primitive, rc.primitive, lc.boxedOption || rc.boxedOption) === 'eq_strict';
+      const l = compileExpr(expr.left, ctx, useStrictEq ? PREC_EQ + 1 : PREC_LOWEST);
+      const r = compileExpr(expr.right, ctx, PREC_POSTFIX);
+      const leftU = unwrapType(expr.leftType);
+      const elemU = unwrapType(elemType);
+      const widenItem = leftU.kind === 'subset' || elemU.kind === 'subset';
+      const eqExpr = (item: string): string =>
+        useStrictEq ? `${widenItem ? `(${item} as string)` : item} === ${l}` : `canonEq(${item}, ${l})`;
       const check =
         rt.kind === 'map'
           ? `${r}.some(([ek]) => ${eqExpr('ek')})`

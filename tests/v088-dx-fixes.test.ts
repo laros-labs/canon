@@ -9,7 +9,6 @@ import { generateOracleCode } from '../src/targets/ts/emitter.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const BIN = join(ROOT, 'src/cli/bin.ts');
-const TSC_JS = join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc');
 const PY_BIN = existsSync('/tmp/canon-py-venv/bin/python3') ? '/tmp/canon-py-venv/bin/python3' : 'python3';
 const HAS_PY_DEPS = spawnSync(PY_BIN, ['-c', 'import hypothesis, pydantic'], { encoding: 'utf8' }).status === 0;
 const tempDirs: string[] = [];
@@ -57,12 +56,12 @@ function checkStrictTs(program: ProgramEnv, prefix: string): void {
     }),
     'utf8',
   );
-  const tsc = spawnSync(process.execPath, [TSC_JS, '--project', join(dir, 'tsconfig.json')], {
+  const chk = spawnSync(process.execPath, ['check', '-p', join(dir, 'tsconfig.json')], {
     cwd: dir,
     encoding: 'utf8',
     timeout: 15000,
   });
-  expect({ status: tsc.status, out: tsc.stdout, err: tsc.stderr }).toEqual({ status: 0, out: '', err: '' });
+  expect({ status: chk.status, msg: chk.status === 0 ? '' : `${chk.stdout}\n${chk.stderr}` }).toEqual({ status: 0, msg: '' });
 }
 
 function checkPythonSyntax(program: ProgramEnv, prefix: string): void {

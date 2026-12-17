@@ -164,10 +164,12 @@ function renameIdentifiersInCode(code: string, renames: ReadonlyMap<string, stri
       if (rep !== undefined) {
         let p = start - 1;
         while (p >= 0 && (code.charCodeAt(p) === 32 || code.charCodeAt(p) === 9)) p--;
-        const isProp = p >= 0 && code.charCodeAt(p) === 46 && (p - 1 < 0 || code.charCodeAt(p - 1) !== 46);
+        const pc = p >= 0 ? code.charCodeAt(p) : -1;
+        const isProp = pc === 46 && (p - 1 < 0 || code.charCodeAt(p - 1) !== 46);
         let q = i;
         while (q < n && (code.charCodeAt(q) === 32 || code.charCodeAt(q) === 9)) q++;
-        const isKey = code.charCodeAt(q) === 58 || (code.charCodeAt(q) === 63 && code.charCodeAt(q + 1) === 58);
+        const afterColon = code.charCodeAt(q) === 58 || (code.charCodeAt(q) === 63 && code.charCodeAt(q + 1) === 58);
+        const isKey = afterColon && (pc < 0 || pc === 123 || pc === 44 || pc === 59 || pc === 10);
         if (!isProp && !isKey) {
           out.push(code.slice(copyFrom, start), rep);
           copyFrom = i;
@@ -234,6 +236,7 @@ export function finalizePendingRulesFile(
   catalog: ReadonlyMap<string, AreaModularEntry>,
   importsCfg: Readonly<Record<string, string>>,
   crossImported: ReadonlySet<string>,
+  preserveInternalExports = false,
 ): EmittedFile {
   const { entry } = pending;
   const keptLocal = entry.filtered
@@ -276,7 +279,7 @@ export function finalizePendingRulesFile(
       if (
         tsAppInlinePassthroughPolicy(
           isPassthrough,
-          crossImported.has(parsed.fnName),
+          preserveInternalExports || crossImported.has(parsed.fnName),
           hasOtherCallers,
           hasCollision,
         )
@@ -292,7 +295,7 @@ export function finalizePendingRulesFile(
   }
 
   const emitRuleBlock = (blk: NamedHelperBlock, padBlank: boolean): readonly string[] => {
-    const action = tsAppInternalExportPolicy(crossImported.has(blk.name), true);
+    const action = tsAppInternalExportPolicy(preserveInternalExports || crossImported.has(blk.name), true);
     const outLines = action === 'export_internal' ? addExportPrefix(blk.lines) : blk.lines;
     return padBlank ? [...outLines, ''] : outLines;
   };
@@ -319,18 +322,54 @@ export function finalizePendingTypesFile(
   catalog: ReadonlyMap<string, AreaModularEntry>,
   importsCfg: Readonly<Record<string, string>>,
   crossImported: ReadonlySet<string>,
+  preserveInternalExports = false,
 ): EmittedFile {
   const { entry, publicLines, internalBlocks } = pending;
+  const typeBlockNames = new Set(
+    internalBlocks.filter((b) => /^(?:type|interface)\b/.test(b.lines[0] ?? '')).map((b) => b.name),
+  );
+  const exportedNames = new Set<string>();
+  for (const blk of internalBlocks) {
+    if (
+      preserveInternalExports ||
+      tsAppInternalExportPolicy(crossImported.has(blk.name), false) === 'export_internal'
+    ) {
+      exportedNames.add(blk.name);
+    }
+  }
+  for (const id of collectReferencedIdents(publicLines.join('\n'))) {
+    if (typeBlockNames.has(id)) exportedNames.add(id);
+  }
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const blk of internalBlocks) {
+      if (!exportedNames.has(blk.name)) continue;
+      const head = blk.lines[0] ?? '';
+      const scanText = typeBlockNames.has(blk.name)
+        ? blk.lines.join('\n')
+        : head.startsWith('function ')
+          ? head.slice(0, head.indexOf('{') >= 0 ? head.indexOf('{') : head.length)
+          : head.startsWith('const ')
+            ? head.slice(0, head.indexOf('=') >= 0 ? head.indexOf('=') : head.length)
+            : '';
+      if (!scanText) continue;
+      for (const id of collectReferencedIdents(scanText)) {
+        if (typeBlockNames.has(id) && !exportedNames.has(id)) {
+          exportedNames.add(id);
+          changed = true;
+        }
+      }
+    }
+  }
   const roots: string[] = [...publicLines];
   for (const blk of internalBlocks) {
-    if (tsAppInternalExportPolicy(crossImported.has(blk.name), false) === 'export_internal') {
-      roots.push(...blk.lines);
-    }
+    if (exportedNames.has(blk.name)) roots.push(...blk.lines);
   }
   const keptSet = new Set(treeShakeNamedBlocks(roots.join('\n'), internalBlocks).map((b) => b.name));
   const blockLines: string[] = [];
   for (const blk of internalBlocks) {
-    const action = tsAppInternalExportPolicy(crossImported.has(blk.name), keptSet.has(blk.name));
+    const action = tsAppInternalExportPolicy(exportedNames.has(blk.name), keptSet.has(blk.name));
     if (action === 'prune_internal') continue;
     blockLines.push(...(action === 'export_internal' ? addExportPrefix(blk.lines) : blk.lines));
   }
