@@ -71,11 +71,11 @@ export function needsTargetBoundaryCheck(program: ProgramEnv, config: CanonConfi
 
 export function needsTargetHygieneCheck(config: CanonConfig): boolean {
   const { max_code_lines, max_test_lines, max_adapter_lines, min_clone_nodes } = config.hygiene;
+  const unusedPub = config.codegen.ts_app?.unused_pub;
   return (
-    max_code_lines !== undefined ||
-    max_test_lines !== undefined ||
-    max_adapter_lines !== undefined ||
-    min_clone_nodes !== undefined
+    max_code_lines !== undefined || max_test_lines !== undefined ||
+    max_adapter_lines !== undefined || min_clone_nodes !== undefined ||
+    unusedPub === 'warn' || unusedPub === 'error'
   );
 }
 

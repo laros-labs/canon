@@ -54,6 +54,9 @@ runtime = "shared"
 file_suffix = ".canon.ts"
 split = ["types", "rules"]
 function_case = "camel"
+exports = "pub_only"
+caller_roots = ["src"]
+unused_pub = "error"
 runtime_roots = ["src/core", "src/cli", "src/targets"]
 
 [codegen.ts_app.areas]

@@ -91,6 +91,8 @@ export type DiagnosticCode =
   | 'W515'
   | 'E516'
   | 'E517'
+  | 'W518'
+  | 'E518'
   | 'E601'
   | 'E602'
   | 'E603'

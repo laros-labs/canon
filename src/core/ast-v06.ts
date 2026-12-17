@@ -77,6 +77,7 @@ export interface EffectDecl {
 
 export interface QueryDecl {
   readonly kind: 'QueryDecl';
+  readonly isPub?: boolean;
   readonly tags: readonly IdentNode[];
   readonly name: IdentNode;
   readonly params: readonly Param[];

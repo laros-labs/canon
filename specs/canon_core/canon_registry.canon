@@ -17,11 +17,11 @@ entity RegisteredEmitter bound 3 {
   var aliases: Set<TargetName>
 }
 
-rule emitted_path_ok(path: String, segments: List<String>, has_drive_prefix: Bool) -> Bool
+pub rule emitted_path_ok(path: String, segments: List<String>, has_drive_prefix: Bool) -> Bool
   because "Generated artifacts must name files under the output directory using relative POSIX paths."
   = not has_drive_prefix and not contains(path, "\\") and not contains(path, "\u{0}") and len(segments) > 0 and (all(segment in segments: segment != "" and segment != "." and segment != ".."))
 
-rule emitted_paths_unique(paths: List<String>) -> Bool
+pub rule emitted_paths_unique(paths: List<String>) -> Bool
   because "An emission request rejects collisions across output files and targets before the CLI writes artifacts."
   = all(path in paths: len([entry for entry in paths where entry == path]) == 1)
 

@@ -1,6 +1,6 @@
 import { makeDiagnostic, type Diagnostic } from './diagnostics.ts';
 import { compareCodePoints } from './tokens.ts';
-import { ratchetLineLimitVerdict } from './canon_guardrails.rules.canon.ts';
+import { ratchetCloneGroupVerdict, ratchetLineLimitVerdict } from './canon_guardrails.rules.canon.ts';
 
 /** Complete exact-clone member lists attached to `W515` diagnostics by emitters (line-number-independent). */
 const CLONE_MEMBERS = new WeakMap<Diagnostic, readonly string[]>();
@@ -189,15 +189,24 @@ export function applyHygieneRatchet(
       const exactBaseline = !exactKeyMatch
         ? parsedBaselineClones.find((base) => isExactCloneMatch(base, curParsed))
         : undefined;
+      const shrunkFromBaseline = !exactKeyMatch
+        ? parsedBaselineClones.find((base) => isShrunkOfBaseline(base, curParsed))
+        : undefined;
+      const cloneRelation =
+        exactBaseline !== undefined
+          ? 'clone_exact_match'
+          : shrunkFromBaseline !== undefined
+            ? 'clone_shrunk'
+            : !exactKeyMatch
+              ? 'clone_new_or_expanded'
+              : 'clone_exact_match';
+      const cloneVerdict = ratchetCloneGroupVerdict(cloneRelation);
       if (exactBaseline !== undefined) {
         seenClones.add(exactBaseline.raw);
         out.push(d);
         continue;
       }
-      const shrunkFromBaseline = !exactKeyMatch
-        ? parsedBaselineClones.find((base) => isShrunkOfBaseline(base, curParsed))
-        : undefined;
-      if (shrunkFromBaseline) {
+      if (shrunkFromBaseline !== undefined && cloneVerdict === 'pass_improved') {
         seenClones.add(shrunkFromBaseline.raw);
         improvements += 1;
         const shrunkDiag = makeDiagnostic('W515', d.file, d.span, d.message, {
@@ -207,7 +216,7 @@ export function applyHygieneRatchet(
         });
         const shrunkMembers = getCloneMembers(d);
         out.push(shrunkMembers !== undefined ? attachCloneMembers(shrunkDiag, shrunkMembers) : shrunkDiag);
-      } else if (!exactKeyMatch) {
+      } else if (cloneVerdict === 'fail_regression') {
         regressions += 1;
         const failedDiag = makeDiagnostic('W515', d.file, d.span, `${d.message} [ratchet failure: new clone not in baseline]`, {
           severity: 'error',

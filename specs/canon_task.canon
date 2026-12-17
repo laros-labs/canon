@@ -106,7 +106,7 @@ grid repro_outcome_verdict(base_passes: Bool, head_passes: Bool) -> ReproOutcome
   | false       | true        | => repro_verified   |
 }
 
-grid duplicate_promotion_verdict(forbid_reimplementation: Bool) -> DuplicatePromotionVerdict
+pub grid duplicate_promotion_verdict(forbid_reimplementation: Bool) -> DuplicatePromotionVerdict
   because "forbid_reimplementation promotes W515 warnings to fatal E709 errors."
 {
   | forbid_reimplementation | => verdict              |
@@ -136,7 +136,7 @@ rule map_comp_alloy_encodable(domain: MapCompDomainKind, body_in_alloy_subset: B
   because "Set-backed map comprehensions unroll to bounded Alloy relations when their key, value, and filter expressions stay within the Alloy subset."
   = domain == set_backed_domain and body_in_alloy_subset
 
-rule effective_task_draft(contract_draft: Bool, cli_draft: Bool) -> Bool
+pub rule effective_task_draft(contract_draft: Bool, cli_draft: Bool) -> Bool
   because "Draft mode is active for a task session whenever either verify.draft in the contract or --draft on the CLI is enabled."
   = contract_draft or cli_draft
 

@@ -14,7 +14,11 @@ enum TsAppIntRepr = ts_number | ts_bigint
 
 enum EnumWirePolicy = explicit_variant_map | explicit_prefix_strip | auto_prefix_strip | preserve_member
 
-grid ts_app_hygiene_exempt(is_gen_suffix: Bool, in_codegen_dir: Bool) -> Bool
+enum UnusedPubMode = unused_pub_off | unused_pub_warn | unused_pub_error
+
+enum UnusedPubVerdict = unused_pub_ok | unused_pub_w518 | unused_pub_e518
+
+pub grid ts_app_hygiene_exempt(is_gen_suffix: Bool, in_codegen_dir: Bool) -> Bool
   because "Generated *<file_suffix> (default *.gen.*) files and files inside configured [codegen.*] or project.gen_dir directories bypass W514 and W515 hygiene warnings."
 {
   | is_gen_suffix | in_codegen_dir | => exempt |
@@ -23,7 +27,7 @@ grid ts_app_hygiene_exempt(is_gen_suffix: Bool, in_codegen_dir: Bool) -> Bool
   | false         | false          | => false  |
 }
 
-grid ts_app_lock_hygiene_exempt(in_project_gen_dir: Bool, lock_hash_matches: Bool) -> Bool
+pub grid ts_app_lock_hygiene_exempt(in_project_gen_dir: Bool, lock_hash_matches: Bool) -> Bool
   because "When canon.lock.json is present, files outside project.gen_dir are hygiene-exempt iff their path and SHA-256 content hash match canon.lock.json."
 {
   | in_project_gen_dir | lock_hash_matches | => exempt |
@@ -53,7 +57,7 @@ grid ts_app_enum_wire_policy(has_explicit_variant: Bool, has_explicit_prefix: Bo
   | false                | false               | false              | _                        | => preserve_member       |
 }
 
-grid ts_app_row_eligible(uses_state_field: Bool, uses_table_scan: Bool, uses_choose: Bool, uses_state_reader: Bool, hops_foreign_entity: Bool) -> Bool
+pub grid ts_app_row_eligible(uses_state_field: Bool, uses_table_scan: Bool, uses_choose: Bool, uses_state_reader: Bool, hops_foreign_entity: Bool) -> Bool
   because "Actions whose preconditions and effects only touch parameter or freshly created local entities qualify for pure row-level DB transitions."
 {
   | uses_state_field | uses_table_scan | uses_choose | uses_state_reader | hops_foreign_entity | => eligible |
@@ -69,7 +73,7 @@ rule ts_app_split_policy(has_actions: Bool, has_queries: Bool, has_rules: Bool, 
   because "Stateless leaf areas omit empty ActionInput/QueryInput/Handlers/dispatch stubs and emit only the split modules needed for their declarations."
   = { emit_types: true, emit_rules: has_rules, emit_transitions: has_row_actions, emit_machine: is_stateful, emit_action_stubs: has_actions, emit_query_stubs: has_queries }
 
-grid ts_app_import_path_policy(has_alias: Bool, same_root: Bool) -> ImportPathMode
+pub grid ts_app_import_path_policy(has_alias: Bool, same_root: Bool) -> ImportPathMode
   because "Imports sharing a runtime/output root always use relative paths; cross-root imports use [codegen.ts_app.imports] aliases when configured, otherwise relative POSIX paths."
 {
   | has_alias | same_root | => mode                |
@@ -78,7 +82,7 @@ grid ts_app_import_path_policy(has_alias: Bool, same_root: Bool) -> ImportPathMo
   | false     | false     | => cross_root_relative |
 }
 
-grid ts_app_codegen_check_exit(missing_files: Bool, stale_files: Bool) -> Int
+pub grid ts_app_codegen_check_exit(missing_files: Bool, stale_files: Bool) -> Int
   because "canon codegen --check exits 0 iff no emitted files are missing or stale against disk."
 {
   | missing_files | stale_files | => code |
@@ -87,7 +91,7 @@ grid ts_app_codegen_check_exit(missing_files: Bool, stale_files: Bool) -> Int
   | false         | true        | => 1    |
 }
 
-grid ts_app_out_root_mode(explicit_out_dir: Bool, has_ts_app_config: Bool) -> OutRootMode
+pub grid ts_app_out_root_mode(explicit_out_dir: Bool, has_ts_app_config: Bool) -> OutRootMode
   because "Explicit --out-dir overrides routing; otherwise [codegen.ts_app] routes relative to workspace root while test oracles stay in project.gen_dir."
 {
   | explicit_out_dir | has_ts_app_config | => mode             |
@@ -102,6 +106,28 @@ grid ts_app_runtime_dir_policy(matches_runtime_root: Bool) -> RuntimeDirMode
   | matches_runtime_root | => mode                    |
   | true                 | => configured_runtime_root |
   | false                | => area_out_dir            |
+}
+
+pub grid ts_app_export_filter_active(exports_pub_only: Bool, area_has_pub: Bool) -> Bool
+  because "ts-app filters exports to pub declarations when exports = \"pub_only\" or when the area declares at least one pub item under exports = \"auto\"."
+{
+  | exports_pub_only | area_has_pub | => active |
+  | true             | _            | => true   |
+  | false            | true         | => true   |
+  | false            | false        | => false  |
+}
+
+pub grid ts_app_unused_pub_policy(mode: UnusedPubMode, area_ignored: Bool, has_caller: Bool) -> UnusedPubVerdict
+  because "Unused pub declarations trigger W518 or E518 unless unused_pub is off, the area is opted out, or a caller under caller_roots imports the symbol."
+{
+  | mode             | area_ignored | has_caller | => verdict         |
+  | unused_pub_off   | _            | _          | => unused_pub_ok   |
+  | unused_pub_warn  | true         | _          | => unused_pub_ok   |
+  | unused_pub_warn  | false        | true       | => unused_pub_ok   |
+  | unused_pub_warn  | false        | false      | => unused_pub_w518 |
+  | unused_pub_error | true         | _          | => unused_pub_ok   |
+  | unused_pub_error | false        | true       | => unused_pub_ok   |
+  | unused_pub_error | false        | false      | => unused_pub_e518 |
 }
 
 example "modular ts-app split, row eligibility, import routing, check exit, and hygiene exemptions hold"
@@ -146,6 +172,14 @@ example "modular ts-app split, row eligibility, import routing, check exit, and 
   expect ts_app_enum_wire_policy(false, false, true, true) == auto_prefix_strip
   expect ts_app_enum_wire_policy(false, false, true, false) == preserve_member
   expect ts_app_enum_wire_policy(false, false, false, true) == preserve_member
+  expect ts_app_export_filter_active(true, false)
+  expect ts_app_export_filter_active(false, true)
+  expect not ts_app_export_filter_active(false, false)
+  expect ts_app_unused_pub_policy(unused_pub_off, false, false) == unused_pub_ok
+  expect ts_app_unused_pub_policy(unused_pub_warn, true, false) == unused_pub_ok
+  expect ts_app_unused_pub_policy(unused_pub_warn, false, true) == unused_pub_ok
+  expect ts_app_unused_pub_policy(unused_pub_warn, false, false) == unused_pub_w518
+  expect ts_app_unused_pub_policy(unused_pub_error, false, false) == unused_pub_e518
 }
 
 law live_ts_app_hygiene_matches_spec [pure]

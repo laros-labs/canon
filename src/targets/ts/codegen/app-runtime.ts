@@ -62,6 +62,8 @@ export function buildTsAppRuntime(
   meta: AppCodecMeta,
   reservedPublicNames?: ReadonlySet<string>,
   functionCase: 'snake' | 'camel' = 'snake',
+  allowedRuleNames?: ReadonlySet<string>,
+  includeStatefulPublic = true,
 ): TsAppRuntimeOutput {
   const oracleTypeLines: string[] = [];
   const internalFnBlocks: NamedHelperBlock[] = [];
@@ -135,8 +137,8 @@ export function buildTsAppRuntime(
   }
 
   const publicRuntimeLines: string[] = [];
-  emitPublicPureRules(publicRuntimeLines, tables, wireCtx, oracleCtx, meta, reservedPublicNames, functionCase);
-  if (isStateful) {
+  emitPublicPureRules(publicRuntimeLines, tables, wireCtx, oracleCtx, meta, reservedPublicNames, functionCase, undefined, allowedRuleNames);
+  if (isStateful && includeStatefulPublic) {
     emitPublicStatefulApi(publicRuntimeLines, area, irArea, tables, wireCtx, oracleCtx, meta);
   }
   return { oracleTypeLines, internalFnBlocks, statefulInternalLines, publicRuntimeLines, emitStatefulHelpersForIdents };
@@ -156,6 +158,7 @@ export function emitPublicPureRules(
   reservedPublicNames?: ReadonlySet<string>,
   functionCase: 'snake' | 'camel' = 'snake',
   localAreaOnly?: string,
+  allowedRuleNames?: ReadonlySet<string>,
 ): void {
   let emitted = false;
   const usedNames = new Set(reservedPublicNames ?? []);
@@ -163,6 +166,7 @@ export function emitPublicPureRules(
     const isReader = tables.isReaderByKey.get(callableKey(r.irRule.area, r.irRule.name)) ?? (r.irRule.purity === 'state_reader');
     if (isReader || r.exportedName === null) continue;
     if (localAreaOnly !== undefined && r.irRule.area !== localAreaOnly) continue;
+    if (allowedRuleNames !== undefined && !allowedRuleNames.has(r.irRule.name)) continue;
     emitted = true;
     let pubName = functionCase === 'camel' ? toCamelFunctionName(r.exportedName) : r.exportedName;
     if (usedNames.has(pubName)) {

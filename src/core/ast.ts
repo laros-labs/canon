@@ -156,6 +156,7 @@ export type Decl =
 
 export interface LatticeDecl {
   readonly kind: 'LatticeDecl';
+  readonly isPub?: boolean;
   readonly name: IdentNode;
   readonly rungs: readonly IdentNode[];
   readonly chains?: readonly (readonly IdentNode[])[];
@@ -164,6 +165,7 @@ export interface LatticeDecl {
 
 export interface EnumDecl {
   readonly kind: 'EnumDecl';
+  readonly isPub?: boolean;
   readonly name: IdentNode;
   readonly variants: readonly IdentNode[];
   readonly subDecls: readonly EnumSubDecl[];
@@ -192,6 +194,7 @@ export interface SubsetBind {
 
 export interface RecordDecl {
   readonly kind: 'RecordDecl';
+  readonly isPub?: boolean;
   readonly isRec?: boolean;
   readonly name: IdentNode;
   readonly typeParams?: readonly IdentNode[];
@@ -202,6 +205,7 @@ export interface RecordDecl {
 
 export interface TypeDecl {
   readonly kind: 'TypeDecl';
+  readonly isPub?: boolean;
   readonly isRec?: boolean;
   readonly name: IdentNode;
   readonly typeParams?: readonly IdentNode[];
@@ -221,6 +225,7 @@ export interface VariantDecl {
 
 export interface RuleDecl {
   readonly kind: 'RuleDecl';
+  readonly isPub?: boolean;
   readonly name: IdentNode;
   readonly typeParams?: readonly IdentNode[];
   readonly params: readonly Param[];
@@ -242,6 +247,7 @@ export interface RuleDecl {
 
 export interface GridDecl {
   readonly kind: 'GridDecl';
+  readonly isPub?: boolean;
   readonly name: IdentNode;
   readonly params: readonly Param[];
   readonly returnType: TypeExpr;
@@ -257,6 +263,7 @@ export interface GridDecl {
 
 export interface AtomDecl {
   readonly kind: 'AtomDecl';
+  readonly isPub?: boolean;
   readonly name: IdentNode;
   readonly bound?: IntNode;
   readonly fields: readonly FieldDecl[];
@@ -266,6 +273,7 @@ export interface AtomDecl {
 
 export interface EntityDecl {
   readonly kind: 'EntityDecl';
+  readonly isPub?: boolean;
   readonly name: IdentNode;
   readonly bound?: IntNode;
   readonly fields: readonly EntityField[];
@@ -316,6 +324,7 @@ export interface InvariantDecl {
 
 export interface ActionDecl {
   readonly kind: 'ActionDecl';
+  readonly isPub?: boolean;
   readonly isEnv: boolean;
   readonly tags: readonly IdentNode[];
   readonly name: IdentNode;
@@ -375,4 +384,12 @@ export interface ExampleDecl {
   readonly givens: readonly GivenStmt[];
   readonly stmts: readonly ExampleRunStmt[];
   readonly span: Span;
+}
+
+/** Returns the identifier or string name declared by a top-level `Decl`, when present. */
+export function getDeclName(decl: Decl): string | undefined {
+  if ('name' in decl && decl.name !== undefined) {
+    return 'name' in decl.name ? decl.name.name : decl.name.value;
+  }
+  return undefined;
 }

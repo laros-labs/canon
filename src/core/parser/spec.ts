@@ -51,6 +51,7 @@ function synchronizeTopLevel(p: ParserCursor): void {
     const tok = p.peek();
     if (
       (tok.kind === 'kw' && (DECL_START_KEYWORDS.has(tok.text) || tok.text === 'use')) ||
+      (tok.kind === 'ident' && tok.text === 'pub') ||
       (tok.kind === 'punct' && tok.text === '@')
     ) {
       return;
@@ -114,8 +115,35 @@ export function parseSpecFile(p: ParserCursor, checkFileName: boolean): SpecFile
   };
 }
 
-function parseDecl(p: ParserCursor): Decl | null {
+function parseDecl(p: ParserCursor, allowPub = true): Decl | null {
   const tok = p.peek();
+  if (tok.kind === 'ident' && tok.text === 'pub') {
+    const pubTok = p.advance();
+    if (!allowPub) {
+      p.errorAt('E101', pubTok.span, 'Duplicate "pub" visibility modifier.');
+      return null;
+    }
+    const inner = parseDecl(p, false);
+    if (inner === null) return null;
+    if (
+      inner.kind === 'StateDecl' ||
+      inner.kind === 'AssumeDecl' ||
+      inner.kind === 'InvariantDecl' ||
+      inner.kind === 'CheckDecl' ||
+      inner.kind === 'EffectDecl' ||
+      inner.kind === 'LawDecl' ||
+      inner.kind === 'SweepDecl' ||
+      inner.kind === 'ExampleDecl'
+    ) {
+      p.errorAt(
+        'E101',
+        pubTok.span,
+        `"pub" visibility modifier is not allowed on ${inner.kind.replace('Decl', '').toLowerCase()} declarations.`,
+      );
+      return null;
+    }
+    return { ...inner, isPub: true, span: makeSpan(pubTok.span.start, inner.span.end) };
+  }
   if (tok.kind === 'punct' && tok.text === '@') {
     return parsePrefixedCallableDecl(p);
   }

@@ -13,6 +13,12 @@ import { resolveAreaAppCodec } from './codegen/app-codec.ts';
 import { emitAppCodecDecls as emitAppWireDecls } from './codegen/app-codec-decls.ts';
 import { buildCodecHelperBlocks, emitAppContracts, pascalAreaName, type NamedHelperBlock } from './codegen/app-contracts.ts';
 import { emitTsAppProgram } from './codegen/app-modular.ts';
+import {
+  collectAreaPubSurface,
+  collectInlineRequiredTypeKeys,
+  resolveTsAppExportFilter,
+} from './codegen/app-modular-pub.ts';
+import { typeKey } from './codegen/names.ts';
 import { APP_CONTRACT_RESERVED_NAMES, splitOracleStatefulBlocksSafe } from './codegen/app-rewrite.ts';
 import { buildTsAppRuntime } from './codegen/app-runtime.ts';
 import { SHARED_RUNTIME_TYPES, SHARED_RUNTIME_VALUES } from './codegen/app-shared-runtime.ts';
@@ -97,9 +103,36 @@ export function generateTsAppCode(
   const { localAtoms, localEntities } = collectLocalHandles(oracleCtx);
   const meta = resolveAreaAppCodec(area, manifestCodec, 'typescript', program, tsAppCfg);
 
-  const codecOut = emitAppWireDecls(orderedTypes, wireCtx, oracleCtx, oracleTsNameByKey, meta, area.areaName);
+  const pubSurface = collectAreaPubSurface(area);
+  const isFiltered = tsAppCfg !== undefined && resolveTsAppExportFilter(tsAppCfg.exports, pubSurface.areaHasPub);
+  const hasPubStateful = pubSurface.pubActions.size > 0 || pubSurface.pubQueries.size > 0;
+  const includeStatefulPublic = !isFiltered || hasPubStateful;
+  const allowedRules = isFiltered ? pubSurface.pubRules : undefined;
+  const requiredTypes = isFiltered
+    ? collectInlineRequiredTypeKeys(area, program, irArea, tables, pubSurface, hasPubStateful)
+    : undefined;
+
+  const codecOut = emitAppWireDecls(
+    orderedTypes,
+    wireCtx,
+    oracleCtx,
+    oracleTsNameByKey,
+    meta,
+    area.areaName,
+    requiredTypes !== undefined
+      ? { shouldEmitType: (td) => requiredTypes.has(typeKey(td.areaName, td.origName)) }
+      : undefined,
+  );
   const contractLines: string[] = [];
-  emitAppContracts(contractLines, area.areaName, irArea.actions, irArea.queries, wireCtx, meta);
+  emitAppContracts(
+    contractLines,
+    area.areaName,
+    includeStatefulPublic ? irArea.actions : [],
+    includeStatefulPublic ? irArea.queries : [],
+    wireCtx,
+    meta,
+    isFiltered,
+  );
 
   const reservedPublicNames = new Set<string>([
     ...APP_CONTRACT_RESERVED_NAMES,
@@ -119,7 +152,7 @@ export function generateTsAppCode(
     ...orderedTypes.map((td) => td.tsName),
     ...orderedTypes.filter((td) => td.areaName === area.areaName).flatMap((td) => [`decode${td.tsName}`, `assert${td.tsName}`]),
   ]);
-  const rtOut = buildTsAppRuntime(area, program, irArea, tables, wireCtx, oracleCtx, localAtoms, localEntities, meta, reservedPublicNames, functionCase);
+  const rtOut = buildTsAppRuntime(area, program, irArea, tables, wireCtx, oracleCtx, localAtoms, localEntities, meta, reservedPublicNames, functionCase, allowedRules, includeStatefulPublic);
   const typeSplit = splitOracleStatefulBlocks(rtOut.oracleTypeLines);
   const stateSplit = splitOracleStatefulBlocks(rtOut.statefulInternalLines);
 
@@ -180,7 +213,11 @@ export const tsAppEmitter: CanonEmitter = {
     }
     const fnCase = codegenCfg?.function_case ?? 'snake';
     const defaultDir = codegenCfg?.out_dir ?? fallbackOutDir;
-    return program.areaOrder.map((area) => {
+    const inlineAreas =
+      codegenCfg?.exports === 'pub_only'
+        ? program.areaOrder.filter((area) => collectAreaPubSurface(area).areaHasPub)
+        : program.areaOrder;
+    return inlineAreas.map((area) => {
       const dir = codegenCfg?.areas?.[area.areaName] ?? defaultDir;
       const file = `${area.areaName}.contract${codegenCfg?.file_suffix ?? DEFAULT_TS_APP_FILE_SUFFIX}`;
       return {

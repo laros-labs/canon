@@ -1,3 +1,4 @@
+import { clauseMatchesTargetPolicy } from './canon_core.rules.canon.ts';
 import type { CanonConfig } from './config.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import { isCanonEmitter, type CanonEmitter } from './emitter.ts';
@@ -138,8 +139,16 @@ export function clauseMatchesTarget(
   clauseTarget: string | undefined,
   activeTarget: string,
 ): boolean {
-  if (clauseTarget === undefined) return true;
-  return canonicalTargetId(clauseTarget) === canonicalTargetId(activeTarget);
+  const canonActive = canonicalTargetId(activeTarget);
+  const canonClause = clauseTarget === undefined ? undefined : canonicalTargetId(clauseTarget);
+  if (
+    (canonActive === 'typescript' || canonActive === 'python') &&
+    (canonClause === undefined || canonClause === 'typescript' || canonClause === 'python')
+  ) {
+    const q = canonClause === undefined ? 'unqualified' : canonClause === 'typescript' ? 'for_typescript' : 'for_python';
+    return clauseMatchesTargetPolicy(q, canonActive);
+  }
+  return canonClause === undefined || canonClause === canonActive;
 }
 
 /** Resolves ordered deduplicated workspace targets from `--target` overrides or `canon.toml`. */

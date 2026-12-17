@@ -18,6 +18,7 @@ import {
 } from './args.ts';
 import { runTargetAnalysisChecks } from './cmd-check.ts';
 import { withWorkspaceLockSlot } from './lockdir-node.ts';
+import { testExitCode } from './canon_cli_workspace.rules.canon.ts';
 import { executeTsAreasTestRun, parseTargetListFlag } from './target-select.ts';
 import { executePythonAreasTestRun } from './test-python.ts';
 import { loadAndSelectTestSpecs } from './test-selection.ts';
@@ -308,6 +309,6 @@ export async function runTest(
     }
   }
 
-  if (crashes.length > 0) return 3;
-  return allDiags.some((d) => d.severity === 'error') ? 1 : 0;
+  const exitVariant = testExitCode(true, crashes.length > 0, allDiags.some((d) => d.severity === 'error'));
+  return exitVariant === 'test_crash_3' ? 3 : exitVariant === 'test_failure_1' ? 1 : exitVariant === 'test_usage_2' ? 2 : 0;
 }

@@ -1,3 +1,4 @@
+import { emittedPathOk, emittedPathsUnique } from './canon_registry.rules.canon.ts';
 import type { AreaEnv, ProgramEnv } from './env.ts';
 import { AliasRegistry, hasValidPluginIdentity } from './plugin-registry.ts';
 
@@ -51,6 +52,9 @@ export interface EmitProgramOptions {
  * Validates that an emitted file path is a safe relative POSIX path under `--out-dir`.
  */
 export function validateEmittedPath(relPath: string): void {
+  const segments = relPath.split('/');
+  const hasDrive = /^[A-Za-z]:/.test(relPath);
+  if (!relPath.endsWith('/') && !relPath.startsWith('/') && emittedPathOk(relPath, segments, hasDrive)) return;
   if (relPath.length === 0) {
     throw new Error('Emitted file path cannot be empty.');
   }
@@ -69,7 +73,6 @@ export function validateEmittedPath(relPath: string): void {
   if (relPath.endsWith('/')) {
     throw new Error(`Emitted file path "${relPath}" must name a file (cannot end with "/").`);
   }
-  const segments = relPath.split('/');
   for (const seg of segments) {
     if (seg.length === 0 || seg === '.' || seg === '..') {
       throw new Error(
@@ -205,5 +208,8 @@ export function emitWithRegistry(
     outputs.push({ targetId: emitter.id, files: targetFiles });
   }
 
+  if (!emittedPathsUnique(outputs.flatMap((o) => o.files.map((f) => f.path)))) {
+    throw new Error('Duplicate emitted file path.');
+  }
   return outputs;
 }

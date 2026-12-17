@@ -20,7 +20,7 @@ use canon_core::{ CheckOutcome, DiagnosticSeverity, ExampleStepVerdict, example_
 use canon_targets::{ HygieneVerdict, hygiene_severity }
 use canon_task::{ ReproOutcomeVerdict, TaskContractVerdict }
 
-enum CliExitCode = exit_ok | exit_spec_failure | exit_usage_or_block
+pub enum CliExitCode = exit_ok | exit_spec_failure | exit_usage_or_block
 
 enum GovernanceStatus = no_diagnostic | superseded | missing_ref | undecided | rejected | malformed_entry | other_status
   partition GovStatusClass {
@@ -60,7 +60,7 @@ rule selected_spec_files(explicit_files: List<String>, discovered_files: List<St
   because "File-based commands use explicit spec paths when present and discovery otherwise."
   = if len(explicit_files) > 0 then explicit_files else discovered_files
 
-rule codegen_output_dir(explicit_dir: Option<String>, configured_dir: Option<String>) -> String
+pub rule codegen_output_dir(explicit_dir: Option<String>, configured_dir: Option<String>) -> String
   because "Codegen prefers the output flag, then the manifest gen_dir resolved for the workspace, then the current directory."
   = unwrap_or(explicit_dir, unwrap_or(configured_dir, "."))
 
@@ -73,7 +73,7 @@ grid manifest_strict_imports(has_config_file: Bool, used_explicit_files: Bool) -
   | false           | _                   | => false  |
 }
 
-grid should_run_target_analysis(has_config_file: Bool, has_host_clause: Bool) -> Bool
+pub grid should_run_target_analysis(has_config_file: Bool, has_host_clause: Bool) -> Bool
   because "Target plugin analysis runs whenever canon.toml is present or a spec declares owns code, owns enum, binds schema, binds fn, or binds adapter."
 {
   | has_config_file | has_host_clause | => run_target |
@@ -82,7 +82,7 @@ grid should_run_target_analysis(has_config_file: Bool, has_host_clause: Bool) ->
   | false           | false           | => false      |
 }
 
-grid check_exit_code(request_valid: Bool, outcome: CheckOutcome, governance_failed: Bool) -> CliExitCode
+pub grid check_exit_code(request_valid: Bool, outcome: CheckOutcome, governance_failed: Bool) -> CliExitCode
   because "An invalid check request exits 2. Compiler errors or governance failures exit 1, and clean or warnings-only checks exit 0."
 {
   | request_valid | outcome        | governance_failed | => exit_code           |
@@ -94,7 +94,7 @@ grid check_exit_code(request_valid: Bool, outcome: CheckOutcome, governance_fail
   | true          | clean          | false             | => exit_ok             |
 }
 
-grid fmt_exit_code(inputs_valid: Bool, check_only: Bool, has_changes: Bool, writes_completed: Bool) -> CliExitCode
+pub grid fmt_exit_code(inputs_valid: Bool, check_only: Bool, has_changes: Bool, writes_completed: Bool) -> CliExitCode
   because "Formatting input and syntax errors exit 2. A check-only difference or an interrupted write pass exits 1."
 {
   | inputs_valid | check_only | has_changes | writes_completed | => exit_code           |
@@ -115,7 +115,7 @@ grid codegen_exit_code(invocation_ok: Bool, list_targets_only: Bool, can_emit: B
   | true          | false             | true     | => exit_ok             |
 }
 
-grid diff_exit_code(report_available: Bool, strict_mode: Bool, has_errors: Bool) -> CliExitCode
+pub grid diff_exit_code(report_available: Bool, strict_mode: Bool, has_errors: Bool) -> CliExitCode
   because "Failure to prepare a diff exits 2. Once a report exists, only a strict diff treats its errors as exit 1."
 {
   | report_available | strict_mode | has_errors | => exit_code           |
@@ -178,7 +178,7 @@ rule hygiene_blocks_check(v: HygieneVerdict) -> Bool
   because "Hygiene line-limit findings emit W514 warnings and do not fail canon check."
   = hygiene_severity(v) == some(error)
 
-rule governance_verifier_called(enabled: Bool, verify_command_present: Bool, is_diff: Bool, strict_mode: Bool) -> Bool
+pub rule governance_verifier_called(enabled: Bool, verify_command_present: Bool, is_diff: Bool, strict_mode: Bool) -> Bool
   because "Check and strict diff invoke a configured governance verifier only when governance is enabled."
   = enabled and verify_command_present and (not is_diff or strict_mode)
 
@@ -201,7 +201,7 @@ rule example_step_blocks_cli(verdict: ExampleStepVerdict) -> Bool
   because "Only error-severity example verdicts fail CLI check or test; W414 draft holes and W411 skips remain non-blocking warnings."
   = example_verdict_severity(verdict) == some(error)
 
-grid needs_source_discovery(has_host_clause: Bool, has_boundaries: Bool, has_hygiene: Bool) -> Bool
+pub grid needs_source_discovery(has_host_clause: Bool, has_boundaries: Bool, has_hygiene: Bool) -> Bool
   because "Target source discovery and AST scanning are deferred until a spec declares host ownership/bindings or canon.toml configures boundaries or hygiene."
 {
   | has_host_clause | has_boundaries | has_hygiene | => scan  |

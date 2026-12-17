@@ -50,11 +50,11 @@ rule cli_test_seed(flag_seed: Option<Int>, adapter_seed: Option<Int>, manifest_s
   because "CLI test invocations forward --seed into target runner seed resolution."
   = effective_fc_seed(flag_seed, adapter_seed, manifest_seed)
 
-rule single_file_loads_transitive_deps(has_config_file: Bool, used_explicit_files: Bool, has_use_or_reads: Bool) -> Bool
+pub rule single_file_loads_transitive_deps(has_config_file: Bool, used_explicit_files: Bool, has_use_or_reads: Bool) -> Bool
   because "When canon.toml exists, single-file check and test invocations load transitive use and reads dependencies from specs_dir."
   = has_config_file and used_explicit_files and has_use_or_reads
 
-grid should_test_area(in_requested_files: Bool, has_area_filter: Bool, matches_area_filter: Bool, has_adapter_filter: Bool, run_all_flag: Bool, area_declares_adapter: Bool) -> Bool
+pub grid should_test_area(in_requested_files: Bool, has_area_filter: Bool, matches_area_filter: Bool, has_adapter_filter: Bool, run_all_flag: Bool, area_declares_adapter: Bool) -> Bool
   because "canon test filters areas by explicit file/area selection and scopes --adapter runs to matching adapter areas unless --all is passed."
 {
   | in_requested_files | has_area_filter | matches_area_filter | has_adapter_filter | run_all_flag | area_declares_adapter | => run_area |
@@ -73,7 +73,7 @@ grid should_test_area(in_requested_files: Bool, has_area_filter: Bool, matches_a
   | true               | true            | true                | true               | false        | false                 | => false    |
 }
 
-grid test_exit_code(usage_valid: Bool, runtime_crashed: Bool, has_errors: Bool) -> TestCliExitCode
+pub grid test_exit_code(usage_valid: Bool, runtime_crashed: Bool, has_errors: Bool) -> TestCliExitCode
   because "Invalid test CLI options exit 2, unexpected runtime crashes exit 3, test/spec failures exit 1, and clean runs exit 0."
 {
   | usage_valid | runtime_crashed | has_errors | => exit_code      |

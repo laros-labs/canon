@@ -274,7 +274,10 @@ export function emitRowTransitionBody(
   const fullText = [...lines, ...bodyTextLines].join('\n');
   const rwHelpers: string[] = [];
   if (hasIdentUsage(fullText, 'readEntityField')) {
-    const localRows = localEntities.map((le) => `${le.name}: ${le.tsName}_Fields`).join('; ');
+    const localRows = entitySpecs
+      .filter((sp) => sp.areaName === area.areaName)
+      .map((sp) => `${sp.entityName}: ${sp.oracleTypeName}_Fields`)
+      .join('; ');
     rwHelpers.push(
       `interface $LocalRowEntities { ${localRows} }`,
       'function readEntityField<K extends keyof $LocalRowEntities>(ctx: { readonly state: { readonly entities: Record<string, ReadonlyMap<string, unknown>> }; readonly tentative?: Record<string, Map<string, unknown>> }, kind: K, handle: string): $LocalRowEntities[K] {',

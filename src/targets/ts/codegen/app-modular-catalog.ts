@@ -11,6 +11,7 @@ import { callableKey } from '../../../core/ir/name-tables.ts';
 import { resolveAreaAppCodec } from './app-codec.ts';
 import { pascalAreaName } from './app-contracts.ts';
 import { isLocallyEmittedModularType, type AreaModularEntry } from './app-modular-imports.ts';
+import { collectAreaPubSurface } from './app-modular-pub.ts';
 import { APP_CONTRACT_RESERVED_NAMES } from './app-rewrite.ts';
 import { analyzeRowLevelAction } from './app-row-analysis.ts';
 import { SHARED_RUNTIME_TYPES, SHARED_RUNTIME_VALUES } from './app-shared-runtime.ts';
@@ -138,6 +139,7 @@ export function buildCatalogEntry(
   const outDir = tsAppCfg?.areas?.[area.areaName] ?? tsAppCfg?.out_dir ?? fallbackOutDir;
   const runtimeDir = resolveTsAppRuntimeDir(outDir, tsAppCfg?.runtime_roots ?? []);
   const fileSuffix = tsAppCfg?.file_suffix ?? DEFAULT_TS_APP_FILE_SUFFIX;
+  const pubSurface = collectAreaPubSurface(area);
 
   return {
     areaName: area.areaName,
@@ -156,8 +158,16 @@ export function buildCatalogEntry(
     runtimeDir,
     fileSuffix,
     isStateful,
+    hasTypesFile: true,
     hasRulesFile: hasRulesSplit && hasPureLocalRule,
+    hasTransitionsFile: rowActions.length > 0,
+    hasMachineFile: isStateful,
     rowActions,
     ownedTypeExports,
+    pubSurface,
+    filtered: false,
+    allowedContractActions: irArea.actions,
+    allowedContractQueries: irArea.queries,
+    exportedRuleFnNames: new Set<string>(),
   };
 }

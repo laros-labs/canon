@@ -11,6 +11,8 @@ import { CanonConfigError, type TomlValue } from './toml.ts';
 export type TsAppSplitKind = 'types' | 'rules' | 'transitions' | 'machine';
 export type TsAppRuntimeMode = 'shared' | 'inline';
 export type TsAppFunctionCase = 'snake' | 'camel';
+export type TsAppExportMode = 'auto' | 'pub_only';
+export type TsAppUnusedPubMode = 'off' | 'warn' | 'error';
 
 export interface TsAppCodegenConfig {
   readonly out_dir?: string;
@@ -18,6 +20,10 @@ export interface TsAppCodegenConfig {
   readonly split?: readonly TsAppSplitKind[];
   readonly function_case?: TsAppFunctionCase;
   readonly file_suffix?: string;
+  readonly exports?: TsAppExportMode;
+  readonly caller_roots?: readonly string[];
+  readonly unused_pub?: TsAppUnusedPubMode;
+  readonly unused_pub_ignore_areas?: readonly string[];
   readonly runtime_roots: readonly string[];
   readonly areas: Readonly<Record<string, string>>;
   readonly imports: Readonly<Record<string, string>>;
@@ -43,6 +49,10 @@ const ALLOWED_TS_APP_KEYS = new Set([
   'split',
   'function_case',
   'file_suffix',
+  'exports',
+  'caller_roots',
+  'unused_pub',
+  'unused_pub_ignore_areas',
   'runtime_roots',
   'areas',
   'imports',
@@ -153,6 +163,30 @@ export function parseManifestCodegenConfig(raw: TomlValue | undefined): CodegenC
     throw new CanonConfigError(`Invalid "codegen.ts_app.int = ${JSON.stringify(rawIntMode)}": expected "bigint" or "number".`);
   }
 
+  const rawExports = readTomlScalar(tsT.exports, 'codegen.ts_app.exports', 'opt_string');
+  if (rawExports !== undefined && rawExports !== 'auto' && rawExports !== 'pub_only') {
+    throw new CanonConfigError(`Invalid "codegen.ts_app.exports = ${JSON.stringify(rawExports)}": expected "auto" or "pub_only".`);
+  }
+
+  const rawUnusedPub = readTomlScalar(tsT.unused_pub, 'codegen.ts_app.unused_pub', 'opt_string');
+  if (rawUnusedPub !== undefined && rawUnusedPub !== 'off' && rawUnusedPub !== 'warn' && rawUnusedPub !== 'error') {
+    throw new CanonConfigError(
+      `Invalid "codegen.ts_app.unused_pub = ${JSON.stringify(rawUnusedPub)}": expected "off", "warn", or "error".`,
+    );
+  }
+
+  const callerRoots: string[] | undefined =
+    tsT.caller_roots !== undefined
+      ? (() => {
+          const roots: string[] = [];
+          for (const rawRoot of asStringArray(tsT.caller_roots, 'codegen.ts_app.caller_roots', [])) {
+            const cleanRoot = validateSafeRelDir(rawRoot, 'codegen.ts_app.caller_roots');
+            if (!roots.includes(cleanRoot)) roots.push(cleanRoot);
+          }
+          return roots;
+        })()
+      : undefined;
+
   const dedupeTrimmed = (vals: readonly string[], keyPath: string): string[] => {
     const out: string[] = [];
     for (const v of vals) {
@@ -162,6 +196,10 @@ export function parseManifestCodegenConfig(raw: TomlValue | undefined): CodegenC
     }
     return out;
   };
+  const unusedPubIgnoreAreas =
+    tsT.unused_pub_ignore_areas !== undefined
+      ? dedupeTrimmed(asStringArray(tsT.unused_pub_ignore_areas, 'codegen.ts_app.unused_pub_ignore_areas', []), 'codegen.ts_app.unused_pub_ignore_areas')
+      : undefined;
   const bigintTypes = tsT.bigint_types !== undefined ? dedupeTrimmed(asStringArray(tsT.bigint_types, 'codegen.ts_app.bigint_types', []), 'codegen.ts_app.bigint_types') : [];
   const bigintAreas = tsT.bigint_areas !== undefined ? dedupeTrimmed(asStringArray(tsT.bigint_areas, 'codegen.ts_app.bigint_areas', []), 'codegen.ts_app.bigint_areas') : [];
   const enumStripPrefix =
@@ -185,6 +223,10 @@ export function parseManifestCodegenConfig(raw: TomlValue | undefined): CodegenC
       ...(split !== undefined ? { split } : {}),
       ...(rawFnCase !== undefined ? { function_case: rawFnCase } : {}),
       ...(fileSuffix !== undefined ? { file_suffix: fileSuffix } : {}),
+      ...(rawExports !== undefined ? { exports: rawExports } : {}),
+      ...(callerRoots !== undefined ? { caller_roots: callerRoots } : {}),
+      ...(rawUnusedPub !== undefined ? { unused_pub: rawUnusedPub } : {}),
+      ...(unusedPubIgnoreAreas !== undefined ? { unused_pub_ignore_areas: unusedPubIgnoreAreas } : {}),
       runtime_roots: runtimeRoots,
       areas,
       imports,

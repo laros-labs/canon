@@ -87,7 +87,7 @@ record WireFieldSpec {
   override_name: Option<String>
 }
 
-rule supported_header(keyword: String, major: String, minor: String) -> Bool
+pub rule supported_header(keyword: String, major: String, minor: String) -> Bool
   because "The version header accepts canon 0.8 and stays backwards-compatible with legacy 0.5-0.7 raw integer spellings."
   = keyword == "canon" and major == "0" and (minor == "8" or minor == "7" or minor == "6" or minor == "5")
 
@@ -148,7 +148,7 @@ rule example_verdict_severity(v: ExampleStepVerdict) -> Option<DiagnosticSeverit
     | fail_example_e401 => some(error)
   }
 
-grid action_liveness_verdict(proven_by_example: Bool, reached_by_bfs: Bool) -> ActionLivenessVerdict
+pub grid action_liveness_verdict(proven_by_example: Bool, reached_by_bfs: Bool) -> ActionLivenessVerdict
   because "An action is live if executed in any passing example trace or reached within the bounded BFS horizon; otherwise W412 warns."
 {
   | proven_by_example | reached_by_bfs | => verdict          |
@@ -157,7 +157,7 @@ grid action_liveness_verdict(proven_by_example: Bool, reached_by_bfs: Bool) -> A
   | false             | false          | => dead_action_w412 |
 }
 
-rule owns_specificity_score(literal_len: Int, kind: OwnsPatternKind) -> Int
+pub rule owns_specificity_score(literal_len: Int, kind: OwnsPatternKind) -> Int
   because "Ownership specificity weights literal characters by 4 and breaks ties by exact file (2) over glob (1) over directory prefix (0)."
   = literal_len * 4 + (match kind {
     | exact_file_pat => 2
@@ -183,7 +183,7 @@ rule canonical_strings(first_str: String, second_str: String) -> List<String>
   because "Canon-constructed string sets use Unicode scalar value order in both the interpreter and generated oracle."
   = [value for value in {first_str, second_str}]
 
-rule refinement_sampling_diagnostic(int_base: Bool, direct_linear_bounds: Bool) -> Option<String>
+pub rule refinement_sampling_diagnostic(int_base: Bool, direct_linear_bounds: Bool) -> Option<String>
   because "A where refinement uses direct sampling for recognized linear Int bounds. Other where predicates use filtering and warn with W309."
   = if int_base and direct_linear_bounds then none else some("W309")
 
@@ -195,7 +195,7 @@ grid option_representation(elem: CoreTypeKind) -> OptionRepr
   | in NullableElem | => nullable_option |
 }
 
-grid diagnostic_summary(has_error: Bool, has_warning: Bool) -> CheckOutcome
+pub grid diagnostic_summary(has_error: Bool, has_warning: Bool) -> CheckOutcome
   because "Compiler exit classification distinguishes clean runs, warning-only runs, and error failures."
 {
   | has_error | has_warning | => outcome        |
@@ -217,7 +217,7 @@ grid refined_int_literal_verdict(sample: RefinedIntSample) -> RefinedCheckVerdic
   | neg_variable      | => type_mismatch_e205    |
 }
 
-grid clause_matches_target_policy(clause_target: ClauseTargetQualifier, active_target: ActiveTarget) -> Bool
+pub grid clause_matches_target_policy(clause_target: ClauseTargetQualifier, active_target: ActiveTarget) -> Bool
   because "Unqualified binding clauses activate under every target; target-qualified clauses activate only when matched."
 {
   | clause_target  | active_target | => active |

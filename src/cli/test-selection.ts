@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parse, type CheckedFileInput, type Diagnostic, type SpecFile } from '../core/index.ts';
 import { canonicalDiskPath, formatCliUsageError, readFiles, resolveExplicitDiskPath } from './args.ts';
+import { shouldTestArea, singleFileLoadsTransitiveDeps } from './canon_cli_workspace.rules.canon.ts';
 import { discoverCanonFiles } from './workspace.ts';
 
 export interface ParsedSpecEntry {
@@ -75,10 +76,14 @@ export function shouldExecuteAreaTests(params: {
   readonly runAllFlag: boolean;
   readonly areaDeclaresAdapter: boolean;
 }): boolean {
-  if (!params.inRequestedFiles && !params.runAllFlag) return false;
-  if (params.hasAreaFilter && !params.matchesAreaFilter) return false;
-  if (params.hasAdapterFilter && !params.runAllFlag && !params.areaDeclaresAdapter) return false;
-  return true;
+  return shouldTestArea(
+    params.inRequestedFiles,
+    params.hasAreaFilter,
+    params.matchesAreaFilter,
+    params.hasAdapterFilter,
+    params.runAllFlag,
+    params.areaDeclaresAdapter,
+  );
 }
 
 function collectDirectDeps(ast: SpecFile): string[] {
@@ -150,7 +155,14 @@ export function expandExplicitSpecsWithWorkspaceDeps(params: {
       }
     }
   }
-  if (!params.hasConfigFile || (queue.length === 0 && qAreas.length === 0 && requestedAreas.size === 0)) {
+  if (
+    !singleFileLoadsTransitiveDeps(
+      params.hasConfigFile,
+      true,
+      queue.length > 0 || qAreas.length > 0 || requestedAreas.size > 0,
+    ) ||
+    (queue.length === 0 && qAreas.length === 0 && requestedAreas.size === 0)
+  ) {
     return { checkedSpecs, extraDiags, requestedAreas, loadedAreas };
   }
 

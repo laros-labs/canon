@@ -96,7 +96,7 @@ grid pre_tool_hook_policy(tool: HookToolKind, unlock: HookUnlockState, targets_p
   | read_only_tool | in ValidUnlockState   | _                 | _             | => allow_tool          |
 }
 
-rule protected_spec_path(in_workspace: Bool, in_specs_dir: Bool, is_manifest: Bool, canon_suffix: Bool, known_failure_suffix: Bool) -> Bool
+pub rule protected_spec_path(in_workspace: Bool, in_specs_dir: Bool, is_manifest: Bool, canon_suffix: Bool, known_failure_suffix: Bool) -> Bool
   because "The pre-tool hook protects the configured spec directory, the workspace manifest, and spec and known-failure files after path normalization."
   = in_workspace and (in_specs_dir or is_manifest or canon_suffix or known_failure_suffix)
 
@@ -135,7 +135,7 @@ grid hook_firewall_policy(c: HookFirewallCase) -> HookDecision
   | fail_closed_invalid_payload | => block_invalid_input |
 }
 
-grid ratchet_line_limit_verdict(baseline: RatchetBaselineState, delta: RatchetLineDelta) -> RatchetVerdict
+pub grid ratchet_line_limit_verdict(baseline: RatchetBaselineState, delta: RatchetLineDelta) -> RatchetVerdict
   because "Downward-only ratchet promotes line counts above baseline or absent from baseline to failure while passing equal or lower counts."
 {
   | baseline         | delta        | => verdict         |
@@ -145,7 +145,7 @@ grid ratchet_line_limit_verdict(baseline: RatchetBaselineState, delta: RatchetLi
   | baseline_present | delta_higher | => fail_regression |
 }
 
-grid ratchet_clone_group_verdict(relation: RatchetCloneRelation) -> RatchetVerdict
+pub grid ratchet_clone_group_verdict(relation: RatchetCloneRelation) -> RatchetVerdict
   because "Clone ratchet fails new or expanded clone groups, preserves exact baseline matches, and records shrunk groups as improvements."
 {
   | relation                                 | => verdict         |

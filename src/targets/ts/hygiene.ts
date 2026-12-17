@@ -12,6 +12,7 @@ import type {
 } from '../../core/target.ts';
 import { findNearTsClonePairs } from './ast-clones.ts';
 import { isGeneratedHygieneExempt, loadWorkspaceGeneratedLockMap } from './hygiene-lock.ts';
+import { analyzeUnusedPubCallers } from './pub-callers.ts';
 import {
   extractFunctionSkeletons,
   findExactCloneGroups,
@@ -92,6 +93,7 @@ export function analyzeTsHygiene(ctx: TargetAnalysisContext): readonly Diagnosti
       }
     }
   }
+  analyzeUnusedPubCallers(ctx, codegenDirs, lockMap, diags);
   return diags;
 }
 

@@ -32,7 +32,7 @@ import { compareCodePoints } from './tokens.ts';
 
 export { formatExpr } from './formatter/expr.ts';
 
-function formatDecl(decl: Decl, cc: CommentCursor): string {
+function formatDeclBody(decl: Decl, cc: CommentCursor): string {
   switch (decl.kind) {
     case 'LatticeDecl':
       return formatLatticeDecl(decl);
@@ -71,6 +71,11 @@ function formatDecl(decl: Decl, cc: CommentCursor): string {
     case 'ExampleDecl':
       return formatExampleDecl(decl, cc);
   }
+}
+
+function formatDecl(decl: Decl, cc: CommentCursor): string {
+  const body = formatDeclBody(decl, cc);
+  return 'isPub' in decl && decl.isPub === true ? `pub ${body}` : body;
 }
 
 export function formatDeclWithoutComments(decl: Decl): string {

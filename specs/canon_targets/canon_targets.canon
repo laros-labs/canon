@@ -172,7 +172,7 @@ grid adapter_capability_verdict(needs_project: Bool, has_project: Bool, needs_hy
   | true          | true        | true          | true        | => capability_ok           |
 }
 
-rule effective_fc_seed(cli_seed: Option<Int>, adapter_seed: Option<Int>, global_seed: Option<Int>) -> Int
+pub rule effective_fc_seed(cli_seed: Option<Int>, adapter_seed: Option<Int>, global_seed: Option<Int>) -> Int
   because "Runner fast-check seeding follows CLI --seed > adapter fc_seed > manifest fc_seed > default 42."
   = unwrap_or(cli_seed, unwrap_or(adapter_seed, unwrap_or(global_seed, 42)))
 

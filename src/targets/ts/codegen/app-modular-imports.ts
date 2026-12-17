@@ -1,11 +1,12 @@
 import { relativePosixPath } from '../../../core/paths.ts';
 import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
-import type { IrAction, IrArea } from '../../../core/ir/types.ts';
+import type { IrAction, IrArea, IrQuery } from '../../../core/ir/types.ts';
 import { callableKey, type NameTables, type OrderedTypeEntry } from '../../../core/ir/name-tables.ts';
 import { unwrapType } from '../../../core/types.ts';
 import { SHARED_RUNTIME_TYPES, SHARED_RUNTIME_VALUES } from './app-shared-runtime.ts';
 import { tsAppImportPathPolicy } from '../canon_typescript.rules.canon.ts';
 import type { AppCodecMeta } from './app-codec.ts';
+import type { AreaPubSurface } from './app-modular-pub.ts';
 import type { RowActionAnalysis } from './app-row-analysis.ts';
 import { type CompileContext, type LocalAtomInfo, type LocalEntityInfo } from './context.ts';
 import { typeKey } from './names.ts';
@@ -32,9 +33,19 @@ export interface AreaModularEntry {
   readonly runtimeDir: string;
   readonly fileSuffix: string;
   readonly isStateful: boolean;
+  readonly hasTypesFile: boolean;
   readonly hasRulesFile: boolean;
+  readonly hasTransitionsFile: boolean;
+  readonly hasMachineFile: boolean;
   readonly rowActions: readonly RowActionSpec[];
   readonly ownedTypeExports: ReadonlyMap<string, boolean>; // exportName -> isTypeOnly
+  readonly pubSurface: AreaPubSurface;
+  readonly filtered: boolean;
+  readonly allowedPublicRules?: ReadonlySet<string>;
+  readonly allowedContractActions: readonly IrAction[];
+  readonly allowedContractQueries: readonly IrQuery[];
+  readonly exportedRuleFnNames: ReadonlySet<string>;
+  readonly emittedTypeKeys?: ReadonlySet<string>;
 }
 
 export function isLocallyEmittedModularType(
@@ -78,9 +89,10 @@ export function collectAreaExternalBindings(
     const isLocal = isLocallyEmittedModularType(td, entry.areaName, entry.program);
     if (isLocal && currentKind === 'types') continue;
     const owner = isLocal ? entry : catalog.get(td.areaName);
-    if (owner === undefined) continue;
+    if (owner === undefined || !owner.hasTypesFile) continue;
 
     const key = typeKey(td.areaName, td.origName);
+    if (owner.emittedTypeKeys !== undefined && !owner.emittedTypeKeys.has(key)) continue;
     const lw = entry.wireTsNameByKey.get(key);
     const ow = owner.wireTsNameByKey.get(key);
     const lo = entry.oracleTsNameByKey.get(key);
@@ -108,15 +120,15 @@ export function collectAreaExternalBindings(
     }
   }
 
-  if (currentKind !== 'types') {
+  if (currentKind !== 'types' && entry.hasTypesFile) {
     const areaPascal = entry.areaName.split(/[^A-Za-z0-9]+/).filter(Boolean).map((p) => p[0]!.toUpperCase() + p.slice(1)).join('');
     const ownFile = `${entry.areaName}.types${entry.fileSuffix}`;
-    if (entry.irArea.actions.length > 0) {
+    if (entry.allowedContractActions.length > 0) {
       for (const s of ['ActionInput', 'ActionOutcome', `${areaPascal}Handlers`]) {
         out.set(s, { targetArea: entry.areaName, targetFile: ownFile, ownerName: s, isTypeOnly: true });
       }
     }
-    if (entry.irArea.queries.length > 0) {
+    if (entry.allowedContractQueries.length > 0) {
       for (const s of ['QueryInput', 'QueryOutcome']) {
         out.set(s, { targetArea: entry.areaName, targetFile: ownFile, ownerName: s, isTypeOnly: true });
       }
@@ -131,7 +143,7 @@ export function collectAreaExternalBindings(
     const owner = catalog.get(r.irRule.area);
     if (owner === undefined || !owner.hasRulesFile) continue;
     const ownerFn = owner.tables.ruleFnByKey.get(callableKey(r.irRule.area, r.irRule.name));
-    if (ownerFn === undefined) continue;
+    if (ownerFn === undefined || !owner.exportedRuleFnNames.has(ownerFn)) continue;
     out.set(r.fnName, {
       targetArea: owner.areaName,
       targetFile: `${owner.areaName}.rules${owner.fileSuffix}`,
