@@ -151,7 +151,7 @@ export function buildCatalogEntry(
     oracleTsNameByKey,
     localAtoms,
     localEntities,
-    meta: resolveAreaAppCodec(area, manifestCodec, 'typescript', program),
+    meta: resolveAreaAppCodec(area, manifestCodec, 'typescript', program, tsAppCfg),
     outDir,
     runtimeDir,
     fileSuffix,

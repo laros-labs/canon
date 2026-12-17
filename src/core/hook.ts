@@ -18,6 +18,7 @@ import {
   type TaskHookContext,
 } from './hook-task.ts';
 import { toPosixPath } from './paths.ts';
+import { protectedSpecPath } from './canon_guardrails.rules.canon.ts';
 
 export type { TaskHookContext };
 
@@ -139,15 +140,14 @@ export function isProtectedSpecPath(
   }
   if (lower.length === 0) return false;
 
-  if (lower === 'canon.toml' || lower === 'canon.lock.json') return true;
-  if (lower.endsWith('.canon') || lower.endsWith('.known.json') || lower.endsWith('.ratchet.json') || lower === 'hygiene-ratchet.json' || lower.endsWith('/hygiene-ratchet.json')) return true;
-  if (cleanRatchet !== undefined && lower === cleanRatchet) return true;
-  if (cleanDir.length > 0 && cleanDir !== '.') {
-    if (lower === cleanDir || lower.startsWith(`${cleanDir}/`)) {
-      return true;
-    }
-  }
-  return false;
+  if (lower === 'canon.lock.json' || (cleanRatchet !== undefined && lower === cleanRatchet)) return true;
+  return protectedSpecPath(
+    true,
+    cleanDir.length > 0 && cleanDir !== '.' && (lower === cleanDir || lower.startsWith(`${cleanDir}/`)),
+    lower === 'canon.toml',
+    lower.endsWith('.canon'),
+    lower.endsWith('.known.json') || lower.endsWith('.ratchet.json') || lower === 'hygiene-ratchet.json' || lower.endsWith('/hygiene-ratchet.json'),
+  );
 }
 
 function isFindPathTargetingProtected(

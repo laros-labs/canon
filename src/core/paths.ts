@@ -3,6 +3,8 @@
  * across `src/core/`, `src/targets/`, and `src/cli/` (zero `node:` / `bun:` imports).
  */
 
+import { ownsSpecificityScore } from './canon_core.rules.canon.ts';
+
 export function toPosixPath(p: string): string {
   return p.replaceAll('\\', '/').replace(/^(?:\.\/)+/, '').replace(/\/+/g, '/');
 }
@@ -92,7 +94,7 @@ export function ownedPathSpecificity(rawPattern: string): number {
   const literalLen = p.replace(/[*?]/g, '').length;
   const isGlob = p.includes('*') || p.includes('?');
   const isExactFile = !isGlob && !p.endsWith('/') && (p.split('/').pop()?.includes('.') ?? false);
-  return literalLen * 4 + (isExactFile ? 2 : isGlob ? 1 : 0);
+  return ownsSpecificityScore(literalLen, isExactFile ? 'exact_file_pat' : isGlob ? 'glob_pat' : 'dir_prefix_pat');
 }
 
 /** Computes a POSIX module-import relative path from directory `fromDir` to file `toFile`. */

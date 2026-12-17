@@ -15,12 +15,14 @@ import {
   type SourceFileInput,
 } from '../core/index.ts';
 import {
+  cliExitCodeNumber,
   formatCliDiagnosticsHuman,
   formatCliUsageError,
   hasHelpFlag,
   parseCliWithNodeUtil,
   subcommandUsage,
 } from './args.ts';
+import { diffExitCode, governanceVerifierCalled } from './canon_cli.rules.canon.ts';
 import { loadTargetPlugin } from './cmd-check.ts';
 import { runGovernanceVerify } from './governance.ts';
 import {
@@ -241,9 +243,9 @@ export async function runDiff(args: readonly string[]): Promise<number> {
       }
     }
 
-    if (cfgRes.config.governance.enabled && cfgRes.config.governance.verify_cmd !== undefined) {
+    if (governanceVerifierCalled(cfgRes.config.governance.enabled, cfgRes.config.governance.verify_cmd !== undefined, true, strict)) {
       const gov = runGovernanceVerify(
-        cfgRes.config.governance.verify_cmd,
+        cfgRes.config.governance.verify_cmd!,
         {
           diff: { ...report, ...(codeSurface !== undefined ? { code_surface: codeSurface } : {}) },
           cited_decisions: report.cited_decisions,
@@ -281,5 +283,5 @@ export async function runDiff(args: readonly string[]): Promise<number> {
     }
   }
 
-  return strict && (extraDiags.some((d) => d.severity === 'error') || govFailed) ? 1 : 0;
+  return cliExitCodeNumber(diffExitCode(true, strict, extraDiags.some((d) => d.severity === 'error') || govFailed));
 }

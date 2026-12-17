@@ -47,3 +47,24 @@ concurrency_trials = 2
 
 [hook]
 spec_lock_mode = "ask"
+
+[codegen.ts_app]
+out_dir = "src/core"
+runtime = "shared"
+file_suffix = ".canon.ts"
+split = ["types", "rules"]
+function_case = "camel"
+runtime_roots = ["src/core", "src/cli", "src/targets"]
+
+[codegen.ts_app.areas]
+canon_core = "src/core"
+canon_guardrails = "src/core"
+canon_registry = "src/core"
+canon_fragments = "src/core/resolver"
+canon_task = "src/core/task"
+canon_witnesses = "src/core/runtime"
+canon_cli = "src/cli"
+canon_cli_workspace = "src/cli"
+canon_targets = "src/targets"
+canon_typescript = "src/targets/ts"
+canon_python = "src/targets/python"

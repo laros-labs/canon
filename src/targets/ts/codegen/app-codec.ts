@@ -38,12 +38,13 @@ export function wireTypeTS(
     case 'bool': return 'boolean';
     case 'string': return 'string';
     case 'int':
-    case 'duration':
       return opts.int === 'bigint' ? 'bigint' : 'number';
+    case 'duration':
+      return (opts.duration_int ?? opts.int) === 'bigint' ? 'bigint' : 'number';
     case 'timestamp':
       if (opts.wire === 'bytes') return 'Uint8Array';
       if (opts.wire === 'string') return 'string';
-      return opts.int === 'bigint' ? 'bigint' : 'number';
+      return (opts.timestamp_int ?? opts.int) === 'bigint' ? 'bigint' : 'number';
     case 'refined':
       return u.base === 'int' ? (opts.int === 'bigint' ? 'bigint' : 'number') : 'string';
     case 'opaque':
@@ -129,7 +130,7 @@ export function compileTsRecordFromInternalExpr(
       const fieldOpts: CodecOptions = { ...opts, option: fMode };
       const converted = compileCodecConvertExpr(`${valExpr}.${fn}`, ft, wireCtx, meta, fieldOpts, 'from', oracleCtx);
       if (fMode === 'omit') {
-        return `...((_fo) => _fo === null ? {} : { ${tsObjPropKey(wk)}: ${compileCodecConvertExpr('_fo', uf.elem, wireCtx, meta, opts, 'from', oracleCtx)} })(${valExpr}.${fn})`;
+        return `...((_fo) => _fo === null ? {} : { ${tsObjPropKey(wk)}: ${compileCodecConvertExpr('_fo', uf.elem, wireCtx, meta, codecForType(uf.elem, meta, opts), 'from', oracleCtx)} })(${valExpr}.${fn})`;
       }
       return `${tsObjPropKey(wk)}: ${converted}`;
     }
@@ -164,8 +165,9 @@ export function compileCodecConvertExpr(
     case 'string':
       return expr;
     case 'int':
-    case 'duration':
       return opts.int === 'bigint' ? expr : dir === 'to' ? `_fromSafeNum(${expr})` : `_toSafeNum(${expr})`;
+    case 'duration':
+      return (opts.duration_int ?? opts.int) === 'bigint' ? expr : dir === 'to' ? `_fromSafeNum(${expr})` : `_toSafeNum(${expr})`;
     case 'timestamp':
       if (opts.wire === 'bytes') {
         return dir === 'to' ? `BigInt(new TextDecoder().decode(${expr}))` : `new TextEncoder().encode(String(${expr}))`;
@@ -173,7 +175,7 @@ export function compileCodecConvertExpr(
       if (opts.wire === 'string') {
         return dir === 'to' ? `BigInt(${expr})` : `String(${expr})`;
       }
-      return opts.int === 'bigint' ? expr : dir === 'to' ? `_fromSafeNum(${expr})` : `_toSafeNum(${expr})`;
+      return (opts.timestamp_int ?? opts.int) === 'bigint' ? expr : dir === 'to' ? `_fromSafeNum(${expr})` : `_toSafeNum(${expr})`;
     case 'refined':
       return u.base === 'int' && opts.int !== 'bigint' ? (dir === 'to' ? `_fromSafeNum(${expr})` : `_toSafeNum(${expr})`) : expr;
     case 'atom':
@@ -269,12 +271,13 @@ export function compileDecodeValueExpr(
     case 'bool': return `_dBool(${rawExpr}, ${pathExpr}, ${errsVar})`;
     case 'string': return `_dStr(${rawExpr}, ${pathExpr}, ${errsVar})`;
     case 'int':
-    case 'duration':
       return opts.int === 'bigint' ? `_dBigInt(${rawExpr}, ${pathExpr}, ${errsVar})` : `_dNumInt(${rawExpr}, ${pathExpr}, ${errsVar})`;
+    case 'duration':
+      return (opts.duration_int ?? opts.int) === 'bigint' ? `_dBigInt(${rawExpr}, ${pathExpr}, ${errsVar})` : `_dNumInt(${rawExpr}, ${pathExpr}, ${errsVar})`;
     case 'timestamp':
       if (opts.wire === 'bytes') return `_dTsBytes(${rawExpr}, ${pathExpr}, ${errsVar})`;
       if (opts.wire === 'string') return `_dTsStr(${rawExpr}, ${pathExpr}, ${errsVar})`;
-      return opts.int === 'bigint' ? `_dBigInt(${rawExpr}, ${pathExpr}, ${errsVar})` : `_dNumInt(${rawExpr}, ${pathExpr}, ${errsVar})`;
+      return (opts.timestamp_int ?? opts.int) === 'bigint' ? `_dBigInt(${rawExpr}, ${pathExpr}, ${errsVar})` : `_dNumInt(${rawExpr}, ${pathExpr}, ${errsVar})`;
     case 'atom':
     case 'entity':
     case 'opaque': {

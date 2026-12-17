@@ -21,6 +21,11 @@ export interface TsAppCodegenConfig {
   readonly runtime_roots: readonly string[];
   readonly areas: Readonly<Record<string, string>>;
   readonly imports: Readonly<Record<string, string>>;
+  readonly int?: 'bigint' | 'number';
+  readonly bigint_types?: readonly string[];
+  readonly bigint_areas?: readonly string[];
+  readonly enum_strip_prefix?: boolean;
+  readonly enum_prefixes?: Readonly<Record<string, string>>;
 }
 
 export interface CodegenConfig {
@@ -41,6 +46,11 @@ const ALLOWED_TS_APP_KEYS = new Set([
   'runtime_roots',
   'areas',
   'imports',
+  'int',
+  'bigint_types',
+  'bigint_areas',
+  'enum_strip_prefix',
+  'enum_prefixes',
 ]);
 const VALID_SPLIT_KINDS = new Set<TsAppSplitKind>(DEFAULT_TS_APP_SPLITS);
 const FILE_SUFFIX_RE = /^\.[A-Za-z0-9_-][A-Za-z0-9._-]*\.(ts|mts|cts|tsx)$/;
@@ -138,6 +148,36 @@ export function parseManifestCodegenConfig(raw: TomlValue | undefined): CodegenC
     imports[areaName] = specVal.trim().replace(/\/+$/, '');
   }
 
+  const rawIntMode = readTomlScalar(tsT.int, 'codegen.ts_app.int', 'opt_string');
+  if (rawIntMode !== undefined && rawIntMode !== 'bigint' && rawIntMode !== 'number') {
+    throw new CanonConfigError(`Invalid "codegen.ts_app.int = ${JSON.stringify(rawIntMode)}": expected "bigint" or "number".`);
+  }
+
+  const dedupeTrimmed = (vals: readonly string[], keyPath: string): string[] => {
+    const out: string[] = [];
+    for (const v of vals) {
+      const t = v.trim();
+      if (t.length === 0) throw new CanonConfigError(`Expected non-empty entry in "${keyPath}".`);
+      if (!out.includes(t)) out.push(t);
+    }
+    return out;
+  };
+  const bigintTypes = tsT.bigint_types !== undefined ? dedupeTrimmed(asStringArray(tsT.bigint_types, 'codegen.ts_app.bigint_types', []), 'codegen.ts_app.bigint_types') : [];
+  const bigintAreas = tsT.bigint_areas !== undefined ? dedupeTrimmed(asStringArray(tsT.bigint_areas, 'codegen.ts_app.bigint_areas', []), 'codegen.ts_app.bigint_areas') : [];
+  const enumStripPrefix =
+    tsT.enum_strip_prefix !== undefined
+      ? readTomlScalar(tsT.enum_strip_prefix, 'codegen.ts_app.enum_strip_prefix', 'boolean', false)
+      : undefined;
+
+  const prefixesRaw = asTable(tsT.enum_prefixes, 'codegen.ts_app.enum_prefixes');
+  const enumPrefixes: Record<string, string> = Object.create(null) as Record<string, string>;
+  for (const [enumName, prefVal] of Object.entries(prefixesRaw)) {
+    if (typeof prefVal !== 'string') {
+      throw new CanonConfigError(`Expected "codegen.ts_app.enum_prefixes.${enumName}" to be a string.`);
+    }
+    enumPrefixes[enumName] = prefVal;
+  }
+
   return {
     ts_app: {
       ...(outDir !== undefined ? { out_dir: outDir } : {}),
@@ -148,8 +188,49 @@ export function parseManifestCodegenConfig(raw: TomlValue | undefined): CodegenC
       runtime_roots: runtimeRoots,
       areas,
       imports,
+      ...(rawIntMode !== undefined ? { int: rawIntMode } : {}),
+      bigint_types: bigintTypes,
+      bigint_areas: bigintAreas,
+      ...(enumStripPrefix !== undefined ? { enum_strip_prefix: enumStripPrefix } : {}),
+      enum_prefixes: enumPrefixes,
     },
   };
+}
+
+/** Computes wire enum variant overrides by stripping an explicit prefix or an unambiguous common `prefix_`. */
+export function computeStrippedEnumVariants(
+  members: readonly string[],
+  explicitPrefix?: string,
+  autoStrip = false,
+): Readonly<Record<string, string>> {
+  if (members.length === 0) return {};
+  let prefix = '';
+  if (explicitPrefix !== undefined) {
+    if (explicitPrefix === '') return {};
+    prefix = explicitPrefix;
+  } else if (autoStrip && members.length >= 2) {
+    let common = members[0]!;
+    for (let i = 1; i < members.length && common.length > 0; i++) {
+      const m = members[i]!;
+      let j = 0;
+      while (j < common.length && j < m.length && common[j] === m[j]) j++;
+      common = common.slice(0, j);
+    }
+    const lastUnderscore = common.lastIndexOf('_');
+    if (lastUnderscore < 0) return {};
+    prefix = common.slice(0, lastUnderscore + 1);
+  }
+  if (prefix.length === 0) return {};
+
+  const stripped = members.map((m) => (m.startsWith(prefix) ? m.slice(prefix.length) : m));
+  if (stripped.some((s) => s.length === 0)) return {};
+  if (new Set(stripped).size !== members.length) return {};
+
+  const out: Record<string, string> = Object.create(null) as Record<string, string>;
+  for (let i = 0; i < members.length; i++) {
+    if (stripped[i] !== members[i]) out[members[i]!] = stripped[i]!;
+  }
+  return out;
 }
 
 /** Resolves the shared `_runtime` output folder for an area using longest matching `runtime_roots` prefix. */

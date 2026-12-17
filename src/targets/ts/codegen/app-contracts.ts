@@ -44,7 +44,7 @@ export function buildCodecHelperBlocks(): readonly NamedHelperBlock[] {
       lines: [
         'function _dTsBytes(raw: unknown, path: string, errs: DecodeError[]): Uint8Array {',
         "  if (!(raw instanceof Uint8Array)) { errs.push({ path, message: 'Expected Uint8Array timestamp' }); return new Uint8Array(0); }",
-        "  try { const s = new TextDecoder('utf-8', { fatal: true }).decode(raw); if (!/^-?\\d+$/.test(s)) errs.push({ path, message: 'Expected integer timestamp bytes' }); } catch { errs.push({ path, message: 'Expected UTF-8 integer timestamp bytes' }); }",
+        "  let okBytes = raw.length > 0; const start = raw[0] === 45 ? 1 : 0; if (start >= raw.length) okBytes = false; for (let i = start; okBytes && i < raw.length; i++) { const b = raw[i]!; if (b < 48 || b > 57) okBytes = false; } if (!okBytes) errs.push({ path, message: 'Expected integer timestamp bytes' });",
         '  return raw;',
         '}',
       ],

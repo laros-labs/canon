@@ -1,4 +1,5 @@
 import {
+  codecForType,
   codecForTypeEntry,
   wireEnumMembers,
   type AppCodecMeta,
@@ -55,7 +56,9 @@ export function emitAppCodecDecls(
       ? options.shouldEmitType(td)
       : (options?.localTypesOnly === true ? td.areaName === localAreaName : true);
     if (!emitThis) continue;
-    const opts = codecForTypeEntry(td.areaName, td.origName, meta);
+    const opts = td.semType.kind === 'subset'
+      ? codecForType(td.semType, meta)
+      : codecForTypeEntry(td.areaName, td.origName, meta);
     const wName = td.tsName;
     const oName = oracleTsNameByKey.get(typeKey(td.areaName, td.origName)) ?? wName;
     const u = unwrapType(td.semType);

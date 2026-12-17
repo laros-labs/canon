@@ -2,11 +2,15 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { parseArgs, styleText } from 'node:util';
 import { formatDiagnosticsHuman, type Diagnostic } from '../core/index.ts';
+import type { CliExitCode } from './canon_cli.types.canon.ts';
 import {
   discoverCanonFiles,
   resolveCliWorkspaceConfig,
   type CliWorkspaceConfig,
 } from './workspace.ts';
+
+const CLI_EXIT_CODES: Record<CliExitCode, number> = { exit_ok: 0, exit_spec_failure: 1, exit_usage_or_block: 2 };
+export const cliExitCodeNumber = (code: CliExitCode): number => CLI_EXIT_CODES[code];
 
 export interface CliOptionSchema {
   readonly type: 'boolean' | 'string';

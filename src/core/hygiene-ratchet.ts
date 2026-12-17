@@ -1,5 +1,6 @@
 import { makeDiagnostic, type Diagnostic } from './diagnostics.ts';
 import { compareCodePoints } from './tokens.ts';
+import { ratchetLineLimitVerdict } from './canon_guardrails.rules.canon.ts';
 
 /** Complete exact-clone member lists attached to `W515` diagnostics by emitters (line-number-independent). */
 const CLONE_MEMBERS = new WeakMap<Diagnostic, readonly string[]>();
@@ -148,7 +149,13 @@ export function applyHygieneRatchet(
       seenW514Files.add(d.file);
       const count = parseLineCountFromW514(d.message);
       const cap = baseline.line_budgets[d.file];
-      if (cap === undefined || count === null || count > cap) {
+      const baselineState = cap !== undefined && count !== null ? 'baseline_present' : 'baseline_absent';
+      const delta =
+        cap !== undefined && count !== null
+          ? (count < cap ? 'delta_lower' : count === cap ? 'delta_equal' : 'delta_higher')
+          : 'delta_higher';
+      const verdict = ratchetLineLimitVerdict(baselineState, delta);
+      if (verdict === 'fail_regression') {
         regressions += 1;
         out.push(
           makeDiagnostic(
@@ -160,9 +167,9 @@ export function applyHygieneRatchet(
           ),
         );
       } else {
-        if (count < cap) improvements += 1;
+        if (verdict === 'pass_improved') improvements += 1;
         out.push(
-          count < cap
+          verdict === 'pass_improved'
             ? makeDiagnostic('W514', d.file, d.span, d.message, {
                 severity: 'warning',
                 ...(d.area !== undefined ? { area: d.area } : {}),

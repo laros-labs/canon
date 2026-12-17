@@ -8,6 +8,7 @@ import {
   parseGeneratedLock,
 } from '../../core/generated-lock.ts';
 import { matchesFolderPrefix, toPosixPath } from '../../core/paths.ts';
+import { tsAppHygieneExempt, tsAppLockHygieneExempt } from './canon_typescript.rules.canon.ts';
 
 function normalizeLf(content: string): string {
   return content.replaceAll('\r\n', '\n');
@@ -35,15 +36,20 @@ export function isGeneratedHygieneExempt(
   lockMap: ReadonlyMap<string, string> | null,
 ): boolean {
   const genDir = toPosixPath(config.project.gen_dir.trim()).replace(/^(?:\.\/)+/, '').replace(/\/+$/, '');
-  if (genDir.length > 0 && genDir !== '.' && matchesFolderPrefix(normPath, genDir)) return true;
+  const inGenDir = genDir.length > 0 && genDir !== '.' && matchesFolderPrefix(normPath, genDir);
   if (lockMap !== null) {
     const expectedHash = lockMap.get(normPath);
-    if (expectedHash === undefined) return false;
-    return createHash('sha256').update(normalizeLf(content), 'utf8').digest('hex') === expectedHash;
+    const hashMatches =
+      expectedHash !== undefined &&
+      createHash('sha256').update(normalizeLf(content), 'utf8').digest('hex') === expectedHash;
+    return tsAppLockHygieneExempt(inGenDir, hashMatches);
   }
+  if (inGenDir) return true;
   const tsApp = config.codegen.ts_app;
   const hasCustomLayout = tsApp?.file_suffix !== undefined || (tsApp?.runtime_roots.length ?? 0) > 0;
   if (hasCustomLayout) return false;
-  if (/\.gen\.(ts|tsx|mts|cts)$/i.test(normPath)) return true;
-  return codegenDirs.some((dir) => matchesFolderPrefix(normPath, dir));
+  return tsAppHygieneExempt(
+    /\.gen\.(ts|tsx|mts|cts)$/i.test(normPath),
+    codegenDirs.some((dir) => matchesFolderPrefix(normPath, dir)),
+  );
 }

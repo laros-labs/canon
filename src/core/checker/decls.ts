@@ -14,6 +14,7 @@ import {
   makeBaseContext,
   narrowCondition,
 } from '../expr.ts';
+import { refinementSamplingDiagnostic } from '../canon_core.rules.canon.ts';
 import { isDirectLinearIntBoundsPredicate } from '../ir/canonical.ts';
 import { withTypeParams } from '../resolver/generics.ts';
 import { unwrapType } from '../types.ts';
@@ -39,7 +40,7 @@ export function checkTypeAliasWhere(
     selfType.kind === 'timestamp' ||
     selfType.kind === 'duration' ||
     (selfType.kind === 'refined' && selfType.base === 'int');
-  if (!baseIsInt || !isDirectLinearIntBoundsPredicate(decl.def.where)) {
+  if (refinementSamplingDiagnostic(baseIsInt, isDirectLinearIntBoundsPredicate(decl.def.where)) === 'W309') {
     diag(
       ctx,
       'W309',

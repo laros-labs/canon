@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import {
@@ -27,7 +27,9 @@ import {
   parseTaskContract,
   lex,
   parse,
+  parseGeneratedLock,
   resolveProgram,
+  toPosixPath,
   VERSION,
 } from '../src/core/index.ts';
 import { generateOracleCode } from '../src/targets/ts/emitter.ts';
@@ -145,10 +147,21 @@ describe('Polish Wave 2 — §1 Architecture, Dogfooding & Purity', () => {
       expect(txt).not.toMatch(/require\s*\(\s*['"](?:node:|bun:|typescript)/);
     }
 
+    const lockPath = join(ROOT, 'canon.lock.json');
+    const parsedLock = existsSync(lockPath) ? parseGeneratedLock(readFileSync(lockPath, 'utf8')) : null;
+    const lockedFiles = new Set<string>();
+    if (parsedLock !== null) {
+      for (const targetFiles of Object.values(parsedLock.targets)) {
+        for (const rel of Object.keys(targetFiles)) lockedFiles.add(rel);
+      }
+    }
+
     for (const file of allSrcFiles) {
       const txt = readFileSync(file, 'utf8');
       expect(txt).not.toMatch(/\bBun\.(?:file|write|spawn|spawnSync|serve)\b/);
-      expect(countLines(txt)).toBeLessThanOrEqual(400);
+      if (!lockedFiles.has(toPosixPath(relative(ROOT, file)))) {
+        expect(countLines(txt)).toBeLessThanOrEqual(400);
+      }
     }
 
     for (const file of codegenFiles) {

@@ -4,6 +4,7 @@ import type { IrAction, IrArea } from '../../../core/ir/types.ts';
 import { callableKey, type NameTables, type OrderedTypeEntry } from '../../../core/ir/name-tables.ts';
 import { unwrapType } from '../../../core/types.ts';
 import { SHARED_RUNTIME_TYPES, SHARED_RUNTIME_VALUES } from './app-shared-runtime.ts';
+import { tsAppImportPathPolicy } from '../canon_typescript.rules.canon.ts';
 import type { AppCodecMeta } from './app-codec.ts';
 import type { RowActionAnalysis } from './app-row-analysis.ts';
 import { type CompileContext, type LocalAtomInfo, type LocalEntityInfo } from './context.ts';
@@ -52,11 +53,10 @@ export function resolveCrossAreaImport(
   importsCfg: Readonly<Record<string, string>>,
   sameRuntimeRoot = fromDir === targetOutDir,
 ): string {
-  if (fromDir === targetOutDir) return `./${fileName}`;
-  if (!sameRuntimeRoot) {
-    const alias = importsCfg[targetAreaName];
-    if (alias !== undefined) return `${alias}/${fileName}`;
-  }
+  const alias = importsCfg[targetAreaName];
+  const mode = tsAppImportPathPolicy(alias !== undefined, sameRuntimeRoot);
+  if (mode === 'alias_prefix') return `${alias!}/${fileName}`;
+  if (mode === 'same_root_relative' && fromDir === targetOutDir) return `./${fileName}`;
   const fullTarget = targetOutDir ? `${targetOutDir}/${fileName}` : fileName;
   return relativePosixPath(fromDir, fullTarget);
 }

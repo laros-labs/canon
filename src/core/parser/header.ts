@@ -12,8 +12,7 @@ import { makeSpan, type Position } from '../diagnostics.ts';
 import { parseFieldInit } from './expr.ts';
 import type { ParserCursor } from './state.ts';
 import { parseFnSig, parseIdentList, parseStringList, parseTypeRef } from './types.ts';
-
-const SUPPORTED_MINOR_VERSIONS = new Set(['5', '6', '7', '8']);
+import { supportedHeader } from '../canon_core.rules.canon.ts';
 
 function fileStem(path: string): string {
   const normalized = path.replaceAll('\\', '/');
@@ -43,7 +42,7 @@ export function parseVersionHeader(p: ParserCursor): SpecFile['version'] | null 
   p.expectPunct('.');
   const minor = p.expectInt();
   const span = makeSpan(start, minor.span.end);
-  if (major.raw !== '0' || !SUPPORTED_MINOR_VERSIONS.has(minor.raw)) {
+  if (!supportedHeader('canon', major.raw, minor.raw)) {
     p.errorAt(
       'E103',
       span,

@@ -1,4 +1,4 @@
-import { disambiguateAppContractTypeNames } from '../../core/app-codec.ts';
+import { disambiguateAppContractTypeNames, validateTsAppBigintTypes } from '../../core/app-codec.ts';
 import { DEFAULT_TS_APP_FILE_SUFFIX, type TsAppCodegenConfig } from '../../core/config-codegen.ts';
 import type { CodecOptions } from '../../core/config-codec.ts';
 import type { CanonEmitter, EmittedFile } from '../../core/emitter.ts';
@@ -72,7 +72,9 @@ export function generateTsAppCode(
   program: ProgramEnv,
   manifestCodec?: CodecOptions,
   functionCase: 'snake' | 'camel' = 'snake',
+  tsAppCfg?: TsAppCodegenConfig,
 ): string {
+  validateTsAppBigintTypes(program, tsAppCfg);
   const irArea = getOrLowerArea(area, program);
   const tables = buildNameTables(area, program, irArea);
   const oracleTsNameByKey = new Map<string, string>();
@@ -93,7 +95,7 @@ export function generateTsAppCode(
   const wireCtx: CompileContext = { ...baseShape, tsNameByKey: wireTsNameByKey };
   const oracleCtx: CompileContext = { ...baseShape, tsNameByKey: oracleTsNameByKey };
   const { localAtoms, localEntities } = collectLocalHandles(oracleCtx);
-  const meta = resolveAreaAppCodec(area, manifestCodec, 'typescript', program);
+  const meta = resolveAreaAppCodec(area, manifestCodec, 'typescript', program, tsAppCfg);
 
   const codecOut = emitAppWireDecls(orderedTypes, wireCtx, oracleCtx, oracleTsNameByKey, meta, area.areaName);
   const contractLines: string[] = [];
@@ -171,6 +173,7 @@ export const tsAppEmitter: CanonEmitter = {
   emitProgram(program: ProgramEnv, options?: Readonly<Record<string, unknown>>): readonly EmittedFile[] {
     const manifestCodec = options?.codec as CodecOptions | undefined;
     const codegenCfg = options?.codegen as TsAppCodegenConfig | undefined;
+    validateTsAppBigintTypes(program, codegenCfg);
     const fallbackOutDir = typeof options?.defaultOutDir === 'string' ? options.defaultOutDir : '';
     if (codegenCfg !== undefined && codegenCfg.runtime !== 'inline') {
       return emitTsAppProgram(program, manifestCodec, codegenCfg, fallbackOutDir);
@@ -182,7 +185,7 @@ export const tsAppEmitter: CanonEmitter = {
       const file = `${area.areaName}.contract${codegenCfg?.file_suffix ?? DEFAULT_TS_APP_FILE_SUFFIX}`;
       return {
         path: dir.length > 0 ? `${dir}/${file}` : file,
-        content: generateTsAppCode(area, program, manifestCodec, fnCase),
+        content: generateTsAppCode(area, program, manifestCodec, fnCase, codegenCfg),
       };
     });
   },

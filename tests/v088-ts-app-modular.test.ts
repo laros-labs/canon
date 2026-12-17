@@ -448,6 +448,8 @@ action bad_live_hop(n: Node) -> Bool because "Calls live() on foreign pointer (e
       JSON.stringify({
         compilerOptions: {
           strict: true,
+          declaration: true,
+          noUncheckedIndexedAccess: true,
           allowImportingTsExtensions: true,
           verbatimModuleSyntax: true,
           erasableSyntaxOnly: true,
@@ -820,5 +822,240 @@ action keep(p: PosInt) -> PosInt because "Uses refined PosInt." { return p }
     expect({ status: cgFull.status, err: cgFull.stderr }).toEqual({ status: 0, err: '' });
     const tscFull = spawnSync(process.execPath, [TSC_BIN, '--project', join(ws, 'tsconfig.json')], { cwd: ws, encoding: 'utf8' });
     expect({ status: tscFull.status, out: tscFull.stdout, err: tscFull.stderr }).toEqual({ status: 0, out: '', err: '' });
+  });
+
+  test('supports enum_strip_prefix, enum_prefixes, bigint_types, and bigint_areas in ts-app 0.8.9-next1', async () => {
+    const ws = makeWs('unprefixed-enums-and-bigint', {
+      'canon.toml': `[project]
+spec_version = "0.8"
+specs_dir = "specs"
+target = "typescript"
+
+[codegen.ts_app]
+out_dir = "src/gen"
+file_suffix = ".canon.ts"
+function_case = "camel"
+split = ["types", "rules", "transitions"]
+int = "number"
+enum_strip_prefix = true
+bigint_types = ["NanoInstant", "Timestamp", "Duration"]
+bigint_areas = ["metior"]
+
+[codegen.ts_app.enum_prefixes]
+ErrCode = "err_"
+KeepPrefixed = ""
+`,
+      'specs/metior.canon': `canon 0.8
+area metior
+record Interval { lo: Int, hi: Int }
+rule validate_time_interval(iv: Interval) -> Bool because "lo <= hi across extreme 64/128-bit bounds." = iv.lo <= iv.hi
+`,
+      'specs/claim_types.canon': `canon 0.8
+area claim_types
+codec with {
+  enum_variants: { col_a: "b" }
+}
+enum VaultRole = vault_owner | vault_member
+enum ClaimOp = op_set | op_retract
+enum ErrCode = err_forbidden | err_not_found
+enum KeepPrefixed = kp_alpha | kp_beta
+enum CollisionGuard = col_a | col_b
+enum PlainMode = fast | safe
+enum Standing = st_active | st_replaced | st_ended
+  subset ElidableStanding = st_replaced | st_ended
+
+type NanoInstant = Int where self >= 0
+`,
+      'specs/ledger_big.canon': `canon 0.8
+area ledger_big
+codec with {
+  int: "bigint"
+}
+record Entry { amount: Int, span: Duration }
+rule is_positive_entry(e: Entry) -> Bool because "Area-level bigint survives global int = number." = e.amount > 0 and ticks_of(e.span) >= 0
+`,
+      'specs/recall.canon': `canon 0.8
+area recall
+  reads claim_types
+use claim_types::{ ClaimOp, ErrCode, KeepPrefixed, PlainMode, Standing }
+entity CutWindow bound 4 {
+  ts: Timestamp
+  ttl: Duration
+  at_ns: claim_types::NanoInstant
+  op: claim_types::ClaimOp
+  var role: claim_types::VaultRole
+  var seq: Int
+}
+rule is_in_cut(t: Timestamp, cutoff: Timestamp, d: Duration, ns: claim_types::NanoInstant) -> Bool because "Checks timestamp and duration equality with exact bigint." = t >= cutoff and ticks_of(d) >= 0 and ns >= 0
+rule op_label(op: claim_types::ClaimOp, e: claim_types::ErrCode, kp: claim_types::KeepPrefixed, pm: claim_types::PlainMode) -> Bool because "Exercises stripped and unstripped enums." = op == op_set and e == err_forbidden and kp == kp_alpha and pm == fast
+rule standing_elidable(s: claim_types::Standing in { st_replaced, st_ended }) -> Bool because "Inline subset inherits stripped wire literals." = s == st_replaced or s == st_ended
+action mk_cut(ts: Timestamp, ttl: Duration, at_ns: claim_types::NanoInstant, op: claim_types::ClaimOp, role: claim_types::VaultRole, seq: Int) -> CutWindow because "Creates a cut window."
+{
+  let w = create CutWindow { ts: ts, ttl: ttl, at_ns: at_ns, op: op, role: role, seq: seq }
+  return w
+}
+action promote_cut(w: CutWindow, next_role: claim_types::VaultRole, bumped_ns: claim_types::NanoInstant, next_seq: Int) -> Int because "Mixes bigint NanoInstant and number Int row transition."
+{
+  requires bumped_ns >= 0
+  w.role := next_role
+  w.seq := next_seq
+  return next(w.seq)
+}
+`,
+    });
+    if (existsSync(join(ROOT, 'node_modules'))) symlinkSync(join(ROOT, 'node_modules'), join(ws, 'node_modules'), 'dir');
+
+    const cg = spawnSync('bun', [BIN, 'codegen', '--target', 'ts-app'], { cwd: ws, encoding: 'utf8' });
+    expect({ status: cg.status, err: cg.stderr }).toEqual({ status: 0, err: '' });
+
+    const claimTypesTs = readFileSync(join(ws, 'src/gen/claim_types.types.canon.ts'), 'utf8');
+    expect(claimTypesTs).toContain('export type VaultRole = "owner" | "member";');
+    expect(claimTypesTs).toContain('export type ClaimOp = "set" | "retract";');
+    expect(claimTypesTs).toContain('export type ErrCode = "forbidden" | "not_found";');
+    expect(claimTypesTs).toContain('export type KeepPrefixed = "kp_alpha" | "kp_beta";');
+    expect(claimTypesTs).toContain('export type CollisionGuard = "b" | "col_b";');
+    expect(claimTypesTs).toContain('export type PlainMode = "fast" | "safe";');
+    expect(claimTypesTs).toContain('export type ElidableStanding = "replaced" | "ended";');
+    expect(claimTypesTs).toContain('export type NanoInstant = bigint;');
+
+    const ledgerTypesTs = readFileSync(join(ws, 'src/gen/ledger_big.types.canon.ts'), 'utf8');
+    expect(ledgerTypesTs).toContain('readonly amount: bigint;');
+    expect(ledgerTypesTs).toContain('readonly span: bigint;');
+
+    const recallTypesTs = readFileSync(join(ws, 'src/gen/recall.types.canon.ts'), 'utf8');
+    expect(recallTypesTs).toContain('"replaced" | "ended"');
+    expect(recallTypesTs).toContain('readonly ts: bigint;');
+    expect(recallTypesTs).toContain('readonly ttl: bigint;');
+    expect(recallTypesTs).toContain('readonly seq: number');
+
+    writeFileSync(
+      join(ws, 'tsconfig.json'),
+      JSON.stringify({
+        compilerOptions: {
+          strict: true,
+          declaration: true,
+          noUncheckedIndexedAccess: true,
+          allowImportingTsExtensions: true,
+          verbatimModuleSyntax: true,
+          erasableSyntaxOnly: true,
+          noUnusedLocals: true,
+          noUnusedParameters: true,
+          target: 'ES2022',
+          module: 'ESNext',
+          moduleResolution: 'bundler',
+          noEmit: true,
+          skipLibCheck: true,
+        },
+        include: ['src/gen/**/*.ts'],
+      }),
+      'utf8',
+    );
+    const tsc = spawnSync(process.execPath, [TSC_BIN, '--project', join(ws, 'tsconfig.json')], { cwd: ws, encoding: 'utf8' });
+    expect({ status: tsc.status, out: tsc.stdout, err: tsc.stderr }).toEqual({ status: 0, out: '', err: '' });
+
+    const ctMod = await import(join(ws, 'src/gen/claim_types.types.canon.ts'));
+    expect(ctMod.decodeVaultRole('owner')).toEqual({ ok: true, value: 'owner' });
+    expect(ctMod.decodeVaultRole('vault_owner').ok).toBe(false);
+    expect(ctMod.decodeKeepPrefixed('kp_alpha')).toEqual({ ok: true, value: 'kp_alpha' });
+    expect(ctMod.decodeCollisionGuard('b')).toEqual({ ok: true, value: 'b' });
+    expect(ctMod.decodeCollisionGuard('col_b')).toEqual({ ok: true, value: 'col_b' });
+    expect(ctMod.decodeNanoInstant(1_700_000_000_000_000_000n)).toEqual({ ok: true, value: 1_700_000_000_000_000_000n });
+
+    const metiorRules = await import(join(ws, 'src/gen/metior.rules.canon.ts'));
+    expect(metiorRules.validateTimeInterval({ lo: -(10n ** 30n), hi: 10n ** 30n })).toBe(true);
+    expect(metiorRules.validateTimeInterval({ lo: 10n ** 30n, hi: -(10n ** 30n) })).toBe(false);
+
+    const ledgerRules = await import(join(ws, 'src/gen/ledger_big.rules.canon.ts'));
+    expect(ledgerRules.isPositiveEntry({ amount: 10n ** 20n, span: 500n })).toBe(true);
+
+    const recallRules = await import(join(ws, 'src/gen/recall.rules.canon.ts'));
+    expect(recallRules.isInCut(1_700_000_000_000_000_001n, 1_700_000_000_000_000_000n, 50n, 1_700_000_000_000_000_002n)).toBe(true);
+    expect(recallRules.opLabel('set', 'forbidden', 'kp_alpha', 'fast')).toBe(true);
+    expect(recallRules.standingElidable('replaced')).toBe(true);
+
+    const recallTr = await import(join(ws, 'src/gen/recall.transitions.canon.ts'));
+    const promoted = recallTr.transitionPromoteCut({
+      w: { ts: 1_700_000_000_000_000_000n, ttl: 100n, at_ns: 1_700_000_000_000_000_005n, op: 'set', role: 'member', seq: 1 },
+      next_role: 'owner',
+      bumped_ns: 1_700_000_000_000_000_010n,
+      next_seq: 2,
+    });
+    expect(promoted).toEqual({ ok: true, patches: { w: { role: 'owner', seq: 2 } }, result: 2 });
+
+    // Standalone (inline) mode also respects enum_strip_prefix & bigint_types and compiles strictly
+    const inlineWs = makeWs('inline-unprefixed-bigint', {
+      'canon.toml': `[project]
+spec_version = "0.8"
+specs_dir = "specs"
+target = "typescript"
+
+[codegen.ts_app]
+out_dir = "src/gen"
+runtime = "inline"
+function_case = "camel"
+enum_strip_prefix = true
+bigint_types = ["NanoInstant", "Timestamp", "Duration"]
+`,
+      'specs/app.canon': `canon 0.8
+area app
+enum VaultRole = vault_owner | vault_member
+type NanoInstant = Int where self >= 0
+record Span { at: Timestamp, dur: Duration, ns: NanoInstant }
+rule check_span(s: Span, r: VaultRole) -> Bool because "Standalone ts-app with unprefixed enum and bigint." = ticks_of(s.dur) >= 0 and s.ns >= 0 and r == vault_owner
+`,
+    });
+    if (existsSync(join(ROOT, 'node_modules'))) symlinkSync(join(ROOT, 'node_modules'), join(inlineWs, 'node_modules'), 'dir');
+    const inlineCg = spawnSync('bun', [BIN, 'codegen', '--target', 'ts-app'], { cwd: inlineWs, encoding: 'utf8' });
+    expect({ status: inlineCg.status, err: inlineCg.stderr }).toEqual({ status: 0, err: '' });
+    const inlineAppTs = readFileSync(join(inlineWs, 'src/gen/app.contract.gen.ts'), 'utf8');
+    expect(inlineAppTs).toContain('export type VaultRole = "owner" | "member";');
+    expect(inlineAppTs).toContain('export type NanoInstant = bigint;');
+    expect(inlineAppTs).toContain('readonly at: bigint;');
+    expect(inlineAppTs).toContain('readonly dur: bigint;');
+    writeFileSync(
+      join(inlineWs, 'tsconfig.json'),
+      JSON.stringify({
+        compilerOptions: {
+          strict: true,
+          declaration: true,
+          noUncheckedIndexedAccess: true,
+          allowImportingTsExtensions: true,
+          verbatimModuleSyntax: true,
+          erasableSyntaxOnly: true,
+          noUnusedLocals: true,
+          noUnusedParameters: true,
+          target: 'ES2022',
+          module: 'ESNext',
+          moduleResolution: 'bundler',
+          noEmit: true,
+          skipLibCheck: true,
+        },
+        include: ['src/gen/**/*.ts'],
+      }),
+      'utf8',
+    );
+    const inlineTsc = spawnSync(process.execPath, [TSC_BIN, '--project', join(inlineWs, 'tsconfig.json')], { cwd: inlineWs, encoding: 'utf8' });
+    expect({ status: inlineTsc.status, out: inlineTsc.stdout, err: inlineTsc.stderr }).toEqual({ status: 0, out: '', err: '' });
+
+    // Listing a plain Int alias in bigint_types fails codegen with an explicit diagnostic
+    const badWs = makeWs('bad-plain-bigint-alias', {
+      'canon.toml': `[project]
+spec_version = "0.8"
+specs_dir = "specs"
+target = "typescript"
+
+[codegen.ts_app]
+out_dir = "src/gen"
+bigint_types = ["PlainBig"]
+`,
+      'specs/bad.canon': `canon 0.8
+area bad
+type PlainBig = Int
+rule id_big(x: PlainBig) -> PlainBig because "Plain alias loses identity." = x
+`,
+    });
+    const badCg = spawnSync('bun', [BIN, 'codegen', '--target', 'ts-app'], { cwd: badWs, encoding: 'utf8' });
+    expect(badCg.status).toBe(1);
+    expect(badCg.stderr).toContain('PlainBig');
   });
 });

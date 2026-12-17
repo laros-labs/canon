@@ -23,6 +23,7 @@ import { failureWitnessFileName } from '../../core/runtime/witness-trace.ts';
 import type { IrLaw } from '../../core/ir/types.ts';
 import type { AdapterVerificationConfig } from '../../core/config.ts';
 import type { LoadedBoundAdapter } from './runner-types.ts';
+import { effectiveFcSeed } from '../canon_targets.rules.canon.ts';
 
 /** Unwraps `AdapterDiagnosticError` across `fast-check` wrapper `.cause` chains. */
 export function extractAdapterError(err: unknown): AdapterDiagnosticError | null {
@@ -78,7 +79,7 @@ export function resolveEffectiveSeed(
   adapterSeed?: number,
   globalSeed?: number,
 ): number {
-  return cliSeed ?? adapterSeed ?? globalSeed ?? 42;
+  return effectiveFcSeed(cliSeed ?? null, adapterSeed ?? null, globalSeed ?? null);
 }
 
 /** Checks whether `law` applies to `bound` via empty `[any]` target list or matching adapter name. */

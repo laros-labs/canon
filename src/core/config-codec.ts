@@ -26,6 +26,8 @@ export interface CodecOptions {
   readonly option?: CodecOptionMode;
   readonly field_options?: Readonly<Record<string, CodecFieldOptionMode>>;
   readonly int?: CodecIntMode;
+  readonly timestamp_int?: CodecIntMode;
+  readonly duration_int?: CodecIntMode;
   readonly variants?: Readonly<Record<string, CodecVariantConfig>>;
   readonly enum_variants?: Readonly<Record<string, string>>;
 }
@@ -339,6 +341,8 @@ export function mergeCodecOptions(...layers: readonly (CodecOptions | undefined)
   let option: CodecOptionMode | undefined;
   let field_options: Record<string, CodecFieldOptionMode> | undefined;
   let intMode: CodecIntMode | undefined;
+  let timestampInt: CodecIntMode | undefined;
+  let durationInt: CodecIntMode | undefined;
   let wire: CodecWireMode | undefined;
   let fields: Record<string, string> | undefined;
   let variants: Record<string, CodecVariantConfig> | undefined;
@@ -350,6 +354,8 @@ export function mergeCodecOptions(...layers: readonly (CodecOptions | undefined)
     if (layer.option !== undefined) option = layer.option;
     if (layer.field_options !== undefined) field_options = { ...(field_options ?? {}), ...layer.field_options };
     if (layer.int !== undefined) intMode = layer.int;
+    if (layer.timestamp_int !== undefined) timestampInt = layer.timestamp_int;
+    if (layer.duration_int !== undefined) durationInt = layer.duration_int;
     if (layer.wire !== undefined) wire = layer.wire;
     if (layer.fields !== undefined) fields = { ...(fields ?? {}), ...layer.fields };
     if (layer.variants !== undefined) variants = { ...(variants ?? {}), ...layer.variants };
@@ -362,6 +368,8 @@ export function mergeCodecOptions(...layers: readonly (CodecOptions | undefined)
     ...(option !== undefined ? { option } : {}),
     ...(field_options !== undefined ? { field_options } : {}),
     ...(intMode !== undefined ? { int: intMode } : {}),
+    ...(timestampInt !== undefined ? { timestamp_int: timestampInt } : {}),
+    ...(durationInt !== undefined ? { duration_int: durationInt } : {}),
     ...(variants !== undefined ? { variants } : {}),
     ...(enum_variants !== undefined ? { enum_variants } : {}),
   };

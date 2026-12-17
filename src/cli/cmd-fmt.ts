@@ -11,11 +11,13 @@ import {
 } from '../core/index.ts';
 import {
   canonicalDiskPath,
+  cliExitCodeNumber,
   formatCliDiagnosticsHuman,
   hasHelpFlag,
   parseFileCommandArgs,
   subcommandUsage,
 } from './args.ts';
+import { fmtExitCode } from './canon_cli.rules.canon.ts';
 
 const FMT_IGNORED_PARSE_CODES = new Set(['E105', 'E108']);
 
@@ -97,7 +99,7 @@ export function runFmt(args: readonly string[]): number {
     for (const w of unformatted) {
       console.error(`canon fmt: ${w.file} is not formatted`);
     }
-    return unformatted.length > 0 ? 1 : 0;
+    return cliExitCodeNumber(fmtExitCode(true, true, unformatted.length > 0, false));
   }
 
   // Phase 2: All files validated cleanly — replace each changed file atomically via temp file + rename.

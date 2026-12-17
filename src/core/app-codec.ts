@@ -5,9 +5,10 @@ import {
   resolveWireMemberName,
   type CodecOptions,
 } from './config-codec.ts';
+import { computeStrippedEnumVariants, type TsAppCodegenConfig } from './config-codegen.ts';
 import type { AreaEnv, ProgramEnv } from './env.ts';
 import { clauseMatchesTarget } from './target.ts';
-import type { SemType } from './types.ts';
+import { unwrapType, type SemType } from './types.ts';
 
 export interface AppCodecMeta {
   readonly areaCodec: CodecOptions;
@@ -21,21 +22,71 @@ function areaMergedCodec(area: AreaEnv, manifestCodec: CodecOptions | undefined)
   return mergeCodecOptions(manifestCodec, parseAstCodecOpts(extractRawCodecOpts(areaClause)));
 }
 
-/** Resolves effective `[codec]` + area `codec with { ... }` + per-type `binds schema` codec options. */
+function tsAppAreaCodec(
+  area: AreaEnv,
+  manifestCodec: CodecOptions | undefined,
+  tsAppCfg?: TsAppCodegenConfig,
+): CodecOptions {
+  const manifestWithGlobalInt =
+    tsAppCfg?.int !== undefined ? mergeCodecOptions(manifestCodec, { int: tsAppCfg.int }) : manifestCodec;
+  const base = areaMergedCodec(area, manifestWithGlobalInt);
+  if (tsAppCfg === undefined) return base;
+  const bigintAreas = tsAppCfg.bigint_areas ?? [];
+  const bigintTypes = tsAppCfg.bigint_types ?? [];
+  const override: CodecOptions = {
+    ...(bigintAreas.includes(area.areaName) ? { int: 'bigint' as const } : {}),
+    ...(bigintTypes.includes('Timestamp') ? { timestamp_int: 'bigint' as const } : {}),
+    ...(bigintTypes.includes('Duration') ? { duration_int: 'bigint' as const } : {}),
+  };
+  return mergeCodecOptions(base, override);
+}
+
+function isIdentityPreservingBigintTarget(t: SemType): boolean {
+  return (
+    t.kind === 'refined_alias' ||
+    t.kind === 'record' ||
+    t.kind === 'union' ||
+    t.kind === 'entity' ||
+    t.kind === 'atom'
+  );
+}
+
+/** Rejects `bigint_types` entries targeting plain or range-refined aliases whose identity is erased. */
+export function validateTsAppBigintTypes(program: ProgramEnv, tsAppCfg?: TsAppCodegenConfig): void {
+  const configured = tsAppCfg?.bigint_types;
+  if (configured === undefined || configured.length === 0) return;
+  const bigintTypes = new Set(configured);
+  for (const a of program.areaOrder) {
+    for (const t of a.types.values()) {
+      const key = `${a.areaName}::${t.name}`;
+      if (!bigintTypes.has(key) && !bigintTypes.has(t.name)) continue;
+      if (!isIdentityPreservingBigintTarget(t.semType)) {
+        throw new Error(
+          `[codegen.ts_app].bigint_types entry "${bigintTypes.has(key) ? key : t.name}" targets a plain or range-refined alias ("${t.name}"), whose alias identity is erased at usage sites. Use a \`where\`-refined alias, \`bigint_areas\`, or \`int = "bigint"\` instead.`,
+        );
+      }
+    }
+  }
+}
+
+/** Resolves effective `[codec]` + area `codec with { ... }` + per-type `binds schema` + `[codegen.ts_app]` codec options. */
 export function resolveAreaAppCodec(
   area: AreaEnv,
   manifestCodec?: CodecOptions,
   targetId = 'typescript',
   program?: ProgramEnv,
+  tsAppCfg?: TsAppCodegenConfig,
 ): AppCodecMeta {
-  const areaCodec = areaMergedCodec(area, manifestCodec);
+  const areaCodec = tsAppAreaCodec(area, manifestCodec, tsAppCfg);
   const byTypeName = new Map<string, CodecOptions>();
   const byAreaName = new Map<string, CodecOptions>();
+  const allAreas: AreaEnv[] = [];
   const seenAreas = new Set<string>();
   for (const a of program !== undefined ? [area, ...program.areaOrder] : [area]) {
     if (seenAreas.has(a.areaName)) continue;
     seenAreas.add(a.areaName);
-    const owningCodec = areaMergedCodec(a, manifestCodec);
+    allAreas.push(a);
+    const owningCodec = tsAppAreaCodec(a, manifestCodec, tsAppCfg);
     byAreaName.set(a.areaName, owningCodec);
     for (const c of a.header.clauses) {
       if (c.kind !== 'binds_schema' || !clauseMatchesTarget(c.forTarget?.name, targetId)) continue;
@@ -43,6 +94,52 @@ export function resolveAreaAppCodec(
       if (raw !== undefined) {
         byTypeName.set(`${a.areaName}::${c.target.name.name}`, mergeCodecOptions(owningCodec, parseAstCodecOpts(raw)));
       }
+    }
+  }
+  if (tsAppCfg !== undefined) {
+    const bigintTypes = new Set(tsAppCfg.bigint_types ?? []);
+    const enumPrefixes = tsAppCfg.enum_prefixes ?? {};
+    const autoStrip = tsAppCfg.enum_strip_prefix === true;
+    for (const a of allAreas) {
+      const owningCodec = byAreaName.get(a.areaName) ?? areaCodec;
+      for (const t of a.types.values()) {
+        const key = `${a.areaName}::${t.name}`;
+        const cur = byTypeName.get(key) ?? owningCodec;
+        let next = cur;
+        const u = unwrapType(t.semType);
+        if (u.kind === 'enum' || u.kind === 'lattice') {
+          const hasExplicitVariant =
+            cur.enum_variants !== undefined && u.members.some((m) => Object.hasOwn(cur.enum_variants!, m));
+          if (!hasExplicitVariant) {
+            const explicitPrefix = Object.hasOwn(enumPrefixes, key)
+              ? enumPrefixes[key]
+              : Object.hasOwn(enumPrefixes, t.name)
+                ? enumPrefixes[t.name]
+                : undefined;
+            const stripped = computeStrippedEnumVariants(u.members, explicitPrefix, autoStrip);
+            if (Object.keys(stripped).length > 0) {
+              next = { ...next, enum_variants: { ...stripped, ...next.enum_variants } };
+            }
+          }
+        }
+        if ((bigintTypes.has(key) || bigintTypes.has(t.name)) && isIdentityPreservingBigintTarget(t.semType)) {
+          next = { ...next, int: 'bigint' };
+        }
+        if (next !== cur) byTypeName.set(key, next);
+      }
+    }
+  }
+  for (const a of allAreas) {
+    const owningCodec = byAreaName.get(a.areaName) ?? areaCodec;
+    for (const t of a.types.values()) {
+      const u = unwrapType(t.semType);
+      if (u.kind !== 'subset') continue;
+      const parentOpts =
+        byTypeName.get(`${u.parentEnum.area}::${u.parentEnum.name}`) ?? byAreaName.get(u.parentEnum.area);
+      if (parentOpts?.enum_variants === undefined) continue;
+      const key = `${a.areaName}::${t.name}`;
+      const cur = byTypeName.get(key) ?? owningCodec;
+      byTypeName.set(key, { ...cur, enum_variants: { ...parentOpts.enum_variants, ...cur.enum_variants } });
     }
   }
   return { areaCodec, byTypeName, localAreaName: area.areaName, byAreaName };
@@ -62,12 +159,20 @@ export function codecForTypeEntry(
   );
 }
 
-/** Returns per-type codec options or falls back to `fallback` (defaulting to area codec). */
+/** Returns per-type codec options or falls back to parent enum / owning area / `fallback`. */
 export function codecForType(
   t: SemType,
   meta: AppCodecMeta,
   fallback: CodecOptions = meta.areaCodec,
 ): CodecOptions {
+  if (t.kind === 'subset') {
+    const direct = meta.byTypeName.get(`${t.area}::${t.name}`);
+    if (direct !== undefined) return direct;
+    const parent =
+      meta.byTypeName.get(`${t.parentEnum.area}::${t.parentEnum.name}`) ?? meta.byAreaName?.get(t.parentEnum.area);
+    if (parent !== undefined) return parent;
+    return codecForTypeEntry(t.area, t.name, meta, fallback);
+  }
   if ('area' in t && typeof t.area === 'string' && 'name' in t && typeof t.name === 'string') {
     return codecForTypeEntry(t.area, t.name, meta, fallback);
   }

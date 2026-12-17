@@ -22,7 +22,9 @@ import {
 } from './args.ts';
 import { emitWorkspaceBindsBarrel } from './binds-barrel.ts';
 import { verifyCodegenOutputs, writeCodegenOutputs } from './generated-lock.ts';
+import { codegenOutputDir } from './canon_cli.rules.canon.ts';
 import { expandExplicitSpecsWithWorkspaceDeps, type ParsedSpecEntry } from './test-selection.ts';
+import { tsAppCodegenCheckExit, tsAppOutRootMode } from '../targets/ts/canon_typescript.rules.canon.ts';
 import { discoverCanonFiles, isPythonTargetId, resolveCliWorkspaceConfig } from './workspace.ts';
 
 export interface ParsedCodegenArgs {
@@ -99,7 +101,7 @@ export function parseCodegenArgs(
   }
 
   return {
-    outDir: outDir ?? defaultOutDir,
+    outDir: codegenOutputDir(outDir ?? null, defaultOutDir),
     usedExplicitOutDir: outDir !== undefined,
     targets,
     emitters,
@@ -257,26 +259,29 @@ export function executeCodegen(
 
   const tsAppCfg = targetOptions?.['ts-app']?.codegen as { readonly out_dir?: string; readonly areas?: Readonly<Record<string, string>> } | undefined;
   const hasTsAppRoutedCfg =
-    tsAppCfg !== undefined &&
-    !parsed.usedExplicitOutDir &&
-    (tsAppCfg.out_dir !== undefined || Object.keys(tsAppCfg.areas ?? {}).length > 0);
+    tsAppOutRootMode(
+      parsed.usedExplicitOutDir,
+      tsAppCfg !== undefined && (tsAppCfg.out_dir !== undefined || Object.keys(tsAppCfg.areas ?? {}).length > 0),
+    ) === 'workspace_routed';
   const resolveFileOutPath = (targetId: string, relPath: string): string => {
     const base = targetId === 'ts-app' && hasTsAppRoutedCfg ? (parsed.workspaceRoot ?? parsed.outDir) : parsed.outDir;
     return join(base, relPath);
   };
 
+  const lockWorkspaceRoot = parsed.usedExplicitOutDir ? undefined : parsed.workspaceRoot;
   if (parsed.check === true) {
-    const { checked, diffs } = verifyCodegenOutputs(outputs, resolveFileOutPath, parsed.workspaceRoot, parsed.projectGenDir, parsed.usedExplicitFiles);
-    if (diffs.length > 0) {
+    const { checked, diffs } = verifyCodegenOutputs(outputs, resolveFileOutPath, lockWorkspaceRoot, parsed.projectGenDir, parsed.usedExplicitFiles);
+    const code = tsAppCodegenCheckExit(diffs.some((d) => d.startsWith('missing:')), diffs.some((d) => d.startsWith('stale:')));
+    if (code !== 0) {
       for (const d of diffs) console.error(d);
       console.error(`canon codegen --check: ${diffs.length} file(s) missing or stale.`);
-      return 1;
+      return code;
     }
     console.log(`canon codegen --check: ${checked} file(s) up to date`);
-    return 0;
+    return code;
   }
 
-  for (const outPath of writeCodegenOutputs(outputs, resolveFileOutPath, parsed.workspaceRoot, parsed.projectGenDir, parsed.usedExplicitFiles)) {
+  for (const outPath of writeCodegenOutputs(outputs, resolveFileOutPath, lockWorkspaceRoot, parsed.projectGenDir, parsed.usedExplicitFiles)) {
     console.log(`generated ${outPath}`);
   }
   if (resolvedTargetIds.includes('ts')) {

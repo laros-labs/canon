@@ -28,10 +28,14 @@ Canon is `0.8` and **self-hosting**—Canon specs verify Canon's own compiler, C
 
 ## Planned milestones
 
-### 0.8.9 Generated `SpecAdapter` factories & app contract testgen
+### 0.8.9 Ergonomics, contract wiring & `SpecAdapter` factories
 
-- **Generated `<area>.adapter<file_suffix>` factories (`create<Area>SpecAdapter(hooks)`)**: Auto-generate all `SpecAdapter` plumbing (`step`/`query` dispatch, `handles.toReal`/`toSpec`/`created`/`chose` translation, wire/outcome wrapping) so stateful areas only wire ~15 lines of real app functions with compile-time completeness checks.
-- **App-glue contract testgen**: Optionally emit `bun test` / Vitest contract test factories that replay `.canon` `example` scenarios, refusals, wire-boundary checks, and saved `*.witness.json` regressions against real DB/HTTP glue.
+1. **Wire aliases on enum members**: Keep unambiguous identifiers inside `.canon` (e.g. `vault_owner`) while allowing optional wire aliases (`vault_owner as "owner"`, or codec strip-prefix) so `ts-app` and `python-app` emit exact app/wire string unions with zero manual lookup tables.
+2. **Explicit `ts-app` export visibility**: Mark spec-only helpers with `internal rule` / `internal action` (opt-out) so generated `*.rules` and `*.transitions` modules only export the real application contract surface.
+3. **Entity field defaults (`field: T = default`)**: Support default values on entity fields (e.g. `merged_into: Actor? = none`) so evolving shared entities does not cascade across downstream `create` literals.
+4. **Generated `SpecAdapter` factories & adapter types (`<area>.adapter<file_suffix>`)**: Emit oracle-aligned adapter types (`ActionCall`, `ActionOutcome`, `ProjectedState`) plus typed `create<Area>SpecAdapter(hooks)` factories that own all `SpecAdapter` dispatch/handle plumbing, alongside optional `bun test` / Vitest app-glue contract testgen.
+5. **`canon test` UX for slow real-DB adapters**: Stream progress (`[3/25] ok (18s)`) to `stderr`, support per-area default `runs` in `canon.toml`, and keep `W514`/`W515` hygiene warnings in `canon check` rather than noisy `canon test` output.
+6. **Actionable `W406` diagnostics & `canon check` codegen freshness**: Report which antecedent conjunct(s) had 0 hits on vacuous laws, and add `canon check --codegen` (or fold `canon codegen --check` into `canon check`) to catch stale/missing generated files automatically in CI.
 
 ### 0.8.x TypeScript 7.1 (`tsgo`) analysis backend
 

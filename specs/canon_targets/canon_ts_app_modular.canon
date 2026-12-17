@@ -10,6 +10,10 @@ enum OutRootMode = cli_out_dir | workspace_routed | project_gen_dir
 
 enum RuntimeDirMode = configured_runtime_root | area_out_dir
 
+enum TsAppIntRepr = ts_number | ts_bigint
+
+enum EnumWirePolicy = explicit_variant_map | explicit_prefix_strip | auto_prefix_strip | preserve_member
+
 grid ts_app_hygiene_exempt(is_gen_suffix: Bool, in_codegen_dir: Bool) -> Bool
   because "Generated *<file_suffix> (default *.gen.*) files and files inside configured [codegen.*] or project.gen_dir directories bypass W514 and W515 hygiene warnings."
 {
@@ -26,6 +30,27 @@ grid ts_app_lock_hygiene_exempt(in_project_gen_dir: Bool, lock_hash_matches: Boo
   | true               | _                 | => true   |
   | false              | true              | => true   |
   | false              | false             | => false  |
+}
+
+grid ts_app_int_repr_policy(type_in_bigint_types: Bool, area_in_bigint_areas: Bool, global_bigint: Bool) -> TsAppIntRepr
+  because "ts-app uses native bigint when the type, its area, or global [codegen.ts_app]/[codec] opts into bigint, otherwise safe-integer number."
+{
+  | type_in_bigint_types | area_in_bigint_areas | global_bigint | => repr      |
+  | true                 | _                    | _             | => ts_bigint |
+  | false                | true                 | _             | => ts_bigint |
+  | false                | false                | true          | => ts_bigint |
+  | false                | false                | false         | => ts_number |
+}
+
+grid ts_app_enum_wire_policy(has_explicit_variant: Bool, has_explicit_prefix: Bool, auto_strip_enabled: Bool, has_unique_common_prefix: Bool) -> EnumWirePolicy
+  because "Explicit variant aliases take priority over configured enum prefix stripping, which precedes unambiguous auto-stripping."
+{
+  | has_explicit_variant | has_explicit_prefix | auto_strip_enabled | has_unique_common_prefix | => mode                  |
+  | true                 | _                   | _                  | _                        | => explicit_variant_map  |
+  | false                | true                | _                  | _                        | => explicit_prefix_strip |
+  | false                | false               | true               | true                     | => auto_prefix_strip     |
+  | false                | false               | true               | false                    | => preserve_member       |
+  | false                | false               | false              | _                        | => preserve_member       |
 }
 
 grid ts_app_row_eligible(uses_state_field: Bool, uses_table_scan: Bool, uses_choose: Bool, uses_state_reader: Bool, hops_foreign_entity: Bool) -> Bool
@@ -112,6 +137,15 @@ example "modular ts-app split, row eligibility, import routing, check exit, and 
   expect ts_app_lock_hygiene_exempt(true, false)
   expect ts_app_lock_hygiene_exempt(false, true)
   expect not ts_app_lock_hygiene_exempt(false, false)
+  expect ts_app_int_repr_policy(true, false, false) == ts_bigint
+  expect ts_app_int_repr_policy(false, true, false) == ts_bigint
+  expect ts_app_int_repr_policy(false, false, true) == ts_bigint
+  expect ts_app_int_repr_policy(false, false, false) == ts_number
+  expect ts_app_enum_wire_policy(true, true, true, true) == explicit_variant_map
+  expect ts_app_enum_wire_policy(false, true, true, false) == explicit_prefix_strip
+  expect ts_app_enum_wire_policy(false, false, true, true) == auto_prefix_strip
+  expect ts_app_enum_wire_policy(false, false, true, false) == preserve_member
+  expect ts_app_enum_wire_policy(false, false, false, true) == preserve_member
 }
 
 law live_ts_app_hygiene_matches_spec [pure]

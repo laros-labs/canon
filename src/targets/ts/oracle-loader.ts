@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -12,7 +12,7 @@ import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
 import { wrapAdapterWithCodec } from './adapter-codec.ts';
 import { resolveEffectiveCodecOptions } from './codec-marshal.ts';
 import type { LoadedBoundAdapter } from './runner-types.ts';
-import { isCompiledBunExecutable, patchGeneratedOracleFastCheckImport } from './bundled-globals.ts';
+import { patchGeneratedOracleFastCheckImport } from './bundled-globals.ts';
 import { isRunningUnderBun } from './config.ts';
 
 let loadNonce = 0;
@@ -79,8 +79,7 @@ export async function writeAndLoadAreaOracle(
   }
 
   const loadPatchedOracleFromTmp = async (nonce: string): Promise<{ readonly oraclePath: string; readonly oracle: OracleModuleLike }> => {
-    const tmpDir = join(tmpdir(), `canon-oracle-load-${nonce}`);
-    mkdirSync(tmpDir, { recursive: true });
+    const tmpDir = mkdtempSync(join(tmpdir(), `canon-oracle-load-${process.pid}-`));
     for (const [depName, depCode] of generatedCodes) {
       writeFileSync(
         join(tmpDir, `${depName}.oracle.gen.ts`),
@@ -97,18 +96,8 @@ export async function writeAndLoadAreaOracle(
     }
   };
 
-  const nonce = `${Date.now()}-${++loadNonce}`;
-  if (isCompiledBunExecutable()) {
-    return await loadPatchedOracleFromTmp(nonce);
-  }
-  try {
-    const mod = (await import(`${pathToFileURL(oraclePath).href}?v=${nonce}`)) as OracleModuleLike;
-    return { oraclePath, oracle: mod };
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (!msg.includes('fast-check') && !msg.includes('$bunfs')) throw err;
-    return await loadPatchedOracleFromTmp(nonce);
-  }
+  const nonce = `${process.pid}-${Date.now()}-${++loadNonce}`;
+  return await loadPatchedOracleFromTmp(nonce);
 }
 
 /**

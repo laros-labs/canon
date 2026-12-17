@@ -3,6 +3,7 @@ import { getOrLowerArea } from '../../../core/ir/lower.ts';
 import type { IrAction, IrEffect, IrExpr } from '../../../core/ir/types.ts';
 import { visitIrExpr } from '../../../core/ir/visit.ts';
 import { unwrapType } from '../../../core/types.ts';
+import { tsAppRowEligible } from '../canon_typescript.rules.canon.ts';
 
 export interface RowEntityParamInfo {
   readonly paramName: string;
@@ -213,11 +214,13 @@ export function analyzeRowLevelAction(act: IrAction, area: AreaEnv, program: Pro
   if (act.returnExpr !== undefined) scanExpr(act.returnExpr);
 
   const eligible =
-    !flags.usesStateField &&
-    !flags.usesTableScan &&
-    !flags.usesChoose &&
-    !flags.usesStateReader &&
-    !flags.hopsForeign &&
+    tsAppRowEligible(
+      flags.usesStateField,
+      flags.usesTableScan,
+      flags.usesChoose,
+      flags.usesStateReader,
+      flags.hopsForeign,
+    ) &&
     !flags.hasHole &&
     (entityParams.length > 0 || createdVars.length > 0);
   return {

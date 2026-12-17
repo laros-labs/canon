@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
   checkProgram,
@@ -21,9 +22,7 @@ function checkExamplesProgram() {
 }
 
 function makeTempDir(prefix: string): string {
-  const dir = join(process.cwd(), `.tmp-${prefix}-${Math.random().toString(36).slice(2, 10)}`);
-  mkdirSync(dir, { recursive: true });
-  return dir;
+  return mkdtempSync(join(tmpdir(), `canon-${prefix}-`));
 }
 
 describe('Phase 4.1 Pluggable Emitter Contract', () => {

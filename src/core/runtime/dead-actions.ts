@@ -11,6 +11,7 @@ import { buildSeededImportedStates, collectExprLiterals, collectIrExprLiterals }
 import { checkValueMatchesType, createRuntimeInitialState } from './state.ts';
 import { runRuntimeAction } from './step.ts';
 import { makeStateReaderHooks, type RuntimeState } from './types.ts';
+import { actionLivenessVerdict } from '../canon_core.rules.canon.ts';
 
 const ACTION_ARG_TUPLE_LIMIT = 128;
 
@@ -367,7 +368,7 @@ export function checkDeadActions(
     const isExhaustive = bfsExhaustive && (actionExhaustive.get(act.name) ?? false);
     if (isExhaustive) {
       addDiag(diags, 'E405', fileForSpan(area, act.span), act.span, `Action "${act.name}" is never enabled within reachable BFS depth ${MAX_DEPTH} (${visited.size} state(s) explored).`, { area: area.areaName, because: act.decl.because.value });
-    } else if (!(seedInfo?.exampleProvenActions.has(act.name) ?? false)) {
+    } else if (actionLivenessVerdict(seedInfo?.exampleProvenActions.has(act.name) ?? false, false) === 'dead_action_w412') {
       addDiag(diags, 'W412', fileForSpan(area, act.span), act.span, `Action "${act.name}" was not enabled within bounded heuristic search (depth ${MAX_DEPTH}, ${visited.size} state(s)); cannot prove deadness.`, { severity: 'warning', area: area.areaName, because: act.decl.because.value });
     }
   }

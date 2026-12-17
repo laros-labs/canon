@@ -10,6 +10,7 @@ import {
   type TargetReuseResult,
   type TargetReuseSuggestion,
 } from '../../core/target.ts';
+import { duplicatePromotionVerdict } from '../../core/task/canon_task.rules.canon.ts';
 import { extractFunctionSkeletons, isClonePairAllowed, multisetJaccard, type FunctionSkeleton } from './ast-skeleton.ts';
 import { isGeneratedHygieneExempt, loadWorkspaceGeneratedLockMap } from './hygiene-lock.ts';
 import { buildOwnedFolders, collectModuleSpecifiers } from './import-boundaries.ts';
@@ -206,8 +207,9 @@ export function analyzeTsReuse(ctx: TargetReuseContext): TargetReuseResult {
 
   const satisfiedMustReuseKeys = findSatisfiedTsMustReuse(ctx, ws, codegenDirs, lockMap);
   const diagnostics: Diagnostic[] = [];
-  const diagCode = ctx.forbidReimplementation ? 'E709' : 'W515';
-  const severity = ctx.forbidReimplementation ? 'error' : 'warning';
+  const isDuplicateError = duplicatePromotionVerdict(ctx.forbidReimplementation) === 'duplicate_error_e709';
+  const diagCode = isDuplicateError ? 'E709' : 'W515';
+  const severity = isDuplicateError ? 'error' : 'warning';
   const cloneAllowlist = ctx.config.hygiene.clone_allowlist;
 
   for (const changed of ctx.changedFiles) {

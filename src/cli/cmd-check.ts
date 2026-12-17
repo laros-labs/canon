@@ -14,6 +14,7 @@ import {
   type ProgramEnv,
 } from '../core/index.ts';
 import {
+  cliExitCodeNumber,
   formatCliDiagnosticsHuman,
   formatCliUsageError,
   hasHelpFlag,
@@ -31,6 +32,8 @@ import {
   resolveCheckJobCount, runParallelAreaRuntimeChecks,
 } from './check-parallel.ts';
 import { runGovernanceVerify } from './governance.ts';
+import { diagnosticSummary } from '../core/canon_core.rules.canon.ts';
+import { checkExitCode, governanceVerifierCalled, needsSourceDiscovery, shouldRunTargetAnalysis as shouldRunTargetAnalysisRule } from './canon_cli.rules.canon.ts';
 import { parseTargetListFlag } from './target-select.ts';
 import { expandExplicitSpecsWithWorkspaceDeps, type ParsedSpecEntry } from './test-selection.ts';
 import {
@@ -51,7 +54,7 @@ export function hasTargetBindingsOrOwnership(program: ProgramEnv): boolean {
 }
 
 export function shouldRunTargetAnalysis(hasConfigFile: boolean, program: ProgramEnv): boolean {
-  return hasConfigFile || hasTargetBindingsOrOwnership(program);
+  return shouldRunTargetAnalysisRule(hasConfigFile, hasTargetBindingsOrOwnership(program));
 }
 
 export function needsTargetBoundaryCheck(program: ProgramEnv, config: CanonConfig): boolean {
@@ -103,7 +106,7 @@ export async function runTargetAnalysisChecks(params: {
     if (!loaded.ok) {
       return { ok: false, error: loaded.error };
     }
-    if (!runBoundaries && !runHygiene) continue;
+    if (!needsSourceDiscovery(hasTargetBindingsOrOwnership(program), runBoundaries, runHygiene)) continue;
 
     const plugin = loaded.plugin;
     const targetFilesFound = collectWorkspaceTargetFiles(workspaceRoot, config.project.gen_dir, targetId);
@@ -188,7 +191,10 @@ export function finalizeCheckOutput(
   json: boolean,
   govFailed: boolean,
 ): number {
-  const hasErrors = allDiags.some((d) => d.severity === 'error') || govFailed;
+  const hasErrorsOnly = allDiags.some((d) => d.severity === 'error');
+  const hasWarnings = allDiags.some((d) => d.severity === 'warning');
+  const exitCode = cliExitCodeNumber(checkExitCode(true, diagnosticSummary(hasErrorsOnly, hasWarnings), govFailed));
+  const hasErrors = exitCode !== 0;
   if (json) {
     console.log(formatDiagnosticsJson(allDiags));
   } else if (allDiags.length > 0) {
@@ -200,7 +206,7 @@ export function finalizeCheckOutput(
     console.log(`canon check: ${targetFiles.length} file(s) ok`);
   }
 
-  return hasErrors ? 1 : 0;
+  return exitCode;
 }
 
 /** Runs `canon check` (parse, type/law check, optional target analysis, hygiene ratchet, and governance verify). */
@@ -352,9 +358,9 @@ export async function runCheck(args: readonly string[]): Promise<number> {
   allDiags.push(...targetRes.diagnostics);
 
   let govFailed = false;
-  if (cfgRes.config.governance.enabled && cfgRes.config.governance.verify_cmd !== undefined) {
+  if (governanceVerifierCalled(cfgRes.config.governance.enabled, cfgRes.config.governance.verify_cmd !== undefined, false, false)) {
     const gov = runGovernanceVerify(
-      cfgRes.config.governance.verify_cmd,
+      cfgRes.config.governance.verify_cmd!,
       { cited_decisions: collectCitedDecisions(staticRes.program) },
       workspaceRoot,
     );

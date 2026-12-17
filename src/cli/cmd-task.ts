@@ -25,6 +25,7 @@ import { collectTaskGitSnapshot } from './task-git.ts';
 import { runTaskInit, TASK_HELP_TEMPLATE } from './task-init.ts';
 import { executeTaskVerify, runOptionalTargetReuse, type LoadedTaskSession } from './task-verify.ts';
 import { resolveCliWorkspaceConfig } from './workspace.ts';
+import { effectiveTaskDraft } from '../core/task/canon_task.rules.canon.ts';
 
 function loadTaskSession(
   subcmd: string,
@@ -75,7 +76,7 @@ function loadTaskSession(
     return { ok: false, exitCode: 2 };
   }
 
-  const effectiveDraft = parsedFlags.values.draft === true || parsed.ast.verify.draft === true;
+  const effectiveDraft = effectiveTaskDraft(parsed.ast.verify.draft === true, parsedFlags.values.draft === true);
   const opts = { strictImportsOnly: cfgRes.hasConfigFile, draft: effectiveDraft };
   return {
     ok: true,
