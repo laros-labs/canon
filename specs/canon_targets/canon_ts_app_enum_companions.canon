@@ -9,8 +9,8 @@ pub type EnumCompanionSet = { members: Bool, ordinal: Bool, bounds: Bool, ops: B
 pub rule ts_app_enum_companion_set(kind: EnumLikeKind) -> EnumCompanionSet
   because "Enums and subsets expose a public wire member tuple; lattices also expose ordinal lookup, bounds, and join/meet/leq operations. Internal MEMBERS__O_* holds canonical oracle names and can appear after public lines in monolithic files (TDZ), so decoder reuse of the public wire tuple avoids duplicating wire literals."
   = match kind {
-    | enum_like_enum    => { members: true, ordinal: false, bounds: false, ops: false }
-    | enum_like_subset  => { members: true, ordinal: false, bounds: false, ops: false }
+    | enum_like_enum => { members: true, ordinal: false, bounds: false, ops: false }
+    | enum_like_subset => { members: true, ordinal: false, bounds: false, ops: false }
     | enum_like_lattice => { members: true, ordinal: true, bounds: true, ops: true }
   }
 
@@ -50,20 +50,7 @@ pub grid ts_app_unused_pub_subject(kind: PubSurfaceKind) -> Bool
   | type_companion_kind | => false   |
 }
 
-enum TsAppEnumCompanionCase =
-  members_wire_literals_in_declaration_order |
-  members_respect_enum_variants_and_prefix_strip |
-  subset_members_inherit_parent_wire_map |
-  members_zod_enum_compatible_and_frozen |
-  lattice_ops_match_declared_semantics |
-  lattice_ops_with_explicit_wire_mapping |
-  companions_split_monolithic_and_custom_suffix |
-  companions_follow_pub_only_visibility |
-  companions_imported_types_and_fragments |
-  companion_name_collisions_resolved |
-  public_declarations_hide_oracle_identifiers |
-  companions_never_trigger_unused_pub |
-  decoder_reuses_public_members
+enum TsAppEnumCompanionCase = members_wire_literals_in_declaration_order | members_respect_enum_variants_and_prefix_strip | subset_members_inherit_parent_wire_map | members_zod_enum_compatible_and_frozen | lattice_ops_match_declared_semantics | lattice_ops_with_explicit_wire_mapping | companions_split_monolithic_and_custom_suffix | companions_follow_pub_only_visibility | companions_imported_types_and_fragments | companion_name_collisions_resolved | public_declarations_hide_oracle_identifiers | companions_never_trigger_unused_pub | decoder_reuses_public_members
 
 grid ts_app_enum_companion_case_policy(c: TsAppEnumCompanionCase) -> Bool
   because "All live ts-app enum, subset, and lattice companion scenarios pass under strict tsc and runtime execution."
@@ -81,17 +68,14 @@ example "ts-app enum companion policies hold"
   expect s.members and not s.ordinal and not s.bounds and not s.ops
   let l = ts_app_enum_companion_set(enum_like_lattice)
   expect l.members and l.ordinal and l.bounds and l.ops
-
   expect ts_app_companion_name_choice(true, true) == companion_screaming
   expect ts_app_companion_name_choice(true, false) == companion_screaming
   expect ts_app_companion_name_choice(false, true) == companion_verbatim
   expect ts_app_companion_name_choice(false, false) == companion_suffixed
-
   expect ts_app_lattice_op_strategy(true, false) == lattice_op_table
   expect ts_app_lattice_op_strategy(true, true) == lattice_op_table
   expect ts_app_lattice_op_strategy(false, false) == lattice_op_ordinal
   expect ts_app_lattice_op_strategy(false, true) == lattice_op_omitted
-
   expect ts_app_unused_pub_subject(pub_rule_kind)
   expect ts_app_unused_pub_subject(pub_grid_kind)
   expect ts_app_unused_pub_subject(pub_action_kind)

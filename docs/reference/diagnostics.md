@@ -109,7 +109,7 @@ Use the exit status to distinguish failed checks from CLI errors. See [CLI and M
 | `W515` | Duplicate or near-duplicate AST skeleton (source, spec, or bound adapter; error on `--ratchet` regression) |
 | `E516` | Circular import cycle (`[boundaries] no_cycles = true`) |
 | `E517` | Non-barrel cross-area import (`[boundaries] barrel`) |
-| `W518` / `E518` | Unused `pub` rule, grid, or row action with zero callers under `caller_roots` |
+| `W518` / `E518` | Unused `pub` rule, grid, action, query, or type with zero callers under `caller_roots` (companions are not independent subjects) |
 | `E519` | Unowned source file under `[boundaries] require_owned` |
 | `E520` | Disallowed file extension under `[boundaries] require_extensions` |
 | `E521` | Test file or framework import outside `[hygiene].test_patterns` |

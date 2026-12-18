@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CanonConfigError, type CanonConfig } from '../../core/config.ts';
 import type { TomlValue } from '../../core/toml.ts';
@@ -99,46 +100,53 @@ export function runPythonJson<TReq, TRes>(
   inheritStderr = false,
 ): PythonExecResult<TRes> {
   const pyBin = resolvePythonExecutable(workspaceRoot, configuredPython);
-  const proc = spawnSync(pyBin, ['-c', pyScript], {
-    cwd: workspaceRoot,
-    input: JSON.stringify(payload),
-    encoding: 'utf8',
-    stdio: ['pipe', 'pipe', 'pipe'],
-    maxBuffer: 32 * 1024 * 1024,
-    timeout: timeoutMs,
-  });
-  if (inheritStderr && proc.stderr && proc.stderr.length > 0) {
-    process.stderr.write(proc.stderr);
-  }
-
-  if (proc.error) {
-    return {
-      ok: false,
-      error: `Failed to execute Python (${pyBin}): ${proc.error.message}`,
-      stderr: (proc.stderr ?? '').trim(),
-    };
-  }
-
-  const stderr = (proc.stderr ?? '').trim();
-  const stdout = (proc.stdout ?? '').trim();
-  if (proc.status !== 0) {
-    const detail = stderr.length > 0 ? stderr : stdout;
-    return {
-      ok: false,
-      error: `Python exited with status ${proc.status ?? 'unknown'}${detail.length > 0 ? `: ${detail}` : ''}`,
-      stderr,
-    };
-  }
-
+  const tmpDir = mkdtempSync(join(tmpdir(), 'canon-py-'));
+  const scriptPath = join(tmpDir, 'canon_runner.py');
   try {
-    const data = JSON.parse(stdout) as TRes;
-    return { ok: true, data };
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return {
-      ok: false,
-      error: `Failed to parse Python JSON output: ${msg}${stdout.length > 0 ? ` (stdout: ${stdout.slice(0, 400)})` : ''}`,
-      stderr,
-    };
+    writeFileSync(scriptPath, pyScript, 'utf8');
+    const proc = spawnSync(pyBin, [scriptPath], {
+      cwd: workspaceRoot,
+      input: JSON.stringify(payload),
+      encoding: 'utf8',
+      stdio: ['pipe', 'pipe', 'pipe'],
+      maxBuffer: 32 * 1024 * 1024,
+      timeout: timeoutMs,
+    });
+    if (inheritStderr && proc.stderr && proc.stderr.length > 0) {
+      process.stderr.write(proc.stderr);
+    }
+
+    if (proc.error) {
+      return {
+        ok: false,
+        error: `Failed to execute Python (${pyBin}): ${proc.error.message}`,
+        stderr: (proc.stderr ?? '').trim(),
+      };
+    }
+
+    const stderr = (proc.stderr ?? '').trim();
+    const stdout = (proc.stdout ?? '').trim();
+    if (proc.status !== 0) {
+      const detail = stderr.length > 0 ? stderr : stdout;
+      return {
+        ok: false,
+        error: `Python exited with status ${proc.status ?? 'unknown'}${detail.length > 0 ? `: ${detail}` : ''}`,
+        stderr,
+      };
+    }
+
+    try {
+      const data = JSON.parse(stdout) as TRes;
+      return { ok: true, data };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return {
+        ok: false,
+        error: `Failed to parse Python JSON output: ${msg}${stdout.length > 0 ? ` (stdout: ${stdout.slice(0, 400)})` : ''}`,
+        stderr,
+      };
+    }
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
   }
 }

@@ -1,4 +1,4 @@
-export const VERSION = '0.8.9-next3';
+export const VERSION = '0.8.9';
 
 export { codecForTypeEntry } from './app-codec.ts';
 export {

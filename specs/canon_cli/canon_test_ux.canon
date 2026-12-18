@@ -6,11 +6,7 @@ enum FcRunsSource = fc_src_cli | fc_src_adapter | fc_src_area | fc_src_global | 
 
 rule resolve_fc_runs_precedence(has_cli: Bool, has_adapter: Bool, has_area: Bool, has_global: Bool) -> FcRunsSource
   because "Per-run count resolution prioritizes CLI --runs, then adapter fc_runs, area fc_runs, global fc_runs, and finally the built-in default."
-  = if has_cli then fc_src_cli
-    else if has_adapter then fc_src_adapter
-    else if has_area then fc_src_area
-    else if has_global then fc_src_global
-    else fc_src_default
+  = if has_cli then fc_src_cli else if has_adapter then fc_src_adapter else if has_area then fc_src_area else if has_global then fc_src_global else fc_src_default
 
 pub grid test_emits_hygiene_code(is_test_cmd: Bool, is_hygiene_warn: Bool) -> Bool
   because "canon test suppresses W514/W515 hygiene warnings while canon check preserves them and non-hygiene diagnostics always emit."
