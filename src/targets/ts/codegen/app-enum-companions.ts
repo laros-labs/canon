@@ -1,16 +1,31 @@
 import {
+  codecForType,
+  codecForTypeEntry,
+  wireEnumMembers,
+  type AppCodecMeta,
+} from '../../../core/app-codec.ts';
+import {
   computeEnumCompanionNames,
   type EnumCompanionEntryInput,
   type EnumCompanionNames,
-} from '../../../core/app-enum-companions.ts';
+} from './enum-companion-names.ts';
 import type { OrderedTypeEntry } from '../../../core/ir/name-tables.ts';
-import type { SemType } from '../../../core/types.ts';
-import {
-  tsAppCompanionNameChoice,
-  tsAppEnumCompanionSet,
-  tsAppLatticeOpStrategy,
-} from '../canon_typescript.rules.canon.ts';
+import { unwrapType, type SemType } from '../../../core/types.ts';
+import { tsAppLatticeOpStrategy } from '../canon_typescript.rules.canon.ts';
 import { tsObjPropKey, tsTypePropKey } from './app-rewrite.ts';
+
+export function resolveEnumWireMembers(
+  td: Pick<OrderedTypeEntry, 'areaName' | 'origName' | 'semType'>,
+  meta: AppCodecMeta,
+): readonly string[] {
+  const u = unwrapType(td.semType);
+  if (u.kind !== 'enum' && u.kind !== 'lattice' && u.kind !== 'subset') return [];
+  const opts =
+    td.semType.kind === 'subset'
+      ? codecForType(td.semType, meta)
+      : codecForTypeEntry(td.areaName, td.origName, meta);
+  return wireEnumMembers(u, opts);
+}
 
 /**
  * Computes public enum, subset, and lattice companion symbol names for `orderedTypes`
@@ -27,13 +42,7 @@ export function withEnumCompanionReservations(
     isAlias: td.isAlias === true,
     semType: td.semType,
   }));
-  const res = computeEnumCompanionNames(
-    inputs,
-    baseReserved,
-    tsAppCompanionNameChoice,
-    tsAppEnumCompanionSet,
-    tsAppLatticeOpStrategy,
-  );
+  const res = computeEnumCompanionNames(inputs, baseReserved);
   return { reserved: res.taken, companions: res.namesByKey };
 }
 

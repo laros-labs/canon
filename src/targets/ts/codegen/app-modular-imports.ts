@@ -1,4 +1,4 @@
-import type { EnumCompanionNames } from '../../../core/app-enum-companions.ts';
+import type { EnumCompanionNames } from './enum-companion-names.ts';
 import { relativePosixPath } from '../../../core/paths.ts';
 import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
 import type { IrAction, IrArea, IrQuery } from '../../../core/ir/types.ts';

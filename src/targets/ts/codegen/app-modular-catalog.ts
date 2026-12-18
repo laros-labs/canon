@@ -1,5 +1,5 @@
 import { disambiguateAppContractTypeNames } from '../../../core/app-codec.ts';
-import type { EnumCompanionNames } from '../../../core/app-enum-companions.ts';
+import type { EnumCompanionNames } from './enum-companion-names.ts';
 import {
   DEFAULT_TS_APP_FILE_SUFFIX,
   resolveTsAppRuntimeDir,

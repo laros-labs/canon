@@ -1,28 +1,17 @@
-import { disambiguateAppContractTypeNames, validateTsAppBigintTypes } from '../../core/app-codec.ts';
+import { validateTsAppBigintTypes } from '../../core/app-codec.ts';
 import { DEFAULT_TS_APP_FILE_SUFFIX, type TsAppCodegenConfig } from '../../core/config-codegen.ts';
 import type { CodecOptions } from '../../core/config-codec.ts';
 import type { CanonEmitter, EmittedFile } from '../../core/emitter.ts';
 import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
-import { getOrLowerArea } from '../../core/ir/lower.ts';
-import { collectReferencedIdents, type CompileContext } from './codegen/context.ts';
-import { buildNameTables } from './codegen/names.ts';
+import { collectReferencedIdents } from './codegen/context.ts';
 import { emitPreambleCompare } from './codegen/preamble-compare.ts';
 import { emitPreambleCore, emitPreambleHelpers } from './codegen/preamble.ts';
-import { collectLocalHandles } from './codegen/types-state.ts';
-import { resolveAreaAppCodec } from './codegen/app-codec.ts';
 import { emitAppCodecDecls as emitAppWireDecls } from './codegen/app-codec-decls.ts';
-import { buildCodecHelperBlocks, emitAppContracts, pascalAreaName, type NamedHelperBlock } from './codegen/app-contracts.ts';
-import { withEnumCompanionReservations } from './codegen/app-enum-companions.ts';
+import { buildCodecHelperBlocks, emitAppContracts, type NamedHelperBlock } from './codegen/app-contracts.ts';
+import { resolveInlineAreaSurface, resolveInlineEmittedAreas } from './codegen/app-inline-surface.ts';
 import { emitTsAppProgram } from './codegen/app-modular.ts';
-import {
-  collectAreaPubSurface,
-  collectInlineRequiredTypeKeys,
-  resolveTsAppExportFilter,
-} from './codegen/app-modular-pub.ts';
-import { typeKey } from './codegen/names.ts';
-import { APP_CONTRACT_RESERVED_NAMES, splitOracleStatefulBlocksSafe } from './codegen/app-rewrite.ts';
+import { splitOracleStatefulBlocksSafe } from './codegen/app-rewrite.ts';
 import { buildTsAppRuntime } from './codegen/app-runtime.ts';
-import { SHARED_RUNTIME_TYPES, SHARED_RUNTIME_VALUES } from './codegen/app-shared-runtime.ts';
 
 function treeShakeHelperBlocks(
   rootLines: readonly string[],
@@ -57,22 +46,6 @@ function splitOracleStatefulBlocks(lines: readonly string[]): {
   return splitOracleStatefulBlocksSafe(lines);
 }
 
-/** Disambiguates wire type names that collide with public contract type/interface exports. */
-function buildWireNamesWithoutContractCollisions(
-  tables: ReturnType<typeof buildNameTables>,
-  areaName: string,
-): { readonly orderedTypes: typeof tables.orderedTypes; readonly wireTsNameByKey: Map<string, string> } {
-  const areaPascal = pascalAreaName(areaName);
-  const reserved = new Set<string>([
-    ...APP_CONTRACT_RESERVED_NAMES,
-    `${areaPascal}State`,
-    `${areaPascal}Handlers`,
-    `${areaPascal}StepOutcome`,
-  ]);
-  const res = disambiguateAppContractTypeNames(tables.orderedTypes, reserved);
-  return { orderedTypes: res.orderedTypes, wireTsNameByKey: res.nameByKey };
-}
-
 /** Generates standalone, zero-test-dependency TypeScript application contracts, decisions, and state transitions. */
 export function generateTsAppCode(
   area: AreaEnv,
@@ -82,59 +55,23 @@ export function generateTsAppCode(
   tsAppCfg?: TsAppCodegenConfig,
 ): string {
   validateTsAppBigintTypes(program, tsAppCfg);
-  const irArea = getOrLowerArea(area, program);
-  const tables = buildNameTables(area, program, irArea);
-  const oracleTsNameByKey = new Map<string, string>();
-  for (const [k, v] of tables.tsNameByKey) oracleTsNameByKey.set(k, `_O_${v}`);
-  const { orderedTypes, wireTsNameByKey } = buildWireNamesWithoutContractCollisions(tables, area.areaName);
-
-  const baseShape = {
-    area,
-    program,
-    ctxVar: 'ctx',
-    vars: new Map<string, string>(),
-    varTypes: new Map(),
-    temporalSlots: new Map(),
-    ruleFnByKey: tables.ruleFnByKey,
-    isReaderByKey: tables.isReaderByKey,
-    tmpCounter: { value: 0 },
-  };
-  const wireCtx: CompileContext = { ...baseShape, tsNameByKey: wireTsNameByKey };
-  const oracleCtx: CompileContext = { ...baseShape, tsNameByKey: oracleTsNameByKey };
-  const { localAtoms, localEntities } = collectLocalHandles(oracleCtx);
-  const meta = resolveAreaAppCodec(area, manifestCodec, 'typescript', program, tsAppCfg);
-
-  const pubSurface = collectAreaPubSurface(area);
-  const isFiltered = tsAppCfg !== undefined && resolveTsAppExportFilter(tsAppCfg.exports, pubSurface.areaHasPub);
-  const hasPubStateful = pubSurface.pubActions.size > 0 || pubSurface.pubQueries.size > 0;
-  const includeStatefulPublic = !isFiltered || hasPubStateful;
-  const allowedRules = isFiltered ? pubSurface.pubRules : undefined;
-  const requiredTypes = isFiltered
-    ? collectInlineRequiredTypeKeys(area, program, irArea, tables, pubSurface, hasPubStateful)
-    : undefined;
-
-  const baseReservedPublicNames = new Set<string>([
-    ...APP_CONTRACT_RESERVED_NAMES,
-    ...SHARED_RUNTIME_TYPES,
-    ...SHARED_RUNTIME_VALUES,
-    `${pascalAreaName(area.areaName)}State`,
-    `${pascalAreaName(area.areaName)}Handlers`,
-    `${pascalAreaName(area.areaName)}StepOutcome`,
-    'decodeActionInput',
-    'decodeQueryInput',
-    `dispatch${pascalAreaName(area.areaName)}Action`,
-    `createInitial${pascalAreaName(area.areaName)}State`,
-    `canRun${pascalAreaName(area.areaName)}Action`,
-    `step${pascalAreaName(area.areaName)}Action`,
-    `run${pascalAreaName(area.areaName)}Query`,
-    `check${pascalAreaName(area.areaName)}Invariants`,
-    ...orderedTypes.map((td) => td.tsName),
-    ...orderedTypes.filter((td) => td.areaName === area.areaName).flatMap((td) => [`decode${td.tsName}`, `assert${td.tsName}`]),
-  ]);
-  const { reserved: reservedPublicNames, companions } = withEnumCompanionReservations(
-    baseReservedPublicNames,
+  const {
+    irArea,
+    tables,
     orderedTypes,
-  );
+    oracleTsNameByKey,
+    wireCtx,
+    oracleCtx,
+    localAtoms,
+    localEntities,
+    meta,
+    isFiltered,
+    includeStatefulPublic,
+    allowedRules,
+    reservedPublicNames,
+    companions,
+    shouldEmitType,
+  } = resolveInlineAreaSurface(area, program, manifestCodec, tsAppCfg);
 
   const codecOut = emitAppWireDecls(
     orderedTypes,
@@ -144,9 +81,7 @@ export function generateTsAppCode(
     meta,
     area.areaName,
     {
-      ...(requiredTypes !== undefined
-        ? { shouldEmitType: (td) => requiredTypes.has(typeKey(td.areaName, td.origName)) }
-        : {}),
+      ...(isFiltered ? { shouldEmitType } : {}),
       companionNames: companions,
     },
   );
@@ -222,10 +157,7 @@ export const tsAppEmitter: CanonEmitter = {
     }
     const fnCase = codegenCfg?.function_case ?? 'snake';
     const defaultDir = codegenCfg?.out_dir ?? fallbackOutDir;
-    const inlineAreas =
-      codegenCfg?.exports === 'pub_only'
-        ? program.areaOrder.filter((area) => collectAreaPubSurface(area).areaHasPub)
-        : program.areaOrder;
+    const inlineAreas = resolveInlineEmittedAreas(program, codegenCfg);
     return inlineAreas.map((area) => {
       const dir = codegenCfg?.areas?.[area.areaName] ?? defaultDir;
       const file = `${area.areaName}.contract${codegenCfg?.file_suffix ?? DEFAULT_TS_APP_FILE_SUFFIX}`;

@@ -104,8 +104,9 @@ export function extractFunctionSkeletons(
   filePath: string,
   content: string,
   minNodes = DEFAULT_MIN_NODES,
+  preParsedSf?: ts.SourceFile,
 ): readonly FunctionSkeleton[] {
-  const sf = ts.createSourceFile(filePath, content, ts.ScriptTarget.Latest, true);
+  const sf = preParsedSf ?? ts.createSourceFile(filePath, content, ts.ScriptTarget.Latest, true);
   const skeletons: FunctionSkeleton[] = [];
 
   const walk = (node: ts.Node): void => {

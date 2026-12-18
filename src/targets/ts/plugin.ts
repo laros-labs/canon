@@ -2,6 +2,7 @@ import type { CanonConfig } from '../../core/config.ts';
 import { TargetRegistry, type CanonTargetPlugin } from '../../core/target.ts';
 import { analyzeTsBoundaries } from './boundaries.ts';
 import { RESERVED_TS_TARGET_KEYS, resolveTsTargetConfig, type TsTargetConfig } from './config.ts';
+import { validateTsContractAllowlist } from './contract-index-ts.ts';
 import { tsOracleEmitter } from './emitter.ts';
 import { analyzeTsCodeSurface, analyzeTsHygiene } from './hygiene.ts';
 import { analyzeTsReuse } from './reuse-check.ts';
@@ -20,6 +21,7 @@ export const tsTargetPlugin: CanonTargetPlugin = {
   emitter: tsOracleEmitter,
   validateConfig(config: CanonConfig): void {
     resolveTsTargetConfig(config);
+    validateTsContractAllowlist(config);
   },
   analyzeBoundaries: analyzeTsBoundaries,
   analyzeHygiene: analyzeTsHygiene,

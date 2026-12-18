@@ -1,9 +1,9 @@
-import type { TsAppCodegenConfig } from '../../../core/config-codegen.ts';
+import type { TsAppCodegenConfig, TsAppSplitKind } from '../../../core/config-codegen.ts';
 import { DEFAULT_TS_APP_SPLITS } from '../../../core/config-codegen.ts';
 import type { CodecOptions } from '../../../core/config-codec.ts';
 import type { EmittedFile } from '../../../core/emitter.ts';
 import type { ProgramEnv } from '../../../core/env.ts';
-import { callableKey } from '../../../core/ir/name-tables.ts';
+import { callableKey, type OrderedTypeEntry } from '../../../core/ir/name-tables.ts';
 import { tsAppRuntimeShakePolicy } from '../canon_typescript.rules.canon.ts';
 import { emitAppCodecDecls } from './app-codec-decls.ts';
 import { type NamedHelperBlock, emitAppContracts } from './app-contracts.ts';
@@ -52,15 +52,44 @@ function treeShakeInternalBlocks(
   return out;
 }
 
+/** Returns `true` when `td` is emitted in `entry`'s `.types` module under modular `pub` filtering. */
+export function isModularLocalEmittedType(
+  td: OrderedTypeEntry,
+  entry: Pick<AreaModularEntry, 'areaName' | 'program' | 'emittedTypeKeys'>,
+): boolean {
+  return (
+    isLocallyEmittedModularType(td, entry.areaName, entry.program) &&
+    (entry.emittedTypeKeys === undefined || entry.emittedTypeKeys.has(typeKey(td.areaName, td.origName)))
+  );
+}
+
+/** Resolves the visible per-area modular `ts-app` catalog and active split set. */
+export function resolveTsAppCatalog(
+  program: ProgramEnv,
+  manifestCodec?: CodecOptions,
+  tsAppCfg?: TsAppCodegenConfig,
+  fallbackOutDir = '',
+): { readonly catalog: Map<string, AreaModularEntry>; readonly splitSet: Set<TsAppSplitKind> } {
+  const splitSet = new Set(tsAppCfg?.split ?? DEFAULT_TS_APP_SPLITS);
+  if (splitSet.has('rules') || splitSet.has('transitions') || splitSet.has('machine')) {
+    splitSet.add('types');
+  }
+  const rawEntries = program.areaOrder.map((area) =>
+    buildCatalogEntry(area, program, manifestCodec, tsAppCfg, splitSet.has('rules'), fallbackOutDir),
+  );
+  const visibleEntries = applyCatalogPubVisibility(rawEntries, splitSet, tsAppCfg);
+  const catalog = new Map<string, AreaModularEntry>();
+  for (const entry of visibleEntries) catalog.set(entry.areaName, entry);
+  return { catalog, splitSet };
+}
+
 function buildPendingTypesFile(
   entry: AreaModularEntry,
   catalog: ReadonlyMap<string, AreaModularEntry>,
   path: string,
   includeAllOracleTypes = false,
 ): PendingTypesFile {
-  const isLocal = (td: (typeof entry.tables.orderedTypes)[number]) =>
-    isLocallyEmittedModularType(td, entry.areaName, entry.program) &&
-    (entry.emittedTypeKeys === undefined || entry.emittedTypeKeys.has(typeKey(td.areaName, td.origName)));
+  const isLocal = (td: OrderedTypeEntry) => isModularLocalEmittedType(td, entry);
   const isOracleLocal = (td: (typeof entry.tables.orderedTypes)[number]) =>
     includeAllOracleTypes ? isLocallyEmittedModularType(td, entry.areaName, entry.program) : isLocal(td);
   const ownedOracle = entry.tables.orderedTypes
@@ -229,19 +258,9 @@ export function emitTsAppProgram(
   fallbackOutDir = '',
   skipRuntimeShake = false,
 ): readonly EmittedFile[] {
-  const splitSet = new Set(tsAppCfg?.split ?? DEFAULT_TS_APP_SPLITS);
-  if (splitSet.has('rules') || splitSet.has('transitions') || splitSet.has('machine')) {
-    splitSet.add('types');
-  }
+  const { catalog, splitSet } = resolveTsAppCatalog(program, manifestCodec, tsAppCfg, fallbackOutDir);
   const fnCase = tsAppCfg?.function_case ?? 'snake';
   const importsCfg = tsAppCfg?.imports ?? {};
-
-  const rawEntries = program.areaOrder.map((area) =>
-    buildCatalogEntry(area, program, manifestCodec, tsAppCfg, splitSet.has('rules'), fallbackOutDir),
-  );
-  const visibleEntries = applyCatalogPubVisibility(rawEntries, splitSet, tsAppCfg);
-  const catalog = new Map<string, AreaModularEntry>();
-  for (const entry of visibleEntries) catalog.set(entry.areaName, entry);
 
   const pendingTypes: PendingTypesFile[] = [];
   const pendingRules: PendingRulesFile[] = [];

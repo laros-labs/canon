@@ -82,6 +82,7 @@ export interface HygieneConfig {
   readonly min_canon_clone_nodes?: number;
   readonly near_clone_pct?: number;
   readonly clone_allowlist?: readonly string[];
+  readonly contract_allowlist?: readonly string[];
   readonly ratchet_file?: string;
 }
 
@@ -154,6 +155,7 @@ export const DEFAULT_CANON_CONFIG: CanonConfig = {
     test_patterns: ['tests/', '*.test.ts', '*.spec.ts', '.test.', '.spec.', '__tests__/'],
     scan_secrets: false,
     clone_allowlist: [],
+    contract_allowlist: [],
   },
   governance: {
     enabled: false,
@@ -173,7 +175,7 @@ const ALLOWED_ADAPTER_KEYS = new Set(['fc_runs', 'fc_seed', 'fc_max_steps', 'con
 const ALLOWED_HYGIENE_KEYS = new Set([
   'max_code_lines', 'max_test_lines', 'max_spec_lines', 'max_adapter_lines',
   'test_patterns', 'scan_secrets', 'min_clone_nodes', 'min_canon_clone_nodes',
-  'near_clone_pct', 'clone_allowlist', 'ratchet_file',
+  'near_clone_pct', 'clone_allowlist', 'contract_allowlist', 'ratchet_file',
 ]);
 const ALLOWED_GOVERNANCE_KEYS = new Set(['enabled', 'require_decisions', 'verify_cmd', 'max_hook_output_lines']);
 const ALLOWED_HOOK_KEYS = new Set(['spec_lock_mode', 'blind_spec_reads']);
@@ -302,6 +304,7 @@ export function parseCanonConfig(source: string): CanonConfig {
     ...(minCanonCloneNodes !== undefined ? { min_canon_clone_nodes: minCanonCloneNodes } : {}),
     ...(nearClonePct !== undefined ? { near_clone_pct: nearClonePct } : {}),
     clone_allowlist: asStringArray(hygT.clone_allowlist, 'hygiene.clone_allowlist', []),
+    contract_allowlist: asStringArray(hygT.contract_allowlist, 'hygiene.contract_allowlist', []),
     ...(ratchetFile !== undefined ? { ratchet_file: ratchetFile } : {}),
   };
 

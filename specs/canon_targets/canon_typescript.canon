@@ -23,6 +23,8 @@ area canon_typescript
   binds fn live_ts_app_row_eligible(uses_state_field: Bool, uses_table_scan: Bool, uses_choose: Bool, uses_state_reader: Bool, hops_foreign_entity: Bool) -> Bool = "../../tests/dogfood-adapters/v088-ts-app-binds.ts"::liveTsAppRowEligible
   binds fn live_ts_app_codegen_check_exit(missing_files: Bool, stale_files: Bool) -> Int = "../../tests/dogfood-adapters/v088-ts-app-binds.ts"::liveTsAppCodegenCheckExit
   binds fn live_ts_app_enum_companion_case(c: TsAppEnumCompanionCase) -> Bool = "../../tests/dogfood-adapters/v089-enum-companions-binds.ts"::liveTsAppEnumCompanionCase
+  binds fn live_ts_contract_index_case(c: TsContractIndexCase) -> Bool = "../../tests/dogfood-adapters/v089-contract-index-binds.ts"::liveTsContractIndexCase
+  binds fn live_ts_contract_affinity_case(c: ContractAffinityCase) -> Bool = "../../tests/dogfood-adapters/v089-contract-index-binds.ts"::liveTsContractAffinityCase
   binds adapter target_analyzer = "../../tests/dogfood-adapters/targets-adapter.ts"::targetAnalyzerAdapter
 
 use canon_targets::{ BoundaryDiagnostic, ConcurrencyPoolState, ConcurrencyPoolVerdict, ImportKind, SchemaCheckResult, concurrency_pool_policy, effective_fc_seed, import_boundary_verdict }

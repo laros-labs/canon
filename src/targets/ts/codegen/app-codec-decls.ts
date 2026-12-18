@@ -1,4 +1,4 @@
-import type { EnumCompanionNames } from '../../../core/app-enum-companions.ts';
+import type { EnumCompanionNames } from './enum-companion-names.ts';
 import {
   codecForType,
   codecForTypeEntry,
@@ -23,7 +23,7 @@ import {
   wireTypeTS,
 } from './app-codec.ts';
 import type { NamedHelperBlock } from './app-contracts.ts';
-import { emitEnumCompanionLines } from './app-enum-companions.ts';
+import { emitEnumCompanionLines, resolveEnumWireMembers } from './app-enum-companions.ts';
 import { tsHasOwnProp, tsObjPropKey, tsPropAccess, tsTypePropKey } from './app-rewrite.ts';
 
 export interface AppCodecOutput {
@@ -71,7 +71,7 @@ export function emitAppCodecDecls(
     } else if (td.isAlias) {
       publicLines.push(`export type ${wName} = ${wireTypeTS(td.semType, wireCtx, opts)};`);
     } else if (u.kind === 'enum' || u.kind === 'lattice' || u.kind === 'subset') {
-      const wireMems = wireEnumMembers(u, opts);
+      const wireMems = resolveEnumWireMembers(td, meta);
       const mems = wireMems.map((m) => JSON.stringify(m));
       publicLines.push(`export type ${wName} = ${mems.length > 0 ? mems.join(' | ') : 'never'};`);
       if (companions !== undefined) {

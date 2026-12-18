@@ -20,6 +20,7 @@ import { collectAreaPubSurface, resolveTsAppExportFilter } from './codegen/app-m
 import { analyzeRowLevelAction } from './codegen/app-row-analysis.ts';
 import { buildNameTables, sanitizeIdent } from './codegen/names.ts';
 import { isGeneratedHygieneExempt } from './hygiene-lock.ts';
+import type { TsSourceCache } from './ts-source-cache.ts';
 
 function escapeRegex(raw: string): string {
   return raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -52,8 +53,12 @@ function recordSpecImports(
   areas: ReadonlyMap<string, AreaEnv>,
   importedByArea: Map<string, Set<string>>,
   wildcardKeys: Set<string>,
+  sourceCache?: TsSourceCache,
 ): void {
-  const sf = ts.createSourceFile(filePath, content, ts.ScriptTarget.Latest, false);
+  const sf =
+    sourceCache !== undefined
+      ? sourceCache.get(filePath, content)
+      : ts.createSourceFile(filePath, content, ts.ScriptTarget.Latest, false);
   const getSet = (areaName: string): Set<string> => {
     let s = importedByArea.get(areaName);
     if (s === undefined) {
@@ -120,6 +125,7 @@ export function analyzeUnusedPubCallers(
   codegenDirs: readonly string[],
   lockMap: ReadonlyMap<string, string> | null,
   diags: Diagnostic[],
+  sourceCache?: TsSourceCache,
 ): void {
   const tsAppCfg = ctx.config.codegen.ts_app;
   const mode = tsAppCfg?.unused_pub ?? 'off';
@@ -139,7 +145,7 @@ export function analyzeUnusedPubCallers(
     if (isGeneratedHygieneExempt(normPath, file.content, ctx.config, codegenDirs, lockMap)) continue;
     if (ctx.config.hygiene.test_patterns.some((pat) => matchesGlobPattern(normPath, pat))) continue;
     if (!callerRoots.some((root) => matchesFolderPrefix(normPath, root))) continue;
-    recordSpecImports(file.path, file.content, modRx, ctx.program.areas, importedByArea, wildcardKeys);
+    recordSpecImports(file.path, file.content, modRx, ctx.program.areas, importedByArea, wildcardKeys, sourceCache);
   }
 
   const rootList = callerRoots.join(', ');

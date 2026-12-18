@@ -13,6 +13,7 @@ import type {
 import { findNearTsClonePairs } from './ast-clones.ts';
 import { isGeneratedHygieneExempt, loadWorkspaceGeneratedLockMap } from './hygiene-lock.ts';
 import { analyzeUnusedPubCallers } from './pub-callers.ts';
+import { createTsSourceCache } from './ts-source-cache.ts';
 import {
   extractFunctionSkeletons,
   findExactCloneGroups,
@@ -26,6 +27,7 @@ export function analyzeTsHygiene(ctx: TargetAnalysisContext): readonly Diagnosti
   const adapterCandidates = collectBoundAdapterCandidatePaths(ctx.program, false);
   const codegenDirs = collectCodegenOutputDirs(ctx.config);
   const lockMap = loadWorkspaceGeneratedLockMap(ctx.workspaceRoot);
+  const sourceCache = createTsSourceCache();
 
   if (max_code_lines !== undefined || max_test_lines !== undefined || max_adapter_lines !== undefined) {
     for (const file of ctx.files) {
@@ -56,7 +58,7 @@ export function analyzeTsHygiene(ctx: TargetAnalysisContext): readonly Diagnosti
       if (isGeneratedHygieneExempt(normPath, file.content, ctx.config, codegenDirs, lockMap)) continue;
       const isAdapter = adapterCandidates.has(normPath);
       if (!isAdapter && test_patterns.some((pat) => matchesGlobPattern(normPath, pat))) continue;
-      skeletons.push(...extractFunctionSkeletons(normPath, file.content, min_clone_nodes));
+      skeletons.push(...extractFunctionSkeletons(normPath, file.content, min_clone_nodes, sourceCache.get(normPath, file.content)));
     }
     const cloneGroups = findExactCloneGroups(skeletons, { minNodes: min_clone_nodes, allowlist: clone_allowlist });
     for (const group of cloneGroups) {
@@ -93,7 +95,7 @@ export function analyzeTsHygiene(ctx: TargetAnalysisContext): readonly Diagnosti
       }
     }
   }
-  analyzeUnusedPubCallers(ctx, codegenDirs, lockMap, diags);
+  analyzeUnusedPubCallers(ctx, codegenDirs, lockMap, diags, sourceCache);
   return diags;
 }
 

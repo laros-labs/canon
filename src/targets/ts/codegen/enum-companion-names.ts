@@ -1,15 +1,10 @@
-import { unwrapType, type SemType } from './types.ts';
-
-export type EnumLikeKind = 'enum_like_enum' | 'enum_like_subset' | 'enum_like_lattice';
-export type CompanionNameChoice = 'companion_screaming' | 'companion_verbatim' | 'companion_suffixed';
-export type LatticeOpStrategy = 'lattice_op_table' | 'lattice_op_ordinal' | 'lattice_op_omitted';
-
-export interface EnumCompanionSet {
-  readonly members: boolean;
-  readonly ordinal: boolean;
-  readonly bounds: boolean;
-  readonly ops: boolean;
-}
+import { unwrapType, type SemType } from '../../../core/types.ts';
+import {
+  tsAppCompanionNameChoice,
+  tsAppEnumCompanionSet,
+  tsAppLatticeOpStrategy,
+} from '../canon_typescript.rules.canon.ts';
+import type { EnumLikeKind } from '../canon_typescript.types.canon.ts';
 
 export interface EnumCompanionNames {
   readonly members: string;
@@ -28,10 +23,6 @@ export interface EnumCompanionEntryInput {
   readonly isAlias: boolean;
   readonly semType: SemType;
 }
-
-export type CompanionNameChoiceFn = (screamingFree: boolean, verbatimFree: boolean) => CompanionNameChoice;
-export type EnumCompanionSetFn = (kind: EnumLikeKind) => EnumCompanionSet;
-export type LatticeOpStrategyFn = (hasMatrix: boolean, isPartial: boolean) => LatticeOpStrategy;
 
 /** Converts a TypeScript type identifier (`HTTPMode`, `PrivacyTier`) to `SCREAMING_SNAKE_CASE`. */
 export function screamingSnake(name: string): string {
@@ -52,11 +43,10 @@ function allocConstCompanionName(
   verbatimBase: string,
   suffix: string,
   taken: Set<string>,
-  choose: CompanionNameChoiceFn,
 ): string {
   const sCand = `${screamingBase}_${suffix}`;
   const vCand = `${verbatimBase}_${suffix}`;
-  const choice = choose(!taken.has(sCand), !taken.has(vCand));
+  const choice = tsAppCompanionNameChoice(!taken.has(sCand), !taken.has(vCand));
   let chosen: string;
   if (choice === 'companion_screaming') {
     chosen = sCand;
@@ -84,9 +74,6 @@ function allocFnCompanionName(baseName: string, taken: Set<string>): string {
 export function computeEnumCompanionNames(
   entries: readonly EnumCompanionEntryInput[],
   baseReserved: ReadonlySet<string>,
-  choose: CompanionNameChoiceFn,
-  companionSet: EnumCompanionSetFn,
-  opStrategy?: LatticeOpStrategyFn,
 ): { readonly namesByKey: Map<string, EnumCompanionNames>; readonly taken: Set<string> } {
   const taken = new Set<string>(baseReserved);
   const namesByKey = new Map<string, EnumCompanionNames>();
@@ -96,12 +83,12 @@ export function computeEnumCompanionNames(
     const u = unwrapType(td.semType);
     if (u.kind !== 'enum' && u.kind !== 'subset' && u.kind !== 'lattice') continue;
 
-    const spec = companionSet(toEnumLikeKind(u.kind));
+    const spec = tsAppEnumCompanionSet(toEnumLikeKind(u.kind));
     if (!spec.members) continue;
 
     const wName = td.tsName;
     const sBase = screamingSnake(wName);
-    const members = allocConstCompanionName(sBase, wName, 'MEMBERS', taken, choose);
+    const members = allocConstCompanionName(sBase, wName, 'MEMBERS', taken);
 
     let ordinal: string | undefined;
     let bottom: string | undefined;
@@ -112,16 +99,16 @@ export function computeEnumCompanionNames(
 
     if (u.kind === 'lattice') {
       if (spec.ordinal) {
-        ordinal = allocConstCompanionName(sBase, wName, 'ORDINAL', taken, choose);
+        ordinal = allocConstCompanionName(sBase, wName, 'ORDINAL', taken);
       }
       if (spec.bounds) {
-        bottom = allocConstCompanionName(sBase, wName, 'BOTTOM', taken, choose);
-        top = allocConstCompanionName(sBase, wName, 'TOP', taken, choose);
+        bottom = allocConstCompanionName(sBase, wName, 'BOTTOM', taken);
+        top = allocConstCompanionName(sBase, wName, 'TOP', taken);
       }
       if (spec.ops) {
         const isPartial = u.isPartial === true;
         const canEmit = (hasMatrix: boolean): boolean =>
-          opStrategy === undefined || opStrategy(hasMatrix, isPartial) !== 'lattice_op_omitted';
+          tsAppLatticeOpStrategy(hasMatrix, isPartial) !== 'lattice_op_omitted';
         if (canEmit(u.joinMatrix !== undefined)) join = allocFnCompanionName(`join${wName}`, taken);
         if (canEmit(u.meetMatrix !== undefined)) meet = allocFnCompanionName(`meet${wName}`, taken);
         if (canEmit(u.leqMatrix !== undefined)) leq = allocFnCompanionName(`leq${wName}`, taken);

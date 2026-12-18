@@ -1,0 +1,105 @@
+canon 0.8
+
+fragment area canon_typescript
+
+pub enum ContractMatchKind = match_none | match_proper_subset | match_exact_set | match_exact_ordered
+
+pub enum ContractCandidateVerdict = candidate_report | candidate_allowlisted | candidate_ignored
+
+pub grid ts_contract_candidate_verdict(kind: ContractMatchKind, meets_min_members: Bool, has_name_affinity: Bool, allowlisted: Bool) -> ContractCandidateVerdict
+  because "Routine business-policy subsets and incidental small unions without name ownership are ignored; exact matches with minimum members or name affinity report unless explicitly allowlisted."
+{
+  | kind                | meets_min_members | has_name_affinity | allowlisted | => verdict               |
+  | match_none          | _                 | _                 | _           | => candidate_ignored     |
+  | match_proper_subset | _                 | _                 | _           | => candidate_ignored     |
+  | match_exact_set     | _                 | _                 | true        | => candidate_allowlisted |
+  | match_exact_ordered | _                 | _                 | true        | => candidate_allowlisted |
+  | match_exact_set     | true              | _                 | false       | => candidate_report      |
+  | match_exact_set     | false             | true              | false       | => candidate_report      |
+  | match_exact_set     | false             | false             | false       | => candidate_ignored     |
+  | match_exact_ordered | true              | _                 | false       | => candidate_report      |
+  | match_exact_ordered | false             | true              | false       | => candidate_report      |
+  | match_exact_ordered | false             | false             | false       | => candidate_ignored     |
+}
+
+pub grid ts_contract_allowlist_entry_valid(has_decl_file: Bool, has_decl_symbol: Bool, has_contract_area: Bool, has_contract_type: Bool) -> Bool
+  because "An intentional contract allowlist exception must attribute one handwritten declaration (file and symbol) to one generated contract (area and type), never a blanket type."
+{
+  | has_decl_file | has_decl_symbol | has_contract_area | has_contract_type | => valid |
+  | true          | true            | true              | true              | => true  |
+  | false         | _               | _                 | _                 | => false |
+  | true          | false           | _                 | _                 | => false |
+  | true          | true            | false             | _                 | => false |
+  | true          | true            | true              | false             | => false |
+}
+
+pub enum GeneratedContractVisibility = contract_exported | contract_omitted
+
+pub grid ts_contract_visibility(emitted_anywhere: Bool) -> GeneratedContractVisibility
+  because "A generated contract is exported if emitted in at least one target file, and omitted otherwise."
+{
+  | emitted_anywhere | => visibility        |
+  | true             | => contract_exported |
+  | false            | => contract_omitted  |
+}
+
+enum TsContractIndexCase = index_names_match_split_emitter | index_names_match_inline_emitter | index_respects_pub_only_and_transitive | index_groups_identical_member_sets | index_preserves_multi_area_identity | index_uses_wire_members_and_subset_parent_map | index_import_suggestions_relative_and_alias | index_ignores_stale_generated_files | index_lookup_is_indexed | allowlist_pairs_are_symbol_scoped | allowlist_rejects_blanket_entries
+
+grid ts_contract_index_case_policy(c: TsContractIndexCase) -> Bool
+  because "All shared generated-contract index and symbol-scoped allowlist cases hold against live ts-app metadata."
+{
+  | c | => pass |
+  | _ | => true |
+}
+
+enum ContractAffinityCase = aff_plural_screaming | aff_ops_plural | aff_identical_type | aff_members_suffix | aff_all_prefix | aff_ies_plural | aff_unrelated_short | aff_different_noun
+
+grid ts_contract_affinity_expected(c: ContractAffinityCase) -> Bool
+  because "Name affinity matches normalized singularized identifier words after stripping ALL_ and _MEMBERS/_VALUES/_LIST."
+{
+  | c                    | => matches |
+  | aff_plural_screaming | => true    |
+  | aff_ops_plural       | => true    |
+  | aff_identical_type   | => true    |
+  | aff_members_suffix   | => true    |
+  | aff_all_prefix       | => true    |
+  | aff_ies_plural       | => true    |
+  | aff_unrelated_short  | => false   |
+  | aff_different_noun   | => false   |
+}
+
+example "ts contract index verdict, allowlist validity, and visibility grids hold"
+  because "Every row of candidate verdict, allowlist validation, and contract visibility behaves as specified."
+{
+  expect ts_contract_candidate_verdict(match_none, true, true, false) == candidate_ignored
+  expect ts_contract_candidate_verdict(match_proper_subset, true, true, false) == candidate_ignored
+  expect ts_contract_candidate_verdict(match_exact_set, false, false, true) == candidate_allowlisted
+  expect ts_contract_candidate_verdict(match_exact_ordered, true, true, true) == candidate_allowlisted
+  expect ts_contract_candidate_verdict(match_exact_set, true, false, false) == candidate_report
+  expect ts_contract_candidate_verdict(match_exact_set, false, true, false) == candidate_report
+  expect ts_contract_candidate_verdict(match_exact_set, false, false, false) == candidate_ignored
+  expect ts_contract_candidate_verdict(match_exact_ordered, true, false, false) == candidate_report
+  expect ts_contract_candidate_verdict(match_exact_ordered, false, true, false) == candidate_report
+  expect ts_contract_candidate_verdict(match_exact_ordered, false, false, false) == candidate_ignored
+  expect ts_contract_allowlist_entry_valid(true, true, true, true)
+  expect not ts_contract_allowlist_entry_valid(false, true, true, true)
+  expect not ts_contract_allowlist_entry_valid(true, false, true, true)
+  expect not ts_contract_allowlist_entry_valid(true, true, false, true)
+  expect not ts_contract_allowlist_entry_valid(true, true, true, false)
+  expect ts_contract_visibility(true) == contract_exported
+  expect ts_contract_visibility(false) == contract_omitted
+}
+
+law live_ts_contract_index_parity [pure]
+  because "Live TS generated-contract index and allowlist checks match ts_contract_index_case_policy."
+{
+  for any c: TsContractIndexCase:
+    live_ts_contract_index_case(c) == ts_contract_index_case_policy(c)
+}
+
+law live_ts_contract_affinity_parity [pure]
+  because "Live contractNameAffinity matches ts_contract_affinity_expected."
+{
+  for any c: ContractAffinityCase:
+    live_ts_contract_affinity_case(c) == ts_contract_affinity_expected(c)
+}

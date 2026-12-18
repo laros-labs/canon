@@ -74,6 +74,21 @@ export const GRID_LOWERING_MODE_MEMBERS: readonly ["grid_decision_tree", "grid_f
 export function decodeGridLoweringMode(raw: unknown): DecodeResult<GridLoweringMode> { return _runDecoder(_dec_GridLoweringMode, raw); }
 export function assertGridLoweringMode(raw: unknown): GridLoweringMode { return _runAsserter("GridLoweringMode", decodeGridLoweringMode, raw); }
 
+export type ContractMatchKind = "match_none" | "match_proper_subset" | "match_exact_set" | "match_exact_ordered";
+export const CONTRACT_MATCH_KIND_MEMBERS: readonly ["match_none", "match_proper_subset", "match_exact_set", "match_exact_ordered"] = /* @__PURE__ */ Object.freeze(["match_none", "match_proper_subset", "match_exact_set", "match_exact_ordered"] as const);
+export function decodeContractMatchKind(raw: unknown): DecodeResult<ContractMatchKind> { return _runDecoder(_dec_ContractMatchKind, raw); }
+export function assertContractMatchKind(raw: unknown): ContractMatchKind { return _runAsserter("ContractMatchKind", decodeContractMatchKind, raw); }
+
+export type ContractCandidateVerdict = "candidate_report" | "candidate_allowlisted" | "candidate_ignored";
+export const CONTRACT_CANDIDATE_VERDICT_MEMBERS: readonly ["candidate_report", "candidate_allowlisted", "candidate_ignored"] = /* @__PURE__ */ Object.freeze(["candidate_report", "candidate_allowlisted", "candidate_ignored"] as const);
+export function decodeContractCandidateVerdict(raw: unknown): DecodeResult<ContractCandidateVerdict> { return _runDecoder(_dec_ContractCandidateVerdict, raw); }
+export function assertContractCandidateVerdict(raw: unknown): ContractCandidateVerdict { return _runAsserter("ContractCandidateVerdict", decodeContractCandidateVerdict, raw); }
+
+export type GeneratedContractVisibility = "contract_exported" | "contract_omitted";
+export const GENERATED_CONTRACT_VISIBILITY_MEMBERS: readonly ["contract_exported", "contract_omitted"] = /* @__PURE__ */ Object.freeze(["contract_exported", "contract_omitted"] as const);
+export function decodeGeneratedContractVisibility(raw: unknown): DecodeResult<GeneratedContractVisibility> { return _runDecoder(_dec_GeneratedContractVisibility, raw); }
+export function assertGeneratedContractVisibility(raw: unknown): GeneratedContractVisibility { return _runAsserter("GeneratedContractVisibility", decodeGeneratedContractVisibility, raw); }
+
 
 
 export type _O_EnumLikeKind = "enum_like_enum" | "enum_like_subset" | "enum_like_lattice";
@@ -89,6 +104,9 @@ type _O_EqualityStrategy = "eq_strict" | "eq_canon";
 type _O_RuntimeShakeMode = "shake_per_root" | "emit_full_runtime";
 type _O_InternalExportAction = "export_internal" | "keep_private" | "prune_internal";
 type _O_GridLoweringMode = "grid_decision_tree" | "grid_flat_if";
+type _O_ContractMatchKind = "match_none" | "match_proper_subset" | "match_exact_set" | "match_exact_ordered";
+type _O_ContractCandidateVerdict = "candidate_report" | "candidate_allowlisted" | "candidate_ignored";
+type _O_GeneratedContractVisibility = "contract_exported" | "contract_omitted";
 const _mapTo_EnumLikeKind: Readonly<Record<string, _O_EnumLikeKind>> = { enum_like_enum: "enum_like_enum", enum_like_subset: "enum_like_subset", enum_like_lattice: "enum_like_lattice" };
 function _dec_EnumLikeKind(raw: unknown, path: string, errs: DecodeError[]): EnumLikeKind { return _dEnum(raw, path, errs, _mapTo_EnumLikeKind, ENUM_LIKE_KIND_MEMBERS, "EnumLikeKind") as EnumLikeKind; }
 function _dec_EnumCompanionSet(raw: unknown, path: string, errs: DecodeError[]): EnumCompanionSet { return ((_rr, _rp): { readonly members: boolean; readonly ordinal: boolean; readonly bounds: boolean; readonly ops: boolean } => { const _ro = _dObj(_rr, _rp, errs); if (_ro === null) return {} as { readonly members: boolean; readonly ordinal: boolean; readonly bounds: boolean; readonly ops: boolean }; return { members: _dBool(Object.prototype.hasOwnProperty.call(_ro, "members") ? _ro.members : undefined, _jp(_rp, "members"), errs), ordinal: _dBool(Object.prototype.hasOwnProperty.call(_ro, "ordinal") ? _ro.ordinal : undefined, _jp(_rp, "ordinal"), errs), bounds: _dBool(Object.prototype.hasOwnProperty.call(_ro, "bounds") ? _ro.bounds : undefined, _jp(_rp, "bounds"), errs), ops: _dBool(Object.prototype.hasOwnProperty.call(_ro, "ops") ? _ro.ops : undefined, _jp(_rp, "ops"), errs) }; })(raw, path) as EnumCompanionSet; }
@@ -116,3 +134,9 @@ const _mapTo_InternalExportAction: Readonly<Record<string, _O_InternalExportActi
 function _dec_InternalExportAction(raw: unknown, path: string, errs: DecodeError[]): InternalExportAction { return _dEnum(raw, path, errs, _mapTo_InternalExportAction, INTERNAL_EXPORT_ACTION_MEMBERS, "InternalExportAction") as InternalExportAction; }
 const _mapTo_GridLoweringMode: Readonly<Record<string, _O_GridLoweringMode>> = { grid_decision_tree: "grid_decision_tree", grid_flat_if: "grid_flat_if" };
 function _dec_GridLoweringMode(raw: unknown, path: string, errs: DecodeError[]): GridLoweringMode { return _dEnum(raw, path, errs, _mapTo_GridLoweringMode, GRID_LOWERING_MODE_MEMBERS, "GridLoweringMode") as GridLoweringMode; }
+const _mapTo_ContractMatchKind: Readonly<Record<string, _O_ContractMatchKind>> = { match_none: "match_none", match_proper_subset: "match_proper_subset", match_exact_set: "match_exact_set", match_exact_ordered: "match_exact_ordered" };
+function _dec_ContractMatchKind(raw: unknown, path: string, errs: DecodeError[]): ContractMatchKind { return _dEnum(raw, path, errs, _mapTo_ContractMatchKind, CONTRACT_MATCH_KIND_MEMBERS, "ContractMatchKind") as ContractMatchKind; }
+const _mapTo_ContractCandidateVerdict: Readonly<Record<string, _O_ContractCandidateVerdict>> = { candidate_report: "candidate_report", candidate_allowlisted: "candidate_allowlisted", candidate_ignored: "candidate_ignored" };
+function _dec_ContractCandidateVerdict(raw: unknown, path: string, errs: DecodeError[]): ContractCandidateVerdict { return _dEnum(raw, path, errs, _mapTo_ContractCandidateVerdict, CONTRACT_CANDIDATE_VERDICT_MEMBERS, "ContractCandidateVerdict") as ContractCandidateVerdict; }
+const _mapTo_GeneratedContractVisibility: Readonly<Record<string, _O_GeneratedContractVisibility>> = { contract_exported: "contract_exported", contract_omitted: "contract_omitted" };
+function _dec_GeneratedContractVisibility(raw: unknown, path: string, errs: DecodeError[]): GeneratedContractVisibility { return _dEnum(raw, path, errs, _mapTo_GeneratedContractVisibility, GENERATED_CONTRACT_VISIBILITY_MEMBERS, "GeneratedContractVisibility") as GeneratedContractVisibility; }
