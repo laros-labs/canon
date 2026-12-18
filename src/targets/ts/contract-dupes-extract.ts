@@ -117,6 +117,7 @@ function unwrapArrayInitializer(
     cur.expression.name.text === 'freeze' &&
     cur.arguments.length === 1
   ) {
+    if (cur.typeArguments !== undefined) collectedTypes.push(...cur.typeArguments);
     cur = cur.arguments[0]!;
     unwrapStep();
   }

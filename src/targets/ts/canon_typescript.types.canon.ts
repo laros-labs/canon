@@ -24,8 +24,8 @@ export const LATTICE_OP_STRATEGY_MEMBERS: readonly ["lattice_op_table", "lattice
 export function decodeLatticeOpStrategy(raw: unknown): DecodeResult<LatticeOpStrategy> { return _runDecoder(_dec_LatticeOpStrategy, raw); }
 export function assertLatticeOpStrategy(raw: unknown): LatticeOpStrategy { return _runAsserter("LatticeOpStrategy", decodeLatticeOpStrategy, raw); }
 
-export type PubSurfaceKind = "pub_rule_kind" | "pub_grid_kind" | "pub_action_kind" | "pub_type_kind" | "type_companion_kind";
-export const PUB_SURFACE_KIND_MEMBERS: readonly ["pub_rule_kind", "pub_grid_kind", "pub_action_kind", "pub_type_kind", "type_companion_kind"] = /* @__PURE__ */ Object.freeze(["pub_rule_kind", "pub_grid_kind", "pub_action_kind", "pub_type_kind", "type_companion_kind"] as const);
+export type PubSurfaceKind = "pub_rule_kind" | "pub_grid_kind" | "pub_action_kind" | "pub_query_kind" | "pub_type_kind" | "type_companion_kind";
+export const PUB_SURFACE_KIND_MEMBERS: readonly ["pub_rule_kind", "pub_grid_kind", "pub_action_kind", "pub_query_kind", "pub_type_kind", "type_companion_kind"] = /* @__PURE__ */ Object.freeze(["pub_rule_kind", "pub_grid_kind", "pub_action_kind", "pub_query_kind", "pub_type_kind", "type_companion_kind"] as const);
 export function decodePubSurfaceKind(raw: unknown): DecodeResult<PubSurfaceKind> { return _runDecoder(_dec_PubSurfaceKind, raw); }
 export function assertPubSurfaceKind(raw: unknown): PubSurfaceKind { return _runAsserter("PubSurfaceKind", decodePubSurfaceKind, raw); }
 
@@ -114,7 +114,7 @@ export function assertGeneratedContractVisibility(raw: unknown): GeneratedContra
 export type _O_EnumLikeKind = "enum_like_enum" | "enum_like_subset" | "enum_like_lattice";
 type _O_CompanionNameChoice = "companion_screaming" | "companion_verbatim" | "companion_suffixed";
 type _O_LatticeOpStrategy = "lattice_op_table" | "lattice_op_ordinal" | "lattice_op_omitted";
-type _O_PubSurfaceKind = "pub_rule_kind" | "pub_grid_kind" | "pub_action_kind" | "pub_type_kind" | "type_companion_kind";
+type _O_PubSurfaceKind = "pub_rule_kind" | "pub_grid_kind" | "pub_action_kind" | "pub_query_kind" | "pub_type_kind" | "type_companion_kind";
 type _O_ImportPathMode = "alias_prefix" | "same_root_relative" | "cross_root_relative";
 type _O_OutRootMode = "cli_out_dir" | "workspace_routed" | "project_gen_dir";
 type _O_UnusedPubMode = "unused_pub_off" | "unused_pub_warn" | "unused_pub_error";
@@ -138,7 +138,7 @@ const _mapTo_CompanionNameChoice: Readonly<Record<string, _O_CompanionNameChoice
 function _dec_CompanionNameChoice(raw: unknown, path: string, errs: DecodeError[]): CompanionNameChoice { return _dEnum(raw, path, errs, _mapTo_CompanionNameChoice, COMPANION_NAME_CHOICE_MEMBERS, "CompanionNameChoice") as CompanionNameChoice; }
 const _mapTo_LatticeOpStrategy: Readonly<Record<string, _O_LatticeOpStrategy>> = { lattice_op_table: "lattice_op_table", lattice_op_ordinal: "lattice_op_ordinal", lattice_op_omitted: "lattice_op_omitted" };
 function _dec_LatticeOpStrategy(raw: unknown, path: string, errs: DecodeError[]): LatticeOpStrategy { return _dEnum(raw, path, errs, _mapTo_LatticeOpStrategy, LATTICE_OP_STRATEGY_MEMBERS, "LatticeOpStrategy") as LatticeOpStrategy; }
-const _mapTo_PubSurfaceKind: Readonly<Record<string, _O_PubSurfaceKind>> = { pub_rule_kind: "pub_rule_kind", pub_grid_kind: "pub_grid_kind", pub_action_kind: "pub_action_kind", pub_type_kind: "pub_type_kind", type_companion_kind: "type_companion_kind" };
+const _mapTo_PubSurfaceKind: Readonly<Record<string, _O_PubSurfaceKind>> = { pub_rule_kind: "pub_rule_kind", pub_grid_kind: "pub_grid_kind", pub_action_kind: "pub_action_kind", pub_query_kind: "pub_query_kind", pub_type_kind: "pub_type_kind", type_companion_kind: "type_companion_kind" };
 function _dec_PubSurfaceKind(raw: unknown, path: string, errs: DecodeError[]): PubSurfaceKind { return _dEnum(raw, path, errs, _mapTo_PubSurfaceKind, PUB_SURFACE_KIND_MEMBERS, "PubSurfaceKind") as PubSurfaceKind; }
 const _mapTo_ImportPathMode: Readonly<Record<string, _O_ImportPathMode>> = { alias_prefix: "alias_prefix", same_root_relative: "same_root_relative", cross_root_relative: "cross_root_relative" };
 function _dec_ImportPathMode(raw: unknown, path: string, errs: DecodeError[]): ImportPathMode { return _dEnum(raw, path, errs, _mapTo_ImportPathMode, IMPORT_PATH_MODE_MEMBERS, "ImportPathMode") as ImportPathMode; }

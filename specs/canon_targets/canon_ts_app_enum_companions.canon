@@ -36,16 +36,17 @@ pub grid ts_app_lattice_op_strategy(has_matrix: Bool, is_partial: Bool) -> Latti
   | false      | true       | => lattice_op_omitted |
 }
 
-pub enum PubSurfaceKind = pub_rule_kind | pub_grid_kind | pub_action_kind | pub_type_kind | type_companion_kind
+pub enum PubSurfaceKind = pub_rule_kind | pub_grid_kind | pub_action_kind | pub_query_kind | pub_type_kind | type_companion_kind
 
 pub grid ts_app_unused_pub_subject(kind: PubSurfaceKind) -> Bool
-  because "W518/E518 only judges callable pub declarations; type declarations and their generated companions are never subjects."
+  because "W518/E518 judges callable, query, and type pub declarations; mechanically generated type companions are never independent subjects."
 {
   | kind                | => subject |
   | pub_rule_kind       | => true    |
   | pub_grid_kind       | => true    |
   | pub_action_kind     | => true    |
-  | pub_type_kind       | => false   |
+  | pub_query_kind      | => true    |
+  | pub_type_kind       | => true    |
   | type_companion_kind | => false   |
 }
 
@@ -94,7 +95,8 @@ example "ts-app enum companion policies hold"
   expect ts_app_unused_pub_subject(pub_rule_kind)
   expect ts_app_unused_pub_subject(pub_grid_kind)
   expect ts_app_unused_pub_subject(pub_action_kind)
-  expect not ts_app_unused_pub_subject(pub_type_kind)
+  expect ts_app_unused_pub_subject(pub_query_kind)
+  expect ts_app_unused_pub_subject(pub_type_kind)
   expect not ts_app_unused_pub_subject(type_companion_kind)
 }
 

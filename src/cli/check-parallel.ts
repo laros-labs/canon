@@ -354,7 +354,7 @@ export function handleCheckRatchet(params: {
     writeFileSync(ratchetDiskPath, serializeHygieneRatchetJson(baseline), 'utf8');
     if (!json) {
       console.log(
-        `canon check: updated ratchet baseline "${ratchetRel}" (${Object.keys(baseline.line_budgets).length} line budget(s), ${baseline.clones.length} clone(s))`,
+        `canon check: updated ratchet baseline "${ratchetRel}" (${Object.keys(baseline.line_budgets).length} line budget(s), ${baseline.clones.length} clone(s), ${baseline.contract_clones?.length ?? 0} contract clone(s))`,
       );
     }
     return 0;

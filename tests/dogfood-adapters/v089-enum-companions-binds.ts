@@ -332,22 +332,46 @@ console.log('OK');`,
     );
   }
   if (caseName === 'companions_never_trigger_unused_pub') {
-    return withTempDir(
-      'unused-pub',
+    const cleanOk = withTempDir(
+      'unused-pub-clean',
       {
         'canon.toml': `[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "typescript"\n[codegen.ts_app]\nout_dir = "src/gen"\nruntime = "shared"\nfile_suffix = ".canon.ts"\nsplit = ["types", "rules"]\nfunction_case = "camel"\nexports = "pub_only"\ncaller_roots = ["src"]\nunused_pub = "error"\n`,
         'specs/used_mod.canon': `canon 0.8\narea used_mod\npub enum E = e1 | e2\n  subset S = e1\npub lattice L = l1 < l2\npub rule r(x: E) -> Bool because "Used rule." = x in S\n`,
         'specs/only_types.canon': `canon 0.8\narea only_types\npub enum OnlyEnum = oe1 | oe2\npub lattice OnlyLat = ol1 < ol2\n`,
-        'src/app.ts': `import type { E } from './gen/used_mod.types.canon.ts';\nimport { r } from './gen/used_mod.rules.canon.ts';\nexport function run(x: E): boolean { return r(x); }\n`,
+        'src/app.ts': `import { joinL, type E } from './gen/used_mod.types.canon.ts';\nimport { r } from './gen/used_mod.rules.canon.ts';\nimport { ONLY_ENUM_MEMBERS, type OnlyLat } from './gen/only_types.types.canon.ts';\nexport function run(x: E, l: OnlyLat): boolean { return r(x) && joinL('l1', 'l2') === 'l2' && ONLY_ENUM_MEMBERS.length === 2 && l !== 'ol1'; }\n`,
       },
       (dir) => {
         const cg = runCanonCli(dir, ['codegen', '--target', 'ts-app']);
         if (cg.status !== 0) return false;
         const chk = runCanonCli(dir, ['check', '--json']);
         if (chk.status !== 0) return false;
-        const parsed = JSON.parse(chk.stdout) as { diagnostics?: { code: string }[] };
-        const bad = (parsed.diagnostics ?? []).filter((d) => d.code === 'W518' || d.code === 'E518');
+        const parsed = JSON.parse(chk.stdout) as { code: string }[] | { diagnostics?: { code: string }[] };
+        const diags = Array.isArray(parsed) ? parsed : (parsed.diagnostics ?? []);
+        const bad = diags.filter((d) => d.code === 'W518' || d.code === 'E518');
         return bad.length === 0;
+      },
+    );
+    if (!cleanOk) return false;
+    return withTempDir(
+      'unused-pub-dead-type',
+      {
+        'canon.toml': `[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "typescript"\n[codegen.ts_app]\nout_dir = "src/gen"\nruntime = "shared"\nfile_suffix = ".canon.ts"\nsplit = ["types", "rules"]\nfunction_case = "camel"\nexports = "pub_only"\ncaller_roots = ["src"]\nunused_pub = "error"\n`,
+        'specs/dead_types.canon': `canon 0.8\narea dead_types\npub enum DeadEnum = de1 | de2\npub lattice UsedLat = ul1 < ul2\n`,
+        'src/app.ts': `import { leqUsedLat } from './gen/dead_types.types.canon.ts';\nexport const ok = leqUsedLat('ul1', 'ul2');\n`,
+      },
+      (dir) => {
+        const cg = runCanonCli(dir, ['codegen', '--target', 'ts-app']);
+        if (cg.status !== 0) return false;
+        const chk = runCanonCli(dir, ['check', '--json']);
+        if (chk.status !== 1) return false;
+        const parsed = JSON.parse(chk.stdout) as { code: string; message: string }[] | { diagnostics?: { code: string; message: string }[] };
+        const diags = Array.isArray(parsed) ? parsed : (parsed.diagnostics ?? []);
+        const e518 = diags.filter((d) => d.code === 'E518');
+        return (
+          e518.length === 1 &&
+          e518[0]!.message.includes('DeadEnum') &&
+          !e518.some((d) => d.message.includes('MEMBERS') || d.message.includes('ORDINAL') || d.message.includes('join'))
+        );
       },
     );
   }

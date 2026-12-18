@@ -88,8 +88,14 @@ export function tsAppUnusedPubPolicy(mode: UnusedPubMode, area_ignored: boolean,
 }
 export function tsAppUnusedPubSubject(kind: PubSurfaceKind): boolean {
   switch (kind) {
-    case "pub_rule_kind": case "pub_grid_kind": case "pub_action_kind": return true;
-    case "pub_type_kind": case "type_companion_kind": return false;
+    case "pub_rule_kind":
+    case "pub_grid_kind":
+    case "pub_action_kind":
+    case "pub_query_kind":
+    case "pub_type_kind": {
+      return true;
+    }
+    case "type_companion_kind": return false;
   }
 }
 export function tsContractAllowlistEntryValid(has_decl_file: boolean, has_decl_symbol: boolean, has_contract_area: boolean, has_contract_type: boolean): boolean {

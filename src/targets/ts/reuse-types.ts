@@ -200,8 +200,11 @@ export function isBoundaryLegalImport(
   for (const rawRoot of ctx.config.boundaries.siblings_isolated) {
     const root = normalizeFolderPrefix(rawRoot);
     if (root === '' || !importerRel.startsWith(root) || !targetRel.startsWith(root)) continue;
-    const impChild = importerRel.slice(root.length).split('/')[0];
-    const tgtChild = targetRel.slice(root.length).split('/')[0];
+    const impRest = importerRel.slice(root.length);
+    const tgtRest = targetRel.slice(root.length);
+    if (!impRest.includes('/') || !tgtRest.includes('/')) continue;
+    const impChild = impRest.split('/')[0];
+    const tgtChild = tgtRest.split('/')[0];
     if (impChild && tgtChild && impChild !== tgtChild) return false;
   }
   const findArea = (fp: string): string | undefined => {

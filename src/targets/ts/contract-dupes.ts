@@ -1,10 +1,15 @@
+import { posix as pathPosix } from 'node:path';
 import type { HygieneCloneMode } from '../../core/config.ts';
 import type { TsAppCodegenConfig } from '../../core/config-codegen.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
 import { attachContractRatchetKey } from '../../core/hygiene-ratchet.ts';
-import { matchesGlobPattern, toPosixPath } from '../../core/paths.ts';
+import { matchesGlobPattern, matchesOwnedPathPattern, toPosixPath } from '../../core/paths.ts';
 import type { TargetAnalysisContext, TargetReuseContext } from '../../core/target.ts';
-import { tsContractCloneSeverity, tsMemberArrayVerdict } from './canon_typescript.rules.canon.ts';
+import {
+  boundaryRuleApplies,
+  tsContractCloneSeverity,
+  tsMemberArrayVerdict,
+} from './canon_typescript.rules.canon.ts';
 import type { ArrayOrderMatch, ContractCloneMode } from './canon_typescript.types.canon.ts';
 import {
   extractFileContractCandidates,
@@ -27,7 +32,7 @@ import {
   type GeneratedFiniteContract,
 } from './contract-index.ts';
 import { isGeneratedHygieneExempt } from './hygiene-lock.ts';
-import { buildOwnedFolders, type OwnedFoldersInfo } from './import-boundaries.ts';
+import { buildOwnedFolders, matchesPackagePattern, type OwnedFoldersInfo } from './import-boundaries.ts';
 import { isBoundaryLegalImport } from './reuse-types.ts';
 import { spanFromTsNode } from './ts-program.ts';
 import type { TsSourceCache } from './ts-source-cache.ts';
@@ -84,13 +89,39 @@ function isAllowlistedForMatches(
 function isImportAllowedByBoundaries(
   importerRel: string,
   emissionFile: string,
+  suggestedSpec: string,
   ownedFolders: OwnedFoldersInfo,
   ctx: TargetAnalysisContext,
+  barrelDirs: ReadonlySet<string>,
 ): boolean {
-  return isBoundaryLegalImport(importerRel, emissionFile, ownedFolders, {
-    ...ctx,
-    files: [],
-  } as unknown as TargetReuseContext);
+  if (
+    !isBoundaryLegalImport(importerRel, emissionFile, ownedFolders, {
+      ...ctx,
+      files: [],
+    } as unknown as TargetReuseContext)
+  ) {
+    return false;
+  }
+  for (const rule of ctx.config.boundaries.forbid_imports ?? []) {
+    const inFolders = rule.folders.some((p) => matchesOwnedPathPattern(importerRel, p));
+    const inExcept = rule.except.some((p) => matchesOwnedPathPattern(importerRel, p));
+    if (!boundaryRuleApplies(inFolders, inExcept)) continue;
+    if (
+      rule.targets.some((t) => matchesOwnedPathPattern(emissionFile, t)) ||
+      rule.packages.some((pkg) => matchesPackagePattern(suggestedSpec, pkg))
+    ) {
+      return false;
+    }
+  }
+  const barrel = ctx.config.boundaries.barrel;
+  if (barrel !== undefined && barrelDirs.size > 0) {
+    for (const dir of barrelDirs) {
+      if (emissionFile.startsWith(`${dir}/`) && !importerRel.startsWith(`${dir}/`) && emissionFile !== `${dir}/${barrel}`) {
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 function buildW525Message(
@@ -101,6 +132,7 @@ function buildW525Message(
   tsAppCfg: TsAppCodegenConfig,
   ownedFolders: OwnedFoldersInfo,
   ctx: TargetAnalysisContext,
+  barrelDirs: ReadonlySet<string>,
 ): string {
   const kindLabel = decl.kind === 'enum' ? 'enum' : 'type';
   if (chosen === null) {
@@ -111,11 +143,11 @@ function buildW525Message(
     return `Handwritten ${kindLabel} "${decl.name}" duplicates "${chosen.typeKey}", which is not exported under current visibility; mark it pub to reuse it.`;
   }
   const em = pickPreferredEmission(chosen)!;
+  const spec = suggestContractImport(em, normPath, tsAppCfg);
   const head = `Handwritten ${kindLabel} "${decl.name}" duplicates the generated application type "${chosen.typeKey}". All ${decl.members.length} wire members match. Generated declaration: ${em.file}.`;
-  if (!isImportAllowedByBoundaries(normPath, em.file, ownedFolders, ctx)) {
+  if (!isImportAllowedByBoundaries(normPath, em.file, spec, ownedFolders, ctx, barrelDirs)) {
     return `${head} Direct import from '${em.file}' is not suggested because it would violate configured architecture boundaries; re-export through a permitted boundary or add a contract_allowlist entry.`;
   }
-  const spec = suggestContractImport(em, normPath, tsAppCfg);
   if (decl.kind === 'enum') {
     const membersHint =
       em.membersExport !== undefined ? ` — consider ${em.membersExport} for runtime values` : '';
@@ -139,6 +171,7 @@ function buildW526Message(
   tsAppCfg: TsAppCodegenConfig,
   ownedFolders: OwnedFoldersInfo,
   ctx: TargetAnalysisContext,
+  barrelDirs: ReadonlySet<string>,
 ): string {
   if (chosen === null) {
     const candidates = matches.map((c) => `"${c.typeKey}"`).join(', ');
@@ -148,11 +181,11 @@ function buildW526Message(
     return `"${arr.name}" matches ${arr.elements.length} members of "${chosen.typeKey}", which is not exported under current visibility; mark it pub to reuse it.`;
   }
   const em = pickPreferredEmission(chosen)!;
-  if (!isImportAllowedByBoundaries(normPath, em.file, ownedFolders, ctx)) {
+  const spec = suggestContractImport(em, normPath, tsAppCfg);
+  if (!isImportAllowedByBoundaries(normPath, em.file, spec, ownedFolders, ctx, barrelDirs)) {
     const orderNote = order === 'arr_exact_ordered' ? 'in declaration order' : 'in a different order';
     return `"${arr.name}" matches all ${arr.elements.length} members of "${chosen.typeKey}" ${orderNote}. Direct import from '${em.file}' is not suggested because it would violate configured architecture boundaries; re-export through a permitted boundary or add a contract_allowlist entry.`;
   }
-  const spec = suggestContractImport(em, normPath, tsAppCfg);
   const membersName = em.membersExport ?? `${em.typeExport} members`;
   if (verdict === 'array_replace_suggested') {
     return `"${arr.name}" repeats all ${arr.elements.length} members of "${chosen.typeKey}" in declaration order. Generated replacement: ${membersName} from '${spec}'. Source: ${em.file}.`;
@@ -185,6 +218,7 @@ function checkTypeCandidate(
   tsAppCfg: TsAppCodegenConfig,
   ownedFolders: OwnedFoldersInfo,
   ctx: TargetAnalysisContext,
+  barrelDirs: ReadonlySet<string>,
   typeMode: ContractCloneMode,
   diags: Diagnostic[],
 ): void {
@@ -203,7 +237,7 @@ function checkTypeCandidate(
   if (verdict !== 'candidate_report') return;
   const sev = tsContractCloneSeverity(typeMode, chosen === null);
   if (sev === 'sev_skip') return;
-  const message = buildW525Message(decl, normPath, lookup.matches, chosen, tsAppCfg, ownedFolders, ctx);
+  const message = buildW525Message(decl, normPath, lookup.matches, chosen, tsAppCfg, ownedFolders, ctx, barrelDirs);
   const diag = makeDiagnostic('W525', filePath, spanFromTsNode(sf, decl.nameNode), message, {
     severity: sev === 'sev_error' ? 'error' : 'warning',
     ...(chosen !== null ? { area: chosen.area } : {}),
@@ -221,6 +255,7 @@ function checkArrayCandidate(
   tsAppCfg: TsAppCodegenConfig,
   ownedFolders: OwnedFoldersInfo,
   ctx: TargetAnalysisContext,
+  barrelDirs: ReadonlySet<string>,
   memberMode: ContractCloneMode,
   diags: Diagnostic[],
 ): void {
@@ -259,7 +294,7 @@ function checkArrayCandidate(
   if (verdict !== 'array_replace_suggested' && verdict !== 'array_advisory') return;
   const sev = tsContractCloneSeverity(memberMode, verdict === 'array_advisory' || chosen === null);
   if (sev === 'sev_skip') return;
-  const message = buildW526Message(arr, order, verdict, normPath, matches, chosen, tsAppCfg, ownedFolders, ctx);
+  const message = buildW526Message(arr, order, verdict, normPath, matches, chosen, tsAppCfg, ownedFolders, ctx, barrelDirs);
   const diag = makeDiagnostic('W526', filePath, spanFromTsNode(sf, arr.nameNode), message, {
     severity: sev === 'sev_error' ? 'error' : 'warning',
     ...(chosen !== null ? { area: chosen.area } : {}),
@@ -286,6 +321,15 @@ export function analyzeTsContractDuplicates(
 
   const allow = buildTsContractAllowlist(ctx.config);
   const ownedFolders = buildOwnedFolders(ctx);
+  const barrel = ctx.config.boundaries.barrel;
+  const barrelDirs = new Set<string>();
+  if (barrel !== undefined) {
+    for (const file of ctx.files) {
+      const np = toPosixPath(file.path);
+      const dir = pathPosix.dirname(np);
+      if (dir !== '.' && dir !== '' && pathPosix.basename(np) === barrel) barrelDirs.add(dir);
+    }
+  }
   const contractTypeNames = new Set<string>();
   for (const c of index.contracts) {
     for (const em of c.emissions) contractTypeNames.add(em.typeExport);
@@ -303,12 +347,12 @@ export function analyzeTsContractDuplicates(
     const extracted = extractFileContractCandidates(sf, contractTypeNames);
     if (typeMode !== 'clone_mode_off') {
       for (const decl of extracted.types) {
-        checkTypeCandidate(decl, file.path, normPath, sf, index, allow, tsAppCfg, ownedFolders, ctx, typeMode, diags);
+        checkTypeCandidate(decl, file.path, normPath, sf, index, allow, tsAppCfg, ownedFolders, ctx, barrelDirs, typeMode, diags);
       }
     }
     if (memberMode !== 'clone_mode_off') {
       for (const arr of extracted.arrays) {
-        checkArrayCandidate(arr, file.path, normPath, sf, index, allow, tsAppCfg, ownedFolders, ctx, memberMode, diags);
+        checkArrayCandidate(arr, file.path, normPath, sf, index, allow, tsAppCfg, ownedFolders, ctx, barrelDirs, memberMode, diags);
       }
     }
   }

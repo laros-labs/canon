@@ -69,7 +69,7 @@ generated_member_clones = "${memberMode}"
 }
 
 function checkBoundarySafety(): boolean {
-  return withTempDir(
+  const siblingsBlocked = withTempDir(
     'f6-bounds',
     {
       'canon.toml': `[project]
@@ -101,6 +101,63 @@ split = ["types"]
             d.message.includes('violate configured architecture boundaries'),
         )
       );
+    },
+  );
+  if (!siblingsBlocked) return false;
+  const targetsBlocked = withTempDir(
+    'f6-forbid-bounds',
+    {
+      'canon.toml': `[project]
+spec_version = "0.8"
+specs_dir = "specs"
+target = "typescript"
+
+[boundaries]
+forbid_imports = [{ folders = ["src/ui/"], targets = ["src/gen/"] }]
+
+[codegen.ts_app]
+out_dir = "src/gen"
+runtime = "shared"
+file_suffix = ".canon.ts"
+split = ["types"]
+`,
+      'specs/m.canon': `canon 0.8\narea m\npub enum Role = owner | editor | viewer\n`,
+      'src/ui/x.ts': `export type Role = 'owner' | 'editor' | 'viewer';\n`,
+    },
+    (dir) => {
+      const chk = runCanonCli(dir, ['check', '--json', '--no-cache']);
+      const hits = parseDiags(chk.stdout).filter((d) => d.code === 'W525');
+      return hits.length === 1 && !hits[0]!.message.includes('Suggested replacement:') && hits[0]!.message.includes('architecture boundaries');
+    },
+  );
+  if (!targetsBlocked) return false;
+  return withTempDir(
+    'f6-forbid-pkg-bounds',
+    {
+      'canon.toml': `[project]
+spec_version = "0.8"
+specs_dir = "specs"
+target = "typescript"
+
+[boundaries]
+forbid_imports = [{ folders = ["src/ui/"], packages = ["@gen/*"] }]
+
+[codegen.ts_app]
+out_dir = "packages/contracts"
+runtime = "shared"
+file_suffix = ".canon.ts"
+split = ["types"]
+
+[codegen.ts_app.imports]
+m = "@gen"
+`,
+      'specs/m.canon': `canon 0.8\narea m\npub enum Role = owner | editor | viewer\n`,
+      'src/ui/x.ts': `export type Role = 'owner' | 'editor' | 'viewer';\n`,
+    },
+    (dir) => {
+      const chk = runCanonCli(dir, ['check', '--json', '--no-cache']);
+      const hits = parseDiags(chk.stdout).filter((d) => d.code === 'W525');
+      return hits.length === 1 && !hits[0]!.message.includes('Suggested replacement:') && hits[0]!.message.includes('architecture boundaries');
     },
   );
 }
@@ -244,7 +301,16 @@ exports = "pub_only"
       );
       writeFileSync(join(dir, 'src/app.ts'), `export type Mode = 'fast' | 'safe' | 'idle';\n`, 'utf8');
       const h5 = parseDiags(runCanonCli(dir, ['check', '--json']).stdout).filter((d) => d.code === 'W525');
-      return h5.length === 1;
+      if (h5.length !== 1 || !h5[0]!.message.includes('Suggested replacement:')) return false;
+
+      // (f) [boundaries] forbid_imports change -> warm cache invalidates and blocks suggested import
+      writeFileSync(
+        join(dir, 'canon.toml'),
+        `${makeToml('src/contracts')}\n[boundaries]\nforbid_imports = [{ folders = ["src/"], targets = ["src/contracts/"] }]\n`,
+        'utf8',
+      );
+      const h6 = parseDiags(runCanonCli(dir, ['check', '--json']).stdout).filter((d) => d.code === 'W525');
+      return h6.length === 1 && !h6[0]!.message.includes('Suggested replacement:') && h6[0]!.message.includes('architecture boundaries');
     },
   );
 }

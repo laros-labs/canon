@@ -505,4 +505,160 @@ export async function callIt(x: number) {
     expect(d2).toHaveLength(1);
     expect(d2[0]!.span.start.line).toBe(origLine + 3);
   });
+
+  test('checks unused pub types with W518/E518 and clears them on type imports, companions, or cross-area rule usage', () => {
+    const ws = makeWs('pub-types-unused', {
+      'canon.toml': `[project]
+spec_version = "0.8"
+specs_dir = "specs"
+target = "typescript"
+
+[codegen.ts_app]
+out_dir = "src/gen"
+file_suffix = ".canon.ts"
+function_case = "camel"
+split = ["types", "rules"]
+exports = "pub_only"
+caller_roots = ["src"]
+unused_pub = "warn"
+`,
+      'specs/shared.canon': `canon 0.8
+area shared
+pub enum CrossEnum = ce_a | ce_b
+pub type CrossPort = Int
+pub enum OrphanEnum = oe_a | oe_b
+pub record OrphanRec { count: Int }
+`,
+      'specs/consumer.canon': `canon 0.8
+area consumer
+use shared::{ CrossEnum, CrossPort }
+pub enum ImpEnum = ie_a | ie_b
+pub lattice CompLat = cl_lo < cl_hi
+pub rule check_cross(e: CrossEnum, p: CrossPort) -> Bool because "Transitively uses shared pub types." = p > 0 and e == ce_a
+`,
+      'src/app.ts': `import type { ImpEnum } from './gen/consumer.types.canon.ts';
+import { COMP_LAT_MEMBERS, checkCross } from './gen/consumer.contract.canon.ts';
+export const ok = (e: ImpEnum) => e === 'ie_a' && COMP_LAT_MEMBERS.length === 2 && checkCross('ce_a', 1);
+`,
+    });
+
+    const cg = spawnSync('bun', [BIN, 'codegen', '--target', 'ts-app'], { cwd: ws, encoding: 'utf8' });
+    expect({ status: cg.status, err: cg.stderr }).toEqual({ status: 0, err: '' });
+
+    const warnChk = spawnSync('bun', [BIN, 'check', '--json'], { cwd: ws, encoding: 'utf8' });
+    expect(warnChk.status).toBe(0);
+    const w518 = (JSON.parse(warnChk.stdout) as readonly { code: string; message: string }[]).filter((d) => d.code === 'W518');
+    expect(w518.map((d) => d.message)).toHaveLength(2);
+    expect(w518.some((d) => d.message.includes('"OrphanEnum"') && d.message.includes('remove pub'))).toBe(true);
+    expect(w518.some((d) => d.message.includes('"OrphanRec"') && d.message.includes('remove pub'))).toBe(true);
+
+    // unused_pub = "error" promotes both unused pub types to E518 and fails canon check
+    writeFileSync(
+      join(ws, 'canon.toml'),
+      readFileSync(join(ws, 'canon.toml'), 'utf8').replace('unused_pub = "warn"', 'unused_pub = "error"'),
+      'utf8',
+    );
+    const errChk = spawnSync('bun', [BIN, 'check', '--json'], { cwd: ws, encoding: 'utf8' });
+    expect(errChk.status).toBe(1);
+    const e518 = (JSON.parse(errChk.stdout) as readonly { code: string; message: string }[]).filter((d) => d.code === 'E518');
+    expect(e518).toHaveLength(2);
+
+    // Importing the orphan enum and removing pub from OrphanRec makes canon check pass cleanly
+    writeFileSync(
+      join(ws, 'specs/shared.canon'),
+      readFileSync(join(ws, 'specs/shared.canon'), 'utf8').replace('pub record OrphanRec', 'record OrphanRec'),
+      'utf8',
+    );
+    writeFileSync(
+      join(ws, 'src/use-orphan.ts'),
+      `import { ORPHAN_ENUM_MEMBERS } from './gen/shared.types.canon.ts';\nexport const n = ORPHAN_ENUM_MEMBERS.length;\n`,
+      'utf8',
+    );
+    const passChk = spawnSync('bun', [BIN, 'check', '--json'], { cwd: ws, encoding: 'utf8' });
+    expect(passChk.status).toBe(0);
+    expect(JSON.parse(passChk.stdout)).toEqual([]);
+  });
+
+  test('checks pub query callers, type-only Handlers imports, and split .types wildcard isolation', () => {
+    const ws = makeWs('pub-query-handlers', {
+      'canon.toml': `[project]
+spec_version = "0.8"
+specs_dir = "specs"
+target = "typescript"
+
+[codegen.ts_app]
+out_dir = "src/gen"
+file_suffix = ".canon.ts"
+function_case = "camel"
+split = ["types", "rules", "transitions"]
+exports = "pub_only"
+caller_roots = ["src"]
+unused_pub = "error"
+`,
+      'specs/shared.canon': `canon 0.8
+area shared
+pub enum ForeignUsed = fu_a | fu_b
+pub enum ForeignUnused = fx_a | fx_b
+pub record ForeignUnusedRec { n: Int }
+`,
+      'specs/svc.canon': `canon 0.8
+area svc
+use shared::{ ForeignUsed, ForeignUnused }
+pub enum QueryOut = qo_a | qo_b
+pub enum HandlerArg = ha_a | ha_b
+state {
+  count: Int = 0
+}
+pub action touch(x: HandlerArg) -> Bool
+  because "Used via Handlers type import."
+{
+  return x == ha_a
+}
+pub query find_item(x: ForeignUsed) -> Option<QueryOut>
+  because "Query returning QueryOut."
+{
+  return none
+}
+rule side_rule(u: ForeignUnused) -> Bool because "Unused private helper not exported." = u == fx_a
+`,
+      'src/app.ts': `import type { SvcHandlers } from './gen/svc.transitions.canon.ts';
+import type * as SvcTypes from './gen/svc.types.canon.ts';
+export type _H = SvcHandlers;
+export type _QT = SvcTypes.QueryOut;
+`,
+    });
+
+    const cg = spawnSync('bun', [BIN, 'codegen', '--target', 'ts-app'], { cwd: ws, encoding: 'utf8' });
+    expect({ status: cg.status, err: cg.stderr }).toEqual({ status: 0, err: '' });
+
+    // 1. Without runSvcQuery, find_item (E518) + ForeignUsed (unused because find_item uncalled) + ForeignUnused + ForeignUnusedRec fail.
+    //    Meanwhile, touch is satisfied by `import type { SvcHandlers }` and `ForeignUnused` is NOT falsely cleared by `import type * as SvcTypes`.
+    const c1 = spawnSync('bun', [BIN, 'check', '--json', '--no-cache'], { cwd: ws, encoding: 'utf8' });
+    expect(c1.status).toBe(1);
+    const e1 = (JSON.parse(c1.stdout) as readonly { code: string; message: string }[]).filter((d) => d.code === 'E518');
+    expect(e1.some((d) => d.message.includes('Public query "find_item"') && d.message.includes('runSvcQuery'))).toBe(true);
+    expect(e1.some((d) => d.message.includes('"ForeignUsed"'))).toBe(true);
+    expect(e1.some((d) => d.message.includes('"ForeignUnused"'))).toBe(true);
+    expect(e1.some((d) => d.message.includes('"ForeignUnusedRec"'))).toBe(true);
+    expect(e1.some((d) => d.message.includes('action "touch"'))).toBe(false);
+
+    // 2. Call runSvcQuery + remove unused ForeignUnused/ForeignUnusedRec pub -> passes with zero E518!
+    writeFileSync(
+      join(ws, 'specs/shared.canon'),
+      `canon 0.8\narea shared\npub enum ForeignUsed = fu_a | fu_b\nenum ForeignUnused = fx_a | fx_b\n`,
+      'utf8',
+    );
+    writeFileSync(
+      join(ws, 'src/app.ts'),
+      `import type { SvcHandlers } from './gen/svc.transitions.canon.ts';
+import { runSvcQuery, createInitialSvcState } from './gen/svc.transitions.canon.ts';
+export const st = createInitialSvcState();
+export const res = (s: typeof st, h: SvcHandlers) => [h, runSvcQuery(s, 'find_item', { x: 'fu_a' })];
+`,
+      'utf8',
+    );
+    const c2 = spawnSync('bun', [BIN, 'check', '--json', '--no-cache'], { cwd: ws, encoding: 'utf8' });
+    expect(c2.status).toBe(0);
+    expect(JSON.parse(c2.stdout)).toEqual([]);
+  });
 });

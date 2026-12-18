@@ -237,39 +237,41 @@ export function computeTargetHygieneCacheKey(
   const sortedFiles = [...files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const lockPath = workspaceRoot !== undefined ? join(workspaceRoot, GENERATED_LOCK_REL_PATH) : undefined;
   const lockText = lockPath !== undefined && existsSync(lockPath) ? `1:${readOptionalText(lockPath)}` : '0';
-  const parts = [VERSION, normId, JSON.stringify(config.hygiene), config.project.gen_dir, JSON.stringify(config.codegen), lockText, ...adapters];
+  const parts = [
+    VERSION, normId, JSON.stringify(config.hygiene), JSON.stringify(config.boundaries),
+    JSON.stringify(config.code_areas), config.project.gen_dir, JSON.stringify(config.codegen), lockText, ...adapters,
+  ];
   if (!isPython && config.codegen.ts_app !== undefined) {
     parts.push(JSON.stringify(config.codec));
     for (const a of program.areaOrder) {
       const areaCodec = parseAstCodecOpts(extractRawCodecOpts(a.header.clauses.find((c) => c.kind === 'codec')));
       parts.push(`ts_app_codec:${a.areaName}:${JSON.stringify(areaCodec)}`);
       for (const c of a.header.clauses) {
-        if (c.kind !== 'binds_schema') continue;
-        parts.push(
-          `ts_app_schema:${a.areaName}:${c.target.name.name}:${c.forTarget?.name ?? '*'}:${JSON.stringify(parseAstCodecOpts(extractRawCodecOpts(c)))}`,
-        );
+        if (c.kind === 'binds_schema') {
+          parts.push(`ts_app_schema:${a.areaName}:${c.target.name.name}:${c.forTarget?.name ?? '*'}:${JSON.stringify(parseAstCodecOpts(extractRawCodecOpts(c)))}`);
+        } else if (c.kind === 'owns_code') {
+          parts.push(`ts_app_owns:${a.areaName}:${c.paths.map((p) => p.value).join(',')}`);
+        } else if (c.kind === 'imports_code' || c.kind === 'imports_only') {
+          parts.push(`ts_app_${c.kind}:${a.areaName}:${c.areas.map((x) => x.name).join(',')}`);
+        }
       }
       for (const d of a.spec.decls) {
-        if (d.kind === 'EnumDecl' || d.kind === 'LatticeDecl') {
-          parts.push(`ts_app_decl:${a.areaName}:${formatDeclWithoutComments(d)}`);
-        } else {
-          const isPub = 'isPub' in d && d.isPub === true ? 'pub' : 'priv';
-          parts.push(`ts_app_vis:${a.areaName}:${d.kind}:${getDeclName(d) ?? ''}:${isPub}`);
-        }
+        const isPub = 'isPub' in d && d.isPub === true ? 'pub' : 'priv';
+        parts.push(`ts_app_decl:${a.areaName}:${isPub}:${formatDeclWithoutComments(d)}`);
       }
     }
   }
   if (config.codegen.ts_app?.unused_pub === 'warn' || config.codegen.ts_app?.unused_pub === 'error') {
     for (const a of program.areaOrder) {
-      let areaHasPubCallable = false;
+      let areaHasPub = false;
       for (const d of a.spec.decls) {
-        if ('isPub' in d && d.isPub === true && (d.kind === 'RuleDecl' || d.kind === 'GridDecl' || d.kind === 'ActionDecl')) {
-          areaHasPubCallable = true;
+        if ('isPub' in d && d.isPub === true) {
+          areaHasPub = true;
           const dFile = getSpanFile(d.span) ?? a.file;
           parts.push(`${a.areaName}:${d.kind}:${getDeclName(d) ?? ''}:${dFile}:${d.span.start.offset}:${d.span.end.offset}`);
         }
       }
-      if (areaHasPubCallable) {
+      if (areaHasPub && (isPython || config.codegen.ts_app === undefined)) {
         for (const d of a.spec.decls) parts.push(formatDeclWithoutComments(d));
       }
     }

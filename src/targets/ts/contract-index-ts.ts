@@ -90,8 +90,9 @@ export function buildTsGeneratedContractIndex(
     return created;
   };
 
+  const fallbackOutDir = toPosixPath(config.project.gen_dir);
   if (tsAppCfg.runtime !== 'inline') {
-    const { catalog, splitSet } = resolveTsAppCatalog(program, config.codec, tsAppCfg, '');
+    const { catalog, splitSet } = resolveTsAppCatalog(program, config.codec, tsAppCfg, fallbackOutDir);
     if (splitSet.has('types')) {
       for (const entry of catalog.values()) {
         if (!entry.hasTypesFile) continue;
@@ -119,7 +120,7 @@ export function buildTsGeneratedContractIndex(
       }
     }
   } else {
-    const defaultDir = tsAppCfg.out_dir ?? '';
+    const defaultDir = tsAppCfg.out_dir ?? fallbackOutDir;
     const suffix = tsAppCfg.file_suffix ?? DEFAULT_TS_APP_FILE_SUFFIX;
     for (const area of resolveInlineEmittedAreas(program, tsAppCfg)) {
       const surface = resolveInlineAreaSurface(area, program, config.codec, tsAppCfg);
