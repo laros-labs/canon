@@ -1,25 +1,19 @@
 import { dirname } from 'node:path';
 import * as fc from 'fast-check';
 import { AdapterDiagnosticError, HandleTable } from '../../core/adapter.ts';
-import {
-  buildFullPoolTemplateState,
-  executeVerifiedAdapterStep,
-  findMultiCreateAction,
-  resolveActionCallForState,
-  resolveQueryCallForState,
-  type ActionCallLike,
-  type OracleStateLike,
-  type QueryCallLike,
-} from '../../core/adapter-step.ts';
+import { buildFullPoolTemplateState, executeVerifiedAdapterStep, findMultiCreateAction, resolveActionCallForState, resolveQueryCallForState, type ActionCallLike, type OracleStateLike, type QueryCallLike } from '../../core/adapter-step.ts';
+import { resolveEffectiveFcRuns } from '../../core/config.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
 import { fileForSpan } from '../../core/env.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
+import type { LawCoverageObservation } from '../../core/law-coverage.ts';
 import type { CanonicalTrace, CanonicalTraceStep } from '../../core/runtime/witness-replay.ts';
 import { buildFailureCanonicalTrace, formatWitnessReplayHint, makeActionTraceStep, makeQueryTraceStep, serializeOracleValueForTrace } from '../../core/runtime/witness-trace.ts';
 import { compareCodePoints } from '../../core/tokens.ts';
 import type { AreaRunnerContext, LoadedBoundAdapter, SuiteRunSummary } from './runner-types.ts';
 import { buildAdaptiveCandidateBatchArb, collectAreaExampleSeeds, pickFirstEnabledCall } from './example-seeds.ts';
-import { resolveEffectiveSeed, writeFailureWitnessFile } from './runner-utils.ts';
+import { createAdapterProgressReporter } from './progress.ts';
+import { buildConditionalLawW406Diagnostic, resolveEffectiveSeed, writeFailureWitnessFile } from './runner-utils.ts';
 
 interface ModelState {
   state: OracleStateLike;
@@ -65,12 +59,19 @@ export async function runAdapterModelTests(
   }
 
   const adapterCfg = config.verification.adapters[adapter.name] ?? config.verification.adapters[specName];
-  const numRuns = cliRuns ?? adapterCfg?.fc_runs ?? config.verification.fc_runs;
+  const numRuns = resolveEffectiveFcRuns({ cliRuns, verification: config.verification, areaName: area.areaName, adapterNames: [adapter.name, specName] });
   const seed = resolveEffectiveSeed(ctx.cliSeed, adapterCfg?.fc_seed, config.verification.fc_seed);
   const maxSteps = adapterCfg?.fc_max_steps ?? config.verification.fc_max_steps;
   const allowEnv = adapter.supportsEnvActions === true;
+  const progress = createAdapterProgressReporter({
+    enabled: ctx.progress === true,
+    areaName: area.areaName,
+    adapterName: adapter.name,
+    totalRuns: numRuns,
+  });
 
   const hits: Record<string, number> = {};
+  const cov: Record<string, LawCoverageObservation> = {};
   const irArea = getOrLowerArea(area, program);
   const hasRunnableActions = irArea.actions.some(
     (a) => allowEnv || !(oracle.ACTION_META[a.name]?.isEnv ?? false),
@@ -124,6 +125,8 @@ export async function runAdapterModelTests(
       await fc.assert(
         fc.asyncProperty(readOnlyArb, async ([world, qCalls]) => {
           testsRun++;
+          const runIdx = testsRun;
+          progress.onRunStart();
           const handles = new HandleTable();
           let driver: unknown;
           let active = false;
@@ -133,7 +136,7 @@ export async function runAdapterModelTests(
             active = true;
             handles.finalizeInit(world);
             const mem0 = oracle.initLawMemory(world);
-            const initFail = oracle.checkInitialLaws(world, mem0, { hits, adapter: adapter.name });
+            const initFail = oracle.checkInitialLaws(world, mem0, { hits, cov, adapter: adapter.name });
             if (initFail !== null) {
               throw new AdapterDiagnosticError(
                 'E506',
@@ -144,7 +147,9 @@ export async function runAdapterModelTests(
             for (const qCand of qCalls) {
               await runLiveQueryProbe(driver, world, handles, qCand, 'Read-only query probe', (s) => { pendingQueryStep = s; });
             }
+            progress.onRunOk(runIdx);
           } catch (err) {
+            progress.onRunFail(runIdx);
             if (err instanceof AdapterDiagnosticError) {
               lastDiagnostic = err;
               lastFailureTrace = buildFailureCanonicalTrace({
@@ -187,6 +192,7 @@ export async function runAdapterModelTests(
         const nextMem = oracle.advanceLawMemory(m.mem, stepRes.nextState);
         const fail = oracle.checkStepLaws(m.state, effCall, stepRes.nextState, stepRes.outcome, nextMem, {
           hits,
+          cov,
           adapter: adapter.name,
         });
         if (fail !== null) {
@@ -286,6 +292,8 @@ export async function runAdapterModelTests(
       await fc.assert(
         fc.asyncProperty(scenarioArb, async ([world, cmds, prefixCalls]) => {
           testsRun++;
+          const runIdx = testsRun;
+          progress.onRunStart();
           const activeRef: { driver: unknown; active: boolean; model?: ModelState } = { driver: undefined, active: false };
           try {
             const prefixCmds: fc.AsyncCommand<ModelState, RealState>[] = (prefixCalls ?? []).map((rawCall) => ({
@@ -304,7 +312,7 @@ export async function runAdapterModelTests(
               activeRef.active = true;
               handles.finalizeInit(world);
               const mem0 = oracle.initLawMemory(world);
-              const initFail = oracle.checkInitialLaws(world, mem0, { hits, adapter: adapter.name });
+              const initFail = oracle.checkInitialLaws(world, mem0, { hits, cov, adapter: adapter.name });
               if (initFail !== null) {
                 throw new AdapterDiagnosticError(
                   'E506',
@@ -316,7 +324,9 @@ export async function runAdapterModelTests(
               activeRef.model = model;
               return { model, real: { driver } };
             }, allCmds);
+            progress.onRunOk(runIdx);
           } catch (err) {
+            progress.onRunFail(runIdx);
             if (err instanceof AdapterDiagnosticError) {
               lastDiagnostic = err;
               const m = activeRef.model;
@@ -349,25 +359,16 @@ export async function runAdapterModelTests(
       let hint = diagErr.hint;
       if (lastFailureTrace !== null) {
         const relWitness = writeFailureWitnessFile({
-          outGenDir: ctx.outGenDir ?? dirname(ctx.oraclePath),
-          workspaceRoot: ctx.workspaceRoot,
-          areaName: area.areaName,
-          adapterName: adapter.name,
-          trace: lastFailureTrace,
+          outGenDir: ctx.outGenDir ?? dirname(ctx.oraclePath), workspaceRoot: ctx.workspaceRoot,
+          areaName: area.areaName, adapterName: adapter.name, trace: lastFailureTrace,
         });
         if (relWitness !== null) hint = formatWitnessReplayHint(hint, relWitness, area.areaName, adapter.name);
       }
-      diags.push(
-        makeDiagnostic(diagErr.code, fileForSpan(area, diagSpan), diagSpan, diagErr.message, {
-          area: area.areaName,
-          ...(hint !== undefined ? { hint } : {}),
-        }),
-      );
+      diags.push(makeDiagnostic(diagErr.code, fileForSpan(area, diagSpan), diagSpan, diagErr.message, { area: area.areaName, ...(hint !== undefined ? { hint } : {}) }));
     } else if (lastCrash !== null) {
       crashes.push(`Adapter "${adapter.name}" crashed: ${lastCrash}`);
     } else {
-      const msg = err instanceof Error ? err.message : String(err);
-      crashes.push(`Adapter "${adapter.name}" failed: ${msg}`);
+      crashes.push(`Adapter "${adapter.name}" failed: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
@@ -376,19 +377,11 @@ export async function runAdapterModelTests(
       if (condLaw.mode !== 'reachable') continue;
       if (condLaw.adapters.length > 0 && !condLaw.adapters.includes(adapter.name)) continue;
       if ((hits[condLaw.name] ?? 0) === 0) {
-        const lawAst = area.spec.decls.find(
-          (d) => d.kind === 'LawDecl' && d.name.name === condLaw.name,
-        );
-        const lawSpan = lawAst?.span ?? area.header.span;
-        diags.push(
-          makeDiagnostic(
-            'W406',
-            fileForSpan(area, lawSpan),
-            lawSpan,
-            `Conditional law "${condLaw.name}" had 0 antecedent hits during ${numRuns} runs on adapter "${adapter.name}" (vacuous check).`,
-            { area: area.areaName, severity: 'warning' },
-          ),
-        );
+        const wDiag = buildConditionalLawW406Diagnostic({
+          area, program, workspaceRoot: ctx.workspaceRoot, lawName: condLaw.name,
+          runs: numRuns, obs: cov[condLaw.name], adapterName: adapter.name,
+        });
+        if (wDiag !== null) diags.push(wDiag);
       }
     }
   }

@@ -56,7 +56,7 @@ export function checkExampleDecl(
       }
       if (g.fields !== undefined) {
         if (t.kind === 'entity') {
-          checkCreateExprType(g.typeRef, g.fields, g.span, ctx, { allowReadsForeign: true });
+          checkCreateExprType(g.typeRef, g.fields, g.span, ctx, { allowReadsForeign: true, requireExplicit: true });
         } else if (t.kind === 'record' || t.kind === 'atom') {
           checkRecordFields(g.fields, t.fields, rawT, g.span, ctx);
         } else if (t.kind !== 'error') {

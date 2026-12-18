@@ -1,18 +1,12 @@
 import { resolve } from 'node:path';
 import {
   analyzeCanonSpecHygiene,
-  CanonConfigError,
   checkProgram,
   collectCitedDecisions,
   formatDiagnosticsJson,
-  hasConfiguredBoundaries,
   parse,
-  resolveWorkspaceTargets,
-  type CanonConfig,
-  type CanonTargetPlugin,
   type CheckedFileInput,
   type Diagnostic,
-  type ProgramEnv,
 } from '../core/index.ts';
 import {
   cliExitCodeNumber,
@@ -24,162 +18,35 @@ import {
   resolveExplicitDiskPath,
   subcommandUsage,
 } from './args.ts';
+import { loadCheckCache, saveCheckCache } from './check-cache.ts';
 import {
-  computeTargetBoundariesCacheKey, computeTargetHygieneCacheKey,
-  loadCheckCache, runCachedTargetStep, saveCheckCache, type CheckCacheStore,
-} from './check-cache.ts';
+  hasTargetBindingsOrOwnership,
+  loadTargetPlugin,
+  needsTargetBoundaryCheck,
+  needsTargetHygieneCheck,
+  runTargetAnalysisChecks,
+  shouldRunTargetAnalysis,
+} from './check-targets.ts';
 import {
   formatCheckProfileReport, handleCheckRatchet,
   resolveCheckJobCount, runParallelAreaRuntimeChecks,
 } from './check-parallel.ts';
 import { runGovernanceVerify } from './governance.ts';
 import { diagnosticSummary } from '../core/canon_core.rules.canon.ts';
-import { checkExitCode, governanceVerifierCalled, needsSourceDiscovery, shouldRunTargetAnalysis as shouldRunTargetAnalysisRule } from './canon_cli.rules.canon.ts';
+import { checkCodegenCustomEmitterVerdict, checkCodegenFreshnessVerdict, checkExitCode, governanceVerifierCalled } from './canon_cli.rules.canon.ts';
+import { checkWorkspaceCodegenFreshness, splitCheckAndCodegenTargets } from './codegen-check.ts';
 import { parseTargetListFlag } from './target-select.ts';
 import { expandExplicitSpecsWithWorkspaceDeps, type ParsedSpecEntry } from './test-selection.ts';
-import {
-  collectWorkspaceTargetFiles, discoverCanonFiles, isPythonTargetId, resolveCliWorkspaceConfig,
-} from './workspace.ts';
+import { discoverCanonFiles, resolveCliWorkspaceConfig } from './workspace.ts';
 
-export function hasTargetBindingsOrOwnership(program: ProgramEnv): boolean {
-  return program.areaOrder.some((a) =>
-    a.header.clauses.some(
-      (c) =>
-        c.kind === 'owns_code' ||
-        c.kind === 'owns_enum' ||
-        c.kind === 'binds_schema' ||
-        c.kind === 'binds_fn' ||
-        c.kind === 'binds_adapter',
-    ),
-  );
-}
-
-export function shouldRunTargetAnalysis(hasConfigFile: boolean, program: ProgramEnv): boolean {
-  return shouldRunTargetAnalysisRule(hasConfigFile, hasTargetBindingsOrOwnership(program));
-}
-
-export function needsTargetBoundaryCheck(program: ProgramEnv, config: CanonConfig): boolean {
-  return (
-    hasTargetBindingsOrOwnership(program) ||
-    Object.keys(config.code_areas).length > 0 ||
-    hasConfiguredBoundaries(config.boundaries)
-  );
-}
-
-export function needsTargetHygieneCheck(config: CanonConfig): boolean {
-  const { max_code_lines, max_test_lines, max_adapter_lines, min_clone_nodes } = config.hygiene;
-  const unusedPub = config.codegen.ts_app?.unused_pub;
-  return (
-    max_code_lines !== undefined || max_test_lines !== undefined ||
-    max_adapter_lines !== undefined || min_clone_nodes !== undefined ||
-    unusedPub === 'warn' || unusedPub === 'error'
-  );
-}
-
-export async function runTargetAnalysisChecks(params: {
-  readonly hasConfigFile: boolean;
-  readonly program: ProgramEnv;
-  readonly config: CanonConfig;
-  readonly workspaceRoot: string;
-  readonly contents?: Map<string, string>;
-  readonly targets?: readonly string[];
-  readonly cache?: CheckCacheStore;
-}): Promise<
-  | { readonly ok: true; readonly diagnostics: readonly Diagnostic[]; readonly cacheHits?: number; readonly cacheTotal?: number }
-  | { readonly ok: false; readonly error: string }
-> {
-  const { hasConfigFile, program, config, workspaceRoot, contents, targets, cache } = params;
-  if (!shouldRunTargetAnalysis(hasConfigFile, program)) {
-    return { ok: true, diagnostics: [] };
-  }
-  const activeTargets = resolveWorkspaceTargets(config, targets);
-  const runBoundaries = needsTargetBoundaryCheck(program, config);
-  const runHygiene = needsTargetHygieneCheck(config);
-  const diagnostics: Diagnostic[] = [];
-  const targetStats = { hits: 0, total: 0 };
-
-  for (const targetId of activeTargets) {
-    const loaded = await loadTargetPlugin(targetId, config);
-    if (!loaded.ok) {
-      return { ok: false, error: loaded.error };
-    }
-    if (!needsSourceDiscovery(hasTargetBindingsOrOwnership(program), runBoundaries, runHygiene)) continue;
-
-    const plugin = loaded.plugin;
-    const targetFilesFound = collectWorkspaceTargetFiles(workspaceRoot, config.project.gen_dir, targetId);
-    if (contents !== undefined) {
-      for (const f of targetFilesFound) {
-        if (!contents.has(f.path)) contents.set(f.path, f.content);
-      }
-    }
-    const ctx = { program, config, workspaceRoot, files: targetFilesFound };
-    try {
-      if (runBoundaries && plugin.analyzeBoundaries !== undefined) {
-        const bKey = computeTargetBoundariesCacheKey(targetId, config, workspaceRoot, targetFilesFound, program);
-        diagnostics.push(...runCachedTargetStep(cache, 'targetBoundaries', bKey, () => plugin.analyzeBoundaries!(ctx), targetStats));
-      }
-      if (runHygiene && plugin.analyzeHygiene !== undefined) {
-        const hKey = computeTargetHygieneCacheKey(targetId, config, targetFilesFound, program, workspaceRoot);
-        diagnostics.push(...runCachedTargetStep(cache, 'targetHygiene', hKey, () => plugin.analyzeHygiene!(ctx), targetStats));
-      }
-    } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : String(err) };
-    }
-  }
-  return { ok: true, diagnostics, cacheHits: targetStats.hits, cacheTotal: targetStats.total };
-}
-
-export async function loadTargetPlugin(
-  targetId: string,
-  config?: CanonConfig,
-): Promise<{ readonly ok: true; readonly plugin: CanonTargetPlugin } | { readonly ok: false; readonly error: string }> {
-  const normId = targetId.trim().toLowerCase();
-  let plugin: CanonTargetPlugin;
-  try {
-    if (isPythonTargetId(normId)) {
-      const mod = await import('../targets/python/plugin.ts');
-      plugin = mod.pythonTargetPlugin;
-    } else if (normId === 'typescript' || normId === 'ts' || normId === 'ts-oracle') {
-      const mod = await import('../targets/ts/plugin.ts');
-      plugin = mod.createDefaultTargetRegistry().get(normId) ?? mod.tsTargetPlugin;
-    } else {
-      return {
-        ok: false,
-        error: `Unknown target plugin "${targetId}". Available target(s): typescript, python`,
-      };
-    }
-    if (config !== undefined && plugin.validateConfig !== undefined) {
-      plugin.validateConfig(config);
-    }
-  } catch (err) {
-    if (err instanceof CanonConfigError) {
-      return { ok: false, error: err.message };
-    }
-    const msg = err instanceof Error ? err.message : String(err);
-    const code = (err as { code?: unknown })?.code;
-    if (msg.includes('typescript')) {
-      return {
-        ok: false,
-        error:
-          'Target analysis requires "typescript" to be installed (bun add -d typescript or npm install -D typescript).',
-      };
-    }
-    if (code === 'ERR_MODULE_NOT_FOUND') {
-      const missingMatch = /Cannot find package ['"]([^'"]+)['"]/.exec(msg);
-      const pkg = missingMatch?.[1];
-      return {
-        ok: false,
-        error:
-          pkg !== undefined
-            ? `Failed to load target plugin: missing package "${pkg}" (${msg}).`
-            : `Failed to load target plugin: ${msg}`,
-      };
-    }
-    return { ok: false, error: `Failed to load target plugin: ${msg}` };
-  }
-
-  return { ok: true, plugin };
-}
+export {
+  hasTargetBindingsOrOwnership,
+  loadTargetPlugin,
+  needsTargetBoundaryCheck,
+  needsTargetHygieneCheck,
+  runTargetAnalysisChecks,
+  shouldRunTargetAnalysis,
+};
 
 export function finalizeCheckOutput(
   targetFiles: readonly string[],
@@ -221,6 +88,7 @@ export async function runCheck(args: readonly string[]): Promise<number> {
   const parsed = parseCliWithNodeUtil('check', cfgRes.restArgs, {
     json: { type: 'boolean' },
     draft: { type: 'boolean' },
+    codegen: { type: 'boolean' },
     jobs: { type: 'string' },
     profile: { type: 'boolean' },
     'no-cache': { type: 'boolean' },
@@ -235,17 +103,16 @@ export async function runCheck(args: readonly string[]): Promise<number> {
     console.error(formatCliUsageError('check', '"--jobs" requires a positive integer'));
     return 2;
   }
+  const codegenFlag = parsed.values.codegen === true;
   const profile = parsed.values.profile === true || process.env.CANON_PROFILE === '1';
   const noCache = parsed.values['no-cache'] === true || process.env.CANON_NO_CACHE === '1';
   const tTotalStart = profile ? Date.now() : 0;
   const cliTargets = parseTargetListFlag(parsed.values.target, 'check');
   if (cliTargets === null) return 2;
-  for (const t of cliTargets) {
-    const clean = t.trim().toLowerCase();
-    if (!isPythonTargetId(clean) && clean !== 'typescript' && clean !== 'ts' && clean !== 'ts-oracle') {
-      console.error(`canon check: Unknown target plugin "${t}". Available target(s): typescript, python`);
-      return 2;
-    }
+  const targetSplit = splitCheckAndCodegenTargets(cliTargets, codegenFlag);
+  if (!targetSplit.ok) {
+    console.error(targetSplit.error);
+    return 2;
   }
 
   const usedExplicitFiles = parsed.positionals.length > 0;
@@ -325,17 +192,13 @@ export async function runCheck(args: readonly string[]): Promise<number> {
     runParallelAreaRuntimeChecks({
       program: staticRes.program, parsedSpecs, contents, staticDiags: staticRes.diagnostics,
       draft, strictImportsOnly, jobs, collectTimings: profile, cache: checkCache,
-    }).then((r) => {
-      if (profile) runtimeWallMs = Date.now() - tParallelStart;
-      return r;
-    }),
-    runTargetAnalysisChecks({
-      hasConfigFile: cfgRes.hasConfigFile, program: staticRes.program, config: cfgRes.config,
-      workspaceRoot, contents, targets: cliTargets, cache: checkCache,
-    }).then((r) => {
-      if (profile) targetWallMs = Date.now() - tParallelStart;
-      return r;
-    }),
+    }).then((r) => { if (profile) runtimeWallMs = Date.now() - tParallelStart; return r; }),
+    targetSplit.skipTargetAnalysis
+      ? Promise.resolve({ ok: true as const, diagnostics: [] as readonly Diagnostic[], cacheHits: 0, cacheTotal: 0 })
+      : runTargetAnalysisChecks({
+          hasConfigFile: cfgRes.hasConfigFile, program: staticRes.program, config: cfgRes.config,
+          workspaceRoot, contents, targets: targetSplit.analyzerTargets, cache: checkCache,
+        }).then((r) => { if (profile) targetWallMs = Date.now() - tParallelStart; return r; }),
   ]);
   if (checkCache !== undefined) saveCheckCache(workspaceRoot, checkCache);
   for (const d of [...staticRes.diagnostics, ...runtimeRes.diagnostics]) {
@@ -348,11 +211,19 @@ export async function runCheck(args: readonly string[]): Promise<number> {
   allDiags.push(...analyzeCanonSpecHygiene(staticRes.program, cfgRes.config, contents));
   const hygieneMs = profile ? Date.now() - tHygieneStart : 0;
 
-  if (!targetRes.ok) {
-    console.error(`canon check: ${targetRes.error}`);
-    return 2;
-  }
+  if (!targetRes.ok) { console.error(`canon check: ${targetRes.error}`); return 2; }
   allDiags.push(...targetRes.diagnostics);
+  const codegenDiags =
+    codegenFlag && !allDiags.some((d) => d.severity === 'error')
+      ? await checkWorkspaceCodegenFreshness({
+          workspaceRoot, cwd, hasConfigFile: cfgRes.hasConfigFile, config: cfgRes.config,
+          program: staticRes.program, cliTargets, usedExplicitFiles,
+        })
+      : [];
+  const codegenErrs = codegenDiags.filter((d) => d.severity === 'error');
+  const codegenWarns = codegenDiags.filter((d) => d.severity === 'warning');
+  if (checkCodegenFreshnessVerdict(codegenFlag, codegenErrs.length > 0) === 'codegen_stale_e523') { allDiags.push(...codegenErrs); }
+  if (checkCodegenCustomEmitterVerdict(codegenFlag, codegenWarns.length > 0) === 'custom_emitter_warn_w524') { allDiags.push(...codegenWarns); }
 
   let govFailed = false;
   if (governanceVerifierCalled(cfgRes.config.governance.enabled, cfgRes.config.governance.verify_cmd !== undefined, false, false)) {

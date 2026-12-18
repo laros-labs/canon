@@ -12,6 +12,7 @@ import {
   type OracleStateLike,
   type StepResultLike,
 } from '../../core/adapter-step.ts';
+import { resolveEffectiveFcRuns } from '../../core/config.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
 import { remapBranchOutcome } from './concurrency-remap.ts';
 import type { AreaRunnerContext, LoadedBoundAdapter, SuiteRunSummary } from './runner-types.ts';
@@ -290,7 +291,13 @@ export async function runConcurrencyTests(
   }
 
   const adapterCfg = resolveAdapterCfg(config.verification.adapters, bound);
-  const schedulerRuns = ctx.cliRuns ?? adapterCfg?.fc_runs ?? Math.min(config.verification.fc_runs, 25);
+  const schedulerRuns = resolveEffectiveFcRuns({
+    cliRuns: ctx.cliRuns,
+    verification: config.verification,
+    areaName: area.areaName,
+    adapterNames: [bound.adapter.name, bound.specName],
+    capDefault: 25,
+  });
   const seed = resolveEffectiveSeed(ctx.cliSeed, adapterCfg?.fc_seed, config.verification.fc_seed);
   const trialSeed = (seed + 59) | 0;
   const unscheduledTrials = adapterCfg?.concurrency_trials ?? 1;

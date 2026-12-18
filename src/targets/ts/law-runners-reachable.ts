@@ -8,10 +8,11 @@ import {
 import { fileForSpan } from '../../core/env.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
+import type { LawCoverageObservation } from '../../core/law-coverage.ts';
 import { compareCodePoints } from '../../core/tokens.ts';
 import type { AreaRunnerContext } from './runner-types.ts';
 import { collectAreaExampleSeeds } from './example-seeds.ts';
-import { resolveEffectiveSeed, safeSample } from './runner-utils.ts';
+import { buildConditionalLawW406Diagnostic, resolveEffectiveSeed, safeSample } from './runner-utils.ts';
 
 function isHoleError(err: unknown): boolean {
   return err instanceof Error && err.message.startsWith('Unresolved question hole ?');
@@ -31,13 +32,14 @@ function findLawSpan(ctx: AreaRunnerContext, lawName: string) {
 export function runUnboundReachableOracleLaws(params: {
   readonly ctx: AreaRunnerContext;
   readonly hits: Record<string, number>;
+  readonly cov?: Record<string, LawCoverageObservation>;
   readonly numRuns: number;
   readonly seed?: number;
   readonly diagnostics: Diagnostic[];
   readonly crashes: string[];
   readonly addTestRun: () => void;
 }): void {
-  const { ctx, hits, numRuns, seed, diagnostics, crashes, addTestRun } = params;
+  const { ctx, hits, cov, numRuns, seed, diagnostics, crashes, addTestRun } = params;
   const { area, program, config, oracle } = ctx;
   const irArea = getOrLowerArea(area, program);
   const reachableLaws = irArea.laws.filter((l) => l.mode === 'reachable' && l.adapters.length === 0);
@@ -58,7 +60,7 @@ export function runUnboundReachableOracleLaws(params: {
     let mem = oracle.initLawMemory(cur);
 
     try {
-      const initFail = oracle.checkInitialLaws(cur, mem, { hits });
+      const initFail = oracle.checkInitialLaws(cur, mem, { hits, ...(cov !== undefined ? { cov } : {}) });
       if (initFail !== null) {
         const failSpan = findLawSpan(ctx, initFail.law);
         diagnostics.push(
@@ -139,7 +141,7 @@ export function runUnboundReachableOracleLaws(params: {
         trace.push(stepLabel);
         const nextMem = oracle.advanceLawMemory(mem, stepRes.nextState);
         try {
-          const stepFail = oracle.checkStepLaws(cur, effCall, stepRes.nextState, stepRes.outcome, nextMem, { hits });
+          const stepFail = oracle.checkStepLaws(cur, effCall, stepRes.nextState, stepRes.outcome, nextMem, { hits, ...(cov !== undefined ? { cov } : {}) });
           if (stepFail !== null) {
             const failSpan = findLawSpan(ctx, stepFail.law);
             diagnostics.push(
@@ -187,16 +189,15 @@ export function runUnboundReachableOracleLaws(params: {
     for (const condLaw of oracle.CONDITIONAL_LAWS ?? []) {
       if (condLaw.mode !== 'reachable' || condLaw.adapters.length > 0) continue;
       if ((hits[condLaw.name] ?? 0) === 0) {
-        const condSpan = findLawSpan(ctx, condLaw.name);
-        diagnostics.push(
-          makeDiagnostic(
-            'W406',
-            fileForSpan(area, condSpan),
-            condSpan,
-            `Conditional law "${condLaw.name}" was vacuously true across ${worlds.length} oracle fuzz run(s) (0 antecedent hits).`,
-            { area: area.areaName, severity: 'warning' },
-          ),
-        );
+        const wDiag = buildConditionalLawW406Diagnostic({
+          area,
+          program,
+          workspaceRoot: ctx.workspaceRoot,
+          lawName: condLaw.name,
+          runs: worlds.length,
+          ...(cov?.[condLaw.name] !== undefined ? { obs: cov[condLaw.name] } : {}),
+        });
+        if (wDiag !== null) diagnostics.push(wDiag);
       }
     }
   }

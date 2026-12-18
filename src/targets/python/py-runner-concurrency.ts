@@ -200,9 +200,11 @@ def _run_adapter_concurrency_tests(om, ad_cfg: dict, payload: dict, diags: list)
         return 0
 
     ov = (ver.get("adapters") or {}).get(ad.name) or (ver.get("adapters") or {}).get(ad_cfg["name"]) or {}
+    area_ov = (ver.get("areas") or {}).get(area) or {}
     cli_runs = ver.get("cli_runs")
     cli_seed = ver.get("cli_seed")
-    scheduler_runs = int(cli_runs if cli_runs is not None else ov.get("fc_runs", min(int(ver["fc_runs"]), 25)))
+    default_conc = int(area_ov["fc_runs"]) if "fc_runs" in area_ov else min(int(ver["fc_runs"]), 25)
+    scheduler_runs = int(cli_runs) if cli_runs is not None else int(ov.get("fc_runs", default_conc))
     seed = int(cli_seed if cli_seed is not None else ov.get("fc_seed", ver["fc_seed"]))
     trial_seed = seed + 59
     unscheduled_trials = int(ov.get("concurrency_trials", 1))

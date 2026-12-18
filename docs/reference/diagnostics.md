@@ -109,6 +109,13 @@ Use the exit status to distinguish failed checks from CLI errors. See [CLI and M
 | `W515` | Duplicate or near-duplicate AST skeleton (source, spec, or bound adapter; error on `--ratchet` regression) |
 | `E516` | Circular import cycle (`[boundaries] no_cycles = true`) |
 | `E517` | Non-barrel cross-area import (`[boundaries] barrel`) |
+| `W518` / `E518` | Unused `pub` rule, grid, or row action with zero callers under `caller_roots` |
+| `E519` | Unowned source file under `[boundaries] require_owned` |
+| `E520` | Disallowed file extension under `[boundaries] require_extensions` |
+| `E521` | Test file or framework import outside `[hygiene].test_patterns` |
+| `E522` | Forbidden import under `[boundaries] forbid_imports` |
+| `E523` | Missing, stale, or invalid generated codegen artifact or `canon.lock.json` (`canon check --codegen`) |
+| `W524` | Custom `--emitter` target in `canon.lock.json` skipped by built-in `canon check --codegen` |
 
 ## Governance and tasks
 

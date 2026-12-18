@@ -5,6 +5,7 @@ export type StringAlphabet = 'ascii_printable' | 'utf8' | 'digits' | 'hex';
 export type SemEntityField = {
   readonly mutability: 'static' | 'var';
   readonly type: SemType;
+  readonly defaultValue?: Expr;
 };
 
 export type LatticeSemType = Extract<SemType, { kind: 'lattice' }>;

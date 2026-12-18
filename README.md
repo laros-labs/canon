@@ -151,15 +151,9 @@ Start with **one** module where bugs are expensive or where coding agents keep r
 
 ---
 
-## Roadmap & Status
+## Project status
 
-Canon is `0.8` and **self-hosting**—Canon specs verify Canon’s own compiler, CLI, and test engine.
-
-Currently in progress:
-* First-class `@decisions` governance workflows
-* Editor tooling & Language Server Protocol (LSP)
-* Deterministic `.canon` → English prose documentation compiler (zero LLM required)
-* Optional Z3 (SMT) and Alloy verification backends for complex state spaces
+Canon is self-hosting. Its own specifications verify the compiler, CLI and test engine.
 
 Built by **[Laros Systems](https://laros.systems)** under one premise: *Don't give all the work to AI.*  
 Issues, pain points, and PRs welcome.

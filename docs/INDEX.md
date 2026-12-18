@@ -48,4 +48,3 @@ Try a decision grid in the [Browser Playground](https://laros.systems/canon/#pla
 
 - [Canon Reference](./SPECIFICATION.md) — language syntax, refinements, decision grids, state machines, diagnostics, wire codecs, CLI, and task contracts.
 - [Canon Architecture](./ARCHITECTURE.md) — target-independent core, built-in TypeScript and Python plugins, and the pluggable `CanonEmitter` contract.
-- [Canon Roadmap](./ROADMAP.md) — shipped 0.8 releases and planned milestones.

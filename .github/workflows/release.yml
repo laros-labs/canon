@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:
@@ -18,6 +18,8 @@ jobs:
       contents: read
     outputs:
       should_release: ${{ steps.plan.outputs.should_release }}
+      should_publish_npm: ${{ steps.plan.outputs.should_publish_npm }}
+      should_publish_gh: ${{ steps.plan.outputs.should_publish_gh }}
       version: ${{ steps.plan.outputs.version }}
       tag: ${{ steps.plan.outputs.tag }}
       release_sha: ${{ steps.plan.outputs.release_sha }}
@@ -55,9 +57,11 @@ jobs:
             exit 1
           fi
 
-          GH_PUBLISHED=false
-          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
-            GH_PUBLISHED=true
+          GH_COMPLETE=false
+          if ASSET_COUNT=$(gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets | length' 2>/dev/null); then
+            if [ "${ASSET_COUNT:-0}" -ge 8 ]; then
+              GH_COMPLETE=true
+            fi
           fi
 
           NPM_PUBLISHED=false
@@ -65,10 +69,18 @@ jobs:
             NPM_PUBLISHED=true
           fi
 
+          SHOULD_PUBLISH_NPM=false
+          if [[ "${NPM_PUBLISHED}" == "false" ]]; then
+            SHOULD_PUBLISH_NPM=true
+          fi
+
+          SHOULD_PUBLISH_GH=false
+          if [[ "${GH_COMPLETE}" == "false" ]] || [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            SHOULD_PUBLISH_GH=true
+          fi
+
           SHOULD_RELEASE=false
-          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]] || [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            SHOULD_RELEASE=true
-          elif [[ "${GH_PUBLISHED}" == "false" ]] || [[ "${NPM_PUBLISHED}" == "false" ]]; then
+          if [[ "${SHOULD_PUBLISH_NPM}" == "true" ]] || [[ "${SHOULD_PUBLISH_GH}" == "true" ]]; then
             SHOULD_RELEASE=true
           fi
 
@@ -81,7 +93,9 @@ jobs:
           fi
 
           echo "should_release=${SHOULD_RELEASE}" >> "$GITHUB_OUTPUT"
-          echo "Release plan for ${TAG} @ ${HEAD_SHA}: gh=${GH_PUBLISHED}, npm=${NPM_PUBLISHED}, should_release=${SHOULD_RELEASE}, prerelease=${IS_PRERELEASE}, npm_tag=${NPM_TAG}"
+          echo "should_publish_npm=${SHOULD_PUBLISH_NPM}" >> "$GITHUB_OUTPUT"
+          echo "should_publish_gh=${SHOULD_PUBLISH_GH}" >> "$GITHUB_OUTPUT"
+          echo "Release plan for ${TAG} @ ${HEAD_SHA}: gh_complete=${GH_COMPLETE}, npm=${NPM_PUBLISHED}, should_publish_gh=${SHOULD_PUBLISH_GH}, should_publish_npm=${SHOULD_PUBLISH_NPM}, prerelease=${IS_PRERELEASE}, npm_tag=${NPM_TAG}"
 
   verify:
     needs: prepare
@@ -146,7 +160,7 @@ jobs:
 
   binaries:
     needs: [prepare, tag]
-    if: needs.prepare.outputs.should_release == 'true'
+    if: needs.prepare.outputs.should_publish_gh == 'true'
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -214,7 +228,7 @@ jobs:
 
   github-release:
     needs: [prepare, tag, binaries]
-    if: needs.prepare.outputs.should_release == 'true'
+    if: needs.prepare.outputs.should_publish_gh == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -250,7 +264,7 @@ jobs:
 
   npm-publish:
     needs: [prepare, tag]
-    if: needs.prepare.outputs.should_release == 'true'
+    if: needs.prepare.outputs.should_publish_npm == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read

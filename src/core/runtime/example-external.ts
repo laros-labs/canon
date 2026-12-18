@@ -5,8 +5,8 @@ import { evalIrExpr } from '../eval/ir-exec.ts';
 import type { CanonValue, StateReaderHooks } from '../eval/values.ts';
 import { getOrLowerArea } from '../ir/lower.ts';
 import { lowerExpr } from '../ir/lower-expr.ts';
-import type { IrArea, IrExample, IrExpr, IrOutcome } from '../ir/types.ts';
-import { visitIrExpr, visitIrOutcome } from '../ir/visit.ts';
+import type { IrArea, IrExample, IrExpr } from '../ir/types.ts';
+import { irExprHasDependency } from '../ir/dependencies.ts';
 import { clauseMatchesTarget } from '../target.ts';
 import { forEachSemType, unwrapType, type SemType } from '../types.ts';
 import { cloneRuntimeState, createRuntimeInitialState, evalIrCreateExpr } from './state.ts';
@@ -279,48 +279,9 @@ export function irExprUsesExternalBindsFn(
   visited: Set<string> = new Set(),
   targetKeys?: ReadonlySet<string>,
 ): boolean {
-  let found = false;
-  const visitNode = (node: IrExpr, areaIr: IrArea): boolean | void => {
-    if (found) return false;
-    if (node.kind !== 'call') return;
-    if (node.target.kind === 'binds_fn') {
-      const targetArea = node.target.area ?? areaIr.areaName;
-      if (targetKeys === undefined || targetKeys.has(`${targetArea}::${node.target.name}`)) {
-        found = true;
-        return false;
-      }
-    }
-    if (node.target.kind === 'rule' || node.target.kind === 'grid') {
-      const owner = node.target.area !== undefined ? program.areas.get(node.target.area) : undefined;
-      const ownerIr = owner !== undefined ? getOrLowerArea(owner, program) : areaIr;
-      const key = `${ownerIr.areaName}::${node.target.name}`;
-      if (!visited.has(key)) {
-        visited.add(key);
-        const rule = ownerIr.rulesByName.get(node.target.name);
-        if (rule !== undefined) {
-          if (rule.body.kind === 'expr') {
-            checkExpr(rule.body.expr, ownerIr);
-          } else {
-            for (const sk of rule.body.skips) checkExpr(sk.condition, ownerIr);
-            for (const br of rule.body.branches) {
-              if (br.condition !== undefined) checkExpr(br.condition, ownerIr);
-              checkOutcome(br.outcome, ownerIr);
-            }
-            if (rule.body.otherwise !== undefined) checkOutcome(rule.body.otherwise, ownerIr);
-          }
-        }
-      }
-    }
-    if (found) return false;
-  };
-  const checkExpr = (e: IrExpr, areaIr: IrArea): void => {
-    if (!found) visitIrExpr(e, (node) => visitNode(node, areaIr));
-  };
-  const checkOutcome = (o: IrOutcome, areaIr: IrArea): void => {
-    if (!found) visitIrOutcome(o, (node) => visitNode(node, areaIr));
-  };
-  checkExpr(expr, irArea);
-  return found;
+  return irExprHasDependency(expr, irArea, program, (node, owner) =>
+    node.kind === 'call' && node.target.kind === 'binds_fn' &&
+    (targetKeys === undefined || targetKeys.has(`${node.target.area ?? owner.areaName}::${node.target.name}`)), visited);
 }
 
 /** Returns `true` if an AST `Expr` transitively references an external `binds fn`. */

@@ -298,13 +298,15 @@ export function parseEntityDecl(p: ParserCursor): EntityDecl {
     const fName = p.expectFieldName(true);
     p.expectPunct(':');
     const fType = parseTypeExpr(p);
+    const defaultValue = p.matchPunct('=') ? parseExpr(p, true) : undefined;
     p.matchPunct(',');
     fields.push({
       mutability,
       explicitMutability,
       name: fName,
       type: fType,
-      span: makeSpan(fStart, fType.span.end),
+      ...(defaultValue !== undefined ? { defaultValue } : {}),
+      span: makeSpan(fStart, defaultValue?.span.end ?? fType.span.end),
     });
     if (p.pos === before) {
       p.advance();

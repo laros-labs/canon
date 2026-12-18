@@ -285,6 +285,7 @@ export interface EntityField {
   readonly explicitMutability: boolean;
   readonly name: IdentNode;
   readonly type: TypeExpr;
+  readonly defaultValue?: Expr;
   readonly span: Span;
 }
 

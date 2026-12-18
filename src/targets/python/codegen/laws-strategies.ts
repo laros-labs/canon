@@ -2,6 +2,7 @@ import type { OrderedTypeEntry } from '../../../core/ir/name-tables.ts';
 import { getOrLowerArea } from '../../../core/ir/lower.ts';
 import type { IrArea, IrExpr, IrLaw, IrQuantItem, IrStepTarget } from '../../../core/ir/types.ts';
 import { visitIrExpr } from '../../../core/ir/visit.ts';
+import { flattenAndConjuncts } from '../../../core/law-coverage.ts';
 import { irExprUsesExternalBindsFn } from '../../../core/runtime/examples.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import {
@@ -92,9 +93,27 @@ function emitLawBodyCheck(
   if (law.mode !== 'reachable') inner.push(`${pad}    if _stats is not None: _stats['runs'] = _stats.get('runs', 0) + 1`);
   if (whereCond === null && topImp === null) inner.push(`${pad}    if not (${compilePyExpr(law.body, lCtx)}): ${failStmt}`);
   else {
-    const guard = topImp !== null ? (whereCond !== null ? `(${whereCond}) and (${compilePyExpr(topImp.antecedent, lCtx)})` : compilePyExpr(topImp.antecedent, lCtx)) : whereCond!;
+    const conjuncts: readonly IrExpr[] = [
+      ...(law.where !== undefined ? flattenAndConjuncts(law.where) : []),
+      ...(topImp !== null ? flattenAndConjuncts(topImp.antecedent) : []),
+    ];
+    const conds = conjuncts.map((c) => compilePyExpr(c, lCtx));
     const check = topImp !== null ? compilePyExpr(topImp.consequent, lCtx) : compilePyExpr(law.body, lCtx);
-    inner.push(`${pad}    if ${guard}:`, `${pad}        if _hits is not None: _hits[${JSON.stringify(law.name)}] = _hits.get(${JSON.stringify(law.name)}, 0) + 1`, `${pad}        if not (${check}): ${failStmt}`);
+    const lawJson = JSON.stringify(law.name);
+    const lc = nextPyTmp(baseCtx, '_lc');
+    const zeros = `[${Array.from({ length: conds.length }, () => '0').join(', ')}]`;
+    inner.push(`${pad}    ${lc} = _cov.setdefault(${lawJson}, {'attempts': 0, 'fullHits': 0, 'evals': ${zeros}, 'hits': ${zeros}}) if _cov is not None else None`);
+    inner.push(`${pad}    if ${lc} is not None: ${lc}['attempts'] += 1`);
+    let curPad = `${pad}    `;
+    for (let ci = 0; ci < conds.length; ci++) {
+      inner.push(`${curPad}if ${lc} is not None: ${lc}['evals'][${ci}] += 1`);
+      inner.push(`${curPad}if ${conds[ci]}:`);
+      curPad += '    ';
+      inner.push(`${curPad}if ${lc} is not None: ${lc}['hits'][${ci}] += 1`);
+    }
+    inner.push(`${curPad}if ${lc} is not None: ${lc}['fullHits'] += 1`);
+    inner.push(`${curPad}if _hits is not None: _hits[${lawJson}] = _hits.get(${lawJson}, 0) + 1`);
+    inner.push(`${curPad}if not (${check}): ${failStmt}`);
   }
   lines.push(`${pad}try:`, ...inner, `${pad}except SpecExecutionAbortError as _e:`, `${pad}    if not str(_e).startswith('Unresolved question hole ?'): raise`);
 }
@@ -263,7 +282,7 @@ export function emitPyLawsAndStrategies(
 
   const optsHeader = (d: number) => [
     `    _opts = options or {}; _seed = int(_opts.get("seed", 42)); _num_runs = int(_opts.get("num_runs", _opts.get("numRuns", ${d})))`,
-    '    _hits = _opts.get("hits"); _adapter = _opts.get("adapter"); _stats = _opts.get("stats"); _include_ext = bool(_opts.get("include_external", False))',
+    '    _hits = _opts.get("hits"); _cov = _opts.get("cov"); _adapter = _opts.get("adapter"); _stats = _opts.get("stats"); _include_ext = bool(_opts.get("include_external", False))',
     '    _step_exec = _opts.get("step_executor"); _query_exec = _opts.get("query_executor"); _only_laws = _opts.get("only_laws")',
   ];
   const withAdapter = (adapters: readonly string[], pad: string, fn: (p: string) => void) => {

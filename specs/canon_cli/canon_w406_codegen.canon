@@ -1,0 +1,53 @@
+canon 0.8
+
+fragment area canon_cli
+
+enum ConjunctOutcome = conj_satisfied | conj_eval_false | conj_short_circuited | conj_no_bindings
+
+enum CheckCodegenVerdict = codegen_skip | codegen_fresh | codegen_stale_e523
+
+pub enum CodegenCustomEmitterVerdict = custom_emitter_skip | custom_emitter_warn_w524
+
+rule classify_conjunct_outcome(attempts: Int, evals: Int, hits: Int) -> ConjunctOutcome
+  because "Short-circuit coverage distinguishes no eligible bindings, unevaluated short-circuited conjuncts, always-false conjuncts, and satisfied conjuncts."
+  = if attempts <= 0 then conj_no_bindings else if evals <= 0 then conj_short_circuited else if hits <= 0 then conj_eval_false else conj_satisfied
+
+pub grid check_codegen_freshness_verdict(codegen_flag: Bool, has_stale_or_missing: Bool) -> CheckCodegenVerdict
+  because "canon check --codegen fails with E523 whenever any generated artifact or canon.lock.json is missing or stale."
+{
+  | codegen_flag | has_stale_or_missing | => verdict            |
+  | false        | _                    | => codegen_skip       |
+  | true         | false                | => codegen_fresh      |
+  | true         | true                 | => codegen_stale_e523 |
+}
+
+pub grid check_codegen_custom_emitter_verdict(codegen_flag: Bool, has_unregistered_target: Bool) -> CodegenCustomEmitterVerdict
+  because "canon check --codegen emits W524 warning when canon.lock.json records a custom emitter target that built-in check --codegen cannot emit."
+{
+  | codegen_flag | has_unregistered_target | => verdict                  |
+  | false        | _                       | => custom_emitter_skip      |
+  | true         | false                   | => custom_emitter_skip      |
+  | true         | true                    | => custom_emitter_warn_w524 |
+}
+
+law live_classify_conjunct_matches [pure]
+  because "Live classifyConjunctOutcome matches classify_conjunct_outcome across arbitrary counter inputs."
+{
+  for any a: Int, e: Int, h: Int:
+    live_classify_conjunct_outcome(a, e, h) == classify_conjunct_outcome(a, e, h)
+}
+
+example "W406 conjunct classification and codegen freshness verdicts"
+  because "Verify short-circuit status attribution and --codegen exit gating."
+{
+  expect classify_conjunct_outcome(0, 0, 0) == conj_no_bindings
+  expect classify_conjunct_outcome(100, 0, 0) == conj_short_circuited
+  expect classify_conjunct_outcome(100, 83, 0) == conj_eval_false
+  expect classify_conjunct_outcome(100, 83, 5) == conj_satisfied
+  expect check_codegen_freshness_verdict(false, true) == codegen_skip
+  expect check_codegen_freshness_verdict(true, false) == codegen_fresh
+  expect check_codegen_freshness_verdict(true, true) == codegen_stale_e523
+  expect check_codegen_custom_emitter_verdict(false, true) == custom_emitter_skip
+  expect check_codegen_custom_emitter_verdict(true, false) == custom_emitter_skip
+  expect check_codegen_custom_emitter_verdict(true, true) == custom_emitter_warn_w524
+}

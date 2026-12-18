@@ -40,10 +40,25 @@ export function compileRuleLines(r: RuleToEmit, baseCtx: CompileContext): string
       ? `${pad}throw new Error('Unresolved question hole ? in ${ir.sourceKind} "${ir.name}"');`
       : emitReturnExpr(compileIrExpr(outcome.expr, evalCtx), pad);
 
-  const emitExprReturnStmts = (expr: IrExpr, evalCtx: CompileContext): void => {
+  const hasTailStmt = (e: IrExpr, includeLet: boolean): boolean => {
+    if (e.kind === 'paren') return hasTailStmt(e.inner, includeLet);
+    if (e.kind === 'labeled') return hasTailStmt(e.expr, includeLet);
+    if (e.kind === 'match') return true;
+    if (e.kind === 'let') return includeLet || hasTailStmt(e.body, includeLet);
+    if (e.kind === 'if') return hasTailStmt(e.thenExpr, includeLet) || hasTailStmt(e.elseExpr, includeLet);
+    return false;
+  };
+
+  const buildReturnStmts = (
+    expr: IrExpr,
+    evalCtx: CompileContext,
+    pad: string,
+    topLevel: boolean,
+    declaredVars: Set<string>,
+  ): string[] => {
+    const out: string[] = [];
     let cur: IrExpr = expr;
     let curCtx = evalCtx;
-    const declaredVars = new Set<string>(rVars.values());
     const letLocals: { readonly vn: string; readonly afterIdx: number }[] = [];
     while (
       cur.kind === 'paren' ||
@@ -65,34 +80,48 @@ export function compileRuleLines(r: RuleToEmit, baseCtx: CompileContext): string
       subTypes.set(cur.name, cur.declaredType ?? cur.value.type);
       const nextCtx = cloneCompileCtx(curCtx, { vars: subVars, varTypes: subTypes });
       const typeAnn = rf !== null && cur.declaredType !== undefined ? `: ${resolveTypeNameTS(cur.declaredType, curCtx)}` : '';
-      lines.push(`  const ${vn}${typeAnn} = ${valCode};`);
-      if (rf !== null) lines.push(`  ${rf}`);
-      letLocals.push({ vn, afterIdx: lines.length });
+      out.push(`${pad}const ${vn}${typeAnn} = ${valCode};`);
+      if (rf !== null) out.push(`${pad}${rf}`);
+      letLocals.push({ vn, afterIdx: out.length });
       cur = cur.body;
       curCtx = nextCtx;
     }
-    if (cur.kind === 'match' && retRfCheck === null) {
-      lines.push(
+    if (retRfCheck === null && cur.kind === 'if' && hasTailStmt(cur, true)) {
+      const cond = compileIrExpr(cur.cond, curCtx);
+      const thenLines = buildReturnStmts(cur.thenExpr, curCtx, `${pad}  `, false, new Set(declaredVars));
+      const elseLines = buildReturnStmts(cur.elseExpr, curCtx, pad, false, declaredVars);
+      if (thenLines.length === 1 && !thenLines[0]!.trimStart().startsWith('const ')) {
+        out.push(`${pad}if (${cond}) { ${thenLines[0]!.trim()} }`);
+      } else {
+        out.push(`${pad}if (${cond}) {`, ...thenLines, `${pad}}`);
+      }
+      out.push(...elseLines);
+    } else if (retRfCheck === null && cur.kind === 'match') {
+      out.push(
         ...compileMatchStatements(
           cur,
           curCtx,
           compileIrExpr,
-          '  ',
-          (rhs, armCtx) => emitReturnExpr(compileIrExpr(rhs, armCtx), ''),
-          true,
+          pad,
+          (rhs, armCtx, armPad) =>
+            hasTailStmt(rhs, true)
+              ? buildReturnStmts(rhs, armCtx, armPad || `${pad}    `, false, new Set(declaredVars)).join('\n')
+              : emitReturnExpr(compileIrExpr(rhs, armCtx), ''),
+          topLevel && letLocals.length === 0,
         ),
       );
     } else {
-      lines.push(emitReturnExpr(compileIrExpr(cur, curCtx), '  '));
+      out.push(emitReturnExpr(compileIrExpr(cur, curCtx), pad));
     }
     for (let i = letLocals.length - 1; i >= 0; i--) {
       const { vn, afterIdx } = letLocals[i]!;
-      if (!hasIdentUsage(lines.slice(afterIdx).join('\n'), vn)) lines.splice(afterIdx, 0, `  void ${vn};`);
+      if (!hasIdentUsage(out.slice(afterIdx).join('\n'), vn)) out.splice(afterIdx, 0, `${pad}void ${vn};`);
     }
+    return out;
   };
 
   if (ir.body.kind === 'expr') {
-    emitExprReturnStmts(ir.body.expr, rCtx);
+    lines.push(...buildReturnStmts(ir.body.expr, rCtx, '  ', true, new Set<string>(rVars.values())));
   } else {
     const treeLines = tryCompileGridDecisionTree(
       ir,

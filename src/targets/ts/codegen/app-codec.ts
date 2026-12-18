@@ -7,110 +7,15 @@ import {
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import { isIdentityCodec } from './app-codec-identity.ts';
+import { formatWireRecordField, wireOptionSuffix, wireTypeTS } from './app-codec-wire.ts';
 import { compareFnExprForType, type CompileContext } from './context.ts';
-import { sanitizeIdent, typeKey } from './names.ts';
-import { tsHasOwnProp, tsObjPropKey, tsPropAccess, tsTypePropKey } from './app-rewrite.ts';
+import { typeKey } from './names.ts';
+import { tsHasOwnProp, tsObjPropKey, tsPropAccess } from './app-rewrite.ts';
 
-export { codecForType, codecForTypeEntry, resolveAreaAppCodec, type AppCodecMeta };
-
-export function wireOptionSuffix(mode: string): string {
-  if (mode === 'undefined' || mode === 'omit') return ' | undefined';
-  if (mode === 'nullish') return ' | null | undefined';
-  return ' | null';
-}
+export { codecForType, codecForTypeEntry, formatWireRecordField, resolveAreaAppCodec, wireOptionSuffix, wireTypeTS, type AppCodecMeta };
 
 function optionDefaultExpr(mode: string): string {
   return mode === 'undefined' || mode === 'omit' ? 'undefined' : 'null';
-}
-
-/** Returns the wire-level TypeScript type expression for `t`. */
-export function wireTypeTS(
-  t: SemType,
-  wireCtx: CompileContext,
-  opts: CodecOptions,
-  forReturn = false,
-): string {
-  if (t.kind === 'refined_alias') {
-    return wireCtx.tsNameByKey.get(typeKey(t.area, t.name)) ?? sanitizeIdent(t.name);
-  }
-  const u = unwrapType(t);
-  switch (u.kind) {
-    case 'unit': return forReturn ? 'void' : 'undefined';
-    case 'bool': return 'boolean';
-    case 'string': return 'string';
-    case 'int':
-      return opts.int === 'bigint' ? 'bigint' : 'number';
-    case 'duration':
-      return (opts.duration_int ?? opts.int) === 'bigint' ? 'bigint' : 'number';
-    case 'timestamp':
-      if (opts.wire === 'bytes') return 'Uint8Array';
-      if (opts.wire === 'string') return 'string';
-      return (opts.timestamp_int ?? opts.int) === 'bigint' ? 'bigint' : 'number';
-    case 'refined':
-      return u.base === 'int' ? (opts.int === 'bigint' ? 'bigint' : 'number') : 'string';
-    case 'opaque':
-      return wireCtx.tsNameByKey.get(typeKey(u.area, u.name)) ?? (opts.wire === 'bytes' ? 'Uint8Array' : 'string');
-    case 'atom':
-    case 'entity':
-    case 'enum':
-    case 'lattice':
-    case 'subset':
-    case 'union':
-      return wireCtx.tsNameByKey.get(typeKey(u.area, u.name)) ?? sanitizeIdent(u.name);
-    case 'record':
-      if (u.area !== undefined && u.name !== undefined) {
-        return wireCtx.tsNameByKey.get(typeKey(u.area, u.name)) ?? sanitizeIdent(u.name);
-      }
-      return emitInlineWireRecordTS(u.fields, wireCtx, opts);
-    case 'option':
-      if (needsBoxedOption(u.elem)) {
-        return `({ readonly tag: 'none' } | { readonly tag: 'some'; readonly value: ${wireTypeTS(u.elem, wireCtx, opts)} })`;
-      }
-      return `(${wireTypeTS(u.elem, wireCtx, opts)}${wireOptionSuffix(opts.option ?? 'null')})`;
-    case 'result':
-      return `CanonResult<${wireTypeTS(u.ok, wireCtx, opts)}, ${wireTypeTS(u.err, wireCtx, opts)}>`;
-    case 'list':
-    case 'set':
-      return `readonly (${wireTypeTS(u.elem, wireCtx, opts)})[]`;
-    case 'tuple':
-      return `readonly [${u.elems.map((e) => wireTypeTS(e, wireCtx, opts)).join(', ')}]`;
-    case 'map':
-      return `readonly (readonly [${wireTypeTS(u.key, wireCtx, opts)}, ${wireTypeTS(u.value, wireCtx, opts)}])[]`;
-    case 'never':
-      return 'never';
-    default:
-      return 'unknown';
-  }
-}
-
-function emitInlineWireRecordTS(
-  fields: ReadonlyMap<string, SemType>,
-  wireCtx: CompileContext,
-  opts: CodecOptions,
-): string {
-  const parts: string[] = [];
-  for (const [fn, ft] of fields) {
-    parts.push(formatWireRecordField(fn, ft, wireCtx, opts));
-  }
-  return `{ ${parts.join('; ')} }`;
-}
-
-/** Formats one record field for wire TS types. */
-export function formatWireRecordField(
-  fn: string,
-  ft: SemType,
-  wireCtx: CompileContext,
-  opts: CodecOptions,
-): string {
-  const wk = resolveWireFieldName(fn, opts);
-  const k = tsTypePropKey(wk);
-  const uf = unwrapType(ft);
-  if (uf.kind === 'option' && !needsBoxedOption(uf.elem)) {
-    const fMode = resolveFieldOptionMode(fn, wk, opts);
-    const optMark = fMode === 'undefined' || fMode === 'omit' || fMode === 'nullish' ? '?' : '';
-    return `readonly ${k}${optMark}: ${wireTypeTS(uf.elem, wireCtx, opts)}${wireOptionSuffix(fMode)}`;
-  }
-  return `readonly ${k}: ${wireTypeTS(ft, wireCtx, opts)}`;
 }
 
 /** Shared converter from internal oracle record value to wire object respecting `field_options` & `omit`. */
@@ -131,7 +36,19 @@ export function compileTsRecordFromInternalExpr(
       const fieldOpts: CodecOptions = { ...opts, option: fMode };
       const converted = compileCodecConvertExpr(`${valExpr}.${fn}`, ft, wireCtx, meta, fieldOpts, 'from', oracleCtx);
       if (fMode === 'omit') {
-        return `...((_fo) => _fo === null ? {} : { ${tsObjPropKey(wk)}: ${compileCodecConvertExpr('_fo', uf.elem, wireCtx, meta, codecForType(uf.elem, meta, opts), 'from', oracleCtx)} })(${valExpr}.${fn})`;
+        const fieldRead = `${valExpr}.${fn}`;
+        const elemExpr = compileCodecConvertExpr(
+          isPurePropPathExpr(fieldRead) ? fieldRead : '_fo',
+          uf.elem,
+          wireCtx,
+          meta,
+          codecForType(uf.elem, meta, opts),
+          'from',
+          oracleCtx,
+        );
+        return isPurePropPathExpr(fieldRead)
+          ? `...(${fieldRead} === null ? {} : { ${tsObjPropKey(wk)}: ${elemExpr} })`
+          : `...((_fo) => _fo === null ? {} : { ${tsObjPropKey(wk)}: ${elemExpr} })(${fieldRead})`;
       }
       return `${tsObjPropKey(wk)}: ${converted}`;
     }
@@ -140,8 +57,8 @@ export function compileTsRecordFromInternalExpr(
   return `{ ${props.join(', ')} }`;
 }
 
-function isSimpleIdentExpr(expr: string): boolean {
-  return /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(expr);
+function isPurePropPathExpr(expr: string): boolean {
+  return /^[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*|\["(?:[^"\\]|\\.)*"\])*$/.test(expr);
 }
 
 function wrapNullishOperand(expr: string): string {
@@ -239,14 +156,14 @@ export function compileCodecConvertExpr(
       }
       if (dir === 'to') {
         const mode = opts.option ?? 'null';
-        if (isSimpleIdentExpr(expr)) {
+        if (isPurePropPathExpr(expr)) {
           const nullCond = mode === 'null' ? `${expr} === null` : `${expr} === null || ${expr} === undefined`;
           return `${nullCond} ? null : ${recur(expr, u.elem, elemOpts)}`;
         }
         const owCond = mode === 'null' ? '_ow === null' : '_ow === null || _ow === undefined';
         return `((_ow) => ${owCond} ? null : ${recur('_ow', u.elem, elemOpts)})(${expr})`;
       }
-      if (isSimpleIdentExpr(expr)) {
+      if (isPurePropPathExpr(expr)) {
         return `${expr} === null ? ${fallback} : ${recur(expr, u.elem, elemOpts)}`;
       }
       return `((_oi) => _oi === null ? ${fallback} : ${recur('_oi', u.elem, elemOpts)})(${expr})`;

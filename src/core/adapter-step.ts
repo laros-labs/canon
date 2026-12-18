@@ -24,6 +24,8 @@ export interface OracleStateLike {
   readonly imported?: Readonly<Record<string, unknown>>;
 }
 
+import type { LawCoverageObservation } from './law-coverage.ts';
+
 export interface ActionCallLike {
   readonly action: string;
   readonly args: Readonly<Record<string, unknown>>;
@@ -51,6 +53,7 @@ export interface LawCheckOptions {
   readonly seed?: number;
   readonly numRuns?: number;
   readonly hits?: Record<string, number>;
+  readonly cov?: Record<string, LawCoverageObservation>;
   readonly adapter?: string;
   readonly stats?: { runs: number };
 }

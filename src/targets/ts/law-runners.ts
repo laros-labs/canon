@@ -2,6 +2,7 @@ import type * as fc from 'fast-check';
 import type { OracleStateLike } from '../../core/adapter-step.ts';
 import type { CodecOptions } from '../../core/config-codec.ts';
 import { unwrapTopImplies } from '../../core/ir/temporal.ts';
+import { resolveEffectiveFcRuns } from '../../core/config.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
 import { clauseMatchesTarget } from '../../core/target.ts';
 import { fileForSpan, type AreaEnv } from '../../core/env.ts';
@@ -28,7 +29,9 @@ import { runUnboundReachableOracleLaws } from './law-runners-reachable.ts';
 import { importBoundExport } from './oracle-loader.ts';
 import { resolveTsTargetConfig } from './config.ts';
 import type { AreaRunnerContext, SuiteRunSummary } from './runner-types.ts';
+import type { LawCoverageObservation } from '../../core/law-coverage.ts';
 import {
+  buildConditionalLawW406Diagnostic,
   pushLawFailureDiagnostic,
   resolveEffectiveSeed,
   safeSample,
@@ -197,7 +200,7 @@ export async function loadBoundExternalFns(
 export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunSummary> {
   const { area, program, config, oracle } = ctx;
   const irArea = getOrLowerArea(area, program);
-  const numRuns = ctx.cliRuns ?? config.verification.fc_runs;
+  const numRuns = resolveEffectiveFcRuns({ cliRuns: ctx.cliRuns, verification: config.verification, areaName: area.areaName });
   const seed = resolveEffectiveSeed(ctx.cliSeed, undefined, config.verification.fc_seed);
   const diagnostics: Diagnostic[] = [];
   const crashes: string[] = [];
@@ -211,9 +214,11 @@ export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunS
   const { callExternalFn, failedFns } = await loadBoundExternalFns(ctx, diagnostics);
 
   const hits: Record<string, number> = {};
+  const cov: Record<string, LawCoverageObservation> = {};
   const runnableAnyLaws = new Set<string>();
   const resolvedW411Examples: string[] = [];
   const skippedFailedBindLaws = new Set<string>();
+  const failedLaws = new Set<string>();
   const usesExternal = (l: (typeof irArea.laws)[number], targetKeys?: ReadonlySet<string>): boolean =>
     (l.where !== undefined && irExprUsesExternalBindsFn(l.where, irArea, program, new Set(), targetKeys)) ||
     irExprUsesExternalBindsFn(l.body, irArea, program, new Set(), targetKeys);
@@ -241,7 +246,12 @@ export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunS
 
   // [pure] laws (oracle-compiled + external binds_fn laws)
   const pureStats = { runs: 0 };
-  const pureFail = oracle.checkPureLaws({ numRuns, seed, hits, stats: pureStats });
+  const pureFail = oracle.checkPureLaws({ numRuns, seed, hits, cov, stats: pureStats });
+  const oraclePureOrder = irArea.laws.filter((l) => l.mode === 'pure' && !usesExternal(l)).map((l) => l.name);
+  const pureFailIdx = pureFail !== null ? oraclePureOrder.indexOf(pureFail.law) : -1;
+  const skippedOraclePure = new Set(
+    pureFail === null ? [] : pureFailIdx >= 0 ? oraclePureOrder.slice(pureFailIdx) : oraclePureOrder,
+  );
   testsRun += pureStats.runs;
   if (pureFail !== null) {
     const failSpan = irArea.laws.find((l) => l.name === pureFail.law)?.span ?? area.header.span;
@@ -255,18 +265,23 @@ export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunS
       continue;
     }
     try {
-      await evaluateExternalOrHyperLaw({ law, ctx, states: [baseState], hits, callExternalFn, numRuns, seed, addTestRun });
+      await evaluateExternalOrHyperLaw({ law, ctx, states: [baseState], hits, cov, callExternalFn, numRuns, seed, addTestRun });
     } catch (err) {
+      failedLaws.add(law.name);
       pushLawFailureDiagnostic(err, area, law.span, `Law "${law.name}" threw`, diagnostics);
     }
   }
 
-  // [any] laws (untargeted)
+  // [any] laws (untargeted oracle check)
+  let skippedOracleAny = new Set<string>();
   const untargetedAny = irArea.laws.filter((l) => l.mode === 'any' && l.adapters.length === 0);
   if (untargetedAny.length > 0 && baseStates.length > 0) {
     for (const l of untargetedAny) runnableAnyLaws.add(l.name);
     const anyStats = { runs: 0 };
-    const anyFail = oracle.checkAnyLaws(baseStates, { numRuns, seed, hits, stats: anyStats });
+    const anyFail = oracle.checkAnyLaws(baseStates, { numRuns, seed, hits, cov, stats: anyStats });
+    const oracleAnyOrder = untargetedAny.filter((l) => !usesExternal(l)).map((l) => l.name);
+    const anyFailIdx = anyFail !== null ? oracleAnyOrder.indexOf(anyFail.law) : -1;
+    skippedOracleAny = new Set(anyFail === null ? [] : anyFailIdx >= 0 ? oracleAnyOrder.slice(anyFailIdx) : oracleAnyOrder);
     testsRun += anyStats.runs;
     if (anyFail !== null) {
       const failSpan = irArea.laws.find((l) => l.name === anyFail.law)?.span ?? area.header.span;
@@ -280,48 +295,77 @@ export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunS
         continue;
       }
       try {
-        await evaluateExternalOrHyperLaw({ law, ctx, states: baseStates, hits, callExternalFn, numRuns, seed, addTestRun });
+        await evaluateExternalOrHyperLaw({ law, ctx, states: baseStates, hits, cov, callExternalFn, numRuns, seed, addTestRun });
       } catch (err) {
+        failedLaws.add(law.name);
         pushLawFailureDiagnostic(err, area, law.span, `Law "${law.name}" threw`, diagnostics);
       }
     }
   }
 
-  // [any] laws per bound adapter
+  // [any] laws per bound adapter with isolated per-adapter hits/cov
+  const condMeta = oracle.CONDITIONAL_LAWS ?? [];
+  const isCondLaw = (law: (typeof irArea.laws)[number], meta: typeof condMeta): boolean =>
+    law.where !== undefined || unwrapTopImplies(law.body) !== null || meta.some((c) => c.name === law.name);
   for (const bound of ctx.boundAdapters) {
-    await runAdapterAnyLaws({
-      ctx,
-      bound,
-      states: baseStates,
-      hits,
-      callExternalFn,
-      failedFns,
-      runnableLawNames: runnableAnyLaws,
-      diagnostics,
-      crashes,
-      addTestRun,
+    const adHits: Record<string, number> = {};
+    const adCov: Record<string, LawCoverageObservation> = {};
+    const adRes = await runAdapterAnyLaws({
+      ctx, bound, states: baseStates, hits: adHits, cov: adCov, callExternalFn, failedFns, diagnostics, crashes, addTestRun,
     });
+    const adOracleOrder = adRes.runnableNonStep.filter((ln) => {
+      const law = irArea.laws.find((l) => l.name === ln);
+      return law !== undefined && !usesExternal(law);
+    });
+    const adFailIdx = adRes.nonStepFailLaw !== null ? adOracleOrder.indexOf(adRes.nonStepFailLaw) : -1;
+    const adSkippedNonStep = new Set(
+      adRes.nonStepAborted
+        ? adOracleOrder
+        : adRes.nonStepFailLaw === null
+          ? []
+          : adFailIdx >= 0
+            ? adOracleOrder.slice(adFailIdx)
+            : adOracleOrder,
+    );
+    const emitAdapterW406 = (lawNames: readonly string[], skipSet: ReadonlySet<string>): void => {
+      for (const ln of lawNames) {
+        const law = irArea.laws.find((l) => l.name === ln);
+        if (law === undefined || !isCondLaw(law, condMeta)) continue;
+        if (skipSet.has(ln) || adRes.failedLaws.has(ln)) continue;
+        if ((adHits[ln] ?? 0) === 0) {
+          const wDiag = buildConditionalLawW406Diagnostic({
+            area, program, workspaceRoot: ctx.workspaceRoot, lawName: ln, runs: adRes.numRuns, adapterName: bound.adapter.name,
+            ...(adCov[ln] !== undefined ? { obs: adCov[ln] } : {}),
+          });
+          if (wDiag !== null) diagnostics.push(wDiag);
+        }
+      }
+    };
+    emitAdapterW406(adRes.runnableNonStep, adSkippedNonStep);
+    emitAdapterW406(adRes.runnableStep, adRes.failedLaws);
   }
 
   if (ctx.boundAdapters.length === 0) {
-    runUnboundReachableOracleLaws({ ctx, hits, numRuns, seed, diagnostics, crashes, addTestRun });
+    runUnboundReachableOracleLaws({ ctx, hits, cov, numRuns, seed, diagnostics, crashes, addTestRun });
   }
 
-  // W406 VacuousLaw on conditional [pure] and runnable [any] laws
-  const condMeta = oracle.CONDITIONAL_LAWS ?? [];
+  // W406 VacuousLaw on conditional [pure] and untargeted [any] laws
   for (const law of irArea.laws) {
-    if (law.mode !== 'pure' && law.mode !== 'any') continue;
-    if (skippedFailedBindLaws.has(law.name)) continue;
-    const isConditional = law.where !== undefined || unwrapTopImplies(law.body) !== null || condMeta.some((c) => c.name === law.name);
-    if (!isConditional) continue;
+    if (law.mode !== 'pure' && !(law.mode === 'any' && law.adapters.length === 0)) continue;
+    if (skippedFailedBindLaws.has(law.name) || failedLaws.has(law.name)) continue;
+    if ((law.mode === 'pure' && skippedOraclePure.has(law.name)) || (law.mode === 'any' && skippedOracleAny.has(law.name))) continue;
+    if (!isCondLaw(law, condMeta)) continue;
     if (law.mode === 'any' && !runnableAnyLaws.has(law.name)) continue;
     if ((hits[law.name] ?? 0) === 0) {
-      diagnostics.push(
-        makeDiagnostic('W406', fileForSpan(area, law.span), law.span, `Conditional law "${law.name}" was vacuously true across ${numRuns} run(s) (0 antecedent hits).`, {
-          area: area.areaName,
-          severity: 'warning',
-        }),
-      );
+      const wDiag = buildConditionalLawW406Diagnostic({
+        area,
+        program,
+        workspaceRoot: ctx.workspaceRoot,
+        lawName: law.name,
+        runs: numRuns,
+        ...(cov[law.name] !== undefined ? { obs: cov[law.name] } : {}),
+      });
+      if (wDiag !== null) diagnostics.push(wDiag);
     }
   }
 

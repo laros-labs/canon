@@ -1,11 +1,9 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { CanonConfig } from '../../core/config.ts';
+import { resolveEffectiveFcRuns, type CanonConfig } from '../../core/config.ts';
 import { extractRawCodecOpts, mergeCodecOptions, parseAstCodecOpts, type CodecOptions } from '../../core/config-codec.ts';
 import { makeDiagnostic, makeSpan, type Diagnostic, type DiagnosticCode, type Position, type Span } from '../../core/diagnostics.ts';
 import { fileForSpan, type AreaEnv, type ProgramEnv } from '../../core/env.ts';
-import type { CanonValue } from '../../core/eval/values.ts';
-import { needsBoxedOption } from '../../core/ir/canonical.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
 import { irExprUsesTemporalOrStateRefs } from '../../core/ir/temporal.ts';
 import type { IrExampleStmt, IrPreEffect } from '../../core/ir/types.ts';
@@ -13,16 +11,22 @@ import { exampleUsesExternalBindsFnForTarget } from '../../core/runtime/example-
 import { verifyExamples } from '../../core/runtime/examples.ts';
 import type { WitnessFileInput } from '../../core/runtime/witness-replay.ts';
 import { clauseMatchesTarget } from '../../core/target.ts';
-import { unwrapType, type SemType } from '../../core/types.ts';
 import { pyIdent, pyModuleName } from './codegen/context.ts';
 import { resolvePythonTargetConfig, runPythonJson } from './py-exec.ts';
+import { buildPythonStateMeta, canonValToJson, serializeIrValue, serializeSemType } from './py-payload.ts';
 import { PY_RUNNER_ADAPTER_SCRIPT } from './py-runner-adapter.ts';
 import { PY_RUNNER_CONCURRENCY_HELPERS_SCRIPT } from './py-runner-concurrency-helpers.ts';
 import { PY_RUNNER_CONCURRENCY_SCRIPT } from './py-runner-concurrency.ts';
 import { PY_RUNNER_CORE_SCRIPT } from './py-runner-core.ts';
 import { PY_RUNNER_EXTRA_SCRIPT } from './py-runner-extra.ts';
+import { PY_RUNNER_HELPERS_SCRIPT } from './py-runner-helpers.ts';
 import { PY_RUNNER_WITNESS_SCRIPT } from './py-runner-witness.ts';
-import { attachPythonFailureWitnesses, type RawPyFailedWitness } from './py-witness-out.ts';
+import {
+  attachPythonFailureWitnesses,
+  attachPythonVacuousDiagnostics,
+  type PyVacuousLawObs,
+  type RawPyFailedWitness,
+} from './py-witness-out.ts';
 
 export interface PythonAreaTestSummary {
   readonly diagnostics: readonly Diagnostic[];
@@ -34,6 +38,7 @@ export interface PythonAreaTestSummary {
   readonly statesEvaluated?: number;
   readonly concurrencyTrials?: number;
   readonly failedWitnesses?: readonly RawPyFailedWitness[];
+  readonly vacuousLaws?: readonly PyVacuousLawObs[];
 }
 
 interface RawPyDiagnostic {
@@ -57,90 +62,7 @@ interface PyRunnerResponse {
   readonly statesEvaluated?: number;
   readonly concurrencyTrials?: number;
   readonly failedWitnesses?: readonly RawPyFailedWitness[];
-}
-
-function serializeSemType(t: SemType, seen: Set<SemType> = new Set()): Record<string, unknown> {
-  if (seen.has(t)) {
-    const n = t as { readonly area?: string; readonly name?: string };
-    return { kind: 'ref', ...(n.area !== undefined ? { area: n.area } : {}), ...(n.name !== undefined ? { name: n.name } : {}) };
-  }
-  if (t.kind === 'refined_alias') {
-    const next = new Set(seen);
-    next.add(t);
-    return {
-      kind: 'refined_alias',
-      area: t.area,
-      name: t.name,
-      pyName: pyIdent(t.name),
-      base: serializeSemType(t.base, next),
-    };
-  }
-  const u = unwrapType(t);
-  const pyName = 'name' in u && typeof u.name === 'string' ? pyIdent(u.name) : undefined;
-  const next = new Set(seen);
-  next.add(t);
-  next.add(u);
-  const mapObj = (entries: Iterable<[string, SemType]>): Record<string, unknown> => {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of entries) out[k] = serializeSemType(v, next);
-    return out;
-  };
-  switch (u.kind) {
-    case 'tuple': return { kind: 'tuple', elems: u.elems.map((e) => serializeSemType(e, next)) };
-    case 'option': return { kind: 'option', elem: serializeSemType(u.elem, next), boxed: needsBoxedOption(u.elem) };
-    case 'result': return { kind: 'result', ok: serializeSemType(u.ok, next), err: serializeSemType(u.err, next) };
-    case 'list': return { kind: 'list', elem: serializeSemType(u.elem, next), ...(u.lenBounds !== undefined ? { lenBounds: u.lenBounds } : {}) };
-    case 'set': return { kind: 'set', elem: serializeSemType(u.elem, next) };
-    case 'map': return { kind: 'map', key: serializeSemType(u.key, next), value: serializeSemType(u.value, next) };
-    case 'record': return { kind: 'record', ...(u.area !== undefined ? { area: u.area } : {}), ...(u.name !== undefined ? { name: u.name, pyName } : {}), fields: mapObj(u.fields) };
-    case 'atom': return { kind: 'atom', area: u.area, name: u.name, fields: mapObj(u.fields) };
-    case 'entity': return { kind: 'entity', area: u.area, name: u.name, fields: mapObj([...u.fields].map(([k, f]) => [k, f.type])) };
-    case 'enum': case 'subset': case 'lattice':
-      return { kind: u.kind, area: u.area, name: u.name, ...(pyName !== undefined ? { pyName } : {}), members: [...u.members] };
-    case 'union': {
-      const variants: Record<string, unknown[]> = {};
-      for (const [vn, ats] of u.variants) variants[vn] = ats.map((at) => serializeSemType(at, next));
-      return { kind: 'union', ...(u.area !== undefined ? { area: u.area } : {}), name: u.name, ...(pyName !== undefined ? { pyName } : {}), variants };
-    }
-    default: return { ...u, ...(pyName !== undefined ? { pyName } : {}) } as Record<string, unknown>;
-  }
-}
-
-function serializeIrValue(val: unknown): unknown {
-  if (typeof val === 'bigint') return { $int: val.toString() };
-  if (val === null || typeof val !== 'object') return val;
-  if (Array.isArray(val)) return val.map(serializeIrValue);
-  if (val instanceof Map) return Object.fromEntries([...val].map(([k, v]) => [String(k), serializeIrValue(v)]));
-  if (val instanceof Set) return [...val].map(serializeIrValue);
-  const rec = val as Record<string, unknown>;
-  if (typeof rec['kind'] === 'string' && (rec['fields'] instanceof Map || rec['variants'] instanceof Map)) {
-    return serializeSemType(val as SemType);
-  }
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(rec)) {
-    if ((k === 'type' || k === 'declaredType') && v !== null && typeof v === 'object' && 'kind' in v) out[k] = serializeSemType(v as SemType);
-    else if (v !== undefined) out[k] = serializeIrValue(v);
-  }
-  return out;
-}
-
-function canonValToJson(v: CanonValue): unknown {
-  switch (v.kind) {
-    case 'unit': return null;
-    case 'bool': case 'string': return v.value;
-    case 'int': return Number(v.value);
-    case 'timestamp': case 'duration': return Number(v.ticks);
-    case 'enum': case 'lattice': return v.member;
-    case 'handle': return `${v.entityKind}#${v.id}`;
-    case 'opaque_val': return v.id;
-    case 'opaque': return v.typeLabel;
-    case 'option': return v.value === null ? null : canonValToJson(v.value);
-    case 'result': return { ok: v.ok, value: canonValToJson(v.value) };
-    case 'set': case 'list': case 'tuple': return v.elements.map(canonValToJson);
-    case 'map': return v.entries.map((e) => [canonValToJson(e.key), canonValToJson(e.value)]);
-    case 'record': return Object.fromEntries(v.fields.map((f) => [f.name, canonValToJson(f.value)]));
-    case 'union': return { kind: v.variant, args: v.args.map(canonValToJson) };
-  }
+  readonly vacuousLaws?: readonly PyVacuousLawObs[];
 }
 
 const toPos = (p: Position | undefined): Position => ({ line: p?.line ?? 1, col: p?.col ?? 1, offset: p?.offset ?? 0 });
@@ -159,6 +81,7 @@ export async function runPythonAreaTests(params: {
   readonly cliSeed?: number;
   readonly draft?: boolean;
   readonly concurrency?: boolean;
+  readonly progress?: boolean;
   readonly witnesses?: readonly WitnessFileInput[];
   readonly reproMode?: 'witness-only' | 'binds-example-only';
   readonly onlyExampleName?: string;
@@ -170,7 +93,7 @@ export async function runPythonAreaTests(params: {
 }): Promise<PythonAreaTestSummary> {
   const {
     area, program, config, workspaceRoot, outGenDir, oracleCode, oracleFileName,
-    selectedAdapterIds, cliRuns, cliSeed, draft, concurrency, witnesses = [],
+    selectedAdapterIds, cliRuns, cliSeed, draft, concurrency, progress, witnesses = [],
     reproMode, onlyExampleName, onlySchemaNames, customWireSamplesBySchema,
     pythonBinOverride, adapterClauseOverrideArea, extraSchemaClauses,
   } = params;
@@ -288,16 +211,19 @@ export async function runPythonAreaTests(params: {
     draft: Boolean(draft), codec: areaCodec,
     ...(reproMode !== undefined ? { reproMode } : {}),
     verification: {
-      fc_runs: cliRuns ?? config.verification.fc_runs,
+      fc_runs: resolveEffectiveFcRuns({ cliRuns, verification: config.verification, areaName: area.areaName }),
       fc_seed: cliSeed ?? config.verification.fc_seed ?? 42,
       fc_max_steps: config.verification.fc_max_steps,
       ...(cliRuns !== undefined ? { cli_runs: cliRuns } : {}),
       ...(cliSeed !== undefined ? { cli_seed: cliSeed } : {}),
       concurrency: Boolean(concurrency),
+      progress: Boolean(progress),
+      areas: config.verification.areas,
       adapters: config.verification.adapters,
     },
     schemas, bindsFns, adapters, externalExamples, exampleTraces,
     lawSpans, lawFiles,
+    pureLawsOrder: irArea.laws.filter((l) => l.mode === 'pure').map((l) => l.name),
     hasUnboundReachableLaws: irArea.laws.some((l) => l.mode === 'reachable' && l.adapters.length === 0) || irArea.invariants.length > 0,
     anyLawsMeta: irArea.laws.filter((l) => l.mode === 'any').map((l) => ({
       name: l.name,
@@ -315,33 +241,19 @@ export async function runPythonAreaTests(params: {
       a.name, serializeSemType(a.errorType.kind !== 'never' ? { kind: 'result', ok: a.returnType, err: a.errorType } : a.returnType),
     ])),
     queryArgTypes: Object.fromEntries(irArea.queries.map((q) => [q.name, q.params.map((p) => [p.name, serializeSemType(p.type)])])),
-    queryResultTypes: Object.fromEntries(irArea.queries.map((q) => [
-      q.name, serializeSemType(q.returnType),
-    ])),
+    queryResultTypes: Object.fromEntries(irArea.queries.map((q) => [q.name, serializeSemType(q.returnType)])),
     witnesses: witnesses.filter((w) => w.trace.area === area.areaName).map((w) => ({ path: w.path, trace: serializeIrValue(w.trace) })),
-    stateMeta: Object.fromEntries(program.areaOrder.map((a) => {
-      const entityTypes: Record<string, unknown> = {};
-      const atomTypes: Record<string, unknown> = {};
-      for (const [, te] of a.types) {
-        if (te.area !== a.areaName) continue;
-        if (te.semType.kind === 'entity') {
-          entityTypes[te.name] = { pyName: pyIdent(te.name), fields: Object.fromEntries([...te.semType.fields].map(([fn, fi]) => [fn, serializeSemType(fi.type)])) };
-        } else if (te.semType.kind === 'atom') {
-          atomTypes[te.name] = { pyName: pyIdent(te.name), fields: Object.fromEntries([...te.semType.fields].map(([fn, ft]) => [fn, serializeSemType(ft)])) };
-        }
-      }
-      const stateTypes = Object.fromEntries([...a.stateFields].map(([fn, sf]) => [fn, serializeSemType(sf.type)]));
-      return [a.areaName, { entityTypes, atomTypes, stateTypes }];
-    })),
+    stateMeta: buildPythonStateMeta(program),
   };
 
   const pyBin = pythonBinOverride ?? resolvePythonTargetConfig(config).python;
   const res = runPythonJson<typeof payload, PyRunnerResponse>(
     workspaceRoot,
-    `${PY_RUNNER_CORE_SCRIPT}\n${PY_RUNNER_WITNESS_SCRIPT}\n${PY_RUNNER_ADAPTER_SCRIPT}\n${PY_RUNNER_CONCURRENCY_HELPERS_SCRIPT}\n${PY_RUNNER_EXTRA_SCRIPT}\n${PY_RUNNER_CONCURRENCY_SCRIPT}`,
+    `${PY_RUNNER_CORE_SCRIPT}\n${PY_RUNNER_HELPERS_SCRIPT}\n${PY_RUNNER_WITNESS_SCRIPT}\n${PY_RUNNER_ADAPTER_SCRIPT}\n${PY_RUNNER_CONCURRENCY_HELPERS_SCRIPT}\n${PY_RUNNER_EXTRA_SCRIPT}\n${PY_RUNNER_CONCURRENCY_SCRIPT}`,
     payload,
     120_000,
     pyBin,
+    progress === true,
   );
   if (!res.ok) return { diagnostics: [], crashes: [res.error], testsRun: 0, resolvedW411Examples: [] };
 
@@ -369,6 +281,14 @@ export async function runPythonAreaTests(params: {
     outGenDir,
     workspaceRoot,
     areaName: area.areaName,
+  });
+
+  attachPythonVacuousDiagnostics({
+    vacuousLaws: res.data.vacuousLaws,
+    diagnostics,
+    area,
+    program,
+    workspaceRoot,
   });
 
   return {

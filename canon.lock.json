@@ -3,8 +3,8 @@
   "targets": {
     "ts-app": {
       "src/cli/_runtime.canon.ts": "193cb07fd8c28ce594ed69ec0fe15fa1e6881cdfc7d2cefb8e9f399c4830b13b",
-      "src/cli/canon_cli.rules.canon.ts": "6412c6ef0323945d7836dcd0b99b982be461e6df58c5a661d69e2a829f0b7a6c",
-      "src/cli/canon_cli.types.canon.ts": "7c10d88e5b19cfca0cd6b9c84bce3d819f47713722db7f856586db25a13bd16e",
+      "src/cli/canon_cli.rules.canon.ts": "ca82671e3a25269aca9263fb7af3d7dddda9b647ebd3bac9216a2b5b2d3fc49b",
+      "src/cli/canon_cli.types.canon.ts": "34903cb3007e5868bf0959e26d3cfb6e5a7cf85f25d1a0b1479da0a731e8bebe",
       "src/cli/canon_cli_workspace.rules.canon.ts": "49cd17c055e5fd6923443d11741a03784bc12b4698d6cfc874113bc5b72a4d93",
       "src/cli/canon_cli_workspace.types.canon.ts": "85ebf37242f7adee194248d123399e3d3782842e6ec4f2323b1cc4747f10a811",
       "src/core/_runtime.canon.ts": "3853d3cae7625687307994b25da5387a7f8c8463beea73c911159905491b281f",

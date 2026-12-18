@@ -1,5 +1,5 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, relative, resolve } from 'node:path';
 import * as fc from 'fast-check';
 import {
   AdapterDiagnosticError,
@@ -16,7 +16,9 @@ import {
   type StepResultLike,
 } from '../../core/adapter-step.ts';
 import { makeDiagnostic, type Diagnostic, type Span } from '../../core/diagnostics.ts';
-import { fileForSpan, type AreaEnv } from '../../core/env.ts';
+import { fileForSpan, type AreaEnv, type ProgramEnv } from '../../core/env.ts';
+import { getOrLowerArea } from '../../core/ir/lower.ts';
+import { buildVacuousLawW406DiagFromLaw, type LawCoverageObservation } from '../../core/law-coverage.ts';
 import { toPosixPath } from '../../core/paths.ts';
 import type { CanonicalTrace } from '../../core/runtime/witness-replay.ts';
 import { failureWitnessFileName } from '../../core/runtime/witness-trace.ts';
@@ -220,6 +222,36 @@ export function expectedStateProjection(stepRes: StepResultLike): {
   readonly state: OracleStateLike['state'];
 } {
   return { entities: stepRes.nextState.entities, state: stepRes.nextState.state };
+}
+
+export function buildConditionalLawW406Diagnostic(params: {
+  readonly area: AreaEnv;
+  readonly program: ProgramEnv;
+  readonly workspaceRoot: string;
+  readonly lawName: string;
+  readonly runs: number;
+  readonly obs?: LawCoverageObservation;
+  readonly adapterName?: string;
+}): Diagnostic | null {
+  const { area, program, workspaceRoot, lawName, runs, obs, adapterName } = params;
+  const irLaw = getOrLowerArea(area, program).laws.find((l) => l.name === lawName);
+  if (irLaw === undefined) return null;
+  const specFile = fileForSpan(area, irLaw.span);
+  let sourceText: string | undefined;
+  try {
+    sourceText = readFileSync(resolve(workspaceRoot, specFile), 'utf8');
+  } catch {
+    sourceText = undefined;
+  }
+  return buildVacuousLawW406DiagFromLaw({
+    irLaw,
+    areaName: area.areaName,
+    specFile,
+    sourceText,
+    runs,
+    ...(obs !== undefined ? { obs } : {}),
+    ...(adapterName !== undefined ? { adapterName } : {}),
+  });
 }
 
 /** Writes an emitted failure `CanonicalTrace` JSON witness under `<outGenDir>/witnesses/` and returns its workspace-relative path. */

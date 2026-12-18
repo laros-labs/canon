@@ -173,8 +173,13 @@ export function collectAreaCrossRefs(area: AreaEnv): {
     switch (decl.kind) {
       case 'RecordDecl':
       case 'AtomDecl':
-      case 'EntityDecl':
         for (const f of decl.fields) collectQualifiedTypeRefsFromTypeExpr(f.type, refs);
+        break;
+      case 'EntityDecl':
+        for (const f of decl.fields) {
+          collectQualifiedTypeRefsFromTypeExpr(f.type, refs);
+          if (f.defaultValue !== undefined) collectQualifiedTypeRefsFromExpr(f.defaultValue, refs, qualifiedNames);
+        }
         break;
       case 'StateDecl':
         for (const f of decl.fields) {

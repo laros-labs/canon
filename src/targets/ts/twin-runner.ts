@@ -12,6 +12,7 @@ import {
   type OracleStateLike,
   type QueryCallLike,
 } from '../../core/adapter-step.ts';
+import { resolveEffectiveFcRuns } from '../../core/config.ts';
 import type { AreaRunnerContext, LoadedBoundAdapter, SuiteRunSummary } from './runner-types.ts';
 import { compareCodePoints } from '../../core/tokens.ts';
 import { buildAdaptiveCandidateBatchArb, pickFirstEnabledCall } from './example-seeds.ts';
@@ -113,10 +114,19 @@ export async function runTwinAdapterTests(
   const { config, oracle, area, program } = ctx;
   const leftCfg = resolveAdapterCfg(config.verification.adapters, left);
   const rightCfg = resolveAdapterCfg(config.verification.adapters, right);
-  const numRuns = ctx.cliRuns ?? Math.min(
-    leftCfg?.fc_runs ?? config.verification.fc_runs,
-    rightCfg?.fc_runs ?? config.verification.fc_runs,
-  );
+  const leftRuns = resolveEffectiveFcRuns({
+    cliRuns: ctx.cliRuns,
+    verification: config.verification,
+    areaName: area.areaName,
+    adapterNames: [left.adapter.name, left.specName],
+  });
+  const rightRuns = resolveEffectiveFcRuns({
+    cliRuns: ctx.cliRuns,
+    verification: config.verification,
+    areaName: area.areaName,
+    adapterNames: [right.adapter.name, right.specName],
+  });
+  const numRuns = Math.min(leftRuns, rightRuns);
   const seed = resolveEffectiveSeed(ctx.cliSeed, leftCfg?.fc_seed ?? rightCfg?.fc_seed, config.verification.fc_seed);
   const maxSteps = Math.min(
     leftCfg?.fc_max_steps ?? config.verification.fc_max_steps,

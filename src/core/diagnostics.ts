@@ -1,3 +1,5 @@
+import type { LawVacuityCoverage } from './law-coverage.ts';
+
 export interface Position {
   readonly line: number;
   readonly col: number;
@@ -97,6 +99,8 @@ export type DiagnosticCode =
   | 'E520'
   | 'E521'
   | 'E522'
+  | 'E523'
+  | 'W524'
   | 'E601'
   | 'E602'
   | 'E603'
@@ -121,6 +125,7 @@ export interface Diagnostic {
   readonly message: string;
   readonly because?: string;
   readonly hint?: string;
+  readonly coverage?: LawVacuityCoverage;
 }
 
 export function makeSpan(start: Position, end: Position): Span {
@@ -137,6 +142,7 @@ export function makeDiagnostic(
     readonly area?: string;
     readonly because?: string;
     readonly hint?: string;
+    readonly coverage?: LawVacuityCoverage;
   },
 ): Diagnostic {
   return {
@@ -148,6 +154,7 @@ export function makeDiagnostic(
     message,
     ...(options?.because !== undefined ? { because: options.because } : {}),
     ...(options?.hint !== undefined ? { hint: options.hint } : {}),
+    ...(options?.coverage !== undefined ? { coverage: options.coverage } : {}),
   };
 }
 

@@ -1,4 +1,5 @@
 import type { IrAction, IrExpr, IrQuantItem } from '../../../core/ir/types.ts';
+import { flattenAndConjuncts } from '../../../core/law-coverage.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import { compileTypeArbitrary } from './arbitraries.ts';
 import { nextTmp, type CompileContext } from './context.ts';
@@ -21,6 +22,7 @@ export interface QuantLoopOptions {
   readonly seedExpr?: string;
   readonly numRunsExpr?: string;
   readonly hitsVar?: string;
+  readonly covVar?: string;
   readonly statsVar?: string;
   readonly statesVar?: string;
   readonly stepMode?: 'action' | 'query' | 'any_sample';
@@ -122,7 +124,7 @@ function emitLeafCheck(
   opts: QuantLoopOptions,
   catchHoles: boolean,
 ): void {
-  const { lawName, whereExpr, bodyExpr, isStep, baseCtx, hitsVar = '_hits', statsVar } = opts;
+  const { lawName, whereExpr, bodyExpr, isStep, baseCtx, hitsVar = '_hits', covVar = '_cov', statsVar } = opts;
   const lCtx: CompileContext = {
     area: baseCtx.area,
     program: baseCtx.program,
@@ -137,7 +139,6 @@ function emitLeafCheck(
     isReaderByKey: baseCtx.isReaderByKey,
     tmpCounter: baseCtx.tmpCounter,
   };
-  const whereCond = whereExpr !== undefined ? compileIrExpr(whereExpr, lCtx) : null;
   const topImp = unwrapTopImplies(bodyExpr);
   const diagCode = compileDiagnoseIrExpr(bodyExpr, lCtx);
   if (isStep && !witnessFields.some((w) => w.startsWith('call') || w.startsWith('target'))) {
@@ -150,23 +151,39 @@ function emitLeafCheck(
   if (statsVar !== undefined) {
     leafLines.push(`${leafPad}if (${statsVar} !== undefined) ${statsVar}.runs++;`);
   }
-  if (whereCond === null && topImp === null) {
+  if (whereExpr === undefined && topImp === null) {
     const bodyCond = compileIrExpr(bodyExpr, lCtx);
     leafLines.push(`${leafPad}if (!(${bodyCond})) {`);
     leafLines.push(`${leafPad}  ${failLine}`);
     leafLines.push(`${leafPad}}`);
   } else {
-    const guardExpr = topImp !== null
-      ? (whereCond !== null ? `(${whereCond}) && (${compileIrExpr(topImp.antecedent, lCtx)})` : compileIrExpr(topImp.antecedent, lCtx))
-      : whereCond!;
+    const conjuncts: readonly IrExpr[] = [
+      ...(whereExpr !== undefined ? flattenAndConjuncts(whereExpr) : []),
+      ...(topImp !== null ? flattenAndConjuncts(topImp.antecedent) : []),
+    ];
+    const condCodes = conjuncts.map((c) => compileIrExpr(c, lCtx));
     const checkExpr = topImp !== null ? compileIrExpr(topImp.consequent, lCtx) : compileIrExpr(bodyExpr, lCtx);
     const lawJson = JSON.stringify(lawName);
-    leafLines.push(`${leafPad}if (${guardExpr}) {`);
-    leafLines.push(`${leafPad}  if (${hitsVar} !== undefined) ${hitsVar}[${lawJson}] = (${hitsVar}[${lawJson}] ?? 0) + 1;`);
-    leafLines.push(`${leafPad}  if (!(${checkExpr})) {`);
-    leafLines.push(`${leafPad}    ${failLine}`);
-    leafLines.push(`${leafPad}  }`);
-    leafLines.push(`${leafPad}}`);
+    const lcVar = nextTmp(baseCtx, '_lc');
+    const zeros = Array.from({ length: condCodes.length }, () => '0').join(', ');
+    leafLines.push(`${leafPad}const ${lcVar} = ${covVar} !== undefined ? (${covVar}[${lawJson}] ?? (${covVar}[${lawJson}] = { attempts: 0, fullHits: 0, evals: [${zeros}], hits: [${zeros}] })) : undefined;`);
+    leafLines.push(`${leafPad}if (${lcVar} !== undefined) ${lcVar}.attempts++;`);
+    let curPad = leafPad;
+    for (let ci = 0; ci < condCodes.length; ci++) {
+      leafLines.push(`${curPad}if (${lcVar} !== undefined) ${lcVar}.evals[${ci}] = (${lcVar}.evals[${ci}] ?? 0) + 1;`);
+      leafLines.push(`${curPad}if (${condCodes[ci]}) {`);
+      curPad += '  ';
+      leafLines.push(`${curPad}if (${lcVar} !== undefined) ${lcVar}.hits[${ci}] = (${lcVar}.hits[${ci}] ?? 0) + 1;`);
+    }
+    leafLines.push(`${curPad}if (${lcVar} !== undefined) ${lcVar}.fullHits++;`);
+    leafLines.push(`${curPad}if (${hitsVar} !== undefined) ${hitsVar}[${lawJson}] = (${hitsVar}[${lawJson}] ?? 0) + 1;`);
+    leafLines.push(`${curPad}if (!(${checkExpr})) {`);
+    leafLines.push(`${curPad}  ${failLine}`);
+    leafLines.push(`${curPad}}`);
+    for (let ci = condCodes.length - 1; ci >= 0; ci--) {
+      curPad = curPad.slice(0, -2);
+      leafLines.push(`${curPad}}`);
+    }
   }
   if (catchHoles) {
     lines.push(`${pad}try {`);

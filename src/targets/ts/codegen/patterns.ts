@@ -47,7 +47,7 @@ export function compilePatternCheck(
       return {
         cond:
           u.kind === 'option' && needsBoxedOption(u.elem)
-            ? `${scrExpr}.tag === 'none'`
+            ? `(${scrExpr} as { readonly tag: string }).tag === 'none'`
             : `${scrExpr} === null`,
         bindings: [],
       };
@@ -79,13 +79,16 @@ export function compilePatternCheck(
     }
     case 'some': {
       if (u.kind === 'option' && needsBoxedOption(u.elem)) {
-        const inner = compilePatternCheck(pat.inner, `${scrExpr}.value`, ctx);
+        const valExpr = `(${scrExpr} as { readonly tag: 'some'; readonly value: ${resolveTypeNameTS(u.elem, ctx)} }).value`;
+        const inner = compilePatternCheck(pat.inner, valExpr, ctx);
+        const tagCheck = `(${scrExpr} as { readonly tag: string }).tag === 'some'`;
         return {
-          cond: inner.cond === 'true' ? `${scrExpr}.tag === 'some'` : joinPatternAnd([`${scrExpr}.tag === 'some'`, inner.cond]),
+          cond: inner.cond === 'true' ? tagCheck : joinPatternAnd([tagCheck, inner.cond]),
           bindings: inner.bindings,
         };
       }
-      const inner = compilePatternCheck(pat.inner, `${scrExpr}`, ctx);
+      const narrowedScr = isSimplePatExpr(scrExpr) ? scrExpr : `(${scrExpr})!`;
+      const inner = compilePatternCheck(pat.inner, narrowedScr, ctx);
       return {
         cond: inner.cond === 'true' ? `${scrExpr} !== null` : joinPatternAnd([`${scrExpr} !== null`, inner.cond]),
         bindings: inner.bindings,
@@ -147,10 +150,10 @@ export function compilePatternCheck(
             : pat.typeName !== undefined
               ? (ctx.tsNameByKey.get(typeKey(ctx.area.areaName, pat.typeName)) ?? sanitizeIdent(pat.typeName))
               : 'never';
-        const conds: string[] = [`${scrExpr}.kind === ${JSON.stringify(pat.variantName)}`];
+        const conds: string[] = [`(${scrExpr} as { readonly kind: string }).kind === ${JSON.stringify(pat.variantName)}`];
         const bindings: PatternBinding[] = [];
         for (let i = 0; i < pat.args.length; i++) {
-          const argExpr = `(${scrExpr} as Extract<${unionTs}, { kind: ${JSON.stringify(pat.variantName)} }>).args[${i}]`;
+          const argExpr = `(${scrExpr} as ${unionTs} as Extract<${unionTs}, { kind: ${JSON.stringify(pat.variantName)} }>).args[${i}]`;
           const sub = compilePatternCheck(pat.args[i]!, argExpr, ctx);
           if (sub.cond !== 'true') conds.push(sub.cond);
           bindings.push(...sub.bindings);

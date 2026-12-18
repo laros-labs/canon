@@ -1,16 +1,9 @@
 import * as fc from 'fast-check';
-import {
-  AdapterDiagnosticError,
-  HandleTable,
-} from '../../core/adapter.ts';
-import {
-  buildFullPoolTemplateState,
-  executeVerifiedAdapterStep,
-  type ActionCallLike,
-  type OracleStateLike,
-  type StepResultLike,
-} from '../../core/adapter-step.ts';
+import { AdapterDiagnosticError, HandleTable } from '../../core/adapter.ts';
+import { buildFullPoolTemplateState, executeVerifiedAdapterStep, type ActionCallLike, type OracleStateLike, type StepResultLike } from '../../core/adapter-step.ts';
+import { resolveEffectiveFcRuns } from '../../core/config.ts';
 import { unwrapTopImplies } from '../../core/ir/temporal.ts';
+import { createEmptyObservation, flattenAndConjuncts, type LawCoverageObservation } from '../../core/law-coverage.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
 import { fileForSpan, type AreaEnv, type ProgramEnv } from '../../core/env.ts';
 import { UnresolvedHoleError, type CanonValue, type StateReaderHooks } from '../../core/eval/values.ts';
@@ -20,26 +13,14 @@ import { irExprUsesExternalBindsFn } from '../../core/runtime/examples.ts';
 import type { SemType } from '../../core/types.ts';
 import { wireToCanonValue } from './codec-marshal.ts';
 import {
-  collectSegmentJointVars,
-  countJointSegments,
-  evalLawIrExpr,
-  formatLawBindingsSuffix,
-  irExprUsesTemporalOrStateRefs,
-  isFiniteLawVarDomain,
-  isQuantSegmentSep,
-  makeOracleStateHooks,
-  sampleJointLawVarTuples,
-  sampleLawVarValues,
+  collectSegmentJointVars, countJointSegments, evalLawIrExpr, formatLawBindingsSuffix,
+  irExprUsesTemporalOrStateRefs, isFiniteLawVarDomain, isQuantSegmentSep,
+  makeOracleStateHooks, sampleJointLawVarTuples, sampleLawVarValues,
 } from './eval-bridge.ts';
 import type { AreaRunnerContext, LoadedBoundAdapter } from './runner-types.ts';
 import {
-  adapterErrorToDiagnostic,
-  extractAdapterError,
-  hydrateVerifiedDriver,
-  isLawForAdapter,
-  pushLawFailureDiagnostic,
-  resolveAdapterCfg,
-  safeSample,
+  adapterErrorToDiagnostic, extractAdapterError, hydrateVerifiedDriver,
+  isLawForAdapter, pushLawFailureDiagnostic, resolveAdapterCfg, safeSample,
 } from './runner-utils.ts';
 
 function pickStepTargets(
@@ -105,18 +86,31 @@ function checkLawBodyAndHits(
   hooksPost: StateReaderHooks | undefined,
   stateHooksByVar: ReadonlyMap<string, StateReaderHooks>,
   hits: Record<string, number>,
+  cov?: Record<string, LawCoverageObservation>,
 ): void {
-  if (law.where !== undefined) {
-    const w = evalLawIrExpr(law.where, env, irArea, area, program, hooksPre, hooksPost, stateHooksByVar);
-    if (w.kind !== 'bool' || !w.value) return;
-  }
   const suffix = formatLawBindingsSuffix(env);
   const topImp = unwrapTopImplies(law.body);
-  if (topImp !== null) {
-    const ant = evalLawIrExpr(topImp.antecedent, env, irArea, area, program, hooksPre, hooksPost, stateHooksByVar);
-    if (ant.kind !== 'bool' || !ant.value) return;
+  if (law.where !== undefined || topImp !== null) {
+    const conjuncts = [
+      ...(law.where !== undefined ? flattenAndConjuncts(law.where) : []),
+      ...(topImp !== null ? flattenAndConjuncts(topImp.antecedent) : []),
+    ];
+    let lc = cov?.[law.name];
+    if (cov !== undefined && lc === undefined) {
+      lc = createEmptyObservation(conjuncts.length);
+      cov[law.name] = lc;
+    }
+    if (lc !== undefined) lc.attempts++;
+    for (let i = 0; i < conjuncts.length; i++) {
+      if (lc !== undefined) lc.evals[i] = (lc.evals[i] ?? 0) + 1;
+      const v = evalLawIrExpr(conjuncts[i]!, env, irArea, area, program, hooksPre, hooksPost, stateHooksByVar);
+      if (v.kind !== 'bool' || !v.value) return;
+      if (lc !== undefined) lc.hits[i] = (lc.hits[i] ?? 0) + 1;
+    }
+    if (lc !== undefined) lc.fullHits++;
     hits[law.name] = (hits[law.name] ?? 0) + 1;
-    const cons = evalLawIrExpr(topImp.consequent, env, irArea, area, program, hooksPre, hooksPost, stateHooksByVar);
+    const targetExpr = topImp !== null ? topImp.consequent : law.body;
+    const cons = evalLawIrExpr(targetExpr, env, irArea, area, program, hooksPre, hooksPost, stateHooksByVar);
     if (cons.kind !== 'bool' || !cons.value) {
       throw new AdapterDiagnosticError('E506', `Law "${law.name}" failed on consequent${suffix}.`, {
         area: area.areaName,
@@ -141,13 +135,14 @@ export async function evaluateExternalOrHyperLaw(params: {
   readonly ctx: AreaRunnerContext;
   readonly states: readonly OracleStateLike[];
   readonly hits: Record<string, number>;
+  readonly cov?: Record<string, LawCoverageObservation>;
   readonly callExternalFn?: StateReaderHooks['callExternalFn'];
   readonly bound?: LoadedBoundAdapter;
   readonly numRuns: number;
   readonly seed?: number;
   readonly addTestRun: () => void;
 }): Promise<void> {
-  const { law, ctx, states, hits, callExternalFn, bound, numRuns, addTestRun } = params;
+  const { law, ctx, states, hits, cov, callExternalFn, bound, numRuns, addTestRun } = params;
   const { area, program, oracle } = ctx;
   const effSeed = params.seed ?? ctx.cliSeed ?? ctx.config.verification.fc_seed ?? 42;
   const irArea = getOrLowerArea(area, program);
@@ -210,7 +205,7 @@ export async function evaluateExternalOrHyperLaw(params: {
     if (qIdx >= law.quantifiers.length) {
       addTestRun();
       try {
-        checkLawBodyAndHits(law, env, irArea, area, program, hooksPre, hooksPost, stateHooksByVar, hits);
+        checkLawBodyAndHits(law, env, irArea, area, program, hooksPre, hooksPost, stateHooksByVar, hits, cov);
       } catch (err) {
         if (err instanceof UnresolvedHoleError) return;
         if (err instanceof AdapterDiagnosticError) throw err;
@@ -296,41 +291,40 @@ export async function evaluateExternalOrHyperLaw(params: {
 
 /** Runs non-step and step `[any]` laws against a bound adapter using `hydrate` / `project`. */
 export async function runAdapterAnyLaws(params: {
-  readonly ctx: AreaRunnerContext;
-  readonly bound: LoadedBoundAdapter;
-  readonly states: readonly OracleStateLike[];
-  readonly hits: Record<string, number>;
-  readonly callExternalFn?: StateReaderHooks['callExternalFn'];
-  readonly failedFns?: ReadonlySet<string>;
-  readonly runnableLawNames: Set<string>;
-  readonly diagnostics: Diagnostic[];
-  readonly crashes: string[];
-  readonly addTestRun: () => void;
-}): Promise<void> {
-  const { ctx, bound, states, hits, callExternalFn, failedFns, runnableLawNames, diagnostics, crashes, addTestRun } = params;
+  readonly ctx: AreaRunnerContext; readonly bound: LoadedBoundAdapter; readonly states: readonly OracleStateLike[];
+  readonly hits: Record<string, number>; readonly cov?: Record<string, LawCoverageObservation>;
+  readonly callExternalFn?: StateReaderHooks['callExternalFn']; readonly failedFns?: ReadonlySet<string>;
+  readonly diagnostics: Diagnostic[]; readonly crashes: string[]; readonly addTestRun: () => void;
+}): Promise<{
+  readonly numRuns: number; readonly nonStepFailLaw: string | null; readonly nonStepAborted: boolean;
+  readonly runnableNonStep: readonly string[]; readonly runnableStep: readonly string[]; readonly failedLaws: ReadonlySet<string>;
+}> {
+  const { ctx, bound, states, hits, cov, callExternalFn, failedFns, diagnostics, crashes, addTestRun } = params;
   const { area, program, oracle, config } = ctx;
   const irArea = getOrLowerArea(area, program);
   const cfg = resolveAdapterCfg(config.verification.adapters, bound);
-  const numRuns = ctx.cliRuns ?? cfg?.fc_runs ?? config.verification.fc_runs;
+  const numRuns = resolveEffectiveFcRuns({ cliRuns: ctx.cliRuns, verification: config.verification, areaName: area.areaName, adapterNames: [bound.adapter.name, bound.specName] });
   const seed = ctx.cliSeed ?? cfg?.fc_seed ?? config.verification.fc_seed ?? 42;
   const matching = irArea.laws.filter((l) => l.mode === 'any' && isLawForAdapter(l, bound));
   const nonStep = matching.filter((l) => !l.hasStepQuantifier);
   const stepLaws = matching.filter((l) => l.hasStepQuantifier);
+  let nonStepFailLaw: string | null = null;
+  let nonStepAborted = false;
+  const runnableNonStep: string[] = [];
+  const runnableStep: string[] = [];
+  const failedLaws = new Set<string>();
 
   if (nonStep.length > 0) {
     const hasHydrate = typeof bound.adapter.hydrate === 'function';
     const hasProject = typeof bound.adapter.project === 'function';
-    const explicitTargeted = nonStep.some((l) => l.adapters.length > 0);
     if (!hasHydrate || !hasProject) {
-      if (explicitTargeted) {
+      if (nonStep.some((l) => l.adapters.length > 0)) {
         for (const l of nonStep.filter((x) => x.adapters.length > 0)) {
-          diagnostics.push(
-            makeDiagnostic('E510', fileForSpan(area, l.span), l.span, `Law "${l.name}" targets adapter "${bound.adapter.name}", which is missing hydrate() or project().`, { area: area.areaName }),
-          );
+          diagnostics.push(makeDiagnostic('E510', fileForSpan(area, l.span), l.span, `Law "${l.name}" targets adapter "${bound.adapter.name}", which is missing hydrate() or project().`, { area: area.areaName }));
         }
       }
     } else {
-      for (const l of nonStep) runnableLawNames.add(l.name);
+      for (const l of nonStep) runnableNonStep.push(l.name);
       try {
         const projectedStates: OracleStateLike[] = [];
         for (const st of states.slice(0, numRuns)) {
@@ -349,9 +343,10 @@ export async function runAdapterAnyLaws(params: {
           }
         }
         const anyStats = { runs: 0 };
-        const fail = oracle.checkAnyLaws(projectedStates, { numRuns, seed, hits, adapter: bound.adapter.name, stats: anyStats });
+        const fail = oracle.checkAnyLaws(projectedStates, { numRuns, seed, hits, ...(cov !== undefined ? { cov } : {}), adapter: bound.adapter.name, stats: anyStats });
         for (let i = 0; i < anyStats.runs; i++) addTestRun();
         if (fail !== null) {
+          nonStepFailLaw = fail.law;
           const failSpan = irArea.laws.find((l) => l.name === fail.law)?.span ?? area.header.span;
           diagnostics.push(makeDiagnostic('E506', fileForSpan(area, failSpan), failSpan, `Law "${fail.law}" failed on adapter "${bound.adapter.name}": ${fail.label ?? 'falsified'} (${oracle.serializeCanonJson(fail.witness)})`, { area: area.areaName }));
         }
@@ -359,12 +354,14 @@ export async function runAdapterAnyLaws(params: {
           if (failedFns !== undefined && failedFns.size > 0 && ((l.where !== undefined && irExprUsesExternalBindsFn(l.where, irArea, program, new Set(), failedFns)) || irExprUsesExternalBindsFn(l.body, irArea, program, new Set(), failedFns))) continue;
           if (callExternalFn === undefined) continue;
           try {
-            await evaluateExternalOrHyperLaw({ law: l, ctx, states: projectedStates, hits, callExternalFn, numRuns, seed, addTestRun });
+            await evaluateExternalOrHyperLaw({ law: l, ctx, states: projectedStates, hits, ...(cov !== undefined ? { cov } : {}), callExternalFn, numRuns, seed, addTestRun });
           } catch (err) {
+            failedLaws.add(l.name);
             pushLawFailureDiagnostic(err, area, l.span, `Law "${l.name}" threw`, diagnostics);
           }
         }
       } catch (err) {
+        nonStepAborted = true;
         const adErr = extractAdapterError(err);
         if (adErr !== null) diagnostics.push(adapterErrorToDiagnostic(adErr, area));
         else crashes.push(err instanceof Error ? err.message : String(err));
@@ -378,16 +375,16 @@ export async function runAdapterAnyLaws(params: {
     const hasHydrate = typeof bound.adapter.hydrate === 'function';
     const hasProject = typeof bound.adapter.project === 'function';
     if (!hasHydrate || (needsProject && !hasProject)) {
-      if (law.adapters.length > 0) {
-        diagnostics.push(makeDiagnostic('E510', fileForSpan(area, law.span), law.span, `Step law "${law.name}" targets adapter "${bound.adapter.name}", which lacks required hydrate()${needsProject ? '/project()' : ''}.`, { area: area.areaName }));
-      }
+      if (law.adapters.length > 0) diagnostics.push(makeDiagnostic('E510', fileForSpan(area, law.span), law.span, `Step law "${law.name}" targets adapter "${bound.adapter.name}", which lacks required hydrate()${needsProject ? '/project()' : ''}.`, { area: area.areaName }));
       continue;
     }
-    runnableLawNames.add(law.name);
+    runnableStep.push(law.name);
     try {
-      await evaluateExternalOrHyperLaw({ law, ctx, states, hits, callExternalFn, bound, numRuns, seed, addTestRun });
+      await evaluateExternalOrHyperLaw({ law, ctx, states, hits, ...(cov !== undefined ? { cov } : {}), callExternalFn, bound, numRuns, seed, addTestRun });
     } catch (err) {
+      failedLaws.add(law.name);
       pushLawFailureDiagnostic(err, area, law.span, `Step law "${law.name}" failed on adapter "${bound.adapter.name}"`, diagnostics);
     }
   }
+  return { numRuns, nonStepFailLaw, nonStepAborted, runnableNonStep, runnableStep, failedLaws };
 }

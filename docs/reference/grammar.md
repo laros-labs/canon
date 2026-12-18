@@ -164,7 +164,7 @@ Literal         ::= IntLit | StringLit | BoolLit
 ```ebnf
 AtomDecl        ::= "atom" Ident ("bound" IntLit)? ("{" FieldDecl* "}")?
 EntityDecl      ::= "entity" Ident ("bound" IntLit)? "{" EntityField* "}"
-EntityField     ::= ("static" | "var")? FieldName ":" TypeExpr ","? (* omitted mutability defaults to static *)
+EntityField     ::= ("static" | "var")? FieldName ":" TypeExpr ("=" Expr)? ","? (* omitted mutability defaults to static *)
 StateDecl       ::= "state" "{" StateField+ "}"
 StateField      ::= FieldName ":" TypeExpr "=" Expr ","?
 

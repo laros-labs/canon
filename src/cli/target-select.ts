@@ -51,6 +51,7 @@ export async function executeTsAreasTestRun(params: {
   readonly cliSeed?: number;
   readonly draft?: boolean;
   readonly concurrency?: boolean;
+  readonly progress?: boolean;
   readonly strictImportsOnly: boolean;
   readonly witnesses: readonly WitnessFileInput[];
   readonly hooks?: CanonTestTsHooks;
@@ -71,6 +72,7 @@ export async function executeTsAreasTestRun(params: {
     cliSeed,
     draft,
     concurrency,
+    progress,
     strictImportsOnly,
     witnesses,
     hooks,
@@ -95,6 +97,7 @@ export async function executeTsAreasTestRun(params: {
       ...(cliSeed !== undefined ? { cliSeed } : {}),
       ...(draft ? { draft: true } : {}),
       ...(concurrency ? { concurrency: true } : {}),
+      ...(progress ? { progress: true } : {}),
       strictImportsOnly,
       witnesses,
     });
@@ -151,6 +154,7 @@ export async function executeTsAreasTestRun(params: {
       ...(cliRuns !== undefined ? { cliRuns } : {}),
       ...(cliSeed !== undefined ? { cliSeed } : {}),
       ...(draft ? { draft: true } : {}),
+      ...(progress ? { progress: true } : {}),
       ...(selectedAdapters.length > 0 ? { selectedAdapterIds: selectedAdapters } : {}),
       boundAdapters: loadedAdapters.adapters,
       boundModuleCache,

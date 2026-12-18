@@ -7,6 +7,7 @@ import {
   checkInvariantDecl,
   checkRuleDecl,
   checkStateDecl,
+  checkEntityDefaults,
   checkTypeAliasWhere,
 } from './checker/decls.ts';
 import { checkExampleDecl } from './checker/examples.ts';
@@ -54,7 +55,8 @@ export function areaNeedsRuntimeCheck(area: AreaEnv): boolean {
   return (
     area.stateFields.size > 0 ||
     area.spec.decls.some(
-      (decl) => decl.kind === 'ActionDecl' || decl.kind === 'QueryDecl' || decl.kind === 'ExampleDecl',
+      (decl) => decl.kind === 'ActionDecl' || decl.kind === 'QueryDecl' || decl.kind === 'ExampleDecl' ||
+        (decl.kind === 'EntityDecl' && decl.fields.some((f) => f.defaultValue !== undefined)),
     )
   );
 }
@@ -179,6 +181,9 @@ function checkDecl(
   switch (decl.kind) {
     case 'TypeDecl':
       checkTypeAliasWhere(decl, area, program, diags, onMatchExpr);
+      break;
+    case 'EntityDecl':
+      checkEntityDefaults(decl, area, program, diags, onMatchExpr);
       break;
     case 'StateDecl':
       checkStateDecl(decl, area, program, diags, onMatchExpr);

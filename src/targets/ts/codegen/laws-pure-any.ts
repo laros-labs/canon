@@ -25,8 +25,9 @@ export function emitPureAndAnyLawEvaluators(
     (l) => l.mode === 'any' && !lawUsesExternalBindsFn(l, irArea, baseCtx),
   );
 
+  const pureAnyOpts = '{ readonly seed?: number; readonly numRuns?: number; readonly hits?: Record<string, number>; readonly cov?: Record<string, { attempts: number; fullHits: number; evals: number[]; hits: number[] }>; readonly adapter?: string; readonly stats?: { runs: number } }';
   lines.push('export function checkPureLaws(');
-  lines.push('  options?: { readonly seed?: number; readonly numRuns?: number; readonly hits?: Record<string, number>; readonly adapter?: string; readonly stats?: { runs: number } },');
+  lines.push(`  options?: ${pureAnyOpts},`);
   lines.push('): LawFailure | null {');
   if (pureLaws.length === 0) {
     lines.push('  void options;');
@@ -62,7 +63,7 @@ export function emitPureAndAnyLawEvaluators(
 
   lines.push('export function checkAnyLaws(');
   lines.push('  states: readonly AreaOracleState[],');
-  lines.push('  options?: { readonly seed?: number; readonly numRuns?: number; readonly hits?: Record<string, number>; readonly adapter?: string; readonly stats?: { runs: number } },');
+  lines.push(`  options?: ${pureAnyOpts},`);
   lines.push('): LawFailure | null {');
   if (anyStateLaws.length === 0) {
     lines.push('  void states;');

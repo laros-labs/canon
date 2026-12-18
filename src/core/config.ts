@@ -52,6 +52,10 @@ export interface AdapterVerificationConfig {
   readonly concurrency_trials?: number;
 }
 
+export interface AreaVerificationConfig {
+  readonly fc_runs?: number;
+}
+
 export interface VerificationConfig {
   readonly default_bound: number;
   readonly alloy_steps: string;
@@ -63,6 +67,7 @@ export interface VerificationConfig {
   readonly fc_seed?: number;
   readonly fc_max_steps: number;
   readonly max_parallel_slots: number;
+  readonly areas: Readonly<Record<string, AreaVerificationConfig>>;
   readonly adapters: Readonly<Record<string, AdapterVerificationConfig>>;
 }
 
@@ -141,6 +146,7 @@ export const DEFAULT_CANON_CONFIG: CanonConfig = {
     fc_seed: 42,
     fc_max_steps: 30,
     max_parallel_slots: 2,
+    areas: {},
     adapters: {},
   },
   boundaries: DEFAULT_BOUNDARIES_CONFIG,
@@ -161,7 +167,8 @@ export const DEFAULT_CANON_CONFIG: CanonConfig = {
 
 const ALLOWED_ROOT_KEYS = new Set(['project', 'targets', 'codec', 'codegen', 'code_areas', 'verification', 'boundaries', 'hygiene', 'governance', 'hook']);
 const ALLOWED_PROJECT_KEYS = new Set(['spec_version', 'specs_dir', 'gen_dir', 'target', 'targets', 'locales']);
-const ALLOWED_VERIFICATION_KEYS = new Set(['default_bound', 'alloy_steps', 'alloy_int_bitwidth', 'alloy_jar', 'alloy_solver', 'z3_timeout_ms', 'fc_runs', 'fc_seed', 'fc_max_steps', 'max_parallel_slots', 'adapters']);
+const ALLOWED_VERIFICATION_KEYS = new Set(['default_bound', 'alloy_steps', 'alloy_int_bitwidth', 'alloy_jar', 'alloy_solver', 'z3_timeout_ms', 'fc_runs', 'fc_seed', 'fc_max_steps', 'max_parallel_slots', 'areas', 'adapters']);
+const ALLOWED_AREA_VERIFICATION_KEYS = new Set(['fc_runs']);
 const ALLOWED_ADAPTER_KEYS = new Set(['fc_runs', 'fc_seed', 'fc_max_steps', 'concurrency_trials']);
 const ALLOWED_HYGIENE_KEYS = new Set([
   'max_code_lines', 'max_test_lines', 'max_spec_lines', 'max_adapter_lines',
@@ -221,6 +228,14 @@ export function parseCanonConfig(source: string): CanonConfig {
   if (solverRaw !== 'sat4j' && solverRaw !== 'minisat') {
     throw new CanonConfigError('Invalid "verification.alloy_solver": expected "sat4j" or "minisat".');
   }
+  const areasRaw = asTable(verT.areas, 'verification.areas');
+  const areas: Record<string, AreaVerificationConfig> = {};
+  for (const [arName, arVal] of Object.entries(areasRaw)) {
+    const arT = asTable(arVal, `verification.areas.${arName}`);
+    assertKnownKeys(arT, ALLOWED_AREA_VERIFICATION_KEYS, `verification.areas.${arName}`);
+    const fcRuns = readTomlScalar(arT.fc_runs, `verification.areas.${arName}.fc_runs`, 'opt_pos_int');
+    areas[arName] = { ...(fcRuns !== undefined ? { fc_runs: fcRuns } : {}) };
+  }
   const adaptersRaw = asTable(verT.adapters, 'verification.adapters');
   const adapters: Record<string, AdapterVerificationConfig> = {};
   for (const [adName, adVal] of Object.entries(adaptersRaw)) {
@@ -248,6 +263,7 @@ export function parseCanonConfig(source: string): CanonConfig {
     fc_seed: readTomlScalar(verT.fc_seed, 'verification.fc_seed', 'seed_int') ?? DEFAULT_CANON_CONFIG.verification.fc_seed ?? 42,
     fc_max_steps: readTomlScalar(verT.fc_max_steps, 'verification.fc_max_steps', 'pos_int', DEFAULT_CANON_CONFIG.verification.fc_max_steps),
     max_parallel_slots: readTomlScalar(verT.max_parallel_slots, 'verification.max_parallel_slots', 'pos_int', DEFAULT_CANON_CONFIG.verification.max_parallel_slots),
+    areas,
     adapters,
   };
 
@@ -328,4 +344,31 @@ export function parseCanonConfig(source: string): CanonConfig {
     governance,
     hook,
   };
+}
+
+/**
+ * Resolves effective verification trial count using strict precedence:
+ * CLI `--runs` > `[verification.adapters.<id>].fc_runs` > `[verification.areas.<area>].fc_runs` >
+ * `[verification].fc_runs` (optionally capped by `capDefault`) > built-in default (200).
+ */
+export function resolveEffectiveFcRuns(params: {
+  readonly cliRuns?: number;
+  readonly verification: VerificationConfig;
+  readonly areaName: string;
+  readonly adapterNames?: readonly (string | undefined)[];
+  readonly capDefault?: number;
+}): number {
+  const { cliRuns, verification, areaName, adapterNames, capDefault } = params;
+  if (cliRuns !== undefined) return cliRuns;
+  if (adapterNames !== undefined) {
+    for (const name of adapterNames) {
+      if (name === undefined) continue;
+      const adRuns = verification.adapters[name]?.fc_runs;
+      if (adRuns !== undefined) return adRuns;
+    }
+  }
+  const areaRuns = verification.areas[areaName]?.fc_runs;
+  if (areaRuns !== undefined) return areaRuns;
+  const globalRuns = verification.fc_runs;
+  return capDefault !== undefined ? Math.min(globalRuns, capDefault) : globalRuns;
 }

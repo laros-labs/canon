@@ -23,6 +23,7 @@ export interface AreaRunnerContext {
   readonly cliRuns?: number;
   readonly cliSeed?: number;
   readonly draft?: boolean;
+  readonly progress?: boolean;
   readonly selectedAdapterIds?: readonly string[];
   readonly boundAdapters: readonly LoadedBoundAdapter[];
   readonly boundModuleCache?: Map<string, Record<string, unknown>>;

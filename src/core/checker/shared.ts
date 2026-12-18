@@ -19,7 +19,7 @@ export function checkCreateExprType(
   fields: readonly FieldInit[],
   span: Span,
   ctx: CheckContext,
-  options?: { readonly allowReadsForeign?: boolean; readonly when?: Expr },
+  options?: { readonly allowReadsForeign?: boolean; readonly when?: Expr; readonly requireExplicit?: boolean },
 ): SemType {
   if (entityRef.area !== undefined) {
     const impErr = checkAreaImportAllowed(ctx.area, entityRef.area.name);
@@ -98,8 +98,8 @@ export function checkCreateExprType(
       checkExpr(f.value, fInfo.type, fieldCtx);
     }
   }
-  for (const reqField of semEntity.fields.keys()) {
-    if (!seen.has(reqField)) {
+  for (const [reqField, info] of semEntity.fields) {
+    if (!seen.has(reqField) && (options?.requireExplicit === true || info.defaultValue === undefined)) {
       diag(ctx, 'E221', span, `Missing field "${reqField}" in create ${tEntry.name}.`);
     }
   }

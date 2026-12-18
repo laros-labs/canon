@@ -16,6 +16,8 @@ Use `reads` to include read-only snapshots from another area. Examples can seed 
 4. Commit creations, updates, and destruction together. Effect expressions read the pre-state and earlier bindings. Unassigned fields keep their values. Writing the same location twice is an error.
 5. Evaluate the return expression. Ordinary reads use the pre-state. Use `next(expr)` to read committed state, such as `return next(state.total)`.
 
+Entity fields may declare a default with `= expression` for either `static` or `var` fields. `create` and `create_each` use it only when the field is omitted; explicit values, including `none` and empty collections, take precedence. Fields without defaults remain required, including optional fields. Defaults must be closed, deterministic expressions: they cannot read state, use caller variables, or call external bindings. Pure rules on constants are allowed. Defaults are checked even if no creation uses them, and each creation evaluates its own value. Projection and hydration still require the declared entity fields.
+
 `create_each` iterates lists in index order and sets in canonical order. It returns a list of newly created handles for a list input or a map from input values to handles for a set input. Use `terminal(x in start: step_expr)` (`Option<T>`) to follow option-returning steps until termination or cycle (`none`), and `join_over(x in iter: expr)` to compute lattice joins over finite sets or lists (returning lattice bottom when empty).
 
 ## Queries and environment actions
@@ -34,7 +36,7 @@ Use `at(snapshot, expr)` to evaluate reads against a named snapshot. In a step l
 
 For adapter-targeted snapshot laws, implement `hydrate` and `project`. Step laws require `hydrate` and can also require `project` when they read post-state. See [Testing and Adapters](../TESTING_AND_ADAPTERS.md).
 
-The `[inductive]` modifier opts into the static Alloy-subset lint. The Alloy proof backend is [planned](../ROADMAP.md).
+The `[inductive]` modifier opts into the static Alloy-subset lint. This lint checks whether the law uses supported constructs. It does not run Alloy or prove the law.
 
 See [Language Grammar](./grammar.md#state-actions-checks-and-queries).
 

@@ -1,21 +1,20 @@
 import type {
   AssumeDecl,
+  EntityDecl,
   InvariantDecl,
   RuleDecl,
   StateDecl,
   TypeDecl,
 } from '../ast.ts';
+import { diag, makeBaseContext, checkExpr, checkOutcome, narrowCondition } from '../expr.ts';
 import type { Diagnostic } from '../diagnostics.ts';
 import type { AreaEnv, ProgramEnv } from '../env.ts';
-import {
-  checkExpr,
-  checkOutcome,
-  diag,
-  makeBaseContext,
-  narrowCondition,
-} from '../expr.ts';
 import { refinementSamplingDiagnostic } from '../canon_core.rules.canon.ts';
 import { isDirectLinearIntBoundsPredicate } from '../ir/canonical.ts';
+import { irExprHasDependency } from '../ir/dependencies.ts';
+import { createProgramMonoState, drainMonoRules, getOrLowerArea } from '../ir/lower.ts';
+import { lowerExpr } from '../ir/lower-expr.ts';
+import type { IrRule } from '../ir/types.ts';
 import { withTypeParams } from '../resolver/generics.ts';
 import { unwrapType } from '../types.ts';
 import type { OnMatchExpr } from './shared.ts';
@@ -48,6 +47,48 @@ export function checkTypeAliasWhere(
       `Refinement predicate on "${decl.name.name}" falls back to filter sampling and may starve fast-check.`,
       'warning',
     );
+  }
+}
+
+export function checkEntityDefaults(
+  decl: EntityDecl, area: AreaEnv, program: ProgramEnv, diags: Diagnostic[], onMatchExpr: OnMatchExpr,
+): void {
+  const entity = area.types.get(decl.name.name)?.semType;
+  if (entity?.kind !== 'entity') return;
+  const ctx = makeBaseContext(area, program, diags, 'state_init', { onMatchExpr });
+  const ownerIr = getOrLowerArea(area, program);
+  for (const f of decl.fields) {
+    if (f.defaultValue === undefined) continue;
+    const type = entity.fields.get(f.name.name)?.type ?? { kind: 'error' };
+    const startIdx = diags.length;
+    checkExpr(f.defaultValue, type, ctx);
+    let hasError = false;
+    for (let i = startIdx; i < diags.length; i++) {
+      const d = diags[i]!;
+      if (d.code === 'E212' && d.message.startsWith('State initializers ')) {
+        diags[i] = { ...d, message: `Entity defaults ${d.message.slice('State initializers '.length)}` };
+      }
+      if (d.severity === 'error') hasError = true;
+    }
+    if (hasError) continue;
+    const monoState = createProgramMonoState();
+    const ir = lowerExpr(f.defaultValue, { area, program, vars: new Map(), monoState }, type);
+    drainMonoRules(monoState, program);
+    const extraRulesByArea = new Map<string, Map<string, IrRule>>();
+    for (const [an, rs] of monoState.monoRulesByArea) {
+      extraRulesByArea.set(an, new Map(rs.map((r) => [r.name, r])));
+    }
+    const isCtxBuiltin = (n: string): boolean => ['instances', 'live', 'at', 'next', 'once', 'historically', 'unchanged'].includes(n);
+    if (irExprHasDependency(ir, ownerIr, program, (node) =>
+      node.kind === 'state_field' || node.kind === 'unchanged_all' ||
+      (node.kind === 'field' && (node.targetKind === 'entity' || node.targetKind === 'atom')) ||
+      (node.kind === 'builtin' && isCtxBuiltin(node.name)) ||
+      (node.kind === 'call' && (
+        node.target.kind === 'binds_fn' || node.target.kind === 'query' ||
+        (node.target.kind === 'builtin' && isCtxBuiltin(node.target.name))
+      )), new Set(), extraRulesByArea)) {
+      diag(ctx, 'E212', f.defaultValue.span, 'Entity defaults must be closed and cannot depend on runtime context.');
+    }
   }
 }
 

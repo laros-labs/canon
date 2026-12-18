@@ -10,7 +10,7 @@ Docs: https://docs.laros.systems/canon · Full online corpus: https://docs.laros
 
 | Command | Purpose |
 | :--- | :--- |
-| `canon check [--json] [--draft] [--config <path>] [--target <id>] [--jobs <n>] [--no-cache] [--profile] [--ratchet] [--ratchet-update] [--ratchet-file <path>] [files...]` | Parse, typecheck, decision-grid completeness/disjointness, `example` execution, cached/parallel runtime checks, TS/Python boundary, clone & ratchet checks, `[governance]` pipe. |
+| `canon check [--json] [--draft] [--codegen] [--config <path>] [--target <id>] [--jobs <n>] [--no-cache] [--profile] [--ratchet] [--ratchet-update] [--ratchet-file <path>] [files...]` | Parse, typecheck, decision-grid completeness/disjointness, `example` execution, cached/parallel runtime checks, TS/Python boundary, clone & ratchet checks, optional `--codegen` freshness check (`E523`), `[governance]` pipe. |
 | `canon test [--json] [--draft] [--target <id>] [--area <name>]... [--adapter <id>]... [--all] [--runs <n>] [--seed <n>] [--concurrency] [--replay-witnesses <path>]` | Emit oracles and test `[pure]`/`[any]`/`[reachable]` laws, `binds schema`/`binds fn`, twin adapters, `SpecAdapter` fuzzing + shrinking (auto-saving shrunk witnesses on `E506`/`E509`), single-file or directory witness replay, and 2-way concurrency. Seed exploration is invariant across `fragment area` moves. |
 | `canon fmt [--check | --write] [files...]` | Deterministic 2-space canonical formatter (`--check` exits `1` on drift; `--write` formats in place as a no-op alias). |
 | `canon codegen [--out-dir <dir>] [--target <id>]... [--emitter <module>]... [--list-targets] [--draft] [--check] [files...]` | Emit TS/Python oracles (`ts`, `python`), standalone app contracts (`ts-app`, `python-app`), or custom `CanonEmitter` files (`--check` exits `1` if missing or stale; `[codegen.ts_app]` supports `pub` visibility filtering with `exports = "auto" \| "pub_only"`, `caller_roots`, `unused_pub` / `unused_pub_ignore_areas`, `file_suffix`, `runtime_roots`, `enum_strip_prefix`/`enum_prefixes`, `int`/`bigint_types`/`bigint_areas`, per-root split files, pure row transitions, and `canon.lock.json`). |
@@ -44,7 +44,7 @@ tsconfig = "tsconfig.json"
 
 [verification]
 default_bound = 3
-fc_runs = 200
+fc_runs = 200                         # override per area via [verification.areas.<name>].fc_runs or per adapter
 fc_seed = 42
 max_parallel_slots = 2
 
@@ -70,7 +70,8 @@ near_clone_pct = 85
 - **Header**: `canon 0.8` then `area <snake_case_name>` matching filename stem (`foo.canon` -> `area foo`). Split large areas across files using `fragment area <name>` (any filename stem; shares namespace, merged `state {}`, and single-writer `E220` boundary with its primary `area`; forbids header clauses `E101`; reports diagnostics on the declaring fragment file; preserves canonical seed ordering across file moves).
 - **Area clauses**: `owns code "dir/"`, `owns enum TypeName`, `imports only a, b`, `imports code c`, `reads other_area`, `codec with { ... }`, `binds schema T [for <target>] = "./path"::Export with?`, `binds fn f(x: T) -> R [for <target>] = "./path"::export with?`, `binds adapter id [for <target>] = "./path"::adapter`.
 - **Graph & lattice built-ins**: `terminal(x in start: step_expr)` traverses linked option steps with cycle detection (`Option<T>`, `none` on cycle); `join_over(x in iter: lattice_expr)` joins across finite collections (defaulting empty to lattice bottom).
-- **Types**: `Unit`, `Bool`, `Int`, `String`, `Timestamp`, `Duration`, `T?`, `Result<T, E>`, `Set<T>`, `List<T>`, `Map<K, V>`, `(A, B)`, `enum Name = a | b`, `subset Sub = a`, `partition P { A = a, B = b }`, `lattice L = low < mid < high`, `record R { f: T }`, `type U = v1(Int) | v2`, `type Pos = Int where self >= 0`, `opaque type Id`, `atom Key bound 3`, `entity E bound 3 { static k: Key, var st: Status }`, `state { count: Int = 0 }`.
+- **Types**: `Unit`, `Bool`, `Int`, `String`, `Timestamp`, `Duration`, `T?`, `Result<T, E>`, `Set<T>`, `List<T>`, `Map<K, V>`, `(A, B)`, `enum Name = a | b`, `subset Sub = a`, `partition P { A = a, B = b }`, `lattice L = low < mid < high`, `record R { f: T }`, `type U = v1(Int) | v2`, `type Pos = Int where self >= 0`, `opaque type Id`, `atom Key bound 3`, `entity E bound 3 { static k: Key, var st: Status = pending }`, `state { count: Int = 0 }`.
+- **Entity defaults**: `create` and `create_each` fill omitted fields with their declared closed, deterministic defaults; explicit values win. Fields without defaults remain required, including options. Defaults cannot depend on state, caller variables, or external bindings, and are checked even if unused.
 - **Callables & assertions**:
   - `grid name(a: EnumA, b: Bool) -> Ret because "..." { | a | b | => out | ... }` (exhaustive & disjoint).
   - `rule name(x: T) -> R because "..." = match x { | pat => expr }` or `{ when cond => expr }` (optional `by priority` + `otherwise => expr`).

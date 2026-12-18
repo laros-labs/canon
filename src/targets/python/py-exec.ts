@@ -96,15 +96,20 @@ export function runPythonJson<TReq, TRes>(
   payload: TReq,
   timeoutMs = 120_000,
   configuredPython?: string,
+  inheritStderr = false,
 ): PythonExecResult<TRes> {
   const pyBin = resolvePythonExecutable(workspaceRoot, configuredPython);
   const proc = spawnSync(pyBin, ['-c', pyScript], {
     cwd: workspaceRoot,
     input: JSON.stringify(payload),
     encoding: 'utf8',
+    stdio: ['pipe', 'pipe', 'pipe'],
     maxBuffer: 32 * 1024 * 1024,
     timeout: timeoutMs,
   });
+  if (inheritStderr && proc.stderr && proc.stderr.length > 0) {
+    process.stderr.write(proc.stderr);
+  }
 
   if (proc.error) {
     return {

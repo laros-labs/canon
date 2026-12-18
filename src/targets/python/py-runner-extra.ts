@@ -84,17 +84,17 @@ def _collect_reachable_states(om, payload: dict, runs: int, max_steps: int, seed
             except Exception: break
     return states
 
-def _run_laws(om, payload: dict, hits: dict, diags: list, stats: dict | None = None) -> tuple[int, list]:
+def _run_laws(om, payload: dict, hits: dict, diags: list, stats: dict | None = None, cov: dict | None = None, vacuous_laws: list | None = None) -> tuple[int, list]:
     area, sf, span, ver = payload["areaName"], payload["specFile"], payload["areaSpan"], payload["verification"]
     fc_runs, max_steps, seed, l_spans, l_files = int(ver["fc_runs"]), int(ver["fc_max_steps"]), int(ver["fc_seed"]), (payload.get("lawSpans") or {}), (payload.get("lawFiles") or {})
-    ran, opts = 0, {"seed": seed, "num_runs": fc_runs, "hits": hits}
+    ran, opts, pure_fail_law, pure_aborted, any_fail_law, any_aborted = 0, {"seed": seed, "num_runs": fc_runs, "hits": hits, "cov": cov}, None, False, None, False
     if callable(pure_fn := getattr(om, "check_pure_laws", None)):
         ran += 1
         try:
             if (fail := _call_law_fn(pure_fn, opts=opts)) is not None:
-                ln = _get(fail, "law", default="pure")
-                diags.append(_diag("E506", l_files.get(ln, sf), l_spans.get(ln, span), f"Pure law '{ln}' failed: {_to_json_safe(_get(fail, 'witness', default={}))}", area))
-        except _WireDecodeError as exc: diags.append(_diag("E403", sf, span, f"Pure law wire decode error: {exc}", area))
+                pure_fail_law = _get(fail, "law", default="pure")
+                diags.append(_diag("E506", l_files.get(pure_fail_law, sf), l_spans.get(pure_fail_law, span), f"Pure law '{pure_fail_law}' failed: {_to_json_safe(_get(fail, 'witness', default={}))}", area))
+        except _WireDecodeError as exc: pure_aborted = True; diags.append(_diag("E403", sf, span, f"Pure law wire decode error: {exc}", area))
     any_states = _collect_reachable_states(om, payload, fc_runs, max_steps, seed)
     if stats is not None: stats["states_evaluated"] = stats.get("states_evaluated", 0) + len(any_states)
     any_meta = payload.get("anyLawsMeta") or []
@@ -103,12 +103,17 @@ def _run_laws(om, payload: dict, hits: dict, diags: list, stats: dict | None = N
         ran += 1
         try:
             if (fail := _call_law_fn(any_fn, any_states, opts={**opts, "only_laws": oracle_only_laws})) is not None:
-                ln = _get(fail, "law", default="any")
-                diags.append(_diag("E506", l_files.get(ln, sf), l_spans.get(ln, span), f"Any-state law '{ln}' failed: {_to_json_safe(_get(fail, 'witness', default={}))}", area))
-        except _WireDecodeError as exc: diags.append(_diag("E403", sf, span, f"Any-state law wire decode error: {exc}", area))
+                any_fail_law = _get(fail, "law", default="any")
+                diags.append(_diag("E506", l_files.get(any_fail_law, sf), l_spans.get(any_fail_law, span), f"Any-state law '{any_fail_law}' failed: {_to_json_safe(_get(fail, 'witness', default={}))}", area))
+        except _WireDecodeError as exc: any_aborted = True; diags.append(_diag("E403", sf, span, f"Any-state law wire decode error: {exc}", area))
+    pure_order = payload.get("pureLawsOrder") or [_get(cl, "name") for cl in (getattr(om, "CONDITIONAL_LAWS", ()) or ()) if _get(cl, "mode") == "pure"]
+    pure_skip = set(pure_order) if pure_aborted else (set(pure_order[pure_order.index(pure_fail_law):]) if pure_fail_law in pure_order else (set(pure_order) if pure_fail_law else set()))
+    any_skip = set(oracle_only_laws) if any_aborted else (set(oracle_only_laws[oracle_only_laws.index(any_fail_law):]) if any_fail_law in oracle_only_laws else (set(oracle_only_laws) if any_fail_law else set()))
     for cl in (getattr(om, "CONDITIONAL_LAWS", ()) or ()):
-        if _get(cl, "mode") in ("pure", "any") and not (_get(cl, "adapters") or []) and hits.get(_get(cl, "name"), 0) == 0:
-            ln = _get(cl, "name"); diags.append(_diag("W406", l_files.get(ln, sf), l_spans.get(ln, span), f"Conditional law '{ln}' ({_get(cl, 'mode')}) had 0 antecedent hits across {fc_runs} runs.", area))
+        mode, ln = _get(cl, "mode"), _get(cl, "name")
+        if ((mode == "pure" and ln not in pure_skip) or (mode == "any" and not (_get(cl, "adapters") or []) and ln not in any_skip)) and hits.get(ln, 0) == 0:
+            if vacuous_laws is not None: vacuous_laws.append({"law": ln, "runs": fc_runs, "obs": cov.get(ln) if cov is not None else None})
+            else: diags.append(_diag("W406", l_files.get(ln, sf), l_spans.get(ln, span), f"Conditional law '{ln}' ({mode}) had 0 antecedent hits across {fc_runs} runs.", area))
     return ran, any_states
 
 def _oracle_trace_fails(om, s0, calls: list) -> bool:
@@ -125,7 +130,7 @@ def _oracle_trace_fails(om, s0, calls: list) -> bool:
         cur = nxt
     return False
 
-def _run_unbound_reachable_laws(om, payload: dict, hits: dict, diags: list) -> int:
+def _run_unbound_reachable_laws(om, payload: dict, hits: dict, diags: list, cov: dict | None = None, vacuous_laws: list | None = None) -> int:
     if (payload.get("adapters") or []) or not payload.get("hasUnboundReachableLaws"): return 0
     area, sf, span, ver = payload["areaName"], payload["specFile"], payload["areaSpan"], payload["verification"]
     runs, max_steps, seed, l_spans, l_files = max(1, int(ver["fc_runs"])), max(1, int(ver["fc_max_steps"])), int(ver["fc_seed"]), (payload.get("lawSpans") or {}), (payload.get("lawFiles") or {})
@@ -134,7 +139,7 @@ def _run_unbound_reachable_laws(om, payload: dict, hits: dict, diags: list) -> i
         ran += 1
         s0 = om.sample_initial_state(lcg(seed + r * 97)) if (callable(getattr(om, "sample_initial_state", None)) and lcg) else om.create_initial_state()
         mem, cur, raw_calls = om.init_law_memory(s0), s0, []
-        if (f0 := om.check_initial_laws(s0, mem, {"hits": hits})) is not None:
+        if (f0 := om.check_initial_laws(s0, mem, {"hits": hits, "cov": cov})) is not None:
             ln = _get(f0, "law")
             diags.append(_diag("E506", l_files.get(ln, sf), l_spans.get(ln, span), f"Reachable initial law '{ln}' failed: {_to_json_safe(_get(f0, 'witness'))}", area)); return ran
         prefix = traces[r] if r < len(traces) else []
@@ -148,7 +153,7 @@ def _run_unbound_reachable_laws(om, payload: dict, hits: dict, diags: list) -> i
                 diags.append(_diag("E506", sf, span, f"Oracle action '{_get(call, 'action')}' aborted: {exc}", area)); return ran
             raw_calls.append(call)
             nxt = _get(sr, "next_state", "nextState"); mem = om.advance_law_memory(cur, mem, call, nxt, _get(sr, "outcome"))
-            if (lf := om.check_step_laws(cur, call, nxt, _get(sr, "outcome"), mem, {"hits": hits})) is not None:
+            if (lf := om.check_step_laws(cur, call, nxt, _get(sr, "outcome"), mem, {"hits": hits, "cov": cov})) is not None:
                 cur_tr, ch = list(raw_calls), True
                 while ch and len(cur_tr) > 1:
                     ch = False
@@ -160,7 +165,9 @@ def _run_unbound_reachable_laws(om, payload: dict, hits: dict, diags: list) -> i
             cur = nxt
     for cl in (getattr(om, "CONDITIONAL_LAWS", ()) or ()):
         if _get(cl, "mode") == "reachable" and not (_get(cl, "adapters") or []) and hits.get(_get(cl, "name"), 0) == 0:
-            ln = _get(cl, "name"); diags.append(_diag("W406", l_files.get(ln, sf), l_spans.get(ln, span), f"Conditional law '{ln}' (reachable) had 0 hits across {runs} oracle runs.", area))
+            ln = _get(cl, "name")
+            if vacuous_laws is not None: vacuous_laws.append({"law": ln, "runs": runs, "obs": cov.get(ln) if cov is not None else None})
+            else: diags.append(_diag("W406", l_files.get(ln, sf), l_spans.get(ln, span), f"Conditional law '{ln}' (reachable) had 0 hits across {runs} oracle runs.", area))
     return ran
 
 def _query_outcomes_equal(om, actual, expected, res_type, codec: dict) -> bool:
@@ -221,23 +228,33 @@ def _probe_live_query(om, ad: _AdapterProxy, driver, cur, handles: HandleTable, 
         raise _RunnerDiagError("E506", f"{hint}Adapter '{ad.name}' query '{qn}' mismatch: expected {_to_json_safe(exp_q)}, got {_to_json_safe(actual_q)}.", qcall=qcall)
     return True
 
-def _run_adapter_any_laws(om, ad_cfgs: list, any_states: list, payload: dict, hits: dict, diags: list, stats: dict | None = None) -> int:
+def _ad_runs_seed(ver: dict, area: str, ad_name: str, spec_name: str):
+    ads = ver.get("adapters") or {}
+    ov = ads.get(ad_name) or ads.get(spec_name) or {}
+    ar = (ver.get("areas") or {}).get(area) or {}
+    r = int(ver["cli_runs"]) if ver.get("cli_runs") is not None else int(ov.get("fc_runs", ar.get("fc_runs", ver["fc_runs"])))
+    s = int(ver["cli_seed"]) if ver.get("cli_seed") is not None else int(ov.get("fc_seed", ver["fc_seed"]))
+    return max(1, r), s, ov
+
+def _run_adapter_any_laws(om, ad_cfgs: list, any_states: list, payload: dict, diags: list, stats: dict | None = None, vacuous_laws: list | None = None) -> int:
     any_meta = payload.get("anyLawsMeta") or []
     if not ad_cfgs or not any_meta or not callable(getattr(om, "check_any_laws", None)): return 0
     area, sf, ws, codec, ver, l_spans, l_files = payload["areaName"], payload["specFile"], payload["workspaceRoot"], payload["codec"], payload["verification"], (payload.get("lawSpans") or {}), (payload.get("lawFiles") or {})
-    fc_runs, seed, q_rt, ran = int(ver["fc_runs"]), int(ver["fc_seed"]), (payload.get("queryResultTypes") or {}), 0
+    q_rt, cond_names, ran = (payload.get("queryResultTypes") or {}), {_get(cl, "name") for cl in (getattr(om, "CONDITIONAL_LAWS", ()) or ()) if _get(cl, "mode") == "any"}, 0
     for ad_cfg in ad_cfgs:
-        ad_name = ad_cfg["name"]
-        matching = [l for l in any_meta if not l["adapters"] or ad_name in l["adapters"]]
-        if not matching: continue
-        try: ad = _AdapterProxy(_load_python_symbol(ws, ad_cfg.get("specFile") or sf, ad_cfg["modulePath"], ad_cfg["exportName"]), ad_name)
+        try: ad = _AdapterProxy(_load_python_symbol(ws, ad_cfg.get("specFile") or sf, ad_cfg["modulePath"], ad_cfg["exportName"]), ad_cfg["name"])
         except _RunnerDiagError: continue
+        matching = [l for l in any_meta if not l["adapters"] or ad_cfg["name"] in l["adapters"] or ad.name in l["adapters"]]
+        if not matching: continue
+        fc_runs, seed, _ov = _ad_runs_seed(ver, area, ad.name, ad_cfg["name"])
+        ad_hits, ad_cov, non_step_fail_law, non_step_aborted, runnable_non_step, runnable_step, failed_step = {}, {}, None, False, [], [], set()
         non_step, step_laws = [l for l in matching if not l.get("hasStepQuantifier")], [l for l in matching if l.get("hasStepQuantifier")]
         if non_step:
             if not callable(ad.hydrate) or not callable(ad.project):
                 for l in non_step:
-                    if ad_name in l["adapters"]: diags.append(_diag("E510", l_files.get(l["name"], sf), l_spans.get(l["name"], ad_cfg["span"]), f"Law '{l['name']}' targets adapter '{ad.name}', which is missing hydrate() or project().", area))
+                    if ad_cfg["name"] in l["adapters"] or ad.name in l["adapters"]: diags.append(_diag("E510", l_files.get(l["name"], sf), l_spans.get(l["name"], ad_cfg["span"]), f"Law '{l['name']}' targets adapter '{ad.name}', which is missing hydrate() or project().", area))
             else:
+                runnable_non_step.extend(l["name"] for l in non_step)
                 proj_states = []
                 try:
                     for st_obj in any_states[:min(len(any_states), max(1, min(fc_runs, 12)))]:
@@ -252,19 +269,20 @@ def _run_adapter_any_laws(om, ad_cfgs: list, any_states: list, payload: dict, hi
                             if active and callable(ad.teardown):
                                 try: _invoke_maybe_async(ad.teardown, driver)
                                 except Exception: pass
-                    if (fail := om.check_any_laws(proj_states, {"adapter": ad.name, "hits": hits, "num_runs": fc_runs, "seed": seed, "only_laws": [l["name"] for l in non_step]})) is not None:
-                        ln = _get(fail, "law", default="any")
-                        diags.append(_diag("E506", l_files.get(ln, sf), l_spans.get(ln, ad_cfg["span"]), f"Any-state law '{ln}' failed on adapter '{ad.name}': {_to_json_safe(_get(fail, 'witness', default={}))}", area))
-                except _RunnerDiagError as err: diags.append(_diag(err.code, l_files.get(err.law or "", sf), l_spans.get(err.law or "", ad_cfg["span"]), err.message, area))
-                except Exception as exc: diags.append(_diag("E506", sf, ad_cfg["span"], f"Adapter '{ad.name}' any-law error: {exc}", area))
+                    if (fail := om.check_any_laws(proj_states, {"adapter": ad.name, "hits": ad_hits, "cov": ad_cov, "num_runs": fc_runs, "seed": seed, "only_laws": [l["name"] for l in non_step]})) is not None:
+                        non_step_fail_law = _get(fail, "law", default="any")
+                        diags.append(_diag("E506", l_files.get(non_step_fail_law, sf), l_spans.get(non_step_fail_law, ad_cfg["span"]), f"Any-state law '{non_step_fail_law}' failed on adapter '{ad.name}': {_to_json_safe(_get(fail, 'witness', default={}))}", area))
+                except _RunnerDiagError as err: non_step_aborted = True; diags.append(_diag(err.code, l_files.get(err.law or "", sf), l_spans.get(err.law or "", ad_cfg["span"]), err.message, area))
+                except Exception as exc: non_step_aborted = True; diags.append(_diag("E506", sf, ad_cfg["span"], f"Adapter '{ad.name}' any-law error: {exc}", area))
         for law in step_laws:
             lname, needs_p, has_q = law["name"], bool(law.get("needsProject", True)), bool(law.get("hasQueryStep", False))
             lsf = l_files.get(lname, sf)
             if not callable(ad.hydrate) or (needs_p and not callable(ad.project)) or (has_q and not callable(ad.query)):
-                if ad_name in law["adapters"]:
+                if ad_cfg["name"] in law["adapters"] or ad.name in law["adapters"]:
                     miss = [m for cond, m in ((not callable(ad.hydrate), "hydrate()"), (needs_p and not callable(ad.project), "project()"), (has_q and not callable(ad.query), "query()")) if cond]
                     diags.append(_diag("E510", lsf, l_spans.get(lname, ad_cfg["span"]), f"Step law '{lname}' targets adapter '{ad.name}', which lacks required {', '.join(miss)}.", area))
                 continue
+            runnable_step.append(lname)
             step_states = any_states[:max(2, min(len(any_states), min(fc_runs, 6)))]
             def _make_execs(cur_ln: str, chk_p: bool):
                 def _step_exec(pre_st, call, law_nm):
@@ -302,11 +320,15 @@ def _run_adapter_any_laws(om, ad_cfgs: list, any_states: list, payload: dict, hi
                 return _step_exec, _query_exec
             se, qe = _make_execs(lname, needs_p)
             try:
-                if (fail := om.check_any_laws(step_states, {"adapter": ad.name, "hits": hits, "num_runs": fc_runs, "seed": seed, "only_laws": [lname], "step_executor": se, "query_executor": qe})) is not None:
-                    ln = _get(fail, "law", default=lname)
+                if (fail := om.check_any_laws(step_states, {"adapter": ad.name, "hits": ad_hits, "cov": ad_cov, "num_runs": fc_runs, "seed": seed, "only_laws": [lname], "step_executor": se, "query_executor": qe})) is not None:
+                    failed_step.add(lname); ln = _get(fail, "law", default=lname)
                     diags.append(_diag("E506", l_files.get(ln, lsf), l_spans.get(ln, ad_cfg["span"]), f"Step law '{ln}' failed on adapter '{ad.name}': {_to_json_safe(_get(fail, 'witness', default={}))}", area))
-            except _RunnerDiagError as err: diags.append(_diag(err.code, l_files.get(err.law or lname, lsf), l_spans.get(err.law or lname, ad_cfg["span"]), err.message, area))
-            except Exception as exc: diags.append(_diag("E506", lsf, l_spans.get(lname, ad_cfg["span"]), f"Adapter '{ad.name}' step-law '{lname}' error: {exc}", area))
+            except _RunnerDiagError as err: failed_step.add(lname); diags.append(_diag(err.code, l_files.get(err.law or lname, lsf), l_spans.get(err.law or lname, ad_cfg["span"]), err.message, area))
+            except Exception as exc: failed_step.add(lname); diags.append(_diag("E506", lsf, l_spans.get(lname, ad_cfg["span"]), f"Adapter '{ad.name}' step-law '{lname}' error: {exc}", area))
+        if vacuous_laws is not None:
+            non_step_skip = set(runnable_non_step) if non_step_aborted else (set(runnable_non_step[runnable_non_step.index(non_step_fail_law):]) if non_step_fail_law in runnable_non_step else (set(runnable_non_step) if non_step_fail_law else set()))
+            for ln in [s for s in runnable_non_step if s not in non_step_skip] + [s for s in runnable_step if s not in failed_step]:
+                if ln in cond_names and ad_hits.get(ln, 0) == 0: vacuous_laws.append({"law": ln, "runs": fc_runs, "adapter": ad.name, "obs": ad_cov.get(ln)})
     return ran
 
 def _run_twin_adapters(om, ad_cfgs: list, payload: dict, diags: list) -> int:
@@ -314,9 +336,12 @@ def _run_twin_adapters(om, ad_cfgs: list, payload: dict, diags: list) -> int:
     area, sf, ws, codec, ver = payload["areaName"], payload["specFile"], payload["workspaceRoot"], payload["codec"], payload["verification"]
     try: ads = [_AdapterProxy(_load_python_symbol(ws, c.get("specFile") or sf, c["modulePath"], c["exportName"]), c["name"]) for c in ad_cfgs]
     except _RunnerDiagError as err: diags.append(_diag(err.code, sf, ad_cfgs[0]["span"], err.message, area)); return 0
-    rng, runs, max_steps, ran = random.Random(int(ver["fc_seed"]) + 101), min(int(ver["fc_runs"]), 40), int(ver["fc_max_steps"]), 0
+    r0, s0_seed, _ = _ad_runs_seed(ver, area, ads[0].name, ad_cfgs[0]["name"])
+    max_steps, ran = int(ver["fc_max_steps"]), 0
     base_ad = ads[0]
-    for peer in ads[1:]:
+    for peer_cfg, peer in zip(ad_cfgs[1:], ads[1:]):
+        r1, _s1, _ = _ad_runs_seed(ver, area, peer.name, peer_cfg["name"])
+        rng, runs = random.Random(s0_seed + 101), min(r0, r1)
         for r in range(runs):
             ran += 1; s0 = om.create_initial_state(); h1, h2 = HandleTable(), HandleTable(); d1 = d2 = None; a1 = a2 = False
             try:

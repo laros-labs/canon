@@ -201,24 +201,28 @@ def _exec_verified_step(om, ad: _AdapterProxy, driver, state, handles: HandleTab
             raise _RunnerDiagError("E506", f"{hint}Adapter '{ad.name}' projected state mismatch after '{aname}': expected {exp_p!r}, got {_to_json_safe(proj)!r}.")
     return sr
 
-def _run_adapter_model_tests(om, ad_cfg: dict, payload: dict, hits: dict, diags: list, stats: dict | None = None, failed_witnesses: list | None = None) -> int:
+def _run_adapter_model_tests(om, ad_cfg: dict, payload: dict, hits: dict, diags: list, stats: dict | None = None, failed_witnesses: list | None = None, cov: dict | None = None) -> int:
     area, sf, span, ws = payload["areaName"], payload["specFile"], payload["areaSpan"], payload["workspaceRoot"]
     codec, ver = payload["codec"], payload["verification"]
-    ov = (ver.get("adapters") or {}).get(ad_cfg["name"]) or {}
-    runs, max_steps, seed = int(ov.get("fc_runs", ver["fc_runs"])), int(ov.get("fc_max_steps", ver["fc_max_steps"])), int(ov.get("fc_seed", ver["fc_seed"]))
     try: ad = _AdapterProxy(_load_python_symbol(ws, ad_cfg.get("specFile") or sf, ad_cfg["modulePath"], ad_cfg["exportName"]), ad_cfg["name"])
     except _RunnerDiagError as err: diags.append(_diag(err.code, sf, ad_cfg["span"], err.message, area)); return 0
+    runs, seed, ov = _ad_runs_seed(ver, area, ad.name, ad_cfg["name"])
+    max_steps = int(ov.get("fc_max_steps", ver["fc_max_steps"]))
+    prog = _AdapterProgress(area, ad.name, runs, bool(ver.get("progress")))
     has_runnable = any(ad.supports_env or not (m or {}).get("is_env", False) for m in (getattr(om, "ACTION_META", {}) or {}).values())
     rng, ran, traces = random.Random(seed), 0, (payload.get("exampleTraces") or [])
     for r in range(runs):
-        ran += 1; atom_init = ad.atoms() if callable(ad.atoms) else (ad.atoms if isinstance(ad.atoms, dict) else None)
+        ran += 1; prog.start(); run_failed = False
+        atom_init = ad.atoms() if callable(ad.atoms) else (ad.atoms if isinstance(ad.atoms, dict) else None)
         s0 = om.sample_initial_state(om._LcgRng(seed + r * 31)) if (atom_init is None and callable(getattr(om, "sample_initial_state", None)) and hasattr(om, "_LcgRng")) else (om.create_initial_state(atom_init) if atom_init is not None else om.create_initial_state())
-        handles = HandleTable(); driver = None; active = False; raw_steps = []
+        handles, driver, active, raw_steps = HandleTable(), None, False, []
+        run_failed = False
         try:
             driver = _call_init(ad, _get(s0, "atoms"), handles.create_init_handles(s0), _get(s0, "imported"))
             handles.finalize_init(s0); active = True
             mem = om.init_law_memory(s0)
-            if (f0 := om.check_initial_laws(s0, mem, {"adapter": ad.name, "hits": hits})) is not None:
+            if (f0 := om.check_initial_laws(s0, mem, {"adapter": ad.name, "hits": hits, "cov": cov})) is not None:
+                run_failed = True
                 lname = _get(f0, "law")
                 if failed_witnesses is not None:
                     failed_witnesses.append({"adapter": ad.name, "diagIndex": len(diags), "trace": _build_py_failure_witness(om, area, s0, [])})
@@ -238,7 +242,8 @@ def _run_adapter_model_tests(om, ad_cfg: dict, payload: dict, hits: dict, diags:
                 sr = _exec_verified_step(om, ad, driver, cur, handles, call, payload, codec, hint=f"Run {r} step {step_i}: ", stats=stats, out_witnesses=step_w)
                 next_st = _get(sr, "next_state", "nextState")
                 mem = om.advance_law_memory(cur, mem, call, next_st, _get(sr, "outcome"))
-                if (lf := om.check_step_laws(cur, call, next_st, _get(sr, "outcome"), mem, {"adapter": ad.name, "hits": hits})) is not None:
+                if (lf := om.check_step_laws(cur, call, next_st, _get(sr, "outcome"), mem, {"adapter": ad.name, "hits": hits, "cov": cov})) is not None:
+                    run_failed = True
                     lname = _get(lf, "law")
                     shrunk = _shrink_adapter_steps(om, ad, s0, atom_init, raw_steps, payload, codec, target_code="E506")
                     if failed_witnesses is not None:
@@ -247,6 +252,7 @@ def _run_adapter_model_tests(om, ad_cfg: dict, payload: dict, hits: dict, diags:
                 cur = next_st
                 _probe_live_query(om, ad, driver, cur, handles, rng, payload, codec, hint=f"Run {r} step {step_i}: ", stats=stats)
         except _RunnerDiagError as err:
+            run_failed = True
             qc = getattr(err, "qcall", None)
             shrunk = _shrink_adapter_steps(om, ad, s0, atom_init, raw_steps, payload, codec, qc, target_code=err.code) if err.code in ("E506", "E509") and (raw_steps or qc is not None) else raw_steps
             if err.code in ("E506", "E509") and failed_witnesses is not None:
@@ -254,11 +260,13 @@ def _run_adapter_model_tests(om, ad_cfg: dict, payload: dict, hits: dict, diags:
             msg = f"{err.message} (witness={[_to_json_safe(c) for c, _ in shrunk]})" if err.code == "E506" and raw_steps else err.message
             diags.append(_diag(err.code, sf, ad_cfg["span"], msg, area)); break
         except Exception as exc:
+            run_failed = True
             diags.append(_diag("E506", sf, ad_cfg["span"], f"Adapter '{ad.name}' runtime error: {exc}", area)); break
         finally:
             if active and callable(ad.teardown):
                 try: _invoke_maybe_async(ad.teardown, driver)
                 except Exception: pass
+            prog.done(ran, run_failed)
     return ran
 
 def _decode_witness_map(raw_dict, type_map: dict, om) -> dict:
@@ -345,7 +353,7 @@ def main():
     payload = json.loads(sys.stdin.read())
     for p in (payload["outGenDir"], payload["workspaceRoot"]):
         if p and p not in sys.path: sys.path.insert(0, p)
-    diags, crashes, tests_run, resolved_w411, hits, failed_witnesses = [], [], 0, [], {}, []
+    diags, crashes, tests_run, resolved_w411, hits, cov, vacuous_laws, failed_witnesses = [], [], 0, [], {}, {}, [], []
     stats = {"actions_run": 0, "queries_run": 0, "states_evaluated": 0, "concurrency_trials": 0}
     try:
         _install_fresh_source_loader(payload["outGenDir"], payload["workspaceRoot"])
@@ -362,29 +370,22 @@ def main():
             tests_run += ex_ran
         any_states = []
         if repro_mode not in ("witness-only", "binds-example-only"):
-            law_ran, any_states = _run_laws(om, payload, hits, diags, stats); tests_run += law_ran
-            tests_run += _run_unbound_reachable_laws(om, payload, hits, diags)
+            law_ran, any_states = _run_laws(om, payload, hits, diags, stats, cov, vacuous_laws); tests_run += law_ran
+            tests_run += _run_unbound_reachable_laws(om, payload, hits, diags, cov, vacuous_laws)
         if repro_mode != "binds-example-only":
             tests_run += _replay_witnesses(om, payload.get("witnesses") or [], ad_cfgs, payload, diags, stats)
         if repro_mode not in ("witness-only", "binds-example-only"):
-            for ad_cfg in ad_cfgs: tests_run += _run_adapter_model_tests(om, ad_cfg, payload, hits, diags, stats, failed_witnesses)
-            tests_run += _run_adapter_any_laws(om, ad_cfgs, any_states, payload, hits, diags, stats)
+            for ad_cfg in ad_cfgs:
+                ad_hits, ad_cov, db = {}, {}, len(diags)
+                ad_ran = _run_adapter_model_tests(om, ad_cfg, payload, ad_hits, diags, stats, failed_witnesses, ad_cov)
+                tests_run += ad_ran
+                if ad_ran > 0 and len(diags) == db:
+                    vacuous_laws.extend({"law": _get(cl, "name"), "runs": ad_ran, "adapter": ad_cfg["name"], "obs": ad_cov.get(_get(cl, "name"))} for cl in (getattr(om, "CONDITIONAL_LAWS", ()) or ()) if _get(cl, "mode") == "reachable" and (not (_get(cl, "adapters") or []) or ad_cfg["name"] in _get(cl, "adapters")) and ad_hits.get(_get(cl, "name"), 0) == 0)
+            tests_run += _run_adapter_any_laws(om, ad_cfgs, any_states, payload, diags, stats, vacuous_laws)
             if ver.get("concurrency"):
-                for ad_cfg in ad_cfgs:
-                    ct = _run_adapter_concurrency_tests(om, ad_cfg, payload, diags)
-                    tests_run += ct; stats["concurrency_trials"] += ct
+                for ad_cfg in ad_cfgs: ct = _run_adapter_concurrency_tests(om, ad_cfg, payload, diags); tests_run += ct; stats["concurrency_trials"] += ct
             tests_run += _run_twin_adapters(om, ad_cfgs, payload, diags)
-            if ad_cfgs:
-                for cl in (getattr(om, "CONDITIONAL_LAWS", ()) or ()):
-                    if _get(cl, "mode") == "reachable" and hits.get(_get(cl, "name"), 0) == 0:
-                        lname = _get(cl, "name")
-                        diags.append(_diag("W406", (payload.get("lawFiles") or {}).get(lname) or sf, (payload.get("lawSpans") or {}).get(lname) or span, f"Conditional law '{lname}' (reachable) was never satisfied.", area))
     except Exception as exc: crashes.append(f"{type(exc).__name__}: {exc}")
     finally: _close_runner_loop()
-    sys.stdout.write(json.dumps({
-        "diagnostics": diags, "crashes": crashes, "testsRun": tests_run, "resolvedW411Examples": resolved_w411,
-        "actionsRun": stats["actions_run"], "queriesRun": stats["queries_run"],
-        "statesEvaluated": stats["states_evaluated"], "concurrencyTrials": stats["concurrency_trials"],
-        "failedWitnesses": failed_witnesses,
-    }))
+    sys.stdout.write(json.dumps({"diagnostics": diags, "crashes": crashes, "testsRun": tests_run, "resolvedW411Examples": resolved_w411, "actionsRun": stats["actions_run"], "queriesRun": stats["queries_run"], "statesEvaluated": stats["states_evaluated"], "concurrencyTrials": stats["concurrency_trials"], "failedWitnesses": failed_witnesses, "vacuousLaws": vacuous_laws}))
 `;

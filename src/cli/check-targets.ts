@@ -1,0 +1,139 @@
+import {
+  CanonConfigError,
+  hasConfiguredBoundaries,
+  resolveWorkspaceTargets,
+  type CanonConfig,
+  type CanonTargetPlugin,
+  type Diagnostic,
+  type ProgramEnv,
+} from '../core/index.ts';
+import { needsSourceDiscovery, shouldRunTargetAnalysis as shouldRunTargetAnalysisRule } from './canon_cli.rules.canon.ts';
+import {
+  computeTargetBoundariesCacheKey,
+  computeTargetHygieneCacheKey,
+  runCachedTargetStep,
+  type CheckCacheStore,
+} from './check-cache.ts';
+import { collectWorkspaceTargetFiles, isPythonTargetId } from './workspace.ts';
+
+export function hasTargetBindingsOrOwnership(program: ProgramEnv): boolean {
+  return program.areaOrder.some((a) =>
+    a.header.clauses.some(
+      (c) =>
+        c.kind === 'owns_code' ||
+        c.kind === 'owns_enum' ||
+        c.kind === 'binds_schema' ||
+        c.kind === 'binds_fn' ||
+        c.kind === 'binds_adapter',
+    ),
+  );
+}
+
+export function shouldRunTargetAnalysis(hasConfigFile: boolean, program: ProgramEnv): boolean {
+  return shouldRunTargetAnalysisRule(hasConfigFile, hasTargetBindingsOrOwnership(program));
+}
+
+export function needsTargetBoundaryCheck(program: ProgramEnv, config: CanonConfig): boolean {
+  return (
+    hasTargetBindingsOrOwnership(program) ||
+    Object.keys(config.code_areas).length > 0 ||
+    hasConfiguredBoundaries(config.boundaries)
+  );
+}
+
+export function needsTargetHygieneCheck(config: CanonConfig, skipHygiene = false): boolean {
+  if (skipHygiene) return false;
+  const { max_code_lines, max_test_lines, max_adapter_lines, min_clone_nodes } = config.hygiene;
+  const unusedPub = config.codegen.ts_app?.unused_pub;
+  return (
+    max_code_lines !== undefined || max_test_lines !== undefined ||
+    max_adapter_lines !== undefined || min_clone_nodes !== undefined ||
+    unusedPub === 'warn' || unusedPub === 'error'
+  );
+}
+
+export async function runTargetAnalysisChecks(params: {
+  readonly hasConfigFile: boolean;
+  readonly program: ProgramEnv;
+  readonly config: CanonConfig;
+  readonly workspaceRoot: string;
+  readonly contents?: Map<string, string>;
+  readonly targets?: readonly string[];
+  readonly cache?: CheckCacheStore;
+  readonly skipHygiene?: boolean;
+}): Promise<
+  | { readonly ok: true; readonly diagnostics: readonly Diagnostic[]; readonly cacheHits?: number; readonly cacheTotal?: number }
+  | { readonly ok: false; readonly error: string }
+> {
+  const { hasConfigFile, program, config, workspaceRoot, contents, targets, cache, skipHygiene } = params;
+  if (!shouldRunTargetAnalysis(hasConfigFile, program)) {
+    return { ok: true, diagnostics: [] };
+  }
+  const activeTargets = resolveWorkspaceTargets(config, targets);
+  const runBoundaries = needsTargetBoundaryCheck(program, config);
+  const runHygiene = needsTargetHygieneCheck(config, skipHygiene === true);
+  const diagnostics: Diagnostic[] = [];
+  const targetStats = { hits: 0, total: 0 };
+
+  for (const targetId of activeTargets) {
+    const loaded = await loadTargetPlugin(targetId, config);
+    if (!loaded.ok) return { ok: false, error: loaded.error };
+    if (!needsSourceDiscovery(hasTargetBindingsOrOwnership(program), runBoundaries, runHygiene)) continue;
+
+    const plugin = loaded.plugin;
+    const targetFilesFound = collectWorkspaceTargetFiles(workspaceRoot, config.project.gen_dir, targetId);
+    if (contents !== undefined) {
+      for (const f of targetFilesFound) {
+        if (!contents.has(f.path)) contents.set(f.path, f.content);
+      }
+    }
+    const ctx = { program, config, workspaceRoot, files: targetFilesFound };
+    try {
+      if (runBoundaries && plugin.analyzeBoundaries !== undefined) {
+        const bKey = computeTargetBoundariesCacheKey(targetId, config, workspaceRoot, targetFilesFound, program);
+        diagnostics.push(...runCachedTargetStep(cache, 'targetBoundaries', bKey, () => plugin.analyzeBoundaries!(ctx), targetStats));
+      }
+      if (runHygiene && plugin.analyzeHygiene !== undefined) {
+        const hKey = computeTargetHygieneCacheKey(targetId, config, targetFilesFound, program, workspaceRoot);
+        diagnostics.push(...runCachedTargetStep(cache, 'targetHygiene', hKey, () => plugin.analyzeHygiene!(ctx), targetStats));
+      }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+  return { ok: true, diagnostics, cacheHits: targetStats.hits, cacheTotal: targetStats.total };
+}
+
+export async function loadTargetPlugin(
+  targetId: string,
+  config?: CanonConfig,
+): Promise<{ readonly ok: true; readonly plugin: CanonTargetPlugin } | { readonly ok: false; readonly error: string }> {
+  const normId = targetId.trim().toLowerCase();
+  let plugin: CanonTargetPlugin;
+  try {
+    if (isPythonTargetId(normId)) {
+      const mod = await import('../targets/python/plugin.ts');
+      plugin = mod.pythonTargetPlugin;
+    } else if (normId === 'typescript' || normId === 'ts' || normId === 'ts-oracle') {
+      const mod = await import('../targets/ts/plugin.ts');
+      plugin = mod.createDefaultTargetRegistry().get(normId) ?? mod.tsTargetPlugin;
+    } else {
+      return { ok: false, error: `Unknown target plugin "${targetId}". Available target(s): typescript, python` };
+    }
+    if (config !== undefined && plugin.validateConfig !== undefined) plugin.validateConfig(config);
+  } catch (err) {
+    if (err instanceof CanonConfigError) return { ok: false, error: err.message };
+    const msg = err instanceof Error ? err.message : String(err);
+    const code = (err as { code?: unknown })?.code;
+    if (msg.includes('typescript')) {
+      return { ok: false, error: 'Target analysis requires "typescript" to be installed (bun add -d typescript or npm install -D typescript).' };
+    }
+    if (code === 'ERR_MODULE_NOT_FOUND') {
+      const missingMatch = /Cannot find package ['"]([^'"]+)['"]/.exec(msg);
+      const pkg = missingMatch?.[1];
+      return { ok: false, error: pkg !== undefined ? `Failed to load target plugin: missing package "${pkg}" (${msg}).` : `Failed to load target plugin: ${msg}` };
+    }
+    return { ok: false, error: `Failed to load target plugin: ${msg}` };
+  }
+  return { ok: true, plugin };
+}

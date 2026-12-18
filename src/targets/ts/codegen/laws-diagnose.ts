@@ -11,19 +11,21 @@ import { vName } from './names.ts';
 
 export { areaContainsHole, collectTemporalNodes, unwrapTopImplies } from '../../../core/ir/temporal.ts';
 
-/** Emits `options` unpacking (`_seed`, `_numRuns`, `_hits`, `_adapter`, `_stats`) while respecting `--noUnusedLocals`. */
+/** Emits `options` unpacking (`_seed`, `_numRuns`, `_hits`, `_cov`, `_adapter`, `_stats`) while respecting `--noUnusedLocals`. */
 export function emitLawOptionsSetup(lines: string[], bodyText: string, defaultNumRuns: number): void {
   const needSeed = hasIdentUsage(bodyText, '_seed');
   const needRuns = hasIdentUsage(bodyText, '_numRuns');
   const needHits = hasIdentUsage(bodyText, '_hits');
+  const needCov = hasIdentUsage(bodyText, '_cov');
   const needAdapter = hasIdentUsage(bodyText, '_adapter');
   const needStats = hasIdentUsage(bodyText, '_stats');
   if (needSeed) lines.push('  const _seed = options?.seed ?? 42;');
   if (needRuns) lines.push(`  const _numRuns = options?.numRuns ?? ${defaultNumRuns};`);
   if (needHits) lines.push('  const _hits = options?.hits;');
+  if (needCov) lines.push('  const _cov = options?.cov;');
   if (needAdapter) lines.push('  const _adapter = options?.adapter;');
   if (needStats) lines.push('  const _stats = options?.stats;');
-  if (!needSeed && !needRuns && !needHits && !needAdapter && !needStats) {
+  if (!needSeed && !needRuns && !needHits && !needCov && !needAdapter && !needStats) {
     lines.push('  void options;');
   }
 }

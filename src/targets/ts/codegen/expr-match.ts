@@ -95,7 +95,7 @@ export function compileMatchStatements(
     : compileExpr(expr.scrutinee, ctx, sw === null && isUnionScr ? PREC_POSTFIX : PREC_LOWEST);
   if (sw !== null) {
     const scrKind = unwrapType(expr.scrutinee.type).kind;
-    const needsWiden = !topLevel || scrKind === 'subset';
+    const needsWiden = !topLevel || !simpleLocal || scrKind === 'subset';
     const widenType =
       needsWiden && (scrKind === 'enum' || scrKind === 'lattice' || scrKind === 'subset')
         ? 'string'
@@ -108,11 +108,26 @@ export function compileMatchStatements(
         : scrCode;
     const out: string[] = [`${pad}switch (${swExpr}) {`];
     for (const c of sw.cases) {
-      const labels = c.labels.map((lb) => `case ${lb}:`).join(' ');
-      out.push(`${pad}  ${labels} ${onArmExpr(c.expr, ctx, '')}`);
+      const body = onArmExpr(c.expr, ctx, `${pad}    `);
+      const trimmed = body.trimStart();
+      if (!body.includes('\n') && !trimmed.startsWith('const ') && !trimmed.startsWith('{')) {
+        const labels = c.labels.map((lb) => `case ${lb}:`).join(' ');
+        out.push(`${pad}  ${labels} ${body.trim()}`);
+      } else {
+        for (let i = 0; i < c.labels.length; i++) {
+          out.push(i === c.labels.length - 1 ? `${pad}  case ${c.labels[i]}: {` : `${pad}  case ${c.labels[i]}:`);
+        }
+        out.push(body, `${pad}  }`);
+      }
     }
     if (sw.defaultExpr !== undefined) {
-      out.push(`${pad}  default: ${onArmExpr(sw.defaultExpr, ctx, '')}`);
+      const body = onArmExpr(sw.defaultExpr, ctx, `${pad}    `);
+      const trimmed = body.trimStart();
+      if (!body.includes('\n') && !trimmed.startsWith('const ') && !trimmed.startsWith('{')) {
+        out.push(`${pad}  default: ${body.trim()}`);
+      } else {
+        out.push(`${pad}  default: {`, body, `${pad}  }`);
+      }
     }
     out.push(`${pad}}`);
     if (sw.defaultExpr === undefined) {
@@ -134,15 +149,27 @@ export function compileMatchStatements(
       pendingLets.push({ vn, expr: b.expr });
     }
     const subCtx = cloneCompileCtx(ctx, { vars: subVars, varTypes: subTypes });
-    const rhsStmt = onArmExpr(arm.expr, subCtx, '');
+    const inlinePassthrough = matched.cond === 'true' && pendingLets.length === 0;
+    const armPad = inlinePassthrough ? pad : `${pad}  `;
+    const rhsStmt = onArmExpr(arm.expr, subCtx, armPad);
     const lets = pendingLets
       .filter((l) => hasIdentUsage(rhsStmt, l.vn))
       .map((l) => `const ${l.vn} = ${l.expr};`);
-    const body = lets.length > 0 ? `${lets.join(' ')} ${rhsStmt}` : rhsStmt;
-    if (matched.cond === 'true') {
-      branchLines.push(lets.length > 0 ? `${pad}{ ${body} }` : `${pad}${body}`);
+    if (rhsStmt.includes('\n')) {
+      const letLines = lets.map((l) => `${armPad}${l}`);
+      if (matched.cond === 'true') {
+        if (lets.length > 0) branchLines.push(`${pad}{`, ...letLines, rhsStmt, `${pad}}`);
+        else branchLines.push(rhsStmt);
+      } else {
+        branchLines.push(`${pad}if (${matched.cond}) {`, ...letLines, rhsStmt, `${pad}}`);
+      }
     } else {
-      branchLines.push(`${pad}if (${matched.cond}) { ${body} }`);
+      const body = lets.length > 0 ? `${lets.join(' ')} ${rhsStmt.trim()}` : rhsStmt.trim();
+      if (matched.cond === 'true') {
+        branchLines.push(lets.length > 0 ? `${pad}{ ${body} }` : `${pad}${body}`);
+      } else {
+        branchLines.push(`${pad}if (${matched.cond}) { ${body} }`);
+      }
     }
   }
   const lastArm = expr.arms[expr.arms.length - 1];

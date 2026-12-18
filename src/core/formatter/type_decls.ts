@@ -129,7 +129,7 @@ export function formatEntityDecl(d: EntityDecl, cc: CommentCursor): string {
     const mut = f.explicitMutability ? `${f.mutability} ` : '';
     lines.push(
       suffixTrailing(
-        `  ${mut}${f.name.name}: ${formatTypeExpr(f.type, '  ')}`,
+        `  ${mut}${f.name.name}: ${formatTypeExpr(f.type, '  ')}${f.defaultValue !== undefined ? ` = ${formatExpr(f.defaultValue, '  ')}` : ''}`,
         cc.takeSameLineTrailing(f.span.end.line),
       ),
     );

@@ -27,6 +27,7 @@ export interface TsWorkerPayload {
   readonly cliSeed?: number;
   readonly draft?: boolean;
   readonly concurrency?: boolean;
+  readonly progress?: boolean;
   readonly strictImportsOnly?: boolean;
   readonly witnesses: readonly WitnessFileInput[];
   readonly resultPath: string;
@@ -91,6 +92,7 @@ async function runWorker(payload: TsWorkerPayload): Promise<TsWorkerResult> {
       ...(payload.cliRuns !== undefined ? { cliRuns: payload.cliRuns } : {}),
       ...(payload.cliSeed !== undefined ? { cliSeed: payload.cliSeed } : {}),
       ...(payload.draft ? { draft: true } : {}),
+      ...(payload.progress ? { progress: true } : {}),
       ...(payload.selectedAdapters.length > 0 ? { selectedAdapterIds: payload.selectedAdapters } : {}),
       boundAdapters: loadedAdapters.adapters,
       boundModuleCache,

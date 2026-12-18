@@ -9,8 +9,22 @@ export type CliExitCode = "exit_ok" | "exit_spec_failure" | "exit_usage_or_block
 export function decodeCliExitCode(raw: unknown): DecodeResult<CliExitCode> { return _runDecoder(_dec_CliExitCode, raw); }
 export function assertCliExitCode(raw: unknown): CliExitCode { return _runAsserter("CliExitCode", decodeCliExitCode, raw); }
 
+export type CheckCodegenVerdict = "codegen_skip" | "codegen_fresh" | "codegen_stale_e523";
+export function decodeCheckCodegenVerdict(raw: unknown): DecodeResult<CheckCodegenVerdict> { return _runDecoder(_dec_CheckCodegenVerdict, raw); }
+export function assertCheckCodegenVerdict(raw: unknown): CheckCodegenVerdict { return _runAsserter("CheckCodegenVerdict", decodeCheckCodegenVerdict, raw); }
+
+export type CodegenCustomEmitterVerdict = "custom_emitter_skip" | "custom_emitter_warn_w524";
+export function decodeCodegenCustomEmitterVerdict(raw: unknown): DecodeResult<CodegenCustomEmitterVerdict> { return _runDecoder(_dec_CodegenCustomEmitterVerdict, raw); }
+export function assertCodegenCustomEmitterVerdict(raw: unknown): CodegenCustomEmitterVerdict { return _runAsserter("CodegenCustomEmitterVerdict", decodeCodegenCustomEmitterVerdict, raw); }
+
 
 
 type _O_CliExitCode = "exit_ok" | "exit_spec_failure" | "exit_usage_or_block";
+type _O_CheckCodegenVerdict = "codegen_skip" | "codegen_fresh" | "codegen_stale_e523";
+type _O_CodegenCustomEmitterVerdict = "custom_emitter_skip" | "custom_emitter_warn_w524";
 const _mapTo_CliExitCode: Readonly<Record<string, _O_CliExitCode>> = { exit_ok: "exit_ok", exit_spec_failure: "exit_spec_failure", exit_usage_or_block: "exit_usage_or_block" };
 function _dec_CliExitCode(raw: unknown, path: string, errs: DecodeError[]): CliExitCode { return _dEnum(raw, path, errs, _mapTo_CliExitCode, ["exit_ok","exit_spec_failure","exit_usage_or_block"], "CliExitCode") as CliExitCode; }
+const _mapTo_CheckCodegenVerdict: Readonly<Record<string, _O_CheckCodegenVerdict>> = { codegen_skip: "codegen_skip", codegen_fresh: "codegen_fresh", codegen_stale_e523: "codegen_stale_e523" };
+function _dec_CheckCodegenVerdict(raw: unknown, path: string, errs: DecodeError[]): CheckCodegenVerdict { return _dEnum(raw, path, errs, _mapTo_CheckCodegenVerdict, ["codegen_skip","codegen_fresh","codegen_stale_e523"], "CheckCodegenVerdict") as CheckCodegenVerdict; }
+const _mapTo_CodegenCustomEmitterVerdict: Readonly<Record<string, _O_CodegenCustomEmitterVerdict>> = { custom_emitter_skip: "custom_emitter_skip", custom_emitter_warn_w524: "custom_emitter_warn_w524" };
+function _dec_CodegenCustomEmitterVerdict(raw: unknown, path: string, errs: DecodeError[]): CodegenCustomEmitterVerdict { return _dEnum(raw, path, errs, _mapTo_CodegenCustomEmitterVerdict, ["custom_emitter_skip","custom_emitter_warn_w524"], "CodegenCustomEmitterVerdict") as CodegenCustomEmitterVerdict; }

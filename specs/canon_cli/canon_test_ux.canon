@@ -1,0 +1,54 @@
+canon 0.8
+
+fragment area canon_cli
+
+enum FcRunsSource = fc_src_cli | fc_src_adapter | fc_src_area | fc_src_global | fc_src_default
+
+rule resolve_fc_runs_precedence(has_cli: Bool, has_adapter: Bool, has_area: Bool, has_global: Bool) -> FcRunsSource
+  because "Per-run count resolution prioritizes CLI --runs, then adapter fc_runs, area fc_runs, global fc_runs, and finally the built-in default."
+  = if has_cli then fc_src_cli
+    else if has_adapter then fc_src_adapter
+    else if has_area then fc_src_area
+    else if has_global then fc_src_global
+    else fc_src_default
+
+pub grid test_emits_hygiene_code(is_test_cmd: Bool, is_hygiene_warn: Bool) -> Bool
+  because "canon test suppresses W514/W515 hygiene warnings while canon check preserves them and non-hygiene diagnostics always emit."
+{
+  | is_test_cmd | is_hygiene_warn | => emit  |
+  | true        | true            | => false |
+  | true        | false           | => true  |
+  | false       | true            | => true  |
+  | false       | false           | => true  |
+}
+
+grid test_emits_progress(is_json: Bool, slow_or_due: Bool) -> Bool
+  because "Adapter streaming progress emits on stderr when output is not --json and run duration or interval meets threshold."
+{
+  | is_json | slow_or_due | => emit  |
+  | true    | _           | => false |
+  | false   | false       | => false |
+  | false   | true        | => true  |
+}
+
+law live_fc_runs_precedence_matches [pure]
+  because "Live resolveEffectiveFcRuns matches resolve_fc_runs_precedence across all override combinations."
+{
+  for any c: Bool, ad: Bool, ar: Bool, g: Bool:
+    live_fc_runs_precedence(c, ad, ar, g) == resolve_fc_runs_precedence(c, ad, ar, g)
+}
+
+example "canon test UX precedence, hygiene filtering, and progress gating"
+  because "Verify fc_runs precedence order, W514/W515 suppression in canon test, and JSON progress suppression."
+{
+  expect resolve_fc_runs_precedence(true, true, true, true) == fc_src_cli
+  expect resolve_fc_runs_precedence(false, true, true, true) == fc_src_adapter
+  expect resolve_fc_runs_precedence(false, false, true, true) == fc_src_area
+  expect resolve_fc_runs_precedence(false, false, false, true) == fc_src_global
+  expect resolve_fc_runs_precedence(false, false, false, false) == fc_src_default
+  expect not test_emits_hygiene_code(true, true)
+  expect test_emits_hygiene_code(true, false)
+  expect test_emits_hygiene_code(false, true)
+  expect not test_emits_progress(true, true)
+  expect test_emits_progress(false, true)
+}

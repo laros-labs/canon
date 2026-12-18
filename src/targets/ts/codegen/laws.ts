@@ -13,6 +13,8 @@ import { hasStepQueryTargets } from './laws-tags.ts';
 export { emitLawOptionsSetup, emitWithAdapterGuard, unwrapTopImplies } from './laws-diagnose.ts';
 export { emitQuantLoopAndBody, type QuantLoopOptions } from './laws-quant.ts';
 
+const LAW_OPTS_TYPE = '{ readonly seed?: number; readonly numRuns?: number; readonly hits?: Record<string, number>; readonly cov?: Record<string, { attempts: number; fullHits: number; evals: number[]; hits: number[] }>; readonly adapter?: string }';
+
 /** Emits `LawFailure`, `CONDITIONAL_LAWS`, `checkInitialLaws`, `checkStepLaws`, and `diagnoseLaw`. */
 export function emitLawEvaluators(
   lines: string[],
@@ -46,7 +48,7 @@ export function emitLawEvaluators(
   lines.push('function checkStateLawsAt(');
   lines.push('  state: AreaOracleState,');
   lines.push('  mem: ReadonlyArray<boolean>,');
-  lines.push('  options?: { readonly seed?: number; readonly numRuns?: number; readonly hits?: Record<string, number>; readonly adapter?: string },');
+  lines.push(`  options?: ${LAW_OPTS_TYPE},`);
   lines.push('): LawFailure | null {');
   const stateBodyLines: string[] = [];
   for (const inv of invariants) {
@@ -96,7 +98,7 @@ export function emitLawEvaluators(
   lines.push('export function checkInitialLaws(');
   lines.push('  s0: AreaOracleState,');
   lines.push('  mem0: ReadonlyArray<boolean>,');
-  lines.push('  options?: { readonly seed?: number; readonly numRuns?: number; readonly hits?: Record<string, number>; readonly adapter?: string },');
+  lines.push(`  options?: ${LAW_OPTS_TYPE},`);
   lines.push('): LawFailure | null {');
   lines.push('  return checkStateLawsAt(s0, mem0, options);');
   lines.push('}');
@@ -108,7 +110,7 @@ export function emitLawEvaluators(
   lines.push('  nextState: AreaOracleState,');
   lines.push('  outcome: ActionOutcome,');
   lines.push('  nextMem: ReadonlyArray<boolean>,');
-  lines.push('  options?: { readonly seed?: number; readonly numRuns?: number; readonly hits?: Record<string, number>; readonly adapter?: string },');
+  lines.push(`  options?: ${LAW_OPTS_TYPE},`);
   lines.push('): LawFailure | null {');
   lines.push('  const stateFailure = checkStateLawsAt(nextState, nextMem, options);');
   lines.push('  if (stateFailure !== null) return stateFailure;');

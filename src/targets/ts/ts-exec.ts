@@ -20,6 +20,7 @@ export interface TsSubprocessRunParams {
   readonly cliSeed?: number;
   readonly draft?: boolean;
   readonly concurrency?: boolean;
+  readonly progress?: boolean;
   readonly strictImportsOnly?: boolean;
   readonly witnesses: readonly WitnessFileInput[];
 }
@@ -147,6 +148,7 @@ export function executeTsAreasInSubprocess(params: TsSubprocessRunParams): TsWor
       ...(params.cliSeed !== undefined ? { cliSeed: params.cliSeed } : {}),
       ...(params.draft ? { draft: true } : {}),
       ...(params.concurrency ? { concurrency: true } : {}),
+      ...(params.progress ? { progress: true } : {}),
       ...(params.strictImportsOnly ? { strictImportsOnly: true } : {}),
       witnesses: params.witnesses,
       resultPath,
@@ -161,9 +163,13 @@ export function executeTsAreasInSubprocess(params: TsSubprocessRunParams): TsWor
     const proc = spawnSync(rt.cmd, spawnArgs, {
       cwd: params.workspaceRoot,
       encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...process.env, CANON_TS_WORKER_ACTIVE: '1' },
       maxBuffer: 32 * 1024 * 1024,
     });
+    if (params.progress === true && proc.stderr && proc.stderr.length > 0) {
+      process.stderr.write(proc.stderr);
+    }
 
     if (existsSync(resultPath)) {
       return JSON.parse(readFileSync(resultPath, 'utf8')) as TsWorkerResult;

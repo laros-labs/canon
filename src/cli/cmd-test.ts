@@ -18,6 +18,7 @@ import {
 } from './args.ts';
 import { runTargetAnalysisChecks } from './cmd-check.ts';
 import { withWorkspaceLockSlot } from './lockdir-node.ts';
+import { testEmitsHygieneCode } from './canon_cli.rules.canon.ts';
 import { testExitCode } from './canon_cli_workspace.rules.canon.ts';
 import { executeTsAreasTestRun, parseTargetListFlag } from './target-select.ts';
 import { executePythonAreasTestRun } from './test-python.ts';
@@ -169,6 +170,9 @@ export async function runTest(
   });
   for (const d of checkRes.diagnostics) {
     if (isNarrowed && d.severity !== 'error' && d.area !== undefined && !activeAreaNames.has(d.area)) continue;
+    if (d.code === 'W514' || d.code === 'W515') {
+      if (!testEmitsHygieneCode(true, true)) continue;
+    }
     allDiags.push(d);
   }
 
@@ -179,6 +183,7 @@ export async function runTest(
     workspaceRoot: cfgRes.workspaceRoot,
     contents,
     targets: cliTargets,
+    skipHygiene: true,
   });
   if (!targetRes.ok) {
     console.error(`canon test: ${targetRes.error}`);
@@ -255,6 +260,7 @@ export async function runTest(
               ...(cliSeed !== undefined ? { cliSeed } : {}),
               ...(draft ? { draft: true } : {}),
               ...(concurrency ? { concurrency: true } : {}),
+              ...(!json ? { progress: true } : {}),
               witnesses,
               allDiags,
               crashes,
@@ -275,6 +281,7 @@ export async function runTest(
             ...(cliSeed !== undefined ? { cliSeed } : {}),
             ...(draft ? { draft: true } : {}),
             ...(concurrency ? { concurrency: true } : {}),
+            ...(!json ? { progress: true } : {}),
             strictImportsOnly: cfgRes.hasConfigFile && !usedExplicitFiles && !isNarrowed,
             witnesses,
             hooks,

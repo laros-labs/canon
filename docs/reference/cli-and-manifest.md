@@ -6,7 +6,7 @@ Use the Canon CLI to check specifications, generate oracles, and run tests confi
 
 | Command | Options and behavior |
 | --- | --- |
-| `canon check [files...]` | Checks types, coverage, examples, configured target boundaries, clones, and bindings. Options are `--json`, `--draft`, `--target <id>`, `--jobs <n>`, `--no-cache`, `--profile`, `--ratchet`, `--ratchet-update`, and `--ratchet-file <path>`. |
+| `canon check [files...]` | Checks types, coverage, examples, configured target boundaries, clones, and bindings. Options are `--json`, `--draft`, `--codegen` (verify generated files & `canon.lock.json`, `E523` if stale), `--target <id>`, `--jobs <n>`, `--no-cache`, `--profile`, `--ratchet`, `--ratchet-update`, and `--ratchet-file <path>`. |
 | `canon fmt [files...]` | Formats specs in place (`--write` accepted as a no-op alias) or, with `--check`, reports files that need formatting. Pass a task contract explicitly to format it. |
 | `canon codegen [files...]` | Writes generated artifacts. Options are `--out-dir <dir>`, `--target <id>`, `--emitter <module>`, `--list-targets`, `--draft`, and `--check` (exits `1` when any generated file is missing or stale). Repeat `--target` or pass comma-separated IDs. Built-in IDs are `ts`, `python`, `ts-app`, and `python-app`. With `[codegen.ts_app]`, `ts-app` routes split modules (`_runtime.gen.ts`, `*.types.gen.ts`, `*.rules.gen.ts`, `*.transitions.gen.ts`, `*.machine.gen.ts`) directly into configured package folders while leaving `project.gen_dir` for test oracles. |
 | `canon test [files...]` | Runs generated oracles and bound implementations. Options are `--json`, `--draft`, `--target <id>`, `--area <name>`, `--adapter <id>`, `--all`, `--runs <n>`, `--seed <n>`, `--concurrency`, and `--replay-witnesses <path>`. |
@@ -52,13 +52,16 @@ fc_seed = 42
 fc_max_steps = 30
 max_parallel_slots = 2
 
+[verification.areas.recall]
+fc_runs = 25
+
 [verification.adapters.slow_store]
 fc_runs = 50
 fc_max_steps = 25
 concurrency_trials = 5
 ```
 
-Set `project.target = "python"` for Python and optionally configure `[targets.python]` with `python = ".venv/bin/python"` if you want to override automatic `.venv` discovery. `max_parallel_slots` caps concurrent `canon test` workers for the workspace.
+Set `project.target = "python"` for Python and optionally configure `[targets.python]` with `python = ".venv/bin/python"` if you want to override automatic `.venv` discovery. `max_parallel_slots` caps concurrent `canon test` workers for the workspace. `fc_runs` resolves in strict precedence order: CLI `--runs` > `[verification.adapters.<id>].fc_runs` > `[verification.areas.<area>].fc_runs` > `[verification].fc_runs` > built-in default.
 
 ## Optional settings
 

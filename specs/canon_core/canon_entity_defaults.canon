@@ -1,0 +1,12 @@
+canon 0.8
+
+fragment area canon_core
+
+enum EntityDefaultCase = omitted | explicit_falsy | required_missing | optional_missing | invalid_type | sibling | ambient | indirect_context | pure_call | collections | projection | formatter | diff
+
+law live_entity_defaults_match [pure]
+  because "Entity construction supplies checked closed defaults only for omitted fields, preserves explicit values, and rejects contextual dependencies without changing projection validation."
+{
+  for any c: EntityDefaultCase:
+    live_entity_default_case(c)
+}

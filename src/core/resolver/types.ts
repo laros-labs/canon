@@ -249,6 +249,7 @@ export function resolveAreaTypesAndSigs(
           fields.set(f.name.name, {
             mutability: f.mutability,
             type: resolveTypeExpr(area, program, f.type, diags),
+            ...(f.defaultValue !== undefined ? { defaultValue: f.defaultValue } : {}),
           });
         }
         break;

@@ -154,6 +154,23 @@ export function createRuntimeInitialState(
   }
 
   const irArea = getOrLowerArea(area, program);
+  for (const decl of area.spec.decls) {
+    if (decl.kind !== 'EntityDecl') continue;
+    const entity = area.types.get(decl.name.name)?.semType;
+    if (entity?.kind !== 'entity') continue;
+    for (const field of decl.fields) {
+      if (field.defaultValue === undefined) continue;
+      const type = entity.fields.get(field.name.name)?.type;
+      if (type === undefined) continue;
+      try {
+        const value = evalPureExpr(field.defaultValue, new Map(), area, program, undefined, 0, type);
+        const valid = checkValueMatchesType(value, type, area, program);
+        if (!valid.ok) return { error: { code: 'E407', message: `Default of ${decl.name.name}.${field.name.name} violates type/refinement: ${valid.message}`, span: field.defaultValue.span } };
+      } catch (err) {
+        return { error: { code: 'E407', message: `Cannot evaluate default of ${decl.name.name}.${field.name.name}: ${err instanceof Error ? err.message : String(err)}`, span: field.defaultValue.span, ...(err instanceof UnresolvedHoleError ? { unresolvedHole: true } : {}) } };
+      }
+    }
+  }
   for (const sField of irArea.stateFields) {
     try {
       const val = evalIrExpr(sField.init, new Map(), irArea, area, program, undefined, 0, undefined, sField.type);

@@ -180,7 +180,9 @@ export function lowerArea(area: AreaEnv, program: ProgramEnv, sharedMono?: Progr
   };
 }
 
-function drainMonoRules(monoState: ProgramMonoState, program: ProgramEnv): void {
+export { createProgramMonoState };
+
+export function drainMonoRules(monoState: ProgramMonoState, program: ProgramEnv): void {
   while (monoState.pendingRules.length > 0) {
     const req = monoState.pendingRules.shift()!;
     const ownerArea = program.areas.get(req.areaName);

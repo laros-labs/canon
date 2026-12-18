@@ -500,9 +500,15 @@ exports = "pub_only"
     const spec = `canon 0.8
 
 area narrowed_match
+  codec with { field_options: { note: "omit" } }
 
 enum Standing = st_withdrawn | st_active | st_retired
 subset LiveStanding = st_active
+
+pub record CodecSample {
+  level_bp: Int?,
+  note: String?,
+}
 
 pub rule is_usable(flag: Bool, standing: Standing) -> Bool
   because "Ternary else-branch match on already-checked enum variant must widen switch scrutinee."
@@ -532,6 +538,13 @@ pub rule subset_switch(st: LiveStanding) -> Int
   = match st {
       | st_active => 42
     }
+
+pub rule sample_bp(s: CodecSample) -> Int
+  because "Exercises CodecSample so pub_only exports and converts its Int? field."
+  = match s.level_bp {
+      | some(let v) => v
+      | none        => 0
+    }
 `;
     const ws = makeWs('narrowed-match', {
       'canon.toml': `[project]
@@ -541,6 +554,7 @@ target = "typescript"
 
 [codec]
 field_case = "camel"
+option = "undefined"
 
 [codegen.ts_app]
 out_dir = "src/gen"
@@ -586,5 +600,18 @@ exports = "pub_only"
     expect(rulesMod.mixedNarrowed(false, 'st_active')).toBe(1);
     expect(rulesMod.mixedNarrowed(false, 'st_retired')).toBe(2);
     expect(rulesMod.subsetSwitch('st_active')).toBe(42);
+    expect(rulesMod.sampleBp({ levelBp: 75 })).toBe(75);
+    expect(rulesMod.sampleBp({ levelBp: undefined })).toBe(0);
+
+    // E1/E2 checks: tail if/match lowers to statements without (() => { and property-path options avoid optionIifes.
+    const rulesSrc = readFileSync(join(ws, 'src/gen/narrowed_match.rules.canon.ts'), 'utf8');
+    expect(rulesSrc).not.toContain('(() => {');
+    const qReports = inspectGeneratedTsQuality(join(ws, 'src/gen'), [
+      'narrowed_match.types.canon.ts',
+      'narrowed_match.rules.canon.ts',
+    ]);
+    for (const qr of qReports) {
+      expect({ file: qr.file, optionIifes: qr.optionIifes }).toEqual({ file: qr.file, optionIifes: [] });
+    }
   });
 });
