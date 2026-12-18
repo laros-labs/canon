@@ -18,7 +18,7 @@ area canon_task
 
 use canon_core::DiagnosticSeverity
 
-enum TaskMode = bugfix | feature | refactor
+pub enum TaskMode = bugfix | feature | refactor
   partition TaskModePolicy {
     ReproRequiredMode = bugfix,
     ExplicitFeatureMode = feature,

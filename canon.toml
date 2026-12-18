@@ -22,6 +22,7 @@ banned_calls = [
 max_code_lines = 400
 min_clone_nodes = 50
 clone_allowlist = ["visitIrPat|visitPattern"]
+contract_allowlist = ["src/core/law-coverage.ts::ConjunctOutcomeCode|canon_cli::ConjunctOutcome"]
 max_spec_lines=400
 max_adapter_lines=500
 

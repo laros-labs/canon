@@ -60,11 +60,11 @@ enum HookWireDecisionCode = wire_allow | wire_spec_locked | wire_task_locked | w
     WireHardBlock = wire_no_verify | wire_invalid_input,
   }
 
-enum HookSpecLockMode = deny | ask
+pub enum HookSpecLockMode = deny | ask
 
-enum HookHostFormat = antigravity | claude
+pub enum HookHostFormat = antigravity | claude
 
-enum HookWireVerdict = emit_allow | emit_agy_force_ask | emit_agy_deny | emit_claude_ask | emit_claude_deny
+pub enum HookWireVerdict = emit_allow | emit_agy_force_ask | emit_agy_deny | emit_claude_ask | emit_claude_deny
 
 enum HookConfigInput = hook_omitted | hook_mode_deny | hook_mode_ask | hook_mode_invalid | hook_unknown_key
 

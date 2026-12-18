@@ -25,12 +25,30 @@ export const RATCHET_CLONE_RELATION_MEMBERS: readonly ["clone_absent", "clone_ex
 export function decodeRatchetCloneRelation(raw: unknown): DecodeResult<RatchetCloneRelation> { return _runDecoder(_dec_RatchetCloneRelation, raw); }
 export function assertRatchetCloneRelation(raw: unknown): RatchetCloneRelation { return _runAsserter("RatchetCloneRelation", decodeRatchetCloneRelation, raw); }
 
+export type HookSpecLockMode = "deny" | "ask";
+export const HOOK_SPEC_LOCK_MODE_MEMBERS: readonly ["deny", "ask"] = /* @__PURE__ */ Object.freeze(["deny", "ask"] as const);
+export function decodeHookSpecLockMode(raw: unknown): DecodeResult<HookSpecLockMode> { return _runDecoder(_dec_HookSpecLockMode, raw); }
+export function assertHookSpecLockMode(raw: unknown): HookSpecLockMode { return _runAsserter("HookSpecLockMode", decodeHookSpecLockMode, raw); }
+
+export type HookHostFormat = "antigravity" | "claude";
+export const HOOK_HOST_FORMAT_MEMBERS: readonly ["antigravity", "claude"] = /* @__PURE__ */ Object.freeze(["antigravity", "claude"] as const);
+export function decodeHookHostFormat(raw: unknown): DecodeResult<HookHostFormat> { return _runDecoder(_dec_HookHostFormat, raw); }
+export function assertHookHostFormat(raw: unknown): HookHostFormat { return _runAsserter("HookHostFormat", decodeHookHostFormat, raw); }
+
+export type HookWireVerdict = "emit_allow" | "emit_agy_force_ask" | "emit_agy_deny" | "emit_claude_ask" | "emit_claude_deny";
+export const HOOK_WIRE_VERDICT_MEMBERS: readonly ["emit_allow", "emit_agy_force_ask", "emit_agy_deny", "emit_claude_ask", "emit_claude_deny"] = /* @__PURE__ */ Object.freeze(["emit_allow", "emit_agy_force_ask", "emit_agy_deny", "emit_claude_ask", "emit_claude_deny"] as const);
+export function decodeHookWireVerdict(raw: unknown): DecodeResult<HookWireVerdict> { return _runDecoder(_dec_HookWireVerdict, raw); }
+export function assertHookWireVerdict(raw: unknown): HookWireVerdict { return _runAsserter("HookWireVerdict", decodeHookWireVerdict, raw); }
+
 
 
 type _O_RatchetBaselineState = "baseline_absent" | "baseline_present";
 type _O_RatchetLineDelta = "delta_lower" | "delta_equal" | "delta_higher";
 type _O_RatchetVerdict = "pass_clean" | "pass_improved" | "fail_regression";
 type _O_RatchetCloneRelation = "clone_absent" | "clone_exact_match" | "clone_new_or_expanded" | "clone_shrunk" | "clone_shrunk_from_5_group" | "clone_legacy_2_member_exact" | "clone_legacy_truncated_unchanged" | "clone_unrelated_with_unrecorded_slots" | "clone_duplicate_name_same_file_unrelated";
+type _O_HookSpecLockMode = "deny" | "ask";
+type _O_HookHostFormat = "antigravity" | "claude";
+type _O_HookWireVerdict = "emit_allow" | "emit_agy_force_ask" | "emit_agy_deny" | "emit_claude_ask" | "emit_claude_deny";
 const _mapTo_RatchetBaselineState: Readonly<Record<string, _O_RatchetBaselineState>> = { baseline_absent: "baseline_absent", baseline_present: "baseline_present" };
 function _dec_RatchetBaselineState(raw: unknown, path: string, errs: DecodeError[]): RatchetBaselineState { return _dEnum(raw, path, errs, _mapTo_RatchetBaselineState, RATCHET_BASELINE_STATE_MEMBERS, "RatchetBaselineState") as RatchetBaselineState; }
 const _mapTo_RatchetLineDelta: Readonly<Record<string, _O_RatchetLineDelta>> = { delta_lower: "delta_lower", delta_equal: "delta_equal", delta_higher: "delta_higher" };
@@ -39,3 +57,9 @@ const _mapTo_RatchetVerdict: Readonly<Record<string, _O_RatchetVerdict>> = { pas
 function _dec_RatchetVerdict(raw: unknown, path: string, errs: DecodeError[]): RatchetVerdict { return _dEnum(raw, path, errs, _mapTo_RatchetVerdict, RATCHET_VERDICT_MEMBERS, "RatchetVerdict") as RatchetVerdict; }
 const _mapTo_RatchetCloneRelation: Readonly<Record<string, _O_RatchetCloneRelation>> = { clone_absent: "clone_absent", clone_exact_match: "clone_exact_match", clone_new_or_expanded: "clone_new_or_expanded", clone_shrunk: "clone_shrunk", clone_shrunk_from_5_group: "clone_shrunk_from_5_group", clone_legacy_2_member_exact: "clone_legacy_2_member_exact", clone_legacy_truncated_unchanged: "clone_legacy_truncated_unchanged", clone_unrelated_with_unrecorded_slots: "clone_unrelated_with_unrecorded_slots", clone_duplicate_name_same_file_unrelated: "clone_duplicate_name_same_file_unrelated" };
 function _dec_RatchetCloneRelation(raw: unknown, path: string, errs: DecodeError[]): RatchetCloneRelation { return _dEnum(raw, path, errs, _mapTo_RatchetCloneRelation, RATCHET_CLONE_RELATION_MEMBERS, "RatchetCloneRelation") as RatchetCloneRelation; }
+const _mapTo_HookSpecLockMode: Readonly<Record<string, _O_HookSpecLockMode>> = { deny: "deny", ask: "ask" };
+function _dec_HookSpecLockMode(raw: unknown, path: string, errs: DecodeError[]): HookSpecLockMode { return _dEnum(raw, path, errs, _mapTo_HookSpecLockMode, HOOK_SPEC_LOCK_MODE_MEMBERS, "HookSpecLockMode") as HookSpecLockMode; }
+const _mapTo_HookHostFormat: Readonly<Record<string, _O_HookHostFormat>> = { antigravity: "antigravity", claude: "claude" };
+function _dec_HookHostFormat(raw: unknown, path: string, errs: DecodeError[]): HookHostFormat { return _dEnum(raw, path, errs, _mapTo_HookHostFormat, HOOK_HOST_FORMAT_MEMBERS, "HookHostFormat") as HookHostFormat; }
+const _mapTo_HookWireVerdict: Readonly<Record<string, _O_HookWireVerdict>> = { emit_allow: "emit_allow", emit_agy_force_ask: "emit_agy_force_ask", emit_agy_deny: "emit_agy_deny", emit_claude_ask: "emit_claude_ask", emit_claude_deny: "emit_claude_deny" };
+function _dec_HookWireVerdict(raw: unknown, path: string, errs: DecodeError[]): HookWireVerdict { return _dEnum(raw, path, errs, _mapTo_HookWireVerdict, HOOK_WIRE_VERDICT_MEMBERS, "HookWireVerdict") as HookWireVerdict; }

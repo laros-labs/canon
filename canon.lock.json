@@ -11,14 +11,14 @@
       "src/core/canon_core.rules.canon.ts": "1518897632d294bf1a9ae981bc2a619c7b3d0a799f817af2cfe31e078738eaf3",
       "src/core/canon_core.types.canon.ts": "997f242885c339c6ae9d2eaba348f95bfc6d067f2e6b376c8b1e4d750a5fb6ee",
       "src/core/canon_guardrails.rules.canon.ts": "e3853a11483e6251d39abe6c9b2fbaa361a38d568290c94e322d7264a2c76b57",
-      "src/core/canon_guardrails.types.canon.ts": "199747310003d98aed0b340fe804ac0bce5a6205c89b614fe40a30b7c1d6e501",
+      "src/core/canon_guardrails.types.canon.ts": "2b89c6b8ac78db42178731345383bb0d0b4ef9ef9c28e7d2254486ce06ec79ec",
       "src/core/canon_registry.rules.canon.ts": "a5f3ab476ca8246fc22c5c3a13dbaa9d574b13a8f3c1b8c6f07e144c35f1ed32",
       "src/core/task/canon_task.rules.canon.ts": "b245f7a6748f4e2ad280edd0cf569df7c0c6d78f79431324ac00c713b26ec80c",
-      "src/core/task/canon_task.types.canon.ts": "39238cfd2bc1d6670e5148077d223b52d2d92d61310236c430b89d2c3b1aba41",
+      "src/core/task/canon_task.types.canon.ts": "26a3cf66377fa2cf2a47ac11f310231872af67c83f1815f394cc0a394e395888",
       "src/targets/_runtime.canon.ts": "502fb9a8482c0602662bdde01206c5172847cca04311dfe61d66f5295cecec53",
       "src/targets/canon_targets.rules.canon.ts": "8f6d48f327ada8122958258517e87c3fdaee4672265e17bb5172f6192a7a933c",
-      "src/targets/ts/canon_typescript.rules.canon.ts": "72138bf578ec04a493a853dc1affaecc4f3b27b252ec510096ac019ffe926490",
-      "src/targets/ts/canon_typescript.types.canon.ts": "aec46f59bf238d9121ab1a50fe17a23e4c7cdca2135d6abab88fefad9408d520"
+      "src/targets/ts/canon_typescript.rules.canon.ts": "a760108a760dc93aa6195abcdf75cef4f6039650b32dbe81eda62010b2969123",
+      "src/targets/ts/canon_typescript.types.canon.ts": "51fc8fcd1f77be04e830a1158858b825ac6b2948e5a7ac394eff87e9cb26b6fb"
     }
   }
 }

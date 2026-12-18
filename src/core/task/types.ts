@@ -1,7 +1,8 @@
 import type { Diagnostic, Span } from '../diagnostics.ts';
 import type { Comment } from '../lexer.ts';
+import type { TaskMode } from './canon_task.types.canon.ts';
 
-export type TaskMode = 'bugfix' | 'feature' | 'refactor';
+export type { TaskMode };
 
 export type TaskPhase = 'spec' | 'code';
 

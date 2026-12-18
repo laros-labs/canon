@@ -229,6 +229,24 @@ export function computeTargetHygieneCacheKey(
   const lockPath = workspaceRoot !== undefined ? join(workspaceRoot, GENERATED_LOCK_REL_PATH) : undefined;
   const lockText = lockPath !== undefined && existsSync(lockPath) ? `1:${readOptionalText(lockPath)}` : '0';
   const parts = [VERSION, normId, JSON.stringify(config.hygiene), config.project.gen_dir, JSON.stringify(config.codegen), lockText, ...adapters];
+  if (!isPython && config.codegen.ts_app !== undefined) {
+    parts.push(JSON.stringify(config.codec));
+    for (const a of program.areaOrder) {
+      const areaCodec = parseAstCodecOpts(extractRawCodecOpts(a.header.clauses.find((c) => c.kind === 'codec')));
+      parts.push(`ts_app_codec:${a.areaName}:${JSON.stringify(areaCodec)}`);
+      for (const c of a.header.clauses) {
+        if (c.kind !== 'binds_schema') continue;
+        parts.push(
+          `ts_app_schema:${a.areaName}:${c.target.name.name}:${c.forTarget?.name ?? '*'}:${JSON.stringify(parseAstCodecOpts(extractRawCodecOpts(c)))}`,
+        );
+      }
+      for (const d of a.spec.decls) {
+        if (d.kind === 'EnumDecl' || d.kind === 'LatticeDecl') {
+          parts.push(`ts_app_decl:${a.areaName}:${formatDeclWithoutComments(d)}`);
+        }
+      }
+    }
+  }
   if (config.codegen.ts_app?.unused_pub === 'warn' || config.codegen.ts_app?.unused_pub === 'error') {
     for (const a of program.areaOrder) {
       let areaHasPubCallable = false;

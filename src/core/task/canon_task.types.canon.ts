@@ -5,6 +5,26 @@ import { _dEnum, _runAsserter, _runDecoder } from "../_runtime.canon.ts";
 
 export type { DecodeError, DecodeResult };
 
+export type TaskMode = "bugfix" | "feature" | "refactor";
+export const TASK_MODE_MEMBERS: readonly ["bugfix", "feature", "refactor"] = /* @__PURE__ */ Object.freeze(["bugfix", "feature", "refactor"] as const);
+export function decodeTaskMode(raw: unknown): DecodeResult<TaskMode> { return _runDecoder(_dec_TaskMode, raw); }
+export function assertTaskMode(raw: unknown): TaskMode { return _runAsserter("TaskMode", decodeTaskMode, raw); }
+
+export type ReproRequiredMode = "bugfix";
+export const REPRO_REQUIRED_MODE_MEMBERS: readonly ["bugfix"] = /* @__PURE__ */ Object.freeze(["bugfix"] as const);
+export function decodeReproRequiredMode(raw: unknown): DecodeResult<ReproRequiredMode> { return _runDecoder(_dec_ReproRequiredMode, raw); }
+export function assertReproRequiredMode(raw: unknown): ReproRequiredMode { return _runAsserter("ReproRequiredMode", decodeReproRequiredMode, raw); }
+
+export type ExplicitFeatureMode = "feature";
+export const EXPLICIT_FEATURE_MODE_MEMBERS: readonly ["feature"] = /* @__PURE__ */ Object.freeze(["feature"] as const);
+export function decodeExplicitFeatureMode(raw: unknown): DecodeResult<ExplicitFeatureMode> { return _runDecoder(_dec_ExplicitFeatureMode, raw); }
+export function assertExplicitFeatureMode(raw: unknown): ExplicitFeatureMode { return _runAsserter("ExplicitFeatureMode", decodeExplicitFeatureMode, raw); }
+
+export type SpecLockedMode = "refactor";
+export const SPEC_LOCKED_MODE_MEMBERS: readonly ["refactor"] = /* @__PURE__ */ Object.freeze(["refactor"] as const);
+export function decodeSpecLockedMode(raw: unknown): DecodeResult<SpecLockedMode> { return _runDecoder(_dec_SpecLockedMode, raw); }
+export function assertSpecLockedMode(raw: unknown): SpecLockedMode { return _runAsserter("SpecLockedMode", decodeSpecLockedMode, raw); }
+
 export type DuplicatePromotionVerdict = "duplicate_warn_w515" | "duplicate_error_e709";
 export const DUPLICATE_PROMOTION_VERDICT_MEMBERS: readonly ["duplicate_warn_w515", "duplicate_error_e709"] = /* @__PURE__ */ Object.freeze(["duplicate_warn_w515", "duplicate_error_e709"] as const);
 export function decodeDuplicatePromotionVerdict(raw: unknown): DecodeResult<DuplicatePromotionVerdict> { return _runDecoder(_dec_DuplicatePromotionVerdict, raw); }
@@ -12,6 +32,18 @@ export function assertDuplicatePromotionVerdict(raw: unknown): DuplicatePromotio
 
 
 
+type _O_TaskMode = "bugfix" | "feature" | "refactor";
+type _O_ReproRequiredMode = "bugfix";
+type _O_ExplicitFeatureMode = "feature";
+type _O_SpecLockedMode = "refactor";
 type _O_DuplicatePromotionVerdict = "duplicate_warn_w515" | "duplicate_error_e709";
+const _mapTo_TaskMode: Readonly<Record<string, _O_TaskMode>> = { bugfix: "bugfix", feature: "feature", refactor: "refactor" };
+function _dec_TaskMode(raw: unknown, path: string, errs: DecodeError[]): TaskMode { return _dEnum(raw, path, errs, _mapTo_TaskMode, TASK_MODE_MEMBERS, "TaskMode") as TaskMode; }
+const _mapTo_ReproRequiredMode: Readonly<Record<string, _O_ReproRequiredMode>> = { bugfix: "bugfix" };
+function _dec_ReproRequiredMode(raw: unknown, path: string, errs: DecodeError[]): ReproRequiredMode { return _dEnum(raw, path, errs, _mapTo_ReproRequiredMode, REPRO_REQUIRED_MODE_MEMBERS, "ReproRequiredMode") as ReproRequiredMode; }
+const _mapTo_ExplicitFeatureMode: Readonly<Record<string, _O_ExplicitFeatureMode>> = { feature: "feature" };
+function _dec_ExplicitFeatureMode(raw: unknown, path: string, errs: DecodeError[]): ExplicitFeatureMode { return _dEnum(raw, path, errs, _mapTo_ExplicitFeatureMode, EXPLICIT_FEATURE_MODE_MEMBERS, "ExplicitFeatureMode") as ExplicitFeatureMode; }
+const _mapTo_SpecLockedMode: Readonly<Record<string, _O_SpecLockedMode>> = { refactor: "refactor" };
+function _dec_SpecLockedMode(raw: unknown, path: string, errs: DecodeError[]): SpecLockedMode { return _dEnum(raw, path, errs, _mapTo_SpecLockedMode, SPEC_LOCKED_MODE_MEMBERS, "SpecLockedMode") as SpecLockedMode; }
 const _mapTo_DuplicatePromotionVerdict: Readonly<Record<string, _O_DuplicatePromotionVerdict>> = { duplicate_warn_w515: "duplicate_warn_w515", duplicate_error_e709: "duplicate_error_e709" };
 function _dec_DuplicatePromotionVerdict(raw: unknown, path: string, errs: DecodeError[]): DuplicatePromotionVerdict { return _dEnum(raw, path, errs, _mapTo_DuplicatePromotionVerdict, DUPLICATE_PROMOTION_VERDICT_MEMBERS, "DuplicatePromotionVerdict") as DuplicatePromotionVerdict; }

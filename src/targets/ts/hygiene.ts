@@ -11,6 +11,7 @@ import type {
   TargetCodeSurfaceContext,
 } from '../../core/target.ts';
 import { findNearTsClonePairs } from './ast-clones.ts';
+import { analyzeTsContractDuplicates } from './contract-dupes.ts';
 import { isGeneratedHygieneExempt, loadWorkspaceGeneratedLockMap } from './hygiene-lock.ts';
 import { analyzeUnusedPubCallers } from './pub-callers.ts';
 import { createTsSourceCache } from './ts-source-cache.ts';
@@ -95,6 +96,7 @@ export function analyzeTsHygiene(ctx: TargetAnalysisContext): readonly Diagnosti
       }
     }
   }
+  analyzeTsContractDuplicates(ctx, codegenDirs, lockMap, sourceCache, diags);
   analyzeUnusedPubCallers(ctx, codegenDirs, lockMap, diags, sourceCache);
   return diags;
 }

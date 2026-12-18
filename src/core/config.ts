@@ -15,6 +15,7 @@ import {
   parseManifestCodegenConfig,
   type CodegenConfig,
 } from './config-codegen.ts';
+import type { HookSpecLockMode } from './canon_guardrails.types.canon.ts';
 import {
   DEFAULT_BOUNDARIES_CONFIG,
   parseBoundariesConfig,
@@ -86,7 +87,7 @@ export interface HygieneConfig {
   readonly ratchet_file?: string;
 }
 
-export type HookSpecLockMode = 'deny' | 'ask';
+export type { HookSpecLockMode };
 
 export interface HookConfig {
   readonly spec_lock_mode: HookSpecLockMode;

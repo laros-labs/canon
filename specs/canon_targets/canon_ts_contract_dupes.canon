@@ -1,0 +1,62 @@
+canon 0.8
+
+fragment area canon_typescript
+
+pub enum ArrayOrderMatch = arr_exact_ordered | arr_exact_reordered | arr_has_duplicates | arr_partial_or_superset | arr_no_match
+
+pub enum MemberArrayVerdict = array_replace_suggested | array_advisory | array_allowlisted | array_ignored
+
+pub grid ts_member_array_verdict(order: ArrayOrderMatch, has_affinity: Bool, meets_min_members: Bool, policy_shaped: Bool, typed_by_contract: Bool, allowlisted: Bool) -> MemberArrayVerdict
+  because "Never normalize duplicates, claim partial equivalence, or suggest replacing policy lists, contract-typed arrays, or reordered arrays."
+{
+  | order                   | has_affinity | meets_min_members | policy_shaped | typed_by_contract | allowlisted | => verdict                 |
+  | arr_has_duplicates      | _            | _                 | _             | _                 | _           | => array_ignored           |
+  | arr_partial_or_superset | _            | _                 | _             | _                 | _           | => array_ignored           |
+  | arr_no_match            | _            | _                 | _             | _                 | _           | => array_ignored           |
+  | arr_exact_ordered       | _            | _                 | _             | _                 | true        | => array_allowlisted       |
+  | arr_exact_reordered     | _            | _                 | _             | _                 | true        | => array_allowlisted       |
+  | arr_exact_ordered       | _            | _                 | _             | true              | false       | => array_ignored           |
+  | arr_exact_reordered     | _            | _                 | _             | true              | false       | => array_ignored           |
+  | arr_exact_ordered       | _            | _                 | true          | false             | false       | => array_ignored           |
+  | arr_exact_reordered     | _            | _                 | true          | false             | false       | => array_ignored           |
+  | arr_exact_ordered       | true         | _                 | false         | false             | false       | => array_replace_suggested |
+  | arr_exact_ordered       | false        | true              | false         | false             | false       | => array_advisory          |
+  | arr_exact_ordered       | false        | false             | false         | false             | false       | => array_ignored           |
+  | arr_exact_reordered     | true         | _                 | false         | false             | false       | => array_advisory          |
+  | arr_exact_reordered     | false        | _                 | false         | false             | false       | => array_ignored           |
+}
+
+enum TsContractDupCase = w525_exact_union_reordered_formatted | w525_wire_aliases_and_prefix_strip | w525_skips_contract_consumers | w525_skips_small_unrelated_union | w525_string_enum_runtime_caveat | w525_omitted_contract_suggests_pub | w525_skips_generated_tests_and_dts | w526_exact_ordered_replacement | w526_typed_satisfies_freeze_variants | w526_reordered_is_advisory_only | w526_duplicates_partial_superset_ignored | w526_policy_and_contract_typed_ignored | dupes_allowlist_suppresses_exact_pair_only | dupes_ambiguous_identical_contracts
+
+grid ts_contract_dup_case_policy(c: TsContractDupCase) -> Bool
+  because "All W525 and W526 live workspace scenarios match the contract duplication rules."
+{
+  | c | => pass |
+  | _ | => true |
+}
+
+example "member array verdict grid covers all duplicate, policy, contract-typed, and order cases"
+  because "Every row of ts_member_array_verdict classifies exact, reordered, policy, contract-typed, and non-matching arrays cleanly."
+{
+  expect ts_member_array_verdict(arr_has_duplicates, true, true, false, false, false) == array_ignored
+  expect ts_member_array_verdict(arr_partial_or_superset, true, true, false, false, false) == array_ignored
+  expect ts_member_array_verdict(arr_no_match, true, true, false, false, false) == array_ignored
+  expect ts_member_array_verdict(arr_exact_ordered, true, true, false, false, true) == array_allowlisted
+  expect ts_member_array_verdict(arr_exact_reordered, false, false, false, false, true) == array_allowlisted
+  expect ts_member_array_verdict(arr_exact_ordered, true, true, false, true, false) == array_ignored
+  expect ts_member_array_verdict(arr_exact_reordered, true, true, false, true, false) == array_ignored
+  expect ts_member_array_verdict(arr_exact_ordered, true, true, true, false, false) == array_ignored
+  expect ts_member_array_verdict(arr_exact_reordered, true, true, true, false, false) == array_ignored
+  expect ts_member_array_verdict(arr_exact_ordered, true, false, false, false, false) == array_replace_suggested
+  expect ts_member_array_verdict(arr_exact_ordered, false, true, false, false, false) == array_advisory
+  expect ts_member_array_verdict(arr_exact_ordered, false, false, false, false, false) == array_ignored
+  expect ts_member_array_verdict(arr_exact_reordered, true, false, false, false, false) == array_advisory
+  expect ts_member_array_verdict(arr_exact_reordered, false, true, false, false, false) == array_ignored
+}
+
+law live_ts_contract_dup_parity [pure]
+  because "Live W525 and W526 contract duplication checks match ts_contract_dup_case_policy."
+{
+  for any c: TsContractDupCase:
+    live_ts_contract_dup_case(c) == ts_contract_dup_case_policy(c)
+}

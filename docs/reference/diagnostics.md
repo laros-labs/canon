@@ -116,6 +116,8 @@ Use the exit status to distinguish failed checks from CLI errors. See [CLI and M
 | `E522` | Forbidden import under `[boundaries] forbid_imports` |
 | `E523` | Missing, stale, or invalid generated codegen artifact or `canon.lock.json` (`canon check --codegen`) |
 | `W524` | Custom `--emitter` target in `canon.lock.json` skipped by built-in `canon check --codegen` |
+| `W525` | Handwritten TypeScript literal union or string enum duplicates a generated contract type |
+| `W526` | Handwritten TypeScript member array duplicates a generated enum, subset, or lattice member list |
 
 ## Governance and tasks
 

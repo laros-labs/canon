@@ -1,14 +1,8 @@
+import type { HookHostFormat, HookWireVerdict } from './canon_guardrails.types.canon.ts';
 import type { HookSpecLockMode } from './config.ts';
 import type { PreToolHookResult } from './hook.ts';
 
-export type HookHostFormat = 'claude' | 'antigravity';
-
-export type HookWireVerdict =
-  | 'emit_allow'
-  | 'emit_agy_force_ask'
-  | 'emit_agy_deny'
-  | 'emit_claude_ask'
-  | 'emit_claude_deny';
+export type { HookHostFormat, HookWireVerdict };
 
 export interface HookWireResponse {
   readonly verdict: HookWireVerdict;

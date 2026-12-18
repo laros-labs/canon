@@ -74,6 +74,16 @@ export const GRID_LOWERING_MODE_MEMBERS: readonly ["grid_decision_tree", "grid_f
 export function decodeGridLoweringMode(raw: unknown): DecodeResult<GridLoweringMode> { return _runDecoder(_dec_GridLoweringMode, raw); }
 export function assertGridLoweringMode(raw: unknown): GridLoweringMode { return _runAsserter("GridLoweringMode", decodeGridLoweringMode, raw); }
 
+export type ArrayOrderMatch = "arr_exact_ordered" | "arr_exact_reordered" | "arr_has_duplicates" | "arr_partial_or_superset" | "arr_no_match";
+export const ARRAY_ORDER_MATCH_MEMBERS: readonly ["arr_exact_ordered", "arr_exact_reordered", "arr_has_duplicates", "arr_partial_or_superset", "arr_no_match"] = /* @__PURE__ */ Object.freeze(["arr_exact_ordered", "arr_exact_reordered", "arr_has_duplicates", "arr_partial_or_superset", "arr_no_match"] as const);
+export function decodeArrayOrderMatch(raw: unknown): DecodeResult<ArrayOrderMatch> { return _runDecoder(_dec_ArrayOrderMatch, raw); }
+export function assertArrayOrderMatch(raw: unknown): ArrayOrderMatch { return _runAsserter("ArrayOrderMatch", decodeArrayOrderMatch, raw); }
+
+export type MemberArrayVerdict = "array_replace_suggested" | "array_advisory" | "array_allowlisted" | "array_ignored";
+export const MEMBER_ARRAY_VERDICT_MEMBERS: readonly ["array_replace_suggested", "array_advisory", "array_allowlisted", "array_ignored"] = /* @__PURE__ */ Object.freeze(["array_replace_suggested", "array_advisory", "array_allowlisted", "array_ignored"] as const);
+export function decodeMemberArrayVerdict(raw: unknown): DecodeResult<MemberArrayVerdict> { return _runDecoder(_dec_MemberArrayVerdict, raw); }
+export function assertMemberArrayVerdict(raw: unknown): MemberArrayVerdict { return _runAsserter("MemberArrayVerdict", decodeMemberArrayVerdict, raw); }
+
 export type ContractMatchKind = "match_none" | "match_proper_subset" | "match_exact_set" | "match_exact_ordered";
 export const CONTRACT_MATCH_KIND_MEMBERS: readonly ["match_none", "match_proper_subset", "match_exact_set", "match_exact_ordered"] = /* @__PURE__ */ Object.freeze(["match_none", "match_proper_subset", "match_exact_set", "match_exact_ordered"] as const);
 export function decodeContractMatchKind(raw: unknown): DecodeResult<ContractMatchKind> { return _runDecoder(_dec_ContractMatchKind, raw); }
@@ -104,6 +114,8 @@ type _O_EqualityStrategy = "eq_strict" | "eq_canon";
 type _O_RuntimeShakeMode = "shake_per_root" | "emit_full_runtime";
 type _O_InternalExportAction = "export_internal" | "keep_private" | "prune_internal";
 type _O_GridLoweringMode = "grid_decision_tree" | "grid_flat_if";
+type _O_ArrayOrderMatch = "arr_exact_ordered" | "arr_exact_reordered" | "arr_has_duplicates" | "arr_partial_or_superset" | "arr_no_match";
+type _O_MemberArrayVerdict = "array_replace_suggested" | "array_advisory" | "array_allowlisted" | "array_ignored";
 type _O_ContractMatchKind = "match_none" | "match_proper_subset" | "match_exact_set" | "match_exact_ordered";
 type _O_ContractCandidateVerdict = "candidate_report" | "candidate_allowlisted" | "candidate_ignored";
 type _O_GeneratedContractVisibility = "contract_exported" | "contract_omitted";
@@ -134,6 +146,10 @@ const _mapTo_InternalExportAction: Readonly<Record<string, _O_InternalExportActi
 function _dec_InternalExportAction(raw: unknown, path: string, errs: DecodeError[]): InternalExportAction { return _dEnum(raw, path, errs, _mapTo_InternalExportAction, INTERNAL_EXPORT_ACTION_MEMBERS, "InternalExportAction") as InternalExportAction; }
 const _mapTo_GridLoweringMode: Readonly<Record<string, _O_GridLoweringMode>> = { grid_decision_tree: "grid_decision_tree", grid_flat_if: "grid_flat_if" };
 function _dec_GridLoweringMode(raw: unknown, path: string, errs: DecodeError[]): GridLoweringMode { return _dEnum(raw, path, errs, _mapTo_GridLoweringMode, GRID_LOWERING_MODE_MEMBERS, "GridLoweringMode") as GridLoweringMode; }
+const _mapTo_ArrayOrderMatch: Readonly<Record<string, _O_ArrayOrderMatch>> = { arr_exact_ordered: "arr_exact_ordered", arr_exact_reordered: "arr_exact_reordered", arr_has_duplicates: "arr_has_duplicates", arr_partial_or_superset: "arr_partial_or_superset", arr_no_match: "arr_no_match" };
+function _dec_ArrayOrderMatch(raw: unknown, path: string, errs: DecodeError[]): ArrayOrderMatch { return _dEnum(raw, path, errs, _mapTo_ArrayOrderMatch, ARRAY_ORDER_MATCH_MEMBERS, "ArrayOrderMatch") as ArrayOrderMatch; }
+const _mapTo_MemberArrayVerdict: Readonly<Record<string, _O_MemberArrayVerdict>> = { array_replace_suggested: "array_replace_suggested", array_advisory: "array_advisory", array_allowlisted: "array_allowlisted", array_ignored: "array_ignored" };
+function _dec_MemberArrayVerdict(raw: unknown, path: string, errs: DecodeError[]): MemberArrayVerdict { return _dEnum(raw, path, errs, _mapTo_MemberArrayVerdict, MEMBER_ARRAY_VERDICT_MEMBERS, "MemberArrayVerdict") as MemberArrayVerdict; }
 const _mapTo_ContractMatchKind: Readonly<Record<string, _O_ContractMatchKind>> = { match_none: "match_none", match_proper_subset: "match_proper_subset", match_exact_set: "match_exact_set", match_exact_ordered: "match_exact_ordered" };
 function _dec_ContractMatchKind(raw: unknown, path: string, errs: DecodeError[]): ContractMatchKind { return _dEnum(raw, path, errs, _mapTo_ContractMatchKind, CONTRACT_MATCH_KIND_MEMBERS, "ContractMatchKind") as ContractMatchKind; }
 const _mapTo_ContractCandidateVerdict: Readonly<Record<string, _O_ContractCandidateVerdict>> = { candidate_report: "candidate_report", candidate_allowlisted: "candidate_allowlisted", candidate_ignored: "candidate_ignored" };
