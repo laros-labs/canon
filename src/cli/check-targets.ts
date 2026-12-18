@@ -49,7 +49,8 @@ export function needsTargetHygieneCheck(config: CanonConfig, skipHygiene = false
     max_code_lines !== undefined || max_test_lines !== undefined ||
     max_adapter_lines !== undefined || min_clone_nodes !== undefined ||
     unusedPub === 'warn' || unusedPub === 'error' ||
-    config.codegen.ts_app !== undefined
+    (config.codegen.ts_app !== undefined &&
+      (config.hygiene.generated_type_clones !== 'off' || config.hygiene.generated_member_clones !== 'off'))
   );
 }
 

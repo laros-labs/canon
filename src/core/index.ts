@@ -1,7 +1,12 @@
 export const VERSION = '0.8.9-next3';
 
 export { codecForTypeEntry } from './app-codec.ts';
-export { attachCloneMembers, getCloneMembers } from './hygiene-ratchet.ts';
+export {
+  attachCloneMembers,
+  attachContractRatchetKey,
+  getCloneMembers,
+  getContractRatchetKey,
+} from './hygiene-ratchet.ts';
 
 export * from './adapter.ts';
 export * from './adapter-step.ts';

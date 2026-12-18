@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { join, resolve } from 'node:path';
 import {
   attachCloneMembers,
+  attachContractRatchetKey,
   collectBoundAdapterCandidatePaths,
   extractRawCodecOpts,
   findMultiCreateAction,
@@ -10,6 +11,7 @@ import {
   formatSemType,
   GENERATED_LOCK_REL_PATH,
   getCloneMembers,
+  getContractRatchetKey,
   getDeclName,
   mergeCodecOptions,
   parseAstCodecOpts,
@@ -30,6 +32,7 @@ const MAX_TARGET_ENTRIES = 16;
 interface CachedDiagEntry {
   readonly diag: Diagnostic;
   readonly cloneMembers?: readonly string[];
+  readonly contractRatchetKey?: string;
 }
 
 export interface CheckCacheFile {
@@ -128,7 +131,12 @@ export function saveCheckCache(workspaceRoot: string, store: CheckCacheStore): v
 export function serializeCachedDiags(diags: readonly Diagnostic[]): readonly CachedDiagEntry[] {
   return diags.map((diag) => {
     const members = getCloneMembers(diag);
-    return members !== undefined ? { diag, cloneMembers: members } : { diag };
+    const contractKey = getContractRatchetKey(diag);
+    return {
+      diag,
+      ...(members !== undefined ? { cloneMembers: members } : {}),
+      ...(contractKey !== undefined ? { contractRatchetKey: contractKey } : {}),
+    };
   });
 }
 
@@ -136,6 +144,7 @@ export function deserializeCachedDiags(entries: readonly CachedDiagEntry[]): rea
   return entries.map((e) => {
     const diag: Diagnostic = { ...e.diag };
     if (e.cloneMembers !== undefined) attachCloneMembers(diag, e.cloneMembers);
+    if (e.contractRatchetKey !== undefined) attachContractRatchetKey(diag, e.contractRatchetKey);
     return diag;
   });
 }
@@ -243,6 +252,9 @@ export function computeTargetHygieneCacheKey(
       for (const d of a.spec.decls) {
         if (d.kind === 'EnumDecl' || d.kind === 'LatticeDecl') {
           parts.push(`ts_app_decl:${a.areaName}:${formatDeclWithoutComments(d)}`);
+        } else {
+          const isPub = 'isPub' in d && d.isPub === true ? 'pub' : 'priv';
+          parts.push(`ts_app_vis:${a.areaName}:${d.kind}:${getDeclName(d) ?? ''}:${isPub}`);
         }
       }
     }

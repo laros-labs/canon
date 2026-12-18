@@ -3,6 +3,7 @@ import ts from 'typescript';
 export interface ExtractedLiteralType {
   readonly kind: 'alias' | 'enum';
   readonly name: string;
+  readonly scopePrefix: string;
   readonly nameNode: ts.Node;
   readonly isExported: boolean;
   readonly members: readonly string[];
@@ -10,6 +11,7 @@ export interface ExtractedLiteralType {
 
 export interface ExtractedMemberArray {
   readonly name: string;
+  readonly scopePrefix: string;
   readonly nameNode: ts.Node;
   readonly elements: readonly string[];
   readonly typedByContract: boolean;
@@ -136,6 +138,7 @@ function extractStringArrayElements(arr: ts.ArrayLiteralExpression): readonly st
 function visitStatements(
   stmts: ts.NodeArray<ts.Statement>,
   contractTypeNames: ReadonlySet<string>,
+  scopePrefix: string,
   types: ExtractedLiteralType[],
   arrays: ExtractedMemberArray[],
 ): void {
@@ -147,6 +150,7 @@ function visitStatements(
       types.push({
         kind: 'alias',
         name: stmt.name.text,
+        scopePrefix,
         nameNode: stmt.name,
         isExported: hasExportModifier(stmt),
         members,
@@ -157,6 +161,7 @@ function visitStatements(
       types.push({
         kind: 'enum',
         name: stmt.name.text,
+        scopePrefix,
         nameNode: stmt.name,
         isExported: hasExportModifier(stmt),
         members,
@@ -173,13 +178,14 @@ function visitStatements(
         if (elements === null) continue;
         arrays.push({
           name: decl.name.text,
+          scopePrefix,
           nameNode: decl.name,
           elements,
           typedByContract: typeNodeMentionsContract(typeNodes, contractTypeNames),
         });
       }
     } else if (ts.isModuleDeclaration(stmt) && stmt.body !== undefined && ts.isModuleBlock(stmt.body)) {
-      visitStatements(stmt.body.statements, contractTypeNames, types, arrays);
+      visitStatements(stmt.body.statements, contractTypeNames, `${scopePrefix}${stmt.name.text}.`, types, arrays);
     }
   }
 }
@@ -191,6 +197,6 @@ export function extractFileContractCandidates(
 ): ExtractedFileCandidates {
   const types: ExtractedLiteralType[] = [];
   const arrays: ExtractedMemberArray[] = [];
-  visitStatements(sf.statements, contractTypeNames, types, arrays);
+  visitStatements(sf.statements, contractTypeNames, '', types, arrays);
   return { types, arrays };
 }

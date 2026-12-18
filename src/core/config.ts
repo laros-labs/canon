@@ -72,6 +72,8 @@ export interface VerificationConfig {
   readonly adapters: Readonly<Record<string, AdapterVerificationConfig>>;
 }
 
+export type HygieneCloneMode = 'off' | 'warn' | 'error';
+
 export interface HygieneConfig {
   readonly max_code_lines?: number;
   readonly max_test_lines?: number;
@@ -84,6 +86,8 @@ export interface HygieneConfig {
   readonly near_clone_pct?: number;
   readonly clone_allowlist?: readonly string[];
   readonly contract_allowlist?: readonly string[];
+  readonly generated_type_clones?: HygieneCloneMode;
+  readonly generated_member_clones?: HygieneCloneMode;
   readonly ratchet_file?: string;
 }
 
@@ -157,6 +161,8 @@ export const DEFAULT_CANON_CONFIG: CanonConfig = {
     scan_secrets: false,
     clone_allowlist: [],
     contract_allowlist: [],
+    generated_type_clones: 'warn',
+    generated_member_clones: 'warn',
   },
   governance: {
     enabled: false,
@@ -176,10 +182,17 @@ const ALLOWED_ADAPTER_KEYS = new Set(['fc_runs', 'fc_seed', 'fc_max_steps', 'con
 const ALLOWED_HYGIENE_KEYS = new Set([
   'max_code_lines', 'max_test_lines', 'max_spec_lines', 'max_adapter_lines',
   'test_patterns', 'scan_secrets', 'min_clone_nodes', 'min_canon_clone_nodes',
-  'near_clone_pct', 'clone_allowlist', 'contract_allowlist', 'ratchet_file',
+  'near_clone_pct', 'clone_allowlist', 'contract_allowlist', 'generated_type_clones', 'generated_member_clones', 'ratchet_file',
 ]);
 const ALLOWED_GOVERNANCE_KEYS = new Set(['enabled', 'require_decisions', 'verify_cmd', 'max_hook_output_lines']);
 const ALLOWED_HOOK_KEYS = new Set(['spec_lock_mode', 'blind_spec_reads']);
+
+function readCloneMode(val: TomlValue | undefined, key: string): HygieneCloneMode {
+  const raw = readTomlScalar(val, key, 'opt_string');
+  if (raw === undefined) return 'warn';
+  if (raw === 'off' || raw === 'warn' || raw === 'error') return raw;
+  throw new CanonConfigError(`Expected "${key}" to be "off", "warn", or "error".`);
+}
 
 /** Parse and validate a `canon.toml` manifest string into a `CanonConfig`. */
 export function parseCanonConfig(source: string): CanonConfig {
@@ -306,6 +319,8 @@ export function parseCanonConfig(source: string): CanonConfig {
     ...(nearClonePct !== undefined ? { near_clone_pct: nearClonePct } : {}),
     clone_allowlist: asStringArray(hygT.clone_allowlist, 'hygiene.clone_allowlist', []),
     contract_allowlist: asStringArray(hygT.contract_allowlist, 'hygiene.contract_allowlist', []),
+    generated_type_clones: readCloneMode(hygT.generated_type_clones, 'hygiene.generated_type_clones'),
+    generated_member_clones: readCloneMode(hygT.generated_member_clones, 'hygiene.generated_member_clones'),
     ...(ratchetFile !== undefined ? { ratchet_file: ratchetFile } : {}),
   };
 

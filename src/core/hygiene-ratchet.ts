@@ -4,6 +4,7 @@ import { ratchetCloneGroupVerdict, ratchetLineLimitVerdict } from './canon_guard
 
 /** Complete exact-clone member lists attached to `W515` diagnostics by emitters (line-number-independent). */
 const CLONE_MEMBERS = new WeakMap<Diagnostic, readonly string[]>();
+const CONTRACT_RATCHET_KEY = new WeakMap<Diagnostic, string>();
 
 /** Attaches the complete member list (`file::name` keys) to a `W515` clone diagnostic. */
 export function attachCloneMembers(diag: Diagnostic, members: readonly string[]): Diagnostic {
@@ -16,10 +17,22 @@ export function getCloneMembers(diag: Diagnostic): readonly string[] | undefined
   return CLONE_MEMBERS.get(diag);
 }
 
+/** Attaches a line-number-independent ratchet key to a `W525`/`W526` diagnostic. */
+export function attachContractRatchetKey(diag: Diagnostic, key: string): Diagnostic {
+  CONTRACT_RATCHET_KEY.set(diag, key);
+  return diag;
+}
+
+/** Returns the attached ratchet key for a `W525`/`W526` diagnostic, if any. */
+export function getContractRatchetKey(diag: Diagnostic): string | undefined {
+  return CONTRACT_RATCHET_KEY.get(diag);
+}
+
 export interface HygieneRatchetBaseline {
   readonly version: 1;
   readonly line_budgets: Readonly<Record<string, number>>;
   readonly clones: readonly string[];
+  readonly contract_clones?: readonly string[];
 }
 
 export interface RatchetApplyResult {
@@ -68,6 +81,7 @@ export function cloneRatchetKey(diag: Diagnostic): string {
 export function buildRatchetBaselineFromDiagnostics(diags: readonly Diagnostic[]): HygieneRatchetBaseline {
   const budgets: Record<string, number> = {};
   const cloneSet = new Set<string>();
+  const contractCloneSet = new Set<string>();
 
   for (const d of diags) {
     if (d.code === 'W514') {
@@ -77,6 +91,8 @@ export function buildRatchetBaselineFromDiagnostics(diags: readonly Diagnostic[]
       }
     } else if (d.code === 'W515') {
       cloneSet.add(cloneRatchetKey(d));
+    } else if (d.code === 'W525' || d.code === 'W526') {
+      contractCloneSet.add(getContractRatchetKey(d) ?? `${d.code}|${d.file}|${d.area ?? ''}`);
     }
   }
 
@@ -84,10 +100,12 @@ export function buildRatchetBaselineFromDiagnostics(diags: readonly Diagnostic[]
   for (const k of Object.keys(budgets).sort(compareCodePoints)) {
     sortedBudgets[k] = budgets[k]!;
   }
+  const sortedContracts = [...contractCloneSet].sort(compareCodePoints);
   return {
     version: 1,
     line_budgets: sortedBudgets,
     clones: [...cloneSet].sort(compareCodePoints),
+    ...(sortedContracts.length > 0 ? { contract_clones: sortedContracts } : {}),
   };
 }
 
@@ -124,11 +142,19 @@ export function parseHygieneRatchetJson(raw: string, label = 'hygiene-ratchet.js
   if (!Array.isArray(rec.clones) || rec.clones.some((x) => typeof x !== 'string')) {
     throw new Error(`Invalid ratchet baseline "${label}": "clones" must be a string array.`);
   }
-  return { version: 1, line_budgets: budgets, clones: [...(rec.clones as string[])] };
+  if (rec.contract_clones !== undefined && (!Array.isArray(rec.contract_clones) || rec.contract_clones.some((x) => typeof x !== 'string'))) {
+    throw new Error(`Invalid ratchet baseline "${label}": "contract_clones" must be a string array.`);
+  }
+  return {
+    version: 1,
+    line_budgets: budgets,
+    clones: [...(rec.clones as string[])],
+    ...(rec.contract_clones !== undefined ? { contract_clones: [...(rec.contract_clones as string[])] } : {}),
+  };
 }
 
 /**
- * Enforces downward-only hygiene ratcheting: new or worsening `W514`/`W515` findings
+ * Enforces downward-only hygiene ratcheting: new or worsening `W514`/`W515`/`W525`/`W526` findings
  * are promoted to `severity: 'error'`, while grandfathered non-worsening findings remain warnings.
  */
 export function applyHygieneRatchet(
@@ -136,11 +162,13 @@ export function applyHygieneRatchet(
   baseline: HygieneRatchetBaseline,
 ): RatchetApplyResult {
   const baselineClones = new Set(baseline.clones);
+  const baselineContractClones = new Set(baseline.contract_clones ?? []);
   const out: Diagnostic[] = [];
   let regressions = 0;
   let improvements = 0;
   const seenW514Files = new Set<string>();
   const seenClones = new Set<string>();
+  const seenContractClones = new Set<string>();
 
   const parsedBaselineClones = baseline.clones.map((c) => parseCloneRatchetKey(c));
 
@@ -230,6 +258,25 @@ export function applyHygieneRatchet(
       continue;
     }
 
+    if (d.code === 'W525' || d.code === 'W526') {
+      const key = getContractRatchetKey(d) ?? `${d.code}|${d.file}|${d.area ?? ''}`;
+      seenContractClones.add(key);
+      if (baselineContractClones.has(key)) {
+        out.push(d);
+      } else {
+        regressions += 1;
+        const failedDiag = makeDiagnostic(
+          d.code,
+          d.file,
+          d.span,
+          `${d.message} [ratchet failure: new duplicate contract not in baseline]`,
+          { severity: 'error', ...(d.area !== undefined ? { area: d.area } : {}) },
+        );
+        out.push(attachContractRatchetKey(failedDiag, key));
+      }
+      continue;
+    }
+
     out.push(d);
   }
 
@@ -238,6 +285,9 @@ export function applyHygieneRatchet(
   }
   for (const c of baseline.clones) {
     if (!seenClones.has(c)) improvements += 1;
+  }
+  for (const c of baselineContractClones) {
+    if (!seenContractClones.has(c)) improvements += 1;
   }
 
   return { diagnostics: out, regressions, improvements };

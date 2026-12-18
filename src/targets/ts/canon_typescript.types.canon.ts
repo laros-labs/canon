@@ -84,6 +84,16 @@ export const MEMBER_ARRAY_VERDICT_MEMBERS: readonly ["array_replace_suggested", 
 export function decodeMemberArrayVerdict(raw: unknown): DecodeResult<MemberArrayVerdict> { return _runDecoder(_dec_MemberArrayVerdict, raw); }
 export function assertMemberArrayVerdict(raw: unknown): MemberArrayVerdict { return _runAsserter("MemberArrayVerdict", decodeMemberArrayVerdict, raw); }
 
+export type ContractCloneMode = "clone_mode_off" | "clone_mode_warn" | "clone_mode_error";
+export const CONTRACT_CLONE_MODE_MEMBERS: readonly ["clone_mode_off", "clone_mode_warn", "clone_mode_error"] = /* @__PURE__ */ Object.freeze(["clone_mode_off", "clone_mode_warn", "clone_mode_error"] as const);
+export function decodeContractCloneMode(raw: unknown): DecodeResult<ContractCloneMode> { return _runDecoder(_dec_ContractCloneMode, raw); }
+export function assertContractCloneMode(raw: unknown): ContractCloneMode { return _runAsserter("ContractCloneMode", decodeContractCloneMode, raw); }
+
+export type ContractCloneSeverity = "sev_skip" | "sev_warn" | "sev_error";
+export const CONTRACT_CLONE_SEVERITY_MEMBERS: readonly ["sev_skip", "sev_warn", "sev_error"] = /* @__PURE__ */ Object.freeze(["sev_skip", "sev_warn", "sev_error"] as const);
+export function decodeContractCloneSeverity(raw: unknown): DecodeResult<ContractCloneSeverity> { return _runDecoder(_dec_ContractCloneSeverity, raw); }
+export function assertContractCloneSeverity(raw: unknown): ContractCloneSeverity { return _runAsserter("ContractCloneSeverity", decodeContractCloneSeverity, raw); }
+
 export type ContractMatchKind = "match_none" | "match_proper_subset" | "match_exact_set" | "match_exact_ordered";
 export const CONTRACT_MATCH_KIND_MEMBERS: readonly ["match_none", "match_proper_subset", "match_exact_set", "match_exact_ordered"] = /* @__PURE__ */ Object.freeze(["match_none", "match_proper_subset", "match_exact_set", "match_exact_ordered"] as const);
 export function decodeContractMatchKind(raw: unknown): DecodeResult<ContractMatchKind> { return _runDecoder(_dec_ContractMatchKind, raw); }
@@ -116,6 +126,8 @@ type _O_InternalExportAction = "export_internal" | "keep_private" | "prune_inter
 type _O_GridLoweringMode = "grid_decision_tree" | "grid_flat_if";
 type _O_ArrayOrderMatch = "arr_exact_ordered" | "arr_exact_reordered" | "arr_has_duplicates" | "arr_partial_or_superset" | "arr_no_match";
 type _O_MemberArrayVerdict = "array_replace_suggested" | "array_advisory" | "array_allowlisted" | "array_ignored";
+type _O_ContractCloneMode = "clone_mode_off" | "clone_mode_warn" | "clone_mode_error";
+type _O_ContractCloneSeverity = "sev_skip" | "sev_warn" | "sev_error";
 type _O_ContractMatchKind = "match_none" | "match_proper_subset" | "match_exact_set" | "match_exact_ordered";
 type _O_ContractCandidateVerdict = "candidate_report" | "candidate_allowlisted" | "candidate_ignored";
 type _O_GeneratedContractVisibility = "contract_exported" | "contract_omitted";
@@ -150,6 +162,10 @@ const _mapTo_ArrayOrderMatch: Readonly<Record<string, _O_ArrayOrderMatch>> = { a
 function _dec_ArrayOrderMatch(raw: unknown, path: string, errs: DecodeError[]): ArrayOrderMatch { return _dEnum(raw, path, errs, _mapTo_ArrayOrderMatch, ARRAY_ORDER_MATCH_MEMBERS, "ArrayOrderMatch") as ArrayOrderMatch; }
 const _mapTo_MemberArrayVerdict: Readonly<Record<string, _O_MemberArrayVerdict>> = { array_replace_suggested: "array_replace_suggested", array_advisory: "array_advisory", array_allowlisted: "array_allowlisted", array_ignored: "array_ignored" };
 function _dec_MemberArrayVerdict(raw: unknown, path: string, errs: DecodeError[]): MemberArrayVerdict { return _dEnum(raw, path, errs, _mapTo_MemberArrayVerdict, MEMBER_ARRAY_VERDICT_MEMBERS, "MemberArrayVerdict") as MemberArrayVerdict; }
+const _mapTo_ContractCloneMode: Readonly<Record<string, _O_ContractCloneMode>> = { clone_mode_off: "clone_mode_off", clone_mode_warn: "clone_mode_warn", clone_mode_error: "clone_mode_error" };
+function _dec_ContractCloneMode(raw: unknown, path: string, errs: DecodeError[]): ContractCloneMode { return _dEnum(raw, path, errs, _mapTo_ContractCloneMode, CONTRACT_CLONE_MODE_MEMBERS, "ContractCloneMode") as ContractCloneMode; }
+const _mapTo_ContractCloneSeverity: Readonly<Record<string, _O_ContractCloneSeverity>> = { sev_skip: "sev_skip", sev_warn: "sev_warn", sev_error: "sev_error" };
+function _dec_ContractCloneSeverity(raw: unknown, path: string, errs: DecodeError[]): ContractCloneSeverity { return _dEnum(raw, path, errs, _mapTo_ContractCloneSeverity, CONTRACT_CLONE_SEVERITY_MEMBERS, "ContractCloneSeverity") as ContractCloneSeverity; }
 const _mapTo_ContractMatchKind: Readonly<Record<string, _O_ContractMatchKind>> = { match_none: "match_none", match_proper_subset: "match_proper_subset", match_exact_set: "match_exact_set", match_exact_ordered: "match_exact_ordered" };
 function _dec_ContractMatchKind(raw: unknown, path: string, errs: DecodeError[]): ContractMatchKind { return _dEnum(raw, path, errs, _mapTo_ContractMatchKind, CONTRACT_MATCH_KIND_MEMBERS, "ContractMatchKind") as ContractMatchKind; }
 const _mapTo_ContractCandidateVerdict: Readonly<Record<string, _O_ContractCandidateVerdict>> = { candidate_report: "candidate_report", candidate_allowlisted: "candidate_allowlisted", candidate_ignored: "candidate_ignored" };

@@ -1,0 +1,44 @@
+canon 0.8
+
+fragment area canon_typescript
+
+pub enum ContractCloneMode = clone_mode_off | clone_mode_warn | clone_mode_error
+
+pub enum ContractCloneSeverity = sev_skip | sev_warn | sev_error
+
+pub grid ts_contract_clone_severity(mode: ContractCloneMode, is_advisory: Bool) -> ContractCloneSeverity
+  because "Contract clone modes default to warnings; error mode promotes high-confidence hits to errors while keeping advisory hits as warnings."
+{
+  | mode             | is_advisory | => severity  |
+  | clone_mode_off   | _           | => sev_skip  |
+  | clone_mode_warn  | _           | => sev_warn  |
+  | clone_mode_error | false       | => sev_error |
+  | clone_mode_error | true        | => sev_warn  |
+}
+
+enum TsContractF6Case = config_off_warn_error_and_advisory | boundary_blocked_import_not_suggested | ratchet_accept_regress_move_clear_and_v1_compat | canon_test_skips_w525_w526 | warm_cache_invalidates_ts_spec_codec_visibility_outdir
+
+grid ts_contract_f6_case_policy(c: TsContractF6Case) -> Bool
+  because "All F6 configuration, boundary-safety, ratchet, test-isolation, and warm-cache scenarios pass."
+{
+  | c | => pass |
+  | _ | => true |
+}
+
+example "contract clone severity grid holds"
+  because "All four combinations of mode and advisory status map to the expected diagnostic severity."
+{
+  expect ts_contract_clone_severity(clone_mode_off, false) == sev_skip
+  expect ts_contract_clone_severity(clone_mode_off, true) == sev_skip
+  expect ts_contract_clone_severity(clone_mode_warn, false) == sev_warn
+  expect ts_contract_clone_severity(clone_mode_warn, true) == sev_warn
+  expect ts_contract_clone_severity(clone_mode_error, false) == sev_error
+  expect ts_contract_clone_severity(clone_mode_error, true) == sev_warn
+}
+
+law live_ts_contract_f6_parity [pure]
+  because "Live F6 config, boundary, ratchet, and cache checks match ts_contract_f6_case_policy."
+{
+  for any c: TsContractF6Case:
+    live_ts_contract_f6_case(c) == ts_contract_f6_case_policy(c)
+}
