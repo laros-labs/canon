@@ -1,3 +1,4 @@
+import type { EnumCompanionNames } from '../../../core/app-enum-companions.ts';
 import {
   codecForType,
   codecForTypeEntry,
@@ -22,6 +23,7 @@ import {
   wireTypeTS,
 } from './app-codec.ts';
 import type { NamedHelperBlock } from './app-contracts.ts';
+import { emitEnumCompanionLines } from './app-enum-companions.ts';
 import { tsHasOwnProp, tsObjPropKey, tsPropAccess, tsTypePropKey } from './app-rewrite.ts';
 
 export interface AppCodecOutput {
@@ -41,6 +43,7 @@ export function emitAppCodecDecls(
     readonly skipDecodeResultTypes?: boolean;
     readonly localTypesOnly?: boolean;
     readonly shouldEmitType?: (td: OrderedTypeEntry) => boolean;
+    readonly companionNames?: ReadonlyMap<string, EnumCompanionNames>;
   },
 ): AppCodecOutput {
   const publicLines: string[] = [];
@@ -61,14 +64,19 @@ export function emitAppCodecDecls(
       : codecForTypeEntry(td.areaName, td.origName, meta);
     const wName = td.tsName;
     const oName = oracleTsNameByKey.get(typeKey(td.areaName, td.origName)) ?? wName;
+    const companions = options?.companionNames?.get(typeKey(td.areaName, td.origName));
     const u = unwrapType(td.semType);
     if (td.isAlias && td.semType.kind === 'refined_alias') {
       publicLines.push(`export type ${wName} = ${wireTypeTS(td.semType.base, wireCtx, opts)};`);
     } else if (td.isAlias) {
       publicLines.push(`export type ${wName} = ${wireTypeTS(td.semType, wireCtx, opts)};`);
     } else if (u.kind === 'enum' || u.kind === 'lattice' || u.kind === 'subset') {
-      const mems = wireEnumMembers(u, opts).map((m) => JSON.stringify(m));
+      const wireMems = wireEnumMembers(u, opts);
+      const mems = wireMems.map((m) => JSON.stringify(m));
       publicLines.push(`export type ${wName} = ${mems.length > 0 ? mems.join(' | ') : 'never'};`);
+      if (companions !== undefined) {
+        publicLines.push(...emitEnumCompanionLines(td, u, wireMems, companions, oName));
+      }
     } else if (u.kind === 'record') {
       publicLines.push(`export interface ${wName} {`);
       for (const [fn, ft] of u.fields) publicLines.push(`  ${formatWireRecordField(fn, ft, wireCtx, opts)};`);
@@ -80,7 +88,7 @@ export function emitAppCodecDecls(
     } else if (u.kind === 'atom' || u.kind === 'entity') {
       publicLines.push(`export type ${wName} = string;`);
     }
-    emitTypeCodecHelpers(publicLines, blocks, td, wName, oName, wireCtx, oracleCtx, meta, opts, td.areaName === localAreaName);
+    emitTypeCodecHelpers(publicLines, blocks, td, wName, oName, wireCtx, oracleCtx, meta, opts, td.areaName === localAreaName, companions);
   }
   return { publicLines, internalCodecBlocks: blocks };
 }
@@ -123,6 +131,7 @@ function emitTypeCodecHelpers(
   meta: AppCodecMeta,
   opts: CodecOptions,
   isLocal: boolean,
+  companions?: EnumCompanionNames,
 ): void {
   const u = unwrapType(td.semType);
   const skipSelf =
@@ -159,7 +168,8 @@ function emitTypeCodecHelpers(
     blocks.push({ name: `_mapFrom_${wName}`, lines: [`const _mapFrom_${wName}: Readonly<Record<string, ${wName}>> = { ${fromCases} };`] });
     blocks.push({ name: `_toI_${wName}`, lines: [`function _toI_${wName}(v: ${wName}): ${oName} { return _mapTo_${wName}[v]!; }`] });
     blocks.push({ name: `_fromI_${wName}`, lines: [`function _fromI_${wName}(v: ${oName}): ${wName} { return _mapFrom_${wName}[v]!; }`] });
-    blocks.push({ name: `_dec_${wName}`, lines: [`function _dec_${wName}(raw: unknown, path: string, errs: DecodeError[]): ${wName} { return _dEnum(raw, path, errs, _mapTo_${wName}, ${JSON.stringify(wireMems)}, ${JSON.stringify(td.origName)}) as ${wName}; }`] });
+    const memsArg = companions !== undefined ? companions.members : JSON.stringify(wireMems);
+    blocks.push({ name: `_dec_${wName}`, lines: [`function _dec_${wName}(raw: unknown, path: string, errs: DecodeError[]): ${wName} { return _dEnum(raw, path, errs, _mapTo_${wName}, ${memsArg}, ${JSON.stringify(td.origName)}) as ${wName}; }`] });
   } else if (u.kind === 'record') {
     emitRecordHelpers(blocks, wName, oName, u, wireCtx, oracleCtx, meta, opts);
   } else if (u.kind === 'union') {

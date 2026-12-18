@@ -1,3 +1,4 @@
+import type { EnumCompanionNames } from '../../../core/app-enum-companions.ts';
 import { relativePosixPath } from '../../../core/paths.ts';
 import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
 import type { IrAction, IrArea, IrQuery } from '../../../core/ir/types.ts';
@@ -46,6 +47,7 @@ export interface AreaModularEntry {
   readonly allowedContractQueries: readonly IrQuery[];
   readonly exportedRuleFnNames: ReadonlySet<string>;
   readonly emittedTypeKeys?: ReadonlySet<string>;
+  readonly enumCompanionNames?: ReadonlyMap<string, EnumCompanionNames>;
 }
 
 export function isLocallyEmittedModularType(

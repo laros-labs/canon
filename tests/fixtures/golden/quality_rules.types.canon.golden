@@ -6,6 +6,7 @@ import { _dEnum, _runAsserter, _runDecoder } from "./_runtime.canon.ts";
 export type { DecodeError, DecodeResult };
 
 export type Mode = "mode_fast" | "mode_safe" | "mode_off";
+export const MODE_MEMBERS: readonly ["mode_fast", "mode_safe", "mode_off"] = /* @__PURE__ */ Object.freeze(["mode_fast", "mode_safe", "mode_off"] as const);
 export function decodeMode(raw: unknown): DecodeResult<Mode> { return _runDecoder(_dec_Mode, raw); }
 export function assertMode(raw: unknown): Mode { return _runAsserter("Mode", decodeMode, raw); }
 
@@ -13,4 +14,4 @@ export function assertMode(raw: unknown): Mode { return _runAsserter("Mode", dec
 
 export type _O_Mode = "mode_fast" | "mode_safe" | "mode_off";
 const _mapTo_Mode: Readonly<Record<string, _O_Mode>> = { mode_fast: "mode_fast", mode_safe: "mode_safe", mode_off: "mode_off" };
-function _dec_Mode(raw: unknown, path: string, errs: DecodeError[]): Mode { return _dEnum(raw, path, errs, _mapTo_Mode, ["mode_fast","mode_safe","mode_off"], "Mode") as Mode; }
+function _dec_Mode(raw: unknown, path: string, errs: DecodeError[]): Mode { return _dEnum(raw, path, errs, _mapTo_Mode, MODE_MEMBERS, "Mode") as Mode; }

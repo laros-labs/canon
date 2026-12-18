@@ -82,7 +82,7 @@ function buildPendingTypesFile(
     entry.oracleTsNameByKey,
     entry.meta,
     entry.areaName,
-    { skipDecodeResultTypes: true, shouldEmitType: isLocal },
+    { skipDecodeResultTypes: true, shouldEmitType: isLocal, companionNames: entry.enumCompanionNames },
   );
   const contractLines: string[] = [];
   emitAppContracts(

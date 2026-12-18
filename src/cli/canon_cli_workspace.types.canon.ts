@@ -6,6 +6,7 @@ import { _dEnum, _runAsserter, _runDecoder } from "./_runtime.canon.ts";
 export type { DecodeError, DecodeResult };
 
 export type TestCliExitCode = "test_ok_0" | "test_failure_1" | "test_usage_2" | "test_crash_3";
+export const TEST_CLI_EXIT_CODE_MEMBERS: readonly ["test_ok_0", "test_failure_1", "test_usage_2", "test_crash_3"] = /* @__PURE__ */ Object.freeze(["test_ok_0", "test_failure_1", "test_usage_2", "test_crash_3"] as const);
 export function decodeTestCliExitCode(raw: unknown): DecodeResult<TestCliExitCode> { return _runDecoder(_dec_TestCliExitCode, raw); }
 export function assertTestCliExitCode(raw: unknown): TestCliExitCode { return _runAsserter("TestCliExitCode", decodeTestCliExitCode, raw); }
 
@@ -13,4 +14,4 @@ export function assertTestCliExitCode(raw: unknown): TestCliExitCode { return _r
 
 type _O_TestCliExitCode = "test_ok_0" | "test_failure_1" | "test_usage_2" | "test_crash_3";
 const _mapTo_TestCliExitCode: Readonly<Record<string, _O_TestCliExitCode>> = { test_ok_0: "test_ok_0", test_failure_1: "test_failure_1", test_usage_2: "test_usage_2", test_crash_3: "test_crash_3" };
-function _dec_TestCliExitCode(raw: unknown, path: string, errs: DecodeError[]): TestCliExitCode { return _dEnum(raw, path, errs, _mapTo_TestCliExitCode, ["test_ok_0","test_failure_1","test_usage_2","test_crash_3"], "TestCliExitCode") as TestCliExitCode; }
+function _dec_TestCliExitCode(raw: unknown, path: string, errs: DecodeError[]): TestCliExitCode { return _dEnum(raw, path, errs, _mapTo_TestCliExitCode, TEST_CLI_EXIT_CODE_MEMBERS, "TestCliExitCode") as TestCliExitCode; }

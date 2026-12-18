@@ -13,7 +13,8 @@ import { callableKey } from '../../core/ir/name-tables.ts';
 import { matchesFolderPrefix, matchesGlobPattern, toPosixPath } from '../../core/paths.ts';
 import { getSpanFile } from '../../core/span-files.ts';
 import type { TargetAnalysisContext } from '../../core/target.ts';
-import { tsAppUnusedPubPolicy } from './canon_typescript.rules.canon.ts';
+import { tsAppUnusedPubPolicy, tsAppUnusedPubSubject } from './canon_typescript.rules.canon.ts';
+import type { PubSurfaceKind } from './canon_typescript.types.canon.ts';
 import { buildReservedPublicNames } from './codegen/app-modular-catalog.ts';
 import { collectAreaPubSurface, resolveTsAppExportFilter } from './codegen/app-modular-pub.ts';
 import { analyzeRowLevelAction } from './codegen/app-row-analysis.ts';
@@ -181,6 +182,16 @@ export function analyzeUnusedPubCallers(
       if (!('isPub' in decl) || decl.isPub !== true) continue;
       const declName = getDeclName(decl);
       if (declName === undefined) continue;
+
+      const subjectKind: PubSurfaceKind =
+        decl.kind === 'GridDecl'
+          ? 'pub_grid_kind'
+          : decl.kind === 'RuleDecl'
+            ? 'pub_rule_kind'
+            : decl.kind === 'ActionDecl'
+              ? 'pub_action_kind'
+              : 'pub_type_kind';
+      if (!tsAppUnusedPubSubject(subjectKind)) continue;
 
       let hasCaller = true;
       let label = declName;

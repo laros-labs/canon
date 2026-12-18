@@ -74,3 +74,22 @@ Set `project.target = "python"` for Python and optionally configure `[targets.py
 | `[hygiene]` | `max_code_lines`, `max_test_lines`, `max_spec_lines`, `max_adapter_lines`, `test_patterns`, `min_clone_nodes`, `min_canon_clone_nodes`, `near_clone_pct`, `clone_allowlist`, and `ratchet_file` (pair with `canon check --ratchet` / `--ratchet-update`; `canon check --ratchet` fails closed with exit code `2` if the ratchet baseline file does not yet exist — initialize it with `--ratchet-update`). |
 | `[hook]` | `spec_lock_mode` (`"deny"` \| `"ask"`, default `"deny"`) and `blind_spec_reads` (boolean, default `false`). Set `spec_lock_mode = "ask"` (or pass `--spec-lock-mode ask`) for interactive confirmation on protected spec, manifest, and task-scope locks (`--no-verify` and malformed payloads always hard-deny); enable `blind_spec_reads` to enforce blind-to-code reads during `phase: spec`. |
 | `[governance]` | `enabled`, `require_decisions`, `verify_cmd`, and `max_hook_output_lines` configure [decision checks and hook output](./task-contracts.md#decision-governance). |
+
+### Public enum, subset and lattice companions
+
+For every emitted non-alias `enum`, `subset`, and `lattice` wire type `W` (after disambiguation), `ts-app` generates public, frozen runtime companions using `S`, the `SCREAMING_SNAKE` form of `W` (`W.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2').toUpperCase()`, e.g. `PrivacyTier` -> `PRIVACY_TIER`, `HTTPMode` -> `HTTP_MODE`):
+
+| Kind | Generated companions | Semantics & types |
+| --- | --- | --- |
+| `enum`, `subset` | `<S>_MEMBERS` | `readonly [w1, ...]` tuple wrapped in `/* @__PURE__ */ Object.freeze([... ] as const)`, in declaration order with resolved wire literals (`enum_variants`, `enum_strip_prefix`, `[codegen.ts_app.enum_prefixes]`, subsets inheriting parent wire maps). Also reused by `_dec_<W>` without duplicating wire literals. |
+| `lattice` | `<S>_MEMBERS`, `<S>_ORDINAL`, `<S>_BOTTOM`, `<S>_TOP`, `join<W>(a, b)`, `meet<W>(a, b)`, `leq<W>(a, b)` | `<S>_ORDINAL` is a frozen `{ readonly w1: 0; ... }` map of declaration indices (`<S>_MEMBERS[<S>_ORDINAL[x]] === x`); `<S>_BOTTOM` / `<S>_TOP` hold the lattice bounds; `join<W>` / `meet<W>` / `leq<W>` follow `decode<W>`/`assert<W>` camel concatenation regardless of `function_case`. Partial lattices use Canon's generated join/meet/leq matrices (never assuming numeric max equals join); linear lattices without explicit chains compare ordinals directly. |
+
+- **Collision resolution**: Constants prefer `<S>_<SUFFIX>`, fall back to `<W>_<SUFFIX>` on collision, and append `_` until free. Functions (`join<W>`, `meet<W>`, `leq<W>`) append `_` on collision. Companion names are reserved in the public namespace; a camel-case rule whose name collides (for example `join_privacy_tier`) receives the `_rule` suffix.
+- **Visibility & `W518`/`E518`**: Companions follow the exact same `exports = "pub_only"` / transitive visibility rules as their owning type, never leak internal `_O_*` or `LATTICE_*__O_*` oracle symbols, and are never subjects of `unused_pub` (`W518`/`E518`).
+- **Zod compatibility**: Because `<S>_MEMBERS` preserves a non-empty `readonly` literal tuple type without adding a Zod runtime dependency, consumers can pass it directly to `z.enum(...)`:
+
+```ts
+import { PROTOCOL_MEMBERS, type Protocol } from './models.types.canon.ts';
+
+const ProtocolSchema = z.enum(PROTOCOL_MEMBERS);
+```

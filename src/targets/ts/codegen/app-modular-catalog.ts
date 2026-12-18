@@ -1,4 +1,5 @@
 import { disambiguateAppContractTypeNames } from '../../../core/app-codec.ts';
+import type { EnumCompanionNames } from '../../../core/app-enum-companions.ts';
 import {
   DEFAULT_TS_APP_FILE_SUFFIX,
   resolveTsAppRuntimeDir,
@@ -10,6 +11,7 @@ import { getOrLowerArea } from '../../../core/ir/lower.ts';
 import { callableKey } from '../../../core/ir/name-tables.ts';
 import { resolveAreaAppCodec } from './app-codec.ts';
 import { pascalAreaName } from './app-contracts.ts';
+import { withEnumCompanionReservations } from './app-enum-companions.ts';
 import { isLocallyEmittedModularType, type AreaModularEntry } from './app-modular-imports.ts';
 import { collectAreaPubSurface } from './app-modular-pub.ts';
 import { APP_CONTRACT_RESERVED_NAMES } from './app-rewrite.ts';
@@ -19,12 +21,12 @@ import type { CompileContext } from './context.ts';
 import { buildNameTables, sanitizeIdent, typeKey } from './names.ts';
 import { buildTypeDeclItems, collectLocalHandles } from './types-state.ts';
 
-export function buildReservedPublicNames(
+export function buildReservedPublicNamesWithCompanions(
   areaName: string,
   tables: ReturnType<typeof buildNameTables>,
-): Set<string> {
+): { readonly reserved: Set<string>; readonly companions: Map<string, EnumCompanionNames> } {
   const areaPascal = pascalAreaName(areaName);
-  return new Set<string>([
+  const base = new Set<string>([
     ...APP_CONTRACT_RESERVED_NAMES,
     ...SHARED_RUNTIME_TYPES,
     ...SHARED_RUNTIME_VALUES,
@@ -42,6 +44,14 @@ export function buildReservedPublicNames(
     ...tables.orderedTypes.map((td) => td.tsName),
     ...tables.orderedTypes.filter((td) => td.areaName === areaName).flatMap((td) => [`decode${td.tsName}`, `assert${td.tsName}`]),
   ]);
+  return withEnumCompanionReservations(base, tables.orderedTypes);
+}
+
+export function buildReservedPublicNames(
+  areaName: string,
+  tables: ReturnType<typeof buildNameTables>,
+): Set<string> {
+  return buildReservedPublicNamesWithCompanions(areaName, tables).reserved;
 }
 
 export function buildCatalogEntry(
@@ -118,10 +128,24 @@ export function buildCatalogEntry(
       exported: true,
       tsName: oracleTsNameByKey.get(typeKey(td.areaName, td.origName)) ?? `_O_${td.tsName}`,
     }));
+  const { companions } = buildReservedPublicNamesWithCompanions(area.areaName, {
+    ...tables,
+    orderedTypes: wireRes.orderedTypes,
+  });
   const ownedTypeExports = new Map<string, boolean>();
   for (const td of wireRes.orderedTypes) {
     if (!isLocallyEmittedModularType(td, area.areaName, program)) continue;
     ownedTypeExports.set(td.tsName, true);
+    const comp = companions.get(typeKey(td.areaName, td.origName));
+    if (comp !== undefined) {
+      ownedTypeExports.set(comp.members, false);
+      if (comp.ordinal !== undefined) ownedTypeExports.set(comp.ordinal, false);
+      if (comp.bottom !== undefined) ownedTypeExports.set(comp.bottom, false);
+      if (comp.top !== undefined) ownedTypeExports.set(comp.top, false);
+      if (comp.join !== undefined) ownedTypeExports.set(comp.join, false);
+      if (comp.meet !== undefined) ownedTypeExports.set(comp.meet, false);
+      if (comp.leq !== undefined) ownedTypeExports.set(comp.leq, false);
+    }
     if (td.areaName === area.areaName) {
       ownedTypeExports.set(`decode${td.tsName}`, false);
       ownedTypeExports.set(`assert${td.tsName}`, false);
@@ -169,5 +193,6 @@ export function buildCatalogEntry(
     allowedContractActions: irArea.actions,
     allowedContractQueries: irArea.queries,
     exportedRuleFnNames: new Set<string>(),
+    enumCompanionNames: companions,
   };
 }

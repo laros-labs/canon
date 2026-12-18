@@ -6,18 +6,22 @@ import { _dEnum, _runAsserter, _runDecoder } from "./_runtime.canon.ts";
 export type { DecodeError, DecodeResult };
 
 export type RatchetBaselineState = "baseline_absent" | "baseline_present";
+export const RATCHET_BASELINE_STATE_MEMBERS: readonly ["baseline_absent", "baseline_present"] = /* @__PURE__ */ Object.freeze(["baseline_absent", "baseline_present"] as const);
 export function decodeRatchetBaselineState(raw: unknown): DecodeResult<RatchetBaselineState> { return _runDecoder(_dec_RatchetBaselineState, raw); }
 export function assertRatchetBaselineState(raw: unknown): RatchetBaselineState { return _runAsserter("RatchetBaselineState", decodeRatchetBaselineState, raw); }
 
 export type RatchetLineDelta = "delta_lower" | "delta_equal" | "delta_higher";
+export const RATCHET_LINE_DELTA_MEMBERS: readonly ["delta_lower", "delta_equal", "delta_higher"] = /* @__PURE__ */ Object.freeze(["delta_lower", "delta_equal", "delta_higher"] as const);
 export function decodeRatchetLineDelta(raw: unknown): DecodeResult<RatchetLineDelta> { return _runDecoder(_dec_RatchetLineDelta, raw); }
 export function assertRatchetLineDelta(raw: unknown): RatchetLineDelta { return _runAsserter("RatchetLineDelta", decodeRatchetLineDelta, raw); }
 
 export type RatchetVerdict = "pass_clean" | "pass_improved" | "fail_regression";
+export const RATCHET_VERDICT_MEMBERS: readonly ["pass_clean", "pass_improved", "fail_regression"] = /* @__PURE__ */ Object.freeze(["pass_clean", "pass_improved", "fail_regression"] as const);
 export function decodeRatchetVerdict(raw: unknown): DecodeResult<RatchetVerdict> { return _runDecoder(_dec_RatchetVerdict, raw); }
 export function assertRatchetVerdict(raw: unknown): RatchetVerdict { return _runAsserter("RatchetVerdict", decodeRatchetVerdict, raw); }
 
 export type RatchetCloneRelation = "clone_absent" | "clone_exact_match" | "clone_new_or_expanded" | "clone_shrunk" | "clone_shrunk_from_5_group" | "clone_legacy_2_member_exact" | "clone_legacy_truncated_unchanged" | "clone_unrelated_with_unrecorded_slots" | "clone_duplicate_name_same_file_unrelated";
+export const RATCHET_CLONE_RELATION_MEMBERS: readonly ["clone_absent", "clone_exact_match", "clone_new_or_expanded", "clone_shrunk", "clone_shrunk_from_5_group", "clone_legacy_2_member_exact", "clone_legacy_truncated_unchanged", "clone_unrelated_with_unrecorded_slots", "clone_duplicate_name_same_file_unrelated"] = /* @__PURE__ */ Object.freeze(["clone_absent", "clone_exact_match", "clone_new_or_expanded", "clone_shrunk", "clone_shrunk_from_5_group", "clone_legacy_2_member_exact", "clone_legacy_truncated_unchanged", "clone_unrelated_with_unrecorded_slots", "clone_duplicate_name_same_file_unrelated"] as const);
 export function decodeRatchetCloneRelation(raw: unknown): DecodeResult<RatchetCloneRelation> { return _runDecoder(_dec_RatchetCloneRelation, raw); }
 export function assertRatchetCloneRelation(raw: unknown): RatchetCloneRelation { return _runAsserter("RatchetCloneRelation", decodeRatchetCloneRelation, raw); }
 
@@ -28,10 +32,10 @@ type _O_RatchetLineDelta = "delta_lower" | "delta_equal" | "delta_higher";
 type _O_RatchetVerdict = "pass_clean" | "pass_improved" | "fail_regression";
 type _O_RatchetCloneRelation = "clone_absent" | "clone_exact_match" | "clone_new_or_expanded" | "clone_shrunk" | "clone_shrunk_from_5_group" | "clone_legacy_2_member_exact" | "clone_legacy_truncated_unchanged" | "clone_unrelated_with_unrecorded_slots" | "clone_duplicate_name_same_file_unrelated";
 const _mapTo_RatchetBaselineState: Readonly<Record<string, _O_RatchetBaselineState>> = { baseline_absent: "baseline_absent", baseline_present: "baseline_present" };
-function _dec_RatchetBaselineState(raw: unknown, path: string, errs: DecodeError[]): RatchetBaselineState { return _dEnum(raw, path, errs, _mapTo_RatchetBaselineState, ["baseline_absent","baseline_present"], "RatchetBaselineState") as RatchetBaselineState; }
+function _dec_RatchetBaselineState(raw: unknown, path: string, errs: DecodeError[]): RatchetBaselineState { return _dEnum(raw, path, errs, _mapTo_RatchetBaselineState, RATCHET_BASELINE_STATE_MEMBERS, "RatchetBaselineState") as RatchetBaselineState; }
 const _mapTo_RatchetLineDelta: Readonly<Record<string, _O_RatchetLineDelta>> = { delta_lower: "delta_lower", delta_equal: "delta_equal", delta_higher: "delta_higher" };
-function _dec_RatchetLineDelta(raw: unknown, path: string, errs: DecodeError[]): RatchetLineDelta { return _dEnum(raw, path, errs, _mapTo_RatchetLineDelta, ["delta_lower","delta_equal","delta_higher"], "RatchetLineDelta") as RatchetLineDelta; }
+function _dec_RatchetLineDelta(raw: unknown, path: string, errs: DecodeError[]): RatchetLineDelta { return _dEnum(raw, path, errs, _mapTo_RatchetLineDelta, RATCHET_LINE_DELTA_MEMBERS, "RatchetLineDelta") as RatchetLineDelta; }
 const _mapTo_RatchetVerdict: Readonly<Record<string, _O_RatchetVerdict>> = { pass_clean: "pass_clean", pass_improved: "pass_improved", fail_regression: "fail_regression" };
-function _dec_RatchetVerdict(raw: unknown, path: string, errs: DecodeError[]): RatchetVerdict { return _dEnum(raw, path, errs, _mapTo_RatchetVerdict, ["pass_clean","pass_improved","fail_regression"], "RatchetVerdict") as RatchetVerdict; }
+function _dec_RatchetVerdict(raw: unknown, path: string, errs: DecodeError[]): RatchetVerdict { return _dEnum(raw, path, errs, _mapTo_RatchetVerdict, RATCHET_VERDICT_MEMBERS, "RatchetVerdict") as RatchetVerdict; }
 const _mapTo_RatchetCloneRelation: Readonly<Record<string, _O_RatchetCloneRelation>> = { clone_absent: "clone_absent", clone_exact_match: "clone_exact_match", clone_new_or_expanded: "clone_new_or_expanded", clone_shrunk: "clone_shrunk", clone_shrunk_from_5_group: "clone_shrunk_from_5_group", clone_legacy_2_member_exact: "clone_legacy_2_member_exact", clone_legacy_truncated_unchanged: "clone_legacy_truncated_unchanged", clone_unrelated_with_unrecorded_slots: "clone_unrelated_with_unrecorded_slots", clone_duplicate_name_same_file_unrelated: "clone_duplicate_name_same_file_unrelated" };
-function _dec_RatchetCloneRelation(raw: unknown, path: string, errs: DecodeError[]): RatchetCloneRelation { return _dEnum(raw, path, errs, _mapTo_RatchetCloneRelation, ["clone_absent","clone_exact_match","clone_new_or_expanded","clone_shrunk","clone_shrunk_from_5_group","clone_legacy_2_member_exact","clone_legacy_truncated_unchanged","clone_unrelated_with_unrecorded_slots","clone_duplicate_name_same_file_unrelated"], "RatchetCloneRelation") as RatchetCloneRelation; }
+function _dec_RatchetCloneRelation(raw: unknown, path: string, errs: DecodeError[]): RatchetCloneRelation { return _dEnum(raw, path, errs, _mapTo_RatchetCloneRelation, RATCHET_CLONE_RELATION_MEMBERS, "RatchetCloneRelation") as RatchetCloneRelation; }

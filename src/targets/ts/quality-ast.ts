@@ -114,7 +114,7 @@ function findDirectReturnMatchIifes(sf: ts.SourceFile): string[] {
   return hits;
 }
 
-const INTERNAL_EXPORT_RE = /^(fn_|_toI_|_fromI_|_dec_|_mapTo_|_mapFrom_|_O_|MEMBERS_|ORDINAL_|BOTTOM_|TOP_|LATTICE_|is_|wf_)/;
+const INTERNAL_EXPORT_RE = /^(fn_|_toI_|_fromI_|_dec_|_mapTo_|_mapFrom_|_O_|(?:MEMBERS|ORDINAL|BOTTOM|TOP|LATTICE_(?:LEQ|JOIN|MEET))__O_|is_|wf_)/;
 
 function collectExportedInternals(sf: ts.SourceFile): { readonly name: string; readonly isType: boolean }[] {
   const out: { readonly name: string; readonly isType: boolean }[] = [];

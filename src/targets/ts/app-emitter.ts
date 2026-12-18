@@ -12,6 +12,7 @@ import { collectLocalHandles } from './codegen/types-state.ts';
 import { resolveAreaAppCodec } from './codegen/app-codec.ts';
 import { emitAppCodecDecls as emitAppWireDecls } from './codegen/app-codec-decls.ts';
 import { buildCodecHelperBlocks, emitAppContracts, pascalAreaName, type NamedHelperBlock } from './codegen/app-contracts.ts';
+import { withEnumCompanionReservations } from './codegen/app-enum-companions.ts';
 import { emitTsAppProgram } from './codegen/app-modular.ts';
 import {
   collectAreaPubSurface,
@@ -112,29 +113,7 @@ export function generateTsAppCode(
     ? collectInlineRequiredTypeKeys(area, program, irArea, tables, pubSurface, hasPubStateful)
     : undefined;
 
-  const codecOut = emitAppWireDecls(
-    orderedTypes,
-    wireCtx,
-    oracleCtx,
-    oracleTsNameByKey,
-    meta,
-    area.areaName,
-    requiredTypes !== undefined
-      ? { shouldEmitType: (td) => requiredTypes.has(typeKey(td.areaName, td.origName)) }
-      : undefined,
-  );
-  const contractLines: string[] = [];
-  emitAppContracts(
-    contractLines,
-    area.areaName,
-    includeStatefulPublic ? irArea.actions : [],
-    includeStatefulPublic ? irArea.queries : [],
-    wireCtx,
-    meta,
-    isFiltered,
-  );
-
-  const reservedPublicNames = new Set<string>([
+  const baseReservedPublicNames = new Set<string>([
     ...APP_CONTRACT_RESERVED_NAMES,
     ...SHARED_RUNTIME_TYPES,
     ...SHARED_RUNTIME_VALUES,
@@ -152,6 +131,35 @@ export function generateTsAppCode(
     ...orderedTypes.map((td) => td.tsName),
     ...orderedTypes.filter((td) => td.areaName === area.areaName).flatMap((td) => [`decode${td.tsName}`, `assert${td.tsName}`]),
   ]);
+  const { reserved: reservedPublicNames, companions } = withEnumCompanionReservations(
+    baseReservedPublicNames,
+    orderedTypes,
+  );
+
+  const codecOut = emitAppWireDecls(
+    orderedTypes,
+    wireCtx,
+    oracleCtx,
+    oracleTsNameByKey,
+    meta,
+    area.areaName,
+    {
+      ...(requiredTypes !== undefined
+        ? { shouldEmitType: (td) => requiredTypes.has(typeKey(td.areaName, td.origName)) }
+        : {}),
+      companionNames: companions,
+    },
+  );
+  const contractLines: string[] = [];
+  emitAppContracts(
+    contractLines,
+    area.areaName,
+    includeStatefulPublic ? irArea.actions : [],
+    includeStatefulPublic ? irArea.queries : [],
+    wireCtx,
+    meta,
+    isFiltered,
+  );
   const rtOut = buildTsAppRuntime(area, program, irArea, tables, wireCtx, oracleCtx, localAtoms, localEntities, meta, reservedPublicNames, functionCase, allowedRules, includeStatefulPublic);
   const typeSplit = splitOracleStatefulBlocks(rtOut.oracleTypeLines);
   const stateSplit = splitOracleStatefulBlocks(rtOut.statefulInternalLines);

@@ -6,6 +6,7 @@ import { _dEnum, _runAsserter, _runDecoder } from "../_runtime.canon.ts";
 export type { DecodeError, DecodeResult };
 
 export type DuplicatePromotionVerdict = "duplicate_warn_w515" | "duplicate_error_e709";
+export const DUPLICATE_PROMOTION_VERDICT_MEMBERS: readonly ["duplicate_warn_w515", "duplicate_error_e709"] = /* @__PURE__ */ Object.freeze(["duplicate_warn_w515", "duplicate_error_e709"] as const);
 export function decodeDuplicatePromotionVerdict(raw: unknown): DecodeResult<DuplicatePromotionVerdict> { return _runDecoder(_dec_DuplicatePromotionVerdict, raw); }
 export function assertDuplicatePromotionVerdict(raw: unknown): DuplicatePromotionVerdict { return _runAsserter("DuplicatePromotionVerdict", decodeDuplicatePromotionVerdict, raw); }
 
@@ -13,4 +14,4 @@ export function assertDuplicatePromotionVerdict(raw: unknown): DuplicatePromotio
 
 type _O_DuplicatePromotionVerdict = "duplicate_warn_w515" | "duplicate_error_e709";
 const _mapTo_DuplicatePromotionVerdict: Readonly<Record<string, _O_DuplicatePromotionVerdict>> = { duplicate_warn_w515: "duplicate_warn_w515", duplicate_error_e709: "duplicate_error_e709" };
-function _dec_DuplicatePromotionVerdict(raw: unknown, path: string, errs: DecodeError[]): DuplicatePromotionVerdict { return _dEnum(raw, path, errs, _mapTo_DuplicatePromotionVerdict, ["duplicate_warn_w515","duplicate_error_e709"], "DuplicatePromotionVerdict") as DuplicatePromotionVerdict; }
+function _dec_DuplicatePromotionVerdict(raw: unknown, path: string, errs: DecodeError[]): DuplicatePromotionVerdict { return _dEnum(raw, path, errs, _mapTo_DuplicatePromotionVerdict, DUPLICATE_PROMOTION_VERDICT_MEMBERS, "DuplicatePromotionVerdict") as DuplicatePromotionVerdict; }

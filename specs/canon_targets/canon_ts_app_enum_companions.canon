@@ -1,0 +1,106 @@
+canon 0.8
+
+fragment area canon_typescript
+
+pub enum EnumLikeKind = enum_like_enum | enum_like_subset | enum_like_lattice
+
+pub type EnumCompanionSet = { members: Bool, ordinal: Bool, bounds: Bool, ops: Bool }
+
+pub rule ts_app_enum_companion_set(kind: EnumLikeKind) -> EnumCompanionSet
+  because "Enums and subsets expose a public wire member tuple; lattices also expose ordinal lookup, bounds, and join/meet/leq operations. Internal MEMBERS__O_* holds canonical oracle names and can appear after public lines in monolithic files (TDZ), so decoder reuse of the public wire tuple avoids duplicating wire literals."
+  = match kind {
+    | enum_like_enum    => { members: true, ordinal: false, bounds: false, ops: false }
+    | enum_like_subset  => { members: true, ordinal: false, bounds: false, ops: false }
+    | enum_like_lattice => { members: true, ordinal: true, bounds: true, ops: true }
+  }
+
+pub enum CompanionNameChoice = companion_screaming | companion_verbatim | companion_suffixed
+
+pub grid ts_app_companion_name_choice(screaming_free: Bool, verbatim_free: Bool) -> CompanionNameChoice
+  because "Public companion constants prefer SCREAMING_SNAKE_SUFFIX, falling back to TypeName_SUFFIX when colliding, or appending underscores until free."
+{
+  | screaming_free | verbatim_free | => choice              |
+  | true           | _             | => companion_screaming |
+  | false          | true          | => companion_verbatim  |
+  | false          | false         | => companion_suffixed  |
+}
+
+pub enum LatticeOpStrategy = lattice_op_table | lattice_op_ordinal | lattice_op_omitted
+
+pub grid ts_app_lattice_op_strategy(has_matrix: Bool, is_partial: Bool) -> LatticeOpStrategy
+  because "Never assume numeric ordinal max implements lattice join unless the lattice is linear; partial lattices require generated join/meet/leq matrices and omit ops if matrices are absent."
+{
+  | has_matrix | is_partial | => strategy           |
+  | true       | _          | => lattice_op_table   |
+  | false      | false      | => lattice_op_ordinal |
+  | false      | true       | => lattice_op_omitted |
+}
+
+pub enum PubSurfaceKind = pub_rule_kind | pub_grid_kind | pub_action_kind | pub_type_kind | type_companion_kind
+
+pub grid ts_app_unused_pub_subject(kind: PubSurfaceKind) -> Bool
+  because "W518/E518 only judges callable pub declarations; type declarations and their generated companions are never subjects."
+{
+  | kind                | => subject |
+  | pub_rule_kind       | => true    |
+  | pub_grid_kind       | => true    |
+  | pub_action_kind     | => true    |
+  | pub_type_kind       | => false   |
+  | type_companion_kind | => false   |
+}
+
+enum TsAppEnumCompanionCase =
+  members_wire_literals_in_declaration_order |
+  members_respect_enum_variants_and_prefix_strip |
+  subset_members_inherit_parent_wire_map |
+  members_zod_enum_compatible_and_frozen |
+  lattice_ops_match_declared_semantics |
+  lattice_ops_with_explicit_wire_mapping |
+  companions_split_monolithic_and_custom_suffix |
+  companions_follow_pub_only_visibility |
+  companions_imported_types_and_fragments |
+  companion_name_collisions_resolved |
+  public_declarations_hide_oracle_identifiers |
+  companions_never_trigger_unused_pub |
+  decoder_reuses_public_members
+
+grid ts_app_enum_companion_case_policy(c: TsAppEnumCompanionCase) -> Bool
+  because "All live ts-app enum, subset, and lattice companion scenarios pass under strict tsc and runtime execution."
+{
+  | c | => pass |
+  | _ | => true |
+}
+
+example "ts-app enum companion policies hold"
+  because "Every branch of companion set selection, name collision choice, lattice op strategy, and unused-pub subject filtering satisfies the contract."
+{
+  let e = ts_app_enum_companion_set(enum_like_enum)
+  expect e.members and not e.ordinal and not e.bounds and not e.ops
+  let s = ts_app_enum_companion_set(enum_like_subset)
+  expect s.members and not s.ordinal and not s.bounds and not s.ops
+  let l = ts_app_enum_companion_set(enum_like_lattice)
+  expect l.members and l.ordinal and l.bounds and l.ops
+
+  expect ts_app_companion_name_choice(true, true) == companion_screaming
+  expect ts_app_companion_name_choice(true, false) == companion_screaming
+  expect ts_app_companion_name_choice(false, true) == companion_verbatim
+  expect ts_app_companion_name_choice(false, false) == companion_suffixed
+
+  expect ts_app_lattice_op_strategy(true, false) == lattice_op_table
+  expect ts_app_lattice_op_strategy(true, true) == lattice_op_table
+  expect ts_app_lattice_op_strategy(false, false) == lattice_op_ordinal
+  expect ts_app_lattice_op_strategy(false, true) == lattice_op_omitted
+
+  expect ts_app_unused_pub_subject(pub_rule_kind)
+  expect ts_app_unused_pub_subject(pub_grid_kind)
+  expect ts_app_unused_pub_subject(pub_action_kind)
+  expect not ts_app_unused_pub_subject(pub_type_kind)
+  expect not ts_app_unused_pub_subject(type_companion_kind)
+}
+
+law live_ts_app_enum_companion_parity [pure]
+  because "Live ts-app generated code satisfies all enum, subset, and lattice companion requirements."
+{
+  for any c: TsAppEnumCompanionCase:
+    live_ts_app_enum_companion_case(c) == ts_app_enum_companion_case_policy(c)
+}

@@ -4,6 +4,11 @@ All notable changes to `@laros/canon` will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Public enum, subset, and lattice companions (`ts-app`)**: `canon codegen --target ts-app` now emits frozen, literal-tuple `<SCREAMING_SNAKE>_MEMBERS` constants for emitted enums, subsets, and lattices (usable directly with `z.enum(...)` with zero Zod runtime dependency, and reused by generated `_dec_*` decoders), plus `<SCREAMING_SNAKE>_ORDINAL`, `<SCREAMING_SNAKE>_BOTTOM`, `<SCREAMING_SNAKE>_TOP`, `join<Type>`, `meet<Type>`, and `leq<Type>` for lattices using Canon's declared partial/linear lattice semantics and wire mappings. Companions follow `pub_only`/transitive visibility, hide `_O_*` internals, and never trigger `W518`/`E518`. Note: under `function_case = "camel"`, a `pub` rule named `join_<lattice>`, `meet_<lattice>`, or `leq_<lattice>` now collides with the generated lattice companion and receives the `_rule` suffix.
+
 ## [0.8.7] - 2026-12-15
 
 ### Added

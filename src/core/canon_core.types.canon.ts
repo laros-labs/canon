@@ -6,22 +6,27 @@ import { _dEnum, _runAsserter, _runDecoder } from "./_runtime.canon.ts";
 export type { DecodeError, DecodeResult };
 
 export type CheckOutcome = "clean" | "warnings_only" | "errors_present";
+export const CHECK_OUTCOME_MEMBERS: readonly ["clean", "warnings_only", "errors_present"] = /* @__PURE__ */ Object.freeze(["clean", "warnings_only", "errors_present"] as const);
 export function decodeCheckOutcome(raw: unknown): DecodeResult<CheckOutcome> { return _runDecoder(_dec_CheckOutcome, raw); }
 export function assertCheckOutcome(raw: unknown): CheckOutcome { return _runAsserter("CheckOutcome", decodeCheckOutcome, raw); }
 
 export type ActionLivenessVerdict = "action_live" | "dead_action_w412";
+export const ACTION_LIVENESS_VERDICT_MEMBERS: readonly ["action_live", "dead_action_w412"] = /* @__PURE__ */ Object.freeze(["action_live", "dead_action_w412"] as const);
 export function decodeActionLivenessVerdict(raw: unknown): DecodeResult<ActionLivenessVerdict> { return _runDecoder(_dec_ActionLivenessVerdict, raw); }
 export function assertActionLivenessVerdict(raw: unknown): ActionLivenessVerdict { return _runAsserter("ActionLivenessVerdict", decodeActionLivenessVerdict, raw); }
 
 export type OwnsPatternKind = "dir_prefix_pat" | "glob_pat" | "exact_file_pat";
+export const OWNS_PATTERN_KIND_MEMBERS: readonly ["dir_prefix_pat", "glob_pat", "exact_file_pat"] = /* @__PURE__ */ Object.freeze(["dir_prefix_pat", "glob_pat", "exact_file_pat"] as const);
 export function decodeOwnsPatternKind(raw: unknown): DecodeResult<OwnsPatternKind> { return _runDecoder(_dec_OwnsPatternKind, raw); }
 export function assertOwnsPatternKind(raw: unknown): OwnsPatternKind { return _runAsserter("OwnsPatternKind", decodeOwnsPatternKind, raw); }
 
 export type ClauseTargetQualifier = "unqualified" | "for_typescript" | "for_python";
+export const CLAUSE_TARGET_QUALIFIER_MEMBERS: readonly ["unqualified", "for_typescript", "for_python"] = /* @__PURE__ */ Object.freeze(["unqualified", "for_typescript", "for_python"] as const);
 export function decodeClauseTargetQualifier(raw: unknown): DecodeResult<ClauseTargetQualifier> { return _runDecoder(_dec_ClauseTargetQualifier, raw); }
 export function assertClauseTargetQualifier(raw: unknown): ClauseTargetQualifier { return _runAsserter("ClauseTargetQualifier", decodeClauseTargetQualifier, raw); }
 
 export type ActiveTarget = "typescript" | "python";
+export const ACTIVE_TARGET_MEMBERS: readonly ["typescript", "python"] = /* @__PURE__ */ Object.freeze(["typescript", "python"] as const);
 export function decodeActiveTarget(raw: unknown): DecodeResult<ActiveTarget> { return _runDecoder(_dec_ActiveTarget, raw); }
 export function assertActiveTarget(raw: unknown): ActiveTarget { return _runAsserter("ActiveTarget", decodeActiveTarget, raw); }
 
@@ -33,12 +38,12 @@ export type _O_OwnsPatternKind = "dir_prefix_pat" | "glob_pat" | "exact_file_pat
 type _O_ClauseTargetQualifier = "unqualified" | "for_typescript" | "for_python";
 type _O_ActiveTarget = "typescript" | "python";
 const _mapTo_CheckOutcome: Readonly<Record<string, _O_CheckOutcome>> = { clean: "clean", warnings_only: "warnings_only", errors_present: "errors_present" };
-function _dec_CheckOutcome(raw: unknown, path: string, errs: DecodeError[]): CheckOutcome { return _dEnum(raw, path, errs, _mapTo_CheckOutcome, ["clean","warnings_only","errors_present"], "CheckOutcome") as CheckOutcome; }
+function _dec_CheckOutcome(raw: unknown, path: string, errs: DecodeError[]): CheckOutcome { return _dEnum(raw, path, errs, _mapTo_CheckOutcome, CHECK_OUTCOME_MEMBERS, "CheckOutcome") as CheckOutcome; }
 const _mapTo_ActionLivenessVerdict: Readonly<Record<string, _O_ActionLivenessVerdict>> = { action_live: "action_live", dead_action_w412: "dead_action_w412" };
-function _dec_ActionLivenessVerdict(raw: unknown, path: string, errs: DecodeError[]): ActionLivenessVerdict { return _dEnum(raw, path, errs, _mapTo_ActionLivenessVerdict, ["action_live","dead_action_w412"], "ActionLivenessVerdict") as ActionLivenessVerdict; }
+function _dec_ActionLivenessVerdict(raw: unknown, path: string, errs: DecodeError[]): ActionLivenessVerdict { return _dEnum(raw, path, errs, _mapTo_ActionLivenessVerdict, ACTION_LIVENESS_VERDICT_MEMBERS, "ActionLivenessVerdict") as ActionLivenessVerdict; }
 const _mapTo_OwnsPatternKind: Readonly<Record<string, _O_OwnsPatternKind>> = { dir_prefix_pat: "dir_prefix_pat", glob_pat: "glob_pat", exact_file_pat: "exact_file_pat" };
-function _dec_OwnsPatternKind(raw: unknown, path: string, errs: DecodeError[]): OwnsPatternKind { return _dEnum(raw, path, errs, _mapTo_OwnsPatternKind, ["dir_prefix_pat","glob_pat","exact_file_pat"], "OwnsPatternKind") as OwnsPatternKind; }
+function _dec_OwnsPatternKind(raw: unknown, path: string, errs: DecodeError[]): OwnsPatternKind { return _dEnum(raw, path, errs, _mapTo_OwnsPatternKind, OWNS_PATTERN_KIND_MEMBERS, "OwnsPatternKind") as OwnsPatternKind; }
 const _mapTo_ClauseTargetQualifier: Readonly<Record<string, _O_ClauseTargetQualifier>> = { unqualified: "unqualified", for_typescript: "for_typescript", for_python: "for_python" };
-function _dec_ClauseTargetQualifier(raw: unknown, path: string, errs: DecodeError[]): ClauseTargetQualifier { return _dEnum(raw, path, errs, _mapTo_ClauseTargetQualifier, ["unqualified","for_typescript","for_python"], "ClauseTargetQualifier") as ClauseTargetQualifier; }
+function _dec_ClauseTargetQualifier(raw: unknown, path: string, errs: DecodeError[]): ClauseTargetQualifier { return _dEnum(raw, path, errs, _mapTo_ClauseTargetQualifier, CLAUSE_TARGET_QUALIFIER_MEMBERS, "ClauseTargetQualifier") as ClauseTargetQualifier; }
 const _mapTo_ActiveTarget: Readonly<Record<string, _O_ActiveTarget>> = { typescript: "typescript", python: "python" };
-function _dec_ActiveTarget(raw: unknown, path: string, errs: DecodeError[]): ActiveTarget { return _dEnum(raw, path, errs, _mapTo_ActiveTarget, ["typescript","python"], "ActiveTarget") as ActiveTarget; }
+function _dec_ActiveTarget(raw: unknown, path: string, errs: DecodeError[]): ActiveTarget { return _dEnum(raw, path, errs, _mapTo_ActiveTarget, ACTIVE_TARGET_MEMBERS, "ActiveTarget") as ActiveTarget; }
