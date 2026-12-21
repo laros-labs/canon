@@ -21,25 +21,25 @@ law stays_zero [reachable] because "Read-only counter starts and remains zero." 
       const tsRes = await runTsFixture({ files: { 'specs/counter.canon': readOnlySpec }, toml: tsToml });
       const pyRes = await runPythonFixture({ files: { 'specs/counter.canon': readOnlySpec }, toml: pyToml });
       expect(tsRes.crashes).toEqual([]);
-      expect(tsRes.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+      expect(tsRes.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
       expect(tsRes.testsRun).toBeGreaterThanOrEqual(1);
       expect(pyRes.crashes).toEqual([]);
-      expect(pyRes.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+      expect(pyRes.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
       expect(pyRes.testsRun).toBeGreaterThanOrEqual(10);
     }
 
     const withIncSpec = `${readOnlySpec}\naction inc() -> Int because "Increments total." {\n  state.total := state.total + 1\n  return next(state.total)\n}\n`;
     const tsFail = await runTsFixture({ files: { 'specs/counter.canon': withIncSpec } });
     const pyFail = await runPythonFixture({ files: { 'specs/counter.canon': withIncSpec } });
-    expect(tsFail.diagnostics.some((d) => d.code === 'E506' && d.message.includes('stays_zero'))).toBe(true);
-    expect(pyFail.diagnostics.some((d) => d.code === 'E506' && d.message.includes('stays_zero'))).toBe(true);
+    expect(tsFail.diagnostics.some(d => d.code === 'E506' && d.message.includes('stays_zero'))).toBe(true);
+    expect(pyFail.diagnostics.some(d => d.code === 'E506' && d.message.includes('stays_zero'))).toBe(true);
 
     // Replay concrete counterexample trace via Core interpreter -> must fail E506
     const coreReplay = await replayCoreWitness(withIncSpec, 'specs/counter.canon', {
       area: 'counter',
       steps: [{ action: 'inc', args: {} }],
     });
-    expect(coreReplay.diagnostics.some((d) => d.code === 'E506' && d.message.includes('stays_zero'))).toBe(true);
+    expect(coreReplay.diagnostics.some(d => d.code === 'E506' && d.message.includes('stays_zero'))).toBe(true);
   }, 15000);
 
   test('#2 Independent joint tuple sampling: (0..1) x (0..1) falsifies a != b across TS & Python while 3-var large domain stays O(runs)', async () => {
@@ -58,7 +58,7 @@ law always_distinct [pure] because "False claim that two independent bits cannot
       const res = runCli(dir, ['test', '--json']);
       expect(res.status).toBe(1);
       const diags = JSON.parse(res.stdout) as { code: string; message: string }[];
-      expect(diags.some((d) => d.code === 'E506' && d.message.includes('always_distinct'))).toBe(true);
+      expect(diags.some(d => d.code === 'E506' && d.message.includes('always_distinct'))).toBe(true);
     }
 
     // Passing control over all 4 combinations in (0..1) x (0..1) + 3-var budget scaling
@@ -129,29 +129,37 @@ class StepAdapter:
 `;
 
     // 1. Passing controls (TS + Python)
-    const tsOk = await runTsFixture({ files: { 'specs/stepcheck.canon': stepLawSpec.replace('EXT', 'ts'), 'src/impl.ts': makeTsAdapter(false) } });
-    const pyOk = await runPythonFixture({ files: { 'specs/stepcheck.canon': stepLawSpec.replace('EXT', 'py'), 'src/impl.py': makePyAdapter(false) } });
+    const tsOk = await runTsFixture({
+      files: { 'specs/stepcheck.canon': stepLawSpec.replace('EXT', 'ts'), 'src/impl.ts': makeTsAdapter(false) },
+    });
+    const pyOk = await runPythonFixture({
+      files: { 'specs/stepcheck.canon': stepLawSpec.replace('EXT', 'py'), 'src/impl.py': makePyAdapter(false) },
+    });
     expect(tsOk.crashes).toEqual([]);
-    expect(tsOk.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(tsOk.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
     expect(tsOk.actionsRun).toBeGreaterThanOrEqual(1);
     expect(pyOk.crashes).toEqual([]);
-    expect(pyOk.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(pyOk.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
     expect(pyOk.actionsRun).toBeGreaterThanOrEqual(1);
     expect(pyOk.statesEvaluated).toBeGreaterThanOrEqual(1);
 
     // 2. Post-hydrate-only defect -> E506 naming post_eq_sum (TS + Python)
-    const tsBad = await runTsFixture({ files: { 'specs/stepcheck.canon': stepLawSpec.replace('EXT', 'ts'), 'src/impl.ts': makeTsAdapter(true) } });
-    const pyBad = await runPythonFixture({ files: { 'specs/stepcheck.canon': stepLawSpec.replace('EXT', 'py'), 'src/impl.py': makePyAdapter(true) } });
-    expect(tsBad.diagnostics.some((d) => d.code === 'E506' && `${d.message} ${d.hint ?? ''}`.includes('post_eq_sum'))).toBe(true);
-    expect(pyBad.diagnostics.some((d) => d.code === 'E506' && `${d.message} ${d.hint ?? ''}`.includes('post_eq_sum'))).toBe(true);
+    const tsBad = await runTsFixture({
+      files: { 'specs/stepcheck.canon': stepLawSpec.replace('EXT', 'ts'), 'src/impl.ts': makeTsAdapter(true) },
+    });
+    const pyBad = await runPythonFixture({
+      files: { 'specs/stepcheck.canon': stepLawSpec.replace('EXT', 'py'), 'src/impl.py': makePyAdapter(true) },
+    });
+    expect(tsBad.diagnostics.some(d => d.code === 'E506' && `${d.message} ${d.hint ?? ''}`.includes('post_eq_sum'))).toBe(true);
+    expect(pyBad.diagnostics.some(d => d.code === 'E506' && `${d.message} ${d.hint ?? ''}`.includes('post_eq_sum'))).toBe(true);
 
     // 3. Missing hydrate -> E510 (TS + Python)
     const tsNoHyd = `export const StepAdapter = { name: 'mem', init() { return { total: 0 }; }, step(d: { total: number }, c: { args: { x: bigint } }) { d.total += Number(c.args.x); return { action: 'add', result: BigInt(d.total) }; }, project(d: { total: number }) { return { entities: {}, state: { total: BigInt(d.total) } }; } };`;
     const pyNoHyd = `class StepAdapter:\n    def init(self, _a, _h): return {"total": 0}\n    def step(self, d, c, _h): d["total"] += int(c["args"]["x"]); return {"action": "add", "result": d["total"]}\n    def project(self, d, _h): return {"state": {"total": d["total"]}}\n`;
     const tsMiss = await runTsFixture({ files: { 'specs/stepcheck.canon': stepLawSpec.replace('EXT', 'ts'), 'src/impl.ts': tsNoHyd } });
     const pyMiss = await runPythonFixture({ files: { 'specs/stepcheck.canon': stepLawSpec.replace('EXT', 'py'), 'src/impl.py': pyNoHyd } });
-    expect(tsMiss.diagnostics.some((d) => d.code === 'E510')).toBe(true);
-    expect(pyMiss.diagnostics.some((d) => d.code === 'E510')).toBe(true);
+    expect(tsMiss.diagnostics.some(d => d.code === 'E510')).toBe(true);
+    expect(pyMiss.diagnostics.some(d => d.code === 'E510')).toBe(true);
 
     // 4. Two-state [any] step law verifies isolated drivers (each driver counts steps per-driver, shared global leaks and fails)
     const twoStateSpec = `canon 0.8
@@ -175,7 +183,7 @@ law two_isolated [any on mem] because "Each state step runs on an isolated drive
       },
     });
     expect(pyTwoOk.crashes).toEqual([]);
-    expect(pyTwoOk.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(pyTwoOk.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
     const tsTwoOk = await runTsFixture({
       files: {
         'specs/twostate.canon': twoStateSpec.replace('EXT', 'ts'),
@@ -183,7 +191,7 @@ law two_isolated [any on mem] because "Each state step runs on an isolated drive
       },
     });
     expect(tsTwoOk.crashes).toEqual([]);
-    expect(tsTwoOk.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(tsTwoOk.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
   }, 20000);
 
   test('#5 Read-only query specs and explicit witness queries enforce adapter.query() or fail E510 (Core + TS + Python)', async () => {
@@ -225,45 +233,66 @@ query read_magic() -> Int because "Returns 7." {
         'src/q.py': `class QAdapter:\n    def init(self, _a, _h): return {}\n    def step(self, _d, _c, _h): raise RuntimeError('no')\n    def query(self, _d, _q, _h): return {"query": "read_magic", "result": 8}\n`,
       },
     });
-    expect(tsBad.diagnostics.some((d) => d.code === 'E506' && d.message.includes('read_magic'))).toBe(true);
-    expect(pyBad.diagnostics.some((d) => d.code === 'E506' && d.message.includes('read_magic'))).toBe(true);
+    expect(tsBad.diagnostics.some(d => d.code === 'E506' && d.message.includes('read_magic'))).toBe(true);
+    expect(pyBad.diagnostics.some(d => d.code === 'E506' && d.message.includes('read_magic'))).toBe(true);
 
     // Explicit witness replay containing a query against an adapter WITHOUT query() -> E510
-    const witness = { path: 'q.witness.json', trace: { area: 'readonly', steps: [{ kind: 'query' as const, query: 'read_magic', args: {} }] } };
+    const witness = {
+      path: 'q.witness.json',
+      trace: { area: 'readonly', steps: [{ kind: 'query' as const, query: 'read_magic', args: {} }] },
+    };
     const tsNoQ = await runTsFixture({
-      files: { 'specs/readonly.canon': querySpec.replace('EXT', 'ts'), 'src/q.ts': `export const QAdapter = { name: 'mem', init() { return {}; }, step() { throw new Error('no'); } };` },
+      files: {
+        'specs/readonly.canon': querySpec.replace('EXT', 'ts'),
+        'src/q.ts': `export const QAdapter = { name: 'mem', init() { return {}; }, step() { throw new Error('no'); } };`,
+      },
       witnesses: [witness],
       onlyWitnesses: true,
     });
     const pyNoQ = await runPythonFixture({
-      files: { 'specs/readonly.canon': querySpec.replace('EXT', 'py'), 'src/q.py': `class QAdapter:\n    def init(self, _a, _h): return {}\n    def step(self, _d, _c, _h): raise RuntimeError('no')\n` },
+      files: {
+        'specs/readonly.canon': querySpec.replace('EXT', 'py'),
+        'src/q.py': `class QAdapter:\n    def init(self, _a, _h): return {}\n    def step(self, _d, _c, _h): raise RuntimeError('no')\n`,
+      },
       witnesses: [witness],
       onlyWitnesses: true,
     });
-    expect(tsNoQ.diagnostics.some((d) => d.code === 'E510')).toBe(true);
-    expect(pyNoQ.diagnostics.some((d) => d.code === 'E510')).toBe(true);
+    expect(tsNoQ.diagnostics.some(d => d.code === 'E510')).toBe(true);
+    expect(pyNoQ.diagnostics.some(d => d.code === 'E510')).toBe(true);
 
     // Explicit witness query with expectedOutcome passes when matching and fails E506 on mismatch (TS + Python + Core)
     const expOkWitness = {
       path: 'q_exp_ok.witness.json',
-      trace: { area: 'readonly', steps: [{ kind: 'query' as const, query: 'read_magic', args: {}, expectedOutcome: { query: 'read_magic', result: { $int: '7' } } }] },
+      trace: {
+        area: 'readonly',
+        steps: [{ kind: 'query' as const, query: 'read_magic', args: {}, expectedOutcome: { query: 'read_magic', result: { $int: '7' } } }],
+      },
     };
     const expBadWitness = {
       path: 'q_exp_bad.witness.json',
-      trace: { area: 'readonly', steps: [{ kind: 'query' as const, query: 'read_magic', args: {}, expectedOutcome: { query: 'read_magic', result: { $int: '8' } } }] },
+      trace: {
+        area: 'readonly',
+        steps: [{ kind: 'query' as const, query: 'read_magic', args: {}, expectedOutcome: { query: 'read_magic', result: { $int: '8' } } }],
+      },
     };
     const pyExpOk = await runPythonFixture({
-      files: { 'specs/readonly.canon': querySpec.replace('EXT', 'py'), 'src/q.py': `class QAdapter:\n    def init(self, _a, _h): return {}\n    def step(self, _d, _c, _h): raise RuntimeError('no')\n    def query(self, _d, _q, _h): return {"query": "read_magic", "result": 7}\n` },
+      files: {
+        'specs/readonly.canon': querySpec.replace('EXT', 'py'),
+        'src/q.py': `class QAdapter:\n    def init(self, _a, _h): return {}\n    def step(self, _d, _c, _h): raise RuntimeError('no')\n    def query(self, _d, _q, _h): return {"query": "read_magic", "result": 7}\n`,
+      },
       witnesses: [expOkWitness],
       onlyWitnesses: true,
     });
     const pyExpBad = await runPythonFixture({
-      files: { 'specs/readonly.canon': querySpec.replace('EXT', 'py'), 'src/q.py': `class QAdapter:\n    def init(self, _a, _h): return {}\n    def step(self, _d, _c, _h): raise RuntimeError('no')\n    def query(self, _d, _q, _h): return {"query": "read_magic", "result": 7}\n` },
+      files: {
+        'specs/readonly.canon': querySpec.replace('EXT', 'py'),
+        'src/q.py': `class QAdapter:\n    def init(self, _a, _h): return {}\n    def step(self, _d, _c, _h): raise RuntimeError('no')\n    def query(self, _d, _q, _h): return {"query": "read_magic", "result": 7}\n`,
+      },
       witnesses: [expBadWitness],
       onlyWitnesses: true,
     });
     expect(pyExpOk.diagnostics).toEqual([]);
-    expect(pyExpBad.diagnostics.some((d) => d.code === 'E506')).toBe(true);
+    expect(pyExpBad.diagnostics.some(d => d.code === 'E506')).toBe(true);
 
     // Oracle-only witness replay passes on Core
     const coreQ = await replayCoreWitness(querySpec.replace('EXT', 'ts'), 'specs/readonly.canon', expOkWitness.trace);
@@ -310,16 +339,28 @@ action op_b() -> Bool because "Can run when step_b is false; requires step_a aft
     const pyConcBad = pyConcOk.replace('result": True', 'result": False');
 
     for (const [label, tsRes, pyRes] of [
-      ['bad', await runTsFixture({ files: { 'specs/gate.canon': oneOrderSpec.replace('EXT', 'ts'), 'src/gate.ts': tsConcBad }, concurrency: true }), await runPythonFixture({ files: { 'specs/gate.canon': oneOrderSpec.replace('EXT', 'py'), 'src/gate.py': pyConcBad }, concurrency: true })],
+      [
+        'bad',
+        await runTsFixture({
+          files: { 'specs/gate.canon': oneOrderSpec.replace('EXT', 'ts'), 'src/gate.ts': tsConcBad },
+          concurrency: true,
+        }),
+        await runPythonFixture({
+          files: { 'specs/gate.canon': oneOrderSpec.replace('EXT', 'py'), 'src/gate.py': pyConcBad },
+          concurrency: true,
+        }),
+      ],
     ] as const) {
       expect(label).toBe('bad');
-      expect(tsRes.diagnostics.some((d) => d.code === 'E506')).toBe(true);
-      expect(pyRes.diagnostics.some((d) => d.code === 'E506')).toBe(true);
+      expect(tsRes.diagnostics.some(d => d.code === 'E506')).toBe(true);
+      expect(pyRes.diagnostics.some(d => d.code === 'E506')).toBe(true);
     }
 
     const tsGoodDir = makeWs({
       'canon.toml': `[project]\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "typescript"\n[verification]\nfc_runs = 6\nfc_max_steps = 3\n`,
-      'tsconfig.json': JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true } }),
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true },
+      }),
       'specs/gate.canon': oneOrderSpec.replace('EXT', 'ts'),
       'src/gate.ts': tsConcOk,
     });
@@ -363,9 +404,10 @@ example "unrelated_broken" because "Unrelated failing example on base." {
   expect false
 }
 `;
-      const implOk = target === 'typescript'
-        ? `export function add_one(x: number): number { return x + 1; }\n`
-        : `def add_one(x: int) -> int:\n    return x + 1\n`;
+      const implOk =
+        target === 'typescript'
+          ? `export function add_one(x: number): number { return x + 1; }\n`
+          : `def add_one(x: int) -> int:\n    return x + 1\n`;
       const taskText = `canon task 0.8
 task bugfix "named repro test" {
   base: "HEAD"
@@ -381,7 +423,9 @@ task bugfix "named repro test" {
 `;
       const dir = makeWs({
         'canon.toml': `[project]\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "${target}"\n`,
-        'tsconfig.json': JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true } }),
+        'tsconfig.json': JSON.stringify({
+          compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true },
+        }),
         'specs/arith.canon': baseSpec,
         [`src/arith.${ext}`]: implOk,
         '.canon/task.canon': taskText,
@@ -391,7 +435,7 @@ task bugfix "named repro test" {
       const e707Res = runCli(dir, ['task', 'verify', '--json']);
       expect(e707Res.status).toBe(1);
       const e707Diags = JSON.parse(e707Res.stdout) as { code: string }[];
-      expect(e707Diags.some((d) => d.code === 'E707')).toBe(true);
+      expect(e707Diags.some(d => d.code === 'E707')).toBe(true);
 
       // 2. Broken/unparseable base spec produces explicit E703!
       writeFileSync(join(dir, 'specs/arith.canon'), 'canon 0.8\narea arith {{\n');
@@ -400,18 +444,23 @@ task bugfix "named repro test" {
       const badBaseRes = runCli(dir, ['task', 'verify', '--json']);
       expect(badBaseRes.status).toBe(1);
       const badBaseDiags = JSON.parse(badBaseRes.stdout) as { code: string }[];
-      expect(badBaseDiags.some((d) => d.code === 'E703')).toBe(true);
+      expect(badBaseDiags.some(d => d.code === 'E703')).toBe(true);
     }
   }, 20000);
 
   test('#7 Staged git mv rename scope and zero phantom newExports in code_surface (TS + Python)', () => {
     for (const target of ['typescript', 'python'] as const) {
       const ext = target === 'typescript' ? 'ts' : 'py';
-      const code = target === 'typescript' ? `export function helper(n: number): number { return n + 1; }\n` : `def helper(n: int) -> int:\n    return n + 1\n`;
+      const code =
+        target === 'typescript'
+          ? `export function helper(n: number): number { return n + 1; }\n`
+          : `def helper(n: int) -> int:\n    return n + 1\n`;
       const spec = `canon 0.8\narea billing\n  owns code "src/in_scope/"\nrule id(x: Int) -> Int because "Identity." = x\n`;
       const dir = makeWs({
         'canon.toml': `[project]\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "${target}"\n`,
-        'tsconfig.json': JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true } }),
+        'tsconfig.json': JSON.stringify({
+          compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true },
+        }),
         'specs/billing.canon': spec,
         [`src/outside/h.${ext}`]: code,
         [`src/in_scope/a.${ext}`]: code,
@@ -424,7 +473,7 @@ task bugfix "named repro test" {
       const outRes = runCli(dir, ['task', 'verify', '--json']);
       expect(outRes.status).toBe(1);
       const outDiags = JSON.parse(outRes.stdout) as { code: string; message: string }[];
-      expect(outDiags.some((d) => d.code === 'E704' && d.message.includes(`src/outside/h.${ext}`))).toBe(true);
+      expect(outDiags.some(d => d.code === 'E704' && d.message.includes(`src/outside/h.${ext}`))).toBe(true);
 
       // Reset, then staged git mv inside allow_code succeeds and yields zero newExports in code_surface!
       gitRun(dir, ['reset', '--hard', 'HEAD']);

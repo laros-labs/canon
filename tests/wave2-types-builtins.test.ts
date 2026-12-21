@@ -5,13 +5,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, test } from 'bun:test';
 import * as fc from 'fast-check';
-import {
-  checkFile,
-  checkProgram,
-  DEFAULT_CANON_CONFIG,
-  parse,
-  type Diagnostic,
-} from '../src/core/index.ts';
+import { checkFile, checkProgram, DEFAULT_CANON_CONFIG, parse, type Diagnostic } from '../src/core/index.ts';
 import { generateOracleCode, tsTargetPlugin } from '../src/targets/ts/index.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
@@ -57,13 +51,9 @@ async function compileAndLoadOracle(
   source: string,
   areaName: string,
   prefix: string,
-): Promise<{
-  code: string;
-  mod: Record<string, unknown>;
-  cleanup: () => void;
-}> {
+): Promise<{ code: string; mod: Record<string, unknown>; cleanup: () => void }> {
   const res = checkSrc(source, `${areaName}.canon`);
-  const errors = res.diagnostics.filter((d) => d.severity === 'error');
+  const errors = res.diagnostics.filter(d => d.severity === 'error');
   expect(errors).toEqual([]);
   const code = generateOracleCode(res.program.areas.get(areaName)!, res.program);
   const tmpDir = mkdtempSync(join(tmpdir(), `canon-w2-${prefix}-`));
@@ -73,11 +63,7 @@ async function compileAndLoadOracle(
     writeFileSync(outPath, code, 'utf8');
     runStrictTsc([outPath]);
     const mod = (await import(pathToFileURL(outPath).href)) as Record<string, unknown>;
-    return {
-      code,
-      mod,
-      cleanup: () => rmSync(tmpDir, { recursive: true, force: true }),
-    };
+    return { code, mod, cleanup: () => rmSync(tmpDir, { recursive: true, force: true }) };
   } catch (err) {
     rmSync(tmpDir, { recursive: true, force: true });
     throw err;
@@ -143,7 +129,7 @@ example "check_6d" because "Verifies rec AST, tuples, and cross-area monomorphiz
       { file: 'shared.canon', ast: pLib.ast! },
       { file: 'app.canon', ast: pMain.ast! },
     ]);
-    expect(res.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(res.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
 
     const code = generateOracleCode(res.program.areas.get('app')!, res.program);
     expect(code).toContain('export type Token = string & { readonly __brand: "Token" };');
@@ -168,7 +154,10 @@ example "check_6d" because "Verifies rec AST, tuples, and cross-area monomorphiz
 
       expect(mod.mk_expr(5n)).toEqual({
         kind: 'add',
-        args: [{ kind: 'lit', args: [5n] }, { kind: 'neg', args: [{ kind: 'lit', args: [2n] }] }],
+        args: [
+          { kind: 'lit', args: [5n] },
+          { kind: 'neg', args: [{ kind: 'lit', args: [2n] }] },
+        ],
       });
       expect(mod.either_int({ kind: 'left', args: [7n] })).toBe(7n);
       expect(mod.either_int({ kind: 'right', args: [true] })).toBe(1n);
@@ -179,16 +168,19 @@ example "check_6d" because "Verifies rec AST, tuples, and cross-area monomorphiz
       const measureDepth = (v: { kind: string; args?: readonly unknown[] }): number => {
         if (v.kind === 'lit') return 0;
         if (v.kind === 'neg') return 1 + measureDepth(v.args![0] as { kind: string; args?: readonly unknown[] });
-        return 1 + Math.max(
-          measureDepth(v.args![0] as { kind: string; args?: readonly unknown[] }),
-          measureDepth(v.args![1] as { kind: string; args?: readonly unknown[] }),
+        return (
+          1 +
+          Math.max(
+            measureDepth(v.args![0] as { kind: string; args?: readonly unknown[] }),
+            measureDepth(v.args![1] as { kind: string; args?: readonly unknown[] }),
+          )
         );
       };
       for (const s of samples) {
         expect(measureDepth(s as { kind: string; args?: readonly unknown[] })).toBeLessThanOrEqual(2);
       }
       const tokens = fc.sample(mod.arbitraries.Token(), { numRuns: 5, seed: 3 });
-      expect(tokens.every((t) => typeof t === 'string' && t.startsWith('Token#'))).toBe(true);
+      expect(tokens.every(t => typeof t === 'string' && t.startsWith('Token#'))).toBe(true);
       const folders = fc.sample(mod.arbitraries.FolderNode(), { numRuns: 15, seed: 11 });
       const folderDepth = (n: { child: unknown } | null): number =>
         n === null ? 0 : 1 + folderDepth(n.child as { child: unknown } | null);
@@ -262,12 +254,9 @@ record Event {
         expect(p.diagnostics).toEqual([]);
         const r = checkFile({ file: join(tmpDir, name), ast: p.ast! });
         expect(r.diagnostics).toEqual([]);
-        return tsTargetPlugin.analyzeBoundaries!({
-          program: r.program,
-          config: DEFAULT_CANON_CONFIG,
-          workspaceRoot: tmpDir,
-          files: [],
-        }).map((d) => d.message).join('\n');
+        return tsTargetPlugin.analyzeBoundaries!({ program: r.program, config: DEFAULT_CANON_CONFIG, workspaceRoot: tmpDir, files: [] })
+          .map(d => d.message)
+          .join('\n');
       };
 
       expect(checkBinds(okBinds, 'api_ok.canon')).toBe('');
@@ -390,7 +379,7 @@ example "time_math" because "Checks Timestamp/Duration math and comparisons." {
       expect(() => m.scale_div(15n, 0n)).toThrow();
       expect(m.order_check(10n, 25n)).toBe(true);
       const wins = fc.sample(m.arbitraries.Window(), { numRuns: 25, seed: 5 });
-      expect(wins.every((w) => w >= 1n && w <= 60n)).toBe(true);
+      expect(wins.every(w => w >= 1n && w <= 60n)).toBe(true);
     } finally {
       cleanup();
     }
@@ -518,10 +507,26 @@ example "verify_6f" because "Checks comprehensions, bag sum, closure, and v0.6 b
         [[1n], [2n, 3n]],
         [1n],
         [1n, 2n],
-        [['a', 1n], ['b', 2n]],
+        [
+          ['a', 1n],
+          ['b', 2n],
+        ],
       );
       expect(col).toEqual([
-        1n, false, true, [1n, 2n], 10n, 40n, 20n, [20n, 30n], [1n, 2n, 3n], [1n, 2n], [['a', 1n], ['b', 2n]],
+        1n,
+        false,
+        true,
+        [1n, 2n],
+        10n,
+        40n,
+        20n,
+        [20n, 30n],
+        [1n, 2n, 3n],
+        [1n, 2n],
+        [
+          ['a', 1n],
+          ['b', 2n],
+        ],
       ]);
       expect(m.str_builtins('hi!')).toEqual([true, true, 'hi!?', 'ok', 'abc', 'ABC']);
     } finally {

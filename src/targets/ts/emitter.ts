@@ -31,15 +31,24 @@ export function generateOracleCode(area: AreaEnv, program: ProgramEnv): string {
 
   const temporalEntries: TemporalEntry[] = [];
   const temporalSlots = new Map<IrExpr, number>();
-  const reachableLaws = irArea.laws.filter((l) => l.mode === 'reachable');
+  const reachableLaws = irArea.laws.filter(l => l.mode === 'reachable');
   for (const law of reachableLaws) {
     if (law.where !== undefined) collectTemporalNodes(law.where, temporalEntries, temporalSlots);
     collectTemporalNodes(law.body, temporalEntries, temporalSlots);
   }
 
   const baseCtx: CompileContext = {
-    area, program, ctxVar: 'ctx', vars: new Map(), varTypes: new Map(), memVar: 'mem',
-    temporalSlots, tsNameByKey, ruleFnByKey, isReaderByKey, tmpCounter: { value: 0 },
+    area,
+    program,
+    ctxVar: 'ctx',
+    vars: new Map(),
+    varTypes: new Map(),
+    memVar: 'mem',
+    temporalSlots,
+    tsNameByKey,
+    ruleFnByKey,
+    isReaderByKey,
+    tmpCounter: { value: 0 },
   };
 
   const headerLines: string[] = [
@@ -74,21 +83,19 @@ export function generateOracleCode(area: AreaEnv, program: ProgramEnv): string {
 
   // Tree-shake unexported imported types/rules and unexported runtime helpers to satisfy --noUnusedLocals
   const typeItems = buildTypeDeclItems(orderedTypes, baseCtx);
-  const ruleItems: TreeShakableItem[] = rulesToEmit.map((r) => ({
+  const ruleItems: TreeShakableItem[] = rulesToEmit.map(r => ({
     exported: r.exportedName !== null,
     name: r.fnName,
     lines: compileRuleLines(r, baseCtx),
   }));
-  const queryItems: TreeShakableItem[] = queriesToEmit.map((q) => ({
+  const queryItems: TreeShakableItem[] = queriesToEmit.map(q => ({
     exported: q.exportedName !== null,
     name: q.fnName,
     lines: compileQueryLines(q, baseCtx),
   }));
   const allItems: TreeShakableItem[] = [...typeItems, ...ruleItems, ...queryItems];
   const kept = new Array<boolean>(allItems.length).fill(false);
-  const usedIdents = collectReferencedIdents(
-    [...compareLines, ...stateTypeLines, ...initLines, ...tailLines].join('\n'),
-  );
+  const usedIdents = collectReferencedIdents([...compareLines, ...stateTypeLines, ...initLines, ...tailLines].join('\n'));
   for (let i = 0; i < allItems.length; i++) {
     if (!allItems[i]!.exported) continue;
     kept[i] = true;
@@ -124,17 +131,19 @@ export function generateOracleCode(area: AreaEnv, program: ProgramEnv): string {
   const preambleHelperLines: string[] = [];
   emitPreambleHelpers(preambleHelperLines, usedIdents);
 
-  return [
-    ...headerLines,
-    ...compareLines,
-    ...preambleHelperLines,
-    ...keptTypeLines,
-    ...stateTypeLines,
-    ...stateHelperLines,
-    ...initLines,
-    ...keptRuleLines,
-    ...tailLines,
-  ].join('\n') + '\n';
+  return (
+    [
+      ...headerLines,
+      ...compareLines,
+      ...preambleHelperLines,
+      ...keptTypeLines,
+      ...stateTypeLines,
+      ...stateHelperLines,
+      ...initLines,
+      ...keptRuleLines,
+      ...tailLines,
+    ].join('\n') + '\n'
+  );
 }
 
 /** Built-in TypeScript executable oracle emitter (`target: "ts"`). */

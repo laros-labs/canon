@@ -1,9 +1,7 @@
 import { createHash } from 'node:crypto';
 
 interface BunRuntimeLike {
-  readonly CryptoHasher?: new (alg: string) => {
-    update(input: string): { digest(enc: 'hex'): string };
-  };
+  readonly CryptoHasher?: new (alg: string) => { update(input: string): { digest(enc: 'hex'): string } };
   readonly Glob?: new (pattern: string) => {
     scanSync(opts: { readonly cwd: string; readonly onlyFiles?: boolean; readonly dot?: boolean }): Iterable<string>;
   };

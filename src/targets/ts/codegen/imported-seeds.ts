@@ -12,24 +12,29 @@ import { buildDepReaderCtxExpr } from './imported-state.ts';
 import { resolveTypeNameTS, sanitizeIdent } from './names.ts';
 import { collectLocalHandles } from './types-state.ts';
 
-function compileCanonValueLiteral(
-  val: CanonValue,
-  semType: SemType,
-  depCtx: CompileContext,
-): string | null {
+function compileCanonValueLiteral(val: CanonValue, semType: SemType, depCtx: CompileContext): string | null {
   const t = unwrapType(semType);
   switch (val.kind) {
-    case 'unit': return 'undefined';
-    case 'bool': return val.value ? 'true' : 'false';
-    case 'int': return `${val.value}n`;
+    case 'unit':
+      return 'undefined';
+    case 'bool':
+      return val.value ? 'true' : 'false';
+    case 'int':
+      return `${val.value}n`;
     case 'timestamp':
-    case 'duration': return `${val.ticks}n`;
-    case 'string': return JSON.stringify(val.value);
+    case 'duration':
+      return `${val.ticks}n`;
+    case 'string':
+      return JSON.stringify(val.value);
     case 'enum':
-    case 'lattice': return JSON.stringify(val.member);
-    case 'opaque': return null;
-    case 'opaque_val': return `(${JSON.stringify(val.id)} as ${resolveTypeNameTS(semType, depCtx)})`;
-    case 'handle': return `(${JSON.stringify(`${val.entityKind}#${val.id}`)} as ${resolveTypeNameTS(semType, depCtx)})`;
+    case 'lattice':
+      return JSON.stringify(val.member);
+    case 'opaque':
+      return null;
+    case 'opaque_val':
+      return `(${JSON.stringify(val.id)} as ${resolveTypeNameTS(semType, depCtx)})`;
+    case 'handle':
+      return `(${JSON.stringify(`${val.entityKind}#${val.id}`)} as ${resolveTypeNameTS(semType, depCtx)})`;
     case 'option': {
       if (t.kind !== 'option') return null;
       if (needsBoxedOption(t.elem)) {
@@ -52,15 +57,15 @@ function compileCanonValueLiteral(
     case 'set': {
       if (t.kind !== 'set') return null;
       if (val.elements.length === 0) return `([] as ${resolveTypeNameTS(semType, depCtx)})`;
-      const els = val.elements.map((e) => compileCanonValueLiteral(e, t.elem, depCtx));
-      if (els.some((e) => e === null)) return null;
+      const els = val.elements.map(e => compileCanonValueLiteral(e, t.elem, depCtx));
+      if (els.some(e => e === null)) return null;
       return `canonSort([${els.join(', ')}], ${compareFnExprForType(t.elem, depCtx)})`;
     }
     case 'list': {
       if (t.kind !== 'list') return null;
       if (val.elements.length === 0) return `([] as ${resolveTypeNameTS(semType, depCtx)})`;
-      const els = val.elements.map((e) => compileCanonValueLiteral(e, t.elem, depCtx));
-      if (els.some((e) => e === null)) return null;
+      const els = val.elements.map(e => compileCanonValueLiteral(e, t.elem, depCtx));
+      if (els.some(e => e === null)) return null;
       return `([${els.join(', ')}] as ${resolveTypeNameTS(semType, depCtx)})`;
     }
     case 'map': {
@@ -78,14 +83,14 @@ function compileCanonValueLiteral(
     case 'tuple': {
       if (t.kind !== 'tuple' || val.elements.length !== t.elems.length) return null;
       const els = val.elements.map((e, i) => compileCanonValueLiteral(e, t.elems[i]!, depCtx));
-      if (els.some((e) => e === null)) return null;
+      if (els.some(e => e === null)) return null;
       return `([${els.join(', ')}] as const)`;
     }
     case 'record': {
       if (t.kind !== 'record') return null;
       const parts: string[] = [];
       for (const [fName, fType] of t.fields) {
-        const fv = val.fields.find((f) => f.name === fName);
+        const fv = val.fields.find(f => f.name === fName);
         if (fv === undefined) return null;
         const fc = compileCanonValueLiteral(fv.value, fType, depCtx);
         if (fc === null) return null;
@@ -100,17 +105,14 @@ function compileCanonValueLiteral(
       const unionTs = resolveTypeNameTS(semType, depCtx);
       if (val.args.length === 0) return `({ kind: ${JSON.stringify(val.variant)} } as ${unionTs})`;
       const args = val.args.map((a, i) => compileCanonValueLiteral(a, argTypes[i]!, depCtx));
-      if (args.some((a) => a === null)) return null;
+      if (args.some(a => a === null)) return null;
       return `({ kind: ${JSON.stringify(val.variant)}, args: [${args.join(', ')}] as const } as ${unionTs})`;
     }
   }
 }
 
 function snapshotFingerprint(s: RuntimeState): string {
-  const ents = [...s.entities.entries()].map(([k, p]) => [
-    k,
-    [...p.live.entries()].map(([id, fm]) => [id, [...fm.entries()]]),
-  ]);
+  const ents = [...s.entities.entries()].map(([k, p]) => [k, [...p.live.entries()].map(([id, fm]) => [id, [...fm.entries()]])]);
   const st = [...s.state.entries()];
   const af = [...s.atomFields.entries()].map(([k, m]) => [k, [...m.entries()].map(([i, fm]) => [i, [...fm.entries()]])]);
   return JSON.stringify({ ents, st, af }, (_k, v: unknown) => (typeof v === 'bigint' ? v.toString() : v));
@@ -131,17 +133,31 @@ function collectForeignHandles(
       }
       return;
     }
-    case 'option': if (val.value !== null) collectForeignHandles(val.value, dep, program, out); return;
-    case 'result': collectForeignHandles(val.value, dep, program, out); return;
-    case 'set': case 'list': case 'tuple':
+    case 'option':
+      if (val.value !== null) collectForeignHandles(val.value, dep, program, out);
+      return;
+    case 'result':
+      collectForeignHandles(val.value, dep, program, out);
+      return;
+    case 'set':
+    case 'list':
+    case 'tuple':
       for (const el of val.elements) collectForeignHandles(el, dep, program, out);
       return;
     case 'map':
-      for (const e of val.entries) { collectForeignHandles(e.key, dep, program, out); collectForeignHandles(e.value, dep, program, out); }
+      for (const e of val.entries) {
+        collectForeignHandles(e.key, dep, program, out);
+        collectForeignHandles(e.value, dep, program, out);
+      }
       return;
-    case 'record': for (const f of val.fields) collectForeignHandles(f.value, dep, program, out); return;
-    case 'union': for (const a of val.args) collectForeignHandles(a, dep, program, out); return;
-    default: return;
+    case 'record':
+      for (const f of val.fields) collectForeignHandles(f.value, dep, program, out);
+      return;
+    case 'union':
+      for (const a of val.args) collectForeignHandles(a, dep, program, out);
+      return;
+    default:
+      return;
   }
 }
 
@@ -205,7 +221,10 @@ export function emitDepExampleSeedsFn(
         for (const [fn, ft] of a.sem.fields) {
           const fv = fm.get(fn);
           const lit = fv !== undefined ? compileCanonValueLiteral(fv, ft, depCtx) : null;
-          if (lit === null) { okRow = false; break; }
+          if (lit === null) {
+            okRow = false;
+            break;
+          }
           collectForeignHandles(fv!, dep, baseCtx.program, foreign);
           fieldsCode.push(`${fn}: ${lit}`);
         }
@@ -215,7 +234,9 @@ export function emitDepExampleSeedsFn(
         }
       }
       if (customEntries.length > 0) {
-        atomOverrides.push(`${a.name}: (() => { const _am_${a.name} = new Map(init.atomFields.${a.name}); ${customEntries.join(' ')} return _am_${a.name}; })()`);
+        atomOverrides.push(
+          `${a.name}: (() => { const _am_${a.name} = new Map(init.atomFields.${a.name}); ${customEntries.join(' ')} return _am_${a.name}; })()`,
+        );
       }
     }
 
@@ -233,7 +254,10 @@ export function emitDepExampleSeedsFn(
           for (const [fn, fi] of e.sem.fields) {
             const fv = fm.get(fn);
             const lit = fv !== undefined ? compileCanonValueLiteral(fv, fi.type, depCtx) : null;
-            if (lit === null) { okSnap = false; break; }
+            if (lit === null) {
+              okSnap = false;
+              break;
+            }
             collectForeignHandles(fv!, dep, baseCtx.program, foreign);
             fieldParts.push(`${fn}: ${lit}`);
           }
@@ -255,7 +279,10 @@ export function emitDepExampleSeedsFn(
     for (const sf of depIr.stateFields) {
       const sv = snap.state.get(sf.name);
       const lit = sv !== undefined ? compileCanonValueLiteral(sv, sf.type, depCtx) : null;
-      if (lit === null) { okSnap = false; break; }
+      if (lit === null) {
+        okSnap = false;
+        break;
+      }
       collectForeignHandles(sv!, dep, baseCtx.program, foreign);
       stParts.push(`${sf.name}: ${lit}`);
     }
@@ -266,21 +293,19 @@ export function emitDepExampleSeedsFn(
       guards.push(`init.imported.${fh.area}.entities.${fh.kind}.has(${JSON.stringify(fh.handleStr)} as ${fhTs})`);
     }
 
-    const atomFieldsExpr = atomOverrides.length === 0
-      ? 'init.atomFields'
-      : `{ ...init.atomFields, ${atomOverrides.join(', ')} }`;
+    const atomFieldsExpr = atomOverrides.length === 0 ? 'init.atomFields' : `{ ...init.atomFields, ${atomOverrides.join(', ')} }`;
     const importedSuffix = subDeps.length > 0 ? ', imported: init.imported' : '';
     const candExpr = `{ atoms: init.atoms, atomFields: ${atomFieldsExpr}, entities: { ${entParts.join(', ')} }, state: { ${stParts.join(', ')} }, bounds: init.bounds, nextEntityIds: { ${nextIdParts.join(', ')} }${importedSuffix} }`;
 
     let invCheckCode = '';
     if (depIr.invariants.length > 0) {
       const invCtx = cloneCompileCtx(depCtx, { ctxVar: 'invCtx', readerCallCtxExpr: 'invImpCtx' });
-      const invConds = depIr.invariants.map((inv) => compileIrExpr(inv.expr, invCtx));
+      const invConds = depIr.invariants.map(inv => compileIrExpr(inv.expr, invCtx));
       const invJoined = invConds.join('\n');
       const decls: string[] = [];
       if (hasIdentUsage(invJoined, 'invCtx')) decls.push('const invCtx = { state: cand };');
       if (hasIdentUsage(invJoined, 'invImpCtx')) decls.push(`const invImpCtx = ${buildDepReaderCtxExpr(dep, subDeps, 'cand')};`);
-      invCheckCode = ` ${decls.join(' ')} if (${invConds.map((c) => `(${c})`).join(' && ')}) { out.push(cand); }`;
+      invCheckCode = ` ${decls.join(' ')} if (${invConds.map(c => `(${c})`).join(' && ')}) { out.push(cand); }`;
     } else {
       invCheckCode = ' out.push(cand);';
     }

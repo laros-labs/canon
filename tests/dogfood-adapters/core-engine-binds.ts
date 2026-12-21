@@ -41,11 +41,9 @@ law connected_small [pure]
 `,
         },
       ]);
-      const w415 = disjoint.diagnostics.filter((d) => d.code === 'W415');
+      const w415 = disjoint.diagnostics.filter(d => d.code === 'W415');
       return (
-        w415.length === 1 &&
-        w415[0]!.message.includes('289-tuple Cartesian product') &&
-        !connected.diagnostics.some((d) => d.code === 'W415')
+        w415.length === 1 && w415[0]!.message.includes('289-tuple Cartesian product') && !connected.diagnostics.some(d => d.code === 'W415')
       );
     }
 
@@ -71,7 +69,7 @@ law huge_connected [pure]
 `,
         },
       ]);
-      const w415 = big.diagnostics.filter((d) => d.code === 'W415');
+      const w415 = big.diagnostics.filter(d => d.code === 'W415');
       return w415.length === 1 && w415[0]!.message.includes('1280-tuple finite quantifier Cartesian product');
     }
 
@@ -79,8 +77,8 @@ law huge_connected [pure]
       const cmd = `bun - <<'EOF'\nconst x = 3;\nif (x >= 2) console.log('canon.toml', 'specs/a.canon');\nEOF`;
       const hookRes = evaluatePreToolHook(JSON.stringify({ tool_name: 'Bash', tool_input: { command: cmd } }));
       const rawHit = findBashProtectedWriteTarget(cmd, {
-        isProtected: (t) => t.includes('canon.toml') || t.includes('specs/'),
-        isFindTargetProtected: (t) => t.includes('specs/'),
+        isProtected: t => t.includes('canon.toml') || t.includes('specs/'),
+        isFindTargetProtected: t => t.includes('specs/'),
       });
       return hookRes.allow && rawHit === null;
     }
@@ -91,7 +89,7 @@ law huge_connected [pure]
         `node - <<'EOF'\nfs.writeFileSync('specs/a.canon', '')\nEOF`,
         `bash <<'EOF'\nrm specs/a.canon\nEOF`,
       ];
-      return cmds.every((command) => !evaluatePreToolHook(JSON.stringify({ tool_name: 'Bash', tool_input: { command } })).allow);
+      return cmds.every(command => !evaluatePreToolHook(JSON.stringify({ tool_name: 'Bash', tool_input: { command } })).allow);
     }
 
     default:

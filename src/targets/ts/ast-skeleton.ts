@@ -1,10 +1,5 @@
 import ts from 'typescript';
-import {
-  buildTokenShingles,
-  groupExactClones,
-  isCloneEntryAllowed,
-  multisetJaccard,
-} from '../../core/clone-groups.ts';
+import { buildTokenShingles, groupExactClones, isCloneEntryAllowed, multisetJaccard } from '../../core/clone-groups.ts';
 import { compareCodePoints } from '../../core/tokens.ts';
 
 export { multisetJaccard };
@@ -45,19 +40,14 @@ const DEFAULT_MIN_SIZE_RATIO = 0.65;
 const SHINGLE_WIDTH = 4;
 
 function isNestedFunctionNode(node: ts.Node): boolean {
-  return (
-    ts.isFunctionDeclaration(node) ||
-    ts.isArrowFunction(node) ||
-    ts.isFunctionExpression(node) ||
-    ts.isMethodDeclaration(node)
-  );
+  return ts.isFunctionDeclaration(node) || ts.isArrowFunction(node) || ts.isFunctionExpression(node) || ts.isMethodDeclaration(node);
 }
 
 function collectSkeletonTokens(body: ts.ConciseBody): readonly string[] {
   const tokens: string[] = [];
   const visit = (node: ts.Node): void => {
     tokens.push(ts.SyntaxKind[node.kind] ?? String(node.kind));
-    ts.forEachChild(node, (child) => {
+    ts.forEachChild(node, child => {
       if (ts.isTypeNode(child)) return;
       if (child !== body && isNestedFunctionNode(child)) {
         tokens.push('FN_CHILD');
@@ -75,11 +65,7 @@ function extractNamedFunctionTarget(
   sf: ts.SourceFile,
 ): { readonly name: string; readonly paramCount: number; readonly body: ts.ConciseBody } | null {
   if ((ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node)) && node.body !== undefined && node.name !== undefined) {
-    return {
-      name: node.name.getText(sf),
-      paramCount: node.parameters.length,
-      body: node.body,
-    };
+    return { name: node.name.getText(sf), paramCount: node.parameters.length, body: node.body };
   }
   if (
     ts.isVariableDeclaration(node) &&
@@ -87,11 +73,7 @@ function extractNamedFunctionTarget(
     node.initializer !== undefined &&
     (ts.isArrowFunction(node.initializer) || ts.isFunctionExpression(node.initializer))
   ) {
-    return {
-      name: node.name.text,
-      paramCount: node.initializer.parameters.length,
-      body: node.initializer.body,
-    };
+    return { name: node.name.text, paramCount: node.initializer.parameters.length, body: node.initializer.body };
   }
   return null;
 }
@@ -188,7 +170,7 @@ export function findSimilarFunctionPairs(
   const minSimilarity = options.minSimilarity ?? DEFAULT_MIN_SIMILARITY;
   const minSizeRatio = options.minSizeRatio ?? DEFAULT_MIN_SIZE_RATIO;
   const allowSet = toAllowSet(options.allowlist);
-  const filtered = skeletons.filter((s) => s.nodeCount >= minNodes);
+  const filtered = skeletons.filter(s => s.nodeCount >= minNodes);
   const pairs: SimilarFunctionPair[] = [];
 
   if (minSimilarity >= 1.0) {
@@ -233,8 +215,8 @@ export function findSimilarFunctionsAgainstCorpus(
   const minSimilarity = options.minSimilarity ?? DEFAULT_MIN_SIMILARITY;
   const minSizeRatio = options.minSizeRatio ?? DEFAULT_MIN_SIZE_RATIO;
   const allowSet = toAllowSet(options.allowlist);
-  const filteredQueries = queries.filter((s) => s.nodeCount >= minNodes);
-  const filteredCorpus = corpus.filter((s) => s.nodeCount >= minNodes);
+  const filteredQueries = queries.filter(s => s.nodeCount >= minNodes);
+  const filteredCorpus = corpus.filter(s => s.nodeCount >= minNodes);
   if (filteredQueries.length === 0 || filteredCorpus.length === 0) return [];
 
   const pairs: SimilarFunctionPair[] = [];

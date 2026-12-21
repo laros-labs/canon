@@ -151,7 +151,14 @@ function parseAllowSpecItem(c: TaskCursor): AllowSpecItem | null {
   if (c.matchText('::') !== null) {
     const sym = parseWordOrQuoted(c, 'symbol name');
     if (sym === null) return null;
-    return { kind: 'symbol', add: true, area: first.text, symbol: sym.text, isQuotedName: sym.isQuotedName, span: makeSpan(plus.span.start, sym.span.end) };
+    return {
+      kind: 'symbol',
+      add: true,
+      area: first.text,
+      symbol: sym.text,
+      isQuotedName: sym.isQuotedName,
+      span: makeSpan(plus.span.start, sym.span.end),
+    };
   }
   if (!TASK_DECL_KINDS.has(first.text) || first.text === 'area_header') {
     c.err(first.span, `Invalid declaration kind "+${first.text}" in allow_spec.`);
@@ -163,7 +170,15 @@ function parseAllowSpecItem(c: TaskCursor): AllowSpecItem | null {
   if (c.matchText('::') !== null) {
     const sym = parseWordOrQuoted(c, 'symbol name');
     if (sym === null) return null;
-    return { kind: 'symbol', add: true, declKind, area: areaTok.text, symbol: sym.text, isQuotedName: sym.isQuotedName, span: makeSpan(plus.span.start, sym.span.end) };
+    return {
+      kind: 'symbol',
+      add: true,
+      declKind,
+      area: areaTok.text,
+      symbol: sym.text,
+      isQuotedName: sym.isQuotedName,
+      span: makeSpan(plus.span.start, sym.span.end),
+    };
   }
   return { kind: 'add_kind', declKind, area: areaTok.text, span: makeSpan(plus.span.start, areaTok.span.end) };
 }
@@ -200,13 +215,21 @@ export function parseScopeBlock(c: TaskCursor): TaskScopeBlock {
   let allowCode: AllowCodeItem[] = [];
   while (!c.atEof() && c.peek().text !== '}') {
     const keyTok = c.expectWord('scope field');
-    if (keyTok === null) { c.recoverToLineOrBrace(c.peek().span.start.line); continue; }
+    if (keyTok === null) {
+      c.recoverToLineOrBrace(c.peek().span.start.line);
+      continue;
+    }
     if (seen.has(keyTok.text)) c.err(keyTok.span, `Duplicate "${keyTok.text}" field in scope block.`);
     seen.add(keyTok.text);
     c.expectText(':');
-    if (keyTok.text === 'allow_spec') { allowSpecExplicit = true; allowSpec = parseTaskList(c, () => parseAllowSpecItem(c)); }
-    else if (keyTok.text === 'allow_code') allowCode = parseTaskList(c, () => parseAllowCodeItem(c));
-    else { c.err(keyTok.span, `Unknown field "${keyTok.text}" in scope block.`); c.recoverToLineOrBrace(keyTok.span.start.line); }
+    if (keyTok.text === 'allow_spec') {
+      allowSpecExplicit = true;
+      allowSpec = parseTaskList(c, () => parseAllowSpecItem(c));
+    } else if (keyTok.text === 'allow_code') allowCode = parseTaskList(c, () => parseAllowCodeItem(c));
+    else {
+      c.err(keyTok.span, `Unknown field "${keyTok.text}" in scope block.`);
+      c.recoverToLineOrBrace(keyTok.span.start.line);
+    }
   }
   const close = c.expectText('}');
   return { allowSpecExplicit, allowSpec, allowCode, span: open && close ? makeSpan(open.span.start, close.span.end) : c.peek().span };
@@ -217,15 +240,29 @@ export function parseReproBlock(c: TaskCursor): { entries: ReproEntry[]; span: S
   const entries: ReproEntry[] = [];
   while (!c.atEof() && c.peek().text !== '}') {
     const kw = c.expectText('example', '"example"');
-    if (kw === null) { c.recoverToLineOrBrace(c.peek().span.start.line); continue; }
+    if (kw === null) {
+      c.recoverToLineOrBrace(c.peek().span.start.line);
+      continue;
+    }
     const areaTok = c.expectWord('area name');
-    if (areaTok === null || c.expectText('::') === null) { c.recoverToLineOrBrace(kw.span.start.line); continue; }
+    if (areaTok === null || c.expectText('::') === null) {
+      c.recoverToLineOrBrace(kw.span.start.line);
+      continue;
+    }
     const nameTok = c.expectString('example name');
-    if (nameTok === null || c.expectText('on') === null) { c.recoverToLineOrBrace(kw.span.start.line); continue; }
+    if (nameTok === null || c.expectText('on') === null) {
+      c.recoverToLineOrBrace(kw.span.start.line);
+      continue;
+    }
     const targetTok = c.peek();
     if (targetTok.text === 'spec') {
       c.advance();
-      entries.push({ area: areaTok.text, exampleName: nameTok.value ?? '', target: { kind: 'spec' }, span: makeSpan(kw.span.start, targetTok.span.end) });
+      entries.push({
+        area: areaTok.text,
+        exampleName: nameTok.value ?? '',
+        target: { kind: 'spec' },
+        span: makeSpan(kw.span.start, targetTok.span.end),
+      });
     } else if (targetTok.text === 'binds') {
       c.advance();
       entries.push({
@@ -236,10 +273,16 @@ export function parseReproBlock(c: TaskCursor): { entries: ReproEntry[]; span: S
       });
     } else if (targetTok.text === 'adapter') {
       c.advance();
-      if (c.expectText('(') === null) { c.recoverToLineOrBrace(kw.span.start.line); continue; }
+      if (c.expectText('(') === null) {
+        c.recoverToLineOrBrace(kw.span.start.line);
+        continue;
+      }
       const idTok = c.expectString('adapter id');
       const close = c.expectText(')');
-      if (idTok === null || close === null) { c.recoverToLineOrBrace(kw.span.start.line); continue; }
+      if (idTok === null || close === null) {
+        c.recoverToLineOrBrace(kw.span.start.line);
+        continue;
+      }
       entries.push({
         area: areaTok.text,
         exampleName: nameTok.value ?? '',
@@ -259,27 +302,57 @@ export function parseExpectDiffBlock(c: TaskCursor): TaskExpectDiffBlock {
   const open = c.expectText('{');
   const seen = new Set<string>();
   const out = {
-    mustModify: [] as TaskSymbolRef[], mustAdd: [] as TaskSymbolRef[], mustReuse: [] as TaskSymbolRef[],
-    preserveLaws: true, preserveInvariants: true, preserveExamples: true,
-    noWildcardAbsorptions: true, forbidReimplementation: true, allowWeaken: [] as TaskSymbolRef[],
+    mustModify: [] as TaskSymbolRef[],
+    mustAdd: [] as TaskSymbolRef[],
+    mustReuse: [] as TaskSymbolRef[],
+    preserveLaws: true,
+    preserveInvariants: true,
+    preserveExamples: true,
+    noWildcardAbsorptions: true,
+    forbidReimplementation: true,
+    allowWeaken: [] as TaskSymbolRef[],
   };
   while (!c.atEof() && c.peek().text !== '}') {
     const keyTok = c.expectWord('expect_diff field');
-    if (keyTok === null) { c.recoverToLineOrBrace(c.peek().span.start.line); continue; }
+    if (keyTok === null) {
+      c.recoverToLineOrBrace(c.peek().span.start.line);
+      continue;
+    }
     if (seen.has(keyTok.text)) c.err(keyTok.span, `Duplicate "${keyTok.text}" field in expect_diff block.`);
     seen.add(keyTok.text);
     c.expectText(':');
     switch (keyTok.text) {
-      case 'must_modify': out.mustModify = parseTaskList(c, () => parseSymbolRef(c)); break;
-      case 'must_add': out.mustAdd = parseTaskList(c, () => parseSymbolRef(c)); break;
-      case 'must_reuse': out.mustReuse = parseTaskList(c, () => parseSymbolRef(c)); break;
-      case 'allow_weaken': out.allowWeaken = parseTaskList(c, () => parseSymbolRef(c)); break;
-      case 'preserve_laws': out.preserveLaws = c.expectBool(keyTok.text) ?? out.preserveLaws; break;
-      case 'preserve_invariants': out.preserveInvariants = c.expectBool(keyTok.text) ?? out.preserveInvariants; break;
-      case 'preserve_examples': out.preserveExamples = c.expectBool(keyTok.text) ?? out.preserveExamples; break;
-      case 'no_wildcard_absorptions': out.noWildcardAbsorptions = c.expectBool(keyTok.text) ?? out.noWildcardAbsorptions; break;
-      case 'forbid_reimplementation': out.forbidReimplementation = c.expectBool(keyTok.text) ?? out.forbidReimplementation; break;
-      default: c.err(keyTok.span, `Unknown field "${keyTok.text}" in expect_diff block.`); c.recoverToLineOrBrace(keyTok.span.start.line); break;
+      case 'must_modify':
+        out.mustModify = parseTaskList(c, () => parseSymbolRef(c));
+        break;
+      case 'must_add':
+        out.mustAdd = parseTaskList(c, () => parseSymbolRef(c));
+        break;
+      case 'must_reuse':
+        out.mustReuse = parseTaskList(c, () => parseSymbolRef(c));
+        break;
+      case 'allow_weaken':
+        out.allowWeaken = parseTaskList(c, () => parseSymbolRef(c));
+        break;
+      case 'preserve_laws':
+        out.preserveLaws = c.expectBool(keyTok.text) ?? out.preserveLaws;
+        break;
+      case 'preserve_invariants':
+        out.preserveInvariants = c.expectBool(keyTok.text) ?? out.preserveInvariants;
+        break;
+      case 'preserve_examples':
+        out.preserveExamples = c.expectBool(keyTok.text) ?? out.preserveExamples;
+        break;
+      case 'no_wildcard_absorptions':
+        out.noWildcardAbsorptions = c.expectBool(keyTok.text) ?? out.noWildcardAbsorptions;
+        break;
+      case 'forbid_reimplementation':
+        out.forbidReimplementation = c.expectBool(keyTok.text) ?? out.forbidReimplementation;
+        break;
+      default:
+        c.err(keyTok.span, `Unknown field "${keyTok.text}" in expect_diff block.`);
+        c.recoverToLineOrBrace(keyTok.span.start.line);
+        break;
     }
   }
   const close = c.expectText('}');
@@ -295,7 +368,10 @@ export function parseVerifyBlock(c: TaskCursor): TaskVerifyBlock {
   let allowHoles = false;
   while (!c.atEof() && c.peek().text !== '}') {
     const keyTok = c.expectWord('verify field');
-    if (keyTok === null) { c.recoverToLineOrBrace(c.peek().span.start.line); continue; }
+    if (keyTok === null) {
+      c.recoverToLineOrBrace(c.peek().span.start.line);
+      continue;
+    }
     if (seen.has(keyTok.text)) c.err(keyTok.span, `Duplicate "${keyTok.text}" field in verify block.`);
     seen.add(keyTok.text);
     c.expectText(':');
@@ -303,7 +379,10 @@ export function parseVerifyBlock(c: TaskCursor): TaskVerifyBlock {
     else if (keyTok.text === 'concurrency') concurrency = c.expectBool('concurrency') ?? false;
     else if (keyTok.text === 'draft') draft = c.expectBool('draft') ?? false;
     else if (keyTok.text === 'allow_holes') allowHoles = c.expectBool('allow_holes') ?? false;
-    else { c.err(keyTok.span, `Unknown field "${keyTok.text}" in verify block (expected "areas", "concurrency", "draft", or "allow_holes").`); c.recoverToLineOrBrace(keyTok.span.start.line); }
+    else {
+      c.err(keyTok.span, `Unknown field "${keyTok.text}" in verify block (expected "areas", "concurrency", "draft", or "allow_holes").`);
+      c.recoverToLineOrBrace(keyTok.span.start.line);
+    }
   }
   const close = c.expectText('}');
   return {

@@ -1,14 +1,4 @@
-import type {
-  FieldDecl,
-  FieldInit,
-  FnSig,
-  IdentNode,
-  Param,
-  QualifiedName,
-  StringNode,
-  TypeExpr,
-  TypeRef,
-} from '../ast.ts';
+import type { FieldDecl, FieldInit, FnSig, IdentNode, Param, QualifiedName, StringNode, TypeExpr, TypeRef } from '../ast.ts';
 import { makeSpan } from '../diagnostics.ts';
 import { isSnakeCase } from '../tokens.ts';
 import type { ParserCursor } from './state.ts';
@@ -22,11 +12,7 @@ export function parseStringList(p: ParserCursor): readonly StringNode[] {
   return out;
 }
 
-export function parseIdentList(
-  p: ParserCursor,
-  caseCheck: 'snake' | 'pascal',
-  ctx: string,
-): readonly IdentNode[] {
+export function parseIdentList(p: ParserCursor, caseCheck: 'snake' | 'pascal', ctx: string): readonly IdentNode[] {
   const out: IdentNode[] = [];
   out.push(p.expectIdent(caseCheck, ctx));
   while (p.matchPunct(',')) {
@@ -43,21 +29,14 @@ export function parseFieldDecl(p: ParserCursor): FieldDecl {
   return { name, type, span: makeSpan(name.span.start, type.span.end) };
 }
 
-export function parseTypeRef(
-  p: ParserCursor,
-  nameCase: 'pascal' | 'none' = 'pascal',
-): TypeRef {
+export function parseTypeRef(p: ParserCursor, nameCase: 'pascal' | 'none' = 'pascal'): TypeRef {
   const first = p.expectIdent('none', 'Type reference');
   if (p.matchPunct('::')) {
     if (first.name !== '__error__' && !isSnakeCase(first.name)) {
       p.errorAt('E108', first.span, `Area qualifier "${first.name}" must be snake_case.`);
     }
     const second = p.expectIdent(nameCase, 'Type name');
-    return {
-      area: first,
-      name: second,
-      span: makeSpan(first.span.start, second.span.end),
-    };
+    return { area: first, name: second, span: makeSpan(first.span.start, second.span.end) };
   }
   p.checkCase(first, nameCase, 'Type name');
   return { name: first, span: first.span };
@@ -72,10 +51,7 @@ export function parseQualifiedName(p: ParserCursor): QualifiedName {
       segs.push(p.expectContextualIdent('none', 'Qualified name segment'));
     }
   }
-  return {
-    segments: segs,
-    span: makeSpan(segs[0]!.span.start, segs[segs.length - 1]!.span.end),
-  };
+  return { segments: segs, span: makeSpan(segs[0]!.span.start, segs[segs.length - 1]!.span.end) };
 }
 
 export function parseSweepQualifiedName(p: ParserCursor, ctx: string): QualifiedName {
@@ -87,31 +63,19 @@ export function parseSweepQualifiedName(p: ParserCursor, ctx: string): Qualified
 }
 
 export function checkRecordTypeRefCase(p: ParserCursor, typeRef: TypeRef): void {
-  if (
-    typeRef.area !== undefined &&
-    typeRef.area.name !== '__error__' &&
-    !isSnakeCase(typeRef.area.name)
-  ) {
+  if (typeRef.area !== undefined && typeRef.area.name !== '__error__' && !isSnakeCase(typeRef.area.name)) {
     p.errorAt('E108', typeRef.area.span, `Area qualifier "${typeRef.area.name}" must be snake_case.`);
   }
   p.checkCase(typeRef.name, 'pascal', 'Record type name');
 }
 
-export function toRecordTypeRef(
-  p: ParserCursor,
-  qname: QualifiedName,
-  context: string,
-): TypeRef {
+export function toRecordTypeRef(p: ParserCursor, qname: QualifiedName, context: string): TypeRef {
   if (qname.segments.length > 2) {
     p.errorAt('E101', qname.span, `${context} type reference can have at most area::Type.`);
   }
   const typeRef: TypeRef =
     qname.segments.length >= 2
-      ? {
-          area: qname.segments[0]!,
-          name: qname.segments[1]!,
-          span: makeSpan(qname.segments[0]!.span.start, qname.segments[1]!.span.end),
-        }
+      ? { area: qname.segments[0]!, name: qname.segments[1]!, span: makeSpan(qname.segments[0]!.span.start, qname.segments[1]!.span.end) }
       : { name: qname.segments[0]!, span: qname.segments[0]!.span };
   checkRecordTypeRefCase(p, typeRef);
   return typeRef;
@@ -159,41 +123,22 @@ export function parseTypeExpr(p: ParserCursor): TypeExpr {
     }
     p.expectPunct('}');
     const optional = p.matchPunct('?');
-    return {
-      kind: 'inline_record',
-      fields,
-      optional,
-      span: makeSpan(start, p.prev().span.end),
-    };
+    return { kind: 'inline_record', fields, optional, span: makeSpan(start, p.prev().span.end) };
   }
 
   const ref = parseTypeRef(p, 'pascal');
   if (!p.atFieldColonAhead() && p.matchKw('in')) {
     p.expectPunct('{');
-    const members = p.parseDelimited(
-      '}',
-      () => p.expectContextualIdent('snake', 'Enum subset member'),
-      {
-        trailingComma: false,
-        allowEmpty: false,
-        emptyMessage: 'Inline enum subset requires at least one member.',
-      },
-    );
+    const members = p.parseDelimited('}', () => p.expectContextualIdent('snake', 'Enum subset member'), {
+      trailingComma: false,
+      allowEmpty: false,
+      emptyMessage: 'Inline enum subset requires at least one member.',
+    });
     p.expectPunct('}');
     if (p.matchPunct('?')) {
-      p.errorAt(
-        'E101',
-        p.prev().span,
-        'Inline subset types ("Enum in { ... }") cannot carry "?"; declare a named subset instead.',
-      );
+      p.errorAt('E101', p.prev().span, 'Inline subset types ("Enum in { ... }") cannot carry "?"; declare a named subset instead.');
     }
-    return {
-      kind: 'inline_subset',
-      enumRef: ref,
-      members,
-      optional: false,
-      span: makeSpan(start, p.prev().span.end),
-    };
+    return { kind: 'inline_subset', enumRef: ref, members, optional: false, span: makeSpan(start, p.prev().span.end) };
   }
 
   let typeArgs: TypeExpr[] = [];
@@ -218,14 +163,7 @@ export function parseTypeExpr(p: ParserCursor): TypeExpr {
   }
 
   const optional = p.matchPunct('?');
-  return {
-    kind: 'named',
-    ref,
-    typeArgs,
-    ...(bounds !== undefined ? { bounds } : {}),
-    optional,
-    span: makeSpan(start, p.prev().span.end),
-  };
+  return { kind: 'named', ref, typeArgs, ...(bounds !== undefined ? { bounds } : {}), optional, span: makeSpan(start, p.prev().span.end) };
 }
 
 export function parseParamList(p: ParserCursor): readonly Param[] {

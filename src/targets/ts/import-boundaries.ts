@@ -11,12 +11,7 @@ import {
 } from '../../core/paths.ts';
 import type { SourceFileInput, TargetAnalysisContext } from '../../core/target.ts';
 import { boundaryRuleApplies } from './canon_typescript.rules.canon.ts';
-import {
-  addDiagWithDedup,
-  resolveImportCandidates,
-  spanFromTsNode,
-  type TsTargetWorkspace,
-} from './ts-program.ts';
+import { addDiagWithDedup, resolveImportCandidates, spanFromTsNode, type TsTargetWorkspace } from './ts-program.ts';
 
 export interface OwnedFolderEntry {
   readonly prefix: string;
@@ -35,9 +30,7 @@ export interface CollectedModuleSpecifier {
   readonly isTypeOnly: boolean;
 }
 
-const NODE_BUILTIN_MODULES = new Set(
-  builtinModules.map((m) => (m.startsWith('node:') ? m.slice(5) : m)),
-);
+const NODE_BUILTIN_MODULES = new Set(builtinModules.map(m => (m.startsWith('node:') ? m.slice(5) : m)));
 
 function matchRawPackagePattern(specifier: string, pattern: string): boolean {
   if (!pattern.includes('*')) {
@@ -134,9 +127,7 @@ function findImportedArea(
   return findOwningArea(clean, entries);
 }
 
-function isStringLikeLiteral(
-  node: ts.Node,
-): node is ts.StringLiteral | ts.NoSubstitutionTemplateLiteral {
+function isStringLikeLiteral(node: ts.Node): node is ts.StringLiteral | ts.NoSubstitutionTemplateLiteral {
   return ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node);
 }
 
@@ -149,50 +140,37 @@ export function collectModuleSpecifiers(sf: ts.SourceFile): readonly CollectedMo
   const visit = (node: ts.Node): void => {
     if (ts.isImportDeclaration(node) && isStringLikeLiteral(node.moduleSpecifier)) {
       const cl = node.importClause;
-      const isTypeOnly = cl !== undefined && (
-        cl.isTypeOnly ||
-        (cl.name === undefined &&
-          cl.namedBindings !== undefined &&
-          ts.isNamedImports(cl.namedBindings) &&
-          cl.namedBindings.elements.length > 0 &&
-          cl.namedBindings.elements.every((el) => el.isTypeOnly))
-      );
+      const isTypeOnly =
+        cl !== undefined &&
+        (cl.isTypeOnly ||
+          (cl.name === undefined &&
+            cl.namedBindings !== undefined &&
+            ts.isNamedImports(cl.namedBindings) &&
+            cl.namedBindings.elements.length > 0 &&
+            cl.namedBindings.elements.every(el => el.isTypeOnly)));
       out.push({ specifier: node.moduleSpecifier.text, node: node.moduleSpecifier, isTypeOnly });
-    } else if (
-      ts.isExportDeclaration(node) &&
-      node.moduleSpecifier !== undefined &&
-      isStringLikeLiteral(node.moduleSpecifier)
-    ) {
+    } else if (ts.isExportDeclaration(node) && node.moduleSpecifier !== undefined && isStringLikeLiteral(node.moduleSpecifier)) {
       const isTypeOnly =
         node.isTypeOnly ||
         (node.exportClause !== undefined &&
           ts.isNamedExports(node.exportClause) &&
           node.exportClause.elements.length > 0 &&
-          node.exportClause.elements.every((el) => el.isTypeOnly));
+          node.exportClause.elements.every(el => el.isTypeOnly));
       out.push({ specifier: node.moduleSpecifier.text, node: node.moduleSpecifier, isTypeOnly });
     } else if (
       ts.isImportEqualsDeclaration(node) &&
       ts.isExternalModuleReference(node.moduleReference) &&
       isStringLikeLiteral(node.moduleReference.expression)
     ) {
-      out.push({
-        specifier: node.moduleReference.expression.text,
-        node: node.moduleReference.expression,
-        isTypeOnly: false,
-      });
+      out.push({ specifier: node.moduleReference.expression.text, node: node.moduleReference.expression, isTypeOnly: false });
     } else if (
       ts.isCallExpression(node) &&
       node.arguments.length >= 1 &&
       isStringLikeLiteral(node.arguments[0]!) &&
-      ((ts.isIdentifier(node.expression) && node.expression.text === 'require') ||
-        node.expression.kind === ts.SyntaxKind.ImportKeyword)
+      ((ts.isIdentifier(node.expression) && node.expression.text === 'require') || node.expression.kind === ts.SyntaxKind.ImportKeyword)
     ) {
       out.push({ specifier: node.arguments[0]!.text, node: node.arguments[0]!, isTypeOnly: false });
-    } else if (
-      ts.isImportTypeNode(node) &&
-      ts.isLiteralTypeNode(node.argument) &&
-      isStringLikeLiteral(node.argument.literal)
-    ) {
+    } else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument) && isStringLikeLiteral(node.argument.literal)) {
       out.push({ specifier: node.argument.literal.text, node: node.argument.literal, isTypeOnly: true });
     }
     ts.forEachChild(node, visit);
@@ -222,17 +200,17 @@ export function checkImportBoundaries(
       const span = spanFromTsNode(sf, node);
 
       // 1. `[boundaries].only_in` (E512)
-      const matchingOnlyInRules = ctx.config.boundaries.only_in.filter((rule) =>
-        rule.packages.some((pkg) => matchesPackagePattern(specifier, pkg)),
+      const matchingOnlyInRules = ctx.config.boundaries.only_in.filter(rule =>
+        rule.packages.some(pkg => matchesPackagePattern(specifier, pkg)),
       );
       if (matchingOnlyInRules.length > 0) {
-        const allowed = matchingOnlyInRules.some((rule) => {
-          const inFolders = rule.folders.some((folder) => matchesOwnedPathPattern(normPath, folder));
-          const inExcept = (rule.except ?? []).some((pat) => matchesOwnedPathPattern(normPath, pat));
+        const allowed = matchingOnlyInRules.some(rule => {
+          const inFolders = rule.folders.some(folder => matchesOwnedPathPattern(normPath, folder));
+          const inExcept = (rule.except ?? []).some(pat => matchesOwnedPathPattern(normPath, pat));
           return boundaryRuleApplies(inFolders, inExcept);
         });
         if (!allowed) {
-          const allFolders = [...new Set(matchingOnlyInRules.flatMap((r) => r.folders))];
+          const allFolders = [...new Set(matchingOnlyInRules.flatMap(r => r.folders))];
           addDiagWithDedup(
             seen,
             diags,

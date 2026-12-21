@@ -45,12 +45,7 @@ export type TypeExpr =
       readonly optional: boolean;
       readonly span: Span;
     }
-  | {
-      readonly kind: 'inline_record';
-      readonly fields: readonly FieldDecl[];
-      readonly optional: boolean;
-      readonly span: Span;
-    }
+  | { readonly kind: 'inline_record'; readonly fields: readonly FieldDecl[]; readonly optional: boolean; readonly span: Span }
   | {
       readonly kind: 'inline_subset';
       readonly enumRef: TypeRef;
@@ -58,12 +53,7 @@ export type TypeExpr =
       readonly optional: false;
       readonly span: Span;
     }
-  | {
-      readonly kind: 'tuple';
-      readonly elems: readonly TypeExpr[];
-      readonly optional: boolean;
-      readonly span: Span;
-    };
+  | { readonly kind: 'tuple'; readonly elems: readonly TypeExpr[]; readonly optional: boolean; readonly span: Span };
 
 export interface Param {
   readonly name: IdentNode;
@@ -90,9 +80,7 @@ export interface GridRow {
   readonly span: Span;
 }
 
-export type Pattern =
-  | SinglePattern
-  | { readonly kind: 'any_of'; readonly items: readonly SinglePattern[]; readonly span: Span };
+export type Pattern = SinglePattern | { readonly kind: 'any_of'; readonly items: readonly SinglePattern[]; readonly span: Span };
 
 export type SinglePattern =
   | { readonly kind: 'wildcard'; readonly span: Span }
@@ -160,17 +148,8 @@ export type EffectStmt =
       readonly value: Expr;
       readonly span: Span;
     }
-  | {
-      readonly kind: 'destroy';
-      readonly target: IdentNode;
-      readonly span: Span;
-    }
-  | {
-      readonly kind: 'effect_call';
-      readonly target: QualifiedName;
-      readonly args: readonly Expr[];
-      readonly span: Span;
-    }
+  | { readonly kind: 'destroy'; readonly target: IdentNode; readonly span: Span }
+  | { readonly kind: 'effect_call'; readonly target: QualifiedName; readonly args: readonly Expr[]; readonly span: Span }
   | {
       readonly kind: 'if';
       readonly condition: Expr;
@@ -187,11 +166,7 @@ export type EffectStmt =
       readonly effects: readonly EffectStmt[];
       readonly span: Span;
     }
-  | {
-      readonly kind: 'hole';
-      readonly question?: StringNode;
-      readonly span: Span;
-    };
+  | { readonly kind: 'hole'; readonly question?: StringNode; readonly span: Span };
 
 export type QuantItem =
   | {
@@ -226,33 +201,12 @@ export type GivenStmt =
       readonly fields?: readonly FieldInit[];
       readonly span: Span;
     }
-  | {
-      readonly kind: 'assigned';
-      readonly name: IdentNode;
-      readonly value: CreateExpr | Expr;
-      readonly span: Span;
-    };
+  | { readonly kind: 'assigned'; readonly name: IdentNode; readonly value: CreateExpr | Expr; readonly span: Span };
 
 export type ExampleRunStmt =
-  | {
-      readonly kind: 'let';
-      readonly name: IdentNode;
-      readonly type?: TypeExpr;
-      readonly value: Expr;
-      readonly span: Span;
-    }
-  | {
-      readonly kind: 'step';
-      readonly bind?: StepBind;
-      readonly action: IdentNode;
-      readonly args: readonly Expr[];
-      readonly span: Span;
-    }
-  | {
-      readonly kind: 'expect';
-      readonly expr: Expr;
-      readonly span: Span;
-    };
+  | { readonly kind: 'let'; readonly name: IdentNode; readonly type?: TypeExpr; readonly value: Expr; readonly span: Span }
+  | { readonly kind: 'step'; readonly bind?: StepBind; readonly action: IdentNode; readonly args: readonly Expr[]; readonly span: Span }
+  | { readonly kind: 'expect'; readonly expr: Expr; readonly span: Span };
 
 export type StepBind =
   | { readonly kind: 'plain'; readonly name: IdentNode }
@@ -323,23 +277,71 @@ export type Expr =
   | { readonly kind: 'set_lit'; readonly elements: readonly Expr[]; readonly span: Span }
   | { readonly kind: 'list_lit'; readonly elements: readonly Expr[]; readonly span: Span }
   | { readonly kind: 'tuple_lit'; readonly elements: readonly Expr[]; readonly span: Span }
-  | { readonly kind: 'set_comp'; readonly expr: Expr; readonly item: IdentNode; readonly iter: Expr; readonly where?: Expr; readonly span: Span }
-  | { readonly kind: 'list_comp'; readonly expr: Expr; readonly item: IdentNode; readonly iter: Expr; readonly where?: Expr; readonly span: Span }
-  | { readonly kind: 'closure'; readonly inclusive: boolean; readonly item: IdentNode; readonly roots: Expr; readonly step: Expr; readonly span: Span }
+  | {
+      readonly kind: 'set_comp';
+      readonly expr: Expr;
+      readonly item: IdentNode;
+      readonly iter: Expr;
+      readonly where?: Expr;
+      readonly span: Span;
+    }
+  | {
+      readonly kind: 'list_comp';
+      readonly expr: Expr;
+      readonly item: IdentNode;
+      readonly iter: Expr;
+      readonly where?: Expr;
+      readonly span: Span;
+    }
+  | {
+      readonly kind: 'closure';
+      readonly inclusive: boolean;
+      readonly item: IdentNode;
+      readonly roots: Expr;
+      readonly step: Expr;
+      readonly span: Span;
+    }
   | { readonly kind: 'terminal'; readonly item: IdentNode; readonly start: Expr; readonly step: Expr; readonly span: Span }
   | { readonly kind: 'join_over'; readonly item: IdentNode; readonly iter: Expr; readonly body: Expr; readonly span: Span }
   | { readonly kind: 'paren'; readonly inner: Expr; readonly span: Span }
   | { readonly kind: 'field'; readonly target: Expr; readonly field: IdentNode; readonly span: Span }
-  | { readonly kind: 'tuple_proj'; readonly target: Expr; readonly index: number; readonly rawIndex: string; readonly indexSpan: Span; readonly span: Span }
+  | {
+      readonly kind: 'tuple_proj';
+      readonly target: Expr;
+      readonly index: number;
+      readonly rawIndex: string;
+      readonly indexSpan: Span;
+      readonly span: Span;
+    }
   | { readonly kind: 'call'; readonly callee: Expr; readonly args: readonly Expr[]; readonly span: Span }
   | { readonly kind: 'with'; readonly target: Expr; readonly fields: readonly FieldInit[]; readonly span: Span }
   | { readonly kind: 'unary'; readonly op: 'not' | '-'; readonly operand: Expr; readonly span: Span }
   | { readonly kind: 'labeled'; readonly label: IdentNode; readonly expr: Expr; readonly span: Span }
   | { readonly kind: 'binary'; readonly op: BinaryOp; readonly left: Expr; readonly right: Expr; readonly span: Span }
-  | { readonly kind: 'quantified'; readonly quantifier: 'all' | 'exists'; readonly item: IdentNode; readonly iter: Expr; readonly body: Expr; readonly span: Span }
+  | {
+      readonly kind: 'quantified';
+      readonly quantifier: 'all' | 'exists';
+      readonly item: IdentNode;
+      readonly iter: Expr;
+      readonly body: Expr;
+      readonly span: Span;
+    }
   | { readonly kind: 'if'; readonly cond: Expr; readonly thenExpr: Expr; readonly elseExpr: Expr; readonly span: Span }
-  | { readonly kind: 'let'; readonly name: IdentNode; readonly type?: TypeExpr; readonly value: Expr; readonly body: Expr; readonly span: Span }
-  | { readonly kind: 'match'; readonly byPriority: boolean; readonly scrutinee: Expr; readonly arms: readonly MatchArm[]; readonly span: Span }
+  | {
+      readonly kind: 'let';
+      readonly name: IdentNode;
+      readonly type?: TypeExpr;
+      readonly value: Expr;
+      readonly body: Expr;
+      readonly span: Span;
+    }
+  | {
+      readonly kind: 'match';
+      readonly byPriority: boolean;
+      readonly scrutinee: Expr;
+      readonly arms: readonly MatchArm[];
+      readonly span: Span;
+    }
   | { readonly kind: 'hole'; readonly question?: StringNode; readonly span: Span };
 
 export interface MatchArm {

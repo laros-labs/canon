@@ -43,19 +43,19 @@ function compilePyCallExpr(expr: Extract<IrExpr, { kind: 'call' }>, ctx: PyCompi
   const t = expr.target;
   switch (t.kind) {
     case 'binds_fn':
-      return `_call_binds_fn(${JSON.stringify(t.name)}, ${pyTupleLit(expr.args.map((a) => compilePyExpr(a, ctx)))})`;
+      return `_call_binds_fn(${JSON.stringify(t.name)}, ${pyTupleLit(expr.args.map(a => compilePyExpr(a, ctx)))})`;
     case 'rule':
     case 'grid':
     case 'query': {
       const fnKey = pyCallableKey(t.area ?? ctx.area.areaName, t.name);
       const fnName = ctx.ruleFnByKey.get(fnKey) ?? `fn_${pyIdent(t.name)}`;
       const isReader = t.kind === 'query' ? true : (ctx.isReaderByKey.get(fnKey) ?? t.isStateReader);
-      const argCodes = expr.args.map((a) => compilePyExpr(a, ctx));
+      const argCodes = expr.args.map(a => compilePyExpr(a, ctx));
       const fullArgs = isReader ? [ctx.readerCallCtxExpr ?? ctx.ctxVar, ...argCodes] : argCodes;
       return `${fnName}(${fullArgs.join(', ')})`;
     }
     case 'union_variant': {
-      const argCodes = expr.args.map((a) => compilePyExpr(a, ctx));
+      const argCodes = expr.args.map(a => compilePyExpr(a, ctx));
       return argCodes.length === 0
         ? `CanonVariant(kind=${JSON.stringify(t.name)})`
         : `CanonVariant(kind=${JSON.stringify(t.name)}, args=${pyTupleLit(argCodes)})`;
@@ -185,7 +185,7 @@ export function compilePyExpr(expr: IrExpr, ctx: PyCompileContext): string {
         : `getattr(${ctx.ctxVar}.state.imported, ${JSON.stringify(expr.area)}).state[${key}]`;
     }
     case 'unchanged_all':
-      return `states_equal(${ctx.ctxVar}.state, ${(ctx.nextCtxVar ?? ctx.ctxVar)}.state)`;
+      return `states_equal(${ctx.ctxVar}.state, ${ctx.nextCtxVar ?? ctx.ctxVar}.state)`;
     case 'paren':
       return `(${compilePyExpr(expr.inner, ctx)})`;
     case 'labeled':
@@ -193,9 +193,10 @@ export function compilePyExpr(expr: IrExpr, ctx: PyCompileContext): string {
     case 'field': {
       const targetCode = compilePyExpr(expr.target, ctx);
       const isForeign = expr.targetArea !== undefined && expr.targetArea !== ctx.area.areaName;
-      const targetContainer = (expr.targetKind === 'entity' || expr.targetKind === 'atom') && expr.targetName !== undefined
-        ? (ctx.program.areas.get(expr.targetArea ?? ctx.area.areaName) ?? ctx.area).types.get(expr.targetName)?.semType
-        : expr.target.type;
+      const targetContainer =
+        (expr.targetKind === 'entity' || expr.targetKind === 'atom') && expr.targetName !== undefined
+          ? (ctx.program.areas.get(expr.targetArea ?? ctx.area.areaName) ?? ctx.area).types.get(expr.targetName)?.semType
+          : expr.target.type;
       const pyField = pyFieldForType(expr.field, targetContainer);
       if (expr.targetKind === 'entity' && expr.targetName !== undefined) {
         return isForeign
@@ -203,9 +204,7 @@ export function compilePyExpr(expr: IrExpr, ctx: PyCompileContext): string {
           : `${ctx.readEntityFn ?? 'read_entity_field'}(${ctx.ctxVar}, ${JSON.stringify(expr.targetName)}, ${targetCode}).${pyField}`;
       }
       if (expr.targetKind === 'atom' && expr.targetName !== undefined) {
-        const root = isForeign
-          ? `getattr(${ctx.ctxVar}.state.imported, ${JSON.stringify(expr.targetArea!)})`
-          : `${ctx.ctxVar}.state`;
+        const root = isForeign ? `getattr(${ctx.ctxVar}.state.imported, ${JSON.stringify(expr.targetArea!)})` : `${ctx.ctxVar}.state`;
         return `${root}.atom_fields[${JSON.stringify(expr.targetName)}][${targetCode}].${pyField}`;
       }
       return `(${targetCode}).${pyField}`;
@@ -217,28 +216,27 @@ export function compilePyExpr(expr: IrExpr, ctx: PyCompileContext): string {
       const namedArea = recU.kind === 'record' ? (recU.area ?? ctx.area.areaName) : ctx.area.areaName;
       const pyRecName =
         expr.typeName !== undefined
-          ? (ctx.pyNameByKey.get(pyTypeKey(namedArea, expr.typeName)) ??
-            ctx.pyNameByKey.get(pyTypeKey(ctx.area.areaName, expr.typeName)))
+          ? (ctx.pyNameByKey.get(pyTypeKey(namedArea, expr.typeName)) ?? ctx.pyNameByKey.get(pyTypeKey(ctx.area.areaName, expr.typeName)))
           : undefined;
       if (pyRecName !== undefined && recU.kind === 'record') {
-        const kwargs = expr.fields.map((f) => `${pyFieldForType(f.name, recU)}=${compilePyExpr(f.value, ctx)}`).join(', ');
+        const kwargs = expr.fields.map(f => `${pyFieldForType(f.name, recU)}=${compilePyExpr(f.value, ctx)}`).join(', ');
         return `${pyRecName}(${kwargs})`;
       }
-      const entries = expr.fields.map((f) => `${JSON.stringify(pyFieldForType(f.name, recU))}: ${compilePyExpr(f.value, ctx)}`).join(', ');
+      const entries = expr.fields.map(f => `${JSON.stringify(pyFieldForType(f.name, recU))}: ${compilePyExpr(f.value, ctx)}`).join(', ');
       return `canon_record_make({${entries}})`;
     }
     case 'record_update': {
       const recType = expr.target.type;
-      const updates = expr.fields.map((f) => `${JSON.stringify(pyFieldForType(f.name, recType))}: ${compilePyExpr(f.value, ctx)}`).join(', ');
+      const updates = expr.fields.map(f => `${JSON.stringify(pyFieldForType(f.name, recType))}: ${compilePyExpr(f.value, ctx)}`).join(', ');
       return `canon_record_update(${compilePyExpr(expr.target, ctx)}, {${updates}})`;
     }
     case 'set_lit':
       return expr.elements.length === 0
         ? '()'
-        : `canon_sort(${pyTupleLit(expr.elements.map((e) => compilePyExpr(e, ctx)))}, ${pyCompareFnExprForType(expr.elemType, ctx)})`;
+        : `canon_sort(${pyTupleLit(expr.elements.map(e => compilePyExpr(e, ctx)))}, ${pyCompareFnExprForType(expr.elemType, ctx)})`;
     case 'list_lit':
     case 'tuple_lit':
-      return pyTupleLit(expr.elements.map((e) => compilePyExpr(e, ctx)));
+      return pyTupleLit(expr.elements.map(e => compilePyExpr(e, ctx)));
     case 'map_of': {
       const cmp = pyCompareFnExprForType(expr.keyType, ctx);
       if (expr.comp !== undefined) {
@@ -248,15 +246,13 @@ export function compilePyExpr(expr: IrExpr, ctx: PyCompileContext): string {
         return `canon_sort_entries(((${compilePyExpr(c.key, subCtx)}, ${compilePyExpr(c.value, subCtx)}) for ${itemVar} in (${compilePyExpr(c.iter, ctx)})${wherePart}), ${cmp})`;
       }
       if (expr.entries.length === 0) return '()';
-      return `canon_sort_entries(${pyTupleLit(expr.entries.map((e) => `(${compilePyExpr(e.key, ctx)}, ${compilePyExpr(e.value, ctx)})`))}, ${cmp})`;
+      return `canon_sort_entries(${pyTupleLit(expr.entries.map(e => `(${compilePyExpr(e.key, ctx)}, ${compilePyExpr(e.value, ctx)})`))}, ${cmp})`;
     }
     case 'set_comp':
     case 'list_comp': {
       const { itemVar, subCtx } = subCtxWithItem(ctx, expr.item, expr.itemType);
       const gen = `${compilePyExpr(expr.expr, subCtx)} for ${itemVar} in (${compilePyExpr(expr.iter, ctx)})${expr.where !== undefined ? ` if ${compilePyExpr(expr.where, subCtx)}` : ''}`;
-      return expr.kind === 'list_comp'
-        ? `tuple(${gen})`
-        : `canon_sort((${gen}), ${pyCompareFnExprForType(expr.expr.type, ctx)})`;
+      return expr.kind === 'list_comp' ? `tuple(${gen})` : `canon_sort((${gen}), ${pyCompareFnExprForType(expr.expr.type, ctx)})`;
     }
     case 'closure': {
       const { itemVar, subCtx } = subCtxWithItem(ctx, expr.item, expr.itemType);
@@ -291,9 +287,10 @@ export function compilePyExpr(expr: IrExpr, ctx: PyCompileContext): string {
       const lt = unwrapType(expr.type);
       if (lt.kind !== 'lattice') return bodyCode;
       const pyName = ctx.pyNameByKey.get(pyTypeKey(lt.area, lt.name)) ?? pyIdent(lt.name);
-      const combine = lt.joinMatrix !== undefined
-        ? `(lambda _a, _b: MEMBERS_${pyName}[LATTICE_JOIN_${pyName}[ORDINAL_${pyName}[_a]][ORDINAL_${pyName}[_b]]])`
-        : `(lambda _a, _b: _a if ORDINAL_${pyName}[_a] >= ORDINAL_${pyName}[_b] else _b)`;
+      const combine =
+        lt.joinMatrix !== undefined
+          ? `(lambda _a, _b: MEMBERS_${pyName}[LATTICE_JOIN_${pyName}[ORDINAL_${pyName}[_a]][ORDINAL_${pyName}[_b]]])`
+          : `(lambda _a, _b: _a if ORDINAL_${pyName}[_a] >= ORDINAL_${pyName}[_b] else _b)`;
       return `canon_join_over(${iterCode}, (lambda ${itemVar}: ${bodyCode}), BOTTOM_${pyName}, ${combine})`;
     }
     case 'quantified': {
@@ -336,8 +333,7 @@ export function compilePyExpr(expr: IrExpr, ctx: PyCompileContext): string {
           bindArgs.push(b.expr);
         }
         const rhsCode = compilePyExpr(arm.expr, clonePyCtx(ctx, { vars: subVars, varTypes: subTypes }));
-        const armBody =
-          bindParams.length > 0 ? `(lambda ${bindParams.join(', ')}: ${rhsCode})(${bindArgs.join(', ')})` : rhsCode;
+        const armBody = bindParams.length > 0 ? `(lambda ${bindParams.join(', ')}: ${rhsCode})(${bindArgs.join(', ')})` : rhsCode;
         chain = matched.cond === 'True' ? armBody : `((${armBody}) if (${matched.cond}) else (${chain}))`;
       }
       return `(lambda ${scrVar}: ${chain})(${compilePyExpr(expr.scrutinee, ctx)})`;

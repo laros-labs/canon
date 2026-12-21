@@ -3,12 +3,7 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import {
-  applyHygieneRatchet,
-  cloneRatchetKey,
-  evaluatePreToolHook,
-  makeDiagnostic,
-} from '../src/core/index.ts';
+import { applyHygieneRatchet, cloneRatchetKey, evaluatePreToolHook, makeDiagnostic } from '../src/core/index.ts';
 import { DEFAULT_CANON_CONFIG, parseCanonConfig } from '../src/core/config.ts';
 import { parseTaskContract } from '../src/core/task/parser.ts';
 
@@ -58,18 +53,22 @@ area coremod
       const res1 = runCanon(dir, ['check', '--json']);
       expect(res1.status).toBe(1);
       const diags1 = JSON.parse(res1.stdout) as { code: string; file: string }[];
-      expect(diags1.some((d) => d.code === 'E516')).toBe(true);
-      expect(diags1.some((d) => d.code === 'E517' && d.file.endsWith('src/caller.ts'))).toBe(true);
-      expect(diags1.some((d) => d.code === 'E517' && d.file.includes('tests/'))).toBe(false);
+      expect(diags1.some(d => d.code === 'E516')).toBe(true);
+      expect(diags1.some(d => d.code === 'E517' && d.file.endsWith('src/caller.ts'))).toBe(true);
+      expect(diags1.some(d => d.code === 'E517' && d.file.includes('tests/'))).toBe(false);
 
       // Change cycle edge to `import type` and import via barrel -> both E516 and E517 disappear!
-      writeFileSync(join(dir, 'src/coremod/b.ts'), 'import type { aFn } from "./a.ts"; export type F = typeof aFn; export const bFn = () => 1;\n', 'utf8');
+      writeFileSync(
+        join(dir, 'src/coremod/b.ts'),
+        'import type { aFn } from "./a.ts"; export type F = typeof aFn; export const bFn = () => 1;\n',
+        'utf8',
+      );
       writeFileSync(join(dir, 'src/caller.ts'), 'import { aFn } from "./coremod/index.ts"; export const v = aFn();\n', 'utf8');
 
       const res2 = runCanon(dir, ['check', '--json']);
       expect(res2.status).toBe(0);
       const diags2 = JSON.parse(res2.stdout) as { code: string }[];
-      expect(diags2.some((d) => d.code === 'E516' || d.code === 'E517')).toBe(false);
+      expect(diags2.some(d => d.code === 'E516' || d.code === 'E517')).toBe(false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -108,8 +107,8 @@ area mod
       const res = runCanon(dir, ['check', '--json']);
       expect(res.status).toBe(1);
       const diags = JSON.parse(res.stdout) as { code: string; file: string }[];
-      expect(diags.some((d) => d.code === 'E516')).toBe(true);
-      expect(diags.some((d) => d.code === 'E517' && d.file.endsWith('pkg/caller.py'))).toBe(true);
+      expect(diags.some(d => d.code === 'E516')).toBe(true);
+      expect(diags.some(d => d.code === 'E517' && d.file.endsWith('pkg/caller.py'))).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -191,10 +190,10 @@ export const myAdapter = {
       }
       expect(plain.status).toBe(0);
       const plainDiags = JSON.parse(plain.stdout) as { code: string; file: string; message: string }[];
-      expect(plainDiags.some((d) => d.code === 'W514' && d.file.endsWith('specs/billing.canon'))).toBe(true);
-      expect(plainDiags.some((d) => d.code === 'W514' && d.file.endsWith('adapters/ad.ts'))).toBe(true);
-      expect(plainDiags.some((d) => d.code === 'W515' && d.file.endsWith('specs/billing.canon'))).toBe(true);
-      expect(plainDiags.some((d) => d.code === 'W515' && (d.file.includes('ad.ts') || d.file.includes('util.ts')))).toBe(true);
+      expect(plainDiags.some(d => d.code === 'W514' && d.file.endsWith('specs/billing.canon'))).toBe(true);
+      expect(plainDiags.some(d => d.code === 'W514' && d.file.endsWith('adapters/ad.ts'))).toBe(true);
+      expect(plainDiags.some(d => d.code === 'W515' && d.file.endsWith('specs/billing.canon'))).toBe(true);
+      expect(plainDiags.some(d => d.code === 'W515' && (d.file.includes('ad.ts') || d.file.includes('util.ts')))).toBe(true);
 
       // Step 2: create ratchet baseline via --ratchet-update
       const upd = runCanon(dir, ['check', '--ratchet-update', '--ratchet-file', '.canon/hygiene-ratchet.json']);
@@ -274,14 +273,11 @@ near_clone_pct = 80
       const nearRes = runCanon(dir, ['check', '--json']);
       expect(nearRes.status).toBe(0);
       const nearDiags = JSON.parse(nearRes.stdout) as { code: string; message: string }[];
-      expect(nearDiags.some((d) => d.code === 'W515' && d.message.includes('Near-duplicate AST skeleton'))).toBe(true);
+      expect(nearDiags.some(d => d.code === 'W515' && d.message.includes('Near-duplicate AST skeleton'))).toBe(true);
 
       // Step 6: pre-tool hook refuses agent edits to ratchet baseline files
       const hookDeny = evaluatePreToolHook(
-        JSON.stringify({
-          tool_name: 'Write',
-          tool_input: { file_path: '.canon/hygiene-ratchet.json', content: '{}' },
-        }),
+        JSON.stringify({ tool_name: 'Write', tool_input: { file_path: '.canon/hygiene-ratchet.json', content: '{}' } }),
         { taskUnlocked: false },
       );
       expect(hookDeny.allow).toBe(false);
@@ -293,14 +289,8 @@ near_clone_pct = 80
 
   test('review regressions: custom ratchet hook locks, --ratchet-update guards, clone ratchet keys, TYPE_CHECKING, dotted adapter paths, and >32 near-clones', () => {
     // 1. Hook blocks --ratchet-update invocations and protects custom ratchet_file paths & find -delete
-    for (const cmd of [
-      'canon check --ratchet-update',
-      'bun src/cli/bin.ts check --ratchet-update',
-    ]) {
-      const res = evaluatePreToolHook(
-        JSON.stringify({ tool_name: 'Bash', tool_input: { command: cmd } }),
-        { taskUnlocked: false },
-      );
+    for (const cmd of ['canon check --ratchet-update', 'bun src/cli/bin.ts check --ratchet-update']) {
+      const res = evaluatePreToolHook(JSON.stringify({ tool_name: 'Bash', tool_input: { command: cmd } }), { taskUnlocked: false });
       expect(res.allow).toBe(false);
       expect(res.code).toBe('SPEC_LOCKED');
     }
@@ -318,10 +308,7 @@ near_clone_pct = 80
     expect(absDeny.allow).toBe(false);
     expect(absDeny.code).toBe('SPEC_LOCKED');
 
-    const findDeny = evaluatePreToolHook(
-      JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'find ci -delete' } }),
-      customHookOpts,
-    );
+    const findDeny = evaluatePreToolHook(JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'find ci -delete' } }), customHookOpts);
     expect(findDeny.allow).toBe(false);
     expect(findDeny.code).toBe('SPEC_LOCKED');
 
@@ -350,17 +337,32 @@ near_clone_pct = 80
     // 2. cloneRatchetKey preserves occurrence count & duplicate <anonymous> clones
     const dummySpan = { start: { line: 1, col: 1, offset: 0 }, end: { line: 1, col: 1, offset: 0 } };
     const k4 = cloneRatchetKey(
-      makeDiagnostic('W515', 'src/a.ts', dummySpan, 'Duplicate AST skeleton (20 nodes, 4 occurrences): "f" in "src/a.ts:1" also in "src/a.ts:10".'),
+      makeDiagnostic(
+        'W515',
+        'src/a.ts',
+        dummySpan,
+        'Duplicate AST skeleton (20 nodes, 4 occurrences): "f" in "src/a.ts:1" also in "src/a.ts:10".',
+      ),
     );
     const k5 = cloneRatchetKey(
-      makeDiagnostic('W515', 'src/a.ts', dummySpan, 'Duplicate AST skeleton (20 nodes, 5 occurrences): "f" in "src/a.ts:1" also in "src/a.ts:10".'),
+      makeDiagnostic(
+        'W515',
+        'src/a.ts',
+        dummySpan,
+        'Duplicate AST skeleton (20 nodes, 5 occurrences): "f" in "src/a.ts:1" also in "src/a.ts:10".',
+      ),
     );
     expect(k4.startsWith('n=4|')).toBe(true);
     expect(k5.startsWith('n=5|')).toBe(true);
     expect(k4).not.toBe(k5);
 
     const kAnon2 = cloneRatchetKey(
-      makeDiagnostic('W515', 'src/a.ts', dummySpan, 'Duplicate AST skeleton (20 nodes): "<anonymous>" in "src/a.ts:1" matches "<anonymous>" in "src/a.ts:20".'),
+      makeDiagnostic(
+        'W515',
+        'src/a.ts',
+        dummySpan,
+        'Duplicate AST skeleton (20 nodes): "<anonymous>" in "src/a.ts:1" matches "<anonymous>" in "src/a.ts:20".',
+      ),
     );
     expect(kAnon2).toBe('src/a.ts::<anonymous>|src/a.ts::<anonymous>');
 
@@ -410,11 +412,7 @@ area poly
         'utf8',
       );
       // Python TYPE_CHECKING guard should NOT create an E516 cycle
-      writeFileSync(
-        join(dir, 'pkg/__init__.py'),
-        '',
-        'utf8',
-      );
+      writeFileSync(join(dir, 'pkg/__init__.py'), '', 'utf8');
       writeFileSync(
         join(dir, 'pkg/a.py'),
         'from typing import TYPE_CHECKING\nimport typing\nfrom pkg.b import b_fn\nif TYPE_CHECKING:\n    from pkg.c import c_fn\nif typing.TYPE_CHECKING:\n    from pkg.c import c_fn2\n',
@@ -437,17 +435,21 @@ area poly
       expect(runCanon(dir, ['check', '--ratchet-update', '--target', 'typescript']).status).toBe(2);
 
       // Missing export causes E501 -> --ratchet-update refuses (exit 2)
-      writeFileSync(join(dir, 'specs/broken.canon'), 'canon 0.8\narea broken\n  binds fn nope() -> Int for typescript = "../src/missing.ts"::nope\n', 'utf8');
+      writeFileSync(
+        join(dir, 'specs/broken.canon'),
+        'canon 0.8\narea broken\n  binds fn nope() -> Int for typescript = "../src/missing.ts"::nope\n',
+        'utf8',
+      );
       expect(runCanon(dir, ['check', '--ratchet-update']).status).toBe(2);
       rmSync(join(dir, 'specs/broken.canon'));
 
       const checkRes = runCanon(dir, ['check', '--json']);
       expect(checkRes.status).toBe(0);
       const diags = JSON.parse(checkRes.stdout) as { code: string; file: string; message: string }[];
-      expect(diags.some((d) => d.code === 'E516')).toBe(false);
-      expect(diags.some((d) => d.code === 'W514' && d.file.endsWith('adapters/limits.py'))).toBe(true);
-      expect(diags.some((d) => d.code === 'W514' && d.file.endsWith('adapters/payments.memory.ts'))).toBe(true);
-      expect(diags.some((d) => d.code === 'W515' && d.file.endsWith('src/many.ts'))).toBe(true);
+      expect(diags.some(d => d.code === 'E516')).toBe(false);
+      expect(diags.some(d => d.code === 'W514' && d.file.endsWith('adapters/limits.py'))).toBe(true);
+      expect(diags.some(d => d.code === 'W514' && d.file.endsWith('adapters/payments.memory.ts'))).toBe(true);
+      expect(diags.some(d => d.code === 'W515' && d.file.endsWith('src/many.ts'))).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -486,7 +488,10 @@ area poly
     expect(dotLockDeny.code).toBe('TASK_LOCKED');
 
     const taskUnlockRatchetAllow = evaluatePreToolHook(
-      JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'bun run canon check --ratchet-update --ratchet-file ./meta/budget.json' } }),
+      JSON.stringify({
+        tool_name: 'Bash',
+        tool_input: { command: 'bun run canon check --ratchet-update --ratchet-file ./meta/budget.json' },
+      }),
       { ...dotRatchetOpts, taskUnlocked: true, specUnlocked: true },
     );
     expect(taskUnlockRatchetAllow.allow).toBe(true);
@@ -499,11 +504,7 @@ area poly
       span,
       'Duplicate AST skeleton (20 nodes): "f1" in "src/a.ts:1" matches "f2" in "src/b.ts:1".',
     );
-    const res = applyHygieneRatchet([shrunkDiag], {
-      version: 1,
-      line_budgets: {},
-      clones: ['n=3|src/a.ts::f1|src/b.ts::f2|src/c.ts::f3'],
-    });
+    const res = applyHygieneRatchet([shrunkDiag], { version: 1, line_budgets: {}, clones: ['n=3|src/a.ts::f1|src/b.ts::f2|src/c.ts::f3'] });
     expect(res.regressions).toBe(0);
     expect(res.improvements).toBe(1);
     expect(res.diagnostics[0]?.severity).toBe('warning');
@@ -537,7 +538,7 @@ min_canon_clone_nodes = 8
         join(dir, 'specs/clones.canon'),
         `canon 0.8
 area clones
-${['a', 'b', 'c', 'd', 'e'].map((n) => ruleDecl(`calc_${n}`)).join('\n')}
+${['a', 'b', 'c', 'd', 'e'].map(n => ruleDecl(`calc_${n}`)).join('\n')}
 `,
         'utf8',
       );
@@ -567,9 +568,9 @@ ${['a', 'b', 'c', 'd', 'e'].map((n) => ruleDecl(`calc_${n}`)).join('\n')}
       const upd = runCanon(dir, ['check', '--ratchet-update', '--ratchet-file', '.canon/hygiene-ratchet.json']);
       expect(upd.status).toBe(0);
       const baseline = JSON.parse(readFileSync(join(dir, '.canon/hygiene-ratchet.json'), 'utf8')) as { clones: string[] };
-      const fiveCopyKeys = baseline.clones.filter((c) => c.startsWith('n=5|'));
+      const fiveCopyKeys = baseline.clones.filter(c => c.startsWith('n=5|'));
       expect(fiveCopyKeys.length).toBe(3);
-      expect(fiveCopyKeys.every((c) => c.split('|').length === 6)).toBe(true);
+      expect(fiveCopyKeys.every(c => c.split('|').length === 6)).toBe(true);
 
       // Delete the first copy of each group -> 4 copies per surface; --ratchet must not falsely regress.
       rmSync(join(dir, 'src/clone_1.ts'));
@@ -578,19 +579,19 @@ ${['a', 'b', 'c', 'd', 'e'].map((n) => ruleDecl(`calc_${n}`)).join('\n')}
         join(dir, 'specs/clones.canon'),
         `canon 0.8
 area clones
-${['b', 'c', 'd', 'e'].map((n) => ruleDecl(`calc_${n}`)).join('\n')}
+${['b', 'c', 'd', 'e'].map(n => ruleDecl(`calc_${n}`)).join('\n')}
 `,
         'utf8',
       );
       const shrunk = runCanon(dir, ['check', '--ratchet', '--json', '--ratchet-file', '.canon/hygiene-ratchet.json']);
       expect(shrunk.status).toBe(0);
       const shrunkDiags = JSON.parse(shrunk.stdout) as { code: string; severity: string; file: string }[];
-      const w515 = shrunkDiags.filter((d) => d.code === 'W515');
+      const w515 = shrunkDiags.filter(d => d.code === 'W515');
       expect(w515.length).toBe(3);
-      expect(w515.every((d) => d.severity === 'warning')).toBe(true);
-      expect(w515.some((d) => d.file.endsWith('.ts'))).toBe(true);
-      expect(w515.some((d) => d.file.endsWith('.py'))).toBe(true);
-      expect(w515.some((d) => d.file.endsWith('.canon'))).toBe(true);
+      expect(w515.every(d => d.severity === 'warning')).toBe(true);
+      expect(w515.some(d => d.file.endsWith('.ts'))).toBe(true);
+      expect(w515.some(d => d.file.endsWith('.py'))).toBe(true);
+      expect(w515.some(d => d.file.endsWith('.canon'))).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -600,79 +601,56 @@ ${['b', 'c', 'd', 'e'].map((n) => ruleDecl(`calc_${n}`)).join('\n')}
     const dir = mkdtempSync(join(tmpdir(), 'canon-hook-ask-'));
     try {
       mkdirSync(join(dir, 'specs'), { recursive: true });
-      writeFileSync(
-        join(dir, 'canon.toml'),
-        '[project]\nspecs_dir = "specs"\n\n[hook]\nspec_lock_mode = "ask"\n',
-        'utf8',
-      );
+      writeFileSync(join(dir, 'canon.toml'), '[project]\nspecs_dir = "specs"\n\n[hook]\nspec_lock_mode = "ask"\n', 'utf8');
       writeFileSync(join(dir, 'specs/a.canon'), 'canon 0.8\narea a\n', 'utf8');
 
       // 1. Antigravity payload editing protected spec/manifest -> force_ask (exit 0)
-      const agyAsk = spawnSync(
-        process.execPath,
-        [BIN, 'hook', 'pre-tool', '--format', 'antigravity'],
-        {
+      const agyAsk = spawnSync(process.execPath, [BIN, 'hook', 'pre-tool', '--format', 'antigravity'], {
+        cwd: dir,
+        input: JSON.stringify({
+          hookEventName: 'PreToolUse',
           cwd: dir,
-          input: JSON.stringify({
-            hookEventName: 'PreToolUse',
-            cwd: dir,
-            toolCall: { name: 'write_file', args: { Path: join(dir, 'specs/a.canon'), Content: 'x' } },
-          }),
-          encoding: 'utf8',
-        },
-      );
+          toolCall: { name: 'write_file', args: { Path: join(dir, 'specs/a.canon'), Content: 'x' } },
+        }),
+        encoding: 'utf8',
+      });
       expect(agyAsk.status).toBe(0);
       expect(JSON.parse(agyAsk.stdout).decision).toBe('force_ask');
 
       // 2. Claude Code payload editing canon.toml -> hookSpecificOutput.permissionDecision = "ask" (exit 0)
-      const claudeAsk = spawnSync(
-        process.execPath,
-        [BIN, 'hook', 'pre-tool', '--format', 'claude'],
-        {
-          cwd: dir,
-          input: JSON.stringify({
-            tool_name: 'Edit',
-            tool_input: { file_path: join(dir, 'canon.toml'), old_string: 'a', new_string: 'b' },
-          }),
-          encoding: 'utf8',
-        },
-      );
+      const claudeAsk = spawnSync(process.execPath, [BIN, 'hook', 'pre-tool', '--format', 'claude'], {
+        cwd: dir,
+        input: JSON.stringify({ tool_name: 'Edit', tool_input: { file_path: join(dir, 'canon.toml'), old_string: 'a', new_string: 'b' } }),
+        encoding: 'utf8',
+      });
       expect(claudeAsk.status).toBe(0);
       expect(JSON.parse(claudeAsk.stdout).hookSpecificOutput?.permissionDecision).toBe('ask');
 
       // 3. git --no-verify & malformed JSON still hard-deny even when spec_lock_mode = "ask"
-      const agyNoVerify = spawnSync(
-        process.execPath,
-        [BIN, 'hook', 'pre-tool', '--format', 'antigravity'],
-        {
+      const agyNoVerify = spawnSync(process.execPath, [BIN, 'hook', 'pre-tool', '--format', 'antigravity'], {
+        cwd: dir,
+        input: JSON.stringify({
+          hookEventName: 'PreToolUse',
           cwd: dir,
-          input: JSON.stringify({
-            hookEventName: 'PreToolUse',
-            cwd: dir,
-            toolCall: { name: 'run_command', args: { CommandLine: 'git commit --no-verify -m x' } },
-          }),
-          encoding: 'utf8',
-        },
-      );
+          toolCall: { name: 'run_command', args: { CommandLine: 'git commit --no-verify -m x' } },
+        }),
+        encoding: 'utf8',
+      });
       expect(agyNoVerify.status).toBe(0);
       expect(JSON.parse(agyNoVerify.stdout).decision).toBe('deny');
 
-      const claudeNoVerify = spawnSync(
-        process.execPath,
-        [BIN, 'hook', 'pre-tool', '--format', 'claude'],
-        {
-          cwd: dir,
-          input: JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'git commit --no-verify -m x' } }),
-          encoding: 'utf8',
-        },
-      );
+      const claudeNoVerify = spawnSync(process.execPath, [BIN, 'hook', 'pre-tool', '--format', 'claude'], {
+        cwd: dir,
+        input: JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'git commit --no-verify -m x' } }),
+        encoding: 'utf8',
+      });
       expect(claudeNoVerify.status).toBe(2);
 
-      const agyBadJson = spawnSync(
-        process.execPath,
-        [BIN, 'hook', 'pre-tool', '--format', 'antigravity'],
-        { cwd: dir, input: '{not json', encoding: 'utf8' },
-      );
+      const agyBadJson = spawnSync(process.execPath, [BIN, 'hook', 'pre-tool', '--format', 'antigravity'], {
+        cwd: dir,
+        input: '{not json',
+        encoding: 'utf8',
+      });
       expect(agyBadJson.status).toBe(0);
       expect(JSON.parse(agyBadJson.stdout).decision).toBe('deny');
 
@@ -701,14 +679,8 @@ ${['b', 'c', 'd', 'e'].map((n) => ruleDecl(`calc_${n}`)).join('\n')}
   });
 
   test('v0.8.7 audit regressions: near-clone ratchet keys, .mjs/.cjs/.jsx adapter aliases, Windows path normalization, and fail-closed cmd-hook I/O', async () => {
-    const {
-      checkProgram,
-      parse,
-      DEFAULT_CANON_CONFIG,
-      analyzeCanonSpecHygiene,
-      collectBoundAdapterCandidatePaths,
-      cloneRatchetKey,
-    } = await import('../src/core/index.ts');
+    const { checkProgram, parse, DEFAULT_CANON_CONFIG, analyzeCanonSpecHygiene, collectBoundAdapterCandidatePaths, cloneRatchetKey } =
+      await import('../src/core/index.ts');
     const { analyzeTsHygiene } = await import('../src/targets/ts/index.ts');
     const { analyzePythonHygiene } = await import('../src/targets/python/analyzer.ts');
 
@@ -744,16 +716,10 @@ rule near_b(x: Int, y: Int) -> Int by priority because "Branch B." {
     // Near-clone W515 carries attachCloneMembers across .canon, TS (even with backslash file.path), and Python
     const cfg = {
       ...DEFAULT_CANON_CONFIG,
-      hygiene: {
-        ...DEFAULT_CANON_CONFIG.hygiene,
-        min_clone_nodes: 8,
-        min_canon_clone_nodes: 8,
-        near_clone_pct: 75,
-        test_patterns: [],
-      },
+      hygiene: { ...DEFAULT_CANON_CONFIG.hygiene, min_clone_nodes: 8, min_canon_clone_nodes: 8, near_clone_pct: 75, test_patterns: [] },
     };
     const specDiags = analyzeCanonSpecHygiene(program, cfg, new Map([['specs/near_mod.canon', specSrc]]));
-    const canonNear = specDiags.filter((d) => d.code === 'W515');
+    const canonNear = specDiags.filter(d => d.code === 'W515');
     expect(canonNear.length).toBeGreaterThanOrEqual(1);
     expect(cloneRatchetKey(canonNear[0]!)).toBe('n=2|specs/near_mod.canon::near_mod::near_a|specs/near_mod.canon::near_mod::near_b');
 
@@ -769,15 +735,12 @@ rule near_b(x: Int, y: Int) -> Int by priority because "Branch B." {
         { path: 'src\\a.ts', content: tsNearA },
         { path: 'src\\b.ts', content: tsNearB },
       ],
-    }).filter((d) => d.code === 'W515');
+    }).filter(d => d.code === 'W515');
     expect(tsNearDiags.length).toBe(1);
     expect(cloneRatchetKey(tsNearDiags[0]!)).toBe('n=2|src/a.ts::nearOne|src/b.ts::nearTwo');
 
     // allowlist with POSIX slash matches backslash file.path after normalization
-    const cfgAllow = {
-      ...cfg,
-      hygiene: { ...cfg.hygiene, clone_allowlist: ['src/ea.ts::dupOne|src/eb.ts::dupTwo'] },
-    };
+    const cfgAllow = { ...cfg, hygiene: { ...cfg.hygiene, clone_allowlist: ['src/ea.ts::dupOne|src/eb.ts::dupTwo'] } };
     const tsAllowDiags = analyzeTsHygiene({
       program,
       config: cfgAllow,
@@ -786,7 +749,7 @@ rule near_b(x: Int, y: Int) -> Int by priority because "Branch B." {
         { path: 'src\\ea.ts', content: tsExactA },
         { path: 'src\\eb.ts', content: tsExactB },
       ],
-    }).filter((d) => d.code === 'W515');
+    }).filter(d => d.code === 'W515');
     expect(tsAllowDiags.length).toBe(0);
 
     const pyNearA = `def near_py_a(x, y):\n    total = x + y\n    scaled = total * 2\n    if total > 10:\n        return scaled - 1\n    if x > 0:\n        return x + 1\n    return y + 1\n`;
@@ -799,7 +762,7 @@ rule near_b(x: Int, y: Int) -> Int by priority because "Branch B." {
         { path: 'pkg/pa.py', content: pyNearA },
         { path: 'pkg/pb.py', content: pyNearB },
       ],
-    }).filter((d) => d.code === 'W515');
+    }).filter(d => d.code === 'W515');
     expect(pyNearDiags.length).toBe(1);
     expect(cloneRatchetKey(pyNearDiags[0]!)).toBe('n=2|pkg/pa.py::near_py_a|pkg/pb.py::near_py_b');
 

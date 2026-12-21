@@ -26,7 +26,8 @@ function getAstToIrExprMap(area: AreaEnv, irArea: IrArea): WeakMap<Expr, IrExpr>
           if (irSk !== undefined) map.set(decl.body.skips[i]!.condition, irSk.condition);
         }
         for (let i = 0; i < decl.body.whens.length; i++) {
-          const wh = decl.body.whens[i]!, br = irRule.body.branches[i];
+          const wh = decl.body.whens[i]!,
+            br = irRule.body.branches[i];
           if (br !== undefined) {
             if (br.condition !== undefined) map.set(wh.condition, br.condition);
             if (wh.outcome.kind === 'expr' && br.outcome.kind === 'expr') map.set(wh.outcome.expr, br.outcome.expr);
@@ -42,7 +43,8 @@ function getAstToIrExprMap(area: AreaEnv, irArea: IrArea): WeakMap<Expr, IrExpr>
         if (irSk !== undefined) map.set(decl.skips[i]!.condition, irSk.condition);
       }
       for (let i = 0; i < decl.rows.length; i++) {
-        const row = decl.rows[i]!, br = irRule.body.branches[i];
+        const row = decl.rows[i]!,
+          br = irRule.body.branches[i];
         if (br !== undefined && row.outcome.kind === 'expr' && br.outcome.kind === 'expr') {
           map.set(row.outcome.expr, br.outcome.expr);
         }
@@ -73,7 +75,12 @@ export function resolveIrExprForPureEval(
   const sig =
     vars.size === 0 && selfType === undefined && expectedHint === undefined
       ? ''
-      : `${selfType !== undefined ? formatSemType(selfType) : ''}|${expectedHint !== undefined ? formatSemType(expectedHint) : ''}|${[...vars.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).map(([k, t]) => `${k}:${formatSemType(t)}`).join(',')}`;
+      : `${selfType !== undefined ? formatSemType(selfType) : ''}|${expectedHint !== undefined ? formatSemType(expectedHint) : ''}|${[
+          ...vars.entries(),
+        ]
+          .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+          .map(([k, t]) => `${k}:${formatSemType(t)}`)
+          .join(',')}`;
 
   let areaCache = pureFallbackCache.get(area);
   if (areaCache === undefined) {
@@ -88,11 +95,7 @@ export function resolveIrExprForPureEval(
   const cached = sigMap.get(sig);
   if (cached !== undefined) return cached;
 
-  const lowered = lowerExpr(
-    expr,
-    { area, program, vars, ...(selfType !== undefined ? { selfType } : {}) },
-    expectedHint,
-  );
+  const lowered = lowerExpr(expr, { area, program, vars, ...(selfType !== undefined ? { selfType } : {}) }, expectedHint);
   sigMap.set(sig, lowered);
   return lowered;
 }

@@ -43,7 +43,7 @@ export function formatAreaReaderCtxParam(ownerAreaName: string, baseCtx: Compile
   if (ownerAreaName === baseCtx.area.areaName) return 'ctx: EvalCtx';
   const ownerArea = baseCtx.program.areas.get(ownerAreaName);
   const needed = [ownerAreaName, ...(ownerArea ? [...ownerArea.transitiveReadsAreas] : [])];
-  const pickKeys = needed.map((a) => JSON.stringify(a)).join(' | ');
+  const pickKeys = needed.map(a => JSON.stringify(a)).join(' | ');
   return `ctx: { readonly state: { readonly imported: Pick<ImportedStates, ${pickKeys}> }; readonly tentative?: Readonly<Record<string, ReadonlyMap<EntityHandle, unknown>>>; readonly tentativeArea?: string }`;
 }
 
@@ -70,8 +70,7 @@ export function cloneCompileCtx(
     nextCtxVar: overrides !== undefined && 'nextCtxVar' in overrides ? overrides.nextCtxVar : ctx.nextCtxVar,
     memVar: overrides?.memVar ?? ctx.memVar,
     readEntityFn: overrides !== undefined && 'readEntityFn' in overrides ? overrides.readEntityFn : ctx.readEntityFn,
-    readerCallCtxExpr:
-      overrides !== undefined && 'readerCallCtxExpr' in overrides ? overrides.readerCallCtxExpr : ctx.readerCallCtxExpr,
+    readerCallCtxExpr: overrides !== undefined && 'readerCallCtxExpr' in overrides ? overrides.readerCallCtxExpr : ctx.readerCallCtxExpr,
     selfType: overrides !== undefined && 'selfType' in overrides ? overrides.selfType : ctx.selfType,
     temporalSlots: ctx.temporalSlots,
     tsNameByKey: ctx.tsNameByKey,
@@ -93,10 +92,8 @@ export function collectReferencedIdents(code: string): Set<string> {
   let i = 0;
   let inTemplateText = false;
 
-  const isIdentStart = (c: number): boolean =>
-    (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 36;
-  const isIdentPart = (c: number): boolean =>
-    isIdentStart(c) || (c >= 48 && c <= 57);
+  const isIdentStart = (c: number): boolean => (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 36;
+  const isIdentPart = (c: number): boolean => isIdentStart(c) || (c >= 48 && c <= 57);
 
   while (i < n) {
     if (inTemplateText) {
@@ -215,7 +212,9 @@ export function compareFnExprForType(t: SemType, ctx: CompileContext, depth = 0)
   if (u.kind === 'atom' || u.kind === 'entity') return 'compareHandles';
   if (u.kind === 'tuple') {
     const tsName = resolveTypeNameTS(u, ctx);
-    const steps = u.elems.map((et, i) => `{ const c = (${compareFnExprForType(et, ctx, depth + 1)})(x[${i}], y[${i}]); if (c !== 0) return c; }`);
+    const steps = u.elems.map(
+      (et, i) => `{ const c = (${compareFnExprForType(et, ctx, depth + 1)})(x[${i}], y[${i}]); if (c !== 0) return c; }`,
+    );
     return `((x: ${tsName}, y: ${tsName}): number => { ${steps.join(' ')} return 0; })`;
   }
   if (u.kind === 'record') {

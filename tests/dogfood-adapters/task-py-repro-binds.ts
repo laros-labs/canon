@@ -41,12 +41,8 @@ example "adds two"
       const isE707 = c === 'adapter_repro_e707';
       return withTempWorkspace(
         `py-${c}`,
-        {
-          'canon.toml': PY_TOML,
-          'specs/counter.canon': spec,
-          'src/counter/adapter.py': makeAdapter(!isE707),
-        },
-        (dir) => {
+        { 'canon.toml': PY_TOML, 'specs/counter.canon': spec, 'src/counter/adapter.py': makeAdapter(!isE707) },
+        dir => {
           initGitRepo(dir);
           mkdirSync(join(dir, '.canon'), { recursive: true });
           writeFileSync(
@@ -63,10 +59,10 @@ task bugfix "Fix increment amount" {
           );
           if (isE707) {
             const res = runPyVerify(dir);
-            return res.status === 1 && parsePyReproDiags(res.stdout).some((d) => d.code === 'E707');
+            return res.status === 1 && parsePyReproDiags(res.stdout).some(d => d.code === 'E707');
           }
           const headFail = runPyVerify(dir);
-          if (headFail.status !== 1 || !parsePyReproDiags(headFail.stdout).some((d) => d.code === 'E708')) return false;
+          if (headFail.status !== 1 || !parsePyReproDiags(headFail.stdout).some(d => d.code === 'E708')) return false;
           writeFileSync(join(dir, 'src/counter/adapter.py'), makeAdapter(false), 'utf8');
           const pass = runPyVerify(dir);
           return pass.status === 0 && parsePyReproDiags(pass.stdout).length === 0;
@@ -89,12 +85,8 @@ example "clamps negative"
 `;
       return withTempWorkspace(
         'py-binds-fn-repro',
-        {
-          'canon.toml': PY_TOML,
-          'specs/math_ext.canon': baseSpec,
-          'src/math_ext/fns.py': 'def clamp_pos(n):\n    return n\n',
-        },
-        (dir) => {
+        { 'canon.toml': PY_TOML, 'specs/math_ext.canon': baseSpec, 'src/math_ext/fns.py': 'def clamp_pos(n):\n    return n\n' },
+        dir => {
           initGitRepo(dir);
           mkdirSync(join(dir, '.canon'), { recursive: true });
           writeFileSync(join(dir, 'specs/math_ext.canon'), `${baseSpec}${headExample}`, 'utf8');
@@ -114,7 +106,7 @@ task bugfix "Clamp negative ints" {
             'utf8',
           );
           const headFail = runPyVerify(dir);
-          if (headFail.status !== 1 || !parsePyReproDiags(headFail.stdout).some((d) => d.code === 'E708')) return false;
+          if (headFail.status !== 1 || !parsePyReproDiags(headFail.stdout).some(d => d.code === 'E708')) return false;
           writeFileSync(join(dir, 'src/math_ext/fns.py'), 'def clamp_pos(n):\n    return n if n > 0 else 0\n', 'utf8');
           const pass = runPyVerify(dir);
           return pass.status === 0 && parsePyReproDiags(pass.stdout).length === 0;
@@ -143,12 +135,8 @@ example "accepts single quote"
 `;
       return withTempWorkspace(
         'py-binds-schema-repro',
-        {
-          'canon.toml': PY_TOML,
-          'specs/filing.canon': baseSpec,
-          'src/filing/schema.py': makeSchema(2),
-        },
-        (dir) => {
+        { 'canon.toml': PY_TOML, 'specs/filing.canon': baseSpec, 'src/filing/schema.py': makeSchema(2) },
+        dir => {
           initGitRepo(dir);
           mkdirSync(join(dir, '.canon'), { recursive: true });
           writeFileSync(join(dir, 'specs/filing.canon'), `${baseSpec}${headExample}`, 'utf8');
@@ -168,7 +156,7 @@ task bugfix "Accept single-quote statement" {
             'utf8',
           );
           const headFail = runPyVerify(dir);
-          if (headFail.status !== 1 || !parsePyReproDiags(headFail.stdout).some((d) => d.code === 'E708')) return false;
+          if (headFail.status !== 1 || !parsePyReproDiags(headFail.stdout).some(d => d.code === 'E708')) return false;
           writeFileSync(join(dir, 'src/filing/schema.py'), makeSchema(1), 'utf8');
           const pass = runPyVerify(dir);
           return pass.status === 0 && parsePyReproDiags(pass.stdout).length === 0;
@@ -204,7 +192,7 @@ example "normalizes and validates quote"
           'src/filing/fns.py': 'def make_quote(raw):\n    return raw\n',
           'src/filing/schema.py': makeSchema(true),
         },
-        (dir) => {
+        dir => {
           initGitRepo(dir);
           mkdirSync(join(dir, '.canon'), { recursive: true });
           writeFileSync(join(dir, 'specs/filing.canon'), `${baseSpec}${headExample}`, 'utf8');
@@ -225,7 +213,7 @@ task bugfix "Trim quotes and accept valid statement" {
           );
           writeFileSync(join(dir, 'src/filing/fns.py'), 'def make_quote(raw):\n    return raw.strip()\n', 'utf8');
           const partialFail = runPyVerify(dir);
-          if (partialFail.status !== 1 || !parsePyReproDiags(partialFail.stdout).some((d) => d.code === 'E708')) return false;
+          if (partialFail.status !== 1 || !parsePyReproDiags(partialFail.stdout).some(d => d.code === 'E708')) return false;
           writeFileSync(join(dir, 'src/filing/schema.py'), makeSchema(false), 'utf8');
           const fullPass = runPyVerify(dir);
           return fullPass.status === 0 && parsePyReproDiags(fullPass.stdout).length === 0;

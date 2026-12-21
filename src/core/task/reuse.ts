@@ -17,7 +17,7 @@ import type { TaskContractFile } from './types.ts';
 
 /** Collects named domain `SemType` keys (`area::name`) and simple names from `t`. */
 export function collectDomainTypeKeys(t: SemType, keys: Set<string>, names: Set<string>): void {
-  forEachSemType(t, (n) => {
+  forEachSemType(t, n => {
     switch (n.kind) {
       case 'enum':
       case 'subset':
@@ -44,7 +44,7 @@ export function collectDomainTypeKeys(t: SemType, keys: Set<string>, names: Set<
 
 /** Returns `true` when `t` transitively mentions any `area::name` in `keys`. */
 export function typeMentionsAnyDomainKey(t: SemType, keys: ReadonlySet<string>): boolean {
-  return someSemType(t, (n) => {
+  return someSemType(t, n => {
     if (
       n.kind === 'enum' ||
       n.kind === 'subset' ||
@@ -65,12 +65,8 @@ export function typeMentionsAnyDomainKey(t: SemType, keys: ReadonlySet<string>):
 }
 
 /** Returns `true` when `depArea` can legally be imported (and optionally read) by any target area. */
-export function isAreaImportLegalForAny(
-  depArea: string,
-  targetAreas: readonly AreaEnv[],
-  isStateReader: boolean,
-): boolean {
-  return targetAreas.some((ta) => {
+export function isAreaImportLegalForAny(depArea: string, targetAreas: readonly AreaEnv[], isStateReader: boolean): boolean {
+  return targetAreas.some(ta => {
     if (ta.areaName === depArea) return true;
     const importOk = ta.importsOnly === null || ta.importsOnly.has(depArea);
     if (!importOk) return false;
@@ -84,9 +80,7 @@ export function collectTaskDomainTypes(
   program: ProgramEnv,
 ): { readonly keys: Set<string>; readonly names: Set<string>; readonly targetAreas: readonly AreaEnv[] } {
   const areaNames = new Set(collectTaskReferencedAreas(contract));
-  const targetAreas = [...areaNames]
-    .map((n) => program.areas.get(n))
-    .filter((a): a is AreaEnv => a !== undefined);
+  const targetAreas = [...areaNames].map(n => program.areas.get(n)).filter((a): a is AreaEnv => a !== undefined);
   const keys = new Set<string>();
   const names = new Set<string>();
 
@@ -110,10 +104,7 @@ export function collectTaskDomainTypes(
 }
 
 /** Collects all `area::symbol` targets genuinely called in modified/added Canon IR declarations. */
-export function collectProgramReuseCallsInChangedDecls(
-  diff: CanonDiffReport,
-  headProgram: ProgramEnv,
-): ReadonlySet<string> {
+export function collectProgramReuseCallsInChangedDecls(diff: CanonDiffReport, headProgram: ProgramEnv): ReadonlySet<string> {
   const called = new Set<string>();
   const changedByArea = new Map<string, Set<string>>();
   for (const s of diff.changed_symbols) {
@@ -133,14 +124,8 @@ export function collectProgramReuseCallsInChangedDecls(
       if (r.body.kind === 'expr') collectCalledTargetsFromIr(areaName, called, { exprs: [r.body.expr] });
       else {
         collectCalledTargetsFromIr(areaName, called, {
-          exprs: [
-            ...r.body.skips.map((s) => s.condition),
-            ...r.body.branches.flatMap((b) => (b.condition !== undefined ? [b.condition] : [])),
-          ],
-          outcomes: [
-            ...r.body.branches.map((b) => b.outcome),
-            ...(r.body.otherwise !== undefined ? [r.body.otherwise] : []),
-          ],
+          exprs: [...r.body.skips.map(s => s.condition), ...r.body.branches.flatMap(b => (b.condition !== undefined ? [b.condition] : []))],
+          outcomes: [...r.body.branches.map(b => b.outcome), ...(r.body.otherwise !== undefined ? [r.body.otherwise] : [])],
         });
       }
     }
@@ -164,9 +149,7 @@ export function collectProgramReuseCallsInChangedDecls(
     }
     for (const law of ir.laws) {
       if (names.has(law.name)) {
-        collectCalledTargetsFromIr(areaName, called, {
-          exprs: [law.body, ...(law.where !== undefined ? [law.where] : [])],
-        });
+        collectCalledTargetsFromIr(areaName, called, { exprs: [law.body, ...(law.where !== undefined ? [law.where] : [])] });
       }
     }
   }
@@ -203,20 +186,14 @@ export function verifyMustReuseCalls(
 }
 
 /** Detects newly added `rule`/`check`/`grid`/`action`/`query` declarations reimplementing existing import-legal symbols (`E709`). */
-export function checkIrReimplementation(
-  diff: CanonDiffReport,
-  baseProgram: ProgramEnv,
-  headProgram: ProgramEnv,
-): readonly Diagnostic[] {
+export function checkIrReimplementation(diff: CanonDiffReport, baseProgram: ProgramEnv, headProgram: ProgramEnv): readonly Diagnostic[] {
   const addedRuleKeys = new Set(
     diff.changed_symbols
-      .filter((s) => s.change === 'added' && (s.kind === 'rule' || s.kind === 'check' || s.kind === 'grid'))
-      .map((s) => `${s.area}::${s.name}`),
+      .filter(s => s.change === 'added' && (s.kind === 'rule' || s.kind === 'check' || s.kind === 'grid'))
+      .map(s => `${s.area}::${s.name}`),
   );
   const addedAqKeys = new Set(
-    diff.changed_symbols
-      .filter((s) => s.change === 'added' && (s.kind === 'action' || s.kind === 'query'))
-      .map((s) => `${s.area}::${s.name}`),
+    diff.changed_symbols.filter(s => s.change === 'added' && (s.kind === 'action' || s.kind === 'query')).map(s => `${s.area}::${s.name}`),
   );
   if (addedRuleKeys.size === 0 && addedAqKeys.size === 0) return [];
 
@@ -263,10 +240,7 @@ export function checkIrReimplementation(
 
         const alphaMatch = newAlpha.nodes >= 4 && newAlpha.key === ex.alpha.key;
         const nearMatch =
-          !alphaMatch &&
-          newAlpha.tokens.length >= 12 &&
-          ex.alpha.tokens.length >= 12 &&
-          multisetJaccard(newShingles, ex.shingles) >= 0.85;
+          !alphaMatch && newAlpha.tokens.length >= 12 && ex.alpha.tokens.length >= 12 && multisetJaccard(newShingles, ex.shingles) >= 0.85;
         const finiteMatch =
           !alphaMatch &&
           !nearMatch &&
@@ -274,10 +248,15 @@ export function checkIrReimplementation(
 
         if (alphaMatch || nearMatch || finiteMatch) {
           const reason = alphaMatch ? 'equivalent IR' : nearMatch ? 'near-duplicate IR' : 'identical finite truth table';
-          diags.push(makeDiagnostic('E709', fileForSpan(headArea, newRule.span), newRule.span, `${newRule.sourceKind} "${symKey}" reimplements existing "${ex.key}" (${reason}).`, {
-            area: areaName,
-            hint: `Reuse existing symbol via "use ${ex.key}" instead of reimplementing.`,
-          }));
+          diags.push(
+            makeDiagnostic(
+              'E709',
+              fileForSpan(headArea, newRule.span),
+              newRule.span,
+              `${newRule.sourceKind} "${symKey}" reimplements existing "${ex.key}" (${reason}).`,
+              { area: areaName, hint: `Reuse existing symbol via "use ${ex.key}" instead of reimplementing.` },
+            ),
+          );
           break;
         }
       }
@@ -316,7 +295,7 @@ export function checkIrReimplementation(
       if (headArea === undefined) continue;
       const irArea = getOrLowerArea(headArea, headProgram);
       const q = irArea.queriesByName.get(name);
-      const act = q === undefined ? irArea.actions.find((a) => a.name === name) : undefined;
+      const act = q === undefined ? irArea.actions.find(a => a.name === name) : undefined;
       const decl = q ?? act;
       const kind: 'action' | 'query' | null = q !== undefined ? 'query' : act !== undefined ? 'action' : null;
       if (decl === undefined || kind === null) continue;
@@ -330,12 +309,17 @@ export function checkIrReimplementation(
         if (!typeEquals(unwrapType(decl.returnType), unwrapType(ex.decl.returnType))) continue;
         if (!decl.params.every((p, i) => typeEquals(unwrapType(p.type), unwrapType(ex.decl.params[i]!.type)))) continue;
         const alphaMatch = newAlpha.nodes >= 8 && newAlpha.key === ex.alpha.key;
-        const nearMatch =
-          !alphaMatch && newAlpha.nodes >= 12 && ex.alpha.nodes >= 12 && multisetJaccard(newShingles, ex.shingles) >= 0.85;
+        const nearMatch = !alphaMatch && newAlpha.nodes >= 12 && ex.alpha.nodes >= 12 && multisetJaccard(newShingles, ex.shingles) >= 0.85;
         if (alphaMatch || nearMatch) {
-          diags.push(makeDiagnostic('E709', fileForSpan(headArea, decl.span), decl.span, `${kind} "${symKey}" duplicates existing "${ex.key}" (${alphaMatch ? 'equivalent IR' : 'near-duplicate IR'}).`, {
-            area: areaName,
-          }));
+          diags.push(
+            makeDiagnostic(
+              'E709',
+              fileForSpan(headArea, decl.span),
+              decl.span,
+              `${kind} "${symKey}" duplicates existing "${ex.key}" (${alphaMatch ? 'equivalent IR' : 'near-duplicate IR'}).`,
+              { area: areaName },
+            ),
+          );
           break;
         }
       }

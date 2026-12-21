@@ -27,11 +27,7 @@ export function parseLawDecl(p: ParserCursor): LawDecl {
   else if (p.matchKw('any')) mode = 'any';
   else if (p.matchKw('reachable')) mode = 'reachable';
   else {
-    p.errorAt(
-      'E101',
-      modeTok.span,
-      `Expected law mode ("pure", "any", or "reachable"), got ${p.describeToken(modeTok)}.`,
-    );
+    p.errorAt('E101', modeTok.span, `Expected law mode ("pure", "any", or "reachable"), got ${p.describeToken(modeTok)}.`);
     p.advance();
   }
 
@@ -60,11 +56,7 @@ export function parseLawDecl(p: ParserCursor): LawDecl {
       steps = max !== undefined ? { min, max } : { min };
     } else {
       const tok = p.peek();
-      p.errorAt(
-        'E101',
-        tok.span,
-        `Expected "inductive" or "steps", got ${p.describeToken(tok)}.`,
-      );
+      p.errorAt('E101', tok.span, `Expected "inductive" or "steps", got ${p.describeToken(tok)}.`);
       p.advance();
     }
   }
@@ -127,9 +119,7 @@ export function parseLawDecl(p: ParserCursor): LawDecl {
     adapters,
     tagTargets,
     because: becauseRes.because,
-    ...(becauseRes.decisions !== undefined
-      ? { decisions: becauseRes.decisions, decisionsEnd: becauseRes.endPos }
-      : {}),
+    ...(becauseRes.decisions !== undefined ? { decisions: becauseRes.decisions, decisionsEnd: becauseRes.endPos } : {}),
     quantifiers,
     ...(where !== undefined ? { where } : {}),
     body,
@@ -143,11 +133,7 @@ function parseStepParam(p: ParserCursor): StepParam {
   if (p.matchPunct(':')) {
     type = parseTypeExpr(p);
   }
-  return {
-    name,
-    ...(type !== undefined ? { type } : {}),
-    span: makeSpan(name.span.start, (type ?? name).span.end),
-  };
+  return { name, ...(type !== undefined ? { type } : {}), span: makeSpan(name.span.start, (type ?? name).span.end) };
 }
 
 function parseQuantItem(p: ParserCursor): QuantItem {
@@ -159,10 +145,7 @@ function parseQuantItem(p: ParserCursor): QuantItem {
       action = p.expectIdent('snake', 'Action or query name');
     }
     if (p.matchPunct('(')) {
-      stepParams = p.parseDelimited(')', () => parseStepParam(p), {
-        trailingComma: false,
-        allowEmpty: true,
-      });
+      stepParams = p.parseDelimited(')', () => parseStepParam(p), { trailingComma: false, allowEmpty: true });
       p.expectPunct(')');
     }
     let resultVar: IdentNode | undefined;
@@ -195,12 +178,7 @@ function parseQuantItem(p: ParserCursor): QuantItem {
   } else {
     domain = { kind: 'type', type: parseTypeExpr(p) };
   }
-  return {
-    kind: 'vars',
-    names,
-    domain,
-    span: makeSpan(start, p.prev().span.end),
-  };
+  return { kind: 'vars', names, domain, span: makeSpan(start, p.prev().span.end) };
 }
 
 export function parseSweepDecl(p: ParserCursor): SweepDecl {
@@ -276,9 +254,7 @@ export function parseSweepDecl(p: ParserCursor): SweepDecl {
     name,
     target,
     because: becauseRes.because,
-    ...(becauseRes.decisions !== undefined
-      ? { decisions: becauseRes.decisions, decisionsEnd: becauseRes.endPos }
-      : {}),
+    ...(becauseRes.decisions !== undefined ? { decisions: becauseRes.decisions, decisionsEnd: becauseRes.endPos } : {}),
     seeds,
     axes,
     skips,

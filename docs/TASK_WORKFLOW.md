@@ -6,10 +6,10 @@ Use task contracts, forced rationale, and ~12ms pre-tool hooks to stop coding ag
 
 Coding agents take shortcuts when tests fail—writing tautological unit tests, weakening assertions, or duplicating helpers instead of reusing existing code. Canon closes each escape hatch in sequence:
 
-- **Forced rationale (`because`):** Under Canon's rationale policy, every decision grid, rule, and invariant must explain *why* it exists (or fail with `E217`). Draft specs with a fast model, then audit the `because` clauses with a human or frontier model to catch contradictions before implementation starts.
+- **Forced rationale (`because`):** Under Canon's rationale policy, every decision grid, rule, and invariant must explain _why_ it exists (or fail with `E217`). Draft specs with a fast model, then audit the `because` clauses with a human or frontier model to catch contradictions before implementation starts.
 - **Blind-to-code oracles:** Author the `.canon` spec and `SpecAdapter` against the public API boundary without reading implementation internals, so the oracle cannot mirror implementation bugs.
 - **Scoped task contracts (`.canon/task.canon`):** Lock the implementation agent to `allow_code: [owns(<area>)]`, keeping `specs/`, `canon.toml`, and adapters strictly read-only.
-- **~12ms pre-tool hook (`canon hook pre-tool`):** Intercepts `Edit`, `Write`, `MultiEdit`, and heredoc/shell write commands in Claude Code and Antigravity *before* disk mutation, with zero `npx` startup lag.
+- **~12ms pre-tool hook (`canon hook pre-tool`):** Intercepts `Edit`, `Write`, `MultiEdit`, and heredoc/shell write commands in Claude Code and Antigravity _before_ disk mutation, with zero `npx` startup lag.
 - **Anti-duplication catalog (`canon task context`):** Deterministically scans TypeScript and Python exports for callables matching the types in your task so subagents reuse existing helpers instead of inventing duplicates.
 - **Behavioral PR diffs (`canon diff`):** Reviews exact decision-table and contract changes per commit or PR so silent scope creep never slips through review.
 
@@ -27,13 +27,7 @@ Install the standalone native binary (`curl -fsSL https://github.com/laros-labs/
     "PreToolUse": [
       {
         "matcher": "edit_file|write_file|run_command",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "canon hook pre-tool --format antigravity",
-            "timeout": 5
-          }
-        ]
+        "hooks": [{ "type": "command", "command": "canon hook pre-tool --format antigravity", "timeout": 5 }]
       }
     ]
   }
@@ -47,17 +41,7 @@ When `--format antigravity` is passed or when stdin carries an Antigravity `PreT
 ```json
 {
   "hooks": {
-    "PreToolUse": [
-      {
-        "matcher": "Edit|Write|MultiEdit|Bash",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "canon hook pre-tool"
-          }
-        ]
-      }
-    ]
+    "PreToolUse": [{ "matcher": "Edit|Write|MultiEdit|Bash", "hooks": [{ "type": "command", "command": "canon hook pre-tool" }] }]
   }
 }
 ```
@@ -127,7 +111,7 @@ With an active contract, the hook checks proposed edits to protected specs again
 
 ## Blind-to-code adapter pattern
 
-Locking `specs/` stops an implementation agent from weakening the spec, but if the *same* agent writes a stateful `SpecAdapter`, it can still fudge `project()` to make a buggy implementation pass.
+Locking `specs/` stops an implementation agent from weakening the spec, but if the _same_ agent writes a stateful `SpecAdapter`, it can still fudge `project()` to make a buggy implementation pass.
 
 Close that loop by separating authoring roles:
 

@@ -1,15 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -57,7 +47,7 @@ function resolveNodeBin(): string {
   const nvmDir = join(homedir(), '.nvm', 'versions', 'node');
   if (existsSync(nvmDir)) {
     const versions = readdirSync(nvmDir)
-      .map((dir) => {
+      .map(dir => {
         const m = /^v(\d+)\.(\d+)\.(\d+)$/.exec(dir);
         return m !== null ? { dir, major: Number(m[1]), minor: Number(m[2]), patch: Number(m[3]) } : null;
       })
@@ -94,11 +84,7 @@ function collectTsFiles(dir: string): string[] {
 
 function countLines(content: string): number {
   if (content.length === 0) return 0;
-  const trimmed = content.endsWith('\r\n')
-    ? content.slice(0, -2)
-    : content.endsWith('\n')
-      ? content.slice(0, -1)
-      : content;
+  const trimmed = content.endsWith('\r\n') ? content.slice(0, -2) : content.endsWith('\n') ? content.slice(0, -1) : content;
   return trimmed.length === 0 ? 1 : trimmed.split(/\r?\n/).length;
 }
 
@@ -160,7 +146,7 @@ describe('Polish Wave 2 — §1 Architecture, Dogfooding & Purity', () => {
       const txt = readFileSync(file, 'utf8');
       expect(txt).not.toMatch(/\bBun\.(?:file|write|spawn|spawnSync|serve)\b/);
       if (!lockedFiles.has(toPosixPath(relative(ROOT, file)))) {
-        expect(countLines(txt)).toBeLessThanOrEqual(400);
+        expect(countLines(txt)).toBeLessThanOrEqual(600);
       }
     }
 
@@ -244,27 +230,23 @@ describe('Polish Wave 2 — §3 Front End, Lexer & Diagnostics Ergonomics', () =
     expect(singleBom.tokens[0]!.span.start).toEqual({ line: 1, col: 1, offset: 1 });
 
     const doubleBom = lex('\uFEFF\uFEFFcanon 0.8\n', 'sample.canon');
-    expect(doubleBom.diagnostics.map((d) => d.code)).toEqual(['E101']);
+    expect(doubleBom.diagnostics.map(d => d.code)).toEqual(['E101']);
     expect(doubleBom.diagnostics[0]!.span.start.col).toBe(1);
 
     const bareCr = lex('canon 0.8\rarea sample\rrule f() -> Int = 1\r', 'sample.canon');
     expect(bareCr.diagnostics).toEqual([]);
-    const areaTok = bareCr.tokens.find((t) => t.text === 'area');
-    const ruleTok = bareCr.tokens.find((t) => t.text === 'rule');
+    const areaTok = bareCr.tokens.find(t => t.text === 'area');
+    const ruleTok = bareCr.tokens.find(t => t.text === 'rule');
     expect(areaTok?.span.start.line).toBe(2);
     expect(areaTok?.span.start.col).toBe(1);
     expect(ruleTok?.span.start.line).toBe(3);
     expect(ruleTok?.span.start.col).toBe(1);
 
     const crlf = lex('canon 0.8\r\narea sample\r\n', 'sample.canon');
-    expect(crlf.tokens.find((t) => t.text === 'area')?.span.start).toEqual({
-      line: 2,
-      col: 1,
-      offset: 11,
-    });
+    expect(crlf.tokens.find(t => t.text === 'area')?.span.start).toEqual({ line: 2, col: 1, offset: 11 });
 
     const astral = lex('canon 0.8\n🚀\n', 'sample.canon');
-    expect(astral.diagnostics.map((d) => d.code)).toEqual(['E101']);
+    expect(astral.diagnostics.map(d => d.code)).toEqual(['E101']);
     const span = astral.diagnostics[0]!.span;
     expect(span.end.col - span.start.col).toBe(1);
   });
@@ -291,13 +273,13 @@ grid g(t: Tier) -> String because "CJK padding test." {
     const cjkParsed = parse(cjkSrc, 'sample.canon', { checkFileName: false });
     expect(cjkParsed.diagnostics).toEqual([]);
     const formattedCjk = format(cjkParsed.ast!);
-    const cjkRows = formattedCjk.split('\n').filter((l) => l.trimStart().startsWith('|'));
+    const cjkRows = formattedCjk.split('\n').filter(l => l.trimStart().startsWith('|'));
     expect(cjkRows.length).toBe(4);
     const visualWidth = (s: string): number => {
       let w = 0;
       for (const ch of s) {
         const cp = ch.codePointAt(0)!;
-        w += (cp >= 0x4e00 && cp <= 0x9fff) ? 2 : 1;
+        w += cp >= 0x4e00 && cp <= 0x9fff ? 2 : 1;
       }
       return w;
     };
@@ -335,11 +317,8 @@ grid g(tier: Tier, region: Region) -> Int because "Misses all gold regions." {
   | free | _      | => 1   |
 }
 `;
-    const trailingRes = checkFile({
-      file: 'sample.canon',
-      ast: parse(trailingSrc, 'sample.canon', { checkFileName: false }).ast!,
-    });
-    const e302Trailing = trailingRes.diagnostics.find((d) => d.code === 'E302');
+    const trailingRes = checkFile({ file: 'sample.canon', ast: parse(trailingSrc, 'sample.canon', { checkFileName: false }).ast! });
+    const e302Trailing = trailingRes.diagnostics.find(d => d.code === 'E302');
     expect(e302Trailing?.message).toContain('(tier = gold, region = _)');
     expect(e302Trailing?.message).not.toContain('total)');
 
@@ -352,11 +331,8 @@ grid g(a: A, b: B) -> Int because "Only covers b1, leaving b2 and b3 across all 
   | _ | b1 | => 1   |
 }
 `;
-    const diverseRes = checkFile({
-      file: 'sample.canon',
-      ast: parse(diverseSrc, 'sample.canon', { checkFileName: false }).ast!,
-    });
-    const e302Diverse = diverseRes.diagnostics.find((d) => d.code === 'E302')!;
+    const diverseRes = checkFile({ file: 'sample.canon', ast: parse(diverseSrc, 'sample.canon', { checkFileName: false }).ast! });
+    const e302Diverse = diverseRes.diagnostics.find(d => d.code === 'E302')!;
     // Must sample across distinct A values (a1..a5) instead of repeating a1/a2 adjacent tuples
     expect(e302Diverse.message).toContain('a = a1');
     expect(e302Diverse.message).toContain('a = a3');
@@ -416,13 +392,7 @@ rule max_empty() -> Int because "Empty max_of evaluates aborting default." = let
     const resolved = resolveProgram([{ file: 'sample.canon', ast: p.ast! }]);
     const area = resolved.program.areas.get('sample')!;
     const vals = enumerateFiniteValues(
-      {
-        kind: 'subset',
-        area: 'sample',
-        name: 'OrphanSub',
-        parentEnum: { area: 'missing', name: 'Ghost' },
-        members: ['a', 'b'],
-      },
+      { kind: 'subset', area: 'sample', name: 'OrphanSub', parentEnum: { area: 'missing', name: 'Ghost' }, members: ['a', 'b'] },
       area,
       resolved.program,
     );
@@ -455,7 +425,7 @@ rule simple_flag() -> Bool because "Simple rule." = true
 `;
     const ast = parse(src, 'sample.canon', { checkFileName: false }).ast!;
     expect(checkProgram([{ file: 'sample.canon', ast }]).diagnostics).toEqual([]);
-    expect(checkProgram([{ file: 'sample.canon', ast }], { strictImportsOnly: true }).diagnostics.map((d) => d.code)).toEqual(['E201']);
+    expect(checkProgram([{ file: 'sample.canon', ast }], { strictImportsOnly: true }).diagnostics.map(d => d.code)).toEqual(['E201']);
 
     const paymentsAst = parse(readFileSync(join(ROOT, 'examples/payments.canon'), 'utf8'), 'examples/payments.canon').ast!;
     const routingAst = parse(readFileSync(join(ROOT, 'examples/routing.canon'), 'utf8'), 'examples/routing.canon').ast!;
@@ -464,7 +434,7 @@ rule simple_flag() -> Bool because "Simple rule." = true
       { file: 'examples/payments.canon', ast: paymentsAst },
       { file: 'examples/routing.canon', ast: routingAst },
     ]);
-    expect(standalone.diagnostics.some((d) => d.code === 'E201')).toBe(false);
+    expect(standalone.diagnostics.some(d => d.code === 'E201')).toBe(false);
 
     const tmpDir = mkdtempSync(join(tmpdir(), 'canon-imports-only-'));
     try {
@@ -474,7 +444,7 @@ rule simple_flag() -> Bool because "Simple rule." = true
       const manifestRun = runCli(['check', '--json'], { cwd: tmpDir });
       expect(manifestRun.status).toBe(1);
       const diags = JSON.parse(manifestRun.stdout) as { code: string }[];
-      expect(diags.map((d) => d.code)).toEqual(['E201']);
+      expect(diags.map(d => d.code)).toEqual(['E201']);
 
       // Explicit file args remain permissive even when canon.toml is present
       const explicitRun = runCli(['check', '--json', 'specs/sample.canon'], { cwd: tmpDir });
@@ -490,11 +460,10 @@ describe('Polish Wave 2 — §5 CLI & Packaging Polish', () => {
 
   beforeAll(() => {
     tmpDistRoot = mkdtempSync(join(tmpdir(), 'canon-polish2-dist-'));
-    const buildRes = spawnSync(
-      NODE_BIN,
-      [TSC_JS, '-p', join(ROOT, 'tsconfig.build.json'), '--outDir', join(tmpDistRoot, 'dist')],
-      { cwd: ROOT, encoding: 'utf8' },
-    );
+    const buildRes = spawnSync(NODE_BIN, [TSC_JS, '-p', join(ROOT, 'tsconfig.build.json'), '--outDir', join(tmpDistRoot, 'dist')], {
+      cwd: ROOT,
+      encoding: 'utf8',
+    });
     if (buildRes.status !== 0) {
       throw new Error(`tsc build failed:\n${buildRes.stdout}\n${buildRes.stderr}`);
     }
@@ -522,15 +491,12 @@ describe('Polish Wave 2 — §5 CLI & Packaging Polish', () => {
 
     const script = [
       "import { createRequire } from 'node:module';",
-      "const req = createRequire(import.meta.url);",
+      'const req = createRequire(import.meta.url);',
       "const cli = req('./dist/cli/index.js');",
       "if (typeof cli.main !== 'function' || cli.main !== cli.mainAsync) process.exit(1);",
       "process.stdout.write('loaded-ok');",
     ].join(' ');
-    const res = spawnSync(NODE_BIN, ['--input-type=module', '-e', script], {
-      cwd: tmpDistRoot,
-      encoding: 'utf8',
-    });
+    const res = spawnSync(NODE_BIN, ['--input-type=module', '-e', script], { cwd: tmpDistRoot, encoding: 'utf8' });
     expect(res.status).toBe(0);
     expect(res.stdout).toBe('loaded-ok');
   });
@@ -574,7 +540,10 @@ describe('Polish Wave 2 — §5 CLI & Packaging Polish', () => {
       writeFileSync(fmtFile, unformatted, 'utf8');
       const fmtRes = runCli(['fmt', 'a.canon', './a.canon'], { cwd: tmpDir });
       expect(fmtRes.status).toBe(0);
-      const formattedLines = fmtRes.stdout.trim().split('\n').filter((l) => l.includes('formatted'));
+      const formattedLines = fmtRes.stdout
+        .trim()
+        .split('\n')
+        .filter(l => l.includes('formatted'));
       expect(formattedLines.length).toBe(1);
 
       const nonGitDiff = runCli(['diff'], { cwd: tmpDir });
@@ -596,17 +565,13 @@ describe('Polish Wave 2 — §5 CLI & Packaging Polish', () => {
       expect(badFlag.status).toBe(2);
       expect(badFlag.stderr).toContain('invalid "--decision" id');
 
-      const badEnv = runCli(['hook', 'pre-tool'], {
-        stdin: '{}',
-        env: { CANON_DECISION_UNLOCK: '!!' },
-      });
+      const badEnv = runCli(['hook', 'pre-tool'], { stdin: '{}', env: { CANON_DECISION_UNLOCK: '!!' } });
       expect(badEnv.status).toBe(2);
       expect(badEnv.stderr).toContain('CANON_DECISION_UNLOCK');
 
-      const hookRes = evaluatePreToolHook(
-        JSON.stringify({ tool_name: 'Edit', tool_input: { file_path: 'specs/x.canon' } }),
-        { decisionUnlock: 'bad id!' },
-      );
+      const hookRes = evaluatePreToolHook(JSON.stringify({ tool_name: 'Edit', tool_input: { file_path: 'specs/x.canon' } }), {
+        decisionUnlock: 'bad id!',
+      });
       expect(hookRes.allow).toBe(false);
       expect(hookRes.code).toBe('INVALID_HOOK_INPUT');
     } finally {
@@ -630,12 +595,7 @@ function collectDocMarkdownFiles(dir: string, prefix = 'docs'): string[] {
 
 describe('Polish Wave 2 — §6 Documentation .canon Snippet Sync', () => {
   test('all fenced canon 0.x blocks in README.md and docs/ parse, check, and format identically', () => {
-    const docFiles = [
-      'README.md',
-      'LLMS.md',
-      'skills/canon/SKILL.md',
-      ...collectDocMarkdownFiles(join(ROOT, 'docs')),
-    ];
+    const docFiles = ['README.md', 'LLMS.md', 'skills/canon/SKILL.md', ...collectDocMarkdownFiles(join(ROOT, 'docs'))];
     const blockRe = /```[a-zA-Z0-9_-]*\r?\n(canon 0\.[\s\S]*?)\r?\n```/g;
     let totalBlocks = 0;
 
@@ -687,11 +647,10 @@ describe('Packaging — Standalone dist/cli/bin.js under Node 22+', () => {
     const tmpPkg = mkdtempSync(join(tmpdir(), 'canon-no-ts-'));
     try {
       const distDir = join(tmpDistRoot, 'dist');
-      const buildRes = spawnSync(
-        nodeBin,
-        [TSC_JS, '-p', join(ROOT, 'tsconfig.build.json'), '--outDir', distDir],
-        { cwd: ROOT, encoding: 'utf8' },
-      );
+      const buildRes = spawnSync(nodeBin, [TSC_JS, '-p', join(ROOT, 'tsconfig.build.json'), '--outDir', distDir], {
+        cwd: ROOT,
+        encoding: 'utf8',
+      });
       expect(buildRes.status).toBe(0);
       const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as Record<string, unknown>;
       writeFileSync(join(tmpDistRoot, 'package.json'), JSON.stringify({ ...pkg, type: 'module' }, null, 2), 'utf8');

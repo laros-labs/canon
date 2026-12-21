@@ -3,6 +3,8 @@ import { lowerExpr } from '../../../core/ir/lower-expr.ts';
 import type { IrExpr } from '../../../core/ir/types.ts';
 import { visitIrExpr } from '../../../core/ir/visit.ts';
 import type { IrAssumeEntry } from '../../../core/runtime/assumes.ts';
+import { resolveStringSamplePool } from '../../../core/string-formats.ts';
+import { matchesAlphabet } from '../../../core/string-formats.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import { cloneCompileCtx, hasIdentUsage, type CompileContext, type LocalAtomInfo } from './context.ts';
 import { compileIrExpr } from './expr.ts';
@@ -15,7 +17,7 @@ function collectAssumeHints(assumes: readonly IrAssumeEntry[]): {
   const ints = new Set<bigint>();
   const strings = new Set<string>();
   for (const a of assumes) {
-    visitIrExpr(a.expr, (node) => {
+    visitIrExpr(a.expr, node => {
       if (node.kind === 'int') {
         ints.add(node.value);
         ints.add(node.value - 1n);
@@ -56,15 +58,28 @@ function compileAtomFieldCandidates(
       for (let k = 0; k < 6; k++) pushIfValid(BigInt(t.min) + BigInt(k));
       pushIfValid(BigInt(t.max));
       for (const h of hintInts) pushIfValid(h);
-      return `[${vals.slice(0, 10).map((v) => `${v}n`).join(', ')}]`;
+      return `[${vals
+        .slice(0, 10)
+        .map(v => `${v}n`)
+        .join(', ')}]`;
+    }
+    const pool = resolveStringSamplePool(t);
+    if (pool !== undefined && pool.length > 0) {
+      return `[${pool.slice(0, 8).map(s => JSON.stringify(s)).join(', ')}]`;
     }
     const minLen = Math.max(0, t.min);
     const maxLen = Math.max(minLen, t.max);
     const ch = t.alphabet === 'digits' || t.alphabet === 'hex' ? '0' : 'a';
     const alt = t.alphabet === 'digits' || t.alphabet === 'hex' ? '1' : 'b';
     const baseStrs = [ch.repeat(minLen), alt.repeat(Math.min(maxLen, Math.max(1, minLen)))];
-    const valid = [...new Set([...baseStrs, ...hintStrings])].filter((s) => s.length >= minLen && s.length <= maxLen);
-    return `[${valid.slice(0, 8).map((s) => JSON.stringify(s)).join(', ')}]`;
+    const valid = [...new Set([...baseStrs, ...hintStrings])].filter(s => {
+      const len = [...s].length;
+      return len >= minLen && len <= maxLen && (t.alphabet === undefined || matchesAlphabet(s, t.alphabet));
+    });
+    return `[${valid
+      .slice(0, 8)
+      .map(s => JSON.stringify(s))
+      .join(', ')}]`;
   }
   if (t.kind === 'refined_alias') {
     const tsName = ctx.tsNameByKey.get(typeKey(t.area, t.name)) ?? sanitizeIdent(t.name);
@@ -83,7 +98,10 @@ function compileAtomFieldCandidates(
       for (let k = 0n; k < 6n; k++) pushIfValid(min + k);
       pushIfValid(max);
       for (const h of hintInts) pushIfValid(h);
-      let code = `[${vals.slice(0, 10).map((v) => `${v}n`).join(', ')}]`;
+      let code = `[${vals
+        .slice(0, 10)
+        .map(v => `${v}n`)
+        .join(', ')}]`;
       const ownerArea = ctx.program.areas.get(t.area) ?? ctx.area;
       for (const nl of nonLinear) {
         const nlIr = lowerExpr(nl, { area: ownerArea, program: ctx.program, vars: new Map(), selfType: t.base }, { kind: 'bool' });
@@ -97,8 +115,10 @@ function compileAtomFieldCandidates(
 
   const u = unwrapType(t);
   switch (u.kind) {
-    case 'unit': return '[undefined]';
-    case 'bool': return '[false, true]';
+    case 'unit':
+      return '[undefined]';
+    case 'bool':
+      return '[false, true]';
     case 'enum':
     case 'lattice':
     case 'subset': {
@@ -115,16 +135,22 @@ function compileAtomFieldCandidates(
       const seen = new Set<bigint>();
       const vals: bigint[] = [];
       for (const n of [0n, 1n, 2n, 3n, -1n, 4n, 10n, ...hintInts]) {
-        if (!seen.has(n)) { seen.add(n); vals.push(n); }
+        if (!seen.has(n)) {
+          seen.add(n);
+          vals.push(n);
+        }
       }
-      return `[${vals.slice(0, 10).map((v) => `${v}n`).join(', ')}]`;
+      return `[${vals
+        .slice(0, 10)
+        .map(v => `${v}n`)
+        .join(', ')}]`;
     }
     case 'opaque': {
       const tsName = resolveTypeNameTS(u, ctx);
       return `[${JSON.stringify(`${u.name}#1`)} as ${tsName}, ${JSON.stringify(`${u.name}#2`)} as ${tsName}]`;
     }
     case 'tuple': {
-      const argCands = u.elems.map((et) => compileAtomFieldCandidates(et, ctx, hintInts, hintStrings, stateVar, depth + 1));
+      const argCands = u.elems.map(et => compileAtomFieldCandidates(et, ctx, hintInts, hintStrings, stateVar, depth + 1));
       const decls = argCands.map((c, i) => `const _tf${i} = ${c}.slice(0, 2);`).join(' ');
       const nonEmpty = argCands.map((_, i) => `_tf${i}.length > 0`).join(' && ');
       const elems = argCands.map((_, i) => `_tf${i}[0]!`).join(', ');
@@ -132,7 +158,7 @@ function compileAtomFieldCandidates(
     }
     case 'string': {
       const vals = [...new Set(['', 'a', 'b', '0', '1', ...hintStrings])].slice(0, 8);
-      return `[${vals.map((s) => JSON.stringify(s)).join(', ')}]`;
+      return `[${vals.map(s => JSON.stringify(s)).join(', ')}]`;
     }
     case 'option': {
       const elemArr = compileAtomFieldCandidates(u.elem, ctx, hintInts, hintStrings, stateVar, depth + 1);
@@ -160,7 +186,11 @@ function compileAtomFieldCandidates(
     case 'record': {
       const entries = [...u.fields.entries()];
       if (entries.length === 0) return '[{}]';
-      const arrVars = entries.map(([, ft], i) => `const _rf${i} = ${compileAtomFieldCandidates(ft, ctx, hintInts, hintStrings, stateVar, depth + 1)}.slice(0, 3);`).join(' ');
+      const arrVars = entries
+        .map(
+          ([, ft], i) => `const _rf${i} = ${compileAtomFieldCandidates(ft, ctx, hintInts, hintStrings, stateVar, depth + 1)}.slice(0, 3);`,
+        )
+        .join(' ');
       const firstProps = entries.map(([fn], i) => `${fn}: _rf${i}[0]!`).join(', ');
       return `(() => { ${arrVars} const _out: ${resolveTypeNameTS(t, ctx)}[] = []; if (${entries.map((_, i) => `_rf${i}.length > 0`).join(' && ')}) _out.push({ ${firstProps} }); return _out; })()`;
     }
@@ -171,20 +201,23 @@ function compileAtomFieldCandidates(
         if (argTs.length === 0) {
           items.push(`{ kind: ${JSON.stringify(vn)} as const }`);
         } else {
-          const argCands = argTs.map((at) => compileAtomFieldCandidates(at, ctx, hintInts, hintStrings, stateVar, depth + 1));
+          const argCands = argTs.map(at => compileAtomFieldCandidates(at, ctx, hintInts, hintStrings, stateVar, depth + 1));
           items.push(`...(${argCands.map((c, i) => `const _u${i} = ${c};`).join(' ')} _u0.length > 0 ? [] : [])`);
           // Only emit simple single-arg or first-combo safely via IIFE
           items.pop();
           const argDecls = argCands.map((c, i) => `const _ua${i} = ${c};`).join(' ');
           const nonEmpty = argCands.map((_, i) => `_ua${i}.length > 0`).join(' && ');
           const tupleVals = argCands.map((_, i) => `_ua${i}[0]!`).join(', ');
-          items.push(`...(() => { ${argDecls} return (${nonEmpty}) ? [{ kind: ${JSON.stringify(vn)} as const, args: [${tupleVals}] as const } as ${tsName}] : ([] as ${tsName}[]); })()`);
+          items.push(
+            `...(() => { ${argDecls} return (${nonEmpty}) ? [{ kind: ${JSON.stringify(vn)} as const, args: [${tupleVals}] as const } as ${tsName}] : ([] as ${tsName}[]); })()`,
+          );
         }
         if (items.length >= 4) break;
       }
       return `[${items.join(', ')}]`;
     }
-    default: return '([] as readonly never[])';
+    default:
+      return '([] as readonly never[])';
   }
 }
 
@@ -231,7 +264,7 @@ export function emitAssumesHelpers(
   lines.push('}');
   lines.push('');
 
-  const atomsWithFields = localAtoms.filter((a) => a.sem.fields.size > 0);
+  const atomsWithFields = localAtoms.filter(a => a.sem.fields.size > 0);
   lines.push(`function ${solveFnName}(initial: ${stateTypeName}): ${stateTypeName} {`);
   lines.push(`  if (${checkFnName}(initial)) return initial;`);
   if (atomsWithFields.length === 0) {
@@ -245,7 +278,7 @@ export function emitAssumesHelpers(
   for (const a of atomsWithFields) {
     lines.push(`  const _m_${a.name} = new Map(initial.atomFields.${a.name});`);
   }
-  const mapOverrides = atomsWithFields.map((a) => `${a.name}: _m_${a.name}`).join(', ');
+  const mapOverrides = atomsWithFields.map(a => `${a.name}: _m_${a.name}`).join(', ');
   lines.push(`  const _draft: ${stateTypeName} = { ...initial, atomFields: { ...initial.atomFields, ${mapOverrides} } };`);
   lines.push('  const _slots: { readonly len: number; readonly instIdx: number; readonly apply: (idx: number) => void }[] = [];');
 

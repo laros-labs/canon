@@ -6,7 +6,10 @@
 import { ownsSpecificityScore } from './canon_core.rules.canon.ts';
 
 export function toPosixPath(p: string): string {
-  return p.replaceAll('\\', '/').replace(/^(?:\.\/)+/, '').replace(/\/+/g, '/');
+  return p
+    .replaceAll('\\', '/')
+    .replace(/^(?:\.\/)+/, '')
+    .replace(/\/+/g, '/');
 }
 
 export function normalizeFolderPrefix(raw: string): string {
@@ -74,18 +77,14 @@ export function matchesGlobPattern(filePath: string, pattern: string): boolean {
 export function matchesOwnedPathPattern(filePath: string, pattern: string): boolean {
   const clean = toPosixPath(pattern).replace(/\/+$/, '');
   if (clean === '' || clean === '.') return true;
-  return clean.includes('*') || clean.includes('?')
-    ? matchesGlobPattern(filePath, clean)
-    : matchesFolderPrefix(filePath, clean);
+  return clean.includes('*') || clean.includes('?') ? matchesGlobPattern(filePath, clean) : matchesFolderPrefix(filePath, clean);
 }
 
 /** Normalizes a raw `owns code` path entry (preserving trailing `/` on directories and globs). */
 export function normalizeOwnedPattern(rawPattern: string): string {
   const isGlob = rawPattern.includes('*') || rawPattern.includes('?');
   if (isGlob) return toPosixPath(rawPattern);
-  return rawPattern.trim().endsWith('/')
-    ? normalizeFolderPrefix(rawPattern)
-    : toPosixPath(rawPattern).replace(/\/+$/, '');
+  return rawPattern.trim().endsWith('/') ? normalizeFolderPrefix(rawPattern) : toPosixPath(rawPattern).replace(/\/+$/, '');
 }
 
 /** Computes specificity score (`literalLen * 4 + kindRank`) so exact files outrank globs and prefixes. */

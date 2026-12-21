@@ -10,11 +10,10 @@ export const V06_PRIMITIVE_COMPAT: Record<string, ReadonlySet<string>> = {
 };
 
 export interface ZodUnionOps {
-  readonly inspectChain: (expr: ts.Expression, onRefine?: () => void) => {
-    readonly baseDotted?: string;
-    readonly baseCall?: ts.CallExpression;
-    readonly hasTransform: boolean;
-  };
+  readonly inspectChain: (
+    expr: ts.Expression,
+    onRefine?: () => void,
+  ) => { readonly baseDotted?: string; readonly baseCall?: ts.CallExpression; readonly hasTransform: boolean };
   readonly unwrapArr: (arg: ts.Expression | undefined) => ts.ArrayLiteralExpression | null;
   readonly evalObjShape: (expr: ts.Expression, onRefine?: () => void) => Map<string, ts.Expression> | null;
   readonly extractLit: (expr: ts.Expression, onRefine?: () => void) => string | boolean | null;
@@ -54,7 +53,8 @@ export function checkZodUnionShapeWithOps(
     expectedByTagKey.set(`${tagField}:${String(tagVal)}`, { vName, tagField, ...(vc?.fields !== undefined ? { fields: vc.fields } : {}) });
   }
 
-  const matched = new Set<string>(), extraTags: string[] = [];
+  const matched = new Set<string>(),
+    extraTags: string[] = [];
   for (const arm of arms.elements) {
     if (!ts.isExpression(arm)) return null;
     const armFields = ops.evalObjShape(arm, onRefine);
@@ -64,7 +64,10 @@ export function checkZodUnionShapeWithOps(
       const fExpr = armFields.get(exp.tagField);
       if (fExpr !== undefined) {
         const lit = ops.extractLit(fExpr, onRefine);
-        if (lit !== null) { foundTag = { field: exp.tagField, val: lit }; break; }
+        if (lit !== null) {
+          foundTag = { field: exp.tagField, val: lit };
+          break;
+        }
       }
     }
     if (foundTag === undefined) {
@@ -75,7 +78,10 @@ export function checkZodUnionShapeWithOps(
       continue;
     }
     const hit = expectedByTagKey.get(`${foundTag.field}:${String(foundTag.val)}`);
-    if (hit === undefined) { extraTags.push(String(foundTag.val)); continue; }
+    if (hit === undefined) {
+      extraTags.push(String(foundTag.val));
+      continue;
+    }
     matched.add(hit.vName);
     if (hit.fields !== undefined) {
       for (const reqField of hit.fields) {
@@ -86,10 +92,12 @@ export function checkZodUnionShapeWithOps(
     }
   }
 
-  const missing = [...semType.variants.keys()].filter((v) => !matched.has(v));
+  const missing = [...semType.variants.keys()].filter(v => !matched.has(v));
   if (missing.length > 0 || extraTags.length > 0) {
-    return (missing.length > 0 ? `missing variants: ${missing.join(', ')}` : '') +
-      (extraTags.length > 0 ? `${missing.length > 0 ? '; ' : ''}extra variants: ${extraTags.join(', ')}` : '');
+    return (
+      (missing.length > 0 ? `missing variants: ${missing.join(', ')}` : '') +
+      (extraTags.length > 0 ? `${missing.length > 0 ? '; ' : ''}extra variants: ${extraTags.join(', ')}` : '')
+    );
   }
   return null;
 }
@@ -121,9 +129,7 @@ export function checkZodV06FieldCompatibility(
   onRefine?: () => void,
 ): string | null | undefined {
   if (u.kind === 'timestamp' || u.kind === 'duration' || u.kind === 'opaque') {
-    return V06_PRIMITIVE_COMPAT[u.kind]!.has(baseDotted)
-      ? null
-      : `Canon ${u.kind} is incompatible with ${baseDotted}()`;
+    return V06_PRIMITIVE_COMPAT[u.kind]!.has(baseDotted) ? null : `Canon ${u.kind} is incompatible with ${baseDotted}()`;
   }
   if (u.kind === 'tuple') {
     if (baseDotted === 'z.array') return null;

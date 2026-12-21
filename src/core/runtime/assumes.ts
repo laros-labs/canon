@@ -20,8 +20,7 @@ export interface IrAssumeEntry {
 }
 
 export type AssumeEvalResult =
-  | { readonly ok: true }
-  | { readonly ok: false; readonly assumeName: string; readonly span: Span; readonly message: string };
+  { readonly ok: true } | { readonly ok: false; readonly assumeName: string; readonly span: Span; readonly message: string };
 
 const MAX_ASSUME_BACKTRACK_EVALS = 1024;
 const loweredAssumeCache = new WeakMap<AreaEnv, readonly IrAssumeEntry[]>();
@@ -40,11 +39,7 @@ export function getAreaAssumes(irArea: IrArea, area: AreaEnv, program: ProgramEn
   for (const decl of area.spec.decls) {
     if (decl.kind === 'AssumeDecl') {
       const ad: AssumeDecl = decl;
-      entries.push({
-        name: ad.name.name,
-        expr: lowerExpr(ad.expr, baseCtx, { kind: 'bool' }),
-        span: ad.span,
-      });
+      entries.push({ name: ad.name.name, expr: lowerExpr(ad.expr, baseCtx, { kind: 'bool' }), span: ad.span });
     }
   }
   entries.sort((a, b) => compareCodePoints(a.name, b.name));
@@ -52,14 +47,10 @@ export function getAreaAssumes(irArea: IrArea, area: AreaEnv, program: ProgramEn
   return entries;
 }
 
-function collectAtomAreasFromType(
-  t: SemType,
-  localAreaName: string,
-  outAreas: Set<string>,
-): void {
+function collectAtomAreasFromType(t: SemType, localAreaName: string, outAreas: Set<string>): void {
   forEachSemType(
     t,
-    (n) => {
+    n => {
       if (n.kind === 'atom' && n.area !== localAreaName) outAreas.add(n.area);
     },
     { enterEntity: true },
@@ -100,12 +91,7 @@ function collectRelevantAssumeSuites(
 /**
  * Evaluates every `assume` in `irArea` and any foreign area whose `atom` types are imported into `area`.
  */
-export function evaluateRuntimeAssumes(
-  state: RuntimeState,
-  irArea: IrArea,
-  area: AreaEnv,
-  program: ProgramEnv,
-): AssumeEvalResult {
+export function evaluateRuntimeAssumes(state: RuntimeState, irArea: IrArea, area: AreaEnv, program: ProgramEnv): AssumeEvalResult {
   const suites = collectRelevantAssumeSuites(irArea, area, program);
   for (const suite of suites) {
     const hooks = makeStateReaderHooks(state, suite.targetArea);
@@ -113,21 +99,11 @@ export function evaluateRuntimeAssumes(
       try {
         const res = evalIrExpr(assume.expr, new Map(), suite.targetIr, suite.targetArea, program, undefined, 0, hooks, { kind: 'bool' });
         if (res.kind !== 'bool' || !res.value) {
-          return {
-            ok: false,
-            assumeName: assume.name,
-            span: assume.span,
-            message: `Assume "${assume.name}" evaluated to false.`,
-          };
+          return { ok: false, assumeName: assume.name, span: assume.span, message: `Assume "${assume.name}" evaluated to false.` };
         }
       } catch (err) {
         if (isExternalCallAbort(err)) continue;
-        return {
-          ok: false,
-          assumeName: assume.name,
-          span: assume.span,
-          message: err instanceof Error ? err.message : String(err),
-        };
+        return { ok: false, assumeName: assume.name, span: assume.span, message: err instanceof Error ? err.message : String(err) };
       }
     }
   }
@@ -135,7 +111,7 @@ export function evaluateRuntimeAssumes(
 }
 
 function collectIrHints(expr: IrExpr, ints: Set<bigint>, strings: Set<string>): void {
-  visitIrExpr(expr, (node) => {
+  visitIrExpr(expr, node => {
     if (node.kind === 'int') {
       ints.add(node.value);
       ints.add(node.value - 1n);
@@ -179,9 +155,7 @@ function buildRuntimeFieldCandidates(
 
   switch (u.kind) {
     case 'int': {
-      const bounds = type.kind === 'refined' && type.base === 'int'
-        ? [BigInt(type.min), BigInt(type.max), BigInt(type.min) + 1n]
-        : [];
+      const bounds = type.kind === 'refined' && type.base === 'int' ? [BigInt(type.min), BigInt(type.max), BigInt(type.min) + 1n] : [];
       const seen = new Set<bigint>();
       const raw: CanonValue[] = [];
       for (const n of [...bounds, ...hintInts, 0n, 1n, 2n, 3n, -1n, 4n, 10n]) {
@@ -198,11 +172,11 @@ function buildRuntimeFieldCandidates(
       const fill = alpha === 'digits' || alpha === 'hex' ? '0' : 'a';
       const alt = alpha === 'digits' || alpha === 'hex' ? '1' : 'b';
       const strs = [...new Set(['', 'a', 'b', '0', '1', fill.repeat(minLen), alt.repeat(Math.max(1, minLen)), ...hintStrings])];
-      return filterValid(strs.map((value) => ({ kind: 'string' as const, value }))).slice(0, 8);
+      return filterValid(strs.map(value => ({ kind: 'string' as const, value }))).slice(0, 8);
     }
     case 'option': {
       const elemCands = buildRuntimeFieldCandidates(u.elem, ownerArea, program, state, hintInts, hintStrings, depth + 1);
-      return filterValid([{ kind: 'option', value: null }, ...elemCands.slice(0, 3).map((v) => ({ kind: 'option' as const, value: v }))]);
+      return filterValid([{ kind: 'option', value: null }, ...elemCands.slice(0, 3).map(v => ({ kind: 'option' as const, value: v }))]);
     }
     case 'list': {
       const minLen = u.lenBounds?.min ?? 0;
@@ -230,7 +204,7 @@ function buildRuntimeFieldCandidates(
     }
     case 'timestamp':
     case 'duration': {
-      const raw: CanonValue[] = [0n, 1n, 10n, 100n, ...hintInts].map((ticks) => ({ kind: u.kind, ticks }));
+      const raw: CanonValue[] = [0n, 1n, 10n, 100n, ...hintInts].map(ticks => ({ kind: u.kind, ticks }));
       return filterValid(raw).slice(0, 8);
     }
     case 'opaque':
@@ -253,7 +227,7 @@ function buildRuntimeFieldCandidates(
         }
         combos = next;
       }
-      return filterValid(combos.map((elements) => ({ kind: 'tuple' as const, elements })));
+      return filterValid(combos.map(elements => ({ kind: 'tuple' as const, elements })));
     }
     default: {
       const def = defaultPlaceholderValue(type, ownerArea, program, state);
@@ -273,12 +247,7 @@ interface AtomFieldSlot {
  * Runs a bounded backtracking search (up to 1,024 combinations) to find atom field
  * assignments satisfying all `area` and imported-atom `assume` clauses.
  */
-export function solveRuntimeAtomAssumes(
-  state: RuntimeState,
-  irArea: IrArea,
-  area: AreaEnv,
-  program: ProgramEnv,
-): AssumeEvalResult {
+export function solveRuntimeAtomAssumes(state: RuntimeState, irArea: IrArea, area: AreaEnv, program: ProgramEnv): AssumeEvalResult {
   const initialRes = evaluateRuntimeAssumes(state, irArea, area, program);
   if (initialRes.ok) return initialRes;
 
@@ -291,8 +260,10 @@ export function solveRuntimeAtomAssumes(
 
   const slots: AtomFieldSlot[] = [];
   for (const [atomName, rows] of state.atomFields) {
-    const tEntry = area.types.get(atomName) ?? area.importedTypes.get(atomName) ??
-      program.areaOrder.map((a) => a.types.get(atomName)).find((e) => e !== undefined);
+    const tEntry =
+      area.types.get(atomName) ??
+      area.importedTypes.get(atomName) ??
+      program.areaOrder.map(a => a.types.get(atomName)).find(e => e !== undefined);
     if (tEntry === undefined) continue;
     const u = unwrapType(tEntry.semType);
     if (u.kind !== 'atom') continue;
@@ -322,7 +293,7 @@ export function solveRuntimeAtomAssumes(
   let evalCount = 0;
   // 1. Offset-by-instance attempt (immediately solves uniqueness constraints)
   evalCount++;
-  const rotated = slots.map((sl) => sl.cands[(sl.id - 1) % sl.cands.length]!);
+  const rotated = slots.map(sl => sl.cands[(sl.id - 1) % sl.cands.length]!);
   if (applyChoice(rotated).ok) return { ok: true };
 
   // 2. Bounded backtracking DFS
@@ -332,7 +303,7 @@ export function solveRuntimeAtomAssumes(
   }
   const dfsBudget = product <= 768 ? MAX_ASSUME_BACKTRACK_EVALS : 768;
   const maxPerSlot = product <= 768 ? 16 : 4;
-  const current: CanonValue[] = slots.map((sl) => sl.cands[0]!);
+  const current: CanonValue[] = slots.map(sl => sl.cands[0]!);
 
   const backtrack = (depth: number): boolean => {
     if (evalCount >= dfsBudget) return false;
@@ -356,7 +327,7 @@ export function solveRuntimeAtomAssumes(
   let seed = 42;
   while (evalCount < MAX_ASSUME_BACKTRACK_EVALS) {
     evalCount++;
-    const sampled = slots.map((sl) => {
+    const sampled = slots.map(sl => {
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
       return sl.cands[seed % sl.cands.length]!;
     });

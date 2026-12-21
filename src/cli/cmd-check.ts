@@ -27,13 +27,15 @@ import {
   runTargetAnalysisChecks,
   shouldRunTargetAnalysis,
 } from './check-targets.ts';
-import {
-  formatCheckProfileReport, handleCheckRatchet,
-  resolveCheckJobCount, runParallelAreaRuntimeChecks,
-} from './check-parallel.ts';
+import { formatCheckProfileReport, handleCheckRatchet, resolveCheckJobCount, runParallelAreaRuntimeChecks } from './check-parallel.ts';
 import { runGovernanceVerify } from './governance.ts';
 import { diagnosticSummary } from '../core/canon_core.rules.canon.ts';
-import { checkCodegenCustomEmitterVerdict, checkCodegenFreshnessVerdict, checkExitCode, governanceVerifierCalled } from './canon_cli.rules.canon.ts';
+import {
+  checkCodegenCustomEmitterVerdict,
+  checkCodegenFreshnessVerdict,
+  checkExitCode,
+  governanceVerifierCalled,
+} from './canon_cli.rules.canon.ts';
 import { checkWorkspaceCodegenFreshness, splitCheckAndCodegenTargets } from './codegen-check.ts';
 import { parseTargetListFlag } from './target-select.ts';
 import { expandExplicitSpecsWithWorkspaceDeps, type ParsedSpecEntry } from './test-selection.ts';
@@ -55,8 +57,8 @@ export function finalizeCheckOutput(
   json: boolean,
   govFailed: boolean,
 ): number {
-  const hasErrorsOnly = allDiags.some((d) => d.severity === 'error');
-  const hasWarnings = allDiags.some((d) => d.severity === 'warning');
+  const hasErrorsOnly = allDiags.some(d => d.severity === 'error');
+  const hasWarnings = allDiags.some(d => d.severity === 'warning');
   const exitCode = cliExitCodeNumber(checkExitCode(true, diagnosticSummary(hasErrorsOnly, hasWarnings), govFailed));
   const hasErrors = exitCode !== 0;
   if (json) {
@@ -116,9 +118,7 @@ export async function runCheck(args: readonly string[]): Promise<number> {
   }
 
   const usedExplicitFiles = parsed.positionals.length > 0;
-  const targetFiles = usedExplicitFiles
-    ? parsed.positionals
-    : discoverCanonFiles(cfgRes.workspaceRoot, cfgRes.config.project.specs_dir);
+  const targetFiles = usedExplicitFiles ? parsed.positionals : discoverCanonFiles(cfgRes.workspaceRoot, cfgRes.config.project.specs_dir);
   if (targetFiles.length === 0) {
     console.error(
       !usedExplicitFiles && !cfgRes.hasConfigFile
@@ -178,7 +178,7 @@ export async function runCheck(args: readonly string[]): Promise<number> {
   } else {
     parsedSpecs = explicitEntries
       .filter((e): e is ParsedSpecEntry & { readonly ast: NonNullable<ParsedSpecEntry['ast']> } => e.ast !== null)
-      .map((e) => ({ file: e.file, ast: e.ast }));
+      .map(e => ({ file: e.file, ast: e.ast }));
   }
 
   const strictImportsOnly = cfgRes.hasConfigFile && !usedExplicitFiles;
@@ -190,15 +190,33 @@ export async function runCheck(args: readonly string[]): Promise<number> {
   let targetWallMs = 0;
   const [runtimeRes, targetRes] = await Promise.all([
     runParallelAreaRuntimeChecks({
-      program: staticRes.program, parsedSpecs, contents, staticDiags: staticRes.diagnostics,
-      draft, strictImportsOnly, jobs, collectTimings: profile, cache: checkCache,
-    }).then((r) => { if (profile) runtimeWallMs = Date.now() - tParallelStart; return r; }),
+      program: staticRes.program,
+      parsedSpecs,
+      contents,
+      staticDiags: staticRes.diagnostics,
+      draft,
+      strictImportsOnly,
+      jobs,
+      collectTimings: profile,
+      cache: checkCache,
+    }).then(r => {
+      if (profile) runtimeWallMs = Date.now() - tParallelStart;
+      return r;
+    }),
     targetSplit.skipTargetAnalysis
       ? Promise.resolve({ ok: true as const, diagnostics: [] as readonly Diagnostic[], cacheHits: 0, cacheTotal: 0 })
       : runTargetAnalysisChecks({
-          hasConfigFile: cfgRes.hasConfigFile, program: staticRes.program, config: cfgRes.config,
-          workspaceRoot, contents, targets: targetSplit.analyzerTargets, cache: checkCache,
-        }).then((r) => { if (profile) targetWallMs = Date.now() - tParallelStart; return r; }),
+          hasConfigFile: cfgRes.hasConfigFile,
+          program: staticRes.program,
+          config: cfgRes.config,
+          workspaceRoot,
+          contents,
+          targets: targetSplit.analyzerTargets,
+          cache: checkCache,
+        }).then(r => {
+          if (profile) targetWallMs = Date.now() - tParallelStart;
+          return r;
+        }),
   ]);
   if (checkCache !== undefined) saveCheckCache(workspaceRoot, checkCache);
   for (const d of [...staticRes.diagnostics, ...runtimeRes.diagnostics]) {
@@ -211,19 +229,31 @@ export async function runCheck(args: readonly string[]): Promise<number> {
   allDiags.push(...analyzeCanonSpecHygiene(staticRes.program, cfgRes.config, contents));
   const hygieneMs = profile ? Date.now() - tHygieneStart : 0;
 
-  if (!targetRes.ok) { console.error(`canon check: ${targetRes.error}`); return 2; }
+  if (!targetRes.ok) {
+    console.error(`canon check: ${targetRes.error}`);
+    return 2;
+  }
   allDiags.push(...targetRes.diagnostics);
   const codegenDiags =
-    codegenFlag && !allDiags.some((d) => d.severity === 'error')
+    codegenFlag && !allDiags.some(d => d.severity === 'error')
       ? await checkWorkspaceCodegenFreshness({
-          workspaceRoot, cwd, hasConfigFile: cfgRes.hasConfigFile, config: cfgRes.config,
-          program: staticRes.program, cliTargets, usedExplicitFiles,
+          workspaceRoot,
+          cwd,
+          hasConfigFile: cfgRes.hasConfigFile,
+          config: cfgRes.config,
+          program: staticRes.program,
+          cliTargets,
+          usedExplicitFiles,
         })
       : [];
-  const codegenErrs = codegenDiags.filter((d) => d.severity === 'error');
-  const codegenWarns = codegenDiags.filter((d) => d.severity === 'warning');
-  if (checkCodegenFreshnessVerdict(codegenFlag, codegenErrs.length > 0) === 'codegen_stale_e523') { allDiags.push(...codegenErrs); }
-  if (checkCodegenCustomEmitterVerdict(codegenFlag, codegenWarns.length > 0) === 'custom_emitter_warn_w524') { allDiags.push(...codegenWarns); }
+  const codegenErrs = codegenDiags.filter(d => d.severity === 'error');
+  const codegenWarns = codegenDiags.filter(d => d.severity === 'warning');
+  if (checkCodegenFreshnessVerdict(codegenFlag, codegenErrs.length > 0) === 'codegen_stale_e523') {
+    allDiags.push(...codegenErrs);
+  }
+  if (checkCodegenCustomEmitterVerdict(codegenFlag, codegenWarns.length > 0) === 'custom_emitter_warn_w524') {
+    allDiags.push(...codegenWarns);
+  }
 
   let govFailed = false;
   if (governanceVerifierCalled(cfgRes.config.governance.enabled, cfgRes.config.governance.verify_cmd !== undefined, false, false)) {
@@ -241,24 +271,33 @@ export async function runCheck(args: readonly string[]): Promise<number> {
       checkCache !== undefined
         ? `area:${runtimeRes.cacheHits}/${runtimeRes.cacheTotal},target:${targetRes.cacheHits ?? 0}/${targetRes.cacheTotal ?? 0}`
         : undefined;
-    console.error(formatCheckProfileReport({
-      totalMs: Date.now() - tTotalStart,
-      parseMs,
-      resolveMs: staticRes.timings?.resolveMs ?? 0,
-      declsMs: staticRes.timings?.declsMs ?? 0,
-      decisionsMs: staticRes.timings?.decisionsMs ?? 0,
-      runtimeWallMs,
-      hygieneMs,
-      targetWallMs,
-      workerCount: runtimeRes.workerCount,
-      ...(cacheSummary !== undefined ? { cacheSummary } : {}),
-      areas: runtimeRes.areaTimings,
-    }));
+    console.error(
+      formatCheckProfileReport({
+        totalMs: Date.now() - tTotalStart,
+        parseMs,
+        resolveMs: staticRes.timings?.resolveMs ?? 0,
+        declsMs: staticRes.timings?.declsMs ?? 0,
+        decisionsMs: staticRes.timings?.decisionsMs ?? 0,
+        runtimeWallMs,
+        hygieneMs,
+        targetWallMs,
+        workerCount: runtimeRes.workerCount,
+        ...(cacheSummary !== undefined ? { cacheSummary } : {}),
+        areas: runtimeRes.areaTimings,
+      }),
+    );
   }
 
   const ratchetExit = handleCheckRatchet({
-    workspaceRoot, config: cfgRes.config, ratchetFlag, ratchetUpdate, ratchetFileFlag,
-    usedExplicitFiles, cliTargets, json, allDiags,
+    workspaceRoot,
+    config: cfgRes.config,
+    ratchetFlag,
+    ratchetUpdate,
+    ratchetFileFlag,
+    usedExplicitFiles,
+    cliTargets,
+    json,
+    allDiags,
   });
   if (ratchetExit !== 0) return ratchetExit;
 

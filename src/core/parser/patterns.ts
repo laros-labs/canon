@@ -1,13 +1,4 @@
-import type {
-  FieldPat,
-  Outcome,
-  Pattern,
-  PatternAtom,
-  QualifiedName,
-  SinglePattern,
-  StringNode,
-  TypeRef,
-} from '../ast.ts';
+import type { FieldPat, Outcome, Pattern, PatternAtom, QualifiedName, SinglePattern, StringNode, TypeRef } from '../ast.ts';
 import { makeSpan } from '../diagnostics.ts';
 import { isPascalCase, isSnakeCase } from '../tokens.ts';
 import type { ParserCursor } from './state.ts';
@@ -22,11 +13,7 @@ export function parsePattern(p: ParserCursor, inGrid: boolean): Pattern {
   while (p.matchPunct(',')) {
     items.push(parseSinglePattern(p, inGrid));
   }
-  return {
-    kind: 'any_of',
-    items,
-    span: makeSpan(items[0]!.span.start, items[items.length - 1]!.span.end),
-  };
+  return { kind: 'any_of', items, span: makeSpan(items[0]!.span.start, items[items.length - 1]!.span.end) };
 }
 
 export function parseSinglePattern(p: ParserCursor, inGrid: boolean): SinglePattern {
@@ -54,11 +41,7 @@ function checkVariantQualifiedCase(p: ParserCursor, qname: QualifiedName): void 
     const first = segs[0]!;
     const second = segs[1]!;
     if (first.name !== '__error__' && !isPascalCase(first.name) && !isSnakeCase(first.name)) {
-      p.errorAt(
-        'E108',
-        first.span,
-        `Qualifier "${first.name}" must be PascalCase (enum) or snake_case (area).`,
-      );
+      p.errorAt('E108', first.span, `Qualifier "${first.name}" must be PascalCase (enum) or snake_case (area).`);
     }
     p.checkCase(second, 'snake', 'Variant name');
   } else if (segs.length >= 3) {
@@ -87,18 +70,9 @@ export function parsePatternAtom(p: ParserCursor, inGrid: boolean): PatternAtom 
     }
     const span = makeSpan(start, p.prev().span.end);
     if (inGrid) {
-      p.errorAt(
-        'E107',
-        span,
-        `Pattern binder "let ${name.name}" is not allowed inside a grid row.`,
-      );
+      p.errorAt('E107', span, `Pattern binder "let ${name.name}" is not allowed inside a grid row.`);
     }
-    return {
-      kind: 'binder',
-      name,
-      ...(subset !== undefined ? { subset } : {}),
-      span,
-    };
+    return { kind: 'binder', name, ...(subset !== undefined ? { subset } : {}), span };
   }
   if (p.matchKw('some')) {
     p.expectPunct('(');
@@ -151,11 +125,7 @@ export function parsePatternAtom(p: ParserCursor, inGrid: boolean): PatternAtom 
         const fName = p.expectFieldName(true);
         p.expectPunct(':');
         const pattern = parseSinglePattern(p, inGrid);
-        return {
-          name: fName,
-          pattern,
-          span: makeSpan(fName.span.start, pattern.span.end),
-        };
+        return { name: fName, pattern, span: makeSpan(fName.span.start, pattern.span.end) };
       },
       { trailingComma: true, allowEmpty: true },
     );
@@ -185,11 +155,7 @@ export function parseOutcome(p: ParserCursor): Outcome {
       question = p.expectString();
       p.expectPunct(')');
     }
-    return {
-      kind: 'hole',
-      ...(question !== undefined ? { question } : {}),
-      span: makeSpan(start, p.prev().span.end),
-    };
+    return { kind: 'hole', ...(question !== undefined ? { question } : {}), span: makeSpan(start, p.prev().span.end) };
   }
   const expr = p.hooks.parseExpr(p, true);
   return { kind: 'expr', expr, span: expr.span };

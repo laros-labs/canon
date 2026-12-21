@@ -30,6 +30,11 @@ export const ACTIVE_TARGET_MEMBERS: readonly ["typescript", "python"] = /* @__PU
 export function decodeActiveTarget(raw: unknown): DecodeResult<ActiveTarget> { return _runDecoder(_dec_ActiveTarget, raw); }
 export function assertActiveTarget(raw: unknown): ActiveTarget { return _runAsserter("ActiveTarget", decodeActiveTarget, raw); }
 
+export type StepCheckVerdict = "step_ok" | "step_err_e506" | "step_err_e509";
+export const STEP_CHECK_VERDICT_MEMBERS: readonly ["step_ok", "step_err_e506", "step_err_e509"] = /* @__PURE__ */ Object.freeze(["step_ok", "step_err_e506", "step_err_e509"] as const);
+export function decodeStepCheckVerdict(raw: unknown): DecodeResult<StepCheckVerdict> { return _runDecoder(_dec_StepCheckVerdict, raw); }
+export function assertStepCheckVerdict(raw: unknown): StepCheckVerdict { return _runAsserter("StepCheckVerdict", decodeStepCheckVerdict, raw); }
+
 
 
 type _O_CheckOutcome = "clean" | "warnings_only" | "errors_present";
@@ -37,6 +42,7 @@ type _O_ActionLivenessVerdict = "action_live" | "dead_action_w412";
 export type _O_OwnsPatternKind = "dir_prefix_pat" | "glob_pat" | "exact_file_pat";
 type _O_ClauseTargetQualifier = "unqualified" | "for_typescript" | "for_python";
 type _O_ActiveTarget = "typescript" | "python";
+type _O_StepCheckVerdict = "step_ok" | "step_err_e506" | "step_err_e509";
 const _mapTo_CheckOutcome: Readonly<Record<string, _O_CheckOutcome>> = { clean: "clean", warnings_only: "warnings_only", errors_present: "errors_present" };
 function _dec_CheckOutcome(raw: unknown, path: string, errs: DecodeError[]): CheckOutcome { return _dEnum(raw, path, errs, _mapTo_CheckOutcome, CHECK_OUTCOME_MEMBERS, "CheckOutcome") as CheckOutcome; }
 const _mapTo_ActionLivenessVerdict: Readonly<Record<string, _O_ActionLivenessVerdict>> = { action_live: "action_live", dead_action_w412: "dead_action_w412" };
@@ -47,3 +53,5 @@ const _mapTo_ClauseTargetQualifier: Readonly<Record<string, _O_ClauseTargetQuali
 function _dec_ClauseTargetQualifier(raw: unknown, path: string, errs: DecodeError[]): ClauseTargetQualifier { return _dEnum(raw, path, errs, _mapTo_ClauseTargetQualifier, CLAUSE_TARGET_QUALIFIER_MEMBERS, "ClauseTargetQualifier") as ClauseTargetQualifier; }
 const _mapTo_ActiveTarget: Readonly<Record<string, _O_ActiveTarget>> = { typescript: "typescript", python: "python" };
 function _dec_ActiveTarget(raw: unknown, path: string, errs: DecodeError[]): ActiveTarget { return _dEnum(raw, path, errs, _mapTo_ActiveTarget, ACTIVE_TARGET_MEMBERS, "ActiveTarget") as ActiveTarget; }
+const _mapTo_StepCheckVerdict: Readonly<Record<string, _O_StepCheckVerdict>> = { step_ok: "step_ok", step_err_e506: "step_err_e506", step_err_e509: "step_err_e509" };
+function _dec_StepCheckVerdict(raw: unknown, path: string, errs: DecodeError[]): StepCheckVerdict { return _dEnum(raw, path, errs, _mapTo_StepCheckVerdict, STEP_CHECK_VERDICT_MEMBERS, "StepCheckVerdict") as StepCheckVerdict; }

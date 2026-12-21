@@ -31,10 +31,7 @@ function joinDirFile(dir: string, fileName: string): string {
   return dir.length > 0 ? `${dir}/${fileName}` : fileName;
 }
 
-function treeShakeInternalBlocks(
-  rootText: string,
-  blocks: readonly NamedHelperBlock[],
-): readonly string[] {
+function treeShakeInternalBlocks(rootText: string, blocks: readonly NamedHelperBlock[]): readonly string[] {
   const referenced = collectReferencedIdents(rootText);
   const kept = new Set<string>();
   let changed = true;
@@ -74,7 +71,7 @@ export function resolveTsAppCatalog(
   if (splitSet.has('rules') || splitSet.has('transitions') || splitSet.has('machine')) {
     splitSet.add('types');
   }
-  const rawEntries = program.areaOrder.map((area) =>
+  const rawEntries = program.areaOrder.map(area =>
     buildCatalogEntry(area, program, manifestCodec, tsAppCfg, splitSet.has('rules'), fallbackOutDir),
   );
   const visibleEntries = applyCatalogPubVisibility(rawEntries, splitSet, tsAppCfg);
@@ -94,11 +91,7 @@ function buildPendingTypesFile(
     includeAllOracleTypes ? isLocallyEmittedModularType(td, entry.areaName, entry.program) : isLocal(td);
   const ownedOracle = entry.tables.orderedTypes
     .filter(isOracleLocal)
-    .map((td) => ({
-      ...td,
-      exported: false,
-      tsName: entry.oracleTsNameByKey.get(typeKey(td.areaName, td.origName)) ?? `_O_${td.tsName}`,
-    }));
+    .map(td => ({ ...td, exported: false, tsName: entry.oracleTsNameByKey.get(typeKey(td.areaName, td.origName)) ?? `_O_${td.tsName}` }));
   const internalBlocks: StructuredTypeBlock[] = [];
   for (const item of buildTypeDeclItems(ownedOracle, entry.oracleCtx)) {
     internalBlocks.push({ name: item.name, lines: rewriteOracleLinesSafe(item.lines) });
@@ -125,12 +118,7 @@ function buildPendingTypesFile(
   );
   for (const blk of codecOut.internalCodecBlocks) internalBlocks.push(blk);
   for (const blk of collectInlineRuleBlocksForMissingRules(entry, catalog)) internalBlocks.push(blk);
-  return {
-    entry,
-    path,
-    publicLines: [...codecOut.publicLines, ...contractLines],
-    internalBlocks,
-  };
+  return { entry, path, publicLines: [...codecOut.publicLines, ...contractLines], internalBlocks };
 }
 
 function buildPendingRulesFile(
@@ -154,19 +142,13 @@ function buildPendingRulesFile(
   );
   const localBlocks: NamedHelperBlock[] = [];
   for (const r of entry.tables.rulesToEmit) {
-    const isReader = entry.tables.isReaderByKey.get(callableKey(r.irRule.area, r.irRule.name)) ?? (r.irRule.purity === 'state_reader');
+    const isReader = entry.tables.isReaderByKey.get(callableKey(r.irRule.area, r.irRule.name)) ?? r.irRule.purity === 'state_reader';
     if (isReader || r.irRule.area !== entry.areaName || r.exportedName === null) continue;
     const raw = compileRuleLines({ ...r, exportedName: `_o_pure_${r.exportedName}` }, entry.oracleCtx);
-    const cleaned = raw.filter((l) => !l.startsWith('export function _o_pure_')).map((l) => rewriteOracleLinesSafe([l])[0]!);
+    const cleaned = raw.filter(l => !l.startsWith('export function _o_pure_')).map(l => rewriteOracleLinesSafe([l])[0]!);
     localBlocks.push({ name: r.fnName, lines: cleaned });
   }
-  return {
-    entry,
-    path,
-    pubLines,
-    localBlocks,
-    inlineBlocks: collectInlineRuleBlocksForMissingRules(entry, catalog),
-  };
+  return { entry, path, pubLines, localBlocks, inlineBlocks: collectInlineRuleBlocksForMissingRules(entry, catalog) };
 }
 
 function emitAreaMachineFile(
@@ -190,29 +172,22 @@ function emitAreaMachineFile(
   );
   const stateSplit = splitOracleStatefulBlocksSafe(rtOut.statefulInternalLines);
   const publicMachineLines: string[] = [];
-  emitPublicStatefulApi(
-    publicMachineLines,
-    entry.area,
-    entry.irArea,
-    entry.tables,
-    entry.wireCtx,
-    entry.oracleCtx,
-    entry.meta,
-    true,
-  );
+  emitPublicStatefulApi(publicMachineLines, entry.area, entry.irArea, entry.tables, entry.wireCtx, entry.oracleCtx, entry.meta, true);
   // Include internal queries, state_reader rules, and pure rules whose owning area has no `.rules.gen.ts`
   const localBlocks: NamedHelperBlock[] = [];
   for (const blk of rtOut.internalFnBlocks) {
     if (blk.name.startsWith('wf_') && splitHasTypes) continue;
-    const isQuery = entry.tables.queriesToEmit.some((q) => q.fnName === blk.name);
-    const rMatch = entry.tables.rulesToEmit.find((r) => r.fnName === blk.name);
-    const isReader = rMatch !== undefined
-      ? (entry.tables.isReaderByKey.get(callableKey(rMatch.irRule.area, rMatch.irRule.name)) ?? (rMatch.irRule.purity === 'state_reader'))
-      : false;
+    const isQuery = entry.tables.queriesToEmit.some(q => q.fnName === blk.name);
+    const rMatch = entry.tables.rulesToEmit.find(r => r.fnName === blk.name);
+    const isReader =
+      rMatch !== undefined
+        ? (entry.tables.isReaderByKey.get(callableKey(rMatch.irRule.area, rMatch.irRule.name)) ?? rMatch.irRule.purity === 'state_reader')
+        : false;
     const owner = rMatch !== undefined ? catalog.get(rMatch.irRule.area) : undefined;
-    const ownerFn = rMatch !== undefined && owner !== undefined
-      ? owner.tables.ruleFnByKey.get(callableKey(rMatch.irRule.area, rMatch.irRule.name))
-      : undefined;
+    const ownerFn =
+      rMatch !== undefined && owner !== undefined
+        ? owner.tables.ruleFnByKey.get(callableKey(rMatch.irRule.area, rMatch.irRule.name))
+        : undefined;
     const ownerHasRules = owner !== undefined && owner.hasRulesFile && ownerFn !== undefined && owner.exportedRuleFnNames.has(ownerFn);
     if (isQuery || isReader || !ownerHasRules) localBlocks.push(blk);
   }
@@ -224,12 +199,7 @@ function emitAreaMachineFile(
   const stateHelpers = rtOut.emitStatefulHelpersForIdents(usedForStateful);
   const bodyLines = [...bodyNoHelpers, ...stateHelpers];
   const importLines = buildModularImportLines(entry, catalog, importsCfg, bodyLines.join('\n'), 'machine');
-  return [
-    `// Generated by Canon — ${entry.areaName} State Machine (do not edit).`,
-    '',
-    ...importLines,
-    ...bodyLines,
-  ].join('\n');
+  return [`// Generated by Canon — ${entry.areaName} State Machine (do not edit).`, '', ...importLines, ...bodyLines].join('\n');
 }
 
 function collectInlineRuleBlocksForMissingRules(
@@ -238,13 +208,13 @@ function collectInlineRuleBlocksForMissingRules(
 ): readonly NamedHelperBlock[] {
   const blocks: NamedHelperBlock[] = [];
   for (const r of entry.tables.rulesToEmit) {
-    const isReader = entry.tables.isReaderByKey.get(callableKey(r.irRule.area, r.irRule.name)) ?? (r.irRule.purity === 'state_reader');
+    const isReader = entry.tables.isReaderByKey.get(callableKey(r.irRule.area, r.irRule.name)) ?? r.irRule.purity === 'state_reader';
     if (isReader) continue;
     const owner = catalog.get(r.irRule.area);
     const ownerFn = owner?.tables.ruleFnByKey.get(callableKey(r.irRule.area, r.irRule.name));
     if (owner !== undefined && owner.hasRulesFile && ownerFn !== undefined && owner.exportedRuleFnNames.has(ownerFn)) continue;
     const raw = compileRuleLines({ ...r, exportedName: `_o_pure_${r.exportedName ?? r.irRule.name}` }, entry.oracleCtx);
-    const cleaned = raw.filter((l) => !l.startsWith('export function _o_pure_')).map((l) => rewriteOracleLinesSafe([l])[0]!);
+    const cleaned = raw.filter(l => !l.startsWith('export function _o_pure_')).map(l => rewriteOracleLinesSafe([l])[0]!);
     blocks.push({ name: r.fnName, lines: cleaned });
   }
   return blocks;
@@ -285,15 +255,23 @@ export function emitTsAppProgram(
     if (entry.hasTransitionsFile) {
       const p = joinDirFile(entry.outDir, `${entry.areaName}.transitions${entry.fileSuffix}`);
       const trRaw = emitRowTransitionBody(
-        entry.rowActions, entry.area, entry.program, entry.localEntities,
-        entry.wireCtx, entry.oracleCtx, entry.meta, fnCase,
+        entry.rowActions,
+        entry.area,
+        entry.program,
+        entry.localEntities,
+        entry.wireCtx,
+        entry.oracleCtx,
+        entry.meta,
+        fnCase,
       );
       const inlineRules = treeShakeInternalBlocks(trRaw.join('\n'), collectInlineRuleBlocksForMissingRules(entry, catalog));
       const trBody = inlineRules.length > 0 ? [...trRaw, ...inlineRules] : trRaw;
       const importLines = buildModularImportLines(entry, catalog, importsCfg, trBody.join('\n'), 'transitions');
       immediateFiles.push({
         path: p,
-        content: [`// Generated by Canon — ${entry.areaName} Pure Row Transitions (do not edit).`, '', ...importLines, ...trBody].join('\n'),
+        content: [`// Generated by Canon — ${entry.areaName} Pure Row Transitions (do not edit).`, '', ...importLines, ...trBody].join(
+          '\n',
+        ),
       });
       anyForArea = true;
     }
@@ -311,12 +289,12 @@ export function emitTsAppProgram(
   for (const f of immediateFiles) recordModularImports(f.path, f.content, importedByFile, filePathByBasename);
 
   // Two-pass finalization for rules + preliminary types pass so cross-area rule & type->rule imports prevent premature fn_* inlining/unexporting.
-  const prelimRules = pendingRules.map((pr) =>
+  const prelimRules = pendingRules.map(pr =>
     finalizePendingRulesFile(pr, catalog, importsCfg, importedByFile.get(pr.path) ?? new Set(), skipRuntimeShake),
   );
   for (const f of prelimRules) recordModularImports(f.path, f.content, importedByFile, filePathByBasename);
   for (let pass = 0; pass <= pendingTypes.length; pass++) {
-    const preTypes = pendingTypes.map((pt) =>
+    const preTypes = pendingTypes.map(pt =>
       finalizePendingTypesFile(pt, catalog, importsCfg, importedByFile.get(pt.path) ?? new Set(), skipRuntimeShake),
     );
     let added = false;
@@ -325,7 +303,7 @@ export function emitTsAppProgram(
     }
     if (!added) break;
   }
-  const finalRules = pendingRules.map((pr) =>
+  const finalRules = pendingRules.map(pr =>
     finalizePendingRulesFile(pr, catalog, importsCfg, importedByFile.get(pr.path) ?? new Set(), skipRuntimeShake),
   );
 
@@ -336,7 +314,7 @@ export function emitTsAppProgram(
   }
   let finalTypes: EmittedFile[] = [];
   for (let pass = 0; pass <= pendingTypes.length; pass++) {
-    finalTypes = pendingTypes.map((pt) =>
+    finalTypes = pendingTypes.map(pt =>
       finalizePendingTypesFile(pt, catalog, importsCfg, importedByFile.get(pt.path) ?? new Set(), skipRuntimeShake),
     );
     let added = false;
@@ -349,9 +327,7 @@ export function emitTsAppProgram(
   const shakeMode = tsAppRuntimeShakePolicy(skipRuntimeShake);
   const runtimeFiles: EmittedFile[] = [...runtimeRoots.entries()].map(([, rtPath]) => ({
     path: rtPath,
-    content: emitTsAppSharedRuntime(
-      shakeMode === 'emit_full_runtime' ? undefined : (importedByFile.get(rtPath) ?? new Set()),
-    ),
+    content: emitTsAppSharedRuntime(shakeMode === 'emit_full_runtime' ? undefined : (importedByFile.get(rtPath) ?? new Set())),
   }));
 
   const emittedMap = new Map<string, EmittedFile>();

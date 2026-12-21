@@ -1,13 +1,7 @@
 {
   "area": "canon_cli_workspace",
   "imported": {
-    "canon_registry": {
-      "entities": {
-        "RegisteredEmitter": {
-          "RegisteredEmitter#1": { "target_id": "TargetName#1", "aliases": [] }
-        }
-      }
-    }
+    "canon_registry": { "entities": { "RegisteredEmitter": { "RegisteredEmitter#1": { "target_id": "TargetName#1", "aliases": [] } } } }
   },
   "steps": [
     {
@@ -15,19 +9,12 @@
       "args": { "name": "TargetName#1" },
       "expectedOutcome": { "query": "is_cli_target_available", "result": true }
     },
-    {
-      "action": "acquire_slot",
-      "args": { "pid": "WorkerPid#1" },
-      "witnesses": { "s": { "$int": "0" } }
-    },
+    { "action": "acquire_slot", "args": { "pid": "WorkerPid#1" }, "witnesses": { "s": { "$int": "0" } } },
     {
       "action": "release_slot",
       "args": { "lease": "LockLease#1" },
       "expectedOutcome": { "action": "release_slot", "result": { "$int": "0" } }
     },
-    {
-      "action": "acquire_pair",
-      "args": { "p1": "WorkerPid#2", "p2": "WorkerPid#1" }
-    }
+    { "action": "acquire_pair", "args": { "p1": "WorkerPid#2", "p2": "WorkerPid#1" } }
   ]
 }

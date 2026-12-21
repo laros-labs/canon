@@ -5,33 +5,12 @@
  * diff, and hooks share a single strongly-typed manifest contract.
  */
 
-import {
-  DEFAULT_CODEC_CONFIG,
-  parseManifestCodecConfig,
-  type ManifestCodecConfig,
-} from './config-codec.ts';
-import {
-  DEFAULT_CODEGEN_CONFIG,
-  parseManifestCodegenConfig,
-  type CodegenConfig,
-} from './config-codegen.ts';
+import { DEFAULT_CODEC_CONFIG, parseManifestCodecConfig, type ManifestCodecConfig } from './config-codec.ts';
+import { DEFAULT_CODEGEN_CONFIG, parseManifestCodegenConfig, type CodegenConfig } from './config-codegen.ts';
 import type { HookSpecLockMode } from './canon_guardrails.types.canon.ts';
-import {
-  DEFAULT_BOUNDARIES_CONFIG,
-  parseBoundariesConfig,
-  type BoundariesConfig,
-} from './config-boundaries.ts';
-import {
-  asStringArray,
-  asTable,
-  assertKnownKeys,
-  readTomlScalar,
-} from './config-sections.ts';
-import {
-  CanonConfigError,
-  parseTomlDocument,
-  type TomlValue,
-} from './toml.ts';
+import { DEFAULT_BOUNDARIES_CONFIG, parseBoundariesConfig, type BoundariesConfig } from './config-boundaries.ts';
+import { asStringArray, asTable, assertKnownKeys, readTomlScalar } from './config-sections.ts';
+import { CanonConfigError, parseTomlDocument, type TomlValue } from './toml.ts';
 
 export { CanonConfigError } from './toml.ts';
 export * from './config-boundaries.ts';
@@ -130,13 +109,7 @@ export const RESERVED_CANON_CONFIG_KEYS = [
 ] as const;
 
 export const DEFAULT_CANON_CONFIG: CanonConfig = {
-  project: {
-    spec_version: '0.8',
-    specs_dir: 'specs',
-    gen_dir: 'tests/.canon-gen',
-    target: 'typescript',
-    locales: ['en'],
-  },
+  project: { spec_version: '0.8', specs_dir: 'specs', gen_dir: 'tests/.canon-gen', target: 'typescript', locales: ['en'] },
   targets: {},
   codec: DEFAULT_CODEC_CONFIG,
   codegen: DEFAULT_CODEGEN_CONFIG,
@@ -164,25 +137,54 @@ export const DEFAULT_CANON_CONFIG: CanonConfig = {
     generated_type_clones: 'warn',
     generated_member_clones: 'warn',
   },
-  governance: {
-    enabled: false,
-    require_decisions: false,
-  },
-  hook: {
-    spec_lock_mode: 'deny',
-    blind_spec_reads: false,
-  },
+  governance: { enabled: false, require_decisions: false },
+  hook: { spec_lock_mode: 'deny', blind_spec_reads: false },
 };
 
-const ALLOWED_ROOT_KEYS = new Set(['project', 'targets', 'codec', 'codegen', 'code_areas', 'verification', 'boundaries', 'hygiene', 'governance', 'hook']);
+const ALLOWED_ROOT_KEYS = new Set([
+  'project',
+  'targets',
+  'codec',
+  'codegen',
+  'code_areas',
+  'verification',
+  'boundaries',
+  'hygiene',
+  'governance',
+  'hook',
+]);
 const ALLOWED_PROJECT_KEYS = new Set(['spec_version', 'specs_dir', 'gen_dir', 'target', 'targets', 'locales']);
-const ALLOWED_VERIFICATION_KEYS = new Set(['default_bound', 'alloy_steps', 'alloy_int_bitwidth', 'alloy_jar', 'alloy_solver', 'z3_timeout_ms', 'fc_runs', 'fc_seed', 'fc_max_steps', 'max_parallel_slots', 'areas', 'adapters']);
+const ALLOWED_VERIFICATION_KEYS = new Set([
+  'default_bound',
+  'alloy_steps',
+  'alloy_int_bitwidth',
+  'alloy_jar',
+  'alloy_solver',
+  'z3_timeout_ms',
+  'fc_runs',
+  'fc_seed',
+  'fc_max_steps',
+  'max_parallel_slots',
+  'areas',
+  'adapters',
+]);
 const ALLOWED_AREA_VERIFICATION_KEYS = new Set(['fc_runs']);
 const ALLOWED_ADAPTER_KEYS = new Set(['fc_runs', 'fc_seed', 'fc_max_steps', 'concurrency_trials']);
 const ALLOWED_HYGIENE_KEYS = new Set([
-  'max_code_lines', 'max_test_lines', 'max_spec_lines', 'max_adapter_lines',
-  'test_patterns', 'scan_secrets', 'min_clone_nodes', 'min_canon_clone_nodes',
-  'near_clone_pct', 'clone_allowlist', 'contract_allowlist', 'generated_type_clones', 'generated_member_clones', 'ratchet_file',
+  'max_code_lines',
+  'max_test_lines',
+  'max_spec_lines',
+  'max_adapter_lines',
+  'test_patterns',
+  'scan_secrets',
+  'min_clone_nodes',
+  'min_canon_clone_nodes',
+  'near_clone_pct',
+  'clone_allowlist',
+  'contract_allowlist',
+  'generated_type_clones',
+  'generated_member_clones',
+  'ratchet_file',
 ]);
 const ALLOWED_GOVERNANCE_KEYS = new Set(['enabled', 'require_decisions', 'verify_cmd', 'max_hook_output_lines']);
 const ALLOWED_HOOK_KEYS = new Set(['spec_lock_mode', 'blind_spec_reads']);
@@ -240,7 +242,12 @@ export function parseCanonConfig(source: string): CanonConfig {
 
   const verT = asTable(raw.verification, 'verification');
   assertKnownKeys(verT, ALLOWED_VERIFICATION_KEYS, 'verification');
-  const solverRaw = readTomlScalar(verT.alloy_solver, 'verification.alloy_solver', 'string', DEFAULT_CANON_CONFIG.verification.alloy_solver);
+  const solverRaw = readTomlScalar(
+    verT.alloy_solver,
+    'verification.alloy_solver',
+    'string',
+    DEFAULT_CANON_CONFIG.verification.alloy_solver,
+  );
   if (solverRaw !== 'sat4j' && solverRaw !== 'minisat') {
     throw new CanonConfigError('Invalid "verification.alloy_solver": expected "sat4j" or "minisat".');
   }
@@ -269,16 +276,36 @@ export function parseCanonConfig(source: string): CanonConfig {
     };
   }
   const verification: VerificationConfig = {
-    default_bound: readTomlScalar(verT.default_bound, 'verification.default_bound', 'pos_int', DEFAULT_CANON_CONFIG.verification.default_bound),
+    default_bound: readTomlScalar(
+      verT.default_bound,
+      'verification.default_bound',
+      'pos_int',
+      DEFAULT_CANON_CONFIG.verification.default_bound,
+    ),
     alloy_steps: readTomlScalar(verT.alloy_steps, 'verification.alloy_steps', 'string', DEFAULT_CANON_CONFIG.verification.alloy_steps),
-    alloy_int_bitwidth: readTomlScalar(verT.alloy_int_bitwidth, 'verification.alloy_int_bitwidth', 'pos_int', DEFAULT_CANON_CONFIG.verification.alloy_int_bitwidth),
+    alloy_int_bitwidth: readTomlScalar(
+      verT.alloy_int_bitwidth,
+      'verification.alloy_int_bitwidth',
+      'pos_int',
+      DEFAULT_CANON_CONFIG.verification.alloy_int_bitwidth,
+    ),
     alloy_jar: readTomlScalar(verT.alloy_jar, 'verification.alloy_jar', 'string', DEFAULT_CANON_CONFIG.verification.alloy_jar),
     alloy_solver: solverRaw,
-    z3_timeout_ms: readTomlScalar(verT.z3_timeout_ms, 'verification.z3_timeout_ms', 'pos_int', DEFAULT_CANON_CONFIG.verification.z3_timeout_ms),
+    z3_timeout_ms: readTomlScalar(
+      verT.z3_timeout_ms,
+      'verification.z3_timeout_ms',
+      'pos_int',
+      DEFAULT_CANON_CONFIG.verification.z3_timeout_ms,
+    ),
     fc_runs: readTomlScalar(verT.fc_runs, 'verification.fc_runs', 'pos_int', DEFAULT_CANON_CONFIG.verification.fc_runs),
     fc_seed: readTomlScalar(verT.fc_seed, 'verification.fc_seed', 'seed_int') ?? DEFAULT_CANON_CONFIG.verification.fc_seed ?? 42,
     fc_max_steps: readTomlScalar(verT.fc_max_steps, 'verification.fc_max_steps', 'pos_int', DEFAULT_CANON_CONFIG.verification.fc_max_steps),
-    max_parallel_slots: readTomlScalar(verT.max_parallel_slots, 'verification.max_parallel_slots', 'pos_int', DEFAULT_CANON_CONFIG.verification.max_parallel_slots),
+    max_parallel_slots: readTomlScalar(
+      verT.max_parallel_slots,
+      'verification.max_parallel_slots',
+      'pos_int',
+      DEFAULT_CANON_CONFIG.verification.max_parallel_slots,
+    ),
     areas,
     adapters,
   };
@@ -346,23 +373,9 @@ export function parseCanonConfig(source: string): CanonConfig {
     throw new CanonConfigError(`Expected "hook.spec_lock_mode" to be "deny" or "ask", got "${rawLockMode}".`);
   }
   const blindSpecReads = readTomlScalar(hookT.blind_spec_reads, 'hook.blind_spec_reads', 'boolean', false);
-  const hook: HookConfig = {
-    spec_lock_mode: rawLockMode ?? 'deny',
-    blind_spec_reads: blindSpecReads,
-  };
+  const hook: HookConfig = { spec_lock_mode: rawLockMode ?? 'deny', blind_spec_reads: blindSpecReads };
 
-  return {
-    project,
-    targets,
-    codec,
-    codegen,
-    code_areas: codeAreas,
-    verification,
-    boundaries,
-    hygiene,
-    governance,
-    hook,
-  };
+  return { project, targets, codec, codegen, code_areas: codeAreas, verification, boundaries, hygiene, governance, hook };
 }
 
 /**

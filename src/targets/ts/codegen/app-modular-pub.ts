@@ -114,10 +114,7 @@ function walkActionSurface(
   if (act.returnExpr !== undefined) walkExpr(act.returnExpr, areaName);
 }
 
-function collectLocalExportedRuleFns(
-  entry: AreaModularEntry,
-  allowedRules: ReadonlySet<string> | undefined,
-): ReadonlySet<string> {
+function collectLocalExportedRuleFns(entry: AreaModularEntry, allowedRules: ReadonlySet<string> | undefined): ReadonlySet<string> {
   const out = new Set<string>();
   const queued = new Set<string>();
   const queue: string[] = [];
@@ -133,7 +130,7 @@ function collectLocalExportedRuleFns(
   };
 
   for (const r of entry.tables.rulesToEmit) {
-    const isReader = entry.tables.isReaderByKey.get(callableKey(r.irRule.area, r.irRule.name)) ?? (r.irRule.purity === 'state_reader');
+    const isReader = entry.tables.isReaderByKey.get(callableKey(r.irRule.area, r.irRule.name)) ?? r.irRule.purity === 'state_reader';
     if (isReader || r.irRule.area !== entry.areaName || r.exportedName === null) continue;
     if (allowedRules === undefined || allowedRules.has(r.irRule.name)) {
       enqueueLocal(r.irRule.area, r.irRule.name);
@@ -273,19 +270,17 @@ export function applyCatalogPubVisibility(
   if (program === undefined) return entries;
   const { requiredTypeKeys, ensureType, enqueueRule, walkerRef, drainRules } = createTypeClosureTracker(program);
 
-  const prelim = entries.map((entry) => {
+  const prelim = entries.map(entry => {
     const filtered = resolveTsAppExportFilter(tsAppCfg?.exports, entry.pubSurface.areaHasPub);
     const localPureRules = new Set<string>();
     for (const r of entry.tables.rulesToEmit) {
-      const isReader = entry.tables.isReaderByKey.get(callableKey(r.irRule.area, r.irRule.name)) ?? (r.irRule.purity === 'state_reader');
+      const isReader = entry.tables.isReaderByKey.get(callableKey(r.irRule.area, r.irRule.name)) ?? r.irRule.purity === 'state_reader';
       if (!isReader && r.irRule.area === entry.areaName && r.exportedName !== null) {
         if (!filtered || entry.pubSurface.pubRules.has(r.irRule.name)) localPureRules.add(r.irRule.name);
       }
     }
     const allowedPublicRules = filtered ? localPureRules : undefined;
-    const allowedRowActions = filtered
-      ? entry.rowActions.filter((ra) => entry.pubSurface.pubActions.has(ra.action.name))
-      : entry.rowActions;
+    const allowedRowActions = filtered ? entry.rowActions.filter(ra => entry.pubSurface.pubActions.has(ra.action.name)) : entry.rowActions;
     const hasRulesFile = splitSet.has('rules') && localPureRules.size > 0;
     const hasTransitionsFile = splitSet.has('transitions') && allowedRowActions.length > 0;
     const hasMachineFile =
@@ -293,13 +288,9 @@ export function applyCatalogPubVisibility(
       entry.isStateful &&
       (!filtered || entry.pubSurface.pubActions.size > 0 || entry.pubSurface.pubQueries.size > 0);
     const allowedContractActions =
-      !filtered || hasMachineFile
-        ? entry.irArea.actions
-        : entry.irArea.actions.filter((a) => entry.pubSurface.pubActions.has(a.name));
+      !filtered || hasMachineFile ? entry.irArea.actions : entry.irArea.actions.filter(a => entry.pubSurface.pubActions.has(a.name));
     const allowedContractQueries =
-      !filtered || hasMachineFile
-        ? entry.irArea.queries
-        : entry.irArea.queries.filter((q) => entry.pubSurface.pubQueries.has(q.name));
+      !filtered || hasMachineFile ? entry.irArea.queries : entry.irArea.queries.filter(q => entry.pubSurface.pubQueries.has(q.name));
     const exportedRuleFnNames = hasRulesFile ? collectLocalExportedRuleFns(entry, allowedPublicRules) : new Set<string>();
 
     for (const tn of entry.pubSurface.pubTypes) {
@@ -317,7 +308,7 @@ export function applyCatalogPubVisibility(
     } else {
       for (const rName of localPureRules) enqueueRule(entry.areaName, rName);
       const walkedAct = new Set<string>();
-      for (const act of [...allowedContractActions, ...allowedRowActions.map((ra) => ra.action)]) {
+      for (const act of [...allowedContractActions, ...allowedRowActions.map(ra => ra.action)]) {
         if (walkedAct.has(act.name)) continue;
         walkedAct.add(act.name);
         walkActionSurface(act, entry.areaName, ensureType, walkerRef.walkExpr, walkerRef.walkEffect);
@@ -341,14 +332,13 @@ export function applyCatalogPubVisibility(
 
   drainRules();
 
-  return prelim.map((p) => {
+  return prelim.map(p => {
     const e = p.entry;
     const isEmittedLocal = (td: OrderedTypeEntry): boolean =>
-      isLocallyEmittedModularType(td, e.areaName, program) &&
-      (!p.filtered || requiredTypeKeys.has(typeKey(td.areaName, td.origName)));
+      isLocallyEmittedModularType(td, e.areaName, program) && (!p.filtered || requiredTypeKeys.has(typeKey(td.areaName, td.origName)));
     const emittedLocalCount = e.tables.orderedTypes.filter(isEmittedLocal).length;
     const emittedTypeKeys = p.filtered
-      ? new Set(e.tables.orderedTypes.filter(isEmittedLocal).map((td) => typeKey(td.areaName, td.origName)))
+      ? new Set(e.tables.orderedTypes.filter(isEmittedLocal).map(td => typeKey(td.areaName, td.origName)))
       : undefined;
     const hasTypesFile =
       splitSet.has('types') &&

@@ -4,13 +4,7 @@ import { containsEntityType, type SemType } from '../../../core/types.ts';
 import { nextTmp, type CompileContext, type LocalEntityInfo } from './context.ts';
 import { resolveTypeNameTS, sanitizeIdent, typeKey } from './names.ts';
 
-function emitMapForOf(
-  kVar: string,
-  vVar: string,
-  kBody: string | null,
-  vBody: string | null,
-  valExpr: string,
-): string | null {
+function emitMapForOf(kVar: string, vVar: string, kBody: string | null, vBody: string | null, valExpr: string): string | null {
   if (kBody === null && vBody === null) return null;
   if (kBody !== null && vBody !== null) return `for (const [${kVar}, ${vVar}] of ${valExpr}) { ${kBody} ${vBody} }`;
   if (kBody !== null) return `for (const [${kVar}] of ${valExpr}) { ${kBody} }`;
@@ -66,23 +60,19 @@ function emitUnionSwitchCheck(
 }
 
 /** Emits a runtime refinement check statement for `valExpr`, or `null` if unrefined. */
-export function compileRuntimeRefinementCheck(
-  valExpr: string,
-  t: SemType,
-  label: string,
-  ctx: CompileContext,
-): string | null {
+export function compileRuntimeRefinementCheck(valExpr: string, t: SemType, label: string, ctx: CompileContext): string | null {
   if (!hasRefinement(t)) return null;
   if (t.kind === 'refined') {
     const checks: string[] = [];
     if (t.base === 'int') {
       checks.push(`(${valExpr}) >= ${t.min}n && (${valExpr}) <= ${t.max}n`);
     } else if (t.base === 'string') {
-      checks.push(`[...(${valExpr})].length >= ${t.min}`);
-      checks.push(`[...(${valExpr})].length <= ${t.max}`);
+      if (t.min > 0) checks.push(`[...(${valExpr})].length >= ${t.min}`);
+      if (t.max < Number.MAX_SAFE_INTEGER) checks.push(`[...(${valExpr})].length <= ${t.max}`);
       if (t.alphabet === 'digits') checks.push(`/^[0-9]*$/.test(${valExpr})`);
       if (t.alphabet === 'hex') checks.push(`/^[0-9a-fA-F]*$/.test(${valExpr})`);
       if (t.alphabet === 'ascii_printable') checks.push(`/^[\\x20-\\x7e]*$/.test(${valExpr})`);
+      if (t.format !== undefined) checks.push(`checkStringFormat(${valExpr}, ${JSON.stringify(t.format)})`);
     }
     if (checks.length === 0) return null;
     return `checkRefinement(${checks.join(' && ')}, ${JSON.stringify(`Refinement failed on ${label}`)});`;
@@ -94,7 +84,7 @@ export function compileRuntimeRefinementCheck(
     return sub !== null ? `${sub} ${own}` : own;
   }
   if (t.kind === 'option') {
-    return emitOptionCheck(valExpr, t, ctx, (el) => compileRuntimeRefinementCheck(el, t.elem, `${label}?`, ctx));
+    return emitOptionCheck(valExpr, t, ctx, el => compileRuntimeRefinementCheck(el, t.elem, `${label}?`, ctx));
   }
   if (t.kind === 'result') {
     return emitResultCheck(valExpr, t, ctx, (br, bt, ok) => compileRuntimeRefinementCheck(br, bt, `${label}.${ok ? 'ok' : 'err'}`, ctx));
@@ -144,12 +134,7 @@ export function compileRuntimeRefinementCheck(
 
 type EntityLeafEmitter = (ent: Extract<SemType, { kind: 'entity' }>, handleExpr: string) => string;
 
-function compileEntityPresenceCheck(
-  valExpr: string,
-  t: SemType,
-  ctx: CompileContext,
-  emitLeaf: EntityLeafEmitter,
-): string | null {
+function compileEntityPresenceCheck(valExpr: string, t: SemType, ctx: CompileContext, emitLeaf: EntityLeafEmitter): string | null {
   if (!containsEntityType(t)) return null;
   switch (t.kind) {
     case 'refined_alias':
@@ -157,7 +142,7 @@ function compileEntityPresenceCheck(
     case 'entity':
       return emitLeaf(t, valExpr);
     case 'option':
-      return emitOptionCheck(valExpr, t, ctx, (el) => compileEntityPresenceCheck(el, t.elem, ctx, emitLeaf));
+      return emitOptionCheck(valExpr, t, ctx, el => compileEntityPresenceCheck(el, t.elem, ctx, emitLeaf));
     case 'result':
       return emitResultCheck(valExpr, t, ctx, (br, bt) => compileEntityPresenceCheck(br, bt, ctx, emitLeaf));
     case 'list':
@@ -205,25 +190,20 @@ export function compileParamLivenessCheckForType(
   ctx: CompileContext,
 ): string | null {
   return compileEntityPresenceCheck(valExpr, t, ctx, (ent, h) => {
-    const pool = ent.area !== ctx.area.areaName
-      ? `${stateExpr}.imported.${ent.area}.entities.${ent.name}`
-      : `${stateExpr}.entities.${ent.name}`;
+    const pool =
+      ent.area !== ctx.area.areaName ? `${stateExpr}.imported.${ent.area}.entities.${ent.name}` : `${stateExpr}.entities.${ent.name}`;
     return `if (!${pool}.has(${h})) ${failStmt}`;
   });
 }
 
 /** Emits a runtime dangling entity handle check for `valExpr`, or `null` if none can exist. */
-export function compileDanglingCheckForType(
-  valExpr: string,
-  t: SemType,
-  path: string,
-  ctx: CompileContext,
-): string | null {
+export function compileDanglingCheckForType(valExpr: string, t: SemType, path: string, ctx: CompileContext): string | null {
   return compileEntityPresenceCheck(
     valExpr,
     t,
     ctx,
-    (ent, h) => `if (!nextState.entities.${ent.name}.has(${h})) throw new SpecDanglingReferenceError(\`Dangling entity reference \${${h}} at ${path}\`);`,
+    (ent, h) =>
+      `if (!nextState.entities.${ent.name}.has(${h})) throw new SpecDanglingReferenceError(\`Dangling entity reference \${${h}} at ${path}\`);`,
   );
 }
 
@@ -252,7 +232,7 @@ export function emitPostStateChecks(
       }
     }
     if (danglingChecks.length > 0) {
-      lines.push(`  if (${destroyedEntities.map((e) => `destroys_${e}.length > 0`).join(' || ')}) {`);
+      lines.push(`  if (${destroyedEntities.map(e => `destroys_${e}.length > 0`).join(' || ')}) {`);
       lines.push(...danglingChecks);
       lines.push('  }');
     }

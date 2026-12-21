@@ -3,13 +3,7 @@
     "PreToolUse": [
       {
         "matcher": "edit_file|write_file|run_command",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "./hooks/canon-pre-tool.sh",
-            "timeout": 15
-          }
-        ]
+        "hooks": [{ "type": "command", "command": "./hooks/canon-pre-tool.sh", "timeout": 15 }]
       }
     ]
   }

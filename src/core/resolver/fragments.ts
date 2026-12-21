@@ -18,10 +18,7 @@ export interface MergedAreaInput {
  * validates uniqueness/existence, and merges declarations into one `SpecFile`
  * per area while preserving originating file-span provenance.
  */
-export function partitionAndMergeAreaFiles(
-  inputs: readonly CheckedFileInput[],
-  diags: Diagnostic[],
-): readonly MergedAreaInput[] {
+export function partitionAndMergeAreaFiles(inputs: readonly CheckedFileInput[], diags: Diagnostic[]): readonly MergedAreaInput[] {
   const primaries = new Map<string, CheckedFileInput>();
   const fragmentsByArea = new Map<string, CheckedFileInput[]>();
 
@@ -39,17 +36,10 @@ export function partitionAndMergeAreaFiles(
     }
 
     if (primaries.has(areaName)) {
-      addDiag(
-        diags,
-        'E202',
-        item.file,
-        item.ast.area.name.span,
-        `Duplicate area declaration "${areaName}".`,
-        {
-          area: areaName,
-          hint: `Use "fragment area ${areaName}" to contribute declarations from another file to area "${areaName}".`,
-        },
-      );
+      addDiag(diags, 'E202', item.file, item.ast.area.name.span, `Duplicate area declaration "${areaName}".`, {
+        area: areaName,
+        hint: `Use "fragment area ${areaName}" to contribute declarations from another file to area "${areaName}".`,
+      });
       continue;
     }
     primaries.set(areaName, item);
@@ -71,26 +61,17 @@ export function partitionAndMergeAreaFiles(
 
   const out: MergedAreaInput[] = [];
   for (const [areaName, primary] of primaries) {
-    const frags = [...(fragmentsByArea.get(areaName) ?? [])].sort((a, b) =>
-      compareCodePoints(a.file, b.file),
-    );
-    const files = [primary.file, ...frags.map((f) => f.file)];
+    const frags = [...(fragmentsByArea.get(areaName) ?? [])].sort((a, b) => compareCodePoints(a.file, b.file));
+    const files = [primary.file, ...frags.map(f => f.file)];
     const mergedSpec: SpecFile =
       frags.length === 0
         ? primary.ast
         : {
             ...primary.ast,
-            uses: [...primary.ast.uses, ...frags.flatMap((f) => f.ast.uses)],
-            decls: [...primary.ast.decls, ...frags.flatMap((f) => f.ast.decls)],
+            uses: [...primary.ast.uses, ...frags.flatMap(f => f.ast.uses)],
+            decls: [...primary.ast.decls, ...frags.flatMap(f => f.ast.decls)],
           };
-    out.push({
-      areaName,
-      primary,
-      fragments: frags,
-      files,
-      fileSet: new Set(files),
-      mergedSpec,
-    });
+    out.push({ areaName, primary, fragments: frags, files, fileSet: new Set(files), mergedSpec });
   }
   return out;
 }

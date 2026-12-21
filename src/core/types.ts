@@ -1,10 +1,5 @@
 import type { Expr } from './ast.ts';
-import {
-  typeEquals,
-  unwrapType,
-  type SemType,
-  type StringAlphabet,
-} from './types-core.ts';
+import { typeEquals, unwrapType, type SemType, type StringAlphabet } from './types-core.ts';
 
 export * from './types-core.ts';
 export * from './types-cardinality.ts';
@@ -36,21 +31,37 @@ function extractIntBoundsFromWhere(expr: Expr): { readonly min: number; readonly
     else if (op === '>') min = Math.max(min, k + 1);
     else if (op === '<=') max = Math.min(max, k);
     else if (op === '<') max = Math.min(max, k - 1);
-    else { min = Math.max(min, k); max = Math.min(max, k); }
+    else {
+      min = Math.max(min, k);
+      max = Math.min(max, k);
+    }
   };
   const flipOp = (op: '<' | '<=' | '>' | '>=' | '=='): '<' | '<=' | '>' | '>=' | '==' =>
     op === '<' ? '>' : op === '<=' ? '>=' : op === '>' ? '<' : op === '>=' ? '<=' : '==';
   const walk = (e: Expr): void => {
-    if (e.kind === 'paren') { walk(e.inner); return; }
-    if (e.kind === 'binary' && e.op === 'and') { walk(e.left); walk(e.right); return; }
+    if (e.kind === 'paren') {
+      walk(e.inner);
+      return;
+    }
+    if (e.kind === 'binary' && e.op === 'and') {
+      walk(e.left);
+      walk(e.right);
+      return;
+    }
     if (e.kind === 'binary' && (e.op === '<' || e.op === '<=' || e.op === '>' || e.op === '>=' || e.op === '==')) {
       if (isSelfRefExpr(e.left)) {
         const k = intLiteralOf(e.right);
-        if (k !== null) { applyOp(e.op, k); return; }
+        if (k !== null) {
+          applyOp(e.op, k);
+          return;
+        }
       }
       if (isSelfRefExpr(e.right)) {
         const k = intLiteralOf(e.left);
-        if (k !== null) { applyOp(flipOp(e.op), k); return; }
+        if (k !== null) {
+          applyOp(flipOp(e.op), k);
+          return;
+        }
       }
     }
     exact = false;
@@ -101,14 +112,11 @@ export function isSubtype(sub: SemType, sup: SemType): boolean {
 
   // subset <: subset
   if (sub.kind === 'subset' && sup.kind === 'subset') {
-    if (
-      sub.parentEnum.area !== sup.parentEnum.area ||
-      sub.parentEnum.name !== sup.parentEnum.name
-    ) {
+    if (sub.parentEnum.area !== sup.parentEnum.area || sub.parentEnum.name !== sup.parentEnum.name) {
       return false;
     }
     const supSet = new Set(sup.members);
-    return sub.members.every((m) => supSet.has(m));
+    return sub.members.every(m => supSet.has(m));
   }
 
   // enum <: full-coverage subset
@@ -117,7 +125,20 @@ export function isSubtype(sub: SemType, sup: SemType): boolean {
       return false;
     }
     const supSet = new Set(sup.members);
-    return sub.members.every((m) => supSet.has(m));
+    return sub.members.every(m => supSet.has(m));
+  }
+
+  // Generator-only `String(sample: [...])` does not narrow the runtime type.
+  if (
+    sub.kind === 'string' &&
+    sup.kind === 'refined' &&
+    sup.base === 'string' &&
+    sup.min === 0 &&
+    sup.max === Number.MAX_SAFE_INTEGER &&
+    sup.alphabet === undefined &&
+    sup.format === undefined
+  ) {
+    return true;
   }
 
   // refined bounds
@@ -128,18 +149,14 @@ export function isSubtype(sub: SemType, sup: SemType): boolean {
       const rangeOk = sub.min >= sup.min && sub.max <= sup.max;
       if (!rangeOk) return false;
       if (sub.base === 'int') return true;
+      if (sup.format !== undefined && sub.format !== sup.format) return false;
       return alphabetSubsumes(sub.alphabet ?? 'utf8', sup.alphabet ?? 'utf8');
     }
     return false;
   }
 
   // inline anonymous record covariance
-  if (
-    sub.kind === 'record' &&
-    sup.kind === 'record' &&
-    sub.name === undefined &&
-    sup.name === undefined
-  ) {
+  if (sub.kind === 'record' && sup.kind === 'record' && sub.name === undefined && sup.name === undefined) {
     if (sub.fields.size !== sup.fields.size) return false;
     for (const [k, sv] of sub.fields) {
       const tv = sup.fields.get(k);
@@ -185,10 +202,7 @@ function alphabetSubsumes(sub: StringAlphabet, sup: StringAlphabet): boolean {
   return false;
 }
 
-function lubAlphabet(
-  a: StringAlphabet | undefined,
-  b: StringAlphabet | undefined,
-): StringAlphabet | undefined {
+function lubAlphabet(a: StringAlphabet | undefined, b: StringAlphabet | undefined): StringAlphabet | undefined {
   const effA = a ?? 'utf8';
   const effB = b ?? 'utf8';
   if (effA === effB) return effA === 'utf8' ? undefined : effA;
@@ -197,22 +211,14 @@ function lubAlphabet(
   return undefined;
 }
 
-type EnumParent = {
-  readonly area: string;
-  readonly name: string;
-  readonly members: readonly string[] | undefined;
-};
+type EnumParent = { readonly area: string; readonly name: string; readonly members: readonly string[] | undefined };
 
 function getEnumParent(t: SemType): EnumParent | null {
   if (t.kind === 'enum') {
     return { area: t.area, name: t.name, members: t.members };
   }
   if (t.kind === 'subset') {
-    return {
-      area: t.parentEnum.area,
-      name: t.parentEnum.name,
-      members: t.parentMembers,
-    };
+    return { area: t.parentEnum.area, name: t.parentEnum.name, members: t.parentMembers };
   }
   return null;
 }
@@ -231,12 +237,7 @@ export function lub(a: SemType, b: SemType): SemType | null {
 
   const aParent = getEnumParent(a);
   const bParent = getEnumParent(b);
-  if (
-    aParent !== null &&
-    bParent !== null &&
-    aParent.area === bParent.area &&
-    aParent.name === bParent.name
-  ) {
+  if (aParent !== null && bParent !== null && aParent.area === bParent.area && aParent.name === bParent.name) {
     if (a.kind === 'enum') return a;
     if (b.kind === 'enum') return b;
     const parentMembers = aParent.members ?? bParent.members;
@@ -244,17 +245,9 @@ export function lub(a: SemType, b: SemType): SemType | null {
       ...(a as Extract<SemType, { kind: 'subset' }>).members,
       ...(b as Extract<SemType, { kind: 'subset' }>).members,
     ]);
-    const orderedMembers =
-      parentMembers !== undefined
-        ? parentMembers.filter((m) => combined.has(m))
-        : [...combined];
+    const orderedMembers = parentMembers !== undefined ? parentMembers.filter(m => combined.has(m)) : [...combined];
     if (parentMembers !== undefined && orderedMembers.length === parentMembers.length) {
-      return {
-        kind: 'enum',
-        area: aParent.area,
-        name: aParent.name,
-        members: parentMembers,
-      };
+      return { kind: 'enum', area: aParent.area, name: aParent.name, members: parentMembers };
     }
     return {
       kind: 'subset',
@@ -273,22 +266,18 @@ export function lub(a: SemType, b: SemType): SemType | null {
   if (b.kind === 'refined' && a.kind === 'string' && b.base === 'string') return a;
   if (a.kind === 'refined' && b.kind === 'refined' && a.base === b.base) {
     const alphabet = lubAlphabet(a.alphabet, b.alphabet);
+    const format = a.base === 'string' && a.format !== undefined && a.format === b.format ? a.format : undefined;
     return {
       kind: 'refined',
       base: a.base,
       min: Math.min(a.min, b.min),
       max: Math.max(a.max, b.max),
       ...(alphabet !== undefined ? { alphabet } : {}),
+      ...(format !== undefined ? { format } : {}),
     };
   }
 
-  if (
-    a.kind === 'record' &&
-    b.kind === 'record' &&
-    a.name === undefined &&
-    b.name === undefined &&
-    a.fields.size === b.fields.size
-  ) {
+  if (a.kind === 'record' && b.kind === 'record' && a.name === undefined && b.name === undefined && a.fields.size === b.fields.size) {
     const joined = new Map<string, SemType>();
     for (const [k, av] of a.fields) {
       const bv = b.fields.get(k);
@@ -320,10 +309,7 @@ export function lub(a: SemType, b: SemType): SemType | null {
       return {
         kind: 'list',
         elem: j,
-        lenBounds: {
-          min: Math.min(a.lenBounds.min, b.lenBounds.min),
-          max: Math.max(a.lenBounds.max, b.lenBounds.max),
-        },
+        lenBounds: { min: Math.min(a.lenBounds.min, b.lenBounds.min), max: Math.max(a.lenBounds.max, b.lenBounds.max) },
       };
     }
     return { kind: 'list', elem: j };

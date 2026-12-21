@@ -30,10 +30,7 @@ export function modInt(a: bigint, b: bigint): bigint {
  * Returns `true` if `t` contains any inline refinement or `refined_alias`
  * (including `List` length bounds) requiring runtime validation.
  */
-export function hasRefinement(
-  t: SemType,
-  visited: Set<SemType> = new Set(),
-): boolean {
+export function hasRefinement(t: SemType, visited: Set<SemType> = new Set()): boolean {
   if (visited.has(t)) return false;
   visited.add(t);
   switch (t.kind) {
@@ -55,7 +52,7 @@ export function hasRefinement(
       }
       return false;
     case 'tuple':
-      return t.elems.some((el) => hasRefinement(el, visited));
+      return t.elems.some(el => hasRefinement(el, visited));
     case 'union':
       for (const args of t.variants.values()) {
         for (const at of args) {
@@ -104,8 +101,7 @@ function extractConstBoundInt(e: Expr): number | null {
     u.kind === 'call' &&
     u.callee.kind === 'ref' &&
     u.callee.name.segments.length === 1 &&
-    (u.callee.name.segments[0]!.name === 'timestamp_of' ||
-      u.callee.name.segments[0]!.name === 'duration_of') &&
+    (u.callee.name.segments[0]!.name === 'timestamp_of' || u.callee.name.segments[0]!.name === 'duration_of') &&
     u.args.length === 1
   ) {
     return extractConstInt(u.args[0]!);
@@ -131,11 +127,7 @@ export function extractLinearIntBounds(
   expr: Expr | undefined,
   area: AreaEnv,
   program: ProgramEnv,
-): {
-  readonly min: bigint;
-  readonly max: bigint;
-  readonly nonLinear: readonly Expr[];
-} {
+): { readonly min: bigint; readonly max: bigint; readonly nonLinear: readonly Expr[] } {
   void area;
   void program;
   if (expr === undefined) {
@@ -156,10 +148,7 @@ export function extractLinearIntBounds(
   };
 
   for (const c of conjuncts) {
-    if (
-      c.kind === 'binary' &&
-      (c.op === '<=' || c.op === '<' || c.op === '>=' || c.op === '>' || c.op === '==')
-    ) {
+    if (c.kind === 'binary' && (c.op === '<=' || c.op === '<' || c.op === '>=' || c.op === '>' || c.op === '==')) {
       if (isSelfExpr(c.left)) {
         const k = extractConstBoundInt(c.right);
         if (k !== null) {
@@ -211,15 +200,9 @@ export function extractLinearIntBounds(
 export function isDirectLinearIntBoundsPredicate(expr: Expr): boolean {
   const e = unwrapParens(expr);
   if (e.kind === 'binary' && e.op === 'and') {
-    return (
-      isDirectLinearIntBoundsPredicate(e.left) &&
-      isDirectLinearIntBoundsPredicate(e.right)
-    );
+    return isDirectLinearIntBoundsPredicate(e.left) && isDirectLinearIntBoundsPredicate(e.right);
   }
-  if (
-    e.kind === 'binary' &&
-    (e.op === '<' || e.op === '<=' || e.op === '>' || e.op === '>=' || e.op === '==')
-  ) {
+  if (e.kind === 'binary' && (e.op === '<' || e.op === '<=' || e.op === '>' || e.op === '>=' || e.op === '==')) {
     if (isSelfExpr(e.left) && extractConstBoundInt(e.right) !== null) return true;
     if (isSelfExpr(e.right) && extractConstBoundInt(e.left) !== null) return true;
   }

@@ -4,14 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, describe, expect, test } from 'bun:test';
 import { computeTargetBoundariesCacheKey } from '../src/cli/check-cache.ts';
-import {
-  checkProgram,
-  parse,
-  parseCanonConfig,
-  parseTaskContract,
-  verifyExamples,
-  type Diagnostic,
-} from '../src/core/index.ts';
+import { checkProgram, parse, parseCanonConfig, parseTaskContract, verifyExamples, type Diagnostic } from '../src/core/index.ts';
 import { generatePythonOracleCode } from '../src/targets/python/emitter.ts';
 import { PY_RUNNER_WITNESS_SCRIPT } from '../src/targets/python/py-runner-witness.ts';
 import { runPythonAreaTests } from '../src/targets/python/test-runner.ts';
@@ -60,7 +53,9 @@ def _step(d, call, handles):
 adapter = {"name": "mem", "hydrate": _hydrate, "init": _init, "step": _step}
 `,
     });
-    const cfg = parseCanonConfig('[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "python"\n[verification]\nfc_runs = 2\nfc_max_steps = 2\nfc_seed = 7\n');
+    const cfg = parseCanonConfig(
+      '[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "python"\n[verification]\nfc_runs = 2\nfc_max_steps = 2\nfc_seed = 7\n',
+    );
     const prog = checkProgram([
       { file: 'specs/leaf.canon', ast: parse(leafSpec, 'specs/leaf.canon').ast! },
       { file: 'specs/mid.canon', ast: parse(midSpec, 'specs/mid.canon').ast! },
@@ -80,21 +75,23 @@ adapter = {"name": "mem", "hydrate": _hydrate, "init": _init, "step": _step}
       outGenDir: genDir,
       oracleFileName: 'top.py',
       oracleCode: topPy,
-      witnesses: [{
-        path: 'py-diamond.witness.json',
-        trace: {
-          version: '0.8',
-          area: 'top',
-          imported: {
-            leaf: { entities: { Box: { 'Box#1': { v: { $int: '7' } } } } },
-            mid: { imported: { leaf: { entities: { Box: { 'Box#1': { v: { $int: '99' } } } } } } },
+      witnesses: [
+        {
+          path: 'py-diamond.witness.json',
+          trace: {
+            version: '0.8',
+            area: 'top',
+            imported: {
+              leaf: { entities: { Box: { 'Box#1': { v: { $int: '7' } } } } },
+              mid: { imported: { leaf: { entities: { Box: { 'Box#1': { v: { $int: '99' } } } } } } },
+            },
+            steps: [],
           },
-          steps: [],
         },
-      }],
+      ],
       pythonBinOverride: PY_BIN,
     });
-    expect({ crashes: res.crashes, diags: res.diagnostics.filter((d) => d.severity === 'error') }).toEqual({ crashes: [], diags: [] });
+    expect({ crashes: res.crashes, diags: res.diagnostics.filter(d => d.severity === 'error') }).toEqual({ crashes: [], diags: [] });
   });
 
   test('Type-directed create ... when x != none supports Option rule arg, nested record Option field, p == some(fb), deref, and runs TS & Python', async () => {
@@ -150,20 +147,36 @@ example "some execution" because "All fields populate accurately when p != none.
 }
 `;
     const p = parse(spec, 'specs/tree2.canon');
-    expect(p.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(p.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
     const chk = checkProgram([{ file: 'specs/tree2.canon', ast: p.ast! }]);
-    expect(chk.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(chk.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
     const exDiags: Diagnostic[] = [];
     verifyExamples(chk.program.areaOrder[0]!, chk.program, exDiags);
-    expect(exDiags.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(exDiags.filter(d => d.severity === 'error')).toEqual([]);
 
     const tsCode = generateOracleCode(chk.program.areaOrder[0]!, chk.program);
     const modDir = makeWs('tree2-ts', { 'tree2.ts': tsCode });
     if (existsSync(join(ROOT, 'node_modules'))) symlinkSync(join(ROOT, 'node_modules'), join(modDir, 'node_modules'), 'dir');
     const mod = (await import(join(modDir, 'tree2.ts'))) as {
       createInitialState: () => unknown;
-      stepAction: (s: unknown, call: { action: string; args: Record<string, unknown> }) => {
-        nextState: { entities: Record<string, Map<string, { owner: string; parent_ref: string | null; nested: { ref: string | null; matches_fb: boolean; via_rule: string }; lbl: string }>> };
+      stepAction: (
+        s: unknown,
+        call: { action: string; args: Record<string, unknown> },
+      ) => {
+        nextState: {
+          entities: Record<
+            string,
+            Map<
+              string,
+              {
+                owner: string;
+                parent_ref: string | null;
+                nested: { ref: string | null; matches_fb: boolean; via_rule: string };
+                lbl: string;
+              }
+            >
+          >;
+        };
         outcome: { result: string | null };
       };
     };
@@ -209,9 +222,9 @@ rule call_widen(b: Bounded) -> Wide because "Narrow subrange widens cleanly." = 
 example "widen bounded" because "Valid." { expect call_widen(25) == 25 }
 `;
     const rParsed = parse(rangeSpec, 'specs/ranges.canon');
-    expect(rParsed.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(rParsed.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
     const rChecked = checkProgram([{ file: 'specs/ranges.canon', ast: rParsed.ast! }]);
-    expect(rChecked.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(rChecked.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
 
     // 2. Python witness replay with keyword field `from` serialized as `from_`, plus IntEnum before int in _to_trace_json
     if (HAS_PY_DEPS) {
@@ -233,7 +246,9 @@ def _step(d, call, handles): return {"action": "forward", "result": call["args"]
 adapter = {"name": "mem", "init": _init, "step": _step}
 `,
       });
-      const cfg = parseCanonConfig('[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "python"\n[verification]\nfc_runs = 2\nfc_max_steps = 2\nfc_seed = 3\n');
+      const cfg = parseCanonConfig(
+        '[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "python"\n[verification]\nfc_runs = 2\nfc_max_steps = 2\nfc_seed = 3\n',
+      );
       const kwProg = checkProgram([{ file: 'specs/kw_rec.canon', ast: parse(kwSpec, 'specs/kw_rec.canon').ast! }]).program;
       const kwPy = generatePythonOracleCode(kwProg.areaOrder[0]!, kwProg);
       mkdirSync(join(kwWs, '.gen'), { recursive: true });
@@ -246,35 +261,50 @@ adapter = {"name": "mem", "init": _init, "step": _step}
         outGenDir: join(kwWs, '.gen'),
         oracleFileName: 'kw_rec.py',
         oracleCode: kwPy,
-        witnesses: [{
-          path: 'kw.witness.json',
-          trace: {
-            version: '0.8',
-            area: 'kw_rec',
-            steps: [{ action: 'forward', args: { pkt: { from_: 'alice', qty: { $int: '2' } } }, expectedOutcome: { action: 'forward', result: 'alice' } }],
+        witnesses: [
+          {
+            path: 'kw.witness.json',
+            trace: {
+              version: '0.8',
+              area: 'kw_rec',
+              steps: [
+                {
+                  action: 'forward',
+                  args: { pkt: { from_: 'alice', qty: { $int: '2' } } },
+                  expectedOutcome: { action: 'forward', result: 'alice' },
+                },
+              ],
+            },
           },
-        }],
+        ],
         pythonBinOverride: PY_BIN,
       });
-      expect({ crashes: kwRes.crashes, diags: kwRes.diagnostics.filter((d) => d.severity === 'error') }).toEqual({ crashes: [], diags: [] });
+      expect({ crashes: kwRes.crashes, diags: kwRes.diagnostics.filter(d => d.severity === 'error') }).toEqual({ crashes: [], diags: [] });
 
       const enumCheck = spawnSync(
         PY_BIN,
-        ['-c', `import enum, dataclasses, re, random\ndef _get(o, *ns, default=None):\n    return default\ndef _extract_dict(v): return v if isinstance(v, dict) else {}\n${PY_RUNNER_WITNESS_SCRIPT}\nclass Code(enum.IntEnum):\n    LOW = 1\nassert _to_trace_json(Code.LOW) == 1, repr(_to_trace_json(Code.LOW))\n`],
+        [
+          '-c',
+          `import enum, dataclasses, re, random\ndef _get(o, *ns, default=None):\n    return default\ndef _extract_dict(v): return v if isinstance(v, dict) else {}\n${PY_RUNNER_WITNESS_SCRIPT}\nclass Code(enum.IntEnum):\n    LOW = 1\nassert _to_trace_json(Code.LOW) == 1, repr(_to_trace_json(Code.LOW))\n`,
+        ],
         { encoding: 'utf8' },
       );
       expect({ status: enumCheck.status, err: enumCheck.stderr }).toEqual({ status: 0, err: '' });
     }
 
     // 3. Hand-edited blind_spec_reads: true without phase: spec rejected with E703
-    const badTask = parseTaskContract(`canon task 0.8\ntask feature "No phase" {\n  blind_spec_reads: true\n  scope { allow_code: ["src/"] }\n}\n`, '.canon/task.canon');
-    expect(badTask.diagnostics.some((d) => d.code === 'E703' && d.message.includes('phase: spec'))).toBe(true);
+    const badTask = parseTaskContract(
+      `canon task 0.8\ntask feature "No phase" {\n  blind_spec_reads: true\n  scope { allow_code: ["src/"] }\n}\n`,
+      '.canon/task.canon',
+    );
+    expect(badTask.diagnostics.some(d => d.code === 'E703' && d.message.includes('phase: spec'))).toBe(true);
 
     // 4. Hook blind globs & recursive search commands
     const ws = makeWs('blind-globs', {
       'canon.toml': '[project]\nspec_version = "0.8"\nspecs_dir = "specs"\n\n[hook]\nblind_spec_reads = true\n',
       'specs/core.canon': 'canon 0.8\narea core\n  owns code "src/core/"\nrule id(x: Int) -> Int because "Identity." = x\n',
-      '.canon/task.canon': 'canon task 0.8\ntask feature "Spec" {\n  base: "HEAD"\n  phase: spec\n  scope { allow_spec: [+rule core] allow_code: [owns(core)] }\n}\n',
+      '.canon/task.canon':
+        'canon task 0.8\ntask feature "Spec" {\n  base: "HEAD"\n  phase: spec\n  scope { allow_spec: [+rule core] allow_code: [owns(core)] }\n}\n',
     });
     for (const cmd of ['cat src/core/**', 'head src/c*/x.ts', 'ls -R', 'tree', 'egrep -r foo']) {
       const r = spawnSync('bun', [BIN, 'hook', 'pre-tool', '--format', 'claude'], {
@@ -366,22 +396,26 @@ example "checks ok" because "All calls execute cleanly."
 }
 `;
     const p = parse(spec, 'specs/next_step_ref.canon');
-    expect(p.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(p.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
     const chk = checkProgram([{ file: 'specs/next_step_ref.canon', ast: p.ast! }]);
-    expect(chk.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(chk.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
 
     const tsCode = generateOracleCode(chk.program.areaOrder[0]!, chk.program);
     const dir = makeWs('ts-union-ret-rf', {
       'next_step_ref.ts': tsCode,
       'tsconfig.json': JSON.stringify({
-        compilerOptions: { strict: true, target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', noEmit: true, skipLibCheck: true },
+        compilerOptions: {
+          strict: true,
+          target: 'ES2022',
+          module: 'ESNext',
+          moduleResolution: 'bundler',
+          noEmit: true,
+          skipLibCheck: true,
+        },
       }),
     });
     if (existsSync(join(ROOT, 'node_modules'))) symlinkSync(join(ROOT, 'node_modules'), join(dir, 'node_modules'), 'dir');
-    const tsChk = spawnSync(process.execPath, ['check', '-p', join(dir, 'tsconfig.json')], {
-      cwd: dir,
-      encoding: 'utf8',
-    });
+    const tsChk = spawnSync(process.execPath, ['check', '-p', join(dir, 'tsconfig.json')], { cwd: dir, encoding: 'utf8' });
     expect({ status: tsChk.status, msg: tsChk.status === 0 ? '' : `${tsChk.stdout}\n${tsChk.stderr}` }).toEqual({ status: 0, msg: '' });
   });
 
@@ -482,7 +516,7 @@ query get_tag(t: Tenant) -> Int because "Query requiring imported Tenant."
       { file: 'specs/owner.canon', ast: pOwner },
       { file: 'specs/egress.canon', ast: pEgress },
     ]);
-    expect(chk.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(chk.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
     const oracleCode = generateOracleCode(chk.program.areas.get('egress')!, chk.program);
     writeFileSync(join(ws, 'egress.oracle.check.ts'), oracleCode, 'utf8');
     const mod = await import(join(ws, 'egress.oracle.check.ts'));
@@ -531,17 +565,18 @@ example "ok" because "Runs cleanly in evaluator."
 }
 `;
     const np = parse(narSpec, 'specs/opt_generic.canon');
-    expect(np.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(np.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
     const nchk = checkProgram([{ file: 'specs/opt_generic.canon', ast: np.ast! }]);
-    expect(nchk.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(nchk.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
     const nExDiags: Diagnostic[] = [];
     verifyExamples(nchk.program.areaOrder[0]!, nchk.program, nExDiags);
-    expect(nExDiags.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(nExDiags.filter(d => d.severity === 'error')).toEqual([]);
 
     // 2. #9: env action sampleable while non-env action requires empty imported pool does not hang
     const envWs = makeWs('env-empty-pool', {
       'canon.toml': '[project]\nspec_version = "0.8"\nspecs_dir = "specs"\n\n[verification]\nfc_runs = 6\nfc_max_steps = 4\n',
-      'specs/up.canon': 'canon 0.8\narea up\nentity Tok bound 2 { k: Int }\naction mk() -> Tok because "Make tok." { let t = create Tok { k: 1 }\n return t }\n',
+      'specs/up.canon':
+        'canon 0.8\narea up\nentity Tok bound 2 { k: Int }\naction mk() -> Tok because "Make tok." { let t = create Tok { k: 1 }\n return t }\n',
       'specs/down.canon': `canon 0.8
 area down
   reads up
@@ -551,7 +586,8 @@ state { n: Int = 0 }
 env action clock() -> Int because "Tick clock." { state.n := state.n + 1\n return next(state.n) }
 action use_tok(t: Tok) -> Int because "Use tok." { return state.n }
 `,
-      'ad.ts': 'export const ad = { name: "ad", init() { return {}; }, step(_d: unknown, call: { action: string }) { return { action: call.action, result: 0 }; } };\n',
+      'ad.ts':
+        'export const ad = { name: "ad", init() { return {}; }, step(_d: unknown, call: { action: string }) { return { action: call.action, result: 0 }; } };\n',
     });
     if (existsSync(join(ROOT, 'node_modules'))) symlinkSync(join(ROOT, 'node_modules'), join(envWs, 'node_modules'), 'dir');
     const envRun = spawnSync('bun', [BIN, 'test', '--area', 'down'], { cwd: envWs, encoding: 'utf8', timeout: 8000 });
@@ -561,7 +597,8 @@ action use_tok(t: Tok) -> Int because "Use tok." { return state.n }
     const hWs = makeWs('hook-regex', {
       'canon.toml': '[project]\nspec_version = "0.8"\nspecs_dir = "specs"\n\n[hook]\nblind_spec_reads = true\n',
       'specs/core.canon': 'canon 0.8\narea core\n  owns code "src/core/"\nrule id(x: Int) -> Int because "Id." = x\n',
-      '.canon/task.canon': 'canon task 0.8\ntask feature "Spec" {\n  base: "HEAD"\n  phase: spec\n  scope { allow_spec: [+rule core] allow_code: [owns(core)] }\n}\n',
+      '.canon/task.canon':
+        'canon task 0.8\ntask feature "Spec" {\n  base: "HEAD"\n  phase: spec\n  scope { allow_spec: [+rule core] allow_code: [owns(core)] }\n}\n',
     });
     for (const okCmd of [
       'grep "[foo" specs/core.canon',
@@ -589,8 +626,12 @@ action use_tok(t: Tok) -> Int because "Use tok." { return state.n }
       'tsconfig.a.json': '{"compilerOptions":{"strict":true}}',
       'tsconfig.b.json': '{"compilerOptions":{"strict":true}}',
     });
-    const arrCfg = parseCanonConfig('[project]\nspec_version = "0.8"\nspecs_dir = "specs"\n[targets.typescript]\ntsconfig = ["tsconfig.a.json", "tsconfig.b.json"]\n');
-    const prog = checkProgram([{ file: 'specs/s.canon', ast: parse('canon 0.8\narea s\nrule id(x: Int) -> Int because "Id." = x\n', 'specs/s.canon').ast! }]).program;
+    const arrCfg = parseCanonConfig(
+      '[project]\nspec_version = "0.8"\nspecs_dir = "specs"\n[targets.typescript]\ntsconfig = ["tsconfig.a.json", "tsconfig.b.json"]\n',
+    );
+    const prog = checkProgram([
+      { file: 'specs/s.canon', ast: parse('canon 0.8\narea s\nrule id(x: Int) -> Int because "Id." = x\n', 'specs/s.canon').ast! },
+    ]).program;
     const k1 = computeTargetBoundariesCacheKey('ts', arrCfg, cWs, [], prog);
     writeFileSync(join(cWs, 'tsconfig.b.json'), '{"compilerOptions":{"strict":false}}', 'utf8');
     const k2 = computeTargetBoundariesCacheKey('ts', arrCfg, cWs, [], prog);

@@ -18,32 +18,15 @@ export class TomlFloatValue {
   }
 }
 
-export type TomlValue =
-  | string
-  | number
-  | TomlFloatValue
-  | boolean
-  | readonly TomlValue[]
-  | TomlTable;
+export type TomlValue = string | number | TomlFloatValue | boolean | readonly TomlValue[] | TomlTable;
 
 export type TomlTable = { [key: string]: TomlValue };
 
 export function isTomlTable(val: TomlValue | undefined): val is TomlTable {
-  return (
-    typeof val === 'object' &&
-    val !== null &&
-    !Array.isArray(val) &&
-    !(val instanceof TomlFloatValue)
-  );
+  return typeof val === 'object' && val !== null && !Array.isArray(val) && !(val instanceof TomlFloatValue);
 }
 
-const BASIC_ESCAPES: Readonly<Record<string, string>> = {
-  '"': '"',
-  '\\': '\\',
-  n: '\n',
-  r: '\r',
-  t: '\t',
-};
+const BASIC_ESCAPES: Readonly<Record<string, string>> = { '"': '"', '\\': '\\', n: '\n', r: '\r', t: '\t' };
 
 /**
  * Recursive-descent parser for the `canon.toml` subset of TOML.
@@ -108,9 +91,7 @@ export class TomlParser {
 
   private expectChar(expected: string): void {
     if (this.peek() !== expected) {
-      throw new CanonConfigError(
-        `Invalid TOML on line ${this.line}: expected "${expected}", got "${this.peek() || 'EOF'}".`,
-      );
+      throw new CanonConfigError(`Invalid TOML on line ${this.line}: expected "${expected}", got "${this.peek() || 'EOF'}".`);
     }
     this.advance();
   }
@@ -152,9 +133,7 @@ export class TomlParser {
       this.advance();
       return;
     }
-    throw new CanonConfigError(
-      `Invalid TOML on line ${this.line}: unexpected trailing token "${this.peek()}".`,
-    );
+    throw new CanonConfigError(`Invalid TOML on line ${this.line}: unexpected trailing token "${this.peek()}".`);
   }
 
   private parseTableHeader(): string[] {
@@ -323,12 +302,7 @@ export class TomlParser {
     }
   }
 
-  private descendTable(
-    root: TomlTable,
-    path: readonly string[],
-    limit: number,
-    conflictMessage: string,
-  ): TomlTable {
+  private descendTable(root: TomlTable, path: readonly string[], limit: number, conflictMessage: string): TomlTable {
     let cur = root;
     for (let i = 0; i < limit; i++) {
       const seg = path[i]!;
@@ -348,21 +322,11 @@ export class TomlParser {
   }
 
   private ensureTable(root: TomlTable, path: readonly string[]): TomlTable {
-    return this.descendTable(
-      root,
-      path,
-      path.length,
-      `TOML key "${path.join('.')}" conflicts with a non-table value.`,
-    );
+    return this.descendTable(root, path, path.length, `TOML key "${path.join('.')}" conflicts with a non-table value.`);
   }
 
   private assignKeyPath(root: TomlTable, path: readonly string[], value: TomlValue): void {
-    const cur = this.descendTable(
-      root,
-      path,
-      path.length - 1,
-      `TOML dotted key "${path.join('.')}" conflicts with non-table.`,
-    );
+    const cur = this.descendTable(root, path, path.length - 1, `TOML dotted key "${path.join('.')}" conflicts with non-table.`);
     const leaf = path[path.length - 1]!;
     this.assertSafeKey(leaf, path);
     if (Object.hasOwn(cur, leaf)) {

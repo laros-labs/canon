@@ -18,11 +18,7 @@ export function createAdapterProgressReporter(params: {
 }): AdapterProgressReporter {
   const { enabled, areaName, adapterName, totalRuns } = params;
   if (!enabled || totalRuns <= 0) {
-    return {
-      onRunStart() {},
-      onRunOk() {},
-      onRunFail() {},
-    };
+    return { onRunStart() {}, onRunOk() {}, onRunFail() {} };
   }
   const rawEnvMin = process.env.CANON_PROGRESS_MIN_MS?.trim();
   const envMin = rawEnvMin ? Number(rawEnvMin) : Number.NaN;
@@ -60,9 +56,7 @@ export function createAdapterProgressReporter(params: {
       if (durMs >= minRunMs || now - lastEmitMs >= 2000) {
         ensureHeader();
         lastEmitMs = now;
-        process.stderr.write(
-          `  [${Math.min(runIndex, totalRuns)}/${totalRuns}] fail (${formatProgressDuration(durMs)}) — ${phase}...\n`,
-        );
+        process.stderr.write(`  [${Math.min(runIndex, totalRuns)}/${totalRuns}] fail (${formatProgressDuration(durMs)}) — ${phase}...\n`);
       }
     },
   };

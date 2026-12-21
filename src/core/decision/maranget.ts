@@ -2,13 +2,7 @@ import type { Pattern, TypeRef } from '../ast.ts';
 import { resolveConstructor, resolveNamedTypeRef, type AreaEnv, type ProgramEnv } from '../env.ts';
 import { enumerateFiniteValues, makeCanonSet, matchPattern, type CanonValue } from '../evaluator.ts';
 import { compareCodePoints } from '../tokens.ts';
-import {
-  formatSemType,
-  GRID_MAX_CARDINALITY,
-  GRID_SET_ELEM_MAX_CARDINALITY,
-  unwrapType,
-  type SemType,
-} from '../types.ts';
+import { formatSemType, GRID_MAX_CARDINALITY, GRID_SET_ELEM_MAX_CARDINALITY, unwrapType, type SemType } from '../types.ts';
 
 export type MType =
   | { readonly kind: 'bool' }
@@ -22,23 +16,14 @@ export type MType =
     }
   | { readonly kind: 'option'; readonly elem: MType }
   | { readonly kind: 'result'; readonly ok: MType; readonly err: MType }
-  | {
-      readonly kind: 'record';
-      readonly typeName?: string;
-      readonly fieldNames: readonly string[];
-      readonly fields: readonly MType[];
-    }
+  | { readonly kind: 'record'; readonly typeName?: string; readonly fieldNames: readonly string[]; readonly fields: readonly MType[] }
   | {
       readonly kind: 'union';
       readonly typeName: string;
       readonly variants: readonly { readonly name: string; readonly ordinal: number; readonly args: readonly MType[] }[];
       readonly byName: ReadonlyMap<string, { readonly name: string; readonly ordinal: number; readonly args: readonly MType[] }>;
     }
-  | {
-      readonly kind: 'set_bits';
-      readonly elemValues: readonly CanonValue[];
-      readonly labels: readonly string[];
-    }
+  | { readonly kind: 'set_bits'; readonly elemValues: readonly CanonValue[]; readonly labels: readonly string[] }
   | { readonly kind: 'tuple'; readonly elems: readonly MType[] }
   | { readonly kind: 'discrete'; readonly values: readonly CanonValue[] };
 
@@ -83,14 +68,7 @@ export function compileMType(
       if (parentMembers === undefined) return null;
       const ordinals = new Map<string, number>();
       parentMembers.forEach((m, i) => ordinals.set(m, i));
-      return {
-        kind: 'enum',
-        area: t.parentEnum.area,
-        name: t.parentEnum.name,
-        isLattice: false,
-        members: t.members,
-        ordinals,
-      };
+      return { kind: 'enum', area: t.parentEnum.area, name: t.parentEnum.name, isLattice: false, members: t.members, ordinals };
     }
     case 'option': {
       const elem = compileMType(t.elem, area, program, options, visited);
@@ -102,13 +80,9 @@ export function compileMType(
       return ok === null || err === null ? null : { kind: 'result', ok, err };
     }
     case 'set': {
-      const elems = enumerateFiniteValues(t.elem, area, program, {
-        allowOpaqueLeaf: false,
-        maxSize: maxSetElem,
-        maxSetElem,
-      });
+      const elems = enumerateFiniteValues(t.elem, area, program, { allowOpaqueLeaf: false, maxSize: maxSetElem, maxSetElem });
       if (elems === null || elems.length > maxSetElem) return null;
-      const labels = elems.map((el) => (el.kind === 'enum' || el.kind === 'lattice' ? el.member : ''));
+      const labels = elems.map(el => (el.kind === 'enum' || el.kind === 'lattice' ? el.member : ''));
       return { kind: 'set_bits', elemValues: elems, labels };
     }
     case 'record': {
@@ -176,9 +150,7 @@ export function compileMType(
       return vals === null ? null : { kind: 'discrete', values: vals };
     }
     default:
-      return options.allowOpaqueLeaf
-        ? { kind: 'discrete', values: [{ kind: 'opaque', typeLabel: formatSemType(t) }] }
-        : null;
+      return options.allowOpaqueLeaf ? { kind: 'discrete', values: [{ kind: 'opaque', typeLabel: formatSemType(t) }] } : null;
   }
 }
 
@@ -190,7 +162,7 @@ export function mTypeCtors(mt: MType): readonly MCtorSpec[] {
         { tag: 'true', argTypes: [] },
       ];
     case 'enum':
-      return mt.members.map((m) => ({ tag: m, argTypes: [] }));
+      return mt.members.map(m => ({ tag: m, argTypes: [] }));
     case 'option':
       return [
         { tag: 'none', argTypes: [] },
@@ -204,7 +176,7 @@ export function mTypeCtors(mt: MType): readonly MCtorSpec[] {
     case 'record':
       return [{ tag: 'record', argTypes: mt.fields }];
     case 'union':
-      return mt.variants.map((v) => ({ tag: v.name, argTypes: v.args }));
+      return mt.variants.map(v => ({ tag: v.name, argTypes: v.args }));
     case 'set_bits':
       return [{ tag: 'set', argTypes: mt.elemValues.map((): MType => ({ kind: 'bool' })) }];
     case 'tuple':
@@ -219,13 +191,7 @@ export function buildMWitness(mt: MType, tag: string, args: readonly CanonValue[
     case 'bool':
       return { kind: 'bool', value: tag === 'true' };
     case 'enum':
-      return {
-        kind: mt.isLattice ? 'lattice' : 'enum',
-        area: mt.area,
-        name: mt.name,
-        member: tag,
-        ordinal: mt.ordinals.get(tag) ?? 0,
-      };
+      return { kind: mt.isLattice ? 'lattice' : 'enum', area: mt.area, name: mt.name, member: tag, ordinal: mt.ordinals.get(tag) ?? 0 };
     case 'option':
       return tag === 'none' ? { kind: 'option', value: null } : { kind: 'option', value: args[0]! };
     case 'result':
@@ -268,13 +234,7 @@ function subsetMembersForRef(ref: TypeRef, area: AreaEnv, program: ProgramEnv): 
   return null;
 }
 
-export function compileMPat(
-  pat: Pattern,
-  mt: MType,
-  semType: SemType,
-  area: AreaEnv,
-  program: ProgramEnv,
-): MPat {
+export function compileMPat(pat: Pattern, mt: MType, semType: SemType, area: AreaEnv, program: ProgramEnv): MPat {
   if (mt.kind === 'discrete') {
     const matchedIndices: MPat[] = [];
     for (let i = 0; i < mt.values.length; i++) {
@@ -286,7 +246,7 @@ export function compileMPat(
     return matchedIndices.length === 1 ? matchedIndices[0]! : { kind: 'or', items: matchedIndices };
   }
   if (pat.kind === 'any_of') {
-    return { kind: 'or', items: pat.items.map((item) => compileMPat(item, mt, semType, area, program)) };
+    return { kind: 'or', items: pat.items.map(item => compileMPat(item, mt, semType, area, program)) };
   }
   switch (pat.kind) {
     case 'wildcard':
@@ -298,15 +258,15 @@ export function compileMPat(
       const members = subsetMembersForRef(pat.subset, area, program);
       if (members === null || mt.kind !== 'enum') return { kind: 'wild' };
       const allowed = new Set(mt.members);
-      const filtered = members.filter((m) => allowed.has(m));
-      return { kind: 'or', items: filtered.map((m) => ({ kind: 'ctor', tag: m, args: [] })) };
+      const filtered = members.filter(m => allowed.has(m));
+      return { kind: 'or', items: filtered.map(m => ({ kind: 'ctor', tag: m, args: [] })) };
     }
     case 'in_subset': {
       const members = subsetMembersForRef(pat.subset, area, program);
       if (members === null || mt.kind !== 'enum') return { kind: 'or', items: [] };
       const allowed = new Set(mt.members);
-      const filtered = members.filter((m) => allowed.has(m));
-      return { kind: 'or', items: filtered.map((m) => ({ kind: 'ctor', tag: m, args: [] })) };
+      const filtered = members.filter(m => allowed.has(m));
+      return { kind: 'or', items: filtered.map(m => ({ kind: 'ctor', tag: m, args: [] })) };
     }
     case 'bool':
       return { kind: 'ctor', tag: pat.value ? 'true' : 'false', args: [] };
@@ -332,25 +292,23 @@ export function compileMPat(
     }
     case 'set': {
       if (mt.kind !== 'set_bits') return { kind: 'or', items: [] };
-      const wanted = new Set(pat.items.map((i) => i.name));
-      const matchedCount = mt.labels.filter((lbl) => wanted.has(lbl)).length;
-      if (matchedCount !== new Set(pat.items.map((i) => i.name)).size) return { kind: 'or', items: [] };
-      const args: MPat[] = mt.labels.map((lbl) => ({ kind: 'ctor', tag: wanted.has(lbl) ? 'true' : 'false', args: [] }));
+      const wanted = new Set(pat.items.map(i => i.name));
+      const matchedCount = mt.labels.filter(lbl => wanted.has(lbl)).length;
+      if (matchedCount !== new Set(pat.items.map(i => i.name)).size) return { kind: 'or', items: [] };
+      const args: MPat[] = mt.labels.map(lbl => ({ kind: 'ctor', tag: wanted.has(lbl) ? 'true' : 'false', args: [] }));
       return { kind: 'ctor', tag: 'set', args };
     }
     case 'tuple': {
       if (mt.kind !== 'tuple' || pat.elements.length !== mt.elems.length) return { kind: 'or', items: [] };
       const u = unwrapType(semType);
       const elemSems = u.kind === 'tuple' ? u.elems : [];
-      const args = pat.elements.map((el, idx) =>
-        compileMPat(el, mt.elems[idx]!, elemSems[idx] ?? semType, area, program),
-      );
+      const args = pat.elements.map((el, idx) => compileMPat(el, mt.elems[idx]!, elemSems[idx] ?? semType, area, program));
       return { kind: 'ctor', tag: 'tuple', args };
     }
     case 'record': {
       if (mt.kind !== 'record') return { kind: 'or', items: [] };
       const u = unwrapType(semType);
-      const patMap = new Map(pat.fields.map((fp) => [fp.name.name, fp.pattern] as const));
+      const patMap = new Map(pat.fields.map(fp => [fp.name.name, fp.pattern] as const));
       const args = mt.fieldNames.map((fn, idx) => {
         const subPat = patMap.get(fn);
         if (subPat === undefined) return { kind: 'wild' } as const;
@@ -382,5 +340,8 @@ export function compileMPat(
 }
 
 export function normalizeMTypeSortKey(vals: readonly CanonValue[]): string {
-  return vals.map((v) => JSON.stringify(v)).sort(compareCodePoints).join('|');
+  return vals
+    .map(v => JSON.stringify(v))
+    .sort(compareCodePoints)
+    .join('|');
 }

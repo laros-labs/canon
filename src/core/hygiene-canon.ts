@@ -11,11 +11,7 @@ import { clauseMatchesTarget } from './target.ts';
 /** Counts lines using POSIX newline semantics (trailing newline does not start an empty line). */
 export function countLines(content: string): number {
   if (content.length === 0) return 0;
-  const trimmed = content.endsWith('\r\n')
-    ? content.slice(0, -2)
-    : content.endsWith('\n')
-      ? content.slice(0, -1)
-      : content;
+  const trimmed = content.endsWith('\r\n') ? content.slice(0, -2) : content.endsWith('\n') ? content.slice(0, -1) : content;
   if (trimmed.length === 0) return 1;
   return trimmed.split(/\r?\n/).length;
 }
@@ -100,13 +96,10 @@ export function analyzeCanonSpecHygiene(
         if (lines > max_spec_lines) {
           const span = makeSpan({ line: max_spec_lines + 1, col: 1, offset: 0 }, { line: lines, col: 1, offset: raw.length });
           diags.push(
-            makeDiagnostic(
-              'W514',
-              specFile,
-              span,
-              `Spec file "${specFile}" has ${lines} lines (limit ${max_spec_lines}).`,
-              { severity: 'warning', area: area.areaName },
-            ),
+            makeDiagnostic('W514', specFile, span, `Spec file "${specFile}" has ${lines} lines (limit ${max_spec_lines}).`, {
+              severity: 'warning',
+              area: area.areaName,
+            }),
           );
         }
       }
@@ -119,27 +112,27 @@ export function analyzeCanonSpecHygiene(
     const skeletons: CanonDeclSkeleton[] = [];
     for (const area of program.areaOrder) {
       const irArea = getOrLowerArea(area, program);
-      skeletons.push(...extractAreaIrSkeletons((span) => fileForSpan(area, span), irArea));
+      skeletons.push(...extractAreaIrSkeletons(span => fileForSpan(area, span), irArea));
     }
     const allowSet = new Set(clone_allowlist ?? []);
     const exactGroups = groupExactClones(skeletons, canonMinNodes, allowSet);
     for (const grp of exactGroups) {
       const a = grp.members[0]!;
-      const peers = grp.members.slice(1, 4).map((m) => `"${m.area}::${m.name}" in "${m.file}:${m.line}"`).join(', ');
+      const peers = grp.members
+        .slice(1, 4)
+        .map(m => `"${m.area}::${m.name}" in "${m.file}:${m.line}"`)
+        .join(', ');
       const message =
         grp.members.length === 2
           ? `Duplicate .canon AST (${a.nodeCount} nodes): "${a.area}::${a.name}" in "${a.file}:${a.line}" matches ${peers}.`
           : `Duplicate .canon AST (${a.nodeCount} nodes, ${grp.members.length} occurrences): "${a.area}::${a.name}" in "${a.file}:${a.line}" matches ${peers}${grp.members.length > 4 ? `, and ${grp.members.length - 4} more` : ''}.`;
       diags.push(
         attachCloneMembers(
-          makeDiagnostic(
-            'W515',
-            a.file,
-            makeSpan({ line: a.line, col: 1, offset: 0 }, { line: a.endLine, col: 1, offset: 0 }),
-            message,
-            { severity: 'warning', area: a.area },
-          ),
-          grp.members.map((m) => `${m.file}::${m.area}::${m.name}`),
+          makeDiagnostic('W515', a.file, makeSpan({ line: a.line, col: 1, offset: 0 }, { line: a.endLine, col: 1, offset: 0 }), message, {
+            severity: 'warning',
+            area: a.area,
+          }),
+          grp.members.map(m => `${m.file}::${m.area}::${m.name}`),
         ),
       );
     }

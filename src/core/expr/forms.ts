@@ -1,23 +1,9 @@
 import type { Expr, Outcome } from '../ast.ts';
 import { resolveTypeExpr } from '../env.ts';
-import {
-  containsNeverType,
-  formatSemType,
-  lub,
-  type SemType,
-} from '../types.ts';
-import {
-  cloneContext,
-  diag,
-  type CheckContext,
-  type SynthOps,
-} from './context.ts';
+import { containsNeverType, formatSemType, lub, type SemType } from '../types.ts';
+import { cloneContext, diag, type CheckContext, type SynthOps } from './context.ts';
 
-export function checkLetBinding(
-  expr: Extract<Expr, { kind: 'let' }>,
-  ctx: CheckContext,
-  ops: SynthOps,
-): SemType {
+export function checkLetBinding(expr: Extract<Expr, { kind: 'let' }>, ctx: CheckContext, ops: SynthOps): SemType {
   if (expr.type !== undefined) {
     const annT = resolveTypeExpr(ctx.area, ctx.program, expr.type, ctx.diags);
     ops.checkExpr(expr.value, annT, ctx);
@@ -54,12 +40,7 @@ export function checkMatchExpr(
     let nextNonNone: Set<string> | undefined;
     for (const [bName, bType] of bindings) {
       if (ctx.locals.has(bName)) {
-        diag(
-          armCtx,
-          'E202',
-          arm.pattern.span,
-          `Match binder "${bName}" shadows an existing local binding.`,
-        );
+        diag(armCtx, 'E202', arm.pattern.span, `Match binder "${bName}" shadows an existing local binding.`);
       }
       for (const pk of [...armCtx.narrowedPaths.keys()]) {
         if (pk === `v:${bName}` || pk.startsWith(`v:${bName}.`)) {
@@ -97,12 +78,7 @@ export function checkMatchExpr(
   return resultType;
 }
 
-export function checkOutcomeImpl(
-  outcome: Outcome,
-  expected: SemType,
-  ctx: CheckContext,
-  ops: SynthOps,
-): void {
+export function checkOutcomeImpl(outcome: Outcome, expected: SemType, ctx: CheckContext, ops: SynthOps): void {
   if (outcome.kind === 'hole') {
     diag(
       ctx,

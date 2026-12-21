@@ -164,17 +164,12 @@ export function formatDiagnosticsJson(diagnostics: readonly Diagnostic[]): strin
   return JSON.stringify(diagnostics, null, 2);
 }
 
-export function formatDiagnosticsHuman(
-  diagnostics: readonly Diagnostic[],
-  sources?: ReadonlyMap<string, string>,
-): string {
+export function formatDiagnosticsHuman(diagnostics: readonly Diagnostic[], sources?: ReadonlyMap<string, string>): string {
   if (diagnostics.length === 0) return '';
   const lineCache = new Map<string, readonly string[]>();
   const lines: string[] = [];
   for (const d of diagnostics) {
-    lines.push(
-      `${d.file}:${d.span.start.line}:${d.span.start.col}: ${d.severity} ${d.code}: ${d.message}`,
-    );
+    lines.push(`${d.file}:${d.span.start.line}:${d.span.start.col}: ${d.severity} ${d.code}: ${d.message}`);
     const src = sources?.get(d.file);
     if (src !== undefined) {
       let srcLines = lineCache.get(d.file);
@@ -188,10 +183,7 @@ export function formatDiagnosticsHuman(
         const lineNum = String(d.span.start.line);
         const pad = ' '.repeat(lineNum.length);
         const caretOffset = Math.max(0, d.span.start.col - 1);
-        const caretLen =
-          d.span.start.line === d.span.end.line
-            ? Math.max(1, d.span.end.col - d.span.start.col)
-            : 1;
+        const caretLen = d.span.start.line === d.span.end.line ? Math.max(1, d.span.end.col - d.span.start.col) : 1;
         const lineChars = Array.from(lineText);
         let caretPrefix = '';
         for (let i = 0; i < caretOffset; i++) {

@@ -31,10 +31,7 @@ function marshalHandleFieldMap(
     const recType = handleRecordType(area, kind);
     const mapped = new Map<EntityHandle, unknown>();
     for (const [h, rec] of pool.entries()) {
-      mapped.set(
-        h,
-        recType !== undefined ? oracleToWireValue(rec, recType, opts, program, `${prefix}.${kind}[${h}]`) : rec,
-      );
+      mapped.set(h, recType !== undefined ? oracleToWireValue(rec, recType, opts, program, `${prefix}.${kind}[${h}]`) : rec);
     }
     out[kind] = mapped;
   }
@@ -48,7 +45,7 @@ function marshalStateRecord(
   program: ProgramEnv,
 ): Readonly<Record<string, unknown>> {
   const irArea = getOrLowerArea(area, program);
-  const fieldTypes = new Map(irArea.stateFields.map((f) => [f.name, f.type]));
+  const fieldTypes = new Map(irArea.stateFields.map(f => [f.name, f.type]));
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(stateRec)) {
     const ft = fieldTypes.get(k);
@@ -69,9 +66,7 @@ function marshalImported(
       const iv = impVal as OracleStateLike;
       out[impName] = {
         ...iv,
-        ...(iv.atomFields !== undefined
-          ? { atomFields: marshalHandleFieldMap(iv.atomFields, impArea, opts, program, 'atomFields') }
-          : {}),
+        ...(iv.atomFields !== undefined ? { atomFields: marshalHandleFieldMap(iv.atomFields, impArea, opts, program, 'atomFields') } : {}),
         entities: marshalHandleFieldMap(iv.entities ?? {}, impArea, opts, program, 'entities'),
         state: marshalStateRecord(iv.state ?? {}, impArea, opts, program),
         ...(iv.imported !== undefined ? { imported: marshalImported(iv.imported, opts, program) } : {}),
@@ -83,17 +78,10 @@ function marshalImported(
   return out;
 }
 
-function marshalOracleState(
-  world: OracleStateLike,
-  area: AreaEnv,
-  opts: CodecOptions,
-  program: ProgramEnv,
-): OracleStateLike {
+function marshalOracleState(world: OracleStateLike, area: AreaEnv, opts: CodecOptions, program: ProgramEnv): OracleStateLike {
   return {
     ...world,
-    ...(world.atomFields !== undefined
-      ? { atomFields: marshalHandleFieldMap(world.atomFields, area, opts, program, 'atomFields') }
-      : {}),
+    ...(world.atomFields !== undefined ? { atomFields: marshalHandleFieldMap(world.atomFields, area, opts, program, 'atomFields') } : {}),
     entities: marshalHandleFieldMap(world.entities, area, opts, program, 'entities'),
     state: marshalStateRecord(world.state, area, opts, program),
     ...(world.imported !== undefined ? { imported: marshalImported(world.imported, opts, program) } : {}),
@@ -101,16 +89,11 @@ function marshalOracleState(
 }
 
 /** Wraps a TypeScript `SpecAdapter` so all wire inputs and outputs obey `CodecOptions`. */
-export function wrapAdapterWithCodec(
-  raw: AnySpecAdapter,
-  area: AreaEnv,
-  program: ProgramEnv,
-  opts: CodecOptions,
-): AnySpecAdapter {
+export function wrapAdapterWithCodec(raw: AnySpecAdapter, area: AreaEnv, program: ProgramEnv, opts: CodecOptions): AnySpecAdapter {
   const irArea = getOrLowerArea(area, program);
-  const actionsByName = new Map(irArea.actions.map((a) => [a.name, a]));
-  const queriesByName = new Map(irArea.queries.map((q) => [q.name, q]));
-  const stateTypes = new Map(irArea.stateFields.map((f) => [f.name, f.type]));
+  const actionsByName = new Map(irArea.actions.map(a => [a.name, a]));
+  const queriesByName = new Map(irArea.queries.map(q => [q.name, q]));
+  const stateTypes = new Map(irArea.stateFields.map(f => [f.name, f.type]));
 
   return {
     name: raw.name,
@@ -140,13 +123,12 @@ export function wrapAdapterWithCodec(
         }
       }
       const wrappedHandles: StepHandles = {
-        toReal: (h) => handles.toReal(h),
+        toReal: h => handles.toReal(h),
         toSpec: (k, id) => handles.toSpec(k, id),
         created: (k, id) => handles.created(k, id),
         chose(varName, realValue) {
           const ct = chooseTypes.get(varName);
-          const decoded =
-            ct !== undefined ? wireToOracleValue(realValue, ct, { opts, program, label: `choose.${varName}` }) : realValue;
+          const decoded = ct !== undefined ? wireToOracleValue(realValue, ct, { opts, program, label: `choose.${varName}` }) : realValue;
           handles.chose(varName, decoded);
         },
       };
@@ -156,16 +138,12 @@ export function wrapAdapterWithCodec(
       }
       const outObj = rawOut as { readonly action: unknown; readonly result?: unknown };
       if (outObj.action !== call.action) return rawOut;
-      const resType: SemType =
-        act.errorType.kind !== 'never' ? { kind: 'result', ok: act.returnType, err: act.errorType } : act.returnType;
+      const resType: SemType = act.errorType.kind !== 'never' ? { kind: 'result', ok: act.returnType, err: act.errorType } : act.returnType;
       if (!('result' in rawOut)) {
         if (unwrapType(resType).kind === 'unit') return { action: outObj.action, result: undefined };
         throw new AdapterDiagnosticError('E506', `Adapter "${raw.name}" step("${call.action}") must return { action, result }.`);
       }
-      return {
-        action: outObj.action,
-        result: wireToOracleValue(outObj.result, resType, { opts, program, label: `${act.name}.result` }),
-      };
+      return { action: outObj.action, result: wireToOracleValue(outObj.result, resType, { opts, program, label: `${act.name}.result` }) };
     },
     ...(typeof raw.query === 'function'
       ? {
@@ -182,16 +160,12 @@ export function wrapAdapterWithCodec(
             }
             const outObj = rawOut as { readonly query: unknown; readonly result?: unknown };
             if (outObj.query !== call.query) return rawOut;
-            const resType: SemType =
-              q.errorType.kind !== 'never' ? { kind: 'result', ok: q.returnType, err: q.errorType } : q.returnType;
+            const resType: SemType = q.errorType.kind !== 'never' ? { kind: 'result', ok: q.returnType, err: q.errorType } : q.returnType;
             if (!('result' in rawOut)) {
               if (unwrapType(resType).kind === 'unit') return { query: outObj.query, result: undefined };
               throw new AdapterDiagnosticError('E506', `Adapter "${raw.name}" query("${call.query}") must return { query, result }.`);
             }
-            return {
-              query: outObj.query,
-              result: wireToOracleValue(outObj.result, resType, { opts, program, label: `${q.name}.result` }),
-            };
+            return { query: outObj.query, result: wireToOracleValue(outObj.result, resType, { opts, program, label: `${q.name}.result` }) };
           },
         }
       : {}),
@@ -236,6 +210,6 @@ export function wrapAdapterWithCodec(
           },
         }
       : {}),
-    ...(typeof raw.teardown === 'function' ? { teardown: (driver) => raw.teardown!(driver) } : {}),
+    ...(typeof raw.teardown === 'function' ? { teardown: driver => raw.teardown!(driver) } : {}),
   };
 }

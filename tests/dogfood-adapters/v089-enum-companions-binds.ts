@@ -17,28 +17,24 @@ function verifyInlineContract(
   specText: string,
   areaName: string,
   verifyScript: string,
-  opts?: { readonly extraSpecs?: readonly { readonly path: string; readonly content: string }[]; readonly extraCheck?: (dir: string, contractCode: string) => boolean },
+  opts?: {
+    readonly extraSpecs?: readonly { readonly path: string; readonly content: string }[];
+    readonly extraCheck?: (dir: string, contractCode: string) => boolean;
+  },
 ): boolean {
   const files = [{ path: `${areaName}.canon`, content: specText }, ...(opts?.extraSpecs ?? [])];
   const prog = checkSpecsProgram(files);
   const area = prog.areas.get(areaName)!;
   const contractCode = generateTsAppCode(area, prog, DEFAULT_CANON_CONFIG.codec, 'camel');
-  return withTempDir(
-    prefix,
-    {
-      'contract.canon.ts': contractCode,
-      'verify.ts': verifyScript,
-    },
-    (dir) => {
-      const tsc = runTscStrictDecl(dir, '*.ts');
-      if (!tsc.ok) {
-        console.error(`[${prefix}] tsc failed:\n${tsc.output}`);
-        return false;
-      }
-      if (runBunVerify(dir, 'verify.ts') !== 'OK') return false;
-      return opts?.extraCheck ? opts.extraCheck(dir, contractCode) : true;
-    },
-  );
+  return withTempDir(prefix, { 'contract.canon.ts': contractCode, 'verify.ts': verifyScript }, dir => {
+    const tsc = runTscStrictDecl(dir, '*.ts');
+    if (!tsc.ok) {
+      console.error(`[${prefix}] tsc failed:\n${tsc.output}`);
+      return false;
+    }
+    if (runBunVerify(dir, 'verify.ts') !== 'OK') return false;
+    return opts?.extraCheck ? opts.extraCheck(dir, contractCode) : true;
+  });
 }
 
 function checkMembersOrderAndSubsets(caseName: string): boolean {
@@ -62,7 +58,7 @@ const elemCheck: RawOrder = RAW_ORDER_MEMBERS[0];
 if (tupleCheck.join(',') !== 'z_last,a_first,m_mid' || elemCheck !== 'z_last') throw new Error('order mismatch');
 console.log('OK');`,
       {
-        extraCheck: (dir) => {
+        extraCheck: dir => {
           const dts = readDts(dir, 'contract.canon.d.ts');
           return dts.includes('RAW_ORDER_MEMBERS: readonly ["z_last", "a_first", "m_mid"]');
         },
@@ -83,11 +79,14 @@ if (a !== 'owner' || ADMIN_ROLE_MEMBERS.length !== 1) throw new Error('admin');
 if (PROT_MEMBERS.join(',') !== 'chat-v1,embed-v1' || c !== 'chat-v1') throw new Error('prot');
 console.log('OK');\n`,
       },
-      (dir) => {
+      dir => {
         const cg = runCanonCli(dir, ['codegen', '--target', 'ts-app']);
         if (cg.status !== 0) return false;
         const tsc = runTscStrictDecl(dir, 'src/**/*.ts');
-        if (!tsc.ok) { console.error(tsc.output); return false; }
+        if (!tsc.ok) {
+          console.error(tsc.output);
+          return false;
+        }
         return runBunVerify(dir, 'src/verify.ts') === 'OK';
       },
     );
@@ -104,11 +103,14 @@ if (EXPLICIT_ENUM_MEMBERS.join(',') !== 'one,two') throw new Error('explicit');
 if (VARIANT_ENUM_MEMBERS.join(',') !== 'custom-a,custom-b') throw new Error('variant');
 console.log('OK');\n`,
       },
-      (dir) => {
+      dir => {
         const cg = runCanonCli(dir, ['codegen', '--target', 'ts-app']);
         if (cg.status !== 0) return false;
         const tsc = runTscStrictDecl(dir, 'src/**/*.ts');
-        if (!tsc.ok) { console.error(tsc.output); return false; }
+        if (!tsc.ok) {
+          console.error(tsc.output);
+          return false;
+        }
         return runBunVerify(dir, 'src/verify.ts') === 'OK';
       },
     );
@@ -210,11 +212,14 @@ function checkModesAndVisibility(caseName: string): boolean {
               ? `import { KIND_MEMBERS, LVL_MEMBERS, joinLvl } from './gen/m.types.custom.ts';\nif (KIND_MEMBERS.length !== 2 || LVL_MEMBERS.length !== 2 || joinLvl('low', 'high') !== 'high') throw new Error('bad'); console.log('OK');\n`
               : `import { KIND_MEMBERS, LVL_MEMBERS, joinLvl } from './gen/m.contract.custom.ts';\nif (KIND_MEMBERS.length !== 2 || LVL_MEMBERS.length !== 2 || joinLvl('low', 'high') !== 'high') throw new Error('bad'); console.log('OK');\n`,
         },
-        (dir) => {
+        dir => {
           const cg = runCanonCli(dir, ['codegen', '--target', 'ts-app']);
           if (cg.status !== 0) return false;
           const tsc = runTscStrictDecl(dir, 'src/**/*.ts');
-          if (!tsc.ok) { console.error(tsc.output); return false; }
+          if (!tsc.ok) {
+            console.error(tsc.output);
+            return false;
+          }
           return runBunVerify(dir, 'src/verify.ts') === 'OK';
         },
       );
@@ -229,7 +234,7 @@ function checkModesAndVisibility(caseName: string): boolean {
         'canon.toml': `[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "typescript"\n[codegen.ts_app]\nout_dir = "src/gen"\nruntime = "shared"\nfile_suffix = ".canon.ts"\nsplit = ["types", "rules"]\nfunction_case = "camel"\nexports = "pub_only"\n`,
         'specs/vis.canon': `canon 0.8\narea vis\nenum HiddenEnum = h_a | h_b\nenum TransitiveEnum = t_a | t_b\npub enum PublicEnum = p_a | p_b\npub lattice PublicLat = low < high\npub rule use_trans(x: TransitiveEnum) -> Bool because "Exposes transitive enum." = x == t_a\n`,
       },
-      (dir) => {
+      dir => {
         const cg = runCanonCli(dir, ['codegen', '--target', 'ts-app']);
         if (cg.status !== 0) return false;
         const txt = readFileSync(join(dir, 'src/gen/vis.types.canon.ts'), 'utf8');
@@ -273,15 +278,23 @@ import { allowLvl } from './gen/consumer.rules.canon.ts';
 if (PRIMARY_MEMBERS.join(',') !== 'red' || joinSecLevel('l1', 'l2') !== 'top_l' || !allowLvl('top_l', 'red')) throw new Error('fail');
 console.log('OK');\n`,
     },
-    (dir) => {
+    dir => {
       const cg = runCanonCli(dir, ['codegen', '--target', 'ts-app']);
       if (cg.status !== 0) return false;
       const consumerTypes = readFileSync(join(dir, 'src/gen/consumer.types.canon.ts'), 'utf8');
-      if (consumerTypes.includes('SEC_LEVEL_MEMBERS') || consumerTypes.includes('COLOR_MEMBERS') || consumerTypes.includes('PRIMARY_MEMBERS')) return false;
+      if (
+        consumerTypes.includes('SEC_LEVEL_MEMBERS') ||
+        consumerTypes.includes('COLOR_MEMBERS') ||
+        consumerTypes.includes('PRIMARY_MEMBERS')
+      )
+        return false;
       const ownerTypes = readFileSync(join(dir, 'src/gen/shared_defs.types.canon.ts'), 'utf8');
       if (!ownerTypes.includes('PRIMARY_MEMBERS') || !ownerTypes.includes('SEC_LEVEL_MEMBERS')) return false;
       const tsc = runTscStrictDecl(dir, 'src/**/*.ts');
-      if (!tsc.ok) { console.error(tsc.output); return false; }
+      if (!tsc.ok) {
+        console.error(tsc.output);
+        return false;
+      }
       return runBunVerify(dir, 'src/verify.ts') === 'OK';
     },
   );
@@ -321,11 +334,14 @@ console.log('OK');`,
         'canon.toml': `[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "typescript"\n[codegen.ts_app]\nout_dir = "src/gen"\nruntime = "shared"\nfile_suffix = ".canon.ts"\nsplit = ["types", "rules"]\nfunction_case = "camel"\nexports = "pub_only"\n`,
         'specs/clean.canon': `canon 0.8\narea clean\npub enum Mode = fast | safe\n  subset FastMode = fast\npub lattice Tier { b < l < t, b < r < t }\n`,
       },
-      (dir) => {
+      dir => {
         const cg = runCanonCli(dir, ['codegen', '--target', 'ts-app']);
         if (cg.status !== 0) return false;
         const tsc = runTscStrictDecl(dir, 'src/gen/**/*.ts');
-        if (!tsc.ok) { console.error(tsc.output); return false; }
+        if (!tsc.ok) {
+          console.error(tsc.output);
+          return false;
+        }
         const dts = readDts(dir, 'clean.types.canon.d.ts');
         return !/\b(?:_O_|MEMBERS_|ORDINAL_|BOTTOM_|TOP_|LATTICE_)/.test(dts);
       },
@@ -340,14 +356,14 @@ console.log('OK');`,
         'specs/only_types.canon': `canon 0.8\narea only_types\npub enum OnlyEnum = oe1 | oe2\npub lattice OnlyLat = ol1 < ol2\n`,
         'src/app.ts': `import { joinL, type E } from './gen/used_mod.types.canon.ts';\nimport { r } from './gen/used_mod.rules.canon.ts';\nimport { ONLY_ENUM_MEMBERS, type OnlyLat } from './gen/only_types.types.canon.ts';\nexport function run(x: E, l: OnlyLat): boolean { return r(x) && joinL('l1', 'l2') === 'l2' && ONLY_ENUM_MEMBERS.length === 2 && l !== 'ol1'; }\n`,
       },
-      (dir) => {
+      dir => {
         const cg = runCanonCli(dir, ['codegen', '--target', 'ts-app']);
         if (cg.status !== 0) return false;
         const chk = runCanonCli(dir, ['check', '--json']);
         if (chk.status !== 0) return false;
         const parsed = JSON.parse(chk.stdout) as { code: string }[] | { diagnostics?: { code: string }[] };
         const diags = Array.isArray(parsed) ? parsed : (parsed.diagnostics ?? []);
-        const bad = diags.filter((d) => d.code === 'W518' || d.code === 'E518');
+        const bad = diags.filter(d => d.code === 'W518' || d.code === 'E518');
         return bad.length === 0;
       },
     );
@@ -359,18 +375,19 @@ console.log('OK');`,
         'specs/dead_types.canon': `canon 0.8\narea dead_types\npub enum DeadEnum = de1 | de2\npub lattice UsedLat = ul1 < ul2\n`,
         'src/app.ts': `import { leqUsedLat } from './gen/dead_types.types.canon.ts';\nexport const ok = leqUsedLat('ul1', 'ul2');\n`,
       },
-      (dir) => {
+      dir => {
         const cg = runCanonCli(dir, ['codegen', '--target', 'ts-app']);
         if (cg.status !== 0) return false;
         const chk = runCanonCli(dir, ['check', '--json']);
         if (chk.status !== 1) return false;
-        const parsed = JSON.parse(chk.stdout) as { code: string; message: string }[] | { diagnostics?: { code: string; message: string }[] };
+        const parsed = JSON.parse(chk.stdout) as
+          { code: string; message: string }[] | { diagnostics?: { code: string; message: string }[] };
         const diags = Array.isArray(parsed) ? parsed : (parsed.diagnostics ?? []);
-        const e518 = diags.filter((d) => d.code === 'E518');
+        const e518 = diags.filter(d => d.code === 'E518');
         return (
           e518.length === 1 &&
           e518[0]!.message.includes('DeadEnum') &&
-          !e518.some((d) => d.message.includes('MEMBERS') || d.message.includes('ORDINAL') || d.message.includes('join'))
+          !e518.some(d => d.message.includes('MEMBERS') || d.message.includes('ORDINAL') || d.message.includes('join'))
         );
       },
     );

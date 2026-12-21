@@ -32,11 +32,7 @@ export interface CodecOptions {
   readonly enum_variants?: Readonly<Record<string, string>>;
 }
 
-export const DEFAULT_CODEC_CONFIG: ManifestCodecConfig = {
-  field_case: 'preserve',
-  option: 'null',
-  int: 'number',
-};
+export const DEFAULT_CODEC_CONFIG: ManifestCodecConfig = { field_case: 'preserve', option: 'null', int: 'number' };
 
 const ALLOWED_CODEC_KEYS = new Set(['field_case', 'option', 'int']);
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -84,10 +80,7 @@ export function resolveWireFieldName(
 }
 
 /** Resolves the TypeScript wire string literal for a Canon enum/lattice/subset member using `CodecOptions`. */
-export function resolveWireMemberName(
-  canonMember: string,
-  opts?: { readonly enum_variants?: Readonly<Record<string, string>> },
-): string {
+export function resolveWireMemberName(canonMember: string, opts?: { readonly enum_variants?: Readonly<Record<string, string>> }): string {
   if (opts?.enum_variants !== undefined && Object.prototype.hasOwnProperty.call(opts.enum_variants, canonMember)) {
     return opts.enum_variants[canonMember]!;
   }
@@ -107,11 +100,7 @@ export function resolveCanonMemberName(
 }
 
 /** Resolves the wire option encoding mode (`"null" | "undefined" | "omit" | "nullish"`) for a record field. */
-export function resolveFieldOptionMode(
-  canonField: string,
-  wireField: string,
-  opts?: CodecOptions,
-): CodecFieldOptionMode {
+export function resolveFieldOptionMode(canonField: string, wireField: string, opts?: CodecOptions): CodecFieldOptionMode {
   if (opts?.field_options !== undefined) {
     if (Object.prototype.hasOwnProperty.call(opts.field_options, canonField)) {
       return opts.field_options[canonField]!;
@@ -157,10 +146,9 @@ function isFieldOptionMode(s: string): s is CodecFieldOptionMode {
   return s === 'null' || s === 'undefined' || s === 'omit' || s === 'nullish';
 }
 
-function parseFieldOptionMap(e: Expr): {
-  readonly defaultOpt?: CodecOptionMode;
-  readonly fieldOptions: Readonly<Record<string, CodecFieldOptionMode>>;
-} | undefined {
+function parseFieldOptionMap(
+  e: Expr,
+): { readonly defaultOpt?: CodecOptionMode; readonly fieldOptions: Readonly<Record<string, CodecFieldOptionMode>> } | undefined {
   const u = unwrapExpr(e);
   if (u.kind !== 'record_lit') return undefined;
   let defaultOpt: CodecOptionMode | undefined;
@@ -178,10 +166,11 @@ function parseFieldOptionMap(e: Expr): {
   return { ...(defaultOpt !== undefined ? { defaultOpt } : {}), fieldOptions };
 }
 
-function parseVariantsOrEnumMap(e: Expr): {
-  readonly variants?: Readonly<Record<string, CodecVariantConfig>>;
-  readonly enum_variants?: Readonly<Record<string, string>>;
-} | undefined {
+function parseVariantsOrEnumMap(
+  e: Expr,
+):
+  | { readonly variants?: Readonly<Record<string, CodecVariantConfig>>; readonly enum_variants?: Readonly<Record<string, string>> }
+  | undefined {
   const u = unwrapExpr(e);
   if (u.kind !== 'record_lit') return undefined;
   let defaultTagField: string | undefined;
@@ -232,11 +221,7 @@ function parseVariantsOrEnumMap(e: Expr): {
   for (const rv of rawVariants) {
     const resolvedTagField = rv.tagField ?? defaultTagField;
     if (resolvedTagField === undefined) continue;
-    variants[rv.name] = {
-      tag_field: resolvedTagField,
-      tag: rv.tag,
-      ...(rv.fields !== undefined ? { fields: rv.fields } : {}),
-    };
+    variants[rv.name] = { tag_field: resolvedTagField, tag: rv.tag, ...(rv.fields !== undefined ? { fields: rv.fields } : {}) };
   }
   return {
     ...(Object.keys(variants).length > 0 ? { variants } : {}),

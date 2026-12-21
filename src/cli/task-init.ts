@@ -77,7 +77,7 @@ function discoverFirstAreaAndExample(
     const areaName = parsed.ast.area.name.name;
     discovered.push(areaName);
     if (targetSet.size === 0 || targetSet.has(areaName)) {
-      const firstEx = parsed.ast.decls.find((d) => d.kind === 'ExampleDecl');
+      const firstEx = parsed.ast.decls.find(d => d.kind === 'ExampleDecl');
       if (firstEx?.kind === 'ExampleDecl' && exampleName === 'reproduces bug') {
         exampleName = firstEx.name.value;
       }
@@ -91,7 +91,10 @@ function collectFlagItems(raw: unknown): string[] {
   const out: string[] = [];
   for (const val of Array.isArray(raw) ? raw : []) {
     if (typeof val !== 'string') continue;
-    for (const part of val.split(',').map((s) => s.trim()).filter((s) => s.length > 0)) {
+    for (const part of val
+      .split(',')
+      .map(s => s.trim())
+      .filter(s => s.length > 0)) {
       out.push(part);
     }
   }
@@ -111,9 +114,7 @@ function parseScopeOverrides(
     }
   | { readonly ok: false; readonly message: string } {
   if (allowSpecRaw.length === 0 && allowCodeRaw.length === 0 && allowWeakenRaw.length === 0) return { ok: true };
-  const quotedCode = allowCodeRaw.map((item) =>
-    item.startsWith('owns(') || item.startsWith('"') ? item : JSON.stringify(item),
-  );
+  const quotedCode = allowCodeRaw.map(item => (item.startsWith('owns(') || item.startsWith('"') ? item : JSON.stringify(item)));
   const snippet = `canon task 0.8
 task feature "init" {
   scope {
@@ -124,11 +125,8 @@ task feature "init" {
 }
 `;
   const parsed = parseTaskContract(snippet, 'canon task init');
-  if (parsed.ast === null || parsed.diagnostics.some((d) => d.severity === 'error')) {
-    return {
-      ok: false,
-      message: parsed.diagnostics.map((d) => d.message).join('; ') || 'invalid scope item',
-    };
+  if (parsed.ast === null || parsed.diagnostics.some(d => d.severity === 'error')) {
+    return { ok: false, message: parsed.diagnostics.map(d => d.message).join('; ') || 'invalid scope item' };
   }
   return {
     ok: true,
@@ -169,12 +167,9 @@ export function runTaskInit(args: readonly string[]): number {
   });
   if (parsed === null) return 2;
 
-  const rawMode =
-    typeof parsed.values.mode === 'string' ? parsed.values.mode : parsed.positionals[0] ?? 'feature';
+  const rawMode = typeof parsed.values.mode === 'string' ? parsed.values.mode : (parsed.positionals[0] ?? 'feature');
   if (rawMode !== 'bugfix' && rawMode !== 'feature' && rawMode !== 'refactor') {
-    console.error(
-      formatCliUsageError('task init', `invalid mode "${rawMode}"; expected bugfix, feature, or refactor`),
-    );
+    console.error(formatCliUsageError('task init', `invalid mode "${rawMode}"; expected bugfix, feature, or refactor`));
     return 2;
   }
   const mode: TaskMode = rawMode;
@@ -199,14 +194,10 @@ export function runTaskInit(args: readonly string[]): number {
 
   const titlePositionalIdx = typeof parsed.values.mode === 'string' ? 0 : 1;
   const title =
-    typeof parsed.values.title === 'string'
-      ? parsed.values.title
-      : parsed.positionals[titlePositionalIdx] ?? `Task (${mode})`;
+    typeof parsed.values.title === 'string' ? parsed.values.title : (parsed.positionals[titlePositionalIdx] ?? `Task (${mode})`);
 
   if (parsed.positionals.length > titlePositionalIdx + 1) {
-    console.error(
-      formatCliUsageError('task init', `unexpected argument "${parsed.positionals[titlePositionalIdx + 1]}"`),
-    );
+    console.error(formatCliUsageError('task init', `unexpected argument "${parsed.positionals[titlePositionalIdx + 1]}"`));
     return 2;
   }
 
@@ -222,33 +213,25 @@ export function runTaskInit(args: readonly string[]): number {
 
   const workspaceRoot = cfgRes.workspaceRoot;
   const taskArg = typeof parsed.values.task === 'string' ? parsed.values.task : undefined;
-  const taskDiskPath =
-    taskArg !== undefined ? resolve(cwd, taskArg) : resolve(workspaceRoot, '.canon/task.canon');
+  const taskDiskPath = taskArg !== undefined ? resolve(cwd, taskArg) : resolve(workspaceRoot, '.canon/task.canon');
   if (existsSync(taskDiskPath) && parsed.values.force !== true) {
     console.error(`canon task init: "${taskDiskPath}" already exists (pass --force to overwrite).`);
     return 2;
   }
 
-  const base =
-    typeof parsed.values.base === 'string' ? parsed.values.base : detectDefaultBase(workspaceRoot);
-  const { areas, exampleName } = discoverFirstAreaAndExample(
-    workspaceRoot,
-    cfgRes.config.project.specs_dir,
-    requestedAreas,
-  );
+  const base = typeof parsed.values.base === 'string' ? parsed.values.base : detectDefaultBase(workspaceRoot);
+  const { areas, exampleName } = discoverFirstAreaAndExample(workspaceRoot, cfgRes.config.project.specs_dir, requestedAreas);
   const primaryArea = areas[0] ?? 'core';
   const span = makeZeroReproSpan();
 
   const allowSpec: readonly AllowSpecItem[] =
-    scopeOverrides.allowSpec ??
-    (mode === 'feature' ? [{ kind: 'add_kind', declKind: 'rule', area: primaryArea, span }] : []);
-  const allowCode: readonly AllowCodeItem[] =
-    scopeOverrides.allowCode ?? [
-      ...(areas.length > 0
-        ? areas.map((area): AllowCodeItem => ({ kind: 'owns', area, span }))
-        : [{ kind: 'pattern' as const, pattern: 'src/', span }]),
-      { kind: 'pattern', pattern: 'tests/', span },
-    ];
+    scopeOverrides.allowSpec ?? (mode === 'feature' ? [{ kind: 'add_kind', declKind: 'rule', area: primaryArea, span }] : []);
+  const allowCode: readonly AllowCodeItem[] = scopeOverrides.allowCode ?? [
+    ...(areas.length > 0
+      ? areas.map((area): AllowCodeItem => ({ kind: 'owns', area, span }))
+      : [{ kind: 'pattern' as const, pattern: 'src/', span }]),
+    { kind: 'pattern', pattern: 'tests/', span },
+  ];
 
   const contract: TaskContractFile = {
     version: { major: '0', minor: '8', span },
@@ -257,15 +240,8 @@ export function runTaskInit(args: readonly string[]): number {
     ...(blindSpecReads ? { blindSpecReads: true } : {}),
     title,
     base,
-    scope: {
-      allowSpecExplicit: mode === 'feature' || scopeOverrides.allowSpec !== undefined,
-      allowSpec,
-      allowCode,
-    },
-    repro:
-      mode === 'bugfix'
-        ? [{ area: primaryArea, exampleName, target: { kind: 'spec' }, span }]
-        : [],
+    scope: { allowSpecExplicit: mode === 'feature' || scopeOverrides.allowSpec !== undefined, allowSpec, allowCode },
+    repro: mode === 'bugfix' ? [{ area: primaryArea, exampleName, target: { kind: 'spec' }, span }] : [],
     expectDiff: {
       mustModify: [],
       mustAdd: [],
@@ -277,11 +253,7 @@ export function runTaskInit(args: readonly string[]): number {
       forbidReimplementation: true,
       allowWeaken: scopeOverrides.allowWeaken ?? [],
     },
-    verify: {
-      areas,
-      concurrency: parsed.values.concurrency === true,
-      draft: parsed.values.draft === true,
-    },
+    verify: { areas, concurrency: parsed.values.concurrency === true, draft: parsed.values.draft === true },
     comments: [],
     span,
   };

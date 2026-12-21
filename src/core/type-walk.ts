@@ -9,25 +9,33 @@ export interface TypeWalkOptions {
 
 type WalkDecision = 'stop' | 'skip_children' | 'continue';
 
-function walkSemType(
-  t: SemType,
-  decide: (node: SemType) => WalkDecision,
-  options: TypeWalkOptions,
-  cycleStack: Set<string>,
-): boolean {
+function walkSemType(t: SemType, decide: (node: SemType) => WalkDecision, options: TypeWalkOptions, cycleStack: Set<string>): boolean {
   const u = options.unwrap === true ? unwrapType(t) : t;
   const action = decide(u);
   if (action === 'stop') return true;
   if (action === 'skip_children') return false;
 
   switch (u.kind) {
-    case 'error': case 'never': case 'unit': case 'bool': case 'int':
-    case 'timestamp': case 'duration': case 'string': case 'refined':
-    case 'enum': case 'subset': case 'lattice': case 'opaque':
-    case 'type_param': case 'state': case 'any_result': case 'atom':
+    case 'error':
+    case 'never':
+    case 'unit':
+    case 'bool':
+    case 'int':
+    case 'timestamp':
+    case 'duration':
+    case 'string':
+    case 'refined':
+    case 'enum':
+    case 'subset':
+    case 'lattice':
+    case 'opaque':
+    case 'type_param':
+    case 'state':
+    case 'any_result':
+    case 'atom':
       return false;
     case 'tuple':
-      return u.elems.some((el) => walkSemType(el, decide, options, cycleStack));
+      return u.elems.some(el => walkSemType(el, decide, options, cycleStack));
     case 'refined_alias':
       return walkSemType(u.base, decide, options, cycleStack);
     case 'option':
@@ -88,24 +96,16 @@ function walkSemType(
 }
 
 /** Cycle-safe predicate search over nested `SemType` nodes. */
-export function someSemType(
-  t: SemType,
-  predicate: (node: SemType) => boolean,
-  options: TypeWalkOptions = {},
-): boolean {
-  return walkSemType(t, (n) => (predicate(n) ? 'stop' : 'continue'), options, new Set());
+export function someSemType(t: SemType, predicate: (node: SemType) => boolean, options: TypeWalkOptions = {}): boolean {
+  return walkSemType(t, n => (predicate(n) ? 'stop' : 'continue'), options, new Set());
 }
 
 /** Visits each distinct reachable `SemType` object once. */
-export function forEachSemType(
-  t: SemType,
-  visitor: (node: SemType) => void,
-  options: TypeWalkOptions = {},
-): void {
+export function forEachSemType(t: SemType, visitor: (node: SemType) => void, options: TypeWalkOptions = {}): void {
   const seen = new Set<SemType>();
   walkSemType(
     t,
-    (n) => {
+    n => {
       if (seen.has(n)) return 'skip_children';
       seen.add(n);
       visitor(n);
@@ -117,19 +117,14 @@ export function forEachSemType(
 }
 
 export function containsEntityType(t: SemType): boolean {
-  return someSemType(t, (n) => n.kind === 'entity');
+  return someSemType(t, n => n.kind === 'entity');
 }
 
 export function containsNeverType(t: SemType): boolean {
-  return someSemType(t, (n) => n.kind === 'never', { enterNamedRecord: false, enterUnion: false });
+  return someSemType(t, n => n.kind === 'never', { enterNamedRecord: false, enterUnion: false });
 }
 
 /** Returns `Result<returnType, errorType>` when fallible, or `returnType` when infallible (`never`). */
-export function callableOutcomeType(entry: {
-  readonly returnType: SemType;
-  readonly errorType: SemType;
-}): SemType {
-  return entry.errorType.kind !== 'never'
-    ? { kind: 'result', ok: entry.returnType, err: entry.errorType }
-    : entry.returnType;
+export function callableOutcomeType(entry: { readonly returnType: SemType; readonly errorType: SemType }): SemType {
+  return entry.errorType.kind !== 'never' ? { kind: 'result', ok: entry.returnType, err: entry.errorType } : entry.returnType;
 }

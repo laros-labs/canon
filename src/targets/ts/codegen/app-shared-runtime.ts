@@ -4,13 +4,7 @@ import { emitPreambleCompare } from './preamble-compare.ts';
 import { emitPreambleCore, emitPreambleHelpers } from './preamble.ts';
 
 /** Pure TypeScript types exported by `_runtime.gen.ts` (imported with `import type`). */
-export const SHARED_RUNTIME_TYPES = new Set<string>([
-  'EntityHandle',
-  'CanonResult',
-  'CanonOption',
-  'DecodeError',
-  'DecodeResult',
-]);
+export const SHARED_RUNTIME_TYPES = new Set<string>(['EntityHandle', 'CanonResult', 'CanonOption', 'DecodeError', 'DecodeResult']);
 
 /** Value/function/class exports provided by `_runtime.gen.ts`. */
 export const SHARED_RUNTIME_VALUES = new Set<string>([
@@ -31,6 +25,7 @@ export const SHARED_RUNTIME_VALUES = new Set<string>([
   'canonSort',
   'canonSortEntries',
   'checkRefinement',
+  'checkStringFormat',
   'serializeCanonJson',
   '$isOk',
   '$isErr',
@@ -55,7 +50,7 @@ export const SHARED_RUNTIME_VALUES = new Set<string>([
   'canonClosure',
   'canonTerminal',
   'canonTerminalOpt',
-  ...buildCodecHelperBlocks().map((b) => b.name),
+  ...buildCodecHelperBlocks().map(b => b.name),
 ]);
 
 interface RuntimeBlock {
@@ -103,9 +98,7 @@ export function emitTsAppSharedRuntime(usedIdents?: ReadonlySet<string>): string
   const optLines: string[] = [];
   emitPreambleHelpers(optLines, SHARED_RUNTIME_VALUES);
   for (const ln of optLines) {
-    lines.push(ln.startsWith('function ') && !ln.startsWith('function toJsonSerializable')
-      ? `export ${ln}`
-      : ln);
+    lines.push(ln.startsWith('function ') && !ln.startsWith('function toJsonSerializable') ? `export ${ln}` : ln);
   }
 
   lines.push('export function checkRefinement(okCond: boolean, message: string): void {');
@@ -113,7 +106,9 @@ export function emitTsAppSharedRuntime(usedIdents?: ReadonlySet<string>): string
   lines.push('}');
   lines.push('');
   lines.push('export interface DecodeError { readonly path: string; readonly message: string; }');
-  lines.push('export type DecodeResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly errors: readonly DecodeError[] };');
+  lines.push(
+    'export type DecodeResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly errors: readonly DecodeError[] };',
+  );
   lines.push('');
   for (const blk of buildCodecHelperBlocks()) {
     for (let i = 0; i < blk.lines.length; i++) {

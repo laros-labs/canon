@@ -11,24 +11,14 @@ interface CodecProps {
   readonly representationMatches: boolean;
 }
 
-function classifyCodecProps(
-  t: SemType,
-  meta: AppCodecMeta,
-  opts: CodecOptions,
-  dir: 'to' | 'from',
-  seen: Set<string>,
-): CodecProps {
+function classifyCodecProps(t: SemType, meta: AppCodecMeta, opts: CodecOptions, dir: 'to' | 'from', seen: Set<string>): CodecProps {
   if (t.kind === 'refined_alias') {
     const k = `ra:${dir}:${typeKey(t.area, t.name)}`;
     if (seen.has(k)) return { isBrandedHandle: false, requiresSorting: false, representationMatches: true };
     seen.add(k);
     const baseOpts = codecForType(t, meta);
     const mergedOpts = opts.option !== undefined ? { ...baseOpts, option: opts.option } : baseOpts;
-    return {
-      isBrandedHandle: false,
-      requiresSorting: false,
-      representationMatches: isIdentityCodec(t.base, meta, mergedOpts, dir, seen),
-    };
+    return { isBrandedHandle: false, requiresSorting: false, representationMatches: isIdentityCodec(t.base, meta, mergedOpts, dir, seen) };
   }
   const u = unwrapType(t);
   switch (u.kind) {
@@ -87,7 +77,7 @@ function classifyCodecProps(
       return {
         isBrandedHandle: false,
         requiresSorting: false,
-        representationMatches: u.elems.every((e) => isIdentityCodec(e, meta, codecForType(e, meta, opts), dir, seen)),
+        representationMatches: u.elems.every(e => isIdentityCodec(e, meta, codecForType(e, meta, opts), dir, seen)),
       };
     case 'map':
       return {

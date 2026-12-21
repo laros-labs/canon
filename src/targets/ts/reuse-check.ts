@@ -32,7 +32,7 @@ function isTestOrGenFile(
 ): boolean {
   const clean = toPosixPath(relPath);
   if (isGeneratedHygieneExempt(clean, content, ctx.config, codegenDirs, lockMap)) return true;
-  return ctx.config.hygiene.test_patterns.some((pat) => matchesGlobPattern(clean, pat));
+  return ctx.config.hygiene.test_patterns.some(pat => matchesGlobPattern(clean, pat));
 }
 
 function relativeImportSpecifier(fromFile: string, toFile: string): string {
@@ -153,11 +153,11 @@ function findSatisfiedTsMustReuse(
         }
         for (const t of targets) {
           const hitByChecker =
-            sym !== undefined && sym.name === t.exportName &&
-            (sym.declarations ?? []).some((d) => ws.relInsideRoot(d.getSourceFile().fileName) === t.targetFile);
+            sym !== undefined &&
+            sym.name === t.exportName &&
+            (sym.declarations ?? []).some(d => ws.relInsideRoot(d.getSourceFile().fileName) === t.targetFile);
           const hitByImport =
-            ts.isIdentifier(node.expression) &&
-            importedIds.get(node.expression.text) === `${t.targetFile}::${t.exportName}`;
+            ts.isIdentifier(node.expression) && importedIds.get(node.expression.text) === `${t.targetFile}::${t.exportName}`;
           if (hitByChecker || hitByImport) satisfied.add(t.key);
         }
       }
@@ -174,7 +174,7 @@ function findSatisfiedTsMustReuse(
  */
 export function analyzeTsReuse(ctx: TargetReuseContext): TargetReuseResult {
   const filesWithChanged: SourceFileInput[] = [...ctx.files];
-  const fileSet = new Set(ctx.files.map((f) => toPosixPath(f.path)));
+  const fileSet = new Set(ctx.files.map(f => toPosixPath(f.path)));
   for (const c of ctx.changedFiles) {
     const p = toPosixPath(c.path);
     if (c.headContent !== undefined && !fileSet.has(p)) filesWithChanged.push({ path: p, content: c.headContent });
@@ -199,7 +199,7 @@ export function analyzeTsReuse(ctx: TargetReuseContext): TargetReuseResult {
   const domainSet = new Set(ctx.domainTypeNames);
   const suggestions: TargetReuseSuggestion[] = [];
   for (const fn of exportedFns) {
-    const matched = fn.domainNames.filter((n) => domainSet.has(n));
+    const matched = fn.domainNames.filter(n => domainSet.has(n));
     if (matched.length > 0) {
       suggestions.push({ file: fn.file, exportName: fn.exportName, signature: `${fn.exportName}${fn.sigText}`, matchedTypes: matched });
     }
@@ -230,7 +230,7 @@ export function analyzeTsReuse(ctx: TargetReuseContext): TargetReuseResult {
       collectBaseNames(baseSf);
     }
 
-    const candidates = collectNamedFunctionsInFile(relPath, sf, ws).filter((c) => !baseFnNames.has(c.name));
+    const candidates = collectNamedFunctionsInFile(relPath, sf, ws).filter(c => !baseFnNames.has(c.name));
     for (const cand of candidates) {
       let matchedExisting: ExportedTsFnInfo | undefined;
       let matchReason = '';
@@ -259,13 +259,15 @@ export function analyzeTsReuse(ctx: TargetReuseContext): TargetReuseResult {
       }
       if (matchedExisting !== undefined) {
         const importPath = relativeImportSpecifier(relPath, matchedExisting.file);
-        diagnostics.push(makeDiagnostic(
-          diagCode,
-          relPath,
-          spanFromTsNode(sf, cand.node),
-          `Function "${cand.name}" duplicates existing export "${matchedExisting.exportName}" in "${matchedExisting.file}" (${matchReason}).`,
-          { severity, hint: `Import and reuse it via: import { ${matchedExisting.exportName} } from "${importPath}"` },
-        ));
+        diagnostics.push(
+          makeDiagnostic(
+            diagCode,
+            relPath,
+            spanFromTsNode(sf, cand.node),
+            `Function "${cand.name}" duplicates existing export "${matchedExisting.exportName}" in "${matchedExisting.file}" (${matchReason}).`,
+            { severity, hint: `Import and reuse it via: import { ${matchedExisting.exportName} } from "${importPath}"` },
+          ),
+        );
       }
     }
   }

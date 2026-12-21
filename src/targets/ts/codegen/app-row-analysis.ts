@@ -62,15 +62,15 @@ function checkPureRuleSingleHop(
   const owner = program.areas.get(ruleAreaName);
   if (owner === undefined) return;
   const ir = getOrLowerArea(owner, program);
-  const rule = ir.rules.find((r) => r.name === ruleName);
+  const rule = ir.rules.find(r => r.name === ruleName);
   if (rule === undefined) return;
   if (rule.purity === 'state_reader') {
     flags.usesStateReader = true;
     return;
   }
-  const paramSet = new Set(rule.params.map((p) => p.name));
+  const paramSet = new Set(rule.params.map(p => p.name));
   const checkExpr = (expr: IrExpr): void => {
-    visitIrExpr(expr, (node) => {
+    visitIrExpr(expr, node => {
       if (node.kind === 'state_field') flags.usesStateField = true;
       else if (node.kind === 'type_ref') flags.usesTableScan = true;
       else if (node.kind === 'builtin') checkBuiltinNode(node.name, node.args, paramSet, flags);
@@ -115,12 +115,7 @@ export function analyzeRowLevelAction(act: IrAction, area: AreaEnv, program: Pro
     if (u.kind !== 'entity') continue;
     const nextN = (countsByEntity.get(`${u.area}::${u.name}`) ?? 0) + 1;
     countsByEntity.set(`${u.area}::${u.name}`, nextN);
-    const info: RowEntityParamInfo = {
-      paramName: p.name,
-      entityName: u.name,
-      entityArea: u.area,
-      handleId: `${u.name}#${nextN}`,
-    };
+    const info: RowEntityParamInfo = { paramName: p.name, entityName: u.name, entityArea: u.area, handleId: `${u.name}#${nextN}` };
     entityParams.push(info);
     entityParamMap.set(p.name, info);
   }
@@ -140,7 +135,7 @@ export function analyzeRowLevelAction(act: IrAction, area: AreaEnv, program: Pro
 
   const scanExpr = (expr: IrExpr): void => {
     const targets = allowedTargets();
-    visitIrExpr(expr, (node) => {
+    visitIrExpr(expr, node => {
       if (node.kind === 'state_field') flags.usesStateField = true;
       else if (node.kind === 'type_ref') flags.usesTableScan = true;
       else if (node.kind === 'builtin') checkBuiltinNode(node.name, node.args, targets, flags);
@@ -186,9 +181,15 @@ export function analyzeRowLevelAction(act: IrAction, area: AreaEnv, program: Pro
   const scanEffects = (effs: readonly IrEffect[]): void => {
     for (const eff of effs) {
       switch (eff.kind) {
-        case 'assign_state': flags.usesStateField = true; break;
-        case 'for_each': flags.usesTableScan = true; break;
-        case 'hole': flags.hasHole = true; break;
+        case 'assign_state':
+          flags.usesStateField = true;
+          break;
+        case 'for_each':
+          flags.usesTableScan = true;
+          break;
+        case 'hole':
+          flags.hasHole = true;
+          break;
         case 'assign_entity':
           scanExpr(eff.value);
           if (!entityParamMap.has(eff.targetVar)) flags.hopsForeign = true;
@@ -214,20 +215,8 @@ export function analyzeRowLevelAction(act: IrAction, area: AreaEnv, program: Pro
   if (act.returnExpr !== undefined) scanExpr(act.returnExpr);
 
   const eligible =
-    tsAppRowEligible(
-      flags.usesStateField,
-      flags.usesTableScan,
-      flags.usesChoose,
-      flags.usesStateReader,
-      flags.hopsForeign,
-    ) &&
+    tsAppRowEligible(flags.usesStateField, flags.usesTableScan, flags.usesChoose, flags.usesStateReader, flags.hopsForeign) &&
     !flags.hasHole &&
     (entityParams.length > 0 || createdVars.length > 0);
-  return {
-    eligible,
-    entityParams,
-    mutatedParams: [...mutatedSet],
-    destroyedParams: [...destroyedSet],
-    createdVars,
-  };
+  return { eligible, entityParams, mutatedParams: [...mutatedSet], destroyedParams: [...destroyedSet], createdVars };
 }

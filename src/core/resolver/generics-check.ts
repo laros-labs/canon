@@ -3,10 +3,7 @@ import type { Diagnostic, Span } from '../diagnostics.ts';
 import { addDiag, fileForSpan, type AreaEnv, type ProgramEnv } from '../env.ts';
 import type { SemType } from '../types.ts';
 
-function astTypeExprContainsWrapping(
-  te: TypeExpr,
-  targetParams: ReadonlySet<string>,
-): { usesParam: boolean; wrapsParam: boolean } {
+function astTypeExprContainsWrapping(te: TypeExpr, targetParams: ReadonlySet<string>): { usesParam: boolean; wrapsParam: boolean } {
   if (te.kind === 'tuple') {
     let uses = false;
     for (const el of te.elems) {
@@ -49,11 +46,12 @@ function collectGenericCallEdges(
   }
   if (te.kind === 'inline_subset') return;
   if (te.typeArgs.length > 0) {
-    const targetEntry = te.ref.area !== undefined
-      ? program.areas.get(te.ref.area.name)?.types.get(te.ref.name.name)
-      : (ownerArea.types.get(te.ref.name.name) ?? ownerArea.importedTypes.get(te.ref.name.name));
+    const targetEntry =
+      te.ref.area !== undefined
+        ? program.areas.get(te.ref.area.name)?.types.get(te.ref.name.name)
+        : (ownerArea.types.get(te.ref.name.name) ?? ownerArea.importedTypes.get(te.ref.name.name));
     if (targetEntry !== undefined && targetEntry.typeParams !== undefined && targetEntry.typeParams.length > 0) {
-      const expanding = te.typeArgs.some((arg) => astTypeExprContainsWrapping(arg, srcParams).wrapsParam);
+      const expanding = te.typeArgs.some(arg => astTypeExprContainsWrapping(arg, srcParams).wrapsParam);
       edges.push({ targetKey: `${targetEntry.area}::${targetEntry.name}`, expanding, span: te.span });
     }
     for (const arg of te.typeArgs) collectGenericCallEdges(arg, ownerArea, program, srcParams, edges);
@@ -61,11 +59,7 @@ function collectGenericCallEdges(
 }
 
 /** Rejects expanding polymorphic recursion (`Box<List<T>>`, `E227`) across generic types. */
-export function checkGenericExpandingCycles(
-  area: AreaEnv,
-  program: ProgramEnv,
-  diags: Diagnostic[],
-): void {
+export function checkGenericExpandingCycles(area: AreaEnv, program: ProgramEnv, diags: Diagnostic[]): void {
   const edgesByKey = new Map<string, { targetKey: string; expanding: boolean; span: Span }[]>();
   const ownerAreas = new Map<string, AreaEnv>();
 
@@ -101,7 +95,14 @@ export function checkGenericExpandingCycles(
       for (const e of edgesByKey.get(cur.key) ?? []) {
         const nextExp = cur.expanded || e.expanding;
         if (e.targetKey === startKey && nextExp) {
-          addDiag(diags, 'E227', fileForSpan(area, e.span), e.span, `Expanding polymorphic recursion on generic type "${entry.name}" cannot be monomorphized.`, { area: area.areaName });
+          addDiag(
+            diags,
+            'E227',
+            fileForSpan(area, e.span),
+            e.span,
+            `Expanding polymorphic recursion on generic type "${entry.name}" cannot be monomorphized.`,
+            { area: area.areaName },
+          );
           flagged = true;
           break;
         }
@@ -117,16 +118,34 @@ export function checkGenericExpandingCycles(
 
 function canInhabitAtDepth1(t: SemType, visiting: Set<string>): boolean {
   switch (t.kind) {
-    case 'error': case 'never': case 'unit': case 'bool': case 'int': case 'timestamp': case 'duration':
-    case 'string': case 'refined': case 'enum': case 'subset': case 'lattice': case 'opaque':
-    case 'atom': case 'entity': case 'type_param': case 'option': case 'set': case 'map': case 'state': case 'any_result':
+    case 'error':
+    case 'never':
+    case 'unit':
+    case 'bool':
+    case 'int':
+    case 'timestamp':
+    case 'duration':
+    case 'string':
+    case 'refined':
+    case 'enum':
+    case 'subset':
+    case 'lattice':
+    case 'opaque':
+    case 'atom':
+    case 'entity':
+    case 'type_param':
+    case 'option':
+    case 'set':
+    case 'map':
+    case 'state':
+    case 'any_result':
       return true;
     case 'list':
       return (t.lenBounds?.min ?? 0) === 0 || canInhabitAtDepth1(t.elem, visiting);
     case 'result':
       return canInhabitAtDepth1(t.ok, visiting) || canInhabitAtDepth1(t.err, visiting);
     case 'tuple':
-      return t.elems.every((e) => canInhabitAtDepth1(e, visiting));
+      return t.elems.every(e => canInhabitAtDepth1(e, visiting));
     case 'refined_alias':
       return canInhabitAtDepth1(t.base, visiting);
     case 'record': {
@@ -135,7 +154,7 @@ function canInhabitAtDepth1(t: SemType, visiting: Set<string>): boolean {
         if (visiting.has(key)) return false;
         visiting.add(key);
       }
-      const ok = [...t.fields.values()].every((ft) => canInhabitAtDepth1(ft, visiting));
+      const ok = [...t.fields.values()].every(ft => canInhabitAtDepth1(ft, visiting));
       if (key !== undefined) visiting.delete(key);
       return ok;
     }
@@ -143,7 +162,7 @@ function canInhabitAtDepth1(t: SemType, visiting: Set<string>): boolean {
       const key = `union:${t.area}::${t.genericBaseName ?? t.name}`;
       if (visiting.has(key)) return false;
       visiting.add(key);
-      const ok = [...t.variants.values()].some((args) => args.every((at) => canInhabitAtDepth1(at, visiting)));
+      const ok = [...t.variants.values()].some(args => args.every(at => canInhabitAtDepth1(at, visiting)));
       visiting.delete(key);
       return ok;
     }
@@ -155,10 +174,19 @@ export function checkRecTypes(area: AreaEnv, diags: Diagnostic[]): void {
   for (const entry of area.types.values()) {
     if (!entry.isRec) continue;
     if ((entry.maxDepth ?? 0) < 1) {
-      addDiag(diags, 'E227', fileForSpan(area, entry.span), entry.span, `Recursive type "${entry.name}" requires "depth N" with N >= 1.`, { area: area.areaName });
+      addDiag(diags, 'E227', fileForSpan(area, entry.span), entry.span, `Recursive type "${entry.name}" requires "depth N" with N >= 1.`, {
+        area: area.areaName,
+      });
     }
     if (!canInhabitAtDepth1(entry.semType, new Set())) {
-      addDiag(diags, 'E227', fileForSpan(area, entry.span), entry.span, `Recursive type "${entry.name}" has no inhabited base case at depth 1.`, { area: area.areaName });
+      addDiag(
+        diags,
+        'E227',
+        fileForSpan(area, entry.span),
+        entry.span,
+        `Recursive type "${entry.name}" has no inhabited base case at depth 1.`,
+        { area: area.areaName },
+      );
     }
   }
 }

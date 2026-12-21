@@ -15,24 +15,17 @@ import {
   type SemType,
 } from '../src/core/index.ts';
 
-function checkSrc(
-  source: string,
-  file = 'sample.canon',
-  options?: { readonly draft?: boolean },
-) {
+function checkSrc(source: string, file = 'sample.canon', options?: { readonly draft?: boolean }) {
   const { ast, diagnostics: parseDiags } = parse(source, file, { checkFileName: false });
   if (ast === null) {
-    return { parseDiags, diagnostics: parseDiags, codes: parseDiags.map((d) => d.code) };
+    return { parseDiags, diagnostics: parseDiags, codes: parseDiags.map(d => d.code) };
   }
   const { diagnostics: checkDiags } = checkFile({ file, ast }, options);
   const all = [...parseDiags, ...checkDiags];
-  return { parseDiags, diagnostics: all, codes: all.map((d) => d.code) };
+  return { parseDiags, diagnostics: all, codes: all.map(d => d.code) };
 }
 
-function checkMulti(
-  sources: ReadonlyArray<{ readonly file: string; readonly source: string }>,
-  options?: { readonly draft?: boolean },
-) {
+function checkMulti(sources: ReadonlyArray<{ readonly file: string; readonly source: string }>, options?: { readonly draft?: boolean }) {
   const inputs: { file: string; ast: NonNullable<ReturnType<typeof parse>['ast']> }[] = [];
   const parseDiags = [];
   for (const s of sources) {
@@ -44,14 +37,10 @@ function checkMulti(
   }
   const res = checkProgram(inputs, options);
   const all = [...parseDiags, ...res.diagnostics];
-  return { parseDiags, diagnostics: all, codes: all.map((d) => d.code), program: res.program };
+  return { parseDiags, diagnostics: all, codes: all.map(d => d.code), program: res.program };
 }
 
-function expectCode(
-  source: string,
-  expected: DiagnosticCode | readonly DiagnosticCode[],
-  options?: { draft?: boolean },
-) {
+function expectCode(source: string, expected: DiagnosticCode | readonly DiagnosticCode[], options?: { draft?: boolean }) {
   const res = checkSrc(source, 'sample.canon', options);
   expect(res.parseDiags).toEqual([]);
   expect(res.codes).toEqual(Array.isArray(expected) ? [...expected] : [expected]);
@@ -59,12 +48,7 @@ function expectCode(
 }
 
 describe('Canon SemType lattice, subtyping & lub', () => {
-  const enumType: SemType = {
-    kind: 'enum',
-    area: 'a',
-    name: 'State',
-    members: ['pending', 'running', 'done'],
-  };
+  const enumType: SemType = { kind: 'enum', area: 'a', name: 'State', members: ['pending', 'running', 'done'] };
   const subA: SemType = {
     kind: 'subset',
     area: 'a',
@@ -243,7 +227,7 @@ use core::{Row, read_total, bump}
 `,
       },
     ]);
-    const e220Count = res.codes.filter((c) => c === 'E220').length;
+    const e220Count = res.codes.filter(c => c === 'E220').length;
     expect(e220Count).toBe(3);
   });
 
@@ -602,7 +586,7 @@ area sample
 type Odd = Int where self mod 2 == 1
 `);
     expect(warn.codes).toEqual(['W309']);
-    expect(warn.diagnostics.find((d) => d.code === 'W309')?.severity).toBe('warning');
+    expect(warn.diagnostics.find(d => d.code === 'W309')?.severity).toBe('warning');
 
     const clean = checkSrc(`canon 0.8
 area sample
@@ -702,7 +686,7 @@ describe('Phase 2 resolveProgram & CLI JSON integration', () => {
     });
     expect(routingProc.exitCode).toBe(1);
     const routingDiags = JSON.parse(routingProc.stdout.toString()) as { code: string }[];
-    expect(routingDiags.some((d) => d.code === 'E501')).toBe(true);
+    expect(routingDiags.some(d => d.code === 'E501')).toBe(true);
   }, 30_000);
 });
 
@@ -724,24 +708,8 @@ grid g(o: Outer) -> Bool because "Diamond record DAG has cardinality 4." {
       area: 'sample',
       name: 'Outer',
       fields: new Map([
-        [
-          'x',
-          {
-            kind: 'record',
-            area: 'sample',
-            name: 'Inner',
-            fields: new Map([['b', { kind: 'bool' }]]),
-          },
-        ],
-        [
-          'y',
-          {
-            kind: 'record',
-            area: 'sample',
-            name: 'Inner',
-            fields: new Map([['b', { kind: 'bool' }]]),
-          },
-        ],
+        ['x', { kind: 'record', area: 'sample', name: 'Inner', fields: new Map([['b', { kind: 'bool' }]]) }],
+        ['y', { kind: 'record', area: 'sample', name: 'Inner', fields: new Map([['b', { kind: 'bool' }]]) }],
       ]),
     };
     expect(finiteCardinality(recOuter)).toBe(4);
@@ -789,8 +757,8 @@ type Nat = Int where self >= 0
 rule id_nat(n: Nat) -> Int because "Nat subtypes Int." = n
 rule ok_lit() -> Nat because "Literal satisfies Int base." = 5
 `);
-    expect(whereValid.codes.filter((c) => c !== 'W309')).toEqual([]);
-    expect(whereValid.codes.filter((c) => c === 'W309').length).toBe(2);
+    expect(whereValid.codes.filter(c => c !== 'W309')).toEqual([]);
+    expect(whereValid.codes.filter(c => c === 'W309').length).toBe(2);
 
     // Passing unrefined Int where Nat is expected must fail E205
     expectCode(
@@ -886,7 +854,7 @@ rule r2(x: secret::S) -> Bool because "Unauthorized subset ref." = x in secret::
 `,
       },
     ]);
-    expect(res.codes.filter((c) => c === 'E504').length).toBeGreaterThanOrEqual(2);
+    expect(res.codes.filter(c => c === 'E504').length).toBeGreaterThanOrEqual(2);
 
     expectCode(
       `canon 0.8
@@ -920,7 +888,7 @@ use core::{Wrapper, mem}
 `,
       },
     ]);
-    expect(res.codes.filter((c) => c === 'E220').length).toBe(2);
+    expect(res.codes.filter(c => c === 'E220').length).toBe(2);
   });
 
   test('Action typed create validates annotation (E205) and duplicate @label emits E202', () => {
@@ -1129,7 +1097,7 @@ rule call_qual() -> Int because "Qualified entity-bearing call and valid pure ca
 `,
       },
     ]);
-    const e220s = actExSweep.codes.filter((c) => c === 'E220');
+    const e220s = actExSweep.codes.filter(c => c === 'E220');
     // Expect E220 from: use read_wrap, use g_wrap, action (requires, let, refuse, if, for_each), example (given, let), sweep (target, axis, skip), qualified call
     expect(e220s.length).toBeGreaterThanOrEqual(10);
 

@@ -1,10 +1,5 @@
 import * as fc from 'fast-check';
-import {
-  AdapterDiagnosticError,
-  HandleTable,
-  type EntityHandle,
-  type StepHandles,
-} from '../../core/adapter.ts';
+import { AdapterDiagnosticError, HandleTable, type EntityHandle, type StepHandles } from '../../core/adapter.ts';
 import {
   buildFullPoolTemplateState,
   isSpecChooseWitnessError,
@@ -48,7 +43,7 @@ function makeBranchHandles(baseHandles: HandleTable, preState: OracleStateLike):
   const witnesses: Record<string, unknown> = {};
 
   const handles: StepHandles = {
-    toReal: (h) => localSpecToReal.get(h) ?? baseHandles.toReal(h),
+    toReal: h => localSpecToReal.get(h) ?? baseHandles.toReal(h),
     toSpec: (kind, realId) => localRealToSpec.get(`${kind}\0${realId}`) ?? baseHandles.toSpec(kind, realId),
     created: <K extends string>(kind: K, realId: string): EntityHandle<K> => {
       if (typeof realId !== 'string' || realId.length === 0) {
@@ -156,17 +151,15 @@ async function runSingleConcurrentTrial(
   try {
     const b1 = makeBranchHandles(baseHandles, preState);
     const b2 = makeBranchHandles(baseHandles, preState);
-    const [out1, out2] = scheduler !== undefined
-      ? await scheduler.waitFor(
-          Promise.all([
-            scheduler.schedule(Promise.resolve()).then(() => bound.adapter.step(driver, c1, b1.handles)),
-            scheduler.schedule(Promise.resolve()).then(() => bound.adapter.step(driver, c2, b2.handles)),
-          ]),
-        )
-      : await Promise.all([
-          bound.adapter.step(driver, c1, b1.handles),
-          bound.adapter.step(driver, c2, b2.handles),
-        ]);
+    const [out1, out2] =
+      scheduler !== undefined
+        ? await scheduler.waitFor(
+            Promise.all([
+              scheduler.schedule(Promise.resolve()).then(() => bound.adapter.step(driver, c1, b1.handles)),
+              scheduler.schedule(Promise.resolve()).then(() => bound.adapter.step(driver, c2, b2.handles)),
+            ]),
+          )
+        : await Promise.all([bound.adapter.step(driver, c1, b1.handles), bound.adapter.step(driver, c2, b2.handles)]);
 
     const ok12 = await tryLinearOrder(ctx, bound, driver, baseHandles, preState, c1, out1, b1, c2, out2, b2);
     if (ok12) return;
@@ -203,9 +196,7 @@ function isPairSequentiallyFeasible(
 }
 
 function callKey(call: ActionCallLike): string {
-  return JSON.stringify({ action: call.action, args: call.args ?? {} }, (_k, v) =>
-    typeof v === 'bigint' ? v.toString() : v,
-  );
+  return JSON.stringify({ action: call.action, args: call.args ?? {} }, (_k, v) => (typeof v === 'bigint' ? v.toString() : v));
 }
 
 function buildTrialPairs(
@@ -222,8 +213,9 @@ function buildTrialPairs(
   for (let i = 0; i < preStates.length; i++) {
     const preState = preStates[i]!;
     const tpl = buildFullPoolTemplateState(preState, maxSteps);
-    const rawCands = safeSample(oracle.arbActionCall(tpl) as fc.Arbitrary<ActionCallLike>, 16, (trialSeed + 99 + i) | 0)
-      .filter((c) => (allowEnv || !(oracle.ACTION_META[c.action]?.isEnv === true)) && oracle.canRunAction(preState, c));
+    const rawCands = safeSample(oracle.arbActionCall(tpl) as fc.Arbitrary<ActionCallLike>, 16, (trialSeed + 99 + i) | 0).filter(
+      c => (allowEnv || !(oracle.ACTION_META[c.action]?.isEnv === true)) && oracle.canRunAction(preState, c),
+    );
     const cands: ActionCallLike[] = [];
     const seenCalls = new Set<string>();
     for (const c of rawCands) {
@@ -240,7 +232,10 @@ function buildTrialPairs(
     for (let a = 0; a < Math.min(cands.length, 4); a++) {
       const c1 = cands[a]!;
       const c2 = cands[(a + 1) % cands.length]!;
-      for (const [lhs, rhs] of [[c1, c2], [c1, c1]] as const) {
+      for (const [lhs, rhs] of [
+        [c1, c2],
+        [c1, c1],
+      ] as const) {
         const pk = `${callKey(lhs)}\0${callKey(rhs)}`;
         if (!seenPairs.has(pk) && isPairSequentiallyFeasible(oracle, preState, lhs, rhs)) {
           seenPairs.add(pk);
@@ -269,10 +264,7 @@ function buildTrialPairs(
  * Verifies 2-way concurrent step linearizability (`E506`) under both `fc.scheduler()` interleavings
  * and repeated unscheduled `Promise.all` bursts. Requires `hydrate` and `project` (`E510` otherwise).
  */
-export async function runConcurrencyTests(
-  ctx: AreaRunnerContext,
-  bound: LoadedBoundAdapter,
-): Promise<SuiteRunSummary> {
+export async function runConcurrencyTests(ctx: AreaRunnerContext, bound: LoadedBoundAdapter): Promise<SuiteRunSummary> {
   const { area, config } = ctx;
   if (typeof bound.adapter.hydrate !== 'function' || typeof bound.adapter.project !== 'function') {
     return {

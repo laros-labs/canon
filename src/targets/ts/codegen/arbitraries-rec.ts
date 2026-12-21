@@ -3,12 +3,8 @@ import { forEachSemType, unwrapType, type SemType } from '../../../core/types.ts
 import type { CompileContext } from './context.ts';
 import { resolveTypeNameTS, sanitizeIdent, typeKey } from './names.ts';
 
-export function collectReferencedEntityOrAtomParams(
-  t: SemType,
-  outEntities: Set<string>,
-  outAtoms: Set<string>,
-): void {
-  forEachSemType(t, (n) => {
+export function collectReferencedEntityOrAtomParams(t: SemType, outEntities: Set<string>, outAtoms: Set<string>): void {
+  forEachSemType(t, n => {
     if (n.kind === 'entity') outEntities.add(`${n.area}::${n.name}`);
     else if (n.kind === 'atom') outAtoms.add(`${n.area}::${n.name}`);
   });
@@ -23,9 +19,15 @@ export function collectMandatoryEntityOrAtomParams(
   if (visited.has(t)) return;
   visited.add(t);
   switch (t.kind) {
-    case 'entity': outEntities.add(`${t.area}::${t.name}`); return;
-    case 'atom': outAtoms.add(`${t.area}::${t.name}`); return;
-    case 'refined_alias': collectMandatoryEntityOrAtomParams(t.base, outEntities, outAtoms, visited); return;
+    case 'entity':
+      outEntities.add(`${t.area}::${t.name}`);
+      return;
+    case 'atom':
+      outAtoms.add(`${t.area}::${t.name}`);
+      return;
+    case 'refined_alias':
+      collectMandatoryEntityOrAtomParams(t.base, outEntities, outAtoms, visited);
+      return;
     case 'option':
     case 'set':
     case 'map':
@@ -40,9 +42,11 @@ export function collectMandatoryEntityOrAtomParams(
       for (const el of t.elems) collectMandatoryEntityOrAtomParams(el, outEntities, outAtoms, visited);
       return;
     case 'result': {
-      const okEnt = new Set<string>(), okAtom = new Set<string>();
+      const okEnt = new Set<string>(),
+        okAtom = new Set<string>();
       collectMandatoryEntityOrAtomParams(t.ok, okEnt, okAtom, new Set(visited));
-      const errEnt = new Set<string>(), errAtom = new Set<string>();
+      const errEnt = new Set<string>(),
+        errAtom = new Set<string>();
       collectMandatoryEntityOrAtomParams(t.err, errEnt, errAtom, new Set(visited));
       for (const e of okEnt) if (errEnt.has(e)) outEntities.add(e);
       for (const a of okAtom) if (errAtom.has(a)) outAtoms.add(a);
@@ -53,31 +57,28 @@ export function collectMandatoryEntityOrAtomParams(
       let interEnt = new Set<string>();
       let interAtom = new Set<string>();
       for (const args of t.variants.values()) {
-        const vEnt = new Set<string>(), vAtom = new Set<string>();
+        const vEnt = new Set<string>(),
+          vAtom = new Set<string>();
         for (const at of args) collectMandatoryEntityOrAtomParams(at, vEnt, vAtom, new Set(visited));
         if (first) {
           interEnt = vEnt;
           interAtom = vAtom;
           first = false;
         } else {
-          interEnt = new Set([...interEnt].filter((e) => vEnt.has(e)));
-          interAtom = new Set([...interAtom].filter((a) => vAtom.has(a)));
+          interEnt = new Set([...interEnt].filter(e => vEnt.has(e)));
+          interAtom = new Set([...interAtom].filter(a => vAtom.has(a)));
         }
       }
       for (const e of interEnt) outEntities.add(e);
       for (const a of interAtom) outAtoms.add(a);
       return;
     }
-    default: return;
+    default:
+      return;
   }
 }
 
-export function entityAtomGuards(
-  t: SemType,
-  stateVar: string,
-  mandatoryOnly = false,
-  localAreaName?: string,
-): string[] {
+export function entityAtomGuards(t: SemType, stateVar: string, mandatoryOnly = false, localAreaName?: string): string[] {
   const reqEntities = new Set<string>();
   const reqAtoms = new Set<string>();
   if (mandatoryOnly) collectMandatoryEntityOrAtomParams(t, reqEntities, reqAtoms);
@@ -101,11 +102,7 @@ function ctxAreaFallback(targetKey: string): string {
   return idx >= 0 ? targetKey.slice(0, idx) : '';
 }
 
-function typeReferencesKey(
-  t: SemType,
-  targetKey: string,
-  visited: Set<SemType> = new Set(),
-): boolean {
+function typeReferencesKey(t: SemType, targetKey: string, visited: Set<SemType> = new Set()): boolean {
   if (visited.has(t)) return false;
   visited.add(t);
   const u = unwrapType(t);
@@ -128,7 +125,7 @@ function typeReferencesKey(
     case 'map':
       return typeReferencesKey(u.key, targetKey, visited) || typeReferencesKey(u.value, targetKey, visited);
     case 'tuple':
-      return u.elems.some((e) => typeReferencesKey(e, targetKey, visited));
+      return u.elems.some(e => typeReferencesKey(e, targetKey, visited));
     case 'record':
       if (u.name !== undefined && typeKey(u.area ?? ctxAreaFallback(targetKey), u.name) === targetKey) return true;
       for (const ft of u.fields.values()) {
@@ -140,12 +137,7 @@ function typeReferencesKey(
   }
 }
 
-export type CompileArbFn = (
-  t: SemType,
-  ctx: CompileContext,
-  stateVar: string,
-  recBindings?: ReadonlyMap<string, string>,
-) => string;
+export type CompileArbFn = (t: SemType, ctx: CompileContext, stateVar: string, recBindings?: ReadonlyMap<string, string>) => string;
 
 /** Compiles a depth-bounded fast-check arbitrary for a `rec type ... depth N` union. */
 export function compileRecUnionArbitrary(
@@ -165,38 +157,30 @@ export function compileRecUnionArbitrary(
     const expr =
       argTs.length === 0
         ? `fc.constant({ kind: ${JSON.stringify(vn)} as const } as ${tsName})`
-        : `fc.tuple(${argTs.map((at) => compileArb(at, ctx, stateVar, bindings)).join(', ')}).map((args) => ({ kind: ${JSON.stringify(vn)} as const, args } as ${tsName}))`;
-    const guards = [...new Set(argTs.flatMap((at) => entityAtomGuards(at, stateVar, true)))];
-    return { expr, guards, isBase: !argTs.some((at) => typeReferencesKey(at, selfKey)) };
+        : `fc.tuple(${argTs.map(at => compileArb(at, ctx, stateVar, bindings)).join(', ')}).map((args) => ({ kind: ${JSON.stringify(vn)} as const, args } as ${tsName}))`;
+    const guards = [...new Set(argTs.flatMap(at => entityAtomGuards(at, stateVar, true)))];
+    return { expr, guards, isBase: !argTs.some(at => typeReferencesKey(at, selfKey)) };
   };
 
   const allBranches = [...t.variants.entries()].map(([vn, argTs]) => mkBranch(vn, argTs, recMap));
-  const baseBranches = allBranches.filter((b) => b.isBase);
+  const baseBranches = allBranches.filter(b => b.isBase);
   const leafList =
-    baseBranches.length > 0
-      ? baseBranches
-      : [...t.variants.entries()].map(([vn, argTs]) => mkBranch(vn, argTs, leafFallbackMap));
+    baseBranches.length > 0 ? baseBranches : [...t.variants.entries()].map(([vn, argTs]) => mkBranch(vn, argTs, leafFallbackMap));
 
   const pickExpr = (list: readonly { readonly expr: string; readonly guards: readonly string[] }[]): string => {
-    if (list.some((b) => b.guards.length > 0)) {
+    if (list.some(b => b.guards.length > 0)) {
       const pushLines = list
-        .map((b) => (b.guards.length > 0 ? `if (${b.guards.join(' && ')}) _bs.push(${b.expr});` : `_bs.push(${b.expr});`))
+        .map(b => (b.guards.length > 0 ? `if (${b.guards.join(' && ')}) _bs.push(${b.expr});` : `_bs.push(${b.expr});`))
         .join(' ');
-      return `(() => { const _bs: fc.Arbitrary<${tsName}>[] = []; ${pushLines} return _bs.length > 0 ? fc.oneof(..._bs) : fc.oneof(${list.map((b) => b.expr).join(', ')}); })()`;
+      return `(() => { const _bs: fc.Arbitrary<${tsName}>[] = []; ${pushLines} return _bs.length > 0 ? fc.oneof(..._bs) : fc.oneof(${list.map(b => b.expr).join(', ')}); })()`;
     }
-    return list.length === 1 ? list[0]!.expr : `fc.oneof(${list.map((b) => b.expr).join(', ')})`;
+    return list.length === 1 ? list[0]!.expr : `fc.oneof(${list.map(b => b.expr).join(', ')})`;
   };
 
   return `((() => { const _rec = (d: number): fc.Arbitrary<${tsName}> => { if (d <= 0) return ${pickExpr(leafList)}; return ${pickExpr(allBranches)}; }; return _rec(${maxDepth}); })())`;
 }
 
-function compileLeafRecField(
-  t: SemType,
-  selfKey: string,
-  ctx: CompileContext,
-  stateVar: string,
-  compileArb: CompileArbFn,
-): string {
+function compileLeafRecField(t: SemType, selfKey: string, ctx: CompileContext, stateVar: string, compileArb: CompileArbFn): string {
   if (!typeReferencesKey(t, selfKey)) return compileArb(t, ctx, stateVar);
   const u = unwrapType(t);
   switch (u.kind) {
@@ -223,7 +207,7 @@ function compileLeafRecField(
       return `${compileLeafRecField(u.err, selfKey, ctx, stateVar, compileArb)}.map((e) => err<${errTs}, ${okTs}>(e))`;
     }
     case 'tuple':
-      return `fc.tuple(${u.elems.map((e) => compileLeafRecField(e, selfKey, ctx, stateVar, compileArb)).join(', ')})`;
+      return `fc.tuple(${u.elems.map(e => compileLeafRecField(e, selfKey, ctx, stateVar, compileArb)).join(', ')})`;
     case 'record': {
       const entries = [...u.fields.entries()]
         .map(([fn, ft]) => `${fn}: ${compileLeafRecField(ft, selfKey, ctx, stateVar, compileArb)}`)
@@ -246,9 +230,7 @@ export function compileRecRecordArbitrary(
   const tsName = resolveTypeNameTS(t, ctx);
   const maxDepth = Math.max(0, t.maxDepth ?? 4);
   const recMap = new Map<string, string>([[selfKey, '_rec(d - 1)']]);
-  const recEntries = [...t.fields.entries()]
-    .map(([fn, ft]) => `${fn}: ${compileArb(ft, ctx, stateVar, recMap)}`)
-    .join(', ');
+  const recEntries = [...t.fields.entries()].map(([fn, ft]) => `${fn}: ${compileArb(ft, ctx, stateVar, recMap)}`).join(', ');
   const leafEntries = [...t.fields.entries()]
     .map(([fn, ft]) => `${fn}: ${compileLeafRecField(ft, selfKey, ctx, stateVar, compileArb)}`)
     .join(', ');

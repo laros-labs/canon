@@ -5,12 +5,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, test } from 'bun:test';
 import * as fc from 'fast-check';
-import {
-  checkProgram,
-  DEFAULT_CANON_CONFIG,
-  parse,
-  type Diagnostic,
-} from '../src/core/index.ts';
+import { checkProgram, DEFAULT_CANON_CONFIG, parse, type Diagnostic } from '../src/core/index.ts';
 import { generateOracleCode, tsTargetPlugin } from '../src/targets/ts/index.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
@@ -20,7 +15,7 @@ function checkSources(files: readonly { readonly file: string; readonly source: 
   readonly diagnostics: readonly Diagnostic[];
   readonly program: ReturnType<typeof checkProgram>['program'];
 } {
-  const inputs = files.map((f) => {
+  const inputs = files.map(f => {
     const parsed = parse(f.source, f.file, { checkFileName: false });
     expect(parsed.diagnostics).toEqual([]);
     return { file: f.file, ast: parsed.ast! };
@@ -164,7 +159,7 @@ example "violates imported area invariant in given"
       { file: 'vault_area.canon', source: vaultSource },
       { file: 'app_bad_given.canon', source: badGivenSource },
     ]);
-    expect(badRes.diagnostics.some((d) => d.code === 'E401' && d.area === 'app_bad_given')).toBe(true);
+    expect(badRes.diagnostics.some(d => d.code === 'E401' && d.area === 'app_bad_given')).toBe(true);
 
     const appArea = okRes.program.areas.get('app_area')!;
     const oracleTs = generateOracleCode(appArea, okRes.program);
@@ -183,13 +178,11 @@ example "violates imported area invariant in given"
       const worlds = fc.sample(mod.arbValidWorld(), { numRuns: 3, seed: 42 }) as {
         readonly state: { readonly last_net: bigint };
         readonly imported: {
-          readonly vault_area: {
-            readonly entities: { readonly Account: ReadonlyMap<string, { readonly balance: bigint }> };
-          };
+          readonly vault_area: { readonly entities: { readonly Account: ReadonlyMap<string, { readonly balance: bigint }> } };
         };
       }[];
       expect(worlds).toHaveLength(3);
-      const seededWorld = worlds.find((w) => w.imported.vault_area.entities.Account.size > 0);
+      const seededWorld = worlds.find(w => w.imported.vault_area.entities.Account.size > 0);
       expect(seededWorld).toBeDefined();
       const firstAcc = [...seededWorld!.imported.vault_area.entities.Account.keys()][0]!;
       const firstBal = seededWorld!.imported.vault_area.entities.Account.get(firstAcc)!.balance;
@@ -296,7 +289,7 @@ example "empty choose is disabled (E402)"
     expect(res.diagnostics).toEqual([]);
 
     const emptyRes = checkSources([{ file: 'empty_choose.canon', source: emptyChooseExampleSource }]);
-    expect(emptyRes.diagnostics.some((d) => d.code === 'E402')).toBe(true);
+    expect(emptyRes.diagnostics.some(d => d.code === 'E402')).toBe(true);
 
     const settlementArea = res.program.areas.get('settlement')!;
     const oracleCode = generateOracleCode(settlementArea, res.program);
@@ -332,21 +325,17 @@ example "empty choose is disabled (E402)"
       expect(createdTicket.score).toBe(20n);
 
       // Explicit valid witness overrides canonical choice (30n instead of 20n)
-      const witnessStep = mod.stepAction(
-        s0,
-        { action: 'settle', args: { make_ticket: true, fail_now: false, tags: [] } },
-        { w: 30n },
-      );
+      const witnessStep = mod.stepAction(s0, { action: 'settle', args: { make_ticket: true, fail_now: false, tags: [] } }, { w: 30n });
       const wTicket = [...witnessStep.nextState.entities.Ticket.values()][0] as { readonly score: bigint };
       expect(wTicket.score).toBe(30n);
 
       // Missing witness key or invalid witness value (10n fails where w > 15) throws SpecChooseWitnessError
-      expect(() =>
-        mod.stepAction(s0, { action: 'settle', args: { make_ticket: false, fail_now: false, tags: [] } }, {}),
-      ).toThrow(mod.SpecChooseWitnessError);
-      expect(() =>
-        mod.stepAction(s0, { action: 'settle', args: { make_ticket: false, fail_now: false, tags: [] } }, { w: 10n }),
-      ).toThrow(mod.SpecChooseWitnessError);
+      expect(() => mod.stepAction(s0, { action: 'settle', args: { make_ticket: false, fail_now: false, tags: [] } }, {})).toThrow(
+        mod.SpecChooseWitnessError,
+      );
+      expect(() => mod.stepAction(s0, { action: 'settle', args: { make_ticket: false, fail_now: false, tags: [] } }, { w: 10n })).toThrow(
+        mod.SpecChooseWitnessError,
+      );
 
       // Empty choose domain -> canRunAction false, stepAction throws SpecExecutionAbortError
       const emptyMod = await import(pathToFileURL(emptyPath).href);
@@ -490,7 +479,7 @@ example "triggers @safe law failure when debit refuses"
     expect(passRes.diagnostics).toEqual([]);
 
     const failRes = checkSources([{ file: 'ledger_fail.canon', source: taggedFailSource }]);
-    expect(failRes.diagnostics.some((d) => d.code === 'E401' && d.message.includes('safe_never_errors'))).toBe(true);
+    expect(failRes.diagnostics.some(d => d.code === 'E401' && d.message.includes('safe_never_errors'))).toBe(true);
 
     // Verify tsTargetPlugin works cleanly on v0.6 declarations (query, effect, env action, reads)
     const targetDiags = tsTargetPlugin.analyzeBoundaries!({
@@ -499,7 +488,7 @@ example "triggers @safe law failure when debit refuses"
       files: [{ path: 'src/ledger.ts', content: 'export const ok = true;\n' }],
       workspaceRoot: '/virtual',
     });
-    expect(targetDiags.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(targetDiags.filter(d => d.severity === 'error')).toEqual([]);
 
     const ledgerArea = passRes.program.areas.get('ledger')!;
     const oracleCode = generateOracleCode(ledgerArea, passRes.program);

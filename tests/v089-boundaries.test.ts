@@ -52,7 +52,9 @@ banned_calls = [
   { folders = ["src/core/"], patterns = ["new Date()", "Date.now", "createTokenJudge"], except = ["src/core/egress/send.ts", "src/core/policy/**"] },
 ]
 `,
-      'tsconfig.json': JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true } }),
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true },
+      }),
       'specs/core.canon': `canon 0.8
 area core
   owns code "src/core/"
@@ -86,11 +88,11 @@ export function badCalls(): number {
     });
 
     const out = runCheckJson(ws);
-    const e513 = out.diagnostics.filter((d) => d.code === 'E513');
+    const e513 = out.diagnostics.filter(d => d.code === 'E513');
     expect(out.status).toBe(1);
-    expect(e513.every((d) => d.file === 'src/core/logic/bad.ts')).toBe(true);
-    expect(e513.some((d) => d.message.includes('new Date()'))).toBe(true);
-    expect(e513.some((d) => d.message.includes('createTokenJudge'))).toBe(true);
+    expect(e513.every(d => d.file === 'src/core/logic/bad.ts')).toBe(true);
+    expect(e513.some(d => d.message.includes('new Date()'))).toBe(true);
+    expect(e513.some(d => d.message.includes('createTokenJudge'))).toBe(true);
     expect(e513.length).toBe(3);
   });
 
@@ -107,7 +109,9 @@ only_in = [
   { packages = ["node:*"], folders = ["src/infra/"], except = ["src/infra/pure/"] },
 ]
 `,
-      'tsconfig.json': JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true } }),
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true },
+      }),
       'specs/common.canon': `canon 0.8
 area common
   owns code "src/common/"
@@ -131,11 +135,11 @@ pub rule check_ok() -> Bool because "Infra." = true
     });
 
     const out = runCheckJson(ws);
-    const e504 = out.diagnostics.filter((d) => d.code === 'E504');
-    const e512 = out.diagnostics.filter((d) => d.code === 'E512');
+    const e504 = out.diagnostics.filter(d => d.code === 'E504');
+    const e512 = out.diagnostics.filter(d => d.code === 'E512');
     expect(out.status).toBe(1);
-    expect(e504.map((d) => d.file)).toEqual(['src/common/bad.ts']);
-    expect(e512.map((d) => d.file)).toEqual(['src/infra/pure/bad.ts']);
+    expect(e504.map(d => d.file)).toEqual(['src/common/bad.ts']);
+    expect(e512.map(d => d.file)).toEqual(['src/infra/pure/bad.ts']);
   });
 
   test('require_owned (E519), require_extensions (E520), test_location_strict (E521), and forbid_imports (E522)', () => {
@@ -162,19 +166,9 @@ forbid_imports = [
 ]
 `,
       'tsconfig.json': JSON.stringify({
-        compilerOptions: {
-          target: 'ES2022',
-          module: 'ESNext',
-          moduleResolution: 'bundler',
-          strict: true,
-          jsx: 'react-jsx',
-        },
+        compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true, jsx: 'react-jsx' },
       }),
-      'package.json': JSON.stringify({
-        name: 'demo',
-        private: true,
-        exports: { './public': './src/core/pub.ts' },
-      }),
+      'package.json': JSON.stringify({ name: 'demo', private: true, exports: { './public': './src/core/pub.ts' } }),
       'specs/core.canon': `canon 0.8
 area core
   owns code "src/core/", "src/bridge/"
@@ -211,16 +205,15 @@ pub rule check_ok() -> Bool because "Tooling." = true
     const out = runCheckJson(ws);
     expect(out.status).toBe(1);
 
-    const byCode = (code: string) => out.diagnostics.filter((d) => d.code === code).map((d) => d.file).sort();
+    const byCode = (code: string) =>
+      out.diagnostics
+        .filter(d => d.code === code)
+        .map(d => d.file)
+        .sort();
     expect(byCode('E519')).toEqual(['src/unclaimed/orphan.ts']);
     expect(byCode('E520')).toEqual(['src/core/no_ext.ts', 'tooling/script.ts']);
     expect(byCode('E521')).toEqual(['src/core/in_place.test.ts', 'src/core/in_place.test.ts']);
-    expect(byCode('E522')).toEqual([
-      'src/core/bad_metior.ts',
-      'src/core/bad_pack.ts',
-      'src/core/bad_pack_pkg.ts',
-      'tests/bad.test.ts',
-    ]);
+    expect(byCode('E522')).toEqual(['src/core/bad_metior.ts', 'src/core/bad_pack.ts', 'src/core/bad_pack_pkg.ts', 'tests/bad.test.ts']);
   });
 
   test('triggers extended boundary checks even when specs have zero owns code clauses', () => {
@@ -236,7 +229,9 @@ test_patterns = ["tests/"]
 [boundaries]
 test_location_strict = true
 `,
-      'tsconfig.json': JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true } }),
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true },
+      }),
       'specs/pure.canon': `canon 0.8
 area pure
 pub rule check_ok() -> Bool because "Stateless pure area with no owns code." = true
@@ -246,7 +241,7 @@ pub rule check_ok() -> Bool because "Stateless pure area with no owns code." = t
 
     const out = runCheckJson(ws);
     expect(out.status).toBe(1);
-    expect(out.diagnostics.filter((d) => d.code === 'E521').map((d) => d.file)).toEqual(['src/stray.test.ts']);
+    expect(out.diagnostics.filter(d => d.code === 'E521').map(d => d.file)).toEqual(['src/stray.test.ts']);
   });
 
   test('regression: banned_calls catches new globalThis/window, default imports, and namespace calls/destructuring', () => {
@@ -261,7 +256,9 @@ banned_calls = [
   { folders = ["src/core/"], patterns = ["new Date()", "createTokenJudge", "defaultBanned"] },
 ]
 `,
-      'tsconfig.json': JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true } }),
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true },
+      }),
       'specs/core.canon': `canon 0.8
 area core
   owns code "src/core/"
@@ -288,8 +285,8 @@ export function shadowed() {
 
     const out = runCheckJson(ws);
     expect(out.status).toBe(1);
-    const e513 = out.diagnostics.filter((d) => d.code === 'E513');
-    expect(e513.every((d) => d.file === 'src/core/hit.ts')).toBe(true);
+    const e513 = out.diagnostics.filter(d => d.code === 'E513');
+    expect(e513.every(d => d.file === 'src/core/hit.ts')).toBe(true);
     expect(e513.length).toBeGreaterThanOrEqual(7);
   });
 
@@ -305,7 +302,9 @@ forbid_imports = [
   { folders = ["src/core/"], targets = ["src/secret/"], packages = ["forbidden-pkg"] },
 ]
 `,
-      'tsconfig.json': JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true } }),
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true },
+      }),
       'specs/core.canon': `canon 0.8
 area core
   owns code "src/core/"
@@ -325,9 +324,9 @@ export const out = [rawData, pkgVal];
 
     const out = runCheckJson(ws);
     expect(out.status).toBe(1);
-    const e522 = out.diagnostics.filter((d) => d.code === 'E522');
+    const e522 = out.diagnostics.filter(d => d.code === 'E522');
     expect(e522).toHaveLength(2);
-    expect(e522.every((d) => d.file === 'src/core/use.ts')).toBe(true);
+    expect(e522.every(d => d.file === 'src/core/use.ts')).toBe(true);
   });
 
   test('regression: boundaries cache key includes codegen and parser rejects empty boundary entries', () => {
@@ -348,9 +347,7 @@ out_dir = "src/gen-b"
     const keyB = computeTargetBoundariesCacheKey('typescript', cfgB, '/tmp/ws', [], emptyProg);
     expect(keyA).not.toBe(keyB);
 
-    expect(() =>
-      parseCanonConfig(`[project]\nspec_version = "0.8"\n[boundaries]\nshared_areas = [""]\n`),
-    ).toThrow(CanonConfigError);
+    expect(() => parseCanonConfig(`[project]\nspec_version = "0.8"\n[boundaries]\nshared_areas = [""]\n`)).toThrow(CanonConfigError);
     expect(() =>
       parseCanonConfig(`[project]\nspec_version = "0.8"\n[boundaries]\nforbid_imports = [{ folders = ["  "], targets = ["src/a/"] }]\n`),
     ).toThrow(CanonConfigError);

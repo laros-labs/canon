@@ -1,9 +1,5 @@
 import { CanonConfigError, type CanonConfig } from '../../core/config.ts';
-import {
-  DEFAULT_TS_APP_FILE_SUFFIX,
-  resolveTsAppRuntimeDir,
-  type TsAppCodegenConfig,
-} from '../../core/config-codegen.ts';
+import { DEFAULT_TS_APP_FILE_SUFFIX, resolveTsAppRuntimeDir, type TsAppCodegenConfig } from '../../core/config-codegen.ts';
 import type { ProgramEnv } from '../../core/env.ts';
 import { typeKey } from '../../core/ir/name-tables.ts';
 import { matchesFolderPrefix, toPosixPath } from '../../core/paths.ts';
@@ -47,10 +43,7 @@ function joinDirFile(dir: string, fileName: string): string {
  * Builds the shared index of application-facing generated TypeScript enum, subset,
  * and lattice contracts from the checked `program` and `config` without reading generated files.
  */
-export function buildTsGeneratedContractIndex(
-  program: ProgramEnv,
-  config: CanonConfig,
-): GeneratedContractIndex {
+export function buildTsGeneratedContractIndex(program: ProgramEnv, config: CanonConfig): GeneratedContractIndex {
   const tsAppCfg = config.codegen.ts_app;
   if (tsAppCfg === undefined) {
     return buildGeneratedContractIndex([]);
@@ -72,8 +65,7 @@ export function buildTsGeneratedContractIndex(
     }
     const ownerArea = program.areas.get(td.areaName);
     const declEntry = ownerArea?.types.get(td.origName);
-    const sourceFile =
-      declEntry !== undefined ? (getSpanFile(declEntry.span) ?? ownerArea?.file ?? '') : (ownerArea?.file ?? '');
+    const sourceFile = declEntry !== undefined ? (getSpanFile(declEntry.span) ?? ownerArea?.file ?? '') : (ownerArea?.file ?? '');
     const parentTypeKey = u.kind === 'subset' ? typeKey(u.parentEnum.area, u.parentEnum.name) : undefined;
     const created: ContractAcc = {
       typeKey: key,
@@ -162,10 +154,7 @@ export function buildTsGeneratedContractIndex(
         ownerMeta = resolveAreaAppCodec(area, config.codec, 'typescript', program, tsAppCfg);
         ownerMetaCache.set(area.areaName, ownerMeta);
       }
-      const members = resolveEnumWireMembers(
-        { areaName: td.area, origName: td.name, semType: td.semType },
-        ownerMeta,
-      );
+      const members = resolveEnumWireMembers({ areaName: td.area, origName: td.name, semType: td.semType }, ownerMeta);
       ensureAcc({ areaName: td.area, origName: td.name, semType: td.semType }, members, true);
     }
   }
@@ -191,11 +180,7 @@ export function buildTsGeneratedContractIndex(
 }
 
 /** Suggests an import specifier from `importerRel` to `emission`, respecting output roots and `[codegen.ts_app.imports]`. */
-export function suggestContractImport(
-  emission: GeneratedContractEmission,
-  importerRel: string,
-  tsAppCfg: TsAppCodegenConfig,
-): string {
+export function suggestContractImport(emission: GeneratedContractEmission, importerRel: string, tsAppCfg: TsAppCodegenConfig): string {
   const cleanImporter = toPosixPath(importerRel);
   const slash = cleanImporter.lastIndexOf('/');
   const importerDir = slash >= 0 ? cleanImporter.slice(0, slash) : '';
@@ -205,14 +190,7 @@ export function suggestContractImport(
     (emission.outDir !== '' && matchesFolderPrefix(cleanImporter, emission.outDir)) ||
     (runtimeRoots.length > 0 &&
       resolveTsAppRuntimeDir(importerDir, runtimeRoots) === resolveTsAppRuntimeDir(emission.outDir, runtimeRoots));
-  return resolveCrossAreaImport(
-    importerDir,
-    emission.outDir,
-    emission.areaOfFile,
-    emission.fileName,
-    tsAppCfg.imports ?? {},
-    sameRoot,
-  );
+  return resolveCrossAreaImport(importerDir, emission.outDir, emission.areaOfFile, emission.fileName, tsAppCfg.imports ?? {}, sameRoot);
 }
 
 /** Validates all `[hygiene].contract_allowlist` entries via `ts_contract_allowlist_entry_valid`. */

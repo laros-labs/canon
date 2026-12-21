@@ -1,14 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { accessSync, constants, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import {
-  format,
-  formatTaskContract,
-  makeDiagnostic,
-  parse,
-  parseTaskContract,
-  type Diagnostic,
-} from '../core/index.ts';
+import { format, formatTaskContract, makeDiagnostic, parse, parseTaskContract, type Diagnostic } from '../core/index.ts';
 import {
   canonicalDiskPath,
   cliExitCodeNumber,
@@ -44,22 +37,15 @@ export function runFmt(args: readonly string[]): number {
   }
 
   // Phase 1: Validate and format ALL files in memory before touching disk.
-  const pendingWrites: {
-    readonly file: string;
-    readonly diskPath: string;
-    readonly formatted: string;
-    readonly changed: boolean;
-  }[] = [];
+  const pendingWrites: { readonly file: string; readonly diskPath: string; readonly formatted: string; readonly changed: boolean }[] = [];
   const syntaxErrors: Diagnostic[] = [];
 
   for (const { file, diskPath } of targetFiles) {
     const src = contents.get(file)!;
-    const isTaskFile =
-      file.endsWith('.task.canon') ||
-      /^\s*(?:--[^\n]*\n\s*)*canon\s+task\b/.test(src);
+    const isTaskFile = file.endsWith('.task.canon') || /^\s*(?:--[^\n]*\n\s*)*canon\s+task\b/.test(src);
     if (isTaskFile) {
       const { ast, diagnostics } = parseTaskContract(src, file);
-      const errors = diagnostics.filter((d) => d.severity === 'error');
+      const errors = diagnostics.filter(d => d.severity === 'error');
       if (ast === null || errors.length > 0) {
         syntaxErrors.push(...errors);
       } else {
@@ -69,9 +55,7 @@ export function runFmt(args: readonly string[]): number {
       continue;
     }
     const { ast, diagnostics } = parse(src, file);
-    const errors = diagnostics.filter(
-      (d) => d.severity === 'error' && !FMT_IGNORED_PARSE_CODES.has(d.code),
-    );
+    const errors = diagnostics.filter(d => d.severity === 'error' && !FMT_IGNORED_PARSE_CODES.has(d.code));
     if (ast !== null) {
       for (const decl of ast.decls) {
         if ('invalidPhaseStmts' in decl && decl.invalidPhaseStmts !== undefined) {
@@ -82,7 +66,7 @@ export function runFmt(args: readonly string[]): number {
       }
     }
     if (ast === null || errors.length > 0) {
-      syntaxErrors.push(...(errors.length > 0 ? errors : diagnostics.filter((d) => d.severity === 'error')));
+      syntaxErrors.push(...(errors.length > 0 ? errors : diagnostics.filter(d => d.severity === 'error')));
     } else {
       const formatted = format(ast);
       pendingWrites.push({ file, diskPath, formatted, changed: formatted !== src });
@@ -95,7 +79,7 @@ export function runFmt(args: readonly string[]): number {
   }
 
   if (checkOnly) {
-    const unformatted = pendingWrites.filter((w) => w.changed);
+    const unformatted = pendingWrites.filter(w => w.changed);
     for (const w of unformatted) {
       console.error(`canon fmt: ${w.file} is not formatted`);
     }
@@ -119,7 +103,11 @@ export function runFmt(args: readonly string[]): number {
       console.log(`formatted ${w.file}`);
     } catch (err) {
       if (tmpPath !== undefined) {
-        try { unlinkSync(tmpPath); } catch { /* ignore cleanup failure */ }
+        try {
+          unlinkSync(tmpPath);
+        } catch {
+          /* ignore cleanup failure */
+        }
       }
       const msg = err instanceof Error ? err.message : String(err);
       console.error(`canon fmt: failed to write "${w.file}": ${msg}`);

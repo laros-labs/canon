@@ -3,11 +3,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { parseArgs, styleText } from 'node:util';
 import { formatDiagnosticsHuman, type Diagnostic } from '../core/index.ts';
 import type { CliExitCode } from './canon_cli.types.canon.ts';
-import {
-  discoverCanonFiles,
-  resolveCliWorkspaceConfig,
-  type CliWorkspaceConfig,
-} from './workspace.ts';
+import { discoverCanonFiles, resolveCliWorkspaceConfig, type CliWorkspaceConfig } from './workspace.ts';
 
 const CLI_EXIT_CODES: Record<CliExitCode, number> = { exit_ok: 0, exit_spec_failure: 1, exit_usage_or_block: 2 };
 export const cliExitCodeNumber = (code: CliExitCode): number => CLI_EXIT_CODES[code];
@@ -38,7 +34,6 @@ import { subcommandUsage, usage } from './usage.ts';
 
 export { subcommandUsage, usage };
 
-
 /** Returns `true` when `--help` or `-h` appears in `args`. */
 export function hasHelpFlag(args: readonly string[]): boolean {
   return args.includes('--help') || args.includes('-h');
@@ -55,15 +50,12 @@ export function shouldColorCliStderr(): boolean {
 }
 
 /** Formats diagnostics for stderr, applying `styleText` colors only on an interactive TTY without `NO_COLOR`. */
-export function formatCliDiagnosticsHuman(
-  diagnostics: readonly Diagnostic[],
-  sources?: ReadonlyMap<string, string>,
-): string {
+export function formatCliDiagnosticsHuman(diagnostics: readonly Diagnostic[], sources?: ReadonlyMap<string, string>): string {
   const plain = formatDiagnosticsHuman(diagnostics, sources);
   if (plain.length === 0 || !shouldColorCliStderr()) return plain;
   return plain
     .split('\n')
-    .map((line) => {
+    .map(line => {
       if (/: error [EW]\d{3}:/.test(line)) return styleText('red', line);
       if (/: warning [EW]\d{3}:/.test(line)) return styleText('yellow', line);
       if (/^\s+(?:because|hint):/.test(line)) return styleText('cyan', line);
@@ -120,12 +112,7 @@ export function parseCliWithNodeUtil(
  * Resolves an explicit CLI file path against `cwd`, falling back to `workspaceRoot`
  * when a config file was loaded and the file does not exist relative to `cwd`.
  */
-export function resolveExplicitDiskPath(
-  file: string,
-  cwd: string,
-  workspaceRoot: string,
-  hasConfigFile: boolean,
-): string {
+export function resolveExplicitDiskPath(file: string, cwd: string, workspaceRoot: string, hasConfigFile: boolean): string {
   const fromCwd = resolve(cwd, file);
   if (existsSync(fromCwd) || !hasConfigFile) return fromCwd;
   const fromWorkspace = resolve(workspaceRoot, file);
@@ -233,14 +220,5 @@ export function parseFileCommandArgs(
   const { contents, ok } = readFiles(targetFiles, filesBaseDir, diskPaths);
   if (!ok) return null;
 
-  return {
-    cwd,
-    cfgRes,
-    flags: parsed.flags,
-    files: targetFiles,
-    filesBaseDir,
-    usedExplicitFiles,
-    diskPaths,
-    contents,
-  };
+  return { cwd, cfgRes, flags: parsed.flags, files: targetFiles, filesBaseDir, usedExplicitFiles, diskPaths, contents };
 }

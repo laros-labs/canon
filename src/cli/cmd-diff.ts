@@ -36,9 +36,7 @@ import {
   runGit,
 } from './workspace.ts';
 
-export const DECLS_WITH_BECAUSE = new Set([
-  'rule', 'grid', 'action', 'law', 'assume', 'invariant', 'sweep', 'example',
-]);
+export const DECLS_WITH_BECAUSE = new Set(['rule', 'grid', 'action', 'law', 'assume', 'invariant', 'sweep', 'example']);
 
 export function checkInMemorySpecs(
   files: readonly SourceFileInput[],
@@ -71,14 +69,11 @@ export function formatHumanDiff(report: CanonDiffReport): string {
     lines.push('  no changed symbols');
   } else {
     for (const s of report.changed_symbols) {
-      const decs =
-        s.new_decisions.length > 0 ? ` [${s.new_decisions.join(', ')}]` : '';
+      const decs = s.new_decisions.length > 0 ? ` [${s.new_decisions.join(', ')}]` : '';
       lines.push(`  ${s.change} ${s.area}::${s.name} (${s.kind})${decs}`);
       if (s.grid_flips !== undefined) {
         for (const flip of s.grid_flips) {
-          lines.push(
-            `    cell (${flip.inputs.join(', ')}): ${flip.old_outcome} -> ${flip.new_outcome}`,
-          );
+          lines.push(`    cell (${flip.inputs.join(', ')}): ${flip.old_outcome} -> ${flip.new_outcome}`);
         }
       }
     }
@@ -112,10 +107,7 @@ export async function runDiff(args: readonly string[]): Promise<number> {
     return 2;
   }
 
-  const parsed = parseCliWithNodeUtil('diff', cfgRes.restArgs, {
-    json: { type: 'boolean' },
-    strict: { type: 'boolean' },
-  });
+  const parsed = parseCliWithNodeUtil('diff', cfgRes.restArgs, { json: { type: 'boolean' }, strict: { type: 'boolean' } });
   if (parsed === null) return 2;
   if (parsed.positionals.length > 1) {
     console.error(formatCliUsageError('diff', `unexpected extra argument "${parsed.positionals[1]}"`));
@@ -147,10 +139,7 @@ export async function runDiff(args: readonly string[]): Promise<number> {
   }
   const baseSpecs = baseRes.files;
   const headPaths = discoverCanonFiles(workspaceRoot, cfgRes.config.project.specs_dir);
-  const headFiles: SourceFileInput[] = headPaths.map((p) => ({
-    path: p,
-    content: readFileSync(resolve(workspaceRoot, p), 'utf8'),
-  }));
+  const headFiles: SourceFileInput[] = headPaths.map(p => ({ path: p, content: readFileSync(resolve(workspaceRoot, p), 'utf8') }));
 
   const checkOpts: CheckOptions = { strictImportsOnly: cfgRes.hasConfigFile };
   const baseChecked = checkInMemorySpecs(baseSpecs, checkOpts);
@@ -217,18 +206,12 @@ export async function runDiff(args: readonly string[]): Promise<number> {
     if (cfgRes.config.governance.enabled && cfgRes.config.governance.require_decisions) {
       for (const sym of report.changed_symbols) {
         const isUnapprovedAddOrMod =
-          (sym.change === 'added' || sym.change === 'modified') &&
-          DECLS_WITH_BECAUSE.has(sym.kind) &&
-          sym.new_decisions.length === 0;
+          (sym.change === 'added' || sym.change === 'modified') && DECLS_WITH_BECAUSE.has(sym.kind) && sym.new_decisions.length === 0;
         const isRemoved = sym.change === 'removed';
         if (isUnapprovedAddOrMod || isRemoved) {
-          const areaEnv = isRemoved
-            ? baseChecked.program.areas.get(sym.area)
-            : headChecked.program.areas.get(sym.area);
+          const areaEnv = isRemoved ? baseChecked.program.areas.get(sym.area) : headChecked.program.areas.get(sym.area);
           const file = areaEnv?.file ?? 'canon.toml';
-          const matchedDecl = areaEnv?.spec.decls.find((d) =>
-            matchesDeclName(d, sym.kind, sym.name),
-          );
+          const matchedDecl = areaEnv?.spec.decls.find(d => matchesDeclName(d, sym.kind, sym.name));
           const span =
             matchedDecl?.span ??
             (sym.kind === 'area_header' ? areaEnv?.header.span : undefined) ??
@@ -236,9 +219,7 @@ export async function runDiff(args: readonly string[]): Promise<number> {
           const message = isRemoved
             ? `Removed ${sym.kind} "${sym.area}::${sym.name}" requires governance approval when require_decisions is enabled.`
             : `Changed ${sym.kind} "${sym.area}::${sym.name}" must cite at least one decision ID in "because [...]".`;
-          extraDiags.push(
-            makeDiagnostic('E701', file, span, message, { severity: 'error', area: sym.area }),
-          );
+          extraDiags.push(makeDiagnostic('E701', file, span, message, { severity: 'error', area: sym.area }));
         }
       }
     }
@@ -268,8 +249,8 @@ export async function runDiff(args: readonly string[]): Promise<number> {
   } else {
     console.log(formatHumanDiff(finalReport));
     if (extraDiags.length > 0) {
-      const baseDiags = extraDiags.filter((d) => baseDiagSet.has(d));
-      const otherDiags = extraDiags.filter((d) => !baseDiagSet.has(d));
+      const baseDiags = extraDiags.filter(d => baseDiagSet.has(d));
+      const otherDiags = extraDiags.filter(d => !baseDiagSet.has(d));
       if (baseDiags.length > 0) {
         const baseContents = new Map(headChecked.contents);
         for (const [k, v] of baseChecked.contents) baseContents.set(k, v);
@@ -283,5 +264,5 @@ export async function runDiff(args: readonly string[]): Promise<number> {
     }
   }
 
-  return cliExitCodeNumber(diffExitCode(true, strict, extraDiags.some((d) => d.severity === 'error') || govFailed));
+  return cliExitCodeNumber(diffExitCode(true, strict, extraDiags.some(d => d.severity === 'error') || govFailed));
 }

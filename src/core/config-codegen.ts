@@ -71,7 +71,7 @@ function validateSafeRelDir(raw: string, keyPath: string): string {
   if (trimmed.length === 0 || raw.includes('\0') || clean.startsWith('/') || /^[A-Za-z]:/.test(clean)) {
     throw new CanonConfigError(`Invalid "${keyPath}": expected a non-empty relative path.`);
   }
-  const segs = clean.split('/').filter((s) => s.length > 0 && s !== '.');
+  const segs = clean.split('/').filter(s => s.length > 0 && s !== '.');
   if (segs.length === 0) {
     throw new CanonConfigError(`Invalid "${keyPath}": expected a non-empty subdirectory path.`);
   }
@@ -198,10 +198,19 @@ export function parseManifestCodegenConfig(raw: TomlValue | undefined): CodegenC
   };
   const unusedPubIgnoreAreas =
     tsT.unused_pub_ignore_areas !== undefined
-      ? dedupeTrimmed(asStringArray(tsT.unused_pub_ignore_areas, 'codegen.ts_app.unused_pub_ignore_areas', []), 'codegen.ts_app.unused_pub_ignore_areas')
+      ? dedupeTrimmed(
+          asStringArray(tsT.unused_pub_ignore_areas, 'codegen.ts_app.unused_pub_ignore_areas', []),
+          'codegen.ts_app.unused_pub_ignore_areas',
+        )
       : undefined;
-  const bigintTypes = tsT.bigint_types !== undefined ? dedupeTrimmed(asStringArray(tsT.bigint_types, 'codegen.ts_app.bigint_types', []), 'codegen.ts_app.bigint_types') : [];
-  const bigintAreas = tsT.bigint_areas !== undefined ? dedupeTrimmed(asStringArray(tsT.bigint_areas, 'codegen.ts_app.bigint_areas', []), 'codegen.ts_app.bigint_areas') : [];
+  const bigintTypes =
+    tsT.bigint_types !== undefined
+      ? dedupeTrimmed(asStringArray(tsT.bigint_types, 'codegen.ts_app.bigint_types', []), 'codegen.ts_app.bigint_types')
+      : [];
+  const bigintAreas =
+    tsT.bigint_areas !== undefined
+      ? dedupeTrimmed(asStringArray(tsT.bigint_areas, 'codegen.ts_app.bigint_areas', []), 'codegen.ts_app.bigint_areas')
+      : [];
   const enumStripPrefix =
     tsT.enum_strip_prefix !== undefined
       ? readTomlScalar(tsT.enum_strip_prefix, 'codegen.ts_app.enum_strip_prefix', 'boolean', false)
@@ -264,8 +273,8 @@ export function computeStrippedEnumVariants(
   }
   if (prefix.length === 0) return {};
 
-  const stripped = members.map((m) => (m.startsWith(prefix) ? m.slice(prefix.length) : m));
-  if (stripped.some((s) => s.length === 0)) return {};
+  const stripped = members.map(m => (m.startsWith(prefix) ? m.slice(prefix.length) : m));
+  if (stripped.some(s => s.length === 0)) return {};
   if (new Set(stripped).size !== members.length) return {};
 
   const out: Record<string, string> = Object.create(null) as Record<string, string>;
@@ -281,10 +290,7 @@ export function resolveTsAppRuntimeDir(areaOutDir: string, runtimeRoots: readonl
   let best = '';
   for (const root of runtimeRoots) {
     const cleanRoot = toPosixPath(root.trim()).replace(/\/+$/, '');
-    if (
-      cleanRoot.length > best.length &&
-      (cleanOut === cleanRoot || cleanOut.startsWith(`${cleanRoot}/`))
-    ) {
+    if (cleanRoot.length > best.length && (cleanOut === cleanRoot || cleanOut.startsWith(`${cleanRoot}/`))) {
       best = cleanRoot;
     }
   }

@@ -144,10 +144,7 @@ function collectOracleAtoms(state: OracleStateLike): EntityHandle[] {
   return collectStateAndImported(state, 'atoms', collectAtomsFromRecord);
 }
 
-export function collectOracleLiveEntities(
-  state: OracleStateLike,
-  scope: 'all' | 'local' | 'imported' = 'all',
-): EntityHandle[] {
+export function collectOracleLiveEntities(state: OracleStateLike, scope: 'all' | 'local' | 'imported' = 'all'): EntityHandle[] {
   if (scope === 'local') {
     const out: EntityHandle[] = [];
     collectLiveEntitiesFromRecord(state.entities, out);
@@ -237,7 +234,7 @@ export class HandleTable {
       bind: (handle, realId) => {
         this.bind(handle, realId);
       },
-      toReal: (handle) => {
+      toReal: handle => {
         const existing = this.specToReal.get(handle);
         if (existing !== undefined) return existing;
         if (knownAtoms.has(handle)) {
@@ -281,10 +278,7 @@ export class HandleTable {
     this.bindDefaultImportedEntities(oracleState);
     for (const eh of collectOracleLiveEntities(oracleState, 'local')) {
       if (!this.specToReal.has(eh)) {
-        throw new AdapterDiagnosticError(
-          'E509',
-          `Live entity handle "${eh}" was not bound via handles.bind before hydrate resolved.`,
-        );
+        throw new AdapterDiagnosticError('E509', `Live entity handle "${eh}" was not bound via handles.bind before hydrate resolved.`);
       }
     }
   }
@@ -316,10 +310,7 @@ export class HandleTable {
         const rk = realKey(kind, realId);
         const existingSpec = localRealToSpec.get(rk) ?? this.realToSpec.get(rk);
         if (existingSpec !== undefined) {
-          throw new AdapterDiagnosticError(
-            'E509',
-            `Real ID "${realId}" of kind "${kind}" is already bound to handle "${existingSpec}".`,
-          );
+          throw new AdapterDiagnosticError('E509', `Real ID "${realId}" of kind "${kind}" is already bound to handle "${existingSpec}".`);
         }
         const nextIdx = cursors[kind] ?? 1;
         cursors[kind] = nextIdx + 1;
@@ -335,7 +326,7 @@ export class HandleTable {
     };
 
     const verifyAndCommit = (createdQueue: readonly EntityHandle[]): void => {
-      const observedHandles = observedCreated.map((c) => c.handle);
+      const observedHandles = observedCreated.map(c => c.handle);
       if (observedHandles.length !== createdQueue.length) {
         throw new AdapterDiagnosticError(
           'E509',
@@ -359,9 +350,6 @@ export class HandleTable {
   }
 
   asQueryHandles(): QueryHandles {
-    return {
-      toReal: (handle) => this.toReal(handle),
-      toSpec: (kind, realId) => this.toSpec(kind, realId),
-    };
+    return { toReal: handle => this.toReal(handle), toSpec: (kind, realId) => this.toSpec(kind, realId) };
   }
 }

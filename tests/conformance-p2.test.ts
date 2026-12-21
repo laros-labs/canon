@@ -2,14 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import {
-  checkProgram,
-  emitProgram,
-  EmitterRegistry,
-  parse,
-  parseCanonConfig,
-  RESERVED_CANON_CONFIG_KEYS,
-} from '../src/core/index.ts';
+import { checkProgram, emitProgram, EmitterRegistry, parse, parseCanonConfig, RESERVED_CANON_CONFIG_KEYS } from '../src/core/index.ts';
 import { pythonOracleEmitter, RESERVED_PYTHON_TARGET_KEYS } from '../src/targets/python/index.ts';
 import { RESERVED_TS_TARGET_KEYS, tsOracleEmitter } from '../src/targets/ts/index.ts';
 import { gitRun, initGitRepo, makeWs, PY_BIN, ROOT, runCli } from './helpers/conformance.ts';
@@ -18,7 +11,9 @@ describe('Shared Conformance Suite — P2 CLI/Scale, Case Study, and Release Tar
   test('#8 canon diff --strict propagates invalid base errors and survives specs_dir moves without phantom additions', () => {
     const dir = makeWs({
       'canon.toml': `[project]\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "typescript"\n`,
-      'tsconfig.json': JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true } }),
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true },
+      }),
       'specs/billing.canon': `canon 0.8\narea billing\nrule fee(x: Int) -> Int because "Computes fee." = x +\n`,
     });
     initGitRepo(dir);
@@ -28,7 +23,7 @@ describe('Shared Conformance Suite — P2 CLI/Scale, Case Study, and Release Tar
     const strictFail = runCli(dir, ['diff', 'HEAD', '--strict', '--json']);
     expect(strictFail.status).toBe(1);
     const strictReport = JSON.parse(strictFail.stdout) as { diagnostics: { severity: string; message: string }[] };
-    expect(strictReport.diagnostics.some((d) => d.severity === 'error' && d.message.includes('[base HEAD]'))).toBe(true);
+    expect(strictReport.diagnostics.some(d => d.severity === 'error' && d.message.includes('[base HEAD]'))).toBe(true);
 
     // Commit valid baseline, then move specs_dir -> domain_specs with identical contents
     gitRun(dir, ['add', '.']);
@@ -41,7 +36,7 @@ describe('Shared Conformance Suite — P2 CLI/Scale, Case Study, and Release Tar
     expect(moveDiff.status).toBe(0);
     const moveJson = JSON.parse(moveDiff.stdout) as { changed_symbols: unknown[]; diagnostics: { severity: string }[] };
     expect(moveJson.changed_symbols).toEqual([]);
-    expect(moveJson.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(moveJson.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
   }, 15000);
 
   test('#9 --area scopes syntax and type errors identically across dependency closure vs unfiltered runs', () => {
@@ -62,8 +57,8 @@ describe('Shared Conformance Suite — P2 CLI/Scale, Case Study, and Release Tar
     const unfiltered = runCli(dir, ['test', '--json']);
     expect(unfiltered.status).toBe(1);
     const unDiags = JSON.parse(unfiltered.stdout) as { code: string }[];
-    expect(unDiags.some((d) => d.code === 'E205')).toBe(true);
-    expect(unDiags.some((d) => d.code.startsWith('E1'))).toBe(true);
+    expect(unDiags.some(d => d.code === 'E205')).toBe(true);
+    expect(unDiags.some(d => d.code.startsWith('E1'))).toBe(true);
 
     // Syntax error inside probe's transitive 2-hop dependency (with `-- area` comment trap) MUST fail --area probe
     const depDir = makeWs({
@@ -76,8 +71,8 @@ describe('Shared Conformance Suite — P2 CLI/Scale, Case Study, and Release Tar
     const depFail = runCli(depDir, ['test', '--area', 'probe', '--json']);
     expect(depFail.status).toBe(1);
     const depDiags = JSON.parse(depFail.stdout) as { code: string; file: string }[];
-    expect(depDiags.some((d) => d.code.startsWith('E1') && d.file === 'specs/dep.canon')).toBe(true);
-    expect(depDiags.some((d) => d.code.startsWith('E1') && d.file === 'specs/dep2.canon')).toBe(true);
+    expect(depDiags.some(d => d.code.startsWith('E1') && d.file === 'specs/dep.canon')).toBe(true);
+    expect(depDiags.some(d => d.code.startsWith('E1') && d.file === 'specs/dep2.canon')).toBe(true);
   }, 15000);
 
   test('#10 canon fmt replaces atomically, checks write permission, reports partial edits cleanly without stack traces', () => {
@@ -96,7 +91,7 @@ describe('Shared Conformance Suite — P2 CLI/Scale, Case Study, and Release Tar
       expect(res.stderr).toContain('failed to write "specs/b.canon"');
       expect(res.stderr).toContain('1 file(s) already modified (specs/a.canon)');
       expect(res.stderr).not.toContain('\n    at ');
-      expect(readdirSync(join(dir, 'specs')).some((f) => f.includes('.tmp'))).toBe(false);
+      expect(readdirSync(join(dir, 'specs')).some(f => f.includes('.tmp'))).toBe(false);
     } finally {
       chmodSync(bDisk, 0o644);
     }
@@ -120,35 +115,41 @@ describe('Shared Conformance Suite — P2 CLI/Scale, Case Study, and Release Tar
 
     const reg = new EmitterRegistry().register(tsOracleEmitter).register(pythonOracleEmitter);
     const outs = emitProgram(checked.program, { registry: reg, targets: ['ts', 'python'] });
-    expect(outs.map((o) => o.targetId)).toEqual(['ts', 'python']);
+    expect(outs.map(o => o.targetId)).toEqual(['ts', 'python']);
   });
 
   test('#12 Grouped bounded diagnostics cap 80 overlapping grid rows (<= 8 E303) and 40 identical TS/Python functions (1 W515)', () => {
     const rows80 = Array.from({ length: 80 }, () => '  | true | => 1 |').join('\n');
     const gridSrc = `canon 0.8\narea big_grid\ngrid g(b: Bool) -> Int because "Eighty identical rows." {\n  | b    | => out |\n${rows80}\n}\n`;
     const gridChecked = checkProgram([{ file: 'specs/big_grid.canon', ast: parse(gridSrc, 'specs/big_grid.canon').ast! }]);
-    const e303s = gridChecked.diagnostics.filter((d) => d.code === 'E303');
+    const e303s = gridChecked.diagnostics.filter(d => d.code === 'E303');
     expect(e303s.length).toBeLessThanOrEqual(8);
     expect(e303s.at(-1)?.message).toContain('omitted');
 
     // 40 identical TS helpers -> 1 grouped W515
-    const tsHelpers = Array.from({ length: 40 }, (_, i) =>
-      `export function dup_${i}(x: number): number {\n  const a = x + 1;\n  const b = a * 2;\n  const c = b - 3;\n  if (c > 10) return c + 5;\n  return c;\n}`,
+    const tsHelpers = Array.from(
+      { length: 40 },
+      (_, i) =>
+        `export function dup_${i}(x: number): number {\n  const a = x + 1;\n  const b = a * 2;\n  const c = b - 3;\n  if (c > 10) return c + 5;\n  return c;\n}`,
     ).join('\n');
     const tsDir = makeWs({
       'canon.toml': `[project]\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "typescript"\n[hygiene]\nmin_clone_nodes = 15\n`,
-      'tsconfig.json': JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true } }),
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true },
+      }),
       'specs/h.canon': `canon 0.8\narea h\n  owns code "src/"\n`,
       'src/dups.ts': tsHelpers,
     });
     const tsChk = runCli(tsDir, ['check', '--json']);
-    const tsW515 = (JSON.parse(tsChk.stdout) as { code: string; message: string }[]).filter((d) => d.code === 'W515');
+    const tsW515 = (JSON.parse(tsChk.stdout) as { code: string; message: string }[]).filter(d => d.code === 'W515');
     expect(tsW515.length).toBe(1);
     expect(tsW515[0]!.message).toMatch(/and \d+ more|omitted/);
 
     // 40 identical Python helpers -> 1 grouped W515
-    const pyHelpers = Array.from({ length: 40 }, (_, i) =>
-      `def dup_${i}(x: int) -> int:\n    a = x + 1\n    b = a * 2\n    c = b - 3\n    if c > 10:\n        return c + 5\n    return c`,
+    const pyHelpers = Array.from(
+      { length: 40 },
+      (_, i) =>
+        `def dup_${i}(x: int) -> int:\n    a = x + 1\n    b = a * 2\n    c = b - 3\n    if c > 10:\n        return c + 5\n    return c`,
     ).join('\n\n');
     const pyDir = makeWs({
       'canon.toml': `[project]\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "python"\n[hygiene]\nmin_clone_nodes = 15\n`,
@@ -156,42 +157,66 @@ describe('Shared Conformance Suite — P2 CLI/Scale, Case Study, and Release Tar
       'src/dups.py': pyHelpers,
     });
     const pyChk = runCli(pyDir, ['check', '--json']);
-    const pyW515 = (JSON.parse(pyChk.stdout) as { code: string; message: string }[]).filter((d) => d.code === 'W515');
+    const pyW515 = (JSON.parse(pyChk.stdout) as { code: string; message: string }[]).filter(d => d.code === 'W515');
     expect(pyW515.length).toBe(1);
     expect(pyW515[0]!.message).toMatch(/and \d+ more|omitted/);
   });
 
-  test.skipIf(process.env.CANON_TEST_LIMITS !== '1')('#13 examples/python-limits replays all 4 committed witnesses (sync + async) with E506', () => {
-    const res = runCli(ROOT, [
-      'test',
-      '--config', 'examples/python-limits/canon.toml',
-      '--replay-witnesses', 'examples/python-limits/witnesses',
-      '--json',
-    ]);
-    expect(res.status).toBe(1);
-    const diags = JSON.parse(res.stdout) as { code: string; area: string; message: string }[];
-    expect(diags.some((d) => d.code === 'E506' && d.area === 'fixed_window' && d.message.includes('bug1_') && d.message.includes('check_test'))).toBe(true);
-    expect(diags.some((d) => d.code === 'E506' && d.area === 'moving_window' && d.message.includes('bug2_') && d.message.includes('stats'))).toBe(true);
-    expect(diags.some((d) => d.code === 'E506' && d.area === 'moving_window' && d.message.includes('bug3_') && d.message.includes('hit'))).toBe(true);
-    expect(diags.some((d) => d.code === 'E506' && d.area === 'sliding_window' && d.message.includes('bug4_') && d.message.includes('stats'))).toBe(true);
+  test.skipIf(process.env.CANON_TEST_LIMITS !== '1')(
+    '#13 examples/python-limits replays all 4 committed witnesses (sync + async) with E506',
+    () => {
+      const res = runCli(ROOT, [
+        'test',
+        '--config',
+        'examples/python-limits/canon.toml',
+        '--replay-witnesses',
+        'examples/python-limits/witnesses',
+        '--json',
+      ]);
+      expect(res.status).toBe(1);
+      const diags = JSON.parse(res.stdout) as { code: string; area: string; message: string }[];
+      expect(
+        diags.some(d => d.code === 'E506' && d.area === 'fixed_window' && d.message.includes('bug1_') && d.message.includes('check_test')),
+      ).toBe(true);
+      expect(
+        diags.some(d => d.code === 'E506' && d.area === 'moving_window' && d.message.includes('bug2_') && d.message.includes('stats')),
+      ).toBe(true);
+      expect(
+        diags.some(d => d.code === 'E506' && d.area === 'moving_window' && d.message.includes('bug3_') && d.message.includes('hit')),
+      ).toBe(true);
+      expect(
+        diags.some(d => d.code === 'E506' && d.area === 'sliding_window' && d.message.includes('bug4_') && d.message.includes('stats')),
+      ).toBe(true);
 
-    // Also verify FixedWindowAsyncMemoryAdapter (limits.aio async backend) fails bug1 witness with E506
-    const fwSpec = readFileSync(join(ROOT, 'examples/python-limits/specs/fixed_window.canon'), 'utf8')
-      .replace(
+      // Also verify FixedWindowAsyncMemoryAdapter (limits.aio async backend) fails bug1 witness with E506
+      const fwSpec = readFileSync(join(ROOT, 'examples/python-limits/specs/fixed_window.canon'), 'utf8').replace(
         'binds adapter memory = "../adapters/limits_adapters.py"::FixedWindowMemoryAdapter',
         'binds adapter async_memory = "../adapters/limits_adapters.py"::FixedWindowAsyncMemoryAdapter',
       );
-    const asyncDir = makeWs({
-      'canon.toml': `[project]\nspec_version = "0.8"\ntarget = "python"\nspecs_dir = "specs"\ngen_dir = "gen"\n`,
-      'specs/fixed_window.canon': fwSpec,
-      'adapters/limits_adapters.py': readFileSync(join(ROOT, 'examples/python-limits/adapters/limits_adapters.py'), 'utf8'),
-      'witnesses/bug1.witness.json': readFileSync(join(ROOT, 'examples/python-limits/witnesses/bug1_fixed_window_quota_burn.witness.json'), 'utf8'),
-    });
-    const asyncRes = runCli(asyncDir, ['test', '--replay-witnesses', 'witnesses', '--json']);
-    expect(asyncRes.status).toBe(1);
-    const asyncDiags = JSON.parse(asyncRes.stdout) as { code: string; area: string; message: string }[];
-    expect(asyncDiags.some((d) => d.code === 'E506' && d.area === 'fixed_window' && d.message.includes("Adapter 'async_memory'") && d.message.includes('check_test'))).toBe(true);
-  }, 20000);
+      const asyncDir = makeWs({
+        'canon.toml': `[project]\nspec_version = "0.8"\ntarget = "python"\nspecs_dir = "specs"\ngen_dir = "gen"\n`,
+        'specs/fixed_window.canon': fwSpec,
+        'adapters/limits_adapters.py': readFileSync(join(ROOT, 'examples/python-limits/adapters/limits_adapters.py'), 'utf8'),
+        'witnesses/bug1.witness.json': readFileSync(
+          join(ROOT, 'examples/python-limits/witnesses/bug1_fixed_window_quota_burn.witness.json'),
+          'utf8',
+        ),
+      });
+      const asyncRes = runCli(asyncDir, ['test', '--replay-witnesses', 'witnesses', '--json']);
+      expect(asyncRes.status).toBe(1);
+      const asyncDiags = JSON.parse(asyncRes.stdout) as { code: string; area: string; message: string }[];
+      expect(
+        asyncDiags.some(
+          d =>
+            d.code === 'E506' &&
+            d.area === 'fixed_window' &&
+            d.message.includes("Adapter 'async_memory'") &&
+            d.message.includes('check_test'),
+        ),
+      ).toBe(true);
+    },
+    20000,
+  );
 
   test('#13/#11 Packed npm tarball runs Node 22+ refund_policy quickstart, E302, codegen, and programmatic exports', () => {
     const packDir = makeWs({}, 'canon-pack-');
@@ -205,9 +230,10 @@ describe('Shared Conformance Suite — P2 CLI/Scale, Case Study, and Release Tar
     const tarPath = join(packDir, tarName);
     expect(existsSync(tarPath)).toBe(true);
 
-    const extProj = makeWs({
-      'package.json': JSON.stringify({ name: 'tarball-smoke', type: 'module', version: '1.0.0' }),
-    }, 'canon-tar-ext-');
+    const extProj = makeWs(
+      { 'package.json': JSON.stringify({ name: 'tarball-smoke', type: 'module', version: '1.0.0' }) },
+      'canon-tar-ext-',
+    );
     const pkgDest = join(extProj, 'node_modules/@laros/canon');
     mkdirSync(pkgDest, { recursive: true });
     mkdirSync(join(extProj, 'node_modules/.bin'), { recursive: true });
@@ -232,10 +258,14 @@ describe('Shared Conformance Suite — P2 CLI/Scale, Case Study, and Release Tar
     writeFileSync(join(extProj, 'refund_broken.canon'), `${brokenRefund}\n`);
     const chkBad = spawnSync('node', [cliBin, 'check', 'refund_broken.canon', '--json'], { cwd: extProj, encoding: 'utf8' });
     expect(chkBad.status).toBe(1);
-    expect((JSON.parse(chkBad.stdout) as { code: string }[]).some((d) => d.code === 'E302')).toBe(true);
+    expect((JSON.parse(chkBad.stdout) as { code: string }[]).some(d => d.code === 'E302')).toBe(true);
 
     // Dual-target codegen via built CLI
-    const cgRes = spawnSync('node', [cliBin, 'codegen', '--target', 'ts', '--target', 'python', '--out-dir', 'generated', join(ROOT, 'examples/merge_gate.canon')], { cwd: extProj, encoding: 'utf8' });
+    const cgRes = spawnSync(
+      'node',
+      [cliBin, 'codegen', '--target', 'ts', '--target', 'python', '--out-dir', 'generated', join(ROOT, 'examples/merge_gate.canon')],
+      { cwd: extProj, encoding: 'utf8' },
+    );
     expect(cgRes.status).toBe(0);
     expect(existsSync(join(extProj, 'generated/merge_gate.oracle.gen.ts'))).toBe(true);
     expect(existsSync(join(extProj, 'generated/merge_gate_oracle_gen.py'))).toBe(true);
@@ -275,7 +305,9 @@ console.log(JSON.stringify(out.map((o) => o.targetId)));
     // 2. Filtered --area witness replay validates against full workspace inventory [P2]
     const wDir = makeWs({
       'canon.toml': `[project]\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "typescript"\n`,
-      'tsconfig.json': JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true } }),
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true },
+      }),
       'specs/alpha.canon': `canon 0.8\n\narea alpha\n\nstate {\n  n: Int = 0\n}\n\naction ping() -> Int\n  because "Pings alpha."\n{\n  state.n := state.n + 1\n  return next(state.n)\n}\n`,
       'specs/beta.canon': `canon 0.8\n\narea beta\n\nstate {\n  n: Int = 0\n}\n\naction pong() -> Int\n  because "Pongs beta."\n{\n  state.n := state.n + 1\n  return next(state.n)\n}\n`,
       'witnesses/alpha.json': JSON.stringify({ area: 'alpha', steps: [{ action: 'ping', args: {} }] }),

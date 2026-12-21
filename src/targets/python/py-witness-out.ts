@@ -34,13 +34,21 @@ export function attachPythonVacuousDiagnostics(params: {
   let added = 0;
   const irLaws = getOrLowerArea(area, program).laws;
   for (const vl of vacuousLaws) {
-    const irLaw = irLaws.find((l) => l.name === vl.law);
+    const irLaw = irLaws.find(l => l.name === vl.law);
     if (irLaw === undefined) continue;
     const specFile = fileForSpan(area, irLaw.span);
     let sourceText: string | undefined;
-    try { sourceText = readFileSync(resolve(workspaceRoot, specFile), 'utf8'); } catch { sourceText = undefined; }
+    try {
+      sourceText = readFileSync(resolve(workspaceRoot, specFile), 'utf8');
+    } catch {
+      sourceText = undefined;
+    }
     const wDiag = buildVacuousLawW406DiagFromLaw({
-      irLaw, areaName: area.areaName, specFile, sourceText, runs: vl.runs,
+      irLaw,
+      areaName: area.areaName,
+      specFile,
+      sourceText,
+      runs: vl.runs,
       ...(vl.obs != null ? { obs: vl.obs } : {}),
       ...(vl.adapter !== undefined ? { adapterName: vl.adapter } : {}),
     });

@@ -12,20 +12,18 @@ export function wireOptionSuffix(mode: string): string {
 }
 
 /** Returns the wire-level TypeScript type expression for `t`. */
-export function wireTypeTS(
-  t: SemType,
-  wireCtx: CompileContext,
-  opts: CodecOptions,
-  forReturn = false,
-): string {
+export function wireTypeTS(t: SemType, wireCtx: CompileContext, opts: CodecOptions, forReturn = false): string {
   if (t.kind === 'refined_alias') {
     return wireCtx.tsNameByKey.get(typeKey(t.area, t.name)) ?? sanitizeIdent(t.name);
   }
   const u = unwrapType(t);
   switch (u.kind) {
-    case 'unit': return forReturn ? 'void' : 'undefined';
-    case 'bool': return 'boolean';
-    case 'string': return 'string';
+    case 'unit':
+      return forReturn ? 'void' : 'undefined';
+    case 'bool':
+      return 'boolean';
+    case 'string':
+      return 'string';
     case 'int':
       return opts.int === 'bigint' ? 'bigint' : 'number';
     case 'duration':
@@ -61,7 +59,7 @@ export function wireTypeTS(
     case 'set':
       return `readonly (${wireTypeTS(u.elem, wireCtx, opts)})[]`;
     case 'tuple':
-      return `readonly [${u.elems.map((e) => wireTypeTS(e, wireCtx, opts)).join(', ')}]`;
+      return `readonly [${u.elems.map(e => wireTypeTS(e, wireCtx, opts)).join(', ')}]`;
     case 'map':
       return `readonly (readonly [${wireTypeTS(u.key, wireCtx, opts)}, ${wireTypeTS(u.value, wireCtx, opts)}])[]`;
     case 'never':
@@ -71,11 +69,7 @@ export function wireTypeTS(
   }
 }
 
-function emitInlineWireRecordTS(
-  fields: ReadonlyMap<string, SemType>,
-  wireCtx: CompileContext,
-  opts: CodecOptions,
-): string {
+function emitInlineWireRecordTS(fields: ReadonlyMap<string, SemType>, wireCtx: CompileContext, opts: CodecOptions): string {
   const parts: string[] = [];
   for (const [fn, ft] of fields) {
     parts.push(formatWireRecordField(fn, ft, wireCtx, opts));
@@ -84,12 +78,7 @@ function emitInlineWireRecordTS(
 }
 
 /** Formats one record field for wire TS types. */
-export function formatWireRecordField(
-  fn: string,
-  ft: SemType,
-  wireCtx: CompileContext,
-  opts: CodecOptions,
-): string {
+export function formatWireRecordField(fn: string, ft: SemType, wireCtx: CompileContext, opts: CodecOptions): string {
   const wk = resolveWireFieldName(fn, opts);
   const k = tsTypePropKey(wk);
   const uf = unwrapType(ft);

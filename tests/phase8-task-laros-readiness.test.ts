@@ -45,7 +45,8 @@ function createTempGitRepo(files: Record<string, string>): string {
 describe('Phase 8 — Laros task readiness (draft, cross-area adapter repros, focused context, W411)', () => {
   test('verify { draft: true }, --draft CLI, pre-tool hook, and E707 hole immunity on specs with open ? holes', () => {
     const dir = createTempGitRepo({
-      'canon.toml': '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n\n[verification]\nfc_runs = 10\nfc_max_steps = 6\n',
+      'canon.toml':
+        '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n\n[verification]\nfc_runs = 10\nfc_max_steps = 6\n',
       'specs/gate.canon': `canon 0.8
 
 area gate
@@ -145,7 +146,7 @@ task bugfix "Fix set_flag in draft repo" {
       );
       const strictFail = runCli(dir, ['task', 'verify', '--json']);
       expect(strictFail.status).toBe(1);
-      expect((JSON.parse(strictFail.stdout) as { code: string }[]).some((d) => d.code === 'E305')).toBe(true);
+      expect((JSON.parse(strictFail.stdout) as { code: string }[]).some(d => d.code === 'E305')).toBe(true);
 
       // CLI --draft makes status & verify succeed without modifying the contract.
       const statusDraft = runCli(dir, ['task', 'status', '--json', '--draft']);
@@ -228,7 +229,7 @@ task bugfix "Bogus repro check in draft repo" {
       );
       const e707Res = runCli(dir, ['task', 'verify', '--json']);
       expect(e707Res.status).toBe(1);
-      expect((JSON.parse(e707Res.stdout) as { code: string }[]).some((d) => d.code === 'E707')).toBe(true);
+      expect((JSON.parse(e707Res.stdout) as { code: string }[]).some(d => d.code === 'E707')).toBe(true);
 
       // Valid repro + finish succeeds cleanly under verify { draft: true }.
       writeFileSync(
@@ -304,7 +305,8 @@ export const liveEgressAdapter: SpecAdapter<any, any, any, any> = {
     );
 
     const dir = createTempGitRepo({
-      'canon.toml': '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n\n[verification]\nfc_runs = 15\nfc_max_steps = 4\n',
+      'canon.toml':
+        '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n\n[verification]\nfc_runs = 15\nfc_max_steps = 4\n',
       'specs/tenancy.canon': `canon 0.8
 
 area tenancy
@@ -360,7 +362,8 @@ action record_vault(v: Vault)
       mkdirSync(join(dir, '.canon'), { recursive: true });
       writeFileSync(
         join(dir, 'specs/egress.canon'),
-        readFileSync(join(dir, 'specs/egress.canon'), 'utf8') + `
+        readFileSync(join(dir, 'specs/egress.canon'), 'utf8') +
+          `
 example "record_vault increments with tenancy account"
   because "Seeds imported tenancy entities and exercises Vault on live_egress."
 {
@@ -396,7 +399,7 @@ task bugfix "Fix egress record_vault counter" {
       expect(headBugRes.status).toBe(1);
       const headBugDiags = JSON.parse(headBugRes.stdout) as { code: string; message: string }[];
       expect(headBugDiags).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'E708' })]));
-      expect(headBugDiags.find((d) => d.code === 'E708')?.message).toContain('live_egress');
+      expect(headBugDiags.find(d => d.code === 'E708')?.message).toContain('live_egress');
       expect(existsSync(join(dir, '.canon-gen/tenancy.oracle.gen.ts'))).toBe(true);
 
       // 2. Fix adapter on HEAD -> base fails, HEAD passes -> exit 0!
@@ -417,7 +420,7 @@ task bugfix "Fix egress record_vault counter" {
       const basePassRes = runCli(dir, ['task', 'verify', '--json']);
       expect(basePassRes.status).toBe(1);
       const basePassDiags = JSON.parse(basePassRes.stdout) as { code: string }[];
-      expect(basePassDiags.some((d) => d.code === 'E707')).toBe(true);
+      expect(basePassDiags.some(d => d.code === 'E707')).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -529,14 +532,11 @@ rule is_gt_ten(v: Int) -> Bool
 
     try {
       mkdirSync(join(dir, '.canon'), { recursive: true });
-      writeFileSync(
-        join(dir, 'src/util/math.ts'),
-        'export function extDouble(x: number): number { return x * 2; }\n',
-        'utf8',
-      );
+      writeFileSync(join(dir, 'src/util/math.ts'), 'export function extDouble(x: number): number { return x * 2; }\n', 'utf8');
       writeFileSync(
         join(dir, 'specs/util.canon'),
-        readFileSync(join(dir, 'specs/util.canon'), 'utf8') + `
+        readFileSync(join(dir, 'specs/util.canon'), 'utf8') +
+          `
 example "ext double repro"
   because "Verifies external TS fix."
 {
@@ -573,7 +573,7 @@ task bugfix "Fix extDouble multiplier" {
       const chk = runCli(dir, ['check', '--json']);
       expect(chk.status).toBe(0);
       const chkDiags = JSON.parse(chk.stdout) as { code: string }[];
-      expect(chkDiags.some((d) => d.code === 'W411')).toBe(true);
+      expect(chkDiags.some(d => d.code === 'W411')).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -633,10 +633,7 @@ task feature "Bind normalize_code in filing area_header" {
         dir,
         ['hook', 'pre-tool'],
         undefined,
-        JSON.stringify({
-          tool_name: 'Write',
-          tool_input: { file_path: join(dir, 'specs/filing.canon'), content: headFilingSpec },
-        }),
+        JSON.stringify({ tool_name: 'Write', tool_input: { file_path: join(dir, 'specs/filing.canon'), content: headFilingSpec } }),
       );
       expect(hookOk.status).toBe(0);
 

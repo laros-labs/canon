@@ -2,12 +2,7 @@ import type { AreaEnv, ProgramEnv } from '../env.ts';
 import { divInt, modInt } from '../ir/canonical.ts';
 import type { IrArea, IrExpr } from '../ir/types.ts';
 import { unwrapType, type SemType } from '../types.ts';
-import {
-  canonValueToSemTypeHint,
-  evalIrBalancedPair,
-  isIrPotentiallyAmbiguous,
-  type EvalIrExprFn,
-} from './hints.ts';
+import { canonValueToSemTypeHint, evalIrBalancedPair, isIrPotentiallyAmbiguous, type EvalIrExprFn } from './hints.ts';
 import { canonValueEquals, EvalAbortError, makeCanonSet, type CanonValue, type StateReaderHooks } from './values.ts';
 
 function unwrapIrParens(expr: IrExpr): IrExpr {
@@ -30,8 +25,7 @@ export function evalIrBinary(
   stateReader: StateReaderHooks | undefined,
   evalExpr: EvalIrExprFn,
 ): CanonValue {
-  const ev = (e: IrExpr, hint?: SemType): CanonValue =>
-    evalExpr(e, env, irArea, area, program, selfVal, depth, stateReader, hint);
+  const ev = (e: IrExpr, hint?: SemType): CanonValue => evalExpr(e, env, irArea, area, program, selfVal, depth, stateReader, hint);
   const pair = (): readonly [CanonValue, CanonValue] =>
     evalIrBalancedPair(expr.left, expr.right, env, irArea, area, program, selfVal, depth, stateReader, evalExpr);
 
@@ -74,8 +68,8 @@ export function evalIrBinary(
     case '>=': {
       const [l, r] = pair();
       if (l.kind === 'set' && r.kind === 'set') {
-        const isSub = l.elements.every((el) => r.elements.some((rel) => canonValueEquals(el, rel)));
-        const isSup = r.elements.every((rel) => l.elements.some((el) => canonValueEquals(el, rel)));
+        const isSub = l.elements.every(el => r.elements.some(rel => canonValueEquals(el, rel)));
+        const isSup = r.elements.every(rel => l.elements.some(el => canonValueEquals(el, rel)));
         if (expr.op === '<=') return { kind: 'bool', value: isSub };
         if (expr.op === '<') return { kind: 'bool', value: isSub && l.elements.length < r.elements.length };
         if (expr.op === '>=') return { kind: 'bool', value: isSup };
@@ -83,12 +77,24 @@ export function evalIrBinary(
       }
       if (l.kind === 'int' && r.kind === 'int') {
         const v =
-          expr.op === '<' ? l.value < r.value : expr.op === '<=' ? l.value <= r.value : expr.op === '>' ? l.value > r.value : l.value >= r.value;
+          expr.op === '<'
+            ? l.value < r.value
+            : expr.op === '<='
+              ? l.value <= r.value
+              : expr.op === '>'
+                ? l.value > r.value
+                : l.value >= r.value;
         return { kind: 'bool', value: v };
       }
       if ((l.kind === 'timestamp' && r.kind === 'timestamp') || (l.kind === 'duration' && r.kind === 'duration')) {
         const v =
-          expr.op === '<' ? l.ticks < r.ticks : expr.op === '<=' ? l.ticks <= r.ticks : expr.op === '>' ? l.ticks > r.ticks : l.ticks >= r.ticks;
+          expr.op === '<'
+            ? l.ticks < r.ticks
+            : expr.op === '<='
+              ? l.ticks <= r.ticks
+              : expr.op === '>'
+                ? l.ticks > r.ticks
+                : l.ticks >= r.ticks;
         return { kind: 'bool', value: v };
       }
       if (l.kind === 'lattice' && r.kind === 'lattice') {
@@ -107,7 +113,13 @@ export function evalIrBinary(
           return { kind: 'bool', value: v };
         }
         const v =
-          expr.op === '<' ? l.ordinal < r.ordinal : expr.op === '<=' ? l.ordinal <= r.ordinal : expr.op === '>' ? l.ordinal > r.ordinal : l.ordinal >= r.ordinal;
+          expr.op === '<'
+            ? l.ordinal < r.ordinal
+            : expr.op === '<='
+              ? l.ordinal <= r.ordinal
+              : expr.op === '>'
+                ? l.ordinal > r.ordinal
+                : l.ordinal >= r.ordinal;
         return { kind: 'bool', value: v };
       }
       throw new EvalAbortError(`Unsupported comparison "${expr.op}" on ${l.kind} and ${r.kind}.`);
@@ -117,7 +129,8 @@ export function evalIrBinary(
     case '*':
     case 'div':
     case 'mod': {
-      const l = ev(expr.left), r = ev(expr.right);
+      const l = ev(expr.left),
+        r = ev(expr.right);
       if (expr.op === '+') {
         if ((l.kind === 'timestamp' && r.kind === 'duration') || (l.kind === 'duration' && r.kind === 'timestamp')) {
           return { kind: 'timestamp', ticks: l.ticks + r.ticks };
@@ -167,12 +180,12 @@ export function evalIrBinary(
         if (r.elements.length === 0 && isIrPotentiallyAmbiguous(expr.left)) return { kind: 'bool', value: expr.op === 'not in' };
         const hint = r.elements.length > 0 ? canonValueToSemTypeHint(r.elements[0]!, area, program) : undefined;
         const l = ev(expr.left, hint);
-        contains = r.elements.some((el) => canonValueEquals(l, el));
+        contains = r.elements.some(el => canonValueEquals(l, el));
       } else if (r.kind === 'map') {
         if (r.entries.length === 0 && isIrPotentiallyAmbiguous(expr.left)) return { kind: 'bool', value: expr.op === 'not in' };
         const hint = r.entries.length > 0 ? canonValueToSemTypeHint(r.entries[0]!.key, area, program) : undefined;
         const l = ev(expr.left, hint);
-        contains = r.entries.some((entry) => canonValueEquals(l, entry.key));
+        contains = r.entries.some(entry => canonValueEquals(l, entry.key));
       } else {
         throw new EvalAbortError(`Right operand of "${expr.op}" is not iterable.`);
       }
@@ -184,8 +197,8 @@ export function evalIrBinary(
       const [l, r] = pair();
       if (l.kind !== 'set' || r.kind !== 'set') throw new EvalAbortError(`Set operation "${expr.op}" expects sets.`);
       if (expr.op === 'union') return makeCanonSet([...l.elements, ...r.elements]);
-      if (expr.op === 'inter') return makeCanonSet(l.elements.filter((el) => r.elements.some((rel) => canonValueEquals(el, rel))));
-      return makeCanonSet(l.elements.filter((el) => !r.elements.some((rel) => canonValueEquals(el, rel))));
+      if (expr.op === 'inter') return makeCanonSet(l.elements.filter(el => r.elements.some(rel => canonValueEquals(el, rel))));
+      return makeCanonSet(l.elements.filter(el => !r.elements.some(rel => canonValueEquals(el, rel))));
     }
   }
 }

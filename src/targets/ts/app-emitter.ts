@@ -13,10 +13,7 @@ import { emitTsAppProgram } from './codegen/app-modular.ts';
 import { splitOracleStatefulBlocksSafe } from './codegen/app-rewrite.ts';
 import { buildTsAppRuntime } from './codegen/app-runtime.ts';
 
-function treeShakeHelperBlocks(
-  rootLines: readonly string[],
-  blocks: readonly NamedHelperBlock[],
-): readonly string[] {
+function treeShakeHelperBlocks(rootLines: readonly string[], blocks: readonly NamedHelperBlock[]): readonly string[] {
   const referenced = collectReferencedIdents(rootLines.join('\n'));
   const kept = new Set<string>();
   let changed = true;
@@ -73,18 +70,10 @@ export function generateTsAppCode(
     shouldEmitType,
   } = resolveInlineAreaSurface(area, program, manifestCodec, tsAppCfg);
 
-  const codecOut = emitAppWireDecls(
-    orderedTypes,
-    wireCtx,
-    oracleCtx,
-    oracleTsNameByKey,
-    meta,
-    area.areaName,
-    {
-      ...(isFiltered ? { shouldEmitType } : {}),
-      companionNames: companions,
-    },
-  );
+  const codecOut = emitAppWireDecls(orderedTypes, wireCtx, oracleCtx, oracleTsNameByKey, meta, area.areaName, {
+    ...(isFiltered ? { shouldEmitType } : {}),
+    companionNames: companions,
+  });
   const contractLines: string[] = [];
   emitAppContracts(
     contractLines,
@@ -95,7 +84,21 @@ export function generateTsAppCode(
     meta,
     isFiltered,
   );
-  const rtOut = buildTsAppRuntime(area, program, irArea, tables, wireCtx, oracleCtx, localAtoms, localEntities, meta, reservedPublicNames, functionCase, allowedRules, includeStatefulPublic);
+  const rtOut = buildTsAppRuntime(
+    area,
+    program,
+    irArea,
+    tables,
+    wireCtx,
+    oracleCtx,
+    localAtoms,
+    localEntities,
+    meta,
+    reservedPublicNames,
+    functionCase,
+    allowedRules,
+    includeStatefulPublic,
+  );
   const typeSplit = splitOracleStatefulBlocks(rtOut.oracleTypeLines);
   const stateSplit = splitOracleStatefulBlocks(rtOut.statefulInternalLines);
 
@@ -133,12 +136,7 @@ export function generateTsAppCode(
   emitPreambleCompare(preambleLines);
   emitPreambleHelpers(preambleLines, collectReferencedIdents(bodyLines.join('\n')));
 
-  return [
-    bodyLines[0]!,
-    bodyLines[1]!,
-    ...preambleLines,
-    ...bodyLines.slice(2),
-  ].join('\n');
+  return [bodyLines[0]!, bodyLines[1]!, ...preambleLines, ...bodyLines.slice(2)].join('\n');
 }
 
 /** Built-in Canon emitter producing zero-test-dependency TypeScript application contracts (`ts-app`). */
@@ -158,7 +156,7 @@ export const tsAppEmitter: CanonEmitter = {
     const fnCase = codegenCfg?.function_case ?? 'snake';
     const defaultDir = codegenCfg?.out_dir ?? fallbackOutDir;
     const inlineAreas = resolveInlineEmittedAreas(program, codegenCfg);
-    return inlineAreas.map((area) => {
+    return inlineAreas.map(area => {
       const dir = codegenCfg?.areas?.[area.areaName] ?? defaultDir;
       const file = `${area.areaName}.contract${codegenCfg?.file_suffix ?? DEFAULT_TS_APP_FILE_SUFFIX}`;
       return {

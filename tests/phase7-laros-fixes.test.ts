@@ -6,13 +6,7 @@ import { spawnSync } from 'node:child_process';
 import * as fc from 'fast-check';
 import type { EntityHandle, InitHandles, QueryHandles, SpecAdapter, StepHandles } from '../src/core/adapter.ts';
 import type { ActionCallLike, AnySpecAdapter, OracleStateLike } from '../src/core/adapter-step.ts';
-import {
-  DEFAULT_CANON_CONFIG,
-  checkProgram,
-  parse,
-  parseCanonicalTraceJson,
-  replayCanonicalTrace,
-} from '../src/core/index.ts';
+import { DEFAULT_CANON_CONFIG, checkProgram, parse, parseCanonicalTraceJson, replayCanonicalTrace } from '../src/core/index.ts';
 import { generateOracleCode, type AreaRunnerContext, type LoadedBoundAdapter } from '../src/targets/ts/index.ts';
 import { writeAndLoadAreaOracle } from '../src/targets/ts/oracle-loader.ts';
 import { runAdapterModelTests } from '../src/targets/ts/test-runner.ts';
@@ -119,12 +113,14 @@ action inspect_hold(h: Hold) -> Bool
       },
     };
 
-    const config = {
-      ...DEFAULT_CANON_CONFIG,
-      verification: { ...DEFAULT_CANON_CONFIG.verification, fc_runs: 100, fc_max_steps: 24 },
-    };
+    const config = { ...DEFAULT_CANON_CONFIG, verification: { ...DEFAULT_CANON_CONFIG.verification, fc_runs: 100, fc_max_steps: 24 } };
     const ep = area.header.span;
-    const fakeEndpoint = { kind: 'Endpoint' as const, module: { value: './a.ts', span: ep }, exportName: { name: 'a', span: ep }, span: ep };
+    const fakeEndpoint = {
+      kind: 'Endpoint' as const,
+      module: { value: './a.ts', span: ep },
+      exportName: { name: 'a', span: ep },
+      span: ep,
+    };
     const ctx: AreaRunnerContext = {
       area,
       program: checked.program,
@@ -132,13 +128,15 @@ action inspect_hold(h: Hold) -> Bool
       workspaceRoot: outDir,
       oracle,
       oraclePath,
-      boundAdapters: [{ specName: 'churn_adapter', exportName: 'a', moduleSpec: './a.ts', endpoint: fakeEndpoint, adapter: adapter as AnySpecAdapter }],
+      boundAdapters: [
+        { specName: 'churn_adapter', exportName: 'a', moduleSpec: './a.ts', endpoint: fakeEndpoint, adapter: adapter as AnySpecAdapter },
+      ],
     };
 
     const res = await runAdapterModelTests(ctx, ctx.boundAdapters[0]!);
     expect(res.crashes).toEqual([]);
-    expect(res.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
-    expect(inspectedRealIds.some((id) => Number(id.replace('h-', '')) >= 3)).toBe(true);
+    expect(res.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
+    expect(inspectedRealIds.some(id => Number(id.replace('h-', '')) >= 3)).toBe(true);
   });
 
   test('Bug #2: $createImportedStates solves dep assumes and handles 2-hop transitive reads', async () => {
@@ -223,10 +221,7 @@ action emit_egress(d_opt: Option<Dataset>) -> Bool
           atomFields: { Tenant: ReadonlyMap<EntityHandle, { tier: string }> };
           entities: { Vault: ReadonlyMap<EntityHandle, unknown> };
         };
-        data: {
-          entities: { Dataset: ReadonlyMap<EntityHandle, unknown> };
-          imported: { tenancy: unknown };
-        };
+        data: { entities: { Dataset: ReadonlyMap<EntityHandle, unknown> }; imported: { tenancy: unknown } };
       };
     };
     for (const h of s0.imported.tenancy.atoms.Tenant) {
@@ -234,7 +229,7 @@ action emit_egress(d_opt: Option<Dataset>) -> Bool
     }
 
     const worlds = fc.sample(oracle.arbValidWorld() as unknown as fc.Arbitrary<typeof s0>, { numRuns: 24, seed: 42 });
-    expect(worlds.some((w) => w.imported.tenancy.entities.Vault.size > 0 && w.imported.data.entities.Dataset.size > 0)).toBe(true);
+    expect(worlds.some(w => w.imported.tenancy.entities.Vault.size > 0 && w.imported.data.entities.Dataset.size > 0)).toBe(true);
   });
 
   test('Bug #3: Node 22+ executes node dist/cli/bin.js test with local .ts adapter + helper imports', () => {
@@ -294,10 +289,7 @@ action add_widget() -> Int
       'utf8',
     );
 
-    const res = spawnSync(process.env['NODE'] ?? 'node', [binJs, 'test', '--json'], {
-      cwd: ws,
-      encoding: 'utf8',
-    });
+    const res = spawnSync(process.env['NODE'] ?? 'node', [binJs, 'test', '--json'], { cwd: ws, encoding: 'utf8' });
     expect(res.stderr).toBe('');
     expect(JSON.parse(res.stdout)).toEqual([]);
     expect(res.status).toBe(0);
@@ -333,7 +325,11 @@ action release(l: Lease)
     const area = checked.program.areas.get('twin_choose')!;
     const { oraclePath, oracle } = await writeAndLoadAreaOracle(area, checked.program, outDir);
 
-    const makeSlotAdapter = (name: string, order: readonly bigint[], corrupt = false): SpecAdapter<Map<string, bigint>, OracleStateLike, ActionCallLike, unknown> => {
+    const makeSlotAdapter = (
+      name: string,
+      order: readonly bigint[],
+      corrupt = false,
+    ): SpecAdapter<Map<string, bigint>, OracleStateLike, ActionCallLike, unknown> => {
       let seq = 0;
       return {
         name,
@@ -347,7 +343,7 @@ action release(l: Lease)
             return { action: 'release', result: undefined };
           }
           if (drv.size >= 2) return { action: 'alloc', result: { ok: false, value: 'full' } };
-          const freeSlot = order.find((s) => ![...drv.values()].includes(s))!;
+          const freeSlot = order.find(s => ![...drv.values()].includes(s))!;
           const picked = corrupt ? freeSlot : freeSlot;
           const outSlot = corrupt && freeSlot === 0n ? 1n : picked;
           if (!corrupt || freeSlot !== 0n) {
@@ -372,7 +368,12 @@ action release(l: Lease)
     };
 
     const ep = area.header.span;
-    const fakeEndpoint = { kind: 'Endpoint' as const, module: { value: './t.ts', span: ep }, exportName: { name: 't', span: ep }, span: ep };
+    const fakeEndpoint = {
+      kind: 'Endpoint' as const,
+      module: { value: './t.ts', span: ep },
+      exportName: { name: 't', span: ep },
+      span: ep,
+    };
     const wrap = (a: SpecAdapter<Map<string, bigint>, OracleStateLike, ActionCallLike, unknown>): LoadedBoundAdapter => ({
       specName: a.name,
       exportName: a.name,
@@ -380,10 +381,7 @@ action release(l: Lease)
       endpoint: fakeEndpoint,
       adapter: a as AnySpecAdapter,
     });
-    const config = {
-      ...DEFAULT_CANON_CONFIG,
-      verification: { ...DEFAULT_CANON_CONFIG.verification, fc_runs: 15, fc_max_steps: 10 },
-    };
+    const config = { ...DEFAULT_CANON_CONFIG, verification: { ...DEFAULT_CANON_CONFIG.verification, fc_runs: 15, fc_max_steps: 10 } };
     const left = wrap(makeSlotAdapter('left_asc', [0n, 1n]));
     const right = wrap(makeSlotAdapter('right_desc', [1n, 0n]));
     const ctx: AreaRunnerContext = {
@@ -427,7 +425,7 @@ action release(l: Lease)
       },
     });
     const failTwin = await runTwinAdapterTests(ctx, left, badRight);
-    expect(failTwin.diagnostics.some((d) => d.code === 'E506')).toBe(true);
+    expect(failTwin.diagnostics.some(d => d.code === 'E506')).toBe(true);
   });
 
   test('Bug #5: witness-replay auto-bumps nextEntityIds past pre-hydrated handles', async () => {
@@ -452,21 +450,8 @@ action create_hold() -> Hold
     const trace = parseCanonicalTraceJson(
       JSON.stringify({
         area: 'witness_ids',
-        initialState: {
-          entities: {
-            Hold: {
-              'Hold#1': { note: 'one' },
-              'Hold#2': { note: 'two' },
-            },
-          },
-        },
-        steps: [
-          {
-            action: 'create_hold',
-            args: {},
-            expectedOutcome: { action: 'create_hold', result: 'Hold#3' },
-          },
-        ],
+        initialState: { entities: { Hold: { 'Hold#1': { note: 'one' }, 'Hold#2': { note: 'two' } } } },
+        steps: [{ action: 'create_hold', args: {}, expectedOutcome: { action: 'create_hold', result: 'Hold#3' } }],
       }),
       'witness_ids.json',
     );

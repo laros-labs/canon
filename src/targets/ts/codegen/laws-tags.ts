@@ -25,9 +25,7 @@ interface FullStepParam {
 
 /** Checks whether a reachable law has any `@tag` step quantifier referencing a `query`. */
 export function hasStepQueryTargets(law: IrLaw): boolean {
-  return law.quantifiers.some(
-    (q) => q.kind === 'step' && q.targets?.some((t) => t.kind === 'query') === true,
-  );
+  return law.quantifiers.some(q => q.kind === 'step' && q.targets?.some(t => t.kind === 'query') === true);
 }
 
 function queryFnNameForTarget(tgt: IrStepTarget, baseCtx: CompileContext): string {
@@ -38,18 +36,12 @@ function queryFnNameForTarget(tgt: IrStepTarget, baseCtx: CompileContext): strin
 function resolveFullParams(tgt: IrStepTarget, baseCtx: CompileContext): readonly FullStepParam[] {
   const ownerArea = baseCtx.program.areas.get(tgt.area) ?? baseCtx.area;
   const ownerIr = getOrLowerArea(ownerArea, baseCtx.program);
-  const irCallable = tgt.kind === 'query'
-    ? ownerIr.queriesByName.get(tgt.name)
-    : ownerIr.actions.find((a) => a.name === tgt.name);
+  const irCallable = tgt.kind === 'query' ? ownerIr.queriesByName.get(tgt.name) : ownerIr.actions.find(a => a.name === tgt.name);
   if (irCallable === undefined) {
-    return tgt.params.map((p) => ({ paramName: p.paramName, bindName: p.name, type: p.type }));
+    return tgt.params.map(p => ({ paramName: p.paramName, bindName: p.name, type: p.type }));
   }
-  const boundByParam = new Map(tgt.params.map((p) => [p.paramName, p.name] as const));
-  return irCallable.params.map((p) => ({
-    paramName: p.name,
-    bindName: boundByParam.get(p.name),
-    type: p.type,
-  }));
+  const boundByParam = new Map(tgt.params.map(p => [p.paramName, p.name] as const));
+  return irCallable.params.map(p => ({ paramName: p.name, bindName: boundByParam.get(p.name), type: p.type }));
 }
 
 function actionToStepTarget(act: IrAction): IrStepTarget {
@@ -57,20 +49,15 @@ function actionToStepTarget(act: IrAction): IrStepTarget {
     kind: 'action',
     area: act.area,
     name: act.name,
-    params: act.params.map((p) => ({ name: p.name, paramName: p.name, type: p.type })),
-    resultType: act.errorType.kind !== 'never'
-      ? { kind: 'result', ok: act.returnType, err: act.errorType }
-      : act.returnType,
+    params: act.params.map(p => ({ name: p.name, paramName: p.name, type: p.type })),
+    resultType: act.errorType.kind !== 'never' ? { kind: 'result', ok: act.returnType, err: act.errorType } : act.returnType,
   };
 }
 
-function resolveAnyTargets(
-  q: StepQuantItem,
-  actions: readonly IrAction[],
-): readonly IrStepTarget[] {
+function resolveAnyTargets(q: StepQuantItem, actions: readonly IrAction[]): readonly IrStepTarget[] {
   if (q.targets !== undefined) return q.targets;
   if (q.actionName !== undefined) {
-    const found = actions.find((a) => a.name === q.actionName);
+    const found = actions.find(a => a.name === q.actionName);
     if (found !== undefined) return [actionToStepTarget(found)];
   }
   return actions.map(actionToStepTarget);
@@ -91,9 +78,7 @@ function emitQueryTargetSample(
   recurse: StepRecurseFn,
 ): void {
   const fullParams = resolveFullParams(tgt, baseCtx);
-  const guards = [...new Set(
-    fullParams.flatMap((p) => entityAtomGuards(p.type, `${prevCtxVar}.state`, true, baseCtx.area.areaName)),
-  )];
+  const guards = [...new Set(fullParams.flatMap(p => entityAtomGuards(p.type, `${prevCtxVar}.state`, true, baseCtx.area.areaName)))];
   const fnName = queryFnNameForTarget(tgt, baseCtx);
   lines.push(`${pad}{`);
   let innerPad = pad + '  ';
@@ -106,14 +91,14 @@ function emitQueryTargetSample(
   const nextTypes = new Map(varTypes);
   const nextWitnesses = [...witnessFields, `target: ${JSON.stringify(tgt.name)}`];
   if (fullParams.length > 0) {
-    const entries = fullParams
-      .map((p) => `${p.paramName}: ${compileTypeArbitrary(p.type, baseCtx, `${prevCtxVar}.state`)}`)
-      .join(', ');
-    const rowTs = `{ ${fullParams.map((p) => `readonly ${p.paramName}: ${resolveTypeNameTS(p.type, baseCtx)}`).join('; ')} }`;
+    const entries = fullParams.map(p => `${p.paramName}: ${compileTypeArbitrary(p.type, baseCtx, `${prevCtxVar}.state`)}`).join(', ');
+    const rowTs = `{ ${fullParams.map(p => `readonly ${p.paramName}: ${resolveTypeNameTS(p.type, baseCtx)}`).join('; ')} }`;
     const arrVar = nextTmp(baseCtx, '_qArgs');
     const rowVar = nextTmp(baseCtx, '_qa');
     lines.push(`${innerPad}let ${arrVar}: ${rowTs}[] = [];`);
-    lines.push(`${innerPad}try { ${arrVar} = fc.sample(fc.record<${rowTs}>({ ${entries} }), { numRuns: 4, seed: ${seedExpr} }); } catch { ${arrVar} = []; }`);
+    lines.push(
+      `${innerPad}try { ${arrVar} = fc.sample(fc.record<${rowTs}>({ ${entries} }), { numRuns: 4, seed: ${seedExpr} }); } catch { ${arrVar} = []; }`,
+    );
     lines.push(`${innerPad}for (const ${rowVar} of ${arrVar}) {`);
     innerPad += '  ';
     for (const p of fullParams) {
@@ -135,7 +120,9 @@ function emitQueryTargetSample(
   const resTs = resolveTypeNameTS(tgt.resultType, baseCtx);
   lines.push(`${innerPad}let ${resTmp}: ${resTs} | undefined = undefined;`);
   lines.push(`${innerPad}let ${okVar} = true;`);
-  lines.push(`${innerPad}try { ${resTmp} = ${fnName}(${[prevCtxVar, ...argExprs].join(', ')}); } catch (_e) { if (_e instanceof SpecExecutionAbortError) ${okVar} = false; else throw _e; }`);
+  lines.push(
+    `${innerPad}try { ${resTmp} = ${fnName}(${[prevCtxVar, ...argExprs].join(', ')}); } catch (_e) { if (_e instanceof SpecExecutionAbortError) ${okVar} = false; else throw _e; }`,
+  );
   lines.push(`${innerPad}if (${okVar}) {`);
   const resPad = innerPad + '  ';
   if (q.resultVar !== undefined) {
@@ -177,11 +164,9 @@ export function emitStepQuantifierBranches(
   recurse: StepRecurseFn,
 ): void {
   if (stepMode === 'query') {
-    const qTargets = (q.targets ?? []).filter((t) => t.kind === 'query');
+    const qTargets = (q.targets ?? []).filter(t => t.kind === 'query');
     for (const tgt of qTargets) {
-      emitQueryTargetSample(
-        lines, tgt, q, idx, pad, prevCtxVar, seedExpr, baseCtx, vars, varTypes, witnessFields, recurse,
-      );
+      emitQueryTargetSample(lines, tgt, q, idx, pad, prevCtxVar, seedExpr, baseCtx, vars, varTypes, witnessFields, recurse);
     }
     return;
   }
@@ -190,15 +175,11 @@ export function emitStepQuantifierBranches(
     const targets = resolveAnyTargets(q, actions);
     for (const tgt of targets) {
       if (tgt.kind === 'query') {
-        emitQueryTargetSample(
-          lines, tgt, q, idx, pad, prevCtxVar, seedExpr, baseCtx, vars, varTypes, witnessFields, recurse,
-        );
+        emitQueryTargetSample(lines, tgt, q, idx, pad, prevCtxVar, seedExpr, baseCtx, vars, varTypes, witnessFields, recurse);
         continue;
       }
       const fullParams = resolveFullParams(tgt, baseCtx);
-      const guards = [...new Set(
-        fullParams.flatMap((p) => entityAtomGuards(p.type, `${prevCtxVar}.state`, true, baseCtx.area.areaName)),
-      )];
+      const guards = [...new Set(fullParams.flatMap(p => entityAtomGuards(p.type, `${prevCtxVar}.state`, true, baseCtx.area.areaName)))];
       lines.push(`${pad}{`);
       let innerPad = pad + '  ';
       if (guards.length > 0) {
@@ -212,11 +193,11 @@ export function emitStepQuantifierBranches(
       if (fullParams.length === 0) {
         lines.push(`${innerPad}const ${argsListVar}: readonly ${argsTs}[] = [{}];`);
       } else {
-        const entries = fullParams
-          .map((p) => `${p.paramName}: ${compileTypeArbitrary(p.type, baseCtx, `${prevCtxVar}.state`)}`)
-          .join(', ');
+        const entries = fullParams.map(p => `${p.paramName}: ${compileTypeArbitrary(p.type, baseCtx, `${prevCtxVar}.state`)}`).join(', ');
         lines.push(`${innerPad}let ${argsListVar}: ${argsTs}[] = [];`);
-        lines.push(`${innerPad}try { ${argsListVar} = fc.sample(fc.record<${argsTs}>({ ${entries} }), { numRuns: 4, seed: ${seedExpr} }); } catch { ${argsListVar} = []; }`);
+        lines.push(
+          `${innerPad}try { ${argsListVar} = fc.sample(fc.record<${argsTs}>({ ${entries} }), { numRuns: 4, seed: ${seedExpr} }); } catch { ${argsListVar} = []; }`,
+        );
       }
       lines.push(`${innerPad}for (const ${argsRowVar} of ${argsListVar}) {`);
       const loopPad = innerPad + '  ';
@@ -226,7 +207,9 @@ export function emitStepQuantifierBranches(
       lines.push(`${loopPad}const ${callVar}: ActionCall = { action: ${JSON.stringify(tgt.name)}, args: ${argsRowVar} };`);
       lines.push(`${loopPad}if (!canRunAction(${prevCtxVar}.state, ${callVar})) continue;`);
       lines.push(`${loopPad}let ${srVar}: StepResult;`);
-      lines.push(`${loopPad}try { ${srVar} = stepAction(${prevCtxVar}.state, ${callVar}); } catch (_e) { if (_e instanceof SpecExecutionAbortError) continue; throw _e; }`);
+      lines.push(
+        `${loopPad}try { ${srVar} = stepAction(${prevCtxVar}.state, ${callVar}); } catch (_e) { if (_e instanceof SpecExecutionAbortError) continue; throw _e; }`,
+      );
       lines.push(`${loopPad}const ${nxtCtxVar}: EvalCtx = { state: ${srVar}.nextState };`);
       lines.push(`${loopPad}void ${nxtCtxVar};`);
       const nextVars = new Map(vars);

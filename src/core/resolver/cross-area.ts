@@ -5,38 +5,30 @@ import { collectAreaCrossRefs } from './cross-refs.ts';
 import { topoSortDag } from './topo.ts';
 
 export function allEntitiesAllowedInArea(t: SemType, area: AreaEnv): boolean {
-  return !someSemType(
-    t,
-    (u) => u.kind === 'entity' && u.area !== area.areaName && !area.transitiveReadsAreas.has(u.area),
-    { unwrap: true },
-  );
+  return !someSemType(t, u => u.kind === 'entity' && u.area !== area.areaName && !area.transitiveReadsAreas.has(u.area), { unwrap: true });
 }
 
 export function callableContainsEntityType(entry: CallableEntry): boolean {
   if (entry.kind === 'action' || entry.kind === 'effect') return true;
   if ('returnType' in entry && containsEntityType(entry.returnType)) return true;
   if ('errorType' in entry && containsEntityType(entry.errorType)) return true;
-  return entry.params.some((p) => containsEntityType(p.type));
+  return entry.params.some(p => containsEntityType(p.type));
 }
 
 export function callableEntitiesAllowedInArea(entry: CallableEntry, area: AreaEnv): boolean {
   if (entry.kind === 'action' || entry.kind === 'effect' || entry.kind === 'binds_fn') return false;
   if ('returnType' in entry && !allEntitiesAllowedInArea(entry.returnType, area)) return false;
   if ('errorType' in entry && !allEntitiesAllowedInArea(entry.errorType, area)) return false;
-  return entry.params.every((p) => allEntitiesAllowedInArea(p.type, area));
+  return entry.params.every(p => allEntitiesAllowedInArea(p.type, area));
 }
 
-export function detectReadsCycles(
-  areas: Map<string, AreaEnv>,
-  readsEdges: Map<string, Set<string>>,
-  diags: Diagnostic[],
-): void {
+export function detectReadsCycles(areas: Map<string, AreaEnv>, readsEdges: Map<string, Set<string>>, diags: Diagnostic[]): void {
   topoSortDag(
     areas.keys(),
-    (name) => readsEdges.get(name) ?? [],
+    name => readsEdges.get(name) ?? [],
     (cycle, name) => {
       const area = areas.get(name)!;
-      const readsClause = area.header.clauses.find((c) => c.kind === 'reads');
+      const readsClause = area.header.clauses.find(c => c.kind === 'reads');
       addDiag(
         diags,
         'E229',
@@ -49,11 +41,7 @@ export function detectReadsCycles(
   );
 }
 
-export function checkCrossAreaQualifiedTypeRefs(
-  area: AreaEnv,
-  program: ProgramEnv,
-  diags: Diagnostic[],
-): void {
+export function checkCrossAreaQualifiedTypeRefs(area: AreaEnv, program: ProgramEnv, diags: Diagnostic[]): void {
   const { refs, qualifiedNames, sweepTargets, sweepAxes } = collectAreaCrossRefs(area);
   for (const qn of qualifiedNames) {
     if (qn.segments.length >= 3) {

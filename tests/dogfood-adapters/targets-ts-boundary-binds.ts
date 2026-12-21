@@ -4,9 +4,9 @@ import { ROOT, checkSpecSources, createMemoProbe } from './probe-helpers.ts';
 
 function assertZeroErrors(files: readonly { readonly path: string; readonly content: string }[]) {
   const checked = checkSpecSources(files);
-  const errs = checked.diagnostics.filter((d) => d.severity === 'error');
+  const errs = checked.diagnostics.filter(d => d.severity === 'error');
   if (errs.length > 0) {
-    throw new Error(`Unexpected spec errors: ${errs.map((d) => `${d.code}:${d.message}`).join('; ')}`);
+    throw new Error(`Unexpected spec errors: ${errs.map(d => `${d.code}:${d.message}`).join('; ')}`);
   }
   return checked;
 }
@@ -30,7 +30,12 @@ function evalTsBoundaryCase(c: string): boolean {
             { path: 'src/shape.ts', content: `export const ModeSchema = z.enum(${members});` },
           ],
         });
-      return analyze('["ready","done"]').length === 0 && analyze('["ready"]').map((d) => d.code).join(',') === 'E502';
+      return (
+        analyze('["ready","done"]').length === 0 &&
+        analyze('["ready"]')
+          .map(d => d.code)
+          .join(',') === 'E502'
+      );
     }
 
     case 'comprehensive_matrix': {
@@ -54,19 +59,34 @@ banned_calls = [{ folders = ["src/core/"], patterns = ["Date.now", "Math.random"
         config: cfg,
         workspaceRoot: '/virtual',
         files: [
-          { path: 'src/routing/schema.ts', content: `import { z } from 'zod';\nexport const RouteKindSchema = z.enum(['direct', 'wrong']);\n` },
-          { path: 'src/routing/router.ts', content: `import { send } from '../core/security/egress/client';\nimport { bill } from '../billing/charge';\nexport { send, bill };\n` },
-          { path: 'src/billing/charge.ts', content: `import { RouteKind } from '../routing/schema';\nexport function check(k: string) {\n  if (k === RouteKind.direct || k === 'proxied') return 1;\n  return 0;\n}\n` },
-          { path: 'packages/packs/slack/index.ts', content: `import { helper } from '../github/index';\nimport Anthropic from '@anthropic-ai/sdk';\nexport { helper, Anthropic };\n` },
+          {
+            path: 'src/routing/schema.ts',
+            content: `import { z } from 'zod';\nexport const RouteKindSchema = z.enum(['direct', 'wrong']);\n`,
+          },
+          {
+            path: 'src/routing/router.ts',
+            content: `import { send } from '../core/security/egress/client';\nimport { bill } from '../billing/charge';\nexport { send, bill };\n`,
+          },
+          {
+            path: 'src/billing/charge.ts',
+            content: `import { RouteKind } from '../routing/schema';\nexport function check(k: string) {\n  if (k === RouteKind.direct || k === 'proxied') return 1;\n  return 0;\n}\n`,
+          },
+          {
+            path: 'packages/packs/slack/index.ts',
+            content: `import { helper } from '../github/index';\nimport Anthropic from '@anthropic-ai/sdk';\nexport { helper, Anthropic };\n`,
+          },
           { path: 'packages/packs/github/index.ts', content: `export const helper = 1;\n` },
-          { path: 'src/core/security/egress/client.ts', content: `import Anthropic from '@anthropic-ai/sdk';\nexport function now() {\n  const x = Date.now();\n  const y = Math.random();\n  return x + y;\n}\nexport { Anthropic };\n` },
+          {
+            path: 'src/core/security/egress/client.ts',
+            content: `import Anthropic from '@anthropic-ai/sdk';\nexport function now() {\n  const x = Date.now();\n  const y = Math.random();\n  return x + y;\n}\nexport { Anthropic };\n`,
+          },
         ],
       });
-      const codes = new Set<string>(diags.map((d) => d.code));
-      const e512s = diags.filter((d) => d.code === 'E512');
+      const codes = new Set<string>(diags.map(d => d.code));
+      const e512s = diags.filter(d => d.code === 'E512');
       return (
-        ['E504', 'E505', 'E501', 'E502', 'E511', 'E512', 'E513'].every((code) => codes.has(code)) &&
-        e512s.every((d) => d.file === 'packages/packs/slack/index.ts')
+        ['E504', 'E505', 'E501', 'E502', 'E511', 'E512', 'E513'].every(code => codes.has(code)) &&
+        e512s.every(d => d.file === 'packages/packs/slack/index.ts')
       );
     }
 
@@ -87,18 +107,24 @@ banned_calls = [{ folders = ["src/core/"], patterns = ["Date.now"] }]
         config: cfg,
         workspaceRoot: '/virtual',
         files: [
-          { path: 'src/routing/schema.ts', content: `import { z } from 'zod';\nconst RouteKindSchema = z.enum(['direct', 'bad'] as const).readonly();\nexport { RouteKindSchema };\n` },
+          {
+            path: 'src/routing/schema.ts',
+            content: `import { z } from 'zod';\nconst RouteKindSchema = z.enum(['direct', 'bad'] as const).readonly();\nexport { RouteKindSchema };\n`,
+          },
           { path: 'packages/packs/index.ts', content: `export { ok } from './slack/index';\n` },
           { path: 'packages/packs/slack/index.ts', content: `export const ok = 1;\n` },
           { path: 'src/core/clock.ts', content: `export const getNow = Date.now.bind(Date);\n` },
-          { path: 'src/other/unrelated.ts', content: `import type { RouteKind } from '../routing/schema';\nexport const fn = (err: { code: string }, r?: RouteKind) => err.code === 'direct';\n` },
+          {
+            path: 'src/other/unrelated.ts',
+            content: `import type { RouteKind } from '../routing/schema';\nexport const fn = (err: { code: string }, r?: RouteKind) => err.code === 'direct';\n`,
+          },
         ],
       });
       return (
-        diags.some((d) => d.code === 'E502' && d.message.includes('RouteKind')) &&
-        !diags.some((d) => d.code === 'E511') &&
-        diags.filter((d) => d.code === 'E513' && d.file === 'src/core/clock.ts').length === 1 &&
-        !diags.some((d) => d.code === 'E505' && d.file === 'src/other/unrelated.ts')
+        diags.some(d => d.code === 'E502' && d.message.includes('RouteKind')) &&
+        !diags.some(d => d.code === 'E511') &&
+        diags.filter(d => d.code === 'E513' && d.file === 'src/core/clock.ts').length === 1 &&
+        !diags.some(d => d.code === 'E505' && d.file === 'src/other/unrelated.ts')
       );
     }
 
@@ -115,14 +141,21 @@ banned_calls = [{ folders = ["src/core/"], patterns = ["Date.now"] }]
         config: parseCanonConfig(''),
         workspaceRoot: '/virtual-root',
         files: [
-          { path: 'tsconfig.json', content: JSON.stringify({ compilerOptions: { baseUrl: '.', paths: { '@pay/*': ['src/payments/*'] } } }) },
+          {
+            path: 'tsconfig.json',
+            content: JSON.stringify({ compilerOptions: { baseUrl: '.', paths: { '@pay/*': ['src/payments/*'] } } }),
+          },
           { path: 'src/payments/pay.ts', content: 'export const p = 1;\n' },
-          { path: 'src/app/a.ts', content: "import x = require('../payments/pay');\nconst y = import(`../payments/pay`);\nimport { p } from '@pay/pay';\nexport { x, y, p };\n" },
+          {
+            path: 'src/app/a.ts',
+            content:
+              "import x = require('../payments/pay');\nconst y = import(`../payments/pay`);\nimport { p } from '@pay/pay';\nexport { x, y, p };\n",
+          },
           { path: 'src/app/schema.ts', content: 'import { z } from "zod";\nexport const ItemSchema = z.object({ id: z.number() });\n' },
         ],
       });
-      const e501s = diags.filter((d) => d.code === 'E501');
-      return diags.filter((d) => d.code === 'E504').length === 3 && e501s.length === 1 && e501s[0]!.message.includes('outside/bad.ts');
+      const e501s = diags.filter(d => d.code === 'E501');
+      return diags.filter(d => d.code === 'E504').length === 3 && e501s.length === 1 && e501s[0]!.message.includes('outside/bad.ts');
     }
 
     case 'union_only_in_fs_shadow_switch_import_type_export_star': {
@@ -176,17 +209,17 @@ banned_calls = [{ folders = ["src/app/"], patterns = ["Date.now", "Math.random"]
           },
         ],
       });
-      const e513Calls = diags.filter((d) => d.code === 'E513' && d.file === 'src/app/calls.ts');
-      const e502s = diags.filter((d) => d.code === 'E502');
+      const e513Calls = diags.filter(d => d.code === 'E513' && d.file === 'src/app/calls.ts');
+      const e502s = diags.filter(d => d.code === 'E502');
       return (
-        diags.filter((d) => d.code === 'E512' && d.file === 'src/b/allowed.ts').length === 0 &&
-        diags.filter((d) => d.code === 'E512' && d.file === 'src/a/ok_fs.ts').length === 0 &&
-        diags.filter((d) => d.code === 'E512' && d.file === 'src/c/bad_pkg.ts').length === 2 &&
+        diags.filter(d => d.code === 'E512' && d.file === 'src/b/allowed.ts').length === 0 &&
+        diags.filter(d => d.code === 'E512' && d.file === 'src/a/ok_fs.ts').length === 0 &&
+        diags.filter(d => d.code === 'E512' && d.file === 'src/c/bad_pkg.ts').length === 2 &&
         e513Calls.length >= 4 &&
-        !e513Calls.some((d) => d.span.start.line >= 10) &&
-        !diags.some((d) => d.code === 'E505' && d.file === 'src/other/switch.ts') &&
-        diags.some((d) => d.code === 'E504' && d.file === 'src/app/type_import.ts') &&
-        !diags.some((d) => d.code === 'E501') &&
+        !e513Calls.some(d => d.span.start.line >= 10) &&
+        !diags.some(d => d.code === 'E505' && d.file === 'src/other/switch.ts') &&
+        diags.some(d => d.code === 'E504' && d.file === 'src/app/type_import.ts') &&
+        !diags.some(d => d.code === 'E501') &&
         e502s.length === 1 &&
         e502s[0]!.message.includes('PartialUser')
       );
@@ -223,23 +256,20 @@ banned_calls = [{ folders = ["src/app/"], patterns = ["Date.now", "Math.random"]
             path: 'src/app/aliased_enum.ts',
             content: `import { RouteKind as RK } from '../routing/schema';\nexport function isDirect(v: string) { return v === RK.direct; }\n`,
           },
-          {
-            path: 'src/app/computed_ban.ts',
-            content: `const { ['now']: f } = Date;\nexport const ts = f();\n`,
-          },
+          { path: 'src/app/computed_ban.ts', content: `const { ['now']: f } = Date;\nexport const ts = f();\n` },
         ],
       });
-      const e502s = diags.filter((d) => d.code === 'E502');
-      const computedE513 = diags.filter((d) => d.code === 'E513' && d.file === 'src/app/computed_ban.ts');
+      const e502s = diags.filter(d => d.code === 'E502');
+      const computedE513 = diags.filter(d => d.code === 'E513' && d.file === 'src/app/computed_ban.ts');
       return (
-        diags.filter((d) => d.code === 'E505' && d.file === 'src/app/containers.ts').length === 3 &&
-        !diags.some((d) => d.code === 'E505' && d.file === 'src/app/scoping.ts') &&
-        diags.filter((d) => d.code === 'E505' && d.file === 'src/app/aliased_enum.ts').length === 1 &&
+        diags.filter(d => d.code === 'E505' && d.file === 'src/app/containers.ts').length === 3 &&
+        !diags.some(d => d.code === 'E505' && d.file === 'src/app/scoping.ts') &&
+        diags.filter(d => d.code === 'E505' && d.file === 'src/app/aliased_enum.ts').length === 1 &&
         e502s.length === 1 &&
         e502s[0]!.message.includes('proxied') &&
         e502s[0]!.message.includes('stale') &&
         computedE513.length >= 1 &&
-        computedE513.every((d) => d.message.includes('Date.now'))
+        computedE513.every(d => d.message.includes('Date.now'))
       );
     }
 
@@ -252,16 +282,32 @@ banned_calls = [{ folders = ["src/app/"], patterns = ["Date.now", "Math.random"]
       ]);
       const okTs = `import { z } from 'zod';\nexport const WarningCodeSchema = z.literal('secret_detected');\nexport const EgressWarningSchema = z.object({ code: z.literal('secret_detected'), detail: z.string() });\n`;
       const badTs = `import { z } from 'zod';\nexport const WarningCodeSchema = z.literal('wrong_code');\nexport const EgressWarningSchema = z.object({ code: z.literal(42), detail: z.string() });\n`;
-      const ok = tsTargetPlugin.analyzeBoundaries!({ program: checked.program, config: DEFAULT_CANON_CONFIG, workspaceRoot: '/v', files: [{ path: 'src/types.ts', content: okTs }] });
-      const bad = tsTargetPlugin.analyzeBoundaries!({ program: checked.program, config: DEFAULT_CANON_CONFIG, workspaceRoot: '/v', files: [{ path: 'src/types.ts', content: badTs }] });
-      return ok.length === 0 && bad.filter((d) => d.code === 'E502').length === 2;
+      const ok = tsTargetPlugin.analyzeBoundaries!({
+        program: checked.program,
+        config: DEFAULT_CANON_CONFIG,
+        workspaceRoot: '/v',
+        files: [{ path: 'src/types.ts', content: okTs }],
+      });
+      const bad = tsTargetPlugin.analyzeBoundaries!({
+        program: checked.program,
+        config: DEFAULT_CANON_CONFIG,
+        workspaceRoot: '/v',
+        files: [{ path: 'src/types.ts', content: badTs }],
+      });
+      return ok.length === 0 && bad.filter(d => d.code === 'E502').length === 2;
     }
 
     case 'horizontal_core_globs': {
       const checked = checkSpecSources([
-        { path: 'specs/shared.canon', content: `canon 0.8\narea shared\n  owns code "src/shared/"\n  owns enum FilingMode\nenum FilingMode = quick | full\n` },
+        {
+          path: 'specs/shared.canon',
+          content: `canon 0.8\narea shared\n  owns code "src/shared/"\n  owns enum FilingMode\nenum FilingMode = quick | full\n`,
+        },
         { path: 'specs/core.canon', content: `canon 0.8\narea core\n  owns code "src/core/"\n  imports only shared\n` },
-        { path: 'specs/filing.canon', content: `canon 0.8\narea filing\n  owns code "src/filing/", "src/core/commands/file_*.ts", "src/core/**/filing*.ts"\n  imports only shared\nuse shared::FilingMode\n` },
+        {
+          path: 'specs/filing.canon',
+          content: `canon 0.8\narea filing\n  owns code "src/filing/", "src/core/commands/file_*.ts", "src/core/**/filing*.ts"\n  imports only shared\nuse shared::FilingMode\n`,
+        },
       ]);
       const diags = tsTargetPlugin.analyzeBoundaries!({
         program: checked.program,
@@ -269,15 +315,29 @@ banned_calls = [{ folders = ["src/app/"], patterns = ["Date.now", "Math.random"]
         workspaceRoot: ROOT,
         files: [
           { path: 'src/shared/types.ts', content: "export type FilingMode = 'quick' | 'full';\n" },
-          { path: 'src/core/commands/file_answer.ts', content: "import type { FilingMode } from '../../shared/types.ts';\nexport function ans(m: FilingMode) { return m === 'quick' ? 1 : 2; }\n" },
+          {
+            path: 'src/core/commands/file_answer.ts',
+            content:
+              "import type { FilingMode } from '../../shared/types.ts';\nexport function ans(m: FilingMode) { return m === 'quick' ? 1 : 2; }\n",
+          },
           { path: 'src/core/reads/filing_idx.ts', content: 'export const FILING_OK = true;\n' },
           { path: 'src/core/commands/other_core.ts', content: 'export const CORE_ONLY = 42;\n' },
-          { path: 'src/filing/service.ts', content: "import { ans } from '../core/commands/file_answer.ts';\nimport { FILING_OK } from '../core/reads/filing_idx.ts';\nimport { CORE_ONLY } from '../core/commands/other_core.ts';\nexport const out = { ans, FILING_OK, CORE_ONLY };\n" },
+          {
+            path: 'src/filing/service.ts',
+            content:
+              "import { ans } from '../core/commands/file_answer.ts';\nimport { FILING_OK } from '../core/reads/filing_idx.ts';\nimport { CORE_ONLY } from '../core/commands/other_core.ts';\nexport const out = { ans, FILING_OK, CORE_ONLY };\n",
+          },
         ],
       });
-      const e504s = diags.filter((d) => d.code === 'E504');
-      const e505s = diags.filter((d) => d.code === 'E505');
-      return e504s.length === 1 && e504s[0]!.message.includes('other_core') && e504s[0]!.message.includes('filing') && e505s.length === 1 && e505s[0]!.file === 'src/core/commands/file_answer.ts';
+      const e504s = diags.filter(d => d.code === 'E504');
+      const e505s = diags.filter(d => d.code === 'E505');
+      return (
+        e504s.length === 1 &&
+        e504s[0]!.message.includes('other_core') &&
+        e504s[0]!.message.includes('filing') &&
+        e505s.length === 1 &&
+        e505s[0]!.file === 'src/core/commands/file_answer.ts'
+      );
     }
 
     default:

@@ -5,22 +5,13 @@ import { parsePattern } from './patterns.ts';
 import type { ParserCursor } from './state.ts';
 import { parseTypeExpr } from './types.ts';
 
-function parseLeftAssoc(
-  parseOperand: () => Expr,
-  matchOp: () => BinaryOp | undefined,
-): Expr {
+function parseLeftAssoc(parseOperand: () => Expr, matchOp: () => BinaryOp | undefined): Expr {
   let left = parseOperand();
   while (true) {
     const op = matchOp();
     if (op === undefined) break;
     const right = parseOperand();
-    left = {
-      kind: 'binary',
-      op,
-      left,
-      right,
-      span: makeSpan(left.span.start, right.span.end),
-    };
+    left = { kind: 'binary', op, left, right, span: makeSpan(left.span.start, right.span.end) };
   }
   return left;
 }
@@ -41,14 +32,7 @@ export function parseExpr(p: ParserCursor, allowTrailingBrace: boolean): Expr {
     const value = parseExpr(p, true);
     p.expectPunct(';');
     const body = parseExpr(p, true);
-    return {
-      kind: 'let',
-      name,
-      ...(type !== undefined ? { type } : {}),
-      value,
-      body,
-      span: makeSpan(start, body.span.end),
-    };
+    return { kind: 'let', name, ...(type !== undefined ? { type } : {}), value, body, span: makeSpan(start, body.span.end) };
   }
 
   if (p.matchKw('if')) {
@@ -58,13 +42,7 @@ export function parseExpr(p: ParserCursor, allowTrailingBrace: boolean): Expr {
     const thenExpr = parseExpr(p, true);
     p.expectKw('else');
     const elseExpr = parseExpr(p, true);
-    return {
-      kind: 'if',
-      cond,
-      thenExpr,
-      elseExpr,
-      span: makeSpan(start, elseExpr.span.end),
-    };
+    return { kind: 'if', cond, thenExpr, elseExpr, span: makeSpan(start, elseExpr.span.end) };
   }
 
   if (p.matchKw('match')) {
@@ -82,27 +60,13 @@ export function parseExpr(p: ParserCursor, allowTrailingBrace: boolean): Expr {
       const pattern = parsePattern(p, false);
       p.expectPunct('=>');
       const expr = parseExpr(p, true);
-      arms.push({
-        pattern,
-        expr,
-        span: makeSpan(aStart, expr.span.end),
-      });
+      arms.push({ pattern, expr, span: makeSpan(aStart, expr.span.end) });
     }
     if (arms.length === 0) {
-      p.errorAt(
-        'E101',
-        p.peek().span,
-        'Match expression requires at least one "| pattern => expr" arm.',
-      );
+      p.errorAt('E101', p.peek().span, 'Match expression requires at least one "| pattern => expr" arm.');
     }
     const end = p.expectPunct('}').span.end;
-    return {
-      kind: 'match',
-      byPriority,
-      scrutinee,
-      arms,
-      span: makeSpan(start, end),
-    };
+    return { kind: 'match', byPriority, scrutinee, arms, span: makeSpan(start, end) };
   }
 
   return parseImplies(p, true);
@@ -112,13 +76,7 @@ function parseImplies(p: ParserCursor, allowBrace: boolean): Expr {
   const left = parseOr(p, allowBrace);
   if (!p.atFieldColonAhead() && p.matchKw('implies')) {
     const right = parseImplies(p, allowBrace);
-    return {
-      kind: 'binary',
-      op: 'implies',
-      left,
-      right,
-      span: makeSpan(left.span.start, right.span.end),
-    };
+    return { kind: 'binary', op: 'implies', left, right, span: makeSpan(left.span.start, right.span.end) };
   }
   return left;
 }
@@ -143,37 +101,27 @@ function parseLabeledNot(p: ParserCursor, allowBrace: boolean): Expr {
     const label = p.expectIdent('snake', 'Conjunct label');
     p.expectPunct(':');
     const expr = parseNot(p, allowBrace);
-    return {
-      kind: 'labeled',
-      label,
-      expr,
-      span: makeSpan(start, expr.span.end),
-    };
+    return { kind: 'labeled', label, expr, span: makeSpan(start, expr.span.end) };
   }
   return parseNot(p, allowBrace);
 }
 
-function parsePrefixUnary(
-  p: ParserCursor,
-  op: 'not' | '-',
-  matchOp: () => boolean,
-  next: () => Expr,
-): Expr {
+function parsePrefixUnary(p: ParserCursor, op: 'not' | '-', matchOp: () => boolean, next: () => Expr): Expr {
   if (matchOp()) {
     const start = p.prev().span.start;
     const operand = parsePrefixUnary(p, op, matchOp, next);
-    return {
-      kind: 'unary',
-      op,
-      operand,
-      span: makeSpan(start, operand.span.end),
-    };
+    return { kind: 'unary', op, operand, span: makeSpan(start, operand.span.end) };
   }
   return next();
 }
 
 function parseNot(p: ParserCursor, allowBrace: boolean): Expr {
-  return parsePrefixUnary(p, 'not', () => p.matchKw('not'), () => parseCmp(p, allowBrace));
+  return parsePrefixUnary(
+    p,
+    'not',
+    () => p.matchKw('not'),
+    () => parseCmp(p, allowBrace),
+  );
 }
 
 function parseCmp(p: ParserCursor, allowBrace: boolean): Expr {
@@ -194,13 +142,7 @@ function parseCmp(p: ParserCursor, allowBrace: boolean): Expr {
 
   if (op !== undefined) {
     const right = parseSet(p, allowBrace);
-    return {
-      kind: 'binary',
-      op,
-      left,
-      right,
-      span: makeSpan(left.span.start, right.span.end),
-    };
+    return { kind: 'binary', op, left, right, span: makeSpan(left.span.start, right.span.end) };
   }
   return left;
 }
@@ -209,10 +151,7 @@ function parseSet(p: ParserCursor, allowBrace: boolean): Expr {
   return parseLeftAssoc(
     () => parseRange(p, allowBrace),
     () => {
-      if (
-        (p.atKw('union') || p.atKw('inter') || (p.atKw('diff') && !p.atPunct('.', 1) && !p.atPunct(':=', 1))) &&
-        !p.atFieldColonAhead()
-      ) {
+      if ((p.atKw('union') || p.atKw('inter') || (p.atKw('diff') && !p.atPunct('.', 1) && !p.atPunct(':=', 1))) && !p.atFieldColonAhead()) {
         return p.advance().text as 'union' | 'inter' | 'diff';
       }
       return undefined;
@@ -224,13 +163,7 @@ function parseRange(p: ParserCursor, allowBrace: boolean): Expr {
   const left = parseAdd(p, allowBrace);
   if (p.matchPunct('..')) {
     const right = parseAdd(p, allowBrace);
-    return {
-      kind: 'binary',
-      op: '..',
-      left,
-      right,
-      span: makeSpan(left.span.start, right.span.end),
-    };
+    return { kind: 'binary', op: '..', left, right, span: makeSpan(left.span.start, right.span.end) };
   }
   return left;
 }
@@ -260,7 +193,12 @@ function parseMul(p: ParserCursor, allowBrace: boolean): Expr {
 }
 
 function parseUnary(p: ParserCursor, allowBrace: boolean): Expr {
-  return parsePrefixUnary(p, '-', () => p.matchPunct('-'), () => parsePostfix(p, allowBrace));
+  return parsePrefixUnary(
+    p,
+    '-',
+    () => p.matchPunct('-'),
+    () => parsePostfix(p, allowBrace),
+  );
 }
 
 function parsePostfix(p: ParserCursor, allowBrace: boolean): Expr {
@@ -283,22 +221,12 @@ function parsePostfix(p: ParserCursor, allowBrace: boolean): Expr {
         };
       } else {
         const field = p.expectFieldName(false);
-        expr = {
-          kind: 'field',
-          target: expr,
-          field,
-          span: makeSpan(expr.span.start, field.span.end),
-        };
+        expr = { kind: 'field', target: expr, field, span: makeSpan(expr.span.start, field.span.end) };
       }
     } else if (p.matchPunct('(')) {
       const args = p.atPunct(')') ? [] : parseArgList(p);
       const end = p.expectPunct(')').span.end;
-      expr = {
-        kind: 'call',
-        callee: expr,
-        args,
-        span: makeSpan(expr.span.start, end),
-      };
+      expr = { kind: 'call', callee: expr, args, span: makeSpan(expr.span.start, end) };
     } else if (allowBrace && !p.atFieldColonAhead() && p.matchKw('with')) {
       p.expectPunct('{');
       const fields = p.parseDelimited('}', () => parseFieldInit(p), {
@@ -307,12 +235,7 @@ function parsePostfix(p: ParserCursor, allowBrace: boolean): Expr {
         emptyMessage: 'Record update "with { ... }" cannot be empty.',
       });
       const end = p.expectPunct('}').span.end;
-      expr = {
-        kind: 'with',
-        target: expr,
-        fields,
-        span: makeSpan(expr.span.start, end),
-      };
+      expr = { kind: 'with', target: expr, fields, span: makeSpan(expr.span.start, end) };
     } else {
       break;
     }
@@ -321,10 +244,7 @@ function parsePostfix(p: ParserCursor, allowBrace: boolean): Expr {
 }
 
 export function parseArgList(p: ParserCursor): readonly Expr[] {
-  return p.parseDelimited(')', () => parseExpr(p, true), {
-    trailingComma: false,
-    allowEmpty: true,
-  });
+  return p.parseDelimited(')', () => parseExpr(p, true), { trailingComma: false, allowEmpty: true });
 }
 
 export function parseFieldInit(p: ParserCursor): FieldInit {
@@ -335,10 +255,7 @@ export function parseFieldInit(p: ParserCursor): FieldInit {
 }
 
 export function parseFieldInitList(p: ParserCursor): readonly FieldInit[] {
-  return p.parseDelimited('}', () => parseFieldInit(p), {
-    trailingComma: true,
-    allowEmpty: true,
-  });
+  return p.parseDelimited('}', () => parseFieldInit(p), { trailingComma: true, allowEmpty: true });
 }
 
 export function parseMapEntry(p: ParserCursor): MapEntry {

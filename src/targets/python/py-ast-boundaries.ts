@@ -117,8 +117,13 @@ def main():
   files = {norm_path(f["path"]): f["content"] for f in pl.get("files", [])}
   areas, code_areas, bounds = pl.get("areas", []), pl.get("codeAreas", {}), pl.get("boundaries", {})
   sibs, only_in, banned_rules = bounds.get("siblingsIsolated", []), bounds.get("onlyIn", []), bounds.get("bannedCalls", [])
-  no_cycles, barrel, test_pats = bool(bounds.get("noCycles")), bounds.get("barrel"), bounds.get("testPatterns", [])
-  barrel_dirs = {posixpath.dirname(fp) for fp in files if barrel and posixpath.basename(fp) == barrel and posixpath.dirname(fp) not in ("", ".")}
+  no_cycles, nc_rule = bool(bounds.get("noCycles")), bounds.get("noCyclesRule")
+  barrel, barrel_rules, test_pats = bounds.get("barrel"), bounds.get("barrelRules") or [], bounds.get("testPatterns", [])
+  if not barrel_rules and barrel: barrel_rules = [{"file": barrel, "folders": [], "except": []}]
+  m_scope = lambda p, pats: any(matches_owned(p, x) or matches_glob(p, x) for x in pats)
+  in_nc = lambda fp: bool(nc_rule is not None or no_cycles) and ((not (nc_rule or {}).get("folders")) or m_scope(fp, nc_rule["folders"])) and not m_scope(fp, (nc_rule or {}).get("except", []))
+  barrel_rule_dirs = [(r, {posixpath.dirname(fp) for fp in files if posixpath.basename(fp) == r["file"] and posixpath.dirname(fp) not in ("", ".") and (not r.get("folders") or m_scope(posixpath.dirname(fp), r["folders"]) or m_scope(posixpath.dirname(fp) + "/", r["folders"]))}) for r in barrel_rules]
+  enum_allow, allow_imps = bounds.get("enumBranchAllow") or [], bounds.get("allowImports") or []
   cycle_adj = {}
   diags, seen, ast_cache = [], set(), {}
   def emit(code, fp, ln, cl, eln, ecl, msg, area=None):
@@ -178,6 +183,11 @@ def main():
     if matched and not any(matches_owned(fp, f) for r in matched for f in r.get("folders", [])):
       fl = list(dict.fromkeys(f for r in matched for f in r.get("folders", [])))
       emit("E512", fp, ln, cl, eln, ecl, f'Package "{spec}" is restricted to [{", ".join(fl)}] and cannot be imported in "{fp}".')
+    for ar in allow_imps:
+      if m_scope(fp, ar.get("folders", [])) and not m_scope(fp, ar.get("except", [])):
+        loc_ok = bool(res) and (not ar.get("local_only") or m_scope(res, ar.get("folders", [])))
+        pkg_ok = (not res) and any(matches_pkg(spec, p) for p in ar.get("allow_packages", []))
+        if not loc_ok and not pkg_ok: emit("E522", fp, ln, cl, eln, ecl, f'Import "{spec}" in "{fp}" violates [boundaries].allow_imports.')
     if not res: return
     for raw_root in sibs:
       rt = norm_path(raw_root).rstrip("/")
@@ -189,19 +199,16 @@ def main():
       ta = owner_of(res)
       if ta and ta != imp_area and ta not in allowed_map.get(imp_area, set()):
         emit("E504", fp, ln, cl, eln, ecl, f'Unauthorized cross-area import: "{imp_area}" ("{fp}") cannot import from "{ta}" ("{spec}").', area=imp_area)
-    if no_cycles and not type_only and res != fp:
+    if (no_cycles or nc_rule is not None) and not type_only and res != fp and in_nc(fp) and in_nc(res):
       cycle_adj.setdefault(fp, []).append((res, ln, cl, eln, ecl))
-    if barrel and res != fp and not any(matches_glob(fp, tp) for tp in test_pats):
-      parts, dirs = posixpath.dirname(res).split("/"), []
-      for i in range(1, len(parts) + 1):
-        d = "/".join(parts[:i])
-        if d and d != ".": dirs.append(d)
-      for d in dirs:
-        if d in barrel_dirs and not fp.startswith(d + "/"):
-          exp_b = f"{d}/{barrel}"
-          if res != exp_b:
-            emit("E517", fp, ln, cl, eln, ecl, f'Import "{res}" bypasses barrel "{exp_b}" from "{fp}".')
-            break
+    if barrel_rule_dirs and res != fp and not any(matches_glob(fp, tp) for tp in test_pats):
+      parts = posixpath.dirname(res).split("/")
+      dirs = ["/".join(parts[:i]) for i in range(1, len(parts) + 1) if "/".join(parts[:i]) not in ("", ".")]
+      for br, bdirs in barrel_rule_dirs:
+        if not bdirs or m_scope(fp, br.get("except", [])): continue
+        for d in dirs:
+          if d in bdirs and not fp.startswith(d + "/") and res != f"{d}/{br['file']}":
+            emit("E517", fp, ln, cl, eln, ecl, f'Import "{res}" bypasses barrel "{d}/{br["file"]}" from "{fp}".'); break
   def arg_names(a):
     return [x.arg for x in list(a.posonlyargs) + list(a.args) + list(a.kwonlyargs) + ([a.vararg] if a.vararg else []) + ([a.kwarg] if a.kwarg else [])]
   def scan_banned(node, fp, sh, al, pats):
@@ -267,6 +274,7 @@ def main():
       for st in tree.body: scan_banned(st, fp, ms, ma, act_banned)
     for oa, en, mems, apats in owned_enums:
       if (imp_area == oa) or (imp_area is None and apats and any(matches_owned(fp, p) for p in apats)): continue
+      if any((r.get("enum") == en and (not r.get("area") or r["area"] == oa) and m_scope(fp, r.get("folders", [])) and not m_scope(fp, r.get("except", []))) for r in enum_allow): continue
       chained = set()
       for node in ast.walk(tree):
         if isinstance(node, ast.Match):
@@ -366,7 +374,7 @@ def main():
               miss, extra = [x for x in exp if x not in act], [x for x in act if x not in exp]
               emit("E502", sf, ln, cl, ln, cl, f'Python schema "{en}" for "{an}::{b["name"]}" mismatches Canon record fields (missing: {", ".join(miss)}; extra: {", ".join(extra)}).', area=an)
 
-  if no_cycles:
+  if no_cycles or nc_rule is not None:
     st, rep, stk = {}, set(), []
     def dfs(u):
       cur = st.get(u, 0)
@@ -382,7 +390,7 @@ def main():
       for tgt, *_ in cycle_adj.get(u, []): dfs(tgt)
       stk.pop(); st[u] = 2
     for fp in sorted(files):
-      if fp.endswith(".py"): dfs(fp)
+      if fp.endswith(".py") and in_nc(fp): dfs(fp)
 
   print(json.dumps({"diagnostics": diags}))
 

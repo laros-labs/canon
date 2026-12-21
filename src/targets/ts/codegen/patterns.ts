@@ -30,11 +30,7 @@ function isSimplePatExpr(expr: string): boolean {
 }
 
 /** Compiles a lowered `IrPat` into a boolean guard expression and binder extractions. */
-export function compilePatternCheck(
-  pat: IrPat,
-  scrExpr: string,
-  ctx: CompileContext,
-): PatternMatchCode {
+export function compilePatternCheck(pat: IrPat, scrExpr: string, ctx: CompileContext): PatternMatchCode {
   const u = unwrapType(pat.type);
   switch (pat.kind) {
     case 'wildcard':
@@ -72,20 +68,14 @@ export function compilePatternCheck(
           };
         }
       }
-      return {
-        cond: 'true',
-        bindings: [{ name: pat.name, expr: scrExpr, type: pat.type }],
-      };
+      return { cond: 'true', bindings: [{ name: pat.name, expr: scrExpr, type: pat.type }] };
     }
     case 'some': {
       if (u.kind === 'option' && needsBoxedOption(u.elem)) {
         const valExpr = `(${scrExpr} as { readonly tag: 'some'; readonly value: ${resolveTypeNameTS(u.elem, ctx)} }).value`;
         const inner = compilePatternCheck(pat.inner, valExpr, ctx);
         const tagCheck = `(${scrExpr} as { readonly tag: string }).tag === 'some'`;
-        return {
-          cond: inner.cond === 'true' ? tagCheck : joinPatternAnd([tagCheck, inner.cond]),
-          bindings: inner.bindings,
-        };
+        return { cond: inner.cond === 'true' ? tagCheck : joinPatternAnd([tagCheck, inner.cond]), bindings: inner.bindings };
       }
       const narrowedScr = isSimplePatExpr(scrExpr) ? scrExpr : `(${scrExpr})!`;
       const inner = compilePatternCheck(pat.inner, narrowedScr, ctx);
@@ -96,17 +86,11 @@ export function compilePatternCheck(
     }
     case 'ok': {
       const inner = compilePatternCheck(pat.inner, `${scrExpr}.value`, ctx);
-      return {
-        cond: inner.cond === 'true' ? `${scrExpr}.ok` : joinPatternAnd([`${scrExpr}.ok`, inner.cond]),
-        bindings: inner.bindings,
-      };
+      return { cond: inner.cond === 'true' ? `${scrExpr}.ok` : joinPatternAnd([`${scrExpr}.ok`, inner.cond]), bindings: inner.bindings };
     }
     case 'err': {
       const inner = compilePatternCheck(pat.inner, `${scrExpr}.value`, ctx);
-      return {
-        cond: inner.cond === 'true' ? `!${scrExpr}.ok` : joinPatternAnd([`!${scrExpr}.ok`, inner.cond]),
-        bindings: inner.bindings,
-      };
+      return { cond: inner.cond === 'true' ? `!${scrExpr}.ok` : joinPatternAnd([`!${scrExpr}.ok`, inner.cond]), bindings: inner.bindings };
     }
     case 'tuple': {
       const bindings: PatternMatchCode['bindings'][number][] = [];
@@ -123,11 +107,8 @@ export function compilePatternCheck(
         return { cond: `${scrExpr}.length === 0`, bindings: [] };
       }
       const cmp = compareFnExprForType(pat.elemType, ctx);
-      const members = pat.items.map((i) => `${JSON.stringify(i)} as const`);
-      return {
-        cond: `canonEq(${scrExpr}, canonSort([${members.join(', ')}], ${cmp}))`,
-        bindings: [],
-      };
+      const members = pat.items.map(i => `${JSON.stringify(i)} as const`);
+      return { cond: `canonEq(${scrExpr}, canonSort([${members.join(', ')}], ${cmp}))`, bindings: [] };
     }
     case 'record': {
       const conds: string[] = [];
@@ -169,16 +150,16 @@ export function compilePatternCheck(
       return { cond: 'false', bindings: [] };
     }
     case 'any_of': {
-      const subResults = pat.items.map((item) => compilePatternCheck(item, scrExpr, ctx));
-      const binderNames = subResults[0]?.bindings.map((b) => b.name) ?? [];
-      const cond = subResults.map((r) => r.cond).join(' || ');
+      const subResults = pat.items.map(item => compilePatternCheck(item, scrExpr, ctx));
+      const binderNames = subResults[0]?.bindings.map(b => b.name) ?? [];
+      const cond = subResults.map(r => r.cond).join(' || ');
       if (binderNames.length === 0) {
         return { cond, bindings: [] };
       }
       const bindings = binderNames.map((bn, idx) => {
-        let exprCode = subResults[subResults.length - 1]!.bindings.find((b) => b.name === bn)!.expr;
+        let exprCode = subResults[subResults.length - 1]!.bindings.find(b => b.name === bn)!.expr;
         for (let i = subResults.length - 2; i >= 0; i--) {
-          const b = subResults[i]!.bindings.find((entry) => entry.name === bn)!;
+          const b = subResults[i]!.bindings.find(entry => entry.name === bn)!;
           exprCode = `(${subResults[i]!.cond} ? ${b.expr} : ${exprCode})`;
         }
         return { name: bn, expr: exprCode, type: subResults[0]!.bindings[idx]!.type };

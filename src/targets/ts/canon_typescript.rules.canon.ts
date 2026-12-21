@@ -3,8 +3,14 @@
 import { _toSafeNum } from "../_runtime.canon.ts";
 import type { _O_EnumLikeKind, ArrayOrderMatch, CodecDir, CompanionNameChoice, ContractCandidateVerdict, ContractCloneMode, ContractCloneSeverity, ContractMatchKind, EnumLikeKind, EqualityStrategy, GeneratedContractVisibility, GridLoweringMode, ImportPathMode, InternalExportAction, LatticeOpStrategy, MemberArrayVerdict, OutRootMode, PubSurfaceKind, RuntimeShakeMode, UnusedPubMode, UnusedPubVerdict } from "./canon_typescript.types.canon.ts";
 
+export function allowImportFails(in_rule: boolean, is_dynamic_blocked: boolean, is_local_inside: boolean, is_pkg_allowed: boolean): boolean {
+  return in_rule && (is_dynamic_blocked || !is_local_inside && !is_pkg_allowed);
+}
 export function boundaryRuleApplies(in_folders: boolean, in_except: boolean): boolean {
   return in_folders && !in_except;
+}
+export function enumBranchAllowed(in_owner: boolean, in_allow_folders: boolean, in_allow_except: boolean): boolean {
+  return in_owner || in_allow_folders && !in_allow_except;
 }
 export function forbidImportVerdict(in_rule: boolean, matches_forbidden: boolean): boolean {
   return in_rule && matches_forbidden;
@@ -14,6 +20,12 @@ export function relativeExtVerdict(in_rule: boolean, is_relative: boolean, has_a
 }
 export function requireOwnedVerdict(in_governed: boolean, is_test_or_gen: boolean, has_owner: boolean): boolean {
   return in_governed && !is_test_or_gen && !has_owner;
+}
+export function scopedBarrelApplies(dir_in_folders: boolean, importer_in_except: boolean, is_test_importer: boolean, is_same_dir: boolean, is_barrel_target: boolean): boolean {
+  return dir_in_folders && !importer_in_except && !is_test_importer && !is_same_dir && !is_barrel_target;
+}
+export function scopedNoCyclesApplies(enabled: boolean, in_folders: boolean, in_except: boolean): boolean {
+  return enabled && in_folders && !in_except;
 }
 export function testLocationVerdict(strict_enabled: boolean, is_test_file_or_import: boolean, in_test_patterns: boolean): boolean {
   return strict_enabled && is_test_file_or_import && !in_test_patterns;

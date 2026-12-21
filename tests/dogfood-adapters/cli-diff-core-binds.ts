@@ -31,7 +31,7 @@ function evalCliDiffCase(c: string): boolean {
         checkSpecSources([
           {
             path: 'sample.canon',
-            content: `canon 0.8\narea sample\ngrid decide(${names.map((n) => `${n}: Bool`).join(', ')}) -> Bool because "One." {\n  | ${names.join(' | ')} | => result |\n  | ${names.map(() => '_').join(' | ')} | => ${out} |\n}\n`,
+            content: `canon 0.8\narea sample\ngrid decide(${names.map(n => `${n}: Bool`).join(', ')}) -> Bool because "One." {\n  | ${names.join(' | ')} | => result |\n  | ${names.map(() => '_').join(' | ')} | => ${out} |\n}\n`,
           },
         ]).program;
       const flips = diffPrograms(progFor(false), progFor(true)).changed_symbols[0]?.grid_flips;
@@ -40,7 +40,7 @@ function evalCliDiffCase(c: string): boolean {
         flips.length === 8192 &&
         flips[0]!.old_outcome === 'false' &&
         flips[0]!.new_outcome === 'true' &&
-        flips[0]!.inputs.every((v) => v === 'false')
+        flips[0]!.inputs.every(v => v === 'false')
       );
     }
 
@@ -52,21 +52,22 @@ function evalCliDiffCase(c: string): boolean {
         checkSpecSources([{ path: 'specs/route.canon', content: headSrc }]).program,
         'origin/main',
       );
-      const gd = report.changed_symbols.find((s) => s.name === 'decide');
-      const add = report.changed_symbols.find((s) => s.name === 'added_fn');
-      const rem = report.changed_symbols.find((s) => s.name === 'legacy');
+      const gd = report.changed_symbols.find(s => s.name === 'decide');
+      const add = report.changed_symbols.find(s => s.name === 'added_fn');
+      const rem = report.changed_symbols.find(s => s.name === 'legacy');
       return (
         report.base_ref === 'origin/main' &&
         gd?.change === 'modified' &&
         gd.old_decisions.join(',') === 'd_base' &&
         gd.new_decisions.join(',') === 'd_base,ADR-42' &&
-        (gd.grid_flips?.some((f) => f.inputs.join(',') === 'proxied,true' && f.old_outcome === 'true' && f.new_outcome === 'false') ?? false) &&
+        (gd.grid_flips?.some(f => f.inputs.join(',') === 'proxied,true' && f.old_outcome === 'true' && f.new_outcome === 'false') ??
+          false) &&
         add?.change === 'added' &&
         add.new_decisions.join(',') === 'ADR-43' &&
         rem?.change === 'removed' &&
         report.wildcard_absorptions.length === 1 &&
         report.wildcard_absorptions[0]!.new_variants.join(',') === 'audited' &&
-        report.diagnostics.some((d) => d.code === 'W307' && d.severity === 'warning')
+        report.diagnostics.some(d => d.code === 'W307' && d.severity === 'warning')
       );
     }
 
@@ -78,7 +79,7 @@ function evalCliDiffCase(c: string): boolean {
         checkSpecSources([{ path: 'specs/dec.canon', content: headSrc }]).program,
         'origin/main',
       );
-      const flips = report.changed_symbols.find((s) => s.name === 'g')?.grid_flips ?? [];
+      const flips = report.changed_symbols.find(s => s.name === 'g')?.grid_flips ?? [];
       return (
         flips.length === 1 &&
         flips[0]!.inputs.join(',') === 'true,b1' &&
@@ -94,20 +95,27 @@ function evalCliDiffCase(c: string): boolean {
       const headCore = 'canon 0.8\narea core\nenum Kind = k1 | k2 | k3\n';
       const appSpec = `canon 0.8\narea app\nuse core::Kind\ngrid g(k: Kind) -> Int because "Grid." {\n  | k  | => out |\n  | k1 | => 1   |\n  | _  | => 0   |\n}\nrule r_match(k: Kind) -> Int because "Match." = match k {\n  | k1 => 1\n  | _ => 0\n}\nrule r_cases(k: Kind) -> Int because "Otherwise." {\n  when k == k1 => 1\n  when k == k2 => 2\n  otherwise => 0\n}\n`;
       const diffRes = diffPrograms(
-        checkSpecSources([{ path: 'core.canon', content: baseCore }, { path: 'app.canon', content: appSpec }]).program,
-        checkSpecSources([{ path: 'core.canon', content: headCore }, { path: 'app.canon', content: appSpec }]).program,
+        checkSpecSources([
+          { path: 'core.canon', content: baseCore },
+          { path: 'app.canon', content: appSpec },
+        ]).program,
+        checkSpecSources([
+          { path: 'core.canon', content: headCore },
+          { path: 'app.canon', content: appSpec },
+        ]).program,
         'origin/main',
       );
-      if (diffRes.wildcard_absorptions.length < 3 || diffRes.diagnostics.filter((d) => d.code === 'W307').length < 3) return false;
+      if (diffRes.wildcard_absorptions.length < 3 || diffRes.diagnostics.filter(d => d.code === 'W307').length < 3) return false;
       return withTempWorkspace(
         'subdir-diff',
-        {
-          'pkg/canon.toml': '[project]\nspecs_dir = "."\n',
-          'pkg/a.canon': 'canon 0.8\narea a\nrule keep() -> Int because "Stay." = 1\n',
-        },
-        (repo) => {
+        { 'pkg/canon.toml': '[project]\nspecs_dir = "."\n', 'pkg/a.canon': 'canon 0.8\narea a\nrule keep() -> Int because "Stay." = 1\n' },
+        repo => {
           initGitRepo(repo);
-          writeFileSync(join(repo, 'pkg/a.canon'), 'canon 0.8\narea a\nrule keep() -> Int because "Stay." = 1\nrule add_one() -> Int because "Added." = 2\n', 'utf8');
+          writeFileSync(
+            join(repo, 'pkg/a.canon'),
+            'canon 0.8\narea a\nrule keep() -> Int because "Stay." = 1\nrule add_one() -> Int because "Added." = 2\n',
+            'utf8',
+          );
           const subDiff = runCanonCli(['diff', 'main', '--json'], { cwd: join(repo, 'pkg') });
           if (subDiff.status !== 0) return false;
           const j = JSON.parse(subDiff.stdout) as { changed_symbols: { name: string; change: string }[] };
@@ -127,19 +135,25 @@ function evalCliDiffCase(c: string): boolean {
           'no-toml/src/a/index.ts': "import { x } from '../b/index';\nexport { x };\n",
           'no-toml/src/b/index.ts': 'export const x = 1;\n',
           'canon.toml': '[project]\nspecs_dir = "specs"\n[governance]\nenabled = true\nrequire_decisions = true\n',
-          'specs/auth.canon': 'canon 0.8\narea auth\nrule stay() -> Int because "Stay." ["D1"] = 1\nrule to_remove() -> Int because "Legacy." ["D1"] = 2\n',
+          'specs/auth.canon':
+            'canon 0.8\narea auth\nrule stay() -> Int because "Stay." ["D1"] = 1\nrule to_remove() -> Int because "Legacy." ["D1"] = 2\n',
           'broken/canon.toml': 'not valid toml ===\n',
         },
-        (dir) => {
+        dir => {
           initGitRepo(dir);
           const fmtRes = runCanonCli(['fmt', '--config', 'pkg/canon.toml'], { cwd: dir });
           const noTomlChk = runCanonCli(['check', 'specs/a.canon', 'specs/b.canon'], { cwd: join(dir, 'no-toml') });
-          writeFileSync(join(dir, 'specs/auth.canon'), 'canon 0.8\narea auth\nrule stay() -> Int because "Stay." ["D1"] = missing_var\n', 'utf8');
+          writeFileSync(
+            join(dir, 'specs/auth.canon'),
+            'canon 0.8\narea auth\nrule stay() -> Int because "Stay." ["D1"] = missing_var\n',
+            'utf8',
+          );
           const nonStrict = runCanonCli(['diff', 'main', '--json'], { cwd: dir });
           writeFileSync(join(dir, 'specs/auth.canon'), 'canon 0.8\narea auth\nrule stay() -> Int because "Stay." ["D1"] = 1\n', 'utf8');
           const strictRem = runCanonCli(['diff', 'main', '--json', '--strict'], { cwd: dir });
-          const remDiags = (JSON.parse(strictRem.stdout || '{}') as { diagnostics?: { code: string; file: string; message: string }[] }).diagnostics ?? [];
-          const remE701 = remDiags.find((d) => d.code === 'E701' && d.message.includes('to_remove'));
+          const remDiags =
+            (JSON.parse(strictRem.stdout || '{}') as { diagnostics?: { code: string; file: string; message: string }[] }).diagnostics ?? [];
+          const remE701 = remDiags.find(d => d.code === 'E701' && d.message.includes('to_remove'));
           const hookRead = runCanonCli(['hook', 'pre-tool', '--config', 'broken/canon.toml'], {
             cwd: dir,
             stdin: JSON.stringify({ tool_name: 'Read', tool_input: { file_path: 'broken/canon.toml' } }),
@@ -158,7 +172,7 @@ function evalCliDiffCase(c: string): boolean {
             noTomlChk.status === 1 &&
             noTomlChk.stderr.includes('E504') &&
             nonStrict.status === 0 &&
-            ((JSON.parse(nonStrict.stdout) as { diagnostics: unknown[] }).diagnostics.length > 0) &&
+            (JSON.parse(nonStrict.stdout) as { diagnostics: unknown[] }).diagnostics.length > 0 &&
             strictRem.status === 1 &&
             remE701?.file === 'specs/auth.canon' &&
             hookRead.status === 0 &&
@@ -182,10 +196,11 @@ function evalCliGovCase(c: string): boolean {
         'gov-git',
         {
           'canon.toml': '[project]\nspecs_dir = "specs"\ntarget = "ts"\n[governance]\nenabled = true\nrequire_decisions = true\n',
-          'specs/auth.canon': 'canon 0.8\narea auth\nenum Role = guest | admin\nrule can_edit(r: Role) -> Bool because "Admins." ["ADR-1"] = r == admin\n',
+          'specs/auth.canon':
+            'canon 0.8\narea auth\nenum Role = guest | admin\nrule can_edit(r: Role) -> Bool because "Admins." ["ADR-1"] = r == admin\n',
           'src/app.ts': 'export const baseVal = 1;\n',
         },
-        (dir) => {
+        dir => {
           initGitRepo(dir);
           writeFileSync(
             join(dir, 'specs/auth.canon'),
@@ -216,7 +231,11 @@ console.log(JSON.stringify({ ok: !bad, diagnostics: bad ? [
 `,
             'utf8',
           );
-          writeFileSync(join(dir, 'canon.toml'), '[project]\nspecs_dir = "specs"\ntarget = "ts"\n[governance]\nenabled = true\nrequire_decisions = true\nverify_cmd = "node scripts/gov.mjs"\n', 'utf8');
+          writeFileSync(
+            join(dir, 'canon.toml'),
+            '[project]\nspecs_dir = "specs"\ntarget = "ts"\n[governance]\nenabled = true\nrequire_decisions = true\nverify_cmd = "node scripts/gov.mjs"\n',
+            'utf8',
+          );
           writeFileSync(
             join(dir, 'specs/auth.canon'),
             'canon 0.8\narea auth\nenum Role = guest | admin\nrule can_edit(r: Role) -> Bool because "Admins." ["ADR-1"] = r == admin\nrule can_delete(r: Role) -> Bool because "Audited." ["d_bad"] = r == admin\n',
@@ -228,13 +247,13 @@ console.log(JSON.stringify({ ok: !bad, diagnostics: bad ? [
             chk.status === 0 &&
             diffJson.status === 0 &&
             parsedDiff.base_ref === 'main' &&
-            (parsedDiff.changed_symbols?.some((s) => s.name === 'can_delete' && s.change === 'added') ?? false) &&
+            (parsedDiff.changed_symbols?.some(s => s.name === 'can_delete' && s.change === 'added') ?? false) &&
             parsedDiff.code_surface?.newTypes.join(',') === 'src/app.ts::NewSession' &&
             strictMissing.status === 1 &&
-            missingDiags.some((d) => d.code === 'E701') &&
+            missingDiags.some(d => d.code === 'E701') &&
             strictGov.status === 1 &&
-            govDiags.some((d) => d.code === 'W702') &&
-            govDiags.some((d) => d.code === 'E701')
+            govDiags.some(d => d.code === 'W702') &&
+            govDiags.some(d => d.code === 'E701')
           );
         },
         true,
@@ -246,27 +265,38 @@ console.log(JSON.stringify({ ok: !bad, diagnostics: bad ? [
         'gov-off',
         {
           'examples/sample.canon': 'canon 0.8\narea sample\n',
-          'canon.toml': '[project]\nspecs_dir = "specs"\ngen_dir = "out-gen"\ntarget = "typescript"\n[governance]\nenabled = false\nrequire_decisions = true\nverify_cmd = "exit 1"\n',
+          'canon.toml':
+            '[project]\nspecs_dir = "specs"\ngen_dir = "out-gen"\ntarget = "typescript"\n[governance]\nenabled = false\nrequire_decisions = true\nverify_cmd = "exit 1"\n',
         },
-        (dir) => {
+        dir => {
           initGitRepo(dir);
           mkdirSync(join(dir, 'specs'), { recursive: true });
-          writeFileSync(join(dir, 'specs/rules.canon'), 'canon 0.8\narea rules\nrule always_ok(x: Bool) -> Bool because "No id." = x\n', 'utf8');
+          writeFileSync(
+            join(dir, 'specs/rules.canon'),
+            'canon 0.8\narea rules\nrule always_ok(x: Bool) -> Bool because "No id." = x\n',
+            'utf8',
+          );
           const chk = runCanonCli(['check'], { cwd: dir });
           const diffDis = runCanonCli(['diff', 'main', '--json', '--strict'], { cwd: dir });
           const disJson = JSON.parse(diffDis.stdout || '{}') as { changed_symbols?: { area: string }[] };
           const cg = runCanonCli(['codegen'], { cwd: dir });
-          writeFileSync(join(dir, 'canon.toml'), '[project]\nspecs_dir = "specs"\ngen_dir = "out-gen"\ntarget = "typescript"\n[governance]\nenabled = true\nrequire_decisions = true\n', 'utf8');
+          writeFileSync(
+            join(dir, 'canon.toml'),
+            '[project]\nspecs_dir = "specs"\ngen_dir = "out-gen"\ntarget = "typescript"\n[governance]\nenabled = true\nrequire_decisions = true\n',
+            'utf8',
+          );
           const strictOn = runCanonCli(['diff', 'main', '--json', '--strict'], { cwd: dir });
-          const onDiags = (JSON.parse(strictOn.stdout || '{}') as { diagnostics?: { code: string; span: { start: { line: number } } }[] }).diagnostics ?? [];
+          const onDiags =
+            (JSON.parse(strictOn.stdout || '{}') as { diagnostics?: { code: string; span: { start: { line: number } } }[] }).diagnostics ??
+            [];
           return (
             chk.status === 0 &&
             diffDis.status === 0 &&
-            !(disJson.changed_symbols?.some((s) => s.area === 'sample') ?? true) &&
+            !(disJson.changed_symbols?.some(s => s.area === 'sample') ?? true) &&
             cg.status === 0 &&
             existsSync(join(dir, 'out-gen/rules.oracle.gen.ts')) &&
             strictOn.status === 1 &&
-            onDiags.find((d) => d.code === 'E701')?.span.start.line === 3
+            onDiags.find(d => d.code === 'E701')?.span.start.line === 3
           );
         },
         true,
@@ -280,7 +310,7 @@ console.log(JSON.stringify({ ok: !bad, diagnostics: bad ? [
           'canon.toml': '[project]\nspecs_dir = "specs"\n[governance]\nenabled = true\nverify_cmd = "node gov.mjs"\n',
           'specs/a.canon': 'canon 0.8\narea a\nrule r() -> Int because "Ok." ["D1"] = 1\n',
         },
-        (dir) => {
+        dir => {
           for (const body of [
             'console.log("null");',
             'console.log(JSON.stringify({ ok: true, diagnostics: [null] }));',
@@ -295,12 +325,23 @@ console.log(JSON.stringify({ ok: !bad, diagnostics: bad ? [
     }
 
     case 'hook_targets_push_hooks_path_and_plugin_guard': {
-      const ok1 = evaluatePreToolHook(JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'canon check specs/a.canon > /tmp/out.txt' } })).allow;
-      const ok2 = evaluatePreToolHook(JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'cp specs/a.canon /tmp/backup.txt' } })).allow;
+      const ok1 = evaluatePreToolHook(
+        JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'canon check specs/a.canon > /tmp/out.txt' } }),
+      ).allow;
+      const ok2 = evaluatePreToolHook(
+        JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'cp specs/a.canon /tmp/backup.txt' } }),
+      ).allow;
       const b1 = !evaluatePreToolHook(JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'cp /tmp/x specs/a.canon' } })).allow;
-      const b2 = !evaluatePreToolHook(JSON.stringify({ tool_name: 'Bash', tool_input: { command: `node -e "fs.writeFileSync('specs/a.canon', '')"` } })).allow;
-      const c1 = evaluatePreToolHook(JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'git push --no-verify origin main' } }), { specUnlocked: true }).code;
-      const c2 = evaluatePreToolHook(JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'git -c core.hooksPath=/tmp/h commit -m x' } }), { specUnlocked: true }).code;
+      const b2 = !evaluatePreToolHook(
+        JSON.stringify({ tool_name: 'Bash', tool_input: { command: `node -e "fs.writeFileSync('specs/a.canon', '')"` } }),
+      ).allow;
+      const c1 = evaluatePreToolHook(JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'git push --no-verify origin main' } }), {
+        specUnlocked: true,
+      }).code;
+      const c2 = evaluatePreToolHook(
+        JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'git -c core.hooksPath=/tmp/h commit -m x' } }),
+        { specUnlocked: true },
+      ).code;
       return (
         ok1 &&
         ok2 &&

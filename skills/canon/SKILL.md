@@ -5,7 +5,7 @@ description: |
   Use when authoring `.canon` files, implementing TypeScript or Python `SpecAdapter` bindings, running `canon check`/`test`, or working under `canon hook pre-tool`.
 license: MIT
 metadata:
-  version: "0.8.9"
+  version: '0.8.9'
 ---
 
 # Working with Canon (`@laros/canon`)
@@ -21,8 +21,9 @@ Install via `curl -fsSL https://github.com/laros-labs/canon/releases/latest/down
 
 ```bash
 canon check [--json] [--draft] [--target <id>] [--jobs <n>] [--no-cache] [--profile] [--ratchet] [--ratchet-update] [files...]
-canon test [--json] [--target <id>] [--area <name>] [--concurrency] [--runs <n>] [--seed <n>] [--replay-witnesses <path>]
+canon test [--json] [--target <id>] [--area <name>] [--concurrency] [--runs <n>] [--seed <n>] [--replay-witnesses <path>] [--quiet-warnings]
 canon codegen [--out-dir <dir>] [--target ts-app,py-app] [--check] [files...]
+canon exports [--file <path>]... [--area <name>]... [--json] # Barrel/area export catalog with JSDoc
 canon fmt [--check | --write] [files...]       # Canonical 2-space formatting & aligned grid columns
 canon diff [<base_ref>] [--json] [--strict]    # AST, grid_flips, and target code_surface diff
 canon task <init|status|context|lock-spec|verify|finish|abort> # Scoped task contract workflow
@@ -36,8 +37,8 @@ canon skill [print|install [--global] [--dir <path>]]
 Follow these rules closely — they eliminate almost every agent parse/check error:
 
 - **File header & casing (`E108`)**: Start files with `canon 0.8` and `area <file_stem>`, or split an area across multiple files with `fragment area <name>` (any filename stem; shares the primary's namespace, merged `state {}`, and adapter without `use` boilerplate; forbids header clauses `E101`; preserves diagnostics on the declaring fragment file and canonical `--seed` stability across file moves). Types (`enum`, `lattice`, `record`, `type`, `atom`, `entity`, `subset`, `partition`) are `PascalCase`; areas, rules, grids, actions, fields, variants, and variables are `snake_case`.
-- **No semicolons between statements (`E101`)**: `action` and `example` bodies separate statements with newlines only. Semicolons appear *only* inside expression-level `let x = e1; e2`.
-- **Reserved words (`E104`)**: Never name enum variants or bindings `ok` or `refuse` (or any of the 114 reserved keywords); they *are* legal as record field names after `.` or before `:`.
+- **No semicolons between statements (`E101`)**: `action` and `example` bodies separate statements with newlines only. Semicolons appear _only_ inside expression-level `let x = e1; e2`.
+- **Reserved words (`E104`)**: Never name enum variants or bindings `ok` or `refuse` (or any of the 114 reserved keywords); they _are_ legal as record field names after `.` or before `:`.
 - **Rule bodies**: Expression rules use `= match x { | a => ... }` (2-space indent on `|` arms). Block rules `{ ... }` require `when cond => outcome` clauses.
 - **`example` statements (`E205`)**: `step` only invokes an `action` or `query`. Evaluate pure `rule` or `grid` functions directly inside `expect` or `let`:
   - Good: `expect decide_refund(pro, good) == instant_refund`
@@ -63,7 +64,9 @@ area billing
 
 - **Codec precedence**: `binds ... with { ... }` > `area codec with { ... }` > `[codec]` in `canon.toml` (`field_case: "camel"`, `option: "omit" | "undefined" | "null" | "nullish"`, `int: "number" | "bigint"`, `variants` with optional union-level `tag_field`, `fields`).
 - **Python strict wire decoding**: Set `[codec] int = "number"` when using JSON/Python `int`. The Python runner rejects `float`, `str`, and `bool` for `Int`, and checks union variant payload arity strictly.
+- **String generator bounds**: Use `String(format: iana_timezone | iso_date | uuid | email | slug)` for domain-validated fuzzing/decoding or `String(sample: ["UTC", "Europe/Madrid"])` for custom generator pools (avoiding arbitrary Unicode crashes in live adapters).
 - **Handles (`E509` / `E510`)**:
+  - Outcome mismatches (`E506`) are reported before created-handle mismatches (`E509`) so returned adapter errors are never hidden behind missing handles.
   - Unbound atoms in `init` default to their literal string (`"CommitSha#1"`).
   - Actions creating instances must call `handles.created(kind, realId)` in exact creation order (`project` required when creating `2+` of one kind).
   - In `hydrate`, bind every live local entity in `state.entities` with `handles.bind(h, realId)` (imported `reads` entities auto-bind if omitted).

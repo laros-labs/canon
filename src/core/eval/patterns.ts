@@ -12,30 +12,19 @@ function matchesSemEnumOrSubset(subT: SemType, value: CanonValue): boolean {
     return u.area === value.area && u.name === value.name;
   }
   if (u.kind === 'subset') {
-    return (
-      u.parentEnum.area === value.area &&
-      u.parentEnum.name === value.name &&
-      u.members.includes(value.member)
-    );
+    return u.parentEnum.area === value.area && u.parentEnum.name === value.name && u.members.includes(value.member);
   }
   return false;
 }
 
-function matchesEnumOrSubsetRef(
-  ref: TypeRef,
-  value: CanonValue,
-  area: AreaEnv,
-  program: ProgramEnv,
-): boolean {
+function matchesEnumOrSubsetRef(ref: TypeRef, value: CanonValue, area: AreaEnv, program: ProgramEnv): boolean {
   if (value.kind !== 'enum') return false;
   return matchesSemEnumOrSubset(resolveNamedTypeRef(area, program, ref, []), value);
 }
 
 function matchSetMembers(expectedMembers: readonly string[], value: CanonValue): boolean {
   if (value.kind !== 'set' || value.elements.length !== expectedMembers.length) return false;
-  const actualMembers = value.elements.map((el) =>
-    el.kind === 'enum' || el.kind === 'lattice' ? el.member : formatCanonValue(el),
-  );
+  const actualMembers = value.elements.map(el => (el.kind === 'enum' || el.kind === 'lattice' ? el.member : formatCanonValue(el)));
   const sortedExp = [...expectedMembers].sort(compareCodePoints);
   const sortedAct = [...actualMembers].sort(compareCodePoints);
   for (let i = 0; i < sortedExp.length; i++) {
@@ -49,12 +38,7 @@ function mergeBindings(dst: Map<string, CanonValue>, src: ReadonlyMap<string, Ca
 }
 
 /** Matches an AST `Pattern` against `value`, returning variable bindings or `null`. */
-export function matchPattern(
-  pat: Pattern,
-  value: CanonValue,
-  area: AreaEnv,
-  program: ProgramEnv,
-): Map<string, CanonValue> | null {
+export function matchPattern(pat: Pattern, value: CanonValue, area: AreaEnv, program: ProgramEnv): Map<string, CanonValue> | null {
   if (pat.kind === 'any_of') {
     for (const item of pat.items) {
       const bindings = matchPattern(item, value, area, program);
@@ -75,17 +59,11 @@ export function matchPattern(
     case 'none':
       return value.kind === 'option' && value.value === null ? new Map() : null;
     case 'some':
-      return value.kind === 'option' && value.value !== null
-        ? matchPattern(pat.inner, value.value, area, program)
-        : null;
+      return value.kind === 'option' && value.value !== null ? matchPattern(pat.inner, value.value, area, program) : null;
     case 'ok':
-      return value.kind === 'result' && value.ok
-        ? matchPattern(pat.inner, value.value, area, program)
-        : null;
+      return value.kind === 'result' && value.ok ? matchPattern(pat.inner, value.value, area, program) : null;
     case 'err':
-      return value.kind === 'result' && !value.ok
-        ? matchPattern(pat.inner, value.value, area, program)
-        : null;
+      return value.kind === 'result' && !value.ok ? matchPattern(pat.inner, value.value, area, program) : null;
     case 'binder':
       if (pat.subset !== undefined && !matchesEnumOrSubsetRef(pat.subset, value, area, program)) {
         return null;
@@ -93,7 +71,7 @@ export function matchPattern(
       return new Map([[pat.name.name, value]]);
     case 'set':
       return matchSetMembers(
-        pat.items.map((i) => i.name),
+        pat.items.map(i => i.name),
         value,
       )
         ? new Map()
@@ -112,7 +90,7 @@ export function matchPattern(
       if (value.kind !== 'record') return null;
       const out = new Map<string, CanonValue>();
       for (const fPat of pat.fields) {
-        const fEntry = value.fields.find((f) => f.name === fPat.name.name);
+        const fEntry = value.fields.find(f => f.name === fPat.name.name);
         if (fEntry === undefined) return null;
         const sub = matchPattern(fPat.pattern, fEntry.value, area, program);
         if (sub === null) return null;
@@ -169,17 +147,11 @@ export function matchIrPattern(pat: IrPat, value: CanonValue): Map<string, Canon
     case 'none':
       return value.kind === 'option' && value.value === null ? new Map() : null;
     case 'some':
-      return value.kind === 'option' && value.value !== null
-        ? matchIrPattern(pat.inner, value.value)
-        : null;
+      return value.kind === 'option' && value.value !== null ? matchIrPattern(pat.inner, value.value) : null;
     case 'ok':
-      return value.kind === 'result' && value.ok
-        ? matchIrPattern(pat.inner, value.value)
-        : null;
+      return value.kind === 'result' && value.ok ? matchIrPattern(pat.inner, value.value) : null;
     case 'err':
-      return value.kind === 'result' && !value.ok
-        ? matchIrPattern(pat.inner, value.value)
-        : null;
+      return value.kind === 'result' && !value.ok ? matchIrPattern(pat.inner, value.value) : null;
     case 'binder':
       if (pat.subset !== undefined && !matchesSemEnumOrSubset(pat.subset, value)) {
         return null;
@@ -201,7 +173,7 @@ export function matchIrPattern(pat: IrPat, value: CanonValue): Map<string, Canon
       if (value.kind !== 'record') return null;
       const out = new Map<string, CanonValue>();
       for (const fPat of pat.fieldPats) {
-        const fEntry = value.fields.find((f) => f.name === fPat.name);
+        const fEntry = value.fields.find(f => f.name === fPat.name);
         if (fEntry === undefined) return null;
         const sub = matchIrPattern(fPat.pattern, fEntry.value);
         if (sub === null) return null;
@@ -214,10 +186,7 @@ export function matchIrPattern(pat: IrPat, value: CanonValue): Map<string, Canon
         if (pat.args.length > 0 || value.member !== pat.variantName) return null;
         if (pat.typeName !== undefined && pat.typeName !== value.name) return null;
         const pu = unwrapType(pat.type);
-        if (
-          (pu.kind === 'enum' || pu.kind === 'lattice') &&
-          (pu.area !== value.area || pu.name !== value.name)
-        ) {
+        if ((pu.kind === 'enum' || pu.kind === 'lattice') && (pu.area !== value.area || pu.name !== value.name)) {
           return null;
         }
         if (pu.kind === 'subset' && (pu.parentEnum.area !== value.area || pu.parentEnum.name !== value.name)) {

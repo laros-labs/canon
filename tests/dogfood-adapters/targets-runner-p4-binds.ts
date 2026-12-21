@@ -54,7 +54,7 @@ export const stubAdapter = { name: 'stub_ad', async init() { return {}; }, async
       return withTempWorkspace(
         'laws-7d',
         { 'pure_any_area.canon': spec, 'bindings.ts': bindings },
-        (dir) =>
+        dir =>
           runAsyncProbe<{ ok: boolean }>(
             dir,
             `import { writeFileSync, mkdirSync } from 'node:fs';
@@ -157,7 +157,7 @@ export const racyBankAdapter = mkBank('racy_bank', true);
           'specs/conc_bank.canon': bankSpec.replaceAll('./bank-adapters.ts', '../bank-adapters.ts'),
           'bank-adapters.ts': bankAd,
         },
-        (dir) => {
+        dir => {
           const probe = runAsyncProbe<{ ok: boolean }>(
             dir,
             `import { mkdirSync, writeFileSync } from 'node:fs';
@@ -204,7 +204,7 @@ console.log(JSON.stringify({ ok }));`,
           if (!probe.ok) return false;
           const okCli = runCanonCli(['test', '--adapter', 'safe_bank', '--concurrency', '--runs', '4', '--json'], { cwd: dir });
           const badCli = runCanonCli(['test', '--adapter', 'racy_bank', '--concurrency', '--runs', '4', '--json'], { cwd: dir });
-          return okCli.status === 0 && badCli.status === 1 && runnerJsonDiags(badCli.stdout).some((d) => d.code === 'E506');
+          return okCli.status === 0 && badCli.status === 1 && runnerJsonDiags(badCli.stdout).some(d => d.code === 'E506');
         },
         true,
       );
@@ -251,7 +251,7 @@ law impossible_trigger [reachable] because "W406." { for any step -> res: state.
           'specs/alloc.canon': specSrc,
           'src/adapters.ts': '// placeholder\n',
         },
-        (dir) => {
+        dir => {
           const parsedTrace = parseCanonicalTraceJson(JSON.stringify(witnessObj), 'witness.json');
           if (parsedTrace.steps.length !== 2) return false;
           const probe = runAsyncProbe<{ ok: boolean }>(
@@ -342,9 +342,11 @@ console.log(JSON.stringify({ ok }));`,
           if (!probe.ok) return false;
           mkdirSync(join(dir, 'witnesses'), { recursive: true });
           writeFileSync(join(dir, 'witnesses/w1.json'), JSON.stringify(witnessObj), 'utf8');
-          const cliOk = runCanonCli(['test', '--json', '--adapter', 'good', '--runs', '4', '--replay-witnesses', 'witnesses'], { cwd: dir });
+          const cliOk = runCanonCli(['test', '--json', '--adapter', 'good', '--runs', '4', '--replay-witnesses', 'witnesses'], {
+            cwd: dir,
+          });
           const cliFail = runCanonCli(['test', '--adapter', 'bad_choose', '--runs', '4'], { cwd: dir });
-          return cliOk.status === 0 && runnerJsonDiags(cliOk.stdout).some((d) => d.code === 'W406') && cliFail.status === 1;
+          return cliOk.status === 0 && runnerJsonDiags(cliOk.stdout).some(d => d.code === 'W406') && cliFail.status === 1;
         },
         true,
       );

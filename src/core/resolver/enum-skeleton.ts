@@ -1,13 +1,6 @@
 import type { Decl, IdentNode } from '../ast.ts';
 import type { Diagnostic, Span } from '../diagnostics.ts';
-import {
-  addDiag,
-  fileForSpan,
-  type AreaEnv,
-  type ConstructorEntry,
-  type PartitionArmInfo,
-  type TypeDeclEntry,
-} from '../env.ts';
+import { addDiag, fileForSpan, type AreaEnv, type ConstructorEntry, type PartitionArmInfo, type TypeDeclEntry } from '../env.ts';
 import type { SemType } from '../types.ts';
 
 type EnumDecl = Extract<Decl, { kind: 'EnumDecl' }>;
@@ -34,32 +27,16 @@ export function populateEnumSkeleton(
   const members: string[] = [];
   for (const v of decl.variants) {
     if (seenMembers.has(v.name)) {
-      addDiag(
-        diags,
-        'E202',
-        fileForSpan(area, v.span),
-        v.span,
-        `Duplicate enum variant "${v.name}" in enum "${decl.name.name}".`,
-        { area: area.areaName },
-      );
+      addDiag(diags, 'E202', fileForSpan(area, v.span), v.span, `Duplicate enum variant "${v.name}" in enum "${decl.name.name}".`, {
+        area: area.areaName,
+      });
       continue;
     }
     seenMembers.add(v.name);
     members.push(v.name);
   }
-  const enumType: SemType = {
-    kind: 'enum',
-    area: area.areaName,
-    name: decl.name.name,
-    members,
-  };
-  addType(decl.name.name, {
-    area: area.areaName,
-    name: decl.name.name,
-    semType: enumType,
-    span: decl.name.span,
-    decl,
-  });
+  const enumType: SemType = { kind: 'enum', area: area.areaName, name: decl.name.name, members };
+  addType(decl.name.name, { area: area.areaName, name: decl.name.name, semType: enumType, span: decl.name.span, decl });
   for (const m of members) {
     registerConstructor(area.constructors, area.qualifiedConstructors, decl.name.name, {
       kind: 'enum_member',
@@ -70,11 +47,7 @@ export function populateEnumSkeleton(
     });
   }
 
-  const registerSubset = (
-    subName: IdentNode,
-    rawMembers: readonly IdentNode[],
-    span: Span,
-  ): Set<string> => {
+  const registerSubset = (subName: IdentNode, rawMembers: readonly IdentNode[], span: Span): Set<string> => {
     const subSeen = new Set<string>();
     for (const m of rawMembers) {
       if (!seenMembers.has(m.name)) {
@@ -89,29 +62,17 @@ export function populateEnumSkeleton(
         continue;
       }
       if (subSeen.has(m.name)) {
-        addDiag(
-          diags,
-          'E222',
-          fileForSpan(area, m.span),
-          m.span,
-          `Duplicate member "${m.name}" in subset "${subName.name}".`,
-          { area: area.areaName },
-        );
+        addDiag(diags, 'E222', fileForSpan(area, m.span), m.span, `Duplicate member "${m.name}" in subset "${subName.name}".`, {
+          area: area.areaName,
+        });
         continue;
       }
       subSeen.add(m.name);
     }
     if (rawMembers.length === 0) {
-      addDiag(
-        diags,
-        'E222',
-        fileForSpan(area, span),
-        span,
-        `Subset "${subName.name}" cannot be empty.`,
-        { area: area.areaName },
-      );
+      addDiag(diags, 'E222', fileForSpan(area, span), span, `Subset "${subName.name}" cannot be empty.`, { area: area.areaName });
     }
-    const orderedMembers = members.filter((m) => subSeen.has(m));
+    const orderedMembers = members.filter(m => subSeen.has(m));
     const subType: SemType = {
       kind: 'subset',
       area: area.areaName,
@@ -125,12 +86,7 @@ export function populateEnumSkeleton(
       name: subName.name,
       semType: subType,
       span: subName.span,
-      decl: {
-        kind: 'enum_sub',
-        parentEnum: decl.name.name,
-        name: subName.name,
-        span,
-      },
+      decl: { kind: 'enum_sub', parentEnum: decl.name.name, name: subName.name, span },
     });
     return subSeen;
   };
@@ -156,10 +112,7 @@ export function populateEnumSkeleton(
       const armInfos: PartitionArmInfo[] = [];
       for (const arm of sub.arms) {
         const armSet = registerSubset(arm.name, arm.members, arm.span);
-        armInfos.push({
-          name: arm.name.name,
-          members: members.filter((m) => armSet.has(m)),
-        });
+        armInfos.push({ name: arm.name.name, members: members.filter(m => armSet.has(m)) });
         for (const m of armSet) {
           const prevArm = covered.get(m);
           if (prevArm !== undefined) {
@@ -176,7 +129,7 @@ export function populateEnumSkeleton(
           }
         }
       }
-      const missing = members.filter((m) => !covered.has(m));
+      const missing = members.filter(m => !covered.has(m));
       if (missing.length > 0) {
         addDiag(
           diags,

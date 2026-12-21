@@ -7,8 +7,12 @@ import { evalIrExpr, evalPureExpr } from '../eval/ir-exec.ts';
 import { matchIrPattern } from '../eval/patterns.ts';
 import { checkValueMatchesType as evalCheckType } from '../eval/refinement.ts';
 import {
-  canonValueEquals, EvalAbortError, isExternalCallAbort, UnresolvedHoleError,
-  type CanonValue, type StateReaderHooks,
+  canonValueEquals,
+  EvalAbortError,
+  isExternalCallAbort,
+  UnresolvedHoleError,
+  type CanonValue,
+  type StateReaderHooks,
 } from '../eval/values.ts';
 import type { IrArea, IrExample, IrExpr, IrLaw, IrQuantItem } from '../ir/types.ts';
 import { visitIrExpr } from '../ir/visit.ts';
@@ -17,8 +21,14 @@ import { evalV08BuiltinIrExpr } from '../eval/builtins-v08.ts';
 import { unwrapType, type SemType } from '../types.ts';
 import { makeStateReaderHooks, type RuntimeEntityPool, type RuntimeState } from './types.ts';
 
-interface TemporalSubExpr { readonly op: 'once' | 'historically'; readonly arg: IrExpr; }
-export interface ExampleTemporalMemory { readonly entries: readonly TemporalSubExpr[]; values: ReadonlyMap<IrExpr, boolean>; }
+interface TemporalSubExpr {
+  readonly op: 'once' | 'historically';
+  readonly arg: IrExpr;
+}
+export interface ExampleTemporalMemory {
+  readonly entries: readonly TemporalSubExpr[];
+  values: ReadonlyMap<IrExpr, boolean>;
+}
 const STEP_TEMPORAL_NAMES = new Set(['next', 'once', 'historically', 'unchanged']);
 const HAS_STEP_TEMPORAL_CACHE = new WeakMap<IrExpr, boolean>();
 
@@ -26,10 +36,13 @@ function hasStepOrTemporal(expr: IrExpr): boolean {
   const cached = HAS_STEP_TEMPORAL_CACHE.get(expr);
   if (cached !== undefined) return cached;
   let found = false;
-  visitIrExpr(expr, (node) => {
+  visitIrExpr(expr, node => {
     if (found) return false;
-    if (node.kind === 'unchanged_all' || (node.kind === 'builtin' && STEP_TEMPORAL_NAMES.has(node.name)) ||
-        (node.kind === 'call' && node.target.kind === 'builtin' && STEP_TEMPORAL_NAMES.has(node.target.name))) {
+    if (
+      node.kind === 'unchanged_all' ||
+      (node.kind === 'builtin' && STEP_TEMPORAL_NAMES.has(node.name)) ||
+      (node.kind === 'call' && node.target.kind === 'builtin' && STEP_TEMPORAL_NAMES.has(node.target.name))
+    ) {
       found = true;
       return false;
     }
@@ -39,13 +52,16 @@ function hasStepOrTemporal(expr: IrExpr): boolean {
 }
 
 function collectTemporalSubExprs(expr: IrExpr, out: TemporalSubExpr[], seen: Set<IrExpr>): void {
-  visitIrExpr(expr, (node) => {
+  visitIrExpr(expr, node => {
     if (node.kind !== 'builtin' && node.kind !== 'call') return;
     const name = node.kind === 'builtin' ? node.name : node.target.kind === 'builtin' ? node.target.name : '';
     if ((name === 'once' || name === 'historically') && node.args.length === 1) {
       const arg = node.args[0]!;
       collectTemporalSubExprs(arg, out, seen);
-      if (!seen.has(arg)) { seen.add(arg); out.push({ op: name, arg }); }
+      if (!seen.has(arg)) {
+        seen.add(arg);
+        out.push({ op: name, arg });
+      }
       return false;
     }
   });
@@ -53,7 +69,10 @@ function collectTemporalSubExprs(expr: IrExpr, out: TemporalSubExpr[], seen: Set
 
 function fieldMapsEqual(a: ReadonlyMap<string, CanonValue> | undefined, b: ReadonlyMap<string, CanonValue> | undefined): boolean {
   if (a === undefined || b === undefined || a.size !== b.size) return a === b;
-  for (const [fn, av] of a) { const bv = b.get(fn); if (bv === undefined || !canonValueEquals(av, bv)) return false; }
+  for (const [fn, av] of a) {
+    const bv = b.get(fn);
+    if (bv === undefined || !canonValueEquals(av, bv)) return false;
+  }
   return true;
 }
 function entityPoolsEqual(a: RuntimeEntityPool | undefined, b: RuntimeEntityPool | undefined): boolean {
@@ -82,9 +101,12 @@ function makeLawEvaluator(
       evalLaw(e, nextEnv, irArea, area, program, selfVal, depth + 1, stateReader, hint);
 
     switch (expr.kind) {
-      case 'paren': return ev(expr.inner, env, expectedHint);
-      case 'labeled': return ev(expr.expr, env, expectedHint);
-      case 'unchanged_all': return { kind: 'bool', value: runtimeStatesEqual(prevState, nextState) };
+      case 'paren':
+        return ev(expr.inner, env, expectedHint);
+      case 'labeled':
+        return ev(expr.expr, env, expectedHint);
+      case 'unchanged_all':
+        return { kind: 'bool', value: runtimeStatesEqual(prevState, nextState) };
       case 'unary': {
         const v = ev(expr.operand);
         if (expr.op === 'not') {
@@ -95,7 +117,8 @@ function makeLawEvaluator(
         if (v.kind !== 'int') throw new EvalAbortError('Unary - requires int or duration.');
         return { kind: 'int', value: -v.value };
       }
-      case 'binary': return evalIrBinary(expr, env, irArea, area, program, selfVal, depth, stateReader, evalLaw);
+      case 'binary':
+        return evalIrBinary(expr, env, irArea, area, program, selfVal, depth, stateReader, evalLaw);
       case 'if': {
         const c = ev(expr.cond);
         if (c.kind !== 'bool') throw new EvalAbortError('if condition must be Bool.');
@@ -104,8 +127,9 @@ function makeLawEvaluator(
       case 'let': {
         const boundVal = ev(expr.value, env, expr.declaredType);
         if (expr.needsRefinement && expr.declaredType !== undefined) {
-          const r = evalCheckType(boundVal, expr.declaredType, area, program, stateReader, undefined,
-            (w, owner, prog, sv, h) => evalPureExpr(w, new Map(), owner, prog, sv, depth + 1, { kind: 'bool' }, h));
+          const r = evalCheckType(boundVal, expr.declaredType, area, program, stateReader, undefined, (w, owner, prog, sv, h) =>
+            evalPureExpr(w, new Map(), owner, prog, sv, depth + 1, { kind: 'bool' }, h),
+          );
           if (!r.ok) throw new EvalAbortError(`let ${expr.name}: ${r.message}`);
         }
         const nextEnv = new Map(env);
@@ -153,18 +177,24 @@ function makeLawEvaluator(
               }
             } else {
               const h = ev(a);
-              if (h.kind === 'handle' && !fieldMapsEqual(prevState.entities.get(h.entityKind)?.live.get(h.id), nextState.entities.get(h.entityKind)?.live.get(h.id))) {
+              if (
+                h.kind === 'handle' &&
+                !fieldMapsEqual(prevState.entities.get(h.entityKind)?.live.get(h.id), nextState.entities.get(h.entityKind)?.live.get(h.id))
+              ) {
                 return { kind: 'bool', value: false };
               }
             }
           }
           return { kind: 'bool', value: true };
         }
-        if (bName !== '') return evalIrBuiltin(bName, expr.args, env, irArea, area, program, selfVal, depth, expectedHint, stateReader, evalLaw);
+        if (bName !== '')
+          return evalIrBuiltin(bName, expr.args, env, irArea, area, program, selfVal, depth, expectedHint, stateReader, evalLaw);
         if (expr.kind === 'call') {
           if (expr.target.kind === 'union_variant') {
             return {
-              kind: 'union', typeName: expr.target.typeName ?? '', variant: expr.target.name,
+              kind: 'union',
+              typeName: expr.target.typeName ?? '',
+              variant: expr.target.name,
               ordinal: expr.target.ordinal ?? 0,
               args: expr.args.map((a, i) => ev(a, env, expr.target.kind === 'union_variant' ? expr.target.paramTypes[i] : undefined)),
             };
@@ -179,10 +209,15 @@ function makeLawEvaluator(
         }
         return evalIrExpr(expr, env, irArea, area, program, selfVal, depth, stateReader, expectedHint);
       }
-      case 'terminal': case 'join_over': return evalV08BuiltinIrExpr({ expr, env, irArea, area, program, selfVal, depth, stateReader, evalExpr: evalLaw });
-      case 'closure': return evalClosureExpr(expr, env, irArea, area, program, selfVal, depth, stateReader, evalLaw);
-      case 'map_of': return evalMapOfIrExpr(expr, env, irArea, area, program, selfVal, depth, stateReader, evalLaw);
-      default: return evalIrExpr(expr, env, irArea, area, program, selfVal, depth, stateReader, expectedHint);
+      case 'terminal':
+      case 'join_over':
+        return evalV08BuiltinIrExpr({ expr, env, irArea, area, program, selfVal, depth, stateReader, evalExpr: evalLaw });
+      case 'closure':
+        return evalClosureExpr(expr, env, irArea, area, program, selfVal, depth, stateReader, evalLaw);
+      case 'map_of':
+        return evalMapOfIrExpr(expr, env, irArea, area, program, selfVal, depth, stateReader, evalLaw);
+      default:
+        return evalIrExpr(expr, env, irArea, area, program, selfVal, depth, stateReader, expectedHint);
     }
   };
   return evalLaw;
@@ -190,7 +225,11 @@ function makeLawEvaluator(
 
 /** Creates initial temporal memory (`once`/`historically`) for `[reachable]` laws in `irArea`. */
 export function initExampleTemporalMemory(
-  state0: RuntimeState, irArea: IrArea, area: AreaEnv, program: ProgramEnv, callExternalFn?: StateReaderHooks['callExternalFn'],
+  state0: RuntimeState,
+  irArea: IrArea,
+  area: AreaEnv,
+  program: ProgramEnv,
+  callExternalFn?: StateReaderHooks['callExternalFn'],
 ): ExampleTemporalMemory {
   const entries: TemporalSubExpr[] = [];
   const seen = new Set<IrExpr>();
@@ -207,15 +246,22 @@ export function initExampleTemporalMemory(
     try {
       const v = evalLaw(te.arg, new Map(), irArea, area, program, undefined, 0, hooks, { kind: 'bool' });
       values.set(te.arg, v.kind === 'bool' && v.value);
-    } catch { values.set(te.arg, false); }
+    } catch {
+      values.set(te.arg, false);
+    }
   }
   return { entries, values };
 }
 
 /** Advances `once`/`historically` temporal memory across a transition to `nextState`. */
 export function advanceExampleTemporalMemory(
-  mem: ExampleTemporalMemory, prevState: RuntimeState, nextState: RuntimeState,
-  irArea: IrArea, area: AreaEnv, program: ProgramEnv, callExternalFn?: StateReaderHooks['callExternalFn'],
+  mem: ExampleTemporalMemory,
+  prevState: RuntimeState,
+  nextState: RuntimeState,
+  irArea: IrArea,
+  area: AreaEnv,
+  program: ProgramEnv,
+  callExternalFn?: StateReaderHooks['callExternalFn'],
 ): void {
   if (mem.entries.length === 0) return;
   const nextHooks = makeStateReaderHooks(nextState, area, undefined, callExternalFn);
@@ -227,15 +273,23 @@ export function advanceExampleTemporalMemory(
     try {
       const v = evalLaw(te.arg, new Map(), irArea, area, program, undefined, 0, nextHooks, { kind: 'bool' });
       curVal = v.kind === 'bool' && v.value;
-    } catch { curVal = false; }
-    nextValues.set(te.arg, te.op === 'once' ? (prevVal || curVal) : (prevVal && curVal));
+    } catch {
+      curVal = false;
+    }
+    nextValues.set(te.arg, te.op === 'once' ? prevVal || curVal : prevVal && curVal);
   }
   mem.values = nextValues;
 }
 
 function enumerateQuantValues(
-  q: Extract<IrQuantItem, { kind: 'vars' }>, env: ReadonlyMap<string, CanonValue>,
-  state: RuntimeState, hooks: StateReaderHooks, irArea: IrArea, area: AreaEnv, program: ProgramEnv, evalLaw: EvalIrExprFn,
+  q: Extract<IrQuantItem, { kind: 'vars' }>,
+  env: ReadonlyMap<string, CanonValue>,
+  state: RuntimeState,
+  hooks: StateReaderHooks,
+  irArea: IrArea,
+  area: AreaEnv,
+  program: ProgramEnv,
+  evalLaw: EvalIrExprFn,
 ): readonly CanonValue[] | null {
   if (q.domainKind === 'state') return null;
   if (q.domainKind === 'permutation' && q.permExpr !== undefined) {
@@ -245,29 +299,39 @@ function enumerateQuantValues(
     if (xs.length <= 1) return [{ kind: 'list', elements: [...xs] }];
     const perms: CanonValue[][] = [];
     if (xs.length <= 4) {
-      const used = new Array<boolean>(xs.length).fill(false), cur: CanonValue[] = [];
+      const used = new Array<boolean>(xs.length).fill(false),
+        cur: CanonValue[] = [];
       const gen = (): void => {
-        if (cur.length === xs.length) { perms.push([...cur]); return; }
+        if (cur.length === xs.length) {
+          perms.push([...cur]);
+          return;
+        }
         for (let i = 0; i < xs.length; i++) {
           if (used[i]) continue;
-          used[i] = true; cur.push(xs[i]!); gen(); cur.pop(); used[i] = false;
+          used[i] = true;
+          cur.push(xs[i]!);
+          gen();
+          cur.pop();
+          used[i] = false;
         }
       };
       gen();
     } else {
       perms.push([...xs], [...xs].reverse());
       for (let i = 0; i < xs.length - 1 && perms.length < 24; i++) {
-        const sw = [...xs]; [sw[i], sw[i + 1]] = [sw[i + 1]!, sw[i]!]; perms.push(sw);
+        const sw = [...xs];
+        [sw[i], sw[i + 1]] = [sw[i + 1]!, sw[i]!];
+        perms.push(sw);
       }
     }
-    return perms.slice(0, 24).map((elements) => ({ kind: 'list', elements }));
+    return perms.slice(0, 24).map(elements => ({ kind: 'list', elements }));
   }
   const u = unwrapType(q.varType);
   let raw: readonly CanonValue[] | null = null;
   if (u.kind === 'entity') {
     const ownerState = u.area === area.areaName ? state : state.imported?.get(u.area);
     const pool = ownerState?.entities.get(u.name);
-    raw = pool !== undefined ? [...pool.live.keys()].sort((a, b) => a - b).map((id) => ({ kind: 'handle', entityKind: u.name, id })) : [];
+    raw = pool !== undefined ? [...pool.live.keys()].sort((a, b) => a - b).map(id => ({ kind: 'handle', entityKind: u.name, id })) : [];
   } else if (u.kind === 'atom') {
     raw = state.atoms.get(u.name) ?? [];
   } else if (q.varType.kind === 'refined' && q.varType.base === 'int' && q.varType.max - q.varType.min <= 64) {
@@ -278,15 +342,29 @@ function enumerateQuantValues(
     raw = enumerateFiniteValues(q.varType, area, program, { allowOpaqueLeaf: false, maxSize: 64 });
   }
   if (raw === null || q.varType.kind !== 'refined_alias') return raw;
-  return raw.filter((v) =>
-    evalCheckType(v, q.varType, area, program, hooks, state, (w, ow, pr, sv, h) => evalPureExpr(w, new Map(), ow, pr, sv, 0, { kind: 'bool' }, h)).ok,
+  return raw.filter(
+    v =>
+      evalCheckType(v, q.varType, area, program, hooks, state, (w, ow, pr, sv, h) =>
+        evalPureExpr(w, new Map(), ow, pr, sv, 0, { kind: 'bool' }, h),
+      ).ok,
   );
 }
 
 function checkSingleLaw(
-  law: IrLaw, prevState: RuntimeState, nextState: RuntimeState, mem: ReadonlyMap<IrExpr, boolean>,
-  irArea: IrArea, area: AreaEnv, program: ProgramEnv,
-  stepInfo?: { readonly callableKind: 'action' | 'query'; readonly actionArea: string; readonly actionName: string; readonly argVals: readonly CanonValue[]; readonly outcomeVal: CanonValue },
+  law: IrLaw,
+  prevState: RuntimeState,
+  nextState: RuntimeState,
+  mem: ReadonlyMap<IrExpr, boolean>,
+  irArea: IrArea,
+  area: AreaEnv,
+  program: ProgramEnv,
+  stepInfo?: {
+    readonly callableKind: 'action' | 'query';
+    readonly actionArea: string;
+    readonly actionName: string;
+    readonly argVals: readonly CanonValue[];
+    readonly outcomeVal: CanonValue;
+  },
   callExternalFn?: StateReaderHooks['callExternalFn'],
 ): boolean {
   const prevHooks = makeStateReaderHooks(prevState, area, undefined, callExternalFn);
@@ -307,7 +385,9 @@ function checkSingleLaw(
       if (stepInfo === undefined) return true;
       let boundParams: readonly { readonly name: string }[] | undefined;
       if (q.targets !== undefined) {
-        const hit = q.targets.find((t) => t.kind === stepInfo.callableKind && t.area === stepInfo.actionArea && t.name === stepInfo.actionName);
+        const hit = q.targets.find(
+          t => t.kind === stepInfo.callableKind && t.area === stepInfo.actionArea && t.name === stepInfo.actionName,
+        );
         if (hit === undefined) return true;
         boundParams = hit.params;
       } else {
@@ -318,39 +398,58 @@ function checkSingleLaw(
       if (boundParams !== undefined) for (let i = 0; i < boundParams.length; i++) env.set(boundParams[i]!.name, stepInfo.argVals[i]!);
       if (q.resultVar !== undefined) env.set(q.resultVar, stepInfo.outcomeVal);
       const ok = runQuant(qi + 1);
-      env.clear(); for (const [k, v] of saved) env.set(k, v);
+      env.clear();
+      for (const [k, v] of saved) env.set(k, v);
       return ok;
     }
     const vals = enumerateQuantValues(q, env, prevState, prevHooks, irArea, area, program, evalLaw);
     if (vals === null) return true;
     const bindVar = (vi: number): boolean => {
       if (vi >= q.names.length) return runQuant(qi + 1);
-      const vn = q.names[vi]!, had = env.has(vn), old = env.get(vn);
-      for (const v of vals) { env.set(vn, v); if (!bindVar(vi + 1)) return false; }
-      if (had) env.set(vn, old!); else env.delete(vn);
+      const vn = q.names[vi]!,
+        had = env.has(vn),
+        old = env.get(vn);
+      for (const v of vals) {
+        env.set(vn, v);
+        if (!bindVar(vi + 1)) return false;
+      }
+      if (had) env.set(vn, old!);
+      else env.delete(vn);
       return true;
     };
     return bindVar(0);
   };
-  try { return runQuant(0); } catch (err) {
+  try {
+    return runQuant(0);
+  } catch (err) {
     if (isExternalCallAbort(err) || err instanceof UnresolvedHoleError) return true;
     throw err;
   }
 }
 
 function checkInvariantsAndStateLaws(
-  state: RuntimeState, mem: ReadonlyMap<IrExpr, boolean>, ex: IrExample, irArea: IrArea,
-  area: AreaEnv, program: ProgramEnv, phaseLabel: string, callExternalFn?: StateReaderHooks['callExternalFn'],
+  state: RuntimeState,
+  mem: ReadonlyMap<IrExpr, boolean>,
+  ex: IrExample,
+  irArea: IrArea,
+  area: AreaEnv,
+  program: ProgramEnv,
+  phaseLabel: string,
+  callExternalFn?: StateReaderHooks['callExternalFn'],
 ): { readonly ok: true } | { readonly ok: false; readonly message: string } {
   const hooks = makeStateReaderHooks(state, area, undefined, callExternalFn);
   const evalLaw = makeLawEvaluator(state, state, hooks, mem);
   for (const inv of irArea.invariants) {
     try {
       const res = evalLaw(inv.expr, new Map(), irArea, area, program, undefined, 0, hooks, { kind: 'bool' });
-      if (res.kind !== 'bool' || !res.value) return { ok: false, message: `Example "${ex.name}" violates invariant "${inv.name}" ${phaseLabel}.` };
+      if (res.kind !== 'bool' || !res.value)
+        return { ok: false, message: `Example "${ex.name}" violates invariant "${inv.name}" ${phaseLabel}.` };
     } catch (err) {
       if (isExternalCallAbort(err) || err instanceof UnresolvedHoleError) continue;
-      return { ok: false, message: `Example "${ex.name}" invariant "${inv.name}" error ${phaseLabel}: ${err instanceof Error ? err.message : String(err)}` };
+      return {
+        ok: false,
+        message: `Example "${ex.name}" invariant "${inv.name}" error ${phaseLabel}: ${err instanceof Error ? err.message : String(err)}`,
+      };
     }
   }
   for (const law of irArea.laws) {
@@ -361,7 +460,10 @@ function checkInvariantsAndStateLaws(
       }
     } catch (err) {
       if (isExternalCallAbort(err) || err instanceof UnresolvedHoleError) continue;
-      return { ok: false, message: `Example "${ex.name}" law "${law.name}" error ${phaseLabel}: ${err instanceof Error ? err.message : String(err)}` };
+      return {
+        ok: false,
+        message: `Example "${ex.name}" law "${law.name}" error ${phaseLabel}: ${err instanceof Error ? err.message : String(err)}`,
+      };
     }
   }
   return { ok: true };
@@ -369,30 +471,59 @@ function checkInvariantsAndStateLaws(
 
 /** Checks invariants and `[reachable]` state laws at initial state `S0`. */
 export function checkInitialExampleLaws(
-  state0: RuntimeState, mem: ReadonlyMap<IrExpr, boolean>, ex: IrExample, irArea: IrArea,
-  area: AreaEnv, program: ProgramEnv, callExternalFn?: StateReaderHooks['callExternalFn'],
+  state0: RuntimeState,
+  mem: ReadonlyMap<IrExpr, boolean>,
+  ex: IrExample,
+  irArea: IrArea,
+  area: AreaEnv,
+  program: ProgramEnv,
+  callExternalFn?: StateReaderHooks['callExternalFn'],
 ): { readonly ok: true } | { readonly ok: false; readonly message: string } {
   return checkInvariantsAndStateLaws(state0, mem, ex, irArea, area, program, 'in initial state', callExternalFn);
 }
 
 /** Checks invariants, `[reachable]` state laws, and matching `[reachable]` step laws after a `step`. */
 export function checkStepExampleLaws(
-  prevState: RuntimeState, nextState: RuntimeState, actionName: string, argVals: readonly CanonValue[],
-  outcomeVal: CanonValue, nextMem: ReadonlyMap<IrExpr, boolean>, ex: IrExample,
-  irArea: IrArea, area: AreaEnv, program: ProgramEnv,
-  callableKind: 'action' | 'query' = 'action', actionArea = area.areaName, callExternalFn?: StateReaderHooks['callExternalFn'],
+  prevState: RuntimeState,
+  nextState: RuntimeState,
+  actionName: string,
+  argVals: readonly CanonValue[],
+  outcomeVal: CanonValue,
+  nextMem: ReadonlyMap<IrExpr, boolean>,
+  ex: IrExample,
+  irArea: IrArea,
+  area: AreaEnv,
+  program: ProgramEnv,
+  callableKind: 'action' | 'query' = 'action',
+  actionArea = area.areaName,
+  callExternalFn?: StateReaderHooks['callExternalFn'],
 ): { readonly ok: true } | { readonly ok: false; readonly message: string } {
   const stRes = checkInvariantsAndStateLaws(nextState, nextMem, ex, irArea, area, program, `after step "${actionName}"`, callExternalFn);
   if (!stRes.ok) return stRes;
   for (const law of irArea.laws) {
     if (law.mode !== 'reachable' || !law.hasStepQuantifier) continue;
     try {
-      if (!checkSingleLaw(law, prevState, nextState, nextMem, irArea, area, program, { callableKind, actionArea, actionName, argVals, outcomeVal }, callExternalFn)) {
+      if (
+        !checkSingleLaw(
+          law,
+          prevState,
+          nextState,
+          nextMem,
+          irArea,
+          area,
+          program,
+          { callableKind, actionArea, actionName, argVals, outcomeVal },
+          callExternalFn,
+        )
+      ) {
         return { ok: false, message: `Example "${ex.name}" violates step law "${law.name}" after step "${actionName}".` };
       }
     } catch (err) {
       if (isExternalCallAbort(err) || err instanceof UnresolvedHoleError) continue;
-      return { ok: false, message: `Example "${ex.name}" step law "${law.name}" error after step "${actionName}": ${err instanceof Error ? err.message : String(err)}` };
+      return {
+        ok: false,
+        message: `Example "${ex.name}" step law "${law.name}" error after step "${actionName}": ${err instanceof Error ? err.message : String(err)}`,
+      };
     }
   }
   return { ok: true };

@@ -15,27 +15,16 @@ import {
   type DiagnosticCode,
 } from '../src/core/index.ts';
 
-function checkSrc(
-  source: string,
-  options?: { readonly draft?: boolean },
-) {
+function checkSrc(source: string, options?: { readonly draft?: boolean }) {
   const file = 'sample.canon';
   const parsed = parse(source, file, { checkFileName: false });
   expect(parsed.diagnostics).toEqual([]);
   expect(parsed.ast).not.toBeNull();
   const res = checkFile({ file, ast: parsed.ast! }, options);
-  return {
-    diagnostics: res.diagnostics,
-    codes: res.diagnostics.map((d) => d.code),
-    program: res.program,
-  };
+  return { diagnostics: res.diagnostics, codes: res.diagnostics.map(d => d.code), program: res.program };
 }
 
-function expectCode(
-  source: string,
-  expected: DiagnosticCode | readonly DiagnosticCode[],
-  options?: { draft?: boolean },
-) {
+function expectCode(source: string, expected: DiagnosticCode | readonly DiagnosticCode[], options?: { draft?: boolean }) {
   const res = checkSrc(source, options);
   expect(res.codes).toEqual(Array.isArray(expected) ? [...expected] : [expected]);
   return res;
@@ -72,35 +61,13 @@ type TrueOnly = Bool where self == true
     const resolved = resolveProgram([{ file: 'sample.canon', ast: p.ast! }]);
     const area = resolved.program.areas.get('sample')!;
 
-    const setVals = enumerateFiniteValues(
-      { kind: 'set', elem: area.types.get('Color')!.semType },
-      area,
-      resolved.program,
-    )!;
-    expect(setVals.map(formatCanonValue)).toEqual([
-      '{}',
-      '{red}',
-      '{red, blue}',
-      '{blue}',
-    ]);
+    const setVals = enumerateFiniteValues({ kind: 'set', elem: area.types.get('Color')!.semType }, area, resolved.program)!;
+    expect(setVals.map(formatCanonValue)).toEqual(['{}', '{red}', '{red, blue}', '{blue}']);
 
-    const resVals = enumerateFiniteValues(
-      { kind: 'result', ok: { kind: 'bool' }, err: { kind: 'bool' } },
-      area,
-      resolved.program,
-    )!;
-    expect(resVals.map(formatCanonValue)).toEqual([
-      'err(false)',
-      'err(true)',
-      'ok(false)',
-      'ok(true)',
-    ]);
+    const resVals = enumerateFiniteValues({ kind: 'result', ok: { kind: 'bool' }, err: { kind: 'bool' } }, area, resolved.program)!;
+    expect(resVals.map(formatCanonValue)).toEqual(['err(false)', 'err(true)', 'ok(false)', 'ok(true)']);
 
-    const trueOnlyVals = enumerateFiniteValues(
-      area.types.get('TrueOnly')!.semType,
-      area,
-      resolved.program,
-    )!;
+    const trueOnlyVals = enumerateFiniteValues(area.types.get('TrueOnly')!.semType, area, resolved.program)!;
     expect(trueOnlyVals.map(formatCanonValue)).toEqual(['true']);
   });
 });
@@ -149,19 +116,8 @@ rule eval_all(p: Level) -> Bool because "Exercises all pure built-ins." =
     const evalRule = area.callables.get('eval_all');
     expect(evalRule?.kind).toBe('rule');
     if (evalRule?.kind === 'rule' && evalRule.decl.body.kind === 'expr') {
-      const pArg: CanonValue = {
-        kind: 'lattice',
-        area: 'sample',
-        name: 'Level',
-        member: 'mid',
-        ordinal: 1,
-      };
-      const out = evalPureExpr(
-        evalRule.decl.body.expr,
-        new Map([['p', pArg]]),
-        area,
-        res.program,
-      );
+      const pArg: CanonValue = { kind: 'lattice', area: 'sample', name: 'Level', member: 'mid', ordinal: 1 };
+      const out = evalPureExpr(evalRule.decl.body.expr, new Map([['p', pArg]]), area, res.program);
       expect(canonValueEquals(out, { kind: 'bool', value: true })).toBe(true);
     }
   });
@@ -182,7 +138,7 @@ grid g(a: A, b: B) -> Int because "Misses a2, b2." {
 `,
       'E302',
     );
-    const e302 = res.diagnostics.find((d) => d.code === 'E302');
+    const e302 = res.diagnostics.find(d => d.code === 'E302');
     expect(e302?.message).toContain('(a = a2, b = b2)');
   });
 
@@ -201,7 +157,7 @@ grid g(a: A, b: B) -> Int because "Overlaps on a1, b1." {
 `,
       'E303',
     );
-    const e303 = res.diagnostics.find((d) => d.code === 'E303');
+    const e303 = res.diagnostics.find(d => d.code === 'E303');
     expect(e303?.message).toContain('row 2 overlaps with row 1');
     expect(e303?.message).toContain('(a = a1, b = b1)');
   });
@@ -222,7 +178,7 @@ grid g(a: A, flag: Bool) -> Int because "Skip makes row dead and second skip dea
 `,
       ['E304', 'E304'],
     );
-    const deadDiags = res.diagnostics.filter((d) => d.code === 'E304');
+    const deadDiags = res.diagnostics.filter(d => d.code === 'E304');
     expect(deadDiags.length).toBe(2);
   });
 
@@ -269,7 +225,7 @@ grid g(c: DirectOnly) -> Int because "Only Direct members need to be covered." {
 }
 `;
     const res = checkSrc(src);
-    expect(res.codes.filter((c) => c !== 'W309')).toEqual([]);
+    expect(res.codes.filter(c => c !== 'W309')).toEqual([]);
   });
 
   test('Maranget accepts >65,536 finite grid without skip when, while skip when over >65,536 emits E306', () => {
@@ -448,13 +404,10 @@ grid g(k: K) -> Int because "Misses c and duplicates a." {
 }
 `,
       );
-      const proc = Bun.spawnSync({
-        cmd: [process.execPath, 'src/cli/bin.ts', 'check', '--json', file],
-        cwd: process.cwd(),
-      });
+      const proc = Bun.spawnSync({ cmd: [process.execPath, 'src/cli/bin.ts', 'check', '--json', file], cwd: process.cwd() });
       expect(proc.exitCode).toBe(1);
       const parsed = JSON.parse(proc.stdout.toString()) as { code: string }[];
-      const codes = parsed.map((d) => d.code);
+      const codes = parsed.map(d => d.code);
       expect(codes).toEqual(['E302', 'E303']);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -530,20 +483,8 @@ rule id_color(c: Color) -> Color because "let x in FullEnum matches all members.
 `);
     expect(fullEnumMatch.diagnostics).toEqual([]);
 
-    const enumA: CanonValue = {
-      kind: 'enum',
-      area: 'a',
-      name: 'First',
-      member: 'x',
-      ordinal: 0,
-    };
-    const enumB: CanonValue = {
-      kind: 'enum',
-      area: 'a',
-      name: 'Second',
-      member: 'y',
-      ordinal: 0,
-    };
+    const enumA: CanonValue = { kind: 'enum', area: 'a', name: 'First', member: 'x', ordinal: 0 };
+    const enumB: CanonValue = { kind: 'enum', area: 'a', name: 'Second', member: 'y', ordinal: 0 };
     expect(compareCanonValues(enumA, enumB)).not.toBe(0);
     expect(canonValueEquals(enumA, enumB)).toBe(false);
 
@@ -606,7 +547,7 @@ rule r(x: K) -> Int by priority because "Div by zero in when guard aborts." {
   otherwise => 0
 }
 `);
-    const e306 = abortRule.diagnostics.find((d) => d.code === 'E306');
+    const e306 = abortRule.diagnostics.find(d => d.code === 'E306');
     expect(e306).toBeDefined();
     expect(e306!.span.start.line).toBe(5);
     expect(e306!.message).toContain('(x = a)');

@@ -50,11 +50,9 @@ because "Test alignment."
     expect(out).toContain('  imports only core, zed\n');
     expect(out).toContain('use alpha::Helper\nuse zeta::{ Alpha, Beta }\n');
     expect(out).toContain(
-      [
-        '  | a     | c    | => val            |',
-        '  | true  | red  | => 1              |',
-        '  | false | blue | => ?("undecided") |',
-      ].join('\n'),
+      ['  | a     | c    | => val            |', '  | true  | red  | => 1              |', '  | false | blue | => ?("undecided") |'].join(
+        '\n',
+      ),
     );
   });
 

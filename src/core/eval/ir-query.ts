@@ -7,12 +7,7 @@ import { enumerateFiniteValues } from './enumerate.ts';
 import type { EvalIrExprFn } from './hints.ts';
 import { resolveIrExprForPureEval } from './ir-cache.ts';
 import { checkValueMatchesType, type EvalRefinementExprFn } from './refinement.ts';
-import {
-  EvalAbortError,
-  makeCanonSet,
-  type CanonValue,
-  type StateReaderHooks,
-} from './values.ts';
+import { EvalAbortError, makeCanonSet, type CanonValue, type StateReaderHooks } from './values.ts';
 
 /** Computes the `<_canon`-sorted candidate list for a `choose` pre-effect. */
 export function evalChooseCandidates(
@@ -37,7 +32,11 @@ export function evalChooseCandidates(
     if (dt.kind === 'entity' || dt.kind === 'atom') {
       if (stateReader === undefined) throw new EvalAbortError(`"choose ${pe.binderName} : ${dt.name}" requires state reader.`);
       raw = stateReader.instancesOf(dt.name, dt.area);
-    } else if (pe.domain.domainType.kind === 'refined' && pe.domain.domainType.base === 'int' && pe.domain.domainType.max - pe.domain.domainType.min <= 256) {
+    } else if (
+      pe.domain.domainType.kind === 'refined' &&
+      pe.domain.domainType.base === 'int' &&
+      pe.domain.domainType.max - pe.domain.domainType.min <= 256
+    ) {
       const ints: CanonValue[] = [];
       for (let v = pe.domain.domainType.min; v <= pe.domain.domainType.max; v++) ints.push({ kind: 'int', value: BigInt(v) });
       raw = ints;
@@ -81,7 +80,8 @@ export function evalIrQuery(
   depth: number,
   stateReader: StateReaderHooks | undefined,
   evalExpr: EvalIrExprFn,
-): { readonly status: 'ok'; readonly value: CanonValue }
+):
+  | { readonly status: 'ok'; readonly value: CanonValue }
   | { readonly status: 'refused'; readonly error: CanonValue }
   | { readonly status: 'disabled'; readonly detail: string } {
   if (stateReader === undefined) {
@@ -134,7 +134,8 @@ export function evalIrQuery(
       }
     } else if (pe.kind === 'choose') {
       const cands = evalChooseCandidates(pe, env, ownerIrArea, ownerArea, program, depth + 1, stateReader, evalExpr);
-      if (cands.length === 0) return { status: 'disabled', detail: `Empty choose domain for "${pe.binderName}" in query "${irQuery.name}".` };
+      if (cands.length === 0)
+        return { status: 'disabled', detail: `Empty choose domain for "${pe.binderName}" in query "${irQuery.name}".` };
       const picked = cands[0]!;
       if (pe.declaredType !== undefined) {
         const chk = checkValueMatchesType(picked, pe.declaredType, ownerArea, program, stateReader, undefined, evalRef);
@@ -144,9 +145,10 @@ export function evalIrQuery(
     }
   }
 
-  const retVal = irQuery.returnExpr !== undefined
-    ? evalExpr(irQuery.returnExpr, env, ownerIrArea, ownerArea, program, undefined, depth + 1, stateReader, irQuery.returnType)
-    : ({ kind: 'unit' } as const);
+  const retVal =
+    irQuery.returnExpr !== undefined
+      ? evalExpr(irQuery.returnExpr, env, ownerIrArea, ownerArea, program, undefined, depth + 1, stateReader, irQuery.returnType)
+      : ({ kind: 'unit' } as const);
   const retChk = checkValueMatchesType(retVal, irQuery.returnType, ownerArea, program, stateReader, undefined, evalRef);
   if (!retChk.ok) throw new EvalAbortError(`return of "${irQuery.name}": ${retChk.message}`);
   return { status: 'ok', value: retVal };

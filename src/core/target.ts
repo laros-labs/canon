@@ -135,10 +135,7 @@ export function isKnownTargetAlias(raw: string): boolean {
 }
 
 /** Returns `true` when a `binds ...` clause's optional `for <target>` applies to `activeTarget`. */
-export function clauseMatchesTarget(
-  clauseTarget: string | undefined,
-  activeTarget: string,
-): boolean {
+export function clauseMatchesTarget(clauseTarget: string | undefined, activeTarget: string): boolean {
   const canonActive = canonicalTargetId(activeTarget);
   const canonClause = clauseTarget === undefined ? undefined : canonicalTargetId(clauseTarget);
   if (
@@ -152,10 +149,7 @@ export function clauseMatchesTarget(
 }
 
 /** Resolves ordered deduplicated workspace targets from `--target` overrides or `canon.toml`. */
-export function resolveWorkspaceTargets(
-  config: CanonConfig,
-  overrideTargets?: readonly string[],
-): readonly string[] {
+export function resolveWorkspaceTargets(config: CanonConfig, overrideTargets?: readonly string[]): readonly string[] {
   const raw =
     overrideTargets !== undefined && overrideTargets.length > 0
       ? overrideTargets
@@ -177,8 +171,7 @@ export class TargetRegistry {
   private readonly inner = new AliasRegistry<CanonTargetPlugin>({
     kindLabel: 'Target',
     duplicateNoun: 'plugin',
-    invalidMessage:
-      'Invalid CanonTargetPlugin: expected non-empty string "id" and at least one capability.',
+    invalidMessage: 'Invalid CanonTargetPlugin: expected non-empty string "id" and at least one capability.',
     isValid: isCanonTargetPlugin,
   });
 

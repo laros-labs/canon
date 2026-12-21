@@ -19,10 +19,7 @@ function isHoleError(err: unknown): boolean {
 }
 
 function findLawSpan(ctx: AreaRunnerContext, lawName: string) {
-  return (
-    ctx.area.spec.decls.find((d) => d.kind === 'LawDecl' && d.name.name === lawName)?.span ??
-    ctx.area.header.span
-  );
+  return ctx.area.spec.decls.find(d => d.kind === 'LawDecl' && d.name.name === lawName)?.span ?? ctx.area.header.span;
 }
 
 /**
@@ -42,7 +39,7 @@ export function runUnboundReachableOracleLaws(params: {
   const { ctx, hits, cov, numRuns, seed, diagnostics, crashes, addTestRun } = params;
   const { area, program, config, oracle } = ctx;
   const irArea = getOrLowerArea(area, program);
-  const reachableLaws = irArea.laws.filter((l) => l.mode === 'reachable' && l.adapters.length === 0);
+  const reachableLaws = irArea.laws.filter(l => l.mode === 'reachable' && l.adapters.length === 0);
   if (reachableLaws.length === 0) return;
 
   const effSeed = seed ?? resolveEffectiveSeed(ctx.cliSeed, undefined, config.verification.fc_seed);
@@ -117,7 +114,10 @@ export function runUnboundReachableOracleLaws(params: {
           const sCands = safeSample(oracle.arbActionCall(cur) as fc.Arbitrary<ActionCallLike>, 12, (effSeed + wIdx * 131 + st) | 0);
           for (const rawCall of sCands) {
             const mapped = resolveActionCallForState(rawCall, cur, area, program, oracle.canonEq);
-            if (oracle.canRunAction(cur, mapped)) { enabledByAction.push(mapped); break; }
+            if (oracle.canRunAction(cur, mapped)) {
+              enabledByAction.push(mapped);
+              break;
+            }
           }
         }
       } catch {
@@ -126,7 +126,10 @@ export function runUnboundReachableOracleLaws(params: {
           const sCands = safeSample(oracle.arbActionCall(tpl) as fc.Arbitrary<ActionCallLike>, 12, (effSeed + wIdx * 131 + st) | 0);
           for (const rawCall of sCands) {
             const mapped = resolveActionCallForState(rawCall, cur, area, program, oracle.canonEq);
-            if (oracle.canRunAction(cur, mapped)) { enabledByAction.push(mapped); break; }
+            if (oracle.canRunAction(cur, mapped)) {
+              enabledByAction.push(mapped);
+              break;
+            }
           }
         } catch {
           // No callable actions in cur
@@ -141,7 +144,10 @@ export function runUnboundReachableOracleLaws(params: {
         trace.push(stepLabel);
         const nextMem = oracle.advanceLawMemory(mem, stepRes.nextState);
         try {
-          const stepFail = oracle.checkStepLaws(cur, effCall, stepRes.nextState, stepRes.outcome, nextMem, { hits, ...(cov !== undefined ? { cov } : {}) });
+          const stepFail = oracle.checkStepLaws(cur, effCall, stepRes.nextState, stepRes.outcome, nextMem, {
+            hits,
+            ...(cov !== undefined ? { cov } : {}),
+          });
           if (stepFail !== null) {
             const failSpan = findLawSpan(ctx, stepFail.law);
             diagnostics.push(

@@ -1,23 +1,12 @@
 import type { Expr } from '../ast.ts';
-import {
-  lookupCallable,
-  lookupType,
-  resolveConstructor,
-  type AreaEnv,
-  type CallableEntry,
-  type ProgramEnv,
-} from '../env.ts';
+import { lookupCallable, lookupType, resolveConstructor, type AreaEnv, type CallableEntry, type ProgramEnv } from '../env.ts';
 import { getOrLowerArea } from '../ir/lower.ts';
 import type { IrArea, IrExpr, IrOutcome, IrRule } from '../ir/types.ts';
 import { BUILTIN_FUNCTION_NAMES, unwrapType, type SemType } from '../types.ts';
 import { evalIrBuiltin } from './builtins.ts';
 import { evalClosureExpr, evalMapOfIrExpr, evalQuantifiedIrExpr } from './builtins-v06.ts';
 import { evalV08BuiltinIrExpr } from './builtins-v08.ts';
-import {
-  canonValueToSemTypeHint,
-  isIrPotentiallyAmbiguous,
-  resolveUnresolvedConstructor,
-} from './hints.ts';
+import { canonValueToSemTypeHint, isIrPotentiallyAmbiguous, resolveUnresolvedConstructor } from './hints.ts';
 import { evalIrBinary } from './ir-binary.ts';
 import { resolveIrExprForPureEval } from './ir-cache.ts';
 import { evalIrQueryExprCall } from './ir-query.ts';
@@ -42,11 +31,16 @@ export function evalIrExpr(
     evalIrExpr(e, nextEnv, irArea, area, program, selfVal, depth, stateReader, hint);
 
   switch (expr.kind) {
-    case 'unit': return { kind: 'unit' };
-    case 'bool': return { kind: 'bool', value: expr.value };
-    case 'int': return { kind: 'int', value: expr.value };
-    case 'string': return { kind: 'string', value: expr.value };
-    case 'none': return { kind: 'option', value: null };
+    case 'unit':
+      return { kind: 'unit' };
+    case 'bool':
+      return { kind: 'bool', value: expr.value };
+    case 'int':
+      return { kind: 'int', value: expr.value };
+    case 'string':
+      return { kind: 'string', value: expr.value };
+    case 'none':
+      return { kind: 'option', value: null };
     case 'local': {
       const bound = env.get(expr.name);
       if (bound === undefined) throw new EvalAbortError(`Unbound local variable "${expr.name}".`);
@@ -60,8 +54,10 @@ export function evalIrExpr(
       return stateReader.readStateField(expr.field, expr.area);
     case 'unchanged_all':
       throw new EvalAbortError('Impure or temporal construct in pure evaluator.');
-    case 'paren': return ev(expr.inner, env, expectedHint);
-    case 'labeled': return ev(expr.expr, env, expectedHint);
+    case 'paren':
+      return ev(expr.inner, env, expectedHint);
+    case 'labeled':
+      return ev(expr.expr, env, expectedHint);
     case 'field': {
       const target = ev(expr.target);
       if (target.kind === 'handle') {
@@ -69,7 +65,7 @@ export function evalIrExpr(
         return stateReader.readEntityField(target, expr.field, expr.targetArea);
       }
       if (target.kind !== 'record') throw new EvalAbortError(`Field access on non-record value ${target.kind}.`);
-      const f = target.fields.find((entry) => entry.name === expr.field);
+      const f = target.fields.find(entry => entry.name === expr.field);
       if (f === undefined) throw new EvalAbortError(`Missing field "${expr.field}".`);
       return f.value;
     }
@@ -91,15 +87,18 @@ export function evalIrExpr(
       return {
         kind: 'record',
         ...(expr.typeName !== undefined ? { typeName: expr.typeName } : {}),
-        fields: expr.fields.map((f) => ({ name: f.name, value: valByField.get(f.name)! })),
+        fields: expr.fields.map(f => ({ name: f.name, value: valByField.get(f.name)! })),
       };
     }
     case 'record_update': {
       const target = ev(expr.target);
       if (target.kind !== 'record') throw new EvalAbortError(`"with" update on non-record value ${target.kind}.`);
-      const targetSem = target.typeName !== undefined
-        ? unwrapType(lookupType(area, target.typeName)?.semType ?? { kind: 'error' })
-        : expectedHint !== undefined ? unwrapType(expectedHint) : undefined;
+      const targetSem =
+        target.typeName !== undefined
+          ? unwrapType(lookupType(area, target.typeName)?.semType ?? { kind: 'error' })
+          : expectedHint !== undefined
+            ? unwrapType(expectedHint)
+            : undefined;
       const recSem = targetSem?.kind === 'record' ? targetSem : undefined;
       const updates = new Map<string, CanonValue>();
       for (const f of expr.fields) {
@@ -108,7 +107,7 @@ export function evalIrExpr(
       return {
         kind: 'record',
         ...(target.typeName !== undefined ? { typeName: target.typeName } : {}),
-        fields: target.fields.map((f) => ({ name: f.name, value: updates.get(f.name) ?? f.value })),
+        fields: target.fields.map(f => ({ name: f.name, value: updates.get(f.name) ?? f.value })),
       };
     }
     case 'set_lit':
@@ -116,8 +115,11 @@ export function evalIrExpr(
       const k = expr.kind === 'set_lit' ? 'set' : 'list';
       const hintU = expectedHint !== undefined ? unwrapType(expectedHint) : undefined;
       let elemHint: SemType | undefined =
-        expr.elemType.kind !== 'error' && expr.elemType.kind !== 'never' ? expr.elemType
-          : hintU?.kind === k && hintU.elem.kind !== 'error' && hintU.elem.kind !== 'never' ? hintU.elem : undefined;
+        expr.elemType.kind !== 'error' && expr.elemType.kind !== 'never'
+          ? expr.elemType
+          : hintU?.kind === k && hintU.elem.kind !== 'error' && hintU.elem.kind !== 'never'
+            ? hintU.elem
+            : undefined;
       if (elemHint === undefined) {
         for (const el of expr.elements) {
           if (!isIrPotentiallyAmbiguous(el)) {
@@ -126,7 +128,7 @@ export function evalIrExpr(
           }
         }
       }
-      const vals = expr.elements.map((el) => ev(el, env, elemHint));
+      const vals = expr.elements.map(el => ev(el, env, elemHint));
       return k === 'set' ? makeCanonSet(vals) : { kind: 'list', elements: vals };
     }
     case 'map_of':
@@ -139,7 +141,7 @@ export function evalIrExpr(
       return el;
     }
     case 'tuple_lit':
-      return { kind: 'tuple', elements: expr.elements.map((el) => ev(el)) };
+      return { kind: 'tuple', elements: expr.elements.map(el => ev(el)) };
     case 'set_comp': {
       const src = ev(expr.iter);
       if (src.kind !== 'list' && src.kind !== 'set') throw new EvalAbortError(`Set comprehension source is not List/Set (${src.kind}).`);
@@ -232,8 +234,10 @@ export function evalIrExpr(
     case 'ctor_ref': {
       const u = unwrapType(expr.type);
       const ownerArea = u.kind === 'enum' || u.kind === 'lattice' ? u.area : irArea.areaName;
-      if (expr.ctorKind === 'enum') return { kind: 'enum', area: ownerArea, name: expr.typeName, member: expr.memberOrVariant, ordinal: expr.ordinal };
-      if (expr.ctorKind === 'lattice') return { kind: 'lattice', area: ownerArea, name: expr.typeName, member: expr.memberOrVariant, ordinal: expr.ordinal };
+      if (expr.ctorKind === 'enum')
+        return { kind: 'enum', area: ownerArea, name: expr.typeName, member: expr.memberOrVariant, ordinal: expr.ordinal };
+      if (expr.ctorKind === 'lattice')
+        return { kind: 'lattice', area: ownerArea, name: expr.typeName, member: expr.memberOrVariant, ordinal: expr.ordinal };
       return { kind: 'union', typeName: expr.typeName, variant: expr.memberOrVariant, ordinal: expr.ordinal, args: [] };
     }
     case 'type_ref':
@@ -257,15 +261,17 @@ function evalIrCall(
   stateReader: StateReaderHooks | undefined,
   expectedHint: SemType | undefined,
 ): CanonValue {
-  const ev = (e: IrExpr, hint?: SemType): CanonValue =>
-    evalIrExpr(e, env, irArea, area, program, selfVal, depth, stateReader, hint);
+  const ev = (e: IrExpr, hint?: SemType): CanonValue => evalIrExpr(e, env, irArea, area, program, selfVal, depth, stateReader, hint);
   const t = expr.target;
   if (t.kind === 'builtin') {
     return evalIrBuiltin(t.name, expr.args, env, irArea, area, program, selfVal, depth, expectedHint, stateReader, evalIrExpr);
   }
   if (t.kind === 'union_variant') {
     return {
-      kind: 'union', typeName: t.typeName ?? '', variant: t.name, ordinal: t.ordinal ?? 0,
+      kind: 'union',
+      typeName: t.typeName ?? '',
+      variant: t.name,
+      ordinal: t.ordinal ?? 0,
       args: expr.args.map((a, i) => ev(a, t.paramTypes[i])),
     };
   }
@@ -276,10 +282,26 @@ function evalIrCall(
     if (targetRule === undefined || (targetRule.purity !== 'pure' && stateReader === undefined)) {
       throw new EvalAbortError(`Callable "${t.name}" is not a pure Canon rule/grid.`);
     }
-    return evalIrRule(targetRule, expr.args.map((a, i) => ev(a, t.paramTypes[i])), ownerIrArea, ownerArea, program, depth + 1, stateReader);
+    return evalIrRule(
+      targetRule,
+      expr.args.map((a, i) => ev(a, t.paramTypes[i])),
+      ownerIrArea,
+      ownerArea,
+      program,
+      depth + 1,
+      stateReader,
+    );
   }
   if (t.kind === 'query') {
-    return evalIrQueryExprCall(t, expr.args.map((a, i) => ev(a, t.paramTypes[i])), area, program, depth, stateReader, evalIrExpr);
+    return evalIrQueryExprCall(
+      t,
+      expr.args.map((a, i) => ev(a, t.paramTypes[i])),
+      area,
+      program,
+      depth,
+      stateReader,
+      evalIrExpr,
+    );
   }
   if (t.kind === 'binds_fn') {
     if (stateReader?.callExternalFn !== undefined) {
@@ -290,7 +312,11 @@ function evalIrCall(
   }
   if (t.name !== '<expr>') {
     const segs = t.name.split('::');
-    const qname = { kind: 'qname' as const, segments: segs.map((name) => ({ kind: 'ident' as const, name, span: expr.span })), span: expr.span };
+    const qname = {
+      kind: 'qname' as const,
+      segments: segs.map(name => ({ kind: 'ident' as const, name, span: expr.span })),
+      span: expr.span,
+    };
     const cl: CallableEntry | undefined = lookupCallable(area, program, qname).entry;
     if (cl !== undefined) throw new EvalAbortError(`Callable "${cl.name}" is not a pure Canon rule/grid.`);
     const ctor = resolveConstructor(area, program, qname, expectedHint);
@@ -298,7 +324,13 @@ function evalIrCall(
       const c = ctor.entry;
       const variants = c.unionType.kind === 'union' ? [...c.unionType.variants.keys()] : [];
       const ord = variants.indexOf(c.name);
-      return { kind: 'union', typeName: c.unionName, variant: c.name, ordinal: ord >= 0 ? ord : 0, args: expr.args.map((a, i) => ev(a, c.argTypes[i])) };
+      return {
+        kind: 'union',
+        typeName: c.unionName,
+        variant: c.name,
+        ordinal: ord >= 0 ? ord : 0,
+        args: expr.args.map((a, i) => ev(a, c.argTypes[i])),
+      };
     }
     if (segs.length === 1 && BUILTIN_FUNCTION_NAMES.has(segs[0]!)) {
       return evalIrBuiltin(segs[0]!, expr.args, env, irArea, area, program, selfVal, depth, expectedHint, stateReader, evalIrExpr);
@@ -351,7 +383,10 @@ export function evalIrRule(
       let nextEnv: Map<string, CanonValue> | undefined;
       for (let i = 0; i < branch.patterns.length; i++) {
         const bindings = matchIrPattern(branch.patterns[i]!, argVals[i]!);
-        if (bindings === null) { matched = false; break; }
+        if (bindings === null) {
+          matched = false;
+          break;
+        }
         if (bindings.size > 0) {
           nextEnv ??= new Map(callEnv);
           for (const [k, v] of bindings) nextEnv.set(k, v);

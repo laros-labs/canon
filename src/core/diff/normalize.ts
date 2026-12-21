@@ -23,7 +23,7 @@ export function extractDecisionsFromDecl(decl: Decl): readonly string[] {
       }
     }
   }
-  return [...new Set(raw.filter((s) => s.length > 0))];
+  return [...new Set(raw.filter(s => s.length > 0))];
 }
 
 export function declKeyAndMeta(decl: Decl): { readonly kind: string; readonly name: string } {
@@ -87,13 +87,8 @@ export function indexAreaDecls(area: AreaEnv): Map<string, IndexedDecl> {
     });
   }
   if (stateDecls.length > 0) {
-    const mergedFields = stateDecls
-      .flatMap((sd) => sd.fields)
-      .sort((a, b) => compareCodePoints(a.name.name, b.name.name));
-    const syntheticState: Extract<Decl, { kind: 'StateDecl' }> = {
-      ...stateDecls[0]!,
-      fields: mergedFields,
-    };
+    const mergedFields = stateDecls.flatMap(sd => sd.fields).sort((a, b) => compareCodePoints(a.name.name, b.name.name));
+    const syntheticState: Extract<Decl, { kind: 'StateDecl' }> = { ...stateDecls[0]!, fields: mergedFields };
     out.set('state::state', {
       key: 'state::state',
       kind: 'state',
@@ -112,10 +107,10 @@ export function findCrossAreaIdenticalMoves(
   baseProgram: ProgramEnv,
   headProgram: ProgramEnv,
 ): { readonly keys: ReadonlySet<string>; readonly areas: ReadonlySet<string> } {
-  const removed = diff.changed_symbols.filter((s) => s.change === 'removed' && s.kind !== 'area_header');
-  const added = diff.changed_symbols.filter((s) => s.change === 'added' && s.kind !== 'area_header');
+  const removed = diff.changed_symbols.filter(s => s.change === 'removed' && s.kind !== 'area_header');
+  const added = diff.changed_symbols.filter(s => s.change === 'added' && s.kind !== 'area_header');
   const findFmt = (prog: ProgramEnv, areaName: string, kind: string, name: string): string | null => {
-    const decl = prog.areas.get(areaName)?.spec.decls.find((d) => {
+    const decl = prog.areas.get(areaName)?.spec.decls.find(d => {
       const m = declKeyAndMeta(d);
       return m.kind === kind && m.name === name;
     });
@@ -127,9 +122,13 @@ export function findCrossAreaIdenticalMoves(
   for (const rm of removed) {
     const rmFmt = findFmt(baseProgram, rm.area, rm.kind, rm.name);
     if (rmFmt === null) continue;
-    const addIdx = added.findIndex((ad, i) =>
-      !usedAdds.has(i) && ad.kind === rm.kind && ad.name === rm.name && ad.area !== rm.area &&
-      findFmt(headProgram, ad.area, ad.kind, ad.name) === rmFmt,
+    const addIdx = added.findIndex(
+      (ad, i) =>
+        !usedAdds.has(i) &&
+        ad.kind === rm.kind &&
+        ad.name === rm.name &&
+        ad.area !== rm.area &&
+        findFmt(headProgram, ad.area, ad.kind, ad.name) === rmFmt,
     );
     if (addIdx >= 0) {
       usedAdds.add(addIdx);
@@ -147,13 +146,9 @@ export function normalizeAreaHeader(area: AreaEnv | undefined): string | undefin
   if (area === undefined || (area.header.clauses.length === 0 && area.spec.uses.length === 0)) {
     return undefined;
   }
-  const imports = [
-    ...new Set(
-      area.spec.uses.flatMap((use) =>
-        use.symbols.map((symbol) => `use ${use.area.name}::${symbol.name}`),
-      ),
-    ),
-  ].sort(compareCodePoints);
+  const imports = [...new Set(area.spec.uses.flatMap(use => use.symbols.map(symbol => `use ${use.area.name}::${symbol.name}`)))].sort(
+    compareCodePoints,
+  );
   return [formatAreaHeaderWithoutComments(area.header), ...imports].join('\n');
 }
 

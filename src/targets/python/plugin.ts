@@ -1,11 +1,6 @@
 import type { CanonConfig } from '../../core/config.ts';
 import { TargetRegistry, type CanonTargetPlugin } from '../../core/target.ts';
-import {
-  analyzePythonBoundaries,
-  analyzePythonCodeSurface,
-  analyzePythonHygiene,
-  analyzePythonReuse,
-} from './analyzer.ts';
+import { analyzePythonBoundaries, analyzePythonCodeSurface, analyzePythonHygiene, analyzePythonReuse } from './analyzer.ts';
 import { pythonOracleEmitter } from './emitter.ts';
 import { resolvePythonTargetConfig, type PythonTargetConfig } from './py-exec.ts';
 

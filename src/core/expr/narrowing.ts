@@ -1,15 +1,11 @@
 import type { Expr } from '../ast.ts';
 import { resolveConstructor } from '../env.ts';
 import { unwrapType, type SemType } from '../types.ts';
-import {
-  cloneContext,
-  type CheckContext,
-  type NarrowingMap,
-} from './context.ts';
+import { cloneContext, type CheckContext, type NarrowingMap } from './context.ts';
 import { pathKeyForExpr, tryResolveSubsetOrEnumRef } from './helpers.ts';
 
 function isNoneLiteralRef(e: Expr): boolean {
-  return (e.kind === 'none') || (e.kind === 'ref' && e.name.segments.length === 1 && e.name.segments[0]!.name === 'none');
+  return e.kind === 'none' || (e.kind === 'ref' && e.name.segments.length === 1 && e.name.segments[0]!.name === 'none');
 }
 
 /** Extracts simple local variable names asserted `x != none` (or `none != x`) under conjunctions in `cond`. */
@@ -23,8 +19,15 @@ export function extractNonNoneVarNames(cond: Expr): readonly string[] {
     }
   };
   const walk = (e: Expr): void => {
-    if (e.kind === 'paren') { walk(e.inner); return; }
-    if (e.kind === 'binary' && e.op === 'and') { walk(e.left); walk(e.right); return; }
+    if (e.kind === 'paren') {
+      walk(e.inner);
+      return;
+    }
+    if (e.kind === 'binary' && e.op === 'and') {
+      walk(e.left);
+      walk(e.right);
+      return;
+    }
     if (e.kind === 'binary' && e.op === '!=') {
       if (e.left.kind === 'ref' && e.left.name.segments.length === 1 && isNoneLiteralRef(e.right)) {
         add(e.left.name.segments[0]!.name);
@@ -59,10 +62,7 @@ function findPartitionComplement(
   return null;
 }
 
-export function narrowCondition(
-  cond: Expr,
-  ctx: CheckContext,
-): { readonly thenCtx: CheckContext; readonly elseCtx: CheckContext } {
+export function narrowCondition(cond: Expr, ctx: CheckContext): { readonly thenCtx: CheckContext; readonly elseCtx: CheckContext } {
   const thenFacts = new Map(ctx.narrowedPaths);
   const elseFacts = new Map(ctx.narrowedPaths);
 
@@ -132,27 +132,16 @@ export function narrowCondition(
   };
 
   collect(cond, thenFacts, elseFacts);
-  return {
-    thenCtx: cloneContext(ctx, { narrowedPaths: thenFacts }),
-    elseCtx: cloneContext(ctx, { narrowedPaths: elseFacts }),
-  };
+  return { thenCtx: cloneContext(ctx, { narrowedPaths: thenFacts }), elseCtx: cloneContext(ctx, { narrowedPaths: elseFacts }) };
 }
 
 function synthTypeOfPathNoDiag(expr: Expr, ctx: CheckContext): SemType | null {
   if (expr.kind === 'ref' && expr.name.segments.length === 1) {
-    return (
-      ctx.narrowedPaths.get(`v:${expr.name.segments[0]!.name}`) ??
-      ctx.locals.get(expr.name.segments[0]!.name) ??
-      null
-    );
+    return ctx.narrowedPaths.get(`v:${expr.name.segments[0]!.name}`) ?? ctx.locals.get(expr.name.segments[0]!.name) ?? null;
   }
   if (expr.kind === 'state_field') {
     const pk = pathKeyForExpr(expr);
-    return (
-      (pk !== null ? ctx.narrowedPaths.get(pk) : undefined) ??
-      ctx.area.stateFields.get(expr.field.name)?.type ??
-      null
-    );
+    return (pk !== null ? ctx.narrowedPaths.get(pk) : undefined) ?? ctx.area.stateFields.get(expr.field.name)?.type ?? null;
   }
   if (expr.kind === 'field') {
     const pk = pathKeyForExpr(expr);
@@ -166,13 +155,10 @@ function synthTypeOfPathNoDiag(expr: Expr, ctx: CheckContext): SemType | null {
   return null;
 }
 
-function subtractSubsetMembers(
-  cur: SemType,
-  removed: Extract<SemType, { kind: 'subset' }>,
-): SemType | null {
+function subtractSubsetMembers(cur: SemType, removed: Extract<SemType, { kind: 'subset' }>): SemType | null {
   const removedSet = new Set(removed.members);
   if (cur.kind === 'enum' && cur.area === removed.parentEnum.area && cur.name === removed.parentEnum.name) {
-    const left = cur.members.filter((m) => !removedSet.has(m));
+    const left = cur.members.filter(m => !removedSet.has(m));
     if (left.length === 0) return null;
     return {
       kind: 'subset',
@@ -184,12 +170,8 @@ function subtractSubsetMembers(
       isInline: true,
     };
   }
-  if (
-    cur.kind === 'subset' &&
-    cur.parentEnum.area === removed.parentEnum.area &&
-    cur.parentEnum.name === removed.parentEnum.name
-  ) {
-    const left = cur.members.filter((m) => !removedSet.has(m));
+  if (cur.kind === 'subset' && cur.parentEnum.area === removed.parentEnum.area && cur.parentEnum.name === removed.parentEnum.name) {
+    const left = cur.members.filter(m => !removedSet.has(m));
     if (left.length === 0) return null;
     return {
       kind: 'subset',

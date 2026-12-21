@@ -7,9 +7,7 @@ const SHELL_INTERPRETERS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh']);
 export const MAX_SHELL_UNWRAP_DEPTH = 6;
 
 const ENV_VALUE_FLAGS = new Set(['-u', '-C', '--unset', '--chdir']);
-const SUDO_VALUE_FLAGS = new Set([
-  '-u', '-g', '-C', '-D', '-h', '-p', '-r', '-t', '-U', '--user', '--group', '--chdir',
-]);
+const SUDO_VALUE_FLAGS = new Set(['-u', '-g', '-C', '-D', '-h', '-p', '-r', '-t', '-U', '--user', '--group', '--chdir']);
 
 export interface UnwrappedShellSegment {
   readonly cmd: string | undefined;
@@ -164,10 +162,7 @@ export function stripRedirectionsAndCheck(
       out += ch;
       continue;
     }
-    const isFdRedir =
-      (i === 0 || /[\s|;&<>()]/.test(seg[i - 1]!)) &&
-      (ch === '&' || /\d/.test(ch)) &&
-      seg[i + 1] === '>';
+    const isFdRedir = (i === 0 || /[\s|;&<>()]/.test(seg[i - 1]!)) && (ch === '&' || /\d/.test(ch)) && seg[i + 1] === '>';
     if (st.quote === null && (ch === '>' || isFdRedir)) {
       let j = i;
       if (isFdRedir) j++;
@@ -196,9 +191,7 @@ function countChar(s: string, target: string): number {
 
 function isBypassEnvAssignment(tok: string): boolean {
   return (
-    /^HUSKY=0$/.test(tok) ||
-    /^GIT_CONFIG_PARAMETERS=.*core\.hookspath/i.test(tok) ||
-    /^GIT_CONFIG_KEY_\d+=core\.hookspath$/i.test(tok)
+    /^HUSKY=0$/.test(tok) || /^GIT_CONFIG_PARAMETERS=.*core\.hookspath/i.test(tok) || /^GIT_CONFIG_KEY_\d+=core\.hookspath$/i.test(tok)
   );
 }
 

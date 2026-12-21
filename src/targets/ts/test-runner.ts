@@ -1,14 +1,29 @@
 import { dirname } from 'node:path';
 import * as fc from 'fast-check';
 import { AdapterDiagnosticError, HandleTable } from '../../core/adapter.ts';
-import { buildFullPoolTemplateState, executeVerifiedAdapterStep, findMultiCreateAction, resolveActionCallForState, resolveQueryCallForState, type ActionCallLike, type OracleStateLike, type QueryCallLike } from '../../core/adapter-step.ts';
+import {
+  buildFullPoolTemplateState,
+  executeVerifiedAdapterStep,
+  findMultiCreateAction,
+  resolveActionCallForState,
+  resolveQueryCallForState,
+  type ActionCallLike,
+  type OracleStateLike,
+  type QueryCallLike,
+} from '../../core/adapter-step.ts';
 import { resolveEffectiveFcRuns } from '../../core/config.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
 import { fileForSpan } from '../../core/env.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
 import type { LawCoverageObservation } from '../../core/law-coverage.ts';
 import type { CanonicalTrace, CanonicalTraceStep } from '../../core/runtime/witness-replay.ts';
-import { buildFailureCanonicalTrace, formatWitnessReplayHint, makeActionTraceStep, makeQueryTraceStep, serializeOracleValueForTrace } from '../../core/runtime/witness-trace.ts';
+import {
+  buildFailureCanonicalTrace,
+  formatWitnessReplayHint,
+  makeActionTraceStep,
+  makeQueryTraceStep,
+  serializeOracleValueForTrace,
+} from '../../core/runtime/witness-trace.ts';
 import { compareCodePoints } from '../../core/tokens.ts';
 import type { AreaRunnerContext, LoadedBoundAdapter, SuiteRunSummary } from './runner-types.ts';
 import { buildAdaptiveCandidateBatchArb, collectAreaExampleSeeds, pickFirstEnabledCall } from './example-seeds.ts';
@@ -35,10 +50,7 @@ interface RealState {
  * with optimistic `StepHandles.created`/`chose` verification, interleaved `query` probes,
  * trace shrinking on `E506`/`E509`, and `W406` vacuity detection.
  */
-export async function runAdapterModelTests(
-  ctx: AreaRunnerContext,
-  bound: LoadedBoundAdapter,
-): Promise<SuiteRunSummary> {
+export async function runAdapterModelTests(ctx: AreaRunnerContext, bound: LoadedBoundAdapter): Promise<SuiteRunSummary> {
   const { area, program, config, oracle, cliRuns } = ctx;
   const { adapter, specName } = bound;
   const diags: Diagnostic[] = [];
@@ -59,7 +71,12 @@ export async function runAdapterModelTests(
   }
 
   const adapterCfg = config.verification.adapters[adapter.name] ?? config.verification.adapters[specName];
-  const numRuns = resolveEffectiveFcRuns({ cliRuns, verification: config.verification, areaName: area.areaName, adapterNames: [adapter.name, specName] });
+  const numRuns = resolveEffectiveFcRuns({
+    cliRuns,
+    verification: config.verification,
+    areaName: area.areaName,
+    adapterNames: [adapter.name, specName],
+  });
   const seed = resolveEffectiveSeed(ctx.cliSeed, adapterCfg?.fc_seed, config.verification.fc_seed);
   const maxSteps = adapterCfg?.fc_max_steps ?? config.verification.fc_max_steps;
   const allowEnv = adapter.supportsEnvActions === true;
@@ -73,12 +90,11 @@ export async function runAdapterModelTests(
   const hits: Record<string, number> = {};
   const cov: Record<string, LawCoverageObservation> = {};
   const irArea = getOrLowerArea(area, program);
-  const hasRunnableActions = irArea.actions.some(
-    (a) => allowEnv || !(oracle.ACTION_META[a.name]?.isEnv ?? false),
-  );
+  const hasRunnableActions = irArea.actions.some(a => allowEnv || !(oracle.ACTION_META[a.name]?.isEnv ?? false));
 
   const worldArb = oracle.arbValidWorld() as fc.Arbitrary<OracleStateLike>;
-  const hasLiveQueries = irArea.queries.length > 0 && typeof adapter.query === 'function' && oracle.arbQueryCall !== undefined && oracle.runQuery !== undefined;
+  const hasLiveQueries =
+    irArea.queries.length > 0 && typeof adapter.query === 'function' && oracle.arbQueryCall !== undefined && oracle.runQuery !== undefined;
   let lastDiagnostic: AdapterDiagnosticError | null = null;
   let lastFailureTrace: CanonicalTrace | null = null;
   let lastCrash: string | null = null;
@@ -113,7 +129,7 @@ export async function runAdapterModelTests(
   try {
     if (!hasRunnableActions) {
       const readOnlyArb: fc.Arbitrary<readonly [OracleStateLike, readonly QueryCallLike[]]> = hasLiveQueries
-        ? worldArb.chain((w) => {
+        ? worldArb.chain(w => {
             try {
               const qArb = oracle.arbQueryCall!(buildFullPoolTemplateState(w, maxSteps)) as fc.Arbitrary<QueryCallLike>;
               return fc.tuple(fc.constant(w), fc.array(qArb, { minLength: 1, maxLength: Math.max(1, Math.min(maxSteps, 6)) }));
@@ -121,7 +137,7 @@ export async function runAdapterModelTests(
               return fc.tuple(fc.constant(w), fc.constant([] as readonly QueryCallLike[]));
             }
           })
-        : worldArb.map((w) => [w, [] as readonly QueryCallLike[]] as const);
+        : worldArb.map(w => [w, [] as readonly QueryCallLike[]] as const);
       await fc.assert(
         fc.asyncProperty(readOnlyArb, async ([world, qCalls]) => {
           testsRun++;
@@ -145,7 +161,9 @@ export async function runAdapterModelTests(
               );
             }
             for (const qCand of qCalls) {
-              await runLiveQueryProbe(driver, world, handles, qCand, 'Read-only query probe', (s) => { pendingQueryStep = s; });
+              await runLiveQueryProbe(driver, world, handles, qCand, 'Read-only query probe', s => {
+                pendingQueryStep = s;
+              });
             }
             progress.onRunOk(runIdx);
           } catch (err) {
@@ -168,8 +186,8 @@ export async function runAdapterModelTests(
       );
     } else {
       const runnableActions = irArea.actions
-        .map((a) => a.name)
-        .filter((name) => allowEnv || !(oracle.ACTION_META[name]?.isEnv ?? false))
+        .map(a => a.name)
+        .filter(name => allowEnv || !(oracle.ACTION_META[name]?.isEnv ?? false))
         .sort(compareCodePoints);
       const { prefixes: examplePrefixes } = collectAreaExampleSeeds(area, program, oracle, allowEnv);
       const executeSingleStep = async (m: ModelState, r: RealState, effCall: ActionCallLike): Promise<void> => {
@@ -207,20 +225,17 @@ export async function runAdapterModelTests(
         m.trace.push(stepText);
       };
 
-      const scenarioArb = worldArb.chain((world) => {
+      const scenarioArb = worldArb.chain(world => {
         const template = buildFullPoolTemplateState(world, maxSteps);
         let fallbackActionArb: fc.Arbitrary<ActionCallLike> | null = null;
         try {
           const rawAct = oracle.arbActionCall(template) as fc.Arbitrary<ActionCallLike>;
-          fallbackActionArb = allowEnv
-            ? rawAct
-            : rawAct.filter((c) => !(oracle.ACTION_META[c.action]?.isEnv ?? false));
+          fallbackActionArb = allowEnv ? rawAct : rawAct.filter(c => !(oracle.ACTION_META[c.action]?.isEnv ?? false));
         } catch {
           fallbackActionArb = null;
         }
-        const batchArb = fallbackActionArb !== null
-          ? buildAdaptiveCandidateBatchArb(oracle, template, runnableActions, fallbackActionArb)
-          : null;
+        const batchArb =
+          fallbackActionArb !== null ? buildAdaptiveCandidateBatchArb(oracle, template, runnableActions, fallbackActionArb) : null;
         if (batchArb === null) {
           return fc.tuple(
             fc.constant(world),
@@ -237,9 +252,8 @@ export async function runAdapterModelTests(
             rawQueryArb = null;
           }
         }
-        const queryOptArb: fc.Arbitrary<QueryCallLike | undefined> = rawQueryArb !== null
-          ? fc.option(rawQueryArb, { nil: undefined })
-          : fc.constant(undefined);
+        const queryOptArb: fc.Arbitrary<QueryCallLike | undefined> =
+          rawQueryArb !== null ? fc.option(rawQueryArb, { nil: undefined }) : fc.constant(undefined);
 
         const stepCmdGen: fc.Arbitrary<fc.AsyncCommand<ModelState, RealState>> = fc
           .record({ batch: batchArb, probeQuery: queryOptArb })
@@ -259,7 +273,9 @@ export async function runAdapterModelTests(
                 m.stepsExecuted++;
                 await executeSingleStep(m, r, effCall);
                 if (probeQuery !== undefined) {
-                  await runLiveQueryProbe(r.driver, m.state, m.handles, probeQuery, `Trace: ${m.trace.join(' -> ')}`, (s) => { m.pendingStep = s; });
+                  await runLiveQueryProbe(r.driver, m.state, m.handles, probeQuery, `Trace: ${m.trace.join(' -> ')}`, s => {
+                    m.pendingStep = s;
+                  });
                 }
               },
               toString: () => chosenLabel,
@@ -268,25 +284,24 @@ export async function runAdapterModelTests(
 
         const cmdArbs: fc.Arbitrary<fc.AsyncCommand<ModelState, RealState>>[] = [stepCmdGen];
         if (rawQueryArb !== null) {
-          const queryCmdGen: fc.Arbitrary<fc.AsyncCommand<ModelState, RealState>> = rawQueryArb.map((qCand) => ({
+          const queryCmdGen: fc.Arbitrary<fc.AsyncCommand<ModelState, RealState>> = rawQueryArb.map(qCand => ({
             check: (m: Readonly<ModelState>): boolean => m.queriesExecuted < Math.max(2, maxSteps),
             run: async (m: ModelState, r: RealState): Promise<void> => {
               m.queriesExecuted++;
-              await runLiveQueryProbe(r.driver, m.state, m.handles, qCand, `Trace: ${m.trace.join(' -> ') || '(init)'}`, (s) => { m.pendingStep = s; });
+              await runLiveQueryProbe(r.driver, m.state, m.handles, qCand, `Trace: ${m.trace.join(' -> ') || '(init)'}`, s => {
+                m.pendingStep = s;
+              });
             },
             toString: () => `query:${qCand.query}`,
           }));
           cmdArbs.push(queryCmdGen);
         }
 
-        const prefixOptArb = examplePrefixes.length > 0
-          ? fc.option(fc.constantFrom(...examplePrefixes), { freq: 2, nil: undefined })
-          : fc.constant(undefined as readonly ActionCallLike[] | undefined);
-        return fc.tuple(
-          fc.constant(world),
-          fc.commands(cmdArbs, { maxCommands: Math.max(maxSteps * 3, 36), size: 'max' }),
-          prefixOptArb,
-        );
+        const prefixOptArb =
+          examplePrefixes.length > 0
+            ? fc.option(fc.constantFrom(...examplePrefixes), { freq: 2, nil: undefined })
+            : fc.constant(undefined as readonly ActionCallLike[] | undefined);
+        return fc.tuple(fc.constant(world), fc.commands(cmdArbs, { maxCommands: Math.max(maxSteps * 3, 36), size: 'max' }), prefixOptArb);
       });
 
       await fc.assert(
@@ -296,8 +311,8 @@ export async function runAdapterModelTests(
           progress.onRunStart();
           const activeRef: { driver: unknown; active: boolean; model?: ModelState } = { driver: undefined, active: false };
           try {
-            const prefixCmds: fc.AsyncCommand<ModelState, RealState>[] = (prefixCalls ?? []).map((rawCall) => ({
-              check: (m) => oracle.canRunAction(m.state, resolveActionCallForState(rawCall, m.state, area, program, oracle.canonEq)),
+            const prefixCmds: fc.AsyncCommand<ModelState, RealState>[] = (prefixCalls ?? []).map(rawCall => ({
+              check: m => oracle.canRunAction(m.state, resolveActionCallForState(rawCall, m.state, area, program, oracle.canonEq)),
               run: async (m, r) => {
                 const effCall = resolveActionCallForState(rawCall, m.state, area, program, oracle.canonEq);
                 await executeSingleStep(m, r, effCall);
@@ -330,14 +345,15 @@ export async function runAdapterModelTests(
             if (err instanceof AdapterDiagnosticError) {
               lastDiagnostic = err;
               const m = activeRef.model;
-              const pending = m?.pendingStep !== undefined
-                ? {
-                    ...m.pendingStep,
-                    ...(err.witness !== undefined && m.pendingStep.witnesses === undefined
-                      ? { witnesses: serializeOracleValueForTrace(err.witness) as Readonly<Record<string, unknown>> }
-                      : {}),
-                  }
-                : undefined;
+              const pending =
+                m?.pendingStep !== undefined
+                  ? {
+                      ...m.pendingStep,
+                      ...(err.witness !== undefined && m.pendingStep.witnesses === undefined
+                        ? { witnesses: serializeOracleValueForTrace(err.witness) as Readonly<Record<string, unknown>> }
+                        : {}),
+                    }
+                  : undefined;
               const steps = m !== undefined ? [...m.steps, ...(pending !== undefined ? [pending] : [])] : [];
               lastFailureTrace = buildFailureCanonicalTrace({ areaName: area.areaName, world, oracle, steps });
             } else lastCrash = err instanceof Error ? err.message : String(err);
@@ -354,17 +370,25 @@ export async function runAdapterModelTests(
   } catch (err) {
     if (lastDiagnostic !== null) {
       const diagErr = lastDiagnostic as AdapterDiagnosticError;
-      const lawSpan = diagErr.law !== undefined ? irArea.laws.find((l) => l.name === diagErr.law)?.span : undefined;
+      const lawSpan = diagErr.law !== undefined ? irArea.laws.find(l => l.name === diagErr.law)?.span : undefined;
       const diagSpan = lawSpan ?? bound.endpoint.span;
       let hint = diagErr.hint;
       if (lastFailureTrace !== null) {
         const relWitness = writeFailureWitnessFile({
-          outGenDir: ctx.outGenDir ?? dirname(ctx.oraclePath), workspaceRoot: ctx.workspaceRoot,
-          areaName: area.areaName, adapterName: adapter.name, trace: lastFailureTrace,
+          outGenDir: ctx.outGenDir ?? dirname(ctx.oraclePath),
+          workspaceRoot: ctx.workspaceRoot,
+          areaName: area.areaName,
+          adapterName: adapter.name,
+          trace: lastFailureTrace,
         });
         if (relWitness !== null) hint = formatWitnessReplayHint(hint, relWitness, area.areaName, adapter.name);
       }
-      diags.push(makeDiagnostic(diagErr.code, fileForSpan(area, diagSpan), diagSpan, diagErr.message, { area: area.areaName, ...(hint !== undefined ? { hint } : {}) }));
+      diags.push(
+        makeDiagnostic(diagErr.code, fileForSpan(area, diagSpan), diagSpan, diagErr.message, {
+          area: area.areaName,
+          ...(hint !== undefined ? { hint } : {}),
+        }),
+      );
     } else if (lastCrash !== null) {
       crashes.push(`Adapter "${adapter.name}" crashed: ${lastCrash}`);
     } else {
@@ -378,8 +402,13 @@ export async function runAdapterModelTests(
       if (condLaw.adapters.length > 0 && !condLaw.adapters.includes(adapter.name)) continue;
       if ((hits[condLaw.name] ?? 0) === 0) {
         const wDiag = buildConditionalLawW406Diagnostic({
-          area, program, workspaceRoot: ctx.workspaceRoot, lawName: condLaw.name,
-          runs: numRuns, obs: cov[condLaw.name], adapterName: adapter.name,
+          area,
+          program,
+          workspaceRoot: ctx.workspaceRoot,
+          lawName: condLaw.name,
+          runs: numRuns,
+          obs: cov[condLaw.name],
+          adapterName: adapter.name,
         });
         if (wDiag !== null) diags.push(wDiag);
       }

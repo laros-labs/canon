@@ -28,24 +28,10 @@ export function buildAndValidateLatticeOrder(
   if (n === 0) return null;
 
   if (decl.chains === undefined) {
-    const leqMatrix = Array.from({ length: n }, (_, i) =>
-      Array.from({ length: n }, (__, j) => i <= j),
-    );
-    const joinMatrix = Array.from({ length: n }, (_, i) =>
-      Array.from({ length: n }, (__, j) => Math.max(i, j)),
-    );
-    const meetMatrix = Array.from({ length: n }, (_, i) =>
-      Array.from({ length: n }, (__, j) => Math.min(i, j)),
-    );
-    return {
-      members,
-      isPartial: false,
-      bottomOrdinal: 0,
-      topOrdinal: n - 1,
-      leqMatrix,
-      joinMatrix,
-      meetMatrix,
-    };
+    const leqMatrix = Array.from({ length: n }, (_, i) => Array.from({ length: n }, (__, j) => i <= j));
+    const joinMatrix = Array.from({ length: n }, (_, i) => Array.from({ length: n }, (__, j) => Math.max(i, j)));
+    const meetMatrix = Array.from({ length: n }, (_, i) => Array.from({ length: n }, (__, j) => Math.min(i, j)));
+    return { members, isPartial: false, bottomOrdinal: 0, topOrdinal: n - 1, leqMatrix, joinMatrix, meetMatrix };
   }
 
   const ordByName = new Map<string, number>();
@@ -86,9 +72,7 @@ export function buildAndValidateLatticeOrder(
     }
   }
 
-  const leq = Array.from({ length: n }, (_, i) =>
-    Array.from({ length: n }, (__, j) => i === j || lt[i]![j]!),
-  );
+  const leq = Array.from({ length: n }, (_, i) => Array.from({ length: n }, (__, j) => i === j || lt[i]![j]!));
 
   const bottoms: number[] = [];
   const tops: number[] = [];
@@ -141,7 +125,7 @@ export function buildAndValidateLatticeOrder(
         if (leq[k]![i] && leq[k]![j]) lbs.push(k);
       }
 
-      const lubs = ubs.filter((u) => ubs.every((other) => leq[u]![other]!));
+      const lubs = ubs.filter(u => ubs.every(other => leq[u]![other]!));
       if (lubs.length !== 1) {
         addDiag(
           diags,
@@ -155,7 +139,7 @@ export function buildAndValidateLatticeOrder(
       }
       joinMatrix[i]![j] = lubs[0]!;
 
-      const glbs = lbs.filter((l) => lbs.every((other) => leq[other]![l]!));
+      const glbs = lbs.filter(l => lbs.every(other => leq[other]![l]!));
       if (glbs.length !== 1) {
         addDiag(
           diags,
@@ -171,22 +155,11 @@ export function buildAndValidateLatticeOrder(
     }
   }
 
-  return {
-    members,
-    isPartial,
-    bottomOrdinal: bottoms[0]!,
-    topOrdinal: tops[0]!,
-    leqMatrix: leq,
-    joinMatrix,
-    meetMatrix,
-  };
+  return { members, isPartial, bottomOrdinal: bottoms[0]!, topOrdinal: tops[0]!, leqMatrix: leq, joinMatrix, meetMatrix };
 }
 
 /** Attaches computed partial/total-order metadata to a `lattice` `SemType`. */
-export function applyLatticeMatrices(
-  semType: LatticeSemType,
-  matrices: LatticeOrderMatrices,
-): LatticeSemType {
+export function applyLatticeMatrices(semType: LatticeSemType, matrices: LatticeOrderMatrices): LatticeSemType {
   return {
     ...semType,
     isPartial: matrices.isPartial,

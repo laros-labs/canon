@@ -89,10 +89,10 @@ export function checkSpecSources(
   files: readonly { readonly path: string; readonly content: string }[],
   options?: { readonly draft?: boolean; readonly strictImportsOnly?: boolean },
 ) {
-  const inputs: CheckedFileInput[] = files.map((f) => {
+  const inputs: CheckedFileInput[] = files.map(f => {
     const p = parse(f.content, f.path, { checkFileName: false });
     if (p.ast === null) {
-      throw new Error(`Parse failed for ${f.path}: ${p.diagnostics.map((d) => d.message).join('; ')}`);
+      throw new Error(`Parse failed for ${f.path}: ${p.diagnostics.map(d => d.message).join('; ')}`);
     }
     return { file: f.path, ast: p.ast };
   });
@@ -136,11 +136,7 @@ export function runAsyncProbe<T>(dir: string, scriptBody: string): T {
   const scriptPath = join(dir, '__probe.mts');
   writeFileSync(scriptPath, scriptBody, 'utf8');
   const runtimeCmd = isCompiledBinaryHost() ? 'bun' : process.execPath;
-  const res = spawnSync(runtimeCmd, [scriptPath], {
-    cwd: dir,
-    encoding: 'utf8',
-    timeout: 45_000,
-  });
+  const res = spawnSync(runtimeCmd, [scriptPath], { cwd: dir, encoding: 'utf8', timeout: 45_000 });
   if (res.status !== 0) {
     throw new Error(`Probe failed (${res.status}):\nstdout: ${res.stdout}\nstderr: ${res.stderr}`);
   }

@@ -1,12 +1,6 @@
 import type { Expr } from '../ast.ts';
 import { checkAreaImportAllowed, resolveConstructor } from '../env.ts';
-import {
-  containsNeverType,
-  formatSemType,
-  lub,
-  unwrapType,
-  type SemType,
-} from '../types.ts';
+import { containsNeverType, formatSemType, lub, unwrapType, type SemType } from '../types.ts';
 import { synthBinaryExpr } from './binary.ts';
 import { checkBuiltinOrCall } from './builtins.ts';
 import { synthCallExpr, synthNullaryCtorRef } from './calls.ts';
@@ -22,30 +16,12 @@ import {
   type SynthOps,
 } from './context.ts';
 import { checkLetBinding, checkMatchExpr } from './forms.ts';
-import {
-  inferCollectionElemFromItems,
-  pathKeyForExpr,
-} from './helpers.ts';
+import { inferCollectionElemFromItems, pathKeyForExpr } from './helpers.ts';
 import { narrowCondition } from './narrowing.ts';
-import {
-  synthFieldExpr,
-  synthRecordLitExpr,
-  synthWithExpr,
-} from './records.ts';
-import {
-  synthClosureExpr,
-  synthCompExpr,
-  synthMapCompExpr,
-  synthTupleProjExpr,
-  synthV08Expr,
-} from './v06-synth.ts';
+import { synthFieldExpr, synthRecordLitExpr, synthWithExpr } from './records.ts';
+import { synthClosureExpr, synthCompExpr, synthMapCompExpr, synthTupleProjExpr, synthV08Expr } from './v06-synth.ts';
 
-export function synthExprImpl(
-  expr: Expr,
-  ctx: CheckContext,
-  expectedHint: SemType | undefined,
-  ops: SynthOps,
-): SemType {
+export function synthExprImpl(expr: Expr, ctx: CheckContext, expectedHint: SemType | undefined, ops: SynthOps): SemType {
   switch (expr.kind) {
     case 'int':
       return { kind: 'int' };
@@ -78,12 +54,7 @@ export function synthExprImpl(
     case 'unchanged_all': {
       ctx.onStateRead?.();
       if (ctx.mode !== 'law_reachable' || !ctx.hasStepQuantifier) {
-        diag(
-          ctx,
-          'E213',
-          expr.span,
-          '"unchanged_all" is only valid inside a [reachable] step law.',
-        );
+        diag(ctx, 'E213', expr.span, '"unchanged_all" is only valid inside a [reachable] step law.');
       }
       return { kind: 'bool' };
     }
@@ -99,22 +70,12 @@ export function synthExprImpl(
         if (impErr !== null) {
           diag(ctx, 'E504', expr.area.span, impErr);
         } else if (!ctx.area.readsAreas.has(targetAreaName)) {
-          diag(
-            ctx,
-            'E220',
-            expr.span,
-            `Cannot read "${targetAreaName}::state.${expr.field.name}" without "reads ${targetAreaName}".`,
-          );
+          diag(ctx, 'E220', expr.span, `Cannot read "${targetAreaName}::state.${expr.field.name}" without "reads ${targetAreaName}".`);
         }
         checkStateAccessAllowed(expr.span, ctx, `${targetAreaName}::state.${expr.field.name}`);
         const sf = targetArea.stateFields.get(expr.field.name);
         if (sf === undefined) {
-          diag(
-            ctx,
-            'E201',
-            expr.field.span,
-            `Unknown state field "${expr.field.name}" in area "${targetAreaName}".`,
-          );
+          diag(ctx, 'E201', expr.field.span, `Unknown state field "${expr.field.name}" in area "${targetAreaName}".`);
           return { kind: 'error' };
         }
         const pk = pathKeyForExpr(expr);
@@ -123,12 +84,7 @@ export function synthExprImpl(
       checkStateAccessAllowed(expr.span, ctx, `state.${expr.field.name}`);
       const sf = ctx.area.stateFields.get(expr.field.name);
       if (sf === undefined) {
-        diag(
-          ctx,
-          'E201',
-          expr.field.span,
-          `Unknown state field "${expr.field.name}" in area "${ctx.area.areaName}".`,
-        );
+        diag(ctx, 'E201', expr.field.span, `Unknown state field "${expr.field.name}" in area "${ctx.area.areaName}".`);
         return { kind: 'error' };
       }
       const pk = pathKeyForExpr(expr);
@@ -155,12 +111,7 @@ export function synthExprImpl(
       const ctor = resolveConstructor(ctx.area, ctx.program, expr.name, expectedHint);
       if (ctor.entry !== undefined) {
         if (ctor.entry.kind === 'union_variant' && ctor.entry.argTypes.length > 0) {
-          diag(
-            ctx,
-            'E205',
-            expr.span,
-            `Union variant "${ctor.entry.name}" expects ${ctor.entry.argTypes.length} argument(s).`,
-          );
+          diag(ctx, 'E205', expr.span, `Union variant "${ctor.entry.name}" expects ${ctor.entry.argTypes.length} argument(s).`);
           return { kind: 'error' };
         }
         return synthNullaryCtorRef(ctor.entry, expectedHint, expr.span, ctx);
@@ -173,12 +124,7 @@ export function synthExprImpl(
         diag(ctx, 'E204', expr.span, ctor.error!);
         return { kind: 'error' };
       }
-      diag(
-        ctx,
-        'E201',
-        expr.span,
-        ctor.error ?? `Unresolved identifier "${qnameText(expr.name)}".`,
-      );
+      diag(ctx, 'E201', expr.span, ctor.error ?? `Unresolved identifier "${qnameText(expr.name)}".`);
       return { kind: 'error' };
     }
 
@@ -215,12 +161,7 @@ export function synthExprImpl(
         const t = synthExprImpl(el, ctx, probeElem, ops);
         const j = lub(elemT, t);
         if (j === null) {
-          diag(
-            ctx,
-            'E205',
-            el.span,
-            `Set elements have incompatible types: ${formatSemType(elemT)} and ${formatSemType(t)}.`,
-          );
+          diag(ctx, 'E205', el.span, `Set elements have incompatible types: ${formatSemType(elemT)} and ${formatSemType(t)}.`);
           elemT = { kind: 'error' };
         } else {
           elemT = j;
@@ -236,12 +177,7 @@ export function synthExprImpl(
         const t = synthExprImpl(el, ctx, probeElem, ops);
         const j = lub(elemT, t);
         if (j === null) {
-          diag(
-            ctx,
-            'E205',
-            el.span,
-            `List elements have incompatible types: ${formatSemType(elemT)} and ${formatSemType(t)}.`,
-          );
+          diag(ctx, 'E205', el.span, `List elements have incompatible types: ${formatSemType(elemT)} and ${formatSemType(t)}.`);
           elemT = { kind: 'error' };
         } else {
           elemT = j;
@@ -253,9 +189,7 @@ export function synthExprImpl(
     case 'tuple_lit': {
       const hintU = expectedHint !== undefined ? unwrapType(expectedHint) : undefined;
       const hintTuple = hintU?.kind === 'tuple' ? hintU : undefined;
-      const elems = expr.elements.map((el, i) =>
-        synthExprImpl(el, ctx, hintTuple?.elems[i], ops),
-      );
+      const elems = expr.elements.map((el, i) => synthExprImpl(el, ctx, hintTuple?.elems[i], ops));
       return { kind: 'tuple', elems };
     }
 
@@ -271,23 +205,13 @@ export function synthExprImpl(
         const jk = lub(kT, ek);
         const jv = lub(vT, ev);
         if (jk === null) {
-          diag(
-            ctx,
-            'E205',
-            e.key.span,
-            `Incompatible map key types: ${formatSemType(kT)} and ${formatSemType(ek)}.`,
-          );
+          diag(ctx, 'E205', e.key.span, `Incompatible map key types: ${formatSemType(kT)} and ${formatSemType(ek)}.`);
           kT = { kind: 'error' };
         } else {
           kT = jk;
         }
         if (jv === null) {
-          diag(
-            ctx,
-            'E205',
-            e.value.span,
-            `Incompatible map value types: ${formatSemType(vT)} and ${formatSemType(ev)}.`,
-          );
+          diag(ctx, 'E205', e.value.span, `Incompatible map value types: ${formatSemType(vT)} and ${formatSemType(ev)}.`);
           vT = { kind: 'error' };
         } else {
           vT = jv;
@@ -317,12 +241,7 @@ export function synthExprImpl(
       const opT = unwrapType(synthExprImpl(expr.operand, ctx, undefined, ops));
       if (opT.kind === 'duration') return { kind: 'duration' };
       if (opT.kind !== 'error' && opT.kind !== 'int' && !(opT.kind === 'refined' && opT.base === 'int')) {
-        diag(
-          ctx,
-          'E205',
-          expr.operand.span,
-          `Unary "-" requires Int or Duration, got ${formatSemType(opT)}.`,
-        );
+        diag(ctx, 'E205', expr.operand.span, `Unary "-" requires Int or Duration, got ${formatSemType(opT)}.`);
         return { kind: 'error' };
       }
       return { kind: 'int' };
@@ -337,12 +256,7 @@ export function synthExprImpl(
       if (iterT.kind === 'set' || iterT.kind === 'list') {
         domT = iterT.elem;
       } else if (iterT.kind !== 'error') {
-        diag(
-          ctx,
-          'E205',
-          expr.iter.span,
-          `Quantifier domain must be a Set or List, got ${formatSemType(iterT)}.`,
-        );
+        diag(ctx, 'E205', expr.iter.span, `Quantifier domain must be a Set or List, got ${formatSemType(iterT)}.`);
       }
       const qCtx = cloneContext(ctx);
       bindLocal(qCtx, expr.item, domT, 'Quantified variable');
@@ -357,18 +271,12 @@ export function synthExprImpl(
       const t2 = synthExprImpl(
         expr.elseExpr,
         elseCtx,
-        expectedHint ??
-          (t1.kind !== 'error' && t1.kind !== 'never' && !containsNeverType(t1) ? t1 : undefined),
+        expectedHint ?? (t1.kind !== 'error' && t1.kind !== 'never' && !containsNeverType(t1) ? t1 : undefined),
         ops,
       );
       const joined = lub(t1, t2);
       if (joined === null) {
-        diag(
-          ctx,
-          'E205',
-          expr.span,
-          `Incompatible "if" branch types: ${formatSemType(t1)} and ${formatSemType(t2)}.`,
-        );
+        diag(ctx, 'E205', expr.span, `Incompatible "if" branch types: ${formatSemType(t1)} and ${formatSemType(t2)}.`);
         return { kind: 'error' };
       }
       return joined;

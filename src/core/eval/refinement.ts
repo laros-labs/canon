@@ -1,6 +1,7 @@
 import type { Expr } from '../ast.ts';
 import type { AreaEnv, ProgramEnv } from '../env.ts';
 import type { RuntimeState } from '../runtime/types.ts';
+import { matchesStringFormat } from '../string-formats.ts';
 import type { SemType, StringAlphabet } from '../types.ts';
 import { formatCanonValue, isExternalCallAbort, type CanonValue, type StateReaderHooks } from './values.ts';
 
@@ -61,6 +62,9 @@ export function checkValueMatchesType(
         if (curType.alphabet !== undefined && !matchesStringAlphabet(curVal.value, curType.alphabet)) {
           return { ok: false, message: `String fails alphabet "${curType.alphabet}".` };
         }
+        if (curType.format !== undefined && !matchesStringFormat(curVal.value, curType.format)) {
+          return { ok: false, message: `String fails format "${curType.format}".` };
+        }
       }
       return { ok: true };
     }
@@ -85,14 +89,20 @@ export function checkValueMatchesType(
     }
 
     switch (curType.kind) {
-      case 'unit': return curVal.kind === 'unit' ? { ok: true } : { ok: false, message: `Expected Unit, got ${curVal.kind}.` };
-      case 'bool': return curVal.kind === 'bool' ? { ok: true } : { ok: false, message: `Expected Bool, got ${curVal.kind}.` };
-      case 'int': return curVal.kind === 'int' ? { ok: true } : { ok: false, message: `Expected Int, got ${curVal.kind}.` };
-      case 'timestamp': return curVal.kind === 'timestamp' ? { ok: true } : { ok: false, message: `Expected Timestamp, got ${curVal.kind}.` };
-      case 'duration': return curVal.kind === 'duration' ? { ok: true } : { ok: false, message: `Expected Duration, got ${curVal.kind}.` };
+      case 'unit':
+        return curVal.kind === 'unit' ? { ok: true } : { ok: false, message: `Expected Unit, got ${curVal.kind}.` };
+      case 'bool':
+        return curVal.kind === 'bool' ? { ok: true } : { ok: false, message: `Expected Bool, got ${curVal.kind}.` };
+      case 'int':
+        return curVal.kind === 'int' ? { ok: true } : { ok: false, message: `Expected Int, got ${curVal.kind}.` };
+      case 'timestamp':
+        return curVal.kind === 'timestamp' ? { ok: true } : { ok: false, message: `Expected Timestamp, got ${curVal.kind}.` };
+      case 'duration':
+        return curVal.kind === 'duration' ? { ok: true } : { ok: false, message: `Expected Duration, got ${curVal.kind}.` };
       case 'opaque':
         return curVal.kind === 'opaque_val' && curVal.area === curType.area && curVal.typeName === curType.name
-          ? { ok: true } : { ok: false, message: `Expected ${curType.name}, got ${formatCanonValue(curVal)}.` };
+          ? { ok: true }
+          : { ok: false, message: `Expected ${curType.name}, got ${formatCanonValue(curVal)}.` };
       case 'type_param':
         return { ok: true };
       case 'tuple': {
@@ -105,19 +115,24 @@ export function checkValueMatchesType(
         }
         return { ok: true };
       }
-      case 'string': return curVal.kind === 'string' ? { ok: true } : { ok: false, message: `Expected String, got ${curVal.kind}.` };
+      case 'string':
+        return curVal.kind === 'string' ? { ok: true } : { ok: false, message: `Expected String, got ${curVal.kind}.` };
       case 'enum':
         return curVal.kind === 'enum' && curVal.name === curType.name && curType.members.includes(curVal.member)
-          ? { ok: true } : { ok: false, message: `Expected ${curType.name}, got ${formatCanonValue(curVal)}.` };
+          ? { ok: true }
+          : { ok: false, message: `Expected ${curType.name}, got ${formatCanonValue(curVal)}.` };
       case 'subset':
         return curVal.kind === 'enum' && curVal.name === curType.parentEnum.name && curType.members.includes(curVal.member)
-          ? { ok: true } : { ok: false, message: `Expected ${curType.name}, got ${formatCanonValue(curVal)}.` };
+          ? { ok: true }
+          : { ok: false, message: `Expected ${curType.name}, got ${formatCanonValue(curVal)}.` };
       case 'lattice':
         return curVal.kind === 'lattice' && curVal.name === curType.name && curType.members.includes(curVal.member)
-          ? { ok: true } : { ok: false, message: `Expected ${curType.name}, got ${formatCanonValue(curVal)}.` };
+          ? { ok: true }
+          : { ok: false, message: `Expected ${curType.name}, got ${formatCanonValue(curVal)}.` };
       case 'atom':
         return curVal.kind === 'handle' && curVal.entityKind === curType.name
-          ? { ok: true } : { ok: false, message: `Expected atom ${curType.name}, got ${formatCanonValue(curVal)}.` };
+          ? { ok: true }
+          : { ok: false, message: `Expected atom ${curType.name}, got ${formatCanonValue(curVal)}.` };
       case 'entity':
         if (curVal.kind !== 'handle' || curVal.entityKind !== curType.name) {
           return { ok: false, message: `Expected entity ${curType.name}, got ${formatCanonValue(curVal)}.` };
@@ -141,8 +156,10 @@ export function checkValueMatchesType(
       case 'list': {
         if (curVal.kind !== 'list') return { ok: false, message: `Expected List, got ${curVal.kind}.` };
         if (curType.lenBounds !== undefined) {
-          if (curVal.elements.length < curType.lenBounds.min) return { ok: false, message: `List length ${curVal.elements.length} is less than min ${curType.lenBounds.min}.` };
-          if (curVal.elements.length > curType.lenBounds.max) return { ok: false, message: `List length ${curVal.elements.length} exceeds max ${curType.lenBounds.max}.` };
+          if (curVal.elements.length < curType.lenBounds.min)
+            return { ok: false, message: `List length ${curVal.elements.length} is less than min ${curType.lenBounds.min}.` };
+          if (curVal.elements.length > curType.lenBounds.max)
+            return { ok: false, message: `List length ${curVal.elements.length} exceeds max ${curType.lenBounds.max}.` };
         }
         for (const el of curVal.elements) {
           const res = check(el, curType.elem);
@@ -169,7 +186,7 @@ export function checkValueMatchesType(
       case 'record':
         if (curVal.kind !== 'record') return { ok: false, message: `Expected Record, got ${curVal.kind}.` };
         for (const [fName, fType] of curType.fields) {
-          const fVal = curVal.fields.find((f) => f.name === fName)?.value;
+          const fVal = curVal.fields.find(f => f.name === fName)?.value;
           if (fVal === undefined) return { ok: false, message: `Missing field "${fName}" in record.` };
           const fRes = check(fVal, fType);
           if (!fRes.ok) return fRes;

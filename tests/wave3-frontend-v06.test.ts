@@ -2,9 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import { checkProgram, format, lowerProgram, parse } from '../src/core/index.ts';
 
 function parseAndCheckAll(files: readonly { readonly file: string; readonly source: string }[]) {
-  const parsed = files.map((f) => {
+  const parsed = files.map(f => {
     const res = parse(f.source, f.file);
-    expect(res.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(res.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
     expect(res.ast).not.toBeNull();
     return { file: f.file, ast: res.ast! };
   });
@@ -88,7 +88,7 @@ law reads_preserves_check [reachable]
       { file: 'tenancy.canon', ast: pA.ast! },
       { file: 'egress.canon', ast: pB.ast! },
     ]);
-    const nonDead = res.diagnostics.filter((d) => d.code !== 'W412' && d.code !== 'E405');
+    const nonDead = res.diagnostics.filter(d => d.code !== 'W412' && d.code !== 'E405');
     expect(nonDead).toEqual([]);
   });
 
@@ -109,10 +109,10 @@ area solo
       { file: 'alpha.canon', source: a },
       { file: 'beta.canon', source: b },
     ]);
-    expect(res1.check.diagnostics.some((d) => d.code === 'E229')).toBe(true);
+    expect(res1.check.diagnostics.some(d => d.code === 'E229')).toBe(true);
 
     const res2 = parseAndCheckAll([{ file: 'solo.canon', source: selfSpec }]);
-    expect(res2.check.diagnostics.some((d) => d.code === 'E229')).toBe(true);
+    expect(res2.check.diagnostics.some(d => d.code === 'E229')).toBe(true);
   });
 
   test('enforces E220 without reads and E216 on cross-area mutations even with reads', () => {
@@ -143,7 +143,7 @@ action poke(b: Bucket) -> Bool because "bad" {
       { file: 'data_area.canon', source: base },
       { file: 'consumer_no_reads.canon', source: badNoReads },
     ]);
-    expect(resNoReads.check.diagnostics.filter((d) => d.code === 'E220').length).toBeGreaterThanOrEqual(2);
+    expect(resNoReads.check.diagnostics.filter(d => d.code === 'E220').length).toBeGreaterThanOrEqual(2);
 
     const badMutateWithReads = `canon 0.8
 area consumer_reads
@@ -160,7 +160,7 @@ action mutate_foreign(b: Bucket) because "forbidden" {
       { file: 'data_area.canon', source: base },
       { file: 'consumer_reads.canon', source: badMutateWithReads },
     ]);
-    const e216 = resMutate.check.diagnostics.filter((d) => d.code === 'E216');
+    const e216 = resMutate.check.diagnostics.filter(d => d.code === 'E216');
     expect(e216.length).toBe(4);
   });
 });
@@ -247,34 +247,26 @@ example "query and action smoke check"
     expect(format(p.ast!)).toBe(src);
 
     const chk = checkProgram([{ file: 'billing.canon', ast: p.ast! }]);
-    const errs = chk.diagnostics.filter((d) => d.severity === 'error');
+    const errs = chk.diagnostics.filter(d => d.severity === 'error');
     expect(errs).toEqual([]);
 
     const ir = lowerProgram(chk.program).areas.get('billing')!;
     expect(ir.queries.length).toBe(1);
-    expect(ir.queries[0]!.preEffects.map((x) => x.kind)).toEqual(['let_expr', 'let_expr', 'refuse']);
-    const prov = ir.actions.find((a) => a.name === 'provision')!;
+    expect(ir.queries[0]!.preEffects.map(x => x.kind)).toEqual(['let_expr', 'let_expr', 'refuse']);
+    const prov = ir.actions.find(a => a.name === 'provision')!;
     expect(prov.isEnv).toBe(false);
     expect(prov.tags).toEqual(['scoped']);
     expect(prov.hasChoose).toBe(true);
-    expect(prov.preEffects.map((x) => x.kind)).toEqual([
-      'let_expr',
-      'let_expr',
-      'refuse',
-      'choose',
-      'refuse',
-      'create_each',
-      'create',
-    ]);
+    expect(prov.preEffects.map(x => x.kind)).toEqual(['let_expr', 'let_expr', 'refuse', 'choose', 'refuse', 'create_each', 'create']);
     expect(prov.effects[0]?.kind).toBe('block');
-    const tick = ir.actions.find((a) => a.name === 'tick_audit')!;
+    const tick = ir.actions.find(a => a.name === 'tick_audit')!;
     expect(tick.isEnv).toBe(true);
-    const law = ir.laws.find((l) => l.name === 'scoped_refusal_matrix')!;
+    const law = ir.laws.find(l => l.name === 'scoped_refusal_matrix')!;
     expect(law.tagTargets).toEqual(['scoped']);
     const stepQ = law.quantifiers[0]!;
     expect(stepQ.kind).toBe('step');
     if (stepQ.kind === 'step') {
-      expect(stepQ.targets?.map((t) => `${t.kind}:${t.name}`)).toEqual(['query:inspect_scope', 'action:provision']);
+      expect(stepQ.targets?.map(t => `${t.kind}:${t.name}`)).toEqual(['query:inspect_scope', 'action:provision']);
     }
   });
 
@@ -358,7 +350,7 @@ law bad_step_prefix [reachable on @t1]
     const p = parse(badSrc, 'phase_errs.canon');
     expect(p.ast).not.toBeNull();
     const res = checkProgram([{ file: 'phase_errs.canon', ast: p.ast! }]);
-    const codes = new Set(res.diagnostics.map((d) => d.code));
+    const codes = new Set(res.diagnostics.map(d => d.code));
     expect(codes.has('E228')).toBe(true);
     expect(codes.has('E202')).toBe(true);
     expect(codes.has('E215')).toBe(true);

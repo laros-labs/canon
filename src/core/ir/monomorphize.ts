@@ -1,11 +1,6 @@
 import type { RuleDecl } from '../ast.ts';
 import type { AreaEnv, CallableEntry, ConstructorEntry, ProgramEnv, TypeDeclEntry } from '../env.ts';
-import {
-  inferTypeParams,
-  instantiateGenericType,
-  mangleGenericName,
-  substituteSemType,
-} from '../resolver/generics.ts';
+import { inferTypeParams, instantiateGenericType, mangleGenericName, substituteSemType } from '../resolver/generics.ts';
 import { unwrapType, type SemType } from '../types.ts';
 import type { IrRule } from './types.ts';
 
@@ -32,19 +27,10 @@ export interface ProgramMonoState {
 }
 
 export function createProgramMonoState(): ProgramMonoState {
-  return {
-    generatedByArea: new Map(),
-    seenRules: new Set(),
-    pendingRules: [],
-    monoRulesByArea: new Map(),
-  };
+  return { generatedByArea: new Map(), seenRules: new Set(), pendingRules: [], monoRulesByArea: new Map() };
 }
 
-export function recordGeneratedType(
-  state: ProgramMonoState | undefined,
-  t: SemType,
-  visited: Set<SemType> = new Set(),
-): void {
+export function recordGeneratedType(state: ProgramMonoState | undefined, t: SemType, visited: Set<SemType> = new Set()): void {
   if (state === undefined || visited.has(t)) return;
   visited.add(t);
 
@@ -115,9 +101,7 @@ export function requestMonoRule(
   if (state.seenRules.has(key)) return mangledName;
 
   const owner = program.areas.get(entry.area);
-  const decl = owner?.spec.decls.find(
-    (d): d is RuleDecl => d.kind === 'RuleDecl' && d.name.name === entry.name,
-  );
+  const decl = owner?.spec.decls.find((d): d is RuleDecl => d.kind === 'RuleDecl' && d.name.name === entry.name);
   if (decl === undefined) return mangledName;
 
   state.seenRules.add(key);
@@ -129,11 +113,7 @@ export function requestMonoRule(
   return mangledName;
 }
 
-export function resolveTypeInCtx(
-  t: SemType,
-  typeSubst?: ReadonlyMap<string, SemType>,
-  monoState?: ProgramMonoState,
-): SemType {
+export function resolveTypeInCtx(t: SemType, typeSubst?: ReadonlyMap<string, SemType>, monoState?: ProgramMonoState): SemType {
   const res = typeSubst !== undefined ? substituteSemType(t, typeSubst) : t;
   recordGeneratedType(monoState, res);
   return res;

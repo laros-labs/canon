@@ -1,12 +1,7 @@
 import type { Expr, MatchArm, Param } from '../ast.ts';
 import { visitExpr } from '../ast-visit.ts';
 import type { AreaEnv, ProgramEnv } from '../env.ts';
-import {
-  enumerateFiniteValues,
-  evalPureExpr,
-  matchPattern,
-  type CanonValue,
-} from '../evaluator.ts';
+import { enumerateFiniteValues, evalPureExpr, matchPattern, type CanonValue } from '../evaluator.ts';
 import { unwrapType, type SemType } from '../types.ts';
 
 type EnumOrLatticeType = Extract<SemType, { kind: 'enum' | 'lattice' }>;
@@ -30,10 +25,7 @@ function collectProgramEnumMembers(
 /**
  * Computes added enum/lattice member names keyed by `<area>::<typeName>`.
  */
-export function computeAddedEnumVariants(
-  baseProgram: ProgramEnv,
-  headProgram: ProgramEnv,
-): Map<string, readonly string[]> {
+export function computeAddedEnumVariants(baseProgram: ProgramEnv, headProgram: ProgramEnv): Map<string, readonly string[]> {
   const baseGlobalEnums = collectProgramEnumMembers(baseProgram);
   const headGlobalEnums = collectProgramEnumMembers(headProgram);
   const addedVariantsByEnumKey = new Map<string, readonly string[]>();
@@ -41,23 +33,19 @@ export function computeAddedEnumVariants(
     const bInfo = baseGlobalEnums.get(eKey);
     if (bInfo === undefined) continue;
     const bSet = new Set(bInfo.members);
-    const added = hInfo.members.filter((m) => !bSet.has(m));
+    const added = hInfo.members.filter(m => !bSet.has(m));
     if (added.length > 0) addedVariantsByEnumKey.set(eKey, added);
   }
   return addedVariantsByEnumKey;
 }
 
 export function collectMatchExprsInExpr(expr: Expr, out: Extract<Expr, { kind: 'match' }>[]): void {
-  visitExpr(expr, (node) => {
+  visitExpr(expr, node => {
     if (node.kind === 'match') out.push(node);
   });
 }
 
-export function inferSimpleScrutineeType(
-  scr: Expr,
-  locals: ReadonlyMap<string, SemType>,
-  area: AreaEnv,
-): SemType | null {
+export function inferSimpleScrutineeType(scr: Expr, locals: ReadonlyMap<string, SemType>, area: AreaEnv): SemType | null {
   if (scr.kind === 'ref' && scr.name.segments.length === 1) {
     return locals.get(scr.name.segments[0]!.name) ?? null;
   }
@@ -77,12 +65,7 @@ export function inferSimpleScrutineeType(
   return null;
 }
 
-export function firstMatchingArm(
-  arms: readonly MatchArm[],
-  val: CanonValue,
-  area: AreaEnv,
-  program: ProgramEnv,
-): MatchArm | undefined {
+export function firstMatchingArm(arms: readonly MatchArm[], val: CanonValue, area: AreaEnv, program: ProgramEnv): MatchArm | undefined {
   for (const arm of arms) {
     if (matchPattern(arm.pattern, val, area, program) !== null) return arm;
   }
@@ -90,10 +73,7 @@ export function firstMatchingArm(
 }
 
 export function isCatchAllPattern(arm: MatchArm): boolean {
-  return (
-    arm.pattern.kind === 'wildcard' ||
-    (arm.pattern.kind === 'binder' && arm.pattern.subset === undefined)
-  );
+  return arm.pattern.kind === 'wildcard' || (arm.pattern.kind === 'binder' && arm.pattern.subset === undefined);
 }
 
 export function makeVariantCanonValue(pt: EnumOrLatticeType, member: string): CanonValue {
@@ -115,10 +95,7 @@ export function enumerateOtherParamTuples(
   let otherTotal = 1;
   for (let j = 0; j < params.length; j++) {
     if (j === skipCol) continue;
-    const vals = enumerateFiniteValues(params[j]!.type, area, program, {
-      allowOpaqueLeaf: false,
-      maxSize: maxPerParam,
-    });
+    const vals = enumerateFiniteValues(params[j]!.type, area, program, { allowOpaqueLeaf: false, maxSize: maxPerParam });
     if (vals === null || vals.length === 0) return null;
     otherTotal *= vals.length;
     if (otherTotal > maxTotal) return null;
@@ -160,7 +137,7 @@ export function evalSkipMatches(
   area: AreaEnv,
   program: ProgramEnv,
 ): boolean {
-  return skips.some((sk) => {
+  return skips.some(sk => {
     try {
       const sv = evalPureExpr(sk.condition, env, area, program);
       return sv.kind === 'bool' && sv.value;

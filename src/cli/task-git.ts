@@ -122,15 +122,7 @@ export function collectTaskGitSnapshot(
 
   return {
     ok: true,
-    snapshot: {
-      repoRoot,
-      baseSha,
-      shortSha,
-      changedPaths: [...relSet].sort(),
-      baseSpecs,
-      headSpecs,
-      changedTargetFiles,
-    },
+    snapshot: { repoRoot, baseSha, shortSha, changedPaths: [...relSet].sort(), baseSpecs, headSpecs, changedTargetFiles },
   };
 }
 
@@ -139,7 +131,8 @@ export function ensureCachedBaseWorktree(
   workspaceRoot: string,
   repoRoot: string,
   baseSha: string,
-): { readonly ok: true; readonly worktreeDir: string; readonly baseWorkspaceRoot: string } | { readonly ok: false; readonly error: string } {
+):
+  { readonly ok: true; readonly worktreeDir: string; readonly baseWorkspaceRoot: string } | { readonly ok: false; readonly error: string } {
   const worktreeDir = resolve(workspaceRoot, '.canon/cache/worktrees', baseSha);
   if (!existsSync(join(worktreeDir, '.git'))) {
     mkdirSync(dirname(worktreeDir), { recursive: true });
@@ -186,29 +179,35 @@ export async function verifyAdapterReproEntries(params: {
   readonly draft?: boolean;
 }): Promise<readonly Diagnostic[]> {
   const { contract, headProgram, baseProgram, baseDiagnostics, config, workspaceRoot, repoRoot, baseSha, taskFile, draft } = params;
-  const adapterEntries = contract.repro.filter((r) => r.target.kind === 'adapter');
+  const adapterEntries = contract.repro.filter(r => r.target.kind === 'adapter');
   if (adapterEntries.length === 0) return [];
   const wsTargets = resolveWorkspaceTargets(config);
-  const wsHasPy = wsTargets.some((t) => isPythonTargetId(t));
-  const wsHasTs = wsTargets.some((t) => !isPythonTargetId(t));
+  const wsHasPy = wsTargets.some(t => isPythonTargetId(t));
+  const wsHasTs = wsTargets.some(t => !isPythonTargetId(t));
   const hasBoundAdapter = (areaName: string, id: string, tgt: string) =>
-    headProgram.areas.get(areaName)?.header.clauses.some(
-      (c) => c.kind === 'binds_adapter' && c.name.name === id && clauseMatchesTarget(c.forTarget?.name, tgt),
-    ) === true;
+    headProgram.areas
+      .get(areaName)
+      ?.header.clauses.some(c => c.kind === 'binds_adapter' && c.name.name === id && clauseMatchesTarget(c.forTarget?.name, tgt)) === true;
   const diags: Diagnostic[] = [];
   const pyEntries = [];
   const tsEntries = [];
   for (const entry of adapterEntries) {
     if (entry.target.kind !== 'adapter') continue;
     const headArea = headProgram.areas.get(entry.area);
-    const exAst = headArea?.spec.decls.find((d) => d.kind === 'ExampleDecl' && d.name.value === entry.exampleName);
+    const exAst = headArea?.spec.decls.find(d => d.kind === 'ExampleDecl' && d.name.value === entry.exampleName);
     const id = entry.target.adapterId;
     const forPy = wsHasPy && hasBoundAdapter(entry.area, id, 'python');
     const forTs = wsHasTs && hasBoundAdapter(entry.area, id, 'typescript');
     if (headArea === undefined || exAst === undefined) {
-      diags.push(makeDiagnostic('E703', taskFile, entry.span, `Repro example ${entry.area}::"${entry.exampleName}" not found in HEAD.`, { area: entry.area }));
+      diags.push(
+        makeDiagnostic('E703', taskFile, entry.span, `Repro example ${entry.area}::"${entry.exampleName}" not found in HEAD.`, {
+          area: entry.area,
+        }),
+      );
     } else if (!forPy && !forTs) {
-      diags.push(makeDiagnostic('E708', headArea.file, exAst.span, `HEAD adapter "${id}" not bound in area "${entry.area}".`, { area: entry.area }));
+      diags.push(
+        makeDiagnostic('E708', headArea.file, exAst.span, `HEAD adapter "${id}" not bound in area "${entry.area}".`, { area: entry.area }),
+      );
     } else {
       if (forPy) pyEntries.push(entry);
       if (forTs) tsEntries.push(entry);
@@ -228,16 +227,14 @@ export async function verifyAdapterReproEntries(params: {
     if (entry.target.kind !== 'adapter') continue;
     const adapterId = entry.target.adapterId;
     const headArea = headProgram.areas.get(entry.area)!;
-    const exAst = headArea.spec.decls.find((d) => d.kind === 'ExampleDecl' && d.name.value === entry.exampleName)!;
+    const exAst = headArea.spec.decls.find(d => d.kind === 'ExampleDecl' && d.name.value === entry.exampleName)!;
 
     const lowerMod = await import('../core/ir/lower.ts');
     const headIrArea = lowerMod.getOrLowerArea(headArea, headProgram);
-    const headIrEx = headIrArea.examples.find((e) => e.name === entry.exampleName);
+    const headIrEx = headIrArea.examples.find(e => e.name === entry.exampleName);
     if (headIrEx === undefined) {
       diags.push(
-        makeDiagnostic('E708', headArea.file, exAst.span, `Failed to lower repro example "${entry.exampleName}".`, {
-          area: entry.area,
-        }),
+        makeDiagnostic('E708', headArea.file, exAst.span, `Failed to lower repro example "${entry.exampleName}".`, { area: entry.area }),
       );
       continue;
     }
@@ -245,34 +242,20 @@ export async function verifyAdapterReproEntries(params: {
     const built = buildCanonicalTraceFromExample(headIrEx, headArea, headProgram, { draft });
     if (!built.ok) {
       diags.push(
-        makeDiagnostic('E708', headArea.file, exAst.span, `Adapter repro example fails on HEAD: ${built.message}`, {
-          area: entry.area,
-        }),
+        makeDiagnostic('E708', headArea.file, exAst.span, `Adapter repro example fails on HEAD: ${built.message}`, { area: entry.area }),
       );
       continue;
     }
 
-    const { oracle } = await writeAndLoadAreaOracle(
-      headArea,
-      headProgram,
-      outGenDir,
-      workspaceRoot,
-      tsConfigPath,
-    );
-    const headAdapters = await loadAreaBoundAdapters(
-      headArea,
-      workspaceRoot,
-      tsConfigPath,
-      [adapterId],
-      undefined,
-      { config, program: headProgram },
-    );
+    const { oracle } = await writeAndLoadAreaOracle(headArea, headProgram, outGenDir, workspaceRoot, tsConfigPath);
+    const headAdapters = await loadAreaBoundAdapters(headArea, workspaceRoot, tsConfigPath, [adapterId], undefined, {
+      config,
+      program: headProgram,
+    });
     if (headAdapters.diagnostics.length > 0 || headAdapters.adapters.length === 0) {
-      const msg = headAdapters.diagnostics.map((d) => d.message).join('; ') || `Adapter "${adapterId}" not found.`;
+      const msg = headAdapters.diagnostics.map(d => d.message).join('; ') || `Adapter "${adapterId}" not found.`;
       diags.push(
-        makeDiagnostic('E708', headArea.file, exAst.span, `HEAD adapter "${adapterId}" failed to load: ${msg}`, {
-          area: entry.area,
-        }),
+        makeDiagnostic('E708', headArea.file, exAst.span, `HEAD adapter "${adapterId}" failed to load: ${msg}`, { area: entry.area }),
       );
       continue;
     }
@@ -285,13 +268,13 @@ export async function verifyAdapterReproEntries(params: {
         oracle,
         adapter: headAdapters.adapters[0]!.adapter,
       });
-      if (headReplay.diagnostics.some((d) => d.severity === 'error')) {
+      if (headReplay.diagnostics.some(d => d.severity === 'error')) {
         diags.push(
           makeDiagnostic(
             'E708',
             headArea.file,
             exAst.span,
-            `Adapter "${adapterId}" fails repro "${entry.exampleName}" on HEAD: ${headReplay.diagnostics.map((d) => d.message).join('; ')}`,
+            `Adapter "${adapterId}" fails repro "${entry.exampleName}" on HEAD: ${headReplay.diagnostics.map(d => d.message).join('; ')}`,
             { area: entry.area },
           ),
         );
@@ -319,33 +302,33 @@ export async function verifyAdapterReproEntries(params: {
 
     const baseArea = baseProgram.areas.get(entry.area);
     if (baseArea === undefined) {
-      const baseErrs = (baseDiagnostics ?? []).filter((d) => d.severity === 'error' && !d.code.startsWith('E4'));
+      const baseErrs = (baseDiagnostics ?? []).filter(d => d.severity === 'error' && !d.code.startsWith('E4'));
       if (baseErrs.length > 0) {
         diags.push(
           makeDiagnostic(
             'E703',
             taskFile,
             entry.span,
-            `Baseline spec error at "${baseSha.slice(0, 7)}" prevents evaluating repro ${entry.area}::"${entry.exampleName}": ${baseErrs.map((d) => d.message).join('; ')}`,
+            `Baseline spec error at "${baseSha.slice(0, 7)}" prevents evaluating repro ${entry.area}::"${entry.exampleName}": ${baseErrs.map(d => d.message).join('; ')}`,
             { area: entry.area },
           ),
         );
       }
       continue;
     }
-    if (!baseArea.header.clauses.some((c) => c.kind === 'binds_adapter' && c.name.name === adapterId && clauseMatchesTarget(c.forTarget?.name, 'typescript'))) {
+    if (
+      !baseArea.header.clauses.some(
+        c => c.kind === 'binds_adapter' && c.name.name === adapterId && clauseMatchesTarget(c.forTarget?.name, 'typescript'),
+      )
+    ) {
       continue;
     }
-    const baseAdapters = await loadAreaBoundAdapters(
-      baseArea,
-      wt.baseWorkspaceRoot,
-      tsConfigPath,
-      [adapterId],
-      undefined,
-      { config, program: baseProgram },
-    );
+    const baseAdapters = await loadAreaBoundAdapters(baseArea, wt.baseWorkspaceRoot, tsConfigPath, [adapterId], undefined, {
+      config,
+      program: baseProgram,
+    });
     if (baseAdapters.diagnostics.length > 0 || baseAdapters.adapters.length === 0) {
-      const msg = baseAdapters.diagnostics.map((d) => d.message).join('; ') || `Adapter "${adapterId}" not found.`;
+      const msg = baseAdapters.diagnostics.map(d => d.message).join('; ') || `Adapter "${adapterId}" not found.`;
       diags.push(
         makeDiagnostic(
           'E703',
@@ -367,7 +350,7 @@ export async function verifyAdapterReproEntries(params: {
         oracle,
         adapter: baseAdapters.adapters[0]!.adapter,
       });
-      basePassed = !baseReplay.diagnostics.some((d) => d.severity === 'error');
+      basePassed = !baseReplay.diagnostics.some(d => d.severity === 'error');
     } catch (err) {
       diags.push(
         makeDiagnostic(

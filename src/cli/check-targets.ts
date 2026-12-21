@@ -8,18 +8,13 @@ import {
   type ProgramEnv,
 } from '../core/index.ts';
 import { needsSourceDiscovery, shouldRunTargetAnalysis as shouldRunTargetAnalysisRule } from './canon_cli.rules.canon.ts';
-import {
-  computeTargetBoundariesCacheKey,
-  computeTargetHygieneCacheKey,
-  runCachedTargetStep,
-  type CheckCacheStore,
-} from './check-cache.ts';
+import { computeTargetBoundariesCacheKey, computeTargetHygieneCacheKey, runCachedTargetStep, type CheckCacheStore } from './check-cache.ts';
 import { collectWorkspaceTargetFiles, isPythonTargetId } from './workspace.ts';
 
 export function hasTargetBindingsOrOwnership(program: ProgramEnv): boolean {
-  return program.areaOrder.some((a) =>
+  return program.areaOrder.some(a =>
     a.header.clauses.some(
-      (c) =>
+      c =>
         c.kind === 'owns_code' ||
         c.kind === 'owns_enum' ||
         c.kind === 'binds_schema' ||
@@ -34,11 +29,7 @@ export function shouldRunTargetAnalysis(hasConfigFile: boolean, program: Program
 }
 
 export function needsTargetBoundaryCheck(program: ProgramEnv, config: CanonConfig): boolean {
-  return (
-    hasTargetBindingsOrOwnership(program) ||
-    Object.keys(config.code_areas).length > 0 ||
-    hasConfiguredBoundaries(config.boundaries)
-  );
+  return hasTargetBindingsOrOwnership(program) || Object.keys(config.code_areas).length > 0 || hasConfiguredBoundaries(config.boundaries);
 }
 
 export function needsTargetHygieneCheck(config: CanonConfig, skipHygiene = false): boolean {
@@ -46,9 +37,12 @@ export function needsTargetHygieneCheck(config: CanonConfig, skipHygiene = false
   const { max_code_lines, max_test_lines, max_adapter_lines, min_clone_nodes } = config.hygiene;
   const unusedPub = config.codegen.ts_app?.unused_pub;
   return (
-    max_code_lines !== undefined || max_test_lines !== undefined ||
-    max_adapter_lines !== undefined || min_clone_nodes !== undefined ||
-    unusedPub === 'warn' || unusedPub === 'error' ||
+    max_code_lines !== undefined ||
+    max_test_lines !== undefined ||
+    max_adapter_lines !== undefined ||
+    min_clone_nodes !== undefined ||
+    unusedPub === 'warn' ||
+    unusedPub === 'error' ||
     (config.codegen.ts_app !== undefined &&
       (config.hygiene.generated_type_clones !== 'off' || config.hygiene.generated_member_clones !== 'off'))
   );
@@ -128,12 +122,19 @@ export async function loadTargetPlugin(
     const msg = err instanceof Error ? err.message : String(err);
     const code = (err as { code?: unknown })?.code;
     if (msg.includes('typescript')) {
-      return { ok: false, error: 'Target analysis requires "typescript" to be installed (bun add -d typescript or npm install -D typescript).' };
+      return {
+        ok: false,
+        error: 'Target analysis requires "typescript" to be installed (bun add -d typescript or npm install -D typescript).',
+      };
     }
     if (code === 'ERR_MODULE_NOT_FOUND') {
       const missingMatch = /Cannot find package ['"]([^'"]+)['"]/.exec(msg);
       const pkg = missingMatch?.[1];
-      return { ok: false, error: pkg !== undefined ? `Failed to load target plugin: missing package "${pkg}" (${msg}).` : `Failed to load target plugin: ${msg}` };
+      return {
+        ok: false,
+        error:
+          pkg !== undefined ? `Failed to load target plugin: missing package "${pkg}" (${msg}).` : `Failed to load target plugin: ${msg}`,
+      };
     }
     return { ok: false, error: `Failed to load target plugin: ${msg}` };
   }

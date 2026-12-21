@@ -1,9 +1,11 @@
 import { posix } from 'node:path';
+import ts from 'typescript';
 import { collectCodegenOutputDirs } from '../../core/config-codegen.ts';
 import type { Diagnostic, Span } from '../../core/diagnostics.ts';
 import { matchesGlobPattern, matchesOwnedPathPattern, toPosixPath } from '../../core/paths.ts';
 import type { TargetAnalysisContext } from '../../core/target.ts';
 import {
+  allowImportFails,
   boundaryRuleApplies,
   forbidImportVerdict,
   relativeExtVerdict,
@@ -11,12 +13,7 @@ import {
   testLocationVerdict,
 } from './canon_typescript.rules.canon.ts';
 import { isGeneratedHygieneExempt, loadWorkspaceGeneratedLockMap } from './hygiene-lock.ts';
-import {
-  collectModuleSpecifiers,
-  findOwningArea,
-  matchesPackagePattern,
-  type OwnedFoldersInfo,
-} from './import-boundaries.ts';
+import { collectModuleSpecifiers, findOwningArea, matchesPackagePattern, type OwnedFoldersInfo } from './import-boundaries.ts';
 import { addDiagWithDedup, spanFromTsNode, type TsTargetWorkspace } from './ts-program.ts';
 
 const TEST_FRAMEWORK_IMPORTS = new Set(['bun:test', 'vitest', 'node:test', '@jest/globals']);
@@ -24,9 +21,7 @@ const TEST_FILENAME_RE = /\.(?:test|spec)\.[cm]?[jt]sx?$/i;
 const FILE_START_SPAN: Span = { start: { offset: 0, line: 1, col: 1 }, end: { offset: 0, line: 1, col: 1 } };
 
 function matchesAny(normPath: string, patterns: readonly string[], isGlobList: boolean): boolean {
-  return isGlobList
-    ? patterns.some((p) => matchesGlobPattern(normPath, p))
-    : patterns.some((p) => matchesOwnedPathPattern(normPath, p));
+  return isGlobList ? patterns.some(p => matchesGlobPattern(normPath, p)) : patterns.some(p => matchesOwnedPathPattern(normPath, p));
 }
 
 function stripImportQueryHash(specifier: string): string {
@@ -45,24 +40,20 @@ export interface ExtendedBoundaryInput {
  * Checks extended `[boundaries]` rules: `require_owned` (`E519`), `require_extensions` (`E520`),
  * `test_location_strict` (`E521`), and `forbid_imports` (`E522`).
  */
-export function checkExtendedBoundaries({
-  ctx,
-  ws,
-  ownedFolders,
-  seen,
-  diags,
-}: ExtendedBoundaryInput): void {
+export function checkExtendedBoundaries({ ctx, ws, ownedFolders, seen, diags }: ExtendedBoundaryInput): void {
   const {
     require_owned = [],
     require_extensions = [],
     test_location_strict = false,
     forbid_imports = [],
+    allow_imports = [],
   } = ctx.config.boundaries;
   if (
     require_owned.length === 0 &&
     require_extensions.length === 0 &&
     !test_location_strict &&
-    forbid_imports.length === 0
+    forbid_imports.length === 0 &&
+    allow_imports.length === 0
   ) {
     return;
   }
@@ -76,8 +67,7 @@ export function checkExtendedBoundaries({
 
     if (require_owned.length > 0) {
       const inGoverned = matchesAny(normPath, require_owned, false);
-      const isTestOrGen =
-        inTestPatterns || isGeneratedHygieneExempt(normPath, sf.text, ctx.config, codegenDirs, lockMap);
+      const isTestOrGen = inTestPatterns || isGeneratedHygieneExempt(normPath, sf.text, ctx.config, codegenDirs, lockMap);
       const hasOwner = findOwningArea(normPath, ownedFolders.entries) !== undefined;
       if (requireOwnedVerdict(inGoverned, isTestOrGen, hasOwner)) {
         addDiagWithDedup(
@@ -102,19 +92,41 @@ export function checkExtendedBoundaries({
       );
     }
 
-    const activeExtRules = require_extensions.filter((rule) =>
-      boundaryRuleApplies(
-        matchesAny(normPath, rule.folders, false),
-        matchesAny(normPath, rule.except, false),
-      ),
+    const activeExtRules = require_extensions.filter(rule =>
+      boundaryRuleApplies(matchesAny(normPath, rule.folders, false), matchesAny(normPath, rule.except, false)),
     );
-    const activeForbidRules = forbid_imports.filter((rule) =>
-      boundaryRuleApplies(
-        matchesAny(normPath, rule.folders, false),
-        matchesAny(normPath, rule.except, false),
-      ),
+    const activeForbidRules = forbid_imports.filter(rule =>
+      boundaryRuleApplies(matchesAny(normPath, rule.folders, false), matchesAny(normPath, rule.except, false)),
     );
-    if (!test_location_strict && activeExtRules.length === 0 && activeForbidRules.length === 0) continue;
+    const activeAllowRules = allow_imports.filter(rule =>
+      boundaryRuleApplies(matchesAny(normPath, rule.folders, false), matchesAny(normPath, rule.except, false)),
+    );
+    if (!test_location_strict && activeExtRules.length === 0 && activeForbidRules.length === 0 && activeAllowRules.length === 0) continue;
+
+    if (activeAllowRules.some(r => !r.allow_dynamic)) {
+      const scanDyn = (node: ts.Node): void => {
+        if (ts.isCallExpression(node)) {
+          const isDynImport = node.expression.kind === ts.SyntaxKind.ImportKeyword;
+          const isReq = ts.isIdentifier(node.expression) && node.expression.text === 'require';
+          if (isDynImport || isReq) {
+            const first = node.arguments[0];
+            const isStatic = first !== undefined && (ts.isStringLiteral(first) || ts.isNoSubstitutionTemplateLiteral(first));
+            if (!isStatic && allowImportFails(true, true, false, false)) {
+              addDiagWithDedup(
+                seen,
+                diags,
+                'E522',
+                normPath,
+                spanFromTsNode(sf, node),
+                `Dynamic ${isDynImport ? 'import()' : 'require()'} in "${normPath}" violates [boundaries].allow_imports.`,
+              );
+            }
+          }
+        }
+        ts.forEachChild(node, scanDyn);
+      };
+      scanDyn(sf);
+    }
 
     const specs = collectModuleSpecifiers(sf);
     for (const { specifier, node } of specs) {
@@ -131,11 +143,10 @@ export function checkExtendedBoundaries({
       }
 
       const cleanSpec = stripImportQueryHash(specifier);
-      const isRelative =
-        cleanSpec === '.' || cleanSpec === '..' || cleanSpec.startsWith('./') || cleanSpec.startsWith('../');
+      const isRelative = cleanSpec === '.' || cleanSpec === '..' || cleanSpec.startsWith('./') || cleanSpec.startsWith('../');
 
       for (const rule of activeExtRules) {
-        const hasExt = rule.extensions.some((ext) => cleanSpec.endsWith(ext));
+        const hasExt = rule.extensions.some(ext => cleanSpec.endsWith(ext));
         if (relativeExtVerdict(true, isRelative, hasExt)) {
           addDiagWithDedup(
             seen,
@@ -148,16 +159,13 @@ export function checkExtendedBoundaries({
         }
       }
 
-      if (activeForbidRules.length > 0) {
+      if (activeForbidRules.length > 0 || activeAllowRules.length > 0) {
         const resolvedRel = ws.resolveModule(normPath, cleanSpec);
-        const fallbackRel =
-          resolvedRel === null && isRelative
-            ? toPosixPath(posix.join(posix.dirname(normPath), cleanSpec))
-            : null;
+        const fallbackRel = resolvedRel === null && isRelative ? toPosixPath(posix.join(posix.dirname(normPath), cleanSpec)) : null;
         const targetPath = resolvedRel ?? fallbackRel;
         for (const rule of activeForbidRules) {
-          const pkgHit = rule.packages.some((pkg) => matchesPackagePattern(cleanSpec, pkg));
-          const targetHit = targetPath !== null && rule.targets.some((t) => matchesOwnedPathPattern(targetPath, t));
+          const pkgHit = rule.packages.some(pkg => matchesPackagePattern(cleanSpec, pkg));
+          const targetHit = targetPath !== null && rule.targets.some(t => matchesOwnedPathPattern(targetPath, t));
           if (forbidImportVerdict(true, pkgHit || targetHit)) {
             addDiagWithDedup(
               seen,
@@ -166,6 +174,21 @@ export function checkExtendedBoundaries({
               normPath,
               span,
               `Forbidden import "${specifier}" in "${normPath}" violates [boundaries].forbid_imports.`,
+            );
+          }
+        }
+        const isLocalTarget = isRelative || resolvedRel !== null;
+        for (const rule of activeAllowRules) {
+          const isLocalInside = isLocalTarget && targetPath !== null && (!rule.local_only || matchesAny(targetPath, rule.folders, false));
+          const isPkgAllowed = !isLocalTarget && rule.allow_packages.some(pkg => matchesPackagePattern(cleanSpec, pkg));
+          if (allowImportFails(true, false, isLocalInside, isPkgAllowed)) {
+            addDiagWithDedup(
+              seen,
+              diags,
+              'E522',
+              normPath,
+              span,
+              `Import "${specifier}" in "${normPath}" violates [boundaries].allow_imports.`,
             );
           }
         }

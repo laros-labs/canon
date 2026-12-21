@@ -8,14 +8,9 @@ export function resolveUses(area: AreaEnv, program: ProgramEnv, diags: Diagnosti
     const targetAreaName = u.area.name;
     const targetArea = program.areas.get(targetAreaName);
     if (targetArea === undefined) {
-      addDiag(
-        diags,
-        'E201',
-        fileForSpan(area, u.area.span),
-        u.area.span,
-        `Unknown area "${targetAreaName}" in use declaration.`,
-        { area: area.areaName },
-      );
+      addDiag(diags, 'E201', fileForSpan(area, u.area.span), u.area.span, `Unknown area "${targetAreaName}" in use declaration.`, {
+        area: area.areaName,
+      });
       continue;
     }
 
@@ -28,14 +23,7 @@ export function resolveUses(area: AreaEnv, program: ProgramEnv, diags: Diagnosti
         seenPerFile.set(useFile, fileSeen);
       }
       if (fileSeen.has(key)) {
-        addDiag(
-          diags,
-          'E202',
-          useFile,
-          sym.span,
-          `Duplicate import "${key}".`,
-          { area: area.areaName },
-        );
+        addDiag(diags, 'E202', useFile, sym.span, `Duplicate import "${key}".`, { area: area.areaName });
         continue;
       }
       fileSeen.add(key);
@@ -58,14 +46,9 @@ export function resolveUses(area: AreaEnv, program: ProgramEnv, diags: Diagnosti
             { area: area.areaName },
           );
         } else if (area.types.has(sym.name) || area.importedTypes.has(sym.name)) {
-          addDiag(
-            diags,
-            'E202',
-            useFile,
-            sym.span,
-            `Imported type "${sym.name}" conflicts with an existing declaration in scope.`,
-            { area: area.areaName },
-          );
+          addDiag(diags, 'E202', useFile, sym.span, `Imported type "${sym.name}" conflicts with an existing declaration in scope.`, {
+            area: area.areaName,
+          });
         } else {
           area.importedTypes.set(sym.name, typeEntry);
           area.importedTypeSpans.set(sym.name, sym.span);
@@ -86,22 +69,14 @@ export function resolveUses(area: AreaEnv, program: ProgramEnv, diags: Diagnosti
             for (const sub of typeEntry.decl.subDecls) {
               if (sub.kind === 'subset') {
                 const subEntry = targetArea.types.get(sub.name.name);
-                if (
-                  subEntry !== undefined &&
-                  !area.types.has(sub.name.name) &&
-                  !area.importedTypes.has(sub.name.name)
-                ) {
+                if (subEntry !== undefined && !area.types.has(sub.name.name) && !area.importedTypes.has(sub.name.name)) {
                   area.importedTypes.set(sub.name.name, subEntry);
                   area.importedTypeSpans.set(sub.name.name, sym.span);
                 }
               } else {
                 for (const arm of sub.arms) {
                   const armEntry = targetArea.types.get(arm.name.name);
-                  if (
-                    armEntry !== undefined &&
-                    !area.types.has(arm.name.name) &&
-                    !area.importedTypes.has(arm.name.name)
-                  ) {
+                  if (armEntry !== undefined && !area.types.has(arm.name.name) && !area.importedTypes.has(arm.name.name)) {
                     area.importedTypes.set(arm.name.name, armEntry);
                     area.importedTypeSpans.set(arm.name.name, sym.span);
                   }
@@ -143,14 +118,9 @@ export function resolveUses(area: AreaEnv, program: ProgramEnv, diags: Diagnosti
             { area: area.areaName },
           );
         } else if (area.callables.has(sym.name) || area.importedCallables.has(sym.name)) {
-          addDiag(
-            diags,
-            'E202',
-            useFile,
-            sym.span,
-            `Imported callable "${sym.name}" conflicts with an existing declaration in scope.`,
-            { area: area.areaName },
-          );
+          addDiag(diags, 'E202', useFile, sym.span, `Imported callable "${sym.name}" conflicts with an existing declaration in scope.`, {
+            area: area.areaName,
+          });
         } else {
           area.importedCallables.set(sym.name, callEntry);
         }
@@ -169,14 +139,9 @@ export function resolveUses(area: AreaEnv, program: ProgramEnv, diags: Diagnosti
       }
 
       if (!resolvedAny) {
-        addDiag(
-          diags,
-          'E201',
-          useFile,
-          sym.span,
-          `Symbol "${sym.name}" does not exist in area "${targetAreaName}".`,
-          { area: area.areaName },
-        );
+        addDiag(diags, 'E201', useFile, sym.span, `Symbol "${sym.name}" does not exist in area "${targetAreaName}".`, {
+          area: area.areaName,
+        });
       }
     }
   }

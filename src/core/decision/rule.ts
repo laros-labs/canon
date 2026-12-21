@@ -1,12 +1,7 @@
 import type { Expr, RuleDecl } from '../ast.ts';
 import type { Diagnostic } from '../diagnostics.ts';
 import { addDiag, fileForSpan, type AreaEnv, type ProgramEnv } from '../env.ts';
-import {
-  enumerateFiniteValues,
-  evalPureExpr,
-  EvalAbortError,
-  type CanonValue,
-} from '../evaluator.ts';
+import { enumerateFiniteValues, evalPureExpr, EvalAbortError, type CanonValue } from '../evaluator.ts';
 import {
   buildParamEnv,
   emitGroupedOverlapDiagnostics,
@@ -86,9 +81,7 @@ export function checkRuleDecision(
   let productSize = 1;
 
   for (const p of entry.params) {
-    const vals = enumerateFiniteValues(p.type, area, program, {
-      maxSize: MAX_PRODUCT_DOMAIN,
-    });
+    const vals = enumerateFiniteValues(p.type, area, program, { maxSize: MAX_PRODUCT_DOMAIN });
     if (vals === null) {
       finite = false;
       break;
@@ -115,7 +108,7 @@ export function checkRuleDecision(
     return;
   }
 
-  const paramNames = entry.params.map((p) => p.name);
+  const paramNames = entry.params.map(p => p.name);
   const skipHits = new Array<number>(body.skips.length).fill(0);
   const whenHits = new Array<number>(body.whens.length).fill(0);
   let otherwiseHits = 0;
@@ -128,16 +121,7 @@ export function checkRuleDecision(
 
     let skipped = false;
     for (let i = 0; i < body.skips.length; i++) {
-      const res = evalRuleCondition(
-        body.skips[i]!.condition,
-        env,
-        area,
-        program,
-        decl.name.name,
-        paramNames,
-        tuple,
-        diags,
-      );
+      const res = evalRuleCondition(body.skips[i]!.condition, env, area, program, decl.name.name, paramNames, tuple, diags);
       if (res === 'abort') {
         aborted = true;
         return false;
@@ -153,16 +137,7 @@ export function checkRuleDecision(
     if (decl.byPriority) {
       let hit = false;
       for (let wIdx = 0; wIdx < body.whens.length; wIdx++) {
-        const res = evalRuleCondition(
-          body.whens[wIdx]!.condition,
-          env,
-          area,
-          program,
-          decl.name.name,
-          paramNames,
-          tuple,
-          diags,
-        );
+        const res = evalRuleCondition(body.whens[wIdx]!.condition, env, area, program, decl.name.name, paramNames, tuple, diags);
         if (res === 'abort') {
           aborted = true;
           return false;
@@ -186,16 +161,7 @@ export function checkRuleDecision(
     // Non-priority rule: evaluate all clauses to check totality + overlap
     const matched: number[] = [];
     for (let wIdx = 0; wIdx < body.whens.length; wIdx++) {
-      const res = evalRuleCondition(
-        body.whens[wIdx]!.condition,
-        env,
-        area,
-        program,
-        decl.name.name,
-        paramNames,
-        tuple,
-        diags,
-      );
+      const res = evalRuleCondition(body.whens[wIdx]!.condition, env, area, program, decl.name.name, paramNames, tuple, diags);
       if (res === 'abort') {
         aborted = true;
         return false;
@@ -233,7 +199,7 @@ export function checkRuleDecision(
     diags,
     file: declFile,
     areaName: area.areaName,
-    spanForIndex: (idx) => body.whens[idx]!.span,
+    spanForIndex: idx => body.whens[idx]!.span,
     pluralNoun: 'clauses',
     formatMessage: (g, omittedSuffix) => {
       const extra = g.extraFirstCount > 0 ? ` (and ${g.extraFirstCount} other earlier clause${g.extraFirstCount === 1 ? '' : 's'})` : '';

@@ -60,10 +60,7 @@ law guarded_short_circuit [pure]
 `,
     });
 
-    const jsonRun = spawnSync('node', [CLI_DIST, 'test', '--json', '--runs', '15'], {
-      cwd: ws,
-      encoding: 'utf8',
-    });
+    const jsonRun = spawnSync('node', [CLI_DIST, 'test', '--json', '--runs', '15'], { cwd: ws, encoding: 'utf8' });
     expect(jsonRun.status).toBe(0);
     const jsonDiags = JSON.parse(jsonRun.stdout) as Array<{
       code: string;
@@ -78,7 +75,7 @@ law guarded_short_circuit [pure]
         conjuncts: Array<{ text: string; hits: number; evals: number; status: string }>;
       };
     }>;
-    const w406 = jsonDiags.find((d) => d.code === 'W406');
+    const w406 = jsonDiags.find(d => d.code === 'W406');
     expect(w406).toBeDefined();
     expect(w406!.coverage).toBeDefined();
     const cov = w406!.coverage!;
@@ -99,10 +96,7 @@ law guarded_short_circuit [pure]
     expect(cov.conjuncts[2]!.evals).toBe(0);
     expect(cov.conjuncts[2]!.status).toBe('short_circuited');
 
-    const humanRun = spawnSync('node', [CLI_DIST, 'test', '--runs', '15'], {
-      cwd: ws,
-      encoding: 'utf8',
-    });
+    const humanRun = spawnSync('node', [CLI_DIST, 'test', '--runs', '15'], { cwd: ws, encoding: 'utf8' });
     expect(humanRun.status).toBe(0);
     expect(humanRun.stderr).toContain('Hits / Evals');
     expect(humanRun.stderr).toContain('always false');
@@ -131,7 +125,7 @@ law rare_pair [pure]
     const noBind = formatVacuousLawW406(plan!, { attempts: 0, fullHits: 0, evals: [0, 0], hits: [0, 0] }, { runs: 10 });
     expect(noBind.message).toContain('had 0 eligible bindings');
     expect(noBind.message).toContain('no eligible bindings');
-    expect(noBind.coverage.conjuncts.every((c) => c.status === 'no_bindings')).toBe(true);
+    expect(noBind.coverage.conjuncts.every(c => c.status === 'no_bindings')).toBe(true);
 
     const disjoint = formatVacuousLawW406(
       plan!,
@@ -171,7 +165,25 @@ law hyper_sc [pure]
         workspaceRoot: ROOT,
         outGenDir: ROOT,
         config: {} as never,
-        oracle: { ACTION_META: {}, createInitialState: () => ({ atoms: {}, entities: {}, state: {} }), checkLaw: () => null, stepAction: () => { throw new Error('unused'); }, canRunAction: () => false, checkStepLaws: () => null, advanceLawMemory: () => ({}), initEmptyState: () => ({}), emptyLawMemory: () => ({}), generateAtoms: () => ({}), isActionEnabled: () => false, actions: [], invariants: [], laws: [], conditionalLaws: [] } as never,
+        oracle: {
+          ACTION_META: {},
+          createInitialState: () => ({ atoms: {}, entities: {}, state: {} }),
+          checkLaw: () => null,
+          stepAction: () => {
+            throw new Error('unused');
+          },
+          canRunAction: () => false,
+          checkStepLaws: () => null,
+          advanceLawMemory: () => ({}),
+          initEmptyState: () => ({}),
+          emptyLawMemory: () => ({}),
+          generateAtoms: () => ({}),
+          isActionEnabled: () => false,
+          actions: [],
+          invariants: [],
+          laws: [],
+          conditionalLaws: [],
+        } as never,
         boundAdapters: [],
         witnesses: [],
         reproMode: undefined,
@@ -181,7 +193,9 @@ law hyper_sc [pure]
       cov,
       numRuns: 10,
       seed: 42,
-      addTestRun: () => { ran++; },
+      addTestRun: () => {
+        ran++;
+      },
     });
 
     expect(ran).toBeGreaterThan(0);
@@ -226,7 +240,11 @@ law reach_sc [reachable]
     expect(pyCode).toContain('CONDITIONAL_LAWS: list[dict[str, Any]] = [');
 
     // Execute the generated Python module directly without requiring hypothesis/pydantic
-    const pyCheck = spawnSync('python3', ['-c', `${pyCode}
+    const pyCheck = spawnSync(
+      'python3',
+      [
+        '-c',
+        `${pyCode}
 s0 = create_initial_state()
 mem0 = init_law_memory(s0)
 sr = step_action(s0, ActionCall('inc', {'d': 1}))
@@ -236,7 +254,10 @@ sf = check_step_laws(s0, ActionCall('inc', {'d': 1}), sr.next_state, sr.outcome,
 assert sf is None, sf
 assert hits.get('reach_sc', 0) == 0, hits
 assert cov['reach_sc'] == {'attempts': 1, 'fullHits': 0, 'evals': [1, 1, 0], 'hits': [1, 0, 0]}, cov
-`], { encoding: 'utf8' });
+`,
+      ],
+      { encoding: 'utf8' },
+    );
     expect(pyCheck.status).toBe(0);
 
     expect(PY_RUNNER_ADAPTER_SCRIPT).toContain('ad_hits, ad_cov');
@@ -297,17 +318,21 @@ export const v = doubleIt(21);
     const staleJson = spawnSync('node', [CLI_DIST, 'check', '--codegen', '--json'], { cwd: ws, encoding: 'utf8' });
     expect(staleJson.status).toBe(1);
     const parsedDiags = JSON.parse(staleJson.stdout) as Array<{ code: string; file: string; hint?: string }>;
-    expect(parsedDiags.some((d) => d.code === 'E523' && d.file.includes('calc.rules.canon.ts'))).toBe(true);
+    expect(parsedDiags.some(d => d.code === 'E523' && d.file.includes('calc.rules.canon.ts'))).toBe(true);
 
     // Restore generated file, then tamper canon.lock.json directly
     writeFileSync(genRulesPath, origRules, 'utf8');
     const lockPath = join(ws, 'canon.lock.json');
     const origLock = readFileSync(lockPath, 'utf8');
-    writeFileSync(lockPath, origLock.replace(/"([0-9a-f]{64})"/, '"0000000000000000000000000000000000000000000000000000000000000000"'), 'utf8');
+    writeFileSync(
+      lockPath,
+      origLock.replace(/"([0-9a-f]{64})"/, '"0000000000000000000000000000000000000000000000000000000000000000"'),
+      'utf8',
+    );
     const staleLockRes = spawnSync('node', [CLI_DIST, 'check', '--codegen', '--json'], { cwd: ws, encoding: 'utf8' });
     expect(staleLockRes.status).toBe(1);
     const lockDiags = JSON.parse(staleLockRes.stdout) as Array<{ code: string; file: string }>;
-    expect(lockDiags.some((d) => d.code === 'E523' && d.file === 'canon.lock.json')).toBe(true);
+    expect(lockDiags.some(d => d.code === 'E523' && d.file === 'canon.lock.json')).toBe(true);
     writeFileSync(lockPath, origLock, 'utf8');
 
     // Missing file detection without creating the missing file
@@ -315,7 +340,7 @@ export const v = doubleIt(21);
     const missingRes = spawnSync('node', [CLI_DIST, 'check', '--codegen', '--json'], { cwd: ws, encoding: 'utf8' });
     expect(missingRes.status).toBe(1);
     const missDiags = JSON.parse(missingRes.stdout) as Array<{ code: string; message: string }>;
-    expect(missDiags.some((d) => d.code === 'E523' && d.message.includes('is missing'))).toBe(true);
+    expect(missDiags.some(d => d.code === 'E523' && d.message.includes('is missing'))).toBe(true);
     expect(existsSync(genRulesPath)).toBe(false);
   });
 });

@@ -12,9 +12,7 @@ function cloneWithSymbols(src: object, updates: Record<string, unknown>): Record
 function getActionResultType(area: AreaEnv, actionName: string): SemType | undefined {
   const entry = area.callables.get(actionName);
   if (entry === undefined || entry.kind !== 'action') return undefined;
-  return entry.errorType.kind !== 'never'
-    ? { kind: 'result', ok: entry.returnType, err: entry.errorType }
-    : entry.returnType;
+  return entry.errorType.kind !== 'never' ? { kind: 'result', ok: entry.returnType, err: entry.errorType } : entry.returnType;
 }
 
 function remapTypedValue(val: unknown, semType: SemType | undefined, remap: ReadonlyMap<string, string>): unknown {
@@ -38,10 +36,10 @@ function remapTypedValue(val: unknown, semType: SemType | undefined, remap: Read
       return remapTypedValue(val, u.ok, remap);
     }
     case 'list':
-      return Array.isArray(val) ? val.map((el) => remapTypedValue(el, u.elem, remap)) : val;
+      return Array.isArray(val) ? val.map(el => remapTypedValue(el, u.elem, remap)) : val;
     case 'set':
-      if (val instanceof Set) return new Set([...val].map((el) => remapTypedValue(el, u.elem, remap)));
-      return Array.isArray(val) ? val.map((el) => remapTypedValue(el, u.elem, remap)) : val;
+      if (val instanceof Set) return new Set([...val].map(el => remapTypedValue(el, u.elem, remap)));
+      return Array.isArray(val) ? val.map(el => remapTypedValue(el, u.elem, remap)) : val;
     case 'tuple':
       return Array.isArray(val) ? val.map((el, i) => remapTypedValue(el, u.elems[i], remap)) : val;
     case 'map':
@@ -77,12 +75,7 @@ function remapTypedValue(val: unknown, semType: SemType | undefined, remap: Read
  * Type-directed remapping of concurrently created `EntityHandle` strings inside an adapter's
  * action outcome, leaving literal `String` values untouched.
  */
-export function remapBranchOutcome(
-  val: unknown,
-  area: AreaEnv,
-  actionName: string,
-  remap: ReadonlyMap<string, string>,
-): unknown {
+export function remapBranchOutcome(val: unknown, area: AreaEnv, actionName: string, remap: ReadonlyMap<string, string>): unknown {
   const resType = getActionResultType(area, actionName);
   if (remap.size === 0 || resType === undefined) return val;
   if (val !== null && typeof val === 'object' && 'result' in val && !Array.isArray(val) && !(val instanceof Map) && !(val instanceof Set)) {

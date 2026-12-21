@@ -5,6 +5,7 @@ import { runCheckWorkerFromStdin } from './check-parallel.ts';
 import { runCodegen } from './cmd-codegen.ts';
 import { runDiff } from './cmd-diff.ts';
 import { runDocs, runSkill } from './cmd-docs.ts';
+import { runExports } from './cmd-exports.ts';
 import { runFmt } from './cmd-fmt.ts';
 import { runHook } from './cmd-hook.ts';
 import { runTask } from './cmd-task.ts';
@@ -34,6 +35,7 @@ export async function main(argv: readonly string[]): Promise<number> {
   if (cmd === 'diff') return runDiff(rest);
   if (cmd === 'hook') return runHook(rest);
   if (cmd === 'docs' || cmd === 'llms') return runDocs(rest);
+  if (cmd === 'exports') return runExports(rest);
   if (cmd === 'skill') return runSkill(rest);
   console.error(`canon: unknown subcommand "${cmd}"\n${usage()}`);
   return 2;

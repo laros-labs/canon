@@ -326,6 +326,31 @@ def canon_join_over(xs: Any, fn: Callable[[Any], Any], bottom_val: Any, combine:
         acc = combine(acc, fn(item))
     return acc
 
+def _check_string_format(s: str, fmt: str) -> bool:
+    if fmt == 'iana_timezone':
+        if re.fullmatch(r'[A-Za-z_][A-Za-z0-9_+\\-/]*', s) is None: return False
+        try:
+            import zoneinfo
+            zoneinfo.ZoneInfo(s)
+            return True
+        except Exception:
+            return False
+    if fmt == 'iso_date':
+        if re.fullmatch(r'\\d{4}-\\d{2}-\\d{2}', s) is None: return False
+        try:
+            import datetime
+            datetime.date.fromisoformat(s)
+            return True
+        except ValueError:
+            return False
+    if fmt == 'uuid':
+        return re.fullmatch(r'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}', s) is not None
+    if fmt == 'email':
+        return re.fullmatch(r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}', s) is not None
+    if fmt == 'slug':
+        return re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*', s) is not None
+    return True
+
 def check_refinement(val: _T, pred: bool | Callable[[_T], bool], msg: str) -> _T:
     ok_cond = pred(val) if callable(pred) else pred
     if not ok_cond: raise SpecRefinementError(msg)

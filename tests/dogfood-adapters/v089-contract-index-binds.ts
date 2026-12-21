@@ -1,9 +1,5 @@
 import { CanonConfigError, parseCanonConfig } from '../../src/core/config.ts';
-import {
-  buildTsContractAllowlist,
-  buildTsGeneratedContractIndex,
-  suggestContractImport,
-} from '../../src/targets/ts/contract-index-ts.ts';
+import { buildTsContractAllowlist, buildTsGeneratedContractIndex, suggestContractImport } from '../../src/targets/ts/contract-index-ts.ts';
 import {
   classifyContractCandidate,
   contractNameAffinity,
@@ -43,7 +39,7 @@ pub rule check_it(a: ActionInput, t: Tier, f: AppFlag) -> Bool because "Uses imp
     { path: 'specs/app.canon', content: consumerSpec },
   ]);
   const emitted = tsAppEmitter.emitProgram!(prog, { codec: cfg.codec, codegen: cfg.codegen.ts_app });
-  const byPath = new Map(emitted.map((f) => [f.path, f.content]));
+  const byPath = new Map(emitted.map(f => [f.path, f.content]));
   const idx = buildTsGeneratedContractIndex(prog, cfg);
 
   const act = idx.byTypeKey.get('defs::ActionInput');
@@ -62,7 +58,7 @@ pub rule check_it(a: ActionInput, t: Tier, f: AppFlag) -> Bool because "Uses imp
     }
   }
   if (runtimeMode === 'inline') {
-    if (!tier.emissions.some((e) => e.isOwner) || !tier.emissions.some((e) => !e.isOwner)) return false;
+    if (!tier.emissions.some(e => e.isOwner) || !tier.emissions.some(e => !e.isOwner)) return false;
   } else {
     if (tier.emissions.length !== 1 || !tier.emissions[0]!.isOwner) return false;
   }

@@ -28,20 +28,27 @@ export function compareOracleByType(
     return compareCodePoints(String(a), String(b));
   }
   if (u.kind === 'option') {
-    const isNone = (v: unknown) => v === null || (typeof v === 'object' && v !== null && 'tag' in v && (v as { tag?: unknown }).tag === 'none');
-    const aNone = isNone(a), bNone = isNone(b);
+    const isNone = (v: unknown) =>
+      v === null || (typeof v === 'object' && v !== null && 'tag' in v && (v as { tag?: unknown }).tag === 'none');
+    const aNone = isNone(a),
+      bNone = isNone(b);
     if (aNone !== bNone) return aNone ? -1 : 1;
     if (aNone) return 0;
-    const unwrapOpt = (v: unknown) => (typeof v === 'object' && v !== null && 'tag' in v && (v as { tag?: unknown; value?: unknown }).tag === 'some' ? (v as { value?: unknown }).value : v);
+    const unwrapOpt = (v: unknown) =>
+      typeof v === 'object' && v !== null && 'tag' in v && (v as { tag?: unknown; value?: unknown }).tag === 'some'
+        ? (v as { value?: unknown }).value
+        : v;
     return compareOracleByType(unwrapOpt(a), unwrapOpt(b), u.elem, enumMembersOf);
   }
   if (u.kind === 'result' && typeof a === 'object' && a !== null && typeof b === 'object' && b !== null) {
-    const ra = a as { ok: boolean; value: unknown }, rb = b as { ok: boolean; value: unknown };
+    const ra = a as { ok: boolean; value: unknown },
+      rb = b as { ok: boolean; value: unknown };
     if (ra.ok !== rb.ok) return (ra.ok ? 1 : 0) - (rb.ok ? 1 : 0);
     return compareOracleByType(ra.value, rb.value, ra.ok ? u.ok : u.err, enumMembersOf);
   }
   if (u.kind === 'record' && typeof a === 'object' && a !== null && typeof b === 'object' && b !== null) {
-    const ra = a as Record<string, unknown>, rb = b as Record<string, unknown>;
+    const ra = a as Record<string, unknown>,
+      rb = b as Record<string, unknown>;
     for (const [fn, ft] of u.fields) {
       const c = compareOracleByType(ra[fn], rb[fn], ft, enumMembersOf);
       if (c !== 0) return c;
@@ -49,7 +56,8 @@ export function compareOracleByType(
     return 0;
   }
   if (u.kind === 'union' && typeof a === 'object' && a !== null && typeof b === 'object' && b !== null) {
-    const ua = a as { kind: string; args?: readonly unknown[] }, ub = b as { kind: string; args?: readonly unknown[] };
+    const ua = a as { kind: string; args?: readonly unknown[] },
+      ub = b as { kind: string; args?: readonly unknown[] };
     const variants = [...u.variants.keys()];
     const ko = variants.indexOf(ua.kind) - variants.indexOf(ub.kind);
     if (ko !== 0) return ko;
@@ -69,14 +77,20 @@ export function compareOracleByType(
     const len = Math.min(a.length, b.length);
     for (let i = 0; i < len; i++) {
       if (u.kind === 'map') {
-        const pa = a[i] as readonly unknown[], pb = b[i] as readonly unknown[];
+        const pa = a[i] as readonly unknown[],
+          pb = b[i] as readonly unknown[];
         const kc = compareOracleByType(pa?.[0], pb?.[0], u.key, enumMembersOf);
         if (kc !== 0) return kc;
         const vc = compareOracleByType(pa?.[1], pb?.[1], u.value, enumMembersOf);
         if (vc !== 0) return vc;
         continue;
       }
-      const elemT = u.kind === 'tuple' ? (u.elems[i] ?? { kind: 'error' as const }) : u.kind === 'list' || u.kind === 'set' ? u.elem : ({ kind: 'error' as const });
+      const elemT =
+        u.kind === 'tuple'
+          ? (u.elems[i] ?? { kind: 'error' as const })
+          : u.kind === 'list' || u.kind === 'set'
+            ? u.elem
+            : { kind: 'error' as const };
       const c = compareOracleByType(a[i], b[i], elemT, enumMembersOf);
       if (c !== 0) return c;
     }

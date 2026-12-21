@@ -4,9 +4,24 @@ All notable changes to `@laros/canon` will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.10] - 2026-12-21
+
+### Added
+
+- **Constrained `String` generators & validators (`format:` and `sample:`)**: Added built-in `String(format: ...)` constraints (`iana_timezone`, `iso_date`, `uuid`, `email`, `slug`) and custom `String(sample: [...])` generator pools across Core, TypeScript (`ts`, `ts-app`), and Python (`python`, `python-app`), including imported states and `refined_alias` (`where` clauses over formatted strings). Eliminates manual time-zone sanitization in live adapters and validates real values (including values outside default sample pools) strictly at compile time, oracle runtime, and generated decoders.
+- **`canon test --quiet-warnings`**: Added `--quiet-warnings` to suppress remaining non-error warnings in both human and `--json` output while keeping errors, failures, and exit codes intact (`W514`/`W515` remain silenced by default in `canon test`).
+- **Scoped `[boundaries].no_cycles` & `[boundaries].barrel` (TS & Python)**: Extended `no_cycles` to accept `{ folders?, except? }` and `barrel` to accept `{ file, folders?, except? }` or arrays of rules alongside existing boolean/string shorthand, plus per-rule barrel awareness in `W525`/`W526`.
+- **`canon exports` CLI subcommand**: Added `canon exports [--file <path>]... [--area <name>]... [--json]` to follow barrel re-exports (including named aliases, `.js`/`.mjs`/`.cjs` ESM specifiers, `export *`, `export * as ns`, local `export { ... }`, and `export default`) and emit compact signatures with leading JSDoc summaries.
+- **`[boundaries].enum_branch_allow` & `[boundaries].allow_imports` (TS & Python)**: Added multi-folder/except allowlists for branching on `owns enum` types (`E505`) and allowlist-based import isolation (`local_only`, `allow_packages`, `allow_dynamic = false`, `except`, emitting `E522`) with `tsconfig` `paths` alias support.
+
+### Fixed
+
+- **Outcome mismatch (`E506`) reported before created-handle mismatch (`E509`)**: Both TypeScript and Python adapter runners now diff `ActionOutcome` (`E506`) before verifying `handles.created(...)` (`E509`), surfacing actual adapter error codes (such as `err_forbidden`) directly instead of masking them behind missing-handle errors.
+
 ## [0.8.9] - 2026-12-18
 
 ### Added
+
 - **Public enum, subset, and lattice companions (`ts-app`)**: `canon codegen --target ts-app` now emits frozen, literal-tuple `<SCREAMING_SNAKE>_MEMBERS` constants for emitted enums, subsets, and lattices (usable directly with `z.enum(...)` with zero Zod runtime dependency, and reused by generated `_dec_*` decoders), plus `<SCREAMING_SNAKE>_ORDINAL`, `<SCREAMING_SNAKE>_BOTTOM`, `<SCREAMING_SNAKE>_TOP`, `join<Type>`, `meet<Type>`, and `leq<Type>` for lattices using Canon's declared partial/linear lattice semantics and wire mappings. Companions follow `pub_only`/transitive visibility, hide `_O_*` internals, and never trigger `W518`/`E518`. Note: under `function_case = "camel"`, a `pub` rule named `join_<lattice>`, `meet_<lattice>`, or `leq_<lattice>` now collides with the generated lattice companion and receives the `_rule` suffix.
 - **Duplicate generated contract detection (`W525` / `W526`, TypeScript)**: `canon check` now detects handwritten TypeScript string-literal union types / string enums (`W525`) and constant string member arrays (`W526`) duplicating generated `ts-app` contracts using a shared compiler-derived index (`buildTsGeneratedContractIndex`) and single-parse `createTsSourceCache()`. Distinguishes exact declaration-order matches (suggesting `<S>_MEMBERS` or `export type { ... }` / `import type { ... }`) from reordered arrays (advisory only), skips contract consumers (`import type`, `export type ... from`, aliases, `Extract<...>`) and `readonly <GeneratedType>[]` / `satisfies` annotations, ignores small unrelated unions and policy-shaped names, honors symbol-scoped `[hygiene].contract_allowlist`, enforces boundary-safe suggestions (`siblings_isolated`, `forbid_imports`, `barrel`), integrates with `canon check --ratchet` / `--ratchet-update` via line-independent `contract_clones`, and invalidates warm `.canon/cache` across TS, `.canon`, codec, `pub` visibility, `out_dir`, and `[boundaries]` edits.
 - **`pub` declaration visibility & complete `unused_pub` checking (`W518` / `E518`)**: Added `pub` modifiers with `[codegen.ts_app] exports = "auto" | "pub_only"`, `caller_roots`, `unused_pub`, and `unused_pub_ignore_areas`. `unused_pub` verifies `pub` rules, grids, actions, queries, and types (including `import type`, companions, and cross-area transitive reachability) while keeping mechanically generated companions exempt.
@@ -17,6 +32,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [0.8.7] - 2026-12-15
 
 ### Added
+
 - **Generated Application Contracts, Pure Decisions & State Transitions (`ts-app` & `python-app`)**: Added `canon codegen --target ts-app` (`<area>.contract.gen.ts`) and `--target python-app` / `py-app` (`<area>_contract.py`) emitters producing zero-test-dependency (no `fast-check` or `hypothesis` imports) wire-codec types, strict runtime `DecodeResult` validators (`decode*`/`assert*`), discriminated `ActionInput`/`ActionOutcome`/`QueryInput`/`QueryOutcome` envelopes, `<Area>Handlers` + dispatchers, wire-ergonomic pure decision functions, and immutable state-transition + `check*Invariants` engines.
 - **Deep AST Code-Duplication Analysis (`.canon` + Adapters)**: Expanded `W515` and task reuse (`E709`) analysis to alpha-normalize `.canon` IR callables (`rule`/`grid`/`check`/`action`/`query`, controlled via `min_canon_clone_nodes`), optionally detect workspace near-clones across `.canon`/TypeScript/Python via `[hygiene] near_clone_pct`, and include bound `SpecAdapter` implementations.
 - **Boundary Cycle & Barrel Enforcement (`E516` / `E517`)**: Added `[boundaries] no_cycles = true` (detecting circular runtime imports across TypeScript—excluding `import type`—and Python via `topoSortDag`) and `[boundaries] barrel = "index.ts" | "__init__.py"` (requiring cross-area imports to enter via area barrels while skipping test files).
@@ -26,38 +42,45 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Interactive In-Chat Hook Prompts (`[hook] spec_lock_mode = "ask"`)**: Added `[hook]` manifest config and `canon hook pre-tool --spec-lock-mode <deny|ask>` so spec, manifest, and task-scope locks can trigger native in-chat confirmation prompts (`force_ask` in Antigravity, `permissionDecision: "ask"` in Claude Code) while `--no-verify` bypasses and malformed payloads remain hard-denied.
 
 ### Fixed
+
 - **TypeScript Subprocess Worker Exit**: Forced clean `process.exit(0)` in `src/targets/ts/ts-worker.ts` immediately after flushing `result.json` so open DB/server pool handles held by tested adapters never hang `canon test`.
 - **TypeScript Adapter Wire Codec Isolation**: Isolated `[codec]` wire conversions on `binds adapter` and omitted `"result"` cleanly for `Unit` action outcomes.
 
 ## [0.8.6] - 2026-12-10
 
 ### Added
+
 - **Subprocess TypeScript test worker (`[targets.typescript].test_runner = "bun" | "node"`)**: `canon test` now executes TypeScript tests and adapters inside an isolated `bun` or `node` worker subprocess (`src/targets/ts/ts-worker.ts`, `src/targets/ts/ts-exec.ts`), matching Python's `python3` runner boundary for full ABI isolation with project `node_modules` and native addons, while preserving standalone zero-`PATH` fallback, `canon task verify`, and custom `--emitter` plugins in the AOT binary (`scripts/build-aot.mjs`). Un-reserved `targets.typescript.test_runner`.
 - **TypeScript `SpecAdapter` wire codecs & `binds adapter ... with { ... }`**: Added `with { ... }` codec options on `binds adapter` in the AST, parser, and formatter, and wired `wrapAdapterWithCodec` (`src/targets/ts/adapter-codec.ts`, `src/targets/ts/adapter-codec-values.ts`) across TypeScript `SpecAdapter` `init`, `hydrate`, `step` (including `choose` witnesses), `query`, and `project` (including `atomFields` and nested boxed `Option<Option<T>>`), with strict safe-integer wire decoding across both adapters and `binds fn`.
 - **TypeScript AST facade & Bun-first CLI primitives**: Isolated `typescript` compiler access behind `src/targets/ts/ts-lazy.ts` and `src/targets/ts/ts-ast.ts` (keeping non-TS commands decoupled while bundling Canon's pinned `typescript@5.x` inside the AOT worker for Node transpilation and `tsconfig` `paths`), and added Bun-first `Bun.CryptoHasher` (matching Node SHA-256) / `Bun.Glob` primitives with Node 22+ fallbacks (`src/cli/runtime-primitives.ts`).
 
 ### Changed
+
 - **Breaking — default TypeScript wire integer mode (`[codec] int = "number"`)**: Flipped `DEFAULT_CODEC_CONFIG.int` from `"bigint"` to `"number"` (guarded by `Number.isSafeInteger`), so TypeScript `binds fn`, `binds schema`, and `SpecAdapter` use idiomatic JS `number` by default. Existing `bigint` adapters or functions can opt back in via `[codec] int = "bigint"` in `canon.toml` or `with { int: "bigint" }` on the binding clause.
 - **Release CI macOS runner**: Switched the darwin-arm64 release builder in `.github/workflows/release.yml` from `macos-latest` (`macos-26`) to `macos-15` to avoid runner queue timeouts.
 
 ## [0.8.5] - 2026-12-10
 
 ### Added
+
 - **Standalone native Bun AOT executables & CDN installers**: Added `bun run build:aot` (`src/cli/bin.ts` compiled with Bun 1.4.6+ `--compile --aot --aot-allow-code-from-disk --trim`), a 5-platform GitHub Release binary pipeline (`canon-darwin-arm64`, `canon-darwin-x64`, `canon-linux-x64`, `canon-linux-arm64`, `canon-windows-x64`, `SHA256SUMS.txt`) with SHA-256-verified `install.sh` / `install.ps1` CDN installers, embedded offline agent docs & skills (`canon docs [--skill]`, `canon skill [print|install]`), and an in-process `globalThis` `/$bunfs/` bridge (`src/targets/ts/bundled-globals.ts`, `tests/bun-aot.test.ts`), cutting `canon hook pre-tool` latency to ~12 ms and enabling zero-JS-runtime Python usage.
 - **Cross-target verification conformance & `limits` reproduction harness**: Added shared conformance suites (`tests/conformance-p1.test.ts`, `tests/conformance-p2.test.ts`, `tests/python-adversarial.test.ts`) exercising core, TypeScript, and Python targets side by side, plus the runnable `examples/python-limits/` harness pinned to `limits==5.8.0`.
 
 ### Changed
+
 - **Bun-first documentation & CLI hints**: Updated `README.md`, `LLMS.md`, `skills/canon/SKILL.md`, `docs/*`, and missing-`typescript` diagnostics to feature Bun (`bun install -g`, `bun add -d`, `bunx canon`) and standalone AOT binaries alongside Node 22+ compatibility.
 - **Automated release pipeline (`.github/workflows/release.yml`)**: Pushing a version bump to `main` now verifies the release commit cleanly, tags `v<version>` after verification, builds native AOT GitHub Release binaries, and publishes to npm via OIDC Trusted Publishing with provenance.
 - **Bounded diagnostic output & config strictness**: Grouped quadratic Maranget overlap (`E303`) and TypeScript/Python AST-skeleton clone (`W515`) diagnostics with omitted counts, rejected reserved `canon.toml` configuration keys cleanly, and added an explicit target-agnostic `EmitterRegistry` migration diagnostic when `emitProgram()` is called without `{ registry }`.
 
 ### Fixed
+
 - **P1 verification soundness across Python, TypeScript & task contracts**: Fixed Python `[reachable]` runs to explore legal transitions from valid initial worlds instead of arbitrary sampled states; replaced LCG-coupled tuple draws with independent finite-product / joint sampling; enabled live hydrated adapter execution for Python `[any]` step laws (`E506`/`E510`); isolated named `on binds` baseline repro checks (`E707`/`E703`) from unrelated base failures; scheduled read-only adapter `query()` checks in TypeScript alongside explicit witness `E510` enforcement; included single-feasible-order pairs in `--concurrency` linearizability trials; and enforced rename-aware (`git diff --name-status -z -M`) task scopes and `code_surface` tracking.
 - **P2 CLI, loader & witness hardening**: Resolved revision-specific `canon.toml` settings and propagated baseline read/parse errors in `canon diff --strict`; unified `--area` dependency-closure selection across syntax and type diagnostics; made `canon fmt` writes atomic per file with clean path-level I/O diagnostics; shared persistent `asyncio` loops across Python async hooks/concurrency batches; preserved `import.meta.url` and lazy dynamic `import()` temp staging under Node 22+; validated witness area names; and wired `refined_alias` constraints into Python schema fuzzing.
 
 ## [0.8.4] - 2026-12-09
 
 ### Added
+
 - **Python `on adapter` & `on binds` repro parity**: Extended `canon task verify` to execute Python `repro { example ... on adapter("<id>") }` and `on binds` (`binds fn` + `binds schema`) checks across `HEAD` and cached detached `base` worktrees, and documented `--format` and `--allow-spec`/`--allow-code`/`--concurrency` in `--help`.
 - **Python `--concurrency` linearizability parity**: Explores 2-way concurrent execution across `asyncio.gather` / `ThreadPoolExecutor` with reserved initial-state slots, shared event loop per trial batch, type-directed entity handle remapping, and proper async/coroutine vs synchronous method handling.
 - **Antigravity & heredoc-aware `PreToolUse` hooks**: Added `--format <claude|antigravity>` with automatic Antigravity envelope detection (`{"decision":"allow"|"deny"}`) and heredoc-aware shell command parsing (`src/core/hook-heredoc.ts`) that allows read-only heredocs while blocking writes to protected paths.
@@ -66,12 +89,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Docs site & offline AI agent docs**: Added `docs.laros.systems` multi-page documentation (`docs/docs.manifest.json`, `docs/reference/*`, user guides, `.github/workflows/docs-dispatch.yml`) plus version-pinned [`LLMS.md`](LLMS.md) and [`skills/canon/SKILL.md`](skills/canon/SKILL.md) bundled in `@laros/canon`.
 
 ### Changed
+
 - **Unified `canon 0.8` specification header**: Bumped `.canon` source headers and default `project.spec_version` from `0.6` to `0.8` across the parser, config defaults, self-dogfooded specs, and examples so pre-`1.0` `.canon` and `.task.canon` contracts align on `0.8`.
 - **Full self-dogfooding across `specs/*.canon`**: Expanded `specs/canon_{core,task,targets,cli}.canon` with bound compiler adapters under `tests/dogfood-adapters/`, replacing redundant handmade unit tests (`31 -> 20` test files).
 - **Node 22+ TypeScript staging loader performance**: Added in-process transpilation and per-run module caches (`TRANSPILE_CACHE`, `boundModuleCache`), AST rewrites preserving `import.meta.dirname` / `import.meta.filename`, and real workspace source paths on `E501` load failures.
 - **Documentation & Marketing Pass**: Split monolithic `DESIGN.md` into `docs/SPECIFICATION.md`, `docs/reference/*`, `docs/ARCHITECTURE.md`, `docs/ROADMAP.md`, `docs/GETTING_STARTED.md`, `docs/TESTING_AND_ADAPTERS.md`, `docs/TASK_WORKFLOW.md`, and `docs/case-studies/python-limits.md`; focused `README.md` on core value propositions and quick navigation.
 
 ### Fixed
+
 - **Python strict wire & union decoding**: Rejected `float`, `str`, and `bool` payloads for `Int`, validated union variant payload arity strictly, and quoted mismatched values with `!r` in diagnostics.
 - **Refined negative literals**: Accepted signed negative integer literals (`-1`, `(-1)`, `-(1)`) directly against compatible `refined_alias` bounds (`E205` fix).
 - **Law failure diagnostics & crash isolation**: Included exact failing input bindings (`inputs: ...`) anchored at `law.span` on external `[pure]`/`[any]` `E506` diagnostics, and isolated per-law, per-example, and per-schema exceptions so one failure does not abort remaining checks.
@@ -80,22 +105,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [0.8.3] - 2026-12-09
 
 ### Added
+
 - **First-class Python target (`@laros/canon/targets/python`, `target = "python"`)**: emits Python 3.12+ dataclass/TypedDict/Literal oracles (`<area>_oracle_gen.py`) with truncating `div_int`/`mod_int`, strict `bool` vs `int` equality (`canon_eq`), transactional `refuse`, temporal memory, and `hypothesis` strategies.
 - **Python static analyzer & live `canon test` runner**: uses Python stdlib `ast` for boundary (`E504`, `E505`, `E511`, `E512`, `E513`), hygiene (`W514`, `W515`), `binds fn` / Pydantic `binds schema` inspection (`E501`, `E502`), `must_reuse`, and `code_surface` diff checks; runs `canon test` across `[pure]`/`[any]`/`[reachable]` laws, Pydantic models, `binds fn` (`W411` resolution), twin adapters, JSON witnesses, and `SpecAdapter` fuzzing with oracle-refined parameter sampling and automatic greedy witness shrinking (`E506`).
 - **Standalone example (`examples/merge_gate.canon`)**: runnable pull-request merge-gate specification matching `README.md`.
 
 ### Changed
+
 - **Target-agnostic core decoupling**: moved `tsOracleEmitter` and TypeScript codegen from `src/core/` into `src/targets/ts/`, moved target-specific `[project].tsconfig` / `[project].test_runner` settings into validated `[targets.<id>]` tables (`[targets.typescript]`, `[targets.python]`), and generalized `TargetReuseSuggestion` in task reuse briefs.
 
 ## [0.8.1] - 2026-12-08
 
 ### Added
+
 - **`canon task init` & `--help`**: scaffolds `.canon/task.canon` contracts cleanly and prints full contract reference templates.
 - **Scoped `--draft` `E305` & task verification ergonomics**: checks `?` holes only inside modified/added symbols under `verify { draft: true }` or `--draft`, filters unrelated non-error warnings outside `verify.areas`, permits `area_header` additions for `binds fn` workflows, generates `<gen_dir>/canon-binds.gen.ts` for `knip`, and bundles `typescript@^5.8.0`.
 
 ## [0.8.0] - 2026-12-08
 
 ### Added
+
 - **Task Contracts (`.task.canon`, `canon task 0.8`) (`v0.8` / DESIGN §8.4)**: added `parseTaskContract`, `formatTaskContract` (`canon fmt` support), `resolveTaskContract` (`E703`), `bugfix` / `feature` / `refactor` mode semantics, `scope { allow_spec, allow_code }` (`owns(area)` + globs), `repro`, `expect_diff` (`must_modify`, `must_add`, `must_reuse`, `preserve_laws`, `preserve_invariants`, `preserve_examples`, `no_wildcard_absorptions`, `forbid_reimplementation`, `allow_weaken`), and `verify { areas, concurrency }`.
 - **Scope, Anti-Weakening & Live Symbol-Scoped Hook Firewall (`E704`–`E706`)**: `verifyTaskSpecDiff` and `verifyTaskCodeScope` enforce spec/code blast radius, auto-allow legal `use` header imports in areas with allowed changes, promote `W307` wildcard absorptions to `E705`, and check `must_modify` / `must_add` completeness (`E706`). `canon hook pre-tool` adds `CANON_TASK_UNLOCK=1` self-protection on `*.task.canon`, `canon.toml`, and `*.known.json`, `scope.allow_code` checks, mutating `Bash` spec/code blocks, and in-memory `.canon` AST diff verification on `Edit`/`Write`/`MultiEdit` without needing `CANON_SPEC_UNLOCK=1`.
 - **Red-to-Green `repro` Runner & `canon task` CLI (`E707`–`E708`)**: added `canon task <status|context|verify|finish>` with in-memory `on spec` base AST oracle replay, cached detached-worktree (`.canon/cache/worktrees/<sha>`) `on adapter("<id>")` replay, and `finish` cleanup with `Canon-Task` / `Canon-Base` / `Canon-Decision` / `Canon-Verified-Areas` commit trailers.
@@ -106,6 +135,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [0.7.0] - 2026-12-08
 
 ### Added
+
 - **`SpecAdapter` contract & handle virtualization (`v0.7` / DESIGN §8.3)**: `InitHandles`, `StepHandles`, `QueryHandles`, `SpecAdapter`, and bidirectional `HandleTable` verifying optimistic `created()`/`chose()` bindings (`E509`), adapter capabilities (`E510`), and step/outcome/projected-state parity (`E506`).
 - **Codec ergonomics & monorepo binding (`laros` pilot fixes)**: wire-name remapping (`with { variants: { canon_member: "wireLiteral" } }`) for `enum`/`lattice`/`subset` bindings and `E505` analysis, `z.literal(...)` static schema support for 1-variant enums, per-field `option` overrides (`"null"` / `"undefined"` / `"omit"` / `"nullish"`), multi-`tsconfig` `project.tsconfig` arrays + nearest enclosing `tsconfig.json` and `#subpath` import resolution across workspace shells, `String?` support in `sweep`, `--draft` `?("...")` holes in expressions (`if ... then ... else`, `match`, rules), exact/bounded `String` refinement arbitrary synthesis (`$canonFilter`), recursive pre-state liveness enforcement for `Option<Entity>` / container entity parameters, and accurate `fast-check` run counts in `canon test`.
 - **Execution scaling, ergonomics & diagnostics (`laros` final pre-`v0.8` batch)**: joint `fc.tuple(...)` sampling for multi-variable `[pure]` and external laws (`O(numRuns)` instead of `O(numRuns^k)`), graceful `E501`/`E502` exit `1` handling without crashing `canon test`, live execution of `binds fn` `example` blocks during `canon test` (suppressing `W411`), `W412` dead-action seeding from passing `example` traces, `W230` warning when `action` `return` reads mutated fields without `next(...)`, contextual keyword relaxation (`record`, `rec`, `diff`, `check`, `err`, `code`, `reads`, ...) in field/variant/parameter positions, and $O(N)$ `exactKey`-bucketed AST clone detection (`W515`) + `[hygiene] min_clone_nodes` / `clone_allowlist` & diff-scoped near-clone warnings.
@@ -116,12 +146,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [0.6.0] - 2026-12-08
 
 ### Added
+
 - **Expressive types & modeling primitives (`v0.6` / DESIGN §4–6)**: `Timestamp`, `Duration`, `opaque` handles, tuples, parameterized generics, recursive types, multi-column Maranget symbolic decision engine (`>1,000,000`-cell grids), relational `closure`, nondeterministic `choose`, `create_each`, `query`, `check`, `effect`, cross-area `reads`, `[pure]` / `[any]` multi-state laws, and `assume` constraint solving (`arbValidWorld`).
 - **Deep TypeScript binding & AST hygiene checks**: `binds fn`, `binds schema` (Zod/Standard Schema deep AST inspection), `binds adapter`, `CodecOptions` (`field_case`, `option`, `rename`), and TypeScript AST skeleton clone profiler.
 
 ## [0.1.0] - 2026-12-07
 
 ### Added
+
 - **Canon v0.5 language frontend & Core IR** (`@laros/canon`): lexer with UTF-8 BOM/CR/astral Unicode handling, recursive-descent parser, deterministic formatter (`canon fmt`), cross-area name/type resolver (`imports only`, `enum`/`subset`/`partition`, `lattice`, `record`, tagged unions, refined `Int`/`String`/`List` types), and desugared Core IR (`src/core/ir/`).
 - **Finite decision verification & flow narrowing**: exhaustive, disjoint, and dead-clause verification across `grid`, `rule`, and `match` with generalized uncovered witnesses (`E302`–`E304`) and `--draft` hole support (`E305`).
 - **Stateful execution & examples**: bounded `atom` and `entity` pools (`create`, `destroy`, `live`, `instances`), `state` singletons, transactional `refuse when`, compile-time `example` checks (`E401`, `E402`), and bounded BFS dead-action detection (`E405`).

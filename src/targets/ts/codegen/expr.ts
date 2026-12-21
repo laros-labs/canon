@@ -3,15 +3,7 @@ import type { IrExpr } from '../../../core/ir/types.ts';
 import { unwrapType } from '../../../core/types.ts';
 import { compileCallIrExpr, compileCtorRef } from './calls.ts';
 import { cloneCompileCtx, compareFnExprForType, hasIdentUsage, nextTmp, type CompileContext } from './context.ts';
-import {
-  compileBinaryIrExpr,
-  PREC_LOWEST,
-  PREC_OR,
-  PREC_POSTFIX,
-  PREC_TERNARY,
-  PREC_UNARY,
-  wrapPrec,
-} from './expr-binary.ts';
+import { compileBinaryIrExpr, PREC_LOWEST, PREC_OR, PREC_POSTFIX, PREC_TERNARY, PREC_UNARY, wrapPrec } from './expr-binary.ts';
 import { compileBuiltinCall } from './expr-builtins.ts';
 import { compileMatchStatements } from './expr-match.ts';
 import { resolveTypeNameTS, sanitizeIdent, typeKey, vName } from './names.ts';
@@ -67,34 +59,28 @@ export function compileIrExpr(expr: IrExpr, ctx: CompileContext, parentPrec = PR
       return `${compileIrExpr(expr.target, ctx, PREC_POSTFIX)}.${expr.field}`;
     }
     case 'record_lit': {
-      const props = expr.fields.map((f) => `${f.name}: ${compileIrExpr(f.value, ctx)}`);
+      const props = expr.fields.map(f => `${f.name}: ${compileIrExpr(f.value, ctx)}`);
       return `{ ${props.join(', ')} }`;
     }
     case 'record_update': {
       const baseCode = compileIrExpr(expr.target, ctx);
-      const updates = expr.fields.map((f) => `${f.name}: ${compileIrExpr(f.value, ctx)}`);
+      const updates = expr.fields.map(f => `${f.name}: ${compileIrExpr(f.value, ctx)}`);
       return `{ ...${baseCode}, ${updates.join(', ')} }`;
     }
     case 'set_lit': {
       if (expr.elements.length === 0) {
-        const elTs =
-          expr.elemType.kind !== 'error' && expr.elemType.kind !== 'never'
-            ? resolveTypeNameTS(expr.elemType, ctx)
-            : 'never';
+        const elTs = expr.elemType.kind !== 'error' && expr.elemType.kind !== 'never' ? resolveTypeNameTS(expr.elemType, ctx) : 'never';
         return `([] as readonly (${elTs})[])`;
       }
-      const els = expr.elements.map((e) => compileIrExpr(e, ctx)).join(', ');
+      const els = expr.elements.map(e => compileIrExpr(e, ctx)).join(', ');
       return `canonSort([${els}], ${compareFnExprForType(expr.elemType, ctx)})`;
     }
     case 'list_lit': {
       if (expr.elements.length === 0) {
-        const elTs =
-          expr.elemType.kind !== 'error' && expr.elemType.kind !== 'never'
-            ? resolveTypeNameTS(expr.elemType, ctx)
-            : 'never';
+        const elTs = expr.elemType.kind !== 'error' && expr.elemType.kind !== 'never' ? resolveTypeNameTS(expr.elemType, ctx) : 'never';
         return `([] as readonly (${elTs})[])`;
       }
-      return `[${expr.elements.map((e) => compileIrExpr(e, ctx)).join(', ')}]`;
+      return `[${expr.elements.map(e => compileIrExpr(e, ctx)).join(', ')}]`;
     }
     case 'map_of': {
       if (expr.comp !== undefined) {
@@ -121,15 +107,13 @@ export function compileIrExpr(expr: IrExpr, ctx: CompileContext, parentPrec = PR
       if (expr.entries.length === 0) {
         return `([] as readonly (readonly [${resolveTypeNameTS(expr.keyType, ctx)}, ${resolveTypeNameTS(expr.valType, ctx)}])[])`;
       }
-      const entries = expr.entries
-        .map((e) => `[${compileIrExpr(e.key, ctx)}, ${compileIrExpr(e.value, ctx)}] as const`)
-        .join(', ');
+      const entries = expr.entries.map(e => `[${compileIrExpr(e.key, ctx)}, ${compileIrExpr(e.value, ctx)}] as const`).join(', ');
       return `canonSortEntries([${entries}], ${compareFnExprForType(expr.keyType, ctx)})`;
     }
     case 'tuple_proj':
       return `${compileIrExpr(expr.target, ctx, PREC_POSTFIX)}[${expr.index}]`;
     case 'tuple_lit':
-      return `([${expr.elements.map((e) => compileIrExpr(e, ctx, PREC_LOWEST)).join(', ')}] as const)`;
+      return `([${expr.elements.map(e => compileIrExpr(e, ctx, PREC_LOWEST)).join(', ')}] as const)`;
     case 'set_comp': {
       const itemVar = vName(expr.item);
       const subVars = new Map(ctx.vars);
@@ -199,9 +183,10 @@ export function compileIrExpr(expr: IrExpr, ctx: CompileContext, parentPrec = PR
       if (lt.kind !== 'lattice') return bodyCode;
       const tsName = ctx.tsNameByKey.get(typeKey(lt.area, lt.name)) ?? sanitizeIdent(lt.name);
       const voidItem = hasIdentUsage(bodyCode, itemVar) ? '' : `void ${itemVar}; `;
-      const step = lt.joinMatrix !== undefined
-        ? `MEMBERS_${tsName}[LATTICE_JOIN_${tsName}[ORDINAL_${tsName}[_acc]]![ORDINAL_${tsName}[_v]]!]!`
-        : `(ORDINAL_${tsName}[_acc] >= ORDINAL_${tsName}[_v] ? _acc : _v)`;
+      const step =
+        lt.joinMatrix !== undefined
+          ? `MEMBERS_${tsName}[LATTICE_JOIN_${tsName}[ORDINAL_${tsName}[_acc]]![ORDINAL_${tsName}[_v]]!]!`
+          : `(ORDINAL_${tsName}[_acc] >= ORDINAL_${tsName}[_v] ? _acc : _v)`;
       return `((_xs: readonly (${itemTs})[]) => { let _acc: ${tsName} = BOTTOM_${tsName}; for (const ${itemVar} of _xs) { ${voidItem}const _v: ${tsName} = ${bodyCode}; _acc = ${step}; } return _acc; })(${iterCode})`;
     }
     case 'list_comp': {

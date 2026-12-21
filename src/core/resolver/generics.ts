@@ -7,11 +7,7 @@ function sanitizePart(raw: string): string {
   return raw.replace(/[^A-Za-z0-9_]/g, '_');
 }
 
-export function withTypeParams<T>(
-  area: AreaEnv,
-  typeParams: readonly (IdentNode | string)[] | undefined,
-  fn: () => T,
-): T {
+export function withTypeParams<T>(area: AreaEnv, typeParams: readonly (IdentNode | string)[] | undefined, fn: () => T): T {
   if (typeParams === undefined || typeParams.length === 0) return fn();
   const prev = area.activeTypeParams;
   const next = new Set(prev);
@@ -28,29 +24,56 @@ export function withTypeParams<T>(
 
 export function typeKeySegment(t: SemType): string {
   switch (t.kind) {
-    case 'error': return 'Err';
-    case 'never': return 'Never';
-    case 'unit': return 'Unit';
-    case 'bool': return 'Bool';
-    case 'int': return 'Int';
-    case 'timestamp': return 'Timestamp';
-    case 'duration': return 'Duration';
-    case 'string': return 'String';
-    case 'state': return 'State';
-    case 'any_result': return 'AnyResult';
-    case 'type_param': return `TP_${sanitizePart(t.name)}`;
-    case 'enum': case 'lattice': case 'subset': case 'opaque': case 'atom': case 'entity': case 'refined_alias':
+    case 'error':
+      return 'Err';
+    case 'never':
+      return 'Never';
+    case 'unit':
+      return 'Unit';
+    case 'bool':
+      return 'Bool';
+    case 'int':
+      return 'Int';
+    case 'timestamp':
+      return 'Timestamp';
+    case 'duration':
+      return 'Duration';
+    case 'string':
+      return 'String';
+    case 'state':
+      return 'State';
+    case 'any_result':
+      return 'AnyResult';
+    case 'type_param':
+      return `TP_${sanitizePart(t.name)}`;
+    case 'enum':
+    case 'lattice':
+    case 'subset':
+    case 'opaque':
+    case 'atom':
+    case 'entity':
+    case 'refined_alias':
       return sanitizePart(t.name);
     case 'refined':
       return t.base === 'int' ? `Int_${sanitizePart(`${t.min}_${t.max}`)}` : `Str_${t.min}_${t.max}_${t.alphabet ?? 'utf8'}`;
-    case 'option': return `Opt_${typeKeySegment(t.elem)}_`;
-    case 'list': return `List_${typeKeySegment(t.elem)}_`;
-    case 'set': return `Set_${typeKeySegment(t.elem)}_`;
-    case 'result': return `Res_${typeKeySegment(t.ok)}_${typeKeySegment(t.err)}_`;
-    case 'map': return `Map_${typeKeySegment(t.key)}_${typeKeySegment(t.value)}_`;
-    case 'tuple': return `Tup_${t.elems.map(typeKeySegment).join('_')}_`;
-    case 'record': return t.name !== undefined ? sanitizePart(t.name) : `Rec_${[...t.fields.entries()].map(([k, v]) => `${k}_${typeKeySegment(v)}`).join('_')}_`;
-    case 'union': return sanitizePart(t.name);
+    case 'option':
+      return `Opt_${typeKeySegment(t.elem)}_`;
+    case 'list':
+      return `List_${typeKeySegment(t.elem)}_`;
+    case 'set':
+      return `Set_${typeKeySegment(t.elem)}_`;
+    case 'result':
+      return `Res_${typeKeySegment(t.ok)}_${typeKeySegment(t.err)}_`;
+    case 'map':
+      return `Map_${typeKeySegment(t.key)}_${typeKeySegment(t.value)}_`;
+    case 'tuple':
+      return `Tup_${t.elems.map(typeKeySegment).join('_')}_`;
+    case 'record':
+      return t.name !== undefined
+        ? sanitizePart(t.name)
+        : `Rec_${[...t.fields.entries()].map(([k, v]) => `${k}_${typeKeySegment(v)}`).join('_')}_`;
+    case 'union':
+      return sanitizePart(t.name);
   }
 }
 
@@ -62,23 +85,30 @@ export function containsTypeParam(t: SemType, visited = new Set<SemType>()): boo
   if (visited.has(t)) return false;
   visited.add(t);
   switch (t.kind) {
-    case 'type_param': return true;
-    case 'option': case 'list': case 'set': return containsTypeParam(t.elem, visited);
-    case 'result': return containsTypeParam(t.ok, visited) || containsTypeParam(t.err, visited);
-    case 'map': return containsTypeParam(t.key, visited) || containsTypeParam(t.value, visited);
-    case 'tuple': return t.elems.some((e) => containsTypeParam(e, visited));
-    case 'record': return [...t.fields.values()].some((ft) => containsTypeParam(ft, visited));
-    case 'union': return [...t.variants.values()].some((args) => args.some((a) => containsTypeParam(a, visited)));
-    case 'refined_alias': return containsTypeParam(t.base, visited);
-    default: return false;
+    case 'type_param':
+      return true;
+    case 'option':
+    case 'list':
+    case 'set':
+      return containsTypeParam(t.elem, visited);
+    case 'result':
+      return containsTypeParam(t.ok, visited) || containsTypeParam(t.err, visited);
+    case 'map':
+      return containsTypeParam(t.key, visited) || containsTypeParam(t.value, visited);
+    case 'tuple':
+      return t.elems.some(e => containsTypeParam(e, visited));
+    case 'record':
+      return [...t.fields.values()].some(ft => containsTypeParam(ft, visited));
+    case 'union':
+      return [...t.variants.values()].some(args => args.some(a => containsTypeParam(a, visited)));
+    case 'refined_alias':
+      return containsTypeParam(t.base, visited);
+    default:
+      return false;
   }
 }
 
-export function substituteSemType(
-  t: SemType,
-  subst: ReadonlyMap<string, SemType>,
-  cache: Map<SemType, SemType> = new Map(),
-): SemType {
+export function substituteSemType(t: SemType, subst: ReadonlyMap<string, SemType>, cache: Map<SemType, SemType> = new Map()): SemType {
   if (subst.size === 0) return t;
   const hit = cache.get(t);
   if (hit !== undefined) return hit;
@@ -91,7 +121,11 @@ export function substituteSemType(
     case 'option':
       return { kind: 'option', elem: substituteSemType(t.elem, subst, cache) };
     case 'list':
-      return { kind: 'list', elem: substituteSemType(t.elem, subst, cache), ...(t.lenBounds !== undefined ? { lenBounds: t.lenBounds } : {}) };
+      return {
+        kind: 'list',
+        elem: substituteSemType(t.elem, subst, cache),
+        ...(t.lenBounds !== undefined ? { lenBounds: t.lenBounds } : {}),
+      };
     case 'set':
       return { kind: 'set', elem: substituteSemType(t.elem, subst, cache) };
     case 'result':
@@ -99,17 +133,17 @@ export function substituteSemType(
     case 'map':
       return { kind: 'map', key: substituteSemType(t.key, subst, cache), value: substituteSemType(t.value, subst, cache) };
     case 'tuple':
-      return { kind: 'tuple', elems: t.elems.map((e) => substituteSemType(e, subst, cache)) };
+      return { kind: 'tuple', elems: t.elems.map(e => substituteSemType(e, subst, cache)) };
     case 'record': {
       const fields = new Map<string, SemType>();
-      const newArgs = t.typeArgs?.map((a) => substituteSemType(a, subst, cache));
+      const newArgs = t.typeArgs?.map(a => substituteSemType(a, subst, cache));
       const baseName = t.genericBaseName ?? t.name;
-      const concreteName = newArgs !== undefined && newArgs.length > 0 && baseName !== undefined
-        ? mangleGenericName(baseName, newArgs)
-        : t.name;
-      const displayName = newArgs !== undefined && newArgs.length > 0 && baseName !== undefined
-        ? `${baseName}<${newArgs.map(formatSemType).join(', ')}>`
-        : t.displayName;
+      const concreteName =
+        newArgs !== undefined && newArgs.length > 0 && baseName !== undefined ? mangleGenericName(baseName, newArgs) : t.name;
+      const displayName =
+        newArgs !== undefined && newArgs.length > 0 && baseName !== undefined
+          ? `${baseName}<${newArgs.map(formatSemType).join(', ')}>`
+          : t.displayName;
       const out: Extract<SemType, { kind: 'record' }> = {
         kind: 'record',
         ...(t.area !== undefined ? { area: t.area } : {}),
@@ -127,14 +161,11 @@ export function substituteSemType(
     }
     case 'union': {
       const variants = new Map<string, readonly SemType[]>();
-      const newArgs = t.typeArgs?.map((a) => substituteSemType(a, subst, cache));
+      const newArgs = t.typeArgs?.map(a => substituteSemType(a, subst, cache));
       const baseName = t.genericBaseName ?? t.name;
-      const concreteName = newArgs !== undefined && newArgs.length > 0
-        ? mangleGenericName(baseName, newArgs)
-        : t.name;
-      const displayName = newArgs !== undefined && newArgs.length > 0
-        ? `${baseName}<${newArgs.map(formatSemType).join(', ')}>`
-        : t.displayName;
+      const concreteName = newArgs !== undefined && newArgs.length > 0 ? mangleGenericName(baseName, newArgs) : t.name;
+      const displayName =
+        newArgs !== undefined && newArgs.length > 0 ? `${baseName}<${newArgs.map(formatSemType).join(', ')}>` : t.displayName;
       const out: Extract<SemType, { kind: 'union' }> = {
         kind: 'union',
         area: t.area,
@@ -148,7 +179,10 @@ export function substituteSemType(
       };
       cache.set(t, out);
       for (const [vn, argTs] of t.variants) {
-        variants.set(vn, argTs.map((a) => substituteSemType(a, subst, cache)));
+        variants.set(
+          vn,
+          argTs.map(a => substituteSemType(a, subst, cache)),
+        );
       }
       return out;
     }
@@ -170,7 +204,14 @@ export function instantiateGenericType(
   const params = entry.typeParams ?? [];
   if (params.length !== typeArgs.length) {
     if (diags !== undefined && span !== undefined) {
-      addDiag(diags, 'E205', fileForSpan(area, span), span, `Generic type "${entry.name}" expects ${params.length} type argument(s), got ${typeArgs.length}.`, { area: area.areaName });
+      addDiag(
+        diags,
+        'E205',
+        fileForSpan(area, span),
+        span,
+        `Generic type "${entry.name}" expects ${params.length} type argument(s), got ${typeArgs.length}.`,
+        { area: area.areaName },
+      );
     }
     return { kind: 'error' };
   }
@@ -226,7 +267,10 @@ export function instantiateGenericType(
     cache.set(cacheKey, inst);
     const subCache = new Map<SemType, SemType>([[entry.semType, inst]]);
     for (const [vn, argTs] of entry.semType.variants) {
-      variants.set(vn, argTs.map((at) => substituteSemType(at, subst, subCache)));
+      variants.set(
+        vn,
+        argTs.map(at => substituteSemType(at, subst, subCache)),
+      );
     }
     return inst;
   }
@@ -242,7 +286,10 @@ function matchTypePattern(pat: SemType, actual: SemType, bound: Map<string, SemT
     bound.set(pat.name, prev === undefined ? actual : (lub(prev, actual) ?? prev));
     return;
   }
-  if (pat.kind === 'option' && actual.kind === 'option') { matchTypePattern(pat.elem, actual.elem, bound); return; }
+  if (pat.kind === 'option' && actual.kind === 'option') {
+    matchTypePattern(pat.elem, actual.elem, bound);
+    return;
+  }
   if ((pat.kind === 'list' && actual.kind === 'list') || (pat.kind === 'set' && actual.kind === 'set')) {
     matchTypePattern(pat.elem, actual.elem, bound);
     return;

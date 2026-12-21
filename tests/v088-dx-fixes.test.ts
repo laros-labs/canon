@@ -29,7 +29,7 @@ function runCli(cwd: string, args: string[]): SpawnSyncReturns<string> {
 
 function checkSpec(spec: string, fileName: string) {
   const p = parse(spec, fileName);
-  expect(p.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  expect(p.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
   expect(p.ast).not.toBeNull();
   return checkProgram([{ file: fileName, ast: p.ast! }]);
 }
@@ -45,22 +45,11 @@ function checkStrictTs(program: ProgramEnv, prefix: string): void {
   writeFileSync(
     join(dir, 'tsconfig.json'),
     JSON.stringify({
-      compilerOptions: {
-        strict: true,
-        target: 'ES2022',
-        module: 'ESNext',
-        moduleResolution: 'bundler',
-        noEmit: true,
-        skipLibCheck: true,
-      },
+      compilerOptions: { strict: true, target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', noEmit: true, skipLibCheck: true },
     }),
     'utf8',
   );
-  const chk = spawnSync(process.execPath, ['check', '-p', join(dir, 'tsconfig.json')], {
-    cwd: dir,
-    encoding: 'utf8',
-    timeout: 15000,
-  });
+  const chk = spawnSync(process.execPath, ['check', '-p', join(dir, 'tsconfig.json')], { cwd: dir, encoding: 'utf8', timeout: 15000 });
   expect({ status: chk.status, msg: chk.status === 0 ? '' : `${chk.stdout}\n${chk.stderr}` }).toEqual({ status: 0, msg: '' });
 }
 
@@ -114,7 +103,7 @@ example "narrowed create skips on none and creates on some" because "x != none n
 }
 `;
     const res = checkSpec(spec, 'vault_link.canon');
-    expect(res.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(res.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
     checkStrictTs(res.program, 'narrow-create');
     checkPythonSyntax(res.program, 'narrow-create');
   });
@@ -175,7 +164,7 @@ example "widening checks pass" because "Refined intervals pass into broader refi
 }
 `;
     const okRes = checkSpec(okSpec, 'timers.canon');
-    expect(okRes.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(okRes.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
     checkStrictTs(okRes.program, 'refined-widen');
     checkPythonSyntax(okRes.program, 'refined-widen');
 
@@ -194,7 +183,7 @@ rule bad_plain(i: Int) -> WaitMs because "Should fail: plain Int cannot enter bo
 rule bad_even(j: JitterMs) -> EvenSmall because "Should fail: sup has non-bound modulo predicate." = expect_even(j)
 `;
     const badRes = checkProgram([{ file: 'bad_timers.canon', ast: parse(badSpec, 'bad_timers.canon').ast! }]);
-    const e205 = badRes.diagnostics.filter((d) => d.code === 'E205');
+    const e205 = badRes.diagnostics.filter(d => d.code === 'E205');
     expect(e205.length).toBeGreaterThanOrEqual(3);
   });
 
@@ -212,7 +201,7 @@ example "put infers map_empty type" because "Inferring key and value removes dum
 }
 `;
     const res = checkSpec(spec, 'map_infer.canon');
-    expect(res.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(res.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
     checkStrictTs(res.program, 'map-infer');
     checkPythonSyntax(res.program, 'map-infer');
   });

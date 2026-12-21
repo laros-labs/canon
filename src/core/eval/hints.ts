@@ -16,30 +16,12 @@ export type EvalIrExprFn = (
 ) => CanonValue;
 
 /** Derives a contextual `SemType` hint from an evaluated `CanonValue`, if structural. */
-export function canonValueToSemTypeHint(
-  v: CanonValue,
-  area: AreaEnv,
-  program: ProgramEnv,
-): SemType | undefined {
+export function canonValueToSemTypeHint(v: CanonValue, area: AreaEnv, program: ProgramEnv): SemType | undefined {
   switch (v.kind) {
     case 'enum':
-      return (
-        program.areas.get(v.area)?.types.get(v.name)?.semType ?? {
-          kind: 'enum',
-          area: v.area,
-          name: v.name,
-          members: [v.member],
-        }
-      );
+      return program.areas.get(v.area)?.types.get(v.name)?.semType ?? { kind: 'enum', area: v.area, name: v.name, members: [v.member] };
     case 'lattice':
-      return (
-        program.areas.get(v.area)?.types.get(v.name)?.semType ?? {
-          kind: 'lattice',
-          area: v.area,
-          name: v.name,
-          members: [v.member],
-        }
-      );
+      return program.areas.get(v.area)?.types.get(v.name)?.semType ?? { kind: 'lattice', area: v.area, name: v.name, members: [v.member] };
     case 'union':
       return lookupType(area, v.typeName)?.semType;
     case 'set':
@@ -63,9 +45,7 @@ export function canonValueToSemTypeHint(
     case 'result': {
       const inner = canonValueToSemTypeHint(v.value, area, program);
       if (inner !== undefined) {
-        return v.ok
-          ? { kind: 'result', ok: inner, err: { kind: 'never' } }
-          : { kind: 'result', ok: { kind: 'never' }, err: inner };
+        return v.ok ? { kind: 'result', ok: inner, err: { kind: 'never' } } : { kind: 'result', ok: { kind: 'never' }, err: inner };
       }
       return undefined;
     }
@@ -75,19 +55,20 @@ export function canonValueToSemTypeHint(
 }
 
 /** Infers a full `SemType` for a `CanonValue` (used to populate `LowerContext` vars). */
-export function canonValueToSemType(
-  v: CanonValue,
-  area: AreaEnv,
-  program: ProgramEnv,
-): SemType {
+export function canonValueToSemType(v: CanonValue, area: AreaEnv, program: ProgramEnv): SemType {
   const hint = canonValueToSemTypeHint(v, area, program);
   if (hint !== undefined) return hint;
   switch (v.kind) {
-    case 'unit': return { kind: 'unit' };
-    case 'bool': return { kind: 'bool' };
-    case 'int': return { kind: 'int' };
-    case 'string': return { kind: 'string' };
-    case 'handle': return lookupType(area, v.entityKind)?.semType ?? { kind: 'error' };
+    case 'unit':
+      return { kind: 'unit' };
+    case 'bool':
+      return { kind: 'bool' };
+    case 'int':
+      return { kind: 'int' };
+    case 'string':
+      return { kind: 'string' };
+    case 'handle':
+      return lookupType(area, v.entityKind)?.semType ?? { kind: 'error' };
     case 'record': {
       if (v.typeName !== undefined) {
         const entry = lookupType(area, v.typeName);
@@ -97,13 +78,16 @@ export function canonValueToSemType(
       for (const f of v.fields) fields.set(f.name, canonValueToSemType(f.value, area, program));
       return { kind: 'record', area: area.areaName, fields };
     }
-    case 'option': return { kind: 'option', elem: { kind: 'never' } };
+    case 'option':
+      return { kind: 'option', elem: { kind: 'never' } };
     case 'result':
       return v.ok
         ? { kind: 'result', ok: canonValueToSemType(v.value, area, program), err: { kind: 'never' } }
         : { kind: 'result', ok: { kind: 'never' }, err: canonValueToSemType(v.value, area, program) };
-    case 'set': return { kind: 'set', elem: { kind: 'never' } };
-    case 'list': return { kind: 'list', elem: { kind: 'never' } };
+    case 'set':
+      return { kind: 'set', elem: { kind: 'never' } };
+    case 'list':
+      return { kind: 'list', elem: { kind: 'never' } };
     case 'map':
       return v.entries.length > 0
         ? {
@@ -112,7 +96,8 @@ export function canonValueToSemType(
             value: canonValueToSemType(v.entries[0]!.value, area, program),
           }
         : { kind: 'map', key: { kind: 'never' }, value: { kind: 'never' } };
-    default: return { kind: 'error' };
+    default:
+      return { kind: 'error' };
   }
 }
 
@@ -161,11 +146,7 @@ export function resolveUnresolvedConstructor(
   program: ProgramEnv,
   expectedHint?: SemType,
 ): CanonValue {
-  const qname = {
-    kind: 'qname' as const,
-    segments: segments.map((name) => ({ kind: 'ident' as const, name, span })),
-    span,
-  };
+  const qname = { kind: 'qname' as const, segments: segments.map(name => ({ kind: 'ident' as const, name, span })), span };
   const ctor = resolveConstructor(area, program, qname, expectedHint);
   if (ctor.entry === undefined) {
     throw new EvalAbortError(ctor.error ?? `Cannot resolve constructor "${segments.join('::')}".`);

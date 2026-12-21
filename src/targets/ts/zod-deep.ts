@@ -5,22 +5,37 @@ import { getDottedChain, unwrapTsExpr } from './ts-program.ts';
 import { checkZodUnionShapeWithOps, checkZodV06FieldCompatibility } from './zod-deep-v06.ts';
 
 export const ZOD_PASSTHROUGH = new Set([
-  'partial', 'deepPartial', 'required', 'readonly', 'describe',
-  'strict', 'passthrough', 'strip', 'brand', 'refine', 'superRefine',
+  'partial',
+  'deepPartial',
+  'required',
+  'readonly',
+  'describe',
+  'strict',
+  'passthrough',
+  'strip',
+  'brand',
+  'refine',
+  'superRefine',
 ]);
 
 function lookupIdentInit(
-  ident: ts.Identifier, localInits: ReadonlyMap<string, ts.Expression>, checker: ts.TypeChecker,
+  ident: ts.Identifier,
+  localInits: ReadonlyMap<string, ts.Expression>,
+  checker: ts.TypeChecker,
 ): ts.Expression | undefined {
   const local = localInits.get(ident.text);
   if (local !== undefined) return local;
   const rawSym = checker.getSymbolAtLocation(ident);
   const sym = rawSym && (rawSym.flags & ts.SymbolFlags.Alias) !== 0 ? checker.getAliasedSymbol(rawSym) : rawSym;
-  return sym?.declarations?.find((d): d is ts.VariableDeclaration => ts.isVariableDeclaration(d) && d.initializer !== undefined)?.initializer;
+  return sym?.declarations?.find((d): d is ts.VariableDeclaration => ts.isVariableDeclaration(d) && d.initializer !== undefined)
+    ?.initializer;
 }
 
 function resolveIdentExpr(
-  expr: ts.Expression, localInits: ReadonlyMap<string, ts.Expression>, checker: ts.TypeChecker, visited: Set<ts.Node>,
+  expr: ts.Expression,
+  localInits: ReadonlyMap<string, ts.Expression>,
+  checker: ts.TypeChecker,
+  visited: Set<ts.Node>,
 ): { cur: ts.Expression; nextVisited: Set<ts.Node> } | null {
   let cur = unwrapTsExpr(expr);
   const nextVisited = new Set(visited);
@@ -35,7 +50,11 @@ function resolveIdentExpr(
 }
 
 function resolveExprOrIdent(
-  expr: ts.Expression, localInits: ReadonlyMap<string, ts.Expression>, checker: ts.TypeChecker, visited: Set<ts.Node>, onRefine?: () => void,
+  expr: ts.Expression,
+  localInits: ReadonlyMap<string, ts.Expression>,
+  checker: ts.TypeChecker,
+  visited: Set<ts.Node>,
+  onRefine?: () => void,
 ): { call: ts.CallExpression; callee: ts.PropertyAccessExpression; nextVisited: Set<ts.Node> } | null {
   const res = resolveIdentExpr(expr, localInits, checker, visited);
   if (res === null || !ts.isCallExpression(res.cur) || !ts.isPropertyAccessExpression(res.cur.expression)) return null;
@@ -46,7 +65,10 @@ function resolveExprOrIdent(
 
 /** Scans a Zod expression subtree for `.refine(...)` / `.superRefine(...)` chains. */
 export function scanZodRefinements(
-  expr: ts.Expression, localInits: ReadonlyMap<string, ts.Expression>, checker: ts.TypeChecker, onRefine: () => void,
+  expr: ts.Expression,
+  localInits: ReadonlyMap<string, ts.Expression>,
+  checker: ts.TypeChecker,
+  onRefine: () => void,
   visited = new Set<ts.Node>(),
 ): void {
   const visit = (node: ts.Node): void => {
@@ -67,7 +89,10 @@ export function scanZodRefinements(
 }
 
 function unwrapArrayArg(
-  rawArg: ts.Expression | undefined, localInits: ReadonlyMap<string, ts.Expression>, checker: ts.TypeChecker, visited: Set<ts.Node>,
+  rawArg: ts.Expression | undefined,
+  localInits: ReadonlyMap<string, ts.Expression>,
+  checker: ts.TypeChecker,
+  visited: Set<ts.Node>,
 ): ts.ArrayLiteralExpression | null {
   if (rawArg === undefined) return null;
   const res = resolveIdentExpr(rawArg, localInits, checker, visited);
@@ -75,7 +100,11 @@ function unwrapArrayArg(
 }
 
 function extractLiteralStringOrBool(
-  expr: ts.Expression, localInits: ReadonlyMap<string, ts.Expression>, checker: ts.TypeChecker, visited: Set<ts.Node>, onRefine?: () => void,
+  expr: ts.Expression,
+  localInits: ReadonlyMap<string, ts.Expression>,
+  checker: ts.TypeChecker,
+  visited: Set<ts.Node>,
+  onRefine?: () => void,
 ): string | boolean | null {
   const res = resolveExprOrIdent(expr, localInits, checker, visited, onRefine);
   if (res === null) return null;
@@ -95,7 +124,11 @@ function extractLiteralStringOrBool(
 
 /** Extracts string members from `z.enum([...])`, `z.literal(...)`, or `z.union([z.literal(...), ...])`. */
 export function evalZodEnumMembers(
-  expr: ts.Expression, localInits: ReadonlyMap<string, ts.Expression>, checker: ts.TypeChecker, visited: Set<ts.Node>, onRefine?: () => void,
+  expr: ts.Expression,
+  localInits: ReadonlyMap<string, ts.Expression>,
+  checker: ts.TypeChecker,
+  visited: Set<ts.Node>,
+  onRefine?: () => void,
 ): string[] | null {
   const resolved = resolveExprOrIdent(expr, localInits, checker, visited, onRefine);
   if (resolved === null) return null;
@@ -104,7 +137,10 @@ export function evalZodEnumMembers(
   if (dotted === 'z.enum') {
     const arr = unwrapArrayArg(call.arguments[0], localInits, checker, nextVisited);
     if (arr === null) return null;
-    return arr.elements.map((e) => (ts.isExpression(e) ? unwrapTsExpr(e) : e)).filter((e): e is ts.StringLiteral => ts.isStringLiteral(e)).map((s) => s.text);
+    return arr.elements
+      .map(e => (ts.isExpression(e) ? unwrapTsExpr(e) : e))
+      .filter((e): e is ts.StringLiteral => ts.isStringLiteral(e))
+      .map(s => s.text);
   }
   if (dotted === 'z.literal') {
     const rawArg = call.arguments[0] !== undefined ? unwrapTsExpr(call.arguments[0]) : undefined;
@@ -134,9 +170,7 @@ export function evalZodEnumMembers(
     }
     return members;
   }
-  return ZOD_PASSTHROUGH.has(callee.name.text)
-    ? evalZodEnumMembers(callee.expression, localInits, checker, nextVisited, onRefine)
-    : null;
+  return ZOD_PASSTHROUGH.has(callee.name.text) ? evalZodEnumMembers(callee.expression, localInits, checker, nextVisited, onRefine) : null;
 }
 
 function extractObjFieldMap(obj: ts.ObjectLiteralExpression): Map<string, ts.Expression> {
@@ -164,12 +198,17 @@ function extractObjBoolKeys(obj: ts.ObjectLiteralExpression): Set<string> | null
 
 /** Extracts field Zod expression map from `z.object` / `z.strictObject` / `z.looseObject` chains. */
 export function evalZodObjectShape(
-  expr: ts.Expression, localInits: ReadonlyMap<string, ts.Expression>, checker: ts.TypeChecker, visited: Set<ts.Node>, onRefine?: () => void,
+  expr: ts.Expression,
+  localInits: ReadonlyMap<string, ts.Expression>,
+  checker: ts.TypeChecker,
+  visited: Set<ts.Node>,
+  onRefine?: () => void,
 ): Map<string, ts.Expression> | null {
   const resolved = resolveExprOrIdent(expr, localInits, checker, visited, onRefine);
   if (resolved === null) return null;
   const { call, callee, nextVisited } = resolved;
-  const rawArg = call.arguments[0], dotted = getDottedChain(callee);
+  const rawArg = call.arguments[0],
+    dotted = getDottedChain(callee);
   if (dotted === 'z.object' || dotted === 'z.strictObject' || dotted === 'z.looseObject') {
     const arg = rawArg !== undefined ? unwrapTsExpr(rawArg) : undefined;
     return arg !== undefined && ts.isObjectLiteralExpression(arg) ? extractObjFieldMap(arg) : null;
@@ -213,9 +252,15 @@ interface ZodChainInfo {
 }
 
 function inspectZodChain(
-  expr: ts.Expression, localInits: ReadonlyMap<string, ts.Expression>, checker: ts.TypeChecker, visited: Set<ts.Node>, onRefine?: () => void,
+  expr: ts.Expression,
+  localInits: ReadonlyMap<string, ts.Expression>,
+  checker: ts.TypeChecker,
+  visited: Set<ts.Node>,
+  onRefine?: () => void,
 ): ZodChainInfo {
-  let cur = unwrapTsExpr(expr), isOptional = false, isNullable = false;
+  let cur = unwrapTsExpr(expr),
+    isOptional = false,
+    isNullable = false;
   const seen = new Set(visited);
   while (true) {
     const r = resolveIdentExpr(cur, localInits, checker, seen);
@@ -224,7 +269,8 @@ function inspectZodChain(
     if (!ts.isCallExpression(cur) || !ts.isPropertyAccessExpression(cur.expression)) {
       return { baseExpr: cur, isOptional, isNullable, hasTransform: false };
     }
-    const callee = cur.expression, dotted = getDottedChain(callee);
+    const callee = cur.expression,
+      dotted = getDottedChain(callee);
     if ((dotted === 'z.optional' || dotted === 'z.nullable' || dotted === 'z.nullish') && cur.arguments[0] !== undefined) {
       if (dotted === 'z.optional' || dotted === 'z.nullish') isOptional = true;
       if (dotted === 'z.nullable' || dotted === 'z.nullish') isNullable = true;
@@ -238,8 +284,11 @@ function inspectZodChain(
     if (m === 'refine' || m === 'superRefine') onRefine?.();
     if (m === 'optional' || m === 'default' || m === 'prefault') isOptional = true;
     else if (m === 'nullable') isNullable = true;
-    else if (m === 'nullish') { isOptional = true; isNullable = true; }
-    else if (m === 'transform' || m === 'pipe' || m === 'preprocess') return { baseExpr: cur, isOptional, isNullable, hasTransform: true };
+    else if (m === 'nullish') {
+      isOptional = true;
+      isNullable = true;
+    } else if (m === 'transform' || m === 'pipe' || m === 'preprocess')
+      return { baseExpr: cur, isOptional, isNullable, hasTransform: true };
     else if (!ZOD_PASSTHROUGH.has(m)) return { baseExpr: cur, isOptional, isNullable, hasTransform: false };
     cur = unwrapTsExpr(callee.expression);
   }
@@ -252,15 +301,37 @@ const PRIMITIVE_COMPAT: Record<string, ReadonlySet<string>> = {
   unit: new Set(['z.undefined', 'z.void', 'z.null']),
 };
 const KNOWN_ZOD_BASES = new Set([
-  'z.string', 'z.number', 'z.bigint', 'z.boolean', 'z.date', 'z.undefined', 'z.void', 'z.null',
-  'z.array', 'z.tuple', 'z.set', 'z.map', 'z.record', 'z.object', 'z.strictObject', 'z.looseObject',
-  'z.enum', 'z.union', 'z.discriminatedUnion', 'z.literal',
+  'z.string',
+  'z.number',
+  'z.bigint',
+  'z.boolean',
+  'z.date',
+  'z.undefined',
+  'z.void',
+  'z.null',
+  'z.array',
+  'z.tuple',
+  'z.set',
+  'z.map',
+  'z.record',
+  'z.object',
+  'z.strictObject',
+  'z.looseObject',
+  'z.enum',
+  'z.union',
+  'z.discriminatedUnion',
+  'z.literal',
 ]);
 
 /** Checks a Zod union (`z.discriminatedUnion` / `z.union`) against a Canon tagged `union` type. */
 export function checkZodUnionShape(
-  semType: Extract<SemType, { kind: 'union' }>, expr: ts.Expression, codecOpts: CodecOptions,
-  localInits: ReadonlyMap<string, ts.Expression>, checker: ts.TypeChecker, visited: Set<ts.Node>, onRefine?: () => void,
+  semType: Extract<SemType, { kind: 'union' }>,
+  expr: ts.Expression,
+  codecOpts: CodecOptions,
+  localInits: ReadonlyMap<string, ts.Expression>,
+  checker: ts.TypeChecker,
+  visited: Set<ts.Node>,
+  onRefine?: () => void,
 ): string | null {
   return checkZodUnionShapeWithOps(
     semType,
@@ -268,7 +339,7 @@ export function checkZodUnionShape(
     codecOpts,
     {
       inspectChain: (e, r) => inspectZodChain(e, localInits, checker, visited, r),
-      unwrapArr: (a) => unwrapArrayArg(a, localInits, checker, visited),
+      unwrapArr: a => unwrapArrayArg(a, localInits, checker, visited),
       evalObjShape: (e, r) => evalZodObjectShape(e, localInits, checker, visited, r),
       extractLit: (e, r) => extractLiteralStringOrBool(e, localInits, checker, visited, r),
     },
@@ -278,15 +349,28 @@ export function checkZodUnionShape(
 
 /** Recursively checks compatibility of a Canon `SemType` against a Zod schema expression. */
 export function checkZodFieldCompatibility(
-  semType: SemType, expr: ts.Expression, codecOpts: CodecOptions,
-  localInits: ReadonlyMap<string, ts.Expression>, checker: ts.TypeChecker, visited: Set<ts.Node>, onRefine?: () => void,
+  semType: SemType,
+  expr: ts.Expression,
+  codecOpts: CodecOptions,
+  localInits: ReadonlyMap<string, ts.Expression>,
+  checker: ts.TypeChecker,
+  visited: Set<ts.Node>,
+  onRefine?: () => void,
 ): string | null {
   const info = inspectZodChain(expr, localInits, checker, visited, onRefine);
   if (info.hasTransform) return null;
   const u = unwrapType(semType);
 
   if (u.kind === 'option') {
-    const unionAllowsNil = info.baseDotted === 'z.union' && info.baseCall !== undefined && (unwrapArrayArg(info.baseCall.arguments[0], localInits, checker, visited)?.elements.some((e) => ts.isExpression(e) && ['z.null', 'z.undefined'].includes(inspectZodChain(e, localInits, checker, visited, onRefine).baseDotted ?? '')) ?? false);
+    const unionAllowsNil =
+      info.baseDotted === 'z.union' &&
+      info.baseCall !== undefined &&
+      (unwrapArrayArg(info.baseCall.arguments[0], localInits, checker, visited)?.elements.some(
+        e =>
+          ts.isExpression(e) &&
+          ['z.null', 'z.undefined'].includes(inspectZodChain(e, localInits, checker, visited, onRefine).baseDotted ?? ''),
+      ) ??
+        false);
     if (!info.isOptional && !info.isNullable && !unionAllowsNil && info.baseDotted !== undefined && KNOWN_ZOD_BASES.has(info.baseDotted)) {
       return 'expected .optional() or .nullable() for Option type';
     }
@@ -299,8 +383,8 @@ export function checkZodFieldCompatibility(
     if (objFields !== null) {
       const canonWire = new Map<string, SemType>();
       for (const [k, ft] of u.fields) canonWire.set(resolveWireFieldName(k, codecOpts), ft);
-      const missing = [...canonWire.keys()].filter((k) => !objFields.has(k));
-      const extra = [...objFields.keys()].filter((k) => !canonWire.has(k));
+      const missing = [...canonWire.keys()].filter(k => !objFields.has(k));
+      const extra = [...objFields.keys()].filter(k => !canonWire.has(k));
       if (missing.length > 0 || extra.length > 0) {
         return `nested record fields mismatch${missing.length ? ` (missing: ${missing.join(', ')})` : ''}${extra.length ? ` (extra: ${extra.join(', ')})` : ''}`;
       }
@@ -315,9 +399,9 @@ export function checkZodFieldCompatibility(
   if (u.kind === 'enum' || u.kind === 'lattice' || u.kind === 'subset') {
     const members = evalZodEnumMembers(info.baseExpr, localInits, checker, visited, onRefine);
     if (members !== null) {
-      const wireMembers = u.members.map((m) => resolveWireMemberName(m, codecOpts));
-      const missing = wireMembers.filter((m) => !members.includes(m));
-      const extra = members.filter((m) => !wireMembers.includes(m));
+      const wireMembers = u.members.map(m => resolveWireMemberName(m, codecOpts));
+      const missing = wireMembers.filter(m => !members.includes(m));
+      const extra = members.filter(m => !wireMembers.includes(m));
       if (missing.length > 0 || extra.length > 0) {
         return `enum members mismatch${missing.length ? ` (missing: ${missing.join(', ')})` : ''}${extra.length ? ` (extra: ${extra.join(', ')})` : ''}`;
       }
@@ -335,7 +419,16 @@ export function checkZodFieldCompatibility(
     return PRIMITIVE_COMPAT[u.kind]!.has(info.baseDotted) ? null : `Canon ${u.kind} is incompatible with ${info.baseDotted}()`;
   }
   const v06Err = checkZodV06FieldCompatibility(
-    u, info.baseDotted, info.baseCall, codecOpts, localInits, checker, visited, unwrapArrayArg, checkZodFieldCompatibility, onRefine,
+    u,
+    info.baseDotted,
+    info.baseCall,
+    codecOpts,
+    localInits,
+    checker,
+    visited,
+    unwrapArrayArg,
+    checkZodFieldCompatibility,
+    onRefine,
   );
   if (v06Err !== undefined) return v06Err;
   if (u.kind === 'list' || u.kind === 'set') {
@@ -344,9 +437,16 @@ export function checkZodFieldCompatibility(
     return elemArg !== undefined ? checkZodFieldCompatibility(u.elem, elemArg, codecOpts, localInits, checker, visited, onRefine) : null;
   }
   if (u.kind === 'map') {
-    return (info.baseDotted === 'z.record' || info.baseDotted === 'z.map' || info.baseDotted === 'z.array') ? null : `Canon map is incompatible with ${info.baseDotted}()`;
+    return info.baseDotted === 'z.record' || info.baseDotted === 'z.map' || info.baseDotted === 'z.array'
+      ? null
+      : `Canon map is incompatible with ${info.baseDotted}()`;
   }
-  if (u.kind === 'record' && info.baseDotted !== 'z.object' && info.baseDotted !== 'z.strictObject' && info.baseDotted !== 'z.looseObject') {
+  if (
+    u.kind === 'record' &&
+    info.baseDotted !== 'z.object' &&
+    info.baseDotted !== 'z.strictObject' &&
+    info.baseDotted !== 'z.looseObject'
+  ) {
     return `Canon record is incompatible with ${info.baseDotted}()`;
   }
   if (u.kind === 'enum' || u.kind === 'lattice' || u.kind === 'subset') {

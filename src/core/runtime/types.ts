@@ -3,11 +3,7 @@ import type { AreaEnv } from '../env.ts';
 import { EvalAbortError, type CanonValue, type StateReaderHooks } from '../eval/values.ts';
 import { unwrapType } from '../types.ts';
 
-export type RuntimeEntityPool = {
-  readonly bound: number;
-  nextId: number;
-  readonly live: Map<number, Map<string, CanonValue>>;
-};
+export type RuntimeEntityPool = { readonly bound: number; nextId: number; readonly live: Map<number, Map<string, CanonValue>> };
 
 export type RuntimeState = {
   readonly atoms: Map<string, readonly CanonValue[]>;
@@ -26,9 +22,18 @@ export type TentativeInstance = {
 
 export type RuntimeStepResult =
   | { readonly status: 'disabled'; readonly reason: 'requires' | 'bound'; readonly detail: string }
-  | { readonly status: 'refused'; readonly error: CanonValue; readonly nextState: RuntimeState; readonly createdQueue: readonly CanonValue[] }
+  | {
+      readonly status: 'refused';
+      readonly error: CanonValue;
+      readonly nextState: RuntimeState;
+      readonly createdQueue: readonly CanonValue[];
+    }
   | { readonly status: 'ok'; readonly value: CanonValue; readonly nextState: RuntimeState; readonly createdQueue: readonly CanonValue[] }
-  | { readonly status: 'error'; readonly code: 'E407' | 'duplicate_write' | 'eval_error' | 'external_fn' | 'unresolved_hole'; readonly message: string };
+  | {
+      readonly status: 'error';
+      readonly code: 'E407' | 'duplicate_write' | 'eval_error' | 'external_fn' | 'unresolved_hole';
+      readonly message: string;
+    };
 
 /** Searches `val` recursively for any handle pointing to a destroyed/non-live entity. */
 export function findDanglingEntityHandle(
@@ -47,22 +52,37 @@ export function findDanglingEntityHandle(
       }
       return null;
     }
-    case 'option': return val.value === null ? null : findDanglingEntityHandle(val.value, area, state);
-    case 'result': return findDanglingEntityHandle(val.value, area, state);
-    case 'list': case 'set': return findFirstDangling(val.elements, area, state);
+    case 'option':
+      return val.value === null ? null : findDanglingEntityHandle(val.value, area, state);
+    case 'result':
+      return findDanglingEntityHandle(val.value, area, state);
+    case 'list':
+    case 'set':
+      return findFirstDangling(val.elements, area, state);
     case 'map':
       for (const entry of val.entries) {
         const hit = findDanglingEntityHandle(entry.key, area, state) ?? findDanglingEntityHandle(entry.value, area, state);
         if (hit !== null) return hit;
       }
       return null;
-    case 'record': return findFirstDangling(val.fields.map((f) => f.value), area, state);
-    case 'union': return findFirstDangling(val.args, area, state);
-    default: return null;
+    case 'record':
+      return findFirstDangling(
+        val.fields.map(f => f.value),
+        area,
+        state,
+      );
+    case 'union':
+      return findFirstDangling(val.args, area, state);
+    default:
+      return null;
   }
 }
 
-function findFirstDangling(vals: readonly CanonValue[], area: AreaEnv, state: RuntimeState): { readonly entityKind: string; readonly id: number } | null {
+function findFirstDangling(
+  vals: readonly CanonValue[],
+  area: AreaEnv,
+  state: RuntimeState,
+): { readonly entityKind: string; readonly id: number } | null {
   for (const v of vals) {
     const hit = findDanglingEntityHandle(v, area, state);
     if (hit !== null) return hit;
@@ -119,8 +139,8 @@ export function makeStateReaderHooks(
         return v;
       }
       const impState = state.imported?.get(effArea);
-      const atomMap = impState?.atomFields.get(handle.entityKind)?.get(handle.id)
-        ?? state.atomFields.get(handle.entityKind)?.get(handle.id);
+      const atomMap =
+        impState?.atomFields.get(handle.entityKind)?.get(handle.id) ?? state.atomFields.get(handle.entityKind)?.get(handle.id);
       if (atomMap !== undefined) {
         const v = atomMap.get(fieldName);
         if (v === undefined) throw new EvalAbortError(`Missing field "${fieldName}" on ${handle.entityKind}#${handle.id}.`);
@@ -147,7 +167,7 @@ export function makeStateReaderHooks(
       const targetState = resolveTargetState(effArea);
       const pool = targetState.entities.get(typeName);
       if (pool !== undefined) {
-        return [...pool.live.keys()].sort((a, b) => a - b).map((id) => ({ kind: 'handle' as const, entityKind: typeName, id }));
+        return [...pool.live.keys()].sort((a, b) => a - b).map(id => ({ kind: 'handle' as const, entityKind: typeName, id }));
       }
       throw new EvalAbortError(`instances() target "${typeName}" is not an Entity or Atom.`);
     },

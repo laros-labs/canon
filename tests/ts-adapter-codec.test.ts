@@ -243,7 +243,7 @@ action add_item(payload: ItemPayload) -> AddOutcome
       const badRes = runCanon(dir, ['test', '--json']);
       expect(badRes.status).toBe(1);
       const diags = JSON.parse(badRes.stdout) as { code: string; message: string }[];
-      expect(diags.some((d) => d.code === 'E506' && d.message.includes('safe integer'))).toBe(true);
+      expect(diags.some(d => d.code === 'E506' && d.message.includes('safe integer'))).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -271,11 +271,7 @@ action add_item(payload: ItemPayload) -> AddOutcome
       );
 
       // 2. P2: Bound fn returning unsafe rounded number 9007199254740993n fails live example
-      writeFileSync(
-        join(dir, 'src/unsafe.ts'),
-        `export function badUnsafe(): number { return Number(9007199254740993n); }\n`,
-        'utf8',
-      );
+      writeFileSync(join(dir, 'src/unsafe.ts'), `export function badUnsafe(): number { return Number(9007199254740993n); }\n`, 'utf8');
       writeFileSync(
         join(dir, 'specs/unsafe_fn.canon'),
         `canon 0.8\narea unsafe_fn\n  binds fn bad_unsafe() -> Int = "../src/unsafe.ts"::badUnsafe\nexample "rejects unsafe int" because "Must reject rounded unsafe integer." {\n  expect bad_unsafe() == 9007199254740992\n}\n`,
@@ -284,7 +280,7 @@ action add_item(payload: ItemPayload) -> AddOutcome
       const unsafeRes = runCanon(dir, ['test', '--area', 'unsafe_fn', '--json']);
       expect(unsafeRes.status).toBe(1);
       const unsafeDiags = JSON.parse(unsafeRes.stdout) as { code: string; message: string }[];
-      expect(unsafeDiags.some((d) => d.message.includes('safe integer'))).toBe(true);
+      expect(unsafeDiags.some(d => d.message.includes('safe integer'))).toBe(true);
 
       // 3 & 4. P2: Boxed Option<Option<Int>> distinguishes none vs some(none) AND hydrate marshals atomFields
       writeFileSync(
@@ -648,7 +644,7 @@ action get_bad_map() -> Map<String, Int>
       const badRes = runCanon(dir, ['test', '--area', 'bad_map', '--json']);
       expect(badRes.status).toBe(1);
       const badDiags = JSON.parse(badRes.stdout) as { code: string; message: string }[];
-      expect(badDiags.some((d) => d.code === 'E506')).toBe(true);
+      expect(badDiags.some(d => d.code === 'E506')).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

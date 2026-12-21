@@ -6,21 +6,28 @@ import { someSemType } from '../type-walk.ts';
 import { unwrapType, type SemType } from '../types.ts';
 
 const ORACLE_ONLY_BUILTINS: ReadonlySet<string> = new Set([
-  'to_set', 'to_list', 'first', 'last', 'nth', 'slice', 'flatten', 'concat',
-  'contains', 'starts_with', 'ends_with', 'concat_str', 'trim', 'lower_ascii',
-  'upper_ascii', 'entries',
+  'to_set',
+  'to_list',
+  'first',
+  'last',
+  'nth',
+  'slice',
+  'flatten',
+  'concat',
+  'contains',
+  'starts_with',
+  'ends_with',
+  'concat_str',
+  'trim',
+  'lower_ascii',
+  'upper_ascii',
+  'entries',
 ]);
 
-const SET_COMP_FOLD_BUILTINS: ReadonlySet<string> = new Set([
-  'sum', 'min_of', 'max_of', 'join_of', 'meet_of', 'union_all',
-]);
+const SET_COMP_FOLD_BUILTINS: ReadonlySet<string> = new Set(['sum', 'min_of', 'max_of', 'join_of', 'meet_of', 'union_all']);
 
 function containsRecValueAdt(t: SemType): boolean {
-  return someSemType(
-    t,
-    (node) => (node.kind === 'union' || node.kind === 'record') && node.isRec === true,
-    { unwrap: true },
-  );
+  return someSemType(t, node => (node.kind === 'union' || node.kind === 'record') && node.isRec === true, { unwrap: true });
 }
 
 function unwrapParens(expr: IrExpr): IrExpr {
@@ -74,7 +81,10 @@ class AlloySubsetAnalyzer {
     if (rule.body.kind === 'expr') {
       reason = this.findInExpr(rule.body.expr, irArea);
     } else {
-      reason = this.firstIn(rule.body.skips.map((s) => s.condition), irArea);
+      reason = this.firstIn(
+        rule.body.skips.map(s => s.condition),
+        irArea,
+      );
       if (reason === null) {
         for (const br of rule.body.branches) {
           reason = this.firstIn([br.condition], irArea) ?? this.findInOutcome(br.outcome, irArea);
@@ -157,18 +167,41 @@ class AlloySubsetAnalyzer {
     }
 
     switch (expr.kind) {
-      case 'unit': case 'bool': case 'int': case 'string': case 'none':
-      case 'local': case 'self': case 'state_field': case 'unchanged_all':
-      case 'ctor_ref': case 'type_ref': case 'unresolved': case 'hole':
+      case 'unit':
+      case 'bool':
+      case 'int':
+      case 'string':
+      case 'none':
+      case 'local':
+      case 'self':
+      case 'state_field':
+      case 'unchanged_all':
+      case 'ctor_ref':
+      case 'type_ref':
+      case 'unresolved':
+      case 'hole':
         return null;
-      case 'labeled': return this.findInExpr(expr.expr, irArea);
-      case 'paren': return this.findInExpr(expr.inner, irArea);
-      case 'field': case 'tuple_proj': return this.findInExpr(expr.target, irArea);
-      case 'record_lit': return this.firstIn(expr.fields.map((f) => f.value), irArea);
-      case 'record_update': return this.firstIn([expr.target, ...expr.fields.map((f) => f.value)], irArea);
-      case 'list_lit': return 'Oracle-only List literal';
-      case 'list_comp': return 'Oracle-only List comprehension';
-      case 'set_lit': case 'tuple_lit': return this.firstIn(expr.elements, irArea);
+      case 'labeled':
+        return this.findInExpr(expr.expr, irArea);
+      case 'paren':
+        return this.findInExpr(expr.inner, irArea);
+      case 'field':
+      case 'tuple_proj':
+        return this.findInExpr(expr.target, irArea);
+      case 'record_lit':
+        return this.firstIn(
+          expr.fields.map(f => f.value),
+          irArea,
+        );
+      case 'record_update':
+        return this.firstIn([expr.target, ...expr.fields.map(f => f.value)], irArea);
+      case 'list_lit':
+        return 'Oracle-only List literal';
+      case 'list_comp':
+        return 'Oracle-only List comprehension';
+      case 'set_lit':
+      case 'tuple_lit':
+        return this.firstIn(expr.elements, irArea);
       case 'map_of':
         if (expr.comp !== undefined) {
           if (unwrapType(expr.comp.iter.type).kind !== 'set') {
@@ -176,24 +209,36 @@ class AlloySubsetAnalyzer {
           }
           return this.firstIn([expr.comp.key, expr.comp.value, expr.comp.iter, expr.comp.where], irArea);
         }
-        return this.firstIn(expr.entries.flatMap((e) => [e.key, e.value]), irArea);
-      case 'set_comp': return this.firstIn([expr.expr, expr.iter, expr.where], irArea);
-      case 'closure': return this.firstIn([expr.roots, expr.step], irArea);
-      case 'terminal': return this.firstIn([expr.start, expr.step], irArea);
-      case 'join_over': return this.firstIn([expr.iter, expr.body], irArea);
+        return this.firstIn(
+          expr.entries.flatMap(e => [e.key, e.value]),
+          irArea,
+        );
+      case 'set_comp':
+        return this.firstIn([expr.expr, expr.iter, expr.where], irArea);
+      case 'closure':
+        return this.firstIn([expr.roots, expr.step], irArea);
+      case 'terminal':
+        return this.firstIn([expr.start, expr.step], irArea);
+      case 'join_over':
+        return this.firstIn([expr.iter, expr.body], irArea);
       case 'quantified':
         if (containsRecValueAdt(expr.itemType)) return 'recursive "rec" value ADT in quantifier binder';
         return this.firstIn([expr.iter, expr.body], irArea);
-      case 'unary': return this.findInExpr(expr.operand, irArea);
-      case 'binary': return this.firstIn([expr.left, expr.right], irArea);
-      case 'if': return this.firstIn([expr.cond, expr.thenExpr, expr.elseExpr], irArea);
+      case 'unary':
+        return this.findInExpr(expr.operand, irArea);
+      case 'binary':
+        return this.firstIn([expr.left, expr.right], irArea);
+      case 'if':
+        return this.firstIn([expr.cond, expr.thenExpr, expr.elseExpr], irArea);
       case 'let':
         if (expr.declaredType !== undefined && containsRecValueAdt(expr.declaredType)) {
           return 'recursive "rec" value ADT in let binding';
         }
         return this.firstIn([expr.value, expr.body], irArea);
-      case 'match': return this.firstIn([expr.scrutinee, ...expr.arms.map((a) => a.expr)], irArea);
-      case 'builtin': return this.firstIn(expr.args, irArea);
+      case 'match':
+        return this.firstIn([expr.scrutinee, ...expr.arms.map(a => a.expr)], irArea);
+      case 'builtin':
+        return this.firstIn(expr.args, irArea);
       case 'call': {
         const argErr = this.firstIn(expr.args, irArea);
         if (argErr !== null) return argErr;
@@ -206,7 +251,11 @@ class AlloySubsetAnalyzer {
         }
         return null;
       }
-      default: { const _ex: never = expr; void _ex; return null; }
+      default: {
+        const _ex: never = expr;
+        void _ex;
+        return null;
+      }
     }
   }
 }
@@ -223,9 +272,15 @@ export function checkAreaAlloySubset(
 ): void {
   for (const [fieldName, fieldInfo] of area.stateFields) {
     if (containsRecValueAdt(fieldInfo.type)) {
-      diags.push(makeDiagnostic('E404', fileForSpan(area, fieldInfo.span), fieldInfo.span,
-        `State field "${fieldName}" uses a recursive "rec" value ADT, which cannot be encoded in Alloy; use entity/atom links instead.`,
-        { area: area.areaName }));
+      diags.push(
+        makeDiagnostic(
+          'E404',
+          fileForSpan(area, fieldInfo.span),
+          fieldInfo.span,
+          `State field "${fieldName}" uses a recursive "rec" value ADT, which cannot be encoded in Alloy; use entity/atom links instead.`,
+          { area: area.areaName },
+        ),
+      );
     }
   }
 
@@ -234,15 +289,24 @@ export function checkAreaAlloySubset(
     const sem = area.types.get(decl.name.name)?.semType;
     if (sem === undefined) continue;
     const entries =
-      sem.kind === 'entity' ? [...sem.fields.entries()].map(([k, v]) => [k, v.type] as const)
-        : sem.kind === 'atom' ? [...sem.fields.entries()] : [];
+      sem.kind === 'entity'
+        ? [...sem.fields.entries()].map(([k, v]) => [k, v.type] as const)
+        : sem.kind === 'atom'
+          ? [...sem.fields.entries()]
+          : [];
     for (const [fName, fType] of entries) {
       if (!containsRecValueAdt(fType)) continue;
-      const astField = decl.fields.find((f) => f.name.name === fName);
+      const astField = decl.fields.find(f => f.name.name === fName);
       const diagSpan = astField?.span ?? decl.span;
-      diags.push(makeDiagnostic('E404', fileForSpan(area, diagSpan), diagSpan,
-        `${sem.kind === 'entity' ? 'Entity' : 'Atom'} "${decl.name.name}" field "${fName}" uses a recursive "rec" value ADT, which cannot be encoded in Alloy.`,
-        { area: area.areaName }));
+      diags.push(
+        makeDiagnostic(
+          'E404',
+          fileForSpan(area, diagSpan),
+          diagSpan,
+          `${sem.kind === 'entity' ? 'Entity' : 'Atom'} "${decl.name.name}" field "${fName}" uses a recursive "rec" value ADT, which cannot be encoded in Alloy.`,
+          { area: area.areaName },
+        ),
+      );
     }
   }
 
@@ -250,8 +314,15 @@ export function checkAreaAlloySubset(
   for (const inv of irArea.invariants) {
     const reason = analyzer.findInExpr(inv.expr, irArea);
     if (reason !== null) {
-      diags.push(makeDiagnostic('E404', fileForSpan(area, inv.span), inv.span,
-        `Invariant "${inv.name}" uses ${reason}, which cannot be encoded in Alloy.`, { area: area.areaName }));
+      diags.push(
+        makeDiagnostic(
+          'E404',
+          fileForSpan(area, inv.span),
+          inv.span,
+          `Invariant "${inv.name}" uses ${reason}, which cannot be encoded in Alloy.`,
+          { area: area.areaName },
+        ),
+      );
     }
   }
   for (const law of irArea.laws) {
@@ -261,10 +332,16 @@ export function checkAreaAlloySubset(
       (law.where !== undefined ? analyzer.findInExpr(law.where, irArea) : null) ??
       analyzer.findInExpr(law.body, irArea);
     if (reason === null) continue;
-    diags.push(makeDiagnostic(law.inductive ? 'E404' : 'W413', fileForSpan(area, law.span), law.span,
-      law.inductive
-        ? `[inductive] law "${law.name}" uses ${reason}, which cannot be encoded in Alloy.`
-        : `Law "${law.name}" uses ${reason} and will be sliced out of Alloy and verified via fast-check.`,
-      { severity: law.inductive ? 'error' : 'warning', area: area.areaName }));
+    diags.push(
+      makeDiagnostic(
+        law.inductive ? 'E404' : 'W413',
+        fileForSpan(area, law.span),
+        law.span,
+        law.inductive
+          ? `[inductive] law "${law.name}" uses ${reason}, which cannot be encoded in Alloy.`
+          : `Law "${law.name}" uses ${reason} and will be sliced out of Alloy and verified via fast-check.`,
+        { severity: law.inductive ? 'error' : 'warning', area: area.areaName },
+      ),
+    );
   }
 }

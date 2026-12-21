@@ -3,15 +3,7 @@ import type { IrExpr } from '../../../core/ir/types.ts';
 import { optionDepth } from '../../../core/ir/unify.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import { cloneCompileCtx, compareFnExprForType, type CompileContext } from './context.ts';
-import {
-  PREC_AND,
-  PREC_EQ,
-  PREC_LOWEST,
-  PREC_NULLISH,
-  PREC_POSTFIX,
-  wrapPrec,
-  type CompileExprFn,
-} from './expr-binary.ts';
+import { PREC_AND, PREC_EQ, PREC_LOWEST, PREC_NULLISH, PREC_POSTFIX, wrapPrec, type CompileExprFn } from './expr-binary.ts';
 import { compileV06BuiltinCall } from './expr-builtins-v06.ts';
 import { resolveTypeNameTS } from './names.ts';
 
@@ -29,8 +21,7 @@ export function compileBuiltinCall(
     case 'some': {
       const a0 = args[0]!;
       const elemCode = compileExpr(a0, ctx, parentPrec);
-      const boxed =
-        (resU.kind === 'option' && needsBoxedOption(resU.elem)) || needsBoxedOption(a0.type);
+      const boxed = (resU.kind === 'option' && needsBoxedOption(resU.elem)) || needsBoxedOption(a0.type);
       return boxed ? `canonSome(${compileExpr(a0, ctx, PREC_LOWEST)})` : elemCode;
     }
     case 'ok':
@@ -102,10 +93,7 @@ export function compileBuiltinCall(
     case 'unwrap_or': {
       const ot = unwrapType(args[0]!.type);
       const elemT =
-        ot.kind === 'option' &&
-        ot.elem.kind !== 'never' &&
-        ot.elem.kind !== 'error' &&
-        optionDepth(ot.elem) >= optionDepth(resultType)
+        ot.kind === 'option' && ot.elem.kind !== 'never' && ot.elem.kind !== 'error' && optionDepth(ot.elem) >= optionDepth(resultType)
           ? ot.elem
           : resultType;
       const boxed = elemT.kind !== 'error' && elemT.kind !== 'never' && needsBoxedOption(elemT);

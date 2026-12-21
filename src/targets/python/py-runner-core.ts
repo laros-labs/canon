@@ -210,6 +210,7 @@ def _sample_fallback(sem_type, oracle_mod, rng: random.Random, depth=0):
     if k in ("string", "opaque"): return f"{t.get('name', 'Opaque')}#{rng.randint(1, 8)}" if k == "opaque" else "".join(rng.choices("abc012 ", k=rng.randint(0, 8)))
     if k == "refined":
         if t.get("base") == "int": return rng.randint(int(t["min"]), int(t["max"]))
+        if t.get("pool"): return rng.choice(t["pool"])
         al = {"digits": "0123456789", "hex": "0123456789abcdef"}.get(t.get("alphabet"), "abcxyz01")
         return "".join(rng.choices(al, k=rng.randint(max(0, int(t["min"])), min(24, max(0, int(t["max"]))))))
     if k in ("enum", "subset", "lattice"): ms = t.get("members") or []; return _from_wire(rng.choice(ms), t, {}, oracle_mod) if ms else None

@@ -11,17 +11,6 @@ export function findNearTsClonePairs(
   minSimilarity: number,
   allowlist?: readonly string[] | ReadonlySet<string>,
 ): readonly SimilarFunctionPair[] {
-  const allowSet =
-    allowlist === undefined
-      ? undefined
-      : allowlist instanceof Set
-        ? allowlist
-        : new Set(allowlist);
-  return findNearClonePairsIndexed(skeletons, {
-    minNodes,
-    minSimilarity,
-    minSizeRatio: 0.75,
-    allowSet,
-    maxPairs: 200,
-  });
+  const allowSet = allowlist === undefined ? undefined : allowlist instanceof Set ? allowlist : new Set(allowlist);
+  return findNearClonePairsIndexed(skeletons, { minNodes, minSimilarity, minSizeRatio: 0.75, allowSet, maxPairs: 200 });
 }

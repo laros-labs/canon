@@ -1,10 +1,4 @@
-import {
-  extractRawCodecOpts,
-  mergeCodecOptions,
-  parseAstCodecOpts,
-  resolveWireMemberName,
-  type CodecOptions,
-} from './config-codec.ts';
+import { extractRawCodecOpts, mergeCodecOptions, parseAstCodecOpts, resolveWireMemberName, type CodecOptions } from './config-codec.ts';
 import { computeStrippedEnumVariants, type TsAppCodegenConfig } from './config-codegen.ts';
 import type { AreaEnv, ProgramEnv } from './env.ts';
 import { clauseMatchesTarget } from './target.ts';
@@ -18,17 +12,12 @@ export interface AppCodecMeta {
 }
 
 function areaMergedCodec(area: AreaEnv, manifestCodec: CodecOptions | undefined): CodecOptions {
-  const areaClause = area.header.clauses.find((c) => c.kind === 'codec');
+  const areaClause = area.header.clauses.find(c => c.kind === 'codec');
   return mergeCodecOptions(manifestCodec, parseAstCodecOpts(extractRawCodecOpts(areaClause)));
 }
 
-function tsAppAreaCodec(
-  area: AreaEnv,
-  manifestCodec: CodecOptions | undefined,
-  tsAppCfg?: TsAppCodegenConfig,
-): CodecOptions {
-  const manifestWithGlobalInt =
-    tsAppCfg?.int !== undefined ? mergeCodecOptions(manifestCodec, { int: tsAppCfg.int }) : manifestCodec;
+function tsAppAreaCodec(area: AreaEnv, manifestCodec: CodecOptions | undefined, tsAppCfg?: TsAppCodegenConfig): CodecOptions {
+  const manifestWithGlobalInt = tsAppCfg?.int !== undefined ? mergeCodecOptions(manifestCodec, { int: tsAppCfg.int }) : manifestCodec;
   const base = areaMergedCodec(area, manifestWithGlobalInt);
   if (tsAppCfg === undefined) return base;
   const bigintAreas = tsAppCfg.bigint_areas ?? [];
@@ -42,13 +31,7 @@ function tsAppAreaCodec(
 }
 
 function isIdentityPreservingBigintTarget(t: SemType): boolean {
-  return (
-    t.kind === 'refined_alias' ||
-    t.kind === 'record' ||
-    t.kind === 'union' ||
-    t.kind === 'entity' ||
-    t.kind === 'atom'
-  );
+  return t.kind === 'refined_alias' || t.kind === 'record' || t.kind === 'union' || t.kind === 'entity' || t.kind === 'atom';
 }
 
 /** Rejects `bigint_types` entries targeting plain or range-refined aliases whose identity is erased. */
@@ -108,8 +91,7 @@ export function resolveAreaAppCodec(
         let next = cur;
         const u = unwrapType(t.semType);
         if (u.kind === 'enum' || u.kind === 'lattice') {
-          const hasExplicitVariant =
-            cur.enum_variants !== undefined && u.members.some((m) => Object.hasOwn(cur.enum_variants!, m));
+          const hasExplicitVariant = cur.enum_variants !== undefined && u.members.some(m => Object.hasOwn(cur.enum_variants!, m));
           if (!hasExplicitVariant) {
             const explicitPrefix = Object.hasOwn(enumPrefixes, key)
               ? enumPrefixes[key]
@@ -134,8 +116,7 @@ export function resolveAreaAppCodec(
     for (const t of a.types.values()) {
       const u = unwrapType(t.semType);
       if (u.kind !== 'subset') continue;
-      const parentOpts =
-        byTypeName.get(`${u.parentEnum.area}::${u.parentEnum.name}`) ?? byAreaName.get(u.parentEnum.area);
+      const parentOpts = byTypeName.get(`${u.parentEnum.area}::${u.parentEnum.name}`) ?? byAreaName.get(u.parentEnum.area);
       if (parentOpts?.enum_variants === undefined) continue;
       const key = `${a.areaName}::${t.name}`;
       const cur = byTypeName.get(key) ?? owningCodec;
@@ -160,16 +141,11 @@ export function codecForTypeEntry(
 }
 
 /** Returns per-type codec options or falls back to parent enum / owning area / `fallback`. */
-export function codecForType(
-  t: SemType,
-  meta: AppCodecMeta,
-  fallback: CodecOptions = meta.areaCodec,
-): CodecOptions {
+export function codecForType(t: SemType, meta: AppCodecMeta, fallback: CodecOptions = meta.areaCodec): CodecOptions {
   if (t.kind === 'subset') {
     const direct = meta.byTypeName.get(`${t.area}::${t.name}`);
     if (direct !== undefined) return direct;
-    const parent =
-      meta.byTypeName.get(`${t.parentEnum.area}::${t.parentEnum.name}`) ?? meta.byAreaName?.get(t.parentEnum.area);
+    const parent = meta.byTypeName.get(`${t.parentEnum.area}::${t.parentEnum.name}`) ?? meta.byAreaName?.get(t.parentEnum.area);
     if (parent !== undefined) return parent;
     return codecForTypeEntry(t.area, t.name, meta, fallback);
   }
@@ -180,11 +156,8 @@ export function codecForType(
 }
 
 /** Returns wire enum member names after applying `enum_variants` mapping. */
-export function wireEnumMembers(
-  t: Extract<SemType, { kind: 'enum' | 'lattice' | 'subset' }>,
-  opts: CodecOptions,
-): readonly string[] {
-  return t.members.map((m) => resolveWireMemberName(m, opts));
+export function wireEnumMembers(t: Extract<SemType, { kind: 'enum' | 'lattice' | 'subset' }>, opts: CodecOptions): readonly string[] {
+  return t.members.map(m => resolveWireMemberName(m, opts));
 }
 
 /** Converts an area name (snake_case or kebab-case) to PascalCase for contract symbol prefixes. */
@@ -192,14 +165,16 @@ export function pascalAreaName(areaName: string): string {
   return (
     areaName
       .split(/[^A-Za-z0-9]+/)
-      .filter((p) => p.length > 0)
-      .map((p) => p.charAt(0).toUpperCase() + p.slice(1))
+      .filter(p => p.length > 0)
+      .map(p => p.charAt(0).toUpperCase() + p.slice(1))
       .join('') || 'Area'
   );
 }
 
 /** Disambiguates emitted wire type names that collide with public contract symbol names. */
-export function disambiguateAppContractTypeNames<T extends { readonly areaName: string; readonly origName: string; readonly tsName: string }>(
+export function disambiguateAppContractTypeNames<
+  T extends { readonly areaName: string; readonly origName: string; readonly tsName: string },
+>(
   orderedTypes: readonly T[],
   reserved: ReadonlySet<string>,
 ): { readonly orderedTypes: readonly T[]; readonly nameByKey: Map<string, string> } {
@@ -214,9 +189,6 @@ export function disambiguateAppContractTypeNames<T extends { readonly areaName: 
     used.add(wName);
     nameByKey.set(`${td.areaName}::${td.origName}`, wName);
   }
-  const remapped = orderedTypes.map((td) => ({
-    ...td,
-    tsName: nameByKey.get(`${td.areaName}::${td.origName}`) ?? td.tsName,
-  }));
+  const remapped = orderedTypes.map(td => ({ ...td, tsName: nameByKey.get(`${td.areaName}::${td.origName}`) ?? td.tsName }));
   return { orderedTypes: remapped, nameByKey };
 }

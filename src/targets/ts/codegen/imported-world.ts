@@ -6,22 +6,13 @@ import { compileTypeArbitrary, entityAtomGuards } from './arbitraries.ts';
 import { cloneCompileCtx, hasIdentUsage, type CompileContext } from './context.ts';
 import { compileIrExpr } from './expr.ts';
 import { emitDepExampleSeedsFn } from './imported-seeds.ts';
-import {
-  buildDepReaderCtxExpr,
-  getSubDeps,
-  getTransitiveDepsInOrder,
-  importedStateInterfaceName,
-} from './imported-state.ts';
+import { buildDepReaderCtxExpr, getSubDeps, getTransitiveDepsInOrder, importedStateInterfaceName } from './imported-state.ts';
 import { resolveTypeNameTS, sanitizeIdent, vName } from './names.ts';
 import { compilePreEffectsSequential, emitIrEffects, suppressUnusedBindings } from './pre-effects.ts';
 import { compileRuntimeRefinementCheck } from './refinements.ts';
 import { collectLocalHandles } from './types-state.ts';
 
-function collectEffectFlags(effects: readonly IrEffect[]): {
-  hasStateAssign: boolean;
-  updated: Set<string>;
-  destroyed: Set<string>;
-} {
+function collectEffectFlags(effects: readonly IrEffect[]): { hasStateAssign: boolean; updated: Set<string>; destroyed: Set<string> } {
   let hasStateAssign = false;
   const updated = new Set<string>();
   const destroyed = new Set<string>();
@@ -56,7 +47,7 @@ function emitDepStepRunner(
   const readEntityFn = `$readDep_${px}`;
   const baseDepCtx = cloneCompileCtx(baseCtx, { area: dep, readEntityFn });
   const { localEntities } = collectLocalHandles(baseDepCtx);
-  const argsFields = act.params.map((p) => `readonly ${p.name}: ${resolveTypeNameTS(p.type, baseDepCtx)}`).join('; ');
+  const argsFields = act.params.map(p => `readonly ${p.name}: ${resolveTypeNameTS(p.type, baseDepCtx)}`).join('; ');
   lines.push(`function ${fnName}(state: ${iface}, args: { ${argsFields} }): ${iface} | null {`);
 
   const aVars = new Map<string, string>();
@@ -65,13 +56,8 @@ function emitDepStepRunner(
     aVars.set(p.name, vName(p.name));
     aTypes.set(p.name, p.type);
   }
-  const preCtx = cloneCompileCtx(baseDepCtx, {
-    ctxVar: 'preCtx',
-    vars: aVars,
-    varTypes: aTypes,
-    readerCallCtxExpr: 'preImpCtx',
-  });
-  const reqLines = act.requires.map((r) => `  if (!(${compileIrExpr(r, preCtx)})) return null;`);
+  const preCtx = cloneCompileCtx(baseDepCtx, { ctxVar: 'preCtx', vars: aVars, varTypes: aTypes, readerCallCtxExpr: 'preImpCtx' });
+  const reqLines = act.requires.map(r => `  if (!(${compileIrExpr(r, preCtx)})) return null;`);
   const stepLines: string[] = [];
   const stepCtxInit = cloneCompileCtx(baseDepCtx, {
     ctxVar: 'stepCtx',
@@ -99,14 +85,15 @@ function emitDepStepRunner(
   for (const p of act.params) {
     const pn = vName(p.name);
     const pu = unwrapType(p.type);
-    const chk = pu.kind === 'entity'
-      ? pu.area === dep.areaName
-        ? `  if (!state.entities.${pu.name}.has(${pn})) return null;`
-        : `  if (!state.imported.${pu.area}.entities.${pu.name}.has(${pn})) return null;`
-      : (() => {
-          const rf = compileRuntimeRefinementCheck(pn, p.type, p.name, baseDepCtx);
-          return rf !== null ? `  try { ${rf} } catch { return null; }` : null;
-        })();
+    const chk =
+      pu.kind === 'entity'
+        ? pu.area === dep.areaName
+          ? `  if (!state.entities.${pu.name}.has(${pn})) return null;`
+          : `  if (!state.imported.${pu.area}.entities.${pu.name}.has(${pn})) return null;`
+        : (() => {
+            const rf = compileRuntimeRefinementCheck(pn, p.type, p.name, baseDepCtx);
+            return rf !== null ? `  try { ${rf} } catch { return null; }` : null;
+          })();
     if (chk !== null || hasIdentUsage(`${reqLines.join('\n')}\n${stepText}`, pn)) {
       usedArgs = true;
       lines.push(`  const ${pn} = args.${p.name};`);
@@ -144,7 +131,9 @@ function emitDepStepRunner(
   }
   lines.push(...stepLines);
   for (const entName of act.createdEntities) {
-    lines.push(`  if (state.entities.${entName}.size + (nextIdOffset[${JSON.stringify(entName)}] ?? 0) > state.bounds.${entName}) return null;`);
+    lines.push(
+      `  if (state.entities.${entName}.size + (nextIdOffset[${JSON.stringify(entName)}] ?? 0) > state.bounds.${entName}) return null;`,
+    );
   }
   const effInfo = collectEffectFlags(act.effects);
   const hasEntMut = hasCreates || effInfo.updated.size > 0 || effInfo.destroyed.size > 0;
@@ -154,27 +143,31 @@ function emitDepStepRunner(
   }
   if (effInfo.updated.size > 0) lines.push('  const entityWriteKeys = new Set<string>();');
   if (hasEntMut) {
-    lines.push(`  const nextEntities = { ${localEntities.map((e) => `${e.name}: new Map(state.entities.${e.name})`).join(', ')} };`);
+    lines.push(`  const nextEntities = { ${localEntities.map(e => `${e.name}: new Map(state.entities.${e.name})`).join(', ')} };`);
   }
   if (hasCreates) {
     lines.push('  const nextIds = { ...state.nextEntityIds };');
     for (const e of localEntities) {
       if (hasIdentUsage(stepText, `pendingCreates_${e.name}`)) {
-        lines.push(`  for (const cr of pendingCreates_${e.name}) { nextEntities.${e.name}.set(cr.handle, cr.fields); nextIds.${e.name}++; }`);
+        lines.push(
+          `  for (const cr of pendingCreates_${e.name}) { nextEntities.${e.name}.set(cr.handle, cr.fields); nextIds.${e.name}++; }`,
+        );
       }
     }
   }
   for (const e of effInfo.updated) {
-    const entTs = localEntities.find((le) => le.name === e)?.tsName ?? sanitizeIdent(e);
+    const entTs = localEntities.find(le => le.name === e)?.tsName ?? sanitizeIdent(e);
     lines.push(`  const entityUpdates_${e}: { readonly handle: ${entTs}; readonly patch: Partial<${entTs}_Fields> }[] = [];`);
   }
   for (const e of effInfo.destroyed) {
-    const entTs = localEntities.find((le) => le.name === e)?.tsName ?? sanitizeIdent(e);
+    const entTs = localEntities.find(le => le.name === e)?.tsName ?? sanitizeIdent(e);
     lines.push(`  const destroys_${e}: ${entTs}[] = [];`);
   }
   lines.push(...effLines);
   for (const e of effInfo.updated) {
-    lines.push(`  for (const u of entityUpdates_${e}) { const cur = nextEntities.${e}.get(u.handle); if (cur !== undefined) nextEntities.${e}.set(u.handle, { ...cur, ...u.patch }); }`);
+    lines.push(
+      `  for (const u of entityUpdates_${e}) { const cur = nextEntities.${e}.get(u.handle); if (cur !== undefined) nextEntities.${e}.set(u.handle, { ...cur, ...u.patch }); }`,
+    );
   }
   for (const e of effInfo.destroyed) {
     lines.push(`  for (const h of destroys_${e}) nextEntities.${e}.delete(h);`);
@@ -184,11 +177,8 @@ function emitDepStepRunner(
     `  const nextState: ${iface} = { atoms: state.atoms, atomFields: state.atomFields, entities: ${hasEntMut ? 'nextEntities' : 'state.entities'}, state: ${effInfo.hasStateAssign ? 'nextStateFields' : 'state.state'}, bounds: state.bounds, nextEntityIds: ${hasCreates ? 'nextIds' : 'state.nextEntityIds'}${importedPart} };`,
   );
   if (invariants.length > 0) {
-    const invCtx = cloneCompileCtx(baseDepCtx, {
-      ctxVar: 'invCtx',
-      readerCallCtxExpr: 'invImpCtx',
-    });
-    const invConds = invariants.map((inv) => compileIrExpr(inv.expr, invCtx));
+    const invCtx = cloneCompileCtx(baseDepCtx, { ctxVar: 'invCtx', readerCallCtxExpr: 'invImpCtx' });
+    const invConds = invariants.map(inv => compileIrExpr(inv.expr, invCtx));
     const invBody = invConds.join('\n');
     if (hasIdentUsage(invBody, 'invCtx')) lines.push('  const invCtx = { state: nextState };');
     if (hasIdentUsage(invBody, 'invImpCtx')) {
@@ -231,9 +221,7 @@ export function emitImportedWorldHelpers(lines: string[], baseCtx: CompileContex
       }
       continue;
     }
-    const runnerNames = depIr.actions.map((act) =>
-      emitDepStepRunner(lines, dep, subDeps, act, depIr.invariants, iface, baseCtx),
-    );
+    const runnerNames = depIr.actions.map(act => emitDepStepRunner(lines, dep, subDeps, act, depIr.invariants, iface, baseCtx));
     const arbName = `$arbDep_${px}`;
     lines.push(`function ${arbName}(init: ${iface}): fc.Arbitrary<${iface}> {`);
     lines.push(`  const stepOne = (s: ${iface}): fc.Arbitrary<${iface}> => {`);
@@ -246,7 +234,7 @@ export function emitImportedWorldHelpers(lines: string[], baseCtx: CompileContex
           if (!guards.includes(g)) guards.push(g);
         }
       }
-      const argEnts = act.params.map((p) => `${p.name}: ${compileTypeArbitrary(p.type, depCtx, 's')}`).join(', ');
+      const argEnts = act.params.map(p => `${p.name}: ${compileTypeArbitrary(p.type, depCtx, 's')}`).join(', ');
       const argsArb = act.params.length === 0 ? 'fc.constant({})' : `fc.record({ ${argEnts} })`;
       const branch = `${argsArb}.map((_a) => ${runnerNames[i]!}(s, _a) ?? s)`;
       if (guards.length > 0) lines.push(`    if (${guards.join(' && ')}) arbs.push(${branch});`);
@@ -267,9 +255,9 @@ export function emitImportedWorldHelpers(lines: string[], baseCtx: CompileContex
   }
 
   lines.push('function $arbImportedStates(base: ImportedStates): fc.Arbitrary<ImportedStates> {');
-  const hasNested = deps.some((d) => getSubDeps(d, deps).length > 0);
+  const hasNested = deps.some(d => getSubDeps(d, deps).length > 0);
   if (!hasNested) {
-    const recFields = deps.map((d) => {
+    const recFields = deps.map(d => {
       const tpl = arbByDep.get(d.areaName)!;
       return `${d.areaName}: ${tpl.replace('%INIT%', `base.${d.areaName}`)}`;
     });
@@ -277,15 +265,16 @@ export function emitImportedWorldHelpers(lines: string[], baseCtx: CompileContex
   } else {
     const buildChain = (idx: number, indent: string): void => {
       if (idx >= deps.length) {
-        lines.push(`${indent}return fc.constant({ ${deps.map((d) => `${d.areaName}: imp_${sanitizeIdent(d.areaName)}`).join(', ')} });`);
+        lines.push(`${indent}return fc.constant({ ${deps.map(d => `${d.areaName}: imp_${sanitizeIdent(d.areaName)}`).join(', ')} });`);
         return;
       }
       const d = deps[idx]!;
       const px = sanitizeIdent(d.areaName);
       const subDeps = getSubDeps(d, deps);
-      const initExpr = subDeps.length === 0
-        ? `base.${d.areaName}`
-        : `{ ...base.${d.areaName}, imported: { ${subDeps.map((sd) => `${sd.areaName}: imp_${sanitizeIdent(sd.areaName)}`).join(', ')} } }`;
+      const initExpr =
+        subDeps.length === 0
+          ? `base.${d.areaName}`
+          : `{ ...base.${d.areaName}, imported: { ${subDeps.map(sd => `${sd.areaName}: imp_${sanitizeIdent(sd.areaName)}`).join(', ')} } }`;
       const arbExpr = arbByDep.get(d.areaName)!.replace('%INIT%', initExpr);
       lines.push(`${indent}return (${arbExpr}).chain((imp_${px}) => {`);
       buildChain(idx + 1, `${indent}  `);

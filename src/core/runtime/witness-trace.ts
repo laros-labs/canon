@@ -31,10 +31,7 @@ export function serializeOracleValueForTrace(val: unknown): unknown {
 }
 
 /** Builds a serializable `CanonicalTraceStep` for an action execution. */
-export function makeActionTraceStep(
-  call: ActionCallLike,
-  witnesses?: Readonly<Record<string, unknown>>,
-): CanonicalTraceStep {
+export function makeActionTraceStep(call: ActionCallLike, witnesses?: Readonly<Record<string, unknown>>): CanonicalTraceStep {
   const args = serializeOracleValueForTrace(call.args) as Readonly<Record<string, unknown>>;
   const hasWitnesses = witnesses !== undefined && Object.keys(witnesses).length > 0;
   return {
@@ -46,11 +43,7 @@ export function makeActionTraceStep(
 
 /** Builds a serializable `CanonicalTraceStep` for a live query probe. */
 export function makeQueryTraceStep(call: QueryCallLike): CanonicalTraceStep {
-  return {
-    kind: 'query',
-    query: call.query,
-    args: serializeOracleValueForTrace(call.args) as Readonly<Record<string, unknown>>,
-  };
+  return { kind: 'query', query: call.query, args: serializeOracleValueForTrace(call.args) as Readonly<Record<string, unknown>> };
 }
 
 function serializePoolMap(
@@ -80,8 +73,10 @@ function serializeImportedTree(imported: Readonly<Record<string, unknown>>): Rea
     const dep = depVal as Record<string, unknown>;
     const depOut: Record<string, unknown> = {};
     if (dep['atoms'] !== undefined) depOut['atoms'] = serializeOracleValueForTrace(dep['atoms']);
-    if (dep['atomFields'] !== undefined) depOut['atomFields'] = serializePoolMap(dep['atomFields'] as Readonly<Record<string, ReadonlyMap<string, unknown>>>);
-    if (dep['entities'] !== undefined) depOut['entities'] = serializePoolMap(dep['entities'] as Readonly<Record<string, ReadonlyMap<string, unknown>>>, true);
+    if (dep['atomFields'] !== undefined)
+      depOut['atomFields'] = serializePoolMap(dep['atomFields'] as Readonly<Record<string, ReadonlyMap<string, unknown>>>);
+    if (dep['entities'] !== undefined)
+      depOut['entities'] = serializePoolMap(dep['entities'] as Readonly<Record<string, ReadonlyMap<string, unknown>>>, true);
     if (dep['state'] !== undefined) depOut['state'] = serializeOracleValueForTrace(dep['state']);
     if (dep['nextEntityIds'] !== undefined) depOut['nextEntityIds'] = serializeOracleValueForTrace(dep['nextEntityIds']);
     if (dep['imported'] !== undefined && dep['imported'] !== null && typeof dep['imported'] === 'object') {

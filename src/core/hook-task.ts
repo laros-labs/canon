@@ -28,13 +28,18 @@ export interface TaskHookCheckResult {
   readonly reason?: string;
 }
 
-function normalizeRelativeToRoot(rawPath: string, workspaceRoot: string | undefined, canonicalize?: (p: string, baseDir?: string) => string): string {
+function normalizeRelativeToRoot(
+  rawPath: string,
+  workspaceRoot: string | undefined,
+  canonicalize?: (p: string, baseDir?: string) => string,
+): string {
   const cleaned = toPosixPath(rawPath.trim().replace(/^['"]|['"]$/g, ''));
   const resolved = canonicalize !== undefined && workspaceRoot !== undefined ? toPosixPath(canonicalize(cleaned, workspaceRoot)) : cleaned;
   let rel = resolved;
   if (workspaceRoot !== undefined) {
     const rootPosix = toPosixPath(canonicalize !== undefined ? canonicalize(workspaceRoot) : workspaceRoot).replace(/\/+$/, '');
-    const lowerRes = resolved.toLowerCase(), lowerRoot = rootPosix.toLowerCase();
+    const lowerRes = resolved.toLowerCase(),
+      lowerRoot = rootPosix.toLowerCase();
     if (lowerRes === lowerRoot) return '.';
     rel = lowerRes.startsWith(`${lowerRoot}/`) ? resolved.slice(rootPosix.length + 1) : cleaned;
   }
@@ -50,19 +55,27 @@ export function isTaskContractSelfPath(pathStr: string, taskFile?: string): bool
   return false;
 }
 
-export function isActiveTaskProtectedSelfPath(pathStr: string, workspaceRoot?: string, canonicalize?: (p: string, baseDir?: string) => string, taskFile?: string, ratchetFile?: string): boolean {
+export function isActiveTaskProtectedSelfPath(
+  pathStr: string,
+  workspaceRoot?: string,
+  canonicalize?: (p: string, baseDir?: string) => string,
+  taskFile?: string,
+  ratchetFile?: string,
+): boolean {
   const rel = normalizeRelativeToRoot(pathStr, workspaceRoot, canonicalize).toLowerCase();
   const base = rel.split('/').pop() ?? rel;
   if (ratchetFile !== undefined && rel === normalizeRelativeToRoot(ratchetFile, workspaceRoot, canonicalize).toLowerCase()) return true;
-  return isTaskContractSelfPath(rel, taskFile) || base === 'canon.toml' || rel === 'canon.lock.json' || rel.endsWith('.known.json') || rel.endsWith('.ratchet.json') || base === 'hygiene-ratchet.json';
+  return (
+    isTaskContractSelfPath(rel, taskFile) ||
+    base === 'canon.toml' ||
+    rel === 'canon.lock.json' ||
+    rel.endsWith('.known.json') ||
+    rel.endsWith('.ratchet.json') ||
+    base === 'hygiene-ratchet.json'
+  );
 }
 
-function applySingleReplacement(
-  text: string,
-  oldStr: string,
-  newStr: string,
-  replaceAll: boolean,
-): string | null {
+function applySingleReplacement(text: string, oldStr: string, newStr: string, replaceAll: boolean): string | null {
   if (oldStr.length === 0) {
     return text.length === 0 ? newStr : null;
   }
@@ -70,13 +83,10 @@ function applySingleReplacement(
   return replaceAll ? text.replaceAll(oldStr, newStr) : text.replace(oldStr, newStr);
 }
 
-function simulatePatchForFile(inputObj: Record<string, unknown>, currentContent: string | undefined): {
-  readonly ok: true;
-  readonly content: string;
-} | {
-  readonly ok: false;
-  readonly reason: string;
-} {
+function simulatePatchForFile(
+  inputObj: Record<string, unknown>,
+  currentContent: string | undefined,
+): { readonly ok: true; readonly content: string } | { readonly ok: false; readonly reason: string } {
   if (typeof inputObj.content === 'string') {
     return { ok: true, content: inputObj.content };
   }
@@ -142,19 +152,13 @@ function simulatePatchForFile(inputObj: Record<string, unknown>, currentContent:
     return { ok: true, content: next };
   }
 
-  return {
-    ok: false,
-    reason: 'Cannot verify spec mutation in memory for this patch payload under active task contract.',
-  };
+  return { ok: false, reason: 'Cannot verify spec mutation in memory for this patch payload under active task contract.' };
 }
 
 function parseAndCheckSpecSet(
   files: readonly SourceFileInput[],
   draft = false,
-): {
-  readonly diagnostics: readonly Diagnostic[];
-  readonly program: ProgramEnv;
-} {
+): { readonly diagnostics: readonly Diagnostic[]; readonly program: ProgramEnv } {
   const parsed: CheckedFileInput[] = [];
   const diags: Diagnostic[] = [];
   for (const f of files) {
@@ -240,20 +244,18 @@ export function evaluateTaskEditTool(
           reason: `Specs are frozen in "phase: code" (after canon task lock-spec): cannot modify "${relPath}".`,
         };
       }
-      const existing = ctx.headSpecFiles.find((f) => toPosixPath(f.path) === relPath);
+      const existing = ctx.headSpecFiles.find(f => toPosixPath(f.path) === relPath);
       const sim = simulatePatchForFile(inputObj, existing?.content);
       if (!sim.ok) {
         return { allow: false, code: 'TASK_SCOPE_VIOLATION', targetPath: rawPath, reason: sim.reason };
       }
       const nextFiles = existing
-        ? ctx.headSpecFiles.map((f) => (toPosixPath(f.path) === relPath ? { path: f.path, content: sim.content } : f))
+        ? ctx.headSpecFiles.map(f => (toPosixPath(f.path) === relPath ? { path: f.path, content: sim.content } : f))
         : [...ctx.headSpecFiles, { path: relPath, content: sim.content }];
       const proposed = parseAndCheckSpecSet(nextFiles, ctx.contract.verify.draft === true);
-      const parseErrors = proposed.diagnostics.filter(
-        (d) => d.severity === 'error' && (d.code.startsWith('E1') || d.code.startsWith('E2')),
-      );
+      const parseErrors = proposed.diagnostics.filter(d => d.severity === 'error' && (d.code.startsWith('E1') || d.code.startsWith('E2')));
       if (parseErrors.length > 0) {
-        const srcMap = new Map(nextFiles.map((f) => [f.path, f.content]));
+        const srcMap = new Map(nextFiles.map(f => [f.path, f.content]));
         return {
           allow: false,
           code: 'TASK_SCOPE_VIOLATION',
@@ -266,9 +268,9 @@ export function evaluateTaskEditTool(
         checkCompleteness: false,
         taskFile: ctx.taskFile,
       });
-      const scopeErrors = diffRes.diagnostics.filter((d) => d.severity === 'error');
+      const scopeErrors = diffRes.diagnostics.filter(d => d.severity === 'error');
       if (scopeErrors.length > 0) {
-        const srcMap = new Map(nextFiles.map((f) => [f.path, f.content]));
+        const srcMap = new Map(nextFiles.map(f => [f.path, f.content]));
         return {
           allow: false,
           code: 'TASK_SCOPE_VIOLATION',
@@ -284,7 +286,7 @@ export function evaluateTaskEditTool(
           allow: false,
           code: 'TASK_SCOPE_VIOLATION',
           targetPath: rawPath,
-          reason: codeDiags.map((d) => `${d.code}: ${d.message}`).join('\n'),
+          reason: codeDiags.map(d => `${d.code}: ${d.message}`).join('\n'),
         };
       }
     }
@@ -308,11 +310,11 @@ export function evaluateTaskBashTool(
   const taskUnlocked = options.taskUnlocked === true;
   if (!taskUnlocked) {
     const selfHit = findBashProtectedWriteTarget(command, {
-      isProtected: (t) =>
+      isProtected: t =>
         ctx !== undefined
           ? isActiveTaskProtectedSelfPath(t, options.workspaceRoot, options.canonicalizePath, ctx.taskFile, ctx.config.hygiene.ratchet_file)
           : isTaskContractSelfPath(t),
-      isFindTargetProtected: (t) =>
+      isFindTargetProtected: t =>
         ctx !== undefined
           ? isActiveTaskProtectedSelfPath(t, options.workspaceRoot, options.canonicalizePath, ctx.taskFile, ctx.config.hygiene.ratchet_file)
           : isTaskContractSelfPath(t),
@@ -341,8 +343,8 @@ export function evaluateTaskBashTool(
   const isSelfProtected = (t: string): boolean =>
     isActiveTaskProtectedSelfPath(t, options.workspaceRoot, options.canonicalizePath, ctx.taskFile, ctx.config.hygiene.ratchet_file);
   const specHit = findBashProtectedWriteTarget(command, {
-    isProtected: (t) => !(taskUnlocked && isSelfProtected(t)) && options.isProtectedSpec(t),
-    isFindTargetProtected: (p) => !(taskUnlocked && isSelfProtected(p)) && options.isFindSpecProtected(p),
+    isProtected: t => !(taskUnlocked && isSelfProtected(t)) && options.isProtectedSpec(t),
+    isFindTargetProtected: p => !(taskUnlocked && isSelfProtected(p)) && options.isFindSpecProtected(p),
     ratchetFile: ctx.config.hygiene.ratchet_file,
   });
   if (specHit !== null) {
@@ -360,14 +362,7 @@ export function evaluateTaskBashTool(
   const headProgram = getOrBuildHeadProgram(ctx);
   const isNonFileTarget = (raw: string): boolean => {
     const t = raw.trim().replace(/^['"]|['"]$/g, '');
-    return (
-      t.length === 0 ||
-      t === '-' ||
-      t === '/dev/null' ||
-      t === '/dev/stdout' ||
-      t === '/dev/stderr' ||
-      /^&\d+$/.test(t)
-    );
+    return t.length === 0 || t === '-' || t === '/dev/null' || t === '/dev/stdout' || t === '/dev/stderr' || /^&\d+$/.test(t);
   };
   const isOutsideCodeScope = (raw: string): boolean => {
     if (isNonFileTarget(raw)) return false;

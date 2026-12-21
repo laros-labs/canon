@@ -19,11 +19,7 @@ function resolveExistingDiskTarget(containingAbs: string, modSpec: string): stri
  * Generates `<outGenDir>/canon-binds.gen.ts` re-exporting every `binds fn`, `binds schema`,
  * and `binds adapter` endpoint resolved on disk so tools like `knip` recognize Canon-bound exports.
  */
-export function emitWorkspaceBindsBarrel(
-  program: ProgramEnv,
-  outGenDir: string,
-  workspaceRoot: string,
-): string | null {
+export function emitWorkspaceBindsBarrel(program: ProgramEnv, outGenDir: string, workspaceRoot: string): string | null {
   const absOutDir = resolve(workspaceRoot, outGenDir);
   const seen = new Set<string>();
   const lines: string[] = [

@@ -13,13 +13,7 @@ import {
   verifyTaskSpecDiff,
   type TaskContractFile,
 } from '../core/index.ts';
-import {
-  formatCliDiagnosticsHuman,
-  formatCliUsageError,
-  hasHelpFlag,
-  parseCliWithNodeUtil,
-  subcommandUsage,
-} from './args.ts';
+import { formatCliDiagnosticsHuman, formatCliUsageError, hasHelpFlag, parseCliWithNodeUtil, subcommandUsage } from './args.ts';
 import { checkInMemorySpecs } from './cmd-diff.ts';
 import { collectTaskGitSnapshot } from './task-git.ts';
 import { runTaskInit, TASK_HELP_TEMPLATE } from './task-init.ts';
@@ -31,9 +25,7 @@ function loadTaskSession(
   subcmd: string,
   restArgs: readonly string[],
   json: boolean,
-):
-  | { readonly ok: true; readonly session: LoadedTaskSession; readonly all: boolean }
-  | { readonly ok: false; readonly exitCode: number } {
+): { readonly ok: true; readonly session: LoadedTaskSession; readonly all: boolean } | { readonly ok: false; readonly exitCode: number } {
   const cwd = process.cwd();
   const cfgRes = resolveCliWorkspaceConfig(restArgs, cwd);
   if (!cfgRes.ok) {
@@ -54,8 +46,7 @@ function loadTaskSession(
 
   const workspaceRoot = cfgRes.workspaceRoot;
   const taskArg = typeof parsedFlags.values.task === 'string' ? parsedFlags.values.task : undefined;
-  const taskDiskPath =
-    taskArg !== undefined ? resolve(cwd, taskArg) : resolve(workspaceRoot, '.canon/task.canon');
+  const taskDiskPath = taskArg !== undefined ? resolve(cwd, taskArg) : resolve(workspaceRoot, '.canon/task.canon');
   if (!existsSync(taskDiskPath)) {
     console.error(`canon ${subcmd}: task contract not found at "${taskDiskPath}"`);
     return { ok: false, exitCode: 2 };
@@ -106,10 +97,7 @@ function buildDiagSourceMap(session: LoadedTaskSession): Map<string, string> {
 }
 
 function formatCommitTrailers(contract: TaskContractFile, shortSha: string, areas: readonly string[]): string {
-  const lines = [
-    `Canon-Task: ${contract.title} (${contract.mode})`,
-    `Canon-Base: ${contract.base} (${shortSha})`,
-  ];
+  const lines = [`Canon-Task: ${contract.title} (${contract.mode})`, `Canon-Base: ${contract.base} (${shortSha})`];
   if (contract.decision !== undefined) lines.push(`Canon-Decision: ${contract.decision}`);
   lines.push(`Canon-Verified-Areas: ${areas.join(', ') || '(none)'}`);
   return lines.join('\n');
@@ -180,36 +168,54 @@ export async function runTask(args: readonly string[]): Promise<number> {
 
   if (subcmd === 'status') {
     const resolveDiags = resolveTaskContract(
-      session.contract, session.headChecked.program, session.baseChecked.program, session.config, session.taskRelPath,
+      session.contract,
+      session.headChecked.program,
+      session.baseChecked.program,
+      session.config,
+      session.taskRelPath,
     );
     const codeDiags = verifyTaskCodeScope(
-      session.contract, session.git.changedPaths, session.headChecked.program, session.config, session.taskRelPath,
+      session.contract,
+      session.git.changedPaths,
+      session.headChecked.program,
+      session.config,
+      session.taskRelPath,
     );
-    const specRes = verifyTaskSpecDiff(
-      session.contract, session.baseChecked.program, session.headChecked.program, session.config,
-      { checkCompleteness: true, taskFile: session.taskRelPath },
-    );
-    const holeDiags = verifyScopedDraftHoles(
-      session.contract, specRes.diff, session.headChecked.program, session.headChecked.draftHoles,
-    );
+    const specRes = verifyTaskSpecDiff(session.contract, session.baseChecked.program, session.headChecked.program, session.config, {
+      checkCompleteness: true,
+      taskFile: session.taskRelPath,
+    });
+    const holeDiags = verifyScopedDraftHoles(session.contract, specRes.diff, session.headChecked.program, session.headChecked.draftHoles);
     const allDiags = [...resolveDiags, ...codeDiags, ...specRes.diagnostics, ...holeDiags];
     const verifiedAreas = resolveTaskVerifyAreas(session.contract, session.headChecked.program);
     if (json) {
-      console.log(JSON.stringify({
-        title: session.contract.title, mode: session.contract.mode,
-        base: session.contract.base, base_sha: session.git.shortSha,
-        draft: session.draft,
-        decision: session.contract.decision ?? null,
-        changed_files: session.git.changedPaths,
-        changed_symbols: specRes.diff.changed_symbols,
-        verify_areas: verifiedAreas,
-        diagnostics: allDiags,
-      }, null, 2));
+      console.log(
+        JSON.stringify(
+          {
+            title: session.contract.title,
+            mode: session.contract.mode,
+            base: session.contract.base,
+            base_sha: session.git.shortSha,
+            draft: session.draft,
+            decision: session.contract.decision ?? null,
+            changed_files: session.git.changedPaths,
+            changed_symbols: specRes.diff.changed_symbols,
+            verify_areas: verifiedAreas,
+            diagnostics: allDiags,
+          },
+          null,
+          2,
+        ),
+      );
     } else {
       const draftTag = session.draft ? ' [draft]' : '';
-      console.log(`canon task status: "${session.contract.title}" (${session.contract.mode}${draftTag}) base=${session.contract.base} (${session.git.shortSha})`);
+      console.log(
+        `canon task status: "${session.contract.title}" (${session.contract.mode}${draftTag}) base=${session.contract.base} (${session.git.shortSha})`,
+      );
       console.log(`  changed files (${session.git.changedPaths.length}): ${session.git.changedPaths.join(', ') || '(none)'}`);
-      console.log(`  changed spec symbols (${specRes.diff.changed_symbols.length}): ${specRes.diff.changed_symbols.map((s) => `${s.change} ${s.area}::${s.name}`).join(', ') || '(none)'}`);
+      console.log(
+        `  changed spec symbols (${specRes.diff.changed_symbols.length}): ${specRes.diff.changed_symbols.map(s => `${s.change} ${s.area}::${s.name}`).join(', ') || '(none)'}`,
+      );
       console.log(`  verify areas: ${verifiedAreas.join(', ') || '(none)'}`);
       if (allDiags.length > 0) console.error(formatCliDiagnosticsHuman(allDiags, buildDiagSourceMap(session)));
     }
@@ -239,21 +245,19 @@ export async function runTask(args: readonly string[]): Promise<number> {
       return 2;
     }
     const resolveDiags = resolveTaskContract(
-      session.contract, session.headChecked.program, session.baseChecked.program, session.config, session.taskRelPath,
+      session.contract,
+      session.headChecked.program,
+      session.baseChecked.program,
+      session.config,
+      session.taskRelPath,
     );
-    const specRes = verifyTaskSpecDiff(
-      session.contract, session.baseChecked.program, session.headChecked.program, session.config,
-      { checkCompleteness: true, taskFile: session.taskRelPath },
-    );
-    const holeDiags = verifyScopedDraftHoles(
-      session.contract, specRes.diff, session.headChecked.program, session.headChecked.draftHoles,
-    );
-    const checkErrors = session.headChecked.diags.filter(
-      (d) => d.severity === 'error' && !(session.draft && d.code === 'E305'),
-    );
-    const lockErrors = [...checkErrors, ...resolveDiags, ...specRes.diagnostics, ...holeDiags].filter(
-      (d) => d.severity === 'error',
-    );
+    const specRes = verifyTaskSpecDiff(session.contract, session.baseChecked.program, session.headChecked.program, session.config, {
+      checkCompleteness: true,
+      taskFile: session.taskRelPath,
+    });
+    const holeDiags = verifyScopedDraftHoles(session.contract, specRes.diff, session.headChecked.program, session.headChecked.draftHoles);
+    const checkErrors = session.headChecked.diags.filter(d => d.severity === 'error' && !(session.draft && d.code === 'E305'));
+    const lockErrors = [...checkErrors, ...resolveDiags, ...specRes.diagnostics, ...holeDiags].filter(d => d.severity === 'error');
     if (lockErrors.length > 0) {
       if (json) console.log(formatDiagnosticsJson(lockErrors));
       else console.error(formatCliDiagnosticsHuman(lockErrors, buildDiagSourceMap(session)));
@@ -267,7 +271,9 @@ export async function runTask(args: readonly string[]): Promise<number> {
   }
 
   if (subcmd === 'finish' && session.contract.phase === 'spec') {
-    console.error(`canon task finish: task "${session.contract.title}" is still in "phase: spec"; run "canon task lock-spec" before finishing.`);
+    console.error(
+      `canon task finish: task "${session.contract.title}" is still in "phase: spec"; run "canon task lock-spec" before finishing.`,
+    );
     return 1;
   }
 
@@ -275,7 +281,10 @@ export async function runTask(args: readonly string[]): Promise<number> {
   if (subcmd === 'verify') {
     if (json) console.log(formatDiagnosticsJson(verified.diagnostics));
     else if (verified.diagnostics.length > 0) console.error(formatCliDiagnosticsHuman(verified.diagnostics, buildDiagSourceMap(session)));
-    else console.log(`canon task verify: "${session.contract.title}" (${session.contract.mode}) ok (${verified.verifiedAreas.length} area(s), ${verified.testsRun} run(s))`);
+    else
+      console.log(
+        `canon task verify: "${session.contract.title}" (${session.contract.mode}) ok (${verified.verifiedAreas.length} area(s), ${verified.testsRun} run(s))`,
+      );
     for (const c of verified.crashes) console.error(`canon task verify crash: ${c}`);
     return verified.exitCode;
   }
@@ -290,7 +299,13 @@ export async function runTask(args: readonly string[]): Promise<number> {
   rmSync(session.taskDiskPath, { force: true });
   const trailers = formatCommitTrailers(session.contract, session.git.shortSha, verified.verifiedAreas);
   if (json) {
-    console.log(JSON.stringify({ ok: true, removed: session.taskRelPath, trailers: trailers.split('\n'), verified_areas: verified.verifiedAreas }, null, 2));
+    console.log(
+      JSON.stringify(
+        { ok: true, removed: session.taskRelPath, trailers: trailers.split('\n'), verified_areas: verified.verifiedAreas },
+        null,
+        2,
+      ),
+    );
   } else {
     console.log(`Removed ${session.taskRelPath}`);
     console.log(trailers);

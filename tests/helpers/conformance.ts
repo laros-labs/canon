@@ -12,10 +12,7 @@ import {
   type Diagnostic,
   type WitnessFileInput,
 } from '../../src/core/index.ts';
-import {
-  generatePythonOracleCode,
-  runPythonAreaTests,
-} from '../../src/targets/python/index.ts';
+import { generatePythonOracleCode, runPythonAreaTests } from '../../src/targets/python/index.ts';
 import { pyModuleName } from '../../src/targets/python/codegen/context.ts';
 import {
   loadAreaBoundAdapters,
@@ -103,16 +100,22 @@ export async function runTsFixture(params: {
   const area = checked.program.areaOrder[0]!;
   const outGenDir = join(dir, config.project.gen_dir);
   const { oraclePath, oracle } = await writeAndLoadAreaOracle(area, checked.program, outGenDir, dir, 'tsconfig.json');
-  const loaded = await loadAreaBoundAdapters(area, dir, 'tsconfig.json', undefined, undefined, {
-    config,
-    program: checked.program,
-  });
+  const loaded = await loadAreaBoundAdapters(area, dir, 'tsconfig.json', undefined, undefined, { config, program: checked.program });
   const diags: Diagnostic[] = [...checked.diagnostics, ...loaded.diagnostics];
   const crashes: string[] = [];
-  let testsRun = 0, actionsRun = 0, queriesRun = 0, concurrencyTrials = 0;
+  let testsRun = 0,
+    actionsRun = 0,
+    queriesRun = 0,
+    concurrencyTrials = 0;
 
   const ctx: AreaRunnerContext = {
-    area, program: checked.program, config, workspaceRoot: dir, oracle, oraclePath, boundAdapters: loaded.adapters,
+    area,
+    program: checked.program,
+    config,
+    workspaceRoot: dir,
+    oracle,
+    oraclePath,
+    boundAdapters: loaded.adapters,
   };
   for (const w of params.witnesses ?? []) {
     if (w.trace.area !== area.areaName) continue;
@@ -125,14 +128,21 @@ export async function runTsFixture(params: {
   }
   if (!params.onlyWitnesses) {
     const lRes = await runAreaLawTests(ctx);
-    diags.push(...lRes.diagnostics); crashes.push(...lRes.crashes); testsRun += lRes.testsRun;
+    diags.push(...lRes.diagnostics);
+    crashes.push(...lRes.crashes);
+    testsRun += lRes.testsRun;
     for (const b of loaded.adapters) {
       const mRes = await runAdapterModelTests(ctx, b);
-      diags.push(...mRes.diagnostics); crashes.push(...mRes.crashes); testsRun += mRes.testsRun;
-      actionsRun += mRes.actionsRun ?? 0; queriesRun += mRes.queriesRun ?? 0;
+      diags.push(...mRes.diagnostics);
+      crashes.push(...mRes.crashes);
+      testsRun += mRes.testsRun;
+      actionsRun += mRes.actionsRun ?? 0;
+      queriesRun += mRes.queriesRun ?? 0;
       if (params.concurrency) {
         const cRes = await runConcurrencyTests(ctx, b);
-        diags.push(...cRes.diagnostics); crashes.push(...cRes.crashes); testsRun += cRes.testsRun;
+        diags.push(...cRes.diagnostics);
+        crashes.push(...cRes.crashes);
+        testsRun += cRes.testsRun;
         concurrencyTrials += cRes.concurrencyTrials ?? cRes.testsRun;
       }
     }
@@ -160,7 +170,13 @@ export async function runPythonFixture(params: {
   const oracleCode = generatePythonOracleCode(area, checked.program);
   writeFileSync(join(outGenDir, oracleFileName), oracleCode, 'utf8');
   const res = await runPythonAreaTests({
-    area, program: checked.program, config, workspaceRoot: dir, outGenDir, oracleCode, oracleFileName,
+    area,
+    program: checked.program,
+    config,
+    workspaceRoot: dir,
+    outGenDir,
+    oracleCode,
+    oracleFileName,
     ...(params.concurrency ? { concurrency: true } : {}),
     ...(params.witnesses ? { witnesses: params.witnesses } : {}),
     ...(params.onlyWitnesses ? { reproMode: 'witness-only' as const } : {}),

@@ -18,50 +18,36 @@ function memoTuple<A extends readonly unknown[], R>(fn: (...args: A) => R): (...
 }
 
 function checkMultiArea(files: readonly { readonly path: string; readonly content: string }[]) {
-  const inputs = files.map((f) => {
+  const inputs = files.map(f => {
     const p = parse(f.content, f.path);
     if (p.diagnostics.length > 0 || p.ast === null) {
-      throw new Error(`Spec parse error in ${f.path}: ${p.diagnostics.map((d) => d.message).join('; ')}`);
+      throw new Error(`Spec parse error in ${f.path}: ${p.diagnostics.map(d => d.message).join('; ')}`);
     }
     return { file: f.path, ast: p.ast };
   });
   const checked = checkProgram(inputs, { strictImportsOnly: true });
-  const errs = checked.diagnostics.filter((d) => d.severity === 'error');
+  const errs = checked.diagnostics.filter(d => d.severity === 'error');
   if (errs.length > 0) {
-    throw new Error(`Spec check error: ${errs.map((d) => `${d.code}:${d.message}`).join('; ')}`);
+    throw new Error(`Spec check error: ${errs.map(d => `${d.code}:${d.message}`).join('; ')}`);
   }
   return checked.program;
 }
 
 function runTsScript(prefix: string, contractCode: string, runnerBody: string): string {
-  return withTempWorkspace(
-    prefix,
-    {
-      'contract.ts': contractCode,
-      'run.ts': `${runnerBody}\n`,
-    },
-    (dir) => {
-      const res = spawnSync('bun', ['run', join(dir, 'run.ts')], { cwd: dir, encoding: 'utf8', timeout: 20_000 });
-      if (res.status !== 0) return `ERR:${res.stderr || res.stdout}`;
-      return res.stdout.trim();
-    },
-  );
+  return withTempWorkspace(prefix, { 'contract.ts': contractCode, 'run.ts': `${runnerBody}\n` }, dir => {
+    const res = spawnSync('bun', ['run', join(dir, 'run.ts')], { cwd: dir, encoding: 'utf8', timeout: 20_000 });
+    if (res.status !== 0) return `ERR:${res.stderr || res.stdout}`;
+    return res.stdout.trim();
+  });
 }
 
 function runPyScript(prefix: string, contractCode: string, runnerBody: string): string {
-  return withTempWorkspace(
-    prefix,
-    {
-      'contract_mod.py': contractCode,
-      'run.py': `${runnerBody}\n`,
-    },
-    (dir) => {
-      const py = resolvePythonExec();
-      const res = spawnSync(py, [join(dir, 'run.py')], { cwd: dir, encoding: 'utf8', timeout: 20_000 });
-      if (res.status !== 0) return `ERR:${res.stderr || res.stdout}`;
-      return res.stdout.trim();
-    },
-  );
+  return withTempWorkspace(prefix, { 'contract_mod.py': contractCode, 'run.py': `${runnerBody}\n` }, dir => {
+    const py = resolvePythonExec();
+    const res = spawnSync(py, [join(dir, 'run.py')], { cwd: dir, encoding: 'utf8', timeout: 20_000 });
+    if (res.status !== 0) return `ERR:${res.stderr || res.stdout}`;
+    return res.stdout.trim();
+  });
 }
 
 export const liveCrossAreaCodecAndArgs = memoTuple((target: string, caseName: string): string => {
@@ -84,7 +70,10 @@ export const liveCrossAreaCodecAndArgs = memoTuple((target: string, caseName: st
     const code = emitConsumer(
       [
         { path: 'specs/defs.canon', content: `canon 0.8\narea defs\n${defsClause}record Payload { user_id: Int }\n` },
-        { path: 'specs/consumer.canon', content: `canon 0.8\narea consumer\n  imports only defs\nuse defs::Payload\nrecord Req { payload: Payload }\n` },
+        {
+          path: 'specs/consumer.canon',
+          content: `canon 0.8\narea consumer\n  imports only defs\nuse defs::Payload\nrecord Req { payload: Payload }\n`,
+        },
       ],
       'consumer',
     );
@@ -303,7 +292,11 @@ action ping(n: Int) -> Int because "Pings." {
 rule decode_action_input(x: Int) -> Int because "Colliding rule name." = x + 1
 `;
     const prog = checkMultiArea([{ path: 'specs/dec_clash.canon', content: src }]);
-    const code = generatePythonAppCode({ area: prog.areas.get('dec_clash')!, program: prog, options: { codec: DEFAULT_CANON_CONFIG.codec } });
+    const code = generatePythonAppCode({
+      area: prog.areas.get('dec_clash')!,
+      program: prog,
+      options: { codec: DEFAULT_CANON_CONFIG.codec },
+    });
     const out = runPyScript(
       'v087-py-dec',
       code,
@@ -323,7 +316,11 @@ rule wrap(int: Timestamp, str: Timestamp) -> Timestamp
   = if true then int else str
 `;
     const prog = checkMultiArea([{ path: 'specs/py_okparam.canon', content: src }]);
-    const code = generatePythonAppCode({ area: prog.areas.get('py_okparam')!, program: prog, options: { codec: DEFAULT_CANON_CONFIG.codec } });
+    const code = generatePythonAppCode({
+      area: prog.areas.get('py_okparam')!,
+      program: prog,
+      options: { codec: DEFAULT_CANON_CONFIG.codec },
+    });
     const out = runPyScript(
       'v087-okp-py',
       code,
@@ -358,7 +355,11 @@ area py_optts
 record Event { ts: Option<Timestamp> }
 `;
     const prog = checkMultiArea([{ path: 'specs/py_optts.canon', content: src }]);
-    const code = generatePythonAppCode({ area: prog.areas.get('py_optts')!, program: prog, options: { codec: DEFAULT_CANON_CONFIG.codec } });
+    const code = generatePythonAppCode({
+      area: prog.areas.get('py_optts')!,
+      program: prog,
+      options: { codec: DEFAULT_CANON_CONFIG.codec },
+    });
     const out = runPyScript(
       'v087-optts-py',
       code,
@@ -379,7 +380,11 @@ rule sum_box(b: Box) -> Int
   = b.class + b.class_
 `;
     const prog = checkMultiArea([{ path: 'specs/py_rec_kw.canon', content: src }]);
-    const code = generatePythonAppCode({ area: prog.areas.get('py_rec_kw')!, program: prog, options: { codec: DEFAULT_CANON_CONFIG.codec } });
+    const code = generatePythonAppCode({
+      area: prog.areas.get('py_rec_kw')!,
+      program: prog,
+      options: { codec: DEFAULT_CANON_CONFIG.codec },
+    });
     const out = runPyScript(
       'v087-reckw-py',
       code,
@@ -404,7 +409,11 @@ action class_(n: Int) -> Int because "Subtracts n." {
 }
 `;
     const prog = checkMultiArea([{ path: 'specs/py_act_kw.canon', content: src }]);
-    const code = generatePythonAppCode({ area: prog.areas.get('py_act_kw')!, program: prog, options: { codec: DEFAULT_CANON_CONFIG.codec } });
+    const code = generatePythonAppCode({
+      area: prog.areas.get('py_act_kw')!,
+      program: prog,
+      options: { codec: DEFAULT_CANON_CONFIG.codec },
+    });
     const out = runPyScript(
       'v087-actkw-py',
       code,

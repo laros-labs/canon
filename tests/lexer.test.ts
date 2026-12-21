@@ -17,7 +17,7 @@ describe('tokens and keywords', () => {
     }
     const { tokens, diagnostics } = lex('len(digits) + hex', 'test.canon');
     expect(diagnostics).toHaveLength(0);
-    expect(tokens.map((t) => [t.kind, t.text])).toEqual([
+    expect(tokens.map(t => [t.kind, t.text])).toEqual([
       ['ident', 'len'],
       ['punct', '('],
       ['ident', 'digits'],
@@ -41,7 +41,7 @@ describe('lexer', () => {
   it('lexes integer literals as unsigned so x -1 splits minus and 1', () => {
     const { tokens, diagnostics } = lex('x -1 - 2 1_000_000', 'test.canon');
     expect(diagnostics).toHaveLength(0);
-    expect(tokens.map((t) => [t.kind, t.text])).toEqual([
+    expect(tokens.map(t => [t.kind, t.text])).toEqual([
       ['ident', 'x'],
       ['punct', '-'],
       ['int', '1'],
@@ -63,50 +63,39 @@ describe('lexer', () => {
   it('captures line and block comments with spans and emits E101 on unterminated block comment', () => {
     const ok = lex('a -- line comment\n/* block /* inner */ b', 'test.canon');
     expect(ok.diagnostics).toHaveLength(0);
-    expect(ok.tokens.map((t) => t.text)).toEqual(['a', 'b', '']);
-    expect(ok.comments.map((c) => [c.kind, c.text])).toEqual([
+    expect(ok.tokens.map(t => t.text)).toEqual(['a', 'b', '']);
+    expect(ok.comments.map(c => [c.kind, c.text])).toEqual([
       ['line', '-- line comment'],
       ['block', '/* block /* inner */'],
     ]);
 
     const bad = lex('a /* unterminated', 'test.canon');
-    expect(bad.diagnostics.map((d) => d.code)).toEqual(['E101']);
+    expect(bad.diagnostics.map(d => d.code)).toEqual(['E101']);
   });
 
   it('emits E102 on unterminated strings, trailing backslash before newline, surrogates, and invalid escapes', () => {
     const unterm = lex('"abc\n', 'test.canon');
-    expect(unterm.diagnostics.map((d) => d.code)).toEqual(['E102']);
+    expect(unterm.diagnostics.map(d => d.code)).toEqual(['E102']);
 
     // Trailing \ before \n must NOT swallow the next line into the string
     const trailingSlash = lex('"abc\\\nnext_token', 'test.canon');
-    expect(trailingSlash.diagnostics.map((d) => d.code)).toEqual(['E102']);
-    expect(trailingSlash.tokens.map((t) => t.text)).toEqual(['next_token', '']);
+    expect(trailingSlash.diagnostics.map(d => d.code)).toEqual(['E102']);
+    expect(trailingSlash.tokens.map(t => t.text)).toEqual(['next_token', '']);
 
     const badEsc = lex('"\\q"', 'test.canon');
-    expect(badEsc.diagnostics.map((d) => d.code)).toEqual(['E102']);
+    expect(badEsc.diagnostics.map(d => d.code)).toEqual(['E102']);
 
     const surrogate = lex('"\\u{D800}"', 'test.canon');
-    expect(surrogate.diagnostics.map((d) => d.code)).toEqual(['E102']);
+    expect(surrogate.diagnostics.map(d => d.code)).toEqual(['E102']);
 
     const badUni = lex('"\\u{110000}"', 'test.canon');
-    expect(badUni.diagnostics.map((d) => d.code)).toEqual(['E102']);
+    expect(badUni.diagnostics.map(d => d.code)).toEqual(['E102']);
   });
 
   it('lexes standalone _ as punct and multi-char operators cleanly', () => {
     const { tokens, diagnostics } = lex('_ :: .. -> => := == != <= >=', 'test.canon');
     expect(diagnostics).toHaveLength(0);
-    expect(tokens.slice(0, -1).every((t) => t.kind === 'punct')).toBe(true);
-    expect(tokens.slice(0, -1).map((t) => t.text)).toEqual([
-      '_',
-      '::',
-      '..',
-      '->',
-      '=>',
-      ':=',
-      '==',
-      '!=',
-      '<=',
-      '>=',
-    ]);
+    expect(tokens.slice(0, -1).every(t => t.kind === 'punct')).toBe(true);
+    expect(tokens.slice(0, -1).map(t => t.text)).toEqual(['_', '::', '..', '->', '=>', ':=', '==', '!=', '<=', '>=']);
   });
 });

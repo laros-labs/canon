@@ -89,13 +89,33 @@ export async function runPythonAreaTests(params: {
   readonly customWireSamplesBySchema?: Readonly<Record<string, readonly unknown[]>>;
   readonly pythonBinOverride?: string;
   readonly adapterClauseOverrideArea?: AreaEnv;
-  readonly extraSchemaClauses?: readonly { readonly ownerArea: AreaEnv; readonly clause: Extract<AreaEnv['header']['clauses'][number], { kind: 'binds_schema' }> }[];
+  readonly extraSchemaClauses?: readonly {
+    readonly ownerArea: AreaEnv;
+    readonly clause: Extract<AreaEnv['header']['clauses'][number], { kind: 'binds_schema' }>;
+  }[];
 }): Promise<PythonAreaTestSummary> {
   const {
-    area, program, config, workspaceRoot, outGenDir, oracleCode, oracleFileName,
-    selectedAdapterIds, cliRuns, cliSeed, draft, concurrency, progress, witnesses = [],
-    reproMode, onlyExampleName, onlySchemaNames, customWireSamplesBySchema,
-    pythonBinOverride, adapterClauseOverrideArea, extraSchemaClauses,
+    area,
+    program,
+    config,
+    workspaceRoot,
+    outGenDir,
+    oracleCode,
+    oracleFileName,
+    selectedAdapterIds,
+    cliRuns,
+    cliSeed,
+    draft,
+    concurrency,
+    progress,
+    witnesses = [],
+    reproMode,
+    onlyExampleName,
+    onlySchemaNames,
+    customWireSamplesBySchema,
+    pythonBinOverride,
+    adapterClauseOverrideArea,
+    extraSchemaClauses,
   } = params;
 
   mkdirSync(outGenDir, { recursive: true });
@@ -119,9 +139,15 @@ export async function runPythonAreaTests(params: {
       if (tEntry === undefined) continue;
       const customWireSamples = customWireSamplesBySchema?.[targetName];
       schemas.push({
-        targetName, targetArea: targetArea.areaName, specFile: area.file, targetPyName: pyIdent(targetName), semType: serializeSemType(tEntry.semType),
-        modulePath: clause.endpoint.module.value, exportName: clause.endpoint.exportName.name,
-        span: clause.span, codec: parseAstCodecOpts(extractRawCodecOpts(clause)),
+        targetName,
+        targetArea: targetArea.areaName,
+        specFile: area.file,
+        targetPyName: pyIdent(targetName),
+        semType: serializeSemType(tEntry.semType),
+        modulePath: clause.endpoint.module.value,
+        exportName: clause.endpoint.exportName.name,
+        span: clause.span,
+        codec: parseAstCodecOpts(extractRawCodecOpts(clause)),
         ...(customWireSamples !== undefined ? { customWireSamples } : {}),
       });
     } else if (clause.kind === 'binds_fn') {
@@ -129,17 +155,26 @@ export async function runPythonAreaTests(params: {
       const fnEntry = area.callables.get(clause.name.name);
       if (fnEntry?.kind !== 'binds_fn') continue;
       bindsFns.push({
-        name: fnEntry.name, pyName: pyIdent(fnEntry.name),
-        paramTypes: fnEntry.params.map((p) => serializeSemType(p.type)),
+        name: fnEntry.name,
+        pyName: pyIdent(fnEntry.name),
+        paramTypes: fnEntry.params.map(p => serializeSemType(p.type)),
         returnType: serializeSemType(fnEntry.returnType),
-        modulePath: clause.endpoint.module.value, exportName: clause.endpoint.exportName.name,
-        span: clause.span, codec: parseAstCodecOpts(extractRawCodecOpts(clause)),
+        modulePath: clause.endpoint.module.value,
+        exportName: clause.endpoint.exportName.name,
+        span: clause.span,
+        codec: parseAstCodecOpts(extractRawCodecOpts(clause)),
       });
     } else if (clause.kind === 'binds_adapter' && adapterClauseOverrideArea === undefined) {
       if (!clauseMatchesTarget(clause.forTarget?.name, 'python')) continue;
       const adName = clause.name.name;
       if (selectedAdapterIds !== undefined && !selectedAdapterIds.includes(adName)) continue;
-      adapters.push({ name: adName, modulePath: clause.endpoint.module.value, exportName: clause.endpoint.exportName.name, span: clause.span, specFile: area.file });
+      adapters.push({
+        name: adName,
+        modulePath: clause.endpoint.module.value,
+        exportName: clause.endpoint.exportName.name,
+        span: clause.span,
+        specFile: area.file,
+      });
     }
   }
 
@@ -149,7 +184,13 @@ export async function runPythonAreaTests(params: {
       if (!clauseMatchesTarget(clause.forTarget?.name, 'python')) continue;
       const adName = clause.name.name;
       if (selectedAdapterIds !== undefined && !selectedAdapterIds.includes(adName)) continue;
-      adapters.push({ name: adName, modulePath: clause.endpoint.module.value, exportName: clause.endpoint.exportName.name, span: clause.span, specFile: adapterClauseOverrideArea.file });
+      adapters.push({
+        name: adName,
+        modulePath: clause.endpoint.module.value,
+        exportName: clause.endpoint.exportName.name,
+        span: clause.span,
+        specFile: adapterClauseOverrideArea.file,
+      });
     }
   }
 
@@ -158,36 +199,48 @@ export async function runPythonAreaTests(params: {
       if (!clauseMatchesTarget(extra.clause.forTarget?.name, 'python')) continue;
       const targetName = extra.clause.target.name.name;
       if (onlySchemaNames !== undefined && !onlySchemaNames.includes(targetName)) continue;
-      const tArea = extra.clause.target.area !== undefined ? (program.areas.get(extra.clause.target.area.name) ?? extra.ownerArea) : extra.ownerArea;
+      const tArea =
+        extra.clause.target.area !== undefined ? (program.areas.get(extra.clause.target.area.name) ?? extra.ownerArea) : extra.ownerArea;
       const tEntry = tArea.types.get(targetName) ?? extra.ownerArea.types.get(targetName);
       if (tEntry === undefined) continue;
       const customWireSamples = customWireSamplesBySchema?.[targetName];
       schemas.push({
-        targetName, targetArea: tArea.areaName, specFile: extra.ownerArea.file, targetPyName: pyIdent(targetName), semType: serializeSemType(tEntry.semType),
-        modulePath: extra.clause.endpoint.module.value, exportName: extra.clause.endpoint.exportName.name,
-        span: extra.clause.span, codec: parseAstCodecOpts(extractRawCodecOpts(extra.clause)),
+        targetName,
+        targetArea: tArea.areaName,
+        specFile: extra.ownerArea.file,
+        targetPyName: pyIdent(targetName),
+        semType: serializeSemType(tEntry.semType),
+        modulePath: extra.clause.endpoint.module.value,
+        exportName: extra.clause.endpoint.exportName.name,
+        span: extra.clause.span,
+        codec: parseAstCodecOpts(extractRawCodecOpts(extra.clause)),
         ...(customWireSamples !== undefined ? { customWireSamples } : {}),
       });
     }
   }
 
   const externalExamples = irArea.examples
-    .filter((ex) => (onlyExampleName !== undefined ? ex.name === onlyExampleName : exampleUsesExternalBindsFnForTarget(ex, irArea, program, 'python')))
-    .map((ex) => ({
-      name: ex.name, specFile: fileForSpan(area, ex.span), span: ex.span, givens: ex.givens.map(serializeIrValue),
+    .filter(ex =>
+      onlyExampleName !== undefined ? ex.name === onlyExampleName : exampleUsesExternalBindsFnForTarget(ex, irArea, program, 'python'),
+    )
+    .map(ex => ({
+      name: ex.name,
+      specFile: fileForSpan(area, ex.span),
+      span: ex.span,
+      givens: ex.givens.map(serializeIrValue),
       stmts: ex.stmts.map((st: IrExampleStmt) => {
         if (st.kind !== 'step') return serializeIrValue(st);
         const owner = st.actionArea !== undefined ? (program.areas.get(st.actionArea) ?? area) : area;
         const cEntry = owner.callables.get(st.actionName) ?? area.callables.get(st.actionName) ?? area.importedCallables.get(st.actionName);
-        const paramNames = cEntry !== undefined && 'params' in cEntry ? cEntry.params.map((p) => p.name) : [];
+        const paramNames = cEntry !== undefined && 'params' in cEntry ? cEntry.params.map(p => p.name) : [];
         return { ...(serializeIrValue(st) as Record<string, unknown>), paramNames };
       }),
     }));
 
   const seedInfo = reproMode !== undefined ? undefined : verifyExamples(area, program, [], undefined, draft ? { draft: true } : undefined);
-  const exampleTraces = (seedInfo?.exampleActionTraces ?? []).map((tr) =>
-    tr.map((step) => {
-      const act = irArea.actions.find((a) => a.name === step.action);
+  const exampleTraces = (seedInfo?.exampleActionTraces ?? []).map(tr =>
+    tr.map(step => {
+      const act = irArea.actions.find(a => a.name === step.action);
       const args = Object.fromEntries(step.argVals.map((av, idx) => [act?.params[idx]?.name ?? `arg${idx}`, canonValToJson(av)]));
       return { action: step.action, args };
     }),
@@ -205,10 +258,14 @@ export async function runPythonAreaTests(params: {
   }
 
   const payload = {
-    workspaceRoot, outGenDir,
+    workspaceRoot,
+    outGenDir,
     oracleModuleName: oracleFileName.endsWith('.py') ? oracleFileName.slice(0, -3) : pyModuleName(area.areaName),
-    areaName: area.areaName, specFile: adapterClauseOverrideArea?.file ?? area.file, areaSpan: area.header.span,
-    draft: Boolean(draft), codec: areaCodec,
+    areaName: area.areaName,
+    specFile: adapterClauseOverrideArea?.file ?? area.file,
+    areaSpan: area.header.span,
+    draft: Boolean(draft),
+    codec: areaCodec,
     ...(reproMode !== undefined ? { reproMode } : {}),
     verification: {
       fc_runs: resolveEffectiveFcRuns({ cliRuns, verification: config.verification, areaName: area.areaName }),
@@ -221,28 +278,44 @@ export async function runPythonAreaTests(params: {
       areas: config.verification.areas,
       adapters: config.verification.adapters,
     },
-    schemas, bindsFns, adapters, externalExamples, exampleTraces,
-    lawSpans, lawFiles,
-    pureLawsOrder: irArea.laws.filter((l) => l.mode === 'pure').map((l) => l.name),
-    hasUnboundReachableLaws: irArea.laws.some((l) => l.mode === 'reachable' && l.adapters.length === 0) || irArea.invariants.length > 0,
-    anyLawsMeta: irArea.laws.filter((l) => l.mode === 'any').map((l) => ({
-      name: l.name,
-      adapters: [...l.adapters],
-      hasStepQuantifier: l.hasStepQuantifier,
-      needsProject: !l.hasStepQuantifier || irExprUsesTemporalOrStateRefs(l.where) || irExprUsesTemporalOrStateRefs(l.body),
-      hasQueryStep: l.quantifiers.some((q) => q.kind === 'step' && q.targets?.some((t) => t.kind === 'query') === true),
-    })),
-    actionArgTypes: Object.fromEntries(irArea.actions.map((a) => [a.name, a.params.map((p) => [p.name, serializeSemType(p.type)])])),
-    actionWitnessTypes: Object.fromEntries(irArea.actions.map((a) => [
-      a.name,
-      Object.fromEntries(a.preEffects.filter((pe): pe is Extract<IrPreEffect, { kind: 'choose' }> => pe.kind === 'choose').map((pe) => [pe.binderName, serializeSemType(pe.itemType)])),
-    ])),
-    actionResultTypes: Object.fromEntries(irArea.actions.map((a) => [
-      a.name, serializeSemType(a.errorType.kind !== 'never' ? { kind: 'result', ok: a.returnType, err: a.errorType } : a.returnType),
-    ])),
-    queryArgTypes: Object.fromEntries(irArea.queries.map((q) => [q.name, q.params.map((p) => [p.name, serializeSemType(p.type)])])),
-    queryResultTypes: Object.fromEntries(irArea.queries.map((q) => [q.name, serializeSemType(q.returnType)])),
-    witnesses: witnesses.filter((w) => w.trace.area === area.areaName).map((w) => ({ path: w.path, trace: serializeIrValue(w.trace) })),
+    schemas,
+    bindsFns,
+    adapters,
+    externalExamples,
+    exampleTraces,
+    lawSpans,
+    lawFiles,
+    pureLawsOrder: irArea.laws.filter(l => l.mode === 'pure').map(l => l.name),
+    hasUnboundReachableLaws: irArea.laws.some(l => l.mode === 'reachable' && l.adapters.length === 0) || irArea.invariants.length > 0,
+    anyLawsMeta: irArea.laws
+      .filter(l => l.mode === 'any')
+      .map(l => ({
+        name: l.name,
+        adapters: [...l.adapters],
+        hasStepQuantifier: l.hasStepQuantifier,
+        needsProject: !l.hasStepQuantifier || irExprUsesTemporalOrStateRefs(l.where) || irExprUsesTemporalOrStateRefs(l.body),
+        hasQueryStep: l.quantifiers.some(q => q.kind === 'step' && q.targets?.some(t => t.kind === 'query') === true),
+      })),
+    actionArgTypes: Object.fromEntries(irArea.actions.map(a => [a.name, a.params.map(p => [p.name, serializeSemType(p.type)])])),
+    actionWitnessTypes: Object.fromEntries(
+      irArea.actions.map(a => [
+        a.name,
+        Object.fromEntries(
+          a.preEffects
+            .filter((pe): pe is Extract<IrPreEffect, { kind: 'choose' }> => pe.kind === 'choose')
+            .map(pe => [pe.binderName, serializeSemType(pe.itemType)]),
+        ),
+      ]),
+    ),
+    actionResultTypes: Object.fromEntries(
+      irArea.actions.map(a => [
+        a.name,
+        serializeSemType(a.errorType.kind !== 'never' ? { kind: 'result', ok: a.returnType, err: a.errorType } : a.returnType),
+      ]),
+    ),
+    queryArgTypes: Object.fromEntries(irArea.queries.map(q => [q.name, q.params.map(p => [p.name, serializeSemType(p.type)])])),
+    queryResultTypes: Object.fromEntries(irArea.queries.map(q => [q.name, serializeSemType(q.returnType)])),
+    witnesses: witnesses.filter(w => w.trace.area === area.areaName).map(w => ({ path: w.path, trace: serializeIrValue(w.trace) })),
     stateMeta: buildPythonStateMeta(program),
   };
 
@@ -257,7 +330,7 @@ export async function runPythonAreaTests(params: {
   );
   if (!res.ok) return { diagnostics: [], crashes: [res.error], testsRun: 0, resolvedW411Examples: [] };
 
-  const diagnostics = (res.data.diagnostics ?? []).map((d) => {
+  const diagnostics = (res.data.diagnostics ?? []).map(d => {
     const rawSpan = makeSpan(toPos(d.span?.start), toPos(d.span?.end));
     const lawMatch = /(?:Conditional law|initial law|Adapter '[^']+' law) '([^']+)'/.exec(d.message);
     const matchedLawName = lawMatch?.[1];
@@ -283,13 +356,7 @@ export async function runPythonAreaTests(params: {
     areaName: area.areaName,
   });
 
-  attachPythonVacuousDiagnostics({
-    vacuousLaws: res.data.vacuousLaws,
-    diagnostics,
-    area,
-    program,
-    workspaceRoot,
-  });
+  attachPythonVacuousDiagnostics({ vacuousLaws: res.data.vacuousLaws, diagnostics, area, program, workspaceRoot });
 
   return {
     diagnostics,

@@ -25,7 +25,10 @@ import { generateOracleCode, tsTargetPlugin } from '../src/targets/ts/index.ts';
 const ROOT = resolve(import.meta.dirname, '..');
 const TSC_JS = join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc');
 
-function checkSrc(source: string, file = 'sample.canon'): { diagnostics: readonly Diagnostic[]; program: ReturnType<typeof checkFile>['program'] } {
+function checkSrc(
+  source: string,
+  file = 'sample.canon',
+): { diagnostics: readonly Diagnostic[]; program: ReturnType<typeof checkFile>['program'] } {
   const parsed = parse(source, file, { checkFileName: false });
   expect(parsed.diagnostics).toEqual([]);
   return checkFile({ file, ast: parsed.ast! });
@@ -120,7 +123,7 @@ assume impossible because "Cannot be satisfied." {
 }
 `);
     // Runtime createRuntimeInitialState fails E407 on unsat assume
-    expect(unsatSpec.diagnostics.some((d) => d.code === 'E407')).toBe(true);
+    expect(unsatSpec.diagnostics.some(d => d.code === 'E407')).toBe(true);
     const unsatCode = generateOracleCode(unsatSpec.program.areas.get('world_unsat')!, unsatSpec.program);
 
     const tmpDir = mkdtempSync(join(tmpdir(), 'canon-6a-world-'));
@@ -144,7 +147,7 @@ assume impossible because "Cannot be satisfied." {
       }[];
       expect(worlds).toHaveLength(5);
       for (const w of worlds) {
-        const wCodes = [...w.atomFields.Slot.values()].map((f) => f.code);
+        const wCodes = [...w.atomFields.Slot.values()].map(f => f.code);
         expect(new Set(wCodes).size).toBe(3);
         expect(wCodes.every((c: bigint) => c > 0n)).toBe(true);
       }
@@ -157,7 +160,8 @@ assume impossible because "Cannot be satisfied." {
   }, 30_000);
 
   test('runtime example checks local and imported atom assumes (E401 on violation)', () => {
-    const coreAst = parse(`canon 0.8
+    const coreAst = parse(
+      `canon 0.8
 area core_atoms
 atom Key bound 2 {
   val: Int
@@ -165,29 +169,37 @@ atom Key bound 2 {
 assume positive_keys because "Keys must be positive." {
   all(k in instances(Key): k.val > 0)
 }
-`, 'core_atoms.canon').ast!;
-    const appBadAst = parse(`canon 0.8
+`,
+      'core_atoms.canon',
+    ).ast!;
+    const appBadAst = parse(
+      `canon 0.8
 area app_bad
 use core_atoms::Key
 example "violates imported assume" because "Negative key violates core assume." {
   given k: Key { val: -5 }
   expect k.val == -5
 }
-`, 'app_bad.canon').ast!;
-    const appGoodAst = parse(`canon 0.8
+`,
+      'app_bad.canon',
+    ).ast!;
+    const appGoodAst = parse(
+      `canon 0.8
 area app_good
 use core_atoms::Key
 example "satisfies imported assume" because "Default solved world has positive keys." {
   given k: Key { val: 7 }
   expect k.val == 7
 }
-`, 'app_good.canon').ast!;
+`,
+      'app_good.canon',
+    ).ast!;
 
     const badRes = checkProgram([
       { file: 'core_atoms.canon', ast: coreAst },
       { file: 'app_bad.canon', ast: appBadAst },
     ]);
-    expect(badRes.diagnostics.some((d) => d.code === 'E401' && d.message.includes('positive_keys'))).toBe(true);
+    expect(badRes.diagnostics.some(d => d.code === 'E401' && d.message.includes('positive_keys'))).toBe(true);
 
     const goodRes = checkProgram([
       { file: 'core_atoms.canon', ast: coreAst },
@@ -207,7 +219,7 @@ example "bad initial state" because "Fails invariant at S0." {
   expect state.count == -1
 }
 `);
-    expect(badInit.diagnostics.some((d) => d.code === 'E401' && d.message.includes('non_neg'))).toBe(true);
+    expect(badInit.diagnostics.some(d => d.code === 'E401' && d.message.includes('non_neg'))).toBe(true);
 
     const badStepInv = checkSrc(`canon 0.8
 area ex_step_inv
@@ -221,7 +233,7 @@ example "violates invariant on step" because "Step violates non_neg." {
   expect state.count == -2
 }
 `);
-    expect(badStepInv.diagnostics.some((d) => d.code === 'E401' && d.message.includes('non_neg'))).toBe(true);
+    expect(badStepInv.diagnostics.some(d => d.code === 'E401' && d.message.includes('non_neg'))).toBe(true);
 
     const badStepLaw = checkSrc(`canon 0.8
 area ex_step_law
@@ -238,7 +250,7 @@ example "violates step law" because "inc adds 2 instead of 1." {
   expect state.count == 2
 }
 `);
-    expect(badStepLaw.diagnostics.some((d) => d.code === 'E401' && d.message.includes('step_by_one'))).toBe(true);
+    expect(badStepLaw.diagnostics.some(d => d.code === 'E401' && d.message.includes('step_by_one'))).toBe(true);
 
     const temporalSpec = checkSrc(`canon 0.8
 area ex_temporal
@@ -255,7 +267,7 @@ example "violates once law" because "Turning ok false after true violates sticky
   expect not state.ok
 }
 `);
-    expect(temporalSpec.diagnostics.some((d) => d.code === 'E401' && d.message.includes('sticky_ok'))).toBe(true);
+    expect(temporalSpec.diagnostics.some(d => d.code === 'E401' && d.message.includes('sticky_ok'))).toBe(true);
 
     const goodSpec = checkSrc(`canon 0.8
 area ex_good
@@ -280,7 +292,7 @@ example "valid trace" because "Satisfies invariant and step law." {
   expect r1 == 2 and r2 == 5
 }
 `);
-    expect(goodSpec.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(goodSpec.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
   });
 
   test('codegen emits checkPureLaws, checkAnyLaws, optional options on checkInitialLaws/checkStepLaws, and exact permutations', async () => {
@@ -322,7 +334,7 @@ law perm_transposition [reachable] because "True on cyclic shifts and reverse, f
     not (p == [1, 2, 4, 3])
 }
 `);
-    expect(res.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(res.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
     const code = generateOracleCode(res.program.areas.get('cg_6b')!, res.program);
     const tmpDir = mkdtempSync(join(tmpdir(), 'canon-6b-cg-'));
     try {
@@ -391,7 +403,8 @@ int = "number"
     expect(resolveWireFieldName('user_id', { field_case: 'camel' })).toBe('userId');
     expect(resolveWireFieldName('user_id', { field_case: 'camel', fields: { user_id: 'uid' } })).toBe('uid');
 
-    const parsed = parse(`canon 0.8
+    const parsed = parse(
+      `canon 0.8
 area codec_ast
   binds schema Item = "./item.ts"::ItemSchema with {
     field_case: "camel",
@@ -405,7 +418,9 @@ area codec_ast
     },
   }
 record Item { item_id: String, created_at: Int, alt_name: String }
-`, 'codec_ast.canon');
+`,
+      'codec_ast.canon',
+    );
     expect(parsed.diagnostics).toEqual([]);
     const clause = parsed.ast!.area.clauses[0]!;
     expect(clause.kind).toBe('binds_schema');
@@ -548,7 +563,7 @@ export const PayloadSchema = z.strictObject({
   note: z.string().optional(),
 });
 `);
-    expect(okDiags.map((d) => d.code)).toEqual(['W503']);
+    expect(okDiags.map(d => d.code)).toEqual(['W503']);
 
     // Mismatches across lattice, subset, union, primitive types, and missing optional
     const badDiags = runAnalysis(`
@@ -566,7 +581,7 @@ export const PayloadSchema = z.strictObject({
   note: z.string(),
 });
 `);
-    expect(badDiags.filter((d) => d.code === 'E502')).toHaveLength(4);
+    expect(badDiags.filter(d => d.code === 'E502')).toHaveLength(4);
 
     // Bool vs z.number() mismatch
     const boolNumDiags = runAnalysis(`
@@ -585,7 +600,7 @@ export const PayloadSchema = z.strictObject({
   note: z.string().nullable(),
 });
 `);
-    expect(boolNumDiags.map((d) => d.code)).toEqual(['E502']);
+    expect(boolNumDiags.map(d => d.code)).toEqual(['E502']);
     expect(boolNumDiags[0]!.message).toContain('isActive');
   });
 
@@ -626,12 +641,12 @@ export const pgAdapter = {
   step() { return {}; },
 };
 `);
-    expect(diagsMissingProject.some((d) => d.code === 'E501' && d.message.includes('missingExport'))).toBe(true);
-    expect(diagsMissingProject.some((d) => d.code === 'E502' && d.message.includes('notAFn'))).toBe(true);
-    expect(diagsMissingProject.some((d) => d.code === 'E502' && d.message.includes('needsThree'))).toBe(true);
-    expect(diagsMissingProject.some((d) => d.code === 'E510' && d.message.includes('pgAdapter'))).toBe(true);
+    expect(diagsMissingProject.some(d => d.code === 'E501' && d.message.includes('missingExport'))).toBe(true);
+    expect(diagsMissingProject.some(d => d.code === 'E502' && d.message.includes('notAFn'))).toBe(true);
+    expect(diagsMissingProject.some(d => d.code === 'E502' && d.message.includes('needsThree'))).toBe(true);
+    expect(diagsMissingProject.some(d => d.code === 'E510' && d.message.includes('pgAdapter'))).toBe(true);
     // hashPair has 2 required + 1 optional param -> valid (no diag on hashPair)
-    expect(diagsMissingProject.some((d) => d.message.includes('hashPair'))).toBe(false);
+    expect(diagsMissingProject.some(d => d.message.includes('hashPair'))).toBe(false);
 
     const diagsBadAdapter = analyzeImpl(`
 export function hashPair(a: string, b: bigint): bigint { return b; }
@@ -641,7 +656,7 @@ export const pgAdapter = {
   init() { return {}; },
 };
 `);
-    expect(diagsBadAdapter.some((d) => d.code === 'E502' && d.message.includes('pgAdapter') && d.message.includes('step'))).toBe(true);
+    expect(diagsBadAdapter.some(d => d.code === 'E502' && d.message.includes('pgAdapter') && d.message.includes('step'))).toBe(true);
   });
 
   test('Lane 1 + Lane 2 integration: area-level canon 0.8 codec with { field_case: "camel" } governs binds schema', () => {
@@ -684,7 +699,7 @@ export const PolicyCfgSchema = z.object({
   maxTokens: z.bigint(),
 });
 `);
-    expect(badDiags.map((d) => d.code)).toEqual(['E502']);
+    expect(badDiags.map(d => d.code)).toEqual(['E502']);
     expect(badDiags[0]!.message).toContain('allowPrivate');
   });
 });

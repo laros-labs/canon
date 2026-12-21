@@ -1,14 +1,5 @@
-import {
-  codecForType,
-  codecForTypeEntry,
-  wireEnumMembers,
-  type AppCodecMeta,
-} from '../../../core/app-codec.ts';
-import {
-  computeEnumCompanionNames,
-  type EnumCompanionEntryInput,
-  type EnumCompanionNames,
-} from './enum-companion-names.ts';
+import { codecForType, codecForTypeEntry, wireEnumMembers, type AppCodecMeta } from '../../../core/app-codec.ts';
+import { computeEnumCompanionNames, type EnumCompanionEntryInput, type EnumCompanionNames } from './enum-companion-names.ts';
 import type { OrderedTypeEntry } from '../../../core/ir/name-tables.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import { tsAppLatticeOpStrategy } from '../canon_typescript.rules.canon.ts';
@@ -20,10 +11,7 @@ export function resolveEnumWireMembers(
 ): readonly string[] {
   const u = unwrapType(td.semType);
   if (u.kind !== 'enum' && u.kind !== 'lattice' && u.kind !== 'subset') return [];
-  const opts =
-    td.semType.kind === 'subset'
-      ? codecForType(td.semType, meta)
-      : codecForTypeEntry(td.areaName, td.origName, meta);
+  const opts = td.semType.kind === 'subset' ? codecForType(td.semType, meta) : codecForTypeEntry(td.areaName, td.origName, meta);
   return wireEnumMembers(u, opts);
 }
 
@@ -35,7 +23,7 @@ export function withEnumCompanionReservations(
   baseReserved: ReadonlySet<string>,
   orderedTypes: readonly OrderedTypeEntry[],
 ): { readonly reserved: Set<string>; readonly companions: Map<string, EnumCompanionNames> } {
-  const inputs: EnumCompanionEntryInput[] = orderedTypes.map((td) => ({
+  const inputs: EnumCompanionEntryInput[] = orderedTypes.map(td => ({
     areaName: td.areaName,
     origName: td.origName,
     tsName: td.tsName,
@@ -56,19 +44,15 @@ export function emitEnumCompanionLines(
 ): string[] {
   const lines: string[] = [];
   const wName = td.tsName;
-  const tupleLits = wireMems.map((m) => JSON.stringify(m)).join(', ');
-  lines.push(
-    `export const ${names.members}: readonly [${tupleLits}] = /* @__PURE__ */ Object.freeze([${tupleLits}] as const);`,
-  );
+  const tupleLits = wireMems.map(m => JSON.stringify(m)).join(', ');
+  lines.push(`export const ${names.members}: readonly [${tupleLits}] = /* @__PURE__ */ Object.freeze([${tupleLits}] as const);`);
 
   if (u.kind !== 'lattice') return lines;
 
   if (names.ordinal !== undefined) {
     const ordTypeFields = wireMems.map((m, i) => `readonly ${tsTypePropKey(m)}: ${i}`).join('; ');
     const ordValFields = wireMems.map((m, i) => `${tsObjPropKey(m)}: ${i}`).join(', ');
-    lines.push(
-      `export const ${names.ordinal}: { ${ordTypeFields} } = /* @__PURE__ */ Object.freeze({ ${ordValFields} });`,
-    );
+    lines.push(`export const ${names.ordinal}: { ${ordTypeFields} } = /* @__PURE__ */ Object.freeze({ ${ordValFields} });`);
   }
 
   const botIdx = u.bottomOrdinal ?? 0;
@@ -116,9 +100,7 @@ export function emitEnumCompanionLines(
         `export function ${names.leq}(a: ${wName}, b: ${wName}): boolean { return LATTICE_LEQ_${oName}[${names.ordinal}[a]]![${names.ordinal}[b]]!; }`,
       );
     } else if (strat === 'lattice_op_ordinal') {
-      lines.push(
-        `export function ${names.leq}(a: ${wName}, b: ${wName}): boolean { return ${names.ordinal}[a] <= ${names.ordinal}[b]; }`,
-      );
+      lines.push(`export function ${names.leq}(a: ${wName}, b: ${wName}): boolean { return ${names.ordinal}[a] <= ${names.ordinal}[b]; }`);
     }
   }
 

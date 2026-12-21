@@ -5,17 +5,14 @@ import { vName } from './names.ts';
 import { compileRuntimeRefinementCheck } from './refinements.ts';
 
 /** Emits imperative post-state effects including `block` (`effect` call inlining). */
-export function emitIrEffects(
-  lines: string[],
-  effects: readonly IrEffect[],
-  eCtx: CompileContext,
-  pad: string,
-): void {
+export function emitIrEffects(lines: string[], effects: readonly IrEffect[], eCtx: CompileContext, pad: string): void {
   for (const eff of effects) {
     switch (eff.kind) {
       case 'assign_state': {
         const valCode = compileIrExpr(eff.value, eCtx);
-        lines.push(`${pad}if (stateWriteKeys.has(${JSON.stringify(eff.field)})) throw new SpecDuplicateWriteError(${JSON.stringify(`Duplicate write to state.${eff.field}`)});`);
+        lines.push(
+          `${pad}if (stateWriteKeys.has(${JSON.stringify(eff.field)})) throw new SpecDuplicateWriteError(${JSON.stringify(`Duplicate write to state.${eff.field}`)});`,
+        );
         lines.push(`${pad}stateWriteKeys.add(${JSON.stringify(eff.field)});`);
         lines.push(`${pad}nextStateFields.${eff.field} = ${valCode};`);
         break;
@@ -23,7 +20,9 @@ export function emitIrEffects(
       case 'assign_entity': {
         const rootCode = eCtx.vars.get(eff.targetVar) ?? vName(eff.targetVar);
         const valCode = compileIrExpr(eff.value, eCtx);
-        lines.push(`${pad}{ const _lk = \`\${${rootCode}}.${eff.field}\`; if (entityWriteKeys.has(_lk)) throw new SpecDuplicateWriteError(\`Duplicate write to \${_lk}\`); entityWriteKeys.add(_lk); entityUpdates_${eff.entityName}.push({ handle: ${rootCode}, patch: { ${eff.field}: ${valCode} } }); }`);
+        lines.push(
+          `${pad}{ const _lk = \`\${${rootCode}}.${eff.field}\`; if (entityWriteKeys.has(_lk)) throw new SpecDuplicateWriteError(\`Duplicate write to \${_lk}\`); entityWriteKeys.add(_lk); entityUpdates_${eff.entityName}.push({ handle: ${rootCode}, patch: { ${eff.field}: ${valCode} } }); }`,
+        );
         break;
       }
       case 'destroy': {

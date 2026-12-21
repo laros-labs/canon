@@ -53,10 +53,7 @@ function resolveBundledOrFallback(
     }
     return { kind: 'keep' };
   }
-  return {
-    kind: 'rewrite',
-    href: isFilePath ? pathToFileURL(resolvedPathOrHref).href : resolvedPathOrHref,
-  };
+  return { kind: 'rewrite', href: isFilePath ? pathToFileURL(resolvedPathOrHref).href : resolvedPathOrHref };
 }
 
 function resolveImportSpecifier(
@@ -71,15 +68,8 @@ function resolveImportSpecifier(
   if (spec.startsWith('node:') || spec.startsWith('file:') || spec.startsWith('data:')) {
     return { kind: 'keep' };
   }
-  if (
-    stageDir !== undefined &&
-    isCompiledBunExecutable() &&
-    (spec === 'fast-check' || spec === 'typescript')
-  ) {
-    return {
-      kind: 'rewrite',
-      href: pathToFileURL(ensureBundledPackageShimMjs(stageDir, spec)).href,
-    };
+  if (stageDir !== undefined && isCompiledBunExecutable() && (spec === 'fast-check' || spec === 'typescript')) {
+    return { kind: 'rewrite', href: pathToFileURL(ensureBundledPackageShimMjs(stageDir, spec)).href };
   }
   const ts = getTypeScript();
   const tsFile =
@@ -141,10 +131,7 @@ function collectSpecifierRewrites(
           edits.push({ start: node.moduleSpecifier.getStart(sf), end: node.moduleSpecifier.getEnd(), text: JSON.stringify(nextSpec) });
         }
       }
-    } else if (
-      ts.isCallExpression(node) &&
-      node.expression.kind === ts.SyntaxKind.ImportKeyword
-    ) {
+    } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
       hasDynamicImport = true;
       if (node.arguments.length >= 1 && ts.isStringLiteral(node.arguments[0]!)) {
         const lit = node.arguments[0]!;
@@ -253,7 +240,7 @@ async function transpileAndImportWithStage(
     } else {
       outputText = ts.transpileModule(src, { fileName: key, compilerOptions: transpileOpts }).outputText;
     }
-    const rewritten = collectSpecifierRewrites(outputText, outMjs, key, (spec) => {
+    const rewritten = collectSpecifierRewrites(outputText, outMjs, key, spec => {
       const res = resolveImportSpecifier(spec, key, workspaceRoot, transpileOpts, wsRequire, resolver, stageDir);
       if (res.kind === 'keep') return null;
       if (res.kind === 'rewrite') return res.href;

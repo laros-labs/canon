@@ -17,11 +17,7 @@ function memoTuple<A extends readonly unknown[], R>(fn: (...args: A) => R): (...
   };
 }
 
-export const liveNoCyclesBoundary = memoTuple((
-  target: string,
-  graphShape: string,
-  noCyclesEnabled: boolean,
-): string => {
+export const liveNoCyclesBoundary = memoTuple((target: string, graphShape: string, noCyclesEnabled: boolean): string => {
   const config = {
     ...DEFAULT_CANON_CONFIG,
     project: { ...DEFAULT_CANON_CONFIG.project, target: target === 'python' ? ('python' as const) : ('typescript' as const) },
@@ -46,7 +42,7 @@ export const liveNoCyclesBoundary = memoTuple((
               { path: 'src/b.ts', content: 'import { a } from "./a.ts"; export const b = a;\n' },
             ];
     const diags = tsTargetPlugin.analyzeBoundaries!({ program, config, workspaceRoot: ROOT, files });
-    return diags.some((d) => d.code === 'E516') ? 'error_e516' : 'boundary_clean';
+    return diags.some(d => d.code === 'E516') ? 'error_e516' : 'boundary_clean';
   }
 
   const ast = parse('canon 0.8\narea app\n  owns code "pkg/"\n', 'specs/app.canon').ast!;
@@ -69,23 +65,18 @@ export const liveNoCyclesBoundary = memoTuple((
             { path: 'pkg/a.py', content: 'from pkg.b import b\na = b\n' },
             { path: 'pkg/b.py', content: 'from pkg.a import a\nb = a\n' },
           ];
-  return withTempWorkspace('v087-py-cyc', {}, (pyDir) => {
+  return withTempWorkspace('v087-py-cyc', {}, pyDir => {
     const diags = analyzePythonBoundaries({
       program,
       config: { ...config, targets: { python: { python: resolvePythonExec() } } },
       workspaceRoot: pyDir,
       files,
     });
-    return diags.some((d) => d.code === 'E516') ? 'error_e516' : 'boundary_clean';
+    return diags.some(d => d.code === 'E516') ? 'error_e516' : 'boundary_clean';
   });
 });
 
-export const liveBarrelBoundary = memoTuple((
-  target: string,
-  importer: string,
-  importPath: string,
-  barrelConfigured: boolean,
-): string => {
+export const liveBarrelBoundary = memoTuple((target: string, importer: string, importPath: string, barrelConfigured: boolean): string => {
   if (target === 'typescript') {
     const ast = parse('canon 0.8\narea core_mod\n  owns code "src/mod/"\n', 'specs/mod.canon').ast!;
     const { program } = checkProgram([{ file: 'specs/mod.canon', ast }]);
@@ -97,16 +88,25 @@ export const liveBarrelBoundary = memoTuple((
       importer === 'same_area'
         ? {
             path: 'src/mod/peer.ts',
-            content: importPath === 'barrel_entry' ? 'import { inner } from "./index.ts"; export const p = inner;\n' : 'import { inner } from "./internal.ts"; export const p = inner;\n',
+            content:
+              importPath === 'barrel_entry'
+                ? 'import { inner } from "./index.ts"; export const p = inner;\n'
+                : 'import { inner } from "./internal.ts"; export const p = inner;\n',
           }
         : importer === 'cross_area_src'
           ? {
               path: 'src/caller.ts',
-              content: importPath === 'barrel_entry' ? 'import { inner } from "./mod/index.ts"; export const x = inner;\n' : 'import { inner } from "./mod/internal.ts"; export const x = inner;\n',
+              content:
+                importPath === 'barrel_entry'
+                  ? 'import { inner } from "./mod/index.ts"; export const x = inner;\n'
+                  : 'import { inner } from "./mod/internal.ts"; export const x = inner;\n',
             }
           : {
               path: 'tests/mod.test.ts',
-              content: importPath === 'barrel_entry' ? 'import { inner } from "../src/mod/index.ts"; void inner;\n' : 'import { inner } from "../src/mod/internal.ts"; void inner;\n',
+              content:
+                importPath === 'barrel_entry'
+                  ? 'import { inner } from "../src/mod/index.ts"; void inner;\n'
+                  : 'import { inner } from "../src/mod/internal.ts"; void inner;\n',
             };
     const files = [
       { path: 'src/mod/index.ts', content: 'export { inner } from "./internal.ts";\n' },
@@ -114,7 +114,7 @@ export const liveBarrelBoundary = memoTuple((
       importerFile,
     ];
     const diags = tsTargetPlugin.analyzeBoundaries!({ program, config, workspaceRoot: ROOT, files });
-    return diags.some((d) => d.code === 'E517') ? 'error_e517' : 'boundary_clean';
+    return diags.some(d => d.code === 'E517') ? 'error_e517' : 'boundary_clean';
   }
 
   const ast = parse('canon 0.8\narea core_mod\n  owns code "pkg/mod/"\n', 'specs/mod.canon').ast!;
@@ -132,7 +132,7 @@ export const liveBarrelBoundary = memoTuple((
       : importer === 'cross_area_src'
         ? { path: 'pkg/caller.py', content: `${stmt}x = inner\n` }
         : { path: 'tests/test_mod.py', content: `${stmt}assert inner == 1\n` };
-  return withTempWorkspace('v087-py-brl', {}, (pyDir) => {
+  return withTempWorkspace('v087-py-brl', {}, pyDir => {
     const diags = analyzePythonBoundaries({
       program,
       config,
@@ -144,7 +144,7 @@ export const liveBarrelBoundary = memoTuple((
         importerFile,
       ],
     });
-    return diags.some((d) => d.code === 'E517') ? 'error_e517' : 'boundary_clean';
+    return diags.some(d => d.code === 'E517') ? 'error_e517' : 'boundary_clean';
   });
 });
 
@@ -162,7 +162,7 @@ export const liveCodegenTargetResolution = memoTuple((targetInput: string): stri
   return withTempWorkspace(
     'v087-cg-tgt',
     { 'specs/mini.canon': 'canon 0.8\narea mini\nrule id(x: Int) -> Int because "Id." = x\n' },
-    (dir) => {
+    dir => {
       const res = runCanonCli(['codegen', '--target', raw, '--out-dir', 'gen', 'specs/mini.canon'], { cwd: dir });
       return res.status === 0 ? 'resolves_ok' : 'error_unknown_target';
     },
@@ -185,8 +185,8 @@ export const liveAdapterHygiene = memoTuple((adapterOverLimit: boolean, adapterC
       { path: 'src/util.ts', content: 'export function h2(a: number): number { const b = a + 1; if (b > 0) return b * 2; return 0; }\n' },
     ],
   });
-  const has514 = diags.some((d) => d.code === 'W514');
-  const has515 = diags.some((d) => d.code === 'W515');
+  const has514 = diags.some(d => d.code === 'W514');
+  const has515 = diags.some(d => d.code === 'W515');
   if (has514 && has515) return 'both_adapter_w514_w515';
   if (has514) return 'only_adapter_w514';
   if (has515) return 'only_adapter_w515';
@@ -203,14 +203,21 @@ export const liveAppContractEmitter = memoTuple((target: string, isStateful: boo
   const area = program.areas.get('billing')!;
   if (target === 'ts_app_target') {
     const code = generateTsAppCode(area, program, DEFAULT_CANON_CONFIG.codec);
-    const hasCommon = !code.includes('fast-check') && code.includes('export function decodeInvoice') && code.includes('export function fee(');
-    const hasStateful = code.includes('export interface BillingHandlers') && code.includes('export function stepBillingAction(') && code.includes('export function checkBillingInvariants(');
+    const hasCommon =
+      !code.includes('fast-check') && code.includes('export function decodeInvoice') && code.includes('export function fee(');
+    const hasStateful =
+      code.includes('export interface BillingHandlers') &&
+      code.includes('export function stepBillingAction(') &&
+      code.includes('export function checkBillingInvariants(');
     if (!hasCommon) return 'invalid_contract_emitted';
     return hasStateful ? 'stateful_contract_emitted' : 'pure_contract_emitted';
   }
   const code = generatePythonAppCode({ area, program, options: { codec: DEFAULT_CANON_CONFIG.codec } });
   const hasCommon = !code.includes('hypothesis') && code.includes('def decode_invoice(') && code.includes('def fee(');
-  const hasStateful = code.includes('class BillingHandlers(Protocol):') && code.includes('def step_billing_action(') && code.includes('def check_billing_invariants(');
+  const hasStateful =
+    code.includes('class BillingHandlers(Protocol):') &&
+    code.includes('def step_billing_action(') &&
+    code.includes('def check_billing_invariants(');
   if (!hasCommon) return 'invalid_contract_emitted';
   return hasStateful ? 'stateful_contract_emitted' : 'pure_contract_emitted';
 });

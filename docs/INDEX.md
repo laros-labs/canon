@@ -29,12 +29,12 @@ Try a decision grid in the [Browser Playground](https://laros.systems/canon/#pla
 
 ## Where Canon fits
 
-| Great Fit | Bad Fit |
-| --- | --- |
-| Billing, ledgers, refunds, and pricing rules | 100-table CRUD forms and admin dashboards |
-| Auth, RBAC, and complex permission matrices | Thin UI layout glue and styling |
-| Rate limiters, retries, queues, and protocol state machines | Unbounded third-party I/O scripts |
-| Cross-language SDK parity and service rewrites (Py ↔ TS) | Throwaway prototypes |
+| Great Fit                                                   | Bad Fit                                   |
+| ----------------------------------------------------------- | ----------------------------------------- |
+| Billing, ledgers, refunds, and pricing rules                | 100-table CRUD forms and admin dashboards |
+| Auth, RBAC, and complex permission matrices                 | Thin UI layout glue and styling           |
+| Rate limiters, retries, queues, and protocol state machines | Unbounded third-party I/O scripts         |
+| Cross-language SDK parity and service rewrites (Py ↔ TS)    | Throwaway prototypes                      |
 
 ## Start here
 

@@ -7,12 +7,7 @@ import { codecForType, codecForTypeEntry, compileCodecConvertExpr, wireTypeTS, t
 import { pascalAreaName } from './app-contracts.ts';
 import { tsObjPropKey, tsPropAccess, tsTypePropKey } from './app-rewrite.ts';
 import type { RowActionSpec } from './app-modular-imports.ts';
-import {
-  collectRowEntities,
-  compileRowFieldFromInternalExpr,
-  emitRowEntityConverters,
-  type RowEntitySpec,
-} from './app-row-entities.ts';
+import { collectRowEntities, compileRowFieldFromInternalExpr, emitRowEntityConverters, type RowEntitySpec } from './app-row-entities.ts';
 import { cloneCompileCtx, hasIdentUsage, type CompileContext, type LocalEntityInfo } from './context.ts';
 import { compileIrExpr } from './expr.ts';
 import { resolveTypeNameTS, sanitizeIdent, typeKey, vName } from './names.ts';
@@ -34,21 +29,27 @@ function emitSingleRowTransition(
   const an = ra.analysis;
   const actPascal = pascalAreaName(act.name);
   const fnName = functionCase === 'camel' ? toCamelFunctionName(`transition_${act.name}`) : `transition_${sanitizeIdent(act.name)}`;
-  const specByKey = new Map(entitySpecs.map((e) => [e.key, e]));
-  const epByParam = new Map(an.entityParams.map((ep) => [ep.paramName, ep]));
-  const inFields = act.params.map((p) => {
+  const specByKey = new Map(entitySpecs.map(e => [e.key, e]));
+  const epByParam = new Map(an.entityParams.map(ep => [ep.paramName, ep]));
+  const inFields = act.params.map(p => {
     const wk = resolveWireFieldName(p.name, meta.areaCodec);
     const ep = epByParam.get(p.name);
-    const tStr = ep !== undefined ? specByKey.get(typeKey(ep.entityArea, ep.entityName))!.rowTypeName : wireTypeTS(p.type, wireCtx, codecForType(p.type, meta));
+    const tStr =
+      ep !== undefined
+        ? specByKey.get(typeKey(ep.entityArea, ep.entityName))!.rowTypeName
+        : wireTypeTS(p.type, wireCtx, codecForType(p.type, meta));
     return `  readonly ${tsTypePropKey(wk)}: ${tStr};`;
   });
   lines.push(`export interface ${actPascal}TransitionInput {`, ...inFields, '}');
 
-  const patchProps = an.mutatedParams.map((pn) => {
+  const patchProps = an.mutatedParams.map(pn => {
     const ep = epByParam.get(pn)!;
     return `readonly ${tsTypePropKey(resolveWireFieldName(pn, meta.areaCodec))}: Partial<${specByKey.get(typeKey(ep.entityArea, ep.entityName))!.rowTypeName}>`;
   });
-  const createdProps = an.createdVars.map((cv) => `readonly ${tsTypePropKey(resolveWireFieldName(cv.varName, meta.areaCodec))}${cv.conditional ? '?' : ''}: ${specByKey.get(typeKey(cv.entityArea, cv.entityName))!.rowTypeName}`);
+  const createdProps = an.createdVars.map(
+    cv =>
+      `readonly ${tsTypePropKey(resolveWireFieldName(cv.varName, meta.areaCodec))}${cv.conditional ? '?' : ''}: ${specByKey.get(typeKey(cv.entityArea, cv.entityName))!.rowTypeName}`,
+  );
   const retW = wireTypeTS(act.returnType, wireCtx, codecForType(act.returnType, meta), true);
   const okParts = [`readonly ok: true`, `readonly patches: { ${patchProps.join('; ')} }`];
   if (createdProps.length > 0) okParts.push(`readonly created: { ${createdProps.join('; ')} }`);
@@ -56,7 +57,10 @@ function emitSingleRowTransition(
   okParts.push(`readonly result: ${retW === 'void' ? 'undefined' : retW}`);
 
   const variants = [`  | { ${okParts.join('; ')} }`, `  | { readonly ok: false; readonly reason: 'precondition' }`];
-  if (act.errorType.kind !== 'never') variants.push(`  | { readonly ok: false; readonly reason: 'refused'; readonly error: ${wireTypeTS(act.errorType, wireCtx, codecForType(act.errorType, meta))} }`);
+  if (act.errorType.kind !== 'never')
+    variants.push(
+      `  | { readonly ok: false; readonly reason: 'refused'; readonly error: ${wireTypeTS(act.errorType, wireCtx, codecForType(act.errorType, meta))} }`,
+    );
   lines.push(`export type ${actPascal}TransitionResult =`, variants.join('\n') + ';', '');
 
   const body: string[] = [];
@@ -67,11 +71,19 @@ function emitSingleRowTransition(
     aTypes.set(p.name, p.type);
   }
   const preCtx = cloneCompileCtx(oracleCtx, { ctxVar: 'preCtx', vars: aVars, varTypes: aTypes });
-  const reqLines = act.requires.map((r) => `  if (!(${compileIrExpr(r, preCtx)})) return { ok: false, reason: 'precondition' };`);
+  const reqLines = act.requires.map(r => `  if (!(${compileIrExpr(r, preCtx)})) return { ok: false, reason: 'precondition' };`);
   const preLines: string[] = [];
   const stepCtxInit = cloneCompileCtx(oracleCtx, { ctxVar: 'stepCtx', vars: new Map(aVars), varTypes: new Map(aTypes) });
   const { finalCtx, declaredBindings } = compilePreEffectsSequential(
-    preLines, act.preEffects, stepCtxInit, oracleCtx, localEntities, act.name, act.errorType, false, false,
+    preLines,
+    act.preEffects,
+    stepCtxInit,
+    oracleCtx,
+    localEntities,
+    act.name,
+    act.errorType,
+    false,
+    false,
     (errCode, hasRef) => {
       const eo = codecForType(act.errorType, meta);
       const outLines: string[] = [];
@@ -79,9 +91,13 @@ function emitSingleRowTransition(
         const errRf = compileRuntimeRefinementCheck('_errVal', act.errorType, `refusal of ${act.name}`, oracleCtx);
         outLines.push(`    const _errVal: ${resolveTypeNameTS(act.errorType, oracleCtx)} = ${errCode};`);
         if (errRf !== null) outLines.push(`    ${errRf}`);
-        outLines.push(`    return { ok: false, reason: 'refused', error: ${compileCodecConvertExpr('_errVal', act.errorType, wireCtx, meta, eo, 'from', oracleCtx)} };`);
+        outLines.push(
+          `    return { ok: false, reason: 'refused', error: ${compileCodecConvertExpr('_errVal', act.errorType, wireCtx, meta, eo, 'from', oracleCtx)} };`,
+        );
       } else {
-        outLines.push(`    return { ok: false, reason: 'refused', error: ${compileCodecConvertExpr(errCode, act.errorType, wireCtx, meta, eo, 'from', oracleCtx)} };`);
+        outLines.push(
+          `    return { ok: false, reason: 'refused', error: ${compileCodecConvertExpr(errCode, act.errorType, wireCtx, meta, eo, 'from', oracleCtx)} };`,
+        );
       }
       return outLines;
     },
@@ -114,18 +130,18 @@ function emitSingleRowTransition(
 
   const entGroups = new Map<string, RowEntitySpec>();
   for (const es of entitySpecs) entGroups.set(es.key, es);
-  const localPoolInits = localEntities.map((le) => {
-    const matches = an.entityParams.filter((ep) => ep.entityArea === area.areaName && ep.entityName === le.name);
-    const initPairs = matches.map((m) => `[${vName(m.paramName)}, _rowFields_${vName(m.paramName)}]`);
+  const localPoolInits = localEntities.map(le => {
+    const matches = an.entityParams.filter(ep => ep.entityArea === area.areaName && ep.entityName === le.name);
+    const initPairs = matches.map(m => `[${vName(m.paramName)}, _rowFields_${vName(m.paramName)}]`);
     return `${le.name}: new Map(${initPairs.length > 0 ? `[${initPairs.join(', ')}]` : ''})`;
   });
-  const importedAreas = [...new Set(an.entityParams.filter((ep) => ep.entityArea !== area.areaName).map((ep) => ep.entityArea))];
-  const importedInitParts = importedAreas.map((depName) => {
-    const depEntities = [...new Set(an.entityParams.filter((ep) => ep.entityArea === depName).map((ep) => ep.entityName))];
-    const depPools = depEntities.map((eName) => {
+  const importedAreas = [...new Set(an.entityParams.filter(ep => ep.entityArea !== area.areaName).map(ep => ep.entityArea))];
+  const importedInitParts = importedAreas.map(depName => {
+    const depEntities = [...new Set(an.entityParams.filter(ep => ep.entityArea === depName).map(ep => ep.entityName))];
+    const depPools = depEntities.map(eName => {
       const pairs = an.entityParams
-        .filter((ep) => ep.entityArea === depName && ep.entityName === eName)
-        .map((m) => `[${vName(m.paramName)}, _rowFields_${vName(m.paramName)}]`);
+        .filter(ep => ep.entityArea === depName && ep.entityName === eName)
+        .map(m => `[${vName(m.paramName)}, _rowFields_${vName(m.paramName)}]`);
       return `${eName}: new Map([${pairs.join(', ')}])`;
     });
     return `${depName}: { entities: { ${depPools.join(', ')} } }`;
@@ -134,7 +150,7 @@ function emitSingleRowTransition(
   body.push(`  const state = {`);
   body.push(`    entities: { ${localPoolInits.join(', ')} },`);
   body.push(`    state: {},`);
-  body.push(`    nextEntityIds: { ${localEntities.map((le) => `${le.name}: 1000`).join(', ')} },`);
+  body.push(`    nextEntityIds: { ${localEntities.map(le => `${le.name}: 1000`).join(', ')} },`);
   if (importedInitParts.length > 0) body.push(`    imported: { ${importedInitParts.join(', ')} },`);
   body.push(`  };`);
   const stateDeclEndIdx = body.length;
@@ -159,7 +175,8 @@ function emitSingleRowTransition(
 
   const hasMut = hasCreates || an.mutatedParams.length > 0 || an.destroyedParams.length > 0;
   if (an.mutatedParams.length > 0) body.push('  const entityWriteKeys = new Set<string>();');
-  if (hasMut) body.push(`  const nextEntities = { ${localEntities.map((le) => `${le.name}: new Map(state.entities.${le.name})`).join(', ')} };`);
+  if (hasMut)
+    body.push(`  const nextEntities = { ${localEntities.map(le => `${le.name}: new Map(state.entities.${le.name})`).join(', ')} };`);
   if (hasCreates) {
     for (const le of localEntities) {
       if (hasIdentUsage(fullText, `pendingCreates_${le.name}`)) {
@@ -167,20 +184,24 @@ function emitSingleRowTransition(
       }
     }
   }
-  for (const en of [...new Set(an.mutatedParams.map((p) => epByParam.get(p)!.entityName))]) {
+  for (const en of [...new Set(an.mutatedParams.map(p => epByParam.get(p)!.entityName))]) {
     const sp = entGroups.get(typeKey(area.areaName, en))!;
-    body.push(`  const entityUpdates_${en}: { readonly handle: ${sp.oracleTypeName}; readonly patch: Partial<${sp.oracleTypeName}_Fields> }[] = [];`);
+    body.push(
+      `  const entityUpdates_${en}: { readonly handle: ${sp.oracleTypeName}; readonly patch: Partial<${sp.oracleTypeName}_Fields> }[] = [];`,
+    );
   }
-  for (const en of [...new Set(an.destroyedParams.map((p) => epByParam.get(p)!.entityName))]) {
+  for (const en of [...new Set(an.destroyedParams.map(p => epByParam.get(p)!.entityName))]) {
     const sp = entGroups.get(typeKey(area.areaName, en))!;
     body.push(`  const destroys_${en}: ${sp.oracleTypeName}[] = [];`);
   }
   body.push(...effLines);
 
-  for (const en of [...new Set(an.mutatedParams.map((p) => epByParam.get(p)!.entityName))]) {
-    body.push(`  for (const upd of entityUpdates_${en}) { const cur = nextEntities.${en}.get(upd.handle); if (cur !== undefined) nextEntities.${en}.set(upd.handle, { ...cur, ...upd.patch }); }`);
+  for (const en of [...new Set(an.mutatedParams.map(p => epByParam.get(p)!.entityName))]) {
+    body.push(
+      `  for (const upd of entityUpdates_${en}) { const cur = nextEntities.${en}.get(upd.handle); if (cur !== undefined) nextEntities.${en}.set(upd.handle, { ...cur, ...upd.patch }); }`,
+    );
   }
-  for (const en of [...new Set(an.destroyedParams.map((p) => epByParam.get(p)!.entityName))]) {
+  for (const en of [...new Set(an.destroyedParams.map(p => epByParam.get(p)!.entityName))]) {
     body.push(`  for (const h of destroys_${en}) nextEntities.${en}.delete(h);`);
   }
   if (hasIdentUsage(rawRet, 'nextCtx')) {
@@ -193,9 +214,10 @@ function emitSingleRowTransition(
   } else {
     body.push(`  const _retVal: ${resolveTypeNameTS(act.returnType, oracleCtx)} = ${rawRet};`);
     if (retRf !== null) body.push(`  ${retRf}`);
-    outRet = retW === 'void'
-      ? 'undefined'
-      : compileCodecConvertExpr('_retVal', act.returnType, wireCtx, meta, codecForType(act.returnType, meta), 'from', oracleCtx);
+    outRet =
+      retW === 'void'
+        ? 'undefined'
+        : compileCodecConvertExpr('_retVal', act.returnType, wireCtx, meta, codecForType(act.returnType, meta), 'from', oracleCtx);
   }
 
   const patchEntries: string[] = [];
@@ -211,7 +233,9 @@ function emitSingleRowTransition(
     body.push(`    const _mut_${vn} = ${pVar} as Record<string, unknown>;`);
     for (const [fn, ft] of sp.fields) {
       const conv = compileRowFieldFromInternalExpr(fn, ft, `_after_${vn}.${fn}`, wireCtx, oracleCtx, meta, opts);
-      body.push(`    if (!canonEq(_after_${vn}.${fn}, _rowFields_${vn}.${fn})) _mut_${vn}[${JSON.stringify(conv.wk)}] = ${conv.valueExpr};`);
+      body.push(
+        `    if (!canonEq(_after_${vn}.${fn}, _rowFields_${vn}.${fn})) _mut_${vn}[${JSON.stringify(conv.wk)}] = ${conv.valueExpr};`,
+      );
     }
     body.push('  }');
     patchEntries.push(`${tsObjPropKey(resolveWireFieldName(pn, meta.areaCodec))}: ${pVar}`);
@@ -223,17 +247,13 @@ function emitSingleRowTransition(
     const wk = resolveWireFieldName(cv.varName, meta.areaCodec);
     const sp = entGroups.get(typeKey(cv.entityArea, cv.entityName))!;
     const conv = `_fieldsToRow_${sp.converterSuffix}(nextEntities.${cv.entityName}.get(${vn})!)`;
-    createdEntries.push(
-      cv.conditional
-        ? `...(${vn} !== null ? { ${tsObjPropKey(wk)}: ${conv} } : {})`
-        : `${tsObjPropKey(wk)}: ${conv}`,
-    );
+    createdEntries.push(cv.conditional ? `...(${vn} !== null ? { ${tsObjPropKey(wk)}: ${conv} } : {})` : `${tsObjPropKey(wk)}: ${conv}`);
   }
 
   const retObjParts = [`ok: true`, `patches: { ${patchEntries.join(', ')} }`];
   if (createdEntries.length > 0) retObjParts.push(`created: { ${createdEntries.join(', ')} }`);
   if (an.destroyedParams.length > 0) {
-    const dList = an.destroyedParams.map((pn) => {
+    const dList = an.destroyedParams.map(pn => {
       const ep = epByParam.get(pn)!;
       const sp = entGroups.get(typeKey(ep.entityArea, ep.entityName))!;
       const wk = resolveWireFieldName(pn, meta.areaCodec);
@@ -241,7 +261,7 @@ function emitSingleRowTransition(
       const idExpr = sp.hasNonStringIdField ? `String(${rawId})` : rawId;
       return `(!nextEntities.${ep.entityName}.has(${vName(pn)}) ? [${idExpr}] : [])`;
     });
-    retObjParts.push(`destroyed: [${dList.map((d) => `...${d}`).join(', ')}]`);
+    retObjParts.push(`destroyed: [${dList.map(d => `...${d}`).join(', ')}]`);
   }
   retObjParts.push(`result: ${outRet}`);
   body.push(`  return { ${retObjParts.join(', ')} };`);
@@ -275,8 +295,8 @@ export function emitRowTransitionBody(
   const rwHelpers: string[] = [];
   if (hasIdentUsage(fullText, 'readEntityField')) {
     const localRows = entitySpecs
-      .filter((sp) => sp.areaName === area.areaName)
-      .map((sp) => `${sp.entityName}: ${sp.oracleTypeName}_Fields`)
+      .filter(sp => sp.areaName === area.areaName)
+      .map(sp => `${sp.entityName}: ${sp.oracleTypeName}_Fields`)
       .join('; ');
     rwHelpers.push(
       `interface $LocalRowEntities { ${localRows} }`,
@@ -297,9 +317,9 @@ export function emitRowTransitionBody(
       arr.push(sp);
       byDep.set(sp.areaName, arr);
     }
-    const depFields = [...byDep.entries()].map(
-      ([dn, specs]) => `readonly ${dn}: { ${specs.map((s) => `readonly ${s.entityName}: ${s.oracleTypeName}_Fields`).join('; ')} }`,
-    ).join('; ');
+    const depFields = [...byDep.entries()]
+      .map(([dn, specs]) => `readonly ${dn}: { ${specs.map(s => `readonly ${s.entityName}: ${s.oracleTypeName}_Fields`).join('; ')} }`)
+      .join('; ');
     rwHelpers.push(
       `interface $ImportedRowEntities { ${depFields} }`,
       'function $readImportedEntityField<A extends keyof $ImportedRowEntities, K extends keyof $ImportedRowEntities[A] & string>(ctx: { readonly state: { readonly imported?: Record<string, { readonly entities: Record<string, ReadonlyMap<string, unknown>> }> } }, dep: A, kind: K, handle: string): $ImportedRowEntities[A][K] {',

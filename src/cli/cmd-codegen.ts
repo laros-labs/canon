@@ -70,16 +70,14 @@ export function parseCodegenArgs(
   const rawTargets = Array.isArray(parsed.values.target) ? parsed.values.target : [];
   for (const val of rawTargets) {
     if (typeof val !== 'string') continue;
-    const parts = val.split(',').map((s) => s.trim());
-    if (parts.some((p) => p.length === 0)) {
+    const parts = val.split(',').map(s => s.trim());
+    if (parts.some(p => p.length === 0)) {
       console.error(formatCliUsageError('codegen', '"--target" requires a non-empty target id'));
       return null;
     }
     targets.push(...parts);
   }
-  const emitters = (Array.isArray(parsed.values.emitter) ? parsed.values.emitter : []).filter(
-    (s): s is string => typeof s === 'string',
-  );
+  const emitters = (Array.isArray(parsed.values.emitter) ? parsed.values.emitter : []).filter((s): s is string => typeof s === 'string');
   const listTargets = parsed.values['list-targets'] === true;
   const draft = parsed.values.draft === true;
   const check = parsed.values.check === true;
@@ -94,9 +92,7 @@ export function parseCodegenArgs(
 
   const diskPaths = new Map<string, string>();
   for (const file of finalFiles) {
-    const resolved = usedExplicitFiles
-      ? resolveExplicitDiskPath(file, cwd, workspaceRoot, hasConfigFile)
-      : resolve(workspaceRoot, file);
+    const resolved = usedExplicitFiles ? resolveExplicitDiskPath(file, cwd, workspaceRoot, hasConfigFile) : resolve(workspaceRoot, file);
     diskPaths.set(file, resolved);
   }
 
@@ -118,10 +114,7 @@ export function parseCodegenArgs(
   };
 }
 
-export async function loadEmitterModule(
-  specifier: string,
-  registry: EmitterRegistry,
-): Promise<readonly string[]> {
+export async function loadEmitterModule(specifier: string, registry: EmitterRegistry): Promise<readonly string[]> {
   const isPath = specifier.startsWith('.') || specifier.startsWith('/') || /^[A-Za-z]:/.test(specifier);
   const importRef = isPath ? pathToFileURL(resolve(specifier)).href : specifier;
 
@@ -132,9 +125,7 @@ export async function loadEmitterModule(
   const registerOne = (candidate: unknown): void => {
     if (registeredObjs.has(candidate)) return;
     if (!isCanonEmitter(candidate)) {
-      throw new Error(
-        `Module "${specifier}" exported an invalid CanonEmitter (requires non-empty id and emitArea or emitProgram).`,
-      );
+      throw new Error(`Module "${specifier}" exported an invalid CanonEmitter (requires non-empty id and emitArea or emitProgram).`);
     }
     registeredObjs.add(candidate);
     registry.register(candidate);
@@ -143,7 +134,7 @@ export async function loadEmitterModule(
 
   let handled = false;
   if (typeof mod.registerEmitters === 'function') {
-    const before = new Set(registry.list().map((e) => e.id));
+    const before = new Set(registry.list().map(e => e.id));
     await (mod.registerEmitters as (reg: EmitterRegistry) => unknown)(registry);
     for (const e of registry.list()) {
       if (!before.has(e.id)) addedIds.push(e.id);
@@ -167,9 +158,7 @@ export async function loadEmitterModule(
     for (const item of mod.emitters) registerOne(item);
   }
   if (!handled) {
-    throw new Error(
-      `Module "${specifier}" does not export default, emitter, emitters, or registerEmitters(registry).`,
-    );
+    throw new Error(`Module "${specifier}" does not export default, emitter, emitters, or registerEmitters(registry).`);
   }
   return addedIds;
 }
@@ -189,15 +178,14 @@ export function executeCodegen(
     return 0;
   }
 
-  const rawTargets =
-    parsed.targets.length > 0 ? parsed.targets : [...new Set([parsed.defaultTarget, ...loadedIds])];
+  const rawTargets = parsed.targets.length > 0 ? parsed.targets : [...new Set([parsed.defaultTarget, ...loadedIds])];
   const resolvedTargetIds: string[] = [];
   const seenResolvedIds = new Set<string>();
   for (const t of rawTargets) {
     const clean = t.trim();
     const found = registry.get(clean) ?? registry.get(clean.toLowerCase());
     if (found === undefined) {
-      const available = [...new Set(['ts', 'python', 'ts-app', 'python-app', ...registry.list().map((e) => e.id)])].join(', ');
+      const available = [...new Set(['ts', 'python', 'ts-app', 'python-app', ...registry.list().map(e => e.id)])].join(', ');
       console.error(`canon codegen: unknown target "${t}". Available target(s): ${available}`);
       return 2;
     }
@@ -232,7 +220,7 @@ export function executeCodegen(
   } else {
     parsedSpecs = explicitEntries
       .filter((e): e is ParsedSpecEntry & { readonly ast: NonNullable<ParsedSpecEntry['ast']> } => e.ast !== null)
-      .map((e) => ({ file: e.file, ast: e.ast }));
+      .map(e => ({ file: e.file, ast: e.ast }));
   }
 
   const checkRes = checkProgram(parsedSpecs, {
@@ -240,7 +228,7 @@ export function executeCodegen(
     strictImportsOnly: parsed.hasConfigFile && !parsed.usedExplicitFiles,
   });
   allDiags.push(...checkRes.diagnostics);
-  if (allDiags.some((d) => d.severity === 'error')) {
+  if (allDiags.some(d => d.severity === 'error')) {
     console.error(formatCliDiagnosticsHuman(allDiags, contents));
     return 1;
   }
@@ -260,7 +248,8 @@ export function executeCodegen(
     return 1;
   }
 
-  const tsAppCfg = targetOptions?.['ts-app']?.codegen as { readonly out_dir?: string; readonly areas?: Readonly<Record<string, string>> } | undefined;
+  const tsAppCfg = targetOptions?.['ts-app']?.codegen as
+    { readonly out_dir?: string; readonly areas?: Readonly<Record<string, string>> } | undefined;
   const hasTsAppRoutedCfg =
     tsAppOutRootMode(
       parsed.usedExplicitOutDir,
@@ -273,8 +262,17 @@ export function executeCodegen(
 
   const lockWorkspaceRoot = parsed.usedExplicitOutDir ? undefined : parsed.workspaceRoot;
   if (parsed.check === true) {
-    const { checked, diffs } = verifyCodegenOutputs(outputs, resolveFileOutPath, lockWorkspaceRoot, parsed.projectGenDir, parsed.usedExplicitFiles);
-    const code = tsAppCodegenCheckExit(diffs.some((d) => d.startsWith('missing:')), diffs.some((d) => d.startsWith('stale:')));
+    const { checked, diffs } = verifyCodegenOutputs(
+      outputs,
+      resolveFileOutPath,
+      lockWorkspaceRoot,
+      parsed.projectGenDir,
+      parsed.usedExplicitFiles,
+    );
+    const code = tsAppCodegenCheckExit(
+      diffs.some(d => d.startsWith('missing:')),
+      diffs.some(d => d.startsWith('stale:')),
+    );
     if (code !== 0) {
       for (const d of diffs) console.error(d);
       console.error(`canon codegen --check: ${diffs.length} file(s) missing or stale.`);
@@ -284,7 +282,13 @@ export function executeCodegen(
     return code;
   }
 
-  for (const outPath of writeCodegenOutputs(outputs, resolveFileOutPath, lockWorkspaceRoot, parsed.projectGenDir, parsed.usedExplicitFiles)) {
+  for (const outPath of writeCodegenOutputs(
+    outputs,
+    resolveFileOutPath,
+    lockWorkspaceRoot,
+    parsed.projectGenDir,
+    parsed.usedExplicitFiles,
+  )) {
     console.log(`generated ${outPath}`);
   }
   if (resolvedTargetIds.includes('ts')) {
@@ -341,33 +345,26 @@ export async function runCodegen(args: readonly string[]): Promise<number> {
       return 2;
     }
   }
-  const effectiveTargets =
-    parsed.targets.length > 0 ? parsed.targets : [...new Set([...defaultTargets, ...loadedIds])];
+  const effectiveTargets = parsed.targets.length > 0 ? parsed.targets : [...new Set([...defaultTargets, ...loadedIds])];
   const effectiveParsed = { ...parsed, targets: effectiveTargets };
   const wantedTargets = effectiveTargets;
-  const lowerTargets = wantedTargets.map((t) => t.trim().toLowerCase());
-  const wantsTs =
-    parsed.listTargets ||
-    lowerTargets.some((t) => t === 'ts' || t === 'typescript' || t === 'ts-oracle');
+  const lowerTargets = wantedTargets.map(t => t.trim().toLowerCase());
+  const wantsTs = parsed.listTargets || lowerTargets.some(t => t === 'ts' || t === 'typescript' || t === 'ts-oracle');
   if (wantsTs && !registry.has('ts') && !registry.has('typescript') && !registry.has('ts-oracle')) {
     const { tsOracleEmitter } = await import('../targets/ts/emitter.ts');
     registry.register(tsOracleEmitter);
   }
-  const wantsPy = parsed.listTargets || lowerTargets.some((t) => isPythonTargetId(t));
+  const wantsPy = parsed.listTargets || lowerTargets.some(t => isPythonTargetId(t));
   if (wantsPy && !registry.has('python') && !registry.has('py') && !registry.has('py-oracle')) {
     const { pythonOracleEmitter } = await import('../targets/python/emitter.ts');
     registry.register(pythonOracleEmitter);
   }
-  const wantsTsApp =
-    parsed.listTargets ||
-    lowerTargets.some((t) => ['ts-app', 'ts-contract', 'ts-contracts', 'typescript-app'].includes(t));
+  const wantsTsApp = parsed.listTargets || lowerTargets.some(t => ['ts-app', 'ts-contract', 'ts-contracts', 'typescript-app'].includes(t));
   if (wantsTsApp && !registry.has('ts-app')) {
     const { tsAppEmitter } = await import('../targets/ts/app-emitter.ts');
     registry.register(tsAppEmitter);
   }
-  const wantsPyApp =
-    parsed.listTargets ||
-    lowerTargets.some((t) => ['python-app', 'py-app', 'py-contract', 'py-contracts'].includes(t));
+  const wantsPyApp = parsed.listTargets || lowerTargets.some(t => ['python-app', 'py-app', 'py-contract', 'py-contracts'].includes(t));
   if (wantsPyApp && !registry.has('python-app')) {
     const { pythonAppEmitter } = await import('../targets/python/app-emitter.ts');
     registry.register(pythonAppEmitter);

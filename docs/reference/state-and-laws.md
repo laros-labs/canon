@@ -26,10 +26,10 @@ A `query` supports requirements, checks, local bindings, refusals, and return va
 
 ## Law modes
 
-| Mode | Checks |
-| --- | --- |
-| `[pure]` | Properties of value inputs and pure computations |
-| `[any]` | Properties of sampled state snapshots or corresponding steps from those snapshots |
+| Mode          | Checks                                                                                 |
+| ------------- | -------------------------------------------------------------------------------------- |
+| `[pure]`      | Properties of value inputs and pure computations                                       |
+| `[any]`       | Properties of sampled state snapshots or corresponding steps from those snapshots      |
 | `[reachable]` | Properties along generated traces, including step outcomes and past temporal operators |
 
 Use `at(snapshot, expr)` to evaluate reads against a named snapshot. In a step law, `next(expr)` reads the post-state. `once` and `historically` include the current state. An `on @tag` target applies a law to tagged actions or queries with compatible parameter prefixes.

@@ -53,11 +53,12 @@ export function emitPyCodecPrimitives(lines: string[]): void {
     '    if not isinstance(raw, bool) and isinstance(raw, int) and (v < min_v or v > max_v):',
     '        errs.append(DecodeError(path, f"Integer {v} out of bounds [{min_v}, {max_v}]"))',
     '    return v',
-    'def _d_ref_str(raw: Any, path: str, errs: list[DecodeError], min_l: int, max_l: int, pattern: str | None) -> str:',
+    'def _d_ref_str(raw: Any, path: str, errs: list[DecodeError], min_l: int, max_l: int, pattern: str | None, fmt: str | None = None) -> str:',
     '    s = _d_str(raw, path, errs)',
     '    if not isinstance(raw, str): return s',
     '    if len(s) < min_l or len(s) > max_l: errs.append(DecodeError(path, f"String length {len(s)} out of bounds [{min_l}, {max_l}]"))',
     '    if pattern is not None and re.fullmatch(pattern, s) is None: errs.append(DecodeError(path, "String failed alphabet constraint"))',
+    '    if fmt is not None and not _check_string_format(s, fmt): errs.append(DecodeError(path, f"String failed format constraint {fmt!r}"))',
     '    return s',
     'def _d_enum(raw: Any, path: str, errs: list[DecodeError], map_to: dict[str, str], mems: list[str], label: str) -> str:',
     '    if not isinstance(raw, str) or raw not in map_to: errs.append(DecodeError(path, f"Expected {label} ({mems})")); return mems[0] if mems else ""',
@@ -159,7 +160,7 @@ export function emitPyAppContracts(
     'decode_action_input',
     'ActionInput',
     'action',
-    actions.map((a) => ({ name: a.name, params: a.params })),
+    actions.map(a => ({ name: a.name, params: a.params })),
     wireCtx,
     meta,
   );
@@ -168,28 +169,30 @@ export function emitPyAppContracts(
     'decode_query_input',
     'QueryInput',
     'query',
-    queries.map((q) => ({ name: q.name, params: q.params })),
+    queries.map(q => ({ name: q.name, params: q.params })),
     wireCtx,
     meta,
   );
 
   lines.push(`class ${areaPascal}Handlers(Protocol):`);
-  const actionMethods = allocateUniquePyIdents(actions.map((a) => a.name));
+  const actionMethods = allocateUniquePyIdents(actions.map(a => a.name));
   if (actions.length === 0) {
     lines.push('    pass');
   } else {
     actions.forEach((act, actIdx) => {
       const mName = actionMethods[actIdx]!;
-      const wireKeys = act.params.map((p) => resolveWireFieldName(p.name, meta.areaCodec));
+      const wireKeys = act.params.map(p => resolveWireFieldName(p.name, meta.areaCodec));
       const pyParamNames = allocateUniquePyIdents(wireKeys, new Set(['self']));
       const params = [
         'self',
-        ...pyParamNames.map((name, idx) =>
-          `${name}: ${wireTypePy(act.params[idx]!.type, wireCtx, codecForType(act.params[idx]!.type, meta))}`),
+        ...pyParamNames.map(
+          (name, idx) => `${name}: ${wireTypePy(act.params[idx]!.type, wireCtx, codecForType(act.params[idx]!.type, meta))}`,
+        ),
       ];
-      const retAnn = act.errorType.kind !== 'never'
-        ? `CanonResult[${wireTypePy(act.returnType, wireCtx, codecForType(act.returnType, meta))}, ${wireTypePy(act.errorType, wireCtx, codecForType(act.errorType, meta))}]`
-        : wireTypePy(act.returnType, wireCtx, codecForType(act.returnType, meta));
+      const retAnn =
+        act.errorType.kind !== 'never'
+          ? `CanonResult[${wireTypePy(act.returnType, wireCtx, codecForType(act.returnType, meta))}, ${wireTypePy(act.errorType, wireCtx, codecForType(act.errorType, meta))}]`
+          : wireTypePy(act.returnType, wireCtx, codecForType(act.returnType, meta));
       lines.push(`    def ${mName}(${params.join(', ')}) -> ${retAnn}: ...`);
     });
   }
@@ -200,12 +203,12 @@ export function emitPyAppContracts(
   } else {
     actions.forEach((act, actIdx) => {
       const mName = actionMethods[actIdx]!;
-      const wireKeys = act.params.map((p) => resolveWireFieldName(p.name, meta.areaCodec));
+      const wireKeys = act.params.map(p => resolveWireFieldName(p.name, meta.areaCodec));
       const pyParamNames = allocateUniquePyIdents(wireKeys, new Set(['self']));
-      const kwArgs = wireKeys
-        .map((wk, idx) => `${pyParamNames[idx]}=action_input.args.get(${JSON.stringify(wk)})`)
-        .join(', ');
-      lines.push(`    if action_input.action == ${JSON.stringify(act.name)}: return ActionOutcome(${JSON.stringify(act.name)}, handlers.${mName}(${kwArgs}))`);
+      const kwArgs = wireKeys.map((wk, idx) => `${pyParamNames[idx]}=action_input.args.get(${JSON.stringify(wk)})`).join(', ');
+      lines.push(
+        `    if action_input.action == ${JSON.stringify(act.name)}: return ActionOutcome(${JSON.stringify(act.name)}, handlers.${mName}(${kwArgs}))`,
+      );
     });
     lines.push("    raise ValueError(f'Unknown action: {action_input.action}')");
   }
@@ -274,10 +277,7 @@ function emitPyEnvelopeDecoder(
         return;
       }
       const decoded = compilePyDecodeValueExpr(rawExpr, p.type, pathExpr, 'errs', wireCtx, meta, po);
-      decodedLines.push(
-        `        ${valueVar} = ${decoded}`,
-        `        decoded_args[${JSON.stringify(wk)}] = ${valueVar}`,
-      );
+      decodedLines.push(`        ${valueVar} = ${decoded}`, `        decoded_args[${JSON.stringify(wk)}] = ${valueVar}`);
     });
     lines.push(
       `    if tag == ${JSON.stringify(item.name)}:`,

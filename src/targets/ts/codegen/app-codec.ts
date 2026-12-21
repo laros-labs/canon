@@ -1,9 +1,5 @@
 import { codecForType, codecForTypeEntry, resolveAreaAppCodec, type AppCodecMeta } from '../../../core/app-codec.ts';
-import {
-  resolveFieldOptionMode,
-  resolveWireFieldName,
-  type CodecOptions,
-} from '../../../core/config-codec.ts';
+import { resolveFieldOptionMode, resolveWireFieldName, type CodecOptions } from '../../../core/config-codec.ts';
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import { isIdentityCodec } from './app-codec-identity.ts';
@@ -87,7 +83,8 @@ export function compileCodecConvertExpr(
   }
   const u = unwrapType(t);
   switch (u.kind) {
-    case 'unit': return dir === 'to' ? expr : `((_u) => { void _u; return undefined; })(${expr})`;
+    case 'unit':
+      return dir === 'to' ? expr : `((_u) => { void _u; return undefined; })(${expr})`;
     case 'bool':
     case 'string':
       return expr;
@@ -108,9 +105,8 @@ export function compileCodecConvertExpr(
     case 'atom':
     case 'entity':
     case 'opaque': {
-      const fn = !skipNamedRef && u.area !== undefined && u.name !== undefined
-        ? wireCtx.tsNameByKey.get(typeKey(u.area, u.name))
-        : undefined;
+      const fn =
+        !skipNamedRef && u.area !== undefined && u.name !== undefined ? wireCtx.tsNameByKey.get(typeKey(u.area, u.name)) : undefined;
       if (fn !== undefined) return `${prefix}${fn}(${expr})`;
       if (u.kind === 'opaque') {
         return opts.wire !== 'bytes' ? expr : dir === 'to' ? `new TextDecoder().decode(${expr})` : `new TextEncoder().encode(${expr})`;
@@ -122,18 +118,18 @@ export function compileCodecConvertExpr(
     case 'subset':
     case 'record':
     case 'union': {
-      const fn = !skipNamedRef && u.area !== undefined && u.name !== undefined
-        ? wireCtx.tsNameByKey.get(typeKey(u.area, u.name))
-        : undefined;
+      const fn =
+        !skipNamedRef && u.area !== undefined && u.name !== undefined ? wireCtx.tsNameByKey.get(typeKey(u.area, u.name)) : undefined;
       if (fn !== undefined) return `${prefix}${fn}(${expr})`;
       if (u.kind === 'record') {
         if (dir === 'from') return `((_cv) => (${compileTsRecordFromInternalExpr('_cv', u, wireCtx, oCtx, meta, opts)}))(${expr})`;
         const fields = [...u.fields.entries()].map(([f, ft]) => {
           const wk = resolveWireFieldName(f, opts);
           const uf = unwrapType(ft);
-          const fOpts: CodecOptions = uf.kind === 'option' && !needsBoxedOption(uf.elem)
-            ? { ...opts, option: resolveFieldOptionMode(f, wk, opts) }
-            : codecForType(ft, meta, opts);
+          const fOpts: CodecOptions =
+            uf.kind === 'option' && !needsBoxedOption(uf.elem)
+              ? { ...opts, option: resolveFieldOptionMode(f, wk, opts) }
+              : codecForType(ft, meta, opts);
           return `${tsObjPropKey(f)}: ${recur(tsPropAccess('_cv', wk), ft, fOpts)}`;
         });
         return `((_cv) => ({ ${fields.join(', ')} }))(${expr})`;
@@ -216,23 +212,29 @@ export function compileDecodeValueExpr(
   }
   const u = unwrapType(t);
   switch (u.kind) {
-    case 'unit': return `_dUnit(${rawExpr}, ${pathExpr}, ${errsVar})`;
-    case 'bool': return `_dBool(${rawExpr}, ${pathExpr}, ${errsVar})`;
-    case 'string': return `_dStr(${rawExpr}, ${pathExpr}, ${errsVar})`;
+    case 'unit':
+      return `_dUnit(${rawExpr}, ${pathExpr}, ${errsVar})`;
+    case 'bool':
+      return `_dBool(${rawExpr}, ${pathExpr}, ${errsVar})`;
+    case 'string':
+      return `_dStr(${rawExpr}, ${pathExpr}, ${errsVar})`;
     case 'int':
       return opts.int === 'bigint' ? `_dBigInt(${rawExpr}, ${pathExpr}, ${errsVar})` : `_dNumInt(${rawExpr}, ${pathExpr}, ${errsVar})`;
     case 'duration':
-      return (opts.duration_int ?? opts.int) === 'bigint' ? `_dBigInt(${rawExpr}, ${pathExpr}, ${errsVar})` : `_dNumInt(${rawExpr}, ${pathExpr}, ${errsVar})`;
+      return (opts.duration_int ?? opts.int) === 'bigint'
+        ? `_dBigInt(${rawExpr}, ${pathExpr}, ${errsVar})`
+        : `_dNumInt(${rawExpr}, ${pathExpr}, ${errsVar})`;
     case 'timestamp':
       if (opts.wire === 'bytes') return `_dTsBytes(${rawExpr}, ${pathExpr}, ${errsVar})`;
       if (opts.wire === 'string') return `_dTsStr(${rawExpr}, ${pathExpr}, ${errsVar})`;
-      return (opts.timestamp_int ?? opts.int) === 'bigint' ? `_dBigInt(${rawExpr}, ${pathExpr}, ${errsVar})` : `_dNumInt(${rawExpr}, ${pathExpr}, ${errsVar})`;
+      return (opts.timestamp_int ?? opts.int) === 'bigint'
+        ? `_dBigInt(${rawExpr}, ${pathExpr}, ${errsVar})`
+        : `_dNumInt(${rawExpr}, ${pathExpr}, ${errsVar})`;
     case 'atom':
     case 'entity':
     case 'opaque': {
-      const fn = !skipNamedRef && u.area !== undefined && u.name !== undefined
-        ? wireCtx.tsNameByKey.get(typeKey(u.area, u.name))
-        : undefined;
+      const fn =
+        !skipNamedRef && u.area !== undefined && u.name !== undefined ? wireCtx.tsNameByKey.get(typeKey(u.area, u.name)) : undefined;
       if (fn !== undefined) return `_dec_${fn}(${rawExpr}, ${pathExpr}, ${errsVar})`;
       if (u.kind === 'opaque') {
         return opts.wire === 'bytes' ? `_dBytes(${rawExpr}, ${pathExpr}, ${errsVar})` : `_dStr(${rawExpr}, ${pathExpr}, ${errsVar})`;
@@ -240,21 +242,27 @@ export function compileDecodeValueExpr(
       return `_dHandle(${rawExpr}, ${pathExpr}, ${errsVar})`;
     }
     case 'refined': {
-      const rx = u.alphabet === 'digits' ? '/^[0-9]*$/' : u.alphabet === 'hex' ? '/^[0-9a-fA-F]*$/' : u.alphabet === 'ascii_printable' ? '/^[\\x20-\\x7e]*$/' : 'null';
+      const rx =
+        u.alphabet === 'digits'
+          ? '/^[0-9]*$/'
+          : u.alphabet === 'hex'
+            ? '/^[0-9a-fA-F]*$/'
+            : u.alphabet === 'ascii_printable'
+              ? '/^[\\x20-\\x7e]*$/'
+              : 'null';
       return u.base === 'int'
-        ? (opts.int === 'bigint'
+        ? opts.int === 'bigint'
           ? `_dRefBigInt(${rawExpr}, ${pathExpr}, ${errsVar}, ${u.min}n, ${u.max}n)`
-          : `_dRefNumInt(${rawExpr}, ${pathExpr}, ${errsVar}, ${u.min}n, ${u.max}n)`)
-        : `_dRefStr(${rawExpr}, ${pathExpr}, ${errsVar}, ${u.min}, ${u.max}, ${rx})`;
+          : `_dRefNumInt(${rawExpr}, ${pathExpr}, ${errsVar}, ${u.min}n, ${u.max}n)`
+        : `_dRefStr(${rawExpr}, ${pathExpr}, ${errsVar}, ${u.min}, ${u.max}, ${rx}${u.format !== undefined ? `, ${JSON.stringify(u.format)}` : ''})`;
     }
     case 'enum':
     case 'lattice':
     case 'subset':
     case 'record':
     case 'union': {
-      const fn = !skipNamedRef && u.area !== undefined && u.name !== undefined
-        ? wireCtx.tsNameByKey.get(typeKey(u.area, u.name))
-        : undefined;
+      const fn =
+        !skipNamedRef && u.area !== undefined && u.name !== undefined ? wireCtx.tsNameByKey.get(typeKey(u.area, u.name)) : undefined;
       if (fn !== undefined) return `_dec_${fn}(${rawExpr}, ${pathExpr}, ${errsVar})`;
       if (u.kind === 'record') {
         const wRecT = wireTypeTS(u, wireCtx, opts);

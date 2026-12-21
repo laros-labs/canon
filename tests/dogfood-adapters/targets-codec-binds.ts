@@ -1,16 +1,18 @@
 import { spawnSync } from 'node:child_process';
-import {
-  HandleTable,
-  createRuntimeInitialState,
-  type CanonValue,
-  type EntityHandle,
-} from '../../src/core/index.ts';
+import { HandleTable, createRuntimeInitialState, type CanonValue, type EntityHandle } from '../../src/core/index.ts';
 import { runRuntimeAction, stepRuntimeQuery } from '../../src/core/runtime.ts';
 import { canonValueToWire, wireToCanonValue } from '../../src/targets/ts/codec-marshal.ts';
 import { checkSpecSources, createMemoProbe, resolveCliBin, withTempWorkspace } from './probe-helpers.ts';
 
-function jsonDiags(stdout: string): { readonly code: string; readonly message: string; readonly severity?: string; readonly area?: string }[] {
-  return JSON.parse(stdout || '[]') as { readonly code: string; readonly message: string; readonly severity?: string; readonly area?: string }[];
+function jsonDiags(
+  stdout: string,
+): { readonly code: string; readonly message: string; readonly severity?: string; readonly area?: string }[] {
+  return JSON.parse(stdout || '[]') as {
+    readonly code: string;
+    readonly message: string;
+    readonly severity?: string;
+    readonly area?: string;
+  }[];
 }
 
 function evalTsCodecCase(c: string): boolean {
@@ -31,10 +33,7 @@ function evalTsCodecCase(c: string): boolean {
         option: 'undefined' as const,
         int: 'number' as const,
         wire: 'bytes' as const,
-        variants: {
-          ping: { tag_field: 'type', tag: 'PING', fields: ['seq'] },
-          pong: { tag_field: 'type', tag: 'PONG' },
-        },
+        variants: { ping: { tag_field: 'type', tag: 'PING', fields: ['seq'] }, pong: { tag_field: 'type', tag: 'PONG' } },
       };
       const canonRec: CanonValue = {
         kind: 'record',
@@ -47,13 +46,7 @@ function evalTsCodecCase(c: string): boolean {
       };
       const wireRec = canonValueToWire(canonRec, payloadType, opts, area, checked.program) as Record<string, unknown>;
       const rtRec = wireToCanonValue(wireRec, payloadType, opts, area, checked.program);
-      const canonPing: CanonValue = {
-        kind: 'union',
-        typeName: 'Msg',
-        variant: 'ping',
-        ordinal: 0,
-        args: [{ kind: 'int', value: 7n }],
-      };
+      const canonPing: CanonValue = { kind: 'union', typeName: 'Msg', variant: 'ping', ordinal: 0, args: [{ kind: 'int', value: 7n }] };
       const wirePing = canonValueToWire(canonPing, msgType, opts, area, checked.program) as Record<string, unknown>;
       const rtPing = wireToCanonValue(wirePing, msgType, opts, area, checked.program);
       return (
@@ -136,8 +129,7 @@ int = "number"
 fc_runs = 8
 fc_max_steps = 4
 `,
-          'tsconfig.json':
-            '{"compilerOptions":{"target":"ES2022","module":"ESNext","moduleResolution":"bundler","strict":true}}\n',
+          'tsconfig.json': '{"compilerOptions":{"target":"ES2022","module":"ESNext","moduleResolution":"bundler","strict":true}}\n',
           'specs/tenancy.canon': `canon 0.8
 
 area tenancy
@@ -217,18 +209,13 @@ export const memoryAdapter = {
 };
 `,
         },
-        (dir) => {
+        dir => {
           const { cmd, entry } = resolveCliBin();
           const argv = entry === null ? ['test', '--json'] : [entry, 'test', '--json'];
-          const res = spawnSync(cmd, argv, {
-            cwd: dir,
-            encoding: 'utf8',
-            env: { ...process.env, NO_COLOR: '1' },
-            timeout: 20_000,
-          });
+          const res = spawnSync(cmd, argv, { cwd: dir, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' }, timeout: 20_000 });
           if (res.status !== 0 || res.signal !== null) return false;
           const diags = jsonDiags(res.stdout);
-          return diags.filter((d) => d.severity === 'error').length === 0;
+          return diags.filter(d => d.severity === 'error').length === 0;
         },
       );
     }

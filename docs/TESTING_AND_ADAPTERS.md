@@ -63,7 +63,7 @@ gen_dir = "tests/.canon-gen"
 test_runner = "bun" # or "node" to isolate adapters in a Node subprocess
 ```
 
-*(Need arbitrary-precision `bigint` wire values on `binds fn`, `binds schema`, or `binds adapter`? Set `int = "bigint"` under `[codec]` in `canon.toml` or per binding `with { int: "bigint" }`.)*
+_(Need arbitrary-precision `bigint` wire values on `binds fn`, `binds schema`, or `binds adapter`? Set `int = "bigint"` under `[codec]` in `canon.toml` or per binding `with { int: "bigint" }`.)_
 
 Run `canon test --area counter`. Canon generates an oracle for `counter`, drives `init`, `step`, and `project` with randomized `Step` inputs, and verifies that every returned count and projected state matches the spec. If `step` forgets to add `call.args.delta`, Canon shrinks the failing sequence to a single call:
 
@@ -72,7 +72,7 @@ specs/counter.canon:4:26: error: Adapter "memory" outcome mismatch on "increment
   hint: Trace: increment({"delta":{"$int":"1"}})
 ```
 
-Beyond stateful adapter fuzzing, `canon test` verifies `binds schema` types against Zod, Standard Schema, or Pydantic v2 definitions, runs `[pure]` laws and `binds fn` exports, checks `[any]` state laws and `[reachable]` temporal properties (`once`, `historically`, `next(...)`), runs identical sequences against multiple `binds adapter` targets as twin checks, and tests overlapping action pairs for linearizability under `--concurrency`. Use `--area`, `--adapter`, `--all`, `--runs`, `--seed`, `--draft`, and `--replay-witnesses` to focus or reproduce runs. Declaration and oracle ordering is canonicalized by symbol name so moving declarations between `fragment area` files preserves seed exploration deterministically.
+Beyond stateful adapter fuzzing, `canon test` verifies `binds schema` types against Zod, Standard Schema, or Pydantic v2 definitions, runs `[pure]` laws and `binds fn` exports, checks `[any]` state laws and `[reachable]` temporal properties (`once`, `historically`, `next(...)`), runs identical sequences against multiple `binds adapter` targets as twin checks, and tests overlapping action pairs for linearizability under `--concurrency`. Use `--area`, `--adapter`, `--all`, `--runs`, `--seed`, `--draft`, `--replay-witnesses`, and `--quiet-warnings` (repo-wide `W514`/`W515` warnings stay silenced by default in `canon test`) to focus or reproduce runs. Declaration and oracle ordering is canonicalized by symbol name so moving declarations between `fragment area` files preserves seed exploration deterministically.
 
 ## Implement an adapter
 
@@ -80,14 +80,14 @@ Beyond stateful adapter fuzzing, `canon test` verifies `binds schema` types agai
 
 Import `SpecAdapter` from `@laros/canon`. Its type parameters describe the driver, oracle state, and action and query inputs and outputs. TypeScript adapter methods return promises.
 
-| Method | Contract |
-| --- | --- |
-| `init(atoms, handles, imported?)` | Create the driver and bind existing atoms. |
-| `step(driver, call, handles)` | Invoke an action and return its outcome. |
-| `query(driver, call, handles)` | Optionally probe the driver without advancing state. |
-| `project(driver, handles)` | Optionally report the current entities and singleton state. |
-| `hydrate(state, handles)` | Optionally initialize a driver from an oracle snapshot. |
-| `teardown(driver)` | Optionally release driver resources. |
+| Method                            | Contract                                                    |
+| --------------------------------- | ----------------------------------------------------------- |
+| `init(atoms, handles, imported?)` | Create the driver and bind existing atoms.                  |
+| `step(driver, call, handles)`     | Invoke an action and return its outcome.                    |
+| `query(driver, call, handles)`    | Optionally probe the driver without advancing state.        |
+| `project(driver, handles)`        | Optionally report the current entities and singleton state. |
+| `hydrate(state, handles)`         | Optionally initialize a driver from an oracle snapshot.     |
+| `teardown(driver)`                | Optionally release driver resources.                        |
 
 An action outcome has an `action` name and either a `result` on success or an `error` on refusal. A `Unit` action can omit `result`.
 
@@ -105,7 +105,7 @@ In Python, an adapter class implements synchronous or `async def` methods (`init
 
 Specs use symbolic handles like `PullRequest#1` or `CommitSha#1` so properties never depend on database primary keys or random UUIDs.
 
-Pre-seeded `atom` handles not explicitly bound via `handles.bind(h, realId)` in `init` default to their literal handle string (for example `"CommitSha#1"`). When an action executes `create Foo { ... }`, the adapter calls `handles.created('Foo', realId)` and returns the handle where required. Canon checks creation count, kind, and order against `step.createdQueue` and reports `E509` on mismatch; any action that can allocate multiple entities of the same kind (`create` twice or `create_each`) requires `adapter.project` (`E510`).
+Pre-seeded `atom` handles not explicitly bound via `handles.bind(h, realId)` in `init` default to their literal handle string (for example `"CommitSha#1"`). When an action executes `create Foo { ... }`, the adapter calls `handles.created('Foo', realId)` and returns the handle where required. Canon compares the action outcome (`E506`) before checking creation count, kind, and order against `step.createdQueue` (`E509`) so adapter errors surface directly instead of being masked by missing handles; any action that can allocate multiple entities of the same kind (`create` twice or `create_each`) requires `adapter.project` (`E510`).
 
 Before `--concurrency` runs overlapping action pairs, Canon calls `hydrate` on a previously visited oracle state. `hydrate` must bind every live local entity in `state.entities` via `handles.bind(h, realId)` (`E509` if missed), while imported read-only entities from `reads` areas auto-bind if omitted.
 
@@ -122,13 +122,14 @@ canon codegen --target ts-app,python-app --out-dir gen specs/
 ```
 
 Each generated module exports:
+
 - **Wire types & `DecodeResult` validators**: `decode<Type>` / `assert<Type>` in TypeScript (`decode_<type>` / `assert_<type>` in Python) honoring `[codec]`, area `codec with { ... }`, and per-type `binds schema` rules.
 - **Discriminated action & query envelopes**: `ActionInput`, `ActionOutcome`, `QueryInput`, `QueryOutcome`, `decodeActionInput` / `decode_action_input`, `decodeQueryInput` / `decode_query_input`, `<Area>Handlers`, and `dispatch<Area>Action` / `dispatch_<area>_action`.
 - **Pure decisions & immutable state engine**: wire-ergonomic wrappers for pure `rule`/`grid` callables plus `createInitial*State`, `canRun*Action`, `step*Action`, `run*Query`, and `check*Invariants`.
 
 For TypeScript monorepos, configuring `[codegen.ts_app]` in `canon.toml` emits modular split files (`_runtime<file_suffix>`, `<area>.types<file_suffix>`, `<area>.rules<file_suffix>`, `<area>.transitions<file_suffix>` for pure row-level DB transitions, and `<area>.machine<file_suffix>`, defaulting to `.gen.ts` or e.g. `.canon.ts`) directly into per-area package directories (`[codegen.ts_app.areas]` / `runtime_roots` / `[codegen.ts_app.imports]`), with optional `pub` visibility filtering (`pub rule` / `pub grid` / `pub type` / `pub enum` / `pub record` / `pub action` / `pub query` + `exports = "auto" | "pub_only"`, keeping unmarked transitively referenced types so `tsc --strict` stays green), `caller_roots` / `unused_pub` (`W518`/`E518`) / `unused_pub_ignore_areas`, `function_case = "camel"`, `enum_strip_prefix` / `[codegen.ts_app.enum_prefixes]`, `bigint_types` / `bigint_areas`, and root `canon.lock.json` SHA-256 verification via `canon codegen --target ts-app --check` and `canon check`.
 
-For boundary and hygiene CI enforcement in the same `canon check` run, configure `[boundaries]` (`no_cycles = true` for `E516`, `barrel = "index.ts" | "__init__.py"` for `E517`), `[codegen.ts_app]` unused-`pub` detection (`unused_pub` / `caller_roots` / `unused_pub_ignore_areas` for `W518`/`E518`), and downward-only `canon check --ratchet` / `--ratchet-update` against `[hygiene]` line budgets (`max_spec_lines`, `max_adapter_lines`) and AST clone detection (`W514`/`W515`).
+For boundary and hygiene CI enforcement in the same `canon check` run, configure `[boundaries]` (boolean or scoped `no_cycles` for `E516`, string/table/array `barrel` for `E517`, `enum_branch_allow` for `E505`, and `allow_imports` for `E522`), `[codegen.ts_app]` unused-`pub` detection (`unused_pub` / `caller_roots` / `unused_pub_ignore_areas` for `W518`/`E518`), and downward-only `canon check --ratchet` / `--ratchet-update` against `[hygiene]` line budgets (`max_spec_lines`, `max_adapter_lines`) and AST clone detection (`W514`/`W515`).
 
 ## Replay counterexamples
 
@@ -140,11 +141,7 @@ To turn a failing adapter trace into a regression test—or automatically captur
 {
   "area": "counter",
   "steps": [
-    {
-      "action": "increment",
-      "args": { "delta": { "$int": "2" } },
-      "expectedOutcome": { "action": "increment", "result": { "$int": "2" } }
-    }
+    { "action": "increment", "args": { "delta": { "$int": "2" } }, "expectedOutcome": { "action": "increment", "result": { "$int": "2" } } }
   ]
 }
 ```

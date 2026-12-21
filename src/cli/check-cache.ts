@@ -129,7 +129,7 @@ export function saveCheckCache(workspaceRoot: string, store: CheckCacheStore): v
 }
 
 export function serializeCachedDiags(diags: readonly Diagnostic[]): readonly CachedDiagEntry[] {
-  return diags.map((diag) => {
+  return diags.map(diag => {
     const members = getCloneMembers(diag);
     const contractKey = getContractRatchetKey(diag);
     return {
@@ -141,7 +141,7 @@ export function serializeCachedDiags(diags: readonly Diagnostic[]): readonly Cac
 }
 
 export function deserializeCachedDiags(entries: readonly CachedDiagEntry[]): readonly Diagnostic[] {
-  return entries.map((e) => {
+  return entries.map(e => {
     const diag: Diagnostic = { ...e.diag };
     if (e.cloneMembers !== undefined) attachCloneMembers(diag, e.cloneMembers);
     if (e.contractRatchetKey !== undefined) attachContractRatchetKey(diag, e.contractRatchetKey);
@@ -238,21 +238,30 @@ export function computeTargetHygieneCacheKey(
   const lockPath = workspaceRoot !== undefined ? join(workspaceRoot, GENERATED_LOCK_REL_PATH) : undefined;
   const lockText = lockPath !== undefined && existsSync(lockPath) ? `1:${readOptionalText(lockPath)}` : '0';
   const parts = [
-    VERSION, normId, JSON.stringify(config.hygiene), JSON.stringify(config.boundaries),
-    JSON.stringify(config.code_areas), config.project.gen_dir, JSON.stringify(config.codegen), lockText, ...adapters,
+    VERSION,
+    normId,
+    JSON.stringify(config.hygiene),
+    JSON.stringify(config.boundaries),
+    JSON.stringify(config.code_areas),
+    config.project.gen_dir,
+    JSON.stringify(config.codegen),
+    lockText,
+    ...adapters,
   ];
   if (!isPython && config.codegen.ts_app !== undefined) {
     parts.push(JSON.stringify(config.codec));
     for (const a of program.areaOrder) {
-      const areaCodec = parseAstCodecOpts(extractRawCodecOpts(a.header.clauses.find((c) => c.kind === 'codec')));
+      const areaCodec = parseAstCodecOpts(extractRawCodecOpts(a.header.clauses.find(c => c.kind === 'codec')));
       parts.push(`ts_app_codec:${a.areaName}:${JSON.stringify(areaCodec)}`);
       for (const c of a.header.clauses) {
         if (c.kind === 'binds_schema') {
-          parts.push(`ts_app_schema:${a.areaName}:${c.target.name.name}:${c.forTarget?.name ?? '*'}:${JSON.stringify(parseAstCodecOpts(extractRawCodecOpts(c)))}`);
+          parts.push(
+            `ts_app_schema:${a.areaName}:${c.target.name.name}:${c.forTarget?.name ?? '*'}:${JSON.stringify(parseAstCodecOpts(extractRawCodecOpts(c)))}`,
+          );
         } else if (c.kind === 'owns_code') {
-          parts.push(`ts_app_owns:${a.areaName}:${c.paths.map((p) => p.value).join(',')}`);
+          parts.push(`ts_app_owns:${a.areaName}:${c.paths.map(p => p.value).join(',')}`);
         } else if (c.kind === 'imports_code' || c.kind === 'imports_only') {
-          parts.push(`ts_app_${c.kind}:${a.areaName}:${c.areas.map((x) => x.name).join(',')}`);
+          parts.push(`ts_app_${c.kind}:${a.areaName}:${c.areas.map(x => x.name).join(',')}`);
         }
       }
       for (const d of a.spec.decls) {
@@ -293,7 +302,7 @@ function readOptionalText(absPath: string): string {
 function serializeSpecBoundarySurface(program: ProgramEnv, config: CanonConfig): string {
   const parts: string[] = [];
   for (const area of program.areaOrder) {
-    const areaCodec = parseAstCodecOpts(extractRawCodecOpts(area.header.clauses.find((c) => c.kind === 'codec')));
+    const areaCodec = parseAstCodecOpts(extractRawCodecOpts(area.header.clauses.find(c => c.kind === 'codec')));
     parts.push(`area:${area.areaName}:${toPosixPath(area.file)}:codec=${JSON.stringify(areaCodec)}`);
     const multiCreate = findMultiCreateAction(area, program);
     if (multiCreate !== null) {
@@ -301,11 +310,11 @@ function serializeSpecBoundarySurface(program: ProgramEnv, config: CanonConfig):
     }
     for (const c of area.header.clauses) {
       if (c.kind === 'owns_code' || c.kind === 'guarded') {
-        parts.push(`${c.kind}:${c.paths.map((p) => p.value).join(',')}`);
+        parts.push(`${c.kind}:${c.paths.map(p => p.value).join(',')}`);
       } else if (c.kind === 'owns_enum') {
-        parts.push(`owns_enum:${c.enums.map((e) => e.name).join(',')}`);
+        parts.push(`owns_enum:${c.enums.map(e => e.name).join(',')}`);
       } else if (c.kind === 'imports_only' || c.kind === 'imports_code' || c.kind === 'reads') {
-        parts.push(`${c.kind}:${c.areas.map((a) => a.name).join(',')}`);
+        parts.push(`${c.kind}:${c.areas.map(a => a.name).join(',')}`);
       } else if (c.kind === 'binds_schema') {
         const t = area.types.get(c.target.name.name);
         const merged = mergeCodecOptions(config.codec, areaCodec, parseAstCodecOpts(extractRawCodecOpts(c)));
@@ -317,7 +326,7 @@ function serializeSpecBoundarySurface(program: ProgramEnv, config: CanonConfig):
         const merged = mergeCodecOptions(config.codec, areaCodec, parseAstCodecOpts(extractRawCodecOpts(c)));
         const sig =
           fn && 'params' in fn && 'returnType' in fn
-            ? `${fn.params.map((p) => `${p.name}:${formatSemType(p.type)}`).join(',')}=>${formatSemType(fn.returnType)}`
+            ? `${fn.params.map(p => `${p.name}:${formatSemType(p.type)}`).join(',')}=>${formatSemType(fn.returnType)}`
             : '';
         parts.push(
           `binds_fn:${c.span.start.line}:${c.span.start.col}:${c.name.name}:${c.forTarget?.name ?? '*'}:${c.endpoint.module.value}::${c.endpoint.exportName.name}:${sig}:${JSON.stringify(merged)}`,
@@ -332,7 +341,7 @@ function serializeSpecBoundarySurface(program: ProgramEnv, config: CanonConfig):
     for (const decl of area.spec.decls) {
       if (decl.kind === 'LawDecl' && decl.mode === 'any') {
         const bodyKey = JSON.stringify({ q: decl.quantifiers, w: decl.where, b: decl.body }, (k, v) => (k === 'span' ? undefined : v));
-        parts.push(`any_law:${decl.name.name}:${decl.adapters.map((a) => a.name).join(',')}:${bodyKey}`);
+        parts.push(`any_law:${decl.name.name}:${decl.adapters.map(a => a.name).join(',')}:${bodyKey}`);
       }
     }
     for (const enumName of [...area.ownsEnums].sort()) {
@@ -384,7 +393,7 @@ export function computeTargetBoundariesCacheKey(
     }),
     lockText,
     readOptionalText(join(workspaceRoot, 'package.json')),
-    ...[...new Set(tsCfgPaths)].sort().map((p) => `${p}:${readOptionalText(resolve(workspaceRoot, p))}`),
+    ...[...new Set(tsCfgPaths)].sort().map(p => `${p}:${readOptionalText(resolve(workspaceRoot, p))}`),
     serializeSpecBoundarySurface(program, config),
   ];
   for (const f of sortedFiles) {

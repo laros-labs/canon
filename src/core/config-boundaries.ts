@@ -1,12 +1,5 @@
-import {
-  asStringArray,
-  asTable,
-  assertKnownKeys,
-  parseRuleArray,
-  readTomlScalar,
-  validateBarrelFilename,
-} from './config-sections.ts';
-import { CanonConfigError, type TomlValue } from './toml.ts';
+import { asStringArray, asTable, assertKnownKeys, parseRuleArray, readTomlScalar, validateBarrelFilename } from './config-sections.ts';
+import { CanonConfigError, isTomlTable, type TomlValue } from './toml.ts';
 
 export interface OnlyInBoundaryRule {
   readonly packages: readonly string[];
@@ -33,6 +26,32 @@ export interface ForbidImportRule {
   readonly except: readonly string[];
 }
 
+export interface NoCyclesBoundaryRule {
+  readonly folders: readonly string[];
+  readonly except: readonly string[];
+}
+
+export interface BarrelBoundaryRule {
+  readonly file: string;
+  readonly folders: readonly string[];
+  readonly except: readonly string[];
+}
+
+export interface EnumBranchAllowRule {
+  readonly enum: string;
+  readonly area?: string;
+  readonly folders: readonly string[];
+  readonly except: readonly string[];
+}
+
+export interface AllowImportRule {
+  readonly folders: readonly string[];
+  readonly local_only: boolean;
+  readonly allow_packages: readonly string[];
+  readonly allow_dynamic: boolean;
+  readonly except: readonly string[];
+}
+
 export interface BoundariesConfig {
   readonly siblings_isolated: readonly string[];
   readonly only_in: readonly OnlyInBoundaryRule[];
@@ -42,8 +61,12 @@ export interface BoundariesConfig {
   readonly require_extensions?: readonly RequireExtensionsRule[];
   readonly test_location_strict?: boolean;
   readonly forbid_imports?: readonly ForbidImportRule[];
+  readonly enum_branch_allow?: readonly EnumBranchAllowRule[];
+  readonly allow_imports?: readonly AllowImportRule[];
   readonly no_cycles?: boolean;
+  readonly no_cycles_rule?: NoCyclesBoundaryRule;
   readonly barrel?: string;
+  readonly barrel_rules?: readonly BarrelBoundaryRule[];
 }
 
 /** Returns true when any boundary policy in `[boundaries]` requires target analysis. */
@@ -57,8 +80,12 @@ export function hasConfiguredBoundaries(b: BoundariesConfig): boolean {
     (b.require_extensions?.length ?? 0) > 0 ||
     b.test_location_strict === true ||
     (b.forbid_imports?.length ?? 0) > 0 ||
+    (b.enum_branch_allow?.length ?? 0) > 0 ||
+    (b.allow_imports?.length ?? 0) > 0 ||
     b.no_cycles === true ||
-    b.barrel !== undefined
+    b.no_cycles_rule !== undefined ||
+    b.barrel !== undefined ||
+    (b.barrel_rules?.length ?? 0) > 0
   );
 }
 
@@ -71,6 +98,8 @@ export const DEFAULT_BOUNDARIES_CONFIG: BoundariesConfig = {
   require_extensions: [],
   test_location_strict: false,
   forbid_imports: [],
+  enum_branch_allow: [],
+  allow_imports: [],
   no_cycles: false,
 };
 
@@ -86,6 +115,8 @@ const ALLOWED_BOUNDARIES_KEYS = new Set([
   'require_extensions',
   'test_location_strict',
   'forbid_imports',
+  'enum_branch_allow',
+  'allow_imports',
   'no_cycles',
   'barrel',
 ]);
@@ -93,6 +124,10 @@ const ALLOWED_ONLY_IN_KEYS = new Set(['packages', 'folders', 'except']);
 const ALLOWED_BANNED_CALLS_KEYS = new Set(['folders', 'patterns', 'except']);
 const ALLOWED_REQUIRE_EXT_KEYS = new Set(['folders', 'extensions', 'except']);
 const ALLOWED_FORBID_IMPORTS_KEYS = new Set(['folders', 'targets', 'packages', 'except']);
+const ALLOWED_ENUM_BRANCH_KEYS = new Set(['enum', 'area', 'folders', 'except']);
+const ALLOWED_ALLOW_IMPORTS_KEYS = new Set(['folders', 'local_only', 'allow_packages', 'allow_dynamic', 'except']);
+const ALLOWED_NO_CYCLES_KEYS = new Set(['folders', 'except']);
+const ALLOWED_BARREL_KEYS = new Set(['file', 'folders', 'except']);
 
 /** Parses and validates the `[boundaries]` section of `canon.toml`. */
 function asNonEmptyStringArray(raw: TomlValue | undefined, path: string, def: string[]): readonly string[] {
@@ -105,10 +140,58 @@ function asNonEmptyStringArray(raw: TomlValue | undefined, path: string, def: st
   return arr;
 }
 
+function parseNoCyclesConfig(raw: TomlValue | undefined): { no_cycles: boolean; no_cycles_rule?: NoCyclesBoundaryRule } {
+  if (raw === undefined) return { no_cycles: false };
+  if (typeof raw === 'boolean') {
+    return raw ? { no_cycles: true, no_cycles_rule: { folders: [], except: [] } } : { no_cycles: false };
+  }
+  if (isTomlTable(raw)) {
+    assertKnownKeys(raw, ALLOWED_NO_CYCLES_KEYS, 'boundaries.no_cycles');
+    return {
+      no_cycles: true,
+      no_cycles_rule: {
+        folders: asNonEmptyStringArray(raw.folders, 'boundaries.no_cycles.folders', []),
+        except: asNonEmptyStringArray(raw.except, 'boundaries.no_cycles.except', []),
+      },
+    };
+  }
+  throw new CanonConfigError('Expected "boundaries.no_cycles" to be a boolean or table with { folders?, except? }.');
+}
+
+function parseBarrelConfig(raw: TomlValue | undefined): { barrel?: string; barrel_rules?: readonly BarrelBoundaryRule[] } {
+  if (raw === undefined) return {};
+  if (typeof raw === 'string') {
+    const barrel = validateBarrelFilename(raw, 'boundaries.barrel')!;
+    return { barrel, barrel_rules: [{ file: barrel, folders: [], except: [] }] };
+  }
+  const mapOne = (tbl: TomlValue, path: string): BarrelBoundaryRule => {
+    const t = asTable(tbl, path);
+    assertKnownKeys(t, ALLOWED_BARREL_KEYS, path);
+    const file = validateBarrelFilename(t.file, `${path}.file`);
+    if (file === undefined) throw new CanonConfigError(`Expected "${path}.file" to be a barrel filename.`);
+    return {
+      file,
+      folders: asNonEmptyStringArray(t.folders, `${path}.folders`, []),
+      except: asNonEmptyStringArray(t.except, `${path}.except`, []),
+    };
+  };
+  if (isTomlTable(raw)) {
+    const rule = mapOne(raw, 'boundaries.barrel');
+    return { barrel: rule.file, barrel_rules: [rule] };
+  }
+  if (Array.isArray(raw)) {
+    if (raw.length === 0) throw new CanonConfigError('Expected "boundaries.barrel" array to be non-empty.');
+    const rules = raw.map((item, i) => mapOne(item, `boundaries.barrel[${i}]`));
+    return { barrel: rules[0]!.file, barrel_rules: rules };
+  }
+  throw new CanonConfigError('Expected "boundaries.barrel" to be a filename string, inline table, or array of inline tables.');
+}
+
 export function parseBoundariesConfig(rawBoundaries: TomlValue | undefined): BoundariesConfig {
   const bndT = asTable(rawBoundaries, 'boundaries');
   assertKnownKeys(bndT, ALLOWED_BOUNDARIES_KEYS, 'boundaries');
-  const barrel = validateBarrelFilename(bndT.barrel);
+  const ncCfg = parseNoCyclesConfig(bndT.no_cycles);
+  const barrelCfg = parseBarrelConfig(bndT.barrel);
   return {
     siblings_isolated: asNonEmptyStringArray(bndT.siblings_isolated, 'boundaries.siblings_isolated', []),
     only_in: parseRuleArray(bndT.only_in, 'boundaries.only_in', ALLOWED_ONLY_IN_KEYS, (ruleT, p) => {
@@ -131,9 +214,7 @@ export function parseBoundariesConfig(rawBoundaries: TomlValue | undefined): Bou
     require_owned: asNonEmptyStringArray(bndT.require_owned, 'boundaries.require_owned', []),
     require_extensions: parseRuleArray(bndT.require_extensions, 'boundaries.require_extensions', ALLOWED_REQUIRE_EXT_KEYS, (ruleT, p) => {
       const extensions =
-        ruleT.extensions !== undefined
-          ? asNonEmptyStringArray(ruleT.extensions, `${p}.extensions`, [])
-          : [...DEFAULT_REQUIRE_EXTENSIONS];
+        ruleT.extensions !== undefined ? asNonEmptyStringArray(ruleT.extensions, `${p}.extensions`, []) : [...DEFAULT_REQUIRE_EXTENSIONS];
       if (extensions.length === 0) {
         throw new CanonConfigError(`${p}.extensions must not be empty`);
       }
@@ -150,7 +231,34 @@ export function parseBoundariesConfig(rawBoundaries: TomlValue | undefined): Bou
       packages: asNonEmptyStringArray(ruleT.packages, `${p}.packages`, []),
       except: asNonEmptyStringArray(ruleT.except, `${p}.except`, []),
     })),
-    no_cycles: readTomlScalar(bndT.no_cycles, 'boundaries.no_cycles', 'boolean', false),
-    ...(barrel !== undefined ? { barrel } : {}),
+    enum_branch_allow: parseRuleArray(bndT.enum_branch_allow, 'boundaries.enum_branch_allow', ALLOWED_ENUM_BRANCH_KEYS, (ruleT, p) => {
+      const enumName = readTomlScalar(ruleT.enum, `${p}.enum`, 'opt_string');
+      if (enumName === undefined || enumName.trim() === '') throw new CanonConfigError(`${p}.enum must be a non-empty string`);
+      const area = readTomlScalar(ruleT.area, `${p}.area`, 'opt_string');
+      if (area !== undefined && area.trim() === '') throw new CanonConfigError(`${p}.area must not be empty`);
+      const folders = asNonEmptyStringArray(ruleT.folders, `${p}.folders`, []);
+      if (folders.length === 0) throw new CanonConfigError(`${p}.folders must not be empty`);
+      return {
+        enum: enumName,
+        ...(area !== undefined ? { area } : {}),
+        folders,
+        except: asNonEmptyStringArray(ruleT.except, `${p}.except`, []),
+      };
+    }),
+    allow_imports: parseRuleArray(bndT.allow_imports, 'boundaries.allow_imports', ALLOWED_ALLOW_IMPORTS_KEYS, (ruleT, p) => {
+      const folders = asNonEmptyStringArray(ruleT.folders, `${p}.folders`, []);
+      if (folders.length === 0) throw new CanonConfigError(`${p}.folders must not be empty`);
+      return {
+        folders,
+        local_only: readTomlScalar(ruleT.local_only, `${p}.local_only`, 'boolean', false),
+        allow_packages: asNonEmptyStringArray(ruleT.allow_packages, `${p}.allow_packages`, []),
+        allow_dynamic: readTomlScalar(ruleT.allow_dynamic, `${p}.allow_dynamic`, 'boolean', true),
+        except: asNonEmptyStringArray(ruleT.except, `${p}.except`, []),
+      };
+    }),
+    no_cycles: ncCfg.no_cycles,
+    ...(ncCfg.no_cycles_rule !== undefined ? { no_cycles_rule: ncCfg.no_cycles_rule } : {}),
+    ...(barrelCfg.barrel !== undefined ? { barrel: barrelCfg.barrel } : {}),
+    ...(barrelCfg.barrel_rules !== undefined ? { barrel_rules: barrelCfg.barrel_rules } : {}),
   };
 }

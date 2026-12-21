@@ -1,25 +1,8 @@
 import type { ExampleDecl } from '../ast.ts';
 import type { Diagnostic } from '../diagnostics.ts';
-import {
-  resolveTypeExpr,
-  type AreaEnv,
-  type ProgramEnv,
-} from '../env.ts';
-import {
-  bindLocal,
-  checkExpr,
-  checkRecordFields,
-  diag,
-  makeBaseContext,
-  resolveNamedTypeRefForExpr,
-  synthExpr,
-} from '../expr.ts';
-import {
-  containsNeverType,
-  formatSemType,
-  unwrapType,
-  type SemType,
-} from '../types.ts';
+import { resolveTypeExpr, type AreaEnv, type ProgramEnv } from '../env.ts';
+import { bindLocal, checkExpr, checkRecordFields, diag, makeBaseContext, resolveNamedTypeRefForExpr, synthExpr } from '../expr.ts';
+import { containsNeverType, formatSemType, unwrapType, type SemType } from '../types.ts';
 import { checkCreateExprType, type OnMatchExpr } from './shared.ts';
 
 export function checkExampleDecl(
@@ -60,12 +43,7 @@ export function checkExampleDecl(
         } else if (t.kind === 'record' || t.kind === 'atom') {
           checkRecordFields(g.fields, t.fields, rawT, g.span, ctx);
         } else if (t.kind !== 'error') {
-          diag(
-            ctx,
-            'E205',
-            g.span,
-            `Cannot initialize "${formatSemType(rawT)}" with field block in "given".`,
-          );
+          diag(ctx, 'E205', g.span, `Cannot initialize "${formatSemType(rawT)}" with field block in "given".`);
         }
       }
       bindLocal(ctx, g.name, rawT, 'Given binding');
@@ -78,12 +56,7 @@ export function checkExampleDecl(
     } else {
       const valT = synthExpr(g.value, ctx);
       if (valT.kind !== 'error' && containsNeverType(valT)) {
-        diag(
-          ctx,
-          'E208',
-          g.value.span,
-          `Cannot infer complete type for given "${g.name.name}" (${formatSemType(valT)}).`,
-        );
+        diag(ctx, 'E208', g.value.span, `Cannot infer complete type for given "${g.name.name}" (${formatSemType(valT)}).`);
       }
       bindLocal(ctx, g.name, valT, 'Given binding');
     }
@@ -100,18 +73,12 @@ export function checkExampleDecl(
       } else {
         valT = synthExpr(s.value, ctx);
         if (valT.kind !== 'error' && containsNeverType(valT)) {
-          diag(
-            ctx,
-            'E208',
-            s.value.span,
-            `Cannot infer complete type for "${s.name.name}" (${formatSemType(valT)}).`,
-          );
+          diag(ctx, 'E208', s.value.span, `Cannot infer complete type for "${s.name.name}" (${formatSemType(valT)}).`);
         }
       }
       bindLocal(ctx, s.name, valT, 'Local binding');
     } else if (s.kind === 'step') {
-      const actEntry =
-        area.callables.get(s.action.name) ?? area.importedCallables.get(s.action.name);
+      const actEntry = area.callables.get(s.action.name) ?? area.importedCallables.get(s.action.name);
       if (actEntry === undefined) {
         diag(ctx, 'E201', s.action.span, `Unknown action or query "${s.action.name}" in example step.`);
         for (const a of s.args) synthExpr(a, ctx);
@@ -121,12 +88,7 @@ export function checkExampleDecl(
         continue;
       }
       if (actEntry.kind !== 'action' && actEntry.kind !== 'query') {
-        diag(
-          ctx,
-          'E205',
-          s.action.span,
-          `"step" in example must invoke an action or query, got ${actEntry.kind} "${actEntry.name}".`,
-        );
+        diag(ctx, 'E205', s.action.span, `"step" in example must invoke an action or query, got ${actEntry.kind} "${actEntry.name}".`);
         for (const a of s.args) synthExpr(a, ctx);
         if (s.bind !== undefined) {
           bindLocal(ctx, s.bind.name, { kind: 'error' }, 'Step binding');
@@ -151,33 +113,21 @@ export function checkExampleDecl(
       }
       if (s.bind !== undefined) {
         const hasErr = actEntry.errorType.kind !== 'never';
-        const fullResult: SemType = hasErr
-          ? { kind: 'result', ok: actEntry.returnType, err: actEntry.errorType }
-          : actEntry.returnType;
+        const fullResult: SemType = hasErr ? { kind: 'result', ok: actEntry.returnType, err: actEntry.errorType } : actEntry.returnType;
         if (s.bind.kind === 'plain') {
           bindLocal(ctx, s.bind.name, fullResult, 'Step binding');
         } else if (s.bind.kind === 'ok') {
           if (fullResult.kind === 'result') {
             bindLocal(ctx, s.bind.name, fullResult.ok, 'Step ok binding');
           } else {
-            diag(
-              ctx,
-              'E205',
-              s.bind.name.span,
-              `Cannot destructure "ok(...)" from non-Result return type ${formatSemType(fullResult)}.`,
-            );
+            diag(ctx, 'E205', s.bind.name.span, `Cannot destructure "ok(...)" from non-Result return type ${formatSemType(fullResult)}.`);
             bindLocal(ctx, s.bind.name, { kind: 'error' }, 'Step ok binding');
           }
         } else {
           if (fullResult.kind === 'result') {
             bindLocal(ctx, s.bind.name, fullResult.err, 'Step err binding');
           } else {
-            diag(
-              ctx,
-              'E205',
-              s.bind.name.span,
-              `Cannot destructure "err(...)" from non-Result return type ${formatSemType(fullResult)}.`,
-            );
+            diag(ctx, 'E205', s.bind.name.span, `Cannot destructure "err(...)" from non-Result return type ${formatSemType(fullResult)}.`);
             bindLocal(ctx, s.bind.name, { kind: 'error' }, 'Step err binding');
           }
         }
@@ -189,11 +139,6 @@ export function checkExampleDecl(
   }
 
   if (!hasExpect) {
-    diag(
-      ctx,
-      'E205',
-      decl.name.span,
-      `Example "${decl.name.value}" must contain at least one "expect" assertion.`,
-    );
+    diag(ctx, 'E205', decl.name.span, `Example "${decl.name.value}" must contain at least one "expect" assertion.`);
   }
 }

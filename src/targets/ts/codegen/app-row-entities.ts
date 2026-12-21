@@ -67,11 +67,7 @@ export function collectRowEntities(
       toRowKeys.add(typeKey(cv.entityArea, cv.entityName));
     }
   }
-  return [...map.values()].map((s) => ({
-    ...s,
-    needsFromRow: fromRowKeys.has(s.key),
-    needsToRow: toRowKeys.has(s.key),
-  }));
+  return [...map.values()].map(s => ({ ...s, needsFromRow: fromRowKeys.has(s.key), needsToRow: toRowKeys.has(s.key) }));
 }
 
 export function compileRowFieldToInternalExpr(
@@ -129,7 +125,7 @@ export function emitRowEntityConverters(
   meta: AppCodecMeta,
 ): void {
   const opts = codecForTypeEntry(spec.areaName, spec.entityName, meta);
-  const hasIdField = [...spec.fields.keys()].some((fn) => resolveWireFieldName(fn, opts) === 'id' || fn === 'id');
+  const hasIdField = [...spec.fields.keys()].some(fn => resolveWireFieldName(fn, opts) === 'id' || fn === 'id');
   lines.push(`export interface ${spec.rowTypeName} {`);
   if (!hasIdField) lines.push('  readonly id?: string;');
   for (const [fn, ft] of spec.fields) lines.push(`  ${formatWireRecordField(fn, ft, wireCtx, opts)};`);
@@ -137,7 +133,9 @@ export function emitRowEntityConverters(
 
   const entries = [...spec.fields.entries()];
   if (spec.needsFromRow) {
-    const toProps = entries.map(([fn, ft]) => `${tsObjPropKey(fn)}: ${compileRowFieldToInternalExpr(fn, ft, 'row', wireCtx, oracleCtx, meta, opts)}`);
+    const toProps = entries.map(
+      ([fn, ft]) => `${tsObjPropKey(fn)}: ${compileRowFieldToInternalExpr(fn, ft, 'row', wireCtx, oracleCtx, meta, opts)}`,
+    );
     lines.push(`function _rowTo_${spec.converterSuffix}(row: ${spec.rowTypeName}): ${spec.oracleTypeName}_Fields {`);
     if (entries.length === 0) lines.push('  void row;');
     lines.push(`  return { ${toProps.join(', ')} };`);

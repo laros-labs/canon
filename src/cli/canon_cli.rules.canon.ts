@@ -42,6 +42,9 @@ export function needsSourceDiscovery(has_host_clause: boolean, has_boundaries: b
 export function shouldRunTargetAnalysis(has_config_file: boolean, has_host_clause: boolean): boolean {
   return has_config_file || has_host_clause;
 }
+export function testEmitsDiagnostic(is_hygiene_warn: boolean, quiet_warnings: boolean, is_error: boolean): boolean {
+  return is_error || !is_hygiene_warn && !quiet_warnings;
+}
 export function testEmitsHygieneCode(is_test_cmd: boolean, is_hygiene_warn: boolean): boolean {
   return !is_test_cmd || !is_hygiene_warn;
 }

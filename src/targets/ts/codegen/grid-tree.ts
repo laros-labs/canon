@@ -10,9 +10,7 @@ interface ColumnDomain {
   readonly values: readonly string[];
 }
 
-type GridLeaf =
-  | { readonly kind: 'expr'; readonly code: string; readonly prec: number }
-  | { readonly kind: 'stmt'; readonly code: string };
+type GridLeaf = { readonly kind: 'expr'; readonly code: string; readonly prec: number } | { readonly kind: 'stmt'; readonly code: string };
 
 type DecisionNode =
   | { readonly kind: 'fallback' }
@@ -56,7 +54,7 @@ function extractSimplePatValues(pat: IrPat, domain: ColumnDomain): ReadonlySet<s
       if (domain.kind !== 'enum') return null;
       const subU = unwrapType(cur.subset);
       if ((subU.kind !== 'subset' && subU.kind !== 'enum') || subU.members.length === 0) return null;
-      if (!subU.members.every((m) => domain.values.includes(m))) return null;
+      if (!subU.members.every(m => domain.values.includes(m))) return null;
       return new Set(subU.members);
     }
     case 'any_of': {
@@ -80,20 +78,20 @@ function leafKey(leaf: GridLeaf): string {
 
 function treeKey(node: DecisionNode): string {
   switch (node.kind) {
-    case 'fallback': return 'F';
-    case 'leaf': return `L(${leafKey(node.leaf)})`;
-    case 'bool': return `B(${node.col},${treeKey(node.onTrue)},${treeKey(node.onFalse)})`;
-    case 'enum': return `E(${node.col},${node.cases.map((c) => `${c.value}:${treeKey(c.tree)}`).join('|')})`;
+    case 'fallback':
+      return 'F';
+    case 'leaf':
+      return `L(${leafKey(node.leaf)})`;
+    case 'bool':
+      return `B(${node.col},${treeKey(node.onTrue)},${treeKey(node.onFalse)})`;
+    case 'enum':
+      return `E(${node.col},${node.cases.map(c => `${c.value}:${treeKey(c.tree)}`).join('|')})`;
   }
 }
 
-function pickSplitCol(
-  rows: readonly GridRow[],
-  activeCols: readonly number[],
-  domains: readonly ColumnDomain[],
-): number | null {
+function pickSplitCol(rows: readonly GridRow[], activeCols: readonly number[], domains: readonly ColumnDomain[]): number | null {
   const firstRow = rows[0]!;
-  const needed = activeCols.filter((c) => firstRow.cells[c]!.size < domains[c]!.values.length);
+  const needed = activeCols.filter(c => firstRow.cells[c]!.size < domains[c]!.values.length);
   if (needed.length === 0) return null;
   let bestCol = needed[0]!;
   let bestWildcards = Number.POSITIVE_INFINITY;
@@ -111,30 +109,38 @@ function pickSplitCol(
   return bestCol;
 }
 
-function buildTree(
-  rows: readonly GridRow[],
-  activeCols: readonly number[],
-  domains: readonly ColumnDomain[],
-): DecisionNode {
+function buildTree(rows: readonly GridRow[], activeCols: readonly number[], domains: readonly ColumnDomain[]): DecisionNode {
   if (rows.length === 0) return { kind: 'fallback' };
   const splitCol = pickSplitCol(rows, activeCols, domains);
   if (splitCol === null) return { kind: 'leaf', leaf: rows[0]!.leaf };
 
-  const restCols = activeCols.filter((c) => c !== splitCol);
+  const restCols = activeCols.filter(c => c !== splitCol);
   const domain = domains[splitCol]!;
   if (domain.kind === 'bool') {
-    const onTrue = buildTree(rows.filter((r) => r.cells[splitCol]!.has('true')), restCols, domains);
-    const onFalse = buildTree(rows.filter((r) => r.cells[splitCol]!.has('false')), restCols, domains);
+    const onTrue = buildTree(
+      rows.filter(r => r.cells[splitCol]!.has('true')),
+      restCols,
+      domains,
+    );
+    const onFalse = buildTree(
+      rows.filter(r => r.cells[splitCol]!.has('false')),
+      restCols,
+      domains,
+    );
     if (treeKey(onTrue) === treeKey(onFalse)) return onTrue;
     return { kind: 'bool', col: splitCol, onTrue, onFalse };
   }
 
-  const cases = domain.values.map((v) => ({
+  const cases = domain.values.map(v => ({
     value: v,
-    tree: buildTree(rows.filter((r) => r.cells[splitCol]!.has(v)), restCols, domains),
+    tree: buildTree(
+      rows.filter(r => r.cells[splitCol]!.has(v)),
+      restCols,
+      domains,
+    ),
   }));
   const firstKey = treeKey(cases[0]!.tree);
-  if (cases.every((c) => treeKey(c.tree) === firstKey)) return cases[0]!.tree;
+  if (cases.every(c => treeKey(c.tree) === firstKey)) return cases[0]!.tree;
   return { kind: 'enum', col: splitCol, cases };
 }
 
@@ -148,11 +154,7 @@ function simplifyBoolChoice(v: string, t: TreeExpr, f: TreeExpr): TreeExpr | nul
   return null;
 }
 
-function tryPeelChain(
-  node: DecisionNode,
-  colNames: readonly string[],
-  matchSide: 'true' | 'false',
-): TreeExpr | null {
+function tryPeelChain(node: DecisionNode, colNames: readonly string[], matchSide: 'true' | 'false'): TreeExpr | null {
   if (node.kind !== 'bool') return null;
   const target = matchSide === 'true' ? node.onTrue : node.onFalse;
   if (target.kind !== 'leaf' || target.leaf.kind !== 'expr') return null;
@@ -196,12 +198,7 @@ function tryEmitTreeExpr(node: DecisionNode, colNames: readonly string[]): TreeE
   return null;
 }
 
-function emitTreeStmts(
-  node: DecisionNode,
-  colNames: readonly string[],
-  pad: string,
-  fallbackMsg: string,
-): string[] {
+function emitTreeStmts(node: DecisionNode, colNames: readonly string[], pad: string, fallbackMsg: string): string[] {
   const asExpr = tryEmitTreeExpr(node, colNames);
   if (asExpr !== null) return [`${pad}return ${asExpr.code};`];
 
@@ -209,9 +206,7 @@ function emitTreeStmts(
     case 'fallback':
       return [`${pad}throw new Error(${JSON.stringify(fallbackMsg)});`];
     case 'leaf':
-      return node.leaf.kind === 'expr'
-        ? [`${pad}return ${node.leaf.code};`]
-        : [`${pad}${node.leaf.code}`];
+      return node.leaf.kind === 'expr' ? [`${pad}return ${node.leaf.code};`] : [`${pad}${node.leaf.code}`];
     case 'bool': {
       const v = colNames[node.col]!;
       const trueLines = emitTreeStmts(node.onTrue, colNames, `${pad}  `, fallbackMsg);
@@ -311,7 +306,7 @@ export function tryCompileGridDecisionTree(
   );
   if (policy === 'grid_flat_if') return null;
   const activeCols = ir.params.map((_, i) => i);
-  const colNames = ir.params.map((p) => vName(p.name));
+  const colNames = ir.params.map(p => vName(p.name));
   const tree = buildTree(rows, activeCols, domains);
   return emitTreeStmts(tree, colNames, '  ', `Grid "${ir.name}" had no matching row`);
 }

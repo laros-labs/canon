@@ -1,11 +1,5 @@
 import type { IrExpr } from '../../../core/ir/types.ts';
-import {
-  cloneCompileCtx,
-  compareFnExprForType,
-  hasIdentUsage,
-  type CompileContext,
-  type TemporalEntry,
-} from './context.ts';
+import { cloneCompileCtx, compareFnExprForType, hasIdentUsage, type CompileContext, type TemporalEntry } from './context.ts';
 import { compileIrExpr } from './expr.ts';
 import { vName } from './names.ts';
 
@@ -83,8 +77,7 @@ export function compileDiagnoseIrExpr(expr: IrExpr, ctx: CompileContext): string
         const leftDiag = compileDiagnoseIrExpr(expr.left, ctx);
         const rightDiag = compileDiagnoseIrExpr(expr.right, ctx);
         if (leftDiag === 'null' && rightDiag === 'null') return 'null';
-        const merged =
-          leftDiag === 'null' ? rightDiag : rightDiag === 'null' ? leftDiag : `((${leftDiag}) ?? (${rightDiag}))`;
+        const merged = leftDiag === 'null' ? rightDiag : rightDiag === 'null' ? leftDiag : `((${leftDiag}) ?? (${rightDiag}))`;
         return `(() => { if (!(${leftCond}) && !(${rightCond})) return ${merged}; return null; })()`;
       }
       return 'null';
@@ -134,11 +127,7 @@ export function compileDiagnoseIrExpr(expr: IrExpr, ctx: CompileContext): string
 }
 
 /** Emits `initLawMemory` and `advanceLawMemory` temporal register functions. */
-export function emitTemporalMemoryFns(
-  lines: string[],
-  temporalEntries: readonly TemporalEntry[],
-  baseCtx: CompileContext,
-): void {
+export function emitTemporalMemoryFns(lines: string[], temporalEntries: readonly TemporalEntry[], baseCtx: CompileContext): void {
   lines.push('export function initLawMemory(s0: AreaOracleState): ReadonlyArray<boolean> {');
   if (temporalEntries.length === 0) {
     lines.push('  void s0;');
@@ -146,7 +135,7 @@ export function emitTemporalMemoryFns(
   } else {
     lines.push('  const mem: boolean[] = [];');
     const lCtx = cloneCompileCtx(baseCtx, { ctxVar: 'ctx', memVar: 'mem' });
-    const pushes = temporalEntries.map((te) => `  mem.push(${compileIrExpr(te.arg, lCtx)});`);
+    const pushes = temporalEntries.map(te => `  mem.push(${compileIrExpr(te.arg, lCtx)});`);
     if (hasIdentUsage(pushes.join('\n'), 'ctx')) {
       lines.push('  const ctx: EvalCtx = { state: s0, mem };');
     } else {
@@ -164,7 +153,7 @@ export function emitTemporalMemoryFns(
   } else {
     lines.push('  const mem: boolean[] = [];');
     const lCtx = cloneCompileCtx(baseCtx, { ctxVar: 'ctx', memVar: 'mem' });
-    const pushes = temporalEntries.map((te) => {
+    const pushes = temporalEntries.map(te => {
       const curExpr = compileIrExpr(te.arg, lCtx);
       const op = te.op === 'once' ? '||' : '&&';
       return `  mem.push((prevReg[${te.slot}] ?? false) ${op} (${curExpr}));`;

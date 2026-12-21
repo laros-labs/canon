@@ -42,7 +42,7 @@ function isPureUseImportHeaderChange(
   if (formatAreaHeaderWithoutComments(baseArea.header) !== formatAreaHeaderWithoutComments(headArea.header)) {
     return false;
   }
-  return effectiveAllowSpec.some((item) => item.area === areaName);
+  return effectiveAllowSpec.some(item => item.area === areaName);
 }
 
 function symbolMatchesDiff(taskSymbol: string, sym: ChangedSymbolDiff): boolean {
@@ -92,26 +92,23 @@ export function verifyTaskSpecDiff(
   const taskFile = options?.taskFile ?? '.canon/task.canon';
   const checkCompleteness = options?.checkCompleteness ?? true;
   const effectiveAllowSpec = getEffectiveAllowSpec(contract);
-  const allowWeakenSet = new Set(
-    contract.expectDiff.allowWeaken.map((w) => `${w.area}::${w.symbol}`),
-  );
+  const allowWeakenSet = new Set(contract.expectDiff.allowWeaken.map(w => `${w.area}::${w.symbol}`));
   const crossMoves = findCrossAreaIdenticalMoves(diff, baseProgram, headProgram);
   const isCrossMoveUseHeader = (sym: ChangedSymbolDiff): boolean => {
     if (sym.kind !== 'area_header' || !crossMoves.areas.has(sym.area)) return false;
     const baseA = baseProgram.areas.get(sym.area);
     const headA = headProgram.areas.get(sym.area);
-    return baseA !== undefined && headA !== undefined &&
-      formatAreaHeaderWithoutComments(baseA.header) === formatAreaHeaderWithoutComments(headA.header);
+    return (
+      baseA !== undefined &&
+      headA !== undefined &&
+      formatAreaHeaderWithoutComments(baseA.header) === formatAreaHeaderWithoutComments(headA.header)
+    );
   };
 
   const symLocation = (sym: ChangedSymbolDiff): { readonly file: string; readonly span: Span } => {
-    const areaEnv =
-      sym.change === 'removed' ? baseProgram.areas.get(sym.area) : headProgram.areas.get(sym.area);
+    const areaEnv = sym.change === 'removed' ? baseProgram.areas.get(sym.area) : headProgram.areas.get(sym.area);
     const span = findDeclSpan(areaEnv, sym.kind, sym.name);
-    return {
-      file: areaEnv !== undefined ? fileForSpan(areaEnv, span) : taskFile,
-      span,
-    };
+    return { file: areaEnv !== undefined ? fileForSpan(areaEnv, span) : taskFile, span };
   };
 
   if (contract.mode === 'refactor') {
@@ -202,12 +199,7 @@ export function verifyTaskSpecDiff(
     if (sym.kind === 'area_header') {
       if (
         isCrossMoveUseHeader(sym) ||
-        isPureUseImportHeaderChange(
-          sym.area,
-          baseProgram.areas.get(sym.area),
-          headProgram.areas.get(sym.area),
-          effectiveAllowSpec,
-        )
+        isPureUseImportHeaderChange(sym.area, baseProgram.areas.get(sym.area), headProgram.areas.get(sym.area), effectiveAllowSpec)
       ) {
         continue;
       }
@@ -250,9 +242,7 @@ export function verifyTaskSpecDiff(
   // Completeness check (E706)
   if (checkCompleteness) {
     for (const req of contract.expectDiff.mustModify) {
-      const hit = diff.changed_symbols.some(
-        (s) => s.area === req.area && symbolMatchesDiff(req.symbol, s) && s.change === 'modified',
-      );
+      const hit = diff.changed_symbols.some(s => s.area === req.area && symbolMatchesDiff(req.symbol, s) && s.change === 'modified');
       if (!hit) {
         diags.push(
           makeDiagnostic(
@@ -266,9 +256,7 @@ export function verifyTaskSpecDiff(
       }
     }
     for (const req of contract.expectDiff.mustAdd) {
-      const hit = diff.changed_symbols.some(
-        (s) => s.area === req.area && symbolMatchesDiff(req.symbol, s) && s.change === 'added',
-      );
+      const hit = diff.changed_symbols.some(s => s.area === req.area && symbolMatchesDiff(req.symbol, s) && s.change === 'added');
       if (!hit) {
         diags.push(
           makeDiagnostic(
@@ -307,11 +295,11 @@ export function expandAllowCodeMatchers(
       const cfgPaths = config?.code_areas[item.area];
       if (cfgPaths !== undefined) prefixes.push(...cfgPaths);
       for (const prefix of prefixes) {
-        matchers.push((fp) => matchesOwnedPathPattern(fp, prefix));
+        matchers.push(fp => matchesOwnedPathPattern(fp, prefix));
       }
     } else {
       const pat = item.pattern;
-      matchers.push((fp) => matchesOwnedPathPattern(fp, pat));
+      matchers.push(fp => matchesOwnedPathPattern(fp, pat));
     }
   }
   return matchers;
@@ -350,16 +338,9 @@ export function verifyTaskCodeScope(
       );
       continue;
     }
-    const allowed = matchers.some((m) => m(p));
+    const allowed = matchers.some(m => m(p));
     if (!allowed) {
-      diags.push(
-        makeDiagnostic(
-          'E704',
-          p,
-          zeroSpan,
-          `Changed file "${p}" is outside task scope.allow_code.`,
-        ),
-      );
+      diags.push(makeDiagnostic('E704', p, zeroSpan, `Changed file "${p}" is outside task scope.allow_code.`));
     }
   }
   return diags;

@@ -50,11 +50,7 @@ export interface AreaModularEntry {
   readonly enumCompanionNames?: ReadonlyMap<string, EnumCompanionNames>;
 }
 
-export function isLocallyEmittedModularType(
-  td: OrderedTypeEntry,
-  areaName: string,
-  program: ProgramEnv,
-): boolean {
+export function isLocallyEmittedModularType(td: OrderedTypeEntry, areaName: string, program: ProgramEnv): boolean {
   return td.areaName === areaName || !(program.areas.get(td.areaName)?.types.has(td.origName) ?? false);
 }
 
@@ -84,8 +80,14 @@ export function collectAreaExternalBindings(
   entry: AreaModularEntry,
   catalog: ReadonlyMap<string, AreaModularEntry>,
   currentKind: 'types' | 'rules' | 'transitions' | 'machine',
-): ReadonlyMap<string, { readonly targetArea: string; readonly targetFile: string; readonly ownerName: string; readonly isTypeOnly: boolean }> {
-  const out = new Map<string, { readonly targetArea: string; readonly targetFile: string; readonly ownerName: string; readonly isTypeOnly: boolean }>();
+): ReadonlyMap<
+  string,
+  { readonly targetArea: string; readonly targetFile: string; readonly ownerName: string; readonly isTypeOnly: boolean }
+> {
+  const out = new Map<
+    string,
+    { readonly targetArea: string; readonly targetFile: string; readonly ownerName: string; readonly isTypeOnly: boolean }
+  >();
 
   for (const td of entry.tables.orderedTypes) {
     const isLocal = isLocallyEmittedModularType(td, entry.areaName, entry.program);
@@ -123,7 +125,11 @@ export function collectAreaExternalBindings(
   }
 
   if (currentKind !== 'types' && entry.hasTypesFile) {
-    const areaPascal = entry.areaName.split(/[^A-Za-z0-9]+/).filter(Boolean).map((p) => p[0]!.toUpperCase() + p.slice(1)).join('');
+    const areaPascal = entry.areaName
+      .split(/[^A-Za-z0-9]+/)
+      .filter(Boolean)
+      .map(p => p[0]!.toUpperCase() + p.slice(1))
+      .join('');
     const ownFile = `${entry.areaName}.types${entry.fileSuffix}`;
     if (entry.allowedContractActions.length > 0) {
       for (const s of ['ActionInput', 'ActionOutcome', `${areaPascal}Handlers`]) {
@@ -138,7 +144,7 @@ export function collectAreaExternalBindings(
   }
 
   for (const r of entry.tables.rulesToEmit) {
-    const isReader = entry.tables.isReaderByKey.get(callableKey(r.irRule.area, r.irRule.name)) ?? (r.irRule.purity === 'state_reader');
+    const isReader = entry.tables.isReaderByKey.get(callableKey(r.irRule.area, r.irRule.name)) ?? r.irRule.purity === 'state_reader';
     if (isReader) continue;
     const isOwn = r.irRule.area === entry.areaName;
     if (isOwn && currentKind === 'rules') continue;
@@ -167,12 +173,44 @@ function scanCodeIdents(text: string): { readonly values: ReadonlySet<string>; r
   while (i < text.length) {
     const ch = text[i]!;
     const nxt = text[i + 1] ?? '';
-    if (lineComment) { if (ch === '\n') lineComment = false; i++; continue; }
-    if (blockComment) { if (ch === '*' && nxt === '/') { blockComment = false; i += 2; continue; } i++; continue; }
-    if (quote !== null) { if (ch === '\\') { i += 2; continue; } if (ch === quote) quote = null; i++; continue; }
-    if (ch === '/' && nxt === '/') { lineComment = true; i += 2; continue; }
-    if (ch === '/' && nxt === '*') { blockComment = true; i += 2; continue; }
-    if (ch === "'" || ch === '"' || ch === '`') { quote = ch; i++; continue; }
+    if (lineComment) {
+      if (ch === '\n') lineComment = false;
+      i++;
+      continue;
+    }
+    if (blockComment) {
+      if (ch === '*' && nxt === '/') {
+        blockComment = false;
+        i += 2;
+        continue;
+      }
+      i++;
+      continue;
+    }
+    if (quote !== null) {
+      if (ch === '\\') {
+        i += 2;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      i++;
+      continue;
+    }
+    if (ch === '/' && nxt === '/') {
+      lineComment = true;
+      i += 2;
+      continue;
+    }
+    if (ch === '/' && nxt === '*') {
+      blockComment = true;
+      i += 2;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch;
+      i++;
+      continue;
+    }
     if (/[A-Za-z_$]/.test(ch)) {
       let j = i + 1;
       while (j < text.length && /[A-Za-z0-9_$]/.test(text[j]!)) j++;
@@ -204,9 +242,9 @@ export function buildModularImportLines(
   currentKind: 'types' | 'rules' | 'transitions' | 'machine',
 ): readonly string[] {
   const { values: used, typePositions } = scanCodeIdents(bodyText);
-  const rtTypes = [...SHARED_RUNTIME_TYPES].filter((s) => typePositions.has(s)).sort();
+  const rtTypes = [...SHARED_RUNTIME_TYPES].filter(s => typePositions.has(s)).sort();
   const rtVals = [...SHARED_RUNTIME_VALUES]
-    .filter((s) => {
+    .filter(s => {
       if (!used.has(s)) return false;
       if (s === 'ok' || s === 'err') return new RegExp(`(?<![.\\w])\\b${s}\\s*(?:<[^>]*>)?\\s*\\(`).test(bodyText);
       return true;
@@ -219,25 +257,27 @@ export function buildModularImportLines(
   for (const [localName, spec] of bindings) {
     if (spec.isTypeOnly ? !typePositions.has(localName) : !used.has(localName)) continue;
     const targetOwner = catalog.get(spec.targetArea);
-    const modPath = targetOwner !== undefined
-      ? resolveCrossAreaImport(
-          entry.outDir,
-          targetOwner.outDir,
-          spec.targetArea,
-          spec.targetFile,
-          importsCfg,
-          entry.runtimeDir === targetOwner.runtimeDir,
-        )
-      : `./${spec.targetFile}`;
+    const modPath =
+      targetOwner !== undefined
+        ? resolveCrossAreaImport(
+            entry.outDir,
+            targetOwner.outDir,
+            spec.targetArea,
+            spec.targetFile,
+            importsCfg,
+            entry.runtimeDir === targetOwner.runtimeDir,
+          )
+        : `./${spec.targetFile}`;
     const list = byModule.get(modPath) ?? [];
     list.push({ localName, ownerName: spec.ownerName, isTypeOnly: spec.isTypeOnly });
     byModule.set(modPath, list);
   }
 
   const runtimeFile = `_runtime${entry.fileSuffix}`;
-  const runtimeImport = entry.outDir === entry.runtimeDir
-    ? `./${runtimeFile}`
-    : relativePosixPath(entry.outDir, entry.runtimeDir ? `${entry.runtimeDir}/${runtimeFile}` : runtimeFile);
+  const runtimeImport =
+    entry.outDir === entry.runtimeDir
+      ? `./${runtimeFile}`
+      : relativePosixPath(entry.outDir, entry.runtimeDir ? `${entry.runtimeDir}/${runtimeFile}` : runtimeFile);
 
   const lines: string[] = [];
   if (rtTypes.length > 0) {
@@ -253,8 +293,8 @@ export function buildModularImportLines(
     for (const it of items) dedup.set(`${it.isTypeOnly ? 'T' : 'V'}:${it.ownerName}:${it.localName}`, it);
     const all = [...dedup.values()].sort((a, b) => a.localName.localeCompare(b.localName));
     const fmt = (b: ImportedBinding) => (b.ownerName === b.localName ? b.localName : `${b.ownerName} as ${b.localName}`);
-    const typeItems = all.filter((b) => b.isTypeOnly);
-    const valItems = all.filter((b) => !b.isTypeOnly);
+    const typeItems = all.filter(b => b.isTypeOnly);
+    const valItems = all.filter(b => !b.isTypeOnly);
     if (typeItems.length > 0) {
       lines.push(`import type { ${typeItems.map(fmt).join(', ')} } from ${JSON.stringify(modPath)};`);
     }

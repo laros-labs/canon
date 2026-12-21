@@ -3,13 +3,13 @@
   "targets": {
     "ts-app": {
       "src/cli/_runtime.canon.ts": "193cb07fd8c28ce594ed69ec0fe15fa1e6881cdfc7d2cefb8e9f399c4830b13b",
-      "src/cli/canon_cli.rules.canon.ts": "ca82671e3a25269aca9263fb7af3d7dddda9b647ebd3bac9216a2b5b2d3fc49b",
+      "src/cli/canon_cli.rules.canon.ts": "76a7584a5d0ae05ba947efecb8dc13edcc39718d129c0b92b20cf294398f1db9",
       "src/cli/canon_cli.types.canon.ts": "bf9cc9b7ba8b08bc0f1ada0f835c26113c71d1d2cec738727de53c0f8998366d",
       "src/cli/canon_cli_workspace.rules.canon.ts": "49cd17c055e5fd6923443d11741a03784bc12b4698d6cfc874113bc5b72a4d93",
       "src/cli/canon_cli_workspace.types.canon.ts": "a6fa97c16725f849bfd20ad7133c65f728b3702d9907736376080baffb85542e",
       "src/core/_runtime.canon.ts": "3853d3cae7625687307994b25da5387a7f8c8463beea73c911159905491b281f",
-      "src/core/canon_core.rules.canon.ts": "1518897632d294bf1a9ae981bc2a619c7b3d0a799f817af2cfe31e078738eaf3",
-      "src/core/canon_core.types.canon.ts": "997f242885c339c6ae9d2eaba348f95bfc6d067f2e6b376c8b1e4d750a5fb6ee",
+      "src/core/canon_core.rules.canon.ts": "a5bb4349150dd4093d0033fe09bd46c55daa45fbc4e0a129b90465e1b30368ed",
+      "src/core/canon_core.types.canon.ts": "c76939c314f8e2ac130cb6361af834b8fc7058a821131ef08b39aca48dcfe5b4",
       "src/core/canon_guardrails.rules.canon.ts": "e3853a11483e6251d39abe6c9b2fbaa361a38d568290c94e322d7264a2c76b57",
       "src/core/canon_guardrails.types.canon.ts": "2b89c6b8ac78db42178731345383bb0d0b4ef9ef9c28e7d2254486ce06ec79ec",
       "src/core/canon_registry.rules.canon.ts": "a5f3ab476ca8246fc22c5c3a13dbaa9d574b13a8f3c1b8c6f07e144c35f1ed32",
@@ -17,7 +17,7 @@
       "src/core/task/canon_task.types.canon.ts": "26a3cf66377fa2cf2a47ac11f310231872af67c83f1815f394cc0a394e395888",
       "src/targets/_runtime.canon.ts": "502fb9a8482c0602662bdde01206c5172847cca04311dfe61d66f5295cecec53",
       "src/targets/canon_targets.rules.canon.ts": "8f6d48f327ada8122958258517e87c3fdaee4672265e17bb5172f6192a7a933c",
-      "src/targets/ts/canon_typescript.rules.canon.ts": "6b3550a76986b9dd6e40e684e77c12354703c6ad5df9eacfc7dce05e1eef1844",
+      "src/targets/ts/canon_typescript.rules.canon.ts": "2e1e5263ca7f836f4033ef1d1d9f991b7b76bb5cf45c8f71c203b88fddf2820b",
       "src/targets/ts/canon_typescript.types.canon.ts": "5d1f43451b1647c8689f586843e6272ccdf9706f0b8cf6b58cc1233b8f58e519"
     }
   }

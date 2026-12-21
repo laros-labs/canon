@@ -45,26 +45,20 @@ export class AliasRegistry<T extends RegisteredPluginItem> {
     }
     const override = options?.override === true;
     const id = item.id;
-    const aliases = [...new Set(item.aliases ?? [])].filter((a) => a !== id);
+    const aliases = [...new Set(item.aliases ?? [])].filter(a => a !== id);
 
     const aliasOwner = this.aliasToId.get(id);
     if (aliasOwner !== undefined) {
-      throw new Error(
-        `${this.config.kindLabel} id "${id}" conflicts with existing alias for target "${aliasOwner}".`,
-      );
+      throw new Error(`${this.config.kindLabel} id "${id}" conflicts with existing alias for target "${aliasOwner}".`);
     }
     if (!override && this.itemsById.has(id)) {
-      throw new Error(
-        `${this.config.kindLabel} ${this.config.duplicateNoun} "${id}" is already registered.`,
-      );
+      throw new Error(`${this.config.kindLabel} ${this.config.duplicateNoun} "${id}" is already registered.`);
     }
 
     for (const alias of aliases) {
       const existingOwner = this.itemsById.has(alias) ? alias : this.aliasToId.get(alias);
       if (existingOwner !== undefined && (!override || existingOwner !== id)) {
-        throw new Error(
-          `${this.config.kindLabel} alias "${alias}" for "${id}" conflicts with existing target "${existingOwner}".`,
-        );
+        throw new Error(`${this.config.kindLabel} alias "${alias}" for "${id}" conflicts with existing target "${existingOwner}".`);
       }
     }
 

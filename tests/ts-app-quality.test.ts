@@ -454,8 +454,11 @@ exports = "pub_only"
     expect({ status: tscPartial.status, out: tscPartial.stdout, err: tscPartial.stderr }).toEqual({ status: 0, out: '', err: '' });
 
     // Direct IR codegen check for self-shadowing match scrutinee and shadowing let chain (Finding #3 & #4).
-    const parsed = parse(`canon 0.8\narea ir_shadow\nrule r_match(x: Int?) -> Int because "Match" = match x { | some(let a) => a + 1 | none => 0 }\nrule r_let(x: Int) -> Int because "Let" = let y = x + 1; y * 2\n`, 'ir_shadow.canon');
-    expect(parsed.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    const parsed = parse(
+      `canon 0.8\narea ir_shadow\nrule r_match(x: Int?) -> Int because "Match" = match x { | some(let a) => a + 1 | none => 0 }\nrule r_let(x: Int) -> Int because "Let" = let y = x + 1; y * 2\n`,
+      'ir_shadow.canon',
+    );
+    expect(parsed.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
     const checked = checkProgram([parsed.ast!], { skipStaticChecks: true });
     const irProg = lowerProgram(checked.program);
     const irArea = irProg.areaOrder[0]!;
@@ -478,10 +481,14 @@ exports = "pub_only"
       if (arm0.pattern.kind === 'some' && arm0.pattern.inner.kind === 'binder') {
         (arm0.pattern.inner as { name: string }).name = 'x';
         (arm0 as { expr: unknown }).expr = {
-          kind: 'binary', op: '+',
+          kind: 'binary',
+          op: '+',
           left: { kind: 'local', name: 'x', type: { kind: 'int' }, span: arm0.span },
           right: { kind: 'int', raw: '1', value: 1n, type: { kind: 'int' }, span: arm0.span },
-          leftType: { kind: 'int' }, rightType: { kind: 'int' }, type: { kind: 'int' }, span: arm0.span,
+          leftType: { kind: 'int' },
+          rightType: { kind: 'int' },
+          type: { kind: 'int' },
+          span: arm0.span,
         };
       }
     }
@@ -606,10 +613,7 @@ exports = "pub_only"
     // E1/E2 checks: tail if/match lowers to statements without (() => { and property-path options avoid optionIifes.
     const rulesSrc = readFileSync(join(ws, 'src/gen/narrowed_match.rules.canon.ts'), 'utf8');
     expect(rulesSrc).not.toContain('(() => {');
-    const qReports = inspectGeneratedTsQuality(join(ws, 'src/gen'), [
-      'narrowed_match.types.canon.ts',
-      'narrowed_match.rules.canon.ts',
-    ]);
+    const qReports = inspectGeneratedTsQuality(join(ws, 'src/gen'), ['narrowed_match.types.canon.ts', 'narrowed_match.rules.canon.ts']);
     for (const qr of qReports) {
       expect({ file: qr.file, optionIifes: qr.optionIifes }).toEqual({ file: qr.file, optionIifes: [] });
     }

@@ -14,22 +14,22 @@ Use double-quoted strings and `--` line comments or `/* ... */` block comments. 
 
 ## Value types
 
-| Form | Meaning |
-| --- | --- |
-| `Unit`, `Bool`, `Int`, `String` | Unit, Boolean, arbitrary-precision integer, and string |
-| `Timestamp`, `Duration` | Nominal logical time types, constructed with `timestamp_of` and `duration_of` |
-| `enum`, `subset`, `partition` | Finite named variants, selected members, and exhaustive disjoint groups |
-| `lattice` | Ordered variants with a unique meet and join for every pair |
-| `record`, `(A, B)`, `type T = a(A) \| b` | Named fields, positional fields, and tagged variants |
-| `T?`, `Result<T, E>` | Optional and fallible values |
-| `Set<T>`, `List<T>`, `Map<K, V>` | Sets, ordered lists, and key-value maps |
-| `opaque type Name` | Nominal values with identity and no exposed fields |
+| Form                                     | Meaning                                                                       |
+| ---------------------------------------- | ----------------------------------------------------------------------------- |
+| `Unit`, `Bool`, `Int`, `String`          | Unit, Boolean, arbitrary-precision integer, and string                        |
+| `Timestamp`, `Duration`                  | Nominal logical time types, constructed with `timestamp_of` and `duration_of` |
+| `enum`, `subset`, `partition`            | Finite named variants, selected members, and exhaustive disjoint groups       |
+| `lattice`                                | Ordered variants with a unique meet and join for every pair                   |
+| `record`, `(A, B)`, `type T = a(A) \| b` | Named fields, positional fields, and tagged variants                          |
+| `T?`, `Result<T, E>`                     | Optional and fallible values                                                  |
+| `Set<T>`, `List<T>`, `Map<K, V>`         | Sets, ordered lists, and key-value maps                                       |
+| `opaque type Name`                       | Nominal values with identity and no exposed fields                            |
 
 Tuples use `.0`, `.1`, and so on for projection and `tuple(...)` in patterns. Canon specializes generic records, aliases, and pure rules for concrete type arguments. Recursive value declarations require `rec ... depth N` and a base case inhabited at depth one.
 
 ## Refinements and narrowing
 
-Use `where` with `self` to constrain an alias, for example `type Cents = Int where self >= 0`. Use generator bounds such as `String(len: 1..16, alphabet: digits)` and `List<Int>(len: 0..8)` to bound generated values. Simple integer intervals and length bounds can drive generation directly. A filter-based generator can produce `W309` if it may struggle to find enough valid values.
+Use `where` with `self` to constrain an alias, for example `type Cents = Int where self >= 0`. Use generator bounds such as `String(len: 1..16, alphabet: digits)`, `String(format: iana_timezone | iso_date | uuid | email | slug)`, `String(sample: ["UTC", "Europe/Madrid"])`, and `List<Int>(len: 0..8)` to bound generated values. Built-in `format` constraints fuzz from curated valid domain samples and validate real inputs strictly across Core, TypeScript (`ts`, `ts-app`), and Python (`python`, `python-app`), including values outside the sample pool (for example any valid IANA time zone). A `sample` pool constrains fuzzing and world solving without rejecting other valid strings at runtime. Simple integer intervals and length bounds can drive generation directly; a filter-based generator can produce `W309` if it may struggle to find enough valid values.
 
 A subset can be used where its enum is expected, and a refined alias can be used where its base is expected. Membership guards narrow variables and stable field paths in their true branches. After an action or query's `requires` clause, the narrowed type is available in the rest of the body. A pattern such as `let route in LocalRoutes` both tests membership and binds the narrowed value.
 

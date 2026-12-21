@@ -66,8 +66,8 @@ law b_conditional_never_runs [pure]
     const res = spawnSync('node', [CLI_DIST, 'test', '--json'], { cwd: ws, encoding: 'utf8' });
     expect(res.status).toBe(1);
     const diags = JSON.parse(res.stdout) as Array<{ code: string; message: string }>;
-    expect(diags.some((d) => d.code === 'E506' && d.message.includes('a_fails_first'))).toBe(true);
-    expect(diags.some((d) => d.code === 'W406')).toBe(false);
+    expect(diags.some(d => d.code === 'E506' && d.message.includes('a_fails_first'))).toBe(true);
+    expect(diags.some(d => d.code === 'W406')).toBe(false);
   });
 
   test('isolates per-adapter [any] hits/cov and fc_runs across multiple adapters', () => {
@@ -131,9 +131,9 @@ export const adTwo = makeAd('ad_two');
     const res = spawnSync('node', [CLI_DIST, 'test', '--json'], { cwd: ws, encoding: 'utf8' });
     expect(res.status).toBe(0);
     const diags = JSON.parse(res.stdout) as Array<{ code: string; message: string; coverage?: { adapter?: string; runs: number } }>;
-    const w406s = diags.filter((d) => d.code === 'W406');
-    expect(w406s.some((d) => d.coverage?.adapter === 'ad_one' && d.coverage?.runs === 3)).toBe(true);
-    expect(w406s.some((d) => d.coverage?.adapter === 'ad_two' && d.coverage?.runs === 5)).toBe(true);
+    const w406s = diags.filter(d => d.code === 'W406');
+    expect(w406s.some(d => d.coverage?.adapter === 'ad_one' && d.coverage?.runs === 3)).toBe(true);
+    expect(w406s.some(d => d.coverage?.adapter === 'ad_two' && d.coverage?.runs === 5)).toBe(true);
   });
 
   test('canon check --codegen skips on parse error, skips TS analyzers on --target python-app, and handles custom lockfile targets cleanly', () => {
@@ -164,11 +164,15 @@ pub rule ok_fn(x: Int) -> Int
     const parseRes = spawnSync('node', [CLI_DIST, 'check', '--codegen', '--json'], { cwd: wsParse, encoding: 'utf8' });
     expect(parseRes.status).toBe(1);
     const parseDiags = JSON.parse(parseRes.stdout) as Array<{ code: string }>;
-    expect(parseDiags.some((d) => d.code === 'E101')).toBe(true);
-    expect(parseDiags.some((d) => d.code === 'E523')).toBe(false);
+    expect(parseDiags.some(d => d.code === 'E101')).toBe(true);
+    expect(parseDiags.some(d => d.code === 'E523')).toBe(false);
 
     // Restore valid spec and test custom target key in canon.lock.json (no uncaught exception, valid --json E523)
-    writeFileSync(join(wsParse, 'specs/good.canon'), 'canon 0.8\narea good\npub rule ok_fn(x: Int) -> Int\n  because "Id."\n  = x\n', 'utf8');
+    writeFileSync(
+      join(wsParse, 'specs/good.canon'),
+      'canon 0.8\narea good\npub rule ok_fn(x: Int) -> Int\n  because "Id."\n  = x\n',
+      'utf8',
+    );
     const lockPath = join(wsParse, 'canon.lock.json');
     const lockObj = JSON.parse(readFileSync(lockPath, 'utf8')) as { version: number; targets: Record<string, Record<string, string>> };
     lockObj.targets['custom-emitter'] = { 'src/custom.ts': '0'.repeat(64) };
@@ -176,11 +180,11 @@ pub rule ok_fn(x: Int) -> Int
     const customRes = spawnSync('node', [CLI_DIST, 'check', '--codegen', '--json'], { cwd: wsParse, encoding: 'utf8' });
     expect(customRes.status).toBe(0);
     const customDiags = JSON.parse(customRes.stdout) as Array<{ code: string; severity?: string; message: string; hint?: string }>;
-    const w524 = customDiags.find((d) => d.code === 'W524' && d.message.includes('custom-emitter'));
+    const w524 = customDiags.find(d => d.code === 'W524' && d.message.includes('custom-emitter'));
     expect(w524).toBeDefined();
     expect(w524?.severity).toBe('warning');
     expect(w524?.hint).toContain('canon codegen --emitter <module> --target custom-emitter --check');
-    expect(customDiags.some((d) => d.code === 'E523')).toBe(false);
+    expect(customDiags.some(d => d.code === 'E523')).toBe(false);
 
     // --codegen --target python-app must not run TS analyzer plugins (e.g., banned_calls in src/)
     const wsPyTarget = makeWs('codegen-py-only', {
@@ -208,7 +212,7 @@ rule f(x: Int) -> Int
     });
     expect(pyCheck.status).toBe(0);
     const pyDiags = JSON.parse(pyCheck.stdout) as Array<{ code: string }>;
-    expect(pyDiags.some((d) => d.code === 'E513')).toBe(false);
+    expect(pyDiags.some(d => d.code === 'E513')).toBe(false);
   });
 
   test('narrowed literal/let/union/boxed-Option matches compile cleanly under tsc --strict', () => {
@@ -269,9 +273,19 @@ pub rule nested_opt_match(o: Option<Option<Int>>, flag: Bool) -> Int
     const parsed = parse(spec, 'specs/nar.canon');
     expect(parsed.diagnostics).toHaveLength(0);
     const checked = checkProgram([{ file: 'specs/nar.canon', ast: parsed.ast! }]);
-    expect(checked.diagnostics.filter((d) => d.severity === 'error')).toHaveLength(0);
+    expect(checked.diagnostics.filter(d => d.severity === 'error')).toHaveLength(0);
     const files = tsAppEmitter.emitProgram!(checked.program, {
-      codegen: { runtime: 'shared', split: ['types', 'rules'], runtime_roots: ['gen'], out_dir: 'gen', areas: {}, imports: {}, bigint_types: [], bigint_areas: [], enum_prefixes: {} },
+      codegen: {
+        runtime: 'shared',
+        split: ['types', 'rules'],
+        runtime_roots: ['gen'],
+        out_dir: 'gen',
+        areas: {},
+        imports: {},
+        bigint_types: [],
+        bigint_areas: [],
+        enum_prefixes: {},
+      },
     });
     for (const f of files) {
       const abs = join(ws, f.path);
@@ -306,9 +320,9 @@ entity Item bound 3 {
     const parsed = parse(spec, 'specs/edef.canon');
     expect(parsed.diagnostics).toHaveLength(0);
     const checked = checkProgram([{ file: 'specs/edef.canon', ast: parsed.ast! }]);
-    const e212s = checked.diagnostics.filter((d) => d.code === 'E212');
-    expect(e212s.some((d) => d.message.startsWith('Entity defaults ') && d.message.includes('state.counter'))).toBe(true);
-    expect(e212s.some((d) => d.message.includes('Entity defaults must be closed'))).toBe(true);
+    const e212s = checked.diagnostics.filter(d => d.code === 'E212');
+    expect(e212s.some(d => d.message.startsWith('Entity defaults ') && d.message.includes('state.counter'))).toBe(true);
+    expect(e212s.some(d => d.message.includes('Entity defaults must be closed'))).toBe(true);
   });
 
   test('CANON_PROGRESS_MIN_MS="" keeps 1000ms threshold and Python extra/adapter parity checks hold', () => {
@@ -379,9 +393,9 @@ law c_vacuous_third [pure]
     const res = spawnSync('node', [CLI_DIST, 'test', '--json'], { cwd: ws, encoding: 'utf8' });
     expect(res.status).toBe(1);
     const diags = JSON.parse(res.stdout) as Array<{ code: string; message: string }>;
-    expect(diags.some((d) => d.code === 'E506' && d.message.includes('b_fails_second'))).toBe(true);
-    expect(diags.some((d) => d.code === 'W406' && d.message.includes('a_vacuous_first'))).toBe(true);
-    expect(diags.some((d) => d.code === 'W406' && d.message.includes('c_vacuous_third'))).toBe(false);
+    expect(diags.some(d => d.code === 'E506' && d.message.includes('b_fails_second'))).toBe(true);
+    expect(diags.some(d => d.code === 'W406' && d.message.includes('a_vacuous_first'))).toBe(true);
+    expect(diags.some(d => d.code === 'W406' && d.message.includes('c_vacuous_third'))).toBe(false);
   });
 
   test('worker crash preserves captured stderr even when progress relay is enabled (no --json contamination)', () => {
@@ -393,14 +407,7 @@ law c_vacuous_third [pure]
     };
     let crashRes;
     try {
-      crashRes = runPythonJson(
-        ROOT,
-        'import sys; sys.stderr.write("PY_CRASH_DETAIL\\n"); sys.exit(2)',
-        {},
-        5000,
-        undefined,
-        true,
-      );
+      crashRes = runPythonJson(ROOT, 'import sys; sys.stderr.write("PY_CRASH_DETAIL\\n"); sys.exit(2)', {}, 5000, undefined, true);
     } finally {
       (process.stderr as { write: typeof process.stderr.write }).write = origWrite;
     }

@@ -5,22 +5,11 @@ import type { IrArea } from '../../../core/ir/types.ts';
 import { getAreaAssumes } from '../../../core/runtime/assumes.ts';
 import { unwrapType } from '../../../core/types.ts';
 import { emitPyActions } from './actions.ts';
-import {
-  allocateUniquePyIdents,
-  clonePyCtx,
-  collectLocalHandlesPy,
-  pyIdent,
-  type PyCompileContext,
-} from './context.ts';
+import { allocateUniquePyIdents, clonePyCtx, collectLocalHandlesPy, pyIdent, type PyCompileContext } from './context.ts';
 import { compilePyExpr } from './expr.ts';
 import { emitPyQueries, emitPyRuleFunction } from './patterns-rules.ts';
 import { emitPyTypesAndState } from './types-state.ts';
-import {
-  compilePyCodecConvertExpr,
-  resolveWireFieldName,
-  rewritePyOracleLinesSafe,
-  wireTypePy,
-} from './app-codec.ts';
+import { compilePyCodecConvertExpr, resolveWireFieldName, rewritePyOracleLinesSafe, wireTypePy } from './app-codec.ts';
 
 function rewritePyOracleLines(lines: readonly string[]): string[] {
   return rewritePyOracleLinesSafe(lines);
@@ -40,7 +29,7 @@ export function buildPyAppRuntime(
   const rawOracle: string[] = [];
   const { localAtoms, localEntities } = collectLocalHandlesPy(oracleCtx);
 
-  const oracleOrderedTypes = tables.orderedTypes.map((td) => ({
+  const oracleOrderedTypes = tables.orderedTypes.map(td => ({
     ...td,
     tsName: oracleCtx.pyNameByKey.get(`${td.areaName}::${td.origName}`) ?? `_O_${td.tsName}`,
   }));
@@ -66,19 +55,10 @@ export function buildPyAppRuntime(
   );
 
   for (const r of tables.rulesToEmit) {
-    rawOracle.push(
-      ...emitPyRuleFunction(
-        { irRule: r.irRule, fnName: r.fnName, exportedName: null },
-        oracleCtx,
-      ),
-    );
+    rawOracle.push(...emitPyRuleFunction({ irRule: r.irRule, fnName: r.fnName, exportedName: null }, oracleCtx));
   }
 
-  const mappedQueries = tables.queriesToEmit.map((q) => ({
-    irQuery: q.irQuery,
-    fnName: q.fnName,
-    exportedName: null,
-  }));
+  const mappedQueries = tables.queriesToEmit.map(q => ({ irQuery: q.irQuery, fnName: q.fnName, exportedName: null }));
   if (isStateful) {
     if (mappedQueries.length > 0) emitPyQueries(rawOracle, mappedQueries, irArea.queries, oracleCtx);
     emitPyActions(rawOracle, irArea.actions, localEntities, irArea.stateFields, oracleCtx);
@@ -94,9 +74,23 @@ export function buildPyAppRuntime(
 }
 
 const PY_RULE_PARAM_RESERVED = new Set([
-  'ok', 'err', 'canon_some', 'canon_none', 'CANON_NONE', 'CanonNone',
-  'canon_sort', 'canon_sort_entries', 'canon_record_make',
-  'int', 'str', 'bytes', 'tuple', 'list', 'dict', 'isinstance', 'getattr',
+  'ok',
+  'err',
+  'canon_some',
+  'canon_none',
+  'CANON_NONE',
+  'CanonNone',
+  'canon_sort',
+  'canon_sort_entries',
+  'canon_record_make',
+  'int',
+  'str',
+  'bytes',
+  'tuple',
+  'list',
+  'dict',
+  'isinstance',
+  'getattr',
 ]);
 
 function emitPyPublicPureRules(
@@ -108,7 +102,7 @@ function emitPyPublicPureRules(
   reservedPublicNames: Set<string>,
 ): void {
   for (const r of tables.rulesToEmit) {
-    const isReader = tables.isReaderByKey.get(callableKey(r.irRule.area, r.irRule.name)) ?? (r.irRule.purity === 'state_reader');
+    const isReader = tables.isReaderByKey.get(callableKey(r.irRule.area, r.irRule.name)) ?? r.irRule.purity === 'state_reader';
     if (isReader || r.exportedName === null) continue;
     let fnName = pyIdent(r.exportedName);
     if (reservedPublicNames.has(fnName)) {
@@ -117,7 +111,7 @@ function emitPyPublicPureRules(
     }
     reservedPublicNames.add(fnName);
     const pyParamNames = allocateUniquePyIdents(
-      r.irRule.params.map((p) => p.name),
+      r.irRule.params.map(p => p.name),
       new Set([...PY_RULE_PARAM_RESERVED, r.fnName]),
     );
     const params = pyParamNames.map((name, idx) => {
@@ -135,7 +129,11 @@ function emitPyPublicPureRules(
     if (unwrapType(r.irRule.returnType).kind === 'unit') {
       lines.push(`def ${fnName}(${params.join(', ')}) -> None:`, `    ${callExpr}`, '    return None', '');
     } else {
-      lines.push(`def ${fnName}(${params.join(', ')}) -> ${retAnn}:`, `    return ${compilePyCodecConvertExpr(callExpr, r.irRule.returnType, wireCtx, meta, ro, 'from', oracleCtx)}`, '');
+      lines.push(
+        `def ${fnName}(${params.join(', ')}) -> ${retAnn}:`,
+        `    return ${compilePyCodecConvertExpr(callExpr, r.irRule.returnType, wireCtx, meta, ro, 'from', oracleCtx)}`,
+        '',
+      );
     }
   }
 }
@@ -207,11 +205,11 @@ function emitPyStatefulApi(
     lines.push("    raise ValueError('Area declares no queries')");
   } else {
     for (const iq of irArea.queries) {
-      const q = tables.queriesToEmit.find((qt) => qt.irQuery.area === area.areaName && qt.irQuery.name === iq.name);
+      const q = tables.queriesToEmit.find(qt => qt.irQuery.area === area.areaName && qt.irQuery.name === iq.name);
       const qFn = q?.fnName ?? `fn_query_${pyIdent(iq.name)}`;
       const qArgs = [
         'EvalCtx(state=state)',
-        ...iq.params.map((p) => {
+        ...iq.params.map(p => {
           const wk = resolveWireFieldName(p.name, meta.areaCodec);
           return compilePyCodecConvertExpr(
             `query_input.args.get(${JSON.stringify(wk)})`,
@@ -226,11 +224,37 @@ function emitPyStatefulApi(
       ];
       const qCall = `${qFn}(${qArgs.join(', ')})`;
       if (iq.errorType.kind !== 'never') {
-        const okC = compilePyCodecConvertExpr('_qr.value', iq.returnType, wireCtx, meta, codecForType(iq.returnType, meta), 'from', oracleCtx);
-        const errC = compilePyCodecConvertExpr('_qr.value', iq.errorType, wireCtx, meta, codecForType(iq.errorType, meta), 'from', oracleCtx);
-        lines.push(`    if query_input.query == ${JSON.stringify(iq.name)}: _qr = ${qCall}; return QueryOutcome(${JSON.stringify(iq.name)}, ok(${okC}) if _qr.ok else err(${errC}))`);
+        const okC = compilePyCodecConvertExpr(
+          '_qr.value',
+          iq.returnType,
+          wireCtx,
+          meta,
+          codecForType(iq.returnType, meta),
+          'from',
+          oracleCtx,
+        );
+        const errC = compilePyCodecConvertExpr(
+          '_qr.value',
+          iq.errorType,
+          wireCtx,
+          meta,
+          codecForType(iq.errorType, meta),
+          'from',
+          oracleCtx,
+        );
+        lines.push(
+          `    if query_input.query == ${JSON.stringify(iq.name)}: _qr = ${qCall}; return QueryOutcome(${JSON.stringify(iq.name)}, ok(${okC}) if _qr.ok else err(${errC}))`,
+        );
       } else {
-        const retExpr = compilePyCodecConvertExpr(qCall, iq.returnType, wireCtx, meta, codecForType(iq.returnType, meta), 'from', oracleCtx);
+        const retExpr = compilePyCodecConvertExpr(
+          qCall,
+          iq.returnType,
+          wireCtx,
+          meta,
+          codecForType(iq.returnType, meta),
+          'from',
+          oracleCtx,
+        );
         lines.push(`    if query_input.query == ${JSON.stringify(iq.name)}: return QueryOutcome(${JSON.stringify(iq.name)}, ${retExpr})`);
       }
     }
@@ -259,8 +283,8 @@ function emitPyActionBridge(
   oracleCtx: PyCompileContext,
   meta: AppCodecMeta,
 ): void {
-  const inputMap = irArea.actions.map((act) => {
-    const items = act.params.map((p) => {
+  const inputMap = irArea.actions.map(act => {
+    const items = act.params.map(p => {
       const wk = resolveWireFieldName(p.name, meta.areaCodec);
       const value = compilePyCodecConvertExpr(
         `action_input.args.get(${JSON.stringify(wk)})`,
@@ -283,11 +307,12 @@ function emitPyActionBridge(
     '    return conv(action_input)',
   );
 
-  const outcomeMap = irArea.actions.map((act) => {
+  const outcomeMap = irArea.actions.map(act => {
     const ro = codecForType(act.returnType, meta);
-    const expr = act.errorType.kind !== 'never'
-      ? `ok(${compilePyCodecConvertExpr('out.result.value', act.returnType, wireCtx, meta, ro, 'from', oracleCtx)}) if out.result.ok else err(${compilePyCodecConvertExpr('out.result.value', act.errorType, wireCtx, meta, codecForType(act.errorType, meta), 'from', oracleCtx)})`
-      : compilePyCodecConvertExpr('out.result', act.returnType, wireCtx, meta, ro, 'from', oracleCtx);
+    const expr =
+      act.errorType.kind !== 'never'
+        ? `ok(${compilePyCodecConvertExpr('out.result.value', act.returnType, wireCtx, meta, ro, 'from', oracleCtx)}) if out.result.ok else err(${compilePyCodecConvertExpr('out.result.value', act.errorType, wireCtx, meta, codecForType(act.errorType, meta), 'from', oracleCtx)})`
+        : compilePyCodecConvertExpr('out.result', act.returnType, wireCtx, meta, ro, 'from', oracleCtx);
     return `${JSON.stringify(act.name)}: lambda out: ActionOutcome(${JSON.stringify(act.name)}, ${expr})`;
   });
   lines.push(`_PY_FROM_OUTCOME: dict[str, Callable[[_O_ActionOutcome], ActionOutcome]] = {${outcomeMap.join(', ')}}`);

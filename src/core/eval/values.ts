@@ -7,29 +7,14 @@ export type CanonValue =
   | { readonly kind: 'timestamp'; readonly ticks: bigint }
   | { readonly kind: 'duration'; readonly ticks: bigint }
   | { readonly kind: 'string'; readonly value: string }
-  | {
-      readonly kind: 'enum';
-      readonly area: string;
-      readonly name: string;
-      readonly member: string;
-      readonly ordinal: number;
-    }
-  | {
-      readonly kind: 'lattice';
-      readonly area: string;
-      readonly name: string;
-      readonly member: string;
-      readonly ordinal: number;
-    }
+  | { readonly kind: 'enum'; readonly area: string; readonly name: string; readonly member: string; readonly ordinal: number }
+  | { readonly kind: 'lattice'; readonly area: string; readonly name: string; readonly member: string; readonly ordinal: number }
   | { readonly kind: 'option'; readonly value: CanonValue | null }
   | { readonly kind: 'result'; readonly ok: boolean; readonly value: CanonValue }
   | { readonly kind: 'set'; readonly elements: readonly CanonValue[] }
   | { readonly kind: 'list'; readonly elements: readonly CanonValue[] }
   | { readonly kind: 'tuple'; readonly elements: readonly CanonValue[] }
-  | {
-      readonly kind: 'map';
-      readonly entries: readonly { readonly key: CanonValue; readonly value: CanonValue }[];
-    }
+  | { readonly kind: 'map'; readonly entries: readonly { readonly key: CanonValue; readonly value: CanonValue }[] }
   | {
       readonly kind: 'record';
       readonly typeName?: string;
@@ -43,12 +28,7 @@ export type CanonValue =
       readonly args: readonly CanonValue[];
     }
   | { readonly kind: 'handle'; readonly entityKind: string; readonly id: number }
-  | {
-      readonly kind: 'opaque_val';
-      readonly area: string;
-      readonly typeName: string;
-      readonly id: string;
-    }
+  | { readonly kind: 'opaque_val'; readonly area: string; readonly typeName: string; readonly id: string }
   | { readonly kind: 'opaque'; readonly typeLabel: string };
 
 export type StateReaderHooks = {
@@ -60,11 +40,7 @@ export type StateReaderHooks = {
   ) => CanonValue;
   readonly instancesOf: (typeName: string, areaName?: string) => readonly CanonValue[];
   readonly isLive: (handle: { readonly entityKind: string; readonly id: number }, areaName?: string) => boolean;
-  readonly callExternalFn?: (
-    areaName: string,
-    fnName: string,
-    args: readonly CanonValue[],
-  ) => CanonValue;
+  readonly callExternalFn?: (areaName: string, fnName: string, args: readonly CanonValue[]) => CanonValue;
 };
 
 export class EvalAbortError extends Error {
@@ -266,12 +242,10 @@ export function makeCanonSet(elements: readonly CanonValue[]): CanonValue {
   return { kind: 'set', elements: deduped };
 }
 
-export function makeCanonMap(
-  entries: readonly { readonly key: CanonValue; readonly value: CanonValue }[],
-): CanonValue {
+export function makeCanonMap(entries: readonly { readonly key: CanonValue; readonly value: CanonValue }[]): CanonValue {
   const deduped: { readonly key: CanonValue; readonly value: CanonValue }[] = [];
   for (const entry of entries) {
-    const existingIdx = deduped.findIndex((e) => canonValueEquals(e.key, entry.key));
+    const existingIdx = deduped.findIndex(e => canonValueEquals(e.key, entry.key));
     if (existingIdx >= 0) {
       deduped[existingIdx] = entry;
     } else {
@@ -312,15 +286,13 @@ export function formatCanonValue(v: CanonValue): string {
     case 'map':
       return v.entries.length === 0
         ? 'map_empty()'
-        : `map_of([${v.entries.map((e) => `${formatCanonValue(e.key)} -> ${formatCanonValue(e.value)}`).join(', ')}])`;
+        : `map_of([${v.entries.map(e => `${formatCanonValue(e.key)} -> ${formatCanonValue(e.value)}`).join(', ')}])`;
     case 'record': {
-      const inner = v.fields.map((f) => `${f.name}: ${formatCanonValue(f.value)}`).join(', ');
+      const inner = v.fields.map(f => `${f.name}: ${formatCanonValue(f.value)}`).join(', ');
       return v.typeName !== undefined ? `${v.typeName} { ${inner} }` : `{ ${inner} }`;
     }
     case 'union':
-      return v.args.length === 0
-        ? v.variant
-        : `${v.variant}(${v.args.map(formatCanonValue).join(', ')})`;
+      return v.args.length === 0 ? v.variant : `${v.variant}(${v.args.map(formatCanonValue).join(', ')})`;
     case 'handle':
       return `${v.entityKind}#${v.id}`;
     case 'opaque_val':

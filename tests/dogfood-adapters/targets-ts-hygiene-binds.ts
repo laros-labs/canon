@@ -21,10 +21,10 @@ function evalTsHygieneCase(c: string): boolean {
         ],
       });
       return (
-        !diags.some((d) => d.file === 'src/routing/three_lines.ts') &&
-        diags.some((d) => d.file === 'src/routing/four_lines.ts' && d.code === 'W514') &&
-        !diags.some((d) => d.file === 'tests/long.ts') &&
-        diags.some((d) => d.file === 'src/a/__tests__/big.test.ts' && d.code === 'W514')
+        !diags.some(d => d.file === 'src/routing/three_lines.ts') &&
+        diags.some(d => d.file === 'src/routing/four_lines.ts' && d.code === 'W514') &&
+        !diags.some(d => d.file === 'tests/long.ts') &&
+        diags.some(d => d.file === 'src/a/__tests__/big.test.ts' && d.code === 'W514')
       );
     }
 
@@ -52,9 +52,9 @@ function evalTsHygieneCase(c: string): boolean {
         delta1.newExports.includes('src/db/schema.ts::badFn') &&
         delta1.newExports.includes('src/surface.ts::LocalFn') &&
         delta1.newExports.includes('src/surface.ts::txt') &&
-        delta1.warnings.some((w) => w.includes('explicit "any"')) &&
-        delta1.warnings.some((w) => w.includes('empty catch')) &&
-        delta1.warnings.filter((w) => w.startsWith('src/surface.ts:')).every((w) => w.includes('@ts-nocheck'))
+        delta1.warnings.some(w => w.includes('explicit "any"')) &&
+        delta1.warnings.some(w => w.includes('empty catch')) &&
+        delta1.warnings.filter(w => w.startsWith('src/surface.ts:')).every(w => w.includes('@ts-nocheck'))
       );
     }
 
@@ -76,11 +76,9 @@ function evalTsHygieneCase(c: string): boolean {
           },
         ],
       });
-      const addedWarns = delta.warnings.filter((w) => w.startsWith('src/added_smell.ts:'));
+      const addedWarns = delta.warnings.filter(w => w.startsWith('src/added_smell.ts:'));
       return (
-        !delta.warnings.some((w) => w.startsWith('src/existing.ts:')) &&
-        addedWarns.length === 1 &&
-        addedWarns[0]!.includes('explicit "any"')
+        !delta.warnings.some(w => w.startsWith('src/existing.ts:')) && addedWarns.length === 1 && addedWarns[0]!.includes('explicit "any"')
       );
     }
 
@@ -91,36 +89,68 @@ function evalTsHygieneCase(c: string): boolean {
         const code = `export function fn_${i}(x: number): number { let acc = 0; if (x > 0) { ${extra} } return acc; }`;
         bigSkels.push(...extractFunctionSkeletons(`src/m${i % 20}.ts`, code, 15));
       }
-      const twinA = extractFunctionSkeletons('src/a.ts', 'export function cloneOne(xs: number[]): number { let s = 0; for (const x of xs) { if (x > 1) { s += x * 2; } } return s; }', 15)[0]!;
-      const twinB = extractFunctionSkeletons('src/b.ts', 'export function cloneTwo(ys: number[]): number { let t = 0; for (const y of ys) { if (y > 1) { t += y * 2; } } return t; }', 15)[0]!;
+      const twinA = extractFunctionSkeletons(
+        'src/a.ts',
+        'export function cloneOne(xs: number[]): number { let s = 0; for (const x of xs) { if (x > 1) { s += x * 2; } } return s; }',
+        15,
+      )[0]!;
+      const twinB = extractFunctionSkeletons(
+        'src/b.ts',
+        'export function cloneTwo(ys: number[]): number { let t = 0; for (const y of ys) { if (y > 1) { t += y * 2; } } return t; }',
+        15,
+      )[0]!;
       bigSkels.push(twinA, twinB);
       const t0 = performance.now();
       const pairs = findSimilarFunctionPairs(bigSkels, { minNodes: 15, minSimilarity: 1.0 });
       const ms = performance.now() - t0;
       const filtered = findSimilarFunctionPairs([twinA, twinB], { minNodes: 15, minSimilarity: 1.0, allowlist: ['cloneOne|cloneTwo'] });
-      const cfg = { ...DEFAULT_CANON_CONFIG, hygiene: { ...DEFAULT_CANON_CONFIG.hygiene, min_clone_nodes: 20, clone_allowlist: [] as string[] } };
+      const cfg = {
+        ...DEFAULT_CANON_CONFIG,
+        hygiene: { ...DEFAULT_CANON_CONFIG.hygiene, min_clone_nodes: 20, clone_allowlist: [] as string[] },
+      };
       const w515 = tsTargetPlugin.analyzeHygiene!({
         program: emptyProg,
         config: cfg,
         workspaceRoot: '/v',
         files: [
-          { path: 'src/a.ts', content: 'export function cloneOne(xs: number[]): number { let s = 0; for (const x of xs) { if (x > 1) { s += x * 2; } } return s; }' },
-          { path: 'src/b.ts', content: 'export function cloneTwo(ys: number[]): number { let t = 0; for (const y of ys) { if (y > 1) { t += y * 2; } } return t; }' },
+          {
+            path: 'src/a.ts',
+            content:
+              'export function cloneOne(xs: number[]): number { let s = 0; for (const x of xs) { if (x > 1) { s += x * 2; } } return s; }',
+          },
+          {
+            path: 'src/b.ts',
+            content:
+              'export function cloneTwo(ys: number[]): number { let t = 0; for (const y of ys) { if (y > 1) { t += y * 2; } } return t; }',
+          },
         ],
       });
       const diffDelta = tsTargetPlugin.analyzeCodeSurface!({
         program: emptyProg,
         config: cfg,
         baseRef: 'origin/main',
-        changedFiles: [{ path: 'src/new_feature.ts', baseContent: '', headContent: 'export function addedHelper(items: number[]): number { let sum = 0; for (const item of items) { if (item > 1) { sum += item * 2; } } return sum; }\n' }],
-        workspaceFiles: [{ path: 'src/existing.ts', content: 'export function existingHelper(vals: number[]): number { let total = 0; for (const val of vals) { if (val > 1) { total += val * 2; } } return total; }\n' }],
+        changedFiles: [
+          {
+            path: 'src/new_feature.ts',
+            baseContent: '',
+            headContent:
+              'export function addedHelper(items: number[]): number { let sum = 0; for (const item of items) { if (item > 1) { sum += item * 2; } } return sum; }\n',
+          },
+        ],
+        workspaceFiles: [
+          {
+            path: 'src/existing.ts',
+            content:
+              'export function existingHelper(vals: number[]): number { let total = 0; for (const val of vals) { if (val > 1) { total += val * 2; } } return total; }\n',
+          },
+        ],
       });
       return (
         ms < 1000 &&
-        pairs.some((p) => (p.a.name === 'cloneOne' && p.b.name === 'cloneTwo') || (p.a.name === 'cloneTwo' && p.b.name === 'cloneOne')) &&
+        pairs.some(p => (p.a.name === 'cloneOne' && p.b.name === 'cloneTwo') || (p.a.name === 'cloneTwo' && p.b.name === 'cloneOne')) &&
         filtered.length === 0 &&
-        w515.some((d) => d.code === 'W515') &&
-        diffDelta.warnings.some((w) => w.includes('AST-similar') && w.includes('addedHelper') && w.includes('existingHelper'))
+        w515.some(d => d.code === 'W515') &&
+        diffDelta.warnings.some(w => w.includes('AST-similar') && w.includes('addedHelper') && w.includes('existingHelper'))
       );
     }
 
@@ -130,7 +160,9 @@ function evalTsHygieneCase(c: string): boolean {
         content: `export function f${i}(items: number[]): number { let total = 0; for (const x of items) { if (x > 0) total += x * 2; } return total; }\n`,
       }));
       const cfg = { ...DEFAULT_CANON_CONFIG, hygiene: { ...DEFAULT_CANON_CONFIG.hygiene, min_clone_nodes: 20 } };
-      const w515 = tsTargetPlugin.analyzeHygiene!({ program: emptyProg, config: cfg, workspaceRoot: ROOT, files }).filter((d) => d.code === 'W515');
+      const w515 = tsTargetPlugin.analyzeHygiene!({ program: emptyProg, config: cfg, workspaceRoot: ROOT, files }).filter(
+        d => d.code === 'W515',
+      );
       const triadFiles = ['anchorFn', 'peerFn', 'thirdFn'].map((name, i) => ({
         path: `src/f_${i}.ts`,
         content: `export function ${name}(xs: number[]): number { let acc = 0; for (const x of xs) { if (x > 1) { acc += x * 2; } } return acc; }\n`,
@@ -138,12 +170,22 @@ function evalTsHygieneCase(c: string): boolean {
       for (const allowed of ['anchorFn|thirdFn', 'anchorFn|peerFn']) {
         const diags = tsTargetPlugin.analyzeHygiene!({
           program: emptyProg,
-          config: { ...DEFAULT_CANON_CONFIG, hygiene: { ...DEFAULT_CANON_CONFIG.hygiene, min_clone_nodes: 15, clone_allowlist: [allowed] } },
+          config: {
+            ...DEFAULT_CANON_CONFIG,
+            hygiene: { ...DEFAULT_CANON_CONFIG.hygiene, min_clone_nodes: 15, clone_allowlist: [allowed] },
+          },
           workspaceRoot: '/virtual',
           files: triadFiles,
         });
-        const msgs = diags.filter((d) => d.code === 'W515').map((d) => d.message).join('\n');
-        if (!msgs.includes('peerFn') || !msgs.includes('thirdFn') || msgs.includes(`"anchorFn" in "src/f_0.ts:1" matches "${allowed.split('|')[1]}"`)) {
+        const msgs = diags
+          .filter(d => d.code === 'W515')
+          .map(d => d.message)
+          .join('\n');
+        if (
+          !msgs.includes('peerFn') ||
+          !msgs.includes('thirdFn') ||
+          msgs.includes(`"anchorFn" in "src/f_0.ts:1" matches "${allowed.split('|')[1]}"`)
+        ) {
           return false;
         }
       }
@@ -151,18 +193,17 @@ function evalTsHygieneCase(c: string): boolean {
     }
 
     case 'python_w515_grouping_50_and_allowlist': {
-      const body = (name: string) => `def ${name}(xs):\n    acc = 0\n    for x in xs:\n        if x > 1:\n            acc += x * 2\n    return acc\n`;
+      const body = (name: string) =>
+        `def ${name}(xs):\n    acc = 0\n    for x in xs:\n        if x > 1:\n            acc += x * 2\n    return acc\n`;
       const files = Array.from({ length: 50 }, (_, i) => ({ path: `src/p_${i}.py`, content: body(`clone_py_${i}`) }));
       const triad = ['anchor_fn', 'peer_fn', 'third_fn'].map((name, i) => ({ path: `src/p_${i}.py`, content: body(name) }));
-      return withTempWorkspace('py-w515', { 'canon.toml': '[project]\ntarget = "python"\n[hygiene]\nmin_clone_nodes = 15\n' }, (pyDir) => {
-        const pyW515 = pythonTargetPlugin
-          .analyzeHygiene!({
-            program: emptyProg,
-            config: parseCanonConfig('[project]\ntarget = "python"\n[hygiene]\nmin_clone_nodes = 15\n'),
-            workspaceRoot: pyDir,
-            files,
-          })
-          .filter((d) => d.code === 'W515');
+      return withTempWorkspace('py-w515', { 'canon.toml': '[project]\ntarget = "python"\n[hygiene]\nmin_clone_nodes = 15\n' }, pyDir => {
+        const pyW515 = pythonTargetPlugin.analyzeHygiene!({
+          program: emptyProg,
+          config: parseCanonConfig('[project]\ntarget = "python"\n[hygiene]\nmin_clone_nodes = 15\n'),
+          workspaceRoot: pyDir,
+          files,
+        }).filter(d => d.code === 'W515');
         if (pyW515.length !== 1 || !pyW515[0]!.message.includes('50 occurrences')) return false;
         for (const allowed of ['anchor_fn|third_fn', 'anchor_fn|peer_fn']) {
           const pyDiags = pythonTargetPlugin.analyzeHygiene!({
@@ -171,8 +212,15 @@ function evalTsHygieneCase(c: string): boolean {
             workspaceRoot: pyDir,
             files: triad,
           });
-          const msgs = pyDiags.filter((d) => d.code === 'W515').map((d) => d.message).join('\n');
-          if (!msgs.includes('peer_fn') || !msgs.includes('third_fn') || msgs.includes(`"anchor_fn" in "src/p_0.py:1" matches "${allowed.split('|')[1]}"`)) {
+          const msgs = pyDiags
+            .filter(d => d.code === 'W515')
+            .map(d => d.message)
+            .join('\n');
+          if (
+            !msgs.includes('peer_fn') ||
+            !msgs.includes('third_fn') ||
+            msgs.includes(`"anchor_fn" in "src/p_0.py:1" matches "${allowed.split('|')[1]}"`)
+          ) {
             return false;
           }
         }

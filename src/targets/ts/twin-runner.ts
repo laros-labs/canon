@@ -1,8 +1,5 @@
 import * as fc from 'fast-check';
-import {
-  AdapterDiagnosticError,
-  HandleTable,
-} from '../../core/adapter.ts';
+import { AdapterDiagnosticError, HandleTable } from '../../core/adapter.ts';
 import {
   buildFullPoolTemplateState,
   executeVerifiedAdapterStep,
@@ -64,9 +61,7 @@ async function runQueryProbes(
   const qSamples = safeSample(oracle.arbQueryCall(tpl) as fc.Arbitrary<QueryCallLike>, 3, traceHint.length + 17);
   for (const rawQ of qSamples.slice(0, 2)) {
     const qL = resolveQueryCallForState(rawQ, model.stateL, area, program, oracle.canonEq);
-    const qR = model.statesAligned
-      ? qL
-      : resolveQueryCallForState(rawQ, model.stateR, area, program, oracle.canonEq);
+    const qR = model.statesAligned ? qL : resolveQueryCallForState(rawQ, model.stateR, area, program, oracle.canonEq);
     if (!oracle.canRunQuery(model.stateL, qL) || !oracle.canRunQuery(model.stateR, qR)) continue;
     let expL: unknown;
     let expR: unknown;
@@ -148,117 +143,109 @@ export async function runTwinAdapterTests(
     const worldArb = oracle.arbValidWorld() as fc.Arbitrary<OracleStateLike>;
     await fc.assert(
       fc.asyncProperty(
-        worldArb.chain((world) => {
+        worldArb.chain(world => {
           const tpl = buildFullPoolTemplateState(world, maxSteps);
           let callArb: fc.Arbitrary<ActionCallLike> | null = null;
           if (hasActions) {
             try {
               const rawCallArb = oracle.arbActionCall(tpl) as fc.Arbitrary<ActionCallLike>;
-              callArb = rawCallArb.filter((c) => allowEnv || !(oracle.ACTION_META[c.action]?.isEnv === true));
+              callArb = rawCallArb.filter(c => allowEnv || !(oracle.ACTION_META[c.action]?.isEnv === true));
             } catch {
               callArb = null;
             }
           }
-          const batchArb = callArb !== null
-            ? buildAdaptiveCandidateBatchArb(oracle, tpl, runnableActions, callArb)
-            : null;
-          const cmdArb: fc.Arbitrary<fc.AsyncCommand<TwinModel, TwinSystem, false>> = batchArb === null
-            ? fc.constant({
-                check: () => false,
-                run: async () => {},
-                toString: () => 'noop',
-              })
-            : batchArb.map((batch): fc.AsyncCommand<TwinModel, TwinSystem, false> => {
-                let chosenLabel = 'twinStep(...)';
-                return {
-                  check: (m) => {
-                    if (m.stepsExecuted >= maxSteps) return false;
-                    const callL = pickFirstEnabledCall(batch.calls, batch.offset, m.stateL, area, program, oracle);
-                    if (callL === null) return false;
-                    if (m.statesAligned) return true;
-                    const callR = resolveActionCallForState(callL, m.stateR, area, program, oracle.canonEq);
-                    return oracle.canonEq(callL, callR) && oracle.canRunAction(m.stateR, callR);
-                  },
-                  run: async (m, sys) => {
-                    try {
-                      const effCall = pickFirstEnabledCall(batch.calls, batch.offset, m.stateL, area, program, oracle);
-                      if (effCall === null) return;
-                      chosenLabel = `${effCall.action}(${oracle.serializeCanonJson(effCall.args)})`;
-                      m.stepsExecuted++;
-                      m.trace.push(oracle.serializeCanonJson(effCall));
-                    const traceHint = `Twin trace (${left.adapter.name} vs ${right.adapter.name}): ${m.trace.join(' -> ')}`;
-                    const stepL = await executeVerifiedAdapterStep({
-                      oracle,
-                      adapter: left.adapter,
-                      driver: sys.driverL,
-                      state: m.stateL,
-                      handles: sys.handlesL,
-                      call: effCall,
-                      checkProjection: true,
-                      traceHint,
-                    });
-                    const stepR = await executeVerifiedAdapterStep({
-                      oracle,
-                      adapter: right.adapter,
-                      driver: sys.driverR,
-                      state: m.stateR,
-                      handles: sys.handlesR,
-                      call: effCall,
-                      checkProjection: true,
-                      traceHint,
-                    });
-                    testsRun++;
-                    const sameWitnesses = oracle.canonEq(stepL.witnesses ?? {}, stepR.witnesses ?? {});
-                    if (m.statesAligned && sameWitnesses) {
-                      if (!oracle.canonEq(stepL.outcome, stepR.outcome)) {
-                        throw new AdapterDiagnosticError(
-                          'E506',
-                          `Twin adapters "${left.adapter.name}" and "${right.adapter.name}" diverged in outcome on "${effCall.action}": left=${oracle.serializeCanonJson(stepL.outcome)}, right=${oracle.serializeCanonJson(stepR.outcome)}.`,
-                          { hint: traceHint },
-                        );
-                      }
-                      if (typeof left.adapter.project === 'function' && typeof right.adapter.project === 'function') {
-                        const [projL, projR] = await Promise.all([
-                          left.adapter.project(sys.driverL, sys.handlesL.asQueryHandles()),
-                          right.adapter.project(sys.driverR, sys.handlesR.asQueryHandles()),
-                        ]);
-                        if (!oracle.canonEq(projL, projR)) {
-                          throw new AdapterDiagnosticError(
-                            'E506',
-                            `Twin adapters "${left.adapter.name}" and "${right.adapter.name}" diverged in projected state after "${effCall.action}": left=${oracle.serializeCanonJson(projL)}, right=${oracle.serializeCanonJson(projR)}.`,
-                            { hint: traceHint },
-                          );
+          const batchArb = callArb !== null ? buildAdaptiveCandidateBatchArb(oracle, tpl, runnableActions, callArb) : null;
+          const cmdArb: fc.Arbitrary<fc.AsyncCommand<TwinModel, TwinSystem, false>> =
+            batchArb === null
+              ? fc.constant({ check: () => false, run: async () => {}, toString: () => 'noop' })
+              : batchArb.map((batch): fc.AsyncCommand<TwinModel, TwinSystem, false> => {
+                  let chosenLabel = 'twinStep(...)';
+                  return {
+                    check: m => {
+                      if (m.stepsExecuted >= maxSteps) return false;
+                      const callL = pickFirstEnabledCall(batch.calls, batch.offset, m.stateL, area, program, oracle);
+                      if (callL === null) return false;
+                      if (m.statesAligned) return true;
+                      const callR = resolveActionCallForState(callL, m.stateR, area, program, oracle.canonEq);
+                      return oracle.canonEq(callL, callR) && oracle.canRunAction(m.stateR, callR);
+                    },
+                    run: async (m, sys) => {
+                      try {
+                        const effCall = pickFirstEnabledCall(batch.calls, batch.offset, m.stateL, area, program, oracle);
+                        if (effCall === null) return;
+                        chosenLabel = `${effCall.action}(${oracle.serializeCanonJson(effCall.args)})`;
+                        m.stepsExecuted++;
+                        m.trace.push(oracle.serializeCanonJson(effCall));
+                        const traceHint = `Twin trace (${left.adapter.name} vs ${right.adapter.name}): ${m.trace.join(' -> ')}`;
+                        const stepL = await executeVerifiedAdapterStep({
+                          oracle,
+                          adapter: left.adapter,
+                          driver: sys.driverL,
+                          state: m.stateL,
+                          handles: sys.handlesL,
+                          call: effCall,
+                          checkProjection: true,
+                          traceHint,
+                        });
+                        const stepR = await executeVerifiedAdapterStep({
+                          oracle,
+                          adapter: right.adapter,
+                          driver: sys.driverR,
+                          state: m.stateR,
+                          handles: sys.handlesR,
+                          call: effCall,
+                          checkProjection: true,
+                          traceHint,
+                        });
+                        testsRun++;
+                        const sameWitnesses = oracle.canonEq(stepL.witnesses ?? {}, stepR.witnesses ?? {});
+                        if (m.statesAligned && sameWitnesses) {
+                          if (!oracle.canonEq(stepL.outcome, stepR.outcome)) {
+                            throw new AdapterDiagnosticError(
+                              'E506',
+                              `Twin adapters "${left.adapter.name}" and "${right.adapter.name}" diverged in outcome on "${effCall.action}": left=${oracle.serializeCanonJson(stepL.outcome)}, right=${oracle.serializeCanonJson(stepR.outcome)}.`,
+                              { hint: traceHint },
+                            );
+                          }
+                          if (typeof left.adapter.project === 'function' && typeof right.adapter.project === 'function') {
+                            const [projL, projR] = await Promise.all([
+                              left.adapter.project(sys.driverL, sys.handlesL.asQueryHandles()),
+                              right.adapter.project(sys.driverR, sys.handlesR.asQueryHandles()),
+                            ]);
+                            if (!oracle.canonEq(projL, projR)) {
+                              throw new AdapterDiagnosticError(
+                                'E506',
+                                `Twin adapters "${left.adapter.name}" and "${right.adapter.name}" diverged in projected state after "${effCall.action}": left=${oracle.serializeCanonJson(projL)}, right=${oracle.serializeCanonJson(projR)}.`,
+                                { hint: traceHint },
+                              );
+                            }
+                          } else if (!oracle.canonEq(expectedStateProjection(stepL), expectedStateProjection(stepR))) {
+                            throw new AdapterDiagnosticError(
+                              'E506',
+                              `Twin adapters "${left.adapter.name}" and "${right.adapter.name}" diverged in post-state after "${effCall.action}".`,
+                              { hint: traceHint },
+                            );
+                          }
                         }
-                      } else if (!oracle.canonEq(expectedStateProjection(stepL), expectedStateProjection(stepR))) {
-                        throw new AdapterDiagnosticError(
-                          'E506',
-                          `Twin adapters "${left.adapter.name}" and "${right.adapter.name}" diverged in post-state after "${effCall.action}".`,
-                          { hint: traceHint },
-                        );
+                        m.stateL = stepL.nextState;
+                        m.stateR = stepR.nextState;
+                        m.statesAligned =
+                          oracle.canonEq(m.stateL.entities, m.stateR.entities) && oracle.canonEq(m.stateL.state, m.stateR.state);
+                        await runQueryProbes(ctx, left, right, m, sys, traceHint, () => {
+                          testsRun++;
+                        });
+                      } catch (innerErr) {
+                        const innerAd = extractAdapterError(innerErr);
+                        if (innerAd !== null) lastAdapterError = innerAd;
+                        throw innerErr;
                       }
-                    }
-                    m.stateL = stepL.nextState;
-                    m.stateR = stepR.nextState;
-                    m.statesAligned =
-                      oracle.canonEq(m.stateL.entities, m.stateR.entities) &&
-                      oracle.canonEq(m.stateL.state, m.stateR.state);
-                    await runQueryProbes(ctx, left, right, m, sys, traceHint, () => {
-                      testsRun++;
-                    });
-                  } catch (innerErr) {
-                    const innerAd = extractAdapterError(innerErr);
-                    if (innerAd !== null) lastAdapterError = innerAd;
-                    throw innerErr;
-                  }
-                },
-                  toString: () => chosenLabel,
-                };
-              });
+                    },
+                    toString: () => chosenLabel,
+                  };
+                });
           return fc.tuple(
             fc.constant(world),
-            hasActions && maxSteps > 0
-              ? fc.commands([cmdArb], { maxCommands: Math.max(maxSteps * 2, 24), size: 'max' })
-              : fc.constant([]),
+            hasActions && maxSteps > 0 ? fc.commands([cmdArb], { maxCommands: Math.max(maxSteps * 2, 24), size: 'max' }) : fc.constant([]),
           );
         }),
         async ([world, cmds]) => {

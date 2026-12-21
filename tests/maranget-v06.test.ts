@@ -1,17 +1,9 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  KEYWORD_LIST,
-  KEYWORDS,
-  checkProgram,
-  diffPrograms,
-  format,
-  lex,
-  parse,
-} from '../src/core/index.ts';
+import { KEYWORD_LIST, KEYWORDS, checkProgram, diffPrograms, format, lex, parse } from '../src/core/index.ts';
 
 function checkSingle(src: string, file = 'sample.canon') {
   const parsed = parse(src, file, { checkFileName: false });
-  if (parsed.ast === null || parsed.diagnostics.some((d) => d.severity === 'error')) {
+  if (parsed.ast === null || parsed.diagnostics.some(d => d.severity === 'error')) {
     return { parsed, diags: parsed.diagnostics };
   }
   const checked = checkProgram([{ file, ast: parsed.ast }]);
@@ -26,7 +18,7 @@ describe('Canon v0.6 Spine: Keywords & codec Header', () => {
     const v06 = lex('canon 0.8\narea a\nrule f() -> Bool because "Ok." = true\n', 'a.canon');
     expect(v06.tokens[0]?.kind).toBe('kw');
     const v06Query = lex('canon 0.8\narea a\nquery f() -> Bool because "Ok." = true\n', 'a.canon');
-    expect(v06Query.tokens.find((t) => t.text === 'query')?.kind).toBe('kw');
+    expect(v06Query.tokens.find(t => t.text === 'query')?.kind).toBe('kw');
   });
 
   test('codec with { ... } parses & formats idempotently in canon 0.8', () => {
@@ -85,7 +77,7 @@ grid route(ops: Set<Op9>, roles: Set<Role8>, kind: Kind10) -> Bool
     const t0 = performance.now();
     const totalRes = checkSingle(totalSrc);
     const elapsed = performance.now() - t0;
-    expect(totalRes.diags.some((d) => d.code === 'E303')).toBe(true);
+    expect(totalRes.diags.some(d => d.code === 'E303')).toBe(true);
     expect(elapsed).toBeLessThan(200);
 
     const disjointSrc = `${header}
@@ -98,8 +90,8 @@ grid route(ops: Set<Op9>, roles: Set<Role8>, kind: Kind10) -> Bool
 }
 `;
     const e302 = checkSingle(disjointSrc);
-    expect(e302.diags.some((d) => d.code === 'E302')).toBe(true);
-    expect(e302.diags.some((d) => d.code === 'E303')).toBe(true);
+    expect(e302.diags.some(d => d.code === 'E302')).toBe(true);
+    expect(e302.diags.some(d => d.code === 'E303')).toBe(true);
 
     const cleanSrc = `${header}
 grid route(ops: Set<Op9>, roles: Set<Role8>, kind: Kind10) -> Bool
@@ -122,7 +114,7 @@ rule dead_arm(ops: Set<Op9>) -> Bool
   }
 `;
     const deadRes = checkSingle(deadMatchSrc);
-    expect(deadRes.diags.some((d) => d.code === 'E304')).toBe(true);
+    expect(deadRes.diags.some(d => d.code === 'E304')).toBe(true);
   });
 
   test('canon 0.8 match expression handles Set<Op9> symbolically without E306', () => {
@@ -137,8 +129,8 @@ rule check_ops(s: Set<Op9>) -> Bool
   }
 `;
     const res = checkSingle(src);
-    expect(res.diags.some((d) => d.code === 'E303')).toBe(true);
-    expect(res.diags.some((d) => d.code === 'E306')).toBe(false);
+    expect(res.diags.some(d => d.code === 'E303')).toBe(true);
+    expect(res.diags.some(d => d.code === 'E306')).toBe(false);
 
     const prioSrc = `canon 0.8
 area mtest
@@ -172,7 +164,7 @@ grid route(ops: Set<Op9>, roles: Set<Role8>, kind: Kind10) -> Bool
     const baseProg = checkProgram([{ file: 'big.canon', ast: baseAst }]).program;
     const headProg = checkProgram([{ file: 'big.canon', ast: headAst }]).program;
     const diff = diffPrograms(baseProg, headProg);
-    const gridSym = diff.changed_symbols.find((s) => s.kind === 'grid' && s.name === 'route');
+    const gridSym = diff.changed_symbols.find(s => s.kind === 'grid' && s.name === 'route');
     expect(gridSym).toBeDefined();
     expect(gridSym?.grid_flips?.length).toBeGreaterThan(0);
     expect(gridSym?.grid_flips?.[0]?.old_outcome).toBe('false');

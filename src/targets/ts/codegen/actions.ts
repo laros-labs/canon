@@ -16,11 +16,7 @@ function actionRunnerName(name: string): string {
 }
 
 /** Emits `ActionCall`, `ActionOutcome`, `ACTION_META`, `StepResult`, and `StepOutcome`. */
-export function emitActionTypesAndStepResult(
-  lines: string[],
-  actions: readonly IrAction[],
-  baseCtx: CompileContext,
-): void {
+export function emitActionTypesAndStepResult(lines: string[], actions: readonly IrAction[], baseCtx: CompileContext): void {
   if (actions.length === 0) {
     lines.push('export type ActionCall = never;');
     lines.push('export type ActionOutcome = never;');
@@ -28,7 +24,7 @@ export function emitActionTypesAndStepResult(
   } else {
     lines.push('export type ActionCall =');
     for (const act of actions) {
-      const argFields = act.params.map((p) => `readonly ${p.name}: ${resolveTypeNameTS(p.type, baseCtx)}`).join('; ');
+      const argFields = act.params.map(p => `readonly ${p.name}: ${resolveTypeNameTS(p.type, baseCtx)}`).join('; ');
       lines.push(`  | { readonly action: ${JSON.stringify(act.name)}; readonly args: { ${argFields} } }`);
     }
     lines[lines.length - 1] += ';';
@@ -36,15 +32,12 @@ export function emitActionTypesAndStepResult(
     lines.push('export type ActionOutcome =');
     for (const act of actions) {
       const retTs = resolveTypeNameTS(act.returnType, baseCtx);
-      const resTs =
-        act.errorType.kind !== 'never'
-          ? `CanonResult<${retTs}, ${resolveTypeNameTS(act.errorType, baseCtx)}>`
-          : retTs;
+      const resTs = act.errorType.kind !== 'never' ? `CanonResult<${retTs}, ${resolveTypeNameTS(act.errorType, baseCtx)}>` : retTs;
       lines.push(`  | { readonly action: ${JSON.stringify(act.name)}; readonly result: ${resTs} }`);
     }
     lines[lines.length - 1] += ';';
     lines.push('');
-    const metaProps = actions.map((a) => `${JSON.stringify(a.name)}: { isEnv: ${a.isEnv} }`).join(', ');
+    const metaProps = actions.map(a => `${JSON.stringify(a.name)}: { isEnv: ${a.isEnv} }`).join(', ');
     lines.push(`export const ACTION_META: Readonly<Record<ActionCall['action'], { readonly isEnv: boolean }>> = { ${metaProps} };`);
   }
   lines.push('');
@@ -78,7 +71,9 @@ export function emitActionRuntimeFunctions(
     lines.push('  return false;');
     lines.push('}');
     lines.push('');
-    lines.push('export function stepAction(state: AreaOracleState, call: ActionCall, witnesses?: Readonly<Record<string, unknown>>): StepResult {');
+    lines.push(
+      'export function stepAction(state: AreaOracleState, call: ActionCall, witnesses?: Readonly<Record<string, unknown>>): StepResult {',
+    );
     lines.push('  void state; void call; void witnesses;');
     lines.push("  throw new Error('Area declares no actions');");
     lines.push('}');
@@ -93,7 +88,9 @@ export function emitActionRuntimeFunctions(
   lines.push('  }');
   lines.push('}');
   lines.push('');
-  lines.push('export function stepAction(state: AreaOracleState, call: ActionCall, witnesses?: Readonly<Record<string, unknown>>): StepResult {');
+  lines.push(
+    'export function stepAction(state: AreaOracleState, call: ActionCall, witnesses?: Readonly<Record<string, unknown>>): StepResult {',
+  );
   lines.push('  switch (call.action) {');
   for (const act of actions) {
     lines.push(`    case ${JSON.stringify(act.name)}: {`);
@@ -124,9 +121,15 @@ function collectActionEffectInfo(effects: readonly IrEffect[]): ActionEffectInfo
   const walk = (effs: readonly IrEffect[]): void => {
     for (const eff of effs) {
       switch (eff.kind) {
-        case 'assign_state': hasStateAssign = true; break;
-        case 'assign_entity': updated.add(eff.entityName); break;
-        case 'destroy': destroyed.add(eff.entityName); break;
+        case 'assign_state':
+          hasStateAssign = true;
+          break;
+        case 'assign_entity':
+          updated.add(eff.entityName);
+          break;
+        case 'destroy':
+          destroyed.add(eff.entityName);
+          break;
         case 'block':
         case 'for_each':
           walk(eff.effects);
@@ -176,7 +179,9 @@ function emitSingleActionRunner(
 ): void {
   const fnName = actionRunnerName(act.name);
   const argsType = `Extract<ActionCall, { action: ${JSON.stringify(act.name)} }>['args']`;
-  lines.push(`function ${fnName}(state: AreaOracleState, args: ${argsType}, checkOnly: boolean, witnesses?: Readonly<Record<string, unknown>>): ActionRunResult {`);
+  lines.push(
+    `function ${fnName}(state: AreaOracleState, args: ${argsType}, checkOnly: boolean, witnesses?: Readonly<Record<string, unknown>>): ActionRunResult {`,
+  );
 
   const aVars = new Map<string, string>();
   const aTypes = new Map<string, SemType>();
@@ -186,12 +191,20 @@ function emitSingleActionRunner(
   }
 
   const preCtx = cloneCompileCtx(baseCtx, { ctxVar: 'preCtx', vars: aVars, varTypes: aTypes });
-  const reqLines = act.requires.map((req) => `  if (!(${compileIrExpr(req, preCtx)})) return { enabled: false };`);
+  const reqLines = act.requires.map(req => `  if (!(${compileIrExpr(req, preCtx)})) return { enabled: false };`);
 
   const preLines: string[] = [];
   const stepCtxInit = cloneCompileCtx(baseCtx, { ctxVar: 'stepCtx', vars: new Map(aVars), varTypes: new Map(aTypes) });
   const { finalCtx, declaredBindings } = compilePreEffectsSequential(
-    preLines, act.preEffects, stepCtxInit, baseCtx, localEntities, act.name, act.errorType, false, false,
+    preLines,
+    act.preEffects,
+    stepCtxInit,
+    baseCtx,
+    localEntities,
+    act.name,
+    act.errorType,
+    false,
+    false,
   );
 
   const effectLines: string[] = [];
@@ -229,7 +242,9 @@ function emitSingleActionRunner(
   lines.push(...preLines);
 
   for (const entName of act.createdEntities) {
-    lines.push(`  if (state.entities.${entName}.size + (nextIdOffset[${JSON.stringify(entName)}] ?? 0) > state.bounds.${entName}) return { enabled: false };`);
+    lines.push(
+      `  if (state.entities.${entName}.size + (nextIdOffset[${JSON.stringify(entName)}] ?? 0) > state.bounds.${entName}) return { enabled: false };`,
+    );
   }
   lines.push('  if (checkOnly) return { enabled: true };');
 
@@ -240,22 +255,24 @@ function emitSingleActionRunner(
   }
   if (effInfo.updatedEntities.length > 0) lines.push('  const entityWriteKeys = new Set<string>();');
   if (hasEntityMutations) {
-    lines.push(`  const nextEntities = { ${localEntities.map((e) => `${e.name}: new Map(state.entities.${e.name})`).join(', ')} };`);
+    lines.push(`  const nextEntities = { ${localEntities.map(e => `${e.name}: new Map(state.entities.${e.name})`).join(', ')} };`);
   }
   if (hasCreates) {
     lines.push('  const nextIds = { ...state.nextEntityIds };');
     for (const e of localEntities) {
       if (hasIdentUsage(stepText, `pendingCreates_${e.name}`)) {
-        lines.push(`  for (const cr of pendingCreates_${e.name}) { nextEntities.${e.name}.set(cr.handle, cr.fields); nextIds.${e.name}++; }`);
+        lines.push(
+          `  for (const cr of pendingCreates_${e.name}) { nextEntities.${e.name}.set(cr.handle, cr.fields); nextIds.${e.name}++; }`,
+        );
       }
     }
   }
   for (const e of effInfo.updatedEntities) {
-    const entTs = localEntities.find((le) => le.name === e)?.tsName ?? sanitizeIdent(e);
+    const entTs = localEntities.find(le => le.name === e)?.tsName ?? sanitizeIdent(e);
     lines.push(`  const entityUpdates_${e}: { readonly handle: ${entTs}; readonly patch: Partial<${entTs}_Fields> }[] = [];`);
   }
   for (const e of effInfo.destroyedEntities) {
-    const entTs = localEntities.find((le) => le.name === e)?.tsName ?? sanitizeIdent(e);
+    const entTs = localEntities.find(le => le.name === e)?.tsName ?? sanitizeIdent(e);
     lines.push(`  const destroys_${e}: ${entTs}[] = [];`);
   }
 
@@ -272,7 +289,9 @@ function emitSingleActionRunner(
   }
   lines.push('  const nextState: AreaOracleState = {');
   lines.push(`    atoms: state.atoms, atomFields: state.atomFields, entities: ${hasEntityMutations ? 'nextEntities' : 'state.entities'},`);
-  lines.push(`    state: ${effInfo.hasStateAssign ? 'nextStateFields' : 'state.state'}, bounds: state.bounds, nextEntityIds: ${hasCreates ? 'nextIds' : 'state.nextEntityIds'},`);
+  lines.push(
+    `    state: ${effInfo.hasStateAssign ? 'nextStateFields' : 'state.state'}, bounds: state.bounds, nextEntityIds: ${hasCreates ? 'nextIds' : 'state.nextEntityIds'},`,
+  );
   if (baseCtx.area.transitiveReadsAreas.size > 0) lines.push('    imported: state.imported,');
   lines.push('  };');
 
@@ -286,10 +305,14 @@ function emitSingleActionRunner(
     if (retRf !== null) lines.push(`  ${retRf}`);
     if (retDangling !== null) lines.push(`  ${retDangling}`);
     const finalRet = act.errorType.kind !== 'never' ? 'ok(_retVal)' : '_retVal';
-    lines.push(`  return { enabled: true, step: { nextState, outcome: { action: ${JSON.stringify(act.name)}, result: ${finalRet} }, ${cqExpr} } };`);
+    lines.push(
+      `  return { enabled: true, step: { nextState, outcome: { action: ${JSON.stringify(act.name)}, result: ${finalRet} }, ${cqExpr} } };`,
+    );
   } else {
     const finalRet = act.errorType.kind !== 'never' ? `ok(${rawRet})` : rawRet;
-    lines.push(`  return { enabled: true, step: { nextState, outcome: { action: ${JSON.stringify(act.name)}, result: ${finalRet} }, ${cqExpr} } };`);
+    lines.push(
+      `  return { enabled: true, step: { nextState, outcome: { action: ${JSON.stringify(act.name)}, result: ${finalRet} }, ${cqExpr} } };`,
+    );
   }
   lines.push('}');
   lines.push('');

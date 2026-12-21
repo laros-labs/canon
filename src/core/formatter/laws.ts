@@ -1,20 +1,7 @@
-import type {
-  ExampleDecl,
-  ExampleRunStmt,
-  GivenStmt,
-  LawDecl,
-  QuantItem,
-  StepBind,
-  SweepDecl,
-} from '../ast.ts';
+import type { ExampleDecl, ExampleRunStmt, GivenStmt, LawDecl, QuantItem, StepBind, SweepDecl } from '../ast.ts';
 import { formatCreateExpr } from './actions.ts';
 import { formatBecauseHeader, formatBecauseText } from './because.ts';
-import {
-  CommentCursor,
-  appendComments,
-  escapeString,
-  suffixTrailing,
-} from './comments.ts';
+import { CommentCursor, appendComments, escapeString, suffixTrailing } from './comments.ts';
 import { formatExpr, formatFieldInitsInline, formatTypeExpr } from './expr.ts';
 import { formatQualifiedName, formatTypeRef } from './patterns.ts';
 
@@ -25,7 +12,7 @@ function formatQuantItem(q: QuantItem, indent = '', cc?: CommentCursor): string 
       s += ` ${q.action.name}`;
     }
     if (q.stepParams !== undefined) {
-      const pList = q.stepParams.map((sp) =>
+      const pList = q.stepParams.map(sp =>
         sp.type !== undefined ? `${sp.name.name}: ${formatTypeExpr(sp.type, indent, cc)}` : sp.name.name,
       );
       s += `(${pList.join(', ')})`;
@@ -35,7 +22,7 @@ function formatQuantItem(q: QuantItem, indent = '', cc?: CommentCursor): string 
     }
     return s;
   }
-  const names = q.names.map((n) => n.name).join(', ');
+  const names = q.names.map(n => n.name).join(', ');
   if (q.domain.kind === 'state') return `${names}: state`;
   if (q.domain.kind === 'permutation') {
     return `${names}: permutation(${formatExpr(q.domain.expr, indent, cc)})`;
@@ -47,13 +34,9 @@ export function formatLawDecl(d: LawDecl, cc: CommentCursor): string {
   const mods: string[] = [d.mode];
   if (d.inductive) mods.push('inductive');
   if (d.steps !== undefined) {
-    mods.push(
-      d.steps.max !== undefined
-        ? `steps ${d.steps.min.raw}..${d.steps.max.raw}`
-        : `steps ${d.steps.min.raw}`,
-    );
+    mods.push(d.steps.max !== undefined ? `steps ${d.steps.min.raw}..${d.steps.max.raw}` : `steps ${d.steps.min.raw}`);
   }
-  const targetList = d.targets.map((t) => (t.kind === 'tag' ? `@${t.name.name}` : t.name.name));
+  const targetList = d.targets.map(t => (t.kind === 'tag' ? `@${t.name.name}` : t.name.name));
   const onPart = targetList.length > 0 ? ` on ${targetList.join(', ')}` : '';
   const lines: string[] = [
     ...formatBecauseHeader(
@@ -69,22 +52,12 @@ export function formatLawDecl(d: LawDecl, cc: CommentCursor): string {
   if (d.quantifiers.length > 0) {
     appendComments(lines, cc.takeLeading(d.quantifiers[0]!.span.start.offset), '  ');
     const w = d.where !== undefined ? ` where ${formatExpr(d.where, '  ', cc)}` : '';
-    lines.push(`  for any ${d.quantifiers.map((q) => formatQuantItem(q, '  ', cc)).join(', ')}${w}:`);
+    lines.push(`  for any ${d.quantifiers.map(q => formatQuantItem(q, '  ', cc)).join(', ')}${w}:`);
     appendComments(lines, cc.takeLeading(d.body.span.start.offset), '    ');
-    lines.push(
-      suffixTrailing(
-        `    ${formatExpr(d.body, '    ', cc)}`,
-        cc.takeSameLineTrailing(d.body.span.end.line),
-      ),
-    );
+    lines.push(suffixTrailing(`    ${formatExpr(d.body, '    ', cc)}`, cc.takeSameLineTrailing(d.body.span.end.line)));
   } else {
     appendComments(lines, cc.takeLeading(d.body.span.start.offset), '  ');
-    lines.push(
-      suffixTrailing(
-        `  ${formatExpr(d.body, '  ', cc)}`,
-        cc.takeSameLineTrailing(d.body.span.end.line),
-      ),
-    );
+    lines.push(suffixTrailing(`  ${formatExpr(d.body, '  ', cc)}`, cc.takeSameLineTrailing(d.body.span.end.line)));
   }
   appendComments(lines, cc.takeLeading(d.span.end.offset), '  ');
   lines.push('}');
@@ -102,7 +75,7 @@ export function formatSweepDecl(d: SweepDecl, cc: CommentCursor): string {
       d.decisionsEnd,
     ),
     '{',
-    `  seeds [${d.seeds.map((s) => escapeString(s.value)).join(', ')}]`,
+    `  seeds [${d.seeds.map(s => escapeString(s.value)).join(', ')}]`,
     `  axes [${d.axes.map(formatQualifiedName).join(', ')}]`,
   ];
   for (const sk of d.skips) {
@@ -115,7 +88,7 @@ export function formatSweepDecl(d: SweepDecl, cc: CommentCursor): string {
     );
   }
   if (d.mustStay.length > 0) {
-    lines.push(`  must_stay [${d.mustStay.map((s) => escapeString(s.value)).join(', ')}]`);
+    lines.push(`  must_stay [${d.mustStay.map(s => escapeString(s.value)).join(', ')}]`);
   }
   appendComments(lines, cc.takeLeading(d.expectExpr.span.start.offset), '  ');
   const [p1, p2, p3] = d.expectParams;
@@ -132,18 +105,10 @@ export function formatSweepDecl(d: SweepDecl, cc: CommentCursor): string {
 
 function formatGivenStmt(g: GivenStmt, cc: CommentCursor): string {
   if (g.kind === 'typed') {
-    const f =
-      g.fields !== undefined
-        ? g.fields.length === 0
-          ? ' {}'
-          : ` { ${formatFieldInitsInline(g.fields, '  ', cc)} }`
-        : '';
+    const f = g.fields !== undefined ? (g.fields.length === 0 ? ' {}' : ` { ${formatFieldInitsInline(g.fields, '  ', cc)} }`) : '';
     return `  given ${g.name.name}: ${formatTypeRef(g.typeRef)}${f}`;
   }
-  const v =
-    g.value.kind === 'CreateExpr'
-      ? formatCreateExpr(g.value, '  ', cc)
-      : formatExpr(g.value, '  ', cc);
+  const v = g.value.kind === 'CreateExpr' ? formatCreateExpr(g.value, '  ', cc) : formatExpr(g.value, '  ', cc);
   return `  given ${g.name.name} = ${v}`;
 }
 
@@ -160,7 +125,7 @@ function formatExampleRunStmt(s: ExampleRunStmt, cc: CommentCursor): string {
     }
     case 'step': {
       const b = s.bind !== undefined ? `${formatStepBind(s.bind)} = ` : '';
-      return `  step ${b}${s.action.name}(${s.args.map((a) => formatExpr(a, '  ', cc)).join(', ')})`;
+      return `  step ${b}${s.action.name}(${s.args.map(a => formatExpr(a, '  ', cc)).join(', ')})`;
     }
     case 'expect':
       return `  expect ${formatExpr(s.expr, '  ', cc)}`;
@@ -169,14 +134,7 @@ function formatExampleRunStmt(s: ExampleRunStmt, cc: CommentCursor): string {
 
 export function formatExampleDecl(d: ExampleDecl, cc: CommentCursor): string {
   const lines: string[] = [
-    ...formatBecauseHeader(
-      `example ${escapeString(d.name.value)}`,
-      d.name.span.end.line,
-      d.because,
-      cc,
-      d.decisions,
-      d.decisionsEnd,
-    ),
+    ...formatBecauseHeader(`example ${escapeString(d.name.value)}`, d.name.span.end.line, d.because, cc, d.decisions, d.decisionsEnd),
     '{',
   ];
   for (const g of d.givens) {

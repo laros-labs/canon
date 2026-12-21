@@ -28,7 +28,11 @@ export function buildTargetLockEntries(
   projectGenDir?: string,
 ): Record<string, Record<string, string>> {
   const genDir =
-    projectGenDir !== undefined ? toPosixPath(projectGenDir.trim()).replace(/^(?:\.\/)+/, '').replace(/\/+$/, '') : '';
+    projectGenDir !== undefined
+      ? toPosixPath(projectGenDir.trim())
+          .replace(/^(?:\.\/)+/, '')
+          .replace(/\/+$/, '')
+      : '';
   const out: Record<string, Record<string, string>> = Object.create(null) as Record<string, Record<string, string>>;
   for (const targetOut of outputs) {
     const targetFiles: Record<string, string> = Object.create(null) as Record<string, string>;
@@ -105,14 +109,14 @@ export function verifyCodegenOutputs(
   }
   if (workspaceRoot !== undefined) {
     const expectedLock = buildTargetLockEntries(outputs, resolveFileOutPath, workspaceRoot, projectGenDir);
-    const emittedTargetIds = outputs.map((o) => o.targetId);
+    const emittedTargetIds = outputs.map(o => o.targetId);
     if (Object.keys(expectedLock).length > 0) {
       diffs.push(...checkGeneratedLockFile(workspaceRoot, expectedLock, partial));
     } else if (!partial) {
       const lockPath = join(workspaceRoot, GENERATED_LOCK_REL_PATH);
       if (existsSync(lockPath)) {
         const parsed = parseGeneratedLock(readFileSync(lockPath, 'utf8'));
-        if (parsed === null || emittedTargetIds.some((id) => parsed.targets[id] !== undefined)) {
+        if (parsed === null || emittedTargetIds.some(id => parsed.targets[id] !== undefined)) {
           diffs.push(`stale: ${lockPath}`);
         }
       }
@@ -140,11 +144,10 @@ export function writeCodegenOutputs(
   }
   if (workspaceRoot !== undefined) {
     const expectedLock = buildTargetLockEntries(outputs, resolveFileOutPath, workspaceRoot, projectGenDir);
-    const emittedTargetIds = outputs.map((o) => o.targetId);
+    const emittedTargetIds = outputs.map(o => o.targetId);
     const lockPath = join(workspaceRoot, GENERATED_LOCK_REL_PATH);
     const existing = !partial && existsSync(lockPath) ? parseGeneratedLock(readFileSync(lockPath, 'utf8')) : null;
-    const hasPrune =
-      existing !== null && emittedTargetIds.some((id) => expectedLock[id] === undefined && existing.targets[id] !== undefined);
+    const hasPrune = existing !== null && emittedTargetIds.some(id => expectedLock[id] === undefined && existing.targets[id] !== undefined);
     if (Object.keys(expectedLock).length > 0 || hasPrune) {
       written.push(writeGeneratedLockFile(workspaceRoot, expectedLock, partial, partial ? [] : emittedTargetIds));
     }

@@ -1,18 +1,8 @@
 import type { Expr } from '../ast.ts';
 import type { Span } from '../diagnostics.ts';
 import { resolveNamedTypeRef } from '../env.ts';
-import {
-  formatSemType,
-  lub,
-  unwrapType,
-  type SemType,
-} from '../types.ts';
-import {
-  diag,
-  qnameText,
-  type CheckContext,
-  type SynthOps,
-} from './context.ts';
+import { formatSemType, lub, unwrapType, type SemType } from '../types.ts';
+import { diag, qnameText, type CheckContext, type SynthOps } from './context.ts';
 import { checkV06Builtin } from './builtins-v06.ts';
 import { requireBuiltinArity } from './helpers.ts';
 
@@ -55,12 +45,7 @@ export function checkStdBuiltin(
       if (!requireArity(1)) return { kind: 'bool' };
       const t = unwrapType(ops.synthExpr(args[0]!, ctx));
       if (t.kind !== 'error' && t.kind !== 'result' && t.kind !== 'any_result') {
-        diag(
-          ctx,
-          'E205',
-          args[0]!.span,
-          `"${name}" expects a Result value, got ${formatSemType(t)}.`,
-        );
+        diag(ctx, 'E205', args[0]!.span, `"${name}" expects a Result value, got ${formatSemType(t)}.`);
       }
       return { kind: 'bool' };
     }
@@ -97,12 +82,7 @@ export function checkStdBuiltin(
       const t2 = ops.synthExpr(args[1]!, ctx, unwrapType(t1).kind === 'lattice' ? t1 : undefined);
       const joined = lub(t1, t2);
       if (joined === null) {
-        diag(
-          ctx,
-          'E205',
-          span,
-          `Incompatible operands to "${name}": ${formatSemType(t1)} and ${formatSemType(t2)}.`,
-        );
+        diag(ctx, 'E205', span, `Incompatible operands to "${name}": ${formatSemType(t1)} and ${formatSemType(t2)}.`);
         return { kind: 'error' };
       }
       const ju = unwrapType(joined);
@@ -123,12 +103,7 @@ export function checkStdBuiltin(
         ju.kind !== 'duration' &&
         ju.kind !== 'lattice'
       ) {
-        diag(
-          ctx,
-          'E205',
-          span,
-          `"${name}" requires Int, Timestamp, Duration, or linear lattice values, got ${formatSemType(joined)}.`,
-        );
+        diag(ctx, 'E205', span, `"${name}" requires Int, Timestamp, Duration, or linear lattice values, got ${formatSemType(joined)}.`);
         return { kind: 'error' };
       }
       return ju.kind === 'refined' ? { kind: 'int' } : joined;
@@ -141,21 +116,13 @@ export function checkStdBuiltin(
       if (colT.kind === 'set' || colT.kind === 'list') {
         elemHint = colT.elem;
       } else if (colT.kind !== 'error') {
-        diag(
-          ctx,
-          'E205',
-          args[0]!.span,
-          `"${name}" first argument must be Set or List, got ${formatSemType(colT)}.`,
-        );
+        diag(ctx, 'E205', args[0]!.span, `"${name}" first argument must be Set or List, got ${formatSemType(colT)}.`);
       }
       const defT =
         elemHint !== undefined && elemHint.kind !== 'never' && elemHint.kind !== 'error'
           ? ops.checkExpr(args[1]!, elemHint, ctx)
           : ops.synthExpr(args[1]!, ctx);
-      const targetT =
-        elemHint !== undefined && elemHint.kind !== 'never'
-          ? lub(elemHint, defT) ?? { kind: 'error' as const }
-          : defT;
+      const targetT = elemHint !== undefined && elemHint.kind !== 'never' ? (lub(elemHint, defT) ?? { kind: 'error' as const }) : defT;
       const tu = unwrapType(targetT);
       if (tu.kind === 'lattice' && tu.isPartial) {
         diag(
@@ -191,30 +158,15 @@ export function checkStdBuiltin(
       if (!requireArity(1)) return retT;
       const t = unwrapType(ops.synthExpr(args[0]!, ctx));
       if (t.kind !== 'error' && t.kind !== 'set' && t.kind !== 'map') {
-        diag(
-          ctx,
-          'E205',
-          args[0]!.span,
-          `"${name}" expects Set or Map, got ${formatSemType(t)}.`,
-        );
+        diag(ctx, 'E205', args[0]!.span, `"${name}" expects Set or Map, got ${formatSemType(t)}.`);
       }
       return retT;
     }
     case 'len': {
       if (!requireArity(1)) return { kind: 'int' };
       const t = unwrapType(ops.synthExpr(args[0]!, ctx));
-      if (
-        t.kind !== 'error' &&
-        t.kind !== 'string' &&
-        !(t.kind === 'refined' && t.base === 'string') &&
-        t.kind !== 'list'
-      ) {
-        diag(
-          ctx,
-          'E205',
-          args[0]!.span,
-          `"len" expects String or List, got ${formatSemType(t)}.`,
-        );
+      if (t.kind !== 'error' && t.kind !== 'string' && !(t.kind === 'refined' && t.base === 'string') && t.kind !== 'list') {
+        diag(ctx, 'E205', args[0]!.span, `"len" expects String or List, got ${formatSemType(t)}.`);
       }
       return { kind: 'int' };
     }
@@ -227,27 +179,15 @@ export function checkStdBuiltin(
     case 'concat': {
       if (!requireArity(2)) return { kind: 'error' };
       const l1 = unwrapType(ops.synthExpr(args[0]!, ctx));
-      const l2 = unwrapType(
-        ops.synthExpr(args[1]!, ctx, l1.kind === 'list' && l1.elem.kind !== 'never' ? l1 : undefined),
-      );
+      const l2 = unwrapType(ops.synthExpr(args[1]!, ctx, l1.kind === 'list' && l1.elem.kind !== 'never' ? l1 : undefined));
       if (l1.kind === 'error' || l2.kind === 'error') return { kind: 'error' };
       if (l1.kind !== 'list' || l2.kind !== 'list') {
-        diag(
-          ctx,
-          'E205',
-          span,
-          `"concat" expects two Lists, got ${formatSemType(l1)} and ${formatSemType(l2)}.`,
-        );
+        diag(ctx, 'E205', span, `"concat" expects two Lists, got ${formatSemType(l1)} and ${formatSemType(l2)}.`);
         return { kind: 'error' };
       }
       const elemJ = lub(l1.elem, l2.elem);
       if (elemJ === null) {
-        diag(
-          ctx,
-          'E205',
-          span,
-          `Incompatible List types in "concat": ${formatSemType(l1)} and ${formatSemType(l2)}.`,
-        );
+        diag(ctx, 'E205', span, `Incompatible List types in "concat": ${formatSemType(l1)} and ${formatSemType(l2)}.`);
         return { kind: 'error' };
       }
       return { kind: 'list', elem: elemJ };
@@ -278,9 +218,7 @@ export function checkStdBuiltin(
       }
       const keyT = mT.key.kind === 'never' ? ops.synthExpr(args[1]!, ctx) : (ops.checkExpr(args[1]!, mT.key, ctx), mT.key);
       const valT = mT.value.kind === 'never' ? ops.synthExpr(args[2]!, ctx) : (ops.checkExpr(args[2]!, mT.value, ctx), mT.value);
-      return mT.key.kind === 'never' || mT.value.kind === 'never'
-        ? { kind: 'map', key: keyT, value: valT }
-        : mT;
+      return mT.key.kind === 'never' || mT.value.kind === 'never' ? { kind: 'map', key: keyT, value: valT } : mT;
     }
     case 'remove': {
       if (!requireArity(2)) return { kind: 'error' };
@@ -309,12 +247,7 @@ export function checkStdBuiltin(
       const optT = unwrapType(ops.synthExpr(args[0]!, ctx));
       if (optT.kind !== 'option') {
         if (optT.kind !== 'error') {
-          diag(
-            ctx,
-            'E205',
-            args[0]!.span,
-            `"unwrap_or" expects Option<T>, got ${formatSemType(optT)}.`,
-          );
+          diag(ctx, 'E205', args[0]!.span, `"unwrap_or" expects Option<T>, got ${formatSemType(optT)}.`);
         }
         ops.synthExpr(args[1]!, ctx);
         return { kind: 'error' };
@@ -325,21 +258,14 @@ export function checkStdBuiltin(
       const fbT = ops.synthExpr(args[1]!, ctx, optT.elem);
       const joined = lub(optT.elem, fbT);
       if (joined === null) {
-        diag(
-          ctx,
-          'E205',
-          span,
-          `Fallback type ${formatSemType(fbT)} is incompatible with ${formatSemType(optT)}.`,
-        );
+        diag(ctx, 'E205', span, `Fallback type ${formatSemType(fbT)} is incompatible with ${formatSemType(optT)}.`);
         return { kind: 'error' };
       }
       return joined;
     }
     case 'map_empty': {
       if (!requireArity(0)) return { kind: 'error' };
-      return hintUnwrapped?.kind === 'map'
-        ? expectedHint!
-        : { kind: 'map', key: { kind: 'never' }, value: { kind: 'never' } };
+      return hintUnwrapped?.kind === 'map' ? expectedHint! : { kind: 'map', key: { kind: 'never' }, value: { kind: 'never' } };
     }
     default:
       return undefined;

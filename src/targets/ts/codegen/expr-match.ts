@@ -45,7 +45,7 @@ export function extractSwitchableMatch(arms: readonly IrMatchArm[]): SwitchableM
       continue;
     }
     const labels = collectSimpleSwitchLabels(u);
-    if (labels === null || labels.some((lb) => seen.has(lb))) return null;
+    if (labels === null || labels.some(lb => seen.has(lb))) return null;
     for (const lb of labels) seen.add(lb);
     cases.push({ labels, expr: arm.expr });
   }
@@ -63,13 +63,13 @@ function patBindsVar(p: IrPat, targetVn: string): boolean {
     case 'err':
       return patBindsVar(u.inner, targetVn);
     case 'tuple':
-      return u.elements.some((el) => patBindsVar(el, targetVn));
+      return u.elements.some(el => patBindsVar(el, targetVn));
     case 'record':
-      return u.fieldPats.some((fp) => patBindsVar(fp.pattern, targetVn));
+      return u.fieldPats.some(fp => patBindsVar(fp.pattern, targetVn));
     case 'variant':
-      return u.args.some((a) => patBindsVar(a, targetVn));
+      return u.args.some(a => patBindsVar(a, targetVn));
     case 'any_of':
-      return u.items.some((it) => patBindsVar(it, targetVn));
+      return u.items.some(it => patBindsVar(it, targetVn));
     default:
       return false;
   }
@@ -87,12 +87,10 @@ export function compileMatchStatements(
   const sw = extractSwitchableMatch(expr.arms);
   const canReuseIdent = expr.scrutinee.kind === 'local' || expr.scrutinee.kind === 'self';
   const scrCandidate = canReuseIdent ? compileExpr(expr.scrutinee, ctx, PREC_ATOM) : '';
-  const simpleLocal = canReuseIdent && (sw !== null || !expr.arms.some((a) => patBindsVar(a.pattern, scrCandidate)));
+  const simpleLocal = canReuseIdent && (sw !== null || !expr.arms.some(a => patBindsVar(a.pattern, scrCandidate)));
   const scrVar = simpleLocal ? scrCandidate : nextTmp(ctx, '_m');
   const isUnionScr = unwrapType(expr.scrutinee.type).kind === 'union';
-  const scrCode = simpleLocal
-    ? scrVar
-    : compileExpr(expr.scrutinee, ctx, sw === null && isUnionScr ? PREC_POSTFIX : PREC_LOWEST);
+  const scrCode = simpleLocal ? scrVar : compileExpr(expr.scrutinee, ctx, sw === null && isUnionScr ? PREC_POSTFIX : PREC_LOWEST);
   if (sw !== null) {
     const scrKind = unwrapType(expr.scrutinee.type).kind;
     const needsWiden = !topLevel || !simpleLocal || scrKind === 'subset';
@@ -102,16 +100,13 @@ export function compileMatchStatements(
         : needsWiden && scrKind === 'bool'
           ? 'boolean'
           : null;
-    const swExpr =
-      widenType !== null
-        ? (simpleLocal ? `${scrCode} as ${widenType}` : `(${scrCode}) as ${widenType}`)
-        : scrCode;
+    const swExpr = widenType !== null ? (simpleLocal ? `${scrCode} as ${widenType}` : `(${scrCode}) as ${widenType}`) : scrCode;
     const out: string[] = [`${pad}switch (${swExpr}) {`];
     for (const c of sw.cases) {
       const body = onArmExpr(c.expr, ctx, `${pad}    `);
       const trimmed = body.trimStart();
       if (!body.includes('\n') && !trimmed.startsWith('const ') && !trimmed.startsWith('{')) {
-        const labels = c.labels.map((lb) => `case ${lb}:`).join(' ');
+        const labels = c.labels.map(lb => `case ${lb}:`).join(' ');
         out.push(`${pad}  ${labels} ${body.trim()}`);
       } else {
         for (let i = 0; i < c.labels.length; i++) {
@@ -152,11 +147,9 @@ export function compileMatchStatements(
     const inlinePassthrough = matched.cond === 'true' && pendingLets.length === 0;
     const armPad = inlinePassthrough ? pad : `${pad}  `;
     const rhsStmt = onArmExpr(arm.expr, subCtx, armPad);
-    const lets = pendingLets
-      .filter((l) => hasIdentUsage(rhsStmt, l.vn))
-      .map((l) => `const ${l.vn} = ${l.expr};`);
+    const lets = pendingLets.filter(l => hasIdentUsage(rhsStmt, l.vn)).map(l => `const ${l.vn} = ${l.expr};`);
     if (rhsStmt.includes('\n')) {
-      const letLines = lets.map((l) => `${armPad}${l}`);
+      const letLines = lets.map(l => `${armPad}${l}`);
       if (matched.cond === 'true') {
         if (lets.length > 0) branchLines.push(`${pad}{`, ...letLines, rhsStmt, `${pad}}`);
         else branchLines.push(rhsStmt);

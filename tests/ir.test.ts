@@ -21,7 +21,7 @@ function checkSource(src: string, file = 'sample.canon') {
   expect(parsed.diagnostics).toEqual([]);
   expect(parsed.ast).not.toBeNull();
   const checked = checkProgram([{ file, ast: parsed.ast! }]);
-  const errors = checked.diagnostics.filter((d) => d.severity === 'error');
+  const errors = checked.diagnostics.filter(d => d.severity === 'error');
   expect(errors).toEqual([]);
   return checked.program;
 }
@@ -63,32 +63,26 @@ describe('Core IR canonical helpers', () => {
     expect(hasRefinement({ kind: 'list', elem: { kind: 'int' }, lenBounds: { min: 1, max: 5 } })).toBe(true);
     expect(hasRefinement({ kind: 'list', elem: { kind: 'int' } })).toBe(false);
     expect(hasRefinement({ kind: 'option', elem: { kind: 'refined', base: 'string', min: 1, max: 8 } })).toBe(true);
-    expect(
-      hasRefinement({
-        kind: 'record',
-        fields: new Map([['x', { kind: 'refined', base: 'int', min: 1, max: 3 }]]),
-      }),
-    ).toBe(true);
+    expect(hasRefinement({ kind: 'record', fields: new Map([['x', { kind: 'refined', base: 'int', min: 1, max: 3 }]]) })).toBe(true);
   });
 
   test('extractLinearIntBounds and isDirectLinearIntBoundsPredicate handle linear and non-linear predicates', () => {
-    const program = checkSource(`canon 0.8
+    const program = checkSource(
+      `canon 0.8
 area bounds_test
 type Pos = Int where self >= 1 and self <= 100
 type EvenPos = Int where (self > 0 and self < 20) and (self mod 2 == 0)
 type HighOnly = Int where self >= 2000000
-`, 'bounds_test.canon');
+`,
+      'bounds_test.canon',
+    );
     const area = program.areas.get('bounds_test')!;
     const posEntry = area.types.get('Pos')!;
     const evenEntry = area.types.get('EvenPos')!;
     const highEntry = area.types.get('HighOnly')!;
 
     expect(isDirectLinearIntBoundsPredicate(posEntry.aliasWhere!)).toBe(true);
-    expect(extractLinearIntBounds(posEntry.aliasWhere!, area, program)).toEqual({
-      min: 1n,
-      max: 100n,
-      nonLinear: [],
-    });
+    expect(extractLinearIntBounds(posEntry.aliasWhere!, area, program)).toEqual({ min: 1n, max: 100n, nonLinear: [] });
 
     expect(isDirectLinearIntBoundsPredicate(evenEntry.aliasWhere!)).toBe(false);
     const evenBounds = extractLinearIntBounds(evenEntry.aliasWhere!, area, program);
@@ -121,21 +115,21 @@ describe('Core IR lowering on repository examples', () => {
       expect(eff.body.expr.type.kind).toBe('enum');
     }
 
-    const auth = ir.actions.find((a) => a.name === 'authorize')!;
+    const auth = ir.actions.find(a => a.name === 'authorize')!;
     expect(auth.createdEntities).toEqual(['Hold']);
     expect(auth.preEffects[0]?.kind).toBe('create');
     expect(auth.returnExpr?.kind).toBe('local');
     expect(auth.returnExpr?.type.kind).toBe('entity');
 
-    const retry = ir.actions.find((a) => a.name === 'retry_authorize')!;
-    expect(retry.preEffects.filter((p) => p.kind === 'refuse').length).toBe(1);
+    const retry = ir.actions.find(a => a.name === 'retry_authorize')!;
+    expect(retry.preEffects.filter(p => p.kind === 'refuse').length).toBe(1);
     expect(retry.returnExpr?.kind).toBe('call');
     if (retry.returnExpr?.kind === 'call') {
       expect(retry.returnExpr.target.kind).toBe('rule');
       expect(retry.returnExpr.target.name).toBe('effective_status');
     }
 
-    const settle = ir.actions.find((a) => a.name === 'settle_hold')!;
+    const settle = ir.actions.find(a => a.name === 'settle_hold')!;
     expect(settle.requires.length).toBe(1);
     expect(settle.effects[0]?.kind).toBe('assign_entity');
     if (settle.effects[0]?.kind === 'assign_entity') {
@@ -143,7 +137,7 @@ describe('Core IR lowering on repository examples', () => {
       expect(settle.effects[0].field).toBe('state');
     }
 
-    const expLaw = ir.laws.find((l) => l.name === 'expired_hold_cannot_capture')!;
+    const expLaw = ir.laws.find(l => l.name === 'expired_hold_cannot_capture')!;
     expect(expLaw.hasStepQuantifier).toBe(true);
     expect(expLaw.hasStateQuantifier).toBe(false);
     expect(expLaw.inductive).toBe(true);
@@ -158,7 +152,7 @@ describe('Core IR lowering on repository examples', () => {
     const ir = lowerProgram(program).areas.get('routing')!;
 
     expect(ir.localHandleKinds).toEqual(['JobSlot']);
-    expect(ir.stateFields.map((s) => s.name)).toEqual(['pool_dispatches', 'scheduled_batches']);
+    expect(ir.stateFields.map(s => s.name)).toEqual(['pool_dispatches', 'scheduled_batches']);
 
     const gridRule = ir.rulesByName.get('eligible_pools')!;
     expect(gridRule.sourceKind).toBe('grid');
@@ -213,7 +207,7 @@ describe('Core IR lowering on repository examples', () => {
     const activeSlots = ir.rulesByName.get('active_slots')!;
     expect(activeSlots.purity).toBe('state_reader');
 
-    const parity = ir.laws.find((l) => l.name === 'counter_parity')!;
+    const parity = ir.laws.find(l => l.name === 'counter_parity')!;
     expect(parity.mode).toBe('any');
     expect(parity.hasStateQuantifier).toBe(true);
     expect(parity.hasStepQuantifier).toBe(false);
@@ -222,7 +216,8 @@ describe('Core IR lowering on repository examples', () => {
 
 describe('Core IR lowering details and caching', () => {
   test('record_lit sorts fields in declaration order and with lowers to record_update', () => {
-    const program = checkSource(`canon 0.8
+    const program = checkSource(
+      `canon 0.8
 area recs
 record Pair {
   first: Int
@@ -233,14 +228,16 @@ rule make_pair() -> Pair because "Constructs Pair out of field order."
   = Pair { flag: true, second: "ok", first: 7 }
 rule flip_pair(p: Pair) -> Pair because "Updates flag via with."
   = p with { flag: false }
-`, 'recs.canon');
+`,
+      'recs.canon',
+    );
     const ir = lowerArea(program.areas.get('recs')!, program);
     const makePair = ir.rulesByName.get('make_pair')!;
     if (makePair.body.kind === 'expr') {
       const expr = makePair.body.expr;
       expect(expr.kind).toBe('record_lit');
       if (expr.kind === 'record_lit') {
-        expect(expr.fields.map((f) => f.name)).toEqual(['first', 'second', 'flag']);
+        expect(expr.fields.map(f => f.name)).toEqual(['first', 'second', 'flag']);
         expect([...expr.schema!.keys()]).toEqual(['first', 'second', 'flag']);
       }
     }
@@ -251,13 +248,14 @@ rule flip_pair(p: Pair) -> Pair because "Updates flag via with."
       expect(expr.kind).toBe('record_update');
       if (expr.kind === 'record_update') {
         expect([...expr.schema!.keys()]).toEqual(['first', 'second', 'flag']);
-        expect(expr.fields.map((f) => f.name)).toEqual(['flag']);
+        expect(expr.fields.map(f => f.name)).toEqual(['flag']);
       }
     }
   });
 
   test('resolves call targets, ctor_ref ordinals, let refinements, and action effects', () => {
-    const program = checkSource(`canon 0.8
+    const program = checkSource(
+      `canon 0.8
 area calls_test
 binds fn ext_hash(s: String) -> Int = "mod"::extHash
 lattice Level = low < mid < high
@@ -291,7 +289,9 @@ action wipe_items() because "Resets or destroys items." {
     }
   }
 }
-`, 'calls_test.canon');
+`,
+      'calls_test.canon',
+    );
     const ir = lowerArea(program.areas.get('calls_test')!, program);
     const compute = ir.rulesByName.get('compute')!;
     expect(compute.body.kind).toBe('expr');
@@ -317,7 +317,7 @@ action wipe_items() because "Resets or destroys items." {
       }
     }
 
-    const extLaw = ir.laws.find((l) => l.name === 'ext_law')!;
+    const extLaw = ir.laws.find(l => l.name === 'ext_law')!;
     if (extLaw.body.kind === 'binary' && extLaw.body.left.kind === 'call') {
       expect(extLaw.body.left.target.kind).toBe('binds_fn');
       expect(extLaw.body.left.target.name).toBe('ext_hash');
@@ -343,7 +343,7 @@ action wipe_items() because "Resets or destroys items." {
       }
     }
 
-    const wipe = ir.actions.find((a) => a.name === 'wipe_items')!;
+    const wipe = ir.actions.find(a => a.name === 'wipe_items')!;
     expect(wipe.effects[0]?.kind).toBe('for_each');
     if (wipe.effects[0]?.kind === 'for_each') {
       const inner = wipe.effects[0].effects[0];
@@ -356,7 +356,8 @@ action wipe_items() because "Resets or destroys items." {
   });
 
   test('lowers match patterns, map_of, quantified, invariants, and bidirectional none hints', () => {
-    const program = checkSource(`canon 0.8
+    const program = checkSource(
+      `canon 0.8
 area pats
 enum Tag = a | b | c
 record Box {
@@ -380,7 +381,9 @@ rule inspect_res(r: Result<Box, Tag>, s: Set<Tag>, opt: Int?) -> Int
         | _ => 20
       }
     }
-`, 'pats.canon');
+`,
+      'pats.canon',
+    );
     const ir = lowerArea(program.areas.get('pats')!, program);
     expect(ir.invariants.length).toBe(1);
     expect(ir.invariants[0]!.expr.kind).toBe('quantified');
@@ -441,17 +444,15 @@ rule inspect_res(r: Result<Box, Tag>, s: Set<Tag>, opt: Int?) -> Int
     const program = loadExample('examples/payments.canon');
     const area = program.areas.get('payments')!;
     const first = getOrLowerArea(area, program);
-    const secondProgram: ProgramEnv = {
-      areas: new Map(program.areas),
-      areaOrder: [...program.areaOrder],
-    };
+    const secondProgram: ProgramEnv = { areas: new Map(program.areas), areaOrder: [...program.areaOrder] };
     const second = getOrLowerArea(area, secondProgram);
     expect(second).not.toBe(first);
     expect(getOrLowerArea(area, secondProgram)).toBe(second);
   });
 
   test('unifies never/option-depth types across if, match, list, set, map_of, and binary ==', () => {
-    const program = checkSource(`canon 0.8
+    const program = checkSource(
+      `canon 0.8
 area unify_test
 rule check_unify(b: Bool) -> Bool because "Exercises never-type unification without outer hints."
   = let r_if = if b then none else some(some(7));
@@ -466,7 +467,9 @@ rule check_unify(b: Bool) -> Bool because "Exercises never-type unification with
     r_eq and (len(r_list) == 2) and (size(r_set) > 0) and is_some_check(r_if, r_match, r_map)
 rule is_some_check(x: Option<Option<Int>>, y: Option<Option<Int>>, m: Map<String, Option<Option<Int>>>) -> Bool because "Consumes unified bindings."
   = (x == y) and (size(keys(m)) == 2)
-`, 'unify_test.canon');
+`,
+      'unify_test.canon',
+    );
     const ir = lowerArea(program.areas.get('unify_test')!, program);
     const fn = ir.rulesByName.get('check_unify')!;
     expect(fn.body.kind).toBe('expr');
@@ -536,7 +539,8 @@ rule is_some_check(x: Option<Option<Int>>, y: Option<Option<Int>>, m: Map<String
   });
 
   test('evalPureExpr enforces needsRefinement on Core IR let bindings', () => {
-    const program = checkSource(`canon 0.8
+    const program = checkSource(
+      `canon 0.8
 area ref_let
 type Pos = Int where self >= 1
 rule bad_alias() -> Int because "Binds 0 to Pos in let."
@@ -547,19 +551,21 @@ rule bad_inline(n: Int(min: 1, max: 10)) -> Int because "Binds n to inline refin
   = let x: Int(min: 1, max: 10) = n; x
 rule good_alias() -> Int because "Binds 5 to Pos in let."
   = let x: Pos = 5; x
-`, 'ref_let.canon');
+`,
+      'ref_let.canon',
+    );
     const area = program.areas.get('ref_let')!;
     const getRuleExpr = (name: string) => {
-      const decl = area.spec.decls.find((d) => d.kind === 'RuleDecl' && d.name.name === name);
+      const decl = area.spec.decls.find(d => d.kind === 'RuleDecl' && d.name.name === name);
       if (decl?.kind !== 'RuleDecl' || decl.body.kind !== 'expr') throw new Error(`Missing rule ${name}`);
       return decl.body.expr;
     };
 
     expect(() => evalPureExpr(getRuleExpr('bad_alias'), new Map(), area, program)).toThrow(EvalAbortError);
     expect(() => evalPureExpr(getRuleExpr('bad_nested_alias'), new Map(), area, program)).toThrow(EvalAbortError);
-    expect(() =>
-      evalPureExpr(getRuleExpr('bad_inline'), new Map([['n', { kind: 'int', value: 0n }]]), area, program),
-    ).toThrow(EvalAbortError);
+    expect(() => evalPureExpr(getRuleExpr('bad_inline'), new Map([['n', { kind: 'int', value: 0n }]]), area, program)).toThrow(
+      EvalAbortError,
+    );
     expect(evalPureExpr(getRuleExpr('good_alias'), new Map(), area, program)).toEqual({ kind: 'int', value: 5n });
   });
 });

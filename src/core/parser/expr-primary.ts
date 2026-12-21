@@ -92,11 +92,7 @@ export function parsePrimary(p: ParserCursor, allowBrace: boolean): Expr {
       question = p.expectString();
       p.expectPunct(')');
     }
-    return {
-      kind: 'hole',
-      ...(question !== undefined ? { question } : {}),
-      span: makeSpan(tok.span.start, p.prev().span.end),
-    };
+    return { kind: 'hole', ...(question !== undefined ? { question } : {}), span: makeSpan(tok.span.start, p.prev().span.end) };
   }
   if (p.matchKw('self')) {
     return { kind: 'self', span: tok.span };
@@ -107,11 +103,7 @@ export function parsePrimary(p: ParserCursor, allowBrace: boolean): Expr {
   if (p.matchKw('state')) {
     p.expectPunct('.');
     const field = p.expectFieldName(false);
-    return {
-      kind: 'state_field',
-      field,
-      span: makeSpan(tok.span.start, field.span.end),
-    };
+    return { kind: 'state_field', field, span: makeSpan(tok.span.start, field.span.end) };
   }
 
   if (tok.kind === 'kw' && tok.text === 'map_of') {
@@ -133,13 +125,7 @@ export function parsePrimary(p: ParserCursor, allowBrace: boolean): Expr {
       return {
         kind: 'map_of',
         entries: [],
-        comp: {
-          key: first.key,
-          value: first.value,
-          item,
-          iter,
-          ...(where !== undefined ? { where } : {}),
-        },
+        comp: { key: first.key, value: first.value, item, iter, ...(where !== undefined ? { where } : {}) },
         span: makeSpan(tok.span.start, end),
       };
     }
@@ -158,12 +144,7 @@ export function parsePrimary(p: ParserCursor, allowBrace: boolean): Expr {
     p.expectPunct('(');
     const args = p.atPunct(')') ? [] : p.hooks.parseArgList(p);
     const end = p.expectPunct(')').span.end;
-    return {
-      kind: 'builtin',
-      name: tok.text,
-      args,
-      span: makeSpan(tok.span.start, end),
-    };
+    return { kind: 'builtin', name: tok.text, args, span: makeSpan(tok.span.start, end) };
   }
 
   if (p.atKw('all') || p.atKw('exists')) {
@@ -176,14 +157,7 @@ export function parsePrimary(p: ParserCursor, allowBrace: boolean): Expr {
     p.expectPunct(':');
     const body = p.hooks.parseExpr(p, true);
     const end = p.expectPunct(')').span.end;
-    return {
-      kind: 'quantified',
-      quantifier,
-      item,
-      iter,
-      body,
-      span: makeSpan(qTok.span.start, end),
-    };
+    return { kind: 'quantified', quantifier, item, iter, body, span: makeSpan(qTok.span.start, end) };
   }
 
   if (p.atKw('closure') || p.atKw('closure_inclusive')) {
@@ -199,12 +173,7 @@ export function parsePrimary(p: ParserCursor, allowBrace: boolean): Expr {
     return { kind: 'closure', inclusive, item, roots, step, span: makeSpan(cTok.span.start, end) };
   }
 
-  if (
-    tok.kind === 'ident' &&
-    (tok.text === 'terminal' || tok.text === 'join_over') &&
-    p.atPunct('(', 1) &&
-    p.atKw('in', 3)
-  ) {
+  if (tok.kind === 'ident' && (tok.text === 'terminal' || tok.text === 'join_over') && p.atPunct('(', 1) && p.atKw('in', 3)) {
     const head = p.advance();
     p.expectPunct('(');
     const item = p.expectContextualIdent('snake', head.text === 'terminal' ? 'Terminal variable' : 'Join variable');
@@ -238,10 +207,7 @@ export function parsePrimary(p: ParserCursor, allowBrace: boolean): Expr {
       return { kind: 'set_lit', elements: [], span: makeSpan(tok.span.start, p.prev().span.end) };
     }
     if ((p.atIdent() || p.peek().kind === 'kw') && p.atPunct(':', 1)) {
-      const fields = p.parseDelimited('}', () => p.hooks.parseFieldInit(p), {
-        trailingComma: true,
-        allowEmpty: false,
-      });
+      const fields = p.parseDelimited('}', () => p.hooks.parseFieldInit(p), { trailingComma: true, allowEmpty: false });
       const end = p.expectPunct('}').span.end;
       if (!p.inCodecOpts && fields.length < 2) {
         p.errorAt(
@@ -263,14 +229,7 @@ export function parsePrimary(p: ParserCursor, allowBrace: boolean): Expr {
         where = p.hooks.parseExpr(p, true);
       }
       const end = p.expectPunct('}').span.end;
-      return {
-        kind: 'set_comp',
-        expr: first,
-        item,
-        iter,
-        ...(where !== undefined ? { where } : {}),
-        span: makeSpan(tok.span.start, end),
-      };
+      return { kind: 'set_comp', expr: first, item, iter, ...(where !== undefined ? { where } : {}), span: makeSpan(tok.span.start, end) };
     }
     const elements: Expr[] = [first];
     while (p.matchPunct(',')) {
@@ -297,14 +256,7 @@ export function parsePrimary(p: ParserCursor, allowBrace: boolean): Expr {
         where = p.hooks.parseExpr(p, true);
       }
       const end = p.expectPunct(']').span.end;
-      return {
-        kind: 'list_comp',
-        expr: first,
-        item,
-        iter,
-        ...(where !== undefined ? { where } : {}),
-        span: makeSpan(tok.span.start, end),
-      };
+      return { kind: 'list_comp', expr: first, item, iter, ...(where !== undefined ? { where } : {}), span: makeSpan(tok.span.start, end) };
     }
     const elements: Expr[] = [first];
     while (p.matchPunct(',')) {
@@ -324,12 +276,7 @@ export function parsePrimary(p: ParserCursor, allowBrace: boolean): Expr {
       p.expectKw('state');
       p.expectPunct('.');
       const field = p.expectFieldName(false);
-      return {
-        kind: 'state_field',
-        area,
-        field,
-        span: makeSpan(area.span.start, field.span.end),
-      };
+      return { kind: 'state_field', area, field, span: makeSpan(area.span.start, field.span.end) };
     }
     const qname = parseQualifiedName(p);
     const lastSeg = qname.segments[qname.segments.length - 1]!;
@@ -346,48 +293,25 @@ export function parsePrimary(p: ParserCursor, allowBrace: boolean): Expr {
       const typeRef = toRecordTypeRef(p, qname, 'Record literal');
       const fields = p.atPunct('}') ? [] : p.hooks.parseFieldInitList(p);
       const end = p.expectPunct('}').span.end;
-      return {
-        kind: 'record_lit',
-        typeRef,
-        typeArgs,
-        fields,
-        span: makeSpan(tok.span.start, end),
-      };
+      return { kind: 'record_lit', typeRef, typeArgs, fields, span: makeSpan(tok.span.start, end) };
     }
     if (allowBrace && p.matchPunct('{')) {
       const typeRef = toRecordTypeRef(p, qname, 'Record literal');
       const fields = p.atPunct('}') ? [] : p.hooks.parseFieldInitList(p);
       const end = p.expectPunct('}').span.end;
-      return {
-        kind: 'record_lit',
-        typeRef,
-        fields,
-        span: makeSpan(tok.span.start, end),
-      };
+      return { kind: 'record_lit', typeRef, fields, span: makeSpan(tok.span.start, end) };
     }
 
-    return {
-      kind: 'ref',
-      name: qname,
-      span: qname.span,
-    };
+    return { kind: 'ref', name: qname, span: qname.span };
   }
 
   if (tok.kind === 'kw') {
     p.advance();
     p.errorAt('E104', tok.span, `Reserved keyword "${tok.text}" cannot be used in an expression here.`);
-    return {
-      kind: 'ref',
-      name: { segments: [{ name: tok.text, span: tok.span }], span: tok.span },
-      span: tok.span,
-    };
+    return { kind: 'ref', name: { segments: [{ name: tok.text, span: tok.span }], span: tok.span }, span: tok.span };
   }
 
   p.errorAt('E101', tok.span, `Unexpected token ${p.describeToken(tok)} in expression.`);
   if (!p.atEof()) p.advance();
-  return {
-    kind: 'ref',
-    name: { segments: [{ name: '__error__', span: tok.span }], span: tok.span },
-    span: tok.span,
-  };
+  return { kind: 'ref', name: { segments: [{ name: '__error__', span: tok.span }], span: tok.span }, span: tok.span };
 }

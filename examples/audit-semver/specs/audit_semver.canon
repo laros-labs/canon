@@ -1,0 +1,301 @@
+canon 0.8
+
+area audit_semver
+  binds fn live_satisfies(version: String, range: String) -> Bool = "../adapters/semver-binds.ts"::liveSatisfies
+  binds fn live_compare(a: String, b: String) -> Int = "../adapters/semver-binds.ts"::liveCompare
+  binds fn live_compare_build(a: String, b: String) -> Int = "../adapters/semver-binds.ts"::liveCompareBuild
+  binds fn live_satisfies_or(version: String, left: String, right: String) -> Bool = "../adapters/semver-binds.ts"::liveSatisfiesOr
+  binds fn live_intersects(a: String, b: String) -> Bool = "../adapters/semver-binds.ts"::liveIntersects
+  binds fn live_subset(sub: String, sup: String) -> Bool = "../adapters/semver-binds.ts"::liveSubset
+  binds fn live_is_prerelease(version: String) -> Bool = "../adapters/semver-binds.ts"::liveIsPrerelease
+  binds fn live_max_verdict(version: String, range: String) -> PickVerdict = "../adapters/semver-binds.ts"::liveMaxVerdict
+  binds fn live_min_verdict(version: String, range: String) -> PickVerdict = "../adapters/semver-binds.ts"::liveMinVerdict
+  binds fn live_coerce(version: String, mode: String) -> Option<String> = "../adapters/semver-binds.ts"::liveCoerce
+  binds fn live_coerce_preserved(version: String) -> Bool = "../adapters/semver-binds.ts"::liveCoercePreserved
+  binds fn live_inc(version: String, release: String, identifier: Option<String>, identifier_base: Option<String>) -> Option<String> = "../adapters/semver-binds.ts"::liveInc
+  binds fn live_truncate(version: String, release_type: String) -> Option<String> = "../adapters/semver-binds.ts"::liveTruncate
+  binds fn live_valid(version: String) -> Option<String> = "../adapters/semver-binds.ts"::liveValid
+  binds fn live_valid_ok(version: String) -> Bool = "../adapters/semver-binds.ts"::liveValidOk
+  binds fn live_diff(a: String, b: String) -> Option<String> = "../adapters/semver-binds.ts"::liveDiff
+
+enum UnitCase = sole
+
+enum PickVerdict = pick_ok | phantom_pick | null_with_satisfiers | pick_not_in_range | pick_not_extremal
+
+enum VersionCase = v_0_0_0 | v_0_0_3 | v_0_0_3_beta | v_0_0_3_pr_2 | v_0_0_4 | v_0_1_0 | v_0_1_0_beta | v_0_2_3 | v_0_2_4 | v_0_3_0 | v_1_0_0 | v_1_2_3 | v_1_2_4 | v_1_2_3_alpha | v_1_2_3_alpha_1 | v_1_2_3_alpha_beta | v_1_2_3_beta | v_1_2_3_beta_2 | v_1_2_3_beta_4 | v_1_2_3_beta_11 | v_1_2_3_rc_1 | v_1_2_3_0 | v_1_2_3_0a | v_1_2_3_build | v_1_2_3_alpha_build | v_1_3_0 | v_1_9_9 | v_2_0_0 | v_2_0_0_0 | v_2_3_4 | v_2_3_4_beta_1 | v_2_4_0 | v_2_4_0_0 | v_3_4_5 | v_3_4_5_alpha_9
+
+rule version_literal(v: VersionCase) -> String
+  because "Maps each curated version-case member to its literal version string."
+  = match v {
+    | v_0_0_0 => "0.0.0"
+    | v_0_0_3 => "0.0.3"
+    | v_0_0_3_beta => "0.0.3-beta"
+    | v_0_0_3_pr_2 => "0.0.3-pr.2"
+    | v_0_0_4 => "0.0.4"
+    | v_0_1_0 => "0.1.0"
+    | v_0_1_0_beta => "0.1.0-beta"
+    | v_0_2_3 => "0.2.3"
+    | v_0_2_4 => "0.2.4"
+    | v_0_3_0 => "0.3.0"
+    | v_1_0_0 => "1.0.0"
+    | v_1_2_3 => "1.2.3"
+    | v_1_2_4 => "1.2.4"
+    | v_1_2_3_alpha => "1.2.3-alpha"
+    | v_1_2_3_alpha_1 => "1.2.3-alpha.1"
+    | v_1_2_3_alpha_beta => "1.2.3-alpha.beta"
+    | v_1_2_3_beta => "1.2.3-beta"
+    | v_1_2_3_beta_2 => "1.2.3-beta.2"
+    | v_1_2_3_beta_4 => "1.2.3-beta.4"
+    | v_1_2_3_beta_11 => "1.2.3-beta.11"
+    | v_1_2_3_rc_1 => "1.2.3-rc.1"
+    | v_1_2_3_0 => "1.2.3-0"
+    | v_1_2_3_0a => "1.2.3-0a"
+    | v_1_2_3_build => "1.2.3+build"
+    | v_1_2_3_alpha_build => "1.2.3-alpha+build"
+    | v_1_3_0 => "1.3.0"
+    | v_1_9_9 => "1.9.9"
+    | v_2_0_0 => "2.0.0"
+    | v_2_0_0_0 => "2.0.0-0"
+    | v_2_3_4 => "2.3.4"
+    | v_2_3_4_beta_1 => "2.3.4-beta.1"
+    | v_2_4_0 => "2.4.0"
+    | v_2_4_0_0 => "2.4.0-0"
+    | v_3_4_5 => "3.4.5"
+    | v_3_4_5_alpha_9 => "3.4.5-alpha.9"
+  }
+
+enum PrePairCase = pair_0 | pair_1 | pair_2 | pair_3 | pair_4 | pair_5 | pair_6
+
+rule pre_pair_left(p: PrePairCase) -> String
+  because "Left member of each prerelease ordering pair from the SemVer 2.0.0 precedence chain."
+  = match p {
+    | pair_0 => "1.0.0-alpha"
+    | pair_1 => "1.0.0-alpha.1"
+    | pair_2 => "1.0.0-alpha.beta"
+    | pair_3 => "1.0.0-beta"
+    | pair_4 => "1.0.0-beta.2"
+    | pair_5 => "1.0.0-beta.11"
+    | pair_6 => "1.0.0-rc.1"
+  }
+
+rule pre_pair_right(p: PrePairCase) -> String
+  because "Right member of each prerelease ordering pair; the final right member is the release 1.0.0."
+  = match p {
+    | pair_0 => "1.0.0-alpha.1"
+    | pair_1 => "1.0.0-alpha.beta"
+    | pair_2 => "1.0.0-beta"
+    | pair_3 => "1.0.0-beta.2"
+    | pair_4 => "1.0.0-beta.11"
+    | pair_5 => "1.0.0-rc.1"
+    | pair_6 => "1.0.0"
+  }
+
+enum ComparePairCase = cp_eq | cp_build_a_b | cp_build_vs_plain | cp_plain_vs_build | cp_numeric_not_lexical | cp_minor_bump | cp_major_desc | cp_patch_bump | cp_pre_below_release | cp_larger_set_higher | cp_numeric_below_alnum | cp_numeric_ordered | cp_alpha_below_beta | cp_beta11_below_rc1
+
+rule compare_pair_left(c: ComparePairCase) -> String
+  because "Left version of each comparison case."
+  = match c {
+    | cp_eq => "1.2.3"
+    | cp_build_a_b => "1.2.3+a"
+    | cp_build_vs_plain => "1.0.0"
+    | cp_plain_vs_build => "1.0.0+a"
+    | cp_numeric_not_lexical => "1.0.9"
+    | cp_minor_bump => "1.2.3"
+    | cp_major_desc => "2.0.0"
+    | cp_patch_bump => "0.0.3"
+    | cp_pre_below_release => "1.0.0-rc.1"
+    | cp_larger_set_higher => "1.0.0-alpha"
+    | cp_numeric_below_alnum => "1.0.0-1"
+    | cp_numeric_ordered => "1.0.0-beta.2"
+    | cp_alpha_below_beta => "1.0.0-alpha"
+    | cp_beta11_below_rc1 => "1.0.0-beta.11"
+  }
+
+rule compare_pair_right(c: ComparePairCase) -> String
+  because "Right version of each comparison case."
+  = match c {
+    | cp_eq => "1.2.3"
+    | cp_build_a_b => "1.2.3+b"
+    | cp_build_vs_plain => "1.0.0+a"
+    | cp_plain_vs_build => "1.0.0"
+    | cp_numeric_not_lexical => "1.0.10"
+    | cp_minor_bump => "1.2.4"
+    | cp_major_desc => "1.9.9"
+    | cp_patch_bump => "0.0.4"
+    | cp_pre_below_release => "1.0.0"
+    | cp_larger_set_higher => "1.0.0-alpha.1"
+    | cp_numeric_below_alnum => "1.0.0-alpha"
+    | cp_numeric_ordered => "1.0.0-beta.11"
+    | cp_alpha_below_beta => "1.0.0-beta"
+    | cp_beta11_below_rc1 => "1.0.0-rc.1"
+  }
+
+rule compare_pair_expected(c: ComparePairCase) -> Int
+  because "Expected sign of compare(left, right) per SemVer 2.0.0 items 9 and 11."
+  = match c {
+    | cp_eq => 0
+    | cp_build_a_b => 0
+    | cp_build_vs_plain => 0
+    | cp_plain_vs_build => 0
+    | cp_numeric_not_lexical => -1
+    | cp_minor_bump => -1
+    | cp_major_desc => 1
+    | cp_patch_bump => -1
+    | cp_pre_below_release => -1
+    | cp_larger_set_higher => -1
+    | cp_numeric_below_alnum => -1
+    | cp_numeric_ordered => -1
+    | cp_alpha_below_beta => -1
+    | cp_beta11_below_rc1 => -1
+  }
+
+enum OrRangeCase = or_ge_1 | or_caret | or_tilde | or_hyphen | or_pre | or_zero00
+
+rule or_range(c: OrRangeCase) -> String
+  because "Single-set ranges used for || distribution, intersection, subset, and extremum laws."
+  = match c {
+    | or_ge_1 => ">=1.0.0"
+    | or_caret => "^1.2.3"
+    | or_tilde => "~1.2.3"
+    | or_hyphen => "1.2.3 - 2.0.0"
+    | or_pre => ">1.2.3-alpha.3"
+    | or_zero00 => "^0.0.3"
+  }
+
+enum SatExampleCase = sx_pre_above | sx_pre_other_tuple | sx_release_above_pre | sx_tilde_pre_allowed | sx_tilde_other_tuple_denied | sx_caret_pre_allowed | sx_caret_other_tuple_denied | sx_zero00_pr_allowed | sx_star_denies_pre | sx_hyphen_denies_pre
+
+rule sat_example_version(s: SatExampleCase) -> String
+  because "Version under test for each README-documented satisfaction example."
+  = match s {
+    | sx_pre_above => "1.2.3-alpha.7"
+    | sx_pre_other_tuple => "3.4.5-alpha.9"
+    | sx_release_above_pre => "3.4.5"
+    | sx_tilde_pre_allowed => "1.2.3-beta.4"
+    | sx_tilde_other_tuple_denied => "1.2.4-beta.2"
+    | sx_caret_pre_allowed => "1.2.3-beta.4"
+    | sx_caret_other_tuple_denied => "1.2.4-beta.2"
+    | sx_zero00_pr_allowed => "0.0.3-pr.2"
+    | sx_star_denies_pre => "1.2.3-alpha"
+    | sx_hyphen_denies_pre => "2.3.4-beta.1"
+  }
+
+rule sat_example_range(s: SatExampleCase) -> String
+  because "Range under test for each README-documented satisfaction example."
+  = match s {
+    | sx_pre_above => ">1.2.3-alpha.3"
+    | sx_pre_other_tuple => ">1.2.3-alpha.3"
+    | sx_release_above_pre => ">1.2.3-alpha.3"
+    | sx_tilde_pre_allowed => "~1.2.3-beta.2"
+    | sx_tilde_other_tuple_denied => "~1.2.3-beta.2"
+    | sx_caret_pre_allowed => "^1.2.3-beta.2"
+    | sx_caret_other_tuple_denied => "^1.2.3-beta.2"
+    | sx_zero00_pr_allowed => "^0.0.3-beta"
+    | sx_star_denies_pre => "*"
+    | sx_hyphen_denies_pre => "1.2.3 - 2.3.4"
+  }
+
+rule sat_example_expected(s: SatExampleCase) -> Bool
+  because "Expected satisfaction per the README tilde/caret/prerelease notes."
+  = match s {
+    | sx_pre_above => true
+    | sx_pre_other_tuple => false
+    | sx_release_above_pre => true
+    | sx_tilde_pre_allowed => true
+    | sx_tilde_other_tuple_denied => false
+    | sx_caret_pre_allowed => true
+    | sx_caret_other_tuple_denied => false
+    | sx_zero00_pr_allowed => true
+    | sx_star_denies_pre => false
+    | sx_hyphen_denies_pre => false
+  }
+
+law pre_chain_strictly_increasing [pure]
+  because "SemVer 2.0.0 item 11 and the README chain: alpha < alpha.1 < alpha.beta < beta < beta.2 < beta.11 < rc.1 < release."
+{
+  for any p: PrePairCase:
+    live_compare(pre_pair_left(p), pre_pair_right(p)) < 0
+}
+
+law compare_sign_table [pure]
+  because "SemVer 2.0.0 items 9 and 11: numeric identifiers compare numerically, larger field sets win, build metadata is ignored."
+{
+  for any c: ComparePairCase:
+    live_compare(compare_pair_left(c), compare_pair_right(c)) == compare_pair_expected(c)
+}
+
+law huge_numeric_prerelease_ids_ordered [pure]
+  because "SemVer 2.0.0 items 9 and 11 allow unbounded numeric identifiers; 9007199254740993 must rank above 9007199254740992."
+{
+  for any u: UnitCase:
+    live_compare("1.0.0-9007199254740993", "1.0.0-9007199254740992") == 1
+}
+
+law huge_numeric_ids_cross_length_ordered [pure]
+  because "SemVer 2.0.0 item 11 compares numeric identifiers numerically regardless of digit count; 10000000000000000 must rank above 9999999999999999."
+{
+  for any u: UnitCase:
+    live_compare("1.0.0-10000000000000000", "1.0.0-9999999999999999") == 1
+}
+
+law build_metadata_ignored [pure]
+  because "SemVer 2.0.0 item 10: build metadata MUST be ignored when determining version precedence."
+{
+  for any u: UnitCase:
+    live_compare("1.2.3+a", "1.2.3+b") == 0 and live_compare("1.0.0", "1.0.0+a") == 0 and live_compare("1.0.0+a", "1.0.0") == 0
+}
+
+law compare_build_considers_build [pure]
+  because "README: compareBuild is compare but considers build when two versions are equal; the result must be antisymmetric."
+{
+  for any u: UnitCase:
+    live_compare_build("1.0.0+a", "1.0.0+a") == 0 and live_compare_build("1.0.0", "1.0.0+a") != 0 and live_compare_build("1.0.0+a", "1.0.0") != 0 and (0 - live_compare_build("1.0.0", "1.0.0+a")) == live_compare_build("1.0.0+a", "1.0.0")
+}
+
+law readme_star_matches_non_prerelease [pure]
+  because "README: * := >=0.0.0 and any non-prerelease version satisfies it, while prereleases are excluded by default."
+{
+  for any v: VersionCase:
+    live_satisfies(version_literal(v), "*") != live_is_prerelease(version_literal(v))
+}
+
+law sat_examples_from_readme [pure]
+  because "README tilde/caret/prerelease notes: prereleases match only when the range opts into the same tuple."
+{
+  for any s: SatExampleCase:
+    live_satisfies(sat_example_version(s), sat_example_range(s)) == sat_example_expected(s)
+}
+
+law or_distributes_over_satisfies [pure]
+  because "README range grammar: || is logical-or over range sets, so satisfaction must distribute over it."
+{
+  for any v: VersionCase, a: OrRangeCase, b: OrRangeCase:
+    live_satisfies_or(version_literal(v), or_range(a), or_range(b)) == (live_satisfies(version_literal(v), or_range(a)) or live_satisfies(version_literal(v), or_range(b)))
+}
+
+law intersects_is_symmetric [pure]
+  because "README: intersects(r1, r2) returns true if the two supplied ranges intersect; the relation cannot depend on argument order."
+{
+  for any a: OrRangeCase, b: OrRangeCase:
+    live_intersects(or_range(a), or_range(b)) == live_intersects(or_range(b), or_range(a))
+}
+
+law subset_implies_common_satisfies [pure]
+  because "README: subset(sub, sup) is true only when sub is entirely contained by sup, so any sub-satisfier must satisfy sup."
+{
+  for any v: VersionCase, s: OrRangeCase, t: OrRangeCase:
+    not live_subset(or_range(s), or_range(t)) or (not live_satisfies(version_literal(v), or_range(s)) or live_satisfies(version_literal(v), or_range(t)))
+}
+
+law max_satisfying_is_highest [pure]
+  because "README: maxSatisfying returns the highest version in the list that satisfies the range, or null when none do."
+{
+  for any v: VersionCase, r: OrRangeCase:
+    live_max_verdict(version_literal(v), or_range(r)) == pick_ok
+}
+
+law min_satisfying_is_lowest [pure]
+  because "README: minSatisfying returns the lowest version in the list that satisfies the range, or null when none do."
+{
+  for any v: VersionCase, r: OrRangeCase:
+    live_min_verdict(version_literal(v), or_range(r)) == pick_ok
+}

@@ -1,27 +1,16 @@
 import type { Expr } from '../ast.ts';
 import { extractConstInt, resolveConstructor } from '../env.ts';
+import { matchesStringFormat } from '../string-formats.ts';
 import { formatSemType, isSubtype, unwrapType, type SemType } from '../types.ts';
 import { synthNullaryCtorRef } from './calls.ts';
-import {
-  bindLocal,
-  cloneContext,
-  diag,
-  recordLabel,
-  type CheckContext,
-  type SynthOps,
-} from './context.ts';
+import { bindLocal, cloneContext, diag, recordLabel, type CheckContext, type SynthOps } from './context.ts';
 import { checkLetBinding, checkMatchExpr } from './forms.ts';
 import { matchesAlphabet } from './helpers.ts';
 import { narrowCondition } from './narrowing.ts';
 import { checkRecordFieldsWithOps } from './records.ts';
 import { synthMapCompExpr } from './v06-synth.ts';
 
-export function checkExprImpl(
-  expr: Expr,
-  expected: SemType,
-  ctx: CheckContext,
-  ops: SynthOps,
-): SemType {
+export function checkExprImpl(expr: Expr, expected: SemType, ctx: CheckContext, ops: SynthOps): SemType {
   if (expected.kind === 'error') {
     return ops.synthExpr(expr, ctx);
   }
@@ -35,12 +24,7 @@ export function checkExprImpl(
       const val = extractConstInt(expr);
       if (val !== null) {
         if (val < effExpected.min || val > effExpected.max) {
-          diag(
-            ctx,
-            'E205',
-            expr.span,
-            `Integer literal ${val} is outside expected bounds ${effExpected.min}..${effExpected.max}.`,
-          );
+          diag(ctx, 'E205', expr.span, `Integer literal ${val} is outside expected bounds ${effExpected.min}..${effExpected.max}.`);
           return { kind: 'error' };
         }
         return expected;
@@ -48,24 +32,15 @@ export function checkExprImpl(
     } else if (effExpected.base === 'string' && expr.kind === 'string') {
       const len = [...expr.value].length;
       if (len < effExpected.min || len > effExpected.max) {
-        diag(
-          ctx,
-          'E205',
-          expr.span,
-          `String literal length ${len} is outside expected bounds ${effExpected.min}..${effExpected.max}.`,
-        );
+        diag(ctx, 'E205', expr.span, `String literal length ${len} is outside expected bounds ${effExpected.min}..${effExpected.max}.`);
         return { kind: 'error' };
       }
-      if (
-        effExpected.alphabet !== undefined &&
-        !matchesAlphabet(expr.value, effExpected.alphabet)
-      ) {
-        diag(
-          ctx,
-          'E205',
-          expr.span,
-          `String literal does not conform to alphabet "${effExpected.alphabet}".`,
-        );
+      if (effExpected.alphabet !== undefined && !matchesAlphabet(expr.value, effExpected.alphabet)) {
+        diag(ctx, 'E205', expr.span, `String literal does not conform to alphabet "${effExpected.alphabet}".`);
+        return { kind: 'error' };
+      }
+      if (effExpected.format !== undefined && !matchesStringFormat(expr.value, effExpected.format)) {
+        diag(ctx, 'E205', expr.span, `String literal does not conform to format "${effExpected.format}".`);
         return { kind: 'error' };
       }
       return expected;
@@ -91,12 +66,7 @@ export function checkExprImpl(
         if (inferred.kind !== 'error' && isSubtype(inferred, effExpected)) {
           return expected;
         }
-        diag(
-          ctx,
-          'E205',
-          expr.span,
-          `Expected ${formatSemType(expected)}, got ${formatSemType(inferred)}.`,
-        );
+        diag(ctx, 'E205', expr.span, `Expected ${formatSemType(expected)}, got ${formatSemType(inferred)}.`);
         return { kind: 'error' };
       }
       break;
@@ -104,12 +74,7 @@ export function checkExprImpl(
 
     case 'none': {
       if (effExpected.kind === 'option') return expected;
-      diag(
-        ctx,
-        'E205',
-        expr.span,
-        `Expected ${formatSemType(expected)}, got "none" (Option value).`,
-      );
+      diag(ctx, 'E205', expr.span, `Expected ${formatSemType(expected)}, got "none" (Option value).`);
       return { kind: 'error' };
     }
 
@@ -126,10 +91,7 @@ export function checkExprImpl(
     case 'list_lit': {
       if (effExpected.kind === 'list') {
         if (effExpected.lenBounds !== undefined) {
-          if (
-            expr.elements.length < effExpected.lenBounds.min ||
-            expr.elements.length > effExpected.lenBounds.max
-          ) {
+          if (expr.elements.length < effExpected.lenBounds.min || expr.elements.length > effExpected.lenBounds.max) {
             diag(
               ctx,
               'E205',
@@ -149,12 +111,7 @@ export function checkExprImpl(
     case 'tuple_lit': {
       if (effExpected.kind === 'tuple') {
         if (expr.elements.length !== effExpected.elems.length) {
-          diag(
-            ctx,
-            'E205',
-            expr.span,
-            `Expected ${effExpected.elems.length}-tuple, got ${expr.elements.length}-tuple.`,
-          );
+          diag(ctx, 'E205', expr.span, `Expected ${effExpected.elems.length}-tuple, got ${expr.elements.length}-tuple.`);
           for (const el of expr.elements) ops.synthExpr(el, ctx);
           return { kind: 'error' };
         }
@@ -222,12 +179,7 @@ export function checkExprImpl(
       const ctor = resolveConstructor(ctx.area, ctx.program, expr.name, effExpected);
       if (ctor.entry !== undefined) {
         if (ctor.entry.kind === 'union_variant' && ctor.entry.argTypes.length > 0) {
-          diag(
-            ctx,
-            'E205',
-            expr.span,
-            `Variant "${ctor.entry.name}" expects ${ctor.entry.argTypes.length} argument(s).`,
-          );
+          diag(ctx, 'E205', expr.span, `Variant "${ctor.entry.name}" expects ${ctor.entry.argTypes.length} argument(s).`);
           return { kind: 'error' };
         }
         const cType = synthNullaryCtorRef(ctor.entry, effExpected, expr.span, ctx);
@@ -239,12 +191,7 @@ export function checkExprImpl(
           effExpected.parentEnum.name === ctor.entry.enumName
         ) {
           if (!effExpected.members.includes(ctor.entry.name)) {
-            diag(
-              ctx,
-              'E205',
-              expr.span,
-              `Enum member "${ctor.entry.name}" is not in subset ${formatSemType(effExpected)}.`,
-            );
+            diag(ctx, 'E205', expr.span, `Enum member "${ctor.entry.name}" is not in subset ${formatSemType(effExpected)}.`);
             return { kind: 'error' };
           }
           return expected;
@@ -252,12 +199,7 @@ export function checkExprImpl(
         if (isSubtype(cType, effExpected)) {
           return expected;
         }
-        diag(
-          ctx,
-          'E205',
-          expr.span,
-          `Expected ${formatSemType(expected)}, got ${formatSemType(cType)}.`,
-        );
+        diag(ctx, 'E205', expr.span, `Expected ${formatSemType(expected)}, got ${formatSemType(cType)}.`);
         return { kind: 'error' };
       }
       if (ctor.code === 'E504') {
@@ -310,12 +252,7 @@ export function checkExprImpl(
     return expected;
   }
   if (!isSubtype(inferred, expected)) {
-    diag(
-      ctx,
-      'E205',
-      expr.span,
-      `Expected ${formatSemType(expected)}, got ${formatSemType(inferred)}.`,
-    );
+    diag(ctx, 'E205', expr.span, `Expected ${formatSemType(expected)}, got ${formatSemType(inferred)}.`);
     return { kind: 'error' };
   }
   return expected;

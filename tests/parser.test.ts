@@ -194,15 +194,23 @@ describe('parser error codes and infinite-loop resistance', () => {
     ];
     for (const c of cases) {
       const res = parse(c, 'sample.canon');
-      expect(res.diagnostics.some((d) => d.code === 'E101')).toBe(true);
+      expect(res.diagnostics.some(d => d.code === 'E101')).toBe(true);
     }
   });
 
   it('enforces tightened EBNF rules on empty bounds, empty with, empty variant parens, and optional inline subset', () => {
-    expect(parse(wrapArea('type S = Int()'), 'sample.canon').diagnostics.some((d) => d.code === 'E101')).toBe(true);
-    expect(parse(wrapArea('type U = foo() | bar'), 'sample.canon').diagnostics.some((d) => d.code === 'E101')).toBe(true);
-    expect(parse(wrapArea('enum E = a | b\nrule r(x: E in { a }?) -> Bool because "bad" = true'), 'sample.canon').diagnostics.some((d) => d.code === 'E101')).toBe(true);
-    expect(parse(wrapArea('record R { f: Int }\nrule r(x: R) -> R because "bad" = x with {}'), 'sample.canon').diagnostics.some((d) => d.code === 'E101')).toBe(true);
+    expect(parse(wrapArea('type S = Int()'), 'sample.canon').diagnostics.some(d => d.code === 'E101')).toBe(true);
+    expect(parse(wrapArea('type U = foo() | bar'), 'sample.canon').diagnostics.some(d => d.code === 'E101')).toBe(true);
+    expect(
+      parse(wrapArea('enum E = a | b\nrule r(x: E in { a }?) -> Bool because "bad" = true'), 'sample.canon').diagnostics.some(
+        d => d.code === 'E101',
+      ),
+    ).toBe(true);
+    expect(
+      parse(wrapArea('record R { f: Int }\nrule r(x: R) -> R because "bad" = x with {}'), 'sample.canon').diagnostics.some(
+        d => d.code === 'E101',
+      ),
+    ).toBe(true);
   });
 
   it('emits E101 on otherwise without by priority and given after step', () => {
@@ -214,7 +222,7 @@ describe('parser error codes and infinite-loop resistance', () => {
         otherwise => 0
       }
     `);
-    expect(parse(src1, 'sample.canon').diagnostics.some((d) => d.code === 'E101')).toBe(true);
+    expect(parse(src1, 'sample.canon').diagnostics.some(d => d.code === 'E101')).toBe(true);
 
     const src2 = wrapArea(`
       atom A bound 2
@@ -228,7 +236,7 @@ describe('parser error codes and infinite-loop resistance', () => {
         expect true
       }
     `);
-    expect(parse(src2, 'sample.canon').diagnostics.some((d) => d.code === 'E101')).toBe(true);
+    expect(parse(src2, 'sample.canon').diagnostics.some(d => d.code === 'E101')).toBe(true);
   });
 
   it('emits E102 on unterminated string and backfills area on early diagnostics', () => {
@@ -237,17 +245,17 @@ describe('parser error codes and infinite-loop resistance', () => {
     expect(r.diagnostics[0]?.area).toBe('sample');
 
     const r2 = parse('canon 0.8\narea sample\n  owns code "unterminated\n', 'sample.canon');
-    expect(r2.diagnostics.some((d) => d.code === 'E102' && d.area === 'sample')).toBe(true);
+    expect(r2.diagnostics.some(d => d.code === 'E102' && d.area === 'sample')).toBe(true);
   });
 
   it('emits E104 when using a hard-reserved keyword as an identifier', () => {
     const r = parse(wrapArea('enum Bad = refuse | ok'), 'sample.canon');
-    expect(r.diagnostics.some((d) => d.code === 'E104')).toBe(true);
+    expect(r.diagnostics.some(d => d.code === 'E104')).toBe(true);
   });
 
   it('emits E105 when area name mismatches .canon filename stem', () => {
     const r = parse(wrapArea('', 'other'), 'sample.canon');
-    expect(r.diagnostics.some((d) => d.code === 'E105')).toBe(true);
+    expect(r.diagnostics.some(d => d.code === 'E105')).toBe(true);
   });
 
   it('emits E106 on malformed grid columns or mismatched header names', () => {
@@ -259,7 +267,7 @@ describe('parser error codes and infinite-loop resistance', () => {
         | true | => true |
       }
     `);
-    expect(parse(badCols, 'sample.canon').diagnostics.some((d) => d.code === 'E106')).toBe(true);
+    expect(parse(badCols, 'sample.canon').diagnostics.some(d => d.code === 'E106')).toBe(true);
 
     const badNames = wrapArea(`
       grid g(a: Bool, b: Bool) -> Bool
@@ -269,7 +277,7 @@ describe('parser error codes and infinite-loop resistance', () => {
         | _ | _ | => true |
       }
     `);
-    expect(parse(badNames, 'sample.canon').diagnostics.some((d) => d.code === 'E106')).toBe(true);
+    expect(parse(badNames, 'sample.canon').diagnostics.some(d => d.code === 'E106')).toBe(true);
   });
 
   it('emits E107 when using a let pattern binder inside a grid row', () => {
@@ -282,28 +290,24 @@ describe('parser error codes and infinite-loop resistance', () => {
         | some(let v) | => v    |
       }
     `);
-    expect(parse(src, 'sample.canon').diagnostics.some((d) => d.code === 'E107')).toBe(true);
+    expect(parse(src, 'sample.canon').diagnostics.some(d => d.code === 'E107')).toBe(true);
   });
 
   it('emits E108 on invalid PascalCase / snake_case names including lowercase record literals and patterns', () => {
-    expect(parse(wrapArea('enum lower_case = a | b'), 'sample.canon').diagnostics.some((d) => d.code === 'E108')).toBe(true);
-    expect(parse('canon 0.8\narea Payments\n', 'Payments.canon').diagnostics.some((d) => d.code === 'E108')).toBe(true);
+    expect(parse(wrapArea('enum lower_case = a | b'), 'sample.canon').diagnostics.some(d => d.code === 'E108')).toBe(true);
+    expect(parse('canon 0.8\narea Payments\n', 'Payments.canon').diagnostics.some(d => d.code === 'E108')).toBe(true);
+    expect(parse(wrapArea('rule r() -> Int because "bad" = item { f: 1 }'), 'sample.canon').diagnostics.some(d => d.code === 'E108')).toBe(
+      true,
+    );
     expect(
-      parse(wrapArea('rule r() -> Int because "bad" = item { f: 1 }'), 'sample.canon').diagnostics.some(
-        (d) => d.code === 'E108',
+      parse(wrapArea('rule r(x: Int) -> Int because "bad" = match x { | item { f: _ } => 1 }'), 'sample.canon').diagnostics.some(
+        d => d.code === 'E108',
       ),
     ).toBe(true);
     expect(
-      parse(
-        wrapArea('rule r(x: Int) -> Int because "bad" = match x { | item { f: _ } => 1 }'),
-        'sample.canon',
-      ).diagnostics.some((d) => d.code === 'E108'),
-    ).toBe(true);
-    expect(
-      parse(
-        wrapArea('law check_case [any] because "bad" {\n for any S1: state:\n true\n}'),
-        'sample.canon',
-      ).diagnostics.some((d) => d.code === 'E108'),
+      parse(wrapArea('law check_case [any] because "bad" {\n for any S1: state:\n true\n}'), 'sample.canon').diagnostics.some(
+        d => d.code === 'E108',
+      ),
     ).toBe(true);
   });
 });
@@ -399,36 +403,30 @@ example "ex1" because "Example check." ["d_10"] {
     expect(res.diagnostics).toHaveLength(0);
     expect(res.ast).not.toBeNull();
     const decls = res.ast!.decls;
-    const assume = decls.find((d) => d.kind === 'AssumeDecl');
-    const inv = decls.find((d) => d.kind === 'InvariantDecl');
-    const rule = decls.find((d) => d.kind === 'RuleDecl' && d.name.name === 'pick');
-    const grid = decls.find((d) => d.kind === 'GridDecl');
-    const action = decls.find((d) => d.kind === 'ActionDecl');
-    const law = decls.find((d) => d.kind === 'LawDecl');
-    const sweep = decls.find((d) => d.kind === 'SweepDecl');
-    const ex = decls.find((d) => d.kind === 'ExampleDecl');
+    const assume = decls.find(d => d.kind === 'AssumeDecl');
+    const inv = decls.find(d => d.kind === 'InvariantDecl');
+    const rule = decls.find(d => d.kind === 'RuleDecl' && d.name.name === 'pick');
+    const grid = decls.find(d => d.kind === 'GridDecl');
+    const action = decls.find(d => d.kind === 'ActionDecl');
+    const law = decls.find(d => d.kind === 'LawDecl');
+    const sweep = decls.find(d => d.kind === 'SweepDecl');
+    const ex = decls.find(d => d.kind === 'ExampleDecl');
 
-    expect(assume?.kind === 'AssumeDecl' && assume.decisions?.map((d) => d.value)).toEqual(['ADR-01']);
-    expect(inv?.kind === 'InvariantDecl' && inv.decisions?.map((d) => d.value)).toEqual(['d_01', 'ADR-02']);
-    expect(rule?.kind === 'RuleDecl' && rule.decisions?.map((d) => d.value)).toEqual(['d_03']);
-    expect(
-      rule?.kind === 'RuleDecl' &&
-        rule.body.kind === 'cases' &&
-        rule.body.skips[0]?.decisions?.map((d) => d.value),
-    ).toEqual(['d_11']);
-    expect(grid?.kind === 'GridDecl' && grid.decisions?.map((d) => d.value)).toEqual(['d_04', 'ADR-05']);
-    expect(action?.kind === 'ActionDecl' && action.decisions?.map((d) => d.value)).toEqual(['d_06']);
-    expect(law?.kind === 'LawDecl' && law.decisions?.map((d) => d.value)).toEqual(['d_07']);
-    expect(sweep?.kind === 'SweepDecl' && sweep.decisions?.map((d) => d.value)).toEqual(['d_08']);
-    expect(
-      sweep?.kind === 'SweepDecl' && sweep.skips[0]?.decisions?.map((d) => d.value),
-    ).toEqual(['d_09']);
-    expect(ex?.kind === 'ExampleDecl' && ex.decisions?.map((d) => d.value)).toEqual(['d_10']);
+    expect(assume?.kind === 'AssumeDecl' && assume.decisions?.map(d => d.value)).toEqual(['ADR-01']);
+    expect(inv?.kind === 'InvariantDecl' && inv.decisions?.map(d => d.value)).toEqual(['d_01', 'ADR-02']);
+    expect(rule?.kind === 'RuleDecl' && rule.decisions?.map(d => d.value)).toEqual(['d_03']);
+    expect(rule?.kind === 'RuleDecl' && rule.body.kind === 'cases' && rule.body.skips[0]?.decisions?.map(d => d.value)).toEqual(['d_11']);
+    expect(grid?.kind === 'GridDecl' && grid.decisions?.map(d => d.value)).toEqual(['d_04', 'ADR-05']);
+    expect(action?.kind === 'ActionDecl' && action.decisions?.map(d => d.value)).toEqual(['d_06']);
+    expect(law?.kind === 'LawDecl' && law.decisions?.map(d => d.value)).toEqual(['d_07']);
+    expect(sweep?.kind === 'SweepDecl' && sweep.decisions?.map(d => d.value)).toEqual(['d_08']);
+    expect(sweep?.kind === 'SweepDecl' && sweep.skips[0]?.decisions?.map(d => d.value)).toEqual(['d_09']);
+    expect(ex?.kind === 'ExampleDecl' && ex.decisions?.map(d => d.value)).toEqual(['d_10']);
   });
 
   it('emits E217 on empty bracketed decision provenance list', () => {
     const res = parse(wrapArea('rule r() -> Int because "Reason." [] = 1'), 'sample.canon');
-    expect(res.diagnostics.some((d) => d.code === 'E217')).toBe(true);
+    expect(res.diagnostics.some(d => d.code === 'E217')).toBe(true);
   });
 });
 
@@ -461,7 +459,7 @@ state {
 `;
     const res = parse(src, 'sample.canon');
     expect(res.diagnostics).toHaveLength(0);
-    expect(res.ast?.decls.find((d) => d.kind === 'StateDecl')).toBeDefined();
+    expect(res.ast?.decls.find(d => d.kind === 'StateDecl')).toBeDefined();
   });
 
   it('allows static and var as entity field names without mutability prefix', () => {
@@ -473,10 +471,10 @@ entity Flags bound 2 {
 `);
     const res = parse(src, 'sample.canon');
     expect(res.diagnostics).toHaveLength(0);
-    const entity = res.ast?.decls.find((d) => d.kind === 'EntityDecl');
+    const entity = res.ast?.decls.find(d => d.kind === 'EntityDecl');
     expect(entity?.kind).toBe('EntityDecl');
     if (entity?.kind === 'EntityDecl') {
-      expect(entity.fields.map((f) => [f.name.name, f.mutability, f.explicitMutability])).toEqual([
+      expect(entity.fields.map(f => [f.name.name, f.mutability, f.explicitMutability])).toEqual([
         ['static', 'static', false],
         ['var', 'static', false],
       ]);
@@ -523,7 +521,7 @@ rule verify_list(xs: List<Int>) -> Bool because "Nested." = len(xs) >= 0
 
     for (const bad of ['0.08', '00.8', '0.4', '0.9', '1.0']) {
       const res = parse(`canon ${bad}\narea sample\n`, 'sample.canon');
-      expect(res.diagnostics.some((d) => d.code === 'E103')).toBe(true);
+      expect(res.diagnostics.some(d => d.code === 'E103')).toBe(true);
     }
   });
 
@@ -535,14 +533,14 @@ rule verify_list(xs: List<Int>) -> Bool because "Nested." = len(xs) >= 0
 
     const legacy = parse('spec 0.8\narea sample\nenum Color = red | blue\n', 'sample.canon');
     expect(legacy.ast).not.toBeNull();
-    expect(legacy.diagnostics.some((d) => d.code === 'E103')).toBe(true);
-    expect(legacy.diagnostics.some((d) => d.code === 'E101')).toBe(false);
+    expect(legacy.diagnostics.some(d => d.code === 'E103')).toBe(true);
+    expect(legacy.diagnostics.some(d => d.code === 'E101')).toBe(false);
   });
 
   it('emits E101 for integer literals exceeding safe integer range in expectInt', () => {
     const src = wrapArea('entity Huge bound 99999999999999999999 {\n  x: Int\n}\n');
     const res = parse(src, 'sample.canon');
-    expect(res.diagnostics.some((d) => d.code === 'E101' && d.message.includes('safe integer'))).toBe(true);
+    expect(res.diagnostics.some(d => d.code === 'E101' && d.message.includes('safe integer'))).toBe(true);
   });
 
   it('emits E101 on empty must_stay [] in sweep declaration', () => {
@@ -556,7 +554,7 @@ sweep s on norm because "Check." {
 }
 `);
     const res = parse(src, 'sample.canon');
-    expect(res.diagnostics.some((d) => d.code === 'E101')).toBe(true);
+    expect(res.diagnostics.some(d => d.code === 'E101')).toBe(true);
   });
 
   it('emits E101 on duplicate inductive or steps modifiers in law declarations', () => {
@@ -565,13 +563,13 @@ law l1 [pure, inductive, inductive] because "Dup ind." {
   true
 }
 `);
-    expect(parse(dupInd, 'sample.canon').diagnostics.some((d) => d.code === 'E101')).toBe(true);
+    expect(parse(dupInd, 'sample.canon').diagnostics.some(d => d.code === 'E101')).toBe(true);
 
     const dupSteps = wrapArea(`
 law l2 [pure, steps 1, steps 2] because "Dup steps." {
   true
 }
 `);
-    expect(parse(dupSteps, 'sample.canon').diagnostics.some((d) => d.code === 'E101')).toBe(true);
+    expect(parse(dupSteps, 'sample.canon').diagnostics.some(d => d.code === 'E101')).toBe(true);
   });
 });

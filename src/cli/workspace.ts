@@ -1,13 +1,7 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, posix as pathPosix, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import {
-  DEFAULT_CANON_CONFIG,
-  parseCanonConfig,
-  type CanonConfig,
-  type ChangedSourceFile,
-  type SourceFileInput,
-} from '../core/index.ts';
+import { DEFAULT_CANON_CONFIG, parseCanonConfig, type CanonConfig, type ChangedSourceFile, type SourceFileInput } from '../core/index.ts';
 import { toPosixPath } from '../core/paths.ts';
 import { bunGlobFilesSync } from './runtime-primitives.ts';
 import {
@@ -120,11 +114,11 @@ export function discoverCanonFiles(cwd: string, specsDir: string): string[] {
   const bunMatches = bunGlobFilesSync(root, '**/*.canon');
   if (bunMatches !== null) {
     return bunMatches
-      .filter((rel) => {
+      .filter(rel => {
         const segs = rel.split('/');
-        return !segs.some((s) => s === 'node_modules' || s === '.git' || s === 'dist');
+        return !segs.some(s => s === 'node_modules' || s === '.git' || s === 'dist');
       })
-      .map((rel) => (baseRel === '' ? rel : pathPosix.join(baseRel, rel)))
+      .map(rel => (baseRel === '' ? rel : pathPosix.join(baseRel, rel)))
       .sort((a, b) => a.localeCompare(b));
   }
   const out: string[] = [];
@@ -158,13 +152,7 @@ function isTargetSourcePath(filePath: string, isPython: boolean): boolean {
 }
 
 function shouldSkipTargetDir(name: string, isPython: boolean): boolean {
-  if (
-    name === 'node_modules' ||
-    name === '.git' ||
-    name === 'dist' ||
-    name === '.canon' ||
-    name.startsWith('.tmp-')
-  ) {
+  if (name === 'node_modules' || name === '.git' || name === 'dist' || name === '.canon' || name.startsWith('.tmp-')) {
     return true;
   }
   return isPython && PYTHON_SKIP_DIRS.has(name);
@@ -255,12 +243,7 @@ function fromRepoRelToCwd(cwd: string, repoRoot: string, repoRel: string): strin
 }
 
 /** Reads `<configFileName>` from git revision `<ref>` when present, or returns `fallbackConfig`. */
-export function readGitCanonConfig(
-  cwd: string,
-  ref: string,
-  fallbackConfig: CanonConfig,
-  configFileName = 'canon.toml',
-) {
+export function readGitCanonConfig(cwd: string, ref: string, fallbackConfig: CanonConfig, configFileName = 'canon.toml') {
   const repoRoot = resolveGitTopLevel(cwd) ?? cwd;
   const repoRel = toRepoRelativePrefix(cwd, repoRoot, configFileName);
   return readGitCanonConfigRaw(repoRoot, repoRel, ref, fallbackConfig);
@@ -284,14 +267,14 @@ export function readGitCanonSpecs(
 
   const cleanDir = toRepoRelativePrefix(cwd, repoRoot, toPosixRel(specsDir) || '.');
   const selected = tree.entries
-    .filter((e) => e.path.endsWith('.canon') && (cleanDir === '' || e.path.startsWith(`${cleanDir}/`)))
+    .filter(e => e.path.endsWith('.canon') && (cleanDir === '' || e.path.startsWith(`${cleanDir}/`)))
     .sort((a, b) => a.path.localeCompare(b.path));
   if (selected.length === 0) return { ok: true, files: [] };
 
   const blobs = readGitBlobsBatch(repoRoot, selected);
   if (!blobs.ok) return { ok: false, error: blobs.error, files: [] };
 
-  const files: SourceFileInput[] = selected.map((entry) => ({
+  const files: SourceFileInput[] = selected.map(entry => ({
     path: fromRepoRelToCwd(cwd, repoRoot, entry.path),
     content: blobs.byOid.get(entry.oid) ?? '',
   }));
@@ -338,7 +321,7 @@ export function readChangedTargetFiles(
   for (const repoRel of [...byRepoRel.keys()].sort()) {
     const oldRepoRel = byRepoRel.get(repoRel);
     if (repoRel === '.canon' || repoRel.startsWith('.canon/')) continue;
-    if (isPython && repoRel.split('/').some((seg) => PYTHON_SKIP_DIRS.has(seg))) continue;
+    if (isPython && repoRel.split('/').some(seg => PYTHON_SKIP_DIRS.has(seg))) continue;
     if (skipPrefix !== '' && (repoRel === skipPrefix || repoRel.startsWith(`${skipPrefix}/`))) continue;
     const wsRel = fromRepoRelToCwd(cwd, repoRoot, repoRel);
     if (wsRel === '.canon' || wsRel.startsWith('.canon/')) continue;
@@ -352,8 +335,8 @@ export function readChangedTargetFiles(
   if (!tree.ok) {
     return { ok: false, error: tree.error, files: [] };
   }
-  const wantedSet = new Set(filteredPaths.map((p) => p.oldRepoRel ?? p.repoRel));
-  const matchedEntries = tree.entries.filter((e) => wantedSet.has(e.path));
+  const wantedSet = new Set(filteredPaths.map(p => p.oldRepoRel ?? p.repoRel));
+  const matchedEntries = tree.entries.filter(e => wantedSet.has(e.path));
   for (const e of matchedEntries) baseBlobByPath.set(e.path, e);
   if (matchedEntries.length > 0) {
     const blobs = readGitBlobsBatch(repoRoot, matchedEntries);

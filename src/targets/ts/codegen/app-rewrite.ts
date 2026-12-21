@@ -1,23 +1,81 @@
 import { sanitizeIdent } from './names.ts';
 
 const TS_PARAM_KEYWORDS = new Set([
-  'break', 'case', 'catch', 'class', 'const', 'continue', 'debugger', 'default', 'delete',
-  'do', 'else', 'enum', 'export', 'extends', 'false', 'finally', 'for', 'function', 'if',
-  'implements', 'import', 'in', 'instanceof', 'interface', 'let', 'new', 'null', 'package',
-  'private', 'protected', 'public', 'return', 'static', 'super', 'switch', 'this', 'throw',
-  'true', 'try', 'typeof', 'var', 'void', 'while', 'with', 'yield', 'await', 'arguments', 'eval',
+  'break',
+  'case',
+  'catch',
+  'class',
+  'const',
+  'continue',
+  'debugger',
+  'default',
+  'delete',
+  'do',
+  'else',
+  'enum',
+  'export',
+  'extends',
+  'false',
+  'finally',
+  'for',
+  'function',
+  'if',
+  'implements',
+  'import',
+  'in',
+  'instanceof',
+  'interface',
+  'let',
+  'new',
+  'null',
+  'package',
+  'private',
+  'protected',
+  'public',
+  'return',
+  'static',
+  'super',
+  'switch',
+  'this',
+  'throw',
+  'true',
+  'try',
+  'typeof',
+  'var',
+  'void',
+  'while',
+  'with',
+  'yield',
+  'await',
+  'arguments',
+  'eval',
 ]);
 
 const VALID_TS_IDENT_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 
 export const APP_CONTRACT_RESERVED_NAMES = [
-  'DecodeError', 'DecodeResult', 'ActionInput', 'ActionOutcome', 'QueryInput', 'QueryOutcome',
+  'DecodeError',
+  'DecodeResult',
+  'ActionInput',
+  'ActionOutcome',
+  'QueryInput',
+  'QueryOutcome',
 ] as const;
 
 export const ORACLE_RENAME_SYMBOLS = new Set([
-  'AreaOracleState', 'ImportedStates', 'ActionCall', 'ActionOutcome', 'ACTION_META',
-  'StepResult', 'StepOutcome', 'ActionRunResult', 'canRunAction', 'stepAction', 'createInitialState',
-  'createImportedStates', 'createStateSnapshot',
+  'AreaOracleState',
+  'ImportedStates',
+  'ActionCall',
+  'ActionOutcome',
+  'ACTION_META',
+  'StepResult',
+  'StepOutcome',
+  'ActionRunResult',
+  'canRunAction',
+  'stepAction',
+  'createInitialState',
+  'createImportedStates',
+  'createStateSnapshot',
 ]);
 
 /** Escapes parameter identifiers that collide with JavaScript/TypeScript keywords. */
@@ -31,11 +89,8 @@ export function safeTsParamIdent(name: string): string {
  * Keyword-escaped idents yield to sibling verbatim clean names (appending `_` until free) so
  * e.g. `["class", "class_"]` never collide after escaping.
  */
-export function allocateUniqueTsParamIdents(
-  rawNames: readonly string[],
-  reserved: ReadonlySet<string> = new Set(),
-): readonly string[] {
-  const cleanNames = rawNames.map((n) => sanitizeIdent(n));
+export function allocateUniqueTsParamIdents(rawNames: readonly string[], reserved: ReadonlySet<string> = new Set()): readonly string[] {
+  const cleanNames = rawNames.map(n => sanitizeIdent(n));
   const used = new Set<string>(reserved);
   const out: string[] = [];
   for (let i = 0; i < rawNames.length; i += 1) {
@@ -64,9 +119,7 @@ export function tsObjPropKey(key: string): string {
 
 /** Formats a safe property read expression (`obj.k` or `obj["k"]`). */
 export function tsPropAccess(objExpr: string, key: string): string {
-  return VALID_TS_IDENT_RE.test(key) && key !== '__proto__'
-    ? `${objExpr}.${key}`
-    : `${objExpr}[${JSON.stringify(key)}]`;
+  return VALID_TS_IDENT_RE.test(key) && key !== '__proto__' ? `${objExpr}.${key}` : `${objExpr}[${JSON.stringify(key)}]`;
 }
 
 /** Formats an own-property existence check before reading `obj[key]`. */
@@ -84,11 +137,7 @@ interface ScanState {
   quote: "'" | '"' | '`' | null;
 }
 
-function scanTsLine(
-  line: string,
-  state: ScanState,
-  renameOracleIds: boolean,
-): { readonly braceDelta: number; readonly rewritten: string } {
+function scanTsLine(line: string, state: ScanState, renameOracleIds: boolean): { readonly braceDelta: number; readonly rewritten: string } {
   let braceDelta = 0;
   let out = '';
   let i = 0;
@@ -168,7 +217,7 @@ function scanTsLine(
 /** Rewrites non-string, non-comment internal oracle identifiers to `_O_*` and strips `export `. */
 export function rewriteOracleLinesSafe(lines: readonly string[]): readonly string[] {
   const st: ScanState = { inBlockComment: false, quote: null };
-  return lines.map((ln) => scanTsLine(ln.replace(/^export /, ''), st, true).rewritten);
+  return lines.map(ln => scanTsLine(ln.replace(/^export /, ''), st, true).rewritten);
 }
 
 /** Splits top-level non-exported `type`/`interface`/`const`/`function` blocks using comment/string-aware braces. */

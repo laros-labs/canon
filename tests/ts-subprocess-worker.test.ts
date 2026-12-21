@@ -202,11 +202,7 @@ action tick() -> Int
           `[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n[targets.typescript]\ntest_runner = "${runner}"\n[verification]\nfc_runs = 5\nfc_max_steps = 4\n`,
           'utf8',
         );
-        const res = spawnSync(process.execPath, [BIN, 'test', '--json'], {
-          cwd: dir,
-          encoding: 'utf8',
-          timeout: 20_000,
-        });
+        const res = spawnSync(process.execPath, [BIN, 'test', '--json'], { cwd: dir, encoding: 'utf8', timeout: 20_000 });
         expect(res.signal).toBeNull();
         expect(res.status).toBe(0);
       }

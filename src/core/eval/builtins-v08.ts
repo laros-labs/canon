@@ -3,12 +3,7 @@ import type { IrArea, IrExpr } from '../ir/types.ts';
 import { unwrapType, type SemType } from '../types.ts';
 import { evalLatticeJoinMeet } from './builtins-v06.ts';
 import type { EvalIrExprFn } from './hints.ts';
-import {
-  canonValueEquals,
-  EvalAbortError,
-  type CanonValue,
-  type StateReaderHooks,
-} from './values.ts';
+import { canonValueEquals, EvalAbortError, type CanonValue, type StateReaderHooks } from './values.ts';
 
 const TERMINAL_MAX_STEPS = 10_000;
 
@@ -27,8 +22,7 @@ export interface V08BuiltinEvalArgs {
 /** Evaluates `terminal(...)` and `join_over(...)` built-ins with cycle-safe step caps and lattice folding. */
 export function evalV08BuiltinIrExpr(args: V08BuiltinEvalArgs): CanonValue {
   const { expr, env, irArea, area, program, selfVal, depth, stateReader, evalExpr } = args;
-  const ev = (e: IrExpr, curEnv = env, hint?: SemType) =>
-    evalExpr(e, curEnv, irArea, area, program, selfVal, depth, stateReader, hint);
+  const ev = (e: IrExpr, curEnv = env, hint?: SemType) => evalExpr(e, curEnv, irArea, area, program, selfVal, depth, stateReader, hint);
 
   if (expr.kind === 'terminal') {
     let cur = ev(expr.start);
@@ -47,7 +41,7 @@ export function evalV08BuiltinIrExpr(args: V08BuiltinEvalArgs): CanonValue {
       }
       const nxt = stepVal.value;
       steps += 1;
-      if (steps > TERMINAL_MAX_STEPS || visited.some((v) => canonValueEquals(v, nxt))) {
+      if (steps > TERMINAL_MAX_STEPS || visited.some(v => canonValueEquals(v, nxt))) {
         return { kind: 'option', value: null };
       }
       visited.push(nxt);
@@ -60,13 +54,7 @@ export function evalV08BuiltinIrExpr(args: V08BuiltinEvalArgs): CanonValue {
     throw new EvalAbortError(`join_over requires Lattice type, got ${lt.kind}.`);
   }
   const botIdx = lt.bottomOrdinal ?? 0;
-  let acc: CanonValue = {
-    kind: 'lattice',
-    area: lt.area,
-    name: lt.name,
-    member: lt.members[botIdx]!,
-    ordinal: botIdx,
-  };
+  let acc: CanonValue = { kind: 'lattice', area: lt.area, name: lt.name, member: lt.members[botIdx]!, ordinal: botIdx };
   const iterVal = ev(expr.iter);
   if (iterVal.kind !== 'set' && iterVal.kind !== 'list') {
     throw new EvalAbortError(`join_over iterable expected Set or List, got ${iterVal.kind}.`);

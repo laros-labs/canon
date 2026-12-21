@@ -76,13 +76,21 @@ example "fee baseline" because "Flat zero holds."
     });
 
     const init = runCli(ws, [
-      'task', 'init', 'feature', 'Add tiered fee',
-      '--base', 'main',
-      '--area', 'billing',
-      '--phase', 'spec',
+      'task',
+      'init',
+      'feature',
+      'Add tiered fee',
+      '--base',
+      'main',
+      '--area',
+      'billing',
+      '--phase',
+      'spec',
       '--blind-spec-reads',
-      '--allow-spec', '+rule billing, +example billing',
-      '--allow-code', 'owns(billing)',
+      '--allow-spec',
+      '+rule billing, +example billing',
+      '--allow-code',
+      'owns(billing)',
     ]);
     expect({ status: init.status, err: init.stderr }).toEqual({ status: 0, err: '' });
     const rawTask = readFileSync(join(ws, '.canon/task.canon'), 'utf8');
@@ -213,7 +221,10 @@ example "tiered fee positive" because "Verify 10 percent tiered fee rule."
     const hookEditCodeAfterLock = runCli(
       ws,
       ['hook', 'pre-tool', '--format', 'claude'],
-      JSON.stringify({ tool_name: 'Write', tool_input: { file_path: 'src/billing/fee.ts', content: 'export function fee(): number { return 0; }\n' } }),
+      JSON.stringify({
+        tool_name: 'Write',
+        tool_input: { file_path: 'src/billing/fee.ts', content: 'export function fee(): number { return 0; }\n' },
+      }),
     );
     expect(hookEditCodeAfterLock.status).toBe(0);
 
@@ -240,11 +251,18 @@ rule id(x: Int) -> Int because "Identity helper." = x
     });
 
     const init = runCli(ws, [
-      'task', 'init', 'feature', 'Relax id rule',
-      '--area', 'core',
-      '--phase', 'spec',
-      '--allow-spec', 'core::id',
-      '--allow-weaken', 'core::id',
+      'task',
+      'init',
+      'feature',
+      'Relax id rule',
+      '--area',
+      'core',
+      '--phase',
+      'spec',
+      '--allow-spec',
+      'core::id',
+      '--allow-weaken',
+      'core::id',
     ]);
     expect({ status: init.status, err: init.stderr }).toEqual({ status: 0, err: '' });
     const taskBody = readFileSync(join(ws, '.canon/task.canon'), 'utf8');
@@ -262,10 +280,7 @@ rule id(x: Int) -> Int because "Identity helper." = x
     expect(blindRead.stderr).toContain('Blind-to-code');
 
     const abort = runCli(ws, ['task', 'abort']);
-    expect({ status: abort.status, out: abort.stdout }).toEqual({
-      status: 0,
-      out: 'canon task abort: removed .canon/task.canon\n',
-    });
+    expect({ status: abort.status, out: abort.stdout }).toEqual({ status: 0, out: 'canon task abort: removed .canon/task.canon\n' });
     expect(existsSync(join(ws, '.canon/task.canon'))).toBe(false);
   });
 
@@ -321,6 +336,6 @@ law doubled_even [pure] because "Doubled integer is always even."
       { file: 'specs/beta.canon', ast: parse(modifiedHeadB, 'specs/beta.canon').ast! },
     ]).program;
     const modDiags = verifyTaskSpecDiff(featureContract, baseProg, modifiedProg).diagnostics;
-    expect(modDiags.some((d) => d.code === 'E705')).toBe(true);
+    expect(modDiags.some(d => d.code === 'E705')).toBe(true);
   });
 });

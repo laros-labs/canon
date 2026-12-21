@@ -110,6 +110,8 @@ jobs:
         with:
           node-version: '22'
       - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.5'
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -192,13 +194,8 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.release_sha }}
       - uses: oven-sh/setup-bun@v2
-      - name: Ensure Bun AOT support
-        shell: bash
-        run: |
-          if ! bun build --help | grep -q -- '--aot'; then
-            bun upgrade --canary
-          fi
-          bun --version
+        with:
+          bun-version: '1.5'
       - shell: bash
         run: bun install --frozen-lockfile
       - name: Compile standalone AOT executable
@@ -276,6 +273,8 @@ jobs:
         with:
           node-version: '22'
       - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.5'
       - run: bun install --frozen-lockfile
       - run: bun run build
       - name: Publish to npm via OIDC Trusted Publishing

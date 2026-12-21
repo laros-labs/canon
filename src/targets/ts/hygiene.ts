@@ -5,11 +5,7 @@ import { collectBoundAdapterCandidatePaths, countLines } from '../../core/hygien
 import { attachCloneMembers } from '../../core/hygiene-ratchet.ts';
 import { matchesFolderPrefix, matchesGlobPattern, toPosixPath } from '../../core/paths.ts';
 import { compareCodePoints } from '../../core/tokens.ts';
-import type {
-  CodeSurfaceDelta,
-  TargetAnalysisContext,
-  TargetCodeSurfaceContext,
-} from '../../core/target.ts';
+import type { CodeSurfaceDelta, TargetAnalysisContext, TargetCodeSurfaceContext } from '../../core/target.ts';
 import { findNearTsClonePairs } from './ast-clones.ts';
 import { analyzeTsContractDuplicates } from './contract-dupes.ts';
 import { isGeneratedHygieneExempt, loadWorkspaceGeneratedLockMap } from './hygiene-lock.ts';
@@ -35,18 +31,17 @@ export function analyzeTsHygiene(ctx: TargetAnalysisContext): readonly Diagnosti
       const normPath = toPosixPath(file.path);
       if (isGeneratedHygieneExempt(normPath, file.content, ctx.config, codegenDirs, lockMap)) continue;
       const isAdapter = adapterCandidates.has(normPath);
-      const isTest = test_patterns.some((pat) => matchesGlobPattern(normPath, pat));
+      const isTest = test_patterns.some(pat => matchesGlobPattern(normPath, pat));
       const limit = isAdapter && max_adapter_lines !== undefined ? max_adapter_lines : isTest ? max_test_lines : max_code_lines;
       if (limit === undefined) continue;
       const lines = countLines(file.content);
       if (lines > limit) {
         const label = isAdapter && max_adapter_lines !== undefined ? 'Adapter' : isTest ? 'Test' : 'Source';
-        const span = makeSpan(
-          { line: limit + 1, col: 1, offset: 0 },
-          { line: lines, col: 1, offset: file.content.length },
-        );
+        const span = makeSpan({ line: limit + 1, col: 1, offset: 0 }, { line: lines, col: 1, offset: file.content.length });
         diags.push(
-          makeDiagnostic('W514', file.path, span, `${label} file "${file.path}" has ${lines} lines (limit ${limit}).`, { severity: 'warning' }),
+          makeDiagnostic('W514', file.path, span, `${label} file "${file.path}" has ${lines} lines (limit ${limit}).`, {
+            severity: 'warning',
+          }),
         );
       }
     }
@@ -58,21 +53,30 @@ export function analyzeTsHygiene(ctx: TargetAnalysisContext): readonly Diagnosti
       const normPath = toPosixPath(file.path);
       if (isGeneratedHygieneExempt(normPath, file.content, ctx.config, codegenDirs, lockMap)) continue;
       const isAdapter = adapterCandidates.has(normPath);
-      if (!isAdapter && test_patterns.some((pat) => matchesGlobPattern(normPath, pat))) continue;
+      if (!isAdapter && test_patterns.some(pat => matchesGlobPattern(normPath, pat))) continue;
       skeletons.push(...extractFunctionSkeletons(normPath, file.content, min_clone_nodes, sourceCache.get(normPath, file.content)));
     }
     const cloneGroups = findExactCloneGroups(skeletons, { minNodes: min_clone_nodes, allowlist: clone_allowlist });
     for (const group of cloneGroups) {
       const anchor = group.members[0]!;
-      const peers = group.members.slice(1, 4).map((m) => `"${m.name}" in "${m.file}:${m.line}"`).join(', ');
+      const peers = group.members
+        .slice(1, 4)
+        .map(m => `"${m.name}" in "${m.file}:${m.line}"`)
+        .join(', ');
       const message =
         group.members.length === 2
           ? `Duplicate AST skeleton (${anchor.nodeCount} nodes): "${anchor.name}" in "${anchor.file}:${anchor.line}" matches ${peers}.`
           : `Duplicate AST skeleton (${anchor.nodeCount} nodes, ${group.members.length} occurrences): "${anchor.name}" in "${anchor.file}:${anchor.line}" matches ${peers}${group.members.length > 4 ? `, and ${group.members.length - 4} more` : ''}.`;
       diags.push(
         attachCloneMembers(
-          makeDiagnostic('W515', anchor.file, makeSpan({ line: anchor.line, col: 1, offset: 0 }, { line: anchor.endLine, col: 1, offset: 0 }), message, { severity: 'warning' }),
-          group.members.map((m) => `${m.file}::${m.name}`),
+          makeDiagnostic(
+            'W515',
+            anchor.file,
+            makeSpan({ line: anchor.line, col: 1, offset: 0 }, { line: anchor.endLine, col: 1, offset: 0 }),
+            message,
+            { severity: 'warning' },
+          ),
+          group.members.map(m => `${m.file}::${m.name}`),
         ),
       );
     }
@@ -128,8 +132,7 @@ function extractTsSurface(filePath: string, content: string): ExtractedSurface {
 
   for (const stmt of sf.statements) {
     const modifiers = ts.canHaveModifiers(stmt) ? ts.getModifiers(stmt) : undefined;
-    const isExported =
-      modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) ?? false;
+    const isExported = modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword) ?? false;
 
     if (ts.isExportDeclaration(stmt) && stmt.exportClause !== undefined && ts.isNamedExports(stmt.exportClause)) {
       for (const el of stmt.exportClause.elements) {
@@ -142,17 +145,9 @@ function extractTsSurface(filePath: string, content: string): ExtractedSurface {
         if (isTableInitializer(decl.initializer)) tables.add(decl.name.text);
       }
     } else if (isExported) {
-      if (
-        (ts.isFunctionDeclaration(stmt) ||
-          ts.isClassDeclaration(stmt) ||
-          ts.isEnumDeclaration(stmt)) &&
-        stmt.name !== undefined
-      ) {
+      if ((ts.isFunctionDeclaration(stmt) || ts.isClassDeclaration(stmt) || ts.isEnumDeclaration(stmt)) && stmt.name !== undefined) {
         exports.add(stmt.name.text);
-      } else if (
-        (ts.isInterfaceDeclaration(stmt) || ts.isTypeAliasDeclaration(stmt)) &&
-        stmt.name !== undefined
-      ) {
+      } else if ((ts.isInterfaceDeclaration(stmt) || ts.isTypeAliasDeclaration(stmt)) && stmt.name !== undefined) {
         types.add(stmt.name.text);
       }
     }
@@ -173,7 +168,7 @@ function maxControlNesting(node: ts.Node, depth = 0): number {
     ts.isTryStatement(node);
   const nextDepth = isControl ? depth + 1 : depth;
   if (nextDepth > maxDepth) maxDepth = nextDepth;
-  ts.forEachChild(node, (child) => {
+  ts.forEachChild(node, child => {
     if (ts.isFunctionLike(child)) return;
     const childMax = maxControlNesting(child, nextDepth);
     if (childMax > maxDepth) maxDepth = childMax;
@@ -181,12 +176,7 @@ function maxControlNesting(node: ts.Node, depth = 0): number {
   return maxDepth;
 }
 
-function collectCommentSuppressions(
-  filePath: string,
-  content: string,
-  sf: ts.SourceFile,
-  warnings: string[],
-): void {
+function collectCommentSuppressions(filePath: string, content: string, sf: ts.SourceFile, warnings: string[]): void {
   const seenOffsets = new Set<number>();
   const checkComment = (pos: number, end: number): void => {
     if (seenOffsets.has(pos)) return;
@@ -227,20 +217,13 @@ function collectPatchSmells(filePath: string, content: string, warnings: string[
   collectCommentSuppressions(filePath, content, sf, warnings);
 
   const visit = (node: ts.Node): void => {
-    if (
-      ts.isFunctionDeclaration(node) ||
-      ts.isMethodDeclaration(node) ||
-      ts.isArrowFunction(node) ||
-      ts.isFunctionExpression(node)
-    ) {
+    if (ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node) || ts.isArrowFunction(node) || ts.isFunctionExpression(node)) {
       if (node.body !== undefined) {
         const start = ts.getLineAndCharacterOfPosition(sf, node.getStart(sf, false)).line + 1;
         const end = ts.getLineAndCharacterOfPosition(sf, node.getEnd()).line + 1;
         const fnLines = end - start + 1;
         const fnName =
-          (ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node)) &&
-          node.name !== undefined &&
-          ts.isIdentifier(node.name)
+          (ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node)) && node.name !== undefined && ts.isIdentifier(node.name)
             ? node.name.text
             : '<anonymous>';
         if (fnLines > 80) {
@@ -248,9 +231,7 @@ function collectPatchSmells(filePath: string, content: string, warnings: string[
         }
         const depth = maxControlNesting(node.body, 0);
         if (depth >= 5) {
-          warnings.push(
-            `${filePath}:${start}: function "${fnName}" has nesting depth ${depth} (>= 5)`,
-          );
+          warnings.push(`${filePath}:${start}: function "${fnName}" has nesting depth ${depth} (>= 5)`);
         }
       }
     } else if (node.kind === ts.SyntaxKind.AnyKeyword) {
@@ -292,7 +273,7 @@ export function analyzeTsCodeSurface(ctx: TargetCodeSurfaceContext): CodeSurface
   const lockMap = ctx.workspaceRoot !== undefined ? loadWorkspaceGeneratedLockMap(ctx.workspaceRoot) : null;
   const isNonTestTs = (p: string): boolean => {
     const norm = toPosixPath(p);
-    return /\.(ts|tsx|mts|cts)$/.test(norm) && !testPatterns.some((pat) => matchesGlobPattern(norm, pat));
+    return /\.(ts|tsx|mts|cts)$/.test(norm) && !testPatterns.some(pat => matchesGlobPattern(norm, pat));
   };
   const nearMinNodes = 25;
   const changedQueries: FunctionSkeleton[] = [];
@@ -305,11 +286,10 @@ export function analyzeTsCodeSurface(ctx: TargetCodeSurfaceContext): CodeSurface
     const base = changed.baseContent ?? '';
 
     const basePath = changed.previousPath ?? changed.path;
-    const baseSurface = base.length > 0 ? extractTsSurface(basePath, base) : {
-      exports: new Set<string>(),
-      types: new Set<string>(),
-      tables: new Set<string>(),
-    };
+    const baseSurface =
+      base.length > 0
+        ? extractTsSurface(basePath, base)
+        : { exports: new Set<string>(), types: new Set<string>(), tables: new Set<string>() };
     const headSurface = extractTsSurface(changed.path, head);
 
     for (const exp of headSurface.exports) {
@@ -346,8 +326,7 @@ export function analyzeTsCodeSurface(ctx: TargetCodeSurfaceContext): CodeSurface
 
     if (isNonTestTs(changed.path)) {
       const baseFnKeys = new Set(
-        (base.length > 0 ? extractFunctionSkeletons(basePath, base, nearMinNodes) : [])
-          .map((s) => `${s.name}::${s.exactKey}`),
+        (base.length > 0 ? extractFunctionSkeletons(basePath, base, nearMinNodes) : []).map(s => `${s.name}::${s.exactKey}`),
       );
       for (const s of extractFunctionSkeletons(changed.path, head, nearMinNodes)) {
         if (!baseFnKeys.has(`${s.name}::${s.exactKey}`)) changedQueries.push(s);

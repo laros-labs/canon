@@ -29,12 +29,7 @@ export function parsePreEffectLet(p: ParserCursor, start: Position): ActionLetSt
       : p.atKw('choose')
         ? parseChooseExpr(p)
         : parseExpr(p, true);
-  return {
-    name: lName,
-    ...(lType !== undefined ? { type: lType } : {}),
-    value,
-    span: makeSpan(start, value.span.end),
-  };
+  return { name: lName, ...(lType !== undefined ? { type: lType } : {}), value, span: makeSpan(start, value.span.end) };
 }
 
 export function parsePreEffectRefuse(p: ParserCursor, start: Position): RefuseClause {
@@ -122,9 +117,7 @@ export function parseActionDecl(
     ...(returnType !== undefined ? { returnType } : {}),
     ...(errorType !== undefined ? { errorType } : {}),
     because: becauseRes.because,
-    ...(becauseRes.decisions !== undefined
-      ? { decisions: becauseRes.decisions, decisionsEnd: becauseRes.endPos }
-      : {}),
+    ...(becauseRes.decisions !== undefined ? { decisions: becauseRes.decisions, decisionsEnd: becauseRes.endPos } : {}),
     requires,
     preEffects,
     effects,
@@ -168,11 +161,7 @@ export function parseEffectStmt(p: ParserCursor): EffectStmt | null {
       question = p.expectString();
       p.expectPunct(')');
     }
-    return {
-      kind: 'hole',
-      ...(question !== undefined ? { question } : {}),
-      span: makeSpan(start, p.prev().span.end),
-    };
+    return { kind: 'hole', ...(question !== undefined ? { question } : {}), span: makeSpan(start, p.prev().span.end) };
   }
   if (p.matchKw('destroy')) {
     const start = p.prev().span.start;
@@ -196,7 +185,10 @@ export function parseEffectStmt(p: ParserCursor): EffectStmt | null {
     let elseEffects: readonly EffectStmt[] | undefined;
     if (p.matchKw('else')) elseEffects = parseEffectBlock(p);
     return {
-      kind: 'if', condition, thenEffects, thenEndOffset,
+      kind: 'if',
+      condition,
+      thenEffects,
+      thenEndOffset,
       ...(elseEffects !== undefined ? { elseEffects } : {}),
       span: makeSpan(start, p.prev().span.end),
     };
@@ -211,9 +203,12 @@ export function parseEffectStmt(p: ParserCursor): EffectStmt | null {
     if (p.matchKw('where')) where = parseExpr(p, false);
     const effects = parseEffectBlock(p);
     return {
-      kind: 'for_each', item, entityRef,
+      kind: 'for_each',
+      item,
+      entityRef,
       ...(where !== undefined ? { where } : {}),
-      effects, span: makeSpan(start, p.prev().span.end),
+      effects,
+      span: makeSpan(start, p.prev().span.end),
     };
   }
   if (p.atContextualIdent() && p.atPunct('::', 1)) {

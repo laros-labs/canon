@@ -1,15 +1,7 @@
 import type { Expr, FieldInit, TypeRef } from '../ast.ts';
 import type { Span } from '../diagnostics.ts';
 import { checkAreaImportAllowed, lookupType } from '../env.ts';
-import {
-  checkExpr,
-  cloneContext,
-  diag,
-  extractNonNoneVarNames,
-  narrowCondition,
-  synthExpr,
-  type CheckContext,
-} from '../expr.ts';
+import { checkExpr, cloneContext, diag, extractNonNoneVarNames, narrowCondition, synthExpr, type CheckContext } from '../expr.ts';
 import { formatSemType, unwrapType, type SemType } from '../types.ts';
 
 export type OnMatchExpr = NonNullable<CheckContext['onMatchExpr']>;
@@ -51,20 +43,10 @@ export function checkCreateExprType(
   if (tEntry.area !== ctx.area.areaName) {
     if (options?.allowReadsForeign) {
       if (!ctx.area.readsAreas.has(tEntry.area) && !ctx.area.transitiveReadsAreas.has(tEntry.area)) {
-        diag(
-          ctx,
-          'E220',
-          span,
-          `Cannot seed foreign entity "${tEntry.area}::${tEntry.name}" without "reads ${tEntry.area}".`,
-        );
+        diag(ctx, 'E220', span, `Cannot seed foreign entity "${tEntry.area}::${tEntry.name}" without "reads ${tEntry.area}".`);
       }
     } else {
-      diag(
-        ctx,
-        'E216',
-        span,
-        `Cross-area mutation: cannot create entity "${tEntry.name}" owned by area "${tEntry.area}".`,
-      );
+      diag(ctx, 'E216', span, `Cross-area mutation: cannot create entity "${tEntry.name}" owned by area "${tEntry.area}".`);
     }
   }
   let fieldCtx = options?.when !== undefined ? narrowCondition(options.when, ctx).thenCtx : ctx;

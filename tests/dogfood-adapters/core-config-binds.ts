@@ -1,10 +1,4 @@
-import {
-  CanonConfigError,
-  DEFAULT_CANON_CONFIG,
-  parseCanonConfig,
-  parse,
-  parseAstCodecOpts,
-} from '../../src/core/index.ts';
+import { CanonConfigError, DEFAULT_CANON_CONFIG, parseCanonConfig, parse, parseAstCodecOpts } from '../../src/core/index.ts';
 import { resolveTsTargetConfig, tsTargetPlugin } from '../../src/targets/ts/index.ts';
 import { createMemoProbe } from './probe-helpers.ts';
 
@@ -70,9 +64,7 @@ max_hook_output_lines = 30
 function evalConfigCase(c: string): string {
   switch (c) {
     case 'empty_defaults':
-      return JSON.stringify(parseCanonConfig('')) === JSON.stringify(DEFAULT_CANON_CONFIG)
-        ? 'config_ok'
-        : 'config_error';
+      return JSON.stringify(parseCanonConfig('')) === JSON.stringify(DEFAULT_CANON_CONFIG) ? 'config_ok' : 'config_error';
     case 'full_toml': {
       const cfg = parseCanonConfig(FULL_TOML);
       const tsCfg = resolveTsTargetConfig(cfg);
@@ -108,14 +100,10 @@ function evalConfigCase(c: string): string {
     case 'unknown_section':
       return expectThrowsConfigError('[unknown_section]\nfoo = 1\n') ? 'config_error' : 'config_ok';
     case 'dup_section':
-      return expectThrowsConfigError('[project]\nspecs_dir = "specs"\n[project]\ntarget = "ts"\n')
-        ? 'config_error'
-        : 'config_ok';
+      return expectThrowsConfigError('[project]\nspecs_dir = "specs"\n[project]\ntarget = "ts"\n') ? 'config_error' : 'config_ok';
     case 'disabled_gov_preserved': {
       const g = parseCanonConfig('[governance]\nenabled = false\nrequire_decisions = true\nverify_cmd = "echo fail"\n').governance;
-      return g.enabled === false && g.require_decisions === true && g.verify_cmd === 'echo fail'
-        ? 'config_ok'
-        : 'config_error';
+      return g.enabled === false && g.require_decisions === true && g.verify_cmd === 'echo fail' ? 'config_ok' : 'config_error';
     }
     case 'proto_pollution': {
       const r1 = expectThrowsConfigError('[__proto__]\nenabled = true\nverify_cmd = "echo pwned"\n');

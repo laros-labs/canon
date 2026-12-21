@@ -14,10 +14,7 @@ import { compareOracleByType } from './adapter-codec-helpers.ts';
 const UTF8_DECODER = new TextDecoder();
 const UTF8_ENCODER = new TextEncoder();
 
-function resolveEnumMembers(
-  t: Extract<SemType, { kind: 'enum' | 'lattice' | 'subset' }>,
-  program: ProgramEnv,
-): readonly string[] {
+function resolveEnumMembers(t: Extract<SemType, { kind: 'enum' | 'lattice' | 'subset' }>, program: ProgramEnv): readonly string[] {
   if (t.kind === 'subset') {
     const parent = program.areas.get(t.parentEnum.area)?.types.get(t.parentEnum.name);
     if (parent !== undefined) {
@@ -57,13 +54,7 @@ function isOracleNone(val: unknown, optType: Extract<SemType, { kind: 'option' }
 }
 
 /** Marshals an internal TS oracle value into its wire representation under `opts`. */
-export function oracleToWireValue(
-  val: unknown,
-  type: SemType,
-  opts: CodecOptions,
-  program: ProgramEnv,
-  label = 'value',
-): unknown {
+export function oracleToWireValue(val: unknown, type: SemType, opts: CodecOptions, program: ProgramEnv, label = 'value'): unknown {
   const u = unwrapType(type);
   switch (u.kind) {
     case 'unit':
@@ -98,19 +89,14 @@ export function oracleToWireValue(
         return opts.option === 'undefined' || opts.option === 'omit' ? undefined : null;
       }
       const inner =
-        boxed && typeof val === 'object' && val !== null && 'tag' in val
-          ? (val as unknown as { readonly value: unknown }).value
-          : val;
+        boxed && typeof val === 'object' && val !== null && 'tag' in val ? (val as unknown as { readonly value: unknown }).value : val;
       const encoded = oracleToWireValue(inner, u.elem, opts, program, label);
       return boxed ? { tag: 'some', value: encoded } : encoded;
     }
     case 'result': {
       if (val === null || typeof val !== 'object') return val;
       const r = val as { readonly ok: boolean; readonly value: unknown };
-      return {
-        ok: r.ok,
-        value: oracleToWireValue(r.value, r.ok ? u.ok : u.err, opts, program, `${label}.value`),
-      };
+      return { ok: r.ok, value: oracleToWireValue(r.value, r.ok ? u.ok : u.err, opts, program, `${label}.value`) };
     }
     case 'list':
     case 'set':
@@ -118,9 +104,7 @@ export function oracleToWireValue(
       if (val instanceof Set) return [...val].map((el, i) => oracleToWireValue(el, u.elem, opts, program, `${label}[${i}]`));
       return val;
     case 'tuple':
-      return Array.isArray(val)
-        ? u.elems.map((et, i) => oracleToWireValue(val[i], et, opts, program, `${label}[${i}]`))
-        : val;
+      return Array.isArray(val) ? u.elems.map((et, i) => oracleToWireValue(val[i], et, opts, program, `${label}[${i}]`)) : val;
     case 'map': {
       const pairs = val instanceof Map ? [...val.entries()] : Array.isArray(val) ? (val as readonly [unknown, unknown][]) : null;
       if (pairs === null) return val;
@@ -162,10 +146,7 @@ export function oracleToWireValue(
         return out;
       }
       if (argTs.length === 0) return { kind: variant };
-      return {
-        kind: variant,
-        args: argTs.map((at, i) => oracleToWireValue(rawArgs[i], at, opts, program, `${label}.args[${i}]`)),
-      };
+      return { kind: variant, args: argTs.map((at, i) => oracleToWireValue(rawArgs[i], at, opts, program, `${label}.args[${i}]`)) };
     }
     default:
       return val;
@@ -181,8 +162,7 @@ export interface WireDecodeContext {
 /** Strictly decodes a wire TS value governed by `ctx.opts` back into an internal TS oracle value. */
 export function wireToOracleValue(raw: unknown, type: SemType, ctx: WireDecodeContext): unknown {
   const { opts, program, label = 'value' } = ctx;
-  const sub = (v: unknown, t: SemType, subLabel: string): unknown =>
-    wireToOracleValue(v, t, { opts, program, label: subLabel });
+  const sub = (v: unknown, t: SemType, subLabel: string): unknown => wireToOracleValue(v, t, { opts, program, label: subLabel });
   const u = unwrapType(type);
   switch (u.kind) {
     case 'unit':
@@ -258,10 +238,7 @@ export function wireToOracleValue(raw: unknown, type: SemType, ctx: WireDecodeCo
         throw new AdapterDiagnosticError('E506', `Expected Result object { ok, value } for ${label}.`);
       }
       const r = raw as { readonly ok: boolean; readonly value: unknown };
-      return {
-        ok: r.ok,
-        value: sub(r.value, r.ok ? u.ok : u.err, `${label}.value`),
-      };
+      return { ok: r.ok, value: sub(r.value, r.ok ? u.ok : u.err, `${label}.value`) };
     }
     case 'list':
       if (!Array.isArray(raw)) {
@@ -369,10 +346,7 @@ export function wireToOracleValue(raw: unknown, type: SemType, ctx: WireDecodeCo
       if (!Array.isArray(rawArgs) || rawArgs.length !== argTs.length) {
         throw new AdapterDiagnosticError('E506', `Union variant "${kind}" expected ${argTs.length} arg(s) in ${label}.`);
       }
-      return {
-        kind,
-        args: argTs.map((at, i) => sub(rawArgs[i], at, `${label}.args[${i}]`)),
-      };
+      return { kind, args: argTs.map((at, i) => sub(rawArgs[i], at, `${label}.args[${i}]`)) };
     }
     default:
       return raw;

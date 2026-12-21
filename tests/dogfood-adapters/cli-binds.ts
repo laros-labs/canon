@@ -1,15 +1,6 @@
 import { resolve } from 'node:path';
-import {
-  DEFAULT_CANON_CONFIG,
-  checkProgram,
-  diffPrograms,
-  parse,
-} from '../../src/core/index.ts';
-import {
-  needsTargetBoundaryCheck,
-  needsTargetHygieneCheck,
-  shouldRunTargetAnalysis,
-} from '../../src/cli/cmd-check.ts';
+import { DEFAULT_CANON_CONFIG, checkProgram, diffPrograms, parse } from '../../src/core/index.ts';
+import { needsTargetBoundaryCheck, needsTargetHygieneCheck, shouldRunTargetAnalysis } from '../../src/cli/cmd-check.ts';
 import { runGovernanceVerify } from '../../src/cli/governance.ts';
 import { readChangedTargetFiles, readGitCanonSpecs } from '../../src/cli/workspace.ts';
 
@@ -25,14 +16,8 @@ export function liveShouldRunTargetAnalysis(hasConfigFile: boolean, hasHostClaus
 }
 
 /** Live deferred source discovery check bound by `canon_cli::live_needs_source_discovery`. */
-export function liveNeedsSourceDiscovery(
-  hasHostClause: boolean,
-  hasBoundaries: boolean,
-  hasHygiene: boolean,
-): boolean {
-  const src = hasHostClause
-    ? 'canon 0.8\narea owned\n  owns code "src/owned/"\n'
-    : 'canon 0.8\narea plain\n';
+export function liveNeedsSourceDiscovery(hasHostClause: boolean, hasBoundaries: boolean, hasHygiene: boolean): boolean {
+  const src = hasHostClause ? 'canon 0.8\narea owned\n  owns code "src/owned/"\n' : 'canon 0.8\narea plain\n';
   const prog = checkProgram([{ file: 'sample.canon', ast: parse(src, 'sample.canon').ast! }]).program;
   const cfg = {
     ...DEFAULT_CANON_CONFIG,
@@ -41,7 +26,13 @@ export function liveNeedsSourceDiscovery(
       : { siblings_isolated: [], only_in: [], banned_calls: [] },
     hygiene: hasHygiene
       ? { ...DEFAULT_CANON_CONFIG.hygiene, max_code_lines: 400 }
-      : { ...DEFAULT_CANON_CONFIG.hygiene, max_code_lines: undefined, max_test_lines: undefined, min_clone_nodes: undefined, scan_secrets: false },
+      : {
+          ...DEFAULT_CANON_CONFIG.hygiene,
+          max_code_lines: undefined,
+          max_test_lines: undefined,
+          min_clone_nodes: undefined,
+          scan_secrets: false,
+        },
   };
   return needsTargetBoundaryCheck(prog, cfg) || needsTargetHygieneCheck(cfg);
 }
@@ -66,7 +57,10 @@ function getGovVerdicts(): ReadonlyMap<string, string> {
     { cited_decisions: [] },
     ROOT,
   );
-  const map = new Map<string, string>([['no_diagnostic', 'gov_ok'], ['malformed_entry', 'error_unapproved_e701']]);
+  const map = new Map<string, string>([
+    ['no_diagnostic', 'gov_ok'],
+    ['malformed_entry', 'error_unapproved_e701'],
+  ]);
   for (const d of res.diagnostics) {
     const mapped = d.code === 'W702' ? 'warn_superseded_w702' : 'error_unapproved_e701';
     if (d.message === 'superseded') map.set('superseded', mapped);
@@ -107,11 +101,11 @@ grid fallback(route: Route) -> Bool because "Wildcard fallback." {
     return checkProgram([{ file: 'sample.canon', ast: parsed.ast! }]).program;
   };
   const report = diffPrograms(mkProg(false, true), mkProg(true, false));
-  const grid = report.changed_symbols.find((s) => s.name === 'allow');
+  const grid = report.changed_symbols.find(s => s.name === 'allow');
   return (
     grid?.change === 'modified' &&
     JSON.stringify(grid.grid_flips) === JSON.stringify([{ inputs: ['primary'], old_outcome: 'true', new_outcome: 'false' }]) &&
-    report.diagnostics.some((d) => d.code === 'W307')
+    report.diagnostics.some(d => d.code === 'W307')
   );
 }
 

@@ -1,12 +1,6 @@
 import type { QualifiedName } from './ast.ts';
 import type { DiagnosticCode } from './diagnostics.ts';
-import {
-  checkAreaImportAllowed,
-  type AreaEnv,
-  type CallableEntry,
-  type ConstructorEntry,
-  type ProgramEnv,
-} from './env-state.ts';
+import { checkAreaImportAllowed, type AreaEnv, type CallableEntry, type ConstructorEntry, type ProgramEnv } from './env-state.ts';
 import type { SemType } from './types.ts';
 
 export function ctorType(c: ConstructorEntry): SemType {
@@ -36,11 +30,9 @@ export function lookupCallable(
       return { error: importErr, code: 'E504' };
     }
     const entry = targetArea.callables.get(name);
-    return entry !== undefined
-      ? { entry }
-      : { error: `Unknown callable "${name}" in area "${areaQualifier}".`, code: 'E201' };
+    return entry !== undefined ? { entry } : { error: `Unknown callable "${name}" in area "${areaQualifier}".`, code: 'E201' };
   }
-  return { error: `Invalid callable reference "${segs.map((s) => s.name).join('::')}".` };
+  return { error: `Invalid callable reference "${segs.map(s => s.name).join('::')}".` };
 }
 
 export function resolveConstructor(
@@ -52,10 +44,7 @@ export function resolveConstructor(
   const segs = qname.segments;
   if (segs.length === 1) {
     const name = segs[0]!.name;
-    const all = [
-      ...(area.constructors.get(name) ?? []),
-      ...(area.importedConstructors.get(name) ?? []),
-    ];
+    const all = [...(area.constructors.get(name) ?? []), ...(area.importedConstructors.get(name) ?? [])];
     if (all.length === 0) {
       return { error: `Unknown identifier or constructor "${name}".` };
     }
@@ -63,22 +52,17 @@ export function resolveConstructor(
       return { entry: all[0]! };
     }
     if (expectedType !== undefined && expectedType.kind !== 'error' && expectedType.kind !== 'never') {
-      const narrowed = all.filter((c) => matchesExpectedConstructor(c, expectedType));
+      const narrowed = all.filter(c => matchesExpectedConstructor(c, expectedType));
       if (narrowed.length === 1) return { entry: narrowed[0]! };
     }
-    return {
-      ambiguous: true,
-      code: 'E204',
-      error: `Ambiguous variant/constructor "${name}"; qualify it as TypeName::${name}.`,
-    };
+    return { ambiguous: true, code: 'E204', error: `Ambiguous variant/constructor "${name}"; qualify it as TypeName::${name}.` };
   }
 
   if (segs.length === 2) {
     const left = segs[0]!.name;
     const right = segs[1]!.name;
     const key = `${left}::${right}`;
-    const qEntry =
-      area.qualifiedConstructors.get(key) ?? area.importedQualifiedConstructors.get(key);
+    const qEntry = area.qualifiedConstructors.get(key) ?? area.importedQualifiedConstructors.get(key);
     if (qEntry !== undefined) return { entry: qEntry };
     const targetArea = program.areas.get(left);
     if (targetArea !== undefined) {
@@ -88,7 +72,7 @@ export function resolveConstructor(
       if (list.length === 1) return { entry: list[0]! };
       if (list.length > 1) {
         if (expectedType !== undefined) {
-          const narrowed = list.filter((c) => matchesExpectedConstructor(c, expectedType));
+          const narrowed = list.filter(c => matchesExpectedConstructor(c, expectedType));
           if (narrowed.length === 1) return { entry: narrowed[0]! };
         }
         return {
@@ -117,7 +101,7 @@ export function resolveConstructor(
     return { entry: qEntry };
   }
 
-  return { code: 'E201', error: `Invalid qualified name "${segs.map((s) => s.name).join('::')}".` };
+  return { code: 'E201', error: `Invalid qualified name "${segs.map(s => s.name).join('::')}".` };
 }
 
 function matchesExpectedConstructor(c: ConstructorEntry, expected: SemType): boolean {
@@ -133,11 +117,7 @@ function matchesExpectedConstructor(c: ConstructorEntry, expected: SemType): boo
         return expected.area === c.area && expected.name === c.enumName;
       }
       if (expected.kind === 'subset') {
-        return (
-          expected.parentEnum.area === c.area &&
-          expected.parentEnum.name === c.enumName &&
-          expected.members.includes(c.name)
-        );
+        return expected.parentEnum.area === c.area && expected.parentEnum.name === c.enumName && expected.members.includes(c.name);
       }
       return false;
     case 'lattice_rung':

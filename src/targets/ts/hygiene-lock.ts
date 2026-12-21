@@ -2,11 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { CanonConfig } from '../../core/config.ts';
-import {
-  flattenGeneratedLock,
-  GENERATED_LOCK_REL_PATH,
-  parseGeneratedLock,
-} from '../../core/generated-lock.ts';
+import { flattenGeneratedLock, GENERATED_LOCK_REL_PATH, parseGeneratedLock } from '../../core/generated-lock.ts';
 import { matchesFolderPrefix, toPosixPath } from '../../core/paths.ts';
 import { tsAppHygieneExempt, tsAppLockHygieneExempt } from './canon_typescript.rules.canon.ts';
 
@@ -35,13 +31,14 @@ export function isGeneratedHygieneExempt(
   codegenDirs: readonly string[],
   lockMap: ReadonlyMap<string, string> | null,
 ): boolean {
-  const genDir = toPosixPath(config.project.gen_dir.trim()).replace(/^(?:\.\/)+/, '').replace(/\/+$/, '');
+  const genDir = toPosixPath(config.project.gen_dir.trim())
+    .replace(/^(?:\.\/)+/, '')
+    .replace(/\/+$/, '');
   const inGenDir = genDir.length > 0 && genDir !== '.' && matchesFolderPrefix(normPath, genDir);
   if (lockMap !== null) {
     const expectedHash = lockMap.get(normPath);
     const hashMatches =
-      expectedHash !== undefined &&
-      createHash('sha256').update(normalizeLf(content), 'utf8').digest('hex') === expectedHash;
+      expectedHash !== undefined && createHash('sha256').update(normalizeLf(content), 'utf8').digest('hex') === expectedHash;
     return tsAppLockHygieneExempt(inGenDir, hashMatches);
   }
   if (inGenDir) return true;
@@ -50,6 +47,6 @@ export function isGeneratedHygieneExempt(
   if (hasCustomLayout) return false;
   return tsAppHygieneExempt(
     /\.gen\.(ts|tsx|mts|cts)$/i.test(normPath),
-    codegenDirs.some((dir) => matchesFolderPrefix(normPath, dir)),
+    codegenDirs.some(dir => matchesFolderPrefix(normPath, dir)),
   );
 }

@@ -1,11 +1,4 @@
-import type {
-  AssumeDecl,
-  EntityDecl,
-  InvariantDecl,
-  RuleDecl,
-  StateDecl,
-  TypeDecl,
-} from '../ast.ts';
+import type { AssumeDecl, EntityDecl, InvariantDecl, RuleDecl, StateDecl, TypeDecl } from '../ast.ts';
 import { diag, makeBaseContext, checkExpr, checkOutcome, narrowCondition } from '../expr.ts';
 import type { Diagnostic } from '../diagnostics.ts';
 import type { AreaEnv, ProgramEnv } from '../env.ts';
@@ -51,7 +44,11 @@ export function checkTypeAliasWhere(
 }
 
 export function checkEntityDefaults(
-  decl: EntityDecl, area: AreaEnv, program: ProgramEnv, diags: Diagnostic[], onMatchExpr: OnMatchExpr,
+  decl: EntityDecl,
+  area: AreaEnv,
+  program: ProgramEnv,
+  diags: Diagnostic[],
+  onMatchExpr: OnMatchExpr,
 ): void {
   const entity = area.types.get(decl.name.name)?.semType;
   if (entity?.kind !== 'entity') return;
@@ -76,29 +73,33 @@ export function checkEntityDefaults(
     drainMonoRules(monoState, program);
     const extraRulesByArea = new Map<string, Map<string, IrRule>>();
     for (const [an, rs] of monoState.monoRulesByArea) {
-      extraRulesByArea.set(an, new Map(rs.map((r) => [r.name, r])));
+      extraRulesByArea.set(an, new Map(rs.map(r => [r.name, r])));
     }
     const isCtxBuiltin = (n: string): boolean => ['instances', 'live', 'at', 'next', 'once', 'historically', 'unchanged'].includes(n);
-    if (irExprHasDependency(ir, ownerIr, program, (node) =>
-      node.kind === 'state_field' || node.kind === 'unchanged_all' ||
-      (node.kind === 'field' && (node.targetKind === 'entity' || node.targetKind === 'atom')) ||
-      (node.kind === 'builtin' && isCtxBuiltin(node.name)) ||
-      (node.kind === 'call' && (
-        node.target.kind === 'binds_fn' || node.target.kind === 'query' ||
-        (node.target.kind === 'builtin' && isCtxBuiltin(node.target.name))
-      )), new Set(), extraRulesByArea)) {
+    if (
+      irExprHasDependency(
+        ir,
+        ownerIr,
+        program,
+        node =>
+          node.kind === 'state_field' ||
+          node.kind === 'unchanged_all' ||
+          (node.kind === 'field' && (node.targetKind === 'entity' || node.targetKind === 'atom')) ||
+          (node.kind === 'builtin' && isCtxBuiltin(node.name)) ||
+          (node.kind === 'call' &&
+            (node.target.kind === 'binds_fn' ||
+              node.target.kind === 'query' ||
+              (node.target.kind === 'builtin' && isCtxBuiltin(node.target.name)))),
+        new Set(),
+        extraRulesByArea,
+      )
+    ) {
       diag(ctx, 'E212', f.defaultValue.span, 'Entity defaults must be closed and cannot depend on runtime context.');
     }
   }
 }
 
-export function checkStateDecl(
-  decl: StateDecl,
-  area: AreaEnv,
-  program: ProgramEnv,
-  diags: Diagnostic[],
-  onMatchExpr: OnMatchExpr,
-): void {
+export function checkStateDecl(decl: StateDecl, area: AreaEnv, program: ProgramEnv, diags: Diagnostic[], onMatchExpr: OnMatchExpr): void {
   const ctx = makeBaseContext(area, program, diags, 'state_init', { onMatchExpr });
   for (const f of decl.fields) {
     const sf = area.stateFields.get(f.name.name);
@@ -107,22 +108,10 @@ export function checkStateDecl(
   }
 }
 
-export function checkRuleDecl(
-  decl: RuleDecl,
-  area: AreaEnv,
-  program: ProgramEnv,
-  diags: Diagnostic[],
-  onMatchExpr: OnMatchExpr,
-): void {
+export function checkRuleDecl(decl: RuleDecl, area: AreaEnv, program: ProgramEnv, diags: Diagnostic[], onMatchExpr: OnMatchExpr): void {
   const entry = area.callables.get(decl.name.name);
   if (entry === undefined || entry.kind !== 'rule') return;
-  const ctx = makeBaseContext(
-    area,
-    program,
-    diags,
-    entry.purity === 'state_reader' ? 'state_rule' : 'pure_rule',
-    { onMatchExpr },
-  );
+  const ctx = makeBaseContext(area, program, diags, entry.purity === 'state_reader' ? 'state_rule' : 'pure_rule', { onMatchExpr });
   for (const p of entry.params) {
     ctx.locals.set(p.name, p.type);
   }
@@ -162,13 +151,7 @@ function checkBoolDecl(
   checkExpr(decl.expr, { kind: 'bool' }, ctx);
 }
 
-export function checkAssumeDecl(
-  decl: AssumeDecl,
-  area: AreaEnv,
-  program: ProgramEnv,
-  diags: Diagnostic[],
-  onMatchExpr: OnMatchExpr,
-): void {
+export function checkAssumeDecl(decl: AssumeDecl, area: AreaEnv, program: ProgramEnv, diags: Diagnostic[], onMatchExpr: OnMatchExpr): void {
   checkBoolDecl(decl, 'assume', area, program, diags, onMatchExpr);
 }
 

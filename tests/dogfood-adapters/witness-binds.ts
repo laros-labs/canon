@@ -6,7 +6,7 @@ import { createMemoProbe, resolvePythonExec, ROOT, runAsyncProbe, withTempWorksp
 
 export const liveWitnessInput = createMemoProbe<string, string>((kind: string): string => {
   const validJson = JSON.stringify({ area: 'counter', steps: [{ action: 'inc', args: {} }] });
-  return withTempWorkspace('win-in', {}, (dir) => {
+  return withTempWorkspace('win-in', {}, dir => {
     if (kind === 'single_json_file') {
       const p = join(dir, 'one.witness.json');
       writeFileSync(p, validJson, 'utf8');
@@ -49,7 +49,7 @@ function ensureInitStrategyCache(): Map<string, string> {
   const results = withTempWorkspace(
     'win-init-all',
     {},
-    (dir) =>
+    dir =>
       runAsyncProbe<Record<string, string>>(
         dir,
         `import { checkProgram, parse, parseCanonicalTraceJson, replayCanonicalTrace } from ${coreImport};
@@ -200,7 +200,7 @@ export const liveFailureWitnessRoundtrip = createMemoProbe<string, string>((c: s
         'specs/py_witness_probe.canon': PY_CASE_SPEC,
         'specs/py_ad.py': PY_CASE_AD,
       },
-      (dir) => {
+      dir => {
         const runPyCli = (args: string[]) =>
           spawnSync('bun', [join(ROOT, 'src', 'cli', 'bin.ts'), ...args], {
             cwd: dir,
@@ -210,13 +210,13 @@ export const liveFailureWitnessRoundtrip = createMemoProbe<string, string>((c: s
         const failRes = runPyCli(['test', '--json']);
         if (failRes.status !== 1) return 'witness_failed';
         const diags = JSON.parse(failRes.stdout) as { code: string; hint?: string }[];
-        const d = diags.find((x) => x.code === 'E506');
+        const d = diags.find(x => x.code === 'E506');
         const m = d?.hint?.match(/Witness saved to ([^\s)]+)/);
         if (!m) return 'witness_failed';
         const replayRes = runPyCli(['test', '--replay-witnesses', m[1]!, '--runs', '1', '--json']);
         if (replayRes.status !== 1) return 'witness_failed';
         const rDiags = JSON.parse(replayRes.stdout) as { code: string; message: string }[];
-        const hasWitnessFail = rDiags.some((x) => x.code === 'E506' && x.message.startsWith("Witness '"));
+        const hasWitnessFail = rDiags.some(x => x.code === 'E506' && x.message.startsWith("Witness '"));
         return hasWitnessFail ? 'witness_reproduces_failure' : 'witness_failed';
       },
     );
@@ -234,7 +234,7 @@ export const liveFailureWitnessRoundtrip = createMemoProbe<string, string>((c: s
       'specs/witness_probe.canon': spec,
       'specs/ad.ts': TS_CASES_AD,
     },
-    (dir) => {
+    dir => {
       const runWithEnv = (args: string[]) =>
         spawnSync('bun', [join(ROOT, 'src', 'cli', 'bin.ts'), ...args], {
           cwd: dir,
@@ -245,14 +245,14 @@ export const liveFailureWitnessRoundtrip = createMemoProbe<string, string>((c: s
       if (r1.status !== 1) return 'witness_failed';
       const diags = JSON.parse(r1.stdout) as { code: string; hint?: string }[];
       const expectedCode = c === 'ts_handle_e509' ? 'E509' : 'E506';
-      const d = diags.find((x) => x.code === expectedCode);
+      const d = diags.find(x => x.code === expectedCode);
       const m = d?.hint?.match(/Witness saved to ([^\s)]+)/);
       if (!m) return 'witness_failed';
       const r2 = runWithEnv(['test', '--replay-witnesses', m[1]!, '--runs', '1', '--json']);
       if (r2.status !== 1) return 'witness_failed';
       const rDiags = JSON.parse(r2.stdout) as { code: string; message: string; hint?: string }[];
       const hasWitnessFail = rDiags.some(
-        (x) => x.code === expectedCode && (x.message.startsWith('Witness "') || (x.hint?.startsWith('Witness "') ?? false)),
+        x => x.code === expectedCode && (x.message.startsWith('Witness "') || (x.hint?.startsWith('Witness "') ?? false)),
       );
       return hasWitnessFail ? 'witness_reproduces_failure' : 'witness_failed';
     },

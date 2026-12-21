@@ -29,12 +29,12 @@ export function compileCallIrExpr(
       const fnKey = callableKey(t.area ?? ctx.area.areaName, t.name);
       const fnName = ctx.ruleFnByKey.get(fnKey) ?? `fn_${sanitizeIdent(t.name)}`;
       const isReader = t.kind === 'query' ? true : (ctx.isReaderByKey.get(fnKey) ?? t.isStateReader);
-      const argCodes = expr.args.map((a) => compileExpr(a, ctx, 0));
+      const argCodes = expr.args.map(a => compileExpr(a, ctx, 0));
       const fullArgs = isReader ? [ctx.readerCallCtxExpr ?? ctx.ctxVar, ...argCodes] : argCodes;
       return `${fnName}(${fullArgs.join(', ')})`;
     }
     case 'union_variant': {
-      const argCodes = expr.args.map((a) => compileExpr(a, ctx, 0));
+      const argCodes = expr.args.map(a => compileExpr(a, ctx, 0));
       if (argCodes.length === 0) {
         return `{ kind: ${JSON.stringify(t.name)} as const }`;
       }

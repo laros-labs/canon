@@ -1,12 +1,4 @@
-import type {
-  ExampleDecl,
-  ExampleRunStmt,
-  FieldInit,
-  GivenStmt,
-  IdentNode,
-  StepBind,
-  TypeExpr,
-} from '../ast.ts';
+import type { ExampleDecl, ExampleRunStmt, FieldInit, GivenStmt, IdentNode, StepBind, TypeExpr } from '../ast.ts';
 import { makeSpan } from '../diagnostics.ts';
 import { parseCreateExpr } from './decls-actions.ts';
 import { parseArgList, parseExpr, parseFieldInitList } from './expr.ts';
@@ -28,11 +20,7 @@ export function parseExampleDecl(p: ParserCursor): ExampleDecl {
     if (p.matchKw('given')) {
       const gStart = p.prev().span.start;
       if (seenRunStmt) {
-        p.errorAt(
-          'E101',
-          p.prev().span,
-          'All "given" statements must appear before "let", "step", and "expect" statements.',
-        );
+        p.errorAt('E101', p.prev().span, 'All "given" statements must appear before "let", "step", and "expect" statements.');
       }
       const gName = p.expectContextualIdent('snake', 'Given binding');
       if (p.matchPunct(':')) {
@@ -52,12 +40,7 @@ export function parseExampleDecl(p: ParserCursor): ExampleDecl {
       } else {
         p.expectPunct('=');
         const value = p.atKw('create') ? parseCreateExpr(p) : parseExpr(p, true);
-        givens.push({
-          kind: 'assigned',
-          name: gName,
-          value,
-          span: makeSpan(gStart, value.span.end),
-        });
+        givens.push({ kind: 'assigned', name: gName, value, span: makeSpan(gStart, value.span.end) });
       }
     } else if (p.matchKw('let')) {
       seenRunStmt = true;
@@ -102,29 +85,15 @@ export function parseExampleDecl(p: ParserCursor): ExampleDecl {
       p.expectPunct('(');
       const args = p.atPunct(')') ? [] : parseArgList(p);
       const sEnd = p.expectPunct(')').span.end;
-      stmts.push({
-        kind: 'step',
-        ...(bind !== undefined ? { bind } : {}),
-        action,
-        args,
-        span: makeSpan(sStart, sEnd),
-      });
+      stmts.push({ kind: 'step', ...(bind !== undefined ? { bind } : {}), action, args, span: makeSpan(sStart, sEnd) });
     } else if (p.matchKw('expect')) {
       seenRunStmt = true;
       const eStart = p.prev().span.start;
       const expr = parseExpr(p, true);
-      stmts.push({
-        kind: 'expect',
-        expr,
-        span: makeSpan(eStart, expr.span.end),
-      });
+      stmts.push({ kind: 'expect', expr, span: makeSpan(eStart, expr.span.end) });
     } else {
       const tok = p.peek();
-      p.errorAt(
-        'E101',
-        tok.span,
-        `Expected example statement ("given", "let", "step", "expect"), got ${p.describeToken(tok)}.`,
-      );
+      p.errorAt('E101', tok.span, `Expected example statement ("given", "let", "step", "expect"), got ${p.describeToken(tok)}.`);
     }
     if (p.pos === before && !p.atEof()) {
       p.advance();
@@ -132,11 +101,7 @@ export function parseExampleDecl(p: ParserCursor): ExampleDecl {
   }
 
   if (stmts.length === 0) {
-    p.errorAt(
-      'E101',
-      p.peek().span,
-      'Example block requires at least one "let", "step", or "expect" statement.',
-    );
+    p.errorAt('E101', p.peek().span, 'Example block requires at least one "let", "step", or "expect" statement.');
   }
 
   const end = p.expectPunct('}').span.end;
@@ -144,9 +109,7 @@ export function parseExampleDecl(p: ParserCursor): ExampleDecl {
     kind: 'ExampleDecl',
     name,
     because: becauseRes.because,
-    ...(becauseRes.decisions !== undefined
-      ? { decisions: becauseRes.decisions, decisionsEnd: becauseRes.endPos }
-      : {}),
+    ...(becauseRes.decisions !== undefined ? { decisions: becauseRes.decisions, decisionsEnd: becauseRes.endPos } : {}),
     givens,
     stmts,
     span: makeSpan(start, end),

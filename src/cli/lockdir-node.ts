@@ -1,12 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import {
-  acquireLockdirSlot,
-  type AcquireLockdirOptions,
-  type LockdirHost,
-  type LockdirLease,
-} from '../core/lockdir.ts';
+import { acquireLockdirSlot, type AcquireLockdirOptions, type LockdirHost, type LockdirLease } from '../core/lockdir.ts';
 import { fastHashHex } from './runtime-primitives.ts';
 
 function isPidAliveNode(pid: number): boolean {
@@ -58,7 +53,7 @@ export function createNodeLockdirHost(): LockdirHost {
     },
     isPidAlive: isPidAliveNode,
     nowMs: () => Date.now(),
-    sleepMs: (ms: number) => new Promise((res) => setTimeout(res, ms)),
+    sleepMs: (ms: number) => new Promise(res => setTimeout(res, ms)),
   };
 }
 

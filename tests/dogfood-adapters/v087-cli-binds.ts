@@ -1,10 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import {
-  DEFAULT_CANON_CONFIG,
-  canonicalTargetId,
-  resolveWorkspaceTargets,
-} from '../../src/core/index.ts';
+import { DEFAULT_CANON_CONFIG, canonicalTargetId, resolveWorkspaceTargets } from '../../src/core/index.ts';
 import { parseTargetListFlag } from '../../src/cli/target-select.ts';
 import { runCanonCli, withTempWorkspace } from './probe-helpers.ts';
 
@@ -21,13 +17,7 @@ function memoTuple<A extends readonly unknown[], R>(fn: (...args: A) => R): (...
 
 export const liveRatchetCliOutcome = memoTuple((mode: string, hygiene: string): string => {
   const lineCount =
-    hygiene === 'no_baseline_no_warnings'
-      ? 4
-      : hygiene === 'baseline_clean_or_improved'
-        ? 10
-        : hygiene === 'baseline_regressed'
-          ? 14
-          : 12;
+    hygiene === 'no_baseline_no_warnings' ? 4 : hygiene === 'baseline_clean_or_improved' ? 10 : hygiene === 'baseline_regressed' ? 14 : 12;
   const specLines = ['canon 0.8', 'area cli_r', ...Array.from({ length: lineCount - 2 }, (_, i) => `type T${i} = Int`)];
   const files: Record<string, string> = {
     'canon.toml': '[project]\nspecs_dir = "specs"\n[hygiene]\nmax_spec_lines = 8\n',
@@ -39,7 +29,7 @@ export const liveRatchetCliOutcome = memoTuple((mode: string, hygiene: string): 
     initialRatchet = `${JSON.stringify({ version: 1, line_budgets: { 'specs/cli_r.canon': budget }, clones: [] }, null, 2)}\n`;
     files['.canon/hygiene-ratchet.json'] = initialRatchet;
   }
-  return withTempWorkspace('v087-rcli', files, (dir) => {
+  return withTempWorkspace('v087-rcli', files, dir => {
     const args = mode === 'plain_check' ? ['check'] : mode === 'ratchet_check' ? ['check', '--ratchet'] : ['check', '--ratchet-update'];
     const res = runCanonCli(args, { cwd: dir });
     const ratchetPath = join(dir, '.canon', 'hygiene-ratchet.json');
@@ -59,20 +49,11 @@ export const liveWorkspaceTargetSelection = memoTuple((manifestTargets: string, 
       : manifestTargets === 'manifest_py_only'
         ? ['python']
         : ['typescript', 'python'];
-  const cfg = {
-    ...DEFAULT_CANON_CONFIG,
-    project: { ...DEFAULT_CANON_CONFIG.project, targets: targetsList },
-  };
+  const cfg = { ...DEFAULT_CANON_CONFIG, project: { ...DEFAULT_CANON_CONFIG.project, targets: targetsList } };
   const rawFlag =
-    cliOverride === 'cli_none'
-      ? undefined
-      : cliOverride === 'cli_ts'
-        ? ['ts']
-        : cliOverride === 'cli_py'
-          ? ['py']
-          : ['ts,python'];
+    cliOverride === 'cli_none' ? undefined : cliOverride === 'cli_ts' ? ['ts'] : cliOverride === 'cli_py' ? ['py'] : ['ts,python'];
   const parsed = parseTargetListFlag(rawFlag, 'check');
-  const resolved = resolveWorkspaceTargets(cfg, parsed ?? []).map((t) => canonicalTargetId(t));
+  const resolved = resolveWorkspaceTargets(cfg, parsed ?? []).map(t => canonicalTargetId(t));
   const hasTs = resolved.includes('typescript');
   const hasPy = resolved.includes('python');
   if (hasTs && hasPy) return 'resolved_both';

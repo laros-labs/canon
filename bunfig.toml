@@ -1,0 +1,9 @@
+[fmt]
+singleQuote = true
+printWidth = 140
+objectWrap = "collapse"
+arrowParens = "avoid"
+ignorePatterns = ["dist/**", "build/**", "examples/**", "tests/.canon-gen/**", "**/*.canon.ts", "src/cli/embedded-*.ts"]
+
+[lint]
+ignorePatterns = ["dist/**", "build/**", "examples/**", "tests/.canon-gen/**", "**/*.canon.ts", "src/cli/embedded-*.ts"]

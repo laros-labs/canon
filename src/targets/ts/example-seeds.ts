@@ -1,10 +1,5 @@
 import * as fc from 'fast-check';
-import {
-  resolveActionCallForState,
-  type ActionCallLike,
-  type OracleModuleLike,
-  type OracleStateLike,
-} from '../../core/adapter-step.ts';
+import { resolveActionCallForState, type ActionCallLike, type OracleModuleLike, type OracleStateLike } from '../../core/adapter-step.ts';
 import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
 import type { CanonValue } from '../../core/eval/values.ts';
 import { needsBoxedOption } from '../../core/ir/canonical.ts';
@@ -27,35 +22,42 @@ export interface AdaptiveCandidateBatch {
 export function canonValueToOracleArg(val: CanonValue, semType: SemType): unknown {
   const t = unwrapType(semType);
   switch (val.kind) {
-    case 'unit': return undefined;
-    case 'bool': return val.value;
-    case 'int': return val.value;
+    case 'unit':
+      return undefined;
+    case 'bool':
+      return val.value;
+    case 'int':
+      return val.value;
     case 'timestamp':
-    case 'duration': return val.ticks;
-    case 'string': return val.value;
+    case 'duration':
+      return val.ticks;
+    case 'string':
+      return val.value;
     case 'enum':
-    case 'lattice': return val.member;
-    case 'opaque': return undefined;
-    case 'opaque_val': return val.id;
-    case 'handle': return `${val.entityKind}#${val.id}`;
+    case 'lattice':
+      return val.member;
+    case 'opaque':
+      return undefined;
+    case 'opaque_val':
+      return val.id;
+    case 'handle':
+      return `${val.entityKind}#${val.id}`;
     case 'option': {
       if (t.kind !== 'option') return null;
       if (needsBoxedOption(t.elem)) {
-        return val.value === null
-          ? { tag: 'none' as const }
-          : { tag: 'some' as const, value: canonValueToOracleArg(val.value, t.elem) };
+        return val.value === null ? { tag: 'none' as const } : { tag: 'some' as const, value: canonValueToOracleArg(val.value, t.elem) };
       }
       return val.value === null ? null : canonValueToOracleArg(val.value, t.elem);
     }
     case 'list':
     case 'set': {
       const elemT = t.kind === 'list' || t.kind === 'set' ? t.elem : { kind: 'unit' as const };
-      return val.elements.map((el) => canonValueToOracleArg(el, elemT));
+      return val.elements.map(el => canonValueToOracleArg(el, elemT));
     }
     case 'map': {
       const kT = t.kind === 'map' ? t.key : { kind: 'unit' as const };
       const vT = t.kind === 'map' ? t.value : { kind: 'unit' as const };
-      return val.entries.map((e) => [canonValueToOracleArg(e.key, kT), canonValueToOracleArg(e.value, vT)] as const);
+      return val.entries.map(e => [canonValueToOracleArg(e.key, kT), canonValueToOracleArg(e.value, vT)] as const);
     }
     case 'tuple': {
       const elemsT = t.kind === 'tuple' ? t.elems : [];
@@ -72,10 +74,7 @@ export function canonValueToOracleArg(val: CanonValue, semType: SemType): unknow
     case 'union': {
       const argsT = t.kind === 'union' ? (t.variants.get(val.variant) ?? []) : [];
       if (val.args.length === 0) return { kind: val.variant };
-      return {
-        kind: val.variant,
-        args: val.args.map((a, i) => canonValueToOracleArg(a, argsT[i] ?? { kind: 'unit' as const })),
-      };
+      return { kind: val.variant, args: val.args.map((a, i) => canonValueToOracleArg(a, argsT[i] ?? { kind: 'unit' as const })) };
     }
     case 'result':
       return val.ok
@@ -137,7 +136,7 @@ export function collectAreaExampleSeeds(
   const seenStates = new Set<string>();
 
   const pushPrefix = (seq: ActionCallLike[]): void => {
-    const key = seq.map((c) => `${c.action}:${oracle.serializeCanonJson(c.args)}`).join('|');
+    const key = seq.map(c => `${c.action}:${oracle.serializeCanonJson(c.args)}`).join('|');
     if (seenPrefixes.has(key)) return;
     seenPrefixes.add(key);
     prefixEntries.push({ key, seq });
@@ -172,7 +171,7 @@ export function collectAreaExampleSeeds(
   }
 
   prefixEntries.sort((a, b) => b.seq.length - a.seq.length || compareCodePoints(a.key, b.key));
-  return { prefixes: prefixEntries.slice(0, 16).map((e) => e.seq), states: states.slice(0, 24) };
+  return { prefixes: prefixEntries.slice(0, 16).map(e => e.seq), states: states.slice(0, 24) };
 }
 
 const UNIFORM_OFFSETS = Array.from({ length: 120 }, (_, i) => i) as [number, ...number[]];
@@ -186,7 +185,7 @@ export function buildAdaptiveCandidateBatchArb(
 ): fc.Arbitrary<AdaptiveCandidateBatch> | null {
   const byName = oracle.arbActionByName;
   if (byName === undefined || runnableActionNames.length === 0) {
-    return fallbackArb.map((c) => ({ calls: [c], offset: 0 }));
+    return fallbackArb.map(c => ({ calls: [c], offset: 0 }));
   }
 
   const perAction: fc.Arbitrary<ActionCallLike>[] = [];

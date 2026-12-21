@@ -3,26 +3,23 @@ import type { CanonValue } from '../../../core/eval/values.ts';
 import { extractLinearIntBounds, needsBoxedOption } from '../../../core/ir/canonical.ts';
 import type { IrCreateField, IrEffect, IrPreEffect } from '../../../core/ir/types.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
-import {
-  cloneCompileCtx,
-  compareFnExprForType,
-  hasIdentUsage,
-  type CompileContext,
-  type LocalEntityInfo,
-} from './context.ts';
+import { cloneCompileCtx, compareFnExprForType, hasIdentUsage, type CompileContext, type LocalEntityInfo } from './context.ts';
 import { compileIrExpr } from './expr.ts';
 import { resolveTypeNameTS, sanitizeIdent, typeKey, vName } from './names.ts';
 import { compileRuntimeRefinementCheck } from './refinements.ts';
 
 function canonValToTsLit(val: CanonValue, t: SemType, ctx: CompileContext): string | null {
   switch (val.kind) {
-    case 'unit': return 'undefined';
-    case 'bool': return val.value ? 'true' : 'false';
+    case 'unit':
+      return 'undefined';
+    case 'bool':
+      return val.value ? 'true' : 'false';
     case 'int':
     case 'timestamp':
     case 'duration':
       return `${val.kind === 'int' ? val.value : val.ticks}n`;
-    case 'string': return JSON.stringify(val.value);
+    case 'string':
+      return JSON.stringify(val.value);
     case 'enum':
     case 'lattice':
       return `${JSON.stringify(val.member)} as const`;
@@ -50,23 +47,23 @@ function canonValToTsLit(val: CanonValue, t: SemType, ctx: CompileContext): stri
     case 'tuple': {
       const u = unwrapType(t);
       const els = val.elements.map((el, i) => canonValToTsLit(el, u.kind === 'tuple' ? u.elems[i]! : { kind: 'error' }, ctx));
-      return els.some((x) => x === null) ? null : `([${els.join(', ')}] as const)`;
+      return els.some(x => x === null) ? null : `([${els.join(', ')}] as const)`;
     }
     case 'record': {
       const u = unwrapType(t);
-      const parts = val.fields.map((f) => {
-        const ft = u.kind === 'record' ? u.fields.get(f.name) ?? { kind: 'error' as const } : { kind: 'error' as const };
+      const parts = val.fields.map(f => {
+        const ft = u.kind === 'record' ? (u.fields.get(f.name) ?? { kind: 'error' as const }) : { kind: 'error' as const };
         const v = canonValToTsLit(f.value, ft, ctx);
         return v !== null ? `${f.name}: ${v}` : null;
       });
-      return parts.some((x) => x === null) ? null : `{ ${parts.join(', ')} }`;
+      return parts.some(x => x === null) ? null : `{ ${parts.join(', ')} }`;
     }
     case 'union': {
       const u = unwrapType(t);
-      const argTs = u.kind === 'union' ? u.variants.get(val.variant) ?? [] : [];
+      const argTs = u.kind === 'union' ? (u.variants.get(val.variant) ?? []) : [];
       if (val.args.length === 0) return `{ kind: ${JSON.stringify(val.variant)} as const }`;
       const args = val.args.map((a, i) => canonValToTsLit(a, argTs[i] ?? { kind: 'error' }, ctx));
-      return args.some((x) => x === null) ? null : `{ kind: ${JSON.stringify(val.variant)} as const, args: [${args.join(', ')}] as const }`;
+      return args.some(x => x === null) ? null : `{ kind: ${JSON.stringify(val.variant)} as const, args: [${args.join(', ')}] as const }`;
     }
     default:
       return null;
@@ -112,7 +109,7 @@ export function compileChooseDomainExpr(
   }
   const finite = enumerateFiniteValues(t, baseCtx.area, baseCtx.program, { allowOpaqueLeaf: false, maxSize: 256 });
   if (finite !== null) {
-    const items = finite.map((v) => canonValToTsLit(v, t, baseCtx));
+    const items = finite.map(v => canonValToTsLit(v, t, baseCtx));
     if (items.every((x): x is string => x !== null)) {
       return `([${items.join(', ')}] as readonly (${resolveTypeNameTS(t, baseCtx)})[])`;
     }
@@ -131,7 +128,7 @@ function emitCreateAlloc(
   evalCtx: CompileContext,
   baseCtx: CompileContext,
 ): void {
-  const fieldsCode = fields.map((fi) => `${fi.name}: ${compileIrExpr(fi.value, evalCtx)}`).join(', ');
+  const fieldsCode = fields.map(fi => `${fi.name}: ${compileIrExpr(fi.value, evalCtx)}`).join(', ');
   lines.push(`${pad}const _off_${suffix} = nextIdOffset[${JSON.stringify(entName)}] ?? 0;`);
   lines.push(`${pad}nextIdOffset[${JSON.stringify(entName)}] = _off_${suffix} + 1;`);
   lines.push(`${pad}const ${handleVar} = \`${entName}#\${state.nextEntityIds.${entName} + _off_${suffix}}\` as ${entTs};`);
@@ -142,7 +139,9 @@ function emitCreateAlloc(
     if (rf !== null) lines.push(`${pad}${rf}`);
   }
   lines.push(`${pad}let _tmap_${suffix} = tentative[${JSON.stringify(entName)}];`);
-  lines.push(`${pad}if (_tmap_${suffix} === undefined) { _tmap_${suffix} = new Map(); tentative[${JSON.stringify(entName)}] = _tmap_${suffix}; }`);
+  lines.push(
+    `${pad}if (_tmap_${suffix} === undefined) { _tmap_${suffix} = new Map(); tentative[${JSON.stringify(entName)}] = _tmap_${suffix}; }`,
+  );
   lines.push(`${pad}_tmap_${suffix}.set(${handleVar}, _row_${suffix});`);
   lines.push(`${pad}createdQueue.push(${handleVar});`);
   lines.push(`${pad}pendingCreates_${entName}.push({ handle: ${handleVar}, fields: { ..._row_${suffix} } });`);
@@ -195,9 +194,10 @@ export function compilePreEffectsSequential(
       case 'let_expr': {
         const vn = vName(pe.name);
         const valCode = compileIrExpr(pe.value, c);
-        const rf = pe.needsRefinement && pe.declaredType !== undefined
-          ? compileRuntimeRefinementCheck(vn, pe.declaredType, `let ${pe.name}`, baseCtx)
-          : null;
+        const rf =
+          pe.needsRefinement && pe.declaredType !== undefined
+            ? compileRuntimeRefinementCheck(vn, pe.declaredType, `let ${pe.name}`, baseCtx)
+            : null;
         const typeAnn = rf !== null && pe.declaredType !== undefined ? `: ${resolveTypeNameTS(pe.declaredType, baseCtx)}` : '';
         lines.push(`  const ${vn}${typeAnn} = ${valCode};`);
         const declIdx = lines.length - 1;
@@ -235,9 +235,13 @@ export function compilePreEffectsSequential(
             const errTypeAnn = errRf !== null ? `: ${resolveTypeNameTS(errorType, baseCtx)}` : '';
             lines.push(`    const _errVal${errTypeAnn} = ${errCode};`);
             if (errRf !== null) lines.push(`    ${errRf}`);
-            lines.push(`    return { enabled: true, step: { nextState: state, outcome: { action: ${JSON.stringify(actionName)}, result: err(_errVal) }, createdQueue: [] } };`);
+            lines.push(
+              `    return { enabled: true, step: { nextState: state, outcome: { action: ${JSON.stringify(actionName)}, result: err(_errVal) }, createdQueue: [] } };`,
+            );
           } else {
-            lines.push(`    return { enabled: true, step: { nextState: state, outcome: { action: ${JSON.stringify(actionName)}, result: err(${errCode}) }, createdQueue: [] } };`);
+            lines.push(
+              `    return { enabled: true, step: { nextState: state, outcome: { action: ${JSON.stringify(actionName)}, result: err(${errCode}) }, createdQueue: [] } };`,
+            );
           }
         }
         lines.push('  }');
@@ -262,20 +266,28 @@ export function compilePreEffectsSequential(
         const cmp = compareFnExprForType(pe.itemType, baseCtx);
         lines.push(`  const _cands_${vn} = canonSort(${filteredExpr}, ${cmp});`);
         if (isQuery) {
-          lines.push(`  if (_cands_${vn}.length === 0) throw new SpecExecutionAbortError(${JSON.stringify(`Empty choose domain for "${pe.binderName}" in query "${actionName}"`)});`);
+          lines.push(
+            `  if (_cands_${vn}.length === 0) throw new SpecExecutionAbortError(${JSON.stringify(`Empty choose domain for "${pe.binderName}" in query "${actionName}"`)});`,
+          );
           lines.push(`  const ${vn}: ${resTs} = _cands_${vn}[0]!;`);
         } else if (returnNullOnAbort) {
           lines.push(`  if (_cands_${vn}.length === 0) return null;`);
           lines.push(`  const ${vn}: ${resTs} = _cands_${vn}[0]!;`);
           lines.push('  void witnesses;');
         } else {
-          lines.push(`  if (_cands_${vn}.length === 0) { if (checkOnly) return { enabled: false }; throw new SpecExecutionAbortError(${JSON.stringify(`Empty choose domain for "${pe.binderName}" in action "${actionName}"`)}); }`);
+          lines.push(
+            `  if (_cands_${vn}.length === 0) { if (checkOnly) return { enabled: false }; throw new SpecExecutionAbortError(${JSON.stringify(`Empty choose domain for "${pe.binderName}" in action "${actionName}"`)}); }`,
+          );
           lines.push(`  let ${vn}: ${resTs};`);
           lines.push('  if (witnesses !== undefined) {');
-          lines.push(`    if (!Object.prototype.hasOwnProperty.call(witnesses, ${JSON.stringify(pe.binderName)})) throw new SpecChooseWitnessError(${JSON.stringify(`Missing witness for "${pe.binderName}" in action "${actionName}"`)});`);
+          lines.push(
+            `    if (!Object.prototype.hasOwnProperty.call(witnesses, ${JSON.stringify(pe.binderName)})) throw new SpecChooseWitnessError(${JSON.stringify(`Missing witness for "${pe.binderName}" in action "${actionName}"`)});`,
+          );
           lines.push(`    const _w_${vn} = witnesses[${JSON.stringify(pe.binderName)}];`);
           lines.push(`    const _hit_${vn} = _cands_${vn}.find((_c) => canonEq(_c, _w_${vn}));`);
-          lines.push(`    if (_hit_${vn} === undefined) throw new SpecChooseWitnessError(${JSON.stringify(`Invalid witness for "${pe.binderName}" in action "${actionName}"`)});`);
+          lines.push(
+            `    if (_hit_${vn} === undefined) throw new SpecChooseWitnessError(${JSON.stringify(`Invalid witness for "${pe.binderName}" in action "${actionName}"`)});`,
+          );
           lines.push(`    ${vn} = _hit_${vn};`);
           lines.push('  } else {');
           lines.push(`    ${vn} = _cands_${vn}[0]!;`);
@@ -294,7 +306,7 @@ export function compilePreEffectsSequential(
       case 'create': {
         const vn = vName(pe.name);
         const entName = pe.entityName;
-        const entTs = localEntities.find((e) => e.name === entName)?.tsName ?? sanitizeIdent(entName);
+        const entTs = localEntities.find(e => e.name === entName)?.tsName ?? sanitizeIdent(entName);
         if (pe.when !== undefined) {
           const boxed = needsBoxedOption(pe.entityType);
           const optTs = resolveTypeNameTS(pe.type, baseCtx);
@@ -318,10 +330,12 @@ export function compilePreEffectsSequential(
       case 'create_each': {
         const vn = vName(pe.name);
         const entName = pe.entityName;
-        const entTs = localEntities.find((e) => e.name === entName)?.tsName ?? sanitizeIdent(entName);
+        const entTs = localEntities.find(e => e.name === entName)?.tsName ?? sanitizeIdent(entName);
         const itemVn = vName(pe.item);
         const iterCode = compileIrExpr(pe.iter, c);
-        lines.push(`  const ${vn}: (${pe.collectionKind === 'set' ? `readonly [${resolveTypeNameTS(pe.itemType, baseCtx)}, ${entTs}]` : entTs})[] = [];`);
+        lines.push(
+          `  const ${vn}: (${pe.collectionKind === 'set' ? `readonly [${resolveTypeNameTS(pe.itemType, baseCtx)}, ${entTs}]` : entTs})[] = [];`,
+        );
         lines.push(`  for (const ${itemVn} of ${iterCode}) {`);
         const loopVars = new Map(stepVars);
         const loopTypes = new Map(stepTypes);

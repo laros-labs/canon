@@ -1,11 +1,6 @@
 import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
-import {
-  buildNameTables as buildCoreNameTables,
-  sanitizeIdent,
-  typeKey,
-  type NameTables,
-} from '../../../core/ir/name-tables.ts';
+import { buildNameTables as buildCoreNameTables, sanitizeIdent, typeKey, type NameTables } from '../../../core/ir/name-tables.ts';
 import type { IrArea } from '../../../core/ir/types.ts';
 import type { SemType } from '../../../core/types.ts';
 
@@ -19,24 +14,171 @@ export {
 } from '../../../core/ir/name-tables.ts';
 
 export const RESERVED_EXPORT_NAMES = new Set([
-  'EntityHandle', 'CanonResult', 'CanonOption', 'canonSome', 'canonNone', 'ok', 'err', 'SpecRefinementError',
-  'SpecDuplicateWriteError', 'SpecDanglingReferenceError', 'SpecChooseWitnessError', 'SpecExecutionAbortError',
-  '$isOk', '$isErr', 'ACTION_META', 'StepOutcome', 'ImportedStates', 'compareCodePoints', 'compareHandles', 'canonCompare',
-  'canonEq', 'canonSort', 'canonSortEntries', 'serializeCanonJson', 'AreaOracleState', 'ProjectedAreaState',
-  'ActionCall', 'ActionOutcome', 'StepResult', 'ActionRunResult', 'QueryCall', 'QueryOutcome', 'canRunQuery', 'runQuery', 'arbQueryCall', 'ConditionalLawInfo', 'CONDITIONAL_LAWS', 'LawFailure', 'createInitialState', 'canRunAction', 'stepAction',
-  'initLawMemory', 'advanceLawMemory', 'checkInitialLaws', 'checkStepLaws', 'diagnoseLaw', 'arbitraries',
-  'arbActionCall', 'arbActionByName', 'canSampleAction', 'EvalCtx', 'CANON_OPTION_BRAND', 'CANON_RESULT_BRAND', 'HANDLE_RE', 'statesEqual', 'checkRefinement', 'divInt',
-  'modInt', 'mapGet', 'mapGetOpt', 'mapPut', 'mapRemove', 'setUnion', 'setInter', 'setDiff', 'setSubset',
-  'setStrictSubset', 'setSuperset', 'setStrictSuperset', 'minVal', 'maxVal', 'minOf', 'maxOf', 'canonClosure', 'canonTerminal', 'canonTerminalOpt', 'fc', 'eval',
-  'arguments', 'Record', 'Readonly', 'Partial', 'Required', 'Pick', 'Omit', 'Map', 'Set', 'ReadonlyArray',
-  'ReadonlyMap', 'ReadonlySet', 'Array', 'Object', 'Error', 'Promise', 'Date', 'RegExp', 'Math', 'JSON',
-  'BigInt', 'String', 'Number', 'Boolean', 'Symbol', 'break', 'case', 'catch', 'class', 'const', 'continue',
-  'debugger', 'default', 'delete', 'do', 'else', 'enum', 'export', 'extends', 'false', 'finally', 'for',
-  'function', 'if', 'import', 'in', 'instanceof', 'new', 'null', 'return', 'super', 'switch', 'this',
-  'throw', 'true', 'try', 'typeof', 'var', 'void', 'while', 'with', 'implements', 'interface', 'let',
-  'package', 'private', 'protected', 'public', 'static', 'yield', 'await', 'unknown', 'never', 'bigint',
-  'string', 'boolean', 'number', 'undefined', 'Extract', 'Exclude', 'NonNullable', 'ReturnType',
-  'Parameters', 'InstanceType', 'ConstructorParameters', 'Awaited',
+  'EntityHandle',
+  'CanonResult',
+  'CanonOption',
+  'canonSome',
+  'canonNone',
+  'ok',
+  'err',
+  'SpecRefinementError',
+  'SpecDuplicateWriteError',
+  'SpecDanglingReferenceError',
+  'SpecChooseWitnessError',
+  'SpecExecutionAbortError',
+  '$isOk',
+  '$isErr',
+  'ACTION_META',
+  'StepOutcome',
+  'ImportedStates',
+  'compareCodePoints',
+  'compareHandles',
+  'canonCompare',
+  'canonEq',
+  'canonSort',
+  'canonSortEntries',
+  'serializeCanonJson',
+  'AreaOracleState',
+  'ProjectedAreaState',
+  'ActionCall',
+  'ActionOutcome',
+  'StepResult',
+  'ActionRunResult',
+  'QueryCall',
+  'QueryOutcome',
+  'canRunQuery',
+  'runQuery',
+  'arbQueryCall',
+  'ConditionalLawInfo',
+  'CONDITIONAL_LAWS',
+  'LawFailure',
+  'createInitialState',
+  'canRunAction',
+  'stepAction',
+  'initLawMemory',
+  'advanceLawMemory',
+  'checkInitialLaws',
+  'checkStepLaws',
+  'diagnoseLaw',
+  'arbitraries',
+  'arbActionCall',
+  'arbActionByName',
+  'canSampleAction',
+  'EvalCtx',
+  'CANON_OPTION_BRAND',
+  'CANON_RESULT_BRAND',
+  'HANDLE_RE',
+  'statesEqual',
+  'checkRefinement',
+  'checkStringFormat',
+  'divInt',
+  'modInt',
+  'mapGet',
+  'mapGetOpt',
+  'mapPut',
+  'mapRemove',
+  'setUnion',
+  'setInter',
+  'setDiff',
+  'setSubset',
+  'setStrictSubset',
+  'setSuperset',
+  'setStrictSuperset',
+  'minVal',
+  'maxVal',
+  'minOf',
+  'maxOf',
+  'canonClosure',
+  'canonTerminal',
+  'canonTerminalOpt',
+  'fc',
+  'eval',
+  'arguments',
+  'Record',
+  'Readonly',
+  'Partial',
+  'Required',
+  'Pick',
+  'Omit',
+  'Map',
+  'Set',
+  'ReadonlyArray',
+  'ReadonlyMap',
+  'ReadonlySet',
+  'Array',
+  'Object',
+  'Error',
+  'Promise',
+  'Date',
+  'RegExp',
+  'Math',
+  'JSON',
+  'BigInt',
+  'String',
+  'Number',
+  'Boolean',
+  'Symbol',
+  'break',
+  'case',
+  'catch',
+  'class',
+  'const',
+  'continue',
+  'debugger',
+  'default',
+  'delete',
+  'do',
+  'else',
+  'enum',
+  'export',
+  'extends',
+  'false',
+  'finally',
+  'for',
+  'function',
+  'if',
+  'import',
+  'in',
+  'instanceof',
+  'new',
+  'null',
+  'return',
+  'super',
+  'switch',
+  'this',
+  'throw',
+  'true',
+  'try',
+  'typeof',
+  'var',
+  'void',
+  'while',
+  'with',
+  'implements',
+  'interface',
+  'let',
+  'package',
+  'private',
+  'protected',
+  'public',
+  'static',
+  'yield',
+  'await',
+  'unknown',
+  'never',
+  'bigint',
+  'string',
+  'boolean',
+  'number',
+  'undefined',
+  'Extract',
+  'Exclude',
+  'NonNullable',
+  'ReturnType',
+  'Parameters',
+  'InstanceType',
+  'ConstructorParameters',
+  'Awaited',
 ]);
 
 export interface NameLookupCtx {
@@ -51,23 +193,28 @@ export function vName(name: string): string {
 /** Resolves a Canon `SemType` to its emitted TypeScript type expression. */
 export function resolveTypeNameTS(t: SemType, ctx: NameLookupCtx): string {
   switch (t.kind) {
-    case 'unit': return 'undefined';
-    case 'bool': return 'boolean';
+    case 'unit':
+      return 'undefined';
+    case 'bool':
+      return 'boolean';
     case 'int':
     case 'timestamp':
     case 'duration':
       return 'bigint';
-    case 'string': return 'string';
-    case 'never': return 'never';
+    case 'string':
+      return 'string';
+    case 'never':
+      return 'never';
     case 'error':
     case 'type_param':
     case 'any_result':
       return 'unknown';
     case 'tuple':
-      return `readonly [${t.elems.map((e) => resolveTypeNameTS(e, ctx)).join(', ')}]`;
+      return `readonly [${t.elems.map(e => resolveTypeNameTS(e, ctx)).join(', ')}]`;
     case 'opaque':
       return ctx.tsNameByKey.get(typeKey(t.area, t.name)) ?? sanitizeIdent(t.name);
-    case 'state': return 'AreaOracleState';
+    case 'state':
+      return 'AreaOracleState';
     case 'enum':
     case 'subset':
     case 'lattice':
@@ -77,9 +224,7 @@ export function resolveTypeNameTS(t: SemType, ctx: NameLookupCtx): string {
         return ctx.tsNameByKey.get(typeKey(t.area ?? ctx.area.areaName, t.name)) ?? sanitizeIdent(t.name);
       }
       if (t.kind === 'record') {
-        const fields = [...t.fields.entries()]
-          .map(([k, vt]) => `readonly ${k}: ${resolveTypeNameTS(vt, ctx)}`)
-          .join('; ');
+        const fields = [...t.fields.entries()].map(([k, vt]) => `readonly ${k}: ${resolveTypeNameTS(vt, ctx)}`).join('; ');
         return `{ ${fields} }`;
       }
       return 'unknown';
@@ -92,9 +237,7 @@ export function resolveTypeNameTS(t: SemType, ctx: NameLookupCtx): string {
     case 'refined_alias':
       return ctx.tsNameByKey.get(typeKey(t.area, t.name)) ?? resolveTypeNameTS(t.base, ctx);
     case 'option':
-      return needsBoxedOption(t.elem)
-        ? `CanonOption<${resolveTypeNameTS(t.elem, ctx)}>`
-        : `${resolveTypeNameTS(t.elem, ctx)} | null`;
+      return needsBoxedOption(t.elem) ? `CanonOption<${resolveTypeNameTS(t.elem, ctx)}>` : `${resolveTypeNameTS(t.elem, ctx)} | null`;
     case 'result':
       return `CanonResult<${resolveTypeNameTS(t.ok, ctx)}, ${resolveTypeNameTS(t.err, ctx)}>`;
     case 'list':

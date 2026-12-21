@@ -2,16 +2,7 @@ import type { Expr, LawDecl } from '../ast.ts';
 import { visitExpr } from '../ast-visit.ts';
 import type { Diagnostic } from '../diagnostics.ts';
 import { addDiag, fileForSpan, resolveTypeExpr, type AreaEnv, type CallableEntry, type ProgramEnv } from '../env.ts';
-import {
-  bindLocal,
-  checkExpr,
-  cloneContext,
-  diag,
-  makeBaseContext,
-  narrowCondition,
-  synthExpr,
-  type CheckContext,
-} from '../expr.ts';
+import { bindLocal, checkExpr, cloneContext, diag, makeBaseContext, narrowCondition, synthExpr, type CheckContext } from '../expr.ts';
 import {
   callableOutcomeType,
   containsNeverType,
@@ -82,7 +73,7 @@ function checkLawQuantifierCartesian(
 
     for (const conj of conjuncts) {
       const touched: number[] = [];
-      visitExpr(conj, (n) => {
+      visitExpr(conj, n => {
         if (n.kind === 'ref' && n.name.segments.length === 1) {
           const idx = indexByName.get(n.name.segments[0]!.name);
           if (idx !== undefined) touched.push(idx);
@@ -106,7 +97,7 @@ function checkLawQuantifierCartesian(
     }
     const components = [...byRoot.values()];
     if (components.length >= 2 && prod > 256) {
-      const groups = components.map((c) => c.join(', ')).join(') x (');
+      const groups = components.map(c => c.join(', ')).join(') x (');
       addDiag(
         diags,
         'W415',
@@ -131,13 +122,7 @@ function checkLawQuantifierCartesian(
   }
 }
 
-export function checkLawDecl(
-  decl: LawDecl,
-  area: AreaEnv,
-  program: ProgramEnv,
-  diags: Diagnostic[],
-  onMatchExpr: OnMatchExpr,
-): void {
+export function checkLawDecl(decl: LawDecl, area: AreaEnv, program: ProgramEnv, diags: Diagnostic[], onMatchExpr: OnMatchExpr): void {
   const lawFile = fileForSpan(area, decl.name.span);
   for (const a of decl.adapters) {
     if (!area.adapters.has(a.name)) {
@@ -145,24 +130,28 @@ export function checkLawDecl(
     }
   }
 
-  const tagSet = new Set(decl.tagTargets.map((t) => t.name));
+  const tagSet = new Set(decl.tagTargets.map(t => t.name));
   const matchedTagCallables: TaggedCallable[] = [];
   for (const c of area.callables.values()) {
-    if ((c.kind === 'action' || c.kind === 'query') && c.tags.some((t) => tagSet.has(t))) {
+    if ((c.kind === 'action' || c.kind === 'query') && c.tags.some(t => tagSet.has(t))) {
       matchedTagCallables.push(c);
     }
   }
   for (const tg of decl.tagTargets) {
-    const anyForTag = [...area.callables.values()].some(
-      (c) => (c.kind === 'action' || c.kind === 'query') && c.tags.includes(tg.name),
-    );
+    const anyForTag = [...area.callables.values()].some(c => (c.kind === 'action' || c.kind === 'query') && c.tags.includes(tg.name));
     if (!anyForTag) {
-      addDiag(diags, 'E201', lawFile, tg.span, `Tag "@${tg.name}" on law "${decl.name.name}" does not match any action or query in area "${area.areaName}".`, { area: area.areaName });
+      addDiag(
+        diags,
+        'E201',
+        lawFile,
+        tg.span,
+        `Tag "@${tg.name}" on law "${decl.name.name}" does not match any action or query in area "${area.areaName}".`,
+        { area: area.areaName },
+      );
     }
   }
 
-  const lawMode: CheckContext['mode'] =
-    decl.mode === 'pure' ? 'law_pure' : decl.mode === 'any' ? 'law_any' : 'law_reachable';
+  const lawMode: CheckContext['mode'] = decl.mode === 'pure' ? 'law_pure' : decl.mode === 'any' ? 'law_any' : 'law_reachable';
 
   let hasStep = false;
   let hasStateParam = false;
@@ -178,7 +167,14 @@ export function checkLawDecl(
     addDiag(diags, 'E212', lawFile, decl.name.span, `Pure law "${decl.name.name}" cannot quantify over "state".`, { area: area.areaName });
   }
   if (decl.mode === 'reachable' && hasStateParam) {
-    addDiag(diags, 'E205', lawFile, decl.name.span, `Reachable law "${decl.name.name}" cannot quantify explicitly over "state" variables; use [any].`, { area: area.areaName });
+    addDiag(
+      diags,
+      'E205',
+      lawFile,
+      decl.name.span,
+      `Reachable law "${decl.name.name}" cannot quantify explicitly over "state" variables; use [any].`,
+      { area: area.areaName },
+    );
   }
 
   const ctx = cloneContext(makeBaseContext(area, program, diags, lawMode, { onMatchExpr }), {
@@ -214,12 +210,17 @@ export function checkLawDecl(
       } else if (actEntry.kind !== 'action' && actEntry.kind !== 'query') {
         diag(ctx, 'E205', q.action.span, `"step" target "${q.action.name}" must be an action or query.`);
       } else {
-        if (decl.tagTargets.length > 0 && !actEntry.tags.some((t) => tagSet.has(t))) {
+        if (decl.tagTargets.length > 0 && !actEntry.tags.some(t => tagSet.has(t))) {
           diag(ctx, 'E205', q.action.span, `"step" target "${q.action.name}" does not carry any @tag listed on law "${decl.name.name}".`);
         }
         const sps = q.stepParams ?? [];
         if (q.stepParams !== undefined && sps.length !== actEntry.params.length) {
-          diag(ctx, 'E205', q.span, `${actEntry.kind === 'query' ? 'Query' : 'Action'} "${actEntry.name}" expects ${actEntry.params.length} argument(s), got ${sps.length}.`);
+          diag(
+            ctx,
+            'E205',
+            q.span,
+            `${actEntry.kind === 'query' ? 'Query' : 'Action'} "${actEntry.name}" expects ${actEntry.params.length} argument(s), got ${sps.length}.`,
+          );
         }
         for (let i = 0; i < sps.length; i++) {
           const sp = sps[i]!;
@@ -227,7 +228,12 @@ export function checkLawDecl(
           if (sp.type !== undefined) {
             const annT = resolveTypeExpr(area, program, sp.type, diags);
             if (pType.kind !== 'error' && annT.kind !== 'error' && !isSubtype(pType, annT)) {
-              diag(ctx, 'E205', sp.span, `Step parameter "${sp.name.name}" annotation ${formatSemType(annT)} is incompatible with ${formatSemType(pType)}.`);
+              diag(
+                ctx,
+                'E205',
+                sp.span,
+                `Step parameter "${sp.name.name}" annotation ${formatSemType(annT)} is incompatible with ${formatSemType(pType)}.`,
+              );
             }
             bindLocal(ctx, sp.name, annT, 'Step argument');
           } else {
@@ -250,19 +256,34 @@ export function checkLawDecl(
           let joined: SemType = annT ?? { kind: 'never' };
           for (const mc of matchedTagCallables) {
             if (i >= mc.params.length) {
-              diag(ctx, 'E205', sp.span, `Tagged ${mc.kind} "${mc.name}" has ${mc.params.length} parameter(s), fewer than step parameter "${sp.name.name}" at position ${i + 1}.`);
+              diag(
+                ctx,
+                'E205',
+                sp.span,
+                `Tagged ${mc.kind} "${mc.name}" has ${mc.params.length} parameter(s), fewer than step parameter "${sp.name.name}" at position ${i + 1}.`,
+              );
               joined = { kind: 'error' };
               break;
             }
             const pt = mc.params[i]!.type;
             if (annT !== undefined) {
               if (pt.kind !== 'error' && annT.kind !== 'error' && !isSubtype(pt, annT)) {
-                diag(ctx, 'E205', sp.span, `Tagged ${mc.kind} "${mc.name}" parameter ${i + 1} (${formatSemType(pt)}) is incompatible with ${formatSemType(annT)}.`);
+                diag(
+                  ctx,
+                  'E205',
+                  sp.span,
+                  `Tagged ${mc.kind} "${mc.name}" parameter ${i + 1} (${formatSemType(pt)}) is incompatible with ${formatSemType(annT)}.`,
+                );
               }
             } else {
               const j = lub(joined, pt);
               if (j === null) {
-                diag(ctx, 'E205', sp.span, `Tagged callables have incompatible parameter types at position ${i + 1}: ${formatSemType(joined)} and ${formatSemType(pt)}.`);
+                diag(
+                  ctx,
+                  'E205',
+                  sp.span,
+                  `Tagged callables have incompatible parameter types at position ${i + 1}: ${formatSemType(joined)} and ${formatSemType(pt)}.`,
+                );
                 joined = { kind: 'error' };
                 break;
               }
@@ -279,7 +300,10 @@ export function checkLawDecl(
           let okAll = true;
           for (let i = 1; i < matchedTagCallables.length; i++) {
             const j = lub(acc, callableOutcomeType(matchedTagCallables[i]!));
-            if (j === null) { okAll = false; break; }
+            if (j === null) {
+              okAll = false;
+              break;
+            }
             acc = j;
           }
           if (okAll && !containsNeverType(acc)) resType = acc;

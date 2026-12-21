@@ -12,7 +12,7 @@ function toTargetString(v: string): string {
 export const liveBoundaryCacheInvalidation = createMemoProbe((mutation: string): string => {
   const baseCfg = parseCanonConfig('[project]\nspec_version = "0.8"\nspecs_dir = "specs"\n');
   const buildKey = (specFile: string, areaBody: string, tsconfigText: string): string =>
-    withTempWorkspace('cache-probe', { 'tsconfig.json': tsconfigText }, (ws) => {
+    withTempWorkspace('cache-probe', { 'tsconfig.json': tsconfigText }, ws => {
       const parsed = parse(areaBody, specFile);
       const prog = checkProgram([{ file: specFile, ast: parsed.ast! }]).program;
       return computeTargetBoundariesCacheKey('typescript', baseCfg, ws, [], prog);
@@ -39,9 +39,7 @@ law a_law [any] because "Always true." { state.on }
   const kNext = buildKey(
     mutation === 'area_file_move' ? 'specs/sub/item.canon' : 'specs/item.canon',
     mutatedSpec,
-    mutation === 'tsconfig_edit'
-      ? '{"compilerOptions":{"strict":false}}'
-      : '{"compilerOptions":{"strict":true}}',
+    mutation === 'tsconfig_edit' ? '{"compilerOptions":{"strict":false}}' : '{"compilerOptions":{"strict":true}}',
   );
   return kBase === kNext ? 'cache_hit' : 'cache_miss';
 });

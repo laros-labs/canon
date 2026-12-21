@@ -3,20 +3,11 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import {
-  checkProgram,
-  diffPrograms,
-  parse,
-  resolveProgram,
-  type CheckedFileInput,
-  type Diagnostic,
-} from '../src/core/index.ts';
+import { checkProgram, diffPrograms, parse, resolveProgram, type CheckedFileInput, type Diagnostic } from '../src/core/index.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const BIN = join(ROOT, 'src/cli/bin.ts');
-const PY_BIN = existsSync('/tmp/canon-py-venv/bin/python3')
-  ? '/tmp/canon-py-venv/bin/python3'
-  : 'python3';
+const PY_BIN = existsSync('/tmp/canon-py-venv/bin/python3') ? '/tmp/canon-py-venv/bin/python3' : 'python3';
 const HAS_PY_DEPS = spawnSync(PY_BIN, ['-c', 'import hypothesis, pydantic'], { encoding: 'utf8' }).status === 0;
 
 const tempDirs: string[] = [];
@@ -343,19 +334,13 @@ describe('Multi-file area fragments (fragment area <name>)', () => {
     expect(genFiles).toContain('data.contract.gen.ts');
     expect(genFiles).toContain('data_contract.py');
     // Only one model per target (no fragment filenames leaked as modules)
-    expect(genFiles.some((f) => f.includes('ledger') || f.includes('undo'))).toBe(false);
+    expect(genFiles.some(f => f.includes('ledger') || f.includes('undo'))).toBe(false);
 
     // Strict TypeScript compile check on generated ts-app contract
     writeFileSync(
       join(dir, 'gen/tsconfig.json'),
       JSON.stringify({
-        compilerOptions: {
-          target: 'ES2022',
-          module: 'ESNext',
-          moduleResolution: 'bundler',
-          strict: true,
-          noEmit: true,
-        },
+        compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true, noEmit: true },
         include: ['data.contract.gen.ts'],
       }),
     );
@@ -446,13 +431,15 @@ fragment area nonexistent
     expect(chk.status).toBe(1);
     const diags = parseJsonDiags(chk.stdout, chk.stderr);
 
-    expect(diags.some((d) => d.code === 'E205' && d.file === 'specs/base/type_err.canon')).toBe(true);
-    expect(diags.some((d) => d.code === 'E302' && d.file === 'specs/base/grid_err.canon')).toBe(true);
-    expect(diags.some((d) => d.code === 'E401' && d.file === 'specs/ex_area/example_err.canon')).toBe(true);
-    expect(diags.some((d) => d.code === 'E201' && d.file === 'specs/orphan/lost.canon')).toBe(true);
-    expect(diags.some((d) => d.code === 'W514' && d.file === 'specs/base/clone_long.canon')).toBe(true);
-    expect(diags.some((d) => d.code === 'W514' && d.file === 'specs/base.canon')).toBe(false);
-    expect(diags.some((d) => d.code === 'W515' && d.file === 'specs/base.canon' && d.message.includes('specs/base/clone_long.canon'))).toBe(true);
+    expect(diags.some(d => d.code === 'E205' && d.file === 'specs/base/type_err.canon')).toBe(true);
+    expect(diags.some(d => d.code === 'E302' && d.file === 'specs/base/grid_err.canon')).toBe(true);
+    expect(diags.some(d => d.code === 'E401' && d.file === 'specs/ex_area/example_err.canon')).toBe(true);
+    expect(diags.some(d => d.code === 'E201' && d.file === 'specs/orphan/lost.canon')).toBe(true);
+    expect(diags.some(d => d.code === 'W514' && d.file === 'specs/base/clone_long.canon')).toBe(true);
+    expect(diags.some(d => d.code === 'W514' && d.file === 'specs/base.canon')).toBe(false);
+    expect(diags.some(d => d.code === 'W515' && d.file === 'specs/base.canon' && d.message.includes('specs/base/clone_long.canon'))).toBe(
+      true,
+    );
   });
 
   test('Failing laws inside fragment report E506 on the declaring fragment file (TS and Python)', () => {
@@ -483,41 +470,52 @@ law always_fails [pure]
     const tsTest = runCli(dir, ['test', '--target', 'ts', '--json', '--runs', '5']);
     expect(tsTest.status).toBe(1);
     const tsDiags = parseJsonDiags(tsTest.stdout, tsTest.stderr);
-    expect(tsDiags.some((d) => d.code === 'E506' && d.file === 'specs/alpha/laws.canon')).toBe(true);
+    expect(tsDiags.some(d => d.code === 'E506' && d.file === 'specs/alpha/laws.canon')).toBe(true);
 
     if (HAS_PY_DEPS) {
       const pyTest = runCli(dir, ['test', '--target', 'python', '--json', '--runs', '5']);
       expect(pyTest.status).toBe(1);
       const pyDiags = parseJsonDiags(pyTest.stdout, pyTest.stderr);
-      expect(pyDiags.some((d) => d.code === 'E506' && d.file === 'specs/alpha/laws.canon')).toBe(true);
+      expect(pyDiags.some(d => d.code === 'E506' && d.file === 'specs/alpha/laws.canon')).toBe(true);
     }
   });
 
   test('Rejects duplicate declarations/state fields across fragments, header clauses on fragments, and cross-area actions, while allowing idempotent cross-file uses and contextual fragment names', () => {
     const badRes = checkProgram([
       { file: 'specs/shared.canon', ast: parse('canon 0.8\narea shared\nenum Color = red | blue\n', 'specs/shared.canon').ast! },
-      { file: 'specs/a.canon', ast: parse('canon 0.8\narea a\nuse shared::Color\nstate { n: Int = 0 }\nrule ok_r() -> Int because "ok" = 1\n', 'specs/a.canon').ast! },
+      {
+        file: 'specs/a.canon',
+        ast: parse('canon 0.8\narea a\nuse shared::Color\nstate { n: Int = 0 }\nrule ok_r() -> Int because "ok" = 1\n', 'specs/a.canon')
+          .ast!,
+      },
       {
         file: 'specs/a/dup.canon',
-        ast: parse('canon 0.8\nfragment area a\nuse shared::Color\nstate { n: Int = 1 }\nrule ok_r() -> Int because "dup" = 2\n', 'specs/a/dup.canon').ast!,
+        ast: parse(
+          'canon 0.8\nfragment area a\nuse shared::Color\nstate { n: Int = 1 }\nrule ok_r() -> Int because "dup" = 2\n',
+          'specs/a/dup.canon',
+        ).ast!,
       },
-      {
-        file: 'specs/other/a.canon',
-        ast: parse('canon 0.8\narea a\n', 'specs/other/a.canon').ast!,
-      },
+      { file: 'specs/other/a.canon', ast: parse('canon 0.8\narea a\n', 'specs/other/a.canon').ast! },
     ]);
-    expect(badRes.diagnostics.some((d) => d.code === 'E202' && d.file === 'specs/other/a.canon' && d.hint?.includes('fragment area a'))).toBe(true);
-    expect(badRes.diagnostics.some((d) => d.code === 'E202' && d.file === 'specs/a/dup.canon' && d.message.includes('state field "n"'))).toBe(true);
-    expect(badRes.diagnostics.some((d) => d.code === 'E202' && d.file === 'specs/a/dup.canon' && d.message.includes('ok_r'))).toBe(true);
+    expect(badRes.diagnostics.some(d => d.code === 'E202' && d.file === 'specs/other/a.canon' && d.hint?.includes('fragment area a'))).toBe(
+      true,
+    );
+    expect(badRes.diagnostics.some(d => d.code === 'E202' && d.file === 'specs/a/dup.canon' && d.message.includes('state field "n"'))).toBe(
+      true,
+    );
+    expect(badRes.diagnostics.some(d => d.code === 'E202' && d.file === 'specs/a/dup.canon' && d.message.includes('ok_r'))).toBe(true);
     // Idempotent `use shared::Color` across specs/a.canon and specs/a/dup.canon is NOT an E202 error:
-    expect(badRes.diagnostics.some((d) => d.code === 'E202' && d.message.includes('Duplicate import'))).toBe(false);
+    expect(badRes.diagnostics.some(d => d.code === 'E202' && d.message.includes('Duplicate import'))).toBe(false);
 
     // Header clause in fragment -> E101
     const hdrErr = parse('canon 0.8\nfragment area a\n  reads shared\n', 'specs/a/hdr.canon');
-    expect(hdrErr.diagnostics.some((d) => d.code === 'E101' && d.file === 'specs/a/hdr.canon')).toBe(true);
+    expect(hdrErr.diagnostics.some(d => d.code === 'E101' && d.file === 'specs/a/hdr.canon')).toBe(true);
 
     // Contextual identifier `fragment` remains valid as record field & param name
-    const ctxOk = parse('canon 0.8\narea ctx\nrecord Chunk { fragment: String }\nrule id(fragment: Chunk) -> String because "ok" = fragment.fragment\n', 'specs/ctx.canon');
+    const ctxOk = parse(
+      'canon 0.8\narea ctx\nrecord Chunk { fragment: String }\nrule id(fragment: Chunk) -> String because "ok" = fragment.fragment\n',
+      'specs/ctx.canon',
+    );
     expect(ctxOk.diagnostics).toEqual([]);
 
     // Cross-area boundary: action in fragment still refused (E220), while entity + query from fragment work with reads
@@ -535,7 +533,7 @@ law always_fails [pure]
       { file: 'specs/data/items.canon', ast: ownerFrag },
       { file: 'specs/viewer.canon', ast: readerOk },
     ]);
-    expect(okCross.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(okCross.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
 
     const readerBad = parse('canon 0.8\narea viewer\n  reads data\nuse data::add_item\n', 'specs/viewer.canon').ast!;
     const badCross = checkProgram([
@@ -543,6 +541,8 @@ law always_fails [pure]
       { file: 'specs/data/items.canon', ast: ownerFrag },
       { file: 'specs/viewer.canon', ast: readerBad },
     ]);
-    expect(badCross.diagnostics.some((d) => d.code === 'E220' && d.file === 'specs/viewer.canon' && d.message.includes('add_item'))).toBe(true);
+    expect(badCross.diagnostics.some(d => d.code === 'E220' && d.file === 'specs/viewer.canon' && d.message.includes('add_item'))).toBe(
+      true,
+    );
   });
 });

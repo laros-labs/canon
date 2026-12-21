@@ -61,18 +61,14 @@ example "diamond reads creation shares upstream tenancy state"
   });
   return {
     checked: checkProgram(inputs),
-    files: {
-      'specs/tenancy.canon': tenancySrc,
-      'specs/data.canon': dataSrc,
-      'specs/security_privacy.canon': spSrc,
-    },
+    files: { 'specs/tenancy.canon': tenancySrc, 'specs/data.canon': dataSrc, 'specs/security_privacy.canon': spSrc },
   };
 }
 
 describe('Diamond reads DAG cloning', () => {
   test('cloneRuntimeState preserves shared imported state aliasing across diamond reads DAGs', () => {
     const { checked } = loadDiamondProgram();
-    const errs = checked.diagnostics.filter((d) => d.severity === 'error');
+    const errs = checked.diagnostics.filter(d => d.severity === 'error');
     expect(errs).toEqual([]);
 
     const spArea = checked.program.areas.get('security_privacy')!;
@@ -84,9 +80,7 @@ describe('Diamond reads DAG cloning', () => {
     expect(cloned).not.toBe(init.state);
     expect(cloned.imported?.get('tenancy')).toBeDefined();
     expect(cloned.imported?.get('tenancy')).not.toBe(init.state.imported?.get('tenancy'));
-    expect(cloned.imported?.get('tenancy')).toBe(
-      cloned.imported?.get('data')?.imported?.get('tenancy'),
-    );
+    expect(cloned.imported?.get('tenancy')).toBe(cloned.imported?.get('data')?.imported?.get('tenancy'));
 
     const exDiags: unknown[] = [];
     verifyExamples(spArea, checked.program, exDiags as never, init.state);

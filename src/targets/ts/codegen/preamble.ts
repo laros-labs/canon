@@ -1,4 +1,5 @@
 import { OPTIONAL_FILTER_HELPER } from './preamble-compare.ts';
+import { TS_CHECK_STRING_FORMAT_HELPER } from './string-formats.ts';
 
 /** Emits core Canon runtime types, option/result constructors, and error classes. */
 export function emitPreambleCore(lines: string[]): void {
@@ -9,16 +10,24 @@ export function emitPreambleCore(lines: string[]): void {
   lines.push('  | { readonly ok: true; readonly value: T }');
   lines.push('  | { readonly ok: false; readonly value: E };');
   lines.push('');
-  lines.push('export const ok = <T, E = never>(value: T): CanonResult<T, E> => Object.defineProperty({ ok: true as const, value }, CANON_RESULT_BRAND, { value: true });');
-  lines.push('export const err = <E, T = never>(value: E): CanonResult<T, E> => Object.defineProperty({ ok: false as const, value }, CANON_RESULT_BRAND, { value: true });');
+  lines.push(
+    'export const ok = <T, E = never>(value: T): CanonResult<T, E> => Object.defineProperty({ ok: true as const, value }, CANON_RESULT_BRAND, { value: true });',
+  );
+  lines.push(
+    'export const err = <E, T = never>(value: E): CanonResult<T, E> => Object.defineProperty({ ok: false as const, value }, CANON_RESULT_BRAND, { value: true });',
+  );
   lines.push('');
   lines.push("const CANON_OPTION_BRAND = Symbol('CanonOption');");
   lines.push('export type CanonOption<T> =');
   lines.push("  | { readonly tag: 'none' }");
   lines.push("  | { readonly tag: 'some'; readonly value: T };");
   lines.push('');
-  lines.push("export const canonSome = <T>(value: T): CanonOption<T> => Object.assign({ tag: 'some' as const, value }, { [CANON_OPTION_BRAND]: true });");
-  lines.push("export const canonNone = <T = never>(): CanonOption<T> => Object.assign({ tag: 'none' as const }, { [CANON_OPTION_BRAND]: true });");
+  lines.push(
+    "export const canonSome = <T>(value: T): CanonOption<T> => Object.assign({ tag: 'some' as const, value }, { [CANON_OPTION_BRAND]: true });",
+  );
+  lines.push(
+    "export const canonNone = <T = never>(): CanonOption<T> => Object.assign({ tag: 'none' as const }, { [CANON_OPTION_BRAND]: true });",
+  );
   lines.push('');
   lines.push('export class SpecRefinementError extends Error {');
   lines.push('  constructor(message: string) {');
@@ -130,11 +139,7 @@ const OPTIONAL_HELPERS: readonly OptionalHelperSpec[] = [
   {
     name: 'setSuperset',
     deps: ['setSubset'],
-    lines: [
-      'function setSuperset<T>(a: readonly T[], b: readonly T[]): boolean {',
-      '  return setSubset(b, a);',
-      '}',
-    ],
+    lines: ['function setSuperset<T>(a: readonly T[], b: readonly T[]): boolean {', '  return setSubset(b, a);', '}'],
   },
   {
     name: 'setStrictSuperset',
@@ -342,6 +347,7 @@ const OPTIONAL_HELPERS: readonly OptionalHelperSpec[] = [
       '}',
     ],
   },
+  TS_CHECK_STRING_FORMAT_HELPER,
   OPTIONAL_FILTER_HELPER,
 ];
 

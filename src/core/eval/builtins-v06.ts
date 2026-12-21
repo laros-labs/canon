@@ -2,14 +2,7 @@ import type { AreaEnv, ProgramEnv } from '../env.ts';
 import type { IrArea, IrExpr } from '../ir/types.ts';
 import { unwrapType, type SemType } from '../types.ts';
 import { evalIrBalancedPair, type EvalIrExprFn } from './hints.ts';
-import {
-  canonValueEquals,
-  EvalAbortError,
-  makeCanonMap,
-  makeCanonSet,
-  type CanonValue,
-  type StateReaderHooks,
-} from './values.ts';
+import { canonValueEquals, EvalAbortError, makeCanonMap, makeCanonSet, type CanonValue, type StateReaderHooks } from './values.ts';
 
 function lookupLatticeSem(area: AreaEnv, program: ProgramEnv, lArea: string, lName: string) {
   const owner = program.areas.get(lArea) ?? area;
@@ -18,13 +11,7 @@ function lookupLatticeSem(area: AreaEnv, program: ProgramEnv, lArea: string, lNa
   return u?.kind === 'lattice' ? u : undefined;
 }
 
-export function evalLatticeJoinMeet(
-  op: 'join' | 'meet',
-  a: CanonValue,
-  b: CanonValue,
-  area: AreaEnv,
-  program: ProgramEnv,
-): CanonValue {
+export function evalLatticeJoinMeet(op: 'join' | 'meet', a: CanonValue, b: CanonValue, area: AreaEnv, program: ProgramEnv): CanonValue {
   if (a.kind !== 'lattice' || b.kind !== 'lattice') {
     throw new EvalAbortError(`${op} requires lattice operands, got ${a.kind} and ${b.kind}.`);
   }
@@ -34,11 +21,7 @@ export function evalLatticeJoinMeet(
   }
   const matrix = op === 'join' ? lt.joinMatrix : lt.meetMatrix;
   const idx =
-    matrix !== undefined
-      ? matrix[a.ordinal]![b.ordinal]!
-      : op === 'join'
-        ? Math.max(a.ordinal, b.ordinal)
-        : Math.min(a.ordinal, b.ordinal);
+    matrix !== undefined ? matrix[a.ordinal]![b.ordinal]! : op === 'join' ? Math.max(a.ordinal, b.ordinal) : Math.min(a.ordinal, b.ordinal);
   return { kind: 'lattice', area: a.area, name: a.name, member: lt.members[idx]!, ordinal: idx };
 }
 
@@ -54,8 +37,7 @@ export function evalClosureExpr(
   stateReader: StateReaderHooks | undefined,
   evalExpr: EvalIrExprFn,
 ): CanonValue {
-  const ev = (e: IrExpr, curEnv = env, hint?: SemType) =>
-    evalExpr(e, curEnv, irArea, area, program, selfVal, depth, stateReader, hint);
+  const ev = (e: IrExpr, curEnv = env, hint?: SemType) => evalExpr(e, curEnv, irArea, area, program, selfVal, depth, stateReader, hint);
   const rootsVal = ev(expr.roots);
   const rawRoots = expr.rootsIsSet
     ? rootsVal.kind === 'set'
@@ -64,7 +46,7 @@ export function evalClosureExpr(
           throw new EvalAbortError(`closure roots expected Set, got ${rootsVal.kind}.`);
         })()
     : [rootsVal];
-  const contains = (arr: readonly CanonValue[], v: CanonValue) => arr.some((x) => canonValueEquals(x, v));
+  const contains = (arr: readonly CanonValue[], v: CanonValue) => arr.some(x => canonValueEquals(x, v));
   const reached: CanonValue[] = [];
   const frontier: CanonValue[] = [];
   const expanded: CanonValue[] = [];
@@ -113,16 +95,13 @@ export function evalV06Builtin(
   stateReader: StateReaderHooks | undefined,
   evalExpr: EvalIrExprFn,
 ): CanonValue | undefined {
-  const ev = (e: IrExpr, hint?: SemType): CanonValue =>
-    evalExpr(e, env, irArea, area, program, selfVal, depth, stateReader, hint);
+  const ev = (e: IrExpr, hint?: SemType): CanonValue => evalExpr(e, env, irArea, area, program, selfVal, depth, stateReader, hint);
   const hintU = expectedHint !== undefined ? unwrapType(expectedHint) : undefined;
 
   switch (name) {
     case 'join':
     case 'meet': {
-      const [a, b] = evalIrBalancedPair(
-        args[0]!, args[1]!, env, irArea, area, program, selfVal, depth, stateReader, evalExpr,
-      );
+      const [a, b] = evalIrBalancedPair(args[0]!, args[1]!, env, irArea, area, program, selfVal, depth, stateReader, evalExpr);
       return evalLatticeJoinMeet(name, a, b, area, program);
     }
     case 'join_of':
@@ -155,14 +134,12 @@ export function evalV06Builtin(
     }
     case 'disjoint':
     case 'subset_of': {
-      const [s1, s2] = evalIrBalancedPair(
-        args[0]!, args[1]!, env, irArea, area, program, selfVal, depth, stateReader, evalExpr,
-      );
+      const [s1, s2] = evalIrBalancedPair(args[0]!, args[1]!, env, irArea, area, program, selfVal, depth, stateReader, evalExpr);
       if (s1.kind !== 'set' || s2.kind !== 'set') throw new EvalAbortError(`${name} expects two Sets.`);
       const ok =
         name === 'disjoint'
-          ? !s1.elements.some((x) => s2.elements.some((y) => canonValueEquals(x, y)))
-          : s1.elements.every((x) => s2.elements.some((y) => canonValueEquals(x, y)));
+          ? !s1.elements.some(x => s2.elements.some(y => canonValueEquals(x, y)))
+          : s1.elements.every(x => s2.elements.some(y => canonValueEquals(x, y)));
       return { kind: 'bool', value: ok };
     }
     case 'to_set': {
@@ -205,13 +182,16 @@ export function evalV06Builtin(
       return { kind: 'option', value: xs.elements[idx]! };
     }
     case 'nth': {
-      const xs = ev(args[0]!), idxVal = ev(args[1]!);
+      const xs = ev(args[0]!),
+        idxVal = ev(args[1]!);
       if (xs.kind !== 'list' || idxVal.kind !== 'int') throw new EvalAbortError('nth expects List and Int.');
       if (idxVal.value < 0n || idxVal.value >= BigInt(xs.elements.length)) return { kind: 'option', value: null };
       return { kind: 'option', value: xs.elements[Number(idxVal.value)]! };
     }
     case 'slice': {
-      const xs = ev(args[0]!), startV = ev(args[1]!), endV = ev(args[2]!);
+      const xs = ev(args[0]!),
+        startV = ev(args[1]!),
+        endV = ev(args[2]!);
       if (xs.kind !== 'list' || startV.kind !== 'int' || endV.kind !== 'int') {
         throw new EvalAbortError('slice expects List, Int, Int.');
       }
@@ -231,12 +211,14 @@ export function evalV06Builtin(
     }
     case 'starts_with':
     case 'ends_with': {
-      const a = ev(args[0]!), b = ev(args[1]!);
+      const a = ev(args[0]!),
+        b = ev(args[1]!);
       if (a.kind !== 'string' || b.kind !== 'string') throw new EvalAbortError(`${name} expects two Strings.`);
       return { kind: 'bool', value: name === 'starts_with' ? a.value.startsWith(b.value) : a.value.endsWith(b.value) };
     }
     case 'concat_str': {
-      const a = ev(args[0]!), b = ev(args[1]!);
+      const a = ev(args[0]!),
+        b = ev(args[1]!);
       if (a.kind !== 'string' || b.kind !== 'string') throw new EvalAbortError('concat_str expects two Strings.');
       return { kind: 'string', value: a.value + b.value };
     }
@@ -266,12 +248,12 @@ export function evalV06Builtin(
     case 'values': {
       const m = ev(args[0]!);
       if (m.kind !== 'map') throw new EvalAbortError(`values expects Map, got ${m.kind}.`);
-      return makeCanonSet(m.entries.map((e) => e.value));
+      return makeCanonSet(m.entries.map(e => e.value));
     }
     case 'entries': {
       const m = ev(args[0]!);
       if (m.kind !== 'map') throw new EvalAbortError(`entries expects Map, got ${m.kind}.`);
-      return { kind: 'list', elements: m.entries.map((e) => ({ kind: 'tuple', elements: [e.key, e.value] })) };
+      return { kind: 'list', elements: m.entries.map(e => ({ kind: 'tuple', elements: [e.key, e.value] })) };
     }
     default:
       return undefined;
@@ -292,7 +274,7 @@ export function evalMapOfIrExpr(
 ): CanonValue {
   if (expr.comp === undefined) {
     return makeCanonMap(
-      expr.entries.map((e) => ({
+      expr.entries.map(e => ({
         key: evalExpr(e.key, env, irArea, area, program, selfVal, depth, stateReader),
         value: evalExpr(e.value, env, irArea, area, program, selfVal, depth, stateReader),
       })),

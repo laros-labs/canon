@@ -4,19 +4,9 @@
  */
 
 import { checkHookBlindAccess, READ_TOOLS } from './hook-blind.ts';
-import {
-  BASH_TOOLS,
-  EDIT_TOOLS,
-  PATH_INPUT_KEYS,
-  findBashProtectedWriteTarget,
-  hasGitNoVerifyBypass,
-} from './hook-rules.ts';
+import { BASH_TOOLS, EDIT_TOOLS, PATH_INPUT_KEYS, findBashProtectedWriteTarget, hasGitNoVerifyBypass } from './hook-rules.ts';
 import { shellQuoteArg } from './hook-shell.ts';
-import {
-  evaluateTaskBashTool,
-  evaluateTaskEditTool,
-  type TaskHookContext,
-} from './hook-task.ts';
+import { evaluateTaskBashTool, evaluateTaskEditTool, type TaskHookContext } from './hook-task.ts';
 import { toPosixPath } from './paths.ts';
 import { protectedSpecPath } from './canon_guardrails.rules.canon.ts';
 
@@ -46,12 +36,7 @@ export interface PreToolHookOptions {
 export interface PreToolHookResult {
   readonly allow: boolean;
   readonly code?:
-    | 'SPEC_LOCKED'
-    | 'TASK_LOCKED'
-    | 'TASK_SCOPE_VIOLATION'
-    | 'BLIND_SPEC_READ_BLOCKED'
-    | 'NO_VERIFY_BLOCKED'
-    | 'INVALID_HOOK_INPUT';
+    'SPEC_LOCKED' | 'TASK_LOCKED' | 'TASK_SCOPE_VIOLATION' | 'BLIND_SPEC_READ_BLOCKED' | 'NO_VERIFY_BLOCKED' | 'INVALID_HOOK_INPUT';
   readonly targetPath?: string;
   readonly reason?: string;
 }
@@ -112,12 +97,7 @@ function normalizeCleanSpecsDir(specsDir: string, rootNorm: string | undefined):
 }
 
 /** Determine whether `pathStr` refers to `canon.toml`, a `.canon`/`.known.json` file, or inside `specsDir`. */
-export function isProtectedSpecPath(
-  pathStr: string,
-  specsDir = 'specs',
-  workspaceRoot?: string,
-  ratchetFile?: string,
-): boolean {
+export function isProtectedSpecPath(pathStr: string, specsDir = 'specs', workspaceRoot?: string, ratchetFile?: string): boolean {
   const norm = normalizePosix(pathStr);
   if (norm.length === 0) return false;
   const rootNorm = normalizeRootPrefix(workspaceRoot);
@@ -125,7 +105,12 @@ export function isProtectedSpecPath(
   const cleanDir = normalizeCleanSpecsDir(specsDir, rootNorm);
   const cleanRatchet = ratchetFile !== undefined && ratchetFile.length > 0 ? normalizeCleanSpecsDir(ratchetFile, rootNorm) : undefined;
   if (isAbsolutePosixOrDrive(lower)) {
-    if (cleanDir.length > 0 && cleanDir !== '.' && isAbsolutePosixOrDrive(cleanDir) && (lower === cleanDir || lower.startsWith(`${cleanDir}/`))) {
+    if (
+      cleanDir.length > 0 &&
+      cleanDir !== '.' &&
+      isAbsolutePosixOrDrive(cleanDir) &&
+      (lower === cleanDir || lower.startsWith(`${cleanDir}/`))
+    ) {
       return true;
     }
     if (cleanRatchet !== undefined && isAbsolutePosixOrDrive(cleanRatchet) && lower === cleanRatchet) {
@@ -146,16 +131,14 @@ export function isProtectedSpecPath(
     cleanDir.length > 0 && cleanDir !== '.' && (lower === cleanDir || lower.startsWith(`${cleanDir}/`)),
     lower === 'canon.toml',
     lower.endsWith('.canon'),
-    lower.endsWith('.known.json') || lower.endsWith('.ratchet.json') || lower === 'hygiene-ratchet.json' || lower.endsWith('/hygiene-ratchet.json'),
+    lower.endsWith('.known.json') ||
+      lower.endsWith('.ratchet.json') ||
+      lower === 'hygiene-ratchet.json' ||
+      lower.endsWith('/hygiene-ratchet.json'),
   );
 }
 
-function isFindPathTargetingProtected(
-  rawPath: string,
-  specsDir: string,
-  workspaceRoot?: string,
-  ratchetFile?: string,
-): boolean {
+function isFindPathTargetingProtected(rawPath: string, specsDir: string, workspaceRoot?: string, ratchetFile?: string): boolean {
   if (isProtectedSpecPath(rawPath, specsDir, workspaceRoot, ratchetFile)) return true;
   let norm = normalizePosix(rawPath).toLowerCase();
   if (norm === '.' || norm === '/') return true;
@@ -196,12 +179,7 @@ export function collectToolInputPaths(input: Record<string, unknown>): string[] 
       }
     }
   }
-  const patchText =
-    typeof input.patch === 'string'
-      ? input.patch
-      : typeof input.input === 'string'
-        ? input.input
-        : undefined;
+  const patchText = typeof input.patch === 'string' ? input.patch : typeof input.input === 'string' ? input.input : undefined;
   if (patchText !== undefined) {
     for (const m of patchText.matchAll(/^\*\*\*\s+(?:Update|Add|Delete)\s+File:\s*(.+)$|^\*\*\*\s+Move\s+to:\s*(.+)$/gm)) {
       const p = (m[1] ?? m[2] ?? '').trim();
@@ -212,10 +190,7 @@ export function collectToolInputPaths(input: Record<string, unknown>): string[] 
 }
 
 /** Evaluate a `PreToolUse` JSON payload against Canon's spec lock and `--no-verify` rules. */
-export function evaluatePreToolHook(
-  rawInput: string,
-  options?: PreToolHookOptions,
-): PreToolHookResult {
+export function evaluatePreToolHook(rawInput: string, options?: PreToolHookOptions): PreToolHookResult {
   if (options?.decisionUnlock !== undefined && !isValidDecisionId(options.decisionUnlock)) {
     return {
       allow: false,
@@ -226,15 +201,11 @@ export function evaluatePreToolHook(
   const specsDir = options?.specsDir ?? 'specs';
   const workspaceRoot = options?.workspaceRoot;
   const canonicalize = options?.canonicalizePath;
-  const unlocked =
-    options?.specUnlocked === true ||
-    options?.decisionUnlock !== undefined;
-  const canonRoot =
-    canonicalize !== undefined && workspaceRoot !== undefined
-      ? canonicalize(workspaceRoot)
-      : undefined;
+  const unlocked = options?.specUnlocked === true || options?.decisionUnlock !== undefined;
+  const canonRoot = canonicalize !== undefined && workspaceRoot !== undefined ? canonicalize(workspaceRoot) : undefined;
   const canonSpecsDir = canonRoot !== undefined ? canonicalize!(specsDir, workspaceRoot) : undefined;
-  const canonRatchet = canonRoot !== undefined && options?.ratchetFile ? canonicalize!(options.ratchetFile, workspaceRoot) : options?.ratchetFile;
+  const canonRatchet =
+    canonRoot !== undefined && options?.ratchetFile ? canonicalize!(options.ratchetFile, workspaceRoot) : options?.ratchetFile;
   const matchesProtectedPath = (
     path: string,
     test: (path: string, specsDir: string, workspaceRoot?: string, ratchetFile?: string) => boolean,
@@ -258,11 +229,7 @@ export function evaluatePreToolHook(
   }
 
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return {
-      allow: false,
-      code: 'INVALID_HOOK_INPUT',
-      reason: 'canon hook pre-tool: expected JSON object payload.',
-    };
+    return { allow: false, code: 'INVALID_HOOK_INPUT', reason: 'canon hook pre-tool: expected JSON object payload.' };
   }
 
   const obj = parsed as Record<string, unknown>;
@@ -281,18 +248,11 @@ export function evaluatePreToolHook(
             ? obj.name
             : '';
   if (toolNameRaw.trim().length === 0) {
-    return {
-      allow: false,
-      code: 'INVALID_HOOK_INPUT',
-      reason: 'canon hook pre-tool: missing tool name in payload.',
-    };
+    return { allow: false, code: 'INVALID_HOOK_INPUT', reason: 'canon hook pre-tool: missing tool name in payload.' };
   }
   const toolLower = toolNameRaw.toLowerCase();
   const inputObj =
-    toolCallObj !== undefined &&
-    toolCallObj.args !== null &&
-    typeof toolCallObj.args === 'object' &&
-    !Array.isArray(toolCallObj.args)
+    toolCallObj !== undefined && toolCallObj.args !== null && typeof toolCallObj.args === 'object' && !Array.isArray(toolCallObj.args)
       ? (toolCallObj.args as Record<string, unknown>)
       : obj.tool_input !== null && typeof obj.tool_input === 'object' && !Array.isArray(obj.tool_input)
         ? (obj.tool_input as Record<string, unknown>)
@@ -307,7 +267,7 @@ export function evaluatePreToolHook(
       workspaceRoot,
       canonicalizePath: canonicalize,
       taskUnlocked: options?.taskUnlocked,
-      isProtectedSpec: (p) => matchesProtectedPath(p, isProtectedSpecPath),
+      isProtectedSpec: p => matchesProtectedPath(p, isProtectedSpecPath),
     });
     if (taskRes !== null) return taskRes;
     for (const p of paths) {
@@ -327,11 +287,7 @@ export function evaluatePreToolHook(
 
   if (BASH_TOOLS.has(toolLower)) {
     const rawCmd = inputObj.command ?? inputObj.CommandLine ?? inputObj.cmd;
-    const command = Array.isArray(rawCmd)
-      ? rawCmd.map((x) => shellQuoteArg(String(x))).join(' ')
-      : typeof rawCmd === 'string'
-        ? rawCmd
-        : '';
+    const command = Array.isArray(rawCmd) ? rawCmd.map(x => shellQuoteArg(String(x))).join(' ') : typeof rawCmd === 'string' ? rawCmd : '';
     if (hasGitNoVerifyBypass(command)) {
       return {
         allow: false,
@@ -343,8 +299,8 @@ export function evaluatePreToolHook(
       workspaceRoot,
       canonicalizePath: canonicalize,
       taskUnlocked: options?.taskUnlocked,
-      isProtectedSpec: (t) => matchesProtectedPath(t, isProtectedSpecPath),
-      isFindSpecProtected: (p) => matchesProtectedPath(p, isFindPathTargetingProtected),
+      isProtectedSpec: t => matchesProtectedPath(t, isProtectedSpecPath),
+      isFindSpecProtected: p => matchesProtectedPath(p, isFindPathTargetingProtected),
     });
     if (taskBashRes !== null && !taskBashRes.allow) return taskBashRes;
     const blindBash = checkHookBlindAccess(toolLower, inputObj, command, options?.taskContext, workspaceRoot, canonicalize);
@@ -352,8 +308,8 @@ export function evaluatePreToolHook(
     if (taskBashRes !== null) return taskBashRes;
     if (!unlocked) {
       const protectedHit = findBashProtectedWriteTarget(command, {
-        isProtected: (t) => matchesProtectedPath(t, isProtectedSpecPath),
-        isFindTargetProtected: (p) => matchesProtectedPath(p, isFindPathTargetingProtected),
+        isProtected: t => matchesProtectedPath(t, isProtectedSpecPath),
+        isFindTargetProtected: p => matchesProtectedPath(p, isFindPathTargetingProtected),
         ratchetFile: options?.ratchetFile,
       });
       if (protectedHit !== null) {

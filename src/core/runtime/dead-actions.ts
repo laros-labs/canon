@@ -29,7 +29,7 @@ export function generateParamCandidates(
   const u = unwrapType(type);
   const hooks = makeStateReaderHooks(state, area);
   const filterValid = (vals: readonly CanonValue[]): CanonValue[] =>
-    vals.filter((v) => checkValueMatchesType(v, type, area, program, hooks, state).ok);
+    vals.filter(v => checkValueMatchesType(v, type, area, program, hooks, state).ok);
 
   if (u.kind === 'entity') {
     const ownerState = u.area === area.areaName ? state : state.imported?.get(u.area);
@@ -37,7 +37,7 @@ export function generateParamCandidates(
     if (pool === undefined) return { values: [], truncated: false };
     const ids = [...pool.live.keys()].sort((a, b) => a - b);
     return {
-      values: ids.slice(0, 4).map((id) => ({ kind: 'handle' as const, entityKind: u.name, id })),
+      values: ids.slice(0, 4).map(id => ({ kind: 'handle' as const, entityKind: u.name, id })),
       truncated: ids.length > 4 || pool.bound > 4,
     };
   }
@@ -54,8 +54,7 @@ export function generateParamCandidates(
   const sub = (t: SemType) => generateParamCandidates(t, area, program, state, hintInts, hintStrings, depth + 1);
   switch (u.kind) {
     case 'int': {
-      const bounds = type.kind === 'refined' && type.base === 'int'
-        ? [BigInt(type.min), BigInt(type.max), BigInt(type.min) + 1n] : [];
+      const bounds = type.kind === 'refined' && type.base === 'int' ? [BigInt(type.min), BigInt(type.max), BigInt(type.min) + 1n] : [];
       const derivedStateInts: bigint[] = [];
       for (const sv of state.state.values()) if (sv.kind === 'int') derivedStateInts.push(sv.value, sv.value + 1n, sv.value - 1n);
       const neighborHints: bigint[] = [];
@@ -63,42 +62,56 @@ export function generateParamCandidates(
       const seen = new Set<bigint>();
       const unique: bigint[] = [];
       for (const c of [...bounds, ...neighborHints, ...derivedStateInts, 0n, 1n, -1n, 2n, 10n]) {
-        if (!seen.has(c)) { seen.add(c); unique.push(c); }
+        if (!seen.has(c)) {
+          seen.add(c);
+          unique.push(c);
+        }
       }
-      return { values: filterValid(unique.map((value) => ({ kind: 'int' as const, value }))).slice(0, 24), truncated: true };
+      return { values: filterValid(unique.map(value => ({ kind: 'int' as const, value }))).slice(0, 24), truncated: true };
     }
     case 'string': {
       const minLen = type.kind === 'refined' && type.base === 'string' ? Math.max(0, type.min) : 0;
-      const alpha = type.kind === 'refined' ? type.alphabet ?? 'utf8' : 'utf8';
+      const alpha = type.kind === 'refined' ? (type.alphabet ?? 'utf8') : 'utf8';
       const fill = alpha === 'digits' ? '0' : 'a';
-      const unique = [...new Set(['', 'a', '0', fill.repeat(Math.max(minLen, 1)), ...hintStrings])].map((value) => ({ kind: 'string' as const, value }));
+      const unique = [...new Set(['', 'a', '0', fill.repeat(Math.max(minLen, 1)), ...hintStrings])].map(value => ({
+        kind: 'string' as const,
+        value,
+      }));
       return { values: filterValid(unique).slice(0, 5), truncated: true };
     }
     case 'option': {
       const elemCands = sub(u.elem);
       return {
-        values: filterValid([{ kind: 'option', value: null }, ...elemCands.values.slice(0, 2).map((v) => ({ kind: 'option' as const, value: v }))]),
+        values: filterValid([
+          { kind: 'option', value: null },
+          ...elemCands.values.slice(0, 2).map(v => ({ kind: 'option' as const, value: v })),
+        ]),
         truncated: elemCands.truncated || elemCands.values.length > 2,
       };
     }
     case 'result': {
-      const okCands = sub(u.ok), errCands = sub(u.err);
+      const okCands = sub(u.ok),
+        errCands = sub(u.err);
       return {
         values: filterValid([
-          ...okCands.values.slice(0, 2).map((value) => ({ kind: 'result' as const, ok: true, value })),
-          ...errCands.values.slice(0, 2).map((value) => ({ kind: 'result' as const, ok: false, value })),
+          ...okCands.values.slice(0, 2).map(value => ({ kind: 'result' as const, ok: true, value })),
+          ...errCands.values.slice(0, 2).map(value => ({ kind: 'result' as const, ok: false, value })),
         ]),
         truncated: okCands.truncated || errCands.truncated || okCands.values.length > 2 || errCands.values.length > 2,
       };
     }
     case 'list': {
-      const minLen = u.lenBounds?.min ?? 0, elemCands = sub(u.elem), out: CanonValue[] = [];
+      const minLen = u.lenBounds?.min ?? 0,
+        elemCands = sub(u.elem),
+        out: CanonValue[] = [];
       if (minLen === 0) out.push({ kind: 'list', elements: [] });
-      if (elemCands.values.length > 0) out.push({ kind: 'list', elements: Array.from({ length: Math.max(1, minLen) }, () => elemCands.values[0]!) });
+      if (elemCands.values.length > 0)
+        out.push({ kind: 'list', elements: Array.from({ length: Math.max(1, minLen) }, () => elemCands.values[0]!) });
       return { values: filterValid(out), truncated: true };
     }
     case 'set': {
-      const elemCands = sub(u.elem), out: CanonValue[] = [makeCanonSet([])];
+      const elemCands = sub(u.elem),
+        out: CanonValue[] = [makeCanonSet([])];
       if (elemCands.values.length > 0) {
         out.push(makeCanonSet([elemCands.values[0]!]));
         if (elemCands.values.length > 1) out.push(makeCanonSet([elemCands.values[0]!, elemCands.values[1]!]));
@@ -106,7 +119,9 @@ export function generateParamCandidates(
       return { values: filterValid(out), truncated: true };
     }
     case 'map': {
-      const kCands = sub(u.key), vCands = sub(u.value), out: CanonValue[] = [makeCanonMap([])];
+      const kCands = sub(u.key),
+        vCands = sub(u.value),
+        out: CanonValue[] = [makeCanonMap([])];
       if (kCands.values.length > 0 && vCands.values.length > 0) {
         out.push(makeCanonMap([{ key: kCands.values[0]!, value: vCands.values[0]! }]));
       }
@@ -127,7 +142,12 @@ export function generateParamCandidates(
         }
         combos = next;
       }
-      return { values: filterValid(combos.map((fields) => ({ kind: 'record' as const, ...(u.name !== undefined ? { typeName: u.name } : {}), fields }))), truncated: true };
+      return {
+        values: filterValid(
+          combos.map(fields => ({ kind: 'record' as const, ...(u.name !== undefined ? { typeName: u.name } : {}), fields })),
+        ),
+        truncated: true,
+      };
     }
     case 'union': {
       const out: CanonValue[] = [];
@@ -140,7 +160,10 @@ export function generateParamCandidates(
           let impossible = false;
           for (const at of argTypes) {
             const cands = sub(at);
-            if (cands.values.length === 0) { impossible = true; break; }
+            if (cands.values.length === 0) {
+              impossible = true;
+              break;
+            }
             perArg.push(cands.values.slice(0, 2));
           }
           if (!impossible) {
@@ -148,7 +171,10 @@ export function generateParamCandidates(
             for (const cands of perArg) {
               const next: CanonValue[][] = [];
               for (const prefix of combos) {
-                for (const c of cands) { next.push([...prefix, c]); if (next.length >= 4) break; }
+                for (const c of cands) {
+                  next.push([...prefix, c]);
+                  if (next.length >= 4) break;
+                }
                 if (next.length >= 4) break;
               }
               combos = next;
@@ -162,7 +188,7 @@ export function generateParamCandidates(
     }
     case 'timestamp':
     case 'duration': {
-      const raw: CanonValue[] = [0n, 1n, 10n, 100n, ...hintInts].map((ticks) => ({ kind: u.kind, ticks }));
+      const raw: CanonValue[] = [0n, 1n, 10n, 100n, ...hintInts].map(ticks => ({ kind: u.kind, ticks }));
       return { values: filterValid(raw).slice(0, 8), truncated: true };
     }
     case 'opaque':
@@ -188,9 +214,10 @@ export function generateParamCandidates(
         }
         combos = next;
       }
-      return { values: filterValid(combos.map((elements) => ({ kind: 'tuple' as const, elements }))), truncated: true };
+      return { values: filterValid(combos.map(elements => ({ kind: 'tuple' as const, elements }))), truncated: true };
     }
-    default: return { values: [], truncated: true };
+    default:
+      return { values: [], truncated: true };
   }
 }
 
@@ -199,7 +226,8 @@ export function collectActionStaticHints(
   actionEntry: Extract<CallableEntry, { kind: 'action' }>,
   irAction?: IrAction,
 ): { readonly ints: ReadonlySet<bigint>; readonly strings: ReadonlySet<string> } {
-  const ints = new Set<bigint>(), strings = new Set<string>();
+  const ints = new Set<bigint>(),
+    strings = new Set<string>();
   if (irAction !== undefined) {
     for (const r of irAction.requires) collectIrExprLiterals(r, ints, strings);
     for (const pe of irAction.preEffects) {
@@ -208,7 +236,10 @@ export function collectActionStaticHints(
   }
   for (const p of actionEntry.params) {
     if (p.type.kind === 'refined_alias') collectExprLiterals(p.type.where, ints, strings);
-    else if (p.type.kind === 'refined' && p.type.base === 'int') { ints.add(BigInt(p.type.min)); ints.add(BigInt(p.type.max)); }
+    else if (p.type.kind === 'refined' && p.type.base === 'int') {
+      ints.add(BigInt(p.type.min));
+      ints.add(BigInt(p.type.max));
+    }
   }
   return { ints, strings };
 }
@@ -224,7 +255,7 @@ export function buildActionArgTuples(
   precomputedHints?: { readonly ints: ReadonlySet<bigint>; readonly strings: ReadonlySet<string> },
 ): { readonly tuples: readonly (readonly CanonValue[])[]; readonly exhaustive: boolean } {
   if (actionEntry.params.length === 0) return { tuples: [[]], exhaustive: true };
-  const resolvedIr = irAction ?? getOrLowerArea(area, program).actions.find((a) => a.name === actionEntry.name);
+  const resolvedIr = irAction ?? getOrLowerArea(area, program).actions.find(a => a.name === actionEntry.name);
   const { ints: hintInts, strings: hintStrings } = precomputedHints ?? collectActionStaticHints(actionEntry, resolvedIr);
 
   let exhaustive = true;
@@ -233,8 +264,10 @@ export function buildActionArgTuples(
     const cands = generateParamCandidates(p.type, area, program, state, hintInts, hintStrings);
     if (cands.truncated) exhaustive = false;
     if (cands.values.length === 0) return { tuples: [], exhaustive: !cands.truncated };
-    if (actionEntry.params.length >= 3 && cands.values.length > 4) { exhaustive = false; perParam.push(cands.values.slice(0, 4)); }
-    else perParam.push(cands.values);
+    if (actionEntry.params.length >= 3 && cands.values.length > 4) {
+      exhaustive = false;
+      perParam.push(cands.values.slice(0, 4));
+    } else perParam.push(cands.values);
   }
 
   let tuples: CanonValue[][] = [[]];
@@ -243,7 +276,11 @@ export function buildActionArgTuples(
     let hitLimit = false;
     for (const prefix of tuples) {
       for (const c of cands) {
-        if (next.length >= limit) { exhaustive = false; hitLimit = true; break; }
+        if (next.length >= limit) {
+          exhaustive = false;
+          hitLimit = true;
+          break;
+        }
         next.push([...prefix, c]);
       }
       if (hitLimit) break;
@@ -258,10 +295,15 @@ function fingerprintRuntimeState(state: RuntimeState): string {
   for (const k of [...state.state.keys()].sort()) parts.push(`S:${k}=${formatCanonValue(state.state.get(k)!)}`);
   for (const ent of [...state.entities.keys()].sort()) {
     const pool = state.entities.get(ent)!;
-    const idStrs = [...pool.live.keys()].sort((a, b) => a - b).map((id) => {
-      const fMap = pool.live.get(id)!;
-      return `${id}{${[...fMap.keys()].sort().map((fn) => `${fn}:${formatCanonValue(fMap.get(fn)!)}`).join(',')}}`;
-    });
+    const idStrs = [...pool.live.keys()]
+      .sort((a, b) => a - b)
+      .map(id => {
+        const fMap = pool.live.get(id)!;
+        return `${id}{${[...fMap.keys()]
+          .sort()
+          .map(fn => `${fn}:${formatCanonValue(fMap.get(fn)!)}`)
+          .join(',')}}`;
+      });
     parts.push(`E:${ent}[${idStrs.join(';')}]`);
   }
   return parts.join('|');
@@ -279,34 +321,38 @@ export function checkDeadActions(
   for (const c of area.callables.values()) if (c.kind === 'action') actions.push(c);
   if (actions.length === 0) return;
 
-  const hasSeededImported = initialState?.imported !== undefined
-    && [...initialState.imported.values()].some((ds) => [...ds.entities.values()].some((p) => p.live.size > 0));
-  const seeded = !hasSeededImported && area.transitiveReadsAreas.size > 0
-    ? buildSeededImportedStates(area, program, fingerprintRuntimeState, buildActionArgTuples)
-    : undefined;
-  const init = initialState === undefined
-    ? createRuntimeInitialState(area, program, seeded)
-    : { state: seeded !== undefined ? { ...initialState, imported: seeded } : initialState };
+  const hasSeededImported =
+    initialState?.imported !== undefined &&
+    [...initialState.imported.values()].some(ds => [...ds.entities.values()].some(p => p.live.size > 0));
+  const seeded =
+    !hasSeededImported && area.transitiveReadsAreas.size > 0
+      ? buildSeededImportedStates(area, program, fingerprintRuntimeState, buildActionArgTuples)
+      : undefined;
+  const init =
+    initialState === undefined
+      ? createRuntimeInitialState(area, program, seeded)
+      : { state: seeded !== undefined ? { ...initialState, imported: seeded } : initialState };
   if ('error' in init) return;
 
   const irArea = getOrLowerArea(area, program);
-  const irByName = new Map(irArea.actions.map((a) => [a.name, a] as const));
-  const hintsByName = new Map(actions.map((a) => [a.name, collectActionStaticHints(a, irByName.get(a.name))] as const));
-  const MAX_DEPTH = 16, MAX_STATES = 2048;
+  const irByName = new Map(irArea.actions.map(a => [a.name, a] as const));
+  const hintsByName = new Map(actions.map(a => [a.name, collectActionStaticHints(a, irByName.get(a.name))] as const));
+  const MAX_DEPTH = 16,
+    MAX_STATES = 2048;
   const visited = new Set<string>([fingerprintRuntimeState(init.state)]);
   const enabledActions = new Set<string>(seedInfo?.s0ReachableActions ?? []);
   const exampleProven = seedInfo?.exampleProvenActions;
-  const actionExhaustive = new Map<string, boolean>(actions.map((a) => [a.name, true]));
+  const actionExhaustive = new Map<string, boolean>(actions.map(a => [a.name, true]));
   let bfsExhaustive = true;
   const allRemainingProven = (): boolean => {
     if (enabledActions.size === actions.length) return true;
     if (bfsExhaustive || exampleProven === undefined) return false;
-    return actions.every((a) => enabledActions.has(a.name) || exampleProven.has(a.name));
+    return actions.every(a => enabledActions.has(a.name) || exampleProven.has(a.name));
   };
 
   for (const act of actions) {
     const irAct = irByName.get(act.name);
-    if (irAct !== undefined && irAct.requires.some((r) => irExprUsesExternalBindsFn(r, irArea, program))) {
+    if (irAct !== undefined && irAct.requires.some(r => irExprUsesExternalBindsFn(r, irArea, program))) {
       enabledActions.add(act.name);
     }
   }
@@ -317,7 +363,10 @@ export function checkDeadActions(
     for (const st of seedInfo.s0ReachableStates) {
       if (visited.size >= MAX_STATES) break;
       const fp = fingerprintRuntimeState(st);
-      if (!visited.has(fp)) { visited.add(fp); queue.push({ state: st, depth: 0 }); }
+      if (!visited.has(fp)) {
+        visited.add(fp);
+        queue.push({ state: st, depth: 0 });
+      }
     }
   }
   let head = 0;
@@ -325,18 +374,32 @@ export function checkDeadActions(
     const { state, depth } = queue[head++]!;
     for (const act of actions) {
       const { tuples: argTuples, exhaustive: argsExhaustive } = buildActionArgTuples(
-        act, area, program, state, ACTION_ARG_TUPLE_LIMIT, irByName.get(act.name), hintsByName.get(act.name),
+        act,
+        area,
+        program,
+        state,
+        ACTION_ARG_TUPLE_LIMIT,
+        irByName.get(act.name),
+        hintsByName.get(act.name),
       );
-      if (!argsExhaustive) { actionExhaustive.set(act.name, false); bfsExhaustive = false; }
+      if (!argsExhaustive) {
+        actionExhaustive.set(act.name, false);
+        bfsExhaustive = false;
+      }
       for (const args of argTuples) {
         const res = runRuntimeAction(act, args, state, area, program);
-        if (res.status === 'error' || res.status === 'refused') { enabledActions.add(act.name); continue; }
+        if (res.status === 'error' || res.status === 'refused') {
+          enabledActions.add(act.name);
+          continue;
+        }
         if (res.status === 'ok') {
           enabledActions.add(act.name);
           const fp = fingerprintRuntimeState(res.nextState);
           if (!visited.has(fp)) {
-            if (depth < MAX_DEPTH && visited.size < MAX_STATES) { visited.add(fp); queue.push({ state: res.nextState, depth: depth + 1 }); }
-            else bfsExhaustive = false;
+            if (depth < MAX_DEPTH && visited.size < MAX_STATES) {
+              visited.add(fp);
+              queue.push({ state: res.nextState, depth: depth + 1 });
+            } else bfsExhaustive = false;
           }
           if (allRemainingProven()) break;
         }
@@ -350,7 +413,15 @@ export function checkDeadActions(
     for (const st of seedInfo.allValidStates.slice(0, 16)) {
       for (const act of actions) {
         if (enabledActions.has(act.name)) continue;
-        const { tuples } = buildActionArgTuples(act, area, program, st, ACTION_ARG_TUPLE_LIMIT, irByName.get(act.name), hintsByName.get(act.name));
+        const { tuples } = buildActionArgTuples(
+          act,
+          area,
+          program,
+          st,
+          ACTION_ARG_TUPLE_LIMIT,
+          irByName.get(act.name),
+          hintsByName.get(act.name),
+        );
         for (const args of tuples) {
           const res = runRuntimeAction(act, args, st, area, program);
           if (res.status === 'ok' || res.status === 'refused' || res.status === 'error') {
@@ -367,9 +438,23 @@ export function checkDeadActions(
     if (enabledActions.has(act.name)) continue;
     const isExhaustive = bfsExhaustive && (actionExhaustive.get(act.name) ?? false);
     if (isExhaustive) {
-      addDiag(diags, 'E405', fileForSpan(area, act.span), act.span, `Action "${act.name}" is never enabled within reachable BFS depth ${MAX_DEPTH} (${visited.size} state(s) explored).`, { area: area.areaName, because: act.decl.because.value });
+      addDiag(
+        diags,
+        'E405',
+        fileForSpan(area, act.span),
+        act.span,
+        `Action "${act.name}" is never enabled within reachable BFS depth ${MAX_DEPTH} (${visited.size} state(s) explored).`,
+        { area: area.areaName, because: act.decl.because.value },
+      );
     } else if (actionLivenessVerdict(seedInfo?.exampleProvenActions.has(act.name) ?? false, false) === 'dead_action_w412') {
-      addDiag(diags, 'W412', fileForSpan(area, act.span), act.span, `Action "${act.name}" was not enabled within bounded heuristic search (depth ${MAX_DEPTH}, ${visited.size} state(s)); cannot prove deadness.`, { severity: 'warning', area: area.areaName, because: act.decl.because.value });
+      addDiag(
+        diags,
+        'W412',
+        fileForSpan(area, act.span),
+        act.span,
+        `Action "${act.name}" was not enabled within bounded heuristic search (depth ${MAX_DEPTH}, ${visited.size} state(s)); cannot prove deadness.`,
+        { severity: 'warning', area: area.areaName, because: act.decl.because.value },
+      );
     }
   }
 }

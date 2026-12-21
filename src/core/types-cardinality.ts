@@ -117,10 +117,7 @@ export function finiteCardinality(
   }
 }
 
-export function isFiniteType(
-  t: SemType,
-  maxSetElem: number = GRID_SET_ELEM_MAX_CARDINALITY,
-): boolean {
+export function isFiniteType(t: SemType, maxSetElem: number = GRID_SET_ELEM_MAX_CARDINALITY): boolean {
   if (t.kind === 'error' || t.kind === 'never') return true;
   return finiteCardinality(t, new Set(), maxSetElem) !== null;
 }

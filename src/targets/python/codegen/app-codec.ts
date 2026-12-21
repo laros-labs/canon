@@ -1,17 +1,27 @@
 import { codecForType, type AppCodecMeta } from '../../../core/app-codec.ts';
-import {
-  resolveFieldOptionMode,
-  resolveWireFieldName,
-  type CodecOptions,
-} from '../../../core/config-codec.ts';
+import { resolveFieldOptionMode, resolveWireFieldName, type CodecOptions } from '../../../core/config-codec.ts';
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import { pyCompareFnExprForType, pyFieldForType, pyFieldIdent, pyIdent, pyTypeKey, type PyCompileContext } from './context.ts';
 
 const PY_ORACLE_RENAME_SYMBOLS = new Set([
-  'AreaOracleState', 'ImportedStates', 'ActionCall', 'ActionOutcome', 'QueryCall', 'QueryOutcome',
-  'StepResult', 'ACTION_META', 'create_initial_state', 'create_imported_states', 'can_run_action',
-  'step_action', 'can_run_query', 'run_query', 'createInitialState', 'canRunAction', 'stepAction',
+  'AreaOracleState',
+  'ImportedStates',
+  'ActionCall',
+  'ActionOutcome',
+  'QueryCall',
+  'QueryOutcome',
+  'StepResult',
+  'ACTION_META',
+  'create_initial_state',
+  'create_imported_states',
+  'can_run_action',
+  'step_action',
+  'can_run_query',
+  'run_query',
+  'createInitialState',
+  'canRunAction',
+  'stepAction',
 ]);
 
 export { pyFieldIdent as pyWireIdent };
@@ -24,7 +34,7 @@ export function pyLit(val: string | boolean): string {
 /** Rewrites non-string, non-comment internal Python oracle symbols to `_O_*`. */
 export function rewritePyOracleLinesSafe(lines: readonly string[]): string[] {
   let quote: string | null = null;
-  return lines.map((ln) => {
+  return lines.map(ln => {
     let out = '';
     let i = 0;
     while (i < ln.length) {
@@ -95,36 +105,51 @@ export function wireTypePy(t: SemType, wireCtx: PyCompileContext, opts: CodecOpt
   }
   const u = unwrapType(t);
   switch (u.kind) {
-    case 'unit': return 'None';
-    case 'bool': return 'bool';
-    case 'string': return 'str';
+    case 'unit':
+      return 'None';
+    case 'bool':
+      return 'bool';
+    case 'string':
+      return 'str';
     case 'int':
     case 'duration':
       return 'int';
     case 'timestamp':
       return opts.wire === 'bytes' ? 'bytes' : opts.wire === 'string' ? 'str' : 'int';
-    case 'refined': return u.base === 'int' ? 'int' : 'str';
+    case 'refined':
+      return u.base === 'int' ? 'int' : 'str';
     case 'opaque':
-      return (u.area !== undefined && u.name !== undefined ? wireCtx.pyNameByKey.get(pyTypeKey(u.area, u.name)) : undefined)
-        ?? (opts.wire === 'bytes' ? 'bytes' : 'str');
+      return (
+        (u.area !== undefined && u.name !== undefined ? wireCtx.pyNameByKey.get(pyTypeKey(u.area, u.name)) : undefined) ??
+        (opts.wire === 'bytes' ? 'bytes' : 'str')
+      );
     case 'atom':
     case 'entity':
     case 'enum':
     case 'lattice':
     case 'subset':
     case 'union':
-      return (u.area !== undefined && u.name !== undefined ? wireCtx.pyNameByKey.get(pyTypeKey(u.area, u.name)) : undefined) ?? pyIdent(u.name ?? 'Any');
+      return (
+        (u.area !== undefined && u.name !== undefined ? wireCtx.pyNameByKey.get(pyTypeKey(u.area, u.name)) : undefined) ??
+        pyIdent(u.name ?? 'Any')
+      );
     case 'record':
-      return u.area !== undefined && u.name !== undefined ? (wireCtx.pyNameByKey.get(pyTypeKey(u.area, u.name)) ?? 'dict[str, Any]') : 'dict[str, Any]';
+      return u.area !== undefined && u.name !== undefined
+        ? (wireCtx.pyNameByKey.get(pyTypeKey(u.area, u.name)) ?? 'dict[str, Any]')
+        : 'dict[str, Any]';
     case 'option':
       return needsBoxedOption(u.elem) ? 'dict[str, Any]' : `${wireTypePy(u.elem, wireCtx, opts)} | None`;
-    case 'result': return `CanonResult[${wireTypePy(u.ok, wireCtx, opts)}, ${wireTypePy(u.err, wireCtx, opts)}]`;
+    case 'result':
+      return `CanonResult[${wireTypePy(u.ok, wireCtx, opts)}, ${wireTypePy(u.err, wireCtx, opts)}]`;
     case 'list':
-    case 'set': return `list[${wireTypePy(u.elem, wireCtx, opts)}]`;
+    case 'set':
+      return `list[${wireTypePy(u.elem, wireCtx, opts)}]`;
     case 'tuple':
-      return u.elems.length === 0 ? 'tuple[()]' : `tuple[${u.elems.map((et) => wireTypePy(et, wireCtx, opts)).join(', ')}]`;
-    case 'map': return `list[tuple[${wireTypePy(u.key, wireCtx, opts)}, ${wireTypePy(u.value, wireCtx, opts)}]]`;
-    default: return 'Any';
+      return u.elems.length === 0 ? 'tuple[()]' : `tuple[${u.elems.map(et => wireTypePy(et, wireCtx, opts)).join(', ')}]`;
+    case 'map':
+      return `list[tuple[${wireTypePy(u.key, wireCtx, opts)}, ${wireTypePy(u.value, wireCtx, opts)}]]`;
+    default:
+      return 'Any';
   }
 }
 
@@ -163,7 +188,8 @@ export function compilePyCodecConvertExpr(
     case 'atom':
     case 'entity':
     case 'opaque': {
-      const fn = !skipNamedRef && u.area !== undefined && u.name !== undefined ? wireCtx.pyNameByKey.get(pyTypeKey(u.area, u.name)) : undefined;
+      const fn =
+        !skipNamedRef && u.area !== undefined && u.name !== undefined ? wireCtx.pyNameByKey.get(pyTypeKey(u.area, u.name)) : undefined;
       if (fn !== undefined) return `${prefix}${fn}(${expr})`;
       if (u.kind === 'opaque') {
         return opts.wire !== 'bytes'
@@ -179,7 +205,8 @@ export function compilePyCodecConvertExpr(
     case 'subset':
     case 'record':
     case 'union': {
-      const fn = !skipNamedRef && u.area !== undefined && u.name !== undefined ? wireCtx.pyNameByKey.get(pyTypeKey(u.area, u.name)) : undefined;
+      const fn =
+        !skipNamedRef && u.area !== undefined && u.name !== undefined ? wireCtx.pyNameByKey.get(pyTypeKey(u.area, u.name)) : undefined;
       if (fn !== undefined) return `${prefix}${fn}(${expr})`;
       if (u.kind === 'record') {
         const fs = [...u.fields.entries()];
@@ -194,7 +221,10 @@ export function compilePyCodecConvertExpr(
         const dictItems = fs.map(([fn2, ft]) => {
           const wk = resolveWireFieldName(fn2, opts);
           const conv = recur(`getattr(_rv, ${JSON.stringify(pyFieldForType(fn2, u))})`, ft, codecForType(ft, meta, opts));
-          const omitNone = unwrapType(ft).kind === 'option' && !needsBoxedOption((unwrapType(ft) as Extract<SemType, { kind: 'option' }>).elem) && resolveFieldOptionMode(fn2, wk, opts) === 'omit';
+          const omitNone =
+            unwrapType(ft).kind === 'option' &&
+            !needsBoxedOption((unwrapType(ft) as Extract<SemType, { kind: 'option' }>).elem) &&
+            resolveFieldOptionMode(fn2, wk, opts) === 'omit';
           return `(${JSON.stringify(wk)}, ${conv}, ${omitNone ? 'True' : 'False'})`;
         });
         return `(lambda _rv: {_k: _v for _k, _v, _om in (${dictItems.join(', ')}${dictItems.length === 1 ? ',' : ''}) if not (_om and _v is None)})(${expr})`;
@@ -254,9 +284,12 @@ export function compilePyDecodeValueExpr(
   }
   const u = unwrapType(t);
   switch (u.kind) {
-    case 'unit': return `_d_unit(${rawExpr}, ${pathExpr}, ${errsVar})`;
-    case 'bool': return `_d_bool(${rawExpr}, ${pathExpr}, ${errsVar})`;
-    case 'string': return `_d_str(${rawExpr}, ${pathExpr}, ${errsVar})`;
+    case 'unit':
+      return `_d_unit(${rawExpr}, ${pathExpr}, ${errsVar})`;
+    case 'bool':
+      return `_d_bool(${rawExpr}, ${pathExpr}, ${errsVar})`;
+    case 'string':
+      return `_d_str(${rawExpr}, ${pathExpr}, ${errsVar})`;
     case 'int':
     case 'duration':
       return `_d_int(${rawExpr}, ${pathExpr}, ${errsVar})`;
@@ -267,29 +300,33 @@ export function compilePyDecodeValueExpr(
     case 'atom':
     case 'entity':
     case 'opaque': {
-      const fn = !skipNamedRef && u.area !== undefined && u.name !== undefined ? wireCtx.pyNameByKey.get(pyTypeKey(u.area, u.name)) : undefined;
+      const fn =
+        !skipNamedRef && u.area !== undefined && u.name !== undefined ? wireCtx.pyNameByKey.get(pyTypeKey(u.area, u.name)) : undefined;
       if (fn !== undefined) return `_dec_${fn}(${rawExpr}, ${pathExpr}, ${errsVar})`;
-      if (u.kind === 'opaque') return opts.wire === 'bytes' ? `_d_bytes(${rawExpr}, ${pathExpr}, ${errsVar})` : `_d_str(${rawExpr}, ${pathExpr}, ${errsVar})`;
+      if (u.kind === 'opaque')
+        return opts.wire === 'bytes' ? `_d_bytes(${rawExpr}, ${pathExpr}, ${errsVar})` : `_d_str(${rawExpr}, ${pathExpr}, ${errsVar})`;
       return `_d_handle(${rawExpr}, ${pathExpr}, ${errsVar})`;
     }
     case 'refined': {
-      const rx = u.alphabet === 'digits'
-        ? JSON.stringify('^[0-9]*$')
-        : u.alphabet === 'hex'
-          ? JSON.stringify('^[0-9a-fA-F]*$')
-          : u.alphabet === 'ascii_printable'
-            ? JSON.stringify('^[\\x20-\\x7e]*$')
-            : 'None';
+      const rx =
+        u.alphabet === 'digits'
+          ? JSON.stringify('^[0-9]*$')
+          : u.alphabet === 'hex'
+            ? JSON.stringify('^[0-9a-fA-F]*$')
+            : u.alphabet === 'ascii_printable'
+              ? JSON.stringify('^[\\x20-\\x7e]*$')
+              : 'None';
       return u.base === 'int'
         ? `_d_ref_int(${rawExpr}, ${pathExpr}, ${errsVar}, ${u.min}, ${u.max})`
-        : `_d_ref_str(${rawExpr}, ${pathExpr}, ${errsVar}, ${u.min}, ${u.max}, ${rx})`;
+        : `_d_ref_str(${rawExpr}, ${pathExpr}, ${errsVar}, ${u.min}, ${u.max}, ${rx}${u.format !== undefined ? `, ${JSON.stringify(u.format)}` : ''})`;
     }
     case 'enum':
     case 'lattice':
     case 'subset':
     case 'record':
     case 'union': {
-      const fn = !skipNamedRef && u.area !== undefined && u.name !== undefined ? wireCtx.pyNameByKey.get(pyTypeKey(u.area, u.name)) : undefined;
+      const fn =
+        !skipNamedRef && u.area !== undefined && u.name !== undefined ? wireCtx.pyNameByKey.get(pyTypeKey(u.area, u.name)) : undefined;
       if (fn !== undefined) return `_dec_${fn}(${rawExpr}, ${pathExpr}, ${errsVar})`;
       if (u.kind === 'record') {
         const specs = [...u.fields.entries()].map(([fn2, ft]) => {

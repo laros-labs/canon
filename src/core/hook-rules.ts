@@ -7,22 +7,50 @@ import { extractShellHeredocs, hasInlineRuntimeNoVerify, INLINE_RUNTIME_RE, SHEL
 import { MAX_SHELL_UNWRAP_DEPTH, splitShellSegments, stripRedirectionsAndCheck, unwrapShellSegment } from './hook-shell.ts';
 
 export const EDIT_TOOLS = new Set([
-  'edit', 'write', 'write_file', 'multiedit', 'notebookedit', 'write_to_file', 'replace_file_content',
-  'multi_replace_file_content', 'edit_file', 'create_file', 'replace', 'apply_patch', 'patch_file', 'create_or_update_file',
+  'edit',
+  'write',
+  'write_file',
+  'multiedit',
+  'notebookedit',
+  'write_to_file',
+  'replace_file_content',
+  'multi_replace_file_content',
+  'edit_file',
+  'create_file',
+  'replace',
+  'apply_patch',
+  'patch_file',
+  'create_or_update_file',
 ]);
 
 export const PATH_INPUT_KEYS = new Set([
-  'file_path', 'filepath', 'path', 'target_file', 'targetfile', 'notebook_path',
-  'notebookpath', 'absolutepath', 'absolute_path', 'file', 'filename', 'destination', 'dest',
+  'file_path',
+  'filepath',
+  'path',
+  'target_file',
+  'targetfile',
+  'notebook_path',
+  'notebookpath',
+  'absolutepath',
+  'absolute_path',
+  'file',
+  'filename',
+  'destination',
+  'dest',
 ]);
 
 export const BASH_TOOLS = new Set([
-  'bash', 'sh', 'shell', 'run_command', 'run_shell_command', 'shell_command', 'terminal', 'execute_command',
+  'bash',
+  'sh',
+  'shell',
+  'run_command',
+  'run_shell_command',
+  'shell_command',
+  'terminal',
+  'execute_command',
 ]);
 
-const FILE_MUTATOR_VERBS = new Set([
-  'mv', 'rm', 'truncate', 'touch', 'chmod', 'chown', 'tee', 'ln', 'install',
-]);
+const FILE_MUTATOR_VERBS = new Set(['mv', 'rm', 'truncate', 'touch', 'chmod', 'chown', 'tee', 'ln', 'install']);
 
 export interface ProtectedTargetCheckers {
   readonly isProtected: (target: string) => boolean;
@@ -55,13 +83,7 @@ function parseGitCommandTokens(tokens: readonly string[]): {
       i += 1;
       continue;
     }
-    if (
-      t === '-C' ||
-      t === '--git-dir' ||
-      t === '--work-tree' ||
-      t === '--namespace' ||
-      t === '--config-env'
-    ) {
+    if (t === '-C' || t === '--git-dir' || t === '--work-tree' || t === '--namespace' || t === '--config-env') {
       if (t === '--config-env') {
         const next = tokens[i + 1] ?? '';
         if (/core\.hookspath/i.test(next)) hasHooksPathOverride = true;
@@ -102,15 +124,15 @@ export function hasGitNoVerifyBypass(command: string, depth = 0): boolean {
     const baseCmd = unwrapped.baseCmd;
     if (baseCmd === undefined) continue;
 
-    if (bodies.length > 0 && SHELL_INTERPRETERS.has(baseCmd) && bodies.some((b) => hasGitNoVerifyBypass(b, depth + 1))) {
+    if (bodies.length > 0 && SHELL_INTERPRETERS.has(baseCmd) && bodies.some(b => hasGitNoVerifyBypass(b, depth + 1))) {
       return true;
     }
 
     if (INLINE_RUNTIME_RE.test(baseCmd)) {
-      if (unwrapped.args.some((a) => /^-[A-Za-z]*[ecE]$/.test(a)) && hasInlineRuntimeNoVerify(unwrapped.args.join(' '))) {
+      if (unwrapped.args.some(a => /^-[A-Za-z]*[ecE]$/.test(a)) && hasInlineRuntimeNoVerify(unwrapped.args.join(' '))) {
         return true;
       }
-      if (bodies.length > 0 && bodies.some((b) => hasInlineRuntimeNoVerify(b))) return true;
+      if (bodies.length > 0 && bodies.some(b => hasInlineRuntimeNoVerify(b))) return true;
     }
 
     if (baseCmd !== 'git') continue;
@@ -118,7 +140,7 @@ export function hasGitNoVerifyBypass(command: string, depth = 0): boolean {
     const gitParsed = parseGitCommandTokens(unwrapped.args);
     if (gitParsed.hasHooksPathOverride) return true;
     if (gitParsed.subcmd === 'push') {
-      if (gitParsed.subArgs.some((a) => isNoVerifyFlag(a))) return true;
+      if (gitParsed.subArgs.some(a => isNoVerifyFlag(a))) return true;
     } else if (gitParsed.subcmd === 'commit') {
       for (const a of gitParsed.subArgs) {
         if (a === '--') break;
@@ -209,7 +231,7 @@ function findInlineRuntimeProtectedTarget(
     );
   const isPerlInlineWrite =
     verb === 'perl' &&
-    (hasHeredocBody || args.some((a) => a === '-e' || a === '-E' || /^-[A-Za-z]*[eE]/.test(a))) &&
+    (hasHeredocBody || args.some(a => a === '-e' || a === '-E' || /^-[A-Za-z]*[eE]/.test(a))) &&
     /(?:\bunlink\b|\brename\b|\btruncate\b|\bchmod\b|\bsysopen\b|\bspew\b|\bFile::Copy\b|\bopen\s*\([^)]*(?:>|>>|\+>|\+<))/.test(
       scriptBody,
     );
@@ -228,11 +250,7 @@ function findInlineRuntimeProtectedTarget(
 }
 
 /** Inspect a shell command (recursing into wrapped sub-scripts) for writes targeting protected paths. */
-export function findBashProtectedWriteTarget(
-  command: string,
-  checkers: ProtectedTargetCheckers,
-  depth = 0,
-): string | null {
+export function findBashProtectedWriteTarget(command: string, checkers: ProtectedTargetCheckers, depth = 0): string | null {
   if (depth > MAX_SHELL_UNWRAP_DEPTH) return null;
   const { stripped, bodies } = extractShellHeredocs(command);
   for (const seg of splitShellSegments(stripped)) {
@@ -257,9 +275,7 @@ export function findBashProtectedWriteTarget(
     const nonFlagArgs = collectNonFlagArgs(args);
 
     if (verb === 'cp') {
-      const dest =
-        extractTargetDirectory(args) ??
-        (nonFlagArgs.length >= 2 ? nonFlagArgs[nonFlagArgs.length - 1] : undefined);
+      const dest = extractTargetDirectory(args) ?? (nonFlagArgs.length >= 2 ? nonFlagArgs[nonFlagArgs.length - 1] : undefined);
       if (dest !== undefined && checkers.isProtected(dest)) return dest;
       continue;
     }
@@ -279,15 +295,23 @@ export function findBashProtectedWriteTarget(
       continue;
     }
 
-    const inlineHit = findInlineRuntimeProtectedTarget(verb, bodies.length > 0 ? [...args, ...bodies] : args, checkers.isProtected, bodies.length > 0);
+    const inlineHit = findInlineRuntimeProtectedTarget(
+      verb,
+      bodies.length > 0 ? [...args, ...bodies] : args,
+      checkers.isProtected,
+      bodies.length > 0,
+    );
     if (inlineHit !== null) return inlineHit;
 
     if (['canon', 'bun', 'node', 'npx', 'bunx', 'pnpm', 'npm'].includes(verb)) {
       if (args.includes('--ratchet-update')) {
-        const rfIdx = args.findIndex((a) => a === '--ratchet-file' || a.startsWith('--ratchet-file='));
-        const rfTarget = rfIdx >= 0
-          ? (args[rfIdx]!.includes('=') ? args[rfIdx]!.slice('--ratchet-file='.length) : (args[rfIdx + 1] ?? ''))
-          : (checkers.ratchetFile ?? '.canon/hygiene-ratchet.json');
+        const rfIdx = args.findIndex(a => a === '--ratchet-file' || a.startsWith('--ratchet-file='));
+        const rfTarget =
+          rfIdx >= 0
+            ? args[rfIdx]!.includes('=')
+              ? args[rfIdx]!.slice('--ratchet-file='.length)
+              : (args[rfIdx + 1] ?? '')
+            : (checkers.ratchetFile ?? '.canon/hygiene-ratchet.json');
         if (rfTarget.length > 0 && checkers.isProtected(rfTarget)) return rfTarget;
         continue;
       }
@@ -298,10 +322,9 @@ export function findBashProtectedWriteTarget(
         !args.includes('-h') &&
         (args[taskIdx + 1] === 'abort' || (args[taskIdx + 1] === 'init' && args.includes('--force')))
       ) {
-        const tIdx = args.findIndex((a) => a === '--task' || a.startsWith('--task='));
-        const tTarget = tIdx >= 0
-          ? (args[tIdx]!.includes('=') ? args[tIdx]!.slice('--task='.length) : (args[tIdx + 1] ?? ''))
-          : '.canon/task.canon';
+        const tIdx = args.findIndex(a => a === '--task' || a.startsWith('--task='));
+        const tTarget =
+          tIdx >= 0 ? (args[tIdx]!.includes('=') ? args[tIdx]!.slice('--task='.length) : (args[tIdx + 1] ?? '')) : '.canon/task.canon';
         if (tTarget.length > 0 && checkers.isProtected(tTarget)) return tTarget;
         continue;
       }
@@ -309,10 +332,7 @@ export function findBashProtectedWriteTarget(
 
     if (verb === 'git') {
       const gitParsed = parseGitCommandTokens(args);
-      if (
-        gitParsed.subcmd !== undefined &&
-        /^(?:checkout|restore|rm|mv|reset|clean|apply)$/.test(gitParsed.subcmd)
-      ) {
+      if (gitParsed.subcmd !== undefined && /^(?:checkout|restore|rm|mv|reset|clean|apply)$/.test(gitParsed.subcmd)) {
         for (const a of gitParsed.subArgs) {
           if (!a.startsWith('-') && checkers.isProtected(a)) return a;
         }
@@ -326,8 +346,7 @@ export function findBashProtectedWriteTarget(
     }
 
     const isInPlaceScripted =
-      (verb === 'sed' || verb === 'perl') &&
-      args.some((a) => a === '--in-place' || a.startsWith('--in-place=') || /^-[A-Za-z]*i/.test(a));
+      (verb === 'sed' || verb === 'perl') && args.some(a => a === '--in-place' || a.startsWith('--in-place=') || /^-[A-Za-z]*i/.test(a));
     const isFileMutator = FILE_MUTATOR_VERBS.has(verb) || isInPlaceScripted;
 
     if (isFileMutator) {
@@ -335,7 +354,7 @@ export function findBashProtectedWriteTarget(
       if (verb === 'chmod' || verb === 'chown') {
         mutTargets = nonFlagArgs.slice(1);
       } else if (isInPlaceScripted) {
-        const hasInlineFlag = args.some((a) => a === '-e' || a === '-f' || a.startsWith('-e') || a.startsWith('-f'));
+        const hasInlineFlag = args.some(a => a === '-e' || a === '-f' || a.startsWith('-e') || a.startsWith('-f'));
         if (!hasInlineFlag) {
           mutTargets = nonFlagArgs.slice(1);
         } else {

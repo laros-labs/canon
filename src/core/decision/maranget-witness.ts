@@ -11,15 +11,7 @@ import {
   MAX_WITNESS_SAMPLES,
   type GroupedOverlap,
 } from './common.ts';
-import {
-  buildMWitness,
-  compileMPat,
-  compileMType,
-  defaultMWitness,
-  mTypeCtors,
-  type MPat,
-  type MType,
-} from './maranget.ts';
+import { buildMWitness, compileMPat, compileMType, defaultMWitness, mTypeCtors, type MPat, type MType } from './maranget.ts';
 
 function expandCol0(pat: MPat): readonly MPat[] {
   if (pat.kind !== 'or') return [pat];
@@ -28,11 +20,7 @@ function expandCol0(pat: MPat): readonly MPat[] {
   return out;
 }
 
-function specializeMatrix(
-  matrix: readonly (readonly MPat[])[],
-  tag: string,
-  arity: number,
-): MPat[][] {
+function specializeMatrix(matrix: readonly (readonly MPat[])[], tag: string, arity: number): MPat[][] {
   const out: MPat[][] = [];
   const wilds: MPat[] = Array.from({ length: arity }, () => ({ kind: 'wild' as const }));
   for (const row of matrix) {
@@ -82,7 +70,7 @@ export function findUsefulWitness(
 
   const ctors = mTypeCtors(col0Type);
   if (head.kind === 'ctor') {
-    const spec = ctors.find((c) => c.tag === head.tag);
+    const spec = ctors.find(c => c.tag === head.tag);
     if (spec === undefined) return null;
     const subMat = specializeMatrix(matrix, head.tag, spec.argTypes.length);
     const w = findUsefulWitness(subMat, [...head.args, ...restVec], [...spec.argTypes, ...restCols]);
@@ -99,7 +87,7 @@ export function findUsefulWitness(
     }
   }
 
-  if (ctors.length > 0 && ctors.every((c) => present.has(c.tag))) {
+  if (ctors.length > 0 && ctors.every(c => present.has(c.tag))) {
     for (const spec of ctors) {
       const wilds: MPat[] = Array.from({ length: spec.argTypes.length }, () => ({ kind: 'wild' as const }));
       const subMat = specializeMatrix(matrix, spec.tag, spec.argTypes.length);
@@ -115,10 +103,9 @@ export function findUsefulWitness(
   const defMat = defaultMatrix(matrix);
   const restW = findUsefulWitness(defMat, restVec, restCols);
   if (restW === null) return null;
-  const missing = ctors.find((c) => !present.has(c.tag));
-  const headVal = missing !== undefined
-    ? buildMWitness(col0Type, missing.tag, missing.argTypes.map(defaultMWitness))
-    : defaultMWitness(col0Type);
+  const missing = ctors.find(c => !present.has(c.tag));
+  const headVal =
+    missing !== undefined ? buildMWitness(col0Type, missing.tag, missing.argTypes.map(defaultMWitness)) : defaultMWitness(col0Type);
   return [headVal, ...restW];
 }
 
@@ -145,7 +132,7 @@ function collectUncoveredSymbolic(
   }
 
   const results: (CanonValue | null)[][] = [];
-  if (ctors.length > 0 && ctors.every((c) => present.has(c.tag))) {
+  if (ctors.length > 0 && ctors.every(c => present.has(c.tag))) {
     for (const spec of ctors) {
       if (results.length >= maxSamples) break;
       const subMat = specializeMatrix(matrix, spec.tag, spec.argTypes.length);
@@ -169,7 +156,7 @@ function collectUncoveredSymbolic(
   const defMat = defaultMatrix(matrix);
   const restWitnesses = collectUncoveredSymbolic(defMat, restCols, maxSamples, restArgDepth, true);
   if (restWitnesses.length === 0) return [];
-  const missingCtors = ctors.filter((c) => !present.has(c.tag));
+  const missingCtors = ctors.filter(c => !present.has(c.tag));
   for (const rw of restWitnesses) {
     for (const mc of missingCtors) {
       if (results.length >= maxSamples) break;
@@ -186,7 +173,7 @@ export function collectUncoveredWitnesses(
   colTypes: readonly MType[],
   maxSamples: number = MAX_WITNESS_SAMPLES,
 ): CanonValue[][] {
-  return collectUncoveredSymbolic(matrix, colTypes, maxSamples, colTypes.length, false).map((row) =>
+  return collectUncoveredSymbolic(matrix, colTypes, maxSamples, colTypes.length, false).map(row =>
     row.map((v, i) => v ?? defaultMWitness(colTypes[i]!)),
   );
 }
@@ -195,15 +182,15 @@ export function intersectMPat(a: MPat, b: MPat, mt: MType): MPat | null {
   if (a.kind === 'wild') return b;
   if (b.kind === 'wild') return a;
   if (a.kind === 'or') {
-    const items = a.items.map((x) => intersectMPat(x, b, mt)).filter((x): x is MPat => x !== null);
+    const items = a.items.map(x => intersectMPat(x, b, mt)).filter((x): x is MPat => x !== null);
     return items.length === 0 ? null : items.length === 1 ? items[0]! : { kind: 'or', items };
   }
   if (b.kind === 'or') {
-    const items = b.items.map((y) => intersectMPat(a, y, mt)).filter((x): x is MPat => x !== null);
+    const items = b.items.map(y => intersectMPat(a, y, mt)).filter((x): x is MPat => x !== null);
     return items.length === 0 ? null : items.length === 1 ? items[0]! : { kind: 'or', items };
   }
   if (a.tag !== b.tag || a.args.length !== b.args.length) return null;
-  const spec = mTypeCtors(mt).find((c) => c.tag === a.tag);
+  const spec = mTypeCtors(mt).find(c => c.tag === a.tag);
   if (spec === undefined) return null;
   const args: MPat[] = [];
   for (let i = 0; i < a.args.length; i++) {
@@ -230,7 +217,7 @@ export function checkGridWithMaranget(
     mTypes.push(mt);
   }
 
-  const matrix: MPat[][] = decl.rows.map((row) =>
+  const matrix: MPat[][] = decl.rows.map(row =>
     row.patterns.map((pat, idx) => compileMPat(pat, mTypes[idx]!, paramTypes[idx]!, area, program)),
   );
 
@@ -238,9 +225,9 @@ export function checkGridWithMaranget(
   // Exhaustiveness (E302)
   const uncovered = collectUncoveredSymbolic(matrix, mTypes, MAX_WITNESS_SAMPLES + 1, 0, false);
   if (uncovered.length > 0) {
-    const shown = uncovered.slice(0, MAX_WITNESS_SAMPLES).map(
-      (t) => `(${paramNames.map((n, i) => `${n} = ${t[i] === null ? '_' : formatCanonValue(t[i]!)}`).join(', ')})`,
-    );
+    const shown = uncovered
+      .slice(0, MAX_WITNESS_SAMPLES)
+      .map(t => `(${paramNames.map((n, i) => `${n} = ${t[i] === null ? '_' : formatCanonValue(t[i]!)}`).join(', ')})`);
     const more = uncovered.length > MAX_WITNESS_SAMPLES ? ', ...' : '';
     addDiag(
       diags,
@@ -262,7 +249,10 @@ export function checkGridWithMaranget(
       let possible = true;
       for (let c = 0; c < mTypes.length; c++) {
         const p = intersectMPat(matrix[i]![c]!, matrix[j]![c]!, mTypes[c]!);
-        if (p === null) { possible = false; break; }
+        if (p === null) {
+          possible = false;
+          break;
+        }
         inter.push(p);
       }
       if (!possible) continue;
@@ -275,12 +265,7 @@ export function checkGridWithMaranget(
       }
     }
     if (rep !== null) {
-      overlapGroups.push({
-        first: rep.first,
-        second: j,
-        witness: rep.witness,
-        extraFirstCount: Math.max(0, matchCount - 1),
-      });
+      overlapGroups.push({ first: rep.first, second: j, witness: rep.witness, extraFirstCount: Math.max(0, matchCount - 1) });
     }
   }
   emitGroupedOverlapDiagnostics({
@@ -288,7 +273,7 @@ export function checkGridWithMaranget(
     diags,
     file: declFile,
     areaName: area.areaName,
-    spanForIndex: (idx) => decl.rows[idx]!.span,
+    spanForIndex: idx => decl.rows[idx]!.span,
     pluralNoun: 'rows',
     formatMessage: (g, omittedSuffix) => {
       const extra = g.extraFirstCount > 0 ? ` (and ${g.extraFirstCount} other earlier row${g.extraFirstCount === 1 ? '' : 's'})` : '';
@@ -297,9 +282,9 @@ export function checkGridWithMaranget(
   });
   for (let i = 0; i < matrix.length; i++) {
     if (findUsefulWitness([], matrix[i]!, mTypes) === null) {
-      addDiag(diags, 'E304', declFile, decl.rows[i]!.span,
-        `Dead grid row ${i + 1} in "${decl.name.name}": matches no non-skipped input.`,
-        { area: area.areaName });
+      addDiag(diags, 'E304', declFile, decl.rows[i]!.span, `Dead grid row ${i + 1} in "${decl.name.name}": matches no non-skipped input.`, {
+        area: area.areaName,
+      });
     }
   }
   return true;
@@ -321,11 +306,12 @@ export function checkMatchWithMaranget(
   const mt = compileMType(scrutineeType, area, program, { allowOpaqueLeaf: true, maxSetElem });
   if (mt === null) return null;
   const colTypes = [mt] as const;
-  const matrix: MPat[][] = patterns.map((p) => [compileMPat(p, mt, scrutineeType, area, program)]);
+  const matrix: MPat[][] = patterns.map(p => [compileMPat(p, mt, scrutineeType, area, program)]);
 
   const uncoveredVals = collectUncoveredWitnesses(matrix, colTypes, MAX_WITNESS_SAMPLES + 1);
-  const shown = uncoveredVals.slice(0, MAX_WITNESS_SAMPLES).map((w) => formatCanonValue(w[0]!));
-  const uncoveredSuffix = uncoveredVals.length > MAX_WITNESS_SAMPLES ? formatUncoveredSuffix(uncoveredVals.length, MAX_WITNESS_SAMPLES) : '';
+  const shown = uncoveredVals.slice(0, MAX_WITNESS_SAMPLES).map(w => formatCanonValue(w[0]!));
+  const uncoveredSuffix =
+    uncoveredVals.length > MAX_WITNESS_SAMPLES ? formatUncoveredSuffix(uncoveredVals.length, MAX_WITNESS_SAMPLES) : '';
 
   const overlaps: GroupedOverlap[] = [];
   if (!byPriority) {

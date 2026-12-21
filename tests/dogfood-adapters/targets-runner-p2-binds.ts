@@ -52,7 +52,7 @@ export function inspectPayload(p: { code: number }, code: string): boolean { ret
       const formatted = format(parse(spec, 'specs/ctx_kw.canon').ast!);
       const hardBad = parse('canon 0.8\narea sample\nenum Bad = refuse | ok\n', 'sample.canon');
       return (
-        hardBad.diagnostics.some((d) => d.code === 'E104') &&
+        hardBad.diagnostics.some(d => d.code === 'E104') &&
         withTempWorkspace(
           'r4-ctx',
           {
@@ -69,10 +69,15 @@ export function inspectPayload(p: { code: number }, code: string): boolean { ret
             'src/wire.ts': wireTs,
             'specs/ctx_kw.canon': formatted,
           },
-          (dir) => {
+          dir => {
             const chk = runCanonCli(['check', '--json'], { cwd: dir });
             const tst = runCanonCli(['test', '--json'], { cwd: dir });
-            return chk.status === 0 && runnerJsonDiags(chk.stdout).filter((d) => d.code !== 'W411').length === 0 && tst.status === 0 && runnerJsonDiags(tst.stdout).length === 0;
+            return (
+              chk.status === 0 &&
+              runnerJsonDiags(chk.stdout).filter(d => d.code !== 'W411').length === 0 &&
+              tst.status === 0 &&
+              runnerJsonDiags(tst.stdout).length === 0
+            );
           },
           true,
         )
@@ -155,21 +160,26 @@ law budget_refusal_writes_no_log_rows [reachable] because "Budget." {
       return withTempWorkspace(
         '4bugs-1',
         {
-          'canon.toml': '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n[verification]\nfc_runs = 25\nfc_max_steps = 12\n',
+          'canon.toml':
+            '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n[verification]\nfc_runs = 25\nfc_max_steps = 12\n',
           'specs/egress.canon': `canon 0.8\narea egress\n${body}`,
           'src/adapter.ts': makeAd(false),
         },
-        (dir) => {
+        dir => {
           const unbound = runCanonCli(['test', '--runs', '40', '--json'], { cwd: dir });
           if (unbound.status !== 0 || runnerJsonDiags(unbound.stdout).length !== 0) return false;
-          writeFileSync(join(dir, 'specs/egress.canon'), `canon 0.8\narea egress\n  binds adapter live_egress = "../src/adapter.ts"::liveEgress\n${body}`, 'utf8');
+          writeFileSync(
+            join(dir, 'specs/egress.canon'),
+            `canon 0.8\narea egress\n  binds adapter live_egress = "../src/adapter.ts"::liveEgress\n${body}`,
+            'utf8',
+          );
           writeFileSync(join(dir, 'src/adapter.ts'), makeAd(true), 'utf8');
           const buggy = runCanonCli(['test', '--adapter', 'live_egress', '--runs', '40', '--json'], { cwd: dir });
           writeFileSync(join(dir, 'src/adapter.ts'), makeAd(false), 'utf8');
           const fixed = runCanonCli(['test', '--adapter', 'live_egress', '--runs', '40', '--json'], { cwd: dir });
           return (
             buggy.status === 1 &&
-            runnerJsonDiags(buggy.stdout).some((d) => d.code === 'E506' && d.message.includes('judge_and_reserve')) &&
+            runnerJsonDiags(buggy.stdout).some(d => d.code === 'E506' && d.message.includes('judge_and_reserve')) &&
             fixed.status === 0 &&
             runnerJsonDiags(fixed.stdout).length === 0
           );
@@ -182,7 +192,8 @@ law budget_refusal_writes_no_log_rows [reachable] because "Budget." {
       return withTempWorkspace(
         '4bugs-prefix',
         {
-          'canon.toml': '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n[verification]\nfc_runs = 12\nfc_max_steps = 3\n',
+          'canon.toml':
+            '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n[verification]\nfc_runs = 12\nfc_max_steps = 3\n',
           'specs/deep_seed.canon': `canon 0.8
 area deep_seed
   binds adapter ad = "../src/ad.ts"::ad
@@ -206,7 +217,7 @@ example "reach stage 4" because "Primes stage 4." {
 `,
           'src/ad.ts': `export const ad = { name: 'ad', async init() { return { stage: 0n }; }, async step(d: { stage: bigint }, c: { args: { target: bigint } }) { d.stage = c.args.target; return { action: 'step_to', result: undefined }; }, async teardown() {} };`,
         },
-        (dir) => {
+        dir => {
           const res = runCanonCli(['test', '--adapter', 'ad', '--runs', '12', '--json'], { cwd: dir });
           return res.status === 0 && runnerJsonDiags(res.stdout).length === 0;
         },
@@ -218,7 +229,8 @@ example "reach stage 4" because "Primes stage 4." {
       return withTempWorkspace(
         'ledger-1',
         {
-          'canon.toml': '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n[verification]\nfc_runs = 25\nfc_max_steps = 10\n',
+          'canon.toml':
+            '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n[verification]\nfc_runs = 25\nfc_max_steps = 10\n',
           'specs/lockbox.canon': `canon 0.8
 area lockbox
 state { stage: Int = 0 bug_hit: Bool = false ghost: Bool = false }
@@ -235,11 +247,14 @@ example "single step" because "Step 1." {
 }
 `,
         },
-        (dir) => {
+        dir => {
           const failRes = runCanonCli(['test', '--json'], { cwd: dir });
           const failDiags = runnerJsonDiags(failRes.stdout);
-          const e506 = failDiags.find((d) => d.code === 'E506');
-          const fixedSpec = readFileSync(join(dir, 'specs/lockbox.canon'), 'utf8').replace('state.bug_hit := true', 'state.bug_hit := false');
+          const e506 = failDiags.find(d => d.code === 'E506');
+          const fixedSpec = readFileSync(join(dir, 'specs/lockbox.canon'), 'utf8').replace(
+            'state.bug_hit := true',
+            'state.bug_hit := false',
+          );
           writeFileSync(join(dir, 'specs/lockbox.canon'), fixedSpec, 'utf8');
           const okRes = runCanonCli(['test', '--json'], { cwd: dir });
           return (
@@ -248,7 +263,7 @@ example "single step" because "Step 1." {
             e506.message.includes('no_bug_hit') &&
             e506.message.includes('Trace:') &&
             okRes.status === 0 &&
-            runnerJsonDiags(okRes.stdout).some((d) => d.code === 'W406' && d.message.includes('unreachable_branch'))
+            runnerJsonDiags(okRes.stdout).some(d => d.code === 'W406' && d.message.includes('unreachable_branch'))
           );
         },
         true,

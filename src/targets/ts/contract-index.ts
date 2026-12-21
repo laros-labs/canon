@@ -7,15 +7,8 @@
 
 import { toPosixPath } from '../../core/paths.ts';
 import { compareCodePoints } from '../../core/tokens.ts';
-import {
-  tsContractAllowlistEntryValid,
-  tsContractCandidateVerdict,
-} from './canon_typescript.rules.canon.ts';
-import type {
-  ContractCandidateVerdict,
-  ContractMatchKind,
-  GeneratedContractVisibility,
-} from './canon_typescript.types.canon.ts';
+import { tsContractAllowlistEntryValid, tsContractCandidateVerdict } from './canon_typescript.rules.canon.ts';
+import type { ContractCandidateVerdict, ContractMatchKind, GeneratedContractVisibility } from './canon_typescript.types.canon.ts';
 import type { EnumCompanionNames } from './codegen/enum-companion-names.ts';
 
 export const DEFAULT_CONTRACT_MIN_MEMBERS = 3;
@@ -61,12 +54,7 @@ export interface ContractLookupResult {
 }
 
 export type ParsedContractAllowlistEntry =
-  | {
-      readonly declFile: string;
-      readonly declSymbol: string;
-      readonly contractArea: string;
-      readonly contractType: string;
-    }
+  | { readonly declFile: string; readonly declSymbol: string; readonly contractArea: string; readonly contractType: string }
   | { readonly error: string };
 
 /** Computes the order-independent, deduplicated membership key for `members`. */
@@ -81,9 +69,7 @@ export function orderedKey(members: readonly string[]): string {
 }
 
 /** Builds an indexed lookup structure over `contracts` in `O(sum of members)` time. */
-export function buildGeneratedContractIndex(
-  contracts: readonly GeneratedFiniteContract[],
-): GeneratedContractIndex {
+export function buildGeneratedContractIndex(contracts: readonly GeneratedFiniteContract[]): GeneratedContractIndex {
   const sorted = [...contracts].sort((a, b) => compareCodePoints(a.typeKey, b.typeKey));
   const byTypeKey = new Map<string, GeneratedFiniteContract>();
   const byMembership = new Map<string, GeneratedFiniteContract[]>();
@@ -119,19 +105,13 @@ function splitIdentWords(raw: string): string[] {
     .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
     .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
     .split(/[^A-Za-z0-9]+/)
-    .filter((w) => w.length > 0)
-    .map((w) => w.toLowerCase());
+    .filter(w => w.length > 0)
+    .map(w => w.toLowerCase());
 }
 
 function singularizeWord(w: string): string {
   if (w.length > 3 && w.endsWith('ies')) return `${w.slice(0, -3)}y`;
-  if (
-    w.endsWith('ses') ||
-    w.endsWith('xes') ||
-    w.endsWith('zes') ||
-    w.endsWith('ches') ||
-    w.endsWith('shes')
-  ) {
+  if (w.endsWith('ses') || w.endsWith('xes') || w.endsWith('zes') || w.endsWith('ches') || w.endsWith('shes')) {
     return w.slice(0, -2);
   }
   if (w.length > 1 && w.endsWith('s') && !w.endsWith('ss')) return w.slice(0, -1);
@@ -171,13 +151,11 @@ export function lookupContractsByMembers(
   handwrittenName?: string,
 ): ContractLookupResult {
   const oKey = orderedKey(members);
-  const matches = ordered
-    ? (index.byOrdered.get(oKey) ?? [])
-    : (index.byMembership.get(membershipKey(members)) ?? []);
+  const matches = ordered ? (index.byOrdered.get(oKey) ?? []) : (index.byMembership.get(membershipKey(members)) ?? []);
 
   let matchKind: ContractMatchKind = 'match_none';
   if (matches.length > 0) {
-    if (ordered || matches.some((c) => c.orderedKey === oKey)) {
+    if (ordered || matches.some(c => c.orderedKey === oKey)) {
       matchKind = 'match_exact_ordered';
     } else {
       matchKind = 'match_exact_set';
@@ -187,7 +165,7 @@ export function lookupContractsByMembers(
   let preferred: GeneratedFiniteContract | null = null;
   if (handwrittenName !== undefined && matches.length > 0) {
     const aff = matches.filter(
-      (c) => contractNameAffinity(handwrittenName, c.generatedName) || contractNameAffinity(handwrittenName, c.semanticName),
+      c => contractNameAffinity(handwrittenName, c.generatedName) || contractNameAffinity(handwrittenName, c.semanticName),
     );
     if (aff.length === 1) preferred = aff[0]!;
   }
@@ -233,12 +211,7 @@ export function parseContractAllowlistEntry(raw: string): ParsedContractAllowlis
 
   const valid =
     hasValidShape &&
-    tsContractAllowlistEntryValid(
-      declFileRaw.length > 0,
-      declSymbol.length > 0,
-      contractArea.length > 0,
-      contractType.length > 0,
-    );
+    tsContractAllowlistEntryValid(declFileRaw.length > 0, declSymbol.length > 0, contractArea.length > 0, contractType.length > 0);
   if (!valid) {
     return {
       error: `Invalid contract_allowlist entry "${raw}": must specify non-empty "<file>::<Symbol>|<area>::<Type>" without wildcards.`,

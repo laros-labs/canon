@@ -30,9 +30,7 @@ export function cloneRuntimeState(
     for (const [id, fields] of pool.live) live.set(id, new Map(fields));
     entities.set(k, { bound: pool.bound, nextId: pool.nextId, live });
   }
-  const atomFields = cloneAtomFields
-    ? new Map([...s.atomFields].map(([k, rows]) => [k, new Map(rows)]))
-    : s.atomFields;
+  const atomFields = cloneAtomFields ? new Map([...s.atomFields].map(([k, rows]) => [k, new Map(rows)])) : s.atomFields;
   const nextImp = cloneImported && s.imported !== undefined ? new Map<string, RuntimeState>() : undefined;
   const cloned: RuntimeState = {
     atoms: s.atoms,
@@ -70,9 +68,7 @@ export function createRuntimeInitialState(
   area: AreaEnv,
   program: ProgramEnv,
   providedImported?: ReadonlyMap<string, RuntimeState>,
-): { readonly state: RuntimeState } | {
-  readonly error: { code: 'E407'; message: string; span: Span; unresolvedHole?: true };
-} {
+): { readonly state: RuntimeState } | { readonly error: { code: 'E407'; message: string; span: Span; unresolvedHole?: true } } {
   const importedMap = new Map<string, RuntimeState>();
   if (area.transitiveReadsAreas.size > 0) {
     for (const depArea of program.areaOrder) {
@@ -143,9 +139,10 @@ export function createRuntimeInitialState(
       const instFields = new Map<string, CanonValue>();
       for (const [fName, fType] of u.fields) {
         const finite = enumerateFiniteValues(fType, ownerArea, program, { allowOpaqueLeaf: false, maxSize: 16 });
-        const picked = finite !== null && finite.length > 0
-          ? finite[(i - 1) % finite.length]!
-          : defaultPlaceholderValue(fType, ownerArea, program, { atoms }) ?? { kind: 'opaque', typeLabel: formatSemType(fType) };
+        const picked =
+          finite !== null && finite.length > 0
+            ? finite[(i - 1) % finite.length]!
+            : (defaultPlaceholderValue(fType, ownerArea, program, { atoms }) ?? { kind: 'opaque', typeLabel: formatSemType(fType) });
         instFields.set(fName, picked);
       }
       fMap.set(i, instFields);
@@ -165,9 +162,23 @@ export function createRuntimeInitialState(
       try {
         const value = evalPureExpr(field.defaultValue, new Map(), area, program, undefined, 0, type);
         const valid = checkValueMatchesType(value, type, area, program);
-        if (!valid.ok) return { error: { code: 'E407', message: `Default of ${decl.name.name}.${field.name.name} violates type/refinement: ${valid.message}`, span: field.defaultValue.span } };
+        if (!valid.ok)
+          return {
+            error: {
+              code: 'E407',
+              message: `Default of ${decl.name.name}.${field.name.name} violates type/refinement: ${valid.message}`,
+              span: field.defaultValue.span,
+            },
+          };
       } catch (err) {
-        return { error: { code: 'E407', message: `Cannot evaluate default of ${decl.name.name}.${field.name.name}: ${err instanceof Error ? err.message : String(err)}`, span: field.defaultValue.span, ...(err instanceof UnresolvedHoleError ? { unresolvedHole: true } : {}) } };
+        return {
+          error: {
+            code: 'E407',
+            message: `Cannot evaluate default of ${decl.name.name}.${field.name.name}: ${err instanceof Error ? err.message : String(err)}`,
+            span: field.defaultValue.span,
+            ...(err instanceof UnresolvedHoleError ? { unresolvedHole: true } : {}),
+          },
+        };
       }
     }
   }
@@ -176,7 +187,13 @@ export function createRuntimeInitialState(
       const val = evalIrExpr(sField.init, new Map(), irArea, area, program, undefined, 0, undefined, sField.type);
       const valid = checkValueMatchesType(val, sField.type, area, program);
       if (!valid.ok) {
-        return { error: { code: 'E407', message: `Initial value of state.${sField.name} violates type/refinement: ${valid.message}`, span: sField.span } };
+        return {
+          error: {
+            code: 'E407',
+            message: `Initial value of state.${sField.name} violates type/refinement: ${valid.message}`,
+            span: sField.span,
+          },
+        };
       }
       stateMap.set(sField.name, val);
     } catch (err) {
@@ -201,27 +218,20 @@ export function createRuntimeInitialState(
   const assumeRes = solveRuntimeAtomAssumes(runtimeState, irArea, area, program);
   if (!assumeRes.ok) {
     return {
-      error: {
-        code: 'E407',
-        message: `Cannot satisfy area assume "${assumeRes.assumeName}": ${assumeRes.message}`,
-        span: assumeRes.span,
-      },
+      error: { code: 'E407', message: `Cannot satisfy area assume "${assumeRes.assumeName}": ${assumeRes.message}`, span: assumeRes.span },
     };
   }
   return { state: runtimeState };
 }
 
 /** Validates all state fields and live entity fields in `state` for dangling handles and refinements. */
-export function validatePostState(
-  state: RuntimeState,
-  area: AreaEnv,
-  program: ProgramEnv,
-): { ok: true } | { ok: false; message: string } {
+export function validatePostState(state: RuntimeState, area: AreaEnv, program: ProgramEnv): { ok: true } | { ok: false; message: string } {
   const hooks = makeStateReaderHooks(state, area);
   for (const [fName, sEntry] of area.stateFields) {
     const val = state.state.get(fName)!;
     const dangling = findDanglingEntityHandle(val, area, state);
-    if (dangling !== null) return { ok: false, message: `Dangling entity reference ${dangling.entityKind}#${dangling.id} stored in state.${fName}.` };
+    if (dangling !== null)
+      return { ok: false, message: `Dangling entity reference ${dangling.entityKind}#${dangling.id} stored in state.${fName}.` };
     const valid = checkValueMatchesType(val, sEntry.type, area, program, hooks, state);
     if (!valid.ok) return { ok: false, message: `state.${fName}: ${valid.message}` };
   }
@@ -235,7 +245,11 @@ export function validatePostState(
         const val = fields.get(fName);
         if (val === undefined) return { ok: false, message: `Missing field ${entName}#${id}.${fName}.` };
         const dangling = findDanglingEntityHandle(val, area, state);
-        if (dangling !== null) return { ok: false, message: `Dangling entity reference ${dangling.entityKind}#${dangling.id} stored in ${entName}#${id}.${fName}.` };
+        if (dangling !== null)
+          return {
+            ok: false,
+            message: `Dangling entity reference ${dangling.entityKind}#${dangling.id} stored in ${entName}#${id}.${fName}.`,
+          };
         const valid = checkValueMatchesType(val, fInfo.type, area, program, hooks, state);
         if (!valid.ok) return { ok: false, message: `${entName}#${id}.${fName}: ${valid.message}` };
       }

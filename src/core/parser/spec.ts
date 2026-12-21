@@ -4,12 +4,7 @@ import { parseActionDecl } from './decls-actions.ts';
 import { parseCheckDecl, parseEffectDecl, parseQueryDecl } from './decls-callable-v06.ts';
 import { parseExampleDecl } from './decls-examples.ts';
 import { parseLawDecl, parseSweepDecl } from './decls-laws.ts';
-import {
-  parseAssumeDecl,
-  parseGridDecl,
-  parseInvariantDecl,
-  parseRuleDecl,
-} from './decls-rules.ts';
+import { parseAssumeDecl, parseGridDecl, parseInvariantDecl, parseRuleDecl } from './decls-rules.ts';
 import {
   parseAtomDecl,
   parseEntityDecl,
@@ -104,15 +99,7 @@ export function parseSpecFile(p: ParserCursor, checkFileName: boolean): SpecFile
   }
 
   const endPos = p.prev().span.end;
-  return {
-    kind: 'SpecFile',
-    version,
-    area,
-    uses,
-    decls,
-    comments: p.comments,
-    span: makeSpan(startPos, endPos),
-  };
+  return { kind: 'SpecFile', version, area, uses, decls, comments: p.comments, span: makeSpan(startPos, endPos) };
 }
 
 function parseDecl(p: ParserCursor, allowPub = true): Decl | null {
@@ -148,11 +135,7 @@ function parseDecl(p: ParserCursor, allowPub = true): Decl | null {
     return parsePrefixedCallableDecl(p);
   }
   if (tok.kind !== 'kw') {
-    p.errorAt(
-      'E101',
-      tok.span,
-      `Expected top-level declaration, got ${p.describeToken(tok)}.`,
-    );
+    p.errorAt('E101', tok.span, `Expected top-level declaration, got ${p.describeToken(tok)}.`);
     p.advance();
     return null;
   }
@@ -230,10 +213,6 @@ function parsePrefixedCallableDecl(p: ParserCursor): Decl | null {
     return parseQueryDecl(p, { isEnv, tags, startPos });
   }
   const tok = p.peek();
-  p.errorAt(
-    'E101',
-    tok.span,
-    `Expected "action" or "query" after ${isEnv ? '"env"' : 'tag annotation'}, got ${p.describeToken(tok)}.`,
-  );
+  p.errorAt('E101', tok.span, `Expected "action" or "query" after ${isEnv ? '"env"' : 'tag annotation'}, got ${p.describeToken(tok)}.`);
   return null;
 }

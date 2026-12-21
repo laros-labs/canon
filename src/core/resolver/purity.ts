@@ -15,12 +15,7 @@ function localCallableName(qname: QualifiedName, area: AreaEnv): string | null {
   return null;
 }
 
-function recordCallInExpr(
-  node: Expr,
-  out: Set<string>,
-  area: AreaEnv,
-  allowedKinds: ReadonlySet<CallableEntry['kind']>,
-): void {
+function recordCallInExpr(node: Expr, out: Set<string>, area: AreaEnv, allowedKinds: ReadonlySet<CallableEntry['kind']>): void {
   if (node.kind !== 'call' || node.callee.kind !== 'ref') return;
   const name = localCallableName(node.callee.name, area);
   if (name === null) return;
@@ -29,11 +24,11 @@ function recordCallInExpr(
 }
 
 function collectExprCalls(expr: Expr, out: Set<string>, area: AreaEnv, kinds: ReadonlySet<CallableEntry['kind']>): void {
-  visitExpr(expr, (node) => recordCallInExpr(node, out, area, kinds));
+  visitExpr(expr, node => recordCallInExpr(node, out, area, kinds));
 }
 
 function collectOutcomeCalls(outcome: Outcome, out: Set<string>, area: AreaEnv, kinds: ReadonlySet<CallableEntry['kind']>): void {
-  visitOutcome(outcome, (node) => recordCallInExpr(node, out, area, kinds));
+  visitOutcome(outcome, node => recordCallInExpr(node, out, area, kinds));
 }
 
 function collectEffectCalls(effects: readonly EffectStmt[], out: Set<string>, area: AreaEnv): void {
@@ -59,11 +54,13 @@ function topoSortCallables(
 ): string[] {
   return topoSortDag(
     names,
-    (name) => edges.get(name) ?? [],
+    name => edges.get(name) ?? [],
     (cycle, name) => {
       const entry = area.callables.get(name);
       if (entry !== undefined) {
-        addDiag(diags, 'E210', fileForSpan(area, entry.span), entry.span, `Recursive ${kindLabel} call cycle: ${cycle.join(' -> ')}.`, { area: area.areaName });
+        addDiag(diags, 'E210', fileForSpan(area, entry.span), entry.span, `Recursive ${kindLabel} call cycle: ${cycle.join(' -> ')}.`, {
+          area: area.areaName,
+        });
       }
     },
   );
@@ -73,9 +70,12 @@ export function checkAreaRulesAndPurity(area: AreaEnv, program: ProgramEnv, diag
   const ruleNames: string[] = [];
   const ruleEdges = new Map<string, Set<string>>();
   const ruleKinds = new Set<CallableEntry['kind']>(['rule', 'grid']);
-  const checkNames: string[] = [], checkEdges = new Map<string, Set<string>>();
-  const effectNames: string[] = [], effectEdges = new Map<string, Set<string>>();
-  const queryNames: string[] = [], queryEdges = new Map<string, Set<string>>();
+  const checkNames: string[] = [],
+    checkEdges = new Map<string, Set<string>>();
+  const effectNames: string[] = [],
+    effectEdges = new Map<string, Set<string>>();
+  const queryNames: string[] = [],
+    queryEdges = new Map<string, Set<string>>();
   const queryKinds = new Set<CallableEntry['kind']>(['query']);
 
   for (const [name, c] of area.callables) {
@@ -118,7 +118,8 @@ export function checkAreaRulesAndPurity(area: AreaEnv, program: ProgramEnv, diag
       for (const r of c.decl.requires) collectExprCalls(r, deps, area, queryKinds);
       for (const pe of c.decl.preEffects) {
         if (pe.kind === 'let') {
-          if (pe.stmt.value.kind === 'CreateExpr' || pe.stmt.value.kind === 'CreateEachExpr' || pe.stmt.value.kind === 'ChooseExpr') continue;
+          if (pe.stmt.value.kind === 'CreateExpr' || pe.stmt.value.kind === 'CreateEachExpr' || pe.stmt.value.kind === 'ChooseExpr')
+            continue;
           collectExprCalls(pe.stmt.value, deps, area, queryKinds);
         } else if (pe.kind === 'refuse') {
           collectExprCalls(pe.clause.condition, deps, area, queryKinds);
@@ -141,14 +142,21 @@ export function checkAreaRulesAndPurity(area: AreaEnv, program: ProgramEnv, diag
     const entry = area.callables.get(name);
     if (entry === undefined || (entry.kind !== 'rule' && entry.kind !== 'grid')) continue;
     let readsState = false;
-    const ctx = makeBaseContext(area, program, [], 'state_rule', { onStateRead: () => { readsState = true; } });
+    const ctx = makeBaseContext(area, program, [], 'state_rule', {
+      onStateRead: () => {
+        readsState = true;
+      },
+    });
     for (const p of entry.params) ctx.locals.set(p.name, p.type);
     if (entry.kind === 'rule') {
       withTypeParams(area, entry.typeParams, () => {
         if (entry.decl.body.kind === 'expr') checkExpr(entry.decl.body.expr, entry.returnType, ctx);
         else {
           let curCtx = ctx;
-          for (const sk of entry.decl.body.skips) { checkExpr(sk.condition, { kind: 'bool' }, curCtx); curCtx = narrowCondition(sk.condition, curCtx).elseCtx; }
+          for (const sk of entry.decl.body.skips) {
+            checkExpr(sk.condition, { kind: 'bool' }, curCtx);
+            curCtx = narrowCondition(sk.condition, curCtx).elseCtx;
+          }
           for (const wh of entry.decl.body.whens) {
             checkExpr(wh.condition, { kind: 'bool' }, curCtx);
             const { thenCtx, elseCtx } = narrowCondition(wh.condition, curCtx);
@@ -160,17 +168,32 @@ export function checkAreaRulesAndPurity(area: AreaEnv, program: ProgramEnv, diag
       });
       entry.purity = readsState ? 'state_reader' : 'pure';
       if (readsState && entry.typeParams !== undefined && entry.typeParams.length > 0) {
-        addDiag(diags, 'E212', fileForSpan(area, entry.decl.name.span), entry.decl.name.span, `Generic rule "${entry.name}" must be pure and cannot read mutable state or call StateReader rules.`, { area: area.areaName });
+        addDiag(
+          diags,
+          'E212',
+          fileForSpan(area, entry.decl.name.span),
+          entry.decl.name.span,
+          `Generic rule "${entry.name}" must be pure and cannot read mutable state or call StateReader rules.`,
+          { area: area.areaName },
+        );
       }
     } else {
       for (const sk of entry.decl.skips) checkExpr(sk.condition, { kind: 'bool' }, ctx);
       for (const row of entry.decl.rows) {
-        for (let i = 0; i < row.patterns.length; i++) checkPattern(row.patterns[i]!, entry.params[i]?.type ?? { kind: 'error' as const }, ctx);
+        for (let i = 0; i < row.patterns.length; i++)
+          checkPattern(row.patterns[i]!, entry.params[i]?.type ?? { kind: 'error' as const }, ctx);
         checkOutcome(row.outcome, entry.returnType, ctx);
       }
       if (readsState) {
         entry.purity = 'state_reader';
-        addDiag(diags, 'E212', fileForSpan(area, entry.decl.name.span), entry.decl.name.span, `Grid "${entry.name}" cannot read mutable state or call StateReader rules.`, { area: area.areaName });
+        addDiag(
+          diags,
+          'E212',
+          fileForSpan(area, entry.decl.name.span),
+          entry.decl.name.span,
+          `Grid "${entry.name}" cannot read mutable state or call StateReader rules.`,
+          { area: area.areaName },
+        );
       } else entry.purity = 'pure';
     }
   }
@@ -179,10 +202,19 @@ export function checkAreaRulesAndPurity(area: AreaEnv, program: ProgramEnv, diag
     const entry = area.callables.get(name);
     if (entry === undefined || entry.kind !== 'check') continue;
     let readsState = false;
-    const ctx = makeBaseContext(area, program, [], 'check', { onStateRead: () => { readsState = true; } });
+    const ctx = makeBaseContext(area, program, [], 'check', {
+      onStateRead: () => {
+        readsState = true;
+      },
+    });
     for (const p of entry.params) ctx.locals.set(p.name, p.type);
     for (const pe of entry.decl.preEffects) {
-      if (pe.kind === 'let' && pe.stmt.value.kind !== 'CreateExpr' && pe.stmt.value.kind !== 'CreateEachExpr' && pe.stmt.value.kind !== 'ChooseExpr') {
+      if (
+        pe.kind === 'let' &&
+        pe.stmt.value.kind !== 'CreateExpr' &&
+        pe.stmt.value.kind !== 'CreateEachExpr' &&
+        pe.stmt.value.kind !== 'ChooseExpr'
+      ) {
         const lt = synthExpr(pe.stmt.value, ctx);
         ctx.locals.set(pe.stmt.name.name, lt);
       } else if (pe.kind === 'refuse') {
@@ -213,13 +245,26 @@ export function checkAreaRulesAndPurity(area: AreaEnv, program: ProgramEnv, diag
     bareBindNames.add(fnName);
     const target = area.callables.get(fnName);
     if (target === undefined) {
-      addDiag(diags, 'E201', area.file, clause.name.span, `"binds fn ${fnName}" does not match any rule or grid in area "${area.areaName}".`, { area: area.areaName });
+      addDiag(
+        diags,
+        'E201',
+        area.file,
+        clause.name.span,
+        `"binds fn ${fnName}" does not match any rule or grid in area "${area.areaName}".`,
+        { area: area.areaName },
+      );
     } else if (target.kind !== 'rule' && target.kind !== 'grid') {
-      addDiag(diags, 'E507', area.file, clause.name.span, `"binds fn ${fnName}" can only bind a pure rule or grid, not a ${target.kind}.`, { area: area.areaName });
+      addDiag(diags, 'E507', area.file, clause.name.span, `"binds fn ${fnName}" can only bind a pure rule or grid, not a ${target.kind}.`, {
+        area: area.areaName,
+      });
     } else if (target.purity === 'state_reader') {
-      addDiag(diags, 'E507', area.file, clause.name.span, `"binds fn ${fnName}" cannot bind StateReader rule "${fnName}".`, { area: area.areaName });
+      addDiag(diags, 'E507', area.file, clause.name.span, `"binds fn ${fnName}" cannot bind StateReader rule "${fnName}".`, {
+        area: area.areaName,
+      });
     } else if (target.kind === 'rule' && target.typeParams !== undefined && target.typeParams.length > 0) {
-      addDiag(diags, 'E507', area.file, clause.name.span, `"binds fn ${fnName}" cannot bind generic rule "${fnName}".`, { area: area.areaName });
+      addDiag(diags, 'E507', area.file, clause.name.span, `"binds fn ${fnName}" cannot bind generic rule "${fnName}".`, {
+        area: area.areaName,
+      });
     }
   }
 
@@ -228,9 +273,23 @@ export function checkAreaRulesAndPurity(area: AreaEnv, program: ProgramEnv, diag
       const imp = area.importedCallables.get(sym.name);
       if (imp === undefined || imp.area !== u.area.name) continue;
       if (imp.kind === 'rule' && imp.purity === 'state_reader' && !area.readsAreas.has(imp.area)) {
-        addDiag(diags, 'E220', fileForSpan(area, sym.span), sym.span, `Cannot import StateReader rule "${sym.name}" from area "${imp.area}" without "reads ${imp.area}".`, { area: area.areaName });
+        addDiag(
+          diags,
+          'E220',
+          fileForSpan(area, sym.span),
+          sym.span,
+          `Cannot import StateReader rule "${sym.name}" from area "${imp.area}" without "reads ${imp.area}".`,
+          { area: area.areaName },
+        );
       } else if (!callableEntitiesAllowedInArea(imp, area)) {
-        addDiag(diags, 'E220', fileForSpan(area, sym.span), sym.span, `Cannot import ${imp.kind} "${sym.name}" from area "${imp.area}" because its signature references a stateful entity outside "reads".`, { area: area.areaName });
+        addDiag(
+          diags,
+          'E220',
+          fileForSpan(area, sym.span),
+          sym.span,
+          `Cannot import ${imp.kind} "${sym.name}" from area "${imp.area}" because its signature references a stateful entity outside "reads".`,
+          { area: area.areaName },
+        );
       }
     }
   }

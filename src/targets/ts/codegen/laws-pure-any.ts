@@ -15,17 +15,12 @@ function lawUsesExternalBindsFn(law: IrLaw, irArea: IrArea, baseCtx: CompileCont
 }
 
 /** Emits `checkPureLaws` and `checkAnyLaws` evaluators for `[pure]` and state-only `[any]` laws. */
-export function emitPureAndAnyLawEvaluators(
-  lines: string[],
-  irArea: IrArea,
-  baseCtx: CompileContext,
-): void {
-  const pureLaws = irArea.laws.filter((l) => l.mode === 'pure' && !lawUsesExternalBindsFn(l, irArea, baseCtx));
-  const anyStateLaws = irArea.laws.filter(
-    (l) => l.mode === 'any' && !lawUsesExternalBindsFn(l, irArea, baseCtx),
-  );
+export function emitPureAndAnyLawEvaluators(lines: string[], irArea: IrArea, baseCtx: CompileContext): void {
+  const pureLaws = irArea.laws.filter(l => l.mode === 'pure' && !lawUsesExternalBindsFn(l, irArea, baseCtx));
+  const anyStateLaws = irArea.laws.filter(l => l.mode === 'any' && !lawUsesExternalBindsFn(l, irArea, baseCtx));
 
-  const pureAnyOpts = '{ readonly seed?: number; readonly numRuns?: number; readonly hits?: Record<string, number>; readonly cov?: Record<string, { attempts: number; fullHits: number; evals: number[]; hits: number[] }>; readonly adapter?: string; readonly stats?: { runs: number } }';
+  const pureAnyOpts =
+    '{ readonly seed?: number; readonly numRuns?: number; readonly hits?: Record<string, number>; readonly cov?: Record<string, { attempts: number; fullHits: number; evals: number[]; hits: number[] }>; readonly adapter?: string; readonly stats?: { runs: number } }';
   lines.push('export function checkPureLaws(');
   lines.push(`  options?: ${pureAnyOpts},`);
   lines.push('): LawFailure | null {');
@@ -84,7 +79,9 @@ export function emitPureAndAnyLawEvaluators(
             statesVar = nextTmp(baseCtx, '_anyStates');
             inner.push(`${indent}const ${statesVar} = (() => {`);
             inner.push(`${indent}  const _uniq = Array.from(new Set(states));`);
-            inner.push(`${indent}  const _cap = Math.min(_uniq.length, Math.max(4, Math.ceil(Math.pow(Math.max(16, _numRuns * 4), 1 / ${stateVarCount}))));`);
+            inner.push(
+              `${indent}  const _cap = Math.min(_uniq.length, Math.max(4, Math.ceil(Math.pow(Math.max(16, _numRuns * 4), 1 / ${stateVarCount}))));`,
+            );
             inner.push(`${indent}  if (_uniq.length <= _cap) return _uniq;`);
             inner.push(`${indent}  const _picked: AreaOracleState[] = [_uniq[0]!];`);
             inner.push(`${indent}  let _s = (_seed >>> 0) || 1;`);
@@ -137,7 +134,7 @@ export function emitPureAndAnyLawEvaluators(
     }
     const bodyText = bodyLines.join('\n');
     emitLawOptionsSetup(lines, bodyText, 64);
-    if (hasIdentUsage(bodyText, 'prevCtx') && anyStateLaws.some((l) => l.hasStateQuantifier)) {
+    if (hasIdentUsage(bodyText, 'prevCtx') && anyStateLaws.some(l => l.hasStateQuantifier)) {
       lines.push('  const prevCtx: EvalCtx = { state: states[0]! };');
       lines.push('  void prevCtx;');
     }

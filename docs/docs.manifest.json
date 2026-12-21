@@ -33,11 +33,6 @@
         { "page": "reference/task-contracts", "label": "Task Contracts" }
       ]
     },
-    {
-      "group": "Case Studies",
-      "items": [
-        { "page": "case-studies/python-limits", "label": "Python Rate Limits" }
-      ]
-    }
+    { "group": "Case Studies", "items": [{ "page": "case-studies/python-limits", "label": "Python Rate Limits" }] }
   ]
 }

@@ -57,9 +57,7 @@ export function parseRuleDecl(p: ParserCursor): RuleDecl {
       returnType,
       byPriority,
       because: becauseRes.because,
-      ...(becauseRes.decisions !== undefined
-        ? { decisions: becauseRes.decisions, decisionsEnd: becauseRes.endPos }
-        : {}),
+      ...(becauseRes.decisions !== undefined ? { decisions: becauseRes.decisions, decisionsEnd: becauseRes.endPos } : {}),
       body: { kind: 'expr', expr },
       span: makeSpan(start, expr.span.end),
     };
@@ -76,11 +74,7 @@ export function parseRuleDecl(p: ParserCursor): RuleDecl {
     const cond = parseExpr(p, true);
     p.expectPunct('=>');
     const outcome = parseOutcome(p);
-    whens.push({
-      condition: cond,
-      outcome,
-      span: makeSpan(wStart, outcome.span.end),
-    });
+    whens.push({ condition: cond, outcome, span: makeSpan(wStart, outcome.span.end) });
   }
   if (whens.length === 0) {
     p.errorAt('E101', p.peek().span, 'Rule block requires at least one "when" clause.');
@@ -89,11 +83,7 @@ export function parseRuleDecl(p: ParserCursor): RuleDecl {
   if (p.matchKw('otherwise')) {
     const oTok = p.prev();
     if (!byPriority) {
-      p.errorAt(
-        'E101',
-        oTok.span,
-        '"otherwise" is only allowed on rules declared with "by priority".',
-      );
+      p.errorAt('E101', oTok.span, '"otherwise" is only allowed on rules declared with "by priority".');
     }
     p.expectPunct('=>');
     otherwise = parseOutcome(p);
@@ -107,15 +97,8 @@ export function parseRuleDecl(p: ParserCursor): RuleDecl {
     returnType,
     byPriority,
     because: becauseRes.because,
-    ...(becauseRes.decisions !== undefined
-      ? { decisions: becauseRes.decisions, decisionsEnd: becauseRes.endPos }
-      : {}),
-    body: {
-      kind: 'cases',
-      skips,
-      whens,
-      ...(otherwise !== undefined ? { otherwise } : {}),
-    },
+    ...(becauseRes.decisions !== undefined ? { decisions: becauseRes.decisions, decisionsEnd: becauseRes.endPos } : {}),
+    body: { kind: 'cases', skips, whens, ...(otherwise !== undefined ? { otherwise } : {}) },
     span: makeSpan(start, end),
   };
 }
@@ -155,11 +138,7 @@ export function parseGridDecl(p: ParserCursor): GridDecl {
   const headerSpan = makeSpan(headerStart, headerEnd);
 
   if (headerParams.length !== params.length) {
-    p.errorAt(
-      'E106',
-      headerSpan,
-      `Grid header has ${headerParams.length} parameter column(s), but grid declares ${params.length}.`,
-    );
+    p.errorAt('E106', headerSpan, `Grid header has ${headerParams.length} parameter column(s), but grid declares ${params.length}.`);
   } else {
     for (let i = 0; i < params.length; i++) {
       if (headerParams[i]!.name !== params[i]!.name.name) {
@@ -189,11 +168,7 @@ export function parseGridDecl(p: ParserCursor): GridDecl {
     const rEnd = p.expectPunct('|').span.end;
     const rSpan = makeSpan(rStart, rEnd);
     if (patterns.length !== params.length) {
-      p.errorAt(
-        'E106',
-        rSpan,
-        `Grid row has ${patterns.length} pattern cell(s), expected ${params.length}.`,
-      );
+      p.errorAt('E106', rSpan, `Grid row has ${patterns.length} pattern cell(s), expected ${params.length}.`);
     }
     rows.push({ patterns, outcome, span: rSpan });
   }
@@ -209,9 +184,7 @@ export function parseGridDecl(p: ParserCursor): GridDecl {
     params,
     returnType,
     because: becauseRes.because,
-    ...(becauseRes.decisions !== undefined
-      ? { decisions: becauseRes.decisions, decisionsEnd: becauseRes.endPos }
-      : {}),
+    ...(becauseRes.decisions !== undefined ? { decisions: becauseRes.decisions, decisionsEnd: becauseRes.endPos } : {}),
     skips,
     headerParams,
     outcomeLabel,
@@ -254,9 +227,7 @@ export function parseAssumeDecl(p: ParserCursor): AssumeDecl {
     kind: 'AssumeDecl',
     name,
     because: becauseRes.because,
-    ...(becauseRes.decisions !== undefined
-      ? { decisions: becauseRes.decisions, decisionsEnd: becauseRes.endPos }
-      : {}),
+    ...(becauseRes.decisions !== undefined ? { decisions: becauseRes.decisions, decisionsEnd: becauseRes.endPos } : {}),
     expr,
     span: makeSpan(start, end),
   };
@@ -269,9 +240,7 @@ export function parseInvariantDecl(p: ParserCursor): InvariantDecl {
     name,
     inductive,
     because: becauseRes.because,
-    ...(becauseRes.decisions !== undefined
-      ? { decisions: becauseRes.decisions, decisionsEnd: becauseRes.endPos }
-      : {}),
+    ...(becauseRes.decisions !== undefined ? { decisions: becauseRes.decisions, decisionsEnd: becauseRes.endPos } : {}),
     expr,
     span: makeSpan(start, end),
   };

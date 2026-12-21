@@ -1,19 +1,15 @@
 import type { IrInvariant, IrLaw } from '../../../core/ir/types.ts';
 import { cloneCompileCtx, type CompileContext } from './context.ts';
 import { compileIrExpr } from './expr.ts';
-import {
-  compileDiagnoseIrExpr,
-  emitLawOptionsSetup,
-  emitWithAdapterGuard,
-  unwrapTopImplies,
-} from './laws-diagnose.ts';
+import { compileDiagnoseIrExpr, emitLawOptionsSetup, emitWithAdapterGuard, unwrapTopImplies } from './laws-diagnose.ts';
 import { emitQuantLoopAndBody } from './laws-quant.ts';
 import { hasStepQueryTargets } from './laws-tags.ts';
 
 export { emitLawOptionsSetup, emitWithAdapterGuard, unwrapTopImplies } from './laws-diagnose.ts';
 export { emitQuantLoopAndBody, type QuantLoopOptions } from './laws-quant.ts';
 
-const LAW_OPTS_TYPE = '{ readonly seed?: number; readonly numRuns?: number; readonly hits?: Record<string, number>; readonly cov?: Record<string, { attempts: number; fullHits: number; evals: number[]; hits: number[] }>; readonly adapter?: string }';
+const LAW_OPTS_TYPE =
+  '{ readonly seed?: number; readonly numRuns?: number; readonly hits?: Record<string, number>; readonly cov?: Record<string, { attempts: number; fullHits: number; evals: number[]; hits: number[] }>; readonly adapter?: string }';
 
 /** Emits `LawFailure`, `CONDITIONAL_LAWS`, `checkInitialLaws`, `checkStepLaws`, and `diagnoseLaw`. */
 export function emitLawEvaluators(
@@ -36,14 +32,14 @@ export function emitLawEvaluators(
   lines.push('}');
   lines.push('');
   const condLaws = allLaws
-    .filter((l) => l.where !== undefined || unwrapTopImplies(l.body) !== null)
-    .map((l) => ({ name: l.name, mode: l.mode, adapters: l.adapters }));
+    .filter(l => l.where !== undefined || unwrapTopImplies(l.body) !== null)
+    .map(l => ({ name: l.name, mode: l.mode, adapters: l.adapters }));
   lines.push(`export const CONDITIONAL_LAWS: readonly ConditionalLawInfo[] = ${JSON.stringify(condLaws)};`);
   lines.push('');
 
-  const stateLaws = reachableLaws.filter((l) => !l.hasStepQuantifier);
-  const queryTagLaws = reachableLaws.filter((l) => hasStepQueryTargets(l));
-  const stepLaws = reachableLaws.filter((l) => l.hasStepQuantifier);
+  const stateLaws = reachableLaws.filter(l => !l.hasStepQuantifier);
+  const queryTagLaws = reachableLaws.filter(l => hasStepQueryTargets(l));
+  const stepLaws = reachableLaws.filter(l => l.hasStepQuantifier);
 
   lines.push('function checkStateLawsAt(');
   lines.push('  state: AreaOracleState,');

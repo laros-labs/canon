@@ -39,12 +39,7 @@ function getEntityPoolForArea(
   return depEntities?.[kind];
 }
 
-function hasUnliveEntity(
-  val: unknown,
-  type: SemType,
-  state: OracleStateLike,
-  localArea: string,
-): boolean {
+function hasUnliveEntity(val: unknown, type: SemType, state: OracleStateLike, localArea: string): boolean {
   const u = unwrapType(type);
   switch (u.kind) {
     case 'entity': {
@@ -63,10 +58,13 @@ function hasUnliveEntity(
     }
     case 'list':
     case 'set':
-      return Array.isArray(val) && val.some((el) => hasUnliveEntity(el, u.elem, state, localArea));
+      return Array.isArray(val) && val.some(el => hasUnliveEntity(el, u.elem, state, localArea));
     case 'map':
-      return Array.isArray(val) && (val as readonly (readonly [unknown, unknown])[]).some(
-        ([k, v]) => hasUnliveEntity(k, u.key, state, localArea) || hasUnliveEntity(v, u.value, state, localArea),
+      return (
+        Array.isArray(val) &&
+        (val as readonly (readonly [unknown, unknown])[]).some(
+          ([k, v]) => hasUnliveEntity(k, u.key, state, localArea) || hasUnliveEntity(v, u.value, state, localArea),
+        )
       );
     case 'tuple':
       return Array.isArray(val) && u.elems.some((et, i) => hasUnliveEntity(val[i], et, state, localArea));
@@ -147,7 +145,7 @@ function remapValueToLiveEntities(
           continue;
         }
         if (nextEl !== el) changed = true;
-        if (!out.some((prev) => canonEq(prev, nextEl))) out.push(nextEl);
+        if (!out.some(prev => canonEq(prev, nextEl))) out.push(nextEl);
         else changed = true;
       }
       if (!changed) return val;
@@ -256,9 +254,7 @@ function resolveCallableArgs(
   canonEq: (a: unknown, b: unknown) => boolean,
 ): Readonly<Record<string, unknown>> | null {
   const irArea = getOrLowerArea(area, program);
-  const decl = kind === 'actions'
-    ? irArea.actions.find((a) => a.name === name)
-    : irArea.queries.find((q) => q.name === name);
+  const decl = kind === 'actions' ? irArea.actions.find(a => a.name === name) : irArea.queries.find(q => q.name === name);
   if (decl === undefined) return null;
   return remapCallArgs(args, decl.params, state, area.areaName, canonEq);
 }

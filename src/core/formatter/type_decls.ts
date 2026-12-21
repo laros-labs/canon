@@ -13,32 +13,24 @@ import type {
 import { CommentCursor, appendComments, suffixTrailing } from './comments.ts';
 import { formatExpr, formatTypeExpr } from './expr.ts';
 
-function formatRecGenericHeader(
-  kw: string,
-  name: string,
-  isRec?: boolean,
-  typeParams?: readonly IdentNode[],
-  maxDepth?: IntNode,
-): string {
+function formatRecGenericHeader(kw: string, name: string, isRec?: boolean, typeParams?: readonly IdentNode[], maxDepth?: IntNode): string {
   const rec = isRec ? 'rec ' : '';
-  const tp = typeParams !== undefined && typeParams.length > 0
-    ? `<${typeParams.map((t) => t.name).join(', ')}>`
-    : '';
+  const tp = typeParams !== undefined && typeParams.length > 0 ? `<${typeParams.map(t => t.name).join(', ')}>` : '';
   const dep = maxDepth !== undefined ? ` depth ${maxDepth.raw}` : '';
   return `${rec}${kw} ${name}${tp}${dep}`;
 }
 
 export function formatLatticeDecl(d: LatticeDecl): string {
   if (d.chains !== undefined) {
-    return `lattice ${d.name.name} { ${d.chains.map((ch) => ch.map((r) => r.name).join(' < ')).join(', ')} }`;
+    return `lattice ${d.name.name} { ${d.chains.map(ch => ch.map(r => r.name).join(' < ')).join(', ')} }`;
   }
-  return `lattice ${d.name.name} = ${d.rungs.map((r) => r.name).join(' < ')}`;
+  return `lattice ${d.name.name} = ${d.rungs.map(r => r.name).join(' < ')}`;
 }
 
 export function formatEnumDecl(d: EnumDecl, cc: CommentCursor): string {
   const lines: string[] = [
     suffixTrailing(
-      `enum ${d.name.name} = ${d.variants.map((v) => v.name).join(' | ')}`,
+      `enum ${d.name.name} = ${d.variants.map(v => v.name).join(' | ')}`,
       cc.takeSameLineTrailing(d.variants[d.variants.length - 1]!.span.end.line),
     ),
   ];
@@ -47,7 +39,7 @@ export function formatEnumDecl(d: EnumDecl, cc: CommentCursor): string {
     if (sub.kind === 'subset') {
       lines.push(
         suffixTrailing(
-          `  subset ${sub.name.name} = ${sub.members.map((m) => m.name).join(' | ')}`,
+          `  subset ${sub.name.name} = ${sub.members.map(m => m.name).join(' | ')}`,
           cc.takeSameLineTrailing(sub.span.end.line),
         ),
       );
@@ -56,10 +48,7 @@ export function formatEnumDecl(d: EnumDecl, cc: CommentCursor): string {
       for (const arm of sub.arms) {
         appendComments(lines, cc.takeLeading(arm.span.start.offset), '    ');
         lines.push(
-          suffixTrailing(
-            `    ${arm.name.name} = ${arm.members.map((m) => m.name).join(' | ')},`,
-            cc.takeSameLineTrailing(arm.span.end.line),
-          ),
+          suffixTrailing(`    ${arm.name.name} = ${arm.members.map(m => m.name).join(' | ')},`, cc.takeSameLineTrailing(arm.span.end.line)),
         );
       }
       appendComments(lines, cc.takeLeading(sub.span.end.offset), '    ');
@@ -92,10 +81,8 @@ export function formatTypeDecl(d: TypeDecl): string {
   }
   const head = formatRecGenericHeader('type', d.name.name, d.isRec, d.typeParams, d.maxDepth);
   if (d.def.kind === 'union') {
-    const vs = d.def.variants.map((v) =>
-      v.payload.length === 0
-        ? v.name.name
-        : `${v.name.name}(${v.payload.map((p) => formatTypeExpr(p)).join(', ')})`,
+    const vs = d.def.variants.map(v =>
+      v.payload.length === 0 ? v.name.name : `${v.name.name}(${v.payload.map(p => formatTypeExpr(p)).join(', ')})`,
     );
     return `${head} = ${vs.join(' | ')}`;
   }

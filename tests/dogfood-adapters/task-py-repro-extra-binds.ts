@@ -79,12 +79,8 @@ example "closes seeded ticket"
 `;
       return withTempWorkspace(
         'py-adapter-seeded-entity',
-        {
-          'canon.toml': PY_TOML,
-          'specs/tickets.canon': spec,
-          'src/tickets/adapter.py': makeAdapter(true),
-        },
-        (dir) => {
+        { 'canon.toml': PY_TOML, 'specs/tickets.canon': spec, 'src/tickets/adapter.py': makeAdapter(true) },
+        dir => {
           initGitRepo(dir);
           mkdirSync(join(dir, '.canon'), { recursive: true });
           writeFileSync(
@@ -100,7 +96,7 @@ task bugfix "Close seeded ticket" {
             'utf8',
           );
           const headFail = runPyVerify(dir);
-          if (headFail.status !== 1 || !parsePyReproDiags(headFail.stdout).some((d) => d.code === 'E708')) return false;
+          if (headFail.status !== 1 || !parsePyReproDiags(headFail.stdout).some(d => d.code === 'E708')) return false;
           writeFileSync(join(dir, 'src/tickets/adapter.py'), makeAdapter(false), 'utf8');
           const pass = runPyVerify(dir);
           return pass.status === 0 && parsePyReproDiags(pass.stdout).length === 0;
@@ -138,12 +134,8 @@ example "counts map"
 `;
       return withTempWorkspace(
         'py-binds-schema-map',
-        {
-          'canon.toml': PY_TOML,
-          'specs/parcels.canon': baseSpec,
-          'src/parcels/schema.py': makeSchema(true),
-        },
-        (dir) => {
+        { 'canon.toml': PY_TOML, 'specs/parcels.canon': baseSpec, 'src/parcels/schema.py': makeSchema(true) },
+        dir => {
           initGitRepo(dir);
           mkdirSync(join(dir, '.canon'), { recursive: true });
           writeFileSync(join(dir, 'specs/parcels.canon'), `${baseSpec}${headExample}`, 'utf8');
@@ -163,7 +155,7 @@ task bugfix "Accept parcel count maps" {
             'utf8',
           );
           const headFail = runPyVerify(dir);
-          if (headFail.status !== 1 || !parsePyReproDiags(headFail.stdout).some((d) => d.code === 'E708')) return false;
+          if (headFail.status !== 1 || !parsePyReproDiags(headFail.stdout).some(d => d.code === 'E708')) return false;
           writeFileSync(join(dir, 'src/parcels/schema.py'), makeSchema(false), 'utf8');
           const pass = runPyVerify(dir);
           const testRes = runCanonCli(['test', '--json'], { cwd: dir, env: { CANON_PYTHON: resolvePythonExec() } });

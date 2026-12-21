@@ -54,10 +54,7 @@ export function checkV06Builtin(
         elemHint !== undefined && elemHint.kind !== 'never' && elemHint.kind !== 'error'
           ? ops.checkExpr(args[1]!, elemHint, ctx)
           : ops.synthExpr(args[1]!, ctx, expectedHint);
-      const targetT =
-        elemHint !== undefined && elemHint.kind !== 'never'
-          ? lub(elemHint, defT) ?? { kind: 'error' as const }
-          : defT;
+      const targetT = elemHint !== undefined && elemHint.kind !== 'never' ? (lub(elemHint, defT) ?? { kind: 'error' as const }) : defT;
       const tu = unwrapType(targetT);
       if (tu.kind !== 'error' && tu.kind !== 'never' && tu.kind !== 'lattice') {
         diag(ctx, 'E205', span, `"${name}" element type must be a lattice, got ${formatSemType(targetT)}.`);
@@ -75,8 +72,7 @@ export function checkV06Builtin(
     }
     case 'union_all': {
       if (!requireArity(1)) return { kind: 'error' };
-      const colHint =
-        hintUnwrapped?.kind === 'set' ? ({ kind: 'set', elem: hintUnwrapped } satisfies SemType) : undefined;
+      const colHint = hintUnwrapped?.kind === 'set' ? ({ kind: 'set', elem: hintUnwrapped } satisfies SemType) : undefined;
       const t = unwrapType(ops.synthExpr(args[0]!, ctx, colHint));
       if (t.kind === 'error') return { kind: 'error' };
       if (t.kind !== 'set' && t.kind !== 'list') {

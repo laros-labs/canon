@@ -9,9 +9,7 @@ import { generateOracleCode } from '../src/targets/ts/emitter.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const BIN = join(ROOT, 'src/cli/bin.ts');
-const PY_BIN = existsSync('/tmp/canon-py-venv/bin/python3')
-  ? '/tmp/canon-py-venv/bin/python3'
-  : 'python3';
+const PY_BIN = existsSync('/tmp/canon-py-venv/bin/python3') ? '/tmp/canon-py-venv/bin/python3' : 'python3';
 const HAS_PY_DEPS = spawnSync(PY_BIN, ['-c', 'import hypothesis, pydantic'], { encoding: 'utf8' }).status === 0;
 
 const tempDirs: string[] = [];
@@ -35,19 +33,14 @@ function makeWorkspace(prefix: string, files: Record<string, string>, linkNodeMo
 }
 
 function runCli(cwd: string, args: string[], envExtra: Record<string, string> = {}): SpawnSyncReturns<string> {
-  return spawnSync('bun', [BIN, ...args], {
-    cwd,
-    encoding: 'utf8',
-    timeout: 30_000,
-    env: { ...process.env, NO_COLOR: '1', ...envExtra },
-  });
+  return spawnSync('bun', [BIN, ...args], { cwd, encoding: 'utf8', timeout: 30_000, env: { ...process.env, NO_COLOR: '1', ...envExtra } });
 }
 
 function parseProgramFromMap(files: Record<string, string>) {
   const inputs: CheckedFileInput[] = Object.entries(files).map(([file, src]) => {
     const p = parse(src, file, { checkFileName: false });
     if (p.ast === null) {
-      throw new Error(`Parse failed for ${file}: ${p.diagnostics.map((d) => d.message).join('; ')}`);
+      throw new Error(`Parse failed for ${file}: ${p.diagnostics.map(d => d.message).join('; ')}`);
     }
     return { file, ast: p.ast };
   });
@@ -204,11 +197,7 @@ fc_max_steps = 8
       { 'canon.toml': toml, 'specs/ledger.canon': singleSpec, 'adapter.ts': adapterCode },
       true,
     );
-    const wsFrags = makeWorkspace(
-      'seed-frags',
-      { 'canon.toml': toml, ...fragFiles, 'adapter.ts': adapterCode },
-      true,
-    );
+    const wsFrags = makeWorkspace('seed-frags', { 'canon.toml': toml, ...fragFiles, 'adapter.ts': adapterCode }, true);
 
     const pSingle = parseProgramFromMap({ 'specs/ledger.canon': singleSpec });
     const pFrags = parseProgramFromMap(fragFiles);
@@ -260,7 +249,7 @@ fc_max_steps = 8
     ]);
     expect(replayOnFrags.status).toBe(1);
     const replayDiags = JSON.parse(replayOnFrags.stdout) as { code: string; message: string; hint?: string }[];
-    expect(replayDiags.some((d) => d.code === 'E506' && (d.hint?.includes('Witness ') ?? false))).toBe(true);
+    expect(replayDiags.some(d => d.code === 'E506' && (d.hint?.includes('Witness ') ?? false))).toBe(true);
   }, 45_000);
 
   test('TS emits replayable witnesses with bigint args + choose witnesses and replays single file across buggy and fixed adapters', () => {
@@ -309,7 +298,7 @@ export const gameAdapter = {
     const failRun = runCli(dir, ['test', '--json']);
     expect(failRun.status).toBe(1);
     const diags = JSON.parse(failRun.stdout) as { code: string; hint?: string }[];
-    const errDiag = diags.find((d) => d.code === 'E506');
+    const errDiag = diags.find(d => d.code === 'E506');
     expect(errDiag?.hint).toContain('Witness saved to gen/witnesses/pick_game.game.failure.witness.json');
 
     const witnessRel = 'gen/witnesses/pick_game.game.failure.witness.json';
@@ -326,9 +315,22 @@ export const gameAdapter = {
     expect(witnessJson.steps[0]!.witnesses?.s).toEqual({ $int: '2' });
 
     // Single-file replay fails on buggy adapter, passes once fixed
-    const replayBuggy = runCli(dir, ['test', '--area', 'pick_game', '--adapter', 'game', '--replay-witnesses', witnessRel, '--runs', '1', '--json']);
+    const replayBuggy = runCli(dir, [
+      'test',
+      '--area',
+      'pick_game',
+      '--adapter',
+      'game',
+      '--replay-witnesses',
+      witnessRel,
+      '--runs',
+      '1',
+      '--json',
+    ]);
     expect(replayBuggy.status).toBe(1);
-    const replayFixed = runCli(dir, ['test', '--area', 'pick_game', '--adapter', 'game', '--replay-witnesses', witnessRel, '--runs', '1'], { FIXED: '1' });
+    const replayFixed = runCli(dir, ['test', '--area', 'pick_game', '--adapter', 'game', '--replay-witnesses', witnessRel, '--runs', '1'], {
+      FIXED: '1',
+    });
     expect(replayFixed.status).toBe(0);
   }, 45_000);
 
@@ -365,7 +367,7 @@ mem_adapter = MemCounter()
     const failRes = runCli(dir, ['test', '--json']);
     expect(failRes.status).toBe(1);
     const diags = JSON.parse(failRes.stdout) as { code: string; hint?: string }[];
-    const err = diags.find((d) => d.code === 'E506');
+    const err = diags.find(d => d.code === 'E506');
     const rel = 'gen/witnesses/py_counter.mem.failure.witness.json';
     expect(err?.hint).toContain(`Witness saved to ${rel}`);
     expect(existsSync(join(dir, rel))).toBe(true);
@@ -383,7 +385,7 @@ mem_adapter = MemCounter()
     const replayBuggy = runCli(dir, ['test', '--replay-witnesses', rel, '--runs', '1', '--json']);
     expect(replayBuggy.status).toBe(1);
     const rDiags = JSON.parse(replayBuggy.stdout) as { code: string; message: string }[];
-    expect(rDiags.some((d) => d.code === 'E506' && d.message.startsWith("Witness '"))).toBe(true);
+    expect(rDiags.some(d => d.code === 'E506' && d.message.startsWith("Witness '"))).toBe(true);
 
     const replayFixed = runCli(dir, ['test', '--replay-witnesses', rel, '--runs', '1'], { FIXED: '1' });
     expect(replayFixed.status).toBe(0);

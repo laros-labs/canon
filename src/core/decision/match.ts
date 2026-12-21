@@ -1,10 +1,7 @@
 import type { Diagnostic } from '../diagnostics.ts';
 import { addDiag, fileForSpan, type ProgramEnv } from '../env.ts';
 import { enumerateFiniteValues, formatCanonValue, matchPattern } from '../evaluator.ts';
-import {
-  formatSemType,
-  GRID_SET_ELEM_MAX_CARDINALITY,
-} from '../types.ts';
+import { formatSemType, GRID_SET_ELEM_MAX_CARDINALITY } from '../types.ts';
 import {
   emitGroupedOverlapDiagnostics,
   formatUncoveredSuffix,
@@ -32,15 +29,11 @@ export function checkMatchDecision(
   if (hasPriorErrorInSpan(expr.span, exprFile, existingDiags)) return;
 
   const maxSetElem = GRID_SET_ELEM_MAX_CARDINALITY;
-  const domain = enumerateFiniteValues(scrutineeType, area, program, {
-    allowOpaqueLeaf: true,
-    maxSize: MAX_PRODUCT_DOMAIN,
-    maxSetElem,
-  });
+  const domain = enumerateFiniteValues(scrutineeType, area, program, { allowOpaqueLeaf: true, maxSize: MAX_PRODUCT_DOMAIN, maxSetElem });
   if (domain === null) {
     const sym = checkMatchWithMaranget(
       scrutineeType,
-      expr.arms.map((a) => a.pattern),
+      expr.arms.map(a => a.pattern),
       expr.byPriority,
       area,
       program,
@@ -62,7 +55,7 @@ export function checkMatchDecision(
         diags,
         file: exprFile,
         areaName: area.areaName,
-        spanForIndex: (idx) => expr.arms[idx]!.span,
+        spanForIndex: idx => expr.arms[idx]!.span,
         pluralNoun: 'arms',
         formatMessage: (g, omittedSuffix) => {
           const extra = g.extraFirstCount > 0 ? ` (and ${g.extraFirstCount} other earlier arm${g.extraFirstCount === 1 ? '' : 's'})` : '';
@@ -70,14 +63,9 @@ export function checkMatchDecision(
         },
       });
       for (const idx of sym.deadArms) {
-        addDiag(
-          diags,
-          'E304',
-          exprFile,
-          expr.arms[idx]!.span,
-          `Dead match arm ${idx + 1}: matches no remaining case.`,
-          { area: area.areaName },
-        );
+        addDiag(diags, 'E304', exprFile, expr.arms[idx]!.span, `Dead match arm ${idx + 1}: matches no remaining case.`, {
+          area: area.areaName,
+        });
       }
       return;
     }
@@ -85,8 +73,7 @@ export function checkMatchDecision(
     const hasCatchAll =
       expr.byPriority &&
       lastArm !== undefined &&
-      (lastArm.pattern.kind === 'wildcard' ||
-        (lastArm.pattern.kind === 'binder' && lastArm.pattern.subset === undefined));
+      (lastArm.pattern.kind === 'wildcard' || (lastArm.pattern.kind === 'binder' && lastArm.pattern.subset === undefined));
     if (!hasCatchAll) {
       addDiag(
         diags,
@@ -158,7 +145,7 @@ export function checkMatchDecision(
     diags,
     file: exprFile,
     areaName: area.areaName,
-    spanForIndex: (idx) => expr.arms[idx]!.span,
+    spanForIndex: idx => expr.arms[idx]!.span,
     pluralNoun: 'arms',
     formatMessage: (g, omittedSuffix) => {
       const extra = g.extraFirstCount > 0 ? ` (and ${g.extraFirstCount} other earlier arm${g.extraFirstCount === 1 ? '' : 's'})` : '';
@@ -168,14 +155,7 @@ export function checkMatchDecision(
 
   for (let i = 0; i < expr.arms.length; i++) {
     if (armHits[i] === 0) {
-      addDiag(
-        diags,
-        'E304',
-        exprFile,
-        expr.arms[i]!.span,
-        `Dead match arm ${i + 1}: matches no remaining case.`,
-        { area: area.areaName },
-      );
+      addDiag(diags, 'E304', exprFile, expr.arms[i]!.span, `Dead match arm ${i + 1}: matches no remaining case.`, { area: area.areaName });
     }
   }
 }

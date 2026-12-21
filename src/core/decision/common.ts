@@ -15,11 +15,7 @@ export interface GroupedOverlap {
   readonly extraFirstCount: number;
 }
 
-export type CollectedMatch = {
-  readonly expr: Extract<Expr, { kind: 'match' }>;
-  readonly scrutineeType: SemType;
-  readonly area: AreaEnv;
-};
+export type CollectedMatch = { readonly expr: Extract<Expr, { kind: 'match' }>; readonly scrutineeType: SemType; readonly area: AreaEnv };
 
 export interface OverlapWitness {
   readonly first: number;
@@ -31,11 +27,7 @@ function spansOverlap(a: Span, b: Span): boolean {
   return a.start.offset < b.end.offset && b.start.offset < a.end.offset;
 }
 
-export function hasPriorErrorInSpan(
-  span: Span,
-  file: string,
-  existingDiags: readonly Diagnostic[],
-): boolean {
+export function hasPriorErrorInSpan(span: Span, file: string, existingDiags: readonly Diagnostic[]): boolean {
   for (const d of existingDiags) {
     if (d.file !== file) continue;
     if (d.severity !== 'error') continue;
@@ -45,10 +37,7 @@ export function hasPriorErrorInSpan(
   return false;
 }
 
-export function formatTupleWitness(
-  paramNames: readonly string[],
-  tuple: readonly CanonValue[],
-): string {
+export function formatTupleWitness(paramNames: readonly string[], tuple: readonly CanonValue[]): string {
   const parts: string[] = [];
   for (let i = 0; i < paramNames.length; i++) {
     parts.push(`${paramNames[i]!} = ${formatCanonValue(tuple[i]!)}`);
@@ -56,10 +45,7 @@ export function formatTupleWitness(
   return `(${parts.join(', ')})`;
 }
 
-export function buildParamEnv(
-  paramNames: readonly string[],
-  tuple: readonly CanonValue[],
-): Map<string, CanonValue> {
+export function buildParamEnv(paramNames: readonly string[], tuple: readonly CanonValue[]): Map<string, CanonValue> {
   const env = new Map<string, CanonValue>();
   for (let i = 0; i < paramNames.length; i++) {
     env.set(paramNames[i]!, tuple[i]!);
@@ -67,11 +53,7 @@ export function buildParamEnv(
   return env;
 }
 
-export function recordOverlaps(
-  matched: readonly number[],
-  overlapWitnesses: Map<string, OverlapWitness>,
-  witness: string,
-): void {
+export function recordOverlaps(matched: readonly number[], overlapWitnesses: Map<string, OverlapWitness>, witness: string): void {
   for (let a = 0; a < matched.length; a++) {
     for (let b = a + 1; b < matched.length; b++) {
       const first = matched[a]!;
@@ -88,15 +70,9 @@ export function formatUncoveredSuffix(uncoveredCount: number, sampleCount: numbe
   return uncoveredCount > sampleCount ? `, ... (${uncoveredCount} total)` : '';
 }
 
-type WitnessEntry = {
-  readonly indices: readonly (number | null)[];
-  readonly coveredCount: number;
-};
+type WitnessEntry = { readonly indices: readonly (number | null)[]; readonly coveredCount: number };
 
-function compareWitnessIndices(
-  a: readonly (number | null)[],
-  b: readonly (number | null)[],
-): number {
+function compareWitnessIndices(a: readonly (number | null)[], b: readonly (number | null)[]): number {
   for (let i = 0; i < a.length; i++) {
     const ai = a[i] ?? -1;
     const bi = b[i] ?? -1;
@@ -149,11 +125,7 @@ function collapseUncoveredSuffixes(
   return entries;
 }
 
-function diversifyWitnessOrder(
-  entries: readonly WitnessEntry[],
-  col: number,
-  numCols: number,
-): WitnessEntry[] {
+function diversifyWitnessOrder(entries: readonly WitnessEntry[], col: number, numCols: number): WitnessEntry[] {
   if (entries.length <= 1 || col >= numCols) return [...entries];
 
   const grouped = new Map<number | null, WitnessEntry[]>();
@@ -167,7 +139,7 @@ function diversifyWitnessOrder(
     bucket.push(entry);
   }
 
-  const buckets = [...grouped.values()].map((b) => diversifyWitnessOrder(b, col + 1, numCols));
+  const buckets = [...grouped.values()].map(b => diversifyWitnessOrder(b, col + 1, numCols));
   const out: WitnessEntry[] = [];
   for (let round = 0; ; round++) {
     let pushed = false;
@@ -182,16 +154,11 @@ function diversifyWitnessOrder(
   return out;
 }
 
-function formatWitnessEntry(
-  paramNames: readonly string[],
-  domains: readonly (readonly CanonValue[])[],
-  entry: WitnessEntry,
-): string {
+function formatWitnessEntry(paramNames: readonly string[], domains: readonly (readonly CanonValue[])[], entry: WitnessEntry): string {
   const parts: string[] = [];
   for (let i = 0; i < paramNames.length; i++) {
     const idx = entry.indices[i];
-    const valStr =
-      idx === null || idx === undefined ? '_' : formatCanonValue(domains[i]![idx]!);
+    const valStr = idx === null || idx === undefined ? '_' : formatCanonValue(domains[i]![idx]!);
     parts.push(`${paramNames[i]!} = ${valStr}`);
   }
   return `(${parts.join(', ')})`;
@@ -208,14 +175,11 @@ export function formatUncoveredWitnesses(
   maxSamples: number = MAX_WITNESS_SAMPLES,
 ): string {
   const collapsed = collapseUncoveredSuffixes(domains, uncoveredTuples);
-  const ordered =
-    collapsed.length > maxSamples
-      ? diversifyWitnessOrder(collapsed, 0, domains.length)
-      : collapsed;
+  const ordered = collapsed.length > maxSamples ? diversifyWitnessOrder(collapsed, 0, domains.length) : collapsed;
   const selected = ordered.slice(0, maxSamples);
   const coveredByShown = selected.reduce((sum, w) => sum + w.coveredCount, 0);
   const suffix = formatUncoveredSuffix(uncoveredTuples.length, coveredByShown);
-  return `${selected.map((w) => formatWitnessEntry(paramNames, domains, w)).join(', ')}${suffix}`;
+  return `${selected.map(w => formatWitnessEntry(paramNames, domains, w)).join(', ')}${suffix}`;
 }
 
 /**
@@ -235,7 +199,7 @@ export function forEachTuple<T>(
 
   const k = domains.length;
   const indices = new Array<number>(k).fill(0);
-  const current = domains.map((d) => d[0]!);
+  const current = domains.map(d => d[0]!);
 
   while (true) {
     if (callback(current, indices) === false) return true;
@@ -271,12 +235,7 @@ export function groupOverlapWitnesses(overlaps: Iterable<OverlapWitness>): Group
   }
   return [...bySecond.entries()]
     .sort((a, b) => a[0] - b[0])
-    .map(([second, info]) => ({
-      first: info.first,
-      second,
-      witness: info.witness,
-      extraFirstCount: Math.max(0, info.count - 1),
-    }));
+    .map(([second, info]) => ({ first: info.first, second, witness: info.witness, extraFirstCount: Math.max(0, info.count - 1) }));
 }
 
 export function emitGroupedOverlapDiagnostics(params: {
@@ -294,13 +253,9 @@ export function emitGroupedOverlapDiagnostics(params: {
   const omitted = params.groups.length - shown.length;
   for (let i = 0; i < shown.length; i++) {
     const g = shown[i]!;
-    const suffix = i === shown.length - 1 && omitted > 0
-      ? ` (${omitted} additional overlapping ${params.pluralNoun} omitted)`
-      : '';
+    const suffix = i === shown.length - 1 && omitted > 0 ? ` (${omitted} additional overlapping ${params.pluralNoun} omitted)` : '';
     params.diags.push(
-      makeDiagnostic('E303', params.file, params.spanForIndex(g.second), params.formatMessage(g, suffix), {
-        area: params.areaName,
-      }),
+      makeDiagnostic('E303', params.file, params.spanForIndex(g.second), params.formatMessage(g, suffix), { area: params.areaName }),
     );
   }
 }

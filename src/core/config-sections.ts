@@ -42,23 +42,15 @@ export function readTomlScalar(
   return val;
 }
 
-export function asStringArray(
-  val: TomlValue | undefined,
-  path: string,
-  fallback: readonly string[],
-): readonly string[] {
+export function asStringArray(val: TomlValue | undefined, path: string, fallback: readonly string[]): readonly string[] {
   if (val === undefined) return fallback;
-  if (!Array.isArray(val) || val.some((x) => typeof x !== 'string')) {
+  if (!Array.isArray(val) || val.some(x => typeof x !== 'string')) {
     throw new CanonConfigError(`Expected "${path}" to be an array of strings.`);
   }
   return val as readonly string[];
 }
 
-export function assertKnownKeys(
-  table: TomlTable,
-  allowed: ReadonlySet<string>,
-  sectionName: string,
-): void {
+export function assertKnownKeys(table: TomlTable, allowed: ReadonlySet<string>, sectionName: string): void {
   for (const key of Object.keys(table)) {
     if (!allowed.has(key)) {
       throw new CanonConfigError(`Unknown canon.toml key "${sectionName ? `${sectionName}.` : ''}${key}".`);
@@ -84,13 +76,11 @@ export function parseRuleArray<T>(
   });
 }
 
-export function validateBarrelFilename(raw: TomlValue | undefined): string | undefined {
-  const barrel = readTomlScalar(raw, 'boundaries.barrel', 'opt_string');
+export function validateBarrelFilename(raw: TomlValue | undefined, path = 'boundaries.barrel'): string | undefined {
+  const barrel = readTomlScalar(raw, path, 'opt_string');
   if (barrel === undefined) return undefined;
   if (barrel.length === 0 || barrel.includes('/') || barrel.includes('\\') || barrel === '.' || barrel === '..') {
-    throw new CanonConfigError(
-      `Invalid "boundaries.barrel = ${JSON.stringify(barrel)}": expected a basename like "index.ts" or "__init__.py".`,
-    );
+    throw new CanonConfigError(`Invalid "${path} = ${JSON.stringify(barrel)}": expected a basename like "index.ts" or "__init__.py".`);
   }
   return barrel;
 }

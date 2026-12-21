@@ -2,13 +2,7 @@ import type { Diagnostic } from '../diagnostics.ts';
 import { addDiag, fileForSpan, type AreaEnv, type ProgramEnv } from '../env.ts';
 import { defaultPlaceholderValue } from '../eval/enumerate.ts';
 import { evalIrExpr } from '../eval/ir-exec.ts';
-import {
-  formatCanonValue,
-  isExternalCallAbort,
-  isUnresolvedHoleAbort,
-  type CanonValue,
-  type StateReaderHooks,
-} from '../eval/values.ts';
+import { formatCanonValue, isExternalCallAbort, isUnresolvedHoleAbort, type CanonValue, type StateReaderHooks } from '../eval/values.ts';
 import { getOrLowerArea } from '../ir/lower.ts';
 import type { IrArea, IrExample } from '../ir/types.ts';
 import { formatSemType, unwrapType } from '../types.ts';
@@ -53,27 +47,21 @@ export interface ExampleSeedInfo {
 }
 
 function warnSkippedExample(diags: Diagnostic[], area: AreaEnv, ex: IrExample): void {
-  addDiag(diags, 'W411', fileForSpan(area, ex.span), ex.span, `Example "${ex.name}" skipped because it references external "binds fn" calls.`, {
+  addDiag(
+    diags,
+    'W411',
+    fileForSpan(area, ex.span),
+    ex.span,
+    `Example "${ex.name}" skipped because it references external "binds fn" calls.`,
+    { severity: 'warning', area: area.areaName },
+  );
+}
+
+function warnDraftHoleExample(diags: Diagnostic[], area: AreaEnv, ex: IrExample, span: IrExample['span'], detail: string): void {
+  addDiag(diags, 'W414', fileForSpan(area, span), span, `Example "${ex.name}" stopped at open question hole in --draft mode: ${detail}`, {
     severity: 'warning',
     area: area.areaName,
   });
-}
-
-function warnDraftHoleExample(
-  diags: Diagnostic[],
-  area: AreaEnv,
-  ex: IrExample,
-  span: IrExample['span'],
-  detail: string,
-): void {
-  addDiag(
-    diags,
-    'W414',
-    fileForSpan(area, span),
-    span,
-    `Example "${ex.name}" stopped at open question hole in --draft mode: ${detail}`,
-    { severity: 'warning', area: area.areaName },
-  );
 }
 
 /** Executes and verifies a single Core IR `IrExample` block, emitting `W411`/`E401`/`E402`/`E407`. */
@@ -117,7 +105,14 @@ export function verifySingleExample(
     }
     if (options?.draft === true && isUnresolvedHoleAbort(err)) {
       warnDraftHoleExample(diags, area, ex, span, err.message);
-      return { ok: false, skippedW411: false, hasCustomSetup, executedActions: actions, reachableStates: !hasCustomSetup ? rStates : [], validStates: vStates };
+      return {
+        ok: false,
+        skippedW411: false,
+        hasCustomSetup,
+        executedActions: actions,
+        reachableStates: !hasCustomSetup ? rStates : [],
+        validStates: vStates,
+      };
     }
     addDiag(diags, 'E401', exFile, span, fallbackMsg, { area: area.areaName });
     return { ok: false, skippedW411: false, hasCustomSetup, executedActions: [], reachableStates: [], validStates: [] };
@@ -140,9 +135,16 @@ export function verifySingleExample(
           const customFields = new Map(state.atomFields.get(u.name)?.get(idx) ?? []);
           for (const fInit of g.fields) {
             try {
-              customFields.set(fInit.name, evalIrExpr(fInit.value, env, irArea, area, program, undefined, 0, hooks, u.fields.get(fInit.name)));
+              customFields.set(
+                fInit.name,
+                evalIrExpr(fInit.value, env, irArea, area, program, undefined, 0, hooks, u.fields.get(fInit.name)),
+              );
             } catch (err) {
-              return handleAbort(err, fInit.span, `Given atom field "${fInit.name}" error: ${err instanceof Error ? err.message : String(err)}`);
+              return handleAbort(
+                err,
+                fInit.span,
+                `Given atom field "${fInit.name}" error: ${err instanceof Error ? err.message : String(err)}`,
+              );
             }
           }
           state.atomFields.get(u.name)?.set(idx, customFields);
@@ -158,7 +160,7 @@ export function verifySingleExample(
         }
         const id = pool.nextId++;
         const fields = new Map<string, CanonValue>();
-        const initMap = new Map((g.fields ?? []).map((f) => [f.name, f] as const));
+        const initMap = new Map((g.fields ?? []).map(f => [f.name, f] as const));
         for (const [fName, fInfo] of u.fields) {
           const fInit = initMap.get(fName);
           let fv: CanonValue | null;
@@ -166,13 +168,19 @@ export function verifySingleExample(
             try {
               fv = evalIrExpr(fInit.value, env, irArea, area, program, undefined, 0, hooks, fInfo.type);
             } catch (err) {
-              return handleAbort(err, fInit.span, `Given entity field "${fName}" error: ${err instanceof Error ? err.message : String(err)}`);
+              return handleAbort(
+                err,
+                fInit.span,
+                `Given entity field "${fName}" error: ${err instanceof Error ? err.message : String(err)}`,
+              );
             }
           } else {
             fv = defaultPlaceholderValue(fInfo.type, area, program, targetState!);
           }
           if (fv === null) {
-            addDiag(diags, 'E407', exFile, g.span, `Cannot initialize field "${fName}" of entity "${u.name}" in given "${g.name}".`, { area: area.areaName });
+            addDiag(diags, 'E407', exFile, g.span, `Cannot initialize field "${fName}" of entity "${u.name}" in given "${g.name}".`, {
+              area: area.areaName,
+            });
             return { ok: false, skippedW411: false, hasCustomSetup, executedActions: [], reachableStates: [] };
           }
           fields.set(fName, fv);
@@ -182,12 +190,16 @@ export function verifySingleExample(
       } else if (u.kind === 'record' && g.fields !== undefined) {
         const fields: { name: string; value: CanonValue }[] = [];
         for (const [fName, fType] of u.fields) {
-          const fInit = g.fields.find((fi) => fi.name === fName);
+          const fInit = g.fields.find(fi => fi.name === fName);
           if (fInit !== undefined) {
             try {
               fields.push({ name: fName, value: evalIrExpr(fInit.value, env, irArea, area, program, undefined, 0, hooks, fType) });
             } catch (err) {
-              return handleAbort(err, fInit.span, `Given record field "${fName}" error: ${err instanceof Error ? err.message : String(err)}`);
+              return handleAbort(
+                err,
+                fInit.span,
+                `Given record field "${fName}" error: ${err instanceof Error ? err.message : String(err)}`,
+              );
             }
           }
         }
@@ -195,7 +207,9 @@ export function verifySingleExample(
       } else {
         const v = defaultPlaceholderValue(g.type, area, program, state);
         if (v === null) {
-          addDiag(diags, 'E402', exFile, g.span, `Cannot synthesize value for given "${g.name}" (${formatSemType(g.type)}).`, { area: area.areaName });
+          addDiag(diags, 'E402', exFile, g.span, `Cannot synthesize value for given "${g.name}" (${formatSemType(g.type)}).`, {
+            area: area.areaName,
+          });
           return { ok: false, skippedW411: false, hasCustomSetup, executedActions: [], reachableStates: [] };
         }
         env.set(g.name, v);
@@ -214,7 +228,10 @@ export function verifySingleExample(
       } catch (err) {
         return handleAbort(err, g.span, `Given create evaluation error: ${err instanceof Error ? err.message : String(err)}`);
       }
-      if ('error' in res) { addDiag(diags, 'E407', exFile, g.span, res.error, { area: area.areaName }); return { ok: false, skippedW411: false, hasCustomSetup, executedActions: [], reachableStates: [] }; }
+      if ('error' in res) {
+        addDiag(diags, 'E407', exFile, g.span, res.error, { area: area.areaName });
+        return { ok: false, skippedW411: false, hasCustomSetup, executedActions: [], reachableStates: [] };
+      }
       pool.live.set(res.instance.id, res.instance.fields);
       pool.nextId = res.instance.id + 1;
       env.set(g.name, { kind: 'handle', entityKind: res.instance.entityKind, id: res.instance.id });
@@ -228,17 +245,30 @@ export function verifySingleExample(
   }
 
   const failOut = (): SingleExampleTraceResult => ({
-    ok: false, skippedW411: false, hasCustomSetup, executedActions: [], reachableStates: [], validStates: [],
+    ok: false,
+    skippedW411: false,
+    hasCustomSetup,
+    executedActions: [],
+    reachableStates: [],
+    validStates: [],
   });
   const initialValid = validatePostState(state, area, program);
-  if (!initialValid.ok) { addDiag(diags, 'E407', exFile, ex.span, initialValid.message, { area: area.areaName }); return failOut(); }
+  if (!initialValid.ok) {
+    addDiag(diags, 'E407', exFile, ex.span, initialValid.message, { area: area.areaName });
+    return failOut();
+  }
 
   const impValid = validateImportedRuntimeStates(state, area, program, validatePostState);
-  if (!impValid.ok) { addDiag(diags, impValid.code, exFile, ex.span, impValid.message, { area: area.areaName }); return failOut(); }
+  if (!impValid.ok) {
+    addDiag(diags, impValid.code, exFile, ex.span, impValid.message, { area: area.areaName });
+    return failOut();
+  }
 
   const assumeRes = evaluateRuntimeAssumes(state, irArea, area, program);
   if (!assumeRes.ok) {
-    addDiag(diags, 'E401', exFile, ex.span, `Example "${ex.name}" violates assume "${assumeRes.assumeName}": ${assumeRes.message}`, { area: area.areaName });
+    addDiag(diags, 'E401', exFile, ex.span, `Example "${ex.name}" violates assume "${assumeRes.assumeName}": ${assumeRes.message}`, {
+      area: area.areaName,
+    });
     return failOut();
   }
 
@@ -260,36 +290,67 @@ export function verifySingleExample(
         const val = evalIrExpr(stmt.value, env, irArea, area, program, undefined, 0, hooks, stmt.declaredType);
         if (stmt.declaredType !== undefined) {
           const validLet = checkValueMatchesType(val, stmt.declaredType, area, program, hooks, curState);
-          if (!validLet.ok) { addDiag(diags, 'E407', exFile, stmt.span, `let ${stmt.name}: ${validLet.message}`, { area: area.areaName }); return failOut(); }
+          if (!validLet.ok) {
+            addDiag(diags, 'E407', exFile, stmt.span, `let ${stmt.name}: ${validLet.message}`, { area: area.areaName });
+            return failOut();
+          }
         }
         env.set(stmt.name, val);
       } catch (err) {
-        return handleAbort(err, stmt.span, `Error evaluating example let "${stmt.name}": ${err instanceof Error ? err.message : String(err)}`, executedActions, reachableStates, validStates);
+        return handleAbort(
+          err,
+          stmt.span,
+          `Error evaluating example let "${stmt.name}": ${err instanceof Error ? err.message : String(err)}`,
+          executedActions,
+          reachableStates,
+          validStates,
+        );
       }
     } else if (stmt.kind === 'step') {
       const targetArea = stmt.actionArea !== undefined ? (program.areas.get(stmt.actionArea) ?? area) : area;
-      const callEntry = targetArea.callables.get(stmt.actionName) ?? area.callables.get(stmt.actionName) ?? area.importedCallables.get(stmt.actionName);
+      const callEntry =
+        targetArea.callables.get(stmt.actionName) ?? area.callables.get(stmt.actionName) ?? area.importedCallables.get(stmt.actionName);
       if (callEntry === undefined || (callEntry.kind !== 'action' && callEntry.kind !== 'query')) return failOut();
       let argVals: CanonValue[];
       try {
         argVals = stmt.args.map((a, i) => evalIrExpr(a, env, irArea, area, program, undefined, 0, hooks, callEntry.params[i]?.type));
       } catch (err) {
-        return handleAbort(err, stmt.span, `Cannot evaluate arguments for "${callEntry.name}": ${err instanceof Error ? err.message : String(err)}`, executedActions, reachableStates, validStates);
+        return handleAbort(
+          err,
+          stmt.span,
+          `Cannot evaluate arguments for "${callEntry.name}": ${err instanceof Error ? err.message : String(err)}`,
+          executedActions,
+          reachableStates,
+          validStates,
+        );
       }
-      const res = callEntry.kind === 'query'
-        ? stepRuntimeQuery(callEntry, argVals, curState, area, program, callExt)
-        : runRuntimeAction(callEntry, argVals, curState, area, program, undefined, callExt);
+      const res =
+        callEntry.kind === 'query'
+          ? stepRuntimeQuery(callEntry, argVals, curState, area, program, callExt)
+          : runRuntimeAction(callEntry, argVals, curState, area, program, undefined, callExt);
       if (res.status === 'error') {
-        if (res.code === 'external_fn') { warnSkippedExample(diags, area, ex); return { ok: false, skippedW411: true, hasCustomSetup, executedActions: [], reachableStates: [], validStates: [] }; }
+        if (res.code === 'external_fn') {
+          warnSkippedExample(diags, area, ex);
+          return { ok: false, skippedW411: true, hasCustomSetup, executedActions: [], reachableStates: [], validStates: [] };
+        }
         if (res.code === 'unresolved_hole' && options?.draft === true) {
           warnDraftHoleExample(diags, area, ex, stmt.span, res.message);
-          return { ok: false, skippedW411: false, hasCustomSetup, executedActions, reachableStates: !hasCustomSetup ? reachableStates : [], validStates };
+          return {
+            ok: false,
+            skippedW411: false,
+            hasCustomSetup,
+            executedActions,
+            reachableStates: !hasCustomSetup ? reachableStates : [],
+            validStates,
+          };
         }
         addDiag(diags, res.code === 'E407' ? 'E407' : 'E401', exFile, stmt.span, res.message, { area: area.areaName });
         return failOut();
       }
       if (res.status === 'disabled') {
-        addDiag(diags, 'E402', exFile, stmt.span, `Step "${callEntry.name}" is disabled in example "${ex.name}": ${res.detail}`, { area: area.areaName });
+        addDiag(diags, 'E402', exFile, stmt.span, `Step "${callEntry.name}" is disabled in example "${ex.name}": ${res.detail}`, {
+          area: area.areaName,
+        });
         return failOut();
       }
       if (callEntry.kind === 'action' && callEntry.area === area.areaName) {
@@ -303,20 +364,38 @@ export function verifySingleExample(
       const prevState = curState;
       const fallible = callEntry.errorType.kind !== 'never';
       const outcomeVal: CanonValue = fallible
-        ? (res.status === 'ok' ? { kind: 'result', ok: true, value: res.value } : { kind: 'result', ok: false, value: res.error })
-        : (res.status === 'ok' ? res.value : res.error);
+        ? res.status === 'ok'
+          ? { kind: 'result', ok: true, value: res.value }
+          : { kind: 'result', ok: false, value: res.error }
+        : res.status === 'ok'
+          ? res.value
+          : res.error;
       if (stmt.bind !== undefined) {
         if (stmt.bind.kind === 'plain') {
           env.set(stmt.bind.name, outcomeVal);
         } else if (stmt.bind.kind === 'ok') {
           if (res.status === 'refused') {
-            addDiag(diags, 'E402', exFile, stmt.span, `Expected step "${callEntry.name}" to succeed (ok), but it refused with ${formatCanonValue(res.error)}.`, { area: area.areaName });
+            addDiag(
+              diags,
+              'E402',
+              exFile,
+              stmt.span,
+              `Expected step "${callEntry.name}" to succeed (ok), but it refused with ${formatCanonValue(res.error)}.`,
+              { area: area.areaName },
+            );
             return failOut();
           }
           env.set(stmt.bind.name, res.value);
         } else {
           if (res.status === 'ok') {
-            addDiag(diags, 'E401', exFile, stmt.span, `Expected step "${callEntry.name}" to refuse (err), but it succeeded with ${formatCanonValue(res.value)}.`, { area: area.areaName });
+            addDiag(
+              diags,
+              'E401',
+              exFile,
+              stmt.span,
+              `Expected step "${callEntry.name}" to refuse (err), but it succeeded with ${formatCanonValue(res.value)}.`,
+              { area: area.areaName },
+            );
             return failOut();
           }
           env.set(stmt.bind.name, res.error);
@@ -325,8 +404,19 @@ export function verifySingleExample(
       curState = res.nextState;
       advanceExampleTemporalMemory(temporalMem, prevState, curState, irArea, area, program, callExt);
       const stepLawRes = checkStepExampleLaws(
-        prevState, curState, callEntry.name, argVals, outcomeVal, temporalMem.values, ex, irArea, area, program,
-        callEntry.kind, callEntry.area, callExt,
+        prevState,
+        curState,
+        callEntry.name,
+        argVals,
+        outcomeVal,
+        temporalMem.values,
+        ex,
+        irArea,
+        area,
+        program,
+        callEntry.kind,
+        callEntry.area,
+        callExt,
       );
       if (!stepLawRes.ok) {
         addDiag(diags, 'E401', exFile, stmt.span, stepLawRes.message, { area: area.areaName });
@@ -336,10 +426,19 @@ export function verifySingleExample(
       try {
         const res = evalIrExpr(stmt.expr, env, irArea, area, program, undefined, 0, hooks, { kind: 'bool' });
         if (res.kind !== 'bool' || !res.value) {
-          addDiag(diags, 'E401', exFile, stmt.span, `Example "${ex.name}" assertion failed: expected true, got ${formatCanonValue(res)}.`, { area: area.areaName });
+          addDiag(diags, 'E401', exFile, stmt.span, `Example "${ex.name}" assertion failed: expected true, got ${formatCanonValue(res)}.`, {
+            area: area.areaName,
+          });
         }
       } catch (err) {
-        return handleAbort(err, stmt.span, `Example "${ex.name}" assertion error: ${err instanceof Error ? err.message : String(err)}`, executedActions, reachableStates, validStates);
+        return handleAbort(
+          err,
+          stmt.span,
+          `Example "${ex.name}" assertion error: ${err instanceof Error ? err.message : String(err)}`,
+          executedActions,
+          reachableStates,
+          validStates,
+        );
       }
     }
   }

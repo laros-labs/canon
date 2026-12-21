@@ -4,11 +4,7 @@ import { formatSemType, isSubtype, unwrapType, type SemType } from '../types.ts'
 import { instantiateGenericType } from '../resolver/generics.ts';
 import { diag, qnameText, resolveNamedTypeRefForExpr, type CheckContext } from './context.ts';
 
-export type SubPatternChecker = (
-  pat: Pattern,
-  rawScrutineeType: SemType,
-  ctx: CheckContext,
-) => Map<string, SemType>;
+export type SubPatternChecker = (pat: Pattern, rawScrutineeType: SemType, ctx: CheckContext) => Map<string, SemType>;
 
 export function checkSetPattern(
   pat: Extract<SinglePattern, { kind: 'set' }>,
@@ -23,19 +19,9 @@ export function checkSetPattern(
   }
   const elemT = scrutineeType.kind === 'set' ? scrutineeType.elem : { kind: 'error' as const };
   for (const item of pat.items) {
-    const c = resolveConstructor(
-      ctx.area,
-      ctx.program,
-      { segments: [item], span: item.span },
-      elemT,
-    );
+    const c = resolveConstructor(ctx.area, ctx.program, { segments: [item], span: item.span }, elemT);
     if (c.entry === undefined) {
-      diag(
-        ctx,
-        c.code ?? (c.ambiguous ? 'E204' : 'E201'),
-        item.span,
-        c.error ?? `Unknown set pattern member "${item.name}".`,
-      );
+      diag(ctx, c.code ?? (c.ambiguous ? 'E204' : 'E201'), item.span, c.error ?? `Unknown set pattern member "${item.name}".`);
     } else if (elemT.kind !== 'error' && !isSubtype(ctorType(c.entry), elemT)) {
       diag(
         ctx,
@@ -61,15 +47,10 @@ export function checkTuplePattern(
     return out;
   }
   if (scrutineeType.kind === 'tuple' && pat.elements.length !== scrutineeType.elems.length) {
-    diag(
-      ctx,
-      'E205',
-      pat.span,
-      `Tuple pattern has ${pat.elements.length} element(s), expected ${scrutineeType.elems.length}.`,
-    );
+    diag(ctx, 'E205', pat.span, `Tuple pattern has ${pat.elements.length} element(s), expected ${scrutineeType.elems.length}.`);
   }
   for (let i = 0; i < pat.elements.length; i++) {
-    const elT = scrutineeType.kind === 'tuple' ? scrutineeType.elems[i] ?? { kind: 'error' } : { kind: 'error' as const };
+    const elT = scrutineeType.kind === 'tuple' ? (scrutineeType.elems[i] ?? { kind: 'error' }) : { kind: 'error' as const };
     const subMap = checkSub(pat.elements[i]!, elT, ctx);
     for (const [k, v] of subMap) {
       if (out.has(k)) {

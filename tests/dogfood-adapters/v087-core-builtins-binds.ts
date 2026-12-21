@@ -1,12 +1,5 @@
 import { codecForType, resolveAreaAppCodec } from '../../src/core/app-codec.ts';
-import {
-  DEFAULT_CANON_CONFIG,
-  analyzeCanonSpecHygiene,
-  checkProgram,
-  clauseMatchesTarget,
-  format,
-  parse,
-} from '../../src/core/index.ts';
+import { DEFAULT_CANON_CONFIG, analyzeCanonSpecHygiene, checkProgram, clauseMatchesTarget, format, parse } from '../../src/core/index.ts';
 
 function memoTuple<A extends readonly unknown[], R>(fn: (...args: A) => R): (...args: A) => R {
   const cache = new Map<string, R>();
@@ -24,16 +17,10 @@ export const liveClauseMatchesTarget = memoTuple((clauseTarget: string, activeTa
   return clauseMatchesTarget(qualifier, activeTarget);
 });
 
-export const liveWireCodecInheritance = memoTuple((
-  typeOverride: string,
-  parentCodec: string,
-  areaDefault: string,
-): string => {
+export const liveWireCodecInheritance = memoTuple((typeOverride: string, parentCodec: string, areaDefault: string): string => {
   const areaFieldCase = areaDefault === 'area_default_a' ? 'camel' : 'snake';
   const overrideClause =
-    typeOverride === 'type_custom'
-      ? '  binds schema Item = "./s.ts"::ItemSchema with { field_case: "preserve", wire: "bytes" }\n'
-      : '';
+    typeOverride === 'type_custom' ? '  binds schema Item = "./s.ts"::ItemSchema with { field_case: "preserve", wire: "bytes" }\n' : '';
   const src = `canon 0.8\narea codec_inherit\n  codec with { field_case: "${areaFieldCase}" }\n${overrideClause}record Item { item_id: Int }\n`;
   const p = parse(src, 'specs/codec_inherit.canon');
   if (p.ast === null) throw new Error('codec_inherit parse failed');
@@ -89,7 +76,7 @@ ${steps.join('\n')}
     if (p.diagnostics.length > 0 || p.ast === null) return false;
     if (format(parse(format(p.ast), 'chain.canon').ast!) !== format(p.ast)) return false;
     const res = checkProgram([{ file: 'chain.canon', ast: p.ast }]);
-    return !res.diagnostics.some((d) => d.severity === 'error');
+    return !res.diagnostics.some(d => d.severity === 'error');
   };
   if (probe(`sink(n0) == some(${hopCount})`)) return 'terminates_at_end';
   if (probe('sink(n0) == none')) return 'aborts_on_cycle';
@@ -126,10 +113,10 @@ example "probe" because "Probes join_over output." {
 `;
     const p = parse(src, 'diamond.canon');
     if (p.diagnostics.length > 0 || p.ast === null) {
-      throw new Error(`Lattice probe parse failed: ${p.diagnostics.map((d) => d.message).join('; ')}`);
+      throw new Error(`Lattice probe parse failed: ${p.diagnostics.map(d => d.message).join('; ')}`);
     }
     const res = checkProgram([{ file: 'diamond.canon', ast: p.ast }]);
-    if (!res.diagnostics.some((d) => d.severity === 'error')) return label;
+    if (!res.diagnostics.some(d => d.severity === 'error')) return label;
   }
   throw new Error(`No lattice level matched join_over for "${setShape}"`);
 });
@@ -146,18 +133,11 @@ export const liveSpecHygiene = memoTuple((linesOverLimit: boolean, hasCloneRules
   const { program } = checkProgram([{ file: 'specs/spec_hyg.canon', ast: p.ast }]);
   const diags = analyzeCanonSpecHygiene(
     program,
-    {
-      ...DEFAULT_CANON_CONFIG,
-      hygiene: {
-        ...DEFAULT_CANON_CONFIG.hygiene,
-        max_spec_lines: 16,
-        min_canon_clone_nodes: 10,
-      },
-    },
+    { ...DEFAULT_CANON_CONFIG, hygiene: { ...DEFAULT_CANON_CONFIG.hygiene, max_spec_lines: 16, min_canon_clone_nodes: 10 } },
     new Map([['specs/spec_hyg.canon', content]]),
   );
-  const has514 = diags.some((d) => d.code === 'W514');
-  const has515 = diags.some((d) => d.code === 'W515');
+  const has514 = diags.some(d => d.code === 'W514');
+  const has515 = diags.some(d => d.code === 'W515');
   if (has514 && has515) return 'both_spec_w514_w515';
   if (has514) return 'only_spec_w514';
   if (has515) return 'only_spec_w515';

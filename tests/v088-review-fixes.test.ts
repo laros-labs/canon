@@ -90,11 +90,7 @@ describe('Canon 0.8.8 Opus review fixes', () => {
     expect(hookAbortUnlocked.status).toBe(0);
 
     for (const cmd of ['cat <src/core/x.ts', 'cat --file=src/core/x.ts', 'git show HEAD:src/core/x.ts', 'rg foo']) {
-      const res = cli(
-        ws,
-        ['hook', 'pre-tool', '--format', 'claude'],
-        JSON.stringify({ tool_name: 'Bash', tool_input: { command: cmd } }),
-      );
+      const res = cli(ws, ['hook', 'pre-tool', '--format', 'claude'], JSON.stringify({ tool_name: 'Bash', tool_input: { command: cmd } }));
       expect(res.status).toBe(2);
     }
     for (const okCmd of ['rg foo specs/', 'cat specs/core.canon | grep rule']) {
@@ -115,14 +111,15 @@ describe('Canon 0.8.8 Opus review fixes', () => {
     const ws = makeWs('jobs-e201', {
       'canon.toml': '[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "typescript"\n',
       'specs/a.canon': 'canon 0.8\narea a\nuse missing_area::ghost\nrule r(x: Int) -> Int because "r." = x\n',
-      'specs/b.canon': 'canon 0.8\narea b\nstate { n: Int = 0 }\naction inc() -> Int because "Inc." { state.n := state.n + 1\n return next(state.n) }\n',
+      'specs/b.canon':
+        'canon 0.8\narea b\nstate { n: Int = 0 }\naction inc() -> Int because "Inc." { state.n := state.n + 1\n return next(state.n) }\n',
     });
     const j1 = cli(ws, ['check', '--json', '--jobs', '1', '--no-cache']);
     const j2 = cli(ws, ['check', '--json', '--jobs', '2', '--no-cache']);
     expect(j1.status).toBe(1);
     expect(j2.status).toBe(1);
-    const d1 = (JSON.parse(j1.stdout) as { code: string }[]).filter((d) => d.code === 'E201');
-    const d2 = (JSON.parse(j2.stdout) as { code: string }[]).filter((d) => d.code === 'E201');
+    const d1 = (JSON.parse(j1.stdout) as { code: string }[]).filter(d => d.code === 'E201');
+    const d2 = (JSON.parse(j2.stdout) as { code: string }[]).filter(d => d.code === 'E201');
     expect(d1.length).toBe(1);
     expect(d2.length).toBe(1);
   });
@@ -132,16 +129,34 @@ describe('Canon 0.8.8 Opus review fixes', () => {
     const mkProg = (codecClause: string) => {
       const s = `canon 0.8\narea item\n  ${codecClause}\nrecord Payload { user_id: Int }\n`;
       const p = parse(s, 'specs/item.canon');
-      expect(p.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+      expect(p.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
       return checkProgram([{ file: 'specs/item.canon', ast: p.ast! }]).program;
     };
     const ws1 = makeWs('cache-ts', { 'tsconfig.json': '{"compilerOptions":{"strict":true}}' });
-    const kPreserve = computeTargetBoundariesCacheKey('typescript', baseCfg, ws1, [], mkProg('binds schema Payload = "../src/p.ts"::Payload'));
-    const kCamel = computeTargetBoundariesCacheKey('typescript', baseCfg, ws1, [], mkProg('binds schema Payload = "../src/p.ts"::Payload with { field_case: "camel" }'));
+    const kPreserve = computeTargetBoundariesCacheKey(
+      'typescript',
+      baseCfg,
+      ws1,
+      [],
+      mkProg('binds schema Payload = "../src/p.ts"::Payload'),
+    );
+    const kCamel = computeTargetBoundariesCacheKey(
+      'typescript',
+      baseCfg,
+      ws1,
+      [],
+      mkProg('binds schema Payload = "../src/p.ts"::Payload with { field_case: "camel" }'),
+    );
     expect(kPreserve).not.toBe(kCamel);
 
     writeFileSync(join(ws1, 'tsconfig.json'), '{"compilerOptions":{"strict":false,"paths":{"@x/*":["src/*"]}}}', 'utf8');
-    const kTsEdited = computeTargetBoundariesCacheKey('typescript', baseCfg, ws1, [], mkProg('binds schema Payload = "../src/p.ts"::Payload'));
+    const kTsEdited = computeTargetBoundariesCacheKey(
+      'typescript',
+      baseCfg,
+      ws1,
+      [],
+      mkProg('binds schema Payload = "../src/p.ts"::Payload'),
+    );
     expect(kTsEdited).not.toBe(kPreserve);
 
     const prog = mkProg('owns code "src/"');
@@ -195,19 +210,22 @@ example "some and none execution" because "Both p != none and p == none branches
 }
 `;
     const p = parse(spec, 'specs/tree.canon');
-    expect(p.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(p.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
     const chk = checkProgram([{ file: 'specs/tree.canon', ast: p.ast! }]);
-    expect(chk.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(chk.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
     const exDiags: Diagnostic[] = [];
     verifyExamples(chk.program.areaOrder[0]!, chk.program, exDiags);
-    expect(exDiags.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(exDiags.filter(d => d.severity === 'error')).toEqual([]);
 
     const tsCode = generateOracleCode(chk.program.areaOrder[0]!, chk.program);
     const modDir = makeWs('tree-oracle', { 'tree.ts': tsCode });
     if (existsSync(join(ROOT, 'node_modules'))) symlinkSync(join(ROOT, 'node_modules'), join(modDir, 'node_modules'), 'dir');
     const mod = (await import(join(modDir, 'tree.ts'))) as {
       createInitialState: () => unknown;
-      stepAction: (s: unknown, call: { action: string; args: Record<string, unknown> }) => {
+      stepAction: (
+        s: unknown,
+        call: { action: string; args: Record<string, unknown> },
+      ) => {
         nextState: { entities: Record<string, Map<string, { parent_ref: string | null; fallback_lbl: string; matched_lbl: string }>> };
         outcome: { result: string | null };
       };
@@ -245,7 +263,7 @@ example "some and none execution" because "Both p != none and p == none branches
     const leafOracle = (await import(join(topDir, 'leaf.ts'))) as OracleModuleLike;
     const fakeDefaultOracle: OracleModuleLike = {
       ...leafOracle,
-      createInitialState: (bounds) => {
+      createInitialState: bounds => {
         const st = leafOracle.createInitialState(bounds);
         (st.entities['Box'] as Map<string, unknown>).set('Box#1', { v: 9n });
         return st;
@@ -264,7 +282,10 @@ example "some and none execution" because "Both p != none and p == none branches
       adapter: {
         name: 'spy',
         init: async () => null,
-        hydrate: async (s0) => { capturedHydrateS0 = s0; return null; },
+        hydrate: async s0 => {
+          capturedHydrateS0 = s0;
+          return null;
+        },
         step: async () => ({ action: 'make_box', result: 'Box#1' }),
       },
     });
@@ -272,7 +293,9 @@ example "some and none execution" because "Both p != none and p == none branches
 
     const throwingOracle: OracleModuleLike = {
       ...leafOracle,
-      createInitialState: () => { throw new Error('boom'); },
+      createInitialState: () => {
+        throw new Error('boom');
+      },
     };
     const trThrow = buildFailureCanonicalTrace({ areaName: 'leaf', world: emptyWorld, oracle: throwingOracle, steps: [] });
     expect(trThrow.initialState).toBeDefined();
@@ -287,7 +310,10 @@ example "some and none execution" because "Both p != none and p == none branches
       adapter: {
         name: 'diamond-spy',
         init: async () => null,
-        hydrate: async (s0) => { hydratedTop = s0 as unknown as typeof hydratedTop; return null; },
+        hydrate: async s0 => {
+          hydratedTop = s0 as unknown as typeof hydratedTop;
+          return null;
+        },
         step: async () => ({ action: 'bump', result: 1 }),
       },
     });
@@ -337,10 +363,15 @@ def _step(d, call, handles):
 adapter = {"name": "mem", "init": _init, "step": _step}
 `,
     });
-    const cfg = parseCanonConfig('[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "python"\n[verification]\nfc_runs = 5\nfc_max_steps = 4\nfc_seed = 11\n');
+    const cfg = parseCanonConfig(
+      '[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "python"\n[verification]\nfc_runs = 5\nfc_max_steps = 4\nfc_seed = 11\n',
+    );
     const p1 = parse(primary, 'specs/py_frag.canon').ast!;
     const p2 = parse(frag, 'specs/py_frag_laws.canon').ast!;
-    const chk = checkProgram([{ file: 'specs/py_frag.canon', ast: p1 }, { file: 'specs/py_frag_laws.canon', ast: p2 }]);
+    const chk = checkProgram([
+      { file: 'specs/py_frag.canon', ast: p1 },
+      { file: 'specs/py_frag_laws.canon', ast: p2 },
+    ]);
     const pyCode = generatePythonOracleCode(chk.program.areaOrder[0]!, chk.program);
     mkdirSync(join(ws, '.gen'), { recursive: true });
     writeFileSync(join(ws, '.gen', 'py_frag.py'), pyCode, 'utf8');
@@ -352,22 +383,31 @@ adapter = {"name": "mem", "init": _init, "step": _step}
       outGenDir: join(ws, '.gen'),
       oracleFileName: 'py_frag.py',
       oracleCode: pyCode,
-      witnesses: [{
-        path: 'complex.witness.json',
-        trace: {
-          version: '0.8',
-          area: 'py_frag',
-          steps: [
-            { action: 'add_req', args: { req: { qty: { $int: '3' }, note: { tag: 'some', value: 'hi' } } }, expectedOutcome: { action: 'add_req', result: { $int: '3' } } },
-          ],
+      witnesses: [
+        {
+          path: 'complex.witness.json',
+          trace: {
+            version: '0.8',
+            area: 'py_frag',
+            steps: [
+              {
+                action: 'add_req',
+                args: { req: { qty: { $int: '3' }, note: { tag: 'some', value: 'hi' } } },
+                expectedOutcome: { action: 'add_req', result: { $int: '3' } },
+              },
+            ],
+          },
         },
-      }],
+      ],
       pythonBinOverride: PY_BIN,
     });
-    expect({ crashes: res.crashes, diags: res.diagnostics.filter((d) => d.severity === 'error') }).toEqual({ crashes: [], diags: [] });
+    expect({ crashes: res.crashes, diags: res.diagnostics.filter(d => d.severity === 'error') }).toEqual({ crashes: [], diags: [] });
 
     const p3 = parse(failFrag, 'specs/py_frag_laws.canon').ast!;
-    const chkFail = checkProgram([{ file: 'specs/py_frag.canon', ast: p1 }, { file: 'specs/py_frag_laws.canon', ast: p3 }]);
+    const chkFail = checkProgram([
+      { file: 'specs/py_frag.canon', ast: p1 },
+      { file: 'specs/py_frag_laws.canon', ast: p3 },
+    ]);
     const failPyCode = generatePythonOracleCode(chkFail.program.areaOrder[0]!, chkFail.program);
     mkdirSync(join(ws, '.gen2'), { recursive: true });
     writeFileSync(join(ws, '.gen2', 'py_frag.py'), failPyCode, 'utf8');
@@ -382,7 +422,7 @@ adapter = {"name": "mem", "init": _init, "step": _step}
       witnesses: [],
       pythonBinOverride: PY_BIN,
     });
-    const e506 = failRes.diagnostics.find((d) => d.code === 'E506');
+    const e506 = failRes.diagnostics.find(d => d.code === 'E506');
     expect(e506).toBeDefined();
     expect(e506?.file).toBe('specs/py_frag_laws.canon');
     expect(e506?.span.start.line).toBe(4);

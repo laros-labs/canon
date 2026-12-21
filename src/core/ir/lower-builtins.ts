@@ -42,10 +42,7 @@ export function lowerBuiltinCall<C>(
 ): { readonly args: readonly IrExpr[]; readonly type: SemType } {
   const sig = SIMPLE_BUILTINS[name];
   if (sig !== undefined) {
-    return {
-      args: rawArgs.map((a) => lowerExpr(a, ctx, sig[0] !== undefined ? { kind: sig[0] } : undefined)),
-      type: { kind: sig[1] },
-    };
+    return { args: rawArgs.map(a => lowerExpr(a, ctx, sig[0] !== undefined ? { kind: sig[0] } : undefined)), type: { kind: sig[1] } };
   }
   const hintU = expectedHint !== undefined ? unwrapType(expectedHint) : undefined;
   switch (name) {
@@ -56,9 +53,10 @@ export function lowerBuiltinCall<C>(
     case 'ok':
     case 'err': {
       const isOk = name === 'ok';
-      const a0 = rawArgs[0] !== undefined
-        ? lowerExpr(rawArgs[0], ctx, hintU?.kind === 'result' ? (isOk ? hintU.ok : hintU.err) : undefined)
-        : undefined;
+      const a0 =
+        rawArgs[0] !== undefined
+          ? lowerExpr(rawArgs[0], ctx, hintU?.kind === 'result' ? (isOk ? hintU.ok : hintU.err) : undefined)
+          : undefined;
       const t = a0?.type ?? { kind: 'never' as const };
       const other = hintU?.kind === 'result' ? (isOk ? hintU.err : hintU.ok) : { kind: 'never' as const };
       return { args: a0 !== undefined ? [a0] : [], type: { kind: 'result', ok: isOk ? t : other, err: isOk ? other : t } };
@@ -66,18 +64,22 @@ export function lowerBuiltinCall<C>(
     case 'bottom':
     case 'top':
     case 'instances': {
-      const args = rawArgs.map((a) => lowerExpr(a, ctx));
+      const args = rawArgs.map(a => lowerExpr(a, ctx));
       const t0 = args[0]?.type;
-      return { args, type: name === 'instances' ? { kind: 'set', elem: t0 ?? { kind: 'error' } } : (t0 ?? expectedHint ?? { kind: 'error' }) };
+      return {
+        args,
+        type: name === 'instances' ? { kind: 'set', elem: t0 ?? { kind: 'error' } } : (t0 ?? expectedHint ?? { kind: 'error' }),
+      };
     }
     case 'min':
     case 'max':
     case 'join':
     case 'meet':
     case 'concat': {
-      if (rawArgs.length === 0) return { args: [], type: name === 'concat' ? { kind: 'list', elem: { kind: 'never' } } : (expectedHint ?? { kind: 'error' }) };
+      if (rawArgs.length === 0)
+        return { args: [], type: name === 'concat' ? { kind: 'list', elem: { kind: 'never' } } : (expectedHint ?? { kind: 'error' }) };
       const a0 = lowerExpr(rawArgs[0]!, ctx, expectedHint);
-      return { args: [a0, ...rawArgs.slice(1).map((a) => lowerExpr(a, ctx, a0.type))], type: a0.type };
+      return { args: [a0, ...rawArgs.slice(1).map(a => lowerExpr(a, ctx, a0.type))], type: a0.type };
     }
     case 'min_of':
     case 'max_of':
@@ -95,14 +97,16 @@ export function lowerBuiltinCall<C>(
       const a0 = rawArgs[0] !== undefined ? lowerExpr(rawArgs[0], ctx, colHint) : undefined;
       const u = a0 !== undefined ? unwrapType(a0.type) : undefined;
       const elem = u?.kind === 'set' || u?.kind === 'list' ? u.elem : ({ kind: 'set', elem: { kind: 'never' } } satisfies SemType);
-      return { args: a0 !== undefined ? [a0] : [], type: unwrapType(elem).kind === 'set' ? elem : { kind: 'set', elem: { kind: 'never' } } };
+      return {
+        args: a0 !== undefined ? [a0] : [],
+        type: unwrapType(elem).kind === 'set' ? elem : { kind: 'set', elem: { kind: 'never' } },
+      };
     }
     case 'to_set':
     case 'to_list': {
       const isSet = name === 'to_set';
-      const argHint = hintU?.kind === (isSet ? 'set' : 'list')
-        ? ({ kind: isSet ? 'list' : 'set', elem: hintU.elem } satisfies SemType)
-        : undefined;
+      const argHint =
+        hintU?.kind === (isSet ? 'set' : 'list') ? ({ kind: isSet ? 'list' : 'set', elem: hintU.elem } satisfies SemType) : undefined;
       const a0 = rawArgs[0] !== undefined ? lowerExpr(rawArgs[0], ctx, argHint) : undefined;
       const u = a0 !== undefined ? unwrapType(a0.type) : undefined;
       const elem = u?.kind === 'list' || u?.kind === 'set' ? u.elem : { kind: 'never' as const };
@@ -153,10 +157,14 @@ export function lowerBuiltinCall<C>(
       if (rawArgs.length === 0) {
         return {
           args: [],
-          type: name === 'get' ? { kind: 'option', elem: { kind: 'error' } }
-            : name === 'keys' || name === 'values' ? { kind: 'set', elem: { kind: 'never' } }
-            : name === 'entries' ? { kind: 'list', elem: { kind: 'tuple', elems: [{ kind: 'never' }, { kind: 'never' }] } }
-            : { kind: 'map', key: { kind: 'never' }, value: { kind: 'never' } },
+          type:
+            name === 'get'
+              ? { kind: 'option', elem: { kind: 'error' } }
+              : name === 'keys' || name === 'values'
+                ? { kind: 'set', elem: { kind: 'never' } }
+                : name === 'entries'
+                  ? { kind: 'list', elem: { kind: 'tuple', elems: [{ kind: 'never' }, { kind: 'never' }] } }
+                  : { kind: 'map', key: { kind: 'never' }, value: { kind: 'never' } },
         };
       }
       const a0 = lowerExpr(rawArgs[0]!, ctx, name === 'put' || name === 'remove' ? expectedHint : undefined);
@@ -179,11 +187,21 @@ export function lowerBuiltinCall<C>(
             }
           : a0.type;
       const type: SemType =
-        name === 'get' ? { kind: 'option', elem: mt.kind === 'map' ? mt.value : { kind: 'error' } }
-          : name === 'keys' ? { kind: 'set', elem: mt.kind === 'map' ? mt.key : { kind: 'never' } }
-          : name === 'values' ? { kind: 'set', elem: mt.kind === 'map' ? mt.value : { kind: 'never' } }
-          : name === 'entries' ? { kind: 'list', elem: mt.kind === 'map' ? { kind: 'tuple', elems: [mt.key, mt.value] } : { kind: 'tuple', elems: [{ kind: 'never' }, { kind: 'never' }] } }
-          : effMapType;
+        name === 'get'
+          ? { kind: 'option', elem: mt.kind === 'map' ? mt.value : { kind: 'error' } }
+          : name === 'keys'
+            ? { kind: 'set', elem: mt.kind === 'map' ? mt.key : { kind: 'never' } }
+            : name === 'values'
+              ? { kind: 'set', elem: mt.kind === 'map' ? mt.value : { kind: 'never' } }
+              : name === 'entries'
+                ? {
+                    kind: 'list',
+                    elem:
+                      mt.kind === 'map'
+                        ? { kind: 'tuple', elems: [mt.key, mt.value] }
+                        : { kind: 'tuple', elems: [{ kind: 'never' }, { kind: 'never' }] },
+                  }
+                : effMapType;
       return { args, type };
     }
     case 'unwrap_or': {
@@ -193,7 +211,9 @@ export function lowerBuiltinCall<C>(
       const fbInitial = rawArgs[1] !== undefined ? lowerExpr(rawArgs[1], ctx, expectedHint) : undefined;
       const fbElemT = expectedHint ?? fbInitial?.type;
       const elemT =
-        ot.kind === 'option' && ot.elem.kind !== 'never' && ot.elem.kind !== 'error' &&
+        ot.kind === 'option' &&
+        ot.elem.kind !== 'never' &&
+        ot.elem.kind !== 'error' &&
         (fbElemT === undefined || optionDepth(ot.elem) >= optionDepth(fbElemT))
           ? ot.elem
           : fbElemT;
@@ -216,7 +236,7 @@ export function lowerBuiltinCall<C>(
       return { args: [a0, a1].filter((x): x is IrExpr => x !== undefined), type: a1?.type ?? { kind: 'error' } };
     }
     default:
-      return { args: rawArgs.map((a) => lowerExpr(a, ctx)), type: expectedHint ?? { kind: 'error' } };
+      return { args: rawArgs.map(a => lowerExpr(a, ctx)), type: expectedHint ?? { kind: 'error' } };
   }
 }
 

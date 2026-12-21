@@ -40,13 +40,17 @@ export function walkQueriesEffectsAndReads(
     ensureType(q.errorType);
     for (const req of q.requires) walkExpr(req, q.area);
     for (const pe of q.preEffects) {
-      if (pe.kind === 'let_expr') { ensureType(pe.type); walkExpr(pe.value, q.area); }
-      else if (pe.kind === 'choose') {
+      if (pe.kind === 'let_expr') {
+        ensureType(pe.type);
+        walkExpr(pe.value, q.area);
+      } else if (pe.kind === 'choose') {
         ensureType(pe.itemType);
-        if (pe.domain.kind === 'type') ensureType(pe.domain.domainType); else walkExpr(pe.domain.iter, q.area);
+        if (pe.domain.kind === 'type') ensureType(pe.domain.domainType);
+        else walkExpr(pe.domain.iter, q.area);
         if (pe.where !== undefined) walkExpr(pe.where, q.area);
       } else if (pe.kind === 'refuse') {
-        walkExpr(pe.condition, q.area); walkExpr(pe.errorExpr, q.area);
+        walkExpr(pe.condition, q.area);
+        walkExpr(pe.errorExpr, q.area);
       }
     }
     if (q.returnExpr !== undefined) walkExpr(q.returnExpr, q.area);
@@ -58,32 +62,48 @@ export function walkQueriesEffectsAndReads(
     for (const te of depArea.types.values()) {
       if (te.typeParams === undefined || te.typeParams.length === 0) ensureType(te.semType);
     }
-    for (const sf of depIr.stateFields) { ensureType(sf.type); walkExpr(sf.init, depArea.areaName); }
+    for (const sf of depIr.stateFields) {
+      ensureType(sf.type);
+      walkExpr(sf.init, depArea.areaName);
+    }
     for (const inv of depIr.invariants) walkExpr(inv.expr, depArea.areaName);
     for (const asEntry of getAreaAssumes(depIr, depArea, program)) walkExpr(asEntry.expr, depArea.areaName);
     for (const act of depIr.actions) {
       for (const p of act.params) ensureType(p.type);
-      ensureType(act.returnType); ensureType(act.errorType);
+      ensureType(act.returnType);
+      ensureType(act.errorType);
       for (const req of act.requires) walkExpr(req, depArea.areaName);
       for (const pe of act.preEffects) {
         if (pe.kind === 'create' || pe.kind === 'create_each') {
           ensureType(pe.entityType);
-          if (pe.kind === 'create_each') { ensureType(pe.itemType); walkExpr(pe.iter, depArea.areaName); }
-          else if (pe.when !== undefined) walkExpr(pe.when, depArea.areaName);
-          for (const f of pe.fields) { ensureType(f.fieldType); walkExpr(f.value, depArea.areaName); }
-        } else if (pe.kind === 'let_expr') { ensureType(pe.type); walkExpr(pe.value, depArea.areaName); }
-        else if (pe.kind === 'choose') {
+          if (pe.kind === 'create_each') {
+            ensureType(pe.itemType);
+            walkExpr(pe.iter, depArea.areaName);
+          } else if (pe.when !== undefined) walkExpr(pe.when, depArea.areaName);
+          for (const f of pe.fields) {
+            ensureType(f.fieldType);
+            walkExpr(f.value, depArea.areaName);
+          }
+        } else if (pe.kind === 'let_expr') {
+          ensureType(pe.type);
+          walkExpr(pe.value, depArea.areaName);
+        } else if (pe.kind === 'choose') {
           ensureType(pe.itemType);
-          if (pe.domain.kind === 'type') ensureType(pe.domain.domainType); else walkExpr(pe.domain.iter, depArea.areaName);
+          if (pe.domain.kind === 'type') ensureType(pe.domain.domainType);
+          else walkExpr(pe.domain.iter, depArea.areaName);
           if (pe.where !== undefined) walkExpr(pe.where, depArea.areaName);
-        } else { walkExpr(pe.condition, depArea.areaName); walkExpr(pe.errorExpr, depArea.areaName); }
+        } else {
+          walkExpr(pe.condition, depArea.areaName);
+          walkExpr(pe.errorExpr, depArea.areaName);
+        }
       }
       for (const eff of act.effects) walkEffect(eff, depArea.areaName);
       if (act.returnExpr !== undefined) walkExpr(act.returnExpr, depArea.areaName);
     }
     for (const q of depIr.queries) {
       for (const p of q.params) ensureType(p.type);
-      ensureType(q.returnType); ensureType(q.errorType);
+      ensureType(q.returnType);
+      ensureType(q.errorType);
     }
     for (const r of depIr.rules) {
       if (depArea.areaName === area.areaName) enqueueRule(r.area, r.name);
@@ -98,16 +118,35 @@ export function createIrWalker(deps: WalkerDeps): IrWalker {
   const walkPat = (pat: IrPat): void => {
     ensureType(pat.type);
     switch (pat.kind) {
-      case 'in_subset': ensureType(pat.subset); return;
-      case 'binder': if (pat.subset !== undefined) ensureType(pat.subset); return;
-      case 'some': case 'ok': case 'err': case 'paren': walkPat(pat.inner); return;
-      case 'set': ensureType(pat.elemType); return;
+      case 'in_subset':
+        ensureType(pat.subset);
+        return;
+      case 'binder':
+        if (pat.subset !== undefined) ensureType(pat.subset);
+        return;
+      case 'some':
+      case 'ok':
+      case 'err':
+      case 'paren':
+        walkPat(pat.inner);
+        return;
+      case 'set':
+        ensureType(pat.elemType);
+        return;
       case 'record':
         for (const ft of pat.fields.values()) ensureType(ft);
-        for (const fp of pat.fieldPats) { ensureType(fp.fieldType); walkPat(fp.pattern); }
+        for (const fp of pat.fieldPats) {
+          ensureType(fp.fieldType);
+          walkPat(fp.pattern);
+        }
         return;
-      case 'variant': for (const at of pat.argTypes) ensureType(at); for (const a of pat.args) walkPat(a); return;
-      case 'any_of': for (const item of pat.items) walkPat(item); return;
+      case 'variant':
+        for (const at of pat.argTypes) ensureType(at);
+        for (const a of pat.args) walkPat(a);
+        return;
+      case 'any_of':
+        for (const item of pat.items) walkPat(item);
+        return;
     }
   };
 
@@ -161,17 +200,20 @@ export function createIrWalker(deps: WalkerDeps): IrWalker {
   };
 
   const walkExpr = (expr: IrExpr, defaultArea: string): void => {
-    visitIrExpr(expr, (node) => visitExprNode(node, defaultArea));
+    visitIrExpr(expr, node => visitExprNode(node, defaultArea));
   };
 
   const walkOutcome = (o: IrOutcome, defaultArea: string): void => {
-    visitIrOutcome(o, (node) => visitExprNode(node, defaultArea));
+    visitIrOutcome(o, node => visitExprNode(node, defaultArea));
   };
 
   const walkRule = (irRule: IrRule): void => {
     for (const p of irRule.params) ensureType(p.type);
     ensureType(irRule.returnType);
-    if (irRule.body.kind === 'expr') { walkExpr(irRule.body.expr, irRule.area); return; }
+    if (irRule.body.kind === 'expr') {
+      walkExpr(irRule.body.expr, irRule.area);
+      return;
+    }
     for (const sk of irRule.body.skips) walkExpr(sk.condition, irRule.area);
     for (const br of irRule.body.branches) {
       if (br.patterns !== undefined) for (const p of br.patterns) walkPat(p);
@@ -182,9 +224,14 @@ export function createIrWalker(deps: WalkerDeps): IrWalker {
   };
 
   const walkEffect = (eff: IrEffect, defaultArea: string): void => {
-    if (eff.kind === 'assign_state' || eff.kind === 'assign_entity') { ensureType(eff.fieldType); walkExpr(eff.value, defaultArea); }
-    else if (eff.kind === 'block') {
-      for (const b of eff.bindings) { ensureType(b.type); walkExpr(b.value, defaultArea); }
+    if (eff.kind === 'assign_state' || eff.kind === 'assign_entity') {
+      ensureType(eff.fieldType);
+      walkExpr(eff.value, defaultArea);
+    } else if (eff.kind === 'block') {
+      for (const b of eff.bindings) {
+        ensureType(b.type);
+        walkExpr(b.value, defaultArea);
+      }
       for (const e of eff.effects) walkEffect(e, defaultArea);
     } else if (eff.kind === 'if') {
       walkExpr(eff.condition, defaultArea);
@@ -199,26 +246,38 @@ export function createIrWalker(deps: WalkerDeps): IrWalker {
 
   const walkQuery = (iq: IrQuery): void => {
     for (const p of iq.params) ensureType(p.type);
-    ensureType(iq.returnType); ensureType(iq.errorType);
+    ensureType(iq.returnType);
+    ensureType(iq.errorType);
     for (const req of iq.requires) walkExpr(req, iq.area);
     for (const pe of iq.preEffects) {
-      if (pe.kind === 'let_expr') { ensureType(pe.type); walkExpr(pe.value, iq.area); }
-      else if (pe.kind === 'choose') {
+      if (pe.kind === 'let_expr') {
+        ensureType(pe.type);
+        walkExpr(pe.value, iq.area);
+      } else if (pe.kind === 'choose') {
         ensureType(pe.itemType);
-        if (pe.domain.kind === 'type') ensureType(pe.domain.domainType); else walkExpr(pe.domain.iter, iq.area);
+        if (pe.domain.kind === 'type') ensureType(pe.domain.domainType);
+        else walkExpr(pe.domain.iter, iq.area);
         if (pe.where !== undefined) walkExpr(pe.where, iq.area);
-      } else if (pe.kind === 'refuse') { walkExpr(pe.condition, iq.area); walkExpr(pe.errorExpr, iq.area); }
+      } else if (pe.kind === 'refuse') {
+        walkExpr(pe.condition, iq.area);
+        walkExpr(pe.errorExpr, iq.area);
+      }
     }
     if (iq.returnExpr !== undefined) walkExpr(iq.returnExpr, iq.area);
   };
 
   const walkLocalArea = (irArea: IrArea, area: AreaEnv): void => {
-    for (const sf of irArea.stateFields) { ensureType(sf.type); walkExpr(sf.init, area.areaName); }
+    for (const sf of irArea.stateFields) {
+      ensureType(sf.type);
+      walkExpr(sf.init, area.areaName);
+    }
     for (const inv of irArea.invariants) walkExpr(inv.expr, area.areaName);
     for (const law of irArea.laws) {
       for (const q of law.quantifiers) {
-        if (q.kind === 'vars') { ensureType(q.varType); if (q.permExpr !== undefined) walkExpr(q.permExpr, area.areaName); }
-        else {
+        if (q.kind === 'vars') {
+          ensureType(q.varType);
+          if (q.permExpr !== undefined) walkExpr(q.permExpr, area.areaName);
+        } else {
           if (q.args !== undefined) for (const a of q.args) ensureType(a.type);
           if (q.targets !== undefined) {
             for (const tgt of q.targets) {
@@ -236,23 +295,33 @@ export function createIrWalker(deps: WalkerDeps): IrWalker {
     walkQueriesEffectsAndReads(area, program, ensureType, walkExpr, walkEffect, enqueueQuery, enqueueRule);
     for (const act of irArea.actions) {
       for (const p of act.params) ensureType(p.type);
-      ensureType(act.returnType); ensureType(act.errorType);
+      ensureType(act.returnType);
+      ensureType(act.errorType);
       for (const req of act.requires) walkExpr(req, area.areaName);
       for (const pe of act.preEffects) {
         if (pe.kind === 'create' || pe.kind === 'create_each') {
           ensureType(pe.entityType);
-          if (pe.kind === 'create_each') { ensureType(pe.itemType); walkExpr(pe.iter, area.areaName); }
-          else if (pe.when !== undefined) walkExpr(pe.when, area.areaName);
-          for (const f of pe.fields) { ensureType(f.fieldType); walkExpr(f.value, area.areaName); }
+          if (pe.kind === 'create_each') {
+            ensureType(pe.itemType);
+            walkExpr(pe.iter, area.areaName);
+          } else if (pe.when !== undefined) walkExpr(pe.when, area.areaName);
+          for (const f of pe.fields) {
+            ensureType(f.fieldType);
+            walkExpr(f.value, area.areaName);
+          }
         } else if (pe.kind === 'let_expr') {
-          ensureType(pe.type); if (pe.declaredType !== undefined) ensureType(pe.declaredType);
+          ensureType(pe.type);
+          if (pe.declaredType !== undefined) ensureType(pe.declaredType);
           walkExpr(pe.value, area.areaName);
         } else if (pe.kind === 'choose') {
-          ensureType(pe.itemType); if (pe.declaredType !== undefined) ensureType(pe.declaredType);
-          if (pe.domain.kind === 'type') ensureType(pe.domain.domainType); else walkExpr(pe.domain.iter, area.areaName);
+          ensureType(pe.itemType);
+          if (pe.declaredType !== undefined) ensureType(pe.declaredType);
+          if (pe.domain.kind === 'type') ensureType(pe.domain.domainType);
+          else walkExpr(pe.domain.iter, area.areaName);
           if (pe.where !== undefined) walkExpr(pe.where, area.areaName);
         } else {
-          walkExpr(pe.condition, area.areaName); walkExpr(pe.errorExpr, area.areaName);
+          walkExpr(pe.condition, area.areaName);
+          walkExpr(pe.errorExpr, area.areaName);
         }
       }
       for (const eff of act.effects) walkEffect(eff, area.areaName);

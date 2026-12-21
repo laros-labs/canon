@@ -1,19 +1,9 @@
 import type { AreaEnv, ProgramEnv } from '../env.ts';
-import {
-  formatSemType,
-  GRID_MAX_CARDINALITY,
-  GRID_SET_ELEM_MAX_CARDINALITY,
-  unwrapType,
-  type SemType,
-} from '../types.ts';
+import { formatSemType, GRID_MAX_CARDINALITY, GRID_SET_ELEM_MAX_CARDINALITY, unwrapType, type SemType } from '../types.ts';
 import { evalPureExpr } from './ir-exec.ts';
 import { compareCanonValues, makeCanonMap, makeCanonSet, type CanonValue } from './values.ts';
 
-export type EnumerateOptions = {
-  readonly allowOpaqueLeaf?: boolean;
-  readonly maxSize?: number;
-  readonly maxSetElem?: number;
-};
+export type EnumerateOptions = { readonly allowOpaqueLeaf?: boolean; readonly maxSize?: number; readonly maxSetElem?: number };
 
 /**
  * Enumerates all canonical values of a finite `SemType` in exact `<_canon` order.
@@ -40,21 +30,9 @@ export function enumerateFiniteValues(
         { kind: 'bool', value: true },
       ];
     case 'lattice':
-      return t.members.map((member, ordinal) => ({
-        kind: 'lattice',
-        area: t.area,
-        name: t.name,
-        member,
-        ordinal,
-      }));
+      return t.members.map((member, ordinal) => ({ kind: 'lattice', area: t.area, name: t.name, member, ordinal }));
     case 'enum':
-      return t.members.map((member, ordinal) => ({
-        kind: 'enum',
-        area: t.area,
-        name: t.name,
-        member,
-        ordinal,
-      }));
+      return t.members.map((member, ordinal) => ({ kind: 'enum', area: t.area, name: t.name, member, ordinal }));
     case 'subset': {
       let parentMembers = t.parentMembers;
       if (parentMembers === undefined) {
@@ -69,13 +47,7 @@ export function enumerateFiniteValues(
       for (let ordinal = 0; ordinal < parentMembers.length; ordinal++) {
         const m = parentMembers[ordinal]!;
         if (memberSet.has(m)) {
-          out.push({
-            kind: 'enum',
-            area: t.parentEnum.area,
-            name: t.parentEnum.name,
-            member: m,
-            ordinal,
-          });
+          out.push({ kind: 'enum', area: t.parentEnum.area, name: t.parentEnum.name, member: m, ordinal });
         }
       }
       return out;
@@ -83,10 +55,7 @@ export function enumerateFiniteValues(
     case 'option': {
       const elems = enumerateFiniteValues(t.elem, area, program, options, visited);
       if (elems === null || 1 + elems.length > maxSize) return null;
-      return [
-        { kind: 'option', value: null },
-        ...elems.map((value): CanonValue => ({ kind: 'option', value })),
-      ];
+      return [{ kind: 'option', value: null }, ...elems.map((value): CanonValue => ({ kind: 'option', value }))];
     }
     case 'result': {
       const okVals = enumerateFiniteValues(t.ok, area, program, options, visited);
@@ -100,9 +69,7 @@ export function enumerateFiniteValues(
       ];
     }
     case 'set': {
-      const elemOptions = options?.allowOpaqueLeaf
-        ? { ...options, allowOpaqueLeaf: false }
-        : options;
+      const elemOptions = options?.allowOpaqueLeaf ? { ...options, allowOpaqueLeaf: false } : options;
       const elems = enumerateFiniteValues(t.elem, area, program, elemOptions, visited);
       const setLimit = options?.maxSetElem ?? GRID_SET_ELEM_MAX_CARDINALITY;
       if (elems === null || elems.length > setLimit) return null;
@@ -147,11 +114,7 @@ export function enumerateFiniteValues(
         acc = next;
       }
       if (key !== undefined) visited.delete(key);
-      return acc.map((fields): CanonValue => ({
-        kind: 'record',
-        ...(t.name !== undefined ? { typeName: t.name } : {}),
-        fields,
-      }));
+      return acc.map((fields): CanonValue => ({ kind: 'record', ...(t.name !== undefined ? { typeName: t.name } : {}), fields }));
     }
     case 'tuple': {
       let acc: CanonValue[][] = [[]];
@@ -198,13 +161,7 @@ export function enumerateFiniteValues(
           return null;
         }
         for (const args of argTuples) {
-          out.push({
-            kind: 'union',
-            typeName: t.name,
-            variant,
-            ordinal,
-            args,
-          });
+          out.push({ kind: 'union', typeName: t.name, variant, ordinal, args });
         }
         ordinal += 1;
       }
@@ -260,10 +217,7 @@ export function defaultPlaceholderValue(
   program: ProgramEnv,
   state?: { readonly atoms: ReadonlyMap<string, readonly CanonValue[]> },
 ): CanonValue | null {
-  const finite = enumerateFiniteValues(type, area, program, {
-    allowOpaqueLeaf: false,
-    maxSize: 8,
-  });
+  const finite = enumerateFiniteValues(type, area, program, { allowOpaqueLeaf: false, maxSize: 8 });
   if (finite !== null && finite.length > 0) return finite[0]!;
   const u = unwrapType(type);
   switch (u.kind) {

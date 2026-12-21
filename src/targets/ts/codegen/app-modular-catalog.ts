@@ -1,10 +1,6 @@
 import { disambiguateAppContractTypeNames } from '../../../core/app-codec.ts';
 import type { EnumCompanionNames } from './enum-companion-names.ts';
-import {
-  DEFAULT_TS_APP_FILE_SUFFIX,
-  resolveTsAppRuntimeDir,
-  type TsAppCodegenConfig,
-} from '../../../core/config-codegen.ts';
+import { DEFAULT_TS_APP_FILE_SUFFIX, resolveTsAppRuntimeDir, type TsAppCodegenConfig } from '../../../core/config-codegen.ts';
 import type { CodecOptions } from '../../../core/config-codec.ts';
 import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
 import { getOrLowerArea } from '../../../core/ir/lower.ts';
@@ -41,16 +37,13 @@ export function buildReservedPublicNamesWithCompanions(
     `step${areaPascal}Action`,
     `run${areaPascal}Query`,
     `check${areaPascal}Invariants`,
-    ...tables.orderedTypes.map((td) => td.tsName),
-    ...tables.orderedTypes.filter((td) => td.areaName === areaName).flatMap((td) => [`decode${td.tsName}`, `assert${td.tsName}`]),
+    ...tables.orderedTypes.map(td => td.tsName),
+    ...tables.orderedTypes.filter(td => td.areaName === areaName).flatMap(td => [`decode${td.tsName}`, `assert${td.tsName}`]),
   ]);
   return withEnumCompanionReservations(base, tables.orderedTypes);
 }
 
-export function buildReservedPublicNames(
-  areaName: string,
-  tables: ReturnType<typeof buildNameTables>,
-): Set<string> {
+export function buildReservedPublicNames(areaName: string, tables: ReturnType<typeof buildNameTables>): Set<string> {
   return buildReservedPublicNamesWithCompanions(areaName, tables).reserved;
 }
 
@@ -112,26 +105,19 @@ export function buildCatalogEntry(
     irArea.invariants.length > 0 ||
     area.transitiveReadsAreas.size > 0;
 
-  const hasPureLocalRule = tables.rulesToEmit.some((r) => {
-    const isReader = tables.isReaderByKey.get(callableKey(r.irRule.area, r.irRule.name)) ?? (r.irRule.purity === 'state_reader');
+  const hasPureLocalRule = tables.rulesToEmit.some(r => {
+    const isReader = tables.isReaderByKey.get(callableKey(r.irRule.area, r.irRule.name)) ?? r.irRule.purity === 'state_reader';
     return !isReader && r.irRule.area === area.areaName && r.exportedName !== null;
   });
 
   const rowActions = irArea.actions
-    .map((action) => ({ action, analysis: analyzeRowLevelAction(action, area, program) }))
-    .filter((ra) => ra.analysis.eligible);
+    .map(action => ({ action, analysis: analyzeRowLevelAction(action, area, program) }))
+    .filter(ra => ra.analysis.eligible);
 
   const ownedOracleOrdered = wireRes.orderedTypes
-    .filter((td) => isLocallyEmittedModularType(td, area.areaName, program))
-    .map((td) => ({
-      ...td,
-      exported: true,
-      tsName: oracleTsNameByKey.get(typeKey(td.areaName, td.origName)) ?? `_O_${td.tsName}`,
-    }));
-  const { companions } = buildReservedPublicNamesWithCompanions(area.areaName, {
-    ...tables,
-    orderedTypes: wireRes.orderedTypes,
-  });
+    .filter(td => isLocallyEmittedModularType(td, area.areaName, program))
+    .map(td => ({ ...td, exported: true, tsName: oracleTsNameByKey.get(typeKey(td.areaName, td.origName)) ?? `_O_${td.tsName}` }));
+  const { companions } = buildReservedPublicNamesWithCompanions(area.areaName, { ...tables, orderedTypes: wireRes.orderedTypes });
   const ownedTypeExports = new Map<string, boolean>();
   for (const td of wireRes.orderedTypes) {
     if (!isLocallyEmittedModularType(td, area.areaName, program)) continue;

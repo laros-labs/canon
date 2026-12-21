@@ -59,7 +59,7 @@ export function cloneRatchetKey(diag: Diagnostic): string {
     return `n=${attached.length}|${sorted.join('|')}`;
   }
   const occ = /\(\d+ nodes,\s*(\d+) occurrences\)/.exec(diag.message);
-  const quoted = [...diag.message.matchAll(/"([^"]+)"/g)].map((m) => m[1]!);
+  const quoted = [...diag.message.matchAll(/"([^"]+)"/g)].map(m => m[1]!);
   const refs: string[] = [];
   for (let i = 0; i < quoted.length; i++) {
     const q = quoted[i]!;
@@ -72,7 +72,7 @@ export function cloneRatchetKey(diag: Diagnostic): string {
       refs.push(q);
     }
   }
-  const normalized = refs.map((r) => (r.includes('::') ? r : `${diag.file}::${r}`)).sort(compareCodePoints);
+  const normalized = refs.map(r => (r.includes('::') ? r : `${diag.file}::${r}`)).sort(compareCodePoints);
   const base = normalized.length > 0 ? normalized.join('|') : `${diag.file}::${diag.message.replace(/:\d+/g, '')}`;
   return occ !== null ? `n=${occ[1]}|${base}` : base;
 }
@@ -139,10 +139,10 @@ export function parseHygieneRatchetJson(raw: string, label = 'hygiene-ratchet.js
     }
     budgets[k] = v;
   }
-  if (!Array.isArray(rec.clones) || rec.clones.some((x) => typeof x !== 'string')) {
+  if (!Array.isArray(rec.clones) || rec.clones.some(x => typeof x !== 'string')) {
     throw new Error(`Invalid ratchet baseline "${label}": "clones" must be a string array.`);
   }
-  if (rec.contract_clones !== undefined && (!Array.isArray(rec.contract_clones) || rec.contract_clones.some((x) => typeof x !== 'string'))) {
+  if (rec.contract_clones !== undefined && (!Array.isArray(rec.contract_clones) || rec.contract_clones.some(x => typeof x !== 'string'))) {
     throw new Error(`Invalid ratchet baseline "${label}": "contract_clones" must be a string array.`);
   }
   return {
@@ -157,10 +157,7 @@ export function parseHygieneRatchetJson(raw: string, label = 'hygiene-ratchet.js
  * Enforces downward-only hygiene ratcheting: new or worsening `W514`/`W515`/`W525`/`W526` findings
  * are promoted to `severity: 'error'`, while grandfathered non-worsening findings remain warnings.
  */
-export function applyHygieneRatchet(
-  diags: readonly Diagnostic[],
-  baseline: HygieneRatchetBaseline,
-): RatchetApplyResult {
+export function applyHygieneRatchet(diags: readonly Diagnostic[], baseline: HygieneRatchetBaseline): RatchetApplyResult {
   const baselineClones = new Set(baseline.clones);
   const baselineContractClones = new Set(baseline.contract_clones ?? []);
   const out: Diagnostic[] = [];
@@ -170,7 +167,7 @@ export function applyHygieneRatchet(
   const seenClones = new Set<string>();
   const seenContractClones = new Set<string>();
 
-  const parsedBaselineClones = baseline.clones.map((c) => parseCloneRatchetKey(c));
+  const parsedBaselineClones = baseline.clones.map(c => parseCloneRatchetKey(c));
 
   for (const d of diags) {
     if (d.code === 'W514') {
@@ -180,7 +177,11 @@ export function applyHygieneRatchet(
       const baselineState = cap !== undefined && count !== null ? 'baseline_present' : 'baseline_absent';
       const delta =
         cap !== undefined && count !== null
-          ? (count < cap ? 'delta_lower' : count === cap ? 'delta_equal' : 'delta_higher')
+          ? count < cap
+            ? 'delta_lower'
+            : count === cap
+              ? 'delta_equal'
+              : 'delta_higher'
           : 'delta_higher';
       const verdict = ratchetLineLimitVerdict(baselineState, delta);
       if (verdict === 'fail_regression') {
@@ -214,12 +215,8 @@ export function applyHygieneRatchet(
       seenClones.add(key);
       const exactKeyMatch = baselineClones.has(key);
       const curParsed = parseCloneRatchetKey(key);
-      const exactBaseline = !exactKeyMatch
-        ? parsedBaselineClones.find((base) => isExactCloneMatch(base, curParsed))
-        : undefined;
-      const shrunkFromBaseline = !exactKeyMatch
-        ? parsedBaselineClones.find((base) => isShrunkOfBaseline(base, curParsed))
-        : undefined;
+      const exactBaseline = !exactKeyMatch ? parsedBaselineClones.find(base => isExactCloneMatch(base, curParsed)) : undefined;
+      const shrunkFromBaseline = !exactKeyMatch ? parsedBaselineClones.find(base => isShrunkOfBaseline(base, curParsed)) : undefined;
       const cloneRelation =
         exactBaseline !== undefined
           ? 'clone_exact_match'

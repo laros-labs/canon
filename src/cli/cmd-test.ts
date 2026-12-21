@@ -9,16 +9,10 @@ import {
   type WitnessFileInput,
 } from '../core/index.ts';
 import type { AreaRunnerContext, SuiteRunSummary } from '../targets/ts/runner-types.ts';
-import {
-  formatCliDiagnosticsHuman,
-  formatCliUsageError,
-  hasHelpFlag,
-  parseCliWithNodeUtil,
-  subcommandUsage,
-} from './args.ts';
+import { formatCliDiagnosticsHuman, formatCliUsageError, hasHelpFlag, parseCliWithNodeUtil, subcommandUsage } from './args.ts';
 import { runTargetAnalysisChecks } from './cmd-check.ts';
 import { withWorkspaceLockSlot } from './lockdir-node.ts';
-import { testEmitsHygieneCode } from './canon_cli.rules.canon.ts';
+import { testEmitsDiagnostic, testEmitsHygieneCode } from './canon_cli.rules.canon.ts';
 import { testExitCode } from './canon_cli_workspace.rules.canon.ts';
 import { executeTsAreasTestRun, parseTargetListFlag } from './target-select.ts';
 import { executePythonAreasTestRun } from './test-python.ts';
@@ -33,17 +27,11 @@ export interface CanonTestAreaRunnerHooks {
     left: AreaRunnerContext['boundAdapters'][number],
     right: AreaRunnerContext['boundAdapters'][number],
   ) => Promise<SuiteRunSummary>;
-  readonly runConcurrency?: (
-    ctx: AreaRunnerContext,
-    bound: AreaRunnerContext['boundAdapters'][number],
-  ) => Promise<SuiteRunSummary>;
+  readonly runConcurrency?: (ctx: AreaRunnerContext, bound: AreaRunnerContext['boundAdapters'][number]) => Promise<SuiteRunSummary>;
 }
 
 /** Runs `canon test` across all checked spec areas and bound TS adapters. */
-export async function runTest(
-  args: readonly string[],
-  hooks?: CanonTestAreaRunnerHooks,
-): Promise<number> {
+export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunnerHooks): Promise<number> {
   if (hasHelpFlag(args)) {
     console.log(subcommandUsage('test'));
     return 0;
@@ -67,6 +55,7 @@ export async function runTest(
     seed: { type: 'string' },
     concurrency: { type: 'boolean' },
     'replay-witnesses': { type: 'string' },
+    'quiet-warnings': { type: 'boolean' },
   });
   if (parsed === null) return 2;
 
@@ -85,6 +74,7 @@ export async function runTest(
   const draft = parsed.values.draft === true;
   const runAll = parsed.values.all === true;
   const concurrency = parsed.values.concurrency === true;
+  const quietWarnings = parsed.values['quiet-warnings'] === true;
 
   let cliRuns: number | undefined;
   if (typeof parsed.values.runs === 'string') {
@@ -111,8 +101,8 @@ export async function runTest(
   const rawAreas = Array.isArray(parsed.values.area) ? parsed.values.area : [];
   for (const val of rawAreas) {
     if (typeof val !== 'string') continue;
-    const parts = val.split(',').map((s) => s.trim());
-    if (parts.some((p) => p.length === 0)) {
+    const parts = val.split(',').map(s => s.trim());
+    if (parts.some(p => p.length === 0)) {
       console.error(formatCliUsageError('test', '"--area" requires a non-empty area name'));
       return 2;
     }
@@ -123,8 +113,8 @@ export async function runTest(
   const rawAdapters = Array.isArray(parsed.values.adapter) ? parsed.values.adapter : [];
   for (const val of rawAdapters) {
     if (typeof val !== 'string') continue;
-    const parts = val.split(',').map((s) => s.trim());
-    if (parts.some((p) => p.length === 0)) {
+    const parts = val.split(',').map(s => s.trim());
+    if (parts.some(p => p.length === 0)) {
       console.error(formatCliUsageError('test', '"--adapter" requires a non-empty adapter id'));
       return 2;
     }
@@ -164,15 +154,15 @@ export async function runTest(
   const specContents = new Map(contents);
   const allDiags: Diagnostic[] = [...sel.parseDiags];
 
-  const checkRes = checkProgram(parsedSpecs, {
-    draft,
-    strictImportsOnly: cfgRes.hasConfigFile && !usedExplicitFiles && !isNarrowed,
-  });
+  const shouldEmitTestDiag = (d: Diagnostic): boolean => {
+    const isHygieneWarn = d.severity !== 'error' && (d.code === 'W514' || d.code === 'W515');
+    return testEmitsHygieneCode(true, isHygieneWarn) && testEmitsDiagnostic(isHygieneWarn, quietWarnings, d.severity === 'error');
+  };
+
+  const checkRes = checkProgram(parsedSpecs, { draft, strictImportsOnly: cfgRes.hasConfigFile && !usedExplicitFiles && !isNarrowed });
   for (const d of checkRes.diagnostics) {
     if (isNarrowed && d.severity !== 'error' && d.area !== undefined && !activeAreaNames.has(d.area)) continue;
-    if (d.code === 'W514' || d.code === 'W515') {
-      if (!testEmitsHygieneCode(true, true)) continue;
-    }
+    if (!shouldEmitTestDiag(d)) continue;
     allDiags.push(d);
   }
 
@@ -189,11 +179,15 @@ export async function runTest(
     console.error(`canon test: ${targetRes.error}`);
     return 2;
   }
-  allDiags.push(...targetRes.diagnostics);
+  for (const d of targetRes.diagnostics) {
+    if (!shouldEmitTestDiag(d)) continue;
+    allDiags.push(d);
+  }
 
-  if (allDiags.some((d) => d.severity === 'error')) {
-    if (json) console.log(formatDiagnosticsJson(allDiags));
-    else console.error(formatCliDiagnosticsHuman(allDiags, contents));
+  if (allDiags.some(d => d.severity === 'error')) {
+    const outDiags = allDiags.filter(shouldEmitTestDiag);
+    if (json) console.log(formatDiagnosticsJson(outDiags));
+    else console.error(formatCliDiagnosticsHuman(outDiags, contents));
     return 1;
   }
 
@@ -202,8 +196,9 @@ export async function runTest(
     const witnessAreaDiags = validateLoadedWitnesses(witnesses, knownAreas, activeAreaNames, replayWitnessDir);
     if (witnessAreaDiags.length > 0) {
       allDiags.push(...witnessAreaDiags);
-      if (json) console.log(formatDiagnosticsJson(allDiags));
-      else console.error(formatCliDiagnosticsHuman(allDiags, contents));
+      const outDiags = allDiags.filter(shouldEmitTestDiag);
+      if (json) console.log(formatDiagnosticsJson(outDiags));
+      else console.error(formatCliDiagnosticsHuman(outDiags, contents));
       return 1;
     }
   }
@@ -212,7 +207,7 @@ export async function runTest(
     const knownAdapterIds = new Set<string>();
     for (const area of checkRes.program.areaOrder) {
       for (const c of area.header.clauses) {
-        if (c.kind === 'binds_adapter' && activeTargets.some((t) => clauseMatchesTarget(c.forTarget?.name, t))) {
+        if (c.kind === 'binds_adapter' && activeTargets.some(t => clauseMatchesTarget(c.forTarget?.name, t))) {
           knownAdapterIds.add(c.name.name);
         }
       }
@@ -220,9 +215,7 @@ export async function runTest(
     for (const reqId of selectedAdapters) {
       if (!knownAdapterIds.has(reqId)) {
         const available = [...knownAdapterIds].join(', ');
-        console.error(
-          `canon test: unknown --adapter "${reqId}". Known adapter(s): ${available || '(none)'}`,
-        );
+        console.error(`canon test: unknown --adapter "${reqId}". Known adapter(s): ${available || '(none)'}`);
         return 2;
       }
     }
@@ -233,45 +226,21 @@ export async function runTest(
   let totalRuns = 0;
   let totalConcurrencyTrials = 0;
   const stripResolvedAreaW411 = (areaName: string, resolved: readonly string[]): void => {
-    const resolvedSet = new Set(resolved.map((n) => `Example "${n}" skipped`));
+    const resolvedSet = new Set(resolved.map(n => `Example "${n}" skipped`));
     for (let di = allDiags.length - 1; di >= 0; di--) {
       const d = allDiags[di]!;
-      if (d.code === 'W411' && d.area === areaName && [...resolvedSet].some((prefix) => d.message.startsWith(prefix))) {
+      if (d.code === 'W411' && d.area === areaName && [...resolvedSet].some(prefix => d.message.startsWith(prefix))) {
         allDiags.splice(di, 1);
       }
     }
   };
 
   try {
-    await withWorkspaceLockSlot(
-      cfgRes.workspaceRoot,
-      cfgRes.config.verification.max_parallel_slots,
-      async () => {
-        for (const targetId of activeTargets) {
-          if (canonicalTargetId(targetId) === 'python') {
-            totalRuns += await executePythonAreasTestRun({
-              program: checkRes.program,
-              activeAreaNames,
-              config: cfgRes.config,
-              workspaceRoot: cfgRes.workspaceRoot,
-              outGenDir,
-              selectedAdapters,
-              ...(cliRuns !== undefined ? { cliRuns } : {}),
-              ...(cliSeed !== undefined ? { cliSeed } : {}),
-              ...(draft ? { draft: true } : {}),
-              ...(concurrency ? { concurrency: true } : {}),
-              ...(!json ? { progress: true } : {}),
-              witnesses,
-              allDiags,
-              crashes,
-              onResolvedW411: stripResolvedAreaW411,
-              onTelemetry: (t) => { totalConcurrencyTrials += t.concurrencyTrials; },
-            });
-            continue;
-          }
-          totalRuns += await executeTsAreasTestRun({
+    await withWorkspaceLockSlot(cfgRes.workspaceRoot, cfgRes.config.verification.max_parallel_slots, async () => {
+      for (const targetId of activeTargets) {
+        if (canonicalTargetId(targetId) === 'python') {
+          totalRuns += await executePythonAreasTestRun({
             program: checkRes.program,
-            contents: specContents,
             activeAreaNames,
             config: cfgRes.config,
             workspaceRoot: cfgRes.workspaceRoot,
@@ -282,33 +251,58 @@ export async function runTest(
             ...(draft ? { draft: true } : {}),
             ...(concurrency ? { concurrency: true } : {}),
             ...(!json ? { progress: true } : {}),
-            strictImportsOnly: cfgRes.hasConfigFile && !usedExplicitFiles && !isNarrowed,
             witnesses,
-            hooks,
             allDiags,
             crashes,
             onResolvedW411: stripResolvedAreaW411,
-            onTelemetry: (t) => { totalConcurrencyTrials += t.concurrencyTrials; },
+            onTelemetry: t => {
+              totalConcurrencyTrials += t.concurrencyTrials;
+            },
           });
+          continue;
         }
-      },
-    );
+        totalRuns += await executeTsAreasTestRun({
+          program: checkRes.program,
+          contents: specContents,
+          activeAreaNames,
+          config: cfgRes.config,
+          workspaceRoot: cfgRes.workspaceRoot,
+          outGenDir,
+          selectedAdapters,
+          ...(cliRuns !== undefined ? { cliRuns } : {}),
+          ...(cliSeed !== undefined ? { cliSeed } : {}),
+          ...(draft ? { draft: true } : {}),
+          ...(concurrency ? { concurrency: true } : {}),
+          ...(!json ? { progress: true } : {}),
+          strictImportsOnly: cfgRes.hasConfigFile && !usedExplicitFiles && !isNarrowed,
+          witnesses,
+          hooks,
+          allDiags,
+          crashes,
+          onResolvedW411: stripResolvedAreaW411,
+          onTelemetry: t => {
+            totalConcurrencyTrials += t.concurrencyTrials;
+          },
+        });
+      }
+    });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     crashes.push(msg);
   }
 
+  const emittedDiags = allDiags.filter(shouldEmitTestDiag);
   if (json) {
-    console.log(formatDiagnosticsJson(allDiags));
+    console.log(formatDiagnosticsJson(emittedDiags));
     for (const c of crashes) console.error(`canon test crash: ${c}`);
   } else {
-    if (allDiags.length > 0) {
-      console.error(formatCliDiagnosticsHuman(allDiags, contents));
+    if (emittedDiags.length > 0) {
+      console.error(formatCliDiagnosticsHuman(emittedDiags, contents));
     }
     for (const c of crashes) {
       console.error(`canon test crash: ${c}`);
     }
-    if (crashes.length === 0 && !allDiags.some((d) => d.severity === 'error')) {
+    if (crashes.length === 0 && !allDiags.some(d => d.severity === 'error')) {
       const concNote = concurrency
         ? `, ${totalConcurrencyTrials} concurrency trial(s)${totalConcurrencyTrials === 0 ? ' (no eligible concurrent pairs)' : ''}`
         : '';
@@ -316,6 +310,10 @@ export async function runTest(
     }
   }
 
-  const exitVariant = testExitCode(true, crashes.length > 0, allDiags.some((d) => d.severity === 'error'));
+  const exitVariant = testExitCode(
+    true,
+    crashes.length > 0,
+    allDiags.some(d => d.severity === 'error'),
+  );
   return exitVariant === 'test_crash_3' ? 3 : exitVariant === 'test_failure_1' ? 1 : exitVariant === 'test_usage_2' ? 2 : 0;
 }

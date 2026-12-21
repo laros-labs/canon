@@ -13,7 +13,8 @@ export function evalTsRunnerPart3(c: string): boolean | undefined {
       return withTempWorkspace(
         'ledger-2',
         {
-          'canon.toml': '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n[verification]\nfc_runs = 20\nfc_max_steps = 8\n',
+          'canon.toml':
+            '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n[verification]\nfc_runs = 20\nfc_max_steps = 8\n',
           'specs/tenancy.canon': `canon 0.8
 area tenancy
 entity Account bound 2 { var active: Bool }
@@ -63,7 +64,7 @@ example "basic" because "Covers." {
 }
 `,
         },
-        (dir) => {
+        dir => {
           const tenAst = parse(readFileSync(join(dir, 'specs/tenancy.canon'), 'utf8'), 'specs/tenancy.canon').ast!;
           const egAst = parse(readFileSync(join(dir, 'specs/egress.canon'), 'utf8'), 'specs/egress.canon').ast!;
           const chk = checkSpecSources([
@@ -89,7 +90,10 @@ console.log(JSON.stringify({ ok: secretHits > 0 && tokenHits > 0 }));`,
           );
           if (!probe.ok) return false;
           const res = runCanonCli(['test', '--json'], { cwd: dir });
-          return res.status === 0 && !runnerJsonDiags(res.stdout).some((d) => d.code === 'W406' && d.message.includes('imported_secret_vault_never_routes'));
+          return (
+            res.status === 0 &&
+            !runnerJsonDiags(res.stdout).some(d => d.code === 'W406' && d.message.includes('imported_secret_vault_never_routes'))
+          );
         },
         true,
       );
@@ -115,10 +119,11 @@ example "rare" because "Hole." {
       return withTempWorkspace(
         'ledger-3',
         {
-          'canon.toml': '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n[verification]\nfc_runs = 5\nfc_max_steps = 4\n',
+          'canon.toml':
+            '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n[verification]\nfc_runs = 5\nfc_max_steps = 4\n',
           'specs/billing.canon': formatted,
         },
-        (dir) => {
+        dir => {
           const strictChk = runCanonCli(['check', '--json'], { cwd: dir });
           const draftChk = runCanonCli(['check', '--draft', '--json'], { cwd: dir });
           const draftTest = runCanonCli(['test', '--draft', '--json'], { cwd: dir });
@@ -127,13 +132,13 @@ example "rare" because "Hole." {
           return (
             formatted.includes('?("Should rare_edge revoke sessions or ignore?")') &&
             strictChk.status === 1 &&
-            runnerJsonDiags(strictChk.stdout).some((d) => d.code === 'E305') &&
+            runnerJsonDiags(strictChk.stdout).some(d => d.code === 'E305') &&
             draftChk.status === 0 &&
-            !draftChkD.some((d) => d.code === 'E401') &&
-            draftChkD.some((d) => d.code === 'W414' && d.message.includes('rare')) &&
+            !draftChkD.some(d => d.code === 'E401') &&
+            draftChkD.some(d => d.code === 'W414' && d.message.includes('rare')) &&
             draftTest.status === 0 &&
-            draftTestD.some((d) => d.code === 'W414') &&
-            !draftTestD.some((d) => d.code === 'E401' || d.code === 'E506')
+            draftTestD.some(d => d.code === 'W414') &&
+            !draftTestD.some(d => d.code === 'E401' || d.code === 'E506')
           );
         },
         true,
@@ -159,10 +164,11 @@ example "bulk" because "Verifies." {
       return withTempWorkspace(
         'ledger-5',
         {
-          'canon.toml': '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n[verification]\nfc_runs = 10\nfc_max_steps = 4\n',
+          'canon.toml':
+            '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n[verification]\nfc_runs = 10\nfc_max_steps = 4\n',
           'specs/access.canon': formatted,
         },
-        (dir) => {
+        dir => {
           const chk = runCanonCli(['check', '--json'], { cwd: dir });
           const gen = runCanonCli(['codegen', '--out-dir', '.canon-gen'], { cwd: dir });
           const genPath = join(dir, '.canon-gen/access.oracle.gen.ts');
@@ -210,7 +216,7 @@ example "ex" because "Seeded." {
       return withTempWorkspace(
         'ledger-6',
         { 'canon.toml': makeCfg(), 'specs/counter.canon': spec, 'src/counter.ts': '// placeholder\n' },
-        (dir) => {
+        dir => {
           const traceFile = join(dir, 'trace.log');
           writeFileSync(
             join(dir, 'src/counter.ts'),
@@ -244,16 +250,7 @@ export const counterAdapter = {
           const s2 = readTrace(['test', '--seed', '999', '--json']);
           writeFileSync(join(dir, 'canon.toml'), makeCfg('fc_seed = 999\n'), 'utf8');
           const c999 = readTrace(['test', '--json']);
-          return (
-            badSeed.status === 2 &&
-            d1 !== null &&
-            d1.length > 20 &&
-            d1 === d2 &&
-            s1 !== null &&
-            s1 === s2 &&
-            s1 !== d1 &&
-            c999 === s1
-          );
+          return badSeed.status === 2 && d1 !== null && d1.length > 20 && d1 === d2 && s1 !== null && s1 === s2 && s1 !== d1 && c999 === s1;
         },
         true,
       );
@@ -313,7 +310,7 @@ export const badDbAdapter = mkAdapter('bad_db', { divergeOnSecondDeposit: true }
       return withTempWorkspace(
         'twin-7c',
         { 'twin_vault.canon': vaultSpec, 'adapters.ts': adaptersTs },
-        (dir) =>
+        dir =>
           runAsyncProbe<{ ok: boolean }>(
             dir,
             `import { parse, checkProgram, DEFAULT_CANON_CONFIG } from ${coreImport};

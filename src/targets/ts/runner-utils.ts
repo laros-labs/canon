@@ -1,12 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import * as fc from 'fast-check';
-import {
-  AdapterDiagnosticError,
-  parseHandleKind,
-  type EntityHandle,
-  type HandleTable,
-} from '../../core/adapter.ts';
+import { AdapterDiagnosticError, parseHandleKind, type EntityHandle, type HandleTable } from '../../core/adapter.ts';
 import {
   buildFullPoolTemplateState,
   type ActionCallLike,
@@ -51,13 +46,7 @@ export function adapterErrorToDiagnostic(err: AdapterDiagnosticError, area: Area
 }
 
 /** Extracts an `AdapterDiagnosticError` or emits an `E506` diagnostic on `span`. */
-export function pushLawFailureDiagnostic(
-  err: unknown,
-  area: AreaEnv,
-  span: Span,
-  fallbackPrefix: string,
-  diagnostics: Diagnostic[],
-): void {
+export function pushLawFailureDiagnostic(err: unknown, area: AreaEnv, span: Span, fallbackPrefix: string, diagnostics: Diagnostic[]): void {
   const adErr = extractAdapterError(err);
   if (adErr !== null) {
     diagnostics.push(adapterErrorToDiagnostic(adErr, area, span));
@@ -76,11 +65,7 @@ export function resolveAdapterCfg(
 }
 
 /** Resolves deterministic fast-check seed (`--seed` > adapter `fc_seed` > global `fc_seed` > `42`). */
-export function resolveEffectiveSeed(
-  cliSeed?: number,
-  adapterSeed?: number,
-  globalSeed?: number,
-): number {
+export function resolveEffectiveSeed(cliSeed?: number, adapterSeed?: number, globalSeed?: number): number {
   return effectiveFcSeed(cliSeed ?? null, adapterSeed ?? null, globalSeed ?? null);
 }
 
@@ -95,7 +80,7 @@ export function safeSample<T>(arb: fc.Arbitrary<T>, numRuns: number, seed = 42):
   const out: T[] = [];
   try {
     fc.assert(
-      fc.property(arb, (v) => {
+      fc.property(arb, v => {
         out.push(v);
       }),
       { numRuns, seed, maxSkipsPerRun: 50 },
@@ -108,7 +93,7 @@ export function safeSample<T>(arb: fc.Arbitrary<T>, numRuns: number, seed = 42):
 
 /** Checks whether `oracle` exposes at least one action permitted under `allowEnv`. */
 export function hasRunnableActionKind(oracle: OracleModuleLike, allowEnv: boolean): boolean {
-  return Object.values(oracle.ACTION_META).some((m) => allowEnv || !m.isEnv);
+  return Object.values(oracle.ACTION_META).some(m => allowEnv || !m.isEnv);
 }
 
 /** Synthesizes reachable states by running 0..`maxSteps` random enabled steps from `arbValidWorld()`. */
@@ -129,7 +114,7 @@ export function synthesizeReachableStates(
   }
   const stepped: OracleStateLike[] = [];
   if (hasRunnableActionKind(oracle, allowEnv) && maxSteps > 0) {
-    let s = (seed >>> 0) || 1;
+    let s = seed >>> 0 || 1;
     const nextRand = (): number => {
       s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
       return s;
@@ -150,9 +135,7 @@ export function synthesizeReachableStates(
             cands = [];
           }
         }
-        const enabled = cands.find(
-          (c) => (allowEnv || !(oracle.ACTION_META[c.action]?.isEnv === true)) && oracle.canRunAction(cur, c),
-        );
+        const enabled = cands.find(c => (allowEnv || !(oracle.ACTION_META[c.action]?.isEnv === true)) && oracle.canRunAction(cur, c));
         if (enabled === undefined) break;
         try {
           cur = oracle.stepAction(cur, enabled).nextState;
@@ -186,11 +169,7 @@ export function synthesizeReachableStates(
  * Hydrates `bound.adapter` on `state` and guarantees `teardown` is attempted if an error occurs
  * after `hydrate` resolves.
  */
-export async function hydrateVerifiedDriver(
-  adapter: AnySpecAdapter,
-  state: OracleStateLike,
-  handles: HandleTable,
-): Promise<unknown> {
+export async function hydrateVerifiedDriver(adapter: AnySpecAdapter, state: OracleStateLike, handles: HandleTable): Promise<unknown> {
   if (typeof adapter.hydrate !== 'function') {
     throw new AdapterDiagnosticError('E510', `Adapter "${adapter.name}" does not implement hydrate().`);
   }
@@ -234,7 +213,7 @@ export function buildConditionalLawW406Diagnostic(params: {
   readonly adapterName?: string;
 }): Diagnostic | null {
   const { area, program, workspaceRoot, lawName, runs, obs, adapterName } = params;
-  const irLaw = getOrLowerArea(area, program).laws.find((l) => l.name === lawName);
+  const irLaw = getOrLowerArea(area, program).laws.find(l => l.name === lawName);
   if (irLaw === undefined) return null;
   const specFile = fileForSpan(area, irLaw.span);
   let sourceText: string | undefined;

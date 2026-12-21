@@ -7,14 +7,7 @@ import { evalIrBinary } from '../eval/ir-binary.ts';
 import { evalIrExpr } from '../eval/ir-exec.ts';
 import { evalChooseCandidates } from '../eval/ir-query.ts';
 import { matchIrPattern } from '../eval/patterns.ts';
-import {
-  canonValueEquals,
-  EvalAbortError,
-  makeCanonMap,
-  makeCanonSet,
-  type CanonValue,
-  type StateReaderHooks,
-} from '../eval/values.ts';
+import { canonValueEquals, EvalAbortError, makeCanonMap, makeCanonSet, type CanonValue, type StateReaderHooks } from '../eval/values.ts';
 import type { IrArea, IrExpr, IrPreEffect } from '../ir/types.ts';
 import { visitIrExpr } from '../ir/visit.ts';
 import type { SemType } from '../types.ts';
@@ -87,8 +80,12 @@ export function runRuntimePreEffects(
         let picked: CanonValue;
         if (witnesses !== undefined) {
           const w = witnesses.get(pe.binderName);
-          if (w === undefined || !cands.some((c) => canonValueEquals(c, w))) {
-            return { kind: 'error', code: 'eval_error', message: `Invalid choose witness for "${pe.binderName}" in action "${actionName}".` };
+          if (w === undefined || !cands.some(c => canonValueEquals(c, w))) {
+            return {
+              kind: 'error',
+              code: 'eval_error',
+              message: `Invalid choose witness for "${pe.binderName}" in action "${actionName}".`,
+            };
           }
           picked = w;
         } else {
@@ -111,7 +108,16 @@ export function runRuntimePreEffects(
           }
         }
         const created = evalIrCreateExpr(
-          pe.entityName, pe.fields, pe.span, nextIdOffset, stepEnv, irArea, area, program, preState, hooksWithTentative,
+          pe.entityName,
+          pe.fields,
+          pe.span,
+          nextIdOffset,
+          stepEnv,
+          irArea,
+          area,
+          program,
+          preState,
+          hooksWithTentative,
         );
         if ('error' in created) return { kind: 'error', code: 'eval_error', message: created.error };
         registerTentativeInstance(created.instance, tentativeCreates, tentativeByKind);
@@ -130,7 +136,16 @@ export function runRuntimePreEffects(
           const loopEnv = new Map(stepEnv);
           loopEnv.set(pe.item, el);
           const created = evalIrCreateExpr(
-            pe.entityName, pe.fields, pe.span, nextIdOffset, loopEnv, irArea, area, program, preState, hooksWithTentative,
+            pe.entityName,
+            pe.fields,
+            pe.span,
+            nextIdOffset,
+            loopEnv,
+            irArea,
+            area,
+            program,
+            preState,
+            hooksWithTentative,
           );
           if ('error' in created) return { kind: 'error', code: 'eval_error', message: created.error };
           registerTentativeInstance(created.instance, tentativeCreates, tentativeByKind);
@@ -148,10 +163,12 @@ export function runRuntimePreEffects(
 
 function hasNextBuiltin(expr: IrExpr): boolean {
   let found = false;
-  visitIrExpr(expr, (node) => {
+  visitIrExpr(expr, node => {
     if (found) return false;
-    if ((node.kind === 'builtin' && node.name === 'next') ||
-        (node.kind === 'call' && node.target.kind === 'builtin' && node.target.name === 'next')) {
+    if (
+      (node.kind === 'builtin' && node.name === 'next') ||
+      (node.kind === 'call' && node.target.kind === 'builtin' && node.target.name === 'next')
+    ) {
       found = true;
       return false;
     }
@@ -175,17 +192,23 @@ export function evalActionReturnExpr(
     if (!hasNextBuiltin(node)) {
       return evalIrExpr(node, curEnv, irArea, area, program, selfVal, depth, hooks, hint);
     }
-    const ev = (e: IrExpr, nextEnv: ReadonlyMap<string, CanonValue> = curEnv, nextHooks: StateReaderHooks = hooks, h?: SemType): CanonValue =>
-      evalRet(e, nextEnv, irArea, area, program, selfVal, depth + 1, nextHooks, h);
+    const ev = (
+      e: IrExpr,
+      nextEnv: ReadonlyMap<string, CanonValue> = curEnv,
+      nextHooks: StateReaderHooks = hooks,
+      h?: SemType,
+    ): CanonValue => evalRet(e, nextEnv, irArea, area, program, selfVal, depth + 1, nextHooks, h);
 
     switch (node.kind) {
-      case 'paren': return ev(node.inner, curEnv, hooks, hint);
-      case 'labeled': return ev(node.expr, curEnv, hooks, hint);
+      case 'paren':
+        return ev(node.inner, curEnv, hooks, hint);
+      case 'labeled':
+        return ev(node.expr, curEnv, hooks, hint);
       case 'field': {
         const target = ev(node.target);
         if (target.kind === 'handle') return hooks.readEntityField(target, node.field, node.targetArea);
         if (target.kind !== 'record') throw new EvalAbortError(`Field access on non-record ${target.kind}.`);
-        const f = target.fields.find((x) => x.name === node.field);
+        const f = target.fields.find(x => x.name === node.field);
         if (f === undefined) throw new EvalAbortError(`Missing field "${node.field}".`);
         return f.value;
       }
@@ -194,11 +217,18 @@ export function evalActionReturnExpr(
         if (target.kind !== 'tuple') throw new EvalAbortError(`Tuple projection on ${target.kind}.`);
         return target.elements[node.index]!;
       }
-      case 'tuple_lit': return { kind: 'tuple', elements: node.elements.map((el, i) => ev(el, curEnv, hooks, node.elemTypes[i])) };
+      case 'tuple_lit':
+        return { kind: 'tuple', elements: node.elements.map((el, i) => ev(el, curEnv, hooks, node.elemTypes[i])) };
       case 'record_lit':
-        return { kind: 'record', ...(node.typeName !== undefined ? { typeName: node.typeName } : {}), fields: node.fields.map((f) => ({ name: f.name, value: ev(f.value, curEnv, hooks, node.schema?.get(f.name)) })) };
-      case 'set_lit': return makeCanonSet(node.elements.map((el) => ev(el)));
-      case 'list_lit': return { kind: 'list', elements: node.elements.map((el) => ev(el)) };
+        return {
+          kind: 'record',
+          ...(node.typeName !== undefined ? { typeName: node.typeName } : {}),
+          fields: node.fields.map(f => ({ name: f.name, value: ev(f.value, curEnv, hooks, node.schema?.get(f.name)) })),
+        };
+      case 'set_lit':
+        return makeCanonSet(node.elements.map(el => ev(el)));
+      case 'list_lit':
+        return { kind: 'list', elements: node.elements.map(el => ev(el)) };
       case 'unary': {
         const v = ev(node.operand);
         if (node.op === 'not') {
@@ -207,7 +237,8 @@ export function evalActionReturnExpr(
         }
         return v.kind === 'duration' ? { kind: 'duration', ticks: -v.ticks } : { kind: 'int', value: -(v as { value: bigint }).value };
       }
-      case 'binary': return evalIrBinary(node, curEnv, irArea, area, program, selfVal, depth, hooks, evalRet);
+      case 'binary':
+        return evalIrBinary(node, curEnv, irArea, area, program, selfVal, depth, hooks, evalRet);
       case 'if': {
         const c = ev(node.cond);
         if (c.kind !== 'bool') throw new EvalAbortError('if condition must be Bool.');
@@ -249,7 +280,17 @@ export function evalActionReturnExpr(
       }
       case 'terminal':
       case 'join_over':
-        return evalV08BuiltinIrExpr({ expr: node, env: curEnv, irArea, area, program, selfVal, depth, stateReader: hooks, evalExpr: evalRet });
+        return evalV08BuiltinIrExpr({
+          expr: node,
+          env: curEnv,
+          irArea,
+          area,
+          program,
+          selfVal,
+          depth,
+          stateReader: hooks,
+          evalExpr: evalRet,
+        });
       case 'closure':
         return evalClosureExpr(node, curEnv, irArea, area, program, selfVal, depth, hooks, evalRet);
       default:

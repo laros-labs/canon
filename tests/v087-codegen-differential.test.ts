@@ -104,9 +104,7 @@ function buildSynthCase(cfg: SynthConfig, index: number) {
 
   if (cfg.useInlineRecord) {
     fields.push(`inner_rec: { flag_on: Bool, opt_hint: Option<String> }`);
-    canonFieldInits.push(
-      `inner_rec: { flag_on: ${cfg.flagOn}, opt_hint: ${cfg.note === null ? 'none' : `some("${cfg.note}")`} }`,
-    );
+    canonFieldInits.push(`inner_rec: { flag_on: ${cfg.flagOn}, opt_hint: ${cfg.note === null ? 'none' : `some("${cfg.note}")`} }`);
     expectedScore += cfg.flagOn ? 5 : 0;
   }
 
@@ -188,24 +186,14 @@ rule compute(p: Payload) -> Int because "Computes deterministic checksum over al
 ${stateBlock}
 `;
 
-  const areaOpts: CodecOptions = {
-    field_case: cfg.fieldCase,
-    option: cfg.optionMode,
-    int: cfg.intMode,
-    wire: cfg.wireMode,
-  };
+  const areaOpts: CodecOptions = { field_case: cfg.fieldCase, option: cfg.optionMode, int: cfg.intMode, wire: cfg.wireMode };
   const tsWire = buildWireObject(cfg, effectivePayloadOpts, areaOpts, false);
   const pyWire = buildWireObject(cfg, effectivePayloadOpts, areaOpts, true);
 
   return { areaName, cfg, effectivePayloadOpts, specSrc, expectedScore, tsWire, pyWire };
 }
 
-function buildWireObject(
-  cfg: SynthConfig,
-  payloadOpts: CodecOptions,
-  areaOpts: CodecOptions,
-  forPython: boolean,
-): Record<string, unknown> {
+function buildWireObject(cfg: SynthConfig, payloadOpts: CodecOptions, areaOpts: CodecOptions, forPython: boolean): Record<string, unknown> {
   const fcMode = payloadOpts.field_case ?? 'preserve';
   const optMode = payloadOpts.option ?? 'null';
   const intMode = payloadOpts.int ?? 'number';
@@ -218,8 +206,7 @@ function buildWireObject(
   const out: Record<string, unknown> = {};
   out[wireField('raw_val', fcMode)] = cfg.useRefinedAliasChain ? encodeAreaInt(cfg.n) : encodePayloadInt(cfg.n);
   wireOpt(cfg.optVal === null ? null : encodePayloadInt(cfg.optVal), optMode, out, wireField('opt_num', fcMode));
-  out[wireField('stamp', fcMode)] =
-    wireMode === 'bytes' ? (forPython ? { __bytes__: '42' } : new TextEncoder().encode('42')) : '42';
+  out[wireField('stamp', fcMode)] = wireMode === 'bytes' ? (forPython ? { __bytes__: '42' } : new TextEncoder().encode('42')) : '42';
 
   if (cfg.useInlineRecord) {
     const inner: Record<string, unknown> = {};
@@ -263,12 +250,12 @@ describe('v0.8.7 Differential Codegen Fuzzer (Core vs tsc --strict --declaration
         const c = built[i]!;
         const parsed = parse(c.specSrc, `specs/${c.areaName}.canon`);
         if (parsed.diagnostics.length > 0 || parsed.ast === null) {
-          throw new Error(`Case ${i} parse failed:\n${parsed.diagnostics.map((d) => d.message).join('\n')}\n${c.specSrc}`);
+          throw new Error(`Case ${i} parse failed:\n${parsed.diagnostics.map(d => d.message).join('\n')}\n${c.specSrc}`);
         }
         const checked = checkProgram([{ file: `specs/${c.areaName}.canon`, ast: parsed.ast }]);
-        const errs = checked.diagnostics.filter((d) => d.severity === 'error');
+        const errs = checked.diagnostics.filter(d => d.severity === 'error');
         if (errs.length > 0) {
-          throw new Error(`Case ${i} check failed:\n${errs.map((d) => `${d.code}:${d.message}`).join('\n')}\n${c.specSrc}`);
+          throw new Error(`Case ${i} check failed:\n${errs.map(d => `${d.code}:${d.message}`).join('\n')}\n${c.specSrc}`);
         }
         const area = checked.program.areas.get(c.areaName)!;
 
@@ -333,13 +320,7 @@ describe('v0.8.7 Differential Codegen Fuzzer (Core vs tsc --strict --declaration
       writeFileSync(
         manifestPath,
         JSON.stringify(
-          built.map((c, i) => ({
-            index: i,
-            area: c.areaName,
-            stateful: c.cfg.stateful,
-            expected: c.expectedScore,
-            wire: c.pyWire,
-          })),
+          built.map((c, i) => ({ index: i, area: c.areaName, stateful: c.cfg.stateful, expected: c.expectedScore, wire: c.pyWire })),
         ),
         'utf8',
       );

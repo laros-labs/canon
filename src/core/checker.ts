@@ -17,14 +17,7 @@ import type { OnMatchExpr } from './checker/shared.ts';
 import { checkSweepDecl } from './checker/sweeps.ts';
 import { checkDecisions, type CollectedMatch } from './decision.ts';
 import type { Diagnostic } from './diagnostics.ts';
-import {
-  addDiag,
-  fileForSpan,
-  type AreaEnv,
-  type CheckedFileInput,
-  type CheckOptions,
-  type ProgramEnv,
-} from './env.ts';
+import { addDiag, fileForSpan, type AreaEnv, type CheckedFileInput, type CheckOptions, type ProgramEnv } from './env.ts';
 import { resolveProgram } from './resolver.ts';
 import { checkDeadActions, createRuntimeInitialState, verifyAreaExamples } from './runtime.ts';
 
@@ -55,16 +48,16 @@ export function areaNeedsRuntimeCheck(area: AreaEnv): boolean {
   return (
     area.stateFields.size > 0 ||
     area.spec.decls.some(
-      (decl) => decl.kind === 'ActionDecl' || decl.kind === 'QueryDecl' || decl.kind === 'ExampleDecl' ||
-        (decl.kind === 'EntityDecl' && decl.fields.some((f) => f.defaultValue !== undefined)),
+      decl =>
+        decl.kind === 'ActionDecl' ||
+        decl.kind === 'QueryDecl' ||
+        decl.kind === 'ExampleDecl' ||
+        (decl.kind === 'EntityDecl' && decl.fields.some(f => f.defaultValue !== undefined)),
     )
   );
 }
 
-export function checkProgram(
-  files: readonly (SpecFile | CheckedFileInput)[],
-  options?: CheckOptions,
-): CheckResult {
+export function checkProgram(files: readonly (SpecFile | CheckedFileInput)[], options?: CheckOptions): CheckResult {
   const collectTimings = options?.collectTimings === true;
   const tResolveStart = collectTimings ? Date.now() : 0;
   const { program, diagnostics: resolveDiags } = resolveProgram(files, options);
@@ -75,10 +68,8 @@ export function checkProgram(
 
   const areaHasBlockingErrors = (area: AreaEnv): boolean =>
     (options?.skipStaticChecks === true ? [...resolveDiags, ...diags] : diags).some(
-      (d) =>
-        d.severity === 'error' &&
-        (d.area === area.areaName || area.fileSet.has(d.file)) &&
-        !(options?.draft === true && d.code === 'E305'),
+      d =>
+        d.severity === 'error' && (d.area === area.areaName || area.fileSet.has(d.file)) && !(options?.draft === true && d.code === 'E305'),
     );
 
   const tDeclsStart = collectTimings ? Date.now() : 0;
@@ -130,9 +121,7 @@ export function checkProgram(
         continue;
       }
       const tExStart = collectTimings ? Date.now() : 0;
-      const seedInfo = verifyAreaExamples(area, program, diags, initial.state, {
-        draft: options?.draft === true,
-      });
+      const seedInfo = verifyAreaExamples(area, program, diags, initial.state, { draft: options?.draft === true });
       const examplesMs = collectTimings ? Date.now() - tExStart : 0;
       const tDeadStart = collectTimings ? Date.now() : 0;
       checkDeadActions(area, program, diags, initial.state, seedInfo);
@@ -150,34 +139,22 @@ export function checkProgram(
   }
   const runtimeMs = collectTimings ? Date.now() - tRuntimeStart : 0;
 
-  const draftHoles = options?.draft === true ? diags.filter((d) => d.code === 'E305') : undefined;
-  const finalDiags =
-    options?.draft === true ? diags.filter((d) => d.code !== 'E305') : diags;
+  const draftHoles = options?.draft === true ? diags.filter(d => d.code === 'E305') : undefined;
+  const finalDiags = options?.draft === true ? diags.filter(d => d.code !== 'E305') : diags;
 
   return {
     program,
     diagnostics: finalDiags,
     ...(draftHoles !== undefined ? { draftHoles } : {}),
-    ...(collectTimings
-      ? { timings: { resolveMs, declsMs, decisionsMs, runtimeMs, areas: areaTimings } }
-      : {}),
+    ...(collectTimings ? { timings: { resolveMs, declsMs, decisionsMs, runtimeMs, areas: areaTimings } } : {}),
   };
 }
 
-export function checkFile(
-  file: SpecFile | CheckedFileInput,
-  options?: CheckOptions,
-): CheckResult {
+export function checkFile(file: SpecFile | CheckedFileInput, options?: CheckOptions): CheckResult {
   return checkProgram([file], options);
 }
 
-function checkDecl(
-  decl: Decl,
-  area: AreaEnv,
-  program: ProgramEnv,
-  diags: Diagnostic[],
-  onMatchExpr: OnMatchExpr,
-): void {
+function checkDecl(decl: Decl, area: AreaEnv, program: ProgramEnv, diags: Diagnostic[], onMatchExpr: OnMatchExpr): void {
   switch (decl.kind) {
     case 'TypeDecl':
       checkTypeAliasWhere(decl, area, program, diags, onMatchExpr);

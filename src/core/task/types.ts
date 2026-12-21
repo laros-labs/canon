@@ -59,12 +59,7 @@ export type AllowSpecItem =
       readonly isQuotedName: boolean;
       readonly span: Span;
     }
-  | {
-      readonly kind: 'add_kind';
-      readonly declKind: TaskSpecDeclKind;
-      readonly area: string;
-      readonly span: Span;
-    };
+  | { readonly kind: 'add_kind'; readonly declKind: TaskSpecDeclKind; readonly area: string; readonly span: Span };
 
 export type AllowCodeItem =
   | { readonly kind: 'owns'; readonly area: string; readonly span: Span }

@@ -88,11 +88,7 @@ export function compileBinaryIrExpr(
       }
       const lc = classifyEqOperand(expr.leftType);
       const rc = classifyEqOperand(expr.rightType);
-      const eqStrategy = tsAppEqualityStrategy(
-        lc.primitive,
-        rc.primitive,
-        lc.boxedOption || rc.boxedOption,
-      );
+      const eqStrategy = tsAppEqualityStrategy(lc.primitive, rc.primitive, lc.boxedOption || rc.boxedOption);
       if (eqStrategy === 'eq_strict') {
         const l = compileExpr(expr.left, ctx, PREC_EQ + 1);
         const r = compileExpr(expr.right, ctx, PREC_EQ + 1);
@@ -157,12 +153,7 @@ export function compileBinaryIrExpr(
         const l = compileExpr(expr.left, ctx, PREC_LOWEST);
         return expr.op === 'in' ? `is_${tsName}(${l})` : wrapPrec(`!is_${tsName}(${l})`, PREC_UNARY, parentPrec);
       }
-      const elemType =
-        rt.kind === 'map'
-          ? rt.key
-          : rt.kind === 'set' || rt.kind === 'list'
-            ? rt.elem
-            : expr.leftType;
+      const elemType = rt.kind === 'map' ? rt.key : rt.kind === 'set' || rt.kind === 'list' ? rt.elem : expr.leftType;
       const lc = classifyEqOperand(expr.leftType);
       const rc = classifyEqOperand(elemType);
       const useStrictEq = tsAppEqualityStrategy(lc.primitive, rc.primitive, lc.boxedOption || rc.boxedOption) === 'eq_strict';
@@ -173,10 +164,7 @@ export function compileBinaryIrExpr(
       const widenItem = leftU.kind === 'subset' || elemU.kind === 'subset';
       const eqExpr = (item: string): string =>
         useStrictEq ? `${widenItem ? `(${item} as string)` : item} === ${l}` : `canonEq(${item}, ${l})`;
-      const check =
-        rt.kind === 'map'
-          ? `${r}.some(([ek]) => ${eqExpr('ek')})`
-          : `${r}.some((el) => ${eqExpr('el')})`;
+      const check = rt.kind === 'map' ? `${r}.some(([ek]) => ${eqExpr('ek')})` : `${r}.some((el) => ${eqExpr('el')})`;
       return expr.op === 'in' ? check : wrapPrec(`!${check}`, PREC_UNARY, parentPrec);
     }
     case 'union':

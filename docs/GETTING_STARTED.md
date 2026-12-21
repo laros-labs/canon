@@ -94,10 +94,7 @@ gen_dir = "tests/.canon-gen"
 Create `src/parcel-route.ts`.
 
 ```ts
-export function routeParcel(
-  parcelSize: 'small' | 'large',
-  staffed: boolean,
-): 'locker' | 'counter' {
+export function routeParcel(parcelSize: 'small' | 'large', staffed: boolean): 'locker' | 'counter' {
   return parcelSize === 'small' && !staffed ? 'locker' : 'counter';
 }
 ```

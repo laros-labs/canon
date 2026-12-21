@@ -1,13 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type {
-  EntityHandle,
-  InitHandles,
-  QueryHandles,
-  SpecAdapter,
-  StepHandles,
-} from '../../src/core/adapter.ts';
+import type { EntityHandle, InitHandles, QueryHandles, SpecAdapter, StepHandles } from '../../src/core/adapter.ts';
 import { EmitterRegistry } from '../../src/core/emitter.ts';
 import { acquireLockdirSlot, type LockdirLease } from '../../src/core/lockdir.ts';
 import { format, parse } from '../../src/core/index.ts';
@@ -31,13 +25,25 @@ interface CliOracleState {
   readonly state: { readonly phase: FmtPhase; readonly queued_count: number; readonly dirty_count: number; readonly files_written: number };
   readonly imported?: {
     readonly canon_registry: {
-      readonly entities: { readonly RegisteredEmitter: ReadonlyMap<RegEmitterH, { readonly target_id: TargetNameH; readonly aliases: readonly TargetNameH[] }> };
+      readonly entities: {
+        readonly RegisteredEmitter: ReadonlyMap<RegEmitterH, { readonly target_id: TargetNameH; readonly aliases: readonly TargetNameH[] }>;
+      };
     };
   };
 }
 
-interface RealFmtFile { readonly path: string; readonly position: number; status: FmtStatus; written: boolean }
-interface RealLockEntry { readonly slot: number; readonly ownerReal: string; stale: boolean; readonly lease: LockdirLease }
+interface RealFmtFile {
+  readonly path: string;
+  readonly position: number;
+  status: FmtStatus;
+  written: boolean;
+}
+interface RealLockEntry {
+  readonly slot: number;
+  readonly ownerReal: string;
+  stale: boolean;
+  readonly lease: LockdirLease;
+}
 
 interface CliDriver {
   readonly tmpDir: string;
@@ -71,16 +77,22 @@ function compareWorkerHandles(a: string, b: string): number {
 async function withMutex<T>(d: CliDriver, fn: () => Promise<T>): Promise<T> {
   const prev = d.lock;
   let rel!: () => void;
-  d.lock = new Promise<void>((res) => { rel = res; });
+  d.lock = new Promise<void>(res => {
+    rel = res;
+  });
   await prev;
-  try { return await fn(); } finally { rel(); }
+  try {
+    return await fn();
+  } finally {
+    rel();
+  }
 }
 
 function seedImportedRegistry(imported: CliOracleState['imported'], handles: InitHandles, registry: EmitterRegistry): void {
   if (imported === undefined) return;
   for (const [, row] of imported.canon_registry.entities.RegisteredEmitter.entries()) {
     const rid = handles.toReal(row.target_id);
-    const aliases = row.aliases.map((a) => handles.toReal(a));
+    const aliases = row.aliases.map(a => handles.toReal(a));
     registry.register({ id: rid, aliases, emitArea: () => [] });
   }
 }
@@ -102,10 +114,18 @@ export const cliWorkspaceAdapter: SpecAdapter<
     const registry = new EmitterRegistry();
     seedImportedRegistry(imported, handles, registry);
     return {
-      tmpDir, locksDir, importedRegistry: registry,
-      fmtFiles: new Map(), lockLeases: new Map(),
-      phase: 'validating', queuedCount: 0, dirtyCount: 0, filesWritten: 0,
-      nextFmtSeq: 1, nextLeaseSeq: 1, lock: Promise.resolve(),
+      tmpDir,
+      locksDir,
+      importedRegistry: registry,
+      fmtFiles: new Map(),
+      lockLeases: new Map(),
+      phase: 'validating',
+      queuedCount: 0,
+      dirtyCount: 0,
+      filesWritten: 0,
+      nextFmtSeq: 1,
+      nextLeaseSeq: 1,
+      lock: Promise.resolve(),
     };
   },
   async hydrate(state, handles): Promise<CliDriver> {
@@ -131,15 +151,24 @@ export const cliWorkspaceAdapter: SpecAdapter<
       host.writeFileText(join(slotPath, 'pid'), `${process.pid}\n`);
       handles.bind(h, rid);
       lockLeases.set(rid, {
-        slot: row.slot, ownerReal: handles.toReal(row.owner), stale: row.stale,
+        slot: row.slot,
+        ownerReal: handles.toReal(row.owner),
+        stale: row.stale,
         lease: { slotIndex: Number(row.slot), slotPath, release: () => host.rmDirRecursive(slotPath) },
       });
     }
     return {
-      tmpDir, locksDir, importedRegistry: registry, fmtFiles, lockLeases,
-      phase: state.state.phase, queuedCount: state.state.queued_count,
-      dirtyCount: state.state.dirty_count, filesWritten: state.state.files_written,
-      nextFmtSeq: state.entities.FmtTarget.size + 10, nextLeaseSeq: state.entities.LockLease.size + 10,
+      tmpDir,
+      locksDir,
+      importedRegistry: registry,
+      fmtFiles,
+      lockLeases,
+      phase: state.state.phase,
+      queuedCount: state.state.queued_count,
+      dirtyCount: state.state.dirty_count,
+      filesWritten: state.state.files_written,
+      nextFmtSeq: state.entities.FmtTarget.size + 10,
+      nextLeaseSeq: state.entities.LockLease.size + 10,
       lock: Promise.resolve(),
     };
   },
@@ -182,7 +211,10 @@ export const cliWorkspaceAdapter: SpecAdapter<
           const target = d.fmtFiles.get(handles.toReal(call.args.target as FmtTargetH))!;
           let written = 0;
           for (const f of d.fmtFiles.values()) {
-            if (f.position < target.position && f.status === 'valid_dirty') { f.written = true; written += 1; }
+            if (f.position < target.position && f.status === 'valid_dirty') {
+              f.written = true;
+              written += 1;
+            }
           }
           d.phase = 'write_failed';
           d.filesWritten = written;
@@ -211,7 +243,9 @@ export const cliWorkspaceAdapter: SpecAdapter<
             const rid = `lease-${d.nextLeaseSeq++}`;
             const leaseH = handles.created('LockLease', rid);
             d.lockLeases.set(rid, {
-              slot: slotIdx, ownerReal: handles.toReal(p), stale: false,
+              slot: slotIdx,
+              ownerReal: handles.toReal(p),
+              stale: false,
               lease: { slotIndex: slotIdx, slotPath, release: () => host.rmDirRecursive(slotPath) },
             });
             entries.push([p, leaseH]);
@@ -232,10 +266,7 @@ export const cliWorkspaceAdapter: SpecAdapter<
   },
   async query(d, call, handles) {
     const realName = handles.toReal(call.args.name);
-    return {
-      query: 'is_cli_target_available',
-      result: d.importedRegistry.list().some((e) => e.id === realName),
-    };
+    return { query: 'is_cli_target_available', result: d.importedRegistry.list().some(e => e.id === realName) };
   },
   async project(d, handles) {
     const FmtTarget = new Map<FmtTargetH, { readonly position: number; readonly status: FmtStatus; readonly written: boolean }>();

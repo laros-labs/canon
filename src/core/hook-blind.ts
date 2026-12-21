@@ -20,15 +20,7 @@ export const READ_TOOLS = new Set([
   'search_files',
 ]);
 
-const UNPATHED_SEARCH_TOOLS = new Set([
-  'grep',
-  'grep_search',
-  'glob',
-  'find_by_name',
-  'list_dir',
-  'ls',
-  'search_files',
-]);
+const UNPATHED_SEARCH_TOOLS = new Set(['grep', 'grep_search', 'glob', 'find_by_name', 'list_dir', 'ls', 'search_files']);
 
 export const READ_PATH_INPUT_KEYS = new Set([
   'file_path',
@@ -57,8 +49,7 @@ function normalizeCandidate(
 ): { readonly posixRel: string; readonly outsideWorkspace: boolean } {
   const cleaned = toPosixPath(rawPath.trim().replace(/^['"]|['"]$/g, ''));
   if (cleaned.length === 0) return { posixRel: '', outsideWorkspace: false };
-  const resolved =
-    canonicalize !== undefined && workspaceRoot !== undefined ? toPosixPath(canonicalize(cleaned, workspaceRoot)) : cleaned;
+  const resolved = canonicalize !== undefined && workspaceRoot !== undefined ? toPosixPath(canonicalize(cleaned, workspaceRoot)) : cleaned;
   const resolvedIsAbs = resolved.startsWith('/') || /^[A-Za-z]:\//.test(resolved);
   if (workspaceRoot !== undefined && resolvedIsAbs) {
     const rootPosix = toPosixPath(canonicalize !== undefined ? canonicalize(workspaceRoot) : workspaceRoot).replace(/\/+$/, '');
@@ -90,11 +81,7 @@ export function isOutsideWorkspacePath(
 }
 
 /** Collects owned code prefixes referenced by `contract` (falling back to all workspace `owns code` entries). */
-export function collectTaskOwnedCodePrefixes(
-  contract: TaskContractFile,
-  headProgram: ProgramEnv,
-  config: CanonConfig,
-): readonly string[] {
+export function collectTaskOwnedCodePrefixes(contract: TaskContractFile, headProgram: ProgramEnv, config: CanonConfig): readonly string[] {
   const targetAreas = new Set<string>();
   for (const s of contract.scope.allowSpec) targetAreas.add(s.area);
   for (const a of contract.scope.allowCode) {
@@ -124,8 +111,8 @@ export function collectTaskOwnedCodePrefixes(
 }
 
 function globTargetMatchesOwned(relClean: string, prefClean: string): boolean {
-  const relSegs = relClean.split('/').filter((s) => s.length > 0 && s !== '.');
-  const prefSegs = prefClean.split('/').filter((s) => s.length > 0 && s !== '.');
+  const relSegs = relClean.split('/').filter(s => s.length > 0 && s !== '.');
+  const prefSegs = prefClean.split('/').filter(s => s.length > 0 && s !== '.');
   if (prefSegs.length === 0) return false;
   for (let i = 0; i < relSegs.length; i++) {
     const seg = relSegs[i]!;
@@ -136,7 +123,12 @@ function globTargetMatchesOwned(relClean: string, prefClean: string): boolean {
       if (seg !== target) return false;
     } else {
       try {
-        const rx = new RegExp(`^${seg.replace(/[.+^${}()|\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`);
+        const rx = new RegExp(
+          `^${seg
+            .replace(/[.+^${}()|\\]/g, '\\$&')
+            .replace(/\*/g, '.*')
+            .replace(/\?/g, '.')}$`,
+        );
         if (!rx.test(target)) return false;
       } catch {
         return false;
@@ -162,7 +154,9 @@ export function isPathTargetingOwnedCode(
   const hasGlob = /[*?[]/.test(relClean);
   for (const rawPref of ownedPrefixes) {
     if (matchesOwnedPathPattern(rel, rawPref)) return true;
-    const prefClean = toPosixPath(rawPref).replace(/^(?:\.\/)+/, '').replace(/\/+$/, '');
+    const prefClean = toPosixPath(rawPref)
+      .replace(/^(?:\.\/)+/, '')
+      .replace(/\/+$/, '');
     if (prefClean.length === 0) continue;
     if (prefClean === relClean || prefClean.startsWith(`${relClean}/`)) return true;
     if (hasGlob && globTargetMatchesOwned(relClean, prefClean)) return true;
@@ -182,8 +176,26 @@ export function collectReadInputPaths(input: Record<string, unknown>, toolLower:
 }
 
 const SEARCH_CMD_VALUE_FLAGS = new Set([
-  '-e', '--regexp', '-f', '--file', '-g', '--glob', '-t', '--type', '-T', '--type-not',
-  '-A', '-B', '-C', '--context', '-m', '--max-count', '-j', '--threads', '-d', '--max-depth',
+  '-e',
+  '--regexp',
+  '-f',
+  '--file',
+  '-g',
+  '--glob',
+  '-t',
+  '--type',
+  '-T',
+  '--type-not',
+  '-A',
+  '-B',
+  '-C',
+  '--context',
+  '-m',
+  '--max-count',
+  '-j',
+  '--threads',
+  '-d',
+  '--max-depth',
 ]);
 const SEARCH_PATTERN_FLAGS = new Set(['-e', '--regexp', '-f', '--file']);
 const SHELL_SEARCH_CMDS = new Set(['rg', 'grep', 'egrep', 'fgrep', 'find', 'fd', 'ag', 'ack', 'tree', 'ls']);
@@ -217,9 +229,11 @@ function expandShellTokenCandidates(tok: string): string[] {
 
 function unpathedSearchTargetsWorkspace(baseCmd: string | undefined, args: readonly string[], hasStdinPipe: boolean): boolean {
   if (baseCmd === undefined || !SHELL_SEARCH_CMDS.has(baseCmd)) return false;
-  const hasRecFlag = args.some((a) => a === '-r' || a === '-R' || a === '--recursive' || a === '--dereference-recursive' || /^-[A-Za-z]*[rR]/.test(a));
+  const hasRecFlag = args.some(
+    a => a === '-r' || a === '-R' || a === '--recursive' || a === '--dereference-recursive' || /^-[A-Za-z]*[rR]/.test(a),
+  );
   if ((baseCmd === 'grep' || baseCmd === 'egrep' || baseCmd === 'fgrep') && !hasRecFlag) return false;
-  if (baseCmd === 'ls' && !args.some((a) => a === '-R' || a === '--recursive' || /^-[A-Za-z]*R/.test(a))) return false;
+  if (baseCmd === 'ls' && !args.some(a => a === '-R' || a === '--recursive' || /^-[A-Za-z]*R/.test(a))) return false;
   if ((baseCmd === 'rg' || baseCmd === 'ag' || baseCmd === 'ack') && hasStdinPipe) return false;
   if (baseCmd === 'find') {
     return args.length === 0 || args[0]!.startsWith('-') || args[0] === '!' || args[0] === '(';
@@ -228,9 +242,15 @@ function unpathedSearchTargetsWorkspace(baseCmd: string | undefined, args: reado
   let hasPatternFlag = false;
   let posCount = 0;
   for (const a of args) {
-    if (skipNext) { skipNext = false; continue; }
+    if (skipNext) {
+      skipNext = false;
+      continue;
+    }
     if (SEARCH_PATTERN_FLAGS.has(a) || a.startsWith('--regexp=') || a.startsWith('--file=')) hasPatternFlag = true;
-    if (SEARCH_CMD_VALUE_FLAGS.has(a)) { skipNext = true; continue; }
+    if (SEARCH_CMD_VALUE_FLAGS.has(a)) {
+      skipNext = true;
+      continue;
+    }
     if (a.startsWith('-')) continue;
     posCount++;
   }
@@ -247,7 +267,10 @@ function splitSegmentsWithPipeInfo(command: string): { readonly seg: string; rea
   for (const seg of raw) {
     out.push({ seg, hasStdinPipe: prevEndedWithPipe });
     const idx = command.indexOf(seg, searchFrom);
-    if (idx === -1) { prevEndedWithPipe = false; continue; }
+    if (idx === -1) {
+      prevEndedWithPipe = false;
+      continue;
+    }
     let after = idx + seg.length;
     while (after < command.length && /\s/.test(command[after]!)) after++;
     prevEndedWithPipe = command[after] === '|' && command[after + 1] !== '|';
@@ -285,7 +308,11 @@ function skipSearchPatternPositional(baseCmd: string | undefined, tokens: readon
       continue;
     }
     if (SEARCH_PATTERN_FLAGS.has(tok) || tok.startsWith('--file=')) hasPatternFlag = true;
-    if (SEARCH_CMD_VALUE_FLAGS.has(tok)) { skipNext = true; out.push(tok); continue; }
+    if (SEARCH_CMD_VALUE_FLAGS.has(tok)) {
+      skipNext = true;
+      out.push(tok);
+      continue;
+    }
     if (!skippedPositional && !hasPatternFlag && !tok.startsWith('-') && !tok.includes('<')) {
       skippedPositional = true;
       continue;
@@ -329,10 +356,7 @@ export function evaluateTaskBlindReadTool(
   bashCommand: string | undefined,
   ctx: TaskHookContext | undefined,
   headProgram: ProgramEnv,
-  options: {
-    readonly workspaceRoot?: string;
-    readonly canonicalizePath?: (p: string, baseDir?: string) => string;
-  },
+  options: { readonly workspaceRoot?: string; readonly canonicalizePath?: (p: string, baseDir?: string) => string },
 ): { readonly allow: false; readonly code: 'BLIND_SPEC_READ_BLOCKED'; readonly targetPath: string; readonly reason: string } | null {
   if (ctx?.contract == null || ctx.contract.phase !== 'spec') return null;
   const blindEnabled = ctx.contract.blindSpecReads === true || ctx.config.hook.blind_spec_reads === true;
@@ -376,8 +400,5 @@ export function checkHookBlindAccess(
   canonicalizePath?: (p: string, baseDir?: string) => string,
 ): { readonly allow: false; readonly code: 'BLIND_SPEC_READ_BLOCKED'; readonly targetPath: string; readonly reason: string } | null {
   if (ctx?.contract?.phase !== 'spec') return null;
-  return evaluateTaskBlindReadTool(toolLower, inputObj, bashCommand, ctx, getOrBuildHeadProgram(ctx), {
-    workspaceRoot,
-    canonicalizePath,
-  });
+  return evaluateTaskBlindReadTool(toolLower, inputObj, bashCommand, ctx, getOrBuildHeadProgram(ctx), { workspaceRoot, canonicalizePath });
 }

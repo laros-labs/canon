@@ -1,11 +1,5 @@
 import { escapeString } from '../formatter/comments.ts';
-import type {
-  AllowCodeItem,
-  AllowSpecItem,
-  ReproEntry,
-  TaskContractFile,
-  TaskSymbolRef,
-} from './types.ts';
+import type { AllowCodeItem, AllowSpecItem, ReproEntry, TaskContractFile, TaskSymbolRef } from './types.ts';
 
 function formatSymbolRef(ref: TaskSymbolRef): string {
   const sym = ref.isQuotedName ? escapeString(ref.symbol) : ref.symbol;
@@ -28,11 +22,7 @@ function formatAllowCodeItem(item: AllowCodeItem): string {
 
 function formatReproEntry(entry: ReproEntry): string {
   const target =
-    entry.target.kind === 'spec'
-      ? 'spec'
-      : entry.target.kind === 'binds'
-        ? 'binds'
-        : `adapter(${escapeString(entry.target.adapterId)})`;
+    entry.target.kind === 'spec' ? 'spec' : entry.target.kind === 'binds' ? 'binds' : `adapter(${escapeString(entry.target.adapterId)})`;
   return `    example ${entry.area}::${escapeString(entry.exampleName)} on ${target}`;
 }
 
@@ -53,10 +43,7 @@ export function formatTaskContract(ast: TaskContractFile): string {
     lines.push(`  decision: ${escapeString(ast.decision)}`);
   }
 
-  const hasScope =
-    ast.scope.allowSpecExplicit ||
-    ast.scope.allowSpec.length > 0 ||
-    ast.scope.allowCode.length > 0;
+  const hasScope = ast.scope.allowSpecExplicit || ast.scope.allowSpec.length > 0 || ast.scope.allowCode.length > 0;
   if (hasScope) {
     lines.push('');
     lines.push('  scope {');

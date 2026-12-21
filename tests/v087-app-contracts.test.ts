@@ -192,11 +192,7 @@ assert bc.run_billing_query(s1_res.next_state, bc.QueryInput("total_settled", {}
 assert bc.check_billing_invariants(s1_res.next_state) == []
 sys.stdout.write("PY_CONTRACT_OK")
 `;
-      const pyExec = spawnSync('/usr/bin/python3', ['-c', pyTestScript], {
-        cwd: dir,
-        encoding: 'utf8',
-        timeout: 20000,
-      });
+      const pyExec = spawnSync('/usr/bin/python3', ['-c', pyTestScript], { cwd: dir, encoding: 'utf8', timeout: 20000 });
       if (pyExec.status !== 0) {
         throw new Error(`Python contract execution failed:\n${pyExec.stdout}\n${pyExec.stderr}`);
       }
@@ -438,9 +434,21 @@ rule echo_blob(h: BlobHolder) -> SecretBlob
       const tscRes = spawnSync(
         TSC_BIN,
         [
-          '--strict', '--noUnusedLocals', '--declaration', '--emitDeclarationOnly',
-          '--outDir', dtsDir, '--target', 'ES2022', '--module', 'ESNext', '--moduleResolution', 'bundler',
-          baseTs, edgeTs, bytesTs,
+          '--strict',
+          '--noUnusedLocals',
+          '--declaration',
+          '--emitDeclarationOnly',
+          '--outDir',
+          dtsDir,
+          '--target',
+          'ES2022',
+          '--module',
+          'ESNext',
+          '--moduleResolution',
+          'bundler',
+          baseTs,
+          edgeTs,
+          bytesTs,
         ],
         { cwd: dir, encoding: 'utf8', timeout: 30000 },
       );
@@ -465,18 +473,20 @@ rule echo_blob(h: BlobHolder) -> SecretBlob
       expect(mod.kw_rule(1, '{ActionOutcome}')).toBe('no');
 
       // Inline Int bounds & unsafe int rejection (single error)
-      expect(mod.decodeBoxedWrap({
-        nested: { tag: 'some', value: null },
-        marker: { tag: 'some', value: undefined },
-        inline_rec: { a: 7, b: 'x' },
-        tags: ['high', 'low'],
-        counts: [['k', 1]],
-        pair: [1, 'p'],
-        inline_int: Number.MAX_SAFE_INTEGER + 2,
-        flag: { '@type': true, code: 4 },
-        uid: 'u1',
-        uid2: 'u2',
-      }).ok).toBe(false);
+      expect(
+        mod.decodeBoxedWrap({
+          nested: { tag: 'some', value: null },
+          marker: { tag: 'some', value: undefined },
+          inline_rec: { a: 7, b: 'x' },
+          tags: ['high', 'low'],
+          counts: [['k', 1]],
+          pair: [1, 'p'],
+          inline_int: Number.MAX_SAFE_INTEGER + 2,
+          flag: { '@type': true, code: 4 },
+          uid: 'u1',
+          uid2: 'u2',
+        }).ok,
+      ).toBe(false);
 
       // Valid BoxedWrap + KwFields with field_options omit / undefined
       const okWrap = mod.decodeBoxedWrap({
@@ -495,13 +505,7 @@ rule echo_blob(h: BlobHolder) -> SecretBlob
       expect(okWrap.value.nested).toEqual({ tag: 'some', value: null });
       expect(okWrap.value.tags).toEqual(['high', 'low', 'high']);
 
-      const okKw = mod.decodeKwFields({
-        from: 'src',
-        class: 3,
-        'user-id': 'u-9',
-        toString: 'ok-str',
-        ts: '12345',
-      });
+      const okKw = mod.decodeKwFields({ from: 'src', class: 3, 'user-id': 'u-9', toString: 'ok-str', ts: '12345' });
       expect(okKw.ok).toBe(true);
       expect(Object.prototype.hasOwnProperty.call(okKw.value, 'note')).toBe(false);
       // Explicit null rejected under omit & undefined
@@ -708,8 +712,16 @@ action touch(h: OmitHolder, u: AliasU, a: ActionRunResult, im: ImportedStates) -
 `,
         'utf8',
       );
-      writeFileSync(join(dir, 'specs/dep_one.canon'), 'canon 0.8\narea dep_one\nstate { v1: Int = 10 }\nquery q1() -> Int because "dep1" { return state.v1 }\n', 'utf8');
-      writeFileSync(join(dir, 'specs/dep_two.canon'), 'canon 0.8\narea dep_two\nstate { v2: Int = 20 }\nquery q2() -> Int because "dep2" { return state.v2 }\n', 'utf8');
+      writeFileSync(
+        join(dir, 'specs/dep_one.canon'),
+        'canon 0.8\narea dep_one\nstate { v1: Int = 10 }\nquery q1() -> Int because "dep1" { return state.v1 }\n',
+        'utf8',
+      );
+      writeFileSync(
+        join(dir, 'specs/dep_two.canon'),
+        'canon 0.8\narea dep_two\nstate { v2: Int = 20 }\nquery q2() -> Int because "dep2" { return state.v2 }\n',
+        'utf8',
+      );
       writeFileSync(
         join(dir, 'specs/atom_host.canon'),
         `canon 0.8
@@ -774,14 +786,24 @@ query sum_deps() -> Int
         'dep_one.contract.gen.ts',
         'dep_two.contract.gen.ts',
         'atom_host.contract.gen.ts',
-      ].map((f) => join(dir, 'gen', f));
+      ].map(f => join(dir, 'gen', f));
       const dtsDir = join(dir, 'gen/dts');
       mkdirSync(dtsDir, { recursive: true });
       const tscRes = spawnSync(
         TSC_BIN,
         [
-          '--strict', '--noUnusedLocals', '--declaration', '--emitDeclarationOnly',
-          '--outDir', dtsDir, '--target', 'ES2022', '--module', 'ESNext', '--moduleResolution', 'bundler',
+          '--strict',
+          '--noUnusedLocals',
+          '--declaration',
+          '--emitDeclarationOnly',
+          '--outDir',
+          dtsDir,
+          '--target',
+          'ES2022',
+          '--module',
+          'ESNext',
+          '--moduleResolution',
+          'bundler',
           ...tsFiles,
         ],
         { cwd: dir, encoding: 'utf8', timeout: 30000 },
@@ -803,30 +825,25 @@ query sum_deps() -> Int
       expect(pureTs.decodeAliasTier('BOGUS').ok).toBe(false);
       expect(pureTs.decodeAliasRange({ lo: 5, hi: 2 }).ok).toBe(false);
       expect(pureTs.decodeAliasRange({ lo: 2, hi: 5 }).ok).toBe(true);
-      expect(pureTs.decodeBigRec({
-        opt_id: 1n,
-        ids: [2n, 3n],
-        pair: [4n, 'ok'],
-        counts: [['k', 5n]],
-        ts_list: [new TextEncoder().encode('99')],
-        sub: { n: 7n, opt_n: 8n },
-      }).ok).toBe(true);
-      expect(pureTs.decodeBigRec({
-        opt_id: 1,
-        ids: [],
-        pair: [1, 'no'],
-        counts: [],
-        ts_list: [],
-        sub: { n: 1, opt_n: null },
-      }).ok).toBe(false);
+      expect(
+        pureTs.decodeBigRec({
+          opt_id: 1n,
+          ids: [2n, 3n],
+          pair: [4n, 'ok'],
+          counts: [['k', 5n]],
+          ts_list: [new TextEncoder().encode('99')],
+          sub: { n: 7n, opt_n: 8n },
+        }).ok,
+      ).toBe(true);
+      expect(pureTs.decodeBigRec({ opt_id: 1, ids: [], pair: [1, 'no'], counts: [], ts_list: [], sub: { n: 1, opt_n: null } }).ok).toBe(
+        false,
+      );
 
       expect(partTs.decodeAliasU({ type: true, code: 7 }).ok).toBe(true);
       expect(partTs.decodeAliasU({ kind: 'plain_b' }).ok).toBe(true);
-      expect(partTs.decodeOmitHolder({
-        inner: { req: 1, opt: 2 },
-        step_action: 9,
-        ts: new TextEncoder().encode('not_num'),
-      }).ok).toBe(false);
+      expect(partTs.decodeOmitHolder({ inner: { req: 1, opt: 2 }, step_action: 9, ts: new TextEncoder().encode('not_num') }).ok).toBe(
+        false,
+      );
       expect(partTs.decodeSpec_ActionRunResult({ y: 3 }).ok).toBe(true);
       expect(partTs.decodeSpec_ImportedStates({ z: 4 }).ok).toBe(true);
       expect(atomTs.is_badge_pos).toBeUndefined();
@@ -1007,8 +1024,18 @@ query calc_fee(base_cents: Int) -> Int
       const tscRes = spawnSync(
         TSC_BIN,
         [
-          '--strict', '--noUnusedLocals', '--declaration', '--emitDeclarationOnly',
-          '--outDir', dtsDir, '--target', 'ES2022', '--module', 'ESNext', '--moduleResolution', 'bundler',
+          '--strict',
+          '--noUnusedLocals',
+          '--declaration',
+          '--emitDeclarationOnly',
+          '--outDir',
+          dtsDir,
+          '--target',
+          'ES2022',
+          '--module',
+          'ESNext',
+          '--moduleResolution',
+          'bundler',
           consumerTsPath,
           edgeTsPath,
         ],
@@ -1117,10 +1144,7 @@ sys.stdout.write("BUGS1TO6_PY_OK")
         { file: 'specs/iso.canon', ast: localAst },
         { file: 'specs/other.canon', ast: otherAst },
       ]);
-      const syntheticProg = {
-        ...checked.program,
-        areaOrder: checked.program.areaOrder.filter((a) => a.areaName !== 'iso'),
-      };
+      const syntheticProg = { ...checked.program, areaOrder: checked.program.areaOrder.filter(a => a.areaName !== 'iso') };
       const isoMeta = resolveAreaAppCodec(checked.program.areas.get('iso')!, DEFAULT_CANON_CONFIG.codec, 'typescript', syntheticProg);
       expect(codecForTypeEntry('iso', 'Item', isoMeta).field_case).toBe('camel');
     } finally {

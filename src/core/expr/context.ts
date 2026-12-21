@@ -1,21 +1,7 @@
-import type {
-  Expr,
-  IdentNode,
-  Pattern,
-  QualifiedName,
-} from '../ast.ts';
+import type { Expr, IdentNode, Pattern, QualifiedName } from '../ast.ts';
 import type { Diagnostic, DiagnosticCode, Span } from '../diagnostics.ts';
-import {
-  addDiag,
-  fileForSpan,
-  resolveTypeExpr,
-  type AreaEnv,
-  type ProgramEnv,
-} from '../env.ts';
-import {
-  BUILTIN_FUNCTION_NAMES,
-  type SemType,
-} from '../types.ts';
+import { addDiag, fileForSpan, resolveTypeExpr, type AreaEnv, type ProgramEnv } from '../env.ts';
+import { BUILTIN_FUNCTION_NAMES, type SemType } from '../types.ts';
 
 export type NarrowingMap = Map<string, SemType>;
 
@@ -54,21 +40,14 @@ export type CheckContext = {
   readonly inNext: boolean;
   readonly selfType?: SemType;
   readonly onStateRead?: () => void;
-  readonly onMatchExpr?: (
-    expr: Extract<Expr, { kind: 'match' }>,
-    scrutineeType: SemType,
-  ) => void;
+  readonly onMatchExpr?: (expr: Extract<Expr, { kind: 'match' }>, scrutineeType: SemType) => void;
 };
 
 /** Callbacks injected from the expr facade to avoid circular module imports. */
 export type SynthOps = {
   readonly synthExpr: (expr: Expr, ctx: CheckContext, expectedHint?: SemType) => SemType;
   readonly checkExpr: (expr: Expr, expected: SemType, ctx: CheckContext) => SemType;
-  readonly checkPattern: (
-    pat: Pattern,
-    rawScrutineeType: SemType,
-    ctx: CheckContext,
-  ) => Map<string, SemType>;
+  readonly checkPattern: (pat: Pattern, rawScrutineeType: SemType, ctx: CheckContext) => Map<string, SemType>;
 };
 
 export function makeBaseContext(
@@ -79,10 +58,7 @@ export function makeBaseContext(
   options?: {
     readonly selfType?: SemType;
     readonly onStateRead?: () => void;
-    readonly onMatchExpr?: (
-      expr: Extract<Expr, { kind: 'match' }>,
-      scrutineeType: SemType,
-    ) => void;
+    readonly onMatchExpr?: (expr: Extract<Expr, { kind: 'match' }>, scrutineeType: SemType) => void;
   },
 ): CheckContext {
   return {
@@ -109,9 +85,7 @@ export function cloneContext(
 ): CheckContext {
   const selfType = overrides?.selfType ?? ctx.selfType;
   const nonNoneOptionVars =
-    overrides !== undefined && 'nonNoneOptionVars' in overrides
-      ? overrides.nonNoneOptionVars
-      : ctx.nonNoneOptionVars;
+    overrides !== undefined && 'nonNoneOptionVars' in overrides ? overrides.nonNoneOptionVars : ctx.nonNoneOptionVars;
   const onStateRead = overrides?.onStateRead ?? ctx.onStateRead;
   const onMatchExpr = overrides?.onMatchExpr ?? ctx.onMatchExpr;
   return {
@@ -133,51 +107,23 @@ export function cloneContext(
   };
 }
 
-export function diag(
-  ctx: CheckContext,
-  code: DiagnosticCode,
-  span: Span,
-  message: string,
-  severity: 'error' | 'warning' = 'error',
-): void {
-  addDiag(ctx.diags, code, fileForSpan(ctx.area, span), span, message, {
-    severity,
-    area: ctx.area.areaName,
-  });
+export function diag(ctx: CheckContext, code: DiagnosticCode, span: Span, message: string, severity: 'error' | 'warning' = 'error'): void {
+  addDiag(ctx.diags, code, fileForSpan(ctx.area, span), span, message, { severity, area: ctx.area.areaName });
 }
 
-export function checkBuiltinShadowing(
-  ctx: CheckContext,
-  name: IdentNode,
-  kindLabel: string,
-): void {
+export function checkBuiltinShadowing(ctx: CheckContext, name: IdentNode, kindLabel: string): void {
   const n = name.name;
   if (n === '__error__') return;
   if (BUILTIN_FUNCTION_NAMES.has(n)) {
-    diag(
-      ctx,
-      'E203',
-      name.span,
-      `${kindLabel} "${n}" shadows built-in function "${n}".`,
-    );
+    diag(ctx, 'E203', name.span, `${kindLabel} "${n}" shadows built-in function "${n}".`);
   }
 }
 
-export function bindLocal(
-  ctx: CheckContext,
-  name: IdentNode,
-  type: SemType,
-  kindLabel: string,
-): void {
+export function bindLocal(ctx: CheckContext, name: IdentNode, type: SemType, kindLabel: string): void {
   if (name.name === '__error__') return;
   checkBuiltinShadowing(ctx, name, kindLabel);
   if (ctx.locals.has(name.name)) {
-    diag(
-      ctx,
-      'E202',
-      name.span,
-      `Duplicate local binding "${name.name}" in the same scope.`,
-    );
+    diag(ctx, 'E202', name.span, `Duplicate local binding "${name.name}" in the same scope.`);
   }
   if (ctx.nonNoneOptionVars?.has(name.name)) {
     const nextNonNone = new Set(ctx.nonNoneOptionVars);
@@ -188,27 +134,18 @@ export function bindLocal(
 }
 
 export function qnameText(q: QualifiedName): string {
-  return q.segments.map((s) => s.name).join('::');
+  return q.segments.map(s => s.name).join('::');
 }
 
 export function recordLabel(label: IdentNode, ctx: CheckContext): void {
   if (ctx.seenLabels.has(label.name)) {
-    diag(
-      ctx,
-      'E202',
-      label.span,
-      `Duplicate label "@${label.name}" within the same declaration.`,
-    );
+    diag(ctx, 'E202', label.span, `Duplicate label "@${label.name}" within the same declaration.`);
     return;
   }
   ctx.seenLabels.add(label.name);
 }
 
-export function checkStateAccessAllowed(
-  span: Span,
-  ctx: CheckContext,
-  subject = 'mutable state',
-): void {
+export function checkStateAccessAllowed(span: Span, ctx: CheckContext, subject = 'mutable state'): void {
   ctx.onStateRead?.();
   if (ctx.mode === 'grid') {
     diag(ctx, 'E212', span, `Grids must be pure and cannot access ${subject}.`);
@@ -221,12 +158,7 @@ export function checkStateAccessAllowed(
   } else if (ctx.mode === 'assume') {
     diag(ctx, 'E408', span, `"assume" cannot reference ${subject}.`);
   } else if (ctx.mode === 'law_any' && ctx.hasExplicitStateParam && !ctx.inAtState) {
-    diag(
-      ctx,
-      'E218',
-      span,
-      'Hyperproperty law with explicit "state" parameters must qualify state reads via at(s, ...).',
-    );
+    diag(ctx, 'E218', span, 'Hyperproperty law with explicit "state" parameters must qualify state reads via at(s, ...).');
   }
 }
 
@@ -243,11 +175,7 @@ export function clearStateNarrowings(
   return innerCtx;
 }
 
-export function checkAssumeAtomArea(
-  atomT: Extract<SemType, { kind: 'atom' }>,
-  span: Span,
-  ctx: CheckContext,
-): void {
+export function checkAssumeAtomArea(atomT: Extract<SemType, { kind: 'atom' }>, span: Span, ctx: CheckContext): void {
   if (atomT.area !== ctx.area.areaName) {
     diag(
       ctx,
@@ -262,10 +190,5 @@ export function resolveNamedTypeRefForExpr(
   ctx: CheckContext,
   ref: { readonly area?: IdentNode; readonly name: IdentNode; readonly span: Span },
 ): SemType {
-  return resolveTypeExpr(
-    ctx.area,
-    ctx.program,
-    { kind: 'named', ref, typeArgs: [], optional: false, span: ref.span },
-    ctx.diags,
-  );
+  return resolveTypeExpr(ctx.area, ctx.program, { kind: 'named', ref, typeArgs: [], optional: false, span: ref.span }, ctx.diags);
 }

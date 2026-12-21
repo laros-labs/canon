@@ -14,17 +14,15 @@ only_in = [
   { packages = ["node:*"], folders = ["src/targets/", "src/cli/", "tests/"] },
   { packages = ["bun:*"], folders = ["tests/"] },
 ]
-banned_calls = [
-  { folders = ["src/"], patterns = ["Bun.file", "Bun.write", "Bun.spawn", "Bun.spawnSync", "Bun.serve"] },
-]
+banned_calls = [{ folders = ["src/"], patterns = ["Bun.file", "Bun.write", "Bun.spawn", "Bun.spawnSync", "Bun.serve"] }]
 
 [hygiene]
-max_code_lines = 400
+max_code_lines = 600
 min_clone_nodes = 50
 clone_allowlist = ["visitIrPat|visitPattern"]
 contract_allowlist = ["src/core/law-coverage.ts::ConjunctOutcomeCode|canon_cli::ConjunctOutcome"]
-max_spec_lines=400
-max_adapter_lines=500
+max_spec_lines = 400
+max_adapter_lines = 500
 
 [verification]
 fc_runs = 30

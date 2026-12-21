@@ -38,19 +38,10 @@ interface NonFiniteVarBinding {
 
 function isFiniteQuantType(vType: SemType): boolean {
   const kind = unwrapType(vType).kind;
-  return (
-    kind === 'entity' ||
-    kind === 'atom' ||
-    kind === 'enum' ||
-    kind === 'subset' ||
-    kind === 'lattice' ||
-    kind === 'bool'
-  );
+  return kind === 'entity' || kind === 'atom' || kind === 'enum' || kind === 'subset' || kind === 'lattice' || kind === 'bool';
 }
 
-function buildSegmentPlans(
-  quantifiers: readonly IrQuantItem[],
-): Map<number, readonly NonFiniteVarBinding[]> {
+function buildSegmentPlans(quantifiers: readonly IrQuantItem[]): Map<number, readonly NonFiniteVarBinding[]> {
   const plans = new Map<number, readonly NonFiniteVarBinding[]>();
   let curStart = 0;
   let curVars: NonFiniteVarBinding[] = [];
@@ -89,10 +80,7 @@ function emitSegmentHoistedSample(
   seedExpr: string,
 ): string {
   const samplesVar = nextTmp(baseCtx, '_samples');
-  const runsExpr =
-    totalNonFiniteSegs <= 1
-      ? numRunsExpr
-      : `Math.max(4, Math.ceil(Math.pow(${numRunsExpr}, 1 / ${totalNonFiniteSegs})))`;
+  const runsExpr = totalNonFiniteSegs <= 1 ? numRunsExpr : `Math.max(4, Math.ceil(Math.pow(${numRunsExpr}, 1 / ${totalNonFiniteSegs})))`;
   const segSeed = segIdx === 0 ? seedExpr : `((${seedExpr}) + ${segIdx}) | 0`;
   const stateArg = `${curPrevCtxVar}.state`;
 
@@ -100,11 +88,13 @@ function emitSegmentHoistedSample(
     const v = planVars[0]!;
     const sampleArb = compileTypeArbitrary(v.varType, baseCtx, stateArg);
     lines.push(`${pad}let ${samplesVar}: readonly (${resolveTypeNameTS(v.varType, baseCtx)})[] = [];`);
-    lines.push(`${pad}try { ${samplesVar} = fc.sample(${sampleArb}, { numRuns: ${runsExpr}, seed: ${segSeed} }); } catch { ${samplesVar} = []; }`);
+    lines.push(
+      `${pad}try { ${samplesVar} = fc.sample(${sampleArb}, { numRuns: ${runsExpr}, seed: ${segSeed} }); } catch { ${samplesVar} = []; }`,
+    );
     return samplesVar;
   }
 
-  const arbExprs = planVars.map((v) => compileTypeArbitrary(v.varType, baseCtx, stateArg));
+  const arbExprs = planVars.map(v => compileTypeArbitrary(v.varType, baseCtx, stateArg));
   const emptyVar = nextTmp(baseCtx, '_empty');
   lines.push(`${pad}const ${samplesVar} = (() => {`);
   lines.push(`${pad}  try { return fc.sample(fc.tuple(${arbExprs.join(', ')}), { numRuns: ${runsExpr}, seed: ${segSeed} }); }`);
@@ -141,7 +131,7 @@ function emitLeafCheck(
   };
   const topImp = unwrapTopImplies(bodyExpr);
   const diagCode = compileDiagnoseIrExpr(bodyExpr, lCtx);
-  if (isStep && !witnessFields.some((w) => w.startsWith('call') || w.startsWith('target'))) {
+  if (isStep && !witnessFields.some(w => w.startsWith('call') || w.startsWith('target'))) {
     witnessFields.push('call', 'outcome');
   }
   const witnessObj = `{ ${[...new Set(witnessFields)].join(', ')} }`;
@@ -161,12 +151,14 @@ function emitLeafCheck(
       ...(whereExpr !== undefined ? flattenAndConjuncts(whereExpr) : []),
       ...(topImp !== null ? flattenAndConjuncts(topImp.antecedent) : []),
     ];
-    const condCodes = conjuncts.map((c) => compileIrExpr(c, lCtx));
+    const condCodes = conjuncts.map(c => compileIrExpr(c, lCtx));
     const checkExpr = topImp !== null ? compileIrExpr(topImp.consequent, lCtx) : compileIrExpr(bodyExpr, lCtx);
     const lawJson = JSON.stringify(lawName);
     const lcVar = nextTmp(baseCtx, '_lc');
     const zeros = Array.from({ length: condCodes.length }, () => '0').join(', ');
-    leafLines.push(`${leafPad}const ${lcVar} = ${covVar} !== undefined ? (${covVar}[${lawJson}] ?? (${covVar}[${lawJson}] = { attempts: 0, fullHits: 0, evals: [${zeros}], hits: [${zeros}] })) : undefined;`);
+    leafLines.push(
+      `${leafPad}const ${lcVar} = ${covVar} !== undefined ? (${covVar}[${lawJson}] ?? (${covVar}[${lawJson}] = { attempts: 0, fullHits: 0, evals: [${zeros}], hits: [${zeros}] })) : undefined;`,
+    );
     leafLines.push(`${leafPad}if (${lcVar} !== undefined) ${lcVar}.attempts++;`);
     let curPad = leafPad;
     for (let ci = 0; ci < condCodes.length; ci++) {
@@ -261,8 +253,20 @@ export function emitQuantLoopAndBody(opts: QuantLoopOptions): void {
       const q = quantifiers[idx]!;
       if (q.kind === 'step') {
         emitStepQuantifierBranches(
-          lines, q, idx, pad, curPrevCtxVar, curNextCtxVar, seedExpr, stepMode, actions, baseCtx,
-          vars, varTypes, witnessFields, recurse,
+          lines,
+          q,
+          idx,
+          pad,
+          curPrevCtxVar,
+          curNextCtxVar,
+          seedExpr,
+          stepMode,
+          actions,
+          baseCtx,
+          vars,
+          varTypes,
+          witnessFields,
+          recurse,
         );
         return;
       }
@@ -302,10 +306,7 @@ export function emitQuantLoopAndBody(opts: QuantLoopOptions): void {
               varTypes.set(b.name, b.varType);
               witnessFields.push(`${b.name}: ${b.vn}`);
             }
-            const binding =
-              planVars.length === 1
-                ? planVars[0]!.vn
-                : `[${planVars.map((b) => b.vn).join(', ')}]`;
+            const binding = planVars.length === 1 ? planVars[0]!.vn : `[${planVars.map(b => b.vn).join(', ')}]`;
             lines.push(`${pad}for (const ${binding} of ${samplesVar}) {`);
             recurse(idx + 1, pad + '  ', curPrevCtxVar, curNextCtxVar, vars, varTypes, witnessFields);
             lines.push(`${pad}}`);
@@ -344,7 +345,7 @@ export function emitQuantLoopAndBody(opts: QuantLoopOptions): void {
           }
           lines.push(`${curPad}for (const ${vn} of ${domain}) {`);
           if (finiteRefinements.length > 0) {
-            const allowed = finiteRefinements.map((predicate) => `${predicate}(${vn})`).join(' && ');
+            const allowed = finiteRefinements.map(predicate => `${predicate}(${vn})`).join(' && ');
             lines.push(`${curPad}  if (!(${allowed})) continue;`);
           }
           loopVarsForNames(ni + 1, curPad + '  ');

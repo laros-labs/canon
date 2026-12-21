@@ -16,28 +16,53 @@ export interface CanonDeclSkeleton extends CloneCandidateSkeleton {
 
 function normPat(pat: IrPat, binderMap: Map<string, string>, counter: { n: number }, tokens: string[]): string {
   switch (pat.kind) {
-    case 'wildcard': tokens.push('pat:_'); return '_';
-    case 'bool': tokens.push(`pat:bool:${pat.value}`); return `bool(${pat.value})`;
-    case 'none': tokens.push('pat:none'); return 'none';
+    case 'wildcard':
+      tokens.push('pat:_');
+      return '_';
+    case 'bool':
+      tokens.push(`pat:bool:${pat.value}`);
+      return `bool(${pat.value})`;
+    case 'none':
+      tokens.push('pat:none');
+      return 'none';
     case 'in_subset': {
       const k = pat.subset.kind === 'subset' ? `${pat.subset.area}::${pat.subset.name}` : pat.subset.kind;
-      tokens.push(`pat:in:${k}`); return `in(${k})`;
+      tokens.push(`pat:in:${k}`);
+      return `in(${k})`;
     }
     case 'binder': {
       const alias = `$b${counter.n++}`;
       binderMap.set(pat.name, alias);
       const subTag = pat.subset !== undefined ? `:${pat.subset}` : '';
-      tokens.push(`pat:bind:${alias}${subTag}`); return `bind(${alias}${subTag})`;
+      tokens.push(`pat:bind:${alias}${subTag}`);
+      return `bind(${alias}${subTag})`;
     }
-    case 'some': tokens.push('pat:some'); return `some(${normPat(pat.inner, binderMap, counter, tokens)})`;
-    case 'ok': tokens.push('pat:ok'); return `ok(${normPat(pat.inner, binderMap, counter, tokens)})`;
-    case 'err': tokens.push('pat:err'); return `err(${normPat(pat.inner, binderMap, counter, tokens)})`;
-    case 'paren': return normPat(pat.inner, binderMap, counter, tokens);
-    case 'set': tokens.push(`pat:set:${pat.items.length}`); return `set(${pat.items.join(',')})`;
-    case 'tuple': tokens.push('pat:tup'); return `tup(${pat.elements.map((e) => normPat(e, binderMap, counter, tokens)).join(',')})`;
-    case 'record': tokens.push('pat:rec'); return `rec(${pat.fieldPats.map((f) => `${f.name}:${normPat(f.pattern, binderMap, counter, tokens)}`).join(',')})`;
-    case 'variant': tokens.push(`pat:var:${pat.variantName}`); return `var(${pat.typeName ?? ''}:${pat.variantName}(${pat.args.map((a) => normPat(a, binderMap, counter, tokens)).join(',')}))`;
-    case 'any_of': tokens.push('pat:any'); return `any(${pat.items.map((i) => normPat(i, binderMap, counter, tokens)).join('|')})`;
+    case 'some':
+      tokens.push('pat:some');
+      return `some(${normPat(pat.inner, binderMap, counter, tokens)})`;
+    case 'ok':
+      tokens.push('pat:ok');
+      return `ok(${normPat(pat.inner, binderMap, counter, tokens)})`;
+    case 'err':
+      tokens.push('pat:err');
+      return `err(${normPat(pat.inner, binderMap, counter, tokens)})`;
+    case 'paren':
+      return normPat(pat.inner, binderMap, counter, tokens);
+    case 'set':
+      tokens.push(`pat:set:${pat.items.length}`);
+      return `set(${pat.items.join(',')})`;
+    case 'tuple':
+      tokens.push('pat:tup');
+      return `tup(${pat.elements.map(e => normPat(e, binderMap, counter, tokens)).join(',')})`;
+    case 'record':
+      tokens.push('pat:rec');
+      return `rec(${pat.fieldPats.map(f => `${f.name}:${normPat(f.pattern, binderMap, counter, tokens)}`).join(',')})`;
+    case 'variant':
+      tokens.push(`pat:var:${pat.variantName}`);
+      return `var(${pat.typeName ?? ''}:${pat.variantName}(${pat.args.map(a => normPat(a, binderMap, counter, tokens)).join(',')}))`;
+    case 'any_of':
+      tokens.push('pat:any');
+      return `any(${pat.items.map(i => normPat(i, binderMap, counter, tokens)).join('|')})`;
   }
 }
 
@@ -49,8 +74,8 @@ function normExpr(
 ): { readonly key: string; readonly nodes: number } {
   const join = (tag: string, subExprs: readonly IrExpr[], subEnv = env): { readonly key: string; readonly nodes: number } => {
     tokens.push(tag);
-    const parts = subExprs.map((e) => normExpr(e, subEnv, counter, tokens));
-    return { key: `${tag}(${parts.map((p) => p.key).join(',')})`, nodes: 1 + parts.reduce((acc, p) => acc + p.nodes, 0) };
+    const parts = subExprs.map(e => normExpr(e, subEnv, counter, tokens));
+    return { key: `${tag}(${parts.map(p => p.key).join(',')})`, nodes: 1 + parts.reduce((acc, p) => acc + p.nodes, 0) };
   };
   const leaf = (tok: string): { readonly key: string; readonly nodes: number } => {
     tokens.push(tok);
@@ -58,21 +83,36 @@ function normExpr(
   };
 
   switch (expr.kind) {
-    case 'paren': return normExpr(expr.inner, env, counter, tokens);
-    case 'labeled': return normExpr(expr.expr, env, counter, tokens);
-    case 'unit': return leaf('unit');
-    case 'bool': return leaf(`bool:${expr.value}`);
-    case 'int': return leaf(`int:${expr.value.toString()}`);
-    case 'string': return leaf(`str:${JSON.stringify(expr.value)}`);
-    case 'none': return leaf('none');
-    case 'local': return leaf(`var:${env.get(expr.name) ?? expr.name}`);
-    case 'self': return leaf('self');
-    case 'state_field': return leaf(`state:${expr.area}.${expr.field}`);
-    case 'unchanged_all': return leaf('unchanged_all');
-    case 'ctor_ref': return leaf(`ctor:${expr.typeName}.${expr.memberOrVariant}`);
-    case 'type_ref': return leaf(`tref:${expr.area}::${expr.name}`);
-    case 'unresolved': return leaf(`unres:${expr.segments.join('::')}`);
-    case 'hole': return leaf('hole');
+    case 'paren':
+      return normExpr(expr.inner, env, counter, tokens);
+    case 'labeled':
+      return normExpr(expr.expr, env, counter, tokens);
+    case 'unit':
+      return leaf('unit');
+    case 'bool':
+      return leaf(`bool:${expr.value}`);
+    case 'int':
+      return leaf(`int:${expr.value.toString()}`);
+    case 'string':
+      return leaf(`str:${JSON.stringify(expr.value)}`);
+    case 'none':
+      return leaf('none');
+    case 'local':
+      return leaf(`var:${env.get(expr.name) ?? expr.name}`);
+    case 'self':
+      return leaf('self');
+    case 'state_field':
+      return leaf(`state:${expr.area}.${expr.field}`);
+    case 'unchanged_all':
+      return leaf('unchanged_all');
+    case 'ctor_ref':
+      return leaf(`ctor:${expr.typeName}.${expr.memberOrVariant}`);
+    case 'type_ref':
+      return leaf(`tref:${expr.area}::${expr.name}`);
+    case 'unresolved':
+      return leaf(`unres:${expr.segments.join('::')}`);
+    case 'hole':
+      return leaf('hole');
     case 'field': {
       tokens.push(`field:${expr.field}`);
       const t = normExpr(expr.target, env, counter, tokens);
@@ -86,7 +126,7 @@ function normExpr(
     case 'record_lit': {
       tokens.push('rec');
       const fs = [...expr.fields].sort((a, b) => a.name.localeCompare(b.name));
-      const parts = fs.map((f) => {
+      const parts = fs.map(f => {
         tokens.push(`rf:${f.name}`);
         return normExpr(f.value, env, counter, tokens);
       });
@@ -96,11 +136,14 @@ function normExpr(
       tokens.push('with');
       const t = normExpr(expr.target, env, counter, tokens);
       const fs = [...expr.fields].sort((a, b) => a.name.localeCompare(b.name));
-      const parts = fs.map((f) => {
+      const parts = fs.map(f => {
         tokens.push(`wf:${f.name}`);
         return normExpr(f.value, env, counter, tokens);
       });
-      return { key: `with(${t.key};${fs.map((f, i) => `${f.name}:${parts[i]!.key}`).join(',')})`, nodes: 1 + t.nodes + parts.reduce((a, p) => a + p.nodes, 0) };
+      return {
+        key: `with(${t.key};${fs.map((f, i) => `${f.name}:${parts[i]!.key}`).join(',')})`,
+        nodes: 1 + t.nodes + parts.reduce((a, p) => a + p.nodes, 0),
+      };
     }
     case 'set_lit':
     case 'list_lit':
@@ -116,9 +159,15 @@ function normExpr(
         const key = normExpr(expr.comp.key, subEnv, counter, tokens);
         const val = normExpr(expr.comp.value, subEnv, counter, tokens);
         const w = expr.comp.where !== undefined ? normExpr(expr.comp.where, subEnv, counter, tokens) : undefined;
-        return { key: `map_comp(${b};${iter.key};${key.key}=>${val.key};${w?.key ?? ''})`, nodes: 1 + iter.nodes + key.nodes + val.nodes + (w?.nodes ?? 0) };
+        return {
+          key: `map_comp(${b};${iter.key};${key.key}=>${val.key};${w?.key ?? ''})`,
+          nodes: 1 + iter.nodes + key.nodes + val.nodes + (w?.nodes ?? 0),
+        };
       }
-      return join('map_of', expr.entries.flatMap((e) => [e.key, e.value]));
+      return join(
+        'map_of',
+        expr.entries.flatMap(e => [e.key, e.value]),
+      );
     }
     case 'set_comp':
     case 'list_comp': {
@@ -135,7 +184,12 @@ function normExpr(
     case 'terminal':
     case 'join_over': {
       tokens.push(expr.kind);
-      const first = normExpr(expr.kind === 'terminal' ? expr.start : expr.kind === 'closure' ? expr.roots : expr.iter, env, counter, tokens);
+      const first = normExpr(
+        expr.kind === 'terminal' ? expr.start : expr.kind === 'closure' ? expr.roots : expr.iter,
+        env,
+        counter,
+        tokens,
+      );
       const b = `$b${counter.n++}`;
       const subEnv = new Map(env);
       subEnv.set(expr.item, b);
@@ -152,9 +206,12 @@ function normExpr(
       const body = normExpr(expr.body, subEnv, counter, tokens);
       return { key: `${expr.quantifier}(${b};${iter.key};${body.key})`, nodes: 1 + iter.nodes + body.nodes };
     }
-    case 'unary': return join(`un:${expr.op}`, [expr.operand]);
-    case 'binary': return join(`bin:${expr.op}`, [expr.left, expr.right]);
-    case 'if': return join('if', [expr.cond, expr.thenExpr, expr.elseExpr]);
+    case 'unary':
+      return join(`un:${expr.op}`, [expr.operand]);
+    case 'binary':
+      return join(`bin:${expr.op}`, [expr.left, expr.right]);
+    case 'if':
+      return join('if', [expr.cond, expr.thenExpr, expr.elseExpr]);
     case 'let': {
       tokens.push('let');
       const val = normExpr(expr.value, env, counter, tokens);
@@ -180,13 +237,18 @@ function normExpr(
       }
       return { key: `match(${expr.byPriority};${scr.key};${armKeys.join('|')})`, nodes };
     }
-    case 'builtin': return join(`builtin:${expr.name}`, expr.args);
-    case 'call': return join(`call:${expr.target.kind}:${expr.target.area ?? ''}:${expr.target.name}`, expr.args);
+    case 'builtin':
+      return join(`builtin:${expr.name}`, expr.args);
+    case 'call':
+      return join(`call:${expr.target.kind}:${expr.target.area ?? ''}:${expr.target.name}`, expr.args);
   }
 }
 
 function normOutcome(outcome: IrOutcome, env: ReadonlyMap<string, string>, counter: { n: number }, tokens: string[]) {
-  if (outcome.kind === 'hole') { tokens.push('hole'); return { key: 'hole', nodes: 1 }; }
+  if (outcome.kind === 'hole') {
+    tokens.push('hole');
+    return { key: 'hole', nodes: 1 };
+  }
   return normExpr(outcome.expr, env, counter, tokens);
 }
 
@@ -202,18 +264,18 @@ export function alphaNormalizeIrRule(rule: IrRule): AlphaResult {
   }
   let nodes = 1;
   tokens.push(`cases:${rule.byPriority}`);
-  const skipKeys = rule.body.skips.map((s) => {
+  const skipKeys = rule.body.skips.map(s => {
     tokens.push('skip');
     const r = normExpr(s.condition, env, counter, tokens);
     nodes += r.nodes;
     return r.key;
   });
-  const branchKeys = rule.body.branches.map((br) => {
+  const branchKeys = rule.body.branches.map(br => {
     const subEnv = new Map(env);
     let patPart = '';
     if (br.patterns !== undefined) {
       const bMap = new Map<string, string>();
-      patPart = br.patterns.map((p) => normPat(p, bMap, counter, tokens)).join(',');
+      patPart = br.patterns.map(p => normPat(p, bMap, counter, tokens)).join(',');
       for (const [orig, alias] of bMap) subEnv.set(orig, alias);
     }
     const condPart = br.condition !== undefined ? normExpr(br.condition, subEnv, counter, tokens) : undefined;
@@ -223,7 +285,11 @@ export function alphaNormalizeIrRule(rule: IrRule): AlphaResult {
   });
   const othPart = rule.body.otherwise !== undefined ? normOutcome(rule.body.otherwise, env, counter, tokens) : undefined;
   nodes += othPart?.nodes ?? 0;
-  return { key: `cases(${rule.byPriority};sk:[${skipKeys.join(',')}];br:[${branchKeys.join('|')}];oth:${othPart?.key ?? ''})`, nodes, tokens };
+  return {
+    key: `cases(${rule.byPriority};sk:[${skipKeys.join(',')}];br:[${branchKeys.join('|')}];oth:${othPart?.key ?? ''})`,
+    nodes,
+    tokens,
+  };
 }
 
 function normPreEffects(preEffects: readonly IrPreEffect[], env: Map<string, string>, counter: { n: number }, tokens: string[]): string[] {
@@ -242,12 +308,12 @@ function normPreEffects(preEffects: readonly IrPreEffect[], env: Map<string, str
         const bItem = `$b${counter.n++}`;
         const subEnv = new Map(env);
         subEnv.set(pe.item, bItem);
-        const fs = pe.fields.map((f) => `${f.name}:${normExpr(f.value, subEnv, counter, tokens).key}`).join(',');
+        const fs = pe.fields.map(f => `${f.name}:${normExpr(f.value, subEnv, counter, tokens).key}`).join(',');
         const b = `$b${counter.n++}`;
         env.set(pe.name, b);
         out.push(`create_each:${b}(${bItem} in ${it.key}){${fs}}`);
       } else {
-        const fs = pe.fields.map((f) => `${f.name}:${normExpr(f.value, env, counter, tokens).key}`).join(',');
+        const fs = pe.fields.map(f => `${f.name}:${normExpr(f.value, env, counter, tokens).key}`).join(',');
         const w = pe.when !== undefined ? normExpr(pe.when, env, counter, tokens).key : '';
         const b = `$b${counter.n++}`;
         env.set(pe.name, b);
@@ -270,13 +336,17 @@ function normPreEffects(preEffects: readonly IrPreEffect[], env: Map<string, str
 }
 
 function normEffects(effects: readonly IrEffect[], env: ReadonlyMap<string, string>, counter: { n: number }, tokens: string[]): string[] {
-  return effects.map((eff) => {
+  return effects.map(eff => {
     tokens.push(`eff:${eff.kind}`);
     switch (eff.kind) {
-      case 'assign_state': return `set:${eff.field}=${normExpr(eff.value, env, counter, tokens).key}`;
-      case 'assign_entity': return `sete:${env.get(eff.targetVar) ?? eff.targetVar}.${eff.field}=${normExpr(eff.value, env, counter, tokens).key}`;
-      case 'destroy': return `del:${env.get(eff.targetVar) ?? eff.targetVar}`;
-      case 'hole': return 'hole';
+      case 'assign_state':
+        return `set:${eff.field}=${normExpr(eff.value, env, counter, tokens).key}`;
+      case 'assign_entity':
+        return `sete:${env.get(eff.targetVar) ?? eff.targetVar}.${eff.field}=${normExpr(eff.value, env, counter, tokens).key}`;
+      case 'destroy':
+        return `del:${env.get(eff.targetVar) ?? eff.targetVar}`;
+      case 'hole':
+        return 'hole';
       case 'if': {
         const c = normExpr(eff.condition, env, counter, tokens).key;
         const th = normEffects(eff.thenEffects, env, counter, tokens).join(';');
@@ -285,12 +355,14 @@ function normEffects(effects: readonly IrEffect[], env: ReadonlyMap<string, stri
       }
       case 'block': {
         const sub = new Map(env);
-        const bs = eff.bindings.map((bd) => {
-          const val = normExpr(bd.value, sub, counter, tokens).key;
-          const b = `$b${counter.n++}`;
-          sub.set(bd.name, b);
-          return `${b}=${val}`;
-        }).join(',');
+        const bs = eff.bindings
+          .map(bd => {
+            const val = normExpr(bd.value, sub, counter, tokens).key;
+            const b = `$b${counter.n++}`;
+            sub.set(bd.name, b);
+            return `${b}=${val}`;
+          })
+          .join(',');
         return `blk(${bs}){${normEffects(eff.effects, sub, counter, tokens).join(';')}}`;
       }
       case 'for_each': {
@@ -309,7 +381,7 @@ export function alphaNormalizeIrActionOrQuery(decl: IrAction | IrQuery, kind: 'a
   for (let i = 0; i < decl.params.length; i++) env.set(decl.params[i]!.name, `$p${i}`);
   const counter = { n: 0 };
   const tokens: string[] = [kind];
-  const reqs = decl.requires.map((r) => {
+  const reqs = decl.requires.map(r => {
     tokens.push('req');
     return normExpr(r, env, counter, tokens).key;
   });
@@ -324,10 +396,7 @@ export function alphaNormalizeIrActionOrQuery(decl: IrAction | IrQuery, kind: 'a
 }
 
 /** Extracts alpha-normalized skeletons + 4-gram shingles for all rules, grids, actions, and queries in `irArea`. */
-export function extractAreaIrSkeletons(
-  resolveFile: string | ((span: Span) => string),
-  irArea: IrArea,
-): CanonDeclSkeleton[] {
+export function extractAreaIrSkeletons(resolveFile: string | ((span: Span) => string), irArea: IrArea): CanonDeclSkeleton[] {
   const fileFor = typeof resolveFile === 'string' ? () => resolveFile : resolveFile;
   const out: CanonDeclSkeleton[] = [];
   for (const r of irArea.rules) {

@@ -1,19 +1,11 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import {
-  makeDiagnostic,
-  makeSpan,
-  parseCanonicalTraceJson,
-  type Diagnostic,
-  type WitnessFileInput,
-} from '../core/index.ts';
+import { makeDiagnostic, makeSpan, parseCanonicalTraceJson, type Diagnostic, type WitnessFileInput } from '../core/index.ts';
 
 const ZERO_SPAN = makeSpan({ line: 1, col: 1, offset: 0 }, { line: 1, col: 1, offset: 0 });
 
 /** Collects and parses a single `.json` witness file or all `.json` witness traces recursively under a directory. */
-export function collectWitnessFiles(
-  targetPath: string,
-): { readonly witnesses: WitnessFileInput[] } | { readonly error: string } {
+export function collectWitnessFiles(targetPath: string): { readonly witnesses: WitnessFileInput[] } | { readonly error: string } {
   if (!existsSync(targetPath)) {
     return { error: `Witness path not found: "${targetPath}"` };
   }
@@ -64,9 +56,7 @@ export function validateLoadedWitnesses(
 ): Diagnostic[] {
   const diags: Diagnostic[] = [];
   if (witnesses.length === 0) {
-    diags.push(
-      makeDiagnostic('E506', witnessDir, ZERO_SPAN, `No witness ".json" files found in "${witnessDir}".`),
-    );
+    diags.push(makeDiagnostic('E506', witnessDir, ZERO_SPAN, `No witness ".json" files found in "${witnessDir}".`));
     return diags;
   }
 
@@ -87,7 +77,7 @@ export function validateLoadedWitnesses(
     }
   }
 
-  if (!hasUnknownArea && !witnesses.some((w) => activeAreaNames.has(w.trace.area))) {
+  if (!hasUnknownArea && !witnesses.some(w => activeAreaNames.has(w.trace.area))) {
     diags.push(
       makeDiagnostic(
         'E506',

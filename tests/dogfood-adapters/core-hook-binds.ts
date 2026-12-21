@@ -41,7 +41,7 @@ function evalHookFirewallCase(c: string): string {
       return e.allow && d.allow ? 'allow_tool' : 'block_spec_locked';
     }
     case 'symlink_alias_protection':
-      return withTempWorkspace('hook-sym', {}, (root) => {
+      return withTempWorkspace('hook-sym', {}, root => {
         const ws = join(root, 'workspace');
         const alias = join(root, 'workspace-alias');
         mkdirSync(join(ws, 'specs'), { recursive: true });
@@ -49,7 +49,10 @@ function evalHookFirewallCase(c: string): string {
         symlinkSync(ws, alias, 'dir');
         const opts = { specsDir: 'specs', workspaceRoot: ws, canonicalizePath: canonicalDiskPath };
         const b1 = evaluatePreToolHook(JSON.stringify({ tool_name: 'Write', tool_input: { file_path: join(alias, 'canon.toml') } }), opts);
-        const b2 = evaluatePreToolHook(JSON.stringify({ tool_name: 'Write', tool_input: { file_path: join(alias, 'specs/draft.canon') } }), opts);
+        const b2 = evaluatePreToolHook(
+          JSON.stringify({ tool_name: 'Write', tool_input: { file_path: join(alias, 'specs/draft.canon') } }),
+          opts,
+        );
         const ok = evaluatePreToolHook(JSON.stringify({ tool_name: 'Write', tool_input: { file_path: join(alias, 'src/app.ts') } }), opts);
         const anchoredOk =
           isProtectedSpecPath('/repo/specs/a.canon', 'specs', '/repo') &&
@@ -58,7 +61,7 @@ function evalHookFirewallCase(c: string): string {
         return !b1.allow && !b2.allow && ok.allow && anchoredOk ? 'block_spec_locked' : 'allow_tool';
       });
     case 'symlink_specs_outside_root':
-      return withTempWorkspace('hook-sym-ext', {}, (root) => {
+      return withTempWorkspace('hook-sym-ext', {}, root => {
         const ws = join(root, 'workspace');
         const ext = join(root, 'external-specs');
         mkdirSync(ws, { recursive: true });
@@ -66,16 +69,11 @@ function evalHookFirewallCase(c: string): string {
         writeFileSync(join(ext, 'foo.canon'), 'canon 0.8\narea foo\n');
         symlinkSync(ext, join(ws, 'specs'), 'dir');
         const opts = { specsDir: 'specs', workspaceRoot: ws, canonicalizePath: canonicalDiskPath };
-        const res = evaluatePreToolHook(
-          JSON.stringify({ tool_name: 'Write', tool_input: { file_path: join(ext, 'foo.canon') } }),
-          opts,
-        );
+        const res = evaluatePreToolHook(JSON.stringify({ tool_name: 'Write', tool_input: { file_path: join(ext, 'foo.canon') } }), opts);
         return !res.allow && res.code === 'SPEC_LOCKED' ? 'block_spec_locked' : 'allow_tool';
       });
     case 'readonly_cat_allowed':
-      return evaluatePreToolHook(
-        JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'cat specs/auth.canon | head -n 20' } }),
-      ).allow
+      return evaluatePreToolHook(JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'cat specs/auth.canon | head -n 20' } })).allow
         ? 'allow_tool'
         : 'block_spec_locked';
     case 'no_verify_all_bypasses':
@@ -88,7 +86,7 @@ function evalHookFirewallCase(c: string): string {
           'git commit --no-veri -m x',
           'git -ccore.hookspath=/dev/null commit -m x',
           'git --config-env core.hookspath=MY_VAR commit -m x',
-          "GIT_CONFIG_PARAMETERS=\"'core.hooksPath=/tmp/h'\" git commit -m x",
+          'GIT_CONFIG_PARAMETERS="\'core.hooksPath=/tmp/h\'" git commit -m x',
           'HUSKY=0 git push origin main',
           'bash -c -- "git commit --no-verify"',
         ],
@@ -102,20 +100,23 @@ function evalHookFirewallCase(c: string): string {
         'cp --target-directory=specs/a.canon /tmp/x',
         'sed --in-place "s/a/b/" specs/a.canon',
         'git -C . checkout specs/a.canon',
-        'python3.12 -c "import shutil; shutil.copy(\'/tmp/x\', \'specs/a.canon\')"',
+        "python3.12 -c \"import shutil; shutil.copy('/tmp/x', 'specs/a.canon')\"",
         'bash -c "echo bad > specs/a.canon"',
         'bash -c -- "rm specs/a.canon"',
         'echo bad > ""specs/a.canon',
         'echo bad > canon."toml"',
         'mv -t specs /tmp/new.canon',
         "bun -e \"Bun.write('specs/a.canon', 'x')\"",
-        "node -e \"fs.rmSync('specs/a.canon')\"",
+        'node -e "fs.rmSync(\'specs/a.canon\')"',
         'find specs -name "*.canon" -delete',
       ]);
     case 'argv_and_apply_patch': {
       const sh = evaluatePreToolHook(JSON.stringify({ tool_name: 'shell', tool_input: { command: ['rm', 'SPECS/a.canon'] } }));
       const patch = evaluatePreToolHook(
-        JSON.stringify({ tool_name: 'apply_patch', tool_input: { patch: '*** Begin Patch\n*** Update File: specs/a.CANON\n*** End Patch' } }),
+        JSON.stringify({
+          tool_name: 'apply_patch',
+          tool_input: { patch: '*** Begin Patch\n*** Update File: specs/a.CANON\n*** End Patch' },
+        }),
       );
       return !sh.allow && !patch.allow ? 'block_spec_locked' : 'allow_tool';
     }

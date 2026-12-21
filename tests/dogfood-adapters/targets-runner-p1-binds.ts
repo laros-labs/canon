@@ -13,8 +13,15 @@ export const RUNNER_IMPORTS = {
   pluginImport: JSON.stringify(join(ROOT, 'src/targets/ts/plugin.ts')),
 };
 
-export function runnerJsonDiags(stdout: string): { readonly code: string; readonly message: string; readonly severity?: string; readonly area?: string }[] {
-  return JSON.parse(stdout || '[]') as { readonly code: string; readonly message: string; readonly severity?: string; readonly area?: string }[];
+export function runnerJsonDiags(
+  stdout: string,
+): { readonly code: string; readonly message: string; readonly severity?: string; readonly area?: string }[] {
+  return JSON.parse(stdout || '[]') as {
+    readonly code: string;
+    readonly message: string;
+    readonly severity?: string;
+    readonly area?: string;
+  }[];
 }
 
 export function evalTsRunnerPart1(c: string): boolean | undefined {
@@ -41,14 +48,14 @@ law impossible_terminates [pure] because "Empty." { for any x: ImpossibleCode: x
           'specs/egress.canon': src,
           'src/egress.ts': `export function mergeWarnings(a: string[], b: string[]): string[] { return [...a, ...b]; }\n`,
         },
-        (dir) => {
+        dir => {
           const chk = checkSpecSources([{ path: 'specs/egress.canon', content: src }]);
           const area = chk.program.areas.get('egress')!;
           const oracleCode = generateOracleCode(area, chk.program);
           writeFileSync(join(dir, 'oracle.check.ts'), oracleCode, 'utf8');
           if (runStrictTscCheck([join(dir, 'oracle.check.ts')], dir) !== '') return false;
           const res = runCanonCli(['test', '--json'], { cwd: dir });
-          return res.status === 0 && runnerJsonDiags(res.stdout).filter((d) => d.severity === 'error').length === 0;
+          return res.status === 0 && runnerJsonDiags(res.stdout).filter(d => d.severity === 'error').length === 0;
         },
         true,
       );
@@ -105,7 +112,7 @@ export const secAdapter: SpecAdapter<{ readonly map: Map<string, bigint>; nextId
           'specs/security_privacy.canon': src,
           'src/sec-adapter.ts': adapterTs,
         },
-        (dir) => {
+        dir => {
           const probe = runAsyncProbe<{ ok: boolean }>(
             dir,
             `import { parse, checkProgram } from ${coreImport};
@@ -149,7 +156,7 @@ law five_var_linear [pure] because "Runs O(numRuns)." {
           'src/ext.ts': `export function mix4(a: bigint, b: bigint, c: string, d: string): bigint { return a + b + BigInt(c.length + d.length); }\n`,
           'specs/ext_multi.canon': `canon 0.8\narea ext_multi\n  binds fn mix4(a: Int, b: Int, c: String, d: String) -> Int = "../src/ext.ts"::mix4 with { int: "bigint" }\nlaw mix4_symmetric [pure] because "4-var linear." {\n  for any a: Int, b: Int, c: String, d: String: mix4(a, b, c, d) == mix4(b, a, d, c)\n}\n`,
         },
-        (dir) => {
+        dir => {
           const probe = runAsyncProbe<{ ok: boolean }>(
             dir,
             `import { parse, checkProgram } from ${coreImport};
@@ -178,9 +185,9 @@ console.log(JSON.stringify({ ok: fail === null && stats.runs >= 40 && stats.runs
           'src/booted.ts': `if (false === false) throw new Error('app.booted required at import time');\nexport function calc(x: string): string { return x; }\n`,
           'specs/fail_bind.canon': `canon 0.8\narea fail_bind\n  binds fn calc(x: String) -> String = "../src/booted.ts"::calc\nlaw calc_id [pure] because "Must not crash." { for any s: String: calc(s) == s }\nexample "ex" because "Clean E501." { expect calc("a") == "a" }\n`,
         },
-        (dir) => {
+        dir => {
           const res = runCanonCli(['test', '--json'], { cwd: dir });
-          return res.status === 1 && runnerJsonDiags(res.stdout).some((d) => d.code === 'E501') && !res.stderr.includes('canon test crash');
+          return res.status === 1 && runnerJsonDiags(res.stdout).some(d => d.code === 'E501') && !res.stderr.includes('canon test crash');
         },
         true,
       );
@@ -195,7 +202,7 @@ console.log(JSON.stringify({ ok: fail === null && stats.runs >= 40 && stats.runs
           'src/math_ext.ts': `export function extDouble(x: bigint): bigint { return x * 2n; }\n`,
           'specs/ext_ex.canon': `canon 0.8\narea ext_ex\n  binds fn ext_double(x: Int) -> Int = "../src/math_ext.ts"::extDouble with { int: "bigint" }\nexample "ext_double" because "Live." {\n  let out = ext_double(21)\n  expect out == 42\n}\n`,
         },
-        (dir) => {
+        dir => {
           const chk = runCanonCli(['check', '--json'], { cwd: dir });
           const ok = runCanonCli(['test', '--json'], { cwd: dir });
           writeFileSync(join(dir, 'src/math_ext.ts'), 'export function extDouble(x: bigint): bigint { return x * 3n; }\n', 'utf8');
@@ -203,12 +210,12 @@ console.log(JSON.stringify({ ok: fail === null && stats.runs >= 40 && stats.runs
           const failDiags = runnerJsonDiags(fail.stdout);
           return (
             chk.status === 0 &&
-            runnerJsonDiags(chk.stdout).some((d) => d.code === 'W411') &&
+            runnerJsonDiags(chk.stdout).some(d => d.code === 'W411') &&
             ok.status === 0 &&
             runnerJsonDiags(ok.stdout).length === 0 &&
             fail.status === 1 &&
-            failDiags.some((d) => d.code === 'E401') &&
-            !failDiags.some((d) => d.code === 'W411')
+            failDiags.some(d => d.code === 'E401') &&
+            !failDiags.some(d => d.code === 'W411')
           );
         },
         true,
@@ -228,11 +235,11 @@ console.log(JSON.stringify({ ok: fail === null && stats.runs >= 40 && stats.runs
           content: `canon 0.8\narea finite_dead\nstate { x: Bool = false }\naction live_act() because "Runs." { state.x := true }\naction bad_finite() because "Impossible." {\n  requires false\n  state.x := false\n}\n`,
         },
       ]);
-      const w412s = deep.diagnostics.filter((d) => d.code === 'W412').map((d) => d.message);
+      const w412s = deep.diagnostics.filter(d => d.code === 'W412').map(d => d.message);
       return (
-        !w412s.some((m) => m.includes('open_step') || m.includes('deep_activate')) &&
-        w412s.some((m) => m.includes('dead_unreachable')) &&
-        finite.diagnostics.map((d) => d.code).join(',') === 'E405'
+        !w412s.some(m => m.includes('open_step') || m.includes('deep_activate')) &&
+        w412s.some(m => m.includes('dead_unreachable')) &&
+        finite.diagnostics.map(d => d.code).join(',') === 'E405'
       );
     }
 
@@ -269,11 +276,11 @@ action good_next_ret(c: Counter) -> Int because "OK." {
 `,
         },
       ]);
-      const w230 = checked.diagnostics.filter((d) => d.code === 'W230');
+      const w230 = checked.diagnostics.filter(d => d.code === 'W230');
       return (
         w230.length === 4 &&
-        ['bad_state_ret', 'bad_entity_ret', 'bad_effect_ret', 'bad_foreach_ret'].every((n) => w230.some((d) => d.message.includes(n))) &&
-        checked.diagnostics.filter((d) => d.severity === 'error').length === 0
+        ['bad_state_ret', 'bad_entity_ret', 'bad_effect_ret', 'bad_foreach_ret'].every(n => w230.some(d => d.message.includes(n))) &&
+        checked.diagnostics.filter(d => d.severity === 'error').length === 0
       );
     }
 

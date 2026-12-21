@@ -74,7 +74,7 @@ export function readGitBlobsBatch(
       batchBytes += next.size;
       idx++;
     }
-    const input = `${batch.map((b) => b.oid).join('\n')}\n`;
+    const input = `${batch.map(b => b.oid).join('\n')}\n`;
     const maxBuffer = Math.max(MIN_GIT_BUFFER, batchBytes + batch.length * 128 + 16 * 1024 * 1024);
     const proc = spawnSync('git', ['cat-file', '--batch'], { cwd: repoRoot, input, maxBuffer });
     if (proc.error) {

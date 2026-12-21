@@ -24,22 +24,14 @@ export function profileSelfClonePct(seed: bigint): bigint {
   if (mult <= 0) return ${n};
   return mult + ${n};
 }`;
-  const skeletons = [
-    ...extractFunctionSkeletons('a.ts', srcA, 15),
-    ...extractFunctionSkeletons('b.ts', srcB, 15),
-  ];
+  const skeletons = [...extractFunctionSkeletons('a.ts', srcA, 15), ...extractFunctionSkeletons('b.ts', srcB, 15)];
   const pairs = findSimilarFunctionPairs(skeletons, { minNodes: 15, minSimilarity: 0.5 });
   const sim = pairs[0]?.similarity ?? 0;
   return BigInt(Math.round(sim * 100));
 }
 
 /** Live schema binding check bound by `canon_targets::live_schema_verdict`. */
-export function liveSchemaVerdict(
-  moduleFound: boolean,
-  exportFound: boolean,
-  expectedMatch: boolean,
-  inspectable: boolean,
-): string {
+export function liveSchemaVerdict(moduleFound: boolean, exportFound: boolean, expectedMatch: boolean, inspectable: boolean): string {
   const file = 'specs/sample.canon';
   const parsed = parse(
     `canon 0.8\narea sample\n  binds schema Status = "../src/sample-schema.ts"::StatusSchema\nenum Status = pending | finished\n`,
@@ -60,14 +52,9 @@ export function liveSchemaVerdict(
               )});\n`,
             },
           ];
-  const diags = tsTargetPlugin.analyzeBoundaries!({
-    program,
-    config: DEFAULT_CANON_CONFIG,
-    workspaceRoot: ROOT,
-    files,
-  });
-  if (diags.some((d) => d.code === 'E501')) return 'missing_binding_e501';
-  if (diags.some((d) => d.code === 'E502')) return 'shape_mismatch_e502';
+  const diags = tsTargetPlugin.analyzeBoundaries!({ program, config: DEFAULT_CANON_CONFIG, workspaceRoot: ROOT, files });
+  if (diags.some(d => d.code === 'E501')) return 'missing_binding_e501';
+  if (diags.some(d => d.code === 'E502')) return 'shape_mismatch_e502';
   return inspectable ? 'schema_ok' : 'schema_uninspected';
 }
 
@@ -77,9 +64,10 @@ export function liveBoundaryVerdict(
   isAuthorized: boolean,
 ): string {
   const aAst = parse('canon 0.8\narea a\n  owns code "src/a/"\n', 'a.canon').ast!;
-  const bSrc = isAuthorized && kind === 'area_import'
-    ? 'canon 0.8\narea b\n  owns code "src/b/"\n  imports only a\n'
-    : 'canon 0.8\narea b\n  owns code "src/b/"\n';
+  const bSrc =
+    isAuthorized && kind === 'area_import'
+      ? 'canon 0.8\narea b\n  owns code "src/b/"\n  imports only a\n'
+      : 'canon 0.8\narea b\n  owns code "src/b/"\n';
   const bAst = parse(bSrc, 'b.canon').ast!;
   const prog = checkProgram([
     { file: 'a.canon', ast: aAst },
@@ -87,11 +75,7 @@ export function liveBoundaryVerdict(
   ]).program;
   const cfg = {
     ...DEFAULT_CANON_CONFIG,
-    boundaries: {
-      siblings_isolated: ['src/packs/'],
-      only_in: [{ packages: ['secret-pkg'], folders: ['src/a/'] }],
-      banned_calls: [],
-    },
+    boundaries: { siblings_isolated: ['src/packs/'], only_in: [{ packages: ['secret-pkg'], folders: ['src/a/'] }], banned_calls: [] },
   };
   const files =
     kind === 'area_import'
@@ -105,17 +89,10 @@ export function liveBoundaryVerdict(
             { path: 'src/packs/p1/x.ts', content: isAuthorized ? 'export const x = 1;\n' : "import '../p2/y';\n" },
           ]
         : kind === 'restricted_pkg_import'
-          ? [
-              {
-                path: isAuthorized ? 'src/a/ok.ts' : 'src/b/bad.ts',
-                content: "import 'secret-pkg';\n",
-              },
-            ]
+          ? [{ path: isAuthorized ? 'src/a/ok.ts' : 'src/b/bad.ts', content: "import 'secret-pkg';\n" }]
           : [{ path: 'src/a/ok.ts', content: 'export const ok = 1;\n' }];
 
-  const codes = new Set(
-    tsTargetPlugin.analyzeBoundaries!({ program: prog, config: cfg, workspaceRoot: ROOT, files }).map((d) => d.code),
-  );
+  const codes = new Set(tsTargetPlugin.analyzeBoundaries!({ program: prog, config: cfg, workspaceRoot: ROOT, files }).map(d => d.code));
   if (codes.has('E504')) return 'area_violation_e504';
   if (codes.has('E511')) return 'sibling_violation_e511';
   if (codes.has('E512')) return 'restricted_pkg_e512';
@@ -123,11 +100,7 @@ export function liveBoundaryVerdict(
 }
 
 /** Live banned-call check bound by `canon_targets::live_banned_call_verdict`. */
-export function liveBannedCallVerdict(
-  inRestricted: boolean,
-  matchesPattern: boolean,
-  isShadowed: boolean,
-): string {
+export function liveBannedCallVerdict(inRestricted: boolean, matchesPattern: boolean, isShadowed: boolean): string {
   const prog = checkProgram([{ file: 'a.canon', ast: parse('canon 0.8\narea a\n  owns code "src/a/"\n', 'a.canon').ast! }]).program;
   const cfg = {
     ...DEFAULT_CANON_CONFIG,
@@ -144,7 +117,7 @@ export function liveBannedCallVerdict(
     workspaceRoot: ROOT,
     files: [{ path: inRestricted ? 'src/a/f.ts' : 'src/b/f.ts', content }],
   });
-  return diags.some((d) => d.code === 'E513') ? 'banned_call_e513' : 'boundary_ok';
+  return diags.some(d => d.code === 'E513') ? 'banned_call_e513' : 'boundary_ok';
 }
 
 /** Live TypeScript code surface parity check bound by `canon_targets::live_added_surface_match`. */

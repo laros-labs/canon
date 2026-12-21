@@ -2,14 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import {
-  EmitterRegistry,
-  checkProgram,
-  emitProgram,
-  format,
-  parse,
-  type CheckedFileInput,
-} from '../src/core/index.ts';
+import { EmitterRegistry, checkProgram, emitProgram, format, parse, type CheckedFileInput } from '../src/core/index.ts';
 import { tsOracleEmitter } from '../src/targets/ts/index.ts';
 import { discoverCanonFiles } from '../src/cli/workspace.ts';
 
@@ -20,7 +13,7 @@ let oracleTmpDir = '';
 
 beforeAll(() => {
   const specPaths = discoverCanonFiles(ROOT, 'specs');
-  const inputs: CheckedFileInput[] = specPaths.map((relPath) => {
+  const inputs: CheckedFileInput[] = specPaths.map(relPath => {
     const src = readFileSync(join(ROOT, relPath), 'utf8');
     const parsed = parse(src, relPath);
     expect(parsed.diagnostics).toEqual([]);
@@ -32,10 +25,7 @@ beforeAll(() => {
   const checked = checkProgram(inputs, { draft: false, strictImportsOnly: true });
   expect(checked.diagnostics).toEqual([]);
 
-  const emitted = emitProgram(checked.program, {
-    registry: new EmitterRegistry().register(tsOracleEmitter),
-    targets: ['ts'],
-  });
+  const emitted = emitProgram(checked.program, { registry: new EmitterRegistry().register(tsOracleEmitter), targets: ['ts'] });
   expect(emitted.length).toBe(1);
   expect(emitted[0]!.files.length).toBe(checked.program.areaOrder.length);
 
@@ -88,15 +78,7 @@ describe('Self-dogfooding Canon specs: strict oracle build and live canon test',
 
   test('canon test executes all repo specs, bound fns, SpecAdapters, concurrency, and witnesses', () => {
     const res = Bun.spawnSync({
-      cmd: [
-        process.execPath,
-        join(ROOT, 'src/cli/bin.ts'),
-        'test',
-        '--concurrency',
-        '--replay-witnesses',
-        'tests/witnesses',
-        '--json',
-      ],
+      cmd: [process.execPath, join(ROOT, 'src/cli/bin.ts'), 'test', '--concurrency', '--replay-witnesses', 'tests/witnesses', '--json'],
       cwd: ROOT,
     });
     expect(res.exitCode).toBe(0);

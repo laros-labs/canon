@@ -4,30 +4,16 @@ import { formatSemType, lub, typeEquals, unwrapType, type SemType } from '../typ
 import { bindLocal, cloneContext, diag, type CheckContext, type SynthOps } from './context.ts';
 import { narrowCondition } from './narrowing.ts';
 
-export function synthTupleProjExpr(
-  expr: Extract<Expr, { kind: 'tuple_proj' }>,
-  ctx: CheckContext,
-  ops: SynthOps,
-): SemType {
+export function synthTupleProjExpr(expr: Extract<Expr, { kind: 'tuple_proj' }>, ctx: CheckContext, ops: SynthOps): SemType {
   const rawTgt = ops.synthExpr(expr.target, ctx);
   if (rawTgt.kind === 'error') return { kind: 'error' };
   const tgt = unwrapType(rawTgt);
   if (tgt.kind !== 'tuple') {
-    diag(
-      ctx,
-      'E205',
-      expr.indexSpan,
-      `Tuple projection ".${expr.rawIndex}" requires a tuple, got ${formatSemType(rawTgt)}.`,
-    );
+    diag(ctx, 'E205', expr.indexSpan, `Tuple projection ".${expr.rawIndex}" requires a tuple, got ${formatSemType(rawTgt)}.`);
     return { kind: 'error' };
   }
   if (expr.index < 0 || expr.index >= tgt.elems.length) {
-    diag(
-      ctx,
-      'E205',
-      expr.indexSpan,
-      `Tuple index ${expr.index} is out of bounds for tuple of length ${tgt.elems.length}.`,
-    );
+    diag(ctx, 'E205', expr.indexSpan, `Tuple index ${expr.index} is out of bounds for tuple of length ${tgt.elems.length}.`);
     return { kind: 'error' };
   }
   return tgt.elems[expr.index]!;
@@ -45,12 +31,7 @@ export function synthCompExpr(
   if (srcT.kind === 'list' || srcT.kind === 'set') {
     itemT = srcT.elem;
   } else if (srcT.kind !== 'error') {
-    diag(
-      ctx,
-      'E205',
-      expr.iter.span,
-      `${isSet ? 'Set' : 'List'} comprehension source must be a List or Set, got ${formatSemType(srcT)}.`,
-    );
+    diag(ctx, 'E205', expr.iter.span, `${isSet ? 'Set' : 'List'} comprehension source must be a List or Set, got ${formatSemType(srcT)}.`);
   }
   const compCtx = cloneContext(ctx);
   bindLocal(compCtx, expr.item, itemT, 'Comprehension variable');
@@ -60,8 +41,7 @@ export function synthCompExpr(
     bodyCtx = narrowCondition(expr.where, compCtx).thenCtx;
   }
   const hintU = expectedHint !== undefined ? unwrapType(expectedHint) : undefined;
-  const elemHint =
-    hintU !== undefined && hintU.kind === (isSet ? 'set' : 'list') ? hintU.elem : undefined;
+  const elemHint = hintU !== undefined && hintU.kind === (isSet ? 'set' : 'list') ? hintU.elem : undefined;
   const elemT = ops.synthExpr(expr.expr, bodyCtx, elemHint);
   return { kind: isSet ? 'set' : 'list', elem: elemT };
 }
@@ -109,12 +89,7 @@ export function synthClosureExpr(
   const rootsRaw = ops.synthExpr(expr.roots, ctx, hintSet);
   if (rootsRaw.kind === 'error') return { kind: 'error' };
   const rootsU = unwrapType(rootsRaw);
-  const elemT =
-    rootsU.kind === 'set'
-      ? rootsU.elem.kind === 'never' && hintSet !== undefined
-        ? hintSet.elem
-        : rootsU.elem
-      : rootsRaw;
+  const elemT = rootsU.kind === 'set' ? (rootsU.elem.kind === 'never' && hintSet !== undefined ? hintSet.elem : rootsU.elem) : rootsRaw;
   if (elemT.kind === 'error' || elemT.kind === 'never') {
     if (elemT.kind === 'never') {
       diag(ctx, 'E208', expr.roots.span, 'Cannot infer element type of empty "closure" roots.');
@@ -127,12 +102,7 @@ export function synthClosureExpr(
   const stepU = unwrapType(stepRaw);
   if (stepU.kind !== 'error') {
     if (stepU.kind !== 'option' && stepU.kind !== 'set') {
-      diag(
-        ctx,
-        'E205',
-        expr.step.span,
-        `Closure step expression must have type Option<T> or Set<T>, got ${formatSemType(stepRaw)}.`,
-      );
+      diag(ctx, 'E205', expr.step.span, `Closure step expression must have type Option<T> or Set<T>, got ${formatSemType(stepRaw)}.`);
       return { kind: 'error' };
     }
     if (stepU.elem.kind !== 'never' && stepU.elem.kind !== 'error' && lub(elemT, stepU.elem) === null) {
@@ -188,12 +158,7 @@ export function synthV08Expr(
     }
     if (stepU.kind !== 'option') {
       flushProbe();
-      diag(
-        ctx,
-        'E205',
-        expr.step.span,
-        `Terminal step expression must have type Option<T>, got ${formatSemType(stepRaw)}.`,
-      );
+      diag(ctx, 'E205', expr.step.span, `Terminal step expression must have type Option<T>, got ${formatSemType(stepRaw)}.`);
       return { kind: 'error' };
     }
     if (stepU.elem.kind !== 'never' && stepU.elem.kind !== 'error') {
@@ -233,12 +198,7 @@ export function synthV08Expr(
       }
       elemT = iterU.elem;
     } else {
-      diag(
-        ctx,
-        'E205',
-        jExpr.iter.span,
-        `"join_over" requires a Set or List iterable, got ${formatSemType(iterRaw)}.`,
-      );
+      diag(ctx, 'E205', jExpr.iter.span, `"join_over" requires a Set or List iterable, got ${formatSemType(iterRaw)}.`);
     }
   }
   const bodyCtx = cloneContext(ctx);
@@ -249,12 +209,7 @@ export function synthV08Expr(
   if (bodyRaw.kind === 'error') return { kind: 'error' };
   const bodyU = unwrapType(bodyRaw);
   if (bodyU.kind !== 'lattice') {
-    diag(
-      ctx,
-      'E205',
-      jExpr.body.span,
-      `"join_over" body must have a Lattice type, got ${formatSemType(bodyRaw)}.`,
-    );
+    diag(ctx, 'E205', jExpr.body.span, `"join_over" body must have a Lattice type, got ${formatSemType(bodyRaw)}.`);
     return { kind: 'error' };
   }
   return bodyRaw;

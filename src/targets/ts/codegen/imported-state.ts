@@ -16,7 +16,7 @@ export function importedStateInterfaceName(areaName: string): string {
 export function getTransitiveDepsInOrder(baseCtx: CompileContext): readonly AreaEnv[] {
   if (baseCtx.area.transitiveReadsAreas.size === 0) return [];
   const deps = baseCtx.program.areaOrder
-    .filter((a) => baseCtx.area.transitiveReadsAreas.has(a.areaName))
+    .filter(a => baseCtx.area.transitiveReadsAreas.has(a.areaName))
     .sort((a, b) => compareCodePoints(a.areaName, b.areaName));
   const visited = new Set<string>();
   const ordered: AreaEnv[] = [];
@@ -35,20 +35,12 @@ export function getTransitiveDepsInOrder(baseCtx: CompileContext): readonly Area
 /** Returns direct/transitive dependencies of `dep` contained inside `allDeps`. */
 export function getSubDeps(dep: AreaEnv, allDeps: readonly AreaEnv[]): readonly AreaEnv[] {
   if (dep.transitiveReadsAreas.size === 0) return [];
-  return allDeps.filter((d) => dep.transitiveReadsAreas.has(d.areaName));
+  return allDeps.filter(d => dep.transitiveReadsAreas.has(d.areaName));
 }
 
 /** Builds a reader context object mapping `dep` (and its sub-deps) under `state.imported`. */
-export function buildDepReaderCtxExpr(
-  dep: AreaEnv,
-  subDeps: readonly AreaEnv[],
-  stateIdent: string,
-  includeTentative = false,
-): string {
-  const entries = [
-    ...subDeps.map((sd) => `${sd.areaName}: ${stateIdent}.imported.${sd.areaName}`),
-    `${dep.areaName}: ${stateIdent}`,
-  ];
+export function buildDepReaderCtxExpr(dep: AreaEnv, subDeps: readonly AreaEnv[], stateIdent: string, includeTentative = false): string {
+  const entries = [...subDeps.map(sd => `${sd.areaName}: ${stateIdent}.imported.${sd.areaName}`), `${dep.areaName}: ${stateIdent}`];
   const tentSuffix = includeTentative ? `, tentative, tentativeArea: ${JSON.stringify(dep.areaName)}` : '';
   return `{ state: { imported: { ${entries.join(', ')} } }${tentSuffix} }`;
 }
@@ -104,11 +96,7 @@ export function emitImportedStateTypes(lines: string[], baseCtx: CompileContext)
 }
 
 /** Emits `$readImportedEntityField` and any referenced `$readDep_*` helpers. */
-export function emitImportedReadHelper(
-  lines: string[],
-  baseCtx: CompileContext,
-  usedIdents: ReadonlySet<string>,
-): void {
+export function emitImportedReadHelper(lines: string[], baseCtx: CompileContext, usedIdents: ReadonlySet<string>): void {
   const deps = getTransitiveDepsInOrder(baseCtx);
   if (deps.length === 0) return;
 
@@ -128,9 +116,13 @@ export function emitImportedReadHelper(
     lines.push("): ImportedStates[A]['entities'][K] extends ReadonlyMap<EntityHandle<K>, infer F> ? F : never {");
     lines.push('  if (ctx.tentativeArea === areaName) {');
     lines.push('    const tent = ctx.tentative?.[kind as string]?.get(handle);');
-    lines.push("    if (tent !== undefined) return tent as ImportedStates[A]['entities'][K] extends ReadonlyMap<EntityHandle<K>, infer F> ? F : never;");
+    lines.push(
+      "    if (tent !== undefined) return tent as ImportedStates[A]['entities'][K] extends ReadonlyMap<EntityHandle<K>, infer F> ? F : never;",
+    );
     lines.push('  }');
-    lines.push('  const entitiesMap = ctx.state.imported[areaName].entities as Readonly<Record<string, ReadonlyMap<EntityHandle, unknown>>>;');
+    lines.push(
+      '  const entitiesMap = ctx.state.imported[areaName].entities as Readonly<Record<string, ReadonlyMap<EntityHandle, unknown>>>;',
+    );
     lines.push('  const row = entitiesMap[kind]?.get(handle);');
     lines.push('  if (row === undefined) {');
     lines.push('    throw new SpecDanglingReferenceError(`Imported entity ${String(areaName)}::${String(handle)} is not live`);');
@@ -145,7 +137,9 @@ export function emitImportedReadHelper(
     const fnName = `$readDep_${px}`;
     if (!usedIdents.has(fnName)) continue;
     const iface = importedStateInterfaceName(dep.areaName);
-    lines.push(`function ${fnName}<K extends keyof ${iface}['entities']>(ctx: { readonly state: ${iface}; readonly tentative?: Readonly<Record<string, ReadonlyMap<EntityHandle, unknown>>> }, kind: K, handle: EntityHandle<K & string>): ${iface}['entities'][K] extends ReadonlyMap<EntityHandle<K & string>, infer F> ? F : never {`);
+    lines.push(
+      `function ${fnName}<K extends keyof ${iface}['entities']>(ctx: { readonly state: ${iface}; readonly tentative?: Readonly<Record<string, ReadonlyMap<EntityHandle, unknown>>> }, kind: K, handle: EntityHandle<K & string>): ${iface}['entities'][K] extends ReadonlyMap<EntityHandle<K & string>, infer F> ? F : never {`,
+    );
     lines.push('  const tent = ctx.tentative?.[kind as string]?.get(handle);');
     lines.push('  if (tent !== undefined) return tent as never;');
     lines.push('  const row = (ctx.state.entities[kind] as ReadonlyMap<EntityHandle, unknown>).get(handle);');
@@ -171,11 +165,7 @@ export function emitCreateImportedStatesFn(lines: string[], baseCtx: CompileCont
     const px = sanitizeIdent(dep.areaName);
     const iface = importedStateInterfaceName(dep.areaName);
     const subDeps = getSubDeps(dep, deps);
-    const depSolveCtx = cloneCompileCtx(baseCtx, {
-      area: dep,
-      readEntityFn: `$readDep_${px}`,
-      readerCallCtxExpr: '_impCtx',
-    });
+    const depSolveCtx = cloneCompileCtx(baseCtx, { area: dep, readEntityFn: `$readDep_${px}`, readerCallCtxExpr: '_impCtx' });
     const { localAtoms } = collectLocalHandles(depSolveCtx);
     emitAssumesHelpers(lines, localAtoms, depAssumes, depSolveCtx, {
       stateTypeName: iface,
@@ -220,9 +210,10 @@ export function emitCreateImportedStatesFn(lines: string[], baseCtx: CompileCont
       body.push(`  const bound_${px}_${e.name} = Math.max(1, bounds?.[${JSON.stringify(e.name)}] ?? ${e.bound});`);
     }
     const initObjCtx = cloneCompileCtx(depCtx, {
-      readerCallCtxExpr: subDeps.length > 0
-        ? `{ state: { imported: { ${subDeps.map((sd) => `${sd.areaName}: imp_${sanitizeIdent(sd.areaName)}`).join(', ')} } } }`
-        : undefined,
+      readerCallCtxExpr:
+        subDeps.length > 0
+          ? `{ state: { imported: { ${subDeps.map(sd => `${sd.areaName}: imp_${sanitizeIdent(sd.areaName)}`).join(', ')} } } }`
+          : undefined,
     });
     body.push(`  const stateInit_${px} = {`);
     for (const sf of depIr.stateFields) body.push(`    ${sf.name}: ${compileIrExpr(sf.init, initObjCtx)},`);
@@ -230,14 +221,16 @@ export function emitCreateImportedStatesFn(lines: string[], baseCtx: CompileCont
     const hasAssumes = (assumesByDep.get(dep.areaName)?.length ?? 0) > 0;
     const rawVar = hasAssumes ? `raw_imp_${px}` : `imp_${px}`;
     body.push(`  const ${rawVar}: ${iface} = {`);
-    body.push(`    atoms: { ${localAtoms.map((a) => `${a.name}: atoms_${px}_${a.name}`).join(', ')} },`);
-    body.push(`    atomFields: { ${localAtoms.map((a) => `${a.name}: atomFields_${px}_${a.name}`).join(', ')} },`);
-    body.push(`    entities: { ${localEntities.map((e) => `${e.name}: new Map()`).join(', ')} },`);
+    body.push(`    atoms: { ${localAtoms.map(a => `${a.name}: atoms_${px}_${a.name}`).join(', ')} },`);
+    body.push(`    atomFields: { ${localAtoms.map(a => `${a.name}: atomFields_${px}_${a.name}`).join(', ')} },`);
+    body.push(`    entities: { ${localEntities.map(e => `${e.name}: new Map()`).join(', ')} },`);
     body.push(`    state: stateInit_${px},`);
-    body.push(`    bounds: { ${[...localAtoms.map((a) => `${a.name}: bound_${px}_${a.name}`), ...localEntities.map((e) => `${e.name}: bound_${px}_${e.name}`)].join(', ')} },`);
-    body.push(`    nextEntityIds: { ${localEntities.map((e) => `${e.name}: 1`).join(', ')} },`);
+    body.push(
+      `    bounds: { ${[...localAtoms.map(a => `${a.name}: bound_${px}_${a.name}`), ...localEntities.map(e => `${e.name}: bound_${px}_${e.name}`)].join(', ')} },`,
+    );
+    body.push(`    nextEntityIds: { ${localEntities.map(e => `${e.name}: 1`).join(', ')} },`);
     if (subDeps.length > 0) {
-      body.push(`    imported: { ${subDeps.map((sd) => `${sd.areaName}: imp_${sanitizeIdent(sd.areaName)}`).join(', ')} },`);
+      body.push(`    imported: { ${subDeps.map(sd => `${sd.areaName}: imp_${sanitizeIdent(sd.areaName)}`).join(', ')} },`);
     }
     body.push('  };');
     if (hasAssumes) {
@@ -246,7 +239,7 @@ export function emitCreateImportedStatesFn(lines: string[], baseCtx: CompileCont
   }
   if (!usesBounds) lines.push('  void bounds;');
   lines.push(...body);
-  lines.push(`  return { ${deps.map((d) => `${d.areaName}: imp_${sanitizeIdent(d.areaName)}`).join(', ')} };`);
+  lines.push(`  return { ${deps.map(d => `${d.areaName}: imp_${sanitizeIdent(d.areaName)}`).join(', ')} };`);
   lines.push('}');
   lines.push('');
 }

@@ -4,7 +4,7 @@ Differential testing against [`alisaifee/limits`](https://github.com/alisaifee/l
 
 ## How Canon tested it
 
-Each strategy was modeled from its docstrings and `doc/source/strategies.rst` as an integer-millisecond `.canon` spec paired with a thin Python `SpecAdapter` wrapping untouched `limits` over a synthetic clock and invented quota inputs. Checking upstream's hand-written pytest suite also revealed *why* the cross-backend `FixedWindow` bug slipped through: `test_fixed_window_multiple_cost` stopped one assertion too early.
+Each strategy was modeled from its docstrings and `doc/source/strategies.rst` as an integer-millisecond `.canon` spec paired with a thin Python `SpecAdapter` wrapping untouched `limits` over a synthetic clock and invented quota inputs. Checking upstream's hand-written pytest suite also revealed _why_ the cross-backend `FixedWindow` bug slipped through: `test_fixed_window_multiple_cost` stopped one assertion too early.
 
 Here is the standalone excerpt of the fixed-window contract (quota `5` per `1000ms`, matching `examples/python-limits/specs/fixed_window.canon`):
 

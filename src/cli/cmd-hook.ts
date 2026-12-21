@@ -12,19 +12,8 @@ import {
   type SourceFileInput,
   type TaskHookContext,
 } from '../core/index.ts';
-import {
-  canonicalDiskPath,
-  formatCliUsageError,
-  hasHelpFlag,
-  parseCliWithNodeUtil,
-  subcommandUsage,
-} from './args.ts';
-import {
-  discoverCanonFiles,
-  readGitCanonSpecs,
-  resolveCliWorkspaceConfig,
-  resolveGitTopLevel,
-} from './workspace.ts';
+import { canonicalDiskPath, formatCliUsageError, hasHelpFlag, parseCliWithNodeUtil, subcommandUsage } from './args.ts';
+import { discoverCanonFiles, readGitCanonSpecs, resolveCliWorkspaceConfig, resolveGitTopLevel } from './workspace.ts';
 
 function loadActiveTaskHookContext(
   workspaceRoot: string,
@@ -32,55 +21,36 @@ function loadActiveTaskHookContext(
 ): { readonly ok: true; readonly context?: TaskHookContext } | { readonly ok: false; readonly error: string } {
   const envTask = process.env.CANON_TASK_FILE;
   const taskDiskPath =
-    envTask !== undefined && envTask.length > 0
-      ? resolve(workspaceRoot, envTask)
-      : resolve(workspaceRoot, '.canon/task.canon');
+    envTask !== undefined && envTask.length > 0 ? resolve(workspaceRoot, envTask) : resolve(workspaceRoot, '.canon/task.canon');
   if (!existsSync(taskDiskPath)) return { ok: true };
 
   const taskRel = toPosixPath(relative(workspaceRoot, taskDiskPath));
   const rawTask = readFileSync(taskDiskPath, 'utf8');
   const parsed = parseTaskContract(rawTask, taskRel);
   const headPaths = discoverCanonFiles(workspaceRoot, config.project.specs_dir);
-  const headSpecFiles: SourceFileInput[] = headPaths.map((p) => ({
-    path: p,
-    content: readFileSync(resolve(workspaceRoot, p), 'utf8'),
-  }));
+  const headSpecFiles: SourceFileInput[] = headPaths.map(p => ({ path: p, content: readFileSync(resolve(workspaceRoot, p), 'utf8') }));
   let baseSpecFiles: readonly SourceFileInput[] = [];
   if (parsed.ast !== null && resolveGitTopLevel(workspaceRoot) !== null) {
     const baseRes = readGitCanonSpecs(workspaceRoot, parsed.ast.base, config.project.specs_dir);
     if (!baseRes.ok) {
-      return {
-        ok: false,
-        error: `failed to read baseline specs at "${parsed.ast.base}": ${baseRes.error}`,
-      };
+      return { ok: false, error: `failed to read baseline specs at "${parsed.ast.base}": ${baseRes.error}` };
     }
     baseSpecFiles = baseRes.files;
   }
 
   return {
     ok: true,
-    context: {
-      taskFile: taskRel,
-      contract: parsed.ast,
-      parseDiagnostics: parsed.diagnostics,
-      config,
-      baseSpecFiles,
-      headSpecFiles,
-    },
+    context: { taskFile: taskRel, contract: parsed.ast, parseDiagnostics: parsed.diagnostics, config, baseSpecFiles, headSpecFiles },
   };
 }
 
-function parseHookEnvelopeHint(rawStdin: string): {
-  readonly cwd?: string;
-  readonly isAntigravityEnvelope: boolean;
-} {
+function parseHookEnvelopeHint(rawStdin: string): { readonly cwd?: string; readonly isAntigravityEnvelope: boolean } {
   try {
     const parsed = JSON.parse(rawStdin) as unknown;
     if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
       const rec = parsed as Record<string, unknown>;
       const cwd = typeof rec.cwd === 'string' && rec.cwd.trim().length > 0 ? rec.cwd : undefined;
-      const hasToolCall =
-        rec.toolCall !== null && typeof rec.toolCall === 'object' && !Array.isArray(rec.toolCall);
+      const hasToolCall = rec.toolCall !== null && typeof rec.toolCall === 'object' && !Array.isArray(rec.toolCall);
       return { cwd, isAntigravityEnvelope: rec.hookEventName === 'PreToolUse' && hasToolCall };
     }
   } catch {
@@ -107,7 +77,7 @@ export function runHook(args: readonly string[]): number {
 
   const rawStdin = readFileSync(0, 'utf8');
   const envelope = parseHookEnvelopeHint(rawStdin);
-  const explicitConfigFlag = rest.some((a) => a === '--config' || a.startsWith('--config='));
+  const explicitConfigFlag = rest.some(a => a === '--config' || a.startsWith('--config='));
   const cfgBaseCwd = !explicitConfigFlag && envelope.cwd !== undefined ? envelope.cwd : process.cwd();
   const cfgRes = resolveCliWorkspaceConfig(rest, cfgBaseCwd);
   if (!cfgRes.ok && !cfgRes.isConfigParseError) {
@@ -157,8 +127,7 @@ export function runHook(args: readonly string[]): number {
   }
 
   const envDecisionRaw = process.env.CANON_DECISION_UNLOCK;
-  const envDecision =
-    envDecisionRaw !== undefined && envDecisionRaw.length > 0 ? envDecisionRaw : undefined;
+  const envDecision = envDecisionRaw !== undefined && envDecisionRaw.length > 0 ? envDecisionRaw : undefined;
   if (envDecision !== undefined && !isValidDecisionId(envDecision)) {
     const msg = 'canon hook pre-tool: invalid CANON_DECISION_UNLOCK id; expected ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$.';
     if (isAntigravity) {
@@ -171,9 +140,7 @@ export function runHook(args: readonly string[]): number {
 
   const activeConfig = cfgRes.ok ? cfgRes.config : DEFAULT_CANON_CONFIG;
   const specLockMode: HookSpecLockMode =
-    !cfgRes.ok && cfgRes.isConfigParseError
-      ? 'deny'
-      : rawSpecLockMode ?? (cfgRes.ok ? activeConfig.hook.spec_lock_mode : 'deny');
+    !cfgRes.ok && cfgRes.isConfigParseError ? 'deny' : (rawSpecLockMode ?? (cfgRes.ok ? activeConfig.hook.spec_lock_mode : 'deny'));
   try {
     const taskCtxRes = loadActiveTaskHookContext(cfgRes.workspaceRoot, activeConfig);
     if (!taskCtxRes.ok) {
@@ -199,12 +166,7 @@ export function runHook(args: readonly string[]): number {
 
     if (!res.allow) {
       const maxLines = activeConfig.governance.max_hook_output_lines ?? 40;
-      const wire = resolveHookWireResponse(
-        res,
-        specLockMode,
-        isAntigravity ? 'antigravity' : 'claude',
-        maxLines,
-      );
+      const wire = resolveHookWireResponse(res, specLockMode, isAntigravity ? 'antigravity' : 'claude', maxLines);
       if (wire.stdout !== undefined) console.log(wire.stdout);
       if (wire.stderr !== undefined) console.error(wire.stderr);
       return wire.exitCode;

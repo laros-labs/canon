@@ -1,0 +1,75 @@
+canon 0.8
+
+fragment area canon_typescript
+
+pub grid scoped_no_cycles_applies(enabled: Bool, in_folders: Bool, in_except: Bool) -> Bool
+  because "Scoped boundaries.no_cycles checks a file only when enabled, matched by folders, and not excluded by except."
+{
+  | enabled | in_folders | in_except | => applies |
+  | true    | true       | false     | => true    |
+  | false   | _          | _         | => false   |
+  | true    | false      | _         | => false   |
+  | true    | true       | true      | => false   |
+}
+
+pub grid scoped_barrel_applies(dir_in_folders: Bool, importer_in_except: Bool, is_test_importer: Bool, is_same_dir: Bool, is_barrel_target: Bool) -> Bool
+  because "Scoped boundaries.barrel reports E517 only for cross-directory production imports bypassing a matched barrel file."
+{
+  | dir_in_folders | importer_in_except | is_test_importer | is_same_dir | is_barrel_target | => fail_e517 |
+  | true           | false              | false            | false       | false            | => true      |
+  | false          | _                  | _                | _           | _                | => false     |
+  | true           | true               | _                | _           | _                | => false     |
+  | true           | false              | true             | _           | _                | => false     |
+  | true           | false              | false            | true        | _                | => false     |
+  | true           | false              | false            | false       | true             | => false     |
+}
+
+example "v0.8.10 scoped no_cycles and barrel policies"
+  because "Verify scoping semantics for boundaries.no_cycles and boundaries.barrel."
+{
+  expect scoped_no_cycles_applies(true, true, false)
+  expect not scoped_no_cycles_applies(false, true, false)
+  expect not scoped_no_cycles_applies(true, false, false)
+  expect not scoped_no_cycles_applies(true, true, true)
+  expect scoped_barrel_applies(true, false, false, false, false)
+  expect not scoped_barrel_applies(false, false, false, false, false)
+  expect not scoped_barrel_applies(true, true, false, false, false)
+  expect not scoped_barrel_applies(true, false, true, false, false)
+  expect not scoped_barrel_applies(true, false, false, true, false)
+  expect not scoped_barrel_applies(true, false, false, false, true)
+}
+
+pub grid enum_branch_allowed(in_owner: Bool, in_allow_folders: Bool, in_allow_except: Bool) -> Bool
+  because "Branching on an owned enum is allowed inside its owning area or in folders matching boundaries.enum_branch_allow when not excluded by except."
+{
+  | in_owner | in_allow_folders | in_allow_except | => allowed |
+  | true     | _                | _               | => true    |
+  | false    | true             | false           | => true    |
+  | false    | true             | true            | => false   |
+  | false    | false            | _               | => false   |
+}
+
+pub grid allow_import_fails(in_rule: Bool, is_dynamic_blocked: Bool, is_local_inside: Bool, is_pkg_allowed: Bool) -> Bool
+  because "When a file is governed by boundaries.allow_imports, block disallowed dynamic imports and any import that is neither an allowed local path nor an allowlisted package."
+{
+  | in_rule | is_dynamic_blocked | is_local_inside | is_pkg_allowed | => fail  |
+  | false   | _                  | _               | _              | => false |
+  | true    | true               | _               | _              | => true  |
+  | true    | false              | true            | _              | => false |
+  | true    | false              | false           | true           | => false |
+  | true    | false              | false           | false          | => true  |
+}
+
+example "v0.8.10 enum_branch_allow and allow_imports policies"
+  because "Verify multi-owner enum branching allowance and import allowlist gating semantics."
+{
+  expect enum_branch_allowed(true, false, true)
+  expect enum_branch_allowed(false, true, false)
+  expect not enum_branch_allowed(false, true, true)
+  expect not enum_branch_allowed(false, false, false)
+  expect not allow_import_fails(false, true, false, false)
+  expect allow_import_fails(true, true, true, true)
+  expect not allow_import_fails(true, false, true, false)
+  expect not allow_import_fails(true, false, false, true)
+  expect allow_import_fails(true, false, false, false)
+}

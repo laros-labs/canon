@@ -10,7 +10,10 @@ type TaskLifecyclePhase = 'draft_contract' | 'repro_proven_red' | 'verified_gree
 type TaskLifecycleError = 'missing_repro' | 'base_already_passes' | 'head_still_fails' | 'invalid_transition';
 
 type TaskActionCall =
-  | { readonly action: 'create_contract'; readonly args: { readonly m: TaskMode; readonly has_repro: boolean; readonly has_allow_spec: boolean } }
+  | {
+      readonly action: 'create_contract';
+      readonly args: { readonly m: TaskMode; readonly has_repro: boolean; readonly has_allow_spec: boolean };
+    }
   | { readonly action: 'prove_repro_red'; readonly args: { readonly base_passes: boolean; readonly head_passes: boolean } }
   | { readonly action: 'verify_task_green'; readonly args: { readonly all_gates_ok: boolean } }
   | { readonly action: 'finish_task'; readonly args: Readonly<Record<string, never>> };
@@ -35,12 +38,7 @@ const ok = (): CanonResult<undefined, TaskLifecycleError> => ({ ok: true, value:
 const err = (value: TaskLifecycleError): CanonResult<undefined, TaskLifecycleError> => ({ ok: false, value });
 
 function renderContract(mode: TaskMode, hasRepro: boolean, hasAllowSpec: boolean): string {
-  const lines = [
-    `canon task 0.8`,
-    `task ${mode} "dogfood" {`,
-    `  base: "HEAD"`,
-    `  scope {`,
-  ];
+  const lines = [`canon task 0.8`, `task ${mode} "dogfood" {`, `  base: "HEAD"`, `  scope {`];
   if (hasAllowSpec) lines.push(`    allow_spec: [+rule canon_core]`);
   lines.push(`    allow_code: ["src/core/"]`, `  }`);
   if (hasRepro) {
@@ -53,9 +51,15 @@ function renderContract(mode: TaskMode, hasRepro: boolean, hasAllowSpec: boolean
 async function withMutex<T>(drv: TaskDriver, fn: () => Promise<T>): Promise<T> {
   const prev = drv.lock;
   let rel!: () => void;
-  drv.lock = new Promise<void>((res) => { rel = res; });
+  drv.lock = new Promise<void>(res => {
+    rel = res;
+  });
   await prev;
-  try { return await fn(); } finally { rel(); }
+  try {
+    return await fn();
+  } finally {
+    rel();
+  }
 }
 
 export const taskLifecycleAdapter: SpecAdapter<
@@ -112,7 +116,7 @@ export const taskLifecycleAdapter: SpecAdapter<
           const text = renderContract(call.args.m, call.args.has_repro, call.args.has_allow_spec);
           const parsed = parseTaskContract(text, '.canon/task.canon');
           const shapeOk = isValidTaskContractShape(call.args.m, call.args.has_repro, call.args.has_allow_spec);
-          if (!shapeOk || parsed.ast === null || parsed.diagnostics.some((d) => d.severity === 'error')) {
+          if (!shapeOk || parsed.ast === null || parsed.diagnostics.some(d => d.severity === 'error')) {
             return { action: 'create_contract', result: err('missing_repro') };
           }
           writeFileSync(drv.taskFilePath, text, 'utf8');

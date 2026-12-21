@@ -1,21 +1,10 @@
 import { isAbsolute, posix as pathPosix, relative, resolve as resolveFsPath } from 'node:path';
 import ts from 'typescript';
-import {
-  makeDiagnostic,
-  makeSpan,
-  type Diagnostic,
-  type DiagnosticCode,
-  type Span,
-} from '../../core/diagnostics.ts';
+import { makeDiagnostic, makeSpan, type Diagnostic, type DiagnosticCode, type Span } from '../../core/diagnostics.ts';
 import { toPosixPath } from '../../core/paths.ts';
 import type { SourceFileInput, TargetAnalysisContext } from '../../core/target.ts';
 import { resolveTsTargetConfig } from './plugin.ts';
-import {
-  createTsConfigResolver,
-  isPathEscaping,
-  resolveImportCandidates,
-  resolvePosixFallback,
-} from './tsconfig-resolver.ts';
+import { createTsConfigResolver, isPathEscaping, resolveImportCandidates, resolvePosixFallback } from './tsconfig-resolver.ts';
 
 export { isPathEscaping, resolveImportCandidates } from './tsconfig-resolver.ts';
 
@@ -77,12 +66,7 @@ export interface TsTargetWorkspace {
   readonly program: ts.Program;
   readonly checker: ts.TypeChecker;
   readonly relInsideRoot: (fileName: string) => string | null;
-  readonly resolveModule: (
-    importerRel: string,
-    specifier: string,
-    includeExternal?: boolean,
-    fromSpec?: boolean,
-  ) => string | null;
+  readonly resolveModule: (importerRel: string, specifier: string, includeExternal?: boolean, fromSpec?: boolean) => string | null;
 }
 
 /** Extracts a Canon `Span` from a TypeScript AST node inside `sf`. */
@@ -186,20 +170,20 @@ export function createTsTargetWorkspace(ctx: TargetAnalysisContext): TsTargetWor
   };
 
   const resolutionHost: ts.ModuleResolutionHost = {
-    fileExists: (fileName) => {
+    fileExists: fileName => {
       const rel = relInsideRoot(fileName);
       return (rel !== null && fileMap.has(rel)) || ts.sys.fileExists(fileName);
     },
-    readFile: (fileName) => {
+    readFile: fileName => {
       const rel = relInsideRoot(fileName);
       const mem = rel !== null ? fileMap.get(rel) : undefined;
       return mem !== undefined ? mem.content : ts.sys.readFile(fileName);
     },
-    directoryExists: (dirName) => {
+    directoryExists: dirName => {
       const rel = relInsideRoot(dirName);
       return (rel !== null && virtualDirs.has(rel === '.' ? '' : rel)) || ts.sys.directoryExists(dirName);
     },
-    realpath: (p) => p,
+    realpath: p => p,
   };
 
   const cfgResolver = createTsConfigResolver(absRoot, resolveTsTargetConfig(ctx.config).tsconfig, {
@@ -208,8 +192,7 @@ export function createTsTargetWorkspace(ctx: TargetAnalysisContext): TsTargetWor
     forTypeChecker: true,
   });
   const compilerOptions = cfgResolver.primaryOptions;
-  const getCanonicalFileName = (f: string): string =>
-    ts.sys.useCaseSensitiveFileNames ? f : f.toLowerCase();
+  const getCanonicalFileName = (f: string): string => (ts.sys.useCaseSensitiveFileNames ? f : f.toLowerCase());
 
   let virtualLibSf: ts.SourceFile | undefined;
   const compilerHost: ts.CompilerHost = {
@@ -241,13 +224,13 @@ export function createTsTargetWorkspace(ctx: TargetAnalysisContext): TsTargetWor
     getCanonicalFileName,
     useCaseSensitiveFileNames: () => ts.sys.useCaseSensitiveFileNames,
     getNewLine: () => '\n',
-    fileExists: (fileName) => fileName === VIRTUAL_LIB_NAME || resolutionHost.fileExists(fileName),
-    readFile: (fileName) => (fileName === VIRTUAL_LIB_NAME ? VIRTUAL_LIB_DTS : resolutionHost.readFile(fileName)),
+    fileExists: fileName => fileName === VIRTUAL_LIB_NAME || resolutionHost.fileExists(fileName),
+    readFile: fileName => (fileName === VIRTUAL_LIB_NAME ? VIRTUAL_LIB_DTS : resolutionHost.readFile(fileName)),
     directoryExists: resolutionHost.directoryExists,
     realpath: resolutionHost.realpath,
     resolveModuleNames: (moduleNames, containingFile) => {
       const fileCtx = cfgResolver.getContextForFile(containingFile);
-      return moduleNames.map((m) => {
+      return moduleNames.map(m => {
         const rm = ts.resolveModuleName(m, containingFile, fileCtx.options, resolutionHost, fileCtx.cache).resolvedModule;
         return rm !== undefined && !rm.isExternalLibraryImport ? rm : undefined;
       });
@@ -265,17 +248,9 @@ export function createTsTargetWorkspace(ctx: TargetAnalysisContext): TsTargetWor
     return cachedChecker;
   };
 
-  const resolveModule = (
-    importerRel: string,
-    specifier: string,
-    includeExternal = false,
-    fromSpec = false,
-  ): string | null => {
+  const resolveModule = (importerRel: string, specifier: string, includeExternal = false, fromSpec = false): string | null => {
     const importerAbs = isAbsolute(importerRel) ? importerRel : resolveFsPath(absRoot, importerRel);
-    const hit = cfgResolver.resolveModuleFile(specifier, importerAbs, {
-      fromSpec,
-      includeExternal,
-    });
+    const hit = cfgResolver.resolveModuleFile(specifier, importerAbs, { fromSpec, includeExternal });
     if (hit !== null) {
       const rel = relInsideRoot(hit);
       if (rel !== null && (includeExternal || !rel.includes('node_modules/'))) return rel;

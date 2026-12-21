@@ -40,21 +40,17 @@ function checkGridWildcardAbsorption(
     if (added === undefined) continue;
 
     const otherTuples = enumerateOtherParamTuples(gEntry.params, col, headArea, headProgram, 256, 4096);
-    const absorbed = added.filter((v) => {
+    const absorbed = added.filter(v => {
       const cv = makeVariantCanonValue(pt, v);
       if (otherTuples === null) {
         return decl.rows.some(
-          (r) =>
-            r.patterns[col]?.kind === 'wildcard' &&
-            matchPattern(r.patterns[col]!, cv, headArea, headProgram) !== null,
+          r => r.patterns[col]?.kind === 'wildcard' && matchPattern(r.patterns[col]!, cv, headArea, headProgram) !== null,
         );
       }
       for (const other of otherTuples) {
         const { fullArgs, env } = buildArgsAndEnv(gEntry.params.length, col, cv, other, decl.params);
         if (evalSkipMatches(decl.skips, env, headArea, headProgram)) continue;
-        const firstMatch = decl.rows.find((r) =>
-          r.patterns.every((p, j) => matchPattern(p, fullArgs[j]!, headArea, headProgram) !== null),
-        );
+        const firstMatch = decl.rows.find(r => r.patterns.every((p, j) => matchPattern(p, fullArgs[j]!, headArea, headProgram) !== null));
         if (firstMatch?.patterns[col]?.kind === 'wildcard') {
           return true;
         }
@@ -63,12 +59,7 @@ function checkGridWildcardAbsorption(
     });
 
     if (absorbed.length > 0) {
-      wildcardAbsorptions.push({
-        area: areaName,
-        grid: decl.name.name,
-        enum_name: pt.name,
-        new_variants: absorbed,
-      });
+      wildcardAbsorptions.push({ area: areaName, grid: decl.name.name, enum_name: pt.name, new_variants: absorbed });
       diffDiags.push(
         makeDiagnostic(
           'W307',
@@ -118,17 +109,12 @@ function checkRuleWildcardAbsorption(
     if (pt === null || (pt.kind !== 'enum' && pt.kind !== 'lattice')) continue;
     const added = addedVariantsByEnumKey.get(`${pt.area}::${pt.name}`);
     if (added === undefined) continue;
-    const absorbed = added.filter((v) => {
+    const absorbed = added.filter(v => {
       const arm = firstMatchingArm(m.arms, makeVariantCanonValue(pt, v), headArea, headProgram);
       return arm !== undefined && isCatchAllPattern(arm);
     });
     if (absorbed.length > 0) {
-      wildcardAbsorptions.push({
-        area: areaName,
-        grid: decl.name.name,
-        enum_name: pt.name,
-        new_variants: absorbed,
-      });
+      wildcardAbsorptions.push({ area: areaName, grid: decl.name.name, enum_name: pt.name, new_variants: absorbed });
       diffDiags.push(
         makeDiagnostic(
           'W307',
@@ -153,12 +139,12 @@ function checkRuleWildcardAbsorption(
       const otherTuples = enumerateOtherParamTuples(rEntry.params, col, headArea, headProgram, 64, 1024);
       if (otherTuples === null) continue;
 
-      const absorbed = added.filter((v) => {
+      const absorbed = added.filter(v => {
         const cv = makeVariantCanonValue(pt, v);
         for (const other of otherTuples) {
           const { env } = buildArgsAndEnv(rEntry.params.length, col, cv, other, decl.params);
           if (evalSkipMatches(body.skips, env, headArea, headProgram)) continue;
-          const matchedWhen = body.whens.some((w) => {
+          const matchedWhen = body.whens.some(w => {
             try {
               const wv = evalPureExpr(w.condition, env, headArea, headProgram);
               return wv.kind === 'bool' && wv.value;
@@ -171,12 +157,7 @@ function checkRuleWildcardAbsorption(
         return false;
       });
       if (absorbed.length > 0) {
-        wildcardAbsorptions.push({
-          area: areaName,
-          grid: decl.name.name,
-          enum_name: pt.name,
-          new_variants: absorbed,
-        });
+        wildcardAbsorptions.push({ area: areaName, grid: decl.name.name, enum_name: pt.name, new_variants: absorbed });
         diffDiags.push(
           makeDiagnostic(
             'W307',
@@ -204,25 +185,9 @@ export function checkAreaWildcardAbsorptions(
 ): void {
   for (const decl of headArea.spec.decls) {
     if (decl.kind === 'GridDecl') {
-      checkGridWildcardAbsorption(
-        decl,
-        areaName,
-        headArea,
-        headProgram,
-        addedVariantsByEnumKey,
-        wildcardAbsorptions,
-        diffDiags,
-      );
+      checkGridWildcardAbsorption(decl, areaName, headArea, headProgram, addedVariantsByEnumKey, wildcardAbsorptions, diffDiags);
     } else if (decl.kind === 'RuleDecl') {
-      checkRuleWildcardAbsorption(
-        decl,
-        areaName,
-        headArea,
-        headProgram,
-        addedVariantsByEnumKey,
-        wildcardAbsorptions,
-        diffDiags,
-      );
+      checkRuleWildcardAbsorption(decl, areaName, headArea, headProgram, addedVariantsByEnumKey, wildcardAbsorptions, diffDiags);
     }
   }
 }

@@ -35,7 +35,8 @@ function collectIrEffects(
     switch (eff.kind) {
       case 'assign_state': {
         if (!area.stateFields.has(eff.field)) return { ok: false, code: 'eval_error', message: `Unknown state field "${eff.field}".` };
-        if (stateWrites.has(eff.field)) return { ok: false, code: 'duplicate_write', message: `Duplicate write to state.${eff.field} in step.` };
+        if (stateWrites.has(eff.field))
+          return { ok: false, code: 'duplicate_write', message: `Duplicate write to state.${eff.field} in step.` };
         stateWrites.set(eff.field, evalIrExpr(eff.value, effectEnv, irArea, area, program, undefined, 0, hooks, eff.fieldType));
         break;
       }
@@ -67,7 +68,14 @@ function collectIrEffects(
         if (cond.kind !== 'bool') return { ok: false, code: 'eval_error', message: 'Effect if condition must be Bool.' };
         const sub = collectIrEffects(
           cond.value ? eff.thenEffects : (eff.elseEffects ?? []),
-          effectEnv, irArea, area, program, hooks, stateWrites, entityWrites, destroys,
+          effectEnv,
+          irArea,
+          area,
+          program,
+          hooks,
+          stateWrites,
+          entityWrites,
+          destroys,
         );
         if (!sub.ok) return sub;
         break;
@@ -87,7 +95,8 @@ function collectIrEffects(
         break;
       }
       case 'for_each': {
-        if (unwrapType(eff.entityType).kind !== 'entity') return { ok: false, code: 'eval_error', message: 'for each requires entity domain.' };
+        if (unwrapType(eff.entityType).kind !== 'entity')
+          return { ok: false, code: 'eval_error', message: 'for each requires entity domain.' };
         for (const h of hooks.instancesOf(eff.entityName, eff.entityArea)) {
           const loopEnv = new Map(effectEnv);
           loopEnv.set(eff.item, h);
@@ -122,12 +131,16 @@ export function runRuntimeAction(
   callExternalFn?: StateReaderHooks['callExternalFn'],
 ): RuntimeStepResult {
   const irArea = getOrLowerArea(area, program);
-  const irAction = irArea.actions.find((a) => a.name === actionEntry.name);
+  const irAction = irArea.actions.find(a => a.name === actionEntry.name);
   if (irAction === undefined) {
     return { status: 'error', code: 'eval_error', message: `Action "${actionEntry.name}" not found in IR.` };
   }
   if (argVals.length !== irAction.params.length) {
-    return { status: 'error', code: 'eval_error', message: `Action "${irAction.name}" expects ${irAction.params.length} args, got ${argVals.length}.` };
+    return {
+      status: 'error',
+      code: 'eval_error',
+      message: `Action "${irAction.name}" expects ${irAction.params.length} args, got ${argVals.length}.`,
+    };
   }
 
   const hooksPre = makeStateReaderHooks(preState, area, undefined, callExternalFn);
@@ -138,11 +151,16 @@ export function runRuntimeAction(
     const pu = unwrapType(p.type);
     if (pu.kind === 'entity') {
       if (v.kind !== 'handle' || v.entityKind !== pu.name || !hooksPre.isLive(v, pu.area)) {
-        return { status: 'disabled', reason: 'requires', detail: `Parameter "${p.name}" (${formatCanonValue(v)}) is not live in pre-state.` };
+        return {
+          status: 'disabled',
+          reason: 'requires',
+          detail: `Parameter "${p.name}" (${formatCanonValue(v)}) is not live in pre-state.`,
+        };
       }
     } else {
       const valid = checkValueMatchesType(v, p.type, area, program, hooksPre, preState);
-      if (!valid.ok) return { status: 'disabled', reason: 'requires', detail: `Parameter "${p.name}" violates type/refinement: ${valid.message}` };
+      if (!valid.ok)
+        return { status: 'disabled', reason: 'requires', detail: `Parameter "${p.name}" violates type/refinement: ${valid.message}` };
     }
     paramEnv.set(p.name, v);
   }
@@ -163,8 +181,19 @@ export function runRuntimeAction(
     const hooksWithTentative = makeStateReaderHooks(preState, area, tentativeByKind, callExternalFn);
 
     const peOutcome = runRuntimePreEffects(
-      irAction.preEffects, stepEnv, irArea, area, program, preState, irAction.name, irAction.errorType,
-      tentativeCreates, tentativeByKind, nextIdOffset, hooksWithTentative, witnesses,
+      irAction.preEffects,
+      stepEnv,
+      irArea,
+      area,
+      program,
+      preState,
+      irAction.name,
+      irAction.errorType,
+      tentativeCreates,
+      tentativeByKind,
+      nextIdOffset,
+      hooksWithTentative,
+      witnesses,
     );
     if (peOutcome.kind === 'disabled') return { status: 'disabled', reason: 'requires', detail: peOutcome.detail };
     if (peOutcome.kind === 'refused') return { status: 'refused', error: peOutcome.error, nextState: preState, createdQueue: [] };
@@ -187,7 +216,17 @@ export function runRuntimeAction(
     const stateWrites = new Map<string, CanonValue>();
     const entityWrites = new Map<string, EntityWrite>();
     const destroys: DestroyOp[] = [];
-    const effectRes = collectIrEffects(irAction.effects, stepEnv, irArea, area, program, hooksWithTentative, stateWrites, entityWrites, destroys);
+    const effectRes = collectIrEffects(
+      irAction.effects,
+      stepEnv,
+      irArea,
+      area,
+      program,
+      hooksWithTentative,
+      stateWrites,
+      entityWrites,
+      destroys,
+    );
     if (!effectRes.ok) return { status: 'error', code: effectRes.code, message: effectRes.message };
 
     const nextState = cloneRuntimeState(preState);
@@ -207,9 +246,10 @@ export function runRuntimeAction(
 
     // Step 5 — Return (evaluated over pre-state S + step bindings, with next(...) over post-state S')
     const hooksPost = makeStateReaderHooks(nextState, area, undefined, callExternalFn);
-    const retVal = irAction.returnExpr !== undefined
-      ? evalActionReturnExpr(irAction.returnExpr, stepEnv, irArea, area, program, hooksWithTentative, hooksPost, irAction.returnType)
-      : ({ kind: 'unit' } as const);
+    const retVal =
+      irAction.returnExpr !== undefined
+        ? evalActionReturnExpr(irAction.returnExpr, stepEnv, irArea, area, program, hooksWithTentative, hooksPost, irAction.returnType)
+        : ({ kind: 'unit' } as const);
 
     const validRet = checkValueMatchesType(retVal, irAction.returnType, area, program, hooksPost, nextState);
     if (!validRet.ok) return { status: 'error', code: 'E407', message: `return of "${irAction.name}": ${validRet.message}` };
@@ -218,10 +258,11 @@ export function runRuntimeAction(
       status: 'ok',
       value: retVal,
       nextState,
-      createdQueue: tentativeCreates.map((c) => ({ kind: 'handle' as const, entityKind: c.entityKind, id: c.id })),
+      createdQueue: tentativeCreates.map(c => ({ kind: 'handle' as const, entityKind: c.entityKind, id: c.id })),
     };
   } catch (err) {
-    if (isExternalCallAbort(err)) return { status: 'error', code: 'external_fn', message: err instanceof Error ? err.message : String(err) };
+    if (isExternalCallAbort(err))
+      return { status: 'error', code: 'external_fn', message: err instanceof Error ? err.message : String(err) };
     if (isUnresolvedHoleAbort(err)) return { status: 'error', code: 'unresolved_hole', message: err.message };
     return { status: 'error', code: 'eval_error', message: err instanceof Error ? err.message : String(err) };
   }
@@ -249,7 +290,8 @@ export function stepRuntimeQuery(
     if (res.status === 'refused') return { status: 'refused', error: res.error, nextState: state, createdQueue: [] };
     return { status: 'ok', value: res.value, nextState: state, createdQueue: [] };
   } catch (err) {
-    if (isExternalCallAbort(err)) return { status: 'error', code: 'external_fn', message: err instanceof Error ? err.message : String(err) };
+    if (isExternalCallAbort(err))
+      return { status: 'error', code: 'external_fn', message: err instanceof Error ? err.message : String(err) };
     if (isUnresolvedHoleAbort(err)) return { status: 'error', code: 'unresolved_hole', message: err.message };
     return { status: 'error', code: 'eval_error', message: err instanceof Error ? err.message : String(err) };
   }

@@ -26,11 +26,7 @@ export {
  * Compares `baseProgram` against `headProgram` and produces semantic diff symbols,
  * finite grid cell flips, wildcard absorption warnings (W307), and cited decisions.
  */
-export function diffPrograms(
-  baseProgram: ProgramEnv,
-  headProgram: ProgramEnv,
-  baseRef = 'origin/main',
-): CanonDiffReport {
+export function diffPrograms(baseProgram: ProgramEnv, headProgram: ProgramEnv, baseRef = 'origin/main'): CanonDiffReport {
   const allAreaNames = [...new Set([...baseProgram.areas.keys(), ...headProgram.areas.keys()])].sort(compareCodePoints);
   const changedSymbols: ChangedSymbolDiff[] = [];
   const wildcardAbsorptions: WildcardAbsorption[] = [];
@@ -59,14 +55,7 @@ export function diffPrograms(
       const b = baseMap.get(k);
       const h = headMap.get(k);
       if (b === undefined && h !== undefined) {
-        changedSymbols.push({
-          area: areaName,
-          kind: h.kind,
-          name: h.name,
-          change: 'added',
-          old_decisions: [],
-          new_decisions: h.decisions,
-        });
+        changedSymbols.push({ area: areaName, kind: h.kind, name: h.name, change: 'added', old_decisions: [], new_decisions: h.decisions });
       } else if (b !== undefined && h === undefined) {
         changedSymbols.push({
           area: areaName,
@@ -98,14 +87,7 @@ export function diffPrograms(
 
     // Check W307: new enum/lattice variant absorbed by existing `_` wildcard (grid row, match arm, or rule otherwise)
     if (headArea !== undefined && addedVariantsByEnumKey.size > 0) {
-      checkAreaWildcardAbsorptions(
-        areaName,
-        headArea,
-        headProgram,
-        addedVariantsByEnumKey,
-        wildcardAbsorptions,
-        diffDiags,
-      );
+      checkAreaWildcardAbsorptions(areaName, headArea, headProgram, addedVariantsByEnumKey, wildcardAbsorptions, diffDiags);
     }
   }
 

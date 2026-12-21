@@ -125,21 +125,20 @@ async function runVerifyAreasTests(
 
       for (const area of headChecked.program.areaOrder) {
         if (!verifyAreaNames.has(area.areaName)) continue;
-        const { oraclePath, oracle } = await writeAndLoadAreaOracle(
-          area, headChecked.program, outGenDir, workspaceRoot, tsConfigPath,
-        );
-        const loadedAdapters = await loadAreaBoundAdapters(
-          area,
-          workspaceRoot,
-          tsConfigPath,
-          undefined,
-          boundModuleCache,
-          { config, program: headChecked.program },
-        );
+        const { oraclePath, oracle } = await writeAndLoadAreaOracle(area, headChecked.program, outGenDir, workspaceRoot, tsConfigPath);
+        const loadedAdapters = await loadAreaBoundAdapters(area, workspaceRoot, tsConfigPath, undefined, boundModuleCache, {
+          config,
+          program: headChecked.program,
+        });
         diags.push(...loadedAdapters.diagnostics);
 
         const areaCtx = {
-          area, program: headChecked.program, config, workspaceRoot, oracle, oraclePath,
+          area,
+          program: headChecked.program,
+          config,
+          workspaceRoot,
+          oracle,
+          oraclePath,
           draft: session.draft,
           boundAdapters: loadedAdapters.adapters,
           boundModuleCache,
@@ -190,14 +189,16 @@ function stripResolvedW411(diags: Diagnostic[], resolvedW411ByArea: ReadonlyMap<
     const d = diags[i]!;
     if (d.code !== 'W411' || d.area === undefined) continue;
     const prefixes = resolvedW411ByArea.get(d.area);
-    if (prefixes !== undefined && [...prefixes].some((p) => d.message.startsWith(p))) {
+    if (prefixes !== undefined && [...prefixes].some(p => d.message.startsWith(p))) {
       diags.splice(i, 1);
     }
   }
 }
 
 /** Executes the full 6-stage `canon task verify` gate. */
-export async function executeTaskVerify(session: LoadedTaskSession): Promise<{
+export async function executeTaskVerify(
+  session: LoadedTaskSession,
+): Promise<{
   readonly diagnostics: readonly Diagnostic[];
   readonly crashes: readonly string[];
   readonly verifiedAreas: readonly string[];
@@ -227,12 +228,10 @@ export async function executeTaskVerify(session: LoadedTaskSession): Promise<{
     taskFile: taskRelPath,
   });
   diags.push(...specDiffRes.diagnostics);
-  diags.push(
-    ...verifyScopedDraftHoles(contract, specDiffRes.diff, headChecked.program, headChecked.draftHoles),
-  );
+  diags.push(...verifyScopedDraftHoles(contract, specDiffRes.diff, headChecked.program, headChecked.draftHoles));
 
   // 3. must_reuse call-graph (E706) & IR + TS anti-reimplementation (E709/W515)
-  const mustReuseRefs = contract.expectDiff.mustReuse.map((r) => ({ area: r.area, symbol: r.symbol }));
+  const mustReuseRefs = contract.expectDiff.mustReuse.map(r => ({ area: r.area, symbol: r.symbol }));
   const shouldRunTargetReuse =
     git.changedTargetFiles.length > 0 || mustReuseRefs.length > 0 || shouldRunTargetAnalysis(session.hasConfigFile, headChecked.program);
   const crashes: string[] = [];
@@ -252,10 +251,7 @@ export async function executeTaskVerify(session: LoadedTaskSession): Promise<{
 
   // 4. Repro red-to-green (E707-E708)
   diags.push(
-    ...verifySpecReproEntries(contract, headChecked.program, git.baseSpecs, config, taskRelPath, {
-      deferExternalBinds: true,
-      draft,
-    }),
+    ...verifySpecReproEntries(contract, headChecked.program, git.baseSpecs, config, taskRelPath, { deferExternalBinds: true, draft }),
   );
   diags.push(
     ...(await verifyBindsReproEntries({
@@ -273,8 +269,16 @@ export async function executeTaskVerify(session: LoadedTaskSession): Promise<{
   );
   diags.push(
     ...(await verifyAdapterReproEntries({
-      contract, headProgram: headChecked.program, baseProgram: baseChecked.program, baseDiagnostics: baseChecked.diags,
-      config, workspaceRoot, repoRoot: git.repoRoot, baseSha: git.baseSha, taskFile: taskRelPath, draft,
+      contract,
+      headProgram: headChecked.program,
+      baseProgram: baseChecked.program,
+      baseDiagnostics: baseChecked.diags,
+      config,
+      workspaceRoot,
+      repoRoot: git.repoRoot,
+      baseSha: git.baseSha,
+      taskFile: taskRelPath,
+      draft,
     })),
   );
 
@@ -312,7 +316,7 @@ export async function executeTaskVerify(session: LoadedTaskSession): Promise<{
 
   // 6. canon test across verify.areas
   let testsRun = 0;
-  if (!diags.some((d) => d.severity === 'error') && !govFailed) {
+  if (!diags.some(d => d.severity === 'error') && !govFailed) {
     try {
       testsRun = await runVerifyAreasTests(session, diags, crashes, resolvedW411ByArea);
       stripResolvedW411(diags, resolvedW411ByArea);
@@ -321,6 +325,6 @@ export async function executeTaskVerify(session: LoadedTaskSession): Promise<{
     }
   }
 
-  const exitCode = crashes.length > 0 ? 3 : diags.some((d) => d.severity === 'error') || govFailed ? 1 : 0;
+  const exitCode = crashes.length > 0 ? 3 : diags.some(d => d.severity === 'error') || govFailed ? 1 : 0;
   return { diagnostics: diags, crashes, verifiedAreas, testsRun, exitCode };
 }

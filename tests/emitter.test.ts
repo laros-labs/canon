@@ -2,13 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import {
-  checkProgram,
-  emitProgram,
-  EmitterRegistry,
-  parse,
-  type CanonEmitter,
-} from '../src/core/index.ts';
+import { checkProgram, emitProgram, EmitterRegistry, parse, type CanonEmitter } from '../src/core/index.ts';
 import { tsOracleEmitter } from '../src/targets/ts/emitter.ts';
 
 function checkExamplesProgram() {
@@ -39,38 +33,22 @@ describe('Phase 4.1 Pluggable Emitter Contract', () => {
       aliases: ['python'],
       emitArea({ area, options }) {
         const prefix = typeof options?.modulePrefix === 'string' ? options.modulePrefix : 'gen';
-        return [
-          {
-            path: `py/${area.areaName}.py`,
-            content: `# prefix=${prefix}\n# area=${area.areaName}\n`,
-          },
-        ];
+        return [{ path: `py/${area.areaName}.py`, content: `# prefix=${prefix}\n# area=${area.areaName}\n` }];
       },
       emitProgram(prog) {
-        return [
-          {
-            path: 'py/__manifest__.json',
-            content: JSON.stringify({ areas: prog.areaOrder.map((a) => a.areaName) }),
-          },
-        ];
+        return [{ path: 'py/__manifest__.json', content: JSON.stringify({ areas: prog.areaOrder.map(a => a.areaName) }) }];
       },
     };
 
-    const outs = emitProgram(program, {
-      registry,
-      targets: ['ts', customLang],
-      targetOptions: { py: { modulePrefix: 'canon_specs' } },
-    });
+    const outs = emitProgram(program, { registry, targets: ['ts', customLang], targetOptions: { py: { modulePrefix: 'canon_specs' } } });
 
-    expect(outs.map((o) => o.targetId)).toEqual(['ts', 'py']);
-    expect(outs[0]!.files.map((f) => f.path)).toEqual(['payments.oracle.gen.ts']);
-    expect(outs[1]!.files.map((f) => f.path)).toEqual(['py/payments.py', 'py/__manifest__.json']);
+    expect(outs.map(o => o.targetId)).toEqual(['ts', 'py']);
+    expect(outs[0]!.files.map(f => f.path)).toEqual(['payments.oracle.gen.ts']);
+    expect(outs[1]!.files.map(f => f.path)).toEqual(['py/payments.py', 'py/__manifest__.json']);
     expect(outs[1]!.files[0]!.content).toContain('# prefix=canon_specs');
     expect(JSON.parse(outs[1]!.files[1]!.content)).toEqual({ areas: ['payments'] });
 
-    expect(() => emitProgram(program, { registry, targets: ['unknown-target'] })).toThrow(
-      /Unknown emitter target "unknown-target"/,
-    );
+    expect(() => emitProgram(program, { registry, targets: ['unknown-target'] })).toThrow(/Unknown emitter target "unknown-target"/);
 
     const collider: CanonEmitter = {
       id: 'collide',

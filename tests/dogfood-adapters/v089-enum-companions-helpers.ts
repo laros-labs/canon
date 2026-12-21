@@ -40,22 +40,26 @@ export function withTempDir<T>(prefix: string, files: Record<string, string>, fn
 }
 
 export function checkSpecsProgram(files: readonly { readonly path: string; readonly content: string }[]): ProgramEnv {
-  const inputs = files.map((f) => {
+  const inputs = files.map(f => {
     const parsed = parse(f.content, f.path);
     if (parsed.diagnostics.length > 0 || parsed.ast === null) {
-      throw new Error(`Parse failed for ${f.path}: ${parsed.diagnostics.map((d) => d.message).join('; ')}`);
+      throw new Error(`Parse failed for ${f.path}: ${parsed.diagnostics.map(d => d.message).join('; ')}`);
     }
     return { file: f.path, ast: parsed.ast };
   });
   const checked = checkProgram(inputs, { strictImportsOnly: true });
-  const errs = checked.diagnostics.filter((d) => d.severity === 'error');
+  const errs = checked.diagnostics.filter(d => d.severity === 'error');
   if (errs.length > 0) {
-    throw new Error(`Check failed: ${errs.map((d) => `${d.code}:${d.message}`).join('; ')}`);
+    throw new Error(`Check failed: ${errs.map(d => `${d.code}:${d.message}`).join('; ')}`);
   }
   return checked.program;
 }
 
-export function runTscStrictDecl(dir: string, includeGlob = '**/*.ts', emitDtsDir = 'dts-out'): { readonly ok: boolean; readonly output: string } {
+export function runTscStrictDecl(
+  dir: string,
+  includeGlob = '**/*.ts',
+  emitDtsDir = 'dts-out',
+): { readonly ok: boolean; readonly output: string } {
   const tsconfigPath = join(dir, 'tsconfig.v089.json');
   writeFileSync(
     tsconfigPath,
@@ -91,7 +95,10 @@ export function runBunVerify(dir: string, relEntry: string): string {
   return res.stdout.trim();
 }
 
-export function runCanonCli(dir: string, args: readonly string[]): { readonly status: number; readonly stdout: string; readonly stderr: string } {
+export function runCanonCli(
+  dir: string,
+  args: readonly string[],
+): { readonly status: number; readonly stdout: string; readonly stderr: string } {
   const res = spawnSync(process.execPath, [CANON_BIN, ...args], { cwd: dir, encoding: 'utf8', timeout: 30_000 });
   return { status: res.status ?? 1, stdout: res.stdout, stderr: res.stderr };
 }

@@ -6,12 +6,7 @@ import type { TargetReuseSuggestion } from '../target.ts';
 import { compareCodePoints } from '../tokens.ts';
 import { formatSemType, type SemType } from '../types.ts';
 import { collectTaskReferencedAreas } from './resolve.ts';
-import {
-  collectDomainTypeKeys,
-  collectTaskDomainTypes,
-  isAreaImportLegalForAny,
-  typeMentionsAnyDomainKey,
-} from './reuse.ts';
+import { collectDomainTypeKeys, collectTaskDomainTypes, isAreaImportLegalForAny, typeMentionsAnyDomainKey } from './reuse.ts';
 import { collectCalledTargetsFromIr } from './reuse-ir.ts';
 import type { TaskContractFile } from './types.ts';
 import { expandAllowCodeMatchers } from './verify-diff.ts';
@@ -47,12 +42,7 @@ export interface TaskContextBriefOptions {
 const DEFAULT_MAX_SPEC_ITEMS = 40;
 const DEFAULT_MAX_TARGET_ITEMS = 25;
 
-function addSymbolTypes(
-  area: AreaEnv,
-  symbol: string,
-  keys: Set<string>,
-  names: Set<string>,
-): void {
+function addSymbolTypes(area: AreaEnv, symbol: string, keys: Set<string>, names: Set<string>): void {
   if (symbol === 'state') {
     for (const sf of area.stateFields.values()) collectDomainTypeKeys(sf.type, keys, names);
     return;
@@ -91,11 +81,7 @@ function collectFocusContext(
     explicitRefs.add(k);
     mustReuseRefs.add(k);
   }
-  for (const ref of [
-    ...contract.expectDiff.mustModify,
-    ...contract.expectDiff.mustAdd,
-    ...contract.expectDiff.allowWeaken,
-  ]) {
+  for (const ref of [...contract.expectDiff.mustModify, ...contract.expectDiff.mustAdd, ...contract.expectDiff.allowWeaken]) {
     explicitRefs.add(`${ref.area}::${ref.symbol}`);
   }
 
@@ -103,7 +89,7 @@ function collectFocusContext(
     const area = program.areas.get(entry.area);
     if (area === undefined) continue;
     const ir = getOrLowerArea(area, program);
-    const irEx = ir.examples.find((e) => e.name === entry.exampleName);
+    const irEx = ir.examples.find(e => e.name === entry.exampleName);
     if (irEx === undefined) continue;
     for (const g of irEx.givens) {
       if (g.kind === 'create') {
@@ -153,7 +139,7 @@ function collectFocusContext(
     }
     for (const item of contract.scope.allowSpec) explicitAreas.add(item.area);
     for (const r of contract.repro) explicitAreas.add(r.area);
-    const filtered = explicitAreas.size > 0 ? editAreas.filter((a) => explicitAreas.has(a.areaName)) : editAreas;
+    const filtered = explicitAreas.size > 0 ? editAreas.filter(a => explicitAreas.has(a.areaName)) : editAreas;
     const fallbackAreas = filtered.length > 0 ? filtered : editAreas;
     for (const area of fallbackAreas) {
       for (const te of area.types.values()) collectDomainTypeKeys(te.semType, focusKeys, focusNames);
@@ -210,19 +196,16 @@ function collectSpecCandidateItems(
       if (c.kind === 'action' || c.kind === 'effect') continue;
       const isStateReader = c.kind === 'query' || c.purity === 'state_reader';
       if (!isAreaImportLegalForAny(area.areaName, targetAreas, isStateReader)) continue;
-      const retType: SemType =
-        'returnType' in c ? c.returnType : { kind: 'result', ok: { kind: 'unit' }, err: c.errorType };
+      const retType: SemType = 'returnType' in c ? c.returnType : { kind: 'result', ok: { kind: 'unit' }, err: c.errorType };
       const key = `${area.areaName}::${c.name}`;
       const mentions =
-        keys.size === 0 ||
-        c.params.some((p) => typeMentionsAnyDomainKey(p.type, keys)) ||
-        typeMentionsAnyDomainKey(retType, keys);
+        keys.size === 0 || c.params.some(p => typeMentionsAnyDomainKey(p.type, keys)) || typeMentionsAnyDomainKey(retType, keys);
       const isExplicit = options.mustReuseRefs.has(key) || options.explicitRefs.has(key);
       const isEditBinds = c.kind === 'binds_fn' && options.editAreaSet.has(area.areaName);
       if (!isExplicit && !isEditBinds && !mentions) continue;
       if (seen.has(`call:${key}`)) continue;
       seen.add(`call:${key}`);
-      const sigParams = c.params.map((p) => `${p.name}: ${formatSemType(p.type)}`).join(', ');
+      const sigParams = c.params.map(p => `${p.name}: ${formatSemType(p.type)}`).join(', ');
       const sig = `${c.name}(${sigParams}) -> ${formatSemType(retType)}`;
       const bound = bindsByFn.get(c.name);
       const score = isExplicit || isEditBinds ? 3 : mentions ? 2 : 1;
@@ -253,14 +236,12 @@ export function buildTaskReuseBrief(
   const fullDomain = collectTaskDomainTypes(contract, program);
   const rawEditAreaNames = collectTaskReferencedAreas(contract, false);
   const editAreaNames = rawEditAreaNames.length > 0 ? rawEditAreaNames : collectTaskReferencedAreas(contract);
-  const editAreas = editAreaNames
-    .map((n) => program.areas.get(n))
-    .filter((a): a is AreaEnv => a !== undefined);
+  const editAreas = editAreaNames.map(n => program.areas.get(n)).filter((a): a is AreaEnv => a !== undefined);
   const effectiveTargets = showAll || editAreas.length === 0 ? fullDomain.targetAreas : editAreas;
   const focus = collectFocusContext(contract, program, effectiveTargets, options?.baseProgram);
   const activeKeys = showAll ? fullDomain.keys : focus.focusKeys;
   const activeNames = showAll ? fullDomain.names : focus.focusNames;
-  const editAreaSet = new Set(effectiveTargets.map((a) => a.areaName));
+  const editAreaSet = new Set(effectiveTargets.map(a => a.areaName));
 
   const rankedSpecs = collectSpecCandidateItems(program, effectiveTargets, activeKeys, {
     includeAll: showAll,
@@ -273,15 +254,12 @@ export function buildTaskReuseBrief(
     rankedSpecs.sort((a, b) => compareCodePoints(a.item.area, b.item.area) || compareCodePoints(a.item.symbol, b.item.symbol));
   } else {
     rankedSpecs.sort(
-      (a, b) =>
-        b.score - a.score ||
-        compareCodePoints(a.item.area, b.item.area) ||
-        compareCodePoints(a.item.symbol, b.item.symbol),
+      (a, b) => b.score - a.score || compareCodePoints(a.item.area, b.item.area) || compareCodePoints(a.item.symbol, b.item.symbol),
     );
   }
 
   const maxSpecs = showAll ? Number.POSITIVE_INFINITY : (options?.maxSpecItems ?? DEFAULT_MAX_SPEC_ITEMS);
-  const keptSpecs = rankedSpecs.slice(0, maxSpecs).map((e) => e.item);
+  const keptSpecs = rankedSpecs.slice(0, maxSpecs).map(e => e.item);
   const allSpecCount = showAll
     ? keptSpecs.length
     : collectSpecCandidateItems(program, fullDomain.targetAreas, fullDomain.keys, {
@@ -293,29 +271,25 @@ export function buildTaskReuseBrief(
   const omittedSpecs = Math.max(0, allSpecCount - keptSpecs.length);
 
   const allowCodeMatchers = expandAllowCodeMatchers(contract, program);
-  const rankedTarget = targetItems.map((item) => {
-    const inAllowCode = allowCodeMatchers.some((m) => m(item.file));
-    const matchesFocusType = item.matchedTypes.some((t) => activeNames.has(t));
+  const rankedTarget = targetItems.map(item => {
+    const inAllowCode = allowCodeMatchers.some(m => m(item.file));
+    const matchesFocusType = item.matchedTypes.some(t => activeNames.has(t));
     const score = inAllowCode ? 3 : matchesFocusType ? 2 : 1;
     return { item, score };
   });
-  const filteredTarget =
-    !showAll && activeNames.size > 0 ? rankedTarget.filter((entry) => entry.score >= 2) : rankedTarget;
+  const filteredTarget = !showAll && activeNames.size > 0 ? rankedTarget.filter(entry => entry.score >= 2) : rankedTarget;
   if (!showAll) {
     filteredTarget.sort(
-      (a, b) =>
-        b.score - a.score ||
-        compareCodePoints(a.item.file, b.item.file) ||
-        compareCodePoints(a.item.exportName, b.item.exportName),
+      (a, b) => b.score - a.score || compareCodePoints(a.item.file, b.item.file) || compareCodePoints(a.item.exportName, b.item.exportName),
     );
   }
   const maxTarget = showAll ? Number.POSITIVE_INFINITY : (options?.maxTargetItems ?? DEFAULT_MAX_TARGET_ITEMS);
-  const keptTarget = filteredTarget.slice(0, maxTarget).map((e) => e.item);
+  const keptTarget = filteredTarget.slice(0, maxTarget).map(e => e.item);
   const omittedTarget = Math.max(0, targetItems.length - keptTarget.length);
 
   const domainTypes = [...activeNames].sort(compareCodePoints);
   const lines: string[] = [`Reuse Brief for "${contract.title}" (${contract.mode}${showAll ? ', all' : ''}):`];
-  lines.push(`  Target areas: ${effectiveTargets.map((a) => a.areaName).join(', ') || '(none)'}`);
+  lines.push(`  Target areas: ${effectiveTargets.map(a => a.areaName).join(', ') || '(none)'}`);
   lines.push(`  Domain types: ${domainTypes.join(', ') || '(none)'}`);
   if (keptSpecs.length > 0) {
     lines.push('  Spec symbols:');
@@ -339,7 +313,7 @@ export function buildTaskReuseBrief(
   }
 
   return {
-    targetAreas: effectiveTargets.map((a) => a.areaName),
+    targetAreas: effectiveTargets.map(a => a.areaName),
     domainTypes,
     specItems: keptSpecs,
     targetItems: keptTarget,

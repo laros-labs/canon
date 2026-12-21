@@ -1,11 +1,6 @@
 import type { AreaClause, AreaHeader, CodecOpts, UseDecl } from '../ast.ts';
 import { compareCodePoints } from '../tokens.ts';
-import {
-  CommentCursor,
-  appendComments,
-  escapeString,
-  suffixTrailing,
-} from './comments.ts';
+import { CommentCursor, appendComments, escapeString, suffixTrailing } from './comments.ts';
 import { formatExpr, formatParams, formatTypeExpr } from './expr.ts';
 import { formatTypeRef } from './patterns.ts';
 
@@ -28,21 +23,21 @@ function formatCodecOpts(opts: CodecOpts, indent: string, cc?: CommentCursor): s
 function formatAreaClause(clause: AreaClause, cc: CommentCursor): string {
   switch (clause.kind) {
     case 'owns_code':
-      return `  owns code ${clause.paths.map((p) => escapeString(p.value)).join(', ')}`;
+      return `  owns code ${clause.paths.map(p => escapeString(p.value)).join(', ')}`;
     case 'owns_enum':
-      return `  owns enum ${clause.enums.map((e) => e.name).join(', ')}`;
+      return `  owns enum ${clause.enums.map(e => e.name).join(', ')}`;
     case 'guarded':
-      return `  guarded ${clause.paths.map((p) => escapeString(p.value)).join(', ')}`;
+      return `  guarded ${clause.paths.map(p => escapeString(p.value)).join(', ')}`;
     case 'imports_only': {
-      const sorted = [...clause.areas].map((a) => a.name).sort(compareCodePoints);
+      const sorted = [...clause.areas].map(a => a.name).sort(compareCodePoints);
       return `  imports only ${sorted.join(', ')}`;
     }
     case 'imports_code': {
-      const sorted = [...clause.areas].map((a) => a.name).sort(compareCodePoints);
+      const sorted = [...clause.areas].map(a => a.name).sort(compareCodePoints);
       return `  imports code ${sorted.join(', ')}`;
     }
     case 'reads': {
-      const sorted = [...clause.areas].map((a) => a.name).sort(compareCodePoints);
+      const sorted = [...clause.areas].map(a => a.name).sort(compareCodePoints);
       return `  reads ${sorted.join(', ')}`;
     }
     case 'binds_schema': {
@@ -51,10 +46,7 @@ function formatAreaClause(clause: AreaClause, cc: CommentCursor): string {
       return `  binds schema ${formatTypeRef(clause.target)}${tgt} = ${escapeString(clause.endpoint.module.value)}::${clause.endpoint.exportName.name}${opts}`;
     }
     case 'binds_fn': {
-      const sig =
-        clause.sig !== undefined
-          ? `(${formatParams(clause.sig.params)}) -> ${formatTypeExpr(clause.sig.returnType)}`
-          : '';
+      const sig = clause.sig !== undefined ? `(${formatParams(clause.sig.params)}) -> ${formatTypeExpr(clause.sig.returnType)}` : '';
       const tgt = clause.forTarget !== undefined ? ` for ${clause.forTarget.name}` : '';
       const opts = clause.codecOpts !== undefined ? ` ${formatCodecOpts(clause.codecOpts, '  ', cc)}` : '';
       return `  binds fn ${clause.name.name}${sig}${tgt} = ${escapeString(clause.endpoint.module.value)}::${clause.endpoint.exportName.name}${opts}`;
@@ -80,10 +72,7 @@ export function formatAreaHeader(area: AreaHeader, cc: CommentCursor): string {
     appendComments(lines, cc.takeLeading(c.span.start.offset), '  ');
     const cText = formatAreaClause(c, cc);
     const cLines = cText.split('\n');
-    cLines[cLines.length - 1] = suffixTrailing(
-      cLines[cLines.length - 1]!,
-      cc.takeSameLineTrailing(c.span.end.line),
-    );
+    cLines[cLines.length - 1] = suffixTrailing(cLines[cLines.length - 1]!, cc.takeSameLineTrailing(c.span.end.line));
     lines.push(...cLines);
   }
   return lines.join('\n');
@@ -91,7 +80,7 @@ export function formatAreaHeader(area: AreaHeader, cc: CommentCursor): string {
 
 export function formatUseDecl(u: UseDecl): string {
   if (u.braced || u.symbols.length !== 1) {
-    const sorted = [...u.symbols].map((s) => s.name).sort(compareCodePoints);
+    const sorted = [...u.symbols].map(s => s.name).sort(compareCodePoints);
     return `use ${u.area.name}::{ ${sorted.join(', ')} }`;
   }
   return `use ${u.area.name}::${u.symbols[0]!.name}`;

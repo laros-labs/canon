@@ -2,19 +2,8 @@ import type { GridDecl } from '../ast.ts';
 import { forEachTuple, MAX_PRODUCT_DOMAIN } from '../decision/common.ts';
 import { computeSymbolicGridFlips } from '../decision/maranget-diff.ts';
 import { lookupCallable, type AreaEnv, type ProgramEnv } from '../env.ts';
-import {
-  enumerateFiniteValues,
-  evalPureExpr,
-  formatCanonValue,
-  matchPattern,
-  type CanonValue,
-} from '../evaluator.ts';
-import {
-  GRID_SET_ELEM_MAX_CARDINALITY,
-  isFiniteType,
-  typeEquals,
-  type SemType,
-} from '../types.ts';
+import { enumerateFiniteValues, evalPureExpr, formatCanonValue, matchPattern, type CanonValue } from '../evaluator.ts';
+import { GRID_SET_ELEM_MAX_CARDINALITY, isFiniteType, typeEquals, type SemType } from '../types.ts';
 import type { GridCellFlip } from './types.ts';
 
 function evalGridCell(
@@ -36,15 +25,7 @@ function evalGridCell(
     for (const row of gridDecl.rows) {
       if (row.patterns.every((p, i) => matchPattern(p, argVals[i]!, area, program) !== null)) {
         if (row.outcome.kind === 'hole') return '?';
-        const outVal = evalPureExpr(
-          row.outcome.expr,
-          env,
-          area,
-          program,
-          undefined,
-          0,
-          expectedReturnType,
-        );
+        const outVal = evalPureExpr(row.outcome.expr, env, area, program, undefined, 0, expectedReturnType);
         return formatCanonValue(outVal);
       }
     }
@@ -115,31 +96,27 @@ export function computeGridFlips(
       return computeSymbolicGridFlips(
         baseGrid,
         headGrid,
-        headEntry.params.map((p) => p.type),
+        headEntry.params.map(p => p.type),
         baseArea,
         headArea,
         baseProgram,
         headProgram,
         (g, args, a, p) => evalGridCell(g, args, a, p, g === baseGrid ? baseEntry.returnType : headEntry.returnType),
         maxSetElem,
-        baseEntry.params.map((p) => p.type),
+        baseEntry.params.map(p => p.type),
       );
     }
     return [];
   }
 
   const flips: GridCellFlip[] = [];
-  forEachTuple(domains, (tuple) => {
-    const baseArgs = tuple.map((pair) => pair.baseVal);
-    const headArgs = tuple.map((pair) => pair.headVal);
+  forEachTuple(domains, tuple => {
+    const baseArgs = tuple.map(pair => pair.baseVal);
+    const headArgs = tuple.map(pair => pair.headVal);
     const oldOut = evalGridCell(baseGrid, baseArgs, baseArea, baseProgram, baseEntry.returnType);
     const newOut = evalGridCell(headGrid, headArgs, headArea, headProgram, headEntry.returnType);
     if (oldOut !== null && newOut !== null && oldOut !== newOut) {
-      flips.push({
-        inputs: headArgs.map(formatCanonValue),
-        old_outcome: oldOut,
-        new_outcome: newOut,
-      });
+      flips.push({ inputs: headArgs.map(formatCanonValue), old_outcome: oldOut, new_outcome: newOut });
     }
   });
   return flips;

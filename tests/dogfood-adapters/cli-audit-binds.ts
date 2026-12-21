@@ -3,21 +3,16 @@ import { join } from 'node:path';
 import { formatCliDiagnosticsHuman, shouldColorCliStderr } from '../../src/cli/args.ts';
 import { readChangedTargetFiles, readGitCanonSpecs } from '../../src/cli/workspace.ts';
 import { makeDiagnostic, makeSpan } from '../../src/core/index.ts';
-import {
-  ROOT,
-  createMemoProbe,
-  initGitRepo,
-  runAsyncProbe,
-  runCanonCli,
-  runGitSync,
-  withTempWorkspace,
-} from './probe-helpers.ts';
+import { ROOT, createMemoProbe, initGitRepo, runAsyncProbe, runCanonCli, runGitSync, withTempWorkspace } from './probe-helpers.ts';
 
 function evalCliAuditCase(c: string): boolean {
   switch (c) {
     case 'batch_git_1mb_diff_and_bad_ref': {
       const rules = Array.from({ length: 500 }, (_, i) => `rule r_${i}(x: Int) -> Int because "Rule ${i}." = x + ${i % 100}`).join('\n');
-      const comments = Array.from({ length: 20000 }, (_, i) => `-- padding comment line ${i.toString().padStart(5, '0')} for >1.1MB git batch spec test`).join('\n');
+      const comments = Array.from(
+        { length: 20000 },
+        (_, i) => `-- padding comment line ${i.toString().padStart(5, '0')} for >1.1MB git batch spec test`,
+      ).join('\n');
       const bigSpec = `canon 0.8\n\narea big\n${rules}\n${comments}\n`;
       if (Buffer.byteLength(bigSpec, 'utf8') <= 1_100_000) return false;
       const files: Record<string, string> = {
@@ -27,7 +22,7 @@ function evalCliAuditCase(c: string): boolean {
       for (let i = 0; i < 40; i++) {
         files[`specs/area_${i}.canon`] = `canon 0.8\n\narea area_${i}\nrule id_${i}(x: Int) -> Int because "Identity." = x\n`;
       }
-      return withTempWorkspace('aud-1mb', files, (dir) => {
+      return withTempWorkspace('aud-1mb', files, dir => {
         initGitRepo(dir);
         const diffRes = runCanonCli(['diff', 'main', '--json'], { cwd: dir });
         const report = JSON.parse(diffRes.stdout || '{}') as { changed_symbols?: unknown[] };
@@ -40,17 +35,18 @@ function evalCliAuditCase(c: string): boolean {
       return withTempWorkspace(
         'aud-e501',
         {
-          'standalone_fn.canon': 'canon 0.8\n\narea standalone_fn\n  binds fn missing_helper(x: Int) -> Int = "./does_not_exist.ts"::missingHelper\n',
+          'standalone_fn.canon':
+            'canon 0.8\n\narea standalone_fn\n  binds fn missing_helper(x: Int) -> Int = "./does_not_exist.ts"::missingHelper\n',
           'standalone_ad.canon': 'canon 0.8\n\narea standalone_ad\n  binds adapter mem = "./missing_adapter.ts"::memAdapter\n',
         },
-        (dir) => {
+        dir => {
           const fnRes = runCanonCli(['check', '--json', 'standalone_fn.canon'], { cwd: dir });
           const adRes = runCanonCli(['check', '--json', 'standalone_ad.canon'], { cwd: dir });
           return (
             fnRes.status === 1 &&
-            (JSON.parse(fnRes.stdout) as { code: string }[]).some((d) => d.code === 'E501') &&
+            (JSON.parse(fnRes.stdout) as { code: string }[]).some(d => d.code === 'E501') &&
             adRes.status === 1 &&
-            (JSON.parse(adRes.stdout) as { code: string }[]).some((d) => d.code === 'E501')
+            (JSON.parse(adRes.stdout) as { code: string }[]).some(d => d.code === 'E501')
           );
         },
         true,
@@ -61,11 +57,12 @@ function evalCliAuditCase(c: string): boolean {
       const okDeferred = withTempWorkspace(
         'aud-py-def',
         {
-          'canon.toml': '[project]\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "python"\n\n[targets.python]\npython = "/nonexistent/canon-stale-python"\n',
+          'canon.toml':
+            '[project]\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "python"\n\n[targets.python]\npython = "/nonexistent/canon-stale-python"\n',
           'specs/plain.canon': 'canon 0.8\n\narea plain\nrule id(x: Int) -> Int because "Identity." = x\n',
           'src/app.py': 'def ok():\n    return 1\n',
         },
-        (dir) => {
+        dir => {
           const r = runCanonCli(['check', '--json'], { cwd: dir, env: { CANON_PYTHON: '' } });
           return r.status === 0 && JSON.parse(r.stdout).length === 0;
         },
@@ -74,11 +71,12 @@ function evalCliAuditCase(c: string): boolean {
       return withTempWorkspace(
         'aud-py-stale',
         {
-          'canon.toml': '[project]\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "python"\n\n[targets.python]\npython = "/nonexistent/canon-stale-python"\n',
+          'canon.toml':
+            '[project]\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "python"\n\n[targets.python]\npython = "/nonexistent/canon-stale-python"\n',
           'specs/app.canon': 'canon 0.8\n\narea app\n  owns code "src/app/"\nrule id(x: Int) -> Int because "Identity." = x\n',
           'src/app/main.py': 'def run():\n    return 1\n',
         },
-        (dir) => {
+        dir => {
           initGitRepo(dir);
           writeFileSync(join(dir, 'src/app/main.py'), 'def run():\n    return 2\n', 'utf8');
           const chk = runCanonCli(['check', '--json'], { cwd: dir, env: { CANON_PYTHON: '' } });
@@ -105,7 +103,7 @@ function evalCliAuditCase(c: string): boolean {
           'specs/app.canon': 'canon 0.8\n\narea app\n  owns code "src/app/"\nrule id(x: Int) -> Int because "Identity." = x\n',
           'src/app/lib.ts': 'export const stableFn = () => 1;\n',
         },
-        (dir) => {
+        dir => {
           initGitRepo(dir);
           const badRef = readChangedTargetFiles(dir, 'nonexistent-ref-xyz', 'gen', 'ts');
           if (badRef.ok || badRef.error.length === 0) return false;
@@ -113,7 +111,9 @@ function evalCliAuditCase(c: string): boolean {
           rmSync(join(dir, '.git', 'objects', oid.slice(0, 2), oid.slice(2)), { force: true });
           writeFileSync(join(dir, 'src/app/lib.ts'), 'export const stableFn = () => 1;\nexport const nextFn = () => 2;\n', 'utf8');
           const diffRes = runCanonCli(['diff', 'main', '--json'], { cwd: dir });
-          return diffRes.status === 2 && diffRes.stdout === '' && diffRes.stderr.includes('canon diff: failed to read baseline source files');
+          return (
+            diffRes.status === 2 && diffRes.stdout === '' && diffRes.stderr.includes('canon diff: failed to read baseline source files')
+          );
         },
       );
     }
@@ -134,7 +134,12 @@ function evalCliAuditCase(c: string): boolean {
       try {
         process.env.NO_COLOR = '1';
         if (shouldColorCliStderr()) return false;
-        const diag = makeDiagnostic('E506', 'specs/a.canon', makeSpan({ line: 1, col: 1, offset: 0 }, { line: 1, col: 5, offset: 4 }), 'oracle mismatch');
+        const diag = makeDiagnostic(
+          'E506',
+          'specs/a.canon',
+          makeSpan({ line: 1, col: 1, offset: 0 }, { line: 1, col: 5, offset: 4 }),
+          'oracle mismatch',
+        );
         if (formatCliDiagnosticsHuman([diag]).includes('\x1b[')) return false;
       } finally {
         if (prevNoColor === undefined) delete process.env.NO_COLOR;
@@ -144,7 +149,7 @@ function evalCliAuditCase(c: string): boolean {
       return withTempWorkspace(
         'lockdir',
         {},
-        (dir) =>
+        dir =>
           runAsyncProbe<{ ok: boolean }>(
             dir,
             `import { mkdirSync, writeFileSync } from 'node:fs';
@@ -200,22 +205,29 @@ console.log(JSON.stringify({ ok }));`,
       return withTempWorkspace(
         '4bugs-2-4',
         {
-          'canon.toml': '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n[verification]\nfc_runs = 8\nfc_max_steps = 4\n',
+          'canon.toml':
+            '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n[verification]\nfc_runs = 8\nfc_max_steps = 4\n',
           'specs/models.canon': 'canon 0.8\narea models\nenum Tier = free | pro\n',
           'specs/tenancy.canon': `canon 0.8\narea tenancy\nuse models::Tier\nentity Account bound 2 { static label: String }\nentity Tenant bound 2 { static account: Account static tier: Tier }\nentity Vault bound 2 { static tenant: Tenant var active: Bool }\naction mk_all(tier: Tier) -> Vault because "Creates." {\n  let a = create Account { label: "acc" }\n  let t = create Tenant { account: a, tier: tier }\n  let v = create Vault { tenant: t, active: true }\n  return v\n}\nexample "seed" because "Seeds." {\n  step ok_v = mk_all(pro)\n  expect ok_v.active\n}\n`,
           'specs/egress.canon': `canon 0.8\narea egress\n  reads tenancy\n  binds adapter live_egress = "../src/egress.ts"::liveEgress\nuse models::Tier\nuse tenancy::{ Account, Tenant, Vault }\nentity Delivery bound 2 { static vault: Vault var tier: Tier }\nstate { count: Int = 0 }\naction send_one(v: Vault, t: Tier) -> Delivery because "Sends." {\n  let d = create Delivery { vault: v, tier: t }\n  state.count := state.count + 1\n  return d\n}\nlaw delivery_count_matches [any] because "Checks." { size(instances(Delivery)) >= 0 }\nexample "send" because "Covers." {\n  given a = create Account { label: "x" }\n  given tn = create Tenant { account: a, tier: pro }\n  given v = create Vault { tenant: tn, active: true }\n  step d = send_one(v, pro)\n  expect d.tier == pro\n}\n`,
-          'specs/security_privacy.canon': 'canon 0.8\narea security_privacy\nstate { ok: Bool = true }\nlaw intentional_fail_to_verify_scope [reachable] because "Scope check." { false }\n',
+          'specs/security_privacy.canon':
+            'canon 0.8\narea security_privacy\nstate { ok: Bool = true }\nlaw intentional_fail_to_verify_scope [reachable] because "Scope check." { false }\n',
           'src/egress.ts': okAdTs,
         },
-        (dir) => {
-          const singleTest = runCanonCli(['test', 'specs/egress.canon', '--draft', '--adapter', 'live_egress', '--concurrency', '--json'], { cwd: dir });
+        dir => {
+          const singleTest = runCanonCli(['test', 'specs/egress.canon', '--draft', '--adapter', 'live_egress', '--concurrency', '--json'], {
+            cwd: dir,
+          });
           const singleChk = runCanonCli(['check', 'specs/egress.canon', '--draft', '--json'], { cwd: dir });
           const byArea = runCanonCli(['test', '--area', 'egress', '--draft', '--concurrency', '--json'], { cwd: dir });
           const badArea = runCanonCli(['test', '--area', 'does_not_exist'], { cwd: dir });
           const adOnly = runCanonCli(['test', '--draft', '--adapter', 'live_egress', '--json'], { cwd: dir });
           const adAll = runCanonCli(['test', '--draft', '--adapter', 'live_egress', '--all', '--json'], { cwd: dir });
           writeFileSync(join(dir, 'src/egress.ts'), badLocalTs, 'utf8');
-          const localMiss = runCanonCli(['test', 'specs/egress.canon', '--adapter', 'live_egress', '--concurrency', '--runs', '10', '--json'], { cwd: dir });
+          const localMiss = runCanonCli(
+            ['test', 'specs/egress.canon', '--adapter', 'live_egress', '--concurrency', '--runs', '10', '--json'],
+            { cwd: dir },
+          );
           return (
             singleTest.status === 0 &&
             JSON.parse(singleTest.stdout).length === 0 &&
@@ -227,9 +239,9 @@ console.log(JSON.stringify({ ok }));`,
             adOnly.status === 0 &&
             JSON.parse(adOnly.stdout).length === 0 &&
             adAll.status === 1 &&
-            (JSON.parse(adAll.stdout) as { code: string; area?: string }[]).some((d) => d.code === 'E506' && d.area === 'security_privacy') &&
+            (JSON.parse(adAll.stdout) as { code: string; area?: string }[]).some(d => d.code === 'E506' && d.area === 'security_privacy') &&
             localMiss.status === 1 &&
-            (JSON.parse(localMiss.stdout) as { code: string }[]).some((d) => d.code === 'E509')
+            (JSON.parse(localMiss.stdout) as { code: string }[]).some(d => d.code === 'E509')
           );
         },
         true,

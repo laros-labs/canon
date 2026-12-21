@@ -18,6 +18,16 @@ pub grid test_emits_hygiene_code(is_test_cmd: Bool, is_hygiene_warn: Bool) -> Bo
   | false       | false           | => true  |
 }
 
+pub grid test_emits_diagnostic(is_hygiene_warn: Bool, quiet_warnings: Bool, is_error: Bool) -> Bool
+  because "canon test always emits errors, always suppresses W514/W515 hygiene warnings, and suppresses remaining non-error warnings when --quiet-warnings is set."
+{
+  | is_hygiene_warn | quiet_warnings | is_error | => emit  |
+  | _               | _              | true     | => true  |
+  | true            | _              | false    | => false |
+  | false           | true           | false    | => false |
+  | false           | false          | false    | => true  |
+}
+
 grid test_emits_progress(is_json: Bool, slow_or_due: Bool) -> Bool
   because "Adapter streaming progress emits on stderr when output is not --json and run duration or interval meets threshold."
 {
@@ -47,4 +57,15 @@ example "canon test UX precedence, hygiene filtering, and progress gating"
   expect test_emits_hygiene_code(false, true)
   expect not test_emits_progress(true, true)
   expect test_emits_progress(false, true)
+}
+
+example "canon test diagnostic emission with --quiet-warnings"
+  because "Verify errors always emit, W514/W515 always stay silent, and --quiet-warnings hides remaining warnings."
+{
+  expect test_emits_diagnostic(false, false, true)
+  expect test_emits_diagnostic(true, true, true)
+  expect not test_emits_diagnostic(true, false, false)
+  expect not test_emits_diagnostic(true, true, false)
+  expect not test_emits_diagnostic(false, true, false)
+  expect test_emits_diagnostic(false, false, false)
 }

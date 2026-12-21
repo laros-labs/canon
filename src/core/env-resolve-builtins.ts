@@ -1,29 +1,23 @@
 import type { Expr, FieldInit, TypeExpr } from './ast.ts';
 import type { Diagnostic, DiagnosticCode, Span } from './diagnostics.ts';
+import {
+  isValidStringFormat,
+  matchesAlphabet,
+  matchesStringFormat,
+  resolveStringSamplePool,
+  VALID_STRING_FORMATS,
+  type StringFormat,
+} from './string-formats.ts';
 import type { SemType, StringAlphabet } from './types.ts';
 import { addDiag, fileForSpan, type AreaEnv, type ProgramEnv } from './env-state.ts';
 
-const VALID_ALPHABETS: ReadonlySet<string> = new Set([
-  'ascii_printable', 'utf8', 'digits', 'hex',
-]);
+const VALID_ALPHABETS: ReadonlySet<string> = new Set(['ascii_printable', 'utf8', 'digits', 'hex']);
 
-function areaDiag(
-  diags: Diagnostic[],
-  area: AreaEnv,
-  code: DiagnosticCode,
-  span: Span,
-  message: string,
-): void {
+function areaDiag(diags: Diagnostic[], area: AreaEnv, code: DiagnosticCode, span: Span, message: string): void {
   addDiag(diags, code, fileForSpan(area, span), span, message, { area: area.areaName });
 }
 
-function uniqueBoundKey(
-  seenKeys: Set<string>,
-  b: FieldInit,
-  ownerLabel: string,
-  area: AreaEnv,
-  diags: Diagnostic[],
-): string | null {
+function uniqueBoundKey(seenKeys: Set<string>, b: FieldInit, ownerLabel: string, area: AreaEnv, diags: Diagnostic[]): string | null {
   const key = b.name.name;
   if (seenKeys.has(key)) {
     areaDiag(diags, area, 'E205', b.span, `Duplicate ${ownerLabel} bound "${key}".`);
@@ -50,18 +44,16 @@ export function extractConstInt(expr: Expr): number | null {
   return null;
 }
 
-function parseLenRange(
-  area: AreaEnv,
-  b: FieldInit,
-  ownerLabel: string,
-  diags: Diagnostic[],
-): { min: number; max: number } | null {
+function parseLenRange(area: AreaEnv, b: FieldInit, ownerLabel: string, diags: Diagnostic[]): { min: number; max: number } | null {
   if (b.value.kind === 'binary' && b.value.op === '..') {
     const lo = extractConstInt(b.value.left);
     const hi = extractConstInt(b.value.right);
     if (lo === null || hi === null || lo < 0 || lo > hi) {
       areaDiag(
-        diags, area, 'E205', b.value.span,
+        diags,
+        area,
+        'E205',
+        b.value.span,
         `${ownerLabel} "len" range must be non-negative integer bounds low..high with low <= high.`,
       );
       return null;
@@ -70,21 +62,13 @@ function parseLenRange(
   }
   const n = extractConstInt(b.value);
   if (n === null || n < 0) {
-    areaDiag(
-      diags, area, 'E205', b.value.span,
-      `${ownerLabel} "len" bound must be a non-negative integer or range lo..hi.`,
-    );
+    areaDiag(diags, area, 'E205', b.value.span, `${ownerLabel} "len" bound must be a non-negative integer or range lo..hi.`);
     return null;
   }
   return { min: n, max: n };
 }
 
-function resolveIntBounds(
-  area: AreaEnv,
-  bounds: readonly FieldInit[],
-  span: Span,
-  diags: Diagnostic[],
-): SemType {
+function resolveIntBounds(area: AreaEnv, bounds: readonly FieldInit[], span: Span, diags: Diagnostic[]): SemType {
   let min: number | undefined;
   let max: number | undefined;
   const seenKeys = new Set<string>();
@@ -121,14 +105,13 @@ function resolveIntBounds(
   return { kind: 'refined', base: 'int', min: effMin, max: effMax };
 }
 
-function resolveStringBounds(
-  area: AreaEnv,
-  bounds: readonly FieldInit[],
-  diags: Diagnostic[],
-): SemType {
+function resolveStringBounds(area: AreaEnv, bounds: readonly FieldInit[], span: Span, diags: Diagnostic[]): SemType {
   let minLen = 0;
   let maxLen = Number.MAX_SAFE_INTEGER;
   let alphabet: StringAlphabet | undefined;
+  let format: StringFormat | undefined;
+  let sample: string[] | undefined;
+  let sampleSpan: Span | undefined;
   const seenKeys = new Set<string>();
   for (const b of bounds) {
     const key = uniqueBoundKey(seenKeys, b, 'String', area, diags);
@@ -140,20 +123,61 @@ function resolveStringBounds(
         maxLen = parsed.max;
       }
     } else if (key === 'alphabet') {
-      if (
-        b.value.kind === 'ref' &&
-        b.value.name.segments.length === 1 &&
-        VALID_ALPHABETS.has(b.value.name.segments[0]!.name)
-      ) {
+      if (b.value.kind === 'ref' && b.value.name.segments.length === 1 && VALID_ALPHABETS.has(b.value.name.segments[0]!.name)) {
         alphabet = b.value.name.segments[0]!.name as StringAlphabet;
       } else {
+        areaDiag(diags, area, 'E205', b.value.span, 'Invalid String alphabet; expected one of ascii_printable, utf8, digits, or hex.');
+      }
+    } else if (key === 'format') {
+      if (b.value.kind === 'ref' && b.value.name.segments.length === 1 && isValidStringFormat(b.value.name.segments[0]!.name)) {
+        format = b.value.name.segments[0]!.name;
+      } else {
         areaDiag(
-          diags, area, 'E205', b.value.span,
-          'Invalid String alphabet; expected one of ascii_printable, utf8, digits, or hex.',
+          diags,
+          area,
+          'E205',
+          b.value.span,
+          `Invalid String format; expected one of ${[...VALID_STRING_FORMATS].join(', ')}.`,
         );
       }
+    } else if (key === 'sample') {
+      sampleSpan = b.value.span;
+      if (b.value.kind !== 'list_lit' || b.value.elements.length === 0) {
+        areaDiag(diags, area, 'E205', b.value.span, 'String "sample" bound must be a non-empty list of string literals.');
+      } else {
+        const vals: string[] = [];
+        let ok = true;
+        for (const el of b.value.elements) {
+          if (el.kind !== 'string') {
+            areaDiag(diags, area, 'E205', el.span, 'String "sample" entries must be string literals.');
+            ok = false;
+          } else {
+            vals.push(el.value);
+          }
+        }
+        if (ok) sample = [...new Set(vals)];
+      }
     } else {
-      areaDiag(diags, area, 'E205', b.span, `Unknown String bound "${key}"; expected "len" or "alphabet".`);
+      areaDiag(diags, area, 'E205', b.span, `Unknown String bound "${key}"; expected "len", "alphabet", "format", or "sample".`);
+    }
+  }
+  if (sample !== undefined) {
+    for (const s of sample) {
+      const len = [...s].length;
+      if (len < minLen || len > maxLen) {
+        areaDiag(diags, area, 'E205', sampleSpan ?? span, `String sample ${JSON.stringify(s)} length ${len} is outside ${minLen}..${maxLen}.`);
+      }
+      if (alphabet !== undefined && !matchesAlphabet(s, alphabet)) {
+        areaDiag(diags, area, 'E205', sampleSpan ?? span, `String sample ${JSON.stringify(s)} fails alphabet "${alphabet}".`);
+      }
+      if (format !== undefined && !matchesStringFormat(s, format)) {
+        areaDiag(diags, area, 'E205', sampleSpan ?? span, `String sample ${JSON.stringify(s)} fails format "${format}".`);
+      }
+    }
+  } else if (format !== undefined) {
+    const pool = resolveStringSamplePool({ min: minLen, max: maxLen, alphabet, format });
+    if (pool !== undefined && pool.length === 0) {
+      areaDiag(diags, area, 'E205', span, `String format "${format}" has no default samples matching len ${minLen}..${maxLen}${alphabet ? ` and alphabet "${alphabet}"` : ''}; specify "sample".`);
     }
   }
   return {
@@ -162,6 +186,8 @@ function resolveStringBounds(
     min: minLen,
     max: maxLen,
     ...(alphabet !== undefined ? { alphabet } : {}),
+    ...(format !== undefined ? { format } : {}),
+    ...(sample !== undefined ? { sample } : {}),
   };
 }
 
@@ -183,14 +209,10 @@ export function resolveBuiltinType(
   };
   const checkArgCount = (expected: number): boolean => {
     if (typeArgs.length === expected) return true;
-    areaDiag(
-      diags, area, 'E205', span,
-      `Built-in type "${name}" expects ${expected} type argument(s), got ${typeArgs.length}.`,
-    );
+    areaDiag(diags, area, 'E205', span, `Built-in type "${name}" expects ${expected} type argument(s), got ${typeArgs.length}.`);
     return false;
   };
-  const resolveArg = (i: number) =>
-    resolveNested(area, program, typeArgs[i]!, diags, seenAliasSet);
+  const resolveArg = (i: number) => resolveNested(area, program, typeArgs[i]!, diags, seenAliasSet);
 
   switch (name) {
     case 'Unit':
@@ -200,11 +222,16 @@ export function resolveBuiltinType(
     case 'AnyResult': {
       checkArgCount(0);
       checkNoBounds();
-      const kind = name === 'Unit' ? 'unit'
-        : name === 'Bool' ? 'bool'
-        : name === 'Timestamp' ? 'timestamp'
-        : name === 'Duration' ? 'duration'
-        : 'any_result';
+      const kind =
+        name === 'Unit'
+          ? 'unit'
+          : name === 'Bool'
+            ? 'bool'
+            : name === 'Timestamp'
+              ? 'timestamp'
+              : name === 'Duration'
+                ? 'duration'
+                : 'any_result';
       return { kind };
     }
     case 'Option':
@@ -212,9 +239,7 @@ export function resolveBuiltinType(
       return checkArgCount(1) ? { kind: 'option', elem: resolveArg(0) } : { kind: 'error' };
     case 'Result':
       checkNoBounds();
-      return checkArgCount(2)
-        ? { kind: 'result', ok: resolveArg(0), err: resolveArg(1) }
-        : { kind: 'error' };
+      return checkArgCount(2) ? { kind: 'result', ok: resolveArg(0), err: resolveArg(1) } : { kind: 'error' };
     case 'Set':
       checkNoBounds();
       return checkArgCount(1) ? { kind: 'set', elem: resolveArg(0) } : { kind: 'error' };
@@ -238,19 +263,13 @@ export function resolveBuiltinType(
     }
     case 'Map':
       checkNoBounds();
-      return checkArgCount(2)
-        ? { kind: 'map', key: resolveArg(0), value: resolveArg(1) }
-        : { kind: 'error' };
+      return checkArgCount(2) ? { kind: 'map', key: resolveArg(0), value: resolveArg(1) } : { kind: 'error' };
     case 'Int':
       checkArgCount(0);
-      return bounds === undefined || bounds.length === 0
-        ? { kind: 'int' }
-        : resolveIntBounds(area, bounds, span, diags);
+      return bounds === undefined || bounds.length === 0 ? { kind: 'int' } : resolveIntBounds(area, bounds, span, diags);
     case 'String':
       checkArgCount(0);
-      return bounds === undefined || bounds.length === 0
-        ? { kind: 'string' }
-        : resolveStringBounds(area, bounds, diags);
+      return bounds === undefined || bounds.length === 0 ? { kind: 'string' } : resolveStringBounds(area, bounds, span, diags);
     default:
       return { kind: 'error' };
   }

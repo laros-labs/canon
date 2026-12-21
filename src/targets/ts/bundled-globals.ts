@@ -54,10 +54,7 @@ function collectExportableKeys(modValue: unknown): string[] {
  * Writes an ESM re-export shim inside `stageDir` backed by `globalThis` so disk-staged
  * TypeScript modules can import bundled `'fast-check'` or `'typescript'` inside AOT binaries.
  */
-export function ensureBundledPackageShimMjs(
-  stageDir: string,
-  pkgName: 'fast-check' | 'typescript',
-): string {
+export function ensureBundledPackageShimMjs(stageDir: string, pkgName: 'fast-check' | 'typescript'): string {
   const fileName = pkgName === 'fast-check' ? '__canon_bundled_fc.mjs' : '__canon_bundled_ts.mjs';
   const shimPath = join(stageDir, fileName);
   if (existsSync(shimPath)) return shimPath;

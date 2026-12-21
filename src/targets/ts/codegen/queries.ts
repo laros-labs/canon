@@ -12,11 +12,7 @@ import { compileParamLivenessCheckForType, compileRuntimeRefinementCheck } from 
 export type { QueryToEmit } from '../../../core/ir/name-tables.ts';
 
 /** Emits `QueryCall`, `QueryOutcome`, `canRunQuery`, `runQuery`, and `arbQueryCall` for queries in `area`. */
-export function emitQueryTypesAndRunner(
-  lines: string[],
-  queries: readonly IrQuery[],
-  baseCtx: CompileContext,
-): void {
+export function emitQueryTypesAndRunner(lines: string[], queries: readonly IrQuery[], baseCtx: CompileContext): void {
   if (queries.length === 0) {
     lines.push('export type QueryCall = never;');
     lines.push('export type QueryOutcome = never;');
@@ -36,7 +32,7 @@ export function emitQueryTypesAndRunner(
 
   lines.push('export type QueryCall =');
   for (const q of queries) {
-    const argFields = q.params.map((p) => `readonly ${p.name}: ${resolveTypeNameTS(p.type, baseCtx)}`).join('; ');
+    const argFields = q.params.map(p => `readonly ${p.name}: ${resolveTypeNameTS(p.type, baseCtx)}`).join('; ');
     lines.push(`  | { readonly query: ${JSON.stringify(q.name)}; readonly args: { ${argFields} } }`);
   }
   lines[lines.length - 1] += ';';
@@ -44,9 +40,7 @@ export function emitQueryTypesAndRunner(
   lines.push('export type QueryOutcome =');
   for (const q of queries) {
     const retTs = resolveTypeNameTS(q.returnType, baseCtx);
-    const resTs = q.errorType.kind !== 'never'
-      ? `CanonResult<${retTs}, ${resolveTypeNameTS(q.errorType, baseCtx)}>`
-      : retTs;
+    const resTs = q.errorType.kind !== 'never' ? `CanonResult<${retTs}, ${resolveTypeNameTS(q.errorType, baseCtx)}>` : retTs;
     lines.push(`  | { readonly query: ${JSON.stringify(q.name)}; readonly result: ${resTs} }`);
   }
   lines[lines.length - 1] += ';';
@@ -62,7 +56,7 @@ export function emitQueryTypesAndRunner(
       qTypes.set(p.name, p.type);
     }
     const qCtx = cloneCompileCtx(baseCtx, { ctxVar: 'qCtx', vars: qVars, varTypes: qTypes });
-    const reqLines = q.requires.map((req) => `  if (!(${compileIrExpr(req, qCtx)})) return false;`);
+    const reqLines = q.requires.map(req => `  if (!(${compileIrExpr(req, qCtx)})) return false;`);
     const reqText = reqLines.join('\n');
     const paramLines: string[] = [];
     const usedAny = emitCallableParamChecks(paramLines, q.params, reqText, baseCtx, 'args', 'return false;');
@@ -91,7 +85,7 @@ export function emitQueryTypesAndRunner(
   for (const q of queries) {
     const fnKey = `${q.area}::${q.name}`;
     const fnName = baseCtx.ruleFnByKey.get(fnKey) ?? `fn_query_${sanitizeIdent(q.name)}`;
-    const argsList = ['{ state }', ...q.params.map((p) => `call.args.${p.name}`)].join(', ');
+    const argsList = ['{ state }', ...q.params.map(p => `call.args.${p.name}`)].join(', ');
     lines.push(`    case ${JSON.stringify(q.name)}: return { query: ${JSON.stringify(q.name)}, result: ${fnName}(${argsList}) };`);
   }
   lines.push('  }');
@@ -116,9 +110,7 @@ export function compileQueryLines(q: QueryToEmit, baseCtx: CompileContext): stri
     paramDecls.push(`${pn}: ${resolveTypeNameTS(p.type, baseCtx)}`);
   }
   const retBaseTs = resolveTypeNameTS(ir.returnType, baseCtx);
-  const fullRetTs = ir.errorType.kind !== 'never'
-    ? `CanonResult<${retBaseTs}, ${resolveTypeNameTS(ir.errorType, baseCtx)}>`
-    : retBaseTs;
+  const fullRetTs = ir.errorType.kind !== 'never' ? `CanonResult<${retBaseTs}, ${resolveTypeNameTS(ir.errorType, baseCtx)}>` : retBaseTs;
   lines.push(`function ${q.fnName}(${paramDecls.join(', ')}): ${fullRetTs} {`);
 
   const qCtx = cloneCompileCtx(baseCtx, { ctxVar: 'ctx', vars: qVars, varTypes: qTypes });
@@ -134,11 +126,20 @@ export function compileQueryLines(q: QueryToEmit, baseCtx: CompileContext): stri
     if (live !== null) bodyLines.push(`  ${live}`);
   }
   for (const req of ir.requires) {
-    bodyLines.push(`  if (!(${compileIrExpr(req, qCtx)})) throw new SpecExecutionAbortError(${JSON.stringify(`Precondition failed in query "${ir.name}"`)});`);
+    bodyLines.push(
+      `  if (!(${compileIrExpr(req, qCtx)})) throw new SpecExecutionAbortError(${JSON.stringify(`Precondition failed in query "${ir.name}"`)});`,
+    );
   }
   const stepCtx = cloneCompileCtx(qCtx, { vars: new Map(qVars), varTypes: new Map(qTypes) });
   const { finalCtx, declaredBindings } = compilePreEffectsSequential(
-    bodyLines, ir.preEffects, stepCtx, baseCtx, [], ir.name, ir.errorType, true,
+    bodyLines,
+    ir.preEffects,
+    stepCtx,
+    baseCtx,
+    [],
+    ir.name,
+    ir.errorType,
+    true,
   );
   const rawRet = ir.returnExpr !== undefined ? compileIrExpr(ir.returnExpr, finalCtx) : 'undefined';
   const retRf = compileRuntimeRefinementCheck('_retVal', ir.returnType, `return of ${ir.name}`, baseCtx);
@@ -161,8 +162,8 @@ export function compileQueryLines(q: QueryToEmit, baseCtx: CompileContext): stri
   lines.push('}');
 
   if (q.exportedName !== null) {
-    const ep = ['state: AreaOracleState', ...ir.params.map((p) => `${vName(p.name)}: ${resolveTypeNameTS(p.type, baseCtx)}`)];
-    const callArgs = ['{ state }', ...ir.params.map((p) => vName(p.name))];
+    const ep = ['state: AreaOracleState', ...ir.params.map(p => `${vName(p.name)}: ${resolveTypeNameTS(p.type, baseCtx)}`)];
+    const callArgs = ['{ state }', ...ir.params.map(p => vName(p.name))];
     lines.push(`export function ${q.exportedName}(${ep.join(', ')}): ${fullRetTs} { return ${q.fnName}(${callArgs.join(', ')}); }`);
   }
   lines.push('');

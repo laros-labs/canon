@@ -24,20 +24,20 @@ export function analyzeTsBoundaries(ctx: TargetAnalysisContext): readonly Diagno
   checkExtendedBoundaries({ ctx, ws, ownedFolders, seen, diags });
   diags.push(...checkImportCyclesAndBarrels(ctx, ws));
   checkBannedCalls(ctx, ws, seen, diags);
-  if (ctx.program.areaOrder.some((a) => a.ownsEnums.size > 0)) {
+  if (ctx.program.areaOrder.some(a => a.ownsEnums.size > 0)) {
     checkOwnedEnumBranching(ctx, ws, ownedFolders.prefixesByArea, diags);
   }
   if (
-    ctx.program.areaOrder.some((a) =>
-      a.header.clauses.some((c) => c.kind === 'binds_schema' && clauseMatchesTarget(c.forTarget?.name, 'typescript')),
+    ctx.program.areaOrder.some(a =>
+      a.header.clauses.some(c => c.kind === 'binds_schema' && clauseMatchesTarget(c.forTarget?.name, 'typescript')),
     )
   ) {
     checkBindsSchemas(ctx, ws, diags);
   }
   if (
-    ctx.program.areaOrder.some((a) =>
+    ctx.program.areaOrder.some(a =>
       a.header.clauses.some(
-        (c) => (c.kind === 'binds_fn' || c.kind === 'binds_adapter') && clauseMatchesTarget(c.forTarget?.name, 'typescript'),
+        c => (c.kind === 'binds_fn' || c.kind === 'binds_adapter') && clauseMatchesTarget(c.forTarget?.name, 'typescript'),
       ),
     )
   ) {

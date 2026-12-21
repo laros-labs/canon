@@ -1,12 +1,5 @@
 import type { Expr, FieldInit, IdentNode, IntNode, MapEntry, StringNode } from '../ast.ts';
-import {
-  makeDiagnostic,
-  makeSpan,
-  type Diagnostic,
-  type DiagnosticCode,
-  type Position,
-  type Span,
-} from '../diagnostics.ts';
+import { makeDiagnostic, makeSpan, type Diagnostic, type DiagnosticCode, type Position, type Span } from '../diagnostics.ts';
 import type { Comment } from '../lexer.ts';
 import { CONTEXTUAL_VALUE_KEYWORDS, isPascalCase, isSnakeCase, type Token } from '../tokens.ts';
 
@@ -165,18 +158,10 @@ export class ParserCursor {
     }
     if (tok.kind === 'kw') {
       this.advance();
-      this.errorAt(
-        'E104',
-        tok.span,
-        `Reserved keyword "${tok.text}" cannot be used as an identifier${context ? ` (${context})` : ''}.`,
-      );
+      this.errorAt('E104', tok.span, `Reserved keyword "${tok.text}" cannot be used as an identifier${context ? ` (${context})` : ''}.`);
       return { name: tok.text, span: tok.span };
     }
-    this.errorAt(
-      'E101',
-      tok.span,
-      `Expected identifier${context ? ` (${context})` : ''}, got ${this.describeToken(tok)}.`,
-    );
+    this.errorAt('E101', tok.span, `Expected identifier${context ? ` (${context})` : ''}, got ${this.describeToken(tok)}.`);
     return { name: '__error__', span: tok.span };
   }
 
@@ -205,11 +190,7 @@ export class ParserCursor {
     return { name: '__error__', span: tok.span };
   }
 
-  checkCase(
-    node: IdentNode,
-    mode: 'snake' | 'pascal' | 'none' | undefined,
-    context?: string,
-  ): void {
+  checkCase(node: IdentNode, mode: 'snake' | 'pascal' | 'none' | undefined, context?: string): void {
     if (node.name === '__error__' || mode === undefined || mode === 'none') return;
     if (mode === 'pascal' && !isPascalCase(node.name)) {
       this.errorAt('E108', node.span, `${context ?? 'Type name'} "${node.name}" must be PascalCase.`);
@@ -231,21 +212,9 @@ export class ParserCursor {
   splitClosingAngleIfNeeded(): void {
     const tok = this.peek();
     if (tok.kind === 'punct' && (tok.text === '>=' || tok.text === '>>')) {
-      const mid: Position = {
-        line: tok.span.start.line,
-        col: tok.span.start.col + 1,
-        offset: tok.span.start.offset + 1,
-      };
-      const closeTok: Token = {
-        kind: 'punct',
-        text: '>',
-        span: makeSpan(tok.span.start, mid),
-      };
-      const restTok: Token = {
-        kind: 'punct',
-        text: tok.text.slice(1),
-        span: makeSpan(mid, tok.span.end),
-      };
+      const mid: Position = { line: tok.span.start.line, col: tok.span.start.col + 1, offset: tok.span.start.offset + 1 };
+      const closeTok: Token = { kind: 'punct', text: '>', span: makeSpan(tok.span.start, mid) };
+      const restTok: Token = { kind: 'punct', text: tok.text.slice(1), span: makeSpan(mid, tok.span.end) };
       this.tokens.splice(this.pos, 1, closeTok, restTok);
     }
   }
@@ -265,28 +234,17 @@ export class ParserCursor {
     return { value: 0, raw: '0', span: tok.span };
   }
 
-  expectBecause(): {
-    readonly because: StringNode;
-    readonly decisions?: readonly StringNode[];
-    readonly endPos: Position;
-  } {
+  expectBecause(): { readonly because: StringNode; readonly decisions?: readonly StringNode[]; readonly endPos: Position } {
     this.expectKw('because');
     const because = this.expectString();
     if (!this.matchPunct('[')) {
       return { because, endPos: because.span.end };
     }
     const openStart = this.prev().span.start;
-    const decisions = this.parseDelimited(']', () => this.expectString(), {
-      trailingComma: true,
-      allowEmpty: true,
-    });
+    const decisions = this.parseDelimited(']', () => this.expectString(), { trailingComma: true, allowEmpty: true });
     const closeTok = this.expectPunct(']');
     if (decisions.length === 0) {
-      this.errorAt(
-        'E217',
-        makeSpan(openStart, closeTok.span.end),
-        'Decision provenance list after "because" cannot be empty.',
-      );
+      this.errorAt('E217', makeSpan(openStart, closeTok.span.end), 'Decision provenance list after "because" cannot be empty.');
     }
     return { because, decisions, endPos: closeTok.span.end };
   }
@@ -298,11 +256,7 @@ export class ParserCursor {
   parseDelimited<T>(
     closePunct: string,
     parseItem: () => T,
-    options?: {
-      readonly trailingComma?: boolean;
-      readonly allowEmpty?: boolean;
-      readonly emptyMessage?: string;
-    },
+    options?: { readonly trailingComma?: boolean; readonly allowEmpty?: boolean; readonly emptyMessage?: string },
   ): T[] {
     const items: T[] = [];
     const trailing = options?.trailingComma ?? true;
@@ -326,11 +280,7 @@ export class ParserCursor {
       } else {
         if (!isAtClose() && !this.atEof()) {
           const tok = this.peek();
-          this.errorAt(
-            'E101',
-            tok.span,
-            `Expected "," or "${closePunct}", got ${this.describeToken(tok)}.`,
-          );
+          this.errorAt('E101', tok.span, `Expected "," or "${closePunct}", got ${this.describeToken(tok)}.`);
           if (this.pos === before) {
             this.advance();
           }

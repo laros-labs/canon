@@ -6,7 +6,21 @@ import type { SourceFileInput } from '../../core/target.ts';
 import { getTypeScript } from './ts-lazy.ts';
 
 const EXT_MAP: Record<string, string> = { '.js': '.ts', '.jsx': '.tsx', '.mjs': '.mts', '.cjs': '.cts' };
-const CANDIDATE_EXTS = ['', '.ts', '.tsx', '.mts', '.cts', '.js', '.mjs', '.cjs', '/index.ts', '/index.tsx', '/index.mts', '/index.js', '/index.mjs'];
+const CANDIDATE_EXTS = [
+  '',
+  '.ts',
+  '.tsx',
+  '.mts',
+  '.cts',
+  '.js',
+  '.mjs',
+  '.cjs',
+  '/index.ts',
+  '/index.tsx',
+  '/index.mts',
+  '/index.js',
+  '/index.mjs',
+];
 
 export interface TsConfigContext {
   readonly tsconfigAbs: string;
@@ -42,14 +56,7 @@ export function resolveImportCandidates(baseTarget: string): string[] {
     if (mapped !== undefined) candidates.push(`${stem}${mapped}`);
     candidates.push(`${stem}.ts`, `${stem}.tsx`);
   } else if (!/\.(ts|tsx|mts|cts|json)$/.test(clean)) {
-    candidates.push(
-      `${clean}.ts`,
-      `${clean}.tsx`,
-      `${clean}.mts`,
-      `${clean}.cts`,
-      `${clean}/index.ts`,
-      `${clean}/index.tsx`,
-    );
+    candidates.push(`${clean}.ts`, `${clean}.tsx`, `${clean}.mts`, `${clean}.cts`, `${clean}/index.ts`, `${clean}/index.tsx`);
   }
   return candidates;
 }
@@ -127,9 +134,7 @@ export function createTsConfigResolver(
         merged = {
           ...baseDefaults,
           ...parsed.options,
-          ...(parsed.options.moduleResolution === undefined
-            ? { moduleResolution: ts.ModuleResolutionKind.Bundler }
-            : {}),
+          ...(parsed.options.moduleResolution === undefined ? { moduleResolution: ts.ModuleResolutionKind.Bundler } : {}),
         };
       }
     }
@@ -223,7 +228,7 @@ export function createTsConfigResolver(
         }
       }
     } else if (!isAbsolute(specifier)) {
-      for (const rootDir of [absRoot, ...configuredContexts.map((c) => c.configDir)]) {
+      for (const rootDir of [absRoot, ...configuredContexts.map(c => c.configDir)]) {
         const base = resolveFsPath(rootDir, toPosixPath(specifier));
         for (const ext of CANDIDATE_EXTS) {
           const full = `${base}${ext}`;
@@ -239,12 +244,7 @@ export function createTsConfigResolver(
     return null;
   };
 
-  return {
-    primaryOptions: primaryCtx.options,
-    getConfiguredContexts: () => configuredContexts,
-    getContextForFile,
-    resolveModuleFile,
-  };
+  return { primaryOptions: primaryCtx.options, getConfiguredContexts: () => configuredContexts, getContextForFile, resolveModuleFile };
 }
 
 export function resolvePosixFallback(

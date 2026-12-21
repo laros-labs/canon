@@ -24,10 +24,10 @@ The core also provides semantic diffs, contract parsing, scope and reuse checks,
 
 ## Target plugins
 
-| Target | Generated oracle | Analysis and execution |
-| --- | --- | --- |
-| TypeScript | `<area>.oracle.gen.ts` | TypeScript compiler API, schema bindings, and fast-check |
-| Python | `<area>_oracle_gen.py` | Python standard-library AST, Pydantic and enum bindings, and Hypothesis |
+| Target     | Generated oracle       | Analysis and execution                                                  |
+| ---------- | ---------------------- | ----------------------------------------------------------------------- |
+| TypeScript | `<area>.oracle.gen.ts` | TypeScript compiler API, schema bindings, and fast-check                |
+| Python     | `<area>_oracle_gen.py` | Python standard-library AST, Pydantic and enum bindings, and Hypothesis |
 
 `CanonEmitter` defines the public pluggable code generation interface—Canon uses the same emitter API internally for its TypeScript and Python targets, so additional languages (such as Rust, Go, or Kotlin) can plug into the same pipeline. `CanonTargetPlugin` defines target-specific analysis. The CLI handles filesystem access, module loading, test scheduling, and subprocesses. It runs as a standalone native AOT binary (~9–12ms startup) or on Node.js 22+ and Bun.
 
@@ -35,11 +35,11 @@ The core also provides semantic diffs, contract parsing, scope and reuse checks,
 
 The repository uses four executable specs to verify the compiler and CLI against live implementations.
 
-| Spec | Coverage |
-| --- | --- |
-| [Compiler core](../specs/canon_core.canon) | Parsing, resolution, checking, and the core runtime |
-| [Target plugins](../specs/canon_targets.canon) | Bindings, codecs, boundary checks, and runners |
-| [CLI](../specs/canon_cli.canon) | Workspace discovery, diffs, governance, and test slots |
-| [Task contracts](../specs/canon_task.canon) | Scope, preservation, repros, and reuse |
+| Spec                                           | Coverage                                               |
+| ---------------------------------------------- | ------------------------------------------------------ |
+| [Compiler core](../specs/canon_core.canon)     | Parsing, resolution, checking, and the core runtime    |
+| [Target plugins](../specs/canon_targets.canon) | Bindings, codecs, boundary checks, and runners         |
+| [CLI](../specs/canon_cli.canon)                | Workspace discovery, diffs, governance, and test slots |
+| [Task contracts](../specs/canon_task.canon)    | Scope, preservation, repros, and reuse                 |
 
 See the [language reference](./reference/language-and-types.md) and [testing guide](./TESTING_AND_ADAPTERS.md) for user-facing behavior.

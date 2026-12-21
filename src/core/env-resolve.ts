@@ -1,24 +1,21 @@
 import type { TypeExpr, TypeRef } from './ast.ts';
 import type { Diagnostic, DiagnosticCode, Span } from './diagnostics.ts';
+import { BUILTIN_TYPE_NAMES, formatSemType, type SemType } from './types.ts';
 import {
-  BUILTIN_TYPE_NAMES, formatSemType, type SemType,
-} from './types.ts';
-import {
-  addDiag, checkAreaImportAllowed, fileForSpan, lookupType,
-  type AreaEnv, type ProgramEnv, type TypeDeclEntry,
+  addDiag,
+  checkAreaImportAllowed,
+  fileForSpan,
+  lookupType,
+  type AreaEnv,
+  type ProgramEnv,
+  type TypeDeclEntry,
 } from './env-state.ts';
 import { instantiateGenericType } from './resolver/generics.ts';
 import { resolveBuiltinType } from './env-resolve-builtins.ts';
 
 export { extractConstInt } from './env-resolve-builtins.ts';
 
-function areaDiag(
-  diags: Diagnostic[],
-  area: AreaEnv,
-  code: DiagnosticCode,
-  span: Span,
-  message: string,
-): void {
+function areaDiag(diags: Diagnostic[], area: AreaEnv, code: DiagnosticCode, span: Span, message: string): void {
   addDiag(diags, code, fileForSpan(area, span), span, message, { area: area.areaName });
 }
 
@@ -29,11 +26,10 @@ export function resolveTypeExpr(
   diags: Diagnostic[],
   seenAliasSet?: Set<string>,
 ): SemType {
-  const wrapOptional = (t: SemType, optional: boolean): SemType =>
-    optional && t.kind !== 'error' ? { kind: 'option', elem: t } : t;
+  const wrapOptional = (t: SemType, optional: boolean): SemType => (optional && t.kind !== 'error' ? { kind: 'option', elem: t } : t);
 
   if (te.kind === 'tuple') {
-    const elems = te.elems.map((e) => resolveTypeExpr(area, program, e, diags, seenAliasSet));
+    const elems = te.elems.map(e => resolveTypeExpr(area, program, e, diags, seenAliasSet));
     return wrapOptional({ kind: 'tuple', elems }, te.optional);
   }
 
@@ -67,7 +63,7 @@ export function resolveTypeExpr(
         seen.add(m.name);
       }
     }
-    const ordered = parentType.members.filter((m) => seen.has(m));
+    const ordered = parentType.members.filter(m => seen.has(m));
     return {
       kind: 'subset',
       area: parentType.area,
@@ -83,9 +79,7 @@ export function resolveTypeExpr(
   if (name === '__error__') return { kind: 'error' };
 
   if (te.ref.area === undefined && BUILTIN_TYPE_NAMES.has(name)) {
-    const resolved = resolveBuiltinType(
-      area, program, name, te.typeArgs, te.bounds, te.span, diags, resolveTypeExpr, seenAliasSet,
-    );
+    const resolved = resolveBuiltinType(area, program, name, te.typeArgs, te.bounds, te.span, diags, resolveTypeExpr, seenAliasSet);
     return wrapOptional(resolved, te.optional);
   }
 
@@ -108,7 +102,7 @@ export function resolveTypeExpr(
       areaDiag(diags, area, 'E205', te.span, `Type "${name}" does not take type arguments.`);
       return wrapOptional(resolvedBase, te.optional);
     }
-    const resolvedArgs = te.typeArgs.map((arg) => resolveTypeExpr(area, program, arg, diags, seenAliasSet));
+    const resolvedArgs = te.typeArgs.map(arg => resolveTypeExpr(area, program, arg, diags, seenAliasSet));
     return wrapOptional(instantiateGenericType(targetEntry, resolvedArgs, area, program, te.span, diags), te.optional);
   }
   if (targetEntry.typeParams !== undefined && targetEntry.typeParams.length > 0) {
@@ -117,17 +111,15 @@ export function resolveTypeExpr(
   return wrapOptional(resolvedBase, te.optional);
 }
 
-function lookupTypeEntry(
-  area: AreaEnv,
-  program: ProgramEnv,
-  ref: TypeRef,
-  diags: Diagnostic[],
-): TypeDeclEntry | undefined {
+function lookupTypeEntry(area: AreaEnv, program: ProgramEnv, ref: TypeRef, diags: Diagnostic[]): TypeDeclEntry | undefined {
   if (ref.area !== undefined) {
     const targetArea = program.areas.get(ref.area.name);
     if (targetArea === undefined) {
       areaDiag(
-        diags, area, 'E201', ref.area.span,
+        diags,
+        area,
+        'E201',
+        ref.area.span,
         `Unknown area "${ref.area.name}" in type reference "${ref.area.name}::${ref.name.name}".`,
       );
       return undefined;

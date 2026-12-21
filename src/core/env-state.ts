@@ -1,6 +1,16 @@
 import type {
-  ActionDecl, AreaHeader, CheckDecl, Decl, EffectDecl, Expr, GridDecl,
-  Outcome, QueryDecl, RuleDecl, SpecFile, StringNode,
+  ActionDecl,
+  AreaHeader,
+  CheckDecl,
+  Decl,
+  EffectDecl,
+  Expr,
+  GridDecl,
+  Outcome,
+  QueryDecl,
+  RuleDecl,
+  SpecFile,
+  StringNode,
 } from './ast.ts';
 import { makeDiagnostic, type Diagnostic, type DiagnosticCode, type Span } from './diagnostics.ts';
 import { getSpanFile } from './span-files.ts';
@@ -8,33 +18,18 @@ import type { SemType } from './types.ts';
 
 export * from './env-lookup.ts';
 
-export type CheckOptions = {
-  readonly draft?: boolean;
-};
+export type CheckOptions = { readonly draft?: boolean };
 
-export type CheckedFileInput = {
-  readonly file: string;
-  readonly ast: SpecFile;
-};
+export type CheckedFileInput = { readonly file: string; readonly ast: SpecFile };
 
-export type PartitionArmInfo = {
-  readonly name: string;
-  readonly members: readonly string[];
-};
+export type PartitionArmInfo = { readonly name: string; readonly members: readonly string[] };
 
 export type TypeDeclEntry = {
   readonly area: string;
   readonly name: string;
   semType: SemType;
   readonly span: Span;
-  readonly decl:
-    | Decl
-    | {
-        readonly kind: 'enum_sub';
-        readonly parentEnum: string;
-        readonly name: string;
-        readonly span: Span;
-      };
+  readonly decl: Decl | { readonly kind: 'enum_sub'; readonly parentEnum: string; readonly name: string; readonly span: Span };
   readonly isAlias?: boolean;
   readonly aliasWhere?: Expr;
   readonly typeParams?: readonly string[];
@@ -42,11 +37,7 @@ export type TypeDeclEntry = {
   readonly maxDepth?: number;
 };
 
-export type ParamInfo = {
-  readonly name: string;
-  readonly type: SemType;
-  readonly span: Span;
-};
+export type ParamInfo = { readonly name: string; readonly type: SemType; readonly span: Span };
 
 export type CallableEntry =
   | {
@@ -123,20 +114,8 @@ export type CallableEntry =
     };
 
 export type ConstructorEntry =
-  | {
-      readonly kind: 'enum_member';
-      readonly area: string;
-      readonly enumName: string;
-      readonly name: string;
-      readonly type: SemType;
-    }
-  | {
-      readonly kind: 'lattice_rung';
-      readonly area: string;
-      readonly latticeName: string;
-      readonly name: string;
-      readonly type: SemType;
-    }
+  | { readonly kind: 'enum_member'; readonly area: string; readonly enumName: string; readonly name: string; readonly type: SemType }
+  | { readonly kind: 'lattice_rung'; readonly area: string; readonly latticeName: string; readonly name: string; readonly type: SemType }
   | {
       readonly kind: 'union_variant';
       readonly area: string;
@@ -146,12 +125,7 @@ export type ConstructorEntry =
       unionType: SemType;
     };
 
-export type StateFieldEntry = {
-  readonly name: string;
-  type: SemType;
-  readonly init: Expr;
-  readonly span: Span;
-};
+export type StateFieldEntry = { readonly name: string; type: SemType; readonly init: Expr; readonly span: Span };
 
 export type AreaEnv = {
   readonly file: string;
@@ -181,10 +155,7 @@ export type AreaEnv = {
   activeTypeParams?: ReadonlySet<string>;
 };
 
-export type ProgramEnv = {
-  readonly areas: Map<string, AreaEnv>;
-  readonly areaOrder: readonly AreaEnv[];
-};
+export type ProgramEnv = { readonly areas: Map<string, AreaEnv>; readonly areaOrder: readonly AreaEnv[] };
 
 export function addDiag(
   diags: Diagnostic[],
@@ -206,16 +177,12 @@ export function checkBecause(
   decisions?: readonly StringNode[],
 ): void {
   const trimmed = because.value.trim();
-  const emit = (span: Span, msg: string) =>
-    addDiag(diags, 'E217', file, span, msg, { area: areaName });
+  const emit = (span: Span, msg: string) => addDiag(diags, 'E217', file, span, msg, { area: areaName });
 
   if (trimmed.length === 0) {
     emit(because.span, `Rationale ("because") for "${contextName}" cannot be empty.`);
   } else if (trimmed.length < 3) {
-    emit(
-      because.span,
-      `Rationale ("because") for "${contextName}" is too short ("${trimmed}"); state why this rule or property exists.`,
-    );
+    emit(because.span, `Rationale ("because") for "${contextName}" is too short ("${trimmed}"); state why this rule or property exists.`);
   }
 
   if (decisions !== undefined) {
@@ -233,15 +200,8 @@ export function checkBecause(
   }
 }
 
-export function checkAreaImportAllowed(
-  area: AreaEnv,
-  targetAreaName: string,
-): string | null {
-  if (
-    targetAreaName !== area.areaName &&
-    area.importsOnly !== null &&
-    !area.importsOnly.has(targetAreaName)
-  ) {
+export function checkAreaImportAllowed(area: AreaEnv, targetAreaName: string): string | null {
+  if (targetAreaName !== area.areaName && area.importsOnly !== null && !area.importsOnly.has(targetAreaName)) {
     return `Area "${area.areaName}" cannot reference "${targetAreaName}" (not listed in "imports only").`;
   }
   return null;
@@ -255,17 +215,11 @@ export function fileForSpan(area: AreaEnv, span?: Span): string {
   return area.file;
 }
 
-export function lookupType(
-  area: AreaEnv,
-  name: string,
-): TypeDeclEntry | undefined {
+export function lookupType(area: AreaEnv, name: string): TypeDeclEntry | undefined {
   return area.types.get(name) ?? area.importedTypes.get(name);
 }
 
-export function collectOutcomeCallTargets(
-  outcome: Outcome,
-  collectExprCalls: (expr: Expr) => void,
-): void {
+export function collectOutcomeCallTargets(outcome: Outcome, collectExprCalls: (expr: Expr) => void): void {
   if (outcome.kind === 'expr') {
     collectExprCalls(outcome.expr);
   }

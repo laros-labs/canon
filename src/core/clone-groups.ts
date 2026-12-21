@@ -113,9 +113,7 @@ export function groupExactClones<T extends CloneCandidateSkeleton>(
       }
       if (!attached && hasAllow) {
         for (const grp of localGroups) {
-          const peer = grp
-            .slice(1)
-            .find((m) => !sameOrOverlapping(m, candidate) && !isCloneEntryAllowed(m, candidate, allowSet));
+          const peer = grp.slice(1).find(m => !sameOrOverlapping(m, candidate) && !isCloneEntryAllowed(m, candidate, allowSet));
           if (peer !== undefined) {
             localGroups.push([peer, candidate]);
             attached = true;
@@ -156,7 +154,7 @@ export function findNearClonePairsIndexed<T extends CloneCandidateSkeleton>(
   const minSimilarity = options.minSimilarity ?? 0.85;
   const minSizeRatio = options.minSizeRatio ?? 0.75;
   const maxPairs = options.maxPairs ?? 200;
-  const filtered = skeletons.filter((s) => s.nodeCount >= options.minNodes && s.shingles.size > 0);
+  const filtered = skeletons.filter(s => s.nodeCount >= options.minNodes && s.shingles.size > 0);
   if (filtered.length < 2) return [];
 
   const postings = new Map<string, number[]>();

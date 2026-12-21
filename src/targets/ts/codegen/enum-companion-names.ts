@@ -1,9 +1,5 @@
 import { unwrapType, type SemType } from '../../../core/types.ts';
-import {
-  tsAppCompanionNameChoice,
-  tsAppEnumCompanionSet,
-  tsAppLatticeOpStrategy,
-} from '../canon_typescript.rules.canon.ts';
+import { tsAppCompanionNameChoice, tsAppEnumCompanionSet, tsAppLatticeOpStrategy } from '../canon_typescript.rules.canon.ts';
 import type { EnumLikeKind } from '../canon_typescript.types.canon.ts';
 
 export interface EnumCompanionNames {
@@ -38,12 +34,7 @@ function toEnumLikeKind(kind: 'enum' | 'subset' | 'lattice'): EnumLikeKind {
   return 'enum_like_lattice';
 }
 
-function allocConstCompanionName(
-  screamingBase: string,
-  verbatimBase: string,
-  suffix: string,
-  taken: Set<string>,
-): string {
+function allocConstCompanionName(screamingBase: string, verbatimBase: string, suffix: string, taken: Set<string>): string {
   const sCand = `${screamingBase}_${suffix}`;
   const vCand = `${verbatimBase}_${suffix}`;
   const choice = tsAppCompanionNameChoice(!taken.has(sCand), !taken.has(vCand));
@@ -107,8 +98,7 @@ export function computeEnumCompanionNames(
       }
       if (spec.ops) {
         const isPartial = u.isPartial === true;
-        const canEmit = (hasMatrix: boolean): boolean =>
-          tsAppLatticeOpStrategy(hasMatrix, isPartial) !== 'lattice_op_omitted';
+        const canEmit = (hasMatrix: boolean): boolean => tsAppLatticeOpStrategy(hasMatrix, isPartial) !== 'lattice_op_omitted';
         if (canEmit(u.joinMatrix !== undefined)) join = allocFnCompanionName(`join${wName}`, taken);
         if (canEmit(u.meetMatrix !== undefined)) meet = allocFnCompanionName(`meet${wName}`, taken);
         if (canEmit(u.leqMatrix !== undefined)) leq = allocFnCompanionName(`leq${wName}`, taken);

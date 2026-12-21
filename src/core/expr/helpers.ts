@@ -1,12 +1,9 @@
 import type { Expr, Pattern, QualifiedName } from '../ast.ts';
 import type { DiagnosticCode, Span } from '../diagnostics.ts';
-import {
-  checkAreaImportAllowed,
-  ctorType,
-  resolveConstructor,
-  resolveNamedTypeRef,
-} from '../env.ts';
-import { lub, unwrapType, type SemType, type StringAlphabet } from '../types.ts';
+import { checkAreaImportAllowed, ctorType, resolveConstructor, resolveNamedTypeRef } from '../env.ts';
+import { matchesAlphabet } from '../string-formats.ts';
+import { lub, unwrapType, type SemType } from '../types.ts';
+export { matchesAlphabet };
 import { containsTypeParam } from '../resolver/generics.ts';
 import type { CheckContext } from './context.ts';
 import { diag, type SynthOps } from './context.ts';
@@ -28,31 +25,15 @@ export function requireBuiltinArity(
   return true;
 }
 
-export function matchesAlphabet(value: string, alphabet: StringAlphabet): boolean {
-  switch (alphabet) {
-    case 'digits':
-      return /^[0-9]*$/.test(value);
-    case 'hex':
-      return /^[0-9a-fA-F]*$/.test(value);
-    case 'ascii_printable':
-      return /^[\x20-\x7e]*$/.test(value);
-    case 'utf8':
-      return true;
-  }
-}
-
 export function isEmptyOrAmbiguousExpr(expr: Expr, ctx: CheckContext): boolean {
   if (expr.kind === 'paren') return isEmptyOrAmbiguousExpr(expr.inner, ctx);
   if (expr.kind === 'none') return true;
   if (expr.kind === 'set_lit' && expr.elements.length === 0) return true;
   if (expr.kind === 'list_lit' && expr.elements.length === 0) return true;
-  if (expr.kind === 'tuple_lit') return expr.elements.some((el) => isEmptyOrAmbiguousExpr(el, ctx));
+  if (expr.kind === 'tuple_lit') return expr.elements.some(el => isEmptyOrAmbiguousExpr(el, ctx));
   if (expr.kind === 'builtin' && expr.name === 'map_empty') return true;
   if (expr.kind === 'map_of' && expr.comp === undefined && expr.entries.length === 0) return true;
-  if (
-    expr.kind === 'ref' &&
-    (expr.name.segments.length > 1 || !ctx.locals.has(expr.name.segments[0]!.name))
-  ) {
+  if (expr.kind === 'ref' && (expr.name.segments.length > 1 || !ctx.locals.has(expr.name.segments[0]!.name))) {
     const ctor = resolveConstructor(ctx.area, ctx.program, expr.name);
     if (ctor.ambiguous === true) return true;
     if (ctor.entry?.kind === 'union_variant') {
@@ -73,9 +54,7 @@ export function pathKeyForExpr(expr: Expr): string | null {
     if (inner !== null) return `${inner}.${expr.field.name}`;
   }
   if (expr.kind === 'state_field') {
-    return expr.area !== undefined
-      ? `state.${expr.area.name}.${expr.field.name}`
-      : `state.${expr.field.name}`;
+    return expr.area !== undefined ? `state.${expr.area.name}.${expr.field.name}` : `state.${expr.field.name}`;
   }
   return null;
 }
@@ -116,16 +95,9 @@ function synthUnambiguousProbe(expr: Expr, ctx: CheckContext): SemType | null {
   return null;
 }
 
-export function inferCollectionElemFromItems(
-  elements: readonly Expr[],
-  ctx: CheckContext,
-  expectedHint?: SemType,
-): SemType | undefined {
+export function inferCollectionElemFromItems(elements: readonly Expr[], ctx: CheckContext, expectedHint?: SemType): SemType | undefined {
   const hintUnwrapped = expectedHint !== undefined ? unwrapType(expectedHint) : undefined;
-  if (
-    hintUnwrapped !== undefined &&
-    (hintUnwrapped.kind === 'set' || hintUnwrapped.kind === 'list')
-  ) {
+  if (hintUnwrapped !== undefined && (hintUnwrapped.kind === 'set' || hintUnwrapped.kind === 'list')) {
     return hintUnwrapped.elem;
   }
   let candidate: SemType | undefined;
@@ -133,7 +105,7 @@ export function inferCollectionElemFromItems(
     if (isEmptyOrAmbiguousExpr(el, ctx)) continue;
     const t = synthUnambiguousProbe(el, ctx);
     if (t !== null && t.kind !== 'error' && t.kind !== 'never') {
-      candidate = candidate === undefined ? t : lub(candidate, t) ?? candidate;
+      candidate = candidate === undefined ? t : (lub(candidate, t) ?? candidate);
     }
   }
   return candidate;
@@ -171,17 +143,9 @@ export function shareParentEnum(a: SemType, b: SemType): boolean {
   const ua = unwrapType(a);
   const ub = unwrapType(b);
   const aParent =
-    ua.kind === 'enum'
-      ? `${ua.area}::${ua.name}`
-      : ua.kind === 'subset'
-        ? `${ua.parentEnum.area}::${ua.parentEnum.name}`
-        : null;
+    ua.kind === 'enum' ? `${ua.area}::${ua.name}` : ua.kind === 'subset' ? `${ua.parentEnum.area}::${ua.parentEnum.name}` : null;
   const bParent =
-    ub.kind === 'enum'
-      ? `${ub.area}::${ub.name}`
-      : ub.kind === 'subset'
-        ? `${ub.parentEnum.area}::${ub.parentEnum.name}`
-        : null;
+    ub.kind === 'enum' ? `${ub.area}::${ub.name}` : ub.kind === 'subset' ? `${ub.parentEnum.area}::${ub.parentEnum.name}` : null;
   return aParent !== null && aParent === bParent;
 }
 
@@ -234,10 +198,7 @@ export function findFreeOuterLocal(
     case 'unary':
       return findFreeOuterLocal(expr.operand, outerLocals, shadowed);
     case 'binary':
-      return (
-        findFreeOuterLocal(expr.left, outerLocals, shadowed) ??
-        findFreeOuterLocal(expr.right, outerLocals, shadowed)
-      );
+      return findFreeOuterLocal(expr.left, outerLocals, shadowed) ?? findFreeOuterLocal(expr.right, outerLocals, shadowed);
     case 'field':
     case 'tuple_proj':
       return findFreeOuterLocal(expr.target, outerLocals, shadowed);
@@ -274,10 +235,7 @@ export function findFreeOuterLocal(
           const wh = findFreeOuterLocal(expr.comp.where, outerLocals, innerShadow);
           if (wh !== null) return wh;
         }
-        return (
-          findFreeOuterLocal(expr.comp.key, outerLocals, innerShadow) ??
-          findFreeOuterLocal(expr.comp.value, outerLocals, innerShadow)
-        );
+        return findFreeOuterLocal(expr.comp.key, outerLocals, innerShadow) ?? findFreeOuterLocal(expr.comp.value, outerLocals, innerShadow);
       }
       for (const e of expr.entries) {
         const kh = findFreeOuterLocal(e.key, outerLocals, shadowed);

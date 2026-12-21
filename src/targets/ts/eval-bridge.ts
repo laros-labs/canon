@@ -3,11 +3,7 @@ import type { OracleModuleLike, OracleStateLike } from '../../core/adapter-step.
 import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
 import { enumerateFiniteValues } from '../../core/eval/enumerate.ts';
 import { evalIrExpr } from '../../core/eval/ir-exec.ts';
-import {
-  formatCanonValue,
-  type CanonValue,
-  type StateReaderHooks,
-} from '../../core/eval/values.ts';
+import { formatCanonValue, type CanonValue, type StateReaderHooks } from '../../core/eval/values.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
 import { irExprUsesTemporalOrStateRefs } from '../../core/ir/temporal.ts';
 import type { IrArea, IrExpr, IrQuantItem } from '../../core/ir/types.ts';
@@ -17,16 +13,15 @@ import { wireToCanonValue } from './codec-marshal.ts';
 import { safeSample } from './runner-utils.ts';
 
 /** Converts an `OracleStateLike` snapshot into a `RuntimeState` for Core IR evaluation. */
-export function oracleStateToRuntimeState(
-  oracleState: OracleStateLike,
-  area: AreaEnv,
-  program: ProgramEnv,
-): RuntimeState {
+export function oracleStateToRuntimeState(oracleState: OracleStateLike, area: AreaEnv, program: ProgramEnv): RuntimeState {
   const atoms = new Map<string, readonly CanonValue[]>();
   for (const [k, handles] of Object.entries(oracleState.atoms)) {
     const tEntry = area.types.get(k) ?? area.importedTypes.get(k);
     const elemType: SemType = tEntry?.semType ?? { kind: 'atom', area: area.areaName, name: k, fields: new Map() };
-    atoms.set(k, handles.map((h) => wireToCanonValue(h, elemType, {}, area, program)));
+    atoms.set(
+      k,
+      handles.map(h => wireToCanonValue(h, elemType, {}, area, program)),
+    );
   }
 
   const atomFields = new Map<string, Map<number, ReadonlyMap<string, CanonValue>>>();
@@ -64,11 +59,7 @@ export function oracleStateToRuntimeState(
         live.set(id, m);
       }
     }
-    entities.set(eName, {
-      bound: Math.max(1, oracleState.bounds[eName] ?? 3),
-      nextId: oracleState.nextEntityIds[eName] ?? 1,
-      live,
-    });
+    entities.set(eName, { bound: Math.max(1, oracleState.bounds[eName] ?? 3), nextId: oracleState.nextEntityIds[eName] ?? 1, live });
   }
 
   const irArea = getOrLowerArea(area, program);
@@ -153,14 +144,32 @@ export function evalLawIrExpr(
       return { kind: 'bool', value: rv.kind === 'bool' && rv.value };
     }
     return evalIrExpr(
-      { ...expr, left: { kind: 'local', name: '__l', type: expr.leftType, span: expr.span }, right: { kind: 'local', name: '__r', type: expr.rightType, span: expr.span } },
+      {
+        ...expr,
+        left: { kind: 'local', name: '__l', type: expr.leftType, span: expr.span },
+        right: { kind: 'local', name: '__r', type: expr.rightType, span: expr.span },
+      },
       new Map([...env, ['__l', lv], ['__r', rv]]),
-      irArea, area, program, undefined, 0, hooksPre,
+      irArea,
+      area,
+      program,
+      undefined,
+      0,
+      hooksPre,
     );
   }
   if (expr.kind === 'if') {
     const cond = evalLawIrExpr(expr.cond, env, irArea, area, program, hooksPre, hooksPost, stateHooksByVar);
-    return evalLawIrExpr(cond.kind === 'bool' && cond.value ? expr.thenExpr : expr.elseExpr, env, irArea, area, program, hooksPre, hooksPost, stateHooksByVar);
+    return evalLawIrExpr(
+      cond.kind === 'bool' && cond.value ? expr.thenExpr : expr.elseExpr,
+      env,
+      irArea,
+      area,
+      program,
+      hooksPre,
+      hooksPost,
+      stateHooksByVar,
+    );
   }
   if (expr.kind === 'let') {
     const val = evalLawIrExpr(expr.value, env, irArea, area, program, hooksPre, hooksPost, stateHooksByVar);
@@ -221,7 +230,10 @@ export function collectSegmentJointVars(
 export function countJointSegments(quantifiers: readonly IrQuantItem[]): number {
   let segs = 0;
   for (let i = 0; i < quantifiers.length;) {
-    if (isQuantSegmentSep(quantifiers[i]!)) { i++; continue; }
+    if (isQuantSegmentSep(quantifiers[i]!)) {
+      i++;
+      continue;
+    }
     if (collectSegmentJointVars(quantifiers, i).length > 0) segs++;
     while (i < quantifiers.length && !isQuantSegmentSep(quantifiers[i]!)) i++;
   }
@@ -242,23 +254,30 @@ function buildFallbackLawArbitrary(
   program: ProgramEnv,
   seed: number,
 ): fc.Arbitrary<CanonValue> | null {
-  const named = vType.kind === 'refined_alias' ? vType.name : ('name' in unwrapType(vType) ? (unwrapType(vType) as { readonly name?: string }).name : undefined);
+  const named =
+    vType.kind === 'refined_alias'
+      ? vType.name
+      : 'name' in unwrapType(vType)
+        ? (unwrapType(vType) as { readonly name?: string }).name
+        : undefined;
   if (named !== undefined && oracle.arbitraries[named] !== undefined) {
     const arb = oracle.arbitraries[named]!(oracleState) as fc.Arbitrary<unknown>;
-    return arb.map((raw) => wireToCanonValue(raw, vType, {}, area, program));
+    return arb.map(raw => wireToCanonValue(raw, vType, {}, area, program));
   }
   const u = unwrapType(vType);
-  if (u.kind === 'int') return fc.bigInt({ min: -1000n, max: 1000n }).map((value) => ({ kind: 'int', value }));
-  if (u.kind === 'string') return fc.string({ maxLength: 16 }).map((value) => ({ kind: 'string', value }));
+  if (u.kind === 'int') return fc.bigInt({ min: -1000n, max: 1000n }).map(value => ({ kind: 'int', value }));
+  if (u.kind === 'string') return fc.string({ maxLength: 16 }).map(value => ({ kind: 'string', value }));
   if (u.kind === 'refined') {
     return u.base === 'int'
-      ? fc.bigInt({ min: BigInt(u.min), max: BigInt(u.max) }).map((value) => ({ kind: 'int', value }))
-      : fc.string({ minLength: Math.max(0, u.min), maxLength: Math.max(Math.max(0, u.min), u.max) }).map((value) => ({ kind: 'string', value }));
+      ? fc.bigInt({ min: BigInt(u.min), max: BigInt(u.max) }).map(value => ({ kind: 'int', value }))
+      : fc
+          .string({ minLength: Math.max(0, u.min), maxLength: Math.max(Math.max(0, u.min), u.max) })
+          .map(value => ({ kind: 'string', value }));
   }
   if (u.kind === 'timestamp' || u.kind === 'duration') {
     const min = u.kind === 'timestamp' ? 0n : -1000n;
     const k = u.kind;
-    return fc.bigInt({ min, max: 1000n }).map((ticks) => ({ kind: k, ticks }));
+    return fc.bigInt({ min, max: 1000n }).map(ticks => ({ kind: k, ticks }));
   }
   const sampled = sampleLawVarValues(vType, oracle, oracleState, area, program, 16, seed);
   return sampled.length > 0 ? fc.constantFrom(...sampled) : null;
@@ -276,7 +295,7 @@ export function sampleJointLawVarTuples(
 ): readonly (readonly CanonValue[])[] {
   if (bindings.length === 0) return [];
   const arbs = bindings.map((b, i) => buildFallbackLawArbitrary(b.type, oracle, oracleState, area, program, seed + i * 17));
-  if (arbs.some((a) => a === null)) return [];
+  if (arbs.some(a => a === null)) return [];
   const validArbs = arbs as fc.Arbitrary<CanonValue>[];
   return safeSample(fc.tuple(...validArbs), numRuns, seed);
 }
@@ -295,17 +314,17 @@ export function sampleLawVarValues(
   if (u.kind === 'entity') {
     const src = u.area === area.areaName ? oracleState.entities : (oracleState.imported?.[u.area] as OracleStateLike | undefined)?.entities;
     const pool = src?.[u.name];
-    return pool instanceof Map ? [...pool.keys()].map((h) => wireToCanonValue(h, vType, {}, area, program)) : [];
+    return pool instanceof Map ? [...pool.keys()].map(h => wireToCanonValue(h, vType, {}, area, program)) : [];
   }
   if (u.kind === 'atom') {
     const src = u.area === area.areaName ? oracleState.atoms : (oracleState.imported?.[u.area] as OracleStateLike | undefined)?.atoms;
     const list = src?.[u.name] ?? [];
-    return list.map((h) => wireToCanonValue(h, vType, {}, area, program));
+    return list.map(h => wireToCanonValue(h, vType, {}, area, program));
   }
-  const named = vType.kind === 'refined_alias' ? vType.name : ('name' in u ? (u as { readonly name?: string }).name : undefined);
+  const named = vType.kind === 'refined_alias' ? vType.name : 'name' in u ? (u as { readonly name?: string }).name : undefined;
   if (named !== undefined && oracle.arbitraries[named] !== undefined) {
     const arb = oracle.arbitraries[named]!(oracleState) as fc.Arbitrary<unknown>;
-    return safeSample(arb, numRuns, seed).map((raw) => wireToCanonValue(raw, vType, {}, area, program));
+    return safeSample(arb, numRuns, seed).map(raw => wireToCanonValue(raw, vType, {}, area, program));
   }
   const finite = enumerateFiniteValues(vType, area, program, { allowOpaqueLeaf: false, maxSize: numRuns });
   if (finite !== null) return finite;
@@ -323,20 +342,23 @@ function samplePrimitiveArbitrary(
 ): readonly CanonValue[] {
   const u = unwrapType(vType);
   if (u.kind === 'int') {
-    return safeSample(fc.bigInt({ min: -1000n, max: 1000n }), numRuns, seed).map((value) => ({ kind: 'int', value }));
+    return safeSample(fc.bigInt({ min: -1000n, max: 1000n }), numRuns, seed).map(value => ({ kind: 'int', value }));
   }
   if (u.kind === 'string') {
-    return safeSample(fc.string({ maxLength: 16 }), numRuns, seed).map((value) => ({ kind: 'string', value }));
+    return safeSample(fc.string({ maxLength: 16 }), numRuns, seed).map(value => ({ kind: 'string', value }));
   }
   if (u.kind === 'refined') {
-    const arb = u.base === 'int'
-      ? fc.bigInt({ min: BigInt(u.min), max: BigInt(u.max) }).map((value): CanonValue => ({ kind: 'int', value }))
-      : fc.string({ minLength: Math.max(0, u.min), maxLength: Math.max(Math.max(0, u.min), u.max) }).map((value): CanonValue => ({ kind: 'string', value }));
+    const arb =
+      u.base === 'int'
+        ? fc.bigInt({ min: BigInt(u.min), max: BigInt(u.max) }).map((value): CanonValue => ({ kind: 'int', value }))
+        : fc
+            .string({ minLength: Math.max(0, u.min), maxLength: Math.max(Math.max(0, u.min), u.max) })
+            .map((value): CanonValue => ({ kind: 'string', value }));
     return safeSample(arb, numRuns, seed);
   }
   if (u.kind === 'timestamp' || u.kind === 'duration') {
     const min = u.kind === 'timestamp' ? 0n : -1000n;
-    return safeSample(fc.bigInt({ min, max: 1000n }), numRuns, seed).map((ticks) => ({ kind: u.kind, ticks }));
+    return safeSample(fc.bigInt({ min, max: 1000n }), numRuns, seed).map(ticks => ({ kind: u.kind, ticks }));
   }
   if (u.kind === 'option') {
     const elems = sampleLawVarValues(u.elem, oracle, oracleState, area, program, Math.max(1, numRuns - 1), seed);
@@ -344,19 +366,22 @@ function samplePrimitiveArbitrary(
   }
   if (u.kind === 'list') {
     const elems = sampleLawVarValues(u.elem, oracle, oracleState, area, program, numRuns, seed);
-    return [{ kind: 'list', elements: [] }, { kind: 'list', elements: elems.slice(0, 2) }];
+    return [
+      { kind: 'list', elements: [] },
+      { kind: 'list', elements: elems.slice(0, 2) },
+    ];
   }
   if (u.kind === 'record') {
     const cols = [...u.fields.entries()].map(([fn, ft]) => ({
       fn,
       vals: sampleLawVarValues(ft, oracle, oracleState, area, program, Math.max(2, Math.min(4, numRuns)), seed),
     }));
-    if (cols.some((c) => c.vals.length === 0)) return [];
-    const count = Math.min(numRuns, Math.max(...cols.map((c) => c.vals.length), 1));
+    if (cols.some(c => c.vals.length === 0)) return [];
+    const count = Math.min(numRuns, Math.max(...cols.map(c => c.vals.length), 1));
     return Array.from({ length: count }, (_, i) => ({
       kind: 'record' as const,
       ...(u.name !== undefined ? { typeName: u.name } : {}),
-      fields: cols.map((c) => ({ name: c.fn, value: c.vals[i % c.vals.length]! })),
+      fields: cols.map(c => ({ name: c.fn, value: c.vals[i % c.vals.length]! })),
     }));
   }
   return [];

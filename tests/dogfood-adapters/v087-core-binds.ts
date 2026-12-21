@@ -56,10 +56,13 @@ function makeW515(members: readonly string[]): Diagnostic {
 function makeAttachedW515(members: readonly string[]): Diagnostic {
   const first = members[0] ?? 'src/f0.ts::fn';
   const [file, name] = first.split('::');
-  const peers = members.slice(1, 4).map((m) => {
-    const [mf, mn] = m.split('::');
-    return `"${mn}" in "${mf}:1"`;
-  }).join(', ');
+  const peers = members
+    .slice(1, 4)
+    .map(m => {
+      const [mf, mn] = m.split('::');
+      return `"${mn}" in "${mf}:1"`;
+    })
+    .join(', ');
   const msg =
     members.length === 2
       ? `Duplicate AST skeleton (25 nodes): "${name}" in "${file}:1" matches ${peers}.`
@@ -92,21 +95,13 @@ export const liveRatchetCloneGroup = memoTuple((relation: string): string => {
   if (relation === 'clone_shrunk_from_5_group') {
     const ast = parse('canon 0.8\narea r5\n', 'specs/r5.canon').ast!;
     const { program } = checkProgram([{ file: 'specs/r5.canon', ast }]);
-    const cfg = {
-      ...DEFAULT_CANON_CONFIG,
-      hygiene: { ...DEFAULT_CANON_CONFIG.hygiene, min_clone_nodes: 15, test_patterns: [] },
-    };
+    const cfg = { ...DEFAULT_CANON_CONFIG, hygiene: { ...DEFAULT_CANON_CONFIG.hygiene, min_clone_nodes: 15, test_patterns: [] } };
     const mkFn = (name: string) =>
       `export function ${name}(xs: number[]): number { let acc = 0; for (const x of xs) { if (x > 1) { acc += x * 2; } } return acc; }`;
-    const baseFiles = [1, 2, 3, 4, 5].map((i) => ({ path: `src/f${i}.ts`, content: mkFn(`cloneFn${i}`) }));
-    const headFiles = [2, 3, 4, 5].map((i) => ({ path: `src/f${i}.ts`, content: mkFn(`cloneFn${i}`) }));
-    const base = buildRatchetBaselineFromDiagnostics(
-      analyzeTsHygiene({ program, config: cfg, workspaceRoot: '.', files: baseFiles }),
-    );
-    const res = applyHygieneRatchet(
-      analyzeTsHygiene({ program, config: cfg, workspaceRoot: '.', files: headFiles }),
-      base,
-    );
+    const baseFiles = [1, 2, 3, 4, 5].map(i => ({ path: `src/f${i}.ts`, content: mkFn(`cloneFn${i}`) }));
+    const headFiles = [2, 3, 4, 5].map(i => ({ path: `src/f${i}.ts`, content: mkFn(`cloneFn${i}`) }));
+    const base = buildRatchetBaselineFromDiagnostics(analyzeTsHygiene({ program, config: cfg, workspaceRoot: '.', files: baseFiles }));
+    const res = applyHygieneRatchet(analyzeTsHygiene({ program, config: cfg, workspaceRoot: '.', files: headFiles }), base);
     if (res.regressions > 0) return 'fail_regression';
     if (res.improvements > 0) return 'pass_improved';
     return 'pass_clean';
@@ -135,9 +130,7 @@ export const liveRatchetCloneGroup = memoTuple((relation: string): string => {
     return res.regressions > 0 ? 'fail_regression' : 'pass_improved';
   }
   if (relation === 'clone_duplicate_name_same_file_unrelated') {
-    const base = buildRatchetBaselineFromDiagnostics([
-      makeAttachedW515(['src/a.ts::<anonymous>', 'src/a.ts::<anonymous>']),
-    ]);
+    const base = buildRatchetBaselineFromDiagnostics([makeAttachedW515(['src/a.ts::<anonymous>', 'src/a.ts::<anonymous>'])]);
     const cur = makeAttachedW515(['src/x.ts::other']);
     const res = applyHygieneRatchet([cur], base);
     return res.regressions > 0 && base.clones[0] === 'n=2|src/a.ts::<anonymous>|src/a.ts::<anonymous>'
@@ -193,46 +186,42 @@ function ensureHookFixtures(): { readonly ws: string; readonly taskCtx: TaskHook
   return { ws, taskCtx: hookTaskCtx };
 }
 
-export const liveRatchetHookPolicy = memoTuple((
-  hookAction: string,
-  taskActive: boolean,
-  specUnlock: boolean,
-  taskUnlock: boolean,
-  hasDecision: boolean,
-): string => {
-  const { ws, taskCtx } = ensureHookFixtures();
-  const payloadObj =
-    hookAction === 'bash_ratchet_update'
-      ? { tool_name: 'Bash', tool_input: { command: 'canon check --ratchet-update' } }
-      : {
-          tool_name: 'Write',
-          tool_input: {
-            file_path:
-              hookAction === 'edit_ratchet_file'
-                ? join(ws, '.canon', 'hygiene-ratchet.json')
-                : hookAction === 'edit_dot_slash_ratchet'
-                  ? './.canon/hygiene-ratchet.json'
-                  : hookAction === 'edit_symlink_ratchet'
-                    ? join(ws, 'ratchet-link.json')
-                    : join(ws, 'src', 'allowed.ts'),
-            content: '{}',
-          },
-        };
-  const res = evaluatePreToolHook(JSON.stringify(payloadObj), {
-    workspaceRoot: ws,
-    canonicalizePath: canonicalDiskPath,
-    specUnlocked: specUnlock,
-    taskUnlocked: taskUnlock,
-    decisionUnlock: hasDecision ? 'ADR-001' : undefined,
-    taskContext: taskActive ? taskCtx : undefined,
-  });
-  if (res.allow) return 'allow_tool';
-  if (res.code === 'SPEC_LOCKED' || res.code === 'TASK_LOCKED' || res.code === 'TASK_SCOPE_VIOLATION') {
-    return 'block_spec_locked';
-  }
-  if (res.code === 'NO_VERIFY_BLOCKED') return 'block_no_verify';
-  return 'block_invalid_input';
-});
+export const liveRatchetHookPolicy = memoTuple(
+  (hookAction: string, taskActive: boolean, specUnlock: boolean, taskUnlock: boolean, hasDecision: boolean): string => {
+    const { ws, taskCtx } = ensureHookFixtures();
+    const payloadObj =
+      hookAction === 'bash_ratchet_update'
+        ? { tool_name: 'Bash', tool_input: { command: 'canon check --ratchet-update' } }
+        : {
+            tool_name: 'Write',
+            tool_input: {
+              file_path:
+                hookAction === 'edit_ratchet_file'
+                  ? join(ws, '.canon', 'hygiene-ratchet.json')
+                  : hookAction === 'edit_dot_slash_ratchet'
+                    ? './.canon/hygiene-ratchet.json'
+                    : hookAction === 'edit_symlink_ratchet'
+                      ? join(ws, 'ratchet-link.json')
+                      : join(ws, 'src', 'allowed.ts'),
+              content: '{}',
+            },
+          };
+    const res = evaluatePreToolHook(JSON.stringify(payloadObj), {
+      workspaceRoot: ws,
+      canonicalizePath: canonicalDiskPath,
+      specUnlocked: specUnlock,
+      taskUnlocked: taskUnlock,
+      decisionUnlock: hasDecision ? 'ADR-001' : undefined,
+      taskContext: taskActive ? taskCtx : undefined,
+    });
+    if (res.allow) return 'allow_tool';
+    if (res.code === 'SPEC_LOCKED' || res.code === 'TASK_LOCKED' || res.code === 'TASK_SCOPE_VIOLATION') {
+      return 'block_spec_locked';
+    }
+    if (res.code === 'NO_VERIFY_BLOCKED') return 'block_no_verify';
+    return 'block_invalid_input';
+  },
+);
 
 export {
   liveClauseMatchesTarget,
@@ -243,11 +232,7 @@ export {
 } from './v087-core-builtins-binds.ts';
 
 /** Live parity probe for `[hook] spec_lock_mode` wire responses across Antigravity & Claude Code. */
-export const liveHookPresentation = memoTuple((
-  decisionCode: string,
-  specLockMode: string,
-  hostFormat: string,
-): string => {
+export const liveHookPresentation = memoTuple((decisionCode: string, specLockMode: string, hostFormat: string): string => {
   const hookRes: PreToolHookResult =
     decisionCode === 'wire_allow'
       ? { allow: true }
@@ -265,11 +250,8 @@ export const liveHookPresentation = memoTuple((
                     : 'INVALID_HOOK_INPUT',
           reason: 'Locked by policy.',
         };
-  return resolveHookWireResponse(
-    hookRes,
-    specLockMode === 'ask' ? 'ask' : 'deny',
-    hostFormat === 'antigravity' ? 'antigravity' : 'claude',
-  ).verdict;
+  return resolveHookWireResponse(hookRes, specLockMode === 'ask' ? 'ask' : 'deny', hostFormat === 'antigravity' ? 'antigravity' : 'claude')
+    .verdict;
 });
 
 /** Live parity probe for `[hook]` TOML configuration parsing and validation. */

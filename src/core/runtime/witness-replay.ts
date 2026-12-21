@@ -73,9 +73,7 @@ export function parseCanonicalTraceJson(jsonText: string, filePath: string): Can
   try {
     parsed = JSON.parse(jsonText);
   } catch (err) {
-    throw new WitnessParseError(
-      `Invalid witness JSON in "${filePath}": ${err instanceof Error ? err.message : String(err)}`,
-    );
+    throw new WitnessParseError(`Invalid witness JSON in "${filePath}": ${err instanceof Error ? err.message : String(err)}`);
   }
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new WitnessParseError(`Witness "${filePath}" must be a JSON object.`);
@@ -144,9 +142,14 @@ function relinkDiamondImported(root: Record<string, unknown>): Record<string, un
     const out: Record<string, unknown> = {};
     for (const [name, v] of Object.entries(m)) {
       const t = canonical.get(name);
-      if (t === undefined) { out[name] = v; continue; }
+      if (t === undefined) {
+        out[name] = v;
+        continue;
+      }
       if (!visiting.has(name) && t['imported'] !== null && typeof t['imported'] === 'object' && !Array.isArray(t['imported'])) {
-        visiting.add(name); t['imported'] = rewrite(t['imported'] as Record<string, unknown>, visiting); visiting.delete(name);
+        visiting.add(name);
+        t['imported'] = rewrite(t['imported'] as Record<string, unknown>, visiting);
+        visiting.delete(name);
       }
       out[name] = t;
     }
@@ -194,19 +197,15 @@ function reviveImportedStates(
   return isTopLevel ? relinkDiamondImported(out) : out;
 }
 
-function buildInitialTraceState(trace: CanonicalTrace, oracle: OracleModuleLike): {
-  readonly state: OracleStateLike;
-  readonly hasCustomLocalOrAtomState: boolean;
-  readonly hasCustomImported: boolean;
-} {
+function buildInitialTraceState(
+  trace: CanonicalTrace,
+  oracle: OracleModuleLike,
+): { readonly state: OracleStateLike; readonly hasCustomLocalOrAtomState: boolean; readonly hasCustomImported: boolean } {
   let state = oracle.createInitialState(trace.bounds);
   let hasCustomLocalOrAtomState = false;
   let hasCustomImported = false;
   if (trace.imported !== undefined) {
-    state = {
-      ...state,
-      imported: reviveImportedStates(state.imported, trace.imported),
-    };
+    state = { ...state, imported: reviveImportedStates(state.imported, trace.imported) };
     hasCustomImported = true;
   }
 
@@ -218,7 +217,14 @@ function buildInitialTraceState(trace: CanonicalTrace, oracle: OracleModuleLike)
     const init = trace.initialState;
     hasCustomLocalOrAtomState = true;
     const nextEntities = init.entities !== undefined ? reviveEntityPoolMap(state.entities, init.entities) : state.entities;
-    state = { ...state, entities: nextEntities, ...(init.state !== undefined ? { state: { ...state.state, ...(deserializeCanonJsonValue(init.state) as Record<string, unknown>) } } : {}), nextEntityIds: computeBumpedNextEntityIds(state.nextEntityIds, nextEntities, init.nextEntityIds) };
+    state = {
+      ...state,
+      entities: nextEntities,
+      ...(init.state !== undefined
+        ? { state: { ...state.state, ...(deserializeCanonJsonValue(init.state) as Record<string, unknown>) } }
+        : {}),
+      nextEntityIds: computeBumpedNextEntityIds(state.nextEntityIds, nextEntities, init.nextEntityIds),
+    };
   }
   return { state, hasCustomLocalOrAtomState, hasCustomImported };
 }
@@ -242,8 +248,7 @@ export async function replayCanonicalTrace(params: {
 }): Promise<WitnessReplayResult> {
   const { trace, filePath, area, oracle, adapter } = params;
   const diags: Diagnostic[] = [];
-  const pushE506 = (msg: string) =>
-    diags.push(makeDiagnostic('E506', area.file, area.header.span, msg, { area: area.areaName }));
+  const pushE506 = (msg: string) => diags.push(makeDiagnostic('E506', area.file, area.header.span, msg, { area: area.areaName }));
   const pushCode = (code: 'E506' | 'E509' | 'E510', msg: string, hint?: string) =>
     diags.push(makeDiagnostic(code, area.file, area.header.span, msg, { area: area.areaName, ...(hint !== undefined ? { hint } : {}) }));
 
@@ -258,10 +263,7 @@ export async function replayCanonicalTrace(params: {
       const needsHydrate = hasCustomLocalOrAtomState || countLiveEntities(s0) > 0;
       if (needsHydrate) {
         if (typeof adapter.hydrate !== 'function') {
-          pushCode(
-            'E510',
-            `Adapter "${adapter.name}" cannot replay custom/non-empty witness "${filePath}" without hydrate().`,
-          );
+          pushCode('E510', `Adapter "${adapter.name}" cannot replay custom/non-empty witness "${filePath}" without hydrate().`);
           return { diagnostics: diags, stepsReplayed: 0 };
         }
         driver = await adapter.hydrate(s0, handles.createInitHandles(s0));
@@ -278,11 +280,8 @@ export async function replayCanonicalTrace(params: {
 
     let curState = s0;
     let curMem = oracle.initLawMemory(s0);
-    let observedFailureLaw: string | null = oracle.checkInitialLaws(
-      curState,
-      curMem,
-      adapter !== undefined ? { adapter: adapter.name } : undefined,
-    )?.law ?? null;
+    let observedFailureLaw: string | null =
+      oracle.checkInitialLaws(curState, curMem, adapter !== undefined ? { adapter: adapter.name } : undefined)?.law ?? null;
 
     if (observedFailureLaw !== null && trace.expectLawFailure === undefined) {
       pushE506(`Witness "${filePath}" violated initial law "${observedFailureLaw}".`);
@@ -291,11 +290,9 @@ export async function replayCanonicalTrace(params: {
 
     for (let i = 0; i < trace.steps.length; i++) {
       const step = trace.steps[i]!;
-      const revArgs = (deserializeCanonJsonValue(step.args ?? {}) as Readonly<Record<string, unknown>>);
+      const revArgs = deserializeCanonJsonValue(step.args ?? {}) as Readonly<Record<string, unknown>>;
       const revWitnesses =
-        step.witnesses !== undefined
-          ? (deserializeCanonJsonValue(step.witnesses) as Readonly<Record<string, unknown>>)
-          : undefined;
+        step.witnesses !== undefined ? (deserializeCanonJsonValue(step.witnesses) as Readonly<Record<string, unknown>>) : undefined;
 
       if (step.kind === 'query' || step.query !== undefined) {
         const qName = step.query ?? step.action ?? '';
@@ -311,7 +308,10 @@ export async function replayCanonicalTrace(params: {
         }
         if (adapter !== undefined) {
           if (typeof adapter.query !== 'function') {
-            pushCode('E510', `Adapter "${adapter.name}" cannot replay query "${qName}" in witness "${filePath}" step ${i} without query().`);
+            pushCode(
+              'E510',
+              `Adapter "${adapter.name}" cannot replay query "${qName}" in witness "${filePath}" step ${i} without query().`,
+            );
             return { diagnostics: diags, stepsReplayed };
           }
           const actualQOut = await adapter.query(driver, qCall, handles.asQueryHandles());
@@ -331,18 +331,19 @@ export async function replayCanonicalTrace(params: {
         return { diagnostics: diags, stepsReplayed };
       }
 
-      const stepRes = adapter !== undefined
-        ? await executeVerifiedAdapterStep({
-            oracle,
-            adapter,
-            driver,
-            state: curState,
-            handles,
-            call,
-            ...(revWitnesses !== undefined ? { presetWitnesses: revWitnesses } : {}),
-            traceHint: `Witness "${filePath}" step ${i}`,
-          })
-        : oracle.stepAction(curState, call, revWitnesses);
+      const stepRes =
+        adapter !== undefined
+          ? await executeVerifiedAdapterStep({
+              oracle,
+              adapter,
+              driver,
+              state: curState,
+              handles,
+              call,
+              ...(revWitnesses !== undefined ? { presetWitnesses: revWitnesses } : {}),
+              traceHint: `Witness "${filePath}" step ${i}`,
+            })
+          : oracle.stepAction(curState, call, revWitnesses);
 
       if (step.expectedOutcome !== undefined) {
         const expected = deserializeCanonJsonValue(step.expectedOutcome);
@@ -373,9 +374,7 @@ export async function replayCanonicalTrace(params: {
     }
 
     if (trace.expectLawFailure !== undefined && observedFailureLaw !== trace.expectLawFailure) {
-      pushE506(
-        `Witness "${filePath}" expected law failure "${trace.expectLawFailure}", but observed ${observedFailureLaw ?? 'none'}.`,
-      );
+      pushE506(`Witness "${filePath}" expected law failure "${trace.expectLawFailure}", but observed ${observedFailureLaw ?? 'none'}.`);
     }
   } catch (err) {
     if (err instanceof AdapterDiagnosticError) {

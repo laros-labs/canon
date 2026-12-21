@@ -19,7 +19,7 @@ function addIntNeighbors(v: bigint, ints: Set<bigint>): void {
 
 /** Collects integer and string literals from an AST `Expr` for dead-action candidate hints. */
 export function collectExprLiterals(expr: Expr, ints: Set<bigint>, strings: Set<string>): void {
-  visitExpr(expr, (node) => {
+  visitExpr(expr, node => {
     if (node.kind === 'int') addIntNeighbors(BigInt(node.value), ints);
     else if (node.kind === 'string') strings.add(node.value);
     else if (node.kind === 'unary' && node.op === '-' && node.operand.kind === 'int') {
@@ -31,7 +31,7 @@ export function collectExprLiterals(expr: Expr, ints: Set<bigint>, strings: Set<
 
 /** Collects integer and string literals from a Core IR `IrExpr` for dead-action candidate hints. */
 export function collectIrExprLiterals(expr: IrExpr, ints: Set<bigint>, strings: Set<string>): void {
-  visitIrExpr(expr, (node) => {
+  visitIrExpr(expr, node => {
     if (node.kind === 'int') addIntNeighbors(node.value, ints);
     else if (node.kind === 'string') strings.add(node.value);
     else if (node.kind === 'unary' && node.op === '-' && node.operand.kind === 'int') {
@@ -60,7 +60,11 @@ export function validateImportedRuntimeStates(
     const depIr = getOrLowerArea(depArea, program);
     const assumeRes = evaluateRuntimeAssumes(depState, depIr, depArea, program);
     if (!assumeRes.ok) {
-      return { ok: false, code: 'E401', message: `Imported read area "${depArea.areaName}" violates assume "${assumeRes.assumeName}": ${assumeRes.message}` };
+      return {
+        ok: false,
+        code: 'E401',
+        message: `Imported read area "${depArea.areaName}" violates assume "${assumeRes.assumeName}": ${assumeRes.message}`,
+      };
     }
     const depHooks = makeStateReaderHooks(depState, depArea);
     for (const inv of depIr.invariants) {
@@ -133,7 +137,7 @@ export function buildSeededImportedStates(
       continue;
     }
     const depIr = getOrLowerArea(depArea, program);
-    const irByName = new Map(depIr.actions.map((a) => [a.name, a] as const));
+    const irByName = new Map(depIr.actions.map(a => [a.name, a] as const));
     const visited = new Set<string>([fingerprintFn(initRes.state)]);
     const queue: { readonly state: RuntimeState; readonly depth: number }[] = [{ state: initRes.state, depth: 0 }];
     let best = initRes.state;
@@ -148,7 +152,10 @@ export function buildSeededImportedStates(
           const res = runRuntimeAction(act, args, cur, depArea, program);
           if (res.status !== 'ok') continue;
           const sc = scoreEntityPopulation(res.nextState);
-          if (sc > bestScore) { bestScore = sc; best = res.nextState; }
+          if (sc > bestScore) {
+            bestScore = sc;
+            best = res.nextState;
+          }
           const fp = fingerprintFn(res.nextState);
           if (!visited.has(fp) && visited.size < 16) {
             visited.add(fp);

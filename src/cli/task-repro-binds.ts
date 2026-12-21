@@ -34,11 +34,12 @@ export function isBindsReproCandidate(
   const headArea = headProgram.areas.get(entry.area);
   if (headArea === undefined) return false;
   const headIr = getOrLowerArea(headArea, headProgram);
-  const headIrEx = headIr.examples.find((e) => e.name === entry.exampleName);
+  const headIrEx = headIr.examples.find(e => e.name === entry.exampleName);
   if (headIrEx === undefined) return entry.target.kind === 'binds';
-  const usesFn = targetFilter !== undefined
-    ? exampleUsesExternalBindsFnForTarget(headIrEx, headIr, headProgram, targetFilter)
-    : exampleUsesExternalBindsFn(headIrEx, headIr, headProgram);
+  const usesFn =
+    targetFilter !== undefined
+      ? exampleUsesExternalBindsFnForTarget(headIrEx, headIr, headProgram, targetFilter)
+      : exampleUsesExternalBindsFn(headIrEx, headIr, headProgram);
   return usesFn || usesSchemaFn(headIrEx, headArea, headProgram, undefined, targetFilter);
 }
 
@@ -58,25 +59,15 @@ export async function verifyBindsReproEntries(params: {
   readonly draft?: boolean;
   readonly resolvedW411ByArea?: Map<string, Set<string>>;
 }): Promise<readonly Diagnostic[]> {
-  const {
-    contract,
-    headProgram,
-    baseSpecFiles,
-    config,
-    workspaceRoot,
-    repoRoot,
-    baseSha,
-    taskFile,
-    draft,
-    resolvedW411ByArea,
-  } = params;
-  const hasBindsOrSpec = contract.repro.some((r) => r.target.kind === 'binds' || r.target.kind === 'spec');
+  const { contract, headProgram, baseSpecFiles, config, workspaceRoot, repoRoot, baseSha, taskFile, draft, resolvedW411ByArea } = params;
+  const hasBindsOrSpec = contract.repro.some(r => r.target.kind === 'binds' || r.target.kind === 'spec');
   if (!hasBindsOrSpec) return [];
-  const { exampleUsesBoundSchema, loadBoundExternalFns, resolveTsTargetConfig, validateExampleBoundSchemas } = await import('../targets/ts/index.ts');
+  const { exampleUsesBoundSchema, loadBoundExternalFns, resolveTsTargetConfig, validateExampleBoundSchemas } =
+    await import('../targets/ts/index.ts');
   void resolveTsTargetConfig(config);
   const wsTargets = resolveWorkspaceTargets(config);
-  const wsHasPy = wsTargets.some((t) => isPythonTargetId(t));
-  const wsHasTs = wsTargets.some((t) => !isPythonTargetId(t));
+  const wsHasPy = wsTargets.some(t => isPythonTargetId(t));
+  const wsHasTs = wsTargets.some(t => !isPythonTargetId(t));
   const diags: Diagnostic[] = [];
   const pyEntries: ReproEntry[] = [];
   const tsEntries: ReproEntry[] = [];
@@ -85,7 +76,15 @@ export async function verifyBindsReproEntries(params: {
     const forPy = wsHasPy && isBindsReproCandidate(r, headProgram, exampleUsesBoundSchema, 'python');
     const forTs = wsHasTs && isBindsReproCandidate(r, headProgram, exampleUsesBoundSchema, 'typescript');
     if (r.target.kind === 'binds' && !forPy && !forTs) {
-      diags.push(makeDiagnostic('E703', taskFile, r.target.span, `Repro example ${r.area}::"${r.exampleName}" specifies "on binds" but neither calls external "binds fn" nor references a "binds schema" type; use "on spec" or "on adapter(...)" instead.`, { area: r.area }));
+      diags.push(
+        makeDiagnostic(
+          'E703',
+          taskFile,
+          r.target.span,
+          `Repro example ${r.area}::"${r.exampleName}" specifies "on binds" but neither calls external "binds fn" nor references a "binds schema" type; use "on spec" or "on adapter(...)" instead.`,
+          { area: r.area },
+        ),
+      );
     } else {
       if (forPy) pyEntries.push(r);
       if (forTs) tsEntries.push(r);
@@ -99,9 +98,7 @@ export async function verifyBindsReproEntries(params: {
 
   for (const entry of tsEntries) {
     const headArea = headProgram.areas.get(entry.area);
-    const exAst = headArea?.spec.decls.find(
-      (d): d is ExampleDecl => d.kind === 'ExampleDecl' && d.name.value === entry.exampleName,
-    );
+    const exAst = headArea?.spec.decls.find((d): d is ExampleDecl => d.kind === 'ExampleDecl' && d.name.value === entry.exampleName);
     if (headArea === undefined || exAst === undefined) {
       if (entry.target.kind === 'binds') {
         diags.push(
@@ -114,7 +111,7 @@ export async function verifyBindsReproEntries(params: {
     }
 
     const headIr = getOrLowerArea(headArea, headProgram);
-    const headIrEx = headIr.examples.find((e) => e.name === entry.exampleName);
+    const headIrEx = headIr.examples.find(e => e.name === entry.exampleName);
     if (headIrEx === undefined) {
       diags.push(
         makeDiagnostic('E708', headArea.file, exAst.span, `Repro example "${entry.exampleName}" could not be lowered on HEAD.`, {
@@ -139,26 +136,18 @@ export async function verifyBindsReproEntries(params: {
       continue;
     }
 
-    let headCallExt: (Parameters<typeof verifySingleExample>[6] extends infer O ? O extends { callExternalFn?: infer F } ? F : never : never) | undefined = undefined;
+    let headCallExt:
+      | (Parameters<typeof verifySingleExample>[6] extends infer O ? (O extends { callExternalFn?: infer F } ? F : never) : never)
+      | undefined = undefined;
     if (usesExtFn) {
       const headLoadDiags: Diagnostic[] = [];
-      const headLoaded = await loadBoundExternalFns(
-        { area: headArea, program: headProgram, config, workspaceRoot },
-        headLoadDiags,
-      );
-      if (
-        exampleUsesExternalBindsFn(headIrEx, headIr, headProgram, headLoaded.failedFns) ||
-        headLoaded.callExternalFn === undefined
-      ) {
-        const msg = headLoadDiags.map((d) => d.message).join('; ') || 'missing bound export';
+      const headLoaded = await loadBoundExternalFns({ area: headArea, program: headProgram, config, workspaceRoot }, headLoadDiags);
+      if (exampleUsesExternalBindsFn(headIrEx, headIr, headProgram, headLoaded.failedFns) || headLoaded.callExternalFn === undefined) {
+        const msg = headLoadDiags.map(d => d.message).join('; ') || 'missing bound export';
         diags.push(
-          makeDiagnostic(
-            'E708',
-            headArea.file,
-            exAst.span,
-            `HEAD bound function failed to load for repro "${entry.exampleName}": ${msg}`,
-            { area: entry.area },
-          ),
+          makeDiagnostic('E708', headArea.file, exAst.span, `HEAD bound function failed to load for repro "${entry.exampleName}": ${msg}`, {
+            area: entry.area,
+          }),
         );
         continue;
       }
@@ -176,13 +165,13 @@ export async function verifyBindsReproEntries(params: {
         set.add(`Example "${entry.exampleName}" skipped`);
         resolvedW411ByArea.set(entry.area, set);
       }
-      if (!headRes.ok || headRes.skippedW411 || headExDiags.some((d) => d.severity === 'error')) {
+      if (!headRes.ok || headRes.skippedW411 || headExDiags.some(d => d.severity === 'error')) {
         diags.push(
           makeDiagnostic(
             'E708',
             headArea.file,
             exAst.span,
-            `Repro example ${entry.area}::"${entry.exampleName}" fails on HEAD: ${headExDiags.map((d) => d.message).join('; ')}`,
+            `Repro example ${entry.area}::"${entry.exampleName}" fails on HEAD: ${headExDiags.map(d => d.message).join('; ')}`,
             { area: entry.area },
           ),
         );
@@ -230,9 +219,7 @@ export async function verifyBindsReproEntries(params: {
       continue;
     }
 
-    const baseEval = evaluateTransplantedBaseRepro({
-      entry, headArea, headExampleAst: exAst, baseSpecFiles, baseSha, taskFile, draft,
-    });
+    const baseEval = evaluateTransplantedBaseRepro({ entry, headArea, headExampleAst: exAst, baseSpecFiles, baseSha, taskFile, draft });
     if (baseEval.kind === 'baseline_error') {
       diags.push(baseEval.diagnostic);
       continue;
@@ -252,20 +239,18 @@ export async function verifyBindsReproEntries(params: {
           baseLoadDiags,
         );
         if (exampleUsesExternalBindsFn(baseIrEx, baseIr, baseProg, baseLoaded.failedFns) || baseLoaded.callExternalFn === undefined) {
-          baselineErr = baseLoadDiags.map((d) => d.message).join('; ') || 'missing bound export on base';
+          baselineErr = baseLoadDiags.map(d => d.message).join('; ') || 'missing bound export on base';
         } else {
           baseCallExt = baseLoaded.callExternalFn;
-          const baseRes = verifySingleExample(
-            baseIrEx, baseIr, baseArea, baseProg, baseExDiags, undefined,
-            { callExternalFn: baseCallExt, draft },
-          );
-          basePassed = baseRes.ok && !baseRes.skippedW411 && !baseExDiags.some((d) => d.severity === 'error');
+          const baseRes = verifySingleExample(baseIrEx, baseIr, baseArea, baseProg, baseExDiags, undefined, {
+            callExternalFn: baseCallExt,
+            draft,
+          });
+          basePassed = baseRes.ok && !baseRes.skippedW411 && !baseExDiags.some(d => d.severity === 'error');
         }
       } else {
-        const baseRes = verifySingleExample(
-          baseIrEx, baseIr, baseArea, baseProg, baseExDiags, undefined, { draft },
-        );
-        basePassed = baseRes.ok && !baseRes.skippedW411 && !baseExDiags.some((d) => d.severity === 'error');
+        const baseRes = verifySingleExample(baseIrEx, baseIr, baseArea, baseProg, baseExDiags, undefined, { draft });
+        basePassed = baseRes.ok && !baseRes.skippedW411 && !baseExDiags.some(d => d.severity === 'error');
       }
       if (
         baselineErr === undefined &&

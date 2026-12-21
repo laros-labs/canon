@@ -39,20 +39,14 @@ export function resolvePythonTargetConfig(config: CanonConfig): PythonTargetConf
 
   const rawRunner = merged.test_runner ?? 'pytest';
   if (rawRunner !== 'pytest' && rawRunner !== 'unittest') {
-    throw new CanonConfigError(
-      `Invalid "targets.python.test_runner": expected "pytest" or "unittest", got "${String(rawRunner)}".`,
-    );
+    throw new CanonConfigError(`Invalid "targets.python.test_runner": expected "pytest" or "unittest", got "${String(rawRunner)}".`);
   }
 
-  return {
-    ...(pythonBin !== undefined ? { python: pythonBin } : {}),
-    test_runner: rawRunner,
-  };
+  return { ...(pythonBin !== undefined ? { python: pythonBin } : {}), test_runner: rawRunner };
 }
 
 export type PythonExecResult<T> =
-  | { readonly ok: true; readonly data: T }
-  | { readonly ok: false; readonly error: string; readonly stderr: string };
+  { readonly ok: true; readonly data: T } | { readonly ok: false; readonly error: string; readonly stderr: string };
 
 /** Returns `true` when `targetId` names or aliases the built-in Python target. */
 export function isPythonTargetId(targetId: string): boolean {
@@ -117,22 +111,14 @@ export function runPythonJson<TReq, TRes>(
     }
 
     if (proc.error) {
-      return {
-        ok: false,
-        error: `Failed to execute Python (${pyBin}): ${proc.error.message}`,
-        stderr: (proc.stderr ?? '').trim(),
-      };
+      return { ok: false, error: `Failed to execute Python (${pyBin}): ${proc.error.message}`, stderr: (proc.stderr ?? '').trim() };
     }
 
     const stderr = (proc.stderr ?? '').trim();
     const stdout = (proc.stdout ?? '').trim();
     if (proc.status !== 0) {
       const detail = stderr.length > 0 ? stderr : stdout;
-      return {
-        ok: false,
-        error: `Python exited with status ${proc.status ?? 'unknown'}${detail.length > 0 ? `: ${detail}` : ''}`,
-        stderr,
-      };
+      return { ok: false, error: `Python exited with status ${proc.status ?? 'unknown'}${detail.length > 0 ? `: ${detail}` : ''}`, stderr };
     }
 
     try {

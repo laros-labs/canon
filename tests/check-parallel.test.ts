@@ -3,25 +3,14 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, test } from 'bun:test';
-import {
-  buildActionArgTuples,
-  checkDeadActions,
-  checkProgram,
-  parse,
-  resolveProgram,
-  type RuntimeState,
-} from '../src/core/index.ts';
+import { buildActionArgTuples, checkDeadActions, checkProgram, parse, resolveProgram, type RuntimeState } from '../src/core/index.ts';
 import { buildSeededImportedStates } from '../src/core/runtime/imported-seed.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const BIN = join(ROOT, 'src/cli/bin.ts');
 
 function runCli(args: string[], opts: { cwd: string }): SpawnSyncReturns<string> {
-  return spawnSync('bun', [BIN, ...args], {
-    cwd: opts.cwd,
-    encoding: 'utf8',
-    timeout: 15000,
-  });
+  return spawnSync('bun', [BIN, ...args], { cwd: opts.cwd, encoding: 'utf8', timeout: 15000 });
 }
 
 function writeTempWorkspace(files: Record<string, string>): string {
@@ -174,8 +163,8 @@ example "Failing expectation" because "Example expects mismatch to produce E401.
       expect(par.status).toBe(1);
       expect(par.stdout).toBe(seq.stdout);
       const parsed = JSON.parse(par.stdout) as Array<{ code: string; area?: string }>;
-      expect(parsed.some((d) => d.code === 'E405' && d.area === 'audit')).toBe(true);
-      expect(parsed.some((d) => d.code === 'E401' && d.area === 'audit')).toBe(true);
+      expect(parsed.some(d => d.code === 'E405' && d.area === 'audit')).toBe(true);
+      expect(parsed.some(d => d.code === 'E401' && d.area === 'audit')).toBe(true);
     } finally {
       rmSync(failingDir, { recursive: true, force: true });
     }
@@ -210,7 +199,7 @@ example "Runs proven action" because "Verifies proven_step is exercised cleanly.
     const parsedDead = parse(deadSpec, 'dead_probe.canon');
     expect(parsedDead.ast).not.toBeNull();
     const resDead = checkProgram([{ file: 'dead_probe.canon', ast: parsedDead.ast! }]);
-    expect(resDead.diagnostics.some((d) => d.code === 'E405' && d.message.includes('never_enabled'))).toBe(true);
+    expect(resDead.diagnostics.some(d => d.code === 'E405' && d.message.includes('never_enabled'))).toBe(true);
 
     const w412Spec = `canon 0.8
 
@@ -232,7 +221,7 @@ action magic_token(n: Int) -> Int because "Impossible parity on infinite Int tri
     const resolvedW412 = resolveProgram([{ file: 'w412_probe.canon', ast: parsedW412.ast! }]);
     const w412Diags = [...resolvedW412.diagnostics];
     checkDeadActions(resolvedW412.program.areaOrder[0]!, resolvedW412.program, w412Diags);
-    expect(w412Diags.some((d) => d.code === 'W412' && d.message.includes('magic_token'))).toBe(true);
+    expect(w412Diags.some(d => d.code === 'W412' && d.message.includes('magic_token'))).toBe(true);
 
     const depSpec = `canon 0.8
 area up
@@ -263,7 +252,7 @@ state {
       { file: 'down1.canon', ast: parse(down1Spec, 'down1.canon').ast! },
       { file: 'down2.canon', ast: parse(down2Spec, 'down2.canon').ast! },
     ]);
-    const fp = (s: RuntimeState): string => `${s.state.size}:${[...s.entities.values()].map((p) => p.live.size).join(',')}`;
+    const fp = (s: RuntimeState): string => `${s.state.size}:${[...s.entities.values()].map(p => p.live.size).join(',')}`;
     const s1 = buildSeededImportedStates(program.areaOrder[1]!, program, fp, buildActionArgTuples);
     const s2 = buildSeededImportedStates(program.areaOrder[2]!, program, fp, buildActionArgTuples);
     expect(s1?.get('up')).toBeDefined();
@@ -339,7 +328,7 @@ example "leaf tick" because "Tick increases k to 1."
       expect(cold.status).toBe(0);
       expect(cold.stderr).toContain('cache=(area:0/2,target:0/2)');
       const coldDiags = JSON.parse(cold.stdout) as Array<{ code: string }>;
-      expect(coldDiags.some((d) => d.code === 'W515')).toBe(true);
+      expect(coldDiags.some(d => d.code === 'W515')).toBe(true);
 
       // Update ratchet baseline, then verify warm cached run preserves W515 clone member keys for --ratchet!
       const ratchetInit = runCli(['check', '--ratchet-update'], { cwd: wsDir });
@@ -349,7 +338,7 @@ example "leaf tick" because "Tick increases k to 1."
       expect(warm.status).toBe(0);
       expect(warm.stderr).toContain('cache=(area:2/2,target:2/2)');
       const warmDiags = JSON.parse(warm.stdout) as Array<{ code: string; severity: string }>;
-      expect(warmDiags.some((d) => d.code === 'W515' && d.severity === 'warning')).toBe(true);
+      expect(warmDiags.some(d => d.code === 'W515' && d.severity === 'warning')).toBe(true);
 
       // Editing a pure example in specs/leaf.canon invalidates ONLY leaf (up + both TS target steps stay cached).
       writeFileSync(

@@ -1,16 +1,7 @@
 import type { IdentNode } from '../ast.ts';
 import type { Diagnostic } from '../diagnostics.ts';
-import {
-  addDiag,
-  fileForSpan,
-  type AreaEnv,
-  type CallableEntry,
-  type TypeDeclEntry,
-} from '../env.ts';
-import {
-  BUILTIN_FUNCTION_NAMES,
-  BUILTIN_TYPE_NAMES,
-} from '../types.ts';
+import { addDiag, fileForSpan, type AreaEnv, type CallableEntry, type TypeDeclEntry } from '../env.ts';
+import { BUILTIN_FUNCTION_NAMES, BUILTIN_TYPE_NAMES } from '../types.ts';
 
 /** Extracts unique type parameter names and reports shadowing or duplicates. */
 export function extractTypeParams(
@@ -24,10 +15,14 @@ export function extractTypeParams(
   const out: string[] = [];
   for (const tp of rawParams) {
     if (BUILTIN_TYPE_NAMES.has(tp.name)) {
-      addDiag(diags, 'E203', fileForSpan(area, tp.span), tp.span, `Type parameter "${tp.name}" on ${ownerLabel} shadows built-in type.`, { area: area.areaName });
+      addDiag(diags, 'E203', fileForSpan(area, tp.span), tp.span, `Type parameter "${tp.name}" on ${ownerLabel} shadows built-in type.`, {
+        area: area.areaName,
+      });
     }
     if (seen.has(tp.name)) {
-      addDiag(diags, 'E202', fileForSpan(area, tp.span), tp.span, `Duplicate type parameter "${tp.name}" on ${ownerLabel}.`, { area: area.areaName });
+      addDiag(diags, 'E202', fileForSpan(area, tp.span), tp.span, `Duplicate type parameter "${tp.name}" on ${ownerLabel}.`, {
+        area: area.areaName,
+      });
       continue;
     }
     seen.add(tp.name);
@@ -78,14 +73,9 @@ export function createSkeletonRegistrars(area: AreaEnv, diags: Diagnostic[]) {
       );
     }
     if (table.has(name)) {
-      addDiag(
-        diags,
-        'E202',
-        fileForSpan(area, entry.span),
-        entry.span,
-        `Duplicate ${dupLabel} "${name}" in area "${area.areaName}".`,
-        { area: area.areaName },
-      );
+      addDiag(diags, 'E202', fileForSpan(area, entry.span), entry.span, `Duplicate ${dupLabel} "${name}" in area "${area.areaName}".`, {
+        area: area.areaName,
+      });
       return false;
     }
     table.set(name, entry);

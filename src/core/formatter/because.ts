@@ -1,21 +1,13 @@
 import type { SkipClause, StringNode } from '../ast.ts';
 import type { Position } from '../diagnostics.ts';
 import type { Comment } from '../lexer.ts';
-import {
-  CommentCursor,
-  appendComments,
-  escapeString,
-  suffixTrailing,
-} from './comments.ts';
+import { CommentCursor, appendComments, escapeString, suffixTrailing } from './comments.ts';
 import { formatExpr } from './expr.ts';
 
-export function formatBecauseText(
-  because: StringNode,
-  decisions?: readonly StringNode[],
-): string {
+export function formatBecauseText(because: StringNode, decisions?: readonly StringNode[]): string {
   const base = `because ${escapeString(because.value)}`;
   if (decisions === undefined || decisions.length === 0) return base;
-  return `${base} [${decisions.map((d) => escapeString(d.value)).join(', ')}]`;
+  return `${base} [${decisions.map(d => escapeString(d.value)).join(', ')}]`;
 }
 
 export function formatBecauseHeader(
@@ -50,19 +42,10 @@ export function formatBecauseHeader(
   appendComments(out, between, '  ');
   const endLine =
     decisions !== undefined && decisions.length > 0
-      ? Math.max(
-          because.span.end.line,
-          decisionsEnd?.line ?? 0,
-          ...decisions.map((d) => d.span.end.line),
-        )
+      ? Math.max(because.span.end.line, decisionsEnd?.line ?? 0, ...decisions.map(d => d.span.end.line))
       : Math.max(because.span.end.line, decisionsEnd?.line ?? 0);
   trailing.push(...cc.takeSameLineTrailing(endLine));
-  out.push(
-    suffixTrailing(
-      `  ${formatBecauseText(because, decisions)}`,
-      trailing,
-    ),
-  );
+  out.push(suffixTrailing(`  ${formatBecauseText(because, decisions)}`, trailing));
   return out;
 }
 

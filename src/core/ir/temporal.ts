@@ -26,23 +26,44 @@ export function areaContainsHole(areaEnv: AreaEnv, program: ProgramEnv): boolean
   const irArea = getOrLowerArea(areaEnv, program);
   let found = false;
   const checkE = (e: IrExpr): void => {
-    if (!found) visitIrExpr(e, (n) => { if (n.kind === 'hole') { found = true; return false; } });
+    if (!found)
+      visitIrExpr(e, n => {
+        if (n.kind === 'hole') {
+          found = true;
+          return false;
+        }
+      });
   };
   const checkO = (o: Parameters<typeof visitIrOutcome>[0]): void => {
-    if (o.kind === 'hole') { found = true; return; }
-    if (!found) visitIrOutcome(o, (n) => { if (n.kind === 'hole') { found = true; return false; } });
+    if (o.kind === 'hole') {
+      found = true;
+      return;
+    }
+    if (!found)
+      visitIrOutcome(o, n => {
+        if (n.kind === 'hole') {
+          found = true;
+          return false;
+        }
+      });
   };
   for (const r of irArea.rules) {
     if (r.body.kind === 'expr') checkE(r.body.expr);
     else {
       for (const sk of r.body.skips) checkE(sk.condition);
-      for (const br of r.body.branches) { if (br.condition !== undefined) checkE(br.condition); checkO(br.outcome); }
+      for (const br of r.body.branches) {
+        if (br.condition !== undefined) checkE(br.condition);
+        checkO(br.outcome);
+      }
       if (r.body.otherwise !== undefined) checkO(r.body.otherwise);
     }
     if (found) return true;
   }
   for (const inv of irArea.invariants) checkE(inv.expr);
-  for (const l of irArea.laws) { if (l.where !== undefined) checkE(l.where); checkE(l.body); }
+  for (const l of irArea.laws) {
+    if (l.where !== undefined) checkE(l.where);
+    checkE(l.body);
+  }
   return found;
 }
 
@@ -50,8 +71,11 @@ export function areaContainsHole(areaEnv: AreaEnv, program: ProgramEnv): boolean
 export function irExprUsesTemporalOrStateRefs(expr: IrExpr | undefined): boolean {
   if (expr === undefined) return false;
   let found = false;
-  visitIrExpr(expr, (node) => {
-    if (node.kind === 'unchanged_all') { found = true; return false; }
+  visitIrExpr(expr, node => {
+    if (node.kind === 'unchanged_all') {
+      found = true;
+      return false;
+    }
     if (node.kind === 'builtin' && (node.name === 'next' || node.name === 'at' || node.name === 'unchanged')) {
       found = true;
       return false;
@@ -69,19 +93,10 @@ export function irExprUsesTemporalOrStateRefs(expr: IrExpr | undefined): boolean
 }
 
 /** Collects `once`/`historically` temporal sub-expressions and assigns slot indices. */
-export function collectTemporalNodes(
-  expr: IrExpr,
-  entries: TemporalEntry[],
-  argSlotMap: Map<IrExpr, number>,
-): void {
-  visitIrExpr(expr, (node) => {
+export function collectTemporalNodes(expr: IrExpr, entries: TemporalEntry[], argSlotMap: Map<IrExpr, number>): void {
+  visitIrExpr(expr, node => {
     if (node.kind !== 'builtin' && node.kind !== 'call') return;
-    const name =
-      node.kind === 'builtin'
-        ? node.name
-        : node.target.kind === 'builtin'
-          ? node.target.name
-          : '';
+    const name = node.kind === 'builtin' ? node.name : node.target.kind === 'builtin' ? node.target.name : '';
     if ((name === 'once' || name === 'historically') && node.args.length === 1) {
       const arg = node.args[0]!;
       collectTemporalNodes(arg, entries, argSlotMap);

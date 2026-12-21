@@ -11,11 +11,7 @@ export {
   type StateReaderHooks,
 } from './eval/values.ts';
 export { irPatMatchesValue, matchIrPattern, matchPattern } from './eval/patterns.ts';
-export {
-  defaultPlaceholderValue,
-  enumerateFiniteValues,
-  type EnumerateOptions,
-} from './eval/enumerate.ts';
+export { defaultPlaceholderValue, enumerateFiniteValues, type EnumerateOptions } from './eval/enumerate.ts';
 export {
   canonValueToSemType,
   canonValueToSemTypeHint,

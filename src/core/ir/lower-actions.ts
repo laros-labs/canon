@@ -1,38 +1,14 @@
-import type {
-  ActionDecl,
-  EffectStmt,
-  Expr,
-  LawDecl,
-  PreEffectStmt,
-  QueryDecl,
-} from '../ast.ts';
-import {
-  lookupCallable,
-  resolveNamedTypeRef,
-  resolveTypeExpr,
-  type AreaEnv,
-  type CallableEntry,
-  type ProgramEnv,
-} from '../env.ts';
+import type { ActionDecl, EffectStmt, Expr, LawDecl, PreEffectStmt, QueryDecl } from '../ast.ts';
+import { lookupCallable, resolveNamedTypeRef, resolveTypeExpr, type AreaEnv, type CallableEntry, type ProgramEnv } from '../env.ts';
 import { callableOutcomeType, containsNeverType, lub, unwrapType, type SemType } from '../types.ts';
 import { hasRefinement } from './canonical.ts';
 import { lowerCreateFields } from './lower-create.ts';
 export { lowerCreateFields } from './lower-create.ts';
 import { lowerExpr, subLowerContext, type LowerContext } from './lower-expr.ts';
-import type {
-  IrAction,
-  IrEffect,
-  IrExpr,
-  IrLaw,
-  IrPreEffect,
-  IrQuantItem,
-  IrQuery,
-  IrStepTarget,
-} from './types.ts';
+import type { IrAction, IrEffect, IrExpr, IrLaw, IrPreEffect, IrQuantItem, IrQuery, IrStepTarget } from './types.ts';
 
 type InlineCounter = { value: number };
 type TaggedEntry = Extract<CallableEntry, { kind: 'action' | 'query' }>;
-
 
 function lowerPreEffects(
   preEffects: readonly PreEffectStmt[],
@@ -60,15 +36,27 @@ function lowerPreEffects(
       const ls = pe.stmt;
       const outName = renamePrefix !== undefined ? `${renamePrefix}_${ls.name.name}` : ls.name.name;
       if (ls.value.kind === 'CreateExpr') {
-        const { entityArea, entityName, entityType, irFields } = lowerCreateFields(ls.value.entityRef, ls.value.fields, curCtx, ls.value.when);
+        const { entityArea, entityName, entityType, irFields } = lowerCreateFields(
+          ls.value.entityRef,
+          ls.value.fields,
+          curCtx,
+          ls.value.when,
+        );
         createdSet.add(entityName);
         const when = ls.value.when !== undefined ? lowerExpr(ls.value.when, curCtx, { kind: 'bool' }) : undefined;
         const resultType: SemType = when !== undefined ? { kind: 'option', elem: entityType } : entityType;
         stepVars.set(ls.name.name, resultType);
         if (stepVarNames !== undefined) stepVarNames.set(ls.name.name, outName);
         out.push({
-          kind: 'create', name: outName, entityArea, entityName, entityType, fields: irFields,
-          ...(when !== undefined ? { when } : {}), type: resultType, span: ls.span,
+          kind: 'create',
+          name: outName,
+          entityArea,
+          entityName,
+          entityType,
+          fields: irFields,
+          ...(when !== undefined ? { when } : {}),
+          type: resultType,
+          span: ls.span,
         });
       } else if (ls.value.kind === 'CreateEachExpr') {
         const iter = lowerExpr(ls.value.iter, curCtx);
@@ -78,14 +66,22 @@ function lowerPreEffects(
         const loopCtx = subLowerContext(curCtx, new Map([[ls.value.item.name, itemType]]));
         const { entityName, entityType, irFields } = lowerCreateFields(ls.value.entityRef, ls.value.fields, loopCtx);
         createdSet.add(entityName);
-        const resultType: SemType = collectionKind === 'set'
-          ? { kind: 'map', key: itemType, value: entityType }
-          : { kind: 'list', elem: entityType };
+        const resultType: SemType =
+          collectionKind === 'set' ? { kind: 'map', key: itemType, value: entityType } : { kind: 'list', elem: entityType };
         stepVars.set(ls.name.name, resultType);
         if (stepVarNames !== undefined) stepVarNames.set(ls.name.name, outName);
         out.push({
-          kind: 'create_each', name: outName, item: ls.value.item.name, itemType, iter,
-          collectionKind, entityName, entityType, fields: irFields, type: resultType, span: ls.span,
+          kind: 'create_each',
+          name: outName,
+          item: ls.value.item.name,
+          itemType,
+          iter,
+          collectionKind,
+          entityName,
+          entityType,
+          fields: irFields,
+          type: resultType,
+          span: ls.span,
         });
       } else if (ls.value.kind === 'ChooseExpr') {
         state.hasChoose = true;
@@ -101,14 +97,19 @@ function lowerPreEffects(
           itemType = iu.kind === 'set' || iu.kind === 'list' ? iu.elem : { kind: 'error' };
           domain = { kind: 'in', iter };
         }
-        const where = ls.value.where !== undefined
-          ? lowerExpr(ls.value.where, subLowerContext(curCtx, new Map([[ls.value.item.name, itemType]])), { kind: 'bool' })
-          : undefined;
+        const where =
+          ls.value.where !== undefined
+            ? lowerExpr(ls.value.where, subLowerContext(curCtx, new Map([[ls.value.item.name, itemType]])), { kind: 'bool' })
+            : undefined;
         const finalType = declaredType ?? itemType;
         stepVars.set(ls.name.name, finalType);
         if (stepVarNames !== undefined) stepVarNames.set(ls.name.name, outName);
         out.push({
-          kind: 'choose', name: outName, binderName: ls.value.item.name, itemType, domain,
+          kind: 'choose',
+          name: outName,
+          binderName: ls.value.item.name,
+          itemType,
+          domain,
           ...(where !== undefined ? { where } : {}),
           ...(declaredType !== undefined ? { declaredType } : {}),
           needsRefinement: declaredType !== undefined && hasRefinement(declaredType),
@@ -121,7 +122,10 @@ function lowerPreEffects(
         stepVars.set(ls.name.name, type);
         if (stepVarNames !== undefined) stepVarNames.set(ls.name.name, outName);
         out.push({
-          kind: 'let_expr', name: outName, value, type,
+          kind: 'let_expr',
+          name: outName,
+          value,
+          type,
           ...(declaredType !== undefined ? { declaredType } : {}),
           needsRefinement: declaredType !== undefined && hasRefinement(declaredType),
           span: ls.span,
@@ -150,8 +154,13 @@ function lowerPreEffects(
         const argVal = lowerExpr(argExprAST, curCtx, p.type);
         const uParam = `_chk_${chkId}_${p.name}`;
         out.push({
-          kind: 'let_expr', name: uParam, value: argVal, type: p.type, declaredType: p.type,
-          needsRefinement: hasRefinement(p.type), span: pe.span,
+          kind: 'let_expr',
+          name: uParam,
+          value: argVal,
+          type: p.type,
+          declaredType: p.type,
+          needsRefinement: hasRefinement(p.type),
+          span: pe.span,
         });
         innerVars.set(p.name, p.type);
         innerVarNames.set(p.name, uParam);
@@ -164,15 +173,16 @@ function lowerPreEffects(
         ...(curCtx.pureCache !== undefined ? { pureCache: curCtx.pureCache } : {}),
         ...(curCtx.monoState !== undefined ? { monoState: curCtx.monoState } : {}),
       };
-      lowerPreEffects(
-        lookup.decl.preEffects, callerErrorType, ownerCtx, innerVars, innerVarNames,
-        out, createdSet, state, `_chk_${chkId}`,
-      );
+      lowerPreEffects(lookup.decl.preEffects, callerErrorType, ownerCtx, innerVars, innerVarNames, out, createdSet, state, `_chk_${chkId}`);
     }
   }
 }
 
-export function lowerEffects(stmts: readonly EffectStmt[], ctx: LowerContext, effCounter: InlineCounter = { value: 0 }): readonly IrEffect[] {
+export function lowerEffects(
+  stmts: readonly EffectStmt[],
+  ctx: LowerContext,
+  effCounter: InlineCounter = { value: 0 },
+): readonly IrEffect[] {
   return stmts.map((stmt): IrEffect => {
     switch (stmt.kind) {
       case 'assign': {
@@ -187,7 +197,15 @@ export function lowerEffects(stmts: readonly EffectStmt[], ctx: LowerContext, ef
         const rootU = unwrapType(ctx.vars.get(rawVar) ?? { kind: 'error' });
         const entityName = rootU.kind === 'entity' ? rootU.name : '';
         const fieldType = rootU.kind === 'entity' ? (rootU.fields.get(fn)?.type ?? { kind: 'error' as const }) : { kind: 'error' as const };
-        return { kind: 'assign_entity', targetVar, entityName, field: fn, fieldType, value: lowerExpr(stmt.value, ctx, fieldType), span: stmt.span };
+        return {
+          kind: 'assign_entity',
+          targetVar,
+          entityName,
+          field: fn,
+          fieldType,
+          value: lowerExpr(stmt.value, ctx, fieldType),
+          span: stmt.span,
+        };
       }
       case 'destroy': {
         const rawVar = stmt.target.name;
@@ -216,7 +234,10 @@ export function lowerEffects(stmts: readonly EffectStmt[], ctx: LowerContext, ef
           innerVarNames.set(p.name, uName);
         }
         const innerCtx: LowerContext = {
-          area: ownerArea, program: ctx.program, vars: innerVars, varNames: innerVarNames,
+          area: ownerArea,
+          program: ctx.program,
+          vars: innerVars,
+          varNames: innerVarNames,
           ...(ctx.pureCache !== undefined ? { pureCache: ctx.pureCache } : {}),
           ...(ctx.monoState !== undefined ? { monoState: ctx.monoState } : {}),
         };
@@ -224,7 +245,8 @@ export function lowerEffects(stmts: readonly EffectStmt[], ctx: LowerContext, ef
       }
       case 'if':
         return {
-          kind: 'if', condition: lowerExpr(stmt.condition, ctx, { kind: 'bool' }),
+          kind: 'if',
+          condition: lowerExpr(stmt.condition, ctx, { kind: 'bool' }),
           thenEffects: lowerEffects(stmt.thenEffects, ctx, effCounter),
           ...(stmt.elseEffects !== undefined ? { elseEffects: lowerEffects(stmt.elseEffects, ctx, effCounter) } : {}),
           span: stmt.span,
@@ -236,7 +258,16 @@ export function lowerEffects(stmts: readonly EffectStmt[], ctx: LowerContext, ef
         const entityArea = u.kind === 'entity' ? u.area : ctx.area.areaName;
         const loopCtx = subLowerContext(ctx, new Map([[stmt.item.name, entityType]]));
         const where = stmt.where !== undefined ? lowerExpr(stmt.where, loopCtx, { kind: 'bool' }) : undefined;
-        return { kind: 'for_each', item: stmt.item.name, entityArea, entityName, entityType, ...(where !== undefined ? { where } : {}), effects: lowerEffects(stmt.effects, loopCtx, effCounter), span: stmt.span };
+        return {
+          kind: 'for_each',
+          item: stmt.item.name,
+          entityArea,
+          entityName,
+          entityType,
+          ...(where !== undefined ? { where } : {}),
+          effects: lowerEffects(stmt.effects, loopCtx, effCounter),
+          span: stmt.span,
+        };
       }
       case 'hole':
         return { kind: 'hole', ...(stmt.question !== undefined ? { question: stmt.question.value } : {}), span: stmt.span };
@@ -245,76 +276,128 @@ export function lowerEffects(stmts: readonly EffectStmt[], ctx: LowerContext, ef
 }
 
 export function lowerActionDecl(decl: ActionDecl, entry: Extract<CallableEntry, { kind: 'action' }>, baseCtx: LowerContext): IrAction {
-  const preVars = new Map(entry.params.map((p) => [p.name, p.type] as const));
-  const requires = decl.requires.map((r) => lowerExpr(r, subLowerContext(baseCtx, preVars), { kind: 'bool' }));
-  const stepVars = new Map(preVars), createdSet = new Set<string>(), preEffects: IrPreEffect[] = [];
+  const preVars = new Map(entry.params.map(p => [p.name, p.type] as const));
+  const requires = decl.requires.map(r => lowerExpr(r, subLowerContext(baseCtx, preVars), { kind: 'bool' }));
+  const stepVars = new Map(preVars),
+    createdSet = new Set<string>(),
+    preEffects: IrPreEffect[] = [];
   const state = { inlineId: 0, hasChoose: false };
   lowerPreEffects(decl.preEffects, entry.errorType, baseCtx, stepVars, undefined, preEffects, createdSet, state);
   const finalCtx = subLowerContext(baseCtx, stepVars);
   const returnExpr = decl.returnExpr !== undefined ? lowerExpr(decl.returnExpr, finalCtx, entry.returnType) : undefined;
   return {
-    name: entry.name, area: entry.area, isEnv: entry.isEnv, tags: entry.tags, params: entry.params,
-    returnType: entry.returnType, errorType: entry.errorType, requires, preEffects,
-    createdEntities: [...createdSet], hasChoose: state.hasChoose,
+    name: entry.name,
+    area: entry.area,
+    isEnv: entry.isEnv,
+    tags: entry.tags,
+    params: entry.params,
+    returnType: entry.returnType,
+    errorType: entry.errorType,
+    requires,
+    preEffects,
+    createdEntities: [...createdSet],
+    hasChoose: state.hasChoose,
     effects: lowerEffects(decl.effects, finalCtx),
-    ...(returnExpr !== undefined ? { returnExpr } : {}), span: decl.span,
+    ...(returnExpr !== undefined ? { returnExpr } : {}),
+    span: decl.span,
   };
 }
 
 export function lowerQueryDecl(decl: QueryDecl, entry: Extract<CallableEntry, { kind: 'query' }>, baseCtx: LowerContext): IrQuery {
-  const preVars = new Map(entry.params.map((p) => [p.name, p.type] as const));
-  const requires = decl.requires.map((r) => lowerExpr(r, subLowerContext(baseCtx, preVars), { kind: 'bool' }));
-  const stepVars = new Map(preVars), createdSet = new Set<string>(), preEffects: IrPreEffect[] = [];
-  lowerPreEffects(decl.preEffects, entry.errorType, baseCtx, stepVars, undefined, preEffects, createdSet, { inlineId: 0, hasChoose: false });
+  const preVars = new Map(entry.params.map(p => [p.name, p.type] as const));
+  const requires = decl.requires.map(r => lowerExpr(r, subLowerContext(baseCtx, preVars), { kind: 'bool' }));
+  const stepVars = new Map(preVars),
+    createdSet = new Set<string>(),
+    preEffects: IrPreEffect[] = [];
+  lowerPreEffects(decl.preEffects, entry.errorType, baseCtx, stepVars, undefined, preEffects, createdSet, {
+    inlineId: 0,
+    hasChoose: false,
+  });
   const finalCtx = subLowerContext(baseCtx, stepVars);
   const returnExpr = decl.returnExpr !== undefined ? lowerExpr(decl.returnExpr, finalCtx, entry.returnType) : undefined;
   return {
-    name: entry.name, area: entry.area, tags: entry.tags, params: entry.params,
-    returnType: entry.returnType, errorType: entry.errorType, requires, preEffects,
-    ...(returnExpr !== undefined ? { returnExpr } : {}), span: decl.span,
+    name: entry.name,
+    area: entry.area,
+    tags: entry.tags,
+    params: entry.params,
+    returnType: entry.returnType,
+    errorType: entry.errorType,
+    requires,
+    preEffects,
+    ...(returnExpr !== undefined ? { returnExpr } : {}),
+    span: decl.span,
   };
 }
 
 export function lowerLawDecl(decl: LawDecl, area: AreaEnv, program: ProgramEnv, baseCtx: LowerContext): IrLaw {
-  const vars = new Map<string, SemType>(), quantifiers: IrQuantItem[] = [];
-  let hasStepQuantifier = false, hasStateQuantifier = false;
-  const tagNames = decl.tagTargets.map((t) => t.name);
+  const vars = new Map<string, SemType>(),
+    quantifiers: IrQuantItem[] = [];
+  let hasStepQuantifier = false,
+    hasStateQuantifier = false;
+  const tagNames = decl.tagTargets.map(t => t.name);
   const tagSet = new Set(tagNames);
-  const matchedTagEntries: TaggedEntry[] = tagSet.size > 0
-    ? [...area.callables.values()].filter((c): c is TaggedEntry => (c.kind === 'action' || c.kind === 'query') && c.tags.some((t) => tagSet.has(t)))
-    : [];
+  const matchedTagEntries: TaggedEntry[] =
+    tagSet.size > 0
+      ? [...area.callables.values()].filter(
+          (c): c is TaggedEntry => (c.kind === 'action' || c.kind === 'query') && c.tags.some(t => tagSet.has(t)),
+        )
+      : [];
 
   for (const q of decl.quantifiers) {
     if (q.kind === 'vars') {
-      let varType: SemType = { kind: 'error' }, permExpr: IrExpr | undefined;
-      if (q.domain.kind === 'state') { hasStateQuantifier = true; varType = { kind: 'state' }; }
-      else if (q.domain.kind === 'permutation') {
+      let varType: SemType = { kind: 'error' },
+        permExpr: IrExpr | undefined;
+      if (q.domain.kind === 'state') {
+        hasStateQuantifier = true;
+        varType = { kind: 'state' };
+      } else if (q.domain.kind === 'permutation') {
         permExpr = lowerExpr(q.domain.expr, subLowerContext(baseCtx, vars));
         const permU = unwrapType(permExpr.type);
         varType = permU.kind === 'list' || permU.kind === 'set' ? { kind: 'list', elem: permU.elem } : { kind: 'error' };
-      } else { varType = resolveTypeExpr(area, program, q.domain.type, []); }
-      const names = q.names.map((n) => { vars.set(n.name, varType); return n.name; });
-      quantifiers.push({ kind: 'vars', names, domainKind: q.domain.kind, varType, ...(permExpr !== undefined ? { permExpr } : {}), span: q.span });
+      } else {
+        varType = resolveTypeExpr(area, program, q.domain.type, []);
+      }
+      const names = q.names.map(n => {
+        vars.set(n.name, varType);
+        return n.name;
+      });
+      quantifiers.push({
+        kind: 'vars',
+        names,
+        domainKind: q.domain.kind,
+        varType,
+        ...(permExpr !== undefined ? { permExpr } : {}),
+        span: q.span,
+      });
     } else {
       hasStepQuantifier = true;
-      const namedEntry = q.action !== undefined ? (area.callables.get(q.action.name) ?? area.importedCallables.get(q.action.name)) : undefined;
+      const namedEntry =
+        q.action !== undefined ? (area.callables.get(q.action.name) ?? area.importedCallables.get(q.action.name)) : undefined;
       const named = namedEntry !== undefined && (namedEntry.kind === 'action' || namedEntry.kind === 'query') ? namedEntry : undefined;
       const rawStepParams = q.stepParams ?? [];
       let targets: IrStepTarget[] | undefined;
       if (named !== undefined) {
-        targets = [{
-          kind: named.kind, area: named.area, name: named.name,
-          params: rawStepParams.map((sp, i) => ({
-            name: sp.name.name, paramName: named.params[i]?.name ?? sp.name.name,
-            type: sp.type !== undefined ? resolveTypeExpr(area, program, sp.type, []) : (named.params[i]?.type ?? { kind: 'error' }),
-          })),
-          resultType: callableOutcomeType(named),
-        }];
+        targets = [
+          {
+            kind: named.kind,
+            area: named.area,
+            name: named.name,
+            params: rawStepParams.map((sp, i) => ({
+              name: sp.name.name,
+              paramName: named.params[i]?.name ?? sp.name.name,
+              type: sp.type !== undefined ? resolveTypeExpr(area, program, sp.type, []) : (named.params[i]?.type ?? { kind: 'error' }),
+            })),
+            resultType: callableOutcomeType(named),
+          },
+        ];
       } else if (tagSet.size > 0 && matchedTagEntries.length > 0) {
-        targets = matchedTagEntries.map((mc) => ({
-          kind: mc.kind, area: mc.area, name: mc.name,
+        targets = matchedTagEntries.map(mc => ({
+          kind: mc.kind,
+          area: mc.area,
+          name: mc.name,
           params: rawStepParams.map((sp, i) => ({
-            name: sp.name.name, paramName: mc.params[i]?.name ?? sp.name.name,
+            name: sp.name.name,
+            paramName: mc.params[i]?.name ?? sp.name.name,
             type: sp.type !== undefined ? resolveTypeExpr(area, program, sp.type, []) : (mc.params[i]?.type ?? { kind: 'error' }),
           })),
           resultType: callableOutcomeType(mc),
@@ -340,7 +423,10 @@ export function lowerLawDecl(decl: LawDecl, area: AreaEnv, program: ProgramEnv, 
           let okAll = true;
           for (let i = 1; i < targets.length; i++) {
             const j = lub(acc, targets[i]!.resultType);
-            if (j === null) { okAll = false; break; }
+            if (j === null) {
+              okAll = false;
+              break;
+            }
             acc = j;
           }
           resultType = okAll && !containsNeverType(acc) ? acc : { kind: 'any_result' };
@@ -362,11 +448,23 @@ export function lowerLawDecl(decl: LawDecl, area: AreaEnv, program: ProgramEnv, 
 
   const lawCtx = subLowerContext(baseCtx, vars);
   const where = decl.where !== undefined ? lowerExpr(decl.where, lawCtx, { kind: 'bool' }) : undefined;
-  const steps = decl.steps !== undefined ? { min: decl.steps.min.value, ...(decl.steps.max !== undefined ? { max: decl.steps.max.value } : {}) } : undefined;
+  const steps =
+    decl.steps !== undefined
+      ? { min: decl.steps.min.value, ...(decl.steps.max !== undefined ? { max: decl.steps.max.value } : {}) }
+      : undefined;
   return {
-    name: decl.name.name, area: area.areaName, mode: decl.mode, inductive: decl.inductive,
-    ...(steps !== undefined ? { steps } : {}), adapters: decl.adapters.map((a) => a.name),
-    tagTargets: tagNames, quantifiers, ...(where !== undefined ? { where } : {}),
-    body: lowerExpr(decl.body, lawCtx, { kind: 'bool' }), hasStepQuantifier, hasStateQuantifier, span: decl.span,
+    name: decl.name.name,
+    area: area.areaName,
+    mode: decl.mode,
+    inductive: decl.inductive,
+    ...(steps !== undefined ? { steps } : {}),
+    adapters: decl.adapters.map(a => a.name),
+    tagTargets: tagNames,
+    quantifiers,
+    ...(where !== undefined ? { where } : {}),
+    body: lowerExpr(decl.body, lawCtx, { kind: 'bool' }),
+    hasStepQuantifier,
+    hasStateQuantifier,
+    span: decl.span,
   };
 }

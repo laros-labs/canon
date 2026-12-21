@@ -1,11 +1,7 @@
 import ts from 'typescript';
 import { disambiguateAppContractTypeNames, pascalAreaName } from '../../core/app-codec.ts';
 import { getDeclName } from '../../core/ast.ts';
-import {
-  DEFAULT_TS_APP_FILE_SUFFIX,
-  toCamelFunctionName,
-  type TsAppUnusedPubMode,
-} from '../../core/config-codegen.ts';
+import { DEFAULT_TS_APP_FILE_SUFFIX, toCamelFunctionName, type TsAppUnusedPubMode } from '../../core/config-codegen.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
 import type { AreaEnv } from '../../core/env.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
@@ -72,9 +68,7 @@ function recordSpecImports(
   sourceCache?: TsSourceCache,
 ): void {
   const sf =
-    sourceCache !== undefined
-      ? sourceCache.get(filePath, content)
-      : ts.createSourceFile(filePath, content, ts.ScriptTarget.Latest, false);
+    sourceCache !== undefined ? sourceCache.get(filePath, content) : ts.createSourceFile(filePath, content, ts.ScriptTarget.Latest, false);
   for (const stmt of sf.statements) {
     if (ts.isImportDeclaration(stmt) && ts.isStringLiteral(stmt.moduleSpecifier)) {
       const m = modRx.exec(stmt.moduleSpecifier.text);
@@ -94,11 +88,7 @@ function recordSpecImports(
           if (!stmtTypeOnly && !el.isTypeOnly) addToAreaSet(importedByArea, areaName, sym);
         }
       }
-    } else if (
-      ts.isExportDeclaration(stmt) &&
-      stmt.moduleSpecifier !== undefined &&
-      ts.isStringLiteral(stmt.moduleSpecifier)
-    ) {
+    } else if (ts.isExportDeclaration(stmt) && stmt.moduleSpecifier !== undefined && ts.isStringLiteral(stmt.moduleSpecifier)) {
       const m = modRx.exec(stmt.moduleSpecifier.text);
       if (m === null || !areas.has(m[1]!)) continue;
       const areaName = m[1]!;
@@ -180,8 +170,7 @@ export function analyzeUnusedPubCallers(
   const mode = tsAppCfg?.unused_pub ?? 'off';
   if (mode === 'off') return;
 
-  const callerRoots =
-    tsAppCfg?.caller_roots !== undefined && tsAppCfg.caller_roots.length > 0 ? tsAppCfg.caller_roots : ['src'];
+  const callerRoots = tsAppCfg?.caller_roots !== undefined && tsAppCfg.caller_roots.length > 0 ? tsAppCfg.caller_roots : ['src'];
   const ignoredAreas = new Set(tsAppCfg?.unused_pub_ignore_areas ?? []);
   const fileSuffix = tsAppCfg?.file_suffix ?? DEFAULT_TS_APP_FILE_SUFFIX;
   const fnCase = tsAppCfg?.function_case ?? 'snake';
@@ -194,8 +183,8 @@ export function analyzeUnusedPubCallers(
   for (const file of ctx.files) {
     const normPath = toPosixPath(file.path);
     if (isGeneratedHygieneExempt(normPath, file.content, ctx.config, codegenDirs, lockMap)) continue;
-    if (ctx.config.hygiene.test_patterns.some((pat) => matchesGlobPattern(normPath, pat))) continue;
-    if (!callerRoots.some((root) => matchesFolderPrefix(normPath, root))) continue;
+    if (ctx.config.hygiene.test_patterns.some(pat => matchesGlobPattern(normPath, pat))) continue;
+    if (!callerRoots.some(root => matchesFolderPrefix(normPath, root))) continue;
     recordSpecImports(
       file.path,
       file.content,
@@ -230,7 +219,7 @@ export function analyzeUnusedPubCallers(
     const { reserved: usedRuleNames, companions } = buildReservedPublicNamesWithCompanions(area.areaName, disambigTables);
     const exportedRuleNames = new Map<string, string>();
     for (const r of tables.rulesToEmit) {
-      const isReader = tables.isReaderByKey.get(callableKey(r.irRule.area, r.irRule.name)) ?? (r.irRule.purity === 'state_reader');
+      const isReader = tables.isReaderByKey.get(callableKey(r.irRule.area, r.irRule.name)) ?? r.irRule.purity === 'state_reader';
       if (isReader || r.irRule.area !== area.areaName || r.exportedName === null) continue;
       if (filtered && !pubSurface.pubRules.has(r.irRule.name)) continue;
       let pubName = fnCase === 'camel' ? toCamelFunctionName(r.exportedName) : r.exportedName;
@@ -263,8 +252,7 @@ export function analyzeUnusedPubCallers(
           imported.has(`createInitial${areaPascal}State`) ||
           imported.has(`${areaPascal}Handlers`)));
     const hasQueryCaller =
-      hasActionWildcard ||
-      (imported !== undefined && (imported.has(`run${areaPascal}Query`) || imported.has('decodeQueryInput')));
+      hasActionWildcard || (imported !== undefined && (imported.has(`run${areaPascal}Query`) || imported.has('decodeQueryInput')));
 
     const usedRules = new Set<string>();
     const usedActions = new Set<string>();
@@ -275,14 +263,12 @@ export function analyzeUnusedPubCallers(
       if (declName === undefined) continue;
       if (decl.kind === 'RuleDecl' || decl.kind === 'GridDecl') {
         const expName =
-          exportedRuleNames.get(declName) ??
-          (fnCase === 'camel' ? toCamelFunctionName(sanitizeIdent(declName)) : sanitizeIdent(declName));
+          exportedRuleNames.get(declName) ?? (fnCase === 'camel' ? toCamelFunctionName(sanitizeIdent(declName)) : sanitizeIdent(declName));
         if (hasRuleWildcard || (imported?.has(expName) ?? false)) usedRules.add(declName);
       } else if (decl.kind === 'ActionDecl') {
-        const irAct = irArea.actions.find((a) => a.name === declName);
+        const irAct = irArea.actions.find(a => a.name === declName);
         const isRow = irAct !== undefined && analyzeRowLevelAction(irAct, area, ctx.program).eligible;
-        const trName =
-          fnCase === 'camel' ? toCamelFunctionName(`transition_${declName}`) : `transition_${sanitizeIdent(declName)}`;
+        const trName = fnCase === 'camel' ? toCamelFunctionName(`transition_${declName}`) : `transition_${sanitizeIdent(declName)}`;
         if (hasMachineCaller || (isRow && (imported?.has(trName) ?? false))) usedActions.add(declName);
       } else if (decl.kind === 'QueryDecl' && hasQueryCaller) {
         usedQueries.add(declName);
@@ -304,9 +290,20 @@ export function analyzeUnusedPubCallers(
     }
 
     areaStates.push({
-      area, irArea, areaIgnored, exportedRuleNames, imported, hasRuleWildcard,
-      hasTypeWildcard, hasMachineCaller, hasQueryCaller, directTypeKeys, usedRules,
-      usedActions, usedQueries, localTypeTsNames,
+      area,
+      irArea,
+      areaIgnored,
+      exportedRuleNames,
+      imported,
+      hasRuleWildcard,
+      hasTypeWildcard,
+      hasMachineCaller,
+      hasQueryCaller,
+      directTypeKeys,
+      usedRules,
+      usedActions,
+      usedQueries,
+      localTypeTsNames,
     });
   }
 
@@ -314,8 +311,16 @@ export function analyzeUnusedPubCallers(
   const rootList = callerRoots.join(', ');
   for (const state of areaStates) {
     const {
-      area, irArea, areaIgnored, exportedRuleNames, imported, hasRuleWildcard,
-      hasTypeWildcard, hasMachineCaller, hasQueryCaller, localTypeTsNames,
+      area,
+      irArea,
+      areaIgnored,
+      exportedRuleNames,
+      imported,
+      hasRuleWildcard,
+      hasTypeWildcard,
+      hasMachineCaller,
+      hasQueryCaller,
+      localTypeTsNames,
     } = state;
     const areaPascal = pascalAreaName(area.areaName);
     for (const decl of area.spec.decls) {
@@ -324,10 +329,15 @@ export function analyzeUnusedPubCallers(
       if (declName === undefined) continue;
 
       const subjectKind: PubSurfaceKind =
-        decl.kind === 'GridDecl' ? 'pub_grid_kind'
-          : decl.kind === 'RuleDecl' ? 'pub_rule_kind'
-            : decl.kind === 'ActionDecl' ? 'pub_action_kind'
-              : decl.kind === 'QueryDecl' ? 'pub_query_kind' : 'pub_type_kind';
+        decl.kind === 'GridDecl'
+          ? 'pub_grid_kind'
+          : decl.kind === 'RuleDecl'
+            ? 'pub_rule_kind'
+            : decl.kind === 'ActionDecl'
+              ? 'pub_action_kind'
+              : decl.kind === 'QueryDecl'
+                ? 'pub_query_kind'
+                : 'pub_type_kind';
       if (!tsAppUnusedPubSubject(subjectKind)) continue;
 
       let hasCaller = true;
@@ -336,16 +346,14 @@ export function analyzeUnusedPubCallers(
         const irRule = irArea.rulesByName.get(declName);
         if (irRule?.purity === 'state_reader') continue;
         const expName =
-          exportedRuleNames.get(declName) ??
-          (fnCase === 'camel' ? toCamelFunctionName(sanitizeIdent(declName)) : sanitizeIdent(declName));
+          exportedRuleNames.get(declName) ?? (fnCase === 'camel' ? toCamelFunctionName(sanitizeIdent(declName)) : sanitizeIdent(declName));
         hasCaller = hasRuleWildcard || (imported?.has(expName) ?? false);
         const label = `${decl.kind === 'GridDecl' ? 'grid' : 'rule'} "${declName}" (exported as "${expName}")`;
         msg = `Public ${label} in area "${area.areaName}" has no callers under [${rootList}].`;
       } else if (decl.kind === 'ActionDecl') {
-        const irAct = irArea.actions.find((a) => a.name === declName);
+        const irAct = irArea.actions.find(a => a.name === declName);
         const isRow = irAct !== undefined && analyzeRowLevelAction(irAct, area, ctx.program).eligible;
-        const trName =
-          fnCase === 'camel' ? toCamelFunctionName(`transition_${declName}`) : `transition_${sanitizeIdent(declName)}`;
+        const trName = fnCase === 'camel' ? toCamelFunctionName(`transition_${declName}`) : `transition_${sanitizeIdent(declName)}`;
         hasCaller = hasMachineCaller || (isRow && (imported?.has(trName) ?? false));
         msg = `Public action "${declName}" in area "${area.areaName}" has no callers under [${rootList}].`;
       } else if (decl.kind === 'QueryDecl') {

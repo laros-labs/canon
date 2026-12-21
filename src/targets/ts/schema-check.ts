@@ -14,13 +14,7 @@ import { toPosixPath } from '../../core/paths.ts';
 import { clauseMatchesTarget, type SourceFileInput, type TargetAnalysisContext } from '../../core/target.ts';
 import { unwrapType, type SemType } from '../../core/types.ts';
 import { resolveImportCandidates, type TsTargetWorkspace } from './ts-program.ts';
-import {
-  checkZodFieldCompatibility,
-  checkZodUnionShape,
-  evalZodEnumMembers,
-  evalZodObjectShape,
-  scanZodRefinements,
-} from './zod-deep.ts';
+import { checkZodFieldCompatibility, checkZodUnionShape, evalZodEnumMembers, evalZodObjectShape, scanZodRefinements } from './zod-deep.ts';
 
 export interface ResolvedBoundExport {
   readonly found: boolean;
@@ -51,9 +45,10 @@ export function loadBoundModuleFile(
     if (rel === null) return null;
     baseSpec = rel;
   } else if (moduleSpec.startsWith('./') || moduleSpec.startsWith('../')) {
-    const importerRel = isAbsolute(containingFile) || /^[A-Za-z]:/.test(containingFile)
-      ? ws.relInsideRoot(containingFile)
-      : ws.relInsideRoot(resolveFsPath(absRoot, containingFile));
+    const importerRel =
+      isAbsolute(containingFile) || /^[A-Za-z]:/.test(containingFile)
+        ? ws.relInsideRoot(containingFile)
+        : ws.relInsideRoot(resolveFsPath(absRoot, containingFile));
     if (importerRel === null) return null;
     const resolved = ws.resolveModule(importerRel, moduleSpec, true);
     if (resolved === null) return null;
@@ -98,7 +93,7 @@ function resolveExportViaChecker(
 ): { symbol: ts.Symbol; initializer?: ts.Expression; localInits: ReadonlyMap<string, ts.Expression> } | null {
   const modSym = checker.getSymbolAtLocation(sf);
   if (modSym === undefined) return null;
-  const expSym = checker.getExportsOfModule(modSym).find((s) => s.name === exportName);
+  const expSym = checker.getExportsOfModule(modSym).find(s => s.name === exportName);
   if (expSym === undefined) return null;
   const sym = (expSym.flags & ts.SymbolFlags.Alias) !== 0 ? checker.getAliasedSymbol(expSym) : expSym;
   if (!sym.declarations?.length) return null;
@@ -112,11 +107,7 @@ function resolveExportViaChecker(
       break;
     }
   }
-  return {
-    symbol: sym,
-    ...(initializer !== undefined ? { initializer } : {}),
-    localInits: collectLocalInits(ownerSf),
-  };
+  return { symbol: sym, ...(initializer !== undefined ? { initializer } : {}), localInits: collectLocalInits(ownerSf) };
 }
 
 function inspectBoundExportAst(
@@ -139,7 +130,7 @@ function inspectBoundExportAst(
 
   for (const stmt of sf.statements) {
     const mods = ts.canHaveModifiers(stmt) ? ts.getModifiers(stmt) : undefined;
-    const isExp = mods?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) ?? false;
+    const isExp = mods?.some(m => m.kind === ts.SyntaxKind.ExportKeyword) ?? false;
     if (isExp && ts.isVariableStatement(stmt)) {
       for (const decl of stmt.declarationList.declarations) {
         if (ts.isIdentifier(decl.name) && decl.name.text === exportName) {
@@ -149,8 +140,11 @@ function inspectBoundExportAst(
       }
     } else if (
       isExp &&
-      (ts.isFunctionDeclaration(stmt) || ts.isClassDeclaration(stmt) || ts.isInterfaceDeclaration(stmt) ||
-        ts.isTypeAliasDeclaration(stmt) || ts.isEnumDeclaration(stmt)) &&
+      (ts.isFunctionDeclaration(stmt) ||
+        ts.isClassDeclaration(stmt) ||
+        ts.isInterfaceDeclaration(stmt) ||
+        ts.isTypeAliasDeclaration(stmt) ||
+        ts.isEnumDeclaration(stmt)) &&
       stmt.name?.text === exportName
     ) {
       found = true;
@@ -164,7 +158,10 @@ function inspectBoundExportAst(
           if (spec.name.text !== exportName) continue;
           const orig = spec.propertyName?.text ?? spec.name.text;
           if (modSpec !== undefined) namedReexports.push({ mod: modSpec, orig });
-          else { found = true; localName = orig; }
+          else {
+            found = true;
+            localName = orig;
+          }
         }
       }
     }
@@ -197,11 +194,7 @@ function inspectBoundExportAst(
 }
 
 /** Resolves a named export inside `boundFile` via `TypeChecker` with AST re-export fallback. */
-export function resolveBoundExport(
-  boundFile: SourceFileInput,
-  exportName: string,
-  ws: TsTargetWorkspace,
-): ResolvedBoundExport {
+export function resolveBoundExport(boundFile: SourceFileInput, exportName: string, ws: TsTargetWorkspace): ResolvedBoundExport {
   const normPath = toPosixPath(boundFile.path);
   const sf = ws.parsedCache.get(normPath) ?? ts.createSourceFile(normPath, boundFile.content, ts.ScriptTarget.Latest, true);
   ws.parsedCache.set(normPath, sf);
@@ -249,7 +242,7 @@ export function checkBindsSchemas(ctx: TargetAnalysisContext, ws: TsTargetWorksp
   };
 
   for (const area of ctx.program.areaOrder) {
-    const areaCodecClause = area.header.clauses.find((c) => (c as { kind: string }).kind === 'codec');
+    const areaCodecClause = area.header.clauses.find(c => (c as { kind: string }).kind === 'codec');
     const areaCodecLayer = parseAstCodecOpts(extractRawCodecOpts(areaCodecClause));
 
     for (const clause of area.header.clauses) {
@@ -259,13 +252,27 @@ export function checkBindsSchemas(ctx: TargetAnalysisContext, ws: TsTargetWorksp
       const exportName = clause.endpoint.exportName.name;
       const boundFile = loadBoundModuleFile(modSpec, area.file, ws, true);
       if (boundFile === null) {
-        emitTargetDiag(diags, 'E501', area.file, clause.endpoint.module.span, `Bound schema module "${modSpec}" not found for "${clause.target.name.name}".`, area.areaName);
+        emitTargetDiag(
+          diags,
+          'E501',
+          area.file,
+          clause.endpoint.module.span,
+          `Bound schema module "${modSpec}" not found for "${clause.target.name.name}".`,
+          area.areaName,
+        );
         continue;
       }
 
       const resolved = resolveBoundExport(boundFile, exportName, ws);
       if (!resolved.found) {
-        emitTargetDiag(diags, 'E501', area.file, clause.endpoint.exportName.span, `Bound export "${exportName}" not found in "${modSpec}".`, area.areaName);
+        emitTargetDiag(
+          diags,
+          'E501',
+          area.file,
+          clause.endpoint.exportName.span,
+          `Bound export "${exportName}" not found in "${modSpec}".`,
+          area.areaName,
+        );
         continue;
       }
 
@@ -278,9 +285,13 @@ export function checkBindsSchemas(ctx: TargetAnalysisContext, ws: TsTargetWorksp
         if (emittedW503) return;
         emittedW503 = true;
         emitTargetDiag(
-          diags, 'W503', area.file, clause.span,
+          diags,
+          'W503',
+          area.file,
+          clause.span,
           `Zod schema for "${area.areaName}::${clause.target.name.name}" uses .refine()/.superRefine() predicates not statically verified by Canon.`,
-          area.areaName, 'warning',
+          area.areaName,
+          'warning',
         );
       };
       scanZodRefinements(resolved.initializer, resolved.localInits, ws.checker, onRefine);
@@ -290,16 +301,40 @@ export function checkBindsSchemas(ctx: TargetAnalysisContext, ws: TsTargetWorksp
       if (u.kind === 'enum' || u.kind === 'lattice' || u.kind === 'subset') {
         const members = evalZodEnumMembers(resolved.initializer, resolved.localInits, ws.checker, new Set(), onRefine);
         if (members === null) {
-          const litErr = checkZodFieldCompatibility(u, resolved.initializer, codecOpts, resolved.localInits, ws.checker, new Set(), onRefine);
-          if (litErr !== null) emitTargetDiag(diags, 'E502', area.file, clause.span, `Zod schema for "${qTarget}" mismatches Canon ${u.kind}: ${litErr}.`, area.areaName);
+          const litErr = checkZodFieldCompatibility(
+            u,
+            resolved.initializer,
+            codecOpts,
+            resolved.localInits,
+            ws.checker,
+            new Set(),
+            onRefine,
+          );
+          if (litErr !== null)
+            emitTargetDiag(
+              diags,
+              'E502',
+              area.file,
+              clause.span,
+              `Zod schema for "${qTarget}" mismatches Canon ${u.kind}: ${litErr}.`,
+              area.areaName,
+            );
           continue;
         }
-        const wireMembers = u.members.map((k) => resolveWireMemberName(k, codecOpts));
-        const missing = wireMembers.filter((k) => !members.includes(k));
-        const extra = members.filter((k) => !wireMembers.includes(k));
+        const wireMembers = u.members.map(k => resolveWireMemberName(k, codecOpts));
+        const missing = wireMembers.filter(k => !members.includes(k));
+        const extra = members.filter(k => !wireMembers.includes(k));
         if (missing.length > 0 || extra.length > 0) {
-          const diff = (missing.length > 0 ? ` (missing: ${missing.join(', ')})` : '') + (extra.length > 0 ? ` (extra: ${extra.join(', ')})` : '');
-          emitTargetDiag(diags, 'E502', area.file, clause.span, `Zod schema for "${qTarget}" mismatches Canon ${u.kind} members${diff}.`, area.areaName);
+          const diff =
+            (missing.length > 0 ? ` (missing: ${missing.join(', ')})` : '') + (extra.length > 0 ? ` (extra: ${extra.join(', ')})` : '');
+          emitTargetDiag(
+            diags,
+            'E502',
+            area.file,
+            clause.span,
+            `Zod schema for "${qTarget}" mismatches Canon ${u.kind} members${diff}.`,
+            area.areaName,
+          );
         }
       } else if (u.kind === 'record') {
         const fields = evalZodObjectShape(resolved.initializer, resolved.localInits, ws.checker, new Set(), onRefine);
@@ -308,24 +343,46 @@ export function checkBindsSchemas(ctx: TargetAnalysisContext, ws: TsTargetWorksp
         for (const [fn, ft] of u.fields) canonWire.set(resolveWireFieldName(fn, codecOpts), ft);
         const canonKeys = [...canonWire.keys()];
         const tsKeys = [...fields.keys()];
-        const missing = canonKeys.filter((k) => !tsKeys.includes(k));
-        const extra = tsKeys.filter((k) => !canonKeys.includes(k));
+        const missing = canonKeys.filter(k => !tsKeys.includes(k));
+        const extra = tsKeys.filter(k => !canonKeys.includes(k));
         if (missing.length > 0 || extra.length > 0) {
-          const diff = (missing.length > 0 ? ` (missing: ${missing.join(', ')})` : '') + (extra.length > 0 ? ` (extra: ${extra.join(', ')})` : '');
-          emitTargetDiag(diags, 'E502', area.file, clause.span, `Zod object schema for "${qTarget}" mismatches Canon record fields${diff}.`, area.areaName);
+          const diff =
+            (missing.length > 0 ? ` (missing: ${missing.join(', ')})` : '') + (extra.length > 0 ? ` (extra: ${extra.join(', ')})` : '');
+          emitTargetDiag(
+            diags,
+            'E502',
+            area.file,
+            clause.span,
+            `Zod object schema for "${qTarget}" mismatches Canon record fields${diff}.`,
+            area.areaName,
+          );
           continue;
         }
         for (const [wk, ft] of canonWire) {
           const fieldErr = checkZodFieldCompatibility(ft, fields.get(wk)!, codecOpts, resolved.localInits, ws.checker, new Set(), onRefine);
           if (fieldErr !== null) {
-            emitTargetDiag(diags, 'E502', area.file, clause.span, `Zod schema for "${qTarget}" field "${wk}" is incompatible: ${fieldErr}.`, area.areaName);
+            emitTargetDiag(
+              diags,
+              'E502',
+              area.file,
+              clause.span,
+              `Zod schema for "${qTarget}" field "${wk}" is incompatible: ${fieldErr}.`,
+              area.areaName,
+            );
             break;
           }
         }
       } else if (u.kind === 'union') {
         const unionErr = checkZodUnionShape(u, resolved.initializer, codecOpts, resolved.localInits, ws.checker, new Set(), onRefine);
         if (unionErr !== null) {
-          emitTargetDiag(diags, 'E502', area.file, clause.span, `Zod union schema for "${qTarget}" mismatches Canon union: ${unionErr}.`, area.areaName);
+          emitTargetDiag(
+            diags,
+            'E502',
+            area.file,
+            clause.span,
+            `Zod union schema for "${qTarget}" mismatches Canon union: ${unionErr}.`,
+            area.areaName,
+          );
         }
       }
     }

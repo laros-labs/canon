@@ -32,11 +32,7 @@ function minRequiredParams(sig: ts.Signature): number {
 }
 
 /** Verifies Canon `binds fn` and `binds adapter` endpoints and TypeScript signatures/capabilities (`E501`, `E502`, `E510`). */
-export function checkBindsFnsAndAdapters(
-  ctx: TargetAnalysisContext,
-  ws: TsTargetWorkspace,
-  diags: Diagnostic[],
-): void {
+export function checkBindsFnsAndAdapters(ctx: TargetAnalysisContext, ws: TsTargetWorkspace, diags: Diagnostic[]): void {
   for (const area of ctx.program.areaOrder) {
     for (const clause of area.header.clauses) {
       if (clause.kind !== 'binds_fn' && clause.kind !== 'binds_adapter') continue;
@@ -47,7 +43,10 @@ export function checkBindsFnsAndAdapters(
       const boundFile = loadBoundModuleFile(modSpec, area.file, ws, true);
       if (boundFile === null) {
         emitTargetDiag(
-          diags, 'E501', area.file, clause.endpoint.module.span,
+          diags,
+          'E501',
+          area.file,
+          clause.endpoint.module.span,
           `Bound ${kindLabel} module "${modSpec}" not found for "${clause.name.name}".`,
           area.areaName,
         );
@@ -57,7 +56,10 @@ export function checkBindsFnsAndAdapters(
       const resolved = resolveBoundExport(boundFile, exportName, ws);
       if (!resolved.found) {
         emitTargetDiag(
-          diags, 'E501', area.file, clause.endpoint.exportName.span,
+          diags,
+          'E501',
+          area.file,
+          clause.endpoint.exportName.span,
           `Bound export "${exportName}" not found in "${modSpec}".`,
           area.areaName,
         );
@@ -71,7 +73,10 @@ export function checkBindsFnsAndAdapters(
       if (clause.kind === 'binds_fn') {
         if ((resolved.symbol.flags & ts.SymbolFlags.Value) === 0) {
           emitTargetDiag(
-            diags, 'E502', area.file, clause.span,
+            diags,
+            'E502',
+            area.file,
+            clause.span,
             `Bound export "${exportName}" for "binds fn ${clause.name.name}" is not a runtime value.`,
             area.areaName,
           );
@@ -91,7 +96,10 @@ export function checkBindsFnsAndAdapters(
               (type.flags & ts.TypeFlags.Unknown) !== 0);
           if (isSchemaPred) continue;
           emitTargetDiag(
-            diags, 'E502', area.file, clause.span,
+            diags,
+            'E502',
+            area.file,
+            clause.span,
             `Bound export "${exportName}" for "binds fn ${clause.name.name}" is not callable.`,
             area.areaName,
           );
@@ -99,10 +107,13 @@ export function checkBindsFnsAndAdapters(
         }
         if (callable !== undefined && (callable.kind === 'binds_fn' || callable.kind === 'rule' || callable.kind === 'grid')) {
           const canonParamCount = callable.params.length;
-          if (!sigs.some((s) => minRequiredParams(s) <= canonParamCount)) {
+          if (!sigs.some(s => minRequiredParams(s) <= canonParamCount)) {
             const minNeeded = Math.min(...sigs.map(minRequiredParams));
             emitTargetDiag(
-              diags, 'E502', area.file, clause.span,
+              diags,
+              'E502',
+              area.file,
+              clause.span,
               `Bound function "${exportName}" requires ${minNeeded} argument(s), but Canon "${clause.name.name}" provides ${canonParamCount}.`,
               area.areaName,
             );
@@ -117,7 +128,10 @@ export function checkBindsFnsAndAdapters(
         if (!hasInit || !hasStep) {
           const missing = [...(!hasInit ? ['init'] : []), ...(!hasStep ? ['step'] : [])];
           emitTargetDiag(
-            diags, 'E502', area.file, clause.span,
+            diags,
+            'E502',
+            area.file,
+            clause.span,
             `Bound adapter "${exportName}" for "${clause.name.name}" is missing required method(s): ${missing.join(', ')}.`,
             area.areaName,
           );
@@ -126,7 +140,10 @@ export function checkBindsFnsAndAdapters(
         const multiCreate = findMultiCreateAction(area, ctx.program);
         if (multiCreate !== null && type.getProperty('project') === undefined) {
           emitTargetDiag(
-            diags, 'E510', area.file, clause.span,
+            diags,
+            'E510',
+            area.file,
+            clause.span,
             `Bound adapter "${exportName}" for "${clause.name.name}" is missing "project" required by multi-create action "${multiCreate.actionName}" (${multiCreate.entityName} x${multiCreate.count}).`,
             area.areaName,
           );

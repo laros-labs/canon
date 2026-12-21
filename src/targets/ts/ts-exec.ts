@@ -109,14 +109,7 @@ function resolveWorkerScriptPath(runtimeKind: 'bun' | 'node', privateRunDir: str
 export function executeTsAreasInSubprocess(params: TsSubprocessRunParams): TsWorkerResult {
   const rt = resolveWorkerRuntime(params.config);
   if (!rt.ok) {
-    return {
-      diagnostics: [],
-      testsRun: 0,
-      crashes: [rt.error],
-      resolvedW411ByArea: {},
-      concurrencyTrials: 0,
-      runtime: 'node',
-    };
+    return { diagnostics: [], testsRun: 0, crashes: [rt.error], resolvedW411ByArea: {}, concurrencyTrials: 0, runtime: 'node' };
   }
 
   const tmpDir = mkdtempSync(join(tmpdir(), 'canon-ts-run-'));

@@ -1,10 +1,4 @@
-import type {
-  EntityHandle,
-  InitHandles,
-  QueryHandles,
-  SpecAdapter,
-  StepHandles,
-} from '../../src/core/adapter.ts';
+import type { EntityHandle, InitHandles, QueryHandles, SpecAdapter, StepHandles } from '../../src/core/adapter.ts';
 import { checkProgram, DEFAULT_CANON_CONFIG, parse } from '../../src/core/index.ts';
 import { tsTargetPlugin } from '../../src/targets/ts/index.ts';
 
@@ -48,26 +42,16 @@ function makeFileSource(row: CloneFileRow, seqSeed: number): string {
 }
 
 function hasW515(drv: TargetDriver): boolean {
-  const files = [...drv.files.values()].map((row, idx) => ({
-    path: row.path,
-    content: makeFileSource(row, idx + 100),
-  }));
-  const paired = [...drv.files.values()].filter((r) => r.inAllowlistPair).map((r) => r.fnName);
+  const files = [...drv.files.values()].map((row, idx) => ({ path: row.path, content: makeFileSource(row, idx + 100) }));
+  const paired = [...drv.files.values()].filter(r => r.inAllowlistPair).map(r => r.fnName);
   const allowEntry = paired.length === 2 ? [`${paired[0]}|${paired[1]}`] : [];
   const diags = tsTargetPlugin.analyzeHygiene!({
     program: PLAIN_PROG,
-    config: {
-      ...DEFAULT_CANON_CONFIG,
-      hygiene: {
-        ...DEFAULT_CANON_CONFIG.hygiene,
-        min_clone_nodes: 15,
-        clone_allowlist: allowEntry,
-      },
-    },
+    config: { ...DEFAULT_CANON_CONFIG, hygiene: { ...DEFAULT_CANON_CONFIG.hygiene, min_clone_nodes: 15, clone_allowlist: allowEntry } },
     workspaceRoot: '/virtual',
     files,
   });
-  const w515Count = diags.filter((d) => d.code === 'W515').length;
+  const w515Count = diags.filter(d => d.code === 'W515').length;
   if (allowEntry.length === 0 && w515Count > 1) {
     throw new Error(`Expected <= 1 grouped W515 warning when unfiltered, got ${w515Count}`);
   }
@@ -77,16 +61,24 @@ function hasW515(drv: TargetDriver): boolean {
 async function withMutex<T>(drv: TargetDriver, fn: () => Promise<T>): Promise<T> {
   const prev = drv.lock;
   let rel!: () => void;
-  drv.lock = new Promise<void>((res) => { rel = res; });
+  drv.lock = new Promise<void>(res => {
+    rel = res;
+  });
   await prev;
-  try { return await fn(); } finally { rel(); }
+  try {
+    return await fn();
+  } finally {
+    rel();
+  }
 }
 
 export const targetAnalyzerAdapter: SpecAdapter<
   TargetDriver,
   {
     readonly atoms: Readonly<Record<string, never>>;
-    readonly entities: { readonly CloneFile: ReadonlyMap<CloneFileH, { readonly identical: boolean; readonly in_allowlist_pair: boolean }> };
+    readonly entities: {
+      readonly CloneFile: ReadonlyMap<CloneFileH, { readonly identical: boolean; readonly in_allowlist_pair: boolean }>;
+    };
     readonly state: Readonly<Record<string, never>>;
   },
   TargetActionCall,
@@ -144,10 +136,7 @@ export const targetAnalyzerAdapter: SpecAdapter<
     });
   },
   async query(drv: TargetDriver): Promise<TargetQueryOutcome> {
-    return withMutex(drv, async () => ({
-      query: 'has_clone_warning',
-      result: hasW515(drv),
-    }));
+    return withMutex(drv, async () => ({ query: 'has_clone_warning', result: hasW515(drv) }));
   },
   async project(drv: TargetDriver, handles: QueryHandles) {
     const CloneFile = new Map<CloneFileH, { readonly identical: boolean; readonly in_allowlist_pair: boolean }>();

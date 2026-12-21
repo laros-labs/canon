@@ -1,6 +1,7 @@
 import { extractLinearIntBounds, needsBoxedOption } from '../../../core/ir/canonical.ts';
 import { lowerExpr } from '../../../core/ir/lower-expr.ts';
 import type { IrAction } from '../../../core/ir/types.ts';
+import { resolveStringSamplePool } from '../../../core/string-formats.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import {
   collectMandatoryEntityOrAtomParams,
@@ -25,8 +26,10 @@ export function compileTypeArbitrary(
   const sVar = stateVarForEntities ?? 's0';
   const rec = (subT: SemType, s = stateVarForEntities) => compileTypeArbitrary(subT, ctx, s, recBindings);
   switch (t.kind) {
-    case 'unit': return 'fc.constant(undefined)';
-    case 'bool': return 'fc.boolean()';
+    case 'unit':
+      return 'fc.constant(undefined)';
+    case 'bool':
+      return 'fc.boolean()';
     case 'enum':
     case 'lattice':
     case 'subset': {
@@ -43,20 +46,28 @@ export function compileTypeArbitrary(
       const px = t.area !== ctx.area.areaName ? `imported.${t.area}.` : '';
       return `(${sVar}.${px}entities.${t.name}.size > 0 ? fc.constantFrom(...Array.from(${sVar}.${px}entities.${t.name}.keys())) : fc.constant(null).map((): ${tsName} => { throw new Error('Empty entity pool ${t.name}'); }))`;
     }
-    case 'int': return 'fc.bigInt({ min: -1_000_000n, max: 1_000_000n })';
-    case 'timestamp': return 'fc.bigInt({ min: 0n, max: 1_000_000n })';
-    case 'duration': return 'fc.bigInt({ min: -1_000_000n, max: 1_000_000n })';
-    case 'string': return `fc.string({ minLength: 0, maxLength: 64, unit: 'grapheme-composite' })`;
+    case 'int':
+      return 'fc.bigInt({ min: -1_000_000n, max: 1_000_000n })';
+    case 'timestamp':
+      return 'fc.bigInt({ min: 0n, max: 1_000_000n })';
+    case 'duration':
+      return 'fc.bigInt({ min: -1_000_000n, max: 1_000_000n })';
+    case 'string':
+      return `fc.string({ minLength: 0, maxLength: 64, unit: 'grapheme-composite' })`;
     case 'opaque': {
       const tsName = resolveTypeNameTS(t, ctx);
       return `fc.integer({ min: 1, max: 32 }).map((_n): ${tsName} => (${JSON.stringify(`${t.name}#`)} + _n) as ${tsName})`;
     }
     case 'tuple': {
       const tsName = resolveTypeNameTS(t, ctx);
-      return `fc.tuple(${t.elems.map((e) => rec(e)).join(', ')}).map((_t): ${tsName} => _t)`;
+      return `fc.tuple(${t.elems.map(e => rec(e)).join(', ')}).map((_t): ${tsName} => _t)`;
     }
     case 'refined': {
       if (t.base === 'int') return `fc.bigInt({ min: ${t.min}n, max: ${t.max}n })`;
+      const pool = resolveStringSamplePool(t);
+      if (pool !== undefined && pool.length > 0) {
+        return `fc.constantFrom(${pool.map(s => JSON.stringify(s)).join(', ')})`;
+      }
       const minLength = Math.max(0, t.min);
       const maxLength = Math.max(minLength, t.max);
       return `fc.string({ minLength: ${minLength}, maxLength: ${maxLength}, unit: ${stringUnitArb(t.alphabet ?? 'utf8')} })`;
@@ -74,15 +85,8 @@ export function compileTypeArbitrary(
         let code = `fc.bigInt({ min: ${min}n, max: ${max}n })`;
         const ownerArea = ctx.program.areas.get(t.area) ?? ctx.area;
         for (const nl of nonLinear) {
-          const nlIr = lowerExpr(
-            nl,
-            { area: ownerArea, program: ctx.program, vars: new Map(), selfType: t.base },
-            { kind: 'bool' },
-          );
-          const pred = compileIrExpr(
-            nlIr,
-            cloneCompileCtx(ctx, { vars: new Map([['self', 'v_self']]), selfType: t.base }),
-          );
+          const nlIr = lowerExpr(nl, { area: ownerArea, program: ctx.program, vars: new Map(), selfType: t.base }, { kind: 'bool' });
+          const pred = compileIrExpr(nlIr, cloneCompileCtx(ctx, { vars: new Map([['self', 'v_self']]), selfType: t.base }));
           code = `$canonFilter(${code}, (v_self) => ${pred})`;
         }
         return code;
@@ -99,9 +103,7 @@ export function compileTypeArbitrary(
         : `fc.option(${rec(t.elem)}, { nil: null })`;
       const guards = entityAtomGuards(t.elem, sVar, false, ctx.area.areaName);
       if (guards.length > 0) {
-        const emptyFallback = boxed
-          ? `canonNone<${resolveTypeNameTS(t.elem, ctx)}>()`
-          : `(null as ${resolveTypeNameTS(t, ctx)})`;
+        const emptyFallback = boxed ? `canonNone<${resolveTypeNameTS(t.elem, ctx)}>()` : `(null as ${resolveTypeNameTS(t, ctx)})`;
         return `((${guards.join(' && ')}) ? ${fullArb} : fc.constant(${emptyFallback}))`;
       }
       return fullArb;
@@ -144,7 +146,12 @@ export function compileTypeArbitrary(
     case 'map': {
       const cmp = compareFnExprForType(t.key, ctx);
       const fullArb = `fc.uniqueArray(fc.tuple(${rec(t.key)}, ${rec(t.value)}), { selector: ([k]) => k, comparator: canonEq }).map((xs) => canonSortEntries(xs, ${cmp}))`;
-      const guards = [...new Set([...entityAtomGuards(t.key, sVar, false, ctx.area.areaName), ...entityAtomGuards(t.value, sVar, false, ctx.area.areaName)])];
+      const guards = [
+        ...new Set([
+          ...entityAtomGuards(t.key, sVar, false, ctx.area.areaName),
+          ...entityAtomGuards(t.value, sVar, false, ctx.area.areaName),
+        ]),
+      ];
       if (guards.length > 0) {
         return `((${guards.join(' && ')}) ? ${fullArb} : fc.constant([] as ${resolveTypeNameTS(t, ctx)}))`;
       }
@@ -156,22 +163,22 @@ export function compileTypeArbitrary(
         const bound = recBindings?.get(recKey);
         if (bound !== undefined) return bound;
         if (t.isRec) {
-          return compileRecRecordArbitrary(t, ctx, sVar, (sub, c, sv, rb) =>
-            compileTypeArbitrary(sub, c, sv, rb),
-          );
+          return compileRecRecordArbitrary(t, ctx, sVar, (sub, c, sv, rb) => compileTypeArbitrary(sub, c, sv, rb));
         }
       }
-      const entries = [...t.fields.entries()]
-        .map(([fn, ft]) => `${fn}: ${rec(ft)}`)
-        .join(', ');
+      const entries = [...t.fields.entries()].map(([fn, ft]) => `${fn}: ${rec(ft)}`).join(', ');
       return `fc.record({ ${entries} })`;
     }
     case 'union': {
       const bound = recBindings?.get(typeKey(t.area, t.name));
       if (bound !== undefined) return bound;
       if (t.isRec) {
-        return compileRecUnionArbitrary(t, ctx, sVar, (s, sv, mo) => entityAtomGuards(s, sv, mo, ctx.area.areaName), (sub, c, sv, rb) =>
-          compileTypeArbitrary(sub, c, sv, rb),
+        return compileRecUnionArbitrary(
+          t,
+          ctx,
+          sVar,
+          (s, sv, mo) => entityAtomGuards(s, sv, mo, ctx.area.areaName),
+          (sub, c, sv, rb) => compileTypeArbitrary(sub, c, sv, rb),
         );
       }
       const tsName = ctx.tsNameByKey.get(typeKey(t.area, t.name)) ?? sanitizeIdent(t.name);
@@ -180,19 +187,20 @@ export function compileTypeArbitrary(
         const expr =
           argTs.length === 0
             ? `fc.constant({ kind: ${JSON.stringify(vNameStr)} as const } as ${tsName})`
-            : `fc.tuple(${argTs.map((at) => rec(at)).join(', ')}).map((args) => ({ kind: ${JSON.stringify(vNameStr)} as const, args } as ${tsName}))`;
-        const vGuards = [...new Set(argTs.flatMap((at) => entityAtomGuards(at, sVar, true, ctx.area.areaName)))];
+            : `fc.tuple(${argTs.map(at => rec(at)).join(', ')}).map((args) => ({ kind: ${JSON.stringify(vNameStr)} as const, args } as ${tsName}))`;
+        const vGuards = [...new Set(argTs.flatMap(at => entityAtomGuards(at, sVar, true, ctx.area.areaName)))];
         branches.push({ expr, guards: vGuards });
       }
-      if (branches.some((b) => b.guards.length > 0)) {
+      if (branches.some(b => b.guards.length > 0)) {
         const pushLines = branches
-          .map((b) => (b.guards.length > 0 ? `if (${b.guards.join(' && ')}) _bs.push(${b.expr});` : `_bs.push(${b.expr});`))
+          .map(b => (b.guards.length > 0 ? `if (${b.guards.join(' && ')}) _bs.push(${b.expr});` : `_bs.push(${b.expr});`))
           .join(' ');
-        return `(() => { const _bs: fc.Arbitrary<${tsName}>[] = []; ${pushLines} return _bs.length > 0 ? fc.oneof(..._bs) : fc.oneof(${branches.map((b) => b.expr).join(', ')}); })()`;
+        return `(() => { const _bs: fc.Arbitrary<${tsName}>[] = []; ${pushLines} return _bs.length > 0 ? fc.oneof(..._bs) : fc.oneof(${branches.map(b => b.expr).join(', ')}); })()`;
       }
-      return `fc.oneof(${branches.map((b) => b.expr).join(', ')})`;
+      return `fc.oneof(${branches.map(b => b.expr).join(', ')})`;
     }
-    default: return "fc.constant(null).map((): never => { throw new Error('Cannot synthesize arbitrary for unsupported type'); })";
+    default:
+      return "fc.constant(null).map((): never => { throw new Error('Cannot synthesize arbitrary for unsupported type'); })";
   }
 }
 
@@ -214,11 +222,7 @@ export function emitCallArbitrary(
     return;
   }
   lines.push(`  const arbs: fc.Arbitrary<${callType}>[] = [];`);
-  const entries: {
-    readonly name: string;
-    readonly guards: readonly string[];
-    readonly calArb: string;
-  }[] = [];
+  const entries: { readonly name: string; readonly guards: readonly string[]; readonly calArb: string }[] = [];
   const callLines: string[] = [];
   for (const cal of callables) {
     const reqEntities = new Set<string>();
@@ -235,7 +239,7 @@ export function emitCallArbitrary(
       const px = aName !== baseCtx.area.areaName ? `imported.${aName}.` : '';
       guards.push(`state.${px}atoms.${atName}.length > 0`);
     }
-    const argEntries = cal.params.map((p) => `${p.name}: ${compileTypeArbitrary(p.type, baseCtx, 'state')}`).join(', ');
+    const argEntries = cal.params.map(p => `${p.name}: ${compileTypeArbitrary(p.type, baseCtx, 'state')}`).join(', ');
     const argsArb = cal.params.length === 0 ? 'fc.constant({})' : `fc.record({ ${argEntries} })`;
     const variantTs = `Extract<${callType}, { ${discriminator}: ${JSON.stringify(cal.name)} }>`;
     const calArb = `fc.record<${variantTs}>({ ${discriminator}: fc.constant(${JSON.stringify(cal.name)} as const), args: ${argsArb} })`;
@@ -315,7 +319,7 @@ export function emitArbitraries(
   const hasImportedArb = emitImportedWorldHelpers(lines, baseCtx);
   lines.push('export function arbValidWorld(bounds?: Partial<Record<string, number>>): fc.Arbitrary<AreaOracleState> {');
   lines.push('  const base = createInitialState(bounds);');
-  const atomsWithFields = localAtoms.filter((a) => a.sem.fields.size > 0);
+  const atomsWithFields = localAtoms.filter(a => a.sem.fields.size > 0);
   if (hasImportedArb) {
     lines.push('  const impArb: fc.Arbitrary<ImportedStates> = $arbImportedStates(base.imported);');
   }
@@ -332,14 +336,16 @@ export function emitArbitraries(
   const recProps: string[] = [];
   const mapAssigns: string[] = [];
   for (const a of atomsWithFields) {
-    const fieldProps = [...a.sem.fields.entries()]
-      .map(([fn, ft]) => `${fn}: ${compileTypeArbitrary(ft, baseCtx, 'base')}`)
-      .join(', ');
-    recProps.push(`${a.name}: fc.array(fc.record({ ${fieldProps} }), { minLength: base.atoms.${a.name}.length, maxLength: base.atoms.${a.name}.length })`);
+    const fieldProps = [...a.sem.fields.entries()].map(([fn, ft]) => `${fn}: ${compileTypeArbitrary(ft, baseCtx, 'base')}`).join(', ');
+    recProps.push(
+      `${a.name}: fc.array(fc.record({ ${fieldProps} }), { minLength: base.atoms.${a.name}.length, maxLength: base.atoms.${a.name}.length })`,
+    );
     mapAssigns.push(`${a.name}: new Map(base.atoms.${a.name}.map((h, idx) => [h, rows.${a.name}[idx]!]))`);
   }
   if (hasImportedArb) {
-    lines.push(`  const worldArb = fc.record({ rows: fc.record({ ${recProps.join(', ')} }), imported: impArb }).map(({ rows, imported }): AreaOracleState => ({`);
+    lines.push(
+      `  const worldArb = fc.record({ rows: fc.record({ ${recProps.join(', ')} }), imported: impArb }).map(({ rows, imported }): AreaOracleState => ({`,
+    );
     lines.push('    ...base,');
     lines.push(`    atomFields: { ...base.atomFields, ${mapAssigns.join(', ')} },`);
     lines.push('    imported,');

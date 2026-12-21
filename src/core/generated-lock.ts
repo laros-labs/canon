@@ -41,9 +41,7 @@ export function parseGeneratedLock(raw: string): GeneratedLockFile | null {
   return { version: 1, targets };
 }
 
-function sortedTargetsRecord(
-  targets: Readonly<Record<string, Readonly<Record<string, string>>>>,
-): Record<string, Record<string, string>> {
+function sortedTargetsRecord(targets: Readonly<Record<string, Readonly<Record<string, string>>>>): Record<string, Record<string, string>> {
   const sortedTargets = Object.create(null) as Record<string, Record<string, string>>;
   for (const targetId of Object.keys(targets).sort()) {
     const rawFiles = targets[targetId] ?? {};
@@ -68,19 +66,14 @@ export function updateGeneratedLock(
   partial = false,
   pruneTargets: readonly string[] = [],
 ): GeneratedLockFile {
-  const merged: Record<string, Readonly<Record<string, string>>> = Object.create(null) as Record<
-    string,
-    Readonly<Record<string, string>>
-  >;
+  const merged: Record<string, Readonly<Record<string, string>>> = Object.create(null) as Record<string, Readonly<Record<string, string>>>;
   if (existing !== null) {
     for (const [targetId, files] of Object.entries(existing.targets)) {
       merged[targetId] = files;
     }
   }
   for (const [targetId, files] of Object.entries(updates)) {
-    merged[targetId] = partial && merged[targetId] !== undefined
-      ? { ...merged[targetId], ...files }
-      : files;
+    merged[targetId] = partial && merged[targetId] !== undefined ? { ...merged[targetId], ...files } : files;
   }
   if (!partial) {
     for (const targetId of pruneTargets) {

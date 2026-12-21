@@ -5,23 +5,14 @@ import { isExternalCallAbort, isUnresolvedHoleAbort, type CanonValue } from '../
 import { getOrLowerArea } from '../ir/lower.ts';
 import type { IrExample } from '../ir/types.ts';
 import { validateImportedRuntimeStates } from '../runtime/imported-seed.ts';
-import {
-  cloneRuntimeState,
-  createRuntimeInitialState,
-  evalIrCreateExpr,
-  validatePostState,
-} from '../runtime/state.ts';
+import { cloneRuntimeState, createRuntimeInitialState, evalIrCreateExpr, validatePostState } from '../runtime/state.ts';
 import { runRuntimeAction, stepRuntimeQuery } from '../runtime/step.ts';
 import { makeStateReaderHooks, type RuntimeState } from '../runtime/types.ts';
 import type { CanonicalTrace, CanonicalTraceStep } from '../runtime/witness-replay.ts';
 import { unwrapType, type SemType } from '../types.ts';
 import { canonValueToTraceWire } from './repro-wire.ts';
 
-function resolveTargetRuntimeState(
-  root: RuntimeState,
-  targetAreaName: string,
-  localAreaName: string,
-): RuntimeState | undefined {
+function resolveTargetRuntimeState(root: RuntimeState, targetAreaName: string, localAreaName: string): RuntimeState | undefined {
   if (targetAreaName === localAreaName) return root;
   const direct = root.imported?.get(targetAreaName);
   if (direct !== undefined) return direct;
@@ -63,10 +54,7 @@ function serializeStateEntities(
   return { entities, nextEntityIds, hasEntities };
 }
 
-function serializeImportedStates(
-  s: RuntimeState,
-  program: ProgramEnv,
-): Record<string, unknown> | undefined {
+function serializeImportedStates(s: RuntimeState, program: ProgramEnv): Record<string, unknown> | undefined {
   if (s.imported === undefined || s.imported.size === 0) return undefined;
   const out: Record<string, unknown> = {};
   let anyDep = false;
@@ -77,9 +65,7 @@ function serializeImportedStates(
     if (!serialized.hasEntities && subImported === undefined) continue;
     anyDep = true;
     out[depName] = {
-      ...(serialized.hasEntities
-        ? { entities: serialized.entities, nextEntityIds: serialized.nextEntityIds }
-        : {}),
+      ...(serialized.hasEntities ? { entities: serialized.entities, nextEntityIds: serialized.nextEntityIds } : {}),
       ...(subImported !== undefined ? { imported: subImported } : {}),
     };
   }
@@ -145,7 +131,7 @@ export function buildCanonicalTraceFromExample(
         }
         const id = pool.nextId++;
         const fields = new Map<string, CanonValue>();
-        const initMap = new Map((g.fields ?? []).map((f) => [f.name, f] as const));
+        const initMap = new Map((g.fields ?? []).map(f => [f.name, f] as const));
         for (const [fName, fInfo] of u.fields) {
           const fInit = initMap.get(fName);
           let fv: CanonValue | null;
@@ -166,7 +152,7 @@ export function buildCanonicalTraceFromExample(
       } else if (u.kind === 'record' && g.fields !== undefined) {
         const fields: { name: string; value: CanonValue }[] = [];
         for (const [fName, fType] of u.fields) {
-          const fInit = g.fields.find((fi) => fi.name === fName);
+          const fInit = g.fields.find(fi => fi.name === fName);
           if (fInit !== undefined) {
             try {
               fields.push({ name: fName, value: evalIrExpr(fInit.value, env, irArea, area, program, undefined, 0, hooks, fType) });
@@ -229,17 +215,13 @@ export function buildCanonicalTraceFromExample(
     } else if (stmt.kind === 'step') {
       const targetArea = stmt.actionArea !== undefined ? (program.areas.get(stmt.actionArea) ?? area) : area;
       const callEntry =
-        targetArea.callables.get(stmt.actionName) ??
-        area.callables.get(stmt.actionName) ??
-        area.importedCallables.get(stmt.actionName);
+        targetArea.callables.get(stmt.actionName) ?? area.callables.get(stmt.actionName) ?? area.importedCallables.get(stmt.actionName);
       if (callEntry === undefined || (callEntry.kind !== 'action' && callEntry.kind !== 'query')) {
         return { ok: false, message: `Unknown step target "${stmt.actionName}".` };
       }
       let argVals: CanonValue[];
       try {
-        argVals = stmt.args.map((a, i) =>
-          evalIrExpr(a, env, irArea, area, program, undefined, 0, hooks, callEntry.params[i]?.type),
-        );
+        argVals = stmt.args.map((a, i) => evalIrExpr(a, env, irArea, area, program, undefined, 0, hooks, callEntry.params[i]?.type));
       } catch (err) {
         if (options?.draft === true && isUnresolvedHoleAbort(err)) break;
         return { ok: false, message: formatTraceError(err) };
@@ -259,7 +241,9 @@ export function buildCanonicalTraceFromExample(
         ? res.status === 'ok'
           ? { kind: 'result', ok: true, value: res.value }
           : { kind: 'result', ok: false, value: res.error }
-        : res.status === 'ok' ? res.value : res.error;
+        : res.status === 'ok'
+          ? res.value
+          : res.error;
       if (stmt.bind !== undefined) {
         if (stmt.bind.kind === 'plain') env.set(stmt.bind.name, outcomeVal);
         else if (stmt.bind.kind === 'ok') {
@@ -275,9 +259,7 @@ export function buildCanonicalTraceFromExample(
       callEntry.params.forEach((p, i) => {
         argsObj[p.name] = canonValueToTraceWire(argVals[i]!, p.type);
       });
-      const resType: SemType = fallible
-        ? { kind: 'result', ok: callEntry.returnType, err: callEntry.errorType }
-        : callEntry.returnType;
+      const resType: SemType = fallible ? { kind: 'result', ok: callEntry.returnType, err: callEntry.errorType } : callEntry.returnType;
       const expectedOutcome =
         callEntry.kind === 'query'
           ? { query: callEntry.name, result: canonValueToTraceWire(outcomeVal, resType) }

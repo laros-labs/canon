@@ -17,9 +17,7 @@ export function verifyScopedDraftHoles(
 ): readonly Diagnostic[] {
   if (draftHoles.length === 0 || contract.verify.allowHoles === true) return [];
 
-  const allowWeakenSet = new Set(
-    contract.expectDiff.allowWeaken.map((w) => `${w.area}::${w.symbol}`),
-  );
+  const allowWeakenSet = new Set(contract.expectDiff.allowWeaken.map(w => `${w.area}::${w.symbol}`));
   const strictSymbols = new Set<string>();
   for (const req of [...contract.expectDiff.mustModify, ...contract.expectDiff.mustAdd]) {
     if (req.symbol !== 'area_header') strictSymbols.add(`${req.area}::${req.symbol}`);

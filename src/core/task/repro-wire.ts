@@ -12,22 +12,28 @@ function isBoxedOptionElem(t: SemType | undefined): boolean {
 export function canonValueToTraceWire(val: CanonValue, semType?: SemType): unknown {
   const uType = semType !== undefined ? unwrapType(semType) : undefined;
   switch (val.kind) {
-    case 'unit': return undefined;
-    case 'bool': return val.value;
-    case 'int': return { $int: val.value.toString() };
+    case 'unit':
+      return undefined;
+    case 'bool':
+      return val.value;
+    case 'int':
+      return { $int: val.value.toString() };
     case 'timestamp':
-    case 'duration': return { $int: val.ticks.toString() };
-    case 'string': return val.value;
+    case 'duration':
+      return { $int: val.ticks.toString() };
+    case 'string':
+      return val.value;
     case 'enum':
-    case 'lattice': return val.member;
-    case 'opaque': return val.typeLabel;
-    case 'handle': return `${val.entityKind}#${val.id}`;
+    case 'lattice':
+      return val.member;
+    case 'opaque':
+      return val.typeLabel;
+    case 'handle':
+      return `${val.entityKind}#${val.id}`;
     case 'option': {
       const elemT = uType?.kind === 'option' ? uType.elem : undefined;
       if (isBoxedOptionElem(elemT)) {
-        return val.value === null
-          ? { tag: 'none' }
-          : { tag: 'some', value: canonValueToTraceWire(val.value, elemT) };
+        return val.value === null ? { tag: 'none' } : { tag: 'some', value: canonValueToTraceWire(val.value, elemT) };
       }
       return val.value === null ? null : canonValueToTraceWire(val.value, elemT);
     }
@@ -41,12 +47,10 @@ export function canonValueToTraceWire(val: CanonValue, semType?: SemType): unkno
     case 'set':
     case 'list': {
       const elemT = uType?.kind === val.kind ? uType.elem : undefined;
-      return val.elements.map((el) => canonValueToTraceWire(el, elemT));
+      return val.elements.map(el => canonValueToTraceWire(el, elemT));
     }
     case 'tuple':
-      return val.elements.map((el, i) =>
-        canonValueToTraceWire(el, uType?.kind === 'tuple' ? uType.elems[i] : undefined),
-      );
+      return val.elements.map((el, i) => canonValueToTraceWire(el, uType?.kind === 'tuple' ? uType.elems[i] : undefined));
     case 'record': {
       const rec: Record<string, unknown> = {};
       for (const f of val.fields) {

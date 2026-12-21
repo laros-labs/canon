@@ -29,7 +29,7 @@ export function resolveWireFieldCamel(canonField: string, spec: WireFieldSpecInp
 /** Live parser header check bound by `canon_core::live_supported_header`. */
 export function liveSupportedHeader(keyword: string, rawMajor: string, rawMinor: string): boolean {
   const { diagnostics } = parse(`${keyword} ${rawMajor}.${rawMinor}\narea sample\n`, 'sample.canon');
-  return !diagnostics.some((d) => d.code === 'E103');
+  return !diagnostics.some(d => d.code === 'E103');
 }
 
 const CORE_TYPE_SAMPLES: Readonly<Record<string, SemType>> = {
@@ -72,10 +72,7 @@ export function livePreToolHook(
 ): string {
   const claudePayload =
     tool === 'edit_tool'
-      ? JSON.stringify({
-          tool_name: 'Edit',
-          tool_input: { file_path: targetsProtected ? 'specs/canon_core.canon' : 'src/app.ts' },
-        })
+      ? JSON.stringify({ tool_name: 'Edit', tool_input: { file_path: targetsProtected ? 'specs/canon_core.canon' : 'src/app.ts' } })
       : tool === 'bash_tool'
         ? JSON.stringify({
             tool_name: 'Bash',
@@ -89,19 +86,13 @@ export function livePreToolHook(
                   : 'git status',
             },
           })
-        : JSON.stringify({
-            tool_name: 'Read',
-            tool_input: { file_path: targetsProtected ? 'canon.toml' : 'src/app.ts' },
-          });
+        : JSON.stringify({ tool_name: 'Read', tool_input: { file_path: targetsProtected ? 'canon.toml' : 'src/app.ts' } });
 
   const agyPayload =
     tool === 'edit_tool'
       ? JSON.stringify({
           hookEventName: 'PreToolUse',
-          toolCall: {
-            name: 'edit_file',
-            args: { TargetFile: targetsProtected ? 'specs/canon_core.canon' : 'src/app.ts' },
-          },
+          toolCall: { name: 'edit_file', args: { TargetFile: targetsProtected ? 'specs/canon_core.canon' : 'src/app.ts' } },
         })
       : tool === 'bash_tool'
         ? JSON.stringify({
@@ -121,10 +112,7 @@ export function livePreToolHook(
           })
         : JSON.stringify({
             hookEventName: 'PreToolUse',
-            toolCall: {
-              name: 'read_file',
-              args: { Path: targetsProtected ? 'canon.toml' : 'src/app.ts' },
-            },
+            toolCall: { name: 'read_file', args: { Path: targetsProtected ? 'canon.toml' : 'src/app.ts' } },
           });
 
   const hookOpts = {
@@ -141,10 +129,7 @@ export function livePreToolHook(
 }
 
 /** Live closed-world `imports only` check bound by `canon_core::live_imports_only`. */
-export function liveImportsOnly(
-  strictMode: boolean,
-  target: 'self_area' | 'duplicate_area' | 'known_area' | 'unknown_area',
-): string {
+export function liveImportsOnly(strictMode: boolean, target: 'self_area' | 'duplicate_area' | 'known_area' | 'unknown_area'): string {
   const inputs =
     target === 'self_area'
       ? [{ file: 'app.canon', ast: parse('canon 0.8\narea app\n  imports only app\n', 'app.canon').ast! }]
@@ -160,7 +145,7 @@ export function liveImportsOnly(
             ]
           : [{ file: 'app.canon', ast: parse('canon 0.8\narea app\n  imports only missing_area\n', 'app.canon').ast! }];
 
-  const codes = new Set(checkProgram(inputs, { strictImportsOnly: strictMode }).diagnostics.map((d) => d.code));
+  const codes = new Set(checkProgram(inputs, { strictImportsOnly: strictMode }).diagnostics.map(d => d.code));
   if (codes.has('E504')) return 'reject_self_e504';
   if (codes.has('E202')) return 'reject_dup_e202';
   if (codes.has('E201')) return 'reject_unknown_e201';
@@ -212,10 +197,10 @@ ${negRule}example "check"
 }
 `;
   const parsed = parse(src, 'refinement.canon');
-  if (parsed.diagnostics.some((d) => d.severity === 'error')) return 'type_mismatch_e205';
+  if (parsed.diagnostics.some(d => d.severity === 'error')) return 'type_mismatch_e205';
   const diags = checkProgram([{ file: 'refinement.canon', ast: parsed.ast! }]).diagnostics;
-  if (diags.some((d) => d.code === 'E205')) return 'type_mismatch_e205';
-  if (diags.some((d) => d.code === 'E402' || d.code === 'E401' || d.code === 'E407')) return 'runtime_disabled_e402';
+  if (diags.some(d => d.code === 'E205')) return 'type_mismatch_e205';
+  if (diags.some(d => d.code === 'E402' || d.code === 'E401' || d.code === 'E407')) return 'runtime_disabled_e402';
   return 'refined_ok';
 }
 
@@ -226,7 +211,7 @@ function evalCoreRegressionCase(c: string): boolean {
       const cleanSrc = warnSrc.replace('return state.n', 'return next(state.n)');
       const wDiags = checkProgram([{ file: 'a.canon', ast: parse(warnSrc, 'a.canon').ast! }]).diagnostics;
       const cDiags = checkProgram([{ file: 'b.canon', ast: parse(cleanSrc, 'b.canon').ast! }]).diagnostics;
-      return wDiags.some((d) => d.code === 'W230') && !cDiags.some((d) => d.code === 'W230');
+      return wDiags.some(d => d.code === 'W230') && !cDiags.some(d => d.code === 'W230');
     }
     case 'contextual_keywords': {
       const src = `canon 0.8
@@ -278,11 +263,7 @@ example "hits" because "Hits hole." {
       if (p.diagnostics.length > 0 || p.ast === null) return false;
       const draft = checkProgram([{ file: 'holes.canon', ast: p.ast }], { draft: true }).diagnostics;
       const strict = checkProgram([{ file: 'holes.canon', ast: p.ast }], { draft: false }).diagnostics;
-      return (
-        draft.some((d) => d.code === 'W414') &&
-        !draft.some((d) => d.severity === 'error') &&
-        strict.some((d) => d.severity === 'error')
-      );
+      return draft.some(d => d.code === 'W414') && !draft.some(d => d.severity === 'error') && strict.some(d => d.severity === 'error');
     }
     case 'dead_actions_w412_vs_e405': {
       const seededSrc = `canon 0.8
@@ -302,7 +283,7 @@ action blocked() because "Impossible guard." { requires false }
 `;
       const sDiags = checkProgram([{ file: 'live.canon', ast: parse(seededSrc, 'live.canon').ast! }]).diagnostics;
       const dDiags = checkProgram([{ file: 'dead.canon', ast: parse(unreachSrc, 'dead.canon').ast! }]).diagnostics;
-      return !sDiags.some((d) => d.code === 'W412') && dDiags.some((d) => d.code === 'E405' || d.code === 'W412');
+      return !sDiags.some(d => d.code === 'W412') && dDiags.some(d => d.code === 'E405' || d.code === 'W412');
     }
     default:
       throw new Error(`Unknown CoreRegressionCase "${c}"`);

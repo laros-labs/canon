@@ -33,7 +33,7 @@ export function getTargetExportedBindings(sf: ts.SourceFile): Map<string, string
   const localToExport = new Map<string, string>();
   for (const stmt of sf.statements) {
     const mods = ts.canHaveModifiers(stmt) ? ts.getModifiers(stmt) : undefined;
-    const isExp = mods?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) ?? false;
+    const isExp = mods?.some(m => m.kind === ts.SyntaxKind.ExportKeyword) ?? false;
     if (isExp && ts.isFunctionDeclaration(stmt) && stmt.name !== undefined) {
       localToExport.set(stmt.name.text, stmt.name.text);
     } else if (isExp && ts.isVariableStatement(stmt)) {
@@ -80,36 +80,41 @@ export function normalizeTsType(
       const decl = sym.declarations?.[0];
       const declRel = decl !== undefined ? ws.relInsideRoot(decl.getSourceFile().fileName) : null;
       const isBuiltinWrapper =
-        sym.name === 'Array' || sym.name === 'ReadonlyArray' || sym.name === 'Promise' ||
-        sym.name === 'Set' || sym.name === 'ReadonlySet' || sym.name === 'Map' ||
-        sym.name === 'ReadonlyMap' || sym.name === 'Record';
+        sym.name === 'Array' ||
+        sym.name === 'ReadonlyArray' ||
+        sym.name === 'Promise' ||
+        sym.name === 'Set' ||
+        sym.name === 'ReadonlySet' ||
+        sym.name === 'Map' ||
+        sym.name === 'ReadonlyMap' ||
+        sym.name === 'Record';
       if (isBuiltinWrapper) {
         const args = checker.getTypeArguments(t as ts.TypeReference);
-        const parts = args.map((a) => normalizeTsType(a, checker, ws, visiting));
+        const parts = args.map(a => normalizeTsType(a, checker, ws, visiting));
         return {
-          key: `${sym.name}<${parts.map((p) => p.key).join(',')}>`,
-          hasDomain: parts.some((p) => p.hasDomain),
-          domainNames: parts.flatMap((p) => p.domainNames),
+          key: `${sym.name}<${parts.map(p => p.key).join(',')}>`,
+          hasDomain: parts.some(p => p.hasDomain),
+          domainNames: parts.flatMap(p => p.domainNames),
         };
       }
       if (declRel !== null && !declRel.includes('node_modules/') && !declRel.startsWith('__')) {
         const typeArgs = (t as ts.TypeReference).typeArguments ?? t.aliasTypeArguments ?? [];
-        const argParts = typeArgs.map((a) => normalizeTsType(a, checker, ws, visiting));
-        const suffix = argParts.length > 0 ? `<${argParts.map((p) => p.key).join(',')}>` : '';
+        const argParts = typeArgs.map(a => normalizeTsType(a, checker, ws, visiting));
+        const suffix = argParts.length > 0 ? `<${argParts.map(p => p.key).join(',')}>` : '';
         return {
           key: `dom:${declRel}:${sym.name}${suffix}`,
           hasDomain: true,
-          domainNames: [sym.name, ...argParts.flatMap((p) => p.domainNames)],
+          domainNames: [sym.name, ...argParts.flatMap(p => p.domainNames)],
         };
       }
     }
     if (t.isUnion() || t.isIntersection()) {
-      const parts = t.types.map((m) => normalizeTsType(m, checker, ws, visiting));
-      const keys = [...new Set(parts.map((p) => p.key))].sort();
+      const parts = t.types.map(m => normalizeTsType(m, checker, ws, visiting));
+      const keys = [...new Set(parts.map(p => p.key))].sort();
       return {
         key: `${t.isUnion() ? 'union' : 'inter'}(${keys.join(t.isUnion() ? '|' : '&')})`,
-        hasDomain: parts.some((p) => p.hasDomain),
-        domainNames: parts.flatMap((p) => p.domainNames),
+        hasDomain: parts.some(p => p.hasDomain),
+        domainNames: parts.flatMap(p => p.domainNames),
       };
     }
     return prim(checker.typeToString(t));
@@ -124,12 +129,7 @@ function hasBindableParameters(fnNode: ts.SignatureDeclaration): boolean {
     const sym = (p as unknown as { readonly symbol?: ts.Symbol }).symbol;
     if (sym === undefined) return false;
     // TS 5.9 getSignatureFromDeclaration crashes on non-ctor Property-flagged params when resolveName returns undefined.
-    if (
-      !isCtor &&
-      (sym.flags & ts.SymbolFlags.Property) !== 0 &&
-      !ts.isObjectBindingPattern(p.name) &&
-      !ts.isArrayBindingPattern(p.name)
-    ) {
+    if (!isCtor && (sym.flags & ts.SymbolFlags.Property) !== 0 && !ts.isObjectBindingPattern(p.name) && !ts.isArrayBindingPattern(p.name)) {
       return false;
     }
   }
@@ -149,17 +149,17 @@ export function getCallSignatureKey(
       : checker.getSignaturesOfType(checker.getTypeAtLocation(fnNode), ts.SignatureKind.Call)[0];
     if (sig === undefined) return null;
 
-    const params = sig.getParameters().map((p) => {
+    const params = sig.getParameters().map(p => {
       const pt = checker.getTypeOfSymbolAtLocation(p, fnNode);
       return { name: p.name, norm: normalizeTsType(pt, checker, ws), str: checker.typeToString(pt) };
     });
     const retType = sig.getReturnType();
     const retNorm = normalizeTsType(retType, checker, ws);
     return {
-      sigKey: `(${params.map((p) => p.norm.key).join(',')})=>${retNorm.key}`,
-      sigText: `(${params.map((p) => `${p.name}: ${p.str}`).join(', ')}) => ${checker.typeToString(retType)}`,
-      hasDomainType: params.some((p) => p.norm.hasDomain) || retNorm.hasDomain,
-      domainNames: [...new Set([...params.flatMap((p) => p.norm.domainNames), ...retNorm.domainNames])],
+      sigKey: `(${params.map(p => p.norm.key).join(',')})=>${retNorm.key}`,
+      sigText: `(${params.map(p => `${p.name}: ${p.str}`).join(', ')}) => ${checker.typeToString(retType)}`,
+      hasDomainType: params.some(p => p.norm.hasDomain) || retNorm.hasDomain,
+      domainNames: [...new Set([...params.flatMap(p => p.norm.domainNames), ...retNorm.domainNames])],
     };
   } catch {
     return null;
@@ -221,11 +221,7 @@ export function isBoundaryLegalImport(
   return true;
 }
 
-export function collectNamedFunctionsInFile(
-  relPath: string,
-  sf: ts.SourceFile,
-  ws: TsTargetWorkspace,
-): CandidateAddedFn[] {
+export function collectNamedFunctionsInFile(relPath: string, sf: ts.SourceFile, ws: TsTargetWorkspace): CandidateAddedFn[] {
   const skelByNameAndLine = new Map<string, FunctionSkeleton>();
   for (const sk of extractFunctionSkeletons(relPath, sf.text, 20)) {
     skelByNameAndLine.set(`${sk.name}:${sk.line}`, sk);
@@ -249,13 +245,17 @@ export function collectNamedFunctionsInFile(
   const visit = (node: ts.Node): void => {
     if (
       (ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node)) &&
-      node.body !== undefined && node.name !== undefined && ts.isIdentifier(node.name)
+      node.body !== undefined &&
+      node.name !== undefined &&
+      ts.isIdentifier(node.name)
     ) {
       if (!(ts.isMethodDeclaration(node) && ADAPTER_METHOD_NAMES.has(node.name.text) && isInsideSpecAdapter(node, ws))) {
         push(node.name.text, node, node);
       }
     } else if (
-      ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer !== undefined &&
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.initializer !== undefined &&
       (ts.isArrowFunction(node.initializer) || ts.isFunctionExpression(node.initializer)) &&
       !isInsideSpecAdapter(node, ws)
     ) {

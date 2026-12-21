@@ -1,21 +1,7 @@
 import type { IdentNode, TypeExpr } from '../ast.ts';
 import type { Diagnostic, Span } from '../diagnostics.ts';
-import {
-  addDiag,
-  fileForSpan,
-  resolveNamedTypeRef,
-  resolveTypeExpr,
-  type AreaEnv,
-  type ProgramEnv,
-} from '../env.ts';
-import {
-  BUILTIN_FUNCTION_NAMES,
-  BUILTIN_TYPE_NAMES,
-  formatSemType,
-  typeEquals,
-  type SemEntityField,
-  type SemType,
-} from '../types.ts';
+import { addDiag, fileForSpan, resolveNamedTypeRef, resolveTypeExpr, type AreaEnv, type ProgramEnv } from '../env.ts';
+import { BUILTIN_FUNCTION_NAMES, BUILTIN_TYPE_NAMES, formatSemType, typeEquals, type SemEntityField, type SemType } from '../types.ts';
 import { withTypeParams } from './generics.ts';
 
 function resolveParams(
@@ -28,25 +14,15 @@ function resolveParams(
   const out = [];
   for (const p of params) {
     if (seen.has(p.name.name)) {
-      addDiag(
-        diags,
-        'E202',
-        fileForSpan(area, p.name.span),
-        p.name.span,
-        `Duplicate parameter name "${p.name.name}".`,
-        { area: area.areaName },
-      );
+      addDiag(diags, 'E202', fileForSpan(area, p.name.span), p.name.span, `Duplicate parameter name "${p.name.name}".`, {
+        area: area.areaName,
+      });
       continue;
     }
     if (BUILTIN_FUNCTION_NAMES.has(p.name.name) || BUILTIN_TYPE_NAMES.has(p.name.name)) {
-      addDiag(
-        diags,
-        'E203',
-        fileForSpan(area, p.name.span),
-        p.name.span,
-        `Parameter "${p.name.name}" shadows built-in "${p.name.name}".`,
-        { area: area.areaName },
-      );
+      addDiag(diags, 'E203', fileForSpan(area, p.name.span), p.name.span, `Parameter "${p.name.name}" shadows built-in "${p.name.name}".`, {
+        area: area.areaName,
+      });
     }
     seen.add(p.name.name);
     const type = resolveTypeExpr(area, program, p.type, diags);
@@ -55,38 +31,22 @@ function resolveParams(
   return out;
 }
 
-export function resolveAreaAliases(
-  area: AreaEnv,
-  program: ProgramEnv,
-  diags: Diagnostic[],
-): void {
+export function resolveAreaAliases(area: AreaEnv, program: ProgramEnv, diags: Diagnostic[]): void {
   for (const decl of area.spec.decls) {
     if (decl.kind !== 'TypeDecl' || decl.def.kind !== 'alias') continue;
     const entry = area.types.get(decl.name.name);
     if (entry === undefined || entry.semType.kind !== 'error') continue;
     const visited = new Set<string>([`${area.areaName}::${decl.name.name}`]);
     const def = decl.def;
-    const base = withTypeParams(area, decl.typeParams, () =>
-      resolveTypeExpr(area, program, def.base, diags, visited),
-    );
+    const base = withTypeParams(area, decl.typeParams, () => resolveTypeExpr(area, program, def.base, diags, visited));
     entry.semType =
       entry.aliasWhere !== undefined && base.kind !== 'error'
-        ? {
-            kind: 'refined_alias',
-            area: area.areaName,
-            name: decl.name.name,
-            base,
-            where: entry.aliasWhere,
-          }
+        ? { kind: 'refined_alias', area: area.areaName, name: decl.name.name, base, where: entry.aliasWhere }
         : base;
   }
 }
 
-export function resolveAreaTypesAndSigs(
-  area: AreaEnv,
-  program: ProgramEnv,
-  diags: Diagnostic[],
-): void {
+export function resolveAreaTypesAndSigs(area: AreaEnv, program: ProgramEnv, diags: Diagnostic[]): void {
   const seenExternalBindFns = new Set<string>();
   for (const clause of area.header.clauses) {
     if (clause.kind === 'owns_enum') {
@@ -104,14 +64,7 @@ export function resolveAreaTypesAndSigs(
               { area: area.areaName },
             );
           } else {
-            addDiag(
-              diags,
-              'E201',
-              area.file,
-              e.span,
-              `Unknown enum or lattice "${e.name}" in "owns enum".`,
-              { area: area.areaName },
-            );
+            addDiag(diags, 'E201', area.file, e.span, `Unknown enum or lattice "${e.name}" in "owns enum".`, { area: area.areaName });
           }
         } else if (entry.semType.kind !== 'enum' && entry.semType.kind !== 'lattice') {
           addDiag(
@@ -123,14 +76,9 @@ export function resolveAreaTypesAndSigs(
             { area: area.areaName },
           );
         } else if (!area.bindsSchemaTargets.has(e.name)) {
-          addDiag(
-            diags,
-            'E508',
-            area.file,
-            e.span,
-            `Owned enum "${e.name}" requires a matching "binds schema ${e.name} = ..." binding.`,
-            { area: area.areaName },
-          );
+          addDiag(diags, 'E508', area.file, e.span, `Owned enum "${e.name}" requires a matching "binds schema ${e.name} = ..." binding.`, {
+            area: area.areaName,
+          });
         }
       }
     } else if (clause.kind === 'binds_schema') {
@@ -146,14 +94,9 @@ export function resolveAreaTypesAndSigs(
         t.kind !== 'union' &&
         t.kind !== 'subset'
       ) {
-        addDiag(
-          diags,
-          'E508',
-          area.file,
-          clause.target.span,
-          `Invalid "binds schema" target "${clause.target.name.name}".`,
-          { area: area.areaName },
-        );
+        addDiag(diags, 'E508', area.file, clause.target.span, `Invalid "binds schema" target "${clause.target.name.name}".`, {
+          area: area.areaName,
+        });
       }
     } else if (clause.kind === 'binds_fn' && clause.sig !== undefined) {
       const entry = area.callables.get(clause.name.name);
@@ -166,14 +109,9 @@ export function resolveAreaTypesAndSigs(
             typeEquals(nextRet, entry.returnType) &&
             nextParams.every((p, i) => typeEquals(p.type, entry.params[i]!.type));
           if (!matches) {
-            addDiag(
-              diags,
-              'E205',
-              area.file,
-              clause.span,
-              `Conflicting "binds fn" signatures for "${clause.name.name}" across targets.`,
-              { area: area.areaName },
-            );
+            addDiag(diags, 'E205', area.file, clause.span, `Conflicting "binds fn" signatures for "${clause.name.name}" across targets.`, {
+              area: area.areaName,
+            });
           }
         } else {
           seenExternalBindFns.add(clause.name.name);
@@ -265,7 +203,7 @@ export function resolveAreaTypesAndSigs(
             for (const v of decl.def.kind === 'union' ? decl.def.variants : []) {
               if (seenVariants.has(v.name.name)) continue;
               seenVariants.add(v.name.name);
-              const argTypes = v.payload.map((p) => resolveTypeExpr(area, program, p, diags));
+              const argTypes = v.payload.map(p => resolveTypeExpr(area, program, p, diags));
               variants.set(v.name.name, argTypes);
               const qCtor = area.qualifiedConstructors.get(`${decl.name.name}::${v.name.name}`);
               if (qCtor !== undefined && qCtor.kind === 'union_variant') {
@@ -277,17 +215,11 @@ export function resolveAreaTypesAndSigs(
         } else if (decl.def.kind === 'alias' && entry.semType.kind === 'error') {
           const visited = new Set<string>([`${area.areaName}::${decl.name.name}`]);
           const base = withTypeParams(area, decl.typeParams, () =>
-            resolveTypeExpr(area, program, decl.def.kind === 'alias' ? decl.def.base : decl.def as never, diags, visited),
+            resolveTypeExpr(area, program, decl.def.kind === 'alias' ? decl.def.base : (decl.def as never), diags, visited),
           );
           entry.semType =
             entry.aliasWhere !== undefined && base.kind !== 'error'
-              ? {
-                  kind: 'refined_alias',
-                  area: area.areaName,
-                  name: decl.name.name,
-                  base,
-                  where: entry.aliasWhere,
-                }
+              ? { kind: 'refined_alias', area: area.areaName, name: decl.name.name, base, where: entry.aliasWhere }
               : base;
         }
         break;
@@ -307,12 +239,7 @@ export function resolveAreaTypesAndSigs(
             continue;
           }
           const type = resolveTypeExpr(area, program, f.type, diags);
-          area.stateFields.set(f.name.name, {
-            name: f.name.name,
-            type,
-            init: f.init,
-            span: f.name.span,
-          });
+          area.stateFields.set(f.name.name, { name: f.name.name, type, init: f.init, span: f.name.span });
         }
         break;
       }
@@ -359,14 +286,8 @@ export function resolveAreaTypesAndSigs(
         const entry = area.callables.get(decl.name.name);
         if (entry !== undefined && (entry.kind === 'action' || entry.kind === 'query')) {
           entry.params = resolveParams(area, program, decl.params, diags);
-          entry.returnType =
-            decl.returnType !== undefined
-              ? resolveTypeExpr(area, program, decl.returnType, diags)
-              : { kind: 'unit' };
-          entry.errorType =
-            decl.errorType !== undefined
-              ? resolveTypeExpr(area, program, decl.errorType, diags)
-              : { kind: 'never' };
+          entry.returnType = decl.returnType !== undefined ? resolveTypeExpr(area, program, decl.returnType, diags) : { kind: 'unit' };
+          entry.errorType = decl.errorType !== undefined ? resolveTypeExpr(area, program, decl.errorType, diags) : { kind: 'never' };
         }
         break;
       }

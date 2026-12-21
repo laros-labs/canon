@@ -10,7 +10,7 @@ function intersectMTypes(baseMt: MType, headMt: MType): MType | null {
   if (baseMt.kind !== headMt.kind) return null;
   if (baseMt.kind === 'enum' && headMt.kind === 'enum') {
     const baseSet = new Set(baseMt.members);
-    const shared = headMt.members.filter((m) => baseSet.has(m));
+    const shared = headMt.members.filter(m => baseSet.has(m));
     return shared.length === 0 ? null : { ...headMt, members: shared };
   }
   if (baseMt.kind === 'set_bits' && headMt.kind === 'set_bits') {
@@ -53,8 +53,8 @@ export function computeSymbolicGridFlips(
     if (shared === null) return [];
     mTypes.push(shared);
   }
-  const baseRows = baseGrid.rows.map((r) => r.patterns.map((p, i) => compileMPat(p, mTypes[i]!, baseParamTypes[i]!, baseArea, baseProgram)));
-  const headRows = headGrid.rows.map((r) => r.patterns.map((p, i) => compileMPat(p, mTypes[i]!, paramTypes[i]!, headArea, headProgram)));
+  const baseRows = baseGrid.rows.map(r => r.patterns.map((p, i) => compileMPat(p, mTypes[i]!, baseParamTypes[i]!, baseArea, baseProgram)));
+  const headRows = headGrid.rows.map(r => r.patterns.map((p, i) => compileMPat(p, mTypes[i]!, paramTypes[i]!, headArea, headProgram)));
 
   const flips: GridCellFlip[] = [];
   const seen = new Set<string>();

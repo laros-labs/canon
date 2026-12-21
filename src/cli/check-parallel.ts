@@ -17,12 +17,7 @@ import {
   type Diagnostic,
   type ProgramEnv,
 } from '../core/index.ts';
-import {
-  computeAreaRuntimeCacheKey,
-  deserializeCachedDiags,
-  serializeCachedDiags,
-  type CheckCacheStore,
-} from './check-cache.ts';
+import { computeAreaRuntimeCacheKey, deserializeCachedDiags, serializeCachedDiags, type CheckCacheStore } from './check-cache.ts';
 
 export interface CheckWorkerInput {
   readonly files: readonly { readonly file: string; readonly content: string }[];
@@ -97,30 +92,20 @@ export async function runCheckWorkerFromStdin(): Promise<number> {
     onlyAreas: new Set(payload.areas),
     collectTimings: payload.collectTimings,
   });
-  const out: CheckWorkerOutput = {
-    diagnostics: checkRes.diagnostics,
-    areaTimings: checkRes.timings?.areas ?? [],
-  };
+  const out: CheckWorkerOutput = { diagnostics: checkRes.diagnostics, areaTimings: checkRes.timings?.areas ?? [] };
   process.stdout.write(JSON.stringify(out));
   return 0;
 }
 
-function spawnCheckWorker(
-  cmd: string,
-  prefixArgs: readonly string[],
-  input: CheckWorkerInput,
-): Promise<CheckWorkerOutput> {
+function spawnCheckWorker(cmd: string, prefixArgs: readonly string[], input: CheckWorkerInput): Promise<CheckWorkerOutput> {
   return new Promise((resolvePromise, rejectPromise) => {
-    const child = spawn(cmd, [...prefixArgs], {
-      env: { ...process.env, CANON_CHECK_WORKER: '1' },
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
+    const child = spawn(cmd, [...prefixArgs], { env: { ...process.env, CANON_CHECK_WORKER: '1' }, stdio: ['pipe', 'pipe', 'pipe'] });
     const stdoutChunks: Buffer[] = [];
     const stderrChunks: Buffer[] = [];
     child.stdout.on('data', (d: Buffer) => stdoutChunks.push(d));
     child.stderr.on('data', (d: Buffer) => stderrChunks.push(d));
     child.on('error', rejectPromise);
-    child.on('close', (code) => {
+    child.on('close', code => {
       const stderr = Buffer.concat(stderrChunks).toString('utf8').trim();
       if (code !== 0) {
         rejectPromise(new Error(`canon __check-worker exited with ${code}${stderr ? `: ${stderr}` : ''}`));
@@ -142,10 +127,7 @@ function areaRuntimeWeight(area: AreaEnv): number {
 }
 
 function partitionAreasLpt(areas: readonly AreaEnv[], workerCount: number): readonly (readonly string[])[] {
-  const buckets: { weight: number; names: string[] }[] = Array.from({ length: workerCount }, () => ({
-    weight: 0,
-    names: [],
-  }));
+  const buckets: { weight: number; names: string[] }[] = Array.from({ length: workerCount }, () => ({ weight: 0, names: [] }));
   const sorted = [...areas].sort((a, b) => areaRuntimeWeight(b) - areaRuntimeWeight(a));
   for (const area of sorted) {
     let best = buckets[0]!;
@@ -155,7 +137,7 @@ function partitionAreasLpt(areas: readonly AreaEnv[], workerCount: number): read
     best.weight += Math.max(1, areaRuntimeWeight(area));
     best.names.push(area.areaName);
   }
-  return buckets.filter((b) => b.names.length > 0).map((b) => b.names);
+  return buckets.filter(b => b.names.length > 0).map(b => b.names);
 }
 
 /** Resolves worker count from `--jobs` / `CANON_JOBS`, defaulting to `1` so `SEEDED_IMPORT_CACHE` stays warm. */
@@ -195,13 +177,10 @@ export async function runParallelAreaRuntimeChecks(params: {
   const { program, parsedSpecs, contents, staticDiags, draft, strictImportsOnly, jobs, collectTimings, cache } = params;
   const isBlocked = (area: AreaEnv): boolean =>
     staticDiags.some(
-      (d) =>
-        d.severity === 'error' &&
-        (d.area === area.areaName || area.fileSet.has(d.file)) &&
-        !(draft && d.code === 'E305'),
+      d => d.severity === 'error' && (d.area === area.areaName || area.fileSet.has(d.file)) && !(draft && d.code === 'E305'),
     );
 
-  const runtimeAreas = program.areaOrder.filter((a) => !isBlocked(a) && areaNeedsRuntimeCheck(a));
+  const runtimeAreas = program.areaOrder.filter(a => !isBlocked(a) && areaNeedsRuntimeCheck(a));
   if (runtimeAreas.length === 0) {
     return { diagnostics: [], areaTimings: [], workerCount: 0, cacheHits: 0, cacheTotal: 0 };
   }
@@ -231,8 +210,7 @@ export async function runParallelAreaRuntimeChecks(params: {
 
   if (missAreas.length > 0) {
     const workerCmd = resolveWorkerCommand();
-    const canParallel =
-      jobs > 1 && missAreas.length > 1 && process.env.CANON_CHECK_WORKER !== '1' && workerCmd !== null;
+    const canParallel = jobs > 1 && missAreas.length > 1 && process.env.CANON_CHECK_WORKER !== '1' && workerCmd !== null;
     const missOutputs: CheckWorkerOutput[] = [];
     if (!canParallel) {
       workerCount = 1;
@@ -240,29 +218,23 @@ export async function runParallelAreaRuntimeChecks(params: {
         draft,
         strictImportsOnly,
         skipStaticChecks: true,
-        onlyAreas: new Set(missAreas.map((a) => a.areaName)),
+        onlyAreas: new Set(missAreas.map(a => a.areaName)),
         collectTimings,
       });
       missOutputs.push({ diagnostics: res.diagnostics, areaTimings: res.timings?.areas ?? [] });
     } else {
       const buckets = partitionAreasLpt(missAreas, Math.min(jobs, missAreas.length));
       workerCount = buckets.length;
-      const files = parsedSpecs.map((s) => ({ file: s.file, content: contents.get(s.file) ?? '' }));
+      const files = parsedSpecs.map(s => ({ file: s.file, content: contents.get(s.file) ?? '' }));
       const outputs = await Promise.all(
-        buckets.map((areas) =>
-          spawnCheckWorker(workerCmd.cmd, workerCmd.prefixArgs, {
-            files,
-            areas,
-            draft,
-            strictImportsOnly,
-            collectTimings,
-          }),
+        buckets.map(areas =>
+          spawnCheckWorker(workerCmd.cmd, workerCmd.prefixArgs, { files, areas, draft, strictImportsOnly, collectTimings }),
         ),
       );
       missOutputs.push(...outputs);
     }
 
-    const missByArea = new Map<string, Diagnostic[]>(missAreas.map((a) => [a.areaName, []]));
+    const missByArea = new Map<string, Diagnostic[]>(missAreas.map(a => [a.areaName, []]));
     for (const out of missOutputs) {
       for (const d of out.diagnostics) {
         if (d.area !== undefined) {
@@ -288,9 +260,7 @@ export async function runParallelAreaRuntimeChecks(params: {
     for (const out of missOutputs) {
       for (const t of out.areaTimings) timingByArea.set(t.area, t);
     }
-    missTimings = program.areaOrder
-      .map((a) => timingByArea.get(a.areaName))
-      .filter((t): t is AreaCheckTiming => t !== undefined);
+    missTimings = program.areaOrder.map(a => timingByArea.get(a.areaName)).filter((t): t is AreaCheckTiming => t !== undefined);
   }
 
   const mergedDiags: Diagnostic[] = [];
@@ -299,13 +269,7 @@ export async function runParallelAreaRuntimeChecks(params: {
     if (list !== undefined) mergedDiags.push(...list);
   }
   mergedDiags.push(...trailing);
-  return {
-    diagnostics: mergedDiags,
-    areaTimings: missTimings,
-    workerCount,
-    cacheHits,
-    cacheTotal: runtimeAreas.length,
-  };
+  return { diagnostics: mergedDiags, areaTimings: missTimings, workerCount, cacheHits, cacheTotal: runtimeAreas.length };
 }
 
 /** Formats phase and per-area timing breakdown for `canon check --profile` (printed to stderr). */
@@ -317,13 +281,11 @@ export function formatCheckProfileReport(report: CheckProfileReport): string {
   const slowest = [...report.areas]
     .sort((a, b) => b.totalMs - a.totalMs)
     .slice(0, 10)
-    .filter((a) => a.totalMs >= 1);
+    .filter(a => a.totalMs >= 1);
   if (slowest.length > 0) {
     lines.push('[profile] top areas:');
     for (const a of slowest) {
-      lines.push(
-        `  - ${a.area}: ${a.totalMs}ms (examples=${a.examplesMs}ms, dead_actions=${a.deadActionsMs}ms)`,
-      );
+      lines.push(`  - ${a.area}: ${a.totalMs}ms (examples=${a.examplesMs}ms, dead_actions=${a.deadActionsMs}ms)`);
     }
   }
   return lines.join('\n');
@@ -345,7 +307,7 @@ export function handleCheckRatchet(params: {
   const ratchetRel = ratchetFileFlag ?? config.hygiene.ratchet_file ?? '.canon/hygiene-ratchet.json';
   const ratchetDiskPath = resolve(workspaceRoot, ratchetRel);
   if (ratchetUpdate) {
-    if (usedExplicitFiles || cliTargets.length > 0 || allDiags.some((d) => d.severity === 'error')) {
+    if (usedExplicitFiles || cliTargets.length > 0 || allDiags.some(d => d.severity === 'error')) {
       console.error('canon check: --ratchet-update requires a full workspace check with zero errors.');
       return 2;
     }

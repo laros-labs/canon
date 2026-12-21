@@ -112,9 +112,7 @@ export function buildNameTables(
     const k = callableKey(cArea, cName);
     if (ruleFnByKey.has(k)) return null;
     const safeName = sanitizeIdent(cName);
-    let fnName = isLocal
-      ? `${localPrefix}${safeName}`
-      : `fn_${sanitizeIdent(cArea)}__${foreignSubPrefix}${safeName}`;
+    let fnName = isLocal ? `${localPrefix}${safeName}` : `fn_${sanitizeIdent(cArea)}__${foreignSubPrefix}${safeName}`;
     while (usedFnNames.has(fnName)) fnName = `_${fnName}`;
     usedFnNames.add(fnName);
     ruleFnByKey.set(k, fnName);
@@ -157,9 +155,18 @@ export function buildNameTables(
     if (visitedTypes.has(t)) return;
     visitedTypes.add(t);
     switch (t.kind) {
-      case 'refined_alias': registerType(t.area, t.name, t, false, true, t.where); ensureType(t.base); return;
-      case 'enum': case 'lattice': case 'opaque': registerType(t.area, t.name, t, false); return;
-      case 'tuple': for (const el of t.elems) ensureType(el); return;
+      case 'refined_alias':
+        registerType(t.area, t.name, t, false, true, t.where);
+        ensureType(t.base);
+        return;
+      case 'enum':
+      case 'lattice':
+      case 'opaque':
+        registerType(t.area, t.name, t, false);
+        return;
+      case 'tuple':
+        for (const el of t.elems) ensureType(el);
+        return;
       case 'subset': {
         registerType(t.area, t.name, t, false);
         const pe = program.areas.get(t.parentEnum.area)?.types.get(t.parentEnum.name);
@@ -174,11 +181,27 @@ export function buildNameTables(
         registerType(t.area, t.name, t, false);
         for (const argTs of t.variants.values()) for (const at of argTs) ensureType(at);
         return;
-      case 'atom': registerType(t.area, t.name, t, false); for (const ft of t.fields.values()) ensureType(ft); return;
-      case 'entity': registerType(t.area, t.name, t, false); for (const fi of t.fields.values()) ensureType(fi.type); return;
-      case 'option': case 'list': case 'set': ensureType(t.elem); return;
-      case 'result': ensureType(t.ok); ensureType(t.err); return;
-      case 'map': ensureType(t.key); ensureType(t.value); return;
+      case 'atom':
+        registerType(t.area, t.name, t, false);
+        for (const ft of t.fields.values()) ensureType(ft);
+        return;
+      case 'entity':
+        registerType(t.area, t.name, t, false);
+        for (const fi of t.fields.values()) ensureType(fi.type);
+        return;
+      case 'option':
+      case 'list':
+      case 'set':
+        ensureType(t.elem);
+        return;
+      case 'result':
+        ensureType(t.ok);
+        ensureType(t.err);
+        return;
+      case 'map':
+        ensureType(t.key);
+        ensureType(t.value);
+        return;
     }
   };
 
@@ -228,7 +251,7 @@ export function buildNameTables(
 
   const exprNeedsRuntimeCtx = (expr: IrExpr, defaultArea: string): boolean => {
     let found = false;
-    visitIrExpr(expr, (node) => {
+    visitIrExpr(expr, node => {
       if (found) return false;
       if (node.kind === 'state_field' || node.kind === 'unchanged_all') {
         found = true;
@@ -243,8 +266,7 @@ export function buildNameTables(
         if (
           tgt.kind === 'query' ||
           (tgt.kind === 'builtin' && (tgt.name === 'instances' || tgt.name === 'live' || tgt.name === 'unchanged')) ||
-          ((tgt.kind === 'rule' || tgt.kind === 'grid') &&
-            isReaderByKey.get(callableKey(tgt.area ?? defaultArea, tgt.name)) === true)
+          ((tgt.kind === 'rule' || tgt.kind === 'grid') && isReaderByKey.get(callableKey(tgt.area ?? defaultArea, tgt.name)) === true)
         ) {
           found = true;
           return false;
@@ -267,19 +289,25 @@ export function buildNameTables(
         needsCtx = exprNeedsRuntimeCtx(body.expr, r.irRule.area);
       } else {
         for (const sk of body.skips) {
-          if (exprNeedsRuntimeCtx(sk.condition, r.irRule.area)) { needsCtx = true; break; }
+          if (exprNeedsRuntimeCtx(sk.condition, r.irRule.area)) {
+            needsCtx = true;
+            break;
+          }
         }
         if (!needsCtx) {
           for (const br of body.branches) {
-            if (br.condition !== undefined && exprNeedsRuntimeCtx(br.condition, r.irRule.area)) { needsCtx = true; break; }
-            visitIrOutcome(br.outcome, (n) => {
+            if (br.condition !== undefined && exprNeedsRuntimeCtx(br.condition, r.irRule.area)) {
+              needsCtx = true;
+              break;
+            }
+            visitIrOutcome(br.outcome, n => {
               if (!needsCtx && exprNeedsRuntimeCtx(n, r.irRule.area)) needsCtx = true;
             });
             if (needsCtx) break;
           }
         }
         if (!needsCtx && body.otherwise !== undefined) {
-          visitIrOutcome(body.otherwise, (n) => {
+          visitIrOutcome(body.otherwise, n => {
             if (!needsCtx && exprNeedsRuntimeCtx(n, r.irRule.area)) needsCtx = true;
           });
         }

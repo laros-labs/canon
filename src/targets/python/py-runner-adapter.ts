@@ -187,12 +187,12 @@ def _exec_verified_step(om, ad: _AdapterProxy, driver, state, handles: HandleTab
     except Exception as exc:
         if type(exc).__name__ == "SpecChooseWitnessError": raise _RunnerDiagError("E506", f"{hint}{exc}") from exc
         raise
-    commit(_get(sr, "created_queue", "createdQueue"))
     aname = _get(call, "action")
     rtype = (payload.get("actionResultTypes") or {}).get(aname)
     exp_out = _get(sr, "outcome")
     if not _outcomes_equal(om, actual_out, exp_out, rtype, codec):
         raise _RunnerDiagError("E506", f"{hint}Adapter '{ad.name}' outcome mismatch on '{aname}': expected {_to_json_safe(exp_out)!r}, got {_to_json_safe(actual_out)!r}.")
+    commit(_get(sr, "created_queue", "createdQueue"))
     next_st = _get(sr, "next_state", "nextState")
     if check_proj and callable(ad.project):
         proj = _invoke_maybe_async(ad.project, driver, handles.as_query_handles())

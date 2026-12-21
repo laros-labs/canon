@@ -8,23 +8,11 @@ import { getAreaAssumes } from '../../core/runtime/assumes.ts';
 import { BUILTIN_TYPE_NAMES, forEachSemType, type SemType } from '../../core/types.ts';
 import { typeKey } from './codegen/names.ts';
 
-function resolveTypeRefArea(
-  areaIdent: { readonly name: string } | undefined,
-  typeName: string,
-  scopeArea: AreaEnv,
-): string | undefined {
-  return (
-    areaIdent?.name ??
-    scopeArea.types.get(typeName)?.area ??
-    scopeArea.importedTypes.get(typeName)?.area
-  );
+function resolveTypeRefArea(areaIdent: { readonly name: string } | undefined, typeName: string, scopeArea: AreaEnv): string | undefined {
+  return areaIdent?.name ?? scopeArea.types.get(typeName)?.area ?? scopeArea.importedTypes.get(typeName)?.area;
 }
 
-export function collectTypeExprRefs(
-  te: TypeExpr,
-  scopeArea: AreaEnv,
-  enqueueKey: (key: string) => void,
-): void {
+export function collectTypeExprRefs(te: TypeExpr, scopeArea: AreaEnv, enqueueKey: (key: string) => void): void {
   if (te.kind === 'tuple') {
     for (const el of te.elems) collectTypeExprRefs(el, scopeArea, enqueueKey);
     return;
@@ -44,11 +32,7 @@ export function collectTypeExprRefs(
   if (targetArea !== undefined) enqueueKey(typeKey(targetArea, te.ref.name.name));
 }
 
-export function collectDeclTypeExprRefs(
-  decl: Decl,
-  scopeArea: AreaEnv,
-  enqueueKey: (key: string) => void,
-): void {
+export function collectDeclTypeExprRefs(decl: Decl, scopeArea: AreaEnv, enqueueKey: (key: string) => void): void {
   switch (decl.kind) {
     case 'RuleDecl':
     case 'GridDecl':
@@ -134,10 +118,7 @@ function walkUsedAction(
  * Computes the transitive closure of `area::TypeName` keys reachable from directly imported
  * types/companions and from used `pub` rules, grids, and actions.
  */
-export function computeReachableUsedTypes(
-  program: ProgramEnv,
-  seeds: readonly UsedPubSeed[],
-): ReadonlySet<string> {
+export function computeReachableUsedTypes(program: ProgramEnv, seeds: readonly UsedPubSeed[]): ReadonlySet<string> {
   const reachable = new Set<string>();
   const typeQueue: string[] = [];
   const visitedSem = new Set<SemType>();
@@ -155,7 +136,7 @@ export function computeReachableUsedTypes(
     visitedSem.add(t);
     forEachSemType(
       t,
-      (node) => {
+      node => {
         if (node.kind === 'subset') {
           enqueueKey(typeKey(node.area, node.name));
           enqueueKey(typeKey(node.parentEnum.area, node.parentEnum.name));
@@ -188,12 +169,7 @@ export function computeReachableUsedTypes(
     ruleQueue.push({ area: areaName, name: fnName });
   };
 
-  const walker = createIrWalker({
-    program,
-    ensureType,
-    enqueueRule,
-    enqueueQuery: () => undefined,
-  });
+  const walker = createIrWalker({ program, ensureType, enqueueRule, enqueueQuery: () => undefined });
 
   for (const seed of seeds) {
     for (const k of seed.directTypeKeys) enqueueKey(k);

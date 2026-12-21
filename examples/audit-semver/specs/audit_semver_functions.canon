@@ -1,0 +1,266 @@
+canon 0.8
+
+fragment area audit_semver
+
+enum CoerceCase = cc_surrounding | cc_truncated | cc_no_digits | cc_long_component | cc_v2 | cc_four_part | cc_four_part_rtl
+
+rule coerce_input(c: CoerceCase) -> String
+  because "Input string for each README coercion example."
+  = match c {
+    | cc_surrounding => "v3.4 replaces v3.3.1"
+    | cc_truncated => "4.6.3.9.2-alpha2"
+    | cc_no_digits => "version one"
+    | cc_long_component => "10000000000000000.4.7.4"
+    | cc_v2 => "v2"
+    | cc_four_part => "1.2.3.4"
+    | cc_four_part_rtl => "1.2.3.4"
+  }
+
+rule coerce_mode(c: CoerceCase) -> String
+  because "Coerce mode for each README example: plain, rtl, or includePrerelease."
+  = match c {
+    | cc_surrounding => "plain"
+    | cc_truncated => "plain"
+    | cc_no_digits => "plain"
+    | cc_long_component => "plain"
+    | cc_v2 => "plain"
+    | cc_four_part => "plain"
+    | cc_four_part_rtl => "rtl"
+  }
+
+rule coerce_expected(c: CoerceCase) -> Option<String>
+  because "Expected coerced version for each README example, or none when coercion fails."
+  = match c {
+    | cc_surrounding => some("3.4.0")
+    | cc_truncated => some("4.6.3")
+    | cc_no_digits => none
+    | cc_long_component => some("4.7.4")
+    | cc_v2 => some("2.0.0")
+    | cc_four_part => some("1.2.3")
+    | cc_four_part_rtl => some("2.3.4")
+  }
+
+law coerce_matches_readme_examples [pure]
+  because "README coercion section: surrounding text ignored, longer versions truncated, digit-free strings fail, oversized components ignored, rtl picks the right-most tuple."
+{
+  for any c: CoerceCase:
+    live_coerce(coerce_input(c), coerce_mode(c)) == coerce_expected(c)
+}
+
+enum CoercePreserveCase = preserve_well_formed | preserve_doc_example
+
+rule coerce_preserve_input(c: CoercePreserveCase) -> String
+  because "Inputs for the includePrerelease preservation claim in the README coercion section."
+  = match c {
+    | preserve_well_formed => "1.2.3-rc.1+rev.2"
+    | preserve_doc_example => "1.2.3.4-rc.1+rev.2"
+  }
+
+law coerce_preserves_prerelease_and_build [pure]
+  because "README: with includePrerelease, coerce preserves prerelease and build parts of a version."
+{
+  for any c: CoercePreserveCase:
+    live_coerce_preserved(coerce_preserve_input(c))
+}
+
+enum IncCase = ic_prerelease_beta | ic_prerelease_next | ic_release | ic_base_one | ic_base_false | ic_major | ic_minor | ic_patch | ic_premajor | ic_preminor | ic_prepatch | ic_prerelease_default | ic_release_from_beta | ic_invalid
+
+rule inc_version(c: IncCase) -> String
+  because "Base version for each README inc example."
+  = match c {
+    | ic_prerelease_beta => "1.2.3"
+    | ic_prerelease_next => "1.2.4-beta.0"
+    | ic_release => "1.2.4-beta.1"
+    | ic_base_one => "1.2.3"
+    | ic_base_false => "1.2.3"
+    | ic_major => "1.2.3"
+    | ic_minor => "1.2.3"
+    | ic_patch => "1.2.3"
+    | ic_premajor => "1.2.3"
+    | ic_preminor => "1.2.3"
+    | ic_prepatch => "1.2.3"
+    | ic_prerelease_default => "1.2.3"
+    | ic_release_from_beta => "1.2.3-beta"
+    | ic_invalid => "foo"
+  }
+
+rule inc_release(c: IncCase) -> String
+  because "Release type for each README inc example."
+  = match c {
+    | ic_prerelease_beta => "prerelease"
+    | ic_prerelease_next => "prerelease"
+    | ic_release => "release"
+    | ic_base_one => "prerelease"
+    | ic_base_false => "prerelease"
+    | ic_major => "major"
+    | ic_minor => "minor"
+    | ic_patch => "patch"
+    | ic_premajor => "premajor"
+    | ic_preminor => "preminor"
+    | ic_prepatch => "prepatch"
+    | ic_prerelease_default => "prerelease"
+    | ic_release_from_beta => "release"
+    | ic_invalid => "major"
+  }
+
+rule inc_identifier(c: IncCase) -> Option<String>
+  because "Prerelease identifier argument for each README inc example."
+  = match c {
+    | ic_prerelease_beta => some("beta")
+    | ic_prerelease_next => none
+    | ic_release => none
+    | ic_base_one => some("beta")
+    | ic_base_false => some("beta")
+    | ic_major => none
+    | ic_minor => none
+    | ic_patch => none
+    | ic_premajor => none
+    | ic_preminor => none
+    | ic_prepatch => none
+    | ic_prerelease_default => none
+    | ic_release_from_beta => none
+    | ic_invalid => none
+  }
+
+rule inc_identifier_base(c: IncCase) -> Option<String>
+  because "Prerelease identifier base argument; some(\"false\") models the JavaScript false value."
+  = match c {
+    | ic_prerelease_beta => none
+    | ic_prerelease_next => none
+    | ic_release => none
+    | ic_base_one => some("1")
+    | ic_base_false => some("false")
+    | ic_major => none
+    | ic_minor => none
+    | ic_patch => none
+    | ic_premajor => none
+    | ic_preminor => none
+    | ic_prepatch => none
+    | ic_prerelease_default => none
+    | ic_release_from_beta => none
+    | ic_invalid => none
+  }
+
+rule inc_expected(c: IncCase) -> Option<String>
+  because "Expected incremented version for each README inc example, or none for invalid input."
+  = match c {
+    | ic_prerelease_beta => some("1.2.4-beta.0")
+    | ic_prerelease_next => some("1.2.4-beta.1")
+    | ic_release => some("1.2.4")
+    | ic_base_one => some("1.2.4-beta.1")
+    | ic_base_false => some("1.2.4-beta")
+    | ic_major => some("2.0.0")
+    | ic_minor => some("1.3.0")
+    | ic_patch => some("1.2.4")
+    | ic_premajor => some("2.0.0-0")
+    | ic_preminor => some("1.3.0-0")
+    | ic_prepatch => some("1.2.4-0")
+    | ic_prerelease_default => some("1.2.4-0")
+    | ic_release_from_beta => some("1.2.3")
+    | ic_invalid => none
+  }
+
+law inc_matches_readme_examples [pure]
+  because "README inc section: prerelease identifiers, identifierBase zero/one/false, release stripping, pre* forms, and null on invalid input."
+{
+  for any c: IncCase:
+    live_inc(inc_version(c), inc_release(c), inc_identifier(c), inc_identifier_base(c)) == inc_expected(c)
+}
+
+enum TruncCase = tc_major | tc_minor | tc_patch | tc_prerelease | tc_premajor | tc_preminor | tc_prepatch | tc_build_only
+
+rule trunc_input(c: TruncCase) -> String
+  because "Input version for each README truncate example."
+  = match c {
+    | tc_major => "1.2.3-beta.1+build.1"
+    | tc_minor => "1.2.3-beta.1+build.1"
+    | tc_patch => "1.2.3-beta.1+build.1"
+    | tc_prerelease => "1.2.3-beta.1+build.1"
+    | tc_premajor => "1.2.3-beta.1+build.1"
+    | tc_preminor => "1.2.3-beta.1+build.1"
+    | tc_prepatch => "1.2.3-beta.1+build.1"
+    | tc_build_only => "1.2.3+build.1"
+  }
+
+rule trunc_release_type(c: TruncCase) -> String
+  because "Release type for each README truncate example."
+  = match c {
+    | tc_major => "major"
+    | tc_minor => "minor"
+    | tc_patch => "patch"
+    | tc_prerelease => "prerelease"
+    | tc_premajor => "premajor"
+    | tc_preminor => "preminor"
+    | tc_prepatch => "prepatch"
+    | tc_build_only => "patch"
+  }
+
+rule trunc_expected(c: TruncCase) -> Option<String>
+  because "Expected truncated version: major/minor/patch drop build and prerelease info; prerelease types remove build info only."
+  = match c {
+    | tc_major => some("1.0.0")
+    | tc_minor => some("1.2.0")
+    | tc_patch => some("1.2.3")
+    | tc_prerelease => some("1.2.3-beta.1")
+    | tc_premajor => some("1.2.3-beta.1")
+    | tc_preminor => some("1.2.3-beta.1")
+    | tc_prepatch => some("1.2.3-beta.1")
+    | tc_build_only => some("1.2.3")
+  }
+
+law truncate_matches_readme_examples [pure]
+  because "README truncate section: major/minor/patch remove build and prerelease info, prerelease types remove build info only."
+{
+  for any c: TruncCase:
+    live_truncate(trunc_input(c), trunc_release_type(c)) == trunc_expected(c)
+}
+
+law valid_exact_passthrough [pure]
+  because "README: valid returns the parsed version string, or null if it is not valid."
+{
+  for any u: UnitCase:
+    live_valid("1.2.3") == some("1.2.3") and live_valid("1.2.3-beta.1") == some("1.2.3-beta.1") and live_valid("a.b.c") == none
+}
+
+law valid_grammar_notes [pure]
+  because "README range grammar note: leading-zero numeric prerelease ids are invalid, leading-zero build ids are valid, and partial versions are invalid."
+{
+  for any u: UnitCase:
+    live_valid_ok("1.2.3+00") and not live_valid_ok("1.2.3-00") and not live_valid_ok("1.2") and not live_valid_ok("")
+}
+
+enum DiffCase = diff_major | diff_minor | diff_patch | diff_same
+
+rule diff_from(c: DiffCase) -> String
+  because "Left version for each README diff example."
+  = match c {
+    | diff_major => "1.2.3"
+    | diff_minor => "1.2.3"
+    | diff_patch => "1.2.3"
+    | diff_same => "1.2.3"
+  }
+
+rule diff_to(c: DiffCase) -> String
+  because "Right version for each README diff example."
+  = match c {
+    | diff_major => "2.0.0"
+    | diff_minor => "1.3.0"
+    | diff_patch => "1.2.4"
+    | diff_same => "1.2.3"
+  }
+
+rule diff_expected(c: DiffCase) -> Option<String>
+  because "Expected release-type difference, or none when the versions are the same."
+  = match c {
+    | diff_major => some("major")
+    | diff_minor => some("minor")
+    | diff_patch => some("patch")
+    | diff_same => none
+  }
+
+law diff_matches_readme_examples [pure]
+  because "README: diff returns the difference between two versions by release type, or null if the versions are the same."
+{
+  for any c: DiffCase:
+    live_diff(diff_from(c), diff_to(c)) == diff_expected(c)
+}

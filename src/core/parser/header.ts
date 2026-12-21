@@ -1,13 +1,4 @@
-import type {
-  AreaClause,
-  AreaHeader,
-  CodecOpts,
-  Endpoint,
-  FieldInit,
-  IdentNode,
-  SpecFile,
-  UseDecl,
-} from '../ast.ts';
+import type { AreaClause, AreaHeader, CodecOpts, Endpoint, FieldInit, IdentNode, SpecFile, UseDecl } from '../ast.ts';
 import { makeSpan, type Position } from '../diagnostics.ts';
 import { parseFieldInit } from './expr.ts';
 import type { ParserCursor } from './state.ts';
@@ -25,11 +16,7 @@ export function parseVersionHeader(p: ParserCursor): SpecFile['version'] | null 
   const start = p.peek().span.start;
   if (!p.atKw('canon')) {
     const tok = p.peek();
-    p.errorAt(
-      'E103',
-      tok.span,
-      `Expected version header "canon 0.8", got ${p.describeToken(tok)}.`,
-    );
+    p.errorAt('E103', tok.span, `Expected version header "canon 0.8", got ${p.describeToken(tok)}.`);
     if (tok.kind === 'ident' && tok.text === 'spec' && p.peek(1).kind === 'int') {
       p.advance();
     } else {
@@ -43,11 +30,7 @@ export function parseVersionHeader(p: ParserCursor): SpecFile['version'] | null 
   const minor = p.expectInt();
   const span = makeSpan(start, minor.span.end);
   if (!supportedHeader('canon', major.raw, minor.raw)) {
-    p.errorAt(
-      'E103',
-      span,
-      `Unsupported spec version ${major.raw}.${minor.raw}; expected canon 0.8 (or legacy 0.5–0.7).`,
-    );
+    p.errorAt('E103', span, `Unsupported spec version ${major.raw}.${minor.raw}; expected canon 0.8 (or legacy 0.5–0.7).`);
   }
   return { major: major.value, minor: minor.value, span };
 }
@@ -75,14 +58,7 @@ export function parseAreaHeader(
   }
 
   const clauses: AreaClause[] = [];
-  while (
-    p.atKw('owns') ||
-    p.atKw('guarded') ||
-    p.atKw('imports') ||
-    p.atKw('reads') ||
-    p.atKw('binds') ||
-    p.atKw('codec')
-  ) {
+  while (p.atKw('owns') || p.atKw('guarded') || p.atKw('imports') || p.atKw('reads') || p.atKw('binds') || p.atKw('codec')) {
     const clause = parseAreaClause(p);
     if (fragmentOpts?.isFragment) {
       p.errorAt(
@@ -96,22 +72,11 @@ export function parseAreaHeader(
   }
 
   if (fragmentOpts?.isFragment) {
-    return {
-      kind: 'AreaHeader',
-      name,
-      isFragment: true,
-      clauses: [],
-      span: makeSpan(fragmentOpts.startPos, name.span.end),
-    };
+    return { kind: 'AreaHeader', name, isFragment: true, clauses: [], span: makeSpan(fragmentOpts.startPos, name.span.end) };
   }
 
   const end = clauses.length > 0 ? clauses[clauses.length - 1]!.span.end : name.span.end;
-  return {
-    kind: 'AreaHeader',
-    name,
-    clauses,
-    span: makeSpan(startTok.span.start, end),
-  };
+  return { kind: 'AreaHeader', name, clauses, span: makeSpan(startTok.span.start, end) };
 }
 
 function parseAreaClause(p: ParserCursor): AreaClause {
@@ -126,11 +91,7 @@ function parseAreaClause(p: ParserCursor): AreaClause {
       return { kind: 'owns_enum', enums, span: makeSpan(start, p.prev().span.end) };
     }
     const tok = p.peek();
-    p.errorAt(
-      'E101',
-      tok.span,
-      `Expected "code" or "enum" after "owns", got ${p.describeToken(tok)}.`,
-    );
+    p.errorAt('E101', tok.span, `Expected "code" or "enum" after "owns", got ${p.describeToken(tok)}.`);
     return { kind: 'owns_code', paths: [], span: makeSpan(start, tok.span.end) };
   }
 
@@ -149,11 +110,7 @@ function parseAreaClause(p: ParserCursor): AreaClause {
       return { kind: 'imports_code', areas, span: makeSpan(start, p.prev().span.end) };
     }
     const tok = p.peek();
-    p.errorAt(
-      'E101',
-      tok.span,
-      `Expected "only" or "code" after "imports", got ${p.describeToken(tok)}.`,
-    );
+    p.errorAt('E101', tok.span, `Expected "only" or "code" after "imports", got ${p.describeToken(tok)}.`);
     return { kind: 'imports_only', areas: [], span: makeSpan(start, tok.span.end) };
   }
 
@@ -168,8 +125,7 @@ function parseAreaClause(p: ParserCursor): AreaClause {
   }
 
   p.expectKw('binds');
-  const parseForTarget = () =>
-    p.matchKw('for') ? p.expectContextualIdent('snake', 'Target name') : undefined;
+  const parseForTarget = () => (p.matchKw('for') ? p.expectContextualIdent('snake', 'Target name') : undefined);
   if (p.matchKw('schema')) {
     const target = parseTypeRef(p, 'pascal');
     const forTarget = parseForTarget();
@@ -219,11 +175,7 @@ function parseAreaClause(p: ParserCursor): AreaClause {
   }
 
   const tok = p.peek();
-  p.errorAt(
-    'E101',
-    tok.span,
-    `Expected "schema", "fn", or "adapter" after "binds", got ${p.describeToken(tok)}.`,
-  );
+  p.errorAt('E101', tok.span, `Expected "schema", "fn", or "adapter" after "binds", got ${p.describeToken(tok)}.`);
   return {
     kind: 'binds_adapter',
     name: { name: '__error__', span: tok.span },
@@ -236,11 +188,7 @@ function parseEndpoint(p: ParserCursor): Endpoint {
   const mod = p.expectString();
   p.expectPunct('::');
   const exportName = p.expectIdent('none', 'TypeScript export name');
-  return {
-    module: mod,
-    exportName,
-    span: makeSpan(mod.span.start, exportName.span.end),
-  };
+  return { module: mod, exportName, span: makeSpan(mod.span.start, exportName.span.end) };
 }
 
 function parseCodecOpts(p: ParserCursor): CodecOpts {
@@ -279,11 +227,5 @@ export function parseUseDecl(p: ParserCursor): UseDecl {
   } else {
     symbols.push(p.expectIdent('none', 'Imported symbol'));
   }
-  return {
-    kind: 'UseDecl',
-    area,
-    symbols,
-    braced,
-    span: makeSpan(start, p.prev().span.end),
-  };
+  return { kind: 'UseDecl', area, symbols, braced, span: makeSpan(start, p.prev().span.end) };
 }

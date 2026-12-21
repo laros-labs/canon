@@ -31,10 +31,7 @@ export interface CanonEmitter {
   readonly description?: string;
   readonly aliases?: readonly string[];
   emitArea?(ctx: EmitContext): readonly EmittedFile[];
-  emitProgram?(
-    program: ProgramEnv,
-    options?: Readonly<Record<string, unknown>>,
-  ): readonly EmittedFile[];
+  emitProgram?(program: ProgramEnv, options?: Readonly<Record<string, unknown>>): readonly EmittedFile[];
 }
 
 export interface TargetEmitOutput {
@@ -75,9 +72,7 @@ export function validateEmittedPath(relPath: string): void {
   }
   for (const seg of segments) {
     if (seg.length === 0 || seg === '.' || seg === '..') {
-      throw new Error(
-        `Emitted file path "${relPath}" contains invalid path segment "${seg}".`,
-      );
+      throw new Error(`Emitted file path "${relPath}" contains invalid path segment "${seg}".`);
     }
   }
 }
@@ -99,8 +94,7 @@ export class EmitterRegistry {
   private readonly inner = new AliasRegistry<CanonEmitter>({
     kindLabel: 'Emitter',
     duplicateNoun: 'target',
-    invalidMessage:
-      'Invalid CanonEmitter: expected non-empty string "id" and at least one of emitArea or emitProgram.',
+    invalidMessage: 'Invalid CanonEmitter: expected non-empty string "id" and at least one of emitArea or emitProgram.',
     isValid: isCanonEmitter,
   });
 
@@ -147,18 +141,14 @@ export function emitWithRegistry(
       if (found === undefined) {
         const available = registry
           .list()
-          .map((e) => e.id)
+          .map(e => e.id)
           .join(', ');
-        throw new Error(
-          `Unknown emitter target "${target}". Available target(s): ${available || '(none)'}.`,
-        );
+        throw new Error(`Unknown emitter target "${target}". Available target(s): ${available || '(none)'}.`);
       }
       resolved = found;
     } else {
       if (!isCanonEmitter(target)) {
-        throw new Error(
-          'Invalid inline CanonEmitter: expected non-empty string "id" and at least one of emitArea or emitProgram.',
-        );
+        throw new Error('Invalid inline CanonEmitter: expected non-empty string "id" and at least one of emitArea or emitProgram.');
       }
       resolved = target;
     }
@@ -189,11 +179,7 @@ export function emitWithRegistry(
 
     if (emitter.emitArea !== undefined) {
       for (const area of program.areaOrder) {
-        for (const f of emitter.emitArea({
-          area,
-          program,
-          ...(targetOpts !== undefined ? { options: targetOpts } : {}),
-        })) {
+        for (const f of emitter.emitArea({ area, program, ...(targetOpts !== undefined ? { options: targetOpts } : {}) })) {
           recordFile(f);
         }
       }
@@ -208,7 +194,7 @@ export function emitWithRegistry(
     outputs.push({ targetId: emitter.id, files: targetFiles });
   }
 
-  if (!emittedPathsUnique(outputs.flatMap((o) => o.files.map((f) => f.path)))) {
+  if (!emittedPathsUnique(outputs.flatMap(o => o.files.map(f => f.path)))) {
     throw new Error('Duplicate emitted file path.');
   }
   return outputs;

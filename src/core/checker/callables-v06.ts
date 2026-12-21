@@ -1,11 +1,4 @@
-import type {
-  CheckDecl,
-  ChooseExpr,
-  CreateEachExpr,
-  EffectDecl,
-  PreEffectStmt,
-  QueryDecl,
-} from '../ast.ts';
+import type { CheckDecl, ChooseExpr, CreateEachExpr, EffectDecl, PreEffectStmt, QueryDecl } from '../ast.ts';
 import type { Diagnostic } from '../diagnostics.ts';
 import { lookupCallable, resolveTypeExpr, type AreaEnv, type ProgramEnv } from '../env.ts';
 import {
@@ -26,27 +19,41 @@ import { checkCreateExprType, type OnMatchExpr } from './shared.ts';
 function isValidChooseTypeDomain(t: SemType, area: AreaEnv, program: ProgramEnv): boolean {
   const u = unwrapType(t);
   switch (u.kind) {
-    case 'error': case 'unit': case 'bool': case 'enum': case 'subset': case 'lattice': case 'atom': case 'entity':
+    case 'error':
+    case 'unit':
+    case 'bool':
+    case 'enum':
+    case 'subset':
+    case 'lattice':
+    case 'atom':
+    case 'entity':
       return true;
     case 'int':
-      return t.kind === 'refined' || (t.kind === 'refined_alias' && (() => {
-        const b = extractLinearIntBounds(t.where, area, program);
-        return b.min <= b.max;
-      })());
+      return (
+        t.kind === 'refined' ||
+        (t.kind === 'refined_alias' &&
+          (() => {
+            const b = extractLinearIntBounds(t.where, area, program);
+            return b.min <= b.max;
+          })())
+      );
     case 'timestamp':
     case 'duration':
-      return t.kind === 'refined_alias' && (() => {
-        const b = extractLinearIntBounds(t.where, area, program);
-        return b.min <= b.max;
-      })();
+      return (
+        t.kind === 'refined_alias' &&
+        (() => {
+          const b = extractLinearIntBounds(t.where, area, program);
+          return b.min <= b.max;
+        })()
+      );
     case 'option':
       return isValidChooseTypeDomain(u.elem, area, program);
     case 'result':
       return isValidChooseTypeDomain(u.ok, area, program) && isValidChooseTypeDomain(u.err, area, program);
     case 'tuple':
-      return u.elems.every((e) => isValidChooseTypeDomain(e, area, program));
+      return u.elems.every(e => isValidChooseTypeDomain(e, area, program));
     case 'record':
-      return [...u.fields.values()].every((ft) => isValidChooseTypeDomain(ft, area, program));
+      return [...u.fields.values()].every(ft => isValidChooseTypeDomain(ft, area, program));
     default:
       return finiteCardinality(t) !== null;
   }
@@ -235,29 +242,22 @@ export function checkCallableReturn(
       checkExpr(decl.returnExpr, entryReturnType, ctx);
     }
   } else if (decl.returnType !== undefined && entryReturnType.kind !== 'unit') {
-    diag(ctx, 'E205', decl.name.span, `${label} "${decl.name.name}" declares return type ${formatSemType(entryReturnType)} but has no "return" statement.`);
+    diag(
+      ctx,
+      'E205',
+      decl.name.span,
+      `${label} "${decl.name.name}" declares return type ${formatSemType(entryReturnType)} but has no "return" statement.`,
+    );
   }
 }
 
-export function checkCheckDecl(
-  decl: CheckDecl,
-  area: AreaEnv,
-  program: ProgramEnv,
-  diags: Diagnostic[],
-  onMatchExpr: OnMatchExpr,
-): void {
+export function checkCheckDecl(decl: CheckDecl, area: AreaEnv, program: ProgramEnv, diags: Diagnostic[], onMatchExpr: OnMatchExpr): void {
   const init = initCallableContext('check', 'check', decl, area, program, diags, onMatchExpr);
   if (init === null) return;
   checkPreEffectsSequence(decl.preEffects, init.entry.errorType, `Check "${decl.name.name}"`, init.ctx, false);
 }
 
-export function checkQueryDecl(
-  decl: QueryDecl,
-  area: AreaEnv,
-  program: ProgramEnv,
-  diags: Diagnostic[],
-  onMatchExpr: OnMatchExpr,
-): void {
+export function checkQueryDecl(decl: QueryDecl, area: AreaEnv, program: ProgramEnv, diags: Diagnostic[], onMatchExpr: OnMatchExpr): void {
   const init = initCallableContext('query', 'query', decl, area, program, diags, onMatchExpr);
   if (init === null) return;
   let qCtx = init.ctx;

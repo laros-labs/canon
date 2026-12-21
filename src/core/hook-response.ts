@@ -42,28 +42,14 @@ export function resolveHookWireResponse(
   if (res.allow) {
     return { verdict: 'emit_allow', exitCode: 0 };
   }
-  const reason = truncateHookOutput(
-    res.reason ?? 'Blocked by Canon pre-tool hook.',
-    maxHookOutputLines,
-  ).text;
+  const reason = truncateHookOutput(res.reason ?? 'Blocked by Canon pre-tool hook.', maxHookOutputLines).text;
   const canAsk =
-    specLockMode === 'ask' &&
-    (res.code === 'SPEC_LOCKED' ||
-      res.code === 'TASK_LOCKED' ||
-      res.code === 'TASK_SCOPE_VIOLATION');
+    specLockMode === 'ask' && (res.code === 'SPEC_LOCKED' || res.code === 'TASK_LOCKED' || res.code === 'TASK_SCOPE_VIOLATION');
 
   if (hostFormat === 'antigravity') {
     return canAsk
-      ? {
-          verdict: 'emit_agy_force_ask',
-          exitCode: 0,
-          stdout: JSON.stringify({ decision: 'force_ask', reason }),
-        }
-      : {
-          verdict: 'emit_agy_deny',
-          exitCode: 0,
-          stdout: JSON.stringify({ decision: 'deny', reason }),
-        };
+      ? { verdict: 'emit_agy_force_ask', exitCode: 0, stdout: JSON.stringify({ decision: 'force_ask', reason }) }
+      : { verdict: 'emit_agy_deny', exitCode: 0, stdout: JSON.stringify({ decision: 'deny', reason }) };
   }
 
   if (canAsk) {
@@ -71,11 +57,7 @@ export function resolveHookWireResponse(
       verdict: 'emit_claude_ask',
       exitCode: 0,
       stdout: JSON.stringify({
-        hookSpecificOutput: {
-          hookEventName: 'PreToolUse',
-          permissionDecision: 'ask',
-          permissionDecisionReason: reason,
-        },
+        hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: reason },
       }),
     };
   }

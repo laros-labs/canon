@@ -168,7 +168,7 @@ export function normalizeReason(r: 'secret' | 'private_needs_allowPrivate' | 'ty
     expect(chk.diagnostics).toEqual([]);
     const area = chk.program.areas.get('reasons')!;
     const reasonType = area.types.get('NotAvailableReason')!.semType;
-    const schemaClause = area.header.clauses.find((c) => c.kind === 'binds_schema');
+    const schemaClause = area.header.clauses.find(c => c.kind === 'binds_schema');
     const opts = parseAstCodecOpts((schemaClause as { codecOpts?: Parameters<typeof parseAstCodecOpts>[0] })?.codecOpts);
     expect(resolveWireMemberName('private_needs_allow_private', opts)).toBe('private_needs_allowPrivate');
     const wire = canonValueToWire(
@@ -196,8 +196,8 @@ export function normalizeReason(r: 'secret' | 'private_needs_allowPrivate' | 'ty
         { path: 'other/foreign.ts', content: foreignTs },
       ],
     });
-    expect(bDiags.some((d) => d.code === 'E502')).toBe(false);
-    expect(bDiags.filter((d) => d.code === 'E505' && d.file === 'other/foreign.ts').length).toBeGreaterThanOrEqual(3);
+    expect(bDiags.some(d => d.code === 'E502')).toBe(false);
+    expect(bDiags.filter(d => d.code === 'E505' && d.file === 'other/foreign.ts').length).toBeGreaterThanOrEqual(3);
 
     rmSync(join(dir, 'other'), { recursive: true, force: true });
     const cliTest = spawnSync(process.execPath, [CLI_TS, 'test', '--json'], { cwd: dir, encoding: 'utf8' });
@@ -259,7 +259,7 @@ export function echoSubject(s: { tokenId: string | null; allowedTypes?: string[]
     expect(chk.diagnostics).toEqual([]);
     const area = chk.program.areas.get('mixed_opts')!;
     const subjT = area.types.get('AccessSubject')!.semType;
-    const fnClause = area.header.clauses.find((c) => c.kind === 'binds_fn');
+    const fnClause = area.header.clauses.find(c => c.kind === 'binds_fn');
     const opts = parseAstCodecOpts((fnClause as { codecOpts?: Parameters<typeof parseAstCodecOpts>[0] })?.codecOpts);
     const wireNone = canonValueToWire(
       {
@@ -309,7 +309,12 @@ law door_ok_matches [pure] because "Bound server shell fn uses #services import.
     handle_door(p) == p.ok_flag
 }
 `;
-    const cfg = parseCanonConfig(`[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\n[targets.typescript]\ntsx = "a"\n`.replace('tsx = "a"\n', 'tsconfig = ["tsconfig.json", "shells/server/tsconfig.json"]\n'));
+    const cfg = parseCanonConfig(
+      `[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\n[targets.typescript]\ntsx = "a"\n`.replace(
+        'tsx = "a"\n',
+        'tsconfig = ["tsconfig.json", "shells/server/tsconfig.json"]\n',
+      ),
+    );
     expect(cfg.targets.typescript?.tsconfig).toEqual(['tsconfig.json', 'shells/server/tsconfig.json']);
 
     const dir = makeWorkspace({
@@ -409,7 +414,7 @@ area draft_holes
     expect(parse(formatted, 'specs/draft_holes.canon').diagnostics).toEqual([]);
 
     const strictChk = checkProgram([{ file: 'specs/draft_holes.canon', ast: parsed.ast! }], { draft: false });
-    expect(strictChk.diagnostics.map((d) => d.code)).toEqual(['E305']);
+    expect(strictChk.diagnostics.map(d => d.code)).toEqual(['E305']);
     const draftChk = checkProgram([{ file: 'specs/draft_holes.canon', ast: parsed.ast! }], { draft: true });
     expect(draftChk.diagnostics).toEqual([]);
 
@@ -417,10 +422,7 @@ area draft_holes
       'canon.toml': `[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\n\n[verification]\nfc_runs = 10\nfc_max_steps = 5\n`,
       'specs/draft_holes.canon': formatted,
     });
-    const cliDraftTest = spawnSync(process.execPath, [CLI_TS, 'test', '--draft', '--runs', '10'], {
-      cwd: dir,
-      encoding: 'utf8',
-    });
+    const cliDraftTest = spawnSync(process.execPath, [CLI_TS, 'test', '--draft', '--runs', '10'], { cwd: dir, encoding: 'utf8' });
     expect(cliDraftTest.status).toBe(0);
   });
 
@@ -447,10 +449,19 @@ area arith_law
   test('Node 22+ dist smoke: multi-tsconfig + codec remaps pass via node dist/cli/bin.js test', () => {
     if (!existsSync(CLI_DIST)) return;
     const dir = makeWorkspace({
-      'canon.toml': `[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\n[targets.typescript]\ntsx = 1\n`.replace('tsx = 1\n', 'tsconfig = ["tsconfig.json", "shells/server/tsconfig.json"]\n') + `\n[verification]\nfc_runs = 8\nfc_max_steps = 4\n`,
+      'canon.toml':
+        `[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\n[targets.typescript]\ntsx = 1\n`.replace(
+          'tsx = 1\n',
+          'tsconfig = ["tsconfig.json", "shells/server/tsconfig.json"]\n',
+        ) + `\n[verification]\nfc_runs = 8\nfc_max_steps = 4\n`,
       'tsconfig.json': JSON.stringify({ compilerOptions: { target: 'ES2023', module: 'ESNext', moduleResolution: 'Bundler' } }),
       'shells/server/tsconfig.json': JSON.stringify({
-        compilerOptions: { target: 'ES2023', module: 'ESNext', moduleResolution: 'Bundler', paths: { '#services/*': ['./src/services/*'] } },
+        compilerOptions: {
+          target: 'ES2023',
+          module: 'ESNext',
+          moduleResolution: 'Bundler',
+          paths: { '#services/*': ['./src/services/*'] },
+        },
       }),
       'shells/server/src/services/helper.ts': `export function okVal(v: string): boolean { return v === 'private_needs_allowPrivate'; }\n`,
       'shells/server/src/door.ts': `import { okVal } from '#services/helper';

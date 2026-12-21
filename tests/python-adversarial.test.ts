@@ -26,11 +26,7 @@ function makeWs(files: Record<string, string>): string {
 }
 
 function runCli(cwd: string, args: readonly string[], bin = BIN, cmd: 'bun' | 'node' = 'bun') {
-  return spawnSync(cmd, [bin, ...args], {
-    cwd,
-    encoding: 'utf8',
-    env: { ...process.env, NO_COLOR: '1', CANON_PYTHON: PY_BIN },
-  });
+  return spawnSync(cmd, [bin, ...args], { cwd, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1', CANON_PYTHON: PY_BIN } });
 }
 
 function initGit(dir: string): void {
@@ -60,7 +56,7 @@ law stuck_zero [reachable] because "False reachable claim." {
     const rRes = runCli(reachDir, ['test', '--json']);
     expect(rRes.status).toBe(1);
     const rDiags = JSON.parse(rRes.stdout) as { code: string; message: string }[];
-    expect(rDiags.some((d) => d.code === 'E506' && d.message.includes('stuck_zero'))).toBe(true);
+    expect(rDiags.some(d => d.code === 'E506' && d.message.includes('stuck_zero'))).toBe(true);
 
     const anyDir = makeWs({
       'canon.toml': `[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "python"\n[verification]\nfc_runs = 8\nfc_max_steps = 4\nfc_seed = 42\n`,
@@ -79,7 +75,7 @@ law always_zero [any] because "False any-state claim." {
     const aRes = runCli(anyDir, ['test', '--json']);
     expect(aRes.status).toBe(1);
     const aDiags = JSON.parse(aRes.stdout) as { code: string; message: string }[];
-    expect(aDiags.some((d) => d.code === 'E506' && d.message.includes('always_zero'))).toBe(true);
+    expect(aDiags.some(d => d.code === 'E506' && d.message.includes('always_zero'))).toBe(true);
   });
 
   test('[P1-2] Python rejects coerced non-int adapter outcomes (10.9, "10", True) and bad project() types', () => {
@@ -111,7 +107,7 @@ action set_ten() -> Int because "Sets 10." {
       const res = runCli(dir, ['test', '--json']);
       expect(res.status).toBe(1);
       const diags = JSON.parse(res.stdout) as { code: string }[];
-      expect(diags.some((d) => d.code === 'E506')).toBe(true);
+      expect(diags.some(d => d.code === 'E506')).toBe(true);
     }
   });
 
@@ -187,7 +183,7 @@ task bugfix "already passes" {
     );
     const e707Res = runCli(dir, ['task', 'verify', '--json']);
     expect(e707Res.status).toBe(1);
-    const e707Codes = (JSON.parse(e707Res.stdout) as { code: string }[]).filter((d) => d.code === 'E707');
+    const e707Codes = (JSON.parse(e707Res.stdout) as { code: string }[]).filter(d => d.code === 'E707');
     expect(e707Codes.length).toBe(2);
 
     // Broken on HEAD -> E708 before fix lands
@@ -216,7 +212,7 @@ task bugfix "genuine fix" {
     );
     const e708Res = runCli(dir, ['task', 'verify', '--json']);
     expect(e708Res.status).toBe(1);
-    const e708Codes = (JSON.parse(e708Res.stdout) as { code: string }[]).filter((d) => d.code === 'E708');
+    const e708Codes = (JSON.parse(e708Res.stdout) as { code: string }[]).filter(d => d.code === 'E708');
     expect(e708Codes.length).toBe(3);
 
     // Fix HEAD while base remains broken -> genuine red-to-green passes exit 0
@@ -226,14 +222,11 @@ task bugfix "genuine fix" {
     expect(okRes.status).toBe(0);
 
     // Unknown target must fail closed
-    writeFileSync(
-      join(dir, 'canon.toml'),
-      `[project]\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "unknown_lang"\n`,
-    );
+    writeFileSync(join(dir, 'canon.toml'), `[project]\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "unknown_lang"\n`);
     const unkRes = runCli(dir, ['task', 'verify', '--json']);
     expect(unkRes.status).not.toBe(0);
     const unkDiags = JSON.parse(unkRes.stdout) as { code: string }[];
-    expect(unkDiags.some((d) => d.code === 'E703')).toBe(true);
+    expect(unkDiags.some(d => d.code === 'E703')).toBe(true);
   }, 15000);
 
   test('[P1-4] same-second same-size Python edit bypasses precompiled .pyc cache', () => {
@@ -268,7 +261,7 @@ class NumAdapter:
     const res = runCli(dir, ['test', '--json']);
     expect(res.status).toBe(1);
     const diags = JSON.parse(res.stdout) as { code: string }[];
-    expect(diags.some((d) => d.code === 'E506')).toBe(true);
+    expect(diags.some(d => d.code === 'E506')).toBe(true);
   });
 
   test('[P2-1] Python witness replay hydrates initialState and fails on misspelled witness area', () => {
@@ -300,7 +293,7 @@ action inc(d: Int) -> Int because "Adds d." {
     });
     const wrongOutcome = runCli(dir, ['test', '--json', '--replay-witnesses', 'witnesses']);
     expect(wrongOutcome.status).toBe(1);
-    expect((JSON.parse(wrongOutcome.stdout) as { code: string }[]).some((d) => d.code === 'E506')).toBe(true);
+    expect((JSON.parse(wrongOutcome.stdout) as { code: string }[]).some(d => d.code === 'E506')).toBe(true);
 
     writeFileSync(
       join(dir, 'witnesses/w_bad_outcome.json'),
@@ -316,7 +309,7 @@ action inc(d: Int) -> Int because "Adds d." {
     writeFileSync(join(dir, 'witnesses/w_bad_outcome.json'), JSON.stringify({ area: 'countr_typo', steps: [] }));
     const typoRes = runCli(dir, ['test', '--json', '--replay-witnesses', 'witnesses']);
     expect(typoRes.status).toBe(1);
-    expect((JSON.parse(typoRes.stdout) as { code: string }[]).some((d) => d.code === 'E506')).toBe(true);
+    expect((JSON.parse(typoRes.stdout) as { code: string }[]).some(d => d.code === 'E506')).toBe(true);
 
     // Custom codec wire remapping + record/enum action expectedOutcome compares canonical witness cleanly
     const codecDir = makeWs({
@@ -342,7 +335,13 @@ action step_it(d: Int) -> Out because "Returns record." {
 `,
       'witnesses/w.json': JSON.stringify({
         area: 'remapped',
-        steps: [{ action: 'step_it', args: { d: { $int: '3' } }, expectedOutcome: { action: 'step_it', result: { status_code: 'ok_now', next_val: { $int: '3' } } } }],
+        steps: [
+          {
+            action: 'step_it',
+            args: { d: { $int: '3' } },
+            expectedOutcome: { action: 'step_it', result: { status_code: 'ok_now', next_val: { $int: '3' } } },
+          },
+        ],
       }),
     });
     expect(runCli(codecDir, ['test', '--replay-witnesses', 'witnesses']).status).toBe(0);
@@ -381,17 +380,20 @@ class BankAdapter:
     // Broken query must fail normal canon test (without witnesses)
     const qRes = runCli(dir, ['test', '--json']);
     expect(qRes.status).toBe(1);
-    expect((JSON.parse(qRes.stdout) as { code: string; message: string }[]).some((d) => d.code === 'E506' && d.message.includes('query'))).toBe(true);
+    expect(
+      (JSON.parse(qRes.stdout) as { code: string; message: string }[]).some(d => d.code === 'E506' && d.message.includes('query')),
+    ).toBe(true);
 
     // Fix query, keep async race across await asyncio.sleep(0) -> passes sequential, fails --concurrency
-    writeFileSync(
-      join(dir, 'src/impl.py'),
-      readFileSync(join(dir, 'src/impl.py'), 'utf8').replace('999', 'drv["bal"]'),
-    );
+    writeFileSync(join(dir, 'src/impl.py'), readFileSync(join(dir, 'src/impl.py'), 'utf8').replace('999', 'drv["bal"]'));
     expect(runCli(dir, ['test']).status).toBe(0);
     const concRes = runCli(dir, ['test', '--concurrency', '--json']);
     expect(concRes.status).toBe(1);
-    expect((JSON.parse(concRes.stdout) as { code: string; message: string }[]).some((d) => d.code === 'E506' && d.message.includes('linearizable'))).toBe(true);
+    expect(
+      (JSON.parse(concRes.stdout) as { code: string; message: string }[]).some(
+        d => d.code === 'E506' && d.message.includes('linearizable'),
+      ),
+    ).toBe(true);
 
     // Missing hydrate/project on --concurrency -> E510
     writeFileSync(
@@ -400,7 +402,7 @@ class BankAdapter:
     );
     const capRes = runCli(dir, ['test', '--concurrency', '--json']);
     expect(capRes.status).toBe(1);
-    expect((JSON.parse(capRes.stdout) as { code: string }[]).some((d) => d.code === 'E510')).toBe(true);
+    expect((JSON.parse(capRes.stdout) as { code: string }[]).some(d => d.code === 'E510')).toBe(true);
   });
 
   test('[P2-3 & P2-4a] Python joint quantifier budget O(runs) and persistent asyncio loop across adapter lifecycle', () => {
@@ -471,7 +473,9 @@ class AsyncLoopAdapter:
     expect(existsSync(DIST_BIN)).toBe(true);
     const dir = makeWs({
       'canon.toml': `[project]\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "typescript"\n[targets.typescript]\ntsconfig = "tsconfig.json"\ntest_runner = "node"\n[verification]\nfc_runs = 4\nfc_max_steps = 3\n`,
-      'tsconfig.json': JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler', strict: true } }),
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler', strict: true },
+      }),
       'specs/lazy.canon': `canon 0.8
 area lazy
   owns code "src/"
@@ -507,23 +511,28 @@ export const lazyAdapter = {
     expect(Number(readFileSync(join(dir, 'src/steps.txt'), 'utf8'))).toBeGreaterThan(0);
   });
 
-  test.skipIf(process.env.CANON_TEST_LIMITS !== '1')('[Case Study] examples/python-limits checks clean and reproduces all 3 shrunk E506 failures', () => {
-    const limitsDir = mkdtempSync(join(tmpdir(), 'canon-limits-study-'));
-    tempDirs.push(limitsDir);
-    cpSync(join(ROOT, 'examples/python-limits'), limitsDir, {
-      recursive: true,
-      filter: (src) => !src.endsWith('/gen') && !src.includes('/gen/') && !src.endsWith('__pycache__') && !src.includes('__pycache__/'),
-    });
-    expect(runCli(limitsDir, ['fmt', '--check', 'specs/fixed_window.canon', 'specs/moving_window.canon', 'specs/sliding_window.canon']).status).toBe(0);
-    const chk = runCli(limitsDir, ['check', '--json']);
-    expect(chk.status).toBe(0);
-    expect(JSON.parse(chk.stdout)).toEqual([]);
+  test.skipIf(process.env.CANON_TEST_LIMITS !== '1')(
+    '[Case Study] examples/python-limits checks clean and reproduces all 3 shrunk E506 failures',
+    () => {
+      const limitsDir = mkdtempSync(join(tmpdir(), 'canon-limits-study-'));
+      tempDirs.push(limitsDir);
+      cpSync(join(ROOT, 'examples/python-limits'), limitsDir, {
+        recursive: true,
+        filter: src => !src.endsWith('/gen') && !src.includes('/gen/') && !src.endsWith('__pycache__') && !src.includes('__pycache__/'),
+      });
+      expect(
+        runCli(limitsDir, ['fmt', '--check', 'specs/fixed_window.canon', 'specs/moving_window.canon', 'specs/sliding_window.canon']).status,
+      ).toBe(0);
+      const chk = runCli(limitsDir, ['check', '--json']);
+      expect(chk.status).toBe(0);
+      expect(JSON.parse(chk.stdout)).toEqual([]);
 
-    for (const area of ['fixed_window', 'moving_window', 'sliding_window'] as const) {
-      const res = runCli(limitsDir, ['test', '--area', area, '--json']);
-      expect(res.status).toBe(1);
-      const diags = JSON.parse(res.stdout) as { code: string; message: string }[];
-      expect(diags.some((d) => d.code === 'E506' && d.message.includes('witness='))).toBe(true);
-    }
-  });
+      for (const area of ['fixed_window', 'moving_window', 'sliding_window'] as const) {
+        const res = runCli(limitsDir, ['test', '--area', area, '--json']);
+        expect(res.status).toBe(1);
+        const diags = JSON.parse(res.stdout) as { code: string; message: string }[];
+        expect(diags.some(d => d.code === 'E506' && d.message.includes('witness='))).toBe(true);
+      }
+    },
+  );
 });

@@ -4,11 +4,7 @@ import { addDiag, fileForSpan, type AreaEnv } from '../env.ts';
 import type { LatticeSemType, SemType } from '../types.ts';
 import { populateEnumSkeleton, registerConstructor } from './enum-skeleton.ts';
 import { applyLatticeMatrices, buildAndValidateLatticeOrder } from './lattice-order.ts';
-import {
-  collectUniqueTags,
-  createSkeletonRegistrars,
-  extractTypeParams,
-} from './skeleton-helpers.ts';
+import { collectUniqueTags, createSkeletonRegistrars, extractTypeParams } from './skeleton-helpers.ts';
 
 export function populateAreaSkeletons(area: AreaEnv, diags: Diagnostic[]): void {
   const { addType, addCallable } = createSkeletonRegistrars(area, diags);
@@ -58,23 +54,12 @@ export function populateAreaSkeletons(area: AreaEnv, diags: Diagnostic[]): void 
           seenRungs.add(r.name);
           rungs.push(r.name);
         }
-        let semType: LatticeSemType = {
-          kind: 'lattice',
-          area: area.areaName,
-          name: decl.name.name,
-          members: rungs,
-        };
+        let semType: LatticeSemType = { kind: 'lattice', area: area.areaName, name: decl.name.name, members: rungs };
         const matrices = buildAndValidateLatticeOrder(decl, rungs, area, diags);
         if (matrices !== null) {
           semType = applyLatticeMatrices(semType, matrices);
         }
-        addType(decl.name.name, {
-          area: area.areaName,
-          name: decl.name.name,
-          semType,
-          span: decl.name.span,
-          decl,
-        });
+        addType(decl.name.name, { area: area.areaName, name: decl.name.name, semType, span: decl.name.span, decl });
         for (const r of rungs) {
           registerConstructor(area.constructors, area.qualifiedConstructors, decl.name.name, {
             kind: 'lattice_rung',
@@ -116,36 +101,14 @@ export function populateAreaSkeletons(area: AreaEnv, diags: Diagnostic[]): void 
       }
 
       case 'AtomDecl': {
-        const semType: SemType = {
-          kind: 'atom',
-          area: area.areaName,
-          name: decl.name.name,
-          fields: new Map(),
-        };
-        addType(decl.name.name, {
-          area: area.areaName,
-          name: decl.name.name,
-          semType,
-          span: decl.name.span,
-          decl,
-        });
+        const semType: SemType = { kind: 'atom', area: area.areaName, name: decl.name.name, fields: new Map() };
+        addType(decl.name.name, { area: area.areaName, name: decl.name.name, semType, span: decl.name.span, decl });
         break;
       }
 
       case 'EntityDecl': {
-        const semType: SemType = {
-          kind: 'entity',
-          area: area.areaName,
-          name: decl.name.name,
-          fields: new Map(),
-        };
-        addType(decl.name.name, {
-          area: area.areaName,
-          name: decl.name.name,
-          semType,
-          span: decl.name.span,
-          decl,
-        });
+        const semType: SemType = { kind: 'entity', area: area.areaName, name: decl.name.name, fields: new Map() };
+        addType(decl.name.name, { area: area.areaName, name: decl.name.name, semType, span: decl.name.span, decl });
         break;
       }
 
@@ -264,14 +227,7 @@ export function populateAreaSkeletons(area: AreaEnv, diags: Diagnostic[]): void 
         break;
 
       case 'EffectDecl':
-        addCallable(decl.name.name, {
-          kind: 'effect',
-          area: area.areaName,
-          name: decl.name.name,
-          params: [],
-          decl,
-          span: decl.name.span,
-        });
+        addCallable(decl.name.name, { kind: 'effect', area: area.areaName, name: decl.name.name, params: [], decl, span: decl.name.span });
         break;
 
       case 'QueryDecl':

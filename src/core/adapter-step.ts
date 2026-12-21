@@ -4,12 +4,8 @@
  * Zero Node/Bun/TypeScript imports.
  */
 
-import {
-  AdapterDiagnosticError,
-  HandleTable,
-  type EntityHandle,
-  type SpecAdapter,
-} from './adapter.ts';
+import { AdapterDiagnosticError, HandleTable, type EntityHandle, type SpecAdapter } from './adapter.ts';
+import { adapterStepErrorPrecedence } from './canon_core.rules.canon.ts';
 import type { AreaEnv, ProgramEnv } from './env.ts';
 import { getOrLowerArea } from './ir/lower.ts';
 export { resolveActionCallForState, resolveQueryCallForState } from './adapter-remap.ts';
@@ -95,14 +91,7 @@ export interface OracleModuleLike {
   serializeCanonJson(val: unknown): string;
 }
 
-export type AnySpecAdapter = SpecAdapter<
-  unknown,
-  OracleStateLike,
-  ActionCallLike,
-  unknown,
-  QueryCallLike,
-  unknown
->;
+export type AnySpecAdapter = SpecAdapter<unknown, OracleStateLike, ActionCallLike, unknown, QueryCallLike, unknown>;
 
 /**
  * Returns the first action in `area` capable of creating 2+ instances of the same entity kind
@@ -170,8 +159,8 @@ export interface VerifiedStepParams {
  * Executes a single adapter step against the oracle in strict §6.1 / §8.3 order:
  * 1. Begin optimistic `StepHandles`, invoke `adapter.step`.
  * 2. Step oracle `stepAction(state, call, witnesses)` checking `choose` witnesses (`E506`).
- * 3. Verify `observedCreated` against `oracleStep.createdQueue` (`E509`), commit only on `ok`.
- * 4. Diff `ActionOutcome` (`E506`).
+ * 3. Diff `ActionOutcome` (`E506`) before handle verification so adapter errors surface clearly.
+ * 4. Verify `observedCreated` against `oracleStep.createdQueue` (`E509`), commit only on `ok`.
  * 5. When `adapter.project` is defined (and `checkProjection !== false`), diff projected state (`E506`).
  */
 export async function executeVerifiedAdapterStep(params: VerifiedStepParams): Promise<StepResultLike> {
@@ -193,13 +182,21 @@ export async function executeVerifiedAdapterStep(params: VerifiedStepParams): Pr
     throw err;
   }
 
+  const outcomeMatches = oracle.canonEq(actualOutcome, oracleStep.outcome);
+  if (adapterStepErrorPrecedence(outcomeMatches, true, true) === 'step_err_e506') {
+    throw new AdapterDiagnosticError(
+      'E506',
+      `Adapter "${adapter.name}" outcome mismatch on "${call.action}": expected ${oracle.serializeCanonJson(oracleStep.outcome)}, got ${oracle.serializeCanonJson(actualOutcome)}.`,
+      { ...(traceHint !== undefined ? { hint: traceHint } : {}), ...witnessOpt },
+    );
+  }
+
   try {
     session.verifyAndCommit(oracleStep.createdQueue);
   } catch (err) {
     if (
       err instanceof AdapterDiagnosticError &&
-      ((err.witness === undefined && witnessOpt.witness !== undefined) ||
-        (err.hint === undefined && traceHint !== undefined))
+      ((err.witness === undefined && witnessOpt.witness !== undefined) || (err.hint === undefined && traceHint !== undefined))
     ) {
       throw new AdapterDiagnosticError(err.code, err.message, {
         ...(err.hint !== undefined ? { hint: err.hint } : traceHint !== undefined ? { hint: traceHint } : {}),
@@ -209,31 +206,14 @@ export async function executeVerifiedAdapterStep(params: VerifiedStepParams): Pr
     throw err;
   }
 
-  if (!oracle.canonEq(actualOutcome, oracleStep.outcome)) {
-    throw new AdapterDiagnosticError(
-      'E506',
-      `Adapter "${adapter.name}" outcome mismatch on "${call.action}": expected ${oracle.serializeCanonJson(oracleStep.outcome)}, got ${oracle.serializeCanonJson(actualOutcome)}.`,
-      {
-        ...(traceHint !== undefined ? { hint: traceHint } : {}),
-        ...witnessOpt,
-      },
-    );
-  }
-
   if (checkProjection && typeof adapter.project === 'function') {
     const projected = await adapter.project(driver, handles.asQueryHandles());
-    const expectedProjected = {
-      entities: oracleStep.nextState.entities,
-      state: oracleStep.nextState.state,
-    };
+    const expectedProjected = { entities: oracleStep.nextState.entities, state: oracleStep.nextState.state };
     if (!oracle.canonEq(projected, expectedProjected)) {
       throw new AdapterDiagnosticError(
         'E506',
         `Adapter "${adapter.name}" projected state mismatch after "${call.action}": expected ${oracle.serializeCanonJson(expectedProjected)}, got ${oracle.serializeCanonJson(projected)}.`,
-        {
-          ...(traceHint !== undefined ? { hint: traceHint } : {}),
-          ...witnessOpt,
-        },
+        { ...(traceHint !== undefined ? { hint: traceHint } : {}), ...witnessOpt },
       );
     }
   }

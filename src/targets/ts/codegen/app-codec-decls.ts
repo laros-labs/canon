@@ -1,15 +1,6 @@
 import type { EnumCompanionNames } from './enum-companion-names.ts';
-import {
-  codecForType,
-  codecForTypeEntry,
-  wireEnumMembers,
-  type AppCodecMeta,
-} from '../../../core/app-codec.ts';
-import {
-  resolveFieldOptionMode,
-  resolveWireFieldName,
-  type CodecOptions,
-} from '../../../core/config-codec.ts';
+import { codecForType, codecForTypeEntry, wireEnumMembers, type AppCodecMeta } from '../../../core/app-codec.ts';
+import { resolveFieldOptionMode, resolveWireFieldName, type CodecOptions } from '../../../core/config-codec.ts';
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
 import type { OrderedTypeEntry } from '../../../core/ir/name-tables.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
@@ -50,18 +41,21 @@ export function emitAppCodecDecls(
   const blocks: NamedHelperBlock[] = [];
   if (options?.skipDecodeResultTypes !== true) {
     publicLines.push('export interface DecodeError { readonly path: string; readonly message: string; }');
-    publicLines.push('export type DecodeResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly errors: readonly DecodeError[] };');
+    publicLines.push(
+      'export type DecodeResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly errors: readonly DecodeError[] };',
+    );
     publicLines.push('');
   }
 
   for (const td of orderedTypes) {
-    const emitThis = options?.shouldEmitType !== undefined
-      ? options.shouldEmitType(td)
-      : (options?.localTypesOnly === true ? td.areaName === localAreaName : true);
+    const emitThis =
+      options?.shouldEmitType !== undefined
+        ? options.shouldEmitType(td)
+        : options?.localTypesOnly === true
+          ? td.areaName === localAreaName
+          : true;
     if (!emitThis) continue;
-    const opts = td.semType.kind === 'subset'
-      ? codecForType(td.semType, meta)
-      : codecForTypeEntry(td.areaName, td.origName, meta);
+    const opts = td.semType.kind === 'subset' ? codecForType(td.semType, meta) : codecForTypeEntry(td.areaName, td.origName, meta);
     const wName = td.tsName;
     const oName = oracleTsNameByKey.get(typeKey(td.areaName, td.origName)) ?? wName;
     const companions = options?.companionNames?.get(typeKey(td.areaName, td.origName));
@@ -72,7 +66,7 @@ export function emitAppCodecDecls(
       publicLines.push(`export type ${wName} = ${wireTypeTS(td.semType, wireCtx, opts)};`);
     } else if (u.kind === 'enum' || u.kind === 'lattice' || u.kind === 'subset') {
       const wireMems = resolveEnumWireMembers(td, meta);
-      const mems = wireMems.map((m) => JSON.stringify(m));
+      const mems = wireMems.map(m => JSON.stringify(m));
       publicLines.push(`export type ${wName} = ${mems.length > 0 ? mems.join(' | ') : 'never'};`);
       if (companions !== undefined) {
         publicLines.push(...emitEnumCompanionLines(td, u, wireMems, companions, oName));
@@ -114,7 +108,9 @@ function emitWireUnionDecl(
     } else if (argTs.length === 0) {
       branches.push(`{ readonly kind: ${JSON.stringify(vn)} }`);
     } else {
-      branches.push(`{ readonly kind: ${JSON.stringify(vn)}; readonly args: readonly [${argTs.map((a) => wireTypeTS(a, wireCtx, opts)).join(', ')}] }`);
+      branches.push(
+        `{ readonly kind: ${JSON.stringify(vn)}; readonly args: readonly [${argTs.map(a => wireTypeTS(a, wireCtx, opts)).join(', ')}] }`,
+      );
     }
   }
   lines.push(`export type ${wName} = ${branches.length > 0 ? branches.join(' | ') : 'never'};`);
@@ -134,15 +130,21 @@ function emitTypeCodecHelpers(
   companions?: EnumCompanionNames,
 ): void {
   const u = unwrapType(td.semType);
-  const skipSelf =
-    'name' in td.semType &&
-    'area' in td.semType &&
-    td.semType.area === td.areaName &&
-    td.semType.name === td.origName;
+  const skipSelf = 'name' in td.semType && 'area' in td.semType && td.semType.area === td.areaName && td.semType.name === td.origName;
   if (td.aliasWhere !== undefined && td.semType.kind === 'refined_alias') {
     const base = td.semType.base;
-    blocks.push({ name: `_toI_${wName}`, lines: [`function _toI_${wName}(v: ${wName}): ${oName} { return ${compileCodecConvertExpr('v', base, wireCtx, meta, opts, 'to', oracleCtx, false)}; }`] });
-    blocks.push({ name: `_fromI_${wName}`, lines: [`function _fromI_${wName}(v: ${oName}): ${wName} { return ${compileCodecConvertExpr('v', base, wireCtx, meta, opts, 'from', oracleCtx, false)}; }`] });
+    blocks.push({
+      name: `_toI_${wName}`,
+      lines: [
+        `function _toI_${wName}(v: ${wName}): ${oName} { return ${compileCodecConvertExpr('v', base, wireCtx, meta, opts, 'to', oracleCtx, false)}; }`,
+      ],
+    });
+    blocks.push({
+      name: `_fromI_${wName}`,
+      lines: [
+        `function _fromI_${wName}(v: ${oName}): ${wName} { return ${compileCodecConvertExpr('v', base, wireCtx, meta, opts, 'from', oracleCtx, false)}; }`,
+      ],
+    });
     const toOracleV = compileCodecConvertExpr('v', base, wireCtx, meta, opts, 'to', oracleCtx, false);
     blocks.push({
       name: `_dec_${wName}`,
@@ -156,9 +158,24 @@ function emitTypeCodecHelpers(
       ],
     });
   } else if (td.isAlias) {
-    blocks.push({ name: `_toI_${wName}`, lines: [`function _toI_${wName}(v: ${wName}): ${oName} { return ${compileCodecConvertExpr('v', td.semType, wireCtx, meta, opts, 'to', oracleCtx, skipSelf)}; }`] });
-    blocks.push({ name: `_fromI_${wName}`, lines: [`function _fromI_${wName}(v: ${oName}): ${wName} { return ${compileCodecConvertExpr('v', td.semType, wireCtx, meta, opts, 'from', oracleCtx, skipSelf)}; }`] });
-    blocks.push({ name: `_dec_${wName}`, lines: [`function _dec_${wName}(raw: unknown, path: string, errs: DecodeError[]): ${wName} { return ${compileDecodeValueExpr('raw', td.semType, 'path', 'errs', wireCtx, meta, opts, skipSelf)} as ${wName}; }`] });
+    blocks.push({
+      name: `_toI_${wName}`,
+      lines: [
+        `function _toI_${wName}(v: ${wName}): ${oName} { return ${compileCodecConvertExpr('v', td.semType, wireCtx, meta, opts, 'to', oracleCtx, skipSelf)}; }`,
+      ],
+    });
+    blocks.push({
+      name: `_fromI_${wName}`,
+      lines: [
+        `function _fromI_${wName}(v: ${oName}): ${wName} { return ${compileCodecConvertExpr('v', td.semType, wireCtx, meta, opts, 'from', oracleCtx, skipSelf)}; }`,
+      ],
+    });
+    blocks.push({
+      name: `_dec_${wName}`,
+      lines: [
+        `function _dec_${wName}(raw: unknown, path: string, errs: DecodeError[]): ${wName} { return ${compileDecodeValueExpr('raw', td.semType, 'path', 'errs', wireCtx, meta, opts, skipSelf)} as ${wName}; }`,
+      ],
+    });
   } else if (u.kind === 'enum' || u.kind === 'lattice' || u.kind === 'subset') {
     const canonMems = u.members;
     const wireMems = wireEnumMembers(u, opts);
@@ -169,39 +186,71 @@ function emitTypeCodecHelpers(
     blocks.push({ name: `_toI_${wName}`, lines: [`function _toI_${wName}(v: ${wName}): ${oName} { return _mapTo_${wName}[v]!; }`] });
     blocks.push({ name: `_fromI_${wName}`, lines: [`function _fromI_${wName}(v: ${oName}): ${wName} { return _mapFrom_${wName}[v]!; }`] });
     const memsArg = companions !== undefined ? companions.members : JSON.stringify(wireMems);
-    blocks.push({ name: `_dec_${wName}`, lines: [`function _dec_${wName}(raw: unknown, path: string, errs: DecodeError[]): ${wName} { return _dEnum(raw, path, errs, _mapTo_${wName}, ${memsArg}, ${JSON.stringify(td.origName)}) as ${wName}; }`] });
+    blocks.push({
+      name: `_dec_${wName}`,
+      lines: [
+        `function _dec_${wName}(raw: unknown, path: string, errs: DecodeError[]): ${wName} { return _dEnum(raw, path, errs, _mapTo_${wName}, ${memsArg}, ${JSON.stringify(td.origName)}) as ${wName}; }`,
+      ],
+    });
   } else if (u.kind === 'record') {
     emitRecordHelpers(blocks, wName, oName, u, wireCtx, oracleCtx, meta, opts);
   } else if (u.kind === 'union') {
     emitUnionHelpers(blocks, wName, oName, u, wireCtx, oracleCtx, meta, opts);
   } else {
-    blocks.push({ name: `_toI_${wName}`, lines: [`function _toI_${wName}(v: ${wName}): ${oName} { return ${compileCodecConvertExpr('v', u, wireCtx, meta, opts, 'to', oracleCtx, true)} as ${oName}; }`] });
-    blocks.push({ name: `_fromI_${wName}`, lines: [`function _fromI_${wName}(v: ${oName}): ${wName} { return ${compileCodecConvertExpr('v', u, wireCtx, meta, opts, 'from', oracleCtx, true)} as ${wName}; }`] });
-    blocks.push({ name: `_dec_${wName}`, lines: [`function _dec_${wName}(raw: unknown, path: string, errs: DecodeError[]): ${wName} { return ${compileDecodeValueExpr('raw', u, 'path', 'errs', wireCtx, meta, opts, true)} as ${wName}; }`] });
+    blocks.push({
+      name: `_toI_${wName}`,
+      lines: [
+        `function _toI_${wName}(v: ${wName}): ${oName} { return ${compileCodecConvertExpr('v', u, wireCtx, meta, opts, 'to', oracleCtx, true)} as ${oName}; }`,
+      ],
+    });
+    blocks.push({
+      name: `_fromI_${wName}`,
+      lines: [
+        `function _fromI_${wName}(v: ${oName}): ${wName} { return ${compileCodecConvertExpr('v', u, wireCtx, meta, opts, 'from', oracleCtx, true)} as ${wName}; }`,
+      ],
+    });
+    blocks.push({
+      name: `_dec_${wName}`,
+      lines: [
+        `function _dec_${wName}(raw: unknown, path: string, errs: DecodeError[]): ${wName} { return ${compileDecodeValueExpr('raw', u, 'path', 'errs', wireCtx, meta, opts, true)} as ${wName}; }`,
+      ],
+    });
   }
 
   if (isLocal) {
     publicLines.push(`export function decode${wName}(raw: unknown): DecodeResult<${wName}> { return _runDecoder(_dec_${wName}, raw); }`);
-    publicLines.push(`export function assert${wName}(raw: unknown): ${wName} { return _runAsserter(${JSON.stringify(wName)}, decode${wName}, raw); }`);
+    publicLines.push(
+      `export function assert${wName}(raw: unknown): ${wName} { return _runAsserter(${JSON.stringify(wName)}, decode${wName}, raw); }`,
+    );
     publicLines.push('');
   }
 }
 
 function emitRecordHelpers(
-  blocks: NamedHelperBlock[], wName: string, oName: string,
-  u: Extract<SemType, { kind: 'record' }>, wireCtx: CompileContext, oracleCtx: CompileContext, meta: AppCodecMeta, opts: CodecOptions,
+  blocks: NamedHelperBlock[],
+  wName: string,
+  oName: string,
+  u: Extract<SemType, { kind: 'record' }>,
+  wireCtx: CompileContext,
+  oracleCtx: CompileContext,
+  meta: AppCodecMeta,
+  opts: CodecOptions,
 ): void {
   const fields = [...u.fields.entries()];
   const toProps = fields.map(([fn, ft]) => {
     const wk = resolveWireFieldName(fn, opts);
     const uf = unwrapType(ft);
-    const fOpts: CodecOptions = uf.kind === 'option' && !needsBoxedOption(uf.elem)
-      ? { ...opts, option: resolveFieldOptionMode(fn, wk, opts) }
-      : opts;
+    const fOpts: CodecOptions =
+      uf.kind === 'option' && !needsBoxedOption(uf.elem) ? { ...opts, option: resolveFieldOptionMode(fn, wk, opts) } : opts;
     return `${tsObjPropKey(fn)}: ${compileCodecConvertExpr(tsPropAccess('v', wk), ft, wireCtx, meta, fOpts, 'to', oracleCtx)}`;
   });
   blocks.push({ name: `_toI_${wName}`, lines: [`function _toI_${wName}(v: ${wName}): ${oName} { return { ${toProps.join(', ')} }; }`] });
-  blocks.push({ name: `_fromI_${wName}`, lines: [`function _fromI_${wName}(v: ${oName}): ${wName} { return ${compileTsRecordFromInternalExpr('v', u, wireCtx, oracleCtx, meta, opts)}; }`] });
+  blocks.push({
+    name: `_fromI_${wName}`,
+    lines: [
+      `function _fromI_${wName}(v: ${oName}): ${wName} { return ${compileTsRecordFromInternalExpr('v', u, wireCtx, oracleCtx, meta, opts)}; }`,
+    ],
+  });
   const decLines = [
     `function _dec_${wName}(raw: unknown, path: string, errs: DecodeError[]): ${wName} {`,
     '  const obj = _dObj(raw, path, errs);',
@@ -230,20 +279,28 @@ function emitRecordHelpers(
 }
 
 function emitUnionHelpers(
-  blocks: NamedHelperBlock[], wName: string, oName: string,
-  u: Extract<SemType, { kind: 'union' }>, wireCtx: CompileContext, oracleCtx: CompileContext, meta: AppCodecMeta, opts: CodecOptions,
+  blocks: NamedHelperBlock[],
+  wName: string,
+  oName: string,
+  u: Extract<SemType, { kind: 'union' }>,
+  wireCtx: CompileContext,
+  oracleCtx: CompileContext,
+  meta: AppCodecMeta,
+  opts: CodecOptions,
 ): void {
   const variants = [...u.variants.entries()];
   const toLines = [`function _toI_${wName}(v: ${wName}): ${oName} {`];
   for (const [vn, argTs] of variants) {
     const vCfg = opts.variants?.[vn];
-    const cond = vCfg !== undefined
-      ? `(${tsHasOwnProp('v', vCfg.tag_field)} && (v as Record<string, unknown>)[${JSON.stringify(vCfg.tag_field)}] === ${JSON.stringify(vCfg.tag)})`
-      : `(${tsHasOwnProp('v', 'kind')} && (v as Record<string, unknown>)['kind'] === ${JSON.stringify(vn)})`;
+    const cond =
+      vCfg !== undefined
+        ? `(${tsHasOwnProp('v', vCfg.tag_field)} && (v as Record<string, unknown>)[${JSON.stringify(vCfg.tag_field)}] === ${JSON.stringify(vCfg.tag)})`
+        : `(${tsHasOwnProp('v', 'kind')} && (v as Record<string, unknown>)['kind'] === ${JSON.stringify(vn)})`;
     const argExprs = argTs.map((at, i) => {
-      const access = vCfg !== undefined
-        ? `(v as Record<string, unknown>)[${JSON.stringify(vCfg.fields?.[i] ?? resolveWireFieldName(`arg${i}`, opts))}] as ${wireTypeTS(at, wireCtx, opts)}`
-        : `(v as { readonly args: readonly [${argTs.map((a) => wireTypeTS(a, wireCtx, opts)).join(', ')}] }).args[${i}]`;
+      const access =
+        vCfg !== undefined
+          ? `(v as Record<string, unknown>)[${JSON.stringify(vCfg.fields?.[i] ?? resolveWireFieldName(`arg${i}`, opts))}] as ${wireTypeTS(at, wireCtx, opts)}`
+          : `(v as { readonly args: readonly [${argTs.map(a => wireTypeTS(a, wireCtx, opts)).join(', ')}] }).args[${i}]`;
       return compileCodecConvertExpr(access, at, wireCtx, meta, opts, 'to', oracleCtx);
     });
     const rhs = argTs.length === 0 ? `{ kind: ${JSON.stringify(vn)} }` : `{ kind: ${JSON.stringify(vn)}, args: [${argExprs.join(', ')}] }`;
@@ -279,16 +336,19 @@ function emitUnionHelpers(
   ];
   for (const [vn, argTs] of variants) {
     const vCfg = opts.variants?.[vn];
-    const cond = vCfg !== undefined
-      ? `(${tsHasOwnProp('obj', vCfg.tag_field)} && obj[${JSON.stringify(vCfg.tag_field)}] === ${JSON.stringify(vCfg.tag)})`
-      : `(${tsHasOwnProp('obj', 'kind')} && obj['kind'] === ${JSON.stringify(vn)})`;
+    const cond =
+      vCfg !== undefined
+        ? `(${tsHasOwnProp('obj', vCfg.tag_field)} && obj[${JSON.stringify(vCfg.tag_field)}] === ${JSON.stringify(vCfg.tag)})`
+        : `(${tsHasOwnProp('obj', 'kind')} && obj['kind'] === ${JSON.stringify(vn)})`;
     decLines.push(`  if (${cond}) {`);
     if (vCfg !== undefined) {
       const props = [`${tsObjPropKey(vCfg.tag_field)}: ${JSON.stringify(vCfg.tag)}`];
       argTs.forEach((at, i) => {
         const fn = vCfg.fields?.[i] ?? resolveWireFieldName(`arg${i}`, opts);
         const readArg = `${tsHasOwnProp('obj', fn)} ? obj[${JSON.stringify(fn)}] : undefined`;
-        props.push(`${tsObjPropKey(fn)}: ${compileDecodeValueExpr(readArg, at, `_jp(path, ${JSON.stringify(fn)})`, 'errs', wireCtx, meta, opts)}`);
+        props.push(
+          `${tsObjPropKey(fn)}: ${compileDecodeValueExpr(readArg, at, `_jp(path, ${JSON.stringify(fn)})`, 'errs', wireCtx, meta, opts)}`,
+        );
       });
       decLines.push(`    return { ${props.join(', ')} };`);
     } else if (argTs.length === 0) {
@@ -296,8 +356,12 @@ function emitUnionHelpers(
     } else {
       const readArgs = `${tsHasOwnProp('obj', 'args')} ? obj['args'] : undefined`;
       decLines.push(`    const rawArgs = _dTupleArr(${readArgs}, _jp(path, 'args'), errs, ${argTs.length});`);
-      const args = argTs.map((at, i) => compileDecodeValueExpr(`rawArgs[${i}]`, at, `_jpi(_jp(path, 'args'), ${i})`, 'errs', wireCtx, meta, opts));
-      decLines.push(`    return { kind: ${JSON.stringify(vn)}, args: rawArgs.length === ${argTs.length} ? [${args.join(', ')}] : ([] as never) } as ${wName};`);
+      const args = argTs.map((at, i) =>
+        compileDecodeValueExpr(`rawArgs[${i}]`, at, `_jpi(_jp(path, 'args'), ${i})`, 'errs', wireCtx, meta, opts),
+      );
+      decLines.push(
+        `    return { kind: ${JSON.stringify(vn)}, args: rawArgs.length === ${argTs.length} ? [${args.join(', ')}] : ([] as never) } as ${wName};`,
+      );
     }
     decLines.push('  }');
   }

@@ -1,13 +1,7 @@
 import { makeSpan, type Span } from '../diagnostics.ts';
 import { isValidDecisionId } from '../hook.ts';
 import { lex } from '../lexer.ts';
-import {
-  TaskCursor,
-  parseExpectDiffBlock,
-  parseReproBlock,
-  parseScopeBlock,
-  parseVerifyBlock,
-} from './parser-blocks.ts';
+import { TaskCursor, parseExpectDiffBlock, parseReproBlock, parseScopeBlock, parseVerifyBlock } from './parser-blocks.ts';
 import {
   DEFAULT_EXPECT_DIFF,
   type ReproEntry,
@@ -89,7 +83,10 @@ export function parseTaskContract(source: string, file = '.canon/task.canon'): T
 
   while (!c.atEof() && c.peek().text !== '}') {
     const keyTok = c.expectWord('task field or block');
-    if (keyTok === null) { c.recoverToLineOrBrace(c.peek().span.start.line); continue; }
+    if (keyTok === null) {
+      c.recoverToLineOrBrace(c.peek().span.start.line);
+      continue;
+    }
     if (seenKeys.has(keyTok.text)) c.err(keyTok.span, `Duplicate "${keyTok.text}" in task block.`);
     seenKeys.add(keyTok.text);
 
@@ -149,10 +146,7 @@ export function parseTaskContract(source: string, file = '.canon/task.canon'): T
   const bodyClose = c.expectText('}');
   if (!c.atEof()) c.err(c.peek().span, `Unexpected trailing token "${c.peek().text}" after task block.`);
 
-  const taskSpan = makeSpan(
-    (taskDeclKw ?? canonKw ?? c.peek()).span.start,
-    (bodyClose ?? c.peek()).span.end,
-  );
+  const taskSpan = makeSpan((taskDeclKw ?? canonKw ?? c.peek()).span.start, (bodyClose ?? c.peek()).span.end);
   if (phase !== undefined && mode !== 'feature') {
     c.err(phaseSpan ?? taskSpan, `Task "phase: ${phase}" is only valid in "task feature" contracts.`);
   }
@@ -191,5 +185,5 @@ export function parseTaskContract(source: string, file = '.canon/task.canon'): T
     comments: lexed.comments,
     span: taskSpan,
   };
-  return { ast: c.diags.some((d) => d.severity === 'error') ? null : ast, diagnostics: c.diags };
+  return { ast: c.diags.some(d => d.severity === 'error') ? null : ast, diagnostics: c.diags };
 }

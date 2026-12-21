@@ -102,7 +102,7 @@ pub query get_count() -> Int
     ]) {
       const errSrc = `canon 0.8\narea sample\n${bad}\n`;
       const res = parse(errSrc, 'sample.canon');
-      expect(res.diagnostics.some((d) => d.code === 'E101')).toBe(true);
+      expect(res.diagnostics.some(d => d.code === 'E101')).toBe(true);
     }
   });
 
@@ -301,7 +301,7 @@ export const tested = deadDoorRule(-1);
     const warnChk = spawnSync('bun', [BIN, 'check', '--no-cache', '--json'], { cwd: ws, encoding: 'utf8' });
     expect(warnChk.status).toBe(0);
     const warnDiags = JSON.parse(warnChk.stdout) as readonly { code: string; severity: string; file: string; message: string }[];
-    const pubWarns = warnDiags.filter((d) => d.code === 'W518');
+    const pubWarns = warnDiags.filter(d => d.code === 'W518');
     expect(pubWarns).toHaveLength(1);
     expect(pubWarns[0]!.severity).toBe('warning');
     expect(pubWarns[0]!.file).toBe('specs/door.canon');
@@ -316,7 +316,7 @@ export const tested = deadDoorRule(-1);
     const errChk = spawnSync('bun', [BIN, 'check', '--no-cache', '--json'], { cwd: ws, encoding: 'utf8' });
     expect(errChk.status).toBe(1);
     const errDiags = JSON.parse(errChk.stdout) as readonly { code: string; severity: string; message: string }[];
-    const pubErrs = errDiags.filter((d) => d.code === 'E518');
+    const pubErrs = errDiags.filter(d => d.code === 'E518');
     expect(pubErrs).toHaveLength(1);
     expect(pubErrs[0]!.severity).toBe('error');
     expect(pubErrs[0]!.message).toContain('dead_door_rule');
@@ -485,23 +485,21 @@ export async function callIt(x: number) {
     // Warm run 1: only real_dead warns with W518 at its initial line
     const r1 = spawnSync('bun', [BIN, 'check', '--json'], { cwd: ws, encoding: 'utf8' });
     expect({ status: r1.status, out: r1.stdout, err: r1.stderr }.status).toBe(0);
-    const d1 = (JSON.parse(r1.stdout) as readonly { code: string; message: string; span: { start: { line: number } } }[])
-      .filter((d) => d.code === 'W518');
+    const d1 = (JSON.parse(r1.stdout) as readonly { code: string; message: string; span: { start: { line: number } } }[]).filter(
+      d => d.code === 'W518',
+    );
     expect(d1).toHaveLength(1);
     expect(d1[0]!.message).toContain('real_dead');
     const origLine = d1[0]!.span.start.line;
 
     // Move real_dead down by 3 lines -> warm cache (NO --no-cache) must return updated line number
     const origSpec = readFileSync(join(ws, 'specs/edge.canon'), 'utf8');
-    writeFileSync(
-      join(ws, 'specs/edge.canon'),
-      origSpec.replace('pub rule real_dead', '\n\n\npub rule real_dead'),
-      'utf8',
-    );
+    writeFileSync(join(ws, 'specs/edge.canon'), origSpec.replace('pub rule real_dead', '\n\n\npub rule real_dead'), 'utf8');
     const r2 = spawnSync('bun', [BIN, 'check', '--json'], { cwd: ws, encoding: 'utf8' });
     expect(r2.status).toBe(0);
-    const d2 = (JSON.parse(r2.stdout) as readonly { code: string; message: string; span: { start: { line: number } } }[])
-      .filter((d) => d.code === 'W518');
+    const d2 = (JSON.parse(r2.stdout) as readonly { code: string; message: string; span: { start: { line: number } } }[]).filter(
+      d => d.code === 'W518',
+    );
     expect(d2).toHaveLength(1);
     expect(d2[0]!.span.start.line).toBe(origLine + 3);
   });
@@ -547,10 +545,10 @@ export const ok = (e: ImpEnum) => e === 'ie_a' && COMP_LAT_MEMBERS.length === 2 
 
     const warnChk = spawnSync('bun', [BIN, 'check', '--json'], { cwd: ws, encoding: 'utf8' });
     expect(warnChk.status).toBe(0);
-    const w518 = (JSON.parse(warnChk.stdout) as readonly { code: string; message: string }[]).filter((d) => d.code === 'W518');
-    expect(w518.map((d) => d.message)).toHaveLength(2);
-    expect(w518.some((d) => d.message.includes('"OrphanEnum"') && d.message.includes('remove pub'))).toBe(true);
-    expect(w518.some((d) => d.message.includes('"OrphanRec"') && d.message.includes('remove pub'))).toBe(true);
+    const w518 = (JSON.parse(warnChk.stdout) as readonly { code: string; message: string }[]).filter(d => d.code === 'W518');
+    expect(w518.map(d => d.message)).toHaveLength(2);
+    expect(w518.some(d => d.message.includes('"OrphanEnum"') && d.message.includes('remove pub'))).toBe(true);
+    expect(w518.some(d => d.message.includes('"OrphanRec"') && d.message.includes('remove pub'))).toBe(true);
 
     // unused_pub = "error" promotes both unused pub types to E518 and fails canon check
     writeFileSync(
@@ -560,7 +558,7 @@ export const ok = (e: ImpEnum) => e === 'ie_a' && COMP_LAT_MEMBERS.length === 2 
     );
     const errChk = spawnSync('bun', [BIN, 'check', '--json'], { cwd: ws, encoding: 'utf8' });
     expect(errChk.status).toBe(1);
-    const e518 = (JSON.parse(errChk.stdout) as readonly { code: string; message: string }[]).filter((d) => d.code === 'E518');
+    const e518 = (JSON.parse(errChk.stdout) as readonly { code: string; message: string }[]).filter(d => d.code === 'E518');
     expect(e518).toHaveLength(2);
 
     // Importing the orphan enum and removing pub from OrphanRec makes canon check pass cleanly
@@ -635,12 +633,12 @@ export type _QT = SvcTypes.QueryOut;
     //    Meanwhile, touch is satisfied by `import type { SvcHandlers }` and `ForeignUnused` is NOT falsely cleared by `import type * as SvcTypes`.
     const c1 = spawnSync('bun', [BIN, 'check', '--json', '--no-cache'], { cwd: ws, encoding: 'utf8' });
     expect(c1.status).toBe(1);
-    const e1 = (JSON.parse(c1.stdout) as readonly { code: string; message: string }[]).filter((d) => d.code === 'E518');
-    expect(e1.some((d) => d.message.includes('Public query "find_item"') && d.message.includes('runSvcQuery'))).toBe(true);
-    expect(e1.some((d) => d.message.includes('"ForeignUsed"'))).toBe(true);
-    expect(e1.some((d) => d.message.includes('"ForeignUnused"'))).toBe(true);
-    expect(e1.some((d) => d.message.includes('"ForeignUnusedRec"'))).toBe(true);
-    expect(e1.some((d) => d.message.includes('action "touch"'))).toBe(false);
+    const e1 = (JSON.parse(c1.stdout) as readonly { code: string; message: string }[]).filter(d => d.code === 'E518');
+    expect(e1.some(d => d.message.includes('Public query "find_item"') && d.message.includes('runSvcQuery'))).toBe(true);
+    expect(e1.some(d => d.message.includes('"ForeignUsed"'))).toBe(true);
+    expect(e1.some(d => d.message.includes('"ForeignUnused"'))).toBe(true);
+    expect(e1.some(d => d.message.includes('"ForeignUnusedRec"'))).toBe(true);
+    expect(e1.some(d => d.message.includes('action "touch"'))).toBe(false);
 
     // 2. Call runSvcQuery + remove unused ForeignUnused/ForeignUnusedRec pub -> passes with zero E518!
     writeFileSync(

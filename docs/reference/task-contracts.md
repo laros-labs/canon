@@ -4,13 +4,13 @@ Task contracts define which workspace changes Canon accepts and how a task prove
 
 ## Commands
 
-| Subcommand | Behavior |
-| --- | --- |
+| Subcommand            | Behavior                                                                                                                                                |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `init [mode] [title]` | Writes a contract scaffold. Accepts `--mode`, `--title`, `--base`, `--area`, `--allow-spec`, `--allow-code`, `--concurrency`, `--draft`, and `--force`. |
-| `status` | Shows changed paths, changed symbols, and scope diagnostics. |
-| `context` | Lists existing callables and target exports matched to the scoped types. Use `--all` for the full catalog. |
-| `verify` | Checks scope, spec preservation, expected changes, repros, reuse, static checks, and tests for selected areas. |
-| `finish` | Runs verification, removes the contract on success, and prints commit trailers. |
+| `status`              | Shows changed paths, changed symbols, and scope diagnostics.                                                                                            |
+| `context`             | Lists existing callables and target exports matched to the scoped types. Use `--all` for the full catalog.                                              |
+| `verify`              | Checks scope, spec preservation, expected changes, repros, reuse, static checks, and tests for selected areas.                                          |
+| `finish`              | Runs verification, removes the contract on success, and prints commit trailers.                                                                         |
 
 Omit `--base` on `init` to use the first resolvable ref among `origin/main`, `main`, and `HEAD`. Use repeatable or comma-separated `--area`, `--allow-spec`, and `--allow-code` values. `--force` replaces an existing scaffold.
 
@@ -18,11 +18,11 @@ Every subcommand accepts `--task <path>` and `--config <path>`. The default cont
 
 ## Modes and scope
 
-| Mode | Spec changes |
-| --- | --- |
-| `bugfix` | Requires a red-to-green `repro`. Canon permits new examples in areas referenced by the contract. List any additional permitted changes explicitly. |
-| `feature` | List permitted spec changes in `allow_spec`. |
-| `refactor` | Requires an empty semantic spec diff. Leave `allow_spec` empty or omit it. |
+| Mode       | Spec changes                                                                                                                                       |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bugfix`   | Requires a red-to-green `repro`. Canon permits new examples in areas referenced by the contract. List any additional permitted changes explicitly. |
+| `feature`  | List permitted spec changes in `allow_spec`.                                                                                                       |
+| `refactor` | Requires an empty semantic spec diff. Leave `allow_spec` empty or omit it.                                                                         |
 
 `base` is a Git ref. Verification compares that ref with current working-tree content, including local changes. Use `allow_code` for path patterns and `owns(area)` for paths owned by an area. In `allow_spec`, use `area::symbol` to permit an edit, `+area::symbol` to permit a named addition, or `+rule area` or `+example area` to allow new declarations of that kind.
 

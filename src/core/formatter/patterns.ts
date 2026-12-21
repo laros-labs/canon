@@ -1,17 +1,11 @@
-import type {
-  Pattern,
-  PatternAtom,
-  QualifiedName,
-  SinglePattern,
-  TypeRef,
-} from '../ast.ts';
+import type { Pattern, PatternAtom, QualifiedName, SinglePattern, TypeRef } from '../ast.ts';
 
 export function formatTypeRef(ref: TypeRef): string {
   return ref.area !== undefined ? `${ref.area.name}::${ref.name.name}` : ref.name.name;
 }
 
 export function formatQualifiedName(qn: QualifiedName): string {
-  return qn.segments.map((s) => s.name).join('::');
+  return qn.segments.map(s => s.name).join('::');
 }
 
 function formatPatternAtom(atom: PatternAtom): string {
@@ -21,9 +15,7 @@ function formatPatternAtom(atom: PatternAtom): string {
     case 'none':
       return 'none';
     case 'binder':
-      return atom.subset !== undefined
-        ? `let ${atom.name.name} in ${formatTypeRef(atom.subset)}`
-        : `let ${atom.name.name}`;
+      return atom.subset !== undefined ? `let ${atom.name.name} in ${formatTypeRef(atom.subset)}` : `let ${atom.name.name}`;
     case 'some':
       return `some(${formatPattern(atom.inner)})`;
     case 'ok':
@@ -31,24 +23,16 @@ function formatPatternAtom(atom: PatternAtom): string {
     case 'err':
       return `err(${formatPattern(atom.inner)})`;
     case 'set':
-      return atom.items.length === 0
-        ? '{}'
-        : `{${atom.items.map((i) => i.name).join(', ')}}`;
+      return atom.items.length === 0 ? '{}' : `{${atom.items.map(i => i.name).join(', ')}}`;
     case 'tuple':
       return `tuple(${atom.elements.map(formatPattern).join(', ')})`;
     case 'record': {
-      const fs = atom.fields
-        .map((f) => `${f.name.name}: ${formatSinglePattern(f.pattern)}`)
-        .join(', ');
-      return fs.length === 0
-        ? `${formatTypeRef(atom.typeRef)} {}`
-        : `${formatTypeRef(atom.typeRef)} { ${fs} }`;
+      const fs = atom.fields.map(f => `${f.name.name}: ${formatSinglePattern(f.pattern)}`).join(', ');
+      return fs.length === 0 ? `${formatTypeRef(atom.typeRef)} {}` : `${formatTypeRef(atom.typeRef)} { ${fs} }`;
     }
     case 'variant': {
       const base = formatQualifiedName(atom.name);
-      return atom.args.length === 0
-        ? base
-        : `${base}(${atom.args.map(formatSinglePattern).join(', ')})`;
+      return atom.args.length === 0 ? base : `${base}(${atom.args.map(formatSinglePattern).join(', ')})`;
     }
   }
 }

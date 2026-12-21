@@ -1,24 +1,9 @@
 import type { AreaHeader, Decl, SpecFile } from './ast.ts';
-import {
-  formatActionDecl,
-  formatCheckDecl,
-  formatEffectDecl,
-  formatQueryDecl,
-} from './formatter/actions.ts';
+import { formatActionDecl, formatCheckDecl, formatEffectDecl, formatQueryDecl } from './formatter/actions.ts';
 import { formatAreaHeader, formatUseDecl } from './formatter/area.ts';
-import {
-  CommentCursor,
-  appendComments,
-  attachLeadingBlock,
-  suffixTrailing,
-} from './formatter/comments.ts';
+import { CommentCursor, appendComments, attachLeadingBlock, suffixTrailing } from './formatter/comments.ts';
 import { formatExampleDecl, formatLawDecl, formatSweepDecl } from './formatter/laws.ts';
-import {
-  formatAssumeDecl,
-  formatGridDecl,
-  formatInvariantDecl,
-  formatRuleDecl,
-} from './formatter/rules.ts';
+import { formatAssumeDecl, formatGridDecl, formatInvariantDecl, formatRuleDecl } from './formatter/rules.ts';
 import {
   formatAtomDecl,
   formatEntityDecl,
@@ -101,16 +86,13 @@ export function format(ast: SpecFile): string {
   sections.push(attachLeadingBlock(areaLead, areaText, areaTrail));
 
   if (ast.uses.length > 0) {
-    const useItems = ast.uses.map((u) => ({
+    const useItems = ast.uses.map(u => ({
       use: u,
       leading: cc.takeLeading(u.span.start.offset),
       text: formatUseDecl(u),
       trailing: cc.takeSameLineTrailing(u.span.end.line),
     }));
-    useItems.sort(
-      (a, b) =>
-        compareCodePoints(a.use.area.name, b.use.area.name) || compareCodePoints(a.text, b.text),
-    );
+    useItems.sort((a, b) => compareCodePoints(a.use.area.name, b.use.area.name) || compareCodePoints(a.text, b.text));
     const useLines: string[] = [];
     for (const item of useItems) {
       appendComments(useLines, item.leading, '');

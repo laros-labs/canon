@@ -47,24 +47,24 @@ fc_runs = 10
     expect(cfg.verification.adapters.live_recall?.fc_runs).toBe(10);
 
     // Precedence: CLI --runs > adapter fc_runs > area fc_runs > global fc_runs > capDefault
-    expect(resolveEffectiveFcRuns({ cliRuns: 4, verification: cfg.verification, areaName: 'recall', adapterNames: ['live_recall'] })).toBe(4);
+    expect(resolveEffectiveFcRuns({ cliRuns: 4, verification: cfg.verification, areaName: 'recall', adapterNames: ['live_recall'] })).toBe(
+      4,
+    );
     expect(resolveEffectiveFcRuns({ verification: cfg.verification, areaName: 'recall', adapterNames: ['live_recall'] })).toBe(10);
     expect(resolveEffectiveFcRuns({ verification: cfg.verification, areaName: 'recall', adapterNames: ['other_ad'] })).toBe(25);
     expect(resolveEffectiveFcRuns({ verification: cfg.verification, areaName: 'fast', adapterNames: ['other_ad'] })).toBe(150);
     expect(resolveEffectiveFcRuns({ verification: cfg.verification, areaName: 'fast', capDefault: 25 })).toBe(25);
     expect(resolveEffectiveFcRuns({ verification: cfg.verification, areaName: 'recall', capDefault: 25 })).toBe(25);
 
-    expect(() =>
-      parseCanonConfig(`[project]\nspec_version = "0.8"\n[verification.areas.recall]\nruns = 25\n`),
-    ).toThrow(CanonConfigError);
-    expect(() =>
-      parseCanonConfig(`[project]\nspec_version = "0.8"\n[verification.areas.recall]\nfc_runs = 0\n`),
-    ).toThrow(CanonConfigError);
+    expect(() => parseCanonConfig(`[project]\nspec_version = "0.8"\n[verification.areas.recall]\nruns = 25\n`)).toThrow(CanonConfigError);
+    expect(() => parseCanonConfig(`[project]\nspec_version = "0.8"\n[verification.areas.recall]\nfc_runs = 0\n`)).toThrow(CanonConfigError);
   });
 
   test('Python runner scripts enforce cli_runs > adapter fc_runs > area fc_runs > global fc_runs', () => {
     expect(PY_RUNNER_EXTRA_SCRIPT).toContain('ar.get("fc_runs", ver["fc_runs"])');
-    expect(PY_RUNNER_EXTRA_SCRIPT).toContain('int(ver["cli_runs"]) if ver.get("cli_runs") is not None else int(ov.get("fc_runs", ar.get("fc_runs", ver["fc_runs"])))');
+    expect(PY_RUNNER_EXTRA_SCRIPT).toContain(
+      'int(ver["cli_runs"]) if ver.get("cli_runs") is not None else int(ov.get("fc_runs", ar.get("fc_runs", ver["fc_runs"])))',
+    );
     expect(PY_RUNNER_ADAPTER_SCRIPT).toContain('_ad_runs_seed(ver, area, ad.name, ad_cfg["name"])');
     expect(PY_RUNNER_CONCURRENCY_SCRIPT).toContain('default_conc = int(area_ov["fc_runs"])');
     expect(PY_RUNNER_CONCURRENCY_SCRIPT).toContain('scheduler_runs = int(cli_runs) if cli_runs is not None');
@@ -184,7 +184,7 @@ export const fastAdapter = {
     const chk = spawnSync(process.execPath, [CLI_DIST, 'check', '--json', '--no-cache'], { cwd: ws, encoding: 'utf8' });
     expect({ status: chk.status, out: chk.stdout, err: chk.stderr }).toMatchObject({ status: 0 });
     const chkDiags = JSON.parse(chk.stdout) as { code: string; file: string }[];
-    expect(chkDiags.some((d) => d.code === 'W514' && d.file === 'src/slow/mod.ts')).toBe(true);
+    expect(chkDiags.some(d => d.code === 'W514' && d.file === 'src/slow/mod.ts')).toBe(true);
 
     // 2. canon test uses area fc_runs (3 vs 12), streams progress on stderr, suppresses W514, keeps W406
     const tst = spawnSync(process.execPath, [CLI_DIST, 'test'], {
@@ -216,8 +216,8 @@ export const fastAdapter = {
     expect(jsonTst.status).toBe(0);
     expect(jsonTst.stderr).not.toContain('[1/2] ok');
     const jsonDiags = JSON.parse(jsonTst.stdout) as { code: string }[];
-    expect(jsonDiags.some((d) => d.code === 'W406')).toBe(true);
-    expect(jsonDiags.some((d) => d.code === 'W514' || d.code === 'W515')).toBe(false);
+    expect(jsonDiags.some(d => d.code === 'W406')).toBe(true);
+    expect(jsonDiags.some(d => d.code === 'W514' || d.code === 'W515')).toBe(false);
     expect(readFileSync(join(ws, 'slow-runs.log'), 'utf8').trim().split('\n').length).toBe(2);
     expect(readFileSync(join(ws, 'fast-runs.log'), 'utf8').trim().split('\n').length).toBe(2);
   });

@@ -3,12 +3,7 @@ import type { Diagnostic } from '../../core/diagnostics.ts';
 import { matchesOwnedPathPattern } from '../../core/paths.ts';
 import type { TargetAnalysisContext } from '../../core/target.ts';
 import { boundaryRuleApplies } from './canon_typescript.rules.canon.ts';
-import {
-  addDiagWithDedup,
-  spanFromTsNode,
-  unwrapTsExpr,
-  type TsTargetWorkspace,
-} from './ts-program.ts';
+import { addDiagWithDedup, spanFromTsNode, unwrapTsExpr, type TsTargetWorkspace } from './ts-program.ts';
 
 interface LexicalScope {
   readonly parent: LexicalScope | null;
@@ -80,8 +75,7 @@ function matchBannedChain(chain: string, bannedSet: ReadonlySet<string>): string
 }
 
 function getVarTargetScope(scope: LexicalScope, list: ts.VariableDeclarationList): LexicalScope {
-  const blockFlags =
-    ts.NodeFlags.Const | ts.NodeFlags.Let | ts.NodeFlags.Using | ts.NodeFlags.AwaitUsing;
+  const blockFlags = ts.NodeFlags.Const | ts.NodeFlags.Let | ts.NodeFlags.Using | ts.NodeFlags.AwaitUsing;
   if ((list.flags & blockFlags) !== 0) return scope;
   let cur = scope;
   while (!cur.isFunctionScope && cur.parent !== null) cur = cur.parent;
@@ -113,7 +107,9 @@ function bindPattern(
       if (initChain !== null && !elem.dotDotDotToken) {
         const propName =
           elem.propertyName === undefined
-            ? (ts.isIdentifier(elem.name) ? elem.name.text : null)
+            ? ts.isIdentifier(elem.name)
+              ? elem.name.text
+              : null
             : ts.isIdentifier(elem.propertyName)
               ? elem.propertyName.text
               : ts.isComputedPropertyName(elem.propertyName)
@@ -137,10 +133,7 @@ function bindPattern(
 
 function predeclareHoistedBindings(statements: readonly ts.Statement[], scope: LexicalScope): void {
   for (const stmt of statements) {
-    if (
-      (ts.isFunctionDeclaration(stmt) || ts.isClassDeclaration(stmt) || ts.isEnumDeclaration(stmt)) &&
-      stmt.name !== undefined
-    ) {
+    if ((ts.isFunctionDeclaration(stmt) || ts.isClassDeclaration(stmt) || ts.isEnumDeclaration(stmt)) && stmt.name !== undefined) {
       scope.declared.add(stmt.name.text);
       scope.aliases.delete(stmt.name.text);
       scope.namespaces.delete(stmt.name.text);
@@ -238,10 +231,7 @@ function checkBannedCallsInFile(
     } else if (ts.isCallExpression(node)) {
       const chain = resolveExpressionChain(node.expression, scope);
       if (chain !== null) emitBanned('call', chain, node.expression);
-    } else if (
-      (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) &&
-      !isDirectCalleeNode(node)
-    ) {
+    } else if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && !isDirectCalleeNode(node)) {
       const chain = resolveExpressionChain(node, scope);
       if (chain !== null) emitBanned('call reference', chain, node);
     }
@@ -269,7 +259,7 @@ function checkBannedCallsInFile(
     if (ts.isClassExpression(node) && node.name !== undefined) {
       const clsScope = createScope(scope, false);
       clsScope.declared.add(node.name.text);
-      ts.forEachChild(node, (child) => visit(child, clsScope));
+      ts.forEachChild(node, child => visit(child, clsScope));
       return;
     }
     if (ts.isBlock(node)) {
@@ -287,13 +277,13 @@ function checkBannedCallsInFile(
     }
     if (ts.isForStatement(node) || ts.isForInStatement(node) || ts.isForOfStatement(node)) {
       const forScope = createScope(scope, false);
-      ts.forEachChild(node, (child) => visit(child, forScope));
+      ts.forEachChild(node, child => visit(child, forScope));
       return;
     }
     if (ts.isCaseBlock(node)) {
       const switchScope = createScope(scope, false);
       for (const clause of node.clauses) predeclareHoistedBindings(clause.statements, switchScope);
-      ts.forEachChild(node, (child) => visit(child, switchScope));
+      ts.forEachChild(node, child => visit(child, switchScope));
       return;
     }
     if (ts.isVariableDeclarationList(node)) {
@@ -312,25 +302,20 @@ function checkBannedCallsInFile(
       return;
     }
 
-    ts.forEachChild(node, (child) => visit(child, scope));
+    ts.forEachChild(node, child => visit(child, scope));
   };
 
   for (const stmt of sf.statements) visit(stmt, rootScope);
 }
 
 /** Checks `[boundaries].banned_calls` (`E513`) with lexical scope and destructuring tracking. */
-export function checkBannedCalls(
-  ctx: TargetAnalysisContext,
-  ws: TsTargetWorkspace,
-  seen: Set<string>,
-  diags: Diagnostic[],
-): void {
+export function checkBannedCalls(ctx: TargetAnalysisContext, ws: TsTargetWorkspace, seen: Set<string>, diags: Diagnostic[]): void {
   if (ctx.config.boundaries.banned_calls.length === 0) return;
 
   for (const [normPath, sf] of ws.sourceFiles.entries()) {
-    const activeCallRules = ctx.config.boundaries.banned_calls.filter((r) => {
-      const inFolders = r.folders.some((folder) => matchesOwnedPathPattern(normPath, folder));
-      const inExcept = (r.except ?? []).some((pat) => matchesOwnedPathPattern(normPath, pat));
+    const activeCallRules = ctx.config.boundaries.banned_calls.filter(r => {
+      const inFolders = r.folders.some(folder => matchesOwnedPathPattern(normPath, folder));
+      const inExcept = (r.except ?? []).some(pat => matchesOwnedPathPattern(normPath, pat));
       return boundaryRuleApplies(inFolders, inExcept);
     });
     if (activeCallRules.length === 0) continue;

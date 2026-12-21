@@ -23,10 +23,7 @@ export interface ExtractedFileCandidates {
 }
 
 function hasExportModifier(node: ts.Node): boolean {
-  return (
-    ts.canHaveModifiers(node) &&
-    (ts.getModifiers(node)?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) ?? false)
-  );
+  return ts.canHaveModifiers(node) && (ts.getModifiers(node)?.some(m => m.kind === ts.SyntaxKind.ExportKeyword) ?? false);
 }
 
 function unwrapParenType(node: ts.TypeNode): ts.TypeNode {
@@ -65,10 +62,7 @@ function extractStringEnumMembers(decl: ts.EnumDeclaration): readonly string[] |
   return distinct.length >= 2 ? distinct : null;
 }
 
-function typeNodeMentionsContract(
-  nodes: readonly ts.TypeNode[],
-  contractTypeNames: ReadonlySet<string>,
-): boolean {
+function typeNodeMentionsContract(nodes: readonly ts.TypeNode[], contractTypeNames: ReadonlySet<string>): boolean {
   let found = false;
   const visit = (n: ts.Node): void => {
     if (found) return;
@@ -85,10 +79,7 @@ function typeNodeMentionsContract(
   return found;
 }
 
-function unwrapArrayInitializer(
-  init: ts.Expression,
-  collectedTypes: ts.TypeNode[],
-): ts.ArrayLiteralExpression | null {
+function unwrapArrayInitializer(init: ts.Expression, collectedTypes: ts.TypeNode[]): ts.ArrayLiteralExpression | null {
   let cur: ts.Expression = init;
   const unwrapStep = (): void => {
     while (
@@ -98,11 +89,7 @@ function unwrapArrayInitializer(
       ts.isTypeAssertionExpression(cur) ||
       ts.isNonNullExpression(cur)
     ) {
-      if (
-        ts.isAsExpression(cur) ||
-        ts.isSatisfiesExpression(cur) ||
-        ts.isTypeAssertionExpression(cur)
-      ) {
+      if (ts.isAsExpression(cur) || ts.isSatisfiesExpression(cur) || ts.isTypeAssertionExpression(cur)) {
         collectedTypes.push(cur.type);
       }
       cur = cur.expression;
@@ -148,25 +135,11 @@ function visitStatements(
       if (stmt.typeParameters !== undefined && stmt.typeParameters.length > 0) continue;
       const members = extractStringUnionMembers(stmt.type);
       if (members === null) continue;
-      types.push({
-        kind: 'alias',
-        name: stmt.name.text,
-        scopePrefix,
-        nameNode: stmt.name,
-        isExported: hasExportModifier(stmt),
-        members,
-      });
+      types.push({ kind: 'alias', name: stmt.name.text, scopePrefix, nameNode: stmt.name, isExported: hasExportModifier(stmt), members });
     } else if (ts.isEnumDeclaration(stmt)) {
       const members = extractStringEnumMembers(stmt);
       if (members === null) continue;
-      types.push({
-        kind: 'enum',
-        name: stmt.name.text,
-        scopePrefix,
-        nameNode: stmt.name,
-        isExported: hasExportModifier(stmt),
-        members,
-      });
+      types.push({ kind: 'enum', name: stmt.name.text, scopePrefix, nameNode: stmt.name, isExported: hasExportModifier(stmt), members });
     } else if (ts.isVariableStatement(stmt)) {
       if ((stmt.declarationList.flags & ts.NodeFlags.Const) === 0) continue;
       for (const decl of stmt.declarationList.declarations) {
@@ -192,10 +165,7 @@ function visitStatements(
 }
 
 /** Extracts top-level and module-level literal union types, string enums, and string member arrays. */
-export function extractFileContractCandidates(
-  sf: ts.SourceFile,
-  contractTypeNames: ReadonlySet<string>,
-): ExtractedFileCandidates {
+export function extractFileContractCandidates(sf: ts.SourceFile, contractTypeNames: ReadonlySet<string>): ExtractedFileCandidates {
   const types: ExtractedLiteralType[] = [];
   const arrays: ExtractedMemberArray[] = [];
   visitStatements(sf.statements, contractTypeNames, '', types, arrays);

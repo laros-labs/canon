@@ -20,9 +20,8 @@ export const INLINE_RUNTIME_RE = /^(?:node|bun|python(?:\d+(?:\.\d+)*)?|perl|rub
 /** Check whether an inline runtime script body invokes git hook bypass flags or `HUSKY=0`. */
 export function hasInlineRuntimeNoVerify(body: string): boolean {
   return (
-    /\bgit\b[\s\S]{0,120}(?:--no-ver(?:i(?:f(?:y)?)?)?|core\.hookspath|\bcommit\b[\s\S]{0,80}(?:['"]-n['"]|\s-n\b))/i.test(
-      body,
-    ) || /\bHUSKY['"]?\s*[:=]\s*['"]?0\b/.test(body)
+    /\bgit\b[\s\S]{0,120}(?:--no-ver(?:i(?:f(?:y)?)?)?|core\.hookspath|\bcommit\b[\s\S]{0,80}(?:['"]-n['"]|\s-n\b))/i.test(body) ||
+    /\bHUSKY['"]?\s*[:=]\s*['"]?0\b/.test(body)
   );
 }
 
@@ -39,9 +38,13 @@ function readHeredocDelimiter(
   let escape = false;
   for (; j < line.length; j++) {
     const c = line[j]!;
-    if (escape) { delimiter += c; escape = false; }
-    else if (quote === "'") { if (c === "'") quote = null; else delimiter += c; }
-    else if (quote === '"') {
+    if (escape) {
+      delimiter += c;
+      escape = false;
+    } else if (quote === "'") {
+      if (c === "'") quote = null;
+      else delimiter += c;
+    } else if (quote === '"') {
       if (c === '\\' && /["\\$`]/.test(line[j + 1] ?? '')) escape = true;
       else if (c === '"') quote = null;
       else delimiter += c;
@@ -81,14 +84,29 @@ export function extractShellHeredocs(command: string): ExtractedHeredocs {
     strippedLines.push(line);
     for (let i = 0; i < line.length; i++) {
       const ch = line[i]!;
-      if (escape) { escape = false; continue; }
-      if (quote !== "'" && ch === '\\') { escape = true; continue; }
-      if (quote !== '"' && ch === "'") { quote = quote === "'" ? null : "'"; continue; }
-      if (quote !== "'" && ch === '"') { quote = quote === '"' ? null : '"'; continue; }
+      if (escape) {
+        escape = false;
+        continue;
+      }
+      if (quote !== "'" && ch === '\\') {
+        escape = true;
+        continue;
+      }
+      if (quote !== '"' && ch === "'") {
+        quote = quote === "'" ? null : "'";
+        continue;
+      }
+      if (quote !== "'" && ch === '"') {
+        quote = quote === '"' ? null : '"';
+        continue;
+      }
       if (quote !== null) continue;
       if (ch === '#' && (i === 0 || /[\s;|&(]/.test(line[i - 1]!))) break;
       if (ch === '<' && line[i + 1] === '<') {
-        if (line[i + 2] === '<') { i += 2; continue; }
+        if (line[i + 2] === '<') {
+          i += 2;
+          continue;
+        }
         const op = readHeredocDelimiter(line, i + 2);
         if (op.delimiter.length > 0) {
           pending.push({ delimiter: op.delimiter, stripTabs: op.stripTabs, lines: [] });

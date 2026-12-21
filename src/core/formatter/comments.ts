@@ -64,11 +64,7 @@ export class CommentCursor {
   }
 }
 
-export function appendComments(
-  lines: string[],
-  comments: readonly Comment[],
-  indent: string,
-): void {
+export function appendComments(lines: string[], comments: readonly Comment[], indent: string): void {
   for (const c of comments) {
     lines.push(`${indent}${c.text}`);
   }
@@ -76,7 +72,7 @@ export function appendComments(
 
 export function suffixTrailing(lineText: string, trailing: readonly Comment[]): string {
   if (trailing.length === 0) return lineText;
-  return `${lineText} ${trailing.map((c) => c.text).join(' ')}`;
+  return `${lineText} ${trailing.map(c => c.text).join(' ')}`;
 }
 
 const ZERO_WIDTH_RE = /^[\p{Mn}\p{Me}\p{Cf}]$/u;
@@ -138,11 +134,7 @@ export function padEndDisplay(text: string, width: number): string {
   return `${text}${' '.repeat(width - cur)}`;
 }
 
-export function attachLeadingBlock(
-  leading: readonly Comment[],
-  text: string,
-  trailing: readonly Comment[],
-): string {
+export function attachLeadingBlock(leading: readonly Comment[], text: string, trailing: readonly Comment[]): string {
   const lines: string[] = [];
   appendComments(lines, leading, '');
   const bodyLines = text.split('\n');

@@ -34,11 +34,7 @@ export {
   type SingleExampleTraceResult,
   type VerifyExampleOptions,
 } from './runtime/examples.ts';
-export {
-  buildActionArgTuples,
-  checkDeadActions,
-  generateParamCandidates,
-} from './runtime/dead-actions.ts';
+export { buildActionArgTuples, checkDeadActions, generateParamCandidates } from './runtime/dead-actions.ts';
 export { collectExprLiterals, collectIrExprLiterals } from './runtime/imported-seed.ts';
 export * from './adapter.ts';
 export * from './adapter-step.ts';

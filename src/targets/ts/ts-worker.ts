@@ -1,12 +1,5 @@
 import { readFileSync, writeFileSync } from 'node:fs';
-import {
-  checkProgram,
-  parse,
-  replayCanonicalTrace,
-  type CanonConfig,
-  type Diagnostic,
-  type WitnessFileInput,
-} from '../../core/index.ts';
+import { checkProgram, parse, replayCanonicalTrace, type CanonConfig, type Diagnostic, type WitnessFileInput } from '../../core/index.ts';
 import './bundled-globals.ts';
 import { runConcurrencyTests } from './concurrency-runner.ts';
 import { runAreaLawTests } from './law-runners.ts';
@@ -44,14 +37,11 @@ export interface TsWorkerResult {
 
 async function runWorker(payload: TsWorkerPayload): Promise<TsWorkerResult> {
   const parsedSpecs = payload.specFiles
-    .map((f) => ({ file: f.file, res: parse(f.content, f.file) }))
-    .filter((x) => x.res.ast !== null)
-    .map((x) => ({ file: x.file, ast: x.res.ast! }));
+    .map(f => ({ file: f.file, res: parse(f.content, f.file) }))
+    .filter(x => x.res.ast !== null)
+    .map(x => ({ file: x.file, ast: x.res.ast! }));
 
-  const checkRes = checkProgram(parsedSpecs, {
-    draft: payload.draft === true,
-    strictImportsOnly: payload.strictImportsOnly === true,
-  });
+  const checkRes = checkProgram(parsedSpecs, { draft: payload.draft === true, strictImportsOnly: payload.strictImportsOnly === true });
   const activeSet = new Set(payload.activeAreaNames);
   const allDiags: Diagnostic[] = [];
   const crashes: string[] = [];
@@ -103,13 +93,7 @@ async function runWorker(payload: TsWorkerPayload): Promise<TsWorkerResult> {
       const repOracle = await replayCanonicalTrace({ trace: w.trace, filePath: w.path, area, oracle });
       allDiags.push(...repOracle.diagnostics);
       for (const b of loadedAdapters.adapters) {
-        const repAdapter = await replayCanonicalTrace({
-          trace: w.trace,
-          filePath: w.path,
-          area,
-          oracle,
-          adapter: b.adapter,
-        });
+        const repAdapter = await replayCanonicalTrace({ trace: w.trace, filePath: w.path, area, oracle, adapter: b.adapter });
         allDiags.push(...repAdapter.diagnostics);
         testsRun++;
       }

@@ -21,7 +21,7 @@ const ALLOWED_TS_TARGET_KEYS = new Set(['tsconfig', 'test_runner']);
 function parseTsconfigField(val: TomlValue | undefined, keyPath: string): string | readonly string[] {
   if (val === undefined) return 'tsconfig.json';
   if (typeof val === 'string' && val.trim().length > 0) return val;
-  if (Array.isArray(val) && val.length > 0 && val.every((x) => typeof x === 'string' && x.trim().length > 0)) {
+  if (Array.isArray(val) && val.length > 0 && val.every(x => typeof x === 'string' && x.trim().length > 0)) {
     return val as readonly string[];
   }
   throw new CanonConfigError(`Expected "${keyPath}" to be a non-empty string or array of non-empty strings.`);

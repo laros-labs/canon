@@ -1,35 +1,8 @@
-import {
-  makeDiagnostic,
-  makeSpan,
-  type Diagnostic,
-  type Position,
-  type Span,
-} from './diagnostics.ts';
+import { makeDiagnostic, makeSpan, type Diagnostic, type Position, type Span } from './diagnostics.ts';
 import { KEYWORDS, type Token } from './tokens.ts';
 
 const TWO_CHAR_PUNCTS = new Set(['::', '..', '->', '=>', ':=', '==', '!=', '<=', '>=']);
-const ONE_CHAR_PUNCTS = new Set([
-  '(',
-  ')',
-  '{',
-  '}',
-  '[',
-  ']',
-  ',',
-  ':',
-  ';',
-  '.',
-  '=',
-  '<',
-  '>',
-  '+',
-  '-',
-  '*',
-  '|',
-  '!',
-  '?',
-  '@',
-]);
+const ONE_CHAR_PUNCTS = new Set(['(', ')', '{', '}', '[', ']', ',', ':', ';', '.', '=', '<', '>', '+', '-', '*', '|', '!', '?', '@']);
 
 export interface Comment {
   readonly kind: 'line' | 'block';
@@ -56,11 +29,7 @@ function isIdentContinue(ch: string): boolean {
 }
 
 function isHexDigit(ch: string): boolean {
-  return (
-    (ch >= '0' && ch <= '9') ||
-    (ch >= 'a' && ch <= 'f') ||
-    (ch >= 'A' && ch <= 'F')
-  );
+  return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F');
 }
 
 export function lex(source: string, file: string): LexResult {
@@ -121,11 +90,7 @@ export function lex(source: string, file: string): LexResult {
         advance();
       }
       const end = pos();
-      comments.push({
-        kind: 'line',
-        text: source.slice(start.offset, end.offset),
-        span: makeSpan(start, end),
-      });
+      comments.push({ kind: 'line', text: source.slice(start.offset, end.offset), span: makeSpan(start, end) });
       continue;
     }
 
@@ -144,15 +109,9 @@ export function lex(source: string, file: string): LexResult {
       }
       const end = pos();
       if (!closed) {
-        diagnostics.push(
-          makeDiagnostic('E101', file, makeSpan(start, end), 'Unterminated block comment.'),
-        );
+        diagnostics.push(makeDiagnostic('E101', file, makeSpan(start, end), 'Unterminated block comment.'));
       } else {
-        comments.push({
-          kind: 'block',
-          text: source.slice(start.offset, end.offset),
-          span: makeSpan(start, end),
-        });
+        comments.push({ kind: 'block', text: source.slice(start.offset, end.offset), span: makeSpan(start, end) });
       }
       continue;
     }
@@ -240,14 +199,7 @@ export function lex(source: string, file: string): LexResult {
             const escCp = source.codePointAt(offset)!;
             const escText = String.fromCodePoint(escCp);
             advance();
-            diagnostics.push(
-              makeDiagnostic(
-                'E102',
-                file,
-                makeSpan(escStart, pos()),
-                `Unknown string escape sequence "\\${escText}".`,
-              ),
-            );
+            diagnostics.push(makeDiagnostic('E102', file, makeSpan(escStart, pos()), `Unknown string escape sequence "\\${escText}".`));
           }
           continue;
         }
@@ -258,16 +210,9 @@ export function lex(source: string, file: string): LexResult {
 
       const end = pos();
       if (!terminated) {
-        diagnostics.push(
-          makeDiagnostic('E102', file, makeSpan(start, end), 'Unterminated string literal.'),
-        );
+        diagnostics.push(makeDiagnostic('E102', file, makeSpan(start, end), 'Unterminated string literal.'));
       } else {
-        tokens.push({
-          kind: 'string',
-          text: source.slice(start.offset, end.offset),
-          value,
-          span: makeSpan(start, end),
-        });
+        tokens.push({ kind: 'string', text: source.slice(start.offset, end.offset), value, span: makeSpan(start, end) });
       }
       continue;
     }
@@ -288,12 +233,7 @@ export function lex(source: string, file: string): LexResult {
       }
       const end = pos();
       const raw = source.slice(start.offset, end.offset);
-      tokens.push({
-        kind: 'int',
-        text: raw,
-        value: raw.replaceAll('_', ''),
-        span: makeSpan(start, end),
-      });
+      tokens.push({ kind: 'int', text: raw, value: raw.replaceAll('_', ''), span: makeSpan(start, end) });
       continue;
     }
 
@@ -340,14 +280,7 @@ export function lex(source: string, file: string): LexResult {
     const cp = source.codePointAt(offset)!;
     const charText = String.fromCodePoint(cp);
     advance();
-    diagnostics.push(
-      makeDiagnostic(
-        'E101',
-        file,
-        makeSpan(start, pos()),
-        `Unexpected character ${JSON.stringify(charText)}.`,
-      ),
-    );
+    diagnostics.push(makeDiagnostic('E101', file, makeSpan(start, pos()), `Unexpected character ${JSON.stringify(charText)}.`));
   }
 
   const eofPos = pos();

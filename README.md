@@ -20,7 +20,7 @@ Worse, when you ask an agent to test its own work, it bluffs: it writes **tautol
 
 **Canon fixes the spec layer—one high-risk module at a time:**
 
-1. **You don't spec your whole codebase.** Drop Canon onto *one* gnarly area (billing rules, permissions, rate limiters, sync state machines) and ignore the boring CRUD glue.
+1. **You don't spec your whole codebase.** Drop Canon onto _one_ gnarly area (billing rules, permissions, rate limiters, sync state machines) and ignore the boring CRUD glue.
 2. **Let a cheap, fast model translate your `.md` or existing code into `.canon`.** Canon’s compiler immediately flags missing input combinations, overlapping rules, and broken state invariants at compile time.
 3. **Force rationale with `because` clauses.** Agents can't silently guess missing business rules just to appease the compiler. Canon enforces `because "..."` justifications on decisions—making contradictions and hallucinated assumptions jump off the page during human or multi-model review.
 4. **Slash reasoning tokens and review loops.** Implementation agents code against emitted TypeScript/Python types and a compact, unambiguous spec instead of burning context tokens parsing 3,000 lines of prose.
@@ -98,7 +98,7 @@ canon check refund_policy.canon
 # canon check: 1 file(s) ok
 ```
 
-Delete a row (or try it live in the **[Browser Playground](https://laros.systems/canon/#playground)** by clicking *"Remove a case"*) and `canon check` immediately catches the unhandled combination before a single line of application code or test code is written.
+Delete a row (or try it live in the **[Browser Playground](https://laros.systems/canon/#playground)** by clicking _"Remove a case"_) and `canon check` immediately catches the unhandled combination before a single line of application code or test code is written.
 
 Bind pure functions (`binds fn`) or schemas (`binds schema`) directly with **zero adapter boilerplate**, or pair stateful modules with a thin `SpecAdapter` and run `canon test` to fuzz your real implementation and database against the spec.
 
@@ -108,34 +108,34 @@ Bind pure functions (`binds fn`) or schemas (`binds schema`) directly with **zer
 
 Coding agents love taking shortcuts when tests fail. Canon closes every escape hatch:
 
-* **Forced Rationale (`because`):** Under Canon's rationale policy, an LLM translating prose or code into `.canon` must explain *why* each decision grid or rule exists (or fail with `E217`). Run a fast model to draft `.canon` specs from existing code/docs, then let a frontier model or human audit the `because` clauses—contradictions surface immediately.
-* **Blind-to-Code Oracles:** A spec agent (or human) authors the `.canon` spec and `SpecAdapter` against your public API boundary *without* reading implementation internals.
-* **Scoped Task Contracts (`.canon/task.canon`):** Lock the implementation agent to `allow_code: [owns(<area>)]`, keeping `specs/`, `canon.toml`, and adapters strictly read-only.
-* **~12ms Pre-Tool Hook (`canon hook pre-tool`):** Intercepts `Edit`, `Write`, `MultiEdit`, and heredoc/shell write commands in **Claude Code** and **Antigravity** *before* disk mutation. Because the native binary starts in ~12ms, you get zero `npx` lag on tool calls.
-* **Anti-Duplication Catalog (`canon task context`):** Deterministically scans your TypeScript and Python exports for callables matching the types in your task so subagents reuse existing helpers instead of inventing duplicate utilities.
-* **Behavioral PR Diffs:** See exact decision-table and contract changes per commit/PR so silent scope creep never slips through code review.
+- **Forced Rationale (`because`):** Under Canon's rationale policy, an LLM translating prose or code into `.canon` must explain _why_ each decision grid or rule exists (or fail with `E217`). Run a fast model to draft `.canon` specs from existing code/docs, then let a frontier model or human audit the `because` clauses—contradictions surface immediately.
+- **Blind-to-Code Oracles:** A spec agent (or human) authors the `.canon` spec and `SpecAdapter` against your public API boundary _without_ reading implementation internals.
+- **Scoped Task Contracts (`.canon/task.canon`):** Lock the implementation agent to `allow_code: [owns(<area>)]`, keeping `specs/`, `canon.toml`, and adapters strictly read-only.
+- **~12ms Pre-Tool Hook (`canon hook pre-tool`):** Intercepts `Edit`, `Write`, `MultiEdit`, and heredoc/shell write commands in **Claude Code** and **Antigravity** _before_ disk mutation. Because the native binary starts in ~12ms, you get zero `npx` lag on tool calls.
+- **Anti-Duplication Catalog (`canon task context` & `canon exports`):** Deterministically scans your TypeScript and Python exports for callables matching the types in your task so subagents reuse existing helpers instead of inventing duplicate utilities, and prints barrel signatures and JSDoc summaries standalone via `canon exports`.
+- **Behavioral PR Diffs:** See exact decision-table and contract changes per commit/PR so silent scope creep never slips through code review.
 
 ---
 
 ## What You Get Out of One `.canon` File
 
-* **Rich Domain Types Without Turing-Complete Footguns:** Refinement types (`type Cents = Int where self >= 0`), bounded generators (`String(len: 1..16, alphabet: digits)`), exhaustive `partition` groups, ordered `lattice` types, explicit cross-area `reads` graphs (enforced acyclic), and temporal `[reachable]` properties (`once`, `historically`, `next(...)`).
-* **TypeScript & Python Targets Out of the Box:**
-  * **TypeScript** (Bun & Node.js 22+): Emits static types, checks `binds schema` against Zod / Standard Schema, and runs shrinking `fast-check` suites.
-  * **Python 3.12+**: Emits types, checks `binds schema` against Pydantic v2, and runs shrinking `Hypothesis` suites.
-* **Concurrency & Twin Testing:** Run identical action sequences across two implementations (e.g., an in-memory reference vs. live Postgres/Redis, or Python vs. TypeScript during a port) and test overlapping action pairs for linearizability with `canon test --concurrency`.
-* **Pluggable Emitter Contract:** Want Rust, Go, or Kotlin? Canon uses the same public Emitter API internally for its TypeScript and Python targets.
+- **Rich Domain Types Without Turing-Complete Footguns:** Refinement types (`type Cents = Int where self >= 0`), bounded generators (`String(len: 1..16, alphabet: digits)`, `String(format: iana_timezone | iso_date | uuid | email | slug)`, `String(sample: ["UTC", "Europe/Madrid"])`), exhaustive `partition` groups, ordered `lattice` types, explicit cross-area `reads` graphs (enforced acyclic), and temporal `[reachable]` properties (`once`, `historically`, `next(...)`).
+- **TypeScript & Python Targets Out of the Box:**
+  - **TypeScript** (Bun & Node.js 22+): Emits static types, checks `binds schema` against Zod / Standard Schema, and runs shrinking `fast-check` suites.
+  - **Python 3.12+**: Emits types, checks `binds schema` against Pydantic v2, and runs shrinking `Hypothesis` suites.
+- **Concurrency & Twin Testing:** Run identical action sequences across two implementations (e.g., an in-memory reference vs. live Postgres/Redis, or Python vs. TypeScript during a port) and test overlapping action pairs for linearizability with `canon test --concurrency`.
+- **Pluggable Emitter Contract:** Want Rust, Go, or Kotlin? Canon uses the same public Emitter API internally for its TypeScript and Python targets.
 
 ---
 
 ## Where Canon Fits (And Where It Doesn't)
 
-| Great Fit | Bad Fit |
-| :--- | :--- |
-| Billing, ledgers, refunds, & pricing rules | 100-table CRUD forms & admin dashboards |
-| Auth, RBAC, & complex permission matrices | Thin UI layout glue & styling |
-| Rate limiters, retries, queues, & protocol state machines | Unbounded third-party I/O scripts |
-| Cross-language SDK parity & service rewrites (e.g., Py ↔ TS) | Throwaway prototypes |
+| Great Fit                                                    | Bad Fit                                 |
+| :----------------------------------------------------------- | :-------------------------------------- |
+| Billing, ledgers, refunds, & pricing rules                   | 100-table CRUD forms & admin dashboards |
+| Auth, RBAC, & complex permission matrices                    | Thin UI layout glue & styling           |
+| Rate limiters, retries, queues, & protocol state machines    | Unbounded third-party I/O scripts       |
+| Cross-language SDK parity & service rewrites (e.g., Py ↔ TS) | Throwaway prototypes                    |
 
 Start with **one** module where bugs are expensive or where coding agents keep regressing. Leave the rest of your repo untouched.
 
@@ -143,11 +143,11 @@ Start with **one** module where bugs are expensive or where coding agents keep r
 
 ## Documentation
 
-* **[Language & Specification Reference](./docs/SPECIFICATION.md)** — types, refinements, decision grids, state transitions, and area boundaries.
-* **[Testing & Adapters](./docs/TESTING_AND_ADAPTERS.md)** — `canon test`, zero-adapter pure/schema bindings, stateful `SpecAdapter` harnesses, twin checks, and concurrency.
-* **[Task Workflow & Agent Hooks](./docs/TASK_WORKFLOW.md)** — `.canon/task.canon`, Claude Code & Antigravity pre-tool hooks, reuse catalogs, and the blind-to-code pattern.
-* **[Case Study: Python `limits`](./docs/case-studies/python-limits.md)** — how Canon found and shrank 4 bugs in production rate-limiting strategies.
-* **[Browser Playground](https://laros.systems/canon/#playground)** — test decision grids and totality checks in your browser with zero install.
+- **[Language & Specification Reference](./docs/SPECIFICATION.md)** — types, refinements, decision grids, state transitions, and area boundaries.
+- **[Testing & Adapters](./docs/TESTING_AND_ADAPTERS.md)** — `canon test`, zero-adapter pure/schema bindings, stateful `SpecAdapter` harnesses, twin checks, and concurrency.
+- **[Task Workflow & Agent Hooks](./docs/TASK_WORKFLOW.md)** — `.canon/task.canon`, Claude Code & Antigravity pre-tool hooks, reuse catalogs, and the blind-to-code pattern.
+- **[Case Study: Python `limits`](./docs/case-studies/python-limits.md)** — how Canon found and shrank 4 bugs in production rate-limiting strategies.
+- **[Browser Playground](https://laros.systems/canon/#playground)** — test decision grids and totality checks in your browser with zero install.
 
 ---
 
@@ -155,5 +155,5 @@ Start with **one** module where bugs are expensive or where coding agents keep r
 
 Canon is self-hosting. Its own specifications verify the compiler, CLI and test engine.
 
-Built by **[Laros Systems](https://laros.systems)** under one premise: *Don't give all the work to AI.*  
+Built by **[Laros Systems](https://laros.systems)** under one premise: _Don't give all the work to AI._  
 Issues, pain points, and PRs welcome.

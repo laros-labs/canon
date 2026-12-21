@@ -26,37 +26,22 @@ export interface GovernanceVerifyResult {
  *
  * Returns `{ ok: true, diagnostics: [] }` with zero external calls when `verifyCmd` is unset.
  */
-export function runGovernanceVerify(
-  verifyCmd: string | undefined,
-  payload: GovernanceVerifyPayload,
-  cwd: string,
-): GovernanceVerifyResult {
+export function runGovernanceVerify(verifyCmd: string | undefined, payload: GovernanceVerifyPayload, cwd: string): GovernanceVerifyResult {
   if (verifyCmd === undefined || verifyCmd.trim().length === 0) {
     return { ok: true, diagnostics: [] };
   }
 
-  const proc = spawnSync(verifyCmd, {
-    cwd,
-    shell: true,
-    input: JSON.stringify(payload),
-    encoding: 'utf8',
-    timeout: 15_000,
-  });
+  const proc = spawnSync(verifyCmd, { cwd, shell: true, input: JSON.stringify(payload), encoding: 'utf8', timeout: 15_000 });
 
-  const fallbackSpan = () =>
-    makeSpan({ line: 1, col: 1, offset: 0 }, { line: 1, col: 1, offset: 0 });
+  const fallbackSpan = () => makeSpan({ line: 1, col: 1, offset: 0 }, { line: 1, col: 1, offset: 0 });
 
   if (proc.error) {
     return {
       ok: false,
       diagnostics: [
-        makeDiagnostic(
-          'E701',
-          'canon.toml',
-          fallbackSpan(),
-          `Governance verify_cmd failed to execute: ${proc.error.message}`,
-          { severity: 'error' },
-        ),
+        makeDiagnostic('E701', 'canon.toml', fallbackSpan(), `Governance verify_cmd failed to execute: ${proc.error.message}`, {
+          severity: 'error',
+        }),
       ],
     };
   }
@@ -103,13 +88,7 @@ export function runGovernanceVerify(
     return {
       ok: false,
       diagnostics: [
-        makeDiagnostic(
-          'E701',
-          'canon.toml',
-          fallbackSpan(),
-          'Governance verify_cmd must return a JSON object.',
-          { severity: 'error' },
-        ),
+        makeDiagnostic('E701', 'canon.toml', fallbackSpan(), 'Governance verify_cmd must return a JSON object.', { severity: 'error' }),
       ],
     };
   }
@@ -119,13 +98,9 @@ export function runGovernanceVerify(
     return {
       ok: false,
       diagnostics: [
-        makeDiagnostic(
-          'E701',
-          'canon.toml',
-          fallbackSpan(),
-          'Governance verify_cmd returned non-array "diagnostics" field.',
-          { severity: 'error' },
-        ),
+        makeDiagnostic('E701', 'canon.toml', fallbackSpan(), 'Governance verify_cmd returned non-array "diagnostics" field.', {
+          severity: 'error',
+        }),
       ],
     };
   }
@@ -151,22 +126,14 @@ export function runGovernanceVerify(
   for (const rawItem of rawList) {
     if (rawItem === null || typeof rawItem !== 'object' || Array.isArray(rawItem)) {
       outDiags.push(
-        makeDiagnostic(
-          'E701',
-          'canon.toml',
-          fallbackSpan(),
-          'Governance verify_cmd returned a malformed diagnostic entry.',
-          { severity: 'error' },
-        ),
+        makeDiagnostic('E701', 'canon.toml', fallbackSpan(), 'Governance verify_cmd returned a malformed diagnostic entry.', {
+          severity: 'error',
+        }),
       );
       continue;
     }
     const item = rawItem as Partial<GovernanceDiagnosticEntry>;
-    if (
-      typeof item.symbol !== 'string' ||
-      typeof item.status !== 'string' ||
-      typeof item.message !== 'string'
-    ) {
+    if (typeof item.symbol !== 'string' || typeof item.status !== 'string' || typeof item.message !== 'string') {
       outDiags.push(
         makeDiagnostic(
           'E701',
@@ -182,25 +149,16 @@ export function runGovernanceVerify(
     const file = citation?.file ?? 'canon.toml';
     const span = citation?.span ?? fallbackSpan();
     const isSuperseded = item.status === 'superseded';
-    const extra =
-      typeof item.superseded_by === 'string' && item.superseded_by.length > 0
-        ? ` (superseded by "${item.superseded_by}")`
-        : '';
+    const extra = typeof item.superseded_by === 'string' && item.superseded_by.length > 0 ? ` (superseded by "${item.superseded_by}")` : '';
     outDiags.push(
-      makeDiagnostic(
-        isSuperseded ? 'W702' : 'E701',
-        file,
-        span,
-        item.message + extra,
-        {
-          severity: isSuperseded ? 'warning' : 'error',
-          ...(citation !== undefined ? { area: citation.area } : {}),
-        },
-      ),
+      makeDiagnostic(isSuperseded ? 'W702' : 'E701', file, span, item.message + extra, {
+        severity: isSuperseded ? 'warning' : 'error',
+        ...(citation !== undefined ? { area: citation.area } : {}),
+      }),
     );
   }
 
-  const hasError = outDiags.some((d) => d.severity === 'error');
+  const hasError = outDiags.some(d => d.severity === 'error');
   const invalidOk = parsed.ok !== undefined && typeof parsed.ok !== 'boolean';
   const explicitFail = parsed.ok === false || invalidOk || proc.status !== 0;
   if (explicitFail && !hasError) {
@@ -218,8 +176,5 @@ export function runGovernanceVerify(
   }
 
   const resolvedOk = parsed.ok !== undefined ? parsed.ok === true : proc.status === 0;
-  return {
-    ok: resolvedOk && !outDiags.some((d) => d.severity === 'error') && proc.status === 0,
-    diagnostics: outDiags,
-  };
+  return { ok: resolvedOk && !outDiags.some(d => d.severity === 'error') && proc.status === 0, diagnostics: outDiags };
 }

@@ -80,12 +80,7 @@ export function parseEnumDecl(p: ParserCursor): EnumDecl {
       while (p.matchPunct('|')) {
         members.push(p.expectContextualIdent('snake', 'Subset member'));
       }
-      subDecls.push({
-        kind: 'subset',
-        name: sName,
-        members,
-        span: makeSpan(sStart, p.prev().span.end),
-      });
+      subDecls.push({ kind: 'subset', name: sName, members, span: makeSpan(sStart, p.prev().span.end) });
     } else {
       const pStart = p.expectKw('partition').span.start;
       const pName = p.expectIdent('pascal', 'Partition name');
@@ -99,34 +94,15 @@ export function parseEnumDecl(p: ParserCursor): EnumDecl {
           while (p.matchPunct('|')) {
             members.push(p.expectContextualIdent('snake', 'Partition member'));
           }
-          return {
-            name: armName,
-            members,
-            span: makeSpan(armName.span.start, p.prev().span.end),
-          };
+          return { name: armName, members, span: makeSpan(armName.span.start, p.prev().span.end) };
         },
-        {
-          trailingComma: true,
-          allowEmpty: false,
-          emptyMessage: 'Partition block requires at least one subset arm.',
-        },
+        { trailingComma: true, allowEmpty: false, emptyMessage: 'Partition block requires at least one subset arm.' },
       );
       const pEnd = p.expectPunct('}').span.end;
-      subDecls.push({
-        kind: 'partition',
-        name: pName,
-        arms,
-        span: makeSpan(pStart, pEnd),
-      });
+      subDecls.push({ kind: 'partition', name: pName, arms, span: makeSpan(pStart, pEnd) });
     }
   }
-  return {
-    kind: 'EnumDecl',
-    name,
-    variants,
-    subDecls,
-    span: makeSpan(start, p.prev().span.end),
-  };
+  return { kind: 'EnumDecl', name, variants, subDecls, span: makeSpan(start, p.prev().span.end) };
 }
 
 function parseRecDepthClause(p: ParserCursor, recStart: Position | undefined, ownerLabel: string, anchor: IdentNode): IntNode | undefined {
@@ -189,7 +165,11 @@ function looksLikeTaggedUnion(p: ParserCursor): boolean {
 function parseVariantDecl(p: ParserCursor): VariantDecl {
   const name = p.expectContextualIdent('snake', 'Union variant constructor');
   if (name.name === 'err' && p.atPunct('(')) {
-    p.errorAt('E104', name.span, 'Variant "err(...)" with payload parentheses conflicts with Result "err(...)"; rename the variant or omit payload.');
+    p.errorAt(
+      'E104',
+      name.span,
+      'Variant "err(...)" with payload parentheses conflicts with Result "err(...)"; rename the variant or omit payload.',
+    );
   }
   let payload: TypeExpr[] = [];
   if (p.matchPunct('(')) {
@@ -264,14 +244,7 @@ export function parseAtomDecl(p: ParserCursor): AtomDecl {
     }
     p.expectPunct('}');
   }
-  return {
-    kind: 'AtomDecl',
-    name,
-    ...(bound !== undefined ? { bound } : {}),
-    fields,
-    hasBraces,
-    span: makeSpan(start, p.prev().span.end),
-  };
+  return { kind: 'AtomDecl', name, ...(bound !== undefined ? { bound } : {}), fields, hasBraces, span: makeSpan(start, p.prev().span.end) };
 }
 
 export function parseEntityDecl(p: ParserCursor): EntityDecl {
@@ -313,13 +286,7 @@ export function parseEntityDecl(p: ParserCursor): EntityDecl {
     }
   }
   const end = p.expectPunct('}').span.end;
-  return {
-    kind: 'EntityDecl',
-    name,
-    ...(bound !== undefined ? { bound } : {}),
-    fields,
-    span: makeSpan(start, end),
-  };
+  return { kind: 'EntityDecl', name, ...(bound !== undefined ? { bound } : {}), fields, span: makeSpan(start, end) };
 }
 
 export function parseStateDecl(p: ParserCursor): StateDecl {
@@ -335,12 +302,7 @@ export function parseStateDecl(p: ParserCursor): StateDecl {
       p.expectPunct('=');
       const init = parseExpr(p, true);
       p.matchPunct(',');
-      fields.push({
-        name: fName,
-        type,
-        init,
-        span: makeSpan(fName.span.start, init.span.end),
-      });
+      fields.push({ name: fName, type, init, span: makeSpan(fName.span.start, init.span.end) });
       if (p.pos === before) {
         p.advance();
       }

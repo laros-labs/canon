@@ -48,36 +48,12 @@ export interface AreaHeader {
 }
 
 export type AreaClause =
-  | {
-      readonly kind: 'owns_code';
-      readonly paths: readonly StringNode[];
-      readonly span: Span;
-    }
-  | {
-      readonly kind: 'owns_enum';
-      readonly enums: readonly IdentNode[];
-      readonly span: Span;
-    }
-  | {
-      readonly kind: 'guarded';
-      readonly paths: readonly StringNode[];
-      readonly span: Span;
-    }
-  | {
-      readonly kind: 'imports_only';
-      readonly areas: readonly IdentNode[];
-      readonly span: Span;
-    }
-  | {
-      readonly kind: 'imports_code';
-      readonly areas: readonly IdentNode[];
-      readonly span: Span;
-    }
-  | {
-      readonly kind: 'reads';
-      readonly areas: readonly IdentNode[];
-      readonly span: Span;
-    }
+  | { readonly kind: 'owns_code'; readonly paths: readonly StringNode[]; readonly span: Span }
+  | { readonly kind: 'owns_enum'; readonly enums: readonly IdentNode[]; readonly span: Span }
+  | { readonly kind: 'guarded'; readonly paths: readonly StringNode[]; readonly span: Span }
+  | { readonly kind: 'imports_only'; readonly areas: readonly IdentNode[]; readonly span: Span }
+  | { readonly kind: 'imports_code'; readonly areas: readonly IdentNode[]; readonly span: Span }
+  | { readonly kind: 'reads'; readonly areas: readonly IdentNode[]; readonly span: Span }
   | {
       readonly kind: 'binds_schema';
       readonly target: TypeRef;
@@ -103,11 +79,7 @@ export type AreaClause =
       readonly codecOpts?: CodecOpts;
       readonly span: Span;
     }
-  | {
-      readonly kind: 'codec';
-      readonly codecOpts: CodecOpts;
-      readonly span: Span;
-    };
+  | { readonly kind: 'codec'; readonly codecOpts: CodecOpts; readonly span: Span };
 
 export interface FnSig {
   readonly params: readonly Param[];
@@ -173,18 +145,8 @@ export interface EnumDecl {
 }
 
 export type EnumSubDecl =
-  | {
-      readonly kind: 'subset';
-      readonly name: IdentNode;
-      readonly members: readonly IdentNode[];
-      readonly span: Span;
-    }
-  | {
-      readonly kind: 'partition';
-      readonly name: IdentNode;
-      readonly arms: readonly SubsetBind[];
-      readonly span: Span;
-    };
+  | { readonly kind: 'subset'; readonly name: IdentNode; readonly members: readonly IdentNode[]; readonly span: Span }
+  | { readonly kind: 'partition'; readonly name: IdentNode; readonly arms: readonly SubsetBind[]; readonly span: Span };
 
 export interface SubsetBind {
   readonly name: IdentNode;

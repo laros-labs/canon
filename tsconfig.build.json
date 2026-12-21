@@ -11,5 +11,5 @@
     "rewriteRelativeImportExtensions": true
   },
   "include": ["src/core", "src/targets", "src/cli"],
-  "exclude": ["dist", "node_modules", "tests"]
+  "exclude": ["dist", "node_modules", "tests", "examples"]
 }

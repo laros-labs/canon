@@ -12,7 +12,7 @@ import { compileRuntimeRefinementCheck } from './refinements.ts';
 export function compileRuleLines(r: RuleToEmit, baseCtx: CompileContext): string[] {
   const lines: string[] = [];
   const ir = r.irRule;
-  const isReader = baseCtx.isReaderByKey.get(callableKey(ir.area, ir.name)) ?? (ir.purity === 'state_reader');
+  const isReader = baseCtx.isReaderByKey.get(callableKey(ir.area, ir.name)) ?? ir.purity === 'state_reader';
   const rVars = new Map<string, string>();
   const rTypes = new Map<string, SemType>();
   const paramDecls: string[] = isReader ? [formatAreaReaderCtxParam(ir.area, baseCtx)] : [];
@@ -28,12 +28,8 @@ export function compileRuleLines(r: RuleToEmit, baseCtx: CompileContext): string
 
   const retRfCheck = compileRuntimeRefinementCheck('_ret', ir.returnType, `return of ${ir.name}`, baseCtx);
   const emitReturnExpr = (exprCode: string, pad: string): string => {
-    const clean = retRfCheck === null && /^"(?:[^"\\]|\\.)*" as const$/.test(exprCode)
-      ? exprCode.slice(0, -' as const'.length)
-      : exprCode;
-    return retRfCheck === null
-      ? `${pad}return ${clean};`
-      : `${pad}const _ret: ${retTs} = ${exprCode}; ${retRfCheck} return _ret;`;
+    const clean = retRfCheck === null && /^"(?:[^"\\]|\\.)*" as const$/.test(exprCode) ? exprCode.slice(0, -' as const'.length) : exprCode;
+    return retRfCheck === null ? `${pad}return ${clean};` : `${pad}const _ret: ${retTs} = ${exprCode}; ${retRfCheck} return _ret;`;
   };
   const emitOutcome = (outcome: IrOutcome, evalCtx: CompileContext, pad: string): string =>
     outcome.kind === 'hole'
@@ -49,13 +45,7 @@ export function compileRuleLines(r: RuleToEmit, baseCtx: CompileContext): string
     return false;
   };
 
-  const buildReturnStmts = (
-    expr: IrExpr,
-    evalCtx: CompileContext,
-    pad: string,
-    topLevel: boolean,
-    declaredVars: Set<string>,
-  ): string[] => {
+  const buildReturnStmts = (expr: IrExpr, evalCtx: CompileContext, pad: string, topLevel: boolean, declaredVars: Set<string>): string[] => {
     const out: string[] = [];
     let cur: IrExpr = expr;
     let curCtx = evalCtx;
@@ -65,8 +55,14 @@ export function compileRuleLines(r: RuleToEmit, baseCtx: CompileContext): string
       cur.kind === 'labeled' ||
       (cur.kind === 'let' && retRfCheck === null && !declaredVars.has(vName(cur.name)))
     ) {
-      if (cur.kind === 'paren') { cur = cur.inner; continue; }
-      if (cur.kind === 'labeled') { cur = cur.expr; continue; }
+      if (cur.kind === 'paren') {
+        cur = cur.inner;
+        continue;
+      }
+      if (cur.kind === 'labeled') {
+        cur = cur.expr;
+        continue;
+      }
       const valCode = compileIrExpr(cur.value, curCtx);
       const vn = vName(cur.name);
       declaredVars.add(vn);
@@ -123,13 +119,7 @@ export function compileRuleLines(r: RuleToEmit, baseCtx: CompileContext): string
   if (ir.body.kind === 'expr') {
     lines.push(...buildReturnStmts(ir.body.expr, rCtx, '  ', true, new Set<string>(rVars.values())));
   } else {
-    const treeLines = tryCompileGridDecisionTree(
-      ir,
-      rCtx,
-      retRfCheck,
-      emitOutcome,
-      (e, evalCtx) => compileIrExpr(e, evalCtx),
-    );
+    const treeLines = tryCompileGridDecisionTree(ir, rCtx, retRfCheck, emitOutcome, (e, evalCtx) => compileIrExpr(e, evalCtx));
     if (treeLines !== null) {
       lines.push(...treeLines);
     } else {
@@ -162,9 +152,7 @@ export function compileRuleLines(r: RuleToEmit, baseCtx: CompileContext): string
         }
         const guard = joinPatternAnd(condParts);
         const bodyStmt = emitOutcome(br.outcome, branchCtx, '');
-        const letStmts = pendingLets
-          .filter((l) => hasIdentUsage(bodyStmt, l.bn))
-          .map((l) => `const ${l.bn} = ${l.expr};`);
+        const letStmts = pendingLets.filter(l => hasIdentUsage(bodyStmt, l.bn)).map(l => `const ${l.bn} = ${l.expr};`);
         if (letStmts.length > 0) {
           lines.push(`  if (${guard}) { ${letStmts.join(' ')} ${bodyStmt} }`);
         } else {
@@ -191,12 +179,12 @@ export function compileRuleLines(r: RuleToEmit, baseCtx: CompileContext): string
 
   if (r.exportedName !== null) {
     if (isReader) {
-      const ep = ['state: AreaOracleState', ...ir.params.map((p) => `${vName(p.name)}: ${resolveTypeNameTS(p.type, baseCtx)}`)];
-      const callArgs = ['{ state }', ...ir.params.map((p) => vName(p.name))];
+      const ep = ['state: AreaOracleState', ...ir.params.map(p => `${vName(p.name)}: ${resolveTypeNameTS(p.type, baseCtx)}`)];
+      const callArgs = ['{ state }', ...ir.params.map(p => vName(p.name))];
       lines.push(`export function ${r.exportedName}(${ep.join(', ')}): ${retTs} { return ${r.fnName}(${callArgs.join(', ')}); }`);
     } else {
-      const ep = ir.params.map((p) => `${vName(p.name)}: ${resolveTypeNameTS(p.type, baseCtx)}`);
-      const callArgs = ir.params.map((p) => vName(p.name));
+      const ep = ir.params.map(p => `${vName(p.name)}: ${resolveTypeNameTS(p.type, baseCtx)}`);
+      const callArgs = ir.params.map(p => vName(p.name));
       lines.push(`export function ${r.exportedName}(${ep.join(', ')}): ${retTs} { return ${r.fnName}(${callArgs.join(', ')}); }`);
     }
   }
@@ -205,11 +193,7 @@ export function compileRuleLines(r: RuleToEmit, baseCtx: CompileContext): string
 }
 
 /** Emits unified TypeScript functions and public wrappers for all lowered `IrRule`s (rules and grids). */
-export function emitRulesAndGrids(
-  lines: string[],
-  rulesToEmit: readonly RuleToEmit[],
-  baseCtx: CompileContext,
-): void {
+export function emitRulesAndGrids(lines: string[], rulesToEmit: readonly RuleToEmit[], baseCtx: CompileContext): void {
   for (const r of rulesToEmit) {
     lines.push(...compileRuleLines(r, baseCtx));
   }

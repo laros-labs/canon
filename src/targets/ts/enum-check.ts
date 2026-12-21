@@ -1,13 +1,9 @@
 import ts from 'typescript';
-import {
-  extractRawCodecOpts,
-  mergeCodecOptions,
-  parseAstCodecOpts,
-  resolveWireMemberName,
-} from '../../core/config-codec.ts';
+import { extractRawCodecOpts, mergeCodecOptions, parseAstCodecOpts, resolveWireMemberName } from '../../core/config-codec.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
 import { matchesOwnedPathPattern, toPosixPath } from '../../core/paths.ts';
 import { clauseMatchesTarget, type TargetAnalysisContext } from '../../core/target.ts';
+import { enumBranchAllowed } from './canon_typescript.rules.canon.ts';
 import { spanFromTsNode, unwrapTsExpr, type TsTargetWorkspace } from './ts-program.ts';
 
 interface OwnedEnumEntry {
@@ -17,28 +13,25 @@ interface OwnedEnumEntry {
   readonly allowedPrefixes: readonly string[];
 }
 
-function buildOwnedEnums(
-  ctx: TargetAnalysisContext,
-  prefixesByArea: ReadonlyMap<string, readonly string[]>,
-): readonly OwnedEnumEntry[] {
+function buildOwnedEnums(ctx: TargetAnalysisContext, prefixesByArea: ReadonlyMap<string, readonly string[]>): readonly OwnedEnumEntry[] {
   const { program, config } = ctx;
   const ownedEnums: OwnedEnumEntry[] = [];
   for (const area of program.areaOrder) {
     if (area.ownsEnums.size === 0) continue;
     const allowedPrefixes = prefixesByArea.get(area.areaName) ?? [];
-    const areaCodec = parseAstCodecOpts(extractRawCodecOpts(area.header.clauses.find((c) => c.kind === 'codec')));
+    const areaCodec = parseAstCodecOpts(extractRawCodecOpts(area.header.clauses.find(c => c.kind === 'codec')));
     for (const enumName of area.ownsEnums) {
       const t = area.types.get(enumName);
       if (t !== undefined && t.semType.kind === 'enum') {
         const schemaClause = area.header.clauses.find(
-          (c) => c.kind === 'binds_schema' && c.target.name.name === enumName && clauseMatchesTarget(c.forTarget?.name, 'typescript'),
+          c => c.kind === 'binds_schema' && c.target.name.name === enumName && clauseMatchesTarget(c.forTarget?.name, 'typescript'),
         );
         const schemaCodec = parseAstCodecOpts(extractRawCodecOpts(schemaClause));
         const codecOpts = mergeCodecOptions(config.codec, areaCodec, schemaCodec);
         ownedEnums.push({
           areaName: area.areaName,
           enumName,
-          members: new Set(t.semType.members.map((m) => resolveWireMemberName(m, codecOpts))),
+          members: new Set(t.semType.members.map(m => resolveWireMemberName(m, codecOpts))),
           allowedPrefixes,
         });
       }
@@ -57,11 +50,7 @@ function identMentionsEnum(expr: ts.Expression, enumName: string): boolean {
   const targetCompact = enumName.toLowerCase();
   if (ts.isIdentifier(cur)) {
     const norm = toSnakeWords(cur.text);
-    return (
-      norm === targetSnake ||
-      norm.endsWith(`_${targetSnake}`) ||
-      cur.text.toLowerCase() === targetCompact
-    );
+    return norm === targetSnake || norm.endsWith(`_${targetSnake}`) || cur.text.toLowerCase() === targetCompact;
   }
   if (ts.isPropertyAccessExpression(cur)) {
     const prop = toSnakeWords(cur.name.text);
@@ -70,11 +59,7 @@ function identMentionsEnum(expr: ts.Expression, enumName: string): boolean {
   return false;
 }
 
-function typeRefMentionsEnum(
-  typeNode: ts.TypeNode | undefined,
-  enumName: string,
-  checker?: ts.TypeChecker,
-): boolean {
+function typeRefMentionsEnum(typeNode: ts.TypeNode | undefined, enumName: string, checker?: ts.TypeChecker): boolean {
   if (typeNode === undefined) return false;
   let found = false;
   const visit = (n: ts.Node): void => {
@@ -85,11 +70,7 @@ function typeRefMentionsEnum(
           return;
         }
         const sym = checker?.getSymbolAtLocation(n.typeName);
-        if (
-          sym?.declarations?.some(
-            (d) => ts.isImportSpecifier(d) && (d.propertyName?.text ?? d.name.text) === enumName,
-          )
-        ) {
+        if (sym?.declarations?.some(d => ts.isImportSpecifier(d) && (d.propertyName?.text ?? d.name.text) === enumName)) {
           found = true;
           return;
         }
@@ -119,8 +100,7 @@ export function typeMentionsOwnedEnum(
   if (type === undefined || seen.has(type)) return false;
   seen.add(type);
 
-  const ignoredFlags =
-    ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Never | ts.TypeFlags.Void;
+  const ignoredFlags = ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Never | ts.TypeFlags.Void;
   if ((type.flags & ignoredFlags) !== 0) return false;
 
   const sym = type.getSymbol();
@@ -154,19 +134,13 @@ export function typeMentionsOwnedEnum(
   }
 
   if (type.isIntersection()) {
-    return type.types.some((part) =>
-      typeMentionsOwnedEnum(part, checker, enumName, ownedMembers, seen),
-    );
+    return type.types.some(part => typeMentionsOwnedEnum(part, checker, enumName, ownedMembers, seen));
   }
 
   return false;
 }
 
-function exprReferencesEnumTarget(
-  expr: ts.Expression,
-  enumName: string,
-  checker: ts.TypeChecker,
-): boolean {
+function exprReferencesEnumTarget(expr: ts.Expression, enumName: string, checker: ts.TypeChecker): boolean {
   const cur = unwrapTsExpr(expr);
   if (ts.isIdentifier(cur) && cur.text === enumName) return true;
   const sym = checker.getSymbolAtLocation(cur);
@@ -175,18 +149,10 @@ function exprReferencesEnumTarget(
   if ((sym.flags & ts.SymbolFlags.Alias) !== 0 && checker.getAliasedSymbol(sym).name === enumName) {
     return true;
   }
-  return (
-    sym.declarations?.some(
-      (d) => ts.isImportSpecifier(d) && (d.propertyName?.text ?? d.name.text) === enumName,
-    ) ?? false
-  );
+  return sym.declarations?.some(d => ts.isImportSpecifier(d) && (d.propertyName?.text ?? d.name.text) === enumName) ?? false;
 }
 
-function exprMentionsOwnedEnum(
-  expr: ts.Expression,
-  owned: OwnedEnumEntry,
-  checker: ts.TypeChecker,
-): boolean {
+function exprMentionsOwnedEnum(expr: ts.Expression, owned: OwnedEnumEntry, checker: ts.TypeChecker): boolean {
   const cur = unwrapTsExpr(expr);
   const exprType = checker.getTypeAtLocation(cur);
   if (typeMentionsOwnedEnum(exprType, checker, owned.enumName, owned.members)) {
@@ -201,10 +167,7 @@ function exprMentionsOwnedEnum(
         return true;
       }
       if (
-        (ts.isParameter(decl) ||
-          ts.isVariableDeclaration(decl) ||
-          ts.isPropertyDeclaration(decl) ||
-          ts.isPropertySignature(decl)) &&
+        (ts.isParameter(decl) || ts.isVariableDeclaration(decl) || ts.isPropertyDeclaration(decl) || ts.isPropertySignature(decl)) &&
         typeRefMentionsEnum(decl.type, owned.enumName, checker)
       ) {
         return true;
@@ -277,7 +240,7 @@ function checkFileAgainstOwnedEnum(
         }
       }
       const discrimMentionsEnum = exprMentionsOwnedEnum(node.expression, owned, checker);
-      const distinctMatched = new Set(matchedCases.map((mc) => mc.value)).size;
+      const distinctMatched = new Set(matchedCases.map(mc => mc.value)).size;
       const shouldFlag = discrimMentionsEnum
         ? matchedCases.length >= 1
         : totalStringCases > 0 &&
@@ -318,13 +281,19 @@ export function checkOwnedEnumBranching(
   const ownedEnums = buildOwnedEnums(ctx, prefixesByArea);
   if (ownedEnums.length === 0) return;
 
+  const allowRules = ctx.config.boundaries.enum_branch_allow ?? [];
   for (const [normPath, sf] of ws.sourceFiles.entries()) {
     const clean = toPosixPath(normPath);
     for (const owned of ownedEnums) {
-      const isInOwningArea =
-        owned.allowedPrefixes.length > 0 &&
-        owned.allowedPrefixes.some((p) => matchesOwnedPathPattern(clean, p));
-      if (!isInOwningArea) {
+      const isInOwningArea = owned.allowedPrefixes.length > 0 && owned.allowedPrefixes.some(p => matchesOwnedPathPattern(clean, p));
+      const matchingAllow = allowRules.filter(r => r.enum === owned.enumName && (r.area === undefined || r.area === owned.areaName));
+      const inAllowFolders = matchingAllow.some(r => r.folders.some(p => matchesOwnedPathPattern(clean, p)));
+      const inAllowExcept =
+        matchingAllow.length > 0 &&
+        matchingAllow
+          .filter(r => r.folders.some(p => matchesOwnedPathPattern(clean, p)))
+          .every(r => r.except.some(p => matchesOwnedPathPattern(clean, p)));
+      if (!enumBranchAllowed(isInOwningArea, inAllowFolders, inAllowExcept)) {
         checkFileAgainstOwnedEnum(normPath, sf, owned, ws.checker, diags);
       }
     }

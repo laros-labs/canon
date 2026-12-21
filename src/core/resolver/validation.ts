@@ -13,10 +13,7 @@ function collectTypeExprRefs(te: TypeExpr, out: Set<string>, area: AreaEnv): voi
     return;
   }
   if (te.kind === 'inline_subset') {
-    const a =
-      te.enumRef.area?.name ??
-      area.types.get(te.enumRef.name.name)?.area ??
-      area.importedTypes.get(te.enumRef.name.name)?.area;
+    const a = te.enumRef.area?.name ?? area.types.get(te.enumRef.name.name)?.area ?? area.importedTypes.get(te.enumRef.name.name)?.area;
     if (a !== undefined) out.add(`${a}::${te.enumRef.name.name}`);
     return;
   }
@@ -25,30 +22,19 @@ function collectTypeExprRefs(te: TypeExpr, out: Set<string>, area: AreaEnv): voi
     return;
   }
   for (const arg of te.typeArgs) collectTypeExprRefs(arg, out, area);
-  const targetArea =
-    te.ref.area?.name ??
-    area.types.get(te.ref.name.name)?.area ??
-    area.importedTypes.get(te.ref.name.name)?.area;
+  const targetArea = te.ref.area?.name ?? area.types.get(te.ref.name.name)?.area ?? area.importedTypes.get(te.ref.name.name)?.area;
   if (targetArea !== undefined) {
     out.add(`${targetArea}::${te.ref.name.name}`);
   }
 }
 
-export function checkNonEntityCycles(
-  area: AreaEnv,
-  program: ProgramEnv,
-  diags: Diagnostic[],
-): void {
+export function checkNonEntityCycles(area: AreaEnv, program: ProgramEnv, diags: Diagnostic[]): void {
   const isNonEntityType = (key: string): boolean => {
     const [aName, tName] = key.split('::');
     if (aName === undefined || tName === undefined) return false;
     const t = program.areas.get(aName)?.types.get(tName);
     if (t === undefined || t.isRec) return false;
-    return (
-      t.decl.kind === 'RecordDecl' ||
-      t.decl.kind === 'TypeDecl' ||
-      t.decl.kind === 'AtomDecl'
-    );
+    return t.decl.kind === 'RecordDecl' || t.decl.kind === 'TypeDecl' || t.decl.kind === 'AtomDecl';
   };
 
   const getDeps = (key: string): Set<string> => {
@@ -86,21 +72,13 @@ export function checkNonEntityCycles(
       if (!reported.has(key)) {
         reported.add(key);
         const [aName, tName] = key.split('::');
-        const entry =
-          aName !== undefined && tName !== undefined
-            ? program.areas.get(aName)?.types.get(tName)
-            : undefined;
+        const entry = aName !== undefined && tName !== undefined ? program.areas.get(aName)?.types.get(tName) : undefined;
         if (entry !== undefined && aName === area.areaName) {
           const idx = stack.indexOf(key);
-          const cycle = [...stack.slice(idx), key].map((k) => k.split('::')[1] ?? k).join(' -> ');
-          addDiag(
-            diags,
-            'E209',
-            fileForSpan(area, entry.span),
-            entry.span,
-            `Recursive non-entity type definition: ${cycle}.`,
-            { area: area.areaName },
-          );
+          const cycle = [...stack.slice(idx), key].map(k => k.split('::')[1] ?? k).join(' -> ');
+          addDiag(diags, 'E209', fileForSpan(area, entry.span), entry.span, `Recursive non-entity type definition: ${cycle}.`, {
+            area: area.areaName,
+          });
         }
       }
       return;

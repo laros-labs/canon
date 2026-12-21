@@ -1,12 +1,10 @@
 import type { Expr } from './ast-expr.ts';
+import type { StringFormat } from './string-formats.ts';
+export type { StringFormat };
 
 export type StringAlphabet = 'ascii_printable' | 'utf8' | 'digits' | 'hex';
 
-export type SemEntityField = {
-  readonly mutability: 'static' | 'var';
-  readonly type: SemType;
-  readonly defaultValue?: Expr;
-};
+export type SemEntityField = { readonly mutability: 'static' | 'var'; readonly type: SemType; readonly defaultValue?: Expr };
 
 export type LatticeSemType = Extract<SemType, { kind: 'lattice' }>;
 
@@ -24,12 +22,7 @@ export type SemType =
   | { readonly kind: 'type_param'; readonly name: string }
   | { readonly kind: 'opaque'; readonly area: string; readonly name: string }
   | { readonly kind: 'tuple'; readonly elems: readonly SemType[] }
-  | {
-      readonly kind: 'enum';
-      readonly area: string;
-      readonly name: string;
-      readonly members: readonly string[];
-    }
+  | { readonly kind: 'enum'; readonly area: string; readonly name: string; readonly members: readonly string[] }
   | {
       readonly kind: 'subset';
       readonly area: string;
@@ -57,14 +50,10 @@ export type SemType =
       readonly min: number;
       readonly max: number;
       readonly alphabet?: StringAlphabet;
+      readonly format?: StringFormat;
+      readonly sample?: readonly string[];
     }
-  | {
-      readonly kind: 'refined_alias';
-      readonly area: string;
-      readonly name: string;
-      readonly base: SemType;
-      readonly where: Expr;
-    }
+  | { readonly kind: 'refined_alias'; readonly area: string; readonly name: string; readonly base: SemType; readonly where: Expr }
   | {
       readonly kind: 'record';
       readonly area?: string;
@@ -87,52 +76,104 @@ export type SemType =
       readonly maxDepth?: number;
       readonly variants: ReadonlyMap<string, readonly SemType[]>;
     }
-  | {
-      readonly kind: 'atom';
-      readonly area: string;
-      readonly name: string;
-      readonly fields: ReadonlyMap<string, SemType>;
-    }
-  | {
-      readonly kind: 'entity';
-      readonly area: string;
-      readonly name: string;
-      readonly fields: ReadonlyMap<string, SemEntityField>;
-    }
+  | { readonly kind: 'atom'; readonly area: string; readonly name: string; readonly fields: ReadonlyMap<string, SemType> }
+  | { readonly kind: 'entity'; readonly area: string; readonly name: string; readonly fields: ReadonlyMap<string, SemEntityField> }
   | { readonly kind: 'option'; readonly elem: SemType }
   | { readonly kind: 'result'; readonly ok: SemType; readonly err: SemType }
   | { readonly kind: 'set'; readonly elem: SemType }
-  | {
-      readonly kind: 'list';
-      readonly elem: SemType;
-      readonly lenBounds?: { readonly min: number; readonly max: number };
-    }
+  | { readonly kind: 'list'; readonly elem: SemType; readonly lenBounds?: { readonly min: number; readonly max: number } }
   | { readonly kind: 'map'; readonly key: SemType; readonly value: SemType };
 
 export const GRID_MAX_CARDINALITY = 16_384;
 export const GRID_SET_ELEM_MAX_CARDINALITY = 12;
 
 export const BUILTIN_TYPE_NAMES: ReadonlySet<string> = new Set([
-  'Unit', 'Bool', 'Int', 'Timestamp', 'Duration', 'String', 'Option', 'Result', 'Set', 'List', 'Map', 'AnyResult',
+  'Unit',
+  'Bool',
+  'Int',
+  'Timestamp',
+  'Duration',
+  'String',
+  'Option',
+  'Result',
+  'Set',
+  'List',
+  'Map',
+  'AnyResult',
 ]);
 
 export const BUILTIN_FUNCTION_NAMES: ReadonlySet<string> = new Set([
-  'bottom', 'top', 'join', 'meet', 'join_of', 'meet_of',
-  'min', 'max', 'min_of', 'max_of',
-  'closure', 'closure_inclusive', 'terminal', 'join_over',
-  'size', 'count', 'is_empty', 'union_all', 'disjoint', 'subset_of', 'to_set', 'to_list', 'sum',
-  'len', 'first', 'last', 'nth', 'slice', 'flatten', 'contains', 'starts_with', 'ends_with',
-  'concat', 'concat_str', 'trim', 'lower_ascii', 'upper_ascii',
-  'timestamp_of', 'duration_of', 'ticks_of',
-  'get', 'put', 'remove', 'keys', 'values', 'entries',
-  'unwrap_or', 'is_ok', 'is_err',
-  'instances', 'live', 'at', 'next', 'once', 'historically', 'unchanged',
-  'map_empty', 'map_of', 'some', 'ok', 'err',
+  'bottom',
+  'top',
+  'join',
+  'meet',
+  'join_of',
+  'meet_of',
+  'min',
+  'max',
+  'min_of',
+  'max_of',
+  'closure',
+  'closure_inclusive',
+  'terminal',
+  'join_over',
+  'size',
+  'count',
+  'is_empty',
+  'union_all',
+  'disjoint',
+  'subset_of',
+  'to_set',
+  'to_list',
+  'sum',
+  'len',
+  'first',
+  'last',
+  'nth',
+  'slice',
+  'flatten',
+  'contains',
+  'starts_with',
+  'ends_with',
+  'concat',
+  'concat_str',
+  'trim',
+  'lower_ascii',
+  'upper_ascii',
+  'timestamp_of',
+  'duration_of',
+  'ticks_of',
+  'get',
+  'put',
+  'remove',
+  'keys',
+  'values',
+  'entries',
+  'unwrap_or',
+  'is_ok',
+  'is_err',
+  'instances',
+  'live',
+  'at',
+  'next',
+  'once',
+  'historically',
+  'unchanged',
+  'map_empty',
+  'map_of',
+  'some',
+  'ok',
+  'err',
 ]);
 
 export const STD_TEXT_AXES: ReadonlySet<string> = new Set([
-  'separators', 'neighbours', 'letter_case', 'unicode_forms',
-  'line_breaks', 'position', 'languages',
+  'separators',
+  'neighbours',
+  'letter_case',
+  'unicode_forms',
+  'line_breaks',
+  'position',
+  'languages',
 ]);
 
 export function unwrapType(t: SemType): SemType {
@@ -145,16 +186,26 @@ export function unwrapType(t: SemType): SemType {
 
 export function formatSemType(t: SemType): string {
   switch (t.kind) {
-    case 'error': return '<error>';
-    case 'never': return '<never>';
-    case 'unit': return 'Unit';
-    case 'bool': return 'Bool';
-    case 'int': return 'Int';
-    case 'timestamp': return 'Timestamp';
-    case 'duration': return 'Duration';
-    case 'string': return 'String';
-    case 'state': return 'state';
-    case 'any_result': return 'AnyResult';
+    case 'error':
+      return '<error>';
+    case 'never':
+      return '<never>';
+    case 'unit':
+      return 'Unit';
+    case 'bool':
+      return 'Bool';
+    case 'int':
+      return 'Int';
+    case 'timestamp':
+      return 'Timestamp';
+    case 'duration':
+      return 'Duration';
+    case 'string':
+      return 'String';
+    case 'state':
+      return 'state';
+    case 'any_result':
+      return 'AnyResult';
     case 'enum':
     case 'lattice':
     case 'opaque':
@@ -171,9 +222,12 @@ export function formatSemType(t: SemType): string {
       return t.isInline ? `${t.parentEnum.name}(${t.members.join(', ')})` : t.name;
     case 'refined':
       if (t.base === 'int') return `Int(${t.min}..${t.max})`;
-      return t.alphabet !== undefined
-        ? `String(len: ${t.min}..${t.max}, alphabet: ${t.alphabet})`
-        : `String(len: ${t.min}..${t.max})`;
+      const parts: string[] = [];
+      if (t.min > 0 || t.max < Number.MAX_SAFE_INTEGER) parts.push(`len: ${t.min}..${t.max}`);
+      if (t.alphabet !== undefined) parts.push(`alphabet: ${t.alphabet}`);
+      if (t.format !== undefined) parts.push(`format: ${t.format}`);
+      if (t.sample !== undefined) parts.push(`sample: [${t.sample.map(s => JSON.stringify(s)).join(', ')}]`);
+      return parts.length > 0 ? `String(${parts.join(', ')})` : `String(len: ${t.min}..${t.max})`;
     case 'record': {
       if (t.displayName !== undefined) return t.displayName;
       if (t.name !== undefined) return t.name;
@@ -198,9 +252,16 @@ export function typeEquals(a: SemType, b: SemType): boolean {
   if (a === b) return true;
   if (a.kind !== b.kind) return false;
   switch (a.kind) {
-    case 'error': case 'never': case 'unit': case 'bool':
-    case 'int': case 'timestamp': case 'duration': case 'string':
-    case 'state': case 'any_result':
+    case 'error':
+    case 'never':
+    case 'unit':
+    case 'bool':
+    case 'int':
+    case 'timestamp':
+    case 'duration':
+    case 'string':
+    case 'state':
+    case 'any_result':
       return true;
     case 'type_param':
       return a.name === (b as typeof a).name;
@@ -208,8 +269,13 @@ export function typeEquals(a: SemType, b: SemType): boolean {
       const other = b as typeof a;
       return a.elems.length === other.elems.length && a.elems.every((el, i) => typeEquals(el, other.elems[i]!));
     }
-    case 'enum': case 'lattice': case 'opaque':
-    case 'union': case 'atom': case 'entity': case 'refined_alias': {
+    case 'enum':
+    case 'lattice':
+    case 'opaque':
+    case 'union':
+    case 'atom':
+    case 'entity':
+    case 'refined_alias': {
       const other = b as typeof a;
       return a.area === other.area && a.name === other.name;
     }
@@ -218,15 +284,12 @@ export function typeEquals(a: SemType, b: SemType): boolean {
       if (!a.isInline && !other.isInline) {
         return a.area === other.area && a.name === other.name;
       }
-      if (
-        a.parentEnum.area !== other.parentEnum.area ||
-        a.parentEnum.name !== other.parentEnum.name
-      ) {
+      if (a.parentEnum.area !== other.parentEnum.area || a.parentEnum.name !== other.parentEnum.name) {
         return false;
       }
       if (a.members.length !== other.members.length) return false;
       const setB = new Set(other.members);
-      return a.members.every((m) => setB.has(m));
+      return a.members.every(m => setB.has(m));
     }
     case 'refined': {
       const other = b as typeof a;
@@ -234,8 +297,7 @@ export function typeEquals(a: SemType, b: SemType): boolean {
         a.base === other.base &&
         a.min === other.min &&
         a.max === other.max &&
-        (a.base === 'int' ||
-          (a.alphabet ?? 'utf8') === (other.alphabet ?? 'utf8'))
+        (a.base === 'int' || ((a.alphabet ?? 'utf8') === (other.alphabet ?? 'utf8') && a.format === other.format))
       );
     }
     case 'record': {
@@ -263,10 +325,7 @@ export function typeEquals(a: SemType, b: SemType): boolean {
       if (!typeEquals(a.elem, other.elem)) return false;
       if (a.lenBounds === undefined && other.lenBounds === undefined) return true;
       if (a.lenBounds === undefined || other.lenBounds === undefined) return false;
-      return (
-        a.lenBounds.min === other.lenBounds.min &&
-        a.lenBounds.max === other.lenBounds.max
-      );
+      return a.lenBounds.min === other.lenBounds.min && a.lenBounds.max === other.lenBounds.max;
     }
     case 'map': {
       const other = b as typeof a;

@@ -64,10 +64,7 @@ export function unifyRelower<T>(
   fallback?: SemType,
 ): { readonly type: SemType; readonly items: T[] } {
   const type = fixedType ?? pickUnifiedType(items.map(getType), fallback);
-  return {
-    type,
-    items: items.map((item, i) => (needsRelower(getType(item), type) ? relower(item, i, type) : item)),
-  };
+  return { type, items: items.map((item, i) => (needsRelower(getType(item), type) ? relower(item, i, type) : item)) };
 }
 
 /**

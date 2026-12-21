@@ -4,10 +4,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync,
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import {
-  checkProgram,
-  parse,
-} from '../src/core/index.ts';
+import { checkProgram, parse } from '../src/core/index.ts';
 import { generateOracleCode } from '../src/targets/ts/emitter.ts';
 
 function checkSource(src: string, file = 'sample.canon', opts?: { draft?: boolean }) {
@@ -94,7 +91,7 @@ example "wrong expectation" because "Count should be 1, not 2." {
   expect v == 2
 }
 `);
-    expect(failExpect.diagnostics.some((d) => d.code === 'E401')).toBe(true);
+    expect(failExpect.diagnostics.some(d => d.code === 'E401')).toBe(true);
 
     const failStepErr = checkSource(`canon 0.8
 area sample
@@ -108,7 +105,7 @@ example "unexpected ok" because "Expects err but gets ok." {
   expect c == bad
 }
 `);
-    expect(failStepErr.diagnostics.some((d) => d.code === 'E401')).toBe(true);
+    expect(failStepErr.diagnostics.some(d => d.code === 'E401')).toBe(true);
   });
 
   test('E402: catches disabled requires and unexpected refusal on step ok(...)', () => {
@@ -127,7 +124,7 @@ example "called while disabled" because "Fails requires check in step." {
   expect r
 }
 `);
-    expect(failRequires.diagnostics.some((d) => d.code === 'E402')).toBe(true);
+    expect(failRequires.diagnostics.some(d => d.code === 'E402')).toBe(true);
 
     const failStepOk = checkSource(`canon 0.8
 area sample
@@ -141,7 +138,7 @@ example "unexpected refusal" because "Expects ok but refuses." {
   expect v
 }
 `);
-    expect(failStepOk.diagnostics.some((d) => d.code === 'E402')).toBe(true);
+    expect(failStepOk.diagnostics.some(d => d.code === 'E402')).toBe(true);
   });
 
   test('E401 vs E402: example step eval_error emits E401 while failed requires emits E402', () => {
@@ -158,8 +155,8 @@ example "step aborts on eval_error" because "Division by zero inside step must e
   expect v == 0
 }
 `);
-    expect(evalErrStep.diagnostics.some((d) => d.code === 'E401')).toBe(true);
-    expect(evalErrStep.diagnostics.some((d) => d.code === 'E402')).toBe(false);
+    expect(evalErrStep.diagnostics.some(d => d.code === 'E401')).toBe(true);
+    expect(evalErrStep.diagnostics.some(d => d.code === 'E402')).toBe(false);
 
     const disabledStep = checkSource(`canon 0.8
 area sample
@@ -174,8 +171,8 @@ example "step fails requires" because "Disabled step must still emit E402." {
   expect v == 0
 }
 `);
-    expect(disabledStep.diagnostics.some((d) => d.code === 'E402')).toBe(true);
-    expect(disabledStep.diagnostics.some((d) => d.code === 'E401')).toBe(false);
+    expect(disabledStep.diagnostics.some(d => d.code === 'E402')).toBe(true);
+    expect(disabledStep.diagnostics.some(d => d.code === 'E401')).toBe(false);
   });
 
   test('E405: detects unreachable actions via bounded BFS', () => {
@@ -191,7 +188,7 @@ action dead_one() because "Impossible precondition." {
   state.x := 1
 }
 `);
-    const e405 = dead.diagnostics.filter((d) => d.code === 'E405');
+    const e405 = dead.diagnostics.filter(d => d.code === 'E405');
     expect(e405.length).toBe(1);
     expect(e405[0]!.message).toContain('dead_one');
   });
@@ -219,7 +216,7 @@ example "leaves dangling pointer" because "Destroying pinned entity violates E40
   expect true
 }
 `);
-    expect(dangling.diagnostics.some((d) => d.code === 'E407')).toBe(true);
+    expect(dangling.diagnostics.some(d => d.code === 'E407')).toBe(true);
 
     const refErr = checkSource(`canon 0.8
 area sample
@@ -233,7 +230,7 @@ example "negative fails PosInt" because "Triggers E407 on state update." {
   expect state.n == 0
 }
 `);
-    expect(refErr.diagnostics.some((d) => d.code === 'E407')).toBe(true);
+    expect(refErr.diagnostics.some(d => d.code === 'E407')).toBe(true);
   });
 
   test('§6.1 step order: refusal succeeds even at full bound B, and multi-create preserves let order', () => {
@@ -286,7 +283,7 @@ law only_enabled [reachable] because "All Allowed values are true." {
     enabled
 }
 `);
-    expect(checked.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(checked.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
     const dir = makeTempTestDir('oracle-reviewed');
     try {
       const path = join(dir, 'sample.oracle.gen.ts');
@@ -298,8 +295,7 @@ law only_enabled [reachable] because "All Allowed values are true." {
       expect(oracle.checkInitialLaws(initial, oracle.initLawMemory(initial))).toBeNull();
       const started = oracle.stepAction(initial, { action: 'start_job', args: {} });
       const job = started.outcome.result;
-      expect(() => oracle.stepAction(started.nextState, { action: 'retire', args: { job } }))
-        .toThrow(oracle.SpecDanglingReferenceError);
+      expect(() => oracle.stepAction(started.nextState, { action: 'retire', args: { job } })).toThrow(oracle.SpecDanglingReferenceError);
       expect(started.nextState.entities.Job.has(job)).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -363,10 +359,7 @@ law only_enabled [reachable] because "All Allowed values are true." {
       ).toBeNull();
       ps = stepExpire.nextState;
 
-      const stepSettle = paymentsMod.stepAction(ps, {
-        action: 'settle_hold',
-        args: { h: h1, outcome: 'captured' },
-      });
+      const stepSettle = paymentsMod.stepAction(ps, { action: 'settle_hold', args: { h: h1, outcome: 'captured' } });
       expect(
         paymentsMod.checkStepLaws(
           ps,
@@ -408,7 +401,7 @@ law only_enabled [reachable] because "All Allowed values are true." {
 
       // fast-check trace fuzzing on routing oracle
       fc.assert(
-        fc.property(fc.integer({ min: 1, max: 1000 }), (seed) => {
+        fc.property(fc.integer({ min: 1, max: 1000 }), seed => {
           let state = routingMod.createInitialState();
           let mem = routingMod.initLawMemory(state);
           expect(routingMod.checkInitialLaws(state, mem)).toBeNull();
@@ -492,10 +485,7 @@ law sticky_hist [reachable]
       expect(mod.compareCodePoints('\u{E000}', '\u{1F600}')).toBeLessThan(0);
       expect(mod.canonCompare('Job#1', 'Job#2')).toBeLessThan(0);
       expect(mod.compareHandles('Job#2', 'Job#10')).toBeLessThan(0);
-      expect(JSON.parse(mod.serializeCanonJson({ count: 42n, ok: true }))).toEqual({
-        count: { $int: '42' },
-        ok: true,
-      });
+      expect(JSON.parse(mod.serializeCanonJson({ count: 42n, ok: true }))).toEqual({ count: { $int: '42' }, ok: true });
 
       // Multi-create createdQueue order & monotonic IDs
       let st = mod.createInitialState();
@@ -524,12 +514,7 @@ law sticky_hist [reachable]
       expect(failure!.label).toBe('hist_lbl');
 
       // Duplicate write on alias handles triggers SpecDuplicateWriteError
-      expect(() =>
-        mod.stepAction(st, {
-          action: 'write_twice',
-          args: { j1: 'Job#1', j2: 'Job#1' },
-        }),
-      ).toThrow(mod.SpecDuplicateWriteError);
+      expect(() => mod.stepAction(st, { action: 'write_twice', args: { j1: 'Job#1', j2: 'Job#1' } })).toThrow(mod.SpecDuplicateWriteError);
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -539,25 +524,14 @@ law sticky_hist [reachable]
     const tmpDir = makeTempTestDir('cli-codegen');
     try {
       const okProc = Bun.spawnSync({
-        cmd: [
-          process.execPath,
-          'src/cli/bin.ts',
-          'codegen',
-          '--out-dir',
-          tmpDir,
-          'examples/payments.canon',
-          'examples/routing.canon',
-        ],
+        cmd: [process.execPath, 'src/cli/bin.ts', 'codegen', '--out-dir', tmpDir, 'examples/payments.canon', 'examples/routing.canon'],
         cwd: process.cwd(),
       });
       expect(okProc.exitCode).toBe(0);
       expect(existsSync(join(tmpDir, 'payments.oracle.gen.ts'))).toBe(true);
       expect(existsSync(join(tmpDir, 'routing.oracle.gen.ts'))).toBe(true);
 
-      const badUsage = Bun.spawnSync({
-        cmd: [process.execPath, 'src/cli/bin.ts', 'codegen', '--out-dir'],
-        cwd: process.cwd(),
-      });
+      const badUsage = Bun.spawnSync({ cmd: [process.execPath, 'src/cli/bin.ts', 'codegen', '--out-dir'], cwd: process.cwd() });
       expect(badUsage.exitCode).toBe(2);
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
@@ -631,7 +605,8 @@ action drop_row(r: Row) because "Destroys a Row without tainting String fields o
   }, 15_000);
 
   test('Bug 4: dynamic refinement checks run on typed let and return in both runtime and generated TS oracle', async () => {
-    const badLetRuntime = checkSource(`canon 0.8
+    const badLetRuntime = checkSource(
+      `canon 0.8
 area bug4let
 type PosInt = Int where self > 0
 action do_bad_let() -> Int because "Typed let violates PosInt." {
@@ -642,10 +617,13 @@ example "catches let refinement" because "Should fail with E407." {
   step v = do_bad_let()
   expect v == 0
 }
-`, 'bug4let.canon');
-    expect(badLetRuntime.diagnostics.some((d) => d.code === 'E407')).toBe(true);
+`,
+      'bug4let.canon',
+    );
+    expect(badLetRuntime.diagnostics.some(d => d.code === 'E407')).toBe(true);
 
-    const badRetRuntime = checkSource(`canon 0.8
+    const badRetRuntime = checkSource(
+      `canon 0.8
 area bug4ret
 type PosInt = Int where self > 0
 action bad_return() -> PosInt because "Return violates PosInt." {
@@ -655,10 +633,13 @@ example "catches return refinement" because "Should fail with E407." {
   step v = bad_return()
   expect v == 0
 }
-`, 'bug4ret.canon');
-    expect(badRetRuntime.diagnostics.some((d) => d.code === 'E407')).toBe(true);
+`,
+      'bug4ret.canon',
+    );
+    expect(badRetRuntime.diagnostics.some(d => d.code === 'E407')).toBe(true);
 
-    const oracleSpec = checkSource(`canon 0.8
+    const oracleSpec = checkSource(
+      `canon 0.8
 area bug4oracle
 type PosInt = Int where self > 0
 rule rule_bad_let() -> Int because "Inner let refinement check." =
@@ -671,7 +652,9 @@ action act_bad_let(flag: Bool) -> Int because "Action let refinement check." {
 action act_bad_ret(flag: Bool) -> PosInt because "Action return refinement check." {
   return if flag then 1 else 0
 }
-`, 'bug4oracle.canon');
+`,
+      'bug4oracle.canon',
+    );
     expect(oracleSpec.diagnostics).toEqual([]);
 
     const tmpDir = makeTempTestDir('oracle-bug4');
@@ -686,12 +669,8 @@ action act_bad_ret(flag: Bool) -> PosInt because "Action return refinement check
       expect(() => mod.rule_bad_ret()).toThrow(mod.SpecRefinementError);
 
       const st = mod.createInitialState();
-      expect(() => mod.stepAction(st, { action: 'act_bad_let', args: { flag: false } })).toThrow(
-        mod.SpecRefinementError,
-      );
-      expect(() => mod.stepAction(st, { action: 'act_bad_ret', args: { flag: false } })).toThrow(
-        mod.SpecRefinementError,
-      );
+      expect(() => mod.stepAction(st, { action: 'act_bad_let', args: { flag: false } })).toThrow(mod.SpecRefinementError);
+      expect(() => mod.stepAction(st, { action: 'act_bad_ret', args: { flag: false } })).toThrow(mod.SpecRefinementError);
       expect(mod.stepAction(st, { action: 'act_bad_ret', args: { flag: true } }).outcome.result).toBe(1n);
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
@@ -699,7 +678,8 @@ action act_bad_ret(flag: Bool) -> PosInt because "Action return refinement check
   }, 15_000);
 
   test('Bug 5 & Bug 6: rejects non-closed once/historically (E213) and handles multi-arg unions in checkDeadActions', async () => {
-    const openTemporal = checkSource(`canon 0.8
+    const openTemporal = checkSource(
+      `canon 0.8
 area bug5open
 entity Job bound 2 {
   var done: Bool
@@ -712,10 +692,13 @@ law bad_open [reachable] because "Uses free quantifier var j inside once()." {
   for any j: Job:
     once(j.done) implies true
 }
-`, 'bug5open.canon');
-    expect(openTemporal.diagnostics.some((d) => d.code === 'E213')).toBe(true);
+`,
+      'bug5open.canon',
+    );
+    expect(openTemporal.diagnostics.some(d => d.code === 'E213')).toBe(true);
 
-    const closedAndMultiArg = checkSource(`canon 0.8
+    const closedAndMultiArg = checkSource(
+      `canon 0.8
 area bug56
 type Pair = pair(Int, Bool) | none_pair
 entity Job bound 2 {
@@ -729,7 +712,9 @@ law closed_quant [reachable] because "Quantifies inside once() so state formula 
   for any step:
     once(exists(j in instances(Job): j.done)) implies true
 }
-`, 'bug56.canon');
+`,
+      'bug56.canon',
+    );
     expect(closedAndMultiArg.diagnostics).toEqual([]);
 
     const tmpDir = makeTempTestDir('oracle-bug56');
@@ -781,7 +766,7 @@ example "uses binds fn emits W411" because "Must warn instead of silently passin
 }
 `;
     const res = checkSource(spec, 'rt_audit.canon');
-    const codes = res.diagnostics.map((d) => d.code);
+    const codes = res.diagnostics.map(d => d.code);
     expect(codes).toContain('E401');
     expect(codes).toContain('W411');
     expect(codes).not.toContain('E405');
@@ -838,7 +823,7 @@ law falsifiable_int [reachable] because "Must evaluate unenumerable Int quantifi
 }
 `;
     const checked = checkSource(spec, 'cg_audit.canon');
-    const errors = checked.diagnostics.filter((d) => d.severity === 'error');
+    const errors = checked.diagnostics.filter(d => d.severity === 'error');
     expect(errors).toEqual([]);
 
     const tmpDir = makeTempTestDir('oracle-cg-audit');
@@ -860,9 +845,7 @@ law falsifiable_int [reachable] because "Must evaluate unenumerable Int quantifi
 
       // #26 Plain String "Hold#10" < "Hold#2" and declaration-order record comparator
       expect(mod.canonSort(['Hold#2', 'Hold#10'], mod.compareCodePoints)).toEqual(['Hold#10', 'Hold#2']);
-      expect(
-        mod.canonCompare({ z_text: 'a', a_kind: 'second' }, { z_text: 'b', a_kind: 'first' }),
-      ).toBeLessThan(0);
+      expect(mod.canonCompare({ z_text: 'a', a_kind: 'second' }, { z_text: 'b', a_kind: 'first' })).toBeLessThan(0);
 
       // #27 Reachable Int law executes and falsifies rather than skipping vacuously
       const s0 = mod.createInitialState();
@@ -970,7 +953,7 @@ law unsat_domain_no_hang [reachable]
 }
 `;
     const checked = checkSource(spec, 'cg_fixes.canon');
-    const errors = checked.diagnostics.filter((d) => d.severity === 'error');
+    const errors = checked.diagnostics.filter(d => d.severity === 'error');
     expect(errors).toEqual([]);
 
     const tmpDir = makeTempTestDir('oracle-cg-fixes');
@@ -985,9 +968,7 @@ law unsat_domain_no_hang [reachable]
       // HIGH #1: unsat Int domain does not hang checkInitialLaws and throws immediately when sampled directly
       const s0 = mod.createInitialState();
       expect(mod.checkInitialLaws(s0, mod.initLawMemory(s0))).toBeNull();
-      expect(() => fc.sample(mod.arbitraries.EmptyInt(), { numRuns: 1, seed: 1 })).toThrow(
-        'Unsatisfiable Int refinement domain',
-      );
+      expect(() => fc.sample(mod.arbitraries.EmptyInt(), { numRuns: 1, seed: 1 })).toThrow('Unsatisfiable Int refinement domain');
 
       // HIGH #2: unwrap_or(none, some(1)) & unwrap_or(none, unit)
       expect(mod.u_nested()).toBe(1n);
@@ -1003,44 +984,20 @@ law unsat_domain_no_hang [reachable]
       // HIGH #5: canonCompare does not confuse { tag: 'none', name } records with CanonOption
       expect(mod.canonCompare({ tag: 'none', name: 'a' }, { tag: 'none', name: 'b' })).toBeLessThan(0);
       expect(mod.canonCompare(mod.canonNone(), mod.canonSome(1n))).toBeLessThan(0);
-      expect(JSON.parse(mod.serializeCanonJson(mod.canonSome(1n)))).toEqual({
-        tag: 'some',
-        value: { $int: '1' },
-      });
+      expect(JSON.parse(mod.serializeCanonJson(mod.canonSome(1n)))).toEqual({ tag: 'some', value: { $int: '1' } });
 
       // MEDIUM: atom default field initialization cycles/satisfies refinements
-      expect(s0.atomFields.Slot.get('Slot#1')).toEqual({
-        flag: false,
-        color: 'red',
-        prim: 'red',
-        n: 2n,
-        code: '000',
-        pos: 1n,
-      });
-      expect(s0.atomFields.Slot.get('Slot#2')).toEqual({
-        flag: true,
-        color: 'blue',
-        prim: 'blue',
-        n: 3n,
-        code: '000',
-        pos: 2n,
-      });
-      expect(s0.atomFields.Slot.get('Slot#3')).toEqual({
-        flag: false,
-        color: 'red',
-        prim: 'red',
-        n: 4n,
-        code: '000',
-        pos: 3n,
-      });
+      expect(s0.atomFields.Slot.get('Slot#1')).toEqual({ flag: false, color: 'red', prim: 'red', n: 2n, code: '000', pos: 1n });
+      expect(s0.atomFields.Slot.get('Slot#2')).toEqual({ flag: true, color: 'blue', prim: 'blue', n: 3n, code: '000', pos: 2n });
+      expect(s0.atomFields.Slot.get('Slot#3')).toEqual({ flag: false, color: 'red', prim: 'red', n: 4n, code: '000', pos: 3n });
 
       // MEDIUM: empty entity pool guards in arbActionCall & arbitraries
       expect(() => mod.arbitraries.Box(s0)).not.toThrow();
       expect(() => fc.sample(mod.arbitraries.Box(s0), { numRuns: 1, seed: 1 })).toThrow('Empty entity pool Box');
       const sampledCalls = fc.sample(mod.arbActionCall(s0), { numRuns: 20, seed: 7 }) as { action: string }[];
       expect(sampledCalls.length).toBe(20);
-      expect(sampledCalls.some((c) => c.action === 'accept_opt_box')).toBe(true);
-      expect(sampledCalls.some((c) => c.action === 'accept_list_box')).toBe(true);
+      expect(sampledCalls.some(c => c.action === 'accept_opt_box')).toBe(true);
+      expect(sampledCalls.some(c => c.action === 'accept_list_box')).toBe(true);
 
       // MEDIUM: create field refinement failure & canRunAction not swallowing let SpecRefinementError
       expect(() => mod.stepAction(s0, { action: 'bad_create', args: { flag: false } })).toThrow(mod.SpecRefinementError);
@@ -1169,7 +1126,7 @@ law perm_inv [reachable]
       { file: 'lib.canon', ast: libParsed.ast! },
       { file: 'app.canon', ast: appParsed.ast! },
     ]);
-    const errors = checked.diagnostics.filter((d) => d.severity === 'error');
+    const errors = checked.diagnostics.filter(d => d.severity === 'error');
     expect(errors).toEqual([]);
 
     const tmpDir = makeTempTestDir('oracle-medium-456');
@@ -1200,15 +1157,7 @@ law perm_inv [reachable]
       const step1 = mod.stepAction(s0, { action: 'set_ok', args: { v: false } });
       const mem1 = mod.advanceLawMemory(mem0, step1.nextState);
       expect(mem1).toEqual([false, true]);
-      expect(
-        mod.checkStepLaws(
-          s0,
-          { action: 'set_ok', args: { v: false } },
-          step1.nextState,
-          step1.outcome,
-          mem1,
-        ),
-      ).toBeNull();
+      expect(mod.checkStepLaws(s0, { action: 'set_ok', args: { v: false } }, step1.nextState, step1.outcome, mem1)).toBeNull();
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
     }

@@ -57,8 +57,7 @@ export function runDocs(argv: readonly string[]): number {
     console.error(`canon docs: unknown option "${arg}"\n${docsUsage()}`);
     return 2;
   }
-  const text =
-    mode === 'skill' ? EMBEDDED_SKILL_MD : mode === 'review' ? EMBEDDED_REVIEW_MD : EMBEDDED_LLMS_MD;
+  const text = mode === 'skill' ? EMBEDDED_SKILL_MD : mode === 'review' ? EMBEDDED_REVIEW_MD : EMBEDDED_LLMS_MD;
   writeOutText(text);
   return 0;
 }
@@ -125,10 +124,7 @@ export function runSkill(argv: readonly string[]): number {
   const targetFiles =
     customDir !== null
       ? [join(resolve(customDir), 'canon', 'SKILL.md')]
-      : [
-          join(baseRoot, '.agents', 'skills', 'canon', 'SKILL.md'),
-          join(baseRoot, '.claude', 'skills', 'canon', 'SKILL.md'),
-        ];
+      : [join(baseRoot, '.agents', 'skills', 'canon', 'SKILL.md'), join(baseRoot, '.claude', 'skills', 'canon', 'SKILL.md')];
 
   const skillText = EMBEDDED_SKILL_MD.endsWith('\n') ? EMBEDDED_SKILL_MD : `${EMBEDDED_SKILL_MD}\n`;
   for (const filePath of targetFiles) {

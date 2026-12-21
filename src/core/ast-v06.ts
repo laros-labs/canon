@@ -25,9 +25,7 @@ export interface CreateEachExpr {
 export interface ChooseExpr {
   readonly kind: 'ChooseExpr';
   readonly item: IdentNode;
-  readonly domain:
-    | { readonly kind: 'type'; readonly type: TypeExpr }
-    | { readonly kind: 'in'; readonly expr: Expr };
+  readonly domain: { readonly kind: 'type'; readonly type: TypeExpr } | { readonly kind: 'in'; readonly expr: Expr };
   readonly where?: Expr;
   readonly span: Span;
 }

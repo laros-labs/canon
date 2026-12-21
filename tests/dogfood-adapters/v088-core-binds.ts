@@ -10,16 +10,26 @@ function exprUsesUnwrapSome(expr: IrExpr | undefined): boolean {
     return expr.args.some(exprUsesUnwrapSome);
   }
   switch (expr.kind) {
-    case 'paren': return exprUsesUnwrapSome(expr.inner);
-    case 'labeled': return exprUsesUnwrapSome(expr.expr);
-    case 'field': return exprUsesUnwrapSome(expr.target);
-    case 'call': return expr.args.some(exprUsesUnwrapSome);
-    case 'record_lit': return expr.fields.some((f) => exprUsesUnwrapSome(f.value));
-    case 'binary': return exprUsesUnwrapSome(expr.left) || exprUsesUnwrapSome(expr.right);
-    case 'unary': return exprUsesUnwrapSome(expr.operand);
-    case 'if': return exprUsesUnwrapSome(expr.cond) || exprUsesUnwrapSome(expr.thenExpr) || exprUsesUnwrapSome(expr.elseExpr);
-    case 'let': return exprUsesUnwrapSome(expr.value) || exprUsesUnwrapSome(expr.body);
-    default: return false;
+    case 'paren':
+      return exprUsesUnwrapSome(expr.inner);
+    case 'labeled':
+      return exprUsesUnwrapSome(expr.expr);
+    case 'field':
+      return exprUsesUnwrapSome(expr.target);
+    case 'call':
+      return expr.args.some(exprUsesUnwrapSome);
+    case 'record_lit':
+      return expr.fields.some(f => exprUsesUnwrapSome(f.value));
+    case 'binary':
+      return exprUsesUnwrapSome(expr.left) || exprUsesUnwrapSome(expr.right);
+    case 'unary':
+      return exprUsesUnwrapSome(expr.operand);
+    case 'if':
+      return exprUsesUnwrapSome(expr.cond) || exprUsesUnwrapSome(expr.thenExpr) || exprUsesUnwrapSome(expr.elseExpr);
+    case 'let':
+      return exprUsesUnwrapSome(expr.value) || exprUsesUnwrapSome(expr.body);
+    default:
+      return false;
   }
 }
 
@@ -63,11 +73,11 @@ action make_leaf(p: Node?, fb: Node) -> Leaf? because "Probe." {
 `;
   const p = parse(spec, 'specs/tree_probe.canon');
   const chk = checkProgram([{ file: 'specs/tree_probe.canon', ast: p.ast! }]);
-  const errs = chk.diagnostics.filter((d) => d.severity === 'error');
+  const errs = chk.diagnostics.filter(d => d.severity === 'error');
   if (errs.length > 0) return 'unexpected_error';
   const ir = getOrLowerArea(chk.program.areaOrder[0]!, chk.program);
-  const act = ir.actions.find((a) => a.name === 'make_leaf')!;
-  const createPe = act.preEffects.find((pe) => pe.kind === 'create')!;
+  const act = ir.actions.find(a => a.name === 'make_leaf')!;
+  const createPe = act.preEffects.find(pe => pe.kind === 'create')!;
   const targetFieldName =
     pos === 'non_option_field'
       ? 'owner'
@@ -78,7 +88,7 @@ action make_leaf(p: Node?, fb: Node) -> Leaf? because "Probe." {
           : pos === 'option_equality'
             ? 'flag'
             : 'lbl';
-  const fieldIr = createPe.kind === 'create' ? createPe.fields.find((f) => f.name === targetFieldName) : undefined;
+  const fieldIr = createPe.kind === 'create' ? createPe.fields.find(f => f.name === targetFieldName) : undefined;
   return exprUsesUnwrapSome(fieldIr?.value) ? 'accepts_narrowed' : 'keeps_option';
 });
 
@@ -100,23 +110,18 @@ ${callLine}
 `;
   const p = parse(spec, 'specs/int_probe.canon');
   const chk = checkProgram([{ file: 'specs/int_probe.canon', ast: p.ast! }]);
-  return chk.diagnostics.some((d) => d.code === 'E205') ? 'subtype_e205' : 'subtype_ok';
+  return chk.diagnostics.some(d => d.code === 'E205') ? 'subtype_e205' : 'subtype_ok';
 });
 
 const fmtCache = new Map<boolean, string>();
 export function liveFmtEffectLet(hasLetInEffect: boolean): string {
   if (fmtCache.has(hasLetInEffect)) return fmtCache.get(hasLetInEffect)!;
-  const body = hasLetInEffect
-    ? 'let x = 1\n  state.n := state.n + x'
-    : 'state.n := state.n + 1';
+  const body = hasLetInEffect ? 'let x = 1\n  state.n := state.n + x' : 'state.n := state.n + 1';
   const spec = `canon 0.8\n\narea ef_probe\n\nstate {\n  n: Int = 0\n}\n\neffect bump() because "Effect."\n{\n  ${body}\n}\n`;
   const out = withTempWorkspace(
     'fmt-effect-probe',
-    {
-      'canon.toml': '[project]\nspec_version = "0.8"\nspecs_dir = "specs"\n',
-      'specs/ef_probe.canon': spec,
-    },
-    (dir) => {
+    { 'canon.toml': '[project]\nspec_version = "0.8"\nspecs_dir = "specs"\n', 'specs/ef_probe.canon': spec },
+    dir => {
       const res = runCanonCli(['fmt', '--check', 'specs/ef_probe.canon'], { cwd: dir });
       return res.status === 2 || res.stderr.includes('E101') ? 'fmt_reject_e101' : 'fmt_ok';
     },

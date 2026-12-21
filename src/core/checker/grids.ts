@@ -1,59 +1,24 @@
 import type { GridDecl, Pattern } from '../ast.ts';
 import type { Diagnostic } from '../diagnostics.ts';
-import {
-  resolveConstructor,
-  resolveTypeExpr,
-  type AreaEnv,
-  type ProgramEnv,
-} from '../env.ts';
-import {
-  checkExpr,
-  checkOutcome,
-  checkPattern,
-  cloneContext,
-  diag,
-  makeBaseContext,
-  narrowCondition,
-  type CheckContext,
-} from '../expr.ts';
-import {
-  formatSemType,
-  GRID_SET_ELEM_MAX_CARDINALITY,
-  isFiniteType,
-  lub,
-  unwrapType,
-  type SemType,
-} from '../types.ts';
+import { resolveConstructor, resolveTypeExpr, type AreaEnv, type ProgramEnv } from '../env.ts';
+import { checkExpr, checkOutcome, checkPattern, cloneContext, diag, makeBaseContext, narrowCondition, type CheckContext } from '../expr.ts';
+import { formatSemType, GRID_SET_ELEM_MAX_CARDINALITY, isFiniteType, lub, unwrapType, type SemType } from '../types.ts';
 import type { OnMatchExpr } from './shared.ts';
 
-function narrowGridPatternType(
-  pat: Pattern,
-  baseType: SemType,
-  ctx: CheckContext,
-): SemType | null {
+function narrowGridPatternType(pat: Pattern, baseType: SemType, ctx: CheckContext): SemType | null {
   if (pat.kind === 'paren') {
     return narrowGridPatternType(pat.inner, baseType, ctx);
   }
   if (pat.kind === 'in_subset' || (pat.kind === 'binder' && pat.subset !== undefined)) {
     const ref = pat.kind === 'in_subset' ? pat.subset : pat.subset!;
-    const resolved = resolveTypeExpr(
-      ctx.area,
-      ctx.program,
-      { kind: 'named', ref, typeArgs: [], optional: false, span: ref.span },
-      [],
-    );
+    const resolved = resolveTypeExpr(ctx.area, ctx.program, { kind: 'named', ref, typeArgs: [], optional: false, span: ref.span }, []);
     return resolved.kind === 'subset' ? resolved : null;
   }
   if (pat.kind === 'variant') {
     const ub = unwrapType(baseType);
     const ctor = resolveConstructor(ctx.area, ctx.program, pat.name, ub);
     if (ctor.entry?.kind === 'enum_member') {
-      const parentMembers =
-        ub.kind === 'enum'
-          ? ub.members
-          : ub.kind === 'subset'
-            ? ub.parentMembers
-            : undefined;
+      const parentMembers = ub.kind === 'enum' ? ub.members : ub.kind === 'subset' ? ub.parentMembers : undefined;
       return {
         kind: 'subset',
         area: ctor.entry.area,
@@ -79,10 +44,7 @@ function narrowGridPatternType(
   return null;
 }
 
-function intersectSubsetWithBase(
-  base: SemType,
-  narrowed: SemType,
-): SemType {
+function intersectSubsetWithBase(base: SemType, narrowed: SemType): SemType {
   const ub = unwrapType(base);
   const un = unwrapType(narrowed);
   if (
@@ -92,7 +54,7 @@ function intersectSubsetWithBase(
     ub.parentEnum.name === un.parentEnum.name
   ) {
     const allowed = new Set(ub.members);
-    const inter = un.members.filter((m) => allowed.has(m));
+    const inter = un.members.filter(m => allowed.has(m));
     if (inter.length === un.members.length) return un;
     return {
       kind: 'subset',
@@ -108,36 +70,20 @@ function intersectSubsetWithBase(
       isInline: true,
     };
   }
-  if (
-    ub.kind === 'subset' &&
-    un.kind === 'enum' &&
-    ub.parentEnum.area === un.area &&
-    ub.parentEnum.name === un.name
-  ) {
+  if (ub.kind === 'subset' && un.kind === 'enum' && ub.parentEnum.area === un.area && ub.parentEnum.name === un.name) {
     return ub;
   }
   return narrowed;
 }
 
-export function checkGridDecl(
-  decl: GridDecl,
-  area: AreaEnv,
-  program: ProgramEnv,
-  diags: Diagnostic[],
-  onMatchExpr: OnMatchExpr,
-): void {
+export function checkGridDecl(decl: GridDecl, area: AreaEnv, program: ProgramEnv, diags: Diagnostic[], onMatchExpr: OnMatchExpr): void {
   const entry = area.callables.get(decl.name.name);
   if (entry === undefined || entry.kind !== 'grid') return;
   const ctx = makeBaseContext(area, program, diags, 'grid', { onMatchExpr });
   const maxSetElem = GRID_SET_ELEM_MAX_CARDINALITY;
   for (const p of entry.params) {
     if (p.type.kind !== 'error' && !isFiniteType(p.type, maxSetElem)) {
-      diag(
-        ctx,
-        'E301',
-        p.span,
-        `Grid parameter "${p.name}" has non-finite or oversized type ${formatSemType(p.type)}.`,
-      );
+      diag(ctx, 'E301', p.span, `Grid parameter "${p.name}" has non-finite or oversized type ${formatSemType(p.type)}.`);
     }
     ctx.locals.set(p.name, p.type);
   }

@@ -1,17 +1,8 @@
 import type { GridDecl } from '../ast.ts';
 import type { Diagnostic } from '../diagnostics.ts';
 import { addDiag, fileForSpan, type AreaEnv, type ProgramEnv } from '../env.ts';
-import {
-  enumerateFiniteValues,
-  evalPureExpr,
-  EvalAbortError,
-  matchPattern,
-  type CanonValue,
-} from '../evaluator.ts';
-import {
-  formatSemType,
-  GRID_SET_ELEM_MAX_CARDINALITY,
-} from '../types.ts';
+import { enumerateFiniteValues, evalPureExpr, EvalAbortError, matchPattern, type CanonValue } from '../evaluator.ts';
+import { formatSemType, GRID_SET_ELEM_MAX_CARDINALITY } from '../types.ts';
 import {
   buildParamEnv,
   emitGroupedOverlapDiagnostics,
@@ -46,8 +37,8 @@ export function checkGridDecision(
   const maxSetElem = GRID_SET_ELEM_MAX_CARDINALITY;
 
   if (decl.skips.length === 0) {
-    const paramNames = entry.params.map((p) => p.name);
-    const paramTypes = entry.params.map((p) => p.type);
+    const paramNames = entry.params.map(p => p.name);
+    const paramTypes = entry.params.map(p => p.type);
     if (checkGridWithMaranget(decl, paramNames, paramTypes, area, program, maxSetElem, diags)) {
       return;
     }
@@ -55,10 +46,7 @@ export function checkGridDecision(
 
   const domains: (readonly CanonValue[])[] = [];
   for (const p of entry.params) {
-    const vals = enumerateFiniteValues(p.type, area, program, {
-      maxSize: MAX_PRODUCT_DOMAIN,
-      maxSetElem,
-    });
+    const vals = enumerateFiniteValues(p.type, area, program, { maxSize: MAX_PRODUCT_DOMAIN, maxSetElem });
     if (vals === null) {
       addDiag(
         diags,
@@ -89,7 +77,7 @@ export function checkGridDecision(
     }
   }
 
-  const paramNames = entry.params.map((p) => p.name);
+  const paramNames = entry.params.map(p => p.name);
   const skipHits = new Array<number>(decl.skips.length).fill(0);
   const rowHits = new Array<number>(decl.rows.length).fill(0);
   const uncoveredTuples: (readonly number[])[] = [];
@@ -169,7 +157,7 @@ export function checkGridDecision(
     diags,
     file: declFile,
     areaName: area.areaName,
-    spanForIndex: (idx) => decl.rows[idx]!.span,
+    spanForIndex: idx => decl.rows[idx]!.span,
     pluralNoun: 'rows',
     formatMessage: (g, omittedSuffix) => {
       const extra = g.extraFirstCount > 0 ? ` (and ${g.extraFirstCount} other earlier row${g.extraFirstCount === 1 ? '' : 's'})` : '';

@@ -65,22 +65,38 @@ export function flattenAndConjuncts(expr: IrExpr): readonly IrExpr[] {
 
 function formatIrFallback(expr: IrExpr): string {
   switch (expr.kind) {
-    case 'paren': return formatIrFallback(expr.inner);
-    case 'labeled': return formatIrFallback(expr.expr);
-    case 'local': return expr.name;
-    case 'self': return 'self';
-    case 'state_field': return `state.${expr.field}`;
-    case 'field': return `${formatIrFallback(expr.target)}.${expr.field}`;
-    case 'bool': return expr.value ? 'true' : 'false';
-    case 'int': return expr.raw;
-    case 'string': return JSON.stringify(expr.value);
-    case 'none': return 'none';
-    case 'ctor_ref': return expr.memberOrVariant;
-    case 'unary': return `${expr.op === 'not' ? 'not ' : '-'}${formatIrFallback(expr.operand)}`;
-    case 'binary': return `${formatIrFallback(expr.left)} ${expr.op} ${formatIrFallback(expr.right)}`;
-    case 'call': return `${expr.target.name}(${expr.args.map(formatIrFallback).join(', ')})`;
-    case 'builtin': return `${expr.name}(${expr.args.map(formatIrFallback).join(', ')})`;
-    default: return expr.kind;
+    case 'paren':
+      return formatIrFallback(expr.inner);
+    case 'labeled':
+      return formatIrFallback(expr.expr);
+    case 'local':
+      return expr.name;
+    case 'self':
+      return 'self';
+    case 'state_field':
+      return `state.${expr.field}`;
+    case 'field':
+      return `${formatIrFallback(expr.target)}.${expr.field}`;
+    case 'bool':
+      return expr.value ? 'true' : 'false';
+    case 'int':
+      return expr.raw;
+    case 'string':
+      return JSON.stringify(expr.value);
+    case 'none':
+      return 'none';
+    case 'ctor_ref':
+      return expr.memberOrVariant;
+    case 'unary':
+      return `${expr.op === 'not' ? 'not ' : '-'}${formatIrFallback(expr.operand)}`;
+    case 'binary':
+      return `${formatIrFallback(expr.left)} ${expr.op} ${formatIrFallback(expr.right)}`;
+    case 'call':
+      return `${expr.target.name}(${expr.args.map(formatIrFallback).join(', ')})`;
+    case 'builtin':
+      return `${expr.name}(${expr.args.map(formatIrFallback).join(', ')})`;
+    default:
+      return expr.kind;
   }
 }
 
@@ -136,10 +152,14 @@ export function classifyConjunctOutcome(attempts: number, evals: number, hits: n
 
 function outcomeToStatus(code: ConjunctOutcomeCode): ConjunctStatus {
   switch (code) {
-    case 'conj_no_bindings': return 'no_bindings';
-    case 'conj_short_circuited': return 'short_circuited';
-    case 'conj_eval_false': return 'always_false';
-    case 'conj_satisfied': return 'satisfied';
+    case 'conj_no_bindings':
+      return 'no_bindings';
+    case 'conj_short_circuited':
+      return 'short_circuited';
+    case 'conj_eval_false':
+      return 'always_false';
+    case 'conj_satisfied':
+      return 'satisfied';
   }
 }
 
@@ -171,17 +191,17 @@ export function formatVacuousLawW406(
     return { text: c.text, span: c.span, hits: h, evals: ev, status };
   });
 
-  const whereScope = opts.adapterName !== undefined
-    ? ` on adapter "${opts.adapterName}" across ${opts.runs} run(s)`
-    : ` across ${opts.runs} run(s)`;
-  const head = attempts === 0
-    ? `Conditional law "${plan.lawName}" (${plan.mode}) had 0 eligible bindings${whereScope} (vacuous check).`
-    : `Conditional law "${plan.lawName}" (${plan.mode}) had 0 antecedent hits${whereScope} (vacuous check).`;
+  const whereScope =
+    opts.adapterName !== undefined ? ` on adapter "${opts.adapterName}" across ${opts.runs} run(s)` : ` across ${opts.runs} run(s)`;
+  const head =
+    attempts === 0
+      ? `Conditional law "${plan.lawName}" (${plan.mode}) had 0 eligible bindings${whereScope} (vacuous check).`
+      : `Conditional law "${plan.lawName}" (${plan.mode}) had 0 antecedent hits${whereScope} (vacuous check).`;
 
   const lines: string[] = [head];
   if (details.length > 0) {
-    const labels = details.map((d) => truncCell(d.text));
-    const width = Math.max('Antecedent'.length, 'Full antecedent'.length, ...labels.map((l) => l.length)) + 2;
+    const labels = details.map(d => truncCell(d.text));
+    const width = Math.max('Antecedent'.length, 'Full antecedent'.length, ...labels.map(l => l.length)) + 2;
     lines.push('');
     lines.push(`  ${'Antecedent'.padEnd(width)}Hits / Evals`);
     for (let i = 0; i < details.length; i++) {
@@ -229,10 +249,7 @@ export function buildVacuousLawW406DiagFromLaw(params: {
   const { irLaw, areaName, specFile, sourceText, runs, obs, adapterName } = params;
   const plan = analyzeLawAntecedent(irLaw, areaName, sourceText);
   if (plan === null) return null;
-  const formatted = formatVacuousLawW406(plan, obs, {
-    runs,
-    ...(adapterName !== undefined ? { adapterName } : {}),
-  });
+  const formatted = formatVacuousLawW406(plan, obs, { runs, ...(adapterName !== undefined ? { adapterName } : {}) });
   return makeDiagnostic('W406', specFile, irLaw.span, formatted.message, {
     area: areaName,
     severity: 'warning',

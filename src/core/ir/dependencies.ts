@@ -4,14 +4,20 @@ import type { IrArea, IrExpr, IrOutcome, IrRule } from './types.ts';
 import { visitIrExpr, visitIrOutcome } from './visit.ts';
 
 export function irExprHasDependency(
-  expr: IrExpr, irArea: IrArea, program: ProgramEnv,
-  matches: (node: IrExpr, owner: IrArea) => boolean, visited: Set<string> = new Set(),
+  expr: IrExpr,
+  irArea: IrArea,
+  program: ProgramEnv,
+  matches: (node: IrExpr, owner: IrArea) => boolean,
+  visited: Set<string> = new Set(),
   extraRulesByArea?: ReadonlyMap<string, ReadonlyMap<string, IrRule>>,
 ): boolean {
   let found = false;
   const visitNode = (node: IrExpr, owner: IrArea): boolean | void => {
     if (found) return false;
-    if (matches(node, owner)) { found = true; return false; }
+    if (matches(node, owner)) {
+      found = true;
+      return false;
+    }
     if (node.kind !== 'call' || (node.target.kind !== 'rule' && node.target.kind !== 'grid')) return;
     const area = node.target.area !== undefined ? program.areas.get(node.target.area) : undefined;
     const ownerIr = area !== undefined ? getOrLowerArea(area, program) : owner;
@@ -31,10 +37,10 @@ export function irExprHasDependency(
     }
   };
   const checkExpr = (e: IrExpr, owner: IrArea): void => {
-    if (!found) visitIrExpr(e, (node) => visitNode(node, owner));
+    if (!found) visitIrExpr(e, node => visitNode(node, owner));
   };
   const checkOutcome = (o: IrOutcome, owner: IrArea): void => {
-    if (!found) visitIrOutcome(o, (node) => visitNode(node, owner));
+    if (!found) visitIrOutcome(o, node => visitNode(node, owner));
   };
   checkExpr(expr, irArea);
   return found;

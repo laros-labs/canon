@@ -1,10 +1,4 @@
-import {
-  replayCanonicalTrace,
-  type CanonConfig,
-  type Diagnostic,
-  type ProgramEnv,
-  type WitnessFileInput,
-} from '../core/index.ts';
+import { replayCanonicalTrace, type CanonConfig, type Diagnostic, type ProgramEnv, type WitnessFileInput } from '../core/index.ts';
 import type { AreaRunnerContext, SuiteRunSummary } from '../targets/ts/runner-types.ts';
 import { formatCliUsageError } from './args.ts';
 import { emitWorkspaceBindsBarrel } from './binds-barrel.ts';
@@ -16,10 +10,7 @@ export interface CanonTestTsHooks {
     left: AreaRunnerContext['boundAdapters'][number],
     right: AreaRunnerContext['boundAdapters'][number],
   ) => Promise<SuiteRunSummary>;
-  readonly runConcurrency?: (
-    ctx: AreaRunnerContext,
-    bound: AreaRunnerContext['boundAdapters'][number],
-  ) => Promise<SuiteRunSummary>;
+  readonly runConcurrency?: (ctx: AreaRunnerContext, bound: AreaRunnerContext['boundAdapters'][number]) => Promise<SuiteRunSummary>;
 }
 
 /** Parses repeatable/comma-separated `--target <id>` values, logging usage errors cleanly. */
@@ -28,8 +19,8 @@ export function parseTargetListFlag(rawVal: unknown, subcmd: string): readonly s
   const rawList = Array.isArray(rawVal) ? rawVal : [];
   for (const val of rawList) {
     if (typeof val !== 'string') continue;
-    const parts = val.split(',').map((s) => s.trim());
-    if (parts.some((p) => p.length === 0)) {
+    const parts = val.split(',').map(s => s.trim());
+    if (parts.some(p => p.length === 0)) {
       console.error(formatCliUsageError(subcmd, '"--target" requires a non-empty target id'));
       return null;
     }
@@ -126,21 +117,11 @@ export async function executeTsAreasTestRun(params: {
 
   for (const area of program.areaOrder) {
     if (!activeAreaNames.has(area.areaName)) continue;
-    const { oraclePath, oracle } = await writeAndLoadAreaOracle(
-      area,
+    const { oraclePath, oracle } = await writeAndLoadAreaOracle(area, program, outGenDir, workspaceRoot, tsConfigPath);
+    const loadedAdapters = await loadAreaBoundAdapters(area, workspaceRoot, tsConfigPath, selectedAdapters, boundModuleCache, {
+      config,
       program,
-      outGenDir,
-      workspaceRoot,
-      tsConfigPath,
-    );
-    const loadedAdapters = await loadAreaBoundAdapters(
-      area,
-      workspaceRoot,
-      tsConfigPath,
-      selectedAdapters,
-      boundModuleCache,
-      { config, program },
-    );
+    });
     allDiags.push(...loadedAdapters.diagnostics);
 
     const areaCtx: AreaRunnerContext = {
@@ -165,13 +146,7 @@ export async function executeTsAreasTestRun(params: {
       const repOracle = await replayCanonicalTrace({ trace: w.trace, filePath: w.path, area, oracle });
       allDiags.push(...repOracle.diagnostics);
       for (const b of loadedAdapters.adapters) {
-        const repAdapter = await replayCanonicalTrace({
-          trace: w.trace,
-          filePath: w.path,
-          area,
-          oracle,
-          adapter: b.adapter,
-        });
+        const repAdapter = await replayCanonicalTrace({ trace: w.trace, filePath: w.path, area, oracle, adapter: b.adapter });
         allDiags.push(...repAdapter.diagnostics);
       }
     }

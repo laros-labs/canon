@@ -9,11 +9,7 @@ import { fileForSpan, type AreaEnv } from '../../core/env.ts';
 import { UnresolvedHoleError, type StateReaderHooks } from '../../core/eval/values.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
 import { exampleUsesExternalBindsFnForTarget } from '../../core/runtime/example-external.ts';
-import {
-  exampleUsesExternalBindsFn,
-  irExprUsesExternalBindsFn,
-  verifySingleExample,
-} from '../../core/runtime/examples.ts';
+import { exampleUsesExternalBindsFn, irExprUsesExternalBindsFn, verifySingleExample } from '../../core/runtime/examples.ts';
 import { unwrapType, type SemType } from '../../core/types.ts';
 import {
   canonValueToWire,
@@ -74,9 +70,14 @@ async function runSchemaRuntimeChecks(
     if (typeEntry === undefined) continue;
     const codecOpts = resolveEffectiveCodecOptions(config, area.header, clause);
     const arbFactory = oracle.arbitraries[targetName];
-    const samples = arbFactory !== undefined
-      ? safeSample(arbFactory(baseState) as fc.Arbitrary<unknown>, Math.min(numRuns, 20), resolveEffectiveSeed(ctx.cliSeed, undefined, ctx.config.verification.fc_seed))
-      : [];
+    const samples =
+      arbFactory !== undefined
+        ? safeSample(
+            arbFactory(baseState) as fc.Arbitrary<unknown>,
+            Math.min(numRuns, 20),
+            resolveEffectiveSeed(ctx.cliSeed, undefined, ctx.config.verification.fc_seed),
+          )
+        : [];
 
     try {
       if (samples.length === 0) {
@@ -84,7 +85,13 @@ async function runSchemaRuntimeChecks(
         const chk = await validateAgainstBoundSchema(loaded.value, {});
         if (!chk.ok && chk.invalidInterface === true) {
           diagnostics.push(
-            makeDiagnostic('E502', area.file, clause.span, `Bound schema "${clause.endpoint.exportName.name}" for "${targetName}": ${chk.message}`, { area: area.areaName }),
+            makeDiagnostic(
+              'E502',
+              area.file,
+              clause.span,
+              `Bound schema "${clause.endpoint.exportName.name}" for "${targetName}": ${chk.message}`,
+              { area: area.areaName },
+            ),
           );
         }
         continue;
@@ -95,7 +102,13 @@ async function runSchemaRuntimeChecks(
         const chk = await validateAgainstBoundSchema(loaded.value, wireVal);
         if (!chk.ok) {
           diagnostics.push(
-            makeDiagnostic('E502', area.file, clause.span, `Bound schema "${clause.endpoint.exportName.name}" rejected valid Canon "${targetName}" value: ${chk.message}`, { area: area.areaName }),
+            makeDiagnostic(
+              'E502',
+              area.file,
+              clause.span,
+              `Bound schema "${clause.endpoint.exportName.name}" rejected valid Canon "${targetName}" value: ${chk.message}`,
+              { area: area.areaName },
+            ),
           );
           break;
         }
@@ -103,7 +116,13 @@ async function runSchemaRuntimeChecks(
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       diagnostics.push(
-        makeDiagnostic('E506', area.file, clause.span, `Bound schema "${clause.endpoint.exportName.name}" for "${targetName}" threw during validation: ${msg}`, { area: area.areaName }),
+        makeDiagnostic(
+          'E506',
+          area.file,
+          clause.span,
+          `Bound schema "${clause.endpoint.exportName.name}" for "${targetName}" threw during validation: ${msg}`,
+          { area: area.areaName },
+        ),
       );
     }
   }
@@ -114,10 +133,7 @@ export async function loadBoundExternalFns(
     readonly boundModuleCache?: Map<string, Record<string, unknown>>;
   },
   diagnostics: Diagnostic[],
-): Promise<{
-  readonly callExternalFn: StateReaderHooks['callExternalFn'] | undefined;
-  readonly failedFns: ReadonlySet<string>;
-}> {
+): Promise<{ readonly callExternalFn: StateReaderHooks['callExternalFn'] | undefined; readonly failedFns: ReadonlySet<string> }> {
   const { area, program, config, workspaceRoot } = ctx;
   const moduleCache = ctx.boundModuleCache ?? new Map<string, Record<string, unknown>>();
   const loadedMap = new Map<string, LoadedFnEntry>();
@@ -148,16 +164,14 @@ export async function loadBoundExternalFns(
       let resolvedFn: ((...args: unknown[]) => unknown) | undefined;
       if (typeof loaded.value === 'function') {
         resolvedFn = loaded.value as (...args: unknown[]) => unknown;
-      } else if (
-        callable.params.length === 1 &&
-        unwrapType(callable.returnType).kind === 'bool' &&
-        isSchemaValidatorLike(loaded.value)
-      ) {
+      } else if (callable.params.length === 1 && unwrapType(callable.returnType).kind === 'bool' && isSchemaValidatorLike(loaded.value)) {
         const schemaObj = loaded.value;
         resolvedFn = (wireArg: unknown): boolean => {
           const res = validateAgainstBoundSchemaSync(schemaObj, wireArg);
           if (res === null) {
-            throw new Error(`Bound schema "${clause.endpoint.exportName.name}" for "${fnName}" must be synchronous (Zod .safeParse or sync ~standard).`);
+            throw new Error(
+              `Bound schema "${clause.endpoint.exportName.name}" for "${fnName}" must be synchronous (Zod .safeParse or sync ~standard).`,
+            );
           }
           return res.ok;
         };
@@ -166,7 +180,13 @@ export async function loadBoundExternalFns(
         failedFns.add(fnKey);
         if (ownerArea.areaName === area.areaName) {
           diagnostics.push(
-            makeDiagnostic('E502', ownerArea.file, clause.span, `Bound fn "${clause.endpoint.exportName.name}" for "${fnName}" is not a function.`, { area: ownerArea.areaName }),
+            makeDiagnostic(
+              'E502',
+              ownerArea.file,
+              clause.span,
+              `Bound fn "${clause.endpoint.exportName.name}" for "${fnName}" is not a function.`,
+              { area: ownerArea.areaName },
+            ),
           );
         }
         continue;
@@ -175,7 +195,7 @@ export async function loadBoundExternalFns(
         fn: resolvedFn,
         ownerArea,
         codecOpts: resolveEffectiveCodecOptions(config, ownerArea.header, clause),
-        paramTypes: callable.params.map((p) => p.type),
+        paramTypes: callable.params.map(p => p.type),
         returnType: callable.returnType,
       });
     }
@@ -205,7 +225,9 @@ export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunS
   const diagnostics: Diagnostic[] = [];
   const crashes: string[] = [];
   let testsRun = 0;
-  const addTestRun = (): void => { testsRun++; };
+  const addTestRun = (): void => {
+    testsRun++;
+  };
 
   const baseStates = synthesizeReachableStates(oracle, Math.max(4, numRuns), config.verification.fc_max_steps, true, seed);
   const baseState = baseStates[0] ?? oracle.createInitialState();
@@ -230,16 +252,15 @@ export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunS
     if (callExternalFn === undefined) continue;
     addTestRun();
     try {
-      const tr = verifySingleExample(ex, irArea, area, program, diagnostics, undefined, {
-        callExternalFn,
-        draft: ctx.draft === true,
-      });
+      const tr = verifySingleExample(ex, irArea, area, program, diagnostics, undefined, { callExternalFn, draft: ctx.draft === true });
       if (!tr.skippedW411) resolvedW411Examples.push(ex.name);
     } catch (err) {
       if (err instanceof UnresolvedHoleError) continue;
       const msg = err instanceof Error ? err.message : String(err);
       diagnostics.push(
-        makeDiagnostic('E401', fileForSpan(area, ex.span), ex.span, `Example "${ex.name}" threw during execution: ${msg}`, { area: area.areaName }),
+        makeDiagnostic('E401', fileForSpan(area, ex.span), ex.span, `Example "${ex.name}" threw during execution: ${msg}`, {
+          area: area.areaName,
+        }),
       );
     }
   }
@@ -247,19 +268,23 @@ export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunS
   // [pure] laws (oracle-compiled + external binds_fn laws)
   const pureStats = { runs: 0 };
   const pureFail = oracle.checkPureLaws({ numRuns, seed, hits, cov, stats: pureStats });
-  const oraclePureOrder = irArea.laws.filter((l) => l.mode === 'pure' && !usesExternal(l)).map((l) => l.name);
+  const oraclePureOrder = irArea.laws.filter(l => l.mode === 'pure' && !usesExternal(l)).map(l => l.name);
   const pureFailIdx = pureFail !== null ? oraclePureOrder.indexOf(pureFail.law) : -1;
-  const skippedOraclePure = new Set(
-    pureFail === null ? [] : pureFailIdx >= 0 ? oraclePureOrder.slice(pureFailIdx) : oraclePureOrder,
-  );
+  const skippedOraclePure = new Set(pureFail === null ? [] : pureFailIdx >= 0 ? oraclePureOrder.slice(pureFailIdx) : oraclePureOrder);
   testsRun += pureStats.runs;
   if (pureFail !== null) {
-    const failSpan = irArea.laws.find((l) => l.name === pureFail.law)?.span ?? area.header.span;
+    const failSpan = irArea.laws.find(l => l.name === pureFail.law)?.span ?? area.header.span;
     diagnostics.push(
-      makeDiagnostic('E506', fileForSpan(area, failSpan), failSpan, `Pure law "${pureFail.law}" failed: ${pureFail.label ?? 'falsified'} (${oracle.serializeCanonJson(pureFail.witness)})`, { area: area.areaName }),
+      makeDiagnostic(
+        'E506',
+        fileForSpan(area, failSpan),
+        failSpan,
+        `Pure law "${pureFail.law}" failed: ${pureFail.label ?? 'falsified'} (${oracle.serializeCanonJson(pureFail.witness)})`,
+        { area: area.areaName },
+      ),
     );
   }
-  for (const law of irArea.laws.filter((l) => l.mode === 'pure' && usesExternal(l))) {
+  for (const law of irArea.laws.filter(l => l.mode === 'pure' && usesExternal(l))) {
     if ((failedFns.size > 0 && usesExternal(law, failedFns)) || callExternalFn === undefined) {
       skippedFailedBindLaws.add(law.name);
       continue;
@@ -274,22 +299,28 @@ export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunS
 
   // [any] laws (untargeted oracle check)
   let skippedOracleAny = new Set<string>();
-  const untargetedAny = irArea.laws.filter((l) => l.mode === 'any' && l.adapters.length === 0);
+  const untargetedAny = irArea.laws.filter(l => l.mode === 'any' && l.adapters.length === 0);
   if (untargetedAny.length > 0 && baseStates.length > 0) {
     for (const l of untargetedAny) runnableAnyLaws.add(l.name);
     const anyStats = { runs: 0 };
     const anyFail = oracle.checkAnyLaws(baseStates, { numRuns, seed, hits, cov, stats: anyStats });
-    const oracleAnyOrder = untargetedAny.filter((l) => !usesExternal(l)).map((l) => l.name);
+    const oracleAnyOrder = untargetedAny.filter(l => !usesExternal(l)).map(l => l.name);
     const anyFailIdx = anyFail !== null ? oracleAnyOrder.indexOf(anyFail.law) : -1;
     skippedOracleAny = new Set(anyFail === null ? [] : anyFailIdx >= 0 ? oracleAnyOrder.slice(anyFailIdx) : oracleAnyOrder);
     testsRun += anyStats.runs;
     if (anyFail !== null) {
-      const failSpan = irArea.laws.find((l) => l.name === anyFail.law)?.span ?? area.header.span;
+      const failSpan = irArea.laws.find(l => l.name === anyFail.law)?.span ?? area.header.span;
       diagnostics.push(
-        makeDiagnostic('E506', fileForSpan(area, failSpan), failSpan, `Any-state law "${anyFail.law}" failed: ${anyFail.label ?? 'falsified'} (${oracle.serializeCanonJson(anyFail.witness)})`, { area: area.areaName }),
+        makeDiagnostic(
+          'E506',
+          fileForSpan(area, failSpan),
+          failSpan,
+          `Any-state law "${anyFail.law}" failed: ${anyFail.label ?? 'falsified'} (${oracle.serializeCanonJson(anyFail.witness)})`,
+          { area: area.areaName },
+        ),
       );
     }
-    for (const law of untargetedAny.filter((l) => usesExternal(l))) {
+    for (const law of untargetedAny.filter(l => usesExternal(l))) {
       if ((failedFns.size > 0 && usesExternal(law, failedFns)) || callExternalFn === undefined) {
         skippedFailedBindLaws.add(law.name);
         continue;
@@ -306,15 +337,24 @@ export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunS
   // [any] laws per bound adapter with isolated per-adapter hits/cov
   const condMeta = oracle.CONDITIONAL_LAWS ?? [];
   const isCondLaw = (law: (typeof irArea.laws)[number], meta: typeof condMeta): boolean =>
-    law.where !== undefined || unwrapTopImplies(law.body) !== null || meta.some((c) => c.name === law.name);
+    law.where !== undefined || unwrapTopImplies(law.body) !== null || meta.some(c => c.name === law.name);
   for (const bound of ctx.boundAdapters) {
     const adHits: Record<string, number> = {};
     const adCov: Record<string, LawCoverageObservation> = {};
     const adRes = await runAdapterAnyLaws({
-      ctx, bound, states: baseStates, hits: adHits, cov: adCov, callExternalFn, failedFns, diagnostics, crashes, addTestRun,
+      ctx,
+      bound,
+      states: baseStates,
+      hits: adHits,
+      cov: adCov,
+      callExternalFn,
+      failedFns,
+      diagnostics,
+      crashes,
+      addTestRun,
     });
-    const adOracleOrder = adRes.runnableNonStep.filter((ln) => {
-      const law = irArea.laws.find((l) => l.name === ln);
+    const adOracleOrder = adRes.runnableNonStep.filter(ln => {
+      const law = irArea.laws.find(l => l.name === ln);
       return law !== undefined && !usesExternal(law);
     });
     const adFailIdx = adRes.nonStepFailLaw !== null ? adOracleOrder.indexOf(adRes.nonStepFailLaw) : -1;
@@ -329,12 +369,17 @@ export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunS
     );
     const emitAdapterW406 = (lawNames: readonly string[], skipSet: ReadonlySet<string>): void => {
       for (const ln of lawNames) {
-        const law = irArea.laws.find((l) => l.name === ln);
+        const law = irArea.laws.find(l => l.name === ln);
         if (law === undefined || !isCondLaw(law, condMeta)) continue;
         if (skipSet.has(ln) || adRes.failedLaws.has(ln)) continue;
         if ((adHits[ln] ?? 0) === 0) {
           const wDiag = buildConditionalLawW406Diagnostic({
-            area, program, workspaceRoot: ctx.workspaceRoot, lawName: ln, runs: adRes.numRuns, adapterName: bound.adapter.name,
+            area,
+            program,
+            workspaceRoot: ctx.workspaceRoot,
+            lawName: ln,
+            runs: adRes.numRuns,
+            adapterName: bound.adapter.name,
             ...(adCov[ln] !== undefined ? { obs: adCov[ln] } : {}),
           });
           if (wDiag !== null) diagnostics.push(wDiag);
@@ -369,10 +414,5 @@ export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunS
     }
   }
 
-  return {
-    diagnostics,
-    testsRun,
-    crashes,
-    ...(resolvedW411Examples.length > 0 ? { resolvedW411Examples } : {}),
-  };
+  return { diagnostics, testsRun, crashes, ...(resolvedW411Examples.length > 0 ? { resolvedW411Examples } : {}) };
 }

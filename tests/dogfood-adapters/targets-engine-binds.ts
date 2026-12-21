@@ -37,16 +37,12 @@ law check_all_cases [pure]
 }
 `,
         },
-        (dir) => {
+        dir => {
           const res = runCanonCli(['test', '--json'], { cwd: dir });
           if (res.status !== 1) return false;
           const diags = parseDiags(res.stdout);
-          const e506 = diags.find((d) => d.code === 'E506');
-          return (
-            e506 !== undefined &&
-            e506.message.includes('(c = bad_case)') &&
-            e506.span?.start?.line === 8
-          );
+          const e506 = diags.find(d => d.code === 'E506');
+          return e506 !== undefined && e506.message.includes('(c = bad_case)') && e506.span?.start?.line === 8;
         },
         true,
       );
@@ -99,14 +95,20 @@ example "example that throws"
 }
 `,
         },
-        (dir) => {
+        dir => {
           const res = runCanonCli(['test', '--json'], { cwd: dir });
           if (res.status !== 1 || res.stderr.includes('canon test crash')) return false;
           const diags = parseDiags(res.stdout);
           return (
-            diags.some((d) => d.code === 'E506' && d.message.includes('law_that_throws') && d.message.includes('(c = boom)') && d.message.includes('boom inside bound fn')) &&
-            diags.some((d) => d.code === 'E506' && d.message.includes('law_that_also_runs') && d.message.includes('(k = bad)')) &&
-            diags.some((d) => d.code === 'E401' && d.message.includes('example that throws') && d.message.includes('boom inside example'))
+            diags.some(
+              d =>
+                d.code === 'E506' &&
+                d.message.includes('law_that_throws') &&
+                d.message.includes('(c = boom)') &&
+                d.message.includes('boom inside bound fn'),
+            ) &&
+            diags.some(d => d.code === 'E506' && d.message.includes('law_that_also_runs') && d.message.includes('(k = bad)')) &&
+            diags.some(d => d.code === 'E401' && d.message.includes('example that throws') && d.message.includes('boom inside example'))
           );
         },
         true,
@@ -142,7 +144,7 @@ law meta_dirname_ok [pure]
 }
 `,
         },
-        (dir) => {
+        dir => {
           const res = spawnSync('node', [distBin, 'test', '--json'], {
             cwd: dir,
             encoding: 'utf8',
@@ -150,13 +152,13 @@ law meta_dirname_ok [pure]
           });
           if (res.status !== 1) return false;
           const diags = parseDiags(res.stdout);
-          const e501 = diags.find((d) => d.code === 'E501');
+          const e501 = diags.find(d => d.code === 'E501');
           void realpathSync;
           return (
             e501 !== undefined &&
             e501.message.includes('src/broken.ts') &&
             !e501.message.includes('m_1.mjs') &&
-            !diags.some((d) => d.code === 'E506' && d.message.includes('meta_dirname_ok'))
+            !diags.some(d => d.code === 'E506' && d.message.includes('meta_dirname_ok'))
           );
         },
         true,
@@ -182,16 +184,13 @@ law capped_joint_sampling [pure]
 }
 `,
         },
-        (dir) => {
+        dir => {
           const t0 = performance.now();
           const res = runCanonCli(['test', '--json'], { cwd: dir });
           const elapsed = performance.now() - t0;
           if (res.status !== 0 || elapsed >= 5000) return false;
           const diags = parseDiags(res.stdout);
-          return (
-            diags.some((d) => d.code === 'W415') &&
-            diags.filter((d) => d.severity === 'error').length === 0
-          );
+          return diags.some(d => d.code === 'W415') && diags.filter(d => d.severity === 'error').length === 0;
         },
         true,
       );

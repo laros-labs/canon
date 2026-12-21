@@ -1,12 +1,7 @@
-export const VERSION = '0.8.9';
+export const VERSION = '0.8.10';
 
 export { codecForTypeEntry } from './app-codec.ts';
-export {
-  attachCloneMembers,
-  attachContractRatchetKey,
-  getCloneMembers,
-  getContractRatchetKey,
-} from './hygiene-ratchet.ts';
+export { attachCloneMembers, attachContractRatchetKey, getCloneMembers, getContractRatchetKey } from './hygiene-ratchet.ts';
 
 export * from './adapter.ts';
 export * from './adapter-step.ts';
@@ -39,17 +34,13 @@ export * from './paths.ts';
 export * from './resolver.ts';
 export * from './runtime.ts';
 export * from './span-files.ts';
+export * from './string-formats.ts';
 export * from './target.ts';
 export * from './task/index.ts';
 export * from './tokens.ts';
 export * from './types.ts';
 
-import {
-  EmitterRegistry,
-  emitWithRegistry,
-  type EmitProgramOptions,
-  type TargetEmitOutput,
-} from './emitter.ts';
+import { EmitterRegistry, emitWithRegistry, type EmitProgramOptions, type TargetEmitOutput } from './emitter.ts';
 import type { ProgramEnv } from './env.ts';
 
 export function createDefaultEmitterRegistry(): EmitterRegistry {
@@ -58,17 +49,10 @@ export function createDefaultEmitterRegistry(): EmitterRegistry {
 
 export const defaultEmitterRegistry: EmitterRegistry = createDefaultEmitterRegistry();
 
-export function emitProgram(
-  program: ProgramEnv,
-  options?: EmitProgramOptions,
-): readonly TargetEmitOutput[] {
+export function emitProgram(program: ProgramEnv, options?: EmitProgramOptions): readonly TargetEmitOutput[] {
   const registry = options?.registry ?? defaultEmitterRegistry;
   const targets = options?.targets ?? ['ts'];
-  if (
-    options?.registry === undefined &&
-    registry.list().length === 0 &&
-    targets.some((t) => typeof t === 'string')
-  ) {
+  if (options?.registry === undefined && registry.list().length === 0 && targets.some(t => typeof t === 'string')) {
     throw new Error(
       'emitProgram() requires an explicit EmitterRegistry (or inline CanonEmitter targets) because @laros/canon core is target-agnostic. Register tsOracleEmitter from "@laros/canon/targets/ts" or pythonOracleEmitter from "@laros/canon/targets/python" on an EmitterRegistry and pass { registry }.',
     );

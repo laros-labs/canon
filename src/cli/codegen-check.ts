@@ -139,9 +139,9 @@ export async function checkWorkspaceCodegenFreshness(params: {
   if (targetIds.includes('ts-app')) registry.register((await import('../targets/ts/app-emitter.ts')).tsAppEmitter);
   if (targetIds.includes('python-app')) registry.register((await import('../targets/python/app-emitter.ts')).pythonAppEmitter);
 
-  const missingEmitters = targetIds.filter((id) => !registry.has(id));
-  const checkableTargets = targetIds.filter((id) => registry.has(id));
-  const diags: Diagnostic[] = missingEmitters.map((id) =>
+  const missingEmitters = targetIds.filter(id => !registry.has(id));
+  const checkableTargets = targetIds.filter(id => registry.has(id));
+  const diags: Diagnostic[] = missingEmitters.map(id =>
     makeDiagnostic(
       'W524',
       GENERATED_LOCK_REL_PATH,
@@ -157,7 +157,9 @@ export async function checkWorkspaceCodegenFreshness(params: {
   if (checkableTargets.length === 0) return diags;
 
   const defaultOutDir = hasConfigFile
-    ? workspaceRoot === cwd ? config.project.gen_dir : resolve(workspaceRoot, config.project.gen_dir)
+    ? workspaceRoot === cwd
+      ? config.project.gen_dir
+      : resolve(workspaceRoot, config.project.gen_dir)
     : '.';
   const rawTsApp = config.codegen.ts_app;
   const needsFallbackDir = rawTsApp !== undefined && rawTsApp.out_dir === undefined && Object.keys(rawTsApp.areas).length > 0;
@@ -198,10 +200,13 @@ export async function checkWorkspaceCodegenFreshness(params: {
     usedExplicitFiles,
   );
   if (diffs.length === 0) return diags;
-  void tsAppCodegenCheckExit(diffs.some((d) => d.startsWith('missing:')), diffs.some((d) => d.startsWith('stale:')));
+  void tsAppCodegenCheckExit(
+    diffs.some(d => d.startsWith('missing:')),
+    diffs.some(d => d.startsWith('stale:')),
+  );
   return [
     ...diags,
-    ...diffs.map((entry) => {
+    ...diffs.map(entry => {
       const colon = entry.indexOf(': ');
       const status = colon > 0 ? entry.slice(0, colon) : 'stale';
       const absPath = colon > 0 ? entry.slice(colon + 2) : entry;

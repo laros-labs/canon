@@ -82,7 +82,7 @@ example "terminal acyclic, cyclic, and join_over empty/non-empty"
     expect(format(reparsed.ast!)).toBe(formattedOnce);
 
     const chk = checkProgram([{ file: 'chains.canon', ast: parsed.ast! }]);
-    expect(chk.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(chk.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
   });
 
   test('terminal cycle detection evaluates to none in core, TypeScript oracle, and Python oracle', () => {
@@ -151,14 +151,10 @@ law terminal_and_join_pure [pure]
       const parsed = parse(specSrc, 'specs/hop_graph.canon');
       expect(parsed.diagnostics).toEqual([]);
       const chk = checkProgram([{ file: 'specs/hop_graph.canon', ast: parsed.ast! }]);
-      expect(chk.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+      expect(chk.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
 
       // TypeScript oracle via CLI
-      const tsRun = spawnSync(process.execPath, [BIN, 'test', '--runs', '5', '--json'], {
-        cwd: dir,
-        encoding: 'utf8',
-        timeout: 30000,
-      });
+      const tsRun = spawnSync(process.execPath, [BIN, 'test', '--runs', '5', '--json'], { cwd: dir, encoding: 'utf8', timeout: 30000 });
       expect(tsRun.status).toBe(0);
 
       // Python oracle via CLI when pytest/hypothesis venv is present
@@ -168,11 +164,7 @@ law terminal_and_join_pure [pure]
           `[project]\nspecs_dir = "specs"\ntarget = "python"\n[targets.python]\npython = "${VENV_PY}"\n`,
           'utf8',
         );
-        const pyRun = spawnSync(process.execPath, [BIN, 'test', '--runs', '5', '--json'], {
-          cwd: dir,
-          encoding: 'utf8',
-          timeout: 30000,
-        });
+        const pyRun = spawnSync(process.execPath, [BIN, 'test', '--runs', '5', '--json'], { cwd: dir, encoding: 'utf8', timeout: 30000 });
         expect(pyRun.status).toBe(0);
       }
     } finally {
@@ -210,7 +202,7 @@ example "widened terminal runs cleanly"
     const parsedValidLub = parse(lubValidSpec, 'specs/terminal_lub.canon');
     expect(parsedValidLub.diagnostics).toEqual([]);
     const chkValidLub = checkProgram([{ file: 'specs/terminal_lub.canon', ast: parsedValidLub.ast! }]);
-    expect(chkValidLub.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(chkValidLub.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
 
     // Unsound narrow use: parameter typed Pos is treated as Int because step returns some(0), so passing x to take_pos(Pos) inside step fails E205!
     const unsoundStepSpec = `canon 0.8
@@ -223,7 +215,7 @@ rule bad_walk(start: Pos) -> Option<Int>
 `;
     const badLubAst = parse(unsoundStepSpec, 'bad_lub.canon').ast!;
     const badLubChk = checkProgram([{ file: 'bad_lub.canon', ast: badLubAst }]);
-    expect(badLubChk.diagnostics.some((d) => d.severity === 'error' && d.code === 'E205')).toBe(true);
+    expect(badLubChk.diagnostics.some(d => d.severity === 'error' && d.code === 'E205')).toBe(true);
 
     // Shadowing terminal and join_over as rule/param names fails E203
     const shadowSpec = `canon 0.8
@@ -231,7 +223,7 @@ area shadow_builtins
 rule terminal(join_over: Int) -> Int because "Shadows built-ins." = join_over
 `;
     const shadowChk = checkProgram([{ file: 'shadow.canon', ast: parse(shadowSpec, 'shadow.canon').ast! }]);
-    expect(shadowChk.diagnostics.some((d) => d.code === 'E203')).toBe(true);
+    expect(shadowChk.diagnostics.some(d => d.code === 'E203')).toBe(true);
 
     // 2. next(...) inside terminal and join_over in step laws & action returns in Core
     const nextBuiltinsSpec = `canon 0.8
@@ -274,7 +266,7 @@ example "action returns and step laws with next() inside terminal/join_over pass
 `;
     const nextAst = parse(nextBuiltinsSpec, 'next_chains.canon').ast!;
     const nextChk = checkProgram([{ file: 'next_chains.canon', ast: nextAst }]);
-    expect(nextChk.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(nextChk.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
 
     // 3. Polyglot binds fn on Canon rule, conflicting cross-target signatures (E205), unknown target alias (E508)
     const polyCanonRuleSpec = `canon 0.8
@@ -284,7 +276,7 @@ area poly_rule
 rule double_val(x: Int) -> Int because "Canonical rule also implemented in TS and Python." = x * 2
 `;
     const polyChk = checkProgram([{ file: 'poly_rule.canon', ast: parse(polyCanonRuleSpec, 'poly_rule.canon').ast! }]);
-    expect(polyChk.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(polyChk.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
 
     const conflictSigSpec = `canon 0.8
 area bad_sig
@@ -292,14 +284,14 @@ area bad_sig
   binds fn f(x: String) -> Int for python = "../py/ops.py"::f
 `;
     const conflictChk = checkProgram([{ file: 'bad_sig.canon', ast: parse(conflictSigSpec, 'bad_sig.canon').ast! }]);
-    expect(conflictChk.diagnostics.some((d) => d.code === 'E205')).toBe(true);
+    expect(conflictChk.diagnostics.some(d => d.code === 'E205')).toBe(true);
 
     const typoTargetSpec = `canon 0.8
 area bad_target
   binds fn f(x: Int) -> Int for typescirpt = "../src/ops.ts"::f
 `;
     const typoChk = checkProgram([{ file: 'bad_target.canon', ast: parse(typoTargetSpec, 'bad_target.canon').ast! }]);
-    expect(typoChk.diagnostics.some((d) => d.code === 'E508')).toBe(true);
+    expect(typoChk.diagnostics.some(d => d.code === 'E508')).toBe(true);
 
     // 4. Multi-target terminal LUB oracle + CLI target errors + nested schema-repro on refined_alias
     const dir = mkdtempSync(join(tmpdir(), 'canon-v087-builtins-reg-'));
@@ -424,7 +416,7 @@ example "labeled widening and disambiguated terminal pass"
     const parsedTerm = parse(specSrc, 'specs/term_lbl_hint.canon');
     expect(parsedTerm.diagnostics).toEqual([]);
     const chk = checkProgram([{ file: 'specs/term_lbl_hint.canon', ast: parsedTerm.ast! }]);
-    expect(chk.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(chk.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
 
     const dir = mkdtempSync(join(tmpdir(), 'canon-v087-final-b-'));
     try {
@@ -448,11 +440,11 @@ example "labeled widening and disambiguated terminal pass"
       });
       if (upperTs.status !== 0) throw new Error(`upperTs failed (${upperTs.status}): stdout=${upperTs.stdout}\nstderr=${upperTs.stderr}`);
       expect(upperTs.status).toBe(0);
-      const upperApp = spawnSync(process.execPath, [BIN, 'codegen', '--target', 'TS-APP', '--out-dir', 'out', 'specs/term_lbl_hint.canon'], {
-        cwd: dir,
-        encoding: 'utf8',
-        timeout: 30000,
-      });
+      const upperApp = spawnSync(
+        process.execPath,
+        [BIN, 'codegen', '--target', 'TS-APP', '--out-dir', 'out', 'specs/term_lbl_hint.canon'],
+        { cwd: dir, encoding: 'utf8', timeout: 30000 },
+      );
       expect(upperApp.status).toBe(0);
 
       // Subprocess worker test passes cleanly and ignores non-spec TS file when running canon test

@@ -3,21 +3,13 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import {
-  CanonConfigError,
-  checkProgram,
-  parse,
-  parseCanonConfig,
-  type CheckedFileInput,
-} from '../src/core/index.ts';
+import { CanonConfigError, checkProgram, parse, parseCanonConfig, type CheckedFileInput } from '../src/core/index.ts';
 import { generatePythonOracleCode, pythonTargetPlugin } from '../src/targets/python/index.ts';
 import { tsTargetPlugin } from '../src/targets/ts/index.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const BIN = join(ROOT, 'src/cli/bin.ts');
-const PY_BIN = existsSync('/tmp/canon-py-venv/bin/python3')
-  ? '/tmp/canon-py-venv/bin/python3'
-  : 'python3';
+const PY_BIN = existsSync('/tmp/canon-py-venv/bin/python3') ? '/tmp/canon-py-venv/bin/python3' : 'python3';
 
 const tempDirs: string[] = [];
 
@@ -39,30 +31,22 @@ function makeWorkspace(files: Record<string, string>): string {
 }
 
 function runCli(cwd: string, args: readonly string[]) {
-  return spawnSync('bun', [BIN, ...args], {
-    cwd,
-    encoding: 'utf8',
-    env: { ...process.env, NO_COLOR: '1', CANON_PYTHON: PY_BIN },
-  });
+  return spawnSync('bun', [BIN, ...args], { cwd, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1', CANON_PYTHON: PY_BIN } });
 }
 
 function runPy(cwd: string, code: string) {
-  return spawnSync(PY_BIN, ['-c', code], {
-    cwd,
-    encoding: 'utf8',
-    env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' },
-  });
+  return spawnSync(PY_BIN, ['-c', code], { cwd, encoding: 'utf8', env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } });
 }
 
 function checkSpecs(entries: readonly { readonly file: string; readonly source: string }[]) {
-  const inputs: CheckedFileInput[] = entries.map((e) => {
+  const inputs: CheckedFileInput[] = entries.map(e => {
     const p = parse(e.source, e.file, { checkFileName: false });
-    expect(p.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(p.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
     expect(p.ast).not.toBeNull();
     return { file: e.file, ast: p.ast! };
   });
   const checked = checkProgram(inputs);
-  expect(checked.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  expect(checked.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
   return checked.program;
 }
 
@@ -350,12 +334,12 @@ def clone_b(p: int, q: int) -> int:
     const chk = runCli(dir, ['check', '--json']);
     expect(chk.status).toBe(1);
     const diags = JSON.parse(chk.stdout) as { code: string; message: string }[];
-    const codes = new Set(diags.map((d) => d.code));
+    const codes = new Set(diags.map(d => d.code));
     expect(codes.has('E504')).toBe(true);
     expect(codes.has('E505')).toBe(true);
     expect(codes.has('E512')).toBe(true);
     expect(codes.has('E513')).toBe(true);
-    expect(diags.filter((d) => d.code === 'E513')).toHaveLength(1);
+    expect(diags.filter(d => d.code === 'E513')).toHaveLength(1);
     expect(codes.has('E501')).toBe(true);
     expect(codes.has('E502')).toBe(true);
     expect(codes.has('W514')).toBe(true);
@@ -375,9 +359,7 @@ def clone_b(p: int, q: int) -> int:
     );
     const diffRes = runCli(dir, ['diff', 'main', '--json']);
     expect(diffRes.status).toBe(0);
-    const report = JSON.parse(diffRes.stdout) as {
-      code_surface?: { newExports: string[]; newTypes: string[]; newTables: string[] };
-    };
+    const report = JSON.parse(diffRes.stdout) as { code_surface?: { newExports: string[]; newTypes: string[]; newTables: string[] } };
     expect(report.code_surface?.newExports).toContain('src/billing/extra.py::compute_fee');
     expect(report.code_surface?.newTypes).toContain('src/billing/extra.py::LedgerRow');
     expect(report.code_surface?.newTables).toContain('src/billing/extra.py::ledger_rows');
@@ -465,7 +447,7 @@ fc_max_steps = 6
     const passRes = runCli(dir, ['test', '--json']);
     expect(passRes.status).toBe(0);
     const passDiags = JSON.parse(passRes.stdout) as { code: string }[];
-    expect(passDiags.filter((d) => d.code === 'W411' || d.code === 'E506' || d.code === 'E502')).toEqual([]);
+    expect(passDiags.filter(d => d.code === 'W411' || d.code === 'E506' || d.code === 'E502')).toEqual([]);
 
     // Plant bug in adapter (adds 1 instead of delta) -> E506
     writeFileSync(
@@ -476,16 +458,11 @@ fc_max_steps = 6
     const failRes = runCli(dir, ['test', '--json']);
     expect(failRes.status).toBe(1);
     const failDiags = JSON.parse(failRes.stdout) as { code: string }[];
-    expect(failDiags.some((d) => d.code === 'E506')).toBe(true);
+    expect(failDiags.some(d => d.code === 'E506')).toBe(true);
   });
 
   test.each([
-    [
-      'rejects incorrect projected state even when the outcome matches',
-      'return 1',
-      2,
-      'projected state mismatch after \'bump\'',
-    ],
+    ['rejects incorrect projected state even when the outcome matches', 'return 1', 2, "projected state mismatch after 'bump'"],
     [
       'reports an unexpected exception from a sequential adapter step',
       'raise RuntimeError("step sentinel")',
@@ -588,7 +565,7 @@ action spend(amt: PosAmt) -> Bool
     const res = runCli(dir, ['test', '--json']);
     expect(res.status).toBe(1);
     const diags = JSON.parse(res.stdout) as { code: string; message: string }[];
-    const e506 = diags.find((d) => d.code === 'E506');
+    const e506 = diags.find(d => d.code === 'E506');
     expect(e506).toBeDefined();
     expect(e506!.message).toContain('witness=');
     expect(e506!.message).not.toContain('Unrefined amt leaked');
@@ -772,7 +749,7 @@ concurrency_trials = 4
     // 1. Missing hydrate()/project() -> E510
     const noHydRes = runCli(dir, ['test', '--adapter', 'no_hyd', '--concurrency', '--runs', '4', '--json']);
     expect(noHydRes.status).toBe(1);
-    expect((JSON.parse(noHydRes.stdout) as { code: string }[]).some((d) => d.code === 'E510')).toBe(true);
+    expect((JSON.parse(noHydRes.stdout) as { code: string }[]).some(d => d.code === 'E510')).toBe(true);
 
     // 2. Async mutexed adapter passes sequential & concurrency
     const safeAsyncRes = runCli(dir, ['test', '--adapter', 'safe_async', '--concurrency', '--runs', '6', '--json']);
@@ -784,7 +761,7 @@ concurrency_trials = 4
     expect(racyAsyncSeq.status).toBe(0);
     const racyAsyncConc = runCli(dir, ['test', '--adapter', 'racy_async', '--concurrency', '--runs', '6', '--json']);
     expect(racyAsyncConc.status).toBe(1);
-    expect((JSON.parse(racyAsyncConc.stdout) as { code: string }[]).some((d) => d.code === 'E506')).toBe(true);
+    expect((JSON.parse(racyAsyncConc.stdout) as { code: string }[]).some(d => d.code === 'E506')).toBe(true);
 
     // 4. Sync Lock-protected adapter passes sequential & concurrency
     const safeSyncRes = runCli(dir, ['test', '--adapter', 'safe_sync', '--concurrency', '--runs', '6', '--json']);
@@ -796,10 +773,13 @@ concurrency_trials = 4
     expect(racySyncSeq.status).toBe(0);
     const racySyncConc = runCli(dir, ['test', '--adapter', 'racy_sync', '--concurrency', '--runs', '6', '--json']);
     expect(racySyncConc.status).toBe(1);
-    expect((JSON.parse(racySyncConc.stdout) as { code: string }[]).some((d) => d.code === 'E506')).toBe(true);
+    expect((JSON.parse(racySyncConc.stdout) as { code: string }[]).some(d => d.code === 'E506')).toBe(true);
 
     // 6. canon task verify respects verify.concurrency on Python targets
-    const safeOnlySpec = bankSpec.split('\n').filter((l) => !l.includes('racy_') && !l.includes('no_hyd')).join('\n');
+    const safeOnlySpec = bankSpec
+      .split('\n')
+      .filter(l => !l.includes('racy_') && !l.includes('no_hyd'))
+      .join('\n');
     const taskDir = makeWorkspace({
       'canon.toml': `[project]
 specs_dir = "specs"
@@ -846,7 +826,7 @@ task refactor "Verify Python concurrency in task verify" {
     );
     const taskVerifyRes = runCli(taskDir, ['task', 'verify', '--json']);
     expect(taskVerifyRes.status).toBe(1);
-    expect((JSON.parse(taskVerifyRes.stdout) as { code: string }[]).some((d) => d.code === 'E506')).toBe(true);
+    expect((JSON.parse(taskVerifyRes.stdout) as { code: string }[]).some(d => d.code === 'E506')).toBe(true);
   }, 30_000);
 
   test('Python --concurrency regression fixes: initial-state race, one-order pairs, empty-pool W406, typed handle remapping, shared self.lock, and wrapped async methods', () => {
@@ -1104,18 +1084,18 @@ racy_wrapped = WrappedAsyncAdapter(True)
     expect(initSeq.status).toBe(0);
     const initConc = runCli(dir, ['test', '--area', 'init_race', '--concurrency', '--runs', '8', '--json']);
     expect(initConc.status).toBe(1);
-    expect((JSON.parse(initConc.stdout) as { code: string }[]).some((d) => d.code === 'E506')).toBe(true);
+    expect((JSON.parse(initConc.stdout) as { code: string }[]).some(d => d.code === 'E506')).toBe(true);
 
     // 2. Empty concurrency trial pool emits explicit W406 warning
     const emptyConc = runCli(dir, ['test', '--area', 'one_shot', '--concurrency', '--runs', '4', '--json']);
     expect(emptyConc.status).toBe(0);
     const emptyDiags = JSON.parse(emptyConc.stdout) as { code: string; message: string }[];
-    expect(emptyDiags.some((d) => d.code === 'W406' && d.message.includes('exercised 0 trials'))).toBe(true);
+    expect(emptyDiags.some(d => d.code === 'W406' && d.message.includes('exercised 0 trials'))).toBe(true);
 
     // 3. One-legal-order pair (peek -> claim) runs trials and catches racy adapter with E506
     const oneOrderConc = runCli(dir, ['test', '--area', 'one_order', '--concurrency', '--runs', '6', '--json']);
     expect(oneOrderConc.status).toBe(1);
-    expect((JSON.parse(oneOrderConc.stdout) as { code: string }[]).some((d) => d.code === 'E506')).toBe(true);
+    expect((JSON.parse(oneOrderConc.stdout) as { code: string }[]).some(d => d.code === 'E506')).toBe(true);
 
     // 4. Shared self.lock across trials + type-directed handle remapping (literal "Bucket#0" preserved)
     const lockStrConc = runCli(dir, ['test', '--area', 'typed_str', '--adapter', 'lock_str', '--concurrency', '--runs', '8', '--json']);
@@ -1123,12 +1103,32 @@ racy_wrapped = WrappedAsyncAdapter(True)
     expect(JSON.parse(lockStrConc.stdout)).toEqual([]);
 
     // 5. Wrapped async def methods (returning coroutines) pass when safe and fail with E506 when racy
-    const safeWrapConc = runCli(dir, ['test', '--area', 'typed_str', '--adapter', 'safe_wrapped', '--concurrency', '--runs', '6', '--json']);
+    const safeWrapConc = runCli(dir, [
+      'test',
+      '--area',
+      'typed_str',
+      '--adapter',
+      'safe_wrapped',
+      '--concurrency',
+      '--runs',
+      '6',
+      '--json',
+    ]);
     expect(safeWrapConc.status).toBe(0);
     expect(JSON.parse(safeWrapConc.stdout)).toEqual([]);
-    const racyWrapConc = runCli(dir, ['test', '--area', 'typed_str', '--adapter', 'racy_wrapped', '--concurrency', '--runs', '6', '--json']);
+    const racyWrapConc = runCli(dir, [
+      'test',
+      '--area',
+      'typed_str',
+      '--adapter',
+      'racy_wrapped',
+      '--concurrency',
+      '--runs',
+      '6',
+      '--json',
+    ]);
     expect(racyWrapConc.status).toBe(1);
-    expect((JSON.parse(racyWrapConc.stdout) as { code: string }[]).some((d) => d.code === 'E506')).toBe(true);
+    expect((JSON.parse(racyWrapConc.stdout) as { code: string }[]).some(d => d.code === 'E506')).toBe(true);
   }, 30_000);
 
   test('Python --concurrency preserves sync exceptions containing "event loop" (E506) and awaits wrapped async teardown', () => {
@@ -1233,7 +1233,7 @@ sync_td = WrappedTeardownAdapter()
     const errConc = runCli(dir, ['test', '--adapter', 'sync_err', '--concurrency', '--runs', '6', '--json']);
     expect(errConc.status).toBe(1);
     const errDiags = JSON.parse(errConc.stdout) as { code: string; message: string }[];
-    expect(errDiags.some((d) => d.code === 'E506' && d.message.includes('overlapping sync step outside event loop'))).toBe(true);
+    expect(errDiags.some(d => d.code === 'E506' && d.message.includes('overlapping sync step outside event loop'))).toBe(true);
 
     // 2. Plain def teardown() returning a coroutine is awaited before the next trial starts
     const tdConc = runCli(dir, ['test', '--adapter', 'sync_td', '--concurrency', '--runs', '6', '--json']);
@@ -1298,24 +1298,25 @@ class Adapter:
   });
 
   test.each([
-    ['rejects extra tuple items', {
-      declarations: '',
-      returnType: '(Int, Bool)',
-      oracleValue: '(7, true)',
-      validValue: '(7, True)',
-      invalidValue: '(7, True, 99)',
-    }],
-    ['rejects a numeric Result.ok tag', {
-      declarations: 'enum Failure = inactive\n\n',
-      returnType: 'Int ! Failure',
-      oracleValue: '7',
-      validValue: '{"ok": True, "value": 7}',
-      invalidValue: '{"ok": 1, "value": 7}',
-    }],
+    [
+      'rejects extra tuple items',
+      { declarations: '', returnType: '(Int, Bool)', oracleValue: '(7, true)', validValue: '(7, True)', invalidValue: '(7, True, 99)' },
+    ],
+    [
+      'rejects a numeric Result.ok tag',
+      {
+        declarations: 'enum Failure = inactive\n\n',
+        returnType: 'Int ! Failure',
+        oracleValue: '7',
+        validValue: '{"ok": True, "value": 7}',
+        invalidValue: '{"ok": 1, "value": 7}',
+      },
+    ],
   ] as const)('Python compound return decoding %s', (_name, fixture) => {
-    const workspaceFor = (adapterValue: string): string => makeWorkspace({
-      'canon.toml': '[project]\ntarget = "python"\n[verification]\nfc_max_steps = 1\n',
-      'specs/compound.canon': `canon 0.8
+    const workspaceFor = (adapterValue: string): string =>
+      makeWorkspace({
+        'canon.toml': '[project]\ntarget = "python"\n[verification]\nfc_max_steps = 1\n',
+        'specs/compound.canon': `canon 0.8
 area compound
   binds adapter demo = "../adapter.py"::Adapter
 
@@ -1325,14 +1326,14 @@ ${fixture.declarations}action inspect_value() -> ${fixture.returnType}
   return ${fixture.oracleValue}
 }
 `,
-      'adapter.py': `class Adapter:
+        'adapter.py': `class Adapter:
     def init(self, _atoms, _handles):
         return None
 
     def step(self, _driver, _call, _handles):
         return {"action": "inspect_value", "result": ${adapterValue}}
 `,
-    });
+      });
     const args = ['test', '--runs', '1', '--json'];
 
     const valid = runCli(workspaceFor(fixture.validValue), args);
@@ -1342,7 +1343,7 @@ ${fixture.declarations}action inspect_value() -> ${fixture.returnType}
     const invalid = runCli(workspaceFor(fixture.invalidValue), args);
     expect(invalid.status).toBe(1);
     expect(JSON.parse(invalid.stdout)).toEqual([
-      expect.objectContaining({ code: 'E506', message: expect.stringContaining('outcome mismatch on \'inspect_value\'') }),
+      expect.objectContaining({ code: 'E506', message: expect.stringContaining("outcome mismatch on 'inspect_value'") }),
     ]);
   });
 
@@ -1392,17 +1393,12 @@ class Adapter:
     expect(passRes.status).toBe(0);
     expect(JSON.parse(passRes.stdout)).toEqual([]);
 
-    const expectedGot: Record<string, string> = {
-      fraction: 'got 1.5.',
-      whole_float: 'got 1.0.',
-      string: "got '1'.",
-      boolean: 'got True.',
-    };
+    const expectedGot: Record<string, string> = { fraction: 'got 1.5.', whole_float: 'got 1.0.', string: "got '1'.", boolean: 'got True.' };
     for (const variant of ['fraction', 'whole_float', 'string', 'boolean'] as const) {
       const failRes = runWithCase(dir, variant);
       expect(failRes.status).toBe(1);
       const diags = JSON.parse(failRes.stdout) as { code: string; message: string }[];
-      expect(diags.some((d) => d.code === 'E506' && d.message.includes(expectedGot[variant]!))).toBe(true);
+      expect(diags.some(d => d.code === 'E506' && d.message.includes(expectedGot[variant]!))).toBe(true);
     }
 
     // Strict decoding for Bool, String, Unit actions and mistyped binds fn
@@ -1467,14 +1463,14 @@ class PrimAdapter:
       const res = runPrim({ BAD_ACT: badAct });
       expect(res.status).toBe(1);
       const diags = JSON.parse(res.stdout) as { code: string }[];
-      expect(diags.some((d) => d.code === 'E506')).toBe(true);
+      expect(diags.some(d => d.code === 'E506')).toBe(true);
     }
 
     for (const extCase of ['bool', 'float', 'str']) {
       const res = runPrim({ EXT_CASE: extCase });
       expect(res.status).toBe(1);
       const diags = JSON.parse(res.stdout) as { code: string }[];
-      expect(diags.some((d) => d.code === 'E401' || d.code === 'E403')).toBe(true);
+      expect(diags.some(d => d.code === 'E401' || d.code === 'E403')).toBe(true);
     }
 
     // Union variant payload arity check (must reject extra, missing, or omitted args)
@@ -1530,7 +1526,7 @@ class EventAdapter:
       const res = runUnion(badMode);
       expect(res.status).toBe(1);
       const diags = JSON.parse(res.stdout) as { code: string }[];
-      expect(diags.some((d) => d.code === 'E506')).toBe(true);
+      expect(diags.some(d => d.code === 'E506')).toBe(true);
     }
   }, 20_000);
 });

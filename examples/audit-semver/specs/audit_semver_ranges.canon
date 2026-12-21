@@ -1,0 +1,139 @@
+canon 0.8
+
+fragment area audit_semver
+
+enum CaretCase = caret_1 | caret_02 | caret_003 | caret_123_beta | caret_003_beta | caret_12x | caret_00x | caret_00 | caret_1x | caret_0x
+
+rule caret_range(c: CaretCase) -> String
+  because "Caret range forms documented in the README caret section."
+  = match c {
+    | caret_1 => "^1.2.3"
+    | caret_02 => "^0.2.3"
+    | caret_003 => "^0.0.3"
+    | caret_123_beta => "^1.2.3-beta.2"
+    | caret_003_beta => "^0.0.3-beta"
+    | caret_12x => "^1.2.x"
+    | caret_00x => "^0.0.x"
+    | caret_00 => "^0.0"
+    | caret_1x => "^1.x"
+    | caret_0x => "^0.x"
+  }
+
+rule caret_desugar(c: CaretCase) -> String
+  because "README caret desugar table: caret ranges expand to primitive comparators deterministically."
+  = match c {
+    | caret_1 => ">=1.2.3 <2.0.0-0"
+    | caret_02 => ">=0.2.3 <0.3.0-0"
+    | caret_003 => ">=0.0.3 <0.0.4-0"
+    | caret_123_beta => ">=1.2.3-beta.2 <2.0.0-0"
+    | caret_003_beta => ">=0.0.3-beta <0.0.4-0"
+    | caret_12x => ">=1.2.0 <2.0.0-0"
+    | caret_00x => ">=0.0.0 <0.1.0-0"
+    | caret_00 => ">=0.0.0 <0.1.0-0"
+    | caret_1x => ">=1.0.0 <2.0.0-0"
+    | caret_0x => ">=0.0.0 <1.0.0-0"
+  }
+
+law caret_desugar_parity [pure]
+  because "README: advanced ranges desugar to primitive comparators in deterministic ways, so satisfies must agree with the documented desugaring."
+{
+  for any v: VersionCase, c: CaretCase:
+    live_satisfies(version_literal(v), caret_range(c)) == live_satisfies(version_literal(v), caret_desugar(c))
+}
+
+enum TildeCase = tilde_123 | tilde_12 | tilde_1 | tilde_023 | tilde_02 | tilde_0 | tilde_123_beta
+
+rule tilde_range(c: TildeCase) -> String
+  because "Tilde range forms documented in the README tilde section."
+  = match c {
+    | tilde_123 => "~1.2.3"
+    | tilde_12 => "~1.2"
+    | tilde_1 => "~1"
+    | tilde_023 => "~0.2.3"
+    | tilde_02 => "~0.2"
+    | tilde_0 => "~0"
+    | tilde_123_beta => "~1.2.3-beta.2"
+  }
+
+rule tilde_desugar(c: TildeCase) -> String
+  because "README tilde desugar table: patch-level changes when a minor is specified, otherwise minor-level changes."
+  = match c {
+    | tilde_123 => ">=1.2.3 <1.3.0-0"
+    | tilde_12 => ">=1.2.0 <1.3.0-0"
+    | tilde_1 => ">=1.0.0 <2.0.0-0"
+    | tilde_023 => ">=0.2.3 <0.3.0-0"
+    | tilde_02 => ">=0.2.0 <0.3.0-0"
+    | tilde_0 => ">=0.0.0 <1.0.0-0"
+    | tilde_123_beta => ">=1.2.3-beta.2 <1.3.0-0"
+  }
+
+law tilde_desugar_parity [pure]
+  because "README: advanced ranges desugar to primitive comparators in deterministic ways, so satisfies must agree with the documented desugaring."
+{
+  for any v: VersionCase, c: TildeCase:
+    live_satisfies(version_literal(v), tilde_range(c)) == live_satisfies(version_literal(v), tilde_desugar(c))
+}
+
+enum HyphenCase = hyphen_full | hyphen_partial_low | hyphen_partial_high | hyphen_partial_major
+
+rule hyphen_range(c: HyphenCase) -> String
+  because "Hyphen range forms documented in the README hyphen section."
+  = match c {
+    | hyphen_full => "1.2.3 - 2.3.4"
+    | hyphen_partial_low => "1.2 - 2.3.4"
+    | hyphen_partial_high => "1.2.3 - 2.3"
+    | hyphen_partial_major => "1.2.3 - 2"
+  }
+
+rule hyphen_desugar(c: HyphenCase) -> String
+  because "README hyphen desugar table: inclusive sets with partial-version zero filling."
+  = match c {
+    | hyphen_full => ">=1.2.3 <=2.3.4"
+    | hyphen_partial_low => ">=1.2.0 <=2.3.4"
+    | hyphen_partial_high => ">=1.2.3 <2.4.0-0"
+    | hyphen_partial_major => ">=1.2.3 <3.0.0-0"
+  }
+
+law hyphen_desugar_parity [pure]
+  because "README: advanced ranges desugar to primitive comparators in deterministic ways, so satisfies must agree with the documented desugaring."
+{
+  for any v: VersionCase, c: HyphenCase:
+    live_satisfies(version_literal(v), hyphen_range(c)) == live_satisfies(version_literal(v), hyphen_desugar(c))
+}
+
+enum XRangeCase = x_star | x_empty | x_x | x_1 | x_12 | x_1x | x_12x | x_0x | x_00x
+
+rule x_range(c: XRangeCase) -> String
+  because "X-range forms documented in the README X-range section."
+  = match c {
+    | x_star => "*"
+    | x_empty => ""
+    | x_x => "x"
+    | x_1 => "1"
+    | x_12 => "1.2"
+    | x_1x => "1.x"
+    | x_12x => "1.2.x"
+    | x_0x => "0.x"
+    | x_00x => "0.0.x"
+  }
+
+rule x_desugar(c: XRangeCase) -> String
+  because "README X-range desugar table: partial versions are treated as X-ranges with zero filling."
+  = match c {
+    | x_star => ">=0.0.0"
+    | x_empty => ">=0.0.0"
+    | x_x => ">=0.0.0"
+    | x_1 => ">=1.0.0 <2.0.0-0"
+    | x_12 => ">=1.2.0 <1.3.0-0"
+    | x_1x => ">=1.0.0 <2.0.0-0"
+    | x_12x => ">=1.2.0 <1.3.0-0"
+    | x_0x => ">=0.0.0 <1.0.0-0"
+    | x_00x => ">=0.0.0 <0.1.0-0"
+  }
+
+law x_range_desugar_parity [pure]
+  because "README: * := >=0.0.0 and partial ranges desugar with zero filling, so satisfies must agree with the documented desugaring."
+{
+  for any v: VersionCase, c: XRangeCase:
+    live_satisfies(version_literal(v), x_range(c)) == live_satisfies(version_literal(v), x_desugar(c))
+}

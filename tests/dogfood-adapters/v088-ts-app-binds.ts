@@ -1,12 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  checkProgram,
-  createDefaultEmitterRegistry,
-  parse,
-  parseCanonConfig,
-} from '../../src/core/index.ts';
+import { checkProgram, createDefaultEmitterRegistry, parse, parseCanonConfig } from '../../src/core/index.ts';
 import { getOrLowerArea } from '../../src/core/ir/lower.ts';
 import { executeCodegen, parseCodegenArgs } from '../../src/cli/cmd-codegen.ts';
 import { tsAppEmitter, tsTargetPlugin } from '../../src/targets/ts/index.ts';
@@ -38,16 +33,21 @@ ${inDir ? '[codegen.ts_app]\nout_dir = "src/gen"\n' : ''}
   const parsed = parse('canon 0.8\narea sample\nrule id(x: Int) -> Int because "Id." = x\n', 'specs/sample.canon');
   const prog = checkProgram([{ file: 'specs/sample.canon', ast: parsed.ast! }]).program;
   const relPath = isGen
-    ? (inDir ? 'src/gen/sample.types.gen.ts' : 'src/sample.types.gen.ts')
-    : (inDir ? 'src/gen/custom.ts' : 'src/custom.ts');
-  const fnBody = 'export function f(x: number): number {\n  const a = x + 1;\n  const b = a * 2;\n  return b + 3;\n}\nexport function g(x: number): number {\n  const a = x + 1;\n  const b = a * 2;\n  return b + 3;\n}\n';
+    ? inDir
+      ? 'src/gen/sample.types.gen.ts'
+      : 'src/sample.types.gen.ts'
+    : inDir
+      ? 'src/gen/custom.ts'
+      : 'src/custom.ts';
+  const fnBody =
+    'export function f(x: number): number {\n  const a = x + 1;\n  const b = a * 2;\n  return b + 3;\n}\nexport function g(x: number): number {\n  const a = x + 1;\n  const b = a * 2;\n  return b + 3;\n}\n';
   const diags = tsTargetPlugin.analyzeHygiene!({
     program: prog,
     config: cfg,
     workspaceRoot: '/v',
     files: [{ path: relPath, content: fnBody }],
   });
-  return !diags.some((d) => d.code === 'W514' || d.code === 'W515');
+  return !diags.some(d => d.code === 'W514' || d.code === 'W515');
 });
 
 export function liveTsAppHygieneExempt(isGenSuffix: boolean, inCodegenDir: boolean): boolean {
@@ -55,7 +55,7 @@ export function liveTsAppHygieneExempt(isGenSuffix: boolean, inCodegenDir: boole
 }
 
 const rowProbe = memoProbe((key: string): boolean => {
-  const [sf, ts, ch, sr, hop] = key.split('|').map((s) => s === '1') as [boolean, boolean, boolean, boolean, boolean];
+  const [sf, ts, ch, sr, hop] = key.split('|').map(s => s === '1') as [boolean, boolean, boolean, boolean, boolean];
   const spec = `canon 0.8
 area row_probe
 entity Node bound 2 {
@@ -81,7 +81,7 @@ action probe_act(n: Node, alt: Int) -> Int because "Probe row eligibility."
   const prog = checkProgram([{ file: 'specs/row_probe.canon', ast: parsed.ast! }]).program;
   const area = prog.areas.get('row_probe')!;
   const irArea = getOrLowerArea(area, prog);
-  const act = irArea.actions.find((a) => a.name === 'probe_act')!;
+  const act = irArea.actions.find(a => a.name === 'probe_act')!;
   return analyzeRowLevelAction(act, area, prog).eligible;
 });
 
@@ -92,7 +92,7 @@ export function liveTsAppRowEligible(
   usesStateReader: boolean,
   hopsForeignEntity: boolean,
 ): boolean {
-  return rowProbe([usesStateField, usesTableScan, usesChoose, usesStateReader, hopsForeignEntity].map((b) => (b ? '1' : '0')).join('|'));
+  return rowProbe([usesStateField, usesTableScan, usesChoose, usesStateReader, hopsForeignEntity].map(b => (b ? '1' : '0')).join('|'));
 }
 
 const checkExitProbe = memoProbe((key: string): bigint => {
@@ -110,7 +110,9 @@ const checkExitProbe = memoProbe((key: string): bigint => {
     if (missingStr === '1' && existsSync(typesPath)) unlinkSync(typesPath);
     else if (staleStr === '1' && existsSync(typesPath)) writeFileSync(typesPath, `${readFileSync(typesPath, 'utf8')}\n// stale\n`, 'utf8');
     const chkArgs = parseCodegenArgs(['--target', 'ts-app', '--check'], 'src/gen', 'ts-app', ws, ws, () => ['specs/leaf.canon'], true)!;
-    return BigInt(executeCodegen({ ...chkArgs, specsDir: 'specs' }, reg, [], { 'ts-app': { codec: cfg.codec, codegen: cfg.codegen.ts_app } }));
+    return BigInt(
+      executeCodegen({ ...chkArgs, specsDir: 'specs' }, reg, [], { 'ts-app': { codec: cfg.codec, codegen: cfg.codegen.ts_app } }),
+    );
   } finally {
     rmSync(ws, { recursive: true, force: true });
   }

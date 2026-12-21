@@ -1,8 +1,5 @@
 import type { EmittedFile } from '../../../core/emitter.ts';
-import {
-  tsAppInlinePassthroughPolicy,
-  tsAppInternalExportPolicy,
-} from '../canon_typescript.rules.canon.ts';
+import { tsAppInlinePassthroughPolicy, tsAppInternalExportPolicy } from '../canon_typescript.rules.canon.ts';
 import type { NamedHelperBlock } from './app-contracts.ts';
 import { buildModularImportLines, type AreaModularEntry } from './app-modular-imports.ts';
 import { collectReferencedIdents } from './context.ts';
@@ -43,13 +40,11 @@ export function treeShakeNamedBlocks(
       for (const id of collectReferencedIdents(blk.lines.join('\n'))) referenced.add(id);
     }
   }
-  return blocks.filter((b) => kept.has(b.name));
+  return blocks.filter(b => kept.has(b.name));
 }
 
 function addExportPrefix(lines: readonly string[]): readonly string[] {
-  return lines.map((ln, idx) =>
-    idx === 0 && /^(?:type|interface|const|function)\b/.test(ln) ? `export ${ln}` : ln,
-  );
+  return lines.map((ln, idx) => (idx === 0 && /^(?:type|interface|const|function)\b/.test(ln) ? `export ${ln}` : ln));
 }
 
 function splitTopLevelCommas(s: string): string[] {
@@ -84,11 +79,9 @@ function findMatchingParen(s: string, openIdx: number): number {
   return -1;
 }
 
-function parsePassThroughWrapper(line: string): {
-  readonly headerPrefix: string;
-  readonly paramNames: readonly string[];
-  readonly fnName: string;
-} | null {
+function parsePassThroughWrapper(
+  line: string,
+): { readonly headerPrefix: string; readonly paramNames: readonly string[]; readonly fnName: string } | null {
   if (!line.startsWith('export function ')) return null;
   const openParam = line.indexOf('(');
   if (openParam < 0) return null;
@@ -104,7 +97,7 @@ function parsePassThroughWrapper(line: string): {
   if (!/^fn_[A-Za-z0-9_$]+$/.test(callee)) return null;
   if (findMatchingParen(retExpr, callOpen) !== retExpr.length - 1) return null;
   const rawParams = splitTopLevelCommas(line.slice(openParam + 1, closeParam));
-  const paramNames = rawParams.map((p) => p.split(':')[0]!.trim());
+  const paramNames = rawParams.map(p => p.split(':')[0]!.trim());
   const callArgs = splitTopLevelCommas(retExpr.slice(callOpen + 1, -1));
   if (paramNames.length !== callArgs.length) return null;
   for (let i = 0; i < paramNames.length; i++) {
@@ -118,7 +111,7 @@ function parseFnBlockSignature(line: string): readonly string[] | null {
   if (open < 0) return null;
   const close = findMatchingParen(line, open);
   if (close < 0) return null;
-  return splitTopLevelCommas(line.slice(open + 1, close)).map((p) => p.split(':')[0]!.trim());
+  return splitTopLevelCommas(line.slice(open + 1, close)).map(p => p.split(':')[0]!.trim());
 }
 
 function renameIdentifiersInCode(code: string, renames: ReadonlyMap<string, string>): string {
@@ -134,27 +127,69 @@ function renameIdentifiersInCode(code: string, renames: ReadonlyMap<string, stri
   while (i < n) {
     if (inTpl) {
       const ch = code.charCodeAt(i);
-      if (ch === 92) { i += 2; continue; }
-      if (ch === 96) { inTpl = false; i++; continue; }
-      if (ch === 36 && i + 1 < n && code.charCodeAt(i + 1) === 123) { inTpl = false; tplStack.push(1); i += 2; continue; }
-      i++; continue;
+      if (ch === 92) {
+        i += 2;
+        continue;
+      }
+      if (ch === 96) {
+        inTpl = false;
+        i++;
+        continue;
+      }
+      if (ch === 36 && i + 1 < n && code.charCodeAt(i + 1) === 123) {
+        inTpl = false;
+        tplStack.push(1);
+        i += 2;
+        continue;
+      }
+      i++;
+      continue;
     }
     const ch = code.charCodeAt(i);
-    if (ch === 47 && i + 1 < n && code.charCodeAt(i + 1) === 47) { while (i < n && code.charCodeAt(i) !== 10) i++; continue; }
+    if (ch === 47 && i + 1 < n && code.charCodeAt(i + 1) === 47) {
+      while (i < n && code.charCodeAt(i) !== 10) i++;
+      continue;
+    }
     if (ch === 47 && i + 1 < n && code.charCodeAt(i + 1) === 42) {
       i += 2;
       while (i + 1 < n && !(code.charCodeAt(i) === 42 && code.charCodeAt(i + 1) === 47)) i++;
-      i += 2; continue;
-    }
-    if (ch === 39 || ch === 34) {
-      const q = ch; i++;
-      while (i < n) { const sc = code.charCodeAt(i); if (sc === 92) { i += 2; continue; } i++; if (sc === q) break; }
+      i += 2;
       continue;
     }
-    if (ch === 96) { inTpl = true; i++; continue; }
+    if (ch === 39 || ch === 34) {
+      const q = ch;
+      i++;
+      while (i < n) {
+        const sc = code.charCodeAt(i);
+        if (sc === 92) {
+          i += 2;
+          continue;
+        }
+        i++;
+        if (sc === q) break;
+      }
+      continue;
+    }
+    if (ch === 96) {
+      inTpl = true;
+      i++;
+      continue;
+    }
     if (tplStack.length > 0) {
-      if (ch === 123) { tplStack[tplStack.length - 1]!++; i++; continue; }
-      if (ch === 125) { const top = tplStack[tplStack.length - 1]! - 1; if (top === 0) { tplStack.pop(); inTpl = true; } else tplStack[tplStack.length - 1] = top; i++; continue; }
+      if (ch === 123) {
+        tplStack[tplStack.length - 1]!++;
+        i++;
+        continue;
+      }
+      if (ch === 125) {
+        const top = tplStack[tplStack.length - 1]! - 1;
+        if (top === 0) {
+          tplStack.pop();
+          inTpl = true;
+        } else tplStack[tplStack.length - 1] = top;
+        i++;
+        continue;
+      }
     }
     if (isStart(ch)) {
       const start = i++;
@@ -239,29 +274,24 @@ export function finalizePendingRulesFile(
   preserveInternalExports = false,
 ): EmittedFile {
   const { entry } = pending;
-  const keptLocal = entry.filtered
-    ? treeShakeNamedBlocks(pending.pubLines.join('\n'), pending.localBlocks)
-    : pending.localBlocks;
-  const inlineBlocks = treeShakeNamedBlocks(
-    [...pending.pubLines, ...keptLocal.flatMap((b) => b.lines)].join('\n'),
-    pending.inlineBlocks,
-  );
+  const keptLocal = entry.filtered ? treeShakeNamedBlocks(pending.pubLines.join('\n'), pending.localBlocks) : pending.localBlocks;
+  const inlineBlocks = treeShakeNamedBlocks([...pending.pubLines, ...keptLocal.flatMap(b => b.lines)].join('\n'), pending.inlineBlocks);
 
   const inlinedTargets = new Set<string>();
   const finalPubLines: string[] = [];
-  const blockByName = new Map(keptLocal.map((b) => [b.name, b] as const));
+  const blockByName = new Map(keptLocal.map(b => [b.name, b] as const));
 
   for (const ln of pending.pubLines) {
     const parsed = parsePassThroughWrapper(ln);
     const blk = parsed !== null ? blockByName.get(parsed.fnName) : undefined;
     if (parsed !== null && blk !== undefined) {
       const otherText = [
-        ...pending.pubLines.filter((otherLn) => otherLn !== ln),
-        ...keptLocal.flatMap((b) => (b.name === parsed.fnName ? b.lines.slice(1) : b.lines)),
-        ...inlineBlocks.flatMap((b) => b.lines),
+        ...pending.pubLines.filter(otherLn => otherLn !== ln),
+        ...keptLocal.flatMap(b => (b.name === parsed.fnName ? b.lines.slice(1) : b.lines)),
+        ...inlineBlocks.flatMap(b => b.lines),
       ].join('\n');
       const fnParams = parseFnBlockSignature(blk.lines[0] ?? '');
-      const closeIdx = blk.lines.findLastIndex((l) => l === '}');
+      const closeIdx = blk.lines.findLastIndex(l => l === '}');
       const hasOtherCallers = collectReferencedIdents(otherText).has(parsed.fnName);
       const isPassthrough = fnParams !== null && fnParams.length === parsed.paramNames.length && closeIdx > 0;
       const bodyLines = isPassthrough ? blk.lines.slice(1, closeIdx) : [];
@@ -271,7 +301,10 @@ export function finalizePendingRulesFile(
       if (isPassthrough && fnParams !== null) {
         for (let i = 0; i < fnParams.length; i++) {
           if (fnParams[i] !== parsed.paramNames[i]) {
-            if (bodyIdents.has(parsed.paramNames[i]!)) { hasCollision = true; break; }
+            if (bodyIdents.has(parsed.paramNames[i]!)) {
+              hasCollision = true;
+              break;
+            }
             renames.set(fnParams[i]!, parsed.paramNames[i]!);
           }
         }
@@ -299,20 +332,13 @@ export function finalizePendingRulesFile(
     const outLines = action === 'export_internal' ? addExportPrefix(blk.lines) : blk.lines;
     return padBlank ? [...outLines, ''] : outLines;
   };
-  const remainingLocal = keptLocal
-    .filter((b) => !inlinedTargets.has(b.name))
-    .flatMap((b) => emitRuleBlock(b, true));
-  const remainingInline = inlineBlocks.flatMap((b) => emitRuleBlock(b, false));
+  const remainingLocal = keptLocal.filter(b => !inlinedTargets.has(b.name)).flatMap(b => emitRuleBlock(b, true));
+  const remainingInline = inlineBlocks.flatMap(b => emitRuleBlock(b, false));
   const bodyLines = [...finalPubLines, ...remainingLocal, ...remainingInline];
   const importLines = buildModularImportLines(entry, catalog, importsCfg, bodyLines.join('\n'), 'rules');
   return {
     path: pending.path,
-    content: [
-      `// Generated by Canon — ${entry.areaName} Pure Rules & Grids (do not edit).`,
-      '',
-      ...importLines,
-      ...bodyLines,
-    ].join('\n'),
+    content: [`// Generated by Canon — ${entry.areaName} Pure Rules & Grids (do not edit).`, '', ...importLines, ...bodyLines].join('\n'),
   };
 }
 
@@ -325,15 +351,10 @@ export function finalizePendingTypesFile(
   preserveInternalExports = false,
 ): EmittedFile {
   const { entry, publicLines, internalBlocks } = pending;
-  const typeBlockNames = new Set(
-    internalBlocks.filter((b) => /^(?:type|interface)\b/.test(b.lines[0] ?? '')).map((b) => b.name),
-  );
+  const typeBlockNames = new Set(internalBlocks.filter(b => /^(?:type|interface)\b/.test(b.lines[0] ?? '')).map(b => b.name));
   const exportedNames = new Set<string>();
   for (const blk of internalBlocks) {
-    if (
-      preserveInternalExports ||
-      tsAppInternalExportPolicy(crossImported.has(blk.name), false) === 'export_internal'
-    ) {
+    if (preserveInternalExports || tsAppInternalExportPolicy(crossImported.has(blk.name), false) === 'export_internal') {
       exportedNames.add(blk.name);
     }
   }
@@ -366,7 +387,7 @@ export function finalizePendingTypesFile(
   for (const blk of internalBlocks) {
     if (exportedNames.has(blk.name)) roots.push(...blk.lines);
   }
-  const keptSet = new Set(treeShakeNamedBlocks(roots.join('\n'), internalBlocks).map((b) => b.name));
+  const keptSet = new Set(treeShakeNamedBlocks(roots.join('\n'), internalBlocks).map(b => b.name));
   const blockLines: string[] = [];
   for (const blk of internalBlocks) {
     const action = tsAppInternalExportPolicy(exportedNames.has(blk.name), keptSet.has(blk.name));
@@ -375,9 +396,7 @@ export function finalizePendingTypesFile(
   }
   const bodyLines = [...publicLines, ...blockLines];
   const importLines = buildModularImportLines(entry, catalog, importsCfg, bodyLines.join('\n'), 'types');
-  const reexportDecode = bodyLines.some((l) => /\bDecodeResult\b/.test(l))
-    ? ['export type { DecodeError, DecodeResult };', '']
-    : [];
+  const reexportDecode = bodyLines.some(l => /\bDecodeResult\b/.test(l)) ? ['export type { DecodeError, DecodeResult };', ''] : [];
   return {
     path: pending.path,
     content: [

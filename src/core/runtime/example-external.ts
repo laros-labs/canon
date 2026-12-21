@@ -28,7 +28,7 @@ export function collectBoundSchemaTargets(
 ): BoundSchemaTarget[] {
   const out: BoundSchemaTarget[] = [];
   const seen = new Set<string>();
-  forEachSemType(t, (n) => {
+  forEachSemType(t, n => {
     const typeArea =
       n.kind === 'record' && n.name !== undefined
         ? (n.area ?? '')
@@ -51,8 +51,7 @@ export function collectBoundSchemaTargets(
       c.target.name.name === typeName &&
       (targetFilter === undefined || clauseMatchesTarget(c.forTarget?.name, targetFilter));
     const clause =
-      ownerArea?.header.clauses.find(matchesTarget) ??
-      fallbackProgram?.areas.get(typeArea)?.header.clauses.find(matchesTarget);
+      ownerArea?.header.clauses.find(matchesTarget) ?? fallbackProgram?.areas.get(typeArea)?.header.clauses.find(matchesTarget);
     if (ownerArea !== undefined && clause !== undefined && clause.kind === 'binds_schema') {
       out.push({ ownerArea, typeName, clause });
     }
@@ -75,7 +74,11 @@ export function exampleUsesBoundSchema(
     if (st.kind === 'let' && collectBoundSchemaTargets(st.declaredType ?? st.type, program, fallbackProgram, targetFilter).length > 0) {
       return true;
     }
-    if (st.kind === 'step' && st.bind !== undefined && collectBoundSchemaTargets(st.bind.type, program, fallbackProgram, targetFilter).length > 0) {
+    if (
+      st.kind === 'step' &&
+      st.bind !== undefined &&
+      collectBoundSchemaTargets(st.bind.type, program, fallbackProgram, targetFilter).length > 0
+    ) {
       return true;
     }
   }
@@ -205,12 +208,13 @@ export function collectExampleEvaluatedValues(
         if (targetState !== undefined && pool !== undefined && pool.live.size < pool.bound) {
           const id = pool.nextId++;
           const fields = new Map<string, CanonValue>();
-          const initMap = new Map((g.fields ?? []).map((f) => [f.name, f] as const));
+          const initMap = new Map((g.fields ?? []).map(f => [f.name, f] as const));
           for (const [fName, fInfo] of u.fields) {
             const fInit = initMap.get(fName);
-            const fv = fInit !== undefined
-              ? evalIrExpr(fInit.value, env, irArea, area, program, undefined, 0, hooks, fInfo.type)
-              : defaultPlaceholderValue(fInfo.type, area, program, targetState);
+            const fv =
+              fInit !== undefined
+                ? evalIrExpr(fInit.value, env, irArea, area, program, undefined, 0, hooks, fInfo.type)
+                : defaultPlaceholderValue(fInfo.type, area, program, targetState);
             if (fv !== null) fields.set(fName, fv);
           }
           pool.live.set(id, fields);
@@ -218,7 +222,7 @@ export function collectExampleEvaluatedValues(
         }
       } else if (u.kind === 'record' && g.fields !== undefined) {
         const fields = [...u.fields.entries()].flatMap(([fName, fType]) => {
-          const fi = g.fields!.find((x) => x.name === fName);
+          const fi = g.fields!.find(x => x.name === fName);
           return fi !== undefined
             ? [{ name: fName, value: evalIrExpr(fi.value, env, irArea, area, program, undefined, 0, hooks, fType) }]
             : [];
@@ -242,7 +246,8 @@ export function collectExampleEvaluatedValues(
       collected.push({ val, type: st.declaredType ?? st.type });
     } else if (st.kind === 'step') {
       const targetArea = st.actionArea !== undefined ? (program.areas.get(st.actionArea) ?? area) : area;
-      const callEntry = targetArea.callables.get(st.actionName) ?? area.callables.get(st.actionName) ?? area.importedCallables.get(st.actionName);
+      const callEntry =
+        targetArea.callables.get(st.actionName) ?? area.callables.get(st.actionName) ?? area.importedCallables.get(st.actionName);
       if (callEntry === undefined || (callEntry.kind !== 'action' && callEntry.kind !== 'query')) continue;
       const argVals = st.args.map((a, i) => evalIrExpr(a, env, irArea, area, program, undefined, 0, hooks, callEntry.params[i]?.type));
       const res =
@@ -279,9 +284,16 @@ export function irExprUsesExternalBindsFn(
   visited: Set<string> = new Set(),
   targetKeys?: ReadonlySet<string>,
 ): boolean {
-  return irExprHasDependency(expr, irArea, program, (node, owner) =>
-    node.kind === 'call' && node.target.kind === 'binds_fn' &&
-    (targetKeys === undefined || targetKeys.has(`${node.target.area ?? owner.areaName}::${node.target.name}`)), visited);
+  return irExprHasDependency(
+    expr,
+    irArea,
+    program,
+    (node, owner) =>
+      node.kind === 'call' &&
+      node.target.kind === 'binds_fn' &&
+      (targetKeys === undefined || targetKeys.has(`${node.target.area ?? owner.areaName}::${node.target.name}`)),
+    visited,
+  );
 }
 
 /** Returns `true` if an AST `Expr` transitively references an external `binds fn`. */
@@ -292,32 +304,22 @@ export function exprUsesExternalBindsFn(expr: Expr, area: AreaEnv, program: Prog
 }
 
 /** Returns `true` if an `IrExample` block invokes any external `binds fn` (optionally filtered by `"area::fn"`). */
-export function exampleUsesExternalBindsFn(
-  ex: IrExample,
-  irArea: IrArea,
-  program: ProgramEnv,
-  targetKeys?: ReadonlySet<string>,
-): boolean {
+export function exampleUsesExternalBindsFn(ex: IrExample, irArea: IrArea, program: ProgramEnv, targetKeys?: ReadonlySet<string>): boolean {
   const uses = (e: IrExpr): boolean => irExprUsesExternalBindsFn(e, irArea, program, new Set(), targetKeys);
   for (const g of ex.givens) {
     if (g.kind === 'assigned' && uses(g.value)) return true;
-    if ((g.kind === 'create' || g.kind === 'typed') && g.fields?.some((f) => uses(f.value))) return true;
+    if ((g.kind === 'create' || g.kind === 'typed') && g.fields?.some(f => uses(f.value))) return true;
   }
   for (const s of ex.stmts) {
     if (s.kind === 'let' && uses(s.value)) return true;
     if (s.kind === 'expect' && uses(s.expr)) return true;
-    if (s.kind === 'step' && s.args.some((a) => uses(a))) return true;
+    if (s.kind === 'step' && s.args.some(a => uses(a))) return true;
   }
   return false;
 }
 
 /** Returns `true` if an `IrExample` block invokes any external `binds fn` targeting `targetFilter`. */
-export function exampleUsesExternalBindsFnForTarget(
-  ex: IrExample,
-  irArea: IrArea,
-  program: ProgramEnv,
-  targetFilter: string,
-): boolean {
+export function exampleUsesExternalBindsFnForTarget(ex: IrExample, irArea: IrArea, program: ProgramEnv, targetFilter: string): boolean {
   const keys = new Set<string>();
   for (const a of program.areaOrder) {
     for (const c of a.header.clauses) {

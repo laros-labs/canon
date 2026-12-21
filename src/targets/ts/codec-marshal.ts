@@ -23,7 +23,7 @@ export function resolveEffectiveCodecOptions(
   header: AreaEnv['header'],
   clause?: AreaEnv['header']['clauses'][number],
 ): CodecOptions {
-  const areaCodecClause = header.clauses.find((c) => c.kind === 'codec');
+  const areaCodecClause = header.clauses.find(c => c.kind === 'codec');
   return mergeCodecOptions(
     config.codec,
     parseAstCodecOpts(extractRawCodecOpts(areaCodecClause)),
@@ -73,17 +73,13 @@ function toWireInt(bv: bigint, opts: CodecOptions): bigint | number {
 }
 
 /** Converts an internal `CanonValue` into a TypeScript/wire value governed by `opts`. */
-export function canonValueToWire(
-  val: CanonValue,
-  type: SemType,
-  opts: CodecOptions,
-  area: AreaEnv,
-  program: ProgramEnv,
-): unknown {
+export function canonValueToWire(val: CanonValue, type: SemType, opts: CodecOptions, area: AreaEnv, program: ProgramEnv): unknown {
   const u = unwrapType(type);
   switch (u.kind) {
-    case 'unit': return undefined;
-    case 'bool': return val.kind === 'bool' ? val.value : false;
+    case 'unit':
+      return undefined;
+    case 'bool':
+      return val.kind === 'bool' ? val.value : false;
     case 'string':
     case 'refined':
       if (u.kind === 'refined' && u.base === 'int') {
@@ -123,23 +119,16 @@ export function canonValueToWire(
       return canonValueToWire(val.value, u.elem, opts, area, program);
     case 'result': {
       if (val.kind !== 'result') return val;
-      return {
-        ok: val.ok,
-        value: canonValueToWire(val.value, val.ok ? u.ok : u.err, opts, area, program),
-      };
+      return { ok: val.ok, value: canonValueToWire(val.value, val.ok ? u.ok : u.err, opts, area, program) };
     }
     case 'list':
     case 'set':
-      return val.kind === 'list' || val.kind === 'set'
-        ? val.elements.map((el) => canonValueToWire(el, u.elem, opts, area, program))
-        : [];
+      return val.kind === 'list' || val.kind === 'set' ? val.elements.map(el => canonValueToWire(el, u.elem, opts, area, program)) : [];
     case 'tuple':
-      return val.kind === 'tuple'
-        ? val.elements.map((el, i) => canonValueToWire(el, u.elems[i]!, opts, area, program))
-        : [];
+      return val.kind === 'tuple' ? val.elements.map((el, i) => canonValueToWire(el, u.elems[i]!, opts, area, program)) : [];
     case 'map':
       return val.kind === 'map'
-        ? val.entries.map((e) => [
+        ? val.entries.map(e => [
             canonValueToWire(e.key, u.key, opts, area, program),
             canonValueToWire(e.value, u.value, opts, area, program),
           ])
@@ -177,10 +166,7 @@ export function canonValueToWire(
         return out;
       }
       if (val.args.length === 0) return { kind: val.variant };
-      return {
-        kind: val.variant,
-        args: val.args.map((a, i) => canonValueToWire(a, argTs[i]!, opts, area, program)),
-      };
+      return { kind: val.variant, args: val.args.map((a, i) => canonValueToWire(a, argTs[i]!, opts, area, program)) };
     }
     default:
       return undefined;
@@ -188,24 +174,24 @@ export function canonValueToWire(
 }
 
 /** Decodes a wire TypeScript value governed by `opts` (or an oracle TS runtime value when `opts = {}`) into `CanonValue`. */
-export function wireToCanonValue(
-  raw: unknown,
-  type: SemType,
-  opts: CodecOptions,
-  area: AreaEnv,
-  program: ProgramEnv,
-): CanonValue {
+export function wireToCanonValue(raw: unknown, type: SemType, opts: CodecOptions, area: AreaEnv, program: ProgramEnv): CanonValue {
   const u = unwrapType(type);
   switch (u.kind) {
-    case 'unit': return { kind: 'unit' };
-    case 'bool': return { kind: 'bool', value: Boolean(raw) };
-    case 'string': return { kind: 'string', value: String(raw) };
+    case 'unit':
+      return { kind: 'unit' };
+    case 'bool':
+      return { kind: 'bool', value: Boolean(raw) };
+    case 'string':
+      return { kind: 'string', value: String(raw) };
     case 'refined':
       if (u.base === 'int') return { kind: 'int', value: parseBigIntWire(raw, 'refined Int') };
       return { kind: 'string', value: String(raw) };
-    case 'int': return { kind: 'int', value: parseBigIntWire(raw, 'Int') };
-    case 'duration': return { kind: 'duration', ticks: parseBigIntWire(raw, 'Duration') };
-    case 'timestamp': return { kind: 'timestamp', ticks: parseBigIntWire(raw, 'Timestamp') };
+    case 'int':
+      return { kind: 'int', value: parseBigIntWire(raw, 'Int') };
+    case 'duration':
+      return { kind: 'duration', ticks: parseBigIntWire(raw, 'Duration') };
+    case 'timestamp':
+      return { kind: 'timestamp', ticks: parseBigIntWire(raw, 'Timestamp') };
     case 'opaque': {
       const id = raw instanceof Uint8Array ? UTF8_DECODER.decode(raw) : String(raw);
       return { kind: 'opaque_val', area: u.area, typeName: u.name, id };
@@ -244,11 +230,11 @@ export function wireToCanonValue(
     }
     case 'list': {
       const arr = Array.isArray(raw) ? raw : [];
-      return { kind: 'list', elements: arr.map((el) => wireToCanonValue(el, u.elem, opts, area, program)) };
+      return { kind: 'list', elements: arr.map(el => wireToCanonValue(el, u.elem, opts, area, program)) };
     }
     case 'set': {
       const arr = Array.isArray(raw) ? raw : raw instanceof Set ? [...raw] : [];
-      return makeCanonSet(arr.map((el) => wireToCanonValue(el, u.elem, opts, area, program)));
+      return makeCanonSet(arr.map(el => wireToCanonValue(el, u.elem, opts, area, program)));
     }
     case 'tuple': {
       const arr = Array.isArray(raw) ? raw : [];
@@ -262,10 +248,12 @@ export function wireToCanonValue(
           : raw !== null && typeof raw === 'object'
             ? Object.entries(raw)
             : [];
-      return makeCanonMap(pairs.map(([k, v]) => ({
-        key: wireToCanonValue(k, u.key, opts, area, program),
-        value: wireToCanonValue(v, u.value, opts, area, program),
-      })));
+      return makeCanonMap(
+        pairs.map(([k, v]) => ({
+          key: wireToCanonValue(k, u.key, opts, area, program),
+          value: wireToCanonValue(v, u.value, opts, area, program),
+        })),
+      );
     }
     case 'record': {
       const obj = (raw ?? {}) as Record<string, unknown>;
@@ -310,13 +298,7 @@ export function wireToCanonValue(
 }
 
 /** Marshals a TS oracle arbitrary value into its wire representation under `opts`. */
-export function marshalOracleValueToWire(
-  raw: unknown,
-  type: SemType,
-  opts: CodecOptions,
-  area: AreaEnv,
-  program: ProgramEnv,
-): unknown {
+export function marshalOracleValueToWire(raw: unknown, type: SemType, opts: CodecOptions, area: AreaEnv, program: ProgramEnv): unknown {
   const canon = wireToCanonValue(raw, type, {}, area, program);
   return canonValueToWire(canon, type, opts, area, program);
 }
@@ -348,7 +330,7 @@ export function validateAgainstBoundSchemaSync(
       }
       const typed = res as { readonly issues?: readonly { readonly message?: unknown }[] } | null;
       if (typed !== null && typeof typed === 'object' && Array.isArray(typed.issues) && typed.issues.length > 0) {
-        return { ok: false, message: typed.issues.map((i) => String(i.message ?? 'Invalid value')).join('; ') };
+        return { ok: false, message: typed.issues.map(i => String(i.message ?? 'Invalid value')).join('; ') };
       }
       return { ok: true };
     }
@@ -374,7 +356,7 @@ export async function validateAgainstBoundSchema(
     if (std !== undefined && std !== null && typeof std.validate === 'function') {
       const res = (await std.validate(wireVal)) as { readonly issues?: readonly { readonly message?: unknown }[] };
       if (res !== null && typeof res === 'object' && Array.isArray(res.issues) && res.issues.length > 0) {
-        const msg = res.issues.map((iss) => String(iss.message ?? 'Invalid value')).join('; ');
+        const msg = res.issues.map(iss => String(iss.message ?? 'Invalid value')).join('; ');
         return { ok: false, message: msg };
       }
       return { ok: true };
@@ -385,9 +367,10 @@ export async function validateAgainstBoundSchema(
     if (typeof sp === 'function') {
       const res = sp.call(schema, wireVal) as { readonly success?: unknown; readonly error?: { readonly message?: unknown } };
       if (res !== null && typeof res === 'object' && res.success === true) return { ok: true };
-      const msg = res !== null && typeof res === 'object' && res.error !== undefined
-        ? String(res.error.message ?? 'Zod safeParse failed')
-        : 'Zod safeParse failed';
+      const msg =
+        res !== null && typeof res === 'object' && res.error !== undefined
+          ? String(res.error.message ?? 'Zod safeParse failed')
+          : 'Zod safeParse failed';
       return { ok: false, message: msg };
     }
   }

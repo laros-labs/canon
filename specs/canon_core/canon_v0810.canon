@@ -1,0 +1,49 @@
+canon 0.8
+
+fragment area canon_core
+
+enum StepCheckVerdict = step_ok | step_err_e506 | step_err_e509
+
+pub grid adapter_step_error_precedence(outcome_matches: Bool, handles_match: Bool, projection_matches: Bool) -> StepCheckVerdict
+  because "Report action outcome mismatches (E506) before created-handle mismatches (E509) so adapter errors are surfaced directly instead of hidden behind missing handles."
+{
+  | outcome_matches | handles_match | projection_matches | => verdict       |
+  | false           | _             | _                  | => step_err_e506 |
+  | true            | false         | _                  | => step_err_e509 |
+  | true            | true          | false              | => step_err_e506 |
+  | true            | true          | true               | => step_ok       |
+}
+
+enum StringFormatKind = fmt_iana_timezone | fmt_iso_date | fmt_uuid | fmt_email | fmt_slug
+
+enum StringFormatSample = sample_valid | sample_empty | sample_garbage
+
+grid string_format_validation_policy(fmt: StringFormatKind, sample: StringFormatSample) -> Bool
+  because "Built-in String format constraints accept valid domain values and reject empty or arbitrary garbage strings."
+{
+  | fmt | sample         | => valid |
+  | _   | sample_valid   | => true  |
+  | _   | sample_empty   | => false |
+  | _   | sample_garbage | => false |
+}
+
+example "v0.8.10 step error precedence and string format validation"
+  because "Verify E506 takes precedence over E509 when outcomes differ, and every String format rejects empty and garbage inputs."
+{
+  expect adapter_step_error_precedence(false, false, true) == step_err_e506
+  expect adapter_step_error_precedence(false, true, true) == step_err_e506
+  expect adapter_step_error_precedence(true, false, true) == step_err_e509
+  expect adapter_step_error_precedence(true, true, false) == step_err_e506
+  expect adapter_step_error_precedence(true, true, true) == step_ok
+  expect string_format_validation_policy(fmt_iana_timezone, sample_valid)
+  expect not string_format_validation_policy(fmt_iana_timezone, sample_empty)
+  expect not string_format_validation_policy(fmt_iana_timezone, sample_garbage)
+  expect string_format_validation_policy(fmt_iso_date, sample_valid)
+  expect not string_format_validation_policy(fmt_iso_date, sample_empty)
+  expect string_format_validation_policy(fmt_uuid, sample_valid)
+  expect not string_format_validation_policy(fmt_uuid, sample_garbage)
+  expect string_format_validation_policy(fmt_email, sample_valid)
+  expect not string_format_validation_policy(fmt_email, sample_empty)
+  expect string_format_validation_policy(fmt_slug, sample_valid)
+  expect not string_format_validation_policy(fmt_slug, sample_garbage)
+}

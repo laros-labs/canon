@@ -1,49 +1,27 @@
-import type {
-  BinaryOp,
-  Expr,
-  FieldInit,
-  Outcome,
-  Param,
-  TypeExpr,
-} from '../ast.ts';
-import {
-  CommentCursor,
-  appendComments,
-  escapeString,
-  suffixTrailing,
-} from './comments.ts';
-import {
-  formatPattern,
-  formatQualifiedName,
-  formatTypeRef,
-} from './patterns.ts';
+import type { BinaryOp, Expr, FieldInit, Outcome, Param, TypeExpr } from '../ast.ts';
+import { CommentCursor, appendComments, escapeString, suffixTrailing } from './comments.ts';
+import { formatPattern, formatQualifiedName, formatTypeRef } from './patterns.ts';
 
-export function formatFieldInitsInline(
-  fields: readonly FieldInit[],
-  indent = '',
-  cc?: CommentCursor,
-): string {
-  return fields.map((f) => `${f.name.name}: ${formatExpr(f.value, indent, cc)}`).join(', ');
+export function formatFieldInitsInline(fields: readonly FieldInit[], indent = '', cc?: CommentCursor): string {
+  return fields.map(f => `${f.name.name}: ${formatExpr(f.value, indent, cc)}`).join(', ');
 }
 
 export function formatTypeExpr(te: TypeExpr, indent = '', cc?: CommentCursor): string {
   const opt = te.optional ? '?' : '';
   if (te.kind === 'tuple') {
-    return `(${te.elems.map((e) => formatTypeExpr(e, indent, cc)).join(', ')})${opt}`;
+    return `(${te.elems.map(e => formatTypeExpr(e, indent, cc)).join(', ')})${opt}`;
   }
   if (te.kind === 'inline_record') {
-    const fs = te.fields
-      .map((f) => `${f.name.name}: ${formatTypeExpr(f.type, indent, cc)}`)
-      .join(', ');
+    const fs = te.fields.map(f => `${f.name.name}: ${formatTypeExpr(f.type, indent, cc)}`).join(', ');
     return `{ ${fs} }${opt}`;
   }
   if (te.kind === 'inline_subset') {
-    const members = te.members.map((m) => m.name).join(', ');
+    const members = te.members.map(m => m.name).join(', ');
     return `${formatTypeRef(te.enumRef)} in { ${members} }`;
   }
   let s = formatTypeRef(te.ref);
   if (te.typeArgs.length > 0) {
-    s += `<${te.typeArgs.map((a) => formatTypeExpr(a, indent, cc)).join(', ')}>`;
+    s += `<${te.typeArgs.map(a => formatTypeExpr(a, indent, cc)).join(', ')}>`;
   }
   if (te.bounds !== undefined) {
     s += `(${formatFieldInitsInline(te.bounds, indent, cc)})`;
@@ -52,7 +30,7 @@ export function formatTypeExpr(te: TypeExpr, indent = '', cc?: CommentCursor): s
 }
 
 export function formatParams(params: readonly Param[]): string {
-  return params.map((p) => `${p.name.name}: ${formatTypeExpr(p.type)}`).join(', ');
+  return params.map(p => `${p.name.name}: ${formatTypeExpr(p.type)}`).join(', ');
 }
 
 export function formatOutcome(out: Outcome, indent = '', cc?: CommentCursor): string {
@@ -175,40 +153,34 @@ export function formatExpr(expr: Expr, indent = '', cc?: CommentCursor): string 
     case 'unchanged_all':
       return 'unchanged_all';
     case 'state_field':
-      return expr.area !== undefined
-        ? `${expr.area.name}::state.${expr.field.name}`
-        : `state.${expr.field.name}`;
+      return expr.area !== undefined ? `${expr.area.name}::state.${expr.field.name}` : `state.${expr.field.name}`;
     case 'ref':
       return formatQualifiedName(expr.name);
     case 'builtin':
-      return `${expr.name}(${expr.args.map((a) => formatExpr(a, indent, cc)).join(', ')})`;
+      return `${expr.name}(${expr.args.map(a => formatExpr(a, indent, cc)).join(', ')})`;
     case 'map_of': {
       if (expr.comp !== undefined) {
         const w = expr.comp.where !== undefined ? ` where ${formatExpr(expr.comp.where, indent, cc)}` : '';
         return `map_of([${formatExpr(expr.comp.key, indent, cc)} -> ${formatExpr(expr.comp.value, indent, cc)} for ${expr.comp.item.name} in ${formatExpr(expr.comp.iter, indent, cc)}${w}])`;
       }
-      const entries = expr.entries
-        .map((e) => `${formatExpr(e.key, indent, cc)} -> ${formatExpr(e.value, indent, cc)}`)
-        .join(', ');
+      const entries = expr.entries.map(e => `${formatExpr(e.key, indent, cc)} -> ${formatExpr(e.value, indent, cc)}`).join(', ');
       return `map_of([${entries}])`;
     }
     case 'record_lit': {
       const ta =
         expr.typeArgs !== undefined && expr.typeArgs.length > 0
-          ? `<${expr.typeArgs.map((a) => formatTypeExpr(a, indent, cc)).join(', ')}>`
+          ? `<${expr.typeArgs.map(a => formatTypeExpr(a, indent, cc)).join(', ')}>`
           : '';
       const prefix = expr.typeRef !== undefined ? `${formatTypeRef(expr.typeRef)}${ta} ` : '';
       if (expr.fields.length === 0) return `${prefix}{}`;
       return `${prefix}{ ${formatFieldInitsInline(expr.fields, indent, cc)} }`;
     }
     case 'set_lit':
-      return expr.elements.length === 0
-        ? '{}'
-        : `{${expr.elements.map((e) => formatExpr(e, indent, cc)).join(', ')}}`;
+      return expr.elements.length === 0 ? '{}' : `{${expr.elements.map(e => formatExpr(e, indent, cc)).join(', ')}}`;
     case 'list_lit':
-      return `[${expr.elements.map((e) => formatExpr(e, indent, cc)).join(', ')}]`;
+      return `[${expr.elements.map(e => formatExpr(e, indent, cc)).join(', ')}]`;
     case 'tuple_lit':
-      return `(${expr.elements.map((e) => formatExpr(e, indent, cc)).join(', ')})`;
+      return `(${expr.elements.map(e => formatExpr(e, indent, cc)).join(', ')})`;
     case 'set_comp': {
       const w = expr.where !== undefined ? ` where ${formatExpr(expr.where, indent, cc)}` : '';
       return `{${formatExpr(expr.expr, indent, cc)} for ${expr.item.name} in ${formatExpr(expr.iter, indent, cc)}${w}}`;
@@ -232,7 +204,7 @@ export function formatExpr(expr: Expr, indent = '', cc?: CommentCursor): string 
     case 'tuple_proj':
       return `${formatChild(expr.target, 13, indent, cc)}.${expr.rawIndex}`;
     case 'call':
-      return `${formatChild(expr.callee, 13, indent, cc)}(${expr.args.map((a) => formatExpr(a, indent, cc)).join(', ')})`;
+      return `${formatChild(expr.callee, 13, indent, cc)}(${expr.args.map(a => formatExpr(a, indent, cc)).join(', ')})`;
     case 'with':
       return `${formatChild(expr.target, 13, indent, cc)} with { ${formatFieldInitsInline(expr.fields, indent, cc)} }`;
     case 'unary': {

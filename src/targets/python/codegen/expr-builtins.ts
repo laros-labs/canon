@@ -15,9 +15,7 @@ function optionIsBoxed(resultType: SemType, colExpr?: IrExpr): boolean {
 }
 
 function areaStateRoot(areaName: string, ctx: PyCompileContext): string {
-  return areaName !== ctx.area.areaName
-    ? `getattr(${ctx.ctxVar}.state.imported, ${JSON.stringify(areaName)})`
-    : `${ctx.ctxVar}.state`;
+  return areaName !== ctx.area.areaName ? `getattr(${ctx.ctxVar}.state.imported, ${JSON.stringify(areaName)})` : `${ctx.ctxVar}.state`;
 }
 
 /** Compiles a Canon builtin function call into a single valid Python 3.12+ expression. */
@@ -165,9 +163,7 @@ export function compilePyBuiltin(
       const at = unwrapType(args[0]!.type);
       const col = compileExpr(args[0]!, ctx);
       const needle = compileExpr(args[1]!, ctx);
-      return at.kind === 'string'
-        ? `((${needle}) in (${col}))`
-        : `any(canon_eq(_c_el, (${needle})) for _c_el in (${col}))`;
+      return at.kind === 'string' ? `((${needle}) in (${col}))` : `any(canon_eq(_c_el, (${needle})) for _c_el in (${col}))`;
     }
     case 'starts_with':
       return `(${compileExpr(args[0]!, ctx)}).startswith(${compileExpr(args[1]!, ctx)})`;

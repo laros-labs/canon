@@ -1,20 +1,9 @@
 import type { SpecFile } from './ast.ts';
 import { canonicalTargetId, isKnownTargetAlias } from './target.ts';
 import type { Diagnostic, Span } from './diagnostics.ts';
-import {
-  addDiag,
-  fileForSpan,
-  type AreaEnv,
-  type CheckedFileInput,
-  type CheckOptions,
-  type ProgramEnv,
-} from './env.ts';
+import { addDiag, fileForSpan, type AreaEnv, type CheckedFileInput, type CheckOptions, type ProgramEnv } from './env.ts';
 import { partitionAndMergeAreaFiles } from './resolver/fragments.ts';
-import {
-  allEntitiesAllowedInArea,
-  checkCrossAreaQualifiedTypeRefs,
-  detectReadsCycles,
-} from './resolver/cross-area.ts';
+import { allEntitiesAllowedInArea, checkCrossAreaQualifiedTypeRefs, detectReadsCycles } from './resolver/cross-area.ts';
 import { collectAreaCrossRefs } from './resolver/cross-refs.ts';
 import { checkGenericExpandingCycles, checkRecTypes } from './resolver/generics.ts';
 import { checkAreaRulesAndPurity } from './resolver/purity.ts';
@@ -22,34 +11,18 @@ import { topoSortDag } from './resolver/topo.ts';
 import { populateAreaSkeletons } from './resolver/skeletons.ts';
 import { resolveAreaAliases, resolveAreaTypesAndSigs } from './resolver/types.ts';
 import { resolveUses } from './resolver/uses.ts';
-import {
-  checkAtomEntities,
-  checkDeclRationales,
-  checkNonEntityCycles,
-} from './resolver/validation.ts';
+import { checkAtomEntities, checkDeclRationales, checkNonEntityCycles } from './resolver/validation.ts';
 import { containsEntityType } from './types.ts';
 
 export * from './env.ts';
 
-export type ResolveResult = {
-  readonly program: ProgramEnv;
-  readonly diagnostics: readonly Diagnostic[];
-};
+export type ResolveResult = { readonly program: ProgramEnv; readonly diagnostics: readonly Diagnostic[] };
 
-function normalizeFileInputs(
-  files: readonly (SpecFile | CheckedFileInput)[],
-): readonly CheckedFileInput[] {
-  return files.map((item) =>
-    'ast' in item
-      ? item
-      : { file: `${item.area.name.name}.canon`, ast: item },
-  );
+function normalizeFileInputs(files: readonly (SpecFile | CheckedFileInput)[]): readonly CheckedFileInput[] {
+  return files.map(item => ('ast' in item ? item : { file: `${item.area.name.name}.canon`, ast: item }));
 }
 
-export function resolveProgram(
-  files: readonly (SpecFile | CheckedFileInput)[],
-  options?: CheckOptions,
-): ResolveResult {
+export function resolveProgram(files: readonly (SpecFile | CheckedFileInput)[], options?: CheckOptions): ResolveResult {
   const inputs = normalizeFileInputs(files);
   const strictImportsOnly = options?.strictImportsOnly === true;
   const diags: Diagnostic[] = [];
@@ -67,7 +40,11 @@ export function resolveProgram(
     const adapters = new Map<string, Span>();
     const adapterTargetKeys = new Set<string>();
     for (const c of spec.area.clauses) {
-      if ((c.kind === 'binds_fn' || c.kind === 'binds_schema' || c.kind === 'binds_adapter') && c.forTarget !== undefined && !isKnownTargetAlias(c.forTarget.name)) {
+      if (
+        (c.kind === 'binds_fn' || c.kind === 'binds_schema' || c.kind === 'binds_adapter') &&
+        c.forTarget !== undefined &&
+        !isKnownTargetAlias(c.forTarget.name)
+      ) {
         addDiag(
           diags,
           'E508',
@@ -81,23 +58,9 @@ export function resolveProgram(
         if (importsOnly === null) importsOnly = new Set<string>();
         for (const a of c.areas) {
           if (a.name === areaName) {
-            addDiag(
-              diags,
-              'E504',
-              file,
-              a.span,
-              `Area "${areaName}" cannot list itself in "imports only".`,
-              { area: areaName },
-            );
+            addDiag(diags, 'E504', file, a.span, `Area "${areaName}" cannot list itself in "imports only".`, { area: areaName });
           } else if (importsOnly.has(a.name)) {
-            addDiag(
-              diags,
-              'E202',
-              file,
-              a.span,
-              `Duplicate area "${a.name}" in "imports only".`,
-              { area: areaName },
-            );
+            addDiag(diags, 'E202', file, a.span, `Duplicate area "${a.name}" in "imports only".`, { area: areaName });
           } else {
             importsOnly.add(a.name);
           }
@@ -123,14 +86,7 @@ export function resolveProgram(
         const seenKey = `${c.name.name}::${tKey}`;
         const untargetedKey = `${c.name.name}::*`;
         if (adapterTargetKeys.has(seenKey) || adapterTargetKeys.has(untargetedKey) || (tKey === '*' && adapters.has(c.name.name))) {
-          addDiag(
-            diags,
-            'E202',
-            file,
-            c.name.span,
-            `Duplicate adapter binding "${c.name.name}".`,
-            { area: areaName },
-          );
+          addDiag(diags, 'E202', file, c.name.span, `Duplicate adapter binding "${c.name.name}".`, { area: areaName });
         } else {
           adapterTargetKeys.add(seenKey);
           if (!adapters.has(c.name.name)) adapters.set(c.name.name, c.name.span);
@@ -181,7 +137,9 @@ export function resolveProgram(
           continue;
         }
         if (area.importsOnly !== null && !area.importsOnly.has(a.name)) {
-          addDiag(diags, 'E504', area.file, a.span, `Area "${area.areaName}" cannot read "${a.name}" (not listed in "imports only").`, { area: area.areaName });
+          addDiag(diags, 'E504', area.file, a.span, `Area "${area.areaName}" cannot read "${a.name}" (not listed in "imports only").`, {
+            area: area.areaName,
+          });
         }
         rDeps.add(a.name);
         deps.add(a.name);
@@ -191,14 +149,9 @@ export function resolveProgram(
     for (const u of area.spec.uses) {
       const target = u.area.name;
       if (target === area.areaName) {
-        addDiag(
-          diags,
-          'E504',
-          fileForSpan(area, u.span),
-          u.span,
-          `Area "${area.areaName}" cannot import from itself.`,
-          { area: area.areaName },
-        );
+        addDiag(diags, 'E504', fileForSpan(area, u.span), u.span, `Area "${area.areaName}" cannot import from itself.`, {
+          area: area.areaName,
+        });
         continue;
       }
       if (area.importsOnly !== null && !area.importsOnly.has(target)) {
@@ -224,14 +177,7 @@ export function resolveProgram(
             if (a.name === area.areaName || seenImports.has(a.name)) continue;
             seenImports.add(a.name);
             if (!areas.has(a.name)) {
-              addDiag(
-                diags,
-                'E201',
-                area.file,
-                a.span,
-                `Unknown area "${a.name}" in "imports only" clause.`,
-                { area: area.areaName },
-              );
+              addDiag(diags, 'E201', area.file, a.span, `Unknown area "${a.name}" in "imports only" clause.`, { area: area.areaName });
             }
           }
         }
@@ -326,25 +272,16 @@ export function resolveProgram(
   return { program, diagnostics: diags };
 }
 
-function topoSortAreas(
-  areas: Map<string, AreaEnv>,
-  edges: Map<string, Set<string>>,
-  diags: Diagnostic[],
-): AreaEnv[] {
+function topoSortAreas(areas: Map<string, AreaEnv>, edges: Map<string, Set<string>>, diags: Diagnostic[]): AreaEnv[] {
   const names = topoSortDag(
     areas.keys(),
-    (name) => edges.get(name) ?? [],
+    name => edges.get(name) ?? [],
     (cycle, name) => {
       const area = areas.get(name)!;
-      addDiag(
-        diags,
-        'E504',
-        area.file,
-        area.header.name.span,
-        `Circular area import dependency detected: ${cycle.join(' -> ')}.`,
-        { area: area.areaName },
-      );
+      addDiag(diags, 'E504', area.file, area.header.name.span, `Circular area import dependency detected: ${cycle.join(' -> ')}.`, {
+        area: area.areaName,
+      });
     },
   );
-  return names.map((name) => areas.get(name)!).filter((a) => a !== undefined);
+  return names.map(name => areas.get(name)!).filter(a => a !== undefined);
 }
