@@ -8,13 +8,7 @@ import type { StringAlphabet } from './types-core.ts';
 
 export type StringFormat = 'iana_timezone' | 'iso_date' | 'uuid' | 'email' | 'slug';
 
-export const VALID_STRING_FORMATS: ReadonlySet<string> = new Set([
-  'iana_timezone',
-  'iso_date',
-  'uuid',
-  'email',
-  'slug',
-]);
+export const VALID_STRING_FORMATS: ReadonlySet<string> = new Set(['iana_timezone', 'iso_date', 'uuid', 'email', 'slug']);
 
 export function isValidStringFormat(value: string): value is StringFormat {
   return VALID_STRING_FORMATS.has(value);

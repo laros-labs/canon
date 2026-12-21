@@ -84,7 +84,9 @@ enum_branch_allow = [
   { enum = "ClaimOp", area = "values", folders = ["src/core/ranking/", "src/core/resolve/"], except = ["src/core/resolve/legacy/"] },
 ]
 `,
-      'tsconfig.json': JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true } }),
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true },
+      }),
       'specs/values.canon': `canon 0.8
 area values
   owns code "src/core/values/"
@@ -121,7 +123,9 @@ allow_imports = [
   { folders = ["shells/site/src/"], local_only = true, allow_packages = ["preact"], allow_dynamic = false, except = ["shells/site/src/dev/**"] },
 ]
 `,
-      'tsconfig.json': JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true } }),
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true },
+      }),
       'specs/site.canon': `canon 0.8\narea site\n  owns code "shells/site/src/"\nrule ok() -> Bool because "Site isolation." = true\n`,
       'shells/site/src/util.ts': `export const x = 1;\n`,
       'shells/site/src/good.ts': `import { h } from 'preact';\nimport { x } from './util.ts';\nexport const ok = () => [h, x];\n`,

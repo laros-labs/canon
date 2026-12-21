@@ -65,7 +65,10 @@ function compileAtomFieldCandidates(
     }
     const pool = resolveStringSamplePool(t);
     if (pool !== undefined && pool.length > 0) {
-      return `[${pool.slice(0, 8).map(s => JSON.stringify(s)).join(', ')}]`;
+      return `[${pool
+        .slice(0, 8)
+        .map(s => JSON.stringify(s))
+        .join(', ')}]`;
     }
     const minLen = Math.max(0, t.min);
     const maxLen = Math.max(minLen, t.max);

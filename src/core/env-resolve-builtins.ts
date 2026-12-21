@@ -132,13 +132,7 @@ function resolveStringBounds(area: AreaEnv, bounds: readonly FieldInit[], span: 
       if (b.value.kind === 'ref' && b.value.name.segments.length === 1 && isValidStringFormat(b.value.name.segments[0]!.name)) {
         format = b.value.name.segments[0]!.name;
       } else {
-        areaDiag(
-          diags,
-          area,
-          'E205',
-          b.value.span,
-          `Invalid String format; expected one of ${[...VALID_STRING_FORMATS].join(', ')}.`,
-        );
+        areaDiag(diags, area, 'E205', b.value.span, `Invalid String format; expected one of ${[...VALID_STRING_FORMATS].join(', ')}.`);
       }
     } else if (key === 'sample') {
       sampleSpan = b.value.span;
@@ -165,7 +159,13 @@ function resolveStringBounds(area: AreaEnv, bounds: readonly FieldInit[], span: 
     for (const s of sample) {
       const len = [...s].length;
       if (len < minLen || len > maxLen) {
-        areaDiag(diags, area, 'E205', sampleSpan ?? span, `String sample ${JSON.stringify(s)} length ${len} is outside ${minLen}..${maxLen}.`);
+        areaDiag(
+          diags,
+          area,
+          'E205',
+          sampleSpan ?? span,
+          `String sample ${JSON.stringify(s)} length ${len} is outside ${minLen}..${maxLen}.`,
+        );
       }
       if (alphabet !== undefined && !matchesAlphabet(s, alphabet)) {
         areaDiag(diags, area, 'E205', sampleSpan ?? span, `String sample ${JSON.stringify(s)} fails alphabet "${alphabet}".`);
@@ -177,7 +177,13 @@ function resolveStringBounds(area: AreaEnv, bounds: readonly FieldInit[], span: 
   } else if (format !== undefined) {
     const pool = resolveStringSamplePool({ min: minLen, max: maxLen, alphabet, format });
     if (pool !== undefined && pool.length === 0) {
-      areaDiag(diags, area, 'E205', span, `String format "${format}" has no default samples matching len ${minLen}..${maxLen}${alphabet ? ` and alphabet "${alphabet}"` : ''}; specify "sample".`);
+      areaDiag(
+        diags,
+        area,
+        'E205',
+        span,
+        `String format "${format}" has no default samples matching len ${minLen}..${maxLen}${alphabet ? ` and alphabet "${alphabet}"` : ''}; specify "sample".`,
+      );
     }
   }
   return {

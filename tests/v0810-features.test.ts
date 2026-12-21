@@ -45,7 +45,9 @@ describe('0.8.10 Workstream A — E506 before E509', () => {
   test('TS adapter returning error on create reports E506 with error code, while missing handle on ok still reports E509', () => {
     const ws = makeWs('e506-ts', {
       'canon.toml': `[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "typescript"\n[verification]\nfc_runs = 5\n`,
-      'tsconfig.json': JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true } }),
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true },
+      }),
       'specs/items.canon': `canon 0.8
 area items
   owns code "src/"
@@ -141,7 +143,9 @@ describe('0.8.10 Workstream B — W514/W515 silence & --quiet-warnings', () => {
     const longFile = `${Array.from({ length: 30 }, (_, i) => `export const v${i} = ${i};`).join('\n')}\n`;
     const ws = makeWs('quiet-warn', {
       'canon.toml': `[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "typescript"\n[hygiene]\nmax_code_lines = 5\n`,
-      'tsconfig.json': JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true } }),
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true },
+      }),
       'specs/demo.canon': `canon 0.8
 area demo
   owns code "src/"
@@ -203,13 +207,17 @@ describe('0.8.10 Workstream C — constrained String generators (format & sample
     const emptySample = check(`canon 0.8\narea a\nrule f(x: String(sample: [])) -> Bool because "x." = true\n`);
     expect(emptySample.some(d => d.code === 'E205')).toBe(true);
 
-    const badSample = check(`canon 0.8\narea a\nrule f(x: String(format: iana_timezone, sample: ["Not/A_Zone"])) -> Bool because "x." = true\n`);
+    const badSample = check(
+      `canon 0.8\narea a\nrule f(x: String(format: iana_timezone, sample: ["Not/A_Zone"])) -> Bool because "x." = true\n`,
+    );
     expect(badSample.some(d => d.code === 'E205')).toBe(true);
 
     const badLit = check(`canon 0.8\narea a\nrule f() -> String(format: iana_timezone) because "x." = "bad tz!"\n`);
     expect(badLit.some(d => d.code === 'E205')).toBe(true);
 
-    const okSample = check(`canon 0.8\narea a\nrule f(x: String(sample: ["UTC", "Europe/Madrid"])) -> Bool because "Accepts valid sample pool strings." = true\n`);
+    const okSample = check(
+      `canon 0.8\narea a\nrule f(x: String(sample: ["UTC", "Europe/Madrid"])) -> Bool because "Accepts valid sample pool strings." = true\n`,
+    );
     expect(okSample.filter(d => d.severity === 'error')).toEqual([]);
   });
 
@@ -233,7 +241,9 @@ action open_tenant(tz: String(sample: ["UTC", "Europe/Madrid", "America/New_York
 `;
     const ws = makeWs('tz-fuzz', {
       'canon.toml': `[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "typescript"\n[verification]\nfc_runs = 20\n`,
-      'tsconfig.json': JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true } }),
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true },
+      }),
       'specs/tenancy.canon': tenancySpec,
       'specs/app.canon': `canon 0.8
 area app
@@ -370,10 +380,16 @@ barrel = [
     expect(cfg.boundaries.no_cycles_rule).toEqual({ folders: ['src/core/'], except: ['src/core/legacy/'] });
     expect(cfg.boundaries.barrel_rules?.length).toBe(2);
 
-    expect(() => parseCanonConfig(`[project]\nspec_version = "0.8"\n[boundaries]\nno_cycles = { unknown = [] }\n`)).toThrow(CanonConfigError);
+    expect(() => parseCanonConfig(`[project]\nspec_version = "0.8"\n[boundaries]\nno_cycles = { unknown = [] }\n`)).toThrow(
+      CanonConfigError,
+    );
     expect(() => parseCanonConfig(`[project]\nspec_version = "0.8"\n[boundaries]\nbarrel = []\n`)).toThrow(CanonConfigError);
-    expect(() => parseCanonConfig(`[project]\nspec_version = "0.8"\n[boundaries]\nbarrel = { folders = ["src/"] }\n`)).toThrow(CanonConfigError);
-    expect(() => parseCanonConfig(`[project]\nspec_version = "0.8"\n[boundaries]\nbarrel = { file = "a/index.ts" }\n`)).toThrow(CanonConfigError);
+    expect(() => parseCanonConfig(`[project]\nspec_version = "0.8"\n[boundaries]\nbarrel = { folders = ["src/"] }\n`)).toThrow(
+      CanonConfigError,
+    );
+    expect(() => parseCanonConfig(`[project]\nspec_version = "0.8"\n[boundaries]\nbarrel = { file = "a/index.ts" }\n`)).toThrow(
+      CanonConfigError,
+    );
   });
 
   test('TS scoped no_cycles and barrel enforce folders/except and multi-rule barrels', () => {
@@ -389,7 +405,9 @@ barrel = [
   { file = "index.ts", folders = ["src/features/"], except = ["src/allowed.ts"] },
 ]
 `,
-      'tsconfig.json': JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true } }),
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true },
+      }),
       'specs/app.canon': `canon 0.8\narea app\nrule ok() -> Bool because "Ok." = true\n`,
       // Cycle inside scoped folder -> E516
       'src/core/a.ts': `import { b } from './b.ts';\nexport const a = () => b();\n`,

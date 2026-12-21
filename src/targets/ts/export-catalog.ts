@@ -51,7 +51,12 @@ function docCommentOf(sf: ts.SourceFile, source: string, node: ts.Node): string 
     if (!raw.startsWith('/**')) continue;
     const between = source.slice(r.end, node.getStart(sf)).trim();
     if (between.length > 0) continue;
-    return squash(raw.slice(3, -2).replace(/^\s*\*\s?/gm, '').trim());
+    return squash(
+      raw
+        .slice(3, -2)
+        .replace(/^\s*\*\s?/gm, '')
+        .trim(),
+    );
   }
   return '';
 }
@@ -126,7 +131,14 @@ function walkExports(
   seenEntries: Set<string>,
   out: ExportCatalogEntry[],
 ): void {
-  const key = `${absFile}\0${aliasMap ? [...aliasMap.entries()].sort().map(e => `${e[0]}=${e[1]}`).join(',') : '*'}`;
+  const key = `${absFile}\0${
+    aliasMap
+      ? [...aliasMap.entries()]
+          .sort()
+          .map(e => `${e[0]}=${e[1]}`)
+          .join(',')
+      : '*'
+  }`;
   if (visiting.has(key)) return;
   visiting.add(key);
 

@@ -80,7 +80,12 @@ export async function runExports(args: readonly string[]): Promise<number> {
 
   const rawFiles = Array.isArray(parsed.values.file) ? parsed.values.file.filter((v): v is string => typeof v === 'string') : [];
   const rawAreas = Array.isArray(parsed.values.area) ? parsed.values.area.filter((v): v is string => typeof v === 'string') : [];
-  const areaNames = rawAreas.flatMap(a => a.split(',').map(s => s.trim()).filter(Boolean));
+  const areaNames = rawAreas.flatMap(a =>
+    a
+      .split(',')
+      .map(s => s.trim())
+      .filter(Boolean),
+  );
   const targetFiles: string[] = rawFiles.map(f => resolve(cwd, f));
 
   if (targetFiles.length === 0 && areaNames.length === 0) {

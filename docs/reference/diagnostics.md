@@ -96,7 +96,7 @@ Use the exit status to distinguish failed checks from CLI errors. See [CLI and M
 | `E502`          | Bound schema shape mismatch                                                                                                      |
 | `W503`          | Schema refinement could not be verified                                                                                          |
 | `E504`          | Unauthorized area import                                                                                                         |
-| `E505`          | Foreign enum branching (outside owning area and `[boundaries] enum_branch_allow`)                                               |
+| `E505`          | Foreign enum branching (outside owning area and `[boundaries] enum_branch_allow`)                                                |
 | `E506`          | Oracle mismatch (checked before `E509` on adapter steps so returned errors surface directly)                                     |
 | `E507`          | Impure rule bind                                                                                                                 |
 | `E508`          | Unbound owned enum                                                                                                               |
