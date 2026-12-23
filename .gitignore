@@ -3,6 +3,7 @@ dist/
 build/
 .canon-gen/
 .canon/cache/
+.canon/witnesses/
 .canon/task.canon
 *.tsbuildinfo
 *.tgz

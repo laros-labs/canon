@@ -8,6 +8,7 @@ import type { TargetAnalysisContext, TargetReuseContext } from '../../core/targe
 import { boundaryRuleApplies, tsContractCloneSeverity, tsMemberArrayVerdict } from './canon_typescript.rules.canon.ts';
 import type { ArrayOrderMatch, ContractCloneMode } from './canon_typescript.types.canon.ts';
 import { extractFileContractCandidates, type ExtractedLiteralType, type ExtractedMemberArray } from './contract-dupes-extract.ts';
+import { buildV09ContractMetaIndex, checkFileV09ContractDuplicates, isGeneratedV09Suffix } from './contract-dupes-v09.ts';
 import { buildTsContractAllowlist, buildTsGeneratedContractIndex, suggestContractImport } from './contract-index-ts.ts';
 import {
   classifyContractCandidate,
@@ -299,13 +300,19 @@ export function analyzeTsContractDuplicates(
   diags: Diagnostic[],
 ): void {
   const tsAppCfg = ctx.config.codegen.ts_app;
-  if (tsAppCfg === undefined) return;
+  if (tsAppCfg === undefined && ctx.config.codegen.ts_zod === undefined) return;
   const typeMode = toSpecCloneMode(ctx.config.hygiene.generated_type_clones);
   const memberMode = toSpecCloneMode(ctx.config.hygiene.generated_member_clones);
   if (typeMode === 'clone_mode_off' && memberMode === 'clone_mode_off') return;
 
   const index = buildTsGeneratedContractIndex(ctx.program, ctx.config);
-  if (index.contracts.length === 0) return;
+  const v09Index = buildV09ContractMetaIndex(ctx.program, ctx.config, index);
+  const hasV09Targets =
+    v09Index.recordsByFieldSet.size > 0 ||
+    v09Index.unionsByTagSet.size > 0 ||
+    v09Index.lattices.length > 0 ||
+    v09Index.finiteByMembership.size > 0;
+  if (index.contracts.length === 0 && !hasV09Targets) return;
 
   const allow = buildTsContractAllowlist(ctx.config);
   const ownedFolders = buildOwnedFolders(ctx);
@@ -335,19 +342,23 @@ export function analyzeTsContractDuplicates(
     const normPath = toPosixPath(file.path);
     if (normPath.startsWith('node_modules/') || normPath.includes('/node_modules/')) continue;
     if (isGeneratedHygieneExempt(normPath, file.content, ctx.config, codegenDirs, lockMap)) continue;
+    if (isGeneratedV09Suffix(normPath)) continue;
     if (test_patterns.some(pat => matchesGlobPattern(normPath, pat))) continue;
 
     const sf = sourceCache.get(normPath, file.content);
-    const extracted = extractFileContractCandidates(sf, contractTypeNames);
-    if (typeMode !== 'clone_mode_off') {
-      for (const decl of extracted.types) {
-        checkTypeCandidate(decl, file.path, normPath, sf, index, allow, tsAppCfg, ownedFolders, ctx, barrelRuleDirs, typeMode, diags);
+    if (tsAppCfg !== undefined) {
+      const extracted = extractFileContractCandidates(sf, contractTypeNames);
+      if (typeMode !== 'clone_mode_off') {
+        for (const decl of extracted.types) {
+          checkTypeCandidate(decl, file.path, normPath, sf, index, allow, tsAppCfg, ownedFolders, ctx, barrelRuleDirs, typeMode, diags);
+        }
+      }
+      if (memberMode !== 'clone_mode_off') {
+        for (const arr of extracted.arrays) {
+          checkArrayCandidate(arr, file.path, normPath, sf, index, allow, tsAppCfg, ownedFolders, ctx, barrelRuleDirs, memberMode, diags);
+        }
       }
     }
-    if (memberMode !== 'clone_mode_off') {
-      for (const arr of extracted.arrays) {
-        checkArrayCandidate(arr, file.path, normPath, sf, index, allow, tsAppCfg, ownedFolders, ctx, barrelRuleDirs, memberMode, diags);
-      }
-    }
+    checkFileV09ContractDuplicates(file.path, normPath, sf, index, v09Index, allow, typeMode, memberMode, diags);
   }
 }

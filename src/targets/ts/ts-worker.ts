@@ -1,5 +1,15 @@
 import { readFileSync, writeFileSync } from 'node:fs';
-import { checkProgram, parse, replayCanonicalTrace, type CanonConfig, type Diagnostic, type WitnessFileInput } from '../../core/index.ts';
+import {
+  buildCoverageReport,
+  checkProgram,
+  parse,
+  replayCanonicalTrace,
+  type CanonConfig,
+  type CoverageReport,
+  type Diagnostic,
+  type ObligationOutcome,
+  type WitnessFileInput,
+} from '../../core/index.ts';
 import './bundled-globals.ts';
 import { runConcurrencyTests } from './concurrency-runner.ts';
 import { runAreaLawTests } from './law-runners.ts';
@@ -22,6 +32,9 @@ export interface TsWorkerPayload {
   readonly concurrency?: boolean;
   readonly progress?: boolean;
   readonly strictImportsOnly?: boolean;
+  readonly witnessCacheDir?: string;
+  readonly disableWitnessCache?: boolean;
+  readonly collectCoverage?: boolean;
   readonly witnesses: readonly WitnessFileInput[];
   readonly resultPath: string;
 }
@@ -33,6 +46,8 @@ export interface TsWorkerResult {
   readonly resolvedW411ByArea: Readonly<Record<string, readonly string[]>>;
   readonly concurrencyTrials: number;
   readonly runtime: 'bun' | 'node';
+  readonly obligationOutcomes?: readonly ObligationOutcome[];
+  readonly coverageReport?: CoverageReport;
 }
 
 async function runWorker(payload: TsWorkerPayload): Promise<TsWorkerResult> {
@@ -46,6 +61,7 @@ async function runWorker(payload: TsWorkerPayload): Promise<TsWorkerResult> {
   const allDiags: Diagnostic[] = [];
   const crashes: string[] = [];
   const resolvedW411ByArea: Record<string, string[]> = {};
+  const obligationOutcomes: ObligationOutcome[] = [];
   let testsRun = 0;
   let concurrencyTrials = 0;
 
@@ -84,6 +100,9 @@ async function runWorker(payload: TsWorkerPayload): Promise<TsWorkerResult> {
       ...(payload.draft ? { draft: true } : {}),
       ...(payload.progress ? { progress: true } : {}),
       ...(payload.selectedAdapters.length > 0 ? { selectedAdapterIds: payload.selectedAdapters } : {}),
+      ...(payload.witnessCacheDir !== undefined ? { witnessCacheDir: payload.witnessCacheDir } : {}),
+      ...(payload.disableWitnessCache ? { disableWitnessCache: true } : {}),
+      ...(payload.collectCoverage ? { collectCoverage: true } : {}),
       boundAdapters: loadedAdapters.adapters,
       boundModuleCache,
     };
@@ -104,6 +123,7 @@ async function runWorker(payload: TsWorkerPayload): Promise<TsWorkerResult> {
     allDiags.push(...lawRes.diagnostics);
     crashes.push(...lawRes.crashes);
     testsRun += lawRes.testsRun;
+    if (lawRes.obligationOutcomes !== undefined) obligationOutcomes.push(...lawRes.obligationOutcomes);
     if (lawRes.resolvedW411Examples !== undefined && lawRes.resolvedW411Examples.length > 0) {
       resolvedW411ByArea[area.areaName] = [...lawRes.resolvedW411Examples];
     }
@@ -113,6 +133,7 @@ async function runWorker(payload: TsWorkerPayload): Promise<TsWorkerResult> {
       allDiags.push(...modelRes.diagnostics);
       crashes.push(...modelRes.crashes);
       testsRun += modelRes.testsRun;
+      if (modelRes.obligationOutcomes !== undefined) obligationOutcomes.push(...modelRes.obligationOutcomes);
       if (payload.concurrency) {
         const concRes = await runConcurrencyTests(areaCtx, bound);
         allDiags.push(...concRes.diagnostics);
@@ -141,6 +162,9 @@ async function runWorker(payload: TsWorkerPayload): Promise<TsWorkerResult> {
     resolvedW411ByArea,
     concurrencyTrials,
     runtime: typeof (globalThis as { Bun?: unknown }).Bun !== 'undefined' ? 'bun' : 'node',
+    ...(obligationOutcomes.length > 0
+      ? { obligationOutcomes, coverageReport: buildCoverageReport(obligationOutcomes) }
+      : {}),
   };
 }
 

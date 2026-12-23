@@ -30,6 +30,7 @@ export function isBindsReproCandidate(
   ) => boolean,
   targetFilter?: string,
 ): boolean {
+  if (entry.kind === 'law') return false;
   if (entry.target.kind !== 'binds' && entry.target.kind !== 'spec') return false;
   const headArea = headProgram.areas.get(entry.area);
   if (headArea === undefined) return false;
@@ -72,7 +73,7 @@ export async function verifyBindsReproEntries(params: {
   const pyEntries: ReproEntry[] = [];
   const tsEntries: ReproEntry[] = [];
   for (const r of contract.repro) {
-    if (r.target.kind !== 'binds' && r.target.kind !== 'spec') continue;
+    if (r.kind === 'law' || (r.target.kind !== 'binds' && r.target.kind !== 'spec')) continue;
     const forPy = wsHasPy && isBindsReproCandidate(r, headProgram, exampleUsesBoundSchema, 'python');
     const forTs = wsHasTs && isBindsReproCandidate(r, headProgram, exampleUsesBoundSchema, 'typescript');
     if (r.target.kind === 'binds' && !forPy && !forTs) {
@@ -97,6 +98,7 @@ export async function verifyBindsReproEntries(params: {
   if (tsEntries.length === 0) return diags;
 
   for (const entry of tsEntries) {
+    if (entry.kind === 'law') continue;
     const headArea = headProgram.areas.get(entry.area);
     const exAst = headArea?.spec.decls.find((d): d is ExampleDecl => d.kind === 'ExampleDecl' && d.name.value === entry.exampleName);
     if (headArea === undefined || exAst === undefined) {

@@ -5,10 +5,14 @@
  */
 
 import {
+  DEFAULT_PY_ADAPTER_FILE_SUFFIX,
+  DEFAULT_PY_ADAPTER_PUB_ONLY,
   DEFAULT_PY_PYDANTIC_FILE_SUFFIX,
   DEFAULT_PY_PYDANTIC_PUB_ONLY,
   DEFAULT_PY_STORE_FILE_SUFFIX,
   DEFAULT_PY_STORE_PUB_ONLY,
+  DEFAULT_TS_ADAPTER_FILE_SUFFIX,
+  DEFAULT_TS_ADAPTER_PUB_ONLY,
   DEFAULT_TS_STORE_DECIMAL_RUNTIME,
   DEFAULT_TS_STORE_FILE_SUFFIX,
   DEFAULT_TS_STORE_PUB_ONLY,
@@ -18,13 +22,17 @@ import {
   parseAreasTable,
   parseEnumPrefixesTable,
   parseImportsTable,
+  parsePyAdapterCodegenConfig,
   parsePyPydanticCodegenConfig,
   parsePyStoreCodegenConfig,
+  parseTsAdapterCodegenConfig,
   parseTsStoreCodegenConfig,
   parseTsZodCodegenConfig,
   validateSafeRelDir,
+  type PyAdapterCodegenConfig,
   type PyPydanticCodegenConfig,
   type PyStoreCodegenConfig,
+  type TsAdapterCodegenConfig,
   type TsStoreCodegenConfig,
   type TsZodCodegenConfig,
 } from './config-codegen-schemas.ts';
@@ -33,21 +41,29 @@ import { toPosixPath } from './paths.ts';
 import { CanonConfigError, type TomlValue } from './toml.ts';
 
 export {
+  DEFAULT_PY_ADAPTER_FILE_SUFFIX,
+  DEFAULT_PY_ADAPTER_PUB_ONLY,
   DEFAULT_PY_PYDANTIC_FILE_SUFFIX,
   DEFAULT_PY_PYDANTIC_PUB_ONLY,
   DEFAULT_PY_STORE_FILE_SUFFIX,
   DEFAULT_PY_STORE_PUB_ONLY,
+  DEFAULT_TS_ADAPTER_FILE_SUFFIX,
+  DEFAULT_TS_ADAPTER_PUB_ONLY,
   DEFAULT_TS_STORE_DECIMAL_RUNTIME,
   DEFAULT_TS_STORE_FILE_SUFFIX,
   DEFAULT_TS_STORE_PUB_ONLY,
   DEFAULT_TS_ZOD_FILE_SUFFIX,
   DEFAULT_TS_ZOD_PUB_ONLY,
+  parsePyAdapterCodegenConfig,
   parsePyPydanticCodegenConfig,
   parsePyStoreCodegenConfig,
+  parseTsAdapterCodegenConfig,
   parseTsStoreCodegenConfig,
   parseTsZodCodegenConfig,
+  type PyAdapterCodegenConfig,
   type PyPydanticCodegenConfig,
   type PyStoreCodegenConfig,
+  type TsAdapterCodegenConfig,
   type TsStoreCodegenConfig,
   type TsZodCodegenConfig,
 };
@@ -86,13 +102,15 @@ export interface CodegenConfig {
   readonly py_pydantic?: PyPydanticCodegenConfig;
   readonly ts_store?: TsStoreCodegenConfig;
   readonly py_store?: PyStoreCodegenConfig;
+  readonly ts_adapter?: TsAdapterCodegenConfig;
+  readonly py_adapter?: PyAdapterCodegenConfig;
 }
 
 export const DEFAULT_CODEGEN_CONFIG: CodegenConfig = {};
 export const DEFAULT_TS_APP_SPLITS: readonly TsAppSplitKind[] = ['types', 'rules', 'transitions', 'machine'];
 export const DEFAULT_TS_APP_FILE_SUFFIX = '.gen.ts';
 
-const ALLOWED_CODEGEN_KEYS = new Set(['ts_app', 'ts_zod', 'py_pydantic', 'ts_store', 'py_store']);
+const ALLOWED_CODEGEN_KEYS = new Set(['ts_app', 'ts_zod', 'py_pydantic', 'ts_store', 'py_store', 'ts_adapter', 'py_adapter']);
 const ALLOWED_TS_APP_KEYS = new Set([
   'out_dir',
   'runtime',
@@ -125,11 +143,15 @@ export function parseManifestCodegenConfig(raw: TomlValue | undefined): CodegenC
   const pyPydantic = codegenT.py_pydantic !== undefined ? parsePyPydanticCodegenConfig(codegenT.py_pydantic) : undefined;
   const tsStore = codegenT.ts_store !== undefined ? parseTsStoreCodegenConfig(codegenT.ts_store) : undefined;
   const pyStore = codegenT.py_store !== undefined ? parsePyStoreCodegenConfig(codegenT.py_store) : undefined;
+  const tsAdapter = codegenT.ts_adapter !== undefined ? parseTsAdapterCodegenConfig(codegenT.ts_adapter) : undefined;
+  const pyAdapter = codegenT.py_adapter !== undefined ? parsePyAdapterCodegenConfig(codegenT.py_adapter) : undefined;
   const companionConfigs: Omit<CodegenConfig, 'ts_app'> = {
     ...(tsZod !== undefined ? { ts_zod: tsZod } : {}),
     ...(pyPydantic !== undefined ? { py_pydantic: pyPydantic } : {}),
     ...(tsStore !== undefined ? { ts_store: tsStore } : {}),
     ...(pyStore !== undefined ? { py_store: pyStore } : {}),
+    ...(tsAdapter !== undefined ? { ts_adapter: tsAdapter } : {}),
+    ...(pyAdapter !== undefined ? { py_adapter: pyAdapter } : {}),
   };
   if (codegenT.ts_app === undefined) {
     return companionConfigs;
@@ -344,6 +366,8 @@ export function collectCodegenOutputDirs(config: {
   addCodegenCfg(config.codegen.py_pydantic);
   addCodegenCfg(config.codegen.ts_store);
   addCodegenCfg(config.codegen.py_store);
+  addCodegenCfg(config.codegen.ts_adapter);
+  addCodegenCfg(config.codegen.py_adapter);
   return [...dirs].sort();
 }
 

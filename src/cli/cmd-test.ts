@@ -1,11 +1,14 @@
 import { resolve } from 'node:path';
 import {
+  buildCoverageReport,
   canonicalTargetId,
   checkProgram,
   clauseMatchesTarget,
+  formatCoverageReportHuman,
   formatDiagnosticsJson,
   resolveWorkspaceTargets,
   type Diagnostic,
+  type ObligationOutcome,
   type WitnessFileInput,
 } from '../core/index.ts';
 import type { AreaRunnerContext, SuiteRunSummary } from '../targets/ts/runner-types.ts';
@@ -55,6 +58,9 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
     seed: { type: 'string' },
     concurrency: { type: 'boolean' },
     'replay-witnesses': { type: 'string' },
+    'coverage-report': { type: 'boolean' },
+    'witness-cache': { type: 'string' },
+    'no-witness-cache': { type: 'boolean' },
     'quiet-warnings': { type: 'boolean' },
   });
   if (parsed === null) return 2;
@@ -75,6 +81,22 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
   const runAll = parsed.values.all === true;
   const concurrency = parsed.values.concurrency === true;
   const quietWarnings = parsed.values['quiet-warnings'] === true;
+  const coverageEnabled = parsed.values['coverage-report'] === true;
+  const disableWitnessCache = parsed.values['no-witness-cache'] === true;
+  const rawWitnessCache = parsed.values['witness-cache'];
+  if (typeof rawWitnessCache === 'string' && disableWitnessCache) {
+    console.error(formatCliUsageError('test', '"--witness-cache" cannot be combined with "--no-witness-cache"'));
+    return 2;
+  }
+  if (typeof rawWitnessCache === 'string' && rawWitnessCache.trim().length === 0) {
+    console.error(formatCliUsageError('test', '"--witness-cache" requires a non-empty directory path'));
+    return 2;
+  }
+  const witnessCacheDir = disableWitnessCache
+    ? undefined
+    : typeof rawWitnessCache === 'string'
+      ? resolve(cwd, rawWitnessCache.trim())
+      : resolve(cfgRes.workspaceRoot, '.canon', 'witnesses');
 
   let cliRuns: number | undefined;
   if (typeof parsed.values.runs === 'string') {
@@ -223,6 +245,7 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
 
   const outGenDir = resolve(cfgRes.workspaceRoot, cfgRes.config.project.gen_dir);
   const crashes: string[] = [];
+  const obligationOutcomes: ObligationOutcome[] = [];
   let totalRuns = 0;
   let totalConcurrencyTrials = 0;
   const stripResolvedAreaW411 = (areaName: string, resolved: readonly string[]): void => {
@@ -250,11 +273,17 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
             ...(cliSeed !== undefined ? { cliSeed } : {}),
             ...(draft ? { draft: true } : {}),
             ...(concurrency ? { concurrency: true } : {}),
+            ...(witnessCacheDir !== undefined ? { witnessCacheDir } : {}),
+            ...(disableWitnessCache ? { disableWitnessCache: true } : {}),
+            ...(coverageEnabled ? { coverageEnabled: true } : {}),
             ...(!json ? { progress: true } : {}),
             witnesses,
             allDiags,
             crashes,
             onResolvedW411: stripResolvedAreaW411,
+            onObligationOutcomes: outcomes => {
+              obligationOutcomes.push(...outcomes);
+            },
             onTelemetry: t => {
               totalConcurrencyTrials += t.concurrencyTrials;
             },
@@ -273,6 +302,9 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
           ...(cliSeed !== undefined ? { cliSeed } : {}),
           ...(draft ? { draft: true } : {}),
           ...(concurrency ? { concurrency: true } : {}),
+          ...(witnessCacheDir !== undefined ? { witnessCacheDir } : {}),
+          ...(disableWitnessCache ? { disableWitnessCache: true } : {}),
+          ...(coverageEnabled ? { coverageEnabled: true } : {}),
           ...(!json ? { progress: true } : {}),
           strictImportsOnly: cfgRes.hasConfigFile && !usedExplicitFiles && !isNarrowed,
           witnesses,
@@ -280,6 +312,9 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
           allDiags,
           crashes,
           onResolvedW411: stripResolvedAreaW411,
+          onObligationOutcomes: outcomes => {
+            obligationOutcomes.push(...outcomes);
+          },
           onTelemetry: t => {
             totalConcurrencyTrials += t.concurrencyTrials;
           },
@@ -292,8 +327,13 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
   }
 
   const emittedDiags = allDiags.filter(shouldEmitTestDiag);
+  const coverageReport = coverageEnabled ? buildCoverageReport(obligationOutcomes) : undefined;
   if (json) {
-    console.log(formatDiagnosticsJson(emittedDiags));
+    if (coverageReport !== undefined) {
+      console.log(JSON.stringify({ diagnostics: emittedDiags, coverageReport }, null, 2));
+    } else {
+      console.log(formatDiagnosticsJson(emittedDiags));
+    }
     for (const c of crashes) console.error(`canon test crash: ${c}`);
   } else {
     if (emittedDiags.length > 0) {
@@ -307,6 +347,9 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
         ? `, ${totalConcurrencyTrials} concurrency trial(s)${totalConcurrencyTrials === 0 ? ' (no eligible concurrent pairs)' : ''}`
         : '';
       console.log(`canon test: ${activeAreaNames.size} area(s), ${totalRuns} run(s)${concNote} ok`);
+    }
+    if (coverageReport !== undefined) {
+      console.log(formatCoverageReportHuman(coverageReport));
     }
   }
 

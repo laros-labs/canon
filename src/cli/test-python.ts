@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { CanonConfig, Diagnostic, ProgramEnv, WitnessFileInput } from '../core/index.ts';
+import { clauseMatchesTarget, type CanonConfig, type Diagnostic, type ObligationOutcome, type ProgramEnv, type WitnessFileInput } from '../core/index.ts';
 
 export interface PythonAreasTestParams {
   readonly program: ProgramEnv;
@@ -13,11 +13,15 @@ export interface PythonAreasTestParams {
   readonly cliSeed?: number;
   readonly draft?: boolean;
   readonly concurrency?: boolean;
+  readonly witnessCacheDir?: string;
+  readonly disableWitnessCache?: boolean;
+  readonly coverageEnabled?: boolean;
   readonly progress?: boolean;
   readonly witnesses?: readonly WitnessFileInput[];
   readonly allDiags: Diagnostic[];
   readonly crashes: string[];
   readonly onResolvedW411?: (areaName: string, resolved: readonly string[]) => void;
+  readonly onObligationOutcomes?: (outcomes: readonly ObligationOutcome[]) => void;
   readonly onTelemetry?: (t: { readonly concurrencyTrials: number }) => void;
 }
 
@@ -37,11 +41,15 @@ export async function executePythonAreasTestRun(params: PythonAreasTestParams): 
     cliSeed,
     draft,
     concurrency,
+    witnessCacheDir,
+    disableWitnessCache,
+    coverageEnabled,
     progress,
     witnesses,
     allDiags,
     crashes,
     onResolvedW411,
+    onObligationOutcomes,
     onTelemetry,
   } = params;
 
@@ -80,6 +88,44 @@ export async function executePythonAreasTestRun(params: PythonAreasTestParams): 
     });
     if (res.resolvedW411Examples.length > 0 && onResolvedW411 !== undefined) {
       onResolvedW411(area.areaName, res.resolvedW411Examples);
+    }
+    if (coverageEnabled && onObligationOutcomes !== undefined) {
+      const { buildPythonAreaCoverageReport } = await import('../targets/python/py-witness-out.ts');
+      const hasAdapterCrash = res.crashes.length > 0;
+      const boundPyAdapters: string[] = [];
+      for (const c of area.header.clauses) {
+        if (c.kind === 'binds_adapter' && clauseMatchesTarget(c.forTarget?.name, 'python')) {
+          boundPyAdapters.push(c.name.name);
+        }
+      }
+      const selectedPyAdapters =
+        selectedAdapters.length > 0 ? boundPyAdapters.filter(id => selectedAdapters.includes(id)) : boundPyAdapters;
+      const erroredAdapters = new Set<string>();
+      for (const d of res.diagnostics) {
+        if (d.code === 'E501' || d.code === 'E509' || d.code === 'E510') {
+          for (const id of selectedPyAdapters) {
+            if (d.message.includes(`'${id}'`) || d.message.includes(`"${id}"`)) erroredAdapters.add(id);
+          }
+        }
+      }
+      const executedAdapters = hasAdapterCrash ? [] : selectedPyAdapters.filter(id => !erroredAdapters.has(id));
+      const executedModel = !hasAdapterCrash && !res.diagnostics.some(d => d.code === 'E501' || d.code === 'E509' || d.code === 'E510');
+      const cov = buildPythonAreaCoverageReport({
+        area,
+        program,
+        workspaceRoot,
+        outGenDir,
+        ...(witnessCacheDir !== undefined && !disableWitnessCache ? { witnessCacheDir } : {}),
+        ...(selectedAdapters.length > 0 ? { selectedAdapterIds: selectedAdapters } : {}),
+        executedModel,
+        executedAdapters,
+        ...(cliRuns !== undefined ? { cliRuns } : {}),
+        ...(cliSeed !== undefined ? { cliSeed } : {}),
+        diagnostics: res.diagnostics,
+        ...(res.vacuousLaws !== undefined ? { vacuousLaws: res.vacuousLaws } : {}),
+        ...(res.failedWitnesses !== undefined ? { failedWitnesses: res.failedWitnesses } : {}),
+      });
+      onObligationOutcomes(cov.report.obligations);
     }
     allDiags.push(...res.diagnostics);
     crashes.push(...res.crashes);

@@ -6,6 +6,7 @@ export { attachCloneMembers, attachContractRatchetKey, getCloneMembers, getContr
 export * from './adapter.ts';
 export * from './adapter-step.ts';
 export * from './lockdir.ts';
+export * from './runtime/coverage-witness.ts';
 export * from './runtime/witness-replay.ts';
 export * from './runtime/witness-trace.ts';
 export * from './ast.ts';
@@ -27,6 +28,7 @@ export * from './hook.ts';
 export * from './hygiene-canon.ts';
 export * from './hygiene-ratchet.ts';
 export * from './law-coverage.ts';
+export * from './law-obligations.ts';
 export * from './ir/index.ts';
 export * from './lexer.ts';
 export * from './parser.ts';

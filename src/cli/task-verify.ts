@@ -1,10 +1,13 @@
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
   checkIrReimplementation,
   collectCitedDecisions,
   collectTaskDomainTypes,
   collectTaskReferencedAreas,
+  evaluateTransplantedLawWitnessRepro,
   makeDiagnostic,
+  parseCoverageWitnessJson,
   resolveTaskContract,
   resolveTaskVerifyAreas,
   resolveWorkspaceTargets,
@@ -15,6 +18,8 @@ import {
   verifyTaskSpecDiff,
   type CanonConfig,
   type Diagnostic,
+  type ProgramEnv,
+  type SourceFileInput,
   type TargetReuseResult,
   type TaskContractFile,
 } from '../core/index.ts';
@@ -195,6 +200,91 @@ function stripResolvedW411(diags: Diagnostic[], resolvedW411ByArea: ReadonlyMap<
   }
 }
 
+function verifyLawWitnessReproEntries(params: {
+  readonly contract: TaskContractFile;
+  readonly headProgram: ProgramEnv;
+  readonly baseSpecFiles: readonly SourceFileInput[];
+  readonly workspaceRoot: string;
+  readonly baseSha: string;
+  readonly taskFile: string;
+  readonly draft?: boolean;
+}): readonly Diagnostic[] {
+  const { contract, headProgram, baseSpecFiles, workspaceRoot, baseSha, taskFile, draft } = params;
+  const diags: Diagnostic[] = [];
+  for (const entry of contract.repro) {
+    if (entry.kind !== 'law') continue;
+    if (entry.target.kind !== 'spec') {
+      const targetDesc = entry.target.kind === 'adapter' ? `adapter("${entry.target.adapterId}")` : 'binds';
+      diags.push(
+        makeDiagnostic(
+          'E703',
+          taskFile,
+          entry.span,
+          `Repro law witness ${entry.area}::${entry.lawName} specifies "on ${targetDesc}", but law witness repro currently supports "on spec" only.`,
+          {
+            area: entry.area,
+            because: 'Spec-only law witness evaluation must not be substituted for adapter or binds verification.',
+            hint: 'Use "on spec" for law witness repro, or an authored example with "on adapter(...)" / "on binds".',
+          },
+        ),
+      );
+      continue;
+    }
+    const absPath = resolve(workspaceRoot, entry.witnessPath);
+    if (!existsSync(absPath)) {
+      diags.push(
+        makeDiagnostic('E703', taskFile, entry.span, `Repro witness file "${entry.witnessPath}" not found.`, {
+          area: entry.area,
+        }),
+      );
+      continue;
+    }
+    let rawText: string;
+    try {
+      rawText = readFileSync(absPath, 'utf8');
+    } catch (err) {
+      diags.push(
+        makeDiagnostic(
+          'E703',
+          taskFile,
+          entry.span,
+          `Failed to read repro witness "${entry.witnessPath}": ${err instanceof Error ? err.message : String(err)}`,
+          { area: entry.area },
+        ),
+      );
+      continue;
+    }
+    let witness;
+    try {
+      witness = parseCoverageWitnessJson(rawText, entry.witnessPath);
+    } catch (err) {
+      diags.push(
+        makeDiagnostic(
+          'E703',
+          taskFile,
+          entry.span,
+          err instanceof Error ? err.message : String(err),
+          { area: entry.area },
+        ),
+      );
+      continue;
+    }
+    const evalRes = evaluateTransplantedLawWitnessRepro({
+      entry,
+      witness,
+      headProgram,
+      baseSpecFiles,
+      baseSha,
+      taskFile,
+      draft,
+    });
+    if (evalRes.kind !== 'ready') {
+      diags.push(evalRes.diagnostic);
+    }
+  }
+  return diags;
+}
+
 /** Executes the full 6-stage `canon task verify` gate. */
 export async function executeTaskVerify(
   session: LoadedTaskSession,
@@ -280,6 +370,17 @@ export async function executeTaskVerify(
       taskFile: taskRelPath,
       draft,
     })),
+  );
+  diags.push(
+    ...verifyLawWitnessReproEntries({
+      contract,
+      headProgram: headChecked.program,
+      baseSpecFiles: git.baseSpecs,
+      workspaceRoot,
+      baseSha: git.baseSha,
+      taskFile: taskRelPath,
+      draft,
+    }),
   );
 
   // 5. canon check across workspace specs (filter non-error warnings to task-relevant areas)

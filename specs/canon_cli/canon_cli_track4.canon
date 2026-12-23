@@ -1,0 +1,64 @@
+canon 0.9
+
+fragment area canon_cli
+
+enum WitnessCacheCliMode = cache_default | cache_custom | cache_disabled
+
+enum CoverageFlagOutcome = emit_human_report | emit_json_report | skip_report
+
+rule witness_cache_cli_valid(has_cache_flag: Bool, has_no_cache_flag: Bool) -> Bool
+  because "Passing --witness-cache and --no-witness-cache together is contradictory and exits 2."
+  = not (has_cache_flag and has_no_cache_flag)
+
+grid witness_cache_cli_mode(has_cache_flag: Bool, has_no_cache_flag: Bool) -> WitnessCacheCliMode
+  because "CLI witness cache flags resolve to disabled when --no-witness-cache is set, custom when --witness-cache is set, and default otherwise."
+{
+  | has_cache_flag | has_no_cache_flag | => mode           |
+  | _              | true              | => cache_disabled |
+  | true           | false             | => cache_custom   |
+  | false          | false             | => cache_default  |
+}
+
+grid coverage_flag_outcome(coverage_report: Bool, json_output: Bool) -> CoverageFlagOutcome
+  because "The --coverage-report flag emits coverageReport inside JSON output with --json, prints a human report without --json, and skips reporting otherwise."
+{
+  | coverage_report | json_output | => outcome           |
+  | false           | _           | => skip_report       |
+  | true            | true        | => emit_json_report  |
+  | true            | false       | => emit_human_report |
+}
+
+rule witness_cache_enabled(mode: WitnessCacheCliMode) -> Bool
+  because "Both default and custom witness cache modes enable reading and persisting coverage witnesses."
+  = mode != cache_disabled
+
+rule coverage_flag_emits_report(outcome: CoverageFlagOutcome) -> Bool
+  because "Only human and JSON report outcomes emit a coverage report."
+  = outcome != skip_report
+
+example "witness cache CLI flag validation and precedence"
+  because "Verify conflict rejection and default/custom/disabled mode selection."
+{
+  expect witness_cache_cli_valid(false, false)
+  expect witness_cache_cli_valid(true, false)
+  expect witness_cache_cli_valid(false, true)
+  expect not witness_cache_cli_valid(true, true)
+  expect witness_cache_cli_mode(false, false) == cache_default
+  expect witness_cache_cli_mode(true, false) == cache_custom
+  expect witness_cache_cli_mode(false, true) == cache_disabled
+  expect witness_cache_enabled(cache_default)
+  expect witness_cache_enabled(cache_custom)
+  expect not witness_cache_enabled(cache_disabled)
+}
+
+example "coverage report flag formatting outcomes"
+  because "Verify --coverage-report selects human vs JSON output and omits reporting when unset."
+{
+  expect coverage_flag_outcome(false, false) == skip_report
+  expect coverage_flag_outcome(false, true) == skip_report
+  expect coverage_flag_outcome(true, false) == emit_human_report
+  expect coverage_flag_outcome(true, true) == emit_json_report
+  expect not coverage_flag_emits_report(skip_report)
+  expect coverage_flag_emits_report(emit_human_report)
+  expect coverage_flag_emits_report(emit_json_report)
+}

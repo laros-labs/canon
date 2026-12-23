@@ -1,0 +1,109 @@
+canon 0.9
+
+fragment area canon_typescript
+
+enum AdapterReplayVerdict = replay_identical | replay_missing_init | replay_missing_teardown | replay_incomplete
+
+enum AdapterCapabilityKind = cap_concurrency | cap_hydrate | cap_query | cap_env_actions
+
+grid adapter_supports_fresh_replay(has_init: Bool, has_teardown: Bool) -> AdapterReplayVerdict
+  because "Fresh-world double replay requires init to isolate worlds and teardown to clean up resources."
+{
+  | has_init | has_teardown | => verdict                 |
+  | true     | true         | => replay_identical        |
+  | false    | true         | => replay_missing_init     |
+  | true     | false        | => replay_missing_teardown |
+  | false    | false        | => replay_incomplete       |
+}
+
+grid adapter_requires_ghost_witness(has_ghost_entity: Bool, has_ghost_state: Bool) -> Bool
+  because "Generated TS adapter hooks require ghostWitnesses iff any entity or state field is declared ghost."
+{
+  | has_ghost_entity | has_ghost_state | => required |
+  | false            | false           | => false    |
+  | true             | false           | => true     |
+  | false            | true            | => true     |
+  | true             | true            | => true     |
+}
+
+enum ReuseFollowupKind = record_shape | union_shape | enum_map | lattice_rank | zod_schema
+
+enum ReuseExemptionKind = none_exempt | bound_schema | allowlisted | generated_file
+
+enum ReuseFollowupVerdict = followup_report | followup_exempt
+
+grid reuse_followup_verdict(kind: ReuseFollowupKind, exemption: ReuseExemptionKind, exact_match: Bool) -> ReuseFollowupVerdict
+  because "Contract reuse follow-up detectors report exact matches unless exempt via binds schema, allowlist, or generated provenance."
+{
+  | kind | exemption      | exact_match | => verdict         |
+  | _    | bound_schema   | _           | => followup_exempt |
+  | _    | allowlisted    | _           | => followup_exempt |
+  | _    | generated_file | _           | => followup_exempt |
+  | _    | none_exempt    | false       | => followup_exempt |
+  | _    | none_exempt    | true        | => followup_report |
+}
+
+rule adapter_replay_requires_both(has_init: Bool, has_teardown: Bool) -> Bool
+  because "Full deterministic fresh-world double replay is available only when both init and teardown exist."
+  = (adapter_supports_fresh_replay(has_init, has_teardown) == replay_identical) == (has_init and has_teardown)
+
+rule reuse_followup_honors_exemptions(kind: ReuseFollowupKind, exemption: ReuseExemptionKind) -> Bool
+  because "Any recognized exemption suppresses follow-up contract duplicate diagnostics across all detector kinds."
+  = exemption != none_exempt implies reuse_followup_verdict(kind, exemption, true) == followup_exempt
+
+law adapter_replay_verdict_consistent [pure]
+  because "Replay verdict matches availability of init and teardown across every boolean combination."
+{
+  for any has_init: Bool, has_teardown: Bool:
+    adapter_replay_requires_both(has_init, has_teardown)
+}
+
+law adapter_ghost_witness_biconditional [pure]
+  because "Ghost witness requirement is strictly true iff at least one entity or state field is ghost."
+{
+  for any has_ghost_entity: Bool, has_ghost_state: Bool:
+    adapter_requires_ghost_witness(has_ghost_entity, has_ghost_state) == (has_ghost_entity or has_ghost_state)
+}
+
+law reuse_followup_exemptions_hold [pure]
+  because "No exemption kind ever produces followup_report on any reuse follow-up detector."
+{
+  for any kind: ReuseFollowupKind, exemption: ReuseExemptionKind:
+    reuse_followup_honors_exemptions(kind, exemption)
+}
+
+example "general adapter factory rules"
+  because "Verify replay verdict and ghost witness rules across keyed/unkeyed adapter shapes."
+{
+  expect adapter_supports_fresh_replay(true, true) == replay_identical
+  expect adapter_supports_fresh_replay(false, true) == replay_missing_init
+  expect adapter_supports_fresh_replay(true, false) == replay_missing_teardown
+  expect adapter_supports_fresh_replay(false, false) == replay_incomplete
+  expect not adapter_requires_ghost_witness(false, false)
+  expect adapter_requires_ghost_witness(true, false)
+  expect adapter_requires_ghost_witness(false, true)
+  expect adapter_requires_ghost_witness(true, true)
+}
+
+example "contract reuse follow-up policies"
+  because "Verify all five reuse follow-up detector kinds respect binds schema, allowlist, and generated file exemptions."
+{
+  expect reuse_followup_verdict(record_shape, none_exempt, true) == followup_report
+  expect reuse_followup_verdict(union_shape, none_exempt, true) == followup_report
+  expect reuse_followup_verdict(enum_map, none_exempt, true) == followup_report
+  expect reuse_followup_verdict(lattice_rank, none_exempt, true) == followup_report
+  expect reuse_followup_verdict(zod_schema, none_exempt, true) == followup_report
+  expect reuse_followup_verdict(zod_schema, bound_schema, true) == followup_exempt
+  expect reuse_followup_verdict(record_shape, allowlisted, true) == followup_exempt
+  expect reuse_followup_verdict(enum_map, generated_file, true) == followup_exempt
+  expect reuse_followup_verdict(lattice_rank, none_exempt, false) == followup_exempt
+}
+
+enum TsTrack4ParityCase = adapter_unkeyed_and_ghost | adapter_zero_ghost_omits | adapter_result_uses_value
+
+law live_ts_track4_parity [pure]
+  because "Live tsAdapterEmitter enforces unkeyed support, conditional ghostWitnesses, and CanonResult value field parity."
+{
+  for any c: TsTrack4ParityCase:
+    live_ts_track4_case(c)
+}

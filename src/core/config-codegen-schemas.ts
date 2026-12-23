@@ -1,5 +1,6 @@
 /**
- * Manifest `[codegen.ts_zod]`, `[codegen.py_pydantic]`, `[codegen.ts_store]`, and `[codegen.py_store]` schemas and validators.
+ * Manifest `[codegen.ts_zod]`, `[codegen.py_pydantic]`, `[codegen.ts_store]`, `[codegen.py_store]`,
+ * `[codegen.ts_adapter]`, and `[codegen.py_adapter]` schemas and validators.
  *
  * Pure module (zero `node:` / `bun:` / `typescript` imports).
  */
@@ -55,6 +56,25 @@ export interface PyStoreCodegenConfig {
   readonly int?: 'bigint' | 'number';
 }
 
+export interface TsAdapterCodegenConfig {
+  readonly out_dir?: string;
+  readonly pub_only?: boolean;
+  readonly file_suffix?: string;
+  readonly areas: Readonly<Record<string, string>>;
+  readonly imports: Readonly<Record<string, string>>;
+  readonly int?: 'bigint' | 'number';
+  readonly bigint_types?: readonly string[];
+  readonly bigint_areas?: readonly string[];
+}
+
+export interface PyAdapterCodegenConfig {
+  readonly out_dir?: string;
+  readonly pub_only?: boolean;
+  readonly file_suffix?: string;
+  readonly areas: Readonly<Record<string, string>>;
+  readonly int?: 'bigint' | 'number';
+}
+
 export const DEFAULT_TS_ZOD_PUB_ONLY = true;
 export const DEFAULT_TS_ZOD_FILE_SUFFIX = '.zod.canon.ts';
 export const DEFAULT_PY_PYDANTIC_PUB_ONLY = true;
@@ -64,6 +84,10 @@ export const DEFAULT_TS_STORE_FILE_SUFFIX = '.store.canon.ts';
 export const DEFAULT_TS_STORE_DECIMAL_RUNTIME = 'builtin' as const;
 export const DEFAULT_PY_STORE_PUB_ONLY = true;
 export const DEFAULT_PY_STORE_FILE_SUFFIX = '_store_canon.py';
+export const DEFAULT_TS_ADAPTER_PUB_ONLY = false;
+export const DEFAULT_TS_ADAPTER_FILE_SUFFIX = '.adapter.canon.ts';
+export const DEFAULT_PY_ADAPTER_PUB_ONLY = false;
+export const DEFAULT_PY_ADAPTER_FILE_SUFFIX = '_adapter_canon.py';
 
 const ALLOWED_TS_ZOD_KEYS = new Set([
   'out_dir',
@@ -110,6 +134,17 @@ const ALLOWED_PY_STORE_KEYS = new Set([
   'file_suffix',
   'areas',
   'int',
+]);
+
+const ALLOWED_TS_ADAPTER_KEYS = new Set([
+  'out_dir',
+  'pub_only',
+  'file_suffix',
+  'areas',
+  'imports',
+  'int',
+  'bigint_types',
+  'bigint_areas',
 ]);
 
 const TS_FILE_SUFFIX_RE = /^\.[A-Za-z0-9_-][A-Za-z0-9._-]*\.(ts|mts|cts|tsx)$/;
@@ -331,17 +366,21 @@ export function parseTsStoreCodegenConfig(raw: TomlValue): TsStoreCodegenConfig 
   };
 }
 
-/** Parses and validates `[codegen.py_store]` in `canon.toml`. */
-export function parsePyStoreCodegenConfig(raw: TomlValue): PyStoreCodegenConfig {
-  const section = 'codegen.py_store';
+function parsePySimpleCodegenConfig(
+  raw: TomlValue,
+  section: string,
+  defaultPubOnly: boolean,
+  defaultSuffix: string,
+  suffixExample: string,
+): PyStoreCodegenConfig {
   const t = asTable(raw, section);
   assertKnownKeys(t, ALLOWED_PY_STORE_KEYS, section);
 
   const rawOutDir = readTomlScalar(t.out_dir, `${section}.out_dir`, 'opt_string');
   const outDir = rawOutDir !== undefined ? validateSafeRelDir(rawOutDir, `${section}.out_dir`) : undefined;
-  const pubOnly = readTomlScalar(t.pub_only, `${section}.pub_only`, 'boolean', DEFAULT_PY_STORE_PUB_ONLY);
+  const pubOnly = readTomlScalar(t.pub_only, `${section}.pub_only`, 'boolean', defaultPubOnly);
   const rawSuffix = readTomlScalar(t.file_suffix, `${section}.file_suffix`, 'opt_string');
-  const fileSuffix = parsePySuffix(rawSuffix, `${section}.file_suffix`, DEFAULT_PY_STORE_FILE_SUFFIX, '"_store_canon.py"');
+  const fileSuffix = parsePySuffix(rawSuffix, `${section}.file_suffix`, defaultSuffix, suffixExample);
   const areas = parseAreasTable(t.areas, `${section}.areas`);
   const intMode = parseEnumOption(t, section, 'int', ['bigint', 'number']);
 
@@ -352,4 +391,49 @@ export function parsePyStoreCodegenConfig(raw: TomlValue): PyStoreCodegenConfig 
     areas,
     ...(intMode !== undefined ? { int: intMode } : {}),
   };
+}
+
+/** Parses and validates `[codegen.py_store]` in `canon.toml`. */
+export function parsePyStoreCodegenConfig(raw: TomlValue): PyStoreCodegenConfig {
+  return parsePySimpleCodegenConfig(raw, 'codegen.py_store', DEFAULT_PY_STORE_PUB_ONLY, DEFAULT_PY_STORE_FILE_SUFFIX, '"_store_canon.py"');
+}
+
+/** Parses and validates `[codegen.ts_adapter]` in `canon.toml`. */
+export function parseTsAdapterCodegenConfig(raw: TomlValue): TsAdapterCodegenConfig {
+  const section = 'codegen.ts_adapter';
+  const t = asTable(raw, section);
+  assertKnownKeys(t, ALLOWED_TS_ADAPTER_KEYS, section);
+
+  const rawOutDir = readTomlScalar(t.out_dir, `${section}.out_dir`, 'opt_string');
+  const outDir = rawOutDir !== undefined ? validateSafeRelDir(rawOutDir, `${section}.out_dir`) : undefined;
+  const pubOnly = readTomlScalar(t.pub_only, `${section}.pub_only`, 'boolean', DEFAULT_TS_ADAPTER_PUB_ONLY);
+  const rawSuffix = readTomlScalar(t.file_suffix, `${section}.file_suffix`, 'opt_string');
+  const fileSuffix =
+    parseTsSuffix(rawSuffix, `${section}.file_suffix`, TS_FILE_SUFFIX_RE, '".adapter.canon.ts"') ?? DEFAULT_TS_ADAPTER_FILE_SUFFIX;
+  const areas = parseAreasTable(t.areas, `${section}.areas`);
+  const imports = parseImportsTable(t.imports, `${section}.imports`);
+  const intMode = parseEnumOption(t, section, 'int', ['bigint', 'number']);
+  const { bigint_types: bigintTypes, bigint_areas: bigintAreas } = parseBigintSelection(t, section);
+
+  return {
+    ...(outDir !== undefined ? { out_dir: outDir } : {}),
+    pub_only: pubOnly,
+    file_suffix: fileSuffix,
+    areas,
+    imports,
+    ...(intMode !== undefined ? { int: intMode } : {}),
+    bigint_types: bigintTypes,
+    bigint_areas: bigintAreas,
+  };
+}
+
+/** Parses and validates `[codegen.py_adapter]` in `canon.toml`. */
+export function parsePyAdapterCodegenConfig(raw: TomlValue): PyAdapterCodegenConfig {
+  return parsePySimpleCodegenConfig(
+    raw,
+    'codegen.py_adapter',
+    DEFAULT_PY_ADAPTER_PUB_ONLY,
+    DEFAULT_PY_ADAPTER_FILE_SUFFIX,
+    '"_adapter_canon.py"',
+  );
 }

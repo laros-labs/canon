@@ -77,12 +77,24 @@ export type ReproTarget =
   | { readonly kind: 'binds'; readonly span: Span }
   | { readonly kind: 'adapter'; readonly adapterId: string; readonly span: Span };
 
-export interface ReproEntry {
+export interface ReproExampleEntry {
+  readonly kind?: 'example';
   readonly area: string;
   readonly exampleName: string;
   readonly target: ReproTarget;
   readonly span: Span;
 }
+
+export interface ReproLawWitnessEntry {
+  readonly kind: 'law';
+  readonly area: string;
+  readonly lawName: string;
+  readonly witnessPath: string;
+  readonly target: ReproTarget;
+  readonly span: Span;
+}
+
+export type ReproEntry = ReproExampleEntry | ReproLawWitnessEntry;
 
 export interface TaskScopeBlock {
   readonly allowSpecExplicit: boolean;

@@ -188,7 +188,19 @@ export function executeCodegen(
     const found = registry.get(clean) ?? registry.get(clean.toLowerCase());
     if (found === undefined) {
       const available = [
-        ...new Set(['ts', 'python', 'ts-app', 'python-app', 'ts-zod', 'py-pydantic', 'ts-store', 'py-store', ...registry.list().map(e => e.id)]),
+        ...new Set([
+          'ts',
+          'python',
+          'ts-app',
+          'python-app',
+          'ts-zod',
+          'py-pydantic',
+          'ts-store',
+          'py-store',
+          'ts-adapter',
+          'py-adapter',
+          ...registry.list().map(e => e.id),
+        ]),
       ].join(', ');
       console.error(`canon codegen: unknown target "${t}". Available target(s): ${available}`);
       return 2;
@@ -395,6 +407,17 @@ export async function runCodegen(args: readonly string[]): Promise<number> {
   if (wantsPyStore && !registry.has('py-store') && !registry.has('python-store') && !registry.has('py-storeport')) {
     const { pythonStoreEmitter } = await import('../targets/python/store-emitter.ts');
     registry.register(pythonStoreEmitter);
+  }
+  const wantsTsAdapter = parsed.listTargets || lowerTargets.some(t => ['ts-adapter', 'adapter', 'ts-adapter-factory'].includes(t));
+  if (wantsTsAdapter && !registry.has('ts-adapter') && !registry.has('adapter') && !registry.has('ts-adapter-factory')) {
+    const { tsAdapterEmitter } = await import('../targets/ts/adapter-emitter.ts');
+    registry.register(tsAdapterEmitter);
+  }
+  const wantsPyAdapter =
+    parsed.listTargets || lowerTargets.some(t => ['py-adapter', 'python-adapter', 'py-adapter-factory'].includes(t));
+  if (wantsPyAdapter && !registry.has('py-adapter') && !registry.has('python-adapter') && !registry.has('py-adapter-factory')) {
+    const { pythonAdapterEmitter } = await import('../targets/python/adapter-emitter.ts');
+    registry.register(pythonAdapterEmitter);
   }
   const targetOptions = buildCodegenTargetOptions(cfgRes.config, parsed.usedExplicitOutDir, parsed.usedExplicitFiles);
   return executeCodegen(effectiveParsed, registry, loadedIds, targetOptions);

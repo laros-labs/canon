@@ -5,6 +5,7 @@ import {
   type AllowCodeItem,
   type AllowSpecItem,
   type ReproEntry,
+  type ReproTarget,
   type TaskExpectDiffBlock,
   type TaskScopeBlock,
   type TaskSpecDeclKind,
@@ -235,11 +236,78 @@ export function parseScopeBlock(c: TaskCursor): TaskScopeBlock {
   return { allowSpecExplicit, allowSpec, allowCode, span: open && close ? makeSpan(open.span.start, close.span.end) : c.peek().span };
 }
 
+function parseReproTarget(c: TaskCursor, allowUnparenAdapter: boolean): { target: ReproTarget; endPos: Span['end'] } | null {
+  const targetTok = c.peek();
+  if (targetTok.text === 'spec') {
+    c.advance();
+    return { target: { kind: 'spec' }, endPos: targetTok.span.end };
+  }
+  if (targetTok.text === 'binds') {
+    c.advance();
+    return { target: { kind: 'binds', span: targetTok.span }, endPos: targetTok.span.end };
+  }
+  if (targetTok.text === 'adapter') {
+    c.advance();
+    if (allowUnparenAdapter && c.peek().kind === 'string') {
+      const idTok = c.expectString('adapter id');
+      if (idTok === null) return null;
+      return {
+        target: { kind: 'adapter', adapterId: idTok.value ?? '', span: makeSpan(targetTok.span.start, idTok.span.end) },
+        endPos: idTok.span.end,
+      };
+    }
+    if (c.expectText('(') === null) return null;
+    const idTok = c.expectString('adapter id');
+    const close = c.expectText(')');
+    if (idTok === null || close === null) return null;
+    return {
+      target: { kind: 'adapter', adapterId: idTok.value ?? '', span: makeSpan(targetTok.span.start, close.span.end) },
+      endPos: close.span.end,
+    };
+  }
+  c.err(targetTok.span, `Expected "spec", "binds", or adapter("<id>") after "on", got "${targetTok.text}".`);
+  return null;
+}
+
 export function parseReproBlock(c: TaskCursor): { entries: ReproEntry[]; span: Span } {
   const open = c.expectText('{');
   const entries: ReproEntry[] = [];
   while (!c.atEof() && c.peek().text !== '}') {
-    const kw = c.expectText('example', '"example"');
+    const head = c.peek();
+    if (head.text === 'law' && head.kind !== 'string') {
+      const kw = c.advance();
+      const areaTok = c.expectWord('area name');
+      if (areaTok === null || c.expectText('::') === null) {
+        c.recoverToLineOrBrace(kw.span.start.line);
+        continue;
+      }
+      const lawTok = c.expectWord('law name');
+      if (lawTok === null || c.expectText('witness', '"witness"') === null) {
+        c.recoverToLineOrBrace(kw.span.start.line);
+        continue;
+      }
+      const witnessTok = c.expectString('witness path');
+      if (witnessTok === null || c.expectText('on') === null) {
+        c.recoverToLineOrBrace(kw.span.start.line);
+        continue;
+      }
+      const parsedTarget = parseReproTarget(c, true);
+      if (parsedTarget === null) {
+        c.recoverToLineOrBrace(kw.span.start.line);
+        continue;
+      }
+      entries.push({
+        kind: 'law',
+        area: areaTok.text,
+        lawName: lawTok.text,
+        witnessPath: witnessTok.value ?? '',
+        target: parsedTarget.target,
+        span: makeSpan(kw.span.start, parsedTarget.endPos),
+      });
+      continue;
+    }
+
+    const kw = c.expectText('example', '"example" or "law"');
     if (kw === null) {
       c.recoverToLineOrBrace(c.peek().span.start.line);
       continue;
@@ -254,45 +322,17 @@ export function parseReproBlock(c: TaskCursor): { entries: ReproEntry[]; span: S
       c.recoverToLineOrBrace(kw.span.start.line);
       continue;
     }
-    const targetTok = c.peek();
-    if (targetTok.text === 'spec') {
-      c.advance();
-      entries.push({
-        area: areaTok.text,
-        exampleName: nameTok.value ?? '',
-        target: { kind: 'spec' },
-        span: makeSpan(kw.span.start, targetTok.span.end),
-      });
-    } else if (targetTok.text === 'binds') {
-      c.advance();
-      entries.push({
-        area: areaTok.text,
-        exampleName: nameTok.value ?? '',
-        target: { kind: 'binds', span: targetTok.span },
-        span: makeSpan(kw.span.start, targetTok.span.end),
-      });
-    } else if (targetTok.text === 'adapter') {
-      c.advance();
-      if (c.expectText('(') === null) {
-        c.recoverToLineOrBrace(kw.span.start.line);
-        continue;
-      }
-      const idTok = c.expectString('adapter id');
-      const close = c.expectText(')');
-      if (idTok === null || close === null) {
-        c.recoverToLineOrBrace(kw.span.start.line);
-        continue;
-      }
-      entries.push({
-        area: areaTok.text,
-        exampleName: nameTok.value ?? '',
-        target: { kind: 'adapter', adapterId: idTok.value ?? '', span: makeSpan(targetTok.span.start, close.span.end) },
-        span: makeSpan(kw.span.start, close.span.end),
-      });
-    } else {
-      c.err(targetTok.span, `Expected "spec", "binds", or adapter("<id>") after "on", got "${targetTok.text}".`);
+    const parsedTarget = parseReproTarget(c, false);
+    if (parsedTarget === null) {
       c.recoverToLineOrBrace(kw.span.start.line);
+      continue;
     }
+    entries.push({
+      area: areaTok.text,
+      exampleName: nameTok.value ?? '',
+      target: parsedTarget.target,
+      span: makeSpan(kw.span.start, parsedTarget.endPos),
+    });
   }
   const close = c.expectText('}');
   return { entries, span: open && close ? makeSpan(open.span.start, close.span.end) : c.peek().span };

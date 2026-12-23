@@ -3,11 +3,35 @@ export { generateTsAppCode, tsAppEmitter } from './app-emitter.ts';
 export { generateTsZodCode, tsZodEmitter, type TsZodCodegenOptions } from './zod-emitter.ts';
 export { generateTsStoreProgram, tsStoreEmitter } from './store-emitter.ts';
 export type { TsStoreCodegenOptions } from './codegen/store-types.ts';
+export { generateTsAdapterProgram, tsAdapterEmitter, type TsAdapterCodegenOptions } from './adapter-emitter.ts';
 export { analyzeTsBoundaries } from './boundaries.ts';
 export { analyzeTsCodeSurface, analyzeTsHygiene } from './hygiene.ts';
 export { analyzeTsReuse } from './reuse-check.ts';
 export { runConcurrencyTests } from './concurrency-runner.ts';
 export { loadBoundExternalFns, runAreaLawTests } from './law-runners.ts';
+export {
+  runLawObligations,
+  verifyAndShrinkCoverageTrace,
+  type RunLawObligationsOptions,
+  type RunLawObligationsResult,
+} from './law-obligations-runner.ts';
+export {
+  extractAntecedentSeeds,
+  replayOracleTraceForLaw,
+  searchPureOrAnyLawWitness,
+  searchReachableLawWitness,
+  type AntecedentSeedHints,
+  type LawSearchResult,
+} from './law-search.ts';
+export {
+  createSubprocessSpecAdapter,
+  decodeProtocolValue,
+  encodeProtocolValue,
+  PROTOCOL_VERSION,
+  type SubprocessAdapterOptions,
+  type SubprocessDriver,
+  type SubprocessProtocolCapabilities,
+} from './protocol-adapter.ts';
 export { importBoundExport, loadAreaBoundAdapters, writeAndLoadAreaOracle } from './oracle-loader.ts';
 export {
   createDefaultTargetRegistry,

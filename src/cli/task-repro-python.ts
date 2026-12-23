@@ -323,7 +323,7 @@ export async function verifyPythonReproEntries(params: PythonReproParams): Promi
 
   if (params.mode === 'adapter') {
     for (const entry of params.onlyEntries ?? contract.repro) {
-      if (entry.target.kind !== 'adapter') continue;
+      if (entry.target.kind !== 'adapter' || entry.kind === 'law') continue;
       const adapterId = entry.target.adapterId;
       const headArea = headProgram.areas.get(entry.area);
       const exAst = headArea?.spec.decls.find(d => d.kind === 'ExampleDecl' && d.name.value === entry.exampleName);
@@ -477,6 +477,7 @@ export async function verifyPythonReproEntries(params: PythonReproParams): Promi
   const bindsEntries =
     params.onlyEntries ?? contract.repro.filter(r => isBindsReproCandidate(r, headProgram, exampleUsesBoundSchema, 'python'));
   for (const entry of bindsEntries) {
+    if (entry.kind === 'law') continue;
     const headArea = headProgram.areas.get(entry.area);
     const exAst = headArea?.spec.decls.find((d): d is ExampleDecl => d.kind === 'ExampleDecl' && d.name.value === entry.exampleName);
     if (headArea === undefined || exAst === undefined) {

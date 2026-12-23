@@ -3,6 +3,7 @@ import type { Endpoint } from '../../core/ast.ts';
 import type { CanonConfig } from '../../core/config.ts';
 import type { Diagnostic } from '../../core/diagnostics.ts';
 import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
+import type { CoverageReport, ObligationOutcome } from '../../core/law-obligations.ts';
 
 export interface LoadedBoundAdapter {
   readonly specName: string;
@@ -27,6 +28,9 @@ export interface AreaRunnerContext {
   readonly selectedAdapterIds?: readonly string[];
   readonly boundAdapters: readonly LoadedBoundAdapter[];
   readonly boundModuleCache?: Map<string, Record<string, unknown>>;
+  readonly witnessCacheDir?: string;
+  readonly disableWitnessCache?: boolean;
+  readonly collectCoverage?: boolean;
 }
 
 export interface SuiteRunSummary {
@@ -37,4 +41,6 @@ export interface SuiteRunSummary {
   readonly actionsRun?: number;
   readonly queriesRun?: number;
   readonly concurrencyTrials?: number;
+  readonly obligationOutcomes?: readonly ObligationOutcome[];
+  readonly coverageReport?: CoverageReport;
 }

@@ -45,6 +45,12 @@ const CODEGEN_ALIAS_MAP: Readonly<Record<string, string>> = {
   'py-store': 'py-store',
   'python-store': 'py-store',
   'py-storeport': 'py-store',
+  'ts-adapter': 'ts-adapter',
+  adapter: 'ts-adapter',
+  'ts-adapter-factory': 'ts-adapter',
+  'py-adapter': 'py-adapter',
+  'python-adapter': 'py-adapter',
+  'py-adapter-factory': 'py-adapter',
 };
 
 /** Builds per-target emitter options with matching `out_dir`/`areas` routing semantics for app and schema targets. */
@@ -74,6 +80,10 @@ export function buildCodegenTargetOptions(
   const tsStoreCodegen = rawTsStore !== undefined && usedExplicitOutDir ? stripRouting(rawTsStore) : rawTsStore;
   const rawPyStore = config.codegen.py_store;
   const pyStoreCodegen = rawPyStore !== undefined && usedExplicitOutDir ? stripRouting(rawPyStore) : rawPyStore;
+  const rawTsAdapter = config.codegen.ts_adapter;
+  const tsAdapterCodegen = rawTsAdapter !== undefined && usedExplicitOutDir ? stripRouting(rawTsAdapter) : rawTsAdapter;
+  const rawPyAdapter = config.codegen.py_adapter;
+  const pyAdapterCodegen = rawPyAdapter !== undefined && usedExplicitOutDir ? stripRouting(rawPyAdapter) : rawPyAdapter;
 
   return {
     'ts-app': {
@@ -103,6 +113,16 @@ export function buildCodegenTargetOptions(
       ...(pyStoreCodegen !== undefined ? { codegen: pyStoreCodegen } : {}),
       ...(needsFallbackDir(rawPyStore) ? { defaultOutDir: config.project.gen_dir } : {}),
     },
+    'ts-adapter': {
+      codec: config.codec,
+      ...(tsAdapterCodegen !== undefined ? { codegen: tsAdapterCodegen } : {}),
+      ...(needsFallbackDir(rawTsAdapter) ? { defaultOutDir: config.project.gen_dir } : {}),
+    },
+    'py-adapter': {
+      codec: config.codec,
+      ...(pyAdapterCodegen !== undefined ? { codegen: pyAdapterCodegen } : {}),
+      ...(needsFallbackDir(rawPyAdapter) ? { defaultOutDir: config.project.gen_dir } : {}),
+    },
   };
 }
 
@@ -117,7 +137,9 @@ export function isRoutedCodegenTarget(
     targetId !== 'ts-zod' &&
     targetId !== 'py-pydantic' &&
     targetId !== 'ts-store' &&
-    targetId !== 'py-store'
+    targetId !== 'py-store' &&
+    targetId !== 'ts-adapter' &&
+    targetId !== 'py-adapter'
   ) {
     return false;
   }
@@ -154,7 +176,9 @@ export function splitCheckAndCodegenTargets(
     if (codegenFlag && mapCodegenTargetAlias(clean) !== null) {
       continue;
     }
-    const avail = codegenFlag ? 'typescript, python, ts-app, python-app, ts-zod, py-pydantic, ts-store, py-store' : 'typescript, python';
+    const avail = codegenFlag
+      ? 'typescript, python, ts-app, python-app, ts-zod, py-pydantic, ts-store, py-store, ts-adapter, py-adapter'
+      : 'typescript, python';
     return { ok: false, error: `canon check: Unknown target plugin "${t}". Available target(s): ${avail}` };
   }
   return { ok: true, analyzerTargets, skipTargetAnalysis: cliTargets.length > 0 && analyzerTargets.length === 0 };
@@ -191,6 +215,8 @@ function resolveCheckCodegenTargetIds(
   if (config.codegen.py_pydantic !== undefined) addId('py-pydantic');
   if (config.codegen.ts_store !== undefined) addId('ts-store');
   if (config.codegen.py_store !== undefined) addId('py-store');
+  if (config.codegen.ts_adapter !== undefined) addId('ts-adapter');
+  if (config.codegen.py_adapter !== undefined) addId('py-adapter');
   let corruptLock = false;
   const lockPath = join(workspaceRoot, GENERATED_LOCK_REL_PATH);
   if (existsSync(lockPath)) {
@@ -243,6 +269,8 @@ export async function checkWorkspaceCodegenFreshness(params: {
   if (targetIds.includes('py-pydantic')) registry.register((await import('../targets/python/pydantic-emitter.ts')).pythonPydanticEmitter);
   if (targetIds.includes('ts-store')) registry.register((await import('../targets/ts/store-emitter.ts')).tsStoreEmitter);
   if (targetIds.includes('py-store')) registry.register((await import('../targets/python/store-emitter.ts')).pythonStoreEmitter);
+  if (targetIds.includes('ts-adapter')) registry.register((await import('../targets/ts/adapter-emitter.ts')).tsAdapterEmitter);
+  if (targetIds.includes('py-adapter')) registry.register((await import('../targets/python/adapter-emitter.ts')).pythonAdapterEmitter);
 
   const missingEmitters = targetIds.filter(id => !registry.has(id));
   const checkableTargets = targetIds.filter(id => registry.has(id));

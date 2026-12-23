@@ -1,5 +1,19 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
+import {
+  buildCoverageReport,
+  checkWitnessCacheFreshness,
+  extractAreaLawObligations,
+  parseCoverageWitnessJson,
+  serializeCoverageWitnessJson,
+  witnessFileNameForObligation,
+  type CoverageReport,
+  type CoverageWitnessFile,
+  type LawObligation,
+  type ObligationOutcome,
+  type ObligationStatus,
+  type StateOrigin,
+} from '../../core/index.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
 import { fileForSpan, type AreaEnv, type ProgramEnv } from '../../core/env.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
@@ -91,4 +105,262 @@ export function attachPythonFailureWitnesses(params: {
       hint: formatWitnessReplayHint(diag.hint, relPath, areaName, fw.adapter),
     });
   }
+}
+
+export interface PyCoverageWitnessEvidence {
+  readonly pureArgs?: readonly unknown[];
+  readonly trace?: CanonicalTrace;
+  readonly seed?: number;
+  readonly stateOrigin?: StateOrigin;
+}
+
+export interface PyCoverageReportOptions {
+  readonly area: AreaEnv;
+  readonly program: ProgramEnv;
+  readonly workspaceRoot: string;
+  readonly outGenDir?: string;
+  readonly witnessCacheDir?: string;
+  readonly selectedAdapterIds?: readonly string[];
+  readonly executedAdapters?: readonly string[];
+  readonly executedModel?: boolean;
+  readonly cliRuns?: number;
+  readonly cliSeed?: number;
+  readonly diagnostics?: readonly Diagnostic[];
+  readonly vacuousLaws?: readonly PyVacuousLawObs[];
+  readonly failedWitnesses?: readonly RawPyFailedWitness[];
+  readonly coverageWitnessData?: Readonly<Record<string, PyCoverageWitnessEvidence>>;
+  readonly sourceText?: string;
+  readonly bounds?: { readonly runs: number; readonly maxSteps: number };
+  readonly missingCapabilitiesByAdapter?: Readonly<Record<string, Readonly<Record<string, string>>>>;
+}
+
+export interface PyCoverageBuildResult {
+  readonly report: CoverageReport;
+  readonly obligations: readonly LawObligation[];
+  readonly cacheHits: number;
+  readonly staleCacheCount: number;
+  readonly writtenWitnessPaths: readonly string[];
+}
+
+const ADAPTER_CRASH_CODES: ReadonlySet<string> = new Set(['E501', 'E509', 'E510']);
+
+function mentionsName(msg: string, name: string): boolean {
+  return msg.includes(`'${name}'`) || msg.includes(`"${name}"`);
+}
+
+function diagMentionsLaw(msg: string, lawName: string): boolean {
+  return mentionsName(msg, lawName) || msg.includes(`law=${lawName}`);
+}
+
+function diagMatchesObligation(diag: Diagnostic, ob: LawObligation): boolean {
+  if (diag.code !== 'E506') return false;
+  if (!diagMentionsLaw(diag.message, ob.law)) return false;
+  if (ob.context === 'adapter_observed') {
+    return ob.adapter !== undefined && mentionsName(diag.message, ob.adapter);
+  }
+  return !/\bon adapter ['"]/i.test(diag.message) && !/\bAdapter ['"]/.test(diag.message);
+}
+
+function findAdapterCrashDiag(
+  diagnostics: readonly Diagnostic[],
+  ob: LawObligation,
+): Diagnostic | undefined {
+  if (ob.context !== 'adapter_observed' || ob.adapter === undefined) return undefined;
+  return diagnostics.find(d => {
+    if (!ADAPTER_CRASH_CODES.has(d.code)) return false;
+    if (mentionsName(d.message, ob.adapter!)) return true;
+    return d.area === ob.area && !/\bAdapter ['"]/.test(d.message);
+  });
+}
+
+/**
+ * Extracts Track 4 law obligations for a Python-tested area, reconciles them
+ * with cached coverage witnesses (invalidating stale guardFingerprints),
+ * separates `model_only` vs `adapter_observed`, and returns a versioned `CoverageReport`.
+ */
+export function buildPythonAreaCoverageReport(opts: PyCoverageReportOptions): PyCoverageBuildResult {
+  const {
+    area,
+    program,
+    workspaceRoot,
+    witnessCacheDir,
+    selectedAdapterIds,
+    executedAdapters,
+    executedModel,
+    cliRuns,
+    cliSeed,
+    diagnostics,
+    vacuousLaws,
+    failedWitnesses,
+    coverageWitnessData,
+    sourceText,
+    missingCapabilitiesByAdapter,
+  } = opts;
+  const effectiveBounds = opts.bounds ?? { runs: cliRuns ?? 100, maxSteps: 12 };
+  const seed = cliSeed ?? 1;
+  const allDiags = diagnostics ?? [];
+  const hasRunResults = diagnostics !== undefined || vacuousLaws !== undefined || failedWitnesses !== undefined;
+  const obligations = extractAreaLawObligations(area, program, {
+    ...(selectedAdapterIds !== undefined ? { adapters: selectedAdapterIds } : {}),
+    ...(sourceText !== undefined ? { sourceText } : {}),
+  });
+
+  let cacheHits = 0;
+  let staleCacheCount = 0;
+  const writtenWitnessPaths: string[] = [];
+  const outcomes: ObligationOutcome[] = [];
+  const hasPureDecodeErr = allDiags.some(d => d.code === 'E403' && /pure law/i.test(d.message));
+
+  for (const ob of obligations) {
+    let freshCached: CoverageWitnessFile | null = null;
+    let witnessPath: string | undefined;
+    const cacheAbs = witnessCacheDir !== undefined
+      ? join(witnessCacheDir, witnessFileNameForObligation(ob.id))
+      : undefined;
+
+    if (cacheAbs !== undefined && existsSync(cacheAbs)) {
+      try {
+        const parsed = parseCoverageWitnessJson(readFileSync(cacheAbs, 'utf8'), cacheAbs);
+        if (checkWitnessCacheFreshness(parsed, ob.guardFingerprint) === 'fresh') {
+          freshCached = parsed;
+          cacheHits += 1;
+          witnessPath = toPosixPath(relative(workspaceRoot, cacheAbs));
+        } else {
+          staleCacheCount += 1;
+        }
+      } catch {
+        staleCacheCount += 1;
+      }
+    }
+
+    const missingCap = ob.adapter !== undefined
+      ? missingCapabilitiesByAdapter?.[ob.adapter]?.[ob.law]
+      : undefined;
+    const failDiag = allDiags.find(d => diagMatchesObligation(d, ob));
+    const adapterCrashDiag = findAdapterCrashDiag(allDiags, ob);
+    const vacObs = (vacuousLaws ?? []).find(vl =>
+      vl.law === ob.law && (ob.context === 'model_only' ? vl.adapter === undefined : vl.adapter === ob.adapter),
+    );
+    const failWitness = failDiag !== undefined && diagnostics !== undefined
+      ? (failedWitnesses ?? []).find(fw =>
+          diagnostics[fw.diagIndex] === failDiag
+          && (ob.adapter === undefined || fw.adapter === ob.adapter),
+        )
+      : undefined;
+    const covEvidence = coverageWitnessData?.[ob.id];
+    const adapterWasExecuted = ob.context !== 'adapter_observed'
+      || (ob.adapter !== undefined && (executedAdapters === undefined || executedAdapters.includes(ob.adapter)));
+    const modelWasExecuted = ob.context !== 'model_only' || executedModel !== false;
+
+    let status: ObligationStatus;
+    let stateOrigin: StateOrigin | undefined;
+    let guardHits = 0;
+    let attempts = effectiveBounds.runs;
+    let message: string | undefined;
+    let missingCapability: string | undefined = missingCap;
+
+    if (missingCap !== undefined) {
+      status = 'missing_adapter_capability';
+      attempts = 0;
+      message = `Adapter '${ob.adapter}' lacks required capability '${missingCap}'.`;
+    } else if (failDiag !== undefined) {
+      status = 'failed';
+      stateOrigin = ob.mode === 'reachable' ? 'reached' : 'constructed';
+      guardHits = 1;
+      message = failDiag.message;
+    } else if (adapterCrashDiag !== undefined) {
+      status = adapterCrashDiag.code === 'E510' ? 'missing_adapter_capability' : 'unsupported';
+      attempts = 0;
+      if (adapterCrashDiag.code === 'E510') missingCapability = 'adapter_hook';
+      message = adapterCrashDiag.message;
+    } else if ((ob.mode === 'pure' && hasPureDecodeErr) || (ob.context === 'adapter_observed' && ob.mode === 'pure')) {
+      status = 'unsupported';
+      attempts = 0;
+      message = ob.context === 'adapter_observed'
+        ? 'Pure laws are verified in model_only context, not adapter_observed.'
+        : 'Pure law evaluation aborted on wire decode error.';
+    } else if (vacObs !== undefined) {
+      status = 'budget_exhausted';
+      guardHits = 0;
+      attempts = vacObs.runs;
+      message = `No qualifying witness found across ${vacObs.runs} run(s).`;
+    } else if (!hasRunResults) {
+      status = 'budget_exhausted';
+      attempts = 0;
+      message = freshCached !== null
+        ? 'Cached witness found but not re-verified against current execution.'
+        : 'No Python execution results supplied for this obligation.';
+    } else if (!adapterWasExecuted) {
+      status = 'budget_exhausted';
+      attempts = 0;
+      message = `Adapter '${ob.adapter}' was not executed in this run.`;
+    } else if (!modelWasExecuted) {
+      status = 'budget_exhausted';
+      attempts = 0;
+      message = 'Model checks were not executed in this run.';
+    } else {
+      status = 'covered';
+      stateOrigin = covEvidence?.stateOrigin ?? freshCached?.stateOrigin ?? (ob.mode === 'reachable' ? 'reached' : 'constructed');
+      guardHits = 1;
+    }
+
+    if (cacheAbs !== undefined && witnessCacheDir !== undefined) {
+      const hasRealCovEvidence = covEvidence !== undefined && (covEvidence.trace !== undefined || covEvidence.pureArgs !== undefined);
+      const shouldWriteCoverage = status === 'covered' && freshCached === null && hasRealCovEvidence;
+      const shouldWriteFailure = status === 'failed' && failWitness !== undefined;
+      if (shouldWriteCoverage || shouldWriteFailure) {
+        try {
+          mkdirSync(witnessCacheDir, { recursive: true });
+          const payload: CoverageWitnessFile = {
+            version: 1,
+            kind: shouldWriteFailure ? 'failure' : 'coverage',
+            obligationId: ob.id,
+            area: ob.area,
+            law: ob.law,
+            mode: ob.mode,
+            ...(ob.adapter !== undefined ? { adapter: ob.adapter } : {}),
+            stateOrigin: stateOrigin ?? (ob.mode === 'reachable' ? 'reached' : 'constructed'),
+            guardFingerprint: ob.guardFingerprint,
+            seed: covEvidence?.seed ?? freshCached?.seed ?? seed,
+            ...(shouldWriteCoverage && covEvidence?.pureArgs !== undefined ? { pureArgs: covEvidence.pureArgs } : {}),
+            ...(shouldWriteCoverage && covEvidence?.trace !== undefined ? { trace: covEvidence.trace } : {}),
+            ...(shouldWriteFailure && failWitness !== undefined ? { trace: failWitness.trace } : {}),
+          };
+          writeFileSync(cacheAbs, serializeCoverageWitnessJson(payload), 'utf8');
+          const rel = toPosixPath(relative(workspaceRoot, cacheAbs));
+          witnessPath = rel;
+          writtenWitnessPaths.push(rel);
+        } catch {
+          // Best-effort cache persistence; never abort coverage reporting.
+        }
+      }
+    }
+
+    outcomes.push({
+      obligationId: ob.id,
+      area: ob.area,
+      law: ob.law,
+      mode: ob.mode,
+      context: ob.context,
+      ...(ob.adapter !== undefined ? { adapter: ob.adapter } : {}),
+      status,
+      guardFingerprint: ob.guardFingerprint,
+      ...(stateOrigin !== undefined ? { stateOrigin } : {}),
+      ...(witnessPath !== undefined ? { witnessPath } : {}),
+      seed,
+      bounds: effectiveBounds,
+      guardHits,
+      attempts,
+      ...(message !== undefined ? { message } : {}),
+      ...(missingCapability !== undefined ? { missingCapability } : {}),
+    });
+  }
+
+  return {
+    report: buildCoverageReport(outcomes),
+    obligations,
+    cacheHits,
+    staleCacheCount,
+    writtenWitnessPaths,
+  };
 }

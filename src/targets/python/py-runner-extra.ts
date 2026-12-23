@@ -1,3 +1,9 @@
+export {
+  buildPythonAreaCoverageReport,
+  type PyCoverageBuildResult,
+  type PyCoverageReportOptions,
+} from './py-witness-out.ts';
+
 /**
  * Embedded Python 3.12+ helpers for persistent asyncio loop, fresh source loading,
  * live query probing, unbound [reachable] laws, and hydrated [any] step/query laws.

@@ -7,6 +7,7 @@ area canon_python
   binds fn live_py_app_collision(c: PyAppCollisionCase) -> PyAppCollisionVerdict = "../../tests/dogfood-adapters/v087-app-edge-binds.ts"::livePyAppCollision
   binds fn live_py_pydantic_parity_case(c: PyPydanticParityCase) -> Bool = "../../tests/dogfood-adapters/v09-track1-binds.ts"::livePyPydanticParityCase
   binds fn live_py_store_parity_case(c: PyStoreParityCase) -> Bool = "../../tests/dogfood-adapters/v09-track3-binds.ts"::livePyStoreParityCase
+  binds fn live_py_track4_case(c: PyTrack4ParityCase) -> Bool = "../../tests/dogfood-adapters/v09-track4-binds.ts"::livePyTrack4Case
 
 enum PyWireCase = int_exact | int_fraction | int_whole_float | int_string | int_bool | bool_exact | bool_int | bool_str | str_exact | str_int | unit_none | unit_int | union_ok | union_extra_arg | union_missing_arg | union_omitted_args | union_nullary_ok | union_nullary_extra
 

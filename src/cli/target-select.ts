@@ -1,4 +1,11 @@
-import { replayCanonicalTrace, type CanonConfig, type Diagnostic, type ProgramEnv, type WitnessFileInput } from '../core/index.ts';
+import {
+  replayCanonicalTrace,
+  type CanonConfig,
+  type Diagnostic,
+  type ObligationOutcome,
+  type ProgramEnv,
+  type WitnessFileInput,
+} from '../core/index.ts';
 import type { AreaRunnerContext, SuiteRunSummary } from '../targets/ts/runner-types.ts';
 import { formatCliUsageError } from './args.ts';
 import { emitWorkspaceBindsBarrel } from './binds-barrel.ts';
@@ -42,6 +49,9 @@ export async function executeTsAreasTestRun(params: {
   readonly cliSeed?: number;
   readonly draft?: boolean;
   readonly concurrency?: boolean;
+  readonly witnessCacheDir?: string;
+  readonly disableWitnessCache?: boolean;
+  readonly coverageEnabled?: boolean;
   readonly progress?: boolean;
   readonly strictImportsOnly: boolean;
   readonly witnesses: readonly WitnessFileInput[];
@@ -49,6 +59,7 @@ export async function executeTsAreasTestRun(params: {
   readonly allDiags: Diagnostic[];
   readonly crashes: string[];
   readonly onResolvedW411: (areaName: string, resolved: readonly string[]) => void;
+  readonly onObligationOutcomes?: (outcomes: readonly ObligationOutcome[]) => void;
   readonly onTelemetry: (t: { readonly concurrencyTrials: number }) => void;
 }): Promise<number> {
   const {
@@ -63,6 +74,9 @@ export async function executeTsAreasTestRun(params: {
     cliSeed,
     draft,
     concurrency,
+    witnessCacheDir,
+    disableWitnessCache,
+    coverageEnabled,
     progress,
     strictImportsOnly,
     witnesses,
@@ -70,6 +84,7 @@ export async function executeTsAreasTestRun(params: {
     allDiags,
     crashes,
     onResolvedW411,
+    onObligationOutcomes,
     onTelemetry,
   } = params;
 
@@ -88,12 +103,18 @@ export async function executeTsAreasTestRun(params: {
       ...(cliSeed !== undefined ? { cliSeed } : {}),
       ...(draft ? { draft: true } : {}),
       ...(concurrency ? { concurrency: true } : {}),
+      ...(witnessCacheDir !== undefined ? { witnessCacheDir } : {}),
+      ...(disableWitnessCache ? { disableWitnessCache: true } : {}),
+      ...(coverageEnabled ? { collectCoverage: true } : {}),
       ...(progress ? { progress: true } : {}),
       strictImportsOnly,
       witnesses,
     });
     for (const [areaName, resolved] of Object.entries(subRes.resolvedW411ByArea)) {
       onResolvedW411(areaName, resolved);
+    }
+    if (subRes.obligationOutcomes !== undefined && onObligationOutcomes !== undefined) {
+      onObligationOutcomes(subRes.obligationOutcomes);
     }
     allDiags.push(...subRes.diagnostics);
     crashes.push(...subRes.crashes);
@@ -135,6 +156,9 @@ export async function executeTsAreasTestRun(params: {
       ...(cliRuns !== undefined ? { cliRuns } : {}),
       ...(cliSeed !== undefined ? { cliSeed } : {}),
       ...(draft ? { draft: true } : {}),
+      ...(witnessCacheDir !== undefined ? { witnessCacheDir } : {}),
+      ...(disableWitnessCache ? { disableWitnessCache: true } : {}),
+      ...(coverageEnabled !== undefined ? { collectCoverage: coverageEnabled } : {}),
       ...(progress ? { progress: true } : {}),
       ...(selectedAdapters.length > 0 ? { selectedAdapterIds: selectedAdapters } : {}),
       boundAdapters: loadedAdapters.adapters,
@@ -155,12 +179,18 @@ export async function executeTsAreasTestRun(params: {
     if (lawRes.resolvedW411Examples !== undefined && lawRes.resolvedW411Examples.length > 0) {
       onResolvedW411(area.areaName, lawRes.resolvedW411Examples);
     }
+    if (lawRes.obligationOutcomes !== undefined && onObligationOutcomes !== undefined) {
+      onObligationOutcomes(lawRes.obligationOutcomes);
+    }
     allDiags.push(...lawRes.diagnostics);
     crashes.push(...lawRes.crashes);
     runs += lawRes.testsRun;
 
     for (const bound of loadedAdapters.adapters) {
       const modelRes = await runAdapterModelTests(areaCtx, bound);
+      if (modelRes.obligationOutcomes !== undefined && onObligationOutcomes !== undefined) {
+        onObligationOutcomes(modelRes.obligationOutcomes);
+      }
       allDiags.push(...modelRes.diagnostics);
       crashes.push(...modelRes.crashes);
       runs += modelRes.testsRun;

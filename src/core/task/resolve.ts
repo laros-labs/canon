@@ -32,6 +32,18 @@ function areaHasExample(area: AreaEnv, exampleName: string): boolean {
   return area.spec.decls.some(d => d.kind === 'ExampleDecl' && d.name.value === exampleName);
 }
 
+function areaHasLaw(area: AreaEnv, lawName: string): boolean {
+  return area.spec.decls.some(d => d.kind === 'LawDecl' && d.name.name === lawName);
+}
+
+function isValidRelativeWitnessPath(raw: string): boolean {
+  if (raw.trim().length === 0) return false;
+  if (raw.startsWith('/') || raw.startsWith('\\')) return false;
+  if (/^[A-Za-z]:/.test(raw)) return false;
+  const parts = raw.split(/[\\/]/);
+  return parts.every(p => p !== '..');
+}
+
 function areaHasAdapter(area: AreaEnv, adapterId: string): boolean {
   return area.header.clauses.some(c => c.kind === 'binds_adapter' && c.name.name === adapterId);
 }
@@ -145,13 +157,42 @@ export function resolveTaskContract(
     }
   }
 
+  const seenLawRepros = new Set<string>();
   for (const r of task.repro) {
     const headArea = headProgram.areas.get(r.area);
     if (headArea === undefined) {
       diags.push(makeDiagnostic('E703', file, r.span, `Unknown spec area "${r.area}" in repro.`));
       continue;
     }
-    if (!areaHasExample(headArea, r.exampleName)) {
+    if (r.kind === 'law') {
+      if (!areaHasLaw(headArea, r.lawName)) {
+        diags.push(makeDiagnostic('E703', file, r.span, `Repro law ${r.area}::${r.lawName} does not exist in HEAD specs.`));
+      }
+      if (!isValidRelativeWitnessPath(r.witnessPath)) {
+        diags.push(
+          makeDiagnostic(
+            'E703',
+            file,
+            r.span,
+            `Repro witness path "${r.witnessPath}" must be a non-empty relative path without ".." segments.`,
+          ),
+        );
+      }
+      const targetKey = r.target.kind === 'adapter' ? `adapter:${r.target.adapterId}` : r.target.kind;
+      const dedupeKey = `${r.area}::${r.lawName}::${r.witnessPath}::${targetKey}`;
+      if (seenLawRepros.has(dedupeKey)) {
+        diags.push(
+          makeDiagnostic(
+            'E703',
+            file,
+            r.span,
+            `Duplicate law repro entry ${r.area}::${r.lawName} witness "${r.witnessPath}" on ${targetKey}.`,
+          ),
+        );
+      } else {
+        seenLawRepros.add(dedupeKey);
+      }
+    } else if (!areaHasExample(headArea, r.exampleName)) {
       diags.push(makeDiagnostic('E703', file, r.span, `Repro example ${r.area}::"${r.exampleName}" does not exist in HEAD specs.`));
     }
     if (r.target.kind === 'adapter' && !areaHasAdapter(headArea, r.target.adapterId)) {

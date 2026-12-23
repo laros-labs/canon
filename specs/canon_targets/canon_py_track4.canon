@@ -1,0 +1,65 @@
+canon 0.9
+
+fragment area canon_python
+
+enum PyAdapterReplayVerdict = py_replay_identical | py_replay_missing_init | py_replay_missing_teardown | py_replay_incomplete
+
+grid py_adapter_supports_fresh_replay(has_init: Bool, has_teardown: Bool) -> PyAdapterReplayVerdict
+  because "Python fresh-world double replay requires init to isolate each world and teardown to release resources."
+{
+  | has_init | has_teardown | => verdict                    |
+  | true     | true         | => py_replay_identical        |
+  | false    | true         | => py_replay_missing_init     |
+  | true     | false        | => py_replay_missing_teardown |
+  | false    | false        | => py_replay_incomplete       |
+}
+
+grid py_adapter_requires_ghost_witness(has_ghost_entity: Bool, has_ghost_state: Bool) -> Bool
+  because "Generated Python adapter hooks require ghost_witnesses iff at least one entity or state field is declared ghost."
+{
+  | has_ghost_entity | has_ghost_state | => required |
+  | false            | false           | => false    |
+  | true             | false           | => true     |
+  | false            | true            | => true     |
+  | true             | true            | => true     |
+}
+
+rule py_adapter_replay_requires_both(has_init: Bool, has_teardown: Bool) -> Bool
+  because "Deterministic fresh-world replay holds iff both init and teardown hooks exist."
+  = (py_adapter_supports_fresh_replay(has_init, has_teardown) == py_replay_identical) == (has_init and has_teardown)
+
+law py_adapter_replay_verdict_consistent [pure]
+  because "Python replay verdict agrees with init and teardown availability across all boolean combinations."
+{
+  for any has_init: Bool, has_teardown: Bool:
+    py_adapter_replay_requires_both(has_init, has_teardown)
+}
+
+law py_adapter_ghost_witness_biconditional [pure]
+  because "Python ghost_witnesses requirement is strictly true iff any entity or state field is ghost."
+{
+  for any has_ghost_entity: Bool, has_ghost_state: Bool:
+    py_adapter_requires_ghost_witness(has_ghost_entity, has_ghost_state) == (has_ghost_entity or has_ghost_state)
+}
+
+example "python general adapter factory rules"
+  because "Verify replay verdict and ghost_witnesses rules across keyed/unkeyed Python adapter shapes."
+{
+  expect py_adapter_supports_fresh_replay(true, true) == py_replay_identical
+  expect py_adapter_supports_fresh_replay(false, true) == py_replay_missing_init
+  expect py_adapter_supports_fresh_replay(true, false) == py_replay_missing_teardown
+  expect py_adapter_supports_fresh_replay(false, false) == py_replay_incomplete
+  expect not py_adapter_requires_ghost_witness(false, false)
+  expect py_adapter_requires_ghost_witness(true, false)
+  expect py_adapter_requires_ghost_witness(false, true)
+  expect py_adapter_requires_ghost_witness(true, true)
+}
+
+enum PyTrack4ParityCase = py_adapter_driver_passing | py_adapter_ghost_conditional | py_coverage_honest_crash
+
+law live_py_track4_parity [pure]
+  because "Live pythonAdapterEmitter and Python coverage reporting enforce driver-passing protocol, conditional ghost_witnesses, and honest crash status."
+{
+  for any c: PyTrack4ParityCase:
+    live_py_track4_case(c)
+}

@@ -86,6 +86,10 @@ function collectFocusContext(
   }
 
   for (const entry of contract.repro) {
+    if (entry.kind === 'law') {
+      explicitRefs.add(`${entry.area}::${entry.lawName}`);
+      continue;
+    }
     const area = program.areas.get(entry.area);
     if (area === undefined) continue;
     const ir = getOrLowerArea(area, program);

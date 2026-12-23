@@ -29,6 +29,7 @@ area canon_core
   binds fn live_v09_core_disjoint_case(c: UntaggedDisjointCase) -> UntaggedDisjointVerdict = "../../tests/dogfood-adapters/v09-track1-binds.ts"::liveV09CoreDisjointCase
   binds fn live_v09_track2_case(c: Track2ParityCase) -> Bool = "../../tests/dogfood-adapters/v09-track2-binds.ts"::liveV09Track2Case
   binds fn live_v09_track3_case(c: Track3ParityCase) -> Bool = "../../tests/dogfood-adapters/v09-track3-binds.ts"::liveV09Track3Case
+  binds fn live_v09_track4_case(c: Track4CoreParityCase) -> Bool = "../../tests/dogfood-adapters/v09-track4-binds.ts"::liveV09Track4CoreCase
 
 lattice DiagnosticSeverity = warning < error
 

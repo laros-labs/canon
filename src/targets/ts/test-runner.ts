@@ -25,6 +25,7 @@ import {
   serializeOracleValueForTrace,
 } from '../../core/runtime/witness-trace.ts';
 import { compareCodePoints } from '../../core/tokens.ts';
+import { runLawObligations } from './law-obligations-runner.ts';
 import type { AreaRunnerContext, LoadedBoundAdapter, SuiteRunSummary } from './runner-types.ts';
 import { buildAdaptiveCandidateBatchArb, collectAreaExampleSeeds, pickFirstEnabledCall } from './example-seeds.ts';
 import { createAdapterProgressReporter } from './progress.ts';
@@ -415,5 +416,29 @@ export async function runAdapterModelTests(ctx: AreaRunnerContext, bound: Loaded
     }
   }
 
+  if (ctx.collectCoverage === true || (ctx.witnessCacheDir !== undefined && ctx.disableWitnessCache !== true)) {
+    const obRes = await runLawObligations(ctx, {
+      ...(ctx.witnessCacheDir !== undefined ? { witnessCacheDir: ctx.witnessCacheDir } : {}),
+      ...(ctx.disableWitnessCache !== undefined ? { disableWitnessCache: ctx.disableWitnessCache } : {}),
+      includeModel: false,
+      adapters: [bound.specName],
+    });
+    const coveredLaws = new Set(obRes.outcomes.filter(o => o.status === 'covered').map(o => o.law));
+    const mergedDiags = diags.filter(d => !(d.code === 'W406' && d.coverage?.law !== undefined && coveredLaws.has(d.coverage.law)));
+    for (const d of obRes.diagnostics) {
+      if (!mergedDiags.some(m => m.code === d.code && m.span.start.offset === d.span.start.offset && m.message === d.message)) {
+        mergedDiags.push(d);
+      }
+    }
+    return {
+      diagnostics: mergedDiags,
+      testsRun,
+      crashes,
+      actionsRun,
+      queriesRun,
+      obligationOutcomes: obRes.outcomes,
+      coverageReport: obRes.report,
+    };
+  }
   return { diagnostics: diags, testsRun, crashes, actionsRun, queriesRun };
 }

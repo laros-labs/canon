@@ -22,6 +22,9 @@ export interface TsSubprocessRunParams {
   readonly concurrency?: boolean;
   readonly progress?: boolean;
   readonly strictImportsOnly?: boolean;
+  readonly witnessCacheDir?: string;
+  readonly disableWitnessCache?: boolean;
+  readonly collectCoverage?: boolean;
   readonly witnesses: readonly WitnessFileInput[];
 }
 
@@ -143,6 +146,9 @@ export function executeTsAreasInSubprocess(params: TsSubprocessRunParams): TsWor
       ...(params.concurrency ? { concurrency: true } : {}),
       ...(params.progress ? { progress: true } : {}),
       ...(params.strictImportsOnly ? { strictImportsOnly: true } : {}),
+      ...(params.witnessCacheDir !== undefined ? { witnessCacheDir: params.witnessCacheDir } : {}),
+      ...(params.disableWitnessCache ? { disableWitnessCache: true } : {}),
+      ...(params.collectCoverage ? { collectCoverage: true } : {}),
       witnesses: params.witnesses,
       resultPath,
     };

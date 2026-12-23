@@ -24,6 +24,7 @@ import { evaluateExternalOrHyperLaw, runAdapterAnyLaws } from './law-runners-hyp
 import { runUnboundReachableOracleLaws } from './law-runners-reachable.ts';
 import { importBoundExport } from './oracle-loader.ts';
 import { resolveTsTargetConfig } from './config.ts';
+import { runLawObligations } from './law-obligations-runner.ts';
 import type { AreaRunnerContext, SuiteRunSummary } from './runner-types.ts';
 import type { LawCoverageObservation } from '../../core/law-coverage.ts';
 import {
@@ -414,5 +415,28 @@ export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunS
     }
   }
 
+  if (ctx.collectCoverage === true || (ctx.witnessCacheDir !== undefined && ctx.disableWitnessCache !== true)) {
+    const obRes = await runLawObligations(ctx, {
+      ...(ctx.witnessCacheDir !== undefined ? { witnessCacheDir: ctx.witnessCacheDir } : {}),
+      ...(ctx.disableWitnessCache !== undefined ? { disableWitnessCache: ctx.disableWitnessCache } : {}),
+      includeModel: true,
+      adapters: [],
+    });
+    const coveredLaws = new Set(obRes.outcomes.filter(o => o.status === 'covered').map(o => o.law));
+    const mergedDiags = diagnostics.filter(d => !(d.code === 'W406' && d.coverage?.law !== undefined && coveredLaws.has(d.coverage.law)));
+    for (const d of obRes.diagnostics) {
+      if (!mergedDiags.some(m => m.code === d.code && m.span.start.offset === d.span.start.offset && m.message === d.message)) {
+        mergedDiags.push(d);
+      }
+    }
+    return {
+      diagnostics: mergedDiags,
+      testsRun,
+      crashes,
+      ...(resolvedW411Examples.length > 0 ? { resolvedW411Examples } : {}),
+      obligationOutcomes: obRes.outcomes,
+      coverageReport: obRes.report,
+    };
+  }
   return { diagnostics, testsRun, crashes, ...(resolvedW411Examples.length > 0 ? { resolvedW411Examples } : {}) };
 }

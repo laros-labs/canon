@@ -192,7 +192,7 @@ export async function verifyAdapterReproEntries(params: {
   const pyEntries = [];
   const tsEntries = [];
   for (const entry of adapterEntries) {
-    if (entry.target.kind !== 'adapter') continue;
+    if (entry.target.kind !== 'adapter' || entry.kind === 'law') continue;
     const headArea = headProgram.areas.get(entry.area);
     const exAst = headArea?.spec.decls.find(d => d.kind === 'ExampleDecl' && d.name.value === entry.exampleName);
     const id = entry.target.adapterId;
