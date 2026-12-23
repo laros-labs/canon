@@ -128,6 +128,9 @@ export function resolveAreaTypesAndSigs(area: AreaEnv, program: ProgramEnv, diag
         const entry = area.types.get(decl.name.name);
         if (entry === undefined || entry.semType.kind !== 'record') break;
         const fields = entry.semType.fields as Map<string, SemType>;
+        if (decl.where !== undefined) {
+          (entry.semType as { where?: typeof decl.where }).where = decl.where;
+        }
         withTypeParams(area, decl.typeParams, () => {
           for (const f of decl.fields) {
             if (fields.has(f.name.name)) {
@@ -172,6 +175,11 @@ export function resolveAreaTypesAndSigs(area: AreaEnv, program: ProgramEnv, diag
         const entry = area.types.get(decl.name.name);
         if (entry === undefined || entry.semType.kind !== 'entity') break;
         const fields = entry.semType.fields as Map<string, SemEntityField>;
+        const entityMeta = entry.semType as {
+          keyField?: string;
+          indexes?: readonly { readonly kind: 'index' | 'unique'; readonly name: string; readonly fields: readonly string[] }[];
+          acyclics?: readonly { readonly field: string; readonly maxHops: number }[];
+        };
         for (const f of decl.fields) {
           if (fields.has(f.name.name)) {
             addDiag(
@@ -185,10 +193,28 @@ export function resolveAreaTypesAndSigs(area: AreaEnv, program: ProgramEnv, diag
             continue;
           }
           fields.set(f.name.name, {
+            ...(f.isGhost ? { isGhost: true } : {}),
+            ...(f.isKey ? { isKey: true } : {}),
             mutability: f.mutability,
             type: resolveTypeExpr(area, program, f.type, diags),
             ...(f.defaultValue !== undefined ? { defaultValue: f.defaultValue } : {}),
           });
+          if (f.isKey && entityMeta.keyField === undefined) {
+            entityMeta.keyField = f.name.name;
+          }
+        }
+        if (decl.indexes !== undefined && decl.indexes.length > 0) {
+          entityMeta.indexes = decl.indexes.map(idx => ({
+            kind: idx.kind,
+            name: idx.name.name,
+            fields: idx.fields.map(f => f.name),
+          }));
+        }
+        if (decl.acyclics !== undefined && decl.acyclics.length > 0) {
+          entityMeta.acyclics = decl.acyclics.map(ac => ({
+            field: ac.field.name,
+            maxHops: ac.maxHops !== undefined ? (ac.isNegative ? -Number(ac.maxHops.value) : Number(ac.maxHops.value)) : 32,
+          }));
         }
         break;
       }
@@ -198,12 +224,40 @@ export function resolveAreaTypesAndSigs(area: AreaEnv, program: ProgramEnv, diag
         if (entry === undefined) break;
         if (decl.def.kind === 'union' && entry.semType.kind === 'union') {
           const variants = entry.semType.variants as Map<string, readonly SemType[]>;
+          const namedVariants = entry.semType.namedVariants as Map<string, readonly import('../types.ts').NamedVariantField[]> | undefined;
           const seenVariants = new Set<string>();
           withTypeParams(area, decl.typeParams, () => {
             for (const v of decl.def.kind === 'union' ? decl.def.variants : []) {
               if (seenVariants.has(v.name.name)) continue;
               seenVariants.add(v.name.name);
-              const argTypes = v.payload.map(p => resolveTypeExpr(area, program, p, diags));
+              let argTypes: readonly SemType[];
+              if (v.namedFields !== undefined) {
+                const seenFields = new Set<string>();
+                const nFields: import('../types.ts').NamedVariantField[] = [];
+                for (const nf of v.namedFields) {
+                  if (seenFields.has(nf.name.name)) {
+                    addDiag(
+                      diags,
+                      'E202',
+                      fileForSpan(area, nf.name.span),
+                      nf.name.span,
+                      `Duplicate field "${nf.name.name}" in variant "${v.name.name}" of union "${decl.name.name}".`,
+                      { area: area.areaName },
+                    );
+                    continue;
+                  }
+                  seenFields.add(nf.name.name);
+                  nFields.push({
+                    name: nf.name.name,
+                    type: resolveTypeExpr(area, program, nf.type, diags),
+                    ...(nf.defaultValue !== undefined ? { defaultValue: nf.defaultValue } : {}),
+                  });
+                }
+                namedVariants?.set(v.name.name, nFields);
+                argTypes = nFields.map(nf => nf.type);
+              } else {
+                argTypes = v.payload.map(p => resolveTypeExpr(area, program, p, diags));
+              }
               variants.set(v.name.name, argTypes);
               const qCtor = area.qualifiedConstructors.get(`${decl.name.name}::${v.name.name}`);
               if (qCtor !== undefined && qCtor.kind === 'union_variant') {
@@ -239,7 +293,14 @@ export function resolveAreaTypesAndSigs(area: AreaEnv, program: ProgramEnv, diag
             continue;
           }
           const type = resolveTypeExpr(area, program, f.type, diags);
-          area.stateFields.set(f.name.name, { name: f.name.name, type, init: f.init, span: f.name.span });
+          area.stateFields.set(f.name.name, {
+            name: f.name.name,
+            type,
+            init: f.init,
+            ...(f.isGhost ? { isGhost: true } : {}),
+            ...(f.mutability !== undefined ? { mutability: f.mutability } : {}),
+            span: f.name.span,
+          });
         }
         break;
       }

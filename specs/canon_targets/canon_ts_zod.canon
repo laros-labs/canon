@@ -1,0 +1,64 @@
+canon 0.8
+
+fragment area canon_typescript
+
+pub enum ZodOptionMode = zod_opt_null | zod_opt_omit | zod_opt_undefined | zod_opt_nullish
+
+pub enum ZodOptionCombinator = zod_nullable | zod_exact_optional | zod_optional | zod_nullish
+
+pub enum RefinementLowerMode = lower_structural | lower_custom_check
+
+pub grid zod_option_combinator(opt_mode: ZodOptionMode) -> ZodOptionCombinator
+  because "Maps each Canon wire option encoding to its exact Zod 4 combinator so JSON Schema export and runtime checks match."
+{
+  | opt_mode          | => combinator         |
+  | zod_opt_null      | => zod_nullable       |
+  | zod_opt_omit      | => zod_exact_optional |
+  | zod_opt_undefined | => zod_optional       |
+  | zod_opt_nullish   | => zod_nullish        |
+}
+
+pub grid ts_zod_wire_schema_pure(has_transform: Bool) -> Bool
+  because "Emitted ts-zod *WireSchema declarations must remain transform-free so z.toJSONSchema succeeds cleanly."
+{
+  | has_transform | => pure  |
+  | false         | => true  |
+  | true          | => false |
+}
+
+pub grid zod_refinement_lower_mode(is_structural: Bool) -> RefinementLowerMode
+  because "Simple linear bounds, divisibility, length, and format predicates lower to native Zod 4 structural checks; residual predicates use .check()."
+{
+  | is_structural | => mode               |
+  | true          | => lower_structural   |
+  | false         | => lower_custom_check |
+}
+
+example "ts-zod option combinator and wire purity rules"
+  because "Verify Zod 4 option combinators, transform-free wire schema rule, and refinement lowering modes."
+{
+  expect zod_option_combinator(zod_opt_null) == zod_nullable
+  expect zod_option_combinator(zod_opt_omit) == zod_exact_optional
+  expect zod_option_combinator(zod_opt_undefined) == zod_optional
+  expect zod_option_combinator(zod_opt_nullish) == zod_nullish
+  expect ts_zod_wire_schema_pure(false)
+  expect not ts_zod_wire_schema_pure(true)
+  expect zod_refinement_lower_mode(true) == lower_structural
+  expect zod_refinement_lower_mode(false) == lower_custom_check
+}
+
+enum TsZodParityCase = option_combinators | wire_schema_no_transform | structural_and_xor
+
+grid ts_zod_parity_policy(c: TsZodParityCase) -> Bool
+  because "Live tsZodEmitter emits exact Zod 4 option combinators, transform-free wire schemas, and structural/xor lowering."
+{
+  | c | => pass |
+  | _ | => true |
+}
+
+law live_ts_zod_parity [pure]
+  because "Live tsZodEmitter output satisfies ts_zod_parity_policy across every Track 1 scenario."
+{
+  for any c: TsZodParityCase:
+    live_ts_zod_parity_case(c) == ts_zod_parity_policy(c)
+}

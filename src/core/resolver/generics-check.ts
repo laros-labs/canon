@@ -76,7 +76,11 @@ export function checkGenericExpandingCycles(area: AreaEnv, program: ProgramEnv, 
       } else if (d.kind === 'TypeDecl') {
         if (d.def.kind === 'alias') collectGenericCallEdges(d.def.base, a, program, paramSet, list);
         else if (d.def.kind === 'union') {
-          for (const v of d.def.variants) for (const p of v.payload) collectGenericCallEdges(p, a, program, paramSet, list);
+          for (const v of d.def.variants) {
+            for (const p of v.namedFields !== undefined ? v.namedFields.map(nf => nf.type) : v.payload) {
+              collectGenericCallEdges(p, a, program, paramSet, list);
+            }
+          }
         }
       }
       edgesByKey.set(key, list);
@@ -123,6 +127,7 @@ function canInhabitAtDepth1(t: SemType, visiting: Set<string>): boolean {
     case 'unit':
     case 'bool':
     case 'int':
+    case 'decimal':
     case 'timestamp':
     case 'duration':
     case 'string':
@@ -140,6 +145,8 @@ function canInhabitAtDepth1(t: SemType, visiting: Set<string>): boolean {
     case 'state':
     case 'any_result':
       return true;
+    case 'interval':
+      return canInhabitAtDepth1(t.elem, visiting);
     case 'list':
       return (t.lenBounds?.min ?? 0) === 0 || canInhabitAtDepth1(t.elem, visiting);
     case 'result':

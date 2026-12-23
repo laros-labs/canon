@@ -42,6 +42,7 @@ export type TypeExpr =
       readonly ref: TypeRef;
       readonly typeArgs: readonly TypeExpr[];
       readonly bounds?: readonly FieldInit[];
+      readonly decimalParams?: readonly Expr[];
       readonly optional: boolean;
       readonly span: Span;
     }
@@ -98,7 +99,14 @@ export type PatternAtom =
   | { readonly kind: 'set'; readonly items: readonly IdentNode[]; readonly span: Span }
   | { readonly kind: 'tuple'; readonly elements: readonly Pattern[]; readonly span: Span }
   | { readonly kind: 'record'; readonly typeRef: TypeRef; readonly fields: readonly FieldPat[]; readonly span: Span }
-  | { readonly kind: 'variant'; readonly name: QualifiedName; readonly args: readonly SinglePattern[]; readonly span: Span };
+  | {
+      readonly kind: 'variant';
+      readonly name: QualifiedName;
+      readonly args: readonly SinglePattern[];
+      readonly namedFields?: readonly FieldPat[];
+      readonly hasRest?: boolean;
+      readonly span: Span;
+    };
 
 export interface FieldPat {
   readonly name: IdentNode;
@@ -166,6 +174,14 @@ export type EffectStmt =
       readonly effects: readonly EffectStmt[];
       readonly span: Span;
     }
+  | {
+      readonly kind: 'for_each_in';
+      readonly item: IdentNode;
+      readonly iter: Expr;
+      readonly effects: readonly EffectStmt[];
+      readonly span: Span;
+    }
+  | { readonly kind: 'ghost_block'; readonly effects: readonly EffectStmt[]; readonly span: Span }
   | { readonly kind: 'hole'; readonly question?: StringNode; readonly span: Span };
 
 export type QuantItem =
@@ -255,8 +271,15 @@ export type BinaryOp =
   | 'div'
   | 'mod';
 
+export interface LambdaParam {
+  readonly name: IdentNode;
+  readonly type?: TypeExpr;
+  readonly span: Span;
+}
+
 export type Expr =
   | { readonly kind: 'int'; readonly raw: string; readonly value: string; readonly span: Span }
+  | { readonly kind: 'decimal'; readonly raw: string; readonly unscaled: string; readonly scale: number; readonly span: Span }
   | { readonly kind: 'string'; readonly value: string; readonly span: Span }
   | { readonly kind: 'bool'; readonly value: boolean; readonly span: Span }
   | { readonly kind: 'unit'; readonly span: Span }
@@ -271,6 +294,12 @@ export type Expr =
       readonly kind: 'record_lit';
       readonly typeRef?: TypeRef;
       readonly typeArgs?: readonly TypeExpr[];
+      readonly fields: readonly FieldInit[];
+      readonly span: Span;
+    }
+  | {
+      readonly kind: 'named_variant_lit';
+      readonly name: QualifiedName;
       readonly fields: readonly FieldInit[];
       readonly span: Span;
     }
@@ -342,6 +371,7 @@ export type Expr =
       readonly arms: readonly MatchArm[];
       readonly span: Span;
     }
+  | { readonly kind: 'lambda'; readonly params: readonly LambdaParam[]; readonly body: Expr; readonly span: Span }
   | { readonly kind: 'hole'; readonly question?: StringNode; readonly span: Span };
 
 export interface MatchArm {

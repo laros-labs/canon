@@ -269,6 +269,22 @@ export function lowerEffects(
           span: stmt.span,
         };
       }
+      case 'for_each_in': {
+        const iter = lowerExpr(stmt.iter, ctx);
+        const iu = unwrapType(iter.type);
+        const itemType: SemType = iu.kind === 'list' || iu.kind === 'set' ? iu.elem : { kind: 'error' };
+        const loopCtx = subLowerContext(ctx, new Map([[stmt.item.name, itemType]]));
+        return {
+          kind: 'for_each_in',
+          item: stmt.item.name,
+          itemType,
+          iter,
+          effects: lowerEffects(stmt.effects, loopCtx, effCounter),
+          span: stmt.span,
+        };
+      }
+      case 'ghost_block':
+        return { kind: 'ghost_block', effects: lowerEffects(stmt.effects, ctx, effCounter), span: stmt.span };
       case 'hole':
         return { kind: 'hole', ...(stmt.question !== undefined ? { question: stmt.question.value } : {}), span: stmt.span };
     }

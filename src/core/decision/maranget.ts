@@ -323,13 +323,25 @@ export function compileMPat(pat: Pattern, mt: MType, semType: SemType, area: Are
       if (mt.kind === 'enum') {
         const ctor = resolveConstructor(area, program, pat.name, unwrapType(semType));
         const memberName = ctor.entry?.kind === 'enum_member' || ctor.entry?.kind === 'lattice_rung' ? ctor.entry.name : target;
-        if (pat.args.length > 0 || !mt.members.includes(memberName)) return { kind: 'or', items: [] };
+        if (pat.args.length > 0 || pat.namedFields !== undefined || !mt.members.includes(memberName)) return { kind: 'or', items: [] };
         return { kind: 'ctor', tag: memberName, args: [] };
       }
       if (mt.kind === 'union') {
         const vSpec = mt.byName.get(target);
-        if (vSpec === undefined || vSpec.args.length !== pat.args.length) return { kind: 'or', items: [] };
+        if (vSpec === undefined) return { kind: 'or', items: [] };
         const u = unwrapType(semType);
+        if (pat.namedFields !== undefined) {
+          const namedSchema = u.kind === 'union' ? u.namedVariants?.get(target) : undefined;
+          if (namedSchema === undefined || namedSchema.length !== vSpec.args.length) return { kind: 'or', items: [] };
+          const patMap = new Map(pat.namedFields.map(fp => [fp.name.name, fp.pattern] as const));
+          const args = namedSchema.map((nf, idx) => {
+            const subPat = patMap.get(nf.name);
+            if (subPat === undefined) return { kind: 'wild' } as const;
+            return compileMPat(subPat, vSpec.args[idx]!, nf.type, area, program);
+          });
+          return { kind: 'ctor', tag: vSpec.name, args };
+        }
+        if (vSpec.args.length !== pat.args.length) return { kind: 'or', items: [] };
         const semArgs = u.kind === 'union' ? (u.variants.get(target) ?? []) : [];
         const args = pat.args.map((a, idx) => compileMPat(a, vSpec.args[idx]!, semArgs[idx] ?? semType, area, program));
         return { kind: 'ctor', tag: vSpec.name, args };

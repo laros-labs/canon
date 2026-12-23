@@ -1,6 +1,6 @@
 import type { Expr } from '../ast.ts';
 import type { Span } from '../diagnostics.ts';
-import { ctorType, lookupCallable, resolveConstructor, type CallableEntry, type ConstructorEntry } from '../env.ts';
+import { checkAreaImportAllowed, ctorType, lookupCallable, resolveConstructor, resolveNamedTypeRef, type CallableEntry, type ConstructorEntry } from '../env.ts';
 import {
   BUILTIN_FUNCTION_NAMES,
   containsEntityType,
@@ -167,6 +167,12 @@ function checkParameterizedVariant(
   ops: SynthOps,
   expectedHint?: SemType,
 ): SemType {
+  const baseU = unwrapType(entry.unionType);
+  if (baseU.kind === 'union' && baseU.namedVariants?.has(entry.name)) {
+    diag(ctx, 'E205', span, `Variant "${entry.name}" declares named fields; use "${entry.name} { ... }" construction syntax.`);
+    for (const a of args) ops.synthExpr(a, ctx);
+    return { kind: 'error' };
+  }
   if (args.length !== entry.argTypes.length) {
     diag(ctx, 'E205', span, `Variant "${entry.name}" expects ${entry.argTypes.length} argument(s), got ${args.length}.`);
     for (const a of args) ops.synthExpr(a, ctx);
@@ -226,6 +232,80 @@ export function synthCallExpr(expr: Extract<Expr, { kind: 'call' }>, ctx: CheckC
   }
   const qname = expr.callee.name;
   const segs = qname.segments;
+  if (
+    segs.length === 1 &&
+    !ctx.area.callables.has(segs[0]!.name) &&
+    !ctx.area.importedCallables.has(segs[0]!.name)
+  ) {
+    const fnName = segs[0]!.name;
+    if (fnName === 'next_seq') {
+      const allowedMode = ctx.mode === 'action_pre' || ctx.mode === 'action_effect' || ctx.mode === 'effect';
+      if (!allowedMode || ctx.inCombinatorLambda === true) {
+        diag(ctx, 'E424', expr.span, '"next_seq" is only allowed inside actions and effects (not rules, queries, invariants, laws, examples, or combinator lambdas).');
+        for (const a of expr.args) ops.synthExpr(a, ctx);
+        return { kind: 'int' };
+      }
+      if (expr.args.length !== 1 || expr.args[0]!.kind !== 'state_field') {
+        diag(ctx, 'E424', expr.span, '"next_seq" expects a single local state field argument: next_seq(state.<field>).');
+        for (const a of expr.args) ops.synthExpr(a, ctx);
+        return { kind: 'int' };
+      }
+      const sfNode = expr.args[0]!;
+      if (sfNode.area !== undefined && sfNode.area.name !== ctx.area.areaName) {
+        diag(ctx, 'E424', sfNode.span, `"next_seq" cannot allocate from foreign state "${sfNode.area.name}::state.${sfNode.field.name}".`);
+        return { kind: 'int' };
+      }
+      const sf = ctx.area.stateFields.get(sfNode.field.name);
+      if (sf === undefined) {
+        diag(ctx, 'E424', sfNode.field.span, `Unknown state field "state.${sfNode.field.name}" in next_seq.`);
+        return { kind: 'int' };
+      }
+      if (sf.isGhost) {
+        diag(ctx, 'E424', sfNode.span, `next_seq target "state.${sfNode.field.name}" cannot be a ghost field.`);
+      } else if (sf.mutability !== 'var') {
+        diag(ctx, 'E424', sfNode.span, `next_seq target "state.${sfNode.field.name}" must be declared "var".`);
+      }
+      const su = unwrapType(sf.type);
+      if (su.kind !== 'error' && su.kind !== 'int') {
+        diag(ctx, 'E424', sfNode.span, `next_seq target "state.${sfNode.field.name}" must have type Int, got ${formatSemType(sf.type)}.`);
+      }
+      return { kind: 'int' };
+    }
+    if (fnName === 'scan_all') {
+      if (expr.args.length !== 1 || expr.args[0]!.kind !== 'ref') {
+        diag(ctx, 'E205', expr.span, '"scan_all(E)" expects a single entity type name.');
+        for (const a of expr.args) ops.synthExpr(a, ctx);
+        return { kind: 'error' };
+      }
+      const arg = expr.args[0]!;
+      const ref =
+        arg.name.segments.length === 2
+          ? { area: arg.name.segments[0]!, name: arg.name.segments[1]!, span: arg.name.span }
+          : arg.name.segments.length === 1
+            ? { name: arg.name.segments[0]!, span: arg.name.span }
+            : null;
+      if (ref === null) {
+        diag(ctx, 'E201', arg.span, `Invalid type reference "${qnameText(arg.name)}" in scan_all(...).`);
+        return { kind: 'error' };
+      }
+      if (ref.area !== undefined) {
+        const impErr = checkAreaImportAllowed(ctx.area, ref.area.name);
+        if (impErr !== null) {
+          diag(ctx, 'E504', ref.area.span, impErr);
+          return { kind: 'error' };
+        }
+      }
+      const t = resolveNamedTypeRef(ctx.area, ctx.program, ref, ctx.diags);
+      if (t.kind === 'error') return { kind: 'error' };
+      const tu = unwrapType(t);
+      if (tu.kind !== 'entity' && tu.kind !== 'atom') {
+        diag(ctx, 'E205', arg.span, `"scan_all(E)" expects an entity type, got ${formatSemType(t)}.`);
+        return { kind: 'error' };
+      }
+      if (tu.kind === 'entity') checkStateAccessAllowed(expr.span, ctx, `scan_all(${tu.name})`);
+      return { kind: 'set', elem: t };
+    }
+  }
   if (
     segs.length === 1 &&
     BUILTIN_FUNCTION_NAMES.has(segs[0]!.name) &&

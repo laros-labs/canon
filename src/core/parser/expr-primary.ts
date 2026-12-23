@@ -1,4 +1,4 @@
-import type { Expr, StringNode, TypeExpr } from '../ast.ts';
+import type { Expr, LambdaParam, StringNode, TypeExpr } from '../ast.ts';
 import { makeSpan } from '../diagnostics.ts';
 import { isPascalCase } from '../tokens.ts';
 import type { ParserCursor } from './state.ts';
@@ -63,12 +63,73 @@ const BUILTIN_CALL_KEYWORDS = new Set([
   'unchanged',
 ]);
 
+function looksLikeLambda(p: ParserCursor): boolean {
+  if (!p.atKw('fn') || !p.atPunct('(', 1)) return false;
+  let depth = 0;
+  for (let i = 1; i < 256; i++) {
+    const t = p.peek(i);
+    if (t.kind === 'eof') return false;
+    if (t.kind === 'punct' && t.text === '(') depth += 1;
+    else if (t.kind === 'punct' && t.text === ')') {
+      depth -= 1;
+      if (depth === 0) return p.atPunct('=>', i + 1);
+    }
+  }
+  return false;
+}
+
 export function parsePrimary(p: ParserCursor, allowBrace: boolean): Expr {
   const tok = p.peek();
 
   if (tok.kind === 'int') {
+    const dot = p.peek(1);
+    const frac = p.peek(2);
+    if (
+      dot.kind === 'punct' &&
+      dot.text === '.' &&
+      frac.kind === 'int' &&
+      tok.span.end.offset === dot.span.start.offset &&
+      dot.span.end.offset === frac.span.start.offset
+    ) {
+      p.advance();
+      p.advance();
+      p.advance();
+      const intDigits = tok.value ?? tok.text;
+      const fracDigits = frac.value ?? frac.text;
+      return {
+        kind: 'decimal',
+        raw: `${tok.text}.${frac.text}`,
+        unscaled: `${intDigits}${fracDigits}`,
+        scale: fracDigits.length,
+        span: makeSpan(tok.span.start, frac.span.end),
+      };
+    }
     p.advance();
     return { kind: 'int', raw: tok.text, value: tok.value ?? tok.text, span: tok.span };
+  }
+  if (looksLikeLambda(p)) {
+    const start = p.advance().span.start;
+    p.expectPunct('(');
+    const params: LambdaParam[] = p.atPunct(')')
+      ? []
+      : p.parseDelimited(
+          ')',
+          () => {
+            const pName = p.expectContextualIdent('snake', 'Lambda parameter');
+            let pType: TypeExpr | undefined;
+            if (p.matchPunct(':')) pType = parseTypeExpr(p);
+            return {
+              name: pName,
+              ...(pType !== undefined ? { type: pType } : {}),
+              span: makeSpan(pName.span.start, pType?.span.end ?? pName.span.end),
+            };
+          },
+          { trailingComma: false, allowEmpty: true },
+        );
+    p.expectPunct(')');
+    p.expectPunct('=>');
+    const body = p.hooks.parseExpr(p, true);
+    return { kind: 'lambda', params, body, span: makeSpan(start, body.span.end) };
   }
   if (tok.kind === 'string') {
     p.advance();
@@ -296,6 +357,11 @@ export function parsePrimary(p: ParserCursor, allowBrace: boolean): Expr {
       return { kind: 'record_lit', typeRef, typeArgs, fields, span: makeSpan(tok.span.start, end) };
     }
     if (allowBrace && p.matchPunct('{')) {
+      if (!isPascalCase(lastSeg.name)) {
+        const fields = p.atPunct('}') ? [] : p.hooks.parseFieldInitList(p);
+        const end = p.expectPunct('}').span.end;
+        return { kind: 'named_variant_lit', name: qname, fields, span: makeSpan(tok.span.start, end) };
+      }
       const typeRef = toRecordTypeRef(p, qname, 'Record literal');
       const fields = p.atPunct('}') ? [] : p.hooks.parseFieldInitList(p);
       const end = p.expectPunct('}').span.end;

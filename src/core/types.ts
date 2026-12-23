@@ -70,7 +70,7 @@ function extractIntBoundsFromWhere(expr: Expr): { readonly min: number; readonly
   return { min, max, exact };
 }
 
-function extractRefinedIntRange(t: SemType): { readonly min: number; readonly max: number; readonly exact: boolean } | null {
+export function extractRefinedIntRange(t: SemType): { readonly min: number; readonly max: number; readonly exact: boolean } | null {
   if (t.kind === 'refined' && t.base === 'int') return { min: t.min, max: t.max, exact: true };
   if (t.kind === 'refined_alias') {
     const baseU = unwrapType(t.base);
@@ -165,6 +165,12 @@ export function isSubtype(sub: SemType, sup: SemType): boolean {
     return true;
   }
 
+  if (sub.kind === 'decimal' && sup.kind === 'decimal') {
+    return sub.scale === sup.scale;
+  }
+  if (sub.kind === 'interval' && sup.kind === 'interval') {
+    return isSubtype(sub.elem, sup.elem);
+  }
   if (sub.kind === 'option' && sup.kind === 'option') {
     return isSubtype(sub.elem, sup.elem);
   }
@@ -289,6 +295,13 @@ export function lub(a: SemType, b: SemType): SemType | null {
     return { kind: 'record', fields: joined };
   }
 
+  if (a.kind === 'decimal' && b.kind === 'decimal' && a.scale === b.scale) {
+    return { kind: 'decimal', precision: Math.max(a.precision, b.precision), scale: a.scale };
+  }
+  if (a.kind === 'interval' && b.kind === 'interval') {
+    const j = lub(a.elem, b.elem);
+    return j === null ? null : { kind: 'interval', elem: j };
+  }
   if (a.kind === 'option' && b.kind === 'option') {
     const j = lub(a.elem, b.elem);
     return j === null ? null : { kind: 'option', elem: j };

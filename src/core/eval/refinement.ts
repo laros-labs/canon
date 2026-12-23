@@ -3,7 +3,8 @@ import type { AreaEnv, ProgramEnv } from '../env.ts';
 import type { RuntimeState } from '../runtime/types.ts';
 import { matchesStringFormat } from '../string-formats.ts';
 import type { SemType, StringAlphabet } from '../types.ts';
-import { formatCanonValue, isExternalCallAbort, type CanonValue, type StateReaderHooks } from './values.ts';
+import { fitsDecimalPrecision } from './decimal.ts';
+import { compareCanonValues, formatCanonValue, isExternalCallAbort, type CanonValue, type StateReaderHooks } from './values.ts';
 
 /** Callback used to evaluate a `where` predicate AST node for a `refined_alias` type. */
 export type EvalRefinementExprFn = (
@@ -95,6 +96,30 @@ export function checkValueMatchesType(
         return curVal.kind === 'bool' ? { ok: true } : { ok: false, message: `Expected Bool, got ${curVal.kind}.` };
       case 'int':
         return curVal.kind === 'int' ? { ok: true } : { ok: false, message: `Expected Int, got ${curVal.kind}.` };
+      case 'decimal': {
+        if (curVal.kind !== 'decimal') return { ok: false, message: `Expected Decimal, got ${curVal.kind}.` };
+        if (curVal.scale !== curType.scale) {
+          return { ok: false, message: `Expected Decimal scale ${curType.scale}, got ${curVal.scale}.` };
+        }
+        if (!fitsDecimalPrecision(curVal, curType.precision)) {
+          return { ok: false, message: `Decimal ${formatCanonValue(curVal)} exceeds precision ${curType.precision}.` };
+        }
+        return { ok: true };
+      }
+      case 'interval': {
+        if (curVal.kind !== 'interval') return { ok: false, message: `Expected Interval, got ${curVal.kind}.` };
+        const sRes = check(curVal.start, curType.elem);
+        if (!sRes.ok) return sRes;
+        const eRes = check(curVal.end, curType.elem);
+        if (!eRes.ok) return eRes;
+        if (compareCanonValues(curVal.start, curVal.end) > 0) {
+          return {
+            ok: false,
+            message: `Invalid Interval: start (${formatCanonValue(curVal.start)}) must be <= end (${formatCanonValue(curVal.end)}).`,
+          };
+        }
+        return { ok: true };
+      }
       case 'timestamp':
         return curVal.kind === 'timestamp' ? { ok: true } : { ok: false, message: `Expected Timestamp, got ${curVal.kind}.` };
       case 'duration':
@@ -190,6 +215,19 @@ export function checkValueMatchesType(
           if (fVal === undefined) return { ok: false, message: `Missing field "${fName}" in record.` };
           const fRes = check(fVal, fType);
           if (!fRes.ok) return fRes;
+        }
+        if (curType.where !== undefined && evalRefinementExpr !== undefined) {
+          try {
+            const ownerArea = (curType.area !== undefined ? program.areas.get(curType.area) : undefined) ?? area;
+            const passed = evalRefinementExpr(curType.where, ownerArea, program, curVal, stateReader);
+            if (passed.kind !== 'bool' || !passed.value) {
+              return { ok: false, message: `Value ${formatCanonValue(curVal)} violates where invariant on "${curType.name ?? 'record'}".` };
+            }
+          } catch (err) {
+            if (!isExternalCallAbort(err)) {
+              return { ok: false, message: `Record invariant evaluation error: ${err instanceof Error ? err.message : String(err)}` };
+            }
+          }
         }
         return { ok: true };
       case 'union': {

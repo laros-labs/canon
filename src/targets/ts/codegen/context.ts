@@ -36,6 +36,8 @@ export interface CompileContext {
   readonly ruleFnByKey: ReadonlyMap<string, string>;
   readonly isReaderByKey: ReadonlyMap<string, boolean>;
   readonly tmpCounter: { value: number };
+  readonly decimalRuntime?: 'builtin' | 'metior';
+  readonly stripGhost?: boolean;
 }
 
 /** Formats the `ctx` parameter declaration for a `StateReader` rule or query in `ownerAreaName`. */
@@ -59,6 +61,8 @@ export function cloneCompileCtx(
     readEntityFn: string | undefined;
     readerCallCtxExpr: string | undefined;
     selfType: SemType | undefined;
+    decimalRuntime: 'builtin' | 'metior' | undefined;
+    stripGhost: boolean | undefined;
   }>,
 ): CompileContext {
   return {
@@ -77,6 +81,8 @@ export function cloneCompileCtx(
     ruleFnByKey: ctx.ruleFnByKey,
     isReaderByKey: ctx.isReaderByKey,
     tmpCounter: ctx.tmpCounter,
+    decimalRuntime: overrides !== undefined && 'decimalRuntime' in overrides ? overrides.decimalRuntime : ctx.decimalRuntime,
+    stripGhost: overrides !== undefined && 'stripGhost' in overrides ? overrides.stripGhost : ctx.stripGhost,
   };
 }
 
@@ -209,6 +215,12 @@ export function compareFnExprForType(t: SemType, ctx: CompileContext, depth = 0)
   }
   if (u.kind === 'string' || u.kind === 'opaque') return 'compareCodePoints';
   if (u.kind === 'int' || u.kind === 'timestamp' || u.kind === 'duration') return 'compareBigInt';
+  if (u.kind === 'decimal') return 'cmpCanonDecimal';
+  if (u.kind === 'interval') {
+    const tsName = resolveTypeNameTS(u, ctx);
+    const elCmp = compareFnExprForType(u.elem, ctx, depth + 1);
+    return `((x: ${tsName}, y: ${tsName}): number => { const cs = (${elCmp})(x.start, y.start); return cs !== 0 ? cs : (${elCmp})(x.end, y.end); })`;
+  }
   if (u.kind === 'atom' || u.kind === 'entity') return 'compareHandles';
   if (u.kind === 'tuple') {
     const tsName = resolveTypeNameTS(u, ctx);

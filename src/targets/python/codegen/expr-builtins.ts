@@ -3,8 +3,9 @@ import type { IrExpr } from '../../../core/ir/types.ts';
 import { optionDepth } from '../../../core/ir/unify.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import { clonePyCtx, pyCompareFnExprForType, pyIdent, pyTypeKey, type PyCompileContext } from './context.ts';
+import { compilePyV09Builtin } from './expr-v09.ts';
 
-function optionIsBoxed(resultType: SemType, colExpr?: IrExpr): boolean {
+export function optionIsBoxed(resultType: SemType, colExpr?: IrExpr): boolean {
   const resU = unwrapType(resultType);
   let elemT: SemType = resU.kind === 'option' ? resU.elem : { kind: 'never' };
   if (elemT.kind === 'never' && colExpr !== undefined) {
@@ -27,6 +28,8 @@ export function compilePyBuiltin(
   compileExpr: (e: IrExpr, c: PyCompileContext) => string,
   callNode?: IrExpr,
 ): string {
+  const v09 = compilePyV09Builtin(name, args, ctx, compileExpr);
+  if (v09 !== null) return v09;
   const resU = unwrapType(retType);
   switch (name) {
     case 'some': {
@@ -134,10 +137,24 @@ export function compilePyBuiltin(
       const elemT = resU.kind === 'set' ? resU.elem : ({ kind: 'never' } as const);
       return `canon_sort(${compileExpr(args[0]!, ctx)}, ${pyCompareFnExprForType(elemT, ctx)})`;
     }
-    case 'to_list':
+    case 'to_list': {
+      const colU = unwrapType(args[0]!.type);
+      if (colU.kind === 'set') {
+        return `_canon_to_list(${compileExpr(args[0]!, ctx)}, ${pyCompareFnExprForType(colU.elem, ctx)})`;
+      }
       return `tuple(${compileExpr(args[0]!, ctx)})`;
-    case 'sum':
+    }
+    case 'sum': {
+      const colU = unwrapType(args[0]!.type);
+      const elemU = colU.kind === 'set' || colU.kind === 'list' ? unwrapType(colU.elem) : undefined;
+      if (elemU?.kind === 'decimal') {
+        return `_canon_sum_decimal(${compileExpr(args[0]!, ctx)}, ${elemU.scale})`;
+      }
+      if (resU.kind === 'decimal') {
+        return `_canon_sum_decimal(${compileExpr(args[0]!, ctx)}, ${resU.scale})`;
+      }
       return `sum((${compileExpr(args[0]!, ctx)}), 0)`;
+    }
     case 'first':
     case 'last': {
       const boxed = optionIsBoxed(retType, args[0]);

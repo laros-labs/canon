@@ -1,5 +1,8 @@
 export { generateOracleCode, tsOracleEmitter } from './emitter.ts';
 export { generateTsAppCode, tsAppEmitter } from './app-emitter.ts';
+export { generateTsZodCode, tsZodEmitter, type TsZodCodegenOptions } from './zod-emitter.ts';
+export { generateTsStoreProgram, tsStoreEmitter } from './store-emitter.ts';
+export type { TsStoreCodegenOptions } from './codegen/store-types.ts';
 export { analyzeTsBoundaries } from './boundaries.ts';
 export { analyzeTsCodeSurface, analyzeTsHygiene } from './hygiene.ts';
 export { analyzeTsReuse } from './reuse-check.ts';

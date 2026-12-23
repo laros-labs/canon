@@ -1,6 +1,7 @@
 import type { Expr } from '../../../core/ast.ts';
 import { visitExpr } from '../../../core/ast-visit.ts';
 import { extractConstInt } from '../../../core/env.ts';
+import { roundBigIntRatio } from '../../../core/eval/decimal.ts';
 import { extractLinearIntBounds, hasRefinement, needsBoxedOption } from '../../../core/ir/canonical.ts';
 import type { IrArea } from '../../../core/ir/types.ts';
 import { getAreaAssumes } from '../../../core/runtime/assumes.ts';
@@ -51,6 +52,85 @@ function collectStrHints(where: Expr | undefined): { min: number; max: number; s
   return { min: Math.max(0, min), max: Math.max(-1, max), seeds: [...seeds].slice(0, 24) };
 }
 
+function extractDecimalBoundsForStrat(where: Expr, scale: number, absLo: bigint, absHi: bigint): { min: bigint; max: bigint } {
+  const scaleFactor = 10n ** BigInt(scale);
+  const parseDec = (e: Expr): { readonly value: bigint; readonly exact: boolean } | null => {
+    let cur = e;
+    while (cur.kind === 'paren') cur = cur.inner;
+    let neg = false;
+    if (cur.kind === 'unary' && cur.op === '-') {
+      neg = true;
+      cur = cur.operand;
+      while (cur.kind === 'paren') cur = cur.inner;
+    }
+    if (cur.kind === 'int') return { value: (neg ? -BigInt(cur.value) : BigInt(cur.value)) * scaleFactor, exact: true };
+    if (cur.kind === 'decimal') {
+      const m = neg ? -BigInt(cur.unscaled) : BigInt(cur.unscaled);
+      const diff = scale - cur.scale;
+      if (diff >= 0) return { value: m * 10n ** BigInt(diff), exact: true };
+      const den = 10n ** BigInt(-diff);
+      return { value: m, exact: m % den === 0n };
+    }
+    return null;
+  };
+  const scaleBound = (e: Expr, roundDir: 'floor' | 'ceil'): { readonly value: bigint; readonly exact: boolean } | null => {
+    let cur = e;
+    while (cur.kind === 'paren') cur = cur.inner;
+    let neg = false;
+    if (cur.kind === 'unary' && cur.op === '-') {
+      neg = true;
+      cur = cur.operand;
+      while (cur.kind === 'paren') cur = cur.inner;
+    }
+    if (cur.kind === 'decimal' && scale - cur.scale < 0) {
+      const m = neg ? -BigInt(cur.unscaled) : BigInt(cur.unscaled);
+      const den = 10n ** BigInt(cur.scale - scale);
+      return { value: roundBigIntRatio(m, den, roundDir), exact: m % den === 0n };
+    }
+    return parseDec(e);
+  };
+  let min = absLo;
+  let max = absHi;
+  const applyOp = (op: '<' | '<=' | '>' | '>=' | '==', rhs: Expr): void => {
+    if (op === '>=' || op === '>') {
+      const b = scaleBound(rhs, 'ceil');
+      if (b === null) return;
+      const eff = op === '>' && b.exact ? b.value + 1n : b.value;
+      if (eff > min) min = eff;
+    } else if (op === '<=' || op === '<') {
+      const b = scaleBound(rhs, 'floor');
+      if (b === null) return;
+      const eff = op === '<' && b.exact ? b.value - 1n : b.value;
+      if (eff < max) max = eff;
+    } else {
+      const b = scaleBound(rhs, 'floor');
+      if (b === null) return;
+      if (!b.exact) { min = 1n; max = 0n; return; }
+      if (b.value > min) min = b.value;
+      if (b.value < max) max = b.value;
+    }
+  };
+  const walk = (e: Expr): void => {
+    if (e.kind === 'paren') return walk(e.inner);
+    if (e.kind === 'binary' && e.op === 'and') {
+      walk(e.left);
+      walk(e.right);
+      return;
+    }
+    if (e.kind === 'binary' && (e.op === '<' || e.op === '<=' || e.op === '>' || e.op === '>=' || e.op === '==')) {
+      const isLeftSelf = e.left.kind === 'self' || (e.left.kind === 'paren' && e.left.inner.kind === 'self');
+      const isRightSelf = e.right.kind === 'self' || (e.right.kind === 'paren' && e.right.inner.kind === 'self');
+      if (isLeftSelf) applyOp(e.op, e.right);
+      else if (isRightSelf) {
+        const flipped = e.op === '<' ? '>' : e.op === '<=' ? '>=' : e.op === '>' ? '<' : e.op === '>=' ? '<=' : '==';
+        applyOp(flipped, e.left);
+      }
+    }
+  };
+  walk(where);
+  return { min, max };
+}
+
 /** Serializes a Canon `SemType` into a compact Python sampler/strategy descriptor tuple. */
 export function typeToPyDesc(t: SemType, ctx: PyCompileContext, recKeys = new Set<string>()): string {
   switch (t.kind) {
@@ -61,6 +141,12 @@ export function typeToPyDesc(t: SemType, ctx: PyCompileContext, recKeys = new Se
     case 'int':
     case 'duration':
       return "('int', -1000000, 1000000)";
+    case 'decimal': {
+      const mag = (10n ** BigInt(t.precision) - 1n).toString();
+      return `('decimal', ${t.precision}, ${t.scale}, '-${mag}', '${mag}')`;
+    }
+    case 'interval':
+      return `('interval', ${typeToPyDesc(t.elem, ctx, recKeys)}, ${pyCompareFnExprForType(t.elem, ctx)})`;
     case 'timestamp':
       return "('int', 0, 1000000)";
     case 'string':
@@ -85,6 +171,12 @@ export function typeToPyDesc(t: SemType, ctx: PyCompileContext, recKeys = new Se
     case 'refined_alias': {
       const pyName = ctx.pyNameByKey.get(pyTypeKey(t.area, t.name)) ?? pyIdent(t.name),
         bu = unwrapType(t.base);
+      if (bu.kind === 'decimal') {
+        const mag = 10n ** BigInt(bu.precision) - 1n;
+        const { min: decMin, max: decMax } = extractDecimalBoundsForStrat(t.where, bu.scale, -mag, mag);
+        if (decMin > decMax) return "('unsat', 'Decimal refinement domain')";
+        return `('refined_alias', ('decimal', ${bu.precision}, ${bu.scale}, '${decMin}', '${decMax}'), wf_${pyName}, ())`;
+      }
       if (bu.kind === 'int' || bu.kind === 'timestamp' || bu.kind === 'duration') {
         const { min, max } = extractLinearIntBounds(t.where, ctx.area, ctx.program);
         return min > max ? "('unsat', 'Int refinement domain')" : `('refined_alias', ('int', ${min}, ${max}), wf_${pyName}, ())`;
@@ -157,9 +249,9 @@ const PY_SAMPLER_AND_STRAT_BODY = [
   "def _enum_small_desc(desc: Any, max_card: int = 64) -> tuple[Any, ...] | None:\n    d = _NAMED_TYPE_DESCS[desc] if isinstance(desc, str) else desc; k = d[0]\n    if k == 'unit': return (None,)\n    if k == 'bool': return (False, True)\n    if k == 'enum': return tuple(d[1]) if len(d[1]) <= max_card else None\n    if k == 'int': return tuple(range(d[1], d[2] + 1)) if 0 <= d[2] - d[1] < max_card else None\n    if k == 'refined_alias': return None if (sub := _enum_small_desc(d[1], max_card)) is None else tuple(v for v in sub if d[2](v))\n    if k == 'option': return None if (sub := _enum_small_desc(d[1], max_card - 1)) is None else ((CANON_NONE if d[2] else None),) + tuple(canon_some(v) if d[2] else v for v in sub)\n    if k == 'tuple':\n        if (ds := [_enum_small_desc(e, max_card) for e in d[1]]) and any(x is None for x in ds): return None\n        p = 1\n        for x in ds:\n            p *= len(x)\n            if p > max_card: return None\n        return tuple(itertools.product(*ds)) if ds else ((),)\n    if k == 'record':\n        ds = [_enum_small_desc(fd, max_card) for _, fd in d[2]]\n        if any(x is None for x in ds): return None\n        p = 1\n        for x in ds:\n            p *= len(x)\n            if p > max_card: return None\n        fns = [fn for fn, _ in d[2]]; mk = canon_record_make if d[1] is None else (lambda kw, cls=d[1]: cls(**kw))\n        return tuple(mk(dict(zip(fns, row))) for row in itertools.product(*ds))\n    return None\ndef sample_joint_tuples(descs: tuple[Any, ...], num_runs: int, seed: int, state: AreaOracleState | None = None) -> list[tuple[Any, ...]]:\n    doms = [_enum_small_desc(d) for d in descs]\n    if all(dom is not None for dom in doms):\n        prod = 1\n        for dom in doms: prod *= len(dom)  # type: ignore[arg-type]\n        if 1 <= prod <= max(16, int(num_runs)):\n            rows = list(itertools.product(*doms))  # type: ignore[arg-type]\n            if prod > int(num_runs):\n                rng = _LcgRng(seed)\n                for i in range(len(rows) - 1, 0, -1): j = rng.int_range(0, i); rows[i], rows[j] = rows[j], rows[i]\n            return rows\n    rng = _LcgRng(seed); out: list[tuple[Any, ...]] = []\n    for _ in range(int(num_runs)):\n        try: out.append(tuple(sample_value(d, rng, state) for d in descs))\n        except (ValueError, SpecRefinementError): pass\n    return out",
   'def _canon_permutations(xs: Any, seed: int = 42) -> list[tuple[Any, ...]]:\n    arr = list(xs)\n    if len(arr) <= 1: return [tuple(arr)]\n    out: list[tuple[Any, ...]] = []; rng = _LcgRng(seed)\n    push = lambda c: out.append(c) if len(out) < 24 and not any(canon_eq(p, c) for p in out) else None\n    push(tuple(arr)); push(tuple(reversed(arr)))\n    for _ in range(48):\n        if len(out) >= 24: break\n        cp = list(arr)\n        for i in range(len(cp) - 1, 0, -1): j = rng.int_range(0, i); cp[i], cp[j] = cp[j], cp[i]\n        push(tuple(cp))\n    return out',
   "def _sample_str(lo: int, hi: int, alpha: str, seeds: tuple[str, ...], rng: _LcgRng) -> str:\n    if seeds and rng.int_range(0, 3) == 0:\n        valid = [s for s in seeds if lo <= len(s) <= hi]\n        if valid: return rng.choice(valid)\n    ch = '0123456789' if alpha == 'digits' else ('0123456789abcdef' if alpha == 'hex' else 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_- ')\n    return ''.join(rng.choice(ch) for _ in range(rng.int_range(max(0, lo), max(0, lo, min(hi, 32)))))",
-  "def sample_value(desc_or_name: Any, rng: _LcgRng, state: AreaOracleState | None = None, _rec_env: dict[str, Any] | None = None, _depth: int = 4) -> Any:\n    d = _NAMED_TYPE_DESCS[desc_or_name] if isinstance(desc_or_name, str) else desc_or_name; k = d[0]\n    if k == 'unit': return None\n    if k == 'bool': return rng.bool()\n    if k == 'int': return rng.int_range(d[1], d[2])\n    if k == 'str': return _sample_str(d[1], d[2], d[3], d[4], rng)\n    if k == 'str_pool': return rng.choice(d[1])\n    if k == 'opaque': return f'{d[1]}#{rng.int_range(1, 32)}'\n    if k == 'enum': return rng.choice(d[1])\n    if k in ('atom', 'entity'):\n        if state is None: raise ValueError(f'State required to sample {d[2]}')\n        src = state if d[1] == _LOCAL_AREA else (state.imported[d[1]] if isinstance(state.imported, dict) else getattr(state.imported, d[1]))\n        pool = src.atoms[d[2]] if k == 'atom' else list(src.entities[d[2]].keys())\n        if not pool: raise ValueError(f'Empty {k} pool {d[2]}')\n        return rng.choice(pool)\n    if k == 'unsat': raise SpecRefinementError(d[1])",
+  "def sample_value(desc_or_name: Any, rng: _LcgRng, state: AreaOracleState | None = None, _rec_env: dict[str, Any] | None = None, _depth: int = 4) -> Any:\n    d = _NAMED_TYPE_DESCS[desc_or_name] if isinstance(desc_or_name, str) else desc_or_name; k = d[0]\n    if k == 'unit': return None\n    if k == 'bool': return rng.bool()\n    if k == 'int': return rng.int_range(d[1], d[2])\n    if k == 'decimal': _lo, _hi = int(d[3]), int(d[4]); _cl, _ch = max(_lo, -1000000), min(_hi, 1000000); _m = rng.int_range(_cl, _ch) if _cl <= _ch else rng.int_range(_lo, _hi); return _canon_dec_from_mantissa(_m, d[2])\n    if k == 'interval': _a = sample_value(d[1], rng, state, _rec_env, _depth); _b = _a if rng.int_range(0, 4) == 0 else sample_value(d[1], rng, state, _rec_env, _depth); return interval_of(_a, _b, d[2]) if d[2](_a, _b) <= 0 else interval_of(_b, _a, d[2])\n    if k == 'str': return _sample_str(d[1], d[2], d[3], d[4], rng)\n    if k == 'str_pool': return rng.choice(d[1])\n    if k == 'opaque': return f'{d[1]}#{rng.int_range(1, 32)}'\n    if k == 'enum': return rng.choice(d[1])\n    if k in ('atom', 'entity'):\n        if state is None: raise ValueError(f'State required to sample {d[2]}')\n        src = state if d[1] == _LOCAL_AREA else (state.imported[d[1]] if isinstance(state.imported, dict) else getattr(state.imported, d[1]))\n        pool = src.atoms[d[2]] if k == 'atom' else list(src.entities[d[2]].keys())\n        if not pool: raise ValueError(f'Empty {k} pool {d[2]}')\n        return rng.choice(pool)\n    if k == 'unsat': raise SpecRefinementError(d[1])",
   "    if k == 'refined_alias':\n        for _ in range(128):\n            v = sample_value(d[1], rng, state, _rec_env, _depth)\n            if d[2](v): return v\n        for sv in d[3]:\n            if d[2](sv): return sv\n        raise SpecRefinementError('Refinement filter exhausted')\n    if k == 'option':\n        if rng.int_range(0, 3) == 0: return CANON_NONE if d[2] else None\n        try: v = sample_value(d[1], rng, state, _rec_env, _depth); return canon_some(v) if d[2] else v\n        except ValueError: return CANON_NONE if d[2] else None\n    if k == 'result': return ok(sample_value(d[1], rng, state, _rec_env, _depth)) if rng.bool() else err(sample_value(d[2], rng, state, _rec_env, _depth))\n    if k == 'list': return () if (_depth <= 0 and d[2] == 0) else tuple(sample_value(d[1], rng, state, _rec_env, _depth) for _ in range(rng.int_range(d[2], min(d[3], max(d[2], 6)))))\n    if k == 'set': return () if _depth <= 0 else canon_sort([sample_value(d[1], rng, state, _rec_env, _depth) for _ in range(rng.int_range(0, 4))], d[2])\n    if k == 'map': return () if _depth <= 0 else canon_sort_entries([(sample_value(d[1], rng, state, _rec_env, _depth), sample_value(d[2], rng, state, _rec_env, _depth)) for _ in range(rng.int_range(0, 4))], d[3])\n    if k == 'tuple': return tuple(sample_value(e, rng, state, _rec_env, _depth) for e in d[1])\n    if k == 'record': kw = {fn: sample_value(fd, rng, state, _rec_env, _depth) for fn, fd in d[2]}; return canon_record_make(kw) if d[1] is None else d[1](**kw)\n    if k == 'rec_def': env = dict(_rec_env) if _rec_env else {}; env[d[1]] = d[3]; return sample_value(d[3], rng, state, env, d[2])\n    if k == 'rec': raise ValueError('Recursion depth exhausted') if _depth <= 0 else None; return sample_value(_rec_env[d[1]], rng, state, _rec_env, _depth - 1)\n    if k == 'union':\n        cands = ([v for v in d[1] if not any(isinstance(a, tuple) and a[0] == 'rec' for a in v[1])] or d[1]) if _depth <= 0 else d[1]\n        vn, ats = rng.choice(cands); return CanonVariant(vn, tuple(sample_value(a, rng, state, _rec_env, _depth) for a in ats))\n    return None",
-  "def _desc_to_strategy(desc: Any, state: AreaOracleState | None = None, rec_env: dict[str, Any] | None = None, depth: int = 4) -> Any:\n    if st is None: return None\n    d = _NAMED_TYPE_DESCS[desc] if isinstance(desc, str) else desc; k = d[0]\n    if k == 'unit': return st.none()\n    if k == 'bool': return st.booleans()\n    if k == 'int': return st.integers(min_value=d[1], max_value=d[2])\n    if k == 'str': return st.text(alphabet=('0123456789' if d[3] == 'digits' else ('0123456789abcdef' if d[3] == 'hex' else (st.characters(min_codepoint=32, max_codepoint=126) if d[3] == 'ascii_printable' else st.characters()))), min_size=d[1], max_size=min(d[2], 64))\n    if k == 'str_pool': return st.sampled_from(d[1])\n    if k == 'opaque': return st.integers(min_value=1, max_value=32).map(lambda n, t=d[1]: f'{t}#{n}')\n    if k == 'enum': return st.sampled_from(d[1])\n    if k == 'atom': pool = () if state is None else (state if d[1] == _LOCAL_AREA else getattr(state.imported, d[1])).atoms[d[2]]; return st.sampled_from(pool) if pool else st.nothing()\n    if k == 'entity': pool = () if state is None else tuple(canon_sort(list((state if d[1] == _LOCAL_AREA else getattr(state.imported, d[1])).entities[d[2]].keys()), compare_handles)); return st.sampled_from(pool) if pool else st.nothing()\n    if k == 'unsat': return st.nothing()",
+  "def _desc_to_strategy(desc: Any, state: AreaOracleState | None = None, rec_env: dict[str, Any] | None = None, depth: int = 4) -> Any:\n    if st is None: return None\n    d = _NAMED_TYPE_DESCS[desc] if isinstance(desc, str) else desc; k = d[0]\n    if k == 'unit': return st.none()\n    if k == 'bool': return st.booleans()\n    if k == 'int': return st.integers(min_value=d[1], max_value=d[2])\n    if k == 'decimal': return st.decimals(min_value=_canon_dec_from_mantissa(int(d[3]), d[2]), max_value=_canon_dec_from_mantissa(int(d[4]), d[2]), places=d[2], allow_nan=False, allow_infinity=False).map(_canon_norm_dec)\n    if k == 'interval': _es = _desc_to_strategy(d[1], state, rec_env, depth); return st.one_of(_es.map(lambda _x, _c=d[2]: interval_of(_x, _x, _c)), st.tuples(_es, _es).map(lambda _ab, _c=d[2]: interval_of(_ab[0], _ab[1], _c) if _c(_ab[0], _ab[1]) <= 0 else interval_of(_ab[1], _ab[0], _c)))\n    if k == 'str': return st.text(alphabet=('0123456789' if d[3] == 'digits' else ('0123456789abcdef' if d[3] == 'hex' else (st.characters(min_codepoint=32, max_codepoint=126) if d[3] == 'ascii_printable' else st.characters()))), min_size=d[1], max_size=min(d[2], 64))\n    if k == 'str_pool': return st.sampled_from(d[1])\n    if k == 'opaque': return st.integers(min_value=1, max_value=32).map(lambda n, t=d[1]: f'{t}#{n}')\n    if k == 'enum': return st.sampled_from(d[1])\n    if k == 'atom': pool = () if state is None else (state if d[1] == _LOCAL_AREA else getattr(state.imported, d[1])).atoms[d[2]]; return st.sampled_from(pool) if pool else st.nothing()\n    if k == 'entity': pool = () if state is None else tuple(canon_sort(list((state if d[1] == _LOCAL_AREA else getattr(state.imported, d[1])).entities[d[2]].keys()), compare_handles)); return st.sampled_from(pool) if pool else st.nothing()\n    if k == 'unsat': return st.nothing()",
   "    if k == 'refined_alias': bs = _desc_to_strategy(d[1], state, rec_env, depth).filter(d[2]); sds = tuple(sv for sv in d[3] if d[2](sv)); return st.one_of(st.sampled_from(sds), bs) if sds else bs\n    if k == 'option': sub = _desc_to_strategy(d[1], state, rec_env, depth); return st.one_of(st.just(CANON_NONE), sub.map(canon_some)) if d[2] else st.one_of(st.none(), sub)\n    if k == 'result': return st.one_of(_desc_to_strategy(d[1], state, rec_env, depth).map(ok), _desc_to_strategy(d[2], state, rec_env, depth).map(err))\n    if k == 'list': return st.lists(_desc_to_strategy(d[1], state, rec_env, depth), min_size=d[2], max_size=d[3]).map(tuple)\n    if k == 'set': return st.lists(_desc_to_strategy(d[1], state, rec_env, depth), max_size=8).map(lambda xs, c=d[2]: canon_sort(xs, c))\n    if k == 'map': return st.lists(st.tuples(_desc_to_strategy(d[1], state, rec_env, depth), _desc_to_strategy(d[2], state, rec_env, depth)), max_size=8).map(lambda xs, c=d[3]: canon_sort_entries(xs, c))\n    if k == 'tuple': return st.tuples(*(_desc_to_strategy(e, state, rec_env, depth) for e in d[1]))\n    if k == 'record': fs = {fn: _desc_to_strategy(fd, state, rec_env, depth) for fn, fd in d[2]}; return st.fixed_dictionaries(fs).map(canon_record_make if d[1] is None else (lambda kw, cls=d[1]: cls(**kw)))\n    if k == 'rec_def': env = dict(rec_env) if rec_env else {}; env[d[1]] = d[3]; return st.deferred(lambda: _desc_to_strategy(d[3], state, env, d[2]))\n    if k == 'rec': return st.nothing() if depth <= 0 else st.deferred(lambda: _desc_to_strategy(rec_env[d[1]], state, rec_env, depth - 1))\n    if k == 'union':\n        cands = ([v for v in d[1] if not any(isinstance(a, tuple) and a[0] == 'rec' for a in v[1])] or d[1]) if depth <= 0 else d[1]\n        bs = [st.just(CanonVariant(vn)) if not ats else st.tuples(*(_desc_to_strategy(a, state, rec_env, depth) for a in ats)).map(lambda xs, t=vn: CanonVariant(t, xs)) for vn, ats in cands]\n        return st.one_of(*bs) if bs else st.nothing()\n    return st.nothing()",
   "def build_strategies(state: AreaOracleState | None = None) -> dict[str, Any]:\n    if st is None: return {}\n    s = state if state is not None else create_initial_state()\n    out: dict[str, Any] = {k: _desc_to_strategy(d, s) for k, d in _NAMED_TYPE_DESCS.items()}\n    _calls = lambda specs, cls: (lambda bs: st.one_of(*bs) if bs else st.nothing())([st.fixed_dictionaries({pn: _desc_to_strategy(pd, s) for pn, pd in ps}).map(lambda kw, n=nm, c=cls: c(n, kw)) for nm, ps in specs])\n    if _ACTION_SPECS: out['ActionCall'] = _calls(_ACTION_SPECS, ActionCall)\n    if _QUERY_SPECS: out['QueryCall'] = _calls(_QUERY_SPECS, QueryCall)\n    return out",
 ].join('\n');

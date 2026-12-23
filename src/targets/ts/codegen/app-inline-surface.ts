@@ -3,7 +3,8 @@ import type { EnumCompanionNames } from './enum-companion-names.ts';
 import type { TsAppCodegenConfig } from '../../../core/config-codegen.ts';
 import type { CodecOptions } from '../../../core/config-codec.ts';
 import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
-import { getOrLowerArea } from '../../../core/ir/lower.ts';
+import { lowerProgram } from '../../../core/ir/lower.ts';
+import { stripGhostIr } from '../../../core/ir/strip-ghost.ts';
 import type { OrderedTypeEntry } from '../../../core/ir/name-tables.ts';
 import type { IrArea } from '../../../core/ir/types.ts';
 import { resolveAreaAppCodec, type AppCodecMeta } from './app-codec.ts';
@@ -49,7 +50,7 @@ export function resolveInlineAreaSurface(
   manifestCodec?: CodecOptions,
   tsAppCfg?: TsAppCodegenConfig,
 ): InlineAreaSurface {
-  const irArea = getOrLowerArea(area, program);
+  const irArea = stripGhostIr(lowerProgram(program)).areas.get(area.areaName)!;
   const tables = buildNameTables(area, program, irArea);
   const oracleTsNameByKey = new Map<string, string>();
   for (const [k, v] of tables.tsNameByKey) oracleTsNameByKey.set(k, `_O_${v}`);
@@ -74,6 +75,8 @@ export function resolveInlineAreaSurface(
     ruleFnByKey: tables.ruleFnByKey,
     isReaderByKey: tables.isReaderByKey,
     tmpCounter: { value: 0 },
+    decimalRuntime: tsAppCfg?.decimal_runtime ?? 'builtin',
+    stripGhost: true,
   };
   const wireCtx: CompileContext = { ...baseShape, tsNameByKey: wireTsNameByKey };
   const oracleCtx: CompileContext = { ...baseShape, tsNameByKey: oracleTsNameByKey };

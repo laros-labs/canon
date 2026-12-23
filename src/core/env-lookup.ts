@@ -1,7 +1,14 @@
 import type { QualifiedName } from './ast.ts';
 import type { DiagnosticCode } from './diagnostics.ts';
 import { checkAreaImportAllowed, type AreaEnv, type CallableEntry, type ConstructorEntry, type ProgramEnv } from './env-state.ts';
-import type { SemType } from './types.ts';
+import { ROUNDING_MODE_MEMBERS, ROUNDING_MODE_TYPE, type SemType } from './types.ts';
+
+const BUILTIN_ROUNDING_CTORS: ReadonlyMap<string, ConstructorEntry> = new Map(
+  ROUNDING_MODE_MEMBERS.map(m => [
+    m,
+    { kind: 'enum_member', area: '__builtin', enumName: 'RoundingMode', name: m, type: ROUNDING_MODE_TYPE },
+  ]),
+);
 
 export function ctorType(c: ConstructorEntry): SemType {
   return c.kind === 'union_variant' ? c.unionType : c.type;
@@ -46,6 +53,8 @@ export function resolveConstructor(
     const name = segs[0]!.name;
     const all = [...(area.constructors.get(name) ?? []), ...(area.importedConstructors.get(name) ?? [])];
     if (all.length === 0) {
+      const builtinCtor = BUILTIN_ROUNDING_CTORS.get(name);
+      if (builtinCtor !== undefined) return { entry: builtinCtor };
       return { error: `Unknown identifier or constructor "${name}".` };
     }
     if (all.length === 1) {
@@ -64,6 +73,10 @@ export function resolveConstructor(
     const key = `${left}::${right}`;
     const qEntry = area.qualifiedConstructors.get(key) ?? area.importedQualifiedConstructors.get(key);
     if (qEntry !== undefined) return { entry: qEntry };
+    if (left === 'RoundingMode') {
+      const builtinCtor = BUILTIN_ROUNDING_CTORS.get(right);
+      if (builtinCtor !== undefined) return { entry: builtinCtor };
+    }
     const targetArea = program.areas.get(left);
     if (targetArea !== undefined) {
       const importErr = checkAreaImportAllowed(area, left);

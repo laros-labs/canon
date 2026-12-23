@@ -325,9 +325,13 @@ export function emitTsAppProgram(
   }
 
   const shakeMode = tsAppRuntimeShakePolicy(skipRuntimeShake);
+  const decimalRuntime = tsAppCfg?.decimal_runtime ?? 'builtin';
   const runtimeFiles: EmittedFile[] = [...runtimeRoots.entries()].map(([, rtPath]) => ({
     path: rtPath,
-    content: emitTsAppSharedRuntime(shakeMode === 'emit_full_runtime' ? undefined : (importedByFile.get(rtPath) ?? new Set())),
+    content: emitTsAppSharedRuntime(
+      shakeMode === 'emit_full_runtime' ? undefined : (importedByFile.get(rtPath) ?? new Set()),
+      decimalRuntime,
+    ),
   }));
 
   const emittedMap = new Map<string, EmittedFile>();

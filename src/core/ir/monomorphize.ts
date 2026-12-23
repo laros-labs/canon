@@ -54,6 +54,7 @@ export function recordGeneratedType(state: ProgramMonoState | undefined, t: SemT
     case 'option':
     case 'set':
     case 'list':
+    case 'interval':
       recordGeneratedType(state, t.elem, visited);
       return;
     case 'result':

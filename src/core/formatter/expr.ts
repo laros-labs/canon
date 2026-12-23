@@ -25,6 +25,8 @@ export function formatTypeExpr(te: TypeExpr, indent = '', cc?: CommentCursor): s
   }
   if (te.bounds !== undefined) {
     s += `(${formatFieldInitsInline(te.bounds, indent, cc)})`;
+  } else if (te.decimalParams !== undefined) {
+    s += `(${te.decimalParams.map(a => formatExpr(a, indent, cc)).join(', ')})`;
   }
   return `${s}${opt}`;
 }
@@ -46,6 +48,7 @@ function precedenceOf(expr: Expr): number {
     case 'if':
     case 'match':
     case 'quantified':
+    case 'lambda':
       return 1;
     case 'binary':
       return binaryPrecedence(expr.op);
@@ -100,6 +103,8 @@ function containsUnparenStructBrace(expr: Expr): boolean {
   switch (expr.kind) {
     case 'record_lit':
       return expr.typeRef !== undefined;
+    case 'named_variant_lit':
+      return true;
     case 'with':
       return true;
     case 'field':
@@ -138,6 +143,8 @@ export function formatExpr(expr: Expr, indent = '', cc?: CommentCursor): string 
   switch (expr.kind) {
     case 'int':
       return expr.raw;
+    case 'decimal':
+      return expr.raw;
     case 'string':
       return escapeString(expr.value);
     case 'bool':
@@ -165,6 +172,11 @@ export function formatExpr(expr: Expr, indent = '', cc?: CommentCursor): string 
       }
       const entries = expr.entries.map(e => `${formatExpr(e.key, indent, cc)} -> ${formatExpr(e.value, indent, cc)}`).join(', ');
       return `map_of([${entries}])`;
+    }
+    case 'named_variant_lit': {
+      const prefix = `${formatQualifiedName(expr.name)} `;
+      if (expr.fields.length === 0) return `${prefix}{}`;
+      return `${prefix}{ ${formatFieldInitsInline(expr.fields, indent, cc)} }`;
     }
     case 'record_lit': {
       const ta =
@@ -263,6 +275,12 @@ export function formatExpr(expr: Expr, indent = '', cc?: CommentCursor): string 
       appendComments(lines, cc?.takeLeading(expr.span.end.offset) ?? [], `${indent}  `);
       lines.push(`${indent}}`);
       return lines.join('\n');
+    }
+    case 'lambda': {
+      const ps = expr.params
+        .map(p => (p.type !== undefined ? `${p.name.name}: ${formatTypeExpr(p.type, indent, cc)}` : p.name.name))
+        .join(', ');
+      return `fn(${ps}) => ${formatExpr(expr.body, indent, cc)}`;
     }
   }
 }

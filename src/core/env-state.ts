@@ -2,6 +2,7 @@ import type {
   ActionDecl,
   AreaHeader,
   CheckDecl,
+  CodecOpts,
   Decl,
   EffectDecl,
   Expr,
@@ -30,6 +31,7 @@ export type TypeDeclEntry = {
   semType: SemType;
   readonly span: Span;
   readonly decl: Decl | { readonly kind: 'enum_sub'; readonly parentEnum: string; readonly name: string; readonly span: Span };
+  readonly codecOpts?: CodecOpts;
   readonly isAlias?: boolean;
   readonly aliasWhere?: Expr;
   readonly typeParams?: readonly string[];
@@ -44,6 +46,7 @@ export type CallableEntry =
       readonly kind: 'rule';
       readonly area: string;
       readonly name: string;
+      readonly isGhost?: boolean;
       readonly typeParams?: readonly string[];
       params: readonly ParamInfo[];
       returnType: SemType;
@@ -125,7 +128,14 @@ export type ConstructorEntry =
       unionType: SemType;
     };
 
-export type StateFieldEntry = { readonly name: string; type: SemType; readonly init: Expr; readonly span: Span };
+export type StateFieldEntry = {
+  readonly name: string;
+  type: SemType;
+  readonly init: Expr;
+  readonly isGhost?: boolean;
+  readonly mutability?: 'static' | 'var';
+  readonly span: Span;
+};
 
 export type AreaEnv = {
   readonly file: string;

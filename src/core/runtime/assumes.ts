@@ -5,7 +5,7 @@ import type { AreaEnv, ProgramEnv } from '../env.ts';
 import { defaultPlaceholderValue, enumerateFiniteValues } from '../eval/enumerate.ts';
 import { evalIrExpr, evalPureExpr } from '../eval/ir-exec.ts';
 import { checkValueMatchesType as evalCheckType, type EvalRefinementExprFn } from '../eval/refinement.ts';
-import { isExternalCallAbort, makeCanonMap, makeCanonSet, type CanonValue } from '../eval/values.ts';
+import { compareCanonValues, isExternalCallAbort, makeCanonMap, makeCanonSet, type CanonValue } from '../eval/values.ts';
 import { getOrLowerArea } from '../ir/lower.ts';
 import { lowerExpr } from '../ir/lower-expr.ts';
 import type { IrArea, IrExpr } from '../ir/types.ts';
@@ -206,6 +206,26 @@ function buildRuntimeFieldCandidates(
     case 'duration': {
       const raw: CanonValue[] = [0n, 1n, 10n, 100n, ...hintInts].map(ticks => ({ kind: u.kind, ticks }));
       return filterValid(raw).slice(0, 8);
+    }
+    case 'decimal': {
+      const mult = 10n ** BigInt(u.scale);
+      const raw: CanonValue[] = [0n, 1n, mult, -mult, 10n * mult]
+        .map(mantissa => ({ kind: 'decimal' as const, mantissa, scale: u.scale }));
+      return filterValid(raw).slice(0, 8);
+    }
+    case 'interval': {
+      const elems = buildRuntimeFieldCandidates(u.elem, ownerArea, program, state, hintInts, hintStrings, depth + 1).slice(0, 4);
+      const raw: CanonValue[] = [];
+      for (let i = 0; i < elems.length; i++) {
+        for (let j = i; j < elems.length; j++) {
+          if (compareCanonValues(elems[i]!, elems[j]!) <= 0) {
+            raw.push({ kind: 'interval', start: elems[i]!, end: elems[j]! });
+          }
+          if (raw.length >= 6) break;
+        }
+        if (raw.length >= 6) break;
+      }
+      return filterValid(raw);
     }
     case 'opaque':
       return [

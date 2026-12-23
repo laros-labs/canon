@@ -1,0 +1,113 @@
+canon 0.9
+
+fragment area canon_core
+
+enum IndexKind = idx_key | idx_unique | idx_secondary
+
+enum ClauseMatchKind = match_none | match_eq | match_in | match_range
+
+enum AccessPlanVerdict = plan_by_key | plan_by_keys | plan_by_index | plan_scan_all_w431 | plan_reject_e426
+
+enum NextSeqContext = seq_action_pre | seq_action_effect | seq_effect | seq_rule | seq_query | seq_invariant | seq_law | seq_example | seq_combinator_lambda
+
+enum NextSeqTargetKind = seq_var_int | seq_static_int | seq_ghost_int | seq_non_int
+
+enum NextSeqVerdict = next_seq_ok | next_seq_reject_e424 | next_seq_ghost_e320
+
+enum AcyclicCheckVerdict = acyclic_ok | acyclic_reject_e425
+
+grid store_prefix_covers(c0: ClauseMatchKind, c1: ClauseMatchKind, is_explicit_scan_all: Bool) -> Bool
+  because "A 2-column index prefix covers a predicate when column 0 is eq/in and column 1 is eq/in/range with at most one in clause, or when scan_all opts out."
+{
+  | c0          | c1          | is_explicit_scan_all | => covered |
+  | _           | _           | true                 | => true    |
+  | match_none  | _           | false                | => false   |
+  | match_range | _           | false                | => true    |
+  | match_eq    | match_none  | false                | => true    |
+  | match_eq    | match_eq    | false                | => true    |
+  | match_eq    | match_in    | false                | => true    |
+  | match_eq    | match_range | false                | => true    |
+  | match_in    | match_none  | false                | => true    |
+  | match_in    | match_eq    | false                | => true    |
+  | match_in    | match_in    | false                | => false   |
+  | match_in    | match_range | false                | => true    |
+}
+
+grid store_index_tie_break(kind: IndexKind, has_eq_prefix: Bool, has_in_only: Bool) -> AccessPlanVerdict
+  because "Deterministic index tie-break ranks key > unique > index, dispatching exact key equality to by_key and key membership to by_keys."
+{
+  | kind          | has_eq_prefix | has_in_only | => verdict       |
+  | idx_key       | true          | false       | => plan_by_key   |
+  | idx_key       | false         | true        | => plan_by_keys  |
+  | idx_key       | true          | true        | => plan_by_index |
+  | idx_key       | false         | false       | => plan_by_index |
+  | idx_unique    | _             | _           | => plan_by_index |
+  | idx_secondary | _             | _           | => plan_by_index |
+}
+
+rule store_index_rank(kind: IndexKind) -> Int
+  because "Primary key outranks unique indexes, which outrank secondary indexes during deterministic access-path selection."
+  = match kind {
+    | idx_key => 3
+    | idx_unique => 2
+    | idx_secondary => 1
+  }
+
+rule store_prefer_candidate(rank_a: Int, eq_len_a: Int, order_a: Int, rank_b: Int, eq_len_b: Int, order_b: Int) -> Bool
+  because "Candidate A wins over B by higher rank (key > unique > index), then longer matched equality prefix, then earlier declaration order."
+  = if rank_a != rank_b then rank_a > rank_b else if eq_len_a != eq_len_b then eq_len_a > eq_len_b else order_a < order_b
+
+rule acyclic_max_hops_valid(hops: Int) -> AcyclicCheckVerdict
+  because "Declared acyclic max_hops must lie within the inclusive 1..1024 bound to keep terminal traversals bounded and safe."
+  = if hops >= 1 and hops <= 1024 then acyclic_ok else acyclic_reject_e425
+
+grid next_seq_validity(ctx: NextSeqContext, target: NextSeqTargetKind, in_ghost_pc: Bool) -> NextSeqVerdict
+  because "next_seq is valid only on non-ghost var Int state fields inside runtime action or effect contexts outside combinator lambdas."
+{
+  | ctx                   | target         | in_ghost_pc | => verdict             |
+  | seq_action_pre        | seq_var_int    | false       | => next_seq_ok         |
+  | seq_action_effect     | seq_var_int    | false       | => next_seq_ok         |
+  | seq_effect            | seq_var_int    | false       | => next_seq_ok         |
+  | seq_action_pre        | seq_var_int    | true        | => next_seq_ghost_e320 |
+  | seq_action_effect     | seq_var_int    | true        | => next_seq_ghost_e320 |
+  | seq_effect            | seq_var_int    | true        | => next_seq_ghost_e320 |
+  | seq_action_pre        | seq_static_int | _           | => next_seq_reject_e424 |
+  | seq_action_pre        | seq_ghost_int  | _           | => next_seq_reject_e424 |
+  | seq_action_pre        | seq_non_int    | _           | => next_seq_reject_e424 |
+  | seq_action_effect     | seq_static_int | _           | => next_seq_reject_e424 |
+  | seq_action_effect     | seq_ghost_int  | _           | => next_seq_reject_e424 |
+  | seq_action_effect     | seq_non_int    | _           | => next_seq_reject_e424 |
+  | seq_effect            | seq_static_int | _           | => next_seq_reject_e424 |
+  | seq_effect            | seq_ghost_int  | _           | => next_seq_reject_e424 |
+  | seq_effect            | seq_non_int    | _           | => next_seq_reject_e424 |
+  | seq_rule              | _              | _           | => next_seq_reject_e424 |
+  | seq_query             | _              | _           | => next_seq_reject_e424 |
+  | seq_invariant         | _              | _           | => next_seq_reject_e424 |
+  | seq_law               | _              | _           | => next_seq_reject_e424 |
+  | seq_example           | _              | _           | => next_seq_reject_e424 |
+  | seq_combinator_lambda | _              | _           | => next_seq_reject_e424 |
+}
+
+law key_outranks_unique_and_index [pure]
+  because "Primary key lookups must never be shadowed by secondary or unique indexes regardless of declaration order."
+{
+  for any eq_a, eq_b: Int(min: 0, max: 4), ord_a, ord_b: Int(min: 0, max: 4):
+    store_prefer_candidate(store_index_rank(idx_key), eq_a, ord_a, store_index_rank(idx_unique), eq_b, ord_b)
+      and store_prefer_candidate(store_index_rank(idx_unique), eq_a, ord_a, store_index_rank(idx_secondary), eq_b, ord_b)
+}
+
+law acyclic_bounds_reject_zero_and_overflow [pure]
+  because "Zero, negative, and unbounded traversal limits would allow non-terminating or degenerate acyclic checks."
+{
+  for any h: Int(min: -4, max: 1030):
+    (acyclic_max_hops_valid(h) == acyclic_ok) == (h >= 1 and h <= 1024)
+}
+
+enum Track3ParityCase = key_eq_by_key | key_in_by_keys | col0_range_covered | double_in_rejected | scan_all_w431 | acyclic_zero_e425 | acyclic_1025_e425 | next_seq_in_ghost_e320 | next_seq_in_rule_e424
+
+law live_v09_track3_parity [pure]
+  because "Live StorePlan checker, acyclic max_hops validation, and next_seq checks match Track 3 policies across every case."
+{
+  for any c: Track3ParityCase:
+    live_v09_track3_case(c)
+}

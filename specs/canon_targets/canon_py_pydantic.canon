@@ -1,0 +1,52 @@
+canon 0.8
+
+fragment area canon_python
+
+pub enum PyOptionMode = py_opt_null | py_opt_omit | py_opt_undefined | py_opt_nullish
+
+pub grid py_pydantic_extra_forbid(is_untagged_exclusive: Bool, extra_keys_strict: Bool) -> Bool
+  because "Pydantic v2 models for untagged exclusive unions and strict records set extra='forbid' so overlapping keys are rejected."
+{
+  | is_untagged_exclusive | extra_keys_strict | => forbid |
+  | true                  | _                 | => true   |
+  | false                 | true              | => true   |
+  | false                 | false             | => false  |
+}
+
+pub grid py_pydantic_rejects_explicit_none(opt_mode: PyOptionMode) -> Bool
+  because "Under omit or undefined wire option encoding, Pydantic v2 before-validators reject explicit JSON null values."
+{
+  | opt_mode         | => rejects |
+  | py_opt_null      | => false   |
+  | py_opt_omit      | => true    |
+  | py_opt_undefined | => true    |
+  | py_opt_nullish   | => false   |
+}
+
+example "py-pydantic extra forbid and option null rejection"
+  because "Verify Pydantic v2 strictness on untagged exclusive unions and omit/undefined option modes."
+{
+  expect py_pydantic_extra_forbid(true, false)
+  expect py_pydantic_extra_forbid(false, true)
+  expect not py_pydantic_extra_forbid(false, false)
+  expect not py_pydantic_rejects_explicit_none(py_opt_null)
+  expect py_pydantic_rejects_explicit_none(py_opt_omit)
+  expect py_pydantic_rejects_explicit_none(py_opt_undefined)
+  expect not py_pydantic_rejects_explicit_none(py_opt_nullish)
+}
+
+enum PyPydanticParityCase = extra_forbid_and_wrap | rejects_explicit_none_omit | field_constraints
+
+grid py_pydantic_parity_policy(c: PyPydanticParityCase) -> Bool
+  because "Live pythonPydanticEmitter enforces extra='forbid', WrapValidator ambiguity guard, strict None rejection, and Field constraints."
+{
+  | c | => pass |
+  | _ | => true |
+}
+
+law live_py_pydantic_parity [pure]
+  because "Live pythonPydanticEmitter output satisfies py_pydantic_parity_policy across every Track 1 scenario."
+{
+  for any c: PyPydanticParityCase:
+    live_py_pydantic_parity_case(c) == py_pydantic_parity_policy(c)
+}

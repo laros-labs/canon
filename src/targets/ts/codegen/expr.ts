@@ -6,6 +6,7 @@ import { cloneCompileCtx, compareFnExprForType, hasIdentUsage, nextTmp, type Com
 import { compileBinaryIrExpr, PREC_LOWEST, PREC_OR, PREC_POSTFIX, PREC_TERNARY, PREC_UNARY, wrapPrec } from './expr-binary.ts';
 import { compileBuiltinCall } from './expr-builtins.ts';
 import { compileMatchStatements } from './expr-match.ts';
+import { compileCombinatorExpr, compileDecimalLiteralExpr, isDecimalSemType } from './expr-v09.ts';
 import { resolveTypeNameTS, sanitizeIdent, typeKey, vName } from './names.ts';
 import { compileRuntimeRefinementCheck } from './refinements.ts';
 
@@ -18,6 +19,10 @@ export function compileIrExpr(expr: IrExpr, ctx: CompileContext, parentPrec = PR
       return expr.value ? 'true' : 'false';
     case 'int':
       return `${expr.value}n`;
+    case 'decimal':
+      return compileDecimalLiteralExpr(expr, ctx);
+    case 'combinator':
+      return compileCombinatorExpr(expr, ctx, compileIrExpr);
     case 'string':
       return JSON.stringify(expr.value);
     case 'none': {
@@ -60,12 +65,24 @@ export function compileIrExpr(expr: IrExpr, ctx: CompileContext, parentPrec = PR
     }
     case 'record_lit': {
       const props = expr.fields.map(f => `${f.name}: ${compileIrExpr(f.value, ctx)}`);
-      return `{ ${props.join(', ')} }`;
+      const lit = `{ ${props.join(', ')} }`;
+      const ru = unwrapType(expr.type);
+      if (ru.kind === 'record' && ru.where !== undefined && ru.name !== undefined) {
+        const tsName = ctx.tsNameByKey.get(typeKey(ru.area ?? ctx.area.areaName, ru.name)) ?? sanitizeIdent(ru.name);
+        return `((_rec: ${tsName}): ${tsName} => { checkRefinement(wf_${tsName}(_rec), ${JSON.stringify(`Record invariant failed for ${ru.name}`)}); return _rec; })(${lit})`;
+      }
+      return lit;
     }
     case 'record_update': {
       const baseCode = compileIrExpr(expr.target, ctx);
       const updates = expr.fields.map(f => `${f.name}: ${compileIrExpr(f.value, ctx)}`);
-      return `{ ...${baseCode}, ${updates.join(', ')} }`;
+      const upd = `{ ...${baseCode}, ${updates.join(', ')} }`;
+      const ru = unwrapType(expr.type);
+      if (ru.kind === 'record' && ru.where !== undefined && ru.name !== undefined) {
+        const tsName = ctx.tsNameByKey.get(typeKey(ru.area ?? ctx.area.areaName, ru.name)) ?? sanitizeIdent(ru.name);
+        return `((_rec: ${tsName}): ${tsName} => { checkRefinement(wf_${tsName}(_rec), ${JSON.stringify(`Record invariant failed for ${ru.name}`)}); return _rec; })(${upd})`;
+      }
+      return upd;
     }
     case 'set_lit': {
       if (expr.elements.length === 0) {
@@ -221,6 +238,9 @@ export function compileIrExpr(expr: IrExpr, ctx: CompileContext, parentPrec = PR
     case 'unary': {
       if (expr.op === 'not') {
         return wrapPrec(`!${compileIrExpr(expr.operand, ctx, PREC_UNARY)}`, PREC_UNARY, parentPrec);
+      }
+      if (isDecimalSemType(expr.operand.type)) {
+        return `negCanonDecimal(${compileIrExpr(expr.operand, ctx, PREC_LOWEST)})`;
       }
       return wrapPrec(`-${compileIrExpr(expr.operand, ctx, PREC_POSTFIX)}`, PREC_UNARY, parentPrec);
     }

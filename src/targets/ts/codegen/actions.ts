@@ -132,6 +132,8 @@ function collectActionEffectInfo(effects: readonly IrEffect[]): ActionEffectInfo
           break;
         case 'block':
         case 'for_each':
+        case 'for_each_in':
+        case 'ghost_block':
           walk(eff.effects);
           break;
         case 'if':

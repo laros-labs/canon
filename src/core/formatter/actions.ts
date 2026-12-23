@@ -155,6 +155,25 @@ function formatEffectStmt(eff: EffectStmt, indent: string, cc: CommentCursor): s
       lines.push(suffixTrailing(`${indent}}`, cc.takeSameLineTrailing(eff.span.end.line)));
       return lines;
     }
+    case 'for_each_in': {
+      lines.push(
+        suffixTrailing(
+          `${indent}for each ${eff.item.name} in ${formatHeaderExpr(eff.iter, indent, cc)} {`,
+          cc.takeSameLineTrailing(eff.iter.span.end.line),
+        ),
+      );
+      for (const s of eff.effects) lines.push(...formatEffectStmt(s, `${indent}  `, cc));
+      appendComments(lines, cc.takeLeading(eff.span.end.offset), `${indent}  `);
+      lines.push(suffixTrailing(`${indent}}`, cc.takeSameLineTrailing(eff.span.end.line)));
+      return lines;
+    }
+    case 'ghost_block': {
+      lines.push(`${indent}ghost {`);
+      for (const s of eff.effects) lines.push(...formatEffectStmt(s, `${indent}  `, cc));
+      appendComments(lines, cc.takeLeading(eff.span.end.offset), `${indent}  `);
+      lines.push(suffixTrailing(`${indent}}`, cc.takeSameLineTrailing(eff.span.end.line)));
+      return lines;
+    }
     case 'hole': {
       const q = eff.question !== undefined ? `?(${escapeString(eff.question.value)})` : '?';
       lines.push(suffixTrailing(`${indent}${q}`, cc.takeSameLineTrailing(eff.span.end.line)));

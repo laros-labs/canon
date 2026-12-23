@@ -169,6 +169,12 @@ export function createIrWalker(deps: WalkerDeps): IrWalker {
       case 'quantified':
         ensureType(node.itemType);
         return;
+      case 'combinator':
+        ensureType(node.elemType);
+        if (node.accType !== undefined) ensureType(node.accType);
+        if (node.keyType !== undefined) ensureType(node.keyType);
+        if (node.sortKeys !== undefined) for (const sk of node.sortKeys) ensureType(sk.keyType);
+        return;
       case 'binary':
         ensureType(node.leftType);
         ensureType(node.rightType);
@@ -240,6 +246,12 @@ export function createIrWalker(deps: WalkerDeps): IrWalker {
     } else if (eff.kind === 'for_each') {
       ensureType(eff.entityType);
       if (eff.where !== undefined) walkExpr(eff.where, defaultArea);
+      for (const e of eff.effects) walkEffect(e, defaultArea);
+    } else if (eff.kind === 'for_each_in') {
+      ensureType(eff.itemType);
+      walkExpr(eff.iter, defaultArea);
+      for (const e of eff.effects) walkEffect(e, defaultArea);
+    } else if (eff.kind === 'ghost_block') {
       for (const e of eff.effects) walkEffect(e, defaultArea);
     }
   };

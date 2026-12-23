@@ -4,6 +4,9 @@ import { containsTypeParam, inferTypeParams } from '../resolver/generics.ts';
 import { BUILTIN_FUNCTION_NAMES, containsNeverType, isSubtype, unwrapType, type SemType } from '../types.ts';
 import { lowerBuiltinCall } from './lower-builtins.ts';
 import type { LowerContext } from './lower-expr.ts';
+import { subLowerContext } from './lower-expr.ts';
+import { tryLowerCombinator, tryLowerTrack3SpecialCall } from './lower-v09.ts';
+import { MAX_DECIMAL_PRECISION } from '../checker/decimal-check.ts';
 import { requestMonoRule, resolveGenericRecordInst, resolveGenericUnionInst, resolveTypeInCtx } from './monomorphize.ts';
 import type { IrCallTarget, IrExpr, IrFieldInit } from './types.ts';
 import { unifyBinaryOperands } from './unify.ts';
@@ -115,7 +118,17 @@ export function lowerBinaryExpr(
     const lu = unwrapType(left.type);
     const ru = unwrapType(right.type);
     let type: SemType = expr.op === '..' ? { kind: 'error' } : { kind: 'int' };
-    if (expr.op === '+') {
+    if (lu.kind === 'decimal' && ru.kind === 'decimal') {
+      if (expr.op === '*') {
+        type = { kind: 'decimal', precision: Math.min(MAX_DECIMAL_PRECISION, lu.precision + ru.precision), scale: lu.scale + ru.scale };
+      } else if (expr.op === '+' || expr.op === '-') {
+        const scale = Math.max(lu.scale, ru.scale);
+        const intDigits = Math.max(lu.precision - lu.scale, ru.precision - ru.scale) + 1;
+        type = { kind: 'decimal', precision: Math.min(MAX_DECIMAL_PRECISION, intDigits + scale), scale };
+      } else {
+        type = { kind: 'error' };
+      }
+    } else if (expr.op === '+') {
       if (lu.kind === 'timestamp' || ru.kind === 'timestamp') type = { kind: 'timestamp' };
       else if (lu.kind === 'duration' && ru.kind === 'duration') type = { kind: 'duration' };
     } else if (expr.op === '-') {
@@ -174,6 +187,23 @@ export function lowerCallExpr(
       type: expectedHint ?? { kind: 'error' },
       span: expr.span,
     };
+  }
+  if (
+    expr.callee.kind === 'ref' &&
+    expr.callee.name.segments.length === 1 &&
+    !ctx.area.callables.has(expr.callee.name.segments[0]!.name) &&
+    !ctx.area.importedCallables.has(expr.callee.name.segments[0]!.name)
+  ) {
+    const comb = tryLowerCombinator(
+      expr.callee.name.segments[0]!.name,
+      expr.args,
+      expr.span,
+      ctx,
+      lowerExpr,
+      subLowerContext,
+      expectedHint,
+    );
+    if (comb !== null) return comb;
   }
   const qn = expr.callee.name;
   const segs = qn.segments;
@@ -265,6 +295,10 @@ export function lowerCallExpr(
       type: instUnion,
       span: expr.span,
     };
+  }
+  if (segs.length === 1 && !ctx.area.callables.has(shortName) && !ctx.area.importedCallables.has(shortName)) {
+    const t3 = tryLowerTrack3SpecialCall(shortName, expr.args, expr.span, ctx, lowerExpr);
+    if (t3 !== null) return t3;
   }
   if (segs.length === 1 && BUILTIN_FUNCTION_NAMES.has(shortName)) {
     const { args, type } = lowerBuiltinCall(shortName, expr.args, ctx, lowerExpr, expectedHint);

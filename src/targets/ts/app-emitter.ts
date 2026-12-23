@@ -12,6 +12,7 @@ import { resolveInlineAreaSurface, resolveInlineEmittedAreas } from './codegen/a
 import { emitTsAppProgram } from './codegen/app-modular.ts';
 import { splitOracleStatefulBlocksSafe } from './codegen/app-rewrite.ts';
 import { buildTsAppRuntime } from './codegen/app-runtime.ts';
+import { METIOR_TYPE_IMPORT_LINE, METIOR_VALUE_IMPORT_LINE } from './codegen/metior-runtime.ts';
 
 function treeShakeHelperBlocks(rootLines: readonly string[], blocks: readonly NamedHelperBlock[]): readonly string[] {
   const referenced = collectReferencedIdents(rootLines.join('\n'));
@@ -131,12 +132,22 @@ export function generateTsAppCode(
   const stateHelpers = rtOut.emitStatefulHelpersForIdents(collectReferencedIdents(bodyNoHelpers.join('\n')));
   const bodyLines = [...bodyNoHelpers, ...stateHelpers];
 
+  const decimalRuntime = tsAppCfg?.decimal_runtime ?? 'builtin';
   const preambleLines: string[] = [];
   emitPreambleCore(preambleLines);
-  emitPreambleCompare(preambleLines);
-  emitPreambleHelpers(preambleLines, collectReferencedIdents(bodyLines.join('\n')));
+  emitPreambleCompare(preambleLines, decimalRuntime);
+  emitPreambleHelpers(preambleLines, collectReferencedIdents(bodyLines.join('\n')), decimalRuntime);
+  const fullPreamble = preambleLines.join('\n');
+  const metiorImports: string[] = [];
+  if (decimalRuntime === 'metior') {
+    if (/\bDec\b/.test(bodyLines.join('\n') + '\n' + fullPreamble)) metiorImports.push(METIOR_TYPE_IMPORT_LINE);
+    if (/\b(toDec|formatDec|_mAdd|_mSub|_mMul|_mNeg|_mAbs|_mCmp|_mRatio|_mRound)\b/.test(fullPreamble)) {
+      metiorImports.push(METIOR_VALUE_IMPORT_LINE);
+    }
+    if (metiorImports.length > 0) metiorImports.push('');
+  }
 
-  return [bodyLines[0]!, bodyLines[1]!, ...preambleLines, ...bodyLines.slice(2)].join('\n');
+  return [bodyLines[0]!, bodyLines[1]!, ...metiorImports, ...preambleLines, ...bodyLines.slice(2)].join('\n');
 }
 
 /** Built-in Canon emitter producing zero-test-dependency TypeScript application contracts (`ts-app`). */

@@ -1,5 +1,11 @@
 /** Emits canonical UTF-32, handle, structural equality, and sorting runtime helpers. */
-export function emitPreambleCompare(lines: string[]): void {
+export function emitPreambleCompare(lines: string[], decimalRuntime: 'builtin' | 'metior' = 'builtin'): void {
+  if (decimalRuntime === 'metior') {
+    lines.push('function _isMetiorDec(v: unknown): v is Dec {');
+    lines.push("  return typeof v === 'object' && v !== null && 's' in v && 'e' in v && Array.isArray((v as { readonly d?: unknown }).d);");
+    lines.push('}');
+    lines.push('');
+  }
   lines.push('export function compareCodePoints(a: string, b: string): number {');
   lines.push('  const iterA = a[Symbol.iterator]();');
   lines.push('  const iterB = b[Symbol.iterator]();');
@@ -80,6 +86,17 @@ export function emitPreambleCompare(lines: string[]): void {
   lines.push('    default: {');
   lines.push('      const oa = a as Record<string, unknown>;');
   lines.push('      const ob = b as Record<string, unknown>;');
+  if (decimalRuntime === 'metior') {
+    lines.push('      if (_isMetiorDec(a) && _isMetiorDec(b)) {');
+    lines.push('        return _mCmp(a, b);');
+    lines.push('      }');
+  } else {
+    lines.push("      if (oa['kind'] === 'decimal' && ob['kind'] === 'decimal' && typeof oa['mantissa'] === 'bigint' && typeof ob['mantissa'] === 'bigint' && typeof oa['scale'] === 'number' && typeof ob['scale'] === 'number') {");
+    lines.push("        const am = oa['scale'] < ob['scale'] ? oa['mantissa'] * (10n ** BigInt(ob['scale'] - oa['scale'])) : oa['mantissa'];");
+    lines.push("        const bm = oa['scale'] > ob['scale'] ? ob['mantissa'] * (10n ** BigInt(oa['scale'] - ob['scale'])) : ob['mantissa'];");
+    lines.push('        return am < bm ? -1 : am > bm ? 1 : 0;');
+    lines.push('      }');
+  }
   lines.push('      if (CANON_OPTION_BRAND in oa && CANON_OPTION_BRAND in ob) {');
   lines.push("        if (oa['tag'] !== ob['tag']) return oa['tag'] === 'none' ? -1 : 1;");
   lines.push("        if (oa['tag'] === 'none') return 0;");
@@ -122,6 +139,17 @@ export function emitPreambleCompare(lines: string[]): void {
   lines.push('  if (a instanceof Map || b instanceof Map) return false;');
   lines.push('  const oa = a as Record<string, unknown>;');
   lines.push('  const ob = b as Record<string, unknown>;');
+  if (decimalRuntime === 'metior') {
+    lines.push('  if (_isMetiorDec(a) && _isMetiorDec(b)) {');
+    lines.push('    return _mCmp(a, b) === 0;');
+    lines.push('  }');
+  } else {
+    lines.push("  if (oa['kind'] === 'decimal' && ob['kind'] === 'decimal' && typeof oa['mantissa'] === 'bigint' && typeof ob['mantissa'] === 'bigint' && typeof oa['scale'] === 'number' && typeof ob['scale'] === 'number') {");
+    lines.push("    const am = oa['scale'] < ob['scale'] ? oa['mantissa'] * (10n ** BigInt(ob['scale'] - oa['scale'])) : oa['mantissa'];");
+    lines.push("    const bm = oa['scale'] > ob['scale'] ? ob['mantissa'] * (10n ** BigInt(oa['scale'] - ob['scale'])) : ob['mantissa'];");
+    lines.push('    return am === bm;');
+    lines.push('  }');
+  }
   lines.push('  const ka = Object.keys(oa);');
   lines.push('  const kb = Object.keys(ob);');
   lines.push('  if (ka.length !== kb.length) return false;');

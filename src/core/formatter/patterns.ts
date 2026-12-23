@@ -32,6 +32,15 @@ function formatPatternAtom(atom: PatternAtom): string {
     }
     case 'variant': {
       const base = formatQualifiedName(atom.name);
+      if (atom.namedFields !== undefined) {
+        const parts = atom.namedFields.map(f =>
+          f.pattern.kind === 'binder' && f.pattern.subset === undefined && f.pattern.name.name === f.name.name
+            ? `let ${f.name.name}`
+            : `${f.name.name}: ${formatSinglePattern(f.pattern)}`,
+        );
+        if (atom.hasRest) parts.push('..');
+        return parts.length === 0 ? `${base} {}` : `${base} { ${parts.join(', ')} }`;
+      }
       return atom.args.length === 0 ? base : `${base}(${atom.args.map(formatSinglePattern).join(', ')})`;
     }
   }

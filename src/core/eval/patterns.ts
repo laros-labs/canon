@@ -102,7 +102,7 @@ export function matchPattern(pat: Pattern, value: CanonValue, area: AreaEnv, pro
       const segs = pat.name.segments;
       const targetName = segs[segs.length - 1]!.name;
       if (value.kind === 'enum' || value.kind === 'lattice') {
-        if (pat.args.length > 0 || value.member !== targetName) return null;
+        if (pat.args.length > 0 || pat.namedFields !== undefined || value.member !== targetName) return null;
         if (segs.length === 2) {
           const qual = segs[0]!.name;
           if (qual !== value.name && qual !== value.area) return null;
@@ -112,7 +112,45 @@ export function matchPattern(pat: Pattern, value: CanonValue, area: AreaEnv, pro
         return new Map();
       }
       if (value.kind === 'union') {
-        if (value.variant !== targetName || pat.args.length !== value.args.length) return null;
+        if (value.variant !== targetName) return null;
+        if (pat.namedFields !== undefined) {
+          const qualArea = segs.length === 3 ? segs[0]!.name : segs.length === 2 && program.areas.has(segs[0]!.name) ? segs[0]!.name : undefined;
+          const qualType = segs.length === 3 ? segs[1]!.name : segs.length === 2 && !program.areas.has(segs[0]!.name) ? segs[0]!.name : undefined;
+          const searchAreas = qualArea !== undefined ? (program.areas.has(qualArea) ? [program.areas.get(qualArea)!] : []) : [area, ...program.areas.values()];
+          const baseFromMangled = value.typeName.includes('__') ? value.typeName.slice(0, value.typeName.indexOf('__')) : undefined;
+          if (qualType !== undefined && value.typeName !== qualType && baseFromMangled !== qualType) return null;
+          let tEntry = undefined;
+          for (const candArea of searchAreas) {
+            const direct = candArea.types.get(value.typeName);
+            if (direct !== undefined && unwrapType(direct.semType).kind === 'union') {
+              tEntry = direct;
+              break;
+            }
+          }
+          if (tEntry === undefined && baseFromMangled !== undefined) {
+            for (const candArea of searchAreas) {
+              const cand = candArea.types.get(baseFromMangled);
+              if (cand !== undefined && cand.semType.kind === 'union' && cand.typeParams !== undefined && cand.semType.namedVariants?.has(value.variant)) {
+                tEntry = cand;
+                break;
+              }
+            }
+          }
+          const uSem = tEntry !== undefined ? unwrapType(tEntry.semType) : undefined;
+          const namedSchema = uSem?.kind === 'union' ? uSem.namedVariants?.get(value.variant) : undefined;
+          if (namedSchema === undefined || namedSchema.length !== value.args.length) return null;
+          const idxByField = new Map(namedSchema.map((f, i) => [f.name, i] as const));
+          const out = new Map<string, CanonValue>();
+          for (const fp of pat.namedFields) {
+            const idx = idxByField.get(fp.name.name);
+            if (idx === undefined) return null;
+            const sub = matchPattern(fp.pattern, value.args[idx]!, area, program);
+            if (sub === null) return null;
+            mergeBindings(out, sub);
+          }
+          return out;
+        }
+        if (pat.args.length !== value.args.length) return null;
         const out = new Map<string, CanonValue>();
         for (let i = 0; i < pat.args.length; i++) {
           const sub = matchPattern(pat.args[i]!, value.args[i]!, area, program);

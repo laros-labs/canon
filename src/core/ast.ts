@@ -162,6 +162,8 @@ export interface RecordDecl {
   readonly typeParams?: readonly IdentNode[];
   readonly maxDepth?: IntNode;
   readonly fields: readonly FieldDecl[];
+  readonly where?: Expr;
+  readonly codecOpts?: CodecOpts;
   readonly span: Span;
 }
 
@@ -176,18 +178,28 @@ export interface TypeDecl {
     | { readonly kind: 'union'; readonly variants: readonly VariantDecl[] }
     | { readonly kind: 'alias'; readonly base: TypeExpr; readonly where?: Expr }
     | { readonly kind: 'opaque' };
+  readonly codecOpts?: CodecOpts;
+  readonly span: Span;
+}
+
+export interface NamedVariantFieldDecl {
+  readonly name: IdentNode;
+  readonly type: TypeExpr;
+  readonly defaultValue?: Expr;
   readonly span: Span;
 }
 
 export interface VariantDecl {
   readonly name: IdentNode;
   readonly payload: readonly TypeExpr[];
+  readonly namedFields?: readonly NamedVariantFieldDecl[];
   readonly span: Span;
 }
 
 export interface RuleDecl {
   readonly kind: 'RuleDecl';
   readonly isPub?: boolean;
+  readonly isGhost?: boolean;
   readonly name: IdentNode;
   readonly typeParams?: readonly IdentNode[];
   readonly params: readonly Param[];
@@ -233,16 +245,35 @@ export interface AtomDecl {
   readonly span: Span;
 }
 
+export interface EntityIndexDecl {
+  readonly kind: 'index' | 'unique';
+  readonly name: IdentNode;
+  readonly fields: readonly IdentNode[];
+  readonly span: Span;
+}
+
+export interface EntityAcyclicDecl {
+  readonly field: IdentNode;
+  readonly maxHops?: IntNode;
+  readonly isNegative?: boolean;
+  readonly span: Span;
+}
+
 export interface EntityDecl {
   readonly kind: 'EntityDecl';
   readonly isPub?: boolean;
   readonly name: IdentNode;
   readonly bound?: IntNode;
   readonly fields: readonly EntityField[];
+  readonly keys?: readonly EntityField[];
+  readonly indexes?: readonly EntityIndexDecl[];
+  readonly acyclics?: readonly EntityAcyclicDecl[];
   readonly span: Span;
 }
 
 export interface EntityField {
+  readonly isGhost?: boolean;
+  readonly isKey?: boolean;
   readonly mutability: 'static' | 'var';
   readonly explicitMutability: boolean;
   readonly name: IdentNode;
@@ -258,6 +289,9 @@ export interface StateDecl {
 }
 
 export interface StateField {
+  readonly isGhost?: boolean;
+  readonly mutability?: 'static' | 'var';
+  readonly explicitMutability?: boolean;
   readonly name: IdentNode;
   readonly type: TypeExpr;
   readonly init: Expr;

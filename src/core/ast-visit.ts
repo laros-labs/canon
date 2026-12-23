@@ -8,6 +8,7 @@ export function visitExpr(expr: Expr, visit: (node: Expr) => boolean | void): vo
   if (visit(expr) === false) return;
   switch (expr.kind) {
     case 'int':
+    case 'decimal':
     case 'string':
     case 'bool':
     case 'unit':
@@ -35,6 +36,7 @@ export function visitExpr(expr: Expr, visit: (node: Expr) => boolean | void): vo
       }
       return;
     case 'record_lit':
+    case 'named_variant_lit':
       for (const field of expr.fields) visitExpr(field.value, visit);
       return;
     case 'set_lit':
@@ -102,6 +104,9 @@ export function visitExpr(expr: Expr, visit: (node: Expr) => boolean | void): vo
       visitExpr(expr.scrutinee, visit);
       for (const arm of expr.arms) visitExpr(arm.expr, visit);
       return;
+    case 'lambda':
+      visitExpr(expr.body, visit);
+      return;
     default: {
       const _exhaustive: never = expr;
       void _exhaustive;
@@ -151,6 +156,9 @@ export function visitPattern(pattern: Pattern, visit: (node: Pattern) => boolean
       return;
     case 'variant':
       for (const arg of pattern.args) visitPattern(arg, visit);
+      if (pattern.namedFields !== undefined) {
+        for (const field of pattern.namedFields) visitPattern(field.pattern, visit);
+      }
       return;
     case 'any_of':
       for (const item of pattern.items) visitPattern(item, visit);

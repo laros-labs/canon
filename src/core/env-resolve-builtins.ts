@@ -8,7 +8,8 @@ import {
   VALID_STRING_FORMATS,
   type StringFormat,
 } from './string-formats.ts';
-import type { SemType, StringAlphabet } from './types.ts';
+import { isOrdScalarType, resolveDecimalTypeExpr } from './checker/decimal-check.ts';
+import { ROUNDING_MODE_TYPE, type SemType, type StringAlphabet } from './types.ts';
 import { addDiag, fileForSpan, type AreaEnv, type ProgramEnv } from './env-state.ts';
 
 const VALID_ALPHABETS: ReadonlySet<string> = new Set(['ascii_printable', 'utf8', 'digits', 'hex']);
@@ -207,6 +208,7 @@ export function resolveBuiltinType(
   diags: Diagnostic[],
   resolveNested: (area: AreaEnv, program: ProgramEnv, te: TypeExpr, diags: Diagnostic[], seen?: Set<string>) => SemType,
   seenAliasSet?: Set<string>,
+  decimalParams?: readonly Expr[],
 ): SemType {
   const checkNoBounds = () => {
     if (bounds !== undefined && bounds.length > 0) {
@@ -270,6 +272,24 @@ export function resolveBuiltinType(
     case 'Map':
       checkNoBounds();
       return checkArgCount(2) ? { kind: 'map', key: resolveArg(0), value: resolveArg(1) } : { kind: 'error' };
+    case 'RoundingMode':
+      checkArgCount(0);
+      checkNoBounds();
+      return ROUNDING_MODE_TYPE;
+    case 'Decimal':
+      checkArgCount(0);
+      checkNoBounds();
+      return resolveDecimalTypeExpr(area, decimalParams, span, diags);
+    case 'Interval': {
+      checkNoBounds();
+      if (!checkArgCount(1)) return { kind: 'error' };
+      const elem = resolveArg(0);
+      if (elem.kind !== 'error' && elem.kind !== 'type_param' && !isOrdScalarType(elem)) {
+        areaDiag(diags, area, 'E325', span, `Interval element type must satisfy Ord.`);
+        return { kind: 'error' };
+      }
+      return { kind: 'interval', elem };
+    }
     case 'Int':
       checkArgCount(0);
       return bounds === undefined || bounds.length === 0 ? { kind: 'int' } : resolveIntBounds(area, bounds, span, diags);

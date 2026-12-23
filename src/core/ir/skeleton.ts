@@ -93,6 +93,25 @@ function normExpr(
       return leaf(`bool:${expr.value}`);
     case 'int':
       return leaf(`int:${expr.value.toString()}`);
+    case 'decimal':
+      return leaf(`dec:${expr.mantissa.toString()}e-${expr.scale}`);
+    case 'combinator': {
+      const nextEnv = new Map(env);
+      const bItem = `$c${counter.n++}`;
+      nextEnv.set(expr.itemParam, bItem);
+      if (expr.accParam !== undefined) nextEnv.set(expr.accParam, `$a${counter.n++}`);
+      const listPart = normExpr(expr.list, env, counter, tokens);
+      const initPart = expr.init !== undefined ? normExpr(expr.init, env, counter, tokens) : null;
+      const bodyParts =
+        expr.sortKeys !== undefined
+          ? expr.sortKeys.map(sk => `${sk.direction}:${normExpr(sk.expr, nextEnv, counter, tokens).key}`)
+          : [normExpr(expr.body, nextEnv, counter, tokens).key];
+      tokens.push(`comb:${expr.combinator}`);
+      return {
+        key: `${expr.combinator}(${listPart.key}${initPart ? `,${initPart.key}` : ''};${bodyParts.join(',')})`,
+        nodes: 1 + listPart.nodes + (initPart?.nodes ?? 0) + bodyParts.length,
+      };
+    }
     case 'string':
       return leaf(`str:${JSON.stringify(expr.value)}`);
     case 'none':
@@ -345,6 +364,8 @@ function normEffects(effects: readonly IrEffect[], env: ReadonlyMap<string, stri
         return `sete:${env.get(eff.targetVar) ?? eff.targetVar}.${eff.field}=${normExpr(eff.value, env, counter, tokens).key}`;
       case 'destroy':
         return `del:${env.get(eff.targetVar) ?? eff.targetVar}`;
+      case 'ghost_block':
+        return `ghost{${normEffects(eff.effects, env, counter, tokens).join(';')}}`;
       case 'hole':
         return 'hole';
       case 'if': {
@@ -371,6 +392,13 @@ function normEffects(effects: readonly IrEffect[], env: ReadonlyMap<string, stri
         sub.set(eff.item, b);
         const w = eff.where !== undefined ? normExpr(eff.where, sub, counter, tokens).key : '';
         return `for(${b}:${eff.entityName};${w}){${normEffects(eff.effects, sub, counter, tokens).join(';')}}`;
+      }
+      case 'for_each_in': {
+        const iter = normExpr(eff.iter, env, counter, tokens).key;
+        const sub = new Map(env);
+        const b = `$b${counter.n++}`;
+        sub.set(eff.item, b);
+        return `forin(${b}:${iter}){${normEffects(eff.effects, sub, counter, tokens).join(';')}}`;
       }
     }
   });

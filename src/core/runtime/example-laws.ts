@@ -17,6 +17,8 @@ import {
 import type { IrArea, IrExample, IrExpr, IrLaw, IrQuantItem } from '../ir/types.ts';
 import { visitIrExpr } from '../ir/visit.ts';
 import { evalClosureExpr, evalMapOfIrExpr, evalQuantifiedIrExpr } from '../eval/builtins-v06.ts';
+import { negDecimal } from '../eval/decimal.ts';
+import { evalCombinatorExpr } from '../eval/eval-v09.ts';
 import { evalV08BuiltinIrExpr } from '../eval/builtins-v08.ts';
 import { unwrapType, type SemType } from '../types.ts';
 import { makeStateReaderHooks, type RuntimeEntityPool, type RuntimeState } from './types.ts';
@@ -114,7 +116,8 @@ function makeLawEvaluator(
           return { kind: 'bool', value: !v.value };
         }
         if (v.kind === 'duration') return { kind: 'duration', ticks: -v.ticks };
-        if (v.kind !== 'int') throw new EvalAbortError('Unary - requires int or duration.');
+        if (v.kind === 'decimal') return negDecimal(v);
+        if (v.kind !== 'int') throw new EvalAbortError('Unary - requires int, decimal, or duration.');
         return { kind: 'int', value: -v.value };
       }
       case 'binary':
@@ -214,6 +217,8 @@ function makeLawEvaluator(
         return evalV08BuiltinIrExpr({ expr, env, irArea, area, program, selfVal, depth, stateReader, evalExpr: evalLaw });
       case 'closure':
         return evalClosureExpr(expr, env, irArea, area, program, selfVal, depth, stateReader, evalLaw);
+      case 'combinator':
+        return evalCombinatorExpr(expr, env, irArea, area, program, selfVal, depth, stateReader, evalLaw);
       case 'map_of':
         return evalMapOfIrExpr(expr, env, irArea, area, program, selfVal, depth, stateReader, evalLaw);
       default:

@@ -1,0 +1,102 @@
+canon 0.9
+
+fragment area canon_core
+
+enum TaintLevel = runtime | ghost_taint
+
+enum GhostSink = runtime_expr | action_guard | action_return | runtime_mutation | ghost_context
+
+rule taint_join(a: TaintLevel, b: TaintLevel) -> TaintLevel
+  because "Ghost taint propagates monotonically across expressions and control flow."
+  = if a == ghost_taint or b == ghost_taint then ghost_taint else runtime
+
+grid ghost_sink_allowed(level: TaintLevel, sink: GhostSink) -> Bool
+  because "Ghost values may only flow into ghost contexts (invariants, laws, examples, ghost rules/fields/blocks), never into runtime expressions, guards, returns, or mutations."
+{
+  | level       | sink             | => allowed |
+  | runtime     | _                | => true    |
+  | ghost_taint | ghost_context    | => true    |
+  | ghost_taint | runtime_expr     | => false   |
+  | ghost_taint | action_guard     | => false   |
+  | ghost_taint | action_return    | => false   |
+  | ghost_taint | runtime_mutation | => false   |
+}
+
+grid pub_ghost_allowed(is_pub: Bool, is_ghost: Bool) -> Bool
+  because "Ghost rules are specification-only and cannot be exported with pub (E310)."
+{
+  | is_pub | is_ghost | => allowed |
+  | true   | true     | => false   |
+  | true   | false    | => true    |
+  | false  | _        | => true    |
+}
+
+rule decimal_params_valid(p: Int, s: Int) -> Bool
+  because "Fixed-point Decimal(P, S) requires 1 <= P <= 38 and 0 <= S <= P (E328)."
+  = p >= 1 and p <= 38 and s >= 0 and s <= p
+
+law taint_join_commutative [pure]
+  because "taint_join must be symmetric."
+{
+  for any a, b: TaintLevel:
+    taint_join(a, b) == taint_join(b, a)
+}
+
+law taint_join_idempotent [pure]
+  because "taint_join must be idempotent."
+{
+  for any a: TaintLevel:
+    taint_join(a, a) == a
+}
+
+law taint_join_associative [pure]
+  because "taint_join must be associative."
+{
+  for any a, b, c: TaintLevel:
+    taint_join(taint_join(a, b), c) == taint_join(a, taint_join(b, c))
+}
+
+law ghost_blocks_all_runtime_sinks [pure]
+  because "Ghost taint must never be allowed into any non-ghost sink."
+{
+  for any sink: GhostSink:
+    sink != ghost_context implies not ghost_sink_allowed(ghost_taint, sink)
+}
+
+example "v0.9 track2 taint, pub ghost, and decimal parameter policies"
+  because "Sanity-check ghost taint propagation, pub ghost rejection, and Decimal(P, S) bounds."
+{
+  expect taint_join(runtime, runtime) == runtime
+  expect taint_join(runtime, ghost_taint) == ghost_taint
+  expect taint_join(ghost_taint, runtime) == ghost_taint
+  expect taint_join(ghost_taint, ghost_taint) == ghost_taint
+  expect ghost_sink_allowed(runtime, runtime_expr)
+  expect ghost_sink_allowed(runtime, action_guard)
+  expect ghost_sink_allowed(runtime, action_return)
+  expect ghost_sink_allowed(runtime, runtime_mutation)
+  expect ghost_sink_allowed(ghost_taint, ghost_context)
+  expect not ghost_sink_allowed(ghost_taint, runtime_expr)
+  expect not ghost_sink_allowed(ghost_taint, action_guard)
+  expect not ghost_sink_allowed(ghost_taint, action_return)
+  expect not ghost_sink_allowed(ghost_taint, runtime_mutation)
+  expect not pub_ghost_allowed(true, true)
+  expect pub_ghost_allowed(true, false)
+  expect pub_ghost_allowed(false, true)
+  expect pub_ghost_allowed(false, false)
+  expect decimal_params_valid(1, 0)
+  expect decimal_params_valid(12, 2)
+  expect decimal_params_valid(38, 38)
+  expect not decimal_params_valid(0, 0)
+  expect not decimal_params_valid(39, 2)
+  expect not decimal_params_valid(5, 6)
+  expect not decimal_params_valid(5, -1)
+}
+
+enum Track2ParityCase = pub_ghost_rule | ghost_in_guard | ghost_in_return | ghost_in_runtime_assign | ghost_in_ghost_block | decimal_valid_38_38 | decimal_bad_p39 | decimal_bad_s_gt_p
+
+law live_v09_track2_parity [pure]
+  because "Live ghost-taint checker and Decimal(P, S) parameter validator match Track 2 policies across every case."
+{
+  for any c: Track2ParityCase:
+    live_v09_track2_case(c)
+}

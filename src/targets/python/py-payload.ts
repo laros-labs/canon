@@ -36,6 +36,10 @@ export function serializeSemType(t: SemType, seen: Set<SemType> = new Set()): Re
       return { kind: 'list', elem: serializeSemType(u.elem, next), ...(u.lenBounds !== undefined ? { lenBounds: u.lenBounds } : {}) };
     case 'set':
       return { kind: 'set', elem: serializeSemType(u.elem, next) };
+    case 'interval':
+      return { kind: 'interval', elem: serializeSemType(u.elem, next) };
+    case 'decimal':
+      return { kind: 'decimal', precision: u.precision, scale: u.scale };
     case 'map':
       return { kind: 'map', key: serializeSemType(u.key, next), value: serializeSemType(u.value, next) };
     case 'record':
@@ -104,6 +108,10 @@ export function canonValToJson(v: CanonValue): unknown {
       return v.value;
     case 'int':
       return Number(v.value);
+    case 'decimal':
+      return { mantissa: v.mantissa.toString(), scale: v.scale };
+    case 'interval':
+      return { start: canonValToJson(v.start), end: canonValToJson(v.end) };
     case 'timestamp':
     case 'duration':
       return Number(v.ticks);

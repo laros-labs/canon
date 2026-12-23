@@ -1,0 +1,87 @@
+canon 0.8
+
+fragment area canon_core
+
+pub enum WireOptionMode = opt_null | opt_omit | opt_undefined | opt_nullish
+
+pub enum UntaggedDisjointVerdict = disjoint_ok | overlap_e312 | non_strict_e313
+
+pub grid wire_key_required(is_optional: Bool, opt_mode: WireOptionMode, has_default: Bool, wire_require_defaults: Bool) -> Bool
+  because "A wire object key is required unless it has a default (without wire_require_defaults) or is an optional field under omit, undefined, or nullish encoding."
+{
+  | is_optional | opt_mode      | has_default | wire_require_defaults | => required |
+  | false       | _             | false       | _                     | => true     |
+  | false       | _             | true        | false                 | => false    |
+  | false       | _             | true        | true                  | => true     |
+  | true        | opt_null      | false       | _                     | => true     |
+  | true        | opt_null      | true        | false                 | => false    |
+  | true        | opt_null      | true        | true                  | => true     |
+  | true        | opt_omit      | _           | _                     | => false    |
+  | true        | opt_undefined | _           | _                     | => false    |
+  | true        | opt_nullish   | _           | _                     | => false    |
+}
+
+pub grid untagged_object_disjoint(a_req_sub_b_all: Bool, b_req_sub_a_all: Bool, extra_keys_strict: Bool, a_has_excl_req: Bool, b_has_excl_req: Bool) -> UntaggedDisjointVerdict
+  because "Untagged exclusive objects under strict extra_keys are disjoint iff at least one variant requires a key absent from the other; non-strict extra_keys requires symmetric exclusion."
+{
+  | a_req_sub_b_all | b_req_sub_a_all | extra_keys_strict | a_has_excl_req | b_has_excl_req | => verdict         |
+  | true            | true            | true              | _              | _              | => overlap_e312    |
+  | false           | _               | true              | _              | _              | => disjoint_ok     |
+  | true            | false           | true              | _              | _              | => disjoint_ok     |
+  | _               | _               | false             | true           | true           | => disjoint_ok     |
+  | true            | true            | false             | false          | _              | => overlap_e312    |
+  | true            | true            | false             | true           | false          | => overlap_e312    |
+  | false           | _               | false             | false          | _              | => non_strict_e313 |
+  | false           | _               | false             | true           | false          | => non_strict_e313 |
+  | true            | false           | false             | false          | _              | => non_strict_e313 |
+  | true            | false           | false             | true           | false          | => non_strict_e313 |
+}
+
+pub grid union_with_update_allowed(is_union: Bool) -> Bool
+  because "Functional record update (expr with { ... }) is forbidden on multi-variant unions (E311); match the variant first."
+{
+  | is_union | => allowed |
+  | false    | => true    |
+  | true     | => false   |
+}
+
+example "v0.9 track1 wire key requiredness and untagged disjointness"
+  because "Verify option modes, defaults, strict and non-strict extra_keys rules, and union with-update rejection."
+{
+  expect wire_key_required(false, opt_omit, false, false)
+  expect not wire_key_required(false, opt_null, true, false)
+  expect wire_key_required(false, opt_null, true, true)
+  expect wire_key_required(true, opt_null, false, false)
+  expect not wire_key_required(true, opt_null, true, false)
+  expect not wire_key_required(true, opt_omit, false, true)
+  expect not wire_key_required(true, opt_undefined, false, true)
+  expect not wire_key_required(true, opt_nullish, false, true)
+  expect untagged_object_disjoint(true, true, true, false, false) == overlap_e312
+  expect untagged_object_disjoint(false, true, true, true, false) == disjoint_ok
+  expect untagged_object_disjoint(true, false, true, false, true) == disjoint_ok
+  expect untagged_object_disjoint(false, false, false, true, true) == disjoint_ok
+  expect untagged_object_disjoint(false, true, false, true, false) == non_strict_e313
+  expect untagged_object_disjoint(true, true, false, false, false) == overlap_e312
+  expect union_with_update_allowed(false)
+  expect not union_with_update_allowed(true)
+}
+
+enum UntaggedDisjointCase = strict_overlap | strict_disjoint | non_strict_sym_ok | non_strict_one_sided | camel_collision
+
+grid untagged_disjoint_case_policy(c: UntaggedDisjointCase) -> UntaggedDisjointVerdict
+  because "Live untagged disjointness checker agrees with untagged_object_disjoint across option modes, extra_keys, and field_case."
+{
+  | c                    | => verdict         |
+  | strict_overlap       | => overlap_e312    |
+  | strict_disjoint      | => disjoint_ok     |
+  | non_strict_sym_ok    | => disjoint_ok     |
+  | non_strict_one_sided | => non_strict_e313 |
+  | camel_collision      | => overlap_e312    |
+}
+
+law live_v09_core_disjoint_parity [pure]
+  because "Live checkAreaUntaggedUnions matches untagged_disjoint_case_policy for every Track 1 scenario."
+{
+  for any c: UntaggedDisjointCase:
+    live_v09_core_disjoint_case(c) == untagged_disjoint_case_policy(c)
+}

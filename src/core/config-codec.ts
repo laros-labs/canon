@@ -6,11 +6,17 @@ export type CodecOptionMode = 'null' | 'undefined' | 'omit' | 'nullish';
 export type CodecFieldOptionMode = 'null' | 'undefined' | 'omit' | 'nullish';
 export type CodecIntMode = 'bigint' | 'number';
 export type CodecWireMode = 'string' | 'bytes';
+export type CodecUnionStyle = 'tagged' | 'external' | 'untagged_exclusive';
+export type CodecExtraKeysMode = 'reject' | 'strip' | 'passthrough';
+export type CodecDecimalMode = 'string' | 'number';
+export type CodecTemporalMode = 'iso_string' | 'epoch_ms' | 'temporal_api';
 
 export interface ManifestCodecConfig {
   readonly field_case: CodecFieldCase;
   readonly option: CodecOptionMode;
   readonly int: CodecIntMode;
+  readonly decimal?: CodecDecimalMode;
+  readonly temporal?: CodecTemporalMode;
 }
 
 export interface CodecVariantConfig {
@@ -30,11 +36,19 @@ export interface CodecOptions {
   readonly duration_int?: CodecIntMode;
   readonly variants?: Readonly<Record<string, CodecVariantConfig>>;
   readonly enum_variants?: Readonly<Record<string, string>>;
+  readonly union_style?: CodecUnionStyle;
+  readonly tag_field?: string;
+  readonly content_field?: string;
+  readonly strip_prefix?: string;
+  readonly extra_keys?: CodecExtraKeysMode;
+  readonly wire_require_defaults?: boolean;
+  readonly decimal?: CodecDecimalMode;
+  readonly temporal?: CodecTemporalMode;
 }
 
 export const DEFAULT_CODEC_CONFIG: ManifestCodecConfig = { field_case: 'preserve', option: 'null', int: 'number' };
 
-const ALLOWED_CODEC_KEYS = new Set(['field_case', 'option', 'int']);
+const ALLOWED_CODEC_KEYS = new Set(['field_case', 'option', 'int', 'decimal', 'temporal']);
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 /** Parses the optional `[codec]` table from `canon.toml`. */
@@ -60,7 +74,21 @@ export function parseManifestCodecConfig(rawVal: TomlValue | undefined): Manifes
   if (intMode !== 'bigint' && intMode !== 'number') {
     throw new CanonConfigError('Invalid "codec.int": expected "bigint" or "number".');
   }
-  return { field_case: fieldCase, option, int: intMode };
+  const decimal = rawVal.decimal;
+  if (decimal !== undefined && decimal !== 'string' && decimal !== 'number') {
+    throw new CanonConfigError('Invalid "codec.decimal": expected "string" or "number".');
+  }
+  const temporal = rawVal.temporal;
+  if (temporal !== undefined && temporal !== 'iso_string' && temporal !== 'epoch_ms' && temporal !== 'temporal_api') {
+    throw new CanonConfigError('Invalid "codec.temporal": expected "iso_string", "epoch_ms", or "temporal_api".');
+  }
+  return {
+    field_case: fieldCase,
+    option,
+    int: intMode,
+    ...(decimal !== undefined ? { decimal } : {}),
+    ...(temporal !== undefined ? { temporal } : {}),
+  };
 }
 
 /** Converts a Canon `snake_case` field name to `camelCase`. */
@@ -121,6 +149,25 @@ function unwrapExpr(e: Expr): Expr {
 function asStrLit(e: Expr): string | undefined {
   const u = unwrapExpr(e);
   return u.kind === 'string' ? u.value : undefined;
+}
+
+function asBoolLit(e: Expr): boolean | undefined {
+  const u = unwrapExpr(e);
+  return u.kind === 'bool' ? u.value : undefined;
+}
+
+/** Resolves the wire discriminator tag for a union variant, respecting `variants` and `strip_prefix`. */
+export function resolveUnionVariantWireTag(
+  variantName: string,
+  opts?: { readonly variants?: Readonly<Record<string, CodecVariantConfig>>; readonly strip_prefix?: string },
+): string | boolean {
+  const explicit = opts?.variants?.[variantName]?.tag;
+  if (explicit !== undefined) return explicit;
+  if (opts?.strip_prefix !== undefined && opts.strip_prefix.length > 0 && variantName.startsWith(opts.strip_prefix)) {
+    const stripped = variantName.slice(opts.strip_prefix.length);
+    if (stripped.length > 0) return stripped;
+  }
+  return variantName;
 }
 
 function asStrOrBoolLit(e: Expr): string | boolean | undefined {
@@ -219,8 +266,7 @@ function parseVariantsOrEnumMap(
   }
   const variants: Record<string, CodecVariantConfig> = {};
   for (const rv of rawVariants) {
-    const resolvedTagField = rv.tagField ?? defaultTagField;
-    if (resolvedTagField === undefined) continue;
+    const resolvedTagField = rv.tagField ?? defaultTagField ?? '';
     variants[rv.name] = { tag_field: resolvedTagField, tag: rv.tag, ...(rv.fields !== undefined ? { fields: rv.fields } : {}) };
   }
   return {
@@ -240,6 +286,14 @@ export function parseAstCodecOpts(opts: CodecOpts | undefined): CodecOptions {
   let fields: Readonly<Record<string, string>> | undefined;
   let variants: Record<string, CodecVariantConfig> | undefined;
   let enum_variants: Record<string, string> | undefined;
+  let union_style: CodecUnionStyle | undefined;
+  let tag_field: string | undefined;
+  let content_field: string | undefined;
+  let strip_prefix: string | undefined;
+  let extra_keys: CodecExtraKeysMode | undefined;
+  let wire_require_defaults: boolean | undefined;
+  let decimal: CodecDecimalMode | undefined;
+  let temporal: CodecTemporalMode | undefined;
 
   for (const f of opts.fields) {
     switch (f.name.name) {
@@ -295,6 +349,38 @@ export function parseAstCodecOpts(opts: CodecOpts | undefined): CodecOptions {
         if (m !== undefined) enum_variants = { ...(enum_variants ?? {}), ...m };
         break;
       }
+      case 'union_style': {
+        const v = asStrLit(f.value);
+        if (v === 'tagged' || v === 'external' || v === 'untagged_exclusive') union_style = v;
+        break;
+      }
+      case 'tag_field':
+        tag_field = asStrLit(f.value);
+        break;
+      case 'content_field':
+        content_field = asStrLit(f.value);
+        break;
+      case 'strip_prefix':
+        strip_prefix = asStrLit(f.value);
+        break;
+      case 'extra_keys': {
+        const v = asStrLit(f.value);
+        if (v === 'reject' || v === 'strip' || v === 'passthrough') extra_keys = v;
+        break;
+      }
+      case 'wire_require_defaults':
+        wire_require_defaults = asBoolLit(f.value);
+        break;
+      case 'decimal': {
+        const v = asStrLit(f.value);
+        if (v === 'string' || v === 'number') decimal = v;
+        break;
+      }
+      case 'temporal': {
+        const v = asStrLit(f.value);
+        if (v === 'iso_string' || v === 'epoch_ms' || v === 'temporal_api') temporal = v;
+        break;
+      }
     }
   }
   return {
@@ -306,6 +392,14 @@ export function parseAstCodecOpts(opts: CodecOpts | undefined): CodecOptions {
     ...(intMode !== undefined ? { int: intMode } : {}),
     ...(variants !== undefined ? { variants } : {}),
     ...(enum_variants !== undefined ? { enum_variants } : {}),
+    ...(union_style !== undefined ? { union_style } : {}),
+    ...(tag_field !== undefined ? { tag_field } : {}),
+    ...(content_field !== undefined ? { content_field } : {}),
+    ...(strip_prefix !== undefined ? { strip_prefix } : {}),
+    ...(extra_keys !== undefined ? { extra_keys } : {}),
+    ...(wire_require_defaults !== undefined ? { wire_require_defaults } : {}),
+    ...(decimal !== undefined ? { decimal } : {}),
+    ...(temporal !== undefined ? { temporal } : {}),
   };
 }
 
@@ -332,6 +426,14 @@ export function mergeCodecOptions(...layers: readonly (CodecOptions | undefined)
   let fields: Record<string, string> | undefined;
   let variants: Record<string, CodecVariantConfig> | undefined;
   let enum_variants: Record<string, string> | undefined;
+  let union_style: CodecUnionStyle | undefined;
+  let tag_field: string | undefined;
+  let content_field: string | undefined;
+  let strip_prefix: string | undefined;
+  let extra_keys: CodecExtraKeysMode | undefined;
+  let wire_require_defaults: boolean | undefined;
+  let decimal: CodecDecimalMode | undefined;
+  let temporal: CodecTemporalMode | undefined;
 
   for (const layer of layers) {
     if (layer === undefined) continue;
@@ -345,6 +447,14 @@ export function mergeCodecOptions(...layers: readonly (CodecOptions | undefined)
     if (layer.fields !== undefined) fields = { ...(fields ?? {}), ...layer.fields };
     if (layer.variants !== undefined) variants = { ...(variants ?? {}), ...layer.variants };
     if (layer.enum_variants !== undefined) enum_variants = { ...(enum_variants ?? {}), ...layer.enum_variants };
+    if (layer.union_style !== undefined) union_style = layer.union_style;
+    if (layer.tag_field !== undefined) tag_field = layer.tag_field;
+    if (layer.content_field !== undefined) content_field = layer.content_field;
+    if (layer.strip_prefix !== undefined) strip_prefix = layer.strip_prefix;
+    if (layer.extra_keys !== undefined) extra_keys = layer.extra_keys;
+    if (layer.wire_require_defaults !== undefined) wire_require_defaults = layer.wire_require_defaults;
+    if (layer.decimal !== undefined) decimal = layer.decimal;
+    if (layer.temporal !== undefined) temporal = layer.temporal;
   }
   return {
     ...(field_case !== undefined ? { field_case } : {}),
@@ -357,5 +467,13 @@ export function mergeCodecOptions(...layers: readonly (CodecOptions | undefined)
     ...(durationInt !== undefined ? { duration_int: durationInt } : {}),
     ...(variants !== undefined ? { variants } : {}),
     ...(enum_variants !== undefined ? { enum_variants } : {}),
+    ...(union_style !== undefined ? { union_style } : {}),
+    ...(tag_field !== undefined ? { tag_field } : {}),
+    ...(content_field !== undefined ? { content_field } : {}),
+    ...(strip_prefix !== undefined ? { strip_prefix } : {}),
+    ...(extra_keys !== undefined ? { extra_keys } : {}),
+    ...(wire_require_defaults !== undefined ? { wire_require_defaults } : {}),
+    ...(decimal !== undefined ? { decimal } : {}),
+    ...(temporal !== undefined ? { temporal } : {}),
   };
 }

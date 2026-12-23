@@ -1,5 +1,6 @@
 import type { Expr } from '../ast.ts';
 import type { Span } from '../diagnostics.ts';
+import { isOrdScalarType } from '../checker/decimal-check.ts';
 import { formatSemType, lub, unwrapType, type SemType } from '../types.ts';
 import { diag, type CheckContext, type SynthOps } from './context.ts';
 import { isEmptyOrAmbiguousExpr, requireBuiltinArity } from './helpers.ts';
@@ -125,7 +126,14 @@ export function checkV06Builtin(
       if (!requireArity(1)) return { kind: 'error' };
       const argHint = hintUnwrapped?.kind === 'list' ? ({ kind: 'set', elem: hintUnwrapped.elem } satisfies SemType) : undefined;
       const t = unwrapType(ops.synthExpr(args[0]!, ctx, argHint));
-      if (t.kind === 'set') return { kind: 'list', elem: t.elem };
+      if (t.kind === 'set') {
+        const elemU = unwrapType(t.elem);
+        const isKeyedEntity = elemU.kind === 'entity' && elemU.keyField !== undefined;
+        if (ctx.enforceToListOrd === true && t.elem.kind !== 'error' && t.elem.kind !== 'never' && !isOrdScalarType(t.elem) && !isKeyedEntity) {
+          diag(ctx, 'E327', span, `to_list(${formatSemType(t)}) requires an Ord element type in exported/effect runtime code.`);
+        }
+        return { kind: 'list', elem: t.elem };
+      }
       if (t.kind !== 'error') {
         diag(ctx, 'E205', args[0]!.span, `"to_list" expects Set<T>, got ${formatSemType(t)}.`);
       }
@@ -133,7 +141,12 @@ export function checkV06Builtin(
     }
     case 'sum': {
       if (!requireArity(1)) return { kind: 'error' };
-      const elemHint = hintUnwrapped?.kind === 'duration' ? { kind: 'duration' as const } : { kind: 'int' as const };
+      const elemHint: SemType =
+        hintUnwrapped?.kind === 'duration'
+          ? { kind: 'duration' }
+          : hintUnwrapped?.kind === 'decimal'
+            ? hintUnwrapped
+            : { kind: 'int' };
       const t = unwrapType(ops.synthExpr(args[0]!, ctx, { kind: 'list', elem: elemHint }));
       if (t.kind === 'error') return { kind: 'error' };
       if (t.kind !== 'set' && t.kind !== 'list') {
@@ -143,11 +156,18 @@ export function checkV06Builtin(
       const eu = unwrapType(t.elem);
       if (eu.kind === 'error') return { kind: 'error' };
       if (eu.kind === 'never') {
-        return hintUnwrapped?.kind === 'duration' ? { kind: 'duration' } : { kind: 'int' };
+        return hintUnwrapped?.kind === 'duration'
+          ? { kind: 'duration' }
+          : hintUnwrapped?.kind === 'decimal'
+            ? { kind: 'decimal', precision: 38, scale: hintUnwrapped.scale }
+            : { kind: 'int' };
+      }
+      if (eu.kind === 'decimal') {
+        return { kind: 'decimal', precision: 38, scale: eu.scale };
       }
       const scalar = isIntOrDuration(eu);
       if (scalar === null) {
-        diag(ctx, 'E205', args[0]!.span, `"sum" expects elements of Int or Duration, got ${formatSemType(t.elem)}.`);
+        diag(ctx, 'E205', args[0]!.span, `"sum" expects elements of Int, Decimal, or Duration, got ${formatSemType(t.elem)}.`);
         return { kind: 'error' };
       }
       return { kind: scalar };

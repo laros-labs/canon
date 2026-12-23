@@ -1,0 +1,50 @@
+canon 0.9
+
+fragment area canon_typescript
+
+enum TsStoreWitnessRequirement = ts_witness_omitted | ts_witness_optional | ts_witness_required
+
+enum TsStoreDecimalRuntime = ts_decimal_bigint | ts_decimal_string
+
+enum TsStoreAccessMode = ts_access_read_only | ts_access_read_write
+
+grid ts_ghost_witness_requirement(has_choose: Bool, has_ghost_state: Bool) -> TsStoreWitnessRequirement
+  because "Generated TS StorePort adapters require ghostWitnesses only when a public action relies on ghost state, and keep choose witnesses optional or required per action contract."
+{
+  | has_choose | has_ghost_state | => requirement          |
+  | false      | false           | => ts_witness_omitted   |
+  | true       | false           | => ts_witness_optional  |
+  | false      | true            | => ts_witness_required  |
+  | true       | true            | => ts_witness_required  |
+}
+
+grid ts_store_area_access_mode(is_local_area: Bool, is_reads_dep: Bool) -> TsStoreAccessMode
+  because "Entities and state imported via reads/use expose a read-only StorePort view while the owning area receives read-write mutation methods."
+{
+  | is_local_area | is_reads_dep | => mode                 |
+  | true          | false        | => ts_access_read_write |
+  | false         | true         | => ts_access_read_only  |
+  | false         | false        | => ts_access_read_only  |
+  | true          | true         | => ts_access_read_write |
+}
+
+grid ts_store_decimal_runtime_mode(use_string_wire: Bool) -> TsStoreDecimalRuntime
+  because "TS StorePort selects string-encoded decimals for strict JSON wire compatibility or scaled bigint decimals for exact arithmetic."
+{
+  | use_string_wire | => runtime           |
+  | true            | => ts_decimal_string |
+  | false           | => ts_decimal_bigint |
+}
+
+rule ts_store_port_read_only_for_reads(is_reads_dep: Bool) -> Bool
+  because "Cross-area reads dependencies must never emit write or delete methods on foreign StorePort interfaces."
+  = ts_store_area_access_mode(false, is_reads_dep) == ts_access_read_only
+
+enum TsStoreParityCase = ghost_witness_required | ghost_witness_omitted | reads_dep_read_only | metior_decimal_runtime
+
+law live_ts_store_parity [pure]
+  because "Live tsStoreEmitter enforces conditional ghostWitnesses, read-only cross-area reads, and opt-in Metior decimal imports."
+{
+  for any c: TsStoreParityCase:
+    live_ts_store_parity_case(c)
+}

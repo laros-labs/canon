@@ -4,7 +4,7 @@ import { CommentCursor, appendComments, escapeString, suffixTrailing } from './c
 import { formatExpr, formatParams, formatTypeExpr } from './expr.ts';
 import { formatTypeRef } from './patterns.ts';
 
-function formatCodecOpts(opts: CodecOpts, indent: string, cc?: CommentCursor): string {
+export function formatCodecOpts(opts: CodecOpts, indent: string, cc?: CommentCursor): string {
   const lines: string[] = ['with {'];
   for (const f of opts.fields) {
     appendComments(lines, cc?.takeLeading(f.span.start.offset) ?? [], `${indent}  `);

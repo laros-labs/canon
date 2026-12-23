@@ -39,6 +39,9 @@ function visitCrossRefExprNode(node: Expr, out: TypeRef[], qnames: QualifiedName
     case 'ref':
       if (node.name.segments.length >= 2) qnames.push(node.name);
       return;
+    case 'named_variant_lit':
+      if (node.name.segments.length >= 2) qnames.push(node.name);
+      return;
     case 'record_lit':
       if (node.typeRef?.area !== undefined) out.push(node.typeRef);
       if (node.typeArgs !== undefined) for (const a of node.typeArgs) collectQualifiedTypeRefsFromTypeExpr(a, out);
@@ -125,6 +128,10 @@ function collectQualifiedTypeRefsFromEffects(effects: readonly EffectStmt[], out
         if (stmt.where !== undefined) collectQualifiedTypeRefsFromExpr(stmt.where, out, qnames);
         collectQualifiedTypeRefsFromEffects(stmt.effects, out, qnames);
         break;
+      case 'for_each_in':
+        collectQualifiedTypeRefsFromExpr(stmt.iter, out, qnames);
+        collectQualifiedTypeRefsFromEffects(stmt.effects, out, qnames);
+        break;
     }
   }
 }
@@ -149,6 +156,9 @@ export function collectAreaCrossRefs(area: AreaEnv): {
   for (const decl of area.spec.decls) {
     switch (decl.kind) {
       case 'RecordDecl':
+        for (const f of decl.fields) collectQualifiedTypeRefsFromTypeExpr(f.type, refs);
+        if (decl.where !== undefined) collectQualifiedTypeRefsFromExpr(decl.where, refs, qualifiedNames);
+        break;
       case 'AtomDecl':
         for (const f of decl.fields) collectQualifiedTypeRefsFromTypeExpr(f.type, refs);
         break;
@@ -169,7 +179,16 @@ export function collectAreaCrossRefs(area: AreaEnv): {
           collectQualifiedTypeRefsFromTypeExpr(decl.def.base, refs);
           if (decl.def.where !== undefined) collectQualifiedTypeRefsFromExpr(decl.def.where, refs, qualifiedNames);
         } else if (decl.def.kind === 'union') {
-          for (const v of decl.def.variants) for (const p of v.payload) collectQualifiedTypeRefsFromTypeExpr(p, refs);
+          for (const v of decl.def.variants) {
+            if (v.namedFields !== undefined) {
+              for (const nf of v.namedFields) {
+                collectQualifiedTypeRefsFromTypeExpr(nf.type, refs);
+                if (nf.defaultValue !== undefined) collectQualifiedTypeRefsFromExpr(nf.defaultValue, refs, qualifiedNames);
+              }
+            } else {
+              for (const p of v.payload) collectQualifiedTypeRefsFromTypeExpr(p, refs);
+            }
+          }
         }
         break;
       case 'RuleDecl':

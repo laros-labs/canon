@@ -204,9 +204,9 @@ export function parseCanonConfig(source: string): CanonConfig {
   const projT = asTable(raw.project, 'project');
   assertKnownKeys(projT, ALLOWED_PROJECT_KEYS, 'project');
   const specVersion = readTomlScalar(projT.spec_version, 'project.spec_version', 'string', DEFAULT_CANON_CONFIG.project.spec_version);
-  if (specVersion !== '0.8') {
+  if (specVersion !== '0.8' && specVersion !== '0.9') {
     throw new CanonConfigError(
-      `Unsupported "project.spec_version = \"${specVersion}\"": expected "0.8" (legacy 0.5/0.6 headers are rejected by the parser).`,
+      `Unsupported "project.spec_version = \"${specVersion}\"": expected "0.9" or "0.8" (legacy 0.5/0.6 headers are rejected by the parser).`,
     );
   }
   const projTargets = projT.targets !== undefined ? asStringArray(projT.targets, 'project.targets', []) : undefined;

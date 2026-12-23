@@ -55,6 +55,7 @@ export function buildPyAppRuntime(
   );
 
   for (const r of tables.rulesToEmit) {
+    if (oracleCtx.stripGhost === true && r.irRule.isGhost === true) continue;
     rawOracle.push(...emitPyRuleFunction({ irRule: r.irRule, fnName: r.fnName, exportedName: null }, oracleCtx));
   }
 
@@ -102,6 +103,7 @@ function emitPyPublicPureRules(
   reservedPublicNames: Set<string>,
 ): void {
   for (const r of tables.rulesToEmit) {
+    if (oracleCtx.stripGhost === true && r.irRule.isGhost === true) continue;
     const isReader = tables.isReaderByKey.get(callableKey(r.irRule.area, r.irRule.name)) ?? r.irRule.purity === 'state_reader';
     if (isReader || r.exportedName === null) continue;
     let fnName = pyIdent(r.exportedName);

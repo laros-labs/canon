@@ -1,12 +1,14 @@
+import { unionWithUpdateAllowed } from '../canon_core.rules.canon.ts';
 import type { Expr, FieldInit } from '../ast.ts';
 import type { Span } from '../diagnostics.ts';
-import { checkAreaImportAllowed, lookupType, resolveTypeExpr } from '../env.ts';
+import { checkAreaImportAllowed, lookupType, resolveConstructor, resolveTypeExpr } from '../env.ts';
 import { containsNeverType, formatSemType, isSubtype, unwrapType, type SemType } from '../types.ts';
 import { containsTypeParam, inferTypeParams, instantiateGenericType } from '../resolver/generics.ts';
 import {
   checkAssumeAtomArea,
   checkStateAccessAllowed,
   diag,
+  qnameText,
   resolveNamedTypeRefForExpr,
   type CheckContext,
   type SynthOps,
@@ -60,6 +62,13 @@ export function synthFieldExpr(expr: Extract<Expr, { kind: 'field' }>, ctx: Chec
   const fName = expr.field.name;
   if (tgtT.kind === 'atom' && ctx.mode === 'assume') {
     checkAssumeAtomArea(tgtT, expr.span, ctx);
+  }
+  if (tgtT.kind === 'interval') {
+    if (fName === 'start' || fName === 'end') {
+      return (pk !== null ? ctx.narrowedPaths.get(pk) : undefined) ?? tgtT.elem;
+    }
+    diag(ctx, 'E201', expr.field.span, `Unknown field "${fName}" on ${formatSemType(rawTgtT)} (expected "start" or "end").`);
+    return { kind: 'error' };
   }
   if (tgtT.kind === 'record' || tgtT.kind === 'atom') {
     const fT = tgtT.fields.get(fName);
@@ -232,6 +241,154 @@ export function synthRecordLitExpr(
   return { kind: 'record', fields };
 }
 
+export function synthNamedVariantLitExpr(
+  expr: Extract<Expr, { kind: 'named_variant_lit' }>,
+  ctx: CheckContext,
+  ops: SynthOps,
+  expectedHint?: SemType,
+): SemType {
+  const ctor = resolveConstructor(ctx.area, ctx.program, expr.name, expectedHint);
+  if (ctor.entry === undefined) {
+    diag(
+      ctx,
+      ctor.code ?? (ctor.ambiguous ? 'E204' : 'E201'),
+      expr.name.span,
+      ctor.error ?? `Unknown variant constructor "${qnameText(expr.name)}".`,
+    );
+    for (const f of expr.fields) ops.synthExpr(f.value, ctx);
+    return { kind: 'error' };
+  }
+  const c = ctor.entry;
+  if (c.kind !== 'union_variant') {
+    diag(ctx, 'E205', expr.name.span, `"${qnameText(expr.name)}" is not a named-field union variant.`);
+    for (const f of expr.fields) ops.synthExpr(f.value, ctx);
+    return { kind: 'error' };
+  }
+  const baseU = unwrapType(c.unionType);
+  const baseNamed = baseU.kind === 'union' ? baseU.namedVariants?.get(c.name) : undefined;
+  if (baseNamed === undefined) {
+    diag(ctx, 'E205', expr.name.span, `Variant "${c.name}" does not declare named fields; omit braces or use positional syntax.`);
+    for (const f of expr.fields) ops.synthExpr(f.value, ctx);
+    return { kind: 'error' };
+  }
+  const baseMap = new Map(baseNamed.map(f => [f.name, f] as const));
+  let unionType: SemType = c.unionType;
+  let namedFields = baseNamed;
+  const tDecl = ctx.program.areas.get(c.area)?.types.get(c.unionName);
+  const isGeneric = tDecl?.typeParams !== undefined && tDecl.typeParams.length > 0;
+  const seen = new Set<string>();
+  if (isGeneric) {
+    const owner = ctx.program.areas.get(c.area) ?? ctx.area;
+    const h = expectedHint !== undefined ? unwrapType(expectedHint) : undefined;
+    const hintMatches =
+      h?.kind === 'union' && h.area === c.area && (h.genericBaseName ?? h.name) === c.unionName && h.typeArgs !== undefined;
+    let typeArgs: readonly SemType[] | null = null;
+    const synthMap = new Map<string, SemType>();
+    if (hintMatches) {
+      typeArgs = h.typeArgs!;
+    } else {
+      const patterns: SemType[] = [];
+      const actuals: SemType[] = [];
+      for (const f of expr.fields) {
+        const fName = f.name.name;
+        if (seen.has(fName)) {
+          diag(ctx, 'E221', f.name.span, `Duplicate field "${fName}" in variant "${c.name}" literal.`);
+          continue;
+        }
+        seen.add(fName);
+        const bf = baseMap.get(fName);
+        if (bf === undefined) {
+          diag(ctx, 'E221', f.name.span, `Unknown field "${fName}" on variant "${c.name}" of ${formatSemType(unionType)}.`);
+          ops.synthExpr(f.value, ctx);
+          continue;
+        }
+        if (!containsTypeParam(bf.type)) {
+          synthMap.set(fName, ops.checkExpr(f.value, bf.type, ctx));
+        } else {
+          const sT = ops.synthExpr(f.value, ctx);
+          synthMap.set(fName, sT);
+          patterns.push(bf.type);
+          actuals.push(sT);
+        }
+      }
+      typeArgs = inferTypeParams(
+        tDecl.typeParams!,
+        patterns,
+        actuals,
+        expectedHint !== undefined && expectedHint.kind !== 'error' ? { pat: c.unionType, expected: expectedHint } : undefined,
+      );
+    }
+    if (typeArgs === null) {
+      diag(ctx, 'E208', expr.span, `Cannot infer type arguments for generic union "${c.unionName}"; add a type annotation.`);
+      return { kind: 'error' };
+    }
+    unionType = instantiateGenericType(tDecl, typeArgs, owner, ctx.program, expr.span, ctx.diags);
+    const uInst = unwrapType(unionType);
+    if (uInst.kind === 'union') {
+      namedFields = uInst.namedVariants?.get(c.name) ?? baseNamed;
+    }
+    const instMap = new Map(namedFields.map(f => [f.name, f] as const));
+    if (hintMatches) {
+      for (const f of expr.fields) {
+        const fName = f.name.name;
+        if (seen.has(fName)) {
+          diag(ctx, 'E221', f.name.span, `Duplicate field "${fName}" in variant "${c.name}" literal.`);
+          continue;
+        }
+        seen.add(fName);
+        const fi = instMap.get(fName);
+        if (fi === undefined) {
+          diag(ctx, 'E221', f.name.span, `Unknown field "${fName}" on variant "${c.name}" of ${formatSemType(unionType)}.`);
+          ops.synthExpr(f.value, ctx);
+        } else {
+          ops.checkExpr(f.value, fi.type, ctx);
+        }
+      }
+    } else {
+      for (const f of expr.fields) {
+        const bf = baseMap.get(f.name.name);
+        const fi = instMap.get(f.name.name);
+        const sType = synthMap.get(f.name.name);
+        if (bf === undefined || fi === undefined || sType === undefined) continue;
+        if (!containsTypeParam(bf.type)) continue;
+        if (isEmptyOrAmbiguousExpr(f.value, ctx) || containsNeverType(sType)) {
+          ops.checkExpr(f.value, fi.type, ctx);
+        } else if (sType.kind !== 'error' && !isSubtype(sType, fi.type)) {
+          diag(ctx, 'E205', f.value.span, `Expected ${formatSemType(fi.type)}, got ${formatSemType(sType)}.`);
+        }
+      }
+    }
+    for (const nf of namedFields) {
+      if (!seen.has(nf.name) && nf.defaultValue === undefined) {
+        diag(ctx, 'E221', expr.span, `Missing required field "${nf.name}" in variant "${c.name}" literal.`);
+      }
+    }
+    return unionType;
+  }
+  const instMap = new Map(namedFields.map(f => [f.name, f] as const));
+  for (const f of expr.fields) {
+    const fName = f.name.name;
+    if (seen.has(fName)) {
+      diag(ctx, 'E221', f.name.span, `Duplicate field "${fName}" in variant "${c.name}" literal.`);
+      continue;
+    }
+    seen.add(fName);
+    const fi = instMap.get(fName);
+    if (fi === undefined) {
+      diag(ctx, 'E221', f.name.span, `Unknown field "${fName}" on variant "${c.name}" of ${formatSemType(unionType)}.`);
+      ops.synthExpr(f.value, ctx);
+    } else {
+      ops.checkExpr(f.value, fi.type, ctx);
+    }
+  }
+  for (const nf of namedFields) {
+    if (!seen.has(nf.name) && nf.defaultValue === undefined) {
+      diag(ctx, 'E221', expr.span, `Missing required field "${nf.name}" in variant "${c.name}" literal.`);
+    }
+  }
+  return unionType;
+}
+
 export function synthWithExpr(expr: Extract<Expr, { kind: 'with' }>, ctx: CheckContext, ops: SynthOps): SemType {
   const rawTgtT = ops.synthExpr(expr.target, ctx);
   if (rawTgtT.kind === 'error') {
@@ -239,6 +396,16 @@ export function synthWithExpr(expr: Extract<Expr, { kind: 'with' }>, ctx: CheckC
     return { kind: 'error' };
   }
   const tgtT = unwrapType(rawTgtT);
+  if (!unionWithUpdateAllowed(tgtT.kind !== 'union' ? false : true)) {
+    diag(
+      ctx,
+      'E311',
+      expr.target.span,
+      `Functional update "with" cannot be applied to multi-variant union ${formatSemType(rawTgtT)}; match the variant first.`,
+    );
+    for (const f of expr.fields) ops.synthExpr(f.value, ctx);
+    return { kind: 'error' };
+  }
   if (tgtT.kind !== 'record') {
     diag(ctx, 'E205', expr.target.span, `"with" update requires a record value, got ${formatSemType(rawTgtT)}.`);
     for (const f of expr.fields) ops.synthExpr(f.value, ctx);

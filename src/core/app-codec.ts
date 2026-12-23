@@ -71,11 +71,18 @@ export function resolveAreaAppCodec(
     allAreas.push(a);
     const owningCodec = tsAppAreaCodec(a, manifestCodec, tsAppCfg);
     byAreaName.set(a.areaName, owningCodec);
+    for (const t of a.types.values()) {
+      if (t.codecOpts !== undefined) {
+        byTypeName.set(`${a.areaName}::${t.name}`, mergeCodecOptions(owningCodec, parseAstCodecOpts(t.codecOpts)));
+      }
+    }
     for (const c of a.header.clauses) {
       if (c.kind !== 'binds_schema' || !clauseMatchesTarget(c.forTarget?.name, targetId)) continue;
       const raw = extractRawCodecOpts(c);
       if (raw !== undefined) {
-        byTypeName.set(`${a.areaName}::${c.target.name.name}`, mergeCodecOptions(owningCodec, parseAstCodecOpts(raw)));
+        const key = `${a.areaName}::${c.target.name.name}`;
+        const base = byTypeName.get(key) ?? owningCodec;
+        byTypeName.set(key, mergeCodecOptions(base, parseAstCodecOpts(raw)));
       }
     }
   }

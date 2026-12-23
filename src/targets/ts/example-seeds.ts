@@ -31,6 +31,12 @@ export function canonValueToOracleArg(val: CanonValue, semType: SemType): unknow
     case 'timestamp':
     case 'duration':
       return val.ticks;
+    case 'decimal':
+      return { kind: 'decimal', mantissa: val.mantissa, scale: val.scale };
+    case 'interval': {
+      const elT = t.kind === 'interval' ? t.elem : { kind: 'unit' as const };
+      return { start: canonValueToOracleArg(val.start, elT), end: canonValueToOracleArg(val.end, elT) };
+    }
     case 'string':
       return val.value;
     case 'enum':

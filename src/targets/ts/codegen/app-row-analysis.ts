@@ -185,6 +185,7 @@ export function analyzeRowLevelAction(act: IrAction, area: AreaEnv, program: Pro
           flags.usesStateField = true;
           break;
         case 'for_each':
+        case 'for_each_in':
           flags.usesTableScan = true;
           break;
         case 'hole':
@@ -201,6 +202,9 @@ export function analyzeRowLevelAction(act: IrAction, area: AreaEnv, program: Pro
           break;
         case 'block':
           for (const b of eff.bindings) scanExpr(b.value);
+          scanEffects(eff.effects);
+          break;
+        case 'ghost_block':
           scanEffects(eff.effects);
           break;
         case 'if':

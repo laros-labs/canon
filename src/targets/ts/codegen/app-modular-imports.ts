@@ -280,6 +280,9 @@ export function buildModularImportLines(
       : relativePosixPath(entry.outDir, entry.runtimeDir ? `${entry.runtimeDir}/${runtimeFile}` : runtimeFile);
 
   const lines: string[] = [];
+  if (entry.wireCtx.decimalRuntime === 'metior' && typePositions.has('Dec')) {
+    lines.push("import type { Dec } from '@laros/metior/decimal';");
+  }
   if (rtTypes.length > 0) {
     lines.push(`import type { ${rtTypes.join(', ')} } from ${JSON.stringify(runtimeImport)};`);
   }

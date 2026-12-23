@@ -29,6 +29,7 @@ const DECL_START_KEYWORDS = new Set([
   'state',
   'assume',
   'invariant',
+  'ghost',
   'rule',
   'grid',
   'check',
@@ -175,6 +176,16 @@ function parseDecl(p: ParserCursor, allowPub = true): Decl | null {
       return parseInvariantDecl(p);
     case 'rule':
       return parseRuleDecl(p);
+    case 'ghost': {
+      const ghostStart = p.advance().span.start;
+      if (!p.atKw('rule')) {
+        const next = p.peek();
+        p.errorAt('E101', next.span, `Expected "rule" after "ghost", got ${p.describeToken(next)}.`);
+        return null;
+      }
+      const rule = parseRuleDecl(p);
+      return { ...rule, isGhost: true, span: makeSpan(ghostStart, rule.span.end) };
+    }
     case 'grid':
       return parseGridDecl(p);
     case 'check':

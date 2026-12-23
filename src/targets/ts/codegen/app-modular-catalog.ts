@@ -3,7 +3,8 @@ import type { EnumCompanionNames } from './enum-companion-names.ts';
 import { DEFAULT_TS_APP_FILE_SUFFIX, resolveTsAppRuntimeDir, type TsAppCodegenConfig } from '../../../core/config-codegen.ts';
 import type { CodecOptions } from '../../../core/config-codec.ts';
 import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
-import { getOrLowerArea } from '../../../core/ir/lower.ts';
+import { lowerProgram } from '../../../core/ir/lower.ts';
+import { stripGhostIr } from '../../../core/ir/strip-ghost.ts';
 import { callableKey } from '../../../core/ir/name-tables.ts';
 import { resolveAreaAppCodec } from './app-codec.ts';
 import { pascalAreaName } from './app-contracts.ts';
@@ -56,7 +57,7 @@ export function buildCatalogEntry(
   fallbackOutDir = '',
 ): AreaModularEntry {
   const areaPascal = pascalAreaName(area.areaName);
-  const irArea = getOrLowerArea(area, program);
+  const irArea = stripGhostIr(lowerProgram(program)).areas.get(area.areaName)!;
   const tables = buildNameTables(area, program, irArea);
   const reserved = new Set<string>([
     ...APP_CONTRACT_RESERVED_NAMES,
@@ -91,6 +92,8 @@ export function buildCatalogEntry(
     ruleFnByKey: tables.ruleFnByKey,
     isReaderByKey: tables.isReaderByKey,
     tmpCounter: { value: 0 },
+    decimalRuntime: tsAppCfg?.decimal_runtime ?? 'builtin',
+    stripGhost: true,
   };
   const wireCtx: CompileContext = { ...baseShape, tsNameByKey: wireTsNameByKey };
   const oracleCtx: CompileContext = { ...baseShape, tsNameByKey: oracleTsNameByKey };

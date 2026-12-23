@@ -34,6 +34,26 @@ export function checkActionDecl(decl: ActionDecl, area: AreaEnv, program: Progra
   const effectCtx = cloneContext(preCtx, { mode: 'action_effect' });
   const written = new Set<string>();
   const mutatedEntityFields = new Set<string>();
+  for (const pe of decl.preEffects) {
+    if (pe.kind === 'let') {
+      const v = pe.stmt.value;
+      if (v.kind === 'CreateExpr') {
+        for (const f of v.fields) collectNextSeqFields(f.value, written, ctxAreaName(effectCtx));
+        if (v.when !== undefined) collectNextSeqFields(v.when, written, ctxAreaName(effectCtx));
+      } else if (v.kind === 'CreateEachExpr') {
+        collectNextSeqFields(v.iter, written, ctxAreaName(effectCtx));
+        for (const f of v.fields) collectNextSeqFields(f.value, written, ctxAreaName(effectCtx));
+      } else if (v.kind === 'ChooseExpr') {
+        if (v.domain.kind === 'in') collectNextSeqFields(v.domain.expr, written, ctxAreaName(effectCtx));
+        if (v.where !== undefined) collectNextSeqFields(v.where, written, ctxAreaName(effectCtx));
+      } else {
+        collectNextSeqFields(v, written, ctxAreaName(effectCtx));
+      }
+    } else if (pe.kind === 'refuse') {
+      collectNextSeqFields(pe.clause.condition, written, ctxAreaName(effectCtx));
+      collectNextSeqFields(pe.clause.errorExpr, written, ctxAreaName(effectCtx));
+    }
+  }
   checkEffectList(decl.effects, effectCtx, written, new Set(), mutatedEntityFields);
 
   const returnCtx = cloneContext(preCtx, { mode: 'action_return' });
@@ -41,6 +61,28 @@ export function checkActionDecl(decl: ActionDecl, area: AreaEnv, program: Progra
   if (decl.returnExpr !== undefined && (written.size > 0 || mutatedEntityFields.size > 0)) {
     warnStaleReturnReads(decl.name.name, decl.returnExpr, written, mutatedEntityFields, returnCtx);
   }
+}
+
+function ctxAreaName(ctx: CheckContext): string {
+  return ctx.area.areaName;
+}
+
+function collectNextSeqFields(expr: Expr, written: Set<string>, areaName: string): void {
+  visitExpr(expr, node => {
+    if (
+      node.kind === 'call' &&
+      node.callee.kind === 'ref' &&
+      node.callee.name.segments.length === 1 &&
+      node.callee.name.segments[0]!.name === 'next_seq' &&
+      node.args.length === 1 &&
+      node.args[0]!.kind === 'state_field'
+    ) {
+      const sf = node.args[0]!;
+      if (sf.area === undefined || sf.area.name === areaName) {
+        written.add(`seq:${sf.field.name}`);
+      }
+    }
+  });
 }
 
 function isNextBuiltinNode(expr: Expr): boolean {
@@ -108,6 +150,27 @@ export function checkEffectDeclWithBody(
   checkEffectDecl(decl, area, program, diags, onMatchExpr, checkEffectList);
 }
 
+function mergeSeqWrites(written: Set<string>, source: ReadonlySet<string>, ctx: CheckContext, span: EffectStmt['span']): void {
+  for (const k of source) {
+    if (!k.startsWith('seq:')) continue;
+    const f = k.slice(4);
+    if (written.has(`state.${f}`)) {
+      diag(ctx, 'E215', span, `Cannot combine next_seq(state.${f}) with explicit assignment to "state.${f}".`);
+    }
+    written.add(k);
+  }
+}
+
+function collectAndCheckNextSeqClash(expr: Expr, written: Set<string>, ctx: CheckContext): void {
+  const before = new Set(written);
+  collectNextSeqFields(expr, written, ctx.area.areaName);
+  for (const k of written) {
+    if (k.startsWith('seq:') && !before.has(k) && written.has(`state.${k.slice(4)}`)) {
+      diag(ctx, 'E215', expr.span, `Cannot combine next_seq(state.${k.slice(4)}) with explicit assignment to "state.${k.slice(4)}".`);
+    }
+  }
+}
+
 function collectEffectStaticWrites(
   stmts: readonly EffectStmt[],
   paramNames: readonly string[],
@@ -121,10 +184,11 @@ function collectEffectStaticWrites(
 ): void {
   for (const s of stmts) {
     if (s.kind === 'assign') {
+      collectAndCheckNextSeqClash(s.value, written, ctx);
       if (s.target.root === 'state') {
         const key = `state.${s.target.field.name}`;
-        if (loopVars.size > 0 || written.has(key)) {
-          diag(ctx, 'E215', callSpan, `Field "state.${s.target.field.name}" can be assigned at most once per action path.`);
+        if (loopVars.size > 0 || written.has(key) || written.has(`seq:${s.target.field.name}`)) {
+          diag(ctx, 'E215', callSpan, `Field "state.${s.target.field.name}" can be assigned at most once per action path (or combined with next_seq).`);
         }
         written.add(key);
       } else {
@@ -144,6 +208,7 @@ function collectEffectStaticWrites(
         }
       }
     } else if (s.kind === 'if') {
+      collectAndCheckNextSeqClash(s.condition, written, ctx);
       const tw = new Set(written),
         ew = new Set(written);
       collectEffectStaticWrites(s.thenEffects, paramNames, paramTypes, argVars, loopVars, tw, mutatedEntityFields, ctx, callSpan);
@@ -151,7 +216,13 @@ function collectEffectStaticWrites(
         collectEffectStaticWrites(s.elseEffects, paramNames, paramTypes, argVars, loopVars, ew, mutatedEntityFields, ctx, callSpan);
       for (const k of tw) written.add(k);
       for (const k of ew) written.add(k);
-    } else if (s.kind === 'for_each') {
+    } else if (s.kind === 'for_each' || s.kind === 'for_each_in') {
+      if (s.kind === 'for_each' && s.where !== undefined) collectAndCheckNextSeqClash(s.where, written, ctx);
+      if (s.kind === 'for_each_in') collectAndCheckNextSeqClash(s.iter, written, ctx);
+      const lw = new Set(written);
+      collectEffectStaticWrites(s.effects, paramNames, paramTypes, argVars, loopVars, lw, mutatedEntityFields, ctx, callSpan);
+      mergeSeqWrites(written, lw, ctx, callSpan);
+    } else if (s.kind === 'ghost_block') {
       collectEffectStaticWrites(s.effects, paramNames, paramTypes, argVars, loopVars, new Set(written), mutatedEntityFields, ctx, callSpan);
     }
   }
@@ -191,12 +262,19 @@ export function checkEffectList(
             diag(ctx, 'E201', stmt.target.field.span, `Unknown state field "${stmt.target.field.name}".`);
             synthExpr(stmt.value, ctx);
           } else {
+            if (sf.mutability === 'static') {
+              diag(ctx, 'E211', stmt.target.field.span, `Cannot mutate static state field "state.${stmt.target.field.name}".`);
+            }
             const key = `state.${stmt.target.field.name}`;
-            if (written.has(key)) {
-              diag(ctx, 'E215', stmt.target.span, `Field "state.${stmt.target.field.name}" can be assigned at most once per action path.`);
+            if (written.has(key) || written.has(`seq:${stmt.target.field.name}`)) {
+              diag(ctx, 'E215', stmt.target.span, `Field "state.${stmt.target.field.name}" can be assigned at most once per action path (or combined with next_seq).`);
             }
             written.add(key);
+            collectNextSeqFields(stmt.value, written, ctx.area.areaName);
             checkExpr(stmt.value, sf.type, ctx);
+            if (written.has(`seq:${stmt.target.field.name}`)) {
+              diag(ctx, 'E215', stmt.target.span, `Cannot combine explicit assignment to "state.${stmt.target.field.name}" with next_seq(state.${stmt.target.field.name}).`);
+            }
           }
         } else {
           const rootName = stmt.target.root.name;
@@ -228,7 +306,9 @@ export function checkEffectList(
             synthExpr(stmt.value, ctx);
             break;
           }
-          if (fInfo.mutability === 'static') {
+          if (fInfo.isKey) {
+            diag(ctx, 'E422', stmt.target.field.span, `Cannot mutate immutable key field "${stmt.target.field.name}" on entity "${rootT.name}".`);
+          } else if (fInfo.mutability === 'static') {
             diag(ctx, 'E211', stmt.target.field.span, `Cannot mutate static field "${stmt.target.field.name}" on entity "${rootT.name}".`);
           }
           const key = `var:${rootName}.${stmt.target.field.name}`;
@@ -242,6 +322,15 @@ export function checkEffectList(
             );
           }
           written.add(key);
+          const beforeSeqCount = written.size;
+          collectNextSeqFields(stmt.value, written, ctx.area.areaName);
+          if (written.size >= beforeSeqCount) {
+            for (const k of written) {
+              if (k.startsWith('seq:') && written.has(`state.${k.slice(4)}`)) {
+                diag(ctx, 'E215', stmt.value.span, `Cannot combine next_seq(state.${k.slice(4)}) with explicit assignment to "state.${k.slice(4)}".`);
+              }
+            }
+          }
           checkExpr(stmt.value, fInfo.type, ctx);
         }
         break;
@@ -312,6 +401,7 @@ export function checkEffectList(
       }
 
       case 'if': {
+        collectAndCheckNextSeqClash(stmt.condition, written, ctx);
         checkExpr(stmt.condition, { kind: 'bool' }, ctx);
         const { thenCtx, elseCtx } = narrowCondition(stmt.condition, ctx);
         const thenWritten = new Set(written),
@@ -338,7 +428,37 @@ export function checkEffectList(
         }
         const nextLoopVars = new Set(loopVars);
         nextLoopVars.add(stmt.item.name);
-        checkEffectList(stmt.effects, bodyCtx, new Set(written), nextLoopVars, mutatedEntityFields);
+        const loopWritten = new Set(written);
+        checkEffectList(stmt.effects, bodyCtx, loopWritten, nextLoopVars, mutatedEntityFields);
+        mergeSeqWrites(written, loopWritten, ctx, stmt.span);
+        break;
+      }
+
+      case 'for_each_in': {
+        const iterT = unwrapType(synthExpr(stmt.iter, ctx));
+        let itemT: import('../types.ts').SemType = { kind: 'error' };
+        if (iterT.kind === 'list' || iterT.kind === 'set') {
+          const eu = unwrapType(iterT.elem);
+          if (eu.kind !== 'error' && eu.kind !== 'entity') {
+            diag(ctx, 'E205', stmt.iter.span, `"for each ... in" expects List<Entity> or Set<Entity>, got ${formatSemType(iterT)}.`);
+          }
+          itemT = iterT.elem;
+        } else if (iterT.kind !== 'error') {
+          diag(ctx, 'E205', stmt.iter.span, `"for each ... in" expects List<Entity> or Set<Entity>, got ${formatSemType(iterT)}.`);
+        }
+        collectAndCheckNextSeqClash(stmt.iter, written, ctx);
+        const loopCtx = cloneContext(ctx);
+        bindLocal(loopCtx, stmt.item, itemT, 'Loop variable');
+        const nextLoopVars = new Set(loopVars);
+        nextLoopVars.add(stmt.item.name);
+        const loopWritten = new Set(written);
+        checkEffectList(stmt.effects, loopCtx, loopWritten, nextLoopVars, mutatedEntityFields);
+        mergeSeqWrites(written, loopWritten, ctx, stmt.span);
+        break;
+      }
+
+      case 'ghost_block': {
+        checkEffectList(stmt.effects, cloneContext(ctx, { enforceToListOrd: false }), written, loopVars, mutatedEntityFields);
         break;
       }
 

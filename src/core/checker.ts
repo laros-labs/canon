@@ -5,11 +5,16 @@ import { checkCheckDecl, checkQueryDecl } from './checker/callables-v06.ts';
 import {
   checkAssumeDecl,
   checkInvariantDecl,
+  checkRecordWhere,
   checkRuleDecl,
   checkStateDecl,
   checkEntityDefaults,
   checkTypeAliasWhere,
+  checkUnionVariantDefaults,
 } from './checker/decls.ts';
+import { checkAreaGhostTaint } from './checker/ghost-taint.ts';
+import { checkAreaStorePlan } from './checker/store-plan.ts';
+import { checkAreaUntaggedUnions } from './checker/untagged-disjoint.ts';
 import { checkExampleDecl } from './checker/examples.ts';
 import { checkGridDecl } from './checker/grids.ts';
 import { checkLawDecl } from './checker/laws.ts';
@@ -94,7 +99,10 @@ export function checkProgram(files: readonly (SpecFile | CheckedFileInput)[], op
     const decisionDiags = checkDecisions(program, diags, collectedMatches);
     diags.push(...decisionDiags);
     for (const area of program.areaOrder) {
+      checkAreaGhostTaint(area, program, diags);
+      checkAreaStorePlan(area, program, diags);
       if (areaHasBlockingErrors(area)) continue;
+      checkAreaUntaggedUnions(area, program, diags, options?.manifestCodec, options?.targetId);
       const tAlloyStart = collectTimings ? Date.now() : 0;
       checkAreaAlloySubset(area, program, diags);
       if (collectTimings) alloyMsByArea.set(area.areaName, Date.now() - tAlloyStart);
@@ -156,8 +164,12 @@ export function checkFile(file: SpecFile | CheckedFileInput, options?: CheckOpti
 
 function checkDecl(decl: Decl, area: AreaEnv, program: ProgramEnv, diags: Diagnostic[], onMatchExpr: OnMatchExpr): void {
   switch (decl.kind) {
+    case 'RecordDecl':
+      checkRecordWhere(decl, area, program, diags, onMatchExpr);
+      break;
     case 'TypeDecl':
       checkTypeAliasWhere(decl, area, program, diags, onMatchExpr);
+      checkUnionVariantDefaults(decl, area, program, diags, onMatchExpr);
       break;
     case 'EntityDecl':
       checkEntityDefaults(decl, area, program, diags, onMatchExpr);

@@ -182,11 +182,24 @@ function lowerVariantPattern(
     const argTypes = unionSem.variants.get(variantName) ?? [];
     const ord = [...unionSem.variants.keys()].indexOf(variantName);
     const bindings = new Map<string, SemType>();
-    const args = pat.args.map((a, i) => {
-      const sub = lowerSinglePattern(a, argTypes[i] ?? { kind: 'error' }, ctx);
-      mergeInto(bindings, sub.bindings);
-      return sub.irPat;
-    });
+    let args: IrPat[];
+    if (pat.namedFields !== undefined) {
+      const namedSchema = unionSem.namedVariants?.get(variantName) ?? [];
+      const patMap = new Map(pat.namedFields.map(fp => [fp.name.name, fp.pattern] as const));
+      args = namedSchema.map(nf => {
+        const subPat = patMap.get(nf.name);
+        if (subPat === undefined) return { kind: 'wildcard', type: nf.type, span: pat.span };
+        const sub = lowerSinglePattern(subPat, nf.type, ctx);
+        mergeInto(bindings, sub.bindings);
+        return sub.irPat;
+      });
+    } else {
+      args = pat.args.map((a, i) => {
+        const sub = lowerSinglePattern(a, argTypes[i] ?? { kind: 'error' }, ctx);
+        mergeInto(bindings, sub.bindings);
+        return sub.irPat;
+      });
+    }
     return {
       irPat: {
         kind: 'variant',

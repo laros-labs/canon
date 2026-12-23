@@ -2,6 +2,7 @@ import type { AreaEnv, ProgramEnv } from '../env.ts';
 import { divInt, modInt } from '../ir/canonical.ts';
 import type { IrArea, IrExpr } from '../ir/types.ts';
 import { unwrapType, type SemType } from '../types.ts';
+import { addDecimal, cmpDecimal, mulDecimal, subDecimal } from './decimal.ts';
 import { canonValueToSemTypeHint, evalIrBalancedPair, isIrPotentiallyAmbiguous, type EvalIrExprFn } from './hints.ts';
 import { canonValueEquals, EvalAbortError, makeCanonSet, type CanonValue, type StateReaderHooks } from './values.ts';
 
@@ -75,6 +76,11 @@ export function evalIrBinary(
         if (expr.op === '>=') return { kind: 'bool', value: isSup };
         return { kind: 'bool', value: isSup && l.elements.length > r.elements.length };
       }
+      if (l.kind === 'decimal' && r.kind === 'decimal') {
+        const c = cmpDecimal(l, r);
+        const v = expr.op === '<' ? c < 0 : expr.op === '<=' ? c <= 0 : expr.op === '>' ? c > 0 : c >= 0;
+        return { kind: 'bool', value: v };
+      }
       if (l.kind === 'int' && r.kind === 'int') {
         const v =
           expr.op === '<'
@@ -131,6 +137,12 @@ export function evalIrBinary(
     case 'mod': {
       const l = ev(expr.left),
         r = ev(expr.right);
+      if (l.kind === 'decimal' && r.kind === 'decimal') {
+        if (expr.op === '+') return addDecimal(l, r);
+        if (expr.op === '-') return subDecimal(l, r);
+        if (expr.op === '*') return mulDecimal(l, r);
+        throw new EvalAbortError(`Operator "${expr.op}" is not allowed on Decimal values.`);
+      }
       if (expr.op === '+') {
         if ((l.kind === 'timestamp' && r.kind === 'duration') || (l.kind === 'duration' && r.kind === 'timestamp')) {
           return { kind: 'timestamp', ticks: l.ticks + r.ticks };

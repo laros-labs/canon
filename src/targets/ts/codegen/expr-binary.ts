@@ -76,6 +76,12 @@ export function compileBinaryIrExpr(
     case '!=': {
       const lu = unwrapType(expr.leftType);
       const ru = unwrapType(expr.rightType);
+      if (lu.kind === 'decimal' || ru.kind === 'decimal') {
+        const l = compileExpr(expr.left, ctx, PREC_LOWEST);
+        const r = compileExpr(expr.right, ctx, PREC_LOWEST);
+        const eq = `cmpCanonDecimal(${l}, ${r}) === 0`;
+        return expr.op === '==' ? wrapPrec(eq, PREC_EQ, parentPrec) : wrapPrec(`!(${eq})`, PREC_UNARY, parentPrec);
+      }
       if (lu.kind === 'bool' && ru.kind === 'bool') {
         const litSide = expr.left.kind === 'bool' ? expr.left : expr.right.kind === 'bool' ? expr.right : undefined;
         if (litSide !== undefined) {
@@ -128,6 +134,16 @@ export function compileBinaryIrExpr(
         }
         return wrapPrec(`ORDINAL_${tsName}[${l}] ${expr.op} ORDINAL_${tsName}[${r}]`, PREC_REL, parentPrec);
       }
+      if (t.kind === 'decimal') {
+        const l = compileExpr(expr.left, ctx, PREC_LOWEST);
+        const r = compileExpr(expr.right, ctx, PREC_LOWEST);
+        return wrapPrec(`cmpCanonDecimal(${l}, ${r}) ${expr.op} 0`, PREC_REL, parentPrec);
+      }
+      if (t.kind === 'string') {
+        const l = compileExpr(expr.left, ctx, PREC_LOWEST);
+        const r = compileExpr(expr.right, ctx, PREC_LOWEST);
+        return wrapPrec(`compareCodePoints(${l}, ${r}) ${expr.op} 0`, PREC_REL, parentPrec);
+      }
       const l = compileExpr(expr.left, ctx, PREC_REL + 1);
       const r = compileExpr(expr.right, ctx, PREC_REL + 1);
       return wrapPrec(`${l} ${expr.op} ${r}`, PREC_REL, parentPrec);
@@ -135,6 +151,15 @@ export function compileBinaryIrExpr(
     case '+':
     case '-':
     case '*': {
+      const lu = unwrapType(expr.leftType);
+      const ru = unwrapType(expr.rightType);
+      const resU = unwrapType(expr.type);
+      if (resU.kind === 'decimal' || lu.kind === 'decimal' || ru.kind === 'decimal') {
+        const l = compileExpr(expr.left, ctx, PREC_LOWEST);
+        const r = compileExpr(expr.right, ctx, PREC_LOWEST);
+        const fn = expr.op === '+' ? 'addCanonDecimal' : expr.op === '-' ? 'subCanonDecimal' : 'mulCanonDecimal';
+        return `${fn}(${l}, ${r})`;
+      }
       const myPrec = expr.op === '*' ? PREC_MUL : PREC_ADD;
       const rightPrec = expr.op === '-' ? myPrec + 1 : myPrec;
       const l = compileExpr(expr.left, ctx, myPrec);

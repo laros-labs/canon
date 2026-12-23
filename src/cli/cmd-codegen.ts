@@ -8,6 +8,7 @@ import {
   parse,
   resolveWorkspaceTargets,
   type CheckedFileInput,
+  type CodecOptions,
   type Diagnostic,
   type EmitterRegistry,
 } from '../core/index.ts';
@@ -21,10 +22,11 @@ import {
   subcommandUsage,
 } from './args.ts';
 import { emitWorkspaceBindsBarrel } from './binds-barrel.ts';
+import { buildCodegenTargetOptions, isRoutedCodegenTarget } from './codegen-check.ts';
 import { verifyCodegenOutputs, writeCodegenOutputs } from './generated-lock.ts';
 import { codegenOutputDir } from './canon_cli.rules.canon.ts';
 import { expandExplicitSpecsWithWorkspaceDeps, type ParsedSpecEntry } from './test-selection.ts';
-import { tsAppCodegenCheckExit, tsAppOutRootMode } from '../targets/ts/canon_typescript.rules.canon.ts';
+import { tsAppCodegenCheckExit } from '../targets/ts/canon_typescript.rules.canon.ts';
 import { discoverCanonFiles, isPythonTargetId, resolveCliWorkspaceConfig } from './workspace.ts';
 
 export interface ParsedCodegenArgs {
@@ -185,7 +187,9 @@ export function executeCodegen(
     const clean = t.trim();
     const found = registry.get(clean) ?? registry.get(clean.toLowerCase());
     if (found === undefined) {
-      const available = [...new Set(['ts', 'python', 'ts-app', 'python-app', ...registry.list().map(e => e.id)])].join(', ');
+      const available = [
+        ...new Set(['ts', 'python', 'ts-app', 'python-app', 'ts-zod', 'py-pydantic', 'ts-store', 'py-store', ...registry.list().map(e => e.id)]),
+      ].join(', ');
       console.error(`canon codegen: unknown target "${t}". Available target(s): ${available}`);
       return 2;
     }
@@ -223,9 +227,11 @@ export function executeCodegen(
       .map(e => ({ file: e.file, ast: e.ast }));
   }
 
+  const manifestCodec = targetOptions?.['ts-app']?.codec as CodecOptions | undefined;
   const checkRes = checkProgram(parsedSpecs, {
     draft: parsed.draft === true,
     strictImportsOnly: parsed.hasConfigFile && !parsed.usedExplicitFiles,
+    ...(manifestCodec !== undefined ? { manifestCodec } : {}),
   });
   allDiags.push(...checkRes.diagnostics);
   if (allDiags.some(d => d.severity === 'error')) {
@@ -248,15 +254,10 @@ export function executeCodegen(
     return 1;
   }
 
-  const tsAppCfg = targetOptions?.['ts-app']?.codegen as
-    { readonly out_dir?: string; readonly areas?: Readonly<Record<string, string>> } | undefined;
-  const hasTsAppRoutedCfg =
-    tsAppOutRootMode(
-      parsed.usedExplicitOutDir,
-      tsAppCfg !== undefined && (tsAppCfg.out_dir !== undefined || Object.keys(tsAppCfg.areas ?? {}).length > 0),
-    ) === 'workspace_routed';
   const resolveFileOutPath = (targetId: string, relPath: string): string => {
-    const base = targetId === 'ts-app' && hasTsAppRoutedCfg ? (parsed.workspaceRoot ?? parsed.outDir) : parsed.outDir;
+    const base = isRoutedCodegenTarget(targetId, targetOptions, parsed.usedExplicitOutDir)
+      ? (parsed.workspaceRoot ?? parsed.outDir)
+      : parsed.outDir;
     return join(base, relPath);
   };
 
@@ -369,26 +370,32 @@ export async function runCodegen(args: readonly string[]): Promise<number> {
     const { pythonAppEmitter } = await import('../targets/python/app-emitter.ts');
     registry.register(pythonAppEmitter);
   }
-  const rawTsAppCodegen = cfgRes.config.codegen.ts_app;
-  const tsAppCodegen =
-    rawTsAppCodegen !== undefined && parsed.usedExplicitOutDir
-      ? (() => {
-          const { out_dir: _drop, ...rest } = rawTsAppCodegen;
-          return { ...rest, areas: {}, runtime_roots: [] };
-        })()
-      : rawTsAppCodegen;
-  const needsFallbackDir =
-    !parsed.usedExplicitOutDir &&
-    rawTsAppCodegen !== undefined &&
-    rawTsAppCodegen.out_dir === undefined &&
-    Object.keys(rawTsAppCodegen.areas).length > 0;
-  const targetOptions = {
-    'ts-app': {
-      codec: cfgRes.config.codec,
-      ...(tsAppCodegen !== undefined ? { codegen: tsAppCodegen } : {}),
-      ...(needsFallbackDir ? { defaultOutDir: cfgRes.config.project.gen_dir } : {}),
-    },
-    'python-app': { codec: cfgRes.config.codec },
-  };
+  const wantsTsZod = parsed.listTargets || lowerTargets.some(t => ['ts-zod', 'zod', 'ts-zod4'].includes(t));
+  if (wantsTsZod && !registry.has('ts-zod') && !registry.has('zod') && !registry.has('ts-zod4')) {
+    const { tsZodEmitter } = await import('../targets/ts/zod-emitter.ts');
+    registry.register(tsZodEmitter);
+  }
+  const wantsPyPydantic =
+    parsed.listTargets || lowerTargets.some(t => ['py-pydantic', 'python-pydantic', 'pydantic'].includes(t));
+  if (
+    wantsPyPydantic &&
+    !registry.has('py-pydantic') &&
+    !registry.has('python-pydantic') &&
+    !registry.has('pydantic')
+  ) {
+    const { pythonPydanticEmitter } = await import('../targets/python/pydantic-emitter.ts');
+    registry.register(pythonPydanticEmitter);
+  }
+  const wantsTsStore = parsed.listTargets || lowerTargets.some(t => ['ts-store', 'store', 'ts-storeport'].includes(t));
+  if (wantsTsStore && !registry.has('ts-store') && !registry.has('store') && !registry.has('ts-storeport')) {
+    const { tsStoreEmitter } = await import('../targets/ts/store-emitter.ts');
+    registry.register(tsStoreEmitter);
+  }
+  const wantsPyStore = parsed.listTargets || lowerTargets.some(t => ['py-store', 'python-store', 'py-storeport'].includes(t));
+  if (wantsPyStore && !registry.has('py-store') && !registry.has('python-store') && !registry.has('py-storeport')) {
+    const { pythonStoreEmitter } = await import('../targets/python/store-emitter.ts');
+    registry.register(pythonStoreEmitter);
+  }
+  const targetOptions = buildCodegenTargetOptions(cfgRes.config, parsed.usedExplicitOutDir, parsed.usedExplicitFiles);
   return executeCodegen(effectiveParsed, registry, loadedIds, targetOptions);
 }

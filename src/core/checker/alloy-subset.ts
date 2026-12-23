@@ -239,6 +239,18 @@ class AlloySubsetAnalyzer {
         return this.firstIn([expr.scrutinee, ...expr.arms.map(a => a.expr)], irArea);
       case 'builtin':
         return this.firstIn(expr.args, irArea);
+      case 'decimal':
+        return null;
+      case 'combinator': {
+        const parts: IrExpr[] = [expr.list];
+        if (expr.init !== undefined) parts.push(expr.init);
+        if (expr.sortKeys !== undefined) {
+          for (const sk of expr.sortKeys) parts.push(sk.expr);
+        } else {
+          parts.push(expr.body);
+        }
+        return this.firstIn(parts, irArea);
+      }
       case 'call': {
         const argErr = this.firstIn(expr.args, irArea);
         if (argErr !== null) return argErr;

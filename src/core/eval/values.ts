@@ -1,9 +1,15 @@
-import { compareCodePoints } from '../tokens.ts';
+import { cmpCodePoint } from './codepoint.ts';
+import { cmpDecimal, formatDecimal, type CanonDecimal } from './decimal.ts';
+import type { CanonInterval } from './interval.ts';
+
+export type { CanonDecimal, CanonInterval };
 
 export type CanonValue =
   | { readonly kind: 'unit' }
   | { readonly kind: 'bool'; readonly value: boolean }
   | { readonly kind: 'int'; readonly value: bigint }
+  | CanonDecimal
+  | CanonInterval<CanonValue>
   | { readonly kind: 'timestamp'; readonly ticks: bigint }
   | { readonly kind: 'duration'; readonly ticks: bigint }
   | { readonly kind: 'string'; readonly value: string }
@@ -40,6 +46,7 @@ export type StateReaderHooks = {
   ) => CanonValue;
   readonly instancesOf: (typeName: string, areaName?: string) => readonly CanonValue[];
   readonly isLive: (handle: { readonly entityKind: string; readonly id: number }, areaName?: string) => boolean;
+  readonly nextSeq?: (fieldName: string) => CanonValue;
   readonly callExternalFn?: (areaName: string, fnName: string, args: readonly CanonValue[]) => CanonValue;
 };
 
@@ -80,22 +87,24 @@ const KIND_ORDER: Record<CanonValue['kind'], number> = {
   unit: 0,
   bool: 1,
   int: 2,
-  timestamp: 3,
-  duration: 4,
-  string: 5,
-  lattice: 6,
-  enum: 7,
-  handle: 8,
-  opaque_val: 9,
-  option: 10,
-  result: 11,
-  list: 12,
-  set: 13,
-  map: 14,
-  tuple: 15,
-  record: 16,
-  union: 17,
-  opaque: 18,
+  decimal: 3,
+  timestamp: 4,
+  duration: 5,
+  string: 6,
+  lattice: 7,
+  enum: 8,
+  handle: 9,
+  opaque_val: 10,
+  option: 11,
+  result: 12,
+  list: 13,
+  set: 14,
+  map: 15,
+  tuple: 16,
+  record: 17,
+  union: 18,
+  interval: 19,
+  opaque: 20,
 };
 
 /** Compares two record field arrays lexicographically in declaration field order. */
@@ -140,19 +149,26 @@ export function compareCanonValues(a: CanonValue, b: CanonValue): number {
       const ob = b as typeof a;
       return a.value < ob.value ? -1 : a.value > ob.value ? 1 : 0;
     }
+    case 'decimal':
+      return cmpDecimal(a, b as typeof a);
+    case 'interval': {
+      const ob = b as typeof a;
+      const sc = compareCanonValues(a.start, ob.start);
+      return sc !== 0 ? sc : compareCanonValues(a.end, ob.end);
+    }
     case 'timestamp':
     case 'duration': {
       const ob = b as typeof a;
       return a.ticks < ob.ticks ? -1 : a.ticks > ob.ticks ? 1 : 0;
     }
     case 'string':
-      return compareCodePoints(a.value, (b as typeof a).value);
+      return cmpCodePoint(a.value, (b as typeof a).value);
     case 'lattice':
     case 'enum': {
       const ob = b as typeof a;
-      const areaCmp = compareCodePoints(a.area, ob.area);
+      const areaCmp = cmpCodePoint(a.area, ob.area);
       if (areaCmp !== 0) return areaCmp;
-      const nameCmp = compareCodePoints(a.name, ob.name);
+      const nameCmp = cmpCodePoint(a.name, ob.name);
       if (nameCmp !== 0) return nameCmp;
       return a.ordinal - ob.ordinal;
     }
@@ -192,18 +208,18 @@ export function compareCanonValues(a: CanonValue, b: CanonValue): number {
     }
     case 'handle': {
       const ob = b as typeof a;
-      const kindCmp = compareCodePoints(a.entityKind, ob.entityKind);
+      const kindCmp = cmpCodePoint(a.entityKind, ob.entityKind);
       if (kindCmp !== 0) return kindCmp;
       return a.id - ob.id;
     }
     case 'opaque_val': {
       const ob = b as typeof a;
-      const tCmp = compareCodePoints(`${a.area}::${a.typeName}`, `${ob.area}::${ob.typeName}`);
+      const tCmp = cmpCodePoint(`${a.area}::${a.typeName}`, `${ob.area}::${ob.typeName}`);
       if (tCmp !== 0) return tCmp;
-      return compareCodePoints(a.id, ob.id);
+      return cmpCodePoint(a.id, ob.id);
     }
     case 'opaque':
-      return compareCodePoints(a.typeLabel, (b as typeof a).typeLabel);
+      return cmpCodePoint(a.typeLabel, (b as typeof a).typeLabel);
   }
 }
 
@@ -264,6 +280,10 @@ export function formatCanonValue(v: CanonValue): string {
       return v.value ? 'true' : 'false';
     case 'int':
       return v.value.toString();
+    case 'decimal':
+      return formatDecimal(v);
+    case 'interval':
+      return `interval_of(${formatCanonValue(v.start)}, ${formatCanonValue(v.end)})`;
     case 'timestamp':
       return `timestamp_of(${v.ticks.toString()})`;
     case 'duration':

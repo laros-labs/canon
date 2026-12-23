@@ -140,7 +140,7 @@ export function checkVariantPattern(
   }
   const c = ctor.entry;
   if (c.kind === 'enum_member' || c.kind === 'lattice_rung') {
-    if (pat.args.length > 0) {
+    if (pat.args.length > 0 || pat.namedFields !== undefined) {
       diag(ctx, 'E205', pat.span, `Enum/lattice member "${c.name}" does not accept payload patterns.`);
     }
     if (scrutineeType.kind !== 'error') {
@@ -178,6 +178,49 @@ export function checkVariantPattern(
   }
   if (scrutineeType.kind !== 'error' && !isSubtype(unionType, scrutineeType)) {
     diag(ctx, 'E205', pat.span, `Variant "${c.name}" (${formatSemType(unionType)}) cannot match ${formatSemType(rawScrutineeType)}.`);
+  }
+  if (pat.namedFields !== undefined) {
+    const uInst = unwrapType(unionType);
+    const namedSchema = uInst.kind === 'union' ? uInst.namedVariants?.get(c.name) : undefined;
+    if (namedSchema === undefined) {
+      diag(ctx, 'E205', pat.span, `Variant "${c.name}" is not a named-field variant; use positional pattern syntax.`);
+      return out;
+    }
+    const schemaMap = new Map(namedSchema.map(f => [f.name, f.type] as const));
+    const seen = new Set<string>();
+    for (const fp of pat.namedFields) {
+      if (seen.has(fp.name.name)) {
+        diag(ctx, 'E221', fp.name.span, `Duplicate field "${fp.name.name}" in variant "${c.name}" pattern.`);
+        continue;
+      }
+      seen.add(fp.name.name);
+      const ft = schemaMap.get(fp.name.name);
+      if (ft === undefined) {
+        diag(ctx, 'E221', fp.name.span, `Unknown field "${fp.name.name}" on variant "${c.name}" of ${formatSemType(unionType)}.`);
+        continue;
+      }
+      const subMap = checkSub(fp.pattern, ft, ctx);
+      for (const [k, v] of subMap) {
+        if (out.has(k)) {
+          diag(ctx, 'E202', fp.span, `Duplicate pattern variable binding "${k}".`);
+        } else {
+          out.set(k, v);
+        }
+      }
+    }
+    if (!pat.hasRest) {
+      for (const nf of namedSchema) {
+        if (!seen.has(nf.name)) {
+          diag(ctx, 'E221', pat.span, `Missing field "${nf.name}" in variant "${c.name}" pattern (add ", .." to ignore omitted fields).`);
+        }
+      }
+    }
+    return out;
+  }
+  const uCheck = unwrapType(unionType);
+  if (uCheck.kind === 'union' && uCheck.namedVariants?.has(c.name)) {
+    diag(ctx, 'E205', pat.span, `Variant "${c.name}" declares named fields; use "${c.name} { ... }" pattern syntax.`);
+    return out;
   }
   if (pat.args.length !== argTypes.length) {
     diag(ctx, 'E205', pat.span, `Variant "${c.name}" expects ${argTypes.length} argument pattern(s), got ${pat.args.length}.`);

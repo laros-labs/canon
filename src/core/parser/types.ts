@@ -1,4 +1,4 @@
-import type { FieldDecl, FieldInit, FnSig, IdentNode, Param, QualifiedName, StringNode, TypeExpr, TypeRef } from '../ast.ts';
+import type { Expr, FieldDecl, FieldInit, FnSig, IdentNode, Param, QualifiedName, StringNode, TypeExpr, TypeRef } from '../ast.ts';
 import { makeSpan } from '../diagnostics.ts';
 import { isSnakeCase } from '../tokens.ts';
 import type { ParserCursor } from './state.ts';
@@ -153,17 +153,35 @@ export function parseTypeExpr(p: ParserCursor): TypeExpr {
   }
 
   let bounds: readonly FieldInit[] | undefined;
+  let decimalParams: readonly Expr[] | undefined;
   if (p.matchPunct('(')) {
-    bounds = p.parseDelimited(')', () => p.hooks.parseFieldInit(p), {
-      trailingComma: true,
-      allowEmpty: false,
-      emptyMessage: 'Type bounds "(...)" cannot be empty.',
-    });
+    const isNamedBound = (p.atIdent() || p.peek().kind === 'kw') && p.atPunct(':', 1);
+    if (ref.area === undefined && ref.name.name === 'Decimal' && !isNamedBound) {
+      decimalParams = p.parseDelimited(')', () => p.hooks.parseExpr(p, true), {
+        trailingComma: false,
+        allowEmpty: false,
+        emptyMessage: 'Decimal(P, S) requires precision and scale arguments.',
+      });
+    } else {
+      bounds = p.parseDelimited(')', () => p.hooks.parseFieldInit(p), {
+        trailingComma: true,
+        allowEmpty: false,
+        emptyMessage: 'Type bounds "(...)" cannot be empty.',
+      });
+    }
     p.expectPunct(')');
   }
 
   const optional = p.matchPunct('?');
-  return { kind: 'named', ref, typeArgs, ...(bounds !== undefined ? { bounds } : {}), optional, span: makeSpan(start, p.prev().span.end) };
+  return {
+    kind: 'named',
+    ref,
+    typeArgs,
+    ...(bounds !== undefined ? { bounds } : {}),
+    ...(decimalParams !== undefined ? { decimalParams } : {}),
+    optional,
+    span: makeSpan(start, p.prev().span.end),
+  };
 }
 
 export function parseParamList(p: ParserCursor): readonly Param[] {

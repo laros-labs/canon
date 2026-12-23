@@ -133,6 +133,7 @@ export const PY_KEYWORDS: ReadonlySet<string> = new Set([
   'CANON_NONE',
   'CanonVariant',
   'CanonRecord',
+  'CanonInterval',
   'ok',
   'err',
   'canon_some',
@@ -168,6 +169,29 @@ export const PY_KEYWORDS: ReadonlySet<string> = new Set([
   'max_val',
   'min_of',
   'max_of',
+  'interval_of',
+  'interval_is_empty',
+  'interval_overlaps',
+  'interval_contains_elem',
+  'interval_contains',
+  'interval_adjacent',
+  'interval_intersect',
+  'interval_span',
+  'list_map',
+  'list_filter',
+  'list_flat_map',
+  'list_fold',
+  'list_any',
+  'list_all',
+  'list_count',
+  'list_find',
+  'list_partition',
+  'list_dedup_by',
+  'list_group_by',
+  'list_take',
+  'list_sort_by',
+  'list_min_by',
+  'list_max_by',
   'check_refinement',
   'AreaOracleState',
   'EvalCtx',
@@ -218,6 +242,7 @@ export interface PyCompileContext {
   readonly ruleFnByKey: ReadonlyMap<string, string>;
   readonly isReaderByKey: ReadonlyMap<string, boolean>;
   readonly tmpCounter: { value: number };
+  readonly stripGhost?: boolean;
 }
 
 export function pyTypeKey(areaName: string, typeName: string): string {
@@ -280,6 +305,10 @@ export function resolveTypeNamePy(t: SemType, ctx: PyCompileContext): string {
     case 'timestamp':
     case 'duration':
       return 'int';
+    case 'decimal':
+      return '_Decimal';
+    case 'interval':
+      return `CanonInterval[${resolveTypeNamePy(t.elem, ctx)}]`;
     case 'string':
       return 'str';
     case 'never':
@@ -339,6 +368,11 @@ export function pyCompareFnExprForType(t: SemType, ctx: PyCompileContext, depth 
   }
   if (u.kind === 'string' || u.kind === 'opaque') return 'compare_code_points';
   if (u.kind === 'int' || u.kind === 'timestamp' || u.kind === 'duration') return 'compare_int';
+  if (u.kind === 'decimal') return '(lambda x, y: -1 if x < y else (1 if x > y else 0))';
+  if (u.kind === 'interval') {
+    const eCmp = pyCompareFnExprForType(u.elem, ctx, depth + 1);
+    return `(lambda x, y: (lambda _sc: _sc if _sc != 0 else (${eCmp})(x.end, y.end))((${eCmp})(x.start, y.start)))`;
+  }
   if (u.kind === 'bool') return '(lambda x, y: (1 if x else 0) - (1 if y else 0))';
   if (u.kind === 'atom' || u.kind === 'entity') return 'compare_handles';
   if (u.kind === 'tuple') {

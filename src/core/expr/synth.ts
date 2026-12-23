@@ -4,6 +4,7 @@ import { containsNeverType, formatSemType, lub, unwrapType, type SemType } from 
 import { synthBinaryExpr } from './binary.ts';
 import { checkBuiltinOrCall } from './builtins.ts';
 import { synthCallExpr, synthNullaryCtorRef } from './calls.ts';
+import { decimalLiteralPrecision } from '../checker/decimal-check.ts';
 import {
   bindLocal,
   checkAssumeAtomArea,
@@ -18,13 +19,18 @@ import {
 import { checkLetBinding, checkMatchExpr } from './forms.ts';
 import { inferCollectionElemFromItems, pathKeyForExpr } from './helpers.ts';
 import { narrowCondition } from './narrowing.ts';
-import { synthFieldExpr, synthRecordLitExpr, synthWithExpr } from './records.ts';
+import { synthFieldExpr, synthNamedVariantLitExpr, synthRecordLitExpr, synthWithExpr } from './records.ts';
 import { synthClosureExpr, synthCompExpr, synthMapCompExpr, synthTupleProjExpr, synthV08Expr } from './v06-synth.ts';
 
 export function synthExprImpl(expr: Expr, ctx: CheckContext, expectedHint: SemType | undefined, ops: SynthOps): SemType {
   switch (expr.kind) {
     case 'int':
       return { kind: 'int' };
+    case 'decimal':
+      return { kind: 'decimal', precision: decimalLiteralPrecision(expr.unscaled, expr.scale), scale: expr.scale };
+    case 'lambda':
+      diag(ctx, 'E322', expr.span, 'Lambdas "fn(...) => ..." are only allowed in lambda argument slots of built-in list_* combinators.');
+      return { kind: 'error' };
     case 'string':
       return { kind: 'string' };
     case 'bool':
@@ -151,6 +157,9 @@ export function synthExprImpl(expr: Expr, ctx: CheckContext, expectedHint: SemTy
     case 'record_lit':
       return synthRecordLitExpr(expr, ctx, ops, expectedHint);
 
+    case 'named_variant_lit':
+      return synthNamedVariantLitExpr(expr, ctx, ops, expectedHint);
+
     case 'with':
       return synthWithExpr(expr, ctx, ops);
 
@@ -240,8 +249,9 @@ export function synthExprImpl(expr: Expr, ctx: CheckContext, expectedHint: SemTy
       }
       const opT = unwrapType(synthExprImpl(expr.operand, ctx, undefined, ops));
       if (opT.kind === 'duration') return { kind: 'duration' };
+      if (opT.kind === 'decimal') return opT;
       if (opT.kind !== 'error' && opT.kind !== 'int' && !(opT.kind === 'refined' && opT.base === 'int')) {
-        diag(ctx, 'E205', expr.operand.span, `Unary "-" requires Int or Duration, got ${formatSemType(opT)}.`);
+        diag(ctx, 'E205', expr.operand.span, `Unary "-" requires Int, Decimal, or Duration, got ${formatSemType(opT)}.`);
         return { kind: 'error' };
       }
       return { kind: 'int' };

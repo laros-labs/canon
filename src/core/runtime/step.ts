@@ -2,6 +2,7 @@ import type { AreaEnv, CallableEntry, ProgramEnv } from '../env.ts';
 import { evalIrExpr } from '../eval/ir-exec.ts';
 import { evalIrQuery } from '../eval/ir-query.ts';
 import {
+  EvalAbortError,
   formatCanonValue,
   isExternalCallAbort,
   isUnresolvedHoleAbort,
@@ -110,8 +111,30 @@ function collectIrEffects(
         }
         break;
       }
+      case 'for_each_in': {
+        const iterVal = evalIrExpr(eff.iter, effectEnv, irArea, area, program, undefined, 0, hooks);
+        if (iterVal.kind !== 'list' && iterVal.kind !== 'set') {
+          return { ok: false, code: 'eval_error', message: `for each ... in expects List or Set, got ${iterVal.kind}.` };
+        }
+        for (const el of iterVal.elements) {
+          const loopEnv = new Map(effectEnv);
+          loopEnv.set(eff.item, el);
+          const sub = collectIrEffects(eff.effects, loopEnv, irArea, area, program, hooks, stateWrites, entityWrites, destroys);
+          if (!sub.ok) return sub;
+        }
+        break;
+      }
+      case 'ghost_block': {
+        const sub = collectIrEffects(eff.effects, effectEnv, irArea, area, program, hooks, stateWrites, entityWrites, destroys);
+        if (!sub.ok) return sub;
+        break;
+      }
       case 'hole':
         throw new UnresolvedHoleError(eff.question);
+      default: {
+        const _exhaustive: never = eff;
+        void _exhaustive;
+      }
     }
   }
   return { ok: true };
@@ -178,7 +201,17 @@ export function runRuntimeAction(
     const tentativeCreates: TentativeInstance[] = [];
     const tentativeByKind = new Map<string, Map<number, Map<string, CanonValue>>>();
     const nextIdOffset = new Map<string, number>();
-    const hooksWithTentative = makeStateReaderHooks(preState, area, tentativeByKind, callExternalFn);
+    const seqAllocations = new Map<string, number>();
+    const nextSeq = (fieldName: string): CanonValue => {
+      const baseVal = preState.state.get(fieldName);
+      if (baseVal === undefined || baseVal.kind !== 'int') {
+        throw new EvalAbortError(`next_seq target "state.${fieldName}" must be an Int state field.`);
+      }
+      const count = seqAllocations.get(fieldName) ?? 0;
+      seqAllocations.set(fieldName, count + 1);
+      return { kind: 'int', value: baseVal.value + BigInt(count) };
+    };
+    const hooksWithTentative = makeStateReaderHooks(preState, area, tentativeByKind, callExternalFn, nextSeq);
 
     const peOutcome = runRuntimePreEffects(
       irAction.preEffects,
@@ -228,6 +261,20 @@ export function runRuntimeAction(
       destroys,
     );
     if (!effectRes.ok) return { status: 'error', code: effectRes.code, message: effectRes.message };
+
+    for (const [fieldName, count] of seqAllocations) {
+      if (stateWrites.has(fieldName)) {
+        return {
+          status: 'error',
+          code: 'duplicate_write',
+          message: `Duplicate write to state.${fieldName} (combined explicit assignment and next_seq).`,
+        };
+      }
+      const baseVal = preState.state.get(fieldName);
+      if (baseVal !== undefined && baseVal.kind === 'int') {
+        stateWrites.set(fieldName, { kind: 'int', value: baseVal.value + BigInt(count) });
+      }
+    }
 
     const nextState = cloneRuntimeState(preState);
     for (const [k, v] of stateWrites) nextState.state.set(k, v);

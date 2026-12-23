@@ -4,15 +4,60 @@
  * Pure module (zero `node:` / `bun:` imports).
  */
 
+import {
+  DEFAULT_PY_PYDANTIC_FILE_SUFFIX,
+  DEFAULT_PY_PYDANTIC_PUB_ONLY,
+  DEFAULT_PY_STORE_FILE_SUFFIX,
+  DEFAULT_PY_STORE_PUB_ONLY,
+  DEFAULT_TS_STORE_DECIMAL_RUNTIME,
+  DEFAULT_TS_STORE_FILE_SUFFIX,
+  DEFAULT_TS_STORE_PUB_ONLY,
+  DEFAULT_TS_ZOD_FILE_SUFFIX,
+  DEFAULT_TS_ZOD_PUB_ONLY,
+  dedupeTrimmedStrings,
+  parseAreasTable,
+  parseEnumPrefixesTable,
+  parseImportsTable,
+  parsePyPydanticCodegenConfig,
+  parsePyStoreCodegenConfig,
+  parseTsStoreCodegenConfig,
+  parseTsZodCodegenConfig,
+  validateSafeRelDir,
+  type PyPydanticCodegenConfig,
+  type PyStoreCodegenConfig,
+  type TsStoreCodegenConfig,
+  type TsZodCodegenConfig,
+} from './config-codegen-schemas.ts';
 import { asStringArray, asTable, assertKnownKeys, readTomlScalar } from './config-sections.ts';
 import { toPosixPath } from './paths.ts';
 import { CanonConfigError, type TomlValue } from './toml.ts';
+
+export {
+  DEFAULT_PY_PYDANTIC_FILE_SUFFIX,
+  DEFAULT_PY_PYDANTIC_PUB_ONLY,
+  DEFAULT_PY_STORE_FILE_SUFFIX,
+  DEFAULT_PY_STORE_PUB_ONLY,
+  DEFAULT_TS_STORE_DECIMAL_RUNTIME,
+  DEFAULT_TS_STORE_FILE_SUFFIX,
+  DEFAULT_TS_STORE_PUB_ONLY,
+  DEFAULT_TS_ZOD_FILE_SUFFIX,
+  DEFAULT_TS_ZOD_PUB_ONLY,
+  parsePyPydanticCodegenConfig,
+  parsePyStoreCodegenConfig,
+  parseTsStoreCodegenConfig,
+  parseTsZodCodegenConfig,
+  type PyPydanticCodegenConfig,
+  type PyStoreCodegenConfig,
+  type TsStoreCodegenConfig,
+  type TsZodCodegenConfig,
+};
 
 export type TsAppSplitKind = 'types' | 'rules' | 'transitions' | 'machine';
 export type TsAppRuntimeMode = 'shared' | 'inline';
 export type TsAppFunctionCase = 'snake' | 'camel';
 export type TsAppExportMode = 'auto' | 'pub_only';
 export type TsAppUnusedPubMode = 'off' | 'warn' | 'error';
+export type TsDecimalRuntime = 'builtin' | 'metior';
 
 export interface TsAppCodegenConfig {
   readonly out_dir?: string;
@@ -32,17 +77,22 @@ export interface TsAppCodegenConfig {
   readonly bigint_areas?: readonly string[];
   readonly enum_strip_prefix?: boolean;
   readonly enum_prefixes?: Readonly<Record<string, string>>;
+  readonly decimal_runtime?: TsDecimalRuntime;
 }
 
 export interface CodegenConfig {
   readonly ts_app?: TsAppCodegenConfig;
+  readonly ts_zod?: TsZodCodegenConfig;
+  readonly py_pydantic?: PyPydanticCodegenConfig;
+  readonly ts_store?: TsStoreCodegenConfig;
+  readonly py_store?: PyStoreCodegenConfig;
 }
 
 export const DEFAULT_CODEGEN_CONFIG: CodegenConfig = {};
 export const DEFAULT_TS_APP_SPLITS: readonly TsAppSplitKind[] = ['types', 'rules', 'transitions', 'machine'];
 export const DEFAULT_TS_APP_FILE_SUFFIX = '.gen.ts';
 
-const ALLOWED_CODEGEN_KEYS = new Set(['ts_app']);
+const ALLOWED_CODEGEN_KEYS = new Set(['ts_app', 'ts_zod', 'py_pydantic', 'ts_store', 'py_store']);
 const ALLOWED_TS_APP_KEYS = new Set([
   'out_dir',
   'runtime',
@@ -61,32 +111,29 @@ const ALLOWED_TS_APP_KEYS = new Set([
   'bigint_areas',
   'enum_strip_prefix',
   'enum_prefixes',
+  'decimal_runtime',
 ]);
 const VALID_SPLIT_KINDS = new Set<TsAppSplitKind>(DEFAULT_TS_APP_SPLITS);
 const FILE_SUFFIX_RE = /^\.[A-Za-z0-9_-][A-Za-z0-9._-]*\.(ts|mts|cts|tsx)$/;
-
-function validateSafeRelDir(raw: string, keyPath: string): string {
-  const trimmed = raw.trim();
-  const clean = toPosixPath(trimmed).replace(/\/+$/, '');
-  if (trimmed.length === 0 || raw.includes('\0') || clean.startsWith('/') || /^[A-Za-z]:/.test(clean)) {
-    throw new CanonConfigError(`Invalid "${keyPath}": expected a non-empty relative path.`);
-  }
-  const segs = clean.split('/').filter(s => s.length > 0 && s !== '.');
-  if (segs.length === 0) {
-    throw new CanonConfigError(`Invalid "${keyPath}": expected a non-empty subdirectory path.`);
-  }
-  if (segs.includes('..')) {
-    throw new CanonConfigError(`Invalid "${keyPath}": relative path cannot contain "..".`);
-  }
-  return segs.join('/');
-}
 
 /** Parses and validates the `[codegen]` table in `canon.toml`. */
 export function parseManifestCodegenConfig(raw: TomlValue | undefined): CodegenConfig {
   if (raw === undefined) return DEFAULT_CODEGEN_CONFIG;
   const codegenT = asTable(raw, 'codegen');
   assertKnownKeys(codegenT, ALLOWED_CODEGEN_KEYS, 'codegen');
-  if (codegenT.ts_app === undefined) return DEFAULT_CODEGEN_CONFIG;
+  const tsZod = codegenT.ts_zod !== undefined ? parseTsZodCodegenConfig(codegenT.ts_zod) : undefined;
+  const pyPydantic = codegenT.py_pydantic !== undefined ? parsePyPydanticCodegenConfig(codegenT.py_pydantic) : undefined;
+  const tsStore = codegenT.ts_store !== undefined ? parseTsStoreCodegenConfig(codegenT.ts_store) : undefined;
+  const pyStore = codegenT.py_store !== undefined ? parsePyStoreCodegenConfig(codegenT.py_store) : undefined;
+  const companionConfigs: Omit<CodegenConfig, 'ts_app'> = {
+    ...(tsZod !== undefined ? { ts_zod: tsZod } : {}),
+    ...(pyPydantic !== undefined ? { py_pydantic: pyPydantic } : {}),
+    ...(tsStore !== undefined ? { ts_store: tsStore } : {}),
+    ...(pyStore !== undefined ? { py_store: pyStore } : {}),
+  };
+  if (codegenT.ts_app === undefined) {
+    return companionConfigs;
+  }
 
   const tsT = asTable(codegenT.ts_app, 'codegen.ts_app');
   assertKnownKeys(tsT, ALLOWED_TS_APP_KEYS, 'codegen.ts_app');
@@ -140,23 +187,8 @@ export function parseManifestCodegenConfig(raw: TomlValue | undefined): CodegenC
     split = deduped;
   }
 
-  const areasRaw = asTable(tsT.areas, 'codegen.ts_app.areas');
-  const areas: Record<string, string> = Object.create(null) as Record<string, string>;
-  for (const [areaName, dirVal] of Object.entries(areasRaw)) {
-    if (typeof dirVal !== 'string') {
-      throw new CanonConfigError(`Expected "codegen.ts_app.areas.${areaName}" to be a string.`);
-    }
-    areas[areaName] = validateSafeRelDir(dirVal, `codegen.ts_app.areas.${areaName}`);
-  }
-
-  const importsRaw = asTable(tsT.imports, 'codegen.ts_app.imports');
-  const imports: Record<string, string> = Object.create(null) as Record<string, string>;
-  for (const [areaName, specVal] of Object.entries(importsRaw)) {
-    if (typeof specVal !== 'string' || specVal.trim().length === 0) {
-      throw new CanonConfigError(`Expected "codegen.ts_app.imports.${areaName}" to be a non-empty string.`);
-    }
-    imports[areaName] = specVal.trim().replace(/\/+$/, '');
-  }
+  const areas = parseAreasTable(tsT.areas, 'codegen.ts_app.areas');
+  const imports = parseImportsTable(tsT.imports, 'codegen.ts_app.imports');
 
   const rawIntMode = readTomlScalar(tsT.int, 'codegen.ts_app.int', 'opt_string');
   if (rawIntMode !== undefined && rawIntMode !== 'bigint' && rawIntMode !== 'number') {
@@ -187,42 +219,33 @@ export function parseManifestCodegenConfig(raw: TomlValue | undefined): CodegenC
         })()
       : undefined;
 
-  const dedupeTrimmed = (vals: readonly string[], keyPath: string): string[] => {
-    const out: string[] = [];
-    for (const v of vals) {
-      const t = v.trim();
-      if (t.length === 0) throw new CanonConfigError(`Expected non-empty entry in "${keyPath}".`);
-      if (!out.includes(t)) out.push(t);
-    }
-    return out;
-  };
   const unusedPubIgnoreAreas =
     tsT.unused_pub_ignore_areas !== undefined
-      ? dedupeTrimmed(
+      ? dedupeTrimmedStrings(
           asStringArray(tsT.unused_pub_ignore_areas, 'codegen.ts_app.unused_pub_ignore_areas', []),
           'codegen.ts_app.unused_pub_ignore_areas',
         )
       : undefined;
   const bigintTypes =
     tsT.bigint_types !== undefined
-      ? dedupeTrimmed(asStringArray(tsT.bigint_types, 'codegen.ts_app.bigint_types', []), 'codegen.ts_app.bigint_types')
+      ? dedupeTrimmedStrings(asStringArray(tsT.bigint_types, 'codegen.ts_app.bigint_types', []), 'codegen.ts_app.bigint_types')
       : [];
   const bigintAreas =
     tsT.bigint_areas !== undefined
-      ? dedupeTrimmed(asStringArray(tsT.bigint_areas, 'codegen.ts_app.bigint_areas', []), 'codegen.ts_app.bigint_areas')
+      ? dedupeTrimmedStrings(asStringArray(tsT.bigint_areas, 'codegen.ts_app.bigint_areas', []), 'codegen.ts_app.bigint_areas')
       : [];
   const enumStripPrefix =
     tsT.enum_strip_prefix !== undefined
       ? readTomlScalar(tsT.enum_strip_prefix, 'codegen.ts_app.enum_strip_prefix', 'boolean', false)
       : undefined;
 
-  const prefixesRaw = asTable(tsT.enum_prefixes, 'codegen.ts_app.enum_prefixes');
-  const enumPrefixes: Record<string, string> = Object.create(null) as Record<string, string>;
-  for (const [enumName, prefVal] of Object.entries(prefixesRaw)) {
-    if (typeof prefVal !== 'string') {
-      throw new CanonConfigError(`Expected "codegen.ts_app.enum_prefixes.${enumName}" to be a string.`);
-    }
-    enumPrefixes[enumName] = prefVal;
+  const enumPrefixes = parseEnumPrefixesTable(tsT.enum_prefixes, 'codegen.ts_app.enum_prefixes');
+
+  const rawDecimalRuntime = readTomlScalar(tsT.decimal_runtime, 'codegen.ts_app.decimal_runtime', 'opt_string');
+  if (rawDecimalRuntime !== undefined && rawDecimalRuntime !== 'builtin' && rawDecimalRuntime !== 'metior') {
+    throw new CanonConfigError(
+      `Invalid "codegen.ts_app.decimal_runtime = ${JSON.stringify(rawDecimalRuntime)}": expected "builtin" or "metior".`,
+    );
   }
 
   return {
@@ -244,7 +267,9 @@ export function parseManifestCodegenConfig(raw: TomlValue | undefined): CodegenC
       bigint_areas: bigintAreas,
       ...(enumStripPrefix !== undefined ? { enum_strip_prefix: enumStripPrefix } : {}),
       enum_prefixes: enumPrefixes,
+      ...(rawDecimalRuntime !== undefined ? { decimal_runtime: rawDecimalRuntime } : {}),
     },
+    ...companionConfigs,
   };
 }
 
@@ -309,11 +334,16 @@ export function collectCodegenOutputDirs(config: {
     if (norm.length > 0 && norm !== '.') dirs.add(norm);
   };
   addDir(config.project.gen_dir);
-  const tsApp = config.codegen.ts_app;
-  if (tsApp !== undefined) {
-    addDir(tsApp.out_dir);
-    for (const dir of Object.values(tsApp.areas)) addDir(dir);
-  }
+  const addCodegenCfg = (cfg: { readonly out_dir?: string; readonly areas: Readonly<Record<string, string>> } | undefined): void => {
+    if (cfg === undefined) return;
+    addDir(cfg.out_dir);
+    for (const dir of Object.values(cfg.areas)) addDir(dir);
+  };
+  addCodegenCfg(config.codegen.ts_app);
+  addCodegenCfg(config.codegen.ts_zod);
+  addCodegenCfg(config.codegen.py_pydantic);
+  addCodegenCfg(config.codegen.ts_store);
+  addCodegenCfg(config.codegen.py_store);
   return [...dirs].sort();
 }
 

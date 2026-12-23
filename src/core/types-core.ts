@@ -4,7 +4,26 @@ export type { StringFormat };
 
 export type StringAlphabet = 'ascii_printable' | 'utf8' | 'digits' | 'hex';
 
-export type SemEntityField = { readonly mutability: 'static' | 'var'; readonly type: SemType; readonly defaultValue?: Expr };
+export type SemEntityField = {
+  readonly isGhost?: boolean;
+  readonly isKey?: boolean;
+  readonly mutability: 'static' | 'var';
+  readonly type: SemType;
+  readonly defaultValue?: Expr;
+};
+
+export type EntityIndexInfo = {
+  readonly kind: 'index' | 'unique';
+  readonly name: string;
+  readonly fields: readonly string[];
+};
+
+export type EntityAcyclicInfo = {
+  readonly field: string;
+  readonly maxHops: number;
+};
+
+export type NamedVariantField = { readonly name: string; readonly type: SemType; readonly defaultValue?: Expr };
 
 export type LatticeSemType = Extract<SemType, { kind: 'lattice' }>;
 
@@ -14,6 +33,7 @@ export type SemType =
   | { readonly kind: 'unit' }
   | { readonly kind: 'bool' }
   | { readonly kind: 'int' }
+  | { readonly kind: 'decimal'; readonly precision: number; readonly scale: number }
   | { readonly kind: 'timestamp' }
   | { readonly kind: 'duration' }
   | { readonly kind: 'string' }
@@ -63,6 +83,7 @@ export type SemType =
       readonly typeArgs?: readonly SemType[];
       readonly isRec?: boolean;
       readonly maxDepth?: number;
+      readonly where?: Expr;
       readonly fields: ReadonlyMap<string, SemType>;
     }
   | {
@@ -75,14 +96,34 @@ export type SemType =
       readonly isRec?: boolean;
       readonly maxDepth?: number;
       readonly variants: ReadonlyMap<string, readonly SemType[]>;
+      readonly namedVariants?: ReadonlyMap<string, readonly NamedVariantField[]>;
     }
   | { readonly kind: 'atom'; readonly area: string; readonly name: string; readonly fields: ReadonlyMap<string, SemType> }
-  | { readonly kind: 'entity'; readonly area: string; readonly name: string; readonly fields: ReadonlyMap<string, SemEntityField> }
+  | {
+      readonly kind: 'entity';
+      readonly area: string;
+      readonly name: string;
+      readonly fields: ReadonlyMap<string, SemEntityField>;
+      readonly keyField?: string;
+      readonly indexes?: readonly EntityIndexInfo[];
+      readonly acyclics?: readonly EntityAcyclicInfo[];
+    }
   | { readonly kind: 'option'; readonly elem: SemType }
   | { readonly kind: 'result'; readonly ok: SemType; readonly err: SemType }
   | { readonly kind: 'set'; readonly elem: SemType }
   | { readonly kind: 'list'; readonly elem: SemType; readonly lenBounds?: { readonly min: number; readonly max: number } }
+  | { readonly kind: 'interval'; readonly elem: SemType }
   | { readonly kind: 'map'; readonly key: SemType; readonly value: SemType };
+
+export const ROUNDING_MODE_MEMBERS = ['half_even', 'half_up', 'half_down', 'floor', 'ceil', 'trunc'] as const;
+export type RoundingModeName = (typeof ROUNDING_MODE_MEMBERS)[number];
+
+export const ROUNDING_MODE_TYPE: SemType = {
+  kind: 'enum',
+  area: '__builtin',
+  name: 'RoundingMode',
+  members: ROUNDING_MODE_MEMBERS,
+};
 
 export const GRID_MAX_CARDINALITY = 16_384;
 export const GRID_SET_ELEM_MAX_CARDINALITY = 12;
@@ -91,6 +132,9 @@ export const BUILTIN_TYPE_NAMES: ReadonlySet<string> = new Set([
   'Unit',
   'Bool',
   'Int',
+  'Decimal',
+  'RoundingMode',
+  'Interval',
   'Timestamp',
   'Duration',
   'String',
@@ -125,6 +169,36 @@ export const BUILTIN_FUNCTION_NAMES: ReadonlySet<string> = new Set([
   'subset_of',
   'to_set',
   'to_list',
+  'list_map',
+  'list_filter',
+  'list_flat_map',
+  'list_fold',
+  'list_any',
+  'list_all',
+  'list_count',
+  'list_find',
+  'list_partition',
+  'list_dedup_by',
+  'list_group_by',
+  'list_take',
+  'list_sort_by',
+  'list_min_by',
+  'list_max_by',
+  'asc',
+  'desc',
+  'div_decimal',
+  'round_decimal',
+  'fit_decimal',
+  'decimal_from_int',
+  'abs_decimal',
+  'interval_of',
+  'interval_is_empty',
+  'interval_overlaps',
+  'interval_contains_elem',
+  'interval_contains',
+  'interval_adjacent',
+  'interval_intersect',
+  'interval_span',
   'sum',
   'len',
   'first',
@@ -196,6 +270,8 @@ export function formatSemType(t: SemType): string {
       return 'Bool';
     case 'int':
       return 'Int';
+    case 'decimal':
+      return `Decimal(${t.precision}, ${t.scale})`;
     case 'timestamp':
       return 'Timestamp';
     case 'duration':
@@ -243,6 +319,8 @@ export function formatSemType(t: SemType): string {
       return t.lenBounds !== undefined
         ? `List<${formatSemType(t.elem)}>(len: ${t.lenBounds.min}..${t.lenBounds.max})`
         : `List<${formatSemType(t.elem)}>`;
+    case 'interval':
+      return `Interval<${formatSemType(t.elem)}>`;
     case 'map':
       return `Map<${formatSemType(t.key)}, ${formatSemType(t.value)}>`;
   }
@@ -265,6 +343,10 @@ export function typeEquals(a: SemType, b: SemType): boolean {
       return true;
     case 'type_param':
       return a.name === (b as typeof a).name;
+    case 'decimal': {
+      const other = b as typeof a;
+      return a.precision === other.precision && a.scale === other.scale;
+    }
     case 'tuple': {
       const other = b as typeof a;
       return a.elems.length === other.elems.length && a.elems.every((el, i) => typeEquals(el, other.elems[i]!));
@@ -319,6 +401,8 @@ export function typeEquals(a: SemType, b: SemType): boolean {
       return typeEquals(a.ok, other.ok) && typeEquals(a.err, other.err);
     }
     case 'set':
+      return typeEquals(a.elem, (b as typeof a).elem);
+    case 'interval':
       return typeEquals(a.elem, (b as typeof a).elem);
     case 'list': {
       const other = b as typeof a;

@@ -10,6 +10,7 @@ export function visitIrExpr(expr: IrExpr, visit: (node: IrExpr) => boolean | voi
     case 'unit':
     case 'bool':
     case 'int':
+    case 'decimal':
     case 'string':
     case 'none':
     case 'local':
@@ -102,6 +103,15 @@ export function visitIrExpr(expr: IrExpr, visit: (node: IrExpr) => boolean | voi
     case 'call':
       for (const arg of expr.args) visitIrExpr(arg, visit);
       return;
+    case 'combinator':
+      visitIrExpr(expr.list, visit);
+      if (expr.init !== undefined) visitIrExpr(expr.init, visit);
+      if (expr.sortKeys !== undefined) {
+        for (const sk of expr.sortKeys) visitIrExpr(sk.expr, visit);
+      } else {
+        visitIrExpr(expr.body, visit);
+      }
+      return;
     default: {
       const _exhaustive: never = expr;
       void _exhaustive;
@@ -149,6 +159,13 @@ export function visitIrEffect(effect: IrEffect, visit: (node: IrExpr) => boolean
       return;
     case 'for_each':
       if (effect.where !== undefined) visitIrExpr(effect.where, visit);
+      for (const stmt of effect.effects) visitIrEffect(stmt, visit);
+      return;
+    case 'for_each_in':
+      visitIrExpr(effect.iter, visit);
+      for (const stmt of effect.effects) visitIrEffect(stmt, visit);
+      return;
+    case 'ghost_block':
       for (const stmt of effect.effects) visitIrEffect(stmt, visit);
       return;
     default: {

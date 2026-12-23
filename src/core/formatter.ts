@@ -26,7 +26,7 @@ function formatDeclBody(decl: Decl, cc: CommentCursor): string {
     case 'RecordDecl':
       return formatRecordDecl(decl, cc);
     case 'TypeDecl':
-      return formatTypeDecl(decl);
+      return formatTypeDecl(decl, cc);
     case 'AtomDecl':
       return formatAtomDecl(decl, cc);
     case 'EntityDecl':

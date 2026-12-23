@@ -93,6 +93,7 @@ export function populateAreaSkeletons(area: AreaEnv, diags: Diagnostic[]): void 
           semType,
           span: decl.name.span,
           decl,
+          ...(decl.codecOpts !== undefined ? { codecOpts: decl.codecOpts } : {}),
           ...(typeParams !== undefined ? { typeParams } : {}),
           ...(decl.isRec ? { isRec: true } : {}),
           ...(maxDepth !== undefined ? { maxDepth } : {}),
@@ -127,6 +128,7 @@ export function populateAreaSkeletons(area: AreaEnv, diags: Diagnostic[]): void 
         const maxDepth = decl.maxDepth?.value;
         if (decl.def.kind === 'union') {
           const variants = new Map<string, readonly SemType[]>();
+          const namedVariants = new Map<string, readonly import('../types.ts').NamedVariantField[]>();
           const semType: SemType = {
             kind: 'union',
             area: area.areaName,
@@ -134,6 +136,7 @@ export function populateAreaSkeletons(area: AreaEnv, diags: Diagnostic[]): void 
             ...(decl.isRec ? { isRec: true } : {}),
             ...(maxDepth !== undefined ? { maxDepth } : {}),
             variants,
+            namedVariants,
           };
           addType(decl.name.name, {
             area: area.areaName,
@@ -141,6 +144,7 @@ export function populateAreaSkeletons(area: AreaEnv, diags: Diagnostic[]): void 
             semType,
             span: decl.name.span,
             decl,
+            ...(decl.codecOpts !== undefined ? { codecOpts: decl.codecOpts } : {}),
             ...(typeParams !== undefined ? { typeParams } : {}),
             ...(decl.isRec ? { isRec: true } : {}),
             ...(maxDepth !== undefined ? { maxDepth } : {}),
@@ -174,6 +178,7 @@ export function populateAreaSkeletons(area: AreaEnv, diags: Diagnostic[]): void 
             semType: { kind: 'error' },
             span: decl.name.span,
             decl,
+            ...(decl.codecOpts !== undefined ? { codecOpts: decl.codecOpts } : {}),
             isAlias: true,
             ...(typeParams !== undefined ? { typeParams } : {}),
             ...(decl.isRec ? { isRec: true } : {}),
@@ -190,6 +195,7 @@ export function populateAreaSkeletons(area: AreaEnv, diags: Diagnostic[]): void 
           kind: 'rule',
           area: area.areaName,
           name: decl.name.name,
+          ...(decl.isGhost ? { isGhost: true } : {}),
           ...(typeParams !== undefined ? { typeParams } : {}),
           params: [],
           returnType: { kind: 'error' },

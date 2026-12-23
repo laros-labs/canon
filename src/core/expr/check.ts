@@ -2,6 +2,7 @@ import type { Expr } from '../ast.ts';
 import { extractConstInt, resolveConstructor } from '../env.ts';
 import { matchesStringFormat } from '../string-formats.ts';
 import { formatSemType, isSubtype, unwrapType, type SemType } from '../types.ts';
+import { decimalLiteralFitsTarget } from '../checker/decimal-check.ts';
 import { synthNullaryCtorRef } from './calls.ts';
 import { bindLocal, cloneContext, diag, recordLabel, type CheckContext, type SynthOps } from './context.ts';
 import { checkLetBinding, checkMatchExpr } from './forms.ts';
@@ -55,12 +56,53 @@ export function checkExprImpl(expr: Expr, expected: SemType, ctx: CheckContext, 
       recordLabel(expr.label, ctx);
       return checkExprImpl(expr.expr, expected, ctx, ops);
 
-    case 'unary':
+    case 'decimal': {
+      if (effExpected.kind === 'decimal') {
+        if (!decimalLiteralFitsTarget(expr.unscaled, expr.scale, effExpected.precision, effExpected.scale)) {
+          diag(
+            ctx,
+            'E205',
+            expr.span,
+            `Decimal literal "${expr.raw}" does not fit in ${formatSemType(effExpected)}.`,
+          );
+          return { kind: 'error' };
+        }
+        return expected;
+      }
+      break;
+    }
+
+    case 'lambda':
+      diag(ctx, 'E322', expr.span, 'Lambdas "fn(...) => ..." are only allowed in lambda argument slots of built-in list_* combinators.');
+      return { kind: 'error' };
+
+    case 'unary': {
+      if (expr.op === '-' && effExpected.kind === 'decimal') {
+        let inner = expr.operand;
+        while (inner.kind === 'paren') inner = inner.inner;
+        if (inner.kind === 'decimal') {
+          if (!decimalLiteralFitsTarget(inner.unscaled, inner.scale, effExpected.precision, effExpected.scale)) {
+            diag(ctx, 'E205', expr.span, `Decimal literal "-${inner.raw}" does not fit in ${formatSemType(effExpected)}.`);
+            return { kind: 'error' };
+          }
+          return expected;
+        }
+      }
+      if (extractConstInt(expr) === null) break;
+      if (expected.kind === 'refined_alias') {
+        const inferred = ops.synthExpr(expr, ctx);
+        if (inferred.kind !== 'error' && isSubtype(inferred, effExpected)) {
+          return expected;
+        }
+        diag(ctx, 'E205', expr.span, `Expected ${formatSemType(expected)}, got ${formatSemType(inferred)}.`);
+        return { kind: 'error' };
+      }
+      break;
+    }
     case 'int':
     case 'string':
     case 'bool':
     case 'unit': {
-      if (expr.kind === 'unary' && extractConstInt(expr) === null) break;
       if (expected.kind === 'refined_alias') {
         const inferred = ops.synthExpr(expr, ctx);
         if (inferred.kind !== 'error' && isSubtype(inferred, effExpected)) {

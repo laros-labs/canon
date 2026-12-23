@@ -1,6 +1,7 @@
 import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
 import { getOrLowerArea } from '../../../core/ir/lower.ts';
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
+import { formatDecimal } from '../../../core/eval/decimal.ts';
 import { canonValueEquals, type CanonValue } from '../../../core/eval/values.ts';
 import { createRuntimeInitialState } from '../../../core/runtime/state.ts';
 import { verifyExamples } from '../../../core/runtime/examples.ts';
@@ -24,6 +25,16 @@ function compileCanonValueLiteral(val: CanonValue, semType: SemType, depCtx: Com
     case 'timestamp':
     case 'duration':
       return `${val.ticks}n`;
+    case 'decimal':
+      return depCtx.decimalRuntime === 'metior'
+        ? `parseCanonDecimalLiteral(${JSON.stringify(formatDecimal(val))})`
+        : `makeCanonDecimal(${val.mantissa}n, ${val.scale})`;
+    case 'interval': {
+      if (t.kind !== 'interval') return null;
+      const s = compileCanonValueLiteral(val.start, t.elem, depCtx);
+      const e = compileCanonValueLiteral(val.end, t.elem, depCtx);
+      return s !== null && e !== null ? `{ start: ${s}, end: ${e} }` : null;
+    }
     case 'string':
       return JSON.stringify(val.value);
     case 'enum':

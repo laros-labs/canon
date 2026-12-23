@@ -3,8 +3,8 @@ import { KEYWORD_LIST, KEYWORDS, compareCodePoints, lex } from '../src/core/inde
 
 describe('tokens and keywords', () => {
   it('has exactly 114 sorted unique hard-reserved keywords with canon instead of spec', () => {
-    expect(KEYWORD_LIST.length).toBe(114);
-    expect(KEYWORDS.size).toBe(114);
+    expect(KEYWORD_LIST.length).toBe(115);
+    expect(KEYWORDS.size).toBe(115);
     const sorted = [...KEYWORD_LIST].sort(compareCodePoints);
     expect([...KEYWORD_LIST]).toEqual(sorted);
     expect(KEYWORDS.has('canon')).toBe(true);

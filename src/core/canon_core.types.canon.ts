@@ -35,6 +35,16 @@ export const STEP_CHECK_VERDICT_MEMBERS: readonly ["step_ok", "step_err_e506", "
 export function decodeStepCheckVerdict(raw: unknown): DecodeResult<StepCheckVerdict> { return _runDecoder(_dec_StepCheckVerdict, raw); }
 export function assertStepCheckVerdict(raw: unknown): StepCheckVerdict { return _runAsserter("StepCheckVerdict", decodeStepCheckVerdict, raw); }
 
+export type WireOptionMode = "opt_null" | "opt_omit" | "opt_undefined" | "opt_nullish";
+export const WIRE_OPTION_MODE_MEMBERS: readonly ["opt_null", "opt_omit", "opt_undefined", "opt_nullish"] = /* @__PURE__ */ Object.freeze(["opt_null", "opt_omit", "opt_undefined", "opt_nullish"] as const);
+export function decodeWireOptionMode(raw: unknown): DecodeResult<WireOptionMode> { return _runDecoder(_dec_WireOptionMode, raw); }
+export function assertWireOptionMode(raw: unknown): WireOptionMode { return _runAsserter("WireOptionMode", decodeWireOptionMode, raw); }
+
+export type UntaggedDisjointVerdict = "disjoint_ok" | "overlap_e312" | "non_strict_e313";
+export const UNTAGGED_DISJOINT_VERDICT_MEMBERS: readonly ["disjoint_ok", "overlap_e312", "non_strict_e313"] = /* @__PURE__ */ Object.freeze(["disjoint_ok", "overlap_e312", "non_strict_e313"] as const);
+export function decodeUntaggedDisjointVerdict(raw: unknown): DecodeResult<UntaggedDisjointVerdict> { return _runDecoder(_dec_UntaggedDisjointVerdict, raw); }
+export function assertUntaggedDisjointVerdict(raw: unknown): UntaggedDisjointVerdict { return _runAsserter("UntaggedDisjointVerdict", decodeUntaggedDisjointVerdict, raw); }
+
 
 
 type _O_CheckOutcome = "clean" | "warnings_only" | "errors_present";
@@ -43,6 +53,8 @@ export type _O_OwnsPatternKind = "dir_prefix_pat" | "glob_pat" | "exact_file_pat
 type _O_ClauseTargetQualifier = "unqualified" | "for_typescript" | "for_python";
 type _O_ActiveTarget = "typescript" | "python";
 type _O_StepCheckVerdict = "step_ok" | "step_err_e506" | "step_err_e509";
+type _O_WireOptionMode = "opt_null" | "opt_omit" | "opt_undefined" | "opt_nullish";
+type _O_UntaggedDisjointVerdict = "disjoint_ok" | "overlap_e312" | "non_strict_e313";
 const _mapTo_CheckOutcome: Readonly<Record<string, _O_CheckOutcome>> = { clean: "clean", warnings_only: "warnings_only", errors_present: "errors_present" };
 function _dec_CheckOutcome(raw: unknown, path: string, errs: DecodeError[]): CheckOutcome { return _dEnum(raw, path, errs, _mapTo_CheckOutcome, CHECK_OUTCOME_MEMBERS, "CheckOutcome") as CheckOutcome; }
 const _mapTo_ActionLivenessVerdict: Readonly<Record<string, _O_ActionLivenessVerdict>> = { action_live: "action_live", dead_action_w412: "dead_action_w412" };
@@ -55,3 +67,7 @@ const _mapTo_ActiveTarget: Readonly<Record<string, _O_ActiveTarget>> = { typescr
 function _dec_ActiveTarget(raw: unknown, path: string, errs: DecodeError[]): ActiveTarget { return _dEnum(raw, path, errs, _mapTo_ActiveTarget, ACTIVE_TARGET_MEMBERS, "ActiveTarget") as ActiveTarget; }
 const _mapTo_StepCheckVerdict: Readonly<Record<string, _O_StepCheckVerdict>> = { step_ok: "step_ok", step_err_e506: "step_err_e506", step_err_e509: "step_err_e509" };
 function _dec_StepCheckVerdict(raw: unknown, path: string, errs: DecodeError[]): StepCheckVerdict { return _dEnum(raw, path, errs, _mapTo_StepCheckVerdict, STEP_CHECK_VERDICT_MEMBERS, "StepCheckVerdict") as StepCheckVerdict; }
+const _mapTo_WireOptionMode: Readonly<Record<string, _O_WireOptionMode>> = { opt_null: "opt_null", opt_omit: "opt_omit", opt_undefined: "opt_undefined", opt_nullish: "opt_nullish" };
+function _dec_WireOptionMode(raw: unknown, path: string, errs: DecodeError[]): WireOptionMode { return _dEnum(raw, path, errs, _mapTo_WireOptionMode, WIRE_OPTION_MODE_MEMBERS, "WireOptionMode") as WireOptionMode; }
+const _mapTo_UntaggedDisjointVerdict: Readonly<Record<string, _O_UntaggedDisjointVerdict>> = { disjoint_ok: "disjoint_ok", overlap_e312: "overlap_e312", non_strict_e313: "non_strict_e313" };
+function _dec_UntaggedDisjointVerdict(raw: unknown, path: string, errs: DecodeError[]): UntaggedDisjointVerdict { return _dEnum(raw, path, errs, _mapTo_UntaggedDisjointVerdict, UNTAGGED_DISJOINT_VERDICT_MEMBERS, "UntaggedDisjointVerdict") as UntaggedDisjointVerdict; }

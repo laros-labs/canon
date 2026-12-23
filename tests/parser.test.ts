@@ -293,17 +293,9 @@ describe('parser error codes and infinite-loop resistance', () => {
     expect(parse(src, 'sample.canon').diagnostics.some(d => d.code === 'E107')).toBe(true);
   });
 
-  it('emits E108 on invalid PascalCase / snake_case names including lowercase record literals and patterns', () => {
+  it('emits E108 on invalid PascalCase / snake_case names (while allowing 0.9 lowercase named variants)', () => {
     expect(parse(wrapArea('enum lower_case = a | b'), 'sample.canon').diagnostics.some(d => d.code === 'E108')).toBe(true);
     expect(parse('canon 0.8\narea Payments\n', 'Payments.canon').diagnostics.some(d => d.code === 'E108')).toBe(true);
-    expect(parse(wrapArea('rule r() -> Int because "bad" = item { f: 1 }'), 'sample.canon').diagnostics.some(d => d.code === 'E108')).toBe(
-      true,
-    );
-    expect(
-      parse(wrapArea('rule r(x: Int) -> Int because "bad" = match x { | item { f: _ } => 1 }'), 'sample.canon').diagnostics.some(
-        d => d.code === 'E108',
-      ),
-    ).toBe(true);
     expect(
       parse(wrapArea('law check_case [any] because "bad" {\n for any S1: state:\n true\n}'), 'sample.canon').diagnostics.some(
         d => d.code === 'E108',
@@ -511,15 +503,15 @@ rule verify_list(xs: List<Int>) -> Bool because "Nested." = len(xs) >= 0
     expect(res.diagnostics).toHaveLength(0);
   });
 
-  it('accepts canon 0.5-0.8 headers while rejecting non-canonical and unsupported versions with E103', () => {
-    for (const ver of ['0.5', '0.6', '0.7', '0.8']) {
+  it('accepts canon 0.5-0.9 headers while rejecting non-canonical and unsupported versions with E103', () => {
+    for (const ver of ['0.5', '0.6', '0.7', '0.8', '0.9']) {
       const ok = parse(`canon ${ver}\narea sample\n`, 'sample.canon');
       expect(ok.diagnostics).toEqual([]);
       expect(ok.ast?.version.major).toBe(0);
       expect(ok.ast?.version.minor).toBe(Number(ver.slice(2)));
     }
 
-    for (const bad of ['0.08', '00.8', '0.4', '0.9', '1.0']) {
+    for (const bad of ['0.08', '00.8', '0.4', '0.10', '1.0']) {
       const res = parse(`canon ${bad}\narea sample\n`, 'sample.canon');
       expect(res.diagnostics.some(d => d.code === 'E103')).toBe(true);
     }

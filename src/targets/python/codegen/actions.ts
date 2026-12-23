@@ -320,6 +320,19 @@ function emitEffectsPy(lines: string[], effects: readonly IrEffect[], eCtx: PyCo
       lines.push(`${pad}for ${iv} in canon_sort(list(state.entities[${JSON.stringify(eff.entityName)}].keys()), compare_handles):`);
       if (eff.where !== undefined) lines.push(`${pad}    if not (${compilePyExpr(eff.where, loopCtx)}): continue`);
       emitEffectsPy(lines, eff.effects, loopCtx, `${pad}    `);
+    } else if (eff.kind === 'for_each_in') {
+      const iv = nextPyTmp(eCtx, `_${pyIdent(eff.item)}`);
+      const loopCtx = withBinding(eCtx, eff.item, iv, eff.itemType);
+      const iterCode = compilePyExpr(eff.iter, eCtx);
+      const iterU = unwrapType(eff.iter.type);
+      const iterExpr =
+        iterU.kind === 'set'
+          ? `canon_sort(list(${iterCode}), ${pyCompareFnExprForType(eff.itemType, eCtx)})`
+          : iterCode;
+      lines.push(`${pad}for ${iv} in ${iterExpr}:`);
+      emitEffectsPy(lines, eff.effects, loopCtx, `${pad}    `);
+    } else if (eff.kind === 'ghost_block') {
+      emitEffectsPy(lines, eff.effects, eCtx, pad);
     } else if (eff.kind === 'hole') {
       lines.push(
         `${pad}raise SpecExecutionAbortError(${JSON.stringify(eff.question !== undefined ? `Unresolved question hole ? (${eff.question})` : 'Unresolved question hole ?')})`,
@@ -337,7 +350,7 @@ function collectEffectSummary(effects: readonly IrEffect[]): { hasStateAssign: b
       if (eff.kind === 'assign_state') hasStateAssign = true;
       else if (eff.kind === 'assign_entity') updated = true;
       else if (eff.kind === 'destroy') destroyed.add(eff.entityName);
-      else if (eff.kind === 'block' || eff.kind === 'for_each') walk(eff.effects);
+      else if (eff.kind === 'block' || eff.kind === 'for_each' || eff.kind === 'for_each_in' || eff.kind === 'ghost_block') walk(eff.effects);
       else if (eff.kind === 'if') {
         walk(eff.thenEffects);
         if (eff.elseEffects !== undefined) walk(eff.elseEffects);

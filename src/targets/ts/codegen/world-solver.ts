@@ -148,6 +148,10 @@ function compileAtomFieldCandidates(
         .map(v => `${v}n`)
         .join(', ')}]`;
     }
+    case 'decimal':
+      return ctx.decimalRuntime === 'metior' ? `[decimalFromInt(0n, ${u.scale})]` : `[makeCanonDecimal(0n, ${u.scale})]`;
+    case 'interval':
+      return `[]`;
     case 'opaque': {
       const tsName = resolveTypeNameTS(u, ctx);
       return `[${JSON.stringify(`${u.name}#1`)} as ${tsName}, ${JSON.stringify(`${u.name}#2`)} as ${tsName}]`;

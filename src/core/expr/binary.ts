@@ -1,5 +1,6 @@
 import type { Expr } from '../ast.ts';
 import { containsNeverType, formatSemType, isSubtype, lub, unwrapType, type SemType } from '../types.ts';
+import { checkDecimalBinaryOp } from '../checker/decimal-check.ts';
 import { diag, type CheckContext, type SynthOps } from './context.ts';
 import { isEmptyOrAmbiguousExpr, shareParentEnum, tryResolveSubsetOrEnumRef } from './helpers.ts';
 import { narrowCondition } from './narrowing.ts';
@@ -43,7 +44,8 @@ export function synthBinaryExpr(expr: Extract<Expr, { kind: 'binary' }>, ctx: Ch
       const ult = unwrapType(lt);
       const urt = unwrapType(rt);
       const anyResultCompat = (ult.kind === 'any_result' && urt.kind === 'result') || (urt.kind === 'any_result' && ult.kind === 'result');
-      if (!anyResultCompat && lub(lt, rt) === null) {
+      const decimalCompat = ult.kind === 'decimal' && urt.kind === 'decimal';
+      if (!anyResultCompat && !decimalCompat && lub(lt, rt) === null) {
         diag(ctx, 'E205', expr.span, `Cannot compare incompatible types ${formatSemType(lt)} and ${formatSemType(rt)}.`);
       }
       return { kind: 'bool' };
@@ -61,6 +63,7 @@ export function synthBinaryExpr(expr: Extract<Expr, { kind: 'binary' }>, ctx: Ch
       const lIsInt = lt.kind === 'int' || (lt.kind === 'refined' && lt.base === 'int');
       const rIsInt = rt.kind === 'int' || (rt.kind === 'refined' && rt.base === 'int');
       if (lIsInt && rIsInt) return { kind: 'bool' };
+      if (lt.kind === 'decimal' && rt.kind === 'decimal') return { kind: 'bool' };
       if ((lt.kind === 'timestamp' && rt.kind === 'timestamp') || (lt.kind === 'duration' && rt.kind === 'duration')) {
         return { kind: 'bool' };
       }
@@ -96,6 +99,8 @@ export function synthBinaryExpr(expr: Extract<Expr, { kind: 'binary' }>, ctx: Ch
       const lIsInt = lt.kind === 'int' || (lt.kind === 'refined' && lt.base === 'int');
       const rIsInt = rt.kind === 'int' || (rt.kind === 'refined' && rt.base === 'int');
       if (lIsInt && rIsInt) return { kind: 'int' };
+      const decRes = checkDecimalBinaryOp(expr.op, lt, rt, expr.span, ctx);
+      if (decRes !== null) return decRes;
 
       if (expr.op === '+') {
         if ((lt.kind === 'timestamp' && rt.kind === 'duration') || (lt.kind === 'duration' && rt.kind === 'timestamp')) {

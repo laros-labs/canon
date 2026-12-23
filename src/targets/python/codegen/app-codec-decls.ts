@@ -4,7 +4,8 @@ import { needsBoxedOption } from '../../../core/ir/canonical.ts';
 import type { OrderedTypeEntry } from '../../../core/ir/name-tables.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import { allocateUniquePyIdents, pyFieldForType, pyTypeKey, type PyCompileContext } from './context.ts';
-import { compilePyCodecConvertExpr, compilePyDecodeValueExpr, pyLit, pyWireIdent, resolveWireFieldName, wireTypePy } from './app-codec.ts';
+import { compilePyCodecConvertExpr, compilePyDecodeValueExpr, resolveWireFieldName, wireTypePy } from './app-codec.ts';
+import { emitPyUnionHelpers } from './app-codec-unions.ts';
 
 function allocPyDecStem(wName: string, usedStems: Set<string>): string {
   const base = wName.toLowerCase();
@@ -29,6 +30,7 @@ export function emitPyAppCodecDecls(
   meta: AppCodecMeta,
   localAreaName: string,
   usedPublicNames?: Set<string>,
+  recordFieldAliasByKey?: ReadonlyMap<string, ReadonlyMap<string, string>>,
 ): void {
   const usedDecStems = new Set<string>(['action_input', 'query_input', 'actioninput', 'queryinput']);
   lines.push(
@@ -67,7 +69,7 @@ export function emitPyAppCodecDecls(
     } else if (u.kind === 'record') {
       emitPyWireRecordClass(lines, wName, u, wireCtx, opts);
     } else if (u.kind === 'union') {
-      lines.push(`${wName}: TypeAlias = dict[str, Any]`);
+      lines.push(`${wName}: TypeAlias = ${opts.union_style === 'untagged_exclusive' ? 'Any' : 'dict[str, Any]'}`);
     } else if (u.kind === 'opaque') {
       lines.push(`${wName}: TypeAlias = ${opts.wire === 'bytes' ? 'bytes' : 'str'}`);
     } else if (u.kind === 'atom' || u.kind === 'entity') {
@@ -86,6 +88,7 @@ export function emitPyAppCodecDecls(
       td.areaName === localAreaName,
       usedDecStems,
       usedPublicNames,
+      recordFieldAliasByKey?.get(td.key),
     );
   }
 }
@@ -131,6 +134,7 @@ function emitPyTypeHelpers(
   isLocal: boolean,
   usedDecStems: Set<string>,
   usedPublicNames?: Set<string>,
+  fieldAliasMap?: ReadonlyMap<string, string>,
 ): void {
   const u = unwrapType(td.semType);
   const skipSelf = 'name' in td.semType && 'area' in td.semType && td.semType.area === td.areaName && td.semType.name === td.origName;
@@ -172,7 +176,7 @@ function emitPyTypeHelpers(
       `def _dec_${wName}(raw: Any, path: str, errs: list[DecodeError]) -> ${wName}: return _d_enum(raw, path, errs, _MAP_TO_${wName}, ${JSON.stringify(wireMems)}, ${JSON.stringify(td.origName)})`,
     );
   } else if (u.kind === 'record') {
-    emitPyRecordHelpers(lines, wName, oName, u, wireCtx, oracleCtx, meta, opts);
+    emitPyRecordHelpers(lines, wName, oName, u, td.origName, wireCtx, oracleCtx, meta, opts, fieldAliasMap);
   } else if (u.kind === 'union') {
     emitPyUnionHelpers(lines, wName, oName, u, wireCtx, oracleCtx, meta, opts);
   } else {
@@ -212,10 +216,12 @@ function emitPyRecordHelpers(
   wName: string,
   oName: string,
   u: Extract<SemType, { kind: 'record' }>,
+  origName: string,
   wireCtx: PyCompileContext,
   oracleCtx: PyCompileContext,
   meta: AppCodecMeta,
   opts: CodecOptions,
+  fieldAliasMap?: ReadonlyMap<string, string>,
 ): void {
   const fields = [...u.fields.entries()];
   const pyFields = allocateUniquePyIdents(fields.map(([fn]) => resolveWireFieldName(fn, opts)));
@@ -223,7 +229,8 @@ function emitPyRecordHelpers(
     const wk = resolveWireFieldName(fn, opts);
     const attr = pyFields[idx];
     const readExpr = `(_v.get(${JSON.stringify(wk)}) if isinstance(_v, dict) else _v.${attr})`;
-    return `${pyFieldForType(fn, u)}=${compilePyCodecConvertExpr(readExpr, ft, wireCtx, meta, codecForType(ft, meta, opts), 'to', oracleCtx)}`;
+    const aliasName = fieldAliasMap?.get(fn);
+    return `${pyFieldForType(fn, u)}=${aliasName !== undefined ? `_to_i_${aliasName}(${readExpr})` : compilePyCodecConvertExpr(readExpr, ft, wireCtx, meta, codecForType(ft, meta, opts), 'to', oracleCtx)}`;
   });
   const fromArgs = fields.map(([fn, ft], idx) => {
     const wk = resolveWireFieldName(fn, opts);
@@ -232,11 +239,19 @@ function emitPyRecordHelpers(
     const fo = codecForType(ft, meta, opts);
     const fOpts: CodecOptions =
       uf.kind === 'option' && !needsBoxedOption(uf.elem) ? { ...fo, option: resolveFieldOptionMode(fn, wk, opts) } : fo;
-    return `${attr}=${compilePyCodecConvertExpr(`v.${pyFieldForType(fn, u)}`, ft, wireCtx, meta, fOpts, 'from', oracleCtx)}`;
+    const aliasName = fieldAliasMap?.get(fn);
+    return `${attr}=${aliasName !== undefined ? `_from_i_${aliasName}(v.${pyFieldForType(fn, u)})` : compilePyCodecConvertExpr(`v.${pyFieldForType(fn, u)}`, ft, wireCtx, meta, fOpts, 'from', oracleCtx)}`;
   });
   lines.push(`def _to_i_${wName}(_v: ${wName} | dict[str, Any]) -> ${oName}: return ${oName}(${toArgs.join(', ')})`);
   lines.push(`def _from_i_${wName}(v: ${oName}) -> ${wName}: return ${wName}(${fromArgs.join(', ')})`);
   lines.push(`def _dec_${wName}(raw: Any, path: str, errs: list[DecodeError]) -> ${wName}:`);
+  const emitWhereCheck = (resVar: string, pad: string): void => {
+    if (u.where === undefined) return;
+    lines.push(`${pad}if len(errs) == _before:`);
+    lines.push(`${pad}    try: _to_i_${wName}(${resVar})`);
+    lines.push(`${pad}    except (SpecRefinementError, ValueError) as _we: errs.append(DecodeError(path, str(_we) or ${JSON.stringify(`Record invariant failed for ${origName}`)}))`);
+  };
+  lines.push('    _before = len(errs)');
   lines.push(`    if isinstance(raw, ${wName}):`);
   if (fields.length === 0) {
     lines.push('        return raw');
@@ -251,9 +266,12 @@ function emitPyRecordHelpers(
         const dec = `_d_opt(${passVal}, _jp(path, ${JSON.stringify(wk)}), errs, ${JSON.stringify(fMode)}, lambda _rv, _rp: ${compilePyDecodeValueExpr('_rv', uf.elem, '_rp', 'errs', wireCtx, meta, codecForType(uf.elem, meta, opts))})`;
         return `${attr}=${dec}`;
       }
-      return `${attr}=${compilePyDecodeValueExpr(`raw.${attr}`, ft, `_jp(path, ${JSON.stringify(wk)})`, 'errs', wireCtx, meta, opts)}`;
+      const aliasName = fieldAliasMap?.get(fn);
+      return `${attr}=${aliasName !== undefined ? `_dec_${aliasName}(raw.${attr}, _jp(path, ${JSON.stringify(wk)}), errs)` : compilePyDecodeValueExpr(`raw.${attr}`, ft, `_jp(path, ${JSON.stringify(wk)})`, 'errs', wireCtx, meta, opts)}`;
     });
-    lines.push(`        return ${wName}(${attrChecks.join(', ')})`);
+    lines.push(`        _res = ${wName}(${attrChecks.join(', ')})`);
+    emitWhereCheck('_res', '        ');
+    lines.push('        return _res');
   }
   lines.push('    obj = _d_obj(raw, path, errs)');
   lines.push('    if obj is None: return None  # type: ignore[return-value]');
@@ -265,8 +283,11 @@ function emitPyRecordHelpers(
     const wk = resolveWireFieldName(fn, opts);
     const attr = pyFields[idx];
     const uf = unwrapType(ft);
+    const aliasName = fieldAliasMap?.get(fn);
     const dec =
-      uf.kind === 'option' && !needsBoxedOption(uf.elem)
+      aliasName !== undefined
+        ? `_dec_${aliasName}(obj.get(${JSON.stringify(wk)}, _MISSING), _jp(path, ${JSON.stringify(wk)}), errs)`
+        : uf.kind === 'option' && !needsBoxedOption(uf.elem)
         ? `_d_opt(obj.get(${JSON.stringify(wk)}, _MISSING), _jp(path, ${JSON.stringify(wk)}), errs, ${JSON.stringify(resolveFieldOptionMode(fn, wk, opts))}, lambda _rv, _rp: ${compilePyDecodeValueExpr('_rv', uf.elem, '_rp', 'errs', wireCtx, meta, codecForType(uf.elem, meta, opts))})`
         : compilePyDecodeValueExpr(
             `obj.get(${JSON.stringify(wk)}, _MISSING)`,
@@ -279,89 +300,7 @@ function emitPyRecordHelpers(
           );
     return `${attr}=${dec}`;
   });
-  lines.push(`    return ${wName}(${dictDecs.join(', ')})`);
-}
-
-function pyTagCond(target: string, tagField: string, tag: string | boolean): string {
-  return typeof tag === 'boolean'
-    ? `isinstance(${target}.get(${JSON.stringify(tagField)}), bool) and ${target}.get(${JSON.stringify(tagField)}) is ${pyLit(tag)}`
-    : `${target}.get(${JSON.stringify(tagField)}) == ${JSON.stringify(tag)}`;
-}
-
-function emitPyUnionHelpers(
-  lines: string[],
-  wName: string,
-  oName: string,
-  u: Extract<SemType, { kind: 'union' }>,
-  wireCtx: PyCompileContext,
-  oracleCtx: PyCompileContext,
-  meta: AppCodecMeta,
-  opts: CodecOptions,
-): void {
-  const variants = [...u.variants.entries()];
-  lines.push(`def _to_i_${wName}(v: ${wName}) -> ${oName}:`);
-  for (const [vn, argTs] of variants) {
-    const vCfg = opts.variants?.[vn];
-    const cond = vCfg !== undefined ? pyTagCond('v', vCfg.tag_field, vCfg.tag) : `v.get('kind') == ${JSON.stringify(vn)}`;
-    const args = argTs.map((at, i) => {
-      const access =
-        vCfg !== undefined
-          ? `v.get(${JSON.stringify(vCfg.fields?.[i] ?? resolveWireFieldName(`arg${i}`, opts))})`
-          : `(v.get('args') or [])[${i}]`;
-      return compilePyCodecConvertExpr(access, at, wireCtx, meta, opts, 'to', oracleCtx);
-    });
-    lines.push(`    if ${cond}: return CanonVariant(${JSON.stringify(vn)}, (${args.join(', ')}${args.length === 1 ? ',' : ''}))`);
-  }
-  lines.push(`    raise ValueError(f'Unknown variant for ${wName}: {v}')`);
-
-  lines.push(`def _from_i_${wName}(v: ${oName}) -> ${wName}:`);
-  for (const [vn, argTs] of variants) {
-    const vCfg = opts.variants?.[vn];
-    lines.push(`    if v.kind == ${JSON.stringify(vn)}:`);
-    if (vCfg !== undefined) {
-      const items = [`${JSON.stringify(vCfg.tag_field)}: ${pyLit(vCfg.tag)}`];
-      argTs.forEach((at, i) => {
-        const fn = vCfg.fields?.[i] ?? resolveWireFieldName(`arg${i}`, opts);
-        items.push(`${JSON.stringify(fn)}: ${compilePyCodecConvertExpr(`v.args[${i}]`, at, wireCtx, meta, opts, 'from', oracleCtx)}`);
-      });
-      lines.push(`        return {${items.join(', ')}}`);
-    } else if (argTs.length === 0) {
-      lines.push(`        return {'kind': ${JSON.stringify(vn)}}`);
-    } else {
-      const args = argTs.map((at, i) => compilePyCodecConvertExpr(`v.args[${i}]`, at, wireCtx, meta, opts, 'from', oracleCtx));
-      lines.push(`        return {'kind': ${JSON.stringify(vn)}, 'args': [${args.join(', ')}]}`);
-    }
-  }
-  lines.push(`    raise ValueError(f'Unknown variant for ${wName}: {v}')`);
-
-  lines.push(`def _dec_${wName}(raw: Any, path: str, errs: list[DecodeError]) -> ${wName}:`);
-  lines.push('    obj = _d_obj(raw, path, errs)');
-  lines.push('    if obj is None: return {}');
-  for (const [vn, argTs] of variants) {
-    const vCfg = opts.variants?.[vn];
-    const cond = vCfg !== undefined ? pyTagCond('obj', vCfg.tag_field, vCfg.tag) : `obj.get('kind') == ${JSON.stringify(vn)}`;
-    lines.push(`    if ${cond}:`);
-    if (vCfg !== undefined) {
-      const items = [`${JSON.stringify(vCfg.tag_field)}: ${pyLit(vCfg.tag)}`];
-      argTs.forEach((at, i) => {
-        const fn = vCfg.fields?.[i] ?? resolveWireFieldName(`arg${i}`, opts);
-        items.push(
-          `${JSON.stringify(fn)}: ${compilePyDecodeValueExpr(`obj.get(${JSON.stringify(fn)}, _MISSING)`, at, `_jp(path, ${JSON.stringify(fn)})`, 'errs', wireCtx, meta, opts)}`,
-        );
-      });
-      lines.push(`        return {${items.join(', ')}}`);
-    } else if (argTs.length === 0) {
-      lines.push(`        return {'kind': ${JSON.stringify(vn)}}`);
-    } else {
-      lines.push(`        _ra = _d_tup_seq(obj.get('args'), _jp(path, 'args'), errs, ${argTs.length})`);
-      const args = argTs.map((at, i) =>
-        compilePyDecodeValueExpr(`_ra[${i}]`, at, `_jpi(_jp(path, 'args'), ${i})`, 'errs', wireCtx, meta, opts),
-      );
-      lines.push(
-        `        return {'kind': ${JSON.stringify(vn)}, 'args': [${args.join(', ')}]} if len(_ra) == ${argTs.length} else {'kind': ${JSON.stringify(vn)}, 'args': []}`,
-      );
-    }
-  }
-  lines.push(`    errs.append(DecodeError(path, ${JSON.stringify(`Invalid variant for ${wName}`)}))`);
-  lines.push('    return {}');
+  lines.push(`    _res = ${wName}(${dictDecs.join(', ')})`);
+  emitWhereCheck('_res', '    ');
+  lines.push('    return _res');
 }

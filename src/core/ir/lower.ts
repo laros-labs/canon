@@ -59,6 +59,7 @@ function lowerRuleDecl(
       sourceKind: 'rule',
       name: rName,
       area: entry.area,
+      ...(decl.isGhost ? { isGhost: true } : {}),
       params,
       returnType,
       purity: entry.purity,
@@ -77,6 +78,7 @@ function lowerRuleDecl(
     sourceKind: 'rule',
     name: rName,
     area: entry.area,
+    ...(decl.isGhost ? { isGhost: true } : {}),
     params,
     returnType,
     purity: entry.purity,
@@ -207,6 +209,7 @@ export function lowerArea(area: AreaEnv, program: ProgramEnv, sharedMono?: Progr
     name: sf.name,
     type: sf.type,
     init: lowerExpr(sf.init, baseCtx, sf.type),
+    ...(sf.isGhost ? { isGhost: true } : {}),
     needsRefinement: hasRefinement(sf.type),
     span: sf.span,
   }));

@@ -56,6 +56,7 @@ export const KEYWORD_LIST = [
   'false',
   'fn',
   'for',
+  'ghost',
   'given',
   'grid',
   'guarded',
@@ -202,17 +203,4 @@ export function isPascalCase(name: string): boolean {
  * Compares two strings by Unicode scalar code-point order (UTF-32),
  * matching DESIGN.md §4.4 `<_canon` rather than JS UTF-16 code units.
  */
-export function compareCodePoints(a: string, b: string): number {
-  let i = 0;
-  let j = 0;
-  while (i < a.length && j < b.length) {
-    const cpA = a.codePointAt(i)!;
-    const cpB = b.codePointAt(j)!;
-    if (cpA !== cpB) return cpA < cpB ? -1 : 1;
-    i += cpA > 0xffff ? 2 : 1;
-    j += cpB > 0xffff ? 2 : 1;
-  }
-  if (i < a.length) return 1;
-  if (j < b.length) return -1;
-  return 0;
-}
+export { cmpCodePoint as compareCodePoints } from './eval/codepoint.ts';

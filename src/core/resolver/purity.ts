@@ -41,6 +41,9 @@ function collectEffectCalls(effects: readonly EffectStmt[], out: Set<string>, ar
       if (eff.elseEffects !== undefined) collectEffectCalls(eff.elseEffects, out, area);
     } else if (eff.kind === 'for_each') {
       collectEffectCalls(eff.effects, out, area);
+    } else if (eff.kind === 'for_each_in') {
+      collectExprCalls(eff.iter, new Set(), area, new Set());
+      collectEffectCalls(eff.effects, out, area);
     }
   }
 }

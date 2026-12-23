@@ -25,6 +25,7 @@ export function evalV08BuiltinIrExpr(args: V08BuiltinEvalArgs): CanonValue {
   const ev = (e: IrExpr, curEnv = env, hint?: SemType) => evalExpr(e, curEnv, irArea, area, program, selfVal, depth, stateReader, hint);
 
   if (expr.kind === 'terminal') {
+    const maxSteps = expr.maxHops ?? TERMINAL_MAX_STEPS;
     let cur = ev(expr.start);
     const visited: CanonValue[] = [cur];
     let steps = 0;
@@ -41,7 +42,7 @@ export function evalV08BuiltinIrExpr(args: V08BuiltinEvalArgs): CanonValue {
       }
       const nxt = stepVal.value;
       steps += 1;
-      if (steps > TERMINAL_MAX_STEPS || visited.some(v => canonValueEquals(v, nxt))) {
+      if (steps > maxSteps || visited.some(v => canonValueEquals(v, nxt))) {
         return { kind: 'option', value: null };
       }
       visited.push(nxt);

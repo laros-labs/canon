@@ -28,12 +28,24 @@ function classifyCodecProps(t: SemType, meta: AppCodecMeta, opts: CodecOptions, 
     case 'int':
       return { isBrandedHandle: false, requiresSorting: false, representationMatches: opts.int === 'bigint' };
     case 'duration':
-      return { isBrandedHandle: false, requiresSorting: false, representationMatches: (opts.duration_int ?? opts.int) === 'bigint' };
+      return {
+        isBrandedHandle: false,
+        requiresSorting: false,
+        representationMatches:
+          opts.temporal !== 'iso_string' &&
+          opts.temporal !== 'temporal_api' &&
+          (opts.duration_int ?? opts.int) === 'bigint',
+      };
     case 'timestamp':
       return {
         isBrandedHandle: false,
         requiresSorting: false,
-        representationMatches: opts.wire !== 'bytes' && opts.wire !== 'string' && (opts.timestamp_int ?? opts.int) === 'bigint',
+        representationMatches:
+          opts.temporal !== 'iso_string' &&
+          opts.temporal !== 'temporal_api' &&
+          opts.wire !== 'bytes' &&
+          opts.wire !== 'string' &&
+          (opts.timestamp_int ?? opts.int) === 'bigint',
       };
     case 'refined':
       return { isBrandedHandle: false, requiresSorting: false, representationMatches: u.base === 'string' || opts.int === 'bigint' };
@@ -90,6 +102,8 @@ function classifyCodecProps(t: SemType, meta: AppCodecMeta, opts: CodecOptions, 
     case 'record':
     case 'union':
     case 'result':
+    case 'decimal':
+    case 'interval':
     case 'unit':
     default:
       return { isBrandedHandle: false, requiresSorting: false, representationMatches: false };

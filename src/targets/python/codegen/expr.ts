@@ -13,6 +13,7 @@ import {
   type PyCompileContext,
 } from './context.ts';
 import { compilePyBuiltin } from './expr-builtins.ts';
+import { compilePyCombinatorExpr, compilePyDecimalLit } from './expr-v09.ts';
 import { compilePyPattern } from './patterns-rules.ts';
 import { compilePyRefinementExpr } from './types-state.ts';
 
@@ -117,8 +118,17 @@ function compilePyBinaryExpr(expr: Extract<IrExpr, { kind: 'binary' }>, ctx: PyC
     }
     case '+':
     case '-':
-    case '*':
-      return `((${compilePyExpr(expr.left, ctx)}) ${expr.op} (${compilePyExpr(expr.right, ctx)}))`;
+    case '*': {
+      const lu = unwrapType(expr.leftType);
+      const ru = unwrapType(expr.rightType);
+      const l = compilePyExpr(expr.left, ctx);
+      const r = compilePyExpr(expr.right, ctx);
+      if (lu.kind === 'decimal' || ru.kind === 'decimal') {
+        const fn = expr.op === '+' ? '_canon_add_decimal' : expr.op === '-' ? '_canon_sub_decimal' : '_canon_mul_decimal';
+        return `${fn}(${l}, ${r})`;
+      }
+      return `((${l}) ${expr.op} (${r}))`;
+    }
     case 'div':
       return `div_int(${compilePyExpr(expr.left, ctx)}, ${compilePyExpr(expr.right, ctx)})`;
     case 'mod':
@@ -168,6 +178,10 @@ export function compilePyExpr(expr: IrExpr, ctx: PyCompileContext): string {
       return expr.value ? 'True' : 'False';
     case 'int':
       return `${expr.value}`;
+    case 'decimal':
+      return compilePyDecimalLit(expr);
+    case 'combinator':
+      return compilePyCombinatorExpr(expr, ctx, compilePyExpr);
     case 'string':
       return JSON.stringify(expr.value);
     case 'none': {
@@ -300,7 +314,8 @@ export function compilePyExpr(expr: IrExpr, ctx: PyCompileContext): string {
     }
     case 'unary': {
       const inner = compilePyExpr(expr.operand, ctx);
-      return expr.op === 'not' ? `(not (${inner}))` : `(-(${inner}))`;
+      if (expr.op === 'not') return `(not (${inner}))`;
+      return unwrapType(expr.operand.type).kind === 'decimal' ? `_canon_neg_decimal(${inner})` : `(-(${inner}))`;
     }
     case 'binary':
       return compilePyBinaryExpr(expr, ctx);

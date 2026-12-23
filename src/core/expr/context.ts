@@ -38,6 +38,8 @@ export type CheckContext = {
   readonly hasExplicitStateParam: boolean;
   readonly inAtState: boolean;
   readonly inNext: boolean;
+  readonly enforceToListOrd?: boolean;
+  readonly inCombinatorLambda?: boolean;
   readonly selfType?: SemType;
   readonly onStateRead?: () => void;
   readonly onMatchExpr?: (expr: Extract<Expr, { kind: 'match' }>, scrutineeType: SemType) => void;
@@ -57,6 +59,7 @@ export function makeBaseContext(
   mode: CheckMode,
   options?: {
     readonly selfType?: SemType;
+    readonly enforceToListOrd?: boolean;
     readonly onStateRead?: () => void;
     readonly onMatchExpr?: (expr: Extract<Expr, { kind: 'match' }>, scrutineeType: SemType) => void;
   },
@@ -74,6 +77,7 @@ export function makeBaseContext(
     inAtState: false,
     inNext: false,
     ...(options?.selfType !== undefined ? { selfType: options.selfType } : {}),
+    ...(options?.enforceToListOrd !== undefined ? { enforceToListOrd: options.enforceToListOrd } : {}),
     ...(options?.onStateRead !== undefined ? { onStateRead: options.onStateRead } : {}),
     ...(options?.onMatchExpr !== undefined ? { onMatchExpr: options.onMatchExpr } : {}),
   };
@@ -84,6 +88,8 @@ export function cloneContext(
   overrides?: Partial<Omit<CheckContext, 'area' | 'program' | 'diags' | 'seenLabels'>>,
 ): CheckContext {
   const selfType = overrides?.selfType ?? ctx.selfType;
+  const enforceToListOrd = overrides?.enforceToListOrd ?? ctx.enforceToListOrd;
+  const inCombinatorLambda = overrides?.inCombinatorLambda ?? ctx.inCombinatorLambda;
   const nonNoneOptionVars =
     overrides !== undefined && 'nonNoneOptionVars' in overrides ? overrides.nonNoneOptionVars : ctx.nonNoneOptionVars;
   const onStateRead = overrides?.onStateRead ?? ctx.onStateRead;
@@ -102,6 +108,8 @@ export function cloneContext(
     inNext: overrides?.inNext ?? ctx.inNext,
     ...(nonNoneOptionVars !== undefined ? { nonNoneOptionVars } : {}),
     ...(selfType !== undefined ? { selfType } : {}),
+    ...(enforceToListOrd !== undefined ? { enforceToListOrd } : {}),
+    ...(inCombinatorLambda !== undefined ? { inCombinatorLambda } : {}),
     ...(onStateRead !== undefined ? { onStateRead } : {}),
     ...(onMatchExpr !== undefined ? { onMatchExpr } : {}),
   };

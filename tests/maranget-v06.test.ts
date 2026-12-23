@@ -12,8 +12,8 @@ function checkSingle(src: string, file = 'sample.canon') {
 
 describe('Canon v0.6 Spine: Keywords & codec Header', () => {
   test('canon 0.8 defines 114 hard-reserved keywords including v0.6 additions', () => {
-    expect(KEYWORD_LIST.length).toBe(114);
-    expect(KEYWORDS.size).toBe(114);
+    expect(KEYWORD_LIST.length).toBe(115);
+    expect(KEYWORDS.size).toBe(115);
 
     const v06 = lex('canon 0.8\narea a\nrule f() -> Bool because "Ok." = true\n', 'a.canon');
     expect(v06.tokens[0]?.kind).toBe('kw');

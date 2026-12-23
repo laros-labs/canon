@@ -91,6 +91,52 @@ export const RESERVED_EXPORT_NAMES = new Set([
   'canonClosure',
   'canonTerminal',
   'canonTerminalOpt',
+  'CanonDecimal',
+  'CanonDecimalError',
+  'CanonRoundingMode',
+  'CanonInterval',
+  'Dec',
+  'cmpCodePoint',
+  'makeCanonDecimal',
+  'parseCanonDecimalLiteral',
+  'parseCanonDecimalFixed',
+  'formatCanonDecimal',
+  'cmpCanonDecimal',
+  'addCanonDecimal',
+  'subCanonDecimal',
+  'mulCanonDecimal',
+  'negCanonDecimal',
+  'absCanonDecimal',
+  'roundCanonDecimal',
+  'divCanonDecimal',
+  'fitCanonDecimal',
+  'decimalFromInt',
+  'sumCanonDecimals',
+  'intervalOf',
+  'intervalIsEmpty',
+  'intervalOverlaps',
+  'intervalContainsElem',
+  'intervalContains',
+  'intervalAdjacent',
+  'intervalIntersect',
+  'intervalSpanInt',
+  'intervalSpanTimestamp',
+  'intervalSpanDecimal',
+  'list_map',
+  'list_filter',
+  'list_flat_map',
+  'list_fold',
+  'list_any',
+  'list_all',
+  'list_count',
+  'list_find',
+  'list_partition',
+  'list_dedup_by',
+  'list_group_by',
+  'list_take',
+  'list_sort_by',
+  'list_min_by',
+  'list_max_by',
   'fc',
   'eval',
   'arguments',
@@ -184,6 +230,7 @@ export const RESERVED_EXPORT_NAMES = new Set([
 export interface NameLookupCtx {
   readonly area: AreaEnv;
   readonly tsNameByKey: ReadonlyMap<string, string>;
+  readonly decimalRuntime?: 'builtin' | 'metior';
 }
 
 export function vName(name: string): string {
@@ -201,6 +248,10 @@ export function resolveTypeNameTS(t: SemType, ctx: NameLookupCtx): string {
     case 'timestamp':
     case 'duration':
       return 'bigint';
+    case 'decimal':
+      return ctx.decimalRuntime === 'metior' ? 'Dec' : 'CanonDecimal';
+    case 'interval':
+      return `CanonInterval<${resolveTypeNameTS(t.elem, ctx)}>`;
     case 'string':
       return 'string';
     case 'never':

@@ -39,7 +39,10 @@ export function collectRowEntities(
     const u = te !== undefined ? unwrapType(te.semType) : undefined;
     if (u === undefined || u.kind !== 'entity') return;
     const fields = new Map<string, SemType>();
-    for (const [fn, fi] of u.fields) fields.set(fn, fi.type);
+    for (const [fn, fi] of u.fields) {
+      if (fi.isGhost) continue;
+      fields.set(fn, fi.type);
+    }
     const wName = wireCtx.tsNameByKey.get(k) ?? sanitizeIdent(entName);
     const oName = oracleCtx.tsNameByKey.get(k) ?? `_O_${sanitizeIdent(entName)}`;
     const rowTypeName = `${wName}Row`;

@@ -3,7 +3,7 @@ import type { AreaEnv, ProgramEnv, TypeDeclEntry } from '../env.ts';
 import { defaultPlaceholderValue, enumerateFiniteValues } from '../eval/enumerate.ts';
 import { evalIrExpr, evalPureExpr } from '../eval/ir-exec.ts';
 import { checkValueMatchesType as checkValueMatchesTypeWithEval, type EvalRefinementExprFn } from '../eval/refinement.ts';
-import { UnresolvedHoleError, type CanonValue, type StateReaderHooks } from '../eval/values.ts';
+import { canonValueEquals, UnresolvedHoleError, type CanonValue, type StateReaderHooks } from '../eval/values.ts';
 import { getOrLowerArea } from '../ir/lower.ts';
 import type { IrArea, IrCreateField } from '../ir/types.ts';
 import { formatSemType, unwrapType, type SemType } from '../types.ts';
@@ -252,6 +252,58 @@ export function validatePostState(state: RuntimeState, area: AreaEnv, program: P
           };
         const valid = checkValueMatchesType(val, fInfo.type, area, program, hooks, state);
         if (!valid.ok) return { ok: false, message: `${entName}#${id}.${fName}: ${valid.message}` };
+      }
+    }
+    const rows = [...pool.live.entries()];
+    if (entSem.keyField !== undefined) {
+      const kf = entSem.keyField;
+      for (let i = 0; i < rows.length; i++) {
+        const [idA, fA] = rows[i]!;
+        const vA = fA.get(kf)!;
+        for (let j = i + 1; j < rows.length; j++) {
+          const [idB, fB] = rows[j]!;
+          if (canonValueEquals(vA, fB.get(kf)!)) {
+            return { ok: false, message: `Duplicate key "${kf}" on entity "${entName}" (${entName}#${idA} and ${entName}#${idB}).` };
+          }
+        }
+      }
+    }
+    for (const idx of entSem.indexes ?? []) {
+      if (idx.kind !== 'unique') continue;
+      for (let i = 0; i < rows.length; i++) {
+        const [idA, fA] = rows[i]!;
+        for (let j = i + 1; j < rows.length; j++) {
+          const [idB, fB] = rows[j]!;
+          if (idx.fields.every(fn => canonValueEquals(fA.get(fn)!, fB.get(fn)!))) {
+            return {
+              ok: false,
+              message: `Duplicate unique index "${idx.name}" on entity "${entName}" (${entName}#${idA} and ${entName}#${idB}).`,
+            };
+          }
+        }
+      }
+    }
+    for (const ac of entSem.acyclics ?? []) {
+      for (const [startId, startFields] of rows) {
+        const visited = new Set<number>([startId]);
+        let curOpt = startFields.get(ac.field);
+        let hops = 0;
+        while (curOpt !== undefined && curOpt.kind === 'option' && curOpt.value !== null) {
+          const nextHandle = curOpt.value;
+          if (nextHandle.kind !== 'handle') break;
+          hops += 1;
+          if (visited.has(nextHandle.id)) {
+            return { ok: false, message: `Cycle detected on acyclic field "${entName}.${ac.field}" starting at ${entName}#${startId}.` };
+          }
+          if (hops > ac.maxHops) {
+            return {
+              ok: false,
+              message: `Acyclic chain on "${entName}.${ac.field}" starting at ${entName}#${startId} exceeds max_hops (${ac.maxHops}).`,
+            };
+          }
+          visited.add(nextHandle.id);
+          curOpt = pool.live.get(nextHandle.id)?.get(ac.field);
+        }
       }
     }
   }

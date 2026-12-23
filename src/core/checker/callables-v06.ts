@@ -214,7 +214,7 @@ export function checkPreEffectsSequence(
 export function initCallableContext<K extends 'action' | 'check' | 'query' | 'effect'>(
   kind: K,
   mode: CheckContext['mode'],
-  decl: { readonly name: { readonly name: string }; readonly invalidPhaseStmts?: CheckDecl['invalidPhaseStmts'] },
+  decl: { readonly isPub?: boolean; readonly name: { readonly name: string }; readonly invalidPhaseStmts?: CheckDecl['invalidPhaseStmts'] },
   area: AreaEnv,
   program: ProgramEnv,
   diags: Diagnostic[],
@@ -222,7 +222,10 @@ export function initCallableContext<K extends 'action' | 'check' | 'query' | 'ef
 ): { readonly entry: Extract<import('../env.ts').CallableEntry, { readonly kind: K }>; readonly ctx: CheckContext } | null {
   const entry = area.callables.get(decl.name.name);
   if (entry === undefined || entry.kind !== kind) return null;
-  const ctx = makeBaseContext(area, program, diags, mode, { onMatchExpr });
+  const ctx = makeBaseContext(area, program, diags, mode, {
+    enforceToListOrd: kind === 'effect' || decl.isPub === true,
+    onMatchExpr,
+  });
   for (const inv of decl.invalidPhaseStmts ?? []) diag(ctx, 'E228', inv.span, inv.message);
   for (const p of entry.params) ctx.locals.set(p.name, p.type);
   return { entry: entry as Extract<import('../env.ts').CallableEntry, { readonly kind: K }>, ctx };

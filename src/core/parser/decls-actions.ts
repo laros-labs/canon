@@ -163,6 +163,11 @@ export function parseEffectStmt(p: ParserCursor): EffectStmt | null {
     }
     return { kind: 'hole', ...(question !== undefined ? { question } : {}), span: makeSpan(start, p.prev().span.end) };
   }
+  if (p.matchKw('ghost')) {
+    const start = p.prev().span.start;
+    const effects = parseEffectBlock(p);
+    return { kind: 'ghost_block', effects, span: makeSpan(start, p.prev().span.end) };
+  }
   if (p.matchKw('destroy')) {
     const start = p.prev().span.start;
     const target = p.expectContextualIdent('snake', 'Destroyed entity');
@@ -197,6 +202,17 @@ export function parseEffectStmt(p: ParserCursor): EffectStmt | null {
     const start = p.prev().span.start;
     p.expectKw('each');
     const item = p.expectContextualIdent('snake', 'Loop variable');
+    if (p.matchKw('in')) {
+      const iter = parseExpr(p, false);
+      const effects = parseEffectBlock(p);
+      return {
+        kind: 'for_each_in',
+        item,
+        iter,
+        effects,
+        span: makeSpan(start, p.prev().span.end),
+      };
+    }
     p.expectPunct(':');
     const entityRef = parseTypeRef(p, 'pascal');
     let where: Expr | undefined;

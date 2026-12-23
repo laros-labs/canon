@@ -79,7 +79,18 @@ export function resolveTypeExpr(
   if (name === '__error__') return { kind: 'error' };
 
   if (te.ref.area === undefined && BUILTIN_TYPE_NAMES.has(name)) {
-    const resolved = resolveBuiltinType(area, program, name, te.typeArgs, te.bounds, te.span, diags, resolveTypeExpr, seenAliasSet);
+    const resolved = resolveBuiltinType(
+      area,
+      program,
+      name,
+      te.typeArgs,
+      te.bounds,
+      te.span,
+      diags,
+      resolveTypeExpr,
+      seenAliasSet,
+      te.decimalParams,
+    );
     return wrapOptional(resolved, te.optional);
   }
 

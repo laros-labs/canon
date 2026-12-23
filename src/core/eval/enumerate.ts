@@ -190,6 +190,8 @@ export function enumerateFiniteValues(
       return filtered;
     }
     case 'int':
+    case 'decimal':
+    case 'interval':
     case 'timestamp':
     case 'duration':
     case 'string':
@@ -227,6 +229,12 @@ export function defaultPlaceholderValue(
       return { kind: 'bool', value: false };
     case 'int':
       return { kind: 'int', value: 0n };
+    case 'decimal':
+      return { kind: 'decimal', mantissa: 0n, scale: u.scale };
+    case 'interval': {
+      const elem = defaultPlaceholderValue(u.elem, area, program, state);
+      return elem !== null ? { kind: 'interval', start: elem, end: elem } : null;
+    }
     case 'timestamp':
       return { kind: 'timestamp', ticks: 0n };
     case 'duration':

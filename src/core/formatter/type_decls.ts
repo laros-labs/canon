@@ -10,6 +10,7 @@ import type {
   StateDecl,
   TypeDecl,
 } from '../ast.ts';
+import { formatCodecOpts } from './area.ts';
 import { CommentCursor, appendComments, suffixTrailing } from './comments.ts';
 import { formatExpr, formatTypeExpr } from './expr.ts';
 
@@ -64,30 +65,44 @@ function formatFieldDeclLine(f: FieldDecl, indent: string): string {
 
 export function formatRecordDecl(d: RecordDecl, cc: CommentCursor): string {
   const head = formatRecGenericHeader('record', d.name.name, d.isRec, d.typeParams, d.maxDepth);
-  if (d.fields.length === 0) return `${head} {}`;
+  const whereSuffix = d.where !== undefined ? ` where ${formatExpr(d.where, '', cc)}` : '';
+  if (d.fields.length === 0) {
+    const codecSuffix = d.codecOpts !== undefined ? ` codec ${formatCodecOpts(d.codecOpts, '', cc)}` : '';
+    return `${head} {}${whereSuffix}${codecSuffix}`;
+  }
   const lines: string[] = [`${head} {`];
   for (const f of d.fields) {
     appendComments(lines, cc.takeLeading(f.span.start.offset), '  ');
     lines.push(suffixTrailing(formatFieldDeclLine(f, '  '), cc.takeSameLineTrailing(f.span.end.line)));
   }
-  appendComments(lines, cc.takeLeading(d.span.end.offset), '  ');
-  lines.push('}');
+  appendComments(lines, cc.takeLeading(d.where?.span.start.offset ?? d.codecOpts?.span.start.offset ?? d.span.end.offset), '  ');
+  const codecSuffix = d.codecOpts !== undefined ? ` codec ${formatCodecOpts(d.codecOpts, '', cc)}` : '';
+  lines.push(`}${whereSuffix}${codecSuffix}`);
   return lines.join('\n');
 }
 
-export function formatTypeDecl(d: TypeDecl): string {
+export function formatTypeDecl(d: TypeDecl, cc?: CommentCursor): string {
   if (d.def.kind === 'opaque') {
     return `opaque type ${d.name.name}`;
   }
   const head = formatRecGenericHeader('type', d.name.name, d.isRec, d.typeParams, d.maxDepth);
   if (d.def.kind === 'union') {
-    const vs = d.def.variants.map(v =>
-      v.payload.length === 0 ? v.name.name : `${v.name.name}(${v.payload.map(p => formatTypeExpr(p)).join(', ')})`,
-    );
-    return `${head} = ${vs.join(' | ')}`;
+    const vs = d.def.variants.map(v => {
+      if (v.namedFields !== undefined) {
+        const nfs = v.namedFields.map(
+          nf => `${nf.name.name}: ${formatTypeExpr(nf.type)}${nf.defaultValue !== undefined ? ` = ${formatExpr(nf.defaultValue)}` : ''}`,
+        );
+        return `${v.name.name} { ${nfs.join(', ')} }`;
+      }
+      return v.payload.length === 0 ? v.name.name : `${v.name.name}(${v.payload.map(p => formatTypeExpr(p)).join(', ')})`;
+    });
+    const unionPrefix = d.def.variants.length === 1 ? '| ' : '';
+    const codecSuffix = d.codecOpts !== undefined ? ` codec ${formatCodecOpts(d.codecOpts, '', cc)}` : '';
+    return `${head} = ${unionPrefix}${vs.join(' | ')}${codecSuffix}`;
   }
   const w = d.def.where !== undefined ? ` where ${formatExpr(d.def.where)}` : '';
-  return `${head} = ${formatTypeExpr(d.def.base)}${w}`;
+  const codecSuffix = d.codecOpts !== undefined ? ` codec ${formatCodecOpts(d.codecOpts, '', cc)}` : '';
+  return `${head} = ${formatTypeExpr(d.def.base)}${w}${codecSuffix}`;
 }
 
 export function formatAtomDecl(d: AtomDecl, cc: CommentCursor): string {
@@ -113,13 +128,29 @@ export function formatEntityDecl(d: EntityDecl, cc: CommentCursor): string {
   const lines = [`entity ${d.name.name}${b} {`];
   for (const f of d.fields) {
     appendComments(lines, cc.takeLeading(f.span.start.offset), '  ');
-    const mut = f.explicitMutability ? `${f.mutability} ` : '';
+    const ghostPrefix = f.isGhost ? 'ghost ' : '';
+    const keyPrefix = f.isKey ? 'key ' : '';
+    const mut = !f.isKey && f.explicitMutability ? `${f.mutability} ` : '';
     lines.push(
       suffixTrailing(
-        `  ${mut}${f.name.name}: ${formatTypeExpr(f.type, '  ')}${f.defaultValue !== undefined ? ` = ${formatExpr(f.defaultValue, '  ')}` : ''}`,
+        `  ${ghostPrefix}${keyPrefix}${mut}${f.name.name}: ${formatTypeExpr(f.type, '  ')}${f.defaultValue !== undefined ? ` = ${formatExpr(f.defaultValue, '  ')}` : ''}`,
         cc.takeSameLineTrailing(f.span.end.line),
       ),
     );
+  }
+  for (const idx of d.indexes ?? []) {
+    appendComments(lines, cc.takeLeading(idx.span.start.offset), '  ');
+    lines.push(
+      suffixTrailing(
+        `  ${idx.kind} ${idx.name.name}(${idx.fields.map(f => f.name).join(', ')})`,
+        cc.takeSameLineTrailing(idx.span.end.line),
+      ),
+    );
+  }
+  for (const ac of d.acyclics ?? []) {
+    appendComments(lines, cc.takeLeading(ac.span.start.offset), '  ');
+    const hops = ac.maxHops !== undefined ? ` (max_hops: ${ac.isNegative ? '-' : ''}${ac.maxHops.raw})` : '';
+    lines.push(suffixTrailing(`  acyclic ${ac.field.name}${hops}`, cc.takeSameLineTrailing(ac.span.end.line)));
   }
   appendComments(lines, cc.takeLeading(d.span.end.offset), '  ');
   lines.push('}');
@@ -130,9 +161,11 @@ export function formatStateDecl(d: StateDecl, cc: CommentCursor): string {
   const lines = ['state {'];
   for (const f of d.fields) {
     appendComments(lines, cc.takeLeading(f.span.start.offset), '  ');
+    const ghostPrefix = f.isGhost ? 'ghost ' : '';
+    const mut = f.explicitMutability ? `${f.mutability} ` : '';
     lines.push(
       suffixTrailing(
-        `  ${f.name.name}: ${formatTypeExpr(f.type, '  ')} = ${formatExpr(f.init, '  ')}`,
+        `  ${ghostPrefix}${mut}${f.name.name}: ${formatTypeExpr(f.type, '  ')} = ${formatExpr(f.init, '  ')}`,
         cc.takeSameLineTrailing(f.span.end.line),
       ),
     );

@@ -151,6 +151,12 @@ function compilePyAtomDefaultField(t: SemType, ctx: PyCompileContext, idxExpr: s
     case 'timestamp':
     case 'duration':
       return '0';
+    case 'decimal':
+      return `_canon_decimal_from_int(0, ${u.scale})`;
+    case 'interval': {
+      const ev = compilePyAtomDefaultField(u.elem, ctx, idxExpr, atomsDict);
+      return `interval_of(${ev}, ${ev})`;
+    }
     case 'string':
       return '""';
     case 'opaque':
@@ -202,6 +208,8 @@ function resolveCompareExpr(t: SemType, ctx: PyCompileContext): string {
   if (u.kind === 'union') return `_cmp_union_${ctx.pyNameByKey.get(pyTypeKey(u.area, u.name)) ?? pyIdent(u.name)}`;
   if (u.kind === 'string' || u.kind === 'opaque') return 'compare_code_points';
   if (u.kind === 'int' || u.kind === 'timestamp' || u.kind === 'duration') return 'compare_int';
+  if (u.kind === 'decimal') return '(lambda a, b: -1 if a < b else (1 if a > b else 0))';
+  if (u.kind === 'interval') return 'canon_compare';
   if (u.kind === 'atom' || u.kind === 'entity') return 'compare_handles';
   return 'canon_compare';
 }
@@ -252,16 +260,37 @@ function emitPyTypeDeclarations(
       lines.push(`${pyName}: TypeAlias = str`);
     } else if (u.kind === 'atom' || u.kind === 'entity') {
       lines.push(`${pyName}: TypeAlias = EntityHandle\n@dataclass(frozen=True)\nclass ${pyName}_Fields:`);
-      if (u.fields.size === 0) lines.push('    pass');
+      const visibleFields = [...u.fields.entries()].filter(
+        ([, fv]) => !(baseCtx.stripGhost === true && u.kind === 'entity' && (fv as { readonly isGhost?: boolean }).isGhost === true),
+      );
+      if (visibleFields.length === 0) lines.push('    pass');
       else
-        for (const [fn, fv] of u.fields)
+        for (const [fn, fv] of visibleFields)
           lines.push(
             `    ${pyFieldForType(fn, u)}: ${resolveTypeNamePy(u.kind === 'entity' ? (fv as { readonly type: SemType }).type : (fv as SemType), baseCtx)}`,
           );
     } else if (u.kind === 'record') {
-      lines.push(`@dataclass(frozen=True)\nclass ${pyName}:`);
-      if (u.fields.size === 0) lines.push('    pass');
-      else for (const [fn, ft] of u.fields) lines.push(`    ${pyFieldForType(fn, u)}: ${resolveTypeNamePy(ft, baseCtx)}`);
+      lines.push(`@dataclass(frozen=True, slots=True)\nclass ${pyName}:`);
+      if (u.fields.size === 0 && u.where === undefined) lines.push('    pass');
+      else {
+        for (const [fn, ft] of u.fields) lines.push(`    ${pyFieldForType(fn, u)}: ${resolveTypeNamePy(ft, baseCtx)}`);
+        if (u.where !== undefined) {
+          const ownerArea = baseCtx.program.areas.get(td.areaName) ?? baseCtx.area;
+          const whereIr = lowerExpr(
+            u.where,
+            { area: ownerArea, program: baseCtx.program, vars: new Map(), selfType: u },
+            { kind: 'bool' },
+          );
+          const pred = compileExpr(
+            whereIr,
+            clonePyCtx(baseCtx, { area: ownerArea, vars: new Map([['self', 'self']]), selfType: u }),
+          );
+          lines.push(
+            '    def __post_init__(self) -> None:',
+            `        if not (${pred}): raise SpecRefinementError(${JSON.stringify(`Record invariant failed for ${td.origName}`)})`,
+          );
+        }
+      }
     } else if (u.kind === 'union') {
       let ord = 0;
       lines.push(`ORDINAL_${pyName}: dict[str, int] = {${[...u.variants.keys()].map(vn => `${JSON.stringify(vn)}: ${ord++}`).join(', ')}}`);

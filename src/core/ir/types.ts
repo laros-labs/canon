@@ -2,6 +2,10 @@ import type { BinaryOp } from '../ast.ts';
 import type { Span } from '../diagnostics.ts';
 import type { ParamInfo } from '../env.ts';
 import type { SemType } from '../types.ts';
+import type { IrForEachInEffect, ResolvedAccessPath } from './store-plan.ts';
+import type { IrCombinatorExpr, IrDecimalExpr, IrGhostBlockEffect } from './types-v09.ts';
+export * from './store-plan.ts';
+export * from './types-v09.ts';
 
 export interface IrFieldPat {
   readonly name: string;
@@ -68,6 +72,7 @@ export interface IrMapCompClause {
   readonly itemType: SemType;
   readonly iter: IrExpr;
   readonly where?: IrExpr;
+  readonly resolvedAccessPath?: ResolvedAccessPath;
 }
 
 export interface IrMatchArm {
@@ -91,6 +96,8 @@ export type IrExpr =
   | { readonly kind: 'unit'; readonly type: SemType; readonly span: Span }
   | { readonly kind: 'bool'; readonly value: boolean; readonly type: SemType; readonly span: Span }
   | { readonly kind: 'int'; readonly raw: string; readonly value: bigint; readonly type: SemType; readonly span: Span }
+  | IrDecimalExpr
+  | IrCombinatorExpr
   | { readonly kind: 'string'; readonly value: string; readonly type: SemType; readonly span: Span }
   | { readonly kind: 'none'; readonly type: SemType; readonly span: Span }
   | { readonly kind: 'local'; readonly name: string; readonly type: SemType; readonly span: Span }
@@ -163,6 +170,7 @@ export type IrExpr =
       readonly itemType: SemType;
       readonly iter: IrExpr;
       readonly where?: IrExpr;
+      readonly resolvedAccessPath?: ResolvedAccessPath;
       readonly type: SemType;
       readonly span: Span;
     }
@@ -173,6 +181,7 @@ export type IrExpr =
       readonly itemType: SemType;
       readonly iter: IrExpr;
       readonly where?: IrExpr;
+      readonly resolvedAccessPath?: ResolvedAccessPath;
       readonly type: SemType;
       readonly span: Span;
     }
@@ -194,6 +203,7 @@ export type IrExpr =
       readonly itemType: SemType;
       readonly start: IrExpr;
       readonly step: IrExpr;
+      readonly maxHops?: number;
       readonly type: SemType;
       readonly span: Span;
     }
@@ -214,6 +224,7 @@ export type IrExpr =
       readonly itemType: SemType;
       readonly iter: IrExpr;
       readonly body: IrExpr;
+      readonly resolvedAccessPath?: ResolvedAccessPath;
       readonly type: SemType;
       readonly span: Span;
     }
@@ -254,7 +265,14 @@ export type IrExpr =
       readonly type: SemType;
       readonly span: Span;
     }
-  | { readonly kind: 'builtin'; readonly name: string; readonly args: readonly IrExpr[]; readonly type: SemType; readonly span: Span }
+  | {
+      readonly kind: 'builtin';
+      readonly name: string;
+      readonly args: readonly IrExpr[];
+      readonly resolvedAccessPath?: ResolvedAccessPath;
+      readonly type: SemType;
+      readonly span: Span;
+    }
   | { readonly kind: 'call'; readonly target: IrCallTarget; readonly args: readonly IrExpr[]; readonly type: SemType; readonly span: Span }
   | {
       readonly kind: 'ctor_ref';
@@ -305,6 +323,7 @@ export interface IrRule {
   readonly sourceKind: 'rule' | 'grid';
   readonly name: string;
   readonly area: string;
+  readonly isGhost?: boolean;
   readonly params: readonly ParamInfo[];
   readonly returnType: SemType;
   readonly purity: 'pure' | 'state_reader';
@@ -411,9 +430,12 @@ export type IrEffect =
       readonly entityName: string;
       readonly entityType: SemType;
       readonly where?: IrExpr;
+      readonly resolvedAccessPath?: ResolvedAccessPath;
       readonly effects: readonly IrEffect[];
       readonly span: Span;
     }
+  | IrForEachInEffect
+  | IrGhostBlockEffect
   | { readonly kind: 'hole'; readonly question?: string; readonly span: Span };
 
 export interface IrQuery {
@@ -494,6 +516,7 @@ export interface IrStateField {
   readonly name: string;
   readonly type: SemType;
   readonly init: IrExpr;
+  readonly isGhost?: boolean;
   readonly needsRefinement: boolean;
   readonly span: Span;
 }
@@ -560,6 +583,7 @@ export interface IrArea {
   readonly invariants: readonly IrInvariant[];
   readonly laws: readonly IrLaw[];
   readonly examples: readonly IrExample[];
+  readonly isStorePort?: boolean;
   readonly generatedTypes?: readonly { readonly key: string; readonly area: string; readonly name: string; readonly semType: SemType }[];
 }
 

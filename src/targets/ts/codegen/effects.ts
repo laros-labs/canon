@@ -79,6 +79,25 @@ export function emitIrEffects(lines: string[], effects: readonly IrEffect[], eCt
         lines.push(`${pad}}`);
         break;
       }
+      case 'for_each_in': {
+        const iv = vName(eff.item);
+        const iterCode = compileIrExpr(eff.iter, eCtx);
+        const subVars = new Map(eCtx.vars);
+        subVars.set(eff.item, iv);
+        const subTypes = new Map(eCtx.varTypes);
+        subTypes.set(eff.item, eff.itemType);
+        const loopCtx = cloneCompileCtx(eCtx, { vars: subVars, varTypes: subTypes });
+        lines.push(`${pad}for (const ${iv} of ${iterCode}) {`);
+        const bodyLines: string[] = [];
+        emitIrEffects(bodyLines, eff.effects, loopCtx, pad + '  ');
+        if (!hasIdentUsage(bodyLines.join('\n'), iv)) lines.push(`${pad}  void ${iv};`);
+        lines.push(...bodyLines);
+        lines.push(`${pad}}`);
+        break;
+      }
+      case 'ghost_block':
+        emitIrEffects(lines, eff.effects, eCtx, pad);
+        break;
       case 'hole': {
         const msg = eff.question !== undefined ? `Unresolved question hole ? (${eff.question})` : 'Unresolved question hole ?';
         lines.push(`${pad}throw new Error(${JSON.stringify(msg)});`);

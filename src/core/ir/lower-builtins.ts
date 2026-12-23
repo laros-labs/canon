@@ -2,6 +2,7 @@ import type { Expr } from '../ast.ts';
 import { extractNonNoneVarNames } from '../expr.ts';
 import { containsNeverType, unwrapType, type SemType } from '../types.ts';
 import type { LowerContext } from './lower-expr.ts';
+import { lowerV09BuiltinCall } from './lower-v09.ts';
 import type { IrExpr } from './types.ts';
 import { optionDepth } from './unify.ts';
 
@@ -40,6 +41,8 @@ export function lowerBuiltinCall<C>(
   lowerExpr: (e: Expr, c: C, h?: SemType) => IrExpr,
   expectedHint?: SemType,
 ): { readonly args: readonly IrExpr[]; readonly type: SemType } {
+  const v09 = lowerV09BuiltinCall(name, rawArgs, ctx, lowerExpr, expectedHint);
+  if (v09 !== null) return v09;
   const sig = SIMPLE_BUILTINS[name];
   if (sig !== undefined) {
     return { args: rawArgs.map(a => lowerExpr(a, ctx, sig[0] !== undefined ? { kind: sig[0] } : undefined)), type: { kind: sig[1] } };

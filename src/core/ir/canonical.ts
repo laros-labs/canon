@@ -36,6 +36,8 @@ export function hasRefinement(t: SemType, visited: Set<SemType> = new Set()): bo
   switch (t.kind) {
     case 'refined':
     case 'refined_alias':
+    case 'decimal':
+    case 'interval':
       return true;
     case 'option':
     case 'set':
@@ -47,6 +49,7 @@ export function hasRefinement(t: SemType, visited: Set<SemType> = new Set()): bo
     case 'map':
       return hasRefinement(t.key, visited) || hasRefinement(t.value, visited);
     case 'record':
+      if (t.where !== undefined) return true;
       for (const ft of t.fields.values()) {
         if (hasRefinement(ft, visited)) return true;
       }

@@ -76,10 +76,19 @@ export function compileV06BuiltinCall(
       const elemT = resU.kind === 'set' ? resU.elem : ({ kind: 'never' } as const);
       return `canonSort(${compileExpr(args[0]!, ctx, PREC_LOWEST)}, ${compareFnExprForType(elemT, ctx)})`;
     }
-    case 'to_list':
+    case 'to_list': {
+      const colU = unwrapType(args[0]!.type);
+      if (colU.kind === 'set') {
+        return `canonSort(${compileExpr(args[0]!, ctx, PREC_LOWEST)}, ${compareFnExprForType(colU.elem, ctx)})`;
+      }
       return compileExpr(args[0]!, ctx, parentPrec);
-    case 'sum':
+    }
+    case 'sum': {
+      if (resU.kind === 'decimal') {
+        return `sumCanonDecimals(${compileExpr(args[0]!, ctx, PREC_LOWEST)}, ${resU.scale})`;
+      }
       return `${compileExpr(args[0]!, ctx, PREC_POSTFIX)}.reduce((_a, _b) => _a + _b, 0n)`;
+    }
     case 'first':
     case 'last': {
       const { boxed } = optionUnpackType(resultType, args[0]);

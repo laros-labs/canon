@@ -26,6 +26,9 @@ area canon_core
   binds fn live_create_when_narrowing(pos: CreateWhenPosition) -> CreateWhenVerdict = "../../tests/dogfood-adapters/v088-core-binds.ts"::liveCreateWhenNarrowing
   binds fn live_refined_int_subtyping(pair: RefinedIntPair) -> SubtypeVerdict = "../../tests/dogfood-adapters/v088-core-binds.ts"::liveRefinedIntSubtyping
   binds fn live_fmt_effect_let(has_let_in_effect: Bool) -> FmtEffectVerdict = "../../tests/dogfood-adapters/v088-core-binds.ts"::liveFmtEffectLet
+  binds fn live_v09_core_disjoint_case(c: UntaggedDisjointCase) -> UntaggedDisjointVerdict = "../../tests/dogfood-adapters/v09-track1-binds.ts"::liveV09CoreDisjointCase
+  binds fn live_v09_track2_case(c: Track2ParityCase) -> Bool = "../../tests/dogfood-adapters/v09-track2-binds.ts"::liveV09Track2Case
+  binds fn live_v09_track3_case(c: Track3ParityCase) -> Bool = "../../tests/dogfood-adapters/v09-track3-binds.ts"::liveV09Track3Case
 
 lattice DiagnosticSeverity = warning < error
 
@@ -89,8 +92,8 @@ record WireFieldSpec {
 }
 
 pub rule supported_header(keyword: String, major: String, minor: String) -> Bool
-  because "The version header accepts canon 0.8 and stays backwards-compatible with legacy 0.5-0.7 raw integer spellings."
-  = keyword == "canon" and major == "0" and (minor == "8" or minor == "7" or minor == "6" or minor == "5")
+  because "The version header accepts canon 0.9 and 0.8 alongside legacy 0.5-0.7 raw integer spellings."
+  = keyword == "canon" and major == "0" and (minor == "9" or minor == "8" or minor == "7" or minor == "6" or minor == "5")
 
 rule identifier_case_ok(role: IdentifierRole, pascal_case: Bool, snake_case: Bool) -> Bool
   because "Types use PascalCase, Canon names use snake_case, and host exports and contextual fields have their own lexical rules."

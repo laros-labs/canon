@@ -34,6 +34,10 @@ export function typeKeySegment(t: SemType): string {
       return 'Bool';
     case 'int':
       return 'Int';
+    case 'decimal':
+      return `Dec_${t.precision}_${t.scale}`;
+    case 'interval':
+      return `Intv_${typeKeySegment(t.elem)}_`;
     case 'timestamp':
       return 'Timestamp';
     case 'duration':
@@ -160,12 +164,13 @@ export function substituteSemType(t: SemType, subst: ReadonlyMap<string, SemType
       return out;
     }
     case 'union': {
-      const variants = new Map<string, readonly SemType[]>();
       const newArgs = t.typeArgs?.map(a => substituteSemType(a, subst, cache));
       const baseName = t.genericBaseName ?? t.name;
       const concreteName = newArgs !== undefined && newArgs.length > 0 ? mangleGenericName(baseName, newArgs) : t.name;
       const displayName =
         newArgs !== undefined && newArgs.length > 0 ? `${baseName}<${newArgs.map(formatSemType).join(', ')}>` : t.displayName;
+      const variants = new Map<string, readonly SemType[]>();
+      const namedVariants = t.namedVariants !== undefined ? new Map<string, readonly import('../types.ts').NamedVariantField[]>() : undefined;
       const out: Extract<SemType, { kind: 'union' }> = {
         kind: 'union',
         area: t.area,
@@ -176,13 +181,18 @@ export function substituteSemType(t: SemType, subst: ReadonlyMap<string, SemType
         ...(t.isRec ? { isRec: true } : {}),
         ...(t.maxDepth !== undefined ? { maxDepth: t.maxDepth } : {}),
         variants,
+        ...(namedVariants !== undefined ? { namedVariants } : {}),
       };
       cache.set(t, out);
       for (const [vn, argTs] of t.variants) {
-        variants.set(
-          vn,
-          argTs.map(a => substituteSemType(a, subst, cache)),
-        );
+        const nf = t.namedVariants?.get(vn);
+        if (nf !== undefined && namedVariants !== undefined) {
+          const substNf = nf.map(f => ({ ...f, type: substituteSemType(f.type, subst, cache) }));
+          namedVariants.set(vn, substNf);
+          variants.set(vn, substNf.map(f => f.type));
+        } else {
+          variants.set(vn, argTs.map(a => substituteSemType(a, subst, cache)));
+        }
       }
       return out;
     }
@@ -253,6 +263,8 @@ export function instantiateGenericType(
   }
   if (entry.semType.kind === 'union') {
     const variants = new Map<string, readonly SemType[]>();
+    const namedVariants =
+      entry.semType.namedVariants !== undefined ? new Map<string, readonly import('../types.ts').NamedVariantField[]>() : undefined;
     const inst: Extract<SemType, { kind: 'union' }> = {
       kind: 'union',
       area: entry.area,
@@ -263,14 +275,19 @@ export function instantiateGenericType(
       ...(entry.isRec ? { isRec: true } : {}),
       ...(entry.maxDepth !== undefined ? { maxDepth: entry.maxDepth } : {}),
       variants,
+      ...(namedVariants !== undefined ? { namedVariants } : {}),
     };
     cache.set(cacheKey, inst);
     const subCache = new Map<SemType, SemType>([[entry.semType, inst]]);
     for (const [vn, argTs] of entry.semType.variants) {
-      variants.set(
-        vn,
-        argTs.map(at => substituteSemType(at, subst, subCache)),
-      );
+      const nf = entry.semType.namedVariants?.get(vn);
+      if (nf !== undefined && namedVariants !== undefined) {
+        const substNf = nf.map(f => ({ ...f, type: substituteSemType(f.type, subst, subCache) }));
+        namedVariants.set(vn, substNf);
+        variants.set(vn, substNf.map(f => f.type));
+      } else {
+        variants.set(vn, argTs.map(at => substituteSemType(at, subst, subCache)));
+      }
     }
     return inst;
   }

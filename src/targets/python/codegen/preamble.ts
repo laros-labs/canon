@@ -1,3 +1,5 @@
+import { PY_RUNTIME_V09_CODE, PY_RUNTIME_V09_IMPORTS } from './runtime-v09.ts';
+
 const PY_PREAMBLE_HYPOTHESIS = `
 try:
     from hypothesis import strategies as st
@@ -12,7 +14,7 @@ import functools
 import itertools
 import re
 from typing import Any, Callable, Generic, Literal, TypeAlias, TypeVar
-`;
+${PY_RUNTIME_V09_IMPORTS}`;
 
 const PY_PREAMBLE_CODE = `_T = TypeVar('_T')
 _E = TypeVar('_E')
@@ -101,6 +103,8 @@ def canon_eq(a: Any, b: Any) -> bool:
         return True
     if a is None or b is None:
         return a is b
+    if isinstance(a, _Decimal) or isinstance(b, _Decimal):
+        return isinstance(a, _Decimal) and isinstance(b, _Decimal) and a == b
     if isinstance(a, int) and isinstance(b, int):
         return a == b
     if isinstance(a, str) and isinstance(b, str):
@@ -116,6 +120,8 @@ def canon_eq(a: Any, b: Any) -> bool:
     if isinstance(a, CanonRecord) and isinstance(b, CanonRecord):
         da, db = dict(a._fields), dict(b._fields)
         return da.keys() == db.keys() and all(canon_eq(da[k], db[k]) for k in da)
+    if isinstance(a, CanonInterval) and isinstance(b, CanonInterval):
+        return canon_eq(a.start, b.start) and canon_eq(a.end, b.end)
     if is_dataclass(a) and is_dataclass(b) and not isinstance(a, type) and not isinstance(b, type):
         return type(a) is type(b) and all(canon_eq(getattr(a, f.name), getattr(b, f.name)) for f in _dc_fields(a))
     if isinstance(a, (tuple, list)) and isinstance(b, (tuple, list)):
@@ -138,8 +144,10 @@ def _canon_type_tag(v: Any) -> int:
     if isinstance(v, tuple): return 10
     if isinstance(v, list): return 11
     if isinstance(v, dict): return 12
+    if isinstance(v, _Decimal): return 14
+    if isinstance(v, CanonInterval): return 15
     if is_dataclass(v) and not isinstance(v, type): return 13
-    return 14
+    return 16
 
 def canon_compare(a: Any, b: Any) -> int:
     if a is b: return 0
@@ -165,6 +173,10 @@ def canon_compare(a: Any, b: Any) -> int:
     if ta == 12:
         kfn = functools.cmp_to_key(lambda x, y: canon_compare(x[0], y[0]))
         return _cmp_map(sorted(a.items(), key=kfn), sorted(b.items(), key=kfn), canon_compare, canon_compare)
+    if ta == 14: return -1 if a < b else (1 if a > b else 0)
+    if ta == 15:
+        sc = canon_compare(a.start, b.start)
+        return sc if sc != 0 else canon_compare(a.end, b.end)
     if ta == 13:
         nc = compare_code_points(type(a).__name__, type(b).__name__)
         if nc != 0: return nc
@@ -366,6 +378,8 @@ def serialize_canon_json(val: Any) -> Any:
     if isinstance(val, CanonVariant):
         return {'kind': val.kind} if not val.args else {'kind': val.kind, 'args': [serialize_canon_json(a) for a in val.args]}
     if isinstance(val, CanonRecord): return {k: serialize_canon_json(v) for k, v in val._fields}
+    if isinstance(val, _Decimal): return _canon_format_decimal(val)
+    if isinstance(val, CanonInterval): return {'start': serialize_canon_json(val.start), 'end': serialize_canon_json(val.end)}
     if is_dataclass(val) and not isinstance(val, type):
         return {f.name: serialize_canon_json(getattr(val, f.name)) for f in _dc_fields(val)}
     if isinstance(val, dict): return {str(k): serialize_canon_json(v) for k, v in val.items()}
@@ -378,4 +392,5 @@ export function emitPyPreamble(lines: string[], includeHypothesis = true): void 
   lines.push(PY_PREAMBLE_HEAD);
   if (includeHypothesis) lines.push(PY_PREAMBLE_HYPOTHESIS);
   lines.push(PY_PREAMBLE_CODE);
+  lines.push(PY_RUNTIME_V09_CODE);
 }

@@ -1,4 +1,6 @@
 import { OPTIONAL_FILTER_HELPER } from './preamble-compare.ts';
+import { METIOR_DECIMAL_RUNTIME_BLOCKS } from './metior-runtime.ts';
+import { V09_ALL_RUNTIME_BLOCKS, V09_INTERVAL_RUNTIME_BLOCKS, V09_LIST_RUNTIME_BLOCKS } from './runtime-v09.ts';
 import { TS_CHECK_STRING_FORMAT_HELPER } from './string-formats.ts';
 
 /** Emits core Canon runtime types, option/result constructors, and error classes. */
@@ -351,15 +353,24 @@ const OPTIONAL_HELPERS: readonly OptionalHelperSpec[] = [
   OPTIONAL_FILTER_HELPER,
 ];
 
-/** Emits referenced set/map/arithmetic helpers and JSON serialization runtime helpers. */
-export function emitPreambleHelpers(lines: string[], usedIdents?: ReadonlySet<string>): void {
+/** Emits referenced set/map/arithmetic/v0.9 helpers and JSON serialization runtime helpers. */
+export function emitPreambleHelpers(
+  lines: string[],
+  usedIdents?: ReadonlySet<string>,
+  decimalRuntime: 'builtin' | 'metior' = 'builtin',
+): void {
+  const v09Blocks =
+    decimalRuntime === 'metior'
+      ? [...METIOR_DECIMAL_RUNTIME_BLOCKS, ...V09_INTERVAL_RUNTIME_BLOCKS, ...V09_LIST_RUNTIME_BLOCKS]
+      : V09_ALL_RUNTIME_BLOCKS;
+  const allHelpers: readonly OptionalHelperSpec[] = [...OPTIONAL_HELPERS, ...v09Blocks];
   let needed: Set<string> | undefined;
   if (usedIdents !== undefined) {
     needed = new Set(usedIdents);
     let changed = true;
     while (changed) {
       changed = false;
-      for (const h of OPTIONAL_HELPERS) {
+      for (const h of allHelpers) {
         if (!needed.has(h.name)) continue;
         for (const dep of h.deps) {
           if (!needed.has(dep)) {
@@ -370,7 +381,7 @@ export function emitPreambleHelpers(lines: string[], usedIdents?: ReadonlySet<st
       }
     }
   }
-  for (const h of OPTIONAL_HELPERS) {
+  for (const h of allHelpers) {
     if (needed === undefined || needed.has(h.name)) {
       lines.push(...h.lines);
     }

@@ -158,7 +158,11 @@ export function buildTypeDeclItems(orderedTypes: readonly OrderedTypeEntry[], ba
       });
     } else if (u.kind === 'entity') {
       items.push({ exported: td.exported, name: td.tsName, lines: [`${exp}type ${td.tsName} = EntityHandle<'${u.name}'>;`] });
-      const fieldLines = [...u.fields.entries()].map(([fn, fi]) => `  readonly ${fn}: ${resolveTypeNameTS(fi.type, baseCtx)};`);
+      const fieldLines: string[] = [];
+      for (const [fn, fi] of u.fields) {
+        if (baseCtx.stripGhost && fi.isGhost) continue;
+        fieldLines.push(`  readonly ${fn}: ${resolveTypeNameTS(fi.type, baseCtx)};`);
+      }
       items.push({
         exported: td.exported,
         name: `${td.tsName}_Fields`,
@@ -169,6 +173,20 @@ export function buildTypeDeclItems(orderedTypes: readonly OrderedTypeEntry[], ba
       for (const [fn, ft] of u.fields) recLines.push(`  readonly ${fn}: ${resolveTypeNameTS(ft, baseCtx)};`);
       recLines.push('}');
       items.push({ exported: td.exported, name: td.tsName, lines: recLines });
+      if (u.where !== undefined) {
+        const ownerArea = baseCtx.program.areas.get(td.areaName) ?? baseCtx.area;
+        const whereIr = lowerExpr(
+          u.where,
+          { area: ownerArea, program: baseCtx.program, vars: new Map(), selfType: u },
+          { kind: 'bool' },
+        );
+        const pred = compileIrExpr(whereIr, cloneCompileCtx(baseCtx, { vars: new Map([['self', 'v_self']]), selfType: u }));
+        items.push({
+          exported: td.exported,
+          name: `wf_${td.tsName}`,
+          lines: [`${exp}function wf_${td.tsName}(v_self: ${td.tsName}): boolean { return ${pred}; }`],
+        });
+      }
     } else if (u.kind === 'union') {
       const variants: string[] = [];
       const ords: string[] = [];
@@ -414,6 +432,12 @@ export function compileAtomDefaultField(t: SemType, ctx: CompileContext, indexEx
     case 'timestamp':
     case 'duration':
       return '0n';
+    case 'decimal':
+      return ctx.decimalRuntime === 'metior' ? `decimalFromInt(0n, ${u.scale})` : `makeCanonDecimal(0n, ${u.scale})`;
+    case 'interval': {
+      const elDef = compileAtomDefaultField(u.elem, ctx, indexExpr, atomPrefix);
+      return `{ start: ${elDef}, end: ${elDef} }`;
+    }
     case 'string':
       return JSON.stringify('');
     case 'opaque': {

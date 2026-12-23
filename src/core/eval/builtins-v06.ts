@@ -1,8 +1,9 @@
 import type { AreaEnv, ProgramEnv } from '../env.ts';
 import type { IrArea, IrExpr } from '../ir/types.ts';
 import { unwrapType, type SemType } from '../types.ts';
+import { sumDecimals, type CanonDecimal } from './decimal.ts';
 import { evalIrBalancedPair, type EvalIrExprFn } from './hints.ts';
-import { canonValueEquals, EvalAbortError, makeCanonMap, makeCanonSet, type CanonValue, type StateReaderHooks } from './values.ts';
+import { canonValueEquals, compareCanonValues, EvalAbortError, makeCanonMap, makeCanonSet, type CanonValue, type StateReaderHooks } from './values.ts';
 
 function lookupLatticeSem(area: AreaEnv, program: ProgramEnv, lArea: string, lName: string) {
   const owner = program.areas.get(lArea) ?? area;
@@ -150,6 +151,16 @@ export function evalV06Builtin(
     case 'to_list': {
       const s = ev(args[0]!);
       if (s.kind !== 'set') throw new EvalAbortError(`to_list expects Set, got ${s.kind}.`);
+      const argColT = unwrapType(args[0]!.type);
+      const elemU = argColT.kind === 'set' ? unwrapType(argColT.elem) : undefined;
+      if (elemU?.kind === 'entity' && elemU.keyField !== undefined && stateReader !== undefined) {
+        const kf = elemU.keyField;
+        const sorted = [...s.elements].sort((a, b) => {
+          if (a.kind !== 'handle' || b.kind !== 'handle') return compareCanonValues(a, b);
+          return compareCanonValues(stateReader.readEntityField(a, kf, elemU.area), stateReader.readEntityField(b, kf, elemU.area));
+        });
+        return { kind: 'list', elements: sorted };
+      }
       return { kind: 'list', elements: s.elements };
     }
     case 'sum': {
@@ -157,6 +168,18 @@ export function evalV06Builtin(
       if (col.kind !== 'set' && col.kind !== 'list') throw new EvalAbortError(`sum expects Set or List, got ${col.kind}.`);
       const argColT = unwrapType(args[0]!.type);
       const argElemU = argColT.kind === 'set' || argColT.kind === 'list' ? unwrapType(argColT.elem) : undefined;
+      if (argElemU?.kind === 'decimal') {
+        const decs = col.elements.map(el => {
+          if (el.kind !== 'decimal') throw new EvalAbortError(`sum element must be Decimal, got ${el.kind}.`);
+          return el as CanonDecimal;
+        });
+        return sumDecimals(decs, argElemU.scale);
+      }
+      if (col.elements.length > 0 && col.elements[0]!.kind === 'decimal') {
+        const decs = col.elements as readonly CanonDecimal[];
+        const maxScale = decs.reduce((m, d) => Math.max(m, d.scale), 0);
+        return sumDecimals(decs, maxScale);
+      }
       const isDur = argElemU?.kind === 'duration' || hintU?.kind === 'duration';
       if (col.elements.length === 0) return isDur ? { kind: 'duration', ticks: 0n } : { kind: 'int', value: 0n };
       let total = 0n;
@@ -168,7 +191,7 @@ export function evalV06Builtin(
         } else if (el.kind === 'int') {
           total += el.value;
         } else {
-          throw new EvalAbortError(`sum element must be Int or Duration, got ${el.kind}.`);
+          throw new EvalAbortError(`sum element must be Int, Decimal, or Duration, got ${el.kind}.`);
         }
       }
       return kind === 'duration' ? { kind: 'duration', ticks: total } : { kind: 'int', value: total };

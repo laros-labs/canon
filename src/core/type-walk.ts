@@ -21,6 +21,7 @@ function walkSemType(t: SemType, decide: (node: SemType) => WalkDecision, option
     case 'unit':
     case 'bool':
     case 'int':
+    case 'decimal':
     case 'timestamp':
     case 'duration':
     case 'string':
@@ -41,6 +42,7 @@ function walkSemType(t: SemType, decide: (node: SemType) => WalkDecision, option
     case 'option':
     case 'set':
     case 'list':
+    case 'interval':
       return walkSemType(u.elem, decide, options, cycleStack);
     case 'result':
       return walkSemType(u.ok, decide, options, cycleStack) || walkSemType(u.err, decide, options, cycleStack);

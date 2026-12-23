@@ -183,7 +183,13 @@ export async function runCheck(args: readonly string[]): Promise<number> {
 
   const strictImportsOnly = cfgRes.hasConfigFile && !usedExplicitFiles;
   const checkCache = cfgRes.hasConfigFile && !noCache ? loadCheckCache(workspaceRoot) : undefined;
-  const staticRes = checkProgram(parsedSpecs, { draft, strictImportsOnly, skipRuntimeChecks: true, collectTimings: profile });
+  const staticRes = checkProgram(parsedSpecs, {
+    draft,
+    strictImportsOnly,
+    skipRuntimeChecks: true,
+    collectTimings: profile,
+    manifestCodec: cfgRes.config.codec,
+  });
 
   const tParallelStart = profile ? Date.now() : 0;
   let runtimeWallMs = 0;

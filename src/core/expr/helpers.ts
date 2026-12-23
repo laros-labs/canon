@@ -4,6 +4,7 @@ import { checkAreaImportAllowed, ctorType, resolveConstructor, resolveNamedTypeR
 import { matchesAlphabet } from '../string-formats.ts';
 import { lub, unwrapType, type SemType } from '../types.ts';
 export { matchesAlphabet };
+import { decimalLiteralPrecision } from '../checker/decimal-check.ts';
 import { containsTypeParam } from '../resolver/generics.ts';
 import type { CheckContext } from './context.ts';
 import { diag, type SynthOps } from './context.ts';
@@ -62,10 +63,16 @@ export function pathKeyForExpr(expr: Expr): string | null {
 function synthUnambiguousProbe(expr: Expr, ctx: CheckContext): SemType | null {
   if (expr.kind === 'paren') return synthUnambiguousProbe(expr.inner, ctx);
   if (expr.kind === 'int') return { kind: 'int' };
+  if (expr.kind === 'decimal') {
+    return { kind: 'decimal', precision: decimalLiteralPrecision(expr.unscaled, expr.scale), scale: expr.scale };
+  }
   if (expr.kind === 'unary' && expr.op === '-') {
     let inner = expr.operand;
     while (inner.kind === 'paren') inner = inner.inner;
     if (inner.kind === 'int') return { kind: 'int' };
+    if (inner.kind === 'decimal') {
+      return { kind: 'decimal', precision: decimalLiteralPrecision(inner.unscaled, inner.scale), scale: inner.scale };
+    }
   }
   if (expr.kind === 'string') return { kind: 'string' };
   if (expr.kind === 'bool') return { kind: 'bool' };
@@ -91,6 +98,14 @@ function synthUnambiguousProbe(expr: Expr, ctx: CheckContext): SemType | null {
     const u = unwrapType(t);
     if (u.kind === 'error' || containsTypeParam(u)) return null;
     return t;
+  }
+  if (expr.kind === 'named_variant_lit') {
+    const ctor = resolveConstructor(ctx.area, ctx.program, expr.name);
+    if (ctor.entry?.kind !== 'union_variant') return null;
+    const owner = ctx.program.areas.get(ctor.entry.area);
+    const td = owner?.types.get(ctor.entry.unionName);
+    if (td === undefined || (td.typeParams !== undefined && td.typeParams.length > 0)) return null;
+    return td.semType;
   }
   return null;
 }
@@ -172,6 +187,9 @@ function collectPatternBinders(pat: Pattern, out: Set<string>): void {
       return;
     case 'variant':
       for (const a of pat.args) collectPatternBinders(a, out);
+      if (pat.namedFields !== undefined) {
+        for (const fp of pat.namedFields) collectPatternBinders(fp.pattern, out);
+      }
       return;
     default:
       return;
@@ -212,6 +230,7 @@ export function findFreeOuterLocal(
       return null;
     }
     case 'record_lit':
+    case 'named_variant_lit':
       for (const f of expr.fields) {
         const fh = findFreeOuterLocal(f.value, outerLocals, shadowed);
         if (fh !== null) return fh;

@@ -5,6 +5,7 @@ import { hasRefinement } from './canonical.ts';
 import { lowerBuiltinCall } from './lower-builtins.ts';
 import { lowerBinaryExpr, lowerCallExpr, lowerRecordLit } from './lower-expr-helpers.ts';
 import { lowerPattern } from './lower-patterns.ts';
+import { lowerDecimalLit, resolveTerminalAcyclicMaxHops } from './lower-v09.ts';
 import { resolveGenericUnionInst, resolveTypeInCtx, type ProgramMonoState } from './monomorphize.ts';
 import type { IrExpr } from './types.ts';
 import { isUsableType, unifyRelower } from './unify.ts';
@@ -83,6 +84,10 @@ function lowerExprUncached(expr: Expr, ctx: LowerContext, expectedHint?: SemType
       return { kind: 'bool', value: expr.value, type: { kind: 'bool' }, span: expr.span };
     case 'int':
       return { kind: 'int', raw: expr.raw, value: BigInt(expr.value), type: { kind: 'int' }, span: expr.span };
+    case 'decimal':
+      return lowerDecimalLit(expr, expectedHint);
+    case 'lambda':
+      return { kind: 'unit', type: { kind: 'error' }, span: expr.span };
     case 'string':
       return { kind: 'string', value: expr.value, type: { kind: 'string' }, span: expr.span };
     case 'none':
@@ -133,8 +138,13 @@ function lowerExprUncached(expr: Expr, ctx: LowerContext, expectedHint?: SemType
           span: expr.span,
         };
       }
-      const operand = lowerExpr(expr.operand, ctx, hintU?.kind === 'duration' ? { kind: 'duration' } : undefined);
-      const t: SemType = unwrapType(operand.type).kind === 'duration' ? { kind: 'duration' } : { kind: 'int' };
+      const operand = lowerExpr(
+        expr.operand,
+        ctx,
+        hintU?.kind === 'duration' ? { kind: 'duration' } : hintU?.kind === 'decimal' ? expectedHint : undefined,
+      );
+      const opU = unwrapType(operand.type);
+      const t: SemType = opU.kind === 'duration' ? { kind: 'duration' } : opU.kind === 'decimal' ? operand.type : { kind: 'int' };
       return { kind: 'unary', op: '-', operand, type: t, span: expr.span };
     }
     case 'binary':
@@ -170,6 +180,10 @@ function lowerExprUncached(expr: Expr, ctx: LowerContext, expectedHint?: SemType
           type: tt.fields.get(fn)?.type ?? { kind: 'error' },
           span: expr.span,
         };
+      if (tt.kind === 'interval') {
+        const type = fn === 'start' || fn === 'end' ? tt.elem : { kind: 'error' as const };
+        return { kind: 'field', target, field: fn, targetKind: 'record', type, span: expr.span };
+      }
       if (tt.kind === 'atom' || tt.kind === 'record')
         return {
           kind: 'field',
@@ -191,6 +205,70 @@ function lowerExprUncached(expr: Expr, ctx: LowerContext, expectedHint?: SemType
     }
     case 'record_lit':
       return lowerRecordLit(expr, ctx, lowerExpr, expectedHint);
+    case 'named_variant_lit': {
+      const ctor = resolveConstructor(ctx.area, ctx.program, expr.name, expectedHint).entry;
+      if (ctor?.kind !== 'union_variant') {
+        return { kind: 'unresolved', segments: expr.name.segments.map(s => s.name), type: { kind: 'error' }, span: expr.span };
+      }
+      const baseU = unwrapType(ctor.unionType);
+      const baseNamed = baseU.kind === 'union' ? baseU.namedVariants?.get(ctor.name) : undefined;
+      if (baseNamed === undefined) {
+        return { kind: 'unresolved', segments: expr.name.segments.map(s => s.name), type: { kind: 'error' }, span: expr.span };
+      }
+      const initMap = new Map(expr.fields.map(f => [f.name.name, f.value] as const));
+      const ownerArea = ctx.program.areas.get(ctor.area) ?? ctx.area;
+      const defaultCtx: LowerContext = {
+        area: ownerArea,
+        program: ctx.program,
+        vars: new Map(),
+        ...(ctx.pureCache !== undefined ? { pureCache: ctx.pureCache } : {}),
+        ...(ctx.typeSubst !== undefined ? { typeSubst: ctx.typeSubst } : {}),
+        ...(ctx.monoState !== undefined ? { monoState: ctx.monoState } : {}),
+      };
+      const rawArgs = baseNamed.map(nf => {
+        const provided = initMap.get(nf.name);
+        if (provided !== undefined) return lowerExpr(provided, ctx, nf.type);
+        return nf.defaultValue !== undefined
+          ? lowerExpr(nf.defaultValue, defaultCtx, nf.type)
+          : { kind: 'unit' as const, type: { kind: 'error' as const }, span: expr.span };
+      });
+      const instUnion =
+        resolveGenericUnionInst(
+          ctor,
+          expectedHint,
+          rawArgs.map(a => a.type),
+          ctx.program,
+          ctx.monoState,
+        ) ?? ctor.unionType;
+      const u = unwrapType(instUnion);
+      const ord = u.kind === 'union' ? [...u.variants.keys()].indexOf(ctor.name) : 0;
+      const instNamed = u.kind === 'union' ? (u.namedVariants?.get(ctor.name) ?? baseNamed) : baseNamed;
+      const paramTypes = instNamed.map(nf => nf.type);
+      const args = rawArgs.map((a, i) => {
+        const nf = instNamed[i]!;
+        const provided = initMap.get(nf.name);
+        if (provided !== undefined && !isSubtype(a.type, nf.type)) return lowerExpr(provided, ctx, nf.type);
+        if (provided === undefined && nf.defaultValue !== undefined && !isSubtype(a.type, nf.type)) {
+          return lowerExpr(nf.defaultValue, defaultCtx, nf.type);
+        }
+        return a;
+      });
+      return {
+        kind: 'call',
+        target: {
+          kind: 'union_variant',
+          area: ctor.area,
+          typeName: u.kind === 'union' ? u.name : ctor.unionName,
+          name: ctor.name,
+          isStateReader: false,
+          paramTypes,
+          ordinal: ord >= 0 ? ord : 0,
+        },
+        args,
+        type: instUnion,
+        span: expr.span,
+      };
+    }
     case 'with': {
       const target = lowerExpr(expr.target, ctx, expectedHint),
         u = unwrapType(target.type),
@@ -317,7 +395,17 @@ function lowerExprUncached(expr: Expr, ctx: LowerContext, expectedHint?: SemType
           step = lowerExpr(expr.step, subLowerContext(ctx, new Map([[expr.item.name, itemType]])), { kind: 'option', elem: itemType });
         }
       }
-      return { kind: 'terminal', item: expr.item.name, itemType, start, step, type: { kind: 'option', elem: itemType }, span: expr.span };
+      const maxHops = resolveTerminalAcyclicMaxHops(expr.item.name, itemType, step);
+      return {
+        kind: 'terminal',
+        item: expr.item.name,
+        itemType,
+        start,
+        step,
+        ...(maxHops !== undefined ? { maxHops } : {}),
+        type: { kind: 'option', elem: itemType },
+        span: expr.span,
+      };
     }
     case 'join_over': {
       const iter = lowerExpr(expr.iter, ctx);

@@ -1,0 +1,40 @@
+canon 0.9
+
+fragment area canon_python
+
+enum PyStoreWitnessRequirement = py_witness_omitted | py_witness_optional | py_witness_required
+
+enum PyStoreAccessMode = py_access_read_only | py_access_read_write
+
+grid py_ghost_witness_requirement(has_choose: Bool, has_ghost_state: Bool) -> PyStoreWitnessRequirement
+  because "Generated Python StorePort Protocols require ghost_witnesses only when an exported action depends on ghost state."
+{
+  | has_choose | has_ghost_state | => requirement          |
+  | false      | false           | => py_witness_omitted   |
+  | true       | false           | => py_witness_optional  |
+  | false      | true            | => py_witness_required  |
+  | true       | true            | => py_witness_required  |
+}
+
+grid py_store_protocol_access_mode(is_local_area: Bool, is_reads_dep: Bool) -> PyStoreAccessMode
+  because "Python StorePort Protocols expose read-only lookup methods for reads/use areas and full write-batch methods for the owning area."
+{
+  | is_local_area | is_reads_dep | => mode                 |
+  | true          | false        | => py_access_read_write |
+  | false         | true         | => py_access_read_only  |
+  | false         | false        | => py_access_read_only  |
+  | true          | true         | => py_access_read_write |
+}
+
+rule py_store_protocol_read_only_for_reads(is_reads_dep: Bool) -> Bool
+  because "Cross-area reads dependencies in Python StorePort Protocols must remain strictly read-only."
+  = py_store_protocol_access_mode(false, is_reads_dep) == py_access_read_only
+
+enum PyStoreParityCase = ghost_witness_required | ghost_witness_omitted | reads_dep_read_only
+
+law live_py_store_parity [pure]
+  because "Live pythonStoreEmitter enforces conditional ghost_witnesses and read-only cross-area reads in Python Protocols."
+{
+  for any c: PyStoreParityCase:
+    live_py_store_parity_case(c)
+}

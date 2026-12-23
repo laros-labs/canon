@@ -125,7 +125,7 @@ function parseNot(p: ParserCursor, allowBrace: boolean): Expr {
 }
 
 function parseCmp(p: ParserCursor, allowBrace: boolean): Expr {
-  const left = parseSet(p, allowBrace);
+  const left = parsePipe(p, allowBrace);
   let op: BinaryOp | undefined;
   if (p.matchPunct('==')) op = '==';
   else if (p.matchPunct('!=')) op = '!=';
@@ -141,8 +141,29 @@ function parseCmp(p: ParserCursor, allowBrace: boolean): Expr {
   }
 
   if (op !== undefined) {
-    const right = parseSet(p, allowBrace);
+    const right = parsePipe(p, allowBrace);
     return { kind: 'binary', op, left, right, span: makeSpan(left.span.start, right.span.end) };
+  }
+  return left;
+}
+
+function parsePipe(p: ParserCursor, allowBrace: boolean): Expr {
+  let left = parseSet(p, allowBrace);
+  while (p.matchPunct('|>')) {
+    const pipeTok = p.prev();
+    const rhs = parseSet(p, allowBrace);
+    if (rhs.kind === 'builtin') {
+      left = { kind: 'builtin', name: rhs.name, args: [left, ...rhs.args], span: makeSpan(left.span.start, rhs.span.end) };
+    } else if (rhs.kind !== 'call' || rhs.callee.kind !== 'ref') {
+      p.errorAt(
+        'E109',
+        rhs.span,
+        'Right-hand side of "|>" must be a call "name(...)" (e.g. "x |> f(a, b)" or "x |> f()").',
+      );
+      left = { kind: 'call', callee: rhs, args: [left], span: makeSpan(left.span.start, pipeTok.span.end) };
+    } else {
+      left = { kind: 'call', callee: rhs.callee, args: [left, ...rhs.args], span: makeSpan(left.span.start, rhs.span.end) };
+    }
   }
   return left;
 }

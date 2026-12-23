@@ -1,3 +1,4 @@
+import { formatDecimal } from '../../../core/eval/decimal.ts';
 import { enumerateFiniteValues } from '../../../core/eval/enumerate.ts';
 import type { CanonValue } from '../../../core/eval/values.ts';
 import { extractLinearIntBounds, needsBoxedOption } from '../../../core/ir/canonical.ts';
@@ -18,6 +19,17 @@ function canonValToTsLit(val: CanonValue, t: SemType, ctx: CompileContext): stri
     case 'timestamp':
     case 'duration':
       return `${val.kind === 'int' ? val.value : val.ticks}n`;
+    case 'decimal':
+      return ctx.decimalRuntime === 'metior'
+        ? `parseCanonDecimalLiteral(${JSON.stringify(formatDecimal(val))})`
+        : `makeCanonDecimal(${val.mantissa}n, ${val.scale})`;
+    case 'interval': {
+      const u = unwrapType(t);
+      const elT = u.kind === 'interval' ? u.elem : ({ kind: 'error' } as const);
+      const s = canonValToTsLit(val.start, elT, ctx);
+      const e = canonValToTsLit(val.end, elT, ctx);
+      return s !== null && e !== null ? `{ start: ${s}, end: ${e} }` : null;
+    }
     case 'string':
       return JSON.stringify(val.value);
     case 'enum':

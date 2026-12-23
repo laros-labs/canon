@@ -117,6 +117,53 @@ export function parsePatternAtom(p: ParserCursor, inGrid: boolean): PatternAtom 
 
   const qname = parseQualifiedName(p);
   if (p.matchPunct('{')) {
+    const lastSeg = qname.segments[qname.segments.length - 1]!;
+    if (!isPascalCase(lastSeg.name)) {
+      checkVariantQualifiedCase(p, qname);
+      const namedFields: FieldPat[] = [];
+      let hasRest = false;
+      while (!p.atPunct('}') && !p.atEof()) {
+        const before = p.pos;
+        if (p.matchPunct('..')) {
+          hasRest = true;
+          p.matchPunct(',');
+          if (!p.atPunct('}')) {
+            p.errorAt('E101', p.peek().span, '".." must be the last item in a named variant pattern.');
+          }
+          break;
+        }
+        if (p.matchKw('let')) {
+          const letStart = p.prev().span.start;
+          const fName = p.expectContextualIdent('snake', 'Pattern binder');
+          const fSpan = makeSpan(letStart, fName.span.end);
+          if (inGrid) {
+            p.errorAt('E107', fSpan, `Pattern binder "let ${fName.name}" is not allowed inside a grid row.`);
+          }
+          namedFields.push({ name: fName, pattern: { kind: 'binder', name: fName, span: fSpan }, span: fSpan });
+        } else {
+          const fName = p.expectFieldName(true);
+          p.expectPunct(':');
+          const pattern = parseSinglePattern(p, inGrid);
+          namedFields.push({ name: fName, pattern, span: makeSpan(fName.span.start, pattern.span.end) });
+        }
+        if (!p.matchPunct(',')) {
+          if (!p.atPunct('}')) {
+            p.errorAt('E101', p.peek().span, `Expected "," or "}" in named variant pattern, got ${p.describeToken(p.peek())}.`);
+          }
+          break;
+        }
+        if (p.pos === before && !p.atEof()) p.advance();
+      }
+      const end = p.expectPunct('}').span.end;
+      return {
+        kind: 'variant',
+        name: qname,
+        args: [],
+        namedFields,
+        ...(hasRest ? { hasRest: true } : {}),
+        span: makeSpan(start, end),
+      };
+    }
     const typeRef = toRecordTypeRef(p, qname, 'Record pattern');
 
     const fields = p.parseDelimited(

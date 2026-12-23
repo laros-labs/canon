@@ -2,6 +2,8 @@ import type { Expr } from '../ast.ts';
 import type { Span } from '../diagnostics.ts';
 import { lookupType, resolveNamedTypeRef } from '../env.ts';
 import { formatSemType, unwrapType, type SemType } from '../types.ts';
+import { checkCombinatorBuiltin } from '../checker/combinators.ts';
+import { checkDecimalOrIntervalBuiltin } from '../checker/decimal-check.ts';
 import { checkStdBuiltin } from './builtins-std.ts';
 import {
   checkAssumeAtomArea,
@@ -23,6 +25,10 @@ export function checkBuiltinOrCall(
   ops: SynthOps,
   expectedHint?: SemType,
 ): SemType {
+  const combRes = checkCombinatorBuiltin(name, args, span, ctx, ops, expectedHint);
+  if (combRes !== undefined) return combRes;
+  const decIntRes = checkDecimalOrIntervalBuiltin(name, args, span, ctx, ops, expectedHint);
+  if (decIntRes !== undefined) return decIntRes;
   const stdRes = checkStdBuiltin(name, args, span, ctx, ops, expectedHint);
   if (stdRes !== undefined) return stdRes;
 

@@ -1,3 +1,4 @@
+import { formatDecimal } from '../eval/decimal.ts';
 import type { CanonValue } from '../eval/values.ts';
 import { formatCanonValue } from '../eval/values.ts';
 import { unwrapType, type SemType } from '../types.ts';
@@ -18,6 +19,12 @@ export function canonValueToTraceWire(val: CanonValue, semType?: SemType): unkno
       return val.value;
     case 'int':
       return { $int: val.value.toString() };
+    case 'decimal':
+      return formatDecimal(val);
+    case 'interval': {
+      const elemT = uType?.kind === 'interval' ? uType.elem : undefined;
+      return { start: canonValueToTraceWire(val.start, elemT), end: canonValueToTraceWire(val.end, elemT) };
+    }
     case 'timestamp':
     case 'duration':
       return { $int: val.ticks.toString() };

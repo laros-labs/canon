@@ -22,6 +22,8 @@ export function finiteCardinality(
     case 'lattice':
       return t.members.length;
     case 'int':
+    case 'decimal':
+    case 'interval':
     case 'timestamp':
     case 'duration':
     case 'opaque':

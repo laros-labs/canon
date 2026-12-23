@@ -10,6 +10,7 @@ import {
   entityAtomGuards,
 } from './arbitraries-rec.ts';
 import { compileRefinedStringArbitrary, stringUnitArb } from './arbitraries-string.ts';
+import { compileDecimalArbitrary, compileIntervalArbitrary, extractLinearDecimalBounds } from './arb-v09.ts';
 export { entityAtomGuards } from './arbitraries-rec.ts';
 import { cloneCompileCtx, compareFnExprForType, hasIdentUsage, type CompileContext, type LocalAtomInfo } from './context.ts';
 import { compileIrExpr } from './expr.ts';
@@ -52,6 +53,10 @@ export function compileTypeArbitrary(
       return 'fc.bigInt({ min: 0n, max: 1_000_000n })';
     case 'duration':
       return 'fc.bigInt({ min: -1_000_000n, max: 1_000_000n })';
+    case 'decimal':
+      return compileDecimalArbitrary(t, ctx);
+    case 'interval':
+      return compileIntervalArbitrary(t, ctx, rec(t.elem));
     case 'string':
       return `fc.string({ minLength: 0, maxLength: 64, unit: 'grapheme-composite' })`;
     case 'opaque': {
@@ -89,6 +94,15 @@ export function compileTypeArbitrary(
           const pred = compileIrExpr(nlIr, cloneCompileCtx(ctx, { vars: new Map([['self', 'v_self']]), selfType: t.base }));
           code = `$canonFilter(${code}, (v_self) => ${pred})`;
         }
+        return code;
+      }
+      if (bk === 'decimal' && bu.kind === 'decimal') {
+        const { min, max, hasNonLinear } = extractLinearDecimalBounds(t.where, bu.precision, bu.scale);
+        if (min > max) {
+          return `fc.constant(null).map((): never => { throw new Error('Unsatisfiable Decimal refinement domain'); })`;
+        }
+        let code = compileDecimalArbitrary(bu, ctx, { min, max });
+        if (hasNonLinear) code = `$canonFilter(${code}, wf_${tsName})`;
         return code;
       }
       if (bk === 'string' || (bu.kind === 'refined' && bu.base === 'string')) {

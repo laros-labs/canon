@@ -109,6 +109,21 @@ export const GENERATED_CONTRACT_VISIBILITY_MEMBERS: readonly ["contract_exported
 export function decodeGeneratedContractVisibility(raw: unknown): DecodeResult<GeneratedContractVisibility> { return _runDecoder(_dec_GeneratedContractVisibility, raw); }
 export function assertGeneratedContractVisibility(raw: unknown): GeneratedContractVisibility { return _runAsserter("GeneratedContractVisibility", decodeGeneratedContractVisibility, raw); }
 
+export type ZodOptionMode = "zod_opt_null" | "zod_opt_omit" | "zod_opt_undefined" | "zod_opt_nullish";
+export const ZOD_OPTION_MODE_MEMBERS: readonly ["zod_opt_null", "zod_opt_omit", "zod_opt_undefined", "zod_opt_nullish"] = /* @__PURE__ */ Object.freeze(["zod_opt_null", "zod_opt_omit", "zod_opt_undefined", "zod_opt_nullish"] as const);
+export function decodeZodOptionMode(raw: unknown): DecodeResult<ZodOptionMode> { return _runDecoder(_dec_ZodOptionMode, raw); }
+export function assertZodOptionMode(raw: unknown): ZodOptionMode { return _runAsserter("ZodOptionMode", decodeZodOptionMode, raw); }
+
+export type ZodOptionCombinator = "zod_nullable" | "zod_exact_optional" | "zod_optional" | "zod_nullish";
+export const ZOD_OPTION_COMBINATOR_MEMBERS: readonly ["zod_nullable", "zod_exact_optional", "zod_optional", "zod_nullish"] = /* @__PURE__ */ Object.freeze(["zod_nullable", "zod_exact_optional", "zod_optional", "zod_nullish"] as const);
+export function decodeZodOptionCombinator(raw: unknown): DecodeResult<ZodOptionCombinator> { return _runDecoder(_dec_ZodOptionCombinator, raw); }
+export function assertZodOptionCombinator(raw: unknown): ZodOptionCombinator { return _runAsserter("ZodOptionCombinator", decodeZodOptionCombinator, raw); }
+
+export type RefinementLowerMode = "lower_structural" | "lower_custom_check";
+export const REFINEMENT_LOWER_MODE_MEMBERS: readonly ["lower_structural", "lower_custom_check"] = /* @__PURE__ */ Object.freeze(["lower_structural", "lower_custom_check"] as const);
+export function decodeRefinementLowerMode(raw: unknown): DecodeResult<RefinementLowerMode> { return _runDecoder(_dec_RefinementLowerMode, raw); }
+export function assertRefinementLowerMode(raw: unknown): RefinementLowerMode { return _runAsserter("RefinementLowerMode", decodeRefinementLowerMode, raw); }
+
 
 
 export type _O_EnumLikeKind = "enum_like_enum" | "enum_like_subset" | "enum_like_lattice";
@@ -131,6 +146,9 @@ type _O_ContractCloneSeverity = "sev_skip" | "sev_warn" | "sev_error";
 type _O_ContractMatchKind = "match_none" | "match_proper_subset" | "match_exact_set" | "match_exact_ordered";
 type _O_ContractCandidateVerdict = "candidate_report" | "candidate_allowlisted" | "candidate_ignored";
 type _O_GeneratedContractVisibility = "contract_exported" | "contract_omitted";
+type _O_ZodOptionMode = "zod_opt_null" | "zod_opt_omit" | "zod_opt_undefined" | "zod_opt_nullish";
+type _O_ZodOptionCombinator = "zod_nullable" | "zod_exact_optional" | "zod_optional" | "zod_nullish";
+type _O_RefinementLowerMode = "lower_structural" | "lower_custom_check";
 const _mapTo_EnumLikeKind: Readonly<Record<string, _O_EnumLikeKind>> = { enum_like_enum: "enum_like_enum", enum_like_subset: "enum_like_subset", enum_like_lattice: "enum_like_lattice" };
 function _dec_EnumLikeKind(raw: unknown, path: string, errs: DecodeError[]): EnumLikeKind { return _dEnum(raw, path, errs, _mapTo_EnumLikeKind, ENUM_LIKE_KIND_MEMBERS, "EnumLikeKind") as EnumLikeKind; }
 function _dec_EnumCompanionSet(raw: unknown, path: string, errs: DecodeError[]): EnumCompanionSet { return ((_rr, _rp): { readonly members: boolean; readonly ordinal: boolean; readonly bounds: boolean; readonly ops: boolean } => { const _ro = _dObj(_rr, _rp, errs); if (_ro === null) return {} as { readonly members: boolean; readonly ordinal: boolean; readonly bounds: boolean; readonly ops: boolean }; return { members: _dBool(Object.prototype.hasOwnProperty.call(_ro, "members") ? _ro.members : undefined, _jp(_rp, "members"), errs), ordinal: _dBool(Object.prototype.hasOwnProperty.call(_ro, "ordinal") ? _ro.ordinal : undefined, _jp(_rp, "ordinal"), errs), bounds: _dBool(Object.prototype.hasOwnProperty.call(_ro, "bounds") ? _ro.bounds : undefined, _jp(_rp, "bounds"), errs), ops: _dBool(Object.prototype.hasOwnProperty.call(_ro, "ops") ? _ro.ops : undefined, _jp(_rp, "ops"), errs) }; })(raw, path) as EnumCompanionSet; }
@@ -172,3 +190,9 @@ const _mapTo_ContractCandidateVerdict: Readonly<Record<string, _O_ContractCandid
 function _dec_ContractCandidateVerdict(raw: unknown, path: string, errs: DecodeError[]): ContractCandidateVerdict { return _dEnum(raw, path, errs, _mapTo_ContractCandidateVerdict, CONTRACT_CANDIDATE_VERDICT_MEMBERS, "ContractCandidateVerdict") as ContractCandidateVerdict; }
 const _mapTo_GeneratedContractVisibility: Readonly<Record<string, _O_GeneratedContractVisibility>> = { contract_exported: "contract_exported", contract_omitted: "contract_omitted" };
 function _dec_GeneratedContractVisibility(raw: unknown, path: string, errs: DecodeError[]): GeneratedContractVisibility { return _dEnum(raw, path, errs, _mapTo_GeneratedContractVisibility, GENERATED_CONTRACT_VISIBILITY_MEMBERS, "GeneratedContractVisibility") as GeneratedContractVisibility; }
+const _mapTo_ZodOptionMode: Readonly<Record<string, _O_ZodOptionMode>> = { zod_opt_null: "zod_opt_null", zod_opt_omit: "zod_opt_omit", zod_opt_undefined: "zod_opt_undefined", zod_opt_nullish: "zod_opt_nullish" };
+function _dec_ZodOptionMode(raw: unknown, path: string, errs: DecodeError[]): ZodOptionMode { return _dEnum(raw, path, errs, _mapTo_ZodOptionMode, ZOD_OPTION_MODE_MEMBERS, "ZodOptionMode") as ZodOptionMode; }
+const _mapTo_ZodOptionCombinator: Readonly<Record<string, _O_ZodOptionCombinator>> = { zod_nullable: "zod_nullable", zod_exact_optional: "zod_exact_optional", zod_optional: "zod_optional", zod_nullish: "zod_nullish" };
+function _dec_ZodOptionCombinator(raw: unknown, path: string, errs: DecodeError[]): ZodOptionCombinator { return _dEnum(raw, path, errs, _mapTo_ZodOptionCombinator, ZOD_OPTION_COMBINATOR_MEMBERS, "ZodOptionCombinator") as ZodOptionCombinator; }
+const _mapTo_RefinementLowerMode: Readonly<Record<string, _O_RefinementLowerMode>> = { lower_structural: "lower_structural", lower_custom_check: "lower_custom_check" };
+function _dec_RefinementLowerMode(raw: unknown, path: string, errs: DecodeError[]): RefinementLowerMode { return _dEnum(raw, path, errs, _mapTo_RefinementLowerMode, REFINEMENT_LOWER_MODE_MEMBERS, "RefinementLowerMode") as RefinementLowerMode; }

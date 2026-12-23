@@ -1,5 +1,7 @@
 import type { AreaEnv, ProgramEnv } from '../env.ts';
 import { evalClosureExpr } from '../eval/builtins-v06.ts';
+import { negDecimal } from '../eval/decimal.ts';
+import { evalCombinatorExpr } from '../eval/eval-v09.ts';
 import { evalV08BuiltinIrExpr } from '../eval/builtins-v08.ts';
 import { evalIrBuiltin } from '../eval/builtins.ts';
 import type { EvalIrExprFn } from '../eval/hints.ts';
@@ -207,6 +209,11 @@ export function evalActionReturnExpr(
       case 'field': {
         const target = ev(node.target);
         if (target.kind === 'handle') return hooks.readEntityField(target, node.field, node.targetArea);
+        if (target.kind === 'interval') {
+          if (node.field === 'start') return target.start;
+          if (node.field === 'end') return target.end;
+          throw new EvalAbortError(`Missing field "${node.field}" on Interval.`);
+        }
         if (target.kind !== 'record') throw new EvalAbortError(`Field access on non-record ${target.kind}.`);
         const f = target.fields.find(x => x.name === node.field);
         if (f === undefined) throw new EvalAbortError(`Missing field "${node.field}".`);
@@ -235,6 +242,7 @@ export function evalActionReturnExpr(
           if (v.kind !== 'bool') throw new EvalAbortError('Unary not requires bool.');
           return { kind: 'bool', value: !v.value };
         }
+        if (v.kind === 'decimal') return negDecimal(v);
         return v.kind === 'duration' ? { kind: 'duration', ticks: -v.ticks } : { kind: 'int', value: -(v as { value: bigint }).value };
       }
       case 'binary':
@@ -293,6 +301,8 @@ export function evalActionReturnExpr(
         });
       case 'closure':
         return evalClosureExpr(node, curEnv, irArea, area, program, selfVal, depth, hooks, evalRet);
+      case 'combinator':
+        return evalCombinatorExpr(node, curEnv, irArea, area, program, selfVal, depth, hooks, evalRet);
       default:
         return evalIrExpr(node, curEnv, irArea, area, program, selfVal, depth, hooks, hint);
     }

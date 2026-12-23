@@ -1,7 +1,7 @@
 import { makeDiagnostic, makeSpan, type Diagnostic, type Position, type Span } from './diagnostics.ts';
 import { KEYWORDS, type Token } from './tokens.ts';
 
-const TWO_CHAR_PUNCTS = new Set(['::', '..', '->', '=>', ':=', '==', '!=', '<=', '>=']);
+const TWO_CHAR_PUNCTS = new Set(['::', '..', '->', '=>', ':=', '==', '!=', '<=', '>=', '|>']);
 const ONE_CHAR_PUNCTS = new Set(['(', ')', '{', '}', '[', ']', ',', ':', ';', '.', '=', '<', '>', '+', '-', '*', '|', '!', '?', '@']);
 
 export interface Comment {

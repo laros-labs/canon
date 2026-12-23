@@ -2,6 +2,7 @@ import { resolveNamedTypeRef, type AreaEnv, type ProgramEnv } from '../env.ts';
 import type { IrArea, IrExpr } from '../ir/types.ts';
 import { unwrapType, type SemType } from '../types.ts';
 import { evalV06Builtin } from './builtins-v06.ts';
+import { evalV09Builtin } from './eval-v09.ts';
 import { evalIrBalancedPair, type EvalIrExprFn } from './hints.ts';
 import {
   canonValueEquals,
@@ -42,13 +43,20 @@ export function evalIrBuiltin(
       const targetArea = argT.kind === 'entity' || argT.kind === 'atom' ? argT.area : undefined;
       return { kind: 'bool', value: stateReader.isLive(h, targetArea) };
     }
-    case 'instances': {
-      if (stateReader === undefined) throw new EvalAbortError('instances() requires state reader hooks.');
+    case 'instances':
+    case 'scan_all': {
+      if (stateReader === undefined) throw new EvalAbortError(`${name}() requires state reader hooks.`);
       const arg = args[0]!;
       const nameSeg = arg.kind === 'type_ref' ? arg.name : arg.kind === 'unresolved' ? arg.segments[arg.segments.length - 1]! : undefined;
-      if (nameSeg === undefined) throw new EvalAbortError('instances() expects an entity or atom name.');
+      if (nameSeg === undefined) throw new EvalAbortError(`${name}() expects an entity or atom name.`);
       const targetArea = arg.kind === 'type_ref' ? arg.area : undefined;
       return makeCanonSet(stateReader.instancesOf(nameSeg, targetArea));
+    }
+    case 'next_seq': {
+      if (stateReader?.nextSeq === undefined) throw new EvalAbortError('next_seq() requires an action/effect sequence allocator.');
+      const arg = args[0];
+      if (arg === undefined || arg.kind !== 'state_field') throw new EvalAbortError('next_seq() expects state.<field>.');
+      return stateReader.nextSeq(arg.field);
     }
     case 'some':
       return { kind: 'option', value: ev(args[0]!, hintU?.kind === 'option' ? hintU.elem : undefined) };
@@ -171,6 +179,8 @@ export function evalIrBuiltin(
     case 'map_empty':
       return makeCanonMap([]);
     default: {
+      const v09 = evalV09Builtin(name, args, ev, expectedHint);
+      if (v09 !== undefined) return v09;
       const v06 = evalV06Builtin(name, args, env, irArea, area, program, selfVal, depth, expectedHint, stateReader, evalExpr);
       if (v06 !== undefined) return v06;
       throw new EvalAbortError(`Unsupported built-in "${name}" in pure evaluator.`);

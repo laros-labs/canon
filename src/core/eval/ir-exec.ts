@@ -6,6 +6,8 @@ import { BUILTIN_FUNCTION_NAMES, unwrapType, type SemType } from '../types.ts';
 import { evalIrBuiltin } from './builtins.ts';
 import { evalClosureExpr, evalMapOfIrExpr, evalQuantifiedIrExpr } from './builtins-v06.ts';
 import { evalV08BuiltinIrExpr } from './builtins-v08.ts';
+import { negDecimal } from './decimal.ts';
+import { evalCombinatorExpr } from './eval-v09.ts';
 import { canonValueToSemTypeHint, isIrPotentiallyAmbiguous, resolveUnresolvedConstructor } from './hints.ts';
 import { evalIrBinary } from './ir-binary.ts';
 import { resolveIrExprForPureEval } from './ir-cache.ts';
@@ -37,6 +39,10 @@ export function evalIrExpr(
       return { kind: 'bool', value: expr.value };
     case 'int':
       return { kind: 'int', value: expr.value };
+    case 'decimal':
+      return { kind: 'decimal', mantissa: expr.mantissa, scale: expr.scale };
+    case 'combinator':
+      return evalCombinatorExpr(expr, env, irArea, area, program, selfVal, depth, stateReader, evalIrExpr);
     case 'string':
       return { kind: 'string', value: expr.value };
     case 'none':
@@ -64,6 +70,11 @@ export function evalIrExpr(
         if (stateReader === undefined) throw new EvalAbortError('Entity field read requires state reader hooks.');
         return stateReader.readEntityField(target, expr.field, expr.targetArea);
       }
+      if (target.kind === 'interval') {
+        if (expr.field === 'start') return target.start;
+        if (expr.field === 'end') return target.end;
+        throw new EvalAbortError(`Missing field "${expr.field}" on Interval.`);
+      }
       if (target.kind !== 'record') throw new EvalAbortError(`Field access on non-record value ${target.kind}.`);
       const f = target.fields.find(entry => entry.name === expr.field);
       if (f === undefined) throw new EvalAbortError(`Missing field "${expr.field}".`);
@@ -82,13 +93,30 @@ export function evalIrExpr(
           const val = valByField.get(k);
           if (val !== undefined) fields.push({ name: k, value: val });
         }
-        return { kind: 'record', ...(recHint.name !== undefined ? { typeName: recHint.name } : {}), fields };
+        const recVal: CanonValue = { kind: 'record', ...(recHint.name !== undefined ? { typeName: recHint.name } : {}), fields };
+        if (recHint.where !== undefined) {
+          const ownerArea = (recHint.area !== undefined ? program.areas.get(recHint.area) : undefined) ?? area;
+          const ok = evalPureExpr(recHint.where, new Map(), ownerArea, program, recVal, depth + 1, { kind: 'bool' }, stateReader);
+          if (ok.kind !== 'bool' || !ok.value) {
+            throw new EvalAbortError(`Record "${recHint.name ?? '<anon>'}" violates its where invariant.`);
+          }
+        }
+        return recVal;
       }
-      return {
+      const builtRec: CanonValue = {
         kind: 'record',
         ...(expr.typeName !== undefined ? { typeName: expr.typeName } : {}),
         fields: expr.fields.map(f => ({ name: f.name, value: valByField.get(f.name)! })),
       };
+      const builtSem = unwrapType(expr.type);
+      if (builtSem.kind === 'record' && builtSem.where !== undefined) {
+        const ownerArea = (builtSem.area !== undefined ? program.areas.get(builtSem.area) : undefined) ?? area;
+        const ok = evalPureExpr(builtSem.where, new Map(), ownerArea, program, builtRec, depth + 1, { kind: 'bool' }, stateReader);
+        if (ok.kind !== 'bool' || !ok.value) {
+          throw new EvalAbortError(`Record "${builtSem.name ?? '<anon>'}" violates its where invariant.`);
+        }
+      }
+      return builtRec;
     }
     case 'record_update': {
       const target = ev(expr.target);
@@ -104,11 +132,19 @@ export function evalIrExpr(
       for (const f of expr.fields) {
         updates.set(f.name, ev(f.value, env, expr.schema?.get(f.name) ?? recSem?.fields.get(f.name)));
       }
-      return {
+      const updatedRec: CanonValue = {
         kind: 'record',
         ...(target.typeName !== undefined ? { typeName: target.typeName } : {}),
         fields: target.fields.map(f => ({ name: f.name, value: updates.get(f.name) ?? f.value })),
       };
+      if (recSem?.where !== undefined) {
+        const ownerArea = (recSem.area !== undefined ? program.areas.get(recSem.area) : undefined) ?? area;
+        const ok = evalPureExpr(recSem.where, new Map(), ownerArea, program, updatedRec, depth + 1, { kind: 'bool' }, stateReader);
+        if (ok.kind !== 'bool' || !ok.value) {
+          throw new EvalAbortError(`Record "${recSem.name ?? '<anon>'}" violates its where invariant.`);
+        }
+      }
+      return updatedRec;
     }
     case 'set_lit':
     case 'list_lit': {
@@ -186,7 +222,8 @@ export function evalIrExpr(
         return { kind: 'bool', value: !val.value };
       }
       if (val.kind === 'duration') return { kind: 'duration', ticks: -val.ticks };
-      if (val.kind !== 'int') throw new EvalAbortError('Unary - requires int or duration.');
+      if (val.kind === 'decimal') return negDecimal(val);
+      if (val.kind !== 'int') throw new EvalAbortError('Unary - requires int, decimal, or duration.');
       return { kind: 'int', value: -val.value };
     }
     case 'binary':

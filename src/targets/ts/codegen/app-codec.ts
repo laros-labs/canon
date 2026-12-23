@@ -3,7 +3,7 @@ import { resolveFieldOptionMode, resolveWireFieldName, type CodecOptions } from 
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import { isIdentityCodec } from './app-codec-identity.ts';
-import { formatWireRecordField, wireOptionSuffix, wireTypeTS } from './app-codec-wire.ts';
+import { formatWireRecordField, tsAppIntervalWireCmpExpr, wireOptionSuffix, wireTypeTS } from './app-codec-wire.ts';
 import { compareFnExprForType, type CompileContext } from './context.ts';
 import { typeKey } from './names.ts';
 import { tsHasOwnProp, tsObjPropKey, tsPropAccess } from './app-rewrite.ts';
@@ -90,9 +90,50 @@ export function compileCodecConvertExpr(
       return expr;
     case 'int':
       return opts.int === 'bigint' ? expr : dir === 'to' ? `_fromSafeNum(${expr})` : `_toSafeNum(${expr})`;
+    case 'decimal': {
+      const isNum = (opts.decimal ?? 'string') === 'number';
+      if (dir === 'to') {
+        return isNum
+          ? `parseCanonDecimalNumber(${expr}, ${u.precision}, ${u.scale})`
+          : `parseCanonDecimalFixed(${expr}, ${u.precision}, ${u.scale})`;
+      }
+      const fmt =
+        wireCtx.decimalRuntime === 'metior'
+          ? `formatCanonDecimal(${expr}, ${u.scale})`
+          : `formatCanonDecimal(${expr})`;
+      return isNum ? `Number(${fmt})` : fmt;
+    }
+    case 'interval': {
+      const sConv = recur('(_iv).start', u.elem);
+      const eConv = recur('(_iv).end', u.elem);
+      const body = `{ start: ${sConv}, end: ${eConv} }`;
+      return dir === 'to'
+        ? `((_iv) => intervalOf(${sConv}, ${eConv}, ${compareFnExprForType(u.elem, oCtx)}))(${expr})`
+        : `((_iv) => (${body}))(${expr})`;
+    }
     case 'duration':
+      if (opts.temporal === 'temporal_api') {
+        return dir === 'to'
+          ? `BigInt(Math.trunc(Number((${expr}).total({ unit: 'milliseconds' }))))`
+          : `Temporal.Duration.from({ milliseconds: Number(${expr}) })`;
+      }
+      if (opts.temporal === 'iso_string') {
+        return dir === 'to'
+          ? `((_ds: string): bigint => { const _m = /^(-)?P(?:(\\d+)D)?(?:T(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+)(?:\\.(\\d{1,3}))?S)?)?$/.exec(_ds); if (!_m || !(_m[2] || _m[3] || _m[4] || _m[5] || _m[6])) throw new RangeError(\`Invalid ISO duration: \${_ds}\`); const _ms = BigInt(_m[2] ?? '0') * 86400000n + BigInt(_m[3] ?? '0') * 3600000n + BigInt(_m[4] ?? '0') * 60000n + BigInt(_m[5] ?? '0') * 1000n + BigInt((_m[6] ?? '').padEnd(3, '0')); return _m[1] === '-' ? -_ms : _ms; })(${expr})`
+          : `((_ms: bigint): string => { const _neg = _ms < 0n; const _a = _neg ? -_ms : _ms; const _s = _a / 1000n; const _f = _a % 1000n; const _frac = _f === 0n ? '' : '.' + _f.toString().padStart(3, '0').replace(/0+$/, ''); return \`\${_neg ? '-' : ''}PT\${_s}\${_frac}S\`; })(${expr})`;
+      }
       return (opts.duration_int ?? opts.int) === 'bigint' ? expr : dir === 'to' ? `_fromSafeNum(${expr})` : `_toSafeNum(${expr})`;
     case 'timestamp':
+      if (opts.temporal === 'temporal_api') {
+        return dir === 'to'
+          ? `BigInt((${expr}).epochMilliseconds)`
+          : `Temporal.Instant.fromEpochMilliseconds(Number(${expr}))`;
+      }
+      if (opts.temporal === 'iso_string') {
+        return dir === 'to'
+          ? `BigInt(Date.parse(${expr}))`
+          : `new Date(Number(${expr})).toISOString()`;
+      }
       if (opts.wire === 'bytes') {
         return dir === 'to' ? `BigInt(new TextDecoder().decode(${expr}))` : `new TextEncoder().encode(String(${expr}))`;
       }
@@ -220,11 +261,42 @@ export function compileDecodeValueExpr(
       return `_dStr(${rawExpr}, ${pathExpr}, ${errsVar})`;
     case 'int':
       return opts.int === 'bigint' ? `_dBigInt(${rawExpr}, ${pathExpr}, ${errsVar})` : `_dNumInt(${rawExpr}, ${pathExpr}, ${errsVar})`;
+    case 'decimal': {
+      const isNum = (opts.decimal ?? 'string') === 'number';
+      if (isNum) {
+        return `((_rv, _rp): number => { if (typeof _rv !== 'number' || !Number.isFinite(_rv)) { ${errsVar}.push({ path: _rp, message: 'Expected finite decimal number' }); return 0; } try { parseCanonDecimalNumber(_rv, ${u.precision}, ${u.scale}); } catch (e) { ${errsVar}.push({ path: _rp, message: e instanceof Error ? e.message : String(e) }); } return _rv; })(${rawExpr}, ${pathExpr})`;
+      }
+      return `((_rv, _rp): string => { if (typeof _rv !== 'string') { ${errsVar}.push({ path: _rp, message: 'Expected decimal string' }); return ''; } try { parseCanonDecimalFixed(_rv, ${u.precision}, ${u.scale}); } catch (e) { ${errsVar}.push({ path: _rp, message: e instanceof Error ? e.message : String(e) }); } return _rv; })(${rawExpr}, ${pathExpr})`;
+    }
+    case 'interval': {
+      const wT = wireTypeTS(u, wireCtx, opts);
+      const elOpts = codecForType(u.elem, meta, opts);
+      const sDec = subDec(`${tsHasOwnProp('_ro', 'start')} ? _ro.start : undefined`, u.elem, `_jp(_rp, "start")`, elOpts);
+      const eDec = subDec(`${tsHasOwnProp('_ro', 'end')} ? _ro.end : undefined`, u.elem, `_jp(_rp, "end")`, elOpts);
+      const cmpExpr = tsAppIntervalWireCmpExpr(u.elem, elOpts);
+      const extraChk =
+        (opts.extra_keys ?? 'reject') === 'reject'
+          ? ` for (const _k of Object.keys(_ro)) { if (_k !== 'start' && _k !== 'end') ${errsVar}.push({ path: _jp(_rp, _k), message: 'Unknown interval property' }); }`
+          : '';
+      return `((_rr, _rp): ${wT} => { const _ro = _dObj(_rr, _rp, ${errsVar}); if (_ro === null) return {} as ${wT}; const _before = ${errsVar}.length;${extraChk} const _s = ${sDec}; const _e = ${eDec}; if (${errsVar}.length === _before && (${cmpExpr})(_s, _e) > 0) ${errsVar}.push({ path: _rp, message: 'Invalid interval: start must be <= end' }); return { start: _s, end: _e }; })(${rawExpr}, ${pathExpr})`;
+    }
     case 'duration':
+      if (opts.temporal === 'iso_string' || opts.temporal === 'temporal_api') {
+        const sDec = `((_rv, _rp): string => { const _s = _dStr(_rv, _rp, ${errsVar}); if (_s.length > 0 && !/^-?P(?:\\d+Y)?(?:\\d+M)?(?:\\d+D)?(?:T(?:\\d+H)?(?:\\d+M)?(?:\\d+(?:\\.\\d+)?S)?)?$/.test(_s)) ${errsVar}.push({ path: _rp, message: 'Invalid ISO duration' }); return _s; })(${rawExpr}, ${pathExpr})`;
+        return opts.temporal === 'temporal_api'
+          ? `((_rv, _rp) => { const _s = ${sDec}; try { return Temporal.Duration.from(_s); } catch { ${errsVar}.push({ path: _rp, message: 'Invalid ISO duration' }); return Temporal.Duration.from('PT0S'); } })(${rawExpr}, ${pathExpr})`
+          : sDec;
+      }
       return (opts.duration_int ?? opts.int) === 'bigint'
         ? `_dBigInt(${rawExpr}, ${pathExpr}, ${errsVar})`
         : `_dNumInt(${rawExpr}, ${pathExpr}, ${errsVar})`;
     case 'timestamp':
+      if (opts.temporal === 'iso_string' || opts.temporal === 'temporal_api') {
+        const sDec = `((_rv, _rp): string => { const _s = _dStr(_rv, _rp, ${errsVar}); if (_s.length > 0 && Number.isNaN(Date.parse(_s))) ${errsVar}.push({ path: _rp, message: 'Invalid ISO timestamp' }); return _s; })(${rawExpr}, ${pathExpr})`;
+        return opts.temporal === 'temporal_api'
+          ? `((_rv, _rp) => { const _s = ${sDec}; try { return Temporal.Instant.from(_s); } catch { ${errsVar}.push({ path: _rp, message: 'Invalid Temporal.Instant' }); return Temporal.Instant.fromEpochMilliseconds(0); } })(${rawExpr}, ${pathExpr})`
+          : sDec;
+      }
       if (opts.wire === 'bytes') return `_dTsBytes(${rawExpr}, ${pathExpr}, ${errsVar})`;
       if (opts.wire === 'string') return `_dTsStr(${rawExpr}, ${pathExpr}, ${errsVar})`;
       return (opts.timestamp_int ?? opts.int) === 'bigint'

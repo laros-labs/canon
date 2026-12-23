@@ -5,6 +5,7 @@ import { unwrapType, type SemType } from '../../../core/types.ts';
 import { cloneCompileCtx, compareFnExprForType, type CompileContext } from './context.ts';
 import { PREC_AND, PREC_EQ, PREC_LOWEST, PREC_NULLISH, PREC_POSTFIX, wrapPrec, type CompileExprFn } from './expr-binary.ts';
 import { compileV06BuiltinCall } from './expr-builtins-v06.ts';
+import { compileV09BuiltinCall } from './expr-v09.ts';
 import { resolveTypeNameTS } from './names.ts';
 
 /** Compiles a Canon builtin function call using lowered `IrExpr` argument types. */
@@ -187,6 +188,10 @@ export function compileBuiltinCall(
       return wrapPrec(checks.join(' && '), PREC_AND, parentPrec);
     }
     default:
-      return compileV06BuiltinCall(name, args, resultType, ctx, compileExpr, parentPrec) ?? 'undefined';
+      return (
+        compileV09BuiltinCall(name, args, resultType, ctx, compileExpr) ??
+        compileV06BuiltinCall(name, args, resultType, ctx, compileExpr, parentPrec) ??
+        'undefined'
+      );
   }
 }
