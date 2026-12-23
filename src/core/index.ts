@@ -1,4 +1,4 @@
-export const VERSION = '0.8.10';
+export const VERSION = '0.9.0-next1';
 
 export { codecForTypeEntry } from './app-codec.ts';
 export { attachCloneMembers, attachContractRatchetKey, getCloneMembers, getContractRatchetKey } from './hygiene-ratchet.ts';
