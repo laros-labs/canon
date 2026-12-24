@@ -10,6 +10,7 @@ import type { Expr } from '../../../core/ast-expr.ts';
 import { wireEnumMembers, type AppCodecMeta } from '../../../core/app-codec.ts';
 import type { CodecOptions } from '../../../core/config-codec.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
+import { TS_ISO_DURATION_RE, TS_PARSE_ISO_DURATION_HELPER_LINES } from '../shared/temporal.ts';
 import { lowerWhereToZodChains } from './zod-refinements.ts';
 
 export type TsZodDecimalRuntime = 'builtin' | 'metior';
@@ -62,7 +63,7 @@ export function emitZodTemporalWireExpr(
   if (kind === 'timestamp') {
     return 'z.iso.datetime()';
   }
-  return 'z.string().regex(/^-?P(?:\\d+D)?(?:T(?:\\d+H)?(?:\\d+M)?(?:\\d+(?:\\.\\d{1,3})?S)?)?$/).check((ctx) => { if (_canonParseIsoDurationMs(ctx.value) === null) ctx.issues.push({ code: "custom", message: "Invalid ISO-8601 duration", input: ctx.value }); })';
+  return `z.string().regex(/${TS_ISO_DURATION_RE.source}/).check((ctx) => { if (_canonParseIsoDurationMs(ctx.value) === null) ctx.issues.push({ code: "custom", message: "Invalid ISO-8601 duration", input: ctx.value }); })`;
 }
 
 /** Emits TS type string for `Decimal(P, S)` on either wire or domain surface. */
@@ -197,19 +198,7 @@ export function appendZodV09Helpers(
   },
 ): void {
   if (flags.usesIsoDurationParse) {
-    lines.push(
-      'function _canonParseIsoDurationMs(s: string): bigint | null {',
-      '  const m = /^(-)?P(?:(\\d+)D)?(?:T(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+)(?:\\.(\\d{1,3}))?S)?)?$/.exec(s);',
-      '  if (!m) return null;',
-      '  const [, sign, d, h, min, sec, frac] = m;',
-      '  if (!d && !h && !min && !sec) return null;',
-      '  if (s.includes("T") && !h && !min && !sec) return null;',
-      '  let ms = BigInt(d ?? "0") * 86400000n + BigInt(h ?? "0") * 3600000n + BigInt(min ?? "0") * 60000n + BigInt(sec ?? "0") * 1000n;',
-      '  if (frac) ms += BigInt(frac.padEnd(3, "0"));',
-      '  return sign === "-" ? -ms : ms;',
-      '}',
-      '',
-    );
+    lines.push(...TS_PARSE_ISO_DURATION_HELPER_LINES, '');
   }
   if (flags.usesCodePointCmp) {
     lines.push(

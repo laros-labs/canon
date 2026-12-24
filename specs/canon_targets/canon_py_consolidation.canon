@@ -16,3 +16,12 @@ law live_py_pilot_uses_core_lowering [pure]
 {
   live_py_pilot_no_local_eval()
 }
+
+enum PyIsolationCase = py_iso_app_only_stdlib | py_iso_pydantic_only_standalone | py_iso_app_plus_pydantic_bytes | py_iso_app_plus_store_bytes | py_iso_pydantic_plus_app_reversed | py_iso_shared_temporal_provenance | py_iso_family_import_boundaries
+
+law live_py_isolation_matrix_holds [pure]
+  because "Shared Python family backend preserves stdlib-only pure app isolation, standalone Pydantic emission, order-independent pure app bytes, shared temporal helper provenance, and family import boundaries."
+{
+  for any c: PyIsolationCase:
+    live_py_isolation_case(c)
+}

@@ -16,7 +16,7 @@ export { RESERVED_TS_TARGET_KEYS, resolveTsTargetConfig, type TsTargetConfig };
  */
 export const tsTargetPlugin: CanonTargetPlugin = {
   id: 'typescript',
-  aliases: ['ts', 'ts-oracle'],
+  aliases: ['ts'],
   description: 'TypeScript oracle codegen, import boundaries, Zod schema checks, and code hygiene',
   emitter: tsOracleEmitter,
   validateConfig(config: CanonConfig): void {

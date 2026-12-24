@@ -5,6 +5,8 @@
  * and temporal UTC codecs.
  */
 
+import { PY_SHARED_TEMPORAL_HELPER_SRC } from '../shared/temporal.ts';
+
 export const PY_RUNTIME_V09_IMPORTS = `from datetime import datetime as _dt, timedelta as _td, timezone as _tz
 from decimal import (
     Context as _DecContext,
@@ -392,62 +394,4 @@ def _canon_to_list(xs: Any, cmp: Callable[[Any, Any], int] = canon_compare) -> t
         return tuple(sorted(xs, key=functools.cmp_to_key(cmp)))
     return tuple(xs)
 
-def _canon_parse_iso_dt(raw: Any) -> _dt:
-    if isinstance(raw, _dt):
-        return raw if raw.tzinfo is not None else raw.replace(tzinfo=_tz.utc)
-    if not isinstance(raw, str):
-        raise ValueError(f'Expected ISO-8601 timestamp str, got {type(raw).__name__}.')
-    s = raw[:-1] + '+00:00' if raw.endswith('Z') else raw
-    parsed = _dt.fromisoformat(s)
-    return parsed.astimezone(_tz.utc) if parsed.tzinfo is not None else parsed.replace(tzinfo=_tz.utc)
-
-def _canon_format_iso_dt(val: _dt | int) -> str:
-    if isinstance(val, _dt):
-        utc = val.astimezone(_tz.utc) if val.tzinfo is not None else val.replace(tzinfo=_tz.utc)
-        return utc.isoformat().replace('+00:00', 'Z')
-    return _dt.fromtimestamp(int(val) / 1000.0, tz=_tz.utc).isoformat().replace('+00:00', 'Z')
-
-def _canon_to_epoch_ms(val: _dt | int) -> int:
-    if isinstance(val, _dt):
-        utc = val.astimezone(_tz.utc) if val.tzinfo is not None else val.replace(tzinfo=_tz.utc)
-        return int(round(utc.timestamp() * 1000))
-    return int(val)
-
-def _canon_from_epoch_ms(ms: int) -> _dt:
-    return _dt.fromtimestamp(int(ms) / 1000.0, tz=_tz.utc)
-
-_CANON_ISO_DUR_RE = re.compile(r'^(-)?P(?:(\\d+)D)?(?:T(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+)(?:\\.(\\d{1,3}))?S)?)?$')
-
-def _canon_parse_iso_duration_ms(raw: Any) -> int:
-    if isinstance(raw, bool) or not isinstance(raw, str):
-        raise ValueError(f'Expected ISO-8601 duration str, got {type(raw).__name__}.')
-    m = _CANON_ISO_DUR_RE.fullmatch(raw)
-    if m is None:
-        raise ValueError(f'Invalid ISO duration: {raw!r}')
-    sign, d, h, mn, sec, frac = m.groups()
-    if d is None and h is None and mn is None and sec is None:
-        raise ValueError(f'Invalid ISO duration: {raw!r}')
-    if 'T' in raw and h is None and mn is None and sec is None:
-        raise ValueError(f'Invalid ISO duration: {raw!r}')
-    ms = int(d or '0') * 86400000 + int(h or '0') * 3600000 + int(mn or '0') * 60000 + int(sec or '0') * 1000
-    if frac is not None:
-        ms += int(frac.ljust(3, '0'))
-    return -ms if sign == '-' else ms
-
-def _canon_format_iso_duration_ms(ms: int) -> str:
-    if isinstance(ms, bool) or not isinstance(ms, int):
-        raise ValueError(f'Expected integer duration ms, got {type(ms).__name__}.')
-    neg = ms < 0
-    mag = -ms if neg else ms
-    sec, rem = divmod(mag, 1000)
-    body = f'PT{sec}S' if rem == 0 else f"PT{sec}.{f'{rem:03d}'.rstrip('0')}S"
-    return f'-{body}' if neg else body
-
-def _d_dur_iso_with(raw: Any, path: str, errs: list[Any], err_cls: type[Any]) -> str:
-    try:
-        _canon_parse_iso_duration_ms(raw)
-        return raw
-    except ValueError as _e:
-        errs.append(err_cls(path, str(_e)))
-        return 'PT0S'
-`;
+${PY_SHARED_TEMPORAL_HELPER_SRC}`;

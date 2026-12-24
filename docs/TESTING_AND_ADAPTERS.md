@@ -113,12 +113,12 @@ Before `--concurrency` runs overlapping action pairs, Canon calls `hydrate` on a
 
 Use [wire codecs](./reference/wire-codecs.md) to map field names, optional values, integers, and tagged unions to the implementation's representation. In mixed TypeScript/Python repositories, suffix `binds fn`, `binds schema`, or `binds adapter` with `for typescript` or `for python` and select targets via `[project].targets` or `--target <id>`. See [bound law input products](./reference/state-and-laws.md#bound-law-input-products) to keep generated test domains compact.
 
-## Generate application contracts (`ts-app` & `python-app`)
+## Generate application contracts (`ts` & `python` with `features = ["app"]`)
 
-To consume strict boundary validators, pure decision functions, and immutable state transitions directly in application code without `fast-check` or `hypothesis` dependencies, run `canon codegen` with `--target ts-app` (`<area>.contract.gen.ts`) or `--target python-app` (`<area>_contract.py`):
+To consume strict boundary validators, pure decision functions, and immutable state transitions directly in application code without `fast-check` or `hypothesis` dependencies, run `canon codegen` with `--target ts --features app` (`<area>.contract.gen.ts`) or `--target python --features app` (`<area>_contract.py`):
 
 ```bash
-canon codegen --target ts-app,python-app --out-dir gen specs/
+canon codegen --target ts,python --features app --out-dir gen specs/
 ```
 
 Each generated module exports:
@@ -127,9 +127,9 @@ Each generated module exports:
 - **Discriminated action & query envelopes**: `ActionInput`, `ActionOutcome`, `QueryInput`, `QueryOutcome`, `decodeActionInput` / `decode_action_input`, `decodeQueryInput` / `decode_query_input`, `<Area>Handlers`, and `dispatch<Area>Action` / `dispatch_<area>_action`.
 - **Pure decisions & immutable state engine**: wire-ergonomic wrappers for pure `rule`/`grid` callables plus `createInitial*State`, `canRun*Action`, `step*Action`, `run*Query`, and `check*Invariants`.
 
-For TypeScript monorepos, configuring `[codegen.ts_app]` in `canon.toml` emits modular split files (`_runtime<file_suffix>`, `<area>.types<file_suffix>`, `<area>.rules<file_suffix>`, `<area>.transitions<file_suffix>` for pure row-level DB transitions, and `<area>.machine<file_suffix>`, defaulting to `.gen.ts` or e.g. `.canon.ts`) directly into per-area package directories (`[codegen.ts_app.areas]` / `runtime_roots` / `[codegen.ts_app.imports]`), with optional `pub` visibility filtering (`pub rule` / `pub grid` / `pub type` / `pub enum` / `pub record` / `pub action` / `pub query` + `exports = "auto" | "pub_only"`, keeping unmarked transitively referenced types so `tsc --strict` stays green), `caller_roots` / `unused_pub` (`W518`/`E518`) / `unused_pub_ignore_areas`, `function_case = "camel"`, `enum_strip_prefix` / `[codegen.ts_app.enum_prefixes]`, `bigint_types` / `bigint_areas`, and root `canon.lock.json` SHA-256 verification via `canon codegen --target ts-app --check` and `canon check`.
+For TypeScript monorepos, configuring `[codegen.ts]` with `features = ["app"]` in `canon.toml` emits modular split files (`_runtime<file_suffix>`, `<area>.types<file_suffix>`, `<area>.rules<file_suffix>`, `<area>.transitions<file_suffix>` for pure row-level DB transitions, and `<area>.machine<file_suffix>`, defaulting to `.gen.ts` or e.g. `.canon.ts`) directly into per-area package directories (`[codegen.ts.areas]` / `runtime_roots` / `[codegen.ts.imports]`), with optional `pub` visibility filtering (`pub rule` / `pub grid` / `pub type` / `pub enum` / `pub record` / `pub action` / `pub query` + `exports = "auto" | "pub_only"`, keeping unmarked transitively referenced types so `tsc --strict` stays green), `caller_roots` / `unused_pub` (`W518`/`E518`) / `unused_pub_ignore_areas`, `function_case = "camel"`, `enum_strip_prefix` / `[codegen.ts.enum_prefixes]`, `bigint_types` / `bigint_areas`, and root `canon.lock.json` SHA-256 verification via `canon codegen --target ts --check` and `canon check`.
 
-For boundary and hygiene CI enforcement in the same `canon check` run, configure `[boundaries]` (boolean or scoped `no_cycles` for `E516`, string/table/array `barrel` for `E517`, `enum_branch_allow` for `E505`, and `allow_imports` for `E522`), `[codegen.ts_app]` unused-`pub` detection (`unused_pub` / `caller_roots` / `unused_pub_ignore_areas` for `W518`/`E518`), and downward-only `canon check --ratchet` / `--ratchet-update` against `[hygiene]` line budgets (`max_spec_lines`, `max_adapter_lines`) and AST clone detection (`W514`/`W515`).
+For boundary and hygiene CI enforcement in the same `canon check` run, configure `[boundaries]` (boolean or scoped `no_cycles` for `E516`, string/table/array `barrel` for `E517`, `enum_branch_allow` for `E505`, and `allow_imports` for `E522`), `[codegen.ts]` unused-`pub` detection (`unused_pub` / `caller_roots` / `unused_pub_ignore_areas` for `W518`/`E518`), and downward-only `canon check --ratchet` / `--ratchet-update` against `[hygiene]` line budgets (`max_spec_lines`, `max_adapter_lines`) and AST clone detection (`W514`/`W515`).
 
 ## Replay counterexamples
 

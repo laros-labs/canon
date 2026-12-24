@@ -47,7 +47,8 @@ concurrency_trials = 2
 [hook]
 spec_lock_mode = "ask"
 
-[codegen.ts_app]
+[codegen.ts]
+features = ["app"]
 out_dir = "src/core"
 runtime = "shared"
 file_suffix = ".canon.ts"
@@ -58,7 +59,7 @@ caller_roots = ["src"]
 unused_pub = "error"
 runtime_roots = ["src/core", "src/cli", "src/targets"]
 
-[codegen.ts_app.areas]
+[codegen.ts.areas]
 canon_core = "src/core"
 canon_guardrails = "src/core"
 canon_registry = "src/core"

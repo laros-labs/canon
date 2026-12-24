@@ -272,7 +272,8 @@ specs_dir = "specs"
 gen_dir = ".canon-gen"
 target = "typescript"
 
-[codegen.ts_app]
+[codegen.ts]
+features = ["app"]
 out_dir = "src"
 runtime = "shared"
 file_suffix = ".canon.ts"
@@ -295,7 +296,7 @@ export const v = doubleIt(21);
 `,
     });
 
-    const gen = spawnSync('node', [CLI_DIST, 'codegen', '--target', 'ts-app'], { cwd: ws, encoding: 'utf8' });
+    const gen = spawnSync('node', [CLI_DIST, 'codegen', '--target', 'ts', '--features', 'app'], { cwd: ws, encoding: 'utf8' });
     expect(gen.status).toBe(0);
     expect(existsSync(join(ws, 'canon.lock.json'))).toBe(true);
 
@@ -311,7 +312,7 @@ export const v = doubleIt(21);
     expect(staleHuman.status).toBe(1);
     expect(staleHuman.stderr).toContain('E523');
     expect(staleHuman.stderr).toContain('calc.rules.canon.ts');
-    expect(staleHuman.stderr).toContain('canon codegen --target ts-app');
+    expect(staleHuman.stderr).toContain('canon codegen --target ts');
     // Must never rewrite generated files in check mode
     expect(readFileSync(genRulesPath, 'utf8')).toContain('// hand-tampered');
 

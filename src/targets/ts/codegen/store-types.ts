@@ -8,9 +8,8 @@ import { needsBoxedOption } from '../../../core/ir/canonical.ts';
 import type { IrArea, IrStateField } from '../../../core/ir/types.ts';
 import { compareCodePoints } from '../../../core/tokens.ts';
 import { unwrapType, type EntityAcyclicInfo, type EntityIndexInfo, type SemEntityField, type SemType } from '../../../core/types.ts';
-import { METIOR_TYPE_IMPORT_LINE } from './metior-runtime.ts';
 import { buildNameTables, sanitizeIdent, typeKey } from './names.ts';
-import { collectStoreEnumOrdinals } from './store-combinators-emit.ts';
+export { emitStorePortFile } from './store-port-emit.ts';
 export { emitStoreRuntimeFile } from './store-runtime-emit.ts';
 
 export const DEFAULT_TS_STORE_FILE_SUFFIX = '.store.canon.ts';
@@ -29,7 +28,7 @@ export interface TsStoreCodegenOptions {
 }
 
 export function resolveTsStoreConfig(options?: Readonly<Record<string, unknown>>): TsStoreCodegenOptions | undefined {
-  return (options?.codegen as TsStoreCodegenOptions | undefined) ?? (options?.ts_store as TsStoreCodegenOptions | undefined);
+  return options?.codegen as TsStoreCodegenOptions | undefined;
 }
 
 export function pascalIdent(raw: string): string {
@@ -395,192 +394,4 @@ export function isScalarStoreKeyType(t: SemType): boolean {
 export function isOrdFieldType(t: SemType): boolean {
   const u = unwrapType(t);
   return u.kind === 'int' || u.kind === 'decimal' || u.kind === 'timestamp' || u.kind === 'duration' || u.kind === 'string' || u.kind === 'bool' || u.kind === 'enum' || u.kind === 'subset' || u.kind === 'lattice' || u.kind === 'tuple' || u.kind === 'entity';
-}
-
-function collectReferencedAliasTypes(plan: StoreAreaPlan): readonly { readonly tsName: string; readonly key: string; readonly sem: SemType }[] {
-  const out = new Map<string, { readonly tsName: string; readonly key: string; readonly sem: SemType }>();
-  const walk = (t: SemType, seen = new Set<string>()): void => {
-    if (t.kind === 'refined_alias') {
-      const k = typeKey(t.area, t.name);
-      if (seen.has(k)) return;
-      seen.add(k);
-      const n = plan.tsNameByKey.get(k);
-      if (n !== undefined && !out.has(n)) out.set(n, { tsName: n, key: k, sem: t });
-      walk(t.base, seen);
-      return;
-    }
-    const u = unwrapType(t);
-    if ((u.kind === 'record' && u.area !== undefined && u.name !== undefined) || u.kind === 'union') {
-      const k = typeKey(u.area!, u.name!);
-      if (seen.has(k)) return;
-      seen.add(k);
-      const n = plan.tsNameByKey.get(k);
-      if (n !== undefined && !out.has(n)) out.set(n, { tsName: n, key: k, sem: u });
-      if (u.kind === 'record') for (const ft of u.fields.values()) walk(ft, seen);
-      else for (const [vn, ats] of u.variants) for (const ft of u.namedVariants?.get(vn)?.map(f => f.type) ?? ats) walk(ft, seen);
-      return;
-    }
-    if (u.kind === 'option' || u.kind === 'list' || u.kind === 'set' || u.kind === 'interval') return walk(u.elem, seen);
-    if (u.kind === 'result') { walk(u.ok, seen); walk(u.err, seen); return; }
-    if (u.kind === 'map') { walk(u.key, seen); walk(u.value, seen); return; }
-    if (u.kind === 'tuple') for (const el of u.elems) walk(el, seen);
-  };
-  for (const e of plan.entities) for (const f of e.physicalFields) walk(f.sem.type);
-  for (const sf of plan.physicalStateFields) walk(sf.type);
-  for (const a of plan.irArea.actions) {
-    for (const p of a.params) walk(p.type);
-    walk(a.returnType);
-    walk(a.errorType);
-  }
-  for (const q of plan.irArea.queries) {
-    for (const p of q.params) walk(p.type);
-    walk(q.returnType);
-    walk(q.errorType);
-  }
-  return [...out.values()];
-}
-
-function emitIndexQueryTypeLines(lines: string[], e: StoreEntityPlan, idx: EntityIndexInfo, plan: StoreAreaPlan): void {
-  const qName = storeIndexQueryType(e, idx.name);
-  const branches: string[] = [];
-  for (let p = 1; p <= idx.fields.length; p++) {
-    const prefixCols = idx.fields.slice(0, p);
-    const eqPrefixProps = prefixCols.slice(0, p - 1).map(fn => {
-      const ft = storeTypeToTS(e.sem.fields.get(fn)!.type, plan);
-      return `readonly ${fn}: ${ft}`;
-    });
-    const lastName = prefixCols[p - 1]!;
-    const lastSem = e.sem.fields.get(lastName)!.type;
-    const lastTs = storeTypeToTS(lastSem, plan);
-    const base = [`readonly prefix: ${JSON.stringify(String(p))}`, ...eqPrefixProps];
-    branches.push(`{ ${[...base, `readonly ${lastName}: ${lastTs}`, 'readonly in?: never', 'readonly range?: never'].join('; ')} }`);
-    branches.push(`{ ${[...base, `readonly ${lastName}?: never`, `readonly in: readonly (${lastTs})[]`, 'readonly range?: never'].join('; ')} }`);
-    if (isOrdFieldType(lastSem)) {
-      branches.push(`{ ${[...base, `readonly ${lastName}?: never`, 'readonly in?: never', `readonly range: RangeBound<${lastTs}>`].join('; ')} }`);
-    }
-  }
-  lines.push(`export type ${qName} =`);
-  for (const br of branches) lines.push(`  | ${br}`);
-  lines[lines.length - 1] += ';';
-}
-
-export function emitStorePortFile(
-  plan: StoreAreaPlan,
-  runtimeImportPath: string,
-  depImportPaths: ReadonlyMap<string, string>,
-): string {
-  const lines: string[] = [
-    `// Generated by Canon — ${plan.area.areaName} StorePort declarations (do not edit).`,
-    `import type { CanonInterval, CanonOption, CanonResult, RangeBound } from ${JSON.stringify(runtimeImportPath)};`,
-    `export { SpecPreconditionError, SpecUniqueConstraintError, DuplicateEffectWriteError, type RangeBound, type CanonResult, type CanonOption } from ${JSON.stringify(runtimeImportPath)};`,
-  ];
-  if (plan.usesDecimal && plan.decimalRuntime === 'metior') {
-    lines.push(METIOR_TYPE_IMPORT_LINE);
-  } else if (plan.usesDecimal) {
-    lines.push(`import type { CanonDecimal } from ${JSON.stringify(runtimeImportPath)};`);
-  }
-  if (!plan.usesInterval) lines[1] = lines[1]!.replace('CanonInterval, ', '');
-
-  for (const depArea of plan.depAreas) {
-    const depPath = depImportPaths.get(depArea);
-    if (depPath === undefined) continue;
-    const prefix = pascalIdent(depArea);
-    const imports: string[] = [];
-    for (const de of plan.depEntities) {
-      if (de.area !== depArea) continue;
-      imports.push(`${storeEntityKeyType(de)} as ${storeEntityKeyType(de, prefix)}`);
-      imports.push(`${storeEntityRowType(de)} as ${storeEntityRowType(de, prefix)}`);
-      for (const idx of de.indexes) {
-        imports.push(`${storeIndexQueryType(de, idx.name)} as ${storeIndexQueryType(de, idx.name, prefix)}`);
-      }
-    }
-    if (imports.length > 0) {
-      lines.push(`import type { ${imports.join(', ')} } from ${JSON.stringify(depPath)};`);
-      const reExports = imports.map(imp => imp.split(' as ')[1]!).filter(Boolean);
-      lines.push(`export type { ${reExports.join(', ')} };`);
-    }
-  }
-  lines.push('');
-
-  const refTypes = collectReferencedAliasTypes(plan);
-  for (const rt of refTypes) {
-    lines.push(`export type ${rt.tsName} = ${storeTypeToTS(rt.sem, plan, plan.area.areaName, true, rt.key)};`);
-  }
-  if (refTypes.length > 0) lines.push('');
-  const enumOrds = collectStoreEnumOrdinals(plan);
-  for (const eo of enumOrds) {
-    lines.push(`export const ${eo.constName}: Readonly<Record<string, number>> = { ${eo.members.map((m, i) => `${JSON.stringify(m)}: ${i}`).join(', ')} };`);
-  }
-  if (enumOrds.length > 0) lines.push('');
-
-  for (const e of plan.entities) {
-    lines.push(`export type ${storeEntityKeyType(e)} = ${storeTypeToTS(e.keyType, plan)};`);
-    lines.push(`export interface ${storeEntityRowType(e)} {`);
-    for (const f of e.physicalFields) {
-      lines.push(`  readonly ${f.name}: ${storeTypeToTS(f.sem.type, plan)};`);
-    }
-    lines.push('}');
-    for (const idx of e.indexes) emitIndexQueryTypeLines(lines, e, idx, plan);
-    lines.push('');
-  }
-
-  if (plan.physicalStateFields.length > 0) {
-    lines.push(`export interface ${plan.pascal}StateRow {`);
-    for (const sf of plan.physicalStateFields) {
-      lines.push(`  readonly ${sf.name}: ${storeTypeToTS(sf.type, plan)};`);
-    }
-    lines.push('}', '');
-  }
-
-  lines.push(`export interface ${plan.pascal}MutationBatch {`);
-  for (const e of plan.entities) {
-    const kT = storeEntityKeyType(e);
-    const rT = storeEntityRowType(e);
-    lines.push(`  readonly ${e.name}?: {`);
-    lines.push(`    readonly creates: readonly ${rT}[];`);
-    lines.push(`    readonly updates: readonly { readonly key: ${kT}; readonly before: ${rT}; readonly patch: Partial<Omit<${rT}, ${JSON.stringify(e.keyField)}>>; readonly after: ${rT} }[];`);
-    lines.push(`    readonly deletes: readonly { readonly key: ${kT}; readonly before: ${rT} }[];`);
-    lines.push('  };');
-  }
-  if (plan.physicalStateFields.length > 0) {
-    lines.push(`  readonly statePatch?: { readonly before: ${plan.pascal}StateRow; readonly after: ${plan.pascal}StateRow };`);
-  }
-  lines.push('}', '');
-
-  lines.push(`export interface ${plan.pascal}StoreTx {`);
-  for (const de of plan.depEntities) {
-    const prefix = pascalIdent(de.area);
-    const kT = storeEntityKeyType(de, prefix);
-    const rT = storeEntityRowType(de, prefix);
-    lines.push(`  ${storeGetByKeyMethod(de, prefix)}(keys: readonly (${kT})[]): Promise<readonly ${rT}[]>;`);
-    for (const idx of de.indexes) {
-      lines.push(`  ${storeFindMethod(de, idx.name, prefix)}(query: ${storeIndexQueryType(de, idx.name, prefix)}): Promise<readonly ${rT}[]>;`);
-    }
-    lines.push(`  ${storeListAllMethod(de, prefix)}(): Promise<readonly ${rT}[]>;`);
-    for (const ac of de.acyclics) {
-      lines.push(`  ${storeTerminalMethod(de, ac.field, prefix)}(keys: readonly (${kT})[], maxHops: number): Promise<readonly { readonly start: ${kT}; readonly terminal: ${kT} | null }[]>;`);
-    }
-  }
-  for (const e of plan.entities) {
-    const kT = storeEntityKeyType(e);
-    const rT = storeEntityRowType(e);
-    lines.push(`  ${storeGetByKeyMethod(e)}(keys: readonly (${kT})[]): Promise<readonly ${rT}[]>;`);
-    for (const idx of e.indexes) {
-      lines.push(`  ${storeFindMethod(e, idx.name)}(query: ${storeIndexQueryType(e, idx.name)}): Promise<readonly ${rT}[]>;`);
-    }
-    lines.push(`  ${storeListAllMethod(e)}(): Promise<readonly ${rT}[]>;`);
-    for (const ac of e.acyclics) {
-      lines.push(`  ${storeTerminalMethod(e, ac.field, e.area === plan.area.areaName ? '' : pascalIdent(e.area))}(keys: readonly (${kT})[], maxHops: number): Promise<readonly { readonly start: ${kT}; readonly terminal: ${kT} | null }[]>;`);
-    }
-  }
-  if (plan.physicalStateFields.length > 0) {
-    lines.push(`  readState(): Promise<${plan.pascal}StateRow>;`);
-  }
-  lines.push(`  applyMutationBatch(batch: ${plan.pascal}MutationBatch): Promise<void>;`);
-  lines.push('}', '');
-
-  lines.push(`export interface ${plan.pascal}StorePort {`);
-  lines.push(`  transact<R>(fn: (tx: ${plan.pascal}StoreTx) => Promise<R>): Promise<R>;`);
-  lines.push('}');
-  return lines.join('\n').trimEnd() + '\n';
 }

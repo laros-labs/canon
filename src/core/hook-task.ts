@@ -253,7 +253,10 @@ export function evaluateTaskEditTool(
         ? ctx.headSpecFiles.map(f => (toPosixPath(f.path) === relPath ? { path: f.path, content: sim.content } : f))
         : [...ctx.headSpecFiles, { path: relPath, content: sim.content }];
       const proposed = parseAndCheckSpecSet(nextFiles, ctx.contract.verify.draft === true);
-      const parseErrors = proposed.diagnostics.filter(d => d.severity === 'error' && (d.code.startsWith('E1') || d.code.startsWith('E2')));
+      const isSpecPhase = ctx.contract.phase === 'spec';
+      const parseErrors = proposed.diagnostics.filter(
+        d => d.severity === 'error' && (d.code.startsWith('E1') || (!isSpecPhase && d.code.startsWith('E2'))),
+      );
       if (parseErrors.length > 0) {
         const srcMap = new Map(nextFiles.map(f => [f.path, f.content]));
         return {

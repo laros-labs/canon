@@ -89,7 +89,7 @@ invariant non_negative_settled
       expect(listRes.stdout).toContain('python-app');
 
       // 2. Emit ts-app and python-app simultaneously
-      const genRes = runCanon(dir, ['codegen', '--target', 'ts-app,py-app', '--out-dir', 'gen']);
+      const genRes = runCanon(dir, ['codegen', '--target', 'ts,python', '--features', 'app', '--out-dir', 'gen']);
       if (genRes.status !== 0) {
         throw new Error(`codegen failed (${genRes.status}): stdout=${genRes.stdout} stderr=${genRes.stderr}`);
       }
@@ -417,7 +417,7 @@ rule echo_blob(h: BlobHolder) -> SecretBlob
         'utf8',
       );
 
-      const genRes = runCanon(dir, ['codegen', '--target', 'ts-app,py-app', '--out-dir', 'gen']);
+      const genRes = runCanon(dir, ['codegen', '--target', 'ts,python', '--features', 'app', '--out-dir', 'gen']);
       if (genRes.status !== 0) {
         throw new Error(`codegen failed (${genRes.status}):\nstdout=${genRes.stdout}\nstderr=${genRes.stderr}`);
       }
@@ -772,7 +772,7 @@ query sum_deps() -> Int
       );
 
       // Generate ts-app, py-app, AND plain python oracle (for KwEnt sampler)
-      const genApp = runCanon(dir, ['codegen', '--target', 'ts-app,py-app', '--out-dir', 'gen']);
+      const genApp = runCanon(dir, ['codegen', '--target', 'ts,python', '--features', 'app', '--out-dir', 'gen']);
       if (genApp.status !== 0) {
         throw new Error(`codegen app failed (${genApp.status}):\nstdout=${genApp.stdout}\nstderr=${genApp.stderr}`);
       }
@@ -905,7 +905,7 @@ action echo_inline(o: OuterInline) -> OuterInline because "Round-trips omitted i
 `,
         'utf8',
       );
-      expect(runCanon(dir, ['codegen', '--target', 'python-app', '--out-dir', 'gen', 'specs/py_omit_inline.canon']).status).toBe(0);
+      expect(runCanon(dir, ['codegen', '--target', 'python', '--features', 'app', '--out-dir', 'gen', 'specs/py_omit_inline.canon']).status).toBe(0);
       const omitTest = `
 import sys
 sys.path.insert(0, ${JSON.stringify(join(dir, 'gen'))})
@@ -1012,7 +1012,7 @@ query calc_fee(base_cents: Int) -> Int
         'utf8',
       );
 
-      const genApp = runCanon(dir, ['codegen', '--target', 'ts-app,py-app', '--out-dir', 'gen']);
+      const genApp = runCanon(dir, ['codegen', '--target', 'ts,python', '--features', 'app', '--out-dir', 'gen']);
       if (genApp.status !== 0) {
         throw new Error(`codegen bugs 1-6 failed:\nstdout=${genApp.stdout}\nstderr=${genApp.stderr}`);
       }

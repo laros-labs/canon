@@ -1,4 +1,4 @@
-import type { TsAppCodegenConfig, TsAppSplitKind } from '../../../core/config-codegen.ts';
+import type { TsFamilyCodegenConfig, TsAppSplitKind } from '../../../core/config-codegen.ts';
 import { DEFAULT_TS_APP_SPLITS } from '../../../core/config-codegen.ts';
 import type { CodecOptions } from '../../../core/config-codec.ts';
 import type { EmittedFile } from '../../../core/emitter.ts';
@@ -64,7 +64,7 @@ export function isModularLocalEmittedType(
 export function resolveTsAppCatalog(
   program: ProgramEnv,
   manifestCodec?: CodecOptions,
-  tsAppCfg?: TsAppCodegenConfig,
+  tsAppCfg?: TsFamilyCodegenConfig,
   fallbackOutDir = '',
 ): { readonly catalog: Map<string, AreaModularEntry>; readonly splitSet: Set<TsAppSplitKind> } {
   const splitSet = new Set(tsAppCfg?.split ?? DEFAULT_TS_APP_SPLITS);
@@ -224,7 +224,7 @@ function collectInlineRuleBlocksForMissingRules(
 export function emitTsAppProgram(
   program: ProgramEnv,
   manifestCodec?: CodecOptions,
-  tsAppCfg?: TsAppCodegenConfig,
+  tsAppCfg?: TsFamilyCodegenConfig,
   fallbackOutDir = '',
   skipRuntimeShake = false,
 ): readonly EmittedFile[] {

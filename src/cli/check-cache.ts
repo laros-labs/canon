@@ -232,7 +232,7 @@ export function computeTargetHygieneCacheKey(
   workspaceRoot?: string,
 ): string {
   const normId = targetId.trim().toLowerCase();
-  const isPython = normId === 'python' || normId === 'py' || normId === 'python-oracle';
+  const isPython = normId === 'python' || normId === 'py';
   const adapters = [...collectBoundAdapterCandidatePaths(program, isPython)].sort();
   const sortedFiles = [...files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const lockPath = workspaceRoot !== undefined ? join(workspaceRoot, GENERATED_LOCK_REL_PATH) : undefined;
@@ -248,39 +248,35 @@ export function computeTargetHygieneCacheKey(
     lockText,
     ...adapters,
   ];
-  if (!isPython && config.codegen.ts_app !== undefined) {
+  if (!isPython && config.codegen.ts !== undefined) {
     parts.push(JSON.stringify(config.codec));
     for (const a of program.areaOrder) {
       const areaCodec = parseAstCodecOpts(extractRawCodecOpts(a.header.clauses.find(c => c.kind === 'codec')));
-      parts.push(`ts_app_codec:${a.areaName}:${JSON.stringify(areaCodec)}`);
+      parts.push(`ts_codec:${a.areaName}:${JSON.stringify(areaCodec)}`);
       for (const c of a.header.clauses) {
         if (c.kind === 'binds_schema') {
-          parts.push(
-            `ts_app_schema:${a.areaName}:${c.target.name.name}:${c.forTarget?.name ?? '*'}:${JSON.stringify(parseAstCodecOpts(extractRawCodecOpts(c)))}`,
-          );
+          parts.push(`ts_schema:${a.areaName}:${c.target.name.name}:${c.forTarget?.name ?? '*'}:${JSON.stringify(parseAstCodecOpts(extractRawCodecOpts(c)))}`);
         } else if (c.kind === 'owns_code') {
-          parts.push(`ts_app_owns:${a.areaName}:${c.paths.map(p => p.value).join(',')}`);
+          parts.push(`ts_owns:${a.areaName}:${c.paths.map(p => p.value).join(',')}`);
         } else if (c.kind === 'imports_code' || c.kind === 'imports_only') {
-          parts.push(`ts_app_${c.kind}:${a.areaName}:${c.areas.map(x => x.name).join(',')}`);
+          parts.push(`ts_${c.kind}:${a.areaName}:${c.areas.map(x => x.name).join(',')}`);
         }
       }
       for (const d of a.spec.decls) {
-        const isPub = 'isPub' in d && d.isPub === true ? 'pub' : 'priv';
-        parts.push(`ts_app_decl:${a.areaName}:${isPub}:${formatDeclWithoutComments(d)}`);
+        parts.push(`ts_decl:${a.areaName}:${'isPub' in d && d.isPub === true ? 'pub' : 'priv'}:${formatDeclWithoutComments(d)}`);
       }
     }
   }
-  if (config.codegen.ts_app?.unused_pub === 'warn' || config.codegen.ts_app?.unused_pub === 'error') {
+  if (config.codegen.ts?.unused_pub === 'warn' || config.codegen.ts?.unused_pub === 'error') {
     for (const a of program.areaOrder) {
       let areaHasPub = false;
       for (const d of a.spec.decls) {
         if ('isPub' in d && d.isPub === true) {
           areaHasPub = true;
-          const dFile = getSpanFile(d.span) ?? a.file;
-          parts.push(`${a.areaName}:${d.kind}:${getDeclName(d) ?? ''}:${dFile}:${d.span.start.offset}:${d.span.end.offset}`);
+          parts.push(`${a.areaName}:${d.kind}:${getDeclName(d) ?? ''}:${getSpanFile(d.span) ?? a.file}:${d.span.start.offset}:${d.span.end.offset}`);
         }
       }
-      if (areaHasPub && (isPython || config.codegen.ts_app === undefined)) {
+      if (areaHasPub && (isPython || config.codegen.ts === undefined)) {
         for (const d of a.spec.decls) parts.push(formatDeclWithoutComments(d));
       }
     }
@@ -382,15 +378,7 @@ export function computeTargetBoundariesCacheKey(
   const parts = [
     VERSION,
     targetId.trim().toLowerCase(),
-    JSON.stringify({
-      boundaries: config.boundaries,
-      codegen: config.codegen,
-      code_areas: config.code_areas,
-      targets: config.targets,
-      codec: config.codec,
-      gen_dir: config.project.gen_dir,
-      test_patterns: config.hygiene.test_patterns,
-    }),
+    JSON.stringify({ boundaries: config.boundaries, codegen: config.codegen, code_areas: config.code_areas, targets: config.targets, codec: config.codec, gen_dir: config.project.gen_dir, test_patterns: config.hygiene.test_patterns }),
     lockText,
     readOptionalText(join(workspaceRoot, 'package.json')),
     ...[...new Set(tsCfgPaths)].sort().map(p => `${p}:${readOptionalText(resolve(workspaceRoot, p))}`),

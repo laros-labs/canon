@@ -392,16 +392,20 @@ function writeZodStubPkg(dir: string): void {
 describe('Canon v0.9 Track 2 — TypeScript Targets', () => {
   test('config parsing validates decimal_runtime = "builtin" | "metior"', () => {
     const okCfg = parseManifestCodegenConfig(
-      parseTomlDocument('[ts_app]\ndecimal_runtime = "metior"\n[ts_zod]\ndecimal_runtime = "builtin"\n'),
+      parseTomlDocument('[ts]\nfeatures = ["app", "zod"]\ndecimal_runtime = "metior"\n'),
     );
-    expect(okCfg.ts_app?.decimal_runtime).toBe('metior');
-    expect(okCfg.ts_zod?.decimal_runtime).toBe('builtin');
+    expect(okCfg.ts?.decimal_runtime).toBe('metior');
+
+    const builtinCfg = parseManifestCodegenConfig(
+      parseTomlDocument('[ts]\nfeatures = ["zod"]\ndecimal_runtime = "builtin"\n'),
+    );
+    expect(builtinCfg.ts?.decimal_runtime).toBe('builtin');
 
     expect(() =>
-      parseManifestCodegenConfig(parseTomlDocument('[ts_app]\ndecimal_runtime = "float64"\n')),
+      parseManifestCodegenConfig(parseTomlDocument('[ts]\nfeatures = ["app"]\ndecimal_runtime = "float64"\n')),
     ).toThrow(/decimal_runtime/);
     expect(() =>
-      parseManifestCodegenConfig(parseTomlDocument('[ts_zod]\ndecimal_runtime = "decimaljs"\n')),
+      parseManifestCodegenConfig(parseTomlDocument('[ts]\nfeatures = ["zod"]\ndecimal_runtime = "decimaljs"\n')),
     ).toThrow(/decimal_runtime/);
   });
 

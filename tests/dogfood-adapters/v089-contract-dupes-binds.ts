@@ -13,7 +13,8 @@ spec_version = "0.8"
 specs_dir = "specs"
 target = "typescript"
 
-[codegen.ts_app]
+[codegen.ts]
+features = ["app"]
 out_dir = "src/gen"
 runtime = "shared"
 file_suffix = ".canon.ts"
@@ -27,7 +28,7 @@ function runWorkspaceCheck(
   srcFiles: Record<string, string>,
 ): readonly JsonDiag[] {
   return withTempDir(prefix, { 'canon.toml': toml, ...specs, ...srcFiles }, dir => {
-    const cg = runCanonCli(dir, ['codegen', '--target', 'ts-app']);
+    const cg = runCanonCli(dir, ['codegen', '--target', 'ts', '--features', 'app']);
     if (cg.status !== 0) {
       throw new Error(`codegen failed (${cg.status}): ${cg.stderr || cg.stdout}`);
     }

@@ -3,7 +3,7 @@ import type { CanonValue } from '../../../core/eval/values.ts';
 import { getEnumOrder } from '../../../core/ir/plan-execution.ts';
 import type { EnumOrderDescriptor } from '../../../core/ir/plan-types.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
-import { entityKeyStr, pySafeIdent } from '../codegen/store-types.ts';
+import { entityKeyStr, pySafeIdent } from './idents.ts';
 
 function formatPyTuple(items: readonly string[]): string {
   if (items.length === 0) return '()';

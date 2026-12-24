@@ -157,7 +157,8 @@ spec_version = "0.8"
 specs_dir = "specs"
 target = "typescript"
 
-[codegen.ts_app]
+[codegen.ts]
+features = ["app"]
 out_dir = "src/gen"
 runtime = "shared"
 file_suffix = ".canon.ts"
@@ -165,7 +166,7 @@ split = ["types", "rules", "transitions", "machine"]
 function_case = "camel"
 exports = "pub_only"
 
-[codegen.ts_app.enum_prefixes]
+[codegen.ts.enum_prefixes]
 "quality_records::Role" = "role_"
 `,
     'specs/quality_rules.canon': QUALITY_RULES_SPEC,
@@ -195,7 +196,7 @@ exports = "pub_only"
 describe('ts-app generated code quality gate', () => {
   test('strict tsc, zero AST smells, tree-shaken bundle budget, and golden snapshots', () => {
     const ws = buildQualityWorkspace();
-    const cg = spawnSync('bun', [BIN, 'codegen', '--target', 'ts-app'], { cwd: ws, encoding: 'utf8' });
+    const cg = spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app'], { cwd: ws, encoding: 'utf8' });
     expect({ status: cg.status, err: cg.stderr }).toEqual({ status: 0, err: '' });
 
     const tsc = spawnSync(process.execPath, [TSC_BIN, '--project', join(ws, 'tsconfig.json')], { cwd: ws, encoding: 'utf8' });
@@ -380,7 +381,8 @@ spec_version = "0.8"
 specs_dir = "specs"
 target = "typescript"
 
-[codegen.ts_app]
+[codegen.ts]
+features = ["app"]
 out_dir = "src/gen"
 runtime = "shared"
 file_suffix = ".canon.ts"
@@ -410,7 +412,7 @@ exports = "pub_only"
       }),
     });
 
-    const cg = spawnSync('bun', [BIN, 'codegen', '--target', 'ts-app'], { cwd: ws, encoding: 'utf8' });
+    const cg = spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app'], { cwd: ws, encoding: 'utf8' });
     expect({ status: cg.status, err: cg.stderr }).toEqual({ status: 0, err: '' });
 
     const tsc = spawnSync(process.execPath, [TSC_BIN, '--project', join(ws, 'tsconfig.json')], { cwd: ws, encoding: 'utf8' });
@@ -448,7 +450,7 @@ exports = "pub_only"
     }
 
     // Partial explicit-file codegen must preserve exports needed by untouched downstream reg_consumer.
-    const partial = spawnSync('bun', [BIN, 'codegen', 'specs/reg_base.canon', '--target', 'ts-app'], { cwd: ws, encoding: 'utf8' });
+    const partial = spawnSync('bun', [BIN, 'codegen', 'specs/reg_base.canon', '--target', 'ts', '--features', 'app'], { cwd: ws, encoding: 'utf8' });
     expect({ status: partial.status, err: partial.stderr }).toEqual({ status: 0, err: '' });
     const tscPartial = spawnSync(process.execPath, [TSC_BIN, '--project', join(ws, 'tsconfig.json')], { cwd: ws, encoding: 'utf8' });
     expect({ status: tscPartial.status, out: tscPartial.stdout, err: tscPartial.stderr }).toEqual({ status: 0, out: '', err: '' });
@@ -563,7 +565,8 @@ target = "typescript"
 field_case = "camel"
 option = "undefined"
 
-[codegen.ts_app]
+[codegen.ts]
+features = ["app"]
 out_dir = "src/gen"
 runtime = "shared"
 split = ["types", "rules"]
@@ -591,7 +594,7 @@ exports = "pub_only"
       'specs/narrowed_match.canon': spec,
     });
 
-    const gen = spawnSync('bun', [BIN, 'codegen', '--target', 'ts-app'], { cwd: ws, encoding: 'utf8' });
+    const gen = spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app'], { cwd: ws, encoding: 'utf8' });
     expect({ status: gen.status, err: gen.stderr }).toEqual({ status: 0, err: '' });
     const tsc = spawnSync(process.execPath, [TSC_BIN, '--project', join(ws, 'tsconfig.json')], { cwd: ws, encoding: 'utf8' });
     expect({ status: tsc.status, out: tsc.stdout, err: tsc.stderr }).toEqual({ status: 0, out: '', err: '' });

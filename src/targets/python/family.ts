@@ -1,0 +1,185 @@
+/**
+ * Unified Option A `python` family compiler and `CanonEmitter`.
+ *
+ * Emits any valid subset of `['app', 'pydantic', 'store', 'oracle', 'adapter']`
+ * with deterministic ordering, Core capability validation, and strict isolation
+ * so pure `app` contracts are byte-identical regardless of companion features.
+ */
+
+import type { CanonEmitter, EmittedFile } from '../../core/emitter.ts';
+import type { ProgramEnv } from '../../core/env.ts';
+import { isTargetFeatureAllowed } from '../../core/ir/operation-inventory.ts';
+import type { TargetFeature } from '../../core/ir/plan-types.ts';
+import { generatePythonAdapterProgram } from './adapter-emitter.ts';
+import { generatePythonAppCode } from './app-emitter.ts';
+import { pyModuleName } from './codegen/context.ts';
+import { generatePythonOracleCode } from './emitter.ts';
+import { pythonPydanticEmitter } from './pydantic-emitter.ts';
+import { generatePythonStoreFiles } from './store-emitter.ts';
+
+export type PyFeature = 'app' | 'pydantic' | 'store' | 'oracle' | 'adapter';
+
+export interface PyFamilyCompileOptions {
+  readonly features?: readonly PyFeature[];
+  readonly out_dir?: string;
+  readonly areas?: Readonly<Record<string, string>>;
+  readonly codec?: unknown;
+  readonly pub_only?: boolean;
+  readonly pydantic_file_suffix?: string;
+  readonly store_file_suffix?: string;
+  readonly adapter_file_suffix?: string;
+  readonly enum_strip_prefix?: boolean;
+  readonly enum_prefixes?: Readonly<Record<string, string>>;
+  readonly wire_uuid?: 'str' | 'native';
+  readonly int?: 'bigint' | 'number';
+  readonly defaultOutDir?: string;
+}
+
+const CANONICAL_PY_FEATURE_ORDER: readonly PyFeature[] = [
+  'oracle',
+  'app',
+  'pydantic',
+  'store',
+  'adapter',
+];
+
+const PY_FEATURE_TO_CORE: Readonly<Record<string, TargetFeature>> = {
+  app: 'feat_app',
+  pydantic: 'feat_pydantic',
+  store: 'feat_store',
+  oracle: 'feat_oracle',
+  adapter: 'feat_adapter',
+};
+
+const FOREIGN_FEATURE_TO_CORE: Readonly<Record<string, TargetFeature>> = {
+  zod: 'feat_zod',
+};
+
+function normalizePyFeatures(raw?: readonly PyFeature[]): readonly PyFeature[] {
+  const input = raw === undefined ? (['oracle'] as const) : raw;
+  const seen = new Set<PyFeature>();
+  for (const feat of input) {
+    const coreFeat = PY_FEATURE_TO_CORE[feat] ?? FOREIGN_FEATURE_TO_CORE[feat];
+    if (coreFeat === undefined || !isTargetFeatureAllowed('fam_python', coreFeat)) {
+      throw new Error(
+        `Feature "${String(feat)}" is not allowed for target "python". Valid features: ${CANONICAL_PY_FEATURE_ORDER.join(', ')}.`,
+      );
+    }
+    seen.add(feat as PyFeature);
+  }
+  return CANONICAL_PY_FEATURE_ORDER.filter(f => seen.has(f));
+}
+
+function joinDir(dir: string, file: string): string {
+  const clean = dir.replace(/\/+$/, '');
+  return clean.length > 0 ? `${clean}/${file}` : file;
+}
+
+function readFamilyOptions(options?: PyFamilyCompileOptions | Readonly<Record<string, unknown>>): PyFamilyCompileOptions {
+  if (options === undefined) return {};
+  const rec = options as Readonly<Record<string, unknown>>;
+  const nested = rec.codegen;
+  if (nested !== undefined && typeof nested === 'object' && nested !== null) {
+    return {
+      ...(nested as PyFamilyCompileOptions),
+      ...(rec.codec !== undefined ? { codec: rec.codec } : {}),
+      ...(typeof rec.defaultOutDir === 'string' ? { defaultOutDir: rec.defaultOutDir } : {}),
+    };
+  }
+  return options as PyFamilyCompileOptions;
+}
+
+/** Compiles the requested Python family features for `program` deterministically. */
+export function compilePythonFamily(
+  program: ProgramEnv,
+  options?: PyFamilyCompileOptions | Readonly<Record<string, unknown>>,
+): readonly EmittedFile[] {
+  const opts = readFamilyOptions(options);
+  const features = normalizePyFeatures(opts.features);
+  const defaultDir = opts.out_dir ?? opts.defaultOutDir ?? '';
+  const files: EmittedFile[] = [];
+
+  for (const feature of features) {
+    switch (feature) {
+      case 'oracle': {
+        for (const area of program.areaOrder) {
+          const dir = opts.areas?.[area.areaName] ?? defaultDir;
+          files.push({
+            path: joinDir(dir, `${pyModuleName(area.areaName)}.py`),
+            content: generatePythonOracleCode(area, program),
+          });
+        }
+        break;
+      }
+      case 'app': {
+        // Pure stdlib app contracts depend only on codec config; never leak companion feature flags.
+        const appOpts: Readonly<Record<string, unknown>> | undefined =
+          opts.codec !== undefined ? { codec: opts.codec } : undefined;
+        for (const area of program.areaOrder) {
+          const dir = opts.areas?.[area.areaName] ?? defaultDir;
+          files.push({
+            path: joinDir(dir, pyModuleName(area.areaName).replace(/_oracle_gen$/, '_contract.py')),
+            content: generatePythonAppCode({ area, program, ...(appOpts !== undefined ? { options: appOpts } : {}) }),
+          });
+        }
+        break;
+      }
+      case 'pydantic': {
+        const pydanticCfg: Record<string, unknown> = {
+          ...(opts.out_dir !== undefined ? { out_dir: opts.out_dir } : {}),
+          ...(opts.areas !== undefined ? { areas: opts.areas } : {}),
+          ...(opts.pub_only !== undefined ? { pub_only: opts.pub_only } : {}),
+          ...(opts.pydantic_file_suffix !== undefined ? { file_suffix: opts.pydantic_file_suffix } : {}),
+          ...(opts.enum_strip_prefix !== undefined ? { enum_strip_prefix: opts.enum_strip_prefix } : {}),
+          ...(opts.enum_prefixes !== undefined ? { enum_prefixes: opts.enum_prefixes } : {}),
+          ...(opts.wire_uuid !== undefined ? { wire_uuid: opts.wire_uuid } : {}),
+        };
+        const pydanticOpts: Record<string, unknown> = {
+          codegen: pydanticCfg,
+          ...(opts.codec !== undefined ? { codec: opts.codec } : {}),
+          ...(opts.defaultOutDir !== undefined ? { defaultOutDir: opts.defaultOutDir } : {}),
+        };
+        files.push(...(pythonPydanticEmitter.emitProgram?.(program, pydanticOpts) ?? []));
+        break;
+      }
+      case 'store': {
+        const storeCfg: Record<string, unknown> = {
+          ...(opts.out_dir !== undefined ? { out_dir: opts.out_dir } : {}),
+          ...(opts.areas !== undefined ? { areas: opts.areas } : {}),
+          ...(opts.pub_only !== undefined ? { pub_only: opts.pub_only } : {}),
+          ...(opts.store_file_suffix !== undefined ? { file_suffix: opts.store_file_suffix } : {}),
+          ...(opts.int !== undefined ? { int: opts.int } : {}),
+        };
+        const storeOpts: Record<string, unknown> = {
+          codegen: storeCfg,
+          ...(opts.defaultOutDir !== undefined ? { defaultOutDir: opts.defaultOutDir } : {}),
+        };
+        files.push(...generatePythonStoreFiles(program, storeOpts));
+        break;
+      }
+      case 'adapter': {
+        const adapterCfg: Record<string, unknown> = {
+          ...(opts.out_dir !== undefined ? { out_dir: opts.out_dir } : {}),
+          ...(opts.areas !== undefined ? { areas: opts.areas } : {}),
+          ...(opts.adapter_file_suffix !== undefined ? { file_suffix: opts.adapter_file_suffix } : {}),
+        };
+        const adapterOpts: Record<string, unknown> = {
+          codegen: adapterCfg,
+          ...(opts.defaultOutDir !== undefined ? { defaultOutDir: opts.defaultOutDir } : {}),
+        };
+        files.push(...generatePythonAdapterProgram(program, adapterOpts));
+        break;
+      }
+    }
+  }
+
+  return files;
+}
+
+/** Unified Option A Canon emitter for the `python` target family (zero legacy aliases). */
+export const pythonFamilyEmitter: CanonEmitter = {
+  id: 'python',
+  aliases: [],
+  description: 'Python 3.12+ family compiler (oracle, app, pydantic, store, adapter)',
+  emitProgram: compilePythonFamily,
+};

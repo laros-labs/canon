@@ -333,13 +333,15 @@ export const out = [rawData, pkgVal];
     const cfgA = parseCanonConfig(`[project]
 spec_version = "0.8"
 specs_dir = "specs"
-[codegen.ts_app]
+[codegen.ts]
+features = ["app"]
 out_dir = "src/gen-a"
 `);
     const cfgB = parseCanonConfig(`[project]
 spec_version = "0.8"
 specs_dir = "specs"
-[codegen.ts_app]
+[codegen.ts]
+features = ["app"]
 out_dir = "src/gen-b"
 `);
     const emptyProg = { areaOrder: [] } as never;

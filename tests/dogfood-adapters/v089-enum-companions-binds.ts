@@ -69,7 +69,7 @@ console.log('OK');`,
     return withTempDir(
       'subset-ws',
       {
-        'canon.toml': `[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "typescript"\n[codegen.ts_app]\nout_dir = "src/gen"\nruntime = "shared"\nfile_suffix = ".canon.ts"\nsplit = ["types", "rules"]\nfunction_case = "camel"\nexports = "pub_only"\n[codegen.ts_app.enum_prefixes]\n"prot::Role" = "role_"\n`,
+        'canon.toml': `[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "typescript"\n[codegen.ts]\nfeatures = [\"app\"]\nout_dir = "src/gen"\nruntime = "shared"\nfile_suffix = ".canon.ts"\nsplit = ["types", "rules"]\nfunction_case = "camel"\nexports = "pub_only"\n[codegen.ts.enum_prefixes]\n"prot::Role" = "role_"\n`,
         'specs/prot.canon': `canon 0.8\narea prot\n  codec with { enum_variants: { p_chat: "chat-v1", p_embed: "embed-v1" } }\npub enum Role = role_owner | role_member\n  subset AdminRole = role_owner\npub enum Prot = p_chat | p_embed\n  subset ChatProt = p_chat\n`,
         'src/verify.ts': `import { ROLE_MEMBERS, ADMIN_ROLE_MEMBERS, PROT_MEMBERS, CHAT_PROT_MEMBERS, type AdminRole, type ChatProt } from './gen/prot.types.canon.ts';
 const a: AdminRole = ADMIN_ROLE_MEMBERS[0];
@@ -80,7 +80,7 @@ if (PROT_MEMBERS.join(',') !== 'chat-v1,embed-v1' || c !== 'chat-v1') throw new 
 console.log('OK');\n`,
       },
       dir => {
-        const cg = runCanonCli(dir, ['codegen', '--target', 'ts-app']);
+        const cg = runCanonCli(dir, ['codegen', '--target', 'ts', '--features', 'app']);
         if (cg.status !== 0) return false;
         const tsc = runTscStrictDecl(dir, 'src/**/*.ts');
         if (!tsc.ok) {
@@ -95,7 +95,7 @@ console.log('OK');\n`,
     return withTempDir(
       'prefix-strip',
       {
-        'canon.toml': `[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "typescript"\n[codegen.ts_app]\nout_dir = "src/gen"\nruntime = "shared"\nfile_suffix = ".canon.ts"\nsplit = ["types", "rules"]\nfunction_case = "camel"\nexports = "pub_only"\nenum_strip_prefix = true\n[codegen.ts_app.enum_prefixes]\n"cfg::ExplicitEnum" = "ex_"\n`,
+        'canon.toml': `[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "typescript"\n[codegen.ts]\nfeatures = [\"app\"]\nout_dir = "src/gen"\nruntime = "shared"\nfile_suffix = ".canon.ts"\nsplit = ["types", "rules"]\nfunction_case = "camel"\nexports = "pub_only"\nenum_strip_prefix = true\n[codegen.ts.enum_prefixes]\n"cfg::ExplicitEnum" = "ex_"\n`,
         'specs/cfg.canon': `canon 0.8\narea cfg\n  codec with { enum_variants: { v_a: "custom-a", v_b: "custom-b" } }\npub enum AutoEnum = auto_alpha | auto_beta\npub enum ExplicitEnum = ex_one | ex_two\npub enum VariantEnum = v_a | v_b\n`,
         'src/verify.ts': `import { AUTO_ENUM_MEMBERS, EXPLICIT_ENUM_MEMBERS, VARIANT_ENUM_MEMBERS } from './gen/cfg.types.canon.ts';
 if (AUTO_ENUM_MEMBERS.join(',') !== 'alpha,beta') throw new Error('auto');
@@ -104,7 +104,7 @@ if (VARIANT_ENUM_MEMBERS.join(',') !== 'custom-a,custom-b') throw new Error('var
 console.log('OK');\n`,
       },
       dir => {
-        const cg = runCanonCli(dir, ['codegen', '--target', 'ts-app']);
+        const cg = runCanonCli(dir, ['codegen', '--target', 'ts', '--features', 'app']);
         if (cg.status !== 0) return false;
         const tsc = runTscStrictDecl(dir, 'src/**/*.ts');
         if (!tsc.ok) {
@@ -205,7 +205,7 @@ function checkModesAndVisibility(caseName: string): boolean {
       const ok = withTempDir(
         `mode-${runtimeMode}`,
         {
-          'canon.toml': `[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "typescript"\n[codegen.ts_app]\nout_dir = "src/gen"\nruntime = "${runtimeMode}"\nfile_suffix = ".custom.ts"\n${splitLine}function_case = "camel"\nexports = "pub_only"\n`,
+          'canon.toml': `[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "typescript"\n[codegen.ts]\nfeatures = [\"app\"]\nout_dir = "src/gen"\nruntime = "${runtimeMode}"\nfile_suffix = ".custom.ts"\n${splitLine}function_case = "camel"\nexports = "pub_only"\n`,
           'specs/m.canon': `canon 0.8\narea m\npub enum Kind = k_a | k_b\npub lattice Lvl = low < high\n`,
           'src/verify.ts':
             runtimeMode === 'shared'
@@ -213,7 +213,7 @@ function checkModesAndVisibility(caseName: string): boolean {
               : `import { KIND_MEMBERS, LVL_MEMBERS, joinLvl } from './gen/m.contract.custom.ts';\nif (KIND_MEMBERS.length !== 2 || LVL_MEMBERS.length !== 2 || joinLvl('low', 'high') !== 'high') throw new Error('bad'); console.log('OK');\n`,
         },
         dir => {
-          const cg = runCanonCli(dir, ['codegen', '--target', 'ts-app']);
+          const cg = runCanonCli(dir, ['codegen', '--target', 'ts', '--features', 'app']);
           if (cg.status !== 0) return false;
           const tsc = runTscStrictDecl(dir, 'src/**/*.ts');
           if (!tsc.ok) {
@@ -231,11 +231,11 @@ function checkModesAndVisibility(caseName: string): boolean {
     return withTempDir(
       'pub-vis',
       {
-        'canon.toml': `[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "typescript"\n[codegen.ts_app]\nout_dir = "src/gen"\nruntime = "shared"\nfile_suffix = ".canon.ts"\nsplit = ["types", "rules"]\nfunction_case = "camel"\nexports = "pub_only"\n`,
+        'canon.toml': `[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "typescript"\n[codegen.ts]\nfeatures = [\"app\"]\nout_dir = "src/gen"\nruntime = "shared"\nfile_suffix = ".canon.ts"\nsplit = ["types", "rules"]\nfunction_case = "camel"\nexports = "pub_only"\n`,
         'specs/vis.canon': `canon 0.8\narea vis\nenum HiddenEnum = h_a | h_b\nenum TransitiveEnum = t_a | t_b\npub enum PublicEnum = p_a | p_b\npub lattice PublicLat = low < high\npub rule use_trans(x: TransitiveEnum) -> Bool because "Exposes transitive enum." = x == t_a\n`,
       },
       dir => {
-        const cg = runCanonCli(dir, ['codegen', '--target', 'ts-app']);
+        const cg = runCanonCli(dir, ['codegen', '--target', 'ts', '--features', 'app']);
         if (cg.status !== 0) return false;
         const txt = readFileSync(join(dir, 'src/gen/vis.types.canon.ts'), 'utf8');
         if (txt.includes('HIDDEN_ENUM_MEMBERS') || txt.includes('HiddenEnum')) return false;
@@ -269,7 +269,7 @@ console.log('OK');`,
   return withTempDir(
     'imp-split',
     {
-      'canon.toml': `[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "typescript"\n[codegen.ts_app]\nout_dir = "src/gen"\nruntime = "shared"\nfile_suffix = ".canon.ts"\nsplit = ["types", "rules"]\nfunction_case = "camel"\nexports = "pub_only"\n`,
+      'canon.toml': `[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "typescript"\n[codegen.ts]\nfeatures = [\"app\"]\nout_dir = "src/gen"\nruntime = "shared"\nfile_suffix = ".canon.ts"\nsplit = ["types", "rules"]\nfunction_case = "camel"\nexports = "pub_only"\n`,
       'specs/shared_defs.canon': ownerSpec,
       'specs/shared_defs_frag.canon': ownerFrag,
       'specs/consumer.canon': userSpec,
@@ -279,7 +279,7 @@ if (PRIMARY_MEMBERS.join(',') !== 'red' || joinSecLevel('l1', 'l2') !== 'top_l' 
 console.log('OK');\n`,
     },
     dir => {
-      const cg = runCanonCli(dir, ['codegen', '--target', 'ts-app']);
+      const cg = runCanonCli(dir, ['codegen', '--target', 'ts', '--features', 'app']);
       if (cg.status !== 0) return false;
       const consumerTypes = readFileSync(join(dir, 'src/gen/consumer.types.canon.ts'), 'utf8');
       if (
@@ -331,11 +331,11 @@ console.log('OK');`,
     return withTempDir(
       'dts-clean',
       {
-        'canon.toml': `[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "typescript"\n[codegen.ts_app]\nout_dir = "src/gen"\nruntime = "shared"\nfile_suffix = ".canon.ts"\nsplit = ["types", "rules"]\nfunction_case = "camel"\nexports = "pub_only"\n`,
+        'canon.toml': `[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "typescript"\n[codegen.ts]\nfeatures = [\"app\"]\nout_dir = "src/gen"\nruntime = "shared"\nfile_suffix = ".canon.ts"\nsplit = ["types", "rules"]\nfunction_case = "camel"\nexports = "pub_only"\n`,
         'specs/clean.canon': `canon 0.8\narea clean\npub enum Mode = fast | safe\n  subset FastMode = fast\npub lattice Tier { b < l < t, b < r < t }\n`,
       },
       dir => {
-        const cg = runCanonCli(dir, ['codegen', '--target', 'ts-app']);
+        const cg = runCanonCli(dir, ['codegen', '--target', 'ts', '--features', 'app']);
         if (cg.status !== 0) return false;
         const tsc = runTscStrictDecl(dir, 'src/gen/**/*.ts');
         if (!tsc.ok) {
@@ -351,13 +351,13 @@ console.log('OK');`,
     const cleanOk = withTempDir(
       'unused-pub-clean',
       {
-        'canon.toml': `[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "typescript"\n[codegen.ts_app]\nout_dir = "src/gen"\nruntime = "shared"\nfile_suffix = ".canon.ts"\nsplit = ["types", "rules"]\nfunction_case = "camel"\nexports = "pub_only"\ncaller_roots = ["src"]\nunused_pub = "error"\n`,
+        'canon.toml': `[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "typescript"\n[codegen.ts]\nfeatures = [\"app\"]\nout_dir = "src/gen"\nruntime = "shared"\nfile_suffix = ".canon.ts"\nsplit = ["types", "rules"]\nfunction_case = "camel"\nexports = "pub_only"\ncaller_roots = ["src"]\nunused_pub = "error"\n`,
         'specs/used_mod.canon': `canon 0.8\narea used_mod\npub enum E = e1 | e2\n  subset S = e1\npub lattice L = l1 < l2\npub rule r(x: E) -> Bool because "Used rule." = x in S\n`,
         'specs/only_types.canon': `canon 0.8\narea only_types\npub enum OnlyEnum = oe1 | oe2\npub lattice OnlyLat = ol1 < ol2\n`,
         'src/app.ts': `import { joinL, type E } from './gen/used_mod.types.canon.ts';\nimport { r } from './gen/used_mod.rules.canon.ts';\nimport { ONLY_ENUM_MEMBERS, type OnlyLat } from './gen/only_types.types.canon.ts';\nexport function run(x: E, l: OnlyLat): boolean { return r(x) && joinL('l1', 'l2') === 'l2' && ONLY_ENUM_MEMBERS.length === 2 && l !== 'ol1'; }\n`,
       },
       dir => {
-        const cg = runCanonCli(dir, ['codegen', '--target', 'ts-app']);
+        const cg = runCanonCli(dir, ['codegen', '--target', 'ts', '--features', 'app']);
         if (cg.status !== 0) return false;
         const chk = runCanonCli(dir, ['check', '--json']);
         if (chk.status !== 0) return false;
@@ -371,12 +371,12 @@ console.log('OK');`,
     return withTempDir(
       'unused-pub-dead-type',
       {
-        'canon.toml': `[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "typescript"\n[codegen.ts_app]\nout_dir = "src/gen"\nruntime = "shared"\nfile_suffix = ".canon.ts"\nsplit = ["types", "rules"]\nfunction_case = "camel"\nexports = "pub_only"\ncaller_roots = ["src"]\nunused_pub = "error"\n`,
+        'canon.toml': `[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "typescript"\n[codegen.ts]\nfeatures = [\"app\"]\nout_dir = "src/gen"\nruntime = "shared"\nfile_suffix = ".canon.ts"\nsplit = ["types", "rules"]\nfunction_case = "camel"\nexports = "pub_only"\ncaller_roots = ["src"]\nunused_pub = "error"\n`,
         'specs/dead_types.canon': `canon 0.8\narea dead_types\npub enum DeadEnum = de1 | de2\npub lattice UsedLat = ul1 < ul2\n`,
         'src/app.ts': `import { leqUsedLat } from './gen/dead_types.types.canon.ts';\nexport const ok = leqUsedLat('ul1', 'ul2');\n`,
       },
       dir => {
-        const cg = runCanonCli(dir, ['codegen', '--target', 'ts-app']);
+        const cg = runCanonCli(dir, ['codegen', '--target', 'ts', '--features', 'app']);
         if (cg.status !== 0) return false;
         const chk = runCanonCli(dir, ['check', '--json']);
         if (chk.status !== 1) return false;

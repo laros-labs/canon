@@ -71,7 +71,7 @@ function emitPyNamedFieldDecodeBlock(
       ? `_d_opt(${objVar}.get(${wkLit}, _MISSING), _jp(path, ${wkLit}), ${errsVar}, ${JSON.stringify(fMode)}, lambda _rv, _rp: ${compilePyDecodeValueExpr('_rv', uf.elem, '_rp', errsVar, wireCtx, meta, codecForType(uf.elem, meta, opts))})`
       : compilePyDecodeValueExpr(`${objVar}.get(${wkLit}, _MISSING)`, nf.type, `_jp(path, ${wkLit})`, errsVar, wireCtx, meta, fOpts);
     if (nf.defaultValue !== undefined && !wireReqDef) {
-      const defExpr = compilePyDefaultWireExpr(nf.defaultValue, nf.type, fOpts, meta);
+      const defExpr = compilePyDefaultWireExpr(nf.defaultValue, nf.type, { opts: fOpts, meta });
       if (isUnboxedOpt && (fMode === 'omit' || fMode === 'undefined') && defExpr === 'None') {
         lines.push(`${ind}if ${wkLit} in ${objVar}: _out[${wkLit}] = ${decExpr}`);
       } else {
@@ -219,7 +219,7 @@ export function emitPyUnionHelpers(
         const fOpts = codecForType(nf.type, meta, vOpts);
         const hasDef = nf.defaultValue !== undefined && !wireRequireDefaults;
         const access = hasDef
-          ? `(v[${JSON.stringify(wk)}] if ${JSON.stringify(wk)} in v else ${compilePyDefaultWireExpr(nf.defaultValue!, nf.type, fOpts, meta)})`
+          ? `(v[${JSON.stringify(wk)}] if ${JSON.stringify(wk)} in v else ${compilePyDefaultWireExpr(nf.defaultValue!, nf.type, { opts: fOpts, meta })})`
           : `v.get(${JSON.stringify(wk)})`;
         return compilePyCodecConvertExpr(access, nf.type, wireCtx, meta, fOpts, 'to', oracleCtx);
       });

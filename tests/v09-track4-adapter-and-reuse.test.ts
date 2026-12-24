@@ -398,12 +398,10 @@ generated_type_clones = "warn"
 generated_member_clones = "warn"
 ${extraToml}
 
-[codegen.ts_app]
+[codegen.ts]
+features = ["app", "zod"]
 out_dir = "gen"
 file_suffix = ".canon.ts"
-
-[codegen.ts_zod]
-out_dir = "gen"
 `);
     return analyzeTsHygiene({ program: checked.program, config, workspaceRoot: '', files });
   }
@@ -533,7 +531,8 @@ target = "typescript"
 generated_type_clones = "warn"
 generated_member_clones = "warn"
 
-[codegen.ts_zod]
+[codegen.ts]
+features = ["zod"]
 out_dir = "gen"
 `);
     const zodDiags = analyzeTsHygiene({

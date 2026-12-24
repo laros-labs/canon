@@ -1,5 +1,5 @@
 import { validateTsAppBigintTypes } from '../../core/app-codec.ts';
-import { DEFAULT_TS_APP_FILE_SUFFIX, type TsAppCodegenConfig } from '../../core/config-codegen.ts';
+import { DEFAULT_TS_APP_FILE_SUFFIX, type TsFamilyCodegenConfig } from '../../core/config-codegen.ts';
 import type { CodecOptions } from '../../core/config-codec.ts';
 import type { CanonEmitter, EmittedFile } from '../../core/emitter.ts';
 import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
@@ -13,6 +13,7 @@ import { emitTsAppProgram } from './codegen/app-modular.ts';
 import { splitOracleStatefulBlocksSafe } from './codegen/app-rewrite.ts';
 import { buildTsAppRuntime } from './codegen/app-runtime.ts';
 import { METIOR_TYPE_IMPORT_LINE, METIOR_VALUE_IMPORT_LINE } from './codegen/metior-runtime.ts';
+import { buildSharedTemporalHelperBlocks } from './shared/temporal.ts';
 
 function treeShakeHelperBlocks(rootLines: readonly string[], blocks: readonly NamedHelperBlock[]): readonly string[] {
   const referenced = collectReferencedIdents(rootLines.join('\n'));
@@ -50,7 +51,7 @@ export function generateTsAppCode(
   program: ProgramEnv,
   manifestCodec?: CodecOptions,
   functionCase: 'snake' | 'camel' = 'snake',
-  tsAppCfg?: TsAppCodegenConfig,
+  tsAppCfg?: TsFamilyCodegenConfig,
 ): string {
   validateTsAppBigintTypes(program, tsAppCfg);
   const {
@@ -112,6 +113,7 @@ export function generateTsAppCode(
   ];
   const allBlocks: NamedHelperBlock[] = [
     ...buildCodecHelperBlocks(),
+    ...buildSharedTemporalHelperBlocks(),
     ...codecOut.internalCodecBlocks,
     ...typeSplit.fnBlocks,
     ...rtOut.internalFnBlocks,
@@ -157,7 +159,7 @@ export const tsAppEmitter: CanonEmitter = {
   description: 'TypeScript application contracts, strict wire decoders, pure decisions, and immutable state transitions',
   emitProgram(program: ProgramEnv, options?: Readonly<Record<string, unknown>>): readonly EmittedFile[] {
     const manifestCodec = options?.codec as CodecOptions | undefined;
-    const codegenCfg = options?.codegen as TsAppCodegenConfig | undefined;
+    const codegenCfg = options?.codegen as TsFamilyCodegenConfig | undefined;
     validateTsAppBigintTypes(program, codegenCfg);
     const fallbackOutDir = typeof options?.defaultOutDir === 'string' ? options.defaultOutDir : '';
     const skipRuntimeShake = options?.skipRuntimeShake === true;

@@ -166,7 +166,7 @@ export function analyzeUnusedPubCallers(
   diags: Diagnostic[],
   sourceCache?: TsSourceCache,
 ): void {
-  const tsAppCfg = ctx.config.codegen.ts_app;
+  const tsAppCfg = ctx.config.codegen.ts?.features?.includes('app') ? ctx.config.codegen.ts : undefined;
   const mode = tsAppCfg?.unused_pub ?? 'off';
   if (mode === 'off') return;
 

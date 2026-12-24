@@ -306,12 +306,10 @@ export function livePyTrack4Case(c: string): boolean {
 export function liveCliTrack4Case(c: string): boolean {
   switch (c) {
     case 'manifest_parses_adapters': {
-      const parsed = parseManifestCodegenConfig({ ts_adapter: {}, py_adapter: {} });
+      const parsed = parseManifestCodegenConfig({ ts: { features: ['adapter'] }, python: { features: ['adapter'] } });
       return (
-        parsed.ts_adapter?.pub_only === false &&
-        parsed.ts_adapter?.file_suffix === '.adapter.canon.ts' &&
-        parsed.py_adapter?.pub_only === false &&
-        parsed.py_adapter?.file_suffix === '_adapter_canon.py'
+        parsed.ts?.features?.includes('adapter') === true &&
+        parsed.python?.features?.includes('adapter') === true
       );
     }
     case 'usage_documents_track4': {
@@ -321,8 +319,9 @@ export function liveCliTrack4Case(c: string): boolean {
         testHelp.includes('--coverage-report') &&
         testHelp.includes('--witness-cache') &&
         testHelp.includes('--no-witness-cache') &&
-        cgHelp.includes('ts-adapter') &&
-        cgHelp.includes('py-adapter')
+        cgHelp.includes('--features') &&
+        cgHelp.includes('ts') &&
+        cgHelp.includes('python')
       );
     }
     default:

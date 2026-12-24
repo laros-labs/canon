@@ -16,3 +16,18 @@ law live_ts_pilot_uses_core_lowering [pure]
 {
   live_ts_pilot_no_local_eval()
 }
+
+enum TsIsolationCase = ts_iso_app_only_zero_dep | ts_iso_zod_only_standalone | ts_iso_app_plus_zod_bytes | ts_iso_app_plus_store_bytes | ts_iso_zod_plus_app_reversed | ts_iso_shared_temporal_provenance | ts_iso_family_import_boundaries
+
+law live_ts_isolation_matrix_holds [pure]
+  because "Shared TypeScript family backend preserves zero-dep pure app isolation, standalone Zod emission, order-independent pure app bytes, shared temporal helper provenance, and family import boundaries."
+{
+  for any c: TsIsolationCase:
+    live_ts_isolation_case(c)
+}
+
+law live_ts_b01_fixed_no_ts2367 [pure]
+  because "Emitted TypeScript equality chains for ImpossibleCode (self == \"a\" and self == \"b\") widen string comparisons so strict tsc emits no TS2367."
+{
+  live_ts_b01_impossible_code_no_ts2367()
+}

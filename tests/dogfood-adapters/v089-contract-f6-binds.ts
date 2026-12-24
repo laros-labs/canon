@@ -29,7 +29,8 @@ spec_version = "0.8"
 specs_dir = "specs"
 target = "typescript"
 
-[codegen.ts_app]
+[codegen.ts]
+features = ["app"]
 out_dir = "src/gen"
 runtime = "shared"
 file_suffix = ".canon.ts"
@@ -75,7 +76,8 @@ target = "typescript"
 [boundaries]
 siblings_isolated = ["src/"]
 
-[codegen.ts_app]
+[codegen.ts]
+features = ["app"]
 out_dir = "src/b"
 runtime = "shared"
 file_suffix = ".canon.ts"
@@ -110,7 +112,8 @@ target = "typescript"
 [boundaries]
 forbid_imports = [{ folders = ["src/ui/"], targets = ["src/gen/"] }]
 
-[codegen.ts_app]
+[codegen.ts]
+features = ["app"]
 out_dir = "src/gen"
 runtime = "shared"
 file_suffix = ".canon.ts"
@@ -139,13 +142,14 @@ target = "typescript"
 [boundaries]
 forbid_imports = [{ folders = ["src/ui/"], packages = ["@gen/*"] }]
 
-[codegen.ts_app]
+[codegen.ts]
+features = ["app"]
 out_dir = "packages/contracts"
 runtime = "shared"
 file_suffix = ".canon.ts"
 split = ["types"]
 
-[codegen.ts_app.imports]
+[codegen.ts.imports]
 m = "@gen"
 `,
       'specs/m.canon': `canon 0.8\narea m\npub enum Role = owner | editor | viewer\n`,
@@ -173,7 +177,8 @@ spec_version = "0.8"
 specs_dir = "specs"
 target = "typescript"
 
-[codegen.ts_app]
+[codegen.ts]
+features = ["app"]
 out_dir = "src/gen"
 runtime = "shared"
 file_suffix = ".canon.ts"
@@ -225,7 +230,8 @@ spec_version = "0.8"
 specs_dir = "specs"
 target = "typescript"
 
-[codegen.ts_app]
+[codegen.ts]
+features = ["app"]
 out_dir = "src/gen"
 runtime = "shared"
 file_suffix = ".canon.ts"
@@ -250,7 +256,8 @@ spec_version = "0.8"
 specs_dir = "specs"
 target = "typescript"
 
-[codegen.ts_app]
+[codegen.ts]
+features = ["app"]
 out_dir = "${outDir}"
 runtime = "shared"
 file_suffix = ".canon.ts"

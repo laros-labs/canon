@@ -16,7 +16,8 @@ function verifyEmitterParity(runtimeMode: 'shared' | 'inline'): boolean {
 spec_version = "0.8"
 specs_dir = "specs"
 target = "typescript"
-[codegen.ts_app]
+[codegen.ts]
+features = ["app"]
 out_dir = "src/gen"
 runtime = "${runtimeMode}"
 file_suffix = ".canon.ts"
@@ -38,7 +39,7 @@ pub rule check_it(a: ActionInput, t: Tier, f: AppFlag) -> Bool because "Uses imp
     { path: 'specs/defs.canon', content: ownerSpec },
     { path: 'specs/app.canon', content: consumerSpec },
   ]);
-  const emitted = tsAppEmitter.emitProgram!(prog, { codec: cfg.codec, codegen: cfg.codegen.ts_app });
+  const emitted = tsAppEmitter.emitProgram!(prog, { codec: cfg.codec, codegen: cfg.codegen.ts });
   const byPath = new Map(emitted.map(f => [f.path, f.content]));
   const idx = buildTsGeneratedContractIndex(prog, cfg);
 
@@ -70,7 +71,8 @@ function checkVisibilityAndGrouping(caseName: string): boolean {
     const cfg = parseCanonConfig(`[project]
 spec_version = "0.8"
 target = "typescript"
-[codegen.ts_app]
+[codegen.ts]
+features = ["app"]
 out_dir = "src/gen"
 runtime = "shared"
 exports = "pub_only"
@@ -101,7 +103,8 @@ pub rule use_trans(x: TransitiveEnum) -> Bool because "Transitive exposure." = x
   }
 
   if (caseName === 'index_groups_identical_member_sets') {
-    const cfg = parseCanonConfig(`[project]\ntarget = "typescript"\n[codegen.ts_app]\nout_dir = "src/gen"\n`);
+    const cfg = parseCanonConfig(`[project]\ntarget = "typescript"\n[codegen.ts]
+features = ["app"]\nout_dir = "src/gen"\n`);
     const prog = checkSpecsProgram([
       {
         path: 'specs/grp.canon',
@@ -129,7 +132,8 @@ pub enum BetaMode = z | x | y
   }
 
   // index_preserves_multi_area_identity
-  const cfg = parseCanonConfig(`[project]\ntarget = "typescript"\n[codegen.ts_app]\nout_dir = "src/gen"\n`);
+  const cfg = parseCanonConfig(`[project]\ntarget = "typescript"\n[codegen.ts]
+features = ["app"]\nout_dir = "src/gen"\n`);
   const prog = checkSpecsProgram([
     { path: 'specs/orders.canon', content: `canon 0.8\narea orders\npub enum Status = open | closed | cancelled\n` },
     { path: 'specs/billing.canon', content: `canon 0.8\narea billing\npub enum Status = open | closed | cancelled\n` },
@@ -151,10 +155,11 @@ function checkWireImportsStaleScaleAndAllowlist(caseName: string): boolean {
   if (caseName === 'index_uses_wire_members_and_subset_parent_map') {
     const cfg = parseCanonConfig(`[project]
 target = "typescript"
-[codegen.ts_app]
+[codegen.ts]
+features = ["app"]
 out_dir = "src/gen"
 enum_strip_prefix = true
-[codegen.ts_app.enum_prefixes]
+[codegen.ts.enum_prefixes]
 "wire::Role" = "role_"
 `);
     const prog = checkSpecsProgram([
@@ -193,15 +198,17 @@ pub enum Prot = p_a | p_b | p_c
   if (caseName === 'index_import_suggestions_relative_and_alias') {
     const cfgAlias = parseCanonConfig(`[project]
 target = "typescript"
-[codegen.ts_app]
+[codegen.ts]
+features = ["app"]
 out_dir = "src/gen"
 file_suffix = ".canon.ts"
-[codegen.ts_app.imports]
+[codegen.ts.imports]
 shared = "@gen"
 `);
     const cfgPlain = parseCanonConfig(`[project]
 target = "typescript"
-[codegen.ts_app]
+[codegen.ts]
+features = ["app"]
 out_dir = "src/gen"
 file_suffix = ".canon.ts"
 `);
@@ -210,14 +217,15 @@ file_suffix = ".canon.ts"
     const emPlain = buildTsGeneratedContractIndex(prog, cfgPlain).byTypeKey.get('shared::Mode')?.emissions[0];
     if (emAlias === undefined || emPlain === undefined) return false;
     return (
-      suggestContractImport(emPlain, 'src/app/x.ts', cfgPlain.codegen.ts_app!) === '../gen/shared.types.canon.ts' &&
-      suggestContractImport(emAlias, 'src/app/x.ts', cfgAlias.codegen.ts_app!) === '@gen/shared.types.canon.ts' &&
-      suggestContractImport(emAlias, 'src/gen/consumer.ts', cfgAlias.codegen.ts_app!) === './shared.types.canon.ts'
+      suggestContractImport(emPlain, 'src/app/x.ts', cfgPlain.codegen.ts!) === '../gen/shared.types.canon.ts' &&
+      suggestContractImport(emAlias, 'src/app/x.ts', cfgAlias.codegen.ts!) === '@gen/shared.types.canon.ts' &&
+      suggestContractImport(emAlias, 'src/gen/consumer.ts', cfgAlias.codegen.ts!) === './shared.types.canon.ts'
     );
   }
 
   if (caseName === 'index_ignores_stale_generated_files') {
-    const cfg = parseCanonConfig(`[project]\ntarget = "typescript"\n[codegen.ts_app]\nout_dir = "src/gen"\nfile_suffix = ".canon.ts"\n`);
+    const cfg = parseCanonConfig(`[project]\ntarget = "typescript"\n[codegen.ts]
+features = ["app"]\nout_dir = "src/gen"\nfile_suffix = ".canon.ts"\n`);
     const prog = checkSpecsProgram([{ path: 'specs/m.canon', content: `canon 0.8\narea m\npub enum Mode = real_a | real_b | real_c\n` }]);
     const cleanJson = JSON.stringify(buildTsGeneratedContractIndex(prog, cfg).contracts);
     return withTempDir(
@@ -234,7 +242,8 @@ file_suffix = ".canon.ts"
     for (let i = 0; i < 300; i++) {
       lines.push(`pub enum E${i} = m${i}_a | m${i}_b | m${i}_c | m${i}_d | m${i}_e`);
     }
-    const cfg = parseCanonConfig(`[project]\ntarget = "typescript"\n[codegen.ts_app]\nout_dir = "src/gen"\n`);
+    const cfg = parseCanonConfig(`[project]\ntarget = "typescript"\n[codegen.ts]
+features = ["app"]\nout_dir = "src/gen"\n`);
     const prog = checkSpecsProgram([{ path: 'specs/big.canon', content: lines.join('\n') }]);
     const t0 = performance.now();
     const idx = buildTsGeneratedContractIndex(prog, cfg);

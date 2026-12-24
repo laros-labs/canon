@@ -22,7 +22,7 @@ Install via `curl -fsSL https://github.com/laros-labs/canon/releases/latest/down
 ```bash
 canon check [--json] [--draft] [--target <id>] [--jobs <n>] [--no-cache] [--profile] [--ratchet] [--ratchet-update] [files...]
 canon test [--json] [--target <id>] [--area <name>] [--concurrency] [--runs <n>] [--seed <n>] [--replay-witnesses <path>] [--coverage-report] [--witness-cache <dir> | --no-witness-cache] [--quiet-warnings]
-canon codegen [--out-dir <dir>] [--target ts-app,python-app,ts-zod,py-pydantic,ts-store,py-store,ts-adapter,py-adapter] [--check] [files...]
+canon codegen [--out-dir <dir>] [--target ts|python] [--features app,zod|pydantic,store,oracle,adapter] [--check] [files...]
 canon exports [--file <path>]... [--area <name>]... [--json] # Barrel/area export catalog with JSDoc
 canon fmt [--check | --write] [files...]       # Canonical 2-space formatting & aligned grid columns
 canon diff [<base_ref>] [--json] [--strict]    # AST, grid_flips, and target code_surface diff

@@ -9,7 +9,7 @@ import { emitPyPreamble } from './codegen/preamble.ts';
 import { emitPyAppCodecDecls } from './codegen/app-codec-decls.ts';
 import { emitPyAppContracts, emitPyCodecPrimitives } from './codegen/app-contracts.ts';
 import { buildPyAppRuntime } from './codegen/app-runtime.ts';
-import { collectNamedFieldAliasMap } from './codegen/pydantic-v09.ts';
+import { collectNamedFieldAliasMap } from './shared/named-aliases.ts';
 
 const PY_APP_RESERVED = [
   'DecodeError',

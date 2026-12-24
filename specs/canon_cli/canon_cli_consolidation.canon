@@ -1,0 +1,67 @@
+canon 0.9
+
+fragment area canon_cli
+
+pub enum TargetNameResolution = res_ts | res_python | res_rejected_legacy | res_unknown
+
+pub enum LegacyTargetName = leg_ts_app | leg_ts_zod | leg_ts_store | leg_python_app | leg_py_app | leg_py_pydantic | leg_py_store
+
+pub grid resolve_target_name(is_ts: Bool, is_python: Bool, is_legacy: Bool) -> TargetNameResolution
+  because "Option A CLI target resolution accepts only canonical ts and python names, rejects legacy aliases without silent fallback, and treats conflicting or unmatched flags as unknown."
+{
+  | is_ts | is_python | is_legacy | => resolution          |
+  | true  | false     | false     | => res_ts              |
+  | false | true      | false     | => res_python          |
+  | false | false     | true      | => res_rejected_legacy |
+  | false | false     | false     | => res_unknown         |
+  | true  | true      | _         | => res_unknown         |
+  | true  | false     | true      | => res_unknown         |
+  | false | true      | true      | => res_unknown         |
+}
+
+pub rule feature_selection_valid(family: canon_core::TargetFamily, feat: canon_core::TargetFeature) -> Bool
+  because "CLI feature selection delegates directly to Core target_feature_allowed so target-family compatibility is never duplicated."
+  = canon_core::target_feature_allowed(family, feat)
+
+enum CliTargetProbe = probe_ts_full | probe_py_full | probe_ts_app_only | probe_py_app_only | probe_ts_reject_pydantic | probe_py_reject_zod
+
+law target_name_resolution_exclusive [pure]
+  because "resolve_target_name yields res_ts, res_python, or res_rejected_legacy strictly when exactly that single flag is true, and res_unknown for all empty or conflicting combinations."
+{
+  for any is_ts: Bool, is_python: Bool, is_legacy: Bool:
+    ((resolve_target_name(is_ts, is_python, is_legacy) == res_ts) == (is_ts and not is_python and not is_legacy)) and ((resolve_target_name(is_ts, is_python, is_legacy) == res_python) == (not is_ts and is_python and not is_legacy)) and ((resolve_target_name(is_ts, is_python, is_legacy) == res_rejected_legacy) == (not is_ts and not is_python and is_legacy)) and ((resolve_target_name(is_ts, is_python, is_legacy) == res_unknown) == ((not is_ts and not is_python and not is_legacy) or (is_ts and is_python) or (is_ts and is_legacy) or (is_python and is_legacy)))
+}
+
+law feature_selection_matches_core_matrix [pure]
+  because "CLI feature_selection_valid agrees with Core target_feature_allowed for every target family and feature combination."
+{
+  for any family: canon_core::TargetFamily, feat: canon_core::TargetFeature:
+    feature_selection_valid(family, feat) == canon_core::target_feature_allowed(family, feat)
+}
+
+law live_cli_target_resolution_holds [pure]
+  because "Live CLI target resolution supports canonical ts and python targets with composable features and rejects mismatched schema features."
+{
+  for any p: CliTargetProbe:
+    live_cli_target_resolution(p)
+}
+
+law live_cli_rejects_all_legacy_targets [pure]
+  because "Live CLI rejects every legacy target alias under Option A with no fallback or alias compatibility."
+{
+  for any l: LegacyTargetName:
+    live_cli_rejects_legacy_target(l)
+}
+
+example "Option A CLI target resolution rejects legacy and ambiguous flags"
+  because "Verify exact mutually exclusive resolution across canonical, legacy, empty, and conflicting target flags."
+{
+  expect resolve_target_name(true, false, false) == res_ts
+  expect resolve_target_name(false, true, false) == res_python
+  expect resolve_target_name(false, false, true) == res_rejected_legacy
+  expect resolve_target_name(false, false, false) == res_unknown
+  expect resolve_target_name(true, true, false) == res_unknown
+  expect resolve_target_name(true, false, true) == res_unknown
+  expect resolve_target_name(false, true, true) == res_unknown
+  expect resolve_target_name(true, true, true) == res_unknown
+}

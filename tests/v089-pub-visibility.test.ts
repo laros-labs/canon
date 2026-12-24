@@ -113,7 +113,8 @@ spec_version = "0.8"
 specs_dir = "specs"
 target = "typescript"
 
-[codegen.ts_app]
+[codegen.ts]
+features = ["app"]
 out_dir = "src/gen"
 file_suffix = ".canon.ts"
 function_case = "camel"
@@ -146,7 +147,7 @@ rule helper_private(d: LocalDead) -> Bool because "Unmarked helper in pub area s
     });
     if (existsSync(join(ROOT, 'node_modules'))) symlinkSync(join(ROOT, 'node_modules'), join(ws, 'node_modules'), 'dir');
 
-    const cg = spawnSync('bun', [BIN, 'codegen', '--target', 'ts-app'], { cwd: ws, encoding: 'utf8' });
+    const cg = spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app'], { cwd: ws, encoding: 'utf8' });
     expect({ status: cg.status, err: cg.stderr }).toEqual({ status: 0, err: '' });
 
     // Legacy area (zero pub) still exports everything
@@ -211,7 +212,8 @@ spec_version = "0.8"
 specs_dir = "specs"
 target = "typescript"
 
-[codegen.ts_app]
+[codegen.ts]
+features = ["app"]
 out_dir = "src/core"
 runtime = "shared"
 file_suffix = ".canon.ts"
@@ -220,7 +222,7 @@ split = ["types", "rules"]
 exports = "pub_only"
 runtime_roots = ["src/core", "packages/dormant/src"]
 
-[codegen.ts_app.areas]
+[codegen.ts.areas]
 active = "src/core"
 dormant = "packages/dormant/src/gen"
 `,
@@ -235,7 +237,7 @@ rule unused_fn(x: Int) -> Bool because "No pub decls under pub_only -> emit zero
 `,
     });
 
-    const cg = spawnSync('bun', [BIN, 'codegen', '--target', 'ts-app'], { cwd: ws, encoding: 'utf8' });
+    const cg = spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app'], { cwd: ws, encoding: 'utf8' });
     expect({ status: cg.status, err: cg.stderr }).toEqual({ status: 0, err: '' });
 
     expect(existsSync(join(ws, 'src/core/_runtime.canon.ts'))).toBe(true);
@@ -255,7 +257,8 @@ spec_version = "0.8"
 specs_dir = "specs"
 target = "typescript"
 
-[codegen.ts_app]
+[codegen.ts]
+features = ["app"]
 out_dir = "src/core/gen"
 file_suffix = ".canon.ts"
 function_case = "camel"
@@ -265,7 +268,7 @@ caller_roots = ["src", "packages/metior/src", "shells/server/app"]
 unused_pub = "warn"
 unused_pub_ignore_areas = ["tenancy"]
 
-[codegen.ts_app.areas]
+[codegen.ts.areas]
 metior = "packages/metior/src/gen"
 door = "shells/server/app/gen"
 tenancy = "src/core/gen"
@@ -294,7 +297,7 @@ export const tested = deadDoorRule(-1);
 `,
     });
 
-    const cg = spawnSync('bun', [BIN, 'codegen', '--target', 'ts-app'], { cwd: ws, encoding: 'utf8' });
+    const cg = spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app'], { cwd: ws, encoding: 'utf8' });
     expect({ status: cg.status, err: cg.stderr }).toEqual({ status: 0, err: '' });
 
     // unused_pub = "warn" warns only on dead_door_rule with W518 and ignores metior, allow_door, and tenancy
@@ -339,7 +342,8 @@ spec_version = "0.8"
 specs_dir = "specs"
 target = "typescript"
 
-[codegen.ts_app]
+[codegen.ts]
+features = ["app"]
 out_dir = "src/gen"
 file_suffix = ".canon.ts"
 function_case = "camel"
@@ -375,7 +379,7 @@ action private_touch(u: UnusedPrivateEntity) -> Unit because "Unmarked action to
     });
     if (existsSync(join(ROOT, 'node_modules'))) symlinkSync(join(ROOT, 'node_modules'), join(ws, 'node_modules'), 'dir');
 
-    const cg = spawnSync('bun', [BIN, 'codegen', '--target', 'ts-app'], { cwd: ws, encoding: 'utf8' });
+    const cg = spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app'], { cwd: ws, encoding: 'utf8' });
     expect({ status: cg.status, err: cg.stderr }).toEqual({ status: 0, err: '' });
 
     const ledgerTypes = readFileSync(join(ws, 'src/gen/ledger.types.canon.ts'), 'utf8');
@@ -422,7 +426,8 @@ spec_version = "0.8"
 specs_dir = "specs"
 target = "typescript"
 
-[codegen.ts_app]
+[codegen.ts]
+features = ["app"]
 out_dir = "src/inline"
 runtime = "inline"
 exports = "pub_only"
@@ -434,7 +439,7 @@ exports = "pub_only"
       `canon 0.8\narea dormant\nrule dead_helper(x: Int) -> Bool because "No pub decls." = x == 0\n`,
       'utf8',
     );
-    const cgInline = spawnSync('bun', [BIN, 'codegen', '--target', 'ts-app'], { cwd: ws, encoding: 'utf8' });
+    const cgInline = spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app'], { cwd: ws, encoding: 'utf8' });
     expect({ status: cgInline.status, err: cgInline.stderr }).toEqual({ status: 0, err: '' });
     expect(existsSync(join(ws, 'src/inline/dormant.contract.gen.ts'))).toBe(false);
     const ledgerInline = readFileSync(join(ws, 'src/inline/ledger.contract.gen.ts'), 'utf8');
@@ -449,7 +454,8 @@ spec_version = "0.8"
 specs_dir = "specs"
 target = "typescript"
 
-[codegen.ts_app]
+[codegen.ts]
+features = ["app"]
 out_dir = "src/gen"
 file_suffix = ".canon.ts"
 function_case = "camel"
@@ -511,7 +517,8 @@ spec_version = "0.8"
 specs_dir = "specs"
 target = "typescript"
 
-[codegen.ts_app]
+[codegen.ts]
+features = ["app"]
 out_dir = "src/gen"
 file_suffix = ".canon.ts"
 function_case = "camel"
@@ -540,7 +547,7 @@ export const ok = (e: ImpEnum) => e === 'ie_a' && COMP_LAT_MEMBERS.length === 2 
 `,
     });
 
-    const cg = spawnSync('bun', [BIN, 'codegen', '--target', 'ts-app'], { cwd: ws, encoding: 'utf8' });
+    const cg = spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app'], { cwd: ws, encoding: 'utf8' });
     expect({ status: cg.status, err: cg.stderr }).toEqual({ status: 0, err: '' });
 
     const warnChk = spawnSync('bun', [BIN, 'check', '--json'], { cwd: ws, encoding: 'utf8' });
@@ -584,7 +591,8 @@ spec_version = "0.8"
 specs_dir = "specs"
 target = "typescript"
 
-[codegen.ts_app]
+[codegen.ts]
+features = ["app"]
 out_dir = "src/gen"
 file_suffix = ".canon.ts"
 function_case = "camel"
@@ -626,7 +634,7 @@ export type _QT = SvcTypes.QueryOut;
 `,
     });
 
-    const cg = spawnSync('bun', [BIN, 'codegen', '--target', 'ts-app'], { cwd: ws, encoding: 'utf8' });
+    const cg = spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app'], { cwd: ws, encoding: 'utf8' });
     expect({ status: cg.status, err: cg.stderr }).toEqual({ status: 0, err: '' });
 
     // 1. Without runSvcQuery, find_item (E518) + ForeignUsed (unused because find_item uncalled) + ForeignUnused + ForeignUnusedRec fail.

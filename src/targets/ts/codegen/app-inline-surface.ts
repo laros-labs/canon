@@ -1,6 +1,6 @@
 import { disambiguateAppContractTypeNames } from '../../../core/app-codec.ts';
 import type { EnumCompanionNames } from './enum-companion-names.ts';
-import type { TsAppCodegenConfig } from '../../../core/config-codegen.ts';
+import type { TsFamilyCodegenConfig } from '../../../core/config-codegen.ts';
 import type { CodecOptions } from '../../../core/config-codec.ts';
 import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
 import { lowerProgram } from '../../../core/ir/lower.ts';
@@ -39,7 +39,7 @@ export interface InlineAreaSurface {
 }
 
 /** Filters areas emitted by inline monolithic `ts-app` codegen under `exports` visibility. */
-export function resolveInlineEmittedAreas(program: ProgramEnv, tsAppCfg?: TsAppCodegenConfig): readonly AreaEnv[] {
+export function resolveInlineEmittedAreas(program: ProgramEnv, tsAppCfg?: TsFamilyCodegenConfig): readonly AreaEnv[] {
   return tsAppCfg?.exports === 'pub_only' ? program.areaOrder.filter(area => collectAreaPubSurface(area).areaHasPub) : program.areaOrder;
 }
 
@@ -48,7 +48,7 @@ export function resolveInlineAreaSurface(
   area: AreaEnv,
   program: ProgramEnv,
   manifestCodec?: CodecOptions,
-  tsAppCfg?: TsAppCodegenConfig,
+  tsAppCfg?: TsFamilyCodegenConfig,
 ): InlineAreaSurface {
   const irArea = stripGhostIr(lowerProgram(program)).areas.get(area.areaName)!;
   const tables = buildNameTables(area, program, irArea);

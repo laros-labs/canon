@@ -1,6 +1,6 @@
 import { posix as pathPosix } from 'node:path';
 import type { HygieneCloneMode } from '../../core/config.ts';
-import type { TsAppCodegenConfig } from '../../core/config-codegen.ts';
+import type { TsFamilyCodegenConfig } from '../../core/config-codegen.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
 import { attachContractRatchetKey } from '../../core/hygiene-ratchet.ts';
 import { matchesGlobPattern, matchesOwnedPathPattern, toPosixPath } from '../../core/paths.ts';
@@ -125,7 +125,7 @@ function buildW525Message(
   normPath: string,
   matches: readonly GeneratedFiniteContract[],
   chosen: GeneratedFiniteContract | null,
-  tsAppCfg: TsAppCodegenConfig,
+  tsAppCfg: TsFamilyCodegenConfig,
   ownedFolders: OwnedFoldersInfo,
   ctx: TargetAnalysisContext,
   barrelRuleDirs: readonly BarrelRuleDirs[],
@@ -163,7 +163,7 @@ function buildW526Message(
   normPath: string,
   matches: readonly GeneratedFiniteContract[],
   chosen: GeneratedFiniteContract | null,
-  tsAppCfg: TsAppCodegenConfig,
+  tsAppCfg: TsFamilyCodegenConfig,
   ownedFolders: OwnedFoldersInfo,
   ctx: TargetAnalysisContext,
   barrelRuleDirs: readonly BarrelRuleDirs[],
@@ -210,7 +210,7 @@ function checkTypeCandidate(
   sf: Parameters<typeof spanFromTsNode>[0],
   index: GeneratedContractIndex,
   allow: ReadonlySet<string>,
-  tsAppCfg: TsAppCodegenConfig,
+  tsAppCfg: TsFamilyCodegenConfig,
   ownedFolders: OwnedFoldersInfo,
   ctx: TargetAnalysisContext,
   barrelRuleDirs: readonly BarrelRuleDirs[],
@@ -241,7 +241,7 @@ function checkArrayCandidate(
   sf: Parameters<typeof spanFromTsNode>[0],
   index: GeneratedContractIndex,
   allow: ReadonlySet<string>,
-  tsAppCfg: TsAppCodegenConfig,
+  tsAppCfg: TsFamilyCodegenConfig,
   ownedFolders: OwnedFoldersInfo,
   ctx: TargetAnalysisContext,
   barrelRuleDirs: readonly BarrelRuleDirs[],
@@ -299,8 +299,9 @@ export function analyzeTsContractDuplicates(
   sourceCache: TsSourceCache,
   diags: Diagnostic[],
 ): void {
-  const tsAppCfg = ctx.config.codegen.ts_app;
-  if (tsAppCfg === undefined && ctx.config.codegen.ts_zod === undefined) return;
+  const tsCfg = ctx.config.codegen.ts;
+  const tsAppCfg = tsCfg?.features?.includes('app') ? tsCfg : undefined;
+  if (tsAppCfg === undefined && !tsCfg?.features?.includes('zod')) return;
   const typeMode = toSpecCloneMode(ctx.config.hygiene.generated_type_clones);
   const memberMode = toSpecCloneMode(ctx.config.hygiene.generated_member_clones);
   if (typeMode === 'clone_mode_off' && memberMode === 'clone_mode_off') return;

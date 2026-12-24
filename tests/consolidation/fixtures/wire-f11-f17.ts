@@ -3,7 +3,7 @@ import { generatePythonPydanticCode } from '../../../src/targets/python/pydantic
 import { generateTsAppCode } from '../../../src/targets/ts/app-emitter.ts';
 import { generateTsZodCode } from '../../../src/targets/ts/zod-emitter.ts';
 import { checkInlineSpec, makeObservation, runPyGeneratedModule, runTsGeneratedModule } from '../observation-runner.ts';
-import type { FindingExecutionResult, FindingSpec, GateId, ObservationRecord } from '../observation-types.ts';
+import type { FindingExecutionResult, FindingSpec, FindingStatus, GateId, ObservationRecord } from '../observation-types.ts';
 
 function compileSpec(src: string, file: string) {
   const res = checkInlineSpec(src, file);
@@ -21,6 +21,7 @@ function makeWireResult(
   acceptancePassed: boolean,
   summary: string,
   observations: readonly ObservationRecord[],
+  status: FindingStatus = 'open_baseline',
 ): FindingExecutionResult {
   return {
     id,
@@ -28,7 +29,7 @@ function makeWireResult(
     owner: 'T4',
     gates,
     title,
-    status: 'open_baseline',
+    status,
     controlPassed,
     baselineBugObserved,
     acceptancePassed,
@@ -223,6 +224,7 @@ function runF14(): FindingExecutionResult {
       false,
       `spec check failed: ${c.res.errors.map(e => e.code).join(',')}`,
       [],
+      'fixed',
     );
   }
   const code = generateTsZodCode({ area: c.area, program: c.program });
@@ -417,6 +419,7 @@ function runF17(): FindingExecutionResult {
       false,
       `spec check failed: ${c.res.errors.map(e => e.code).join(',')}`,
       [],
+      'fixed',
     );
   }
   const pyCode = generatePythonPydanticCode({ area: c.area, program: c.program });
@@ -469,6 +472,7 @@ print(json.dumps(out))`;
             : { kind: 'ok', value: p?.mixed },
       }),
     ],
+    'fixed',
   );
 }
 
@@ -533,7 +537,7 @@ export const WIRE_FINDINGS: readonly FindingSpec[] = [
     owner: 'T4',
     gates: ['G5'],
     title: 'Python Pydantic mixed offset-free and UTC timestamp interval leaks TypeError',
-    status: 'open_baseline',
+    status: 'fixed',
     run: runF17,
   },
 ];

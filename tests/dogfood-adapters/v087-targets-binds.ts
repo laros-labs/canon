@@ -154,11 +154,15 @@ export const liveCodegenTargetResolution = memoTuple((targetInput: string): stri
       ? 'ts'
       : targetInput === 'upper_ts'
         ? 'TS'
-        : targetInput === 'mixed_ts_app'
-          ? 'Ts-App'
-          : targetInput === 'upper_py_app'
-            ? 'PY-APP'
-            : 'rust-unknown';
+        : targetInput === 'lower_python'
+          ? 'python'
+          : targetInput === 'upper_python'
+            ? 'PYTHON'
+            : targetInput === 'mixed_ts_app'
+              ? 'Ts-App'
+              : targetInput === 'upper_py_app'
+                ? 'PY-APP'
+                : 'rust-unknown';
   return withTempWorkspace(
     'v087-cg-tgt',
     { 'specs/mini.canon': 'canon 0.8\narea mini\nrule id(x: Int) -> Int because "Id." = x\n' },

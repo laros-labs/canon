@@ -12,48 +12,76 @@ import {
   toPosixPath,
   type CanonConfig,
   type Diagnostic,
+  type EmitterRegistry,
   type ProgramEnv,
 } from '../core/index.ts';
 import { tsAppCodegenCheckExit, tsAppOutRootMode } from '../targets/ts/canon_typescript.rules.canon.ts';
 import { verifyCodegenOutputs } from './generated-lock.ts';
-import { isPythonTargetId } from './workspace.ts';
+import { resolveCliCodegenTarget } from './target-resolve.ts';
 
-const CODEGEN_ALIAS_MAP: Readonly<Record<string, string>> = {
-  ts: 'ts',
-  typescript: 'ts',
-  'ts-oracle': 'ts',
-  python: 'python',
-  py: 'python',
-  'py-oracle': 'python',
-  'ts-app': 'ts-app',
-  'ts-contract': 'ts-app',
-  'ts-contracts': 'ts-app',
-  'typescript-app': 'ts-app',
-  'python-app': 'python-app',
-  'py-app': 'python-app',
-  'py-contract': 'python-app',
-  'py-contracts': 'python-app',
-  'ts-zod': 'ts-zod',
-  zod: 'ts-zod',
-  'ts-zod4': 'ts-zod',
-  'py-pydantic': 'py-pydantic',
-  'python-pydantic': 'py-pydantic',
-  pydantic: 'py-pydantic',
-  'ts-store': 'ts-store',
-  store: 'ts-store',
-  'ts-storeport': 'ts-store',
-  'py-store': 'py-store',
-  'python-store': 'py-store',
-  'py-storeport': 'py-store',
-  'ts-adapter': 'ts-adapter',
-  adapter: 'ts-adapter',
-  'ts-adapter-factory': 'ts-adapter',
-  'py-adapter': 'py-adapter',
-  'python-adapter': 'py-adapter',
-  'py-adapter-factory': 'py-adapter',
-};
+/** Resolves CLI `--target` names against built-in Option A targets and custom registered emitters. */
+export function resolveRequestedCodegenTargets(
+  rawTargets: readonly string[],
+  registry: EmitterRegistry,
+): { readonly ok: true; readonly ids: readonly string[] } | { readonly ok: false; readonly error: string } {
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  const pushUnique = (id: string): void => {
+    if (!seen.has(id)) {
+      seen.add(id);
+      ids.push(id);
+    }
+  };
+  for (const t of rawTargets) {
+    const clean = t.trim();
+    const res = resolveCliCodegenTarget(clean);
+    if (res.ok) {
+      const found = registry.get(res.id);
+      if (found !== undefined) {
+        pushUnique(found.id);
+        continue;
+      }
+    } else if (res.resolution === 'res_rejected_legacy') {
+      return { ok: false, error: `canon codegen: ${res.error}` };
+    }
+    const custom = registry.get(clean) ?? registry.get(clean.toLowerCase());
+    if (custom !== undefined) {
+      pushUnique(custom.id);
+      continue;
+    }
+    const available = [...new Set(['ts', 'python', ...registry.list().map(e => e.id)])].join(', ');
+    return { ok: false, error: `canon codegen: unknown target "${t}". Available target(s): ${available}` };
+  }
+  return { ok: true, ids };
+}
 
-/** Builds per-target emitter options with matching `out_dir`/`areas` routing semantics for app and schema targets. */
+/** Merges explicit CLI `--features` and partial-run shaking flags into family target options. */
+export function applyCliCodegenFeatures(
+  targetOptions: Readonly<Record<string, Readonly<Record<string, unknown>>>> | undefined,
+  targetIds: readonly string[],
+  cliFeatures: readonly string[] | undefined,
+  usedExplicitFiles: boolean,
+): Readonly<Record<string, Readonly<Record<string, unknown>>>> | undefined {
+  let out: Record<string, Record<string, unknown>> | undefined = targetOptions
+    ? Object.fromEntries(Object.entries(targetOptions).map(([k, v]) => [k, { ...v }]))
+    : undefined;
+  if (usedExplicitFiles) {
+    out ??= {};
+    out.ts = { ...(out.ts ?? {}), skipRuntimeShake: true };
+  }
+  if (cliFeatures !== undefined) {
+    out ??= {};
+    for (const id of targetIds) {
+      if (id !== 'ts' && id !== 'python') continue;
+      const prev = out[id] ?? {};
+      const prevCodegen = (typeof prev.codegen === 'object' && prev.codegen !== null ? prev.codegen : {}) as Record<string, unknown>;
+      out[id] = { ...prev, features: cliFeatures, codegen: { ...prevCodegen, features: cliFeatures } };
+    }
+  }
+  return out;
+}
+
+/** Builds per-family emitter options with matching `out_dir`/`areas` routing semantics. */
 export function buildCodegenTargetOptions(
   config: CanonConfig,
   usedExplicitOutDir: boolean,
@@ -69,59 +97,22 @@ export function buildCodegenTargetOptions(
     cfg: { readonly out_dir?: string; readonly areas: Readonly<Record<string, string>> } | undefined,
   ): boolean => !usedExplicitOutDir && cfg !== undefined && cfg.out_dir === undefined && Object.keys(cfg.areas).length > 0;
 
-  const rawTsApp = config.codegen.ts_app;
-  const tsAppCodegen =
-    rawTsApp !== undefined && usedExplicitOutDir ? { ...stripRouting(rawTsApp), runtime_roots: [] } : rawTsApp;
-  const rawTsZod = config.codegen.ts_zod;
-  const tsZodCodegen = rawTsZod !== undefined && usedExplicitOutDir ? stripRouting(rawTsZod) : rawTsZod;
-  const rawPyPydantic = config.codegen.py_pydantic;
-  const pyPydanticCodegen = rawPyPydantic !== undefined && usedExplicitOutDir ? stripRouting(rawPyPydantic) : rawPyPydantic;
-  const rawTsStore = config.codegen.ts_store;
-  const tsStoreCodegen = rawTsStore !== undefined && usedExplicitOutDir ? stripRouting(rawTsStore) : rawTsStore;
-  const rawPyStore = config.codegen.py_store;
-  const pyStoreCodegen = rawPyStore !== undefined && usedExplicitOutDir ? stripRouting(rawPyStore) : rawPyStore;
-  const rawTsAdapter = config.codegen.ts_adapter;
-  const tsAdapterCodegen = rawTsAdapter !== undefined && usedExplicitOutDir ? stripRouting(rawTsAdapter) : rawTsAdapter;
-  const rawPyAdapter = config.codegen.py_adapter;
-  const pyAdapterCodegen = rawPyAdapter !== undefined && usedExplicitOutDir ? stripRouting(rawPyAdapter) : rawPyAdapter;
+  const rawTs = config.codegen.ts;
+  const tsCodegen = rawTs !== undefined && usedExplicitOutDir ? { ...stripRouting(rawTs), runtime_roots: [] } : rawTs;
+  const rawPy = config.codegen.python;
+  const pyCodegen = rawPy !== undefined && usedExplicitOutDir ? stripRouting(rawPy) : rawPy;
 
   return {
-    'ts-app': {
+    ts: {
       codec: config.codec,
-      ...(tsAppCodegen !== undefined ? { codegen: tsAppCodegen } : {}),
-      ...(needsFallbackDir(rawTsApp) ? { defaultOutDir: config.project.gen_dir } : {}),
+      ...(tsCodegen !== undefined ? { codegen: tsCodegen } : {}),
+      ...(needsFallbackDir(rawTs) ? { defaultOutDir: config.project.gen_dir } : {}),
       ...(usedExplicitFiles ? { skipRuntimeShake: true } : {}),
     },
-    'python-app': { codec: config.codec },
-    'ts-zod': {
+    python: {
       codec: config.codec,
-      ...(tsZodCodegen !== undefined ? { codegen: tsZodCodegen } : {}),
-      ...(needsFallbackDir(rawTsZod) ? { defaultOutDir: config.project.gen_dir } : {}),
-    },
-    'py-pydantic': {
-      codec: config.codec,
-      ...(pyPydanticCodegen !== undefined ? { codegen: pyPydanticCodegen } : {}),
-      ...(needsFallbackDir(rawPyPydantic) ? { defaultOutDir: config.project.gen_dir } : {}),
-    },
-    'ts-store': {
-      codec: config.codec,
-      ...(tsStoreCodegen !== undefined ? { codegen: tsStoreCodegen } : {}),
-      ...(needsFallbackDir(rawTsStore) ? { defaultOutDir: config.project.gen_dir } : {}),
-    },
-    'py-store': {
-      codec: config.codec,
-      ...(pyStoreCodegen !== undefined ? { codegen: pyStoreCodegen } : {}),
-      ...(needsFallbackDir(rawPyStore) ? { defaultOutDir: config.project.gen_dir } : {}),
-    },
-    'ts-adapter': {
-      codec: config.codec,
-      ...(tsAdapterCodegen !== undefined ? { codegen: tsAdapterCodegen } : {}),
-      ...(needsFallbackDir(rawTsAdapter) ? { defaultOutDir: config.project.gen_dir } : {}),
-    },
-    'py-adapter': {
-      codec: config.codec,
-      ...(pyAdapterCodegen !== undefined ? { codegen: pyAdapterCodegen } : {}),
-      ...(needsFallbackDir(rawPyAdapter) ? { defaultOutDir: config.project.gen_dir } : {}),
+      ...(pyCodegen !== undefined ? { codegen: pyCodegen } : {}),
+      ...(needsFallbackDir(rawPy) ? { defaultOutDir: config.project.gen_dir } : {}),
     },
   };
 }
@@ -132,17 +123,7 @@ export function isRoutedCodegenTarget(
   targetOptions: Readonly<Record<string, Readonly<Record<string, unknown>>>> | undefined,
   usedExplicitOutDir: boolean,
 ): boolean {
-  if (
-    targetId !== 'ts-app' &&
-    targetId !== 'ts-zod' &&
-    targetId !== 'py-pydantic' &&
-    targetId !== 'ts-store' &&
-    targetId !== 'py-store' &&
-    targetId !== 'ts-adapter' &&
-    targetId !== 'py-adapter'
-  ) {
-    return false;
-  }
+  if (targetId !== 'ts' && targetId !== 'python') return false;
   const cfg = targetOptions?.[targetId]?.codegen as
     | { readonly out_dir?: string; readonly areas?: Readonly<Record<string, string>> }
     | undefined;
@@ -154,32 +135,24 @@ export function isRoutedCodegenTarget(
   );
 }
 
-/** Maps a `--target` flag value to an emitter ID when recognized for `--codegen`, else null. */
-export function mapCodegenTargetAlias(rawTarget: string): string | null {
-  return CODEGEN_ALIAS_MAP[rawTarget.trim().toLowerCase()] ?? null;
-}
-
 /** Filters `--target` arguments for `canon check`, returning an error message if invalid. */
 export function splitCheckAndCodegenTargets(
   cliTargets: readonly string[],
-  codegenFlag: boolean,
+  _codegenFlag: boolean,
 ):
   | { readonly ok: true; readonly analyzerTargets: readonly string[]; readonly skipTargetAnalysis: boolean }
   | { readonly ok: false; readonly error: string } {
   const analyzerTargets: string[] = [];
   for (const t of cliTargets) {
-    const clean = t.trim().toLowerCase();
-    if (isPythonTargetId(clean) || clean === 'typescript' || clean === 'ts' || clean === 'ts-oracle') {
+    const res = resolveCliCodegenTarget(t);
+    if (res.ok) {
       analyzerTargets.push(t);
       continue;
     }
-    if (codegenFlag && mapCodegenTargetAlias(clean) !== null) {
-      continue;
+    if (res.resolution === 'res_rejected_legacy') {
+      return { ok: false, error: `canon check: ${res.error}` };
     }
-    const avail = codegenFlag
-      ? 'typescript, python, ts-app, python-app, ts-zod, py-pydantic, ts-store, py-store, ts-adapter, py-adapter'
-      : 'typescript, python';
-    return { ok: false, error: `canon check: Unknown target plugin "${t}". Available target(s): ${avail}` };
+    return { ok: false, error: `canon check: Unknown target plugin "${t}". Available target(s): ts, python` };
   }
   return { ok: true, analyzerTargets, skipTargetAnalysis: cliTargets.length > 0 && analyzerTargets.length === 0 };
 }
@@ -190,33 +163,23 @@ function resolveCheckCodegenTargetIds(
   config: CanonConfig,
   cliTargets: readonly string[],
 ): { readonly targetIds: readonly string[]; readonly corruptLock: boolean } {
-  if (cliTargets.length > 0) {
-    const out: string[] = [];
-    const seen = new Set<string>();
-    for (const raw of cliTargets) {
-      const mapped = mapCodegenTargetAlias(raw) ?? raw.trim();
-      if (!seen.has(mapped)) {
-        seen.add(mapped);
-        out.push(mapped);
-      }
-    }
-    return { targetIds: out, corruptLock: false };
-  }
-  const configured: string[] = [];
+  const out: string[] = [];
   const seen = new Set<string>();
   const addId = (id: string): void => {
     if (!seen.has(id)) {
       seen.add(id);
-      configured.push(id);
+      out.push(id);
     }
   };
-  if (config.codegen.ts_app !== undefined) addId('ts-app');
-  if (config.codegen.ts_zod !== undefined) addId('ts-zod');
-  if (config.codegen.py_pydantic !== undefined) addId('py-pydantic');
-  if (config.codegen.ts_store !== undefined) addId('ts-store');
-  if (config.codegen.py_store !== undefined) addId('py-store');
-  if (config.codegen.ts_adapter !== undefined) addId('ts-adapter');
-  if (config.codegen.py_adapter !== undefined) addId('py-adapter');
+  if (cliTargets.length > 0) {
+    for (const raw of cliTargets) {
+      const res = resolveCliCodegenTarget(raw);
+      addId(res.ok ? res.id : raw.trim());
+    }
+    return { targetIds: out, corruptLock: false };
+  }
+  if (config.codegen.ts !== undefined) addId('ts');
+  if (config.codegen.python !== undefined) addId('python');
   let corruptLock = false;
   const lockPath = join(workspaceRoot, GENERATED_LOCK_REL_PATH);
   if (existsSync(lockPath)) {
@@ -225,17 +188,17 @@ function resolveCheckCodegenTargetIds(
       corruptLock = true;
     } else {
       for (const id of Object.keys(parsedLock.targets).sort()) {
-        addId(mapCodegenTargetAlias(id) ?? id);
+        const res = resolveCliCodegenTarget(id);
+        addId(res.ok ? res.id : id);
       }
     }
   }
-  if (configured.length > 0) return { targetIds: configured, corruptLock };
+  if (out.length > 0) return { targetIds: out, corruptLock };
   const defaults = hasConfigFile ? resolveWorkspaceTargets(config) : ['ts'];
   for (const t of defaults) {
-    const canon = canonicalTargetId(t);
-    addId(canon === 'python' ? 'python' : 'ts');
+    addId(canonicalTargetId(t) === 'python' ? 'python' : 'ts');
   }
-  return { targetIds: configured, corruptLock };
+  return { targetIds: out, corruptLock };
 }
 
 /** Verifies generated artifact and `canon.lock.json` freshness for `canon check --codegen` without writing files. */
@@ -261,16 +224,12 @@ export async function checkWorkspaceCodegenFreshness(params: {
     ];
   }
   const registry = createDefaultEmitterRegistry();
-  if (targetIds.includes('ts')) registry.register((await import('../targets/ts/emitter.ts')).tsOracleEmitter);
-  if (targetIds.includes('python')) registry.register((await import('../targets/python/emitter.ts')).pythonOracleEmitter);
-  if (targetIds.includes('ts-app')) registry.register((await import('../targets/ts/app-emitter.ts')).tsAppEmitter);
-  if (targetIds.includes('python-app')) registry.register((await import('../targets/python/app-emitter.ts')).pythonAppEmitter);
-  if (targetIds.includes('ts-zod')) registry.register((await import('../targets/ts/zod-emitter.ts')).tsZodEmitter);
-  if (targetIds.includes('py-pydantic')) registry.register((await import('../targets/python/pydantic-emitter.ts')).pythonPydanticEmitter);
-  if (targetIds.includes('ts-store')) registry.register((await import('../targets/ts/store-emitter.ts')).tsStoreEmitter);
-  if (targetIds.includes('py-store')) registry.register((await import('../targets/python/store-emitter.ts')).pythonStoreEmitter);
-  if (targetIds.includes('ts-adapter')) registry.register((await import('../targets/ts/adapter-emitter.ts')).tsAdapterEmitter);
-  if (targetIds.includes('py-adapter')) registry.register((await import('../targets/python/adapter-emitter.ts')).pythonAdapterEmitter);
+  if (targetIds.includes('ts')) {
+    registry.register((await import('../targets/ts/family.ts')).tsFamilyEmitter);
+  }
+  if (targetIds.includes('python')) {
+    registry.register((await import('../targets/python/family.ts')).pythonFamilyEmitter);
+  }
 
   const missingEmitters = targetIds.filter(id => !registry.has(id));
   const checkableTargets = targetIds.filter(id => registry.has(id));

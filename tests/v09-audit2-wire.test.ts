@@ -89,7 +89,7 @@ describe('v0.9 audit2 wire parity fixes (#10-#14, E315, ov_rename_collide)', () 
     const meta = { areaCodec: {}, byTypeName: new Map() };
     expect(() => compileWireDefaultExpr(badExpr, { kind: 'int' }, meta, {})).toThrow();
     expect(() => compilePydanticDefaultFieldArg(badExpr, { kind: 'int' }, {}, meta)).toThrow();
-    expect(() => compilePyDefaultWireExpr(badExpr, { kind: 'int' }, {}, meta)).toThrow();
+    expect(() => compilePyDefaultWireExpr(badExpr, { kind: 'int' }, { opts: {}, meta })).toThrow();
   });
 
   test('#10, #11, #12, #14 live TS (Zod 4 + ts-app + tsc --strict --declaration)', () => {

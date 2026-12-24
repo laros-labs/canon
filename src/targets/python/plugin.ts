@@ -12,7 +12,7 @@ export { resolvePythonTargetConfig, type PythonTargetConfig };
  */
 export const pythonTargetPlugin: CanonTargetPlugin = {
   id: 'python',
-  aliases: ['py', 'py-oracle'],
+  aliases: ['py'],
   description: 'Python 3.12+ oracle codegen, stdlib AST boundaries, Pydantic/Enum schemas, and hygiene',
   emitter: pythonOracleEmitter,
   validateConfig(config: CanonConfig): void {

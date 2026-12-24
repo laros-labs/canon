@@ -5,10 +5,6 @@ import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, test } from 'bun:test';
 import {
   collectCodegenOutputDirs,
-  DEFAULT_PY_PYDANTIC_FILE_SUFFIX,
-  DEFAULT_PY_PYDANTIC_PUB_ONLY,
-  DEFAULT_TS_ZOD_FILE_SUFFIX,
-  DEFAULT_TS_ZOD_PUB_ONLY,
   GENERATED_LOCK_REL_PATH,
   parseCanonConfig,
   parseGeneratedLock,
@@ -16,9 +12,9 @@ import {
 import {
   buildCodegenTargetOptions,
   isRoutedCodegenTarget,
-  mapCodegenTargetAlias,
   splitCheckAndCodegenTargets,
 } from '../src/cli/codegen-check.ts';
+import { resolveCliCodegenTarget } from '../src/cli/target-resolve.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const BIN = join(ROOT, 'src', 'cli', 'bin.ts');
@@ -41,95 +37,58 @@ afterEach(() => {
   }
 });
 
-describe('Canon 0.9 Track 1 — [codegen.ts_zod] and [codegen.py_pydantic] manifest parsing', () => {
-  test('applies defaults for empty [codegen.ts_zod] and [codegen.py_pydantic] tables', () => {
+describe('Canon 0.9 Track 1 — Option A [codegen.ts] / [codegen.python] zod & pydantic manifest parsing', () => {
+  test('parses Option A ts/python configs with zod/pydantic features and collects output dirs', () => {
     const cfg = parseCanonConfig(`
 [project]
-spec_version = "0.8"
-[codegen.ts_zod]
-[codegen.py_pydantic]
-`);
-    expect(cfg.codegen.ts_zod).toEqual({
-      pub_only: DEFAULT_TS_ZOD_PUB_ONLY,
-      file_suffix: DEFAULT_TS_ZOD_FILE_SUFFIX,
-      areas: {},
-      imports: {},
-      bigint_types: [],
-      bigint_areas: [],
-      enum_prefixes: {},
-    });
-    expect(cfg.codegen.py_pydantic).toEqual({
-      pub_only: DEFAULT_PY_PYDANTIC_PUB_ONLY,
-      file_suffix: DEFAULT_PY_PYDANTIC_FILE_SUFFIX,
-      areas: {},
-      enum_prefixes: {},
-    });
-  });
-
-  test('parses full [codegen.ts_zod] and [codegen.py_pydantic] configs and collects output dirs', () => {
-    const cfg = parseCanonConfig(`
-[project]
-spec_version = "0.8"
+spec_version = "0.9"
 gen_dir = "generated"
 
-[codegen.ts_zod]
+[codegen.ts]
+features = ["zod"]
 out_dir = "src/schemas"
 pub_only = false
-file_suffix = ".v4.zod.ts"
+zod_file_suffix = ".v4.zod.ts"
 int = "bigint"
 bigint_types = ["Amount", "Amount", "Counter"]
 bigint_areas = ["billing"]
 enum_strip_prefix = true
-types_import_suffix = ".types.canon.js"
-wire_only = true
 
-[codegen.ts_zod.areas]
+[codegen.ts.areas]
 billing = "packages/billing/src/zod"
 
-[codegen.ts_zod.imports]
+[codegen.ts.imports]
 common = "@acme/common/zod/"
 
-[codegen.ts_zod.enum_prefixes]
+[codegen.ts.enum_prefixes]
 "billing::Status" = "status_"
 
-[codegen.py_pydantic]
+[codegen.python]
+features = ["pydantic"]
 out_dir = "py/models"
 pub_only = false
-file_suffix = "_models.py"
-int = "number"
-enum_strip_prefix = true
-wire_uuid = "native"
+pydantic_file_suffix = "_models.py"
 
-[codegen.py_pydantic.areas]
+[codegen.python.areas]
 billing = "services/billing/models"
-
-[codegen.py_pydantic.enum_prefixes]
-"billing::Status" = "st_"
 `);
-    expect(cfg.codegen.ts_zod).toEqual({
-      out_dir: 'src/schemas',
-      pub_only: false,
-      file_suffix: '.v4.zod.ts',
-      areas: { billing: 'packages/billing/src/zod' },
-      imports: { common: '@acme/common/zod' },
-      int: 'bigint',
-      bigint_types: ['Amount', 'Counter'],
-      bigint_areas: ['billing'],
-      enum_strip_prefix: true,
-      enum_prefixes: { 'billing::Status': 'status_' },
-      types_import_suffix: '.types.canon.js',
-      wire_only: true,
-    });
-    expect(cfg.codegen.py_pydantic).toEqual({
-      out_dir: 'py/models',
-      pub_only: false,
-      file_suffix: '_models.py',
-      areas: { billing: 'services/billing/models' },
-      int: 'number',
-      enum_strip_prefix: true,
-      enum_prefixes: { 'billing::Status': 'st_' },
-      wire_uuid: 'native',
-    });
+    expect(cfg.codegen.ts?.features).toEqual(['zod']);
+    expect(cfg.codegen.ts?.out_dir).toBe('src/schemas');
+    expect(cfg.codegen.ts?.pub_only).toBe(false);
+    expect(cfg.codegen.ts?.zod_file_suffix).toBe('.v4.zod.ts');
+    expect(cfg.codegen.ts?.areas).toEqual({ billing: 'packages/billing/src/zod' });
+    expect(cfg.codegen.ts?.imports).toEqual({ common: '@acme/common/zod' });
+    expect(cfg.codegen.ts?.bigint_types).toEqual(['Amount', 'Counter']);
+    expect(cfg.codegen.ts?.bigint_areas).toEqual(['billing']);
+    expect(cfg.codegen.ts?.enum_strip_prefix).toBe(true);
+    expect(cfg.codegen.ts?.enum_prefixes).toEqual({ 'billing::Status': 'status_' });
+
+    expect(cfg.codegen.python?.features).toEqual(['pydantic']);
+    expect(cfg.codegen.python?.out_dir).toBe('py/models');
+    expect(cfg.codegen.python?.pub_only).toBe(false);
+    expect(cfg.codegen.python?.pydantic_file_suffix).toBe('_models.py');
+    expect(cfg.codegen.python?.areas).toEqual({ billing: 'services/billing/models' });
+
     expect(collectCodegenOutputDirs(cfg)).toEqual([
       'generated',
       'packages/billing/src/zod',
@@ -139,28 +98,25 @@ billing = "services/billing/models"
     ]);
   });
 
-  test('rejects invalid keys and values in [codegen.ts_zod] and [codegen.py_pydantic]', () => {
+  test('rejects legacy [codegen.ts_zod] / [codegen.py_pydantic] tables and invalid feature combinations', () => {
     const badConfigs = [
-      `[codegen.ts_zod]\nunknown_flag = true`,
-      `[codegen.ts_zod]\nout_dir = "../escape"`,
-      `[codegen.ts_zod]\nout_dir = "/abs/path"`,
-      `[codegen.ts_zod]\nfile_suffix = ".ts"`,
-      `[codegen.ts_zod]\ntypes_import_suffix = "bad"`,
-      `[codegen.ts_zod]\nint = "float"`,
-      `[codegen.ts_zod]\npub_only = "yes"`,
-      `[codegen.ts_zod]\nwire_only = 1`,
-      `[codegen.ts_zod]\nbigint_types = ["  "]`,
-      `[codegen.ts_zod.areas]\nbilling = "../outside"`,
-      `[codegen.ts_zod.imports]\ncommon = ""`,
-      `[codegen.py_pydantic]\nunknown_flag = true`,
-      `[codegen.py_pydantic]\nfile_suffix = ".py"`,
-      `[codegen.py_pydantic]\nfile_suffix = ".models.py"`,
-      `[codegen.py_pydantic]\nfile_suffix = "-pydantic.py"`,
-      `[codegen.py_pydantic]\nfile_suffix = "../bad.py"`,
-      `[codegen.py_pydantic]\nfile_suffix = "_bad.ts"`,
-      `[codegen.py_pydantic]\nwire_uuid = "bytes"`,
-      `[codegen.py_pydantic]\nint = "decimal"`,
-      `[codegen.py_pydantic.areas]\nbilling = "/abs"`,
+      `[codegen.ts_zod]\nout_dir = "src/zod"`,
+      `[codegen.py_pydantic]\nout_dir = "py/models"`,
+      `[codegen.ts]\nfeatures = ["pydantic"]`,
+      `[codegen.python]\nfeatures = ["zod"]`,
+      `[codegen.ts]\nunknown_flag = true`,
+      `[codegen.ts]\nout_dir = "../escape"`,
+      `[codegen.ts]\nout_dir = "/abs/path"`,
+      `[codegen.ts]\nzod_file_suffix = ".ts"`,
+      `[codegen.ts]\nint = "float"`,
+      `[codegen.ts]\npub_only = "yes"`,
+      `[codegen.ts]\nbigint_types = ["  "]`,
+      `[codegen.ts.areas]\nbilling = "../outside"`,
+      `[codegen.ts.imports]\ncommon = ""`,
+      `[codegen.python]\nunknown_flag = true`,
+      `[codegen.python]\npydantic_file_suffix = ".py"`,
+      `[codegen.python]\npydantic_file_suffix = "../bad.py"`,
+      `[codegen.python.areas]\nbilling = "/abs"`,
     ];
     for (const raw of badConfigs) {
       expect(() => parseCanonConfig(raw)).toThrow();
@@ -168,45 +124,45 @@ billing = "services/billing/models"
   });
 });
 
-describe('Canon 0.9 Track 1 — CLI aliases and routing options', () => {
-  test('maps ts-zod and py-pydantic aliases and gates them behind --codegen in canon check', () => {
-    expect(mapCodegenTargetAlias('ts-zod')).toBe('ts-zod');
-    expect(mapCodegenTargetAlias('zod')).toBe('ts-zod');
-    expect(mapCodegenTargetAlias('ts-zod4')).toBe('ts-zod');
-    expect(mapCodegenTargetAlias('py-pydantic')).toBe('py-pydantic');
-    expect(mapCodegenTargetAlias('python-pydantic')).toBe('py-pydantic');
-    expect(mapCodegenTargetAlias('pydantic')).toBe('py-pydantic');
+describe('Canon 0.9 Track 1 — Option A CLI target resolution and routing options', () => {
+  test('accepts ts/python and rejects legacy ts-zod/py-pydantic target names', () => {
+    expect(resolveCliCodegenTarget('ts')).toMatchObject({ ok: true, id: 'ts' });
+    expect(resolveCliCodegenTarget('python')).toMatchObject({ ok: true, id: 'python' });
+    for (const legacy of ['ts-zod', 'zod', 'ts-zod4', 'py-pydantic', 'python-pydantic', 'pydantic']) {
+      const res = resolveCliCodegenTarget(legacy);
+      expect(res.ok).toBe(false);
+      expect(res.resolution).toBe('res_rejected_legacy');
+    }
 
-    const withCodegen = splitCheckAndCodegenTargets(['zod', 'pydantic'], true);
-    expect(withCodegen).toEqual({ ok: true, analyzerTargets: [], skipTargetAnalysis: true });
+    const withCodegen = splitCheckAndCodegenTargets(['ts', 'python'], true);
+    expect(withCodegen).toEqual({ ok: true, analyzerTargets: ['ts', 'python'], skipTargetAnalysis: false });
 
     const withoutCodegen = splitCheckAndCodegenTargets(['ts-zod'], false);
     expect(withoutCodegen.ok).toBe(false);
-    if (!withoutCodegen.ok) {
-      expect(withoutCodegen.error).toContain('Unknown target plugin "ts-zod"');
-    }
   });
 
-  test('routes ts-zod and py-pydantic with ts-app out_dir/areas semantics', () => {
+  test('routes ts and python with gen_dir/out_dir/areas semantics', () => {
     const cfg = parseCanonConfig(`
 [project]
 gen_dir = "gen"
-[codegen.ts_zod]
+[codegen.ts]
+features = ["zod"]
 areas = { billing = "pkg/billing/zod" }
-[codegen.py_pydantic]
+[codegen.python]
+features = ["pydantic"]
 out_dir = "py/out"
 `);
     const routed = buildCodegenTargetOptions(cfg, false);
-    expect(routed['ts-zod']?.defaultOutDir).toBe('gen');
-    expect(isRoutedCodegenTarget('ts-zod', routed, false)).toBe(true);
-    expect(routed['py-pydantic']?.defaultOutDir).toBeUndefined();
-    expect(isRoutedCodegenTarget('py-pydantic', routed, false)).toBe(true);
+    expect(routed['ts']?.defaultOutDir).toBe('gen');
+    expect(isRoutedCodegenTarget('ts', routed, false)).toBe(true);
+    expect(routed['python']?.defaultOutDir).toBeUndefined();
+    expect(isRoutedCodegenTarget('python', routed, false)).toBe(true);
 
     const explicitOut = buildCodegenTargetOptions(cfg, true);
-    expect(isRoutedCodegenTarget('ts-zod', explicitOut, true)).toBe(false);
-    expect(isRoutedCodegenTarget('py-pydantic', explicitOut, true)).toBe(false);
-    expect((explicitOut['ts-zod']?.codegen as { readonly areas: Record<string, string> }).areas).toEqual({});
-    expect((explicitOut['py-pydantic']?.codegen as { readonly out_dir?: string }).out_dir).toBeUndefined();
+    expect(isRoutedCodegenTarget('ts', explicitOut, true)).toBe(false);
+    expect(isRoutedCodegenTarget('python', explicitOut, true)).toBe(false);
+    expect((explicitOut['ts']?.codegen as { readonly areas: Record<string, string> }).areas).toEqual({});
+    expect((explicitOut['python']?.codegen as { readonly out_dir?: string }).out_dir).toBeUndefined();
   });
 });
 
@@ -223,18 +179,20 @@ pub type Invoice = {
 }
 `;
 
-  test('canon codegen --target ts-zod,py-pydantic writes routed files, lockfile, and passes --check & check --codegen', () => {
+  test('canon codegen --target ts/python with zod/pydantic features writes routed files, lockfile, and passes --check & check --codegen', () => {
     const ws = makeTempWorkspace({
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "0.9"
 specs_dir = "specs"
 gen_dir = "gen"
 target = "typescript"
 
-[codegen.ts_zod]
+[codegen.ts]
+features = ["zod"]
 out_dir = "src/zod"
 
-[codegen.py_pydantic]
+[codegen.python]
+features = ["pydantic"]
 out_dir = "py/pydantic"
 `,
       'specs/billing.canon': sampleSpec,
@@ -242,29 +200,29 @@ out_dir = "py/pydantic"
 
     const listRes = spawnSync('bun', [BIN, 'codegen', '--list-targets'], { cwd: ws, encoding: 'utf8' });
     expect(listRes.status).toBe(0);
-    expect(listRes.stdout).toContain('ts-zod');
-    expect(listRes.stdout).toContain('py-pydantic');
+    expect(listRes.stdout).toContain('ts');
+    expect(listRes.stdout).toContain('python');
 
-    const cgRes = spawnSync('bun', [BIN, 'codegen', '--target', 'ts-zod,py-pydantic'], { cwd: ws, encoding: 'utf8' });
+    const cgRes = spawnSync('bun', [BIN, 'codegen', '--target', 'ts,python'], { cwd: ws, encoding: 'utf8' });
     expect({ status: cgRes.status, err: cgRes.stderr }).toEqual({ status: 0, err: '' });
 
     const lockPath = join(ws, GENERATED_LOCK_REL_PATH);
     expect(existsSync(lockPath)).toBe(true);
     const lock = parseGeneratedLock(readFileSync(lockPath, 'utf8'));
     expect(lock).not.toBeNull();
-    expect(Object.keys(lock!.targets['ts-zod'] ?? {}).length).toBeGreaterThan(0);
-    expect(Object.keys(lock!.targets['py-pydantic'] ?? {}).length).toBeGreaterThan(0);
+    expect(Object.keys(lock!.targets['ts'] ?? {}).length).toBeGreaterThan(0);
+    expect(Object.keys(lock!.targets['python'] ?? {}).length).toBeGreaterThan(0);
 
-    const checkFlag = spawnSync('bun', [BIN, 'codegen', '--target', 'ts-zod,py-pydantic', '--check'], { cwd: ws, encoding: 'utf8' });
+    const checkFlag = spawnSync('bun', [BIN, 'codegen', '--target', 'ts,python', '--check'], { cwd: ws, encoding: 'utf8' });
     expect({ status: checkFlag.status, err: checkFlag.stderr }).toEqual({ status: 0, err: '' });
 
     const canonCheckOk = spawnSync('bun', [BIN, 'check', '--codegen', '--json'], { cwd: ws, encoding: 'utf8' });
     expect({ status: canonCheckOk.status, err: canonCheckOk.stderr }).toEqual({ status: 0, err: '' });
 
-    const firstZodRel = Object.keys(lock!.targets['ts-zod']!)[0]!;
+    const firstZodRel = Object.keys(lock!.targets['ts']!)[0]!;
     writeFileSync(join(ws, firstZodRel), '// drifted\n', 'utf8');
 
-    const staleCg = spawnSync('bun', [BIN, 'codegen', '--target', 'ts-zod,py-pydantic', '--check'], { cwd: ws, encoding: 'utf8' });
+    const staleCg = spawnSync('bun', [BIN, 'codegen', '--target', 'ts,python', '--check'], { cwd: ws, encoding: 'utf8' });
     expect(staleCg.status).toBe(1);
     expect(staleCg.stderr).toContain('stale:');
 
@@ -276,22 +234,28 @@ out_dir = "py/pydantic"
   test('routes areas-only fallback to gen_dir and bypasses lockfile on explicit --out-dir', () => {
     const ws = makeTempWorkspace({
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "0.9"
 specs_dir = "specs"
 gen_dir = "gen"
 target = "typescript"
 
-[codegen.ts_zod.areas]
+[codegen.ts]
+features = ["zod"]
+
+[codegen.ts.areas]
 billing = "pkg/billing/zod"
 
-[codegen.py_pydantic.areas]
+[codegen.python]
+features = ["pydantic"]
+
+[codegen.python.areas]
 billing = "pkg/billing/py"
 `,
       'specs/billing.canon': sampleSpec,
       'specs/shared.canon': `canon 0.9\n\narea shared\n\npub type Tag = String\n`,
     });
 
-    const cgRouted = spawnSync('bun', [BIN, 'codegen', '--target', 'ts-zod,py-pydantic'], { cwd: ws, encoding: 'utf8' });
+    const cgRouted = spawnSync('bun', [BIN, 'codegen', '--target', 'ts,python'], { cwd: ws, encoding: 'utf8' });
     expect({ status: cgRouted.status, err: cgRouted.stderr }).toEqual({ status: 0, err: '' });
     expect(existsSync(join(ws, 'pkg/billing/zod/billing.zod.canon.ts'))).toBe(true);
     expect(existsSync(join(ws, 'gen/shared.zod.canon.ts'))).toBe(true);
@@ -300,20 +264,22 @@ billing = "pkg/billing/py"
 
     const explicitWs = makeTempWorkspace({
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "0.9"
 specs_dir = "specs"
 gen_dir = "gen"
 target = "typescript"
 
-[codegen.ts_zod]
+[codegen.ts]
+features = ["zod"]
 out_dir = "src/zod"
 
-[codegen.py_pydantic]
+[codegen.python]
+features = ["pydantic"]
 out_dir = "py/pydantic"
 `,
       'specs/billing.canon': sampleSpec,
     });
-    const cgExplicit = spawnSync('bun', [BIN, 'codegen', '--target', 'ts-zod,py-pydantic', '--out-dir', 'tmp-out'], {
+    const cgExplicit = spawnSync('bun', [BIN, 'codegen', '--target', 'ts,python', '--out-dir', 'tmp-out'], {
       cwd: explicitWs,
       encoding: 'utf8',
     });

@@ -1,11 +1,11 @@
 import { codecForType, wireEnumMembers } from '../../../core/app-codec.ts';
 import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
-import { pyTypeKey } from './context.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import type { Expr } from '../../../core/ast.ts';
 import type { CodecOptions } from '../../../core/config-codec.ts';
 import { flipComparisonOp as flipOp, isSelfExpr, unwrapParen } from '../../../core/refinement-atoms.ts';
 import type { PydanticEmitState } from './pydantic-types.ts';
+import { pyTypeKey } from './context.ts';
 import { compilePydanticResidualExpr, pyStr } from './pydantic-refinements.ts';
 
 export interface DecimalWhereConstraints {
@@ -234,213 +234,13 @@ export function compilePydanticV09ResidualCall(
   return null;
 }
 
-/** Emits v0.9 private helpers referenced by generated Pydantic v2 schemas. */
-export function emitPydanticV09HelpersBlock(lines: string[], usedHelpers: ReadonlySet<string>): void {
-  if (usedHelpers.has('decimal_core')) {
-    lines.push(
-      '_CANON_DEC_CTX = _DecContext(prec=76)',
-      '_CANON_DEC_RE = _re.compile(r"^-?[0-9]+(?:\\.[0-9]+)?$")',
-      'def _norm_dec(v: Decimal) -> Decimal:',
-      '    if v.is_zero():',
-      '        exp = v.as_tuple().exponent',
-      '        scale = -exp if isinstance(exp, int) and exp < 0 else 0',
-      '        with _localcontext(_CANON_DEC_CTX): return Decimal(0).quantize(Decimal(1).scaleb(-scale))',
-      '    return v',
-      'def _fmt_dec_fixed(v: Decimal, scale: int) -> str:',
-      '    with _localcontext(_CANON_DEC_CTX):',
-      '        return f"{_norm_dec(v.quantize(Decimal(1).scaleb(-scale))):f}"',
-      '',
-    );
-  }
-  if (usedHelpers.has('decimal_str')) {
-    lines.push(
-      'def _parse_dec_str(v: Any, p: int, s: int) -> Decimal:',
-      '    if isinstance(v, Decimal):',
-      '        if not v.is_finite(): raise ValueError(f"Non-finite decimal: {v!r}")',
-      '        exp = v.as_tuple().exponent',
-      '        sc = -exp if isinstance(exp, int) and exp < 0 else 0',
-      '        if sc != s: raise ValueError(f"Expected exact scale {s}, got {sc}")',
-      '        with _localcontext(_CANON_DEC_CTX):',
-      '            res = _norm_dec(v)',
-      '            if abs(res) >= Decimal(10) ** (p - s): raise ValueError(f"Decimal exceeds precision {p}")',
-      '            return res',
-      '    if not isinstance(v, str): raise ValueError(f"Expected decimal string, got {type(v).__name__}")',
-      '    if _CANON_DEC_RE.fullmatch(v) is None: raise ValueError(f"Invalid fixed-scale decimal literal: {v!r}")',
-      '    frac = v.split(".", 1)[1] if "." in v else ""',
-      '    if len(frac) != s: raise ValueError(f"Expected exact scale {s}, got {len(frac)}")',
-      '    if int(v.lstrip("-").replace(".", "")) >= 10 ** p: raise ValueError(f"Decimal exceeds precision {p}")',
-      '    with _localcontext(_CANON_DEC_CTX): return _norm_dec(Decimal(v))',
-      '',
-    );
-  }
-  if (usedHelpers.has('decimal_num')) {
-    lines.push(
-      'def _parse_dec_num(v: Any, p: int, s: int) -> Decimal:',
-      '    if isinstance(v, bool) or not isinstance(v, (int, float, Decimal)): raise ValueError(f"Expected numeric decimal, got {type(v).__name__}")',
-      '    with _localcontext(_CANON_DEC_CTX):',
-      '        d = v if isinstance(v, Decimal) else Decimal(str(v))',
-      '        if not d.is_finite(): raise ValueError(f"Non-finite decimal: {v!r}")',
-      '        q = Decimal(1).scaleb(-s)',
-      '        try: res = _norm_dec(d.quantize(q))',
-      '        except _DecInvalidOp as _e: raise ValueError(f"Decimal cannot be represented at scale {s}: {v!r}") from _e',
-      '        if res != d: raise ValueError(f"Decimal exceeds scale {s}")',
-      '        if abs(res) >= Decimal(10) ** (p - s): raise ValueError(f"Decimal exceeds precision {p}")',
-      '        return res',
-      '',
-    );
-  }
-  if (usedHelpers.has('interval_model')) {
-    lines.push(
-      '_CanonIvT = TypeVar("_CanonIvT")',
-      'class _CanonInterval(BaseModel, Generic[_CanonIvT]):',
-      '    model_config = ConfigDict(frozen=True, extra="forbid")',
-      '    start: _CanonIvT',
-      '    end: _CanonIvT',
-      '    @model_validator(mode="after")',
-      '    def _check_ordered(self) -> _CanonInterval[_CanonIvT]:',
-      '        if self.start > self.end:  # type: ignore[operator]',
-      '            raise PydanticCustomError("invalid_interval", "Interval start must be <= end", {})',
-      '        return self',
-      '',
-    );
-  }
-  if (usedHelpers.has('iso_datetime')) {
-    lines.push(
-      'def _check_iso_datetime(v: str) -> str:',
-      '    try: datetime.fromisoformat(v[:-1] + "+00:00" if v.endswith("Z") else v)',
-      '    except Exception as _e: raise ValueError(f"Invalid ISO-8601 datetime: {v!r}") from _e',
-      '    return v',
-      '',
-    );
-  }
-  if (usedHelpers.has('iso_duration')) {
-    lines.push(
-      'import re as _dur_re',
-      '_CANON_ISO_DUR_RE = _dur_re.compile(r"^(-)?P(?:(\\d+)D)?(?:T(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+)(?:\\.(\\d{1,3}))?S)?)?$")',
-      'def _parse_iso_duration_ms(v: str) -> int:',
-      '    if not isinstance(v, str): raise ValueError(f"Expected ISO-8601 duration str, got {type(v).__name__}")',
-      '    _m = _CANON_ISO_DUR_RE.fullmatch(v)',
-      '    if _m is None: raise ValueError(f"Invalid ISO-8601 duration: {v!r}")',
-      '    _s, _d, _h, _mn, _sec, _frac = _m.groups()',
-      '    if _d is None and _h is None and _mn is None and _sec is None: raise ValueError(f"Invalid ISO-8601 duration: {v!r}")',
-      '    if "T" in v and _h is None and _mn is None and _sec is None: raise ValueError(f"Invalid ISO-8601 duration: {v!r}")',
-      '    _ms = int(_d or "0") * 86400000 + int(_h or "0") * 3600000 + int(_mn or "0") * 60000 + int(_sec or "0") * 1000',
-      '    if _frac is not None:',
-      '        _ms += int(_frac.ljust(3, "0"))',
-      '    return -_ms if _s == "-" else _ms',
-      'def _check_iso_duration(v: str) -> str:',
-      '    _parse_iso_duration_ms(v)',
-      '    return v',
-      'def _fmt_iso_duration_ms(ms: int) -> str:',
-      '    _neg = ms < 0; _mag = -ms if _neg else ms; _sec, _rem = divmod(_mag, 1000)',
-      '    _body = f"PT{_sec}S" if _rem == 0 else f"PT{_sec}.{f\'{_rem:03d}\'.rstrip(\'0\')}S"',
-      '    return f"-{_body}" if _neg else _body',
-      '',
-    );
-  }
-  if (usedHelpers.has('iso_duration_td')) {
-    lines.push(
-      'def _parse_iso_duration_td(v: Any) -> timedelta:',
-      '    if isinstance(v, timedelta): return v',
-      '    return timedelta(milliseconds=_parse_iso_duration_ms(v))',
-      'def _fmt_iso_duration_td(v: timedelta) -> str:',
-      '    return _fmt_iso_duration_ms((v.days * 86400 + v.seconds) * 1000 + v.microseconds // 1000)',
-      '',
-    );
-  }
-  if (usedHelpers.has('interval_duration_iso')) {
-    lines.push(
-      'class _CanonIntervalDurationIso(BaseModel):',
-      '    model_config = ConfigDict(frozen=True, extra="forbid")',
-      '    start: Annotated[str, AfterValidator(_check_iso_duration)]',
-      '    end: Annotated[str, AfterValidator(_check_iso_duration)]',
-      '    @model_validator(mode="after")',
-      '    def _check_ordered(self) -> _CanonIntervalDurationIso:',
-      '        if _parse_iso_duration_ms(self.start) > _parse_iso_duration_ms(self.end):',
-      '            raise PydanticCustomError("invalid_interval", "Interval start must be <= end", {})',
-      '        return self',
-      '',
-    );
-  }
-  if (usedHelpers.has('interval_timestamp_iso')) {
-    lines.push(
-      'class _CanonIntervalTimestampIso(BaseModel):',
-      '    model_config = ConfigDict(frozen=True, extra="forbid")',
-      '    start: Annotated[str, AfterValidator(_check_iso_datetime)]',
-      '    end: Annotated[str, AfterValidator(_check_iso_datetime)]',
-      '    @model_validator(mode="after")',
-      '    def _check_ordered(self) -> _CanonIntervalTimestampIso:',
-      '        _ps = datetime.fromisoformat(self.start[:-1] + "+00:00" if self.start.endswith("Z") else self.start)',
-      '        _pe = datetime.fromisoformat(self.end[:-1] + "+00:00" if self.end.endswith("Z") else self.end)',
-      '        if _ps > _pe:',
-      '            raise PydanticCustomError("invalid_interval", "Interval start must be <= end", {})',
-      '        return self',
-      '',
-    );
-  }
-  const emittedEnumIvs = new Set<string>();
-  for (const h of usedHelpers) {
-    if (!h.startsWith('interval_enum:')) continue;
-    const sep = h.indexOf('|');
-    if (sep < 0) continue;
-    const key = h.slice(0, sep);
-    if (emittedEnumIvs.has(key)) continue;
-    emittedEnumIvs.add(key);
-    const { clsName, elemPy, wireMems } = JSON.parse(h.slice(sep + 1)) as { clsName: string; elemPy: string; wireMems: string[] };
-    const rankLit = `{${wireMems.map((m, i) => `${pyStr(m)}: ${i}`).join(', ')}}`;
-    lines.push(
-      `class ${clsName}(BaseModel):`,
-      '    model_config = ConfigDict(frozen=True, extra="forbid")',
-      `    start: ${elemPy}`,
-      `    end: ${elemPy}`,
-      '    @model_validator(mode="after")',
-      `    def _check_ordered(self) -> ${clsName}:`,
-      `        _rank = ${rankLit}`,
-      '        if _rank[self.start] > _rank[self.end]:',
-      '            raise PydanticCustomError("invalid_interval", "Interval start must be <= end", {})',
-      '        return self',
-      '',
-    );
-  }
-  if (usedHelpers.has('interval_helpers')) {
-    lines.push(
-      'def _canon_interval_span(iv: Any) -> Any:',
-      '    return iv.end - iv.start',
-      '',
-    );
-  }
-}
+export { emitPydanticV09HelpersBlock } from './pydantic-v09-helpers.ts';
 
 export function isDecimalSemType(t: SemType): t is Extract<SemType, { kind: 'decimal' }> {
   return t.kind === 'decimal';
 }
 
-/** Maps record/union type keys and field names to their declared non-refined Python type alias names when present. */
-export function collectNamedFieldAliasMap(
-  area: AreaEnv,
-  program: ProgramEnv,
-  nameByKey: ReadonlyMap<string, string>,
-): ReadonlyMap<string, ReadonlyMap<string, string>> {
-  const out = new Map<string, Map<string, string>>();
-  for (const a of [area, ...program.areaOrder]) {
-    for (const d of a.spec.decls) {
-      if (d.kind !== 'RecordDecl') continue;
-      const rKey = pyTypeKey(a.areaName, d.name.name);
-      const fm = new Map<string, string>();
-      for (const f of d.fields) {
-        if (f.type.kind === 'named' && !f.type.optional && f.type.typeArgs.length === 0) {
-          const refArea = f.type.ref.area?.name ?? a.areaName;
-          const refName = f.type.ref.name.name;
-          const target = (program.areas.get(refArea) ?? a).types.get(refName);
-          const pyAlias = nameByKey.get(pyTypeKey(refArea, refName));
-          if (target?.isAlias && pyAlias !== undefined) fm.set(f.name.name, pyAlias);
-        }
-      }
-      if (fm.size > 0) out.set(rKey, fm);
-    }
-  }
-  return out;
-}
+export { collectNamedFieldAliasMap } from '../shared/named-aliases.ts';
 
 /** Emits a Pydantic v2 declaration for a refined alias over a `Decimal(P, S)` base (direct or chained). */
 export function emitPydanticDecimalAliasDecl(

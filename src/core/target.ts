@@ -103,26 +103,10 @@ export function isCanonTargetPlugin(value: unknown): value is CanonTargetPlugin 
  */
 export function canonicalTargetId(raw: string): string {
   const clean = raw.trim().toLowerCase();
-  if (
-    clean === 'ts' ||
-    clean === 'typescript' ||
-    clean === 'ts-oracle' ||
-    clean === 'ts-app' ||
-    clean === 'ts-contract' ||
-    clean === 'ts-contracts' ||
-    clean === 'typescript-app'
-  ) {
+  if (clean === 'ts' || clean === 'typescript') {
     return 'typescript';
   }
-  if (
-    clean === 'py' ||
-    clean === 'python' ||
-    clean === 'py-oracle' ||
-    clean === 'python-app' ||
-    clean === 'py-app' ||
-    clean === 'py-contract' ||
-    clean === 'py-contracts'
-  ) {
+  if (clean === 'py' || clean === 'python') {
     return 'python';
   }
   return clean;

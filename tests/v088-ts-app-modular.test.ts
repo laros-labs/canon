@@ -151,13 +151,14 @@ target = "typescript"
 field_case = "camel"
 int = "number"
 
-[codegen.ts_app]
+[codegen.ts]
+features = ["app"]
 out_dir = "src/core/gen"
 runtime = "shared"
 split = ["types", "rules", "transitions", "machine"]
 function_case = "camel"
 
-[codegen.ts_app.areas]
+[codegen.ts.areas]
 metior = "packages/metior/src/gen"
 server = "shells/server/src/gen"
 
@@ -173,7 +174,7 @@ min_clone_nodes = 5
     if (existsSync(join(ROOT, 'node_modules'))) symlinkSync(join(ROOT, 'node_modules'), join(ws, 'node_modules'), 'dir');
 
     // 1. Zero-flag `canon codegen --target ts-app`
-    const cg = spawnSync('bun', [BIN, 'codegen', '--target', 'ts-app'], { cwd: ws, encoding: 'utf8' });
+    const cg = spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app'], { cwd: ws, encoding: 'utf8' });
     expect({ status: cg.status, stderr: cg.stderr, out: cg.stdout }).toEqual({ status: 0, stderr: '', out: cg.stdout });
     expect(existsSync(join(ws, 'tests/.canon-gen'))).toBe(false);
 
@@ -281,23 +282,23 @@ min_clone_nodes = 5
     });
 
     // 7. `canon codegen --target ts-app --check` (fresh -> 0, stale -> 1, missing -> 1)
-    const chkFresh = spawnSync('bun', [BIN, 'codegen', '--target', 'ts-app', '--check'], { cwd: ws, encoding: 'utf8' });
+    const chkFresh = spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app', '--check'], { cwd: ws, encoding: 'utf8' });
     expect({ status: chkFresh.status, err: chkFresh.stderr }).toEqual({ status: 0, err: '' });
 
     const rulesPath = join(ws, 'src/core/gen/privacy_types.rules.gen.ts');
     const origRules = readFileSync(rulesPath, 'utf8');
     writeFileSync(rulesPath, `${origRules}\n// hand edit\n`, 'utf8');
-    const chkStale = spawnSync('bun', [BIN, 'codegen', '--target', 'ts-app', '--check'], { cwd: ws, encoding: 'utf8' });
+    const chkStale = spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app', '--check'], { cwd: ws, encoding: 'utf8' });
     expect(chkStale.status).toBe(1);
     expect(chkStale.stderr).toContain('stale:');
 
     unlinkSync(rulesPath);
-    const chkMiss = spawnSync('bun', [BIN, 'codegen', '--target', 'ts-app', '--check'], { cwd: ws, encoding: 'utf8' });
+    const chkMiss = spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app', '--check'], { cwd: ws, encoding: 'utf8' });
     expect(chkMiss.status).toBe(1);
     expect(chkMiss.stderr).toContain('missing:');
     writeFileSync(rulesPath, origRules, 'utf8');
 
-    // 8. `canon check` auto-ignores `*.gen.ts` & `[codegen.ts_app]` dirs for W514/W515 while still flagging real `src/` files
+    // 8. `canon check` auto-ignores `*.gen.ts` & `[codegen.ts]` dirs for W514/W515 while still flagging real `src/` files
     const checkClean = spawnSync('bun', [BIN, 'check', '--json', '--no-cache'], { cwd: ws, encoding: 'utf8' });
     expect(checkClean.status).toBe(0);
     const cleanJson = JSON.parse(checkClean.stdout) as readonly { code: string; file: string }[];
@@ -314,23 +315,24 @@ min_clone_nodes = 5
     expect(manualJson.some(d => d.code === 'W515' && d.file.endsWith('src/manual.ts'))).toBe(true);
   });
 
-  test('supports [codegen.ts_app.imports] alias prefixes and subset split = ["types", "rules"]', () => {
+  test('supports [codegen.ts.imports] alias prefixes and subset split = ["types", "rules"]', () => {
     const ws = makeWs('aliases-and-split', {
       'canon.toml': `[project]
 spec_version = "0.8"
 specs_dir = "specs"
 target = "typescript"
 
-[codegen.ts_app]
+[codegen.ts]
+features = ["app"]
 out_dir = "src/core/gen"
 runtime = "shared"
 split = ["types", "rules"]
 function_case = "camel"
 
-[codegen.ts_app.areas]
+[codegen.ts.areas]
 server = "shells/server/src/gen"
 
-[codegen.ts_app.imports]
+[codegen.ts.imports]
 privacy_types = "@laros/core/gen"
 `,
       'specs/privacy_types.canon': PRIVACY_SPEC,
@@ -339,7 +341,7 @@ privacy_types = "@laros/core/gen"
       'specs/server.canon': SERVER_SPEC,
     });
 
-    const cg = spawnSync('bun', [BIN, 'codegen', '--target', 'ts-app'], { cwd: ws, encoding: 'utf8' });
+    const cg = spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app'], { cwd: ws, encoding: 'utf8' });
     expect({ status: cg.status, err: cg.stderr }).toEqual({ status: 0, err: '' });
     expect(existsSync(join(ws, 'shells/server/src/gen/server.machine.gen.ts'))).toBe(false);
     expect(existsSync(join(ws, 'shells/server/src/gen/server.transitions.gen.ts'))).toBe(false);
@@ -364,7 +366,8 @@ target = "typescript"
 field_case = "camel"
 option = "omit"
 
-[codegen.ts_app]
+[codegen.ts]
+features = ["app"]
 split = ["types", "machine", "transitions"]
 function_case = "camel"
 `,
@@ -414,7 +417,7 @@ action bad_live_hop(n: Node) -> Bool because "Calls live() on foreign pointer (e
     });
     if (existsSync(join(ROOT, 'node_modules'))) symlinkSync(join(ROOT, 'node_modules'), join(ws, 'node_modules'), 'dir');
 
-    const cg = spawnSync('bun', [BIN, 'codegen', '--target', 'ts-app'], { cwd: ws, encoding: 'utf8' });
+    const cg = spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app'], { cwd: ws, encoding: 'utf8' });
     expect({ status: cg.status, err: cg.stderr }).toEqual({ status: 0, err: '' });
     // Missing out_dir falls back to project.gen_dir (not workspace root)
     expect(existsSync(join(ws, '_runtime.gen.ts'))).toBe(false);
@@ -471,7 +474,8 @@ spec_version = "0.8"
 specs_dir = "specs"
 target = "typescript"
 
-[codegen.ts_app]
+[codegen.ts]
+features = ["app"]
 out_dir = "src/core/gen"
 runtime = "shared"
 split = ["types", "rules", "transitions", "machine"]
@@ -519,7 +523,7 @@ action check_item(it: RecallItem, r: RetiredProvenanceStanding) -> Bool
     });
     if (existsSync(join(ROOT, 'node_modules'))) symlinkSync(join(ROOT, 'node_modules'), join(ws, 'node_modules'), 'dir');
 
-    const cg = spawnSync('bun', [BIN, 'codegen', '--target', 'ts-app'], { cwd: ws, encoding: 'utf8' });
+    const cg = spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app'], { cwd: ws, encoding: 'utf8' });
     expect({ status: cg.status, err: cg.stderr }).toEqual({ status: 0, err: '' });
 
     writeFileSync(
@@ -567,20 +571,21 @@ target = "typescript"
 max_code_lines = 5
 min_clone_nodes = 10
 
-[codegen.ts_app]
+[codegen.ts]
+features = ["app"]
 file_suffix = ".canon.ts"
 function_case = "camel"
 split = ["types", "rules"]
 runtime_roots = ["src/core", "packages/metior/src", "shells/server/app"]
 
-[codegen.ts_app.areas]
+[codegen.ts.areas]
 recall = "src/core/recall"
 filing = "src/core/filing"
 egress = "src/core/security/egress"
 metior = "packages/metior/src"
 door = "shells/server/app/door"
 
-[codegen.ts_app.imports]
+[codegen.ts.imports]
 recall = "laros/core/recall"
 `,
       'specs/recall.canon': `canon 0.8
@@ -615,7 +620,7 @@ rule open_door(req: DoorReq) -> Bool because "Door rejects active when elidable.
     });
     if (existsSync(join(ROOT, 'node_modules'))) symlinkSync(join(ROOT, 'node_modules'), join(ws, 'node_modules'), 'dir');
 
-    const cg = spawnSync('bun', [BIN, 'codegen', '--target', 'ts-app'], { cwd: ws, encoding: 'utf8' });
+    const cg = spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app'], { cwd: ws, encoding: 'utf8' });
     expect({ status: cg.status, err: cg.stderr }).toEqual({ status: 0, err: '' });
 
     // 1. One shared _runtime.canon.ts per runtime root, none inside slice subfolders
@@ -672,7 +677,7 @@ rule open_door(req: DoorReq) -> Bool because "Door rejects active when elidable.
 
     // 4. Root canon.lock.json written and --check passes
     expect(existsSync(join(ws, 'canon.lock.json'))).toBe(true);
-    const chkLockOk = spawnSync('bun', [BIN, 'codegen', '--target', 'ts-app', '--check'], { cwd: ws, encoding: 'utf8' });
+    const chkLockOk = spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app', '--check'], { cwd: ws, encoding: 'utf8' });
     expect(chkLockOk.status).toBe(0);
 
     // 5. Anti-bypass: genuine locked files exempt, forged .canon.ts and co-located .ts flagged W514
@@ -694,7 +699,7 @@ rule open_door(req: DoorReq) -> Bool because "Door rejects active when elidable.
     writeFileSync(join(ws, 'src/core/filing/service.ts'), 'export const y = 1;\n', 'utf8');
     const origFilingRules = readFileSync(join(ws, 'src/core/filing/filing.rules.canon.ts'), 'utf8');
     writeFileSync(join(ws, 'src/core/filing/filing.rules.canon.ts'), `${origFilingRules}\n${longFn}`, 'utf8');
-    expect(spawnSync('bun', [BIN, 'codegen', '--target', 'ts-app', '--check'], { cwd: ws, encoding: 'utf8' }).status).toBe(1);
+    expect(spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app', '--check'], { cwd: ws, encoding: 'utf8' }).status).toBe(1);
     const chkTamper = spawnSync('bun', [BIN, 'check', '--no-cache', '--json'], { cwd: ws, encoding: 'utf8' });
     const tamperJson = JSON.parse(chkTamper.stdout) as readonly { code: string; file: string }[];
     expect(tamperJson.filter(d => d.code === 'W514').map(d => d.file)).toContain('src/core/filing/filing.rules.canon.ts');
@@ -708,21 +713,24 @@ rule open_door(req: DoorReq) -> Bool because "Door rejects active when elidable.
     expect(hookRes.status).not.toBe(0);
 
     // 8. Partial `canon codegen specs/metior.canon` preserves other areas in canon.lock.json & passes partial --check
-    const beforeLock = JSON.parse(readFileSync(join(ws, 'canon.lock.json'), 'utf8')) as { targets: { 'ts-app': Record<string, string> } };
-    const partialGen = spawnSync('bun', [BIN, 'codegen', '--target', 'ts-app', 'specs/metior.canon'], { cwd: ws, encoding: 'utf8' });
+    const beforeLock = JSON.parse(readFileSync(join(ws, 'canon.lock.json'), 'utf8')) as { targets: { ts: Record<string, string> } };
+    const partialGen = spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app', 'specs/metior.canon'], {
+      cwd: ws,
+      encoding: 'utf8',
+    });
     expect({ status: partialGen.status, err: partialGen.stderr }).toEqual({ status: 0, err: '' });
-    const afterLock = JSON.parse(readFileSync(join(ws, 'canon.lock.json'), 'utf8')) as { targets: { 'ts-app': Record<string, string> } };
-    expect(afterLock.targets['ts-app']['src/core/filing/filing.rules.canon.ts']).toBe(
-      beforeLock.targets['ts-app']['src/core/filing/filing.rules.canon.ts'],
+    const afterLock = JSON.parse(readFileSync(join(ws, 'canon.lock.json'), 'utf8')) as { targets: { ts: Record<string, string> } };
+    expect(afterLock.targets.ts['src/core/filing/filing.rules.canon.ts']).toBe(
+      beforeLock.targets.ts['src/core/filing/filing.rules.canon.ts'],
     );
-    const partialChk = spawnSync('bun', [BIN, 'codegen', '--target', 'ts-app', '--check', 'specs/metior.canon'], {
+    const partialChk = spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app', '--check', 'specs/metior.canon'], {
       cwd: ws,
       encoding: 'utf8',
     });
     expect({ status: partialChk.status, err: partialChk.stderr }).toEqual({ status: 0, err: '' });
 
-    // 9. Explicit --out-dir overrides [codegen.ts_app] routing without double-nesting out_dir
-    const explicitOut = spawnSync('bun', [BIN, 'codegen', '--target', 'ts-app', '--out-dir', 'custom-out'], { cwd: ws, encoding: 'utf8' });
+    // 9. Explicit --out-dir overrides [codegen.ts] routing without double-nesting out_dir
+    const explicitOut = spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app', '--out-dir', 'custom-out'], { cwd: ws, encoding: 'utf8' });
     expect({ status: explicitOut.status, err: explicitOut.stderr }).toEqual({ status: 0, err: '' });
     expect(existsSync(join(ws, 'custom-out/_runtime.canon.ts'))).toBe(true);
     expect(existsSync(join(ws, 'custom-out/metior.rules.canon.ts'))).toBe(true);
@@ -737,20 +745,21 @@ specs_dir = "specs"
 gen_dir = "tests/.canon-gen"
 target = "typescript"
 
-[codegen.ts_app]
+[codegen.ts]
+features = ["app"]
 out_dir = "tests/.canon-gen/app"
 file_suffix = ".canon.ts"
 `,
       'utf8',
     );
-    const cgPruned = spawnSync('bun', [BIN, 'codegen', '--target', 'ts-app'], { cwd: ws, encoding: 'utf8' });
+    const cgPruned = spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app'], { cwd: ws, encoding: 'utf8' });
     expect({ status: cgPruned.status, err: cgPruned.stderr }).toEqual({ status: 0, err: '' });
     const prunedLock = JSON.parse(readFileSync(join(ws, 'canon.lock.json'), 'utf8')) as { targets: Record<string, unknown> };
     expect(prunedLock.targets['ts-app']).toBeUndefined();
-    expect(spawnSync('bun', [BIN, 'codegen', '--target', 'ts-app', '--check'], { cwd: ws, encoding: 'utf8' }).status).toBe(0);
+    expect(spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app', '--check'], { cwd: ws, encoding: 'utf8' }).status).toBe(0);
     // Re-introducing a stale lock entry causes --check to exit 1 when outputs moved inside project.gen_dir
-    writeFileSync(join(ws, 'canon.lock.json'), JSON.stringify({ version: 1, targets: { 'ts-app': { 'stale.ts': 'abc' } } }), 'utf8');
-    expect(spawnSync('bun', [BIN, 'codegen', '--target', 'ts-app', '--check'], { cwd: ws, encoding: 'utf8' }).status).toBe(1);
+    writeFileSync(join(ws, 'canon.lock.json'), JSON.stringify({ version: 1, targets: { ts: { 'stale.ts': 'abc' } } }), 'utf8');
+    expect(spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app', '--check'], { cwd: ws, encoding: 'utf8' }).status).toBe(1);
   });
 
   test('avoids camelCase helper name collisions with _runtime and inlines where rules in split=["types"]', () => {
@@ -760,7 +769,8 @@ spec_version = "0.8"
 specs_dir = "specs"
 target = "typescript"
 
-[codegen.ts_app]
+[codegen.ts]
+features = ["app"]
 out_dir = "src/gen"
 split = ["types"]
 function_case = "camel"
@@ -777,7 +787,7 @@ action keep(p: PosInt) -> PosInt because "Uses refined PosInt." { return p }
     });
     if (existsSync(join(ROOT, 'node_modules'))) symlinkSync(join(ROOT, 'node_modules'), join(ws, 'node_modules'), 'dir');
 
-    const cg = spawnSync('bun', [BIN, 'codegen', '--target', 'ts-app'], { cwd: ws, encoding: 'utf8' });
+    const cg = spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app'], { cwd: ws, encoding: 'utf8' });
     expect({ status: cg.status, err: cg.stderr }).toEqual({ status: 0, err: '' });
 
     // Switch split to include rules too and verify tsc passes for both types-only and full camel rules
@@ -811,7 +821,7 @@ action keep(p: PosInt) -> PosInt because "Uses refined PosInt." { return p }
       readFileSync(join(ws, 'canon.toml'), 'utf8').replace('split = ["types"]', 'split = ["types", "rules"]'),
       'utf8',
     );
-    const cgFull = spawnSync('bun', [BIN, 'codegen', '--target', 'ts-app'], { cwd: ws, encoding: 'utf8' });
+    const cgFull = spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app'], { cwd: ws, encoding: 'utf8' });
     expect({ status: cgFull.status, err: cgFull.stderr }).toEqual({ status: 0, err: '' });
     const chkFull = spawnSync(process.execPath, ['check', '-p', join(ws, 'tsconfig.json')], { cwd: ws, encoding: 'utf8' });
     expect({ status: chkFull.status, msg: chkFull.status === 0 ? '' : `${chkFull.stdout}\n${chkFull.stderr}` }).toEqual({
@@ -827,7 +837,8 @@ spec_version = "0.8"
 specs_dir = "specs"
 target = "typescript"
 
-[codegen.ts_app]
+[codegen.ts]
+features = ["app"]
 out_dir = "src/gen"
 file_suffix = ".canon.ts"
 function_case = "camel"
@@ -837,7 +848,7 @@ enum_strip_prefix = true
 bigint_types = ["NanoInstant", "Timestamp", "Duration"]
 bigint_areas = ["metior"]
 
-[codegen.ts_app.enum_prefixes]
+[codegen.ts.enum_prefixes]
 ErrCode = "err_"
 KeepPrefixed = ""
 `,
@@ -901,7 +912,7 @@ action promote_cut(w: CutWindow, next_role: claim_types::VaultRole, bumped_ns: c
     });
     if (existsSync(join(ROOT, 'node_modules'))) symlinkSync(join(ROOT, 'node_modules'), join(ws, 'node_modules'), 'dir');
 
-    const cg = spawnSync('bun', [BIN, 'codegen', '--target', 'ts-app'], { cwd: ws, encoding: 'utf8' });
+    const cg = spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app'], { cwd: ws, encoding: 'utf8' });
     expect({ status: cg.status, err: cg.stderr }).toEqual({ status: 0, err: '' });
 
     const claimTypesTs = readFileSync(join(ws, 'src/gen/claim_types.types.canon.ts'), 'utf8');
@@ -985,7 +996,8 @@ spec_version = "0.8"
 specs_dir = "specs"
 target = "typescript"
 
-[codegen.ts_app]
+[codegen.ts]
+features = ["app"]
 out_dir = "src/gen"
 runtime = "inline"
 function_case = "camel"
@@ -1001,7 +1013,7 @@ rule check_span(s: Span, r: VaultRole) -> Bool because "Standalone ts-app with u
 `,
     });
     if (existsSync(join(ROOT, 'node_modules'))) symlinkSync(join(ROOT, 'node_modules'), join(inlineWs, 'node_modules'), 'dir');
-    const inlineCg = spawnSync('bun', [BIN, 'codegen', '--target', 'ts-app'], { cwd: inlineWs, encoding: 'utf8' });
+    const inlineCg = spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app'], { cwd: inlineWs, encoding: 'utf8' });
     expect({ status: inlineCg.status, err: inlineCg.stderr }).toEqual({ status: 0, err: '' });
     const inlineAppTs = readFileSync(join(inlineWs, 'src/gen/app.contract.gen.ts'), 'utf8');
     expect(inlineAppTs).toContain('export type VaultRole = "owner" | "member";');
@@ -1043,7 +1055,8 @@ spec_version = "0.8"
 specs_dir = "specs"
 target = "typescript"
 
-[codegen.ts_app]
+[codegen.ts]
+features = ["app"]
 out_dir = "src/gen"
 bigint_types = ["PlainBig"]
 `,
@@ -1053,7 +1066,7 @@ type PlainBig = Int
 rule id_big(x: PlainBig) -> PlainBig because "Plain alias loses identity." = x
 `,
     });
-    const badCg = spawnSync('bun', [BIN, 'codegen', '--target', 'ts-app'], { cwd: badWs, encoding: 'utf8' });
+    const badCg = spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app'], { cwd: badWs, encoding: 'utf8' });
     expect(badCg.status).toBe(1);
     expect(badCg.stderr).toContain('PlainBig');
   });

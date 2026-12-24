@@ -1,5 +1,5 @@
 import { getDeclName } from '../../../core/ast.ts';
-import type { TsAppCodegenConfig, TsAppExportMode, TsAppSplitKind } from '../../../core/config-codegen.ts';
+import type { TsFamilyCodegenConfig, TsAppExportMode, TsAppSplitKind } from '../../../core/config-codegen.ts';
 import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
 import { getOrLowerArea } from '../../../core/ir/lower.ts';
 import { lowerExpr } from '../../../core/ir/lower-expr.ts';
@@ -264,7 +264,7 @@ export function collectInlineRequiredTypeKeys(
 export function applyCatalogPubVisibility(
   entries: readonly AreaModularEntry[],
   splitSet: ReadonlySet<TsAppSplitKind>,
-  tsAppCfg?: TsAppCodegenConfig,
+  tsAppCfg?: TsFamilyCodegenConfig,
 ): readonly AreaModularEntry[] {
   const program = entries[0]?.program;
   if (program === undefined) return entries;

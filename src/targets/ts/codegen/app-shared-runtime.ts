@@ -1,4 +1,5 @@
 import { buildCodecHelperBlocks } from './app-contracts.ts';
+import { buildSharedTemporalHelperBlocks } from '../shared/temporal.ts';
 import { collectReferencedIdents } from './context.ts';
 import { METIOR_TYPE_IMPORT_LINE, METIOR_VALUE_IMPORT_LINE } from './metior-runtime.ts';
 import { emitPreambleCompare } from './preamble-compare.ts';
@@ -61,6 +62,7 @@ export const SHARED_RUNTIME_VALUES = new Set<string>([
   'canonTerminalOpt',
   ...V09_RUNTIME_VALUES,
   ...buildCodecHelperBlocks().map(b => b.name),
+  ...buildSharedTemporalHelperBlocks().map(b => b.name),
 ]);
 
 interface RuntimeBlock {
@@ -125,7 +127,7 @@ export function emitTsAppSharedRuntime(
     'export type DecodeResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly errors: readonly DecodeError[] };',
   );
   lines.push('');
-  for (const blk of buildCodecHelperBlocks()) {
+  for (const blk of [...buildCodecHelperBlocks(), ...buildSharedTemporalHelperBlocks()]) {
     for (let i = 0; i < blk.lines.length; i++) {
       const ln = blk.lines[i]!;
       lines.push(i === 0 && ln.startsWith('function ') ? `export ${ln}` : ln);

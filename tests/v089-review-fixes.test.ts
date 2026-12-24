@@ -136,7 +136,7 @@ export const adTwo = makeAd('ad_two');
     expect(w406s.some(d => d.coverage?.adapter === 'ad_two' && d.coverage?.runs === 5)).toBe(true);
   });
 
-  test('canon check --codegen skips on parse error, skips TS analyzers on --target python-app, and handles custom lockfile targets cleanly', () => {
+  test('canon check --codegen skips on parse error, skips TS analyzers on --target python, and handles custom lockfile targets cleanly', () => {
     const wsParse = makeWs('codegen-parse-err', {
       'canon.toml': `[project]
 spec_version = "0.8"
@@ -144,7 +144,8 @@ specs_dir = "specs"
 gen_dir = ".canon-gen"
 target = "typescript"
 
-[codegen.ts_app]
+[codegen.ts]
+features = ["app"]
 out_dir = "src"
 split = ["types", "rules"]
 file_suffix = ".canon.ts"
@@ -157,7 +158,7 @@ pub rule ok_fn(x: Int) -> Int
 `,
       'src/app.ts': `import { ok_fn } from './good.rules.canon.ts'; export const v = ok_fn(1);`,
     });
-    expect(spawnSync('node', [CLI_DIST, 'codegen', '--target', 'ts-app'], { cwd: wsParse, encoding: 'utf8' }).status).toBe(0);
+    expect(spawnSync('node', [CLI_DIST, 'codegen', '--target', 'ts', '--features', 'app'], { cwd: wsParse, encoding: 'utf8' }).status).toBe(0);
 
     // Introduce parse error: must emit E101 without spurious E523 against truncated ProgramEnv
     writeFileSync(join(wsParse, 'specs/good.canon'), 'canon 0.8\narea good\npub rule broken( = 1\n', 'utf8');
@@ -186,7 +187,7 @@ pub rule ok_fn(x: Int) -> Int
     expect(w524?.hint).toContain('canon codegen --emitter <module> --target custom-emitter --check');
     expect(customDiags.some(d => d.code === 'E523')).toBe(false);
 
-    // --codegen --target python-app must not run TS analyzer plugins (e.g., banned_calls in src/)
+    // --codegen --target python must not run TS analyzer plugins (e.g., banned_calls in src/)
     const wsPyTarget = makeWs('codegen-py-only', {
       'canon.toml': `[project]
 spec_version = "0.8"
@@ -205,8 +206,8 @@ rule f(x: Int) -> Int
 `,
       'src/use_date.ts': 'export const t = Date.now();\n',
     });
-    expect(spawnSync('node', [CLI_DIST, 'codegen', '--target', 'python-app'], { cwd: wsPyTarget, encoding: 'utf8' }).status).toBe(0);
-    const pyCheck = spawnSync('node', [CLI_DIST, 'check', '--codegen', '--target', 'python-app', '--json'], {
+    expect(spawnSync('node', [CLI_DIST, 'codegen', '--target', 'python', '--features', 'app'], { cwd: wsPyTarget, encoding: 'utf8' }).status).toBe(0);
+    const pyCheck = spawnSync('node', [CLI_DIST, 'check', '--codegen', '--target', 'python', '--json'], {
       cwd: wsPyTarget,
       encoding: 'utf8',
     });

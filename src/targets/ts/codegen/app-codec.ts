@@ -119,8 +119,8 @@ export function compileCodecConvertExpr(
       }
       if (opts.temporal === 'iso_string') {
         return dir === 'to'
-          ? `((_ds: string): bigint => { const _m = /^(-)?P(?:(\\d+)D)?(?:T(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+)(?:\\.(\\d{1,3}))?S)?)?$/.exec(_ds); if (!_m || !(_m[2] || _m[3] || _m[4] || _m[5]) || (_ds.includes('T') && !(_m[3] || _m[4] || _m[5]))) throw new RangeError(\`Invalid ISO duration: \${_ds}\`); const _ms = BigInt(_m[2] ?? '0') * 86400000n + BigInt(_m[3] ?? '0') * 3600000n + BigInt(_m[4] ?? '0') * 60000n + BigInt(_m[5] ?? '0') * 1000n + BigInt((_m[6] ?? '').padEnd(3, '0')); return _m[1] === '-' ? -_ms : _ms; })(${expr})`
-          : `((_ms: bigint): string => { const _neg = _ms < 0n; const _a = _neg ? -_ms : _ms; const _s = _a / 1000n; const _f = _a % 1000n; const _frac = _f === 0n ? '' : '.' + _f.toString().padStart(3, '0').replace(/0+$/, ''); return \`\${_neg ? '-' : ''}PT\${_s}\${_frac}S\`; })(${expr})`;
+          ? `((_ds: string): bigint => { const _ms = _canonParseIsoDurationMs(_ds); if (_ms === null) throw new RangeError(\`Invalid ISO duration: \${_ds}\`); return _ms; })(${expr})`
+          : `_canonFormatIsoDurationMs(${expr})`;
       }
       return (opts.duration_int ?? opts.int) === 'bigint' ? expr : dir === 'to' ? `_fromSafeNum(${expr})` : `_toSafeNum(${expr})`;
     case 'timestamp':
@@ -282,7 +282,7 @@ export function compileDecodeValueExpr(
     }
     case 'duration':
       if (opts.temporal === 'iso_string' || opts.temporal === 'temporal_api') {
-        const sDec = `((_rv, _rp): string => { const _s = _dStr(_rv, _rp, ${errsVar}); if (typeof _rv === 'string') { const _m = /^(-)?P(?:(\\d+)D)?(?:T(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+)(?:\\.(\\d{1,3}))?S)?)?$/.exec(_s); if (!_m || !(_m[2] || _m[3] || _m[4] || _m[5]) || (_s.includes('T') && !(_m[3] || _m[4] || _m[5]))) ${errsVar}.push({ path: _rp, message: 'Invalid ISO duration' }); } return _s; })(${rawExpr}, ${pathExpr})`;
+        const sDec = `((_rv, _rp): string => { const _s = _dStr(_rv, _rp, ${errsVar}); if (typeof _rv === 'string' && _canonParseIsoDurationMs(_s) === null) ${errsVar}.push({ path: _rp, message: 'Invalid ISO duration' }); return _s; })(${rawExpr}, ${pathExpr})`;
         return opts.temporal === 'temporal_api'
           ? `((_rv, _rp) => { const _s = ${sDec}; try { return Temporal.Duration.from(_s); } catch { ${errsVar}.push({ path: _rp, message: 'Invalid ISO duration' }); return Temporal.Duration.from('PT0S'); } })(${rawExpr}, ${pathExpr})`
           : sDec;
@@ -292,7 +292,7 @@ export function compileDecodeValueExpr(
         : `_dNumInt(${rawExpr}, ${pathExpr}, ${errsVar})`;
     case 'timestamp':
       if (opts.temporal === 'iso_string' || opts.temporal === 'temporal_api') {
-        const sDec = `((_rv, _rp): string => { const _s = _dStr(_rv, _rp, ${errsVar}); if (_s.length > 0 && Number.isNaN(Date.parse(_s))) ${errsVar}.push({ path: _rp, message: 'Invalid ISO timestamp' }); return _s; })(${rawExpr}, ${pathExpr})`;
+        const sDec = `((_rv, _rp): string => { const _s = _dStr(_rv, _rp, ${errsVar}); if (_s.length > 0 && !_canonIsValidIsoTimestamp(_s)) ${errsVar}.push({ path: _rp, message: 'Invalid ISO timestamp' }); return _s; })(${rawExpr}, ${pathExpr})`;
         return opts.temporal === 'temporal_api'
           ? `((_rv, _rp) => { const _s = ${sDec}; try { return Temporal.Instant.from(_s); } catch { ${errsVar}.push({ path: _rp, message: 'Invalid Temporal.Instant' }); return Temporal.Instant.fromEpochMilliseconds(0); } })(${rawExpr}, ${pathExpr})`
           : sDec;

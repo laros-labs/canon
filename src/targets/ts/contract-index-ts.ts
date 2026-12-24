@@ -1,5 +1,5 @@
 import { CanonConfigError, type CanonConfig } from '../../core/config.ts';
-import { DEFAULT_TS_APP_FILE_SUFFIX, resolveTsAppRuntimeDir, type TsAppCodegenConfig } from '../../core/config-codegen.ts';
+import { DEFAULT_TS_APP_FILE_SUFFIX, resolveTsAppRuntimeDir, type TsFamilyCodegenConfig } from '../../core/config-codegen.ts';
 import type { ProgramEnv } from '../../core/env.ts';
 import { typeKey } from '../../core/ir/name-tables.ts';
 import { matchesFolderPrefix, toPosixPath } from '../../core/paths.ts';
@@ -44,7 +44,8 @@ function joinDirFile(dir: string, fileName: string): string {
  * and lattice contracts from the checked `program` and `config` without reading generated files.
  */
 export function buildTsGeneratedContractIndex(program: ProgramEnv, config: CanonConfig): GeneratedContractIndex {
-  const tsAppCfg = config.codegen.ts_app;
+  const tsCfg = config.codegen.ts;
+  const tsAppCfg = tsCfg?.features?.includes('app') ? tsCfg : undefined;
   if (tsAppCfg === undefined) {
     return buildGeneratedContractIndex([]);
   }
@@ -179,8 +180,8 @@ export function buildTsGeneratedContractIndex(program: ProgramEnv, config: Canon
   return buildGeneratedContractIndex(contracts);
 }
 
-/** Suggests an import specifier from `importerRel` to `emission`, respecting output roots and `[codegen.ts_app.imports]`. */
-export function suggestContractImport(emission: GeneratedContractEmission, importerRel: string, tsAppCfg: TsAppCodegenConfig): string {
+/** Suggests an import specifier from `importerRel` to `emission`, respecting output roots and `[codegen.ts.imports]`. */
+export function suggestContractImport(emission: GeneratedContractEmission, importerRel: string, tsAppCfg: TsFamilyCodegenConfig): string {
   const cleanImporter = toPosixPath(importerRel);
   const slash = cleanImporter.lastIndexOf('/');
   const importerDir = slash >= 0 ? cleanImporter.slice(0, slash) : '';

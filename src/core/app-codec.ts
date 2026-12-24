@@ -1,5 +1,5 @@
 import { extractRawCodecOpts, mergeCodecOptions, parseAstCodecOpts, resolveWireMemberName, type CodecOptions } from './config-codec.ts';
-import { computeStrippedEnumVariants, type TsAppCodegenConfig } from './config-codegen.ts';
+import { computeStrippedEnumVariants, type TsFamilyCodegenConfig } from './config-codegen.ts';
 import type { AreaEnv, ProgramEnv } from './env.ts';
 import { clauseMatchesTarget } from './target.ts';
 import { unwrapType, type SemType } from './types.ts';
@@ -16,7 +16,7 @@ function areaMergedCodec(area: AreaEnv, manifestCodec: CodecOptions | undefined)
   return mergeCodecOptions(manifestCodec, parseAstCodecOpts(extractRawCodecOpts(areaClause)));
 }
 
-function tsAppAreaCodec(area: AreaEnv, manifestCodec: CodecOptions | undefined, tsAppCfg?: TsAppCodegenConfig): CodecOptions {
+function tsAppAreaCodec(area: AreaEnv, manifestCodec: CodecOptions | undefined, tsAppCfg?: TsFamilyCodegenConfig): CodecOptions {
   const manifestWithGlobalInt = tsAppCfg?.int !== undefined ? mergeCodecOptions(manifestCodec, { int: tsAppCfg.int }) : manifestCodec;
   const base = areaMergedCodec(area, manifestWithGlobalInt);
   if (tsAppCfg === undefined) return base;
@@ -35,7 +35,7 @@ function isIdentityPreservingBigintTarget(t: SemType): boolean {
 }
 
 /** Rejects `bigint_types` entries targeting plain or range-refined aliases whose identity is erased. */
-export function validateTsAppBigintTypes(program: ProgramEnv, tsAppCfg?: TsAppCodegenConfig): void {
+export function validateTsAppBigintTypes(program: ProgramEnv, tsAppCfg?: TsFamilyCodegenConfig): void {
   const configured = tsAppCfg?.bigint_types;
   if (configured === undefined || configured.length === 0) return;
   const bigintTypes = new Set(configured);
@@ -45,20 +45,20 @@ export function validateTsAppBigintTypes(program: ProgramEnv, tsAppCfg?: TsAppCo
       if (!bigintTypes.has(key) && !bigintTypes.has(t.name)) continue;
       if (!isIdentityPreservingBigintTarget(t.semType)) {
         throw new Error(
-          `[codegen.ts_app].bigint_types entry "${bigintTypes.has(key) ? key : t.name}" targets a plain or range-refined alias ("${t.name}"), whose alias identity is erased at usage sites. Use a \`where\`-refined alias, \`bigint_areas\`, or \`int = "bigint"\` instead.`,
+          `[codegen.ts].bigint_types entry "${bigintTypes.has(key) ? key : t.name}" targets a plain or range-refined alias ("${t.name}"), whose alias identity is erased at usage sites. Use a \`where\`-refined alias, \`bigint_areas\`, or \`int = "bigint"\` instead.`,
         );
       }
     }
   }
 }
 
-/** Resolves effective `[codec]` + area `codec with { ... }` + per-type `binds schema` + `[codegen.ts_app]` codec options. */
+/** Resolves effective `[codec]` + area `codec with { ... }` + per-type `binds schema` + `[codegen.ts]` codec options. */
 export function resolveAreaAppCodec(
   area: AreaEnv,
   manifestCodec?: CodecOptions,
   targetId = 'typescript',
   program?: ProgramEnv,
-  tsAppCfg?: TsAppCodegenConfig,
+  tsAppCfg?: TsFamilyCodegenConfig,
 ): AppCodecMeta {
   const areaCodec = tsAppAreaCodec(area, manifestCodec, tsAppCfg);
   const byTypeName = new Map<string, CodecOptions>();

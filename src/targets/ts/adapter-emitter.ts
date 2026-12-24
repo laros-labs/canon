@@ -19,7 +19,7 @@ import { storeAreaDir, storeAreaFilePath } from './codegen/store-types.ts';
 export type { TsAdapterCodegenOptions };
 
 function resolveAdapterCfg(options?: Readonly<Record<string, unknown>>): TsAdapterCodegenOptions | undefined {
-  return (options?.codegen as TsAdapterCodegenOptions | undefined) ?? (options?.ts_adapter as TsAdapterCodegenOptions | undefined);
+  return options?.codegen as TsAdapterCodegenOptions | undefined;
 }
 
 /** Generates `<area>.adapter.canon.ts` files across a Canon `ProgramEnv`. */

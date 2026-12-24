@@ -45,7 +45,7 @@ enum ImportPathKind = barrel_entry | deep_internal
 
 enum StructuralBoundaryVerdict = boundary_clean | error_e516 | error_e517
 
-enum CodegenTargetInput = lower_ts | upper_ts | mixed_ts_app | upper_py_app | unknown_target
+enum CodegenTargetInput = lower_ts | upper_ts | lower_python | upper_python | mixed_ts_app | upper_py_app | unknown_target
 
 enum CodegenTargetVerdict = resolves_ok | error_unknown_target
 
@@ -234,13 +234,15 @@ grid barrel_boundary_policy(target: BoundaryTarget, importer: ImporterScope, imp
 }
 
 grid codegen_target_resolution_policy(target_input: CodegenTargetInput) -> CodegenTargetVerdict
-  because "Codegen target normalization resolves canonical aliases case-insensitively across ts/ts-app/python/py-app and rejects unknown targets."
+  because "Codegen target normalization resolves only canonical ts and python targets case-insensitively and rejects legacy names and unknown targets."
 {
   | target_input   | => verdict              |
   | lower_ts       | => resolves_ok          |
   | upper_ts       | => resolves_ok          |
-  | mixed_ts_app   | => resolves_ok          |
-  | upper_py_app   | => resolves_ok          |
+  | lower_python   | => resolves_ok          |
+  | upper_python   | => resolves_ok          |
+  | mixed_ts_app   | => error_unknown_target |
+  | upper_py_app   | => error_unknown_target |
   | unknown_target | => error_unknown_target |
 }
 

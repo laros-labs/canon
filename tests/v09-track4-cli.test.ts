@@ -6,10 +6,6 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import {
   BUDGET_EXHAUSTED_NOTE,
   collectCodegenOutputDirs,
-  DEFAULT_PY_ADAPTER_FILE_SUFFIX,
-  DEFAULT_PY_ADAPTER_PUB_ONLY,
-  DEFAULT_TS_ADAPTER_FILE_SUFFIX,
-  DEFAULT_TS_ADAPTER_PUB_ONLY,
   GENERATED_LOCK_REL_PATH,
   parseCanonConfig,
   parseGeneratedLock,
@@ -18,9 +14,9 @@ import {
 import {
   buildCodegenTargetOptions,
   isRoutedCodegenTarget,
-  mapCodegenTargetAlias,
   splitCheckAndCodegenTargets,
 } from '../src/cli/codegen-check.ts';
+import { resolveCliCodegenTarget } from '../src/cli/target-resolve.ts';
 import { subcommandUsage } from '../src/cli/usage.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
@@ -64,27 +60,20 @@ afterEach(() => {
   }
 });
 
-describe('Canon 0.9 Track 4 — [codegen.ts_adapter] and [codegen.py_adapter] manifest & routing', () => {
-  test('applies defaults for empty [codegen.ts_adapter] and [codegen.py_adapter] tables', () => {
+describe('Canon 0.9 Track 4 — Option A [codegen.ts] / [codegen.python] adapter manifest & routing', () => {
+  test('parses empty ts/python adapter feature configs and rejects legacy tables', () => {
     const cfg = parseCanonConfig(`
 [project]
 spec_version = "0.9"
-[codegen.ts_adapter]
-[codegen.py_adapter]
+[codegen.ts]
+features = ["adapter"]
+[codegen.python]
+features = ["adapter"]
 `);
-    expect(cfg.codegen.ts_adapter).toEqual({
-      pub_only: DEFAULT_TS_ADAPTER_PUB_ONLY,
-      file_suffix: DEFAULT_TS_ADAPTER_FILE_SUFFIX,
-      areas: {},
-      imports: {},
-      bigint_types: [],
-      bigint_areas: [],
-    });
-    expect(cfg.codegen.py_adapter).toEqual({
-      pub_only: DEFAULT_PY_ADAPTER_PUB_ONLY,
-      file_suffix: DEFAULT_PY_ADAPTER_FILE_SUFFIX,
-      areas: {},
-    });
+    expect(cfg.codegen.ts?.features).toEqual(['adapter']);
+    expect(cfg.codegen.python?.features).toEqual(['adapter']);
+    expect(() => parseCanonConfig(`[codegen.ts_adapter]\nout_dir = "adapters/ts"`)).toThrow();
+    expect(() => parseCanonConfig(`[codegen.py_adapter]\nout_dir = "adapters/py"`)).toThrow();
   });
 
   test('parses full adapter codegen configs and collects output directories', () => {
@@ -93,33 +82,33 @@ spec_version = "0.9"
 spec_version = "0.9"
 gen_dir = "generated"
 
-[codegen.ts_adapter]
+[codegen.ts]
+features = ["adapter"]
 out_dir = "tests/adapters/ts"
 pub_only = true
-file_suffix = ".harness.canon.ts"
+adapter_file_suffix = ".harness.canon.ts"
 int = "bigint"
 bigint_types = ["Cents"]
 bigint_areas = ["ledger"]
-[codegen.ts_adapter.areas]
+[codegen.ts.areas]
 billing = "tests/adapters/billing"
-[codegen.ts_adapter.imports]
+[codegen.ts.imports]
 billing = "./billing"
 
-[codegen.py_adapter]
+[codegen.python]
+features = ["adapter"]
 out_dir = "tests/adapters/py"
 pub_only = true
-file_suffix = "_harness_canon.py"
-int = "number"
-[codegen.py_adapter.areas]
+adapter_file_suffix = "_harness_canon.py"
+[codegen.python.areas]
 billing = "tests/adapters/py_billing"
 `);
-    expect(cfg.codegen.ts_adapter?.out_dir).toBe('tests/adapters/ts');
-    expect(cfg.codegen.ts_adapter?.pub_only).toBe(true);
-    expect(cfg.codegen.ts_adapter?.file_suffix).toBe('.harness.canon.ts');
-    expect(cfg.codegen.ts_adapter?.int).toBe('bigint');
-    expect(cfg.codegen.py_adapter?.out_dir).toBe('tests/adapters/py');
-    expect(cfg.codegen.py_adapter?.file_suffix).toBe('_harness_canon.py');
-    expect(cfg.codegen.py_adapter?.int).toBe('number');
+    expect(cfg.codegen.ts?.out_dir).toBe('tests/adapters/ts');
+    expect(cfg.codegen.ts?.pub_only).toBe(true);
+    expect(cfg.codegen.ts?.adapter_file_suffix).toBe('.harness.canon.ts');
+    expect(cfg.codegen.ts?.int).toBe('bigint');
+    expect(cfg.codegen.python?.out_dir).toBe('tests/adapters/py');
+    expect(cfg.codegen.python?.adapter_file_suffix).toBe('_harness_canon.py');
 
     expect(collectCodegenOutputDirs(cfg)).toEqual([
       'generated',
@@ -130,59 +119,55 @@ billing = "tests/adapters/py_billing"
     ]);
 
     const opts = buildCodegenTargetOptions(cfg, false);
-    expect(isRoutedCodegenTarget('ts-adapter', opts, false)).toBe(true);
-    expect(isRoutedCodegenTarget('py-adapter', opts, false)).toBe(true);
-    expect(isRoutedCodegenTarget('ts-adapter', buildCodegenTargetOptions(cfg, true), true)).toBe(false);
+    expect(isRoutedCodegenTarget('ts', opts, false)).toBe(true);
+    expect(isRoutedCodegenTarget('python', opts, false)).toBe(true);
+    expect(isRoutedCodegenTarget('ts', buildCodegenTargetOptions(cfg, true), true)).toBe(false);
   });
 
-  test('rejects unknown keys and invalid file_suffix values', () => {
+  test('rejects unknown keys and invalid adapter_file_suffix values', () => {
     expect(() =>
       parseCanonConfig(`
-[codegen.ts_adapter]
+[codegen.ts]
 bogus = true
 `),
     ).toThrow(/unknown canon\.toml key/i);
     expect(() =>
       parseCanonConfig(`
-[codegen.ts_adapter]
-file_suffix = "bad.js"
+[codegen.ts]
+adapter_file_suffix = "bad.js"
 `),
     ).toThrow(/file_suffix/i);
     expect(() =>
       parseCanonConfig(`
-[codegen.py_adapter]
-file_suffix = ".adapter.py"
+[codegen.python]
+adapter_file_suffix = ".adapter.py"
 `),
     ).toThrow(/file_suffix/i);
   });
 
-  test('maps ts-adapter and py-adapter aliases and updates usage docs', () => {
-    expect(mapCodegenTargetAlias('ts-adapter')).toBe('ts-adapter');
-    expect(mapCodegenTargetAlias('adapter')).toBe('ts-adapter');
-    expect(mapCodegenTargetAlias('ts-adapter-factory')).toBe('ts-adapter');
-    expect(mapCodegenTargetAlias('py-adapter')).toBe('py-adapter');
-    expect(mapCodegenTargetAlias('python-adapter')).toBe('py-adapter');
-    expect(mapCodegenTargetAlias('py-adapter-factory')).toBe('py-adapter');
+  test('rejects legacy ts-adapter/py-adapter aliases and documents Option A flags', () => {
+    for (const legacy of ['ts-adapter', 'adapter', 'ts-adapter-factory', 'py-adapter', 'python-adapter', 'py-adapter-factory']) {
+      const res = resolveCliCodegenTarget(legacy);
+      expect(res.ok).toBe(false);
+      expect(res.resolution).toBe('res_rejected_legacy');
+    }
 
-    const split = splitCheckAndCodegenTargets(['ts-adapter', 'py-adapter'], true);
+    const split = splitCheckAndCodegenTargets(['ts', 'python'], true);
     expect(split.ok).toBe(true);
     if (split.ok) {
-      expect(split.skipTargetAnalysis).toBe(true);
-      expect(split.analyzerTargets).toEqual([]);
+      expect(split.skipTargetAnalysis).toBe(false);
+      expect(split.analyzerTargets).toEqual(['ts', 'python']);
     }
     expect(splitCheckAndCodegenTargets(['ts-adapter'], false).ok).toBe(false);
 
-    expect(subcommandUsage('check')).toContain('ts-adapter');
-    expect(subcommandUsage('check')).toContain('py-adapter');
-    expect(subcommandUsage('codegen')).toContain('ts-adapter');
-    expect(subcommandUsage('codegen')).toContain('py-adapter');
+    expect(subcommandUsage('codegen')).toContain('--features');
     expect(subcommandUsage('test')).toContain('--coverage-report');
     expect(subcommandUsage('test')).toContain('--witness-cache');
     expect(subcommandUsage('test')).toContain('--no-witness-cache');
   });
 });
 
-describe('Canon 0.9 Track 4 — E2E codegen for ts-adapter & py-adapter', () => {
+describe('Canon 0.9 Track 4 — E2E codegen for ts/python adapter feature', () => {
   test('generates .adapter.canon.ts and _adapter_canon.py, updates lockfile, and validates freshness', () => {
     const ws = makeTempWorkspace({
       'canon.toml': `[project]
@@ -191,10 +176,12 @@ specs_dir = "specs"
 gen_dir = "generated"
 target = "typescript"
 
-[codegen.ts_adapter]
+[codegen.ts]
+features = ["adapter"]
 out_dir = "adapters/ts"
 
-[codegen.py_adapter]
+[codegen.python]
+features = ["adapter"]
 out_dir = "adapters/py"
 `,
       'specs/counter.canon': `canon 0.9
@@ -221,7 +208,7 @@ query current() -> Int
 `,
     });
 
-    const gen = runCli(['codegen', '--target', 'ts-adapter,py-adapter'], ws);
+    const gen = runCli(['codegen', '--target', 'ts,python', '--features', 'adapter'], ws);
     expect(gen.status, gen.stderr).toBe(0);
 
     const tsOut = join(ws, 'adapters/ts/counter.adapter.canon.ts');
@@ -231,10 +218,10 @@ query current() -> Int
 
     const lock = parseGeneratedLock(readFileSync(join(ws, GENERATED_LOCK_REL_PATH), 'utf8'));
     expect(lock).not.toBeNull();
-    expect(lock?.targets['ts-adapter']?.['adapters/ts/counter.adapter.canon.ts']).toBeDefined();
-    expect(lock?.targets['py-adapter']?.['adapters/py/counter_adapter_canon.py']).toBeDefined();
+    expect(lock?.targets['ts']?.['adapters/ts/counter.adapter.canon.ts']).toBeDefined();
+    expect(lock?.targets['python']?.['adapters/py/counter_adapter_canon.py']).toBeDefined();
 
-    const checkCodegenFlag = runCli(['codegen', '--target', 'ts-adapter,py-adapter', '--check'], ws);
+    const checkCodegenFlag = runCli(['codegen', '--target', 'ts,python', '--features', 'adapter', '--check'], ws);
     expect(checkCodegenFlag.status, checkCodegenFlag.stderr).toBe(0);
 
     const checkFresh = runCli(['check', '--codegen'], ws);

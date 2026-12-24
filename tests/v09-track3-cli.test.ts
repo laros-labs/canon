@@ -5,11 +5,7 @@ import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, test } from 'bun:test';
 import {
   collectCodegenOutputDirs,
-  DEFAULT_PY_STORE_FILE_SUFFIX,
-  DEFAULT_PY_STORE_PUB_ONLY,
   DEFAULT_TS_STORE_DECIMAL_RUNTIME,
-  DEFAULT_TS_STORE_FILE_SUFFIX,
-  DEFAULT_TS_STORE_PUB_ONLY,
   GENERATED_LOCK_REL_PATH,
   parseCanonConfig,
   parseGeneratedLock,
@@ -17,10 +13,10 @@ import {
 import {
   buildCodegenTargetOptions,
   isRoutedCodegenTarget,
-  mapCodegenTargetAlias,
   splitCheckAndCodegenTargets,
 } from '../src/cli/codegen-check.ts';
 import { verifyCodegenOutputs, writeCodegenOutputs } from '../src/cli/generated-lock.ts';
+import { resolveCliCodegenTarget } from '../src/cli/target-resolve.ts';
 import { subcommandUsage } from '../src/cli/usage.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
@@ -44,78 +40,55 @@ afterEach(() => {
   }
 });
 
-describe('Canon 0.9 Track 3 — [codegen.ts_store] and [codegen.py_store] manifest parsing', () => {
-  test('applies defaults for empty [codegen.ts_store] and [codegen.py_store] tables', () => {
-    const cfg = parseCanonConfig(`
-[project]
-spec_version = "0.9"
-[codegen.ts_store]
-[codegen.py_store]
-`);
-    expect(cfg.codegen.ts_store).toEqual({
-      pub_only: DEFAULT_TS_STORE_PUB_ONLY,
-      file_suffix: DEFAULT_TS_STORE_FILE_SUFFIX,
-      areas: {},
-      imports: {},
-      bigint_types: [],
-      bigint_areas: [],
-      decimal_runtime: DEFAULT_TS_STORE_DECIMAL_RUNTIME,
-    });
-    expect(cfg.codegen.py_store).toEqual({
-      pub_only: DEFAULT_PY_STORE_PUB_ONLY,
-      file_suffix: DEFAULT_PY_STORE_FILE_SUFFIX,
-      areas: {},
-    });
-  });
-
-  test('parses full [codegen.ts_store] (incl. decimal_runtime: metior) and [codegen.py_store] configs', () => {
+describe('Canon 0.9 Track 3 — Option A [codegen.ts] / [codegen.python] store manifest parsing', () => {
+  test('parses Option A ts/python store configs (incl. decimal_runtime: metior) and collects dirs', () => {
     const cfg = parseCanonConfig(`
 [project]
 spec_version = "0.9"
 gen_dir = "generated"
 
-[codegen.ts_store]
+[codegen.ts]
+features = ["store"]
 out_dir = "src/store"
 pub_only = false
-file_suffix = ".repo.canon.ts"
+store_file_suffix = ".repo.canon.ts"
 int = "bigint"
 bigint_types = ["SeqId", "SeqId", "RowVer"]
 bigint_areas = ["locks", "locks"]
 decimal_runtime = "metior"
 
-[codegen.ts_store.areas]
+[codegen.ts.areas]
 locks = "packages/locks/store"
 
-[codegen.ts_store.imports]
+[codegen.ts.imports]
 shared = "@acme/shared-store/"
 
-[codegen.py_store]
+[codegen.python]
+features = ["store"]
 out_dir = "py/store"
 pub_only = false
-file_suffix = "_repo_canon.py"
-int = "number"
+store_file_suffix = "_repo_canon.py"
 
-[codegen.py_store.areas]
+[codegen.python.areas]
 locks = "services/locks/store"
 `);
-    expect(cfg.codegen.ts_store).toEqual({
-      out_dir: 'src/store',
-      pub_only: false,
-      file_suffix: '.repo.canon.ts',
-      areas: { locks: 'packages/locks/store' },
-      imports: { shared: '@acme/shared-store' },
-      int: 'bigint',
-      bigint_types: ['SeqId', 'RowVer'],
-      bigint_areas: ['locks'],
-      decimal_runtime: 'metior',
-    });
-    expect(cfg.codegen.py_store).toEqual({
-      out_dir: 'py/store',
-      pub_only: false,
-      file_suffix: '_repo_canon.py',
-      areas: { locks: 'services/locks/store' },
-      int: 'number',
-    });
+    expect(cfg.codegen.ts?.features).toEqual(['store']);
+    expect(cfg.codegen.ts?.out_dir).toBe('src/store');
+    expect(cfg.codegen.ts?.pub_only).toBe(false);
+    expect(cfg.codegen.ts?.store_file_suffix).toBe('.repo.canon.ts');
+    expect(cfg.codegen.ts?.decimal_runtime).toBe('metior');
+    expect(cfg.codegen.ts?.bigint_types).toEqual(['SeqId', 'RowVer']);
+    expect(cfg.codegen.ts?.bigint_areas).toEqual(['locks']);
+    expect(cfg.codegen.ts?.areas).toEqual({ locks: 'packages/locks/store' });
+    expect(cfg.codegen.ts?.imports).toEqual({ shared: '@acme/shared-store' });
+
+    expect(cfg.codegen.python?.features).toEqual(['store']);
+    expect(cfg.codegen.python?.out_dir).toBe('py/store');
+    expect(cfg.codegen.python?.pub_only).toBe(false);
+    expect(cfg.codegen.python?.store_file_suffix).toBe('_repo_canon.py');
+    expect(cfg.codegen.python?.areas).toEqual({ locks: 'services/locks/store' });
+
+    expect(DEFAULT_TS_STORE_DECIMAL_RUNTIME).toBe('builtin');
     expect(collectCodegenOutputDirs(cfg)).toEqual([
       'generated',
       'packages/locks/store',
@@ -125,22 +98,20 @@ locks = "services/locks/store"
     ]);
   });
 
-  test('rejects invalid keys, suffixes, paths, int modes, and decimal_runtime', () => {
+  test('rejects legacy [codegen.ts_store] / [codegen.py_store] tables and invalid values', () => {
     const badConfigs = [
-      `[codegen.ts_store]\nunknown_key = true`,
-      `[codegen.ts_store]\nout_dir = "../escape"`,
-      `[codegen.ts_store]\nfile_suffix = "store.ts"`,
-      `[codegen.ts_store]\nfile_suffix = ".bad"`,
-      `[codegen.ts_store]\nfile_suffix = "..store.canon.ts"`,
-      `[codegen.ts_store]\ndecimal_runtime = "decimaljs"`,
-      `[codegen.ts_store]\nint = "float"`,
-      `[codegen.ts_store.areas]\nlocks = "../bad"`,
-      `[codegen.py_store]\nunknown_key = 1`,
-      `[codegen.py_store]\nout_dir = "../escape"`,
-      `[codegen.py_store]\nfile_suffix = ".store.py"`,
-      `[codegen.py_store]\nfile_suffix = "_bad.ts"`,
-      `[codegen.py_store]\nint = "decimal"`,
-      `[codegen.py_store.areas]\nlocks = "/abs"`,
+      `[codegen.ts_store]\nout_dir = "src/store"`,
+      `[codegen.py_store]\nout_dir = "py/store"`,
+      `[codegen.ts]\nunknown_key = true`,
+      `[codegen.ts]\nout_dir = "../escape"`,
+      `[codegen.ts]\nstore_file_suffix = "store.ts"`,
+      `[codegen.ts]\ndecimal_runtime = "decimaljs"`,
+      `[codegen.ts]\nint = "float"`,
+      `[codegen.ts.areas]\nlocks = "../bad"`,
+      `[codegen.python]\nunknown_key = 1`,
+      `[codegen.python]\nout_dir = "../escape"`,
+      `[codegen.python]\nstore_file_suffix = ".store.py"`,
+      `[codegen.python.areas]\nlocks = "/abs"`,
     ];
     for (const raw of badConfigs) {
       expect(() => parseCanonConfig(raw)).toThrow();
@@ -148,68 +119,64 @@ locks = "services/locks/store"
   });
 });
 
-describe('Canon 0.9 Track 3 — CLI usage, aliases, routing, and lockfile', () => {
-  test('usage documents ts-store and py-store with aliases', () => {
+describe('Canon 0.9 Track 3 — CLI usage, Option A rejection, routing, and lockfile', () => {
+  test('usage documents canonical ts and python targets with --features', () => {
     const codegenHelp = subcommandUsage('codegen');
-    expect(codegenHelp).toContain('ts-store');
-    expect(codegenHelp).toContain('store, ts-storeport');
-    expect(codegenHelp).toContain('py-store');
-    expect(codegenHelp).toContain('python-store, py-storeport');
+    expect(codegenHelp).toContain('--features');
+    expect(codegenHelp).toContain('ts');
+    expect(codegenHelp).toContain('python');
 
     const checkHelp = subcommandUsage('check');
-    expect(checkHelp).toContain('ts-store');
-    expect(checkHelp).toContain('py-store');
+    expect(checkHelp).toContain('ts');
+    expect(checkHelp).toContain('python');
   });
 
-  test('maps ts-store and py-store aliases and gates them behind --codegen in canon check', () => {
-    expect(mapCodegenTargetAlias('ts-store')).toBe('ts-store');
-    expect(mapCodegenTargetAlias('store')).toBe('ts-store');
-    expect(mapCodegenTargetAlias('ts-storeport')).toBe('ts-store');
-    expect(mapCodegenTargetAlias('py-store')).toBe('py-store');
-    expect(mapCodegenTargetAlias('python-store')).toBe('py-store');
-    expect(mapCodegenTargetAlias('py-storeport')).toBe('py-store');
+  test('rejects legacy ts-store/py-store names and gates ts/python behind --codegen', () => {
+    for (const legacy of ['ts-store', 'store', 'ts-storeport', 'py-store', 'python-store', 'py-storeport']) {
+      const res = resolveCliCodegenTarget(legacy);
+      expect(res.ok).toBe(false);
+      expect(res.resolution).toBe('res_rejected_legacy');
+    }
 
-    const withCodegen = splitCheckAndCodegenTargets(['store', 'ts-storeport', 'python-store', 'py-storeport'], true);
-    expect(withCodegen).toEqual({ ok: true, analyzerTargets: [], skipTargetAnalysis: true });
+    const withCodegen = splitCheckAndCodegenTargets(['ts', 'python'], true);
+    expect(withCodegen).toEqual({ ok: true, analyzerTargets: ['ts', 'python'], skipTargetAnalysis: false });
 
     for (const target of ['ts-store', 'py-store']) {
-      const withoutCodegen = splitCheckAndCodegenTargets([target], false);
-      expect(withoutCodegen.ok).toBe(false);
-      if (!withoutCodegen.ok) {
-        expect(withoutCodegen.error).toContain(`Unknown target plugin "${target}"`);
-      }
+      expect(splitCheckAndCodegenTargets([target], false).ok).toBe(false);
     }
   });
 
-  test('routes ts-store and py-store and forwards decimal_runtime', () => {
+  test('routes ts and python and forwards decimal_runtime', () => {
     const cfg = parseCanonConfig(`
 [project]
 gen_dir = "gen"
-[codegen.ts_store]
+[codegen.ts]
+features = ["store"]
 decimal_runtime = "metior"
 areas = { locks = "pkg/locks/store" }
-[codegen.py_store]
+[codegen.python]
+features = ["store"]
 out_dir = "py/store"
 `);
     const routed = buildCodegenTargetOptions(cfg, false);
-    expect(routed['ts-store']?.defaultOutDir).toBe('gen');
-    expect((routed['ts-store']?.codegen as { readonly decimal_runtime?: string }).decimal_runtime).toBe('metior');
-    expect(isRoutedCodegenTarget('ts-store', routed, false)).toBe(true);
-    expect(routed['py-store']?.defaultOutDir).toBeUndefined();
-    expect(isRoutedCodegenTarget('py-store', routed, false)).toBe(true);
+    expect(routed['ts']?.defaultOutDir).toBe('gen');
+    expect((routed['ts']?.codegen as { readonly decimal_runtime?: string }).decimal_runtime).toBe('metior');
+    expect(isRoutedCodegenTarget('ts', routed, false)).toBe(true);
+    expect(routed['python']?.defaultOutDir).toBeUndefined();
+    expect(isRoutedCodegenTarget('python', routed, false)).toBe(true);
 
     const explicitOut = buildCodegenTargetOptions(cfg, true);
-    expect(isRoutedCodegenTarget('ts-store', explicitOut, true)).toBe(false);
-    expect(isRoutedCodegenTarget('py-store', explicitOut, true)).toBe(false);
-    expect((explicitOut['ts-store']?.codegen as { readonly areas: Record<string, string> }).areas).toEqual({});
-    expect((explicitOut['py-store']?.codegen as { readonly out_dir?: string }).out_dir).toBeUndefined();
+    expect(isRoutedCodegenTarget('ts', explicitOut, true)).toBe(false);
+    expect(isRoutedCodegenTarget('python', explicitOut, true)).toBe(false);
+    expect((explicitOut['ts']?.codegen as { readonly areas: Record<string, string> }).areas).toEqual({});
+    expect((explicitOut['python']?.codegen as { readonly out_dir?: string }).out_dir).toBeUndefined();
   });
 
-  test('lockfile records and verifies all 8 StorePort artifact suffixes', () => {
+  test('lockfile records and verifies all 8 StorePort artifact suffixes under ts/python', () => {
     const ws = makeTempWorkspace({});
     const outputs = [
       {
-        targetId: 'ts-store',
+        targetId: 'ts',
         files: [
           { path: 'src/store/locks.store.canon.ts', content: 'export interface LocksStorePort {}\n' },
           { path: 'src/store/locks.commands.canon.ts', content: 'export const cmd = 1;\n' },
@@ -218,7 +185,7 @@ out_dir = "py/store"
         ],
       },
       {
-        targetId: 'py-store',
+        targetId: 'python',
         files: [
           { path: 'py/store/locks_store_canon.py', content: 'class LocksStorePort: ...\n' },
           { path: 'py/store/locks_commands_canon.py', content: 'async def cmd(): ...\n' },
@@ -232,13 +199,13 @@ out_dir = "py/store"
 
     const lock = parseGeneratedLock(readFileSync(join(ws, GENERATED_LOCK_REL_PATH), 'utf8'));
     expect(lock).not.toBeNull();
-    expect(Object.keys(lock!.targets['ts-store'] ?? {}).sort()).toEqual([
+    expect(Object.keys(lock!.targets['ts'] ?? {}).sort()).toEqual([
       'src/store/locks.adapter-hooks.canon.ts',
       'src/store/locks.commands.canon.ts',
       'src/store/locks.inmemory.canon.ts',
       'src/store/locks.store.canon.ts',
     ]);
-    expect(Object.keys(lock!.targets['py-store'] ?? {}).sort()).toEqual([
+    expect(Object.keys(lock!.targets['python'] ?? {}).sort()).toEqual([
       'py/store/locks_adapter_hooks_canon.py',
       'py/store/locks_commands_canon.py',
       'py/store/locks_inmemory_canon.py',
@@ -281,7 +248,7 @@ pub action bump(id: String) -> Unit because "Bump record version with next_seq."
 }
 `;
 
-  test('canon codegen --target store,python-store emits routed StorePort files, updates lockfile, and passes check --codegen', () => {
+  test('canon codegen --target ts,python --features store emits routed StorePort files, updates lockfile, and passes check --codegen', () => {
     const ws = makeTempWorkspace({
       'canon.toml': `[project]
 spec_version = "0.9"
@@ -289,37 +256,34 @@ specs_dir = "specs"
 gen_dir = "gen"
 target = "typescript"
 
-[codegen.ts_store]
+[codegen.ts]
+features = ["store"]
 out_dir = "src/store"
 
-[codegen.py_store]
+[codegen.python]
+features = ["store"]
 out_dir = "py/store"
 `,
       'specs/locks.canon': sampleSpec,
     });
 
-    const listRes = spawnSync('bun', [BIN, 'codegen', '--list-targets'], { cwd: ws, encoding: 'utf8' });
-    expect(listRes.status).toBe(0);
-    expect(listRes.stdout).toContain('ts-store');
-    expect(listRes.stdout).toContain('py-store');
-
-    const cgRes = spawnSync('bun', [BIN, 'codegen', '--target', 'store,python-store'], { cwd: ws, encoding: 'utf8' });
+    const cgRes = spawnSync('bun', [BIN, 'codegen', '--target', 'ts,python', '--features', 'store'], { cwd: ws, encoding: 'utf8' });
     expect({ status: cgRes.status, err: cgRes.stderr }).toEqual({ status: 0, err: '' });
 
     const lockPath = join(ws, GENERATED_LOCK_REL_PATH);
     expect(existsSync(lockPath)).toBe(true);
     const lock = parseGeneratedLock(readFileSync(lockPath, 'utf8'));
     expect(lock).not.toBeNull();
-    expect(Object.keys(lock!.targets['ts-store'] ?? {}).length).toBeGreaterThanOrEqual(4);
-    expect(Object.keys(lock!.targets['py-store'] ?? {}).length).toBeGreaterThanOrEqual(4);
+    expect(Object.keys(lock!.targets['ts'] ?? {}).length).toBeGreaterThanOrEqual(4);
+    expect(Object.keys(lock!.targets['python'] ?? {}).length).toBeGreaterThanOrEqual(4);
 
-    const checkFlag = spawnSync('bun', [BIN, 'codegen', '--target', 'ts-store,py-store', '--check'], { cwd: ws, encoding: 'utf8' });
+    const checkFlag = spawnSync('bun', [BIN, 'codegen', '--target', 'ts,python', '--features', 'store', '--check'], { cwd: ws, encoding: 'utf8' });
     expect({ status: checkFlag.status, err: checkFlag.stderr }).toEqual({ status: 0, err: '' });
 
     const canonCheckOk = spawnSync('bun', [BIN, 'check', '--codegen', '--json'], { cwd: ws, encoding: 'utf8' });
     expect({ status: canonCheckOk.status, err: canonCheckOk.stderr }).toEqual({ status: 0, err: '' });
 
-    const firstTsRel = Object.keys(lock!.targets['ts-store']!)[0]!;
+    const firstTsRel = Object.keys(lock!.targets['ts']!)[0]!;
     writeFileSync(join(ws, firstTsRel), '// drifted\n', 'utf8');
 
     const staleCheck = spawnSync('bun', [BIN, 'check', '--codegen', '--json'], { cwd: ws, encoding: 'utf8' });

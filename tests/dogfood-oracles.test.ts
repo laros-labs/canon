@@ -87,7 +87,7 @@ describe('Self-dogfooding Canon specs: strict oracle build and live canon test',
 
   test('co-located ts-app generated modules and canon.lock.json are fresh', () => {
     const chk = Bun.spawnSync({
-      cmd: [process.execPath, join(ROOT, 'src/cli/bin.ts'), 'codegen', '--target', 'ts-app', '--check'],
+      cmd: [process.execPath, join(ROOT, 'src/cli/bin.ts'), 'codegen', '--target', 'ts', '--check'],
       cwd: ROOT,
     });
     expect({ exitCode: chk.exitCode, err: chk.stderr.toString() }).toEqual({ exitCode: 0, err: '' });

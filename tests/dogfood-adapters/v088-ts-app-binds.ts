@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { checkProgram, createDefaultEmitterRegistry, parse, parseCanonConfig } from '../../src/core/index.ts';
 import { getOrLowerArea } from '../../src/core/ir/lower.ts';
 import { executeCodegen, parseCodegenArgs } from '../../src/cli/cmd-codegen.ts';
-import { tsAppEmitter, tsTargetPlugin } from '../../src/targets/ts/index.ts';
+import { tsFamilyEmitter, tsTargetPlugin } from '../../src/targets/ts/index.ts';
 import { analyzeRowLevelAction } from '../../src/targets/ts/codegen/app-row-analysis.ts';
 
 function memoProbe<T>(fn: (key: string) => T): (key: string) => T {
@@ -28,7 +28,7 @@ specs_dir = "specs"
 [hygiene]
 max_code_lines = 4
 min_clone_nodes = 5
-${inDir ? '[codegen.ts_app]\nout_dir = "src/gen"\n' : ''}
+${inDir ? '[codegen.ts]\nfeatures = ["app"]\nout_dir = "src/gen"\n' : ''}
 `);
   const parsed = parse('canon 0.8\narea sample\nrule id(x: Int) -> Int because "Id." = x\n', 'specs/sample.canon');
   const prog = checkProgram([{ file: 'specs/sample.canon', ast: parsed.ast! }]).program;
@@ -101,17 +101,17 @@ const checkExitProbe = memoProbe((key: string): bigint => {
   try {
     mkdirSync(join(ws, 'specs'), { recursive: true });
     writeFileSync(join(ws, 'specs/leaf.canon'), 'canon 0.8\narea leaf\nrule inc(x: Int) -> Int because "Inc." = x + 1\n', 'utf8');
-    const cfg = parseCanonConfig('[project]\nspec_version = "0.8"\nspecs_dir = "specs"\n[codegen.ts_app]\nout_dir = "src/gen"\n');
+    const cfg = parseCanonConfig('[project]\nspec_version = "0.8"\nspecs_dir = "specs"\n[codegen.ts]\nfeatures = ["app"]\nout_dir = "src/gen"\n');
     const reg = createDefaultEmitterRegistry();
-    reg.register(tsAppEmitter);
-    const baseArgs = parseCodegenArgs(['--target', 'ts-app'], 'src/gen', 'ts-app', ws, ws, () => ['specs/leaf.canon'], true)!;
-    executeCodegen({ ...baseArgs, specsDir: 'specs' }, reg, [], { 'ts-app': { codec: cfg.codec, codegen: cfg.codegen.ts_app } });
+    reg.register(tsFamilyEmitter);
+    const baseArgs = parseCodegenArgs(['--target', 'ts', '--features', 'app'], 'src/gen', 'ts', ws, ws, () => ['specs/leaf.canon'], true)!;
+    executeCodegen({ ...baseArgs, specsDir: 'specs' }, reg, [], { ts: { codec: cfg.codec, features: ['app'], codegen: cfg.codegen.ts } });
     const typesPath = join(ws, 'src/gen/leaf.types.gen.ts');
     if (missingStr === '1' && existsSync(typesPath)) unlinkSync(typesPath);
     else if (staleStr === '1' && existsSync(typesPath)) writeFileSync(typesPath, `${readFileSync(typesPath, 'utf8')}\n// stale\n`, 'utf8');
-    const chkArgs = parseCodegenArgs(['--target', 'ts-app', '--check'], 'src/gen', 'ts-app', ws, ws, () => ['specs/leaf.canon'], true)!;
+    const chkArgs = parseCodegenArgs(['--target', 'ts', '--features', 'app', '--check'], 'src/gen', 'ts', ws, ws, () => ['specs/leaf.canon'], true)!;
     return BigInt(
-      executeCodegen({ ...chkArgs, specsDir: 'specs' }, reg, [], { 'ts-app': { codec: cfg.codec, codegen: cfg.codegen.ts_app } }),
+      executeCodegen({ ...chkArgs, specsDir: 'specs' }, reg, [], { ts: { codec: cfg.codec, features: ['app'], codegen: cfg.codegen.ts } }),
     );
   } finally {
     rmSync(ws, { recursive: true, force: true });

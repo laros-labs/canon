@@ -317,9 +317,9 @@ pub rule echo(p: Payload) -> Payload because "Echoes payload." = p
 `,
     });
 
-    const cgTs = runCli(ws, ['codegen', '--target', 'ts-app', '--out-dir', 'out/ts']);
+    const cgTs = runCli(ws, ['codegen', '--target', 'ts', '--features', 'app', '--out-dir', 'out/ts']);
     expect(cgTs.status).toBe(0);
-    const cgPy = runCli(ws, ['codegen', '--target', 'python-app', '--out-dir', 'out/py']);
+    const cgPy = runCli(ws, ['codegen', '--target', 'python', '--features', 'app', '--out-dir', 'out/py']);
     expect(cgPy.status).toBe(0);
 
     const tsContract = join(ws, 'out/ts/fmts.contract.gen.ts');

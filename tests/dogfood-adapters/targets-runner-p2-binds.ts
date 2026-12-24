@@ -140,7 +140,7 @@ law budget_refusal_writes_no_log_rows [reachable] because "Budget." {
       case 'noop_ping': case 'tag_tenant': case 'touch_vault': case 'bump_batch': return { action: call.action, result: undefined };
       case 'record_log': d.vaults.get(d.batches.get(a.b).v).spent += a.cost; return { action: 'record_log', result: h.created('LogRow', 'l-' + (++d.seq)) };
       case 'open_tenant': return { action: 'open_tenant', result: h.created('Tenant', 't-' + (++d.seq)) };
-      case 'add_vault': { const kh = h.created('Vault', 'v-' + (++d.seq)); d.vaults.set(kh, { budget: 10n, spent: 0n, killed: false }); return { action: 'add_vault', result: kh }; }
+      case 'add_vault': { const kh = h.created('Vault', 'v-' + (++d.seq)); d.vaults.set(kh, { budget: 10, spent: 0, killed: false }); return { action: 'add_vault', result: kh }; }
       case 'set_budget': d.vaults.get(a.v).budget = a.cap; return { action: 'set_budget', result: undefined };
       case 'activate_kill': d.vaults.get(a.v).killed = true; return { action: 'activate_kill', result: undefined };
       case 'clear_kill': d.vaults.get(a.v).killed = false; return { action: 'clear_kill', result: undefined };

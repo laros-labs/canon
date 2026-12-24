@@ -1,0 +1,255 @@
+/**
+ * Unified Option A `[codegen.ts]` and `[codegen.python]` manifest family schemas.
+ *
+ * Validates feature selections directly against `isTargetFeatureAllowed` from
+ * the generated `canon_core` spec contract. Pure module (zero `node:` / `bun:` imports).
+ */
+
+import {
+  DEFAULT_TS_APP_SPLITS,
+  dedupeTrimmedStrings,
+  parseAreasTable,
+  parseEnumOption,
+  parseEnumPrefixesTable,
+  parseImportsTable,
+  parsePySuffix,
+  parseRelDirList,
+  parseTsSuffix,
+  validateSafeRelDir,
+  type TsAppSplitKind,
+} from './config-codegen-schemas.ts';
+import { asStringArray, asTable, assertKnownKeys, readTomlScalar } from './config-sections.ts';
+import { isTargetFeatureAllowed } from './ir/operation-inventory.ts';
+import type { TargetFamily, TargetFeature } from './ir/plan-types.ts';
+import { CanonConfigError, type TomlValue } from './toml.ts';
+
+export type { TsAppSplitKind };
+export type TsAppRuntimeMode = 'shared' | 'inline';
+export type TsAppFunctionCase = 'snake' | 'camel';
+export type TsAppExportMode = 'auto' | 'pub_only';
+export type TsAppUnusedPubMode = 'off' | 'warn' | 'error';
+export type TsDecimalRuntime = 'builtin' | 'metior';
+
+export type TsFeatureName = 'app' | 'zod' | 'store' | 'oracle' | 'adapter';
+export type PyFeatureName = 'app' | 'pydantic' | 'store' | 'oracle' | 'adapter';
+
+export const TS_FEATURE_NAMES: readonly TsFeatureName[] = Object.freeze(['app', 'zod', 'store', 'oracle', 'adapter']);
+export const PY_FEATURE_NAMES: readonly PyFeatureName[] = Object.freeze(['app', 'pydantic', 'store', 'oracle', 'adapter']);
+
+const FEATURE_TO_TARGET_FEATURE: Readonly<Record<string, TargetFeature>> = Object.freeze({
+  app: 'feat_app',
+  zod: 'feat_zod',
+  pydantic: 'feat_pydantic',
+  store: 'feat_store',
+  oracle: 'feat_oracle',
+  adapter: 'feat_adapter',
+});
+
+export interface TsFamilyCodegenConfig {
+  readonly features?: readonly TsFeatureName[];
+  readonly out_dir?: string;
+  readonly runtime?: TsAppRuntimeMode;
+  readonly split?: readonly TsAppSplitKind[];
+  readonly function_case?: TsAppFunctionCase;
+  readonly file_suffix?: string;
+  readonly exports?: TsAppExportMode;
+  readonly caller_roots?: readonly string[];
+  readonly unused_pub?: TsAppUnusedPubMode;
+  readonly unused_pub_ignore_areas?: readonly string[];
+  readonly runtime_roots: readonly string[];
+  readonly areas: Readonly<Record<string, string>>;
+  readonly imports: Readonly<Record<string, string>>;
+  readonly int?: 'bigint' | 'number';
+  readonly bigint_types?: readonly string[];
+  readonly bigint_areas?: readonly string[];
+  readonly enum_strip_prefix?: boolean;
+  readonly enum_prefixes?: Readonly<Record<string, string>>;
+  readonly decimal_runtime?: TsDecimalRuntime;
+  readonly zod_file_suffix?: string;
+  readonly store_file_suffix?: string;
+  readonly adapter_file_suffix?: string;
+  readonly pub_only?: boolean;
+}
+
+export interface PythonFamilyCodegenConfig {
+  readonly features?: readonly PyFeatureName[];
+  readonly out_dir?: string;
+  readonly areas: Readonly<Record<string, string>>;
+  readonly pydantic_file_suffix?: string;
+  readonly store_file_suffix?: string;
+  readonly adapter_file_suffix?: string;
+  readonly pub_only?: boolean;
+}
+
+const VALID_SPLIT_KINDS = new Set<TsAppSplitKind>(DEFAULT_TS_APP_SPLITS);
+
+const ALLOWED_TS_FAMILY_KEYS = new Set([
+  'features',
+  'out_dir',
+  'runtime',
+  'split',
+  'function_case',
+  'file_suffix',
+  'exports',
+  'caller_roots',
+  'unused_pub',
+  'unused_pub_ignore_areas',
+  'runtime_roots',
+  'areas',
+  'imports',
+  'int',
+  'bigint_types',
+  'bigint_areas',
+  'enum_strip_prefix',
+  'enum_prefixes',
+  'decimal_runtime',
+  'zod_file_suffix',
+  'store_file_suffix',
+  'adapter_file_suffix',
+  'pub_only',
+]);
+
+const ALLOWED_PYTHON_FAMILY_KEYS = new Set([
+  'features',
+  'out_dir',
+  'areas',
+  'pydantic_file_suffix',
+  'store_file_suffix',
+  'adapter_file_suffix',
+  'pub_only',
+]);
+
+function parseFeatureList<F extends string>(
+  raw: TomlValue | undefined,
+  section: string,
+  family: TargetFamily,
+  allowedNames: readonly F[],
+): readonly F[] | undefined {
+  if (raw === undefined) return undefined;
+  const items = asStringArray(raw, `${section}.features`, []);
+  if (items.length === 0) {
+    throw new CanonConfigError(`Expected "${section}.features" to contain at least one feature.`);
+  }
+  const deduped: F[] = [];
+  for (const item of items) {
+    const trimmed = item.trim();
+    const mapped = Object.hasOwn(FEATURE_TO_TARGET_FEATURE, trimmed) ? FEATURE_TO_TARGET_FEATURE[trimmed] : undefined;
+    if (mapped === undefined || !isTargetFeatureAllowed(family, mapped)) {
+      throw new CanonConfigError(
+        `Invalid "${section}.features" entry ${JSON.stringify(item)}: expected one of ${allowedNames.map(n => `"${n}"`).join(', ')}.`,
+      );
+    }
+    if (!deduped.includes(trimmed as F)) deduped.push(trimmed as F);
+  }
+  return deduped;
+}
+
+/** Parses and validates `[codegen.ts]` in `canon.toml`. */
+export function parseTsFamilyCodegenConfig(raw: TomlValue): TsFamilyCodegenConfig {
+  const section = 'codegen.ts';
+  const t = asTable(raw, section);
+  assertKnownKeys(t, ALLOWED_TS_FAMILY_KEYS, section);
+
+  const features = parseFeatureList(t.features, section, 'fam_ts', TS_FEATURE_NAMES);
+  const rawOutDir = readTomlScalar(t.out_dir, `${section}.out_dir`, 'opt_string');
+  const outDir = rawOutDir !== undefined ? validateSafeRelDir(rawOutDir, `${section}.out_dir`) : undefined;
+  const runtime = parseEnumOption(t, section, 'runtime', ['shared', 'inline'] as const);
+  const functionCase = parseEnumOption(t, section, 'function_case', ['snake', 'camel'] as const);
+  const fileSuffix = parseTsSuffix(t.file_suffix, `${section}.file_suffix`, '".gen.ts" or ".canon.ts"');
+  const exportsMode = parseEnumOption(t, section, 'exports', ['auto', 'pub_only'] as const);
+  const unusedPub = parseEnumOption(t, section, 'unused_pub', ['off', 'warn', 'error'] as const);
+  const intMode = parseEnumOption(t, section, 'int', ['bigint', 'number'] as const);
+  const decimalRuntime = parseEnumOption(t, section, 'decimal_runtime', ['builtin', 'metior'] as const);
+  const zodFileSuffix = parseTsSuffix(t.zod_file_suffix, `${section}.zod_file_suffix`, '".zod.canon.ts"');
+  const storeFileSuffix = parseTsSuffix(t.store_file_suffix, `${section}.store_file_suffix`, '".store.canon.ts"');
+  const adapterFileSuffix = parseTsSuffix(t.adapter_file_suffix, `${section}.adapter_file_suffix`, '".adapter.canon.ts"');
+
+  let split: readonly TsAppSplitKind[] | undefined;
+  if (t.split !== undefined) {
+    const rawSplit = asStringArray(t.split, `${section}.split`, []);
+    if (rawSplit.length === 0) {
+      throw new CanonConfigError(`Expected "${section}.split" to contain at least one split kind.`);
+    }
+    const deduped: TsAppSplitKind[] = [];
+    for (const s of rawSplit) {
+      if (!VALID_SPLIT_KINDS.has(s as TsAppSplitKind)) {
+        throw new CanonConfigError(`Invalid "${section}.split" entry "${s}": expected types, rules, transitions, or machine.`);
+      }
+      if (!deduped.includes(s as TsAppSplitKind)) deduped.push(s as TsAppSplitKind);
+    }
+    split = deduped;
+  }
+
+  const runtimeRoots = parseRelDirList(t.runtime_roots, `${section}.runtime_roots`);
+  const callerRoots = t.caller_roots !== undefined ? parseRelDirList(t.caller_roots, `${section}.caller_roots`) : undefined;
+  const unusedPubIgnoreAreas =
+    t.unused_pub_ignore_areas !== undefined
+      ? dedupeTrimmedStrings(asStringArray(t.unused_pub_ignore_areas, `${section}.unused_pub_ignore_areas`, []), `${section}.unused_pub_ignore_areas`)
+      : undefined;
+  const bigintTypes =
+    t.bigint_types !== undefined
+      ? dedupeTrimmedStrings(asStringArray(t.bigint_types, `${section}.bigint_types`, []), `${section}.bigint_types`)
+      : [];
+  const bigintAreas =
+    t.bigint_areas !== undefined
+      ? dedupeTrimmedStrings(asStringArray(t.bigint_areas, `${section}.bigint_areas`, []), `${section}.bigint_areas`)
+      : [];
+  const enumStripPrefix =
+    t.enum_strip_prefix !== undefined ? readTomlScalar(t.enum_strip_prefix, `${section}.enum_strip_prefix`, 'boolean', false) : undefined;
+  const pubOnly = t.pub_only !== undefined ? readTomlScalar(t.pub_only, `${section}.pub_only`, 'boolean', false) : undefined;
+  const areas = parseAreasTable(t.areas, `${section}.areas`);
+  const imports = parseImportsTable(t.imports, `${section}.imports`);
+  const enumPrefixes = parseEnumPrefixesTable(t.enum_prefixes, `${section}.enum_prefixes`);
+
+  return {
+    ...(features !== undefined ? { features } : {}),
+    ...(outDir !== undefined ? { out_dir: outDir } : {}),
+    ...(runtime !== undefined ? { runtime } : {}),
+    ...(split !== undefined ? { split } : {}),
+    ...(functionCase !== undefined ? { function_case: functionCase } : {}),
+    ...(fileSuffix !== undefined ? { file_suffix: fileSuffix } : {}),
+    ...(exportsMode !== undefined ? { exports: exportsMode } : {}),
+    ...(callerRoots !== undefined ? { caller_roots: callerRoots } : {}),
+    ...(unusedPub !== undefined ? { unused_pub: unusedPub } : {}),
+    ...(unusedPubIgnoreAreas !== undefined ? { unused_pub_ignore_areas: unusedPubIgnoreAreas } : {}),
+    runtime_roots: runtimeRoots,
+    areas,
+    imports,
+    ...(intMode !== undefined ? { int: intMode } : {}),
+    bigint_types: bigintTypes,
+    bigint_areas: bigintAreas,
+    ...(enumStripPrefix !== undefined ? { enum_strip_prefix: enumStripPrefix } : {}),
+    enum_prefixes: enumPrefixes,
+    ...(decimalRuntime !== undefined ? { decimal_runtime: decimalRuntime } : {}),
+    ...(zodFileSuffix !== undefined ? { zod_file_suffix: zodFileSuffix } : {}),
+    ...(storeFileSuffix !== undefined ? { store_file_suffix: storeFileSuffix } : {}),
+    ...(adapterFileSuffix !== undefined ? { adapter_file_suffix: adapterFileSuffix } : {}),
+    ...(pubOnly !== undefined ? { pub_only: pubOnly } : {}),
+  };
+}
+
+/** Parses and validates `[codegen.python]` in `canon.toml`. */
+export function parsePythonFamilyCodegenConfig(raw: TomlValue): PythonFamilyCodegenConfig {
+  const section = 'codegen.python';
+  const t = asTable(raw, section);
+  assertKnownKeys(t, ALLOWED_PYTHON_FAMILY_KEYS, section);
+
+  const features = parseFeatureList(t.features, section, 'fam_python', PY_FEATURE_NAMES);
+  const rawOutDir = readTomlScalar(t.out_dir, `${section}.out_dir`, 'opt_string');
+  const outDir = rawOutDir !== undefined ? validateSafeRelDir(rawOutDir, `${section}.out_dir`) : undefined;
+  const areas = parseAreasTable(t.areas, `${section}.areas`);
+  const pydanticFileSuffix = parsePySuffix(t.pydantic_file_suffix, `${section}.pydantic_file_suffix`, '"_pydantic_canon.py"');
+  const storeFileSuffix = parsePySuffix(t.store_file_suffix, `${section}.store_file_suffix`, '"_store_canon.py"');
+  const adapterFileSuffix = parsePySuffix(t.adapter_file_suffix, `${section}.adapter_file_suffix`, '"_adapter_canon.py"');
+  const pubOnly = t.pub_only !== undefined ? readTomlScalar(t.pub_only, `${section}.pub_only`, 'boolean', false) : undefined;
+
+  return {
+    ...(features !== undefined ? { features } : {}),
+    ...(outDir !== undefined ? { out_dir: outDir } : {}),
+    areas,
+    ...(pydanticFileSuffix !== undefined ? { pydantic_file_suffix: pydanticFileSuffix } : {}),
+    ...(storeFileSuffix !== undefined ? { store_file_suffix: storeFileSuffix } : {}),
+    ...(adapterFileSuffix !== undefined ? { adapter_file_suffix: adapterFileSuffix } : {}),
+    ...(pubOnly !== undefined ? { pub_only: pubOnly } : {}),
+  };
+}

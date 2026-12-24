@@ -10,6 +10,16 @@ export const CLI_EXIT_CODE_MEMBERS: readonly ["exit_ok", "exit_spec_failure", "e
 export function decodeCliExitCode(raw: unknown): DecodeResult<CliExitCode> { return _runDecoder(_dec_CliExitCode, raw); }
 export function assertCliExitCode(raw: unknown): CliExitCode { return _runAsserter("CliExitCode", decodeCliExitCode, raw); }
 
+export type TargetNameResolution = "res_ts" | "res_python" | "res_rejected_legacy" | "res_unknown";
+export const TARGET_NAME_RESOLUTION_MEMBERS: readonly ["res_ts", "res_python", "res_rejected_legacy", "res_unknown"] = /* @__PURE__ */ Object.freeze(["res_ts", "res_python", "res_rejected_legacy", "res_unknown"] as const);
+export function decodeTargetNameResolution(raw: unknown): DecodeResult<TargetNameResolution> { return _runDecoder(_dec_TargetNameResolution, raw); }
+export function assertTargetNameResolution(raw: unknown): TargetNameResolution { return _runAsserter("TargetNameResolution", decodeTargetNameResolution, raw); }
+
+export type LegacyTargetName = "leg_ts_app" | "leg_ts_zod" | "leg_ts_store" | "leg_python_app" | "leg_py_app" | "leg_py_pydantic" | "leg_py_store";
+export const LEGACY_TARGET_NAME_MEMBERS: readonly ["leg_ts_app", "leg_ts_zod", "leg_ts_store", "leg_python_app", "leg_py_app", "leg_py_pydantic", "leg_py_store"] = /* @__PURE__ */ Object.freeze(["leg_ts_app", "leg_ts_zod", "leg_ts_store", "leg_python_app", "leg_py_app", "leg_py_pydantic", "leg_py_store"] as const);
+export function decodeLegacyTargetName(raw: unknown): DecodeResult<LegacyTargetName> { return _runDecoder(_dec_LegacyTargetName, raw); }
+export function assertLegacyTargetName(raw: unknown): LegacyTargetName { return _runAsserter("LegacyTargetName", decodeLegacyTargetName, raw); }
+
 export type WitnessCacheCliMode = "cache_default" | "cache_custom" | "cache_disabled";
 export const WITNESS_CACHE_CLI_MODE_MEMBERS: readonly ["cache_default", "cache_custom", "cache_disabled"] = /* @__PURE__ */ Object.freeze(["cache_default", "cache_custom", "cache_disabled"] as const);
 export function decodeWitnessCacheCliMode(raw: unknown): DecodeResult<WitnessCacheCliMode> { return _runDecoder(_dec_WitnessCacheCliMode, raw); }
@@ -33,12 +43,18 @@ export function assertCodegenCustomEmitterVerdict(raw: unknown): CodegenCustomEm
 
 
 type _O_CliExitCode = "exit_ok" | "exit_spec_failure" | "exit_usage_or_block";
+type _O_TargetNameResolution = "res_ts" | "res_python" | "res_rejected_legacy" | "res_unknown";
+type _O_LegacyTargetName = "leg_ts_app" | "leg_ts_zod" | "leg_ts_store" | "leg_python_app" | "leg_py_app" | "leg_py_pydantic" | "leg_py_store";
 type _O_WitnessCacheCliMode = "cache_default" | "cache_custom" | "cache_disabled";
 type _O_CoverageFlagOutcome = "emit_human_report" | "emit_json_report" | "skip_report";
 type _O_CheckCodegenVerdict = "codegen_skip" | "codegen_fresh" | "codegen_stale_e523";
 type _O_CodegenCustomEmitterVerdict = "custom_emitter_skip" | "custom_emitter_warn_w524";
 const _mapTo_CliExitCode: Readonly<Record<string, _O_CliExitCode>> = { exit_ok: "exit_ok", exit_spec_failure: "exit_spec_failure", exit_usage_or_block: "exit_usage_or_block" };
 function _dec_CliExitCode(raw: unknown, path: string, errs: DecodeError[]): CliExitCode { return _dEnum(raw, path, errs, _mapTo_CliExitCode, CLI_EXIT_CODE_MEMBERS, "CliExitCode") as CliExitCode; }
+const _mapTo_TargetNameResolution: Readonly<Record<string, _O_TargetNameResolution>> = { res_ts: "res_ts", res_python: "res_python", res_rejected_legacy: "res_rejected_legacy", res_unknown: "res_unknown" };
+function _dec_TargetNameResolution(raw: unknown, path: string, errs: DecodeError[]): TargetNameResolution { return _dEnum(raw, path, errs, _mapTo_TargetNameResolution, TARGET_NAME_RESOLUTION_MEMBERS, "TargetNameResolution") as TargetNameResolution; }
+const _mapTo_LegacyTargetName: Readonly<Record<string, _O_LegacyTargetName>> = { leg_ts_app: "leg_ts_app", leg_ts_zod: "leg_ts_zod", leg_ts_store: "leg_ts_store", leg_python_app: "leg_python_app", leg_py_app: "leg_py_app", leg_py_pydantic: "leg_py_pydantic", leg_py_store: "leg_py_store" };
+function _dec_LegacyTargetName(raw: unknown, path: string, errs: DecodeError[]): LegacyTargetName { return _dEnum(raw, path, errs, _mapTo_LegacyTargetName, LEGACY_TARGET_NAME_MEMBERS, "LegacyTargetName") as LegacyTargetName; }
 const _mapTo_WitnessCacheCliMode: Readonly<Record<string, _O_WitnessCacheCliMode>> = { cache_default: "cache_default", cache_custom: "cache_custom", cache_disabled: "cache_disabled" };
 function _dec_WitnessCacheCliMode(raw: unknown, path: string, errs: DecodeError[]): WitnessCacheCliMode { return _dEnum(raw, path, errs, _mapTo_WitnessCacheCliMode, WITNESS_CACHE_CLI_MODE_MEMBERS, "WitnessCacheCliMode") as WitnessCacheCliMode; }
 const _mapTo_CoverageFlagOutcome: Readonly<Record<string, _O_CoverageFlagOutcome>> = { emit_human_report: "emit_human_report", emit_json_report: "emit_json_report", skip_report: "skip_report" };

@@ -143,7 +143,7 @@ const PYTHON_SKIP_DIRS = new Set(['.venv', 'venv', '__pycache__', '.pytest_cache
 /** Returns `true` when `targetId` selects the built-in Python target plugin. */
 export function isPythonTargetId(targetId: string): boolean {
   const clean = targetId.trim().toLowerCase();
-  return clean === 'python' || clean === 'py' || clean === 'py-oracle';
+  return clean === 'python' || clean === 'py';
 }
 
 function isTargetSourcePath(filePath: string, isPython: boolean): boolean {

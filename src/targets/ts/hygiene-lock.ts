@@ -42,7 +42,7 @@ export function isGeneratedHygieneExempt(
     return tsAppLockHygieneExempt(inGenDir, hashMatches);
   }
   if (inGenDir) return true;
-  const tsApp = config.codegen.ts_app;
+  const tsApp = config.codegen.ts?.features?.includes('app') ? config.codegen.ts : undefined;
   const hasCustomLayout = tsApp?.file_suffix !== undefined || (tsApp?.runtime_roots.length ?? 0) > 0;
   if (hasCustomLayout) return false;
   return tsAppHygieneExempt(

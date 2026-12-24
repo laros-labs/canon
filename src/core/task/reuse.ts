@@ -103,6 +103,20 @@ export function collectTaskDomainTypes(
   return { keys, names, targetAreas };
 }
 
+function collectRuleCalls(areaName: string, rule: ReturnType<typeof getOrLowerArea>['rules'][number], out: Set<string>): void {
+  if (rule.body.kind === 'expr') {
+    collectCalledTargetsFromIr(areaName, out, { exprs: [rule.body.expr] });
+    return;
+  }
+  collectCalledTargetsFromIr(areaName, out, {
+    exprs: [
+      ...rule.body.skips.map(s => s.condition),
+      ...rule.body.branches.flatMap(b => (b.condition !== undefined ? [b.condition] : [])),
+    ],
+    outcomes: [...rule.body.branches.map(b => b.outcome), ...(rule.body.otherwise !== undefined ? [rule.body.otherwise] : [])],
+  });
+}
+
 /** Collects all `area::symbol` targets genuinely called in modified/added Canon IR declarations. */
 export function collectProgramReuseCallsInChangedDecls(diff: CanonDiffReport, headProgram: ProgramEnv): ReadonlySet<string> {
   const called = new Set<string>();
@@ -120,14 +134,7 @@ export function collectProgramReuseCallsInChangedDecls(diff: CanonDiffReport, he
     if (area === undefined) continue;
     const ir = getOrLowerArea(area, headProgram);
     for (const r of ir.rules) {
-      if (!names.has(r.name)) continue;
-      if (r.body.kind === 'expr') collectCalledTargetsFromIr(areaName, called, { exprs: [r.body.expr] });
-      else {
-        collectCalledTargetsFromIr(areaName, called, {
-          exprs: [...r.body.skips.map(s => s.condition), ...r.body.branches.flatMap(b => (b.condition !== undefined ? [b.condition] : []))],
-          outcomes: [...r.body.branches.map(b => b.outcome), ...(r.body.otherwise !== undefined ? [r.body.otherwise] : [])],
-        });
-      }
+      if (names.has(r.name)) collectRuleCalls(areaName, r, called);
     }
     for (const q of ir.queries) {
       if (!names.has(q.name)) continue;
@@ -229,11 +236,14 @@ export function checkIrReimplementation(diff: CanonDiffReport, baseProgram: Prog
       if (newRule === undefined) continue;
       const newAlpha = alphaNormalizeIrRule(newRule);
       const newShingles = buildTokenShingles(newAlpha.tokens);
+      const newRuleCalls = new Set<string>();
+      collectRuleCalls(areaName, newRule, newRuleCalls);
 
       for (const ex of existingRules) {
         if (headArea.importsOnly !== null && !headArea.importsOnly.has(ex.area.areaName) && ex.area.areaName !== areaName) {
           continue;
         }
+        if (newRuleCalls.has(ex.key)) continue;
         if (newRule.params.length !== ex.rule.params.length) continue;
         if (!typeEquals(unwrapType(newRule.returnType), unwrapType(ex.rule.returnType))) continue;
         if (!newRule.params.every((p, i) => typeEquals(unwrapType(p.type), unwrapType(ex.rule.params[i]!.type)))) continue;

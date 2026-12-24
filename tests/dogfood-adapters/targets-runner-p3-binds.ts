@@ -224,14 +224,14 @@ example "ex" because "Seeded." {
 const TRACE_FILE = ${JSON.stringify(traceFile)};
 export const counterAdapter = {
   name: 'counter_live',
-  async init() { appendFileSync(TRACE_FILE, 'init\\n', 'utf8'); return { count: 0n }; },
-  async step(drv: { count: bigint }, call: { action: string; args: { delta: bigint } }) {
+  async init() { appendFileSync(TRACE_FILE, 'init\\n', 'utf8'); return { count: 0 }; },
+  async step(drv: { count: number }, call: { action: string; args: { delta: number } }) {
     appendFileSync(TRACE_FILE, call.action + ':' + String(call.args.delta) + '\\n', 'utf8');
     if (call.action === 'add') drv.count += call.args.delta;
     else if (call.action === 'sub' && drv.count >= call.args.delta) drv.count -= call.args.delta;
     return { action: call.action, result: drv.count };
   },
-  async project(drv: { count: bigint }) { return { entities: {}, state: { count: drv.count } }; },
+  async project(drv: { count: number }) { return { entities: {}, state: { count: drv.count } }; },
   async teardown() {},
 };
 `,

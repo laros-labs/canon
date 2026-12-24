@@ -3,8 +3,15 @@ import type { CodecOptions } from '../../core/config-codec.ts';
 import {
   computeStrippedEnumVariants,
   DEFAULT_PY_PYDANTIC_FILE_SUFFIX,
-  type PyPydanticCodegenConfig,
+  type PythonFamilyCodegenConfig,
 } from '../../core/config-codegen.ts';
+
+type PydanticEmitterConfig = PythonFamilyCodegenConfig & {
+  readonly file_suffix?: string;
+  readonly enum_strip_prefix?: boolean;
+  readonly enum_prefixes?: Readonly<Record<string, string>>;
+  readonly wire_uuid?: 'str' | 'native';
+};
 import type { CanonEmitter, EmitContext, EmittedFile } from '../../core/emitter.ts';
 import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
 import { lowerProgram } from '../../core/ir/lower.ts';
@@ -38,7 +45,7 @@ function collectMaxDepthByKey(area: AreaEnv, program: ProgramEnv): ReadonlyMap<s
   return out;
 }
 
-function applyPydanticEnumOverrides(baseMeta: AppCodecMeta, area: AreaEnv, program: ProgramEnv, cfg?: PyPydanticCodegenConfig): AppCodecMeta {
+function applyPydanticEnumOverrides(baseMeta: AppCodecMeta, area: AreaEnv, program: ProgramEnv, cfg?: PydanticEmitterConfig): AppCodecMeta {
   if (cfg === undefined || (cfg.enum_strip_prefix !== true && cfg.enum_prefixes === undefined)) return baseMeta;
   const byTypeName = new Map(baseMeta.byTypeName);
   const autoStrip = cfg.enum_strip_prefix === true;
@@ -77,7 +84,7 @@ function applyPydanticEnumOverrides(baseMeta: AppCodecMeta, area: AreaEnv, progr
 export function generatePythonPydanticCode(ctx: EmitContext): string {
   const { area, program } = ctx;
   const manifestCodec = ctx.options?.codec as CodecOptions | undefined;
-  const cfg = ctx.options?.codegen as PyPydanticCodegenConfig | undefined;
+  const cfg = ctx.options?.codegen as PydanticEmitterConfig | undefined;
   const baseMeta = resolveAreaAppCodec(area, manifestCodec, 'python', program);
   const meta = applyPydanticEnumOverrides(baseMeta, area, program, cfg);
 
@@ -234,8 +241,8 @@ export const pythonPydanticEmitter: CanonEmitter = {
   aliases: ['python-pydantic', 'pydantic'],
   description: 'Pydantic v2 models, validators, and wire schemas',
   emitProgram(program: ProgramEnv, options?: Readonly<Record<string, unknown>>): readonly EmittedFile[] {
-    const cfg = options?.codegen as PyPydanticCodegenConfig | undefined;
-    const suffix = cfg?.file_suffix ?? DEFAULT_PY_PYDANTIC_FILE_SUFFIX;
+    const cfg = options?.codegen as PydanticEmitterConfig | undefined;
+    const suffix = cfg?.pydantic_file_suffix ?? cfg?.file_suffix ?? DEFAULT_PY_PYDANTIC_FILE_SUFFIX;
     const fallbackOutDir = typeof options?.defaultOutDir === 'string' ? options.defaultOutDir : '';
     const defaultDir = cfg?.out_dir ?? fallbackOutDir;
     return program.areaOrder.map(area => {
