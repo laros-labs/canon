@@ -64,6 +64,12 @@ area canon_core
   binds fn live_f05_decimal_fold_closed(p_acc: Int, s_acc: Int, p_body: Int, s_body: Int) -> FoldClosureVerdict = "../../tests/dogfood-adapters/consolidation-t3-binds.ts"::liveF05DecimalFoldClosed
   binds fn live_f05_fold_body_shape(shape: FoldBodyShape) -> FoldClosureVerdict = "../../tests/dogfood-adapters/consolidation-t3-binds.ts"::liveF05FoldBodyShape
   binds fn live_f19_fold_recheck(helper_accepts_widened: Bool, body_closed: Bool) -> FoldAccRecheckVerdict = "../../tests/dogfood-adapters/consolidation-t3-binds.ts"::liveF19FoldRecheck
+  binds fn live_t4_f11_check_disjoint(a: WireScalarKind, b: WireScalarKind) -> WireShapeOverlap = "../../tests/dogfood-adapters/consolidation-t4-binds.ts"::liveT4F11CheckDisjoint
+  binds fn live_t4_f11_nested_override_e312(owner_is_str: Bool, has_override: Bool, var_is_str: Bool) -> Bool = "../../tests/dogfood-adapters/consolidation-t4-binds.ts"::liveT4F11NestedOverrideE312
+  binds fn live_t4_f12_check_positional(has_named: Bool, collides: Bool) -> PositionalVariantVerdict = "../../tests/dogfood-adapters/consolidation-t4-binds.ts"::liveT4F12CheckPositional
+  binds fn live_t4_f14_core_map_key_verdict(k: CoreMapKeyCase) -> MapKeyInsertVerdict = "../../tests/dogfood-adapters/consolidation-t4-binds.ts"::liveT4F14CoreMapKeyVerdict
+  binds fn live_t4_f15_core_default_ok(c: CoreDefaultCase) -> Bool = "../../tests/dogfood-adapters/consolidation-t4-binds.ts"::liveT4F15CoreDefaultOk
+  binds fn live_t4_f16_core_interval_strategy(kind: IntervalOrderKind) -> IntervalCompareStrategy = "../../tests/dogfood-adapters/consolidation-t4-binds.ts"::liveT4F16CoreIntervalStrategy
 
 lattice DiagnosticSeverity = warning < error
 
@@ -374,26 +380,4 @@ law live_join_over_builtin_parity [pure]
 {
   for any s: LatticeSetShape:
     live_join_over_builtin(s) == join_over_builtin_policy(s)
-}
-
-example "source and finite-decision contracts"
-  because "The front end enforces raw version tokens and identifier roles, and the decision checker classifies finite-domain failures."
-{
-  expect supported_header("canon", "0", "8")
-  expect not supported_header("canon", "0", "08")
-  expect not identifier_case_ok(type_name, false, true)
-  expect identifier_case_ok(host_export, false, false)
-  expect partition_errors({"on", "off"}, [{"on"}, {"on"}]) == {incomplete_e206, overlap_e207}
-  expect cross_area_use_ok(pure_rule)
-  expect not cross_area_use_ok(state_reader)
-  expect decision_slot_errors(false, 0, false) == {gap_e302}
-  expect decision_slot_errors(false, 2, false) == {overlap_e303}
-  expect decision_slot_errors(false, 2, true) == {}
-  expect decision_hole_errors(true, false) == {hole_e305}
-  expect decision_hole_errors(true, true) == {}
-  expect decision_clause_errors(0) == {dead_clause_e304}
-  expect grid_domain_ok(true, 16_384, 65_536)
-  expect not grid_domain_ok(true, 16_385, 16_385)
-  expect not grid_domain_ok(true, 512, 65_537)
-  expect not grid_domain_ok(false, 0, 0)
 }

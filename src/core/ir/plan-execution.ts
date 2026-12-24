@@ -168,13 +168,14 @@ function evalDefaultEntry(
   ownerName: string,
   fieldName: string,
   expectedType: SemType,
-  expr: IrExpr,
+  buildExpr: () => IrExpr,
   irArea: IrArea,
   area: AreaEnv,
   program: ProgramEnv,
   source: PlanSourceRef,
 ): ClosedDefaultEntry {
   try {
+    const expr = buildExpr();
     const value = evalIrExpr(expr, new Map(), irArea, area, program, undefined, 0, undefined, expectedType);
     return { id, ownerKind, ownerName, fieldName, expectedType, status: 'ok', value, source };
   } catch (err) {
@@ -190,32 +191,34 @@ function collectClosedDefaults(area: AreaEnv, irArea: IrArea, program: ProgramEn
     ownerName: string,
     fieldName: string,
     expectedType: SemType,
-    expr: IrExpr,
+    buildExpr: () => IrExpr,
     symbol: string,
     span: Span,
   ): void => {
     entries.push(evalDefaultEntry(
       `${area.areaName}:${ownerKind}:${ownerName}.${fieldName}`,
-      ownerKind, ownerName, fieldName, expectedType, expr, irArea, area, program,
+      ownerKind, ownerName, fieldName, expectedType, buildExpr, irArea, area, program,
       { area: area.areaName, symbol, span },
     ));
   };
 
   for (const sf of irArea.stateFields) {
-    if (!sf.isGhost) add('state', area.areaName, sf.name, sf.type, sf.init, `state.${sf.name}`, sf.span);
+    if (!sf.isGhost) add('state', area.areaName, sf.name, sf.type, () => sf.init, `state.${sf.name}`, sf.span);
   }
   for (const entry of area.types.values()) {
     if (entry.semType.kind === 'entity') {
       for (const [fieldName, fi] of entry.semType.fields) {
         if (fi.isGhost || fi.defaultValue === undefined) continue;
-        add('entity', entry.name, fieldName, fi.type, lowerExpr(fi.defaultValue, baseCtx, fi.type), `${entry.name}.${fieldName}`, fi.defaultValue.span);
+        const dv = fi.defaultValue;
+        add('entity', entry.name, fieldName, fi.type, () => lowerExpr(dv, baseCtx, fi.type), `${entry.name}.${fieldName}`, dv.span);
       }
     } else if (entry.semType.kind === 'union' && entry.semType.namedVariants !== undefined) {
       for (const [variantName, nvFields] of entry.semType.namedVariants) {
         const ownerName = `${entry.name}::${variantName}`;
         for (const fi of nvFields) {
           if (fi.defaultValue === undefined) continue;
-          add('union_variant', ownerName, fi.name, fi.type, lowerExpr(fi.defaultValue, baseCtx, fi.type), `${ownerName}.${fi.name}`, fi.defaultValue.span);
+          const dv = fi.defaultValue;
+          add('union_variant', ownerName, fi.name, fi.type, () => lowerExpr(dv, baseCtx, fi.type), `${ownerName}.${fi.name}`, dv.span);
         }
       }
     }

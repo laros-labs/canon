@@ -22,3 +22,25 @@ example "oracle evaluation, abort severity, liveness, and owns specificity"
   expect owns_specificity_score(10, exact_file_pat) > owns_specificity_score(10, glob_pat)
   expect owns_specificity_score(10, glob_pat) > owns_specificity_score(10, dir_prefix_pat)
 }
+
+example "source and finite-decision contracts"
+  because "The front end enforces raw version tokens and identifier roles, and the decision checker classifies finite-domain failures."
+{
+  expect supported_header("canon", "0", "8")
+  expect not supported_header("canon", "0", "08")
+  expect not identifier_case_ok(type_name, false, true)
+  expect identifier_case_ok(host_export, false, false)
+  expect partition_errors({"on", "off"}, [{"on"}, {"on"}]) == {incomplete_e206, overlap_e207}
+  expect cross_area_use_ok(pure_rule)
+  expect not cross_area_use_ok(state_reader)
+  expect decision_slot_errors(false, 0, false) == {gap_e302}
+  expect decision_slot_errors(false, 2, false) == {overlap_e303}
+  expect decision_slot_errors(false, 2, true) == {}
+  expect decision_hole_errors(true, false) == {hole_e305}
+  expect decision_hole_errors(true, true) == {}
+  expect decision_clause_errors(0) == {dead_clause_e304}
+  expect grid_domain_ok(true, 16_384, 65_536)
+  expect not grid_domain_ok(true, 16_385, 16_385)
+  expect not grid_domain_ok(true, 512, 65_537)
+  expect not grid_domain_ok(false, 0, 0)
+}

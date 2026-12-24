@@ -1,0 +1,75 @@
+canon 0.9
+
+fragment area canon_typescript
+
+pub enum TsReadonlyPlacement = ts_ro_emit | ts_ro_omit
+
+pub grid ts_readonly_modifier(is_tuple: Bool, is_array: Bool, already_readonly: Bool) -> TsReadonlyPlacement
+  because "F13: TS wire emitters add readonly to tuple and array types only when not already wrapped, preventing duplicate readonly (TS1354) under strict declarations."
+{
+  | is_tuple | is_array | already_readonly | => placement  |
+  | _        | _        | true             | => ts_ro_omit |
+  | true     | _        | false            | => ts_ro_emit |
+  | false    | true     | false            | => ts_ro_emit |
+  | false    | false    | false            | => ts_ro_omit |
+}
+
+enum TsNestedWireType = nt_list_tuple_dec_int | nt_list_dec | nt_set_tuple_dec_int | nt_map_str_list_tuple | nt_tuple_with_set
+
+enum TsMapKeyCase = tmk_distinct | tmk_dup_diff_val | tmk_dup_same_val | tmk_dup_decimal_scale | tmk_dup_timestamp_offset
+
+enum TsDefaultMatCase = tdm_len_str | tdm_arith | tdm_bool_short_circuit | tdm_neg_decimal | tdm_explicit_null_vs_absent | tdm_non_closed_diag
+
+enum TsIntervalCase = tiv_dur_2h_10h_ok | tiv_dur_10h_2h_reject | tiv_dur_equal_ok | tiv_dur_neg_ordered_ok | tiv_dur_neg_reversed_reject | tiv_ts_iso_offset_eq_ok | tiv_ts_iso_reversed_reject | tiv_ts_bytes_strict_and_ordered
+
+law ts_never_repeats_readonly [pure]
+  because "F13: ts_readonly_modifier never emits a second readonly keyword when already_readonly is true."
+{
+  for any is_tuple: Bool, is_array: Bool:
+    ts_readonly_modifier(is_tuple, is_array, true) == ts_ro_omit
+}
+
+law live_t4_ts_f12_positional_codec [pure]
+  because "F12: Live TS Zod codec decodes/encodes renamed positional variant (price/kind/amount) without reading args, compiles under strict declarations, and reports E315 on discriminator collision."
+{
+  for any has_named: Bool, collides: Bool:
+    live_t4_ts_f12_positional_ok(has_named, collides) == (if has_named and collides then false else true)
+}
+
+law live_t4_ts_f13_nested_types_strict_roundtrip [pure]
+  because "F13: Live TS Zod nested tuple, decimal, set, and map types compile cleanly under tsc --strict --declaration (no TS1354) and round-trip both directions."
+{
+  for any nt: TsNestedWireType:
+    live_t4_ts_f13_nested_ok(nt)
+}
+
+law live_t4_ts_f14_map_dup_rejected [pure]
+  because "F14: Live TS Zod map decoder rejects duplicate semantic keys after conversion and before Map construction, including equal values, decimal scale, and timestamp offset collisions, with conflicting-entry diagnostics."
+{
+  for any k: TsMapKeyCase:
+    live_t4_ts_f14_map_dup_ok(k) == (k == tmk_distinct)
+}
+
+law live_t4_ts_f15_defaults_materialized [pure]
+  because "F15 (G7): Live ts-app and ts-zod materialize Core ClosedDefaultEntry values identically and surface a source diagnostic for non-closed defaults."
+{
+  for any c: TsDefaultMatCase:
+    live_t4_ts_f15_default_ok(c)
+}
+
+law live_t4_ts_f16_intervals_ordered [pure]
+  because "F16: Live ts-app and ts-zod order ISO durations numerically (incl. equal and negative bounds) and compare ISO and bytes timestamp instants strictly."
+{
+  for any c: TsIntervalCase:
+    live_t4_ts_f16_interval_ok(c)
+}
+
+example "TS readonly modifier guard (F13)"
+  because "Verify readonly is emitted once for tuples/arrays and omitted when already present."
+{
+  expect ts_readonly_modifier(true, false, false) == ts_ro_emit
+  expect ts_readonly_modifier(false, true, false) == ts_ro_emit
+  expect ts_readonly_modifier(true, false, true) == ts_ro_omit
+  expect ts_readonly_modifier(false, true, true) == ts_ro_omit
+  expect ts_readonly_modifier(false, false, false) == ts_ro_omit
+}

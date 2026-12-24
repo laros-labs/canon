@@ -131,6 +131,45 @@ export function emitPydanticV09HelpersBlock(lines: string[], usedHelpers: Readon
       '',
     );
   }
+  if (usedHelpers.has('interval_timestamp_bytes')) {
+    lines.push(
+      'def _check_ts_bytes(v: bytes) -> bytes:',
+      '    if not isinstance(v, (bytes, bytearray)): raise ValueError("Expected integer ASCII timestamp bytes")',
+      '    _b = bytes(v)',
+      '    _st = 1 if _b.startswith(b"-") else 0',
+      '    if _st >= len(_b) or not all(48 <= _c <= 57 for _c in _b[_st:]): raise ValueError("Expected integer ASCII timestamp bytes")',
+      '    return _b',
+      'class _CanonIntervalTimestampBytes(BaseModel):',
+      '    model_config = ConfigDict(frozen=True, extra="forbid")',
+      '    start: Annotated[bytes, AfterValidator(_check_ts_bytes)]',
+      '    end: Annotated[bytes, AfterValidator(_check_ts_bytes)]',
+      '    @model_validator(mode="after")',
+      '    def _check_ordered(self) -> _CanonIntervalTimestampBytes:',
+      '        if int(self.start.decode("ascii")) > int(self.end.decode("ascii")):',
+      '            raise PydanticCustomError("invalid_interval", "Interval start must be <= end", {})',
+      '        return self',
+      '',
+    );
+  }
+  if (usedHelpers.has('interval_timestamp_str')) {
+    lines.push(
+      'def _check_ts_str(v: str) -> str:',
+      '    if not isinstance(v, str): raise ValueError("Expected integer ASCII timestamp string")',
+      '    _st = 1 if v.startswith("-") else 0',
+      '    if _st >= len(v) or not all("0" <= _c <= "9" for _c in v[_st:]): raise ValueError("Expected integer ASCII timestamp string")',
+      '    return v',
+      'class _CanonIntervalTimestampStr(BaseModel):',
+      '    model_config = ConfigDict(frozen=True, extra="forbid")',
+      '    start: Annotated[str, AfterValidator(_check_ts_str)]',
+      '    end: Annotated[str, AfterValidator(_check_ts_str)]',
+      '    @model_validator(mode="after")',
+      '    def _check_ordered(self) -> _CanonIntervalTimestampStr:',
+      '        if int(self.start) > int(self.end):',
+      '            raise PydanticCustomError("invalid_interval", "Interval start must be <= end", {})',
+      '        return self',
+      '',
+    );
+  }
   const emittedEnumIvs = new Set<string>();
   for (const h of usedHelpers) {
     if (!h.startsWith('interval_enum:')) continue;
@@ -159,6 +198,42 @@ export function emitPydanticV09HelpersBlock(lines: string[], usedHelpers: Readon
     lines.push(
       'def _canon_interval_span(iv: Any) -> Any:',
       '    return iv.end - iv.start',
+      '',
+    );
+  }
+  if (usedHelpers.has('unique_map_keys')) {
+    lines.push(
+      'def _canon_map_key(v: Any, mode: Any = "default") -> Any:',
+      '    if isinstance(v, bool): return ("b", v)',
+      '    if isinstance(v, int): return ("i", v)',
+      '    _tn = type(v).__name__',
+      '    if _tn == "Decimal": return ("d", v.normalize() if not v.is_zero() else type(v)(0))',
+      '    if _tn == "datetime": return ("ts", int(v.timestamp() * 1_000_000))',
+      '    if isinstance(v, str):',
+      '        if mode == "decimal":',
+      '            try: _dv = Decimal(v); return ("d", _dv.normalize() if not _dv.is_zero() else Decimal(0))',
+      '            except Exception: pass',
+      '        if mode == "timestamp":',
+      '            try: return ("ts", int(_canon_parse_iso_dt(v).timestamp() * 1_000_000))',
+      '            except Exception: pass',
+      '        return ("s", v)',
+      '    if isinstance(v, bytes): return ("bytes", v)',
+      '    if isinstance(v, (list, tuple)):',
+      '        def _em(_i: int) -> Any:',
+      '            if isinstance(mode, dict) and "tuple" in mode: return mode["tuple"][_i] if _i < len(mode["tuple"]) else "default"',
+      '            if isinstance(mode, dict) and "list" in mode: return mode["list"]',
+      '            return "default"',
+      '        return ("seq", tuple(_canon_map_key(_el, _em(_i)) for _i, _el in enumerate(v)))',
+      '    if isinstance(v, dict): return ("dict", tuple(sorted((_k, _canon_map_key(_val, "default")) for _k, _val in v.items())))',
+      '    return ("other", repr(v))',
+      'def _check_unique_map_keys(entries: list[tuple[Any, Any]], mode: Any = "default") -> list[tuple[Any, Any]]:',
+      '    seen: dict[Any, int] = {}',
+      '    for _i, (_k, _v) in enumerate(entries):',
+      '        _sk = _canon_map_key(_k, mode)',
+      '        if _sk in seen:',
+      '            raise ValueError(f"Duplicate map key {_k!r} at entries [{seen[_sk]}] and [{_i}]")',
+      '        seen[_sk] = _i',
+      '    return entries',
       '',
     );
   }

@@ -109,6 +109,11 @@ export const GENERATED_CONTRACT_VISIBILITY_MEMBERS: readonly ["contract_exported
 export function decodeGeneratedContractVisibility(raw: unknown): DecodeResult<GeneratedContractVisibility> { return _runDecoder(_dec_GeneratedContractVisibility, raw); }
 export function assertGeneratedContractVisibility(raw: unknown): GeneratedContractVisibility { return _runAsserter("GeneratedContractVisibility", decodeGeneratedContractVisibility, raw); }
 
+export type TsReadonlyPlacement = "ts_ro_emit" | "ts_ro_omit";
+export const TS_READONLY_PLACEMENT_MEMBERS: readonly ["ts_ro_emit", "ts_ro_omit"] = /* @__PURE__ */ Object.freeze(["ts_ro_emit", "ts_ro_omit"] as const);
+export function decodeTsReadonlyPlacement(raw: unknown): DecodeResult<TsReadonlyPlacement> { return _runDecoder(_dec_TsReadonlyPlacement, raw); }
+export function assertTsReadonlyPlacement(raw: unknown): TsReadonlyPlacement { return _runAsserter("TsReadonlyPlacement", decodeTsReadonlyPlacement, raw); }
+
 export type ZodOptionMode = "zod_opt_null" | "zod_opt_omit" | "zod_opt_undefined" | "zod_opt_nullish";
 export const ZOD_OPTION_MODE_MEMBERS: readonly ["zod_opt_null", "zod_opt_omit", "zod_opt_undefined", "zod_opt_nullish"] = /* @__PURE__ */ Object.freeze(["zod_opt_null", "zod_opt_omit", "zod_opt_undefined", "zod_opt_nullish"] as const);
 export function decodeZodOptionMode(raw: unknown): DecodeResult<ZodOptionMode> { return _runDecoder(_dec_ZodOptionMode, raw); }
@@ -146,6 +151,7 @@ type _O_ContractCloneSeverity = "sev_skip" | "sev_warn" | "sev_error";
 type _O_ContractMatchKind = "match_none" | "match_proper_subset" | "match_exact_set" | "match_exact_ordered";
 type _O_ContractCandidateVerdict = "candidate_report" | "candidate_allowlisted" | "candidate_ignored";
 type _O_GeneratedContractVisibility = "contract_exported" | "contract_omitted";
+type _O_TsReadonlyPlacement = "ts_ro_emit" | "ts_ro_omit";
 type _O_ZodOptionMode = "zod_opt_null" | "zod_opt_omit" | "zod_opt_undefined" | "zod_opt_nullish";
 type _O_ZodOptionCombinator = "zod_nullable" | "zod_exact_optional" | "zod_optional" | "zod_nullish";
 type _O_RefinementLowerMode = "lower_structural" | "lower_custom_check";
@@ -190,6 +196,8 @@ const _mapTo_ContractCandidateVerdict: Readonly<Record<string, _O_ContractCandid
 function _dec_ContractCandidateVerdict(raw: unknown, path: string, errs: DecodeError[]): ContractCandidateVerdict { return _dEnum(raw, path, errs, _mapTo_ContractCandidateVerdict, CONTRACT_CANDIDATE_VERDICT_MEMBERS, "ContractCandidateVerdict") as ContractCandidateVerdict; }
 const _mapTo_GeneratedContractVisibility: Readonly<Record<string, _O_GeneratedContractVisibility>> = { contract_exported: "contract_exported", contract_omitted: "contract_omitted" };
 function _dec_GeneratedContractVisibility(raw: unknown, path: string, errs: DecodeError[]): GeneratedContractVisibility { return _dEnum(raw, path, errs, _mapTo_GeneratedContractVisibility, GENERATED_CONTRACT_VISIBILITY_MEMBERS, "GeneratedContractVisibility") as GeneratedContractVisibility; }
+const _mapTo_TsReadonlyPlacement: Readonly<Record<string, _O_TsReadonlyPlacement>> = { ts_ro_emit: "ts_ro_emit", ts_ro_omit: "ts_ro_omit" };
+function _dec_TsReadonlyPlacement(raw: unknown, path: string, errs: DecodeError[]): TsReadonlyPlacement { return _dEnum(raw, path, errs, _mapTo_TsReadonlyPlacement, TS_READONLY_PLACEMENT_MEMBERS, "TsReadonlyPlacement") as TsReadonlyPlacement; }
 const _mapTo_ZodOptionMode: Readonly<Record<string, _O_ZodOptionMode>> = { zod_opt_null: "zod_opt_null", zod_opt_omit: "zod_opt_omit", zod_opt_undefined: "zod_opt_undefined", zod_opt_nullish: "zod_opt_nullish" };
 function _dec_ZodOptionMode(raw: unknown, path: string, errs: DecodeError[]): ZodOptionMode { return _dEnum(raw, path, errs, _mapTo_ZodOptionMode, ZOD_OPTION_MODE_MEMBERS, "ZodOptionMode") as ZodOptionMode; }
 const _mapTo_ZodOptionCombinator: Readonly<Record<string, _O_ZodOptionCombinator>> = { zod_nullable: "zod_nullable", zod_exact_optional: "zod_exact_optional", zod_optional: "zod_optional", zod_nullish: "zod_nullish" };

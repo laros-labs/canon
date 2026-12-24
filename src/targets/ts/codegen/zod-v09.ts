@@ -9,6 +9,7 @@
 import type { Expr } from '../../../core/ast-expr.ts';
 import { wireEnumMembers, type AppCodecMeta } from '../../../core/app-codec.ts';
 import type { CodecOptions } from '../../../core/config-codec.ts';
+import { resolveIntervalCompareStrategyForType } from '../../../core/ir/wire-plan/shape.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import { TS_ISO_DURATION_RE, TS_PARSE_ISO_DURATION_HELPER_LINES } from '../shared/temporal.ts';
 import { lowerWhereToZodChains } from './zod-refinements.ts';
@@ -61,7 +62,7 @@ export function emitZodTemporalWireExpr(
   }
   // Both 'iso_string' and 'temporal_api' use ISO string on the wire so *WireSchema stays JSON-Schema safe.
   if (kind === 'timestamp') {
-    return 'z.iso.datetime()';
+    return 'z.iso.datetime({ offset: true })';
   }
   return `z.string().regex(/${TS_ISO_DURATION_RE.source}/).check((ctx) => { if (_canonParseIsoDurationMs(ctx.value) === null) ctx.issues.push({ code: "custom", message: "Invalid ISO-8601 duration", input: ctx.value }); })`;
 }
@@ -158,19 +159,23 @@ export function intervalNeedsDecimalCmp(elem: SemType): boolean {
 /** Returns runtime comparator expression for Zod interval ordering check on the wire surface. */
 export function zodIntervalWireCmpExpr(elem: SemType, opts: CodecOptions): string {
   const u = unwrapType(elem);
+  const strategy = resolveIntervalCompareStrategyForType(elem, opts);
   if (u.kind === 'decimal') {
     return (opts.decimal ?? 'string') === 'number'
       ? '((a: number, b: number) => a < b ? -1 : a > b ? 1 : 0)'
       : '_canonCmpDecStr';
   }
-  if (u.kind === 'timestamp' && (opts.temporal === 'iso_string' || opts.temporal === 'temporal_api')) {
-    return '((a: string, b: string) => { const pa = Date.parse(a); const pb = Date.parse(b); return pa < pb ? -1 : pa > pb ? 1 : 0; })';
+  if (strategy === 'cmp_timestamp_instant') {
+    if (opts.temporal === 'iso_string' || opts.temporal === 'temporal_api') {
+      return '((a: string, b: string) => { const pa = Date.parse(a); const pb = Date.parse(b); return pa < pb ? -1 : pa > pb ? 1 : 0; })';
+    }
+    return '((a: Uint8Array, b: Uint8Array) => { const _d = (x: Uint8Array): bigint | null => { if (x.length === 0) return null; const s = String.fromCharCode(...x); return /^-?\\d+$/.test(s) ? BigInt(s) : null; }; const pa = _d(a); const pb = _d(b); if (pa === null || pb === null) return 0; return pa < pb ? -1 : pa > pb ? 1 : 0; })';
   }
-  if (u.kind === 'duration' && (opts.temporal === 'iso_string' || opts.temporal === 'temporal_api')) {
+  if (strategy === 'cmp_duration_ms') {
     return '((a: string, b: string) => { const pa = _canonParseIsoDurationMs(a); const pb = _canonParseIsoDurationMs(b); if (pa === null || pb === null) return 0; return pa < pb ? -1 : pa > pb ? 1 : 0; })';
   }
   if (u.kind === 'timestamp' && opts.wire === 'string') {
-    return '((a: string, b: string) => BigInt(a) < BigInt(b) ? -1 : BigInt(a) > BigInt(b) ? 1 : 0)';
+    return '((a: string, b: string) => { if (!/^-?\\d+$/.test(a) || !/^-?\\d+$/.test(b)) return 0; const pa = BigInt(a); const pb = BigInt(b); return pa < pb ? -1 : pa > pb ? 1 : 0; })';
   }
   if (u.kind === 'int' || u.kind === 'timestamp' || u.kind === 'duration' || (u.kind === 'refined' && u.base === 'int')) {
     return '((a: bigint | number, b: bigint | number) => a < b ? -1 : a > b ? 1 : 0)';
@@ -195,8 +200,79 @@ export function appendZodV09Helpers(
     readonly usesDecimalNumConv: boolean;
     readonly usesCodePointCmp: boolean;
     readonly usesIsoDurationParse?: boolean;
+    readonly usesMapDupCheck?: boolean;
   },
 ): void {
+  if (flags.usesMapDupCheck) {
+    lines.push(
+      'type _CanonMapKeyMode = "default" | "decimal" | "timestamp" | { readonly tuple: readonly _CanonMapKeyMode[] } | { readonly list: _CanonMapKeyMode };',
+      'function _canonMapKey(v: unknown, mode: _CanonMapKeyMode = "default"): string {',
+      '  if (typeof v === "bigint") return `b:${v.toString()}`;',
+      '  if (typeof v === "number") return Object.is(v, -0) ? "n:0" : `n:${String(v)}`;',
+      '  if (typeof v === "string") {',
+      '    if (mode === "decimal" && /^-?[0-9]+(?:\\.[0-9]+)?$/.test(v)) {',
+      '      const _n = v.includes(".") ? v.replace(/\\.?0+$/, "") : v;',
+      '      return `num:${_n === "-0" ? "0" : _n}`;',
+      '    }',
+      '    if (mode === "timestamp" && /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}/.test(v) && (v.endsWith("Z") || /[+-]\\d{2}:\\d{2}$/.test(v))) {',
+      '      const _ms = Date.parse(v);',
+      '      if (!Number.isNaN(_ms)) return `ts:${_ms}`;',
+      '    }',
+      '    return `s:${JSON.stringify(v)}`;',
+      '  }',
+      '  if (v instanceof Uint8Array) return `u8:${Array.from(v, (b) => b.toString(16).padStart(2, "0")).join("")}`;',
+      '  if (Array.isArray(v)) {',
+      '    const _em = (i: number): _CanonMapKeyMode => typeof mode === "object" && "tuple" in mode ? (mode.tuple[i] ?? "default") : typeof mode === "object" && "list" in mode ? mode.list : "default";',
+      '    return `[${v.map((_el, _i) => _canonMapKey(_el, _em(_i))).join(",")}]`;',
+      '  }',
+      '  if (typeof v === "object" && v !== null) {',
+      '    const _o = v as Record<string, unknown>;',
+      '    if (_o["kind"] === "decimal" && typeof _o["mantissa"] === "bigint" && typeof _o["scale"] === "number") {',
+      '      const _m = _o["mantissa"] as bigint; const _s = _o["scale"] as number;',
+      '      if (_m === 0n) return "num:0";',
+      '      const _neg = _m < 0n; const _dg = (_neg ? -_m : _m).toString();',
+      '      const _raw = _s === 0 ? _dg : _dg.length <= _s ? `0.${"0".repeat(_s - _dg.length)}${_dg}` : `${_dg.slice(0, _dg.length - _s)}.${_dg.slice(_dg.length - _s)}`;',
+      '      return `num:${_neg ? "-" : ""}${_raw.includes(".") ? _raw.replace(/\\.?0+$/, "") : _raw}`;',
+      '    }',
+      '    if (typeof _o["epochNanoseconds"] === "bigint") return `ts:${(_o["epochNanoseconds"] as bigint).toString()}`;',
+      '    if (mode === "decimal" && typeof _o["toString"] === "function" && _o["toString"] !== Object.prototype.toString) {',
+      '      const _ds = String(_o);',
+      '      if (/^-?[0-9]+(?:\\.[0-9]+)?$/.test(_ds)) { const _n = _ds.includes(".") ? _ds.replace(/\\.?0+$/, "") : _ds; return `num:${_n === "-0" ? "0" : _n}`; }',
+      '    }',
+      '    const _ks = Object.keys(_o).sort();',
+      '    return `{${_ks.map((_k) => `${JSON.stringify(_k)}:${_canonMapKey(_o[_k])}`).join(",")}}`;',
+      '  }',
+      '  return JSON.stringify(v);',
+      '}',
+      'function _canonUniqueMapKeys(ctx: { value: readonly (readonly [unknown, unknown])[]; issues: { push(issue: { code: "custom"; message: string; input: unknown }): number } }, mode: _CanonMapKeyMode = "default"): void {',
+      '  const seen = new Map<string, number>();',
+      '  for (let i = 0; i < ctx.value.length; i++) {',
+      '    const entry = ctx.value[i]!;',
+      '    const k = _canonMapKey(entry[0], mode);',
+      '    const prev = seen.get(k);',
+      '    if (prev !== undefined) {',
+      '      ctx.issues.push({ code: "custom", message: `Duplicate map key ${k} at entries [${prev}] and [${i}]`, input: ctx.value });',
+      '      return;',
+      '    }',
+      '    seen.set(k, i);',
+      '  }',
+      '}',
+      'function _canonBuildMap<K, V>(entries: readonly (readonly [K, V])[], mode: _CanonMapKeyMode = "default"): ReadonlyMap<K, V> {',
+      '  const seen = new Map<string, number>();',
+      '  const out = new Map<K, V>();',
+      '  for (let i = 0; i < entries.length; i++) {',
+      '    const [k, v] = entries[i]!;',
+      '    const sk = _canonMapKey(k, mode);',
+      '    const prev = seen.get(sk);',
+      '    if (prev !== undefined) throw new RangeError(`Duplicate map key ${sk} at entries [${prev}] and [${i}]`);',
+      '    seen.set(sk, i);',
+      '    out.set(k, v);',
+      '  }',
+      '  return out;',
+      '}',
+      '',
+    );
+  }
   if (flags.usesIsoDurationParse) {
     lines.push(...TS_PARSE_ISO_DURATION_HELPER_LINES, '');
   }

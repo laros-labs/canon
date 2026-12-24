@@ -76,6 +76,7 @@ function runF11(): FindingExecutionResult {
     controlPassed && tsHasE312 && decHasE312,
     `control=${ctrlCodes.join(',') || 'ok'}; ts_iso=[${tsCodes.join(',') || 'accepted'}]; dec_num=[${decCodes.join(',') || 'accepted'}]`,
     [obs('control_disjoint', ctrl), obs('bug_ts_iso_vs_string', tsIso), obs('bug_dec_num_vs_int', decNum)],
+    'fixed',
   );
 }
 
@@ -152,6 +153,7 @@ function runF12(): FindingExecutionResult {
           : { kind: 'diagnostic', codes: e315Codes, message: e315Check.errors[0]!.message },
       }),
     ],
+    'fixed',
   );
 }
 
@@ -209,6 +211,7 @@ function runF13(): FindingExecutionResult {
         outcome: baselineBugObserved ? { kind: 'compile_error', tool: 'tsc', stderr: bugOut } : { kind: 'ok', value: bugOut },
       }),
     ],
+    'fixed',
   );
 }
 
@@ -267,6 +270,7 @@ console.log(JSON.stringify({ ctrlSize: ctrl.m.size, dupAccepted, dupSize, dupVal
           : { kind: 'refusal', code: 'DUPLICATE_MAP_KEY', message: p?.dupErr ?? 'rejected' },
       }),
     ],
+    'fixed',
   );
 }
 
@@ -336,6 +340,7 @@ function runF15(): FindingExecutionResult {
         outcome: baselineBugObserved ? { kind: 'compile_error', tool: 'codegen', stderr: failures.join(' | ') } : { kind: 'ok', value: 3 },
       }),
     ],
+    'fixed',
   );
 }
 
@@ -401,6 +406,7 @@ function runF16(): FindingExecutionResult {
           : { kind: 'ok', value: bugDetail },
       }),
     ],
+    'fixed',
   );
 }
 
@@ -483,7 +489,7 @@ export const WIRE_FINDINGS: readonly FindingSpec[] = [
     owner: 'T4',
     gates: ['G5'],
     title: 'Untagged named union ignores owner codec for Timestamp/Decimal fields',
-    status: 'open_baseline',
+    status: 'fixed',
     run: runF11,
   },
   {
@@ -492,7 +498,7 @@ export const WIRE_FINDINGS: readonly FindingSpec[] = [
     owner: 'T4',
     gates: ['G5'],
     title: 'Positional variant renamed payload field ignored by TS Zod codec and E315 check',
-    status: 'open_baseline',
+    status: 'fixed',
     run: runF12,
   },
   {
@@ -501,7 +507,7 @@ export const WIRE_FINDINGS: readonly FindingSpec[] = [
     owner: 'T4',
     gates: ['G5'],
     title: 'List<(Decimal(10, 2), Int)> emits duplicate readonly modifier failing strict tsc',
-    status: 'open_baseline',
+    status: 'fixed',
     run: runF13,
   },
   {
@@ -510,7 +516,7 @@ export const WIRE_FINDINGS: readonly FindingSpec[] = [
     owner: 'T4',
     gates: ['G5'],
     title: 'TS Zod Map decoder silently accepts duplicate wire keys',
-    status: 'open_baseline',
+    status: 'fixed',
     run: runF14,
   },
   {
@@ -519,7 +525,7 @@ export const WIRE_FINDINGS: readonly FindingSpec[] = [
     owner: 'T4',
     gates: ['G7'],
     title: 'Named union default len("abc") fails to materialize 3 across targets',
-    status: 'open_baseline',
+    status: 'fixed',
     run: runF15,
   },
   {
@@ -528,7 +534,7 @@ export const WIRE_FINDINGS: readonly FindingSpec[] = [
     owner: 'T4',
     gates: ['G5'],
     title: 'TS app ISO duration interval comparator orders lexicographically',
-    status: 'open_baseline',
+    status: 'fixed',
     run: runF16,
   },
   {

@@ -1,6 +1,7 @@
 import { codecForType, wireEnumMembers, type AppCodecMeta } from '../../../core/app-codec.ts';
 import { resolveFieldOptionMode, resolveUnionVariantWireTag, resolveVariantCodecOptions, resolveWireFieldName, resolveWireMemberName, type CodecOptions } from '../../../core/config-codec.ts';
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
+import { mapKeyModeSpec } from '../../../core/ir/wire-plan/defaults.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import { PY_ISO_DUR_RX } from '../shared/temporal.ts';
 import { compilePyDefaultWireExpr, pyLit, rewritePyOracleLinesSafe } from './app-codec-defaults.ts';
@@ -336,8 +337,12 @@ export function compilePyDecodeValueExpr(
       const decs = u.elems.map((et, i) => `lambda _rv, _rp: ${subDec('_rv', et, `_jpi(_rp, ${i})`)}`).join(', ');
       return `_d_tup(${rawExpr}, ${pathExpr}, ${errsVar}, (${decs}${u.elems.length === 1 ? ',' : ''}))`;
     }
-    case 'map':
-      return `_d_map(${rawExpr}, ${pathExpr}, ${errsVar}, lambda _rk, _rp: ${subDec('_rk', u.key, '_rp')}, lambda _rv, _rp: ${subDec('_rv', u.value, '_rp')})`;
+    case 'map': {
+      const kOpts = codecForType(u.key, meta, opts);
+      const keyMode = mapKeyModeSpec(u.key, meta, kOpts);
+      const modeArg = keyMode === 'default' ? '' : `, ${JSON.stringify(keyMode)}`;
+      return `_d_map(${rawExpr}, ${pathExpr}, ${errsVar}, lambda _rk, _rp: ${subDec('_rk', u.key, '_rp', kOpts)}, lambda _rv, _rp: ${subDec('_rv', u.value, '_rp')}${modeArg})`;
+    }
     default:
       return rawExpr;
   }

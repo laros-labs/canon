@@ -125,6 +125,66 @@ export const TAGGED_DISCRIMINATOR_MEMBERS: readonly ["disc_tag", "disc_kind"] = 
 export function decodeTaggedDiscriminator(raw: unknown): DecodeResult<TaggedDiscriminator> { return _runDecoder(_dec_TaggedDiscriminator, raw); }
 export function assertTaggedDiscriminator(raw: unknown): TaggedDiscriminator { return _runAsserter("TaggedDiscriminator", decodeTaggedDiscriminator, raw); }
 
+export type WireScalarKind = "ws_string" | "ws_int" | "ws_float" | "ws_bool" | "ws_bytes" | "ws_unit" | "ws_decimal_str" | "ws_decimal_num" | "ws_ts_iso" | "ws_ts_epoch" | "ws_dur_iso" | "ws_dur_ms";
+export const WIRE_SCALAR_KIND_MEMBERS: readonly ["ws_string", "ws_int", "ws_float", "ws_bool", "ws_bytes", "ws_unit", "ws_decimal_str", "ws_decimal_num", "ws_ts_iso", "ws_ts_epoch", "ws_dur_iso", "ws_dur_ms"] = /* @__PURE__ */ Object.freeze(["ws_string", "ws_int", "ws_float", "ws_bool", "ws_bytes", "ws_unit", "ws_decimal_str", "ws_decimal_num", "ws_ts_iso", "ws_ts_epoch", "ws_dur_iso", "ws_dur_ms"] as const);
+export function decodeWireScalarKind(raw: unknown): DecodeResult<WireScalarKind> { return _runDecoder(_dec_WireScalarKind, raw); }
+export function assertWireScalarKind(raw: unknown): WireScalarKind { return _runAsserter("WireScalarKind", decodeWireScalarKind, raw); }
+
+export type WireScalarDomain = "wsd_string" | "wsd_number" | "wsd_bool" | "wsd_bytes" | "wsd_unit";
+export const WIRE_SCALAR_DOMAIN_MEMBERS: readonly ["wsd_string", "wsd_number", "wsd_bool", "wsd_bytes", "wsd_unit"] = /* @__PURE__ */ Object.freeze(["wsd_string", "wsd_number", "wsd_bool", "wsd_bytes", "wsd_unit"] as const);
+export function decodeWireScalarDomain(raw: unknown): DecodeResult<WireScalarDomain> { return _runDecoder(_dec_WireScalarDomain, raw); }
+export function assertWireScalarDomain(raw: unknown): WireScalarDomain { return _runAsserter("WireScalarDomain", decodeWireScalarDomain, raw); }
+
+export type WireShapeOverlap = "wso_disjoint" | "wso_overlap_e312";
+export const WIRE_SHAPE_OVERLAP_MEMBERS: readonly ["wso_disjoint", "wso_overlap_e312"] = /* @__PURE__ */ Object.freeze(["wso_disjoint", "wso_overlap_e312"] as const);
+export function decodeWireShapeOverlap(raw: unknown): DecodeResult<WireShapeOverlap> { return _runDecoder(_dec_WireShapeOverlap, raw); }
+export function assertWireShapeOverlap(raw: unknown): WireShapeOverlap { return _runAsserter("WireShapeOverlap", decodeWireShapeOverlap, raw); }
+
+export type PositionalPayloadMode = "pos_payload_args" | "pos_payload_named";
+export const POSITIONAL_PAYLOAD_MODE_MEMBERS: readonly ["pos_payload_args", "pos_payload_named"] = /* @__PURE__ */ Object.freeze(["pos_payload_args", "pos_payload_named"] as const);
+export function decodePositionalPayloadMode(raw: unknown): DecodeResult<PositionalPayloadMode> { return _runDecoder(_dec_PositionalPayloadMode, raw); }
+export function assertPositionalPayloadMode(raw: unknown): PositionalPayloadMode { return _runAsserter("PositionalPayloadMode", decodePositionalPayloadMode, raw); }
+
+export type PositionalVariantVerdict = "pos_verdict_ok" | "pos_verdict_e315";
+export const POSITIONAL_VARIANT_VERDICT_MEMBERS: readonly ["pos_verdict_ok", "pos_verdict_e315"] = /* @__PURE__ */ Object.freeze(["pos_verdict_ok", "pos_verdict_e315"] as const);
+export function decodePositionalVariantVerdict(raw: unknown): DecodeResult<PositionalVariantVerdict> { return _runDecoder(_dec_PositionalVariantVerdict, raw); }
+export function assertPositionalVariantVerdict(raw: unknown): PositionalVariantVerdict { return _runAsserter("PositionalVariantVerdict", decodePositionalVariantVerdict, raw); }
+
+export type MapKeyInsertVerdict = "map_insert_ok" | "map_reject_duplicate";
+export const MAP_KEY_INSERT_VERDICT_MEMBERS: readonly ["map_insert_ok", "map_reject_duplicate"] = /* @__PURE__ */ Object.freeze(["map_insert_ok", "map_reject_duplicate"] as const);
+export function decodeMapKeyInsertVerdict(raw: unknown): DecodeResult<MapKeyInsertVerdict> { return _runDecoder(_dec_MapKeyInsertVerdict, raw); }
+export function assertMapKeyInsertVerdict(raw: unknown): MapKeyInsertVerdict { return _runAsserter("MapKeyInsertVerdict", decodeMapKeyInsertVerdict, raw); }
+
+export type DefaultPresence = "def_absent" | "def_explicit_value" | "def_explicit_null";
+export const DEFAULT_PRESENCE_MEMBERS: readonly ["def_absent", "def_explicit_value", "def_explicit_null"] = /* @__PURE__ */ Object.freeze(["def_absent", "def_explicit_value", "def_explicit_null"] as const);
+export function decodeDefaultPresence(raw: unknown): DecodeResult<DefaultPresence> { return _runDecoder(_dec_DefaultPresence, raw); }
+export function assertDefaultPresence(raw: unknown): DefaultPresence { return _runAsserter("DefaultPresence", decodeDefaultPresence, raw); }
+
+export type DefaultResolution = "def_materialize" | "def_use_explicit" | "def_use_null" | "def_reject_null" | "def_missing_required" | "def_diag_non_closed";
+export const DEFAULT_RESOLUTION_MEMBERS: readonly ["def_materialize", "def_use_explicit", "def_use_null", "def_reject_null", "def_missing_required", "def_diag_non_closed"] = /* @__PURE__ */ Object.freeze(["def_materialize", "def_use_explicit", "def_use_null", "def_reject_null", "def_missing_required", "def_diag_non_closed"] as const);
+export function decodeDefaultResolution(raw: unknown): DecodeResult<DefaultResolution> { return _runDecoder(_dec_DefaultResolution, raw); }
+export function assertDefaultResolution(raw: unknown): DefaultResolution { return _runAsserter("DefaultResolution", decodeDefaultResolution, raw); }
+
+export type IntervalOrderKind = "io_numeric" | "io_duration_iso" | "io_timestamp_instant" | "io_timestamp_bytes";
+export const INTERVAL_ORDER_KIND_MEMBERS: readonly ["io_numeric", "io_duration_iso", "io_timestamp_instant", "io_timestamp_bytes"] = /* @__PURE__ */ Object.freeze(["io_numeric", "io_duration_iso", "io_timestamp_instant", "io_timestamp_bytes"] as const);
+export function decodeIntervalOrderKind(raw: unknown): DecodeResult<IntervalOrderKind> { return _runDecoder(_dec_IntervalOrderKind, raw); }
+export function assertIntervalOrderKind(raw: unknown): IntervalOrderKind { return _runAsserter("IntervalOrderKind", decodeIntervalOrderKind, raw); }
+
+export type IntervalCompareStrategy = "cmp_numeric" | "cmp_duration_ms" | "cmp_timestamp_instant";
+export const INTERVAL_COMPARE_STRATEGY_MEMBERS: readonly ["cmp_numeric", "cmp_duration_ms", "cmp_timestamp_instant"] = /* @__PURE__ */ Object.freeze(["cmp_numeric", "cmp_duration_ms", "cmp_timestamp_instant"] as const);
+export function decodeIntervalCompareStrategy(raw: unknown): DecodeResult<IntervalCompareStrategy> { return _runDecoder(_dec_IntervalCompareStrategy, raw); }
+export function assertIntervalCompareStrategy(raw: unknown): IntervalCompareStrategy { return _runAsserter("IntervalCompareStrategy", decodeIntervalCompareStrategy, raw); }
+
+export type IntervalBoundRelation = "ib_lt" | "ib_eq" | "ib_gt";
+export const INTERVAL_BOUND_RELATION_MEMBERS: readonly ["ib_lt", "ib_eq", "ib_gt"] = /* @__PURE__ */ Object.freeze(["ib_lt", "ib_eq", "ib_gt"] as const);
+export function decodeIntervalBoundRelation(raw: unknown): DecodeResult<IntervalBoundRelation> { return _runDecoder(_dec_IntervalBoundRelation, raw); }
+export function assertIntervalBoundRelation(raw: unknown): IntervalBoundRelation { return _runAsserter("IntervalBoundRelation", decodeIntervalBoundRelation, raw); }
+
+export type IntervalBoundVerdict = "ib_accept" | "ib_reject_reversed";
+export const INTERVAL_BOUND_VERDICT_MEMBERS: readonly ["ib_accept", "ib_reject_reversed"] = /* @__PURE__ */ Object.freeze(["ib_accept", "ib_reject_reversed"] as const);
+export function decodeIntervalBoundVerdict(raw: unknown): DecodeResult<IntervalBoundVerdict> { return _runDecoder(_dec_IntervalBoundVerdict, raw); }
+export function assertIntervalBoundVerdict(raw: unknown): IntervalBoundVerdict { return _runAsserter("IntervalBoundVerdict", decodeIntervalBoundVerdict, raw); }
+
 export type TaintLevel = "runtime" | "ghost_taint";
 export const TAINT_LEVEL_MEMBERS: readonly ["runtime", "ghost_taint"] = /* @__PURE__ */ Object.freeze(["runtime", "ghost_taint"] as const);
 export function decodeTaintLevel(raw: unknown): DecodeResult<TaintLevel> { return _runDecoder(_dec_TaintLevel, raw); }
@@ -200,12 +260,24 @@ export type _O_DecimalBoundOutcome = "dec_fits" | "dec_overflow" | "dec_div_by_z
 export type _O_FoldClosureVerdict = "fold_closed_ok" | "fold_reject_e329" | "fold_reject_scale_mismatch";
 type _O_FoldAccRecheckVerdict = "fold_recheck_ok" | "fold_recheck_reject_arg_type" | "fold_recheck_reject_not_closed";
 type _O_StepCheckVerdict = "step_ok" | "step_err_e506" | "step_err_e509";
-type _O_WireOptionMode = "opt_null" | "opt_omit" | "opt_undefined" | "opt_nullish";
+export type _O_WireOptionMode = "opt_null" | "opt_omit" | "opt_undefined" | "opt_nullish";
 type _O_UntaggedDisjointVerdict = "disjoint_ok" | "overlap_e312" | "non_strict_e313";
 type _O_WirePrimitiveKind = "wpk_string" | "wpk_number";
 type _O_TemporalWireMode = "temporal_omitted" | "temporal_iso_string" | "temporal_temporal_api" | "temporal_epoch_ms";
 type _O_DecimalWireMode = "dec_wire_string" | "dec_wire_number";
 type _O_TaggedDiscriminator = "disc_tag" | "disc_kind";
+export type _O_WireScalarKind = "ws_string" | "ws_int" | "ws_float" | "ws_bool" | "ws_bytes" | "ws_unit" | "ws_decimal_str" | "ws_decimal_num" | "ws_ts_iso" | "ws_ts_epoch" | "ws_dur_iso" | "ws_dur_ms";
+export type _O_WireScalarDomain = "wsd_string" | "wsd_number" | "wsd_bool" | "wsd_bytes" | "wsd_unit";
+type _O_WireShapeOverlap = "wso_disjoint" | "wso_overlap_e312";
+type _O_PositionalPayloadMode = "pos_payload_args" | "pos_payload_named";
+type _O_PositionalVariantVerdict = "pos_verdict_ok" | "pos_verdict_e315";
+type _O_MapKeyInsertVerdict = "map_insert_ok" | "map_reject_duplicate";
+type _O_DefaultPresence = "def_absent" | "def_explicit_value" | "def_explicit_null";
+type _O_DefaultResolution = "def_materialize" | "def_use_explicit" | "def_use_null" | "def_reject_null" | "def_missing_required" | "def_diag_non_closed";
+type _O_IntervalOrderKind = "io_numeric" | "io_duration_iso" | "io_timestamp_instant" | "io_timestamp_bytes";
+type _O_IntervalCompareStrategy = "cmp_numeric" | "cmp_duration_ms" | "cmp_timestamp_instant";
+type _O_IntervalBoundRelation = "ib_lt" | "ib_eq" | "ib_gt";
+type _O_IntervalBoundVerdict = "ib_accept" | "ib_reject_reversed";
 type _O_TaintLevel = "runtime" | "ghost_taint";
 type _O_GhostSink = "runtime_expr" | "action_guard" | "action_return" | "runtime_mutation" | "ghost_context";
 export type _O_IndexKind = "idx_key" | "idx_unique" | "idx_secondary";
@@ -265,6 +337,30 @@ const _mapTo_DecimalWireMode: Readonly<Record<string, _O_DecimalWireMode>> = { d
 function _dec_DecimalWireMode(raw: unknown, path: string, errs: DecodeError[]): DecimalWireMode { return _dEnum(raw, path, errs, _mapTo_DecimalWireMode, DECIMAL_WIRE_MODE_MEMBERS, "DecimalWireMode") as DecimalWireMode; }
 const _mapTo_TaggedDiscriminator: Readonly<Record<string, _O_TaggedDiscriminator>> = { disc_tag: "disc_tag", disc_kind: "disc_kind" };
 function _dec_TaggedDiscriminator(raw: unknown, path: string, errs: DecodeError[]): TaggedDiscriminator { return _dEnum(raw, path, errs, _mapTo_TaggedDiscriminator, TAGGED_DISCRIMINATOR_MEMBERS, "TaggedDiscriminator") as TaggedDiscriminator; }
+const _mapTo_WireScalarKind: Readonly<Record<string, _O_WireScalarKind>> = { ws_string: "ws_string", ws_int: "ws_int", ws_float: "ws_float", ws_bool: "ws_bool", ws_bytes: "ws_bytes", ws_unit: "ws_unit", ws_decimal_str: "ws_decimal_str", ws_decimal_num: "ws_decimal_num", ws_ts_iso: "ws_ts_iso", ws_ts_epoch: "ws_ts_epoch", ws_dur_iso: "ws_dur_iso", ws_dur_ms: "ws_dur_ms" };
+function _dec_WireScalarKind(raw: unknown, path: string, errs: DecodeError[]): WireScalarKind { return _dEnum(raw, path, errs, _mapTo_WireScalarKind, WIRE_SCALAR_KIND_MEMBERS, "WireScalarKind") as WireScalarKind; }
+const _mapTo_WireScalarDomain: Readonly<Record<string, _O_WireScalarDomain>> = { wsd_string: "wsd_string", wsd_number: "wsd_number", wsd_bool: "wsd_bool", wsd_bytes: "wsd_bytes", wsd_unit: "wsd_unit" };
+function _dec_WireScalarDomain(raw: unknown, path: string, errs: DecodeError[]): WireScalarDomain { return _dEnum(raw, path, errs, _mapTo_WireScalarDomain, WIRE_SCALAR_DOMAIN_MEMBERS, "WireScalarDomain") as WireScalarDomain; }
+const _mapTo_WireShapeOverlap: Readonly<Record<string, _O_WireShapeOverlap>> = { wso_disjoint: "wso_disjoint", wso_overlap_e312: "wso_overlap_e312" };
+function _dec_WireShapeOverlap(raw: unknown, path: string, errs: DecodeError[]): WireShapeOverlap { return _dEnum(raw, path, errs, _mapTo_WireShapeOverlap, WIRE_SHAPE_OVERLAP_MEMBERS, "WireShapeOverlap") as WireShapeOverlap; }
+const _mapTo_PositionalPayloadMode: Readonly<Record<string, _O_PositionalPayloadMode>> = { pos_payload_args: "pos_payload_args", pos_payload_named: "pos_payload_named" };
+function _dec_PositionalPayloadMode(raw: unknown, path: string, errs: DecodeError[]): PositionalPayloadMode { return _dEnum(raw, path, errs, _mapTo_PositionalPayloadMode, POSITIONAL_PAYLOAD_MODE_MEMBERS, "PositionalPayloadMode") as PositionalPayloadMode; }
+const _mapTo_PositionalVariantVerdict: Readonly<Record<string, _O_PositionalVariantVerdict>> = { pos_verdict_ok: "pos_verdict_ok", pos_verdict_e315: "pos_verdict_e315" };
+function _dec_PositionalVariantVerdict(raw: unknown, path: string, errs: DecodeError[]): PositionalVariantVerdict { return _dEnum(raw, path, errs, _mapTo_PositionalVariantVerdict, POSITIONAL_VARIANT_VERDICT_MEMBERS, "PositionalVariantVerdict") as PositionalVariantVerdict; }
+const _mapTo_MapKeyInsertVerdict: Readonly<Record<string, _O_MapKeyInsertVerdict>> = { map_insert_ok: "map_insert_ok", map_reject_duplicate: "map_reject_duplicate" };
+function _dec_MapKeyInsertVerdict(raw: unknown, path: string, errs: DecodeError[]): MapKeyInsertVerdict { return _dEnum(raw, path, errs, _mapTo_MapKeyInsertVerdict, MAP_KEY_INSERT_VERDICT_MEMBERS, "MapKeyInsertVerdict") as MapKeyInsertVerdict; }
+const _mapTo_DefaultPresence: Readonly<Record<string, _O_DefaultPresence>> = { def_absent: "def_absent", def_explicit_value: "def_explicit_value", def_explicit_null: "def_explicit_null" };
+function _dec_DefaultPresence(raw: unknown, path: string, errs: DecodeError[]): DefaultPresence { return _dEnum(raw, path, errs, _mapTo_DefaultPresence, DEFAULT_PRESENCE_MEMBERS, "DefaultPresence") as DefaultPresence; }
+const _mapTo_DefaultResolution: Readonly<Record<string, _O_DefaultResolution>> = { def_materialize: "def_materialize", def_use_explicit: "def_use_explicit", def_use_null: "def_use_null", def_reject_null: "def_reject_null", def_missing_required: "def_missing_required", def_diag_non_closed: "def_diag_non_closed" };
+function _dec_DefaultResolution(raw: unknown, path: string, errs: DecodeError[]): DefaultResolution { return _dEnum(raw, path, errs, _mapTo_DefaultResolution, DEFAULT_RESOLUTION_MEMBERS, "DefaultResolution") as DefaultResolution; }
+const _mapTo_IntervalOrderKind: Readonly<Record<string, _O_IntervalOrderKind>> = { io_numeric: "io_numeric", io_duration_iso: "io_duration_iso", io_timestamp_instant: "io_timestamp_instant", io_timestamp_bytes: "io_timestamp_bytes" };
+function _dec_IntervalOrderKind(raw: unknown, path: string, errs: DecodeError[]): IntervalOrderKind { return _dEnum(raw, path, errs, _mapTo_IntervalOrderKind, INTERVAL_ORDER_KIND_MEMBERS, "IntervalOrderKind") as IntervalOrderKind; }
+const _mapTo_IntervalCompareStrategy: Readonly<Record<string, _O_IntervalCompareStrategy>> = { cmp_numeric: "cmp_numeric", cmp_duration_ms: "cmp_duration_ms", cmp_timestamp_instant: "cmp_timestamp_instant" };
+function _dec_IntervalCompareStrategy(raw: unknown, path: string, errs: DecodeError[]): IntervalCompareStrategy { return _dEnum(raw, path, errs, _mapTo_IntervalCompareStrategy, INTERVAL_COMPARE_STRATEGY_MEMBERS, "IntervalCompareStrategy") as IntervalCompareStrategy; }
+const _mapTo_IntervalBoundRelation: Readonly<Record<string, _O_IntervalBoundRelation>> = { ib_lt: "ib_lt", ib_eq: "ib_eq", ib_gt: "ib_gt" };
+function _dec_IntervalBoundRelation(raw: unknown, path: string, errs: DecodeError[]): IntervalBoundRelation { return _dEnum(raw, path, errs, _mapTo_IntervalBoundRelation, INTERVAL_BOUND_RELATION_MEMBERS, "IntervalBoundRelation") as IntervalBoundRelation; }
+const _mapTo_IntervalBoundVerdict: Readonly<Record<string, _O_IntervalBoundVerdict>> = { ib_accept: "ib_accept", ib_reject_reversed: "ib_reject_reversed" };
+function _dec_IntervalBoundVerdict(raw: unknown, path: string, errs: DecodeError[]): IntervalBoundVerdict { return _dEnum(raw, path, errs, _mapTo_IntervalBoundVerdict, INTERVAL_BOUND_VERDICT_MEMBERS, "IntervalBoundVerdict") as IntervalBoundVerdict; }
 const _mapTo_TaintLevel: Readonly<Record<string, _O_TaintLevel>> = { runtime: "runtime", ghost_taint: "ghost_taint" };
 function _dec_TaintLevel(raw: unknown, path: string, errs: DecodeError[]): TaintLevel { return _dEnum(raw, path, errs, _mapTo_TaintLevel, TAINT_LEVEL_MEMBERS, "TaintLevel") as TaintLevel; }
 const _mapTo_GhostSink: Readonly<Record<string, _O_GhostSink>> = { runtime_expr: "runtime_expr", action_guard: "action_guard", action_return: "action_return", runtime_mutation: "runtime_mutation", ghost_context: "ghost_context" };

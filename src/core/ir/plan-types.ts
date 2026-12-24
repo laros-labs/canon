@@ -22,6 +22,7 @@ import type { Span } from '../diagnostics.ts';
 import type { CanonValue } from '../eval/values.ts';
 import type { SemType } from '../types.ts';
 import type { ChoosePlan, SetAlgebraPlan, UnionPatternProjectionPlan } from './tx-plan/types.ts';
+import type { ResolvedWireEdge, WireIntervalDescriptor, WirePlanDiagnostic } from './wire-plan/types.ts';
 
 export type {
   ChooseOrderBasis,
@@ -113,12 +114,15 @@ export interface ExecutionPlan {
   readonly missingBindings: readonly PlanSourceRef[];
 }
 
-/** Wire-level plan derived from `ExecutionPlan` closed defaults and codec edges. */
+/** Wire-level plan derived from `ExecutionPlan` closed defaults, resolved shapes, and codec edges. */
 export interface WirePlan {
   readonly schemaVersion: 1;
   readonly areaName: string;
   readonly resolvedDefaults: readonly ClosedDefaultEntry[];
   readonly codecEdges: readonly { readonly symbol: string; readonly source: PlanSourceRef }[];
+  readonly edges?: readonly ResolvedWireEdge[];
+  readonly diagnostics?: readonly WirePlanDiagnostic[];
+  readonly intervals?: readonly WireIntervalDescriptor[];
 }
 
 /** Store/transaction plan derived from `ExecutionPlan` state initializers, enum orders, and F06–F09 lowering. */

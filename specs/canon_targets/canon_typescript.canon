@@ -45,6 +45,11 @@ area canon_typescript
   binds fn live_ts_f08_choose_store(has_eligible_candidate: Bool, has_explicit_witness: Bool, witness_valid: Bool, has_dominating_binding: Bool) -> canon_core::ChooseOutcome = "../../tests/dogfood-adapters/consolidation-t5-binds.ts"::liveTsF08ChooseStore
   binds fn live_ts_f09_enum_set_order(via_to_set: Bool, has_duplicates: Bool, is_reversed: Bool, is_subset_or_alias: Bool) -> canon_core::EnumSetOrderBasis = "../../tests/dogfood-adapters/consolidation-t5-binds.ts"::liveTsF09EnumSetOrder
   binds fn live_f04_ts_decimal_bound(v: TsDecimalBoundCase) -> DecimalBoundOutcome = "../../tests/dogfood-adapters/consolidation-t3-binds.ts"::liveF04TsDecimalBound
+  binds fn live_t4_ts_f12_positional_ok(has_named: Bool, collides: Bool) -> Bool = "../../tests/dogfood-adapters/consolidation-t4-binds.ts"::liveT4TsF12PositionalOk
+  binds fn live_t4_ts_f13_nested_ok(nt: TsNestedWireType) -> Bool = "../../tests/dogfood-adapters/consolidation-t4-binds.ts"::liveT4TsF13NestedOk
+  binds fn live_t4_ts_f14_map_dup_ok(k: TsMapKeyCase) -> Bool = "../../tests/dogfood-adapters/consolidation-t4-binds.ts"::liveT4TsF14MapDupOk
+  binds fn live_t4_ts_f15_default_ok(c: TsDefaultMatCase) -> Bool = "../../tests/dogfood-adapters/consolidation-t4-binds.ts"::liveT4TsF15DefaultOk
+  binds fn live_t4_ts_f16_interval_ok(c: TsIntervalCase) -> Bool = "../../tests/dogfood-adapters/consolidation-t4-binds.ts"::liveT4TsF16IntervalOk
   binds adapter target_analyzer = "../../tests/dogfood-adapters/targets-adapter.ts"::targetAnalyzerAdapter
 
 use canon_core::{ DecimalBoundOutcome }

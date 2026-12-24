@@ -1,0 +1,57 @@
+canon 0.9
+
+fragment area canon_python
+
+pub enum PyDefaultEmitMode = py_def_literal | py_def_factory | py_def_diag_non_closed
+
+pub grid py_wire_default_emit_mode(is_closed: Bool, is_mutable: Bool) -> PyDefaultEmitMode
+  because "F15: Python wire emitters render closed scalar defaults as literals, closed mutable containers via default_factory, and emit a diagnostic for non-closed defaults."
+{
+  | is_closed | is_mutable | => mode                   |
+  | false     | _          | => py_def_diag_non_closed |
+  | true      | true       | => py_def_factory         |
+  | true      | false      | => py_def_literal         |
+}
+
+enum PyMapKeyCase = pmk_distinct | pmk_dup_diff_val | pmk_dup_same_val | pmk_dup_decimal_scale | pmk_dup_timestamp_offset
+
+enum PyDefaultMatCase = pdm_len_str | pdm_arith | pdm_bool_short_circuit | pdm_neg_decimal | pdm_explicit_null_vs_absent | pdm_non_closed_diag
+
+enum PyIntervalCase = piv_t4_dur_2h_10h_ok | piv_t4_dur_10h_2h_reject | piv_t4_dur_equal_ok | piv_t4_dur_neg_ordered_ok | piv_t4_dur_neg_reversed_reject | piv_t4_ts_iso_offset_eq_ok | piv_t4_ts_iso_reversed_reject | piv_t4_ts_bytes_ordered
+
+law py_non_closed_default_never_emits_code [pure]
+  because "F15: Any non-closed default yields py_def_diag_non_closed rather than emitting a literal or factory."
+{
+  for any is_mutable: Bool:
+    py_wire_default_emit_mode(false, is_mutable) == py_def_diag_non_closed
+}
+
+law live_t4_py_f14_map_dup_rejected [pure]
+  because "F14: Live Python Pydantic map decoder rejects duplicate semantic keys after conversion and before dict construction, including equal values, decimal scale, and timestamp offset collisions."
+{
+  for any k: PyMapKeyCase:
+    live_t4_py_f14_map_dup_ok(k) == (k == pmk_distinct)
+}
+
+law live_t4_py_f15_defaults_materialized [pure]
+  because "F15 (G7): Live py-app and py-pydantic materialize Core ClosedDefaultEntry values identically and surface a source diagnostic for non-closed defaults."
+{
+  for any c: PyDefaultMatCase:
+    live_t4_py_f15_default_ok(c)
+}
+
+law live_t4_py_f16_intervals_ordered [pure]
+  because "F16: Live py-app and py-pydantic order ISO durations numerically (incl. equal and negative bounds) and compare ISO and bytes timestamp instants cleanly."
+{
+  for any c: PyIntervalCase:
+    live_t4_py_f16_interval_ok(c)
+}
+
+example "Python default emit mode policy (F15)"
+  because "Verify closed scalars emit literals, closed mutable containers emit factories, and non-closed defaults emit diagnostics."
+{
+  expect py_wire_default_emit_mode(true, false) == py_def_literal
+  expect py_wire_default_emit_mode(true, true) == py_def_factory
+  expect py_wire_default_emit_mode(false, false) == py_def_diag_non_closed
+  expect py_wire_default_emit_mode(false, true) == py_def_diag_non_closed
+}
