@@ -167,9 +167,11 @@ export function stripRedirectionsAndCheck(
       let j = i;
       if (isFdRedir) j++;
       if (seg[j] === '>') j++;
-      if (seg[j] === '>' || seg[j] === '|' || seg[j] === '&') j++;
+      const isAmpRedir = seg[j] === '&';
+      if (seg[j] === '>' || seg[j] === '|' || isAmpRedir) j++;
       const { target, nextIdx } = readRedirectionTarget(seg, j);
-      if (blockedTarget === null && target.length > 0 && isProtected(target)) {
+      const isFdDup = isAmpRedir && /^(?:\d+|-)$/.test(target);
+      if (blockedTarget === null && !isFdDup && target.length > 0 && isProtected(target)) {
         blockedTarget = target;
       }
       i = nextIdx - 1;

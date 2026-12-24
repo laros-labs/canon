@@ -51,6 +51,10 @@ area canon_core
   binds fn live_v09_track4_case(c: Track4CoreParityCase) -> Bool = "../../tests/dogfood-adapters/v09-track4-binds.ts"::liveV09Track4CoreCase
   binds fn live_track4_fingerprint_and_cache(m: FingerprintMutationKind) -> Bool = "../../tests/dogfood-adapters/v09-track4-binds.ts"::liveTrack4FingerprintAndCache
   binds fn live_track4_directed_search(k: DirectedSearchKind) -> Bool = "../../tests/dogfood-adapters/v09-track4-binds.ts"::liveTrack4DirectedSearch
+  binds fn live_op_inventory_complete(family: TargetFamily, feat: TargetFeature) -> Bool = "../../tests/dogfood-adapters/consolidation-t1-binds.ts"::liveOpInventoryComplete
+  binds fn live_plan_validation_gate(has_unsupported: Bool, has_invalid_default: Bool, has_ghost_leak: Bool, has_missing_binding: Bool) -> ValidationGateOutcome = "../../tests/dogfood-adapters/consolidation-t1-binds.ts"::livePlanValidationGate
+  binds fn live_core_enum_order_pilot(s: PilotOrderScenario) -> Bool = "../../tests/dogfood-adapters/consolidation-t1-binds.ts"::liveCoreEnumOrderPilot
+  binds fn live_core_closed_default_pilot(s: PilotDefaultScenario) -> Bool = "../../tests/dogfood-adapters/consolidation-t1-binds.ts"::liveCoreClosedDefaultPilot
 
 lattice DiagnosticSeverity = warning < error
 

@@ -4,12 +4,9 @@
  */
 
 import type { ProgramEnv } from '../../../core/env.ts';
-import { formatDecimal } from '../../../core/eval/decimal.ts';
-import { evalIrExpr } from '../../../core/eval/ir-exec.ts';
-import type { CanonValue } from '../../../core/eval/values.ts';
-import { needsBoxedOption } from '../../../core/ir/canonical.ts';
-import { unwrapType, type SemType } from '../../../core/types.ts';
-import { enumOrdinalConstForType, collectStoreEnumOrdinals, storeCmpCallExpr, storeCmpFnExpr } from './store-combinators-emit.ts';
+import { planTransaction } from '../../../core/ir/plan-transaction.ts';
+import type { EnumOrderDescriptor } from '../../../core/ir/plan-types.ts';
+import { emitCanonValueToTs, enumOrderCmpFnExpr, lookupEnumOrder } from '../shared/emit-value.ts';
 import {
   camelIdent,
   pascalIdent,
@@ -25,93 +22,12 @@ import {
   type StoreEntityPlan,
 } from './store-types.ts';
 
-function emitCanonValueToTs(
-  val: CanonValue,
-  semType: SemType,
-  plan: StoreAreaPlan,
-  usesBigInt: boolean,
-  rtNeeds: Set<string>,
-): string {
-  const u = unwrapType(semType);
-  const rec = (v: CanonValue, t: SemType): string => emitCanonValueToTs(v, t, plan, usesBigInt, rtNeeds);
-  switch (val.kind) {
-    case 'unit': return 'undefined';
-    case 'bool': return val.value ? 'true' : 'false';
-    case 'int': return usesBigInt ? `${val.value}n` : `${Number(val.value)}`;
-    case 'timestamp':
-    case 'duration': return usesBigInt ? `${val.ticks}n` : `${Number(val.ticks)}`;
-    case 'decimal':
-      if (plan.decimalRuntime === 'metior') {
-        rtNeeds.add('parseCanonDecimalLiteral');
-        return `parseCanonDecimalLiteral(${JSON.stringify(formatDecimal(val))})`;
-      }
-      rtNeeds.add('makeCanonDecimal');
-      return `makeCanonDecimal(${val.mantissa === 0n ? '0n' : `${val.mantissa}n`}, ${val.scale})`;
-    case 'string': return JSON.stringify(val.value);
-    case 'enum':
-    case 'lattice': return `(${JSON.stringify(val.member)} as const)`;
-    case 'option': {
-      const elemT: SemType = u.kind === 'option' ? u.elem : { kind: 'unit' };
-      if (u.kind === 'option' && needsBoxedOption(elemT)) {
-        if (val.value === null) { rtNeeds.add('canonNone'); return 'canonNone()'; }
-        rtNeeds.add('canonSome');
-        return `canonSome(${rec(val.value, elemT)})`;
-      }
-      return val.value === null ? 'null' : rec(val.value, elemT);
-    }
-    case 'result': {
-      if (val.ok) { rtNeeds.add('ok'); return `ok(${rec(val.value, u.kind === 'result' ? u.ok : { kind: 'unit' })})`; }
-      rtNeeds.add('err');
-      return `err(${rec(val.value, u.kind === 'result' ? u.err : { kind: 'unit' })})`;
-    }
-    case 'list': {
-      const elT: SemType = u.kind === 'list' ? u.elem : { kind: 'unit' };
-      return `[${val.elements.map(el => rec(el, elT)).join(', ')}]`;
-    }
-    case 'tuple':
-      return `([${val.elements.map((el, i) => rec(el, u.kind === 'tuple' ? (u.elems[i] ?? { kind: 'unit' }) : { kind: 'unit' })).join(', ')}] as const)`;
-    case 'set': {
-      rtNeeds.add('dedupSortBy');
-      const elT: SemType = u.kind === 'set' ? u.elem : { kind: 'unit' };
-      const cmp = u.kind === 'set' ? storeCmpFnExpr(elT, plan) : 'compareStoreValues';
-      return `dedupSortBy([${val.elements.map(el => rec(el, elT)).join(', ')}], _x => _x, ${cmp})`;
-    }
-    case 'map': {
-      const kT: SemType = u.kind === 'map' ? u.key : { kind: 'unit' };
-      const vT: SemType = u.kind === 'map' ? u.value : { kind: 'unit' };
-      const entries = val.entries.map(e => `[${rec(e.key, kT)}, ${rec(e.value, vT)}] as const`).join(', ');
-      return `[${entries}].sort((_a, _b) => ${storeCmpCallExpr(kT, '_a[0]', '_b[0]', plan)})`;
-    }
-    case 'record': {
-      const fields = val.fields.map(f => `${f.name}: ${rec(f.value, u.kind === 'record' ? (u.fields.get(f.name) ?? { kind: 'unit' }) : { kind: 'unit' })}`);
-      return `{ ${fields.join(', ')} }`;
-    }
-    case 'interval': {
-      const elT: SemType = u.kind === 'interval' ? u.elem : { kind: 'unit' };
-      return `{ start: ${rec(val.start, elT)}, end: ${rec(val.end, elT)} }`;
-    }
-    case 'union': {
-      if (u.kind === 'union') {
-        const nf = u.namedVariants?.get(val.variant);
-        if (nf !== undefined) {
-          const props = [`kind: ${JSON.stringify(val.variant)} as const`, ...nf.map((f, i) => `${f.name}: ${rec(val.args[i]!, f.type)}`)];
-          return `{ ${props.join(', ')} }`;
-        }
-        const argTs = u.variants.get(val.variant) ?? [];
-        if (val.args.length === 0) return `{ kind: ${JSON.stringify(val.variant)} as const }`;
-        const args = val.args.map((a, i) => rec(a, argTs[i] ?? { kind: 'unit' }));
-        return `{ kind: ${JSON.stringify(val.variant)} as const, args: [${args.join(', ')}] as const }`;
-      }
-      if (val.args.length === 0) return `{ kind: ${JSON.stringify(val.variant)} as const }`;
-      return `{ kind: ${JSON.stringify(val.variant)} as const, args: [${val.args.map(a => rec(a, { kind: 'unit' })).join(', ')}] as const }`;
-    }
-    default:
-      throw new Error(`Unsupported evaluated state value kind "${val.kind}" in TS StorePort codegen`);
-  }
-}
-
-function emitIndexMatcherBody(lines: string[], e: StoreEntityPlan, idxName: string, fields: readonly string[], isUnique: boolean, plan: StoreAreaPlan): void {
-  void isUnique;
+function emitIndexMatcherBody(
+  lines: string[],
+  e: StoreEntityPlan,
+  fields: readonly string[],
+  enumOrders: ReadonlyMap<string, EnumOrderDescriptor>,
+): void {
   lines.push(`        const out: ${storeEntityRowType(e)}[] = [];`);
   lines.push(`        const p = Number(query.prefix);`);
   lines.push(`        for (const row of table.values()) {`);
@@ -120,8 +36,7 @@ function emitIndexMatcherBody(lines: string[], e: StoreEntityPlan, idxName: stri
     const f = fields[i]!;
     const prop = JSON.stringify(f);
     const fSem = e.sem.fields.get(f)?.type;
-    const ordConst = fSem !== undefined ? enumOrdinalConstForType(fSem, plan) : undefined;
-    const rangeCmpArg = ordConst !== undefined ? `, (_a, _b) => (${ordConst}[_a as string] ?? 0) - (${ordConst}[_b as string] ?? 0)` : '';
+    const rangeCmpArg = fSem !== undefined && lookupEnumOrder(fSem, enumOrders) !== undefined ? `, ${enumOrderCmpFnExpr(fSem, enumOrders)}` : '';
     lines.push(`          if (ok && p > ${i + 1}) {`);
     lines.push(`            const qv = (${prop} in query ? (query as { readonly ${f}?: unknown }).${f} : undefined);`);
     lines.push(`            if (!storeValuesEqual(row.${f}, qv)) ok = false;`);
@@ -142,7 +57,6 @@ function emitIndexMatcherBody(lines: string[], e: StoreEntityPlan, idxName: stri
   lines.push(`        }`);
   lines.push(`        out.sort((a, b) => compareStoreValues(a.${e.keyField}, b.${e.keyField}));`);
   lines.push(`        return out;`);
-  void idxName;
 }
 
 export function emitInMemoryStoreFile(
@@ -161,17 +75,32 @@ export function emitInMemoryStoreFile(
 
   const rtNeeds = new Set<string>(['SpecUniqueConstraintError', 'compareStoreValues', 'matchesRangeBound', 'storeKeyTag', 'storeValuesEqual']);
   const usesBigInt = storeIntUsesBigInt(plan.area.areaName, undefined, plan.cfg);
+  const txPlan = planTransaction(plan.area, program);
   let defaultStateFields: string[] | null = null;
+  let defaultStateError = 'Default state requires explicit initialState';
   if (plan.physicalStateFields.length > 0) {
     const initRtNeeds = new Set<string>();
-    try {
-      defaultStateFields = plan.physicalStateFields.map(sf => {
-        const val = evalIrExpr(sf.init, new Map(), plan.irArea, plan.area, program, undefined, 0, undefined, sf.type);
-        return `    ${sf.name}: ${emitCanonValueToTs(val, sf.type, plan, usesBigInt, initRtNeeds)},`;
-      });
+    const emitted: string[] = [];
+    let failed = false;
+    for (const sf of plan.physicalStateFields) {
+      const entry = txPlan.stateInitializers.find(e => e.ownerKind === 'state' && e.fieldName === sf.name);
+      if (entry === undefined || entry.status !== 'ok' || entry.value === undefined) {
+        defaultStateError = entry?.error
+          ? `Default state requires explicit initialState (${sf.name}): ${entry.error}`
+          : `Default state requires explicit initialState (${sf.name})`;
+        failed = true;
+        break;
+      }
+      emitted.push(`    ${sf.name}: ${emitCanonValueToTs(entry.value, sf.type, {
+        usesBigInt,
+        decimalRuntime: plan.decimalRuntime,
+        enumOrders: txPlan.enumOrders,
+        rtNeeds: initRtNeeds,
+      })},`);
+    }
+    if (!failed) {
+      defaultStateFields = emitted;
       for (const n of initRtNeeds) rtNeeds.add(n);
-    } catch {
-      defaultStateFields = null;
     }
   }
   const lines: string[] = [
@@ -179,10 +108,6 @@ export function emitInMemoryStoreFile(
     `import type { ${storeTypes.join(', ')} } from ${JSON.stringify(storeImportPath)};`,
     `import { ${[...rtNeeds].join(', ')}, type RangeBound } from ${JSON.stringify(runtimeImportPath)};`,
   ];
-  const ordConsts = collectStoreEnumOrdinals(plan).map(o => o.constName);
-  if (ordConsts.length > 0) {
-    lines.push(`import { ${ordConsts.join(', ')} } from ${JSON.stringify(storeImportPath)};`);
-  }
   for (const depArea of plan.depAreas) {
     const depPath = depInMemoryImports.get(depArea);
     if (depPath !== undefined) {
@@ -212,7 +137,7 @@ export function emitInMemoryStoreFile(
   if (plan.physicalStateFields.length > 0) {
     lines.push(`function _default${plan.pascal}State(): ${plan.pascal}StateRow {`);
     if (defaultStateFields === null) {
-      lines.push('  throw new Error("Default state requires explicit initialState");');
+      lines.push(`  throw new Error(${JSON.stringify(defaultStateError)});`);
     } else {
       lines.push('  return {');
       lines.push(...defaultStateFields);
@@ -336,7 +261,7 @@ export function emitInMemoryStoreFile(
     for (const idx of e.indexes) {
       lines.push(`        async ${storeFindMethod(e, idx.name)}(query) {`);
       lines.push(`          const table = tbl_${e.name};`);
-      emitIndexMatcherBody(lines, e, idx.name, idx.fields, idx.kind === 'unique', plan);
+      emitIndexMatcherBody(lines, e, idx.fields, txPlan.enumOrders);
       lines.push('        },');
     }
 

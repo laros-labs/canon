@@ -1,0 +1,110 @@
+canon 0.9
+
+fragment area canon_core
+
+pub enum TargetFamily = fam_ts | fam_python
+
+pub enum TargetFeature = feat_app | feat_zod | feat_pydantic | feat_store | feat_oracle | feat_adapter
+
+pub grid target_feature_allowed(family: TargetFamily, feat: TargetFeature) -> Bool
+  because "Option A unifies public codegen into ts and python target families with composable features, rejecting framework-mismatched schema emitters."
+{
+  | family     | feat          | => allowed |
+  | fam_ts     | feat_app      | => true    |
+  | fam_ts     | feat_zod      | => true    |
+  | fam_ts     | feat_pydantic | => false   |
+  | fam_ts     | feat_store    | => true    |
+  | fam_ts     | feat_oracle   | => true    |
+  | fam_ts     | feat_adapter  | => true    |
+  | fam_python | feat_app      | => true    |
+  | fam_python | feat_zod      | => false   |
+  | fam_python | feat_pydantic | => true    |
+  | fam_python | feat_store    | => true    |
+  | fam_python | feat_oracle   | => true    |
+  | fam_python | feat_adapter  | => true    |
+}
+
+pub enum PlanLayer = layer_execution | layer_wire | layer_transaction | layer_validation | layer_witness
+
+pub enum OpCapabilityStatus = cap_supported | cap_unsupported
+
+pub enum ValidationGateOutcome = gate_ok | gate_unsupported_op | gate_invalid_default | gate_ghost_leak | gate_missing_binding
+
+pub grid plan_validation_outcome(has_unsupported: Bool, has_invalid_default: Bool, has_ghost_leak: Bool, has_missing_binding: Bool) -> ValidationGateOutcome
+  because "Core plan validation classifies plan faults deterministically with precedence unsupported op, ghost leak, invalid default, missing binding, then ok."
+{
+  | has_unsupported | has_invalid_default | has_ghost_leak | has_missing_binding | => outcome              |
+  | true            | _                   | _              | _                   | => gate_unsupported_op  |
+  | false           | _                   | true           | _                   | => gate_ghost_leak      |
+  | false           | true                | false          | _                   | => gate_invalid_default |
+  | false           | false               | false          | true                | => gate_missing_binding |
+  | false           | false               | false          | false               | => gate_ok              |
+}
+
+enum PilotOrderScenario = ord_reverse_alpha | ord_duplicate_input | ord_subset_alias | ord_imported_enum
+
+enum PilotDefaultScenario = def_int_expr | def_bool_short_circuit | def_enum_member | def_decimal_literal | def_non_closed_ref
+
+law target_feature_matrix_sound [pure]
+  because "Both families allow app, store, oracle, and adapter; ts allows zod and rejects pydantic; python allows pydantic and rejects zod."
+{
+  for any family: TargetFamily, feat: TargetFeature:
+    ((feat == feat_app or feat == feat_store or feat == feat_oracle or feat == feat_adapter) implies target_feature_allowed(family, feat)) and ((family == fam_ts and feat == feat_zod) implies target_feature_allowed(family, feat)) and ((family == fam_ts and feat == feat_pydantic) implies not target_feature_allowed(family, feat)) and ((family == fam_python and feat == feat_pydantic) implies target_feature_allowed(family, feat)) and ((family == fam_python and feat == feat_zod) implies not target_feature_allowed(family, feat))
+}
+
+law plan_validation_blocks_any_fault [pure]
+  because "plan_validation_outcome returns gate_ok if and only if no fault flag is set."
+{
+  for any u: Bool, d: Bool, g: Bool, m: Bool:
+    (plan_validation_outcome(u, d, g, m) == gate_ok) == (not u and not d and not g and not m)
+}
+
+law live_op_inventory_covers_matrix [pure]
+  because "The live Core operation inventory covers every target family and feature combination defined in the consolidation matrix."
+{
+  for any family: TargetFamily, feat: TargetFeature:
+    live_op_inventory_complete(family, feat)
+}
+
+law live_plan_validation_matches_grid [pure]
+  because "Live Core validatePlan matches the deterministic fault-precedence grid across all boolean fault combinations."
+{
+  for any u: Bool, d: Bool, g: Bool, m: Bool:
+    live_plan_validation_gate(u, d, g, m) == plan_validation_outcome(u, d, g, m)
+}
+
+law live_core_enum_order_pilot_holds [pure]
+  because "Core enum-ordering lowering preserves declaration order across reverse-alpha, duplicate, subset-alias, and imported-enum scenarios."
+{
+  for any s: PilotOrderScenario:
+    live_core_enum_order_pilot(s)
+}
+
+law live_core_closed_default_pilot_holds [pure]
+  because "Core closed-default evaluation handles int expressions, short-circuit booleans, enum members, decimal literals, and rejects non-closed references."
+{
+  for any s: PilotDefaultScenario:
+    live_core_closed_default_pilot(s)
+}
+
+example "consolidation target feature matrix and validation gate precedence"
+  because "Verify Option A target feature gating and deterministic plan_validation_outcome precedence across combined faults."
+{
+  expect target_feature_allowed(fam_ts, feat_app)
+  expect target_feature_allowed(fam_ts, feat_zod)
+  expect not target_feature_allowed(fam_ts, feat_pydantic)
+  expect target_feature_allowed(fam_ts, feat_store)
+  expect target_feature_allowed(fam_ts, feat_oracle)
+  expect target_feature_allowed(fam_ts, feat_adapter)
+  expect target_feature_allowed(fam_python, feat_app)
+  expect not target_feature_allowed(fam_python, feat_zod)
+  expect target_feature_allowed(fam_python, feat_pydantic)
+  expect target_feature_allowed(fam_python, feat_store)
+  expect target_feature_allowed(fam_python, feat_oracle)
+  expect target_feature_allowed(fam_python, feat_adapter)
+  expect plan_validation_outcome(false, false, false, false) == gate_ok
+  expect plan_validation_outcome(false, false, false, true) == gate_missing_binding
+  expect plan_validation_outcome(false, true, false, true) == gate_invalid_default
+  expect plan_validation_outcome(false, true, true, true) == gate_ghost_leak
+  expect plan_validation_outcome(true, true, true, true) == gate_unsupported_op
+}

@@ -30,6 +30,31 @@ export const ACTIVE_TARGET_MEMBERS: readonly ["typescript", "python"] = /* @__PU
 export function decodeActiveTarget(raw: unknown): DecodeResult<ActiveTarget> { return _runDecoder(_dec_ActiveTarget, raw); }
 export function assertActiveTarget(raw: unknown): ActiveTarget { return _runAsserter("ActiveTarget", decodeActiveTarget, raw); }
 
+export type TargetFamily = "fam_ts" | "fam_python";
+export const TARGET_FAMILY_MEMBERS: readonly ["fam_ts", "fam_python"] = /* @__PURE__ */ Object.freeze(["fam_ts", "fam_python"] as const);
+export function decodeTargetFamily(raw: unknown): DecodeResult<TargetFamily> { return _runDecoder(_dec_TargetFamily, raw); }
+export function assertTargetFamily(raw: unknown): TargetFamily { return _runAsserter("TargetFamily", decodeTargetFamily, raw); }
+
+export type TargetFeature = "feat_app" | "feat_zod" | "feat_pydantic" | "feat_store" | "feat_oracle" | "feat_adapter";
+export const TARGET_FEATURE_MEMBERS: readonly ["feat_app", "feat_zod", "feat_pydantic", "feat_store", "feat_oracle", "feat_adapter"] = /* @__PURE__ */ Object.freeze(["feat_app", "feat_zod", "feat_pydantic", "feat_store", "feat_oracle", "feat_adapter"] as const);
+export function decodeTargetFeature(raw: unknown): DecodeResult<TargetFeature> { return _runDecoder(_dec_TargetFeature, raw); }
+export function assertTargetFeature(raw: unknown): TargetFeature { return _runAsserter("TargetFeature", decodeTargetFeature, raw); }
+
+export type PlanLayer = "layer_execution" | "layer_wire" | "layer_transaction" | "layer_validation" | "layer_witness";
+export const PLAN_LAYER_MEMBERS: readonly ["layer_execution", "layer_wire", "layer_transaction", "layer_validation", "layer_witness"] = /* @__PURE__ */ Object.freeze(["layer_execution", "layer_wire", "layer_transaction", "layer_validation", "layer_witness"] as const);
+export function decodePlanLayer(raw: unknown): DecodeResult<PlanLayer> { return _runDecoder(_dec_PlanLayer, raw); }
+export function assertPlanLayer(raw: unknown): PlanLayer { return _runAsserter("PlanLayer", decodePlanLayer, raw); }
+
+export type OpCapabilityStatus = "cap_supported" | "cap_unsupported";
+export const OP_CAPABILITY_STATUS_MEMBERS: readonly ["cap_supported", "cap_unsupported"] = /* @__PURE__ */ Object.freeze(["cap_supported", "cap_unsupported"] as const);
+export function decodeOpCapabilityStatus(raw: unknown): DecodeResult<OpCapabilityStatus> { return _runDecoder(_dec_OpCapabilityStatus, raw); }
+export function assertOpCapabilityStatus(raw: unknown): OpCapabilityStatus { return _runAsserter("OpCapabilityStatus", decodeOpCapabilityStatus, raw); }
+
+export type ValidationGateOutcome = "gate_ok" | "gate_unsupported_op" | "gate_invalid_default" | "gate_ghost_leak" | "gate_missing_binding";
+export const VALIDATION_GATE_OUTCOME_MEMBERS: readonly ["gate_ok", "gate_unsupported_op", "gate_invalid_default", "gate_ghost_leak", "gate_missing_binding"] = /* @__PURE__ */ Object.freeze(["gate_ok", "gate_unsupported_op", "gate_invalid_default", "gate_ghost_leak", "gate_missing_binding"] as const);
+export function decodeValidationGateOutcome(raw: unknown): DecodeResult<ValidationGateOutcome> { return _runDecoder(_dec_ValidationGateOutcome, raw); }
+export function assertValidationGateOutcome(raw: unknown): ValidationGateOutcome { return _runAsserter("ValidationGateOutcome", decodeValidationGateOutcome, raw); }
+
 export type StepCheckVerdict = "step_ok" | "step_err_e506" | "step_err_e509";
 export const STEP_CHECK_VERDICT_MEMBERS: readonly ["step_ok", "step_err_e506", "step_err_e509"] = /* @__PURE__ */ Object.freeze(["step_ok", "step_err_e506", "step_err_e509"] as const);
 export function decodeStepCheckVerdict(raw: unknown): DecodeResult<StepCheckVerdict> { return _runDecoder(_dec_StepCheckVerdict, raw); }
@@ -97,6 +122,11 @@ type _O_ActionLivenessVerdict = "action_live" | "dead_action_w412";
 export type _O_OwnsPatternKind = "dir_prefix_pat" | "glob_pat" | "exact_file_pat";
 type _O_ClauseTargetQualifier = "unqualified" | "for_typescript" | "for_python";
 type _O_ActiveTarget = "typescript" | "python";
+type _O_TargetFamily = "fam_ts" | "fam_python";
+type _O_TargetFeature = "feat_app" | "feat_zod" | "feat_pydantic" | "feat_store" | "feat_oracle" | "feat_adapter";
+type _O_PlanLayer = "layer_execution" | "layer_wire" | "layer_transaction" | "layer_validation" | "layer_witness";
+type _O_OpCapabilityStatus = "cap_supported" | "cap_unsupported";
+type _O_ValidationGateOutcome = "gate_ok" | "gate_unsupported_op" | "gate_invalid_default" | "gate_ghost_leak" | "gate_missing_binding";
 type _O_StepCheckVerdict = "step_ok" | "step_err_e506" | "step_err_e509";
 type _O_WireOptionMode = "opt_null" | "opt_omit" | "opt_undefined" | "opt_nullish";
 type _O_UntaggedDisjointVerdict = "disjoint_ok" | "overlap_e312" | "non_strict_e313";
@@ -119,6 +149,16 @@ const _mapTo_ClauseTargetQualifier: Readonly<Record<string, _O_ClauseTargetQuali
 function _dec_ClauseTargetQualifier(raw: unknown, path: string, errs: DecodeError[]): ClauseTargetQualifier { return _dEnum(raw, path, errs, _mapTo_ClauseTargetQualifier, CLAUSE_TARGET_QUALIFIER_MEMBERS, "ClauseTargetQualifier") as ClauseTargetQualifier; }
 const _mapTo_ActiveTarget: Readonly<Record<string, _O_ActiveTarget>> = { typescript: "typescript", python: "python" };
 function _dec_ActiveTarget(raw: unknown, path: string, errs: DecodeError[]): ActiveTarget { return _dEnum(raw, path, errs, _mapTo_ActiveTarget, ACTIVE_TARGET_MEMBERS, "ActiveTarget") as ActiveTarget; }
+const _mapTo_TargetFamily: Readonly<Record<string, _O_TargetFamily>> = { fam_ts: "fam_ts", fam_python: "fam_python" };
+function _dec_TargetFamily(raw: unknown, path: string, errs: DecodeError[]): TargetFamily { return _dEnum(raw, path, errs, _mapTo_TargetFamily, TARGET_FAMILY_MEMBERS, "TargetFamily") as TargetFamily; }
+const _mapTo_TargetFeature: Readonly<Record<string, _O_TargetFeature>> = { feat_app: "feat_app", feat_zod: "feat_zod", feat_pydantic: "feat_pydantic", feat_store: "feat_store", feat_oracle: "feat_oracle", feat_adapter: "feat_adapter" };
+function _dec_TargetFeature(raw: unknown, path: string, errs: DecodeError[]): TargetFeature { return _dEnum(raw, path, errs, _mapTo_TargetFeature, TARGET_FEATURE_MEMBERS, "TargetFeature") as TargetFeature; }
+const _mapTo_PlanLayer: Readonly<Record<string, _O_PlanLayer>> = { layer_execution: "layer_execution", layer_wire: "layer_wire", layer_transaction: "layer_transaction", layer_validation: "layer_validation", layer_witness: "layer_witness" };
+function _dec_PlanLayer(raw: unknown, path: string, errs: DecodeError[]): PlanLayer { return _dEnum(raw, path, errs, _mapTo_PlanLayer, PLAN_LAYER_MEMBERS, "PlanLayer") as PlanLayer; }
+const _mapTo_OpCapabilityStatus: Readonly<Record<string, _O_OpCapabilityStatus>> = { cap_supported: "cap_supported", cap_unsupported: "cap_unsupported" };
+function _dec_OpCapabilityStatus(raw: unknown, path: string, errs: DecodeError[]): OpCapabilityStatus { return _dEnum(raw, path, errs, _mapTo_OpCapabilityStatus, OP_CAPABILITY_STATUS_MEMBERS, "OpCapabilityStatus") as OpCapabilityStatus; }
+const _mapTo_ValidationGateOutcome: Readonly<Record<string, _O_ValidationGateOutcome>> = { gate_ok: "gate_ok", gate_unsupported_op: "gate_unsupported_op", gate_invalid_default: "gate_invalid_default", gate_ghost_leak: "gate_ghost_leak", gate_missing_binding: "gate_missing_binding" };
+function _dec_ValidationGateOutcome(raw: unknown, path: string, errs: DecodeError[]): ValidationGateOutcome { return _dEnum(raw, path, errs, _mapTo_ValidationGateOutcome, VALIDATION_GATE_OUTCOME_MEMBERS, "ValidationGateOutcome") as ValidationGateOutcome; }
 const _mapTo_StepCheckVerdict: Readonly<Record<string, _O_StepCheckVerdict>> = { step_ok: "step_ok", step_err_e506: "step_err_e506", step_err_e509: "step_err_e509" };
 function _dec_StepCheckVerdict(raw: unknown, path: string, errs: DecodeError[]): StepCheckVerdict { return _dEnum(raw, path, errs, _mapTo_StepCheckVerdict, STEP_CHECK_VERDICT_MEMBERS, "StepCheckVerdict") as StepCheckVerdict; }
 const _mapTo_WireOptionMode: Readonly<Record<string, _O_WireOptionMode>> = { opt_null: "opt_null", opt_omit: "opt_omit", opt_undefined: "opt_undefined", opt_nullish: "opt_nullish" };

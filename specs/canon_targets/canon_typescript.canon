@@ -37,6 +37,8 @@ area canon_typescript
   binds fn live_ts_store_parity_case(c: TsStoreParityCase) -> Bool = "../../tests/dogfood-adapters/v09-track3-binds.ts"::liveTsStoreParityCase
   binds fn live_ts_store_ghost_witness(has_ghost_entity: Bool, has_ghost_state: Bool) -> Bool = "../../tests/dogfood-adapters/v09-track3-binds.ts"::liveTsStoreGhostWitness
   binds fn live_ts_track4_case(c: TsTrack4ParityCase) -> Bool = "../../tests/dogfood-adapters/v09-track4-binds.ts"::liveTsTrack4Case
+  binds fn live_ts_pilot_case(c: TsPilotCase) -> Bool = "../../tests/dogfood-adapters/consolidation-t1-binds.ts"::liveTsPilotCase
+  binds fn live_ts_pilot_no_local_eval() -> Bool = "../../tests/dogfood-adapters/consolidation-t1-binds.ts"::liveTsPilotNoLocalEval
   binds adapter target_analyzer = "../../tests/dogfood-adapters/targets-adapter.ts"::targetAnalyzerAdapter
 
 use canon_targets::{ BoundaryDiagnostic, ConcurrencyPoolState, ConcurrencyPoolVerdict, ImportKind, SchemaCheckResult, concurrency_pool_policy, effective_fc_seed, import_boundary_verdict }

@@ -7,6 +7,7 @@ export * from './adapter.ts';
 export * from './adapter-step.ts';
 export * from './lockdir.ts';
 export * from './runtime/coverage-witness.ts';
+export * from './runtime/witness-decode.ts';
 export * from './runtime/witness-replay.ts';
 export * from './runtime/witness-trace.ts';
 export * from './ast.ts';

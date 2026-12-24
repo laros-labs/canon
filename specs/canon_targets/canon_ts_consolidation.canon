@@ -1,0 +1,18 @@
+canon 0.9
+
+fragment area canon_typescript
+
+enum TsPilotCase = ts_pilot_enum_order | ts_pilot_closed_defaults | ts_pilot_seeded_order_mutation
+
+law live_ts_pilot_passes [pure]
+  because "TypeScript lowering pilot preserves declaration-order enums, evaluates closed defaults via Core plans, and catches seeded order mutations."
+{
+  for any c: TsPilotCase:
+    live_ts_pilot_case(c)
+}
+
+law live_ts_pilot_uses_core_lowering [pure]
+  because "TypeScript pilot consumes Core lowering outputs without duplicating local semantic evaluation."
+{
+  live_ts_pilot_no_local_eval()
+}

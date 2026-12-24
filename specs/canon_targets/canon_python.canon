@@ -14,6 +14,8 @@ area canon_python
   binds fn live_py_store_parity_case(c: PyStoreParityCase) -> Bool = "../../tests/dogfood-adapters/v09-track3-binds.ts"::livePyStoreParityCase
   binds fn live_py_store_ghost_witness(has_ghost_entity: Bool, has_ghost_state: Bool) -> Bool = "../../tests/dogfood-adapters/v09-track3-binds.ts"::livePyStoreGhostWitness
   binds fn live_py_track4_case(c: PyTrack4ParityCase) -> Bool = "../../tests/dogfood-adapters/v09-track4-binds.ts"::livePyTrack4Case
+  binds fn live_py_pilot_case(c: PyPilotCase) -> Bool = "../../tests/dogfood-adapters/consolidation-t1-binds.ts"::livePyPilotCase
+  binds fn live_py_pilot_no_local_eval() -> Bool = "../../tests/dogfood-adapters/consolidation-t1-binds.ts"::livePyPilotNoLocalEval
 
 enum PyWireCase = int_exact | int_fraction | int_whole_float | int_string | int_bool | bool_exact | bool_int | bool_str | str_exact | str_int | unit_none | unit_int | union_ok | union_extra_arg | union_missing_arg | union_omitted_args | union_nullary_ok | union_nullary_extra
 

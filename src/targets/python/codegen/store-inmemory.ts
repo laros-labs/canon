@@ -1,102 +1,15 @@
 import type { ProgramEnv } from '../../../core/env.ts';
-import { formatDecimal } from '../../../core/eval/decimal.ts';
-import { evalIrExpr } from '../../../core/eval/ir-exec.ts';
-import type { CanonValue } from '../../../core/eval/values.ts';
-import { unwrapType, type SemType } from '../../../core/types.ts';
-import { entityKeyStr, pySafeIdent, toPascal, type StoreAreaMeta, type StoreEntityMeta } from './store-types.ts';
-
-function formatPyTuple(items: readonly string[]): string {
-  if (items.length === 0) return '()';
-  return items.length === 1 ? `(${items[0]!},)` : `(${items.join(', ')})`;
-}
-
-/** Emits a Python literal expression matching an already-evaluated Core `CanonValue`. */
-function emitCanonValueToPy(
-  val: CanonValue,
-  semType: SemType,
-  helperNameByKey: ReadonlyMap<string, string>,
-  storeNeeds: Set<string>,
-): string {
-  const u = unwrapType(semType);
-  const rec = (v: CanonValue, t: SemType): string => emitCanonValueToPy(v, t, helperNameByKey, storeNeeds);
-  switch (val.kind) {
-    case 'unit': return 'None';
-    case 'bool': return val.value ? 'True' : 'False';
-    case 'int': return `${val.value}`;
-    case 'timestamp':
-    case 'duration': return `${val.ticks}`;
-    case 'decimal': return `Decimal(${JSON.stringify(formatDecimal(val))})`;
-    case 'string': return JSON.stringify(val.value);
-    case 'enum':
-    case 'lattice': return JSON.stringify(val.member);
-    case 'option':
-      return val.value === null ? 'None' : rec(val.value, u.kind === 'option' ? u.elem : { kind: 'unit' });
-    case 'result': {
-      const innerT: SemType = u.kind === 'result' ? (val.ok ? u.ok : u.err) : { kind: 'unit' };
-      return `{"ok": ${val.ok ? 'True' : 'False'}, "value": ${rec(val.value, innerT)}}`;
-    }
-    case 'list': {
-      const elT: SemType = u.kind === 'list' ? u.elem : { kind: 'unit' };
-      return formatPyTuple(val.elements.map(el => rec(el, elT)));
-    }
-    case 'tuple':
-      return formatPyTuple(val.elements.map((el, i) => rec(el, u.kind === 'tuple' ? (u.elems[i] ?? { kind: 'unit' }) : { kind: 'unit' })));
-    case 'set': {
-      const elT: SemType = u.kind === 'set' ? u.elem : { kind: 'unit' };
-      const sorted = [...val.elements].sort((a, b) =>
-        (a.kind === 'enum' || a.kind === 'lattice') && (b.kind === 'enum' || b.kind === 'lattice')
-          ? a.ordinal - b.ordinal
-          : 0,
-      );
-      return formatPyTuple(sorted.map(el => rec(el, elT)));
-    }
-    case 'map': {
-      const kT: SemType = u.kind === 'map' ? u.key : { kind: 'unit' };
-      const vT: SemType = u.kind === 'map' ? u.value : { kind: 'unit' };
-      return formatPyTuple(val.entries.map(e => `(${rec(e.key, kT)}, ${rec(e.value, vT)})`));
-    }
-    case 'record': {
-      const fMap = u.kind === 'record' ? u.fields : undefined;
-      const cls = u.kind === 'record' && u.name !== undefined && u.area !== undefined ? helperNameByKey.get(entityKeyStr(u.area, u.name)) : undefined;
-      if (cls !== undefined) {
-        return `${cls}(${val.fields.map(f => `${pySafeIdent(f.name)}=${rec(f.value, fMap?.get(f.name) ?? { kind: 'unit' })}`).join(', ')})`;
-      }
-      return `{${val.fields.map(f => `${JSON.stringify(f.name)}: ${rec(f.value, fMap?.get(f.name) ?? { kind: 'unit' })}`).join(', ')}}`;
-    }
-    case 'interval': {
-      storeNeeds.add('CanonInterval');
-      const elT: SemType = u.kind === 'interval' ? u.elem : { kind: 'unit' };
-      return `CanonInterval(start=${rec(val.start, elT)}, end=${rec(val.end, elT)})`;
-    }
-    case 'union': {
-      storeNeeds.add('CanonVariant');
-      const argTs = u.kind === 'union' ? (u.variants.get(val.variant) ?? []) : [];
-      if (val.args.length === 0) return `CanonVariant(kind=${JSON.stringify(val.variant)})`;
-      return `CanonVariant(kind=${JSON.stringify(val.variant)}, args=${formatPyTuple(val.args.map((a, i) => rec(a, argTs[i] ?? { kind: 'unit' })))})`;
-    }
-    default:
-      throw new Error(`Unsupported evaluated state value kind "${val.kind}" in Python StorePort codegen`);
-  }
-}
-
-function enumOrdName(t: import('../../../core/types.ts').SemType, helperNameByKey: ReadonlyMap<string, string>): string | null {
-  const u = unwrapType(t);
-  if (u.kind === 'enum' || u.kind === 'lattice') {
-    const pyName = helperNameByKey.get(entityKeyStr(u.area, u.name));
-    return pyName !== undefined ? `${pyName}_ORDINAL` : null;
-  }
-  if (u.kind === 'subset') {
-    const pyName = helperNameByKey.get(entityKeyStr(u.parentEnum.area, u.parentEnum.name));
-    return pyName !== undefined ? `${pyName}_ORDINAL` : null;
-  }
-  return null;
-}
+import { planTransaction } from '../../../core/ir/plan-transaction.ts';
+import type { EnumOrderDescriptor } from '../../../core/ir/plan-types.ts';
+import { emitCanonValueToPy, enumOrdName } from '../shared/emit-value.ts';
+import { pySafeIdent, type StoreAreaMeta, type StoreEntityMeta } from './store-types.ts';
 
 function emitEntityReadMethods(
   lines: string[],
   ent: StoreEntityMeta,
   tableExpr: string,
   helperNameByKey: ReadonlyMap<string, string>,
+  enumOrders: ReadonlyMap<string, EnumOrderDescriptor>,
 ): void {
   const keyAttr = pySafeIdent(ent.keyField);
   lines.push(
@@ -116,7 +29,7 @@ function emitEntityReadMethods(
     for (const col of idx.fields) {
       const colPy = pySafeIdent(col);
       const colMeta = ent.nonGhostFields.find(f => f.name === col);
-      const ordMap = colMeta !== undefined ? enumOrdName(colMeta.field.type, helperNameByKey) : null;
+      const ordMap = colMeta !== undefined ? enumOrdName(colMeta.field.type, helperNameByKey, enumOrders) : null;
       const lhs = ordMap !== null ? `${ordMap}[_val_${colPy}]` : `_val_${colPy}`;
       const rhs = ordMap !== null ? `${ordMap}[_bound]` : `_bound`;
       lines.push(
@@ -186,21 +99,43 @@ function emitEntityReadMethods(
 
 /** Emits `<area>_inmemory_canon.py` (zero-dep `InMemory<Area>StorePort` with `asyncio.Lock` & snapshot isolation). */
 export function emitStoreInMemoryPy(meta: StoreAreaMeta, program: ProgramEnv): string {
+  const txPlan = planTransaction(meta.area, program);
+  const initByField = new Map(
+    txPlan.stateInitializers
+      .filter(d => d.ownerKind === 'state')
+      .map(d => [d.fieldName, d] as const),
+  );
   const helperNameByKey = new Map(meta.helperTypes.map(h => [h.key, h.pyName] as const));
   const initStoreNeeds = new Set<string>();
+  const fallback = (reason?: string): string[] => {
+    initStoreNeeds.clear();
+    const msg = reason !== undefined && reason.length > 0
+      ? `Default state requires explicit initial_state: ${reason}`
+      : 'Default state requires explicit initial_state';
+    return [`    raise RuntimeError(${JSON.stringify(msg)})`];
+  };
   let defaultStateLines: string[];
   if (meta.nonGhostStateFields.length === 0) {
     defaultStateLines = [`    return ${meta.stateRowClass}()`];
   } else {
     try {
-      const evaluated = meta.nonGhostStateFields.map(sf => {
-        const val = evalIrExpr(sf.field.init, new Map(), meta.irArea, meta.area, program, undefined, 0, undefined, sf.field.type);
-        return `        ${sf.pyName}=${emitCanonValueToPy(val, sf.field.type, helperNameByKey, initStoreNeeds)},`;
-      });
-      defaultStateLines = [`    return ${meta.stateRowClass}(`, ...evaluated, '    )'];
-    } catch {
-      initStoreNeeds.clear();
-      defaultStateLines = ['    raise RuntimeError("Default state requires explicit initial_state")'];
+      const evaluated: string[] = [];
+      let failure: string | undefined;
+      for (const sf of meta.nonGhostStateFields) {
+        const entry = initByField.get(sf.field.name);
+        if (entry === undefined || entry.status !== 'ok' || entry.value === undefined) {
+          failure = entry?.error ?? `missing closed initializer for state.${sf.field.name}`;
+          break;
+        }
+        evaluated.push(
+          `        ${sf.pyName}=${emitCanonValueToPy(entry.value, sf.field.type, helperNameByKey, initStoreNeeds, txPlan.enumOrders)},`,
+        );
+      }
+      defaultStateLines = failure !== undefined
+        ? fallback(failure)
+        : [`    return ${meta.stateRowClass}(`, ...evaluated, '    )'];
+    } catch (err) {
+      defaultStateLines = fallback(err instanceof Error ? err.message : String(err));
     }
   }
   const storeImports = [
@@ -269,11 +204,12 @@ export function emitStoreInMemoryPy(meta: StoreAreaMeta, program: ProgramEnv): s
       ent,
       `self._dep_tables.get(${JSON.stringify(ent.area)}, {}).get(${JSON.stringify(ent.name)}, {})`,
       helperNameByKey,
+      txPlan.enumOrders,
     );
   }
   // Local read methods
   for (const ent of meta.localEntities) {
-    emitEntityReadMethods(lines, ent, `self._tables[${JSON.stringify(ent.name)}]`, helperNameByKey);
+    emitEntityReadMethods(lines, ent, `self._tables[${JSON.stringify(ent.name)}]`, helperNameByKey, txPlan.enumOrders);
   }
 
   // read_state + apply_mutation_batch
@@ -420,8 +356,5 @@ export function emitStoreInMemoryPy(meta: StoreAreaMeta, program: ProgramEnv): s
     '',
   );
 
-  // Silence unused import warning cleanly
-  void program;
-  void toPascal;
   return lines.join('\n');
 }
