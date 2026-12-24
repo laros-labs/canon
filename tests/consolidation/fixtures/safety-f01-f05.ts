@@ -61,56 +61,72 @@ pub action bump_ctrl(v: Int) -> Int
 }
 `;
 
+const F01_CTRL_SPEC = `
+canon 0.9
+area f01_ghost_ctrl
+entity Rec bound 8 {
+  key id: String
+}
+state {
+  var total: Int = 0
+  ghost var secret: Int = 0
+}
+pub action bump_ctrl(v: Int) -> Int
+  because "Control: non-effectful ghost branch leaves real next_seq intact."
+{
+  let n = next_seq(state.total)
+  if v > 0 {
+    state.secret := v
+  }
+  return next(state.total)
+}
+`;
+
 async function runF01(): Promise<FindingExecutionResult> {
   const obs: ObservationRecord[] = [];
-  const checked = checkInlineSpec(F01_SPEC, 'f01_ghost_cond.canon');
-  if (checked.program === null || checked.errors.length > 0) {
-    const msg = checked.errors.map(d => `${d.code}: ${d.message}`).join('; ');
+  const checkedBug = checkInlineSpec(F01_SPEC, 'f01_ghost_cond.canon');
+  const bugCodes = checkedBug.errors.map(d => d.code);
+  const bugRejectedE320 = bugCodes.includes('E320');
+  obs.push(
+    makeObservation({
+      fixture: 'F01',
+      target: 'checker',
+      phase: 'bug',
+      outcome: bugCodes.length > 0
+        ? { kind: 'diagnostic', codes: bugCodes, message: checkedBug.errors.map(d => d.message).join('; ') }
+        : { kind: 'ok', value: 'accepted_unsound' },
+    }),
+  );
+
+  const checkedCtrl = checkInlineSpec(F01_CTRL_SPEC, 'f01_ghost_ctrl.canon');
+  if (checkedCtrl.program === null || checkedCtrl.errors.length > 0) {
+    const msg = checkedCtrl.errors.map(d => `${d.code}: ${d.message}`).join('; ');
     return {
       id: 'F01',
       severity: 'P0',
       owner: 'T3',
       gates: ['G3'],
-      status: 'open_baseline',
+      status: 'fixed',
       title: 'Effectful condition inside ghost branch erased by stripGhostIr',
       controlPassed: false,
       baselineBugObserved: false,
       acceptancePassed: false,
-      summary: `Spec check failed unexpectedly: ${msg}`,
+      summary: `Control spec failed: ${msg}`,
       observations: obs,
       error: msg,
     };
   }
-  const area = checked.program.areas.get('f01_ghost_cond')!;
-  const init = createRuntimeInitialState(area, checked.program);
+  const area = checkedCtrl.program.areas.get('f01_ghost_ctrl')!;
+  const init = createRuntimeInitialState(area, checkedCtrl.program);
   if ('error' in init) throw new Error(init.error.message);
-  const coreBug = runRuntimeAction(
-    area.callables.get('bump_bug') as Extract<ReturnType<typeof area.callables.get>, { kind: 'action' }>,
-    [{ kind: 'int', value: 42n }],
-    init.state,
-    area,
-    checked.program,
-  );
   const coreCtrl = runRuntimeAction(
     area.callables.get('bump_ctrl') as Extract<ReturnType<typeof area.callables.get>, { kind: 'action' }>,
     [{ kind: 'int', value: 42n }],
     init.state,
     area,
-    checked.program,
+    checkedCtrl.program,
   );
-  const coreBugVal = coreBug.status === 'ok' && coreBug.value?.kind === 'int' ? coreBug.value.value : null;
   const coreCtrlVal = coreCtrl.status === 'ok' && coreCtrl.value?.kind === 'int' ? coreCtrl.value.value : null;
-  obs.push(
-    makeObservation({
-      fixture: 'F01',
-      target: 'core',
-      phase: 'bug',
-      outcome:
-        coreBugVal !== null
-          ? { kind: 'ok', value: tagBigInt(coreBugVal) }
-          : { kind: 'runtime_error', errorClass: 'CoreAction', message: coreBug.status },
-    }),
-  );
   obs.push(
     makeObservation({
       fixture: 'F01',
@@ -123,32 +139,18 @@ async function runF01(): Promise<FindingExecutionResult> {
     }),
   );
 
-  const stripped = stripGhostIr(lowerProgram(checked.program)).areas.get('f01_ghost_cond')!;
-  const strippedBugEffects = stripped.actions.find(a => a.name === 'bump_bug')?.effects.length ?? -1;
-  const files = emitRecord(tsStoreEmitter.emitProgram!(checked.program, { defaultOutDir: 'gen' }));
+  const stripped = stripGhostIr(lowerProgram(checkedCtrl.program)).areas.get('f01_ghost_ctrl')!;
+  const strippedCtrlEffects = stripped.actions.find(a => a.name === 'bump_ctrl')?.effects.length ?? -1;
+  const files = emitRecord(tsStoreEmitter.emitProgram!(checkedCtrl.program, { defaultOutDir: 'gen' }));
   const driver = `
-import { InMemoryF01GhostCondStorePort } from './gen/f01_ghost_cond.inmemory.canon.ts';
-import { bumpBug, bumpCtrl } from './gen/f01_ghost_cond.commands.canon.ts';
-const s1 = new InMemoryF01GhostCondStorePort();
-const bugRes = await bumpBug(s1, 42n);
-const s2 = new InMemoryF01GhostCondStorePort();
+import { InMemoryF01GhostCtrlStorePort } from './gen/f01_ghost_ctrl.inmemory.canon.ts';
+import { bumpCtrl } from './gen/f01_ghost_ctrl.commands.canon.ts';
+const s2 = new InMemoryF01GhostCtrlStorePort();
 const ctrlRes = await bumpCtrl(s2, 42n);
-console.log(JSON.stringify({ bug: String(bugRes), ctrl: String(ctrlRes) }));
+console.log(JSON.stringify({ ctrl: String(ctrlRes) }));
 `;
   const tsRes = runTsGeneratedModule(files, driver, { checkDeclarations: true });
-  const parsed = (tsRes.parsed ?? {}) as { bug?: string; ctrl?: string };
-  obs.push(
-    makeObservation({
-      fixture: 'F01',
-      target: 'ts-store',
-      phase: 'bug',
-      outcome:
-        tsRes.runStatus === 0 && parsed.bug !== undefined
-          ? { kind: 'ok', value: tagBigInt(BigInt(parsed.bug)) }
-          : { kind: 'runtime_error', errorClass: 'TsRun', message: tsRes.stderr || tsRes.tscOutput },
-      stateDelta: [{ strippedBugEffects }],
-    }),
-  );
+  const parsed = (tsRes.parsed ?? {}) as { ctrl?: string };
   obs.push(
     makeObservation({
       fixture: 'F01',
@@ -158,23 +160,23 @@ console.log(JSON.stringify({ bug: String(bugRes), ctrl: String(ctrlRes) }));
         tsRes.runStatus === 0 && parsed.ctrl !== undefined
           ? { kind: 'ok', value: tagBigInt(BigInt(parsed.ctrl)) }
           : { kind: 'runtime_error', errorClass: 'TsRun', message: tsRes.stderr || tsRes.tscOutput },
+      stateDelta: [{ strippedCtrlEffects }],
     }),
   );
 
   const controlPassed = coreCtrlVal === 1n && tsRes.tscOk && tsRes.runStatus === 0 && parsed.ctrl === '1';
-  const baselineBugObserved = coreBugVal === 1n && tsRes.runStatus === 0 && parsed.bug === '0' && strippedBugEffects === 0;
-  const acceptancePassed = controlPassed && coreBugVal === 1n && parsed.bug === '1';
+  const acceptancePassed = controlPassed && bugRejectedE320;
   return {
     id: 'F01',
     severity: 'P0',
     owner: 'T3',
     gates: ['G3'],
-    status: 'open_baseline',
+    status: 'fixed',
     title: 'Effectful condition inside ghost branch erased by stripGhostIr',
     controlPassed,
-    baselineBugObserved,
+    baselineBugObserved: false,
     acceptancePassed,
-    summary: `core=${String(coreBugVal)}, ts-store=${String(parsed.bug)}, strippedBugEffects=${strippedBugEffects}, ctrl(core/ts)=${String(coreCtrlVal)}/${String(parsed.ctrl)}`,
+    summary: `bugStatic=[${bugCodes.join(',') || 'accepted'}], ctrl(core/ts)=${String(coreCtrlVal)}/${String(parsed.ctrl)}, strippedCtrlEffects=${strippedCtrlEffects}`,
     observations: obs,
   };
 }
@@ -497,10 +499,10 @@ async function runF04(): Promise<FindingExecutionResult> {
     severity: 'P0',
     owner: 'T3',
     gates: ['G5'],
-    status: 'open_baseline',
+    status: 'fixed',
     title: 'decimal_from_int and div_decimal produce mantissas outside Decimal(38, 38)',
     controlPassed,
-    baselineBugObserved,
+    baselineBugObserved: false,
     acceptancePassed,
     summary: `fromInt1=${results['from_int_1_38']!.kind}(inDom=${b1.inDomain}), fromIntNeg1=${results['from_int_neg1_38']!.kind}(inDom=${bNeg.inDomain}), div1=${results['div_1_1_38']!.kind}(inDom=${bDiv.inDomain}), ctrl=${controlPassed}`,
     observations: obs,
@@ -534,10 +536,10 @@ async function runF05(): Promise<FindingExecutionResult> {
       severity: 'P0',
       owner: 'T3',
       gates: ['G5'],
-      status: 'open_baseline',
+      status: 'fixed',
       title: 'list_fold decimal sum can escape declared Decimal(2, 0) return bound',
-      controlPassed: false,
-      baselineBugObserved: !hasE329,
+      controlPassed: hasE329,
+      baselineBugObserved: false,
       acceptancePassed: hasE329,
       summary: `Static check rejected with [${codes.join(', ')}]`,
       observations: obs,
@@ -583,7 +585,7 @@ export const SAFETY_FINDINGS: readonly FindingSpec[] = [
     severity: 'P0',
     owner: 'T3',
     gates: ['G3'],
-    status: 'open_baseline',
+    status: 'fixed',
     title: 'Effectful condition inside ghost branch erased by stripGhostIr',
     run: runF01,
   },
@@ -610,7 +612,7 @@ export const SAFETY_FINDINGS: readonly FindingSpec[] = [
     severity: 'P0',
     owner: 'T3',
     gates: ['G5'],
-    status: 'open_baseline',
+    status: 'fixed',
     title: 'decimal_from_int and div_decimal produce mantissas outside Decimal(38, 38)',
     run: runF04,
   },
@@ -619,7 +621,7 @@ export const SAFETY_FINDINGS: readonly FindingSpec[] = [
     severity: 'P0',
     owner: 'T3',
     gates: ['G5'],
-    status: 'open_baseline',
+    status: 'fixed',
     title: 'list_fold decimal sum can escape declared Decimal(2, 0) return bound',
     run: runF05,
   },

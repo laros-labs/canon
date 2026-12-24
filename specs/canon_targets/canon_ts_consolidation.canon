@@ -31,3 +31,29 @@ law live_ts_b01_fixed_no_ts2367 [pure]
 {
   live_ts_b01_impossible_code_no_ts2367()
 }
+
+enum TsDecimalBoundCase = ts_dec_from_int_zero_s38 | ts_dec_from_int_one_s38 | ts_dec_from_int_neg1_s38 | ts_dec_from_int_max_fit_s36 | ts_dec_from_int_over_fit_s36 | ts_dec_div_one_one_s38 | ts_dec_div_neg1_one_s38 | ts_dec_div_zero_one_s38 | ts_dec_div_rounding_carry_s38 | ts_dec_div_max_fit_s38 | ts_dec_div_by_zero
+
+grid expected_ts_decimal_bound(v: TsDecimalBoundCase) -> DecimalBoundOutcome
+  because "Emitted TypeScript decimal_from_int and div_decimal enforce exact Decimal(38, S) bounds matching Core."
+{
+  | v                             | => outcome         |
+  | ts_dec_from_int_zero_s38      | => dec_fits        |
+  | ts_dec_from_int_one_s38       | => dec_overflow    |
+  | ts_dec_from_int_neg1_s38      | => dec_overflow    |
+  | ts_dec_from_int_max_fit_s36   | => dec_fits        |
+  | ts_dec_from_int_over_fit_s36  | => dec_overflow    |
+  | ts_dec_div_one_one_s38        | => dec_overflow    |
+  | ts_dec_div_neg1_one_s38       | => dec_overflow    |
+  | ts_dec_div_zero_one_s38       | => dec_fits        |
+  | ts_dec_div_rounding_carry_s38 | => dec_overflow    |
+  | ts_dec_div_max_fit_s38        | => dec_fits        |
+  | ts_dec_div_by_zero            | => dec_div_by_zero |
+}
+
+law live_f04_ts_decimal_bounds_match [pure]
+  because "Live emitted TypeScript runtime enforces exact Decimal(38, S) bounds on decimal_from_int and div_decimal including zero, -1, rounding carry, max fitting mantissa, and div-by-zero."
+{
+  for any v: TsDecimalBoundCase:
+    live_f04_ts_decimal_bound(v) == expected_ts_decimal_bound(v)
+}

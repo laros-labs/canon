@@ -207,7 +207,7 @@ record Row {
 rule c_map(xs: List<Int>) -> List<Int> because "Map items by doubling" = list_map(xs, fn(x) => x * 2)
 rule c_filter(xs: List<Int>) -> List<Int> because "Filter positive items" = list_filter(xs, fn(x) => x > 0)
 rule c_flat_map(xs: List<Int>) -> List<Int> because "Flat map items into pairs" = list_flat_map(xs, fn(x) => [x, -x])
-rule c_fold(xs: List<Decimal(8, 2)>) -> Decimal(38, 2) because "Fold decimals by addition" = list_fold(xs, 0.00, fn(acc, x) => acc + x)
+rule c_fold(xs: List<Decimal(8, 2)>) -> Decimal(38, 2) because "Sum decimals (F05: unbounded decimal fold rejected with E329)" = sum(xs)
 rule c_any(xs: List<Int>) -> Bool because "Check if any item is negative" = list_any(xs, fn(x) => x < 0)
 rule c_all(xs: List<Int>) -> Bool because "Check if all items are positive" = list_all(xs, fn(x) => x > 0)
 rule c_count(xs: List<Int>) -> Int because "Count even items" = list_count(xs, fn(x) => x mod 2 == 0)

@@ -13,6 +13,8 @@ import type { CodecOptions } from '../../core/config-codec.ts';
 import type { CanonEmitter, EmittedFile } from '../../core/emitter.ts';
 import type { ProgramEnv } from '../../core/env.ts';
 import { isTargetFeatureAllowed } from '../../core/ir/operation-inventory.ts';
+import { lowerAndValidateExecution } from '../../core/ir/plan-execution.ts';
+import { buildTargetCapabilities } from '../../core/ir/operation-inventory.ts';
 import { tsAdapterEmitter } from './adapter-emitter.ts';
 import { tsAppEmitter } from './app-emitter.ts';
 import { tsOracleEmitter } from './emitter.ts';
@@ -138,6 +140,13 @@ export function compileTsFamily(
   ) as Readonly<Record<string, unknown>> | undefined;
 
   const features = normalizeTsFeatures(opts.features ?? rawCodegen?.features);
+  const caps = buildTargetCapabilities('fam_ts', features.map(f => TS_FEATURE_TO_CORE[f]));
+  for (const area of program.areaOrder) {
+    const { validation } = lowerAndValidateExecution(area, program, caps);
+    if (validation.diagnostics.some(d => d.code === 'PLAN_UNSUPPORTED_OP' || d.code === 'PLAN_GHOST_LEAK' || d.code === 'PLAN_MISSING_BINDING')) {
+      throw new Error(validation.diagnostics.map(d => `${d.code}: ${d.message}`).join('; '));
+    }
+  }
   const codec = opts.codec;
   const defaultOutDir = typeof opts.defaultOutDir === 'string' ? opts.defaultOutDir : '';
   const skipRuntimeShake = opts.skipRuntimeShake === true;

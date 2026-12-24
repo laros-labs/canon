@@ -108,3 +108,226 @@ example "consolidation target feature matrix and validation gate precedence"
   expect plan_validation_outcome(false, true, true, true) == gate_ghost_leak
   expect plan_validation_outcome(true, true, true, true) == gate_unsupported_op
 }
+
+pub enum ErasedContextKind = erased_ghost_branch | erased_ghost_condition | erased_ghost_init | erased_ghost_iterator | erased_ghost_arg | erased_ghost_assignment | runtime_context
+
+pub enum EffectKind = effect_pure | effect_direct_observable | effect_transitive_observable
+
+pub enum GhostEffectVerdict = ghost_effect_ok_erase | ghost_effect_ok_keep | ghost_effect_reject_e320
+
+pub enum BranchErasureAction = branch_keep | branch_erase_pure | branch_reject_effectful
+
+pub grid ghost_effect_policy(ctx: ErasedContextKind, effect: EffectKind) -> GhostEffectVerdict
+  because "Direct and transitive observable effects (such as next_seq) are rejected with E320 in every erased or ghost context before erasure; pure ghost expressions erase cleanly and runtime expressions are kept."
+{
+  | ctx                     | effect                       | => verdict                  |
+  | runtime_context         | _                            | => ghost_effect_ok_keep     |
+  | erased_ghost_branch     | effect_pure                  | => ghost_effect_ok_erase    |
+  | erased_ghost_condition  | effect_pure                  | => ghost_effect_ok_erase    |
+  | erased_ghost_init       | effect_pure                  | => ghost_effect_ok_erase    |
+  | erased_ghost_iterator   | effect_pure                  | => ghost_effect_ok_erase    |
+  | erased_ghost_arg        | effect_pure                  | => ghost_effect_ok_erase    |
+  | erased_ghost_assignment | effect_pure                  | => ghost_effect_ok_erase    |
+  | erased_ghost_branch     | effect_direct_observable     | => ghost_effect_reject_e320 |
+  | erased_ghost_branch     | effect_transitive_observable | => ghost_effect_reject_e320 |
+  | erased_ghost_condition  | effect_direct_observable     | => ghost_effect_reject_e320 |
+  | erased_ghost_condition  | effect_transitive_observable | => ghost_effect_reject_e320 |
+  | erased_ghost_init       | effect_direct_observable     | => ghost_effect_reject_e320 |
+  | erased_ghost_init       | effect_transitive_observable | => ghost_effect_reject_e320 |
+  | erased_ghost_iterator   | effect_direct_observable     | => ghost_effect_reject_e320 |
+  | erased_ghost_iterator   | effect_transitive_observable | => ghost_effect_reject_e320 |
+  | erased_ghost_arg        | effect_direct_observable     | => ghost_effect_reject_e320 |
+  | erased_ghost_arg        | effect_transitive_observable | => ghost_effect_reject_e320 |
+  | erased_ghost_assignment | effect_direct_observable     | => ghost_effect_reject_e320 |
+  | erased_ghost_assignment | effect_transitive_observable | => ghost_effect_reject_e320 |
+}
+
+pub grid ghost_branch_erasure_policy(all_branches_ghost: Bool, has_observable_effect: Bool) -> BranchErasureAction
+  because "Pure ghost-only branches disappear during erasure; ghost-only branches containing observable effects are rejected instead of synthesizing side-effect-only branches."
+{
+  | all_branches_ghost | has_observable_effect | => action                  |
+  | false              | _                     | => branch_keep             |
+  | true               | false                 | => branch_erase_pure       |
+  | true               | true                  | => branch_reject_effectful |
+}
+
+pub enum DecimalBoundOutcome = dec_fits | dec_overflow | dec_div_by_zero | dec_invalid_params
+
+enum DecimalBoundVector = dec_from_int_zero_s38 | dec_from_int_one_s38 | dec_from_int_neg1_s38 | dec_from_int_max_fit_s36 | dec_from_int_over_fit_s36 | dec_div_one_one_s38 | dec_div_neg1_one_s38 | dec_div_zero_one_s38 | dec_div_rounding_carry_s38 | dec_div_max_fit_s38 | dec_div_by_zero_vec
+
+pub rule decimal_unscaled_fits(p: Int, s: Int, is_zero: Bool, unscaled_digits: Int) -> DecimalBoundOutcome
+  because "An unscaled decimal mantissa fits in Decimal(P, S) iff parameters are valid and either the value is zero or 1 <= digit_count <= P."
+  = if p < 1 or p > 38 or s < 0 or s > p then dec_invalid_params else if is_zero then dec_fits else if unscaled_digits >= 1 and unscaled_digits <= p then dec_fits else dec_overflow
+
+pub rule decimal_from_int_fits(p: Int, s: Int, is_zero: Bool, int_digits: Int) -> DecimalBoundOutcome
+  because "decimal_from_int(n, S) targeting Decimal(P, S) fits zero at any valid scale and non-zero integers iff digit_count(n) + S <= P; Decimal(38, 38) accepts only 0."
+  = if p < 1 or p > 38 or s < 0 or s > p then dec_invalid_params else if is_zero then dec_fits else if int_digits >= 1 and int_digits + s <= p then dec_fits else dec_overflow
+
+pub rule decimal_div_result_fits(p: Int, s: Int, den_is_zero: Bool, rounded_is_zero: Bool, rounded_digits: Int) -> DecimalBoundOutcome
+  because "div_decimal checks divisor zero, rounds to scale S, and verifies the post-rounding unscaled digit count (including rounding carry) does not exceed P."
+  = if p < 1 or p > 38 or s < 0 or s > p then dec_invalid_params else if den_is_zero then dec_div_by_zero else if rounded_is_zero then dec_fits else if rounded_digits >= 1 and rounded_digits <= p then dec_fits else dec_overflow
+
+grid expected_decimal_bound_vector(v: DecimalBoundVector) -> DecimalBoundOutcome
+  because "Expected exact Decimal(38, S) outcomes covering zero, 1, -1, max fitting mantissa, overflow-by-one, rounding carry, and division by zero."
+{
+  | v                          | => outcome         |
+  | dec_from_int_zero_s38      | => dec_fits        |
+  | dec_from_int_one_s38       | => dec_overflow    |
+  | dec_from_int_neg1_s38      | => dec_overflow    |
+  | dec_from_int_max_fit_s36   | => dec_fits        |
+  | dec_from_int_over_fit_s36  | => dec_overflow    |
+  | dec_div_one_one_s38        | => dec_overflow    |
+  | dec_div_neg1_one_s38       | => dec_overflow    |
+  | dec_div_zero_one_s38       | => dec_fits        |
+  | dec_div_rounding_carry_s38 | => dec_overflow    |
+  | dec_div_max_fit_s38        | => dec_fits        |
+  | dec_div_by_zero_vec        | => dec_div_by_zero |
+}
+
+pub enum FoldClosureVerdict = fold_closed_ok | fold_reject_e329 | fold_reject_scale_mismatch
+
+enum FoldBodyShape = fold_body_unbounded_add | fold_body_unbounded_mul | fold_body_round_still_widens | fold_body_fit_closed | fold_body_fit_wider | fold_body_max_select | fold_body_sum_aggregate
+
+pub rule decimal_fold_closed(p_acc: Int, s_acc: Int, p_body: Int, s_body: Int) -> FoldClosureVerdict
+  because "A list_fold accumulator Decimal(p_acc, s_acc) is closed under repeated application iff both descriptors are valid, s_body == s_acc, and p_body <= p_acc; scale mismatch is rejected (E205) and precision growth is rejected statically with E329."
+  = if not decimal_params_valid(p_acc, s_acc) or not decimal_params_valid(p_body, s_body) then fold_reject_e329 else if s_body != s_acc then fold_reject_scale_mismatch else if p_body <= p_acc then fold_closed_ok else fold_reject_e329
+
+grid fold_body_shape_expected(shape: FoldBodyShape) -> FoldClosureVerdict
+  because "Unbounded addition, multiplication, widening round_decimal, and wider fit_decimal reject with E329; closed fit_decimal, non-widening selection, and Decimal(38, S) sum aggregate pass."
+{
+  | shape                        | => verdict          |
+  | fold_body_unbounded_add      | => fold_reject_e329 |
+  | fold_body_unbounded_mul      | => fold_reject_e329 |
+  | fold_body_round_still_widens | => fold_reject_e329 |
+  | fold_body_fit_closed         | => fold_closed_ok   |
+  | fold_body_fit_wider          | => fold_reject_e329 |
+  | fold_body_max_select         | => fold_closed_ok   |
+  | fold_body_sum_aggregate      | => fold_closed_ok   |
+}
+
+pub enum FoldAccRecheckVerdict = fold_recheck_ok | fold_recheck_reject_arg_type | fold_recheck_reject_not_closed
+
+pub rule fold_acc_recheck_policy(helper_accepts_widened: Bool, body_subtypes_widened: Bool) -> FoldAccRecheckVerdict
+  because "When a list_fold accumulator widens, the lambda body must be rechecked against the widened type: reject calls requiring the narrower type first, then reject unclosed result types."
+  = if not helper_accepts_widened then fold_recheck_reject_arg_type else if not body_subtypes_widened then fold_recheck_reject_not_closed else fold_recheck_ok
+
+law f01_ghost_effect_blocks_every_erased_effect [pure]
+  because "ghost_effect_policy rejects with E320 iff the context is erased and the effect is direct or transitive observable, and erases iff erased and pure."
+{
+  for any ctx: ErasedContextKind, eff: EffectKind:
+    (ghost_effect_policy(ctx, eff) == ghost_effect_reject_e320) == (ctx != runtime_context and eff != effect_pure) and (ghost_effect_policy(ctx, eff) == ghost_effect_ok_erase) == (ctx != runtime_context and eff == effect_pure)
+}
+
+law f01_ghost_branch_never_synthesizes_side_effect_branch [pure]
+  because "Ghost-only branches erase iff free of observable effects; effectful ghost-only branches are rejected rather than rewritten into side-effect-only branches."
+{
+  for any all_ghost: Bool, has_eff: Bool:
+    (ghost_branch_erasure_policy(all_ghost, has_eff) == branch_reject_effectful) == (all_ghost and has_eff) and (ghost_branch_erasure_policy(all_ghost, has_eff) == branch_erase_pure) == (all_ghost and not has_eff)
+}
+
+law f04_decimal_38_38_accepts_only_zero [pure]
+  because "For Decimal(38, 38), decimal_from_int fits zero and overflows every non-zero integer mantissa."
+{
+  for any int_digits: Int(min: 1, max: 40):
+    decimal_from_int_fits(38, 38, true, int_digits) == dec_fits and decimal_from_int_fits(38, 38, false, int_digits) == dec_overflow
+}
+
+law f04_decimal_from_int_exact_boundary [pure]
+  because "For any Decimal(P, S) with S < P, P - S integer digits fit and P - S + 1 integer digits overflow."
+{
+  for any p: Int(min: 1, max: 38), s: Int(min: 0, max: 38):
+    (s < p) implies (decimal_from_int_fits(p, s, false, p - s) == dec_fits and decimal_from_int_fits(p, s, false, p - s + 1) == dec_overflow)
+}
+
+law f04_decimal_div_exact_carry_and_zero_boundary [pure]
+  because "Post-rounding mantissa of P digits fits, P + 1 digits (including rounding carry) overflows, and zero divisor returns dec_div_by_zero."
+{
+  for any p: Int(min: 1, max: 38), s: Int(min: 0, max: 38):
+    (s <= p) implies (decimal_div_result_fits(p, s, false, false, p) == dec_fits and decimal_div_result_fits(p, s, false, false, p + 1) == dec_overflow and decimal_div_result_fits(p, s, true, true, 0) == dec_div_by_zero and decimal_unscaled_fits(p, s, true, 99) == dec_fits)
+}
+
+law f05_decimal_fold_closed_sound [pure]
+  because "decimal_fold_closed accepts iff both Decimal descriptors are valid, scales match, and precision does not grow; scale mismatch returns fold_reject_scale_mismatch and same-scale precision growth returns fold_reject_e329."
+{
+  for any p_acc: Int(min: 1, max: 38), s_acc: Int(min: 0, max: 38), p_body: Int(min: 1, max: 38), s_body: Int(min: 0, max: 38):
+    (s_acc <= p_acc and s_body <= p_body) implies ((decimal_fold_closed(p_acc, s_acc, p_body, s_body) == fold_closed_ok) == (s_body == s_acc and p_body <= p_acc) and (decimal_fold_closed(p_acc, s_acc, p_body, s_body) == fold_reject_scale_mismatch) == (s_body != s_acc) and (decimal_fold_closed(p_acc, s_acc, p_body, s_body) == fold_reject_e329) == (s_body == s_acc and p_body > p_acc))
+}
+
+law f05_decimal_fold_closed_reflexive [pure]
+  because "A valid Decimal(P, S) accumulator is always closed when the body preserves Decimal(P, S)."
+{
+  for any p: Int(min: 1, max: 38), s: Int(min: 0, max: 38):
+    (s <= p) implies (decimal_fold_closed(p, s, p, s) == fold_closed_ok)
+}
+
+law f19_fold_acc_recheck_blocks_unsafe_or_unclosed [pure]
+  because "fold_acc_recheck_policy returns fold_recheck_ok iff the helper accepts the widened accumulator and the rechecked body subtypes the widened accumulator."
+{
+  for any helper_ok: Bool, body_closed: Bool:
+    (fold_acc_recheck_policy(helper_ok, body_closed) == fold_recheck_ok) == (helper_ok and body_closed)
+}
+
+law live_f01_ghost_effect_matches [pure]
+  because "Live ghost-taint checker and ghost erasure reject direct and transitive observable effects in every erased context with E320 while erasing pure ghost contexts."
+{
+  for any ctx: ErasedContextKind, eff: EffectKind:
+    live_f01_ghost_effect_verdict(ctx, eff) == ghost_effect_policy(ctx, eff)
+}
+
+law live_f04_core_decimal_bounds_match [pure]
+  because "Live Core decimal_from_int and div_decimal enforce exact Decimal(38, S) bounds across zero, 1, -1, rounding carry, max fitting mantissa, overflow-by-one, and div-by-zero."
+{
+  for any v: DecimalBoundVector:
+    live_f04_core_decimal_bound(v) == expected_decimal_bound_vector(v)
+}
+
+law live_f05_decimal_fold_closure_matches [pure]
+  because "Live Core typechecker E329 for list_fold Decimal accumulators matches decimal_fold_closed across valid precision/scale combinations."
+{
+  for any p_acc: Int(min: 1, max: 38), s_acc: Int(min: 0, max: 38), p_body: Int(min: 1, max: 38), s_body: Int(min: 0, max: 38):
+    (s_acc <= p_acc and s_body <= p_body) implies (live_f05_decimal_fold_closed(p_acc, s_acc, p_body, s_body) == decimal_fold_closed(p_acc, s_acc, p_body, s_body))
+}
+
+law live_f05_fold_body_shapes_match [pure]
+  because "Live Core typechecker rejects unbounded Decimal fold bodies (including widening round_decimal and wider fit_decimal) with E329 while accepting closed folds and sum."
+{
+  for any s: FoldBodyShape:
+    live_f05_fold_body_shape(s) == fold_body_shape_expected(s)
+}
+
+law live_f19_fold_acc_recheck_matches [pure]
+  because "Live Core typechecker rechecks list_fold lambda bodies against widened accumulator types (e.g., Admin widened to Role) matching fold_acc_recheck_policy."
+{
+  for any helper_ok: Bool, body_closed: Bool:
+    live_f19_fold_recheck(helper_ok, body_closed) == fold_acc_recheck_policy(helper_ok, body_closed)
+}
+
+example "T3 F01/F04/F05/F19 core execution policies"
+  because "Pin key boundary cases for ghost effect rejection, Decimal(38, 38) bounds, E329 fold closure, and widened accumulator rechecking."
+{
+  expect ghost_effect_policy(erased_ghost_condition, effect_direct_observable) == ghost_effect_reject_e320
+  expect ghost_effect_policy(erased_ghost_branch, effect_transitive_observable) == ghost_effect_reject_e320
+  expect ghost_effect_policy(erased_ghost_branch, effect_pure) == ghost_effect_ok_erase
+  expect ghost_effect_policy(runtime_context, effect_direct_observable) == ghost_effect_ok_keep
+  expect ghost_branch_erasure_policy(true, true) == branch_reject_effectful
+  expect ghost_branch_erasure_policy(true, false) == branch_erase_pure
+  expect decimal_from_int_fits(38, 38, true, 1) == dec_fits
+  expect decimal_from_int_fits(38, 38, false, 1) == dec_overflow
+  expect decimal_from_int_fits(38, 36, false, 2) == dec_fits
+  expect decimal_from_int_fits(38, 36, false, 3) == dec_overflow
+  expect decimal_from_int_fits(0, 0, true, 1) == dec_invalid_params
+  expect decimal_from_int_fits(39, 0, true, 1) == dec_invalid_params
+  expect decimal_div_result_fits(38, 38, false, false, 38) == dec_fits
+  expect decimal_div_result_fits(38, 38, false, false, 39) == dec_overflow
+  expect decimal_div_result_fits(38, 38, true, true, 0) == dec_div_by_zero
+  expect decimal_fold_closed(1, 0, 2, 0) == fold_reject_e329
+  expect decimal_fold_closed(2, 0, 3, 0) == fold_reject_e329
+  expect decimal_fold_closed(2, 1, 2, 0) == fold_reject_scale_mismatch
+  expect decimal_fold_closed(3, 1, 2, 0) == fold_reject_scale_mismatch
+  expect decimal_fold_closed(2, 0, 2, 1) == fold_reject_scale_mismatch
+  expect decimal_fold_closed(2, 0, 2, 0) == fold_closed_ok
+  expect decimal_fold_closed(10, 2, 8, 2) == fold_closed_ok
+  expect fold_acc_recheck_policy(false, true) == fold_recheck_reject_arg_type
+  expect fold_acc_recheck_policy(true, false) == fold_recheck_reject_not_closed
+  expect fold_acc_recheck_policy(true, true) == fold_recheck_ok
+}

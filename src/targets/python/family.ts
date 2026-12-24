@@ -8,7 +8,8 @@
 
 import type { CanonEmitter, EmittedFile } from '../../core/emitter.ts';
 import type { ProgramEnv } from '../../core/env.ts';
-import { isTargetFeatureAllowed } from '../../core/ir/operation-inventory.ts';
+import { buildTargetCapabilities, isTargetFeatureAllowed } from '../../core/ir/operation-inventory.ts';
+import { lowerAndValidateExecution } from '../../core/ir/plan-execution.ts';
 import type { TargetFeature } from '../../core/ir/plan-types.ts';
 import { generatePythonAdapterProgram } from './adapter-emitter.ts';
 import { generatePythonAppCode } from './app-emitter.ts';
@@ -96,6 +97,13 @@ export function compilePythonFamily(
 ): readonly EmittedFile[] {
   const opts = readFamilyOptions(options);
   const features = normalizePyFeatures(opts.features);
+  const caps = buildTargetCapabilities('fam_python', features.map(f => PY_FEATURE_TO_CORE[f]!));
+  for (const area of program.areaOrder) {
+    const { validation } = lowerAndValidateExecution(area, program, caps);
+    if (validation.diagnostics.some(d => d.code === 'PLAN_UNSUPPORTED_OP' || d.code === 'PLAN_GHOST_LEAK' || d.code === 'PLAN_MISSING_BINDING')) {
+      throw new Error(validation.diagnostics.map(d => `${d.code}: ${d.message}`).join('; '));
+    }
+  }
   const defaultDir = opts.out_dir ?? opts.defaultOutDir ?? '';
   const files: EmittedFile[] = [];
 

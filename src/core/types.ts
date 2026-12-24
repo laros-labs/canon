@@ -234,12 +234,14 @@ export function lub(a: SemType, b: SemType): SemType | null {
   if (a.kind === 'never') return b;
   if (b.kind === 'never') return a;
   if (typeEquals(a, b)) return a;
-  if (isSubtype(a, b)) return b;
-  if (isSubtype(b, a)) return a;
-
   if (a.kind === 'refined_alias' || b.kind === 'refined_alias') {
     return lub(unwrapType(a), unwrapType(b));
   }
+  if (a.kind === 'decimal' && b.kind === 'decimal' && a.scale === b.scale) {
+    return { kind: 'decimal', precision: Math.max(a.precision, b.precision), scale: a.scale };
+  }
+  if (isSubtype(a, b)) return b;
+  if (isSubtype(b, a)) return a;
 
   const aParent = getEnumParent(a);
   const bParent = getEnumParent(b);

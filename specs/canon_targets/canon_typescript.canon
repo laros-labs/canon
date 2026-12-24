@@ -44,8 +44,10 @@ area canon_typescript
   binds fn live_ts_f06_named_union_query(layout: canon_core::UnionVariantLayout, is_other_variant: Bool, is_nested_pattern: Bool) -> Bool = "../../tests/dogfood-adapters/consolidation-t5-binds.ts"::liveTsF06NamedUnionQuery
   binds fn live_ts_f08_choose_store(has_eligible_candidate: Bool, has_explicit_witness: Bool, witness_valid: Bool, has_dominating_binding: Bool) -> canon_core::ChooseOutcome = "../../tests/dogfood-adapters/consolidation-t5-binds.ts"::liveTsF08ChooseStore
   binds fn live_ts_f09_enum_set_order(via_to_set: Bool, has_duplicates: Bool, is_reversed: Bool, is_subset_or_alias: Bool) -> canon_core::EnumSetOrderBasis = "../../tests/dogfood-adapters/consolidation-t5-binds.ts"::liveTsF09EnumSetOrder
+  binds fn live_f04_ts_decimal_bound(v: TsDecimalBoundCase) -> DecimalBoundOutcome = "../../tests/dogfood-adapters/consolidation-t3-binds.ts"::liveF04TsDecimalBound
   binds adapter target_analyzer = "../../tests/dogfood-adapters/targets-adapter.ts"::targetAnalyzerAdapter
 
+use canon_core::{ DecimalBoundOutcome }
 use canon_targets::{ BoundaryDiagnostic, ConcurrencyPoolState, ConcurrencyPoolVerdict, ImportKind, SchemaCheckResult, concurrency_pool_policy, effective_fc_seed, import_boundary_verdict }
 
 type BoundedSeed = Int where self >= 1 and self <= 8
