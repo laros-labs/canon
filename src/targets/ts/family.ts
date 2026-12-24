@@ -91,10 +91,7 @@ export interface TsFamilyCompileOptions {
   readonly codegen?: Readonly<Record<string, unknown>>;
 }
 
-function pickDefined(
-  source: Readonly<Record<string, unknown>> | undefined,
-  keys: readonly string[],
-): Record<string, unknown> {
+function pickDefined(source: Readonly<Record<string, unknown>> | undefined, keys: readonly string[]): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   if (source === undefined) return out;
   for (const key of keys) {
@@ -157,9 +154,7 @@ export function compileTsFamily(
 ): readonly EmittedFile[] {
   const opts = (options ?? {}) as Readonly<Record<string, unknown>>;
   const rawCodegen = (
-    typeof opts.codegen === 'object' && opts.codegen !== null && !Array.isArray(opts.codegen)
-      ? opts.codegen
-      : undefined
+    typeof opts.codegen === 'object' && opts.codegen !== null && !Array.isArray(opts.codegen) ? opts.codegen : undefined
   ) as Readonly<Record<string, unknown>> | undefined;
 
   const defaultFeatures = normalizeTsFeatures(opts.features ?? rawCodegen?.features);
@@ -167,9 +162,16 @@ export function compileTsFamily(
   const areasByFeature = new Map<TsFeature, Set<string>>();
   for (const area of program.areaOrder) {
     const areaFeatures = areaOverrides.get(area.areaName) ?? defaultFeatures;
-    const caps = buildTargetCapabilities('fam_ts', areaFeatures.map(f => TS_FEATURE_TO_CORE[f]));
+    const caps = buildTargetCapabilities(
+      'fam_ts',
+      areaFeatures.map(f => TS_FEATURE_TO_CORE[f]),
+    );
     const { validation } = lowerAndValidateExecution(area, program, caps);
-    if (validation.diagnostics.some(d => d.code === 'PLAN_UNSUPPORTED_OP' || d.code === 'PLAN_GHOST_LEAK' || d.code === 'PLAN_MISSING_BINDING')) {
+    if (
+      validation.diagnostics.some(
+        d => d.code === 'PLAN_UNSUPPORTED_OP' || d.code === 'PLAN_GHOST_LEAK' || d.code === 'PLAN_MISSING_BINDING',
+      )
+    ) {
       throw new Error(validation.diagnostics.map(d => `${d.code}: ${d.message}`).join('; '));
     }
     for (const f of areaFeatures) {
@@ -239,6 +241,10 @@ export function compileTsFamily(
         const adapterCodegen = pickDefined(rawCodegen, ADAPTER_SHARED_KEYS);
         if (typeof rawCodegen?.adapter_file_suffix === 'string') {
           adapterCodegen.file_suffix = rawCodegen.adapter_file_suffix;
+        }
+        if (typeof rawCodegen?.adapter_out_dir === 'string') {
+          adapterCodegen.out_dir = rawCodegen.adapter_out_dir;
+          delete adapterCodegen.areas;
         }
         const adapterOpts: Record<string, unknown> = {
           defaultOutDir,

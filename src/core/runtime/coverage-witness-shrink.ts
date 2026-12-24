@@ -28,7 +28,8 @@ export function parseCoverageWitnessJson(raw: string, path = '<witness>'): Cover
   if (obj['kind'] !== 'coverage' && obj['kind'] !== 'failure') fail(`expected kind "coverage" or "failure".`);
   const reqStr = (k: string): string => {
     const v = obj[k];
-    if (typeof v !== 'string' || v.length === 0) throw new Error(`Invalid coverage witness "${path}": missing or empty string field "${k}".`);
+    if (typeof v !== 'string' || v.length === 0)
+      throw new Error(`Invalid coverage witness "${path}": missing or empty string field "${k}".`);
     return v;
   };
   const mode = reqStr('mode');
@@ -44,9 +45,11 @@ export function parseCoverageWitnessJson(raw: string, path = '<witness>'): Cover
     return v as number;
   };
   if (obj['adapter'] !== undefined && typeof obj['adapter'] !== 'string') fail('field "adapter" must be a string.');
-  if (obj['inputsFingerprint'] !== undefined && typeof obj['inputsFingerprint'] !== 'string') fail('field "inputsFingerprint" must be a string.');
+  if (obj['inputsFingerprint'] !== undefined && typeof obj['inputsFingerprint'] !== 'string')
+    fail('field "inputsFingerprint" must be a string.');
   if (obj['pureArgs'] !== undefined && !Array.isArray(obj['pureArgs'])) fail('field "pureArgs" must be an array.');
-  if (obj['minimalityVerified'] !== undefined && typeof obj['minimalityVerified'] !== 'boolean') fail('field "minimalityVerified" must be a boolean.');
+  if (obj['minimalityVerified'] !== undefined && typeof obj['minimalityVerified'] !== 'boolean')
+    fail('field "minimalityVerified" must be a boolean.');
   const missingStepIndex = optNonNegInt('missingStepIndex');
   const guardStepIndex = optNonNegInt('guardStepIndex');
   const trace = obj['trace'] !== undefined ? parseCanonicalTraceJson(JSON.stringify(obj['trace']), `${path}#trace`) : undefined;

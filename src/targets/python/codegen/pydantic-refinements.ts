@@ -102,7 +102,12 @@ export function extractPydanticWhereConstraints(whereExpr: Expr): PydanticFieldC
       }
       if (isSelfExpr(e.left) && rInt !== null) return applyBound(out, e.op, rInt);
       if (isSelfExpr(e.right) && lInt !== null) return applyBound(out, flipOp(e.op), lInt);
-      const lenOp = isLenOfSelf(e.left) && rInt !== null ? { op: e.op, k: rInt } : isLenOfSelf(e.right) && lInt !== null ? { op: flipOp(e.op), k: lInt } : null;
+      const lenOp =
+        isLenOfSelf(e.left) && rInt !== null
+          ? { op: e.op, k: rInt }
+          : isLenOfSelf(e.right) && lInt !== null
+            ? { op: flipOp(e.op), k: lInt }
+            : null;
       if (lenOp !== null) {
         if (lenOp.op === '>=') out.min_length = Math.max(out.min_length ?? 0, Math.max(0, lenOp.k));
         else if (lenOp.op === '>') out.min_length = Math.max(out.min_length ?? 0, Math.max(0, lenOp.k + 1));
@@ -211,8 +216,10 @@ export function compilePydanticResidualExpr(
       if (c.name === 'ends_with' && args.length === 2) return `(${args[0]}).endswith(${args[1]})`;
       if (c.name === 'trim' && args.length === 1) return `(${args[0]}).strip()`;
       if ((c.name === 'min' || c.name === 'max') && args.length === 2) return `${c.name}(${args[0]}, ${args[1]})`;
-      if (c.name === 'lower_ascii' && args.length === 1) return `"".join(chr(ord(_c) + 32) if 65 <= ord(_c) <= 90 else _c for _c in (${args[0]}))`;
-      if (c.name === 'upper_ascii' && args.length === 1) return `"".join(chr(ord(_c) - 32) if 97 <= ord(_c) <= 122 else _c for _c in (${args[0]}))`;
+      if (c.name === 'lower_ascii' && args.length === 1)
+        return `"".join(chr(ord(_c) + 32) if 65 <= ord(_c) <= 90 else _c for _c in (${args[0]}))`;
+      if (c.name === 'upper_ascii' && args.length === 1)
+        return `"".join(chr(ord(_c) - 32) if 97 <= ord(_c) <= 122 else _c for _c in (${args[0]}))`;
       return compilePydanticV09ResidualCall(c.name, args, usedHelpers);
     }
     case 'list_lit':
@@ -236,10 +243,22 @@ export function compilePydanticResidualExpr(
 /** Emits only the private runtime helpers referenced by generated Pydantic v2 schemas. */
 export function emitPydanticHelpersBlock(lines: string[], usedHelpers: ReadonlySet<string>): void {
   if (usedHelpers.has('canon_div')) {
-    lines.push('def _canon_div(a: int, b: int) -> int:', '    if b == 0: raise ZeroDivisionError("Integer division by zero")', '    q = abs(a) // abs(b)', '    return -q if (a < 0) ^ (b < 0) else q', '');
+    lines.push(
+      'def _canon_div(a: int, b: int) -> int:',
+      '    if b == 0: raise ZeroDivisionError("Integer division by zero")',
+      '    q = abs(a) // abs(b)',
+      '    return -q if (a < 0) ^ (b < 0) else q',
+      '',
+    );
   }
   if (usedHelpers.has('canon_mod')) {
-    lines.push('def _canon_mod(a: int, b: int) -> int:', '    if b == 0: raise ZeroDivisionError("Integer modulo by zero")', '    q = abs(a) // abs(b)', '    return a - (-q if (a < 0) ^ (b < 0) else q) * b', '');
+    lines.push(
+      'def _canon_mod(a: int, b: int) -> int:',
+      '    if b == 0: raise ZeroDivisionError("Integer modulo by zero")',
+      '    q = abs(a) // abs(b)',
+      '    return a - (-q if (a < 0) ^ (b < 0) else q) * b',
+      '',
+    );
   }
   if (usedHelpers.has('unique_items')) {
     lines.push(
@@ -302,10 +321,22 @@ export function emitPydanticHelpersBlock(lines: string[], usedHelpers: ReadonlyS
     );
   }
   if (usedHelpers.has('iana_timezone')) {
-    lines.push('def _check_iana_timezone(v: str) -> str:', '    try: _ZoneInfo(v)', '    except Exception as _e: raise ValueError(f"Invalid IANA timezone: {v!r}") from _e', '    return v', '');
+    lines.push(
+      'def _check_iana_timezone(v: str) -> str:',
+      '    try: _ZoneInfo(v)',
+      '    except Exception as _e: raise ValueError(f"Invalid IANA timezone: {v!r}") from _e',
+      '    return v',
+      '',
+    );
   }
   if (usedHelpers.has('iso_date')) {
-    lines.push('def _check_iso_date(v: str) -> str:', '    try: _date.fromisoformat(v)', '    except Exception as _e: raise ValueError(f"Invalid ISO date: {v!r}") from _e', '    return v', '');
+    lines.push(
+      'def _check_iso_date(v: str) -> str:',
+      '    try: _date.fromisoformat(v)',
+      '    except Exception as _e: raise ValueError(f"Invalid ISO date: {v!r}") from _e',
+      '    return v',
+      '',
+    );
   }
   if (usedHelpers.has('depth_check')) {
     lines.push(

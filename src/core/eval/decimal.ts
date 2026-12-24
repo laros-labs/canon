@@ -3,11 +3,7 @@
  * Zero IEEE-754 floating-point operations are performed on decimal values.
  */
 
-import {
-  decimalDivResultFits,
-  decimalFromIntFits,
-  decimalUnscaledFits,
-} from '../canon_core.rules.canon.ts';
+import { decimalDivResultFits, decimalFromIntFits, decimalUnscaledFits } from '../canon_core.rules.canon.ts';
 import type { DecimalBoundOutcome } from '../canon_core.types.canon.ts';
 
 export type RoundingMode = 'half_even' | 'half_up' | 'half_down' | 'floor' | 'ceil' | 'trunc';
@@ -52,7 +48,10 @@ function assertValidScale(scale: number): void {
 
 function assertValidPrecision(precision: number): void {
   if (!Number.isInteger(precision) || precision < 1 || precision > MAX_DECIMAL_PRECISION) {
-    throw new CanonDecimalError('precision_out_of_range', `Invalid decimal precision ${String(precision)}; expected 1..${MAX_DECIMAL_PRECISION}.`);
+    throw new CanonDecimalError(
+      'precision_out_of_range',
+      `Invalid decimal precision ${String(precision)}; expected 1..${MAX_DECIMAL_PRECISION}.`,
+    );
   }
 }
 
@@ -134,8 +133,7 @@ export function cmpDecimal(a: CanonDecimal, b: CanonDecimal): -1 | 0 | 1 {
 
 export const eqDecimal = (a: CanonDecimal, b: CanonDecimal): boolean => cmpDecimal(a, b) === 0;
 export const negDecimal = (a: CanonDecimal): CanonDecimal => makeDec(-a.mantissa, a.scale);
-export const absDecimal = (a: CanonDecimal): CanonDecimal =>
-  makeDec(a.mantissa < 0n ? -a.mantissa : a.mantissa, a.scale);
+export const absDecimal = (a: CanonDecimal): CanonDecimal => makeDec(a.mantissa < 0n ? -a.mantissa : a.mantissa, a.scale);
 
 function decimalDigitCount(val: bigint): number {
   if (val === 0n) return 0;
@@ -151,10 +149,7 @@ function throwForDecimalBound(outcome: DecimalBoundOutcome, message: string): vo
 function assertDecimalPrecision(mantissa: bigint, scale: number, op: string): CanonDecimal {
   const norm = normZero(mantissa);
   const outcome = decimalUnscaledFits(MAX_DECIMAL_PRECISION, scale, norm === 0n, decimalDigitCount(norm));
-  throwForDecimalBound(
-    outcome,
-    `Decimal ${op} overflow: result exceeds maximum precision ${MAX_DECIMAL_PRECISION} at scale ${scale}.`,
-  );
+  throwForDecimalBound(outcome, `Decimal ${op} overflow: result exceeds maximum precision ${MAX_DECIMAL_PRECISION} at scale ${scale}.`);
   return { kind: 'decimal', mantissa: norm, scale };
 }
 
@@ -172,7 +167,7 @@ export const mulDecimal = (a: CanonDecimal, b: CanonDecimal): CanonDecimal =>
 export function roundBigIntRatio(num: bigint, den: bigint, mode: RoundingMode): bigint {
   if (den === 0n) throw new CanonDecimalError('div_by_zero', 'Decimal division by zero.');
   if (num === 0n) return 0n;
-  const neg = (num < 0n) !== (den < 0n);
+  const neg = num < 0n !== den < 0n;
   const absNum = num < 0n ? -num : num;
   const absDen = den < 0n ? -den : den;
   const q = absNum / absDen;
@@ -180,12 +175,17 @@ export function roundBigIntRatio(num: bigint, den: bigint, mode: RoundingMode): 
   if (r === 0n) return normZero(neg ? -q : q);
 
   const inc =
-    mode === 'trunc' ? false
-    : mode === 'floor' ? neg
-    : mode === 'ceil' ? !neg
-    : mode === 'half_up' ? 2n * r >= absDen
-    : mode === 'half_down' ? 2n * r > absDen
-    : 2n * r > absDen || (2n * r === absDen && (q & 1n) === 1n);
+    mode === 'trunc'
+      ? false
+      : mode === 'floor'
+        ? neg
+        : mode === 'ceil'
+          ? !neg
+          : mode === 'half_up'
+            ? 2n * r >= absDen
+            : mode === 'half_down'
+              ? 2n * r > absDen
+              : 2n * r > absDen || (2n * r === absDen && (q & 1n) === 1n);
   const mag = inc ? q + 1n : q;
   return normZero(neg ? -mag : mag);
 }
@@ -197,18 +197,10 @@ export function roundDecimal(val: CanonDecimal, scale: number, mode: RoundingMod
   return assertDecimalPrecision(roundBigIntRatio(val.mantissa, pow10(val.scale - scale), mode), scale, 'rounding');
 }
 
-export function divDecimal(
-  num: CanonDecimal,
-  den: CanonDecimal,
-  scale: number,
-  mode: RoundingMode,
-): CanonDecimal {
+export function divDecimal(num: CanonDecimal, den: CanonDecimal, scale: number, mode: RoundingMode): CanonDecimal {
   assertValidScale(scale);
   if (den.mantissa === 0n) {
-    throwForDecimalBound(
-      decimalDivResultFits(MAX_DECIMAL_PRECISION, scale, true, true, 0),
-      'Decimal division by zero.',
-    );
+    throwForDecimalBound(decimalDivResultFits(MAX_DECIMAL_PRECISION, scale, true, true, 0), 'Decimal division by zero.');
   }
   const shift = scale + den.scale - num.scale;
   const scaledNum = shift >= 0 ? num.mantissa * pow10(shift) : num.mantissa;

@@ -5,7 +5,13 @@
  */
 
 import { codecForType, codecForTypeEntry } from '../../../core/app-codec.ts';
-import { resolveFieldOptionMode, resolveUnionVariantWireTag, resolveVariantCodecOptions, resolveWireFieldName, type CodecOptions } from '../../../core/config-codec.ts';
+import {
+  resolveFieldOptionMode,
+  resolveUnionVariantWireTag,
+  resolveVariantCodecOptions,
+  resolveWireFieldName,
+  type CodecOptions,
+} from '../../../core/config-codec.ts';
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
 import { unwrapType, type NamedVariantField, type SemType } from '../../../core/types.ts';
 import { recordRestKeyAllowed, zodUnionCombinator } from '../canon_typescript.rules.canon.ts';
@@ -62,8 +68,14 @@ function emitZodRecordExpr(
       return resolveFieldOptionMode(fn, fixedWireKeys[i]!, rOpts) === 'null';
     }).length;
     const lb = rest.lenBounds;
-    const minChk = lb !== undefined && lb.min > 0 ? ` if (_rc < ${lb.min}) ctx.issues.push({ code: "custom", message: ${JSON.stringify(`Expected at least ${lb.min} catchall propert${lb.min === 1 ? 'y' : 'ies'}`)}, input: ctx.value });` : '';
-    const maxChk = lb !== undefined && lb.max < Number.MAX_SAFE_INTEGER ? ` if (_rc > ${lb.max}) ctx.issues.push({ code: "custom", message: ${JSON.stringify(`Expected at most ${lb.max} catchall properties`)}, input: ctx.value });` : '';
+    const minChk =
+      lb !== undefined && lb.min > 0
+        ? ` if (_rc < ${lb.min}) ctx.issues.push({ code: "custom", message: ${JSON.stringify(`Expected at least ${lb.min} catchall propert${lb.min === 1 ? 'y' : 'ies'}`)}, input: ctx.value });`
+        : '';
+    const maxChk =
+      lb !== undefined && lb.max < Number.MAX_SAFE_INTEGER
+        ? ` if (_rc > ${lb.max}) ctx.issues.push({ code: "custom", message: ${JSON.stringify(`Expected at most ${lb.max} catchall properties`)}, input: ctx.value });`
+        : '';
     const hasBounds = minChk.length > 0 || maxChk.length > 0;
     const metaExpr = buildRecordRestPropertyNamesMetaExpr(fixedWireKeys, rest.keyType, fixedRequiredCount, lb);
     expr = `z.object({ ${fields.join(', ')} }).catchall(${valSchema}).check((ctx) => { const _fx = new Set<string>(${fixedSetLit}); const _ks = ${keySchema};${hasBounds ? ' let _rc = 0;' : ''} for (const _rk of Object.keys(ctx.value)) { if (_fx.has(_rk)) continue;${hasBounds ? ' _rc++;' : ''} const _kr = _ks.safeParse(_rk); if (!_kr.success) ctx.issues.push({ code: "custom", message: \`Invalid catchall key "\${_rk}"\`, path: [_rk], input: _rk }); }${minChk}${maxChk} })${metaExpr}`;
@@ -100,7 +112,11 @@ function emitZodUnionExpr(
     const vCfg = opts.variants?.[vn];
     if (isUntagged) {
       if (nf !== undefined) {
-        const vOpts = resolveVariantCodecOptions(opts, vn, nf.map(f => f.name));
+        const vOpts = resolveVariantCodecOptions(
+          opts,
+          vn,
+          nf.map(f => f.name),
+        );
         branches.push(
           `${objectBuilderForExtraKeys(vOpts)}({ ${nf.map(f => formatField(f.name, resolveWireFieldName(f.name, vOpts), f.type, f.defaultValue, state, vOpts)).join(', ')} })`,
         );
@@ -117,11 +133,16 @@ function emitZodUnionExpr(
     tagFields.add(tagField);
     if (typeof wireTag !== 'string') allStringTags = false;
     const props = [`${tsObjPropKey(tagField)}: z.literal(${wireVariantTagLiteral(wireTag)})`];
-    const vOpts = nf !== undefined ? resolveVariantCodecOptions(opts, vn, nf.map(f => f.name)) : opts;
+    const vOpts =
+      nf !== undefined
+        ? resolveVariantCodecOptions(
+            opts,
+            vn,
+            nf.map(f => f.name),
+          )
+        : opts;
     if (nf !== undefined) {
-      nf.forEach(f =>
-        props.push(formatField(f.name, resolveWireFieldName(f.name, vOpts), f.type, f.defaultValue, state, vOpts)),
-      );
+      nf.forEach(f => props.push(formatField(f.name, resolveWireFieldName(f.name, vOpts), f.type, f.defaultValue, state, vOpts)));
     } else if (vCfg?.fields !== undefined && vCfg.fields.length > 0 && argTs.length > 0) {
       argTs.forEach((at, i) =>
         props.push(

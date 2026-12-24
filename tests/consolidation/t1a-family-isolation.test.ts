@@ -1,8 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  resolveTargetName,
-  featureSelectionValid,
-} from '../../src/cli/canon_cli.rules.canon.ts';
+import { resolveTargetName, featureSelectionValid } from '../../src/cli/canon_cli.rules.canon.ts';
 import type { LegacyTargetName } from '../../src/cli/canon_cli.types.canon.ts';
 import { targetFeatureAllowed } from '../../src/core/canon_core.rules.canon.ts';
 import type { TargetFamily, TargetFeature } from '../../src/core/canon_core.types.canon.ts';

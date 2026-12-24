@@ -123,7 +123,13 @@ export function resolveAccessPathForPredicate(ent: EntitySem, item: string, pred
   let order = 0;
   if (ent.keyField !== undefined) cands.push({ rank: 3, name: ent.keyField, isUnique: true, fields: [ent.keyField], order: order++ });
   for (const idx of ent.indexes ?? []) {
-    cands.push({ rank: idx.kind === 'unique' ? 2 : 1, name: idx.name, isUnique: idx.kind === 'unique', fields: idx.fields, order: order++ });
+    cands.push({
+      rank: idx.kind === 'unique' ? 2 : 1,
+      name: idx.name,
+      isUnique: idx.kind === 'unique',
+      fields: idx.fields,
+      order: order++,
+    });
   }
 
   let best: {

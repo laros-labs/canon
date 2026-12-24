@@ -14,8 +14,33 @@ export function checkExampleDecl(
 ): void {
   const ctx = makeBaseContext(area, program, diags, 'example', { onMatchExpr });
   const atomGivenCounts = new Map<string, number>();
+  const seenStateFields = new Set<string>();
 
   for (const g of decl.givens) {
+    if (g.kind === 'state') {
+      const ownerAreaName = g.area?.name ?? area.areaName;
+      if (g.area !== undefined && !area.readsAreas.has(g.area.name) && !area.transitiveReadsAreas.has(g.area.name)) {
+        diag(ctx, 'E201', g.area.span, `Area "${g.area.name}" is not listed in "reads" of area "${area.areaName}".`);
+        synthExpr(g.value, ctx);
+        continue;
+      }
+      const targetArea = g.area !== undefined ? program.areas.get(g.area.name) : area;
+      const sf = targetArea?.stateFields.get(g.field.name);
+      if (sf === undefined) {
+        diag(ctx, 'E201', g.field.span, `Unknown state field "${g.field.name}" in area "${ownerAreaName}".`);
+        synthExpr(g.value, ctx);
+        continue;
+      }
+      const key = `${ownerAreaName}::${g.field.name}`;
+      if (seenStateFields.has(key)) {
+        diag(ctx, 'E221', g.span, `Duplicate "given ${g.area !== undefined ? `${g.area.name}::` : ''}state.${g.field.name}" override.`);
+        synthExpr(g.value, ctx);
+        continue;
+      }
+      seenStateFields.add(key);
+      checkExpr(g.value, sf.type, ctx);
+      continue;
+    }
     if (g.kind === 'typed') {
       const rawT = resolveNamedTypeRefForExpr(ctx, g.typeRef);
       const t = unwrapType(rawT);

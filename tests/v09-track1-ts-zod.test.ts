@@ -48,6 +48,7 @@ export interface ZodType<Output = unknown, Input = Output> {
   nullish(): ZodType<Output | null | undefined, Input | null | undefined>;
   default(val: Output): ZodType<Output, Input | undefined>;
   check(fn: (ctx: CheckCtx<Output>) => void): ZodType<Output, Input>;
+  meta(m: Record<string, unknown>): this;
 }
 export interface ZodNumber extends ZodType<number> {
   min(n: number): ZodNumber;
@@ -150,6 +151,9 @@ function makeSchema(run, extra = {}) {
         fn({ value: r.data, issues });
         return issues.length > 0 ? { ok: false, issues } : r;
       }, extra);
+    },
+    meta() {
+      return s;
     },
     ...extra,
   };
@@ -500,10 +504,7 @@ rule check_sign(x: SignVal) -> Int because "Returns signed tag." = match x {
     const dir = makeTempDir('canon-d5-');
     const appFile = join(dir, 'd5test.gen.ts');
     writeFileSync(appFile, appCode);
-    const appMod = (await import(pathToFileURL(appFile).href)) as {
-      check_d5: (x: unknown) => number;
-      check_sign: (x: unknown) => number;
-    };
+    const appMod = (await import(pathToFileURL(appFile).href)) as { check_d5: (x: unknown) => number; check_sign: (x: unknown) => number };
     expect(appMod.check_d5({ kind: 'k_a', val: 5 })).toBe(5);
     expect(appMod.check_d5({ kind: 'k_b', val: 5 })).toBe(105);
     expect(appMod.check_sign(-3)).toBe(-1);
@@ -544,9 +545,9 @@ rule check_sign(x: SignVal) -> Int because "Returns signed tag." = match x {
 
     // rec record depth 1: nested non-recursive Meta allowed, List<TreeNode> child rejected
     expect(zMod.TreeNodeWireSchema.safeParse({ meta: { author: 'a' }, children: [] }).success).toBe(true);
-    expect(
-      zMod.TreeNodeWireSchema.safeParse({ meta: { author: 'a' }, children: [{ meta: { author: 'b' }, children: [] }] }).success,
-    ).toBe(false);
+    expect(zMod.TreeNodeWireSchema.safeParse({ meta: { author: 'a' }, children: [{ meta: { author: 'b' }, children: [] }] }).success).toBe(
+      false,
+    );
 
     // Negative mod (truncated toward zero in JS/Canon)
     expect(zMod.NegModWireSchema.safeParse(-5).success).toBe(true);
@@ -622,11 +623,7 @@ rule dummy() -> Int because "Keep area valid." = 1
   test('emits pure transform-free *WireSchema, compiles with tsc --strict --declaration, and passes runtime checks', async () => {
     const program = checkSpec(matrixSpec, 'billing.canon');
     const area = program.areas.get('billing')!;
-    const out = generateTsZodCode({
-      area,
-      program,
-      options: { codegen: { enum_strip_prefix: true } },
-    });
+    const out = generateTsZodCode({ area, program, options: { codegen: { enum_strip_prefix: true } } });
 
     // Zero .transform( anywhere in emitted *WireSchema
     expect(out).not.toContain('.transform(');
@@ -692,10 +689,7 @@ rule dummy() -> Int because "Keep area valid." = 1
 
     // Untagged exclusive union (strict extra keys + omitted default + codec)
     expect(mod.SelectorWireSchema.safeParse({ recordId: 'r1' }).success).toBe(true);
-    expect(mod.SelectorWireSchema.safeParse({ groupId: 'g1' })).toEqual({
-      success: true,
-      data: { groupId: 'g1', scope: 'open' },
-    });
+    expect(mod.SelectorWireSchema.safeParse({ groupId: 'g1' })).toEqual({ success: true, data: { groupId: 'g1', scope: 'open' } });
     expect(mod.SelectorWireSchema.safeParse({ recordId: 'r1', extra: 1 }).success).toBe(false);
     expect(mod.SelectorWireSchema.safeParse({ recordId: 'r1', groupId: 'g1' }).success).toBe(false);
     const selDom = mod.SelectorCodec.decode({ groupId: 'g1' });
@@ -705,9 +699,9 @@ rule dummy() -> Int because "Keep area valid." = 1
 
     // Recursive depth N enforcement
     expect(mod.TreeWireSchema.safeParse({ tag: 'leaf', val: 1 }).success).toBe(true);
-    expect(
-      mod.TreeWireSchema.safeParse({ tag: 'branch', left: { tag: 'leaf', val: 1 }, right: { tag: 'leaf', val: 2 } }).success,
-    ).toBe(true);
+    expect(mod.TreeWireSchema.safeParse({ tag: 'branch', left: { tag: 'leaf', val: 1 }, right: { tag: 'leaf', val: 2 } }).success).toBe(
+      true,
+    );
     expect(
       mod.TreeWireSchema.safeParse({
         tag: 'branch',

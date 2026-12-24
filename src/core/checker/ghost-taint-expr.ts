@@ -147,7 +147,9 @@ export function irExprTaint(
     }
     case 'call': {
       let t: GhostTaintLevel =
-        expr.target.kind === 'rule' && isGhostAreaSymbol('rule', area, program, expr.target.area, expr.target.name) ? 'ghost_taint' : 'runtime';
+        expr.target.kind === 'rule' && isGhostAreaSymbol('rule', area, program, expr.target.area, expr.target.name)
+          ? 'ghost_taint'
+          : 'runtime';
       for (const a of expr.args) t = taintJoin(t, rec(a));
       return t;
     }
@@ -178,12 +180,7 @@ function joinEffect(a: ObservableEffectHit | null, b: ObservableEffectHit | null
   return a;
 }
 
-function ruleBodyObservableEffect(
-  body: IrRuleBody,
-  area: AreaEnv,
-  program: ProgramEnv,
-  visited: Set<string>,
-): ObservableEffectHit | null {
+function ruleBodyObservableEffect(body: IrRuleBody, area: AreaEnv, program: ProgramEnv, visited: Set<string>): ObservableEffectHit | null {
   if (body.kind === 'expr') return findObservableEffect(body.expr, area, program, visited);
   let hit: ObservableEffectHit | null = null;
   for (const sk of body.skips) hit = joinEffect(hit, findObservableEffect(sk.condition, area, program, visited));
@@ -344,12 +341,7 @@ export function checkNoEffectInErasedContext(
   const effectKind: EffectKind = hit !== null ? hit.kind : 'effect_pure';
   const verdict = ghostEffectPolicy(ctxKind, effectKind);
   if (verdict === 'ghost_effect_reject_e320' && hit !== null) {
-    reportLeak(
-      diags,
-      area,
-      hit.span,
-      `Erased ${contextLabel} cannot contain observable effect ${hit.detail}.`,
-    );
+    reportLeak(diags, area, hit.span, `Erased ${contextLabel} cannot contain observable effect ${hit.detail}.`);
   }
   return verdict;
 }

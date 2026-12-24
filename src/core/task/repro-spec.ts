@@ -141,7 +141,11 @@ export function evaluateTransplantedBaseRepro(params: {
   }
   if (!tx.transplanted) return { kind: 'example_static_fail' };
   const txChecked = checkProgram(tx.inputs, { draft });
-  if (txChecked.diagnostics.some(d => d.severity === 'error' && !d.code.startsWith('E4') && (d.area === entry.area || d.file === tx.targetFile))) {
+  if (
+    txChecked.diagnostics.some(
+      d => d.severity === 'error' && !d.code.startsWith('E4') && (d.area === entry.area || d.file === tx.targetFile),
+    )
+  ) {
     return { kind: 'example_static_fail' };
   }
   const baseArea = txChecked.program.areas.get(entry.area);
@@ -207,24 +211,53 @@ function runSingleSpecRepro(
   const headExDiags: Diagnostic[] = [];
   const traceRes = verifySingleExample(headIrEx, headIr, headArea, headProgram, headExDiags, undefined, { draft });
   if (traceRes.skippedW411) {
-    diags.push(makeDiagnostic('E708', headExFile, headExampleAst.span, `Repro example ${entry.area}::"${entry.exampleName}" calls external "binds fn" and cannot be verified in pure spec-only mode.`, { area: entry.area }));
+    diags.push(
+      makeDiagnostic(
+        'E708',
+        headExFile,
+        headExampleAst.span,
+        `Repro example ${entry.area}::"${entry.exampleName}" calls external "binds fn" and cannot be verified in pure spec-only mode.`,
+        { area: entry.area },
+      ),
+    );
     return;
   }
   if (!traceRes.ok || headExDiags.some(d => d.severity === 'error')) {
     const detail = headExDiags.map(d => d.message).join('; ') || 'example failed';
-    diags.push(makeDiagnostic('E708', headExFile, headExampleAst.span, `Repro example ${entry.area}::"${entry.exampleName}" fails on HEAD: ${detail}`, { area: entry.area }));
+    diags.push(
+      makeDiagnostic(
+        'E708',
+        headExFile,
+        headExampleAst.span,
+        `Repro example ${entry.area}::"${entry.exampleName}" fails on HEAD: ${detail}`,
+        { area: entry.area },
+      ),
+    );
     return;
   }
 
   const baseEval = evaluateTransplantedBaseRepro({ entry, headArea, headExampleAst, baseSpecFiles, baseSha: 'base', taskFile, draft });
-  if (baseEval.kind === 'baseline_error') { diags.push(baseEval.diagnostic); return; }
+  if (baseEval.kind === 'baseline_error') {
+    diags.push(baseEval.diagnostic);
+    return;
+  }
   let baseFailed = baseEval.kind === 'example_static_fail';
   if (baseEval.kind === 'ready') {
     const baseExDiags: Diagnostic[] = [];
-    const baseTrace = verifySingleExample(baseEval.irEx, baseEval.irArea, baseEval.area, baseEval.program, baseExDiags, undefined, { draft });
+    const baseTrace = verifySingleExample(baseEval.irEx, baseEval.irArea, baseEval.area, baseEval.program, baseExDiags, undefined, {
+      draft,
+    });
     baseFailed = !baseTrace.ok || baseExDiags.some(d => d.severity === 'error');
   }
   if (!baseFailed) {
-    diags.push(makeDiagnostic('E707', taskFile, entry.span, `Repro example ${entry.area}::"${entry.exampleName}" already passes on base (expected failure on base, pass on HEAD).`, { area: entry.area }));
+    diags.push(
+      makeDiagnostic(
+        'E707',
+        taskFile,
+        entry.span,
+        `Repro example ${entry.area}::"${entry.exampleName}" already passes on base (expected failure on base, pass on HEAD).`,
+        { area: entry.area },
+      ),
+    );
   }
 }

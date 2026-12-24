@@ -16,7 +16,7 @@ import {
 } from '../eval/values.ts';
 import type { IrArea, IrExample, IrExpr, IrLaw, IrQuantItem } from '../ir/types.ts';
 import { visitIrExpr } from '../ir/visit.ts';
-import { evalClosureExpr, evalMapOfIrExpr, evalQuantifiedIrExpr } from '../eval/builtins-v06.ts';
+import { evalClosureExpr, evalMapOfIrExpr } from '../eval/builtins-v06.ts';
 import { negDecimal } from '../eval/decimal.ts';
 import { evalCombinatorExpr } from '../eval/eval-v09.ts';
 import { evalV08BuiltinIrExpr } from '../eval/builtins-v08.ts';

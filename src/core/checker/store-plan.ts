@@ -78,7 +78,8 @@ function validateEntityDeclDecls(decl: EntityDecl, area: AreaEnv, diags: Diagnos
 
   const seenIdx = new Set<string>();
   for (const idx of decl.indexes ?? []) {
-    if (seenIdx.has(idx.name.name)) diagAt('E421', idx.name.span, `Duplicate ${idx.kind} "${idx.name.name}" on entity "${decl.name.name}".`);
+    if (seenIdx.has(idx.name.name))
+      diagAt('E421', idx.name.span, `Duplicate ${idx.kind} "${idx.name.name}" on entity "${decl.name.name}".`);
     seenIdx.add(idx.name.name);
     if (idx.fields.length === 0) {
       diagAt('E421', idx.span, `${idx.kind} "${idx.name.name}" on entity "${decl.name.name}" must specify at least one field.`);
@@ -104,7 +105,11 @@ function validateEntityDeclDecls(decl: EntityDecl, area: AreaEnv, diags: Diagnos
     const fu = unwrapType(fInfo.type);
     const elemU = fu.kind === 'option' ? unwrapType(fu.elem) : undefined;
     if (fu.kind !== 'option' || elemU?.kind !== 'entity' || elemU.area !== ent.area || elemU.name !== ent.name) {
-      diagAt('E425', ac.span, `acyclic field "${decl.name.name}.${ac.field.name}" must have type ${decl.name.name}?, got ${formatSemType(fInfo.type)}.`);
+      diagAt(
+        'E425',
+        ac.span,
+        `acyclic field "${decl.name.name}.${ac.field.name}" must have type ${decl.name.name}?, got ${formatSemType(fInfo.type)}.`,
+      );
     }
     if (ac.maxHops !== undefined) {
       const hops = ac.isNegative ? -Number(ac.maxHops.value) : Number(ac.maxHops.value);
@@ -132,9 +137,14 @@ function checkEntityKeyed(t: SemType, span: Span, area: AreaEnv, diags: Diagnost
         const key = `${node.area}::${node.name}:${span.start.offset}`;
         if (!reported.has(key)) {
           reported.add(key);
-          addDiag(diags, 'E423', fileForSpan(area, span), span, `StorePort area "${area.areaName}" cannot touch unkeyed entity "${node.name}".`, {
-            area: area.areaName,
-          });
+          addDiag(
+            diags,
+            'E423',
+            fileForSpan(area, span),
+            span,
+            `StorePort area "${area.areaName}" cannot touch unkeyed entity "${node.name}".`,
+            { area: area.areaName },
+          );
         }
       }
       return false;
@@ -172,7 +182,15 @@ function handleScanNode(
   } else {
     const ap = resolveAccessPathForPredicate(scan.entity, item, pred);
     if (ap !== null) ownerNode.resolvedAccessPath = ap;
-    else addDiag(diags, 'E426', fileForSpan(area, errSpan), errSpan, `Unindexed scan on entity "${scan.entity.name}"; add a matching key/unique/index prefix or wrap in scan_all(${scan.entity.name}).`, { area: area.areaName });
+    else
+      addDiag(
+        diags,
+        'E426',
+        fileForSpan(area, errSpan),
+        errSpan,
+        `Unindexed scan on entity "${scan.entity.name}"; add a matching key/unique/index prefix or wrap in scan_all(${scan.entity.name}).`,
+        { area: area.areaName },
+      );
   }
 }
 
@@ -197,9 +215,14 @@ function inspectIrExpr(
           ? itemU.acyclics?.find(a => a.field === step.field)
           : undefined;
       if (ac === undefined) {
-        addDiag(diags, 'E427', fileForSpan(area, node.span), node.span, `Executable terminal(...) requires direct traversal of an "acyclic" field.`, {
-          area: area.areaName,
-        });
+        addDiag(
+          diags,
+          'E427',
+          fileForSpan(area, node.span),
+          node.span,
+          `Executable terminal(...) requires direct traversal of an "acyclic" field.`,
+          { area: area.areaName },
+        );
       } else {
         (node as { maxHops?: number }).maxHops = ac.maxHops;
       }
@@ -209,7 +232,16 @@ function inspectIrExpr(
       const scan = asEntityScanBuiltin(node.comp.iter);
       if (scan !== null) {
         handledIters.add(unwrapParensLabels(node.comp.iter));
-        handleScanNode(node.comp as { resolvedAccessPath?: ResolvedAccessPath }, scan, node.comp.item, node.comp.where, node.span, area, diags, reportedE423);
+        handleScanNode(
+          node.comp as { resolvedAccessPath?: ResolvedAccessPath },
+          scan,
+          node.comp.item,
+          node.comp.where,
+          node.span,
+          area,
+          diags,
+          reportedE423,
+        );
       }
     }
 
@@ -244,7 +276,14 @@ function inspectIrExpr(
         }
         warnScanAll(area, standalone.entity.name, standalone.span, diags);
       } else {
-        addDiag(diags, 'E426', fileForSpan(area, standalone.span), standalone.span, `Bare "instances(${standalone.entity.name})" requires an indexed predicate or explicit scan_all(${standalone.entity.name}).`, { area: area.areaName });
+        addDiag(
+          diags,
+          'E426',
+          fileForSpan(area, standalone.span),
+          standalone.span,
+          `Bare "instances(${standalone.entity.name})" requires an indexed predicate or explicit scan_all(${standalone.entity.name}).`,
+          { area: area.areaName },
+        );
       }
       return false;
     }
@@ -305,7 +344,15 @@ function inspectIrEffects(
       if (entU.kind === 'entity') {
         const ap = resolveAccessPathForPredicate(entU, eff.item, eff.where);
         if (ap !== null) (eff as { resolvedAccessPath?: ResolvedAccessPath }).resolvedAccessPath = ap;
-        else addDiag(diags, 'E426', fileForSpan(area, eff.span), eff.span, `Unindexed "for each ${eff.item}: ${entU.name}" in StorePort area "${area.areaName}".`, { area: area.areaName });
+        else
+          addDiag(
+            diags,
+            'E426',
+            fileForSpan(area, eff.span),
+            eff.span,
+            `Unindexed "for each ${eff.item}: ${entU.name}" in StorePort area "${area.areaName}".`,
+            { area: area.areaName },
+          );
       }
       if (eff.where !== undefined) inspectIrExpr(eff.where, area, program, diags, visited, reportedE423);
       inspectIrEffects(eff.effects, area, program, diags, visited, reportedE423);

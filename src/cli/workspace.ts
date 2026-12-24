@@ -120,7 +120,8 @@ export function discoverCanonFiles(cwd: string, specsDir: string): string[] {
     return bunMatches
       .filter(rel => {
         const segs = rel.split('/');
-        return !segs.some(s => s === 'node_modules' || s === '.git' || s === 'dist');
+        if (segs.some(s => s === 'node_modules' || s === '.git' || s === 'dist')) return false;
+        return !isInsideNestedCanonWorkspace(join(root, rel), root);
       })
       .map(rel => (baseRel === '' ? rel : pathPosix.join(baseRel, rel)))
       .sort((a, b) => a.localeCompare(b));
@@ -133,8 +134,10 @@ export function discoverCanonFiles(cwd: string, specsDir: string): string[] {
       if (entry.name === 'node_modules' || entry.name === '.git' || entry.name === 'dist') continue;
       const abs = join(absDir, entry.name);
       const rel = relDir === '' ? entry.name : pathPosix.join(relDir, entry.name);
-      if (entry.isDirectory()) walk(abs, rel);
-      else if (entry.isFile() && entry.name.endsWith('.canon')) out.push(rel);
+      if (entry.isDirectory()) {
+        if (existsSync(join(abs, 'canon.toml'))) continue;
+        walk(abs, rel);
+      } else if (entry.isFile() && entry.name.endsWith('.canon')) out.push(rel);
     }
   };
 
@@ -184,6 +187,7 @@ export function collectWorkspaceTargetFiles(cwd: string, genDir: string, targetI
       const rel = relDir === '' ? entry.name : pathPosix.join(relDir, entry.name);
       if (skipPrefix !== '' && (rel === skipPrefix || rel.startsWith(`${skipPrefix}/`))) continue;
       if (entry.isDirectory()) {
+        if (existsSync(join(abs, 'canon.toml'))) continue;
         walk(abs, rel);
       } else if (entry.isFile() && isTargetSourcePath(entry.name, isPython)) {
         try {
@@ -285,6 +289,26 @@ export function readGitCanonSpecs(
   return { ok: true, files };
 }
 
+function isInsideNestedCanonWorkspace(absFile: string, rootAbs: string): boolean {
+  let boundary = resolve(rootAbs);
+  try {
+    boundary = realpathSync(boundary);
+  } catch {
+    // keep resolved boundary
+  }
+  let dir = dirname(resolve(absFile));
+  for (;;) {
+    const relToRoot = relative(boundary, dir);
+    if (relToRoot === '' || relToRoot === '..' || relToRoot.startsWith('../') || /^[A-Za-z]:/.test(relToRoot)) {
+      return false;
+    }
+    if (existsSync(join(dir, 'canon.toml'))) return true;
+    const parent = dirname(dir);
+    if (parent === dir) return false;
+    dir = parent;
+  }
+}
+
 /**
  * Collects changed target-language files between `<baseRef>` and the working tree
  * (including untracked files) for structural code-surface analysis, supporting subdirectories.
@@ -327,6 +351,7 @@ export function readChangedTargetFiles(
     if (repoRel === '.canon' || repoRel.startsWith('.canon/')) continue;
     if (isPython && repoRel.split('/').some(seg => PYTHON_SKIP_DIRS.has(seg))) continue;
     if (skipPrefix !== '' && (repoRel === skipPrefix || repoRel.startsWith(`${skipPrefix}/`))) continue;
+    if (isInsideNestedCanonWorkspace(join(repoRoot, repoRel), cwd)) continue;
     const wsRel = fromRepoRelToCwd(cwd, repoRoot, repoRel);
     if (wsRel === '.canon' || wsRel.startsWith('.canon/')) continue;
     filteredPaths.push({ repoRel, ...(oldRepoRel !== undefined ? { oldRepoRel } : {}), wsRel });

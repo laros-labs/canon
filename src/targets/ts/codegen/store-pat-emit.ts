@@ -92,7 +92,14 @@ export function compilePatCondition(
     }
     case 'record': {
       const parts = pat.fieldPats.map(fp =>
-        compilePatCondition(fp.pattern, `(${scrutVar}).${fp.name}`, ctx, bindings, bindTypes, scrutU?.kind === 'record' ? scrutU.fields.get(fp.name) : undefined),
+        compilePatCondition(
+          fp.pattern,
+          `(${scrutVar}).${fp.name}`,
+          ctx,
+          bindings,
+          bindTypes,
+          scrutU?.kind === 'record' ? scrutU.fields.get(fp.name) : undefined,
+        ),
       );
       return parts.length > 0 ? `(${parts.join(' && ')})` : 'true';
     }
@@ -131,7 +138,9 @@ export function emitStoreEffects(
         const ent = ctx.plan.entitiesByName.get(eff.entityName);
         if (ent === undefined) break;
         const target = ctx.vars.get(eff.targetVar) ?? vIdent(eff.targetVar);
-        lines.push(`${pad}await _batch.assign${ent.pascal}Field(${target}, ${JSON.stringify(eff.field)}, ${compileExprFn(eff.value, ctx)});`);
+        lines.push(
+          `${pad}await _batch.assign${ent.pascal}Field(${target}, ${JSON.stringify(eff.field)}, ${compileExprFn(eff.value, ctx)});`,
+        );
         break;
       }
       case 'destroy': {
@@ -168,15 +177,15 @@ export function emitStoreEffects(
         const ent = ctx.plan.entitiesByName.get(eff.entityName);
         if (ent === undefined) break;
         const iv = vIdent(eff.item);
-        const rowsExpr = eff.resolvedAccessPath !== undefined
-          ? compileAccessPathFn(eff.resolvedAccessPath, ctx)
-          : `(await _batch.listAll${ent.pascal}())`;
+        const rowsExpr =
+          eff.resolvedAccessPath !== undefined ? compileAccessPathFn(eff.resolvedAccessPath, ctx) : `(await _batch.listAll${ent.pascal}())`;
         const sub = cloneCmdCtx(ctx, new Map([[eff.item, iv]]), new Map([[eff.item, eff.entityType]]));
-        const filterExpr = eff.resolvedAccessPath?.residualFilter !== undefined
-          ? compileExprFn(eff.resolvedAccessPath.residualFilter, sub)
-          : eff.resolvedAccessPath === undefined && eff.where !== undefined
-            ? compileExprFn(eff.where, sub)
-            : null;
+        const filterExpr =
+          eff.resolvedAccessPath?.residualFilter !== undefined
+            ? compileExprFn(eff.resolvedAccessPath.residualFilter, sub)
+            : eff.resolvedAccessPath === undefined && eff.where !== undefined
+              ? compileExprFn(eff.where, sub)
+              : null;
         lines.push(`${pad}for (const _row of ${rowsExpr}) {`);
         lines.push(`${pad}  const ${iv} = _row.${ent.keyField};`);
         if (filterExpr !== null) lines.push(`${pad}  if (!(${filterExpr})) continue;`);

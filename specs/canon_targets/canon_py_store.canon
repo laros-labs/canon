@@ -37,13 +37,11 @@ law py_store_ghost_witness_biconditional [pure]
     (py_ghost_witness_requirement(has_ghost_entity, has_ghost_state) == py_witness_required) == (has_ghost_entity or has_ghost_state)
 }
 
-enum PyStoreParityCase = ghost_witness_required | ghost_witness_omitted | reads_dep_read_only
-
-law live_py_store_parity [pure]
-  because "Live pythonStoreEmitter enforces conditional ghost_witnesses and read-only cross-area reads in Python Protocols."
+law live_py_store_config_equiv [pure]
+  because "Live pythonStoreEmitter enforces read-only cross-area reads across both standalone and reads-dependent areas."
 {
-  for any c: PyStoreParityCase:
-    live_py_store_parity_case(c)
+  for any has_reads: Bool:
+    live_py_store_config_ok(has_reads)
 }
 
 law live_py_store_ghost_witness_equiv [pure]

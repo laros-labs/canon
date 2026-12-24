@@ -3,7 +3,7 @@ import { collectCodegenOutputDirs } from '../../core/config-codegen.ts';
 import { makeDiagnostic, makeSpan, type Diagnostic } from '../../core/diagnostics.ts';
 import { collectBoundAdapterCandidatePaths, countLines } from '../../core/hygiene-canon.ts';
 import { attachCloneMembers } from '../../core/hygiene-ratchet.ts';
-import { matchesFolderPrefix, matchesGlobPattern, toPosixPath } from '../../core/paths.ts';
+import { matchesGlobPattern, toPosixPath } from '../../core/paths.ts';
 import { compareCodePoints } from '../../core/tokens.ts';
 import type { CodeSurfaceDelta, TargetAnalysisContext, TargetCodeSurfaceContext } from '../../core/target.ts';
 import { findNearTsClonePairs } from './ast-clones.ts';

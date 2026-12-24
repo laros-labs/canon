@@ -121,7 +121,10 @@ describe('hygiene.scan_secrets (@laros/celo/ci)', () => {
     const res = runCanon(dir, ['check', '--json']);
     expect(res.status).toBe(1);
     const diags = JSON.parse(res.stdout) as Array<{ code: string; file: string }>;
-    const files = diags.filter(d => d.code === 'E527').map(d => d.file).sort();
+    const files = diags
+      .filter(d => d.code === 'E527')
+      .map(d => d.file)
+      .sort();
     expect(files).toEqual(['.env', 'backup.age', 'certs/dev.p12']);
   });
 

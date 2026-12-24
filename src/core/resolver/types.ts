@@ -201,11 +201,7 @@ export function resolveAreaTypesAndSigs(area: AreaEnv, program: ProgramEnv, diag
           }
         }
         if (decl.indexes !== undefined && decl.indexes.length > 0) {
-          entityMeta.indexes = decl.indexes.map(idx => ({
-            kind: idx.kind,
-            name: idx.name.name,
-            fields: idx.fields.map(f => f.name),
-          }));
+          entityMeta.indexes = decl.indexes.map(idx => ({ kind: idx.kind, name: idx.name.name, fields: idx.fields.map(f => f.name) }));
         }
         if (decl.acyclics !== undefined && decl.acyclics.length > 0) {
           entityMeta.acyclics = decl.acyclics.map(ac => ({
@@ -247,7 +243,8 @@ export function resolveAreaTypesAndSigs(area: AreaEnv, program: ProgramEnv, diag
                 }
                 for (const nf of v.namedFields ?? []) {
                   if (seenFields.has(nf.name.name)) {
-                    const isMixDup = mixedInFields.has(nf.name.name) && checkRecordMixin(true, false, true) === 'mixin_reject_duplicate_field';
+                    const isMixDup =
+                      mixedInFields.has(nf.name.name) && checkRecordMixin(true, false, true) === 'mixin_reject_duplicate_field';
                     addDiag(
                       diags,
                       isMixDup ? 'E333' : 'E202',

@@ -5,15 +5,13 @@
  * Pydantic v2 wire schemas (`pydantic-v09-helpers.ts`) with zero duplicate regexes or parsers.
  */
 
-export const PY_ISO_DURATION_PATTERN =
-  '^(-)?P(?:(\\d+)D)?(?:T(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+)(?:\\.(\\d{1,3}))?S)?)?$';
+export const PY_ISO_DURATION_PATTERN = '^(-)?P(?:(\\d+)D)?(?:T(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+)(?:\\.(\\d{1,3}))?S)?)?$';
 
 export const PY_ISO_DUR_RX = JSON.stringify(PY_ISO_DURATION_PATTERN);
 
 export const PY_SHARED_TEMPORAL_HELPER_PROVENANCE = 'src/targets/python/shared/temporal.ts';
 
-export const PY_ISO_TIMESTAMP_PATTERN =
-  '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:[01]\\d|2[0-3]):[0-5]\\d)$';
+export const PY_ISO_TIMESTAMP_PATTERN = '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:[01]\\d|2[0-3]):[0-5]\\d)$';
 
 export const PY_SHARED_TEMPORAL_HELPER_SRC = `import re as _canon_re
 from datetime import datetime as _canon_dt, timedelta as _canon_td, timezone as _canon_tz

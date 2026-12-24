@@ -206,7 +206,9 @@ pub record DepOmit { flag: Option<String>, note: Option<String> }
 `;
     const omitDepChk = checkInlineSpec(omitDepSrc, 't8_dep_omit.canon');
     expect(omitDepChk.errors).toEqual([]);
-    const omitDepDoc = generateJsonSchemaForArea(omitDepChk.program!.areas.get('t8_dep_omit')!, omitDepChk.program!, { json_schema: 'strict' });
+    const omitDepDoc = generateJsonSchemaForArea(omitDepChk.program!.areas.get('t8_dep_omit')!, omitDepChk.program!, {
+      json_schema: 'strict',
+    });
     expect((omitDepDoc.$defs as Record<string, Record<string, unknown>>).DepOmit?.dependentRequired).toEqual({ flag: ['note'] });
 
     // Residual handling: best_effort emits x-canon-residual-refinements; strict throws E338
@@ -332,7 +334,9 @@ pub record MultiImplies {
     const mi = (cDoc.$defs as Record<string, Record<string, unknown>>).MultiImplies!;
     expect(mi['x-canon-residual-refinements']).toBeUndefined();
     // Every if/then pair lives inside the same schema object (no orphan { if } or { then } in allOf).
-    const allCondObjs = [mi, ...((mi.allOf as Record<string, unknown>[] | undefined) ?? [])].filter(o => 'if' in o || 'then' in o || 'else' in o);
+    const allCondObjs = [mi, ...((mi.allOf as Record<string, unknown>[] | undefined) ?? [])].filter(
+      o => 'if' in o || 'then' in o || 'else' in o,
+    );
     expect(allCondObjs.length).toBe(2);
     for (const cObj of allCondObjs) {
       expect('if' in cObj && 'then' in cObj).toBe(true);
@@ -386,10 +390,7 @@ pub record Reply { code: Code, msg: String(pattern: "^[A-Za-z ]+$") }
         expect(res.status, `${res.stdout}\n${res.stderr}`).toBe(0);
         const outFile = join(dir, 'out', 'cli_js.schema.json');
         expect(existsSync(outFile)).toBe(true);
-        const parsed = JSON.parse(readFileSync(outFile, 'utf8')) as {
-          $schema?: string;
-          $defs?: Record<string, unknown>;
-        };
+        const parsed = JSON.parse(readFileSync(outFile, 'utf8')) as { $schema?: string; $defs?: Record<string, unknown> };
         expect(parsed.$schema).toBe('https://json-schema.org/draft/2020-12/schema');
         expect(parsed.$defs?.Code).toEqual({ type: 'integer', enum: [200, 500] });
         expect(JSON.stringify(parsed.$defs?.Reply)).toContain('"pattern":"^[A-Za-z ]+$"');
@@ -474,11 +475,7 @@ console.log(JSON.stringify({
     expect(zodRun.tscOk, zodRun.tscOutput).toBe(true);
     expect(zodRun.runStatus, zodRun.stderr).toBe(0);
     const zp = zodRun.parsed as { js: Record<string, unknown>; ok: boolean; badStr: boolean; badBool: boolean };
-    expect(zp.js).toEqual({
-      $schema: 'https://json-schema.org/draft/2020-12/schema',
-      type: 'integer',
-      enum: [256, 64, 1024],
-    });
+    expect(zp.js).toEqual({ $schema: 'https://json-schema.org/draft/2020-12/schema', type: 'integer', enum: [256, 64, 1024] });
     expect(zp.ok).toBe(true);
     expect(zp.badStr).toBe(false);
     expect(zp.badBool).toBe(false);
@@ -518,14 +515,7 @@ print(json.dumps({
     );
     expect(appRun.compileOk, appRun.compileOutput).toBe(true);
     expect(appRun.runStatus, appRun.stderr).toBe(0);
-    expect(appRun.parsed).toEqual({
-      b64: 64,
-      smaller: true,
-      okNum: true,
-      badStr: false,
-      badBool: false,
-      entryOk: true,
-    });
+    expect(appRun.parsed).toEqual({ b64: 64, smaller: true, okNum: true, badStr: false, badBool: false, entryOk: true });
 
     const pydSrc = generatePythonPydanticCode({ area, program: checked.program! });
     const pydRun = runPyGeneratedModule(
@@ -550,11 +540,82 @@ print(json.dumps({
     );
     expect(pydRun.compileOk, pydRun.compileOutput).toBe(true);
     expect(pydRun.runStatus, pydRun.stderr).toBe(0);
-    expect(pydRun.parsed).toEqual({
-      okNum: true,
-      badStr: false,
-      badBool: false,
-      entryOk: true,
+    expect(pydRun.parsed).toEqual({ okNum: true, badStr: false, badBool: false, entryOk: true });
+  });
+
+  test('Gate G7 parity: numeric enum defaults, ownerFallback isolation, and untagged union defaults (TS + Python)', () => {
+    const src = `
+canon 0.9
+area g7_par
+pub enum Size: Int = s_64 = 64 | s_256 = 256
+pub record Cfg {
+  retry_count: Int
+}
+pub type UntaggedVal = u_flag | u_num(Int) | u_cfg { cfg: Cfg }
+  codec with { union_style: "untagged" }
+pub type KwTagUnion =
+  | k_one {
+      size: Size = s_64
+      cfg: Cfg = Cfg { retry_count: 3 }
+      uv: UntaggedVal = u_flag
+      un: UntaggedVal = u_num(7)
+    }
+  | k_two { label: String }
+  codec with { field_case: "camel" }
+`;
+    const checked = checkInlineSpec(src, 'g7_par.canon');
+    expect(checked.errors).toEqual([]);
+    const area = checked.program!.areas.get('g7_par')!;
+
+    const tsApp = generateTsAppCode(area, checked.program!, undefined, 'snake', {
+      runtime: 'inline',
+      int: 'number',
+      runtime_roots: [],
+      areas: {},
+      imports: {},
     });
+    const tsZod = generateTsZodCode({ area, program: checked.program! });
+    const tsRun = runTsGeneratedModule(
+      { 'g7_par.app.ts': tsApp, 'g7_par.zod.ts': tsZod },
+      `import { decodeKwTagUnion } from './g7_par.app.ts';
+import { KwTagUnionWireSchema } from './g7_par.zod.ts';
+const appRes = decodeKwTagUnion({ tag: 'k_one' });
+const zodRes = KwTagUnionWireSchema.safeParse({ tag: 'k_one' });
+console.log(JSON.stringify({
+  appOk: appRes.ok,
+  appVal: appRes.ok ? appRes.value : null,
+  zodOk: zodRes.success,
+  zodVal: zodRes.success ? zodRes.data : null,
+}));`,
+      { linkZod: true },
+    );
+    expect(tsRun.tscOk, tsRun.tscOutput).toBe(true);
+    expect(tsRun.runStatus, tsRun.stderr).toBe(0);
+    expect(tsRun.parsed).toEqual({
+      appOk: true,
+      appVal: { tag: 'k_one', size: 64, cfg: { retry_count: 3 }, uv: 'u_flag', un: 7 },
+      zodOk: true,
+      zodVal: { tag: 'k_one', size: 64, cfg: { retry_count: 3 }, uv: 'u_flag', un: 7 },
+    });
+
+    const pydSrc = generatePythonPydanticCode({ area, program: checked.program! });
+    const pydRun = runPyGeneratedModule(
+      { 'g7_par_pyd.py': pydSrc },
+      `import json
+from pydantic import TypeAdapter
+import g7_par_pyd as m
+ta = TypeAdapter(m.KwTagUnion)
+v = ta.validate_python({"tag": "k_one"})
+print(json.dumps({
+  "size": int(v.size),
+  "cfg": v.cfg.model_dump(),
+  "uv": v.uv,
+  "un": v.un,
+}))`,
+      { requireModules: ['pydantic'] },
+    );
+    expect(pydRun.compileOk, pydRun.compileOutput).toBe(true);
+    expect(pydRun.runStatus, pydRun.stderr).toBe(0);
+    expect(pydRun.parsed).toEqual({ size: 64, cfg: { retry_count: 3 }, uv: 'u_flag', un: 7 });
   });
 });

@@ -129,7 +129,13 @@ export function checkV06Builtin(
       if (t.kind === 'set') {
         const elemU = unwrapType(t.elem);
         const isKeyedEntity = elemU.kind === 'entity' && elemU.keyField !== undefined;
-        if (ctx.enforceToListOrd === true && t.elem.kind !== 'error' && t.elem.kind !== 'never' && !isOrdScalarType(t.elem) && !isKeyedEntity) {
+        if (
+          ctx.enforceToListOrd === true &&
+          t.elem.kind !== 'error' &&
+          t.elem.kind !== 'never' &&
+          !isOrdScalarType(t.elem) &&
+          !isKeyedEntity
+        ) {
           diag(ctx, 'E327', span, `to_list(${formatSemType(t)}) requires an Ord element type in exported/effect runtime code.`);
         }
         return { kind: 'list', elem: t.elem };
@@ -142,11 +148,7 @@ export function checkV06Builtin(
     case 'sum': {
       if (!requireArity(1)) return { kind: 'error' };
       const elemHint: SemType =
-        hintUnwrapped?.kind === 'duration'
-          ? { kind: 'duration' }
-          : hintUnwrapped?.kind === 'decimal'
-            ? hintUnwrapped
-            : { kind: 'int' };
+        hintUnwrapped?.kind === 'duration' ? { kind: 'duration' } : hintUnwrapped?.kind === 'decimal' ? hintUnwrapped : { kind: 'int' };
       const t = unwrapType(ops.synthExpr(args[0]!, ctx, { kind: 'list', elem: elemHint }));
       if (t.kind === 'error') return { kind: 'error' };
       if (t.kind !== 'set' && t.kind !== 'list') {

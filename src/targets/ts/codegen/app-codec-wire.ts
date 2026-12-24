@@ -70,7 +70,11 @@ export function resolveNamedVariantKeys(
   namedFields: readonly NamedVariantField[],
   opts: CodecOptions,
 ): readonly ResolvedVariantField[] {
-  const vOpts = resolveVariantCodecOptions(opts, vn, namedFields.map(f => f.name));
+  const vOpts = resolveVariantCodecOptions(
+    opts,
+    vn,
+    namedFields.map(f => f.name),
+  );
   return namedFields.map(nf => {
     const wk = resolveWireFieldName(nf.name, vOpts);
     const uf = unwrapType(nf.type);

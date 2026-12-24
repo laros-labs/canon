@@ -92,7 +92,12 @@ export function formatRecordDecl(d: RecordDecl, cc: CommentCursor): string {
   }
   if (d.restField !== undefined) {
     appendComments(lines, cc.takeLeading(d.restField.span.start.offset), '  ');
-    lines.push(suffixTrailing(`  ..${d.restField.name.name}: ${formatTypeExpr(d.restField.type, '  ')}`, cc.takeSameLineTrailing(d.restField.span.end.line)));
+    lines.push(
+      suffixTrailing(
+        `  ..${d.restField.name.name}: ${formatTypeExpr(d.restField.type, '  ')}`,
+        cc.takeSameLineTrailing(d.restField.span.end.line),
+      ),
+    );
   }
   appendComments(lines, cc.takeLeading(d.where?.span.start.offset ?? d.codecOpts?.span.start.offset ?? d.span.end.offset), '  ');
   const codecSuffix = d.codecOpts !== undefined ? ` codec ${formatCodecOpts(d.codecOpts, '', cc)}` : '';

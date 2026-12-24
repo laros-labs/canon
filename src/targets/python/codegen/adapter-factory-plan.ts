@@ -60,22 +60,12 @@ function collectEntityPlans(area: AreaEnv): readonly PyAdapterEntityPlan[] {
       if (f.isGhost === true) ghostFields.push(fname);
       else physicalFields.push(fname);
     }
-    out.push({
-      name: ent.name,
-      ...(ent.keyField !== undefined ? { keyField: ent.keyField } : {}),
-      ghostFields,
-      physicalFields,
-    });
+    out.push({ name: ent.name, ...(ent.keyField !== undefined ? { keyField: ent.keyField } : {}), ghostFields, physicalFields });
   }
   return out;
 }
 
-export function buildAreaPlan(
-  area: AreaEnv,
-  program: ProgramEnv,
-  pubOnly: boolean,
-  fileSuffix: string,
-): PyAdapterAreaPlan {
+export function buildAreaPlan(area: AreaEnv, program: ProgramEnv, pubOnly: boolean, fileSuffix: string): PyAdapterAreaPlan {
   const irArea = getOrLowerArea(area, program);
   const pubNames = pubOnly ? collectPubNames(area) : null;
   const actions = irArea.actions.filter(a => pubNames === null || pubNames.has(a.name));

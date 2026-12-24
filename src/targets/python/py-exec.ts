@@ -81,9 +81,13 @@ export function resolvePythonExecutable(workspaceRoot: string, configuredPython?
   return 'python';
 }
 
+function isRecordObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 /**
  * Executes an inline Python 3 script passing `payload` as JSON on stdin and
- * parsing a JSON object from stdout.
+ * parsing a validated JSON object from stdout.
  */
 export function runPythonJson<TReq, TRes>(
   workspaceRoot: string,
@@ -92,6 +96,7 @@ export function runPythonJson<TReq, TRes>(
   timeoutMs = 120_000,
   configuredPython?: string,
   inheritStderr = false,
+  validate?: (value: unknown) => value is TRes,
 ): PythonExecResult<TRes> {
   const pyBin = resolvePythonExecutable(workspaceRoot, configuredPython);
   const tmpDir = mkdtempSync(join(tmpdir(), 'canon-py-'));
@@ -122,8 +127,20 @@ export function runPythonJson<TReq, TRes>(
     }
 
     try {
-      const data = JSON.parse(stdout) as TRes;
-      return { ok: true, data };
+      const parsed: unknown = JSON.parse(stdout);
+      if (!isRecordObject(parsed)) {
+        return { ok: false, error: `Python JSON output must be an object (stdout: ${stdout.slice(0, 400)})`, stderr };
+      }
+      if ('ok' in parsed && typeof parsed.ok !== 'boolean') {
+        return { ok: false, error: `Python JSON output field "ok" must be a boolean`, stderr };
+      }
+      if ('error' in parsed && parsed.error !== undefined && parsed.error !== null && typeof parsed.error !== 'string') {
+        return { ok: false, error: `Python JSON output field "error" must be a string`, stderr };
+      }
+      if (validate !== undefined && !validate(parsed)) {
+        return { ok: false, error: `Python JSON output failed schema validation (stdout: ${stdout.slice(0, 400)})`, stderr };
+      }
+      return { ok: true, data: parsed as TRes };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       return {

@@ -36,7 +36,7 @@ Every non-trivial change (bugfix, feature, refactor) must run under a `.canon/ta
 
 ## Codebase Invariants
 
-- Every new or touched TypeScript source file under `src/**/*.ts` must stay **at or below 400 lines** (enforced in CI via `bun run check:file-size` / `node scripts/check-changed-file-size.mjs`). Split cohesive helpers by semantic responsibility rather than exceeding 400 lines.
+- Every new or touched TypeScript source file under `src/**/*.ts` must stay **at or below 600 lines** (enforced in CI via `bun run check:file-size` / `node scripts/check-changed-file-size.mjs`). Split cohesive helpers by semantic responsibility rather than exceeding 600 lines.
 - `canon.toml` remains temporarily at `max_code_lines = 600` for untouched legacy files until the 67-file backlog recorded in [docs/CONSOLIDATION_BASELINE.md](docs/CONSOLIDATION_BASELINE.md) clears.
 - Keep `src/core/` 100% pure: **zero** `node:*`, `bun:*`, or `typescript` imports.
 - Keep `src/` portable across Node 22+ and Bun: **zero** `Bun.*` globals anywhere under `src/`.

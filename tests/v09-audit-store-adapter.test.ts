@@ -230,7 +230,10 @@ describe('v09 audit: StorePort & Adapter Factories (#2, #9, #10, #11, #12, #15/#
     const dir = mkdtempSync(join(tmpdir(), 'canon-audit-ts-store-'));
     try {
       writeFiles(dir, emitted);
-      runStrictTsc(dir, emitted.map(f => f.path));
+      runStrictTsc(
+        dir,
+        emitted.map(f => f.path),
+      );
 
       const cmds = await import(pathToFileURL(join(dir, cmdFile.path)).href);
       const memFile = emitted.find(f => f.path.endsWith('.inmemory.canon.ts'))!;
@@ -359,15 +362,22 @@ asyncio.run(main())
     const { area, ir } = buildIrWithBogusBuiltin(program);
     const plan = collectStoreAreaPlan(area, ir, ir, program);
     expect(() =>
-      compileStoreBuiltin('__unsupported_builtin__', [], { kind: 'int' }, {
-        plan,
-        txPlan: planTransaction(area, program),
-        vars: new Map(),
-        varTypes: new Map(),
-        inNext: false,
-        usesBigInt: true,
-        tmp: { value: 0 },
-      }, () => '0n', n => `${n}n`),
+      compileStoreBuiltin(
+        '__unsupported_builtin__',
+        [],
+        { kind: 'int' },
+        {
+          plan,
+          txPlan: planTransaction(area, program),
+          vars: new Map(),
+          varTypes: new Map(),
+          inNext: false,
+          usesBigInt: true,
+          tmp: { value: 0 },
+        },
+        () => '0n',
+        n => `${n}n`,
+      ),
     ).toThrow('Unsupported builtin "__unsupported_builtin__" in StorePort codegen');
 
     const badIr = {
@@ -392,9 +402,7 @@ asyncio.run(main())
       'Unsupported builtin "__unsupported_builtin__" in StorePort codegen',
     );
     const pyMeta = collectStoreAreaMeta(area, badIr, badIr, program);
-    expect(() => emitStoreCommandsPy(pyMeta, program, false)).toThrow(
-      'Unsupported builtin "__unsupported_builtin__" in StorePort codegen',
-    );
+    expect(() => emitStoreCommandsPy(pyMeta, program, false)).toThrow('Unsupported builtin "__unsupported_builtin__" in StorePort codegen');
   });
 
   test('#12 adapter factories skip atoms already bound to custom DB IDs (TS & Python, zero E509)', async () => {
@@ -444,10 +452,7 @@ asyncio.run(main())
       const drv = await adapter.init({ User: ['User#1', 'User#2'] }, handles);
       expect(handles.toReal('User#1')).toBe('db_uuid_42');
       expect(handles.toReal('User#2')).toBe('User#2');
-      const drv2 = await adapter.hydrate(
-        { atoms: { User: ['User#1', 'User#2'] }, entities: {}, state: { last_user: 'User#1' } },
-        handles,
-      );
+      const drv2 = await adapter.hydrate({ atoms: { User: ['User#1', 'User#2'] }, entities: {}, state: { last_user: 'User#1' } }, handles);
       expect(drv2).toBeDefined();
       expect(drv).toBeDefined();
     } finally {

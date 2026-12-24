@@ -1,10 +1,5 @@
 import { codecForType, codecForTypeEntry, wireEnumMembers, type AppCodecMeta } from '../../../core/app-codec.ts';
-import {
-  resolveFieldOptionMode,
-  resolveWireFieldName,
-  type CodecFieldOptionMode,
-  type CodecOptions,
-} from '../../../core/config-codec.ts';
+import { resolveFieldOptionMode, resolveWireFieldName, type CodecFieldOptionMode, type CodecOptions } from '../../../core/config-codec.ts';
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
 import type { OrderedTypeEntry } from '../../../core/ir/name-tables.ts';
 import { unwrapType, type NamedVariantField, type SemType } from '../../../core/types.ts';
@@ -12,7 +7,13 @@ import { pyPydanticExtraForbid, pyPydanticRejectsExplicitNone } from '../canon_p
 import type { PyOptionMode } from '../canon_python.types.canon.ts';
 import { allocateUniquePyIdents, pyFieldIdent, pyTypeKey } from './context.ts';
 import { compilePyClosedDefault } from './default-value.ts';
-import { compilePydanticResidualExpr, extractPydanticWhereConstraints, formatFieldConstraintArgs, pyStr, toScreamingSnake } from './pydantic-refinements.ts';
+import {
+  compilePydanticResidualExpr,
+  extractPydanticWhereConstraints,
+  formatFieldConstraintArgs,
+  pyStr,
+  toScreamingSnake,
+} from './pydantic-refinements.ts';
 import { semTypeToPydanticExpr } from './pydantic-type-expr.ts';
 import { emitPydanticUnionDecl, pascalVariantSuffix } from './pydantic-union.ts';
 import { emitPydanticDecimalAliasDecl, emitPydanticRecordWhereValidator } from './pydantic-v09.ts';
@@ -43,11 +44,21 @@ export function collectTypeDeps(t: SemType, out: Set<string>, includeContainers:
     return;
   }
   const u = unwrapType(t);
-  if (u.kind === 'enum' || u.kind === 'subset' || u.kind === 'lattice' || u.kind === 'record' || u.kind === 'union' || u.kind === 'opaque' || u.kind === 'atom' || u.kind === 'entity') {
+  if (
+    u.kind === 'enum' ||
+    u.kind === 'subset' ||
+    u.kind === 'lattice' ||
+    u.kind === 'record' ||
+    u.kind === 'union' ||
+    u.kind === 'opaque' ||
+    u.kind === 'atom' ||
+    u.kind === 'entity'
+  ) {
     if (u.area !== undefined && u.name !== undefined) out.add(pyTypeKey(u.area, u.name));
     if (!includeContainers) return;
   }
-  if (u.kind === 'option' || u.kind === 'list' || u.kind === 'set' || u.kind === 'interval') collectTypeDeps(u.elem, out, includeContainers);
+  if (u.kind === 'option' || u.kind === 'list' || u.kind === 'set' || u.kind === 'interval')
+    collectTypeDeps(u.elem, out, includeContainers);
   else if (u.kind === 'tuple') u.elems.forEach(e => collectTypeDeps(e, out, includeContainers));
   else if (u.kind === 'map') {
     collectTypeDeps(u.key, out, includeContainers);
@@ -119,7 +130,10 @@ function emitModelFieldsAndValidators(
 ): void {
   const reserved = new Set<string>(['model_config', 'model_fields', 'model_validate', 'model_dump', ...leadingFields.map(f => f.pyName)]);
   const wireKeys = fields.map(f => resolveWireFieldName(f.name, opts));
-  const pyAttrs = allocateUniquePyIdents(wireKeys.map((wk, i) => (wk === fields[i]!.name ? wk : fields[i]!.name)), reserved);
+  const pyAttrs = allocateUniquePyIdents(
+    wireKeys.map((wk, i) => (wk === fields[i]!.name ? wk : fields[i]!.name)),
+    reserved,
+  );
   const needsPopulateByName = pyAttrs.some((a, i) => a !== wireKeys[i]) || leadingFields.some(f => f.alias !== undefined);
   const cfgParts = ['frozen=True', `extra=${pyStr(extraMode)}`];
   if (needsPopulateByName) cfgParts.push('populate_by_name=True');
@@ -191,8 +205,7 @@ function emitModelFieldsAndValidators(
     state.usedPydanticImports.add('model_validator');
     state.usedPydanticImports.add('PydanticCustomError');
     state.usedHelpers.add('depth_check');
-    const targetExpr =
-      depthSpec.classes.length === 1 ? depthSpec.classes[0]! : `(${depthSpec.classes.join(', ')})`;
+    const targetExpr = depthSpec.classes.length === 1 ? depthSpec.classes[0]! : `(${depthSpec.classes.join(', ')})`;
     lines.push(
       '    @model_validator(mode="after")',
       '    def _check_max_depth(self) -> ' + modelName + ':',
@@ -211,7 +224,9 @@ export function emitPydanticTypeDecl(lines: string[], td: OrderedTypeEntry, pyNa
 
   if (td.isAlias && td.semType.kind === 'refined_alias') {
     if (unwrapType(td.semType.base).kind === 'decimal') {
-      emitPydanticDecimalAliasDecl(lines, pyName, td.origName, td.semType.base, td.semType.where, opts, state, b => semTypeToPydanticExpr(b, opts, state));
+      emitPydanticDecimalAliasDecl(lines, pyName, td.origName, td.semType.base, td.semType.where, opts, state, b =>
+        semTypeToPydanticExpr(b, opts, state),
+      );
       return;
     }
     const basePy = semTypeToPydanticExpr(td.semType.base, opts, state);
@@ -224,7 +239,10 @@ export function emitPydanticTypeDecl(lines: string[], td: OrderedTypeEntry, pyNa
     }
     if (extracted.residuals.length > 0) {
       const baseU = unwrapType(td.semType.base);
-      const baseEnumMap = baseU.kind === 'enum' || baseU.kind === 'subset' || baseU.kind === 'lattice' ? state.enumWireByKey.get(pyTypeKey(baseU.area, baseU.name)) : undefined;
+      const baseEnumMap =
+        baseU.kind === 'enum' || baseU.kind === 'subset' || baseU.kind === 'lattice'
+          ? state.enumWireByKey.get(pyTypeKey(baseU.area, baseU.name))
+          : undefined;
       const mergedEnumMap = new Map<string, string>(state.globalEnumWireMap);
       if (baseEnumMap !== undefined) for (const [k, v] of baseEnumMap) mergedEnumMap.set(k, v);
       const supportedConds: string[] = [];

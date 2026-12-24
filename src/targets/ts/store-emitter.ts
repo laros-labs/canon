@@ -40,10 +40,7 @@ function deriveSiblingSuffix(baseSuffix: string, replacement: string): string {
 }
 
 /** Generates all `ts-store` files across a Canon `ProgramEnv`. */
-export function generateTsStoreProgram(
-  program: ProgramEnv,
-  options?: Readonly<Record<string, unknown>>,
-): readonly EmittedFile[] {
+export function generateTsStoreProgram(program: ProgramEnv, options?: Readonly<Record<string, unknown>>): readonly EmittedFile[] {
   const cfg = resolveTsStoreConfig(options);
   const defaultOutDir = typeof options?.defaultOutDir === 'string' ? options.defaultOutDir : '';
   const storeSuffix = cfg?.file_suffix ?? DEFAULT_TS_STORE_FILE_SUFFIX;
@@ -72,12 +69,7 @@ export function generateTsStoreProgram(
 
   const anyDecimal = plans.some(p => p.usesDecimal);
   const anyInterval = plans.some(p => p.usesInterval);
-  const files: EmittedFile[] = [
-    {
-      path: runtimeFilePath,
-      content: emitStoreRuntimeFile(decimalRuntime, anyDecimal, anyInterval),
-    },
-  ];
+  const files: EmittedFile[] = [{ path: runtimeFilePath, content: emitStoreRuntimeFile(decimalRuntime, anyDecimal, anyInterval) }];
 
   const planByArea = new Map(plans.map(p => [p.area.areaName, p] as const));
   for (const plan of plans) {
@@ -94,10 +86,7 @@ export function generateTsStoreProgram(
       depInMemoryImports.set(depArea, relativeImportPath(dir, storeAreaFilePath(depDir, depArea, inMemorySuffix)));
     }
 
-    files.push({
-      path: storePath,
-      content: emitStorePortFile(plan, runtimeImport, depStoreImports),
-    });
+    files.push({ path: storePath, content: emitStorePortFile(plan, runtimeImport, depStoreImports) });
     files.push({
       path: storeAreaFilePath(dir, plan.area.areaName, commandsSuffix),
       content: emitStoreCommandsFile(plan, storeImport, runtimeImport, pubOnly, program),

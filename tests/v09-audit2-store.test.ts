@@ -13,23 +13,27 @@ import { pythonAppEmitter, pythonStoreEmitter } from '../src/targets/python/inde
 import { tsAppEmitter, tsStoreEmitter } from '../src/targets/ts/index.ts';
 import { checkInline, execPyDriver, execTsDriver, runInTempDir } from './dogfood-adapters/v09-track2-binds.ts';
 
-const findTsRulesFile = (files: readonly { readonly path: string; readonly content: string }[]) => files.find(f => f.path.endsWith('.rules.gen.ts'));
-const findPyFile = (files: readonly { readonly path: string; readonly content: string }[]) => files.find(f => f.path.endsWith('.py') && !f.path.endsWith('__init__.py'));
+const findTsRulesFile = (files: readonly { readonly path: string; readonly content: string }[]) =>
+  files.find(f => f.path.endsWith('.rules.gen.ts'));
+const findPyFile = (files: readonly { readonly path: string; readonly content: string }[]) =>
+  files.find(f => f.path.endsWith('.py') && !f.path.endsWith('__init__.py'));
 
 function emitStore(src: string, areaName: string) {
   const res = checkInline(src, `${areaName}.canon`);
   if (!res.program) throw new Error(`Check failed: ${res.diagnostics.map(d => `${d.code}: ${d.message}`).join('; ')}`);
   const area = res.program.areas.get(areaName)!;
-  const tsFiles = emitProgram(res.program, {
-    registry: new EmitterRegistry().register(tsStoreEmitter),
-    targets: ['ts-store'],
-    targetOptions: { 'ts-store': { codegen: { pub_only: true } } },
-  })[0]?.files ?? [];
-  const pyFiles = emitProgram(res.program, {
-    registry: new EmitterRegistry().register(pythonStoreEmitter),
-    targets: ['py-store'],
-    targetOptions: { 'py-store': { codegen: { pub_only: true } } },
-  })[0]?.files ?? [];
+  const tsFiles =
+    emitProgram(res.program, {
+      registry: new EmitterRegistry().register(tsStoreEmitter),
+      targets: ['ts-store'],
+      targetOptions: { 'ts-store': { codegen: { pub_only: true } } },
+    })[0]?.files ?? [];
+  const pyFiles =
+    emitProgram(res.program, {
+      registry: new EmitterRegistry().register(pythonStoreEmitter),
+      targets: ['py-store'],
+      targetOptions: { 'py-store': { codegen: { pub_only: true } } },
+    })[0]?.files ?? [];
   return { program: res.program, area, tsFiles, pyFiles };
 }
 
@@ -63,10 +67,7 @@ console.log(JSON.stringify(out));`,
       ),
     );
     expect(tsRun.status).toBe(0);
-    expect(JSON.parse(tsRun.stdout.trim())).toEqual({
-      roles: [true, true, false],
-      sets: ['empty', 'only_a', 'both', 'only_b'],
-    });
+    expect(JSON.parse(tsRun.stdout.trim())).toEqual({ roles: [true, true, false], sets: ['empty', 'only_a', 'both', 'only_b'] });
 
     const pyRun = runInTempDir('a2-auth-py-', pyFiles, dir =>
       execPyDriver(
@@ -85,10 +86,7 @@ asyncio.run(main())`,
       ),
     );
     expect(pyRun.status).toBe(0);
-    expect(JSON.parse(pyRun.stdout.trim())).toEqual({
-      roles: [true, true, false],
-      sets: ['empty', 'only_a', 'both', 'only_b'],
-    });
+    expect(JSON.parse(pyRun.stdout.trim())).toEqual({ roles: [true, true, false], sets: ['empty', 'only_a', 'both', 'only_b'] });
   });
 
   test('C1 deferred uniqueness, #1 create+destroy read-order, #6 self-update, #7 closed state init', () => {
@@ -145,7 +143,16 @@ pub query has_it(id: String) -> Bool because "check existence by key" {
       expect(s0.state.state.get('c')).toEqual({ kind: 'int', value: 3n });
       const act = area.callables.get('create_and_inc')!;
       if (act.kind === 'action') {
-        const res = runRuntimeAction(act, [{ kind: 'string', value: 'k1' }, { kind: 'string', value: 'u1' }], s0.state, area, program);
+        const res = runRuntimeAction(
+          act,
+          [
+            { kind: 'string', value: 'k1' },
+            { kind: 'string', value: 'u1' },
+          ],
+          s0.state,
+          area,
+          program,
+        );
         expect('status' in res && res.status === 'ok').toBe(true);
       }
     }
@@ -254,40 +261,151 @@ asyncio.run(main())`,
 
   test('C2 lazy min_of/max_of, C3 decimal sum overflow, #15 list_fold widening, #16 enum decl order, dec_add E329', () => {
     // Unannotated dec_add E329
-    expect(checkInline(`canon 0.9\narea d\nrule f(a: Decimal(38, 0), b: Decimal(1, 0)) -> Bool because "decimal add overflow" = let x = a + b; true`).diagnostics.some(d => d.code === 'E329')).toBe(true);
-    expect(checkInline(`canon 0.9\narea d\nrule f(a: Decimal(30, 0), b: Decimal(10, 10)) -> Bool because "decimal add scale overflow" = let x = a + b; true`).diagnostics.some(d => d.code === 'E329')).toBe(true);
-    expect(checkInline(`canon 0.9\narea d\nrule f(a: Decimal(37, 26), b: Decimal(33, 15)) -> Bool because "decimal add promoted overflow" = let x = a + b; true`).diagnostics.some(d => d.code === 'E329')).toBe(true);
+    expect(
+      checkInline(
+        `canon 0.9\narea d\nrule f(a: Decimal(38, 0), b: Decimal(1, 0)) -> Bool because "decimal add overflow" = let x = a + b; true`,
+      ).diagnostics.some(d => d.code === 'E329'),
+    ).toBe(true);
+    expect(
+      checkInline(
+        `canon 0.9\narea d\nrule f(a: Decimal(30, 0), b: Decimal(10, 10)) -> Bool because "decimal add scale overflow" = let x = a + b; true`,
+      ).diagnostics.some(d => d.code === 'E329'),
+    ).toBe(true);
+    expect(
+      checkInline(
+        `canon 0.9\narea d\nrule f(a: Decimal(37, 26), b: Decimal(33, 15)) -> Bool because "decimal add promoted overflow" = let x = a + b; true`,
+      ).diagnostics.some(d => d.code === 'E329'),
+    ).toBe(true);
 
     // C3 decimal sum final-total overflow across TS and Python
     const max38 = '99999999999999999999999999999999999999';
-    const sumRes = checkInline(`canon 0.9\narea ds\npub rule total(xs: List<Decimal(38, 0)>) -> Decimal(38, 0) because "sum overflow final only" = sum(xs)`, 'ds.canon');
+    const sumRes = checkInline(
+      `canon 0.9\narea ds\npub rule total(xs: List<Decimal(38, 0)>) -> Decimal(38, 0) because "sum overflow final only" = sum(xs)`,
+      'ds.canon',
+    );
     expect(sumRes.program).toBeTruthy();
-    const sumTs = emitProgram(sumRes.program!, { registry: new EmitterRegistry().register(tsAppEmitter), targets: ['ts-app'], targetOptions: { 'ts-app': { codegen: { pub_only: true, int: 'bigint', field_case: 'preserve', option: 'null' } } } })[0]?.files ?? [];
+    const sumTs =
+      emitProgram(sumRes.program!, {
+        registry: new EmitterRegistry().register(tsAppEmitter),
+        targets: ['ts-app'],
+        targetOptions: { 'ts-app': { codegen: { pub_only: true, int: 'bigint', field_case: 'preserve', option: 'null' } } },
+      })[0]?.files ?? [];
     const sumTsMod = findTsRulesFile(sumTs)!;
-    expect(runInTempDir('a2-sum-ts-', sumTs, dir => execTsDriver(dir, `import { total } from './${sumTsMod.path}';\nif (total(['${max38}', '1', '-1']) !== '${max38}') process.exit(1);\nlet threw = false; try { total(['${max38}', '1']); } catch { threw = true; }\nif (!threw) process.exit(2);`).status)).toBe(0);
-    const sumPy = emitProgram(sumRes.program!, { registry: new EmitterRegistry().register(pythonAppEmitter), targets: ['python-app'] })[0]?.files ?? [];
+    expect(
+      runInTempDir(
+        'a2-sum-ts-',
+        sumTs,
+        dir =>
+          execTsDriver(
+            dir,
+            `import { total } from './${sumTsMod.path}';\nif (total(['${max38}', '1', '-1']) !== '${max38}') process.exit(1);\nlet threw = false; try { total(['${max38}', '1']); } catch { threw = true; }\nif (!threw) process.exit(2);`,
+          ).status,
+      ),
+    ).toBe(0);
+    const sumPy =
+      emitProgram(sumRes.program!, { registry: new EmitterRegistry().register(pythonAppEmitter), targets: ['python-app'] })[0]?.files ?? [];
     const sumPyMod = findPyFile(sumPy)!;
-    expect(runInTempDir('a2-sum-py-', sumPy, dir => execPyDriver(dir, [sumPyMod.path], `from ${sumPyMod.path.replace(/\.py$/, '')} import total\nassert total(['${max38}', '1', '-1']) == '${max38}'\ntry:\n    total(['${max38}', '1'])\n    raise SystemExit(2)\nexcept ValueError:\n    pass`).status)).toBe(0);
+    expect(
+      runInTempDir(
+        'a2-sum-py-',
+        sumPy,
+        dir =>
+          execPyDriver(
+            dir,
+            [sumPyMod.path],
+            `from ${sumPyMod.path.replace(/\.py$/, '')} import total\nassert total(['${max38}', '1', '-1']) == '${max38}'\ntry:\n    total(['${max38}', '1'])\n    raise SystemExit(2)\nexcept ValueError:\n    pass`,
+          ).status,
+      ),
+    ).toBe(0);
 
     // #16 to_list(Set<Enum>) decl order in Core + TS StorePort + Python StorePort
     const ordSrc = `canon 0.9\narea ord\nentity M { key id: String }\npub enum Prio = z_first | a_second | m_third\npub rule f(xs: Set<Prio>) -> List<Prio> because "decl order" = to_list(xs)\npub query q(xs: Set<Prio>) -> List<Prio> because "decl order store" { return to_list(xs) }`;
     const { program: op, area: oa, tsFiles: oTs, pyFiles: oPy } = emitStore(ordSrc, 'ord');
     const oIr = lowerProgram(op).areas.get('ord')!;
-    const coreOut = evalIrRule(oIr.rulesByName.get('f')!, [{ kind: 'set', elements: [{ kind: 'enum', area: 'ord', name: 'Prio', member: 'a_second', ordinal: 1 }, { kind: 'enum', area: 'ord', name: 'Prio', member: 'z_first', ordinal: 0 }, { kind: 'enum', area: 'ord', name: 'Prio', member: 'm_third', ordinal: 2 }] }], oIr, oa, op, 0);
-    expect(coreOut.kind === 'list' && coreOut.elements.map(e => e.kind === 'enum' ? e.member : '')).toEqual(['z_first', 'a_second', 'm_third']);
-    expect(runInTempDir('a2-ord-ts-', oTs, dir => execTsDriver(dir, `import { InMemoryOrdStorePort } from './ord.inmemory.canon.ts';\nimport { q } from './ord.commands.canon.ts';\nif (JSON.stringify(await q(new InMemoryOrdStorePort(), ['a_second', 'z_first', 'm_third'])) !== '["z_first","a_second","m_third"]') process.exit(1);`, oTs.map(f => f.path)).status)).toBe(0);
-    expect(runInTempDir('a2-ord-py-', oPy, dir => execPyDriver(dir, oPy.map(f => f.path), `import asyncio\nfrom ord_inmemory_canon import InMemoryOrdStorePort\nfrom ord_commands_canon import q\nasync def main(): assert list(await q(InMemoryOrdStorePort(), frozenset(["a_second", "z_first", "m_third"]))) == ["z_first", "a_second", "m_third"]\nasyncio.run(main())`).status)).toBe(0);
+    const coreOut = evalIrRule(
+      oIr.rulesByName.get('f')!,
+      [
+        {
+          kind: 'set',
+          elements: [
+            { kind: 'enum', area: 'ord', name: 'Prio', member: 'a_second', ordinal: 1 },
+            { kind: 'enum', area: 'ord', name: 'Prio', member: 'z_first', ordinal: 0 },
+            { kind: 'enum', area: 'ord', name: 'Prio', member: 'm_third', ordinal: 2 },
+          ],
+        },
+      ],
+      oIr,
+      oa,
+      op,
+      0,
+    );
+    expect(coreOut.kind === 'list' && coreOut.elements.map(e => (e.kind === 'enum' ? e.member : ''))).toEqual([
+      'z_first',
+      'a_second',
+      'm_third',
+    ]);
+    expect(
+      runInTempDir(
+        'a2-ord-ts-',
+        oTs,
+        dir =>
+          execTsDriver(
+            dir,
+            `import { InMemoryOrdStorePort } from './ord.inmemory.canon.ts';\nimport { q } from './ord.commands.canon.ts';\nif (JSON.stringify(await q(new InMemoryOrdStorePort(), ['a_second', 'z_first', 'm_third'])) !== '["z_first","a_second","m_third"]') process.exit(1);`,
+            oTs.map(f => f.path),
+          ).status,
+      ),
+    ).toBe(0);
+    expect(
+      runInTempDir(
+        'a2-ord-py-',
+        oPy,
+        dir =>
+          execPyDriver(
+            dir,
+            oPy.map(f => f.path),
+            `import asyncio\nfrom ord_inmemory_canon import InMemoryOrdStorePort\nfrom ord_commands_canon import q\nasync def main(): assert list(await q(InMemoryOrdStorePort(), frozenset(["a_second", "z_first", "m_third"]))) == ["z_first", "a_second", "m_third"]\nasyncio.run(main())`,
+          ).status,
+      ),
+    ).toBe(0);
 
     // #15 list_fold widening under tsc --strict & C2 lazy min_of/max_of in ts-store
     const foldSrc = `canon 0.9\narea cb\npub enum Role = owner | staff | guest\n  subset Admin = owner | staff\npub rule f(init: Admin, xs: List<Role>) -> Role because "fold widens accumulator" = list_fold(xs, init, fn(acc, x) => x)`;
     const foldRes = checkInline(foldSrc, 'cb.canon');
-    const foldTs = emitProgram(foldRes.program!, { registry: new EmitterRegistry().register(tsAppEmitter), targets: ['ts-app'], targetOptions: { 'ts-app': { codegen: { pub_only: true, int: 'bigint', field_case: 'preserve', option: 'null' } } } })[0]?.files ?? [];
+    const foldTs =
+      emitProgram(foldRes.program!, {
+        registry: new EmitterRegistry().register(tsAppEmitter),
+        targets: ['ts-app'],
+        targetOptions: { 'ts-app': { codegen: { pub_only: true, int: 'bigint', field_case: 'preserve', option: 'null' } } },
+      })[0]?.files ?? [];
     const foldMod = findTsRulesFile(foldTs)!;
-    expect(runInTempDir('a2-fold-ts-', foldTs, dir => execTsDriver(dir, `import { f } from './${foldMod.path}';\nif (f('owner', ['guest']) !== 'guest') process.exit(1);`, foldTs.map(x => x.path)).status)).toBe(0);
+    expect(
+      runInTempDir(
+        'a2-fold-ts-',
+        foldTs,
+        dir =>
+          execTsDriver(
+            dir,
+            `import { f } from './${foldMod.path}';\nif (f('owner', ['guest']) !== 'guest') process.exit(1);`,
+            foldTs.map(x => x.path),
+          ).status,
+      ),
+    ).toBe(0);
 
     const mmSrc = `canon 0.9\narea mm\nentity M { key id: String }\npub query q() -> (Int, Int) because "lazy min_of max_of fallback" { return (min_of([3, 1, 2], 1 div 0), max_of({1, 2}, 1 div 0)) }`;
     const { tsFiles: mmTs } = emitStore(mmSrc, 'mm');
-    expect(runInTempDir('a2-mm-ts-', mmTs, dir => execTsDriver(dir, `import { InMemoryMmStorePort } from './mm.inmemory.canon.ts';\nimport { q } from './mm.commands.canon.ts';\nconst [a, b] = await q(new InMemoryMmStorePort());\nif (a !== 1n || b !== 2n) process.exit(1);`, mmTs.map(f => f.path)).status)).toBe(0);
+    expect(
+      runInTempDir(
+        'a2-mm-ts-',
+        mmTs,
+        dir =>
+          execTsDriver(
+            dir,
+            `import { InMemoryMmStorePort } from './mm.inmemory.canon.ts';\nimport { q } from './mm.commands.canon.ts';\nconst [a, b] = await q(new InMemoryMmStorePort());\nif (a !== 1n || b !== 2n) process.exit(1);`,
+            mmTs.map(f => f.path),
+          ).status,
+      ),
+    ).toBe(0);
   });
 
   test('Codex b2 #1/#3/#4: Core-evaluated StorePort state initializers (builtins, set inclusion, big int div/mod)', () => {
@@ -342,27 +460,31 @@ state { var c: Int = 1 div 0 }
 entity E { key id: String }
 pub query get_c() -> Int because "Read explicit state." { return state.c }`;
     const { tsFiles: extTs, pyFiles: extPy } = emitStore(extSrc, 'st_ext');
-    expect(runInTempDir('a2-stext-ts-', extTs, dir =>
-      execTsDriver(
-        dir,
-        `import { InMemoryStExtStorePort } from './st_ext.inmemory.canon.ts';
+    expect(
+      runInTempDir('a2-stext-ts-', extTs, dir =>
+        execTsDriver(
+          dir,
+          `import { InMemoryStExtStorePort } from './st_ext.inmemory.canon.ts';
 import { getC } from './st_ext.commands.canon.ts';
 if (await getC(new InMemoryStExtStorePort({ c: 42n })) !== 42n) process.exit(1);`,
-        extTs.map(f => f.path),
-      ),
-    ).status).toBe(0);
-    expect(runInTempDir('a2-stext-py-', extPy, dir =>
-      execPyDriver(
-        dir,
-        extPy.map(f => f.path),
-        `import asyncio
+          extTs.map(f => f.path),
+        ),
+      ).status,
+    ).toBe(0);
+    expect(
+      runInTempDir('a2-stext-py-', extPy, dir =>
+        execPyDriver(
+          dir,
+          extPy.map(f => f.path),
+          `import asyncio
 from st_ext_store_canon import StExtStateRow
 from st_ext_inmemory_canon import InMemoryStExtStorePort
 from st_ext_commands_canon import get_c
 async def main(): assert await get_c(InMemoryStExtStorePort(initial_state=StExtStateRow(c=42))) == 42
 asyncio.run(main())`,
-      ),
-    ).status).toBe(0);
+        ),
+      ).status,
+    ).toBe(0);
   });
 });
 

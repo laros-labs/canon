@@ -109,10 +109,7 @@ function collectRuleCalls(areaName: string, rule: ReturnType<typeof getOrLowerAr
     return;
   }
   collectCalledTargetsFromIr(areaName, out, {
-    exprs: [
-      ...rule.body.skips.map(s => s.condition),
-      ...rule.body.branches.flatMap(b => (b.condition !== undefined ? [b.condition] : [])),
-    ],
+    exprs: [...rule.body.skips.map(s => s.condition), ...rule.body.branches.flatMap(b => (b.condition !== undefined ? [b.condition] : []))],
     outcomes: [...rule.body.branches.map(b => b.outcome), ...(rule.body.otherwise !== undefined ? [rule.body.otherwise] : [])],
   });
 }

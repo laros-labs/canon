@@ -1,5 +1,5 @@
 import { codecForType, wireEnumMembers, type AppCodecMeta } from '../../../core/app-codec.ts';
-import { resolveFieldOptionMode, resolveUnionVariantWireTag, resolveVariantCodecOptions, resolveWireFieldName, resolveWireMemberName, type CodecOptions } from '../../../core/config-codec.ts';
+import { resolveFieldOptionMode, resolveWireFieldName, type CodecOptions } from '../../../core/config-codec.ts';
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
 import { mapKeyModeSpec } from '../../../core/ir/wire-plan/defaults.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
@@ -117,8 +117,12 @@ export function compilePyCodecConvertExpr(
       return `(lambda _iv: {"start": ${sConv}, "end": ${eConv}})(${expr})`;
     }
     case 'duration':
-      if (opts.temporal === 'temporal_api') return dir === 'to' ? `int(round(${expr}.total_seconds() * 1000))` : `_td(milliseconds=int(${expr}))`;
-      if (opts.temporal === 'iso_string') return dir === 'to' ? `(lambda _ds: _canon_parse_iso_duration_ms(_ds) if re.fullmatch(${PY_ISO_DUR_RX}, _ds) is not None else (_ for _ in ()).throw(ValueError(f'Invalid ISO duration: {_ds!r}')))(${expr})` : `_canon_format_iso_duration_ms(${expr})`;
+      if (opts.temporal === 'temporal_api')
+        return dir === 'to' ? `int(round(${expr}.total_seconds() * 1000))` : `_td(milliseconds=int(${expr}))`;
+      if (opts.temporal === 'iso_string')
+        return dir === 'to'
+          ? `(lambda _ds: _canon_parse_iso_duration_ms(_ds) if re.fullmatch(${PY_ISO_DUR_RX}, _ds) is not None else (_ for _ in ()).throw(ValueError(f'Invalid ISO duration: {_ds!r}')))(${expr})`
+          : `_canon_format_iso_duration_ms(${expr})`;
       return expr;
     case 'timestamp':
       if (opts.temporal === 'temporal_api') {
@@ -264,7 +268,8 @@ export function compilePyDecodeValueExpr(
     }
     case 'duration':
       if (opts.temporal === 'temporal_api') return `_d_dur_dt(${rawExpr}, ${pathExpr}, ${errsVar})`;
-      if (opts.temporal === 'iso_string') return `(lambda _rv: (${errsVar}.append(DecodeError(${pathExpr}, f'Invalid ISO duration: {_rv!r}')) or 'PT0S') if (isinstance(_rv, str) and re.fullmatch(${PY_ISO_DUR_RX}, _rv) is None) else _d_dur_iso_with(_rv, ${pathExpr}, ${errsVar}, DecodeError))(${rawExpr})`;
+      if (opts.temporal === 'iso_string')
+        return `(lambda _rv: (${errsVar}.append(DecodeError(${pathExpr}, f'Invalid ISO duration: {_rv!r}')) or 'PT0S') if (isinstance(_rv, str) and re.fullmatch(${PY_ISO_DUR_RX}, _rv) is None) else _d_dur_iso_with(_rv, ${pathExpr}, ${errsVar}, DecodeError))(${rawExpr})`;
       return `_d_int(${rawExpr}, ${pathExpr}, ${errsVar})`;
     case 'timestamp':
       if (opts.temporal === 'temporal_api') return `_d_ts_dt(${rawExpr}, ${pathExpr}, ${errsVar})`;

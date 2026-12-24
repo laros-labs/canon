@@ -7,24 +7,13 @@ import { generateTsAppCode } from '../src/targets/ts/app-emitter.ts';
 import { generateTsZodCode } from '../src/targets/ts/zod-emitter.ts';
 import { checkInlineSpec, runPyGeneratedModule, runTsGeneratedModule } from './consolidation/observation-runner.ts';
 
-function compileZodAndRun(
-  areaName: string,
-  zodSrc: string,
-  driver: string,
-) {
-  return runTsGeneratedModule(
-    { [`${areaName}.zod.ts`]: zodSrc },
-    driver,
-    { linkZod: true },
-  );
+function compileZodAndRun(areaName: string, zodSrc: string, driver: string) {
+  return runTsGeneratedModule({ [`${areaName}.zod.ts`]: zodSrc }, driver, { linkZod: true });
 }
 
 describe('Track T7 — Lossless ts (zod) -> z.toJSONSchema() (Draft 2020-12) & Python parity', () => {
   test('Feature 1: String(pattern: "...") validates statically and emits ECMA-262 pattern in TS Zod, TS app, and JSON Schema', () => {
-    const badRegex = checkInlineSpec(
-      `canon 0.9\narea f1_bad\ntype Bad = String(pattern: "[unclosed")\n`,
-      'f1_bad.canon',
-    );
+    const badRegex = checkInlineSpec(`canon 0.9\narea f1_bad\ntype Bad = String(pattern: "[unclosed")\n`, 'f1_bad.canon');
     expect(badRegex.errors.some(d => d.code === 'E205')).toBe(true);
 
     const badSample = checkInlineSpec(
@@ -111,10 +100,7 @@ console.log(JSON.stringify(js));`,
     expect(runWith.runStatus, runWith.stderr).toBe(0);
     const parsedWith = runWith.parsed as {
       $ref?: string;
-      $defs?: {
-        Inner?: unknown;
-        Outer?: { properties?: Record<string, { $ref?: string }> };
-      };
+      $defs?: { Inner?: unknown; Outer?: { properties?: Record<string, { $ref?: string }> } };
     };
     expect(parsedWith.$ref).toBe('#/$defs/Outer');
     expect(parsedWith.$defs?.Inner).toBeDefined();
@@ -257,22 +243,13 @@ console.log(JSON.stringify({
     );
     expect(dupRest.errors.some(d => d.code === 'E101')).toBe(true);
 
-    const collide = checkInlineSpec(
-      `canon 0.9\narea f5_col\nrecord Bad { a: Int, ..a: Map<String, Int> }\n`,
-      'f5_col.canon',
-    );
+    const collide = checkInlineSpec(`canon 0.9\narea f5_col\nrecord Bad { a: Int, ..a: Map<String, Int> }\n`, 'f5_col.canon');
     expect(collide.errors.some(d => d.code === 'E204')).toBe(true);
 
-    const nonMap = checkInlineSpec(
-      `canon 0.9\narea f5_nm\nrecord Bad { id: Int, ..rest: List<Int> }\n`,
-      'f5_nm.canon',
-    );
+    const nonMap = checkInlineSpec(`canon 0.9\narea f5_nm\nrecord Bad { id: Int, ..rest: List<Int> }\n`, 'f5_nm.canon');
     expect(nonMap.errors.some(d => d.code === 'E205')).toBe(true);
 
-    const nonStrKey = checkInlineSpec(
-      `canon 0.9\narea f5_nk\nrecord Bad { id: Int, ..rest: Map<Int, String> }\n`,
-      'f5_nk.canon',
-    );
+    const nonStrKey = checkInlineSpec(`canon 0.9\narea f5_nk\nrecord Bad { id: Int, ..rest: Map<Int, String> }\n`, 'f5_nk.canon');
     expect(nonStrKey.errors.some(d => d.code === 'E205')).toBe(true);
 
     const src = `
@@ -408,11 +385,7 @@ pub record Envelope {
     const checked = checkInlineSpec(src, 't7_combo.canon');
     expect(checked.errors).toEqual([]);
     const area = checked.program!.areas.get('t7_combo')!;
-    const zodSrc = generateTsZodCode({
-      area,
-      program: checked.program!,
-      options: { codegen: { json_schema_ids: true, one_of: true } },
-    });
+    const zodSrc = generateTsZodCode({ area, program: checked.program!, options: { codegen: { json_schema_ids: true, one_of: true } } });
     const run = compileZodAndRun(
       't7_combo',
       zodSrc,
@@ -830,11 +803,7 @@ ${fields}
       areas: {},
       imports: {},
     });
-    const zodSrc = generateTsZodCode({
-      area,
-      program: checked.program!,
-      options: { codec: { option: 'omit', tag_field: 'type' } },
-    });
+    const zodSrc = generateTsZodCode({ area, program: checked.program!, options: { codec: { option: 'omit', tag_field: 'type' } } });
     const run = runTsGeneratedModule(
       { 't7_wide_omit.app.ts': appSrc, 't7_wide_omit.zod.ts': zodSrc },
       `import { decodeWideRec, decodeWideUnion } from './t7_wide_omit.app.ts';

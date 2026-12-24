@@ -104,6 +104,10 @@ export function formatSweepDecl(d: SweepDecl, cc: CommentCursor): string {
 }
 
 function formatGivenStmt(g: GivenStmt, cc: CommentCursor): string {
+  if (g.kind === 'state') {
+    const prefix = g.area !== undefined ? `${g.area.name}::state` : 'state';
+    return `  given ${prefix}.${g.field.name} = ${formatExpr(g.value, '  ', cc)}`;
+  }
   if (g.kind === 'typed') {
     const f = g.fields !== undefined ? (g.fields.length === 0 ? ' {}' : ` { ${formatFieldInitsInline(g.fields, '  ', cc)} }`) : '';
     return `  given ${g.name.name}: ${formatTypeRef(g.typeRef)}${f}`;

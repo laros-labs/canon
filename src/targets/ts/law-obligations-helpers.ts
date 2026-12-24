@@ -9,8 +9,10 @@ import { HandleTable } from '../../core/adapter.ts';
 import { executeVerifiedAdapterStep, type ActionCallLike, type OracleStateLike } from '../../core/adapter-step.ts';
 import type { ProgramEnv } from '../../core/env.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
-import type { IrLaw } from '../../core/ir/types.ts';
-import type { LawObligation } from '../../core/law-obligations.ts';
+import type { IrArea, IrExpr, IrLaw } from '../../core/ir/types.ts';
+import { collectTemporalNodes, irExprUsesTemporalOrStateRefs, type TemporalEntry } from '../../core/ir/temporal.ts';
+import { visitIrExpr } from '../../core/ir/visit.ts';
+import type { LawObligation, ObligationOutcome } from '../../core/law-obligations.ts';
 import { toPosixPath } from '../../core/paths.ts';
 import { cachedWitnessReplayOutcome } from '../../core/runtime/canon_witnesses.rules.canon.ts';
 import type { CachedWitnessReplayOutcome } from '../../core/runtime/canon_witnesses.types.canon.ts';
@@ -25,14 +27,15 @@ import {
 } from '../../core/runtime/coverage-witness.ts';
 import { irExprUsesExternalBindsFn } from '../../core/runtime/examples.ts';
 import { decodeWitness, decodeWitnessEnvelope } from '../../core/runtime/witness-decode.ts';
-import { deserializeCanonJsonValue, type CanonicalTraceStep } from '../../core/runtime/witness-replay.ts';
+import { buildInitialTraceState, deserializeCanonJsonValue, type CanonicalTraceStep } from '../../core/runtime/witness-replay.ts';
+import type { StateReaderHooks } from '../../core/eval/values.ts';
 import type { SemType } from '../../core/types.ts';
 import { evalLawIrExpr, makeOracleStateHooks } from './eval-bridge.ts';
+import { replayOracleTraceForLaw } from './law-search.ts';
 import type { AreaRunnerContext, LoadedBoundAdapter } from './runner-types.ts';
 import { hydrateVerifiedDriver } from './runner-utils.ts';
 
-export const isUnsupportedEvalError = (err: unknown): boolean =>
-  err instanceof Error && /^Unsupported\b/i.test(err.message);
+export const isUnsupportedEvalError = (err: unknown): boolean => err instanceof Error && /^Unsupported\b/i.test(err.message);
 
 export const lawUsesExternal = (
   irLaw: IrLaw,
@@ -193,6 +196,12 @@ export async function replayTraceOnAdapter(
       handles.finalizeInit(initialState);
     }
     active = true;
+    if (steps.length === 0 && typeof bound.adapter.project === 'function') {
+      const proj = await bound.adapter.project(driver, handles.asQueryHandles());
+      if (!ctx.oracle.canonEq(proj.entities, initialState.entities) || !ctx.oracle.canonEq(proj.state, initialState.state)) {
+        return { ok: false, error: `Adapter "${bound.adapter.name}" projection diverged from oracle state.` };
+      }
+    }
     let cur = initialState;
     for (let i = 0; i < steps.length; i++) {
       const st = steps[i]!;
@@ -253,4 +262,195 @@ export function writeCached(cacheDir: string, root: string, w: CoverageWitnessFi
   } catch {
     return undefined;
   }
+}
+
+const UNSUPPORTED_HISTORY_MODES = new Set(['at', 'since', 'until', 'always', 'eventually']);
+
+export function isUnsupportedTemporalLaw(irLaw: IrLaw, mode: string): boolean {
+  if (irLaw.hasStateQuantifier) return true;
+  if (
+    mode !== 'reachable' &&
+    (irLaw.hasStepQuantifier || irExprUsesTemporalOrStateRefs(irLaw.where) || irExprUsesTemporalOrStateRefs(irLaw.body))
+  ) {
+    return true;
+  }
+  const entries: TemporalEntry[] = [];
+  const slotMap = new Map<IrExpr, number>();
+  if (irLaw.where !== undefined) collectTemporalNodes(irLaw.where, entries, slotMap);
+  collectTemporalNodes(irLaw.body, entries, slotMap);
+  if (entries.length > 0) return true;
+  for (const root of [irLaw.where, irLaw.body]) {
+    if (root === undefined) continue;
+    let blocked = false;
+    visitIrExpr(root, n => {
+      if (
+        (n.kind === 'builtin' && UNSUPPORTED_HISTORY_MODES.has(n.name)) ||
+        (n.kind === 'call' && n.target.kind === 'builtin' && UNSUPPORTED_HISTORY_MODES.has(n.target.name))
+      ) {
+        blocked = true;
+        return false;
+      }
+    });
+    if (blocked) return true;
+  }
+  return false;
+}
+
+export interface ObligationOutcomeBase {
+  readonly obligationId: string;
+  readonly area: string;
+  readonly law: string;
+  readonly mode: ObligationOutcome['mode'];
+  readonly context: ObligationOutcome['context'];
+  readonly adapter?: string;
+  readonly guardFingerprint: string;
+  readonly seed: number;
+  readonly bounds: { readonly runs: number; readonly maxSteps: number };
+}
+
+export function checkAdapterCapabilityForObligation(
+  ob: LawObligation,
+  irLaw: IrLaw,
+  irArea: IrArea,
+  oracle: AreaRunnerContext['oracle'],
+  bound: LoadedBoundAdapter | undefined,
+  base: ObligationOutcomeBase,
+): ObligationOutcome | undefined {
+  if (ob.context !== 'adapter_observed') return undefined;
+  const miss = (missingCapability: ObligationOutcome['missingCapability'], message: string): ObligationOutcome => ({
+    ...base,
+    status: 'missing_adapter_capability',
+    missingCapability,
+    guardHits: 0,
+    attempts: 0,
+    message,
+  });
+  if (bound === undefined) return miss('adapter', `Adapter "${ob.adapter}" is not bound/loaded.`);
+  if (irLaw.mode === 'any' && irExprUsesTemporalOrStateRefs(irLaw.body) && typeof bound.adapter.project !== 'function') {
+    return miss('project', `Adapter "${bound.adapter.name}" lacks project().`);
+  }
+  if (irLaw.mode === 'any' && typeof bound.adapter.hydrate !== 'function' && irArea.actions.length > 0) {
+    return miss('hydrate', `Adapter "${bound.adapter.name}" lacks hydrate().`);
+  }
+  const allEnv =
+    irArea.actions.some(a => oracle.ACTION_META[a.name]?.isEnv === true) &&
+    irArea.actions.every(a => oracle.ACTION_META[a.name]?.isEnv === true);
+  if (irLaw.mode === 'reachable' && allEnv && bound.adapter.supportsEnvActions !== true) {
+    return miss('supportsEnvActions', `Adapter "${bound.adapter.name}" does not support env actions.`);
+  }
+  return undefined;
+}
+
+export interface CachedReplayStepResult {
+  readonly failedOutcome?: ObligationOutcome;
+  readonly cachedPassOutcome?: ObligationOutcome;
+  readonly cachedPassKind?: CoverageWitnessFile['kind'];
+  readonly hits: number;
+  readonly misses: number;
+  readonly staleInvalidated: number;
+}
+
+export async function replayCachedObligationWitness(params: {
+  readonly ctx: AreaRunnerContext;
+  readonly irArea: IrArea;
+  readonly irLaw: IrLaw;
+  readonly ob: LawObligation;
+  readonly base: ObligationOutcomeBase;
+  readonly bound: LoadedBoundAdapter | undefined;
+  readonly cacheDir: string;
+  readonly anyStates: readonly OracleStateLike[];
+  readonly callExternalFn: StateReaderHooks['callExternalFn'] | undefined;
+  readonly emitE506: (irLaw: IrLaw, msg: string) => void;
+}): Promise<CachedReplayStepResult> {
+  const { ctx, irArea, irLaw, ob, base, bound, cacheDir, anyStates, callExternalFn, emitE506 } = params;
+  const { area, program, oracle, workspaceRoot } = ctx;
+  const cached = readCached(cacheDir, ob);
+  if (cached.state === 'stale_spec' || cached.state === 'invalid') return { hits: 0, misses: 0, staleInvalidated: 1 };
+  if (cached.state === 'miss') return { hits: 0, misses: 1, staleInvalidated: 0 };
+  if (cached.witness === undefined || cached.path === undefined) return { hits: 0, misses: 0, staleInvalidated: 0 };
+
+  const w = cached.witness;
+  const relPath = toPosixPath(relative(workspaceRoot, cached.path));
+  const failOut = (msg: string): CachedReplayStepResult => {
+    emitE506(irLaw, msg);
+    return {
+      failedOutcome: {
+        ...base,
+        status: 'failed',
+        stateOrigin: w.stateOrigin,
+        witnessPath: relPath,
+        guardHits: 1,
+        attempts: 1,
+        message: msg,
+      },
+      hits: 1,
+      misses: 0,
+      staleInvalidated: 0,
+    };
+  };
+  const passOut = (): CachedReplayStepResult => ({
+    cachedPassKind: w.kind,
+    cachedPassOutcome: { ...base, status: 'covered', stateOrigin: w.stateOrigin, witnessPath: relPath, guardHits: 1, attempts: 1 },
+    hits: 1,
+    misses: 0,
+    staleInvalidated: 0,
+  });
+
+  if (ob.mode === 'reachable' && w.trace !== undefined) {
+    const envCheck = decodeWitness({
+      raw: cached.raw,
+      expectedFingerprint: ob.guardFingerprint,
+      expectedArea: ob.area,
+      expectedLaw: ob.law,
+      areaEnv: area,
+      program,
+    });
+    if (envCheck.disposition !== 'witness_replay_ok') return { hits: 0, misses: 0, staleInvalidated: 1 };
+    const revived = buildInitialTraceState(w.trace, oracle);
+    const s0 = revived.state;
+    const rep = replayOracleTraceForLaw(oracle, s0, w.trace.steps, ob.law);
+    const decoded = decodeWitness({
+      raw: cached.raw,
+      expectedFingerprint: ob.guardFingerprint,
+      expectedArea: ob.area,
+      expectedLaw: ob.law,
+      areaEnv: area,
+      program,
+      traceLegal: rep.valid,
+    });
+    const replayOutcome = cachedWitnessReplayOutcome(decoded.disposition, rep.hitGuard, !rep.failed);
+    if (replayOutcome === 'replay_repro_e506') return failOut(`Cached witness for "${ob.law}" failed current contract.`);
+    if (replayOutcome !== 'replay_credit_covered') return { hits: 0, misses: 0, staleInvalidated: 1 };
+    const hasHydrate = bound === undefined || typeof bound.adapter.hydrate === 'function';
+    const needsHydrate = w.stateOrigin === 'constructed' || revived.hasCustomLocalOrAtomState;
+    if (ob.context === 'adapter_observed' && bound !== undefined && !hasHydrate && needsHydrate)
+      return { hits: 0, misses: 0, staleInvalidated: 1 };
+    const gIdx = w.guardStepIndex ?? rep.guardStepIndex;
+    const necessary =
+      w.trace.steps.length === 0 ||
+      (await checkGuardStepNecessityAsync(w.trace.steps, gIdx, cand => replayOracleTraceForLaw(oracle, s0, cand, ob.law).hitGuard));
+    if (!necessary) return { hits: 0, misses: 0, staleInvalidated: 1 };
+    if (ob.context === 'adapter_observed' && bound !== undefined) {
+      const adRes = await replayTraceOnAdapter(ctx, bound, s0, w.trace.steps, needsHydrate && hasHydrate);
+      if (!adRes.ok) return failOut(`Adapter "${bound.adapter.name}" diverged on cached witness for "${ob.law}": ${adRes.error}`);
+    }
+    return passOut();
+  }
+
+  if (w.pureArgs !== undefined) {
+    const checkStates = ob.mode === 'any' ? anyStates : [oracle.createInitialState()];
+    for (const st of checkStates) {
+      const rep = replayPureCachedWitness(irLaw, ob, irArea, ctx, cached.raw, callExternalFn, st);
+      if (rep.invalid) break;
+      if (rep.outcome === 'replay_invalid_fresh_search') continue;
+      if (rep.outcome === 'replay_repro_e506') return failOut(rep.message ?? `Cached witness for "${ob.law}" failed.`);
+      if (ob.mode === 'any' && ob.context === 'adapter_observed' && bound !== undefined && typeof bound.adapter.hydrate === 'function') {
+        const adRes = await verifyAdapterHydrateProject(ctx, bound, st);
+        if (!adRes.ok) return failOut(`Adapter "${bound.adapter.name}" diverged on cached [any] witness for "${ob.law}": ${adRes.error}`);
+      }
+      return passOut();
+    }
+    return { hits: 0, misses: 0, staleInvalidated: 1 };
+  }
+  return { hits: 0, misses: 0, staleInvalidated: 0 };
 }

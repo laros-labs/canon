@@ -5,18 +5,9 @@
 
 import { planValidationOutcome } from '../canon_core.rules.canon.ts';
 import { checkTargetCapabilities } from './operation-inventory.ts';
-import type {
-  ExecutionPlan,
-  PlanDiagnostic,
-  PlanSourceRef,
-  TargetCapabilitySet,
-  ValidationPlanResult,
-} from './plan-types.ts';
+import type { ExecutionPlan, PlanDiagnostic, PlanSourceRef, TargetCapabilitySet, ValidationPlanResult } from './plan-types.ts';
 
-const EMPTY_SPAN = {
-  start: { line: 1, col: 1, offset: 0 },
-  end: { line: 1, col: 1, offset: 0 },
-} as const;
+const EMPTY_SPAN = { start: { line: 1, col: 1, offset: 0 }, end: { line: 1, col: 1, offset: 0 } } as const;
 
 /** Validates an `ExecutionPlan` against target capabilities, defaults, ghost taint, and bindings. */
 export function validatePlan(
@@ -73,16 +64,7 @@ export function validatePlan(
     });
   }
 
-  const outcome = planValidationOutcome(
-    hasUnsupported,
-    hasInvalidDefault,
-    plan.hasGhostLeak,
-    hasMissingBinding,
-  );
+  const outcome = planValidationOutcome(hasUnsupported, hasInvalidDefault, plan.hasGhostLeak, hasMissingBinding);
 
-  return {
-    outcome,
-    ok: outcome === 'gate_ok',
-    diagnostics,
-  };
+  return { outcome, ok: outcome === 'gate_ok', diagnostics };
 }

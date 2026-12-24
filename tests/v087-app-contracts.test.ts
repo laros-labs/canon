@@ -82,11 +82,12 @@ invariant non_negative_settled
         'utf8',
       );
 
-      // 1. CLI list-targets shows ts-app & python-app
+      // 1. CLI list-targets shows unified Option A targets (ts, python, json-schema)
       const listRes = runCanon(dir, ['codegen', '--list-targets']);
       expect(listRes.status).toBe(0);
-      expect(listRes.stdout).toContain('ts-app');
-      expect(listRes.stdout).toContain('python-app');
+      expect(listRes.stdout).toContain('ts — Unified TypeScript target family');
+      expect(listRes.stdout).toContain('python — Python 3.12+ family compiler');
+      expect(listRes.stdout).toContain('json-schema');
 
       // 2. Emit ts-app and python-app simultaneously
       const genRes = runCanon(dir, ['codegen', '--target', 'ts,python', '--features', 'app', '--out-dir', 'gen']);
@@ -905,7 +906,9 @@ action echo_inline(o: OuterInline) -> OuterInline because "Round-trips omitted i
 `,
         'utf8',
       );
-      expect(runCanon(dir, ['codegen', '--target', 'python', '--features', 'app', '--out-dir', 'gen', 'specs/py_omit_inline.canon']).status).toBe(0);
+      expect(
+        runCanon(dir, ['codegen', '--target', 'python', '--features', 'app', '--out-dir', 'gen', 'specs/py_omit_inline.canon']).status,
+      ).toBe(0);
       const omitTest = `
 import sys
 sys.path.insert(0, ${JSON.stringify(join(dir, 'gen'))})

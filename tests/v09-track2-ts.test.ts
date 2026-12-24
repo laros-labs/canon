@@ -9,12 +9,7 @@ import { parseTomlDocument } from '../src/core/toml.ts';
 import { formatDecimal } from '../src/core/eval/decimal.ts';
 import { evalIrRule } from '../src/core/eval/ir-exec.ts';
 import { getOrLowerArea } from '../src/core/ir/lower.ts';
-import {
-  generateOracleCode,
-  generateTsAppCode,
-  generateTsZodCode,
-  tsAppEmitter,
-} from '../src/targets/ts/index.ts';
+import { generateOracleCode, generateTsAppCode, generateTsZodCode, tsAppEmitter } from '../src/targets/ts/index.ts';
 
 const TMP_DIRS: string[] = [];
 
@@ -106,7 +101,7 @@ export declare const z: {
   string(): ZodString;
   uuid(): ZodString;
   email(): ZodString;
-  iso: { date(): ZodString; datetime(): ZodString };
+  iso: { date(): ZodString; datetime(opts?: unknown): ZodString };
   unknown(): ZodType<unknown>;
   never(): ZodType<never>;
   literal<const T extends string | number | boolean>(val: T): ZodType<T>;
@@ -367,16 +362,14 @@ export const round = (r, places, mode) => {
 function writeMetiorStubPkg(dir: string): void {
   const pkgDir = join(dir, 'node_modules', '@laros', 'metior', 'decimal');
   execFileSync('mkdir', ['-p', pkgDir]);
-  writeFileSync(join(dir, 'node_modules', '@laros', 'metior', 'package.json'), JSON.stringify({
-    name: '@laros/metior',
-    type: 'module',
-    exports: {
-      './decimal': {
-        types: './decimal/index.d.ts',
-        import: './decimal/index.js',
-      },
-    },
-  }));
+  writeFileSync(
+    join(dir, 'node_modules', '@laros', 'metior', 'package.json'),
+    JSON.stringify({
+      name: '@laros/metior',
+      type: 'module',
+      exports: { './decimal': { types: './decimal/index.d.ts', import: './decimal/index.js' } },
+    }),
+  );
   writeFileSync(join(pkgDir, 'index.d.ts'), METIOR_SHIM_DTS, 'utf8');
   writeFileSync(join(pkgDir, 'index.js'), METIOR_SHIM_JS, 'utf8');
 }
@@ -391,22 +384,18 @@ function writeZodStubPkg(dir: string): void {
 
 describe('Canon v0.9 Track 2 — TypeScript Targets', () => {
   test('config parsing validates decimal_runtime = "builtin" | "metior"', () => {
-    const okCfg = parseManifestCodegenConfig(
-      parseTomlDocument('[ts]\nfeatures = ["app", "zod"]\ndecimal_runtime = "metior"\n'),
-    );
+    const okCfg = parseManifestCodegenConfig(parseTomlDocument('[ts]\nfeatures = ["app", "zod"]\ndecimal_runtime = "metior"\n'));
     expect(okCfg.ts?.decimal_runtime).toBe('metior');
 
-    const builtinCfg = parseManifestCodegenConfig(
-      parseTomlDocument('[ts]\nfeatures = ["zod"]\ndecimal_runtime = "builtin"\n'),
-    );
+    const builtinCfg = parseManifestCodegenConfig(parseTomlDocument('[ts]\nfeatures = ["zod"]\ndecimal_runtime = "builtin"\n'));
     expect(builtinCfg.ts?.decimal_runtime).toBe('builtin');
 
-    expect(() =>
-      parseManifestCodegenConfig(parseTomlDocument('[ts]\nfeatures = ["app"]\ndecimal_runtime = "float64"\n')),
-    ).toThrow(/decimal_runtime/);
-    expect(() =>
-      parseManifestCodegenConfig(parseTomlDocument('[ts]\nfeatures = ["zod"]\ndecimal_runtime = "decimaljs"\n')),
-    ).toThrow(/decimal_runtime/);
+    expect(() => parseManifestCodegenConfig(parseTomlDocument('[ts]\nfeatures = ["app"]\ndecimal_runtime = "float64"\n'))).toThrow(
+      /decimal_runtime/,
+    );
+    expect(() => parseManifestCodegenConfig(parseTomlDocument('[ts]\nfeatures = ["zod"]\ndecimal_runtime = "decimaljs"\n'))).toThrow(
+      /decimal_runtime/,
+    );
   });
 
   test('ghost erasure strips ghost fields, state vars, rules, blocks, assignments, and creates from ts-app & ts-zod while keeping them in oracle', () => {
@@ -519,7 +508,10 @@ rule test_to_list(s: Set<String>) -> List<String> because "canonical Ord" = to_l
     expect((mod.test_find as Function)([1n, 2n, 3n])).toBe(3n);
     expect((mod.test_partition as Function)([1n, 2n, 3n])).toEqual([[2n, 3n], [1n]]);
     expect((mod.test_dedup as Function)([1n, 3n, 2n, 4n])).toEqual([1n, 2n]);
-    expect((mod.test_group as Function)([1n, 2n, 3n, 4n])).toEqual([[0n, [2n, 4n]], [1n, [1n, 3n]]]);
+    expect((mod.test_group as Function)([1n, 2n, 3n, 4n])).toEqual([
+      [0n, [2n, 4n]],
+      [1n, [1n, 3n]],
+    ]);
     expect((mod.test_take as Function)([1n, 2n, 3n])).toEqual([1n, 2n]);
 
     const rows = [
@@ -612,9 +604,7 @@ rule rank_windows(ws: List<Window>) -> List<Window>
         0,
       );
       expect(coreRes.kind).toBe('tuple');
-      const expected = coreRes.kind === 'tuple'
-        ? coreRes.elements.map(e => (e.kind === 'decimal' ? formatDecimal(e) : ''))
-        : [];
+      const expected = coreRes.kind === 'tuple' ? coreRes.elements.map(e => (e.kind === 'decimal' ? formatDecimal(e) : '')) : [];
       const tsRes = (mod.round_all as Function)(raw);
       expect(tsRes).toEqual(expected);
     }
@@ -630,18 +620,17 @@ rule rank_windows(ws: List<Window>) -> List<Window>
     const spanB = { start: 10n, end: 20n };
     expect((mod.interval_props as Function)(emptyIv, spanA)).toEqual([true, false, false, false, null, 0n]);
     expect((mod.interval_props as Function)(spanA, spanB)).toEqual([false, false, false, true, null, 10n]);
-    expect((mod.interval_props as Function)(spanA, { start: 2n, end: 8n })).toEqual([
-      false,
-      true,
-      true,
-      false,
-      { start: 2n, end: 8n },
-      8n,
-    ].map((v, i) => (i === 5 ? 10n : v)));
+    expect((mod.interval_props as Function)(spanA, { start: 2n, end: 8n })).toEqual(
+      [false, true, true, false, { start: 2n, end: 8n }, 8n].map((v, i) => (i === 5 ? 10n : v)),
+    );
 
     // Record-level where rejected by decodeWindow
-    expect(((mod.decodeWindow as Function)({ label: 'bad', span: { start: 0n, end: 5n }, weight: '-1.00' }) as { ok: boolean }).ok).toBe(false);
-    expect(((mod.decodeWindow as Function)({ label: 'ok', span: { start: 0n, end: 5n }, weight: '2.50' }) as { ok: boolean }).ok).toBe(true);
+    expect(((mod.decodeWindow as Function)({ label: 'bad', span: { start: 0n, end: 5n }, weight: '-1.00' }) as { ok: boolean }).ok).toBe(
+      false,
+    );
+    expect(((mod.decodeWindow as Function)({ label: 'ok', span: { start: 0n, end: 5n }, weight: '2.50' }) as { ok: boolean }).ok).toBe(
+      true,
+    );
 
     // End-to-end span_ranking pipe
     const ranked = (mod.rank_windows as Function)([
@@ -703,11 +692,7 @@ pub rule calc(a: Money, b: Money) -> (Money, Money, Money, Money, Money)
     expect(appCode).toContain("import type { Dec } from '@laros/metior/decimal';");
     expect(appCode).toContain("from '@laros/metior/decimal';");
 
-    const zodCode = generateTsZodCode({
-      area,
-      program,
-      options: { codegen: { decimal_runtime: 'metior' } },
-    });
+    const zodCode = generateTsZodCode({ area, program, options: { codegen: { decimal_runtime: 'metior' } } });
     expect(zodCode).toContain('import type { Dec } from "@laros/metior/decimal";');
     expect(zodCode).toContain('import { toDec, formatDec } from "@laros/metior/decimal";');
     expect(zodCode).not.toContain('.transform(');
@@ -775,11 +760,7 @@ record Quote {
     writeZodStubPkg(dir);
 
     // String decimal + iso_string temporal
-    const strCode = generateTsZodCode({
-      area,
-      program,
-      options: { codec: { decimal: 'string', temporal: 'iso_string' } },
-    });
+    const strCode = generateTsZodCode({ area, program, options: { codec: { decimal: 'string', temporal: 'iso_string' } } });
     expect(strCode).not.toContain('.transform(');
     const strMod = await importTsSource(dir, 'str.ts', strCode);
     const priceWire = strMod.PriceWireSchema as { safeParse: (v: unknown) => { success: boolean } };
@@ -796,28 +777,14 @@ record Quote {
 
     const quoteWire = strMod.QuoteWireSchema as { safeParse: (v: unknown) => { success: boolean } };
     expect(
-      quoteWire.safeParse({
-        price: '10.00',
-        span: { start: '1.00', end: '2.00' },
-        at: '2026-01-01T00:00:00Z',
-        ttl: 'PT30S',
-      }).success,
+      quoteWire.safeParse({ price: '10.00', span: { start: '1.00', end: '2.00' }, at: '2026-01-01T00:00:00Z', ttl: 'PT30S' }).success,
     ).toBe(true);
     expect(
-      quoteWire.safeParse({
-        price: '-1.00',
-        span: { start: '1.00', end: '2.00' },
-        at: '2026-01-01T00:00:00Z',
-        ttl: 'PT30S',
-      }).success,
+      quoteWire.safeParse({ price: '-1.00', span: { start: '1.00', end: '2.00' }, at: '2026-01-01T00:00:00Z', ttl: 'PT30S' }).success,
     ).toBe(false);
 
     // Number decimal + epoch_ms temporal
-    const numCode = generateTsZodCode({
-      area,
-      program,
-      options: { codec: { decimal: 'number', temporal: 'epoch_ms' } },
-    });
+    const numCode = generateTsZodCode({ area, program, options: { codec: { decimal: 'number', temporal: 'epoch_ms' } } });
     expect(numCode).not.toContain('.transform(');
     const numMod = await importTsSource(dir, 'num.ts', numCode);
     const priceNumWire = numMod.PriceWireSchema as { safeParse: (v: unknown) => { success: boolean } };
@@ -826,11 +793,7 @@ record Quote {
     expect(priceNumWire.safeParse(12.345).success).toBe(false);
 
     // temporal_api mode keeps *WireSchema transform-free and emits Temporal.Instant/Duration codecs
-    const tempCode = generateTsZodCode({
-      area,
-      program,
-      options: { codec: { decimal: 'string', temporal: 'temporal_api' } },
-    });
+    const tempCode = generateTsZodCode({ area, program, options: { codec: { decimal: 'string', temporal: 'temporal_api' } } });
     expect(tempCode).not.toContain('.transform(');
     expect(tempCode).toContain('Temporal.Instant.from');
     expect(tempCode).toContain('Temporal.Duration.from');
@@ -898,18 +861,10 @@ pub rule id_tiny(t: Tiny) -> Tiny because "sci notation round-trip" = t
     expect((appNumMod.id_tiny as Function)(0.0000001)).toBe(0.0000001);
 
     // ts-zod: non-alphabetical Interval<Tier>, Interval<Timestamp> under iso_string, negative decimal where, omitted decimal + where, sci notation
-    const zodCode = generateTsZodCode({
-      area,
-      program,
-      options: { codec: { decimal: 'string', temporal: 'iso_string' } },
-    });
+    const zodCode = generateTsZodCode({ area, program, options: { codec: { decimal: 'string', temporal: 'iso_string' } } });
     expect(zodCode).not.toContain('.transform(');
     expect(zodCode).toContain('omitted');
-    const zodNumCode = generateTsZodCode({
-      area,
-      program,
-      options: { codec: { decimal: 'number', temporal: 'iso_string' } },
-    });
+    const zodNumCode = generateTsZodCode({ area, program, options: { codec: { decimal: 'number', temporal: 'iso_string' } } });
     writeFileSync(join(dir, 'rev_zod_str.ts'), zodCode, 'utf8');
     writeFileSync(join(dir, 'rev_zod_num.ts'), zodNumCode, 'utf8');
     writeFileSync(
@@ -965,7 +920,12 @@ pub rule id_tiny(t: Tiny) -> Tiny because "sci notation round-trip" = t
     // ts-app: temporal: "iso_string" duration parse/format round-trip (no BigInt(0) stub!)
     const durSrc = `canon 0.9\narea dur_rt\npub rule id_dur(d: Duration) -> Duration because "iso dur" = d\n`;
     const durProg = checkSpec(durSrc);
-    const durApp = generateTsAppCode(durProg.areas.get('dur_rt')!, durProg, { field_case: 'preserve', option: 'null', int: 'bigint', temporal: 'iso_string' });
+    const durApp = generateTsAppCode(durProg.areas.get('dur_rt')!, durProg, {
+      field_case: 'preserve',
+      option: 'null',
+      int: 'bigint',
+      temporal: 'iso_string',
+    });
     const durMod = await importTsSource(dir, 'dur_rt.ts', durApp);
     expect((durMod.id_dur as Function)('PT1H2M3.5S')).toBe('PT3723.5S');
     expect((durMod.id_dur as Function)('-PT5S')).toBe('-PT5S');

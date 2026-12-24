@@ -2,7 +2,6 @@ import { builtinModules } from 'node:module';
 import ts from 'typescript';
 import type { Diagnostic } from '../../core/diagnostics.ts';
 import {
-  matchesFolderPrefix,
   matchesOwnedPathPattern,
   normalizeFolderPrefix,
   normalizeOwnedPattern,

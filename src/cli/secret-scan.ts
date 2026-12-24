@@ -165,8 +165,7 @@ function runDiffSecretScan(
 }
 
 export type WorkspaceSecretScanResult =
-  | { readonly ok: true; readonly diagnostics: readonly Diagnostic[] }
-  | { readonly ok: false; readonly error: string };
+  { readonly ok: true; readonly diagnostics: readonly Diagnostic[] } | { readonly ok: false; readonly error: string };
 
 /** Synchronous workspace secret scan using a caller-supplied `@laros/celo/ci` module. */
 export function runWorkspaceSecretScanWithCelo(
@@ -187,10 +186,7 @@ export function runWorkspaceSecretScanWithCelo(
     const inputs = buildScanInputs(params.workspaceRoot, candidates, celo);
     findings = celo.scanFiles(inputs, celoConfig).findings;
   }
-  return {
-    ok: true,
-    diagnostics: findings.map(mapCeloFindingToDiagnostic),
-  };
+  return { ok: true, diagnostics: findings.map(mapCeloFindingToDiagnostic) };
 }
 
 /**

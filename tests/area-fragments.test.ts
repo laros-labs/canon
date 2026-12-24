@@ -327,7 +327,7 @@ describe('Multi-file area fragments (fragment area <name>)', () => {
     expect(chkRes.status).toBe(0);
     expect(parseJsonDiags(chkRes.stdout, chkRes.stderr)).toEqual([]);
 
-    const genRes = runCli(dir, ['codegen', '--target', 'ts,python,ts-app,python-app', '--out-dir', 'gen']);
+    const genRes = runCli(dir, ['codegen', '--target', 'ts,python', '--features', 'oracle,app', '--out-dir', 'gen']);
     expect(genRes.status).toBe(0);
     const genFiles = readdirSync(join(dir, 'gen')).sort();
     expect(genFiles).toContain('data.oracle.gen.ts');

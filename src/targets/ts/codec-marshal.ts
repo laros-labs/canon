@@ -46,19 +46,43 @@ function resolveEnumMeta(
   t: Extract<SemType, { kind: 'enum' | 'lattice' | 'subset' }>,
   area: AreaEnv,
   program: ProgramEnv,
-): { readonly area: string; readonly name: string; readonly members: readonly string[]; readonly isLattice: boolean; readonly intValues?: ReadonlyMap<string, number> } {
+): {
+  readonly area: string;
+  readonly name: string;
+  readonly members: readonly string[];
+  readonly isLattice: boolean;
+  readonly intValues?: ReadonlyMap<string, number>;
+} {
   if (t.kind === 'subset') {
     const parent = program.areas.get(t.parentEnum.area)?.types.get(t.parentEnum.name);
     if (parent !== undefined) {
       const pu = unwrapType(parent.semType);
       if (pu.kind === 'enum') {
-        return { area: pu.area, name: pu.name, members: pu.members, isLattice: false, ...(pu.intValues !== undefined ? { intValues: pu.intValues } : {}) };
+        return {
+          area: pu.area,
+          name: pu.name,
+          members: pu.members,
+          isLattice: false,
+          ...(pu.intValues !== undefined ? { intValues: pu.intValues } : {}),
+        };
       }
     }
-    return { area: t.parentEnum.area, name: t.parentEnum.name, members: t.members, isLattice: false, ...(t.intValues !== undefined ? { intValues: t.intValues } : {}) };
+    return {
+      area: t.parentEnum.area,
+      name: t.parentEnum.name,
+      members: t.members,
+      isLattice: false,
+      ...(t.intValues !== undefined ? { intValues: t.intValues } : {}),
+    };
   }
   void area;
-  return { area: t.area, name: t.name, members: t.members, isLattice: t.kind === 'lattice', ...(t.intValues !== undefined ? { intValues: t.intValues } : {}) };
+  return {
+    area: t.area,
+    name: t.name,
+    members: t.members,
+    isLattice: t.kind === 'lattice',
+    ...(t.intValues !== undefined ? { intValues: t.intValues } : {}),
+  };
 }
 
 function parseBigIntWire(raw: unknown, label: string): bigint {
@@ -240,7 +264,14 @@ export function oracleToCanonValue(raw: unknown, type: SemType, area: AreaEnv, p
 }
 
 /** Decodes a wire TypeScript value governed by `opts` into `CanonValue` (pass `fromOracle = true` for TS oracle runtime values). */
-export function wireToCanonValue(raw: unknown, type: SemType, opts: CodecOptions, area: AreaEnv, program: ProgramEnv, fromOracle = false): CanonValue {
+export function wireToCanonValue(
+  raw: unknown,
+  type: SemType,
+  opts: CodecOptions,
+  area: AreaEnv,
+  program: ProgramEnv,
+  fromOracle = false,
+): CanonValue {
   const rec = (v: unknown, t: SemType): CanonValue => wireToCanonValue(v, t, opts, area, program, fromOracle);
   const u = unwrapType(type);
   switch (u.kind) {
@@ -322,7 +353,8 @@ export function wireToCanonValue(raw: unknown, type: SemType, opts: CodecOptions
     case 'union': {
       const variantsList = [...u.variants.entries()];
       if (opts.union_style === 'untagged_exclusive' || opts.union_style === 'untagged') {
-        const subDecode = (v: unknown, t: SemType, o: CodecOptions, a: AreaEnv, p: ProgramEnv) => wireToCanonValue(v, t, o, a, p, fromOracle);
+        const subDecode = (v: unknown, t: SemType, o: CodecOptions, a: AreaEnv, p: ProgramEnv) =>
+          wireToCanonValue(v, t, o, a, p, fromOracle);
         const matched = matchUntaggedVariant(u.name, raw, variantsList, u.namedVariants, opts, area, program, subDecode, resolveEnumMeta);
         if (matched !== undefined) return matched;
         throw new Error(`Invalid untagged union "${u.name}"`);
@@ -332,7 +364,8 @@ export function wireToCanonValue(raw: unknown, type: SemType, opts: CodecOptions
         const [vn, argTs] = variantsList[idx]!;
         const vCfg = opts.variants?.[vn];
         const namedFields = u.namedVariants?.get(vn);
-        const useNewTag = vCfg !== undefined || namedFields !== undefined || opts.tag_field !== undefined || opts.strip_prefix !== undefined;
+        const useNewTag =
+          vCfg !== undefined || namedFields !== undefined || opts.tag_field !== undefined || opts.strip_prefix !== undefined;
         const tagField = vCfg?.tag_field ?? (useNewTag ? (opts.tag_field ?? 'tag') : 'kind');
         const wireTag = vCfg?.tag ?? (useNewTag ? resolveUnionVariantWireTag(vn, opts) : vn);
         if (obj[tagField] !== wireTag) continue;
@@ -359,7 +392,13 @@ export function wireToCanonValue(raw: unknown, type: SemType, opts: CodecOptions
       const ord = variantsList.findIndex(([vn]) => vn === kind);
       const argTs = ord >= 0 ? variantsList[ord]![1] : [];
       const rawArgs = Array.isArray(obj.args) ? obj.args : [];
-      return { kind: 'union', typeName: u.name, variant: kind, ordinal: ord >= 0 ? ord : 0, args: argTs.map((at, i) => rec(rawArgs[i], at)) };
+      return {
+        kind: 'union',
+        typeName: u.name,
+        variant: kind,
+        ordinal: ord >= 0 ? ord : 0,
+        args: argTs.map((at, i) => rec(rawArgs[i], at)),
+      };
     }
     default:
       return { kind: 'unit' };

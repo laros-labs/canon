@@ -32,9 +32,7 @@ function classifyCodecProps(t: SemType, meta: AppCodecMeta, opts: CodecOptions, 
         isBrandedHandle: false,
         requiresSorting: false,
         representationMatches:
-          opts.temporal !== 'iso_string' &&
-          opts.temporal !== 'temporal_api' &&
-          (opts.duration_int ?? opts.int) === 'bigint',
+          opts.temporal !== 'iso_string' && opts.temporal !== 'temporal_api' && (opts.duration_int ?? opts.int) === 'bigint',
       };
     case 'timestamp':
       return {

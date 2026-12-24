@@ -183,8 +183,7 @@ export function buildRecordRestPropertyNamesMetaExpr(
   lenBounds?: { readonly min: number; readonly max: number },
 ): string {
   const keySchema = buildStringKeyJsonSchema(keyType);
-  const propNames: JsonObj =
-    fixedWireKeys.length > 0 ? { anyOf: [{ enum: [...fixedWireKeys] }, keySchema] } : keySchema;
+  const propNames: JsonObj = fixedWireKeys.length > 0 ? { anyOf: [{ enum: [...fixedWireKeys] }, keySchema] } : keySchema;
   const meta: JsonObj = { propertyNames: propNames };
   if (lenBounds !== undefined) {
     if (lenBounds.min > 0) meta['minProperties'] = fixedRequiredCount + lenBounds.min;
@@ -221,8 +220,7 @@ export function buildWhereJsonSchemaMetaExpr(
   meta: AppCodecMeta,
   enumMemberMap?: ReadonlyMap<string, string>,
 ): string {
-  const wireName = (canon: string): string =>
-    unwrapType(baseType).kind === 'record' ? resolveWireFieldName(canon, opts) : canon;
+  const wireName = (canon: string): string => (unwrapType(baseType).kind === 'record' ? resolveWireFieldName(canon, opts) : canon);
 
   const depReq = new Map<string, Set<string>>();
   const posProps: Record<string, JsonObj> = {};

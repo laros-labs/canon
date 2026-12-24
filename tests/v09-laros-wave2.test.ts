@@ -52,11 +52,7 @@ ${zodSuffixLine}
     // 1a: default .zod.canon.ts suffix + .js extension specifier
     withTempWorkspace(
       'wave2-zod-e518-ok',
-      {
-        'canon.toml': mkConfig(),
-        'specs/alpha.canon': AREA_A_SPEC,
-        'src/consumer.ts': CALLER_TS('../gen/alpha.zod.canon.js'),
-      },
+      { 'canon.toml': mkConfig(), 'specs/alpha.canon': AREA_A_SPEC, 'src/consumer.ts': CALLER_TS('../gen/alpha.zod.canon.js') },
       dir => {
         const cg = runSrcCli(['codegen', '--target', 'ts'], dir);
         expect(cg.status, `${cg.stdout}\n${cg.stderr}`).toBe(0);
@@ -146,9 +142,7 @@ pub_only = ${pubOnly ? 'true' : 'false'}
         writeFileSync(victimPath, 'keep me', 'utf8');
         try {
           const lockPath = join(dir, 'canon.lock.json');
-          const lockObj = JSON.parse(readFileSync(lockPath, 'utf8')) as {
-            targets: Record<string, Record<string, string>>;
-          };
+          const lockObj = JSON.parse(readFileSync(lockPath, 'utf8')) as { targets: Record<string, Record<string, string>> };
           lockObj.targets.ts![relFromSrc] = 'sha256:0000';
           writeFileSync(lockPath, JSON.stringify(lockObj, null, 2), 'utf8');
           writeFileSync(join(dir, 'canon.toml'), mkConfig(true), 'utf8');

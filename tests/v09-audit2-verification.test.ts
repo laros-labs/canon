@@ -111,7 +111,13 @@ describe('v09-audit2 verification fixes (#3, #4, #5)', () => {
   });
 
   test('#4 law witness repro rejects invalid email, out-of-range int, and invalid state field', () => {
-    const evalCase = (areaName: string, baseSrc: string, headSrc: string, pureArgs: readonly unknown[], trace?: CoverageWitnessFile['trace']) => {
+    const evalCase = (
+      areaName: string,
+      baseSrc: string,
+      headSrc: string,
+      pureArgs: readonly unknown[],
+      trace?: CoverageWitnessFile['trace'],
+    ) => {
       const base = checkInline(baseSrc, `${areaName}.canon`);
       const head = checkInline(headSrc, `${areaName}.canon`);
       const ir = lowerProgram(base.program).areas.get(areaName)!;

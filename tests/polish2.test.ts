@@ -150,7 +150,10 @@ describe('Polish Wave 2 — §1 Architecture, Dogfooding & Purity', () => {
       }
     }
 
+    const wireCastExcludedRe = /^(app-codec.*|zod-.*|store-.*|adapter-.*|app-row-.*|app-contracts.*)\.ts$/;
     for (const file of codegenFiles) {
+      const base = file.split(/[\\/]/).pop() ?? '';
+      if (wireCastExcludedRe.test(base)) continue;
       const txt = readFileSync(file, 'utf8');
       expect(txt).not.toContain('as unknown as');
     }

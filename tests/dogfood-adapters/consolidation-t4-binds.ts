@@ -33,19 +33,32 @@ function compileInline(src: string, file = 't4.canon') {
 
 function scalarSpec(sk: string): { readonly type: string; readonly codec: string } {
   switch (sk) {
-    case 'ws_string': return { type: 'String', codec: '' };
-    case 'ws_int': return { type: 'Int', codec: '' };
-    case 'ws_float': return { type: 'Int', codec: '' };
-    case 'ws_bool': return { type: 'Bool', codec: '' };
-    case 'ws_bytes': return { type: 'Timestamp', codec: 'wire: "bytes"' };
-    case 'ws_unit': return { type: 'Unit', codec: '' };
-    case 'ws_decimal_str': return { type: 'Decimal(10, 2)', codec: 'decimal: "string"' };
-    case 'ws_decimal_num': return { type: 'Decimal(10, 2)', codec: 'decimal: "number"' };
-    case 'ws_ts_iso': return { type: 'Timestamp', codec: 'temporal: "iso_string"' };
-    case 'ws_ts_epoch': return { type: 'Timestamp', codec: 'temporal: "epoch_ms"' };
-    case 'ws_dur_iso': return { type: 'Duration', codec: 'temporal: "iso_string"' };
-    case 'ws_dur_ms': return { type: 'Duration', codec: 'temporal: "epoch_ms"' };
-    default: throw new Error(`Unknown WireScalarKind: ${sk}`);
+    case 'ws_string':
+      return { type: 'String', codec: '' };
+    case 'ws_int':
+      return { type: 'Int', codec: '' };
+    case 'ws_float':
+      return { type: 'Int', codec: '' };
+    case 'ws_bool':
+      return { type: 'Bool', codec: '' };
+    case 'ws_bytes':
+      return { type: 'Timestamp', codec: 'wire: "bytes"' };
+    case 'ws_unit':
+      return { type: 'Unit', codec: '' };
+    case 'ws_decimal_str':
+      return { type: 'Decimal(10, 2)', codec: 'decimal: "string"' };
+    case 'ws_decimal_num':
+      return { type: 'Decimal(10, 2)', codec: 'decimal: "number"' };
+    case 'ws_ts_iso':
+      return { type: 'Timestamp', codec: 'temporal: "iso_string"' };
+    case 'ws_ts_epoch':
+      return { type: 'Timestamp', codec: 'temporal: "epoch_ms"' };
+    case 'ws_dur_iso':
+      return { type: 'Duration', codec: 'temporal: "iso_string"' };
+    case 'ws_dur_ms':
+      return { type: 'Duration', codec: 'temporal: "epoch_ms"' };
+    default:
+      throw new Error(`Unknown WireScalarKind: ${sk}`);
   }
 }
 
@@ -101,14 +114,29 @@ export function liveT4F14CoreMapKeyVerdict(k: string): string {
   const ts = (t: bigint): CanonValue => ({ kind: 'timestamp', ticks: t });
   const entries: readonly (readonly [CanonValue, CanonValue])[] =
     k === 'cmk_distinct'
-      ? [[s('a'), i(1n)], [s('b'), i(2n)]]
+      ? [
+          [s('a'), i(1n)],
+          [s('b'), i(2n)],
+        ]
       : k === 'cmk_dup_diff_val'
-        ? [[s('a'), i(1n)], [s('a'), i(2n)]]
+        ? [
+            [s('a'), i(1n)],
+            [s('a'), i(2n)],
+          ]
         : k === 'cmk_dup_same_val'
-          ? [[s('a'), i(1n)], [s('a'), i(1n)]]
+          ? [
+              [s('a'), i(1n)],
+              [s('a'), i(1n)],
+            ]
           : k === 'cmk_dup_decimal_scale'
-            ? [[d(10n, 1), i(1n)], [d(100n, 2), i(2n)]]
-            : [[ts(1000n), i(1n)], [ts(1000n), i(2n)]];
+            ? [
+                [d(10n, 1), i(1n)],
+                [d(100n, 2), i(2n)],
+              ]
+            : [
+                [ts(1000n), i(1n)],
+                [ts(1000n), i(2n)],
+              ];
   const r = checkUniqueSemanticMapKeys(entries);
   if (!r.ok && (!r.conflict.message.includes('[0]') || !r.conflict.message.includes('[1]'))) {
     throw new Error(`Duplicate map key diagnostic must identify conflicting entries: ${r.conflict.message}`);
@@ -139,10 +167,7 @@ export function liveT4F15CoreDefaultOk(c: string): boolean {
         src: `canon 0.9\narea f15c\npub type U = | item { v: Option<Int> = some(7) }`,
         expectVal: v => v?.kind === 'option' && v.value?.kind === 'int' && v.value.value === 7n,
       },
-      cdc_non_closed_ref: {
-        src: `canon 0.9\narea f15c\nstate { s: Int = 1 }\npub type U = | item { v: Int = state.s }`,
-        expectErr: true,
-      },
+      cdc_non_closed_ref: { src: `canon 0.9\narea f15c\nstate { s: Int = 1 }\npub type U = | item { v: Int = state.s }`, expectErr: true },
     };
     const spec = cases[c];
     if (spec === undefined) throw new Error(`Unknown CoreDefaultCase: ${c}`);
@@ -169,7 +194,10 @@ export function liveT4F16CoreIntervalStrategy(kind: string): string {
     };
     const m = map[kind];
     if (m === undefined) throw new Error(`Unknown IntervalOrderKind: ${kind}`);
-    const { area, program } = compileInline(`canon 0.9\narea f16c\npub record W { span: Interval<${m.elem}> }\n  ${m.codec}`, `f16_${kind}.canon`);
+    const { area, program } = compileInline(
+      `canon 0.9\narea f16c\npub record W { span: Interval<${m.elem}> }\n  ${m.codec}`,
+      `f16_${kind}.canon`,
+    );
     const plan = resolveWirePlan(area, program, m.manifest);
     const iv = plan.intervals?.[0];
     if (iv === undefined) throw new Error(`No interval strategy resolved for ${kind}`);
@@ -190,9 +218,7 @@ export function liveT4TsF12PositionalOk(hasNamed: boolean, collides: boolean): b
     const { area, program } = compileInline(src, 'f12_ts.canon');
     const code = generateTsZodCode({ area, program });
     const input = hasNamed ? '{ kind: "price", amount: "1.00" }' : '{ kind: "price", args: ["1.00"] }';
-    const check = hasNamed
-      ? 'enc.kind === "price" && enc.amount === "1.00"'
-      : 'enc.kind === "price" && enc.args?.[0] === "1.00"';
+    const check = hasNamed ? 'enc.kind === "price" && enc.amount === "1.00"' : 'enc.kind === "price" && enc.args?.[0] === "1.00"';
     const run = runTsGeneratedModule(
       { 'f12_ts.zod.canon.ts': code },
       `import { PriceCodec } from './f12_ts.zod.canon.ts';\nconst enc = PriceCodec.encode(PriceCodec.decode(${input}));\nconsole.log(JSON.stringify({ ok: ${check} }));`,
@@ -208,7 +234,10 @@ export function liveT4TsF13NestedOk(nt: string): boolean {
       nt_list_tuple_dec_int: { type: 'List<(Decimal(10, 2), Int)>', input: '[["1.25", 7]] as [string, number][]' },
       nt_list_dec: { type: 'List<Decimal(10, 2)>', input: '["1.25"]' },
       nt_set_tuple_dec_int: { type: 'Set<(Decimal(10, 2), Int)>', input: '[["1.25", 7]] as [string, number][]' },
-      nt_map_str_list_tuple: { type: 'Map<String, List<(Decimal(10, 2), Int)>>', input: '[["k", [["1.25", 7]]]] as [string, [string, number][]][]' },
+      nt_map_str_list_tuple: {
+        type: 'Map<String, List<(Decimal(10, 2), Int)>>',
+        input: '[["k", [["1.25", 7]]]] as [string, [string, number][]][]',
+      },
       nt_tuple_with_set: { type: '(Set<Decimal(10, 2)>, Int)', input: '[["1.25"], 7] as [string[], number]' },
     };
     const s = specs[nt];
@@ -255,7 +284,10 @@ function runMapDupTs(k: string): boolean {
     const zp = zr.parsed as { ok?: boolean; wOk?: boolean; msg?: string } | undefined;
     const ap = ar.parsed as { ok?: boolean; msg?: string } | undefined;
     if (!zr.tscOk || zr.runStatus !== 0 || !ar.tscOk || ar.runStatus !== 0) return false;
-    if (zp?.ok === false && !(zp.wOk === false && zp.msg?.includes('Duplicate map key') && zp.msg.includes('[0]') && zp.msg.includes('[1]'))) {
+    if (
+      zp?.ok === false &&
+      !(zp.wOk === false && zp.msg?.includes('Duplicate map key') && zp.msg.includes('[0]') && zp.msg.includes('[1]'))
+    ) {
       throw new Error(`Expected Zod WireSchema+Codec duplicate map key diagnostic identifying [0] and [1], got: ${JSON.stringify(zp)}`);
     }
     if (ap?.ok === false && !(ap.msg?.includes('Duplicate map key') && ap.msg.includes('[0]') && ap.msg.includes('[1]'))) {
@@ -298,8 +330,12 @@ export function liveT4TsF15DefaultOk(c: string): boolean {
       { linkZod: false },
     );
     return (
-      zr.tscOk && zr.runStatus === 0 && (zr.parsed as { ok?: boolean } | undefined)?.ok === true &&
-      ar.tscOk && ar.runStatus === 0 && (ar.parsed as { ok?: boolean } | undefined)?.ok === true
+      zr.tscOk &&
+      zr.runStatus === 0 &&
+      (zr.parsed as { ok?: boolean } | undefined)?.ok === true &&
+      ar.tscOk &&
+      ar.runStatus === 0 &&
+      (ar.parsed as { ok?: boolean } | undefined)?.ok === true
     );
   });
 }
@@ -311,18 +347,28 @@ export function liveT4TsF16IntervalOk(c: string): boolean {
     const elem = isTsIso || isBytes ? 'Timestamp' : 'Duration';
     const codec: CodecOptions = isBytes ? { wire: 'bytes' } : { temporal: 'iso_string' };
     const codecSrc = isBytes ? 'wire: "bytes"' : 'temporal: "iso_string"';
-    const { area, program } = compileInline(`canon 0.9\narea f16_ts\npub record W { span: Interval<${elem}> }\n  codec with { ${codecSrc} }`, `f16_${c}.canon`);
+    const { area, program } = compileInline(
+      `canon 0.9\narea f16_ts\npub record W { span: Interval<${elem}> }\n  codec with { ${codecSrc} }`,
+      `f16_${c}.canon`,
+    );
     const aCode = generateTsAppCode(area, program, codec);
     const zCode = generateTsZodCode({ area, program, options: { codec } });
     const payload =
-      c === 'tiv_dur_2h_10h_ok' ? '{ span: { start: "PT2H", end: "PT10H" } }'
-      : c === 'tiv_dur_10h_2h_reject' ? '{ span: { start: "PT10H", end: "PT2H" } }'
-      : c === 'tiv_dur_equal_ok' ? '{ span: { start: "PT2H", end: "PT2H" } }'
-      : c === 'tiv_dur_neg_ordered_ok' ? '{ span: { start: "-PT10H", end: "-PT2H" } }'
-      : c === 'tiv_dur_neg_reversed_reject' ? '{ span: { start: "-PT2H", end: "-PT10H" } }'
-      : c === 'tiv_ts_iso_offset_eq_ok' ? '{ span: { start: "2025-01-01T00:00:00Z", end: "2025-01-01T01:00:00+01:00" } }'
-      : c === 'tiv_ts_iso_reversed_reject' ? '{ span: { start: "2025-01-01T02:00:00Z", end: "2025-01-01T01:00:00Z" } }'
-      : '{ span: { start: new TextEncoder().encode("2"), end: new TextEncoder().encode("10") } }';
+      c === 'tiv_dur_2h_10h_ok'
+        ? '{ span: { start: "PT2H", end: "PT10H" } }'
+        : c === 'tiv_dur_10h_2h_reject'
+          ? '{ span: { start: "PT10H", end: "PT2H" } }'
+          : c === 'tiv_dur_equal_ok'
+            ? '{ span: { start: "PT2H", end: "PT2H" } }'
+            : c === 'tiv_dur_neg_ordered_ok'
+              ? '{ span: { start: "-PT10H", end: "-PT2H" } }'
+              : c === 'tiv_dur_neg_reversed_reject'
+                ? '{ span: { start: "-PT2H", end: "-PT10H" } }'
+                : c === 'tiv_ts_iso_offset_eq_ok'
+                  ? '{ span: { start: "2025-01-01T00:00:00Z", end: "2025-01-01T01:00:00+01:00" } }'
+                  : c === 'tiv_ts_iso_reversed_reject'
+                    ? '{ span: { start: "2025-01-01T02:00:00Z", end: "2025-01-01T01:00:00Z" } }'
+                    : '{ span: { start: new TextEncoder().encode("2"), end: new TextEncoder().encode("10") } }';
     const expectOk = c.endsWith('_ok') || isBytes;
     const ar = runTsGeneratedModule(
       { 'f16_ts.canon.ts': aCode },
@@ -335,8 +381,12 @@ export function liveT4TsF16IntervalOk(c: string): boolean {
       { linkZod: true },
     );
     return (
-      ar.tscOk && ar.runStatus === 0 && (ar.parsed as { ok?: boolean } | undefined)?.ok === expectOk &&
-      zr.tscOk && zr.runStatus === 0 && (zr.parsed as { ok?: boolean } | undefined)?.ok === expectOk
+      ar.tscOk &&
+      ar.runStatus === 0 &&
+      (ar.parsed as { ok?: boolean } | undefined)?.ok === expectOk &&
+      zr.tscOk &&
+      zr.runStatus === 0 &&
+      (zr.parsed as { ok?: boolean } | undefined)?.ok === expectOk
     );
   });
 }
@@ -384,7 +434,10 @@ export function liveT4PyF14MapDupOk(k: string): boolean {
 export function liveT4PyF15DefaultOk(c: string): boolean {
   return cached(`py_f15:${c}`, () => {
     if (c === 'pdm_non_closed_diag') {
-      const res = checkInlineSpec(`canon 0.9\narea f15_py\nstate { s: Int = 1 }\npub type U = | item { v: Int = state.s }`, 'f15_pnc.canon');
+      const res = checkInlineSpec(
+        `canon 0.9\narea f15_py\nstate { s: Int = 1 }\npub type U = | item { v: Int = state.s }`,
+        'f15_pnc.canon',
+      );
       return res.errors.some(d => d.code === 'E212');
     }
     const defs: Record<string, { decl: string; payload: string; check: string }> = {
@@ -409,8 +462,12 @@ export function liveT4PyF15DefaultOk(c: string): boolean {
       `import json\nfrom f15_app import decode_u\nr = decode_u(${d.payload})\nprint(json.dumps({"ok": r.ok and (r.value["v"] == ${c === 'pdm_len_str' ? '3' : c === 'pdm_arith' ? '20' : c === 'pdm_bool_short_circuit' ? 'False' : c === 'pdm_neg_decimal' ? '"-1.50"' : 'None'})}))`,
     );
     return (
-      pr.compileOk && pr.runStatus === 0 && (pr.parsed as { ok?: boolean } | undefined)?.ok === true &&
-      ar.compileOk && ar.runStatus === 0 && (ar.parsed as { ok?: boolean } | undefined)?.ok === true
+      pr.compileOk &&
+      pr.runStatus === 0 &&
+      (pr.parsed as { ok?: boolean } | undefined)?.ok === true &&
+      ar.compileOk &&
+      ar.runStatus === 0 &&
+      (ar.parsed as { ok?: boolean } | undefined)?.ok === true
     );
   });
 }
@@ -422,18 +479,28 @@ export function liveT4PyF16IntervalOk(c: string): boolean {
     const elem = isTsIso || isBytes ? 'Timestamp' : 'Duration';
     const codec: CodecOptions = isBytes ? { wire: 'bytes' } : { temporal: 'iso_string' };
     const codecSrc = isBytes ? 'wire: "bytes"' : 'temporal: "iso_string"';
-    const { area, program } = compileInline(`canon 0.9\narea f16_py\npub record W { span: Interval<${elem}> }\n  codec with { ${codecSrc} }`, `f16_${c}.canon`);
+    const { area, program } = compileInline(
+      `canon 0.9\narea f16_py\npub record W { span: Interval<${elem}> }\n  codec with { ${codecSrc} }`,
+      `f16_${c}.canon`,
+    );
     const aCode = generatePythonAppCode({ area, program, options: { codec } });
     const pCode = generatePythonPydanticCode({ area, program, options: { codec } });
     const payload =
-      c === 'piv_t4_dur_2h_10h_ok' ? '{"span": {"start": "PT2H", "end": "PT10H"}}'
-      : c === 'piv_t4_dur_10h_2h_reject' ? '{"span": {"start": "PT10H", "end": "PT2H"}}'
-      : c === 'piv_t4_dur_equal_ok' ? '{"span": {"start": "PT2H", "end": "PT2H"}}'
-      : c === 'piv_t4_dur_neg_ordered_ok' ? '{"span": {"start": "-PT10H", "end": "-PT2H"}}'
-      : c === 'piv_t4_dur_neg_reversed_reject' ? '{"span": {"start": "-PT2H", "end": "-PT10H"}}'
-      : c === 'piv_t4_ts_iso_offset_eq_ok' ? '{"span": {"start": "2025-01-01T00:00:00Z", "end": "2025-01-01T01:00:00+01:00"}}'
-      : c === 'piv_t4_ts_iso_reversed_reject' ? '{"span": {"start": "2025-01-01T02:00:00Z", "end": "2025-01-01T01:00:00Z"}}'
-      : '{"span": {"start": b"2", "end": b"10"}}';
+      c === 'piv_t4_dur_2h_10h_ok'
+        ? '{"span": {"start": "PT2H", "end": "PT10H"}}'
+        : c === 'piv_t4_dur_10h_2h_reject'
+          ? '{"span": {"start": "PT10H", "end": "PT2H"}}'
+          : c === 'piv_t4_dur_equal_ok'
+            ? '{"span": {"start": "PT2H", "end": "PT2H"}}'
+            : c === 'piv_t4_dur_neg_ordered_ok'
+              ? '{"span": {"start": "-PT10H", "end": "-PT2H"}}'
+              : c === 'piv_t4_dur_neg_reversed_reject'
+                ? '{"span": {"start": "-PT2H", "end": "-PT10H"}}'
+                : c === 'piv_t4_ts_iso_offset_eq_ok'
+                  ? '{"span": {"start": "2025-01-01T00:00:00Z", "end": "2025-01-01T01:00:00+01:00"}}'
+                  : c === 'piv_t4_ts_iso_reversed_reject'
+                    ? '{"span": {"start": "2025-01-01T02:00:00Z", "end": "2025-01-01T01:00:00Z"}}'
+                    : '{"span": {"start": b"2", "end": b"10"}}';
     const expectOk = c.endsWith('_ok') || isBytes;
     const ar = runPyGeneratedModule(
       { 'f16_py.py': aCode },
@@ -445,8 +512,12 @@ export function liveT4PyF16IntervalOk(c: string): boolean {
       { requireModules: ['pydantic'] },
     );
     return (
-      ar.compileOk && ar.runStatus === 0 && (ar.parsed as { ok?: boolean } | undefined)?.ok === expectOk &&
-      pr.compileOk && pr.runStatus === 0 && (pr.parsed as { ok?: boolean } | undefined)?.ok === expectOk
+      ar.compileOk &&
+      ar.runStatus === 0 &&
+      (ar.parsed as { ok?: boolean } | undefined)?.ok === expectOk &&
+      pr.compileOk &&
+      pr.runStatus === 0 &&
+      (pr.parsed as { ok?: boolean } | undefined)?.ok === expectOk
     );
   });
 }

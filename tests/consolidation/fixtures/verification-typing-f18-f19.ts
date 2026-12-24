@@ -179,7 +179,6 @@ law email_valid [pure]
     const diagCodes = mutated.diagnostics.map(d => d.code);
     const outcomeStatus = mutated.outcomes[0]?.status;
     const staleInv = mutated.cacheStats.staleInvalidated;
-    const baselineBugObserved = diagCodes.includes('E506') || outcomeStatus === 'failed' || staleInv === 0;
     const acceptancePassed = controlPassed && !diagCodes.includes('E506') && outcomeStatus === 'covered' && staleInv >= 1;
 
     return {
@@ -273,7 +272,6 @@ console.log(JSON.stringify({ ok: true, res: fold_roles("owner", ["guest"]) }));`
     tscOut = run.tscOutput.slice(0, 180);
   }
   const checkerRejected = bugCodes.length > 0;
-  const baselineBugObserved = !checkerRejected;
   return {
     id: 'F19',
     severity: 'P1',
@@ -396,13 +394,5 @@ export const VERIFICATION_TYPING_FINDINGS: readonly FindingSpec[] = [
     status: 'fixed',
     run: runF19,
   },
-  {
-    id: 'B01',
-    severity: 'P1',
-    owner: 'T1a',
-    gates: ['G5'],
-    title: 'wf_ImpossibleCode strict TS2367',
-    status: 'fixed',
-    run: runB01,
-  },
+  { id: 'B01', severity: 'P1', owner: 'T1a', gates: ['G5'], title: 'wf_ImpossibleCode strict TS2367', status: 'fixed', run: runB01 },
 ];

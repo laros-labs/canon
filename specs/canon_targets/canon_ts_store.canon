@@ -54,13 +54,11 @@ example "ts store decimal runtime defaults to builtin"
   expect ts_store_decimal_runtime_mode(true) == ts_decimal_metior
 }
 
-enum TsStoreParityCase = ghost_witness_required | ghost_witness_omitted | reads_dep_read_only | metior_decimal_runtime
-
-law live_ts_store_parity [pure]
-  because "Live tsStoreEmitter enforces conditional ghostWitnesses, read-only cross-area reads, and opt-in Metior decimal imports."
+law live_ts_store_config_equiv [pure]
+  because "Live tsStoreEmitter enforces read-only cross-area reads and opt-in Metior decimal imports across all combinations."
 {
-  for any c: TsStoreParityCase:
-    live_ts_store_parity_case(c)
+  for any has_reads: Bool, use_metior: Bool:
+    live_ts_store_config_ok(has_reads, use_metior)
 }
 
 law live_ts_store_ghost_witness_equiv [pure]

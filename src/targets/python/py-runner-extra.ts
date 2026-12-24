@@ -1,8 +1,4 @@
-export {
-  buildPythonAreaCoverageReport,
-  type PyCoverageBuildResult,
-  type PyCoverageReportOptions,
-} from './py-witness-out.ts';
+export { buildPythonAreaCoverageReport, type PyCoverageBuildResult, type PyCoverageReportOptions } from './py-witness-out.ts';
 
 /**
  * Embedded Python 3.12+ helpers for persistent asyncio loop, fresh source loading,

@@ -278,9 +278,7 @@ action debit(w: Wallet, amount: Int) -> Int ! WalletErr
       },
     ]);
     const area = program.areaOrder[0]!;
-    const adapterFiles = tsAdapterEmitter.emitProgram!(program, {
-      codegen: { int: 'number', enum_strip_prefix: true },
-    });
+    const adapterFiles = tsAdapterEmitter.emitProgram!(program, { codegen: { int: 'number', enum_strip_prefix: true } });
     expect(adapterFiles[0]!.content).toContain('WalletWireCodec');
     expect(adapterFiles[0]!.content).toContain('{ readonly ok: false; readonly value: E }');
     const oracleCode = generateOracleCode(area, program);
@@ -293,21 +291,32 @@ action debit(w: Wallet, amount: Int) -> Int ! WalletErr
       const factory = await import(pathToFileURL(join(tmp, 'wallet.adapter.canon.ts')).href);
       const adapter = factory.createWalletSpecAdapter({
         init: () => ({ wallets: new Map<string, { id: string; balance: bigint; status: string }>() }),
-        hydrate(db: { wallets: Map<string, { id: string; balance: bigint; status: string }> }, st: { entities: { Wallet: ReadonlyMap<string, { id: string; balance: number; status: string }> } }, handles: { bind(h: string, rid: string): void }) {
+        hydrate(
+          db: { wallets: Map<string, { id: string; balance: bigint; status: string }> },
+          st: { entities: { Wallet: ReadonlyMap<string, { id: string; balance: number; status: string }> } },
+          handles: { bind(h: string, rid: string): void },
+        ) {
           for (const [h, row] of st.entities.Wallet) {
             handles.bind(h, `real-${row.id}`);
             db.wallets.set(`real-${row.id}`, { id: row.id, balance: BigInt(row.balance), status: row.status });
           }
         },
         actions: {
-          debit(db: { wallets: Map<string, { id: string; balance: bigint; status: string }> }, args: { w: string; amount: number }, handles: { toReal(h: string): string }) {
+          debit(
+            db: { wallets: Map<string, { id: string; balance: bigint; status: string }> },
+            args: { w: string; amount: number },
+            handles: { toReal(h: string): string },
+          ) {
             const row = db.wallets.get(handles.toReal(args.w))!;
             if (Number(row.balance) < args.amount) return { ok: false, value: 'insufficient_funds' };
             row.balance -= BigInt(args.amount);
             return { ok: true, value: Number(row.balance) };
           },
         },
-        project(db: { wallets: Map<string, { id: string; balance: bigint; status: string }> }, handles: { toSpec(k: string, rid: string): string | undefined }) {
+        project(
+          db: { wallets: Map<string, { id: string; balance: bigint; status: string }> },
+          handles: { toSpec(k: string, rid: string): string | undefined },
+        ) {
           const map = new Map();
           for (const [rid, row] of db.wallets) {
             const h = handles.toSpec('Wallet', rid);
@@ -539,7 +548,9 @@ out_dir = "gen"
       program: enumChecked.program,
       config: zodOnlyCfg,
       workspaceRoot: '',
-      files: [{ path: 'src/flags.ts', content: `import { z } from 'zod';\nexport const FlagStateSchema = z.enum(['on', 'off', 'paused']);\n` }],
+      files: [
+        { path: 'src/flags.ts', content: `import { z } from 'zod';\nexport const FlagStateSchema = z.enum(['on', 'off', 'paused']);\n` },
+      ],
     });
     expect(zodDiags.some(d => d.code === 'W525' && d.message.includes('FlagStateSchema'))).toBe(true);
 

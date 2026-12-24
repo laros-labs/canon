@@ -3,23 +3,9 @@
  * subprocess adapter protocol (`protocol-adapter.ts`).
  */
 
-import {
-  AdapterDiagnosticError,
-  parseHandleKind,
-  type EntityHandle,
-  type QueryHandles,
-  type StepHandles,
-} from '../../core/adapter.ts';
-import {
-  checkProjectionPair,
-  protocolTranslationAction,
-  resolveProjectionKey,
-} from '../../core/runtime/canon_witnesses.rules.canon.ts';
-import type {
-  ProjectionKeyKind,
-  ProtocolChannel,
-  ProtocolValueRole,
-} from '../../core/runtime/canon_witnesses.types.canon.ts';
+import { AdapterDiagnosticError, parseHandleKind, type EntityHandle, type QueryHandles, type StepHandles } from '../../core/adapter.ts';
+import { checkProjectionPair, protocolTranslationAction, resolveProjectionKey } from '../../core/runtime/canon_witnesses.rules.canon.ts';
+import type { ProjectionKeyKind, ProtocolChannel, ProtocolValueRole } from '../../core/runtime/canon_witnesses.types.canon.ts';
 import { deserializeCanonJsonValue } from '../../core/runtime/witness-replay.ts';
 
 export { deserializeCanonJsonValue as decodeProtocolValue } from '../../core/runtime/witness-replay.ts';
@@ -32,8 +18,7 @@ export interface CreatedHandleRef {
 
 const HANDLE_RE = /^[A-Za-z_][A-Za-z0-9_]*#[1-9][0-9]*$/;
 
-export const isEntityHandle = (val: unknown): val is EntityHandle =>
-  typeof val === 'string' && HANDLE_RE.test(val);
+export const isEntityHandle = (val: unknown): val is EntityHandle => typeof val === 'string' && HANDLE_RE.test(val);
 
 export const createdKey = (kind: string, realId: string): string => `${kind}\0${realId}`;
 
@@ -106,7 +91,10 @@ export function translateOutboundProtocolValue(
     if (val instanceof Map) {
       const out = new Map<unknown, unknown>();
       for (const [k, v] of val) {
-        out.set(translateOutboundProtocolValue(channel, k, handles, adapterName), translateOutboundProtocolValue(channel, v, handles, adapterName));
+        out.set(
+          translateOutboundProtocolValue(channel, k, handles, adapterName),
+          translateOutboundProtocolValue(channel, v, handles, adapterName),
+        );
       }
       return out;
     }
@@ -131,10 +119,7 @@ export function translateOutboundProtocolValue(
     const resultRole = readResultRole(rec);
     if (resultRole !== undefined) {
       protocolTranslationAction(channel, resultRole, false);
-      return {
-        ok: rec['ok'],
-        value: translateOutboundProtocolValue(channel, rec['value'], handles, adapterName),
-      };
+      return { ok: rec['ok'], value: translateOutboundProtocolValue(channel, rec['value'], handles, adapterName) };
     }
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(rec)) {
@@ -181,10 +166,7 @@ export function translateInboundProtocolValue(
     const resultRole = readResultRole(rec);
     if (resultRole !== undefined) {
       protocolTranslationAction(channel, resultRole, false);
-      return {
-        ok: rec['ok'],
-        value: translateInboundProtocolValue(channel, rec['value'], createdByKind, handles, adapterName),
-      };
+      return { ok: rec['ok'], value: translateInboundProtocolValue(channel, rec['value'], createdByKind, handles, adapterName) };
     }
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(rec)) {
@@ -259,16 +241,10 @@ export function decodeProjectedEntities(
         const keyKind = resolveProjectionKey(isKnownDbId, isKnownHandle, sameTargetHandle);
         const singleVerdict = checkProjectionPair(true, keyKind, keyKind, false);
         if (singleVerdict === 'proj_reject_ambiguous_key') {
-          throw new AdapterDiagnosticError(
-            'E509',
-            `Subprocess "${adapterName}" projected ambiguous dual-mapped ${kind} key "${rid}".`,
-          );
+          throw new AdapterDiagnosticError('E509', `Subprocess "${adapterName}" projected ambiguous dual-mapped ${kind} key "${rid}".`);
         }
         if (singleVerdict === 'proj_reject_unknown_id') {
-          throw new AdapterDiagnosticError(
-            'E509',
-            `Subprocess "${adapterName}" projected unexpected unmapped ${kind} row "${rid}".`,
-          );
+          throw new AdapterDiagnosticError('E509', `Subprocess "${adapterName}" projected unexpected unmapped ${kind} row "${rid}".`);
         }
         const h: EntityHandle = keyKind === 'proj_key_handle' ? (rid as EntityHandle) : dbTarget!;
         const prevKeyKind = seen.get(h);

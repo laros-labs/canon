@@ -37,7 +37,12 @@ function emitNamedObjDecodeStmts(
 ): { readonly checks: readonly string[]; readonly props: readonly string[]; readonly omitAssigns: readonly string[] } {
   const resolved = resolveNamedVariantKeys(vn, namedFields, opts);
   const wireReqDefs = opts.wire_require_defaults === true;
-  const extraMode = resolveVariantCodecOptions(opts, vn, namedFields.map(f => f.name)).extra_keys ?? 'reject';
+  const extraMode =
+    resolveVariantCodecOptions(
+      opts,
+      vn,
+      namedFields.map(f => f.name),
+    ).extra_keys ?? 'reject';
   const checks: string[] = [];
   if (extraMode === 'reject') {
     const allowed = [...extraAllowedKeys, ...resolved.map(r => r.wk)];
@@ -152,7 +157,15 @@ export function emitUnionHelpers(
         toLines.push(`  if (${cond}) return { kind: ${JSON.stringify(vn)}, args: [${a0}] } as ${oName};`);
       } else {
         const args = argTs.map((at, i) =>
-          compileCodecConvertExpr(`(v as readonly unknown[])[${i}] as ${wireTypeTS(at, wireCtx, opts)}`, at, wireCtx, meta, opts, 'to', oracleCtx),
+          compileCodecConvertExpr(
+            `(v as readonly unknown[])[${i}] as ${wireTypeTS(at, wireCtx, opts)}`,
+            at,
+            wireCtx,
+            meta,
+            opts,
+            'to',
+            oracleCtx,
+          ),
         );
         toLines.push(`  if (${cond}) return { kind: ${JSON.stringify(vn)}, args: [${args.join(', ')}] } as ${oName};`);
       }
@@ -172,7 +185,8 @@ export function emitUnionHelpers(
             : `((v as Record<string, unknown>)[${JSON.stringify(contentKey)}] as readonly unknown[])[${i}] as ${wireTypeTS(at, wireCtx, opts)}`;
         return compileCodecConvertExpr(access, at, wireCtx, meta, opts, 'to', oracleCtx);
       });
-      const rhs = argTs.length === 0 ? `{ kind: ${JSON.stringify(vn)} }` : `{ kind: ${JSON.stringify(vn)}, args: [${argExprs.join(', ')}] }`;
+      const rhs =
+        argTs.length === 0 ? `{ kind: ${JSON.stringify(vn)} }` : `{ kind: ${JSON.stringify(vn)}, args: [${argExprs.join(', ')}] }`;
       toLines.push(`  if (${cond}) return ${rhs} as ${oName};`);
     }
   }
@@ -185,11 +199,15 @@ export function emitUnionHelpers(
     const vCfg = opts.variants?.[vn];
     if (isUntagged) {
       if (namedFields !== undefined) {
-        fromLines.push(`    case ${JSON.stringify(vn)}: return ${emitNamedObjFromInternalExpr(vn, namedFields, [], wName, wireCtx, oracleCtx, meta, opts)};`);
+        fromLines.push(
+          `    case ${JSON.stringify(vn)}: return ${emitNamedObjFromInternalExpr(vn, namedFields, [], wName, wireCtx, oracleCtx, meta, opts)};`,
+        );
       } else if (argTs.length === 0) {
         fromLines.push(`    case ${JSON.stringify(vn)}: return ${wireVariantTagLiteral(resolveUnionVariantWireTag(vn, opts))};`);
       } else if (argTs.length === 1) {
-        fromLines.push(`    case ${JSON.stringify(vn)}: return ${compileCodecConvertExpr('v.args[0]', argTs[0]!, wireCtx, meta, opts, 'from', oracleCtx)};`);
+        fromLines.push(
+          `    case ${JSON.stringify(vn)}: return ${compileCodecConvertExpr('v.args[0]', argTs[0]!, wireCtx, meta, opts, 'from', oracleCtx)};`,
+        );
       } else {
         const args = argTs.map((at, i) => compileCodecConvertExpr(`v.args[${i}]`, at, wireCtx, meta, opts, 'from', oracleCtx));
         fromLines.push(`    case ${JSON.stringify(vn)}: return [${args.join(', ')}];`);
@@ -198,7 +216,9 @@ export function emitUnionHelpers(
     }
     const { tagField, wireTag } = resolveUnionTagMeta(vn, u.namedVariants !== undefined && u.namedVariants.size > 0, opts);
     if (namedFields !== undefined) {
-      fromLines.push(`    case ${JSON.stringify(vn)}: return ${emitNamedObjFromInternalExpr(vn, namedFields, [`${tsObjPropKey(tagField)}: ${wireVariantTagLiteral(wireTag)}`], wName, wireCtx, oracleCtx, meta, opts)};`);
+      fromLines.push(
+        `    case ${JSON.stringify(vn)}: return ${emitNamedObjFromInternalExpr(vn, namedFields, [`${tsObjPropKey(tagField)}: ${wireVariantTagLiteral(wireTag)}`], wName, wireCtx, oracleCtx, meta, opts)};`,
+      );
     } else if (vCfg?.fields !== undefined && vCfg.fields.length > 0 && argTs.length > 0) {
       const props = [`${tsObjPropKey(tagField)}: ${wireVariantTagLiteral(wireTag)}`];
       argTs.forEach((at, i) => {
@@ -211,7 +231,9 @@ export function emitUnionHelpers(
     } else {
       const contentKey = opts.content_field ?? 'args';
       const args = argTs.map((at, i) => compileCodecConvertExpr(`v.args[${i}]`, at, wireCtx, meta, opts, 'from', oracleCtx));
-      fromLines.push(`    case ${JSON.stringify(vn)}: return { ${tsObjPropKey(tagField)}: ${wireVariantTagLiteral(wireTag)}, ${tsObjPropKey(contentKey)}: [${args.join(', ')}] };`);
+      fromLines.push(
+        `    case ${JSON.stringify(vn)}: return { ${tsObjPropKey(tagField)}: ${wireVariantTagLiteral(wireTag)}, ${tsObjPropKey(contentKey)}: [${args.join(', ')}] };`,
+      );
     }
   }
   fromLines.push('  }', '}');
@@ -229,24 +251,46 @@ export function emitUnionHelpers(
         decLines.push('    const _vo = _dObj(raw, path, _ve);', '    if (_vo !== null) {');
         const { checks, props, omitAssigns } = emitNamedObjDecodeStmts(vn, namedFields, '_vo', '_ve', [], wireCtx, meta, opts, '      ');
         decLines.push(...checks);
-        const spread = resolveVariantCodecOptions(opts, vn, namedFields.map(f => f.name)).extra_keys === 'passthrough' ? '..._vo, ' : '';
+        const spread =
+          resolveVariantCodecOptions(
+            opts,
+            vn,
+            namedFields.map(f => f.name),
+          ).extra_keys === 'passthrough'
+            ? '..._vo, '
+            : '';
         if (omitAssigns.length > 0) {
           decLines.push(`      const _out: Record<string, unknown> = { ${spread}${props.join(', ')} };`);
           for (const oa of omitAssigns) decLines.push(`      ${oa}`);
-          decLines.push(`      const _vv = _out as unknown as ${wName};`, `      if (_ve.length === 0) _matches.push({ name: ${JSON.stringify(vn)}, val: _vv });`, '    }');
+          decLines.push(
+            `      const _vv = _out as unknown as ${wName};`,
+            `      if (_ve.length === 0) _matches.push({ name: ${JSON.stringify(vn)}, val: _vv });`,
+            '    }',
+          );
         } else {
-          decLines.push(`      const _vv = { ${spread}${props.join(', ')} } as ${wName};`, `      if (_ve.length === 0) _matches.push({ name: ${JSON.stringify(vn)}, val: _vv });`, '    }');
+          decLines.push(
+            `      const _vv = { ${spread}${props.join(', ')} } as ${wName};`,
+            `      if (_ve.length === 0) _matches.push({ name: ${JSON.stringify(vn)}, val: _vv });`,
+            '    }',
+          );
         }
       } else if (argTs.length === 0) {
         const lit = wireVariantTagLiteral(resolveUnionVariantWireTag(vn, opts));
         decLines.push(`    if (raw === ${lit}) _matches.push({ name: ${JSON.stringify(vn)}, val: ${lit} as ${wName} });`);
       } else if (argTs.length === 1) {
         const valExpr = compileDecodeValueExpr('raw', argTs[0]!, 'path', '_ve', wireCtx, meta, opts);
-        decLines.push(`    const _vv = ${valExpr};`, `    if (_ve.length === 0) _matches.push({ name: ${JSON.stringify(vn)}, val: _vv as ${wName} });`);
+        decLines.push(
+          `    const _vv = ${valExpr};`,
+          `    if (_ve.length === 0) _matches.push({ name: ${JSON.stringify(vn)}, val: _vv as ${wName} });`,
+        );
       } else {
         decLines.push(`    const _va = _dTupleArr(raw, path, _ve, ${argTs.length});`, `    if (_va.length === ${argTs.length}) {`);
         const args = argTs.map((at, i) => compileDecodeValueExpr(`_va[${i}]`, at, `_jpi(path, ${i})`, '_ve', wireCtx, meta, opts));
-        decLines.push(`      const _vv: ${wName} = [${args.join(', ')}];`, `      if (_ve.length === 0) _matches.push({ name: ${JSON.stringify(vn)}, val: _vv });`, '    }');
+        decLines.push(
+          `      const _vv: ${wName} = [${args.join(', ')}];`,
+          `      if (_ve.length === 0) _matches.push({ name: ${JSON.stringify(vn)}, val: _vv });`,
+          '    }',
+        );
       }
       decLines.push('  }');
     }
@@ -282,22 +326,45 @@ export function emitUnionHelpers(
     const cond = `(${tsHasOwnProp('obj', tagField)} && obj[${JSON.stringify(tagField)}] === ${wireVariantTagLiteral(wireTag)})`;
     decLines.push(`  if (${cond}) {`);
     if (namedFields !== undefined) {
-      const { checks, props, omitAssigns } = emitNamedObjDecodeStmts(vn, namedFields, 'obj', 'errs', [tagField], wireCtx, meta, opts, '    ');
+      const { checks, props, omitAssigns } = emitNamedObjDecodeStmts(
+        vn,
+        namedFields,
+        'obj',
+        'errs',
+        [tagField],
+        wireCtx,
+        meta,
+        opts,
+        '    ',
+      );
       decLines.push(...checks);
-      const spread = resolveVariantCodecOptions(opts, vn, namedFields.map(f => f.name)).extra_keys === 'passthrough' ? '...obj, ' : '';
+      const spread =
+        resolveVariantCodecOptions(
+          opts,
+          vn,
+          namedFields.map(f => f.name),
+        ).extra_keys === 'passthrough'
+          ? '...obj, '
+          : '';
       if (omitAssigns.length > 0) {
-        decLines.push(`    const _out: Record<string, unknown> = { ${spread}${tsObjPropKey(tagField)}: ${wireVariantTagLiteral(wireTag)}, ${props.join(', ')} };`);
+        decLines.push(
+          `    const _out: Record<string, unknown> = { ${spread}${tsObjPropKey(tagField)}: ${wireVariantTagLiteral(wireTag)}, ${props.join(', ')} };`,
+        );
         for (const oa of omitAssigns) decLines.push(`    ${oa}`);
         decLines.push(`    return _out as unknown as ${wName};`);
       } else {
-        decLines.push(`    return { ${spread}${tsObjPropKey(tagField)}: ${wireVariantTagLiteral(wireTag)}, ${props.join(', ')} } as ${wName};`);
+        decLines.push(
+          `    return { ${spread}${tsObjPropKey(tagField)}: ${wireVariantTagLiteral(wireTag)}, ${props.join(', ')} } as ${wName};`,
+        );
       }
     } else if (vCfg?.fields !== undefined && vCfg.fields.length > 0 && argTs.length > 0) {
       const props = [`${tsObjPropKey(tagField)}: ${wireVariantTagLiteral(wireTag)}`];
       argTs.forEach((at, i) => {
         const fn = vCfg.fields![i] ?? resolveWireFieldName(`arg${i}`, opts);
         const readArg = `${tsHasOwnProp('obj', fn)} ? obj[${JSON.stringify(fn)}] : undefined`;
-        props.push(`${tsObjPropKey(fn)}: ${compileDecodeValueExpr(readArg, at, `_jp(path, ${JSON.stringify(fn)})`, 'errs', wireCtx, meta, opts)}`);
+        props.push(
+          `${tsObjPropKey(fn)}: ${compileDecodeValueExpr(readArg, at, `_jp(path, ${JSON.stringify(fn)})`, 'errs', wireCtx, meta, opts)}`,
+        );
       });
       decLines.push(`    return { ${props.join(', ')} };`);
     } else if (argTs.length === 0) {
@@ -309,7 +376,9 @@ export function emitUnionHelpers(
       const args = argTs.map((at, i) =>
         compileDecodeValueExpr(`rawArgs[${i}]`, at, `_jpi(_jp(path, ${JSON.stringify(contentKey)}), ${i})`, 'errs', wireCtx, meta, opts),
       );
-      decLines.push(`    return { ${tsObjPropKey(tagField)}: ${wireVariantTagLiteral(wireTag)}, ${tsObjPropKey(contentKey)}: rawArgs.length === ${argTs.length} ? [${args.join(', ')}] : ([] as never) } as ${wName};`);
+      decLines.push(
+        `    return { ${tsObjPropKey(tagField)}: ${wireVariantTagLiteral(wireTag)}, ${tsObjPropKey(contentKey)}: rawArgs.length === ${argTs.length} ? [${args.join(', ')}] : ([] as never) } as ${wName};`,
+      );
     }
     decLines.push('  }');
   }

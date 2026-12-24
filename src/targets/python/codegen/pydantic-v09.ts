@@ -1,5 +1,4 @@
 import { codecForType, wireEnumMembers } from '../../../core/app-codec.ts';
-import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import type { Expr } from '../../../core/ast.ts';
 import type { CodecOptions } from '../../../core/config-codec.ts';
@@ -102,12 +101,7 @@ export function emitPydanticDecimalType(
 }
 
 /** Emits a Pydantic v2 `Interval<T>` annotation, using declaration-order rank validation for enums/subsets/lattices. */
-export function emitPydanticIntervalType(
-  elemPy: string,
-  state: PydanticEmitState,
-  elemType?: SemType,
-  opts?: CodecOptions,
-): string {
+export function emitPydanticIntervalType(elemPy: string, state: PydanticEmitState, elemType?: SemType, opts?: CodecOptions): string {
   state.usedPydanticImports.add('BaseModel');
   state.usedPydanticImports.add('ConfigDict');
   state.usedPydanticImports.add('model_validator');
@@ -217,11 +211,7 @@ export function emitPydanticRecordWhereValidator(
 }
 
 /** Compiles v0.9-specific residual AST expressions (`decimal`, `interval_*`) for Pydantic validators. */
-export function compilePydanticV09ResidualCall(
-  name: string,
-  args: readonly string[],
-  usedHelpers: Set<string>,
-): string | null {
+export function compilePydanticV09ResidualCall(name: string, args: readonly string[], usedHelpers: Set<string>): string | null {
   if (name === 'interval_span' && args.length === 1) {
     usedHelpers.add('interval_helpers');
     return `_canon_interval_span(${args[0]})`;
@@ -265,11 +255,14 @@ export function emitPydanticDecimalAliasDecl(
   state: PydanticEmitState,
   compileBase: (b: SemType) => string,
 ): void {
-  const baseU = base.kind === 'refined_alias' ? (() => {
-    let cur: SemType = base;
-    while (cur.kind === 'refined_alias') cur = cur.base;
-    return cur;
-  })() : base;
+  const baseU =
+    base.kind === 'refined_alias'
+      ? (() => {
+          let cur: SemType = base;
+          while (cur.kind === 'refined_alias') cur = cur.base;
+          return cur;
+        })()
+      : base;
   if (baseU.kind !== 'decimal') return;
   const decC = extractDecimalWhereConstraints(whereExpr);
   const isDirect = base.kind === 'decimal';

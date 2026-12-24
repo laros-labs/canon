@@ -7,7 +7,6 @@ import {
   checkExpr,
   cloneContext,
   diag,
-  makeBaseContext,
   narrowCondition,
   qnameText,
   resolveNamedTypeRefForExpr,
@@ -188,7 +187,12 @@ function collectEffectStaticWrites(
       if (s.target.root === 'state') {
         const key = `state.${s.target.field.name}`;
         if (loopVars.size > 0 || written.has(key) || written.has(`seq:${s.target.field.name}`)) {
-          diag(ctx, 'E215', callSpan, `Field "state.${s.target.field.name}" can be assigned at most once per action path (or combined with next_seq).`);
+          diag(
+            ctx,
+            'E215',
+            callSpan,
+            `Field "state.${s.target.field.name}" can be assigned at most once per action path (or combined with next_seq).`,
+          );
         }
         written.add(key);
       } else {
@@ -267,13 +271,23 @@ export function checkEffectList(
             }
             const key = `state.${stmt.target.field.name}`;
             if (written.has(key) || written.has(`seq:${stmt.target.field.name}`)) {
-              diag(ctx, 'E215', stmt.target.span, `Field "state.${stmt.target.field.name}" can be assigned at most once per action path (or combined with next_seq).`);
+              diag(
+                ctx,
+                'E215',
+                stmt.target.span,
+                `Field "state.${stmt.target.field.name}" can be assigned at most once per action path (or combined with next_seq).`,
+              );
             }
             written.add(key);
             collectNextSeqFields(stmt.value, written, ctx.area.areaName);
             checkExpr(stmt.value, sf.type, ctx);
             if (written.has(`seq:${stmt.target.field.name}`)) {
-              diag(ctx, 'E215', stmt.target.span, `Cannot combine explicit assignment to "state.${stmt.target.field.name}" with next_seq(state.${stmt.target.field.name}).`);
+              diag(
+                ctx,
+                'E215',
+                stmt.target.span,
+                `Cannot combine explicit assignment to "state.${stmt.target.field.name}" with next_seq(state.${stmt.target.field.name}).`,
+              );
             }
           }
         } else {
@@ -307,7 +321,12 @@ export function checkEffectList(
             break;
           }
           if (fInfo.isKey) {
-            diag(ctx, 'E422', stmt.target.field.span, `Cannot mutate immutable key field "${stmt.target.field.name}" on entity "${rootT.name}".`);
+            diag(
+              ctx,
+              'E422',
+              stmt.target.field.span,
+              `Cannot mutate immutable key field "${stmt.target.field.name}" on entity "${rootT.name}".`,
+            );
           } else if (fInfo.mutability === 'static') {
             diag(ctx, 'E211', stmt.target.field.span, `Cannot mutate static field "${stmt.target.field.name}" on entity "${rootT.name}".`);
           }
@@ -327,7 +346,12 @@ export function checkEffectList(
           if (written.size >= beforeSeqCount) {
             for (const k of written) {
               if (k.startsWith('seq:') && written.has(`state.${k.slice(4)}`)) {
-                diag(ctx, 'E215', stmt.value.span, `Cannot combine next_seq(state.${k.slice(4)}) with explicit assignment to "state.${k.slice(4)}".`);
+                diag(
+                  ctx,
+                  'E215',
+                  stmt.value.span,
+                  `Cannot combine next_seq(state.${k.slice(4)}) with explicit assignment to "state.${k.slice(4)}".`,
+                );
               }
             }
           }

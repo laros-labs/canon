@@ -69,12 +69,7 @@ describe('Track T6 — Seeded Differential Fuzzing, Invalid Neighbors & Shrinker
       const res = checkProgramPipeline(prog);
       if (!res.ok) {
         const shrunk = shrinkGeneratedProgram(prog, p => !checkProgramPipeline(p).ok, 24);
-        const artPath = writeFuzzFailureArtifact({
-          seed: prog.seed,
-          label: `batch-seed-${prog.seed}`,
-          error: res.reason,
-          shrunk,
-        });
+        const artPath = writeFuzzFailureArtifact({ seed: prog.seed, label: `batch-seed-${prog.seed}`, error: res.reason, shrunk });
         failures.push(`seed=${prog.seed}: ${res.reason} (artifact=${artPath})`);
       }
     }
@@ -173,9 +168,18 @@ print(json.dumps({"allRejected": all(not ok for ok in res), "res": res}))`,
     const decArea = decChk.program!.areas.get('dec_lzero')!;
     const decCodec = { decimal: 'string' as const };
     const dupCases = [
-      [['1.00', 1], ['01.00', 2]],
-      [['-00.00', 1], ['0.00', 2]],
-      [['-01.50', 1], ['-1.50', 2]],
+      [
+        ['1.00', 1],
+        ['01.00', 2],
+      ],
+      [
+        ['-00.00', 1],
+        ['0.00', 2],
+      ],
+      [
+        ['-01.50', 1],
+        ['-1.50', 2],
+      ],
     ];
     const tsZodSrc = generateTsZodCode({ area: decArea, program: decChk.program!, options: { codec: decCodec } });
     const zodRun = runTsGeneratedModule(
@@ -199,12 +203,7 @@ console.log(JSON.stringify({ allRejected: res.every(ok => ok === false), res }))
     expect(shrunk.shrunk.blocks.some(b => b.kind === 'decimal_fold')).toBe(true);
     expect(shrunk.steps).toBeGreaterThan(0);
 
-    const artPath = writeFuzzFailureArtifact({
-      seed: 999,
-      label: 'shrinker-self-test',
-      error: 'synthetic decimal_fold sentinel',
-      shrunk,
-    });
+    const artPath = writeFuzzFailureArtifact({ seed: 999, label: 'shrinker-self-test', error: 'synthetic decimal_fold sentinel', shrunk });
     try {
       expect(existsSync(artPath)).toBe(true);
       const parsed = JSON.parse(readFileSync(artPath, 'utf8')) as { seed: number; keptBlockIds: string[] };

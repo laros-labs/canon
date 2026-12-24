@@ -133,6 +133,20 @@ function lowerExampleDecl(decl: ExampleDecl, area: AreaEnv, program: ProgramEnv,
       });
       vars.set(g.name.name, t);
       givens.push({ kind: 'typed', name: g.name.name, type: t, ...(fields !== undefined ? { fields } : {}), span: g.span });
+    } else if (g.kind === 'state') {
+      const targetArea = g.area !== undefined ? program.areas.get(g.area.name) : area;
+      const sf = targetArea?.stateFields.get(g.field.name);
+      const value = lowerExpr(g.value, gCtx, sf?.type);
+      const fieldType = sf?.type ?? value.type;
+      givens.push({
+        kind: 'state',
+        ...(g.area !== undefined ? { area: g.area.name } : {}),
+        field: g.field.name,
+        value,
+        type: fieldType,
+        needsRefinement: hasRefinement(fieldType),
+        span: g.span,
+      });
     } else if (g.value.kind === 'CreateExpr') {
       const { entityArea, entityName, entityType, irFields } = lowerCreateFields(g.value.entityRef, g.value.fields, gCtx);
       vars.set(g.name.name, entityType);

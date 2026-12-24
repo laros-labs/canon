@@ -17,14 +17,7 @@ import type {
 import { unwrapType, type SemType } from '../../types.ts';
 import type { PlanSourceRef } from '../plan-types.ts';
 
-export type {
-  ChooseOrderBasis,
-  ChooseOutcome,
-  EnumSetOrderBasis,
-  SetAlgebraOp,
-  UnionVariantLayout,
-  VariantFieldAccessMode,
-};
+export type { ChooseOrderBasis, ChooseOutcome, EnumSetOrderBasis, SetAlgebraOp, UnionVariantLayout, VariantFieldAccessMode };
 
 /** Resolved field-access descriptor for a single union variant pattern (F06). */
 export interface UnionPatternProjectionPlan {

@@ -2,7 +2,7 @@ import { formatDecimal } from '../../../core/eval/decimal.ts';
 import { enumerateFiniteValues } from '../../../core/eval/enumerate.ts';
 import type { CanonValue } from '../../../core/eval/values.ts';
 import { extractLinearIntBounds, needsBoxedOption } from '../../../core/ir/canonical.ts';
-import type { IrCreateField, IrEffect, IrPreEffect } from '../../../core/ir/types.ts';
+import type { IrCreateField, IrPreEffect } from '../../../core/ir/types.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import { cloneCompileCtx, compareFnExprForType, hasIdentUsage, type CompileContext, type LocalEntityInfo } from './context.ts';
 import { compileIrExpr } from './expr.ts';

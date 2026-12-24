@@ -29,10 +29,7 @@ export function decimalFixedRegexSource(precision: number, scale: number): strin
 }
 
 /** Emits a transform-free `*WireSchema` expression for `Decimal(P, S)`. */
-export function emitZodDecimalWireExpr(
-  u: Extract<SemType, { kind: 'decimal' }>,
-  opts: CodecOptions,
-): string {
+export function emitZodDecimalWireExpr(u: Extract<SemType, { kind: 'decimal' }>, opts: CodecOptions): string {
   const mode = opts.decimal ?? 'string';
   if (mode === 'number') {
     const p = u.precision;
@@ -49,10 +46,7 @@ export function emitZodDecimalWireExpr(
 }
 
 /** Emits a transform-free `*WireSchema` expression for `Timestamp` or `Duration` under `opts.temporal`. */
-export function emitZodTemporalWireExpr(
-  kind: 'timestamp' | 'duration',
-  opts: CodecOptions,
-): string | null {
+export function emitZodTemporalWireExpr(kind: 'timestamp' | 'duration', opts: CodecOptions): string | null {
   const tMode = opts.temporal;
   if (tMode === undefined) return null;
   if (tMode === 'epoch_ms') {
@@ -82,17 +76,11 @@ export function emitZodDecimalTS(
 }
 
 /** Emits TS type string for `Timestamp` / `Duration` when `opts.temporal` is set. */
-export function emitZodTemporalTS(
-  kind: 'timestamp' | 'duration',
-  opts: CodecOptions,
-  mode: 'wire' | 'domain',
-): string | null {
+export function emitZodTemporalTS(kind: 'timestamp' | 'duration', opts: CodecOptions, mode: 'wire' | 'domain'): string | null {
   const tMode = opts.temporal;
   if (tMode === undefined) return null;
   if (tMode === 'epoch_ms') {
-    return (kind === 'timestamp' ? (opts.timestamp_int ?? opts.int) : (opts.duration_int ?? opts.int)) === 'bigint'
-      ? 'bigint'
-      : 'number';
+    return (kind === 'timestamp' ? (opts.timestamp_int ?? opts.int) : (opts.duration_int ?? opts.int)) === 'bigint' ? 'bigint' : 'number';
   }
   if (mode === 'wire' || tMode === 'iso_string') return 'string';
   return kind === 'timestamp' ? 'Temporal.Instant' : 'Temporal.Duration';
@@ -108,17 +96,13 @@ export function emitZodDecimalCodecExpr(
 ): string {
   const isNum = (opts.decimal ?? 'string') === 'number';
   if (dir === 'decode') {
-    const strExpr = isNum
-      ? `_canonNumToFixed(${val}, ${u.scale}, ${u.precision})`
-      : val;
+    const strExpr = isNum ? `_canonNumToFixed(${val}, ${u.scale}, ${u.precision})` : val;
     if (decimalRuntime === 'metior') {
       return `toDec(_canonNormDecZero(${strExpr}))`;
     }
     return `parseCanonDecimalFixed(${strExpr}, ${u.precision}, ${u.scale})`;
   }
-  const fmt = decimalRuntime === 'metior'
-    ? `formatDec(${val}, ${u.scale})`
-    : `formatCanonDecimal(_canonAlignDecScale(${val}, ${u.scale}))`;
+  const fmt = decimalRuntime === 'metior' ? `formatDec(${val}, ${u.scale})` : `formatCanonDecimal(_canonAlignDecScale(${val}, ${u.scale}))`;
   return isNum ? `Number(${fmt})` : fmt;
 }
 
@@ -131,9 +115,7 @@ export function emitZodTemporalCodecExpr(
 ): string | null {
   if (opts.temporal !== 'temporal_api') return null;
   if (dir === 'decode') {
-    return kind === 'timestamp'
-      ? `Temporal.Instant.from(${val} as string)`
-      : `Temporal.Duration.from(${val} as string)`;
+    return kind === 'timestamp' ? `Temporal.Instant.from(${val} as string)` : `Temporal.Duration.from(${val} as string)`;
   }
   return `(${val} as { toString(): string }).toString()`;
 }
@@ -146,7 +128,12 @@ export function lowerRecordWhereToZodCheck(
   meta: AppCodecMeta,
   typeName: string,
   enumMemberMap?: ReadonlyMap<string, string>,
-): { readonly chains: readonly string[]; readonly omittedCount: number; readonly usesIanaTz: boolean; readonly usesDecimalCmpStr?: boolean } {
+): {
+  readonly chains: readonly string[];
+  readonly omittedCount: number;
+  readonly usesIanaTz: boolean;
+  readonly usesDecimalCmpStr?: boolean;
+} {
   if (where === undefined) return { chains: [], omittedCount: 0, usesIanaTz: false, usesDecimalCmpStr: false };
   return lowerWhereToZodChains(where, recType, opts, meta, typeName, enumMemberMap);
 }
@@ -161,9 +148,7 @@ export function zodIntervalWireCmpExpr(elem: SemType, opts: CodecOptions): strin
   const u = unwrapType(elem);
   const strategy = resolveIntervalCompareStrategyForType(elem, opts);
   if (u.kind === 'decimal') {
-    return (opts.decimal ?? 'string') === 'number'
-      ? '((a: number, b: number) => a < b ? -1 : a > b ? 1 : 0)'
-      : '_canonCmpDecStr';
+    return (opts.decimal ?? 'string') === 'number' ? '((a: number, b: number) => a < b ? -1 : a > b ? 1 : 0)' : '_canonCmpDecStr';
   }
   if (strategy === 'cmp_timestamp_instant') {
     if (opts.temporal === 'iso_string' || opts.temporal === 'temporal_api') {
@@ -342,12 +327,7 @@ export function appendZodV09Helpers(
     );
   }
   if (flags.usesDecimalMetior) {
-    lines.push(
-      'function _canonNormDecZero(raw: string): string {',
-      '  return /^-0(?:\\.0+)?$/.test(raw) ? raw.slice(1) : raw;',
-      '}',
-      '',
-    );
+    lines.push('function _canonNormDecZero(raw: string): string {', '  return /^-0(?:\\.0+)?$/.test(raw) ? raw.slice(1) : raw;', '}', '');
   }
   if (flags.usesDecimalBuiltin) {
     lines.push(

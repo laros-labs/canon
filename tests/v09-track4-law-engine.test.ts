@@ -119,13 +119,7 @@ law reached_final_stage [reachable]
     const { tmp, ctx } = await compileAndLoadArea(spec, 'workflow.canon');
     try {
       const cacheDir = join(tmp, 'witnesses');
-      const res = await runLawObligations(ctx, {
-        witnessCacheDir: cacheDir,
-        runs: 10,
-        seed: 11,
-        maxBfsDepth: 5,
-        maxBfsNodes: 80,
-      });
+      const res = await runLawObligations(ctx, { witnessCacheDir: cacheDir, runs: 10, seed: 11, maxBfsDepth: 5, maxBfsNodes: 80 });
       expect(res.diagnostics).toHaveLength(0);
       expect(res.outcomes).toHaveLength(1);
       const ob = res.outcomes[0]!;
@@ -146,11 +140,7 @@ law reached_final_stage [reachable]
       expect(res2.outcomes[0]!.stateOrigin).toBe('reached');
 
       // Corrupt guardFingerprint to simulate stale spec -> must invalidate & regenerate!
-      writeFileSync(
-        savedPath,
-        serializeCoverageWitnessJson({ ...saved, guardFingerprint: 'v1:0000000000000000' }),
-        'utf8',
-      );
+      writeFileSync(savedPath, serializeCoverageWitnessJson({ ...saved, guardFingerprint: 'v1:0000000000000000' }), 'utf8');
       const res3 = await runLawObligations(ctx, { witnessCacheDir: cacheDir, runs: 10, seed: 11, maxBfsDepth: 5 });
       expect(res3.cacheStats.staleInvalidated).toBe(1);
       expect(res3.cacheStats.written).toBe(1);
@@ -229,7 +219,11 @@ law law_needs_hydrate [any]
         specName: 'bare',
         exportName: 'bareAdapter',
         moduleSpec: './bare.ts',
-        endpoint: { module: { value: './bare.ts', span: ctx.area.header.span }, exportName: { name: 'bareAdapter', span: ctx.area.header.span }, span: ctx.area.header.span },
+        endpoint: {
+          module: { value: './bare.ts', span: ctx.area.header.span },
+          exportName: { name: 'bareAdapter', span: ctx.area.header.span },
+          span: ctx.area.header.span,
+        },
         adapter: {
           name: 'bare',
           async init() {
@@ -478,19 +472,33 @@ law flag_true_any [any]
         specName: 'buggy',
         exportName: 'buggyAdapter',
         moduleSpec: './buggy.ts',
-        endpoint: { module: { value: './buggy.ts', span: ctx.area.header.span }, exportName: { name: 'buggyAdapter', span: ctx.area.header.span }, span: ctx.area.header.span },
+        endpoint: {
+          module: { value: './buggy.ts', span: ctx.area.header.span },
+          exportName: { name: 'buggyAdapter', span: ctx.area.header.span },
+          span: ctx.area.header.span,
+        },
         adapter: {
           name: 'buggy',
-          async init() { return {}; },
-          async hydrate() { hydrateCalls++; return {}; },
-          async step() { return undefined; },
+          async init() {
+            return {};
+          },
+          async hydrate() {
+            hydrateCalls++;
+            return {};
+          },
+          async step() {
+            return undefined;
+          },
           async project() {
             projectCalls++;
             return { entities: {}, state: { flag: false } };
           },
         },
       };
-      const res = await runLawObligations({ ...ctx, boundAdapters: [buggyAdapter] }, { runs: 12, seed: 5, includeModel: false, adapters: ['buggy'] });
+      const res = await runLawObligations(
+        { ...ctx, boundAdapters: [buggyAdapter] },
+        { runs: 12, seed: 5, includeModel: false, adapters: ['buggy'] },
+      );
       expect(hydrateCalls).toBeGreaterThan(0);
       expect(projectCalls).toBeGreaterThan(0);
       expect(res.outcomes[0]?.status).toBe('failed');
@@ -507,6 +515,8 @@ law flag_true_any [any]
       timeoutMs: 120,
     });
     const handles = new HandleTable();
-    await expect(adapter.init({}, handles.createInitHandles({ atoms: {}, entities: {}, state: {}, bounds: {}, nextEntityIds: {} }))).rejects.toThrow(/timed out/);
+    await expect(
+      adapter.init({}, handles.createInitHandles({ atoms: {}, entities: {}, state: {}, bounds: {}, nextEntityIds: {} })),
+    ).rejects.toThrow(/timed out/);
   });
 });

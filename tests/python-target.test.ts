@@ -239,8 +239,8 @@ print('PY_ORACLE_OK')
   test('CLI canon codegen --list-targets and --target python work and validate [targets.*] config', () => {
     const listRes = runCli(ROOT, ['codegen', '--list-targets']);
     expect(listRes.status).toBe(0);
-    expect(listRes.stdout).toContain('ts (aliases: typescript, ts-oracle)');
-    expect(listRes.stdout).toContain('python (aliases: py, py-oracle)');
+    expect(listRes.stdout).toContain('ts — Unified TypeScript target family');
+    expect(listRes.stdout).toContain('python — Python 3.12+ family compiler');
 
     const dir = makeWorkspace({});
     const outDir = join(dir, 'py_out');

@@ -2,15 +2,28 @@ import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
 import type { IrArea, IrStateField } from '../../../core/ir/types.ts';
 import { compareCodePoints } from '../../../core/tokens.ts';
 import { unwrapType, type EntityAcyclicInfo, type EntityIndexInfo, type SemEntityField, type SemType } from '../../../core/types.ts';
-import { PY_SYNTAX_KEYWORDS } from './context.ts';
 import { entityKeyStr, pySafeIdent, pySafeStem, toPascal, toSnake } from '../shared/idents.ts';
 
 export { entityKeyStr, pySafeIdent, pySafeStem, toPascal, toSnake };
 
 export type EntitySem = Extract<SemType, { kind: 'entity' }>;
-export interface StoreFieldMeta { readonly name: string; readonly pyName: string; readonly field: SemEntityField }
-export interface StoreStateFieldMeta { readonly name: string; readonly pyName: string; readonly field: IrStateField }
-export interface StoreHelperType { readonly key: string; readonly name: string; readonly pyName: string; readonly area: string; readonly sem: SemType }
+export interface StoreFieldMeta {
+  readonly name: string;
+  readonly pyName: string;
+  readonly field: SemEntityField;
+}
+export interface StoreStateFieldMeta {
+  readonly name: string;
+  readonly pyName: string;
+  readonly field: IrStateField;
+}
+export interface StoreHelperType {
+  readonly key: string;
+  readonly name: string;
+  readonly pyName: string;
+  readonly area: string;
+  readonly sem: SemType;
+}
 
 export interface StoreEntityMeta {
   readonly area: string;
@@ -65,9 +78,14 @@ export function resolveStoreFileNames(areaName: string, fileSuffix = '_store_can
   const adapterHooksFileName = `${stem}_adapter_hooks${tail}`;
   const mod = (f: string) => f.replace(/\.py$/, '');
   return {
-    storeFileName, commandsFileName, inmemoryFileName, adapterHooksFileName,
-    storeModuleName: mod(storeFileName), commandsModuleName: mod(commandsFileName),
-    inmemoryModuleName: mod(inmemoryFileName), adapterHooksModuleName: mod(adapterHooksFileName),
+    storeFileName,
+    commandsFileName,
+    inmemoryFileName,
+    adapterHooksFileName,
+    storeModuleName: mod(storeFileName),
+    commandsModuleName: mod(commandsFileName),
+    inmemoryModuleName: mod(inmemoryFileName),
+    adapterHooksModuleName: mod(adapterHooksFileName),
   };
 }
 
@@ -79,25 +97,55 @@ export function pyStoreType(
 ): string {
   const u = unwrapType(t);
   switch (u.kind) {
-    case 'unit': return 'None';
-    case 'bool': return 'bool';
-    case 'int': case 'timestamp': case 'duration': return 'int';
-    case 'decimal': return 'Decimal';
-    case 'string': case 'atom': case 'opaque': case 'enum': case 'subset': case 'lattice': return 'str';
-    case 'never': case 'error': case 'any_result': case 'type_param': case 'state': return 'Any';
-    case 'result': return 'dict[str, Any]';
-    case 'union': return 'CanonVariant';
-    case 'interval': return `CanonInterval[${pyStoreType(u.elem, _program, helperNameByKey, mode)}]`;
-    case 'option': return `${pyStoreType(u.elem, _program, helperNameByKey, mode)} | None`;
-    case 'list': case 'set': return `tuple[${pyStoreType(u.elem, _program, helperNameByKey, mode)}, ...]`;
-    case 'tuple': return u.elems.length === 0 ? 'tuple[()]' : `tuple[${u.elems.map(e => pyStoreType(e, _program, helperNameByKey, mode)).join(', ')}]`;
-    case 'map': return `tuple[tuple[${pyStoreType(u.key, _program, helperNameByKey, mode)}, ${pyStoreType(u.value, _program, helperNameByKey, mode)}], ...]`;
+    case 'unit':
+      return 'None';
+    case 'bool':
+      return 'bool';
+    case 'int':
+    case 'timestamp':
+    case 'duration':
+      return 'int';
+    case 'decimal':
+      return 'Decimal';
+    case 'string':
+    case 'atom':
+    case 'opaque':
+    case 'enum':
+    case 'subset':
+    case 'lattice':
+      return 'str';
+    case 'never':
+    case 'error':
+    case 'any_result':
+    case 'type_param':
+    case 'state':
+      return 'Any';
+    case 'result':
+      return 'dict[str, Any]';
+    case 'union':
+      return 'CanonVariant';
+    case 'interval':
+      return `CanonInterval[${pyStoreType(u.elem, _program, helperNameByKey, mode)}]`;
+    case 'option':
+      return `${pyStoreType(u.elem, _program, helperNameByKey, mode)} | None`;
+    case 'list':
+    case 'set':
+      return `tuple[${pyStoreType(u.elem, _program, helperNameByKey, mode)}, ...]`;
+    case 'tuple':
+      return u.elems.length === 0 ? 'tuple[()]' : `tuple[${u.elems.map(e => pyStoreType(e, _program, helperNameByKey, mode)).join(', ')}]`;
+    case 'map':
+      return `tuple[tuple[${pyStoreType(u.key, _program, helperNameByKey, mode)}, ${pyStoreType(u.value, _program, helperNameByKey, mode)}], ...]`;
     case 'entity':
       if (mode === 'oracle' || u.keyField === undefined) return 'str';
       return u.fields.has(u.keyField) ? pyStoreType(u.fields.get(u.keyField)!.type, _program, helperNameByKey, 'physical') : 'str';
-    case 'record': return u.name !== undefined && u.area !== undefined ? (helperNameByKey.get(entityKeyStr(u.area, u.name)) ?? toPascal(u.name)) : 'dict[str, Any]';
-    case 'refined': return u.base === 'int' ? 'int' : 'str';
-    case 'refined_alias': return pyStoreType(u.base, _program, helperNameByKey, mode);
+    case 'record':
+      return u.name !== undefined && u.area !== undefined
+        ? (helperNameByKey.get(entityKeyStr(u.area, u.name)) ?? toPascal(u.name))
+        : 'dict[str, Any]';
+    case 'refined':
+      return u.base === 'int' ? 'int' : 'str';
+    case 'refined_alias':
+      return pyStoreType(u.base, _program, helperNameByKey, mode);
   }
 }
 
@@ -122,9 +170,18 @@ function collectHelperTypes(
   const visit = (t: SemType): void => {
     const u = unwrapType(t);
     if (u.kind === 'option' || u.kind === 'list' || u.kind === 'set' || u.kind === 'interval') return visit(u.elem);
-    if (u.kind === 'result') { visit(u.ok); return visit(u.err); }
-    if (u.kind === 'map') { visit(u.key); return visit(u.value); }
-    if (u.kind === 'tuple') { for (const e of u.elems) visit(e); return; }
+    if (u.kind === 'result') {
+      visit(u.ok);
+      return visit(u.err);
+    }
+    if (u.kind === 'map') {
+      visit(u.key);
+      return visit(u.value);
+    }
+    if (u.kind === 'tuple') {
+      for (const e of u.elems) visit(e);
+      return;
+    }
     if (u.kind === 'record') {
       if (u.name !== undefined && u.area !== undefined && !register(u.area, u.name, u)) return;
       for (const ft of u.fields.values()) visit(ft);
@@ -150,7 +207,9 @@ function collectHelperTypes(
     const u = unwrapType(t.semType);
     if (u.kind === 'record' || u.kind === 'enum' || u.kind === 'lattice' || u.kind === 'subset') visit(u);
   }
-  const ordered: StoreHelperType[] = [], visited = new Set<string>(), visiting = new Set<string>();
+  const ordered: StoreHelperType[] = [],
+    visited = new Set<string>(),
+    visiting = new Set<string>();
   const dfs = (item: StoreHelperType): void => {
     if (visited.has(item.key) || visiting.has(item.key)) return;
     visiting.add(item.key);
@@ -163,28 +222,52 @@ function collectHelperTypes(
         }
       }
     }
-    visiting.delete(item.key); visited.add(item.key); ordered.push(item);
+    visiting.delete(item.key);
+    visited.add(item.key);
+    ordered.push(item);
   };
   for (const item of seen.values()) dfs(item);
   return ordered;
 }
 
-function buildEntityMeta(sem: EntitySem, isLocal: boolean, program: ProgramEnv, helperNameByKey: ReadonlyMap<string, string>): StoreEntityMeta {
-  const keyField = sem.keyField!, keyType = sem.fields.get(keyField)!.type;
-  const snakeName = toSnake(sem.name), depPrefix = isLocal ? '' : `${toSnake(sem.area)}_`;
+function buildEntityMeta(
+  sem: EntitySem,
+  isLocal: boolean,
+  program: ProgramEnv,
+  helperNameByKey: ReadonlyMap<string, string>,
+): StoreEntityMeta {
+  const keyField = sem.keyField!,
+    keyType = sem.fields.get(keyField)!.type;
+  const snakeName = toSnake(sem.name),
+    depPrefix = isLocal ? '' : `${toSnake(sem.area)}_`;
   const rowClass = isLocal ? `${toPascal(sem.name)}Row` : `${toPascal(sem.area)}${toPascal(sem.name)}Row`;
-  const nonGhostFields: StoreFieldMeta[] = [], ghostFields: StoreFieldMeta[] = [];
+  const nonGhostFields: StoreFieldMeta[] = [],
+    ghostFields: StoreFieldMeta[] = [];
   for (const [fn, fd] of sem.fields) (fd.isGhost ? ghostFields : nonGhostFields).push({ name: fn, pyName: pySafeIdent(fn), field: fd });
   const indexes = (sem.indexes ?? []).map(idx => ({
     ...idx,
     queryClass: `${isLocal ? '' : toPascal(sem.area)}${toPascal(sem.name)}${toPascal(idx.name)}Query`,
     methodName: `find_${depPrefix}${snakeName}_${toSnake(idx.name)}`,
   }));
-  const acyclics = (sem.acyclics ?? []).map(ac => ({ ...ac, methodName: `resolve_${depPrefix}${snakeName}_terminal_by_${toSnake(ac.field)}` }));
+  const acyclics = (sem.acyclics ?? []).map(ac => ({
+    ...ac,
+    methodName: `resolve_${depPrefix}${snakeName}_terminal_by_${toSnake(ac.field)}`,
+  }));
   return {
-    area: sem.area, name: sem.name, isLocal, rowClass, snakeName, methodPrefix: `${depPrefix}${snakeName}`,
-    keyField, keyType, keyPyType: pyStoreType(keyType, program, helperNameByKey, 'physical'),
-    sem, nonGhostFields, ghostFields, indexes, acyclics,
+    area: sem.area,
+    name: sem.name,
+    isLocal,
+    rowClass,
+    snakeName,
+    methodPrefix: `${depPrefix}${snakeName}`,
+    keyField,
+    keyType,
+    keyPyType: pyStoreType(keyType, program, helperNameByKey, 'physical'),
+    sem,
+    nonGhostFields,
+    ghostFields,
+    indexes,
+    acyclics,
   };
 }
 
@@ -205,7 +288,9 @@ export function collectStoreAreaMeta(
   localSems.sort((a, b) => compareCodePoints(a.name, b.name));
 
   // Cross-area entities strictly from `use <dep>::{Entity}` where `dep` is in `readsAreas`.
-  const depSeen = new Set<string>(), depSems: EntitySem[] = [], depAreasSet = new Set<string>();
+  const depSeen = new Set<string>(),
+    depSems: EntitySem[] = [],
+    depAreasSet = new Set<string>();
   for (const u of area.spec.uses) {
     if (u.area.name === area.areaName || !area.readsAreas.has(u.area.name)) continue;
     const depArea = program.areas.get(u.area.name);
@@ -216,7 +301,11 @@ export function collectStoreAreaMeta(
       const sem = unwrapType(te.semType);
       if (sem.kind === 'entity' && sem.keyField !== undefined) {
         const k = entityKeyStr(sem.area, sem.name);
-        if (!depSeen.has(k)) { depSeen.add(k); depSems.push(sem); depAreasSet.add(sem.area); }
+        if (!depSeen.has(k)) {
+          depSeen.add(k);
+          depSems.push(sem);
+          depAreasSet.add(sem.area);
+        }
       }
     }
   }
@@ -229,38 +318,68 @@ export function collectStoreAreaMeta(
   const allEntitiesByKey = new Map<string, StoreEntityMeta>();
   for (const e of [...localEntities, ...depEntities]) allEntitiesByKey.set(entityKeyStr(e.area, e.name), e);
 
-  const nonGhostStateFields = unstrippedIrArea.stateFields.filter(sf => !sf.isGhost).map(sf => ({ name: sf.name, pyName: pySafeIdent(sf.name), field: sf }));
-  const ghostStateFields = unstrippedIrArea.stateFields.filter(sf => sf.isGhost).map(sf => ({ name: sf.name, pyName: pySafeIdent(sf.name), field: sf }));
+  const nonGhostStateFields = unstrippedIrArea.stateFields
+    .filter(sf => !sf.isGhost)
+    .map(sf => ({ name: sf.name, pyName: pySafeIdent(sf.name), field: sf }));
+  const ghostStateFields = unstrippedIrArea.stateFields
+    .filter(sf => sf.isGhost)
+    .map(sf => ({ name: sf.name, pyName: pySafeIdent(sf.name), field: sf }));
   const pascalArea = toPascal(area.areaName);
   return {
-    area, irArea: strippedIrArea, unstrippedIrArea, stem: pySafeStem(area.areaName), pascalArea,
-    stateRowClass: `${pascalArea}StateRow`, stateGhostClass: `${pascalArea}StateGhostFields`, stateOracleClass: `${pascalArea}OracleStateRow`,
-    localEntities, depEntities, depAreas: [...depAreasSet].sort(compareCodePoints), allEntitiesByKey,
-    nonGhostStateFields, ghostStateFields,
+    area,
+    irArea: strippedIrArea,
+    unstrippedIrArea,
+    stem: pySafeStem(area.areaName),
+    pascalArea,
+    stateRowClass: `${pascalArea}StateRow`,
+    stateGhostClass: `${pascalArea}StateGhostFields`,
+    stateOracleClass: `${pascalArea}OracleStateRow`,
+    localEntities,
+    depEntities,
+    depAreas: [...depAreasSet].sort(compareCodePoints),
+    allEntitiesByKey,
+    nonGhostStateFields,
+    ghostStateFields,
     hasAnyGhost: ghostStateFields.length > 0 || localEntities.some(e => e.ghostFields.length > 0),
-    helperTypes, ...resolveStoreFileNames(area.areaName, fileSuffix),
+    helperTypes,
+    ...resolveStoreFileNames(area.areaName, fileSuffix),
   };
 }
 
 /** Topologically sorts local entities by non-acyclic FK references (acyclic self-FKs are broken for 2-phase hydration). */
 export function topoSortEntities(entities: readonly StoreEntityMeta[]): readonly StoreEntityMeta[] {
   const byName = new Map(entities.map(e => [e.name, e] as const));
-  const ordered: StoreEntityMeta[] = [], visited = new Set<string>(), visiting = new Set<string>();
+  const ordered: StoreEntityMeta[] = [],
+    visited = new Set<string>(),
+    visiting = new Set<string>();
   const collectDeps = (t: SemType, out: Set<string>, ownerArea: string): void => {
     const u = unwrapType(t);
-    if (u.kind === 'entity' && u.area === ownerArea) { out.add(u.name); return; }
+    if (u.kind === 'entity' && u.area === ownerArea) {
+      out.add(u.name);
+      return;
+    }
     if (u.kind === 'option' || u.kind === 'list' || u.kind === 'set' || u.kind === 'interval') collectDeps(u.elem, out, ownerArea);
     else if (u.kind === 'tuple') for (const el of u.elems) collectDeps(el, out, ownerArea);
     else if (u.kind === 'record') for (const ft of u.fields.values()) collectDeps(ft, out, ownerArea);
-    else if (u.kind === 'map') { collectDeps(u.key, out, ownerArea); collectDeps(u.value, out, ownerArea); }
+    else if (u.kind === 'map') {
+      collectDeps(u.key, out, ownerArea);
+      collectDeps(u.value, out, ownerArea);
+    }
   };
   const dfs = (ent: StoreEntityMeta): void => {
     if (visited.has(ent.name) || visiting.has(ent.name)) return;
     visiting.add(ent.name);
-    const acyclicFields = new Set(ent.acyclics.map(a => a.field)), deps = new Set<string>();
+    const acyclicFields = new Set(ent.acyclics.map(a => a.field)),
+      deps = new Set<string>();
     for (const f of ent.nonGhostFields) if (!acyclicFields.has(f.name)) collectDeps(f.field.type, deps, ent.area);
-    for (const depName of deps) if (depName !== ent.name) { const dep = byName.get(depName); if (dep !== undefined) dfs(dep); }
-    visiting.delete(ent.name); visited.add(ent.name); ordered.push(ent);
+    for (const depName of deps)
+      if (depName !== ent.name) {
+        const dep = byName.get(depName);
+        if (dep !== undefined) dfs(dep);
+      }
+    visiting.delete(ent.name);
+    visited.add(ent.name);
+    ordered.push(ent);
   };
   for (const e of entities) dfs(e);
   return ordered;
@@ -315,10 +434,16 @@ class CanonInterval(Generic[_T]):
     end: _T
 `;
 
-function emitEntityRowAndQueries(lines: string[], ent: StoreEntityMeta, program: ProgramEnv, helperNameByKey: ReadonlyMap<string, string>): void {
+function emitEntityRowAndQueries(
+  lines: string[],
+  ent: StoreEntityMeta,
+  program: ProgramEnv,
+  helperNameByKey: ReadonlyMap<string, string>,
+): void {
   lines.push('@dataclass(frozen=True, slots=True)', `class ${ent.rowClass}:`);
   if (ent.nonGhostFields.length === 0) lines.push('    pass');
-  else for (const f of ent.nonGhostFields) lines.push(`    ${f.pyName}: ${pyStoreType(f.field.type, program, helperNameByKey, 'physical')}`);
+  else
+    for (const f of ent.nonGhostFields) lines.push(`    ${f.pyName}: ${pyStoreType(f.field.type, program, helperNameByKey, 'physical')}`);
   lines.push('');
   for (const idx of ent.indexes) {
     lines.push('@dataclass(frozen=True, slots=True)', `class ${idx.queryClass}:`);
@@ -338,32 +463,48 @@ function emitEntityRowAndQueries(lines: string[], ent: StoreEntityMeta, program:
 
 function emitTxEntityMethods(lines: string[], ent: StoreEntityMeta): void {
   lines.push(`    async def get_${ent.methodPrefix}_by_key(self, key: ${ent.keyPyType}) -> ${ent.rowClass} | None: ...`);
-  for (const idx of ent.indexes) lines.push(`    async def ${idx.methodName}(self, query: ${idx.queryClass}) -> tuple[${ent.rowClass}, ...]: ...`);
+  for (const idx of ent.indexes)
+    lines.push(`    async def ${idx.methodName}(self, query: ${idx.queryClass}) -> tuple[${ent.rowClass}, ...]: ...`);
   lines.push(`    async def list_all_${ent.methodPrefix}(self) -> tuple[${ent.rowClass}, ...]: ...`);
   for (const ac of ent.acyclics) {
-    lines.push(`    async def ${ac.methodName}(self, keys: tuple[${ent.keyPyType}, ...], max_hops: int) -> dict[${ent.keyPyType}, ${ent.keyPyType} | None]: ...`);
+    lines.push(
+      `    async def ${ac.methodName}(self, keys: tuple[${ent.keyPyType}, ...], max_hops: int) -> dict[${ent.keyPyType}, ${ent.keyPyType} | None]: ...`,
+    );
   }
 }
 
 /** Emits `<area>_store_canon.py` (100% declaration-derived, ghost-erased, zero external deps). */
 export function emitStoreTypesPy(meta: StoreAreaMeta, program: ProgramEnv): string {
   const helperNameByKey = new Map(meta.helperTypes.map(h => [h.key, h.pyName] as const));
-  const lines: string[] = [`# Generated by Canon py-store emitter — do not edit.`, `# Area: ${meta.area.areaName} (StorePort types & Protocol)`, PY_STORE_PREAMBLE, ''];
+  const lines: string[] = [
+    `# Generated by Canon py-store emitter — do not edit.`,
+    `# Area: ${meta.area.areaName} (StorePort types & Protocol)`,
+    PY_STORE_PREAMBLE,
+    '',
+  ];
   for (const ht of meta.helperTypes) {
     if (ht.sem.kind === 'enum' || ht.sem.kind === 'lattice' || ht.sem.kind === 'subset') {
       const mems = ht.sem.members.map(m => JSON.stringify(m)).join(', ');
       const ords = ht.sem.members.map((m, i) => `${JSON.stringify(m)}: ${i}`).join(', ');
-      lines.push(`${ht.pyName}_MEMBERS: tuple[str, ...] = (${mems}${ht.sem.members.length === 1 ? ',' : ''})`, `${ht.pyName}_ORDINAL: dict[str, int] = {${ords}}`, '');
+      lines.push(
+        `${ht.pyName}_MEMBERS: tuple[str, ...] = (${mems}${ht.sem.members.length === 1 ? ',' : ''})`,
+        `${ht.pyName}_ORDINAL: dict[str, int] = {${ords}}`,
+        '',
+      );
     } else if (ht.sem.kind === 'record') {
       lines.push('@dataclass(frozen=True, slots=True)', `class ${ht.pyName}:`);
       if (ht.sem.fields.size === 0) lines.push('    pass');
-      else for (const [fn, ft] of ht.sem.fields) lines.push(`    ${pySafeIdent(fn)}: ${pyStoreType(ft, program, helperNameByKey, 'physical')}`);
+      else
+        for (const [fn, ft] of ht.sem.fields)
+          lines.push(`    ${pySafeIdent(fn)}: ${pyStoreType(ft, program, helperNameByKey, 'physical')}`);
       lines.push('');
     }
   }
   lines.push('@dataclass(frozen=True, slots=True)', `class ${meta.stateRowClass}:`);
   if (meta.nonGhostStateFields.length === 0) lines.push('    pass');
-  else for (const sf of meta.nonGhostStateFields) lines.push(`    ${sf.pyName}: ${pyStoreType(sf.field.type, program, helperNameByKey, 'physical')}`);
+  else
+    for (const sf of meta.nonGhostStateFields)
+      lines.push(`    ${sf.pyName}: ${pyStoreType(sf.field.type, program, helperNameByKey, 'physical')}`);
   lines.push('');
   for (const ent of [...meta.depEntities, ...meta.localEntities]) emitEntityRowAndQueries(lines, ent, program, helperNameByKey);
   for (const ent of meta.localEntities) {
@@ -377,7 +518,11 @@ export function emitStoreTypesPy(meta: StoreAreaMeta, program: ProgramEnv): stri
   lines.push('@dataclass(frozen=True, slots=True)', `class ${meta.pascalArea}MutationBatch:`);
   for (const ent of meta.localEntities) {
     const p = toPascal(ent.name);
-    lines.push(`    create_${ent.snakeName}: tuple[${p}Create, ...] = ()`, `    update_${ent.snakeName}: tuple[${p}Update, ...] = ()`, `    delete_${ent.snakeName}: tuple[${p}Delete, ...] = ()`);
+    lines.push(
+      `    create_${ent.snakeName}: tuple[${p}Create, ...] = ()`,
+      `    update_${ent.snakeName}: tuple[${p}Update, ...] = ()`,
+      `    delete_${ent.snakeName}: tuple[${p}Delete, ...] = ()`,
+    );
   }
   lines.push('    state_patch: dict[str, Any] | None = None', '', `class ${meta.pascalArea}StoreTx(Protocol):`);
   for (const ent of [...meta.depEntities, ...meta.localEntities]) emitTxEntityMethods(lines, ent);

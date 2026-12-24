@@ -9,7 +9,11 @@ import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
 import { asIntLiteral, unwrapParen, unwrapSomeExpr } from '../../core/refinement-atoms.ts';
 import { unwrapType, type SemType } from '../../core/types.ts';
 import { jsonSchemaResidualAction } from '../canon_targets.rules.canon.ts';
-import { JSON_SCHEMA_RESIDUAL_ACTION_MEMBERS, type JsonSchemaResidualAction, type JsonSchemaStrictMode } from '../canon_targets.types.canon.ts';
+import {
+  JSON_SCHEMA_RESIDUAL_ACTION_MEMBERS,
+  type JsonSchemaResidualAction,
+  type JsonSchemaStrictMode,
+} from '../canon_targets.types.canon.ts';
 
 export type JsonSchemaObj = Record<string, unknown>;
 
@@ -144,7 +148,10 @@ export function mergeJsonSchemaFragments(base: JsonSchemaObj, extra: JsonSchemaO
       continue;
     }
     if (k === 'dependentRequired' && typeof v === 'object' && v !== null) {
-      const prev = (typeof out.dependentRequired === 'object' && out.dependentRequired !== null ? out.dependentRequired : {}) as Record<string, string[]>;
+      const prev = (typeof out.dependentRequired === 'object' && out.dependentRequired !== null ? out.dependentRequired : {}) as Record<
+        string,
+        string[]
+      >;
       const next: Record<string, string[]> = { ...prev };
       for (const [dk, dv] of Object.entries(v as Record<string, string[]>)) {
         next[dk] = [...new Set([...(next[dk] ?? []), ...dv])];

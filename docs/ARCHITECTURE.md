@@ -36,11 +36,11 @@ The core also provides semantic diffs, contract parsing, scope and reuse checks,
 
 ## Target plugins
 
-| Target        | Option A features / output                                                       | Analysis and execution                                                                 |
-| ------------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| `ts`          | `app`, `zod`, `store`, `adapter`, `oracle` (modular `.canon.ts` / `.gen.ts`)     | TypeScript compiler API, Zod 4 / Standard Schema bindings, and `fast-check`            |
-| `python`      | `app`, `pydantic`, `store`, `adapter`, `oracle` (`_contract.py` / `_oracle.py`)  | Python standard-library AST, Pydantic v2 and enum bindings, and `Hypothesis`           |
-| `json-schema` | Direct Draft 2020-12 `.schema.json` (`best_effort` or `strict`)                  | Sequential `grid`/`match`, `list_*`, `size(...)`, `some(<lit>)`, depth-unrolled `rec`  |
+| Target        | Option A features / output                                                      | Analysis and execution                                                                |
+| ------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `ts`          | `app`, `zod`, `store`, `adapter`, `oracle` (modular `.canon.ts` / `.gen.ts`)    | TypeScript compiler API, Zod 4 / Standard Schema bindings, and `fast-check`           |
+| `python`      | `app`, `pydantic`, `store`, `adapter`, `oracle` (`_contract.py` / `_oracle.py`) | Python standard-library AST, Pydantic v2 and enum bindings, and `Hypothesis`          |
+| `json-schema` | Direct Draft 2020-12 `.schema.json` (`best_effort` or `strict`)                 | Sequential `grid`/`match`, `list_*`, `size(...)`, `some(<lit>)`, depth-unrolled `rec` |
 
 `CanonEmitter` defines the public pluggable code generation interface—Canon uses the same emitter API internally for its `ts`, `python`, and `json-schema` targets, so additional languages can plug into the same pipeline. `CanonTargetPlugin` defines target-specific analysis (`skipImportBoundaries` lets narrowed `canon test --area <name>` skip workspace-wide ownership checks while preserving `binds` verification). The CLI handles `[workspace]` discovery, lockfile verification (`canon.lock.json`), hygiene secret scanning, module loading, test scheduling, and subprocesses. It runs as a standalone native AOT binary (~9–12ms startup) or on Node.js 22+ and Bun.
 
@@ -48,11 +48,11 @@ The core also provides semantic diffs, contract parsing, scope and reuse checks,
 
 The repository dogfoods executable specs to verify the compiler, codegen, witnesses, and CLI against live implementations.
 
-| Spec                                              | Coverage                                                 |
-| ------------------------------------------------- | -------------------------------------------------------- |
-| [Compiler core](../specs/canon_core.canon)        | Parsing, resolution, checking, IR plans, and core runtime |
-| [Target plugins](../specs/canon_targets.canon)    | Bindings, codecs, boundary checks, and runners           |
-| [CLI](../specs/canon_cli.canon)                   | Workspace discovery, diffs, governance, and test slots   |
-| [Task contracts](../specs/canon_task.canon)       | Scope, preservation, repros, and reuse                   |
+| Spec                                           | Coverage                                                  |
+| ---------------------------------------------- | --------------------------------------------------------- |
+| [Compiler core](../specs/canon_core.canon)     | Parsing, resolution, checking, IR plans, and core runtime |
+| [Target plugins](../specs/canon_targets.canon) | Bindings, codecs, boundary checks, and runners            |
+| [CLI](../specs/canon_cli.canon)                | Workspace discovery, diffs, governance, and test slots    |
+| [Task contracts](../specs/canon_task.canon)    | Scope, preservation, repros, and reuse                    |
 
 See the [language reference](./reference/language-and-types.md) and [testing guide](./TESTING_AND_ADAPTERS.md) for user-facing behavior.

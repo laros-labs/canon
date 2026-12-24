@@ -122,7 +122,10 @@ function emitPyWireRecordClass(
   });
   for (const isDef of hasTrailingDefault) {
     if (isDef) sawDefault = true;
-    else if (sawDefault) { needsKwOnly = true; break; }
+    else if (sawDefault) {
+      needsKwOnly = true;
+      break;
+    }
   }
   lines.push(`@dataclass(frozen=True${needsKwOnly ? ', kw_only=True' : ''})`);
   lines.push(`class ${wName}:`);
@@ -273,7 +276,9 @@ function emitPyRecordHelpers(
     if (u.where === undefined) return;
     lines.push(`${pad}if len(errs) == _before:`);
     lines.push(`${pad}    try: _to_i_${wName}(${resVar})`);
-    lines.push(`${pad}    except (SpecRefinementError, ValueError) as _we: errs.append(DecodeError(path, str(_we) or ${JSON.stringify(`Record invariant failed for ${origName}`)}))`);
+    lines.push(
+      `${pad}    except (SpecRefinementError, ValueError) as _we: errs.append(DecodeError(path, str(_we) or ${JSON.stringify(`Record invariant failed for ${origName}`)}))`,
+    );
   };
   lines.push('    _before = len(errs)');
   lines.push(`    if isinstance(raw, ${wName}):`);
@@ -328,8 +333,16 @@ function emitPyRecordHelpers(
         aliasName !== undefined
           ? `_dec_${aliasName}(obj.get(${JSON.stringify(wk)}, _MISSING), _jp(path, ${JSON.stringify(wk)}), errs)`
           : uf.kind === 'option' && !needsBoxedOption(uf.elem)
-          ? `_d_opt(obj.get(${JSON.stringify(wk)}, _MISSING), _jp(path, ${JSON.stringify(wk)}), errs, ${JSON.stringify(resolveFieldOptionMode(fn, wk, opts))}, lambda _rv, _rp: ${compilePyDecodeValueExpr('_rv', uf.elem, '_rp', 'errs', wireCtx, meta, codecForType(uf.elem, meta, opts))})`
-          : compilePyDecodeValueExpr(`obj.get(${JSON.stringify(wk)}, _MISSING)`, ft, `_jp(path, ${JSON.stringify(wk)})`, 'errs', wireCtx, meta, opts);
+            ? `_d_opt(obj.get(${JSON.stringify(wk)}, _MISSING), _jp(path, ${JSON.stringify(wk)}), errs, ${JSON.stringify(resolveFieldOptionMode(fn, wk, opts))}, lambda _rv, _rp: ${compilePyDecodeValueExpr('_rv', uf.elem, '_rp', 'errs', wireCtx, meta, codecForType(uf.elem, meta, opts))})`
+            : compilePyDecodeValueExpr(
+                `obj.get(${JSON.stringify(wk)}, _MISSING)`,
+                ft,
+                `_jp(path, ${JSON.stringify(wk)})`,
+                'errs',
+                wireCtx,
+                meta,
+                opts,
+              );
       return `${attr}=${dec}`;
     });
     lines.push(`    _res = ${wName}(${restDictDecs.join(', ')})`);
@@ -346,16 +359,16 @@ function emitPyRecordHelpers(
       aliasName !== undefined
         ? `_dec_${aliasName}(obj.get(${JSON.stringify(wk)}, _MISSING), _jp(path, ${JSON.stringify(wk)}), errs)`
         : uf.kind === 'option' && !needsBoxedOption(uf.elem)
-        ? `_d_opt(obj.get(${JSON.stringify(wk)}, _MISSING), _jp(path, ${JSON.stringify(wk)}), errs, ${JSON.stringify(resolveFieldOptionMode(fn, wk, opts))}, lambda _rv, _rp: ${compilePyDecodeValueExpr('_rv', uf.elem, '_rp', 'errs', wireCtx, meta, codecForType(uf.elem, meta, opts))})`
-        : compilePyDecodeValueExpr(
-            `obj.get(${JSON.stringify(wk)}, _MISSING)`,
-            ft,
-            `_jp(path, ${JSON.stringify(wk)})`,
-            'errs',
-            wireCtx,
-            meta,
-            opts,
-          );
+          ? `_d_opt(obj.get(${JSON.stringify(wk)}, _MISSING), _jp(path, ${JSON.stringify(wk)}), errs, ${JSON.stringify(resolveFieldOptionMode(fn, wk, opts))}, lambda _rv, _rp: ${compilePyDecodeValueExpr('_rv', uf.elem, '_rp', 'errs', wireCtx, meta, codecForType(uf.elem, meta, opts))})`
+          : compilePyDecodeValueExpr(
+              `obj.get(${JSON.stringify(wk)}, _MISSING)`,
+              ft,
+              `_jp(path, ${JSON.stringify(wk)})`,
+              'errs',
+              wireCtx,
+              meta,
+              opts,
+            );
     return `${attr}=${dec}`;
   });
   lines.push(`    _res = ${wName}(${dictDecs.join(', ')})`);

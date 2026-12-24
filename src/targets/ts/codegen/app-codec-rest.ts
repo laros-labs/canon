@@ -134,8 +134,14 @@ export function compileRestRecordDecodeBody(
   const decK = compileDecode('_rk', rest.keyType, `_jp(${pathVar}, _rk)`, errsVar, wireCtx, meta, kOpts);
   const decV = compileDecode(`${objVar}[_rk]`, rest.valueType, `_jp(${pathVar}, _rk)`, errsVar, wireCtx, meta, vOpts);
   const lb = rest.lenBounds;
-  const minChk = lb !== undefined && lb.min > 0 ? ` if (_rc < ${lb.min}) ${errsVar}.push({ path: ${pathVar}, message: \`Catchall entry count \${_rc} below minimum ${lb.min}\` });` : '';
-  const maxChk = lb !== undefined && lb.max < Number.MAX_SAFE_INTEGER ? ` if (_rc > ${lb.max}) ${errsVar}.push({ path: ${pathVar}, message: \`Catchall entry count \${_rc} exceeds maximum ${lb.max}\` });` : '';
+  const minChk =
+    lb !== undefined && lb.min > 0
+      ? ` if (_rc < ${lb.min}) ${errsVar}.push({ path: ${pathVar}, message: \`Catchall entry count \${_rc} below minimum ${lb.min}\` });`
+      : '';
+  const maxChk =
+    lb !== undefined && lb.max < Number.MAX_SAFE_INTEGER
+      ? ` if (_rc > ${lb.max}) ${errsVar}.push({ path: ${pathVar}, message: \`Catchall entry count \${_rc} exceeds maximum ${lb.max}\` });`
+      : '';
   const hasBounds = minChk.length > 0 || maxChk.length > 0;
   return `const _out: Record<string, unknown> = { ${fixedDecFields.join(', ')} }; const _fx = new Set<string>(${fixedSet});${hasBounds ? ' let _rc = 0;' : ''} for (const _rk of Object.keys(${objVar})) { if (_fx.has(_rk)) continue;${hasBounds ? ' _rc++;' : ''} const _dk = ${decK}; const _dv = ${decV}; _out[_dk] = _dv; }${minChk}${maxChk}`;
 }

@@ -192,7 +192,6 @@ asyncio.run(main())
     JSON.stringify(ctrlParsed.union) === JSON.stringify(['z_first', 'a_last']) &&
     ctrlParsed.has === true;
   const syntaxErr = bugRes.compileOutput.includes('SyntaxError');
-  const baselineBugObserved = !bugRes.compileOk && syntaxErr;
   const acceptancePassed =
     controlPassed &&
     bugRes.compileOk &&

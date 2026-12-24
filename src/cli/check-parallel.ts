@@ -76,10 +76,58 @@ async function readStdinUtf8(): Promise<string> {
   return Buffer.concat(chunks).toString('utf8');
 }
 
+function parseCheckWorkerInput(raw: string): CheckWorkerInput {
+  const parsed: unknown = JSON.parse(raw);
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new Error('Invalid __check-worker input: expected JSON object.');
+  }
+  const obj = parsed as Record<string, unknown>;
+  if (
+    !Array.isArray(obj.files) ||
+    !obj.files.every(
+      f =>
+        typeof f === 'object' &&
+        f !== null &&
+        typeof (f as Record<string, unknown>).file === 'string' &&
+        typeof (f as Record<string, unknown>).content === 'string',
+    )
+  ) {
+    throw new Error('Invalid __check-worker input: "files" must be an array of { file, content } strings.');
+  }
+  if (!Array.isArray(obj.areas) || !obj.areas.every(a => typeof a === 'string')) {
+    throw new Error('Invalid __check-worker input: "areas" must be a string array.');
+  }
+  if (typeof obj.draft !== 'boolean' || typeof obj.strictImportsOnly !== 'boolean' || typeof obj.collectTimings !== 'boolean') {
+    throw new Error('Invalid __check-worker input: "draft", "strictImportsOnly", and "collectTimings" must be booleans.');
+  }
+  return obj as unknown as CheckWorkerInput;
+}
+
+function parseCheckWorkerOutput(raw: string): CheckWorkerOutput {
+  const parsed: unknown = JSON.parse(raw);
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new Error('expected JSON object.');
+  }
+  const obj = parsed as Record<string, unknown>;
+  if (
+    !Array.isArray(obj.diagnostics) ||
+    !obj.diagnostics.every(d => typeof d === 'object' && d !== null && typeof (d as Record<string, unknown>).code === 'string')
+  ) {
+    throw new Error('"diagnostics" must be an array of diagnostic objects.');
+  }
+  if (
+    !Array.isArray(obj.areaTimings) ||
+    !obj.areaTimings.every(t => typeof t === 'object' && t !== null && typeof (t as Record<string, unknown>).area === 'string')
+  ) {
+    throw new Error('"areaTimings" must be an array of timing objects.');
+  }
+  return obj as unknown as CheckWorkerOutput;
+}
+
 /** Subprocess worker entrypoint (`canon __check-worker`) executing runtime checks for assigned areas. */
 export async function runCheckWorkerFromStdin(): Promise<number> {
   const raw = await readStdinUtf8();
-  const payload = JSON.parse(raw) as CheckWorkerInput;
+  const payload = parseCheckWorkerInput(raw);
   const parsedSpecs: CheckedFileInput[] = [];
   for (const f of payload.files) {
     const res = parse(f.content, f.file);
@@ -113,7 +161,7 @@ function spawnCheckWorker(cmd: string, prefixArgs: readonly string[], input: Che
       }
       try {
         const stdout = Buffer.concat(stdoutChunks).toString('utf8');
-        resolvePromise(JSON.parse(stdout) as CheckWorkerOutput);
+        resolvePromise(parseCheckWorkerOutput(stdout));
       } catch (err) {
         rejectPromise(new Error(`Invalid JSON from __check-worker: ${err instanceof Error ? err.message : String(err)}`));
       }

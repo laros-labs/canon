@@ -62,13 +62,7 @@ export function decodeEnumWireToCanon(
     : { kind: 'enum', area: meta.area, name: meta.name, member, ordinal };
 }
 
-export type WireToCanonFn = (
-  raw: unknown,
-  type: SemType,
-  opts: CodecOptions,
-  area: AreaEnv,
-  program: ProgramEnv,
-) => CanonValue;
+export type WireToCanonFn = (raw: unknown, type: SemType, opts: CodecOptions, area: AreaEnv, program: ProgramEnv) => CanonValue;
 
 export function evalDefaultExprToCanon(
   expr: Expr,
@@ -81,11 +75,16 @@ export function evalDefaultExprToCanon(
   while (e.kind === 'paren') e = e.inner;
   const u = unwrapType(type);
   switch (e.kind) {
-    case 'bool': return { kind: 'bool', value: e.value };
-    case 'int': return { kind: 'int', value: BigInt(e.value) };
-    case 'string': return { kind: 'string', value: e.value };
-    case 'unit': return { kind: 'unit' };
-    case 'none': return { kind: 'option', value: null };
+    case 'bool':
+      return { kind: 'bool', value: e.value };
+    case 'int':
+      return { kind: 'int', value: BigInt(e.value) };
+    case 'string':
+      return { kind: 'string', value: e.value };
+    case 'unit':
+      return { kind: 'unit' };
+    case 'none':
+      return { kind: 'option', value: null };
     case 'unary': {
       let op = e.operand;
       while (op.kind === 'paren') op = op.inner;
@@ -104,15 +103,44 @@ export function evalDefaultExprToCanon(
           ? { kind: 'lattice', area: meta.area, name: meta.name, member: seg, ordinal: ord }
           : { kind: 'enum', area: meta.area, name: meta.name, member: seg, ordinal: ord, ...(intValue !== undefined ? { intValue } : {}) };
       }
-      if (target.kind === 'union') return { kind: 'union', typeName: target.name, variant: seg, ordinal: Math.max(0, [...target.variants.keys()].indexOf(seg)), args: [] };
+      if (target.kind === 'union')
+        return {
+          kind: 'union',
+          typeName: target.name,
+          variant: seg,
+          ordinal: Math.max(0, [...target.variants.keys()].indexOf(seg)),
+          args: [],
+        };
       return { kind: 'string', value: seg };
     }
-    case 'list_lit': return { kind: 'list', elements: e.elements.map(el => evalDefaultExprToCanon(el, u.kind === 'list' ? u.elem : { kind: 'unit' }, area, program, resolveEnumMeta)) };
-    case 'set_lit': return makeCanonSet(e.elements.map(el => evalDefaultExprToCanon(el, u.kind === 'set' ? u.elem : { kind: 'unit' }, area, program, resolveEnumMeta)));
-    case 'tuple_lit': return { kind: 'tuple', elements: e.elements.map((el, i) => evalDefaultExprToCanon(el, (u.kind === 'tuple' ? u.elems[i] : undefined) ?? { kind: 'unit' }, area, program, resolveEnumMeta)) };
+    case 'list_lit':
+      return {
+        kind: 'list',
+        elements: e.elements.map(el =>
+          evalDefaultExprToCanon(el, u.kind === 'list' ? u.elem : { kind: 'unit' }, area, program, resolveEnumMeta),
+        ),
+      };
+    case 'set_lit':
+      return makeCanonSet(
+        e.elements.map(el => evalDefaultExprToCanon(el, u.kind === 'set' ? u.elem : { kind: 'unit' }, area, program, resolveEnumMeta)),
+      );
+    case 'tuple_lit':
+      return {
+        kind: 'tuple',
+        elements: e.elements.map((el, i) =>
+          evalDefaultExprToCanon(el, (u.kind === 'tuple' ? u.elems[i] : undefined) ?? { kind: 'unit' }, area, program, resolveEnumMeta),
+        ),
+      };
     case 'record_lit': {
       const fMap = u.kind === 'record' ? u.fields : undefined;
-      return { kind: 'record', ...(u.kind === 'record' && u.name !== undefined ? { typeName: u.name } : {}), fields: e.fields.map(f => ({ name: f.name.name, value: evalDefaultExprToCanon(f.value, fMap?.get(f.name.name) ?? { kind: 'unit' }, area, program, resolveEnumMeta) })) };
+      return {
+        kind: 'record',
+        ...(u.kind === 'record' && u.name !== undefined ? { typeName: u.name } : {}),
+        fields: e.fields.map(f => ({
+          name: f.name.name,
+          value: evalDefaultExprToCanon(f.value, fMap?.get(f.name.name) ?? { kind: 'unit' }, area, program, resolveEnumMeta),
+        })),
+      };
     }
     case 'named_variant_lit': {
       const vn = e.name.segments[e.name.segments.length - 1]?.name ?? '';
@@ -125,7 +153,8 @@ export function evalDefaultExprToCanon(
       });
       return { kind: 'union', typeName: target.name, variant: vn, ordinal: Math.max(0, [...target.variants.keys()].indexOf(vn)), args };
     }
-    default: return { kind: 'unit' };
+    default:
+      return { kind: 'unit' };
   }
 }
 
@@ -191,7 +220,8 @@ export function matchUntaggedVariant(
       const u0 = unwrapType(argTs[0]!);
       if (u0.kind === 'string' && typeof raw !== 'string') continue;
       if (u0.kind === 'bool' && typeof raw !== 'boolean') continue;
-      if ((u0.kind === 'int' || (u0.kind === 'refined' && u0.base === 'int')) && typeof raw !== 'number' && typeof raw !== 'bigint') continue;
+      if ((u0.kind === 'int' || (u0.kind === 'refined' && u0.base === 'int')) && typeof raw !== 'number' && typeof raw !== 'bigint')
+        continue;
       if (u0.kind === 'record' && (typeof raw !== 'object' || raw === null || Array.isArray(raw))) continue;
       try {
         matches.push({ kind: 'union', typeName, variant: vn, ordinal: idx, args: [wireToCanonValue(raw, argTs[0]!, opts, area, program)] });

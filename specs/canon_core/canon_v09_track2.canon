@@ -123,13 +123,11 @@ example "v0.9 track2 taint, pub ghost, and decimal parameter policies"
   expect not decimal_mul_precision_ok(20, 19)
 }
 
-enum Track2ParityCase = pub_ghost_rule | ghost_in_guard | ghost_in_return | ghost_in_runtime_assign | ghost_in_ghost_block | decimal_valid_38_38 | decimal_bad_p39 | decimal_bad_s_gt_p
-
-law live_v09_track2_parity [pure]
-  because "Live ghost-taint checker and Decimal(P, S) parameter validator match Track 2 policies across every case."
+law live_decimal_params_domain_parity [pure]
+  because "Live Decimal(P, S) validator matches decimal_params_valid across all precision and scale boundaries."
 {
-  for any c: Track2ParityCase:
-    live_v09_track2_case(c)
+  for any p: Int(min: 0, max: 40), s: Int(min: -1, max: 40):
+    live_decimal_params_valid(p, s) == decimal_params_valid(p, s)
 }
 
 law live_ghost_sink_and_erasure_parity [pure]

@@ -1,5 +1,10 @@
 import { codecForType, codecForTypeEntry, wireEnumMembers, type AppCodecMeta } from '../../../core/app-codec.ts';
-import { computeEnumCompanionNames, screamingSnake, type EnumCompanionEntryInput, type EnumCompanionNames } from './enum-companion-names.ts';
+import {
+  computeEnumCompanionNames,
+  screamingSnake,
+  type EnumCompanionEntryInput,
+  type EnumCompanionNames,
+} from './enum-companion-names.ts';
 import type { OrderedTypeEntry } from '../../../core/ir/name-tables.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import { tsAppLatticeOpStrategy } from '../canon_typescript.rules.canon.ts';

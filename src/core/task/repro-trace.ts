@@ -54,18 +54,40 @@ function serializeStateEntities(
   return { entities, nextEntityIds, hasEntities };
 }
 
-function serializeImportedStates(s: RuntimeState, program: ProgramEnv): Record<string, unknown> | undefined {
+function serializeStateFields(
+  s: RuntimeState,
+  areaEnv: AreaEnv | undefined,
+  fields: ReadonlySet<string> | undefined,
+): Record<string, unknown> | undefined {
+  if (fields === undefined || fields.size === 0) return undefined;
+  const out: Record<string, unknown> = {};
+  for (const fn of fields) {
+    const fv = s.state.get(fn);
+    if (fv === undefined) continue;
+    const ft = areaEnv?.stateFields.get(fn)?.type;
+    out[fn] = canonValueToTraceWire(fv, ft);
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function serializeImportedStates(
+  s: RuntimeState,
+  program: ProgramEnv,
+  overriddenState: ReadonlyMap<string, ReadonlySet<string>>,
+): Record<string, unknown> | undefined {
   if (s.imported === undefined || s.imported.size === 0) return undefined;
   const out: Record<string, unknown> = {};
   let anyDep = false;
   for (const [depName, depState] of s.imported) {
     const depArea = program.areas.get(depName);
     const serialized = serializeStateEntities(depState, depArea);
-    const subImported = serializeImportedStates(depState, program);
-    if (!serialized.hasEntities && subImported === undefined) continue;
+    const stateFields = serializeStateFields(depState, depArea, overriddenState.get(depName));
+    const subImported = serializeImportedStates(depState, program, overriddenState);
+    if (!serialized.hasEntities && stateFields === undefined && subImported === undefined) continue;
     anyDep = true;
     out[depName] = {
       ...(serialized.hasEntities ? { entities: serialized.entities, nextEntityIds: serialized.nextEntityIds } : {}),
+      ...(stateFields !== undefined ? { state: stateFields } : {}),
       ...(subImported !== undefined ? { imported: subImported } : {}),
     };
   }
@@ -93,6 +115,7 @@ export function buildCanonicalTraceFromExample(
   const state = cloneRuntimeState(init.state, true, true);
   const env = new Map<string, CanonValue>();
   const atomCursor = new Map<string, number>();
+  const overriddenState = new Map<string, Set<string>>();
   let hasCustomInitial = false;
 
   for (const g of ex.givens) {
@@ -167,6 +190,24 @@ export function buildCanonicalTraceFromExample(
         if (v === null) return { ok: false, message: `Cannot synthesize given "${g.name}".` };
         env.set(g.name, v);
       }
+    } else if (g.kind === 'state') {
+      const ownerArea = g.area ?? area.areaName;
+      if (ownerArea === area.areaName) hasCustomInitial = true;
+      const targetState = resolveTargetRuntimeState(state, ownerArea, area.areaName);
+      if (targetState === undefined) {
+        return { ok: false, message: `Cannot resolve area "${ownerArea}" for "given state.${g.field}".` };
+      }
+      try {
+        targetState.state.set(g.field, evalIrExpr(g.value, env, irArea, area, program, undefined, 0, hooks, g.type));
+        let set = overriddenState.get(ownerArea);
+        if (set === undefined) {
+          set = new Set<string>();
+          overriddenState.set(ownerArea, set);
+        }
+        set.add(g.field);
+      } catch (err) {
+        return { ok: false, message: formatTraceError(err) };
+      }
     } else if (g.kind === 'create') {
       if (g.entityArea === area.areaName) hasCustomInitial = true;
       const targetState = resolveTargetRuntimeState(state, g.entityArea, area.areaName);
@@ -199,7 +240,8 @@ export function buildCanonicalTraceFromExample(
   if (!validImp.ok) return { ok: false, message: validImp.message };
 
   const localSnap = serializeStateEntities(state, area);
-  const importedSnap = serializeImportedStates(state, program);
+  const localStateSnap = serializeStateFields(state, area, overriddenState.get(area.areaName));
+  const importedSnap = serializeImportedStates(state, program, overriddenState);
 
   let curState = state;
   const steps: CanonicalTraceStep[] = [];
@@ -288,8 +330,14 @@ export function buildCanonicalTraceFromExample(
     ok: true,
     trace: {
       area: area.areaName,
-      ...(hasCustomInitial || localSnap.hasEntities
-        ? { initialState: { entities: localSnap.entities, nextEntityIds: localSnap.nextEntityIds } }
+      ...(hasCustomInitial || localSnap.hasEntities || localStateSnap !== undefined
+        ? {
+            initialState: {
+              entities: localSnap.entities,
+              nextEntityIds: localSnap.nextEntityIds,
+              ...(localStateSnap !== undefined ? { state: localStateSnap } : {}),
+            },
+          }
         : {}),
       ...(importedSnap !== undefined ? { imported: importedSnap } : {}),
       steps,

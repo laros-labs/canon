@@ -37,11 +37,7 @@ function writeAndRunPython(
     }
     const driver = join(dir, '_driver.py');
     writeFileSync(driver, script, 'utf8');
-    const run = spawnSync(PYTHON, [driver], {
-      cwd: dir,
-      encoding: 'utf8',
-      env: { ...process.env, PYTHONPATH: dir },
-    });
+    const run = spawnSync(PYTHON, [driver], { cwd: dir, encoding: 'utf8', env: { ...process.env, PYTHONPATH: dir } });
     return { status: run.status ?? 1, stdout: run.stdout, stderr: run.stderr };
   } finally {
     rmSync(dir, { recursive: true, force: true });

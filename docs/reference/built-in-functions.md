@@ -4,15 +4,15 @@ Look up built-in operations for values, collections, decimals, intervals, and st
 
 ## Order and lattices
 
-| Form                                        | Signature                                                                      | Meaning                                                                        |
-| ------------------------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------ |
-| `bottom(L)` / `top(L)`                      | `(type L: lattice) -> L`                                                       | Least / greatest element of `lattice L`                                        |
-| `join(a, b)` / `meet(a, b)`                 | `(L, L) -> L` (`L: lattice`)                                                   | Least upper bound / greatest lower bound in `lattice L`                        |
-| `join_of(c, d)` / `meet_of(c, d)`           | `(Set<L> \| List<L>, L) -> L`                                                  | Order-independent lattice fold with `d` as the empty case                      |
-| `join_over(x in iter: expr)`                | `(Set<T> \| List<T>, expr: L) -> L`                                            | Maps `expr` over finite `iter` and joins in lattice `L` (`bottom(L)` if empty) |
-| `value_of(e)`                               | `(E: numeric enum) -> Int`                                                     | Returns the declared integer backing value of a typed `enum Name: Int` member  |
-| `min(a, b)` / `max(a, b)`                   | `(T, T) -> T` (`T`: `Int \| Decimal \| Timestamp \| Duration \| linear lattice`) | Lesser / greater of two totally ordered values (`E226` on partial lattice)   |
-| `min_of(c, default)` / `max_of(c, default)` | `(Set<T> \| List<T>, T) -> T`                                                  | Fold `min`/`max` over collection (`default` if empty)                          |
+| Form                                        | Signature                                                                        | Meaning                                                                        |
+| ------------------------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `bottom(L)` / `top(L)`                      | `(type L: lattice) -> L`                                                         | Least / greatest element of `lattice L`                                        |
+| `join(a, b)` / `meet(a, b)`                 | `(L, L) -> L` (`L: lattice`)                                                     | Least upper bound / greatest lower bound in `lattice L`                        |
+| `join_of(c, d)` / `meet_of(c, d)`           | `(Set<L> \| List<L>, L) -> L`                                                    | Order-independent lattice fold with `d` as the empty case                      |
+| `join_over(x in iter: expr)`                | `(Set<T> \| List<T>, expr: L) -> L`                                              | Maps `expr` over finite `iter` and joins in lattice `L` (`bottom(L)` if empty) |
+| `value_of(e)`                               | `(E: numeric enum) -> Int`                                                       | Returns the declared integer backing value of a typed `enum Name: Int` member  |
+| `min(a, b)` / `max(a, b)`                   | `(T, T) -> T` (`T`: `Int \| Decimal \| Timestamp \| Duration \| linear lattice`) | Lesser / greater of two totally ordered values (`E226` on partial lattice)     |
+| `min_of(c, default)` / `max_of(c, default)` | `(Set<T> \| List<T>, T) -> T`                                                    | Fold `min`/`max` over collection (`default` if empty)                          |
 
 ## Collections and pipe operator
 
@@ -35,42 +35,42 @@ Look up built-in operations for values, collections, decimals, intervals, and st
 
 Use the left-to-right pipe operator `|>` with built-in total list combinators and inline lambdas `fn(x) => expr` (lambdas are only accepted inside combinator lambda slots, `E322`):
 
-| Combinator                                     | Signature                                             | Meaning                                                                                   |
-| ---------------------------------------------- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `list_map(xs, fn(x) => e)`                     | `(List<T>, T -> U) -> List<U>`                        | Transforms each element in order                                                          |
-| `list_filter(xs, fn(x) => p)`                  | `(List<T>, T -> Bool) -> List<T>`                     | Keeps elements satisfying `p`                                                             |
-| `list_flat_map(xs, fn(x) => e)`                | `(List<T>, T -> List<U>) -> List<U>`                  | Maps and flattens one level                                                               |
-| `list_any(xs, fn(x) => p)`                     | `(List<T>, T -> Bool) -> Bool`                        | True if any element satisfies `p`                                                         |
-| `list_all(xs, fn(x) => p)`                     | `(List<T>, T -> Bool) -> Bool`                        | True if every element satisfies `p`                                                       |
-| `list_count(xs, fn(x) => p)`                   | `(List<T>, T -> Bool) -> Int`                         | Counts elements satisfying `p`                                                            |
-| `list_find(xs, fn(x) => p)`                    | `(List<T>, T -> Bool) -> T?`                          | Returns the first matching element, or `none`                                             |
-| `list_dedup_by(xs, fn(x) => k)`                | `(List<T>, T -> K: Eq) -> List<T>`                    | Keeps first occurrence per key (`E324` if non-`Eq`)                                       |
-| `list_take(xs, n)`                             | `(List<T>, Int) -> List<T>`                           | Clamped prefix of at most `max(0, n)` elements                                            |
-| `list_partition(xs, fn(x) => p)`               | `(List<T>, T -> Bool) -> (List<T>, List<T>)`          | Splits into `(matching, non_matching)` preserving order                                   |
-| `list_sort_by(xs, fn(x) => k)`                 | `(List<T>, T -> K: Ord \| asc(k) \| desc(k)) -> List<T>` | Stable sort; `asc`/`desc` are valid only inside `list_sort_by` (`E325`/`E326`)          |
-| `list_fold(xs, init, fn(acc, x) => e)`         | `(List<T>, A, (A, T) -> A) -> A`                      | Left fold; accumulator type must stay closed under `e` (`E329` on widening `Decimal`)     |
-| `list_group_by(xs, fn(x) => k)`                | `(List<T>, T -> K: Eq & Keyable) -> Map<K, List<T>>`  | Groups elements by key preserving element order (`E324`)                                  |
-| `list_min_by(xs, fn(x) => k)` / `list_max_by`  | `(List<T>, T -> K: Ord) -> T?`                        | First element with least/greatest key, or `none` if empty (`E325`)                        |
-| `list_sum(xs)`                                 | `(List<T>) -> T` (`T: Int \| Duration \| Decimal`)    | Sums list elements (alias for `sum` on lists)                                             |
+| Combinator                                    | Signature                                                | Meaning                                                                               |
+| --------------------------------------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `list_map(xs, fn(x) => e)`                    | `(List<T>, T -> U) -> List<U>`                           | Transforms each element in order                                                      |
+| `list_filter(xs, fn(x) => p)`                 | `(List<T>, T -> Bool) -> List<T>`                        | Keeps elements satisfying `p`                                                         |
+| `list_flat_map(xs, fn(x) => e)`               | `(List<T>, T -> List<U>) -> List<U>`                     | Maps and flattens one level                                                           |
+| `list_any(xs, fn(x) => p)`                    | `(List<T>, T -> Bool) -> Bool`                           | True if any element satisfies `p`                                                     |
+| `list_all(xs, fn(x) => p)`                    | `(List<T>, T -> Bool) -> Bool`                           | True if every element satisfies `p`                                                   |
+| `list_count(xs, fn(x) => p)`                  | `(List<T>, T -> Bool) -> Int`                            | Counts elements satisfying `p`                                                        |
+| `list_find(xs, fn(x) => p)`                   | `(List<T>, T -> Bool) -> T?`                             | Returns the first matching element, or `none`                                         |
+| `list_dedup_by(xs, fn(x) => k)`               | `(List<T>, T -> K: Eq) -> List<T>`                       | Keeps first occurrence per key (`E324` if non-`Eq`)                                   |
+| `list_take(xs, n)`                            | `(List<T>, Int) -> List<T>`                              | Clamped prefix of at most `max(0, n)` elements                                        |
+| `list_partition(xs, fn(x) => p)`              | `(List<T>, T -> Bool) -> (List<T>, List<T>)`             | Splits into `(matching, non_matching)` preserving order                               |
+| `list_sort_by(xs, fn(x) => k)`                | `(List<T>, T -> K: Ord \| asc(k) \| desc(k)) -> List<T>` | Stable sort; `asc`/`desc` are valid only inside `list_sort_by` (`E325`/`E326`)        |
+| `list_fold(xs, init, fn(acc, x) => e)`        | `(List<T>, A, (A, T) -> A) -> A`                         | Left fold; accumulator type must stay closed under `e` (`E329` on widening `Decimal`) |
+| `list_group_by(xs, fn(x) => k)`               | `(List<T>, T -> K: Eq & Keyable) -> Map<K, List<T>>`     | Groups elements by key preserving element order (`E324`)                              |
+| `list_min_by(xs, fn(x) => k)` / `list_max_by` | `(List<T>, T -> K: Ord) -> T?`                           | First element with least/greatest key, or `none` if empty (`E325`)                    |
+| `list_sum(xs)`                                | `(List<T>) -> T` (`T: Int \| Duration \| Decimal`)       | Sums list elements (alias for `sum` on lists)                                         |
 
 Non-lambda arguments passed to combinator lambda slots fail with `E323`.
 
 ## Decimals and intervals
 
-| Form                                           | Signature                                                            | Meaning                                                                             |
-| ---------------------------------------------- | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `decimal_from_int(n, scale)`                   | `(Int, IntLit) -> Decimal(P, S)`                                     | Constructs an exact decimal from an integer with literal scale `0..38` (`E328`)     |
-| `round_decimal(d, scale, mode)`                | `(Decimal, IntLit, RoundingMode) -> Decimal`                         | Rounds a decimal to literal scale `scale`                                           |
-| `fit_decimal(d, p, s)`                         | `(Decimal, IntLit, IntLit) -> Decimal(p, s)`                         | Bounds a decimal to literal precision `1 <= p <= 38` and scale `0 <= s <= p` (`E328`) |
-| `div_decimal(num, den, scale, mode)`           | `(Decimal, Decimal, IntLit, RoundingMode) -> Decimal`                | Explicit exact division (`/` is rejected on `Decimal`, `E330`)                      |
-| `interval_of(start, end)`                      | `(T, T) -> Interval<T>` (`T: Ord`)                                   | Constructs an interval over compatible `Ord` bounds (`E325` if non-`Ord`)           |
-| `interval_is_empty(iv)`                        | `(Interval<T>) -> Bool`                                              | True when the interval contains no elements                                         |
-| `interval_overlaps(a, b)`                      | `(Interval<T>, Interval<T>) -> Bool`                                 | True when two intervals share at least one point                                    |
-| `interval_contains(a, b)`                      | `(Interval<T>, Interval<T>) -> Bool`                                 | True when interval `a` encloses interval `b`                                        |
-| `interval_contains_elem(iv, x)`                | `(Interval<T>, T) -> Bool`                                           | True when scalar `x` lies inside `iv`                                               |
-| `interval_adjacent(a, b)`                      | `(Interval<T>, Interval<T>) -> Bool`                                 | True when `a` and `b` meet without overlapping                                      |
-| `interval_intersect(a, b)`                     | `(Interval<T>, Interval<T>) -> Interval<T>?`                         | Returns the overlapping sub-interval, or `none`                                     |
-| `interval_span(iv)`                            | `(Interval<T>) -> Int \| Duration \| Decimal`                        | Width between interval endpoints (`Int`, `Timestamp -> Duration`, or `Decimal`)     |
+| Form                                 | Signature                                             | Meaning                                                                               |
+| ------------------------------------ | ----------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `decimal_from_int(n, scale)`         | `(Int, IntLit) -> Decimal(P, S)`                      | Constructs an exact decimal from an integer with literal scale `0..38` (`E328`)       |
+| `round_decimal(d, scale, mode)`      | `(Decimal, IntLit, RoundingMode) -> Decimal`          | Rounds a decimal to literal scale `scale`                                             |
+| `fit_decimal(d, p, s)`               | `(Decimal, IntLit, IntLit) -> Decimal(p, s)`          | Bounds a decimal to literal precision `1 <= p <= 38` and scale `0 <= s <= p` (`E328`) |
+| `div_decimal(num, den, scale, mode)` | `(Decimal, Decimal, IntLit, RoundingMode) -> Decimal` | Explicit exact division (`/` is rejected on `Decimal`, `E330`)                        |
+| `interval_of(start, end)`            | `(T, T) -> Interval<T>` (`T: Ord`)                    | Constructs an interval over compatible `Ord` bounds (`E325` if non-`Ord`)             |
+| `interval_is_empty(iv)`              | `(Interval<T>) -> Bool`                               | True when the interval contains no elements                                           |
+| `interval_overlaps(a, b)`            | `(Interval<T>, Interval<T>) -> Bool`                  | True when two intervals share at least one point                                      |
+| `interval_contains(a, b)`            | `(Interval<T>, Interval<T>) -> Bool`                  | True when interval `a` encloses interval `b`                                          |
+| `interval_contains_elem(iv, x)`      | `(Interval<T>, T) -> Bool`                            | True when scalar `x` lies inside `iv`                                                 |
+| `interval_adjacent(a, b)`            | `(Interval<T>, Interval<T>) -> Bool`                  | True when `a` and `b` meet without overlapping                                        |
+| `interval_intersect(a, b)`           | `(Interval<T>, Interval<T>) -> Interval<T>?`          | Returns the overlapping sub-interval, or `none`                                       |
+| `interval_span(iv)`                  | `(Interval<T>) -> Int \| Duration \| Decimal`         | Width between interval endpoints (`Int`, `Timestamp -> Duration`, or `Decimal`)       |
 
 ## Strings and time
 
@@ -92,17 +92,17 @@ Non-lambda arguments passed to combinator lambda slots fail with `E323`.
 
 ## State, StorePort, and time operators
 
-| Form                          | Signature                                      | Meaning                                                                              |
-| ----------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `instances(X)`                | `(type X: atom \| entity) -> Set<X>`           | Fixed atom universe or current live entity set (requires index in `StorePort`, `E426`) |
-| `scan_all(X)`                 | `(type X: entity) -> Set<X>`                   | Explicit unindexed full entity scan in `StorePort` specs (emits advisory `W431`)     |
+| Form                          | Signature                                      | Meaning                                                                                     |
+| ----------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `instances(X)`                | `(type X: atom \| entity) -> Set<X>`           | Fixed atom universe or current live entity set (requires index in `StorePort`, `E426`)      |
+| `scan_all(X)`                 | `(type X: entity) -> Set<X>`                   | Explicit unindexed full entity scan in `StorePort` specs (emits advisory `W431`)            |
 | `next_seq(state.field)`       | `(state Int field) -> Int`                     | Allocates the next monotonic sequence number in actions/effects (no duplicate `:=`, `E215`) |
-| `live(e)`                     | `(E: entity) -> Bool`                          | Equivalent to `e in instances(E)`                                                    |
-| `at(s_var, expr)`             | `(state, T) -> T` _(multi-state `[any]` laws)_ | Evaluates `StateReader` operations inside `expr` against state snapshot `s_var`      |
-| `next(expr)`                  | `(T) -> T` in step laws and action returns     | Evaluates `StateReader` operations inside `expr` against post-state                  |
-| `once(p)` / `historically(p)` | `(Bool) -> Bool` _(reachable laws)_            | Past temporal operators that include the current state                               |
-| `unchanged(target, ...)`      | `(entity \| state.field, ...) -> Bool`         | Asserts live set & all `var` fields of named targets equal before and after the step |
-| `unchanged_all`               | `Bool` _(reachable `step` laws)_               | Expands to `unchanged(...)` across all declared `entity` types and `state` fields    |
+| `live(e)`                     | `(E: entity) -> Bool`                          | Equivalent to `e in instances(E)`                                                           |
+| `at(s_var, expr)`             | `(state, T) -> T` _(multi-state `[any]` laws)_ | Evaluates `StateReader` operations inside `expr` against state snapshot `s_var`             |
+| `next(expr)`                  | `(T) -> T` in step laws and action returns     | Evaluates `StateReader` operations inside `expr` against post-state                         |
+| `once(p)` / `historically(p)` | `(Bool) -> Bool` _(reachable laws)_            | Past temporal operators that include the current state                                      |
+| `unchanged(target, ...)`      | `(entity \| state.field, ...) -> Bool`         | Asserts live set & all `var` fields of named targets equal before and after the step        |
+| `unchanged_all`               | `Bool` _(reachable `step` laws)_               | Expands to `unchanged(...)` across all declared `entity` types and `state` fields           |
 
 ## Deterministic evaluation
 

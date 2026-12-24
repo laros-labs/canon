@@ -11,11 +11,7 @@ import {
   untaggedObjectDisjoint,
 } from '../../canon_core.rules.canon.ts';
 import type { TaggedDiscriminator } from '../../canon_core.types.canon.ts';
-import {
-  resolveVariantCodecOptions,
-  resolveWireFieldName,
-  type CodecOptions,
-} from '../../config-codec.ts';
+import { resolveVariantCodecOptions, resolveWireFieldName, type CodecOptions } from '../../config-codec.ts';
 import type { Span } from '../../diagnostics.ts';
 import { matchesPattern } from '../../string-formats.ts';
 import type { SemType } from '../../types.ts';
@@ -50,10 +46,7 @@ function placeholderForShape(s: WireShape | undefined): unknown {
   }
 }
 
-export function witnessObjectJson(
-  a: Extract<WireShape, { kind: 'object' }>,
-  b: Extract<WireShape, { kind: 'object' }>,
-): string {
+export function witnessObjectJson(a: Extract<WireShape, { kind: 'object' }>, b: Extract<WireShape, { kind: 'object' }>): string {
   const keys = [...new Set([...a.reqKeys, ...b.reqKeys])].filter(k => a.allKeys.has(k) && b.allKeys.has(k)).sort();
   const obj: Record<string, unknown> = {};
   for (const k of keys) {
@@ -172,7 +165,11 @@ export function checkTaggedUnionCollisions(
     const tagField = (vCfg?.tag_field ? vCfg.tag_field : undefined) ?? opts.tag_field ?? defaultTagField;
     const nf = u.namedVariants?.get(vn);
     if (nf !== undefined && nf.length > 0) {
-      const vOpts = resolveVariantCodecOptions(opts, vn, nf.map(f => f.name));
+      const vOpts = resolveVariantCodecOptions(
+        opts,
+        vn,
+        nf.map(f => f.name),
+      );
       for (const f of nf) {
         const wk = resolveWireFieldName(f.name, vOpts);
         if (discriminatorCollides(f.name === tagField, wk === tagField)) {

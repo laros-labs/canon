@@ -157,7 +157,15 @@ def _run_binds_repro_suite(om, payload: dict, codec: dict, area: str, sf: str, d
         ran += 1; ex_name, ex_span, state, env, collected, ok_flag = ex["name"], ex["span"], om.create_initial_state(), {}, [], True
         try:
             for g in ex.get("givens", []):
-                val = _eval_ir(g["value"], env, state, om, bound_fns) if g["kind"] == "assigned" else _sample_fallback(g["type"], om, random.Random(42))
+                gk = g.get("kind")
+                if gk == "state":
+                    val = _eval_ir(g["value"], env, state, om, bound_fns)
+                    ga = g.get("area")
+                    target_st = (state.imported[ga] if isinstance(state.imported, dict) else getattr(state.imported, ga)) if ga and ga != area else state
+                    target_st.state[g["field"]] = val
+                    collected.append((val, g["type"]))
+                    continue
+                val = _eval_ir(g["value"], env, state, om, bound_fns) if gk == "assigned" else _sample_fallback(g["type"], om, random.Random(42))
                 env[g["name"]] = val; collected.append((val, g["type"]))
             for st_item in ex.get("stmts", []):
                 sk = st_item["kind"]

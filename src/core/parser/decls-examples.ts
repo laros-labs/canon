@@ -22,25 +22,49 @@ export function parseExampleDecl(p: ParserCursor): ExampleDecl {
       if (seenRunStmt) {
         p.errorAt('E101', p.prev().span, 'All "given" statements must appear before "let", "step", and "expect" statements.');
       }
-      const gName = p.expectContextualIdent('snake', 'Given binding');
-      if (p.matchPunct(':')) {
-        const typeRef = parseTypeRef(p, 'pascal');
-        let fields: readonly FieldInit[] | undefined;
-        if (p.matchPunct('{')) {
-          fields = p.atPunct('}') ? [] : parseFieldInitList(p);
-          p.expectPunct('}');
-        }
-        givens.push({
-          kind: 'typed',
-          name: gName,
-          typeRef,
-          ...(fields !== undefined ? { fields } : {}),
-          span: makeSpan(gStart, p.prev().span.end),
-        });
-      } else {
+      if (p.atKw('state') && p.atPunct('.', 1)) {
+        p.expectKw('state');
+        p.expectPunct('.');
+        const field = p.expectContextualIdent('snake', 'State field');
         p.expectPunct('=');
-        const value = p.atKw('create') ? parseCreateExpr(p) : parseExpr(p, true);
-        givens.push({ kind: 'assigned', name: gName, value, span: makeSpan(gStart, value.span.end) });
+        const value = parseExpr(p, true);
+        givens.push({ kind: 'state', field, value, span: makeSpan(gStart, value.span.end) });
+      } else if (
+        p.atContextualIdent() &&
+        p.atPunct('::', 1) &&
+        p.peek(2).kind === 'kw' &&
+        p.peek(2).text === 'state' &&
+        p.atPunct('.', 3)
+      ) {
+        const area = p.expectContextualIdent('snake', 'Area name');
+        p.expectPunct('::');
+        p.expectKw('state');
+        p.expectPunct('.');
+        const field = p.expectContextualIdent('snake', 'State field');
+        p.expectPunct('=');
+        const value = parseExpr(p, true);
+        givens.push({ kind: 'state', area, field, value, span: makeSpan(gStart, value.span.end) });
+      } else {
+        const gName = p.expectContextualIdent('snake', 'Given binding');
+        if (p.matchPunct(':')) {
+          const typeRef = parseTypeRef(p, 'pascal');
+          let fields: readonly FieldInit[] | undefined;
+          if (p.matchPunct('{')) {
+            fields = p.atPunct('}') ? [] : parseFieldInitList(p);
+            p.expectPunct('}');
+          }
+          givens.push({
+            kind: 'typed',
+            name: gName,
+            typeRef,
+            ...(fields !== undefined ? { fields } : {}),
+            span: makeSpan(gStart, p.prev().span.end),
+          });
+        } else {
+          p.expectPunct('=');
+          const value = p.atKw('create') ? parseCreateExpr(p) : parseExpr(p, true);
+          givens.push({ kind: 'assigned', name: gName, value, span: makeSpan(gStart, value.span.end) });
+        }
       }
     } else if (p.matchKw('let')) {
       seenRunStmt = true;

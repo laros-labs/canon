@@ -78,10 +78,7 @@ export interface InvalidNeighborCase {
   readonly source: string;
   readonly codec: CodecOptions;
   readonly expectedStaticError?: string;
-  readonly runtimeDecoderCase?: {
-    readonly typeName: string;
-    readonly invalidPayloads: readonly unknown[];
-  };
+  readonly runtimeDecoderCase?: { readonly typeName: string; readonly invalidPayloads: readonly unknown[] };
 }
 
 export interface ShrinkResult {
@@ -262,9 +259,7 @@ function buildBlock(kind: GeneratedFeatureKind, idx: number, rng: SeededRng): Ge
         id,
         kind,
         stateFields: [`ghost var ${sf}: Int = 0`],
-        decls: [
-          `action note_ghost_${idx}(v: Int) because "Pure ghost write." {\n  state.${sf} := v\n}`,
-        ],
+        decls: [`action note_ghost_${idx}(v: Int) because "Pure ghost write." {\n  state.${sf} := v\n}`],
       };
     }
     case 'recursive_record': {
@@ -290,10 +285,7 @@ export function generateProgram(seed: number, opts?: GenerateProgramOptions): Ge
   const selected = opts?.features !== undefined ? [...pool] : rng.shuffle(pool).slice(0, count);
   const blocks = selected.map((kind, idx) => buildBlock(kind, idx, rng));
   const areaName = opts?.areaName ?? `fuzz_${seed >>> 0}`;
-  const codec: CodecOptions = {
-    temporal: opts?.temporal ?? 'iso_string',
-    decimal: opts?.decimal ?? 'string',
-  };
+  const codec: CodecOptions = { temporal: opts?.temporal ?? 'iso_string', decimal: opts?.decimal ?? 'string' };
   return { seed: seed >>> 0, areaName, codec, blocks };
 }
 
@@ -366,8 +358,14 @@ export function generateInvalidNeighbors(seed: number): readonly InvalidNeighbor
       runtimeDecoderCase: {
         typeName: 'DecMap',
         invalidPayloads: [
-          [['1.00', 1], ['01.00', 2]],
-          [['1.00', 1], ['1.00', 1]],
+          [
+            ['1.00', 1],
+            ['01.00', 2],
+          ],
+          [
+            ['1.00', 1],
+            ['1.00', 1],
+          ],
         ],
       },
     },
@@ -378,11 +376,7 @@ export function generateInvalidNeighbors(seed: number): readonly InvalidNeighbor
       source: `canon 0.9\narea inv_ts_${s}\npub record TsBox { ts: Timestamp }\npub rule ts_echo(x: Timestamp) -> Timestamp because "Echo." = x\n`,
       runtimeDecoderCase: {
         typeName: 'TsBox',
-        invalidPayloads: [
-          { ts: '2026-01-01T00:00:00+0200' },
-          { ts: '2026-01-01T00:00:00' },
-          { ts: '2026-01-01T00:00:00+02' },
-        ],
+        invalidPayloads: [{ ts: '2026-01-01T00:00:00+0200' }, { ts: '2026-01-01T00:00:00' }, { ts: '2026-01-01T00:00:00+02' }],
       },
     },
   ];

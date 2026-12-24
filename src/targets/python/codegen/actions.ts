@@ -325,10 +325,7 @@ function emitEffectsPy(lines: string[], effects: readonly IrEffect[], eCtx: PyCo
       const loopCtx = withBinding(eCtx, eff.item, iv, eff.itemType);
       const iterCode = compilePyExpr(eff.iter, eCtx);
       const iterU = unwrapType(eff.iter.type);
-      const iterExpr =
-        iterU.kind === 'set'
-          ? `canon_sort(list(${iterCode}), ${pyCompareFnExprForType(eff.itemType, eCtx)})`
-          : iterCode;
+      const iterExpr = iterU.kind === 'set' ? `canon_sort(list(${iterCode}), ${pyCompareFnExprForType(eff.itemType, eCtx)})` : iterCode;
       lines.push(`${pad}for ${iv} in ${iterExpr}:`);
       emitEffectsPy(lines, eff.effects, loopCtx, `${pad}    `);
     } else if (eff.kind === 'ghost_block') {
@@ -350,7 +347,8 @@ function collectEffectSummary(effects: readonly IrEffect[]): { hasStateAssign: b
       if (eff.kind === 'assign_state') hasStateAssign = true;
       else if (eff.kind === 'assign_entity') updated = true;
       else if (eff.kind === 'destroy') destroyed.add(eff.entityName);
-      else if (eff.kind === 'block' || eff.kind === 'for_each' || eff.kind === 'for_each_in' || eff.kind === 'ghost_block') walk(eff.effects);
+      else if (eff.kind === 'block' || eff.kind === 'for_each' || eff.kind === 'for_each_in' || eff.kind === 'ghost_block')
+        walk(eff.effects);
       else if (eff.kind === 'if') {
         walk(eff.thenEffects);
         if (eff.elseEffects !== undefined) walk(eff.elseEffects);

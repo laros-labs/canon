@@ -4,12 +4,7 @@
  * while keeping plain `String` parameters verbatim even when matching a handle spelling.
  */
 
-import {
-  AdapterDiagnosticError,
-  parseHandleKind,
-  type EntityHandle,
-  type StepHandles,
-} from '../../core/adapter.ts';
+import { AdapterDiagnosticError, parseHandleKind, type EntityHandle, type StepHandles } from '../../core/adapter.ts';
 import { protocolTranslationAction } from '../../core/runtime/canon_witnesses.rules.canon.ts';
 import type { ProtocolChannel } from '../../core/runtime/canon_witnesses.types.canon.ts';
 import { unwrapType, type SemType } from '../../core/types.ts';
@@ -32,7 +27,10 @@ function wrapOutboundValueWithType(
           throw new AdapterDiagnosticError('E509', `Subprocess "${adapterName}" expected ${u.name} handle on ${channel}, got "${val}".`);
         }
         if (parseHandleKind(val) !== u.name) {
-          throw new AdapterDiagnosticError('E509', `Subprocess "${adapterName}" handle kind mismatch on ${channel}: expected "${u.name}", got "${val}".`);
+          throw new AdapterDiagnosticError(
+            'E509',
+            `Subprocess "${adapterName}" handle kind mismatch on ${channel}: expected "${u.name}", got "${val}".`,
+          );
         }
         protocolTranslationAction(channel, 'val_entity_ref', true);
         return makeTaggedHandleRef(u.name, handles.toReal(val as EntityHandle));
@@ -60,7 +58,9 @@ function wrapOutboundValueWithType(
       if (val instanceof Set) return new Set([...val].map(el => wrapOutboundValueWithType(channel, el, u.elem, handles, adapterName)));
       return Array.isArray(val) ? val.map(el => wrapOutboundValueWithType(channel, el, u.elem, handles, adapterName)) : val;
     case 'tuple':
-      return Array.isArray(val) ? val.map((el, i) => (u.elems[i] !== undefined ? wrapOutboundValueWithType(channel, el, u.elems[i]!, handles, adapterName) : el)) : val;
+      return Array.isArray(val)
+        ? val.map((el, i) => (u.elems[i] !== undefined ? wrapOutboundValueWithType(channel, el, u.elems[i]!, handles, adapterName) : el))
+        : val;
     case 'result':
       if (typeof val === 'object' && !Array.isArray(val)) {
         const rec = val as Record<string, unknown>;
@@ -76,7 +76,10 @@ function wrapOutboundValueWithType(
         for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
           if (v === undefined) continue;
           const ft = u.fields.get(k);
-          out[k] = ft !== undefined ? wrapOutboundValueWithType(channel, v, ft, handles, adapterName) : translateOutboundProtocolValue(channel, v, handles, adapterName);
+          out[k] =
+            ft !== undefined
+              ? wrapOutboundValueWithType(channel, v, ft, handles, adapterName)
+              : translateOutboundProtocolValue(channel, v, handles, adapterName);
         }
         return out;
       }
@@ -85,7 +88,10 @@ function wrapOutboundValueWithType(
       if (val instanceof Map) {
         const out = new Map<unknown, unknown>();
         for (const [k, v] of val) {
-          out.set(wrapOutboundValueWithType(channel, k, u.key, handles, adapterName), wrapOutboundValueWithType(channel, v, u.value, handles, adapterName));
+          out.set(
+            wrapOutboundValueWithType(channel, k, u.key, handles, adapterName),
+            wrapOutboundValueWithType(channel, v, u.value, handles, adapterName),
+          );
         }
         return out;
       }
@@ -107,7 +113,9 @@ function wrapOutboundValueWithType(
           if (argTs !== undefined && Array.isArray(rec['args'])) {
             return {
               kind: variant,
-              args: rec['args'].map((a, i) => (argTs[i] !== undefined ? wrapOutboundValueWithType(channel, a, argTs[i]!, handles, adapterName) : a)),
+              args: rec['args'].map((a, i) =>
+                argTs[i] !== undefined ? wrapOutboundValueWithType(channel, a, argTs[i]!, handles, adapterName) : a,
+              ),
             };
           }
           if (argTs !== undefined) return { kind: variant };
@@ -138,9 +146,10 @@ export function wrapOutboundArgsWithSchemas(
   for (const [k, v] of Object.entries(args)) {
     if (v === undefined) continue;
     const schema = Object.hasOwn(schemas, k) ? schemas[k] : undefined;
-    out[k] = schema !== undefined
-      ? wrapOutboundValueWithType(channel, v, schema, handles, adapterName)
-      : translateOutboundProtocolValue(channel, v, handles, adapterName);
+    out[k] =
+      schema !== undefined
+        ? wrapOutboundValueWithType(channel, v, schema, handles, adapterName)
+        : translateOutboundProtocolValue(channel, v, handles, adapterName);
   }
   return out;
 }

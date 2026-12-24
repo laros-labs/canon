@@ -54,11 +54,7 @@ function runPyAuditProbes(): PyProbeResults {
   }
   const area = checked.program.areas.get('py_audit')!;
   const codec: CodecOptions = { temporal: 'iso_string', decimal: 'string' };
-  const pySrc = generatePythonAppCode({
-    area,
-    program: checked.program,
-    options: { codec },
-  });
+  const pySrc = generatePythonAppCode({ area, program: checked.program, options: { codec } });
 
   const driver = `
 import json

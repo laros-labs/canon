@@ -36,10 +36,7 @@ function joinDir(dir: string, file: string): string {
  * `_commands_canon.py`, and `_inmemory_canon.py`, and preserves unstripped IR
  * for `_adapter_hooks_canon.py`.
  */
-export function generatePythonStoreFiles(
-  program: ProgramEnv,
-  options?: Readonly<Record<string, unknown>>,
-): readonly EmittedFile[] {
+export function generatePythonStoreFiles(program: ProgramEnv, options?: Readonly<Record<string, unknown>>): readonly EmittedFile[] {
   const cfg = readPyStoreConfig(options);
   const pubOnly = cfg.pub_only ?? true;
   const fileSuffix = cfg.file_suffix ?? '_store_canon.py';

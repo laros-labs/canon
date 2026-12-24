@@ -3,7 +3,15 @@ import type { IrArea, IrExpr } from '../ir/types.ts';
 import { unwrapType, type SemType } from '../types.ts';
 import { sumDecimals, type CanonDecimal } from './decimal.ts';
 import { evalIrBalancedPair, type EvalIrExprFn } from './hints.ts';
-import { canonValueEquals, compareCanonValues, EvalAbortError, makeCanonMap, makeCanonSet, type CanonValue, type StateReaderHooks } from './values.ts';
+import {
+  canonValueEquals,
+  compareCanonValues,
+  EvalAbortError,
+  makeCanonMap,
+  makeCanonSet,
+  type CanonValue,
+  type StateReaderHooks,
+} from './values.ts';
 
 function lookupLatticeSem(area: AreaEnv, program: ProgramEnv, lArea: string, lName: string) {
   const owner = program.areas.get(lArea) ?? area;

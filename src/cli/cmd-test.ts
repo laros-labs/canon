@@ -16,7 +16,13 @@ import type { AreaRunnerContext, SuiteRunSummary } from '../targets/ts/runner-ty
 import { formatCliDiagnosticsHuman, formatCliUsageError, hasHelpFlag, parseCliWithNodeUtil, subcommandUsage } from './args.ts';
 import { runTargetAnalysisChecks } from './cmd-check.ts';
 import { withWorkspaceLockSlot } from './lockdir-node.ts';
-import { coverageFlagOutcome, testEmitsDiagnostic, testEmitsHygieneCode, witnessCacheCliMode, witnessCacheCliValid } from './canon_cli.rules.canon.ts';
+import {
+  coverageFlagOutcome,
+  testEmitsDiagnostic,
+  testEmitsHygieneCode,
+  witnessCacheCliMode,
+  witnessCacheCliValid,
+} from './canon_cli.rules.canon.ts';
 import type { CoverageFlagOutcome, WitnessCacheCliMode } from './canon_cli.types.canon.ts';
 import { testExitCode } from './canon_cli_workspace.rules.canon.ts';
 import { executeTsAreasTestRun, parseTargetListFlag } from './target-select.ts';
@@ -101,11 +107,12 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
     return 2;
   }
   const cacheCliMode: WitnessCacheCliMode = witnessCacheCliMode(hasCustomCache, disableWitnessCache);
-  const witnessCacheDir = cacheCliMode === 'cache_disabled'
-    ? undefined
-    : cacheCliMode === 'cache_custom'
-      ? resolve(cwd, (rawWitnessCache as string).trim())
-      : resolve(cfgRes.workspaceRoot, '.canon', 'witnesses');
+  const witnessCacheDir =
+    cacheCliMode === 'cache_disabled'
+      ? undefined
+      : cacheCliMode === 'cache_custom'
+        ? resolve(cwd, (rawWitnessCache as string).trim())
+        : resolve(cfgRes.workspaceRoot, '.canon', 'witnesses');
 
   let cliRuns: number | undefined;
   if (typeof parsed.values.runs === 'string') {

@@ -13,7 +13,14 @@ export type CanonValue =
   | { readonly kind: 'timestamp'; readonly ticks: bigint }
   | { readonly kind: 'duration'; readonly ticks: bigint }
   | { readonly kind: 'string'; readonly value: string }
-  | { readonly kind: 'enum'; readonly area: string; readonly name: string; readonly member: string; readonly ordinal: number; readonly intValue?: number }
+  | {
+      readonly kind: 'enum';
+      readonly area: string;
+      readonly name: string;
+      readonly member: string;
+      readonly ordinal: number;
+      readonly intValue?: number;
+    }
   | { readonly kind: 'lattice'; readonly area: string; readonly name: string; readonly member: string; readonly ordinal: number }
   | { readonly kind: 'option'; readonly value: CanonValue | null }
   | { readonly kind: 'result'; readonly ok: boolean; readonly value: CanonValue }

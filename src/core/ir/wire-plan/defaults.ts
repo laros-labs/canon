@@ -6,11 +6,7 @@
 import type { Expr } from '../../ast-expr.ts';
 import { codecForType, type AppCodecMeta } from '../../app-codec.ts';
 import { mapKeyInsertDecision, resolveWireDefault } from '../../canon_core.rules.canon.ts';
-import type {
-  DefaultPresence,
-  DefaultResolution,
-  MapKeyInsertVerdict,
-} from '../../canon_core.types.canon.ts';
+import type { DefaultPresence, DefaultResolution, MapKeyInsertVerdict } from '../../canon_core.types.canon.ts';
 import { formatDecimal } from '../../eval/decimal.ts';
 import { evalIrExpr } from '../../eval/ir-exec.ts';
 import type { CanonValue } from '../../eval/values.ts';
@@ -23,11 +19,7 @@ import type { CodecFieldOptionMode, CodecOptions } from '../../config-codec.ts';
 import { unwrapType, type SemType } from '../../types.ts';
 
 export type MapKeyModeSpec =
-  | 'default'
-  | 'decimal'
-  | 'timestamp'
-  | { readonly tuple: readonly MapKeyModeSpec[] }
-  | { readonly list: MapKeyModeSpec };
+  'default' | 'decimal' | 'timestamp' | { readonly tuple: readonly MapKeyModeSpec[] } | { readonly list: MapKeyModeSpec };
 
 /** Recursively derives a JSON-serializable map-key normalization descriptor (unwrapping `Option`, `Tuple`, `List`/`Set`). */
 export function mapKeyModeSpec(t: SemType, meta: AppCodecMeta, opts: CodecOptions): MapKeyModeSpec {
@@ -50,12 +42,7 @@ export function mapKeyModeSpec(t: SemType, meta: AppCodecMeta, opts: CodecOption
 }
 
 /** Evaluates a default expression via Core `evalClosedDefaultExpr` using `AppCodecMeta` context. */
-export function evalDefaultEntryFromMeta(
-  expr: Expr,
-  expectedType: SemType,
-  meta: AppCodecMeta,
-  ownerLabel: string,
-): ClosedDefaultEntry {
+export function evalDefaultEntryFromMeta(expr: Expr, expectedType: SemType, meta: AppCodecMeta, ownerLabel: string): ClosedDefaultEntry {
   if (meta.area === undefined || meta.program === undefined) {
     throw new Error(`Missing Core area/program context for evaluating closed default on ${ownerLabel}`);
   }
@@ -72,11 +59,7 @@ export function evalClosedDefaultExpr(
   expectedType: ClosedDefaultEntry['expectedType'],
   area: AreaEnv,
   program: ProgramEnv,
-  meta: {
-    readonly ownerKind: ClosedDefaultEntry['ownerKind'];
-    readonly ownerName: string;
-    readonly fieldName: string;
-  },
+  meta: { readonly ownerKind: ClosedDefaultEntry['ownerKind']; readonly ownerName: string; readonly fieldName: string },
 ): ClosedDefaultEntry {
   const id = `${area.areaName}:${meta.ownerKind}:${meta.ownerName}.${meta.fieldName}`;
   const source = { area: area.areaName, symbol: `${meta.ownerName}.${meta.fieldName}`, span: expr.span };
@@ -85,7 +68,16 @@ export function evalClosedDefaultExpr(
     const baseCtx: LowerContext = { area, program, vars: new Map(), pureCache: new WeakMap() };
     const irExpr = lowerExpr(expr, baseCtx, expectedType);
     const value = evalIrExpr(irExpr, new Map(), irArea, area, program, undefined, 0, undefined, expectedType);
-    return { id, ownerKind: meta.ownerKind, ownerName: meta.ownerName, fieldName: meta.fieldName, expectedType, status: 'ok', value, source };
+    return {
+      id,
+      ownerKind: meta.ownerKind,
+      ownerName: meta.ownerName,
+      fieldName: meta.fieldName,
+      expectedType,
+      status: 'ok',
+      value,
+      source,
+    };
   } catch (err) {
     return {
       id,
@@ -194,7 +186,9 @@ export interface DuplicateMapKeyDiagnostic {
  */
 export function checkUniqueSemanticMapKeys(
   entries: readonly (readonly [CanonValue, CanonValue])[],
-): { readonly ok: true; readonly verdict: 'map_insert_ok' } | { readonly ok: false; readonly verdict: 'map_reject_duplicate'; readonly conflict: DuplicateMapKeyDiagnostic } {
+):
+  | { readonly ok: true; readonly verdict: 'map_insert_ok' }
+  | { readonly ok: false; readonly verdict: 'map_reject_duplicate'; readonly conflict: DuplicateMapKeyDiagnostic } {
   const seen = new Map<string, { readonly index: number; readonly valueKey: string }>();
   for (let i = 0; i < entries.length; i++) {
     const [k, v] = entries[i]!;

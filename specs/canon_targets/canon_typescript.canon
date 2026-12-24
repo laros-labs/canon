@@ -34,9 +34,9 @@ area canon_typescript
   binds fn live_gate5_union_discriminator(s: TaggedUnionShape, t: Gate5WireTarget) -> String = "../../tests/dogfood-adapters/v09-track1-wire-binds.ts"::liveGate5UnionDiscriminator
   binds fn live_gate5_untagged_decimal_tsc_ok() -> Bool = "../../tests/dogfood-adapters/v09-track1-wire-binds.ts"::liveGate5UntaggedDecimalTscOk
   binds fn live_gate7_default_value(d: Gate7DefaultCase, t: Gate7DefaultTarget) -> String = "../../tests/dogfood-adapters/v09-track1-wire-binds.ts"::liveGate7DefaultValue
-  binds fn live_ts_store_parity_case(c: TsStoreParityCase) -> Bool = "../../tests/dogfood-adapters/v09-track3-binds.ts"::liveTsStoreParityCase
+  binds fn live_ts_store_config_ok(has_reads: Bool, use_metior: Bool) -> Bool = "../../tests/dogfood-adapters/v09-track3-binds.ts"::liveTsStoreConfigOk
   binds fn live_ts_store_ghost_witness(has_ghost_entity: Bool, has_ghost_state: Bool) -> Bool = "../../tests/dogfood-adapters/v09-track3-binds.ts"::liveTsStoreGhostWitness
-  binds fn live_ts_track4_case(c: TsTrack4ParityCase) -> Bool = "../../tests/dogfood-adapters/v09-track4-binds.ts"::liveTsTrack4Case
+  binds fn live_ts_adapter_contract_ok(is_keyed: Bool, has_ghost_entity: Bool, has_ghost_state: Bool) -> Bool = "../../tests/dogfood-adapters/v09-track4-binds.ts"::liveTsAdapterContractOk
   binds fn live_ts_pilot_case(c: TsPilotCase) -> Bool = "../../tests/dogfood-adapters/consolidation-t1-binds.ts"::liveTsPilotCase
   binds fn live_ts_pilot_no_local_eval() -> Bool = "../../tests/dogfood-adapters/consolidation-t1-binds.ts"::liveTsPilotNoLocalEval
   binds fn live_ts_isolation_case(c: TsIsolationCase) -> Bool = "../../tests/dogfood-adapters/consolidation-t1a-binds.ts"::liveTsIsolationCase

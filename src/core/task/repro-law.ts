@@ -28,6 +28,7 @@ import { validateWitnessValue } from '../runtime/witness-value.ts';
 import type { SourceFileInput } from '../target.ts';
 import type { SemType } from '../types.ts';
 import { evaluateGuardReproVerdict, taskReproWitnessDomainStatus } from './canon_task.rules.canon.ts';
+import { REPRO_GUARD_OUTCOME_MEMBERS } from './canon_task.types.canon.ts';
 import { mergeMissingHeadUses } from './repro-spec.ts';
 import type { ReproLawWitnessEntry } from './types.ts';
 
@@ -105,14 +106,7 @@ function hydratePools(
 }
 
 function failInvalid(message: string, danglingHandle = false): LawWitnessEvalResult {
-  return {
-    ok: false,
-    unsupported: true,
-    domainInvalid: !danglingHandle,
-    danglingHandle,
-    guardHit: false,
-    message,
-  };
+  return { ok: false, unsupported: true, domainInvalid: !danglingHandle, danglingHandle, guardHit: false, message };
 }
 
 function evalLawWithWitness(
@@ -284,10 +278,18 @@ export function evaluateTransplantedLawWitnessRepro(params: {
   }
   const targetMatches = witness.area === entry.area && witness.law === entry.lawName;
   if (taskReproWitnessDomainStatus(true, true, true, targetMatches) === 'task_repro_reject_e703') {
-    return errDiag('head_error', 'E703', `Repro witness "${entry.witnessPath}" targets ${witness.area}::${witness.law}, not ${entry.area}::${entry.lawName}.`);
+    return errDiag(
+      'head_error',
+      'E703',
+      `Repro witness "${entry.witnessPath}" targets ${witness.area}::${witness.law}, not ${entry.area}::${entry.lawName}.`,
+    );
   }
   if (witness.pureArgs === undefined && witness.trace === undefined) {
-    return errDiag('head_error', 'E703', `Repro witness "${entry.witnessPath}" for ${entry.area}::${entry.lawName} contains neither pureArgs nor trace.`);
+    return errDiag(
+      'head_error',
+      'E703',
+      `Repro witness "${entry.witnessPath}" for ${entry.area}::${entry.lawName} contains neither pureArgs nor trace.`,
+    );
   }
   const headArea = headProgram.areas.get(entry.area);
   const headIr = headArea !== undefined ? getOrLowerArea(headArea, headProgram) : undefined;
@@ -300,14 +302,26 @@ export function evaluateTransplantedLawWitnessRepro(params: {
   if (headRes.unsupported) {
     // Delegate F18 domain/handle rejection to the generated spec rule (ignores fingerprint match).
     taskReproWitnessDomainStatus(true, !headRes.domainInvalid, !headRes.danglingHandle, targetMatches);
-    return errDiag('head_error', 'E703', `Repro witness "${entry.witnessPath}" is invalid on HEAD for ${entry.area}::${entry.lawName}: ${headRes.message ?? 'invalid witness'}`);
+    return errDiag(
+      'head_error',
+      'E703',
+      `Repro witness "${entry.witnessPath}" is invalid on HEAD for ${entry.area}::${entry.lawName}: ${headRes.message ?? 'invalid witness'}`,
+    );
   }
   if (witness.kind === 'coverage' && !headRes.guardHit) {
-    return errDiag('head_error', 'E708', `Repro coverage witness "${entry.witnessPath}" does not hit the guard of ${entry.area}::${entry.lawName} on HEAD.`);
+    return errDiag(
+      'head_error',
+      'E708',
+      `Repro coverage witness "${entry.witnessPath}" does not hit the guard of ${entry.area}::${entry.lawName} on HEAD.`,
+    );
   }
   if (baseSpecFiles.length === 0) {
     return !headRes.ok
-      ? errDiag('head_error', 'E708', `Repro witness "${entry.witnessPath}" fails law ${entry.area}::${entry.lawName} on HEAD: ${headRes.message ?? 'law failed'}`)
+      ? errDiag(
+          'head_error',
+          'E708',
+          `Repro witness "${entry.witnessPath}" fails law ${entry.area}::${entry.lawName} on HEAD: ${headRes.message ?? 'law failed'}`,
+        )
       : errDiag('baseline_error', 'E703', `Baseline specs at "${shortSha}" are unavailable for law repro ${entry.area}::${entry.lawName}.`);
   }
 
@@ -317,16 +331,30 @@ export function evaluateTransplantedLawWitnessRepro(params: {
   for (const bf of baseSpecFiles) {
     const parsed = parse(bf.content, bf.path);
     parseErrs.push(...parsed.diagnostics.filter(d => d.severity === 'error'));
-    if (parsed.ast !== null) { parsedList.push({ file: bf.path, ast: parsed.ast }); baseAreaNames.add(parsed.ast.area.name.name); }
+    if (parsed.ast !== null) {
+      parsedList.push({ file: bf.path, ast: parsed.ast });
+      baseAreaNames.add(parsed.ast.area.name.name);
+    }
   }
   if (parseErrs.length > 0) {
-    return errDiag('baseline_error', 'E703', `Baseline spec parse error at "${shortSha}" prevents evaluating law repro ${entry.area}::${entry.lawName}: ${parseErrs.map(d => d.message).join('; ')}`);
+    return errDiag(
+      'baseline_error',
+      'E703',
+      `Baseline spec parse error at "${shortSha}" prevents evaluating law repro ${entry.area}::${entry.lawName}: ${parseErrs.map(d => d.message).join('; ')}`,
+    );
   }
-  const baseInputs: CheckedFileInput[] = parsedList.map(item => ({ file: item.file, ast: { ...item.ast, decls: item.ast.decls.filter(d => d.kind !== 'ExampleDecl') } }));
+  const baseInputs: CheckedFileInput[] = parsedList.map(item => ({
+    file: item.file,
+    ast: { ...item.ast, decls: item.ast.decls.filter(d => d.kind !== 'ExampleDecl') },
+  }));
   const baseChecked = checkProgram(baseInputs, { draft });
   const baseStaticErrs = baseChecked.diagnostics.filter(d => d.severity === 'error' && !d.code.startsWith('E4'));
   if (baseStaticErrs.length > 0) {
-    return errDiag('baseline_error', 'E703', `Baseline spec check error at "${shortSha}" prevents evaluating law repro ${entry.area}::${entry.lawName}: ${baseStaticErrs.map(d => d.message).join('; ')}`);
+    return errDiag(
+      'baseline_error',
+      'E703',
+      `Baseline spec check error at "${shortSha}" prevents evaluating law repro ${entry.area}::${entry.lawName}: ${baseStaticErrs.map(d => d.message).join('; ')}`,
+    );
   }
 
   let evalProgram = baseChecked.program;
@@ -339,20 +367,40 @@ export function evaluateTransplantedLawWitnessRepro(params: {
       const declsNoExamples = item.ast.decls.filter(d => d.kind !== 'ExampleDecl');
       if (item.ast.area.name.name === entry.area && !item.ast.area.isFragment) {
         targetFile = item.file;
-        return { file: item.file, ast: { ...item.ast, uses: mergeMissingHeadUses(item.ast.uses, headArea, baseAreaNames), decls: [...declsNoExamples, headLawAst] } };
+        return {
+          file: item.file,
+          ast: { ...item.ast, uses: mergeMissingHeadUses(item.ast.uses, headArea, baseAreaNames), decls: [...declsNoExamples, headLawAst] },
+        };
       }
       return { file: item.file, ast: { ...item.ast, decls: declsNoExamples } };
     });
     if (targetFile === undefined) {
       return !headRes.ok
-        ? errDiag('head_error', 'E708', `Repro witness "${entry.witnessPath}" fails law ${entry.area}::${entry.lawName} on HEAD: ${headRes.message ?? 'law failed'}`)
+        ? errDiag(
+            'head_error',
+            'E708',
+            `Repro witness "${entry.witnessPath}" fails law ${entry.area}::${entry.lawName} on HEAD: ${headRes.message ?? 'law failed'}`,
+          )
         : { kind: 'ready', baseFailed: true, headPassed: true, reason: `Area ${entry.area} does not exist on base.` };
     }
     const txChecked = checkProgram(txInputs, { draft });
-    if (txChecked.diagnostics.some(d => d.severity === 'error' && !d.code.startsWith('E4') && (d.area === entry.area || d.file === targetFile))) {
+    if (
+      txChecked.diagnostics.some(
+        d => d.severity === 'error' && !d.code.startsWith('E4') && (d.area === entry.area || d.file === targetFile),
+      )
+    ) {
       return !headRes.ok
-        ? errDiag('head_error', 'E708', `Repro witness "${entry.witnessPath}" fails law ${entry.area}::${entry.lawName} on HEAD: ${headRes.message ?? 'law failed'}`)
-        : { kind: 'ready', baseFailed: true, headPassed: true, reason: `Transplanted law ${entry.area}::${entry.lawName} fails static check on base.` };
+        ? errDiag(
+            'head_error',
+            'E708',
+            `Repro witness "${entry.witnessPath}" fails law ${entry.area}::${entry.lawName} on HEAD: ${headRes.message ?? 'law failed'}`,
+          )
+        : {
+            kind: 'ready',
+            baseFailed: true,
+            headPassed: true,
+            reason: `Transplanted law ${entry.area}::${entry.lawName} fails static check on base.`,
+          };
     }
     evalProgram = txChecked.program;
     evalArea = evalProgram.areas.get(entry.area);
@@ -360,28 +408,63 @@ export function evaluateTransplantedLawWitnessRepro(params: {
     evalLaw = evalIr?.laws.find(l => l.name === entry.lawName);
     if (evalArea === undefined || evalIr === undefined || evalLaw === undefined) {
       return !headRes.ok
-        ? errDiag('head_error', 'E708', `Repro witness "${entry.witnessPath}" fails law ${entry.area}::${entry.lawName} on HEAD: ${headRes.message ?? 'law failed'}`)
-        : { kind: 'ready', baseFailed: true, headPassed: true, reason: `Transplanted law ${entry.area}::${entry.lawName} could not be lowered on base.` };
+        ? errDiag(
+            'head_error',
+            'E708',
+            `Repro witness "${entry.witnessPath}" fails law ${entry.area}::${entry.lawName} on HEAD: ${headRes.message ?? 'law failed'}`,
+          )
+        : {
+            kind: 'ready',
+            baseFailed: true,
+            headPassed: true,
+            reason: `Transplanted law ${entry.area}::${entry.lawName} could not be lowered on base.`,
+          };
     }
   }
 
   const baseRes = evalLawWithWitness(evalLaw, evalIr, evalArea, evalProgram, witness);
   if (baseRes.unsupported) {
     taskReproWitnessDomainStatus(true, !baseRes.domainInvalid, !baseRes.danglingHandle, targetMatches);
-    return errDiag('baseline_error', 'E703', `Repro witness "${entry.witnessPath}" is invalid or unsupported on base for ${entry.area}::${entry.lawName}: ${baseRes.message ?? 'unsupported witness'}`);
+    return errDiag(
+      'baseline_error',
+      'E703',
+      `Repro witness "${entry.witnessPath}" is invalid or unsupported on base for ${entry.area}::${entry.lawName}: ${baseRes.message ?? 'unsupported witness'}`,
+    );
   }
   const verdict = evaluateGuardReproVerdict(true, baseRes.guardHit, !baseRes.ok, headRes.guardHit, headRes.ok);
+  void REPRO_GUARD_OUTCOME_MEMBERS;
   switch (verdict) {
     case 'repro_guard_verified_red_to_green':
-      return { kind: 'ready', baseFailed: true, headPassed: true, reason: baseRes.message ?? `Witness failed law ${entry.area}::${entry.lawName} on base.` };
+      return {
+        kind: 'ready',
+        baseFailed: true,
+        headPassed: true,
+        reason: baseRes.message ?? `Witness failed law ${entry.area}::${entry.lawName} on base.`,
+      };
     case 'repro_guard_lost':
-      return errDiag('head_error', 'E708', `Guard lost: repro witness "${entry.witnessPath}" hit the guard and failed on base, but no longer hits the guard of ${entry.area}::${entry.lawName} on HEAD.`);
+      return errDiag(
+        'head_error',
+        'E708',
+        `Guard lost: repro witness "${entry.witnessPath}" hit the guard and failed on base, but no longer hits the guard of ${entry.area}::${entry.lawName} on HEAD.`,
+      );
     case 'repro_guard_head_still_red':
-      return errDiag('head_error', 'E708', `Repro witness "${entry.witnessPath}" fails law ${entry.area}::${entry.lawName} on HEAD: ${headRes.message ?? 'law failed'}`);
+      return errDiag(
+        'head_error',
+        'E708',
+        `Repro witness "${entry.witnessPath}" fails law ${entry.area}::${entry.lawName} on HEAD: ${headRes.message ?? 'law failed'}`,
+      );
     case 'repro_guard_base_not_red':
       return baseRes.ok
-        ? errDiag('already_passes_on_base', 'E707', `Repro law witness ${entry.area}::${entry.lawName} ("${entry.witnessPath}") already passes on base (expected failure on base, pass on HEAD).`)
-        : errDiag('baseline_error', 'E703', `Repro witness "${entry.witnessPath}" did not hit the guard on base for ${entry.area}::${entry.lawName}.`);
+        ? errDiag(
+            'already_passes_on_base',
+            'E707',
+            `Repro law witness ${entry.area}::${entry.lawName} ("${entry.witnessPath}") already passes on base (expected failure on base, pass on HEAD).`,
+          )
+        : errDiag(
+            'baseline_error',
+            'E703',
+            `Repro witness "${entry.witnessPath}" did not hit the guard on base for ${entry.area}::${entry.lawName}.`,
+          );
     case 'repro_guard_invalid_witness':
       return errDiag('head_error', 'E703', `Repro witness "${entry.witnessPath}" is invalid for ${entry.area}::${entry.lawName}.`);
   }

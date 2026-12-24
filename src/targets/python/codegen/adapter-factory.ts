@@ -29,9 +29,7 @@ function renderPythonAdapterModule(plan: PyAdapterAreaPlan): string {
   const actionNames = plan.actions.map(a => a.name);
   const queryNames = plan.queries.map(q => q.name);
   const entityGhostMap = emitPyDictLiteral(
-    plan.entities
-      .filter(e => e.ghostFields.length > 0)
-      .map(e => [e.name, emitPyListLiteral(e.ghostFields)] as const),
+    plan.entities.filter(e => e.ghostFields.length > 0).map(e => [e.name, emitPyListLiteral(e.ghostFields)] as const),
   );
   const stateGhostList = emitPyListLiteral(plan.ghostStateFields);
 
@@ -55,7 +53,7 @@ function renderPythonAdapterModule(plan: PyAdapterAreaPlan): string {
     '',
     'def _validate_fallible_result(raw: Any) -> dict[str, Any]:',
     '    if not isinstance(raw, dict) or not isinstance(raw.get("ok"), bool) or "value" not in raw:',
-    '        raise ValueError("Fallible CanonResult must be a dict with boolean \'ok\' and \'value\'.")',
+    "        raise ValueError(\"Fallible CanonResult must be a dict with boolean 'ok' and 'value'.\")",
     '    return {"ok": raw["ok"], "value": copy.deepcopy(raw["value"])}',
     '',
     '',
@@ -175,13 +173,7 @@ function renderPythonAdapterModule(plan: PyAdapterAreaPlan): string {
     );
   }
 
-  lines.push(
-    '',
-    '',
-    `class ${clsAdapter}:`,
-    `    """Driver-passing Canon SpecAdapter wrapper for area '${plan.area.areaName}'."""`,
-    '',
-  );
+  lines.push('', '', `class ${clsAdapter}:`, `    """Driver-passing Canon SpecAdapter wrapper for area '${plan.area.areaName}'."""`, '');
 
   if (plan.hasAnyGhost) {
     lines.push(
@@ -383,10 +375,7 @@ export function buildPythonAdapterFiles(
   for (const area of program.areaOrder) {
     const plan = buildAreaPlan(area, program, pubOnly, fileSuffix);
     const dir = cfg.areas?.[area.areaName] ?? defaultDir;
-    files.push({
-      path: joinDir(dir, plan.fileName),
-      content: renderPythonAdapterModule(plan),
-    });
+    files.push({ path: joinDir(dir, plan.fileName), content: renderPythonAdapterModule(plan) });
   }
   return files;
 }

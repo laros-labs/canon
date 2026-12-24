@@ -17,7 +17,11 @@ import {
   type UnionPatternProjectionPlan,
 } from './types.ts';
 
-function lookupUnionType(area: AreaEnv, program: ProgramEnv, typeName: string | undefined): Extract<SemType, { kind: 'union' }> | undefined {
+function lookupUnionType(
+  area: AreaEnv,
+  program: ProgramEnv,
+  typeName: string | undefined,
+): Extract<SemType, { kind: 'union' }> | undefined {
   if (typeName === undefined) return undefined;
   const local = area.types.get(typeName)?.semType ?? area.importedTypes.get(typeName)?.semType;
   if (local !== undefined) {
@@ -280,12 +284,34 @@ export function analyzeAreaTransactionPlan(
   }
   for (const q of irArea.queries) {
     for (const req of q.requires) onExpr(req, 'query', q.name);
-    analyzePreEffects(q.preEffects, 'query', q.name, q.params.map(p => p.name), area, program, unionPatterns, chooses, setOps, onExpr);
+    analyzePreEffects(
+      q.preEffects,
+      'query',
+      q.name,
+      q.params.map(p => p.name),
+      area,
+      program,
+      unionPatterns,
+      chooses,
+      setOps,
+      onExpr,
+    );
     if (q.returnExpr !== undefined) onExpr(q.returnExpr, 'query', q.name);
   }
   for (const a of irArea.actions) {
     for (const req of a.requires) onExpr(req, 'action', a.name);
-    analyzePreEffects(a.preEffects, 'action', a.name, a.params.map(p => p.name), area, program, unionPatterns, chooses, setOps, onExpr);
+    analyzePreEffects(
+      a.preEffects,
+      'action',
+      a.name,
+      a.params.map(p => p.name),
+      area,
+      program,
+      unionPatterns,
+      chooses,
+      setOps,
+      onExpr,
+    );
     for (const eff of a.effects) onEffect(eff, 'action', a.name);
     if (a.returnExpr !== undefined) onExpr(a.returnExpr, 'action', a.name);
   }

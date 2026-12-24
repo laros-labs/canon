@@ -31,10 +31,14 @@ export { finalizeWithResiduals, mergeJsonSchemaFragments, type JsonSchemaObj, ty
 
 function boundKeyword(op: '<' | '<=' | '>' | '>=', n: number): JsonSchemaObj {
   switch (op) {
-    case '<': return { exclusiveMaximum: n };
-    case '<=': return { maximum: n };
-    case '>': return { exclusiveMinimum: n };
-    case '>=': return { minimum: n };
+    case '<':
+      return { exclusiveMaximum: n };
+    case '<=':
+      return { maximum: n };
+    case '>':
+      return { exclusiveMinimum: n };
+    case '>=':
+      return { minimum: n };
   }
 }
 
@@ -61,18 +65,24 @@ function lenKeyword(targetType: SemType | undefined, op: '<' | '<=' | '>' | '>='
   const minKey = isArr ? 'minItems' : 'minLength';
   const maxKey = isArr ? 'maxItems' : 'maxLength';
   switch (op) {
-    case '==': return { [minKey]: n, [maxKey]: n };
-    case '>=': return { [minKey]: n };
-    case '>': return { [minKey]: n + 1 };
-    case '<=': return { [maxKey]: n };
-    case '<': return { [maxKey]: Math.max(0, n - 1) };
+    case '==':
+      return { [minKey]: n, [maxKey]: n };
+    case '>=':
+      return { [minKey]: n };
+    case '>':
+      return { [minKey]: n + 1 };
+    case '<=':
+      return { [maxKey]: n };
+    case '<':
+      return { [maxKey]: Math.max(0, n - 1) };
   }
 }
 
 function lowerCombinatorCall(expr: Expr, ctx: PredicateLowerContext): PredicateLowerResult | null {
   const e = unwrapParen(expr);
   if (e.kind !== 'builtin' && e.kind !== 'call') return null;
-  const name = e.kind === 'builtin' ? e.name : e.callee.kind === 'ref' && e.callee.name.segments.length === 1 ? e.callee.name.segments[0]!.name : null;
+  const name =
+    e.kind === 'builtin' ? e.name : e.callee.kind === 'ref' && e.callee.name.segments.length === 1 ? e.callee.name.segments[0]!.name : null;
   if ((name !== 'list_all' && name !== 'list_any') || e.args.length !== 2) return null;
   const path = extractSelfFieldPath(e.args[0]!, ctx.selfVar);
   const lam = unwrapParen(e.args[1]!);
@@ -80,16 +90,30 @@ function lowerCombinatorCall(expr: Expr, ctx: PredicateLowerContext): PredicateL
   const fType = fieldTypeAt(ctx.selfType, path);
   const fu = fType !== undefined ? unwrapType(fType) : undefined;
   const elemType = fu?.kind === 'list' ? fu.elem : undefined;
-  const sub = lowerPredicateToJsonSchema(lam.body, { ...ctx, selfVar: lam.params[0]!.name.name, ...(elemType !== undefined ? { selfType: elemType } : {}) });
+  const sub = lowerPredicateToJsonSchema(lam.body, {
+    ...ctx,
+    selfVar: lam.params[0]!.name.name,
+    ...(elemType !== undefined ? { selfType: elemType } : {}),
+  });
   if (sub.schema === null) return { schema: null, residuals: sub.residuals };
   const leaf: JsonSchemaObj = name === 'list_all' ? { items: sub.schema } : { contains: sub.schema, minContains: 1 };
   return { schema: wrapFieldPath(path, leaf, ctx), residuals: sub.residuals };
 }
 
-function lowerListCountCompare(left: Expr, op: '==' | '<' | '<=' | '>' | '>=', right: Expr, ctx: PredicateLowerContext): PredicateLowerResult | null {
+function lowerListCountCompare(
+  left: Expr,
+  op: '==' | '<' | '<=' | '>' | '>=',
+  right: Expr,
+  ctx: PredicateLowerContext,
+): PredicateLowerResult | null {
   const l = unwrapParen(left);
   const count = asIntLiteral(right);
-  const lcName = l.kind === 'builtin' ? l.name : l.kind === 'call' && l.callee.kind === 'ref' && l.callee.name.segments.length === 1 ? l.callee.name.segments[0]!.name : null;
+  const lcName =
+    l.kind === 'builtin'
+      ? l.name
+      : l.kind === 'call' && l.callee.kind === 'ref' && l.callee.name.segments.length === 1
+        ? l.callee.name.segments[0]!.name
+        : null;
   if (count === null || (l.kind !== 'builtin' && l.kind !== 'call') || lcName !== 'list_count' || l.args.length !== 2) return null;
   const path = extractSelfFieldPath(l.args[0]!, ctx.selfVar);
   const lam = unwrapParen(l.args[1]!);
@@ -97,14 +121,25 @@ function lowerListCountCompare(left: Expr, op: '==' | '<' | '<=' | '>' | '>=', r
   const fType = fieldTypeAt(ctx.selfType, path);
   const fu = fType !== undefined ? unwrapType(fType) : undefined;
   const elemType = fu?.kind === 'list' ? fu.elem : undefined;
-  const sub = lowerPredicateToJsonSchema(lam.body, { ...ctx, selfVar: lam.params[0]!.name.name, ...(elemType !== undefined ? { selfType: elemType } : {}) });
+  const sub = lowerPredicateToJsonSchema(lam.body, {
+    ...ctx,
+    selfVar: lam.params[0]!.name.name,
+    ...(elemType !== undefined ? { selfType: elemType } : {}),
+  });
   if (sub.schema === null) return { schema: null, residuals: sub.residuals };
   const containsObj: JsonSchemaObj = { contains: sub.schema };
-  if (op === '==') { containsObj.minContains = count; containsObj.maxContains = count; }
-  else if (op === '>=') containsObj.minContains = count;
+  if (op === '==') {
+    containsObj.minContains = count;
+    containsObj.maxContains = count;
+  } else if (op === '>=') containsObj.minContains = count;
   else if (op === '>') containsObj.minContains = count + 1;
-  else if (op === '<=') { containsObj.minContains = 0; containsObj.maxContains = count; }
-  else { containsObj.minContains = 0; containsObj.maxContains = Math.max(0, count - 1); }
+  else if (op === '<=') {
+    containsObj.minContains = 0;
+    containsObj.maxContains = count;
+  } else {
+    containsObj.minContains = 0;
+    containsObj.maxContains = Math.max(0, count - 1);
+  }
   return { schema: wrapFieldPath(path, containsObj, ctx), residuals: sub.residuals };
 }
 
@@ -182,7 +217,10 @@ function lowerGridCall(expr: Expr, ctx: PredicateLowerContext): PredicateLowerRe
     let cond: JsonSchemaObj | null = {};
     for (let i = 0; i < row.patterns.length; i++) {
       const ps = lowerPattern(row.patterns[i]!, e.args[i]!, ctx);
-      if (ps === null) { cond = null; break; }
+      if (ps === null) {
+        cond = null;
+        break;
+      }
       cond = mergeJsonSchemaFragments(cond, ps);
     }
     entries.push({ cond, outcome: row.outcome.expr });
@@ -209,7 +247,12 @@ export function lowerPredicateToJsonSchema(rawExpr: Expr, ctx: PredicateLowerCon
   if (e.kind === 'unary' && e.op === 'not') {
     const inner = unwrapParen(e.operand);
     const anyComb = lowerCombinatorCall(inner, ctx);
-    const innerName = inner.kind === 'builtin' ? inner.name : inner.kind === 'call' && inner.callee.kind === 'ref' && inner.callee.name.segments.length === 1 ? inner.callee.name.segments[0]!.name : null;
+    const innerName =
+      inner.kind === 'builtin'
+        ? inner.name
+        : inner.kind === 'call' && inner.callee.kind === 'ref' && inner.callee.name.segments.length === 1
+          ? inner.callee.name.segments[0]!.name
+          : null;
     if (anyComb !== null && innerName === 'list_any' && anyComb.schema !== null) {
       const props = anyComb.schema.properties as Record<string, JsonSchemaObj> | undefined;
       if (props !== undefined) {
@@ -242,7 +285,14 @@ export function lowerPredicateToJsonSchema(rawExpr: Expr, ctx: PredicateLowerCon
     if (e.op === 'implies') {
       const le = unwrapParen(e.left);
       const re = unwrapParen(e.right);
-      if (le.kind === 'binary' && le.op === '!=' && unwrapParen(le.right).kind === 'none' && re.kind === 'binary' && re.op === '!=' && unwrapParen(re.right).kind === 'none') {
+      if (
+        le.kind === 'binary' &&
+        le.op === '!=' &&
+        unwrapParen(le.right).kind === 'none' &&
+        re.kind === 'binary' &&
+        re.op === '!=' &&
+        unwrapParen(re.right).kind === 'none'
+      ) {
         const lp = extractSelfFieldPath(le.left, ctx.selfVar);
         const rp = extractSelfFieldPath(re.left, ctx.selfVar);
         if (lp?.length === 1 && rp?.length === 1) {
@@ -280,7 +330,10 @@ export function lowerPredicateToJsonSchema(rawExpr: Expr, ctx: PredicateLowerCon
             const leaf: JsonSchemaObj = e.op === '!=' ? pos : { not: pos };
             return { schema: lPath.length > 1 ? wrapFieldPath(lPath.slice(0, -1), leaf, ctx) : leaf, residuals: [] };
           }
-          return { schema: wrapFieldPath(lPath, e.op === '==' ? { const: rLit.value } : { not: { const: rLit.value } }, ctx), residuals: [] };
+          return {
+            schema: wrapFieldPath(lPath, e.op === '==' ? { const: rLit.value } : { not: { const: rLit.value } }, ctx),
+            residuals: [],
+          };
         }
         if (isSelfRef(fieldSide, ctx.selfVar) && rLit !== null) {
           return { schema: e.op === '==' ? { const: rLit.value } : { not: { const: rLit.value } }, residuals: [] };
@@ -301,7 +354,12 @@ export function lowerPredicateToJsonSchema(rawExpr: Expr, ctx: PredicateLowerCon
           : lUn.kind === 'call' && lUn.callee.kind === 'ref' && lUn.callee.name.segments.length === 1
             ? lUn.callee.name.segments[0]!.name
             : null;
-      if ((sizeOrLenName === 'len' || sizeOrLenName === 'size') && (lUn.kind === 'builtin' || lUn.kind === 'call') && lUn.args.length === 1 && rNum !== null) {
+      if (
+        (sizeOrLenName === 'len' || sizeOrLenName === 'size') &&
+        (lUn.kind === 'builtin' || lUn.kind === 'call') &&
+        lUn.args.length === 1 &&
+        rNum !== null
+      ) {
         if (isSelfRef(lUn.args[0]!, ctx.selfVar)) return { schema: lenKeyword(ctx.selfType, e.op, rNum), residuals: [] };
         const p = extractSelfFieldPath(lUn.args[0]!, ctx.selfVar);
         if (p !== null) {
@@ -309,10 +367,14 @@ export function lowerPredicateToJsonSchema(rawExpr: Expr, ctx: PredicateLowerCon
             const req = ctx.recordRequiredCount ?? 0;
             const fixed = ctx.recordFixedCount ?? 0;
             const restSchema: JsonSchemaObj =
-              e.op === '==' ? { minProperties: req + rNum, maxProperties: fixed + rNum }
-                : e.op === '>=' ? { minProperties: req + rNum }
-                  : e.op === '>' ? { minProperties: req + rNum + 1 }
-                    : e.op === '<=' ? { maxProperties: fixed + rNum }
+              e.op === '=='
+                ? { minProperties: req + rNum, maxProperties: fixed + rNum }
+                : e.op === '>='
+                  ? { minProperties: req + rNum }
+                  : e.op === '>'
+                    ? { minProperties: req + rNum + 1 }
+                    : e.op === '<='
+                      ? { maxProperties: fixed + rNum }
                       : { maxProperties: fixed + Math.max(0, rNum - 1) };
             return { schema: restSchema, residuals: [] };
           }

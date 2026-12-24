@@ -18,11 +18,7 @@ export interface RuntimeHelperSpec {
 export const V09_INTERVAL_TYPE_NAMES = new Set<string>(['CanonInterval']);
 
 export const V09_INTERVAL_RUNTIME_BLOCKS: readonly RuntimeHelperSpec[] = [
-  {
-    name: 'CanonInterval',
-    deps: [],
-    lines: ['export type CanonInterval<T> = Readonly<{ start: T; end: T }>;'],
-  },
+  { name: 'CanonInterval', deps: [], lines: ['export type CanonInterval<T> = Readonly<{ start: T; end: T }>;'] },
   {
     name: 'intervalOf',
     deps: ['CanonInterval'],
@@ -103,7 +99,9 @@ export const V09_INTERVAL_RUNTIME_BLOCKS: readonly RuntimeHelperSpec[] = [
   {
     name: 'intervalSpanDecimal',
     deps: ['CanonInterval', 'CanonDecimal', 'subCanonDecimal'],
-    lines: ['export function intervalSpanDecimal(i: CanonInterval<CanonDecimal>): CanonDecimal { return subCanonDecimal(i.end, i.start); }'],
+    lines: [
+      'export function intervalSpanDecimal(i: CanonInterval<CanonDecimal>): CanonDecimal { return subCanonDecimal(i.end, i.start); }',
+    ],
   },
 ];
 
@@ -166,8 +164,20 @@ export const V09_LIST_RUNTIME_BLOCKS: readonly RuntimeHelperSpec[] = [
       '}',
     ],
   },
-  { name: 'list_find', deps: [], lines: ['export function list_find<T>(xs: readonly T[], pred: (x: T) => boolean): T | null { for (const x of xs) if (pred(x)) return x; return null; }'] },
-  { name: 'list_find_boxed', deps: ['CanonOption', 'canonSome', 'canonNone'], lines: ['export function list_find_boxed<T>(xs: readonly T[], pred: (x: T) => boolean): CanonOption<T> { for (const x of xs) if (pred(x)) return canonSome(x); return canonNone<T>(); }'] },
+  {
+    name: 'list_find',
+    deps: [],
+    lines: [
+      'export function list_find<T>(xs: readonly T[], pred: (x: T) => boolean): T | null { for (const x of xs) if (pred(x)) return x; return null; }',
+    ],
+  },
+  {
+    name: 'list_find_boxed',
+    deps: ['CanonOption', 'canonSome', 'canonNone'],
+    lines: [
+      'export function list_find_boxed<T>(xs: readonly T[], pred: (x: T) => boolean): CanonOption<T> { for (const x of xs) if (pred(x)) return canonSome(x); return canonNone<T>(); }',
+    ],
+  },
   {
     name: 'list_partition',
     deps: [],
@@ -216,11 +226,41 @@ export const V09_LIST_RUNTIME_BLOCKS: readonly RuntimeHelperSpec[] = [
       '}',
     ],
   },
-  { name: 'list_sort_by', deps: [], lines: ['export function list_sort_by<T, K extends readonly unknown[]>(xs: readonly T[], keyFn: (item: T) => K, cmpKeys: (a: K, b: K) => number): readonly T[] { return xs.map((item, idx) => ({ item, idx, keys: keyFn(item) })).sort((a, b) => { const c = cmpKeys(a.keys, b.keys); return c !== 0 ? c : a.idx - b.idx; }).map((d) => d.item); }'] },
-  { name: 'list_min_by', deps: [], lines: ['export function list_min_by<T, K>(xs: readonly T[], keyFn: (x: T) => K, keyCmp: (a: K, b: K) => number = canonCompare): T | null { if (xs.length === 0) return null; let best = xs[0]!; let bestK = keyFn(best); for (let i = 1; i < xs.length; i++) { const x = xs[i]!; const k = keyFn(x); if (keyCmp(k, bestK) < 0) { best = x; bestK = k; } } return best; }'] },
-  { name: 'list_min_by_boxed', deps: ['CanonOption', 'canonSome', 'canonNone', 'canonCompare'], lines: ['export function list_min_by_boxed<T, K>(xs: readonly T[], keyFn: (x: T) => K, keyCmp: (a: K, b: K) => number = canonCompare): CanonOption<T> { if (xs.length === 0) return canonNone<T>(); let best = xs[0]!; let bestK = keyFn(best); for (let i = 1; i < xs.length; i++) { const x = xs[i]!; const k = keyFn(x); if (keyCmp(k, bestK) < 0) { best = x; bestK = k; } } return canonSome(best); }'] },
-  { name: 'list_max_by', deps: [], lines: ['export function list_max_by<T, K>(xs: readonly T[], keyFn: (x: T) => K, keyCmp: (a: K, b: K) => number = canonCompare): T | null { if (xs.length === 0) return null; let best = xs[0]!; let bestK = keyFn(best); for (let i = 1; i < xs.length; i++) { const x = xs[i]!; const k = keyFn(x); if (keyCmp(k, bestK) > 0) { best = x; bestK = k; } } return best; }'] },
-  { name: 'list_max_by_boxed', deps: ['CanonOption', 'canonSome', 'canonNone', 'canonCompare'], lines: ['export function list_max_by_boxed<T, K>(xs: readonly T[], keyFn: (x: T) => K, keyCmp: (a: K, b: K) => number = canonCompare): CanonOption<T> { if (xs.length === 0) return canonNone<T>(); let best = xs[0]!; let bestK = keyFn(best); for (let i = 1; i < xs.length; i++) { const x = xs[i]!; const k = keyFn(x); if (keyCmp(k, bestK) > 0) { best = x; bestK = k; } } return canonSome(best); }'] },
+  {
+    name: 'list_sort_by',
+    deps: [],
+    lines: [
+      'export function list_sort_by<T, K extends readonly unknown[]>(xs: readonly T[], keyFn: (item: T) => K, cmpKeys: (a: K, b: K) => number): readonly T[] { return xs.map((item, idx) => ({ item, idx, keys: keyFn(item) })).sort((a, b) => { const c = cmpKeys(a.keys, b.keys); return c !== 0 ? c : a.idx - b.idx; }).map((d) => d.item); }',
+    ],
+  },
+  {
+    name: 'list_min_by',
+    deps: [],
+    lines: [
+      'export function list_min_by<T, K>(xs: readonly T[], keyFn: (x: T) => K, keyCmp: (a: K, b: K) => number = canonCompare): T | null { if (xs.length === 0) return null; let best = xs[0]!; let bestK = keyFn(best); for (let i = 1; i < xs.length; i++) { const x = xs[i]!; const k = keyFn(x); if (keyCmp(k, bestK) < 0) { best = x; bestK = k; } } return best; }',
+    ],
+  },
+  {
+    name: 'list_min_by_boxed',
+    deps: ['CanonOption', 'canonSome', 'canonNone', 'canonCompare'],
+    lines: [
+      'export function list_min_by_boxed<T, K>(xs: readonly T[], keyFn: (x: T) => K, keyCmp: (a: K, b: K) => number = canonCompare): CanonOption<T> { if (xs.length === 0) return canonNone<T>(); let best = xs[0]!; let bestK = keyFn(best); for (let i = 1; i < xs.length; i++) { const x = xs[i]!; const k = keyFn(x); if (keyCmp(k, bestK) < 0) { best = x; bestK = k; } } return canonSome(best); }',
+    ],
+  },
+  {
+    name: 'list_max_by',
+    deps: [],
+    lines: [
+      'export function list_max_by<T, K>(xs: readonly T[], keyFn: (x: T) => K, keyCmp: (a: K, b: K) => number = canonCompare): T | null { if (xs.length === 0) return null; let best = xs[0]!; let bestK = keyFn(best); for (let i = 1; i < xs.length; i++) { const x = xs[i]!; const k = keyFn(x); if (keyCmp(k, bestK) > 0) { best = x; bestK = k; } } return best; }',
+    ],
+  },
+  {
+    name: 'list_max_by_boxed',
+    deps: ['CanonOption', 'canonSome', 'canonNone', 'canonCompare'],
+    lines: [
+      'export function list_max_by_boxed<T, K>(xs: readonly T[], keyFn: (x: T) => K, keyCmp: (a: K, b: K) => number = canonCompare): CanonOption<T> { if (xs.length === 0) return canonNone<T>(); let best = xs[0]!; let bestK = keyFn(best); for (let i = 1; i < xs.length; i++) { const x = xs[i]!; const k = keyFn(x); if (keyCmp(k, bestK) > 0) { best = x; bestK = k; } } return canonSome(best); }',
+    ],
+  },
 ];
 
 export const V09_ALL_RUNTIME_BLOCKS: readonly RuntimeHelperSpec[] = [
@@ -230,6 +270,4 @@ export const V09_ALL_RUNTIME_BLOCKS: readonly RuntimeHelperSpec[] = [
 ];
 
 export const V09_RUNTIME_TYPES = new Set<string>([...V09_DECIMAL_TYPE_NAMES, ...V09_INTERVAL_TYPE_NAMES]);
-export const V09_RUNTIME_VALUES = new Set<string>(
-  V09_ALL_RUNTIME_BLOCKS.filter(b => !V09_RUNTIME_TYPES.has(b.name)).map(b => b.name),
-);
+export const V09_RUNTIME_VALUES = new Set<string>(V09_ALL_RUNTIME_BLOCKS.filter(b => !V09_RUNTIME_TYPES.has(b.name)).map(b => b.name));

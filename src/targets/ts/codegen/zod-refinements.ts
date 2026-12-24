@@ -61,7 +61,8 @@ function tryLowerStructuralConjunct(expr: Expr, baseType: SemType, opts: CodecOp
   if (u.kind !== 'binary') return null;
   if (u.op !== '<' && u.op !== '<=' && u.op !== '>' && u.op !== '>=' && u.op !== '==') return null;
 
-  const intLike = isIntLikeBase(baseType) && !(unwrapType(baseType).kind === 'timestamp' && (opts.wire === 'string' || opts.wire === 'bytes'));
+  const intLike =
+    isIntLikeBase(baseType) && !(unwrapType(baseType).kind === 'timestamp' && (opts.wire === 'string' || opts.wire === 'bytes'));
   const big = isBigIntBase(baseType, opts);
 
   if (intLike && u.op === '==') {
@@ -352,13 +353,7 @@ export function buildZodRefinedPrimitive(
   }
 
   let expr =
-    u.format === 'uuid'
-      ? 'z.uuid()'
-      : u.format === 'email'
-        ? 'z.email()'
-        : u.format === 'iso_date'
-          ? 'z.iso.date()'
-          : 'z.string()';
+    u.format === 'uuid' ? 'z.uuid()' : u.format === 'email' ? 'z.email()' : u.format === 'iso_date' ? 'z.iso.date()' : 'z.string()';
   if (u.min > 0) expr += `.min(${u.min})`;
   if (u.max < Number.MAX_SAFE_INTEGER) expr += `.max(${u.max})`;
   if (u.format === 'slug') expr += `.regex(${SLUG_RX})`;

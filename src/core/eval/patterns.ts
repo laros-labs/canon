@@ -114,9 +114,16 @@ export function matchPattern(pat: Pattern, value: CanonValue, area: AreaEnv, pro
       if (value.kind === 'union') {
         if (value.variant !== targetName) return null;
         if (pat.namedFields !== undefined) {
-          const qualArea = segs.length === 3 ? segs[0]!.name : segs.length === 2 && program.areas.has(segs[0]!.name) ? segs[0]!.name : undefined;
-          const qualType = segs.length === 3 ? segs[1]!.name : segs.length === 2 && !program.areas.has(segs[0]!.name) ? segs[0]!.name : undefined;
-          const searchAreas = qualArea !== undefined ? (program.areas.has(qualArea) ? [program.areas.get(qualArea)!] : []) : [area, ...program.areas.values()];
+          const qualArea =
+            segs.length === 3 ? segs[0]!.name : segs.length === 2 && program.areas.has(segs[0]!.name) ? segs[0]!.name : undefined;
+          const qualType =
+            segs.length === 3 ? segs[1]!.name : segs.length === 2 && !program.areas.has(segs[0]!.name) ? segs[0]!.name : undefined;
+          const searchAreas =
+            qualArea !== undefined
+              ? program.areas.has(qualArea)
+                ? [program.areas.get(qualArea)!]
+                : []
+              : [area, ...program.areas.values()];
           const baseFromMangled = value.typeName.includes('__') ? value.typeName.slice(0, value.typeName.indexOf('__')) : undefined;
           if (qualType !== undefined && value.typeName !== qualType && baseFromMangled !== qualType) return null;
           let tEntry = undefined;
@@ -130,7 +137,12 @@ export function matchPattern(pat: Pattern, value: CanonValue, area: AreaEnv, pro
           if (tEntry === undefined && baseFromMangled !== undefined) {
             for (const candArea of searchAreas) {
               const cand = candArea.types.get(baseFromMangled);
-              if (cand !== undefined && cand.semType.kind === 'union' && cand.typeParams !== undefined && cand.semType.namedVariants?.has(value.variant)) {
+              if (
+                cand !== undefined &&
+                cand.semType.kind === 'union' &&
+                cand.typeParams !== undefined &&
+                cand.semType.namedVariants?.has(value.variant)
+              ) {
                 tEntry = cand;
                 break;
               }

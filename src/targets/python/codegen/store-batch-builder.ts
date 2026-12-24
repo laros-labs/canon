@@ -7,7 +7,10 @@ export function emitBatchBuilderClass(lines: string[], meta: StoreAreaMeta): voi
     .map(e => {
       const us = e.indexes
         .filter(i => i.kind === 'unique')
-        .map(i => `(${JSON.stringify(i.name)}, (${i.fields.map(f => JSON.stringify(pySafeIdent(f))).join(', ')}${i.fields.length === 1 ? ',' : ''}))`);
+        .map(
+          i =>
+            `(${JSON.stringify(i.name)}, (${i.fields.map(f => JSON.stringify(pySafeIdent(f))).join(', ')}${i.fields.length === 1 ? ',' : ''}))`,
+        );
       return us.length > 0 ? `${JSON.stringify(e.name)}: (${us.join(', ')}${us.length === 1 ? ',' : ''})` : null;
     })
     .filter((x): x is string => x !== null);

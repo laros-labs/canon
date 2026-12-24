@@ -109,10 +109,7 @@ export function parseManifestCodegenConfig(raw: TomlValue | undefined): CodegenC
   assertKnownKeys(codegenT, ALLOWED_CODEGEN_KEYS, 'codegen');
   const ts = codegenT.ts !== undefined ? parseTsFamilyCodegenConfig(codegenT.ts) : undefined;
   const python = codegenT.python !== undefined ? parsePythonFamilyCodegenConfig(codegenT.python) : undefined;
-  return {
-    ...(ts !== undefined ? { ts } : {}),
-    ...(python !== undefined ? { python } : {}),
-  };
+  return { ...(ts !== undefined ? { ts } : {}), ...(python !== undefined ? { python } : {}) };
 }
 
 /** Computes wire enum variant overrides by stripping an explicit prefix or an unambiguous common `prefix_`. */

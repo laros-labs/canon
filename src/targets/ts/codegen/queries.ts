@@ -1,5 +1,5 @@
 import type { QueryToEmit } from '../../../core/ir/name-tables.ts';
-import type { IrEffect, IrExpr, IrQuery } from '../../../core/ir/types.ts';
+import type { IrQuery } from '../../../core/ir/types.ts';
 import type { SemType } from '../../../core/types.ts';
 import { emitCallableParamChecks } from './actions.ts';
 import { emitCallArbitrary } from './arbitraries.ts';

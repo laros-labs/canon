@@ -44,9 +44,14 @@ export function resolveDecimalTypeExpr(
   diags: Diagnostic[],
 ): SemType {
   if (decimalParams === undefined || decimalParams.length !== 2) {
-    addDiag(diags, 'E328', fileForSpan(area, span), span, 'Decimal(P, S) requires exactly 2 integer literal arguments: precision (1..38) and scale (0..P).', {
-      area: area.areaName,
-    });
+    addDiag(
+      diags,
+      'E328',
+      fileForSpan(area, span),
+      span,
+      'Decimal(P, S) requires exactly 2 integer literal arguments: precision (1..38) and scale (0..P).',
+      { area: area.areaName },
+    );
     return { kind: 'error' };
   }
   const p = extractConstInt(decimalParams[0]!);
@@ -184,12 +189,7 @@ export function checkDecimalBinaryOp(
     return { kind: 'error' };
   }
   if (op === 'div' || op === 'mod') {
-    diag(
-      ctx,
-      'E330',
-      span,
-      `Operator "${op}" is not allowed on Decimal values; use div_decimal(num, den, scale, mode) instead.`,
-    );
+    diag(ctx, 'E330', span, `Operator "${op}" is not allowed on Decimal values; use div_decimal(num, den, scale, mode) instead.`);
     return { kind: 'error' };
   }
   if (op === '*') {
@@ -262,7 +262,7 @@ export function checkDecimalOrIntervalBuiltin(
       if (scale === null) return { kind: 'error' };
       const precision =
         nd !== null && dd !== null
-          ? Math.min(MAX_DECIMAL_PRECISION, Math.max(1, (nd.precision - nd.scale) + dd.scale + scale + 1))
+          ? Math.min(MAX_DECIMAL_PRECISION, Math.max(1, nd.precision - nd.scale + dd.scale + scale + 1))
           : MAX_DECIMAL_PRECISION;
       return { kind: 'decimal', precision, scale };
     }
@@ -274,7 +274,7 @@ export function checkDecimalOrIntervalBuiltin(
       const scale = checkScaleArg(args[1]!, ctx, ops);
       ops.checkExpr(args[2]!, ROUNDING_MODE_TYPE, ctx);
       if (scale === null || vd === null) return { kind: 'error' };
-      const precision = Math.min(MAX_DECIMAL_PRECISION, Math.max(1, (vd.precision - vd.scale) + scale + 1));
+      const precision = Math.min(MAX_DECIMAL_PRECISION, Math.max(1, vd.precision - vd.scale + scale + 1));
       return { kind: 'decimal', precision, scale };
     }
     case 'fit_decimal': {

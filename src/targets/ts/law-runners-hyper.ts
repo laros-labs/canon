@@ -7,10 +7,8 @@ import {
   type OracleStateLike,
   type StepResultLike,
 } from '../../core/adapter-step.ts';
-import { resolveEffectiveFcRuns } from '../../core/config.ts';
 import { unwrapTopImplies } from '../../core/ir/temporal.ts';
 import { createEmptyObservation, flattenAndConjuncts, type LawCoverageObservation } from '../../core/law-coverage.ts';
-import type { Diagnostic } from '../../core/diagnostics.ts';
 import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
 import { UnresolvedHoleError, type CanonValue, type StateReaderHooks } from '../../core/eval/values.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
@@ -31,10 +29,7 @@ import {
 } from './eval-bridge.ts';
 import { runAdapterAnyLawsImpl } from './law-runners-adapter-any.ts';
 import type { AreaRunnerContext, LoadedBoundAdapter } from './runner-types.ts';
-import {
-  hydrateVerifiedDriver,
-  safeSample,
-} from './runner-utils.ts';
+import { hydrateVerifiedDriver, safeSample } from './runner-utils.ts';
 
 function pickStepTargets(
   q: Extract<IrQuantItem, { kind: 'step' }>,

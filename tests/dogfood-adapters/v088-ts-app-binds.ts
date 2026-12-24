@@ -101,7 +101,9 @@ const checkExitProbe = memoProbe((key: string): bigint => {
   try {
     mkdirSync(join(ws, 'specs'), { recursive: true });
     writeFileSync(join(ws, 'specs/leaf.canon'), 'canon 0.8\narea leaf\nrule inc(x: Int) -> Int because "Inc." = x + 1\n', 'utf8');
-    const cfg = parseCanonConfig('[project]\nspec_version = "0.8"\nspecs_dir = "specs"\n[codegen.ts]\nfeatures = ["app"]\nout_dir = "src/gen"\n');
+    const cfg = parseCanonConfig(
+      '[project]\nspec_version = "0.8"\nspecs_dir = "specs"\n[codegen.ts]\nfeatures = ["app"]\nout_dir = "src/gen"\n',
+    );
     const reg = createDefaultEmitterRegistry();
     reg.register(tsFamilyEmitter);
     const baseArgs = parseCodegenArgs(['--target', 'ts', '--features', 'app'], 'src/gen', 'ts', ws, ws, () => ['specs/leaf.canon'], true)!;
@@ -109,7 +111,15 @@ const checkExitProbe = memoProbe((key: string): bigint => {
     const typesPath = join(ws, 'src/gen/leaf.types.gen.ts');
     if (missingStr === '1' && existsSync(typesPath)) unlinkSync(typesPath);
     else if (staleStr === '1' && existsSync(typesPath)) writeFileSync(typesPath, `${readFileSync(typesPath, 'utf8')}\n// stale\n`, 'utf8');
-    const chkArgs = parseCodegenArgs(['--target', 'ts', '--features', 'app', '--check'], 'src/gen', 'ts', ws, ws, () => ['specs/leaf.canon'], true)!;
+    const chkArgs = parseCodegenArgs(
+      ['--target', 'ts', '--features', 'app', '--check'],
+      'src/gen',
+      'ts',
+      ws,
+      ws,
+      () => ['specs/leaf.canon'],
+      true,
+    )!;
     return BigInt(
       executeCodegen({ ...chkArgs, specsDir: 'specs' }, reg, [], { ts: { codec: cfg.codec, features: ['app'], codegen: cfg.codegen.ts } }),
     );

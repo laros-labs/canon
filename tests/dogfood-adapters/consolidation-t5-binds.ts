@@ -25,12 +25,7 @@ import { tsStoreEmitter } from '../../src/targets/ts/store-emitter.ts';
 import { runPyGeneratedModule, runTsGeneratedModule } from '../consolidation/observation-runner.ts';
 
 export type EnumSetSourceKind =
-  | 'src_direct_literal'
-  | 'src_to_list_to_set'
-  | 'src_duplicate_input'
-  | 'src_type_alias'
-  | 'src_subset_enum'
-  | 'src_reversed_input';
+  'src_direct_literal' | 'src_to_list_to_set' | 'src_duplicate_input' | 'src_type_alias' | 'src_subset_enum' | 'src_reversed_input';
 
 export type SetOperandShape = 'set_shape_empty' | 'set_shape_equal' | 'set_shape_overlapping' | 'set_shape_disjoint';
 
@@ -122,10 +117,7 @@ function buildUnboundChooseIr() {
       ...act,
       preEffects: act.preEffects.map(pe => {
         if (pe.kind !== 'choose') return pe;
-        return {
-          ...pe,
-          where: { kind: 'local' as const, name: '__unbound_local__', type: { kind: 'bool' as const }, span: pe.span },
-        };
+        return { ...pe, where: { kind: 'local' as const, name: '__unbound_local__', type: { kind: 'bool' as const }, span: pe.span } };
       }),
     };
   });
@@ -144,7 +136,18 @@ function probeUnboundChoose() {
   if ('error' in s0) throw new Error(s0.error.message);
   const stepEnv = new Map([['cands', { kind: 'set' as const, elements: [{ kind: 'int' as const, value: 1n }] }]]);
   const coreRes = runRuntimePreEffects(
-    act.preEffects, stepEnv, ir, area, f08Prog, s0.state, act.name, { kind: 'unit' }, [], new Map(), new Map(), makeStateReaderHooks(s0.state, area),
+    act.preEffects,
+    stepEnv,
+    ir,
+    area,
+    f08Prog,
+    s0.state,
+    act.name,
+    { kind: 'unit' },
+    [],
+    new Map(),
+    new Map(),
+    makeStateReaderHooks(s0.state, area),
   );
   if (coreRes.kind !== 'error' || !coreRes.message.includes('choose_reject_missing_binding')) {
     throw new Error(`Core runRuntimePreEffects did not reject unbound choose: ${JSON.stringify(coreRes)}`);
@@ -169,16 +172,35 @@ function probeUnboundChoose() {
   return unboundCache;
 }
 
-const F09_COMBOS: readonly { key: string; viaToSet: boolean; kind: 'pri' | 'sub' | 'alias'; dups: boolean; rev: boolean; input: readonly string[] }[] = (() => {
-  const out: { key: string; viaToSet: boolean; kind: 'pri' | 'sub' | 'alias'; dups: boolean; rev: boolean; input: readonly string[] }[] = [];
+const F09_COMBOS: readonly {
+  key: string;
+  viaToSet: boolean;
+  kind: 'pri' | 'sub' | 'alias';
+  dups: boolean;
+  rev: boolean;
+  input: readonly string[];
+}[] = (() => {
+  const out: { key: string; viaToSet: boolean; kind: 'pri' | 'sub' | 'alias'; dups: boolean; rev: boolean; input: readonly string[] }[] =
+    [];
   for (const viaToSet of [false, true]) {
     for (const kind of ['pri', 'sub', 'alias'] as const) {
       for (const dups of [false, true]) {
         for (const rev of [false, true]) {
           const input = rev
-            ? dups ? ['a_second', 'z_first', 'a_second'] : ['a_second', 'z_first']
-            : dups ? ['z_first', 'a_second', 'z_first'] : ['z_first', 'a_second'];
-          out.push({ key: `${viaToSet ? 'conv' : 'dir'}_${kind}_${dups ? 'd' : 'u'}_${rev ? 'r' : 'f'}`, viaToSet, kind, dups, rev, input });
+            ? dups
+              ? ['a_second', 'z_first', 'a_second']
+              : ['a_second', 'z_first']
+            : dups
+              ? ['z_first', 'a_second', 'z_first']
+              : ['z_first', 'a_second'];
+          out.push({
+            key: `${viaToSet ? 'conv' : 'dir'}_${kind}_${dups ? 'd' : 'u'}_${rev ? 'r' : 'f'}`,
+            viaToSet,
+            kind,
+            dups,
+            rev,
+            input,
+          });
         }
       }
     }
@@ -189,7 +211,12 @@ const F09_COMBOS: readonly { key: string; viaToSet: boolean; kind: 'pri' | 'sub'
 const f09ComboKey = (viaToSet: boolean, dups: boolean, rev: boolean, subOrAlias: boolean): string =>
   `${viaToSet ? 'conv' : 'dir'}_${subOrAlias ? 'sub' : 'pri'}_${dups ? 'd' : 'u'}_${rev ? 'r' : 'f'}`;
 
-let tsSuiteCache: { f06: Record<string, boolean>; f08: Record<string, ChooseOutcome>; f09: Record<string, EnumSetOrderBasis>; f08OrderOk: boolean } | null = null;
+let tsSuiteCache: {
+  f06: Record<string, boolean>;
+  f08: Record<string, ChooseOutcome>;
+  f09: Record<string, EnumSetOrderBasis>;
+  f08OrderOk: boolean;
+} | null = null;
 function runTsSuite() {
   if (tsSuiteCache !== null) return tsSuiteCache;
   const files = {
@@ -240,14 +267,25 @@ console.log(JSON.stringify({ f06, f08, f08OrderOk, f09Out }));
 `;
   const res = runTsGeneratedModule(files, driver, { checkDeclarations: true, runtime: 'bun' });
   if (!res.tscOk || res.runStatus !== 0 || !res.parsed) throw new Error(`TS T5 suite failed: ${res.tscOutput || res.stderr}`);
-  const p = res.parsed as { f06: Record<string, boolean>; f08: Record<string, ChooseOutcome>; f08OrderOk: boolean; f09Out: Record<string, string[]> };
+  const p = res.parsed as {
+    f06: Record<string, boolean>;
+    f08: Record<string, ChooseOutcome>;
+    f08OrderOk: boolean;
+    f09Out: Record<string, string[]>;
+  };
   const f09: Record<string, EnumSetOrderBasis> = {};
   for (const [k, v] of Object.entries(p.f09Out)) f09[k] = eqArr(v, DECL_ORDER) ? 'enum_order_declaration' : 'enum_order_scalar_ord';
   tsSuiteCache = { f06: p.f06, f08: p.f08, f09, f08OrderOk: p.f08OrderOk };
   return tsSuiteCache;
 }
 
-let pySuiteCache: { f06: Record<string, boolean>; f07: Record<string, boolean>; f08: Record<string, ChooseOutcome>; f09: Record<string, EnumSetOrderBasis>; f08OrderOk: boolean } | null = null;
+let pySuiteCache: {
+  f06: Record<string, boolean>;
+  f07: Record<string, boolean>;
+  f08: Record<string, ChooseOutcome>;
+  f09: Record<string, EnumSetOrderBasis>;
+  f08OrderOk: boolean;
+} | null = null;
 function runPySuite() {
   if (pySuiteCache !== null) return pySuiteCache;
   const files = {
@@ -317,15 +355,23 @@ asyncio.run(main())
 `;
   const res = runPyGeneratedModule(files, driver);
   if (!res.compileOk || res.runStatus !== 0 || !res.parsed) throw new Error(`Py T5 suite failed: ${res.compileOutput || res.stderr}`);
-  const p = res.parsed as { f06: Record<string, boolean>; f07: Record<string, boolean>; f08: Record<string, ChooseOutcome>; f08OrderOk: boolean; f09Out: Record<string, string[]> };
+  const p = res.parsed as {
+    f06: Record<string, boolean>;
+    f07: Record<string, boolean>;
+    f08: Record<string, ChooseOutcome>;
+    f08OrderOk: boolean;
+    f09Out: Record<string, string[]>;
+  };
   const f09: Record<string, EnumSetOrderBasis> = {};
   for (const [k, v] of Object.entries(p.f09Out)) f09[k] = eqArr(v, DECL_ORDER) ? 'enum_order_declaration' : 'enum_order_scalar_ord';
   pySuiteCache = { f06: p.f06, f07: p.f07, f08: p.f08, f09, f08OrderOk: p.f08OrderOk };
   return pySuiteCache;
 }
 
-const f06Key = (l: UnionVariantLayout, o: boolean, n: boolean): string => `${l === 'layout_named' ? 'named' : 'pos'}_${n ? 'nest_' : ''}${o ? 'other' : 'main'}`;
-const pickChooseKey = (elig: boolean, hasW: boolean, wOk: boolean): string => hasW ? (!elig || !wOk ? (elig ? 'inv_nonempty' : 'inv_empty') : 'pres') : elig ? 'sel' : 'dis';
+const f06Key = (l: UnionVariantLayout, o: boolean, n: boolean): string =>
+  `${l === 'layout_named' ? 'named' : 'pos'}_${n ? 'nest_' : ''}${o ? 'other' : 'main'}`;
+const pickChooseKey = (elig: boolean, hasW: boolean, wOk: boolean): string =>
+  hasW ? (!elig || !wOk ? (elig ? 'inv_nonempty' : 'inv_empty') : 'pres') : elig ? 'sel' : 'dis';
 
 export function liveTsF06NamedUnionQuery(layout: UnionVariantLayout, isOther: boolean, isNested: boolean): boolean {
   return runTsSuite().f06[f06Key(layout, isOther, isNested)] === true;
@@ -334,7 +380,14 @@ export function livePyF06NamedUnionQuery(layout: UnionVariantLayout, isOther: bo
   return runPySuite().f06[f06Key(layout, isOther, isNested)] === true;
 }
 export function livePyF07EnumSetAlgebra(op: SetAlgebraOp, shape: SetOperandShape): boolean {
-  const sfx = shape === 'set_shape_empty' ? 'empty' : shape === 'set_shape_equal' ? 'equal' : shape === 'set_shape_overlapping' ? 'overlap' : 'disjoint';
+  const sfx =
+    shape === 'set_shape_empty'
+      ? 'empty'
+      : shape === 'set_shape_equal'
+        ? 'equal'
+        : shape === 'set_shape_overlapping'
+          ? 'overlap'
+          : 'disjoint';
   return runPySuite().f07[`${op === 'set_op_intersect' ? 'inter' : 'diff'}_${sfx}`] === true;
 }
 export function liveTsF08ChooseStore(elig: boolean, hasW: boolean, wOk: boolean, dom: boolean): ChooseOutcome {
@@ -351,7 +404,11 @@ export function livePyF09EnumSetOrder(viaToSet: boolean, hasDups: boolean, isRev
 }
 export function liveF06UnionMatchStore(layout: UnionVariantLayout, isOther: boolean, isNested: boolean): boolean {
   const expectedMode = layout === 'layout_named' ? 'access_by_field_name' : 'access_by_positional_args';
-  return f06Tx.unionPatterns.some(p => p.accessMode === expectedMode && p.isNested === isNested) && liveTsF06NamedUnionQuery(layout, isOther, isNested) && livePyF06NamedUnionQuery(layout, isOther, isNested);
+  return (
+    f06Tx.unionPatterns.some(p => p.accessMode === expectedMode && p.isNested === isNested) &&
+    liveTsF06NamedUnionQuery(layout, isOther, isNested) &&
+    livePyF06NamedUnionQuery(layout, isOther, isNested)
+  );
 }
 export function liveF08ChooseSemantics(elig: boolean, hasW: boolean, wOk: boolean, dom: boolean): ChooseOutcome {
   if (!dom) return probeUnboundChoose().core;
@@ -359,13 +416,29 @@ export function liveF08ChooseSemantics(elig: boolean, hasW: boolean, wOk: boolea
   const act = f08Area.callables.get('pick_pos')!;
   const s0 = createRuntimeInitialState(f08Area, f08Prog);
   if ('error' in s0) throw new Error(s0.error.message);
-  const cands = { kind: 'set' as const, elements: elig ? [{ kind: 'int' as const, value: 5n }, { kind: 'int' as const, value: 1n }, { kind: 'int' as const, value: 2n }] : [] };
+  const cands = {
+    kind: 'set' as const,
+    elements: elig
+      ? [
+          { kind: 'int' as const, value: 5n },
+          { kind: 'int' as const, value: 1n },
+          { kind: 'int' as const, value: 2n },
+        ]
+      : [],
+  };
   const witnesses = hasW ? new Map([['x', { kind: 'int' as const, value: wOk ? 2n : 99n }]]) : undefined;
   const res = runRuntimeAction(act as Extract<typeof act, { kind: 'action' }>, [cands], s0.state, f08Area, f08Prog, witnesses);
-  const core: ChooseOutcome = res.status === 'ok'
-    ? (hasW && res.value.kind === 'int' && res.value.value === 2n ? 'choose_preserved_witness' : res.value.kind === 'int' && res.value.value === 1n ? 'choose_selected_canonical' : 'choose_reject_invalid_witness')
-    : (res.status === 'disabled' && res.detail.toLowerCase().includes('witness')) || (res.status === 'error' && res.message.toLowerCase().includes('witness'))
-      ? 'choose_reject_invalid_witness' : 'choose_disabled_no_write';
+  const core: ChooseOutcome =
+    res.status === 'ok'
+      ? hasW && res.value.kind === 'int' && res.value.value === 2n
+        ? 'choose_preserved_witness'
+        : res.value.kind === 'int' && res.value.value === 1n
+          ? 'choose_selected_canonical'
+          : 'choose_reject_invalid_witness'
+      : (res.status === 'disabled' && res.detail.toLowerCase().includes('witness')) ||
+          (res.status === 'error' && res.message.toLowerCase().includes('witness'))
+        ? 'choose_reject_invalid_witness'
+        : 'choose_disabled_no_write';
   const ts = liveTsF08ChooseStore(elig, hasW, wOk, dom);
   const py = livePyF08ChooseStore(elig, hasW, wOk, dom);
   if (core !== ts || core !== py) throw new Error(`F08 divergence: core=${core}, ts=${ts}, py=${py}`);
@@ -378,10 +451,21 @@ export function liveF08ChooseCanonicalOrder(isKeyedEntity: boolean): ChooseOrder
   return match.orderBasis;
 }
 export function liveF09EnumSetOrder(source: EnumSetSourceKind): EnumSetOrderBasis {
-  const k = source === 'src_direct_literal' ? 'dir_pri_u_f' : source === 'src_to_list_to_set' ? 'conv_pri_u_f'
-    : source === 'src_duplicate_input' ? 'conv_pri_d_f' : source === 'src_type_alias' ? 'conv_alias_d_r'
-    : source === 'src_subset_enum' ? 'conv_sub_d_r' : 'conv_pri_u_r';
-  const ts = runTsSuite().f09[k]!, py = runPySuite().f09[k]!;
-  const planOk = f09Tx.setOrderBasisFor({ kind: 'enum', area: 'f09_t5', name: 'Priority', members: [...DECL_ORDER] }) === 'enum_order_declaration';
+  const k =
+    source === 'src_direct_literal'
+      ? 'dir_pri_u_f'
+      : source === 'src_to_list_to_set'
+        ? 'conv_pri_u_f'
+        : source === 'src_duplicate_input'
+          ? 'conv_pri_d_f'
+          : source === 'src_type_alias'
+            ? 'conv_alias_d_r'
+            : source === 'src_subset_enum'
+              ? 'conv_sub_d_r'
+              : 'conv_pri_u_r';
+  const ts = runTsSuite().f09[k]!,
+    py = runPySuite().f09[k]!;
+  const planOk =
+    f09Tx.setOrderBasisFor({ kind: 'enum', area: 'f09_t5', name: 'Priority', members: [...DECL_ORDER] }) === 'enum_order_declaration';
   return planOk && ts === 'enum_order_declaration' && py === 'enum_order_declaration' ? 'enum_order_declaration' : 'enum_order_scalar_ord';
 }

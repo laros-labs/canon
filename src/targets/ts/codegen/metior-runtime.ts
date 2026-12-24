@@ -20,11 +20,7 @@ export const METIOR_DECIMAL_RUNTIME_BLOCKS: readonly RuntimeHelperSpec[] = [
     deps: [],
     lines: ["export type CanonRoundingMode = 'half_even' | 'half_up' | 'half_down' | 'floor' | 'ceil' | 'trunc';"],
   },
-  {
-    name: 'CanonDecimal',
-    deps: [],
-    lines: ['export type CanonDecimal = Dec;'],
-  },
+  { name: 'CanonDecimal', deps: [], lines: ['export type CanonDecimal = Dec;'] },
   {
     name: 'CanonDecimalError',
     deps: [],
@@ -125,7 +121,7 @@ export const METIOR_DECIMAL_RUNTIME_BLOCKS: readonly RuntimeHelperSpec[] = [
       '  if (!m) return raw;',
       "  const intPart = m[2]!.replace(/^0+/, '') || '0';",
       '  const fracPart = m[3];',
-      "  const full = fracPart !== undefined ? `${intPart}.${fracPart}` : intPart;",
+      '  const full = fracPart !== undefined ? `${intPart}.${fracPart}` : intPart;',
       '  const allZero = /^0(?:\\.0+)?$/.test(full);',
       "  return allZero ? full : (m[1] === '-' ? `-${full}` : full);",
       '}',
@@ -189,11 +185,7 @@ export const METIOR_DECIMAL_RUNTIME_BLOCKS: readonly RuntimeHelperSpec[] = [
     deps: [],
     lines: ['export function formatCanonDecimal(d: Dec, places?: number): string { return formatDec(d, places); }'],
   },
-  {
-    name: 'cmpCanonDecimal',
-    deps: [],
-    lines: ['export function cmpCanonDecimal(a: Dec, b: Dec): -1 | 0 | 1 { return _mCmp(a, b); }'],
-  },
+  { name: 'cmpCanonDecimal', deps: [], lines: ['export function cmpCanonDecimal(a: Dec, b: Dec): -1 | 0 | 1 { return _mCmp(a, b); }'] },
   {
     name: '_checkMetiorOverflow',
     deps: ['CanonDecimalError', '_decPow10', '_metiorScaledOf'],
@@ -237,16 +229,8 @@ export const METIOR_DECIMAL_RUNTIME_BLOCKS: readonly RuntimeHelperSpec[] = [
       '}',
     ],
   },
-  {
-    name: 'negCanonDecimal',
-    deps: [],
-    lines: ['export function negCanonDecimal(a: Dec): Dec { return _mNeg(a); }'],
-  },
-  {
-    name: 'absCanonDecimal',
-    deps: [],
-    lines: ['export function absCanonDecimal(a: Dec): Dec { return _mAbs(a); }'],
-  },
+  { name: 'negCanonDecimal', deps: [], lines: ['export function negCanonDecimal(a: Dec): Dec { return _mNeg(a); }'] },
+  { name: 'absCanonDecimal', deps: [], lines: ['export function absCanonDecimal(a: Dec): Dec { return _mAbs(a); }'] },
   {
     name: 'roundCanonDecimal',
     deps: ['CanonRoundingMode', 'CanonDecimalError', '_decPow10', 'roundBigIntRatio', '_metiorScaledOf', '_metiorFmtBig'],

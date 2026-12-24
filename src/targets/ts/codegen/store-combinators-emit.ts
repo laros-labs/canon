@@ -25,7 +25,11 @@ export function txCmpCallExpr(elemType: SemType, left: string, right: string, ct
     : `compareStoreValues(${left}, ${right})`;
 }
 
-export function findStoreEntityPlan(plan: StoreAreaPlan, area: string, entity: string): { readonly ent: StoreEntityPlan; readonly depPrefix: string } | undefined {
+export function findStoreEntityPlan(
+  plan: StoreAreaPlan,
+  area: string,
+  entity: string,
+): { readonly ent: StoreEntityPlan; readonly depPrefix: string } | undefined {
   if (area === plan.area.areaName) {
     const local = plan.entitiesByName.get(entity);
     return local !== undefined ? { ent: local, depPrefix: '' } : undefined;
@@ -64,7 +68,8 @@ export function compileStoreBuiltin(
       const u = args[0] !== undefined ? unwrapType(args[0].type) : undefined;
       if (u?.kind === 'entity') {
         const info = findStoreEntityPlan(ctx.plan, u.area, u.name);
-        if (info !== undefined) return `((await _batch.get${info.depPrefix}${info.ent.pascal}Row(${compileExpr(args[0]!, ctx)})) !== undefined)`;
+        if (info !== undefined)
+          return `((await _batch.get${info.depPrefix}${info.ent.pascal}Row(${compileExpr(args[0]!, ctx)})) !== undefined)`;
       }
       return 'false';
     }
@@ -72,36 +77,53 @@ export function compileStoreBuiltin(
       const v = compileExpr(args[0]!, ctx);
       return resU.kind === 'option' && needsBoxedOption(resU.elem) ? `canonSome(${v})` : v;
     }
-    case 'ok': return `ok(${compileExpr(args[0]!, ctx)})`;
-    case 'err': return `err(${compileExpr(args[0]!, ctx)})`;
-    case 'is_ok': return `(${compileExpr(args[0]!, ctx)}).ok`;
-    case 'is_err': return `!(${compileExpr(args[0]!, ctx)}).ok`;
+    case 'ok':
+      return `ok(${compileExpr(args[0]!, ctx)})`;
+    case 'err':
+      return `err(${compileExpr(args[0]!, ctx)})`;
+    case 'is_ok':
+      return `(${compileExpr(args[0]!, ctx)}).ok`;
+    case 'is_err':
+      return `!(${compileExpr(args[0]!, ctx)}).ok`;
     case 'size':
     case 'count':
       return ctx.usesBigInt ? `BigInt((${compileExpr(args[0]!, ctx)}).length)` : `(${compileExpr(args[0]!, ctx)}).length`;
     case 'len': {
       const at = unwrapType(args[0]!.type);
-      const inner = at.kind === 'string' || (at.kind === 'refined' && at.base === 'string') ? `[...(${compileExpr(args[0]!, ctx)})].length` : `(${compileExpr(args[0]!, ctx)}).length`;
+      const inner =
+        at.kind === 'string' || (at.kind === 'refined' && at.base === 'string')
+          ? `[...(${compileExpr(args[0]!, ctx)})].length`
+          : `(${compileExpr(args[0]!, ctx)}).length`;
       return ctx.usesBigInt ? `BigInt(${inner})` : inner;
     }
-    case 'is_empty': return `((${compileExpr(args[0]!, ctx)}).length === 0)`;
+    case 'is_empty':
+      return `((${compileExpr(args[0]!, ctx)}).length === 0)`;
     case 'contains': {
       const at = unwrapType(args[0]!.type);
-      if (at.kind === 'string' || (at.kind === 'refined' && at.base === 'string')) return `(${compileExpr(args[0]!, ctx)}).includes(${compileExpr(args[1]!, ctx)})`;
+      if (at.kind === 'string' || (at.kind === 'refined' && at.base === 'string'))
+        return `(${compileExpr(args[0]!, ctx)}).includes(${compileExpr(args[1]!, ctx)})`;
       return `((_xs: readonly unknown[], _el: unknown) => _xs.some(_y => storeValuesEqual(_y, _el)))(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)})`;
     }
-    case 'starts_with': return `(${compileExpr(args[0]!, ctx)}).startsWith(${compileExpr(args[1]!, ctx)})`;
-    case 'ends_with': return `(${compileExpr(args[0]!, ctx)}).endsWith(${compileExpr(args[1]!, ctx)})`;
-    case 'concat_str': return `((${compileExpr(args[0]!, ctx)}) + (${compileExpr(args[1]!, ctx)}))`;
-    case 'trim': return `(${compileExpr(args[0]!, ctx)}).trim()`;
-    case 'lower_ascii': return `(${compileExpr(args[0]!, ctx)}).toLowerCase()`;
-    case 'upper_ascii': return `(${compileExpr(args[0]!, ctx)}).toUpperCase()`;
+    case 'starts_with':
+      return `(${compileExpr(args[0]!, ctx)}).startsWith(${compileExpr(args[1]!, ctx)})`;
+    case 'ends_with':
+      return `(${compileExpr(args[0]!, ctx)}).endsWith(${compileExpr(args[1]!, ctx)})`;
+    case 'concat_str':
+      return `((${compileExpr(args[0]!, ctx)}) + (${compileExpr(args[1]!, ctx)}))`;
+    case 'trim':
+      return `(${compileExpr(args[0]!, ctx)}).trim()`;
+    case 'lower_ascii':
+      return `(${compileExpr(args[0]!, ctx)}).toLowerCase()`;
+    case 'upper_ascii':
+      return `(${compileExpr(args[0]!, ctx)}).toUpperCase()`;
     case 'timestamp_of':
     case 'duration_of':
     case 'ticks_of':
       return compileExpr(args[0]!, ctx);
-    case 'concat': return `[...(${compileExpr(args[0]!, ctx)}), ...(${compileExpr(args[1]!, ctx)})]`;
-    case 'flatten': return `(${compileExpr(args[0]!, ctx)}).flat()`;
+    case 'concat':
+      return `[...(${compileExpr(args[0]!, ctx)}), ...(${compileExpr(args[1]!, ctx)})]`;
+    case 'flatten':
+      return `(${compileExpr(args[0]!, ctx)}).flat()`;
     case 'union_all': {
       const elT = resU.kind === 'set' || resU.kind === 'list' ? resU.elem : args[0]!.type;
       return `dedupSortBy((${compileExpr(args[0]!, ctx)}).flat(), _x => _x, ${txCmpFnExpr(elT, ctx)})`;
@@ -117,7 +139,9 @@ export function compileStoreBuiltin(
     }
     case 'to_list': {
       const a0u = unwrapType(args[0]!.type);
-      return a0u.kind === 'set' ? `dedupSortBy(${compileExpr(args[0]!, ctx)}, _x => _x, ${txCmpFnExpr(a0u.elem, ctx)})` : compileExpr(args[0]!, ctx);
+      return a0u.kind === 'set'
+        ? `dedupSortBy(${compileExpr(args[0]!, ctx)}, _x => _x, ${txCmpFnExpr(a0u.elem, ctx)})`
+        : compileExpr(args[0]!, ctx);
     }
     case 'first':
     case 'last': {
@@ -136,7 +160,8 @@ export function compileStoreBuiltin(
       const nCode = ctx.usesBigInt ? `Number(${compileExpr(args[1]!, ctx)})` : compileExpr(args[1]!, ctx);
       return `(${compileExpr(args[0]!, ctx)}).slice(0, Math.max(0, ${nCode}))`;
     }
-    case 'map_empty': return '[]';
+    case 'map_empty':
+      return '[]';
     case 'get': {
       const boxed = resU.kind === 'option' && needsBoxedOption(resU.elem);
       const vTs = resU.kind === 'option' ? storeTypeToTS(resU.elem, ctx.plan) : 'unknown';
@@ -163,7 +188,8 @@ export function compileStoreBuiltin(
       const cmp = mu.kind === 'map' ? txCmpFnExpr(mu.value, ctx) : 'compareStoreValues';
       return `dedupSortBy((${compileExpr(args[0]!, ctx)}).map(_p => _p[1]), _x => _x, ${cmp})`;
     }
-    case 'entries': return compileExpr(args[0]!, ctx);
+    case 'entries':
+      return compileExpr(args[0]!, ctx);
     case 'unwrap_or': {
       const optU = unwrapType(args[0]!.type);
       const fbTs = storeTypeToTS(resultType, ctx.plan);
@@ -188,7 +214,8 @@ export function compileStoreBuiltin(
       return resU.kind === 'decimal'
         ? `sumCanonDecimals(${compileExpr(args[0]!, ctx)}, ${resU.scale})`
         : `(${compileExpr(args[0]!, ctx)}).reduce((_a, _b) => _a + _b, ${intLit(0, ctx.usesBigInt)})`;
-    case 'next': return compileExpr(args[0]!, cloneCmdCtx(ctx, undefined, undefined, true));
+    case 'next':
+      return compileExpr(args[0]!, cloneCmdCtx(ctx, undefined, undefined, true));
     case 'round_decimal':
     case 'round':
       return `roundCanonDecimal(${compileExpr(args[0]!, ctx)}, Number(${compileExpr(args[1]!, ctx)}), ${compileExpr(args[2]!, ctx)} as CanonRoundingMode)`;
@@ -202,7 +229,9 @@ export function compileStoreBuiltin(
     case 'abs_decimal':
       return `absCanonDecimal(${compileExpr(args[0]!, ctx)})`;
     case 'abs':
-      return isDec(args[0]!.type) ? `absCanonDecimal(${compileExpr(args[0]!, ctx)})` : `((_n: ${ctx.usesBigInt ? 'bigint' : 'number'}) => _n < ${intLit(0, ctx.usesBigInt)} ? -_n : _n)(${compileExpr(args[0]!, ctx)})`;
+      return isDec(args[0]!.type)
+        ? `absCanonDecimal(${compileExpr(args[0]!, ctx)})`
+        : `((_n: ${ctx.usesBigInt ? 'bigint' : 'number'}) => _n < ${intLit(0, ctx.usesBigInt)} ? -_n : _n)(${compileExpr(args[0]!, ctx)})`;
     case 'neg':
       return isDec(args[0]!.type) ? `negCanonDecimal(${compileExpr(args[0]!, ctx)})` : `(-(${compileExpr(args[0]!, ctx)}))`;
     case 'interval_of': {
@@ -240,7 +269,8 @@ export function compileStoreBuiltin(
       return `((_a: readonly unknown[], _b: readonly unknown[]) => !_a.some(_x => _b.some(_y => storeValuesEqual(_x, _y))))(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)})`;
     case 'subset_of':
       return `((_a: readonly unknown[], _b: readonly unknown[]) => _a.every(_x => _b.some(_y => storeValuesEqual(_x, _y))))(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)})`;
-    default: throw new Error(`Unsupported builtin "${name}" in StorePort codegen`);
+    default:
+      throw new Error(`Unsupported builtin "${name}" in StorePort codegen`);
   }
 }
 
@@ -286,8 +316,14 @@ export function compileStoreCombinator(
       const accVar = vIdent(expr.accParam ?? '_acc');
       const fSub = cloneCmdCtx(
         ctx,
-        new Map([[expr.accParam ?? '_acc', accVar], [expr.itemParam, iv]]),
-        new Map([[expr.accParam ?? '_acc', expr.accType ?? expr.type], [expr.itemParam, expr.elemType]]),
+        new Map([
+          [expr.accParam ?? '_acc', accVar],
+          [expr.itemParam, iv],
+        ]),
+        new Map([
+          [expr.accParam ?? '_acc', expr.accType ?? expr.type],
+          [expr.itemParam, expr.elemType],
+        ]),
       );
       return `(await (async () => { let ${accVar} = ${compileExpr(expr.init!, ctx)}; for (const ${iv} of ${listExpr}) { ${accVar} = ${compileExpr(expr.body, fSub)}; } return ${accVar}; })())`;
     }
@@ -302,7 +338,9 @@ export function compileStoreCombinator(
       return `(await (async () => { const _groups = new Map<string, { readonly key: ${keyTs}; readonly items: (${itemTs})[] }>(); for (const ${iv} of ${listExpr}) { const _k = ${bodyExpr}; const _kt = storeKeyTag(_k); const _g = _groups.get(_kt); if (_g !== undefined) _g.items.push(${iv}); else _groups.set(_kt, { key: _k, items: [${iv}] }); } return [..._groups.values()].sort((_a, _b) => (${cmp})(_a.key, _b.key)).map(_g => [_g.key, _g.items] as const); })())`;
     }
     case 'list_sort_by': {
-      const keys = expr.sortKeys ?? [{ direction: 'asc' as const, expr: expr.body, keyType: expr.keyType ?? expr.body.type, span: expr.span }];
+      const keys = expr.sortKeys ?? [
+        { direction: 'asc' as const, expr: expr.body, keyType: expr.keyType ?? expr.body.type, span: expr.span },
+      ];
       const keyCols = keys.map((sk, idx) => {
         const cmp = txCmpFnExpr(sk.keyType, ctx);
         const signed = sk.direction === 'desc' ? `-_c${idx}` : `_c${idx}`;

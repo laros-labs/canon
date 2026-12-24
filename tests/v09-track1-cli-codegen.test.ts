@@ -3,17 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, test } from 'bun:test';
-import {
-  collectCodegenOutputDirs,
-  GENERATED_LOCK_REL_PATH,
-  parseCanonConfig,
-  parseGeneratedLock,
-} from '../src/core/index.ts';
-import {
-  buildCodegenTargetOptions,
-  isRoutedCodegenTarget,
-  splitCheckAndCodegenTargets,
-} from '../src/cli/codegen-check.ts';
+import { collectCodegenOutputDirs, GENERATED_LOCK_REL_PATH, parseCanonConfig, parseGeneratedLock } from '../src/core/index.ts';
+import { buildCodegenTargetOptions, isRoutedCodegenTarget, splitCheckAndCodegenTargets } from '../src/cli/codegen-check.ts';
 import { resolveCliCodegenTarget } from '../src/cli/target-resolve.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');

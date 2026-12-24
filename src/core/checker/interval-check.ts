@@ -76,7 +76,12 @@ export function checkIntervalBuiltin(
             diag(ctx, 'E205', span, `"${name}" Decimal Interval scales must match: ${formatSemType(at)} vs ${formatSemType(bt)}.`);
           }
         } else if (lub(at.elem, bt.elem) === null) {
-          diag(ctx, 'E205', span, `"${name}" requires compatible Interval element types, got ${formatSemType(at)} and ${formatSemType(bt)}.`);
+          diag(
+            ctx,
+            'E205',
+            span,
+            `"${name}" requires compatible Interval element types, got ${formatSemType(at)} and ${formatSemType(bt)}.`,
+          );
         }
       }
       return { kind: 'bool' };
@@ -115,7 +120,12 @@ export function checkIntervalBuiltin(
       }
       const joined = lub(at.elem, bt.elem);
       if (joined === null) {
-        diag(ctx, 'E205', span, `"interval_intersect" requires compatible Interval element types, got ${formatSemType(at)} and ${formatSemType(bt)}.`);
+        diag(
+          ctx,
+          'E205',
+          span,
+          `"interval_intersect" requires compatible Interval element types, got ${formatSemType(at)} and ${formatSemType(bt)}.`,
+        );
         return { kind: 'error' };
       }
       return { kind: 'option', elem: { kind: 'interval', elem: joined } };

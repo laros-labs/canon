@@ -13,11 +13,7 @@ import { unwrapType } from '../../core/types.ts';
 import { resolveUnionTagMeta } from './codegen/app-codec-wire.ts';
 import { collectAreaPubSurface } from './codegen/app-modular-pub.ts';
 import { sanitizeIdent, typeKey } from './codegen/names.ts';
-import {
-  membershipKey,
-  type GeneratedContractIndex,
-  type GeneratedFiniteContract,
-} from './contract-index.ts';
+import { membershipKey, type GeneratedContractIndex, type GeneratedFiniteContract } from './contract-index.ts';
 
 const GENERATED_V09_SUFFIX_RE = /\.(?:zod|store|adapter|commands|inmemory|adapter-hooks|canon|gen)\.(?:ts|tsx|mts|cts)$/i;
 
@@ -112,7 +108,12 @@ export function buildV09ContractMetaIndex(
           fieldSetKey: keyOfSorted(wireFields),
         };
         pushToMap(recordsByFieldSet, rec.fieldSetKey, rec);
-      } else if (u.kind === 'union' && u.variants.size >= 2 && opts.union_style !== 'untagged_exclusive' && opts.union_style !== 'untagged') {
+      } else if (
+        u.kind === 'union' &&
+        u.variants.size >= 2 &&
+        opts.union_style !== 'untagged_exclusive' &&
+        opts.union_style !== 'untagged'
+      ) {
         const entries = [...u.variants.entries()];
         const hasNamed = u.namedVariants !== undefined && u.namedVariants.size > 0;
         const tagMetas = entries.map(([vn]) => resolveUnionTagMeta(vn, hasNamed, opts));
@@ -120,7 +121,11 @@ export function buildV09ContractMetaIndex(
         if (tagMetas.every(tm => tm.tagField === tagField)) {
           const wireTags = tagMetas.map(tm => String(tm.wireTag));
           const uMeta: TaggedUnionContractMeta = {
-            typeKey: typeKey(td.area, td.name), area: td.area, name: td.name, tagField, wireTags,
+            typeKey: typeKey(td.area, td.name),
+            area: td.area,
+            name: td.name,
+            tagField,
+            wireTags,
             tagSetKey: `${tagField}\u0001${keyOfSorted(wireTags)}`,
           };
           pushToMap(unionsByTagSet, uMeta.tagSetKey, uMeta);
@@ -148,9 +153,7 @@ export function buildV09ContractMetaIndex(
     }
   }
 
-  const finiteByMembership =
-    finiteIndex.contracts.length > 0 ? finiteIndex.byMembership : fallbackFiniteByMembership;
-  const lattices =
-    finiteIndex.contracts.length > 0 ? finiteIndex.contracts.filter(c => c.kind === 'lattice') : fallbackLattices;
+  const finiteByMembership = finiteIndex.contracts.length > 0 ? finiteIndex.byMembership : fallbackFiniteByMembership;
+  const lattices = finiteIndex.contracts.length > 0 ? finiteIndex.contracts.filter(c => c.kind === 'lattice') : fallbackLattices;
   return { recordsByFieldSet, unionsByTagSet, finiteByMembership, lattices, boundSchemaExports };
 }

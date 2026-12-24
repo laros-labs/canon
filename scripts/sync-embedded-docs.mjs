@@ -40,12 +40,7 @@ function emitEmbeddedDocPages() {
       if (fileAbs === undefined) {
         throw new Error(`sync-embedded-docs: cannot resolve manifest page "${item.page}" under docs/`);
       }
-      pages.push({
-        slug: item.page,
-        label: item.label,
-        group: group.group,
-        content: readFileSync(fileAbs, 'utf8'),
-      });
+      pages.push({ slug: item.page, label: item.label, group: group.group, content: readFileSync(fileAbs, 'utf8') });
     }
   }
   const out = [

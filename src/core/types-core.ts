@@ -12,16 +12,9 @@ export type SemEntityField = {
   readonly defaultValue?: Expr;
 };
 
-export type EntityIndexInfo = {
-  readonly kind: 'index' | 'unique';
-  readonly name: string;
-  readonly fields: readonly string[];
-};
+export type EntityIndexInfo = { readonly kind: 'index' | 'unique'; readonly name: string; readonly fields: readonly string[] };
 
-export type EntityAcyclicInfo = {
-  readonly field: string;
-  readonly maxHops: number;
-};
+export type EntityAcyclicInfo = { readonly field: string; readonly maxHops: number };
 
 export type NamedVariantField = { readonly name: string; readonly type: SemType; readonly defaultValue?: Expr };
 
@@ -138,12 +131,7 @@ export type SemType =
 export const ROUNDING_MODE_MEMBERS = ['half_even', 'half_up', 'half_down', 'floor', 'ceil', 'trunc'] as const;
 export type RoundingModeName = (typeof ROUNDING_MODE_MEMBERS)[number];
 
-export const ROUNDING_MODE_TYPE: SemType = {
-  kind: 'enum',
-  area: '__builtin',
-  name: 'RoundingMode',
-  members: ROUNDING_MODE_MEMBERS,
-};
+export const ROUNDING_MODE_TYPE: SemType = { kind: 'enum', area: '__builtin', name: 'RoundingMode', members: ROUNDING_MODE_MEMBERS };
 
 export const GRID_MAX_CARDINALITY = 16_384;
 export const GRID_SET_ELEM_MAX_CARDINALITY = 12;

@@ -9,11 +9,7 @@ import type { CodecOptions } from '../../core/config-codec.ts';
 import type { CanonEmitter, EmittedFile } from '../../core/emitter.ts';
 import type { ProgramEnv } from '../../core/env.ts';
 import { lowerProgram } from '../../core/ir/lower.ts';
-import {
-  DEFAULT_TS_ADAPTER_FILE_SUFFIX,
-  emitGeneralAdapterFile,
-  type TsAdapterCodegenOptions,
-} from './codegen/adapter-factory.ts';
+import { DEFAULT_TS_ADAPTER_FILE_SUFFIX, emitGeneralAdapterFile, type TsAdapterCodegenOptions } from './codegen/adapter-factory.ts';
 import { storeAreaDir, storeAreaFilePath } from './codegen/store-types.ts';
 
 export type { TsAdapterCodegenOptions };
@@ -23,10 +19,7 @@ function resolveAdapterCfg(options?: Readonly<Record<string, unknown>>): TsAdapt
 }
 
 /** Generates `<area>.adapter.canon.ts` files across a Canon `ProgramEnv`. */
-export function generateTsAdapterProgram(
-  program: ProgramEnv,
-  options?: Readonly<Record<string, unknown>>,
-): readonly EmittedFile[] {
+export function generateTsAdapterProgram(program: ProgramEnv, options?: Readonly<Record<string, unknown>>): readonly EmittedFile[] {
   const cfg = resolveAdapterCfg(options);
   const manifestCodec = options?.codec as CodecOptions | undefined;
   const defaultOutDir = typeof options?.defaultOutDir === 'string' ? options.defaultOutDir : '';

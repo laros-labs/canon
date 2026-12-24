@@ -14,18 +14,18 @@ Use double-quoted strings and `--` line comments or `/* ... */` block comments. 
 
 ## Value types
 
-| Form                                              | Meaning                                                                                     |
-| ------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `Unit`, `Bool`, `Int`, `String`                   | Unit, Boolean, arbitrary-precision integer, and string                                      |
-| `Decimal(P, S)`                                   | Exact fixed-point decimal with precision `P` (`1..38`) and scale `S` (`0..P`)               |
-| `Timestamp`, `Duration`                           | Nominal logical time types, constructed with `timestamp_of` and `duration_of`               |
-| `Interval<T>`                                     | Ordered closed-open/bounded interval over an `Ord` scalar type `T` (`Int`, `Timestamp`, `Decimal`) |
-| `enum`, `enum Name: Int`, `subset`, `partition`   | Finite named variants (string or explicit integer-backed), selected members, and partitions |
-| `lattice`                                         | Ordered variants with a unique meet and join for every pair                                 |
-| `record`, `(A, B)`, `type T = a(A) \| b`          | Named fields, positional tuples, and tagged or named-field union variants                   |
-| `T?` / `Option<T>`, `Result<T, E>`                | Optional and fallible values                                                                |
-| `Set<T>`, `List<T>`, `Map<K, V>`                  | Sets, ordered lists, and key-value maps                                                     |
-| `opaque type Name`                                | Nominal values with identity and no exposed fields                                          |
+| Form                                            | Meaning                                                                                            |
+| ----------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `Unit`, `Bool`, `Int`, `String`                 | Unit, Boolean, arbitrary-precision integer, and string                                             |
+| `Decimal(P, S)`                                 | Exact fixed-point decimal with precision `P` (`1..38`) and scale `S` (`0..P`)                      |
+| `Timestamp`, `Duration`                         | Nominal logical time types, constructed with `timestamp_of` and `duration_of`                      |
+| `Interval<T>`                                   | Ordered closed-open/bounded interval over an `Ord` scalar type `T` (`Int`, `Timestamp`, `Decimal`) |
+| `enum`, `enum Name: Int`, `subset`, `partition` | Finite named variants (string or explicit integer-backed), selected members, and partitions        |
+| `lattice`                                       | Ordered variants with a unique meet and join for every pair                                        |
+| `record`, `(A, B)`, `type T = a(A) \| b`        | Named fields, positional tuples, and tagged or named-field union variants                          |
+| `T?` / `Option<T>`, `Result<T, E>`              | Optional and fallible values                                                                       |
+| `Set<T>`, `List<T>`, `Map<K, V>`                | Sets, ordered lists, and key-value maps                                                            |
+| `opaque type Name`                              | Nominal values with identity and no exposed fields                                                 |
 
 Tuples use `.0`, `.1`, and so on for projection and `tuple(...)` in patterns. Canon specializes generic records, aliases, and pure rules for concrete type arguments. Recursive value declarations require `rec ... depth N` and a base case inhabited at depth one.
 

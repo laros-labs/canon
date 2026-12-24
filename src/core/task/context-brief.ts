@@ -101,7 +101,7 @@ function collectFocusContext(
         collectDomainTypeKeys(g.entityType, focusKeys, focusNames);
       } else {
         collectDomainTypeKeys(g.type, focusKeys, focusNames);
-        if (g.kind === 'assigned') collectCalledTargetsFromIr(entry.area, explicitRefs, { exprs: [g.value] });
+        if (g.kind === 'assigned' || g.kind === 'state') collectCalledTargetsFromIr(entry.area, explicitRefs, { exprs: [g.value] });
       }
     }
     const exprs: IrExpr[] = [];

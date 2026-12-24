@@ -1,4 +1,3 @@
-import type { AreaEnv } from '../../../core/env.ts';
 import { extractLinearIntBounds } from '../../../core/ir/canonical.ts';
 import { getOrLowerArea } from '../../../core/ir/lower.ts';
 import { lowerExpr } from '../../../core/ir/lower-expr.ts';
@@ -16,12 +15,7 @@ import {
   type PyCompileContext,
   type PyLocalHandleInfo,
 } from './context.ts';
-import {
-  compilePyAtomDefaultField,
-  compilePyRefinementExpr,
-  getTransitiveDepsInOrder,
-  pyTuple,
-} from './types-state-pred.ts';
+import { compilePyAtomDefaultField, compilePyRefinementExpr, getTransitiveDepsInOrder, pyTuple } from './types-state-pred.ts';
 
 function resolveCompareExpr(t: SemType, ctx: PyCompileContext): string {
   const u = unwrapType(t);
@@ -117,15 +111,8 @@ function emitPyTypeDeclarations(
         for (const [fn, ft] of u.fields) lines.push(`    ${pyFieldForType(fn, u)}: ${resolveTypeNamePy(ft, baseCtx)}`);
         if (u.where !== undefined) {
           const ownerArea = baseCtx.program.areas.get(td.areaName) ?? baseCtx.area;
-          const whereIr = lowerExpr(
-            u.where,
-            { area: ownerArea, program: baseCtx.program, vars: new Map(), selfType: u },
-            { kind: 'bool' },
-          );
-          const pred = compileExpr(
-            whereIr,
-            clonePyCtx(baseCtx, { area: ownerArea, vars: new Map([['self', 'self']]), selfType: u }),
-          );
+          const whereIr = lowerExpr(u.where, { area: ownerArea, program: baseCtx.program, vars: new Map(), selfType: u }, { kind: 'bool' });
+          const pred = compileExpr(whereIr, clonePyCtx(baseCtx, { area: ownerArea, vars: new Map([['self', 'self']]), selfType: u }));
           lines.push(
             '    def __post_init__(self) -> None:',
             `        if not (${pred}): raise SpecRefinementError(${JSON.stringify(`Record invariant failed for ${td.origName}`)})`,

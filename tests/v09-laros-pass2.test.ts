@@ -20,21 +20,24 @@ import { runTsGeneratedModule } from './consolidation/observation-runner.ts';
 function compile(files: readonly { readonly file: string; readonly source: string }[]) {
   const inputs = files.map(f => {
     const p = parse(f.source, f.file, { checkFileName: false });
-    expect(p.diagnostics.filter(d => d.severity === 'error'), p.diagnostics.map(d => `${d.code}:${d.message}`).join('\n')).toHaveLength(0);
+    expect(
+      p.diagnostics.filter(d => d.severity === 'error'),
+      p.diagnostics.map(d => `${d.code}:${d.message}`).join('\n'),
+    ).toHaveLength(0);
     return { file: f.file, ast: p.ast! };
   });
   const checked = checkProgram(inputs, { skipRuntimeChecks: true });
-  expect(checked.diagnostics.filter(d => d.severity === 'error'), checked.diagnostics.map(d => `${d.code}:${d.message}`).join('\n')).toHaveLength(0);
+  expect(
+    checked.diagnostics.filter(d => d.severity === 'error'),
+    checked.diagnostics.map(d => `${d.code}:${d.message}`).join('\n'),
+  ).toHaveLength(0);
   return checked.program;
 }
 
 describe('Laros 15-area pass 2 fixes (Bugs 1, 3, 4, 5)', () => {
   test('Bug 1 & Bug 4: hydrate forwards state.imported + full OracleState; ghostWitnesses receives driver & handles', () => {
     const program = compile([
-      {
-        file: 'upstream.canon',
-        source: `canon 0.9\narea upstream\natom Org\n`,
-      },
+      { file: 'upstream.canon', source: `canon 0.9\narea upstream\natom Org\n` },
       {
         file: 'svc.canon',
         source: `canon 0.9
@@ -54,9 +57,10 @@ action make_item(label: String) -> Item because "create item" {
 `,
       },
     ]);
-    const area = program.areas.get('svc')!;
     const cfg = parseCanonConfig('[project]\nspec_version = "0.9"\n[codegen.ts]\nint = "number"\n');
-    const adapterCode = generateTsAdapterProgram(program, { codec: cfg.codec, codegen: cfg.codegen.ts }).find(f => f.path.includes('svc'))!.content;
+    const adapterCode = generateTsAdapterProgram(program, { codec: cfg.codec, codegen: cfg.codegen.ts }).find(f =>
+      f.path.includes('svc'),
+    )!.content;
     const run = runTsGeneratedModule(
       { 'svc.adapter.ts': adapterCode },
       `import { createSvcSpecAdapter } from './svc.adapter.ts';
@@ -309,7 +313,10 @@ example "given upstream gate" because "cross-area seed" {
         },
         async hydrate(st) {
           hydrateCalls++;
-          const stRec = st as { imported?: { upstream?: { entities?: { Gate?: Map<string, { ready?: boolean }> } } }; state?: { synced?: boolean } };
+          const stRec = st as {
+            imported?: { upstream?: { entities?: { Gate?: Map<string, { ready?: boolean }> } } };
+            state?: { synced?: boolean };
+          };
           const up = stRec.imported?.upstream;
           if ([...(up?.entities?.Gate?.values() ?? [])].some(g => g.ready === true)) {
             sawReadyImported = true;

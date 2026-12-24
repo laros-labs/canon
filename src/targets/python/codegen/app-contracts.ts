@@ -4,7 +4,7 @@ import { resolveFieldOptionMode } from '../../../core/config-codec.ts';
 import type { IrAction, IrQuery } from '../../../core/ir/types.ts';
 import { unwrapType } from '../../../core/types.ts';
 import { allocateUniquePyIdents, type PyCompileContext } from './context.ts';
-import { compilePyDecodeValueExpr, pyWireIdent, resolveWireFieldName, wireTypePy } from './app-codec.ts';
+import { compilePyDecodeValueExpr, resolveWireFieldName, wireTypePy } from './app-codec.ts';
 
 /** Emits stdlib-only Python runtime decode helpers shared by generated contracts. */
 export function emitPyCodecPrimitives(lines: string[]): void {

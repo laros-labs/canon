@@ -112,13 +112,18 @@ law acyclic_bounds_reject_zero_and_overflow [pure]
     (acyclic_max_hops_valid(h) == acyclic_ok) == (h >= 1 and h <= 1024)
 }
 
-enum Track3ParityCase = key_eq_by_key | key_in_by_keys | col0_range_covered | double_in_rejected | scan_all_w431 | acyclic_zero_e425 | acyclic_1025_e425 | next_seq_in_ghost_e320 | next_seq_in_rule_e424
-
-law live_v09_track3_parity [pure]
-  because "Live StorePlan checker, acyclic max_hops validation, and next_seq checks match Track 3 policies across every case."
+law live_acyclic_max_hops_domain_parity [pure]
+  because "Live acyclic max_hops validation matches acyclic_max_hops_valid across all integer hop limits."
 {
-  for any c: Track3ParityCase:
-    live_v09_track3_case(c)
+  for any max_hops: Int(min: 0, max: 1030):
+    live_acyclic_max_hops_valid(max_hops) == (acyclic_max_hops_valid(max_hops) == acyclic_ok)
+}
+
+law live_next_seq_domain_parity [pure]
+  because "Live next_seq checks reject ghost blocks (E320) and pure rules (E424) while allowing action runtime effects."
+{
+  for any in_ghost: Bool, in_rule: Bool:
+    live_next_seq_domain_check(in_ghost, in_rule)
 }
 
 law live_simultaneous_effect_parity [pure]

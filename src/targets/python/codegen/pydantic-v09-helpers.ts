@@ -76,12 +76,7 @@ export function emitPydanticV09HelpersBlock(lines: string[], usedHelpers: Readon
     lines.push(...PY_SHARED_TEMPORAL_HELPER_SRC.trimEnd().split('\n'), '');
   }
   if (usedHelpers.has('iso_datetime')) {
-    lines.push(
-      'def _check_iso_datetime(v: str) -> str:',
-      '    _canon_parse_iso_dt(v)',
-      '    return v',
-      '',
-    );
+    lines.push('def _check_iso_datetime(v: str) -> str:', '    _canon_parse_iso_dt(v)', '    return v', '');
   }
   if (usedHelpers.has('iso_duration')) {
     lines.push(
@@ -195,11 +190,7 @@ export function emitPydanticV09HelpersBlock(lines: string[], usedHelpers: Readon
     );
   }
   if (usedHelpers.has('interval_helpers')) {
-    lines.push(
-      'def _canon_interval_span(iv: Any) -> Any:',
-      '    return iv.end - iv.start',
-      '',
-    );
+    lines.push('def _canon_interval_span(iv: Any) -> Any:', '    return iv.end - iv.start', '');
   }
   if (usedHelpers.has('unique_map_keys')) {
     lines.push(

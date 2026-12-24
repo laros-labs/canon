@@ -524,7 +524,17 @@ law sticky_hist [reachable]
     const tmpDir = makeTempTestDir('cli-codegen');
     try {
       const okProc = Bun.spawnSync({
-        cmd: [process.execPath, 'src/cli/bin.ts', 'codegen', '--out-dir', tmpDir, 'examples/payments.canon', 'examples/routing.canon'],
+        cmd: [
+          process.execPath,
+          'src/cli/bin.ts',
+          'codegen',
+          '--features',
+          'oracle',
+          '--out-dir',
+          tmpDir,
+          'examples/payments.canon',
+          'examples/routing.canon',
+        ],
         cwd: process.cwd(),
       });
       expect(okProc.exitCode).toBe(0);

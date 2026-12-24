@@ -13,17 +13,18 @@ import {
   wireScalarDomain,
   wireScalarsOverlap,
 } from '../../canon_core.rules.canon.ts';
-import type {
-  DecimalWireMode,
-  IntervalBoundRelation,
-  IntervalBoundVerdict,
-  IntervalCompareStrategy,
-  IntervalOrderKind,
-  TemporalWireMode,
-  WireOptionMode,
-  WirePrimitiveKind,
-  WireScalarKind,
-  WireShapeOverlap,
+import {
+  WIRE_SCALAR_DOMAIN_MEMBERS,
+  type DecimalWireMode,
+  type IntervalBoundRelation,
+  type IntervalBoundVerdict,
+  type IntervalCompareStrategy,
+  type IntervalOrderKind,
+  type TemporalWireMode,
+  type WireOptionMode,
+  type WirePrimitiveKind,
+  type WireScalarKind,
+  type WireShapeOverlap,
 } from '../../canon_core.types.canon.ts';
 import {
   resolveFieldOptionMode,
@@ -98,13 +99,15 @@ export function resolveScalarWireKind(
       const effectiveCodec = variantOpts ?? ownCodec;
       const hasOverride = effectiveCodec.decimal !== undefined && effectiveCodec.decimal !== ownerOpts.decimal;
       const variantIsStr = decimalWireKind(toDecimalWireMode(effectiveCodec.decimal)) === 'wpk_string';
-      return nestedOverrideEffectiveIsString(ownerPrim === 'wpk_string', hasOverride, variantIsStr)
-        ? 'ws_decimal_str'
-        : 'ws_decimal_num';
+      return nestedOverrideEffectiveIsString(ownerPrim === 'wpk_string', hasOverride, variantIsStr) ? 'ws_decimal_str' : 'ws_decimal_num';
     }
     case 'timestamp':
     case 'duration': {
-      if (u.kind === 'timestamp' && (variantOpts?.wire ?? ownerOpts.wire) === 'bytes' && (variantOpts?.temporal ?? ownerOpts.temporal) === undefined) {
+      if (
+        u.kind === 'timestamp' &&
+        (variantOpts?.wire ?? ownerOpts.wire) === 'bytes' &&
+        (variantOpts?.temporal ?? ownerOpts.temporal) === undefined
+      ) {
         return 'ws_bytes';
       }
       const ownerPrim: WirePrimitiveKind = temporalWireKind(
@@ -139,6 +142,7 @@ export function checkScalarWireOverlap(a: WireScalarKind, b: WireScalarKind): Wi
 /** Returns a `WireShape` reflecting the resolved wire domain of a scalar kind. */
 export function shapeFromScalarKind(sk: WireScalarKind, intRange?: IntInterval): WireShape {
   const dom = wireScalarDomain(sk);
+  void WIRE_SCALAR_DOMAIN_MEMBERS;
   switch (dom) {
     case 'wsd_unit':
       return { kind: 'null', nullable: true };
@@ -206,13 +210,7 @@ function buildObjectShape(
 }
 
 /** Recursively computes the effective `WireShape` of `t`, preserving enclosing owner codec overrides (F11). */
-export function buildWireShape(
-  t: SemType,
-  meta: AppCodecMeta,
-  ownerOpts: CodecOptions,
-  depth: number,
-  isVariantRoot: boolean,
-): WireShape {
+export function buildWireShape(t: SemType, meta: AppCodecMeta, ownerOpts: CodecOptions, depth: number, isVariantRoot: boolean): WireShape {
   if (depth > MAX_WIRE_SHAPE_DEPTH) return { kind: 'unknown' };
   const intRangeRaw = extractRefinedIntRange(t);
   const intRange = intRangeRaw !== null ? { min: intRangeRaw.min, max: intRangeRaw.max } : undefined;
@@ -238,7 +236,14 @@ export function buildWireShape(
     case 'opaque': {
       const sk = resolveScalarWireKind(u, meta, ownerOpts);
       if (sk !== null) {
-        return shapeFromScalarKind(sk, u.kind === 'int' || (u.kind === 'refined' && u.base === 'int') ? intRange : u.kind === 'refined' ? { min: u.min, max: u.max } : undefined);
+        return shapeFromScalarKind(
+          sk,
+          u.kind === 'int' || (u.kind === 'refined' && u.base === 'int')
+            ? intRange
+            : u.kind === 'refined'
+              ? { min: u.min, max: u.max }
+              : undefined,
+        );
       }
       return { kind: 'unknown' };
     }
@@ -283,18 +288,12 @@ export function buildWireShape(
     case 'record': {
       const rOpts = u.name === undefined ? ownerOpts : codecForType(u, meta, meta.byAreaName?.get(u.area ?? '') ?? meta.areaCodec);
       const restName = u.restField?.name;
-      const list = [...u.fields.entries()]
-        .filter(([name]) => name !== restName)
-        .map(([name, type]) => ({ name, type, hasDefault: false }));
+      const list = [...u.fields.entries()].filter(([name]) => name !== restName).map(([name, type]) => ({ name, type, hasDefault: false }));
       const base = buildObjectShape(list, meta, rOpts, depth);
       if (u.restField === undefined) return base;
       const restKeyU = unwrapType(u.restField.keyType);
       const restKeyPattern = restKeyU.kind === 'refined' && restKeyU.base === 'string' ? restKeyU.pattern : undefined;
-      return {
-        ...base,
-        extraStrict: false,
-        ...(restKeyPattern !== undefined ? { restKeyPattern } : {}),
-      };
+      return { ...base, extraStrict: false, ...(restKeyPattern !== undefined ? { restKeyPattern } : {}) };
     }
     case 'union': {
       const uOpts = codecForType(u, meta, meta.byAreaName?.get(u.area) ?? meta.areaCodec);
@@ -339,7 +338,11 @@ export function wireShapeOfVariant(
 ): WireShape {
   if (depth > MAX_WIRE_SHAPE_DEPTH) return { kind: 'unknown' };
   if (namedFields !== undefined) {
-    const vOpts = resolveVariantCodecOptions(opts, variantName, namedFields.map(f => f.name));
+    const vOpts = resolveVariantCodecOptions(
+      opts,
+      variantName,
+      namedFields.map(f => f.name),
+    );
     return buildObjectShape(
       namedFields.map(f => ({ name: f.name, type: f.type, hasDefault: f.defaultValue !== undefined })),
       meta,

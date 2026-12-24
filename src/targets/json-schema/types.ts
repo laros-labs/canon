@@ -14,12 +14,7 @@ import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
 import { unwrapType, type SemType } from '../../core/types.ts';
 import { resolveJsonSchemaRecursion } from '../canon_targets.rules.canon.ts';
 import type { JsonSchemaRecursionMode, JsonSchemaStrictMode } from '../canon_targets.types.canon.ts';
-import {
-  finalizeWithResiduals,
-  lowerPredicateToJsonSchema,
-  mergeJsonSchemaFragments,
-  type JsonSchemaObj,
-} from './predicates.ts';
+import { finalizeWithResiduals, lowerPredicateToJsonSchema, mergeJsonSchemaFragments, type JsonSchemaObj } from './predicates.ts';
 
 export interface JsonSchemaEmitContext {
   readonly area: AreaEnv;
@@ -61,20 +56,29 @@ function decimalRegex(precision: number, scale: number): string {
 
 function alphabetPattern(alphabet: string): string | undefined {
   switch (alphabet) {
-    case 'digits': return '^[0-9]*$';
-    case 'hex': return '^[0-9a-fA-F]*$';
-    case 'ascii_printable': return '^[\\x20-\\x7e]*$';
-    default: return undefined;
+    case 'digits':
+      return '^[0-9]*$';
+    case 'hex':
+      return '^[0-9a-fA-F]*$';
+    case 'ascii_printable':
+      return '^[\\x20-\\x7e]*$';
+    default:
+      return undefined;
   }
 }
 
 function formatToJsonSchema(format: string): JsonSchemaObj {
   switch (format) {
-    case 'email': return { format: 'email' };
-    case 'uuid': return { format: 'uuid' };
-    case 'iso_date': return { format: 'date' };
-    case 'slug': return { pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$' };
-    default: return {};
+    case 'email':
+      return { format: 'email' };
+    case 'uuid':
+      return { format: 'uuid' };
+    case 'iso_date':
+      return { format: 'date' };
+    case 'slug':
+      return { pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$' };
+    default:
+      return {};
   }
 }
 
@@ -142,10 +146,14 @@ function lowerRecordBody(
   }
   if (t.where !== undefined) {
     const pred = lowerPredicateToJsonSchema(t.where, {
-      area: ctx.area, program: ctx.program, mode: ctx.mode, selfType: t,
+      area: ctx.area,
+      program: ctx.program,
+      mode: ctx.mode,
+      selfType: t,
       fieldWireName: makeFieldWireFn(opts),
       fieldOptionMode: (f, wk) => resolveFieldOptionMode(f, wk, opts),
-      recordRequiredCount: required.length, recordFixedCount: Object.keys(properties).length,
+      recordRequiredCount: required.length,
+      recordFixedCount: Object.keys(properties).length,
       enumWireValue: makeEnumWireFn(ctx),
     });
     if (pred.schema !== null) schema = mergeJsonSchemaFragments(schema, pred.schema);
@@ -183,7 +191,13 @@ function lowerUnionBody(
       } else if (argTs.length === 0) {
         branches.push({ const: tagValue });
       } else {
-        branches.push({ type: 'array', prefixItems: argTs.map(a => lowerTypeToJsonSchema(a, ctx, recCtx)), items: false, minItems: argTs.length, maxItems: argTs.length });
+        branches.push({
+          type: 'array',
+          prefixItems: argTs.map(a => lowerTypeToJsonSchema(a, ctx, recCtx)),
+          items: false,
+          minItems: argTs.length,
+          maxItems: argTs.length,
+        });
       }
       continue;
     }
@@ -217,7 +231,13 @@ function lowerUnionBody(
     }
     branches.push({ type: 'object', properties: props, required: req, additionalProperties: false });
   }
-  return branches.length === 0 ? { not: {} } : branches.length === 1 ? branches[0]! : opts.union_style === 'untagged' ? { anyOf: branches } : { oneOf: branches };
+  return branches.length === 0
+    ? { not: {} }
+    : branches.length === 1
+      ? branches[0]!
+      : opts.union_style === 'untagged'
+        ? { anyOf: branches }
+        : { oneOf: branches };
 }
 
 function emitNamedComposite(
@@ -271,7 +291,10 @@ export function lowerTypeToJsonSchema(
       ctx.visiting.add(t.name);
       let baseSchema = lowerTypeToJsonSchema(t.base, ctx, recCtx);
       const pred = lowerPredicateToJsonSchema(t.where, {
-        area: ctx.area, program: ctx.program, mode: ctx.mode, selfType: t.base,
+        area: ctx.area,
+        program: ctx.program,
+        mode: ctx.mode,
+        selfType: t.base,
         fieldWireName: makeFieldWireFn(ctx.codec),
         fieldOptionMode: (f, wk) => resolveFieldOptionMode(f, wk, ctx.codec),
         enumWireValue: makeEnumWireFn(ctx),
@@ -285,10 +308,14 @@ export function lowerTypeToJsonSchema(
   }
   const u = unwrapType(t);
   switch (u.kind) {
-    case 'unit': return { type: 'null' };
-    case 'bool': return { type: 'boolean' };
-    case 'int': return { type: 'integer' };
-    case 'decimal': return { type: 'string', pattern: decimalRegex(u.precision, u.scale) };
+    case 'unit':
+      return { type: 'null' };
+    case 'bool':
+      return { type: 'boolean' };
+    case 'int':
+      return { type: 'integer' };
+    case 'decimal':
+      return { type: 'string', pattern: decimalRegex(u.precision, u.scale) };
     case 'timestamp': {
       const isIso = ctx.codec.temporal === 'iso_string' || ctx.codec.temporal === 'temporal_api';
       return isIso ? { type: 'string', format: 'date-time' } : ctx.codec.wire === 'string' ? { type: 'string' } : { type: 'integer' };
@@ -302,7 +329,8 @@ export function lowerTypeToJsonSchema(
     case 'entity':
     case 'atom':
       return { type: 'string' };
-    case 'never': return { not: {} };
+    case 'never':
+      return { not: {} };
     case 'error':
     case 'type_param':
     case 'any_result':
@@ -367,7 +395,13 @@ export function lowerTypeToJsonSchema(
     case 'map': {
       const s: JsonSchemaObj = {
         type: 'array',
-        items: { type: 'array', prefixItems: [lowerTypeToJsonSchema(u.key, ctx, recCtx), lowerTypeToJsonSchema(u.value, ctx, recCtx)], items: false, minItems: 2, maxItems: 2 },
+        items: {
+          type: 'array',
+          prefixItems: [lowerTypeToJsonSchema(u.key, ctx, recCtx), lowerTypeToJsonSchema(u.value, ctx, recCtx)],
+          items: false,
+          minItems: 2,
+          maxItems: 2,
+        },
       };
       if (u.lenBounds !== undefined && u.lenBounds.min > 0) s.minItems = u.lenBounds.min;
       if (u.lenBounds !== undefined && u.lenBounds.max < Number.MAX_SAFE_INTEGER) s.maxItems = u.lenBounds.max;
@@ -383,8 +417,18 @@ export function lowerTypeToJsonSchema(
     case 'result':
       return {
         oneOf: [
-          { type: 'object', properties: { ok: { const: true }, value: lowerTypeToJsonSchema(u.ok, ctx, recCtx) }, required: ['ok', 'value'], additionalProperties: false },
-          { type: 'object', properties: { ok: { const: false }, value: lowerTypeToJsonSchema(u.err, ctx, recCtx) }, required: ['ok', 'value'], additionalProperties: false },
+          {
+            type: 'object',
+            properties: { ok: { const: true }, value: lowerTypeToJsonSchema(u.ok, ctx, recCtx) },
+            required: ['ok', 'value'],
+            additionalProperties: false,
+          },
+          {
+            type: 'object',
+            properties: { ok: { const: false }, value: lowerTypeToJsonSchema(u.err, ctx, recCtx) },
+            required: ['ok', 'value'],
+            additionalProperties: false,
+          },
         ],
       };
     case 'record':

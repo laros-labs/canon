@@ -110,11 +110,7 @@ export function findObservableEffectNode(
   return found;
 }
 
-export function findEffectInEffects(
-  effects: readonly IrEffect[],
-  currentArea: IrArea,
-  program: IrProgram | undefined,
-): IrExpr | null {
+export function findEffectInEffects(effects: readonly IrEffect[], currentArea: IrArea, program: IrProgram | undefined): IrExpr | null {
   for (const eff of effects) {
     switch (eff.kind) {
       case 'ghost_block': {
@@ -185,12 +181,7 @@ export function isGhostEntityField(
   return ghostEntityFields.get(entityKey(entityArea, entityName))?.has(fieldName) === true;
 }
 
-export function exprRefsGhost(
-  expr: IrExpr,
-  areaName: string,
-  symbols: GhostSymbols,
-  erasedLocals: ReadonlySet<string>,
-): boolean {
+export function exprRefsGhost(expr: IrExpr, areaName: string, symbols: GhostSymbols, erasedLocals: ReadonlySet<string>): boolean {
   const rec = (e: IrExpr, er: ReadonlySet<string> = erasedLocals): boolean => exprRefsGhost(e, areaName, symbols, er);
   switch (expr.kind) {
     case 'unit':
@@ -373,11 +364,7 @@ export function collectGhostEntityFieldsFromArea(area: IrArea, out: Map<string, 
   }
 }
 
-export function collectAreaGhostStateAndRules(
-  area: IrArea,
-  stateFields: Map<string, Set<string>>,
-  rules: Map<string, Set<string>>,
-): void {
+export function collectAreaGhostStateAndRules(area: IrArea, stateFields: Map<string, Set<string>>, rules: Map<string, Set<string>>): void {
   const gs = new Set<string>();
   for (const sf of area.stateFields) if (sf.isGhost) gs.add(sf.name);
   if (gs.size > 0) stateFields.set(area.areaName, gs);

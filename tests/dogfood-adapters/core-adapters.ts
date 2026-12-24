@@ -1,32 +1,10 @@
-import type { EntityHandle, InitHandles, QueryHandles, SpecAdapter, StepHandles } from '../../src/core/adapter.ts';
-type CanonResult<T, E> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly value: E };
+import { createCanonRegistrySpecAdapter, type AdapterResult, type EntityHandle } from './gen/canon_registry.adapter.canon.ts';
 import { EmitterRegistry } from '../../src/core/emitter.ts';
 import { TargetRegistry } from '../../src/core/target.ts';
 
 type TargetHandle = EntityHandle<'TargetName'>;
 type RegHandle = EntityHandle<'RegisteredEmitter'>;
-
-type CoreActionCall =
-  | { readonly action: 'register_emitter'; readonly args: { readonly id: TargetHandle; readonly aliases: readonly TargetHandle[] } }
-  | { readonly action: 'override_emitter'; readonly args: { readonly existing: RegHandle; readonly aliases: readonly TargetHandle[] } };
-
 type CoreError = 'id_conflicts_with_alias' | 'already_registered' | 'alias_taken_by_other';
-
-type CoreActionOutcome =
-  | { readonly action: 'register_emitter'; readonly result: CanonResult<RegHandle, CoreError> }
-  | { readonly action: 'override_emitter'; readonly result: CanonResult<undefined, CoreError> };
-
-type CoreQueryCall = { readonly query: 'lookup_registered_target'; readonly args: { readonly name: TargetHandle } };
-
-type CoreQueryOutcome = { readonly query: 'lookup_registered_target'; readonly result: RegHandle | null };
-
-interface CoreOracleState {
-  readonly atoms: { readonly TargetName: readonly TargetHandle[] };
-  readonly entities: {
-    readonly RegisteredEmitter: ReadonlyMap<RegHandle, { readonly target_id: TargetHandle; readonly aliases: readonly TargetHandle[] }>;
-  };
-  readonly state: Readonly<Record<string, never>>;
-}
 
 interface RegistryDriver {
   readonly backend: 'emitter' | 'target';
@@ -35,11 +13,11 @@ interface RegistryDriver {
   lock: Promise<void>;
 }
 
-function makeOk<T>(value: T): { readonly ok: true; readonly value: T } {
+function makeOk<T>(value: T): AdapterResult<T, CoreError> {
   return { ok: true, value };
 }
 
-function makeErr<E>(value: E): { readonly ok: false; readonly value: E } {
+function makeErr<T>(value: CoreError): AdapterResult<T, CoreError> {
   return { ok: false, value };
 }
 
@@ -80,70 +58,65 @@ function getBackendItem(drv: RegistryDriver, idOrAlias: string): { readonly id: 
   return drv.backend === 'emitter' ? drv.emitters.get(idOrAlias) : drv.targets.get(idOrAlias);
 }
 
-function makeRegistryAdapter(
-  name: string,
-  backend: 'emitter' | 'target',
-): SpecAdapter<RegistryDriver, CoreOracleState, CoreActionCall, CoreActionOutcome, CoreQueryCall, CoreQueryOutcome> {
-  return {
+function makeRegistryAdapter(name: string, backend: 'emitter' | 'target') {
+  return createCanonRegistrySpecAdapter<RegistryDriver>({
     name,
-    async init(): Promise<RegistryDriver> {
+    init(): RegistryDriver {
       return { backend, emitters: new EmitterRegistry(), targets: new TargetRegistry(), lock: Promise.resolve() };
     },
-    async hydrate(state: CoreOracleState, handles: InitHandles): Promise<RegistryDriver> {
-      const drv: RegistryDriver = { backend, emitters: new EmitterRegistry(), targets: new TargetRegistry(), lock: Promise.resolve() };
+    hydrate(drv, state, handles): void {
       for (const [h, row] of state.entities.RegisteredEmitter.entries()) {
         const realId = handles.toReal(row.target_id);
         handles.bind(h, realId);
         const realAliases = [...new Set(row.aliases.map(a => handles.toReal(a)).filter(a => a !== realId))];
         registerBackendItem(drv, realId, realAliases, false);
       }
-      return drv;
     },
-    async step(drv: RegistryDriver, call: CoreActionCall, handles: StepHandles): Promise<CoreActionOutcome> {
-      return withMutex(drv, async () => {
-        if (call.action === 'register_emitter') {
-          const realId = handles.toReal(call.args.id);
-          const realAliases = [...new Set(call.args.aliases.map(a => handles.toReal(a)).filter(a => a !== realId))];
+    actions: {
+      register_emitter: (drv, args, handles) =>
+        withMutex(drv, async () => {
+          const realId = handles.toReal(args.id);
+          const realAliases = [...new Set(args.aliases.map(a => handles.toReal(a)).filter(a => a !== realId))];
           try {
             registerBackendItem(drv, realId, realAliases, false);
-            const h = handles.created('RegisteredEmitter', realId);
-            return { action: 'register_emitter', result: makeOk(h) as CanonResult<RegHandle, CoreError> };
+            return makeOk<RegHandle>(handles.created('RegisteredEmitter', realId));
           } catch (e) {
-            return { action: 'register_emitter', result: makeErr(classifyRegistryError(e)) as CanonResult<RegHandle, CoreError> };
+            return makeErr<RegHandle>(classifyRegistryError(e));
           }
-        }
-        const realId = handles.toReal(call.args.existing);
-        const realAliases = [...new Set(call.args.aliases.map(a => handles.toReal(a)).filter(a => a !== realId))];
-        try {
-          registerBackendItem(drv, realId, realAliases, true);
-          return { action: 'override_emitter', result: makeOk(undefined) as CanonResult<undefined, CoreError> };
-        } catch (e) {
-          return { action: 'override_emitter', result: makeErr(classifyRegistryError(e)) as CanonResult<undefined, CoreError> };
-        }
-      });
+        }),
+      override_emitter: (drv, args, handles) =>
+        withMutex(drv, async () => {
+          const realId = handles.toReal(args.existing);
+          const realAliases = [...new Set(args.aliases.map(a => handles.toReal(a)).filter(a => a !== realId))];
+          try {
+            registerBackendItem(drv, realId, realAliases, true);
+            return makeOk<undefined>(undefined);
+          } catch (e) {
+            return makeErr<undefined>(classifyRegistryError(e));
+          }
+        }),
     },
-    async query(drv: RegistryDriver, call: CoreQueryCall, handles: QueryHandles): Promise<CoreQueryOutcome> {
-      const realTarget = handles.toReal(call.args.name);
-      const found = getBackendItem(drv, realTarget);
-      const spec = found !== undefined ? (handles.toSpec('RegisteredEmitter', found.id) as RegHandle | undefined) : undefined;
-      return { query: 'lookup_registered_target', result: spec ?? null };
+    queries: {
+      lookup_registered_target: (drv, args, handles) => {
+        const found = getBackendItem(drv, handles.toReal(args.name));
+        return (found !== undefined ? handles.toSpec('RegisteredEmitter', found.id) : undefined) ?? null;
+      },
     },
-    async project(drv: RegistryDriver, handles: QueryHandles) {
+    project(drv, handles) {
       const RegisteredEmitter = new Map<RegHandle, { readonly target_id: TargetHandle; readonly aliases: readonly TargetHandle[] }>();
       for (const item of listBackendItems(drv)) {
-        const regH = handles.toSpec('RegisteredEmitter', item.id) as RegHandle | undefined;
-        const tidH = handles.toSpec('TargetName', item.id) as TargetHandle | undefined;
+        const regH = handles.toSpec('RegisteredEmitter', item.id);
+        const tidH = handles.toSpec('TargetName', item.id);
         if (regH === undefined || tidH === undefined) continue;
         const aliases = (item.aliases ?? [])
-          .map(a => handles.toSpec('TargetName', a) as TargetHandle | undefined)
+          .map(a => handles.toSpec('TargetName', a))
           .filter((a): a is TargetHandle => a !== undefined)
           .sort((a, b) => a.localeCompare(b));
         RegisteredEmitter.set(regH, { target_id: tidH, aliases });
       }
       return { entities: { RegisteredEmitter }, state: {} };
     },
-    async teardown(): Promise<void> {},
-  };
+  });
 }
 
 export const emitterRegistryAdapter = makeRegistryAdapter('emitter_registry', 'emitter');

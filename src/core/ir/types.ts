@@ -528,47 +528,8 @@ export interface IrInvariant {
   readonly span: Span;
 }
 
-export type IrGiven =
-  | { readonly kind: 'typed'; readonly name: string; readonly type: SemType; readonly fields?: readonly IrFieldInit[]; readonly span: Span }
-  | {
-      readonly kind: 'create';
-      readonly name: string;
-      readonly entityArea: string;
-      readonly entityName: string;
-      readonly entityType: SemType;
-      readonly fields: readonly IrCreateField[];
-      readonly span: Span;
-    }
-  | { readonly kind: 'assigned'; readonly name: string; readonly value: IrExpr; readonly type: SemType; readonly span: Span };
-
-export type IrExampleStmt =
-  | {
-      readonly kind: 'let';
-      readonly name: string;
-      readonly value: IrExpr;
-      readonly type: SemType;
-      readonly declaredType?: SemType;
-      readonly needsRefinement: boolean;
-      readonly span: Span;
-    }
-  | {
-      readonly kind: 'step';
-      readonly callableKind: 'action' | 'query';
-      readonly actionName: string;
-      readonly actionArea?: string;
-      readonly args: readonly IrExpr[];
-      readonly bind?: { readonly kind: 'plain' | 'ok' | 'err'; readonly name: string; readonly type: SemType };
-      readonly span: Span;
-    }
-  | { readonly kind: 'expect'; readonly expr: IrExpr; readonly span: Span };
-
-export interface IrExample {
-  readonly name: string;
-  readonly area: string;
-  readonly givens: readonly IrGiven[];
-  readonly stmts: readonly IrExampleStmt[];
-  readonly span: Span;
-}
+import type { IrExample } from './types-examples.ts';
+export type { IrExample, IrExampleStmt, IrGiven } from './types-examples.ts';
 
 export interface IrArea {
   readonly areaName: string;

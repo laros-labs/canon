@@ -155,14 +155,7 @@ export function parsePatternAtom(p: ParserCursor, inGrid: boolean): PatternAtom 
         if (p.pos === before && !p.atEof()) p.advance();
       }
       const end = p.expectPunct('}').span.end;
-      return {
-        kind: 'variant',
-        name: qname,
-        args: [],
-        namedFields,
-        ...(hasRest ? { hasRest: true } : {}),
-        span: makeSpan(start, end),
-      };
+      return { kind: 'variant', name: qname, args: [], namedFields, ...(hasRest ? { hasRest: true } : {}), span: makeSpan(start, end) };
     }
     const typeRef = toRecordTypeRef(p, qname, 'Record pattern');
 

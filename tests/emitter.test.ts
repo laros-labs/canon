@@ -84,7 +84,7 @@ export const emitter = {
       });
       expect(listProc.exitCode).toBe(0);
       const listStdout = listProc.stdout.toString();
-      expect(listStdout).toContain('ts (aliases: typescript, ts-oracle)');
+      expect(listStdout).toContain('ts — Unified TypeScript target family');
       expect(listStdout).toContain('go (aliases: golang)');
 
       // Default targets with --emitter runs TS and loaded custom emitter side-by-side
@@ -94,6 +94,8 @@ export const emitter = {
           process.execPath,
           'src/cli/bin.ts',
           'codegen',
+          '--features',
+          'oracle',
           '--out-dir',
           outBothDir,
           '--emitter',

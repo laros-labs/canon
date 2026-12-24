@@ -15,15 +15,31 @@ function emitStoreTargets(src: string, areaName: string) {
   if (!res.program) return null;
   const area = res.program.areas.get(areaName);
   if (!area) return null;
-  const tsFiles = emitProgram(res.program, { registry: new EmitterRegistry().register(tsStoreEmitter), targets: ['ts-store'], targetOptions: { 'ts-store': { codegen: { pub_only: true } } } })[0]?.files ?? [];
-  const pyFiles = emitProgram(res.program, { registry: new EmitterRegistry().register(pythonStoreEmitter), targets: ['py-store'], targetOptions: { 'py-store': { pub_only: true } } })[0]?.files ?? [];
+  const tsFiles =
+    emitProgram(res.program, {
+      registry: new EmitterRegistry().register(tsStoreEmitter),
+      targets: ['ts-store'],
+      targetOptions: { 'ts-store': { codegen: { pub_only: true } } },
+    })[0]?.files ?? [];
+  const pyFiles =
+    emitProgram(res.program, {
+      registry: new EmitterRegistry().register(pythonStoreEmitter),
+      targets: ['py-store'],
+      targetOptions: { 'py-store': { pub_only: true } },
+    })[0]?.files ?? [];
   return { program: res.program, area, tsFiles, pyFiles };
 }
 
 type StoreBundle = NonNullable<ReturnType<typeof emitStoreTargets>>;
 type CoreRuntimeState = Extract<ReturnType<typeof createRuntimeInitialState>, { state: unknown }>['state'];
 
-function runCoreAction(program: StoreBundle['program'], area: StoreBundle['area'], actionName: string, args: readonly CanonValue[], state: CoreRuntimeState) {
+function runCoreAction(
+  program: StoreBundle['program'],
+  area: StoreBundle['area'],
+  actionName: string,
+  args: readonly CanonValue[],
+  state: CoreRuntimeState,
+) {
   const act = area.callables.get(actionName);
   if (!act || act.kind !== 'action') return { kind: 'missing' as const };
   try {
@@ -102,12 +118,50 @@ function runCreateEachScenario(): boolean {
   if (!b) return false;
   const s0 = createRuntimeInitialState(b.area, b.program);
   if (!('state' in s0)) return false;
-  const core = runCoreAction(b.program, b.area, 'spawn_set', [{ kind: 'set', elements: [{ kind: 'string', value: 'a' }, { kind: 'string', value: 'b' }] }], s0.state);
+  const core = runCoreAction(
+    b.program,
+    b.area,
+    'spawn_set',
+    [
+      {
+        kind: 'set',
+        elements: [
+          { kind: 'string', value: 'a' },
+          { kind: 'string', value: 'b' },
+        ],
+      },
+    ],
+    s0.state,
+  );
   const coreOk = 'status' in core && core.status === 'ok' && core.value.kind === 'int' && core.value.value === 1n;
   const tsCmd = b.tsFiles.find(f => f.path.includes('ce.commands.canon.ts'))?.path;
   const tsMem = b.tsFiles.find(f => f.path.includes('ce.inmemory.canon.ts'))?.path;
-  const tsOk = tsCmd && tsMem ? runInTempDir('canon-g3-ce-ts-', b.tsFiles, dir => execTsDriver(dir, `import { InMemoryCeStorePort } from './${tsMem}';\nimport { spawnSet } from './${tsCmd}';\nif (Number(await spawnSet(new InMemoryCeStorePort(), ['a', 'b'])) !== 1) process.exit(1);\n`, b.tsFiles.map(f => f.path)).status === 0) : false;
-  const pyOk = b.pyFiles.length > 0 ? runInTempDir('canon-g3-ce-py-', b.pyFiles, dir => execPyDriver(dir, b.pyFiles.map(f => f.path), `import asyncio\nfrom ce_inmemory_canon import InMemoryCeStorePort\nfrom ce_commands_canon import spawn_set\nasync def main(): assert await spawn_set(InMemoryCeStorePort(), frozenset(["a", "b"])) == 1\nasyncio.run(main())\n`).status === 0) : false;
+  const tsOk =
+    tsCmd && tsMem
+      ? runInTempDir(
+          'canon-g3-ce-ts-',
+          b.tsFiles,
+          dir =>
+            execTsDriver(
+              dir,
+              `import { InMemoryCeStorePort } from './${tsMem}';\nimport { spawnSet } from './${tsCmd}';\nif (Number(await spawnSet(new InMemoryCeStorePort(), ['a', 'b'])) !== 1) process.exit(1);\n`,
+              b.tsFiles.map(f => f.path),
+            ).status === 0,
+        )
+      : false;
+  const pyOk =
+    b.pyFiles.length > 0
+      ? runInTempDir(
+          'canon-g3-ce-py-',
+          b.pyFiles,
+          dir =>
+            execPyDriver(
+              dir,
+              b.pyFiles.map(f => f.path),
+              `import asyncio\nfrom ce_inmemory_canon import InMemoryCeStorePort\nfrom ce_commands_canon import spawn_set\nasync def main(): assert await spawn_set(InMemoryCeStorePort(), frozenset(["a", "b"])) == 1\nasyncio.run(main())\n`,
+            ).status === 0,
+        )
+      : false;
   return coreOk && tsOk && pyOk;
 }
 
@@ -134,25 +188,74 @@ function runTxMatrix(): Record<string, boolean> {
     if (!('state' in s0)) return { ok: false, count: -1, detail: 'init_err' };
     let st = s0.state;
     if (scenario === 'unread' || scenario === 'read' || scenario === 'ut_del' || scenario === 'ut_upd' || scenario === 'dup_write') {
-      const seeded = runCoreAction(program, area, 'seed', [{ kind: 'string', value: 'k1' }, { kind: 'string', value: 'u1' }], st);
+      const seeded = runCoreAction(
+        program,
+        area,
+        'seed',
+        [
+          { kind: 'string', value: 'k1' },
+          { kind: 'string', value: 'u1' },
+        ],
+        st,
+      );
       if (!('status' in seeded) || seeded.status !== 'ok') return { ok: false, count: -1, detail: 'seed_err' };
       st = seeded.nextState;
     }
     const call = (name: string, args: readonly CanonValue[]) => runCoreAction(program, area, name, args, st);
     const res =
-      scenario === 'empty' ? call('create_and_destroy', [{ kind: 'string', value: 'k1' }, { kind: 'string', value: 'u1' }, { kind: 'bool', value: false }])
-      : scenario === 'unread' ? call('create_and_destroy', [{ kind: 'string', value: 'k1' }, { kind: 'string', value: 'u1' }, { kind: 'bool', value: false }])
-      : scenario === 'read' ? call('create_and_destroy', [{ kind: 'string', value: 'k1' }, { kind: 'string', value: 'u1' }, { kind: 'bool', value: true }])
-      : scenario === 'ut_del' ? call('unique_transfer_del', [{ kind: 'string', value: 'k1' }, { kind: 'string', value: 'k2' }, { kind: 'string', value: 'u1' }])
-      : scenario === 'ut_upd' ? call('unique_transfer_upd', [{ kind: 'string', value: 'k1' }, { kind: 'string', value: 'k2' }, { kind: 'string', value: 'u1' }, { kind: 'string', value: 'u2' }])
-      : scenario === 'dup_create' ? call('dup_create', [{ kind: 'string', value: 'k1' }, { kind: 'string', value: 'u1' }, { kind: 'string', value: 'u2' }])
-      : scenario === 'self_upd' ? call('create_and_inc', [{ kind: 'string', value: 'k1' }, { kind: 'string', value: 'u1' }])
-      : scenario === 'snap' ? call('snapshot_and_seq', [])
-      : call('dup_field_write', [{ kind: 'string', value: 'k1' }]);
+      scenario === 'empty'
+        ? call('create_and_destroy', [
+            { kind: 'string', value: 'k1' },
+            { kind: 'string', value: 'u1' },
+            { kind: 'bool', value: false },
+          ])
+        : scenario === 'unread'
+          ? call('create_and_destroy', [
+              { kind: 'string', value: 'k1' },
+              { kind: 'string', value: 'u1' },
+              { kind: 'bool', value: false },
+            ])
+          : scenario === 'read'
+            ? call('create_and_destroy', [
+                { kind: 'string', value: 'k1' },
+                { kind: 'string', value: 'u1' },
+                { kind: 'bool', value: true },
+              ])
+            : scenario === 'ut_del'
+              ? call('unique_transfer_del', [
+                  { kind: 'string', value: 'k1' },
+                  { kind: 'string', value: 'k2' },
+                  { kind: 'string', value: 'u1' },
+                ])
+              : scenario === 'ut_upd'
+                ? call('unique_transfer_upd', [
+                    { kind: 'string', value: 'k1' },
+                    { kind: 'string', value: 'k2' },
+                    { kind: 'string', value: 'u1' },
+                    { kind: 'string', value: 'u2' },
+                  ])
+                : scenario === 'dup_create'
+                  ? call('dup_create', [
+                      { kind: 'string', value: 'k1' },
+                      { kind: 'string', value: 'u1' },
+                      { kind: 'string', value: 'u2' },
+                    ])
+                  : scenario === 'self_upd'
+                    ? call('create_and_inc', [
+                        { kind: 'string', value: 'k1' },
+                        { kind: 'string', value: 'u1' },
+                      ])
+                    : scenario === 'snap'
+                      ? call('snapshot_and_seq', [])
+                      : call('dup_field_write', [{ kind: 'string', value: 'k1' }]);
     const ok = 'status' in res && res.status === 'ok';
     const nextSt = ok ? res.nextState : st;
     const count = nextSt.entities.get('It')?.live.size ?? 0;
-    return { ok, count, detail: ok ? JSON.stringify(res.value, (_, v) => typeof v === 'bigint' ? v.toString() : v) : ('status' in res ? res.status : 'err') };
+    return {
+      ok,
+      count,
+      detail: ok ? JSON.stringify(res.value, (_, v) => (typeof v === 'bigint' ? v.toString() : v)) : 'status' in res ? res.status : 'err',
+    };
   };
 
   const tsDriver = `
@@ -223,10 +326,22 @@ async def main():
     print(json.dumps(res))
 asyncio.run(main())`;
 
-  const tsRun = tsCmd && tsMem && tsStore ? runInTempDir('canon-g3-ts-', tsFiles, dir => execTsDriver(dir, tsDriver, tsFiles.map(f => f.path))) : { status: 1, stdout: '', stderr: 'no_ts' };
-  const pyRun = pyPaths.length > 0 ? runInTempDir('canon-g3-py-', pyFiles, dir => execPyDriver(dir, pyPaths, pyDriver)) : { status: 1, stdout: '', stderr: 'no_py' };
-  const tsMap = tsRun.status === 0 ? JSON.parse(tsRun.stdout.trim()) as Record<string, { ok: boolean; val?: unknown; err?: string }> : {};
-  const pyMap = pyRun.status === 0 ? JSON.parse(pyRun.stdout.trim()) as Record<string, { ok: boolean; val?: unknown; err?: string }> : {};
+  const tsRun =
+    tsCmd && tsMem && tsStore
+      ? runInTempDir('canon-g3-ts-', tsFiles, dir =>
+          execTsDriver(
+            dir,
+            tsDriver,
+            tsFiles.map(f => f.path),
+          ),
+        )
+      : { status: 1, stdout: '', stderr: 'no_ts' };
+  const pyRun =
+    pyPaths.length > 0
+      ? runInTempDir('canon-g3-py-', pyFiles, dir => execPyDriver(dir, pyPaths, pyDriver))
+      : { status: 1, stdout: '', stderr: 'no_py' };
+  const tsMap = tsRun.status === 0 ? (JSON.parse(tsRun.stdout.trim()) as Record<string, { ok: boolean; val?: unknown; err?: string }>) : {};
+  const pyMap = pyRun.status === 0 ? (JSON.parse(pyRun.stdout.trim()) as Record<string, { ok: boolean; val?: unknown; err?: string }>) : {};
 
   for (const pre of ['empty', 'unread', 'read'] as const) {
     const c = coreRun(pre);
@@ -234,24 +349,51 @@ asyncio.run(main())`;
     const p = pyMap[pre];
     out[pre] = Boolean(t && p && c.ok === t.ok && c.ok === p.ok && (!c.ok || (c.count === t.val && c.count === p.val)));
   }
-  out['unique_transfer_delete'] = Boolean(coreRun('ut_del').ok && tsMap.ut_del?.ok && tsMap.ut_del.val === true && pyMap.ut_del?.ok && pyMap.ut_del.val === true);
-  out['unique_transfer_update'] = Boolean(coreRun('ut_upd').ok && tsMap.ut_upd?.ok && tsMap.ut_upd.val === true && pyMap.ut_upd?.ok && pyMap.ut_upd.val === true);
-  out['dup_staged_create_reject'] = Boolean(!coreRun('dup_create').ok && tsMap.dup_create?.ok && tsMap.dup_create.val === true && pyMap.dup_create?.ok && pyMap.dup_create.val === true);
-  out['created_entity_self_update'] = Boolean(coreRun('self_upd').ok && tsMap.self_upd?.ok && tsMap.self_upd.val === 1 && pyMap.self_upd?.ok && pyMap.self_upd.val === 1);
-  out['non_literal_state_init'] = Boolean(coreC === 3 && tsMap.init_c?.ok && tsMap.init_c.val === 3 && pyMap.init_c?.ok && pyMap.init_c.val === 3);
+  out['unique_transfer_delete'] = Boolean(
+    coreRun('ut_del').ok && tsMap.ut_del?.ok && tsMap.ut_del.val === true && pyMap.ut_del?.ok && pyMap.ut_del.val === true,
+  );
+  out['unique_transfer_update'] = Boolean(
+    coreRun('ut_upd').ok && tsMap.ut_upd?.ok && tsMap.ut_upd.val === true && pyMap.ut_upd?.ok && pyMap.ut_upd.val === true,
+  );
+  out['dup_staged_create_reject'] = Boolean(
+    !coreRun('dup_create').ok &&
+    tsMap.dup_create?.ok &&
+    tsMap.dup_create.val === true &&
+    pyMap.dup_create?.ok &&
+    pyMap.dup_create.val === true,
+  );
+  out['created_entity_self_update'] = Boolean(
+    coreRun('self_upd').ok && tsMap.self_upd?.ok && tsMap.self_upd.val === 1 && pyMap.self_upd?.ok && pyMap.self_upd.val === 1,
+  );
+  out['non_literal_state_init'] = Boolean(
+    coreC === 3 && tsMap.init_c?.ok && tsMap.init_c.val === 3 && pyMap.init_c?.ok && pyMap.init_c.val === 3,
+  );
   out['create_each_returns_map'] = runCreateEachScenario();
-  out['pre_state_snapshot_reads'] = Boolean(tsMap.snap?.ok && JSON.stringify(tsMap.snap.val) === '[3,3,3,4]' && pyMap.snap?.ok && JSON.stringify(pyMap.snap.val) === '[3,3,3,4]');
-  out['duplicate_write_throws'] = Boolean(!coreRun('dup_write').ok && tsMap.dup_write?.ok && tsMap.dup_write.val === true && pyMap.dup_write?.ok && pyMap.dup_write.val === true);
-  out['next_seq_monotonic_no_mix'] = Boolean(out['pre_state_snapshot_reads'] && checkInline(`canon 0.9\narea m\nstate { var c: Int = 0 }\naction a() -> Int because "forbid mixing next_seq and explicit assign" { let x = next_seq(state.c)\n state.c := 9\n return x }`).diagnostics.some(d => d.severity === 'error'));
+  out['pre_state_snapshot_reads'] = Boolean(
+    tsMap.snap?.ok && JSON.stringify(tsMap.snap.val) === '[3,3,3,4]' && pyMap.snap?.ok && JSON.stringify(pyMap.snap.val) === '[3,3,3,4]',
+  );
+  out['duplicate_write_throws'] = Boolean(
+    !coreRun('dup_write').ok && tsMap.dup_write?.ok && tsMap.dup_write.val === true && pyMap.dup_write?.ok && pyMap.dup_write.val === true,
+  );
+  out['next_seq_monotonic_no_mix'] = Boolean(
+    out['pre_state_snapshot_reads'] &&
+    checkInline(
+      `canon 0.9\narea m\nstate { var c: Int = 0 }\naction a() -> Int because "forbid mixing next_seq and explicit assign" { let x = next_seq(state.c)\n state.c := 9\n return x }`,
+    ).diagnostics.some(d => d.severity === 'error'),
+  );
   return (txCache = out);
 }
 
-export function liveSimultaneousEffectCase(c: string): boolean { return Boolean(runTxMatrix()[c]); }
+export function liveSimultaneousEffectCase(c: string): boolean {
+  return Boolean(runTxMatrix()[c]);
+}
 export function liveGate3CreateDestroy(pre: string): boolean {
   const key = pre === 'empty_db' ? 'empty' : pre === 'unread_existing_row' ? 'unread' : 'read';
   return Boolean(runTxMatrix()[key]);
 }
-export function liveGate3TxScenario(s: string): boolean { return Boolean(runTxMatrix()[s]); }
+export function liveGate3TxScenario(s: string): boolean {
+  return Boolean(runTxMatrix()[s]);
+}
 
 const AUTH_SPEC = `canon 0.9
 area auth
@@ -280,29 +422,64 @@ function runAuthMatrix() {
   const coreRoles: Record<string, boolean> = {};
   const coreSets: Record<string, string> = {};
   if ('state' in initSt && qRole?.kind === 'query' && qTags?.kind === 'query') {
-    for (const [k, v, ord] of [['auth_owner', 'owner', 0], ['auth_staff', 'staff', 1], ['auth_guest', 'guest', 2]] as const) {
-      const r = stepRuntimeQuery(qRole, [{ kind: 'enum', area: 'auth', name: 'Role', member: v, ordinal: ord }], initSt.state, area, program);
+    for (const [k, v, ord] of [
+      ['auth_owner', 'owner', 0],
+      ['auth_staff', 'staff', 1],
+      ['auth_guest', 'guest', 2],
+    ] as const) {
+      const r = stepRuntimeQuery(
+        qRole,
+        [{ kind: 'enum', area: 'auth', name: 'Role', member: v, ordinal: ord }],
+        initSt.state,
+        area,
+        program,
+      );
       coreRoles[k] = r.status === 'ok' && r.value.kind === 'bool' ? r.value.value : false;
     }
     const tagOrd: Record<string, number> = { a: 0, b: 1 };
-    const setCases: readonly [string, readonly string[]][] = [['set_empty', []], ['set_a', ['a']], ['set_a_b', ['a', 'b']], ['set_b', ['b']]];
+    const setCases: readonly [string, readonly string[]][] = [
+      ['set_empty', []],
+      ['set_a', ['a']],
+      ['set_a_b', ['a', 'b']],
+      ['set_b', ['b']],
+    ];
     for (const [k, elems] of setCases) {
-      const r = stepRuntimeQuery(qTags, [{ kind: 'set', elements: elems.map(e => ({ kind: 'enum', area: 'auth', name: 'Tag', member: e, ordinal: tagOrd[e]! })) }], initSt.state, area, program);
+      const r = stepRuntimeQuery(
+        qTags,
+        [{ kind: 'set', elements: elems.map(e => ({ kind: 'enum', area: 'auth', name: 'Tag', member: e, ordinal: tagOrd[e]! })) }],
+        initSt.state,
+        area,
+        program,
+      );
       coreSets[k] = r.status === 'ok' && r.value.kind === 'string' ? r.value.value : 'ERR';
     }
   }
   const tsCmd = tsFiles.find(f => f.path.includes('auth.commands.canon.ts'))?.path;
   const tsMem = tsFiles.find(f => f.path.includes('auth.inmemory.canon.ts'))?.path;
   const pyPaths = pyFiles.map(f => f.path);
-  const tsRun = tsCmd && tsMem ? runInTempDir('canon-g4-ts-', tsFiles, dir => execTsDriver(dir, `
+  const tsRun =
+    tsCmd && tsMem
+      ? runInTempDir('canon-g4-ts-', tsFiles, dir =>
+          execTsDriver(
+            dir,
+            `
 import { InMemoryAuthStorePort } from './${tsMem}';
 import { canAdmin, matchTags } from './${tsCmd}';
 const s = new InMemoryAuthStorePort();
 const tryQ = async (fn: () => Promise<any>) => { try { return await fn(); } catch (e: any) { return 'ERR:' + (e?.message ?? e); } };
 const roles = { auth_owner: await tryQ(() => canAdmin(s, 'owner')), auth_staff: await tryQ(() => canAdmin(s, 'staff')), auth_guest: await tryQ(() => canAdmin(s, 'guest')) };
 const sets = { set_empty: await tryQ(() => matchTags(s, new Set([]))), set_a: await tryQ(() => matchTags(s, new Set(['a']))), set_a_b: await tryQ(() => matchTags(s, new Set(['a', 'b']))), set_b: await tryQ(() => matchTags(s, new Set(['b']))) };
-console.log(JSON.stringify({ roles, sets }));`)) : { status: 1, stdout: '', stderr: 'no_ts' };
-  const pyRun = pyPaths.length > 0 ? runInTempDir('canon-g4-py-', pyFiles, dir => execPyDriver(dir, pyPaths, `
+console.log(JSON.stringify({ roles, sets }));`,
+          ),
+        )
+      : { status: 1, stdout: '', stderr: 'no_ts' };
+  const pyRun =
+    pyPaths.length > 0
+      ? runInTempDir('canon-g4-py-', pyFiles, dir =>
+          execPyDriver(
+            dir,
+            pyPaths,
+            `
 import asyncio, json
 from auth_inmemory_canon import InMemoryAuthStorePort
 from auth_commands_canon import can_admin, match_tags
@@ -314,7 +491,10 @@ async def main():
     roles = {"auth_owner": await try_q(lambda: can_admin(s, "owner")), "auth_staff": await try_q(lambda: can_admin(s, "staff")), "auth_guest": await try_q(lambda: can_admin(s, "guest"))}
     sets = {"set_empty": await try_q(lambda: match_tags(s, frozenset())), "set_a": await try_q(lambda: match_tags(s, frozenset(["a"]))), "set_a_b": await try_q(lambda: match_tags(s, frozenset(["a", "b"]))), "set_b": await try_q(lambda: match_tags(s, frozenset(["b"])))}
     print(json.dumps({"roles": roles, "sets": sets}))
-asyncio.run(main())`)) : { status: 1, stdout: '', stderr: 'no_py' };
+asyncio.run(main())`,
+          ),
+        )
+      : { status: 1, stdout: '', stderr: 'no_py' };
   const ts = tsRun.status === 0 ? JSON.parse(tsRun.stdout.trim()) : null;
   const py = pyRun.status === 0 ? JSON.parse(pyRun.stdout.trim()) : null;
   const expRole: Record<string, boolean> = { auth_owner: true, auth_staff: true, auth_guest: false };
@@ -328,5 +508,9 @@ asyncio.run(main())`)) : { status: 1, stdout: '', stderr: 'no_py' };
   return (authCache = { roles, sets });
 }
 
-export function liveGate4RoleAuth(r: string): boolean { return Boolean(runAuthMatrix().roles[r]); }
-export function liveGate4SetPattern(s: string): boolean { return Boolean(runAuthMatrix().sets[s]); }
+export function liveGate4RoleAuth(r: string): boolean {
+  return Boolean(runAuthMatrix().roles[r]);
+}
+export function liveGate4SetPattern(s: string): boolean {
+  return Boolean(runAuthMatrix().sets[s]);
+}

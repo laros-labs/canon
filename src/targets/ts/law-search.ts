@@ -54,8 +54,14 @@ interface MutableHints {
 }
 
 const makeHints = (): MutableHints => ({
-  ints: new Set(), decimals: new Map(), strings: new Set(),
-  hasNone: false, hasEmptyContainer: false, eqPairs: new Map(), neqPairs: new Map(), fieldHints: new Map(),
+  ints: new Set(),
+  decimals: new Map(),
+  strings: new Set(),
+  hasNone: false,
+  hasEmptyContainer: false,
+  eqPairs: new Map(),
+  neqPairs: new Map(),
+  fieldHints: new Map(),
 });
 
 function freezeHints(m: MutableHints): AntecedentSeedHints {
@@ -80,7 +86,9 @@ const unwrapExpr = (expr: IrExpr): IrExpr => {
 };
 
 const addIntB = (t: MutableHints, v: bigint): void => {
-  t.ints.add((v - 1n).toString()); t.ints.add(v.toString()); t.ints.add((v + 1n).toString());
+  t.ints.add((v - 1n).toString());
+  t.ints.add(v.toString());
+  t.ints.add((v + 1n).toString());
 };
 
 const addDecB = (t: MutableHints, m: bigint, s: number): void => {
@@ -98,19 +106,33 @@ function bucketFor(root: MutableHints, expr: IrExpr): MutableHints {
 function walkSeeds(expr: IrExpr, out: MutableHints): void {
   const e = unwrapExpr(expr);
   switch (e.kind) {
-    case 'int': addIntB(out, e.value); return;
-    case 'decimal': addDecB(out, e.mantissa, e.scale); return;
-    case 'string': out.strings.add(e.value); return;
-    case 'none': out.hasNone = true; return;
-    case 'list_lit': case 'set_lit':
+    case 'int':
+      addIntB(out, e.value);
+      return;
+    case 'decimal':
+      addDecB(out, e.mantissa, e.scale);
+      return;
+    case 'string':
+      out.strings.add(e.value);
+      return;
+    case 'none':
+      out.hasNone = true;
+      return;
+    case 'list_lit':
+    case 'set_lit':
       if (e.elements.length === 0) out.hasEmptyContainer = true;
       for (const el of e.elements) walkSeeds(el, out);
       return;
     case 'map_of':
       if (e.entries.length === 0 && e.comp === undefined) out.hasEmptyContainer = true;
-      for (const en of e.entries) { walkSeeds(en.key, out); walkSeeds(en.value, out); }
+      for (const en of e.entries) {
+        walkSeeds(en.key, out);
+        walkSeeds(en.value, out);
+      }
       if (e.comp !== undefined) {
-        walkSeeds(e.comp.key, out); walkSeeds(e.comp.value, out); walkSeeds(e.comp.iter, out);
+        walkSeeds(e.comp.key, out);
+        walkSeeds(e.comp.value, out);
+        walkSeeds(e.comp.iter, out);
         if (e.comp.where !== undefined) walkSeeds(e.comp.where, out);
       }
       return;
@@ -129,24 +151,45 @@ function walkSeeds(expr: IrExpr, out: MutableHints): void {
         if (r.kind === 'string') bucketFor(out, l).strings.add(r.value);
         if (l.kind === 'string') bucketFor(out, r).strings.add(l.value);
       }
-      walkSeeds(l, out); walkSeeds(r, out);
+      walkSeeds(l, out);
+      walkSeeds(r, out);
       return;
     }
-    case 'unary': walkSeeds(e.operand, out); return;
-    case 'field': case 'tuple_proj': walkSeeds(e.target, out); return;
-    case 'if': walkSeeds(e.cond, out); walkSeeds(e.thenExpr, out); walkSeeds(e.elseExpr, out); return;
-    case 'let': walkSeeds(e.value, out); walkSeeds(e.body, out); return;
-    case 'call': case 'builtin':
+    case 'unary':
+      walkSeeds(e.operand, out);
+      return;
+    case 'field':
+    case 'tuple_proj':
+      walkSeeds(e.target, out);
+      return;
+    case 'if':
+      walkSeeds(e.cond, out);
+      walkSeeds(e.thenExpr, out);
+      walkSeeds(e.elseExpr, out);
+      return;
+    case 'let':
+      walkSeeds(e.value, out);
+      walkSeeds(e.body, out);
+      return;
+    case 'call':
+    case 'builtin':
       if (e.kind === 'builtin' && e.name === 'some') out.hasNone = true;
       for (const a of e.args) walkSeeds(a, out);
       return;
-    case 'match': walkSeeds(e.scrutinee, out); for (const arm of e.arms) walkSeeds(arm.expr, out); return;
-    case 'record_lit': case 'record_update':
+    case 'match':
+      walkSeeds(e.scrutinee, out);
+      for (const arm of e.arms) walkSeeds(arm.expr, out);
+      return;
+    case 'record_lit':
+    case 'record_update':
       if (e.kind === 'record_update') walkSeeds(e.target, out);
       for (const f of e.fields) walkSeeds(f.value, out);
       return;
-    case 'tuple_lit': for (const el of e.elements) walkSeeds(el, out); return;
-    default: return;
+    case 'tuple_lit':
+      for (const el of e.elements) walkSeeds(el, out);
+      return;
+    default:
+      return;
   }
 }
 
@@ -174,7 +217,10 @@ function buildCandidates(
   const push = (v: CanonValue): void => {
     if (!checkValueMatchesType(v, vType, area, program, hooks).ok) return;
     const key = JSON.stringify(v, (_k, val) => (typeof val === 'bigint' ? { $int: val.toString() } : val));
-    if (!seen.has(key)) { seen.add(key); out.push(v); }
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(v);
+    }
   };
   if (u.kind === 'int' || (u.kind === 'refined' && u.base === 'int')) {
     const min = u.kind === 'refined' ? BigInt(u.min) : undefined;
@@ -197,7 +243,8 @@ function buildCandidates(
     if (fin !== null) for (const v of fin) push(v);
   } else if (u.kind === 'option') {
     push({ kind: 'option', value: null });
-    for (const el of buildCandidates(u.elem, hints, oracle, oracleState, area, program, Math.min(numRandom, 8), seed)) push({ kind: 'option', value: el });
+    for (const el of buildCandidates(u.elem, hints, oracle, oracleState, area, program, Math.min(numRandom, 8), seed))
+      push({ kind: 'option', value: el });
   } else if (u.kind === 'list') {
     push({ kind: 'list', elements: [] });
     const elems = buildCandidates(u.elem, hints, oracle, oracleState, area, program, 4, seed);
@@ -206,12 +253,17 @@ function buildCandidates(
   else if (u.kind === 'map') push({ kind: 'map', entries: [] });
   else if (u.kind === 'record') {
     const cols = [...u.fields.entries()].map(([fn, ft]) => ({
-      fn, vals: buildCandidates(ft, hints.fieldHints.get(fn) ?? hints, oracle, oracleState, area, program, 4, seed),
+      fn,
+      vals: buildCandidates(ft, hints.fieldHints.get(fn) ?? hints, oracle, oracleState, area, program, 4, seed),
     }));
     if (cols.every(c => c.vals.length > 0)) {
       const maxLen = Math.min(12, Math.max(...cols.map(c => c.vals.length)));
       for (let i = 0; i < maxLen; i++) {
-        push({ kind: 'record', ...(u.name !== undefined ? { typeName: u.name } : {}), fields: cols.map(c => ({ name: c.fn, value: c.vals[i % c.vals.length]! })) });
+        push({
+          kind: 'record',
+          ...(u.name !== undefined ? { typeName: u.name } : {}),
+          fields: cols.map(c => ({ name: c.fn, value: c.vals[i % c.vals.length]! })),
+        });
       }
     }
   }
@@ -221,9 +273,16 @@ function buildCandidates(
 
 /** Directed witness search for `[pure]` and `[any]` conditional laws (boundaries + aliasing + random tail). */
 export function searchPureOrAnyLawWitness(params: {
-  readonly irLaw: IrLaw; readonly plan: LawAntecedentPlan; readonly irArea: IrArea; readonly area: AreaEnv;
-  readonly program: ProgramEnv; readonly oracle: OracleModuleLike; readonly states: readonly OracleStateLike[];
-  readonly seed: number; readonly runs: number; readonly callExternalFn?: StateReaderHooks['callExternalFn'];
+  readonly irLaw: IrLaw;
+  readonly plan: LawAntecedentPlan;
+  readonly irArea: IrArea;
+  readonly area: AreaEnv;
+  readonly program: ProgramEnv;
+  readonly oracle: OracleModuleLike;
+  readonly states: readonly OracleStateLike[];
+  readonly seed: number;
+  readonly runs: number;
+  readonly callExternalFn?: StateReaderHooks['callExternalFn'];
 }): LawSearchResult {
   const { irLaw, plan, irArea, area, program, oracle, seed, runs, callExternalFn } = params;
   const hints = extractAntecedentSeeds(plan);
@@ -246,8 +305,12 @@ export function searchPureOrAnyLawWitness(params: {
     const hooks = makeOracleStateHooks(st, area, program, callExternalFn);
     attempts++;
     let conj: ConjunctEval;
-    try { conj = evalConjuncts(plan, env, irArea, area, program, hooks); }
-    catch (err) { if (err instanceof UnresolvedHoleError) return null; throw err; }
+    try {
+      conj = evalConjuncts(plan, env, irArea, area, program, hooks);
+    } catch (err) {
+      if (err instanceof UnresolvedHoleError) return null;
+      throw err;
+    }
     for (let i = 0; i < plan.conjuncts.length; i++) {
       if (conj.evals[i]) evalsCount[i] = (evalsCount[i] ?? 0) + 1;
       if (conj.hits[i]) hitsCount[i] = (hitsCount[i] ?? 0) + 1;
@@ -255,23 +318,42 @@ export function searchPureOrAnyLawWitness(params: {
     if (!conj.fullHit) return null;
     guardHits++;
     const wireArgs = vals.map((v, i) => canonValueToWire(v, vars[i]!.type, {}, area, program));
-    if (firstHitArgs === undefined) { firstHitArgs = wireArgs; firstHitEnv = new Map(env); firstHitState = st; }
+    if (firstHitArgs === undefined) {
+      firstHitArgs = wireArgs;
+      firstHitEnv = new Map(env);
+      firstHitState = st;
+    }
     const cons = evalLawIrExpr(plan.consequentExpr, env, irArea, area, program, hooks);
     if (cons.kind === 'bool' && cons.value) return null;
     return {
-      status: 'hit_failed', stateOrigin: 'constructed', seed, attempts, guardHits,
+      status: 'hit_failed',
+      stateOrigin: 'constructed',
+      seed,
+      attempts,
+      guardHits,
       conjuncts: buildConjunctDetails(plan, attempts, evalsCount, hitsCount),
-      witnessWireArgs: wireArgs, witnessEnv: env, counterexample: wireArgs, initialState: st,
+      witnessWireArgs: wireArgs,
+      witnessEnv: env,
+      counterexample: wireArgs,
+      initialState: st,
       message: `Law "${irLaw.name}" failed consequent on witness`,
     };
   };
 
   const budget = Math.max(64, runs * 2);
   const st0 = targetStates[0]!;
-  const pools = vars.map((v, i) => buildCandidates(v.type, hints, oracle, st0, area, program, Math.min(24, Math.max(8, runs)), (seed + i * 31) | 0));
+  const pools = vars.map((v, i) =>
+    buildCandidates(v.type, hints, oracle, st0, area, program, Math.min(24, Math.max(8, runs)), (seed + i * 31) | 0),
+  );
   const hooks0 = makeOracleStateHooks(st0, area, program, callExternalFn);
   const parent = vars.map((_, i) => i);
-  const find = (x: number): number => { while (parent[x] !== x) { parent[x] = parent[parent[x]!]!; x = parent[x]!; } return x; };
+  const find = (x: number): number => {
+    while (parent[x] !== x) {
+      parent[x] = parent[parent[x]!]!;
+      x = parent[x]!;
+    }
+    return x;
+  };
   for (const [a, b] of hints.eqPairs) {
     const ia = vars.findIndex(v => v.name === a);
     const ib = vars.findIndex(v => v.name === b);
@@ -293,11 +375,15 @@ export function searchPureOrAnyLawWitness(params: {
     if (members.length < 2) continue;
     const seen = new Set<string>();
     const valid: CanonValue[] = [];
-    for (const m of members) for (const v of pools[m]!) {
-      if (!members.every(j => checkValueMatchesType(v, vars[j]!.type, area, program, hooks0).ok)) continue;
-      const key = JSON.stringify(v, (_k, val) => (typeof val === 'bigint' ? { $int: val.toString() } : val));
-      if (!seen.has(key)) { seen.add(key); valid.push(v); }
-    }
+    for (const m of members)
+      for (const v of pools[m]!) {
+        if (!members.every(j => checkValueMatchesType(v, vars[j]!.type, area, program, hooks0).ok)) continue;
+        const key = JSON.stringify(v, (_k, val) => (typeof val === 'bigint' ? { $int: val.toString() } : val));
+        if (!seen.has(key)) {
+          seen.add(key);
+          valid.push(v);
+        }
+      }
     if (valid.length > 0) {
       activeClassPools.set(root, valid);
       for (const m of members) if (m !== root) eqTarget.set(m, root);
@@ -316,13 +402,22 @@ export function searchPureOrAnyLawWitness(params: {
     let used = 0;
     const dfs = (idx: number, acc: CanonValue[]): LawSearchResult | null => {
       if (used >= budget) return null;
-      if (idx === vars.length) { used++; return tryCandidate(st0, acc); }
+      if (idx === vars.length) {
+        used++;
+        return tryCandidate(st0, acc);
+      }
       const aliasIdx = eqTarget.get(idx);
       if (aliasIdx !== undefined) {
-        acc.push(acc[aliasIdx]!); const f = dfs(idx + 1, acc); acc.pop(); return f;
+        acc.push(acc[aliasIdx]!);
+        const f = dfs(idx + 1, acc);
+        acc.pop();
+        return f;
       }
       for (const cand of trimmedClass.get(idx) ?? trimmed[idx]!) {
-        acc.push(cand); const f = dfs(idx + 1, acc); acc.pop(); if (f !== null) return f;
+        acc.push(cand);
+        const f = dfs(idx + 1, acc);
+        acc.pop();
+        if (f !== null) return f;
       }
       return null;
     };
@@ -330,8 +425,11 @@ export function searchPureOrAnyLawWitness(params: {
     if (fail !== null) return fail;
 
     // Random exploration continues after first hit so bugs beyond the first witness are still caught.
-    let rng = (seed >>> 0) || 1;
-    const nextIdx = (n: number): number => { rng = (Math.imul(rng, 1664525) + 1013904223) >>> 0; return rng % n; };
+    let rng = seed >>> 0 || 1;
+    const nextIdx = (n: number): number => {
+      rng = (Math.imul(rng, 1664525) + 1013904223) >>> 0;
+      return rng % n;
+    };
     for (let r = 0; r < Math.max(16, runs); r++) {
       const st = targetStates[r % targetStates.length]!;
       const tuple: CanonValue[] = [];
@@ -350,7 +448,11 @@ export function searchPureOrAnyLawWitness(params: {
   }
 
   return {
-    status: firstHitArgs !== undefined ? 'hit_ok' : 'no_hit', stateOrigin: 'constructed', seed, attempts, guardHits,
+    status: firstHitArgs !== undefined ? 'hit_ok' : 'no_hit',
+    stateOrigin: 'constructed',
+    seed,
+    attempts,
+    guardHits,
     conjuncts: buildConjunctDetails(plan, attempts, evalsCount, hitsCount),
     ...(firstHitArgs !== undefined ? { witnessWireArgs: firstHitArgs } : {}),
     ...(firstHitEnv !== undefined ? { witnessEnv: firstHitEnv } : {}),

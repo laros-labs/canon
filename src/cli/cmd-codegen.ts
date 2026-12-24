@@ -31,7 +31,7 @@ import {
   isRoutedCodegenTarget,
   resolveRequestedCodegenTargets,
 } from './codegen-check.ts';
-import { verifyCodegenOutputs, writeCodegenOutputs } from './generated-lock.ts';
+import { buildTargetLockEntries, resolveCodegenLockTargetKey, verifyCodegenOutputs, writeCodegenOutputs } from './generated-lock.ts';
 import { parseCliFeaturesFlag, resolveCliCodegenTarget, validateFeaturesForTarget } from './target-resolve.ts';
 import { expandExplicitSpecsWithWorkspaceDeps, type ParsedSpecEntry } from './test-selection.ts';
 import { tsAppCodegenCheckExit } from '../targets/ts/canon_typescript.rules.canon.ts';
@@ -51,6 +51,7 @@ export interface ParsedCodegenArgs {
   readonly filesBaseDir: string;
   readonly usedExplicitFiles: boolean;
   readonly hasConfigFile: boolean;
+  readonly cwd?: string;
   readonly workspaceRoot?: string;
   readonly specsDir?: string;
   readonly projectGenDir?: string;
@@ -99,9 +100,7 @@ export function parseCodegenArgs(
     return null;
   }
 
-  const emitters = (Array.isArray(parsed.values.emitter) ? parsed.values.emitter : []).filter(
-    (s): s is string => typeof s === 'string',
-  );
+  const emitters = (Array.isArray(parsed.values.emitter) ? parsed.values.emitter : []).filter((s): s is string => typeof s === 'string');
   const listTargets = parsed.values['list-targets'] === true;
   const draft = parsed.values.draft === true;
   const check = parsed.values.check === true;
@@ -116,7 +115,10 @@ export function parseCodegenArgs(
 
   const diskPaths = new Map<string, string>();
   for (const file of finalFiles) {
-    diskPaths.set(file, usedExplicitFiles ? resolveExplicitDiskPath(file, cwd, workspaceRoot, hasConfigFile) : resolve(workspaceRoot, file));
+    diskPaths.set(
+      file,
+      usedExplicitFiles ? resolveExplicitDiskPath(file, cwd, workspaceRoot, hasConfigFile) : resolve(workspaceRoot, file),
+    );
   }
 
   return {
@@ -132,6 +134,7 @@ export function parseCodegenArgs(
     filesBaseDir: usedExplicitFiles ? cwd : workspaceRoot,
     usedExplicitFiles,
     hasConfigFile,
+    cwd,
     workspaceRoot,
     diskPaths,
     defaultTarget,
@@ -281,12 +284,47 @@ export function executeCodegen(
     return join(base, relPath);
   };
 
-  const lockWorkspaceRoot = parsed.usedExplicitOutDir ? undefined : parsed.workspaceRoot;
-  const orphans = findOrphanedLockedFiles(outputs, resolveFileOutPath, lockWorkspaceRoot, parsed.projectGenDir, parsed.usedExplicitFiles);
+  const lockTargetByOrig = new Map<string, string>();
+  const origTargetByLock = new Map<string, string>();
+  for (const o of outputs) {
+    const rawCg = targetOptions?.[o.targetId]?.codegen as { readonly features?: unknown } | undefined;
+    const manifestFeatures = Array.isArray(rawCg?.features) ? rawCg.features.filter((f): f is string => typeof f === 'string') : undefined;
+    const lockKey = resolveCodegenLockTargetKey(o.targetId, parsed.features, manifestFeatures, parsed.usedExplicitOutDir);
+    lockTargetByOrig.set(o.targetId, lockKey);
+    origTargetByLock.set(lockKey, o.targetId);
+  }
+  const lockOutputs = outputs.map(o => ({ targetId: lockTargetByOrig.get(o.targetId) ?? o.targetId, files: o.files }));
+  const resolveLockFileOutPath = (lockTargetId: string, relPath: string): string =>
+    resolveFileOutPath(origTargetByLock.get(lockTargetId) ?? lockTargetId, relPath);
+  const resolveLockAbsOutPath = (lockTargetId: string, relPath: string): string =>
+    resolve(parsed.cwd ?? process.cwd(), resolveLockFileOutPath(lockTargetId, relPath));
+
+  let lockWorkspaceRoot = parsed.hasConfigFile ? parsed.workspaceRoot : undefined;
+  if (parsed.usedExplicitOutDir && lockWorkspaceRoot !== undefined) {
+    const exp = buildTargetLockEntries(lockOutputs, resolveLockAbsOutPath, lockWorkspaceRoot, parsed.projectGenDir);
+    if (Object.keys(exp).length === 0) lockWorkspaceRoot = undefined;
+  }
+  const orphans = findOrphanedLockedFiles(
+    lockOutputs,
+    resolveLockAbsOutPath,
+    lockWorkspaceRoot,
+    parsed.projectGenDir,
+    parsed.usedExplicitFiles,
+  );
   if (parsed.check === true) {
-    const verified = verifyCodegenOutputs(outputs, resolveFileOutPath, lockWorkspaceRoot, parsed.projectGenDir, parsed.usedExplicitFiles);
+    const verified = verifyCodegenOutputs(
+      lockOutputs,
+      resolveLockFileOutPath,
+      lockWorkspaceRoot,
+      parsed.projectGenDir,
+      parsed.usedExplicitFiles,
+      resolveLockAbsOutPath,
+    );
     const diffs = [...verified.diffs, ...orphans.map(p => `stale: ${p}`)];
-    const code = tsAppCodegenCheckExit(diffs.some(d => d.startsWith('missing:')), diffs.some(d => d.startsWith('stale:')));
+    const code = tsAppCodegenCheckExit(
+      diffs.some(d => d.startsWith('missing:')),
+      diffs.some(d => d.startsWith('stale:')),
+    );
     if (code !== 0) {
       for (const d of diffs) console.error(d);
       console.error(`canon codegen --check: ${diffs.length} file(s) missing or stale.`);
@@ -300,11 +338,19 @@ export function executeCodegen(
     unlinkSync(orphanPath);
     console.log(`removed ${orphanPath}`);
   }
-  for (const outPath of writeCodegenOutputs(outputs, resolveFileOutPath, lockWorkspaceRoot, parsed.projectGenDir, parsed.usedExplicitFiles)) {
+  for (const outPath of writeCodegenOutputs(
+    lockOutputs,
+    resolveLockFileOutPath,
+    lockWorkspaceRoot,
+    parsed.projectGenDir,
+    parsed.usedExplicitFiles,
+    resolveLockAbsOutPath,
+  )) {
     console.log(`generated ${outPath}`);
   }
   if (resolvedTargetIds.includes('ts')) {
-    const barrelPath = emitWorkspaceBindsBarrel(checkRes.program, parsed.outDir, parsed.filesBaseDir);
+    const barrelOutDir = parsed.usedExplicitOutDir ? resolve(parsed.cwd ?? process.cwd(), parsed.outDir) : parsed.outDir;
+    const barrelPath = emitWorkspaceBindsBarrel(checkRes.program, barrelOutDir, parsed.filesBaseDir);
     if (barrelPath !== null) console.log(`generated ${barrelPath}`);
   }
   return 0;
@@ -344,7 +390,11 @@ async function runCodegenSingle(args: readonly string[]): Promise<number> {
     cfgRes.hasConfigFile,
   );
   if (parsedRaw === null) return 2;
-  const parsed: ParsedCodegenArgs = { ...parsedRaw, specsDir: cfgRes.config.project.specs_dir, projectGenDir: cfgRes.config.project.gen_dir };
+  const parsed: ParsedCodegenArgs = {
+    ...parsedRaw,
+    specsDir: cfgRes.config.project.specs_dir,
+    projectGenDir: cfgRes.config.project.gen_dir,
+  };
 
   const registry = createDefaultEmitterRegistry();
   const loadedIds: string[] = [];
@@ -357,10 +407,12 @@ async function runCodegenSingle(args: readonly string[]): Promise<number> {
     }
   }
   const effectiveTargets = parsed.targets.length > 0 ? parsed.targets : [...new Set([...defaultTargets, ...loadedIds])];
-  const resolvedSet = new Set(effectiveTargets.map(t => {
-    const res = resolveCliCodegenTarget(t);
-    return res.ok ? res.id : '';
-  }));
+  const resolvedSet = new Set(
+    effectiveTargets.map(t => {
+      const res = resolveCliCodegenTarget(t);
+      return res.ok ? res.id : '';
+    }),
+  );
   if ((parsed.listTargets || resolvedSet.has('ts')) && !registry.has('ts')) {
     const { tsFamilyEmitter } = await import('../targets/ts/family.ts');
     registry.register(tsFamilyEmitter);

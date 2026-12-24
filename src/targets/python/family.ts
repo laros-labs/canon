@@ -37,13 +37,7 @@ export interface PyFamilyCompileOptions {
   readonly defaultOutDir?: string;
 }
 
-const CANONICAL_PY_FEATURE_ORDER: readonly PyFeature[] = [
-  'oracle',
-  'app',
-  'pydantic',
-  'store',
-  'adapter',
-];
+const CANONICAL_PY_FEATURE_ORDER: readonly PyFeature[] = ['oracle', 'app', 'pydantic', 'store', 'adapter'];
 
 const PY_FEATURE_TO_CORE: Readonly<Record<string, TargetFeature>> = {
   app: 'feat_app',
@@ -53,9 +47,7 @@ const PY_FEATURE_TO_CORE: Readonly<Record<string, TargetFeature>> = {
   adapter: 'feat_adapter',
 };
 
-const FOREIGN_FEATURE_TO_CORE: Readonly<Record<string, TargetFeature>> = {
-  zod: 'feat_zod',
-};
+const FOREIGN_FEATURE_TO_CORE: Readonly<Record<string, TargetFeature>> = { zod: 'feat_zod' };
 
 function normalizePyFeatures(raw?: readonly PyFeature[], label = 'target "python"'): readonly PyFeature[] {
   const input = raw === undefined ? (['oracle'] as const) : raw;
@@ -66,9 +58,7 @@ function normalizePyFeatures(raw?: readonly PyFeature[], label = 'target "python
   for (const feat of input) {
     const coreFeat = PY_FEATURE_TO_CORE[feat] ?? FOREIGN_FEATURE_TO_CORE[feat];
     if (coreFeat === undefined || !isTargetFeatureAllowed('fam_python', coreFeat)) {
-      throw new Error(
-        `Feature "${String(feat)}" is not allowed for ${label}. Valid features: ${CANONICAL_PY_FEATURE_ORDER.join(', ')}.`,
-      );
+      throw new Error(`Feature "${String(feat)}" is not allowed for ${label}. Valid features: ${CANONICAL_PY_FEATURE_ORDER.join(', ')}.`);
     }
     seen.add(feat as PyFeature);
   }
@@ -123,9 +113,16 @@ export function compilePythonFamily(
   const areasByFeature = new Map<PyFeature, Set<string>>();
   for (const area of program.areaOrder) {
     const areaFeatures = areaOverrides.get(area.areaName) ?? defaultFeatures;
-    const caps = buildTargetCapabilities('fam_python', areaFeatures.map(f => PY_FEATURE_TO_CORE[f]!));
+    const caps = buildTargetCapabilities(
+      'fam_python',
+      areaFeatures.map(f => PY_FEATURE_TO_CORE[f]!),
+    );
     const { validation } = lowerAndValidateExecution(area, program, caps);
-    if (validation.diagnostics.some(d => d.code === 'PLAN_UNSUPPORTED_OP' || d.code === 'PLAN_GHOST_LEAK' || d.code === 'PLAN_MISSING_BINDING')) {
+    if (
+      validation.diagnostics.some(
+        d => d.code === 'PLAN_UNSUPPORTED_OP' || d.code === 'PLAN_GHOST_LEAK' || d.code === 'PLAN_MISSING_BINDING',
+      )
+    ) {
       throw new Error(validation.diagnostics.map(d => `${d.code}: ${d.message}`).join('; '));
     }
     for (const f of areaFeatures) {
@@ -147,17 +144,13 @@ export function compilePythonFamily(
       case 'oracle': {
         for (const area of featureProgram.areaOrder) {
           const dir = opts.areas?.[area.areaName] ?? defaultDir;
-          files.push({
-            path: joinDir(dir, `${pyModuleName(area.areaName)}.py`),
-            content: generatePythonOracleCode(area, featureProgram),
-          });
+          files.push({ path: joinDir(dir, `${pyModuleName(area.areaName)}.py`), content: generatePythonOracleCode(area, featureProgram) });
         }
         break;
       }
       case 'app': {
         // Pure stdlib app contracts depend only on codec config; never leak companion feature flags.
-        const appOpts: Readonly<Record<string, unknown>> | undefined =
-          opts.codec !== undefined ? { codec: opts.codec } : undefined;
+        const appOpts: Readonly<Record<string, unknown>> | undefined = opts.codec !== undefined ? { codec: opts.codec } : undefined;
         for (const area of featureProgram.areaOrder) {
           const dir = opts.areas?.[area.areaName] ?? defaultDir;
           files.push({

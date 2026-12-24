@@ -9,7 +9,19 @@ import type { ProgramEnv } from '../env.ts';
 import { getOrLowerArea } from '../ir/lower.ts';
 import type { StateOrigin } from '../law-obligations.ts';
 import { unwrapTopImplies } from '../ir/temporal.ts';
-import type { IrAction, IrArea, IrEffect, IrExpr, IrLaw, IrOutcome, IrPat, IrPreEffect, IrQuantItem, IrQuery, IrRule } from '../ir/types.ts';
+import type {
+  IrAction,
+  IrArea,
+  IrEffect,
+  IrExpr,
+  IrLaw,
+  IrOutcome,
+  IrPat,
+  IrPreEffect,
+  IrQuantItem,
+  IrQuery,
+  IrRule,
+} from '../ir/types.ts';
 import type { SemType } from '../types.ts';
 import { type CanonicalTrace } from './witness-replay.ts';
 
@@ -73,10 +85,17 @@ function stripAstNodeForHash(node: unknown): unknown {
 
 function stableTypeSig(t: SemType, ctx?: FingerprintContext): string {
   switch (t.kind) {
-    case 'decimal': return `decimal(${t.precision},${t.scale})`;
+    case 'decimal':
+      return `decimal(${t.precision},${t.scale})`;
     case 'refined':
       return `refined(${t.base},${t.min},${t.max},${t.alphabet ?? ''},${t.format ?? ''},${t.pattern ?? ''},${t.sample !== undefined ? t.sample.join('\0') : ''})`;
-    case 'enum': case 'lattice': case 'record': case 'union': case 'atom': case 'entity': case 'opaque':
+    case 'enum':
+    case 'lattice':
+    case 'record':
+    case 'union':
+    case 'atom':
+    case 'entity':
+    case 'opaque':
       return `${t.kind}:${t.area}.${t.name}`;
     case 'subset':
       return `subset:${t.area}.${t.name}[${t.parentEnum.area}.${t.parentEnum.name}:{${[...t.members].sort().join(',')}}]`;
@@ -84,18 +103,23 @@ function stableTypeSig(t: SemType, ctx?: FingerprintContext): string {
       const key = `${t.area}.${t.name}`;
       if (ctx !== undefined && !ctx.seenTypes.has(key)) {
         ctx.seenTypes.add(key);
-        ctx.typeDefs.set(key, {
-          b: stableTypeSig(t.base, ctx),
-          w: stripAstNodeForHash(t.where),
-        });
+        ctx.typeDefs.set(key, { b: stableTypeSig(t.base, ctx), w: stripAstNodeForHash(t.where) });
       }
       return `alias:${key}`;
     }
-    case 'option': case 'list': case 'set': case 'interval': return `${t.kind}(${stableTypeSig(t.elem, ctx)})`;
-    case 'result': return `result(${stableTypeSig(t.ok, ctx)},${stableTypeSig(t.err, ctx)})`;
-    case 'map': return `map(${stableTypeSig(t.key, ctx)},${stableTypeSig(t.value, ctx)})`;
-    case 'tuple': return `tuple(${t.elems.map(el => stableTypeSig(el, ctx)).join(',')})`;
-    default: return t.kind;
+    case 'option':
+    case 'list':
+    case 'set':
+    case 'interval':
+      return `${t.kind}(${stableTypeSig(t.elem, ctx)})`;
+    case 'result':
+      return `result(${stableTypeSig(t.ok, ctx)},${stableTypeSig(t.err, ctx)})`;
+    case 'map':
+      return `map(${stableTypeSig(t.key, ctx)},${stableTypeSig(t.value, ctx)})`;
+    case 'tuple':
+      return `tuple(${t.elems.map(el => stableTypeSig(el, ctx)).join(',')})`;
+    default:
+      return t.kind;
   }
 }
 
@@ -106,17 +130,31 @@ function addRef(ctx: FingerprintContext, kind: string, area: string | undefined,
 
 function stripIrPatForHash(pat: IrPat, ctx: FingerprintContext): unknown {
   switch (pat.kind) {
-    case 'paren': return stripIrPatForHash(pat.inner, ctx);
-    case 'wildcard': case 'none': return { k: pat.kind };
-    case 'bool': return { k: 'bool', v: pat.value };
-    case 'in_subset': return { k: 'in_subset', s: stableTypeSig(pat.subset, ctx) };
-    case 'binder': return { k: 'binder', n: pat.name, ...(pat.subset ? { s: stableTypeSig(pat.subset, ctx) } : {}) };
-    case 'some': case 'ok': case 'err': return { k: pat.kind, i: stripIrPatForHash(pat.inner, ctx) };
-    case 'set': return { k: 'set', items: [...pat.items].sort() };
-    case 'tuple': return { k: 'tuple', els: pat.elements.map(el => stripIrPatForHash(el, ctx)) };
-    case 'record': return { k: 'record', t: pat.typeName ?? '', f: pat.fieldPats.map(fp => [fp.name, stripIrPatForHash(fp.pattern, ctx)]) };
-    case 'variant': return { k: 'variant', t: pat.typeName ?? '', v: pat.variantName, a: pat.args.map(a => stripIrPatForHash(a, ctx)) };
-    case 'any_of': return { k: 'any_of', i: pat.items.map(it => stripIrPatForHash(it, ctx)) };
+    case 'paren':
+      return stripIrPatForHash(pat.inner, ctx);
+    case 'wildcard':
+    case 'none':
+      return { k: pat.kind };
+    case 'bool':
+      return { k: 'bool', v: pat.value };
+    case 'in_subset':
+      return { k: 'in_subset', s: stableTypeSig(pat.subset, ctx) };
+    case 'binder':
+      return { k: 'binder', n: pat.name, ...(pat.subset ? { s: stableTypeSig(pat.subset, ctx) } : {}) };
+    case 'some':
+    case 'ok':
+    case 'err':
+      return { k: pat.kind, i: stripIrPatForHash(pat.inner, ctx) };
+    case 'set':
+      return { k: 'set', items: [...pat.items].sort() };
+    case 'tuple':
+      return { k: 'tuple', els: pat.elements.map(el => stripIrPatForHash(el, ctx)) };
+    case 'record':
+      return { k: 'record', t: pat.typeName ?? '', f: pat.fieldPats.map(fp => [fp.name, stripIrPatForHash(fp.pattern, ctx)]) };
+    case 'variant':
+      return { k: 'variant', t: pat.typeName ?? '', v: pat.variantName, a: pat.args.map(a => stripIrPatForHash(a, ctx)) };
+    case 'any_of':
+      return { k: 'any_of', i: pat.items.map(it => stripIrPatForHash(it, ctx)) };
   }
 }
 
@@ -124,20 +162,37 @@ function stripIrExprForHash(expr: IrExpr, ctx: FingerprintContext, ownerArea: st
   const h = (e: IrExpr): unknown => stripIrExprForHash(e, ctx, ownerArea);
   stableTypeSig(expr.type, ctx);
   switch (expr.kind) {
-    case 'paren': return h(expr.inner);
-    case 'labeled': return h(expr.expr);
-    case 'unit': case 'none': case 'self': case 'unchanged_all': return { k: expr.kind };
-    case 'bool': return { k: 'bool', v: expr.value };
-    case 'int': return { k: 'int', v: expr.value.toString() };
-    case 'decimal': return { k: 'dec', m: expr.mantissa.toString(), s: expr.scale };
-    case 'string': return { k: 'str', v: expr.value };
-    case 'local': return { k: 'loc', n: expr.name };
-    case 'state_field': return { k: 'sf', a: expr.area, f: expr.field };
-    case 'field': return { k: 'fld', t: h(expr.target), f: expr.field };
-    case 'tuple_proj': return { k: 'tproj', t: h(expr.target), i: expr.index };
-    case 'unary': return { k: 'un', op: expr.op, x: h(expr.operand) };
-    case 'binary': return { k: 'bin', op: expr.op, l: h(expr.left), r: h(expr.right) };
-    case 'if': return { k: 'if', c: h(expr.cond), t: h(expr.thenExpr), e: h(expr.elseExpr) };
+    case 'paren':
+      return h(expr.inner);
+    case 'labeled':
+      return h(expr.expr);
+    case 'unit':
+    case 'none':
+    case 'self':
+    case 'unchanged_all':
+      return { k: expr.kind };
+    case 'bool':
+      return { k: 'bool', v: expr.value };
+    case 'int':
+      return { k: 'int', v: expr.value.toString() };
+    case 'decimal':
+      return { k: 'dec', m: expr.mantissa.toString(), s: expr.scale };
+    case 'string':
+      return { k: 'str', v: expr.value };
+    case 'local':
+      return { k: 'loc', n: expr.name };
+    case 'state_field':
+      return { k: 'sf', a: expr.area, f: expr.field };
+    case 'field':
+      return { k: 'fld', t: h(expr.target), f: expr.field };
+    case 'tuple_proj':
+      return { k: 'tproj', t: h(expr.target), i: expr.index };
+    case 'unary':
+      return { k: 'un', op: expr.op, x: h(expr.operand) };
+    case 'binary':
+      return { k: 'bin', op: expr.op, l: h(expr.left), r: h(expr.right) };
+    case 'if':
+      return { k: 'if', c: h(expr.cond), t: h(expr.thenExpr), e: h(expr.elseExpr) };
     case 'let':
       return {
         k: 'let',
@@ -147,30 +202,56 @@ function stripIrExprForHash(expr: IrExpr, ctx: FingerprintContext, ownerArea: st
         b: h(expr.body),
       };
     case 'match':
-      return { k: 'match', bp: expr.byPriority, s: h(expr.scrutinee), a: expr.arms.map(arm => [stripIrPatForHash(arm.pattern, ctx), h(arm.expr)]) };
+      return {
+        k: 'match',
+        bp: expr.byPriority,
+        s: h(expr.scrutinee),
+        a: expr.arms.map(arm => [stripIrPatForHash(arm.pattern, ctx), h(arm.expr)]),
+      };
     case 'call':
       addRef(ctx, expr.target.kind, expr.target.area, expr.target.name, ownerArea);
       return { k: 'call', tk: expr.target.kind, ta: expr.target.area ?? '', tn: expr.target.name, a: expr.args.map(h) };
-    case 'builtin': return { k: 'bi', n: expr.name, a: expr.args.map(h) };
-    case 'ctor_ref': return { k: 'ctor', ck: expr.ctorKind, t: expr.typeName, m: expr.memberOrVariant, o: expr.ordinal };
-    case 'type_ref': return { k: 'tref', a: expr.area, n: expr.name };
-    case 'record_lit': return { k: 'rlit', t: expr.typeName ?? '', f: expr.fields.map(fi => [fi.name, h(fi.value)]) };
-    case 'record_update': return { k: 'rupd', t: h(expr.target), f: expr.fields.map(fi => [fi.name, h(fi.value)]) };
-    case 'set_lit': case 'list_lit': case 'tuple_lit': return { k: expr.kind, e: expr.elements.map(h) };
+    case 'builtin':
+      return { k: 'bi', n: expr.name, a: expr.args.map(h) };
+    case 'ctor_ref':
+      return { k: 'ctor', ck: expr.ctorKind, t: expr.typeName, m: expr.memberOrVariant, o: expr.ordinal };
+    case 'type_ref':
+      return { k: 'tref', a: expr.area, n: expr.name };
+    case 'record_lit':
+      return { k: 'rlit', t: expr.typeName ?? '', f: expr.fields.map(fi => [fi.name, h(fi.value)]) };
+    case 'record_update':
+      return { k: 'rupd', t: h(expr.target), f: expr.fields.map(fi => [fi.name, h(fi.value)]) };
+    case 'set_lit':
+    case 'list_lit':
+    case 'tuple_lit':
+      return { k: expr.kind, e: expr.elements.map(h) };
     case 'map_of':
       return {
         k: 'map_of',
         e: expr.entries.map(en => [h(en.key), h(en.value)]),
         ...(expr.comp !== undefined
-          ? { c: { i: expr.comp.item, k: h(expr.comp.key), v: h(expr.comp.value), it: h(expr.comp.iter), w: expr.comp.where ? h(expr.comp.where) : null } }
+          ? {
+              c: {
+                i: expr.comp.item,
+                k: h(expr.comp.key),
+                v: h(expr.comp.value),
+                it: h(expr.comp.iter),
+                w: expr.comp.where ? h(expr.comp.where) : null,
+              },
+            }
           : {}),
       };
-    case 'set_comp': case 'list_comp':
+    case 'set_comp':
+    case 'list_comp':
       return { k: expr.kind, i: expr.item, e: h(expr.expr), it: h(expr.iter), w: expr.where ? h(expr.where) : null };
-    case 'quantified': return { k: 'q', q: expr.quantifier, i: expr.item, it: h(expr.iter), b: h(expr.body) };
-    case 'closure': return { k: 'cls', inc: expr.inclusive, i: expr.item, r: h(expr.roots), s: h(expr.step) };
-    case 'terminal': return { k: 'term', i: expr.item, st: h(expr.start), sp: h(expr.step), mh: expr.maxHops ?? null };
-    case 'join_over': return { k: 'join', i: expr.item, it: h(expr.iter), b: h(expr.body) };
+    case 'quantified':
+      return { k: 'q', q: expr.quantifier, i: expr.item, it: h(expr.iter), b: h(expr.body) };
+    case 'closure':
+      return { k: 'cls', inc: expr.inclusive, i: expr.item, r: h(expr.roots), s: h(expr.step) };
+    case 'terminal':
+      return { k: 'term', i: expr.item, st: h(expr.start), sp: h(expr.step), mh: expr.maxHops ?? null };
+    case 'join_over':
+      return { k: 'join', i: expr.item, it: h(expr.iter), b: h(expr.body) };
     case 'combinator':
       return {
         k: 'comb',
@@ -182,8 +263,10 @@ function stripIrExprForHash(expr: IrExpr, ctx: FingerprintContext, ownerArea: st
         b: h(expr.body),
         sk: (expr.sortKeys ?? []).map(s => [s.direction, h(s.expr)]),
       };
-    case 'hole': return { k: 'hole', q: expr.question ?? '' };
-    case 'unresolved': return { k: 'unres', s: expr.segments };
+    case 'hole':
+      return { k: 'hole', q: expr.question ?? '' };
+    case 'unresolved':
+      return { k: 'unres', s: expr.segments };
   }
 }
 
@@ -195,13 +278,41 @@ function stripPreEffectForHash(pe: IrPreEffect, ctx: FingerprintContext, ownerAr
   const h = (e: IrExpr): unknown => stripIrExprForHash(e, ctx, ownerArea);
   switch (pe.kind) {
     case 'let_expr':
-      return { k: 'let_expr', n: pe.name, t: stableTypeSig(pe.type, ctx), v: h(pe.value), ...(pe.declaredType ? { dt: stableTypeSig(pe.declaredType, ctx) } : {}) };
+      return {
+        k: 'let_expr',
+        n: pe.name,
+        t: stableTypeSig(pe.type, ctx),
+        v: h(pe.value),
+        ...(pe.declaredType ? { dt: stableTypeSig(pe.declaredType, ctx) } : {}),
+      };
     case 'create':
-      return { k: 'create', n: pe.name, ea: pe.entityArea, en: pe.entityName, f: pe.fields.map(fi => [fi.name, stableTypeSig(fi.fieldType, ctx), h(fi.value)]), ...(pe.when ? { w: h(pe.when) } : {}) };
+      return {
+        k: 'create',
+        n: pe.name,
+        ea: pe.entityArea,
+        en: pe.entityName,
+        f: pe.fields.map(fi => [fi.name, stableTypeSig(fi.fieldType, ctx), h(fi.value)]),
+        ...(pe.when ? { w: h(pe.when) } : {}),
+      };
     case 'create_each':
-      return { k: 'create_each', n: pe.name, i: pe.item, it: h(pe.iter), ck: pe.collectionKind, en: pe.entityName, f: pe.fields.map(fi => [fi.name, stableTypeSig(fi.fieldType, ctx), h(fi.value)]) };
+      return {
+        k: 'create_each',
+        n: pe.name,
+        i: pe.item,
+        it: h(pe.iter),
+        ck: pe.collectionKind,
+        en: pe.entityName,
+        f: pe.fields.map(fi => [fi.name, stableTypeSig(fi.fieldType, ctx), h(fi.value)]),
+      };
     case 'choose':
-      return { k: 'choose', n: pe.name, b: pe.binderName, t: stableTypeSig(pe.itemType, ctx), d: pe.domain.kind === 'type' ? stableTypeSig(pe.domain.domainType, ctx) : h(pe.domain.iter), ...(pe.where ? { w: h(pe.where) } : {}) };
+      return {
+        k: 'choose',
+        n: pe.name,
+        b: pe.binderName,
+        t: stableTypeSig(pe.itemType, ctx),
+        d: pe.domain.kind === 'type' ? stableTypeSig(pe.domain.domainType, ctx) : h(pe.domain.iter),
+        ...(pe.where ? { w: h(pe.where) } : {}),
+      };
     case 'refuse':
       return { k: 'refuse', c: h(pe.condition), e: h(pe.errorExpr) };
   }
@@ -210,15 +321,46 @@ function stripPreEffectForHash(pe: IrPreEffect, ctx: FingerprintContext, ownerAr
 function stripEffectForHash(ef: IrEffect, ctx: FingerprintContext, ownerArea: string): unknown {
   const h = (e: IrExpr): unknown => stripIrExprForHash(e, ctx, ownerArea);
   switch (ef.kind) {
-    case 'assign_state': return { k: 'asg_s', f: ef.field, t: stableTypeSig(ef.fieldType, ctx), v: h(ef.value) };
-    case 'assign_entity': return { k: 'asg_e', tv: ef.targetVar, en: ef.entityName, f: ef.field, t: stableTypeSig(ef.fieldType, ctx), v: h(ef.value) };
-    case 'destroy': return { k: 'destroy', tv: ef.targetVar, en: ef.entityName };
-    case 'block': return { k: 'block', b: ef.bindings.map(bi => [bi.name, stableTypeSig(bi.type, ctx), h(bi.value)]), e: ef.effects.map(x => stripEffectForHash(x, ctx, ownerArea)) };
-    case 'if': return { k: 'if', c: h(ef.condition), t: ef.thenEffects.map(x => stripEffectForHash(x, ctx, ownerArea)), e: (ef.elseEffects ?? []).map(x => stripEffectForHash(x, ctx, ownerArea)) };
-    case 'for_each': return { k: 'for_each', i: ef.item, ea: ef.entityArea, en: ef.entityName, w: ef.where ? h(ef.where) : null, e: ef.effects.map(x => stripEffectForHash(x, ctx, ownerArea)) };
-    case 'for_each_in': return { k: 'for_each_in', i: ef.item, t: stableTypeSig(ef.itemType, ctx), it: h(ef.iter), e: ef.effects.map(x => stripEffectForHash(x, ctx, ownerArea)) };
-    case 'ghost_block': return { k: 'ghost_block', e: ef.effects.map(x => stripEffectForHash(x, ctx, ownerArea)) };
-    case 'hole': return { k: 'hole', q: ef.question ?? '' };
+    case 'assign_state':
+      return { k: 'asg_s', f: ef.field, t: stableTypeSig(ef.fieldType, ctx), v: h(ef.value) };
+    case 'assign_entity':
+      return { k: 'asg_e', tv: ef.targetVar, en: ef.entityName, f: ef.field, t: stableTypeSig(ef.fieldType, ctx), v: h(ef.value) };
+    case 'destroy':
+      return { k: 'destroy', tv: ef.targetVar, en: ef.entityName };
+    case 'block':
+      return {
+        k: 'block',
+        b: ef.bindings.map(bi => [bi.name, stableTypeSig(bi.type, ctx), h(bi.value)]),
+        e: ef.effects.map(x => stripEffectForHash(x, ctx, ownerArea)),
+      };
+    case 'if':
+      return {
+        k: 'if',
+        c: h(ef.condition),
+        t: ef.thenEffects.map(x => stripEffectForHash(x, ctx, ownerArea)),
+        e: (ef.elseEffects ?? []).map(x => stripEffectForHash(x, ctx, ownerArea)),
+      };
+    case 'for_each':
+      return {
+        k: 'for_each',
+        i: ef.item,
+        ea: ef.entityArea,
+        en: ef.entityName,
+        w: ef.where ? h(ef.where) : null,
+        e: ef.effects.map(x => stripEffectForHash(x, ctx, ownerArea)),
+      };
+    case 'for_each_in':
+      return {
+        k: 'for_each_in',
+        i: ef.item,
+        t: stableTypeSig(ef.itemType, ctx),
+        it: h(ef.iter),
+        e: ef.effects.map(x => stripEffectForHash(x, ctx, ownerArea)),
+      };
+    case 'ghost_block':
+      return { k: 'ghost_block', e: ef.effects.map(x => stripEffectForHash(x, ctx, ownerArea)) };
+    case 'hole':
+      return { k: 'hole', q: ef.question ?? '' };
   }
 }
 
@@ -229,18 +371,19 @@ function stripRuleForHash(r: IrRule, ctx: FingerprintContext): unknown {
     bp: r.byPriority,
     params: r.params.map(p => [p.name, stableTypeSig(p.type, ctx)]),
     rt: stableTypeSig(r.returnType, ctx),
-    body: r.body.kind === 'expr'
-      ? { k: 'expr', e: stripIrExprForHash(r.body.expr, ctx, r.area) }
-      : {
-          k: 'cases',
-          skips: r.body.skips.map(s => stripIrExprForHash(s.condition, ctx, r.area)),
-          branches: r.body.branches.map(b => ({
-            pats: (b.patterns ?? []).map(p => stripIrPatForHash(p, ctx)),
-            cond: b.condition ? stripIrExprForHash(b.condition, ctx, r.area) : null,
-            out: stripOutcomeForHash(b.outcome, ctx, r.area),
-          })),
-          other: r.body.otherwise ? stripOutcomeForHash(r.body.otherwise, ctx, r.area) : null,
-        },
+    body:
+      r.body.kind === 'expr'
+        ? { k: 'expr', e: stripIrExprForHash(r.body.expr, ctx, r.area) }
+        : {
+            k: 'cases',
+            skips: r.body.skips.map(s => stripIrExprForHash(s.condition, ctx, r.area)),
+            branches: r.body.branches.map(b => ({
+              pats: (b.patterns ?? []).map(p => stripIrPatForHash(p, ctx)),
+              cond: b.condition ? stripIrExprForHash(b.condition, ctx, r.area) : null,
+              out: stripOutcomeForHash(b.outcome, ctx, r.area),
+            })),
+            other: r.body.otherwise ? stripOutcomeForHash(r.body.otherwise, ctx, r.area) : null,
+          },
   };
 }
 

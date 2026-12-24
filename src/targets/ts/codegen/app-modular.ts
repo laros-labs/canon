@@ -228,7 +228,7 @@ export function emitTsAppProgram(
   fallbackOutDir = '',
   skipRuntimeShake = false,
 ): readonly EmittedFile[] {
-  const { catalog, splitSet } = resolveTsAppCatalog(program, manifestCodec, tsAppCfg, fallbackOutDir);
+  const { catalog } = resolveTsAppCatalog(program, manifestCodec, tsAppCfg, fallbackOutDir);
   const fnCase = tsAppCfg?.function_case ?? 'snake';
   const importsCfg = tsAppCfg?.imports ?? {};
 

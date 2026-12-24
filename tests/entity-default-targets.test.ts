@@ -24,7 +24,7 @@ action create_override(name: String) -> Actor because "Create." { let a = create
     );
     const codegen = spawnSync(
       process.execPath,
-      [join(root, 'src/cli/bin.ts'), 'codegen', '--target', 'ts,python,ts-app,python-app', '--out-dir', 'gen'],
+      [join(root, 'src/cli/bin.ts'), 'codegen', '--target', 'ts,python', '--features', 'oracle,app', '--out-dir', 'gen'],
       { cwd: dir, encoding: 'utf8' },
     );
     expect(codegen.stderr).toBe('');

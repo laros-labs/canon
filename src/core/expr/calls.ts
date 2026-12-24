@@ -1,6 +1,14 @@
 import type { Expr } from '../ast.ts';
 import type { Span } from '../diagnostics.ts';
-import { checkAreaImportAllowed, ctorType, lookupCallable, resolveConstructor, resolveNamedTypeRef, type CallableEntry, type ConstructorEntry } from '../env.ts';
+import {
+  checkAreaImportAllowed,
+  ctorType,
+  lookupCallable,
+  resolveConstructor,
+  resolveNamedTypeRef,
+  type CallableEntry,
+  type ConstructorEntry,
+} from '../env.ts';
 import {
   BUILTIN_FUNCTION_NAMES,
   containsEntityType,
@@ -232,16 +240,17 @@ export function synthCallExpr(expr: Extract<Expr, { kind: 'call' }>, ctx: CheckC
   }
   const qname = expr.callee.name;
   const segs = qname.segments;
-  if (
-    segs.length === 1 &&
-    !ctx.area.callables.has(segs[0]!.name) &&
-    !ctx.area.importedCallables.has(segs[0]!.name)
-  ) {
+  if (segs.length === 1 && !ctx.area.callables.has(segs[0]!.name) && !ctx.area.importedCallables.has(segs[0]!.name)) {
     const fnName = segs[0]!.name;
     if (fnName === 'next_seq') {
       const allowedMode = ctx.mode === 'action_pre' || ctx.mode === 'action_effect' || ctx.mode === 'effect';
       if (!allowedMode || ctx.inCombinatorLambda === true) {
-        diag(ctx, 'E424', expr.span, '"next_seq" is only allowed inside actions and effects (not rules, queries, invariants, laws, examples, or combinator lambdas).');
+        diag(
+          ctx,
+          'E424',
+          expr.span,
+          '"next_seq" is only allowed inside actions and effects (not rules, queries, invariants, laws, examples, or combinator lambdas).',
+        );
         for (const a of expr.args) ops.synthExpr(a, ctx);
         return { kind: 'int' };
       }

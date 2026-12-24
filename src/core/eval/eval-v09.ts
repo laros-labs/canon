@@ -24,14 +24,7 @@ import {
   intervalSpanTimestamp,
 } from './interval.ts';
 import type { EvalIrExprFn } from './hints.ts';
-import {
-  canonValueEquals,
-  compareCanonValues,
-  EvalAbortError,
-  makeCanonMap,
-  type CanonValue,
-  type StateReaderHooks,
-} from './values.ts';
+import { canonValueEquals, compareCanonValues, EvalAbortError, makeCanonMap, type CanonValue, type StateReaderHooks } from './values.ts';
 
 function asRoundingMode(v: CanonValue): RoundingMode {
   if (v.kind !== 'enum' || v.name !== 'RoundingMode') {
@@ -176,7 +169,9 @@ export function evalCombinatorExpr(
       return makeCanonMap(groups.map(g => ({ key: g.key, value: { kind: 'list', elements: g.values } })));
     }
     case 'list_sort_by': {
-      const sortKeys = expr.sortKeys ?? [{ direction: 'asc' as const, expr: expr.body, keyType: expr.keyType ?? { kind: 'error' as const }, span: expr.span }];
+      const sortKeys = expr.sortKeys ?? [
+        { direction: 'asc' as const, expr: expr.body, keyType: expr.keyType ?? { kind: 'error' as const }, span: expr.span },
+      ];
       const decorated = items.map((item, idx) => {
         const bEnv = bindItem(item);
         return { item, idx, keys: sortKeys.map(sk => ev(sk.expr, bEnv)) };
@@ -245,7 +240,9 @@ export function evalV09Builtin(
       const s = asIntNumber(ev(args[2]!), 'scale');
       if (val.kind !== 'decimal') throw new EvalAbortError('fit_decimal expects Decimal value.');
       const res = fitDecimal(val, p, s);
-      return res.ok ? { kind: 'result', ok: true, value: res.value } : { kind: 'result', ok: false, value: { kind: 'string', value: res.error } };
+      return res.ok
+        ? { kind: 'result', ok: true, value: res.value }
+        : { kind: 'result', ok: false, value: { kind: 'string', value: res.error } };
     }
     case 'decimal_from_int': {
       const val = ev(args[0]!);
@@ -314,9 +311,7 @@ export function evalV09Builtin(
         return { kind: 'duration', ticks: intervalSpanTimestamp({ kind: 'interval', start: i.start.ticks, end: i.end.ticks }) };
       }
       if (i.start.kind === 'decimal' && i.end.kind === 'decimal') {
-        return wrapDecimalErr(() =>
-          intervalSpanDecimal({ kind: 'interval', start: i.start as CanonDecimal, end: i.end as CanonDecimal }),
-        );
+        return wrapDecimalErr(() => intervalSpanDecimal({ kind: 'interval', start: i.start as CanonDecimal, end: i.end as CanonDecimal }));
       }
       throw new EvalAbortError(`Unsupported interval_span element type: ${eu?.kind ?? i.start.kind}.`);
     }

@@ -233,9 +233,7 @@ function verifyLawWitnessReproEntries(params: {
     const absPath = resolve(workspaceRoot, entry.witnessPath);
     if (!existsSync(absPath)) {
       diags.push(
-        makeDiagnostic('E703', taskFile, entry.span, `Repro witness file "${entry.witnessPath}" not found.`, {
-          area: entry.area,
-        }),
+        makeDiagnostic('E703', taskFile, entry.span, `Repro witness file "${entry.witnessPath}" not found.`, { area: entry.area }),
       );
       continue;
     }
@@ -258,26 +256,10 @@ function verifyLawWitnessReproEntries(params: {
     try {
       witness = parseCoverageWitnessJson(rawText, entry.witnessPath);
     } catch (err) {
-      diags.push(
-        makeDiagnostic(
-          'E703',
-          taskFile,
-          entry.span,
-          err instanceof Error ? err.message : String(err),
-          { area: entry.area },
-        ),
-      );
+      diags.push(makeDiagnostic('E703', taskFile, entry.span, err instanceof Error ? err.message : String(err), { area: entry.area }));
       continue;
     }
-    const evalRes = evaluateTransplantedLawWitnessRepro({
-      entry,
-      witness,
-      headProgram,
-      baseSpecFiles,
-      baseSha,
-      taskFile,
-      draft,
-    });
+    const evalRes = evaluateTransplantedLawWitnessRepro({ entry, witness, headProgram, baseSpecFiles, baseSha, taskFile, draft });
     if (evalRes.kind !== 'ready') {
       diags.push(evalRes.diagnostic);
     }

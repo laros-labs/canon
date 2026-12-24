@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EmitterRegistry, emitProgram } from '../../src/core/index.ts';
@@ -13,13 +13,36 @@ import { linkZodIntoDir, resolveTscBin, runPython } from '../helpers/runtime-env
 const TSC_BIN = resolveTscBin();
 
 const DURATION_LIST = [
-  'PT2H', 'PT1H2M3.5S', '-PT5S', 'P1DT2H', 'PT0S',
-  '', 'P', 'PT', 'P1DT', 'P1Y', '+PT1S', 'PT1.0000S', 'PT1.0001S', 'abc',
+  'PT2H',
+  'PT1H2M3.5S',
+  '-PT5S',
+  'P1DT2H',
+  'PT0S',
+  '',
+  'P',
+  'PT',
+  'P1DT',
+  'P1Y',
+  '+PT1S',
+  'PT1.0000S',
+  'PT1.0001S',
+  'abc',
 ];
 const DURATION_KEY_MAP: Readonly<Record<string, string>> = {
-  pt2h: 'PT2H', pt1h2m3_5s: 'PT1H2M3.5S', neg_pt5s: '-PT5S', p1dt2h: 'P1DT2H', pt0s: 'PT0S',
-  empty: '', bare_p: 'P', bare_pt: 'PT', p1dt: 'P1DT', p1y: 'P1Y',
-  plus_pt1s: '+PT1S', pt1_0000s: 'PT1.0000S', pt1_0001s: 'PT1.0001S', abc: 'abc',
+  pt2h: 'PT2H',
+  pt1h2m3_5s: 'PT1H2M3.5S',
+  neg_pt5s: '-PT5S',
+  p1dt2h: 'P1DT2H',
+  pt0s: 'PT0S',
+  empty: '',
+  bare_p: 'P',
+  bare_pt: 'PT',
+  p1dt: 'P1DT',
+  p1y: 'P1Y',
+  plus_pt1s: '+PT1S',
+  pt1_0000s: 'PT1.0000S',
+  pt1_0001s: 'PT1.0001S',
+  abc: 'abc',
 };
 const INTERVAL_KEY_MAP: Readonly<Record<string, readonly [string, string]>> = {
   numeric_2h_10h_ok: ['PT2H', 'PT10H'],
@@ -28,8 +51,12 @@ const INTERVAL_KEY_MAP: Readonly<Record<string, readonly [string, string]>> = {
   neg_to_pos_ok: ['-PT5S', 'PT5S'],
 };
 const DEFAULT_KEY_MAP: Readonly<Record<string, string>> = {
-  int_add: 'int_add', dec_neg: 'dec_neg', dec_scaled: 'dec_scaled',
-  bool_not: 'bool_not', enum_member: 'enum_mem', opt_none: 'opt_none',
+  int_add: 'int_add',
+  dec_neg: 'dec_neg',
+  dec_scaled: 'dec_scaled',
+  bool_not: 'bool_not',
+  enum_member: 'enum_mem',
+  opt_none: 'opt_none',
 };
 const stripPrefix = (k: string, prefixes: readonly string[]): string => {
   for (const p of prefixes) if (k.startsWith(p)) return k.slice(p.length);
@@ -113,35 +140,61 @@ interface PyRunResult {
   readonly pyPydDefaults: Record<string, string>;
 }
 
-interface WireCache {
-  readonly coreDefaults: Record<string, string>;
+interface TsWireCache {
   readonly ts: TsRunResult | null;
   readonly recOk: Record<string, boolean>;
   readonly decExclTscOk: boolean;
-  readonly py: PyRunResult | null;
 }
 
-let wireCache: WireCache | null = null;
+let sharedDir: string | null = null;
+let coreDefaultsCache: Record<string, string> | null = null;
+let tsWireCache: TsWireCache | null = null;
+let pyWireCache: PyRunResult | null | undefined;
+
+function getSharedDir(): string {
+  if (sharedDir !== null) return sharedDir;
+  sharedDir = mkdtempSync(join(tmpdir(), 'canon-t1-wire-'));
+  process.once('exit', () => {
+    try {
+      if (sharedDir !== null) rmSync(sharedDir, { recursive: true, force: true });
+    } catch {}
+  });
+  return sharedDir;
+}
 
 function linkZod(dir: string): void {
   linkZodIntoDir(dir);
 }
 
 function writeTsConfig(dir: string, outDir: string): void {
-  writeFileSync(join(dir, 'tsconfig.json'), JSON.stringify({
-    compilerOptions: {
-      target: 'ES2022', module: 'NodeNext', moduleResolution: 'NodeNext',
-      strict: true, declaration: true, skipLibCheck: true, noEmitOnError: false, outDir, rootDir: dir,
-    },
-    include: ['./*.ts'],
-  }), 'utf8');
+  writeFileSync(
+    join(dir, 'tsconfig.json'),
+    JSON.stringify({
+      compilerOptions: {
+        target: 'ES2022',
+        module: 'NodeNext',
+        moduleResolution: 'NodeNext',
+        strict: true,
+        declaration: true,
+        skipLibCheck: true,
+        noEmitOnError: false,
+        outDir,
+        rootDir: dir,
+      },
+      include: ['./*.ts'],
+    }),
+    'utf8',
+  );
 }
 
 function emitFiles(src: string, area: string, target: 'ts-app' | 'ts-zod' | 'python-app' | 'py-pydantic', outDir: string): string[] {
   const checked = checkInline(src, `${area}.canon`);
   if (checked.program === null) return [];
   const reg = new EmitterRegistry()
-    .register(tsAppEmitter).register(tsZodEmitter).register(pythonAppEmitter).register(pythonPydanticEmitter);
+    .register(tsAppEmitter)
+    .register(tsZodEmitter)
+    .register(pythonAppEmitter)
+    .register(pythonPydanticEmitter);
   const out = emitProgram(checked.program, { registry: reg, targets: [target] });
   const written: string[] = [];
   for (const f of out[0]?.files ?? []) {
@@ -163,7 +216,10 @@ function compileAndRunMainTs(dir: string): TsRunResult | null {
   const appBase = appFiles[0]!.slice(tsDir.length + 1).replace(/\.ts$/, '.js');
   const zodBase = zodFiles[0]!.slice(tsDir.length + 1).replace(/\.ts$/, '.js');
   const zodSrc = readFileSync(zodFiles[0]!, 'utf8');
-  const wirePure = zodSrc.split('\n').filter(l => l.includes('WireSchema =')).every(l => !l.includes('.transform('));
+  const wirePure = zodSrc
+    .split('\n')
+    .filter(l => l.includes('WireSchema ='))
+    .every(l => !l.includes('.transform('));
   writeTsConfig(tsDir, join(tsDir, 'dist'));
   spawnSync(TSC_BIN, ['-p', join(tsDir, 'tsconfig.json')], { encoding: 'utf8' });
   const harness = `
@@ -171,7 +227,12 @@ import { z } from 'zod';
 import * as app from './dist/${appBase}';
 import * as zd from './dist/${zodBase}';
 const durs = ${JSON.stringify(DURATION_LIST)};
-const ivPairs = ${JSON.stringify([['PT2H', 'PT10H'], ['PT10H', 'PT2H'], ['PT2H', 'PT2H'], ['-PT5S', 'PT5S']])};
+const ivPairs = ${JSON.stringify([
+    ['PT2H', 'PT10H'],
+    ['PT10H', 'PT2H'],
+    ['PT2H', 'PT2H'],
+    ['-PT5S', 'PT5S'],
+  ])};
 const fmtVal = (v) => {
   if (v === null) return 'null';
   if (v === undefined) return 'undefined';
@@ -259,7 +320,11 @@ console.log(JSON.stringify({
   writeFileSync(runFile, harness, 'utf8');
   const res = spawnSync(process.execPath, [runFile], { cwd: tsDir, encoding: 'utf8' });
   if (res.status !== 0) return null;
-  try { return JSON.parse(res.stdout.trim()) as TsRunResult; } catch { return null; }
+  try {
+    return JSON.parse(res.stdout.trim()) as TsRunResult;
+  } catch {
+    return null;
+  }
 }
 
 function runRecSetCheck(dir: string): Record<string, boolean> {
@@ -269,9 +334,8 @@ function runRecSetCheck(dir: string): Record<string, boolean> {
   const zodFiles = emitFiles(REC_SPEC, 'rc', 'ts-zod', recDir);
   if (zodFiles.length === 0) return { rec_result_set_int: false, rec_map_str_set_int: false };
   writeTsConfig(recDir, join(recDir, 'dist'));
-  const tsc = spawnSync(TSC_BIN, ['-p', join(recDir, 'tsconfig.json'), '--noEmit'], { encoding: 'utf8' });
+  const tsc = spawnSync(TSC_BIN, ['-p', join(recDir, 'tsconfig.json')], { encoding: 'utf8' });
   if (tsc.status !== 0) return { rec_result_set_int: false, rec_map_str_set_int: false };
-  spawnSync(TSC_BIN, ['-p', join(recDir, 'tsconfig.json')], { encoding: 'utf8' });
   const zodBase = zodFiles[0]!.slice(recDir.length + 1).replace(/\.ts$/, '.js');
   const harness = `
 import * as zd from './dist/${zodBase}';
@@ -284,7 +348,11 @@ console.log(JSON.stringify({ rec_result_set_int: resOk, rec_map_str_set_int: map
   writeFileSync(runFile, harness, 'utf8');
   const res = spawnSync(process.execPath, [runFile], { cwd: recDir, encoding: 'utf8' });
   if (res.status !== 0) return { rec_result_set_int: false, rec_map_str_set_int: false };
-  try { return JSON.parse(res.stdout.trim()) as Record<string, boolean>; } catch { return { rec_result_set_int: false, rec_map_str_set_int: false }; }
+  try {
+    return JSON.parse(res.stdout.trim()) as Record<string, boolean>;
+  } catch {
+    return { rec_result_set_int: false, rec_map_str_set_int: false };
+  }
 }
 
 function runDecExclTscCheck(dir: string): boolean {
@@ -398,21 +466,29 @@ print(json.dumps({
   writeFileSync(runFile, pyScript, 'utf8');
   const res = runPython([runFile], { requireModules: ['pydantic'] });
   if (res.status !== 0) return null;
-  try { return JSON.parse(res.stdout.trim()) as PyRunResult; } catch { return null; }
+  try {
+    return JSON.parse(res.stdout.trim()) as PyRunResult;
+  } catch {
+    return null;
+  }
 }
 
-function getCache(): WireCache {
-  if (wireCache !== null) return wireCache;
-  const dir = mkdtempSync(join(tmpdir(), 'canon-t1-wire-'));
-  process.once('exit', () => { try { rmSync(dir, { recursive: true, force: true }); } catch {} });
-  wireCache = {
-    coreDefaults: evaluateCoreDefaults(MAIN_SPEC, 'wf', 'DefaultsUnion'),
-    ts: compileAndRunMainTs(dir),
-    recOk: runRecSetCheck(dir),
-    decExclTscOk: runDecExclTscCheck(dir),
-    py: runPyMainCheck(dir),
-  };
-  return wireCache;
+function getCoreDefaults(): Record<string, string> {
+  if (coreDefaultsCache === null) coreDefaultsCache = evaluateCoreDefaults(MAIN_SPEC, 'wf', 'DefaultsUnion');
+  return coreDefaultsCache;
+}
+
+function getTsCache(): TsWireCache {
+  if (tsWireCache !== null) return tsWireCache;
+  const dir = getSharedDir();
+  tsWireCache = { ts: compileAndRunMainTs(dir), recOk: runRecSetCheck(dir), decExclTscOk: runDecExclTscCheck(dir) };
+  return tsWireCache;
+}
+
+function getPyCache(): PyRunResult | null {
+  if (pyWireCache !== undefined) return pyWireCache;
+  pyWireCache = runPyMainCheck(getSharedDir());
+  return pyWireCache;
 }
 
 const PY_SHAPE_MAP: Readonly<Record<string, string>> = {
@@ -427,61 +503,57 @@ const ivKey = (iv: string): string | undefined => {
 };
 const defField = (d: string): string | undefined => DEFAULT_KEY_MAP[stripPrefix(d, ['dvc_', 'pdvc_'])];
 
-export const liveZodOptionRuntimeOk = (m: string): boolean => getCache().ts?.optionOk[m] === true;
+export const liveZodOptionRuntimeOk = (m: string): boolean => getTsCache().ts?.optionOk[m] === true;
 export function liveGate5DurationOk(d: string, target: string): boolean {
   const val = durVal(d);
   if (val === undefined) return false;
-  const c = getCache();
-  if (target === 'wt_ts_app') return c.ts?.tsAppDur[val] === true;
-  if (target === 'wt_ts_zod') return c.ts?.tsZodDur[val] === true;
-  if (target === 'wt_py_app') return c.py?.pyAppDur[val] === true;
-  if (target === 'wt_py_pydantic') return c.py?.pyPydDur[val] === true;
+  if (target === 'wt_ts_app') return getTsCache().ts?.tsAppDur[val] === true;
+  if (target === 'wt_ts_zod') return getTsCache().ts?.tsZodDur[val] === true;
+  if (target === 'wt_py_app') return getPyCache()?.pyAppDur[val] === true;
+  if (target === 'wt_py_pydantic') return getPyCache()?.pyPydDur[val] === true;
   return false;
 }
 export function liveGate5IntervalOk(iv: string): boolean {
   const key = ivKey(iv);
   if (key === undefined) return false;
-  const c = getCache();
-  return c.ts?.tsZodInterval[key] === true && c.py?.pyPydInterval[key] === true;
+  return getTsCache().ts?.tsZodInterval[key] === true && getPyCache()?.pyPydInterval[key] === true;
 }
-export const liveGate5RecursiveSetOk = (rc: string): boolean => getCache().recOk[rc] === true;
+export const liveGate5RecursiveSetOk = (rc: string): boolean => getTsCache().recOk[rc] === true;
 export function liveGate5UnionDiscriminator(s: string, target: string): string {
-  const c = getCache();
   const pyKey = PY_SHAPE_MAP[s] ?? s;
-  if (target === 'wt_ts_app') return c.ts?.tsAppDisc[s] ?? 'missing';
-  if (target === 'wt_ts_zod') return c.ts?.tsZodDisc[s] ?? 'missing';
-  if (target === 'wt_py_app') return c.py?.pyAppDisc[pyKey] ?? 'missing';
-  if (target === 'wt_py_pydantic') return c.py?.pyPydDisc[pyKey] ?? 'missing';
+  if (target === 'wt_ts_app') return getTsCache().ts?.tsAppDisc[s] ?? 'missing';
+  if (target === 'wt_ts_zod') return getTsCache().ts?.tsZodDisc[s] ?? 'missing';
+  if (target === 'wt_py_app') return getPyCache()?.pyAppDisc[pyKey] ?? 'missing';
+  if (target === 'wt_py_pydantic') return getPyCache()?.pyPydDisc[pyKey] ?? 'missing';
   return 'missing';
 }
-export const liveGate5UntaggedDecimalTscOk = (): boolean => getCache().decExclTscOk;
+export const liveGate5UntaggedDecimalTscOk = (): boolean => getTsCache().decExclTscOk;
 export function liveGate7DefaultValue(d: string, target: string): string {
   const f = defField(d);
   if (f === undefined) return '__unknown';
-  const c = getCache();
-  if (target === 'dt_core') return c.coreDefaults[f] ?? '__missing';
-  if (target === 'dt_ts_app') return c.ts?.tsAppDefaults[f] ?? '__missing';
-  if (target === 'dt_ts_zod') return c.ts?.tsZodDefaults[f] ?? '__missing';
-  if (target === 'dt_py_app') return c.py?.pyAppDefaults[f] ?? '__missing';
-  if (target === 'dt_py_pydantic') return c.py?.pyPydDefaults[f] ?? '__missing';
+  if (target === 'dt_core') return getCoreDefaults()[f] ?? '__missing';
+  if (target === 'dt_ts_app') return getTsCache().ts?.tsAppDefaults[f] ?? '__missing';
+  if (target === 'dt_ts_zod') return getTsCache().ts?.tsZodDefaults[f] ?? '__missing';
+  if (target === 'dt_py_app') return getPyCache()?.pyAppDefaults[f] ?? '__missing';
+  if (target === 'dt_py_pydantic') return getPyCache()?.pyPydDefaults[f] ?? '__missing';
   return '__unknown';
 }
-export const livePyRejectsExplicitNone = (m: string): boolean => getCache().py?.optionRejectsNone[m] === true;
+export const livePyRejectsExplicitNone = (m: string): boolean => getPyCache()?.optionRejectsNone[m] === true;
 export const livePyExtraKeyRejected = (excl: boolean, strict: boolean): boolean =>
-  getCache().py?.extraRejected[`${excl}:${strict}`] === true;
+  getPyCache()?.extraRejected[`${excl}:${strict}`] === true;
 export function livePyDurationOk(d: string, usePydantic: boolean): boolean {
   const val = durVal(d);
   if (val === undefined) return false;
-  return (usePydantic ? getCache().py?.pyPydDur[val] : getCache().py?.pyAppDur[val]) === true;
+  return (usePydantic ? getPyCache()?.pyPydDur[val] : getPyCache()?.pyAppDur[val]) === true;
 }
 export function livePyIntervalOk(iv: string): boolean {
   const key = ivKey(iv);
-  return key !== undefined && getCache().py?.pyPydInterval[key] === true;
+  return key !== undefined && getPyCache()?.pyPydInterval[key] === true;
 }
 export const livePyUnionDiscriminator = (s: string, usePydantic: boolean): string =>
-  (usePydantic ? getCache().py?.pyPydDisc[s] : getCache().py?.pyAppDisc[s]) ?? 'missing';
+  (usePydantic ? getPyCache()?.pyPydDisc[s] : getPyCache()?.pyAppDisc[s]) ?? 'missing';
 export function livePyDefaultValue(d: string, usePydantic: boolean): string {
   const f = defField(d);
   if (f === undefined) return '__unknown';
-  return (usePydantic ? getCache().py?.pyPydDefaults[f] : getCache().py?.pyAppDefaults[f]) ?? '__missing';
+  return (usePydantic ? getPyCache()?.pyPydDefaults[f] : getPyCache()?.pyAppDefaults[f]) ?? '__missing';
 }

@@ -3,12 +3,7 @@
  * interval ordering strategies, and wire diagnostics (Canon 0.9 Consolidation T4).
  */
 
-import type {
-  DefaultResolution,
-  IntervalCompareStrategy,
-  PositionalPayloadMode,
-  WireScalarKind,
-} from '../../canon_core.types.canon.ts';
+import type { DefaultResolution, IntervalCompareStrategy, PositionalPayloadMode, WireScalarKind } from '../../canon_core.types.canon.ts';
 import type { CodecOptions } from '../../config-codec.ts';
 import type { DiagnosticCode, Span } from '../../diagnostics.ts';
 import type { SemType } from '../../types.ts';
@@ -21,7 +16,12 @@ export interface IntInterval {
 
 export type WireShape =
   | { readonly kind: 'null'; readonly nullable?: true }
-  | { readonly kind: 'bool'; readonly scalarKind?: WireScalarKind; readonly closedValues?: ReadonlySet<boolean>; readonly nullable?: boolean }
+  | {
+      readonly kind: 'bool';
+      readonly scalarKind?: WireScalarKind;
+      readonly closedValues?: ReadonlySet<boolean>;
+      readonly nullable?: boolean;
+    }
   | {
       readonly kind: 'number';
       readonly scalarKind?: WireScalarKind;
@@ -29,7 +29,12 @@ export type WireShape =
       readonly closedValues?: ReadonlySet<number>;
       readonly nullable?: boolean;
     }
-  | { readonly kind: 'string'; readonly scalarKind?: WireScalarKind; readonly closedLiterals?: ReadonlySet<string>; readonly nullable?: boolean }
+  | {
+      readonly kind: 'string';
+      readonly scalarKind?: WireScalarKind;
+      readonly closedLiterals?: ReadonlySet<string>;
+      readonly nullable?: boolean;
+    }
   | { readonly kind: 'bytes'; readonly scalarKind?: WireScalarKind; readonly nullable?: boolean }
   | { readonly kind: 'array'; readonly fixedLen?: number; readonly nullable?: boolean }
   | {

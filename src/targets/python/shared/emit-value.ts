@@ -11,10 +11,7 @@ function formatPyTuple(items: readonly string[]): string {
 }
 
 /** Resolves the Core declaration ordinal for an enum or lattice `CanonValue`, failing closed if missing. */
-export function getCanonEnumOrdinal(
-  val: CanonValue,
-  enumOrders: ReadonlyMap<string, EnumOrderDescriptor>,
-): number | undefined {
+export function getCanonEnumOrdinal(val: CanonValue, enumOrders: ReadonlyMap<string, EnumOrderDescriptor>): number | undefined {
   if (val.kind !== 'enum' && val.kind !== 'lattice') return undefined;
   const desc = getEnumOrder(enumOrders, val.area, val.name);
   if (desc === undefined) {
@@ -26,11 +23,7 @@ export function getCanonEnumOrdinal(
   return desc.ordinals[val.member]!;
 }
 
-function compareByEnumOrders(
-  a: CanonValue,
-  b: CanonValue,
-  enumOrders: ReadonlyMap<string, EnumOrderDescriptor>,
-): number {
+function compareByEnumOrders(a: CanonValue, b: CanonValue, enumOrders: ReadonlyMap<string, EnumOrderDescriptor>): number {
   const ordA = getCanonEnumOrdinal(a, enumOrders);
   const ordB = getCanonEnumOrdinal(b, enumOrders);
   return ordA !== undefined && ordB !== undefined ? ordA - ordB : 0;
@@ -72,18 +65,24 @@ export function emitCanonValueToPy(
   enumOrders: ReadonlyMap<string, EnumOrderDescriptor>,
 ): string {
   const u = unwrapType(semType);
-  const rec = (v: CanonValue, t: SemType): string =>
-    emitCanonValueToPy(v, t, helperNameByKey, storeNeeds, enumOrders);
+  const rec = (v: CanonValue, t: SemType): string => emitCanonValueToPy(v, t, helperNameByKey, storeNeeds, enumOrders);
   switch (val.kind) {
-    case 'unit': return 'None';
-    case 'bool': return val.value ? 'True' : 'False';
-    case 'int': return `${val.value}`;
+    case 'unit':
+      return 'None';
+    case 'bool':
+      return val.value ? 'True' : 'False';
+    case 'int':
+      return `${val.value}`;
     case 'timestamp':
-    case 'duration': return `${val.ticks}`;
-    case 'decimal': return `Decimal(${JSON.stringify(formatDecimal(val))})`;
-    case 'string': return JSON.stringify(val.value);
+    case 'duration':
+      return `${val.ticks}`;
+    case 'decimal':
+      return `Decimal(${JSON.stringify(formatDecimal(val))})`;
+    case 'string':
+      return JSON.stringify(val.value);
     case 'enum':
-    case 'lattice': return JSON.stringify(val.member);
+    case 'lattice':
+      return JSON.stringify(val.member);
     case 'option':
       return val.value === null ? 'None' : rec(val.value, u.kind === 'option' ? u.elem : { kind: 'unit' });
     case 'result': {
@@ -109,7 +108,8 @@ export function emitCanonValueToPy(
     }
     case 'record': {
       const fMap = u.kind === 'record' ? u.fields : undefined;
-      const cls = u.kind === 'record' && u.name !== undefined && u.area !== undefined ? helperNameByKey.get(entityKeyStr(u.area, u.name)) : undefined;
+      const cls =
+        u.kind === 'record' && u.name !== undefined && u.area !== undefined ? helperNameByKey.get(entityKeyStr(u.area, u.name)) : undefined;
       if (cls !== undefined) {
         return `${cls}(${val.fields.map(f => `${pySafeIdent(f.name)}=${rec(f.value, fMap?.get(f.name) ?? { kind: 'unit' })}`).join(', ')})`;
       }

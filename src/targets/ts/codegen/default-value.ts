@@ -35,12 +35,7 @@ function variantTagLit(tag: string | boolean): string {
 const namedCodec = codecForType;
 
 /** Renders a Core-evaluated `CanonValue` as a TypeScript/JS wire literal expression. */
-export function renderTsCanonValueDefault(
-  val: CanonValue,
-  fieldType: SemType,
-  meta: AppCodecMeta,
-  opts: CodecOptions,
-): string {
+export function renderTsCanonValueDefault(val: CanonValue, fieldType: SemType, meta: AppCodecMeta, opts: CodecOptions): string {
   const u = unwrapType(fieldType);
   if (u.kind === 'option') {
     if (needsBoxedOption(u.elem)) {
@@ -70,8 +65,17 @@ export function renderTsCanonValueDefault(
     case 'string':
       return JSON.stringify(val.value);
     case 'enum':
-    case 'lattice':
-      return JSON.stringify(resolveWireMemberName(val.member, namedCodec(u, meta, opts)));
+    case 'lattice': {
+      if (val.kind === 'enum' && val.intValue !== undefined) {
+        return val.intValue.toString();
+      }
+      if ((u.kind === 'enum' || u.kind === 'subset') && u.intValues !== undefined) {
+        const iv = u.intValues.get(val.member);
+        if (iv !== undefined) return String(iv);
+      }
+      const ownerFallback = ('area' in u && u.area !== undefined ? meta.byAreaName?.get(u.area) : undefined) ?? meta.areaCodec;
+      return JSON.stringify(resolveWireMemberName(val.member, namedCodec(u, meta, ownerFallback)));
+    }
     case 'list':
     case 'set': {
       const elT = u.kind === 'list' || u.kind === 'set' ? u.elem : ({ kind: 'unit' } as SemType);
@@ -88,23 +92,23 @@ export function renderTsCanonValueDefault(
       return `[${val.entries.map(en => `[${renderTsCanonValueDefault(en.key, kt, meta, opts)}, ${renderTsCanonValueDefault(en.value, vt, meta, opts)}]`).join(', ')}]`;
     }
     case 'record': {
-      const rOpts = u.kind === 'record' ? namedCodec(u, meta, opts) : opts;
+      const ownerFallback = (u.kind === 'record' && u.area !== undefined ? meta.byAreaName?.get(u.area) : undefined) ?? meta.areaCodec;
+      const rOpts = u.kind === 'record' && u.name !== undefined ? namedCodec(u, meta, ownerFallback) : opts;
       const fMap = u.kind === 'record' ? u.fields : undefined;
       const props = val.fields.map(f => {
         const ft = fMap?.get(f.name) ?? ({ kind: 'unit' } as SemType);
         const wk = resolveWireFieldName(f.name, rOpts);
         const uf = unwrapType(ft);
         const fOpts: CodecOptions =
-          uf.kind === 'option' && !needsBoxedOption(uf.elem)
-            ? { ...rOpts, option: resolveFieldOptionMode(f.name, wk, rOpts) }
-            : rOpts;
+          uf.kind === 'option' && !needsBoxedOption(uf.elem) ? { ...rOpts, option: resolveFieldOptionMode(f.name, wk, rOpts) } : rOpts;
         return `${tsObjPropKey(wk)}: ${renderTsCanonValueDefault(f.value, ft, meta, fOpts)}`;
       });
       return `{ ${props.join(', ')} }`;
     }
     case 'union': {
       if (u.kind !== 'union') throw new Error(`Cannot render union default value for non-union type "${u.kind}"`);
-      const uOpts = namedCodec(u, meta, opts);
+      const ownerFallback = (u.area !== undefined ? meta.byAreaName?.get(u.area) : undefined) ?? meta.areaCodec;
+      const uOpts = namedCodec(u, meta, ownerFallback);
       const vn = val.variant;
       const vCfg = uOpts.variants?.[vn];
       const nfList = u.namedVariants?.get(vn);
@@ -121,16 +125,18 @@ export function renderTsCanonValueDefault(
           const tagField = (vCfg?.tag_field ? vCfg.tag_field : undefined) ?? uOpts.tag_field ?? 'tag';
           props.push(`${tsObjPropKey(tagField)}: ${variantTagLit(wireTag)}`);
         }
-        const vOpts = resolveVariantCodecOptions(uOpts, vn, nfList.map(f => f.name));
+        const vOpts = resolveVariantCodecOptions(
+          uOpts,
+          vn,
+          nfList.map(f => f.name),
+        );
         nfList.forEach((nf, i) => {
           const wk = resolveWireFieldName(nf.name, vOpts);
           const fv = val.args[i];
           if (fv === undefined) return;
           const uf = unwrapType(nf.type);
           const fOpts: CodecOptions =
-            uf.kind === 'option' && !needsBoxedOption(uf.elem)
-              ? { ...vOpts, option: resolveFieldOptionMode(nf.name, wk, vOpts) }
-              : vOpts;
+            uf.kind === 'option' && !needsBoxedOption(uf.elem) ? { ...vOpts, option: resolveFieldOptionMode(nf.name, wk, vOpts) } : vOpts;
           props.push(`${tsObjPropKey(wk)}: ${renderTsCanonValueDefault(fv, nf.type, meta, fOpts)}`);
         });
         return `{ ${props.join(', ')} }`;
@@ -150,13 +156,17 @@ export function renderTsCanonValueDefault(
         });
       } else {
         const cKey = uOpts.content_field ?? 'args';
-        props.push(`${tsObjPropKey(cKey)}: [${val.args.map((a, i) => renderTsCanonValueDefault(a, argTs[i] ?? ({ kind: 'unit' } as SemType), meta, uOpts)).join(', ')}]`);
+        props.push(
+          `${tsObjPropKey(cKey)}: [${val.args.map((a, i) => renderTsCanonValueDefault(a, argTs[i] ?? ({ kind: 'unit' } as SemType), meta, uOpts)).join(', ')}]`,
+        );
       }
       return `{ ${props.join(', ')} }`;
     }
     case 'option':
       return val.value === null
-        ? ((opts.option ?? 'null') === 'undefined' || opts.option === 'omit' ? 'undefined' : 'null')
+        ? (opts.option ?? 'null') === 'undefined' || opts.option === 'omit'
+          ? 'undefined'
+          : 'null'
         : renderTsCanonValueDefault(val.value, fieldType, meta, opts);
     default:
       throw new Error(`Unsupported Core ClosedDefaultEntry value kind "${val.kind}" for TS default emission`);
@@ -164,11 +174,7 @@ export function renderTsCanonValueDefault(
 }
 
 /** Renders a pre-evaluated Core `ClosedDefaultEntry` or emits a source diagnostic on non-closed defaults. */
-export function renderTsClosedDefaultEntry(
-  entry: ClosedDefaultEntry,
-  meta: AppCodecMeta,
-  opts: CodecOptions,
-): string {
+export function renderTsClosedDefaultEntry(entry: ClosedDefaultEntry, meta: AppCodecMeta, opts: CodecOptions): string {
   if (entry.status !== 'ok' || entry.value === undefined) {
     throw new Error(
       `Non-closed default on ${entry.source.symbol} (line ${entry.source.span.start.line}): ${entry.error ?? 'cannot evaluate at compile time'}`,

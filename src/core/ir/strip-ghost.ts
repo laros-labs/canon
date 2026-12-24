@@ -84,7 +84,9 @@ function stripEffects(
       case 'assign_entity':
         if (isGhostEntityField(areaName, eff.entityName, eff.field, symbols.entityFields)) {
           if (ghostBranchErasurePolicy(true, findObservableEffectNode(eff.value, area, program) !== null) === 'branch_reject_effectful') {
-            throw new Error(`E320: Cannot erase ghost assignment to "${eff.entityName}.${eff.field}" in "${areaName}" with observable effect.`);
+            throw new Error(
+              `E320: Cannot erase ghost assignment to "${eff.entityName}.${eff.field}" in "${areaName}" with observable effect.`,
+            );
           }
           continue;
         }
@@ -117,11 +119,7 @@ function stripEffects(
           throw new Error(`E320: Cannot erase ghost-only branch in "${areaName}" whose condition has an observable effect.`);
         }
         if (action === 'branch_keep') {
-          out.push({
-            ...eff,
-            thenEffects,
-            ...(elseEffects !== undefined ? { elseEffects } : {}),
-          });
+          out.push({ ...eff, thenEffects, ...(elseEffects !== undefined ? { elseEffects } : {}) });
         }
         break;
       }
@@ -191,11 +189,7 @@ export function stripGhostAreaIr(
       const stateMap = new Map<string, Set<string>>();
       const ruleMap = new Map<string, Set<string>>();
       collectAreaGhostStateAndRules(area, stateMap, ruleMap);
-      return {
-        stateFields: stateMap,
-        rules: ruleMap,
-        entityFields: sharedGhostEntityFields ?? entityFields,
-      };
+      return { stateFields: stateMap, rules: ruleMap, entityFields: sharedGhostEntityFields ?? entityFields };
     })();
   const ghostStateFields = symbols.stateFields.get(area.areaName) ?? new Set<string>();
   const stateFields: IrStateField[] = area.stateFields.filter(sf => !sf.isGhost);
@@ -229,8 +223,5 @@ export function stripGhostIr(program: IrProgram): IrProgram {
   }
   const symbols: GhostSymbols = { stateFields, rules, entityFields };
   const areaOrder = program.areaOrder.map(a => stripGhostAreaIr(a, entityFields, symbols, program));
-  return {
-    areas: new Map(areaOrder.map(a => [a.areaName, a])),
-    areaOrder,
-  };
+  return { areas: new Map(areaOrder.map(a => [a.areaName, a])), areaOrder };
 }

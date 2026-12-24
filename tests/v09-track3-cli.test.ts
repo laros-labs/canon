@@ -10,11 +10,7 @@ import {
   parseCanonConfig,
   parseGeneratedLock,
 } from '../src/core/index.ts';
-import {
-  buildCodegenTargetOptions,
-  isRoutedCodegenTarget,
-  splitCheckAndCodegenTargets,
-} from '../src/cli/codegen-check.ts';
+import { buildCodegenTargetOptions, isRoutedCodegenTarget, splitCheckAndCodegenTargets } from '../src/cli/codegen-check.ts';
 import { verifyCodegenOutputs, writeCodegenOutputs } from '../src/cli/generated-lock.ts';
 import { resolveCliCodegenTarget } from '../src/cli/target-resolve.ts';
 import { subcommandUsage } from '../src/cli/usage.ts';
@@ -89,13 +85,7 @@ locks = "services/locks/store"
     expect(cfg.codegen.python?.areas).toEqual({ locks: 'services/locks/store' });
 
     expect(DEFAULT_TS_STORE_DECIMAL_RUNTIME).toBe('builtin');
-    expect(collectCodegenOutputDirs(cfg)).toEqual([
-      'generated',
-      'packages/locks/store',
-      'py/store',
-      'services/locks/store',
-      'src/store',
-    ]);
+    expect(collectCodegenOutputDirs(cfg)).toEqual(['generated', 'packages/locks/store', 'py/store', 'services/locks/store', 'src/store']);
   });
 
   test('rejects legacy [codegen.ts_store] / [codegen.py_store] tables and invalid values', () => {
@@ -277,7 +267,10 @@ out_dir = "py/store"
     expect(Object.keys(lock!.targets['ts'] ?? {}).length).toBeGreaterThanOrEqual(4);
     expect(Object.keys(lock!.targets['python'] ?? {}).length).toBeGreaterThanOrEqual(4);
 
-    const checkFlag = spawnSync('bun', [BIN, 'codegen', '--target', 'ts,python', '--features', 'store', '--check'], { cwd: ws, encoding: 'utf8' });
+    const checkFlag = spawnSync('bun', [BIN, 'codegen', '--target', 'ts,python', '--features', 'store', '--check'], {
+      cwd: ws,
+      encoding: 'utf8',
+    });
     expect({ status: checkFlag.status, err: checkFlag.stderr }).toEqual({ status: 0, err: '' });
 
     const canonCheckOk = spawnSync('bun', [BIN, 'check', '--codegen', '--json'], { cwd: ws, encoding: 'utf8' });

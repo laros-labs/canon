@@ -1,9 +1,9 @@
 import type { EnumCompanionNames } from './enum-companion-names.ts';
 import { codecForType, codecForTypeEntry, wireEnumMembers, type AppCodecMeta } from '../../../core/app-codec.ts';
-import { resolveFieldOptionMode, resolveUnionVariantWireTag, resolveVariantCodecOptions, resolveWireFieldName, type CodecOptions } from '../../../core/config-codec.ts';
+import { resolveFieldOptionMode, resolveUnionVariantWireTag, resolveWireFieldName, type CodecOptions } from '../../../core/config-codec.ts';
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
 import type { OrderedTypeEntry } from '../../../core/ir/name-tables.ts';
-import { unwrapType, type NamedVariantField, type SemType } from '../../../core/types.ts';
+import { unwrapType, type SemType } from '../../../core/types.ts';
 import type { CompileContext } from './context.ts';
 import { typeKey } from './names.ts';
 import { compileRestRecordDecodeBody, compileRestRecordToInternalExpr } from './app-codec-rest.ts';
@@ -14,13 +14,7 @@ import {
   formatWireRecordField,
   wireTypeTS,
 } from './app-codec.ts';
-import {
-  formatWireVariantField,
-  isWireFieldRequired,
-  resolveNamedVariantKeys,
-  resolveUnionTagMeta,
-  wireVariantTagLiteral,
-} from './app-codec-wire.ts';
+import { formatWireVariantField, resolveNamedVariantKeys, resolveUnionTagMeta, wireVariantTagLiteral } from './app-codec-wire.ts';
 import { emitUnionHelpers } from './app-codec-union.ts';
 import type { NamedHelperBlock } from './app-contracts.ts';
 import { emitEnumCompanionLines, resolveEnumWireMembers } from './app-enum-companions.ts';
@@ -161,7 +155,9 @@ function emitWireUnionDecl(
       branches.push(`{ ${tagProp} }`);
     } else {
       const contentKey = opts.content_field ?? 'args';
-      branches.push(`{ ${tagProp}; readonly ${tsTypePropKey(contentKey)}: readonly [${argTs.map(a => wireTypeTS(a, wireCtx, opts)).join(', ')}] }`);
+      branches.push(
+        `{ ${tagProp}; readonly ${tsTypePropKey(contentKey)}: readonly [${argTs.map(a => wireTypeTS(a, wireCtx, opts)).join(', ')}] }`,
+      );
     }
   }
   lines.push(`export type ${wName} = ${branches.length > 0 ? branches.join(' | ') : 'never'};`);
@@ -234,9 +230,18 @@ function emitTypeCodecHelpers(
       const toCases = canonMems.map((cm, i) => `${JSON.stringify(String(intMems[i]!))}: ${JSON.stringify(cm)}`).join(', ');
       const fromCases = canonMems.map((cm, i) => `${tsObjPropKey(cm)}: ${intMems[i]!}`).join(', ');
       blocks.push({ name: `_mapTo_${wName}`, lines: [`const _mapTo_${wName}: Readonly<Record<string, ${oName}>> = { ${toCases} };`] });
-      blocks.push({ name: `_mapFrom_${wName}`, lines: [`const _mapFrom_${wName}: Readonly<Record<string, ${wName}>> = { ${fromCases} };`] });
-      blocks.push({ name: `_toI_${wName}`, lines: [`function _toI_${wName}(v: ${wName}): ${oName} { return _mapTo_${wName}[String(v)]!; }`] });
-      blocks.push({ name: `_fromI_${wName}`, lines: [`function _fromI_${wName}(v: ${oName}): ${wName} { return _mapFrom_${wName}[v]!; }`] });
+      blocks.push({
+        name: `_mapFrom_${wName}`,
+        lines: [`const _mapFrom_${wName}: Readonly<Record<string, ${wName}>> = { ${fromCases} };`],
+      });
+      blocks.push({
+        name: `_toI_${wName}`,
+        lines: [`function _toI_${wName}(v: ${wName}): ${oName} { return _mapTo_${wName}[String(v)]!; }`],
+      });
+      blocks.push({
+        name: `_fromI_${wName}`,
+        lines: [`function _fromI_${wName}(v: ${oName}): ${wName} { return _mapFrom_${wName}[v]!; }`],
+      });
       const memsArg = companions !== undefined ? companions.members : JSON.stringify(intMems);
       blocks.push({
         name: `_dec_${wName}`,
@@ -249,9 +254,15 @@ function emitTypeCodecHelpers(
       const toCases = wireMems.map((wm, i) => `${tsObjPropKey(wm)}: ${JSON.stringify(canonMems[i]!)}`).join(', ');
       const fromCases = canonMems.map((cm, i) => `${tsObjPropKey(cm)}: ${JSON.stringify(wireMems[i]!)}`).join(', ');
       blocks.push({ name: `_mapTo_${wName}`, lines: [`const _mapTo_${wName}: Readonly<Record<string, ${oName}>> = { ${toCases} };`] });
-      blocks.push({ name: `_mapFrom_${wName}`, lines: [`const _mapFrom_${wName}: Readonly<Record<string, ${wName}>> = { ${fromCases} };`] });
+      blocks.push({
+        name: `_mapFrom_${wName}`,
+        lines: [`const _mapFrom_${wName}: Readonly<Record<string, ${wName}>> = { ${fromCases} };`],
+      });
       blocks.push({ name: `_toI_${wName}`, lines: [`function _toI_${wName}(v: ${wName}): ${oName} { return _mapTo_${wName}[v]!; }`] });
-      blocks.push({ name: `_fromI_${wName}`, lines: [`function _fromI_${wName}(v: ${oName}): ${wName} { return _mapFrom_${wName}[v]!; }`] });
+      blocks.push({
+        name: `_fromI_${wName}`,
+        lines: [`function _fromI_${wName}(v: ${oName}): ${wName} { return _mapFrom_${wName}[v]!; }`],
+      });
       const memsArg = companions !== undefined ? companions.members : JSON.stringify(wireMems);
       blocks.push({
         name: `_dec_${wName}`,
@@ -351,14 +362,20 @@ function emitRecordHelpers(
         decFields.push(`${tsObjPropKey(wk)}: ${decExpr}`);
         return;
       }
-      decFields.push(`${tsObjPropKey(wk)}: ${compileDecodeValueExpr(ownRead, ft, `_jp(path, ${JSON.stringify(wk)})`, 'errs', wireCtx, meta, opts)}`);
+      decFields.push(
+        `${tsObjPropKey(wk)}: ${compileDecodeValueExpr(ownRead, ft, `_jp(path, ${JSON.stringify(wk)})`, 'errs', wireCtx, meta, opts)}`,
+      );
     });
     if (rest !== undefined) {
-      decLines.push(`  ${compileRestRecordDecodeBody('obj', 'path', 'errs', rest, fixedWireKeys, decFields, wireCtx, meta, opts, compileDecodeValueExpr)}`);
+      decLines.push(
+        `  ${compileRestRecordDecodeBody('obj', 'path', 'errs', rest, fixedWireKeys, decFields, wireCtx, meta, opts, compileDecodeValueExpr)}`,
+      );
       for (const s of omitStmts) decLines.push(`  ${s}`);
       decLines.push(`  const _rv = _out as unknown as ${wName};`);
       if (u.where !== undefined) {
-        decLines.push(`  if (errs.length === before && !wf_${oName}(_toI_${wName}(_rv))) errs.push({ path, message: ${JSON.stringify(`Record invariant failed for ${wName}`)} });`);
+        decLines.push(
+          `  if (errs.length === before && !wf_${oName}(_toI_${wName}(_rv))) errs.push({ path, message: ${JSON.stringify(`Record invariant failed for ${wName}`)} });`,
+        );
       }
       decLines.push('  return _rv;', '}');
     } else if (omitStmts.length > 0) {
@@ -366,12 +383,16 @@ function emitRecordHelpers(
       for (const s of omitStmts) decLines.push(`  ${s}`);
       decLines.push(`  const _rv = _out as unknown as ${wName};`);
       if (u.where !== undefined) {
-        decLines.push(`  if (errs.length === before && !wf_${oName}(_toI_${wName}(_rv))) errs.push({ path, message: ${JSON.stringify(`Record invariant failed for ${wName}`)} });`);
+        decLines.push(
+          `  if (errs.length === before && !wf_${oName}(_toI_${wName}(_rv))) errs.push({ path, message: ${JSON.stringify(`Record invariant failed for ${wName}`)} });`,
+        );
       }
       decLines.push('  return _rv;', '}');
     } else if (u.where !== undefined) {
       decLines.push(`  const _rv: ${wName} = { ${decFields.join(', ')} };`);
-      decLines.push(`  if (errs.length === before && !wf_${oName}(_toI_${wName}(_rv))) errs.push({ path, message: ${JSON.stringify(`Record invariant failed for ${wName}`)} });`);
+      decLines.push(
+        `  if (errs.length === before && !wf_${oName}(_toI_${wName}(_rv))) errs.push({ path, message: ${JSON.stringify(`Record invariant failed for ${wName}`)} });`,
+      );
       decLines.push('  return _rv;', '}');
     } else {
       decLines.push(`  return { ${decFields.join(', ')} };`, '}');

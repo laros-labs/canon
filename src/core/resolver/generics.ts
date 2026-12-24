@@ -172,7 +172,8 @@ export function substituteSemType(t: SemType, subst: ReadonlyMap<string, SemType
       const displayName =
         newArgs !== undefined && newArgs.length > 0 ? `${baseName}<${newArgs.map(a => formatSemType(a)).join(', ')}>` : t.displayName;
       const variants = new Map<string, readonly SemType[]>();
-      const namedVariants = t.namedVariants !== undefined ? new Map<string, readonly import('../types.ts').NamedVariantField[]>() : undefined;
+      const namedVariants =
+        t.namedVariants !== undefined ? new Map<string, readonly import('../types.ts').NamedVariantField[]>() : undefined;
       const out: Extract<SemType, { kind: 'union' }> = {
         kind: 'union',
         area: t.area,
@@ -191,9 +192,15 @@ export function substituteSemType(t: SemType, subst: ReadonlyMap<string, SemType
         if (nf !== undefined && namedVariants !== undefined) {
           const substNf = nf.map(f => ({ ...f, type: substituteSemType(f.type, subst, cache) }));
           namedVariants.set(vn, substNf);
-          variants.set(vn, substNf.map(f => f.type));
+          variants.set(
+            vn,
+            substNf.map(f => f.type),
+          );
         } else {
-          variants.set(vn, argTs.map(a => substituteSemType(a, subst, cache)));
+          variants.set(
+            vn,
+            argTs.map(a => substituteSemType(a, subst, cache)),
+          );
         }
       }
       return out;
@@ -286,9 +293,15 @@ export function instantiateGenericType(
       if (nf !== undefined && namedVariants !== undefined) {
         const substNf = nf.map(f => ({ ...f, type: substituteSemType(f.type, subst, subCache) }));
         namedVariants.set(vn, substNf);
-        variants.set(vn, substNf.map(f => f.type));
+        variants.set(
+          vn,
+          substNf.map(f => f.type),
+        );
       } else {
-        variants.set(vn, argTs.map(at => substituteSemType(at, subst, subCache)));
+        variants.set(
+          vn,
+          argTs.map(at => substituteSemType(at, subst, subCache)),
+        );
       }
     }
     return inst;

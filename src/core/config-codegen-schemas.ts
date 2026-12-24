@@ -97,12 +97,7 @@ export function parseEnumPrefixesTable(raw: TomlValue | undefined, keyPath: stri
 }
 
 /** Parses an optional string option restricted to a closed tuple of literal values. */
-export function parseEnumOption<T extends string>(
-  table: TomlTable,
-  section: string,
-  key: string,
-  allowed: readonly T[],
-): T | undefined {
+export function parseEnumOption<T extends string>(table: TomlTable, section: string, key: string, allowed: readonly T[]): T | undefined {
   const raw = readTomlScalar(table[key], `${section}.${key}`, 'opt_string');
   if (raw === undefined) return undefined;
   if ((allowed as readonly string[]).includes(raw)) return raw as T;

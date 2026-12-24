@@ -47,7 +47,10 @@ function collectImportedBindings(sf: ts.SourceFile, zodRxs: readonly RegExp[]): 
     let zodArea: string | undefined;
     for (const rx of zodRxs) {
       const m = rx.exec(spec);
-      if (m !== null) { zodArea = m[1]; break; }
+      if (m !== null) {
+        zodArea = m[1];
+        break;
+      }
     }
     const bindings = stmt.importClause.namedBindings;
     if (bindings !== undefined && ts.isNamespaceImport(bindings) && zodArea !== undefined) {
@@ -58,7 +61,10 @@ function collectImportedBindings(sf: ts.SourceFile, zodRxs: readonly RegExp[]): 
         symbols.add(name);
         if (zodArea !== undefined) {
           let set = zodSymbolsByArea.get(zodArea);
-          if (set === undefined) { set = new Set(); zodSymbolsByArea.set(zodArea, set); }
+          if (set === undefined) {
+            set = new Set();
+            zodSymbolsByArea.set(zodArea, set);
+          }
           set.add(name);
         }
       }
@@ -90,7 +96,12 @@ function extractRecordKeyTypeName(typeNode: ts.TypeNode | undefined): string | u
   if (ts.isTypeReferenceNode(cur) && ts.isIdentifier(cur.typeName) && cur.typeName.text === 'Readonly' && cur.typeArguments?.length === 1) {
     cur = cur.typeArguments[0]!;
   }
-  if (ts.isTypeReferenceNode(cur) && ts.isIdentifier(cur.typeName) && cur.typeName.text === 'Record' && (cur.typeArguments?.length ?? 0) >= 1) {
+  if (
+    ts.isTypeReferenceNode(cur) &&
+    ts.isIdentifier(cur.typeName) &&
+    cur.typeName.text === 'Record' &&
+    (cur.typeArguments?.length ?? 0) >= 1
+  ) {
     const keyNode = cur.typeArguments![0]!;
     if (ts.isTypeReferenceNode(keyNode) && ts.isIdentifier(keyNode.typeName)) return keyNode.typeName.text;
   }
@@ -213,12 +224,34 @@ function extractSwitchInfo(stmt: ts.SwitchStatement): { readonly cases: readonly
 }
 
 function isZodCall(expr: ts.Expression, method: string): ts.CallExpression | null {
-  return ts.isCallExpression(expr) && ts.isPropertyAccessExpression(expr.expression) && ts.isIdentifier(expr.expression.expression) && expr.expression.expression.text === 'z' && expr.expression.name.text === method ? expr : null;
+  return ts.isCallExpression(expr) &&
+    ts.isPropertyAccessExpression(expr.expression) &&
+    ts.isIdentifier(expr.expression.expression) &&
+    expr.expression.expression.text === 'z' &&
+    expr.expression.name.text === method
+    ? expr
+    : null;
 }
-function emitDiag(diags: Diagnostic[], code: 'W525' | 'W526', filePath: string, normPath: string, sf: ts.SourceFile, node: ts.Node, symbolName: string, targetKey: string, area: string, message: string, mode: ContractCloneMode, isAdvisory: boolean): void {
+function emitDiag(
+  diags: Diagnostic[],
+  code: 'W525' | 'W526',
+  filePath: string,
+  normPath: string,
+  sf: ts.SourceFile,
+  node: ts.Node,
+  symbolName: string,
+  targetKey: string,
+  area: string,
+  message: string,
+  mode: ContractCloneMode,
+  isAdvisory: boolean,
+): void {
   const sev = tsContractCloneSeverity(mode, isAdvisory);
   if (sev === 'sev_skip') return;
-  const diag = makeDiagnostic(code, filePath, spanFromTsNode(sf, node), message, { severity: sev === 'sev_error' ? 'error' : 'warning', area });
+  const diag = makeDiagnostic(code, filePath, spanFromTsNode(sf, node), message, {
+    severity: sev === 'sev_error' ? 'error' : 'warning',
+    area,
+  });
   diags.push(attachContractRatchetKey(diag, `${code}|${normPath}|${symbolName}|${targetKey}`));
 }
 function isExempt(allow: ReadonlySet<string>, normPath: string, symbolName: string, targetKey: string, v09: V09ContractMetaIndex): boolean {
@@ -228,40 +261,104 @@ function matchRecord(name: string, fields: readonly string[], v09: V09ContractMe
   const candidates = v09.recordsByFieldSet.get(keyOfSorted(fields));
   if (candidates === undefined || candidates.length === 0) return undefined;
   const aff = candidates.filter(c => contractNameAffinity(name, c.name) || contractNameAffinity(name, sanitizeIdent(c.name)));
-  return aff.length === 1 ? aff[0] : (fields.length >= DEFAULT_CONTRACT_MIN_MEMBERS && candidates.length === 1 ? candidates[0] : undefined);
+  return aff.length === 1 ? aff[0] : fields.length >= DEFAULT_CONTRACT_MIN_MEMBERS && candidates.length === 1 ? candidates[0] : undefined;
 }
-function matchUnion(name: string, tagField: string, tags: readonly string[], v09: V09ContractMetaIndex): TaggedUnionContractMeta | undefined {
+function matchUnion(
+  name: string,
+  tagField: string,
+  tags: readonly string[],
+  v09: V09ContractMetaIndex,
+): TaggedUnionContractMeta | undefined {
   const candidates = v09.unionsByTagSet.get(`${tagField}\u0001${keyOfSorted(tags)}`);
   if (candidates === undefined || candidates.length === 0) return undefined;
   const aff = candidates.filter(c => contractNameAffinity(name, c.name) || contractNameAffinity(name, sanitizeIdent(c.name)));
-  return aff.length === 1 ? aff[0] : (tags.length >= DEFAULT_CONTRACT_MIN_MEMBERS && candidates.length === 1 ? candidates[0] : undefined);
+  return aff.length === 1 ? aff[0] : tags.length >= DEFAULT_CONTRACT_MIN_MEMBERS && candidates.length === 1 ? candidates[0] : undefined;
 }
-function matchLatticeHelperFn(fnName: string, decl: ts.FunctionDeclaration | ts.VariableDeclaration, sf: ts.SourceFile, v09: V09ContractMetaIndex): GeneratedFiniteContract | undefined {
+function matchLatticeHelperFn(
+  fnName: string,
+  decl: ts.FunctionDeclaration | ts.VariableDeclaration,
+  sf: ts.SourceFile,
+  v09: V09ContractMetaIndex,
+): GeneratedFiniteContract | undefined {
   const fnLower = fnName.toLowerCase();
   if (!/^(?:join|meet|leq|isleq)/.test(fnLower) && !/(?:join|meet|leq)$/.test(fnLower)) return undefined;
   const text = decl.getText(sf);
-  return v09.lattices.find(lat => fnLower.includes(lat.generatedName.toLowerCase()) || fnLower.includes(lat.semanticName.toLowerCase()) || text.includes(lat.generatedName) || text.includes(lat.semanticName));
+  return v09.lattices.find(
+    lat =>
+      fnLower.includes(lat.generatedName.toLowerCase()) ||
+      fnLower.includes(lat.semanticName.toLowerCase()) ||
+      text.includes(lat.generatedName) ||
+      text.includes(lat.semanticName),
+  );
 }
 
-function checkTypeDecls(stmt: ts.Statement, filePath: string, normPath: string, sf: ts.SourceFile, v09: V09ContractMetaIndex, allow: ReadonlySet<string>, typeMode: ContractCloneMode, diags: Diagnostic[]): void {
+function checkTypeDecls(
+  stmt: ts.Statement,
+  filePath: string,
+  normPath: string,
+  sf: ts.SourceFile,
+  v09: V09ContractMetaIndex,
+  allow: ReadonlySet<string>,
+  typeMode: ContractCloneMode,
+  diags: Diagnostic[],
+): void {
   if (ts.isInterfaceDeclaration(stmt) && (stmt.typeParameters?.length ?? 0) === 0) {
     const fields = extractRecordFieldsFromMembers(stmt.members);
     const hit = fields !== null ? matchRecord(stmt.name.text, fields, v09) : undefined;
     if (hit !== undefined && !isExempt(allow, normPath, stmt.name.text, hit.typeKey, v09)) {
-      emitDiag(diags, 'W525', filePath, normPath, sf, stmt.name, stmt.name.text, hit.typeKey, hit.area, `Handwritten interface "${stmt.name.text}" duplicates generated record shape "${hit.typeKey}". Reuse the generated type instead.`, typeMode, false);
+      emitDiag(
+        diags,
+        'W525',
+        filePath,
+        normPath,
+        sf,
+        stmt.name,
+        stmt.name.text,
+        hit.typeKey,
+        hit.area,
+        `Handwritten interface "${stmt.name.text}" duplicates generated record shape "${hit.typeKey}". Reuse the generated type instead.`,
+        typeMode,
+        false,
+      );
     }
   } else if (ts.isTypeAliasDeclaration(stmt) && (stmt.typeParameters?.length ?? 0) === 0) {
     if (ts.isTypeLiteralNode(stmt.type)) {
       const fields = extractRecordFieldsFromMembers(stmt.type.members);
       const hit = fields !== null ? matchRecord(stmt.name.text, fields, v09) : undefined;
       if (hit !== undefined && !isExempt(allow, normPath, stmt.name.text, hit.typeKey, v09)) {
-        emitDiag(diags, 'W525', filePath, normPath, sf, stmt.name, stmt.name.text, hit.typeKey, hit.area, `Handwritten type "${stmt.name.text}" duplicates generated record shape "${hit.typeKey}". Reuse the generated type instead.`, typeMode, false);
+        emitDiag(
+          diags,
+          'W525',
+          filePath,
+          normPath,
+          sf,
+          stmt.name,
+          stmt.name.text,
+          hit.typeKey,
+          hit.area,
+          `Handwritten type "${stmt.name.text}" duplicates generated record shape "${hit.typeKey}". Reuse the generated type instead.`,
+          typeMode,
+          false,
+        );
       }
     } else {
       const u = extractTaggedUnionFromTypeNode(stmt.type);
       const hit = u !== null ? matchUnion(stmt.name.text, u.tagField, u.tags, v09) : undefined;
       if (hit !== undefined && !isExempt(allow, normPath, stmt.name.text, hit.typeKey, v09)) {
-        emitDiag(diags, 'W525', filePath, normPath, sf, stmt.name, stmt.name.text, hit.typeKey, hit.area, `Handwritten tagged union "${stmt.name.text}" duplicates generated union "${hit.typeKey}". Reuse the generated type instead.`, typeMode, false);
+        emitDiag(
+          diags,
+          'W525',
+          filePath,
+          normPath,
+          sf,
+          stmt.name,
+          stmt.name.text,
+          hit.typeKey,
+          hit.area,
+          `Handwritten tagged union "${stmt.name.text}" duplicates generated union "${hit.typeKey}". Reuse the generated type instead.`,
+          typeMode,
+          false,
+        );
       }
     }
   }
@@ -307,7 +404,21 @@ export function checkFileV09ContractDuplicates(
         const declName = decl.name.text;
         if (
           (typeMode !== 'clone_mode_off' || memberMode !== 'clone_mode_off') &&
-          checkZodInitializer(declName, decl.name, decl.initializer, info, filePath, normPath, sf, v09, allow, typeMode, memberMode, diags, ZOD_DUPE_CALLBACKS)
+          checkZodInitializer(
+            declName,
+            decl.name,
+            decl.initializer,
+            info,
+            filePath,
+            normPath,
+            sf,
+            v09,
+            allow,
+            typeMode,
+            memberMode,
+            diags,
+            ZOD_DUPE_CALLBACKS,
+          )
         ) {
           continue;
         }
@@ -315,9 +426,20 @@ export function checkFileV09ContractDuplicates(
         if (ts.isArrowFunction(decl.initializer) || ts.isFunctionExpression(decl.initializer)) {
           const latOp = matchLatticeHelperFn(declName, decl, sf, v09);
           if (latOp !== undefined && !hasCompanionImport(latOp, info) && !isExempt(allow, normPath, declName, latOp.typeKey, v09)) {
-            emitDiag(diags, 'W526', filePath, normPath, sf, decl.name, declName, latOp.typeKey, latOp.area,
+            emitDiag(
+              diags,
+              'W526',
+              filePath,
+              normPath,
+              sf,
+              decl.name,
+              declName,
+              latOp.typeKey,
+              latOp.area,
               `Handwritten lattice helper "${declName}" duplicates generated companion operations for "${latOp.typeKey}". Import and reuse the generated companion.`,
-              memberMode, false);
+              memberMode,
+              false,
+            );
           }
           continue;
         }
@@ -326,21 +448,57 @@ export function checkFileV09ContractDuplicates(
           const matches = v09.finiteByMembership.get(membershipKey(objInfo.keys)) ?? [];
           const latHit = matches.find(c => c.kind === 'lattice' && !hasCompanionImport(c, info));
           const typeRef = decl.type !== undefined ? decl.type.getText(sf) : '';
-          if (objInfo.allNumeric && latHit !== undefined && (objInfo.keys.length >= DEFAULT_CONTRACT_MIN_MEMBERS || typeRef.includes(latHit.generatedName) || contractNameAffinity(declName, latHit.generatedName))) {
+          if (
+            objInfo.allNumeric &&
+            latHit !== undefined &&
+            (objInfo.keys.length >= DEFAULT_CONTRACT_MIN_MEMBERS ||
+              typeRef.includes(latHit.generatedName) ||
+              contractNameAffinity(declName, latHit.generatedName))
+          ) {
             if (!isExempt(allow, normPath, declName, latHit.typeKey, v09)) {
-              emitDiag(diags, 'W526', filePath, normPath, sf, decl.name, declName, latHit.typeKey, latHit.area,
+              emitDiag(
+                diags,
+                'W526',
+                filePath,
+                normPath,
+                sf,
+                decl.name,
+                declName,
+                latHit.typeKey,
+                latHit.area,
                 `Handwritten lattice rank table "${declName}" duplicates generated ordinal companion for "${latHit.typeKey}". Import and reuse the generated companion.`,
-                memberMode, false);
+                memberMode,
+                false,
+              );
             }
           } else {
             const recordKeyType = extractRecordKeyTypeName(decl.type);
-            const enumHit = matches.find(c => !hasCompanionImport(c, info) && !hasTypeImport(c, imported, recordKeyType) && (objInfo.keys.length >= DEFAULT_CONTRACT_MIN_MEMBERS || typeRef.includes(c.generatedName)));
+            const enumHit = matches.find(
+              c =>
+                !hasCompanionImport(c, info) &&
+                !hasTypeImport(c, imported, recordKeyType) &&
+                (objInfo.keys.length >= DEFAULT_CONTRACT_MIN_MEMBERS || typeRef.includes(c.generatedName)),
+            );
             const isRecordAnnotated = /^Readonly<\s*Record<|^Record</.test(typeRef.trim());
-            const keyAllowed = enumHit !== undefined && recordKeyType !== undefined && isContractDuplicateAllowed(allow, normPath, recordKeyType, enumHit.typeKey);
+            const keyAllowed =
+              enumHit !== undefined &&
+              recordKeyType !== undefined &&
+              isContractDuplicateAllowed(allow, normPath, recordKeyType, enumHit.typeKey);
             if (enumHit !== undefined && isRecordAnnotated && !keyAllowed && !isExempt(allow, normPath, declName, enumHit.typeKey, v09)) {
-              emitDiag(diags, 'W526', filePath, normPath, sf, decl.name, declName, enumHit.typeKey, enumHit.area,
+              emitDiag(
+                diags,
+                'W526',
+                filePath,
+                normPath,
+                sf,
+                decl.name,
+                declName,
+                enumHit.typeKey,
+                enumHit.area,
                 `Handwritten Record mapping table "${declName}" covers all ${objInfo.keys.length} members of "${enumHit.typeKey}" without importing its generated companion.`,
-                memberMode, true);
+                memberMode,
+                true,
+              );
             }
           }
         }
@@ -351,9 +509,20 @@ export function checkFileV09ContractDuplicates(
       const fnName = stmt.name.text;
       const latOp = matchLatticeHelperFn(fnName, stmt, sf, v09);
       if (latOp !== undefined && !hasCompanionImport(latOp, info) && !isExempt(allow, normPath, fnName, latOp.typeKey, v09)) {
-        emitDiag(diags, 'W526', filePath, normPath, sf, stmt.name, fnName, latOp.typeKey, latOp.area,
+        emitDiag(
+          diags,
+          'W526',
+          filePath,
+          normPath,
+          sf,
+          stmt.name,
+          fnName,
+          latOp.typeKey,
+          latOp.area,
           `Handwritten lattice helper "${fnName}" duplicates generated companion operations for "${latOp.typeKey}". Import and reuse the generated companion.`,
-          memberMode, false);
+          memberMode,
+          false,
+        );
       }
       const paramTypes = collectParamTypeNames(stmt);
       for (const bodyStmt of stmt.body.statements) {
@@ -368,21 +537,44 @@ export function checkFileV09ContractDuplicates(
           const allowedByParam = scrutineeType !== undefined && isContractDuplicateAllowed(allow, normPath, scrutineeType, hit.typeKey);
           const importedByParam = !isLatRank && hasTypeImport(hit, imported, scrutineeType);
           if (!allowedByParam && !importedByParam) {
-            emitDiag(diags, 'W526', filePath, normPath, sf, bodyStmt.expression, fnName, hit.typeKey, hit.area,
+            emitDiag(
+              diags,
+              'W526',
+              filePath,
+              normPath,
+              sf,
+              bodyStmt.expression,
+              fnName,
+              hit.typeKey,
+              hit.area,
               isLatRank
                 ? `Handwritten switch rank function "${fnName}" duplicates generated ordinal companion for "${hit.typeKey}".`
                 : `Handwritten switch mapping in "${fnName}" covers all ${switchInfo.cases.length} members of "${hit.typeKey}" without importing its generated companion.`,
-              memberMode, !isLatRank);
+              memberMode,
+              !isLatRank,
+            );
           }
           continue;
         }
-        const unionHit = switchInfo.cases.length >= 2 && ts.isPropertyAccessExpression(bodyStmt.expression)
-          ? matchUnion(fnName, bodyStmt.expression.name.text, switchInfo.cases, v09)
-          : undefined;
+        const unionHit =
+          switchInfo.cases.length >= 2 && ts.isPropertyAccessExpression(bodyStmt.expression)
+            ? matchUnion(fnName, bodyStmt.expression.name.text, switchInfo.cases, v09)
+            : undefined;
         if (unionHit !== undefined && !isExempt(allow, normPath, fnName, unionHit.typeKey, v09)) {
-          emitDiag(diags, 'W526', filePath, normPath, sf, bodyStmt.expression, fnName, unionHit.typeKey, unionHit.area,
+          emitDiag(
+            diags,
+            'W526',
+            filePath,
+            normPath,
+            sf,
+            bodyStmt.expression,
+            fnName,
+            unionHit.typeKey,
+            unionHit.area,
             `Handwritten switch mapping in "${fnName}" covers all ${switchInfo.cases.length} variants of tagged union "${unionHit.typeKey}".`,
-            memberMode, true);
+            memberMode,
+            true,
+          );
         }
       }
     }

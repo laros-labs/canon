@@ -15,12 +15,7 @@ import {
   serializeCoverageWitnessJson,
   witnessFileNameForObligation,
 } from '../src/core/runtime/coverage-witness.ts';
-import {
-  createSubprocessSpecAdapter,
-  generateOracleCode,
-  runLawObligations,
-  type AreaRunnerContext,
-} from '../src/targets/ts/index.ts';
+import { createSubprocessSpecAdapter, generateOracleCode, runLawObligations, type AreaRunnerContext } from '../src/targets/ts/index.ts';
 
 const REPO_ROOT = resolve(import.meta.dirname, '..');
 
@@ -58,16 +53,8 @@ async function compileAndLoadArea(files: readonly { readonly fileName: string; r
 }
 
 function runSubprocessCli(args: readonly string[], cwd: string) {
-  const proc = Bun.spawnSync(['bun', resolve(REPO_ROOT, 'src/cli/bin.ts'), ...args], {
-    cwd,
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
-  return {
-    exitCode: proc.exitCode,
-    stdout: proc.stdout.toString('utf8'),
-    stderr: proc.stderr.toString('utf8'),
-  };
+  const proc = Bun.spawnSync(['bun', resolve(REPO_ROOT, 'src/cli/bin.ts'), ...args], { cwd, stdout: 'pipe', stderr: 'pipe' });
+  return { exitCode: proc.exitCode, stdout: proc.stdout.toString('utf8'), stderr: proc.stderr.toString('utf8') };
 }
 
 describe('v0.9 audit verification integrity & subprocess adapter fixes', () => {
@@ -121,15 +108,7 @@ law accepts_special [pure]
       const forgedDir = join(v2.tmp, 'forged-witnesses');
       mkdirSync(forgedDir, { recursive: true });
       const forgedPath = join(forgedDir, witnessFileNameForObligation(obId));
-      writeFileSync(
-        forgedPath,
-        serializeCoverageWitnessJson({
-          ...saved,
-          pureArgs: [{ $int: '888888' }],
-          guardFingerprint: fp2,
-        }),
-        'utf8',
-      );
+      writeFileSync(forgedPath, serializeCoverageWitnessJson({ ...saved, pureArgs: [{ $int: '888888' }], guardFingerprint: fp2 }), 'utf8');
       const res3 = await runLawObligations(v2.ctx, { witnessCacheDir: forgedDir, runs: 20, seed: 3 });
       expect(res3.outcomes[0]?.status).toBe('failed');
       expect(res3.diagnostics.some(d => d.code === 'E506')).toBe(true);
@@ -138,12 +117,7 @@ law accepts_special [pure]
       // Step 4: A cached kind='failure' witness that now passes on replay MUST be overwritten with kind='coverage'.
       writeFileSync(
         forgedPath,
-        serializeCoverageWitnessJson({
-          ...saved,
-          kind: 'failure',
-          pureArgs: [{ $int: '888888' }],
-          guardFingerprint: fp1,
-        }),
+        serializeCoverageWitnessJson({ ...saved, kind: 'failure', pureArgs: [{ $int: '888888' }], guardFingerprint: fp1 }),
         'utf8',
       );
       const res4 = await runLawObligations(v1.ctx, { witnessCacheDir: forgedDir, runs: 20, seed: 3 });
@@ -177,11 +151,7 @@ for line in sys.stdin:
     sys.stdout.write(json.dumps(out) + "\\n")
     sys.stdout.flush()
 `;
-    const adapter = createSubprocessSpecAdapter({
-      name: 'py-stray',
-      command: ['python3', '-c', pyServer],
-      timeoutMs: 5000,
-    });
+    const adapter = createSubprocessSpecAdapter({ name: 'py-stray', command: ['python3', '-c', pyServer], timeoutMs: 5000 });
     const handles = new HandleTable();
     const emptyState: OracleStateLike = { atoms: {}, entities: {}, state: {}, bounds: {}, nextEntityIds: {} };
     const driver = await adapter.init(emptyState.atoms, handles.createInitHandles(emptyState));
@@ -194,12 +164,13 @@ for line in sys.stdin:
   });
 
   test('#5: canon test --area canon_registry --seed 41 --runs 5 exits 0 and keeps [reachable] step laws supported', () => {
-    const res = runSubprocessCli(['test', '--area', 'canon_registry', '--seed', '41', '--runs', '5', '--json', '--coverage-report'], REPO_ROOT);
+    const res = runSubprocessCli(
+      ['test', '--area', 'canon_registry', '--seed', '41', '--runs', '5', '--json', '--coverage-report'],
+      REPO_ROOT,
+    );
     expect(res.exitCode, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`).toBe(0);
     expect(res.stderr).not.toContain('Unsupported built-in');
-    const parsed = JSON.parse(res.stdout) as {
-      coverageReport: { obligations: readonly { law: string; status: string }[] };
-    };
+    const parsed = JSON.parse(res.stdout) as { coverageReport: { obligations: readonly { law: string; status: string }[] } };
     const byLaw = new Map(parsed.coverageReport.obligations.map(o => [o.law, o.status]));
     expect(byLaw.get('refused_registration_preserves_registry')).toBeDefined();
     expect(byLaw.get('refused_registration_preserves_registry')).not.toBe('unsupported');
@@ -315,11 +286,7 @@ for line in sys.stdin:
     sys.stdout.write(json.dumps(out) + "\\n")
     sys.stdout.flush()
 `;
-    const adapter = createSubprocessSpecAdapter({
-      name: 'py-kinds',
-      command: ['python3', '-c', pyServer],
-      timeoutMs: 5000,
-    });
+    const adapter = createSubprocessSpecAdapter({ name: 'py-kinds', command: ['python3', '-c', pyServer], timeoutMs: 5000 });
     const handles = new HandleTable();
     const emptyState: OracleStateLike = { atoms: {}, entities: {}, state: {}, bounds: {}, nextEntityIds: {} };
     const driver = await adapter.init(emptyState.atoms, handles.createInitHandles(emptyState));

@@ -175,6 +175,12 @@ export function collectExampleEvaluatedValues(
       const val = evalIrExpr(g.value, env, irArea, area, program, undefined, 0, hooks, g.type);
       env.set(g.name, val);
       collected.push({ val, type: g.type });
+    } else if (g.kind === 'state') {
+      const targetState = g.area === undefined || g.area === area.areaName ? curState : curState.imported?.get(g.area);
+      if (targetState === undefined) continue;
+      const val = evalIrExpr(g.value, env, irArea, area, program, undefined, 0, hooks, g.type);
+      targetState.state.set(g.field, val);
+      collected.push({ val, type: g.type });
     } else if (g.kind === 'create') {
       const targetState = g.entityArea === area.areaName ? curState : curState.imported?.get(g.entityArea);
       const pool = targetState?.entities.get(g.entityName);
@@ -307,7 +313,7 @@ export function exprUsesExternalBindsFn(expr: Expr, area: AreaEnv, program: Prog
 export function exampleUsesExternalBindsFn(ex: IrExample, irArea: IrArea, program: ProgramEnv, targetKeys?: ReadonlySet<string>): boolean {
   const uses = (e: IrExpr): boolean => irExprUsesExternalBindsFn(e, irArea, program, new Set(), targetKeys);
   for (const g of ex.givens) {
-    if (g.kind === 'assigned' && uses(g.value)) return true;
+    if ((g.kind === 'assigned' || g.kind === 'state') && uses(g.value)) return true;
     if ((g.kind === 'create' || g.kind === 'typed') && g.fields?.some(f => uses(f.value))) return true;
   }
   for (const s of ex.stmts) {

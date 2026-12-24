@@ -158,9 +158,7 @@ export const OPERATION_INVENTORY: Readonly<Record<OperationId, OperationInventor
   },
 });
 
-const ORDERED_OP_IDS: readonly OperationId[] = Object.freeze(
-  Object.keys(OPERATION_INVENTORY).sort() as OperationId[],
-);
+const ORDERED_OP_IDS: readonly OperationId[] = Object.freeze(Object.keys(OPERATION_INVENTORY).sort() as OperationId[]);
 
 /** Returns whether `feature` is permitted for `family`, delegating to the generated spec rule. */
 export function isTargetFeatureAllowed(family: TargetFamily, feature: TargetFeature): boolean {
@@ -168,10 +166,7 @@ export function isTargetFeatureAllowed(family: TargetFamily, feature: TargetFeat
 }
 
 /** Builds a validated capability set for `family`, throwing if any requested feature is disallowed. */
-export function buildTargetCapabilities(
-  family: TargetFamily,
-  features: readonly TargetFeature[],
-): TargetCapabilitySet {
+export function buildTargetCapabilities(family: TargetFamily, features: readonly TargetFeature[]): TargetCapabilitySet {
   for (const feat of features) {
     if (!isTargetFeatureAllowed(family, feat)) {
       throw new Error(`Target feature "${feat}" is not allowed for target family "${family}".`);
@@ -183,18 +178,11 @@ export function buildTargetCapabilities(
       supported.add(opId);
     }
   }
-  return {
-    family,
-    features: [...features],
-    supportedOps: supported,
-  };
+  return { family, features: [...features], supportedOps: supported };
 }
 
 /** Fail-closed check ensuring every used operation is known and supported by `capabilities`. */
-export function checkTargetCapabilities(
-  usedOps: readonly PlanOpUsage[],
-  capabilities: TargetCapabilitySet,
-): readonly PlanDiagnostic[] {
+export function checkTargetCapabilities(usedOps: readonly PlanOpUsage[], capabilities: TargetCapabilitySet): readonly PlanDiagnostic[] {
   const diagnostics: PlanDiagnostic[] = [];
   const inventoryMap = OPERATION_INVENTORY as Readonly<Record<string, OperationInventoryEntry | undefined>>;
   for (const usage of usedOps) {

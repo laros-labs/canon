@@ -67,7 +67,9 @@ function canonicalPath(p: string): string {
 }
 
 function normalizeRelPattern(raw: string): string {
-  return toPosixPath(raw.trim()).replace(/^(?:\.\/)+/, '').replace(/\/+$/, '');
+  return toPosixPath(raw.trim())
+    .replace(/^(?:\.\/)+/, '')
+    .replace(/\/+$/, '');
 }
 
 /** Matches a normalized relative POSIX directory path against a workspace glob pattern. */
@@ -103,7 +105,9 @@ export function matchMemberGlob(relPosix: string, rawPattern: string): boolean {
 /** Validates a root `[workspace]` config table using the `canon_cli_workspace` contract. */
 export function validateWorkspaceRootConfig(
   config: CanonConfig,
-): { readonly ok: true; readonly verdict: 'ws_valid' } | { readonly ok: false; readonly verdict: WorkspaceValidationVerdict; readonly error: string } {
+):
+  | { readonly ok: true; readonly verdict: 'ws_valid' }
+  | { readonly ok: false; readonly verdict: WorkspaceValidationVerdict; readonly error: string } {
   const ws = config.workspace;
   if (ws === undefined) return { ok: true, verdict: 'ws_valid' };
   const allPatterns = [...ws.members, ...ws.exclude];
@@ -296,11 +300,7 @@ export function filterWorkspaceMembers(
   }
   const filters = rawFilters.map(normalizeMemberSelector);
   if (filters.some(f => f.length === 0)) {
-    return {
-      ok: false,
-      verdict: 'select_reject_no_match',
-      error: 'Workspace member selector must not be empty.',
-    };
+    return { ok: false, verdict: 'select_reject_no_match', error: 'Workspace member selector must not be empty.' };
   }
 
   const selected: WorkspaceMember[] = [];

@@ -1,5 +1,5 @@
 [project]
-spec_version = "0.8"
+spec_version = "0.9"
 specs_dir = "specs"
 gen_dir = "tests/.canon-gen"
 target = "typescript"
@@ -23,6 +23,7 @@ clone_allowlist = ["visitIrPat|visitPattern"]
 contract_allowlist = ["src/core/law-coverage.ts::ConjunctOutcomeCode|canon_cli::ConjunctOutcome"]
 max_spec_lines = 400
 max_adapter_lines = 500
+scan_secrets = true
 
 [verification]
 fc_runs = 30
@@ -58,6 +59,7 @@ exports = "pub_only"
 caller_roots = ["src"]
 unused_pub = "error"
 runtime_roots = ["src/core", "src/cli", "src/targets"]
+adapter_out_dir = "tests/dogfood-adapters/gen"
 
 [codegen.ts.areas]
 canon_core = "src/core"
@@ -71,3 +73,9 @@ canon_cli_workspace = "src/cli"
 canon_targets = "src/targets"
 canon_typescript = "src/targets/ts"
 canon_python = "src/targets/python"
+
+[codegen.ts.area_features]
+canon_cli_workspace = ["app", "adapter"]
+canon_registry = ["app", "adapter"]
+canon_task = ["app", "adapter"]
+canon_typescript = ["app", "adapter"]

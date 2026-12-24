@@ -17,10 +17,7 @@ function parseAndCheck(source: string, file = 'demo.canon') {
   return {
     parsed,
     checked,
-    codes: [
-      ...parsed.diagnostics.map(d => d.code),
-      ...(checked ? checked.diagnostics.map(d => d.code) : []),
-    ],
+    codes: [...parsed.diagnostics.map(d => d.code), ...(checked ? checked.diagnostics.map(d => d.code) : [])],
     diags: [...parsed.diagnostics, ...(checked?.diagnostics ?? [])],
   };
 }
@@ -99,7 +96,13 @@ type Tiny = Int(range: 1..10)
       {
         kind: 'tuple',
         elements: [
-          { kind: 'tuple', elements: [{ kind: 'int', value: 1n }, { kind: 'string', value: 'ok' }] },
+          {
+            kind: 'tuple',
+            elements: [
+              { kind: 'int', value: 1n },
+              { kind: 'string', value: 'ok' },
+            ],
+          },
           { kind: 'decimal', mantissa: 250n, scale: 2 },
         ],
       },
@@ -358,14 +361,23 @@ rule test_max_by(xs: List<Item>) -> Item?
       kind: 'tuple',
       elements: [
         { kind: 'list', elements: [{ kind: 'int', value: 2n }] },
-        { kind: 'list', elements: [{ kind: 'int', value: 1n }, { kind: 'int', value: 3n }] },
+        {
+          kind: 'list',
+          elements: [
+            { kind: 'int', value: 1n },
+            { kind: 'int', value: 3n },
+          ],
+        },
       ],
     });
     expect(evalRule(src, 'test_take', [nums, { kind: 'int', value: -5n }])).toEqual({ kind: 'list', elements: [] });
     expect(evalRule(src, 'test_take', [nums, { kind: 'int', value: 99n }])).toEqual(nums);
     expect(evalRule(src, 'test_take', [nums, { kind: 'int', value: 2n }])).toEqual({
       kind: 'list',
-      elements: [{ kind: 'int', value: 1n }, { kind: 'int', value: 2n }],
+      elements: [
+        { kind: 'int', value: 1n },
+        { kind: 'int', value: 2n },
+      ],
     });
 
     const mkItem = (label: string, score: bigint): CanonValue => ({
@@ -376,26 +388,29 @@ rule test_max_by(xs: List<Item>) -> Item?
         { name: 'score', value: { kind: 'int', value: score } },
       ],
     });
-    const items: CanonValue = {
-      kind: 'list',
-      elements: [mkItem('b', 10n), mkItem('a', 10n), mkItem('c', 5n), mkItem('d', 10n)],
-    };
+    const items: CanonValue = { kind: 'list', elements: [mkItem('b', 10n), mkItem('a', 10n), mkItem('c', 5n), mkItem('d', 10n)] };
     const dedup = evalRule(src, 'test_dedup', [items]);
     expect(dedup.kind === 'list' && dedup.elements.length).toBe(2);
     const grouped = evalRule(src, 'test_group', [items]);
     expect(grouped.kind === 'map' && grouped.entries.length).toBe(2);
     const sorted = evalRule(src, 'test_sort_tuple', [items]);
-    expect(sorted).toEqual({
-      kind: 'list',
-      elements: [mkItem('a', 10n), mkItem('b', 10n), mkItem('d', 10n), mkItem('c', 5n)],
-    });
+    expect(sorted).toEqual({ kind: 'list', elements: [mkItem('a', 10n), mkItem('b', 10n), mkItem('d', 10n), mkItem('c', 5n)] });
     // Astral U+1F600 vs BMP U+E000: UTF-16 puts U+1F600 (0xD83D...) BEFORE U+E000, Unicode code-point puts U+E000 BEFORE U+1F600!
     const uniRes = evalRule(src, 'test_sort_unicode', [
-      { kind: 'list', elements: [{ kind: 'string', value: '\u{1F600}' }, { kind: 'string', value: '\uE000' }] },
+      {
+        kind: 'list',
+        elements: [
+          { kind: 'string', value: '\u{1F600}' },
+          { kind: 'string', value: '\uE000' },
+        ],
+      },
     ]);
     expect(uniRes).toEqual({
       kind: 'list',
-      elements: [{ kind: 'string', value: '\uE000' }, { kind: 'string', value: '\u{1F600}' }],
+      elements: [
+        { kind: 'string', value: '\uE000' },
+        { kind: 'string', value: '\u{1F600}' },
+      ],
     });
     expect(evalRule(src, 'test_min_by', [items])).toEqual({ kind: 'option', value: mkItem('c', 5n) });
     expect(evalRule(src, 'test_max_by', [items])).toEqual({ kind: 'option', value: mkItem('b', 10n) });
@@ -403,15 +418,23 @@ rule test_max_by(xs: List<Item>) -> Item?
 
     // Diagnostics E322, E323, E324, E325, E326
     expect(parseAndCheck(`canon 0.9\narea demo\nrule f(x: Int) -> Int because "e322" = let g = fn(y) => y; x`).codes).toContain('E322');
-    expect(parseAndCheck(`canon 0.9\narea demo\nrule f() -> List<Int> because "e323" = list_map([], fn(x) => x + 1)`).codes).toContain('E323');
+    expect(parseAndCheck(`canon 0.9\narea demo\nrule f() -> List<Int> because "e323" = list_map([], fn(x) => x + 1)`).codes).toContain(
+      'E323',
+    );
     expect(
-      parseAndCheck(`canon 0.9\narea demo\nrule f(xs: List<Map<String, Int>>) -> List<Map<String, Int>> because "e324" = list_dedup_by(xs, fn(x) => x)`).codes,
+      parseAndCheck(
+        `canon 0.9\narea demo\nrule f(xs: List<Map<String, Int>>) -> List<Map<String, Int>> because "e324" = list_dedup_by(xs, fn(x) => x)`,
+      ).codes,
     ).toContain('E324');
     expect(
-      parseAndCheck(`canon 0.9\narea demo\nrecord R { a: Int }\nrule f(xs: List<R>) -> List<R> because "e325" = list_sort_by(xs, fn(x) => x)`).codes,
+      parseAndCheck(
+        `canon 0.9\narea demo\nrecord R { a: Int }\nrule f(xs: List<R>) -> List<R> because "e325" = list_sort_by(xs, fn(x) => x)`,
+      ).codes,
     ).toContain('E325');
     expect(
-      parseAndCheck(`canon 0.9\narea demo\nlattice P { a < b < d, a < c < d }\nrule f(xs: List<P>) -> List<P> because "e325 partial" = list_sort_by(xs, fn(x) => x)`).codes,
+      parseAndCheck(
+        `canon 0.9\narea demo\nlattice P { a < b < d, a < c < d }\nrule f(xs: List<P>) -> List<P> because "e325 partial" = list_sort_by(xs, fn(x) => x)`,
+      ).codes,
     ).toContain('E325');
     expect(parseAndCheck(`canon 0.9\narea demo\nrule f(x: Int) -> Int because "e326" = asc(x)`).codes).toContain('E326');
     expect(parseAndCheck(`canon 0.9\narea demo\nrule f(x: Int) -> Int because "e326d" = desc(x)`).codes).toContain('E326');
@@ -427,11 +450,20 @@ pub rule sorted_keys(s: Set<String>) -> List<String>
   = to_list(s)
 `;
     const out = evalRule(src, 'sorted_keys', [
-      { kind: 'set', elements: [{ kind: 'string', value: '\uE000' }, { kind: 'string', value: '\u{1F600}' }] },
+      {
+        kind: 'set',
+        elements: [
+          { kind: 'string', value: '\uE000' },
+          { kind: 'string', value: '\u{1F600}' },
+        ],
+      },
     ]);
     expect(out).toEqual({
       kind: 'list',
-      elements: [{ kind: 'string', value: '\uE000' }, { kind: 'string', value: '\u{1F600}' }],
+      elements: [
+        { kind: 'string', value: '\uE000' },
+        { kind: 'string', value: '\u{1F600}' },
+      ],
     });
 
     const e327 = parseAndCheck(`
@@ -495,21 +527,32 @@ rule cross_scale_cmp(a: Decimal(10, 2), b: Decimal(10, 4)) -> Bool
       value: { kind: 'decimal', mantissa: 12345n, scale: 2 },
     });
     expect(evalRule(src, 'fit_check', [{ kind: 'decimal', mantissa: 123456n, scale: 2 }]).kind).toBe('result');
-    expect(evalRule(src, 'cross_scale_cmp', [
-      { kind: 'decimal', mantissa: 120n, scale: 2 },
-      { kind: 'decimal', mantissa: 12000n, scale: 4 },
-    ])).toEqual({ kind: 'bool', value: true });
+    expect(
+      evalRule(src, 'cross_scale_cmp', [
+        { kind: 'decimal', mantissa: 120n, scale: 2 },
+        { kind: 'decimal', mantissa: 12000n, scale: 4 },
+      ]),
+    ).toEqual({ kind: 'bool', value: true });
 
-    expect(evalRule(src, 'compute', [
-      { kind: 'decimal', mantissa: 1000n, scale: 2 },
-      { kind: 'decimal', mantissa: 200n, scale: 2 },
-    ])).toEqual({ kind: 'decimal', mantissa: 2200n, scale: 2 });
+    expect(
+      evalRule(src, 'compute', [
+        { kind: 'decimal', mantissa: 1000n, scale: 2 },
+        { kind: 'decimal', mantissa: 200n, scale: 2 },
+      ]),
+    ).toEqual({ kind: 'decimal', mantissa: 2200n, scale: 2 });
 
     expect(parseAndCheck(`canon 0.9\narea demo\ntype Bad = Decimal(0, 0)`).codes).toContain('E328');
     expect(parseAndCheck(`canon 0.9\narea demo\ntype Bad = Decimal(5, 6)`).codes).toContain('E328');
-    expect(parseAndCheck(`canon 0.9\narea demo\nrule f(a: Decimal(25, 2), b: Decimal(25, 2)) -> Decimal(38, 4) because "overflow" = a * b`).codes).toContain('E329');
-    expect(parseAndCheck(`canon 0.9\narea demo\nrule f(a: Decimal(10, 2), b: Decimal(10, 2)) -> Decimal(10, 2) because "div" = a div b`).codes).toContain('E330');
-    expect(parseAndCheck(`canon 0.9\narea demo\nrule f(a: Decimal(10, 2), b: Decimal(10, 2)) -> Decimal(10, 2) because "mod" = a mod b`).codes).toContain('E330');
+    expect(
+      parseAndCheck(`canon 0.9\narea demo\nrule f(a: Decimal(25, 2), b: Decimal(25, 2)) -> Decimal(38, 4) because "overflow" = a * b`)
+        .codes,
+    ).toContain('E329');
+    expect(
+      parseAndCheck(`canon 0.9\narea demo\nrule f(a: Decimal(10, 2), b: Decimal(10, 2)) -> Decimal(10, 2) because "div" = a div b`).codes,
+    ).toContain('E330');
+    expect(
+      parseAndCheck(`canon 0.9\narea demo\nrule f(a: Decimal(10, 2), b: Decimal(10, 2)) -> Decimal(10, 2) because "mod" = a mod b`).codes,
+    ).toContain('E330');
     expect(parseAndCheck(`canon 0.9\narea demo\nrule f() -> Decimal(10, 2) because "no int coercion" = 42`).codes).toContain('E205');
   });
 
@@ -551,20 +594,28 @@ rule dec_span(a: Decimal(8, 2), b: Decimal(8, 2)) -> Decimal(9, 2)
         { kind: 'int', value: 4n },
       ],
     });
-    expect(evalRule(src, 'dec_span', [
-      { kind: 'decimal', mantissa: 125n, scale: 2 },
-      { kind: 'decimal', mantissa: 475n, scale: 2 },
-    ])).toEqual({ kind: 'decimal', mantissa: 350n, scale: 2 });
-
-    expect(evalRule(src, 'make_span', [{ kind: 'int', value: 2n }, { kind: 'int', value: 5n }]).kind).toBe('record');
-    expect(() => evalRule(src, 'make_span', [{ kind: 'int', value: 9n }, { kind: 'int', value: 5n }])).toThrow();
+    expect(
+      evalRule(src, 'dec_span', [
+        { kind: 'decimal', mantissa: 125n, scale: 2 },
+        { kind: 'decimal', mantissa: 475n, scale: 2 },
+      ]),
+    ).toEqual({ kind: 'decimal', mantissa: 350n, scale: 2 });
 
     expect(
-      parseAndCheck(`canon 0.9\narea demo\nrecord Bad { x: Int } where self.x < unbound_var`).codes,
-    ).toContain('E314');
-    expect(
-      parseAndCheck(`canon 0.9\narea demo\nrecord R { x: Int }\ntype Bad = Interval<R>`).codes,
-    ).toContain('E325');
+      evalRule(src, 'make_span', [
+        { kind: 'int', value: 2n },
+        { kind: 'int', value: 5n },
+      ]).kind,
+    ).toBe('record');
+    expect(() =>
+      evalRule(src, 'make_span', [
+        { kind: 'int', value: 9n },
+        { kind: 'int', value: 5n },
+      ]),
+    ).toThrow();
+
+    expect(parseAndCheck(`canon 0.9\narea demo\nrecord Bad { x: Int } where self.x < unbound_var`).codes).toContain('E314');
+    expect(parseAndCheck(`canon 0.9\narea demo\nrecord R { x: Int }\ntype Bad = Interval<R>`).codes).toContain('E325');
   });
 
   test('CodecOptions decimal & temporal parsing and formatter round-trip', () => {
@@ -652,18 +703,10 @@ rule total_weighted(items: List<SpanScore>) -> Decimal(38, 2)
     });
     const list: CanonValue = {
       kind: 'list',
-      elements: [
-        mk('beta', 0n, 3n, 250n),
-        mk('alpha', 1n, 5n, 250n),
-        mk('low', 0n, 10n, 50n),
-        mk('top', 2n, 4n, 400n),
-      ],
+      elements: [mk('beta', 0n, 3n, 250n), mk('alpha', 1n, 5n, 250n), mk('low', 0n, 10n, 50n), mk('top', 2n, 4n, 400n)],
     };
     const top2 = evalRule(src, 'rank_top', [list, { kind: 'decimal', mantissa: 100n, scale: 2 }, { kind: 'int', value: 2n }]);
-    expect(top2).toEqual({
-      kind: 'list',
-      elements: [mk('top', 2n, 4n, 400n), mk('alpha', 1n, 5n, 250n)],
-    });
+    expect(top2).toEqual({ kind: 'list', elements: [mk('top', 2n, 4n, 400n), mk('alpha', 1n, 5n, 250n)] });
     // weighted: 3*2.50 + 4*2.50 + 10*0.50 + 2*4.00 = 7.50 + 10.00 + 5.00 + 8.00 = 30.50
     const weighted = evalRule(src, 'total_weighted', [list]);
     expect(weighted).toEqual({ kind: 'decimal', mantissa: 3050n, scale: 2 });
@@ -704,7 +747,10 @@ action add(p: Decimal(8, 2), tag: Int) -> (Decimal(8, 2), List<Int>)
     if (actEntry.kind === 'action' && !('error' in init)) {
       const stepRes = runRuntimeAction(
         actEntry,
-        [{ kind: 'decimal', mantissa: 1250n, scale: 2 }, { kind: 'int', value: 4n }],
+        [
+          { kind: 'decimal', mantissa: 1250n, scale: 2 },
+          { kind: 'int', value: 4n },
+        ],
         init.state,
         area,
         prog,
@@ -739,20 +785,33 @@ rule endpoints(i: Interval<Int>) -> (Int, Int)
 `;
     expect(
       evalRule(intvSrc, 'endpoints', [{ kind: 'interval', start: { kind: 'int', value: 3n }, end: { kind: 'int', value: 9n } }]),
-    ).toEqual({ kind: 'tuple', elements: [{ kind: 'int', value: 3n }, { kind: 'int', value: 9n }] });
+    ).toEqual({
+      kind: 'tuple',
+      elements: [
+        { kind: 'int', value: 3n },
+        { kind: 'int', value: 9n },
+      ],
+    });
 
     // B3: E320 soundness (EffectDecl, for_each where, let alias, quantifier, ghost-only effect allowed)
     expect(
-      parseAndCheck(`canon 0.9\narea demo\nstate { ghost var g: Int = 0\n var r: Int = 0 }\neffect bad() because "e" { state.r := state.g }`).codes,
+      parseAndCheck(
+        `canon 0.9\narea demo\nstate { ghost var g: Int = 0\n var r: Int = 0 }\neffect bad() because "e" { state.r := state.g }`,
+      ).codes,
     ).toContain('E320');
     expect(
-      parseAndCheck(`canon 0.9\narea demo\nentity It { ghost var g: Bool = false }\nstate { var r: Int = 0 }\naction a() -> Unit because "w" { for each x: It where x.g { state.r := 1 } }`).codes,
+      parseAndCheck(
+        `canon 0.9\narea demo\nentity It { ghost var g: Bool = false }\nstate { var r: Int = 0 }\naction a() -> Unit because "w" { for each x: It where x.g { state.r := 1 } }`,
+      ).codes,
     ).toContain('E320');
     expect(
-      parseAndCheck(`canon 0.9\narea demo\nentity It { ghost static g: Int = 0 }\nrule f(x: It) -> Int because "alias" = let y = x; y.g`).codes,
+      parseAndCheck(`canon 0.9\narea demo\nentity It { ghost static g: Int = 0 }\nrule f(x: It) -> Int because "alias" = let y = x; y.g`)
+        .codes,
     ).toContain('E320');
     expect(
-      parseAndCheck(`canon 0.9\narea demo\nentity It { ghost static g: Bool = false }\nrule f() -> Bool because "q" = all(x in instances(It): x.g)`).codes,
+      parseAndCheck(
+        `canon 0.9\narea demo\nentity It { ghost static g: Bool = false }\nrule f() -> Bool because "q" = all(x in instances(It): x.g)`,
+      ).codes,
     ).toContain('E320');
     const ghostOnlyEff = parseAndCheck(`
 canon 0.9
@@ -775,7 +834,8 @@ action a(x: It) -> Unit because "invoke ghost-only effect" {
     // B4: Interval element compatibility checks
     expect(parseAndCheck(`canon 0.9\narea demo\nrule f() -> Interval<Int> because "bad" = interval_of(1, "hi")`).codes).toContain('E205');
     expect(
-      parseAndCheck(`canon 0.9\narea demo\nrule f(a: Interval<Int>, b: Interval<String>) -> Bool because "bad" = interval_overlaps(a, b)`).codes,
+      parseAndCheck(`canon 0.9\narea demo\nrule f(a: Interval<Int>, b: Interval<String>) -> Bool because "bad" = interval_overlaps(a, b)`)
+        .codes,
     ).toContain('E205');
 
     // B5 + I3 + I4: Decimal literal scale coercion, precision bound check, list_fold widening, pipe keyword builtins
@@ -814,7 +874,13 @@ rule is_some_check(o: Int?) -> Bool
     });
     expect(
       evalRule(decCoerce, 'fold_widen', [
-        { kind: 'list', elements: [{ kind: 'decimal', mantissa: 5000n, scale: 2 }, { kind: 'decimal', mantissa: 7500n, scale: 2 }] },
+        {
+          kind: 'list',
+          elements: [
+            { kind: 'decimal', mantissa: 5000n, scale: 2 },
+            { kind: 'decimal', mantissa: 7500n, scale: 2 },
+          ],
+        },
       ]),
     ).toEqual({ kind: 'decimal', mantissa: 12500n, scale: 2 });
     expect(evalRule(decCoerce, 'pipe_kw', [{ kind: 'int', value: 7n }])).toEqual({ kind: 'bool', value: true });
@@ -834,9 +900,20 @@ rule is_some_check(o: Int?) -> Bool
     expect(invCheck.ok).toBe(false);
 
     // B6: stripGhostIr cross-area entity name collision
-    const pA = parse(`canon 0.9\narea area_a\nentity Item { ghost var tag: Int = 0 }\naction mk_a() -> Unit because "create ghost item" { let it = create Item { tag: 0 } }\naction set_a(x: Item) -> Unit because "set ghost tag" { x.tag := 1 }\n`, 'area_a.canon', { checkFileName: false });
-    const pB = parse(`canon 0.9\narea area_b\nentity Item { var tag: Int = 0 }\naction mk_b() -> Unit because "create runtime item" { let it = create Item { tag: 0 } }\naction set_b(x: Item) -> Unit because "set runtime tag" { x.tag := 2 }\n`, 'area_b.canon', { checkFileName: false });
-    const multiChecked = checkProgram([{ file: 'area_a.canon', ast: pA.ast! }, { file: 'area_b.canon', ast: pB.ast! }]);
+    const pA = parse(
+      `canon 0.9\narea area_a\nentity Item { ghost var tag: Int = 0 }\naction mk_a() -> Unit because "create ghost item" { let it = create Item { tag: 0 } }\naction set_a(x: Item) -> Unit because "set ghost tag" { x.tag := 1 }\n`,
+      'area_a.canon',
+      { checkFileName: false },
+    );
+    const pB = parse(
+      `canon 0.9\narea area_b\nentity Item { var tag: Int = 0 }\naction mk_b() -> Unit because "create runtime item" { let it = create Item { tag: 0 } }\naction set_b(x: Item) -> Unit because "set runtime tag" { x.tag := 2 }\n`,
+      'area_b.canon',
+      { checkFileName: false },
+    );
+    const multiChecked = checkProgram([
+      { file: 'area_a.canon', ast: pA.ast! },
+      { file: 'area_b.canon', ast: pB.ast! },
+    ]);
     expect(multiChecked.diagnostics.filter(d => d.severity === 'error')).toHaveLength(0);
     const strippedMulti = stripGhostIr(lowerProgram(multiChecked.program));
     const actA = strippedMulti.areas.get('area_a')!.actions.find(a => a.name === 'set_a')!;
@@ -846,12 +923,17 @@ rule is_some_check(o: Int?) -> Bool
 
     // I5 + N1: candidate generators & trace wire for Decimal and Interval
     if (!('error' in init)) {
-      expect(generateParamCandidates({ kind: 'decimal', precision: 6, scale: 2 }, area, prog, init.state, new Set(), new Set()).values.length).toBeGreaterThan(0);
-      expect(generateParamCandidates({ kind: 'interval', elem: { kind: 'int' } }, area, prog, init.state, new Set(), new Set()).values.length).toBeGreaterThan(0);
+      expect(
+        generateParamCandidates({ kind: 'decimal', precision: 6, scale: 2 }, area, prog, init.state, new Set(), new Set()).values.length,
+      ).toBeGreaterThan(0);
+      expect(
+        generateParamCandidates({ kind: 'interval', elem: { kind: 'int' } }, area, prog, init.state, new Set(), new Set()).values.length,
+      ).toBeGreaterThan(0);
     }
     expect(canonValueToTraceWire({ kind: 'decimal', mantissa: 1234n, scale: 2 })).toBe('12.34');
-    expect(
-      canonValueToTraceWire({ kind: 'interval', start: { kind: 'int', value: 1n }, end: { kind: 'int', value: 5n } }),
-    ).toEqual({ start: { $int: '1' }, end: { $int: '5' } });
+    expect(canonValueToTraceWire({ kind: 'interval', start: { kind: 'int', value: 1n }, end: { kind: 'int', value: 5n } })).toEqual({
+      start: { $int: '1' },
+      end: { $int: '5' },
+    });
   });
 });

@@ -416,7 +416,9 @@ export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunS
   }
 
   const hasConditionalLaws = irArea.laws.some(
-    l => (l.mode === 'pure' || (l.mode === 'any' && l.adapters.length === 0) || (l.mode === 'reachable' && l.adapters.length === 0)) && isCondLaw(l, condMeta),
+    l =>
+      (l.mode === 'pure' || (l.mode === 'any' && l.adapters.length === 0) || (l.mode === 'reachable' && l.adapters.length === 0)) &&
+      isCondLaw(l, condMeta),
   );
   if (ctx.collectCoverage === true || hasConditionalLaws || (ctx.witnessCacheDir !== undefined && ctx.disableWitnessCache !== true)) {
     const obRes = await runLawObligations(ctx, {

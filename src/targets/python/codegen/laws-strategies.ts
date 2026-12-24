@@ -7,7 +7,6 @@ import {
   clonePyCtx,
   nextPyTmp,
   pyCallableKey,
-  pyCompareFnExprForType,
   pyIdent,
   pyTypeKey,
   pyVar,

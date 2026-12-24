@@ -32,7 +32,9 @@ export function resolveTsStoreConfig(options?: Readonly<Record<string, unknown>>
 }
 
 export function pascalIdent(raw: string): string {
-  const parts = sanitizeIdent(raw).split(/[^A-Za-z0-9]+|_+/g).filter(p => p.length > 0);
+  const parts = sanitizeIdent(raw)
+    .split(/[^A-Za-z0-9]+|_+/g)
+    .filter(p => p.length > 0);
   if (parts.length === 0) return 'Item';
   return parts.map(p => p[0]!.toUpperCase() + p.slice(1)).join('');
 }
@@ -63,11 +65,7 @@ export function storeAreaFilePath(dir: string, areaName: string, suffix: string)
   return dir.length > 0 ? `${dir}/${areaName}${suffix}` : `${areaName}${suffix}`;
 }
 
-export function storeIntUsesBigInt(
-  areaName: string,
-  typeName: string | undefined,
-  cfg?: TsStoreCodegenOptions,
-): boolean {
+export function storeIntUsesBigInt(areaName: string, typeName: string | undefined, cfg?: TsStoreCodegenOptions): boolean {
   if (cfg?.int !== 'number') return true;
   if (cfg.bigint_areas?.includes(areaName)) return true;
   if (typeName !== undefined && cfg.bigint_types?.includes(typeName)) return true;
@@ -230,16 +228,13 @@ export function collectStoreAreaPlan(
       depAreaSet.add(u.area);
     }
   }
-  const depEntities = [...depMap.values()].sort(
-    (a, b) => compareCodePoints(a.area, b.area) || compareCodePoints(a.name, b.name),
-  );
+  const depEntities = [...depMap.values()].sort((a, b) => compareCodePoints(a.area, b.area) || compareCodePoints(a.name, b.name));
   const depAreas = [...depAreaSet].sort(compareCodePoints);
 
   const allStateFields = fullIrArea.stateFields;
   const physicalStateFields = allStateFields.filter(sf => !sf.isGhost);
   const ghostStateFields = allStateFields.filter(sf => sf.isGhost === true);
-  const hasGhostFields =
-    ghostStateFields.length > 0 || entities.some(e => e.ghostFields.length > 0);
+  const hasGhostFields = ghostStateFields.length > 0 || entities.some(e => e.ghostFields.length > 0);
 
   const flags = { usesDecimal: false, usesInterval: false, usesBoxedOption: false };
   for (const e of entities) {
@@ -327,9 +322,7 @@ export function storeTypeToTS(
     case 'lattice':
       return t.members.length > 0 ? t.members.map(m => JSON.stringify(m)).join(' | ') : 'never';
     case 'refined':
-      return t.base === 'int'
-        ? (storeIntUsesBigInt(ownerArea, undefined, plan.cfg) ? 'bigint' : 'number')
-        : 'string';
+      return t.base === 'int' ? (storeIntUsesBigInt(ownerArea, undefined, plan.cfg) ? 'bigint' : 'number') : 'string';
     case 'tuple':
       return `readonly [${t.elems.map(el => storeTypeToTS(el, plan, ownerArea, useLocalAliases)).join(', ')}]`;
     case 'record': {
@@ -388,10 +381,31 @@ export function storeTypeToTS(
 
 export function isScalarStoreKeyType(t: SemType): boolean {
   const u = unwrapType(t);
-  return u.kind === 'string' || u.kind === 'int' || u.kind === 'bool' || u.kind === 'timestamp' || u.kind === 'duration' || u.kind === 'enum' || u.kind === 'subset' || u.kind === 'lattice';
+  return (
+    u.kind === 'string' ||
+    u.kind === 'int' ||
+    u.kind === 'bool' ||
+    u.kind === 'timestamp' ||
+    u.kind === 'duration' ||
+    u.kind === 'enum' ||
+    u.kind === 'subset' ||
+    u.kind === 'lattice'
+  );
 }
 
 export function isOrdFieldType(t: SemType): boolean {
   const u = unwrapType(t);
-  return u.kind === 'int' || u.kind === 'decimal' || u.kind === 'timestamp' || u.kind === 'duration' || u.kind === 'string' || u.kind === 'bool' || u.kind === 'enum' || u.kind === 'subset' || u.kind === 'lattice' || u.kind === 'tuple' || u.kind === 'entity';
+  return (
+    u.kind === 'int' ||
+    u.kind === 'decimal' ||
+    u.kind === 'timestamp' ||
+    u.kind === 'duration' ||
+    u.kind === 'string' ||
+    u.kind === 'bool' ||
+    u.kind === 'enum' ||
+    u.kind === 'subset' ||
+    u.kind === 'lattice' ||
+    u.kind === 'tuple' ||
+    u.kind === 'entity'
+  );
 }

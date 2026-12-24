@@ -365,6 +365,18 @@ export function analyzeTsContractDuplicates(
         }
       }
     }
-    checkFileV09ContractDuplicates(file.path, normPath, sf, index, v09Index, allow, typeMode, memberMode, diags, tsCfg?.file_suffix, tsCfg?.zod_file_suffix);
+    checkFileV09ContractDuplicates(
+      file.path,
+      normPath,
+      sf,
+      index,
+      v09Index,
+      allow,
+      typeMode,
+      memberMode,
+      diags,
+      tsCfg?.file_suffix,
+      tsCfg?.zod_file_suffix,
+    );
   }
 }

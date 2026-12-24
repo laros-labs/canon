@@ -125,90 +125,32 @@ describe('decimal helpers', () => {
     expectDecimalError(() => decimalFromInt(1n, 39), 'invalid_scale');
 
     expect(formatDecimal(sumDecimals([], 2))).toBe('0.00');
-    expect(
-      formatDecimal(
-        sumDecimals([parseDecimalLiteral('1.2'), parseDecimalLiteral('0.05'), parseDecimalLiteral('2.000')], 2),
-      ),
-    ).toBe('3.25');
+    expect(formatDecimal(sumDecimals([parseDecimalLiteral('1.2'), parseDecimalLiteral('0.05'), parseDecimalLiteral('2.000')], 2))).toBe(
+      '3.25',
+    );
     expectDecimalError(() => sumDecimals([parseDecimalLiteral('1.005')], 2), 'invalid_scale');
   });
 
   test('all 6 rounding modes on exact halves, sub-half, above-half, and signs', () => {
     const cases: Array<{ num: bigint; den: bigint; expected: Record<RoundingMode, bigint> }> = [
       // Exact halves: even quotient (q=0, 2) vs odd quotient (q=1, 3)
-      {
-        num: 1n,
-        den: 2n,
-        expected: { half_even: 0n, half_up: 1n, half_down: 0n, floor: 0n, ceil: 1n, trunc: 0n },
-      },
-      {
-        num: -1n,
-        den: 2n,
-        expected: { half_even: 0n, half_up: -1n, half_down: 0n, floor: -1n, ceil: 0n, trunc: 0n },
-      },
-      {
-        num: 3n,
-        den: 2n,
-        expected: { half_even: 2n, half_up: 2n, half_down: 1n, floor: 1n, ceil: 2n, trunc: 1n },
-      },
-      {
-        num: -3n,
-        den: 2n,
-        expected: { half_even: -2n, half_up: -2n, half_down: -1n, floor: -2n, ceil: -1n, trunc: -1n },
-      },
-      {
-        num: 5n,
-        den: 2n,
-        expected: { half_even: 2n, half_up: 3n, half_down: 2n, floor: 2n, ceil: 3n, trunc: 2n },
-      },
-      {
-        num: -5n,
-        den: 2n,
-        expected: { half_even: -2n, half_up: -3n, half_down: -2n, floor: -3n, ceil: -2n, trunc: -2n },
-      },
+      { num: 1n, den: 2n, expected: { half_even: 0n, half_up: 1n, half_down: 0n, floor: 0n, ceil: 1n, trunc: 0n } },
+      { num: -1n, den: 2n, expected: { half_even: 0n, half_up: -1n, half_down: 0n, floor: -1n, ceil: 0n, trunc: 0n } },
+      { num: 3n, den: 2n, expected: { half_even: 2n, half_up: 2n, half_down: 1n, floor: 1n, ceil: 2n, trunc: 1n } },
+      { num: -3n, den: 2n, expected: { half_even: -2n, half_up: -2n, half_down: -1n, floor: -2n, ceil: -1n, trunc: -1n } },
+      { num: 5n, den: 2n, expected: { half_even: 2n, half_up: 3n, half_down: 2n, floor: 2n, ceil: 3n, trunc: 2n } },
+      { num: -5n, den: 2n, expected: { half_even: -2n, half_up: -3n, half_down: -2n, floor: -3n, ceil: -2n, trunc: -2n } },
       // Sub-half and above-half remainders
-      {
-        num: 14n,
-        den: 10n,
-        expected: { half_even: 1n, half_up: 1n, half_down: 1n, floor: 1n, ceil: 2n, trunc: 1n },
-      },
-      {
-        num: -14n,
-        den: 10n,
-        expected: { half_even: -1n, half_up: -1n, half_down: -1n, floor: -2n, ceil: -1n, trunc: -1n },
-      },
-      {
-        num: 16n,
-        den: 10n,
-        expected: { half_even: 2n, half_up: 2n, half_down: 2n, floor: 1n, ceil: 2n, trunc: 1n },
-      },
-      {
-        num: -16n,
-        den: 10n,
-        expected: { half_even: -2n, half_up: -2n, half_down: -2n, floor: -2n, ceil: -1n, trunc: -1n },
-      },
+      { num: 14n, den: 10n, expected: { half_even: 1n, half_up: 1n, half_down: 1n, floor: 1n, ceil: 2n, trunc: 1n } },
+      { num: -14n, den: 10n, expected: { half_even: -1n, half_up: -1n, half_down: -1n, floor: -2n, ceil: -1n, trunc: -1n } },
+      { num: 16n, den: 10n, expected: { half_even: 2n, half_up: 2n, half_down: 2n, floor: 1n, ceil: 2n, trunc: 1n } },
+      { num: -16n, den: 10n, expected: { half_even: -2n, half_up: -2n, half_down: -2n, floor: -2n, ceil: -1n, trunc: -1n } },
       // Negative denominator normalization
-      {
-        num: 3n,
-        den: -2n,
-        expected: { half_even: -2n, half_up: -2n, half_down: -1n, floor: -2n, ceil: -1n, trunc: -1n },
-      },
-      {
-        num: -3n,
-        den: -2n,
-        expected: { half_even: 2n, half_up: 2n, half_down: 1n, floor: 1n, ceil: 2n, trunc: 1n },
-      },
+      { num: 3n, den: -2n, expected: { half_even: -2n, half_up: -2n, half_down: -1n, floor: -2n, ceil: -1n, trunc: -1n } },
+      { num: -3n, den: -2n, expected: { half_even: 2n, half_up: 2n, half_down: 1n, floor: 1n, ceil: 2n, trunc: 1n } },
       // Exact integer and zero
-      {
-        num: 6n,
-        den: 2n,
-        expected: { half_even: 3n, half_up: 3n, half_down: 3n, floor: 3n, ceil: 3n, trunc: 3n },
-      },
-      {
-        num: 0n,
-        den: -5n,
-        expected: { half_even: 0n, half_up: 0n, half_down: 0n, floor: 0n, ceil: 0n, trunc: 0n },
-      },
+      { num: 6n, den: 2n, expected: { half_even: 3n, half_up: 3n, half_down: 3n, floor: 3n, ceil: 3n, trunc: 3n } },
+      { num: 0n, den: -5n, expected: { half_even: 0n, half_up: 0n, half_down: 0n, floor: 0n, ceil: 0n, trunc: 0n } },
     ];
 
     for (const c of cases) {
@@ -227,34 +169,17 @@ describe('decimal helpers', () => {
     expectDecimalError(() => roundDecimal(parseDecimalLiteral('1.0'), 39, 'half_even'), 'invalid_scale');
 
     // Different input scales, negative shift, scale=0, negative signs
-    expect(formatDecimal(divDecimal(parseDecimalLiteral('1.0'), parseDecimalLiteral('3'), 4, 'half_even'))).toBe(
-      '0.3333',
-    );
-    expect(formatDecimal(divDecimal(parseDecimalLiteral('1.0000'), parseDecimalLiteral('2'), 1, 'half_even'))).toBe(
-      '0.5',
-    );
-    expect(formatDecimal(divDecimal(parseDecimalLiteral('10.0'), parseDecimalLiteral('4.00'), 0, 'half_even'))).toBe(
-      '2',
-    );
+    expect(formatDecimal(divDecimal(parseDecimalLiteral('1.0'), parseDecimalLiteral('3'), 4, 'half_even'))).toBe('0.3333');
+    expect(formatDecimal(divDecimal(parseDecimalLiteral('1.0000'), parseDecimalLiteral('2'), 1, 'half_even'))).toBe('0.5');
+    expect(formatDecimal(divDecimal(parseDecimalLiteral('10.0'), parseDecimalLiteral('4.00'), 0, 'half_even'))).toBe('2');
     expect(formatDecimal(divDecimal(parseDecimalLiteral('-5.0'), parseDecimalLiteral('2.0'), 0, 'floor'))).toBe('-3');
     expect(formatDecimal(divDecimal(parseDecimalLiteral('5.0'), parseDecimalLiteral('-2.0'), 0, 'ceil'))).toBe('-2');
     expect(formatDecimal(divDecimal(parseDecimalLiteral('-5.0'), parseDecimalLiteral('-2.0'), 0, 'half_up'))).toBe('3');
-    expect(formatDecimal(divDecimal(parseDecimalLiteral('-0.01'), parseDecimalLiteral('10.0'), 2, 'trunc'))).toBe(
-      '0.00',
-    );
+    expect(formatDecimal(divDecimal(parseDecimalLiteral('-0.01'), parseDecimalLiteral('10.0'), 2, 'trunc'))).toBe('0.00');
 
-    expectDecimalError(
-      () => divDecimal(parseDecimalLiteral('1.0'), parseDecimalLiteral('0.00'), 2, 'half_even'),
-      'div_by_zero',
-    );
-    expectDecimalError(
-      () => divDecimal(parseDecimalLiteral('1.0'), parseDecimalLiteral('2.0'), -1, 'half_even'),
-      'invalid_scale',
-    );
-    expectDecimalError(
-      () => divDecimal(parseDecimalLiteral('1.0'), parseDecimalLiteral('2.0'), 39, 'half_even'),
-      'invalid_scale',
-    );
+    expectDecimalError(() => divDecimal(parseDecimalLiteral('1.0'), parseDecimalLiteral('0.00'), 2, 'half_even'), 'div_by_zero');
+    expectDecimalError(() => divDecimal(parseDecimalLiteral('1.0'), parseDecimalLiteral('2.0'), -1, 'half_even'), 'invalid_scale');
+    expectDecimalError(() => divDecimal(parseDecimalLiteral('1.0'), parseDecimalLiteral('2.0'), 39, 'half_even'), 'invalid_scale');
   });
 
   test('fitDecimal and fitsDecimalPrecision', () => {

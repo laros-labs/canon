@@ -12,13 +12,7 @@
 
 import { unwrapType } from '../../../core/types.ts';
 import { adapterRequiresGhostWitness } from '../canon_typescript.rules.canon.ts';
-import {
-  storeEntityKeyType,
-  storeEntityRowType,
-  storeTypeToTS,
-  type StoreAreaPlan,
-  type StoreEntityPlan,
-} from './store-types.ts';
+import { storeEntityKeyType, storeEntityRowType, storeTypeToTS, type StoreAreaPlan, type StoreEntityPlan } from './store-types.ts';
 
 function topoSortLocalEntities(entities: readonly StoreEntityPlan[]): readonly StoreEntityPlan[] {
   const byName = new Map(entities.map(e => [e.name, e] as const));
@@ -44,11 +38,7 @@ function topoSortLocalEntities(entities: readonly StoreEntityPlan[]): readonly S
   return ordered;
 }
 
-export function emitAdapterHooksFile(
-  plan: StoreAreaPlan,
-  storeImportPath: string,
-  runtimeImportPath: string,
-): string {
+export function emitAdapterHooksFile(plan: StoreAreaPlan, storeImportPath: string, runtimeImportPath: string): string {
   const storeImports: string[] = [`${plan.pascal}StorePort`];
   if (plan.physicalStateFields.length > 0) storeImports.push(`${plan.pascal}StateRow`);
   for (const e of plan.entities) {
@@ -172,14 +162,18 @@ export function emitAdapterHooksFile(
   lines.push(`export interface ${plan.pascal}SpecAdapter<RawTxAudit = unknown> {`);
   lines.push(`  readonly store: ${plan.pascal}StorePort;`);
   lines.push(`  hydrate(oracle: ${plan.pascal}OracleState): Promise<${plan.pascal}HandleBijection>;`);
-  lines.push(`  project(audit?: RawTxAudit): Promise<{ readonly state: ${plan.pascal}OracleState; readonly bijection: ${plan.pascal}HandleBijection }>;`);
+  lines.push(
+    `  project(audit?: RawTxAudit): Promise<{ readonly state: ${plan.pascal}OracleState; readonly bijection: ${plan.pascal}HandleBijection }>;`,
+  );
   lines.push('}', '');
 
   lines.push(`function _buildBijection(raw: ${plan.pascal}RawRows): ${plan.pascal}HandleBijection {`);
   for (const e of plan.entities) {
     lines.push(`  const k2h_${e.name} = new Map<string, EntityHandle<${JSON.stringify(e.name)}>>();`);
     lines.push(`  const h2k_${e.name} = new Map<EntityHandle<${JSON.stringify(e.name)}>, ${storeEntityKeyType(e)}>();`);
-    lines.push(`  const sorted_${e.name} = [...raw.entities.${e.name}].sort((a, b) => compareStoreValues(a.${e.keyField}, b.${e.keyField}));`);
+    lines.push(
+      `  const sorted_${e.name} = [...raw.entities.${e.name}].sort((a, b) => compareStoreValues(a.${e.keyField}, b.${e.keyField}));`,
+    );
     lines.push(`  sorted_${e.name}.forEach((row, idx) => {`);
     lines.push(`    const h = \`${e.name}#\${idx + 1}\` as EntityHandle<${JSON.stringify(e.name)}>;`);
     lines.push(`    k2h_${e.name}.set(storeKeyTag(row.${e.keyField}), h);`);
@@ -193,7 +187,9 @@ export function emitAdapterHooksFile(
   lines.push('}', '');
 
   if (selfFkEntities.length > 0) {
-    lines.push(`function _sortParentFirst<T>(rows: readonly T[], keyOf: (r: T) => unknown, parentsOf: (r: T) => readonly unknown[]): readonly T[] {`);
+    lines.push(
+      `function _sortParentFirst<T>(rows: readonly T[], keyOf: (r: T) => unknown, parentsOf: (r: T) => readonly unknown[]): readonly T[] {`,
+    );
     lines.push('  const byKey = new Map<string, T>();');
     lines.push('  for (const r of rows) byKey.set(storeKeyTag(keyOf(r)), r);');
     lines.push('  const visited = new Set<string>();');
@@ -217,7 +213,9 @@ export function emitAdapterHooksFile(
     lines.push('}', '');
   }
 
-  lines.push(`export function create${plan.pascal}SpecAdapter<RawTxAudit = unknown>(hooks: ${plan.pascal}AdapterHooks<RawTxAudit>): ${plan.pascal}SpecAdapter<RawTxAudit> {`);
+  lines.push(
+    `export function create${plan.pascal}SpecAdapter<RawTxAudit = unknown>(hooks: ${plan.pascal}AdapterHooks<RawTxAudit>): ${plan.pascal}SpecAdapter<RawTxAudit> {`,
+  );
   lines.push('  return {');
   lines.push('    store: hooks.store,');
   lines.push('    async hydrate(oracle) {');
@@ -245,12 +243,16 @@ export function emitAdapterHooksFile(
     lines.push('      await hooks.hydrateRows(phase1Rows);');
     for (const e of selfFkEntities) {
       const parentsArr = `[${e.acyclics.map(a => `r.${a.field}`).join(', ')}]`;
-      lines.push(`      const needsPhase2_${e.name} = full_${e.name}.some(r => ${e.acyclics.map(a => `r.${a.field} !== null`).join(' || ')});`);
+      lines.push(
+        `      const needsPhase2_${e.name} = full_${e.name}.some(r => ${e.acyclics.map(a => `r.${a.field} !== null`).join(' || ')});`,
+      );
       lines.push(`      const phase2_${e.name} = _sortParentFirst(full_${e.name}, r => r.${e.keyField}, r => ${parentsArr});`);
     }
     lines.push(`      if (${selfFkEntities.map(e => `needsPhase2_${e.name}`).join(' || ')}) {`);
     lines.push(`        await hooks.hydrateRows({`);
-    lines.push(`          entities: { ${topo.map(e => `${e.name}: ${e.acyclics.length > 0 ? `phase2_${e.name}` : `full_${e.name}`}`).join(', ')} },`);
+    lines.push(
+      `          entities: { ${topo.map(e => `${e.name}: ${e.acyclics.length > 0 ? `phase2_${e.name}` : `full_${e.name}`}`).join(', ')} },`,
+    );
     if (plan.physicalStateFields.length > 0) {
       lines.push('          state: phase1Rows.state,');
     }
@@ -270,15 +272,21 @@ export function emitAdapterHooksFile(
     for (const e of topo) {
       if (e.ghostFields.length === 0) continue;
       lines.push(`        for (const r of oracle.entities.${e.name}.values()) {`);
-      lines.push(`          await hooks.ghostWitnesses.seedGhostWitness(${JSON.stringify(e.name)}, r.${e.keyField}, { ${e.ghostFields.map(gf => `${gf.name}: r.${gf.name}`).join(', ')} });`);
+      lines.push(
+        `          await hooks.ghostWitnesses.seedGhostWitness(${JSON.stringify(e.name)}, r.${e.keyField}, { ${e.ghostFields.map(gf => `${gf.name}: r.${gf.name}`).join(', ')} });`,
+      );
       lines.push('        }');
     }
     if (plan.ghostStateFields.length > 0) {
-      lines.push(`        await hooks.ghostWitnesses.seedGhostWitness("__state__", "__state__", { ${plan.ghostStateFields.map(gf => `${gf.name}: oracle.state.${gf.name}`).join(', ')} });`);
+      lines.push(
+        `        await hooks.ghostWitnesses.seedGhostWitness("__state__", "__state__", { ${plan.ghostStateFields.map(gf => `${gf.name}: oracle.state.${gf.name}`).join(', ')} });`,
+      );
     }
     lines.push('      }');
   }
-  lines.push(`      return _buildBijection({ entities: { ${topo.map(e => `${e.name}: full_${e.name}`).join(', ')} }${plan.physicalStateFields.length > 0 ? ', state: phase1Rows.state' : ''} });`);
+  lines.push(
+    `      return _buildBijection({ entities: { ${topo.map(e => `${e.name}: full_${e.name}`).join(', ')} }${plan.physicalStateFields.length > 0 ? ', state: phase1Rows.state' : ''} });`,
+  );
   lines.push('    },');
 
   lines.push('    async project(audit) {');
@@ -286,7 +294,9 @@ export function emitAdapterHooksFile(
   lines.push('      const bijection = _buildBijection(raw);');
   for (const e of plan.entities) {
     lines.push(`      const ent_${e.name} = new Map<EntityHandle<${JSON.stringify(e.name)}>, ${e.pascal}OracleRow>();`);
-    lines.push(`      for (const row of [...raw.entities.${e.name}].sort((a, b) => compareStoreValues(a.${e.keyField}, b.${e.keyField}))) {`);
+    lines.push(
+      `      for (const row of [...raw.entities.${e.name}].sort((a, b) => compareStoreValues(a.${e.keyField}, b.${e.keyField}))) {`,
+    );
     lines.push(`        const h = bijection.keyToHandle.${e.name}.get(storeKeyTag(row.${e.keyField}))!;`);
     if (e.ghostFields.length > 0) {
       lines.push(`        const ghost = await hooks.ghostWitnesses.read${e.pascal}Ghost(row, audit);`);

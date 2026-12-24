@@ -21,10 +21,7 @@ export interface EmitCanonValueOptions {
 }
 
 /** Resolves Core's `EnumOrderDescriptor` for an enum, lattice, or subset type; fails closed if missing. */
-export function lookupEnumOrder(
-  t: SemType,
-  enumOrders: ReadonlyMap<string, EnumOrderDescriptor>,
-): EnumOrderDescriptor | undefined {
+export function lookupEnumOrder(t: SemType, enumOrders: ReadonlyMap<string, EnumOrderDescriptor>): EnumOrderDescriptor | undefined {
   const u = unwrapType(t);
   if (u.kind === 'enum' || u.kind === 'lattice') {
     const desc = getEnumOrder(enumOrders, u.area, u.name);
@@ -34,8 +31,7 @@ export function lookupEnumOrder(
     return desc;
   }
   if (u.kind === 'subset') {
-    const desc = getEnumOrder(enumOrders, u.parentEnum.area, u.parentEnum.name)
-      ?? getEnumOrder(enumOrders, u.area, u.name);
+    const desc = getEnumOrder(enumOrders, u.parentEnum.area, u.parentEnum.name) ?? getEnumOrder(enumOrders, u.area, u.name);
     if (desc === undefined) {
       throw new Error(`Missing EnumOrderDescriptor for subset "${u.area}.${u.name}" (parent "${u.parentEnum.area}.${u.parentEnum.name}")`);
     }
@@ -64,10 +60,7 @@ function ordinalLookupExpr(ord: string, keyExpr: string): string {
 }
 
 /** Emits a comparator function expression respecting Core's enum declaration order. */
-export function enumOrderCmpFnExpr(
-  t: SemType,
-  enumOrders: ReadonlyMap<string, EnumOrderDescriptor>,
-): string {
+export function enumOrderCmpFnExpr(t: SemType, enumOrders: ReadonlyMap<string, EnumOrderDescriptor>): string {
   const desc = lookupEnumOrder(t, enumOrders);
   if (desc === undefined) return 'compareStoreValues';
   const ord = ordinalTableLiteral(desc);
@@ -88,21 +81,21 @@ export function enumOrderCmpCallExpr(
 }
 
 /** Emits a TypeScript expression reproducing an evaluated `CanonValue`. */
-export function emitCanonValueToTs(
-  val: CanonValue,
-  semType: SemType,
-  opts: EmitCanonValueOptions,
-): string {
+export function emitCanonValueToTs(val: CanonValue, semType: SemType, opts: EmitCanonValueOptions): string {
   const { usesBigInt, decimalRuntime, enumOrders, rtNeeds } = opts;
   const u = unwrapType(semType);
   const rec = (v: CanonValue, t: SemType): string => emitCanonValueToTs(v, t, opts);
 
   switch (val.kind) {
-    case 'unit': return 'undefined';
-    case 'bool': return val.value ? 'true' : 'false';
-    case 'int': return usesBigInt ? `${val.value}n` : `${Number(val.value)}`;
+    case 'unit':
+      return 'undefined';
+    case 'bool':
+      return val.value ? 'true' : 'false';
+    case 'int':
+      return usesBigInt ? `${val.value}n` : `${Number(val.value)}`;
     case 'timestamp':
-    case 'duration': return usesBigInt ? `${val.ticks}n` : `${Number(val.ticks)}`;
+    case 'duration':
+      return usesBigInt ? `${val.ticks}n` : `${Number(val.ticks)}`;
     case 'decimal':
       if (decimalRuntime === 'metior') {
         rtNeeds.add('parseCanonDecimalLiteral');
@@ -110,20 +103,28 @@ export function emitCanonValueToTs(
       }
       rtNeeds.add('makeCanonDecimal');
       return `makeCanonDecimal(${val.mantissa === 0n ? '0n' : `${val.mantissa}n`}, ${val.scale})`;
-    case 'string': return JSON.stringify(val.value);
+    case 'string':
+      return JSON.stringify(val.value);
     case 'enum':
-    case 'lattice': return `(${JSON.stringify(val.member)} as const)`;
+    case 'lattice':
+      return `(${JSON.stringify(val.member)} as const)`;
     case 'option': {
       const elemT: SemType = u.kind === 'option' ? u.elem : { kind: 'unit' };
       if (u.kind === 'option' && needsBoxedOption(elemT)) {
-        if (val.value === null) { rtNeeds.add('canonNone'); return 'canonNone()'; }
+        if (val.value === null) {
+          rtNeeds.add('canonNone');
+          return 'canonNone()';
+        }
         rtNeeds.add('canonSome');
         return `canonSome(${rec(val.value, elemT)})`;
       }
       return val.value === null ? 'null' : rec(val.value, elemT);
     }
     case 'result': {
-      if (val.ok) { rtNeeds.add('ok'); return `ok(${rec(val.value, u.kind === 'result' ? u.ok : { kind: 'unit' })})`; }
+      if (val.ok) {
+        rtNeeds.add('ok');
+        return `ok(${rec(val.value, u.kind === 'result' ? u.ok : { kind: 'unit' })})`;
+      }
       rtNeeds.add('err');
       return `err(${rec(val.value, u.kind === 'result' ? u.err : { kind: 'unit' })})`;
     }
@@ -146,7 +147,10 @@ export function emitCanonValueToTs(
       return `[${entries}].sort((_a, _b) => ${enumOrderCmpCallExpr(kT, '_a[0]', '_b[0]', enumOrders)})`;
     }
     case 'record': {
-      const fields = val.fields.map(f => `${formatObjectKey(f.name)}: ${rec(f.value, u.kind === 'record' ? (u.fields.get(f.name) ?? { kind: 'unit' }) : { kind: 'unit' })}`);
+      const fields = val.fields.map(
+        f =>
+          `${formatObjectKey(f.name)}: ${rec(f.value, u.kind === 'record' ? (u.fields.get(f.name) ?? { kind: 'unit' }) : { kind: 'unit' })}`,
+      );
       return `{ ${fields.join(', ')} }`;
     }
     case 'interval': {

@@ -49,8 +49,10 @@ export function compileAccessPathRowsExpr(ap: ResolvedAccessPath, ctx: CmdCtx): 
       if (ap.inField !== undefined) props.push(`in: ${compileStoreExpr(ap.inField.expr, ctx)}`);
       if (ap.rangeField !== undefined) {
         const rb: string[] = [];
-        if (ap.rangeField.lower !== undefined) rb.push(`lower: { op: ${JSON.stringify(ap.rangeField.lower.op)}, value: ${compileStoreExpr(ap.rangeField.lower.expr, ctx)} }`);
-        if (ap.rangeField.upper !== undefined) rb.push(`upper: { op: ${JSON.stringify(ap.rangeField.upper.op)}, value: ${compileStoreExpr(ap.rangeField.upper.expr, ctx)} }`);
+        if (ap.rangeField.lower !== undefined)
+          rb.push(`lower: { op: ${JSON.stringify(ap.rangeField.lower.op)}, value: ${compileStoreExpr(ap.rangeField.lower.expr, ctx)} }`);
+        if (ap.rangeField.upper !== undefined)
+          rb.push(`upper: { op: ${JSON.stringify(ap.rangeField.upper.op)}, value: ${compileStoreExpr(ap.rangeField.upper.expr, ctx)} }`);
         props.push(`range: { ${rb.join(', ')} }`);
       }
       return `(await _batch.find${tag}${pascalIdent(ap.indexName)}({ ${props.join(', ')} }))`;
@@ -65,22 +67,30 @@ function compileBuiltin(name: string, args: readonly IrExpr[], resultType: SemTy
 /** Compiles an IR expression into async TypeScript StorePort code. */
 export function compileStoreExpr(expr: IrExpr, ctx: CmdCtx): string {
   switch (expr.kind) {
-    case 'unit': return 'undefined';
-    case 'bool': return expr.value ? 'true' : 'false';
-    case 'int': return intLit(expr.value, ctx.usesBigInt);
+    case 'unit':
+      return 'undefined';
+    case 'bool':
+      return expr.value ? 'true' : 'false';
+    case 'int':
+      return intLit(expr.value, ctx.usesBigInt);
     case 'decimal':
       return ctx.plan.decimalRuntime === 'metior'
         ? `parseCanonDecimalLiteral(${JSON.stringify(expr.raw)})`
         : `makeCanonDecimal(${expr.mantissa === 0n ? '0n' : `${expr.mantissa}n`}, ${expr.scale})`;
-    case 'string': return JSON.stringify(expr.value);
+    case 'string':
+      return JSON.stringify(expr.value);
     case 'none': {
       const u = unwrapType(expr.type);
       return u.kind === 'option' && needsBoxedOption(u.elem) ? 'canonNone()' : 'null';
     }
-    case 'paren': return `(${compileStoreExpr(expr.inner, ctx)})`;
-    case 'labeled': return compileStoreExpr(expr.expr, ctx);
-    case 'local': return ctx.vars.get(expr.name) ?? vIdent(expr.name);
-    case 'self': return ctx.vars.get('self') ?? 'v_self';
+    case 'paren':
+      return `(${compileStoreExpr(expr.inner, ctx)})`;
+    case 'labeled':
+      return compileStoreExpr(expr.expr, ctx);
+    case 'local':
+      return ctx.vars.get(expr.name) ?? vIdent(expr.name);
+    case 'self':
+      return ctx.vars.get('self') ?? 'v_self';
     case 'state_field':
       return ctx.inNext ? `(await _batch.getAfterState()).${expr.field}` : `(await _batch.readState()).${expr.field}`;
     case 'field': {
@@ -89,50 +99,74 @@ export function compileStoreExpr(expr: IrExpr, ctx: CmdCtx): string {
         if (info !== undefined) {
           const kExpr = compileStoreExpr(expr.target, ctx);
           if (expr.field === info.ent.keyField && !ctx.inNext) return `(${kExpr})`;
-          const getter = ctx.inNext && info.depPrefix === '' ? `getAfter${info.ent.pascal}Row` : `get${info.depPrefix}${info.ent.pascal}Row`;
+          const getter =
+            ctx.inNext && info.depPrefix === '' ? `getAfter${info.ent.pascal}Row` : `get${info.depPrefix}${info.ent.pascal}Row`;
           return `(await _batch.${getter}(${kExpr}))!.${expr.field}`;
         }
       }
       return `(${compileStoreExpr(expr.target, ctx)}).${expr.field}`;
     }
-    case 'tuple_proj': return `(${compileStoreExpr(expr.target, ctx)})[${expr.index}]`;
-    case 'record_lit': return `{ ${expr.fields.map(f => `${f.name}: ${compileStoreExpr(f.value, ctx)}`).join(', ')} }`;
-    case 'record_update': return `{ ...(${compileStoreExpr(expr.target, ctx)}), ${expr.fields.map(f => `${f.name}: ${compileStoreExpr(f.value, ctx)}`).join(', ')} }`;
-    case 'list_lit': return `[${expr.elements.map(e => compileStoreExpr(e, ctx)).join(', ')}]`;
+    case 'tuple_proj':
+      return `(${compileStoreExpr(expr.target, ctx)})[${expr.index}]`;
+    case 'record_lit':
+      return `{ ${expr.fields.map(f => `${f.name}: ${compileStoreExpr(f.value, ctx)}`).join(', ')} }`;
+    case 'record_update':
+      return `{ ...(${compileStoreExpr(expr.target, ctx)}), ${expr.fields.map(f => `${f.name}: ${compileStoreExpr(f.value, ctx)}`).join(', ')} }`;
+    case 'list_lit':
+      return `[${expr.elements.map(e => compileStoreExpr(e, ctx)).join(', ')}]`;
     case 'set_lit': {
       const su = unwrapType(expr.type);
       const cmp = su.kind === 'set' ? txCmpFnExpr(su.elem, ctx) : 'compareStoreValues';
       return `dedupSortBy([${expr.elements.map(e => compileStoreExpr(e, ctx)).join(', ')}], _x => _x, ${cmp})`;
     }
-    case 'tuple_lit': return `([${expr.elements.map(e => compileStoreExpr(e, ctx)).join(', ')}] as const)`;
+    case 'tuple_lit':
+      return `([${expr.elements.map(e => compileStoreExpr(e, ctx)).join(', ')}] as const)`;
     case 'ctor_ref':
       return expr.ctorKind === 'union_nullary'
         ? `{ kind: ${JSON.stringify(expr.memberOrVariant)} as const }`
         : `(${JSON.stringify(expr.memberOrVariant)} as const)`;
     case 'unary':
       if (expr.op === 'not') return `!(${compileStoreExpr(expr.operand, ctx)})`;
-      return isDecimalType(expr.operand.type) ? `negCanonDecimal(${compileStoreExpr(expr.operand, ctx)})` : `-(${compileStoreExpr(expr.operand, ctx)})`;
+      return isDecimalType(expr.operand.type)
+        ? `negCanonDecimal(${compileStoreExpr(expr.operand, ctx)})`
+        : `-(${compileStoreExpr(expr.operand, ctx)})`;
     case 'binary': {
       const l = compileStoreExpr(expr.left, ctx);
       const r = compileStoreExpr(expr.right, ctx);
       const isDec = isDecimalType(expr.leftType) && isDecimalType(expr.rightType);
       switch (expr.op) {
-        case '==': return `storeValuesEqual(${l}, ${r})`;
-        case '!=': return `!storeValuesEqual(${l}, ${r})`;
-        case '<': return `(${txCmpCallExpr(expr.leftType, l, r, ctx)} < 0)`;
-        case '<=': return `(${txCmpCallExpr(expr.leftType, l, r, ctx)} <= 0)`;
-        case '>': return `(${txCmpCallExpr(expr.leftType, l, r, ctx)} > 0)`;
-        case '>=': return `(${txCmpCallExpr(expr.leftType, l, r, ctx)} >= 0)`;
-        case 'and': return `((${l}) && (${r}))`;
-        case 'or': return `((${l}) || (${r}))`;
-        case 'implies': return `(!(${l}) || (${r}))`;
-        case '+': return isDec ? `addCanonDecimal(${l}, ${r})` : `((${l}) + (${r}))`;
-        case '-': return isDec ? `subCanonDecimal(${l}, ${r})` : `((${l}) - (${r}))`;
-        case '*': return isDec ? `mulCanonDecimal(${l}, ${r})` : `((${l}) * (${r}))`;
-        case 'div': return ctx.usesBigInt ? `((${l}) / (${r}))` : `Math.trunc((${l}) / (${r}))`;
-        case 'mod': return `((${l}) % (${r}))`;
-        case 'in': return `((_lv: unknown, _rv: readonly unknown[]) => _rv.some(_el => storeValuesEqual(_lv, _el)))(${l}, ${r})`;
-        case 'not in': return `((_lv: unknown, _rv: readonly unknown[]) => !_rv.some(_el => storeValuesEqual(_lv, _el)))(${l}, ${r})`;
+        case '==':
+          return `storeValuesEqual(${l}, ${r})`;
+        case '!=':
+          return `!storeValuesEqual(${l}, ${r})`;
+        case '<':
+          return `(${txCmpCallExpr(expr.leftType, l, r, ctx)} < 0)`;
+        case '<=':
+          return `(${txCmpCallExpr(expr.leftType, l, r, ctx)} <= 0)`;
+        case '>':
+          return `(${txCmpCallExpr(expr.leftType, l, r, ctx)} > 0)`;
+        case '>=':
+          return `(${txCmpCallExpr(expr.leftType, l, r, ctx)} >= 0)`;
+        case 'and':
+          return `((${l}) && (${r}))`;
+        case 'or':
+          return `((${l}) || (${r}))`;
+        case 'implies':
+          return `(!(${l}) || (${r}))`;
+        case '+':
+          return isDec ? `addCanonDecimal(${l}, ${r})` : `((${l}) + (${r}))`;
+        case '-':
+          return isDec ? `subCanonDecimal(${l}, ${r})` : `((${l}) - (${r}))`;
+        case '*':
+          return isDec ? `mulCanonDecimal(${l}, ${r})` : `((${l}) * (${r}))`;
+        case 'div':
+          return ctx.usesBigInt ? `((${l}) / (${r}))` : `Math.trunc((${l}) / (${r}))`;
+        case 'mod':
+          return `((${l}) % (${r}))`;
+        case 'in':
+          return `((_lv: unknown, _rv: readonly unknown[]) => _rv.some(_el => storeValuesEqual(_lv, _el)))(${l}, ${r})`;
+        case 'not in':
+          return `((_lv: unknown, _rv: readonly unknown[]) => !_rv.some(_el => storeValuesEqual(_lv, _el)))(${l}, ${r})`;
         case 'union': {
           const lu = unwrapType(expr.leftType);
           const cmp = lu.kind === 'set' || lu.kind === 'list' ? txCmpFnExpr(lu.elem, ctx) : 'compareStoreValues';
@@ -226,7 +260,8 @@ export function compileStoreExpr(expr: IrExpr, ctx: CmdCtx): string {
       );
     case 'combinator':
       return compileStoreCombinator(expr, ctx, nextTemp, intLit, compileStoreExpr);
-    case 'builtin': return compileBuiltin(expr.name, expr.args, expr.type, ctx);
+    case 'builtin':
+      return compileBuiltin(expr.name, expr.args, expr.type, ctx);
     case 'call': {
       if (expr.target.kind === 'builtin') return compileBuiltin(expr.target.name, expr.args, expr.type, ctx);
       const argsCode = expr.args.map(a => compileStoreExpr(a, ctx));
@@ -242,13 +277,19 @@ export function compileStoreExpr(expr: IrExpr, ctx: CmdCtx): string {
         const accessMode = ctx.txPlan.variantAccessModeFor(uDef, expr.target.name);
         if (accessMode === 'access_by_field_name') {
           const nf = uDef?.namedVariants?.get(expr.target.name) ?? [];
-          const props = [`kind: ${JSON.stringify(expr.target.name)} as const`, ...nf.map((f, i) => `${sanitizeIdent(f.name)}: ${argsCode[i]}`)];
+          const props = [
+            `kind: ${JSON.stringify(expr.target.name)} as const`,
+            ...nf.map((f, i) => `${sanitizeIdent(f.name)}: ${argsCode[i]}`),
+          ];
           return `{ ${props.join(', ')} }`;
         }
-        return argsCode.length === 0 ? `{ kind: ${JSON.stringify(expr.target.name)} as const }` : `{ kind: ${JSON.stringify(expr.target.name)} as const, args: [${argsCode.join(', ')}] as const }`;
+        return argsCode.length === 0
+          ? `{ kind: ${JSON.stringify(expr.target.name)} as const }`
+          : `{ kind: ${JSON.stringify(expr.target.name)} as const, args: [${argsCode.join(', ')}] as const }`;
       }
       return `${sanitizeIdent(expr.target.name)}(${argsCode.join(', ')})`;
     }
-    default: return 'undefined';
+    default:
+      return 'undefined';
   }
 }

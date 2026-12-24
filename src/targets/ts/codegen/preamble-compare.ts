@@ -91,9 +91,15 @@ export function emitPreambleCompare(lines: string[], decimalRuntime: 'builtin' |
     lines.push('        return _mCmp(a, b);');
     lines.push('      }');
   } else {
-    lines.push("      if (oa['kind'] === 'decimal' && ob['kind'] === 'decimal' && typeof oa['mantissa'] === 'bigint' && typeof ob['mantissa'] === 'bigint' && typeof oa['scale'] === 'number' && typeof ob['scale'] === 'number') {");
-    lines.push("        const am = oa['scale'] < ob['scale'] ? oa['mantissa'] * (10n ** BigInt(ob['scale'] - oa['scale'])) : oa['mantissa'];");
-    lines.push("        const bm = oa['scale'] > ob['scale'] ? ob['mantissa'] * (10n ** BigInt(oa['scale'] - ob['scale'])) : ob['mantissa'];");
+    lines.push(
+      "      if (oa['kind'] === 'decimal' && ob['kind'] === 'decimal' && typeof oa['mantissa'] === 'bigint' && typeof ob['mantissa'] === 'bigint' && typeof oa['scale'] === 'number' && typeof ob['scale'] === 'number') {",
+    );
+    lines.push(
+      "        const am = oa['scale'] < ob['scale'] ? oa['mantissa'] * (10n ** BigInt(ob['scale'] - oa['scale'])) : oa['mantissa'];",
+    );
+    lines.push(
+      "        const bm = oa['scale'] > ob['scale'] ? ob['mantissa'] * (10n ** BigInt(oa['scale'] - ob['scale'])) : ob['mantissa'];",
+    );
     lines.push('        return am < bm ? -1 : am > bm ? 1 : 0;');
     lines.push('      }');
   }
@@ -144,7 +150,9 @@ export function emitPreambleCompare(lines: string[], decimalRuntime: 'builtin' |
     lines.push('    return _mCmp(a, b) === 0;');
     lines.push('  }');
   } else {
-    lines.push("  if (oa['kind'] === 'decimal' && ob['kind'] === 'decimal' && typeof oa['mantissa'] === 'bigint' && typeof ob['mantissa'] === 'bigint' && typeof oa['scale'] === 'number' && typeof ob['scale'] === 'number') {");
+    lines.push(
+      "  if (oa['kind'] === 'decimal' && ob['kind'] === 'decimal' && typeof oa['mantissa'] === 'bigint' && typeof ob['mantissa'] === 'bigint' && typeof oa['scale'] === 'number' && typeof ob['scale'] === 'number') {",
+    );
     lines.push("    const am = oa['scale'] < ob['scale'] ? oa['mantissa'] * (10n ** BigInt(ob['scale'] - oa['scale'])) : oa['mantissa'];");
     lines.push("    const bm = oa['scale'] > ob['scale'] ? ob['mantissa'] * (10n ** BigInt(oa['scale'] - ob['scale'])) : ob['mantissa'];");
     lines.push('    return am === bm;');

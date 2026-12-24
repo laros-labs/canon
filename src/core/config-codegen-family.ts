@@ -69,6 +69,7 @@ export interface TsFamilyCodegenConfig {
   readonly zod_file_suffix?: string;
   readonly store_file_suffix?: string;
   readonly adapter_file_suffix?: string;
+  readonly adapter_out_dir?: string;
   readonly pub_only?: boolean;
   readonly json_schema_ids?: boolean;
   readonly one_of?: boolean;
@@ -82,6 +83,7 @@ export interface PythonFamilyCodegenConfig {
   readonly pydantic_file_suffix?: string;
   readonly store_file_suffix?: string;
   readonly adapter_file_suffix?: string;
+  readonly adapter_out_dir?: string;
   readonly pub_only?: boolean;
   readonly json_schema_ids?: boolean;
   readonly one_of?: boolean;
@@ -113,6 +115,7 @@ const ALLOWED_TS_FAMILY_KEYS = new Set([
   'zod_file_suffix',
   'store_file_suffix',
   'adapter_file_suffix',
+  'adapter_out_dir',
   'pub_only',
   'json_schema_ids',
   'one_of',
@@ -126,6 +129,7 @@ const ALLOWED_PYTHON_FAMILY_KEYS = new Set([
   'pydantic_file_suffix',
   'store_file_suffix',
   'adapter_file_suffix',
+  'adapter_out_dir',
   'pub_only',
   'json_schema_ids',
   'one_of',
@@ -195,6 +199,8 @@ export function parseTsFamilyCodegenConfig(raw: TomlValue): TsFamilyCodegenConfi
   const zodFileSuffix = parseTsSuffix(t.zod_file_suffix, `${section}.zod_file_suffix`, '".zod.canon.ts"');
   const storeFileSuffix = parseTsSuffix(t.store_file_suffix, `${section}.store_file_suffix`, '".store.canon.ts"');
   const adapterFileSuffix = parseTsSuffix(t.adapter_file_suffix, `${section}.adapter_file_suffix`, '".adapter.canon.ts"');
+  const rawAdapterOutDir = readTomlScalar(t.adapter_out_dir, `${section}.adapter_out_dir`, 'opt_string');
+  const adapterOutDir = rawAdapterOutDir !== undefined ? validateSafeRelDir(rawAdapterOutDir, `${section}.adapter_out_dir`) : undefined;
 
   let split: readonly TsAppSplitKind[] | undefined;
   if (t.split !== undefined) {
@@ -216,7 +222,10 @@ export function parseTsFamilyCodegenConfig(raw: TomlValue): TsFamilyCodegenConfi
   const callerRoots = t.caller_roots !== undefined ? parseRelDirList(t.caller_roots, `${section}.caller_roots`) : undefined;
   const unusedPubIgnoreAreas =
     t.unused_pub_ignore_areas !== undefined
-      ? dedupeTrimmedStrings(asStringArray(t.unused_pub_ignore_areas, `${section}.unused_pub_ignore_areas`, []), `${section}.unused_pub_ignore_areas`)
+      ? dedupeTrimmedStrings(
+          asStringArray(t.unused_pub_ignore_areas, `${section}.unused_pub_ignore_areas`, []),
+          `${section}.unused_pub_ignore_areas`,
+        )
       : undefined;
   const bigintTypes =
     t.bigint_types !== undefined
@@ -260,6 +269,7 @@ export function parseTsFamilyCodegenConfig(raw: TomlValue): TsFamilyCodegenConfi
     ...(zodFileSuffix !== undefined ? { zod_file_suffix: zodFileSuffix } : {}),
     ...(storeFileSuffix !== undefined ? { store_file_suffix: storeFileSuffix } : {}),
     ...(adapterFileSuffix !== undefined ? { adapter_file_suffix: adapterFileSuffix } : {}),
+    ...(adapterOutDir !== undefined ? { adapter_out_dir: adapterOutDir } : {}),
     ...(pubOnly !== undefined ? { pub_only: pubOnly } : {}),
     ...(jsonSchemaIds !== undefined ? { json_schema_ids: jsonSchemaIds } : {}),
     ...(oneOf !== undefined ? { one_of: oneOf } : {}),

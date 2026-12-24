@@ -11,11 +11,7 @@ import {
   parseGeneratedLock,
   serializeCoverageWitnessJson,
 } from '../src/core/index.ts';
-import {
-  buildCodegenTargetOptions,
-  isRoutedCodegenTarget,
-  splitCheckAndCodegenTargets,
-} from '../src/cli/codegen-check.ts';
+import { buildCodegenTargetOptions, isRoutedCodegenTarget, splitCheckAndCodegenTargets } from '../src/cli/codegen-check.ts';
 import { resolveCliCodegenTarget } from '../src/cli/target-resolve.ts';
 import { subcommandUsage } from '../src/cli/usage.ts';
 
@@ -420,9 +416,20 @@ target = "typescript"
     expect(e707.status).toBe(1);
     expect(e707.stdout).toContain('E707');
 
-    // Fails on HEAD -> E708
-    writeFileSync(join(ws, 'specs/pricing.canon'), BASE_SPEC, 'utf8');
-    const e708 = runCli(['task', 'verify', '--json'], ws);
+    // Fails on HEAD (when base also genuinely fails) -> E708
+    const wsE708 = makeTempWorkspace({
+      'canon.toml': `[project]
+spec_version = "0.9"
+specs_dir = "specs"
+gen_dir = "generated"
+target = "typescript"
+`,
+      'specs/pricing.canon': BASE_SPEC,
+      '.canon/witnesses/pricing-high-tier.json': VALID_WITNESS,
+    });
+    initGitRepo(wsE708);
+    writeFileSync(join(wsE708, '.canon/task.canon'), TASK_CONTRACT, 'utf8');
+    const e708 = runCli(['task', 'verify', '--json'], wsE708);
     expect(e708.status).toBe(1);
     expect(e708.stdout).toContain('E708');
 
@@ -453,11 +460,7 @@ binds adapter dummy_adapter for typescript = "./dummy.ts"::dummyAdapter
     });
     initGitRepo(ws);
     writeFileSync(join(ws, 'specs/pricing.canon'), adapterSpec, 'utf8');
-    writeFileSync(
-      join(ws, '.canon/task.canon'),
-      TASK_CONTRACT.replace('on spec', 'on adapter("dummy_adapter")'),
-      'utf8',
-    );
+    writeFileSync(join(ws, '.canon/task.canon'), TASK_CONTRACT.replace('on spec', 'on adapter("dummy_adapter")'), 'utf8');
 
     const res = runCli(['task', 'verify', '--json'], ws);
     expect(res.status).toBe(1);

@@ -14,19 +14,8 @@ import type { IrAction, IrQuery, IrRule } from '../../../core/ir/types.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import { enumOrderCmpFnExpr, lookupEnumOrder } from '../shared/emit-value.ts';
 import { typeKey } from './names.ts';
-import {
-  cloneCmdCtx,
-  collectStoreReachable,
-  emitBatchBuilder,
-  emitStoreEffects,
-  vIdent,
-  type CmdCtx,
-} from './store-batch-emit.ts';
-import {
-  findStoreEntityPlan,
-  txCmpCallExpr,
-  txCmpFnExpr,
-} from './store-combinators-emit.ts';
+import { cloneCmdCtx, collectStoreReachable, emitBatchBuilder, emitStoreEffects, vIdent, type CmdCtx } from './store-batch-emit.ts';
+import { findStoreEntityPlan, txCmpCallExpr, txCmpFnExpr } from './store-combinators-emit.ts';
 import { compileAccessPathRowsExpr, compileStoreExpr as compileExpr } from './store-expr-emit.ts';
 import {
   camelIdent,
@@ -42,23 +31,41 @@ function emitQueryFn(lines: string[], q: IrQuery, plan: StoreAreaPlan, txPlan: T
   const usesBigInt = storeIntUsesBigInt(plan.area.areaName, undefined, plan.cfg);
   const vars = new Map<string, string>();
   const varTypes = new Map<string, SemType>();
-  const paramDecls = q.params.map(p => { const vn = vIdent(p.name); vars.set(p.name, vn); varTypes.set(p.name, p.type); return `${vn}: ${storeTypeToTS(p.type, plan)}`; });
+  const paramDecls = q.params.map(p => {
+    const vn = vIdent(p.name);
+    vars.set(p.name, vn);
+    varTypes.set(p.name, p.type);
+    return `${vn}: ${storeTypeToTS(p.type, plan)}`;
+  });
   const paramNames = q.params.map(p => vIdent(p.name));
   const retTs = storeTypeToTS(q.returnType, plan);
   const outTs = q.errorType.kind !== 'never' ? `CanonResult<${retTs}, ${storeTypeToTS(q.errorType, plan)}>` : retTs;
   const ctx: CmdCtx = { plan, txPlan, vars, varTypes, inNext: false, usesBigInt, tmp: { value: 0 } };
-  lines.push(`async function _query_${camelIdent(q.name)}(_batch: SimultaneousBatchBuilder${paramDecls.length > 0 ? ', ' + paramDecls.join(', ') : ''}): Promise<${outTs}> {`);
-  for (const req of q.requires) lines.push(`  if (!(${compileExpr(req, ctx)})) throw new SpecPreconditionError(${JSON.stringify(`Precondition failed in query ${q.name}`)});`);
+  lines.push(
+    `async function _query_${camelIdent(q.name)}(_batch: SimultaneousBatchBuilder${paramDecls.length > 0 ? ', ' + paramDecls.join(', ') : ''}): Promise<${outTs}> {`,
+  );
+  for (const req of q.requires)
+    lines.push(
+      `  if (!(${compileExpr(req, ctx)})) throw new SpecPreconditionError(${JSON.stringify(`Precondition failed in query ${q.name}`)});`,
+    );
   for (const pe of q.preEffects) {
-    if (pe.kind === 'let_expr') { const vn = vIdent(pe.name); lines.push(`  const ${vn} = ${compileExpr(pe.value, ctx)};`); vars.set(pe.name, vn); varTypes.set(pe.name, pe.type); }
-    else if (pe.kind === 'refuse') lines.push(`  if (${compileExpr(pe.condition, ctx)}) return err(${compileExpr(pe.errorExpr, ctx)});`);
+    if (pe.kind === 'let_expr') {
+      const vn = vIdent(pe.name);
+      lines.push(`  const ${vn} = ${compileExpr(pe.value, ctx)};`);
+      vars.set(pe.name, vn);
+      varTypes.set(pe.name, pe.type);
+    } else if (pe.kind === 'refuse') lines.push(`  if (${compileExpr(pe.condition, ctx)}) return err(${compileExpr(pe.errorExpr, ctx)});`);
   }
   const retVal = q.returnExpr !== undefined ? compileExpr(q.returnExpr, ctx) : 'undefined';
   lines.push(`  return ${q.errorType.kind !== 'never' ? `ok(${retVal})` : retVal};`);
   lines.push('}', '');
   if (!isExported) return;
-  lines.push(`export async function ${camelIdent(q.name)}(portOrTx: ${plan.pascal}StorePort | ${plan.pascal}StoreTx${paramDecls.length > 0 ? ', ' + paramDecls.join(', ') : ''}): Promise<${outTs}> {`);
-  lines.push(`  const _exec = (tx: ${plan.pascal}StoreTx): Promise<${outTs}> => _query_${camelIdent(q.name)}(new SimultaneousBatchBuilder(tx)${paramNames.length > 0 ? ', ' + paramNames.join(', ') : ''});`);
+  lines.push(
+    `export async function ${camelIdent(q.name)}(portOrTx: ${plan.pascal}StorePort | ${plan.pascal}StoreTx${paramDecls.length > 0 ? ', ' + paramDecls.join(', ') : ''}): Promise<${outTs}> {`,
+  );
+  lines.push(
+    `  const _exec = (tx: ${plan.pascal}StoreTx): Promise<${outTs}> => _query_${camelIdent(q.name)}(new SimultaneousBatchBuilder(tx)${paramNames.length > 0 ? ', ' + paramNames.join(', ') : ''});`,
+  );
   lines.push(`  return "transact" in portOrTx ? portOrTx.transact(_exec) : _exec(portOrTx);`);
   lines.push('}', '');
 }
@@ -67,19 +74,33 @@ function emitActionFn(lines: string[], act: IrAction, plan: StoreAreaPlan, txPla
   const usesBigInt = storeIntUsesBigInt(plan.area.areaName, undefined, plan.cfg);
   const vars = new Map<string, string>();
   const varTypes = new Map<string, SemType>();
-  const paramDecls = act.params.map(p => { const vn = vIdent(p.name); vars.set(p.name, vn); varTypes.set(p.name, p.type); return `${vn}: ${storeTypeToTS(p.type, plan)}`; });
+  const paramDecls = act.params.map(p => {
+    const vn = vIdent(p.name);
+    vars.set(p.name, vn);
+    varTypes.set(p.name, p.type);
+    return `${vn}: ${storeTypeToTS(p.type, plan)}`;
+  });
   const hasChoose = act.preEffects.some(pe => pe.kind === 'choose');
   const sigParams = hasChoose ? [...paramDecls, '_witnesses?: Readonly<Record<string, unknown>>'] : paramDecls;
   const retTs = storeTypeToTS(act.returnType, plan);
   const outTs = act.errorType.kind !== 'never' ? `CanonResult<${retTs}, ${storeTypeToTS(act.errorType, plan)}>` : retTs;
   const ctx: CmdCtx = { plan, txPlan, vars, varTypes, inNext: false, usesBigInt, tmp: { value: 0 } };
-  lines.push(`export async function ${camelIdent(act.name)}(port: ${plan.pascal}StorePort${sigParams.length > 0 ? ', ' + sigParams.join(', ') : ''}): Promise<${outTs}> {`);
+  lines.push(
+    `export async function ${camelIdent(act.name)}(port: ${plan.pascal}StorePort${sigParams.length > 0 ? ', ' + sigParams.join(', ') : ''}): Promise<${outTs}> {`,
+  );
   lines.push(`  return port.transact(async (tx: ${plan.pascal}StoreTx): Promise<${outTs}> => {`);
   lines.push('    const _batch = new SimultaneousBatchBuilder(tx);');
-  for (const req of act.requires) lines.push(`    if (!(${compileExpr(req, ctx)})) throw new SpecPreconditionError(${JSON.stringify(`Precondition failed in action ${act.name}`)});`);
+  for (const req of act.requires)
+    lines.push(
+      `    if (!(${compileExpr(req, ctx)})) throw new SpecPreconditionError(${JSON.stringify(`Precondition failed in action ${act.name}`)});`,
+    );
   for (const pe of act.preEffects) {
-    if (pe.kind === 'let_expr') { const vn = vIdent(pe.name); lines.push(`    const ${vn} = ${compileExpr(pe.value, ctx)};`); vars.set(pe.name, vn); varTypes.set(pe.name, pe.type); }
-    else if (pe.kind === 'create') {
+    if (pe.kind === 'let_expr') {
+      const vn = vIdent(pe.name);
+      lines.push(`    const ${vn} = ${compileExpr(pe.value, ctx)};`);
+      vars.set(pe.name, vn);
+      varTypes.set(pe.name, pe.type);
+    } else if (pe.kind === 'create') {
       const ent = plan.entitiesByName.get(pe.entityName);
       if (ent === undefined) continue;
       const vn = vIdent(pe.name);
@@ -95,7 +116,8 @@ function emitActionFn(lines: string[], act: IrAction, plan: StoreAreaPlan, txPla
         lines.push(`    const ${vn} = _row_${vn}.${ent.keyField};`);
         lines.push(`    _batch.create${ent.pascal}(_row_${vn});`);
       }
-      vars.set(pe.name, vn); varTypes.set(pe.name, pe.when !== undefined ? { kind: 'option', elem: pe.entityType } : pe.entityType);
+      vars.set(pe.name, vn);
+      varTypes.set(pe.name, pe.when !== undefined ? { kind: 'option', elem: pe.entityType } : pe.entityType);
     } else if (pe.kind === 'create_each') {
       const ent = plan.entitiesByName.get(pe.entityName);
       if (ent === undefined) continue;
@@ -122,7 +144,8 @@ function emitActionFn(lines: string[], act: IrAction, plan: StoreAreaPlan, txPla
         lines.push(`      ${vn}.push(_row_${vn}.${ent.keyField});`);
         lines.push(`    }`);
       }
-      vars.set(pe.name, vn); varTypes.set(pe.name, pe.type);
+      vars.set(pe.name, vn);
+      varTypes.set(pe.name, pe.type);
     } else if (pe.kind === 'choose') {
       const choosePlan = txPlan.chooses.find(c => c.ownerKind === 'action' && c.ownerName === act.name && c.name === pe.name);
       if (choosePlan !== undefined && !choosePlan.hasDominatingBinding) {
@@ -140,7 +163,8 @@ function emitActionFn(lines: string[], act: IrAction, plan: StoreAreaPlan, txPla
         const du = unwrapType(pe.domain.domainType);
         if (du.kind === 'entity') {
           const info = findStoreEntityPlan(plan, du.area, du.name);
-          if (info !== undefined) domainExpr = `(await _batch.listAll${info.depPrefix}${info.ent.pascal}()).map(_r => _r.${info.ent.keyField})`;
+          if (info !== undefined)
+            domainExpr = `(await _batch.listAll${info.depPrefix}${info.ent.pascal}()).map(_r => _r.${info.ent.keyField})`;
         } else if (du.kind === 'bool') {
           domainExpr = '[false, true]';
         } else {
@@ -148,11 +172,12 @@ function emitActionFn(lines: string[], act: IrAction, plan: StoreAreaPlan, txPla
           if (ord !== undefined) domainExpr = JSON.stringify(ord.members);
         }
       }
-      const cmpExpr = choosePlan?.orderBasis === 'order_canonical_entity_key'
-        ? 'compareStoreValues'
-        : txPlan.setOrderBasisFor(pe.itemType) === 'enum_order_declaration'
-          ? enumOrderCmpFnExpr(pe.itemType, txPlan.enumOrders)
-          : 'compareStoreValues';
+      const cmpExpr =
+        choosePlan?.orderBasis === 'order_canonical_entity_key'
+          ? 'compareStoreValues'
+          : txPlan.setOrderBasisFor(pe.itemType) === 'enum_order_declaration'
+            ? enumOrderCmpFnExpr(pe.itemType, txPlan.enumOrders)
+            : 'compareStoreValues';
       lines.push(`    const ${cVar}_raw: readonly (${itemTs})[] = ${domainExpr};`);
       if (pe.where !== undefined) {
         lines.push(`    const ${cVar}_filt: (${itemTs})[] = [];`);
@@ -161,19 +186,29 @@ function emitActionFn(lines: string[], act: IrAction, plan: StoreAreaPlan, txPla
       } else {
         lines.push(`    const ${cVar} = dedupSortBy(${cVar}_raw, _x => _x, ${cmpExpr});`);
       }
-      lines.push(`    const _hasW_${vn} = _witnesses !== undefined && Object.prototype.hasOwnProperty.call(_witnesses, ${JSON.stringify(pe.binderName)});`);
+      lines.push(
+        `    const _hasW_${vn} = _witnesses !== undefined && Object.prototype.hasOwnProperty.call(_witnesses, ${JSON.stringify(pe.binderName)});`,
+      );
       lines.push(`    let ${vn}: ${itemTs};`);
       lines.push(`    if (_hasW_${vn}) {`);
       lines.push(`      const _wVal_${vn} = _witnesses![${JSON.stringify(pe.binderName)}] as ${itemTs};`);
-      lines.push(`      if (!${cVar}.some(_c => storeValuesEqual(_c, _wVal_${vn}))) throw new SpecPreconditionError(${JSON.stringify(`Invalid choose witness for "${pe.binderName}" in action "${act.name}"`)});`);
+      lines.push(
+        `      if (!${cVar}.some(_c => storeValuesEqual(_c, _wVal_${vn}))) throw new SpecPreconditionError(${JSON.stringify(`Invalid choose witness for "${pe.binderName}" in action "${act.name}"`)});`,
+      );
       lines.push(`      ${vn} = _wVal_${vn};`);
       lines.push(`    } else if (${cVar}.length === 0) {`);
-      lines.push(`      throw new SpecPreconditionError(${JSON.stringify(`Empty choose domain for "${pe.binderName}" in action "${act.name}"`)});`);
+      lines.push(
+        `      throw new SpecPreconditionError(${JSON.stringify(`Empty choose domain for "${pe.binderName}" in action "${act.name}"`)});`,
+      );
       lines.push(`    } else {`);
       lines.push(`      ${vn} = ${cVar}[0]!;`);
       lines.push(`    }`);
-      vars.set(pe.name, vn); varTypes.set(pe.name, pe.itemType);
-      if (pe.binderName !== pe.name) { vars.set(pe.binderName, vn); varTypes.set(pe.binderName, pe.itemType); }
+      vars.set(pe.name, vn);
+      varTypes.set(pe.name, pe.itemType);
+      if (pe.binderName !== pe.name) {
+        vars.set(pe.binderName, vn);
+        varTypes.set(pe.binderName, pe.itemType);
+      }
     } else if (pe.kind === 'refuse') {
       lines.push(`    if (${compileExpr(pe.condition, ctx)}) return err(${compileExpr(pe.errorExpr, ctx)});`);
     }
@@ -190,9 +225,16 @@ function emitHelperRule(lines: string[], rule: IrRule, plan: StoreAreaPlan, txPl
   const usesBigInt = storeIntUsesBigInt(plan.area.areaName, undefined, plan.cfg);
   const vars = new Map<string, string>();
   const varTypes = new Map<string, SemType>();
-  const paramDecls = rule.params.map(p => { const vn = vIdent(p.name); vars.set(p.name, vn); varTypes.set(p.name, p.type); return `${vn}: ${storeTypeToTS(p.type, plan)}`; });
+  const paramDecls = rule.params.map(p => {
+    const vn = vIdent(p.name);
+    vars.set(p.name, vn);
+    varTypes.set(p.name, p.type);
+    return `${vn}: ${storeTypeToTS(p.type, plan)}`;
+  });
   const ctx: CmdCtx = { plan, txPlan, vars, varTypes, inNext: false, usesBigInt, tmp: { value: 0 } };
-  lines.push(`async function ${camelIdent(rule.name)}(_batch: SimultaneousBatchBuilder${paramDecls.length > 0 ? ', ' + paramDecls.join(', ') : ''}): Promise<${storeTypeToTS(rule.returnType, plan)}> {`);
+  lines.push(
+    `async function ${camelIdent(rule.name)}(_batch: SimultaneousBatchBuilder${paramDecls.length > 0 ? ', ' + paramDecls.join(', ') : ''}): Promise<${storeTypeToTS(rule.returnType, plan)}> {`,
+  );
   if (rule.body.kind === 'expr') lines.push(`  return ${compileExpr(rule.body.expr, ctx)};`);
   else {
     for (const br of rule.body.branches) {
@@ -223,28 +265,56 @@ export function emitStoreCommandsFile(
   const actions = pubOnly ? plan.irArea.actions.filter(a => pubActions.has(a.name)) : plan.irArea.actions;
   const queries = pubOnly ? plan.irArea.queries.filter(q => pubQueries.has(q.name)) : plan.irArea.queries;
   const exportedQueryNames = new Set(queries.map(q => q.name));
-  const reachable = pubOnly ? collectStoreReachable(plan.irArea, actions, queries) : { rules: plan.irArea.rules.filter(r => !r.isGhost), queries: plan.irArea.queries };
+  const reachable = pubOnly
+    ? collectStoreReachable(plan.irArea, actions, queries)
+    : { rules: plan.irArea.rules.filter(r => !r.isGhost), queries: plan.irArea.queries };
 
   const storeImports = new Set<string>([`${plan.pascal}MutationBatch`, `${plan.pascal}StorePort`, `${plan.pascal}StoreTx`]);
   if (plan.physicalStateFields.length > 0) storeImports.add(`${plan.pascal}StateRow`);
-  for (const e of plan.entities) { storeImports.add(storeEntityKeyType(e)); storeImports.add(storeEntityRowType(e)); }
+  for (const e of plan.entities) {
+    storeImports.add(storeEntityKeyType(e));
+    storeImports.add(storeEntityRowType(e));
+  }
   for (const de of plan.depEntities) {
     const pfx = pascalIdent(de.area);
     storeImports.add(storeEntityKeyType(de, pfx));
     storeImports.add(storeEntityRowType(de, pfx));
   }
   const addAlias = (t: SemType): void => {
-    if (t.kind === 'refined_alias') { const n = plan.tsNameByKey.get(typeKey(t.area, t.name)); if (n) storeImports.add(n); addAlias(t.base); return; }
+    if (t.kind === 'refined_alias') {
+      const n = plan.tsNameByKey.get(typeKey(t.area, t.name));
+      if (n) storeImports.add(n);
+      addAlias(t.base);
+      return;
+    }
     const u = unwrapType(t);
-    if ((u.kind === 'record' && u.area && u.name) || u.kind === 'union') { const n = plan.tsNameByKey.get(typeKey(u.area!, u.name!)); if (n) storeImports.add(n); }
+    if ((u.kind === 'record' && u.area && u.name) || u.kind === 'union') {
+      const n = plan.tsNameByKey.get(typeKey(u.area!, u.name!));
+      if (n) storeImports.add(n);
+    }
     if (u.kind === 'option' || u.kind === 'list' || u.kind === 'set' || u.kind === 'interval') addAlias(u.elem);
-    else if (u.kind === 'result') { addAlias(u.ok); addAlias(u.err); }
-    else if (u.kind === 'map') { addAlias(u.key); addAlias(u.value); }
-    else if (u.kind === 'tuple') for (const el of u.elems) addAlias(el);
+    else if (u.kind === 'result') {
+      addAlias(u.ok);
+      addAlias(u.err);
+    } else if (u.kind === 'map') {
+      addAlias(u.key);
+      addAlias(u.value);
+    } else if (u.kind === 'tuple') for (const el of u.elems) addAlias(el);
   };
-  for (const r of reachable.rules) { for (const p of r.params) addAlias(p.type); addAlias(r.returnType); }
-  for (const q of reachable.queries) { for (const p of q.params) addAlias(p.type); addAlias(q.returnType); addAlias(q.errorType); }
-  for (const a of actions) { for (const p of a.params) addAlias(p.type); addAlias(a.returnType); addAlias(a.errorType); }
+  for (const r of reachable.rules) {
+    for (const p of r.params) addAlias(p.type);
+    addAlias(r.returnType);
+  }
+  for (const q of reachable.queries) {
+    for (const p of q.params) addAlias(p.type);
+    addAlias(q.returnType);
+    addAlias(q.errorType);
+  }
+  for (const a of actions) {
+    for (const p of a.params) addAlias(p.type);
+    addAlias(a.returnType);
+    addAlias(a.errorType);
+  }
 
   const bodyLines: string[] = [];
   emitBatchBuilder(bodyLines, plan);
@@ -253,15 +323,48 @@ export function emitStoreCommandsFile(
   for (const a of actions) emitActionFn(bodyLines, a, plan, txPlan);
   const bodyText = bodyLines.join('\n').trimEnd() + '\n';
 
-  const needsBoxedOpt = plan.usesBoxedOption || bodyText.includes('canonSome(') || bodyText.includes('canonNone()') || bodyText.includes('CanonOption<');
-  const rtImports = ['DuplicateEffectWriteError', 'SpecPreconditionError', 'SpecUniqueConstraintError', 'compareStoreValues', 'dedupSortBy', 'err', 'ok', 'storeKeyTag', 'storeValuesEqual'];
+  const needsBoxedOpt =
+    plan.usesBoxedOption || bodyText.includes('canonSome(') || bodyText.includes('canonNone()') || bodyText.includes('CanonOption<');
+  const rtImports = [
+    'DuplicateEffectWriteError',
+    'SpecPreconditionError',
+    'SpecUniqueConstraintError',
+    'compareStoreValues',
+    'dedupSortBy',
+    'err',
+    'ok',
+    'storeKeyTag',
+    'storeValuesEqual',
+  ];
   if (needsBoxedOpt) rtImports.push('canonSome', 'canonNone');
   if (plan.usesDecimal) {
-    rtImports.push('parseCanonDecimalLiteral', 'addCanonDecimal', 'subCanonDecimal', 'mulCanonDecimal', 'negCanonDecimal', 'absCanonDecimal', 'divCanonDecimal', 'roundCanonDecimal', 'fitCanonDecimal', 'decimalFromInt', 'sumCanonDecimals');
+    rtImports.push(
+      'parseCanonDecimalLiteral',
+      'addCanonDecimal',
+      'subCanonDecimal',
+      'mulCanonDecimal',
+      'negCanonDecimal',
+      'absCanonDecimal',
+      'divCanonDecimal',
+      'roundCanonDecimal',
+      'fitCanonDecimal',
+      'decimalFromInt',
+      'sumCanonDecimals',
+    );
     if (plan.decimalRuntime === 'builtin') rtImports.push('makeCanonDecimal');
   }
   if (plan.usesInterval) {
-    rtImports.push('intervalOf', 'intervalIsEmpty', 'intervalOverlaps', 'intervalContainsElem', 'intervalContains', 'intervalAdjacent', 'intervalIntersect', 'intervalSpanInt', 'intervalSpanTimestamp');
+    rtImports.push(
+      'intervalOf',
+      'intervalIsEmpty',
+      'intervalOverlaps',
+      'intervalContainsElem',
+      'intervalContains',
+      'intervalAdjacent',
+      'intervalIntersect',
+      'intervalSpanInt',
+      'intervalSpanTimestamp',
+    );
     if (plan.usesDecimal) rtImports.push('intervalSpanDecimal');
   }
   const typeImportExtras = needsBoxedOpt ? ', CanonOption, CanonResult' : ', CanonResult';

@@ -277,6 +277,8 @@ export function collectAreaCrossRefs(area: AreaEnv): {
           if (g.kind === 'typed') {
             if (g.typeRef.area !== undefined) refs.push(g.typeRef);
             if (g.fields !== undefined) for (const f of g.fields) collectQualifiedTypeRefsFromExpr(f.value, refs, qualifiedNames);
+          } else if (g.kind === 'state') {
+            collectQualifiedTypeRefsFromExpr(g.value, refs, qualifiedNames);
           } else if (g.value.kind === 'CreateExpr') {
             collectQualifiedTypeRefsFromCreateExpr(g.value, refs, qualifiedNames, true);
           } else {

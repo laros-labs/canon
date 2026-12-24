@@ -143,7 +143,10 @@ export function populateEnumSkeleton(
       addDiag(diags, 'E222', fileForSpan(area, span), span, `Subset "${subName.name}" cannot be empty.`, { area: area.areaName });
     }
     const orderedMembers = members.filter(m => subSeen.has(m));
-    const subIntValues = intValues !== undefined ? new Map(orderedMembers.flatMap(m => (intValues.has(m) ? [[m, intValues.get(m)!] as const] : []))) : undefined;
+    const subIntValues =
+      intValues !== undefined
+        ? new Map(orderedMembers.flatMap(m => (intValues.has(m) ? [[m, intValues.get(m)!] as const] : [])))
+        : undefined;
     const subType: SemType = {
       kind: 'subset',
       area: area.areaName,

@@ -112,9 +112,7 @@ pub query get_balance() -> Int
     expect(defaultFiles[0]!.content).toContain('"withdraw_internal"');
     expect(defaultFiles[0]!.content).not.toContain('ghost_witnesses');
 
-    const pubFiles = generatePythonAdapterProgram(env, {
-      py_adapter: { out_dir: 'gen/adapters', pub_only: true, file_suffix: '_adp.py' },
-    });
+    const pubFiles = generatePythonAdapterProgram(env, { codegen: { out_dir: 'gen/adapters', pub_only: true, file_suffix: '_adp.py' } });
     expect(pubFiles[0]!.path).toBe('gen/adapters/wallet_adp.py');
     expect(pubFiles[0]!.content).toContain('"deposit"');
     expect(pubFiles[0]!.content).not.toContain('"withdraw_internal"');
@@ -515,11 +513,7 @@ law pure_unsup [pure]
         makeDiagnostic('E403', 'orders.canon', span, 'Pure law wire decode error: bad int', { area: 'orders' }),
       ];
 
-      const sampleTrace = {
-        version: '1',
-        area: 'orders',
-        steps: [{ kind: 'action' as const, action: 'bump', args: { n: 5 } }],
-      };
+      const sampleTrace = { version: '1', area: 'orders', steps: [{ kind: 'action' as const, action: 'bump', args: { n: 5 } }] };
 
       const res1 = buildPythonAreaCoverageReport({
         area,
@@ -532,10 +526,9 @@ law pure_unsup [pure]
         cliSeed: 7,
         diagnostics: diags,
         vacuousLaws: [{ law: 'reach_big', runs: 50, adapter: undefined }],
+        lawHits: [{ law: 'reach_big', context: 'adapter_observed', adapter: 'py_mem', hits: 1, runs: 50 }],
         missingCapabilitiesByAdapter: { py_mem: { cap_law: 'hydrate' } },
-        coverageWitnessData: {
-          'orders::reach_big::adapter_observed::py_mem': { trace: sampleTrace, seed: 7, stateOrigin: 'reached' },
-        },
+        coverageWitnessData: { 'orders::reach_big::adapter_observed::py_mem': { trace: sampleTrace, seed: 7, stateOrigin: 'reached' } },
       });
 
       const obs = res1.report.obligations;
@@ -557,7 +550,11 @@ law pure_unsup [pure]
       expect(statuses.has('unsupported')).toBe(true);
       expect(statuses.has('missing_adapter_capability')).toBe(true);
 
-      const parsed = JSON.parse(formatCoverageReportJson(res1.report)) as { version: number; note: string; summary: Record<string, number> };
+      const parsed = JSON.parse(formatCoverageReportJson(res1.report)) as {
+        version: number;
+        note: string;
+        summary: Record<string, number>;
+      };
       expect(parsed.version).toBe(1);
       expect(parsed.note).toBe(BUDGET_EXHAUSTED_NOTE);
 
@@ -599,7 +596,9 @@ law pure_unsup [pure]
         executedAdapters: [],
         diagnostics: [],
       });
-      expect(resSkip.report.obligations.filter(o => o.context === 'adapter_observed').every(o => o.status === 'budget_exhausted')).toBe(true);
+      expect(resSkip.report.obligations.filter(o => o.context === 'adapter_observed').every(o => o.status === 'budget_exhausted')).toBe(
+        true,
+      );
 
       // Stale guardFingerprint invalidation & regeneration with real evidence.
       const stale: CoverageWitnessFile = { ...saved, guardFingerprint: 'v1:00000000deadbeef' };
@@ -612,9 +611,8 @@ law pure_unsup [pure]
         selectedAdapterIds: ['py_mem'],
         executedAdapters: ['py_mem'],
         diagnostics: [],
-        coverageWitnessData: {
-          'orders::reach_big::adapter_observed::py_mem': { trace: sampleTrace, seed: 7, stateOrigin: 'reached' },
-        },
+        lawHits: [{ law: 'reach_big', context: 'adapter_observed', adapter: 'py_mem', hits: 1, runs: 50 }],
+        coverageWitnessData: { 'orders::reach_big::adapter_observed::py_mem': { trace: sampleTrace, seed: 7, stateOrigin: 'reached' } },
       });
       expect(resStale.staleCacheCount).toBe(1);
       const regenerated = parseCoverageWitnessJson(readFileSync(reachCacheFile, 'utf8'), reachCacheFile);

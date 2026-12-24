@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'bun:test';
@@ -37,19 +37,32 @@ function linkZod(dir: string): void {
 }
 
 function writeTsConfig(dir: string, outDir: string): void {
-  writeFileSync(join(dir, 'tsconfig.json'), JSON.stringify({
-    compilerOptions: {
-      target: 'ES2022', module: 'NodeNext', moduleResolution: 'NodeNext',
-      strict: true, declaration: true, skipLibCheck: true, outDir, rootDir: dir,
-    },
-    include: ['./*.ts'],
-  }), 'utf8');
+  writeFileSync(
+    join(dir, 'tsconfig.json'),
+    JSON.stringify({
+      compilerOptions: {
+        target: 'ES2022',
+        module: 'NodeNext',
+        moduleResolution: 'NodeNext',
+        strict: true,
+        declaration: true,
+        skipLibCheck: true,
+        outDir,
+        rootDir: dir,
+      },
+      include: ['./*.ts'],
+    }),
+    'utf8',
+  );
 }
 
 function emitFiles(src: string, area: string, target: 'ts-app' | 'ts-zod' | 'python-app' | 'py-pydantic', outDir: string): string[] {
   const { program } = checkInline(src, `${area}.canon`);
   const reg = new EmitterRegistry()
-    .register(tsAppEmitter).register(tsZodEmitter).register(pythonAppEmitter).register(pythonPydanticEmitter);
+    .register(tsAppEmitter)
+    .register(tsZodEmitter)
+    .register(pythonAppEmitter)
+    .register(pythonPydanticEmitter);
   const out = emitProgram(program, { registry: reg, targets: [target] });
   const written: string[] = [];
   for (const f of out[0]?.files ?? []) {
@@ -78,14 +91,24 @@ describe('v0.9 audit2 wire parity fixes (#10-#14, E315, ov_rename_collide)', () 
 
   test('#14 epoch_ms guard: zod-types does not emit unused _canonParseIsoDurationMs', () => {
     const dir = makeTmp('canon-b2-epoch-');
-    const files = emitFiles(`canon 0.9\narea ep codec with { temporal: "epoch_ms" }\npub record Box { d: Duration }\n`, 'ep', 'ts-zod', dir);
+    const files = emitFiles(
+      `canon 0.9\narea ep codec with { temporal: "epoch_ms" }\npub record Box { d: Duration }\n`,
+      'ep',
+      'ts-zod',
+      dir,
+    );
     const src = readFileSync(files[0]!, 'utf8');
     expect(src.includes('_canonParseIsoDurationMs')).toBe(false);
   });
 
   test('#12 throws explicit error on unsupported closed default expressions', () => {
     const span = { start: { line: 1, col: 1, offset: 0 }, end: { line: 1, col: 1, offset: 0 } };
-    const badExpr = { kind: 'call' as const, callee: { kind: 'ref' as const, name: { segments: [{ name: 'unknown_fn', span }], span }, span }, args: [], span };
+    const badExpr = {
+      kind: 'call' as const,
+      callee: { kind: 'ref' as const, name: { segments: [{ name: 'unknown_fn', span }], span }, span },
+      args: [],
+      span,
+    };
     const meta = { areaCodec: {}, byTypeName: new Map() };
     expect(() => compileTsClosedDefaultExpr(badExpr, { kind: 'int' }, meta, {})).toThrow();
     expect(() => compilePyClosedDefault(badExpr, { kind: 'int' }, {}, meta, 'field_arg')).toThrow();
@@ -186,8 +209,20 @@ console.log(JSON.stringify({
     expect(res.status, res.stdout + res.stderr).toBe(0);
     const data = JSON.parse(res.stdout.trim());
     const expectedDur: Record<string, boolean> = {
-      PT2H: true, 'PT1H2M3.5S': true, '-PT5S': true, P1DT2H: true, PT0S: true,
-      '': false, P: false, PT: false, P1DT: false, P1Y: false, '+PT1S': false, 'PT1.0000S': false, 'PT1.0001S': false, abc: false,
+      PT2H: true,
+      'PT1H2M3.5S': true,
+      '-PT5S': true,
+      P1DT2H: true,
+      PT0S: true,
+      '': false,
+      P: false,
+      PT: false,
+      P1DT: false,
+      P1Y: false,
+      '+PT1S': false,
+      'PT1.0000S': false,
+      'PT1.0001S': false,
+      abc: false,
     };
     expect(data.appDur).toEqual(expectedDur);
     expect(data.zodDur).toEqual(expectedDur);
@@ -279,16 +314,40 @@ print(json.dumps({
     expect(res.status, res.stdout + res.stderr).toBe(0);
     const data = JSON.parse(res.stdout.trim());
     const expectedDur: Record<string, boolean> = {
-      PT2H: true, 'PT1H2M3.5S': true, '-PT5S': true, P1DT2H: true, PT0S: true,
-      '': false, P: false, PT: false, P1DT: false, P1Y: false, '+PT1S': false, 'PT1.0000S': false, 'PT1.0001S': false, abc: false,
+      PT2H: true,
+      'PT1H2M3.5S': true,
+      '-PT5S': true,
+      P1DT2H: true,
+      PT0S: true,
+      '': false,
+      P: false,
+      PT: false,
+      P1DT: false,
+      P1Y: false,
+      '+PT1S': false,
+      'PT1.0000S': false,
+      'PT1.0001S': false,
+      abc: false,
     };
     expect(data.appDur).toEqual(expectedDur);
     expect(data.pydDur).toEqual(expectedDur);
     expect(data.defs).toEqual({
-      app_add: 3, app_neg: '-1.50', app_scaled: '1.50', app_sum: '1.75',
-      app_neg_expr: -3, app_div: 3, app_mod: 1, app_if: 10,
-      pyd_add: 3, pyd_neg: '-1.50', pyd_scaled: '1.50', pyd_sum: '1.75',
-      pyd_neg_expr: -3, pyd_div: 3, pyd_mod: 1, pyd_if: 10,
+      app_add: 3,
+      app_neg: '-1.50',
+      app_scaled: '1.50',
+      app_sum: '1.75',
+      app_neg_expr: -3,
+      app_div: 3,
+      app_mod: 1,
+      app_if: 10,
+      pyd_add: 3,
+      pyd_neg: '-1.50',
+      pyd_scaled: '1.50',
+      pyd_sum: '1.75',
+      pyd_neg_expr: -3,
+      pyd_div: 3,
+      pyd_mod: 1,
+      pyd_if: 10,
     });
   });
 
@@ -307,32 +366,51 @@ pub type ScUnion =
     const pyApp = emitFiles(spec, 'sc', 'python-app', dir);
     const pyPyd = emitFiles(spec, 'sc', 'py-pydantic', dir);
 
-    writeFileSync(join(dir, 'tsconfig.json'), JSON.stringify({
-      compilerOptions: { target: 'ES2022', module: 'NodeNext', moduleResolution: 'NodeNext', strict: true, outDir: 'dist', rootDir: '.', declaration: true },
-      include: ['*.ts'],
-    }));
+    writeFileSync(
+      join(dir, 'tsconfig.json'),
+      JSON.stringify({
+        compilerOptions: {
+          target: 'ES2022',
+          module: 'NodeNext',
+          moduleResolution: 'NodeNext',
+          strict: true,
+          outDir: 'dist',
+          rootDir: '.',
+          declaration: true,
+        },
+        include: ['*.ts'],
+      }),
+    );
     const tsc = spawnSync(TSC_BIN, ['-p', join(dir, 'tsconfig.json')], { encoding: 'utf8' });
     expect(tsc.status, tsc.stdout + tsc.stderr).toBe(0);
 
-    const appJs = tsApp.find(f => !f.includes('runtime'))!.slice(dir.length + 1).replace(/\.ts$/, '.js');
+    const appJs = tsApp
+      .find(f => !f.includes('runtime'))!
+      .slice(dir.length + 1)
+      .replace(/\.ts$/, '.js');
     const zodJs = tsZod[0]!.slice(dir.length + 1).replace(/\.ts$/, '.js');
-    const runTs = spawnSync(process.execPath, [
-      '--input-type=module',
-      '-e',
-      `import * as app from './dist/${appJs}';
+    const runTs = spawnSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `import * as app from './dist/${appJs}';
 import * as zod from './dist/${zodJs}';
 const out = {
   app: [app.decodeScUnion({ tag: 'd_and' }).value.v, app.decodeScUnion({ tag: 'd_or' }).value.v, app.decodeScUnion({ tag: 'd_imp' }).value.v],
   zod: [zod.ScUnionSchema.parse({ tag: 'd_and' }).v, zod.ScUnionSchema.parse({ tag: 'd_or' }).v, zod.ScUnionSchema.parse({ tag: 'd_imp' }).v],
 };
 console.log(JSON.stringify(out));`,
-    ], { cwd: dir, encoding: 'utf8' });
+      ],
+      { cwd: dir, encoding: 'utf8' },
+    );
     expect(runTs.status, runTs.stderr).toBe(0);
     expect(JSON.parse(runTs.stdout.trim())).toEqual({ app: [false, true, true], zod: [false, true, true] });
 
     const appMod = pyApp[0]!.slice(dir.length + 1).replace(/\.py$/, '');
     const pydMod = pyPyd[0]!.slice(dir.length + 1).replace(/\.py$/, '');
-    const runPy = runPython(['-c',
+    const runPy = runPython([
+      '-c',
       `import json, importlib, sys
 from pydantic import TypeAdapter
 sys.path.insert(0, ${JSON.stringify(dir)})
@@ -371,19 +449,35 @@ pub type Wrapper =
     const pyApp = emitFiles(spec, 'mu', 'python-app', dir);
     const pyPyd = emitFiles(spec, 'mu', 'py-pydantic', dir);
 
-    writeFileSync(join(dir, 'tsconfig.json'), JSON.stringify({
-      compilerOptions: { target: 'ES2022', module: 'NodeNext', moduleResolution: 'NodeNext', strict: true, outDir: 'dist', rootDir: '.', declaration: true },
-      include: ['*.ts'],
-    }));
+    writeFileSync(
+      join(dir, 'tsconfig.json'),
+      JSON.stringify({
+        compilerOptions: {
+          target: 'ES2022',
+          module: 'NodeNext',
+          moduleResolution: 'NodeNext',
+          strict: true,
+          outDir: 'dist',
+          rootDir: '.',
+          declaration: true,
+        },
+        include: ['*.ts'],
+      }),
+    );
     const tsc = spawnSync(TSC_BIN, ['-p', join(dir, 'tsconfig.json')], { encoding: 'utf8' });
     expect(tsc.status, tsc.stdout + tsc.stderr).toBe(0);
 
-    const appJs = tsApp.find(f => !f.includes('runtime'))!.slice(dir.length + 1).replace(/\.ts$/, '.js');
+    const appJs = tsApp
+      .find(f => !f.includes('runtime'))!
+      .slice(dir.length + 1)
+      .replace(/\.ts$/, '.js');
     const zodJs = tsZod[0]!.slice(dir.length + 1).replace(/\.ts$/, '.js');
-    const runTs = spawnSync(process.execPath, [
-      '--input-type=module',
-      '-e',
-      `import * as app from './dist/${appJs}';
+    const runTs = spawnSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `import * as app from './dist/${appJs}';
 import * as zod from './dist/${zodJs}';
 console.log(JSON.stringify({
   appWrap: app.decodeWrapper({ tag: 'wrap' }),
@@ -391,7 +485,9 @@ console.log(JSON.stringify({
   zodWrap: zod.WrapperSchema.parse({ tag: 'wrap' }),
   zodPop: zod.MixedSchema.parse({ tag: 'populated', userId: 'u1' }),
 }));`,
-    ], { cwd: dir, encoding: 'utf8' });
+      ],
+      { cwd: dir, encoding: 'utf8' },
+    );
     expect(runTs.status, runTs.stderr).toBe(0);
     const tsData = JSON.parse(runTs.stdout.trim());
     expect(tsData.appWrap.ok).toBe(true);
@@ -403,7 +499,8 @@ console.log(JSON.stringify({
 
     const appMod = pyApp[0]!.slice(dir.length + 1).replace(/\.py$/, '');
     const pydMod = pyPyd[0]!.slice(dir.length + 1).replace(/\.py$/, '');
-    const runPy = runPython(['-c',
+    const runPy = runPython([
+      '-c',
       `import json, importlib, sys
 from pydantic import TypeAdapter
 sys.path.insert(0, ${JSON.stringify(dir)})

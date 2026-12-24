@@ -54,14 +54,16 @@ export function resolveRecordRestField(
     );
     return;
   }
-  (recordSemType as {
-    restField?: {
-      readonly name: string;
-      readonly keyType: SemType;
-      readonly valueType: SemType;
-      readonly lenBounds?: { readonly min: number; readonly max: number };
-    };
-  }).restField = {
+  (
+    recordSemType as {
+      restField?: {
+        readonly name: string;
+        readonly keyType: SemType;
+        readonly valueType: SemType;
+        readonly lenBounds?: { readonly min: number; readonly max: number };
+      };
+    }
+  ).restField = {
     name: rf.name.name,
     keyType: rfUnwrapped.key,
     valueType: rfUnwrapped.value,

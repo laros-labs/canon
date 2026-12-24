@@ -78,7 +78,7 @@ Beyond stateful adapter fuzzing, `canon test` verifies `binds schema` types agai
 
 Use `--area`, `--adapter`, `--all`, `--runs`, `--seed`, `--draft`, `--replay-witnesses`, `--coverage-report`, `--witness-cache <dir>`, `--no-witness-cache`, and `--quiet-warnings` (repo-wide `W514`/`W515` warnings stay silenced by default in `canon test`) to focus or reproduce runs. Narrowing `canon test --area <name>` skips workspace-wide cross-area ownership/import checks while keeping `binds schema`, `binds fn`, and `binds adapter` checks (`E501`/`E502`/`W503`/`E510`) active for the selected area. Declaration and oracle ordering is canonicalized by symbol name so moving declarations between `fragment area` files preserves seed exploration deterministically.
 
-When a bound adapter lacks `hydrate()`, `[reachable]` search replays only `init()`-rooted `example` prefixes (keeping full example traces ahead of sub-prefixes so long traces never evict shorter complete examples). When `hydrate()` is implemented or the area has `reads` dependencies, cross-area `given`-seeded examples and sampled imported worlds feed constructed fallback search with `stateOrigin: "constructed"`, calling `hydrate()` whenever local or imported entities differ from initial state.
+When a bound adapter lacks `hydrate()`, `[reachable]` search replays only `init()`-rooted `example` prefixes (keeping full example traces ahead of sub-prefixes so long traces never evict shorter complete examples). When `hydrate()` is implemented or the area has `reads` dependencies, `given`-seeded examples (including `given state.<field> = <expr>` and `given <area>::state.<field> = <expr>`) and sampled imported worlds feed constructed fallback search with `stateOrigin: "constructed"`, calling `hydrate()` whenever local state/entities or imported entities differ from initial state.
 
 ## Implement an adapter
 
@@ -86,14 +86,14 @@ When a bound adapter lacks `hydrate()`, `[reachable]` search replays only `init(
 
 Import `SpecAdapter` from `@laros/canon`. Its type parameters describe the driver, oracle state, and action and query inputs and outputs. TypeScript adapter methods return promises.
 
-| Method                                          | Contract                                                                        |
-| ------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `init(atoms, handles, imported?, worldSeed?)`     | Create the driver, receive optional `imported` state and `worldSeed`, bind atoms. |
-| `step(driver, call, handles)`                     | Invoke an action and return its outcome.                                        |
-| `query(driver, call, handles)`                    | Optionally probe the driver without advancing state.                            |
-| `project(driver, handles)`                        | Optionally report the current entities and singleton state.                     |
-| `hydrate(state, handles)`                         | Optionally initialize a driver from a full `OracleState` snapshot (incl. `imported`). |
-| `teardown(driver)`                                | Optionally release driver resources.                                            |
+| Method                                        | Contract                                                                              |
+| --------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `init(atoms, handles, imported?, worldSeed?)` | Create the driver, receive optional `imported` state and `worldSeed`, bind atoms.     |
+| `step(driver, call, handles)`                 | Invoke an action and return its outcome.                                              |
+| `query(driver, call, handles)`                | Optionally probe the driver without advancing state.                                  |
+| `project(driver, handles)`                    | Optionally report the current entities and singleton state.                           |
+| `hydrate(state, handles)`                     | Optionally initialize a driver from a full `OracleState` snapshot (incl. `imported`). |
+| `teardown(driver)`                            | Optionally release driver resources.                                                  |
 
 An action outcome has an `action` name and either a `result` on success or an `error` on refusal. A `Unit` action can omit `result`.
 

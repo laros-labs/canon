@@ -141,21 +141,12 @@ export function reviveWitnessValueForType(raw: unknown, semType: SemType, area: 
           if (!Array.isArray(pair) || pair.length !== 2) {
             throw new Error('Expected Map entry to be a [key, value] 2-element array.');
           }
-          return {
-            key: revive(pair[0], u.key),
-            value: revive(pair[1], u.value),
-          };
+          return { key: revive(pair[0], u.key), value: revive(pair[1], u.value) };
         });
         return { kind: 'map', entries };
       }
       if (isPlainObject(val)) {
-        return {
-          kind: 'map',
-          entries: Object.entries(val).map(([k, v]) => ({
-            key: revive(k, u.key),
-            value: revive(v, u.value),
-          })),
-        };
+        return { kind: 'map', entries: Object.entries(val).map(([k, v]) => ({ key: revive(k, u.key), value: revive(v, u.value) })) };
       }
       throw new Error(`Expected Map entries array or object, got ${typeof val}.`);
     }
@@ -163,21 +154,13 @@ export function reviveWitnessValueForType(raw: unknown, semType: SemType, area: 
       if (!isPlainObject(val) || !Object.hasOwn(val, 'start') || !Object.hasOwn(val, 'end')) {
         throw new Error('Expected Interval object with "start" and "end".');
       }
-      return {
-        kind: 'interval',
-        start: revive(val['start'], u.elem),
-        end: revive(val['end'], u.elem),
-      };
+      return { kind: 'interval', start: revive(val['start'], u.elem), end: revive(val['end'], u.elem) };
     }
     case 'result': {
       if (!isPlainObject(val) || typeof val['ok'] !== 'boolean' || !Object.hasOwn(val, 'value')) {
         throw new Error('Expected Result object with boolean "ok" and "value".');
       }
-      return {
-        kind: 'result',
-        ok: val['ok'],
-        value: revive(val['value'], val['ok'] ? u.ok : u.err),
-      };
+      return { kind: 'result', ok: val['ok'], value: revive(val['value'], val['ok'] ? u.ok : u.err) };
     }
     case 'union': {
       if (typeof val === 'string') {
@@ -246,12 +229,7 @@ export function validateWitnessValue(
     value = reviveWitnessValueForType(raw, semType, area, program);
   } catch (err) {
     const message = `Invalid witness ${label}: ${err instanceof Error ? err.message : String(err)}`;
-    return {
-      ok: false,
-      reason: 'domain_violation',
-      message,
-      ...(opts?.path !== undefined ? { path: opts.path } : {}),
-    };
+    return { ok: false, reason: 'domain_violation', message, ...(opts?.path !== undefined ? { path: opts.path } : {}) };
   }
   const chk = checkValueMatchesType(value, semType, area, program, opts?.stateReader, opts?.state);
   if (!chk.ok) {

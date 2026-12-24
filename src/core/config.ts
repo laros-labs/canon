@@ -10,12 +10,7 @@ import { DEFAULT_CODEGEN_CONFIG, parseManifestCodegenConfig, type CodegenConfig 
 import type { HookSpecLockMode } from './canon_guardrails.types.canon.ts';
 import { DEFAULT_BOUNDARIES_CONFIG, parseBoundariesConfig, type BoundariesConfig } from './config-boundaries.ts';
 import { DEFAULT_HYGIENE_CONFIG, parseHygieneConfig, type HygieneConfig } from './config-hygiene.ts';
-import {
-  parseMemberExtends,
-  parseWorkspaceConfig,
-  type MemberExtendsValue,
-  type WorkspaceConfig,
-} from './config-workspace.ts';
+import { parseMemberExtends, parseWorkspaceConfig, type MemberExtendsValue, type WorkspaceConfig } from './config-workspace.ts';
 import { asStringArray, asTable, assertKnownKeys, readTomlScalar } from './config-sections.ts';
 import { CanonConfigError, parseTomlDocument, type TomlValue } from './toml.ts';
 

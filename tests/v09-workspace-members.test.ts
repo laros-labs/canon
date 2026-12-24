@@ -167,10 +167,7 @@ file_suffix = ".canon.ts"
   test('rejects nested [workspace], .. traversal, absolute paths, and cyclic extends', () => {
     withTempWorkspace(
       'ws-e2e-reject',
-      {
-        'canon.toml': `[workspace]\nmembers = ["packages/*"]\n`,
-        'packages/nested/canon.toml': `[workspace]\nmembers = ["sub/*"]\n`,
-      },
+      { 'canon.toml': `[workspace]\nmembers = ["packages/*"]\n`, 'packages/nested/canon.toml': `[workspace]\nmembers = ["sub/*"]\n` },
       dir => {
         const res = runCanonCli(['check'], { cwd: dir });
         expect(res.status).not.toBe(0);
@@ -178,14 +175,10 @@ file_suffix = ".canon.ts"
       },
     );
 
-    withTempWorkspace(
-      'ws-e2e-traversal',
-      { 'canon.toml': `[workspace]\nmembers = ["../outside"]\n` },
-      dir => {
-        const res = runCanonCli(['check'], { cwd: dir });
-        expect(res.status).not.toBe(0);
-      },
-    );
+    withTempWorkspace('ws-e2e-traversal', { 'canon.toml': `[workspace]\nmembers = ["../outside"]\n` }, dir => {
+      const res = runCanonCli(['check'], { cwd: dir });
+      expect(res.status).not.toBe(0);
+    });
 
     withTempWorkspace(
       'ws-e2e-cycle',
@@ -244,8 +237,16 @@ file_suffix = ".canon.ts"
       }
     }
     const sections: readonly ConfigSectionKey[] = [
-      'sec_codec', 'sec_hygiene', 'sec_governance', 'sec_boundaries', 'sec_verification',
-      'sec_hook', 'sec_targets', 'sec_specs_dir', 'sec_gen_dir', 'sec_codegen',
+      'sec_codec',
+      'sec_hygiene',
+      'sec_governance',
+      'sec_boundaries',
+      'sec_verification',
+      'sec_hook',
+      'sec_targets',
+      'sec_specs_dir',
+      'sec_gen_dir',
+      'sec_codegen',
     ];
     for (const sec of sections) {
       expect(liveSectionInheritance(sec)).toBe(configSectionInherits(sec));

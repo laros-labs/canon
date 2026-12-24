@@ -51,9 +51,7 @@ function linkZodAndCheckTsc(dir: string, files: Record<string, string>): void {
     include: Object.keys(files).filter(f => f.endsWith('.ts')),
   };
   writeFileSync(join(dir, 'tsconfig.json'), JSON.stringify(tsconfig, null, 2), 'utf8');
-  const res = spawnSync(join(process.cwd(), 'node_modules/.bin/tsc'), ['-p', join(dir, 'tsconfig.json')], {
-    encoding: 'utf8',
-  });
+  const res = spawnSync(join(process.cwd(), 'node_modules/.bin/tsc'), ['-p', join(dir, 'tsconfig.json')], { encoding: 'utf8' });
   if (res.status !== 0) {
     throw new Error(`tsc --strict --noEmit --declaration failed:\n${res.stdout}\n${res.stderr}`);
   }

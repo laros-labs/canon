@@ -48,7 +48,9 @@ export function liveSecretScanOutcome(enabled: boolean, isForbiddenName: boolean
     const activeHygiene: HygieneConfig = {
       test_patterns: [],
       scan_secrets: enabled,
-      ...(allowlist.length > 0 ? { secrets: { ignore_paths: [], enabled_rules: [], disabled_rules: [], allowlist_fingerprints: allowlist } } : {}),
+      ...(allowlist.length > 0
+        ? { secrets: { ignore_paths: [], enabled_rules: [], disabled_rules: [], allowlist_fingerprints: allowlist } }
+        : {}),
     };
     const res = runWorkspaceSecretScanWithCelo({ workspaceRoot: dir, hygiene: activeHygiene }, CELO_CI);
     if (!enabled) return res.ok && res.diagnostics.length === 0 ? 'secret_scan_skipped' : 'secret_scan_e527';

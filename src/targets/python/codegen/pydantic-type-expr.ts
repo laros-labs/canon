@@ -26,7 +26,17 @@ export function semTypeToPydanticExpr(t: SemType, opts: CodecOptions, state: Pyd
     if (named !== undefined) return named;
   }
   const u = unwrapType(t);
-  if (!skipNamedSelf && (u.kind === 'enum' || u.kind === 'lattice' || u.kind === 'subset' || u.kind === 'record' || u.kind === 'union' || u.kind === 'opaque' || u.kind === 'atom' || u.kind === 'entity')) {
+  if (
+    !skipNamedSelf &&
+    (u.kind === 'enum' ||
+      u.kind === 'lattice' ||
+      u.kind === 'subset' ||
+      u.kind === 'record' ||
+      u.kind === 'union' ||
+      u.kind === 'opaque' ||
+      u.kind === 'atom' ||
+      u.kind === 'entity')
+  ) {
     const named = typeRefName(u, state);
     if ((u.kind === 'enum' || u.kind === 'lattice' || u.kind === 'subset') && u.intValues !== undefined) {
       const intMems = u.members.map(m => u.intValues!.get(m)!);
@@ -172,7 +182,14 @@ export function semTypeToPydanticExpr(t: SemType, opts: CodecOptions, state: Pyd
         if (seen.has(st)) continue;
         seen.add(st);
         const su = unwrapType(st);
-        if (su.kind === 'list' || su.kind === 'set' || su.kind === 'map' || su.kind === 'record' || su.kind === 'union' || su.kind === 'result') {
+        if (
+          su.kind === 'list' ||
+          su.kind === 'set' ||
+          su.kind === 'map' ||
+          su.kind === 'record' ||
+          su.kind === 'union' ||
+          su.kind === 'result'
+        ) {
           unhashable = true;
         } else if (su.kind === 'tuple') {
           stack.push(...su.elems);

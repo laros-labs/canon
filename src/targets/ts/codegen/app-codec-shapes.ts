@@ -34,7 +34,14 @@ export function compileUntaggedShapeCheckExpr(
   visited: ReadonlySet<string> = new Set(),
 ): string {
   if (namedFields !== undefined) {
-    const vOpts = variantName !== undefined ? resolveVariantCodecOptions(opts, variantName, namedFields.map(f => f.name)) : opts;
+    const vOpts =
+      variantName !== undefined
+        ? resolveVariantCodecOptions(
+            opts,
+            variantName,
+            namedFields.map(f => f.name),
+          )
+        : opts;
     const fieldChecks: string[] = [];
     const allowedKeys: string[] = [];
     const wireReqDefs = vOpts.wire_require_defaults === true;
@@ -56,9 +63,7 @@ export function compileUntaggedShapeCheckExpr(
     }
     const base = `typeof _o === 'object' && _o !== null && !Array.isArray(_o)`;
     const extraCheck =
-      (vOpts.extra_keys ?? 'reject') === 'reject'
-        ? `Object.keys(_o).every((_k) => ${JSON.stringify(allowedKeys)}.includes(_k))`
-        : '';
+      (vOpts.extra_keys ?? 'reject') === 'reject' ? `Object.keys(_o).every((_k) => ${JSON.stringify(allowedKeys)}.includes(_k))` : '';
     return `((_o: unknown) => ${[base, ...fieldChecks, ...(extraCheck ? [extraCheck] : [])].join(' && ')})(${valExpr})`;
   }
   if (argTs.length === 0) return `${valExpr} === ${wireVariantTagLiteral(wireTag)}`;
@@ -91,11 +96,17 @@ function compileStringRefinedCheck(valExpr: string, u: Extract<SemType, { kind: 
   return `((_s: unknown) => typeof _s === 'string' && ${checks.join(' && ')})(${valExpr})`;
 }
 
-function resolveUnionTagForGuard(vn: string, hasNamed: boolean, opts: CodecOptions): { readonly tagField: string; readonly wireTag: string | boolean } {
+function resolveUnionTagForGuard(
+  vn: string,
+  hasNamed: boolean,
+  opts: CodecOptions,
+): { readonly tagField: string; readonly wireTag: string | boolean } {
   const vCfg = opts.variants?.[vn];
   const useNew = vCfg !== undefined || hasNamed || opts.tag_field !== undefined || opts.strip_prefix !== undefined;
   const tagField = vCfg?.tag_field ?? (useNew ? (opts.tag_field ?? 'tag') : 'kind');
-  const wireTag = vCfg?.tag ?? (useNew ? (opts.strip_prefix !== undefined && vn.startsWith(opts.strip_prefix) ? vn.slice(opts.strip_prefix.length) : vn) : vn);
+  const wireTag =
+    vCfg?.tag ??
+    (useNew ? (opts.strip_prefix !== undefined && vn.startsWith(opts.strip_prefix) ? vn.slice(opts.strip_prefix.length) : vn) : vn);
   return { tagField, wireTag };
 }
 
@@ -122,7 +133,9 @@ function compileScalarShapeCheck(
     case 'bool':
       return `typeof ${valExpr} === 'boolean'`;
     case 'int':
-      return opts.int === 'bigint' ? `typeof ${valExpr} === 'bigint'` : `typeof ${valExpr} === 'number' && Number.isSafeInteger(${valExpr})`;
+      return opts.int === 'bigint'
+        ? `typeof ${valExpr} === 'bigint'`
+        : `typeof ${valExpr} === 'number' && Number.isSafeInteger(${valExpr})`;
     case 'decimal':
       return (opts.decimal ?? 'string') === 'number'
         ? `typeof ${valExpr} === 'number' && Number.isFinite(${valExpr})`
@@ -131,12 +144,16 @@ function compileScalarShapeCheck(
       return `typeof ${valExpr} === 'object' && ${valExpr} !== null && !Array.isArray(${valExpr}) && ${tsHasOwnProp(valExpr, 'start')} && ${tsHasOwnProp(valExpr, 'end')}`;
     case 'duration':
       if (opts.temporal === 'iso_string' || opts.temporal === 'temporal_api') return `typeof ${valExpr} === 'string'`;
-      return (opts.duration_int ?? opts.int) === 'bigint' ? `typeof ${valExpr} === 'bigint'` : `typeof ${valExpr} === 'number' && Number.isSafeInteger(${valExpr})`;
+      return (opts.duration_int ?? opts.int) === 'bigint'
+        ? `typeof ${valExpr} === 'bigint'`
+        : `typeof ${valExpr} === 'number' && Number.isSafeInteger(${valExpr})`;
     case 'timestamp':
       if (opts.temporal === 'iso_string' || opts.temporal === 'temporal_api') return `typeof ${valExpr} === 'string'`;
       if (opts.wire === 'bytes') return `${valExpr} instanceof Uint8Array`;
       if (opts.wire === 'string') return `typeof ${valExpr} === 'string'`;
-      return (opts.timestamp_int ?? opts.int) === 'bigint' ? `typeof ${valExpr} === 'bigint'` : `typeof ${valExpr} === 'number' && Number.isSafeInteger(${valExpr})`;
+      return (opts.timestamp_int ?? opts.int) === 'bigint'
+        ? `typeof ${valExpr} === 'bigint'`
+        : `typeof ${valExpr} === 'number' && Number.isSafeInteger(${valExpr})`;
     case 'refined':
       return u.base === 'int'
         ? compileIntRangeCheck(valExpr, { min: u.min, max: u.max }, opts.int === 'bigint')
@@ -154,7 +171,14 @@ function compileScalarShapeCheck(
     }
     case 'option': {
       if (needsBoxedOption(u.elem)) {
-        const innerChk = compileScalarShapeCheck('(_o as { value: unknown }).value', u.elem, meta, namedTypeCodec(u.elem, meta, opts), isFieldRequired, nextVisited);
+        const innerChk = compileScalarShapeCheck(
+          '(_o as { value: unknown }).value',
+          u.elem,
+          meta,
+          namedTypeCodec(u.elem, meta, opts),
+          isFieldRequired,
+          nextVisited,
+        );
         return `((_o: unknown) => typeof _o === 'object' && _o !== null && !Array.isArray(_o) && (((_o as { tag?: unknown }).tag === 'none') || ((_o as { tag?: unknown }).tag === 'some' && (${innerChk}))))(${valExpr})`;
       }
       const mode = opts.option ?? 'null';
@@ -179,7 +203,8 @@ function compileScalarShapeCheck(
     case 'record': {
       const base = `typeof _r === 'object' && _r !== null && !Array.isArray(_r)`;
       const rk = u.name !== undefined ? `r:${u.area ?? ''}::${u.name}` : undefined;
-      if (rk !== undefined && nextVisited.has(rk)) return `typeof ${valExpr} === 'object' && ${valExpr} !== null && !Array.isArray(${valExpr})`;
+      if (rk !== undefined && nextVisited.has(rk))
+        return `typeof ${valExpr} === 'object' && ${valExpr} !== null && !Array.isArray(${valExpr})`;
       const recVisited = rk !== undefined ? new Set([...nextVisited, rk]) : nextVisited;
       const rOpts = namedTypeCodec(u, meta, opts);
       const rest = u.restField;
@@ -192,7 +217,14 @@ function compileScalarShapeCheck(
         const isOpt = uf.kind === 'option' && !needsBoxedOption(uf.elem);
         const fMode = isOpt ? resolveFieldOptionMode(f, wk, rOpts) : (rOpts.option ?? 'null');
         const hasP = tsHasOwnProp('_r', wk);
-        const vChk = compileScalarShapeCheck(tsPropAccess(objCast, wk), ft, meta, isOpt ? { ...rOpts, option: fMode } : rOpts, isFieldRequired, recVisited);
+        const vChk = compileScalarShapeCheck(
+          tsPropAccess(objCast, wk),
+          ft,
+          meta,
+          isOpt ? { ...rOpts, option: fMode } : rOpts,
+          isFieldRequired,
+          recVisited,
+        );
         return isFieldRequired(isOpt, fMode, false, rOpts.wire_require_defaults === true)
           ? `${hasP} && (${vChk})`
           : `(!${hasP} || (${vChk}))`;
@@ -207,16 +239,11 @@ function compileScalarShapeCheck(
         const lb = rest.lenBounds;
         const minOk = lb !== undefined && lb.min > 0 ? ` && _extraKeys.length >= ${lb.min}` : '';
         const maxOk = lb !== undefined && lb.max < Number.MAX_SAFE_INTEGER ? ` && _extraKeys.length <= ${lb.max}` : '';
-        const keysExpr =
-          allowed.length === 0
-            ? `Object.keys(_r)`
-            : `Object.keys(_r).filter((_k) => !${fixedLit}.includes(_k))`;
+        const keysExpr = allowed.length === 0 ? `Object.keys(_r)` : `Object.keys(_r).filter((_k) => !${fixedLit}.includes(_k))`;
         extra = `(() => { const _extraKeys = ${keysExpr}; return _extraKeys.every((_k) => (${kChk}) && (${vChk}))${minOk}${maxOk}; })()`;
       } else if ((rOpts.extra_keys ?? 'reject') === 'reject') {
         extra =
-          allowed.length === 0
-            ? `Object.keys(_r).length === 0`
-            : `Object.keys(_r).every((_k) => ${JSON.stringify(allowed)}.includes(_k))`;
+          allowed.length === 0 ? `Object.keys(_r).length === 0` : `Object.keys(_r).every((_k) => ${JSON.stringify(allowed)}.includes(_k))`;
       }
       return `((_r: unknown) => ${[base, ...fieldChks, ...(extra ? [extra] : [])].join(' && ')})(${valExpr})`;
     }
@@ -231,11 +258,15 @@ function compileScalarShapeCheck(
       for (const [vn, argTs] of u.variants) {
         const nf = u.namedVariants?.get(vn);
         if (isNestedUntagged) {
-          const wt = uOpts.variants?.[vn]?.tag ?? (uOpts.strip_prefix !== undefined && vn.startsWith(uOpts.strip_prefix) ? vn.slice(uOpts.strip_prefix.length) : vn);
+          const wt =
+            uOpts.variants?.[vn]?.tag ??
+            (uOpts.strip_prefix !== undefined && vn.startsWith(uOpts.strip_prefix) ? vn.slice(uOpts.strip_prefix.length) : vn);
           alts.push(`(${compileUntaggedShapeCheckExpr(valExpr, argTs, nf, wt, meta, uOpts, isFieldRequired, vn, uVisited)})`);
         } else {
           const { tagField, wireTag } = resolveUnionTagForGuard(vn, hasNamed, uOpts);
-          alts.push(`((_u: unknown) => typeof _u === 'object' && _u !== null && !Array.isArray(_u) && (_u as Record<string, unknown>)[${JSON.stringify(tagField)}] === ${wireVariantTagLiteral(wireTag)})(${valExpr})`);
+          alts.push(
+            `((_u: unknown) => typeof _u === 'object' && _u !== null && !Array.isArray(_u) && (_u as Record<string, unknown>)[${JSON.stringify(tagField)}] === ${wireVariantTagLiteral(wireTag)})(${valExpr})`,
+          );
         }
       }
       return alts.length > 0 ? `(${alts.join(' || ')})` : 'false';

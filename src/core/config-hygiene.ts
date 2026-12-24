@@ -91,12 +91,7 @@ function parseHygieneSecretsConfig(rawVal: TomlValue | undefined): HygieneSecret
       );
     }
   }
-  return {
-    ignore_paths: ignorePaths,
-    enabled_rules: enabledRules,
-    disabled_rules: disabledRules,
-    allowlist_fingerprints: allowlist,
-  };
+  return { ignore_paths: ignorePaths, enabled_rules: enabledRules, disabled_rules: disabledRules, allowlist_fingerprints: allowlist };
 }
 
 /** Parses and validates the `[hygiene]` section of `canon.toml`. */

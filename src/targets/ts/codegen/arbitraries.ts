@@ -8,6 +8,7 @@ import {
   compileRecRecordArbitrary,
   compileRecUnionArbitrary,
   entityAtomGuards,
+  type RecArbScope,
 } from './arbitraries-rec.ts';
 import { compileRefinedStringArbitrary, stringUnitArb } from './arbitraries-string.ts';
 import { compileDecimalArbitrary, compileIntervalArbitrary, extractLinearDecimalBounds } from './arb-v09.ts';
@@ -18,14 +19,9 @@ import { emitImportedWorldHelpers } from './imported-world.ts';
 import { resolveTypeNameTS, sanitizeIdent, typeKey, type OrderedTypeEntry } from './names.ts';
 
 /** Compiles a `fast-check` arbitrary expression for `t` with empty-pool & domain guards. */
-export function compileTypeArbitrary(
-  t: SemType,
-  ctx: CompileContext,
-  stateVarForEntities?: string,
-  recBindings?: ReadonlyMap<string, string>,
-): string {
+export function compileTypeArbitrary(t: SemType, ctx: CompileContext, stateVarForEntities?: string, recScope?: RecArbScope): string {
   const sVar = stateVarForEntities ?? 's0';
-  const rec = (subT: SemType, s = stateVarForEntities) => compileTypeArbitrary(subT, ctx, s, recBindings);
+  const rec = (subT: SemType, s = stateVarForEntities) => compileTypeArbitrary(subT, ctx, s, recScope);
   switch (t.kind) {
     case 'unit':
       return 'fc.constant(undefined)';
@@ -173,26 +169,21 @@ export function compileTypeArbitrary(
     }
     case 'record': {
       const recKey = t.name !== undefined ? typeKey(t.area ?? ctx.area.areaName, t.name) : undefined;
-      if (recKey !== undefined) {
-        const bound = recBindings?.get(recKey);
-        if (bound !== undefined) return bound;
-        if (t.isRec) {
-          return compileRecRecordArbitrary(t, ctx, sVar, (sub, c, sv, rb) => compileTypeArbitrary(sub, c, sv, rb));
-        }
+      if (recKey !== undefined && t.isRec) {
+        return compileRecRecordArbitrary(t, ctx, sVar, (sub, c, sv, rs) => compileTypeArbitrary(sub, c, sv, rs), recScope);
       }
       const entries = [...t.fields.entries()].map(([fn, ft]) => `${fn}: ${rec(ft)}`).join(', ');
       return `fc.record({ ${entries} })`;
     }
     case 'union': {
-      const bound = recBindings?.get(typeKey(t.area, t.name));
-      if (bound !== undefined) return bound;
       if (t.isRec) {
         return compileRecUnionArbitrary(
           t,
           ctx,
           sVar,
           (s, sv, mo) => entityAtomGuards(s, sv, mo, ctx.area.areaName),
-          (sub, c, sv, rb) => compileTypeArbitrary(sub, c, sv, rb),
+          (sub, c, sv, rs) => compileTypeArbitrary(sub, c, sv, rs),
+          recScope,
         );
       }
       const tsName = ctx.tsNameByKey.get(typeKey(t.area, t.name)) ?? sanitizeIdent(t.name);

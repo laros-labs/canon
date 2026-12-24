@@ -248,36 +248,30 @@ print("EXTRA_OK")
       expect(res.stderr).toBe('');
       expect(res.stdout.trim()).toBe('EXTRA_OK');
     });
-});
+  });
 
-describe('Canon 0.9 Track 1: py-pydantic emitter A × B matrix', () => {
-  test('emitter metadata and emitProgram routing', () => {
-    expect(pythonPydanticEmitter.id).toBe('py-pydantic');
-    expect(pythonPydanticEmitter.aliases).toContain('python-pydantic');
-    expect(pythonPydanticEmitter.aliases).toContain('pydantic');
-    const src = `canon 0.9
+  describe('Canon 0.9 Track 1: py-pydantic emitter A × B matrix', () => {
+    test('emitter metadata and emitProgram routing', () => {
+      expect(pythonPydanticEmitter.id).toBe('py-pydantic');
+      expect(pythonPydanticEmitter.aliases).toContain('python-pydantic');
+      expect(pythonPydanticEmitter.aliases).toContain('pydantic');
+      const src = `canon 0.9
 area demo_py
 pub enum Status = status_open | status_closed
 `;
-    const program = checkSpec(src, 'demo_py.canon');
-    const files = pythonPydanticEmitter.emitProgram!(program, {
-      codec: DEFAULT_CANON_CONFIG.codec,
-      codegen: {
-        out_dir: 'gen/py',
-        pub_only: true,
-        file_suffix: '_schema.py',
-        areas: { demo_py: 'custom/py' },
-        enum_strip_prefix: true,
-      },
+      const program = checkSpec(src, 'demo_py.canon');
+      const files = pythonPydanticEmitter.emitProgram!(program, {
+        codec: DEFAULT_CANON_CONFIG.codec,
+        codegen: { out_dir: 'gen/py', pub_only: true, file_suffix: '_schema.py', areas: { demo_py: 'custom/py' }, enum_strip_prefix: true },
+      });
+      expect(files.length).toBe(1);
+      expect(files[0]!.path).toBe('custom/py/demo_py_schema.py');
+      expect(files[0]!.content).toContain('STATUS_MEMBERS: tuple[Literal["open", "closed"], ...] = ("open", "closed")');
+      expect(files[0]!.content).toContain('__all__ = ["Status", "STATUS_MEMBERS"]');
     });
-    expect(files.length).toBe(1);
-    expect(files[0]!.path).toBe('custom/py/demo_py_schema.py');
-    expect(files[0]!.content).toContain('STATUS_MEMBERS: tuple[Literal["open", "closed"], ...] = ("open", "closed")');
-    expect(files[0]!.content).toContain('__all__ = ["Status", "STATUS_MEMBERS"]');
-  });
 
-  test('comprehensive A × B feature matrix compiles and validates live with Pydantic v2', () => {
-    const src = `canon 0.9
+    test('comprehensive A × B feature matrix compiles and validates live with Pydantic v2', () => {
+      const src = `canon 0.9
 area pydantic_matrix
 
 enum Role = role_admin | role_member | role_guest
@@ -352,75 +346,62 @@ pub rec type Expr depth 2 =
     strip_prefix: "e_",
   }
 `;
-    const program = checkSpec(src, 'pydantic_matrix.canon');
-    const area = program.areas.get('pydantic_matrix')!;
-    const pyStrCode = generatePythonPydanticCode({
-      area,
-      program,
-      options: {
-        codec: DEFAULT_CANON_CONFIG.codec,
-        codegen: {
-          pub_only: true,
-          areas: {},
-          enum_strip_prefix: true,
-          wire_uuid: 'str',
+      const program = checkSpec(src, 'pydantic_matrix.canon');
+      const area = program.areas.get('pydantic_matrix')!;
+      const pyStrCode = generatePythonPydanticCode({
+        area,
+        program,
+        options: { codec: DEFAULT_CANON_CONFIG.codec, codegen: { pub_only: true, areas: {}, enum_strip_prefix: true, wire_uuid: 'str' } },
+      });
+      const pyUuidCode = generatePythonPydanticCode({
+        area,
+        program,
+        options: {
+          codec: DEFAULT_CANON_CONFIG.codec,
+          codegen: { pub_only: true, areas: {}, enum_strip_prefix: true, wire_uuid: 'native' },
         },
-      },
-    });
-    const pyUuidCode = generatePythonPydanticCode({
-      area,
-      program,
-      options: {
-        codec: DEFAULT_CANON_CONFIG.codec,
-        codegen: {
-          pub_only: true,
-          areas: {},
-          enum_strip_prefix: true,
-          wire_uuid: 'native',
-        },
-      },
-    });
+      });
 
-    // Structural checks
-    expect(pyStrCode).toContain('from __future__ import annotations');
-    expect(pyStrCode).toContain('ConfigDict(frozen=True, extra="forbid"');
-    expect(pyStrCode).toContain('populate_by_name=True');
-    expect(pyStrCode).toContain('type PositiveInt = Annotated[int, Field(ge=1, le=1000)]');
-    expect(pyStrCode).toContain('type EvenPositive = Annotated[PositiveInt, Field(multiple_of=2)]');
-    expect(pyStrCode).toContain('min_length=2, max_length=12');
-    expect(pyStrCode).toContain('AfterValidator(_check_ResidualEvenOdd)');
-    expect(pyStrCode).toContain('BeforeValidator(_check_unique_items)');
-    expect(pyStrCode).toContain('AfterValidator(_check_iana_timezone)');
-    expect(pyStrCode).toContain('Field(discriminator="kind")');
-    expect(pyStrCode).toContain('WrapValidator(_validate_UntaggedSel)');
-    expect(pyStrCode).toContain('PydanticCustomError("untagged_union_ambiguous"');
-    expect(pyStrCode).toContain('_measure_depth(self, TreeNode) > 2');
-    expect(pyStrCode).toContain('class _InternalHelper(BaseModel):');
-    expect(pyStrCode).toContain('__all__ = [');
-    expect(pyStrCode).not.toContain('"InternalHelper"');
-    expect(pyUuidCode).toContain('from uuid import UUID');
-    expect(pyUuidCode).toContain('type UuidStr = Annotated[UUID, BeforeValidator(_coerce_uuid_str)]');
+      // Structural checks
+      expect(pyStrCode).toContain('from __future__ import annotations');
+      expect(pyStrCode).toContain('ConfigDict(frozen=True, extra="forbid"');
+      expect(pyStrCode).toContain('populate_by_name=True');
+      expect(pyStrCode).toContain('type PositiveInt = Annotated[int, Field(ge=1, le=1000)]');
+      expect(pyStrCode).toContain('type EvenPositive = Annotated[PositiveInt, Field(multiple_of=2)]');
+      expect(pyStrCode).toContain('min_length=2, max_length=12');
+      expect(pyStrCode).toContain('AfterValidator(_check_ResidualEvenOdd)');
+      expect(pyStrCode).toContain('BeforeValidator(_check_unique_items)');
+      expect(pyStrCode).toContain('AfterValidator(_check_iana_timezone)');
+      expect(pyStrCode).toContain('Field(discriminator="kind")');
+      expect(pyStrCode).toContain('WrapValidator(_validate_UntaggedSel)');
+      expect(pyStrCode).toContain('PydanticCustomError("untagged_union_ambiguous"');
+      expect(pyStrCode).toContain('_measure_depth(self, TreeNode) > 2');
+      expect(pyStrCode).toContain('class _InternalHelper(BaseModel):');
+      expect(pyStrCode).toContain('__all__ = [');
+      expect(pyStrCode).not.toContain('"InternalHelper"');
+      expect(pyUuidCode).toContain('from uuid import UUID');
+      expect(pyUuidCode).toContain('type UuidStr = Annotated[UUID, BeforeValidator(_coerce_uuid_str)]');
 
-    withTempDir(dir => {
-      const modStr = join(dir, 'matrix_str.py');
-      const modUuid = join(dir, 'matrix_uuid.py');
-      writeFileSync(modStr, pyStrCode, 'utf8');
-      writeFileSync(modUuid, pyUuidCode, 'utf8');
+      withTempDir(dir => {
+        const modStr = join(dir, 'matrix_str.py');
+        const modUuid = join(dir, 'matrix_uuid.py');
+        writeFileSync(modStr, pyStrCode, 'utf8');
+        writeFileSync(modUuid, pyUuidCode, 'utf8');
 
-      const c1 = runPython(['-m', 'py_compile', modStr]);
-      expect(c1.stderr).toBe('');
-      expect(c1.status).toBe(0);
-      const c2 = runPython(['-m', 'py_compile', modUuid]);
-      expect(c2.stderr).toBe('');
-      expect(c2.status).toBe(0);
+        const c1 = runPython(['-m', 'py_compile', modStr]);
+        expect(c1.stderr).toBe('');
+        expect(c1.status).toBe(0);
+        const c2 = runPython(['-m', 'py_compile', modUuid]);
+        expect(c2.stderr).toBe('');
+        expect(c2.status).toBe(0);
 
-      const pySpec = resolvePythonExec({ requireModules: ['pydantic'] });
-      const rt = spawnSync(
-        pySpec.cmd,
-        [
-          ...pySpec.prefix,
-          '-c',
-          `
+        const pySpec = resolvePythonExec({ requireModules: ['pydantic'] });
+        const rt = spawnSync(
+          pySpec.cmd,
+          [
+            ...pySpec.prefix,
+            '-c',
+            `
 import sys
 from uuid import UUID
 sys.path.insert(0, sys.argv[1])
@@ -562,19 +543,19 @@ assert "_InternalHelper" not in ms.__all__
 assert "TaggedEvt_EvtCreated" in ms.__all__
 print("PYDANTIC_RUNTIME_OK")
 `,
-          dir,
-        ],
-        { encoding: 'utf8', timeout: 20_000 },
-      );
-      expect(rt.stderr).toBe('');
-      expect(rt.stdout.trim()).toBe('PYDANTIC_RUNTIME_OK');
+            dir,
+          ],
+          { encoding: 'utf8', timeout: 20_000 },
+        );
+        expect(rt.stderr).toBe('');
+        expect(rt.stdout.trim()).toBe('PYDANTIC_RUNTIME_OK');
+      });
     });
   });
-});
 
-describe('Canon 0.9 Track 1: reviewer #22 regression suite', () => {
-  test('py-pydantic fixes: D5 strictness, JSON containers, UUID str, keyword discriminator, Result, boxed Option, record defaults, unhashable Set, variant __all__ collision', () => {
-    const src = `canon 0.9
+  describe('Canon 0.9 Track 1: reviewer #22 regression suite', () => {
+    test('py-pydantic fixes: D5 strictness, JSON containers, UUID str, keyword discriminator, Result, boxed Option, record defaults, unhashable Set, variant __all__ collision', () => {
+      const src = `canon 0.9
 area py_fixes
 
 record Cfg {
@@ -618,34 +599,34 @@ pub type UnitOpt = Option<Unit>
 pub type UnhashableSet = Set<List<Int>>
 pub type ResVal = Result<Int, String>
 `;
-    const program = checkSpec(src, 'py_fixes.canon');
-    const area = program.areas.get('py_fixes')!;
-    const pyCode = generatePythonPydanticCode({
-      area,
-      program,
-      options: { codec: DEFAULT_CANON_CONFIG.codec, codegen: { pub_only: true, areas: {}, wire_uuid: 'native' } },
-    });
+      const program = checkSpec(src, 'py_fixes.canon');
+      const area = program.areas.get('py_fixes')!;
+      const pyCode = generatePythonPydanticCode({
+        area,
+        program,
+        options: { codec: DEFAULT_CANON_CONFIG.codec, codegen: { pub_only: true, areas: {}, wire_uuid: 'native' } },
+      });
 
-    expect(pyCode).toContain('Field(discriminator="from_")');
-    expect(pyCode).toContain('class _CanonResultOk');
-    expect(pyCode).toContain('class _CanonBoxNone');
-    expect(pyCode).toContain('_check_unique_list_items');
-    expect(pyCode).toContain('validate_default=True');
+      expect(pyCode).toContain('Field(discriminator="from_")');
+      expect(pyCode).toContain('class _CanonResultOk');
+      expect(pyCode).toContain('class _CanonBoxNone');
+      expect(pyCode).toContain('_check_unique_list_items');
+      expect(pyCode).toContain('validate_default=True');
 
-    withTempDir(dir => {
-      const modPath = join(dir, 'py_fixes_mod.py');
-      writeFileSync(modPath, pyCode, 'utf8');
-      const comp = runPython(['-m', 'py_compile', modPath]);
-      expect(comp.stderr).toBe('');
-      expect(comp.status).toBe(0);
+      withTempDir(dir => {
+        const modPath = join(dir, 'py_fixes_mod.py');
+        writeFileSync(modPath, pyCode, 'utf8');
+        const comp = runPython(['-m', 'py_compile', modPath]);
+        expect(comp.stderr).toBe('');
+        expect(comp.status).toBe(0);
 
-      const pySpec = resolvePythonExec({ requireModules: ['pydantic'] });
-      const rt = spawnSync(
-        pySpec.cmd,
-        [
-          ...pySpec.prefix,
-          '-c',
-          `
+        const pySpec = resolvePythonExec({ requireModules: ['pydantic'] });
+        const rt = spawnSync(
+          pySpec.cmd,
+          [
+            ...pySpec.prefix,
+            '-c',
+            `
 import sys
 from uuid import UUID
 sys.path.insert(0, sys.argv[1])
@@ -707,17 +688,17 @@ assert "CollideA" in m.__all__
 assert "Collide_A" in m.__all__
 print("FIXES_OK")
 `,
-          dir,
-        ],
-        { encoding: 'utf8', timeout: 20_000 },
-      );
-      expect(rt.stderr).toBe('');
-      expect(rt.stdout.trim()).toBe('FIXES_OK');
+            dir,
+          ],
+          { encoding: 'utf8', timeout: 20_000 },
+        );
+        expect(rt.stderr).toBe('');
+        expect(rt.stdout.trim()).toBe('FIXES_OK');
+      });
     });
-  });
 
-  test('python-app tagged union honors extra_keys reject and omits = none optional defaults', () => {
-    const src = `canon 0.9
+    test('python-app tagged union honors extra_keys reject and omits = none optional defaults', () => {
+      const src = `canon 0.9
 area py_app_fixes
 
 type Cmd =
@@ -731,14 +712,14 @@ type Cmd =
     option: "omit",
   }
 `;
-    const program = checkSpec(src, 'py_app_fixes.canon');
-    const area = program.areas.get('py_app_fixes')!;
-    const pyCode = generatePythonAppCode({ area, program, options: { codec: DEFAULT_CANON_CONFIG.codec } });
-    withTempDir(dir => {
-      const modPath = join(dir, 'py_app_fixes_contract.py');
-      writeFileSync(modPath, pyCode, 'utf8');
-      const res = runPy(
-        `
+      const program = checkSpec(src, 'py_app_fixes.canon');
+      const area = program.areas.get('py_app_fixes')!;
+      const pyCode = generatePythonAppCode({ area, program, options: { codec: DEFAULT_CANON_CONFIG.codec } });
+      withTempDir(dir => {
+        const modPath = join(dir, 'py_app_fixes_contract.py');
+        writeFileSync(modPath, pyCode, 'utf8');
+        const res = runPy(
+          `
 import sys
 sys.path.insert(0, sys.argv[1])
 import py_app_fixes_contract as m
@@ -756,11 +737,11 @@ r4 = m.decode_cmd({"kind": "do_it", "label": "ok", "note": None})
 assert not r4.ok, r4
 print("APP_FIXES_OK")
 `,
-        [dir],
-      );
-      expect(res.stderr).toBe('');
-      expect(res.stdout.trim()).toBe('APP_FIXES_OK');
+          [dir],
+        );
+        expect(res.stderr).toBe('');
+        expect(res.stdout.trim()).toBe('APP_FIXES_OK');
+      });
     });
-  });
   });
 });

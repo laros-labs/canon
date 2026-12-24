@@ -67,7 +67,7 @@ export const V09_DECIMAL_RUNTIME_BLOCKS: readonly RuntimeHelperSpec[] = [
       '  const m = _DEC_LIT_RE.exec(raw);',
       "  if (!m) throw new CanonDecimalError('invalid_literal', `Invalid decimal literal: ${JSON.stringify(raw)}`);",
       "  const frac = m[3] ?? '';",
-      '  if (frac.length > 38) throw new CanonDecimalError(\'invalid_scale\', `Scale ${frac.length} exceeds 38`);',
+      "  if (frac.length > 38) throw new CanonDecimalError('invalid_scale', `Scale ${frac.length} exceeds 38`);",
       '  const digits = BigInt(m[2]! + frac);',
       "  return makeCanonDecimal(m[1] === '-' ? -digits : digits, frac.length);",
       '}',
@@ -182,7 +182,9 @@ export const V09_DECIMAL_RUNTIME_BLOCKS: readonly RuntimeHelperSpec[] = [
   {
     name: 'subCanonDecimal',
     deps: ['CanonDecimal', 'addCanonDecimal', 'negCanonDecimal'],
-    lines: ['export function subCanonDecimal(a: CanonDecimal, b: CanonDecimal): CanonDecimal { return addCanonDecimal(a, negCanonDecimal(b)); }'],
+    lines: [
+      'export function subCanonDecimal(a: CanonDecimal, b: CanonDecimal): CanonDecimal { return addCanonDecimal(a, negCanonDecimal(b)); }',
+    ],
   },
   {
     name: 'mulCanonDecimal',
@@ -300,7 +302,7 @@ export const V09_DECIMAL_RUNTIME_BLOCKS: readonly RuntimeHelperSpec[] = [
       '      total += val.mantissa / f;',
       '    }',
       '  }',
-      '  if ((total < 0n ? -total : total) >= _decPow10(38)) throw new CanonDecimalError(\'overflow\', `Decimal sum overflow: result exceeds precision 38 at scale ${scale}.`);',
+      "  if ((total < 0n ? -total : total) >= _decPow10(38)) throw new CanonDecimalError('overflow', `Decimal sum overflow: result exceeds precision 38 at scale ${scale}.`);",
       '  return makeCanonDecimal(total, scale);',
       '}',
     ],

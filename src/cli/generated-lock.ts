@@ -15,6 +15,35 @@ function normalizeLf(content: string): string {
   return content.replaceAll('\r\n', '\n');
 }
 
+/** Returns true when a `canon.lock.json` target key is feature-scoped (e.g. `ts:zod`, `python:pydantic`). */
+export function isFeatureScopedLockKey(key: string): boolean {
+  return /^(ts|python):[a-z0-9_+]+$/.test(key);
+}
+
+function sameFeatures(a: readonly string[], b: readonly string[]): boolean {
+  const sa = [...new Set(a)].sort();
+  const sb = [...new Set(b)].sort();
+  return sa.length === sb.length && sa.every((v, i) => v === sb[i]);
+}
+
+/** Resolves the `canon.lock.json` target key, preserving `ts`/`python` for default runs and scoping overrides (`ts:zod`). */
+export function resolveCodegenLockTargetKey(
+  targetId: string,
+  cliFeatures: readonly string[] | undefined,
+  manifestFeatures: readonly string[] | undefined,
+  usedExplicitOutDir: boolean,
+): string {
+  if (targetId !== 'ts' && targetId !== 'python') return targetId;
+  if (
+    !usedExplicitOutDir &&
+    (cliFeatures === undefined || (manifestFeatures !== undefined && sameFeatures(cliFeatures, manifestFeatures)))
+  ) {
+    return targetId;
+  }
+  const eff = [...new Set(cliFeatures ?? manifestFeatures ?? ['oracle'])].sort();
+  return `${targetId}:${eff.join('+')}`;
+}
+
 /** Computes the lowercase hex SHA-256 digest of LF-normalized UTF-8 file text. */
 export function sha256Text(content: string): string {
   return createHash('sha256').update(normalizeLf(content), 'utf8').digest('hex');
@@ -96,6 +125,7 @@ export function verifyCodegenOutputs(
   workspaceRoot: string | undefined,
   projectGenDir?: string,
   partial = false,
+  resolveLockOutPath?: (targetId: string, relPath: string) => string,
 ): { readonly checked: number; readonly diffs: readonly string[] } {
   const diffs: string[] = [];
   let checked = 0;
@@ -108,7 +138,8 @@ export function verifyCodegenOutputs(
     }
   }
   if (workspaceRoot !== undefined) {
-    const expectedLock = buildTargetLockEntries(outputs, resolveFileOutPath, workspaceRoot, projectGenDir);
+    const lockResolver = resolveLockOutPath ?? resolveFileOutPath;
+    const expectedLock = buildTargetLockEntries(outputs, lockResolver, workspaceRoot, projectGenDir);
     const emittedTargetIds = outputs.map(o => o.targetId);
     if (Object.keys(expectedLock).length > 0) {
       diffs.push(...checkGeneratedLockFile(workspaceRoot, expectedLock, partial));
@@ -132,6 +163,7 @@ export function writeCodegenOutputs(
   workspaceRoot: string | undefined,
   projectGenDir?: string,
   partial = false,
+  resolveLockOutPath?: (targetId: string, relPath: string) => string,
 ): readonly string[] {
   const written: string[] = [];
   for (const targetOut of outputs) {
@@ -143,7 +175,8 @@ export function writeCodegenOutputs(
     }
   }
   if (workspaceRoot !== undefined) {
-    const expectedLock = buildTargetLockEntries(outputs, resolveFileOutPath, workspaceRoot, projectGenDir);
+    const lockResolver = resolveLockOutPath ?? resolveFileOutPath;
+    const expectedLock = buildTargetLockEntries(outputs, lockResolver, workspaceRoot, projectGenDir);
     const emittedTargetIds = outputs.map(o => o.targetId);
     const lockPath = join(workspaceRoot, GENERATED_LOCK_REL_PATH);
     const existing = !partial && existsSync(lockPath) ? parseGeneratedLock(readFileSync(lockPath, 'utf8')) : null;

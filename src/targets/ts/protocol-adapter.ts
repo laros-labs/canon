@@ -90,7 +90,9 @@ function spawnRpcSession(opts: SubprocessAdapterOptions) {
     }
   };
   child.stderr.setEncoding('utf8');
-  child.stderr.on('data', (chunk: string) => { stderrTail = (stderrTail + chunk).slice(-1024); });
+  child.stderr.on('data', (chunk: string) => {
+    stderrTail = (stderrTail + chunk).slice(-1024);
+  });
   child.stdout.setEncoding('utf8');
   child.stdout.on('data', (chunk: string) => {
     stdoutBuf += chunk;
@@ -105,15 +107,22 @@ function spawnRpcSession(opts: SubprocessAdapterOptions) {
       clearTimeout(p.timer);
       try {
         const parsed: unknown = JSON.parse(line);
-        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) p.reject(fmtErr(`Subprocess "${opts.name}": expected JSON object.`));
+        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed))
+          p.reject(fmtErr(`Subprocess "${opts.name}": expected JSON object.`));
         else p.resolve(parsed as Record<string, unknown>);
       } catch (err) {
         p.reject(fmtErr(`Subprocess "${opts.name}": invalid JSON line: ${err instanceof Error ? err.message : String(err)}`));
       }
     }
   });
-  child.on('error', err => { closed = true; rejectAll(fmtErr(`Subprocess "${opts.name}" error: ${err.message}`)); });
-  child.on('close', (code, signal) => { closed = true; rejectAll(fmtErr(`Subprocess "${opts.name}" exited (code=${code}, signal=${signal ?? 'none'}).`)); });
+  child.on('error', err => {
+    closed = true;
+    rejectAll(fmtErr(`Subprocess "${opts.name}" error: ${err.message}`));
+  });
+  child.on('close', (code, signal) => {
+    closed = true;
+    rejectAll(fmtErr(`Subprocess "${opts.name}" exited (code=${code}, signal=${signal ?? 'none'}).`));
+  });
 
   const request = (msg: Readonly<Record<string, unknown>>): Promise<Record<string, unknown>> => {
     if (closed) return Promise.reject(exitErr ?? fmtErr(`Subprocess "${opts.name}" is closed.`));
@@ -124,8 +133,9 @@ function spawnRpcSession(opts: SubprocessAdapterOptions) {
         void close();
       }, timeoutMs);
       pending.push({ resolve, reject, timer });
-      try { child.stdin.write(`${JSON.stringify(encodeProtocolValue(msg))}\n`); }
-      catch (err) {
+      try {
+        child.stdin.write(`${JSON.stringify(encodeProtocolValue(msg))}\n`);
+      } catch (err) {
         const idx = pending.findIndex(item => item.timer === timer);
         if (idx >= 0) pending.splice(idx, 1);
         clearTimeout(timer);
@@ -137,14 +147,29 @@ function spawnRpcSession(opts: SubprocessAdapterOptions) {
   const close = async (): Promise<void> => {
     if (closed) return;
     closed = true;
-    try { child.stdin.end(); } catch { /* ignore */ }
+    try {
+      child.stdin.end();
+    } catch {
+      /* ignore */
+    }
     await new Promise<void>(resolve => {
-      if (child.exitCode !== null || child.signalCode !== null) { resolve(); return; }
+      if (child.exitCode !== null || child.signalCode !== null) {
+        resolve();
+        return;
+      }
       let forceTimer: ReturnType<typeof setTimeout> | undefined;
       const killTimer = setTimeout(() => {
-        try { child.kill('SIGTERM'); } catch { /* ignore */ }
+        try {
+          child.kill('SIGTERM');
+        } catch {
+          /* ignore */
+        }
         forceTimer = setTimeout(() => {
-          try { child.kill('SIGKILL'); } catch { /* ignore */ }
+          try {
+            child.kill('SIGKILL');
+          } catch {
+            /* ignore */
+          }
           resolve();
         }, 500);
         forceTimer.unref();
@@ -167,12 +192,16 @@ function bindReturnedHandles(raw: unknown, handles: InitHandles): void {
   for (const [h, rid] of Object.entries(raw as Record<string, unknown>)) if (typeof rid === 'string') handles.bind(h as EntityHandle, rid);
 }
 
-async function negotiateSession(opts: SubprocessAdapterOptions): Promise<{ readonly driver: SubprocessDriver; readonly caps: SubprocessProtocolCapabilities }> {
+async function negotiateSession(
+  opts: SubprocessAdapterOptions,
+): Promise<{ readonly driver: SubprocessDriver; readonly caps: SubprocessProtocolCapabilities }> {
   const session = spawnRpcSession(opts);
   try {
     const res = await session.request({ op: 'hello', protocol: PROTOCOL_VERSION });
     if (res['ok'] !== true || res['protocol'] !== PROTOCOL_VERSION) {
-      throw new Error(`Subprocess "${opts.name}": incompatible protocol (expected ${PROTOCOL_VERSION}, got ${JSON.stringify(res['protocol'])}).`);
+      throw new Error(
+        `Subprocess "${opts.name}": incompatible protocol (expected ${PROTOCOL_VERSION}, got ${JSON.stringify(res['protocol'])}).`,
+      );
     }
     const rawCaps = (res['capabilities'] ?? {}) as Record<string, unknown>;
     const caps: SubprocessProtocolCapabilities = {
@@ -186,7 +215,10 @@ async function negotiateSession(opts: SubprocessAdapterOptions): Promise<{ reado
       serverName: typeof res['name'] === 'string' ? res['name'] : opts.name,
       closed: false,
       request: session.request,
-      close: async () => { driver.closed = true; await session.close(); },
+      close: async () => {
+        driver.closed = true;
+        await session.close();
+      },
     };
     return { driver, caps };
   } catch (err) {
@@ -208,12 +240,17 @@ export function createSubprocessSpecAdapter(
         const res = await driver.request({
           op: 'init',
           atoms: encodeProtocolValue(translateOutboundProtocolValue('proto_init', atoms, handles, opts.name)),
-          ...(imported !== undefined ? { imported: encodeProtocolValue(translateOutboundProtocolValue('proto_init', imported, handles, opts.name)) } : {}),
+          ...(imported !== undefined
+            ? { imported: encodeProtocolValue(translateOutboundProtocolValue('proto_init', imported, handles, opts.name)) }
+            : {}),
         });
         if (res['ok'] !== true) throw new Error(`Subprocess "${opts.name}" init failed: ${String(res['error'] ?? JSON.stringify(res))}`);
         bindReturnedHandles(res['boundAtoms'], handles);
         return typeof res['driver'] === 'string' ? { ...driver, driverId: res['driver'] } : driver;
-      } catch (err) { await driver.close(); throw err; }
+      } catch (err) {
+        await driver.close();
+        throw err;
+      }
     },
 
     async hydrate(state: OracleStateLike, handles: InitHandles): Promise<SubprocessDriver> {
@@ -228,12 +265,16 @@ export function createSubprocessSpecAdapter(
         bindReturnedHandles(res['boundAtoms'], handles);
         bindReturnedHandles(res['boundEntities'], handles);
         return typeof res['driver'] === 'string' ? { ...driver, driverId: res['driver'] } : driver;
-      } catch (err) { await driver.close(); throw err; }
+      } catch (err) {
+        await driver.close();
+        throw err;
+      }
     },
 
     async step(driver: SubprocessDriver, call: ActionCallLike, handles: StepHandles): Promise<unknown> {
       const res = await driver.request({
-        op: 'apply', ...(driver.driverId !== undefined ? { driver: driver.driverId } : {}),
+        op: 'apply',
+        ...(driver.driverId !== undefined ? { driver: driver.driverId } : {}),
         action: call.action,
         args: encodeProtocolValue(
           wrapOutboundArgsWithSchemas('proto_apply', call.args, opts.actionParamSchemas?.[call.action], handles, opts.name),
@@ -249,7 +290,10 @@ export function createSubprocessSpecAdapter(
         if ('value' in res) {
           return {
             action: call.action,
-            result: { ok: false, value: translateInboundProtocolValue('proto_apply', decodeProtocolValue(res['value']), created.byKind, handles, opts.name) },
+            result: {
+              ok: false,
+              value: translateInboundProtocolValue('proto_apply', decodeProtocolValue(res['value']), created.byKind, handles, opts.name),
+            },
           };
         }
         throw new Error(`Subprocess "${opts.name}" apply "${call.action}" error: ${String(res['error'] ?? JSON.stringify(res))}`);
@@ -260,9 +304,11 @@ export function createSubprocessSpecAdapter(
     },
 
     async query(driver: SubprocessDriver, call: QueryCallLike, handles: QueryHandles): Promise<unknown> {
-      if (!driver.capabilities.query) throw new AdapterDiagnosticError('E510', `Subprocess "${opts.name}" does not advertise query capability.`);
+      if (!driver.capabilities.query)
+        throw new AdapterDiagnosticError('E510', `Subprocess "${opts.name}" does not advertise query capability.`);
       const res = await driver.request({
-        op: 'query', ...(driver.driverId !== undefined ? { driver: driver.driverId } : {}),
+        op: 'query',
+        ...(driver.driverId !== undefined ? { driver: driver.driverId } : {}),
         query: call.query,
         args: encodeProtocolValue(
           wrapOutboundArgsWithSchemas('proto_query', call.args, opts.queryParamSchemas?.[call.query], handles, opts.name),
@@ -272,7 +318,10 @@ export function createSubprocessSpecAdapter(
         if ('value' in res) {
           return {
             query: call.query,
-            result: { ok: false, value: translateInboundProtocolValue('proto_query', decodeProtocolValue(res['value']), undefined, handles, opts.name) },
+            result: {
+              ok: false,
+              value: translateInboundProtocolValue('proto_query', decodeProtocolValue(res['value']), undefined, handles, opts.name),
+            },
           };
         }
         throw new Error(`Subprocess "${opts.name}" query "${call.query}" error: ${String(res['error'] ?? JSON.stringify(res))}`);
@@ -288,13 +337,22 @@ export function createSubprocessSpecAdapter(
       const rawProj = (res['state'] ?? {}) as Record<string, unknown>;
       const rawEntities = (rawProj['entities'] ?? {}) as Record<string, Record<string, unknown>>;
       const entities = decodeProjectedEntities(rawEntities, handles, opts.name);
-      const state = (translateInboundProtocolValue('proto_projection', decodeProtocolValue(rawProj['state'] ?? {}), undefined, handles, opts.name) ?? {}) as Readonly<Record<string, unknown>>;
+      const state = (translateInboundProtocolValue(
+        'proto_projection',
+        decodeProtocolValue(rawProj['state'] ?? {}),
+        undefined,
+        handles,
+        opts.name,
+      ) ?? {}) as Readonly<Record<string, unknown>>;
       return { entities, state };
     },
 
     async teardown(driver: SubprocessDriver): Promise<void> {
       try {
-        if (!driver.closed) await driver.request({ op: 'teardown', ...(driver.driverId !== undefined ? { driver: driver.driverId } : {}) }).catch(() => undefined);
+        if (!driver.closed)
+          await driver
+            .request({ op: 'teardown', ...(driver.driverId !== undefined ? { driver: driver.driverId } : {}) })
+            .catch(() => undefined);
       } finally {
         await driver.close();
       }

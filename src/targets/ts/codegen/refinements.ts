@@ -56,7 +56,9 @@ function emitUnionSwitchCheck(
     }
     if (argChecks.length > 0) cases.push(`case ${JSON.stringify(vn)}: { ${argChecks.join(' ')} break; }`);
   }
-  return cases.length > 0 ? `{ const ${v} = (${valExpr}) as ${resolveTypeNameTS(t, ctx)}; switch (${v}.kind) { ${cases.join(' ')} } }` : null;
+  return cases.length > 0
+    ? `{ const ${v} = (${valExpr}) as ${resolveTypeNameTS(t, ctx)}; switch (${v}.kind) { ${cases.join(' ')} } }`
+    : null;
 }
 
 /** Emits a runtime refinement check statement for `valExpr`, or `null` if unrefined. */

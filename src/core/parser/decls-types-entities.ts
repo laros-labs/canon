@@ -78,13 +78,7 @@ export function parseEntityDecl(p: ParserCursor): EntityDecl {
       if (p.pos === before) p.advance();
       continue;
     }
-    if (
-      tok0.kind === 'ident' &&
-      tok0.text === 'acyclic' &&
-      !p.atFieldColonAhead(1) &&
-      p.atContextualIdent(1) &&
-      !p.atPunct(':', 2)
-    ) {
+    if (tok0.kind === 'ident' && tok0.text === 'acyclic' && !p.atFieldColonAhead(1) && p.atContextualIdent(1) && !p.atPunct(':', 2)) {
       p.advance();
       const acField = p.expectFieldName(true);
       let maxHops: IntNode | undefined;

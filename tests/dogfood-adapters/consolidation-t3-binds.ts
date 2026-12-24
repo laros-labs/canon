@@ -19,13 +19,7 @@ import type {
   GhostEffectVerdict,
 } from '../../src/core/canon_core.types.canon.ts';
 import { checkProgram } from '../../src/core/checker.ts';
-import {
-  CanonDecimalError,
-  decimalFromInt,
-  divDecimal,
-  parseDecimalLiteral,
-  type CanonDecimal,
-} from '../../src/core/eval/decimal.ts';
+import { CanonDecimalError, decimalFromInt, divDecimal, parseDecimalLiteral, type CanonDecimal } from '../../src/core/eval/decimal.ts';
 import { lowerProgram } from '../../src/core/ir/lower.ts';
 import { stripGhostIr } from '../../src/core/ir/strip-ghost.ts';
 import { parse } from '../../src/core/parser.ts';
@@ -113,24 +107,13 @@ function mapDecimalErr(err: unknown): DecimalBoundOutcome {
 // ---------------------------------------------------------------------------
 
 export function liveF01GhostEffectVerdict(ctx: ErasedContextKind, eff: EffectKind): GhostEffectVerdict {
-  const expr =
-    eff === 'effect_pure'
-      ? '1'
-      : eff === 'effect_direct_observable'
-        ? 'next_seq(state.total)'
-        : 'seq_helper()';
+  const expr = eff === 'effect_pure' ? '1' : eff === 'effect_direct_observable' ? 'next_seq(state.total)' : 'seq_helper()';
   const helperDecl =
     eff === 'effect_transitive_observable'
       ? `rule seq_helper() -> Int\n  because "Transitive observable effect."\n  = next_seq(state.total)\n`
       : '';
-  const ghostRuleDecl =
-    ctx === 'erased_ghost_arg'
-      ? `ghost rule g_rule(v: Int) -> Int\n  because "Ghost rule probe."\n  = ${expr}\n`
-      : '';
-  const ghostStateDecl =
-    ctx === 'erased_ghost_init'
-      ? `  ghost var g_init: Int = ${expr}\n`
-      : '';
+  const ghostRuleDecl = ctx === 'erased_ghost_arg' ? `ghost rule g_rule(v: Int) -> Int\n  because "Ghost rule probe."\n  = ${expr}\n` : '';
+  const ghostStateDecl = ctx === 'erased_ghost_init' ? `  ghost var g_init: Int = ${expr}\n` : '';
   let actionBody = '  return next(state.total)\n';
   if (ctx === 'erased_ghost_branch') {
     actionBody = `  ghost {\n    state.secret := ${expr}\n  }\n  return next(state.total)\n`;
@@ -181,17 +164,39 @@ function evalCoreDecVector(v: DecimalBoundVector): DecimalBoundOutcome {
   try {
     let out: CanonDecimal;
     switch (v) {
-      case 'dec_from_int_zero_s38': out = decimalFromInt(0n, 38); break;
-      case 'dec_from_int_one_s38': out = decimalFromInt(1n, 38); break;
-      case 'dec_from_int_neg1_s38': out = decimalFromInt(-1n, 38); break;
-      case 'dec_from_int_max_fit_s36': out = decimalFromInt(99n, 36); break;
-      case 'dec_from_int_over_fit_s36': out = decimalFromInt(100n, 36); break;
-      case 'dec_div_one_one_s38': out = divDecimal(parseDecimalLiteral('1'), parseDecimalLiteral('1'), 38, 'half_even'); break;
-      case 'dec_div_neg1_one_s38': out = divDecimal(parseDecimalLiteral('-1'), parseDecimalLiteral('1'), 38, 'half_even'); break;
-      case 'dec_div_zero_one_s38': out = divDecimal(parseDecimalLiteral('0'), parseDecimalLiteral('1'), 38, 'half_even'); break;
-      case 'dec_div_rounding_carry_s38': out = divDecimal(parseDecimalLiteral(NINE_38), parseDecimalLiteral(NINE_37_8), 38, 'half_even'); break;
-      case 'dec_div_max_fit_s38': out = divDecimal(parseDecimalLiteral(NINE_38), parseDecimalLiteral('1'), 38, 'half_even'); break;
-      case 'dec_div_by_zero_vec': out = divDecimal(parseDecimalLiteral('1'), parseDecimalLiteral('0'), 2, 'half_even'); break;
+      case 'dec_from_int_zero_s38':
+        out = decimalFromInt(0n, 38);
+        break;
+      case 'dec_from_int_one_s38':
+        out = decimalFromInt(1n, 38);
+        break;
+      case 'dec_from_int_neg1_s38':
+        out = decimalFromInt(-1n, 38);
+        break;
+      case 'dec_from_int_max_fit_s36':
+        out = decimalFromInt(99n, 36);
+        break;
+      case 'dec_from_int_over_fit_s36':
+        out = decimalFromInt(100n, 36);
+        break;
+      case 'dec_div_one_one_s38':
+        out = divDecimal(parseDecimalLiteral('1'), parseDecimalLiteral('1'), 38, 'half_even');
+        break;
+      case 'dec_div_neg1_one_s38':
+        out = divDecimal(parseDecimalLiteral('-1'), parseDecimalLiteral('1'), 38, 'half_even');
+        break;
+      case 'dec_div_zero_one_s38':
+        out = divDecimal(parseDecimalLiteral('0'), parseDecimalLiteral('1'), 38, 'half_even');
+        break;
+      case 'dec_div_rounding_carry_s38':
+        out = divDecimal(parseDecimalLiteral(NINE_38), parseDecimalLiteral(NINE_37_8), 38, 'half_even');
+        break;
+      case 'dec_div_max_fit_s38':
+        out = divDecimal(parseDecimalLiteral(NINE_38), parseDecimalLiteral('1'), 38, 'half_even');
+        break;
+      case 'dec_div_by_zero_vec':
+        out = divDecimal(parseDecimalLiteral('1'), parseDecimalLiteral('0'), 2, 'half_even');
+        break;
     }
     const mag = out.mantissa < 0n ? -out.mantissa : out.mantissa;
     return mag < 10n ** 38n ? 'dec_fits' : 'dec_overflow';
@@ -428,9 +433,7 @@ pub rule probe(init: Admin, xs: List<Role>) -> Role
   because "Unsafe fold helper."
   = list_fold(xs, init, fn(acc, x) => ${bodySubtypesWidened ? 'admin_only(acc)' : 'if x == guest then x else admin_only(acc)'})
 `;
-    return checkInline(src, 't3_f19_arg.canon').errors.some(d => d.code === 'E205')
-      ? 'fold_recheck_reject_arg_type'
-      : 'fold_recheck_ok';
+    return checkInline(src, 't3_f19_arg.canon').errors.some(d => d.code === 'E205') ? 'fold_recheck_reject_arg_type' : 'fold_recheck_ok';
   }
   const src = `canon 0.9
 area t3_f19_unclosed

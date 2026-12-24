@@ -135,11 +135,9 @@ export function makeAdapter(onInit: (imp: Readonly<Record<string, unknown>> | un
         'utf8',
       );
 
-      const tsc = spawnSync(
-        join(process.cwd(), 'node_modules', '.bin', 'tsc'),
-        ['--noEmit', '-p', join(dir, 'tsconfig.json')],
-        { encoding: 'utf8' },
-      );
+      const tsc = spawnSync(join(process.cwd(), 'node_modules', '.bin', 'tsc'), ['--noEmit', '-p', join(dir, 'tsconfig.json')], {
+        encoding: 'utf8',
+      });
       expect(tsc.status, `${tsc.stdout}\n${tsc.stderr}`).toBe(0);
 
       // Runtime verification: imported forwarded + oracleToWireValue/wireToOracleValue round-trip.
@@ -230,11 +228,9 @@ export function verify(initH: InitHandles, stepH: StepHandles) {
         }),
         'utf8',
       );
-      const tsc = spawnSync(
-        join(process.cwd(), 'node_modules', '.bin', 'tsc'),
-        ['--noEmit', '-p', join(dir, 'tsconfig.json')],
-        { encoding: 'utf8' },
-      );
+      const tsc = spawnSync(join(process.cwd(), 'node_modules', '.bin', 'tsc'), ['--noEmit', '-p', join(dir, 'tsconfig.json')], {
+        encoding: 'utf8',
+      });
       expect(tsc.status, `${tsc.stdout}\n${tsc.stderr}`).toBe(0);
     });
   });
@@ -250,11 +246,7 @@ action inc(delta: Int) -> Counter because "Increments." {
 }
 `,
     });
-    const emitted = compileTsFamily(program, {
-      features: ['adapter'],
-      codec: { int: 'number' },
-      defaultOutDir: 'out',
-    });
+    const emitted = compileTsFamily(program, { features: ['adapter'], codec: { int: 'number' }, defaultOutDir: 'out' });
     const code = emitted.find(f => f.path.endsWith('intcfg.adapter.canon.ts'))!.content;
     expect(code).toContain('readonly total: number');
     expect(code).toContain('readonly delta: number');
@@ -326,11 +318,7 @@ action inc(delta: Int) -> Counter because "Increments." {
 }
 `,
     });
-    const emitted = compileTsFamily(program, {
-      features: ['adapter'],
-      codec: { int: 'bigint' },
-      defaultOutDir: 'out',
-    });
+    const emitted = compileTsFamily(program, { features: ['adapter'], codec: { int: 'bigint' }, defaultOutDir: 'out' });
     const code = emitted.find(f => f.path.endsWith('override.adapter.canon.ts'))!.content;
     expect(code).toContain('readonly total: number');
     expect(code).toContain('readonly delta: number');

@@ -50,12 +50,7 @@ function lookupNamedTargetDecl(
     const targetArea = program.areas.get(ref.area.name);
     const entry = targetArea?.types.get(ref.name.name);
     if (targetArea === undefined || entry === undefined) return undefined;
-    return {
-      targetArea,
-      name: ref.name.name,
-      semType: entry.semType,
-      ...(entry.decl.kind === 'RecordDecl' ? { decl: entry.decl } : {}),
-    };
+    return { targetArea, name: ref.name.name, semType: entry.semType, ...(entry.decl.kind === 'RecordDecl' ? { decl: entry.decl } : {}) };
   }
   const localEntry = area.types.get(ref.name.name);
   if (localEntry !== undefined) {
@@ -71,12 +66,7 @@ function lookupNamedTargetDecl(
     const targetArea = program.areas.get(imported.area);
     const entry = targetArea?.types.get(imported.name);
     if (targetArea !== undefined && entry !== undefined) {
-      return {
-        targetArea,
-        name: imported.name,
-        semType: entry.semType,
-        ...(entry.decl.kind === 'RecordDecl' ? { decl: entry.decl } : {}),
-      };
+      return { targetArea, name: imported.name, semType: entry.semType, ...(entry.decl.kind === 'RecordDecl' ? { decl: entry.decl } : {}) };
     }
   }
   return undefined;
@@ -109,14 +99,9 @@ function resolveMixinTarget(
       return undefined;
     }
     if (verdict === 'mixin_reject_cycle') {
-      addDiag(
-        diags,
-        'E332',
-        fileForSpan(area, mix.span),
-        mix.span,
-        `Cyclic record mixin involving "${namedInfo.name}" in ${ownerLabel}.`,
-        { area: area.areaName },
-      );
+      addDiag(diags, 'E332', fileForSpan(area, mix.span), mix.span, `Cyclic record mixin involving "${namedInfo.name}" in ${ownerLabel}.`, {
+        area: area.areaName,
+      });
       return undefined;
     }
     if (namedInfo.targetArea === area && namedInfo.decl !== undefined && !state.resolvedRecords.has(key)) {

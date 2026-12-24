@@ -1,6 +1,5 @@
 import { extractLinearIntBounds, needsBoxedOption } from '../../../core/ir/canonical.ts';
 import { lowerExpr } from '../../../core/ir/lower-expr.ts';
-import type { IrExpr } from '../../../core/ir/types.ts';
 import { visitIrExpr } from '../../../core/ir/visit.ts';
 import type { IrAssumeEntry } from '../../../core/runtime/assumes.ts';
 import { resolveStringSamplePool } from '../../../core/string-formats.ts';

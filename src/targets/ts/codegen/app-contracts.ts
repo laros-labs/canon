@@ -166,7 +166,9 @@ function emitEnvelopeDecoder(
         props.push(`${tsObjPropKey(wk)}: ${decExpr}`);
         continue;
       }
-      props.push(`${tsObjPropKey(wk)}: ${compileDecodeValueExpr(readArg, p.type, JSON.stringify(`args.${wk}`), 'errs', wireCtx, meta, po)}`);
+      props.push(
+        `${tsObjPropKey(wk)}: ${compileDecodeValueExpr(readArg, p.type, JSON.stringify(`args.${wk}`), 'errs', wireCtx, meta, po)}`,
+      );
     }
     if (omitStmts.length > 0) {
       lines.push(`      const _args: Record<string, unknown> = { ${props.join(', ')} };`);

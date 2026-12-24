@@ -1,9 +1,6 @@
 import type { CanonEmitter, EmittedFile } from '../../core/emitter.ts';
 import type { ProgramEnv } from '../../core/env.ts';
-import {
-  buildPythonAdapterFiles,
-  type PyAdapterCodegenOptions,
-} from './codegen/adapter-factory.ts';
+import { buildPythonAdapterFiles, type PyAdapterCodegenOptions } from './codegen/adapter-factory.ts';
 
 export type { PyAdapterCodegenOptions };
 
@@ -12,10 +9,7 @@ export type { PyAdapterCodegenOptions };
  * for every area in `program`. Works for keyed or unkeyed, stateless or stateful areas,
  * with conditional `ghost_witnesses` enforcement.
  */
-export function generatePythonAdapterProgram(
-  program: ProgramEnv,
-  options?: Readonly<Record<string, unknown>>,
-): readonly EmittedFile[] {
+export function generatePythonAdapterProgram(program: ProgramEnv, options?: Readonly<Record<string, unknown>>): readonly EmittedFile[] {
   return buildPythonAdapterFiles(program, options);
 }
 

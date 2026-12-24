@@ -141,6 +141,30 @@ export function applyExampleGivens(
         }
         env.set(g.name, v);
       }
+    } else if (g.kind === 'state') {
+      hasCustomSetup = true;
+      const targetState = g.area === undefined || g.area === area.areaName ? state : state.imported?.get(g.area);
+      if (targetState === undefined) {
+        addDiag(diags, 'E407', exFile, g.span, `Cannot resolve imported area "${g.area}" for "given ${g.area}::state.${g.field}".`, {
+          area: area.areaName,
+        });
+        return { ok: false, hasCustomSetup };
+      }
+      let val: CanonValue;
+      try {
+        val = evalIrExpr(g.value, env, irArea, area, program, undefined, 0, hooks, g.type);
+      } catch (err) {
+        return {
+          ok: false,
+          hasCustomSetup,
+          abort: {
+            err,
+            span: g.span,
+            message: `Given state field "${g.field}" error: ${err instanceof Error ? err.message : String(err)}`,
+          },
+        };
+      }
+      targetState.state.set(g.field, val);
     } else if (g.kind === 'create') {
       hasCustomSetup = true;
       const targetState = g.entityArea === area.areaName ? state : state.imported?.get(g.entityArea);

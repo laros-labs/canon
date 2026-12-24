@@ -11,8 +11,15 @@ export const PY_RUNNER_HELPERS_SCRIPT: string = `def _run_external_examples(orac
                 gk = g.get("kind")
                 if gk == "assigned":
                     env[g["name"]] = _eval_ir(g["value"], env, state, oracle_mod, bound_fns)
+                elif gk == "state":
+                    sv = _eval_ir(g["value"], env, state, oracle_mod, bound_fns)
+                    ga = g.get("area")
+                    target_st = (state.imported[ga] if isinstance(state.imported, dict) else getattr(state.imported, ga)) if ga and ga != area else state
+                    target_st.state[g["field"]] = sv
                 elif gk == "create":
-                    en = g["entityName"]; et = g["entityType"]; pool = state.entities[en]; nid = state.next_id.get(en, 1); state.next_id[en] = nid + 1; h = f"{en}#{nid}"
+                    en = g["entityName"]; et = g["entityType"]; ea = g.get("entityArea")
+                    target_st = (state.imported[ea] if isinstance(state.imported, dict) else getattr(state.imported, ea)) if ea and ea != area else state
+                    pool = target_st.entities[en]; nid = target_st.next_id.get(en, 1); target_st.next_id[en] = nid + 1; h = f"{en}#{nid}"
                     finit = {fi["name"]: fi["value"] for fi in g.get("fields", [])}; row = {}
                     for fn, ft in (et.get("fields") or {}).items(): row[fn] = _eval_ir(finit[fn], env, state, oracle_mod, bound_fns) if fn in finit else _sample_fallback(ft, oracle_mod, random.Random(42))
                     fcls = getattr(oracle_mod, f"{en}_Fields", None)

@@ -10,7 +10,7 @@ An `atom` is a static value with a bounded universe. An `entity` has a live inst
 
 Use `ghost` fields on entities, `ghost var` singleton state fields, `ghost rule` helpers, and `ghost { ... }` blocks inside actions to express specification-only observability (such as audit histories, logical timestamps, or monotonic counters) that does not exist in physical database schemas. Canon enforces strict non-interference (`E320`): physical preconditions, refusals, mutations, and return expressions cannot read `ghost` values. Generated `app` and `store` modules strip ghost state, while `create<Area>SpecAdapter` exposes `GhostWitnesses<Driver, RawAudit>` so live adapters can project ghost fields from real driver state and handles.
 
-Use `reads` to include read-only snapshots from another area. Examples can seed imported atoms and entities through `given` statements (including `given g: upstream::Gate { ready: true }` and qualified `given g = create upstream::Gate { ready: true }`). Entity references in state must resolve to live instances.
+Use `reads` to include read-only snapshots from another area. Examples can seed imported atoms and entities, as well as local or imported scalar/collection state fields, through `given` statements (including `given g: upstream::Gate { ready: true }`, qualified `given g = create upstream::Gate { ready: true }`, `given state.next_seq = 2`, and `given upstream::state.flag = true`). Entity references in state must resolve to live instances.
 
 ## Action execution
 

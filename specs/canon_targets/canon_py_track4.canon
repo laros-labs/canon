@@ -55,11 +55,9 @@ example "python general adapter factory rules"
   expect py_adapter_requires_ghost_witness(true, true)
 }
 
-enum PyTrack4ParityCase = py_adapter_driver_passing | py_adapter_ghost_conditional | py_coverage_honest_crash
-
-law live_py_track4_parity [pure]
-  because "Live pythonAdapterEmitter and Python coverage reporting enforce driver-passing protocol, conditional ghost_witnesses, and honest crash status."
+law live_py_adapter_contract_equiv [pure]
+  because "Live pythonAdapterEmitter supports keyed/unkeyed entities, emits ghost_witnesses iff ghost state or entity fields exist, and enforces driver-passing."
 {
-  for any c: PyTrack4ParityCase:
-    live_py_track4_case(c)
+  for any is_keyed: Bool, has_ghost_entity: Bool, has_ghost_state: Bool:
+    live_py_adapter_contract_ok(is_keyed, has_ghost_entity, has_ghost_state)
 }

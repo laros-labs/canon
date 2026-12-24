@@ -36,7 +36,8 @@ function emitIndexMatcherBody(
     const f = fields[i]!;
     const prop = JSON.stringify(f);
     const fSem = e.sem.fields.get(f)?.type;
-    const rangeCmpArg = fSem !== undefined && lookupEnumOrder(fSem, enumOrders) !== undefined ? `, ${enumOrderCmpFnExpr(fSem, enumOrders)}` : '';
+    const rangeCmpArg =
+      fSem !== undefined && lookupEnumOrder(fSem, enumOrders) !== undefined ? `, ${enumOrderCmpFnExpr(fSem, enumOrders)}` : '';
     lines.push(`          if (ok && p > ${i + 1}) {`);
     lines.push(`            const qv = (${prop} in query ? (query as { readonly ${f}?: unknown }).${f} : undefined);`);
     lines.push(`            if (!storeValuesEqual(row.${f}, qv)) ok = false;`);
@@ -73,7 +74,13 @@ export function emitInMemoryStoreFile(
     for (const idx of e.indexes) storeTypes.push(storeIndexQueryType(e, idx.name));
   }
 
-  const rtNeeds = new Set<string>(['SpecUniqueConstraintError', 'compareStoreValues', 'matchesRangeBound', 'storeKeyTag', 'storeValuesEqual']);
+  const rtNeeds = new Set<string>([
+    'SpecUniqueConstraintError',
+    'compareStoreValues',
+    'matchesRangeBound',
+    'storeKeyTag',
+    'storeValuesEqual',
+  ]);
   const usesBigInt = storeIntUsesBigInt(plan.area.areaName, undefined, plan.cfg);
   const txPlan = planTransaction(plan.area, program);
   let defaultStateFields: string[] | null = null;
@@ -91,12 +98,14 @@ export function emitInMemoryStoreFile(
         failed = true;
         break;
       }
-      emitted.push(`    ${sf.name}: ${emitCanonValueToTs(entry.value, sf.type, {
-        usesBigInt,
-        decimalRuntime: plan.decimalRuntime,
-        enumOrders: txPlan.enumOrders,
-        rtNeeds: initRtNeeds,
-      })},`);
+      emitted.push(
+        `    ${sf.name}: ${emitCanonValueToTs(entry.value, sf.type, {
+          usesBigInt,
+          decimalRuntime: plan.decimalRuntime,
+          enumOrders: txPlan.enumOrders,
+          rtNeeds: initRtNeeds,
+        })},`,
+      );
     }
     if (!failed) {
       defaultStateFields = emitted;
@@ -170,7 +179,9 @@ export function emitInMemoryStoreFile(
   lines.push(`  snapshot(): ${snapName} {`);
   lines.push('    return {');
   for (const e of plan.entities) {
-    lines.push(`      ${e.name}: [...this._${e.name}.values()].sort((a, b) => compareStoreValues(a.${e.keyField}, b.${e.keyField})).map(r => ({ ...r })),`);
+    lines.push(
+      `      ${e.name}: [...this._${e.name}.values()].sort((a, b) => compareStoreValues(a.${e.keyField}, b.${e.keyField})).map(r => ({ ...r })),`,
+    );
   }
   if (plan.physicalStateFields.length > 0) {
     lines.push('      state: { ...this._state },');
@@ -266,7 +277,9 @@ export function emitInMemoryStoreFile(
     }
 
     lines.push(`        async ${storeListAllMethod(e)}() {`);
-    lines.push(`          return [...tbl_${e.name}.values()].sort((a, b) => compareStoreValues(a.${e.keyField}, b.${e.keyField})).map(r => ({ ...r }));`);
+    lines.push(
+      `          return [...tbl_${e.name}.values()].sort((a, b) => compareStoreValues(a.${e.keyField}, b.${e.keyField})).map(r => ({ ...r }));`,
+    );
     lines.push('        },');
 
     for (const ac of e.acyclics) {
@@ -311,7 +324,9 @@ export function emitInMemoryStoreFile(
     lines.push(`            }`);
     lines.push(`            for (const cr of m_${e.name}.creates) {`);
     lines.push(`              const tag = storeKeyTag(cr.${e.keyField});`);
-    lines.push(`              if (next_${e.name}.has(tag)) throw new SpecUniqueConstraintError(\`Duplicate primary key for ${e.name}: \${tag}\`);`);
+    lines.push(
+      `              if (next_${e.name}.has(tag)) throw new SpecUniqueConstraintError(\`Duplicate primary key for ${e.name}: \${tag}\`);`,
+    );
     lines.push(`              next_${e.name}.set(tag, { ...cr });`);
     lines.push(`            }`);
     for (const idx of e.indexes) {
@@ -321,7 +336,9 @@ export function emitInMemoryStoreFile(
       lines.push(`            const ${uVar} = new Set<string>();`);
       lines.push(`            for (const r of next_${e.name}.values()) {`);
       lines.push(`              const ut = storeKeyTag(${tupleExpr});`);
-      lines.push(`              if (${uVar}.has(ut)) throw new SpecUniqueConstraintError(\`Unique constraint violation on ${e.name}.${idx.name}: \${ut}\`);`);
+      lines.push(
+        `              if (${uVar}.has(ut)) throw new SpecUniqueConstraintError(\`Unique constraint violation on ${e.name}.${idx.name}: \${ut}\`);`,
+      );
       lines.push(`              ${uVar}.add(ut);`);
       lines.push(`            }`);
     }

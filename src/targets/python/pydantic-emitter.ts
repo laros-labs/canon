@@ -1,10 +1,6 @@
 import { codecForTypeEntry, resolveAreaAppCodec, type AppCodecMeta } from '../../core/app-codec.ts';
 import type { CodecOptions } from '../../core/config-codec.ts';
-import {
-  computeStrippedEnumVariants,
-  DEFAULT_PY_PYDANTIC_FILE_SUFFIX,
-  type PythonFamilyCodegenConfig,
-} from '../../core/config-codegen.ts';
+import { computeStrippedEnumVariants, DEFAULT_PY_PYDANTIC_FILE_SUFFIX, type PythonFamilyCodegenConfig } from '../../core/config-codegen.ts';
 
 type PydanticEmitterConfig = PythonFamilyCodegenConfig & {
   readonly file_suffix?: string;
@@ -97,7 +93,17 @@ export function generatePythonPydanticCode(ctx: EmitContext): string {
   const nameByKey = new Map<string, string>();
   const exportedSymbols: string[] = [];
   const enumWireByKey = new Map<string, ReadonlyMap<string, string>>();
-  const usedNames = new Set<string>(['BaseModel', 'ConfigDict', 'Field', 'AfterValidator', 'BeforeValidator', 'WrapValidator', 'TypeAdapter', 'model_validator', 'PydanticCustomError']);
+  const usedNames = new Set<string>([
+    'BaseModel',
+    'ConfigDict',
+    'Field',
+    'AfterValidator',
+    'BeforeValidator',
+    'WrapValidator',
+    'TypeAdapter',
+    'model_validator',
+    'PydanticCustomError',
+  ]);
 
   for (const td of ordered) {
     const isLocal = td.areaName === area.areaName;
@@ -198,7 +204,10 @@ export function generatePythonPydanticCode(ctx: EmitContext): string {
   if (state.usedStdlibImports.has('enum')) headerLines.push('import enum');
   if (state.usedStdlibImports.has('datetime_utc')) headerLines.push('from datetime import datetime, timedelta');
   if (state.usedStdlibImports.has('decimal') || state.usedHelpers.has('decimal_core')) {
-    headerLines.push('from decimal import Context as _DecContext, Decimal, InvalidOperation as _DecInvalidOp, localcontext as _localcontext', 'import re as _re');
+    headerLines.push(
+      'from decimal import Context as _DecContext, Decimal, InvalidOperation as _DecInvalidOp, localcontext as _localcontext',
+      'import re as _re',
+    );
   }
   if (state.usedStdlibImports.has('uuid')) headerLines.push('from uuid import UUID');
   if (state.usedStdlibImports.has('zoneinfo')) headerLines.push('from zoneinfo import ZoneInfo as _ZoneInfo');
@@ -249,10 +258,7 @@ export const pythonPydanticEmitter: CanonEmitter = {
     return program.areaOrder.map(area => {
       const dir = cfg?.areas?.[area.areaName] ?? defaultDir;
       const file = areaPyFileName(area.areaName, suffix);
-      return {
-        path: dir.length > 0 ? `${dir}/${file}` : file,
-        content: generatePythonPydanticCode({ area, program, options }),
-      };
+      return { path: dir.length > 0 ? `${dir}/${file}` : file, content: generatePythonPydanticCode({ area, program, options }) };
     });
   },
 };

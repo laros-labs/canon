@@ -9,7 +9,12 @@ import { discoverWorkspaceMembers, filterWorkspaceMembers, type WorkspaceMember 
 export type WorkspaceDispatchCommand = 'check' | 'codegen' | 'test';
 
 export type ExtractedMemberFlags =
-  | { readonly ok: true; readonly members: readonly string[]; readonly restArgs: readonly string[]; readonly positionals: readonly string[] }
+  | {
+      readonly ok: true;
+      readonly members: readonly string[];
+      readonly restArgs: readonly string[];
+      readonly positionals: readonly string[];
+    }
   | { readonly ok: false; readonly error: string };
 
 const VALUE_OPTIONS = new Set([
@@ -174,17 +179,7 @@ function emitAggregatedWorkspaceJson(
     return;
   }
   console.log(
-    JSON.stringify(
-      {
-        members: parsedEntries.map(e => ({
-          member: e.member.relPath,
-          exitCode: e.exitCode,
-          result: e.result,
-        })),
-      },
-      null,
-      2,
-    ),
+    JSON.stringify({ members: parsedEntries.map(e => ({ member: e.member.relPath, exitCode: e.exitCode, result: e.result })) }, null, 2),
   );
 }
 

@@ -39,11 +39,7 @@ export function compileDecimalLiteralExpr(expr: IrDecimalExpr, ctx: CompileConte
 }
 
 /** Compiles a lowered `combinator` IR node (`list_map`, ..., `list_max_by`). */
-export function compileCombinatorExpr(
-  expr: IrCombinatorExpr,
-  ctx: CompileContext,
-  compileExpr: CompileExprFn,
-): string {
+export function compileCombinatorExpr(expr: IrCombinatorExpr, ctx: CompileContext, compileExpr: CompileExprFn): string {
   const listCode = compileExpr(expr.list, ctx, PREC_LOWEST);
   const itemVar = vName(expr.itemParam);
   const itemTs = resolveTypeNameTS(expr.elemType, ctx);
@@ -104,8 +100,9 @@ export function compileCombinatorExpr(
       return `list_group_by(${listCode}, ${itemLambda}, ${keyCmp})`;
     }
     case 'list_sort_by': {
-      const keys =
-        expr.sortKeys ?? [{ direction: 'asc' as const, expr: expr.body, keyType: expr.keyType ?? expr.body.type, span: expr.span }];
+      const keys = expr.sortKeys ?? [
+        { direction: 'asc' as const, expr: expr.body, keyType: expr.keyType ?? expr.body.type, span: expr.span },
+      ];
       const keyExprs = keys.map(sk => compileExpr(sk.expr, itemCtx, PREC_LOWEST));
       const keyTypes = keys.map(sk => resolveTypeNameTS(sk.keyType, ctx));
       const keyTupleCode = `[${keyExprs.join(', ')}]`;
@@ -164,12 +161,7 @@ export function compileV09BuiltinCall(
     case 'interval_adjacent': {
       const iT = unwrapType(args[0]!.type);
       const elT = iT.kind === 'interval' ? iT.elem : { kind: 'error' as const };
-      const fn =
-        name === 'interval_overlaps'
-          ? 'intervalOverlaps'
-          : name === 'interval_contains'
-            ? 'intervalContains'
-            : 'intervalAdjacent';
+      const fn = name === 'interval_overlaps' ? 'intervalOverlaps' : name === 'interval_contains' ? 'intervalContains' : 'intervalAdjacent';
       return `${fn}(${compileExpr(args[0]!, ctx, PREC_LOWEST)}, ${compileExpr(args[1]!, ctx, PREC_LOWEST)}, ${compareFnExprForType(elT, ctx)})`;
     }
     case 'interval_contains_elem': {
@@ -182,9 +174,7 @@ export function compileV09BuiltinCall(
       const elT = iT.kind === 'interval' ? iT.elem : { kind: 'error' as const };
       const raw = `intervalIntersect(${compileExpr(args[0]!, ctx, PREC_LOWEST)}, ${compileExpr(args[1]!, ctx, PREC_LOWEST)}, ${compareFnExprForType(elT, ctx)})`;
       const boxed = resU.kind === 'option' && needsBoxedOption(resU.elem);
-      return boxed
-        ? `((_iv) => _iv === null ? canonNone<${resolveTypeNameTS(resU.elem, ctx)}>() : canonSome(_iv))(${raw})`
-        : raw;
+      return boxed ? `((_iv) => _iv === null ? canonNone<${resolveTypeNameTS(resU.elem, ctx)}>() : canonSome(_iv))(${raw})` : raw;
     }
     case 'interval_span': {
       const iT = unwrapType(args[0]!.type);

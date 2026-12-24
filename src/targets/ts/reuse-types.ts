@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { matchesOwnedPathPattern, normalizeFolderPrefix, toPosixPath } from '../../core/paths.ts';
+import { matchesOwnedPathPattern, normalizeFolderPrefix } from '../../core/paths.ts';
 import type { TargetReuseContext } from '../../core/target.ts';
 import { extractFunctionSkeletons, type FunctionSkeleton } from './ast-skeleton.ts';
 import type { OwnedFoldersInfo } from './import-boundaries.ts';

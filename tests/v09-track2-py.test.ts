@@ -4,11 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { checkProgram, DEFAULT_CANON_CONFIG, parse } from '../src/core/index.ts';
-import {
-  generatePythonAppCode,
-  generatePythonOracleCode,
-  generatePythonPydanticCode,
-} from '../src/targets/python/index.ts';
+import { generatePythonAppCode, generatePythonOracleCode, generatePythonPydanticCode } from '../src/targets/python/index.ts';
 import { resolvePythonExec, runPython } from './helpers/runtime-env.ts';
 
 function checkSpec(source: string, file = 'py_v09_t2.canon') {
@@ -660,7 +656,11 @@ rule fit_wide(x: Decimal(38, 0)) -> Result<Decimal(38, 38), String>
     const program = checkSpec(src, 'rev52_py.canon');
     const area = program.areas.get('rev52_py')!;
     const appCode = generatePythonAppCode({ area, program, options: { codec: DEFAULT_CANON_CONFIG.codec } });
-    const pydanticCode = generatePythonPydanticCode({ area, program, options: { codec: DEFAULT_CANON_CONFIG.codec, codegen: { pub_only: true, areas: {} } } });
+    const pydanticCode = generatePythonPydanticCode({
+      area,
+      program,
+      options: { codec: DEFAULT_CANON_CONFIG.codec, codegen: { pub_only: true, areas: {} } },
+    });
     const oracleCode = generatePythonOracleCode(area, program);
 
     // Finer-scale bounds: self > -0.005 and self < 0.005 on Decimal(8, 2) must include 0.00 ('0', '0')!

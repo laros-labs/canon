@@ -267,11 +267,7 @@ function parseNamedVariantFields(p: ParserCursor): {
 function parseVariantDecl(p: ParserCursor): VariantDecl {
   const name = p.expectContextualIdent('snake', 'Union variant constructor');
   if (name.name === 'err' && (p.atPunct('(') || p.atPunct('{'))) {
-    p.errorAt(
-      'E104',
-      name.span,
-      'Variant "err" with payload conflicts with Result "err(...)"; rename the variant or omit payload.',
-    );
+    p.errorAt('E104', name.span, 'Variant "err" with payload conflicts with Result "err(...)"; rename the variant or omit payload.');
   }
   let payload: TypeExpr[] = [];
   let namedFields: NamedVariantFieldDecl[] | undefined;

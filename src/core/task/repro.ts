@@ -13,10 +13,7 @@ export {
   verifySpecReproEntries,
   type EvaluatedBaseReproResult,
 } from './repro-spec.ts';
-export {
-  evaluateTransplantedLawWitnessRepro,
-  type EvaluatedLawWitnessReproResult,
-} from './repro-law.ts';
+export { evaluateTransplantedLawWitnessRepro, type EvaluatedLawWitnessReproResult } from './repro-law.ts';
 
 export function makeZeroReproSpan() {
   return makeSpan({ line: 1, col: 1, offset: 0 }, { line: 1, col: 1, offset: 0 });

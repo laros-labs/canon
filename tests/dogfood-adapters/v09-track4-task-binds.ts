@@ -52,7 +52,14 @@ function makeLawWitness(params: {
 }
 
 export const liveTrack4LawWitnessRepro = createMemoProbe((c: string): string => {
-  const runEval = (areaName: string, baseSrc: string, headSrc: string, pureArgs: readonly unknown[], witnessArea = areaName, witnessLaw = 'l'): string => {
+  const runEval = (
+    areaName: string,
+    baseSrc: string,
+    headSrc: string,
+    pureArgs: readonly unknown[],
+    witnessArea = areaName,
+    witnessLaw = 'l',
+  ): string => {
     const headChecked = checkInline(headSrc, `${areaName}.canon`);
     if (!headChecked.program) return 'repro_rejected';
     const baseWitness = makeLawWitness({ area: areaName, law: 'l', baseSrc, pureArgs });
@@ -154,7 +161,13 @@ export const livePyCoverageHonesty = createMemoProbe((scenario: string): string 
       if (unitOb?.status === 'covered') return 'claim_covered';
       const cliCovered = withTempWorkspace('py-imp', { 'canon.toml': pyToml, 'specs/py_imp.canon': spec }, dir => {
         const res = runLiveCanonTest(dir, ['--target', 'python', '--coverage-report', '--json']);
-        const json = (() => { try { return JSON.parse(res.stdout.trim()); } catch { return null; } })();
+        const json = (() => {
+          try {
+            return JSON.parse(res.stdout.trim());
+          } catch {
+            return null;
+          }
+        })();
         const ob = json?.coverageReport?.obligations?.find((o: { law?: string }) => o.law === 'imp');
         return ob?.status === 'covered';
       });

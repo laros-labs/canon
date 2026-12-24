@@ -385,7 +385,13 @@ pub action make_pair(a: String, b: String, abort: Bool) -> Result<(Int, Int), St
       expect(applied.value).toEqual({
         kind: 'result',
         ok: true,
-        value: { kind: 'tuple', elements: [{ kind: 'int', value: 10n }, { kind: 'int', value: 11n }] },
+        value: {
+          kind: 'tuple',
+          elements: [
+            { kind: 'int', value: 10n },
+            { kind: 'int', value: 11n },
+          ],
+        },
       });
     }
   });
@@ -426,12 +432,27 @@ pub action lock_all(items: List<Item>) -> Unit because "Locks each survivor in o
     const init = createRuntimeInitialState(area, prog);
     expect('state' in init).toBe(true);
     if (!('state' in init)) return;
-    init.state.entities.get('Item')!.live.set(1, new Map([['id', { kind: 'string', value: 'a' }], ['locked', { kind: 'bool', value: false }], ['seen', { kind: 'bool', value: false }]]));
+    init.state.entities.get('Item')!.live.set(
+      1,
+      new Map([
+        ['id', { kind: 'string', value: 'a' }],
+        ['locked', { kind: 'bool', value: false }],
+        ['seen', { kind: 'bool', value: false }],
+      ]),
+    );
     const act = area.callables.get('lock_all')!;
     if (act.kind !== 'action') return;
     const dup = runRuntimeAction(
       act,
-      [{ kind: 'list', elements: [{ kind: 'handle', entityKind: 'Item', id: 1 }, { kind: 'handle', entityKind: 'Item', id: 1 }] }],
+      [
+        {
+          kind: 'list',
+          elements: [
+            { kind: 'handle', entityKind: 'Item', id: 1 },
+            { kind: 'handle', entityKind: 'Item', id: 1 },
+          ],
+        },
+      ],
       init.state,
       area,
       prog,
@@ -477,10 +498,34 @@ pub query root_of(n: Node) -> Node? because "Follow acyclic merged_into." {
     expect('state' in init).toBe(true);
     if (!('state' in init)) return;
     const pool = init.state.entities.get('Node')!;
-    pool.live.set(1, new Map([['id', { kind: 'string', value: 'n1' }], ['merged_into', { kind: 'option', value: { kind: 'handle', entityKind: 'Node', id: 2 } }]]));
-    pool.live.set(2, new Map([['id', { kind: 'string', value: 'n2' }], ['merged_into', { kind: 'option', value: { kind: 'handle', entityKind: 'Node', id: 3 } }]]));
-    pool.live.set(3, new Map([['id', { kind: 'string', value: 'n3' }], ['merged_into', { kind: 'option', value: null }]]));
-    pool.live.set(4, new Map([['id', { kind: 'string', value: 'n4' }], ['merged_into', { kind: 'option', value: { kind: 'handle', entityKind: 'Node', id: 1 } }]]));
+    pool.live.set(
+      1,
+      new Map([
+        ['id', { kind: 'string', value: 'n1' }],
+        ['merged_into', { kind: 'option', value: { kind: 'handle', entityKind: 'Node', id: 2 } }],
+      ]),
+    );
+    pool.live.set(
+      2,
+      new Map([
+        ['id', { kind: 'string', value: 'n2' }],
+        ['merged_into', { kind: 'option', value: { kind: 'handle', entityKind: 'Node', id: 3 } }],
+      ]),
+    );
+    pool.live.set(
+      3,
+      new Map([
+        ['id', { kind: 'string', value: 'n3' }],
+        ['merged_into', { kind: 'option', value: null }],
+      ]),
+    );
+    pool.live.set(
+      4,
+      new Map([
+        ['id', { kind: 'string', value: 'n4' }],
+        ['merged_into', { kind: 'option', value: { kind: 'handle', entityKind: 'Node', id: 1 } }],
+      ]),
+    );
     const q = area.callables.get('root_of')!;
     if (q.kind !== 'query') return;
 
@@ -499,7 +544,10 @@ pub query root_of(n: Node) -> Node? because "Follow acyclic merged_into." {
     if (linkAct.kind !== 'action') return;
     const cyc = runRuntimeAction(
       linkAct,
-      [{ kind: 'handle', entityKind: 'Node', id: 3 }, { kind: 'handle', entityKind: 'Node', id: 1 }],
+      [
+        { kind: 'handle', entityKind: 'Node', id: 3 },
+        { kind: 'handle', entityKind: 'Node', id: 1 },
+      ],
       init.state,
       area,
       prog,
@@ -530,9 +578,27 @@ pub query sorted_items(t: String) -> List<Item> because "Returns keyed entities 
     expect('state' in init).toBe(true);
     if (!('state' in init)) return;
     const pool = init.state.entities.get('Item')!;
-    pool.live.set(1, new Map([['code', { kind: 'string', value: 'z' }], ['tenant', { kind: 'string', value: 't1' }]]));
-    pool.live.set(2, new Map([['code', { kind: 'string', value: 'a' }], ['tenant', { kind: 'string', value: 't1' }]]));
-    pool.live.set(3, new Map([['code', { kind: 'string', value: 'm' }], ['tenant', { kind: 'string', value: 't1' }]]));
+    pool.live.set(
+      1,
+      new Map([
+        ['code', { kind: 'string', value: 'z' }],
+        ['tenant', { kind: 'string', value: 't1' }],
+      ]),
+    );
+    pool.live.set(
+      2,
+      new Map([
+        ['code', { kind: 'string', value: 'a' }],
+        ['tenant', { kind: 'string', value: 't1' }],
+      ]),
+    );
+    pool.live.set(
+      3,
+      new Map([
+        ['code', { kind: 'string', value: 'm' }],
+        ['tenant', { kind: 'string', value: 't1' }],
+      ]),
+    );
     const q = area.callables.get('sorted_items')!;
     if (q.kind !== 'query') return;
     const out = stepRuntimeQuery(q, [{ kind: 'string', value: 't1' }], init.state, area, prog);
@@ -637,12 +703,54 @@ pub query find_rec(k: String) -> Bool because "Key lookup across reads boundary.
     expect('state' in init).toBe(true);
     if (!('state' in init)) return;
     const pool = init.state.entities.get('Rec')!;
-    pool.live.set(1, new Map([['id', { kind: 'string', value: 'b' }], ['tenant', { kind: 'string', value: 't1' }], ['group_id', { kind: 'string', value: 'g1' }], ['merged_into', { kind: 'option', value: { kind: 'handle', entityKind: 'Rec', id: 2 } }], ['locked', { kind: 'bool', value: false }], ['lock_seq', { kind: 'int', value: 0n }], ['audit_tag', { kind: 'string', value: '' }]]));
-    pool.live.set(2, new Map([['id', { kind: 'string', value: 'a' }], ['tenant', { kind: 'string', value: 't1' }], ['group_id', { kind: 'string', value: 'g1' }], ['merged_into', { kind: 'option', value: null }], ['locked', { kind: 'bool', value: false }], ['lock_seq', { kind: 'int', value: 0n }], ['audit_tag', { kind: 'string', value: '' }]]));
-    pool.live.set(3, new Map([['id', { kind: 'string', value: 'c' }], ['tenant', { kind: 'string', value: 't1' }], ['group_id', { kind: 'string', value: 'g1' }], ['merged_into', { kind: 'option', value: null }], ['locked', { kind: 'bool', value: false }], ['lock_seq', { kind: 'int', value: 0n }], ['audit_tag', { kind: 'string', value: '' }]]));
+    pool.live.set(
+      1,
+      new Map([
+        ['id', { kind: 'string', value: 'b' }],
+        ['tenant', { kind: 'string', value: 't1' }],
+        ['group_id', { kind: 'string', value: 'g1' }],
+        ['merged_into', { kind: 'option', value: { kind: 'handle', entityKind: 'Rec', id: 2 } }],
+        ['locked', { kind: 'bool', value: false }],
+        ['lock_seq', { kind: 'int', value: 0n }],
+        ['audit_tag', { kind: 'string', value: '' }],
+      ]),
+    );
+    pool.live.set(
+      2,
+      new Map([
+        ['id', { kind: 'string', value: 'a' }],
+        ['tenant', { kind: 'string', value: 't1' }],
+        ['group_id', { kind: 'string', value: 'g1' }],
+        ['merged_into', { kind: 'option', value: null }],
+        ['locked', { kind: 'bool', value: false }],
+        ['lock_seq', { kind: 'int', value: 0n }],
+        ['audit_tag', { kind: 'string', value: '' }],
+      ]),
+    );
+    pool.live.set(
+      3,
+      new Map([
+        ['id', { kind: 'string', value: 'c' }],
+        ['tenant', { kind: 'string', value: 't1' }],
+        ['group_id', { kind: 'string', value: 'g1' }],
+        ['merged_into', { kind: 'option', value: null }],
+        ['locked', { kind: 'bool', value: false }],
+        ['lock_seq', { kind: 'int', value: 0n }],
+        ['audit_tag', { kind: 'string', value: '' }],
+      ]),
+    );
     const act = recordsArea.callables.get('lock_group')!;
     if (act.kind !== 'action') return;
-    const out = runRuntimeAction(act, [{ kind: 'string', value: 't1' }, { kind: 'string', value: 'g1' }], init.state, recordsArea, prog);
+    const out = runRuntimeAction(
+      act,
+      [
+        { kind: 'string', value: 't1' },
+        { kind: 'string', value: 'g1' },
+      ],
+      init.state,
+      recordsArea,
+      prog,
+    );
     expect(out.status).toBe('ok');
     if (out.status === 'ok') {
       expect(out.value).toEqual({

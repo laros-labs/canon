@@ -255,7 +255,9 @@ export function computeTargetHygieneCacheKey(
       parts.push(`ts_codec:${a.areaName}:${JSON.stringify(areaCodec)}`);
       for (const c of a.header.clauses) {
         if (c.kind === 'binds_schema') {
-          parts.push(`ts_schema:${a.areaName}:${c.target.name.name}:${c.forTarget?.name ?? '*'}:${JSON.stringify(parseAstCodecOpts(extractRawCodecOpts(c)))}`);
+          parts.push(
+            `ts_schema:${a.areaName}:${c.target.name.name}:${c.forTarget?.name ?? '*'}:${JSON.stringify(parseAstCodecOpts(extractRawCodecOpts(c)))}`,
+          );
         } else if (c.kind === 'owns_code') {
           parts.push(`ts_owns:${a.areaName}:${c.paths.map(p => p.value).join(',')}`);
         } else if (c.kind === 'imports_code' || c.kind === 'imports_only') {
@@ -273,7 +275,9 @@ export function computeTargetHygieneCacheKey(
       for (const d of a.spec.decls) {
         if ('isPub' in d && d.isPub === true) {
           areaHasPub = true;
-          parts.push(`${a.areaName}:${d.kind}:${getDeclName(d) ?? ''}:${getSpanFile(d.span) ?? a.file}:${d.span.start.offset}:${d.span.end.offset}`);
+          parts.push(
+            `${a.areaName}:${d.kind}:${getDeclName(d) ?? ''}:${getSpanFile(d.span) ?? a.file}:${d.span.start.offset}:${d.span.end.offset}`,
+          );
         }
       }
       if (areaHasPub && (isPython || config.codegen.ts === undefined)) {
@@ -378,7 +382,15 @@ export function computeTargetBoundariesCacheKey(
   const parts = [
     VERSION,
     targetId.trim().toLowerCase(),
-    JSON.stringify({ boundaries: config.boundaries, codegen: config.codegen, code_areas: config.code_areas, targets: config.targets, codec: config.codec, gen_dir: config.project.gen_dir, test_patterns: config.hygiene.test_patterns }),
+    JSON.stringify({
+      boundaries: config.boundaries,
+      codegen: config.codegen,
+      code_areas: config.code_areas,
+      targets: config.targets,
+      codec: config.codec,
+      gen_dir: config.project.gen_dir,
+      test_patterns: config.hygiene.test_patterns,
+    }),
     lockText,
     readOptionalText(join(workspaceRoot, 'package.json')),
     ...[...new Set(tsCfgPaths)].sort().map(p => `${p}:${readOptionalText(resolve(workspaceRoot, p))}`),

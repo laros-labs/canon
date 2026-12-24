@@ -73,8 +73,17 @@ export function renderPyCanonValueDefault(
     case 'string':
       return { code: pyStr(val.value), mutable: false, needsValidate: false };
     case 'enum':
-    case 'lattice':
-      return { code: pyStr(resolveWireMemberName(val.member, namedCodec(u, meta, opts))), mutable: false, needsValidate: false };
+    case 'lattice': {
+      if (val.kind === 'enum' && val.intValue !== undefined) {
+        return { code: val.intValue.toString(), mutable: false, needsValidate: false };
+      }
+      if ((u.kind === 'enum' || u.kind === 'subset') && u.intValues !== undefined) {
+        const iv = u.intValues.get(val.member);
+        if (iv !== undefined) return { code: String(iv), mutable: false, needsValidate: false };
+      }
+      const ownerFallback = ('area' in u && u.area !== undefined ? meta.byAreaName?.get(u.area) : undefined) ?? meta.areaCodec;
+      return { code: pyStr(resolveWireMemberName(val.member, namedCodec(u, meta, ownerFallback))), mutable: false, needsValidate: false };
+    }
     case 'list': {
       const elT = u.kind === 'list' ? u.elem : ({ kind: 'never' } as const);
       const eo = codecForType(elT, meta, opts);
@@ -106,11 +115,14 @@ export function renderPyCanonValueDefault(
       const vt = u.kind === 'map' ? u.value : ({ kind: 'never' } as const);
       const ko = codecForType(kt, meta, opts);
       const vo = codecForType(vt, meta, opts);
-      const pairs = val.entries.map(en => `(${renderPyCanonValueDefault(en.key, kt, meta, ko).code}, ${renderPyCanonValueDefault(en.value, vt, meta, vo).code})`);
+      const pairs = val.entries.map(
+        en => `(${renderPyCanonValueDefault(en.key, kt, meta, ko).code}, ${renderPyCanonValueDefault(en.value, vt, meta, vo).code})`,
+      );
       return { code: `[${pairs.join(', ')}]`, mutable: true, needsValidate: false };
     }
     case 'record': {
-      const ro = u.kind === 'record' ? namedCodec(u, meta, opts) : opts;
+      const ownerFallback = (u.kind === 'record' && u.area !== undefined ? meta.byAreaName?.get(u.area) : undefined) ?? meta.areaCodec;
+      const ro = u.kind === 'record' && u.name !== undefined ? namedCodec(u, meta, ownerFallback) : opts;
       const fMap = u.kind === 'record' ? u.fields : undefined;
       const pairs = val.fields.map(f => {
         const ft = fMap?.get(f.name) ?? ({ kind: 'never' } as const);
@@ -120,25 +132,39 @@ export function renderPyCanonValueDefault(
     }
     case 'union': {
       if (u.kind !== 'union') throw new Error(`Cannot render union default value for non-union type "${u.kind}"`);
-      const uo = namedCodec(u, meta, opts);
+      const ownerFallback = (u.area !== undefined ? meta.byAreaName?.get(u.area) : undefined) ?? meta.areaCodec;
+      const uo = namedCodec(u, meta, ownerFallback);
       const vn = val.variant;
       const vCfg = uo.variants?.[vn];
       const nfList = u.namedVariants?.get(vn);
       const tagVal = vCfg?.tag ?? resolveUnionVariantWireTag(vn, uo);
+      const isUntagged = uo.union_style === 'untagged_exclusive' || uo.union_style === 'untagged';
       if (nfList === undefined && val.args.length === 0) {
-        if (uo.union_style === 'untagged_exclusive') return { code: pyLit(tagVal), mutable: false, needsValidate: false };
+        if (isUntagged) return { code: pyLit(tagVal), mutable: false, needsValidate: false };
         const hasNamed = (u.namedVariants?.size ?? 0) > 0;
         const tagField = (vCfg?.tag_field ? vCfg.tag_field : undefined) ?? uo.tag_field ?? (hasNamed ? 'tag' : 'kind');
         return { code: `{${pyStr(tagField)}: ${pyLit(tagVal)}}`, mutable: true, needsValidate: true };
       }
+      if (nfList === undefined && isUntagged) {
+        const argTs = u.variants.get(vn) ?? [];
+        if (val.args.length === 1) {
+          return renderPyCanonValueDefault(val.args[0]!, argTs[0] ?? ({ kind: 'never' } as const), meta, uo);
+        }
+        const items = val.args.map((a, i) => renderPyCanonValueDefault(a, argTs[i] ?? ({ kind: 'never' } as const), meta, uo).code);
+        return { code: `(${items.join(', ')})`, mutable: false, needsValidate: true };
+      }
       const pairs: string[] = [];
-      if (uo.union_style !== 'untagged_exclusive') {
+      if (!isUntagged) {
         const hasNamed = (u.namedVariants?.size ?? 0) > 0;
         const tagField = (vCfg?.tag_field ? vCfg.tag_field : undefined) ?? uo.tag_field ?? (hasNamed ? 'tag' : 'kind');
         pairs.push(`${pyStr(tagField)}: ${pyLit(tagVal)}`);
       }
       if (nfList !== undefined) {
-        const vOpts = resolveVariantCodecOptions(uo, vn, nfList.map(f => f.name));
+        const vOpts = resolveVariantCodecOptions(
+          uo,
+          vn,
+          nfList.map(f => f.name),
+        );
         nfList.forEach((nf, i) => {
           const fv = val.args[i];
           if (fv === undefined) return;
@@ -146,7 +172,8 @@ export function renderPyCanonValueDefault(
           const dv = renderPyCanonValueDefault(fv, nf.type, meta, codecForType(nf.type, meta, vOpts));
           const uf = unwrapType(nf.type);
           const fMode = resolveFieldOptionMode(nf.name, wk, vOpts);
-          if (uf.kind === 'option' && !needsBoxedOption(uf.elem) && (fMode === 'omit' || fMode === 'undefined') && dv.code === 'None') return;
+          if (uf.kind === 'option' && !needsBoxedOption(uf.elem) && (fMode === 'omit' || fMode === 'undefined') && dv.code === 'None')
+            return;
           pairs.push(`${pyStr(wk)}: ${dv.code}`);
         });
       }
@@ -162,11 +189,7 @@ export function renderPyCanonValueDefault(
 }
 
 /** Renders a Core `ClosedDefaultEntry` as Pydantic `Field(...)` keyword arguments. */
-export function renderPyDefaultFieldArgFromEntry(
-  entry: ClosedDefaultEntry,
-  meta: AppCodecMeta,
-  opts: CodecOptions,
-): string {
+export function renderPyDefaultFieldArgFromEntry(entry: ClosedDefaultEntry, meta: AppCodecMeta, opts: CodecOptions): string {
   const isClosed = entry.status === 'ok' && entry.value !== undefined;
   if (pyWireDefaultEmitMode(isClosed, false) === 'py_def_diag_non_closed') {
     throw new Error(

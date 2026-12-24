@@ -4,7 +4,7 @@ import { makeDiagnostic, makeSpan, type Diagnostic, type DiagnosticCode, type Sp
 import { toPosixPath } from '../../core/paths.ts';
 import type { SourceFileInput, TargetAnalysisContext } from '../../core/target.ts';
 import { resolveTsTargetConfig } from './plugin.ts';
-import { createTsConfigResolver, isPathEscaping, resolveImportCandidates, resolvePosixFallback } from './tsconfig-resolver.ts';
+import { createTsConfigResolver, isPathEscaping, resolvePosixFallback } from './tsconfig-resolver.ts';
 
 export { isPathEscaping, resolveImportCandidates } from './tsconfig-resolver.ts';
 

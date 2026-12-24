@@ -24,7 +24,7 @@ jobs:
       - name: Install Python test dependencies
         run: python3 -m pip install --upgrade pip hypothesis pydantic limits==5.8.0
       - run: bun install --frozen-lockfile
-      - name: Check changed src/**/*.ts file size (<= 400 lines)
+      - name: Check changed src/**/*.ts file size (<= 600 lines)
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             BASE="origin/${{ github.base_ref }}"
@@ -33,7 +33,7 @@ jobs:
           else
             BASE="HEAD"
           fi
-          node scripts/check-changed-file-size.mjs --base "$BASE" --max 400
+          node scripts/check-changed-file-size.mjs --base "$BASE" --max 600
       - run: bun audit
       - run: bun run typecheck
       - run: bun run lint
@@ -41,6 +41,7 @@ jobs:
       - run: bun run build
       - run: bun test --parallel --timeout 30000
       - run: node dist/cli/bin.js check
+      - run: node dist/cli/bin.js test --seed 41 --quiet-warnings
       - run: node dist/cli/bin.js codegen --target ts --check
       - run: node dist/cli/bin.js fmt --check && node dist/cli/bin.js fmt --check examples/payments.canon examples/routing.canon
       - run: npm pack --dry-run

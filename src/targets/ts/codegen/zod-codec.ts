@@ -13,12 +13,7 @@ import {
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
 import { mapKeyModeSpec } from '../../../core/ir/wire-plan/defaults.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
-import {
-  compileUntaggedShapeCheckExpr,
-  isNoneDefaultExpr,
-  resolveUnionTagMeta,
-  wireVariantTagLiteral,
-} from './app-codec-wire.ts';
+import { compileUntaggedShapeCheckExpr, isNoneDefaultExpr, resolveUnionTagMeta, wireVariantTagLiteral } from './app-codec-wire.ts';
 import { compileTsClosedDefaultExpr } from './default-value.ts';
 import { tsObjPropKey, tsPropAccess } from './app-rewrite.ts';
 import { typeKey } from './names.ts';
@@ -55,7 +50,10 @@ export function wireDiffersFromDomain(t: SemType, meta: AppCodecMeta, opts: Code
       return false;
     }
     case 'record': {
-      const rOpts = u.area !== undefined && u.name !== undefined ? codecForTypeEntry(u.area, u.name, meta, meta.byAreaName?.get(u.area) ?? meta.areaCodec) : opts;
+      const rOpts =
+        u.area !== undefined && u.name !== undefined
+          ? codecForTypeEntry(u.area, u.name, meta, meta.byAreaName?.get(u.area) ?? meta.areaCodec)
+          : opts;
       const k = u.area !== undefined && u.name !== undefined ? `r:${typeKey(u.area, u.name)}` : undefined;
       if (k !== undefined) {
         if (seen.has(k)) return false;
@@ -63,7 +61,9 @@ export function wireDiffersFromDomain(t: SemType, meta: AppCodecMeta, opts: Code
       }
       const rest = u.restField;
       if (rest !== undefined && wireDiffersFromDomain(rest.valueType, meta, rOpts, seen)) return true;
-      return [...u.fields.entries()].some(([fn, ft]) => (rest === undefined || fn !== rest.name) && wireDiffersFromDomain(ft, meta, rOpts, seen));
+      return [...u.fields.entries()].some(
+        ([fn, ft]) => (rest === undefined || fn !== rest.name) && wireDiffersFromDomain(ft, meta, rOpts, seen),
+      );
     }
     case 'option':
     case 'list':
@@ -104,7 +104,17 @@ export function emitCodecConvertExpr(
     if (n !== undefined) return `${n}Codec.${dir}(${val} as Parameters<typeof ${n}Codec.${dir}>[0])`;
   }
   const rec = (e: string, st: SemType) =>
-    emitCodecConvertExpr(e, st, state, codecForType(st, state.meta, 'area' in st && typeof st.area === 'string' ? (state.meta.byAreaName?.get(st.area) ?? state.meta.areaCodec) : opts), dir);
+    emitCodecConvertExpr(
+      e,
+      st,
+      state,
+      codecForType(
+        st,
+        state.meta,
+        'area' in st && typeof st.area === 'string' ? (state.meta.byAreaName?.get(st.area) ?? state.meta.areaCodec) : opts,
+      ),
+      dir,
+    );
   switch (u.kind) {
     case 'decimal':
       return emitZodDecimalCodecExpr(val, u, opts, dir, state.decimalRuntime ?? 'builtin');
@@ -159,7 +169,10 @@ export function emitCodecConvertExpr(
         : `[...(${val} as ReadonlyMap<${kT}, ${vT}>).entries()].map(([_k, _v]: readonly [${kT}, ${vT}]) => [${rec('_k', u.key)}, ${rec('_v', u.value)}] as const)`;
     }
     case 'record': {
-      const rOpts = u.area !== undefined && u.name !== undefined ? codecForTypeEntry(u.area, u.name, state.meta, state.meta.byAreaName?.get(u.area) ?? state.meta.areaCodec) : opts;
+      const rOpts =
+        u.area !== undefined && u.name !== undefined
+          ? codecForTypeEntry(u.area, u.name, state.meta, state.meta.byAreaName?.get(u.area) ?? state.meta.areaCodec)
+          : opts;
       const rest = u.restField;
       const fixedEntries = [...u.fields.entries()].filter(([fn]) => rest === undefined || fn !== rest.name);
       const fixedWireKeys = fixedEntries.map(([fn]) => resolveWireFieldName(fn, rOpts));
@@ -169,7 +182,12 @@ export function emitCodecConvertExpr(
       });
       if (rest === undefined) return `((_r) => ({ ${fields.join(', ')} }))(${val})`;
       const fixedSet = JSON.stringify(fixedWireKeys);
-      const restValT = emitZodTypeTS(rest.valueType, state, codecForType(rest.valueType, state.meta, rOpts), dir === 'decode' ? 'wire' : 'domain');
+      const restValT = emitZodTypeTS(
+        rest.valueType,
+        state,
+        codecForType(rest.valueType, state.meta, rOpts),
+        dir === 'decode' ? 'wire' : 'domain',
+      );
       return `((_r) => { const _out: Record<string, unknown> = { ${fields.join(', ')} }; const _fx = new Set<string>(${fixedSet}); for (const [_ek, _ev] of Object.entries(_r as Record<string, unknown>)) { if (!_fx.has(_ek)) _out[_ek] = ${rec(`(_ev as ${restValT})`, rest.valueType)}; } return _out; })(${val})`;
     }
     case 'union': {
@@ -177,7 +195,14 @@ export function emitCodecConvertExpr(
       const surf = dir === 'decode' ? 'wire' : 'domain';
       const branches = [...u.variants.entries()].map(([vn, argTs]) => {
         const nf = u.namedVariants?.get(vn);
-        const vOpts = nf !== undefined ? resolveVariantCodecOptions(opts, vn, nf.map(f => f.name)) : opts;
+        const vOpts =
+          nf !== undefined
+            ? resolveVariantCodecOptions(
+                opts,
+                vn,
+                nf.map(f => f.name),
+              )
+            : opts;
         const { tagField, wireTag } = resolveUnionTagMeta(vn, u.namedVariants !== undefined && u.namedVariants.size > 0, opts);
         const tagLit = wireVariantTagLiteral(wireTag);
         const cKey = opts.content_field ?? 'args';
@@ -193,10 +218,15 @@ export function emitCodecConvertExpr(
               const { isOpt, fMode } = namedFieldCodec(f.name, wk, f.type, vOpts);
               const fOpts: CodecOptions = isOpt ? { ...vOpts, option: fMode as CodecOptions['option'] } : vOpts;
               const ft = emitZodTypeTS(f.type, state, codecForType(f.type, state.meta, fOpts), surf);
-              const defVal = f.defaultValue !== undefined && !isNoneDefaultExpr(f.defaultValue) ? compileTsClosedDefaultExpr(f.defaultValue, f.type, state.meta, fOpts, `${vn}.${f.name}`) : 'undefined';
+              const defVal =
+                f.defaultValue !== undefined && !isNoneDefaultExpr(f.defaultValue)
+                  ? compileTsClosedDefaultExpr(f.defaultValue, f.type, state.meta, fOpts, `${vn}.${f.name}`)
+                  : 'undefined';
               const read = `((Object.prototype.hasOwnProperty.call(_o, ${JSON.stringify(wk)}) ? ${tsPropAccess('_o', wk)} : ${defVal}) as ${ft})`;
               if (isOpt && fMode === 'omit') {
-                omitStmts.push(`if (Object.prototype.hasOwnProperty.call(_o, ${JSON.stringify(wk)})) _out[${JSON.stringify(f.name)}] = ${rec(`(${tsPropAccess('_o', wk)} as ${ft})`, f.type)};`);
+                omitStmts.push(
+                  `if (Object.prototype.hasOwnProperty.call(_o, ${JSON.stringify(wk)})) _out[${JSON.stringify(f.name)}] = ${rec(`(${tsPropAccess('_o', wk)} as ${ft})`, f.type)};`,
+                );
               } else {
                 props.push(`${tsObjPropKey(f.name)}: ${rec(read, f.type)}`);
               }
@@ -206,16 +236,22 @@ export function emitCodecConvertExpr(
               : `if (${guard}) { const _o = _u as Record<string, unknown>; return { ${props.join(', ')} }; }`;
           }
           if (argTs.length === 0) return `if (${guard}) return { ${tsObjPropKey(tagField)}: ${tagLit} };`;
-          if (isUntagged && argTs.length === 1) return `if (${guard}) return { ${tsObjPropKey(tagField)}: ${tagLit}, ${tsObjPropKey(cKey)}: [${rec(`(_u as ${emitZodTypeTS(argTs[0]!, state, codecForType(argTs[0]!, state.meta, opts), surf)})`, argTs[0]!)}] };`;
+          if (isUntagged && argTs.length === 1)
+            return `if (${guard}) return { ${tsObjPropKey(tagField)}: ${tagLit}, ${tsObjPropKey(cKey)}: [${rec(`(_u as ${emitZodTypeTS(argTs[0]!, state, codecForType(argTs[0]!, state.meta, opts), surf)})`, argTs[0]!)}] };`;
           const vCfg = opts.variants?.[vn];
           if (!isUntagged && vCfg?.fields !== undefined && vCfg.fields.length > 0) {
             const pReads = argTs.map((a, i) => {
               const fk = vCfg.fields![i] ?? resolveWireFieldName(`arg${i}`, opts);
-              return rec(`(${tsPropAccess('(_u as Record<string, unknown>)', fk)} as ${emitZodTypeTS(a, state, codecForType(a, state.meta, opts), surf)})`, a);
+              return rec(
+                `(${tsPropAccess('(_u as Record<string, unknown>)', fk)} as ${emitZodTypeTS(a, state, codecForType(a, state.meta, opts), surf)})`,
+                a,
+              );
             });
             return `if (${guard}) return { ${tsObjPropKey(tagField)}: ${tagLit}, ${tsObjPropKey(cKey)}: [${pReads.join(', ')}] };`;
           }
-          const srcArr = isUntagged ? '(_u as readonly unknown[])' : `(${tsPropAccess('(_u as Record<string, unknown>)', cKey)} as readonly unknown[])`;
+          const srcArr = isUntagged
+            ? '(_u as readonly unknown[])'
+            : `(${tsPropAccess('(_u as Record<string, unknown>)', cKey)} as readonly unknown[])`;
           return `if (${guard}) { const _a = ${srcArr}; return { ${tsObjPropKey(tagField)}: ${tagLit}, ${tsObjPropKey(cKey)}: [${argTs.map((a, i) => rec(`(_a[${i}] as ${emitZodTypeTS(a, state, codecForType(a, state.meta, opts), surf)})`, a)).join(', ')}] }; }`;
         }
         const cond = `(_u as Record<string, unknown>)[${JSON.stringify(tagField)}] === ${tagLit}`;
@@ -240,7 +276,8 @@ export function emitCodecConvertExpr(
         }
         if (argTs.length === 0) return `if (${cond}) return ${isUntagged ? tagLit : `{ ${tsObjPropKey(tagField)}: ${tagLit} }`};`;
         const srcArr = `(${tsPropAccess('(_u as Record<string, unknown>)', cKey)} as readonly unknown[])`;
-        if (isUntagged && argTs.length === 1) return `if (${cond}) return ${rec(`(${srcArr}[0] as ${emitZodTypeTS(argTs[0]!, state, codecForType(argTs[0]!, state.meta, opts), surf)})`, argTs[0]!)};`;
+        if (isUntagged && argTs.length === 1)
+          return `if (${cond}) return ${rec(`(${srcArr}[0] as ${emitZodTypeTS(argTs[0]!, state, codecForType(argTs[0]!, state.meta, opts), surf)})`, argTs[0]!)};`;
         const vCfg = opts.variants?.[vn];
         if (!isUntagged && vCfg?.fields !== undefined && vCfg.fields.length > 0) {
           const pProps = argTs.map((a, i) => {

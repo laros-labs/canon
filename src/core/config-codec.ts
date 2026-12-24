@@ -159,11 +159,7 @@ export function resolveFieldOptionMode(canonField: string, wireField: string, op
  * Merges variant-level codec overrides (`opts.variants?.[variantName]`) over base `CodecOptions`.
  * When `fieldNames` is supplied, positional `vCfg.fields` entries map by index into `CodecOptions.fields`.
  */
-export function resolveVariantCodecOptions(
-  opts: CodecOptions,
-  variantName: string,
-  fieldNames?: readonly string[],
-): CodecOptions {
+export function resolveVariantCodecOptions(opts: CodecOptions, variantName: string, fieldNames?: readonly string[]): CodecOptions {
   const vCfg = opts.variants?.[variantName];
   if (vCfg === undefined) return opts;
   let mergedFields: Record<string, string> | undefined = opts.fields !== undefined ? { ...opts.fields } : undefined;
@@ -190,9 +186,7 @@ export function resolveVariantCodecOptions(
   return {
     ...opts,
     ...(mergedFields !== undefined ? { fields: mergedFields } : {}),
-    ...(vCfg.field_options !== undefined
-      ? { field_options: { ...(opts.field_options ?? {}), ...vCfg.field_options } }
-      : {}),
+    ...(vCfg.field_options !== undefined ? { field_options: { ...(opts.field_options ?? {}), ...vCfg.field_options } } : {}),
     ...(vCfg.field_case !== undefined ? { field_case: vCfg.field_case } : {}),
     ...(vCfg.option !== undefined ? { option: vCfg.option } : {}),
     ...(vCfg.extra_keys !== undefined ? { extra_keys: vCfg.extra_keys } : {}),

@@ -91,88 +91,151 @@ function _createLocalHandleTable(): InitHandles & StepHandles & QueryHandles {
   };
 }`;
 
-export type AdapterTypeFormatter = (t: SemType, plan: AdapterAreaPlan, ownerArea?: string, useLocalAliases?: boolean, seenAlias?: string) => string;
+export type AdapterTypeFormatter = (
+  t: SemType,
+  plan: AdapterAreaPlan,
+  ownerArea?: string,
+  useLocalAliases?: boolean,
+  seenAlias?: string,
+) => string;
 
-function formatArgs(params: readonly { readonly name: string; readonly type: SemType }[], plan: AdapterAreaPlan, typeToTS: AdapterTypeFormatter): string {
+function formatArgs(
+  params: readonly { readonly name: string; readonly type: SemType }[],
+  plan: AdapterAreaPlan,
+  typeToTS: AdapterTypeFormatter,
+): string {
   return params.map(p => `readonly ${p.name}: ${typeToTS(p.type, plan)}`).join('; ');
 }
 
-function formatOutcomeType(c: { readonly returnType: SemType; readonly errorType: SemType }, plan: AdapterAreaPlan, typeToTS: AdapterTypeFormatter): string {
+function formatOutcomeType(
+  c: { readonly returnType: SemType; readonly errorType: SemType },
+  plan: AdapterAreaPlan,
+  typeToTS: AdapterTypeFormatter,
+): string {
   const retTs = typeToTS(c.returnType, plan);
   return c.errorType.kind !== 'never' ? `AdapterResult<${retTs}, ${typeToTS(c.errorType, plan)}>` : retTs;
 }
 
 export function emitAdapterTypesAndHooks(lines: string[], plan: AdapterAreaPlan, typeToTS: AdapterTypeFormatter): void {
-  for (const rt of plan.referencedTypes) lines.push(`export type ${rt.tsName} = ${typeToTS(rt.sem, plan, plan.area.areaName, true, rt.key)};`);
+  for (const rt of plan.referencedTypes)
+    lines.push(`export type ${rt.tsName} = ${typeToTS(rt.sem, plan, plan.area.areaName, true, rt.key)};`);
   const renamedEnums = plan.enumCodecs.filter(e => e.renamed);
   if (renamedEnums.length > 0) {
     lines.push(`export const ${plan.pascal}WireCodec = {`);
     for (const ec of renamedEnums) {
       const toW = ec.canonMembers.map((cm, i) => `${tsObjPropKey(cm)}: ${JSON.stringify(ec.wireMembers[i]!)}`).join(', ');
       const toC = ec.wireMembers.map((wm, i) => `${tsObjPropKey(wm)}: ${JSON.stringify(ec.canonMembers[i]!)}`).join(', ');
-      lines.push(`  ${ec.tsName}: { toWire: Object.freeze({ ${toW} }) as Readonly<Record<string, string>>, toDomain: Object.freeze({ ${toC} }) as Readonly<Record<string, string>> },`);
+      lines.push(
+        `  ${ec.tsName}: { toWire: Object.freeze({ ${toW} }) as Readonly<Record<string, string>>, toDomain: Object.freeze({ ${toC} }) as Readonly<Record<string, string>> },`,
+      );
     }
     lines.push('} as const;');
   }
   for (const e of plan.entities) {
-    lines.push(`export interface ${e.pascal}PhysicalRow { ${e.physicalFields.map(f => `readonly ${f.name}: ${typeToTS(f.type, plan)}`).join('; ')} }`);
+    lines.push(
+      `export interface ${e.pascal}PhysicalRow { ${e.physicalFields.map(f => `readonly ${f.name}: ${typeToTS(f.type, plan)}`).join('; ')} }`,
+    );
     if (e.ghostFields.length > 0) {
-      lines.push(`export interface ${e.pascal}GhostFields { ${e.ghostFields.map(gf => `readonly ${gf.name}: ${typeToTS(gf.type, plan)}`).join('; ')} }`);
+      lines.push(
+        `export interface ${e.pascal}GhostFields { ${e.ghostFields.map(gf => `readonly ${gf.name}: ${typeToTS(gf.type, plan)}`).join('; ')} }`,
+      );
       lines.push(`export type ${e.pascal}OracleRow = ${e.pascal}PhysicalRow & ${e.pascal}GhostFields;`);
     } else {
       lines.push(`export type ${e.pascal}OracleRow = ${e.pascal}PhysicalRow;`);
     }
   }
-  lines.push(`export interface ${plan.pascal}Atoms { ${plan.atoms.map(a => `readonly ${a}: readonly EntityHandle<${JSON.stringify(a)}>[]`).join('; ')} }`);
-  lines.push(plan.physicalStateFields.length > 0
-    ? `export interface ${plan.pascal}PhysicalState { ${plan.physicalStateFields.map(sf => `readonly ${sf.name}: ${typeToTS(sf.type, plan)}`).join('; ')} }`
-    : `export type ${plan.pascal}PhysicalState = Record<string, never>;`);
+  lines.push(
+    `export interface ${plan.pascal}Atoms { ${plan.atoms.map(a => `readonly ${a}: readonly EntityHandle<${JSON.stringify(a)}>[]`).join('; ')} }`,
+  );
+  lines.push(
+    plan.physicalStateFields.length > 0
+      ? `export interface ${plan.pascal}PhysicalState { ${plan.physicalStateFields.map(sf => `readonly ${sf.name}: ${typeToTS(sf.type, plan)}`).join('; ')} }`
+      : `export type ${plan.pascal}PhysicalState = Record<string, never>;`,
+  );
   if (plan.ghostStateFields.length > 0) {
-    lines.push(`export interface ${plan.pascal}StateGhostFields { ${plan.ghostStateFields.map(gf => `readonly ${gf.name}: ${typeToTS(gf.type, plan)}`).join('; ')} }`);
-    lines.push(plan.physicalStateFields.length > 0
-      ? `export type ${plan.pascal}StateRow = ${plan.pascal}PhysicalState & ${plan.pascal}StateGhostFields;`
-      : `export type ${plan.pascal}StateRow = ${plan.pascal}StateGhostFields;`);
+    lines.push(
+      `export interface ${plan.pascal}StateGhostFields { ${plan.ghostStateFields.map(gf => `readonly ${gf.name}: ${typeToTS(gf.type, plan)}`).join('; ')} }`,
+    );
+    lines.push(
+      plan.physicalStateFields.length > 0
+        ? `export type ${plan.pascal}StateRow = ${plan.pascal}PhysicalState & ${plan.pascal}StateGhostFields;`
+        : `export type ${plan.pascal}StateRow = ${plan.pascal}StateGhostFields;`,
+    );
   } else {
     lines.push(`export type ${plan.pascal}StateRow = ${plan.pascal}PhysicalState;`);
   }
-  const rawEnts = plan.entities.map(e => `readonly ${e.name}: ReadonlyMap<EntityHandle<${JSON.stringify(e.name)}>, ${e.pascal}PhysicalRow>`).join('; ');
-  const projEnts = plan.entities.map(e => `readonly ${e.name}: ReadonlyMap<EntityHandle<${JSON.stringify(e.name)}>, ${e.pascal}OracleRow>`).join('; ');
-  lines.push(`export interface ${plan.pascal}RawProjection { readonly entities: { ${rawEnts} }; readonly state: ${plan.pascal}PhysicalState; }`);
-  lines.push(`export interface ${plan.pascal}ProjectedState { readonly entities: { ${projEnts} }; readonly state: ${plan.pascal}StateRow; }`);
-  lines.push(`export interface ${plan.pascal}OracleState extends ${plan.pascal}ProjectedState { readonly atoms: ${plan.pascal}Atoms; readonly imported?: Readonly<Record<string, unknown>>; }`);
+  const rawEnts = plan.entities
+    .map(e => `readonly ${e.name}: ReadonlyMap<EntityHandle<${JSON.stringify(e.name)}>, ${e.pascal}PhysicalRow>`)
+    .join('; ');
+  const projEnts = plan.entities
+    .map(e => `readonly ${e.name}: ReadonlyMap<EntityHandle<${JSON.stringify(e.name)}>, ${e.pascal}OracleRow>`)
+    .join('; ');
+  lines.push(
+    `export interface ${plan.pascal}RawProjection { readonly entities: { ${rawEnts} }; readonly state: ${plan.pascal}PhysicalState; }`,
+  );
+  lines.push(
+    `export interface ${plan.pascal}ProjectedState { readonly entities: { ${projEnts} }; readonly state: ${plan.pascal}StateRow; }`,
+  );
+  lines.push(
+    `export interface ${plan.pascal}OracleState extends ${plan.pascal}ProjectedState { readonly atoms: ${plan.pascal}Atoms; readonly imported?: Readonly<Record<string, unknown>>; }`,
+  );
   if (plan.actions.length === 0) {
     lines.push(`export type ${plan.pascal}ActionCall = never;`, `export type ${plan.pascal}ActionOutcome = never;`);
   } else {
-    lines.push(`export type ${plan.pascal}ActionCall =\n${plan.actions.map(a => `  | { readonly action: ${JSON.stringify(a.name)}; readonly args: { ${formatArgs(a.params, plan, typeToTS)} } }`).join('\n')};`);
-    lines.push(`export type ${plan.pascal}ActionOutcome =\n${plan.actions.map(a => `  | { readonly action: ${JSON.stringify(a.name)}; readonly result: ${formatOutcomeType(a, plan, typeToTS)} }`).join('\n')};`);
+    lines.push(
+      `export type ${plan.pascal}ActionCall =\n${plan.actions.map(a => `  | { readonly action: ${JSON.stringify(a.name)}; readonly args: { ${formatArgs(a.params, plan, typeToTS)} } }`).join('\n')};`,
+    );
+    lines.push(
+      `export type ${plan.pascal}ActionOutcome =\n${plan.actions.map(a => `  | { readonly action: ${JSON.stringify(a.name)}; readonly result: ${formatOutcomeType(a, plan, typeToTS)} }`).join('\n')};`,
+    );
   }
   if (plan.queries.length > 0) {
-    lines.push(`export type ${plan.pascal}QueryCall =\n${plan.queries.map(q => `  | { readonly query: ${JSON.stringify(q.name)}; readonly args: { ${formatArgs(q.params, plan, typeToTS)} } }`).join('\n')};`);
-    lines.push(`export type ${plan.pascal}QueryOutcome =\n${plan.queries.map(q => `  | { readonly query: ${JSON.stringify(q.name)}; readonly result: ${formatOutcomeType(q, plan, typeToTS)} }`).join('\n')};`);
+    lines.push(
+      `export type ${plan.pascal}QueryCall =\n${plan.queries.map(q => `  | { readonly query: ${JSON.stringify(q.name)}; readonly args: { ${formatArgs(q.params, plan, typeToTS)} } }`).join('\n')};`,
+    );
+    lines.push(
+      `export type ${plan.pascal}QueryOutcome =\n${plan.queries.map(q => `  | { readonly query: ${JSON.stringify(q.name)}; readonly result: ${formatOutcomeType(q, plan, typeToTS)} }`).join('\n')};`,
+    );
   }
   if (plan.hasGhostFields) {
     lines.push(`export interface ${plan.pascal}GhostWitnesses<Driver = unknown, RawAudit = unknown> {`);
     for (const e of plan.entities) {
       if (e.ghostFields.length > 0) {
-        lines.push(`  read${e.pascal}Ghost(row: ${e.pascal}PhysicalRow, handle: EntityHandle<${JSON.stringify(e.name)}>, audit?: RawAudit, driver?: Driver, handles?: QueryHandles): ${e.pascal}GhostFields | Promise<${e.pascal}GhostFields>;`);
+        lines.push(
+          `  read${e.pascal}Ghost(row: ${e.pascal}PhysicalRow, handle: EntityHandle<${JSON.stringify(e.name)}>, audit?: RawAudit, driver?: Driver, handles?: QueryHandles): ${e.pascal}GhostFields | Promise<${e.pascal}GhostFields>;`,
+        );
       }
     }
     if (plan.ghostStateFields.length > 0) {
-      lines.push(plan.physicalStateFields.length > 0
-        ? `  readStateGhost(state: ${plan.pascal}PhysicalState, audit?: RawAudit, driver?: Driver, handles?: QueryHandles): ${plan.pascal}StateGhostFields | Promise<${plan.pascal}StateGhostFields>;`
-        : `  readStateGhost(audit?: RawAudit, driver?: Driver, handles?: QueryHandles): ${plan.pascal}StateGhostFields | Promise<${plan.pascal}StateGhostFields>;`);
+      lines.push(
+        plan.physicalStateFields.length > 0
+          ? `  readStateGhost(state: ${plan.pascal}PhysicalState, audit?: RawAudit, driver?: Driver, handles?: QueryHandles): ${plan.pascal}StateGhostFields | Promise<${plan.pascal}StateGhostFields>;`
+          : `  readStateGhost(audit?: RawAudit, driver?: Driver, handles?: QueryHandles): ${plan.pascal}StateGhostFields | Promise<${plan.pascal}StateGhostFields>;`,
+      );
     }
     lines.push('}');
   }
   const projectReturn = plan.hasGhostFields ? `${plan.pascal}RawProjection` : `${plan.pascal}ProjectedState`;
   lines.push(`export interface ${plan.pascal}AdapterHooks<Driver, RawAudit = unknown> {`);
-  lines.push(`  readonly name?: string;`, `  init(worldSeed?: number, atoms?: ${plan.pascal}Atoms, handles?: InitHandles, imported?: Readonly<Record<string, unknown>>): Driver | Promise<Driver>;`, `  hydrate?(driver: Driver, state: ${plan.pascal}OracleState, handles: InitHandles): void | Promise<void>;`);
-  lines.push(`  readonly actions: { ${plan.actions.map(a => `readonly ${tsTypePropKey(a.name)}: (driver: Driver, args: { ${formatArgs(a.params, plan, typeToTS)} }, handles: StepHandles) => ${formatOutcomeType(a, plan, typeToTS)} | Promise<${formatOutcomeType(a, plan, typeToTS)}>`).join('; ')} };`);
+  lines.push(
+    `  readonly name?: string;`,
+    `  init(worldSeed?: number, atoms?: ${plan.pascal}Atoms, handles?: InitHandles, imported?: Readonly<Record<string, unknown>>): Driver | Promise<Driver>;`,
+    `  hydrate?(driver: Driver, state: ${plan.pascal}OracleState, handles: InitHandles): void | Promise<void>;`,
+  );
+  lines.push(
+    `  readonly actions: { ${plan.actions.map(a => `readonly ${tsTypePropKey(a.name)}: (driver: Driver, args: { ${formatArgs(a.params, plan, typeToTS)} }, handles: StepHandles) => ${formatOutcomeType(a, plan, typeToTS)} | Promise<${formatOutcomeType(a, plan, typeToTS)}>`).join('; ')} };`,
+  );
   if (plan.queries.length > 0) {
-    lines.push(`  readonly queries?: { ${plan.queries.map(q => `readonly ${tsTypePropKey(q.name)}: (driver: Driver, args: { ${formatArgs(q.params, plan, typeToTS)} }, handles: QueryHandles) => ${formatOutcomeType(q, plan, typeToTS)} | Promise<${formatOutcomeType(q, plan, typeToTS)}>`).join('; ')} };`);
+    lines.push(
+      `  readonly queries?: { ${plan.queries.map(q => `readonly ${tsTypePropKey(q.name)}: (driver: Driver, args: { ${formatArgs(q.params, plan, typeToTS)} }, handles: QueryHandles) => ${formatOutcomeType(q, plan, typeToTS)} | Promise<${formatOutcomeType(q, plan, typeToTS)}>`).join('; ')} };`,
+    );
   }
   lines.push(`  project(driver: Driver, handles: QueryHandles, audit?: RawAudit): ${projectReturn} | Promise<${projectReturn}>;`);
-  lines.push(`  teardown?(driver: Driver): void | Promise<void>;`, `  readonly capabilities?: Partial<AdapterCapabilities>;`, `  readonly supportsEnvActions?: boolean;`);
+  lines.push(
+    `  teardown?(driver: Driver): void | Promise<void>;`,
+    `  readonly capabilities?: Partial<AdapterCapabilities>;`,
+    `  readonly supportsEnvActions?: boolean;`,
+  );
   if (plan.hasGhostFields) lines.push(`  readonly ghostWitnesses: ${plan.pascal}GhostWitnesses<Driver, RawAudit>;`);
   lines.push('}');
 }
@@ -182,20 +245,37 @@ export function emitFactoryAndReplay(lines: string[], plan: AdapterAreaPlan): vo
   const qOut = plan.queries.length > 0 ? `${plan.pascal}QueryOutcome` : 'never';
   lines.push(`export interface ${plan.pascal}SpecAdapter<Driver, RawAudit = unknown> {`);
   lines.push(`  readonly name: string; readonly supportsEnvActions?: boolean; readonly capabilities: AdapterCapabilities;`);
-  lines.push(`  init(atoms: ${plan.pascal}Atoms, handles: InitHandles, imported?: Readonly<Record<string, unknown>>, worldSeed?: number): Promise<Driver>;`);
+  lines.push(
+    `  init(atoms: ${plan.pascal}Atoms, handles: InitHandles, imported?: Readonly<Record<string, unknown>>, worldSeed?: number): Promise<Driver>;`,
+  );
   lines.push(`  step(driver: Driver, call: ${plan.pascal}ActionCall, handles: StepHandles): Promise<${plan.pascal}ActionOutcome>;`);
   lines.push(`  apply(driver: Driver, call: ${plan.pascal}ActionCall, handles: StepHandles): Promise<${plan.pascal}ActionOutcome>;`);
   if (plan.queries.length > 0) lines.push(`  query?(driver: Driver, call: ${qCall}, handles: QueryHandles): Promise<${qOut}>;`);
   lines.push(`  project(driver: Driver, handles: QueryHandles, audit?: RawAudit): Promise<${plan.pascal}ProjectedState>;`);
-  lines.push(`  hydrate?(state: ${plan.pascal}OracleState, handles: InitHandles): Promise<Driver>; teardown?(driver: Driver): Promise<void>;`);
+  lines.push(
+    `  hydrate?(state: ${plan.pascal}OracleState, handles: InitHandles): Promise<Driver>; teardown?(driver: Driver): Promise<void>;`,
+  );
   lines.push('}', RUNTIME_HELPERS_TEXT);
-  lines.push(`export function create${plan.pascal}SpecAdapter<Driver, RawAudit = unknown>(hooks: ${plan.pascal}AdapterHooks<Driver, RawAudit>): ${plan.pascal}SpecAdapter<Driver, RawAudit> {`);
-  lines.push(`  const capabilities: AdapterCapabilities = { concurrency: hooks.capabilities?.concurrency ?? false, hydrate: hooks.capabilities?.hydrate ?? (hooks.hydrate !== undefined), query: hooks.capabilities?.query ?? (${plan.queries.length > 0 ? 'hooks.queries !== undefined' : 'false'}) };`);
+  lines.push(
+    `export function create${plan.pascal}SpecAdapter<Driver, RawAudit = unknown>(hooks: ${plan.pascal}AdapterHooks<Driver, RawAudit>): ${plan.pascal}SpecAdapter<Driver, RawAudit> {`,
+  );
+  lines.push(
+    `  const capabilities: AdapterCapabilities = { concurrency: hooks.capabilities?.concurrency ?? false, hydrate: hooks.capabilities?.hydrate ?? (hooks.hydrate !== undefined), query: hooks.capabilities?.query ?? (${plan.queries.length > 0 ? 'hooks.queries !== undefined' : 'false'}) };`,
+  );
   if (plan.actions.length === 0) {
-    lines.push(`  const dispatch = async (driver: Driver, call: ${plan.pascal}ActionCall, handles: StepHandles): Promise<${plan.pascal}ActionOutcome> => { void driver; void handles; return call; };`);
+    lines.push(
+      `  const dispatch = async (driver: Driver, call: ${plan.pascal}ActionCall, handles: StepHandles): Promise<${plan.pascal}ActionOutcome> => { void driver; void handles; return call; };`,
+    );
   } else {
-    const cases = plan.actions.map(a => `      case ${JSON.stringify(a.name)}: return { action: ${JSON.stringify(a.name)}, result: await hooks.actions[${JSON.stringify(a.name)}](driver, call.args, handles) };`).join('\n');
-    lines.push(`  const dispatch = async (driver: Driver, call: ${plan.pascal}ActionCall, handles: StepHandles): Promise<${plan.pascal}ActionOutcome> => {\n    switch (call.action) {\n${cases}\n    }\n  };`);
+    const cases = plan.actions
+      .map(
+        a =>
+          `      case ${JSON.stringify(a.name)}: return { action: ${JSON.stringify(a.name)}, result: await hooks.actions[${JSON.stringify(a.name)}](driver, call.args, handles) };`,
+      )
+      .join('\n');
+    lines.push(
+      `  const dispatch = async (driver: Driver, call: ${plan.pascal}ActionCall, handles: StepHandles): Promise<${plan.pascal}ActionOutcome> => {\n    switch (call.action) {\n${cases}\n    }\n  };`,
+    );
   }
   lines.push(`  const _bindAtoms = (atoms: object, handles: InitHandles): void => {
     for (const list of Object.values(atoms)) if (Array.isArray(list)) for (const h of list) {
@@ -211,29 +291,51 @@ export function emitFactoryAndReplay(lines: string[], plan: AdapterAreaPlan): vo
       if (!alreadyBound) handles.bind(h as EntityHandle, h);
     }
   };`);
-  lines.push(`  return {\n    name: hooks.name ?? ${JSON.stringify(`${plan.area.areaName}-adapter`)},\n    ...(hooks.supportsEnvActions !== undefined ? { supportsEnvActions: hooks.supportsEnvActions } : {}),\n    capabilities,\n    async init(atoms, handles, imported, worldSeed) {`);
-  lines.push(`      const driver = await hooks.init(worldSeed, atoms, handles, imported);\n      _bindAtoms(atoms, handles);\n      return driver;\n    },\n    step: dispatch,\n    apply: dispatch,`);
+  lines.push(
+    `  return {\n    name: hooks.name ?? ${JSON.stringify(`${plan.area.areaName}-adapter`)},\n    ...(hooks.supportsEnvActions !== undefined ? { supportsEnvActions: hooks.supportsEnvActions } : {}),\n    capabilities,\n    async init(atoms, handles, imported, worldSeed) {`,
+  );
+  lines.push(
+    `      const driver = await hooks.init(worldSeed, atoms, handles, imported);\n      _bindAtoms(atoms, handles);\n      return driver;\n    },\n    step: dispatch,\n    apply: dispatch,`,
+  );
   if (plan.queries.length > 0) {
-    const qCases = plan.queries.map(q => `          case ${JSON.stringify(q.name)}: return { query: ${JSON.stringify(q.name)}, result: await hooks.queries![${JSON.stringify(q.name)}](driver, call.args, handles) };`).join('\n');
-    lines.push(`    ...(hooks.queries !== undefined ? { async query(driver: Driver, call: ${qCall}, handles: QueryHandles): Promise<${qOut}> { switch (call.query) {\n${qCases}\n        } } } : {}),`);
+    const qCases = plan.queries
+      .map(
+        q =>
+          `          case ${JSON.stringify(q.name)}: return { query: ${JSON.stringify(q.name)}, result: await hooks.queries![${JSON.stringify(q.name)}](driver, call.args, handles) };`,
+      )
+      .join('\n');
+    lines.push(
+      `    ...(hooks.queries !== undefined ? { async query(driver: Driver, call: ${qCall}, handles: QueryHandles): Promise<${qOut}> { switch (call.query) {\n${qCases}\n        } } } : {}),`,
+    );
   }
   if (plan.hasGhostFields) {
     lines.push(`    async project(driver, handles, audit) {\n      const raw = await hooks.project(driver, handles, audit);`);
     for (const e of plan.entities) {
       lines.push(`      const ent_${e.name} = new Map<EntityHandle<${JSON.stringify(e.name)}>, ${e.pascal}OracleRow>();`);
-      lines.push(e.ghostFields.length > 0
-        ? `      for (const [h, row] of raw.entities.${e.name}) ent_${e.name}.set(h, { ...row, ...(await hooks.ghostWitnesses.read${e.pascal}Ghost(row, h, audit, driver, handles)) });`
-        : `      for (const [h, row] of raw.entities.${e.name}) ent_${e.name}.set(h, { ...row });`);
+      lines.push(
+        e.ghostFields.length > 0
+          ? `      for (const [h, row] of raw.entities.${e.name}) ent_${e.name}.set(h, { ...row, ...(await hooks.ghostWitnesses.read${e.pascal}Ghost(row, h, audit, driver, handles)) });`
+          : `      for (const [h, row] of raw.entities.${e.name}) ent_${e.name}.set(h, { ...row });`,
+      );
     }
-    const stExpr = plan.ghostStateFields.length > 0
-      ? (plan.physicalStateFields.length > 0 ? `{ ...raw.state, ...(await hooks.ghostWitnesses.readStateGhost(raw.state, audit, driver, handles)) }` : `await hooks.ghostWitnesses.readStateGhost(audit, driver, handles)`)
-      : `raw.state`;
-    lines.push(`      return { entities: { ${plan.entities.map(e => `${e.name}: ent_${e.name}`).join(', ')} }, state: ${stExpr} };\n    },`);
+    const stExpr =
+      plan.ghostStateFields.length > 0
+        ? plan.physicalStateFields.length > 0
+          ? `{ ...raw.state, ...(await hooks.ghostWitnesses.readStateGhost(raw.state, audit, driver, handles)) }`
+          : `await hooks.ghostWitnesses.readStateGhost(audit, driver, handles)`
+        : `raw.state`;
+    lines.push(
+      `      return { entities: { ${plan.entities.map(e => `${e.name}: ent_${e.name}`).join(', ')} }, state: ${stExpr} };\n    },`,
+    );
   } else {
     lines.push(`    async project(driver, handles, audit) { return await hooks.project(driver, handles, audit); },`);
   }
-  lines.push(`    ...(hooks.hydrate !== undefined ? { async hydrate(state: ${plan.pascal}OracleState, handles: InitHandles): Promise<Driver> { const driver = await hooks.init(undefined, state.atoms, handles, state.imported); _bindAtoms(state.atoms, handles); await hooks.hydrate!(driver, state, handles); return driver; } } : {}),`);
-  lines.push(`    ...(hooks.teardown !== undefined ? { async teardown(driver: Driver): Promise<void> { await hooks.teardown!(driver); } } : {}),`);
+  lines.push(
+    `    ...(hooks.hydrate !== undefined ? { async hydrate(state: ${plan.pascal}OracleState, handles: InitHandles): Promise<Driver> { const driver = await hooks.init(undefined, state.atoms, handles, state.imported); _bindAtoms(state.atoms, handles); await hooks.hydrate!(driver, state, handles); return driver; } } : {}),`,
+  );
+  lines.push(
+    `    ...(hooks.teardown !== undefined ? { async teardown(driver: Driver): Promise<void> { await hooks.teardown!(driver); } } : {}),`,
+  );
   lines.push(`  };\n}`);
   lines.push(`export async function replayTraceTwice<Driver, ActionCall, ActionOutcome, Projected = unknown, Atoms = Record<string, readonly EntityHandle[]>>(
   adapter: { init(atoms: Atoms, handles: InitHandles, imported?: Readonly<Record<string, unknown>>, worldSeed?: number): Promise<Driver>; apply(driver: Driver, call: ActionCall, handles: StepHandles): Promise<ActionOutcome>; project(driver: Driver, handles: QueryHandles): Promise<Projected>; teardown?(driver: Driver): Promise<void>; },

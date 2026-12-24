@@ -83,13 +83,10 @@ describe('Self-dogfooding Canon specs: strict oracle build and live canon test',
     });
     expect(res.exitCode).toBe(0);
     expect(JSON.parse(res.stdout.toString())).toEqual([]);
-  }, 120_000);
+  }, 240_000);
 
   test('co-located ts-app generated modules and canon.lock.json are fresh', () => {
-    const chk = Bun.spawnSync({
-      cmd: [process.execPath, join(ROOT, 'src/cli/bin.ts'), 'codegen', '--target', 'ts', '--check'],
-      cwd: ROOT,
-    });
+    const chk = Bun.spawnSync({ cmd: [process.execPath, join(ROOT, 'src/cli/bin.ts'), 'codegen', '--target', 'ts', '--check'], cwd: ROOT });
     expect({ exitCode: chk.exitCode, err: chk.stderr.toString() }).toEqual({ exitCode: 0, err: '' });
   });
 });

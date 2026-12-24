@@ -209,8 +209,7 @@ function buildRuntimeFieldCandidates(
     }
     case 'decimal': {
       const mult = 10n ** BigInt(u.scale);
-      const raw: CanonValue[] = [0n, 1n, mult, -mult, 10n * mult]
-        .map(mantissa => ({ kind: 'decimal' as const, mantissa, scale: u.scale }));
+      const raw: CanonValue[] = [0n, 1n, mult, -mult, 10n * mult].map(mantissa => ({ kind: 'decimal' as const, mantissa, scale: u.scale }));
       return filterValid(raw).slice(0, 8);
     }
     case 'interval': {

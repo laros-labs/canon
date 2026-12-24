@@ -92,9 +92,10 @@ async function runF01(): Promise<FindingExecutionResult> {
       fixture: 'F01',
       target: 'checker',
       phase: 'bug',
-      outcome: bugCodes.length > 0
-        ? { kind: 'diagnostic', codes: bugCodes, message: checkedBug.errors.map(d => d.message).join('; ') }
-        : { kind: 'ok', value: 'accepted_unsound' },
+      outcome:
+        bugCodes.length > 0
+          ? { kind: 'diagnostic', codes: bugCodes, message: checkedBug.errors.map(d => d.message).join('; ') }
+          : { kind: 'ok', value: 'accepted_unsound' },
     }),
   );
 
@@ -288,7 +289,6 @@ async function runF02(): Promise<FindingExecutionResult> {
     const controlPassed = ctrlOk && unknownRejected;
     const o1Rec = order1.rows?.Rec?.['Rec#1' as EntityHandle] as { v?: number } | undefined;
     const o2Rec = order2.rows?.Rec?.['Rec#1' as EntityHandle] as { v?: number } | undefined;
-    const baselineBugObserved = order1.ok && order2.ok && o1Rec?.v === 2 && o2Rec?.v === 1;
     const acceptancePassed = controlPassed && !order1.ok && !order2.ok;
     return {
       id: 'F02',
@@ -401,7 +401,6 @@ async function runF03(): Promise<FindingExecutionResult> {
     }),
   ];
   const controlPassed = ctrlRes.kind === 'ready';
-  const baselineBugObserved = bugRes.kind === 'ready';
   const acceptancePassed = controlPassed && bugRes.kind === 'head_error';
   return {
     id: 'F03',
@@ -492,7 +491,6 @@ async function runF04(): Promise<FindingExecutionResult> {
     bCtrlH.inDomain &&
     results['max_fit_38']!.kind === 'ok' &&
     bMax.inDomain;
-  const baselineBugObserved = !b1.inDomain && !bNeg.inDomain && !bDiv.inDomain && !bRound.inDomain;
   const acceptancePassed = controlPassed && b1.inDomain && bNeg.inDomain && bDiv.inDomain && bRound.inDomain;
   return {
     id: 'F04',

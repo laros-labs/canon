@@ -4,10 +4,7 @@ import type { ProgramEnv } from '../../src/core/env.ts';
 import { getOrLowerArea } from '../../src/core/ir/lower.ts';
 import { extractAreaLawObligations } from '../../src/core/law-obligations.ts';
 import { parse } from '../../src/core/parser.ts';
-import {
-  computeLawGuardFingerprint,
-  type CoverageWitnessFile,
-} from '../../src/core/runtime/coverage-witness.ts';
+import { computeLawGuardFingerprint, type CoverageWitnessFile } from '../../src/core/runtime/coverage-witness.ts';
 import { parseCanonConfig } from '../../src/core/config.ts';
 import type {
   CachedWitnessDisposition,
@@ -19,10 +16,7 @@ import type {
   ProtocolValueRole,
 } from '../../src/core/runtime/canon_witnesses.types.canon.ts';
 import { decodeWitness } from '../../src/core/runtime/witness-decode.ts';
-import type {
-  ReproGuardOutcome,
-  TaskReproDomainStatus,
-} from '../../src/core/task/canon_task.types.canon.ts';
+import type { ReproGuardOutcome, TaskReproDomainStatus } from '../../src/core/task/canon_task.types.canon.ts';
 import { evaluateTransplantedLawWitnessRepro } from '../../src/core/task/repro.ts';
 import { replayPureCachedWitness } from '../../src/targets/ts/law-obligations-helpers.ts';
 import {
@@ -145,19 +139,23 @@ export function liveF18CachedWitnessReplay(
     seed: 7,
     pureArgs,
   };
-  const out = replayPureCachedWitness(irLaw, ob, irArea, ctx, rawWitness, () => {
-    throw new Error('unexpected external fn call');
-  }, EMPTY_SNAP).outcome;
+  const out = replayPureCachedWitness(
+    irLaw,
+    ob,
+    irArea,
+    ctx,
+    rawWitness,
+    () => {
+      throw new Error('unexpected external fn call');
+    },
+    EMPTY_SNAP,
+  ).outcome;
   replayCache.set(key, out);
   return out;
 }
 
 /** F02: Calls live `decodeProjectedEntities` on a single key to classify its resolution. */
-export function liveF02ResolveProjectionKey(
-  isKnownDbId: boolean,
-  isKnownHandle: boolean,
-  sameTargetHandle: boolean,
-): ProjectionKeyKind {
+export function liveF02ResolveProjectionKey(isKnownDbId: boolean, isKnownHandle: boolean, sameTargetHandle: boolean): ProjectionKeyKind {
   const table = new HandleTable();
   let key = 'unknown-id';
   if (isKnownDbId && isKnownHandle && !sameTargetHandle) {
@@ -267,13 +265,18 @@ export function liveF10ProtocolTranslationAction(
     const wire = makeTaggedHandleRef('Rec', 'db');
     const out = translateInboundProtocolValue(channel, wire, undefined, handles, 't2');
     if (out !== 'Rec#1') throw new Error(`Tagged ref not translated on ${channel}: ${String(out)}`);
-    const back = translateOutboundProtocolValue(channel, makeTaggedHandleRef('Rec', 'Rec#1'), handles, 't2') as { $handle?: { kind: string; id: string } };
+    const back = translateOutboundProtocolValue(channel, makeTaggedHandleRef('Rec', 'Rec#1'), handles, 't2') as {
+      $handle?: { kind: string; id: string };
+    };
     if (back.$handle?.kind !== 'Rec' || back.$handle?.id !== 'db') throw new Error(`Outbound ref roundtrip failed on ${channel}`);
     return 'action_translate_ref';
   }
   const okFlag = role === 'val_nested_result_ok';
   const payload = { ok: okFlag, value: { ref: makeTaggedHandleRef('Rec', 'db'), text: spelling } };
-  const out = translateInboundProtocolValue(channel, payload, undefined, handles, 't2') as { ok: boolean; value: { ref: string; text: string } };
+  const out = translateInboundProtocolValue(channel, payload, undefined, handles, 't2') as {
+    ok: boolean;
+    value: { ref: string; text: string };
+  };
   if (out.ok !== okFlag || out.value.ref !== 'Rec#1' || out.value.text !== spelling) {
     throw new Error(`Nested result translation failed on ${channel}: ${JSON.stringify(out)}`);
   }
@@ -307,25 +310,37 @@ export function liveF03GuardReproVerdict(
   const witness: CoverageWitnessFile = {
     version: 1,
     kind: 'failure',
-    obligationId: 'f03_live::check_f03:pure:init', area: 'f03_live', law: 'check_f03',
-    mode: usePreGuardFail ? 'any' : 'pure', stateOrigin: 'constructed', guardFingerprint: fp, seed: 1,
+    obligationId: 'f03_live::check_f03:pure:init',
+    area: 'f03_live',
+    law: 'check_f03',
+    mode: usePreGuardFail ? 'any' : 'pure',
+    stateOrigin: 'constructed',
+    guardFingerprint: fp,
+    seed: 1,
     pureArgs: witnessValid ? [5] : ['not-an-int'],
-    ...(usePreGuardFail ? {
-      trace: {
-        version: 1,
-        initialState: { atoms: {}, entities: {}, state: { last: 0 }, bounds: {}, nextEntityIds: {} },
-        steps: [{ kind: 'action', action: 'probe_step', args: { x: 5 } }],
-      } as unknown as NonNullable<CoverageWitnessFile['trace']>,
-    } : {}),
+    ...(usePreGuardFail
+      ? {
+          trace: {
+            version: 1,
+            initialState: { atoms: {}, entities: {}, state: { last: 0 }, bounds: {}, nextEntityIds: {} },
+            steps: [{ kind: 'action', action: 'probe_step', args: { x: 5 } }],
+          } as unknown as NonNullable<CoverageWitnessFile['trace']>,
+        }
+      : {}),
   };
   const res = evaluateTransplantedLawWitnessRepro({
     entry: { kind: 'law', area: 'f03_live', lawName: 'check_f03', witnessPath: 'w.json', target: { kind: 'spec' }, span: EMPTY_SPAN },
-    witness, headProgram, baseSpecFiles: [{ path: 'f03_live.canon', content: makeSrc(baseElig, baseGood, 'x > 0') }], baseSha: '425402e', taskFile: '.canon/task.canon',
+    witness,
+    headProgram,
+    baseSpecFiles: [{ path: 'f03_live.canon', content: makeSrc(baseElig, baseGood, 'x > 0') }],
+    baseSha: '425402e',
+    taskFile: '.canon/task.canon',
   });
   let verdict: ReproGuardOutcome;
   if (res.kind === 'ready') verdict = 'repro_guard_verified_red_to_green';
   else if (res.kind === 'already_passes_on_base') verdict = 'repro_guard_base_not_red';
-  else if (res.kind === 'baseline_error') verdict = res.diagnostic.message.includes('did not hit the guard') ? 'repro_guard_base_not_red' : 'repro_guard_invalid_witness';
+  else if (res.kind === 'baseline_error')
+    verdict = res.diagnostic.message.includes('did not hit the guard') ? 'repro_guard_base_not_red' : 'repro_guard_invalid_witness';
   else if (res.diagnostic.message.startsWith('Guard lost:')) verdict = 'repro_guard_lost';
   else if (res.diagnostic.code === 'E703') verdict = 'repro_guard_invalid_witness';
   else verdict = 'repro_guard_head_still_red';
@@ -356,20 +371,34 @@ export function liveF18TaskReproDomainStatus(
   const headLaw = headIr.laws.find(l => l.name === 'check_e')!;
   const fp = computeLawGuardFingerprint(headLaw, headIr, headProgram);
   const witness: CoverageWitnessFile = {
-    version: 1, kind: 'failure', obligationId: 'f18_t::check_e:pure:init',
-    area: targetMatches ? 'f18_t' : 'other_area', law: 'check_e',
-    mode: handlesLive ? 'pure' : 'any', stateOrigin: 'constructed',
-    guardFingerprint: fingerprintMatches ? fp : 'v1:0000000000000000', seed: 1,
+    version: 1,
+    kind: 'failure',
+    obligationId: 'f18_t::check_e:pure:init',
+    area: targetMatches ? 'f18_t' : 'other_area',
+    law: 'check_e',
+    mode: handlesLive ? 'pure' : 'any',
+    stateOrigin: 'constructed',
+    guardFingerprint: fingerprintMatches ? fp : 'v1:0000000000000000',
+    seed: 1,
     pureArgs: handlesLive ? [argsInDomain ? 'a@b.com' : ''] : ['Rec#99'],
   };
   const res = evaluateTransplantedLawWitnessRepro({
     entry: { kind: 'law', area: 'f18_t', lawName: 'check_e', witnessPath: 'w.json', target: { kind: 'spec' }, span: EMPTY_SPAN },
-    witness, headProgram, baseSpecFiles: [{ path: 'f18_t.canon', content: srcBase }], baseSha: '425402e', taskFile: '.canon/task.canon',
+    witness,
+    headProgram,
+    baseSpecFiles: [{ path: 'f18_t.canon', content: srcBase }],
+    baseSha: '425402e',
+    taskFile: '.canon/task.canon',
   });
-  if (!handlesLive && targetMatches && !(res.kind === 'head_error' && res.diagnostic.code === 'E703' && res.diagnostic.message.includes('Rec#99'))) {
+  if (
+    !handlesLive &&
+    targetMatches &&
+    !(res.kind === 'head_error' && res.diagnostic.code === 'E703' && res.diagnostic.message.includes('Rec#99'))
+  ) {
     throw new Error(`Expected E703 dangling handle rejection for Rec#99, got: ${JSON.stringify(res)}`);
   }
-  const out: TaskReproDomainStatus = res.kind === 'head_error' && res.diagnostic.code === 'E703' ? 'task_repro_reject_e703' : 'task_repro_domain_ok';
+  const out: TaskReproDomainStatus =
+    res.kind === 'head_error' && res.diagnostic.code === 'E703' ? 'task_repro_reject_e703' : 'task_repro_domain_ok';
   f18TaskCache.set(key, out);
   return out;
 }

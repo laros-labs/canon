@@ -77,7 +77,12 @@ function bindLambdaParams(
     if (p.type !== undefined) {
       const annT = resolveTypeExpr(ctx.area, ctx.program, p.type, ctx.diags);
       if (bindType.kind !== 'error' && annT.kind !== 'error' && !isSubtype(bindType, annT) && !isSubtype(annT, bindType)) {
-        diag(ctx, 'E205', p.span, `Lambda parameter "${p.name.name}" annotation ${formatSemType(annT)} disagrees with ${formatSemType(bindType)}.`);
+        diag(
+          ctx,
+          'E205',
+          p.span,
+          `Lambda parameter "${p.name.name}" annotation ${formatSemType(annT)} disagrees with ${formatSemType(bindType)}.`,
+        );
       }
       bindType = annT;
     }
@@ -105,7 +110,10 @@ function checkListReceiver(
 ): SemType | null {
   const hintU = expectedHint !== undefined ? unwrapType(expectedHint) : undefined;
   const listHint =
-    combinatorName === 'list_filter' || combinatorName === 'list_take' || combinatorName === 'list_sort_by' || combinatorName === 'list_dedup_by'
+    combinatorName === 'list_filter' ||
+    combinatorName === 'list_take' ||
+    combinatorName === 'list_sort_by' ||
+    combinatorName === 'list_dedup_by'
       ? hintU?.kind === 'list'
         ? hintU
         : undefined
@@ -322,7 +330,13 @@ export function checkCombinatorBuiltin(
       return { kind: 'option', elem };
     case 'list_partition':
       ops.checkExpr(lam.body, { kind: 'bool' }, innerCtx);
-      return { kind: 'tuple', elems: [{ kind: 'list', elem }, { kind: 'list', elem }] };
+      return {
+        kind: 'tuple',
+        elems: [
+          { kind: 'list', elem },
+          { kind: 'list', elem },
+        ],
+      };
     case 'list_dedup_by': {
       const k = ops.synthExpr(lam.body, innerCtx);
       if (k.kind !== 'error' && !isEqType(k)) {

@@ -12,12 +12,7 @@ import { runPyGeneratedModule, runTsGeneratedModule } from '../consolidation/obs
 import { runCanonCli, withTempWorkspace } from './probe-helpers.ts';
 
 export type CliTargetProbe =
-  | 'probe_ts_full'
-  | 'probe_py_full'
-  | 'probe_ts_app_only'
-  | 'probe_py_app_only'
-  | 'probe_ts_reject_pydantic'
-  | 'probe_py_reject_zod';
+  'probe_ts_full' | 'probe_py_full' | 'probe_ts_app_only' | 'probe_py_app_only' | 'probe_ts_reject_pydantic' | 'probe_py_reject_zod';
 
 export type TsIsolationCase =
   | 'ts_iso_app_only_zero_dep'
@@ -110,12 +105,30 @@ export function liveCliTargetResolution(p: CliTargetProbe): boolean {
   if (cached !== undefined) return cached;
   const ok = withTempWorkspace('t1a-cli-res', { 'specs/mini.canon': CLI_MINI_SPEC }, dir => {
     const cases: Readonly<Record<CliTargetProbe, { args: string[]; expectOk: boolean }>> = {
-      probe_ts_full: { args: ['codegen', '--target', 'ts', '--features', 'app,zod,oracle', '--out-dir', 'gen', 'specs/mini.canon'], expectOk: true },
-      probe_py_full: { args: ['codegen', '--target', 'python', '--features', 'app,pydantic,oracle', '--out-dir', 'gen', 'specs/mini.canon'], expectOk: true },
-      probe_ts_app_only: { args: ['codegen', '--target', 'ts', '--features', 'app', '--out-dir', 'gen', 'specs/mini.canon'], expectOk: true },
-      probe_py_app_only: { args: ['codegen', '--target', 'python', '--features', 'app', '--out-dir', 'gen', 'specs/mini.canon'], expectOk: true },
-      probe_ts_reject_pydantic: { args: ['codegen', '--target', 'ts', '--features', 'pydantic', '--out-dir', 'gen', 'specs/mini.canon'], expectOk: false },
-      probe_py_reject_zod: { args: ['codegen', '--target', 'python', '--features', 'zod', '--out-dir', 'gen', 'specs/mini.canon'], expectOk: false },
+      probe_ts_full: {
+        args: ['codegen', '--target', 'ts', '--features', 'app,zod,oracle', '--out-dir', 'gen', 'specs/mini.canon'],
+        expectOk: true,
+      },
+      probe_py_full: {
+        args: ['codegen', '--target', 'python', '--features', 'app,pydantic,oracle', '--out-dir', 'gen', 'specs/mini.canon'],
+        expectOk: true,
+      },
+      probe_ts_app_only: {
+        args: ['codegen', '--target', 'ts', '--features', 'app', '--out-dir', 'gen', 'specs/mini.canon'],
+        expectOk: true,
+      },
+      probe_py_app_only: {
+        args: ['codegen', '--target', 'python', '--features', 'app', '--out-dir', 'gen', 'specs/mini.canon'],
+        expectOk: true,
+      },
+      probe_ts_reject_pydantic: {
+        args: ['codegen', '--target', 'ts', '--features', 'pydantic', '--out-dir', 'gen', 'specs/mini.canon'],
+        expectOk: false,
+      },
+      probe_py_reject_zod: {
+        args: ['codegen', '--target', 'python', '--features', 'zod', '--out-dir', 'gen', 'specs/mini.canon'],
+        expectOk: false,
+      },
     };
     const spec = cases[p];
     const res = runCanonCli(spec.args, { cwd: dir });
@@ -168,14 +181,18 @@ function runTsIsoSuite(): Record<TsIsolationCase, boolean> {
       )
     : null;
   const zodRun = zodFile
-    ? runTsGeneratedModule(
-        toRecord(zodOnly),
-        `import './${zodFile.path}';\nconsole.log(JSON.stringify({ ok: true }));`,
-        { linkZod: true, checkDeclarations: true, runtime: 'bun' },
-      )
+    ? runTsGeneratedModule(toRecord(zodOnly), `import './${zodFile.path}';\nconsole.log(JSON.stringify({ ok: true }));`, {
+        linkZod: true,
+        checkDeclarations: true,
+        runtime: 'bun',
+      })
     : null;
 
-  const tsSharedFiles = ['src/targets/ts/shared/emit-value.ts', 'src/targets/ts/shared/temporal.ts', 'src/targets/ts/shared/ast-inspect.ts'];
+  const tsSharedFiles = [
+    'src/targets/ts/shared/emit-value.ts',
+    'src/targets/ts/shared/temporal.ts',
+    'src/targets/ts/shared/ast-inspect.ts',
+  ];
   const tsSharedClean = tsSharedFiles.every(rel => {
     const s = inspectTsModuleSymbols(join(REPO_ROOT, rel));
     return s.importedSpecifiers.every(sp => !sp.includes('-emitter') && !sp.includes('codegen/'));
@@ -183,8 +200,7 @@ function runTsIsoSuite(): Record<TsIsolationCase, boolean> {
   const tsAppSyms = inspectTsModuleSymbols(join(REPO_ROOT, 'src/targets/ts/app-emitter.ts'));
   const tsZodSyms = inspectTsModuleSymbols(join(REPO_ROOT, 'src/targets/ts/zod-emitter.ts'));
   const tsProfilesIsolated =
-    tsAppSyms.importedSpecifiers.every(sp => !sp.includes('zod')) &&
-    tsZodSyms.importedSpecifiers.every(sp => !sp.includes('app-emitter'));
+    tsAppSyms.importedSpecifiers.every(sp => !sp.includes('zod')) && tsZodSyms.importedSpecifiers.every(sp => !sp.includes('app-emitter'));
 
   const durFnLine = 'function _canonParseIsoDurationMs(';
   const appTemporalOk = appOnly.some(f => f.content.includes(durFnLine));
@@ -192,7 +208,8 @@ function runTsIsoSuite(): Record<TsIsolationCase, boolean> {
 
   tsIsoCache = {
     ts_iso_app_only_zero_dep: appOnly.length > 0 && appHasNoExternalImports && Boolean(tsAppRun?.tscOk && tsAppRun.runStatus === 0),
-    ts_iso_zod_only_standalone: zodOnly.length > 0 && zodOnly.every(f => !f.path.endsWith('.app.canon.ts')) && Boolean(zodRun?.tscOk && zodRun.runStatus === 0),
+    ts_iso_zod_only_standalone:
+      zodOnly.length > 0 && zodOnly.every(f => !f.path.endsWith('.app.canon.ts')) && Boolean(zodRun?.tscOk && zodRun.runStatus === 0),
     ts_iso_app_plus_zod_bytes: sameFileSet(appOnly, appZod),
     ts_iso_app_plus_store_bytes: sameFileSet(appOnly, appStore),
     ts_iso_zod_plus_app_reversed: sameFileSet(appOnly, zodApp) && sameFileSet(appZod, zodApp),
@@ -251,7 +268,9 @@ function runPyIsoSuite(): Record<PyIsolationCase, boolean> {
   const pydMod = pydOnly.find(f => f.path.includes('pydantic'));
   const pydStem = pydMod?.path.replace(/\.py$/, '') ?? '';
   const pyPydRun = pydMod
-    ? runPyGeneratedModule(toRecord(pydOnly), `import json\nimport ${pydStem}\nprint(json.dumps({"ok": True}))`, { requireModules: ['pydantic'] })
+    ? runPyGeneratedModule(toRecord(pydOnly), `import json\nimport ${pydStem}\nprint(json.dumps({"ok": True}))`, {
+        requireModules: ['pydantic'],
+      })
     : null;
 
   const pySharedFiles = ['src/targets/python/shared/emit-value.ts', 'src/targets/python/shared/temporal.ts'];
@@ -271,7 +290,10 @@ function runPyIsoSuite(): Record<PyIsolationCase, boolean> {
 
   pyIsoCache = {
     py_iso_app_only_stdlib: appOnly.length > 0 && appHasNoExternalImports && Boolean(pyAppRun?.compileOk && pyAppRun.runStatus === 0),
-    py_iso_pydantic_only_standalone: pydOnly.length > 0 && pydOnly.every(f => !f.path.endsWith('_contract.py')) && Boolean(pyPydRun?.compileOk && pyPydRun.runStatus === 0),
+    py_iso_pydantic_only_standalone:
+      pydOnly.length > 0 &&
+      pydOnly.every(f => !f.path.endsWith('_contract.py')) &&
+      Boolean(pyPydRun?.compileOk && pyPydRun.runStatus === 0),
     py_iso_app_plus_pydantic_bytes: sameFileSet(appOnly, appPyd),
     py_iso_app_plus_store_bytes: sameFileSet(appOnly, appStore),
     py_iso_pydantic_plus_app_reversed: sameFileSet(appOnly, pydApp) && sameFileSet(appPyd, pydApp),

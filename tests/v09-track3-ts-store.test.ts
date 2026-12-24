@@ -202,7 +202,10 @@ describe('Canon 0.9 Track 3 + 4B — TypeScript StorePort & AdapterHooks emitter
       expect(recordsHooks).toContain('shadow_count');
 
       writeEmitted(dir, emitted);
-      runStrictTsc(dir, emitted.map(f => f.path));
+      runStrictTsc(
+        dir,
+        emitted.map(f => f.path),
+      );
 
       // Verify runtime behavior via dynamic imports
       const recordsStoreMod = await import(pathToFileURL(join(dir, 'records.store.canon.ts')).href);
@@ -268,11 +271,18 @@ describe('Canon 0.9 Track 3 + 4B — TypeScript StorePort & AdapterHooks emitter
         ],
         state: { next_lock: 1n },
       });
-      await recStore.transact(async (tx: { resolveRecTerminalByMergedInto: (ks: readonly string[], m: number) => Promise<readonly { start: string; terminal: string | null }[]> }) => {
-        expect(await tx.resolveRecTerminalByMergedInto(['x1'], 16)).toEqual([{ start: 'x1', terminal: null }]);
-        expect(await tx.resolveRecTerminalByMergedInto(['h0'], 2)).toEqual([{ start: 'h0', terminal: null }]);
-        expect(await tx.resolveRecTerminalByMergedInto(['h0'], 3)).toEqual([{ start: 'h0', terminal: 'h3' }]);
-      });
+      await recStore.transact(
+        async (tx: {
+          resolveRecTerminalByMergedInto: (
+            ks: readonly string[],
+            m: number,
+          ) => Promise<readonly { start: string; terminal: string | null }[]>;
+        }) => {
+          expect(await tx.resolveRecTerminalByMergedInto(['x1'], 16)).toEqual([{ start: 'x1', terminal: null }]);
+          expect(await tx.resolveRecTerminalByMergedInto(['h0'], 2)).toEqual([{ start: 'h0', terminal: null }]);
+          expect(await tx.resolveRecTerminalByMergedInto(['h0'], 3)).toEqual([{ start: 'h0', terminal: 'h3' }]);
+        },
+      );
 
       // 7. Async mutex serialization under concurrent Promise.all
       const events: string[] = [];
@@ -293,7 +303,10 @@ describe('Canon 0.9 Track 3 + 4B — TypeScript StorePort & AdapterHooks emitter
       // 8. Track 4B AdapterHooks: 2-phase hydrate, sorted bijection, independent project(), ghost witnesses
       const hydrateCalls: Array<{ Rec: Array<{ id: string; merged_into: string | null }> }> = [];
       const seededGhosts = new Map<string, { audit_tag?: string; shadow_count?: bigint }>();
-      const rawTable = new Map<string, { id: string; tenant: string; group_id: string; merged_into: string | null; locked: boolean; lock_seq: bigint }>();
+      const rawTable = new Map<
+        string,
+        { id: string; tenant: string; group_id: string; merged_into: string | null; locked: boolean; lock_seq: bigint }
+      >();
       const rawState = { next_lock: 10n };
 
       const adapter = recordsHooksMod.createRecordsSpecAdapter({
@@ -301,7 +314,12 @@ describe('Canon 0.9 Track 3 + 4B — TypeScript StorePort & AdapterHooks emitter
         async inspectPhysicalRows() {
           return { entities: { Rec: [...rawTable.values()] }, state: { ...rawState } };
         },
-        async hydrateRows(rows: { entities: { Rec: Array<{ id: string; tenant: string; group_id: string; merged_into: string | null; locked: boolean; lock_seq: bigint }> }; state: { next_lock: bigint } }) {
+        async hydrateRows(rows: {
+          entities: {
+            Rec: Array<{ id: string; tenant: string; group_id: string; merged_into: string | null; locked: boolean; lock_seq: bigint }>;
+          };
+          state: { next_lock: bigint };
+        }) {
           hydrateCalls.push({ Rec: rows.entities.Rec.map(r => ({ id: r.id, merged_into: r.merged_into })) });
           rawTable.clear();
           for (const r of rows.entities.Rec) rawTable.set(r.id, { ...r });
@@ -407,7 +425,11 @@ pub action credit(a: Account, amount: Decimal(12, 2)) -> Decimal(12, 2) because 
       expect(emitted.find(f => f.path === '_store_runtime.canon.ts')!.content).toContain("from '@laros/metior/decimal'");
       expect(emitted.find(f => f.path === 'ledger.store.canon.ts')!.content).toContain('Dec');
       writeEmitted(dir, emitted);
-      runStrictTsc(dir, emitted.map(f => f.path), METIOR_SHIM_DTS);
+      runStrictTsc(
+        dir,
+        emitted.map(f => f.path),
+        METIOR_SHIM_DTS,
+      );
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -515,7 +537,10 @@ pub query map_by_prio(p: Priority) -> Map<String, Int> because "Verify map_of co
       ]);
       const emitted = tsStoreEmitter.emitProgram!(prog, { codegen: { pub_only: true } });
       writeEmitted(dir, emitted);
-      runStrictTsc(dir, emitted.map(f => f.path));
+      runStrictTsc(
+        dir,
+        emitted.map(f => f.path),
+      );
 
       const storeMod = await import(pathToFileURL(join(dir, 'shop.store.canon.ts')).href);
       const cmdMod = await import(pathToFileURL(join(dir, 'shop.commands.canon.ts')).href);
@@ -536,7 +561,11 @@ pub query map_by_prio(p: Priority) -> Map<String, Int> because "Verify map_of co
       expect(store.snapshot().Order.length).toBe(3);
 
       // decimal & interval builtins
-      const decOut = await cmdMod.calcDec(store, { kind: 'decimal', mantissa: 1005n, scale: 2 }, { kind: 'decimal', mantissa: 200n, scale: 2 });
+      const decOut = await cmdMod.calcDec(
+        store,
+        { kind: 'decimal', mantissa: 1005n, scale: 2 },
+        { kind: 'decimal', mantissa: 200n, scale: 2 },
+      );
       expect(decOut).toEqual({ kind: 'decimal', mantissa: 503n, scale: 2 });
       expect(await cmdMod.checkIv(store, { start: 1n, end: 5n }, { start: 4n, end: 8n })).toEqual([true, 4n]);
       expect(await cmdMod.checkIv(store, { start: 1n, end: 4n }, { start: 4n, end: 8n })).toEqual([false, 3n]);
@@ -544,7 +573,10 @@ pub query map_by_prio(p: Priority) -> Map<String, Int> because "Verify map_of co
       // all list_* combinators + enum declaration order (z_first < a_second < m_third!)
       const comb = await cmdMod.testCombinators(store, [4n, 1n, 4n, 3n, 2n], ['m_third', 'z_first', 'a_second']);
       expect(comb).toEqual([
-        [[4n, 4n, 3n], [1n, 2n]],
+        [
+          [4n, 4n, 3n],
+          [1n, 2n],
+        ],
         ['z_first', 'a_second', 'm_third'],
         [4n, 1n, 3n, 2n],
         'z_first',

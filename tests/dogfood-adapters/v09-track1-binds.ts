@@ -1,10 +1,4 @@
-import {
-  checkProgram,
-  evalPureExpr,
-  parse,
-  type CanonValue,
-  type ProgramEnv,
-} from '../../src/core/index.ts';
+import { checkProgram, evalPureExpr, parse, type CanonValue, type ProgramEnv } from '../../src/core/index.ts';
 import { formatDecimal } from '../../src/core/eval/decimal.ts';
 import type { UntaggedDisjointVerdict } from '../../src/core/canon_core.types.canon.ts';
 
@@ -55,12 +49,7 @@ function extraLiteral(extra: string): string {
   }
 }
 
-export function liveUntaggedSymVerdict(
-  opt: string,
-  hasDefault: boolean,
-  reqDefaults: boolean,
-  extra: string,
-): UntaggedDisjointVerdict {
+export function liveUntaggedSymVerdict(opt: string, hasDefault: boolean, reqDefaults: boolean, extra: string): UntaggedDisjointVerdict {
   const defA = hasDefault ? ' = none' : '';
   const defB = hasDefault ? ' = none' : '';
   const wreq = reqDefaults ? ', wire_require_defaults: true' : '';
@@ -155,11 +144,7 @@ rule upd(r: R) -> R because "test record with update allowed" = r with { x: 1 }
   return !checkInline(src).diagnostics.some(d => d.code === 'E311');
 }
 
-export function liveDiscriminatorCollisionE315(
-  hasExplicitTagField: boolean,
-  collidesCanon: boolean,
-  collidesWire: boolean,
-): boolean {
+export function liveDiscriminatorCollisionE315(hasExplicitTagField: boolean, collidesCanon: boolean, collidesWire: boolean): boolean {
   let fieldName = 'payload';
   let codecClause = '';
   if (hasExplicitTagField) {

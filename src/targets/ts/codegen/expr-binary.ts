@@ -100,10 +100,10 @@ export function compileBinaryIrExpr(
         const r = compileExpr(expr.right, ctx, PREC_EQ + 1);
         const op = expr.op === '==' ? '===' : '!==';
         const needsStringWiden =
-          lu.kind === 'subset'
-          || ru.kind === 'subset'
-          || (expr.left.kind === 'ctor_ref' && expr.right.kind === 'ctor_ref')
-          || (lu.kind === 'string' && ru.kind === 'string' && (expr.left.kind === 'string' || expr.right.kind === 'string'));
+          lu.kind === 'subset' ||
+          ru.kind === 'subset' ||
+          (expr.left.kind === 'ctor_ref' && expr.right.kind === 'ctor_ref') ||
+          (lu.kind === 'string' && ru.kind === 'string' && (expr.left.kind === 'string' || expr.right.kind === 'string'));
         const lhs = needsStringWiden ? `(${l} as string)` : l;
         return wrapPrec(`${lhs} ${op} ${r}`, PREC_EQ, parentPrec);
       }

@@ -105,7 +105,11 @@ function extractDecimalBoundsForStrat(where: Expr, scale: number, absLo: bigint,
     } else {
       const b = scaleBound(rhs, 'floor');
       if (b === null) return;
-      if (!b.exact) { min = 1n; max = 0n; return; }
+      if (!b.exact) {
+        min = 1n;
+        max = 0n;
+        return;
+      }
       if (b.value > min) min = b.value;
       if (b.value < max) max = b.value;
     }

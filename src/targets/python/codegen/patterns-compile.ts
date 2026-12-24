@@ -83,8 +83,7 @@ export function compilePyPattern(pat: IrPat, targetExpr: string, ctx: PyCompileC
     case 'variant': {
       if (pat.targetKind === 'enum') {
         const pu = unwrapType(pat.type);
-        const iv =
-          (pu.kind === 'enum' || pu.kind === 'subset' || pu.kind === 'lattice') ? pu.intValues?.get(pat.variantName) : undefined;
+        const iv = pu.kind === 'enum' || pu.kind === 'subset' || pu.kind === 'lattice' ? pu.intValues?.get(pat.variantName) : undefined;
         return iv !== undefined
           ? { cond: `(not isinstance(${targetExpr}, bool) and ${targetExpr} == ${iv})`, bindings: new Map() }
           : { cond: `(${targetExpr} == ${JSON.stringify(pat.variantName)})`, bindings: new Map() };

@@ -1,4 +1,4 @@
-import type { ActionDecl, EffectStmt, Expr, LawDecl, PreEffectStmt, QueryDecl } from '../ast.ts';
+import type { ActionDecl, EffectStmt, LawDecl, PreEffectStmt, QueryDecl } from '../ast.ts';
 import { lookupCallable, resolveNamedTypeRef, resolveTypeExpr, type AreaEnv, type CallableEntry, type ProgramEnv } from '../env.ts';
 import { callableOutcomeType, containsNeverType, lub, unwrapType, type SemType } from '../types.ts';
 import { hasRefinement } from './canonical.ts';

@@ -287,14 +287,10 @@ export function resolveNamedVariantFields(pat: Extract<IrPat, { kind: 'variant' 
 }
 
 /** Compiles an IR pattern into a Python boolean condition using Core `TransactionPlan` variant access modes. */
-export function compilePatternCondPy(
-  pat: IrPat,
-  target: string,
-  bindings: Map<string, string>,
-  txPlan: TransactionPlan,
-): string {
+export function compilePatternCondPy(pat: IrPat, target: string, bindings: Map<string, string>, txPlan: TransactionPlan): string {
   switch (pat.kind) {
-    case 'wildcard': return 'True';
+    case 'wildcard':
+      return 'True';
     case 'in_subset': {
       const su = unwrapType(pat.subset);
       const mems = su.kind === 'subset' ? su.members : [];
@@ -304,14 +300,30 @@ export function compilePatternCondPy(
       const lit = pat.items.map(x => JSON.stringify(x)).join(', ');
       return `(isinstance(${target}, (tuple, list, set, frozenset)) and frozenset(${target}) == frozenset([${lit}]))`;
     }
-    case 'paren': return compilePatternCondPy(pat.inner, target, bindings, txPlan);
-    case 'bool': return `(isinstance(${target}, bool) and ${target} is ${pat.value ? 'True' : 'False'})`;
-    case 'none': return `(${target} is None)`;
-    case 'binder': bindings.set(pat.name, target); return 'True';
-    case 'some': { const inner = compilePatternCondPy(pat.inner, target, bindings, txPlan); return inner === 'True' ? `(${target} is not None)` : `(${target} is not None and ${inner})`; }
-    case 'ok': case 'err': return `(isinstance(${target}, dict) and ${target}.get("ok") is ${pat.kind === 'ok' ? 'True' : 'False'} and ${compilePatternCondPy(pat.inner, `${target}["value"]`, bindings, txPlan)})`;
-    case 'tuple': { const ps = pat.elements.map((el, i) => compilePatternCondPy(el, `${target}[${i}]`, bindings, txPlan)); return ps.length === 0 ? 'True' : `(${ps.join(' and ')})`; }
-    case 'record': { const ps = pat.fieldPats.map(fp => compilePatternCondPy(fp.pattern, `${target}.${pySafeIdent(fp.name)}`, bindings, txPlan)); return ps.length === 0 ? 'True' : `(${ps.join(' and ')})`; }
+    case 'paren':
+      return compilePatternCondPy(pat.inner, target, bindings, txPlan);
+    case 'bool':
+      return `(isinstance(${target}, bool) and ${target} is ${pat.value ? 'True' : 'False'})`;
+    case 'none':
+      return `(${target} is None)`;
+    case 'binder':
+      bindings.set(pat.name, target);
+      return 'True';
+    case 'some': {
+      const inner = compilePatternCondPy(pat.inner, target, bindings, txPlan);
+      return inner === 'True' ? `(${target} is not None)` : `(${target} is not None and ${inner})`;
+    }
+    case 'ok':
+    case 'err':
+      return `(isinstance(${target}, dict) and ${target}.get("ok") is ${pat.kind === 'ok' ? 'True' : 'False'} and ${compilePatternCondPy(pat.inner, `${target}["value"]`, bindings, txPlan)})`;
+    case 'tuple': {
+      const ps = pat.elements.map((el, i) => compilePatternCondPy(el, `${target}[${i}]`, bindings, txPlan));
+      return ps.length === 0 ? 'True' : `(${ps.join(' and ')})`;
+    }
+    case 'record': {
+      const ps = pat.fieldPats.map(fp => compilePatternCondPy(fp.pattern, `${target}.${pySafeIdent(fp.name)}`, bindings, txPlan));
+      return ps.length === 0 ? 'True' : `(${ps.join(' and ')})`;
+    }
     case 'variant': {
       if (pat.targetKind === 'enum') return `(${target} == ${JSON.stringify(pat.variantName)})`;
       const u = unwrapType(pat.type);
@@ -329,7 +341,8 @@ export function compilePatternCondPy(
       const head = `(isinstance(${target}, CanonVariant) and ${target}.kind == ${JSON.stringify(pat.variantName)})`;
       return ps.length === 0 ? head : `(${head} and ${ps.join(' and ')})`;
     }
-    case 'any_of': return `(${pat.items.map(it => compilePatternCondPy(it, target, bindings, txPlan)).join(' or ')})`;
+    case 'any_of':
+      return `(${pat.items.map(it => compilePatternCondPy(it, target, bindings, txPlan)).join(' or ')})`;
   }
 }
 
@@ -341,25 +354,38 @@ export function collectPyStoreReachable(
 ): { readonly rules: readonly IrRule[]; readonly queries: readonly IrQuery[] } {
   const ruleMap = new Map(irArea.rules.filter(r => !r.isGhost).map(r => [r.name, r] as const));
   const queryMap = new Map(irArea.queries.map(q => [q.name, q] as const));
-  const seenR = new Set<string>(), seenQ = new Set<string>();
-  const pendingR: IrRule[] = [], pendingQ: IrQuery[] = [...rootQueries];
+  const seenR = new Set<string>(),
+    seenQ = new Set<string>();
+  const pendingR: IrRule[] = [],
+    pendingQ: IrQuery[] = [...rootQueries];
   for (const q of rootQueries) seenQ.add(q.name);
   const record = (node: IrExpr): void => {
     if (node.kind !== 'call') return;
     const nm = node.target.name;
     if ((node.target.kind === 'rule' || node.target.kind === 'grid') && ruleMap.has(nm) && !seenR.has(nm)) {
-      seenR.add(nm); pendingR.push(ruleMap.get(nm)!);
+      seenR.add(nm);
+      pendingR.push(ruleMap.get(nm)!);
     } else if (node.target.kind === 'query' && queryMap.has(nm) && !seenQ.has(nm)) {
-      seenQ.add(nm); pendingQ.push(queryMap.get(nm)!);
+      seenQ.add(nm);
+      pendingQ.push(queryMap.get(nm)!);
     }
   };
   const walkPre = (pes: readonly IrPreEffect[]): void => {
     for (const pe of pes) {
       if (pe.kind === 'let_expr') visitIrExpr(pe.value, record);
-      else if (pe.kind === 'refuse') { visitIrExpr(pe.condition, record); visitIrExpr(pe.errorExpr, record); }
-      else if (pe.kind === 'create') { if (pe.when) visitIrExpr(pe.when, record); for (const f of pe.fields) visitIrExpr(f.value, record); }
-      else if (pe.kind === 'create_each') { visitIrExpr(pe.iter, record); for (const f of pe.fields) visitIrExpr(f.value, record); }
-      else if (pe.kind === 'choose') { if (pe.domain.kind === 'in') visitIrExpr(pe.domain.iter, record); if (pe.where) visitIrExpr(pe.where, record); }
+      else if (pe.kind === 'refuse') {
+        visitIrExpr(pe.condition, record);
+        visitIrExpr(pe.errorExpr, record);
+      } else if (pe.kind === 'create') {
+        if (pe.when) visitIrExpr(pe.when, record);
+        for (const f of pe.fields) visitIrExpr(f.value, record);
+      } else if (pe.kind === 'create_each') {
+        visitIrExpr(pe.iter, record);
+        for (const f of pe.fields) visitIrExpr(f.value, record);
+      } else if (pe.kind === 'choose') {
+        if (pe.domain.kind === 'in') visitIrExpr(pe.domain.iter, record);
+        if (pe.where) visitIrExpr(pe.where, record);
+      }
     }
   };
   for (const a of rootActions) {
@@ -380,12 +406,12 @@ export function collectPyStoreReachable(
     if (r.body.kind === 'expr') visitIrExpr(r.body.expr, record);
     else {
       for (const sk of r.body.skips) visitIrExpr(sk.condition, record);
-      for (const br of r.body.branches) { if (br.condition) visitIrExpr(br.condition, record); visitIrOutcome(br.outcome, record); }
+      for (const br of r.body.branches) {
+        if (br.condition) visitIrExpr(br.condition, record);
+        visitIrOutcome(br.outcome, record);
+      }
       if (r.body.otherwise) visitIrOutcome(r.body.otherwise, record);
     }
   }
-  return {
-    rules: irArea.rules.filter(r => !r.isGhost && seenR.has(r.name)),
-    queries: irArea.queries.filter(q => seenQ.has(q.name)),
-  };
+  return { rules: irArea.rules.filter(r => !r.isGhost && seenR.has(r.name)), queries: irArea.queries.filter(q => seenQ.has(q.name)) };
 }

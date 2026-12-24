@@ -6,12 +6,7 @@ import ts from 'typescript';
 import type { Diagnostic } from '../../core/diagnostics.ts';
 import type { ContractCloneMode } from './canon_typescript.types.canon.ts';
 import type { V09ContractMetaIndex } from './contract-dupes-v09-index.ts';
-import {
-  contractNameAffinity,
-  DEFAULT_CONTRACT_MIN_MEMBERS,
-  membershipKey,
-  type GeneratedFiniteContract,
-} from './contract-index.ts';
+import { contractNameAffinity, DEFAULT_CONTRACT_MIN_MEMBERS, membershipKey, type GeneratedFiniteContract } from './contract-index.ts';
 
 const ZOD_WRAPPER_METHODS = new Set(['optional', 'nullable', 'nullish', 'default', 'prefault', 'describe', 'meta', 'readonly']);
 
@@ -19,10 +14,32 @@ export interface ZodDupeCheckCallbacks {
   readonly isZodCall: (expr: ts.Expression, method: string) => ts.CallExpression | null;
   readonly getStringLiteralText: (node: ts.Expression) => string | null;
   readonly isPropertyNameText: (node: ts.PropertyName) => string | null;
-  readonly hasCompanionImport: (c: GeneratedFiniteContract, imported: { readonly symbols: ReadonlySet<string>; readonly zodWildcardAreas: ReadonlySet<string>; readonly zodSymbolsByArea: ReadonlyMap<string, ReadonlySet<string>> }) => boolean;
-  readonly isExempt: (allow: ReadonlySet<string>, normPath: string, symbolName: string, targetKey: string, v09: V09ContractMetaIndex) => boolean;
-  readonly matchRecord: (name: string, fields: readonly string[], v09: V09ContractMetaIndex) => { readonly typeKey: string; readonly area: string } | undefined;
-  readonly matchUnion: (name: string, tagField: string, tags: readonly string[], v09: V09ContractMetaIndex) => { readonly typeKey: string; readonly area: string } | undefined;
+  readonly hasCompanionImport: (
+    c: GeneratedFiniteContract,
+    imported: {
+      readonly symbols: ReadonlySet<string>;
+      readonly zodWildcardAreas: ReadonlySet<string>;
+      readonly zodSymbolsByArea: ReadonlyMap<string, ReadonlySet<string>>;
+    },
+  ) => boolean;
+  readonly isExempt: (
+    allow: ReadonlySet<string>,
+    normPath: string,
+    symbolName: string,
+    targetKey: string,
+    v09: V09ContractMetaIndex,
+  ) => boolean;
+  readonly matchRecord: (
+    name: string,
+    fields: readonly string[],
+    v09: V09ContractMetaIndex,
+  ) => { readonly typeKey: string; readonly area: string } | undefined;
+  readonly matchUnion: (
+    name: string,
+    tagField: string,
+    tags: readonly string[],
+    v09: V09ContractMetaIndex,
+  ) => { readonly typeKey: string; readonly area: string } | undefined;
   readonly emitDiag: (
     diags: Diagnostic[],
     code: 'W525' | 'W526',
@@ -47,7 +64,10 @@ function unwrapZodModifiers(expr: ts.Expression): ts.Expression {
   return cur;
 }
 
-function extractStrictStringLiterals(arr: ts.ArrayLiteralExpression, getStringLiteralText: (n: ts.Expression) => string | null): readonly string[] | null {
+function extractStrictStringLiterals(
+  arr: ts.ArrayLiteralExpression,
+  getStringLiteralText: (n: ts.Expression) => string | null,
+): readonly string[] | null {
   if (arr.elements.length === 0) return null;
   const out: string[] = [];
   for (const el of arr.elements) {
@@ -61,7 +81,11 @@ function extractStrictStringLiterals(arr: ts.ArrayLiteralExpression, getStringLi
 function scanObjectInlineZodEnums(
   ownerName: string,
   obj: ts.ObjectLiteralExpression,
-  imported: { readonly symbols: ReadonlySet<string>; readonly zodWildcardAreas: ReadonlySet<string>; readonly zodSymbolsByArea: ReadonlyMap<string, ReadonlySet<string>> },
+  imported: {
+    readonly symbols: ReadonlySet<string>;
+    readonly zodWildcardAreas: ReadonlySet<string>;
+    readonly zodSymbolsByArea: ReadonlyMap<string, ReadonlySet<string>>;
+  },
   filePath: string,
   normPath: string,
   sf: ts.SourceFile,
@@ -83,10 +107,20 @@ function scanObjectInlineZodEnums(
       if (vals === null) continue;
       const matches = v09.finiteByMembership.get(membershipKey(vals)) ?? [];
       const hit =
-        matches.find(c => !cb.hasCompanionImport(c, imported) && (contractNameAffinity(propName, c.generatedName) || contractNameAffinity(propName, c.semanticName))) ??
-        (vals.length >= DEFAULT_CONTRACT_MIN_MEMBERS && matches.length === 1 && !cb.hasCompanionImport(matches[0]!, imported) ? matches[0] : undefined);
+        matches.find(
+          c =>
+            !cb.hasCompanionImport(c, imported) &&
+            (contractNameAffinity(propName, c.generatedName) || contractNameAffinity(propName, c.semanticName)),
+        ) ??
+        (vals.length >= DEFAULT_CONTRACT_MIN_MEMBERS && matches.length === 1 && !cb.hasCompanionImport(matches[0]!, imported)
+          ? matches[0]
+          : undefined);
       const sym = `${ownerName}.${propName}`;
-      if (hit !== undefined && !cb.isExempt(allow, normPath, ownerName, hit.typeKey, v09) && !cb.isExempt(allow, normPath, sym, hit.typeKey, v09)) {
+      if (
+        hit !== undefined &&
+        !cb.isExempt(allow, normPath, ownerName, hit.typeKey, v09) &&
+        !cb.isExempt(allow, normPath, sym, hit.typeKey, v09)
+      ) {
         cb.emitDiag(
           diags,
           'W526',
@@ -106,7 +140,19 @@ function scanObjectInlineZodEnums(
     }
     const nestedObj = cb.isZodCall(unwrapped, 'object');
     if (nestedObj !== null && nestedObj.arguments[0] !== undefined && ts.isObjectLiteralExpression(nestedObj.arguments[0])) {
-      scanObjectInlineZodEnums(`${ownerName}.${propName}`, nestedObj.arguments[0], imported, filePath, normPath, sf, v09, allow, memberMode, diags, cb);
+      scanObjectInlineZodEnums(
+        `${ownerName}.${propName}`,
+        nestedObj.arguments[0],
+        imported,
+        filePath,
+        normPath,
+        sf,
+        v09,
+        allow,
+        memberMode,
+        diags,
+        cb,
+      );
     }
   }
 }
@@ -116,7 +162,11 @@ export function checkZodInitializer(
   declName: string,
   nameNode: ts.Node,
   init: ts.Expression,
-  imported: { readonly symbols: ReadonlySet<string>; readonly zodWildcardAreas: ReadonlySet<string>; readonly zodSymbolsByArea: ReadonlyMap<string, ReadonlySet<string>> },
+  imported: {
+    readonly symbols: ReadonlySet<string>;
+    readonly zodWildcardAreas: ReadonlySet<string>;
+    readonly zodSymbolsByArea: ReadonlyMap<string, ReadonlySet<string>>;
+  },
   filePath: string,
   normPath: string,
   sf: ts.SourceFile,
@@ -130,12 +180,26 @@ export function checkZodInitializer(
   const zObj = cb.isZodCall(init, 'object');
   if (zObj !== null && zObj.arguments[0] !== undefined && ts.isObjectLiteralExpression(zObj.arguments[0])) {
     if (typeMode !== 'clone_mode_off') {
-      const keys = zObj.arguments[0].properties.filter(ts.isPropertyAssignment).map(p => cb.isPropertyNameText(p.name)).filter((k): k is string => k !== null);
+      const keys = zObj.arguments[0].properties
+        .filter(ts.isPropertyAssignment)
+        .map(p => cb.isPropertyNameText(p.name))
+        .filter((k): k is string => k !== null);
       const hit = cb.matchRecord(declName, keys, v09);
       if (hit !== undefined && !cb.isExempt(allow, normPath, declName, hit.typeKey, v09)) {
-        cb.emitDiag(diags, 'W525', filePath, normPath, sf, nameNode, declName, hit.typeKey, hit.area,
+        cb.emitDiag(
+          diags,
+          'W525',
+          filePath,
+          normPath,
+          sf,
+          nameNode,
+          declName,
+          hit.typeKey,
+          hit.area,
           `Handwritten Zod object schema "${declName}" duplicates generated contract "${hit.typeKey}". Reuse the generated schema or bind it via binds schema.`,
-          typeMode, false);
+          typeMode,
+          false,
+        );
       }
     }
     scanObjectInlineZodEnums(declName, zObj.arguments[0], imported, filePath, normPath, sf, v09, allow, memberMode, diags, cb);
@@ -147,12 +211,24 @@ export function checkZodInitializer(
       const vals = extractStrictStringLiterals(zEnum.arguments[0], cb.getStringLiteralText);
       if (vals !== null) {
         const matches = v09.finiteByMembership.get(membershipKey(vals)) ?? [];
-        const hit = matches.find(c => contractNameAffinity(declName, c.generatedName) || contractNameAffinity(declName, c.semanticName))
-          ?? (vals.length >= DEFAULT_CONTRACT_MIN_MEMBERS && matches.length === 1 ? matches[0] : undefined);
+        const hit =
+          matches.find(c => contractNameAffinity(declName, c.generatedName) || contractNameAffinity(declName, c.semanticName)) ??
+          (vals.length >= DEFAULT_CONTRACT_MIN_MEMBERS && matches.length === 1 ? matches[0] : undefined);
         if (hit !== undefined && !cb.isExempt(allow, normPath, declName, hit.typeKey, v09)) {
-          cb.emitDiag(diags, 'W525', filePath, normPath, sf, nameNode, declName, hit.typeKey, hit.area,
+          cb.emitDiag(
+            diags,
+            'W525',
+            filePath,
+            normPath,
+            sf,
+            nameNode,
+            declName,
+            hit.typeKey,
+            hit.area,
             `Handwritten Zod enum schema "${declName}" duplicates generated contract "${hit.typeKey}". Reuse the generated schema or bind it via binds schema.`,
-            typeMode, false);
+            typeMode,
+            false,
+          );
         }
       }
     }
@@ -177,9 +253,20 @@ export function checkZodInitializer(
         }
         const hit = cb.matchUnion(declName, tagField, tags, v09);
         if (hit !== undefined && !cb.isExempt(allow, normPath, declName, hit.typeKey, v09)) {
-          cb.emitDiag(diags, 'W525', filePath, normPath, sf, nameNode, declName, hit.typeKey, hit.area,
+          cb.emitDiag(
+            diags,
+            'W525',
+            filePath,
+            normPath,
+            sf,
+            nameNode,
+            declName,
+            hit.typeKey,
+            hit.area,
             `Handwritten Zod discriminatedUnion "${declName}" duplicates generated union "${hit.typeKey}". Reuse the generated schema or bind it via binds schema.`,
-            typeMode, false);
+            typeMode,
+            false,
+          );
         }
       }
     }

@@ -1,28 +1,12 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { SpecAdapter } from '../../src/core/adapter.ts';
+import { createCanonTaskSpecAdapter, type AdapterResult } from './gen/canon_task.adapter.canon.ts';
 import { isValidTaskContractShape, parseTaskContract } from '../../src/core/task/index.ts';
 
-type CanonResult<T, E> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly value: E };
 type TaskMode = 'bugfix' | 'feature' | 'refactor';
 type TaskLifecyclePhase = 'draft_contract' | 'repro_proven_red' | 'verified_green' | 'finished_cleaned';
 type TaskLifecycleError = 'missing_repro' | 'base_already_passes' | 'head_still_fails' | 'invalid_transition';
-
-type TaskActionCall =
-  | {
-      readonly action: 'create_contract';
-      readonly args: { readonly m: TaskMode; readonly has_repro: boolean; readonly has_allow_spec: boolean };
-    }
-  | { readonly action: 'prove_repro_red'; readonly args: { readonly base_passes: boolean; readonly head_passes: boolean } }
-  | { readonly action: 'verify_task_green'; readonly args: { readonly all_gates_ok: boolean } }
-  | { readonly action: 'finish_task'; readonly args: Readonly<Record<string, never>> };
-
-type TaskActionOutcome =
-  | { readonly action: 'create_contract'; readonly result: CanonResult<undefined, TaskLifecycleError> }
-  | { readonly action: 'prove_repro_red'; readonly result: CanonResult<undefined, TaskLifecycleError> }
-  | { readonly action: 'verify_task_green'; readonly result: CanonResult<undefined, TaskLifecycleError> }
-  | { readonly action: 'finish_task'; readonly result: CanonResult<undefined, TaskLifecycleError> };
 
 interface TaskDriver {
   readonly tmpDir: string;
@@ -34,8 +18,8 @@ interface TaskDriver {
   lock: Promise<void>;
 }
 
-const ok = (): CanonResult<undefined, TaskLifecycleError> => ({ ok: true, value: undefined });
-const err = (value: TaskLifecycleError): CanonResult<undefined, TaskLifecycleError> => ({ ok: false, value });
+const ok = (): AdapterResult<undefined, TaskLifecycleError> => ({ ok: true, value: undefined });
+const err = (value: TaskLifecycleError): AdapterResult<undefined, TaskLifecycleError> => ({ ok: false, value });
 
 function renderContract(mode: TaskMode, hasRepro: boolean, hasAllowSpec: boolean): string {
   const lines = [`canon task 0.8`, `task ${mode} "dogfood" {`, `  base: "HEAD"`, `  scope {`];
@@ -62,24 +46,9 @@ async function withMutex<T>(drv: TaskDriver, fn: () => Promise<T>): Promise<T> {
   }
 }
 
-export const taskLifecycleAdapter: SpecAdapter<
-  TaskDriver,
-  {
-    readonly atoms: Readonly<Record<string, never>>;
-    readonly entities: Readonly<Record<string, never>>;
-    readonly state: {
-      readonly active_present: boolean;
-      readonly phase: TaskLifecyclePhase;
-      readonly mode: TaskMode;
-      readonly repro_red: boolean;
-      readonly checks_green: boolean;
-    };
-  },
-  TaskActionCall,
-  TaskActionOutcome
-> = {
+export const taskLifecycleAdapter = createCanonTaskSpecAdapter<TaskDriver>({
   name: 'task_lifecycle',
-  async init(): Promise<TaskDriver> {
+  init(): TaskDriver {
     const tmpDir = mkdtempSync(join(tmpdir(), 'canon-task-life-'));
     mkdirSync(join(tmpDir, '.canon'), { recursive: true });
     return {
@@ -92,64 +61,62 @@ export const taskLifecycleAdapter: SpecAdapter<
       lock: Promise.resolve(),
     };
   },
-  async hydrate(state): Promise<TaskDriver> {
-    const tmpDir = mkdtempSync(join(tmpdir(), 'canon-task-life-hyd-'));
-    mkdirSync(join(tmpDir, '.canon'), { recursive: true });
-    const taskFilePath = join(tmpDir, '.canon', 'task.canon');
+  hydrate(drv, state): void {
     if (state.state.active_present) {
-      writeFileSync(taskFilePath, renderContract(state.state.mode, state.state.mode === 'bugfix', state.state.mode !== 'refactor'), 'utf8');
+      writeFileSync(
+        drv.taskFilePath,
+        renderContract(state.state.mode, state.state.mode === 'bugfix', state.state.mode !== 'refactor'),
+        'utf8',
+      );
+    } else {
+      rmSync(drv.taskFilePath, { force: true });
     }
-    return {
-      tmpDir,
-      taskFilePath,
-      phase: state.state.phase,
-      mode: state.state.mode,
-      repro_red: state.state.repro_red,
-      checks_green: state.state.checks_green,
-      lock: Promise.resolve(),
-    };
+    drv.phase = state.state.phase;
+    drv.mode = state.state.mode;
+    drv.repro_red = state.state.repro_red;
+    drv.checks_green = state.state.checks_green;
   },
-  async step(drv: TaskDriver, call: TaskActionCall): Promise<TaskActionOutcome> {
-    return withMutex(drv, async () => {
-      switch (call.action) {
-        case 'create_contract': {
-          const text = renderContract(call.args.m, call.args.has_repro, call.args.has_allow_spec);
-          const parsed = parseTaskContract(text, '.canon/task.canon');
-          const shapeOk = isValidTaskContractShape(call.args.m, call.args.has_repro, call.args.has_allow_spec);
-          if (!shapeOk || parsed.ast === null || parsed.diagnostics.some(d => d.severity === 'error')) {
-            return { action: 'create_contract', result: err('missing_repro') };
-          }
-          writeFileSync(drv.taskFilePath, text, 'utf8');
-          drv.phase = 'draft_contract';
-          drv.mode = call.args.m;
-          drv.repro_red = false;
-          drv.checks_green = false;
-          return { action: 'create_contract', result: ok() };
+  actions: {
+    create_contract: (drv, args) =>
+      withMutex(drv, async () => {
+        const text = renderContract(args.m, args.has_repro, args.has_allow_spec);
+        const parsed = parseTaskContract(text, '.canon/task.canon');
+        const shapeOk = isValidTaskContractShape(args.m, args.has_repro, args.has_allow_spec);
+        if (!shapeOk || parsed.ast === null || parsed.diagnostics.some(d => d.severity === 'error')) {
+          return err('missing_repro');
         }
-        case 'prove_repro_red': {
-          if (call.args.base_passes) return { action: 'prove_repro_red', result: err('base_already_passes') };
-          if (!call.args.head_passes) return { action: 'prove_repro_red', result: err('head_still_fails') };
-          drv.phase = 'repro_proven_red';
-          drv.repro_red = true;
-          return { action: 'prove_repro_red', result: ok() };
-        }
-        case 'verify_task_green': {
-          if (drv.mode === 'bugfix' && !drv.repro_red) return { action: 'verify_task_green', result: err('missing_repro') };
-          if (!call.args.all_gates_ok) return { action: 'verify_task_green', result: err('invalid_transition') };
-          drv.phase = 'verified_green';
-          drv.checks_green = true;
-          return { action: 'verify_task_green', result: ok() };
-        }
-        case 'finish_task': {
-          if (drv.phase !== 'verified_green') return { action: 'finish_task', result: err('invalid_transition') };
-          rmSync(drv.taskFilePath, { force: true });
-          drv.phase = 'finished_cleaned';
-          return { action: 'finish_task', result: ok() };
-        }
-      }
-    });
+        writeFileSync(drv.taskFilePath, text, 'utf8');
+        drv.phase = 'draft_contract';
+        drv.mode = args.m;
+        drv.repro_red = false;
+        drv.checks_green = false;
+        return ok();
+      }),
+    prove_repro_red: (drv, args) =>
+      withMutex(drv, async () => {
+        if (args.base_passes) return err('base_already_passes');
+        if (!args.head_passes) return err('head_still_fails');
+        drv.phase = 'repro_proven_red';
+        drv.repro_red = true;
+        return ok();
+      }),
+    verify_task_green: (drv, args) =>
+      withMutex(drv, async () => {
+        if (drv.mode === 'bugfix' && !drv.repro_red) return err('missing_repro');
+        if (!args.all_gates_ok) return err('invalid_transition');
+        drv.phase = 'verified_green';
+        drv.checks_green = true;
+        return ok();
+      }),
+    finish_task: drv =>
+      withMutex(drv, async () => {
+        if (drv.phase !== 'verified_green') return err('invalid_transition');
+        rmSync(drv.taskFilePath, { force: true });
+        drv.phase = 'finished_cleaned';
+        return ok();
+      }),
   },
-  async project(drv: TaskDriver) {
+  project(drv) {
     return {
       entities: {},
       state: {
@@ -161,7 +128,7 @@ export const taskLifecycleAdapter: SpecAdapter<
       },
     };
   },
-  async teardown(drv: TaskDriver): Promise<void> {
+  teardown(drv): void {
     rmSync(drv.tmpDir, { recursive: true, force: true });
   },
-};
+});

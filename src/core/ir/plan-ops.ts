@@ -1,12 +1,6 @@
 import { compareCodePoints } from '../tokens.ts';
 import type { SemType } from '../types.ts';
-import type {
-  ClosedDefaultEntry,
-  EnumOrderDescriptor,
-  OperationId,
-  PlanOpUsage,
-  PlanSourceRef,
-} from './plan-types.ts';
+import type { ClosedDefaultEntry, EnumOrderDescriptor, OperationId, PlanOpUsage, PlanSourceRef } from './plan-types.ts';
 import type { IrArea, IrEffect, IrExpr, IrPreEffect, IrRuleBody } from './types.ts';
 import { visitIrEffect, visitIrExpr, visitIrOutcome } from './visit.ts';
 
@@ -17,8 +11,19 @@ export function detectGhostLeak(irArea: IrArea): boolean {
   let leaked = false;
   const checkExpr = (expr: IrExpr): boolean | void => {
     if (leaked) return false;
-    if (expr.kind === 'state_field' && (expr.area ?? irArea.areaName) === irArea.areaName && ghostState.has(expr.field)) { leaked = true; return false; }
-    if (expr.kind === 'call' && expr.target.kind === 'rule' && (expr.target.area ?? irArea.areaName) === irArea.areaName && ghostRules.has(expr.target.name)) { leaked = true; return false; }
+    if (expr.kind === 'state_field' && (expr.area ?? irArea.areaName) === irArea.areaName && ghostState.has(expr.field)) {
+      leaked = true;
+      return false;
+    }
+    if (
+      expr.kind === 'call' &&
+      expr.target.kind === 'rule' &&
+      (expr.target.area ?? irArea.areaName) === irArea.areaName &&
+      ghostRules.has(expr.target.name)
+    ) {
+      leaked = true;
+      return false;
+    }
   };
   const checkEffect = (effect: IrEffect): void => {
     if (leaked || effect.kind === 'ghost_block') return;
@@ -84,14 +89,7 @@ export function detectGhostLeak(irArea: IrArea): boolean {
   return leaked;
 }
 
-const DECIMAL_BUILTINS = new Set<string>([
-  'div_decimal',
-  'round_decimal',
-  'fit_decimal',
-  'decimal_from_int',
-  'abs_decimal',
-  'sum',
-]);
+const DECIMAL_BUILTINS = new Set<string>(['div_decimal', 'round_decimal', 'fit_decimal', 'decimal_from_int', 'abs_decimal', 'sum']);
 
 export function collectUsedOps(
   irArea: IrArea,
@@ -114,19 +112,25 @@ export function collectUsedOps(
     if (t.kind === 'decimal') mark('decimal_arithmetic', source);
     else if (t.kind === 'timestamp' || t.kind === 'duration') mark('temporal_iso_codec', source);
     else if (t.kind === 'option' || t.kind === 'set' || t.kind === 'list' || t.kind === 'interval') scanType(t.elem, source);
-    else if (t.kind === 'result') { scanType(t.ok, source); scanType(t.err, source); }
-    else if (t.kind === 'map') { scanType(t.key, source); scanType(t.value, source); }
-    else if (t.kind === 'tuple') for (const el of t.elems) scanType(el, source);
+    else if (t.kind === 'result') {
+      scanType(t.ok, source);
+      scanType(t.err, source);
+    } else if (t.kind === 'map') {
+      scanType(t.key, source);
+      scanType(t.value, source);
+    } else if (t.kind === 'tuple') for (const el of t.elems) scanType(el, source);
   };
-  const scanExpr = (source: PlanSourceRef) => (expr: IrExpr): void => {
-    if (expr.kind === 'decimal') mark('decimal_arithmetic', { ...source, span: expr.span });
-    else if (expr.kind === 'match') mark('pattern_projection', { ...source, span: expr.span });
-    else if (expr.kind === 'combinator' && expr.combinator === 'list_fold') mark('decimal_fold', { ...source, span: expr.span });
-    else if (expr.kind === 'builtin' && DECIMAL_BUILTINS.has(expr.name)) {
-      mark('decimal_arithmetic', { ...source, span: expr.span });
-    }
-    scanType(expr.type, source);
-  };
+  const scanExpr =
+    (source: PlanSourceRef) =>
+    (expr: IrExpr): void => {
+      if (expr.kind === 'decimal') mark('decimal_arithmetic', { ...source, span: expr.span });
+      else if (expr.kind === 'match') mark('pattern_projection', { ...source, span: expr.span });
+      else if (expr.kind === 'combinator' && expr.combinator === 'list_fold') mark('decimal_fold', { ...source, span: expr.span });
+      else if (expr.kind === 'builtin' && DECIMAL_BUILTINS.has(expr.name)) {
+        mark('decimal_arithmetic', { ...source, span: expr.span });
+      }
+      scanType(expr.type, source);
+    };
   const scanPre = (pre: IrPreEffect, source: PlanSourceRef): void => {
     const v = scanExpr(source);
     if (pre.kind === 'let_expr') visitIrExpr(pre.value, v);

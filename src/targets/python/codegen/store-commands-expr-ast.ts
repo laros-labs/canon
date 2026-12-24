@@ -1,0 +1,272 @@
+import type { IrExpr } from '../../../core/ir/types.ts';
+import { unwrapType } from '../../../core/types.ts';
+import {
+  compileBuiltinAsync,
+  compileCombinatorAsync,
+  emitIndexedLoop,
+  lookupEnt,
+  nextTmp,
+  ordMapForType,
+  tupleLit,
+  withVar,
+  wrapGenExpr,
+  type CmdCtx,
+} from './store-commands-expr.ts';
+import { compilePatternCondPy } from './store-commands-runtime.ts';
+import { entityKeyStr, pySafeIdent, toSnake } from './store-types.ts';
+
+/** Compiles an async IR expression inside a Python StorePort command, query, or rule body. */
+export function compileExprAsync(lines: string[], pad: string, expr: IrExpr, ctx: CmdCtx): string {
+  switch (expr.kind) {
+    case 'unit':
+    case 'none':
+      return 'None';
+    case 'bool':
+      return expr.value ? 'True' : 'False';
+    case 'int':
+      return `${expr.value}`;
+    case 'decimal':
+      return `Decimal(${JSON.stringify(expr.raw)})`;
+    case 'string':
+      return JSON.stringify(expr.value);
+    case 'paren':
+      return `(${compileExprAsync(lines, pad, expr.inner, ctx)})`;
+    case 'labeled':
+      return compileExprAsync(lines, pad, expr.expr, ctx);
+    case 'local':
+      return ctx.vars.get(expr.name) ?? pySafeIdent(`v_${expr.name}`);
+    case 'self':
+      return ctx.vars.get('self') ?? 'v_self';
+    case 'state_field': {
+      const v = nextTmp(ctx, ctx.inNext ? '_nst' : '_st');
+      lines.push(ctx.inNext ? `${pad}${v} = _batch.read_after_state(${ctx.stateVar})` : `${pad}${v} = await _batch.read_state()`);
+      return `${v}.${pySafeIdent(expr.field)}`;
+    }
+    case 'field': {
+      if (expr.targetKind === 'entity' && expr.targetName !== undefined) {
+        const ent = lookupEnt(ctx.meta, expr.targetArea ?? ctx.meta.area.areaName, expr.targetName);
+        if (ent !== undefined) {
+          const fAttr = pySafeIdent(expr.field);
+          if (!ctx.inNext && expr.target.kind === 'local') {
+            const known = ctx.knownRows.get(expr.target.name);
+            if (known !== undefined && known.ent.area === ent.area && known.ent.name === ent.name) return `${known.rowVar}.${fAttr}`;
+          }
+          const keyExpr = compileExprAsync(lines, pad, expr.target, ctx),
+            rVar = nextTmp(ctx, '_row');
+          lines.push(
+            `${pad}${rVar} = await _batch.read_entity(${JSON.stringify(ent.name)}, ${keyExpr}, lambda _kv=${keyExpr}: _tx.get_${ent.methodPrefix}_by_key(_kv), cache_key=${JSON.stringify(entityKeyStr(ent.area, ent.name))})`,
+          );
+          if (ctx.inNext) {
+            const aVar = nextTmp(ctx, '_arow');
+            lines.push(`${pad}${aVar} = _batch.read_after_entity(${JSON.stringify(ent.name)}, ${keyExpr}, ${rVar})`);
+            return `${aVar}.${fAttr}`;
+          }
+          return `${rVar}.${fAttr}`;
+        }
+      }
+      return `(${compileExprAsync(lines, pad, expr.target, ctx)}).${pySafeIdent(expr.field)}`;
+    }
+    case 'tuple_proj':
+      return `(${compileExprAsync(lines, pad, expr.target, ctx)})[${expr.index}]`;
+    case 'record_lit': {
+      const u = unwrapType(expr.type);
+      const cls =
+        u.kind === 'record' && u.name !== undefined && u.area !== undefined
+          ? ctx.helperNameByKey.get(entityKeyStr(u.area, u.name))
+          : undefined;
+      return cls !== undefined
+        ? `${cls}(${expr.fields.map(f => `${pySafeIdent(f.name)}=${compileExprAsync(lines, pad, f.value, ctx)}`).join(', ')})`
+        : `{${expr.fields.map(f => `${JSON.stringify(f.name)}: ${compileExprAsync(lines, pad, f.value, ctx)}`).join(', ')}}`;
+    }
+    case 'record_update':
+      return `_dc_replace(${compileExprAsync(lines, pad, expr.target, ctx)}, ${expr.fields.map(f => `${pySafeIdent(f.name)}=${compileExprAsync(lines, pad, f.value, ctx)}`).join(', ')})`;
+    case 'list_lit':
+    case 'tuple_lit':
+      return tupleLit(expr.elements.map(e => compileExprAsync(lines, pad, e, ctx)));
+    case 'set_lit': {
+      const su = unwrapType(expr.type),
+        om = su.kind === 'set' ? ordMapForType(su.elem, ctx) : null;
+      return expr.elements.length === 0
+        ? '()'
+        : `_canon_to_set(${tupleLit(expr.elements.map(e => compileExprAsync(lines, pad, e, ctx)))}${om !== null ? `, ${om}` : ''})`;
+    }
+    case 'unary': {
+      const o = compileExprAsync(lines, pad, expr.operand, ctx);
+      if (expr.op === 'not') return `(not (${o}))`;
+      return unwrapType(expr.operand.type).kind === 'decimal' ? `_canon_neg_decimal(${o})` : `(-(${o}))`;
+    }
+    case 'binary': {
+      if (expr.op === 'and' || expr.op === 'or' || expr.op === 'implies') {
+        const resVar = nextTmp(ctx, '_b'),
+          l = compileExprAsync(lines, pad, expr.left, ctx),
+          init = expr.op === 'and' ? 'False' : 'True',
+          cond = expr.op === 'or' ? `not (${l})` : `(${l})`;
+        lines.push(`${pad}${resVar} = ${init}`, `${pad}if ${cond}:`);
+        lines.push(`${pad}    ${resVar} = bool(${compileExprAsync(lines, `${pad}    `, expr.right, ctx)})`);
+        return resVar;
+      }
+      const l = compileExprAsync(lines, pad, expr.left, ctx),
+        r = compileExprAsync(lines, pad, expr.right, ctx);
+      if (expr.op === 'div') return `_div_int(${l}, ${r})`;
+      if (expr.op === 'mod') return `_mod_int(${l}, ${r})`;
+      if (expr.op === 'union' || expr.op === 'inter' || expr.op === 'diff') {
+        const lu = unwrapType(expr.leftType),
+          om = lu.kind === 'set' || lu.kind === 'list' ? ordMapForType(lu.elem, ctx) : null,
+          os = om !== null ? `, ${om}` : '';
+        if (expr.op === 'union') return `_canon_to_set(tuple(${l}) + tuple(${r})${os})`;
+        const gen = `_x for _x in (${l}) if _x ${expr.op === 'inter' ? 'in' : 'not in'} (${r})`;
+        return `_canon_to_set(${wrapGenExpr(gen, ctx)}${os})`;
+      }
+      if (expr.op === '..') return '()';
+      if (expr.op === '+' || expr.op === '-' || expr.op === '*') {
+        if (unwrapType(expr.leftType).kind === 'decimal' || unwrapType(expr.rightType).kind === 'decimal') {
+          const fn = expr.op === '+' ? '_canon_add_decimal' : expr.op === '-' ? '_canon_sub_decimal' : '_canon_mul_decimal';
+          return `${fn}(${l}, ${r})`;
+        }
+      }
+      if (expr.op === '<' || expr.op === '<=' || expr.op === '>' || expr.op === '>=') {
+        const om = ordMapForType(expr.leftType, ctx) ?? ordMapForType(expr.rightType, ctx);
+        if (om !== null) return `(${om}[${l}] ${expr.op} ${om}[${r}])`;
+      }
+      return `((${l}) ${expr.op} (${r}))`;
+    }
+    case 'if': {
+      const resVar = nextTmp(ctx, '_if'),
+        cond = compileExprAsync(lines, pad, expr.cond, ctx);
+      lines.push(`${pad}${resVar}: Any = None`, `${pad}if (${cond}):`);
+      lines.push(`${pad}    ${resVar} = ${compileExprAsync(lines, `${pad}    `, expr.thenExpr, ctx)}`, `${pad}else:`);
+      lines.push(`${pad}    ${resVar} = ${compileExprAsync(lines, `${pad}    `, expr.elseExpr, ctx)}`);
+      return resVar;
+    }
+    case 'let': {
+      const lv = nextTmp(ctx, `_${pySafeIdent(expr.name)}`);
+      lines.push(`${pad}${lv} = ${compileExprAsync(lines, pad, expr.value, ctx)}`);
+      return compileExprAsync(lines, pad, expr.body, withVar(ctx, expr.name, lv));
+    }
+    case 'match': {
+      const scrVar = nextTmp(ctx, '_m'),
+        resVar = nextTmp(ctx, '_mr');
+      lines.push(`${pad}${scrVar} = ${compileExprAsync(lines, pad, expr.scrutinee, ctx)}`, `${pad}${resVar}: Any = None`);
+      for (let i = 0; i < expr.arms.length; i++) {
+        const arm = expr.arms[i]!,
+          bindings = new Map<string, string>(),
+          cond = compilePatternCondPy(arm.pattern, scrVar, bindings, ctx.txPlan);
+        lines.push(`${pad}${i === 0 ? 'if' : 'elif'} ${cond}:`);
+        let subCtx = ctx;
+        for (const [bn, be] of bindings) {
+          const bv = nextTmp(ctx, `_${pySafeIdent(bn)}`);
+          lines.push(`${pad}    ${bv} = ${be}`);
+          subCtx = withVar(subCtx, bn, bv);
+        }
+        lines.push(`${pad}    ${resVar} = ${compileExprAsync(lines, `${pad}    `, arm.expr, subCtx)}`);
+      }
+      return resVar;
+    }
+    case 'terminal': {
+      const startCode = compileExprAsync(lines, pad, expr.start, ctx),
+        itemU = unwrapType(expr.itemType);
+      const step = expr.step.kind === 'paren' ? expr.step.inner : expr.step,
+        resVar = nextTmp(ctx, '_term');
+      if (itemU.kind === 'entity' && step.kind === 'field') {
+        const ent = lookupEnt(ctx.meta, itemU.area, itemU.name),
+          ac = ent?.acyclics.find(a => a.field === step.field);
+        if (ent !== undefined && ac !== undefined) {
+          lines.push(
+            `${pad}${resVar} = None if (${startCode}) is None else (await _tx.${ac.methodName}((${startCode},), ${expr.maxHops ?? ac.maxHops})).get(${startCode})`,
+          );
+          return resVar;
+        }
+      }
+      lines.push(`${pad}${resVar} = ${startCode}`);
+      return resVar;
+    }
+    case 'set_comp':
+    case 'list_comp': {
+      const outVar = nextTmp(ctx, '_comp');
+      lines.push(`${pad}${outVar}: list[Any] = []`);
+      const { subCtx, bodyPad } = emitIndexedLoop(
+        lines,
+        pad,
+        expr.item,
+        expr.resolvedAccessPath,
+        expr.iter,
+        expr.where,
+        ctx,
+        compileExprAsync,
+      );
+      lines.push(`${bodyPad}${outVar}.append(${compileExprAsync(lines, bodyPad, expr.expr, subCtx)})`);
+      const om = ordMapForType(expr.expr.type, ctx);
+      return expr.kind === 'set_comp' ? `_canon_to_set(${outVar}${om !== null ? `, ${om}` : ''})` : `tuple(${outVar})`;
+    }
+    case 'quantified': {
+      const resVar = nextTmp(ctx, '_q'),
+        isAll = expr.quantifier === 'all';
+      lines.push(`${pad}${resVar} = ${isAll ? 'True' : 'False'}`);
+      const { subCtx, bodyPad } = emitIndexedLoop(
+        lines,
+        pad,
+        expr.item,
+        expr.resolvedAccessPath,
+        expr.iter,
+        undefined,
+        ctx,
+        compileExprAsync,
+      );
+      const bc = compileExprAsync(lines, bodyPad, expr.body, subCtx);
+      lines.push(isAll ? `${bodyPad}if not (${bc}): ${resVar} = False; break` : `${bodyPad}if (${bc}): ${resVar} = True; break`);
+      return resVar;
+    }
+    case 'map_of': {
+      const entriesVar = nextTmp(ctx, '_mp');
+      lines.push(`${pad}${entriesVar}: dict[Any, Any] = {}`);
+      if (expr.comp !== undefined) {
+        const c = expr.comp,
+          { subCtx, bodyPad } = emitIndexedLoop(lines, pad, c.item, c.resolvedAccessPath, c.iter, c.where, ctx, compileExprAsync);
+        const mk = compileExprAsync(lines, bodyPad, c.key, subCtx),
+          mv = compileExprAsync(lines, bodyPad, c.value, subCtx);
+        lines.push(`${bodyPad}${entriesVar}[${mk}] = ${mv}`);
+      } else {
+        for (const e of expr.entries)
+          lines.push(`${pad}${entriesVar}[${compileExprAsync(lines, pad, e.key, ctx)}] = ${compileExprAsync(lines, pad, e.value, ctx)}`);
+      }
+      return `tuple((k, ${entriesVar}[k]) for k in sorted(${entriesVar}.keys()))`;
+    }
+    case 'combinator':
+      return compileCombinatorAsync(lines, pad, expr, ctx, compileExprAsync);
+    case 'builtin':
+      return compileBuiltinAsync(lines, pad, expr.name, expr.args, ctx, compileExprAsync, expr.resolvedAccessPath);
+    case 'call':
+      if (expr.target.kind === 'builtin') return compileBuiltinAsync(lines, pad, expr.target.name, expr.args, ctx, compileExprAsync);
+      if (expr.target.kind === 'union_variant') {
+        const av = expr.args.map(a => compileExprAsync(lines, pad, a, ctx));
+        const u = unwrapType(expr.type);
+        const unionType = u.kind === 'union' ? u : undefined;
+        const named = unionType?.namedVariants?.get(expr.target.name);
+        if (ctx.txPlan.variantAccessModeFor(unionType, expr.target.name) === 'access_by_field_name' && named !== undefined) {
+          const pairs = [
+            `"tag": ${JSON.stringify(expr.target.name)}`,
+            ...named.map((nf, i) => `${JSON.stringify(nf.name)}: ${av[i] ?? 'None'}`),
+          ];
+          return `{${pairs.join(', ')}}`;
+        }
+        return av.length === 0
+          ? `CanonVariant(kind=${JSON.stringify(expr.target.name)})`
+          : `CanonVariant(kind=${JSON.stringify(expr.target.name)}, args=${tupleLit(av)})`;
+      }
+      if (expr.target.kind === 'rule' || expr.target.kind === 'grid' || expr.target.kind === 'query') {
+        const av = expr.args.map(a => compileExprAsync(lines, pad, a, ctx)),
+          resVar = nextTmp(ctx, '_call');
+        lines.push(
+          `${pad}${resVar} = await ${expr.target.kind === 'query' ? '_query_' : '_rule_'}${toSnake(expr.target.name)}(_batch${av.length > 0 ? ', ' + av.join(', ') : ''})`,
+        );
+        return resVar;
+      }
+      return 'None';
+    case 'ctor_ref':
+      return expr.ctorKind === 'enum' || expr.ctorKind === 'lattice'
+        ? JSON.stringify(expr.memberOrVariant)
+        : `CanonVariant(kind=${JSON.stringify(expr.memberOrVariant)})`;
+    default:
+      return 'None';
+  }
+}

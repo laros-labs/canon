@@ -1,12 +1,6 @@
 import type { ProgramEnv } from '../../../core/env.ts';
 import { pyAdapterRequiresGhostWitness } from '../canon_python.rules.canon.ts';
-import {
-  pySafeIdent,
-  pyStoreType,
-  topoSortEntities,
-  toPascal,
-  type StoreAreaMeta,
-} from './store-types.ts';
+import { pySafeIdent, pyStoreType, topoSortEntities, toPascal, type StoreAreaMeta } from './store-types.ts';
 
 function emitValueMapperExpr(
   valExpr: string,
@@ -193,7 +187,10 @@ export function emitStoreAdapterHooksPy(meta: StoreAreaMeta, program: ProgramEnv
   );
   if (meta.hasAnyGhost) {
     lines.push(
-      `        entity_ghosts: dict[str, dict[Any, Any]] = {${topoEntities.filter(e => e.ghostFields.length > 0).map(e => `${JSON.stringify(e.name)}: {}`).join(', ')}}`,
+      `        entity_ghosts: dict[str, dict[Any, Any]] = {${topoEntities
+        .filter(e => e.ghostFields.length > 0)
+        .map(e => `${JSON.stringify(e.name)}: {}`)
+        .join(', ')}}`,
     );
   }
 

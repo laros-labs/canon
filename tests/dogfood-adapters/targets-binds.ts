@@ -1,6 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { checkProgram, DEFAULT_CANON_CONFIG, parse } from '../../src/core/index.ts';
 import { PY_RUNNER_CORE_SCRIPT } from '../../src/targets/python/py-runner-core.ts';
 import { extractFunctionSkeletons, findSimilarFunctionPairs } from '../../src/targets/ts/ast-skeleton.ts';

@@ -4,7 +4,7 @@
  * repeated `readonly` modifiers on nested tuples/arrays (`TS1354`, T4 / F13).
  */
 
-import { codecForType, codecForTypeEntry, wireEnumMembers, type AppCodecMeta } from '../../../core/app-codec.ts';
+import { codecForType, codecForTypeEntry, wireEnumMembers } from '../../../core/app-codec.ts';
 import {
   resolveFieldOptionMode,
   resolveUnionVariantWireTag,
@@ -81,13 +81,7 @@ export function namedCodec(t: SemType, state: ZodEmitState, fallback: CodecOptio
 }
 
 /** Emits a TypeScript type expression for either the wire (`*Wire`) or domain (`*Domain`) surface. */
-export function emitZodTypeTS(
-  t: SemType,
-  state: ZodEmitState,
-  opts: CodecOptions,
-  mode: 'wire' | 'domain',
-  skipNamedRef = false,
-): string {
+export function emitZodTypeTS(t: SemType, state: ZodEmitState, opts: CodecOptions, mode: 'wire' | 'domain', skipNamedRef = false): string {
   const sfx = mode === 'domain' ? 'Domain' : 'Wire';
   const rec = (st: SemType, so = namedCodec(st, state, opts), skip = false) => emitZodTypeTS(st, state, so, mode, skip);
   if (!skipNamedRef && t.kind === 'refined_alias') {
@@ -181,7 +175,14 @@ export function emitZodTypeTS(
       const branches = [...u.variants.entries()].map(([vn, argTs]) => {
         const nf = u.namedVariants?.get(vn);
         const vCfg = opts.variants?.[vn];
-        const vOpts = nf !== undefined ? resolveVariantCodecOptions(opts, vn, nf.map(f => f.name)) : opts;
+        const vOpts =
+          nf !== undefined
+            ? resolveVariantCodecOptions(
+                opts,
+                vn,
+                nf.map(f => f.name),
+              )
+            : opts;
         if (isUntagged) {
           if (nf !== undefined) {
             return `{ ${nf.map(f => formatTsField(f.name, resolveWireFieldName(f.name, vOpts), f.type, f.defaultValue !== undefined, state, vOpts, mode)).join('; ')} }`;
@@ -198,7 +199,9 @@ export function emitZodTypeTS(
             props.push(formatTsField(f.name, key, f.type, hasDef, state, vOpts, mode));
           });
         } else if (vCfg?.fields !== undefined && vCfg.fields.length > 0 && argTs.length > 0 && mode === 'wire') {
-          argTs.forEach((a, i) => props.push(`readonly ${tsTypePropKey(vCfg.fields?.[i] ?? resolveWireFieldName(`arg${i}`, opts))}: ${rec(a)}`));
+          argTs.forEach((a, i) =>
+            props.push(`readonly ${tsTypePropKey(vCfg.fields?.[i] ?? resolveWireFieldName(`arg${i}`, opts))}: ${rec(a)}`),
+          );
         } else if (argTs.length > 0) {
           props.push(`readonly ${tsTypePropKey(opts.content_field ?? 'args')}: ${wrapReadonlyTuple(argTs.map(a => rec(a)))}`);
         }

@@ -7,7 +7,7 @@ export function accessOk(is_admin: boolean, is_owner: boolean, suspended: boolea
   return !suspended && (is_admin || is_owner);
 }
 export function headerOk(kw: string, ver: string, flag: boolean): boolean {
-  return kw === "canon" && (ver === "0.8" || ver === "0.7") && flag;
+  return (kw as string) === "canon" && ((ver as string) === "0.8" || (ver as string) === "0.7") && flag;
 }
 export function matchModeDirect(m: Mode): string {
   switch (m) {
@@ -20,7 +20,7 @@ export function matchModeDirect(m: Mode): string {
 export function matchModeNested(m: Mode, bonus: number): number { return _toSafeNum(fn_match_mode_nested(m, _fromSafeNum(bonus))); }
 export function modeWeight(m: Mode, active: boolean): number { return _toSafeNum(fn_mode_weight(m, active)); }
 export function pickLabel(primary: (string | null), fallback: string): string {
-  return primary ?? ((fallback === "" ? "default" : fallback) ?? "none");
+  return primary ?? (((fallback as string) === "" ? "default" : fallback) ?? "none");
 }
 
 function fn_match_mode_nested(v_m: _O_Mode, v_bonus: bigint): bigint {

@@ -130,8 +130,6 @@ example "v0.9 track4 obligation statuses, cache freshness, and repro kind polici
   expect not task_repro_kind_valid(false, false, false)
 }
 
-enum Track4CoreParityCase = pure_law_model_only | reachable_separates_contexts | fingerprint_ignores_comments | guard_step_minimality | law_repro_parses_and_rejects_half
-
 rule state_origins_disjoint(a: StateOrigin, b: StateOrigin) -> Bool
   because "Constructed witness states and reached execution states are distinct origins and must never be conflated."
   = a != b
@@ -164,11 +162,11 @@ law warm_cache_cannot_mask_failure [pure]
     obligation_status_from_run(true, true, true, guard_hit, consequence_ok, stripped_still_hits) == ob_failed
 }
 
-law live_v09_track4_parity [pure]
-  because "Live obligation extraction, guard fingerprinting, minimality checks, and law-witness repro parsing match Track 4 Core policies."
+law live_obligation_context_separation [pure]
+  because "Pure laws stay model_only while reachable laws produce distinct model_only and adapter_observed obligations."
 {
-  for any c: Track4CoreParityCase:
-    live_v09_track4_case(c)
+  for any is_pure: Bool:
+    live_obligation_context_split(is_pure)
 }
 
 law live_fingerprint_and_warm_cache_soundness [pure]

@@ -150,7 +150,13 @@ generated_member_clones = "warn"
 `);
       const files = [{ path: 'src/auth-consumer.ts', content }];
       const diags: Diagnostic[] = [];
-      analyzeTsContractDuplicates({ program, config: cfg, workspaceRoot: process.cwd(), files }, ['src/gen'], null, createTsSourceCache(), diags);
+      analyzeTsContractDuplicates(
+        { program, config: cfg, workspaceRoot: process.cwd(), files },
+        ['src/gen'],
+        null,
+        createTsSourceCache(),
+        diags,
+      );
       return diags;
     };
 

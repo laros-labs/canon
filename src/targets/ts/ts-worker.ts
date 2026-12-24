@@ -162,9 +162,7 @@ async function runWorker(payload: TsWorkerPayload): Promise<TsWorkerResult> {
     resolvedW411ByArea,
     concurrencyTrials,
     runtime: typeof (globalThis as { Bun?: unknown }).Bun !== 'undefined' ? 'bun' : 'node',
-    ...(obligationOutcomes.length > 0
-      ? { obligationOutcomes, coverageReport: buildCoverageReport(obligationOutcomes) }
-      : {}),
+    ...(obligationOutcomes.length > 0 ? { obligationOutcomes, coverageReport: buildCoverageReport(obligationOutcomes) } : {}),
   };
 }
 

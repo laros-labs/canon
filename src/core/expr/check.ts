@@ -63,12 +63,7 @@ export function checkExprImpl(expr: Expr, expected: SemType, ctx: CheckContext, 
     case 'decimal': {
       if (effExpected.kind === 'decimal') {
         if (!decimalLiteralFitsTarget(expr.unscaled, expr.scale, effExpected.precision, effExpected.scale)) {
-          diag(
-            ctx,
-            'E205',
-            expr.span,
-            `Decimal literal "${expr.raw}" does not fit in ${formatSemType(effExpected)}.`,
-          );
+          diag(ctx, 'E205', expr.span, `Decimal literal "${expr.raw}" does not fit in ${formatSemType(effExpected)}.`);
           return { kind: 'error' };
         }
         return expected;

@@ -66,7 +66,13 @@ function collectEntityPlan(ent: Extract<SemType, { kind: 'entity' }>): AdapterEn
   return { name: ent.name, pascal: pascalIdent(ent.name), physicalFields, ghostFields, allFields };
 }
 
-function adapterTypeToTS(t: SemType, plan: AdapterAreaPlan, ownerArea = plan.area.areaName, useLocalAliases = true, seenAlias?: string): string {
+function adapterTypeToTS(
+  t: SemType,
+  plan: AdapterAreaPlan,
+  ownerArea = plan.area.areaName,
+  useLocalAliases = true,
+  seenAlias?: string,
+): string {
   const intTs = storeIntUsesBigInt(ownerArea, undefined, plan.cfg as TsStoreCodegenOptions | undefined) ? 'bigint' : 'number';
   if (t.kind === 'refined_alias') {
     const k = typeKey(t.area, t.name);
@@ -74,29 +80,48 @@ function adapterTypeToTS(t: SemType, plan: AdapterAreaPlan, ownerArea = plan.are
     return n ?? adapterTypeToTS(t.base, plan, t.area, useLocalAliases, seenAlias);
   }
   switch (t.kind) {
-    case 'unit': return 'undefined';
-    case 'bool': return 'boolean';
-    case 'int': case 'timestamp': case 'duration': return intTs;
-    case 'decimal': case 'string': case 'opaque': return 'string';
-    case 'never': return 'never';
-    case 'error': case 'type_param': case 'any_result': case 'state': return 'unknown';
+    case 'unit':
+      return 'undefined';
+    case 'bool':
+      return 'boolean';
+    case 'int':
+    case 'timestamp':
+    case 'duration':
+      return intTs;
+    case 'decimal':
+    case 'string':
+    case 'opaque':
+      return 'string';
+    case 'never':
+      return 'never';
+    case 'error':
+    case 'type_param':
+    case 'any_result':
+    case 'state':
+      return 'unknown';
     case 'interval': {
       const el = adapterTypeToTS(t.elem, plan, ownerArea, useLocalAliases);
       return `{ readonly start: ${el}; readonly end: ${el} }`;
     }
-    case 'enum': case 'subset': case 'lattice': {
+    case 'enum':
+    case 'subset':
+    case 'lattice': {
       const opts = t.kind === 'subset' ? codecForType(t, plan.meta) : codecForTypeEntry(t.area, t.name, plan.meta);
       const mems = wireEnumMembers(t, opts);
       return mems.length > 0 ? mems.map(m => JSON.stringify(m)).join(' | ') : 'never';
     }
-    case 'refined': return t.base === 'int' ? intTs : 'string';
-    case 'tuple': return `readonly [${t.elems.map(el => adapterTypeToTS(el, plan, ownerArea, useLocalAliases)).join(', ')}]`;
+    case 'refined':
+      return t.base === 'int' ? intTs : 'string';
+    case 'tuple':
+      return `readonly [${t.elems.map(el => adapterTypeToTS(el, plan, ownerArea, useLocalAliases)).join(', ')}]`;
     case 'record': {
       if (useLocalAliases && t.area !== undefined && t.name !== undefined && typeKey(t.area, t.name) !== seenAlias) {
         const n = plan.tsNameByKey.get(typeKey(t.area, t.name));
         if (n !== undefined) return n;
       }
-      const fs = [...t.fields.entries()].map(([fn, ft]) => `readonly ${tsTypePropKey(sanitizeIdent(fn))}: ${adapterTypeToTS(ft, plan, t.area ?? ownerArea, useLocalAliases)}`);
+      const fs = [...t.fields.entries()].map(
+        ([fn, ft]) => `readonly ${tsTypePropKey(sanitizeIdent(fn))}: ${adapterTypeToTS(ft, plan, t.area ?? ownerArea, useLocalAliases)}`,
+      );
       return fs.length > 0 ? `{ ${fs.join('; ')} }` : 'Record<string, never>';
     }
     case 'union': {
@@ -107,7 +132,9 @@ function adapterTypeToTS(t: SemType, plan: AdapterAreaPlan, ownerArea = plan.are
       const branches = [...t.variants.entries()].map(([vn, argTs]) => {
         const nf = t.namedVariants?.get(vn);
         if (nf !== undefined) {
-          const ps = nf.map(f => `readonly ${tsTypePropKey(sanitizeIdent(f.name))}: ${adapterTypeToTS(f.type, plan, t.area, useLocalAliases)}`);
+          const ps = nf.map(
+            f => `readonly ${tsTypePropKey(sanitizeIdent(f.name))}: ${adapterTypeToTS(f.type, plan, t.area, useLocalAliases)}`,
+          );
           return `{ readonly kind: ${JSON.stringify(vn)}${ps.length > 0 ? '; ' + ps.join('; ') : ''} }`;
         }
         if (argTs.length === 0) return `{ readonly kind: ${JSON.stringify(vn)} }`;
@@ -115,15 +142,21 @@ function adapterTypeToTS(t: SemType, plan: AdapterAreaPlan, ownerArea = plan.are
       });
       return branches.length > 0 ? branches.join(' | ') : 'never';
     }
-    case 'entity': case 'atom': return `EntityHandle<${JSON.stringify(t.name)}>`;
+    case 'entity':
+    case 'atom':
+      return `EntityHandle<${JSON.stringify(t.name)}>`;
     case 'option': {
       const el = adapterTypeToTS(t.elem, plan, ownerArea, useLocalAliases);
       return needsBoxedOption(t.elem) ? `AdapterOption<${el}>` : `${el} | null`;
     }
-    case 'result': return `AdapterResult<${adapterTypeToTS(t.ok, plan, ownerArea, useLocalAliases)}, ${adapterTypeToTS(t.err, plan, ownerArea, useLocalAliases)}>`;
-    case 'list': return `readonly (${adapterTypeToTS(t.elem, plan, ownerArea, useLocalAliases)})[]`;
-    case 'set': return `readonly (${adapterTypeToTS(t.elem, plan, ownerArea, useLocalAliases)})[]`;
-    case 'map': return `readonly (readonly [${adapterTypeToTS(t.key, plan, ownerArea, useLocalAliases)}, ${adapterTypeToTS(t.value, plan, ownerArea, useLocalAliases)}])[]`;
+    case 'result':
+      return `AdapterResult<${adapterTypeToTS(t.ok, plan, ownerArea, useLocalAliases)}, ${adapterTypeToTS(t.err, plan, ownerArea, useLocalAliases)}>`;
+    case 'list':
+      return `readonly (${adapterTypeToTS(t.elem, plan, ownerArea, useLocalAliases)})[]`;
+    case 'set':
+      return `readonly (${adapterTypeToTS(t.elem, plan, ownerArea, useLocalAliases)})[]`;
+    case 'map':
+      return `readonly (readonly [${adapterTypeToTS(t.key, plan, ownerArea, useLocalAliases)}, ${adapterTypeToTS(t.value, plan, ownerArea, useLocalAliases)}])[]`;
   }
 }
 
@@ -135,7 +168,10 @@ function collectReferencedTypes(
   tsNameByKey: ReadonlyMap<string, string>,
   meta: AppCodecMeta,
   entities: readonly AdapterEntityPlan[],
-): { readonly referencedTypes: readonly { readonly tsName: string; readonly key: string; readonly sem: SemType }[]; readonly enumCodecs: readonly AdapterEnumCodecPlan[] } {
+): {
+  readonly referencedTypes: readonly { readonly tsName: string; readonly key: string; readonly sem: SemType }[];
+  readonly enumCodecs: readonly AdapterEnumCodecPlan[];
+} {
   const refOut = new Map<string, { readonly tsName: string; readonly key: string; readonly sem: SemType }>();
   const enumOut = new Map<string, AdapterEnumCodecPlan>();
   const walk = (t: SemType, seen = new Set<string>()): void => {
@@ -153,7 +189,12 @@ function collectReferencedTypes(
       if (!enumOut.has(k)) {
         const opts: CodecOptions = u.kind === 'subset' ? codecForType(u, meta) : codecForTypeEntry(u.area, u.name, meta);
         const wireMembers = u.members.map(m => resolveWireMemberName(m, opts));
-        enumOut.set(k, { tsName: tsNameByKey.get(k) ?? sanitizeIdent(u.name), canonMembers: u.members, wireMembers, renamed: wireMembers.some((wm, i) => wm !== u.members[i]) });
+        enumOut.set(k, {
+          tsName: tsNameByKey.get(k) ?? sanitizeIdent(u.name),
+          canonMembers: u.members,
+          wireMembers,
+          renamed: wireMembers.some((wm, i) => wm !== u.members[i]),
+        });
       }
       return;
     }
@@ -168,8 +209,14 @@ function collectReferencedTypes(
       return;
     }
     if (u.kind === 'option' || u.kind === 'list' || u.kind === 'set' || u.kind === 'interval') return walk(u.elem, seen);
-    if (u.kind === 'result') { walk(u.ok, seen); return walk(u.err, seen); }
-    if (u.kind === 'map') { walk(u.key, seen); return walk(u.value, seen); }
+    if (u.kind === 'result') {
+      walk(u.ok, seen);
+      return walk(u.err, seen);
+    }
+    if (u.kind === 'map') {
+      walk(u.key, seen);
+      return walk(u.value, seen);
+    }
     if (u.kind === 'tuple') for (const el of u.elems) walk(el, seen);
   };
   for (const e of entities) for (const f of e.allFields) walk(f.type);
@@ -193,7 +240,13 @@ function resolveBoundAdapterInt(area: AreaEnv): 'bigint' | 'number' | undefined 
   return undefined;
 }
 
-function buildAreaPlan(area: AreaEnv, fullIrArea: IrArea, program: ProgramEnv, manifestCodec: CodecOptions | undefined, cfg: TsAdapterCodegenOptions | undefined): AdapterAreaPlan {
+function buildAreaPlan(
+  area: AreaEnv,
+  fullIrArea: IrArea,
+  program: ProgramEnv,
+  manifestCodec: CodecOptions | undefined,
+  cfg: TsAdapterCodegenOptions | undefined,
+): AdapterAreaPlan {
   const pubOnly = cfg?.pub_only === true;
   const pubSurface = collectAreaPubSurface(area);
   const actions = pubOnly ? fullIrArea.actions.filter(a => pubSurface.pubActions.has(a.name)) : fullIrArea.actions;
@@ -217,13 +270,37 @@ function buildAreaPlan(area: AreaEnv, fullIrArea: IrArea, program: ProgramEnv, m
     cfg !== undefined || effectiveInt !== undefined
       ? { ...(cfg ?? {}), ...(effectiveInt !== undefined ? { int: effectiveInt } : {}) }
       : undefined;
-  return { area, pascal: pascalIdent(area.areaName), atoms, entities, physicalStateFields, ghostStateFields, hasGhostFields, actions, queries, tsNameByKey: tables.tsNameByKey, meta, ...(effectiveCfg !== undefined ? { cfg: effectiveCfg } : {}), enumCodecs, referencedTypes };
+  return {
+    area,
+    pascal: pascalIdent(area.areaName),
+    atoms,
+    entities,
+    physicalStateFields,
+    ghostStateFields,
+    hasGhostFields,
+    actions,
+    queries,
+    tsNameByKey: tables.tsNameByKey,
+    meta,
+    ...(effectiveCfg !== undefined ? { cfg: effectiveCfg } : {}),
+    enumCodecs,
+    referencedTypes,
+  };
 }
 
 /** Emits `<area>.adapter.canon.ts` for a single Canon area (keyed or unkeyed, ghost or non-ghost). */
-export function emitGeneralAdapterFile(area: AreaEnv, fullIrArea: IrArea, program: ProgramEnv, manifestCodec: CodecOptions | undefined, cfg: TsAdapterCodegenOptions | undefined): string {
+export function emitGeneralAdapterFile(
+  area: AreaEnv,
+  fullIrArea: IrArea,
+  program: ProgramEnv,
+  manifestCodec: CodecOptions | undefined,
+  cfg: TsAdapterCodegenOptions | undefined,
+): string {
   const plan = buildAreaPlan(area, fullIrArea, program, manifestCodec, cfg);
-  const lines: string[] = [`// Generated by Canon — ${plan.area.areaName} General SpecAdapter Factory (do not edit).`, ADAPTER_PREAMBLE_TEXT];
+  const lines: string[] = [
+    `// Generated by Canon — ${plan.area.areaName} General SpecAdapter Factory (do not edit).`,
+    ADAPTER_PREAMBLE_TEXT,
+  ];
   emitAdapterTypesAndHooks(lines, plan, adapterTypeToTS);
   emitFactoryAndReplay(lines, plan);
   return lines.join('\n').trimEnd() + '\n';

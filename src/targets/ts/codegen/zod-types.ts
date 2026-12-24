@@ -1,10 +1,5 @@
 import { codecForType, wireEnumMembers, type AppCodecMeta } from '../../../core/app-codec.ts';
-import {
-  resolveFieldOptionMode,
-  resolveWireFieldName,
-  type CodecFieldOptionMode,
-  type CodecOptions,
-} from '../../../core/config-codec.ts';
+import { resolveFieldOptionMode, type CodecFieldOptionMode, type CodecOptions } from '../../../core/config-codec.ts';
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
 import { mapKeyModeSpec } from '../../../core/ir/wire-plan/defaults.ts';
 import type { OrderedTypeEntry } from '../../../core/ir/name-tables.ts';
@@ -20,12 +15,7 @@ import { emitZodCompositeExpr } from './zod-composite.ts';
 import { buildSetUniqueItemsMetaExpr } from './zod-json-schema-meta.ts';
 import { buildZodRefinedPrimitive } from './zod-refinements.ts';
 import { emitZodTypeTS, namedCodec, namedKeyOf, wrapReadonlyArray, wrapReadonlyTuple } from './zod-type-ts.ts';
-import {
-  emitZodDecimalWireExpr,
-  emitZodTemporalWireExpr,
-  zodIntervalWireCmpExpr,
-  type TsZodDecimalRuntime,
-} from './zod-v09.ts';
+import { emitZodDecimalWireExpr, emitZodTemporalWireExpr, zodIntervalWireCmpExpr, type TsZodDecimalRuntime } from './zod-v09.ts';
 
 export { emitZodTypeTS, wrapReadonlyArray, wrapReadonlyTuple };
 
@@ -92,10 +82,16 @@ export function collectDirectTypeDeps(t: SemType, out: Set<string> = new Set(), 
     return out;
   }
   switch (u.kind) {
-    case 'option': case 'list': case 'set': return collectDirectTypeDeps(u.elem, out), out;
-    case 'result': return collectDirectTypeDeps(u.ok, out), collectDirectTypeDeps(u.err, out), out;
-    case 'tuple': return u.elems.forEach(el => collectDirectTypeDeps(el, out)), out;
-    case 'map': return collectDirectTypeDeps(u.key, out), collectDirectTypeDeps(u.value, out), out;
+    case 'option':
+    case 'list':
+    case 'set':
+      return (collectDirectTypeDeps(u.elem, out), out);
+    case 'result':
+      return (collectDirectTypeDeps(u.ok, out), collectDirectTypeDeps(u.err, out), out);
+    case 'tuple':
+      return (u.elems.forEach(el => collectDirectTypeDeps(el, out)), out);
+    case 'map':
+      return (collectDirectTypeDeps(u.key, out), collectDirectTypeDeps(u.value, out), out);
     case 'record':
       for (const ft of u.fields.values()) collectDirectTypeDeps(ft, out);
       break;
@@ -206,7 +202,8 @@ export function emitZodTypeExpr(t: SemType, state: ZodEmitState, opts: CodecOpti
       const elU = unwrapType(u.elem);
       if (elU.kind === 'decimal' && (elOpts.decimal ?? 'string') !== 'number') state.usesDecimalCmpStr = true;
       if (elU.kind === 'string' || (elU.kind === 'refined' && elU.base === 'string')) state.usesCodePointCmp = true;
-      if (elU.kind === 'duration' && (elOpts.temporal === 'iso_string' || elOpts.temporal === 'temporal_api')) state.usesIsoDurationParse = true;
+      if (elU.kind === 'duration' && (elOpts.temporal === 'iso_string' || elOpts.temporal === 'temporal_api'))
+        state.usesIsoDurationParse = true;
       const cmpExpr = zodIntervalWireCmpExpr(u.elem, elOpts);
       return `z.strictObject({ start: ${elSchema}, end: ${elSchema} }).check((ctx) => { if ((${cmpExpr})(ctx.value.start, ctx.value.end) > 0) ctx.issues.push({ code: "custom", message: "Interval start must be <= end", input: ctx.value }); })`;
     }
@@ -281,10 +278,7 @@ export function emitZodTypeExpr(t: SemType, state: ZodEmitState, opts: CodecOpti
       state.usesMapDupCheck = true;
       const kOpts = codecForType(u.key, state.meta, opts);
       const keyMode = mapKeyModeSpec(u.key, state.meta, kOpts);
-      const checkExpr =
-        keyMode === 'default'
-          ? '_canonUniqueMapKeys'
-          : `(_ctx) => _canonUniqueMapKeys(_ctx, ${JSON.stringify(keyMode)})`;
+      const checkExpr = keyMode === 'default' ? '_canonUniqueMapKeys' : `(_ctx) => _canonUniqueMapKeys(_ctx, ${JSON.stringify(keyMode)})`;
       return `z.array(z.tuple([${emitZodTypeExpr(u.key, state, kOpts)}, ${emitZodTypeExpr(u.value, state, codecForType(u.value, state.meta, opts))}])).check(${checkExpr})`;
     }
     case 'record':

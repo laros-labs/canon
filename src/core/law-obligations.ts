@@ -12,12 +12,7 @@ import { obligationCountsAsCovered } from './canon_core.rules.canon.ts';
 import type { AreaEnv, ProgramEnv } from './env.ts';
 import { getOrLowerArea } from './ir/lower.ts';
 import type { IrLaw } from './ir/types.ts';
-import {
-  analyzeLawAntecedent,
-  type LawAntecedentPlan,
-  type LawConjunctCoverageDetail,
-  type LawConjunctSpec,
-} from './law-coverage.ts';
+import { analyzeLawAntecedent, type LawAntecedentPlan, type LawConjunctCoverageDetail, type LawConjunctSpec } from './law-coverage.ts';
 import { computeLawGuardFingerprint } from './runtime/coverage-witness.ts';
 
 export type ObligationStatus = 'covered' | 'failed' | 'budget_exhausted' | 'unsupported' | 'missing_adapter_capability';

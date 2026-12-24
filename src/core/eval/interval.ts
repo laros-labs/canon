@@ -23,11 +23,7 @@ export function intervalIsEmpty<T>(i: CanonInterval<T>, cmp: OrdCmp<T>): boolean
   return cmp(i.start, i.end) === 0;
 }
 
-export function intervalOverlaps<T>(
-  a: CanonInterval<T>,
-  b: CanonInterval<T>,
-  cmp: OrdCmp<T>,
-): boolean {
+export function intervalOverlaps<T>(a: CanonInterval<T>, b: CanonInterval<T>, cmp: OrdCmp<T>): boolean {
   if (intervalIsEmpty(a, cmp) || intervalIsEmpty(b, cmp)) return false;
   return cmp(a.start, b.end) < 0 && cmp(b.start, a.end) < 0;
 }
@@ -36,27 +32,15 @@ export function intervalContainsElem<T>(i: CanonInterval<T>, x: T, cmp: OrdCmp<T
   return cmp(i.start, x) <= 0 && cmp(x, i.end) < 0;
 }
 
-export function intervalContains<T>(
-  outer: CanonInterval<T>,
-  inner: CanonInterval<T>,
-  cmp: OrdCmp<T>,
-): boolean {
+export function intervalContains<T>(outer: CanonInterval<T>, inner: CanonInterval<T>, cmp: OrdCmp<T>): boolean {
   return cmp(outer.start, inner.start) <= 0 && cmp(inner.end, outer.end) <= 0;
 }
 
-export function intervalAdjacent<T>(
-  a: CanonInterval<T>,
-  b: CanonInterval<T>,
-  cmp: OrdCmp<T>,
-): boolean {
+export function intervalAdjacent<T>(a: CanonInterval<T>, b: CanonInterval<T>, cmp: OrdCmp<T>): boolean {
   return cmp(a.end, b.start) === 0 || cmp(b.end, a.start) === 0;
 }
 
-export function intervalIntersect<T>(
-  a: CanonInterval<T>,
-  b: CanonInterval<T>,
-  cmp: OrdCmp<T>,
-): CanonInterval<T> | null {
+export function intervalIntersect<T>(a: CanonInterval<T>, b: CanonInterval<T>, cmp: OrdCmp<T>): CanonInterval<T> | null {
   const start = cmp(a.start, b.start) >= 0 ? a.start : b.start;
   const end = cmp(a.end, b.end) <= 0 ? a.end : b.end;
   return cmp(start, end) < 0 ? intervalOf(start, end, cmp) : null;

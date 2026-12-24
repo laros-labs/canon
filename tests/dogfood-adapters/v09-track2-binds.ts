@@ -63,7 +63,11 @@ export function execTsDriver(dir: string, script: string, checkStrictTsc?: reado
     );
     const tscRes = spawnSync(TSC_BIN, ['-p', join(dir, 'tsconfig.json')], { cwd: dir, encoding: 'utf8' });
     if (tscRes.status !== 0) {
-      return { status: tscRes.status ?? 1, stdout: tscRes.stdout ?? '', stderr: `TSC_FAIL:\n${tscRes.stderr ?? ''}\n${tscRes.stdout ?? ''}` };
+      return {
+        status: tscRes.status ?? 1,
+        stdout: tscRes.stdout ?? '',
+        stderr: `TSC_FAIL:\n${tscRes.stderr ?? ''}\n${tscRes.stdout ?? ''}`,
+      };
     }
   }
   const driver = join(dir, '_driver.ts');
@@ -108,29 +112,14 @@ function evalCoreRule(src: string, areaName: string, ruleName: string, args: rea
   }
 }
 
-export function liveV09Track2Case(c: string): boolean {
-  switch (c) {
-    case 'pub_ghost_rule':
-      return checkInline(`canon 0.9\narea p\npub ghost rule f() -> Int because "test pub ghost rejection" = 1`).diagnostics.some(d => d.code === 'E310');
-    case 'ghost_in_guard':
-      return checkInline(`canon 0.9\narea p\nstate { ghost var g: Bool = false }\naction a() -> Unit because "test ghost in requires" { requires state.g }`).diagnostics.some(d => d.code === 'E320');
-    case 'ghost_in_return':
-      return checkInline(`canon 0.9\narea p\nstate { ghost var g: Int = 0 }\naction a() -> Int because "test ghost in return" { return state.g }`).diagnostics.some(d => d.code === 'E320');
-    case 'ghost_in_runtime_assign':
-      return checkInline(`canon 0.9\narea p\nstate { ghost var g: Int = 0\n var r: Int = 0 }\naction a() -> Unit because "test ghost to runtime assign" { state.r := state.g }`).diagnostics.some(d => d.code === 'E320');
-    case 'ghost_in_ghost_block': {
-      const diags = checkInline(`canon 0.9\narea p\nstate { ghost var g: Int = 0 }\naction a() -> Unit because "test ghost write in ghost block" { ghost { state.g := 1 } }`).diagnostics;
-      return !diags.some(d => d.code === 'E320' || d.code === 'E310');
-    }
-    case 'decimal_valid_38_38':
-      return !checkInline(`canon 0.9\narea p\ntype D = Decimal(38, 38)`).diagnostics.some(d => d.code === 'E328');
-    case 'decimal_bad_p39':
-      return checkInline(`canon 0.9\narea p\ntype D = Decimal(39, 2)`).diagnostics.some(d => d.code === 'E328');
-    case 'decimal_bad_s_gt_p':
-      return checkInline(`canon 0.9\narea p\ntype D = Decimal(5, 6)`).diagnostics.some(d => d.code === 'E328');
-    default:
-      return false;
-  }
+const decParamCache = new Map<string, boolean>();
+export function liveDecimalParamsValid(p: bigint | number, s: bigint | number): boolean {
+  const key = `${p}|${s}`;
+  const cached = decParamCache.get(key);
+  if (cached !== undefined) return cached;
+  const ok = !checkInline(`canon 0.9\narea p\ntype D = Decimal(${p}, ${s})`).diagnostics.some(d => d.code === 'E328');
+  decParamCache.set(key, ok);
+  return ok;
 }
 
 export function liveGhostSinkCheck(sink: string): boolean {
@@ -164,9 +153,9 @@ export function liveGhostErasureParity(isTs: boolean): boolean {
   const nextSeqRhs = checkInline(
     `canon 0.9\narea g\nstate { var c: Int = 0\n ghost var x: Int = 0 }\naction a() -> Unit because "next_seq in ghost rhs" { ghost { state.x := next_seq(state.c) } }`,
   ).diagnostics.some(d => d.code === 'E320');
-  const nextSeqInit = checkInline(
-    `canon 0.9\narea g\nstate { var c: Int = 0\n ghost var x: Int = next_seq(state.c) }`,
-  ).diagnostics.some(d => d.code === 'E320');
+  const nextSeqInit = checkInline(`canon 0.9\narea g\nstate { var c: Int = 0\n ghost var x: Int = next_seq(state.c) }`).diagnostics.some(
+    d => d.code === 'E320',
+  );
   const cascadeSrc = `canon 0.9
 area gh
 entity Marker { key id: String }
@@ -199,7 +188,12 @@ pub rule add_one(x: Int) -> Int because "non-ghost rule preserved by stripGhostI
   }
   const ok = isTs
     ? (() => {
-        const out = emitProgram(res.program!, { registry: new EmitterRegistry().register(tsStoreEmitter), targets: ['ts-store'], targetOptions: { 'ts-store': { codegen: { pub_only: true } } } })[0]?.files ?? [];
+        const out =
+          emitProgram(res.program!, {
+            registry: new EmitterRegistry().register(tsStoreEmitter),
+            targets: ['ts-store'],
+            targetOptions: { 'ts-store': { codegen: { pub_only: true } } },
+          })[0]?.files ?? [];
         const cmdFile = out.find(f => f.path.includes('gh.commands.canon.ts'));
         const memFile = out.find(f => f.path.includes('gh.inmemory.canon.ts'));
         if (!cmdFile || !memFile) return false;
@@ -213,7 +207,12 @@ pub rule add_one(x: Int) -> Int because "non-ghost rule preserved by stripGhostI
         });
       })()
     : (() => {
-        const out = emitProgram(res.program!, { registry: new EmitterRegistry().register(pythonStoreEmitter), targets: ['py-store'], targetOptions: { 'py-store': { pub_only: true } } })[0]?.files ?? [];
+        const out =
+          emitProgram(res.program!, {
+            registry: new EmitterRegistry().register(pythonStoreEmitter),
+            targets: ['py-store'],
+            targetOptions: { 'py-store': { pub_only: true } },
+          })[0]?.files ?? [];
         const pyPaths = out.map(f => f.path);
         if (pyPaths.length === 0) return false;
         return runInTempDir('canon-t2-gh-py-', out, dir => {
@@ -237,7 +236,9 @@ export function liveDecimalAddOk(p1: number, s1: number, p2: number, s2: number)
 export function liveDecimalMulOk(p1: number, p2: number): boolean {
   const mulSrc = `canon 0.9\narea d\nrule f(a: Decimal(${p1}, 0), b: Decimal(${p2}, 0)) -> Bool because "decimal mul precision" = let x = a * b; true`;
   const mulOk = !checkInline(mulSrc, 'd.canon').diagnostics.some(d => d.code === 'E329');
-  const divRejected = checkInline(`canon 0.9\narea d\nrule f(a: Decimal(10, 2), b: Decimal(10, 2)) -> Decimal(10, 2) because "decimal div forbidden" = a div b`).diagnostics.some(d => d.code === 'E330');
+  const divRejected = checkInline(
+    `canon 0.9\narea d\nrule f(a: Decimal(10, 2), b: Decimal(10, 2)) -> Decimal(10, 2) because "decimal div forbidden" = a div b`,
+  ).diagnostics.some(d => d.code === 'E330');
   return divRejected && mulOk;
 }
 
@@ -269,20 +270,36 @@ pub rule round_all(x: Decimal(10, 1)) -> (Decimal(10, 0), Decimal(10, 0), Decima
     const mantissa = BigInt(h * 5);
     const val = evalIrRule(rule, [{ kind: 'decimal', mantissa, scale: 1 }], irArea, area, res.program, 0);
     if (val.kind !== 'tuple') return null;
-    coreMap.set(String(h), val.elements.map(e => (e.kind === 'decimal' ? e.mantissa.toString() : 'ERR')));
-    inputs.push(`${mantissa < 0n ? '-' : ''}${Math.abs(h * 5) / 10 | 0}.${Math.abs(h * 5) % 10}`);
+    coreMap.set(
+      String(h),
+      val.elements.map(e => (e.kind === 'decimal' ? e.mantissa.toString() : 'ERR')),
+    );
+    inputs.push(`${mantissa < 0n ? '-' : ''}${(Math.abs(h * 5) / 10) | 0}.${Math.abs(h * 5) % 10}`);
   }
-  const tsFiles = emitProgram(res.program, { registry: new EmitterRegistry().register(tsAppEmitter), targets: ['ts-app'], targetOptions: { 'ts-app': { codegen: { pub_only: true, int: 'bigint', field_case: 'preserve', option: 'null' } } } })[0]?.files ?? [];
+  const tsFiles =
+    emitProgram(res.program, {
+      registry: new EmitterRegistry().register(tsAppEmitter),
+      targets: ['ts-app'],
+      targetOptions: { 'ts-app': { codegen: { pub_only: true, int: 'bigint', field_case: 'preserve', option: 'null' } } },
+    })[0]?.files ?? [];
   const tsMod = findTsRulesFile(tsFiles);
-  const pyFiles = emitProgram(res.program, { registry: new EmitterRegistry().register(pythonAppEmitter), targets: ['python-app'] })[0]?.files ?? [];
+  const pyFiles =
+    emitProgram(res.program, { registry: new EmitterRegistry().register(pythonAppEmitter), targets: ['python-app'] })[0]?.files ?? [];
   const pyMod = findPyFile(pyFiles);
   if (!tsMod || !pyMod) return null;
   const tsRun = runInTempDir('canon-t2-rnd-ts-', tsFiles, dir =>
-    execTsDriver(dir, `import { round_all } from './${tsMod.path}';\nconsole.log(JSON.stringify(${JSON.stringify(inputs)}.map(v => round_all(v))));\n`),
+    execTsDriver(
+      dir,
+      `import { round_all } from './${tsMod.path}';\nconsole.log(JSON.stringify(${JSON.stringify(inputs)}.map(v => round_all(v))));\n`,
+    ),
   );
   const pyName = pyMod.path.replace(/\.py$/, '').replaceAll('/', '.');
   const pyRun = runInTempDir('canon-t2-rnd-py-', pyFiles, dir =>
-    execPyDriver(dir, [pyMod.path], `import json\nfrom ${pyName} import round_all\nprint(json.dumps([[str(x) for x in round_all(v)] for v in ${JSON.stringify(inputs)}]))\n`),
+    execPyDriver(
+      dir,
+      [pyMod.path],
+      `import json\nfrom ${pyName} import round_all\nprint(json.dumps([[str(x) for x in round_all(v)] for v in ${JSON.stringify(inputs)}]))\n`,
+    ),
   );
   if (tsRun.status !== 0 || pyRun.status !== 0) return null;
   const tsArr = JSON.parse(tsRun.stdout.trim()) as string[][];
@@ -310,21 +327,47 @@ export function liveDecimalSumFinalOverflowOk(): boolean {
   const res = checkInline(src, 'ds.canon');
   if (!res.program) return (sumOverflowCache = false);
   const coreVal = evalCoreRule(src, 'ds', 'total', [
-    { kind: 'list', elements: [{ kind: 'decimal', mantissa: BigInt(max38), scale: 0 }, { kind: 'decimal', mantissa: 1n, scale: 0 }, { kind: 'decimal', mantissa: -1n, scale: 0 }] },
+    {
+      kind: 'list',
+      elements: [
+        { kind: 'decimal', mantissa: BigInt(max38), scale: 0 },
+        { kind: 'decimal', mantissa: 1n, scale: 0 },
+        { kind: 'decimal', mantissa: -1n, scale: 0 },
+      ],
+    },
   ]);
   const coreOk = coreVal !== 'THROW' && coreVal.kind === 'decimal' && coreVal.mantissa.toString() === max38;
-  const tsFiles = emitProgram(res.program, { registry: new EmitterRegistry().register(tsAppEmitter), targets: ['ts-app'], targetOptions: { 'ts-app': { codegen: { pub_only: true, int: 'bigint', field_case: 'preserve', option: 'null' } } } })[0]?.files ?? [];
+  const tsFiles =
+    emitProgram(res.program, {
+      registry: new EmitterRegistry().register(tsAppEmitter),
+      targets: ['ts-app'],
+      targetOptions: { 'ts-app': { codegen: { pub_only: true, int: 'bigint', field_case: 'preserve', option: 'null' } } },
+    })[0]?.files ?? [];
   const tsMod = findTsRulesFile(tsFiles);
   const tsOk = tsMod
-    ? runInTempDir('canon-t2-sum-ts-', tsFiles, dir =>
-        execTsDriver(dir, `import { total } from './${tsMod.path}';\nif (total(['${max38}', '1', '-1']) !== '${max38}') process.exit(1);\n`).status === 0,
+    ? runInTempDir(
+        'canon-t2-sum-ts-',
+        tsFiles,
+        dir =>
+          execTsDriver(
+            dir,
+            `import { total } from './${tsMod.path}';\nif (total(['${max38}', '1', '-1']) !== '${max38}') process.exit(1);\n`,
+          ).status === 0,
       )
     : false;
-  const pyFiles = emitProgram(res.program, { registry: new EmitterRegistry().register(pythonAppEmitter), targets: ['python-app'] })[0]?.files ?? [];
+  const pyFiles =
+    emitProgram(res.program, { registry: new EmitterRegistry().register(pythonAppEmitter), targets: ['python-app'] })[0]?.files ?? [];
   const pyMod = findPyFile(pyFiles);
   const pyOk = pyMod
-    ? runInTempDir('canon-t2-sum-py-', pyFiles, dir =>
-        execPyDriver(dir, [pyMod.path], `from ${pyMod.path.replace(/\.py$/, '').replaceAll('/', '.')} import total\nassert total(['${max38}', '1', '-1']) == '${max38}'\n`).status === 0,
+    ? runInTempDir(
+        'canon-t2-sum-py-',
+        pyFiles,
+        dir =>
+          execPyDriver(
+            dir,
+            [pyMod.path],
+            `from ${pyMod.path.replace(/\.py$/, '').replaceAll('/', '.')} import total\nassert total(['${max38}', '1', '-1']) == '${max38}'\n`,
+          ).status === 0,
       )
     : false;
   return (sumOverflowCache = coreOk && tsOk && pyOk);
@@ -354,28 +397,59 @@ function getIntervalBatch(): Set<string> {
   const irArea = lowerProgram(res.program).areas.get('iv')!;
   const rule = irArea.rulesByName.get('iv_check')!;
   const pairs: number[][] = [];
-  for (let aLo = -3; aLo <= 3; aLo++) for (let aHi = aLo; aHi <= 3; aHi++) {
-    for (let bLo = -3; bLo <= 3; bLo++) for (let bHi = bLo; bHi <= 3; bHi++) pairs.push([aLo, aHi, bLo, bHi]);
-  }
-  const tsFiles = emitProgram(res.program, { registry: new EmitterRegistry().register(tsAppEmitter), targets: ['ts-app'], targetOptions: { 'ts-app': { codegen: { pub_only: true, int: 'bigint', field_case: 'preserve', option: 'null' } } } })[0]?.files ?? [];
+  for (let aLo = -3; aLo <= 3; aLo++)
+    for (let aHi = aLo; aHi <= 3; aHi++) {
+      for (let bLo = -3; bLo <= 3; bLo++) for (let bHi = bLo; bHi <= 3; bHi++) pairs.push([aLo, aHi, bLo, bHi]);
+    }
+  const tsFiles =
+    emitProgram(res.program, {
+      registry: new EmitterRegistry().register(tsAppEmitter),
+      targets: ['ts-app'],
+      targetOptions: { 'ts-app': { codegen: { pub_only: true, int: 'bigint', field_case: 'preserve', option: 'null' } } },
+    })[0]?.files ?? [];
   const tsMod = findTsRulesFile(tsFiles);
-  const pyFiles = emitProgram(res.program, { registry: new EmitterRegistry().register(pythonAppEmitter), targets: ['python-app'] })[0]?.files ?? [];
+  const pyFiles =
+    emitProgram(res.program, { registry: new EmitterRegistry().register(pythonAppEmitter), targets: ['python-app'] })[0]?.files ?? [];
   const pyMod = findPyFile(pyFiles);
-  const tsArr: boolean[] = tsMod ? (() => {
-    const r = runInTempDir('canon-t2-iv-ts-', tsFiles, dir => execTsDriver(dir, `import { iv_check } from './${tsMod.path}';\nconsole.log(JSON.stringify(${JSON.stringify(pairs)}.map(([a,b,c,d]) => iv_check(BigInt(a),BigInt(b),BigInt(c),BigInt(d)))));\n`));
-    return r.status === 0 ? JSON.parse(r.stdout.trim()) as boolean[] : [];
-  })() : [];
-  const pyArr: boolean[] = pyMod ? (() => {
-    const r = runInTempDir('canon-t2-iv-py-', pyFiles, dir => execPyDriver(dir, [pyMod.path], `import json\nfrom ${pyMod.path.replace(/\.py$/, '').replaceAll('/', '.')} import iv_check\nprint(json.dumps([bool(iv_check(*p)) for p in ${JSON.stringify(pairs)}]))\n`));
-    return r.status === 0 ? JSON.parse(r.stdout.trim()) as boolean[] : [];
-  })() : [];
+  const tsArr: boolean[] = tsMod
+    ? (() => {
+        const r = runInTempDir('canon-t2-iv-ts-', tsFiles, dir =>
+          execTsDriver(
+            dir,
+            `import { iv_check } from './${tsMod.path}';\nconsole.log(JSON.stringify(${JSON.stringify(pairs)}.map(([a,b,c,d]) => iv_check(BigInt(a),BigInt(b),BigInt(c),BigInt(d)))));\n`,
+          ),
+        );
+        return r.status === 0 ? (JSON.parse(r.stdout.trim()) as boolean[]) : [];
+      })()
+    : [];
+  const pyArr: boolean[] = pyMod
+    ? (() => {
+        const r = runInTempDir('canon-t2-iv-py-', pyFiles, dir =>
+          execPyDriver(
+            dir,
+            [pyMod.path],
+            `import json\nfrom ${pyMod.path.replace(/\.py$/, '').replaceAll('/', '.')} import iv_check\nprint(json.dumps([bool(iv_check(*p)) for p in ${JSON.stringify(pairs)}]))\n`,
+          ),
+        );
+        return r.status === 0 ? (JSON.parse(r.stdout.trim()) as boolean[]) : [];
+      })()
+    : [];
   for (let i = 0; i < pairs.length; i++) {
     const [aLo, aHi, bLo, bHi] = pairs[i]!;
     let coreOk = false;
     try {
-      const v = evalIrRule(rule, [aLo!, aHi!, bLo!, bHi!].map(n => ({ kind: 'int' as const, value: BigInt(n) })), irArea, area, res.program, 0);
+      const v = evalIrRule(
+        rule,
+        [aLo!, aHi!, bLo!, bHi!].map(n => ({ kind: 'int' as const, value: BigInt(n) })),
+        irArea,
+        area,
+        res.program,
+        0,
+      );
       coreOk = v.kind === 'bool' && v.value === true;
-    } catch { coreOk = false; }
+    } catch {
+      coreOk = false;
+    }
     if (coreOk && tsArr[i] === true && pyArr[i] === true) okKeys.add(`${aLo},${aHi},${bLo},${bHi}`);
   }
   return (intervalBatchCache = okKeys);
@@ -394,8 +468,19 @@ export function liveCombinatorCheck(c: string): boolean {
   switch (c) {
     case 'nested_option_find_min_max': {
       const src = `canon 0.9\narea cb\npub rule f(xs: List<Option<Int>>) -> (Option<Option<Int>>, Option<Option<Int>>, Option<Option<Int>>) because "preserve nested Option" = (list_find(xs, fn(x) => match x { | none => true | some(_) => false }), list_min_by(xs, fn(x) => match x { | none => 0 | some(let v) => v }), list_max_by(xs, fn(x) => match x { | none => 0 | some(let v) => v }))`;
-      const core = evalCoreRule(src, 'cb', 'f', [{ kind: 'list', elements: [{ kind: 'option', value: null }, { kind: 'option', value: { kind: 'int', value: 1n } }] }]);
-      ok = core !== 'THROW' && core.kind === 'tuple' && core.elements.every(e => e.kind === 'option' && e.value !== null && e.value.kind === 'option');
+      const core = evalCoreRule(src, 'cb', 'f', [
+        {
+          kind: 'list',
+          elements: [
+            { kind: 'option', value: null },
+            { kind: 'option', value: { kind: 'int', value: 1n } },
+          ],
+        },
+      ]);
+      ok =
+        core !== 'THROW' &&
+        core.kind === 'tuple' &&
+        core.elements.every(e => e.kind === 'option' && e.value !== null && e.value.kind === 'option');
       break;
     }
     case 'eager_sort_by_singleton_div_zero': {
@@ -404,16 +489,44 @@ export function liveCombinatorCheck(c: string): boolean {
       const coreThrew = evalCoreRule(src, 'cb', 'f', []) === 'THROW';
       const tsThrew = res.program
         ? (() => {
-            const files = emitProgram(res.program, { registry: new EmitterRegistry().register(tsAppEmitter), targets: ['ts-app'], targetOptions: { 'ts-app': { codegen: { pub_only: true, int: 'bigint', field_case: 'preserve', option: 'null' } } } })[0]?.files ?? [];
+            const files =
+              emitProgram(res.program, {
+                registry: new EmitterRegistry().register(tsAppEmitter),
+                targets: ['ts-app'],
+                targetOptions: { 'ts-app': { codegen: { pub_only: true, int: 'bigint', field_case: 'preserve', option: 'null' } } },
+              })[0]?.files ?? [];
             const mod = findTsRulesFile(files);
-            return mod ? runInTempDir('canon-t2-sort-ts-', files, dir => execTsDriver(dir, `import { f } from './${mod.path}';\nlet t = false; try { f(); } catch { t = true; }\nif (!t) process.exit(1);\n`).status === 0) : false;
+            return mod
+              ? runInTempDir(
+                  'canon-t2-sort-ts-',
+                  files,
+                  dir =>
+                    execTsDriver(
+                      dir,
+                      `import { f } from './${mod.path}';\nlet t = false; try { f(); } catch { t = true; }\nif (!t) process.exit(1);\n`,
+                    ).status === 0,
+                )
+              : false;
           })()
         : false;
       const pyThrew = res.program
         ? (() => {
-            const files = emitProgram(res.program, { registry: new EmitterRegistry().register(pythonAppEmitter), targets: ['python-app'] })[0]?.files ?? [];
+            const files =
+              emitProgram(res.program, { registry: new EmitterRegistry().register(pythonAppEmitter), targets: ['python-app'] })[0]?.files ??
+              [];
             const mod = findPyFile(files);
-            return mod ? runInTempDir('canon-t2-sort-py-', files, dir => execPyDriver(dir, [mod.path], `from ${mod.path.replace(/\.py$/, '').replaceAll('/', '.')} import f\ntry:\n  f()\n  raise SystemExit(1)\nexcept ZeroDivisionError:\n  pass\n`).status === 0) : false;
+            return mod
+              ? runInTempDir(
+                  'canon-t2-sort-py-',
+                  files,
+                  dir =>
+                    execPyDriver(
+                      dir,
+                      [mod.path],
+                      `from ${mod.path.replace(/\.py$/, '').replaceAll('/', '.')} import f\ntry:\n  f()\n  raise SystemExit(1)\nexcept ZeroDivisionError:\n  pass\n`,
+                    ).status === 0,
+                )
+              : false;
           })()
         : false;
       ok = coreThrew && tsThrew && pyThrew;
@@ -423,13 +536,44 @@ export function liveCombinatorCheck(c: string): boolean {
       const src = `canon 0.9\narea cb\npub enum Role = owner | staff | guest\n  subset Admin = owner | staff\npub rule f(init: Admin, xs: List<Role>) -> Role because "fold widens accumulator (#15)" = list_fold(xs, init, fn(acc, x) => x)`;
       const res = checkInline(src, 'cb.canon');
       if (!res.program) break;
-      const core = evalCoreRule(src, 'cb', 'f', [{ kind: 'enum', area: 'cb', name: 'Role', member: 'owner', ordinal: 0 }, { kind: 'list', elements: [{ kind: 'enum', area: 'cb', name: 'Role', member: 'guest', ordinal: 2 }] }]);
-      const tsFiles = emitProgram(res.program, { registry: new EmitterRegistry().register(tsAppEmitter), targets: ['ts-app'], targetOptions: { 'ts-app': { codegen: { pub_only: true, int: 'bigint', field_case: 'preserve', option: 'null' } } } })[0]?.files ?? [];
+      const core = evalCoreRule(src, 'cb', 'f', [
+        { kind: 'enum', area: 'cb', name: 'Role', member: 'owner', ordinal: 0 },
+        { kind: 'list', elements: [{ kind: 'enum', area: 'cb', name: 'Role', member: 'guest', ordinal: 2 }] },
+      ]);
+      const tsFiles =
+        emitProgram(res.program, {
+          registry: new EmitterRegistry().register(tsAppEmitter),
+          targets: ['ts-app'],
+          targetOptions: { 'ts-app': { codegen: { pub_only: true, int: 'bigint', field_case: 'preserve', option: 'null' } } },
+        })[0]?.files ?? [];
       const tsMod = findTsRulesFile(tsFiles);
-      const tsOk = tsMod ? runInTempDir('canon-t2-fold-ts-', tsFiles, dir => execTsDriver(dir, `import { f } from './${tsMod.path}';\nif (f('owner', ['guest']) !== 'guest') process.exit(1);\n`, tsFiles.map(x => x.path)).status === 0) : false;
-      const pyFiles = emitProgram(res.program, { registry: new EmitterRegistry().register(pythonAppEmitter), targets: ['python-app'] })[0]?.files ?? [];
+      const tsOk = tsMod
+        ? runInTempDir(
+            'canon-t2-fold-ts-',
+            tsFiles,
+            dir =>
+              execTsDriver(
+                dir,
+                `import { f } from './${tsMod.path}';\nif (f('owner', ['guest']) !== 'guest') process.exit(1);\n`,
+                tsFiles.map(x => x.path),
+              ).status === 0,
+          )
+        : false;
+      const pyFiles =
+        emitProgram(res.program, { registry: new EmitterRegistry().register(pythonAppEmitter), targets: ['python-app'] })[0]?.files ?? [];
       const pyMod = findPyFile(pyFiles);
-      const pyOk = pyMod ? runInTempDir('canon-t2-fold-py-', pyFiles, dir => execPyDriver(dir, [pyMod.path], `from ${pyMod.path.replace(/\.py$/, '').replaceAll('/', '.')} import f\nassert f('owner', ['guest']) == 'guest'\n`).status === 0) : false;
+      const pyOk = pyMod
+        ? runInTempDir(
+            'canon-t2-fold-py-',
+            pyFiles,
+            dir =>
+              execPyDriver(
+                dir,
+                [pyMod.path],
+                `from ${pyMod.path.replace(/\.py$/, '').replaceAll('/', '.')} import f\nassert f('owner', ['guest']) == 'guest'\n`,
+              ).status === 0,
+          )
+        : false;
       ok = core !== 'THROW' && core.kind === 'enum' && core.member === 'guest' && tsOk && pyOk;
       break;
     }
@@ -437,22 +581,66 @@ export function liveCombinatorCheck(c: string): boolean {
       const src = `canon 0.9\narea cb\npub rule f(xs: List<String>) -> List<String> because "unicode code point sort order" = list_sort_by(xs, fn(s) => s)`;
       const res = checkInline(src, 'cb.canon');
       if (!res.program) break;
-      const core = evalCoreRule(src, 'cb', 'f', [{ kind: 'list', elements: ['\u00e9', 'b', 'Z', 'a'].map(v => ({ kind: 'string' as const, value: v })) }]);
-      ok = core !== 'THROW' && core.kind === 'list' && JSON.stringify(core.elements.map(e => (e.kind === 'string' ? e.value : ''))) === JSON.stringify(['Z', 'a', 'b', '\u00e9']);
+      const core = evalCoreRule(src, 'cb', 'f', [
+        { kind: 'list', elements: ['\u00e9', 'b', 'Z', 'a'].map(v => ({ kind: 'string' as const, value: v })) },
+      ]);
+      ok =
+        core !== 'THROW' &&
+        core.kind === 'list' &&
+        JSON.stringify(core.elements.map(e => (e.kind === 'string' ? e.value : ''))) === JSON.stringify(['Z', 'a', 'b', '\u00e9']);
       break;
     }
     case 'to_list_set_enum_decl_order': {
       const src = `canon 0.9\narea cb\npub enum Prio = z_first | a_second | m_third\npub rule f(xs: Set<Prio>) -> List<Prio> because "enum declaration order (#16)" = to_list(xs)`;
       const res = checkInline(src, 'cb.canon');
       if (!res.program) break;
-      const core = evalCoreRule(src, 'cb', 'f', [{ kind: 'set', elements: [{ kind: 'enum', area: 'cb', name: 'Prio', member: 'a_second', ordinal: 1 }, { kind: 'enum', area: 'cb', name: 'Prio', member: 'z_first', ordinal: 0 }, { kind: 'enum', area: 'cb', name: 'Prio', member: 'm_third', ordinal: 2 }] }]);
-      const coreOk = core !== 'THROW' && core.kind === 'list' && JSON.stringify(core.elements.map(e => (e.kind === 'enum' ? e.member : ''))) === JSON.stringify(['z_first', 'a_second', 'm_third']);
-      const tsFiles = emitProgram(res.program, { registry: new EmitterRegistry().register(tsAppEmitter), targets: ['ts-app'], targetOptions: { 'ts-app': { codegen: { pub_only: true, int: 'bigint', field_case: 'preserve', option: 'null' } } } })[0]?.files ?? [];
+      const core = evalCoreRule(src, 'cb', 'f', [
+        {
+          kind: 'set',
+          elements: [
+            { kind: 'enum', area: 'cb', name: 'Prio', member: 'a_second', ordinal: 1 },
+            { kind: 'enum', area: 'cb', name: 'Prio', member: 'z_first', ordinal: 0 },
+            { kind: 'enum', area: 'cb', name: 'Prio', member: 'm_third', ordinal: 2 },
+          ],
+        },
+      ]);
+      const coreOk =
+        core !== 'THROW' &&
+        core.kind === 'list' &&
+        JSON.stringify(core.elements.map(e => (e.kind === 'enum' ? e.member : ''))) === JSON.stringify(['z_first', 'a_second', 'm_third']);
+      const tsFiles =
+        emitProgram(res.program, {
+          registry: new EmitterRegistry().register(tsAppEmitter),
+          targets: ['ts-app'],
+          targetOptions: { 'ts-app': { codegen: { pub_only: true, int: 'bigint', field_case: 'preserve', option: 'null' } } },
+        })[0]?.files ?? [];
       const tsMod = findTsRulesFile(tsFiles);
-      const tsOk = tsMod ? runInTempDir('canon-t2-enum-ts-', tsFiles, dir => execTsDriver(dir, `import { f } from './${tsMod.path}';\nconst got = f(new Set(['a_second', 'z_first', 'm_third']));\nif (JSON.stringify(got) !== '["z_first","a_second","m_third"]') process.exit(1);\n`).status === 0) : false;
-      const pyFiles = emitProgram(res.program, { registry: new EmitterRegistry().register(pythonAppEmitter), targets: ['python-app'] })[0]?.files ?? [];
+      const tsOk = tsMod
+        ? runInTempDir(
+            'canon-t2-enum-ts-',
+            tsFiles,
+            dir =>
+              execTsDriver(
+                dir,
+                `import { f } from './${tsMod.path}';\nconst got = f(new Set(['a_second', 'z_first', 'm_third']));\nif (JSON.stringify(got) !== '["z_first","a_second","m_third"]') process.exit(1);\n`,
+              ).status === 0,
+          )
+        : false;
+      const pyFiles =
+        emitProgram(res.program, { registry: new EmitterRegistry().register(pythonAppEmitter), targets: ['python-app'] })[0]?.files ?? [];
       const pyMod = findPyFile(pyFiles);
-      const pyOk = pyMod ? runInTempDir('canon-t2-enum-py-', pyFiles, dir => execPyDriver(dir, [pyMod.path], `from ${pyMod.path.replace(/\.py$/, '').replaceAll('/', '.')} import f\nassert list(f(frozenset(['a_second', 'z_first', 'm_third']))) == ['z_first', 'a_second', 'm_third']\n`).status === 0) : false;
+      const pyOk = pyMod
+        ? runInTempDir(
+            'canon-t2-enum-py-',
+            pyFiles,
+            dir =>
+              execPyDriver(
+                dir,
+                [pyMod.path],
+                `from ${pyMod.path.replace(/\.py$/, '').replaceAll('/', '.')} import f\nassert list(f(frozenset(['a_second', 'z_first', 'm_third']))) == ['z_first', 'a_second', 'm_third']\n`,
+              ).status === 0,
+          )
+        : false;
       ok = coreOk && tsOk && pyOk;
       break;
     }
@@ -461,19 +649,83 @@ export function liveCombinatorCheck(c: string): boolean {
       const res = checkInline(src, 'cb.canon');
       if (!res.program) break;
       const core = evalCoreRule(src, 'cb', 'f', []);
-      const coreOk = core !== 'THROW' && core.kind === 'tuple' && core.elements[0]?.kind === 'int' && core.elements[0].value === 1n && core.elements[1]?.kind === 'int' && core.elements[1].value === 2n;
-      const tsFiles = emitProgram(res.program, { registry: new EmitterRegistry().register(tsAppEmitter), targets: ['ts-app'], targetOptions: { 'ts-app': { codegen: { pub_only: true, int: 'bigint', field_case: 'preserve', option: 'null' } } } })[0]?.files ?? [];
+      const coreOk =
+        core !== 'THROW' &&
+        core.kind === 'tuple' &&
+        core.elements[0]?.kind === 'int' &&
+        core.elements[0].value === 1n &&
+        core.elements[1]?.kind === 'int' &&
+        core.elements[1].value === 2n;
+      const tsFiles =
+        emitProgram(res.program, {
+          registry: new EmitterRegistry().register(tsAppEmitter),
+          targets: ['ts-app'],
+          targetOptions: { 'ts-app': { codegen: { pub_only: true, int: 'bigint', field_case: 'preserve', option: 'null' } } },
+        })[0]?.files ?? [];
       const tsMod = findTsRulesFile(tsFiles);
-      const tsOk = tsMod ? runInTempDir('canon-t2-mm-ts-', tsFiles, dir => execTsDriver(dir, `import { f } from './${tsMod.path}';\nconst [a, b] = f();\nif (a !== 1n || b !== 2n) process.exit(1);\n`).status === 0) : false;
-      const pyFiles = emitProgram(res.program, { registry: new EmitterRegistry().register(pythonAppEmitter), targets: ['python-app'] })[0]?.files ?? [];
+      const tsOk = tsMod
+        ? runInTempDir(
+            'canon-t2-mm-ts-',
+            tsFiles,
+            dir =>
+              execTsDriver(dir, `import { f } from './${tsMod.path}';\nconst [a, b] = f();\nif (a !== 1n || b !== 2n) process.exit(1);\n`)
+                .status === 0,
+          )
+        : false;
+      const pyFiles =
+        emitProgram(res.program, { registry: new EmitterRegistry().register(pythonAppEmitter), targets: ['python-app'] })[0]?.files ?? [];
       const pyMod = findPyFile(pyFiles);
-      const pyOk = pyMod ? runInTempDir('canon-t2-mm-py-', pyFiles, dir => execPyDriver(dir, [pyMod.path], `from ${pyMod.path.replace(/\.py$/, '').replaceAll('/', '.')} import f\nassert tuple(f()) == (1, 2)\n`).status === 0) : false;
-      const tsStoreFiles = emitProgram(res.program, { registry: new EmitterRegistry().register(tsStoreEmitter), targets: ['ts-store'], targetOptions: { 'ts-store': { codegen: { pub_only: true } } } })[0]?.files ?? [];
+      const pyOk = pyMod
+        ? runInTempDir(
+            'canon-t2-mm-py-',
+            pyFiles,
+            dir =>
+              execPyDriver(
+                dir,
+                [pyMod.path],
+                `from ${pyMod.path.replace(/\.py$/, '').replaceAll('/', '.')} import f\nassert tuple(f()) == (1, 2)\n`,
+              ).status === 0,
+          )
+        : false;
+      const tsStoreFiles =
+        emitProgram(res.program, {
+          registry: new EmitterRegistry().register(tsStoreEmitter),
+          targets: ['ts-store'],
+          targetOptions: { 'ts-store': { codegen: { pub_only: true } } },
+        })[0]?.files ?? [];
       const tsStoreCmd = tsStoreFiles.find(f => f.path.includes('cb.commands.canon.ts'));
       const tsStoreMem = tsStoreFiles.find(f => f.path.includes('cb.inmemory.canon.ts'));
-      const tsStoreOk = tsStoreCmd && tsStoreMem ? runInTempDir('canon-t2-mms-ts-', tsStoreFiles, dir => execTsDriver(dir, `import { InMemoryCbStorePort } from './${tsStoreMem.path}';\nimport { q } from './${tsStoreCmd.path}';\nconst [a, b] = await q(new InMemoryCbStorePort());\nif (a !== 1n || b !== 2n) process.exit(1);\n`).status === 0) : false;
-      const pyStoreFiles = emitProgram(res.program, { registry: new EmitterRegistry().register(pythonStoreEmitter), targets: ['py-store'], targetOptions: { 'py-store': { codegen: { pub_only: true } } } })[0]?.files ?? [];
-      const pyStoreOk = pyStoreFiles.length > 0 ? runInTempDir('canon-t2-mms-py-', pyStoreFiles, dir => execPyDriver(dir, pyStoreFiles.map(x => x.path), `import asyncio\nfrom cb_inmemory_canon import InMemoryCbStorePort\nfrom cb_commands_canon import q\nasync def main(): assert tuple(await q(InMemoryCbStorePort())) == (1, 2)\nasyncio.run(main())\n`).status === 0) : false;
+      const tsStoreOk =
+        tsStoreCmd && tsStoreMem
+          ? runInTempDir(
+              'canon-t2-mms-ts-',
+              tsStoreFiles,
+              dir =>
+                execTsDriver(
+                  dir,
+                  `import { InMemoryCbStorePort } from './${tsStoreMem.path}';\nimport { q } from './${tsStoreCmd.path}';\nconst [a, b] = await q(new InMemoryCbStorePort());\nif (a !== 1n || b !== 2n) process.exit(1);\n`,
+                ).status === 0,
+            )
+          : false;
+      const pyStoreFiles =
+        emitProgram(res.program, {
+          registry: new EmitterRegistry().register(pythonStoreEmitter),
+          targets: ['py-store'],
+          targetOptions: { 'py-store': { codegen: { pub_only: true } } },
+        })[0]?.files ?? [];
+      const pyStoreOk =
+        pyStoreFiles.length > 0
+          ? runInTempDir(
+              'canon-t2-mms-py-',
+              pyStoreFiles,
+              dir =>
+                execPyDriver(
+                  dir,
+                  pyStoreFiles.map(x => x.path),
+                  `import asyncio\nfrom cb_inmemory_canon import InMemoryCbStorePort\nfrom cb_commands_canon import q\nasync def main(): assert tuple(await q(InMemoryCbStorePort())) == (1, 2)\nasyncio.run(main())\n`,
+                ).status === 0,
+            )
+          : false;
       ok = coreOk && tsOk && pyOk && tsStoreOk && pyStoreOk;
       break;
     }

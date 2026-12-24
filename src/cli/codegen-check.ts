@@ -17,7 +17,7 @@ import {
   type ProgramEnv,
 } from '../core/index.ts';
 import { tsAppCodegenCheckExit, tsAppOutRootMode } from '../targets/ts/canon_typescript.rules.canon.ts';
-import { buildTargetLockEntries, verifyCodegenOutputs } from './generated-lock.ts';
+import { buildTargetLockEntries, isFeatureScopedLockKey, sha256Text, verifyCodegenOutputs } from './generated-lock.ts';
 import { resolveCliCodegenTarget } from './target-resolve.ts';
 
 /** Resolves CLI `--target` names against built-in Option A targets and custom registered emitters. */
@@ -148,9 +148,8 @@ export function buildCodegenTargetOptions(
     const { out_dir: _drop, ...rest } = cfg;
     return { ...rest, areas: {} };
   };
-  const needsFallbackDir = (
-    cfg: { readonly out_dir?: string; readonly areas: Readonly<Record<string, string>> } | undefined,
-  ): boolean => !usedExplicitOutDir && cfg !== undefined && cfg.out_dir === undefined && Object.keys(cfg.areas).length > 0;
+  const needsFallbackDir = (cfg: { readonly out_dir?: string; readonly areas: Readonly<Record<string, string>> } | undefined): boolean =>
+    !usedExplicitOutDir && cfg !== undefined && cfg.out_dir === undefined && Object.keys(cfg.areas).length > 0;
 
   const rawTs = config.codegen.ts;
   const tsCodegen = rawTs !== undefined && usedExplicitOutDir ? { ...stripRouting(rawTs), runtime_roots: [] } : rawTs;
@@ -169,10 +168,7 @@ export function buildCodegenTargetOptions(
       ...(pyCodegen !== undefined ? { codegen: pyCodegen } : {}),
       ...(needsFallbackDir(rawPy) ? { defaultOutDir: config.project.gen_dir } : {}),
     },
-    'json-schema': {
-      codec: config.codec,
-      ...(usedExplicitOutDir ? {} : { defaultOutDir: config.project.gen_dir }),
-    },
+    'json-schema': { codec: config.codec, ...(usedExplicitOutDir ? {} : { defaultOutDir: config.project.gen_dir }) },
   };
 }
 
@@ -184,13 +180,10 @@ export function isRoutedCodegenTarget(
 ): boolean {
   if (targetId !== 'ts' && targetId !== 'python') return false;
   const cfg = targetOptions?.[targetId]?.codegen as
-    | { readonly out_dir?: string; readonly areas?: Readonly<Record<string, string>> }
-    | undefined;
+    { readonly out_dir?: string; readonly areas?: Readonly<Record<string, string>> } | undefined;
   return (
-    tsAppOutRootMode(
-      usedExplicitOutDir,
-      cfg !== undefined && (cfg.out_dir !== undefined || Object.keys(cfg.areas ?? {}).length > 0),
-    ) === 'workspace_routed'
+    tsAppOutRootMode(usedExplicitOutDir, cfg !== undefined && (cfg.out_dir !== undefined || Object.keys(cfg.areas ?? {}).length > 0)) ===
+    'workspace_routed'
   );
 }
 
@@ -247,6 +240,10 @@ function resolveCheckCodegenTargetIds(
       corruptLock = true;
     } else {
       for (const id of Object.keys(parsedLock.targets).sort()) {
+        if (isFeatureScopedLockKey(id)) {
+          addId(id);
+          continue;
+        }
         const res = resolveCliCodegenTarget(id);
         addId(res.ok ? res.id : id);
       }
@@ -290,19 +287,61 @@ export async function checkWorkspaceCodegenFreshness(params: {
     registry.register((await import('../targets/python/family.ts')).pythonFamilyEmitter);
   }
 
-  const missingEmitters = targetIds.filter(id => !registry.has(id));
-  const checkableTargets = targetIds.filter(id => registry.has(id));
-  const diags: Diagnostic[] = missingEmitters.map(id =>
-    makeDiagnostic(
-      'W524',
-      GENERATED_LOCK_REL_PATH,
-      zeroSpan,
-      `Generated lockfile target "${id}" uses a custom emitter that cannot be checked by "canon check --codegen".`,
-      {
-        severity: 'warning',
-        because: `Target "${id}" is recorded in ${GENERATED_LOCK_REL_PATH} but has no built-in emitter.`,
-        hint: `Run "canon codegen --emitter <module> --target ${id} --check" to verify custom emitter output.`,
-      },
+  const scopedLockTargets = targetIds.filter(id => isFeatureScopedLockKey(id));
+  const missingEmitters = targetIds.filter(id => !isFeatureScopedLockKey(id) && !registry.has(id));
+  const checkableTargets = targetIds.filter(id => !isFeatureScopedLockKey(id) && registry.has(id));
+  const diags: Diagnostic[] = [];
+  if (scopedLockTargets.length > 0) {
+    const lockPath = join(workspaceRoot, GENERATED_LOCK_REL_PATH);
+    const parsedLock = existsSync(lockPath) ? parseGeneratedLock(readFileSync(lockPath, 'utf8')) : null;
+    if (parsedLock !== null) {
+      const rootAbs = resolve(workspaceRoot);
+      for (const scopedId of scopedLockTargets) {
+        const filesMap = parsedLock.targets[scopedId];
+        if (filesMap === undefined) continue;
+        for (const [relPath, expectedHash] of Object.entries(filesMap).sort(([a], [b]) => a.localeCompare(b))) {
+          const absPath = resolve(rootAbs, relPath);
+          const normRel = toPosixPath(relative(rootAbs, absPath));
+          if (normRel.length === 0 || normRel === '..' || normRel.startsWith('../') || /^[A-Za-z]:/.test(normRel)) {
+            diags.push(
+              makeDiagnostic('E523', relPath, zeroSpan, `Generated artifact "${relPath}" escapes workspace root.`, {
+                because: `Locked entry under "${scopedId}" must stay inside the workspace.`,
+              }),
+            );
+            continue;
+          }
+          if (!existsSync(absPath)) {
+            diags.push(
+              makeDiagnostic('E523', normRel, zeroSpan, `Generated artifact "${normRel}" is missing.`, {
+                because: `Locked entry under "${scopedId}" is missing from disk.`,
+                hint: `Run "canon codegen --target ${scopedId.split(':')[0]} --features ${scopedId.split(':')[1]!.replaceAll('+', ',')}" to regenerate.`,
+              }),
+            );
+          } else if (sha256Text(readFileSync(absPath, 'utf8')) !== expectedHash) {
+            diags.push(
+              makeDiagnostic('E523', normRel, zeroSpan, `Generated artifact "${normRel}" is stale.`, {
+                because: `File digest does not match ${GENERATED_LOCK_REL_PATH} target "${scopedId}".`,
+                hint: `Run "canon codegen --target ${scopedId.split(':')[0]} --features ${scopedId.split(':')[1]!.replaceAll('+', ',')}" to regenerate.`,
+              }),
+            );
+          }
+        }
+      }
+    }
+  }
+  diags.push(
+    ...missingEmitters.map(id =>
+      makeDiagnostic(
+        'W524',
+        GENERATED_LOCK_REL_PATH,
+        zeroSpan,
+        `Generated lockfile target "${id}" uses a custom emitter that cannot be checked by "canon check --codegen".`,
+        {
+          severity: 'warning',
+          because: `Target "${id}" is recorded in ${GENERATED_LOCK_REL_PATH} but has no built-in emitter.`,
+          hint: `Run "canon codegen --emitter <module> --target ${id} --check" to verify custom emitter output.`,
+        },
+      ),
     ),
   );
   if (checkableTargets.length === 0) return diags;

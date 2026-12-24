@@ -254,7 +254,7 @@ describe('Shared Conformance Suite — P2 CLI/Scale, Case Study, and Release Tar
 
     // Extract first fenced refund_policy snippet from README.md and run via Node
     const readme = readFileSync(join(ROOT, 'README.md'), 'utf8');
-    const m = /```canon\r?\n(canon 0\.8[\s\S]*?refund_policy[\s\S]*?)\r?\n```/.exec(readme);
+    const m = /```canon\r?\n(canon 0\.[89][\s\S]*?refund_policy[\s\S]*?)\r?\n```/.exec(readme);
     expect(m?.[1]).toBeDefined();
     writeFileSync(join(extProj, 'refund_policy.canon'), `${m![1]!}\n`);
     const chkOk = spawnSync('node', [cliBin, 'check', 'refund_policy.canon'], { cwd: extProj, encoding: 'utf8' });

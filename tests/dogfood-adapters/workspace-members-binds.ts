@@ -15,10 +15,7 @@ import {
   validateWorkspaceRootConfig,
   type WorkspaceMember,
 } from '../../src/cli/workspace-members.ts';
-import {
-  DEFAULT_CANON_CONFIG,
-  type CanonConfig,
-} from '../../src/core/config.ts';
+import { DEFAULT_CANON_CONFIG, type CanonConfig } from '../../src/core/config.ts';
 import { ROOT, withTempWorkspace } from './probe-helpers.ts';
 
 function runSrcCanonCli(args: readonly string[], cwd: string) {
@@ -52,9 +49,7 @@ export function liveWorkspaceValidation(
   } else {
     const files: Record<string, string> = {
       'canon.toml': `[workspace]\nmembers = ["packages/*"]\n`,
-      'packages/a/canon.toml': memberHasNestedWorkspace
-        ? `[workspace]\nmembers = ["sub/*"]\n`
-        : `[project]\nspecs_dir = "specs"\n`,
+      'packages/a/canon.toml': memberHasNestedWorkspace ? `[workspace]\nmembers = ["sub/*"]\n` : `[project]\nspecs_dir = "specs"\n`,
     };
     verdict = withTempWorkspace('ws-val', files, dir => {
       const res = discoverWorkspaceMembers(dir, config);
@@ -95,11 +90,7 @@ export function liveWorkspaceExcludeFilter(matchedMembers: boolean, matchedExclu
 
 const extCache = new Map<string, MemberExtendsVerdict>();
 /** Calls live `resolveMemberExtendsConfig` on real root/member TOML files. */
-export function liveMemberExtends(
-  source: ExtendsSource,
-  targetExists: boolean,
-  hasCycle: boolean,
-): MemberExtendsVerdict {
+export function liveMemberExtends(source: ExtendsSource, targetExists: boolean, hasCycle: boolean): MemberExtendsVerdict {
   const key = `${source}|${targetExists}|${hasCycle}`;
   const cached = extCache.get(key);
   if (cached !== undefined) return cached;
@@ -113,9 +104,7 @@ export function liveMemberExtends(
           ? `extends = "//"\n[project]\nspecs_dir = "specs"\n`
           : `extends = "${hasCycle ? './self.toml' : '../shared.toml'}"\n[project]\nspecs_dir = "specs"\n`;
 
-  const files: Record<string, string> = {
-    'packages/a/canon.toml': memberToml,
-  };
+  const files: Record<string, string> = { 'packages/a/canon.toml': memberToml };
   if (source === 'ext_workspace_root' && targetExists) {
     files['canon.toml'] = hasCycle
       ? `extends = "./packages/a/canon.toml"\n[workspace]\nmembers = ["packages/*"]\n`
@@ -164,15 +153,11 @@ enabled = true
 features = ["app", "zod"]
 `;
   const memberText = `extends = "//"\n[project]\n`;
-  const merged = withTempWorkspace(
-    'ws-sec',
-    { 'canon.toml': rootText, 'packages/a/canon.toml': memberText },
-    dir => {
-      const res = resolveMemberExtendsConfig(join(dir, 'packages/a/canon.toml'), memberText);
-      if (!res.ok) throw new Error(res.error);
-      return res.config;
-    },
-  );
+  const merged = withTempWorkspace('ws-sec', { 'canon.toml': rootText, 'packages/a/canon.toml': memberText }, dir => {
+    const res = resolveMemberExtendsConfig(join(dir, 'packages/a/canon.toml'), memberText);
+    if (!res.ok) throw new Error(res.error);
+    return res.config;
+  });
 
   const inherited: boolean =
     section === 'sec_codec'
@@ -200,32 +185,18 @@ features = ["app", "zod"]
 }
 
 /** Calls live `filterWorkspaceMembers` with real `WorkspaceMember` entries. */
-export function liveMemberSelection(
-  hasFilter: boolean,
-  matchesRelPosixPath: boolean,
-  matchesBasename: boolean,
-): MemberSelectVerdict {
+export function liveMemberSelection(hasFilter: boolean, matchesRelPosixPath: boolean, matchesBasename: boolean): MemberSelectVerdict {
   const members: readonly WorkspaceMember[] = [
     { relPath: 'packages/celo', name: 'celo', dir: '/ws/packages/celo', configPath: '/ws/packages/celo/canon.toml' },
     { relPath: 'packages/server', name: 'server', dir: '/ws/packages/server', configPath: '/ws/packages/server/canon.toml' },
   ];
-  const filters = !hasFilter
-    ? []
-    : matchesRelPosixPath
-      ? ['packages/celo']
-      : matchesBasename
-        ? ['server']
-        : ['nonexistent'];
+  const filters = !hasFilter ? [] : matchesRelPosixPath ? ['packages/celo'] : matchesBasename ? ['server'] : ['nonexistent'];
   return filterWorkspaceMembers(members, filters).verdict;
 }
 
 const exitCache = new Map<string, bigint>();
 /** Spawns live CLI `canon check` in a real temp workspace to verify multi-member exit codes. */
-export function liveMultiMemberExit(
-  selectionValid: boolean,
-  allMembersPassed: boolean,
-  hasUsageError: boolean,
-): bigint {
+export function liveMultiMemberExit(selectionValid: boolean, allMembersPassed: boolean, hasUsageError: boolean): bigint {
   const key = `${selectionValid}|${allMembersPassed}|${hasUsageError}`;
   const cached = exitCache.get(key);
   if (cached !== undefined) return cached;
@@ -237,11 +208,7 @@ export function liveMultiMemberExit(
     'packages/a/canon.toml': `extends = "//"\n[project]\nspecs_dir = "specs"\n`,
     'packages/a/specs/a.canon': allMembersPassed ? okSpec : badSpec,
   };
-  const args = hasUsageError
-    ? ['check', '--member']
-    : !selectionValid
-      ? ['check', '-p', 'does-not-exist']
-      : ['check'];
+  const args = hasUsageError ? ['check', '--member'] : !selectionValid ? ['check', '-p', 'does-not-exist'] : ['check'];
 
   const code = withTempWorkspace('ws-exit', files, dir => {
     const res = runSrcCanonCli(args, dir);

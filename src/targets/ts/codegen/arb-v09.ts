@@ -37,36 +37,64 @@ export function extractLinearDecimalBounds(
     const diff = scale - lit.scale;
     if (diff >= 0) {
       const v = lit.mantissa * pow10(diff);
-      if (op === '>=') { if (v > min) min = v; }
-      else if (op === '>') { if (v + 1n > min) min = v + 1n; }
-      else if (op === '<=') { if (v < max) max = v; }
-      else if (op === '<') { if (v - 1n < max) max = v - 1n; }
-      else { if (v > min) min = v; if (v < max) max = v; }
+      if (op === '>=') {
+        if (v > min) min = v;
+      } else if (op === '>') {
+        if (v + 1n > min) min = v + 1n;
+      } else if (op === '<=') {
+        if (v < max) max = v;
+      } else if (op === '<') {
+        if (v - 1n < max) max = v - 1n;
+      } else {
+        if (v > min) min = v;
+        if (v < max) max = v;
+      }
       return;
     }
     const factor = pow10(-diff);
     const exact = lit.mantissa % factor === 0n;
     const lo = roundBigIntRatio(lit.mantissa, factor, 'ceil');
     const hi = roundBigIntRatio(lit.mantissa, factor, 'floor');
-    if (op === '>=') { if (lo > min) min = lo; }
-    else if (op === '>') { const b = exact ? hi + 1n : lo; if (b > min) min = b; }
-    else if (op === '<=') { if (hi < max) max = hi; }
-    else if (op === '<') { const b = exact ? lo - 1n : hi; if (b < max) max = b; }
-    else if (exact) { if (lo > min) min = lo; if (hi < max) max = hi; }
-    else { min = 1n; max = 0n; }
+    if (op === '>=') {
+      if (lo > min) min = lo;
+    } else if (op === '>') {
+      const b = exact ? hi + 1n : lo;
+      if (b > min) min = b;
+    } else if (op === '<=') {
+      if (hi < max) max = hi;
+    } else if (op === '<') {
+      const b = exact ? lo - 1n : hi;
+      if (b < max) max = b;
+    } else if (exact) {
+      if (lo > min) min = lo;
+      if (hi < max) max = hi;
+    } else {
+      min = 1n;
+      max = 0n;
+    }
   };
 
   const walk = (e: Expr): void => {
     const u = unwrapParen(e);
-    if (u.kind === 'binary' && u.op === 'and') { walk(u.left); walk(u.right); return; }
+    if (u.kind === 'binary' && u.op === 'and') {
+      walk(u.left);
+      walk(u.right);
+      return;
+    }
     if (u.kind === 'binary' && (u.op === '<' || u.op === '<=' || u.op === '>' || u.op === '>=' || u.op === '==')) {
       if (isSelfExpr(u.left)) {
         const lit = decimalLitOf(u.right);
-        if (lit !== null) { apply(u.op, lit); return; }
+        if (lit !== null) {
+          apply(u.op, lit);
+          return;
+        }
       }
       if (isSelfExpr(u.right)) {
         const lit = decimalLitOf(u.left);
-        if (lit !== null) { apply(flipComparisonOp(u.op), lit); return; }
+        if (lit !== null) {
+          apply(flipComparisonOp(u.op), lit);
+          return;
+        }
       }
     }
     hasNonLinear = true;
@@ -99,11 +127,7 @@ export function compileDecimalArbitrary(
 }
 
 /** Emits a `fast-check` arbitrary for `Interval<T>` with `start <= end` and empty-interval bias. */
-export function compileIntervalArbitrary(
-  t: Extract<SemType, { kind: 'interval' }>,
-  ctx: CompileContext,
-  elemArb: string,
-): string {
+export function compileIntervalArbitrary(t: Extract<SemType, { kind: 'interval' }>, ctx: CompileContext, elemArb: string): string {
   const elTs = resolveTypeNameTS(t.elem, ctx);
   const cmp = compareFnExprForType(t.elem, ctx);
   const nonEmptyOrOrdered = `fc.tuple(${elemArb}, ${elemArb}).map(([a, b]): CanonInterval<${elTs}> => (${cmp})(a, b) <= 0 ? intervalOf(a, b, ${cmp}) : intervalOf(b, a, ${cmp}))`;

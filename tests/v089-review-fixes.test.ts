@@ -158,7 +158,9 @@ pub rule ok_fn(x: Int) -> Int
 `,
       'src/app.ts': `import { ok_fn } from './good.rules.canon.ts'; export const v = ok_fn(1);`,
     });
-    expect(spawnSync('node', [CLI_DIST, 'codegen', '--target', 'ts', '--features', 'app'], { cwd: wsParse, encoding: 'utf8' }).status).toBe(0);
+    expect(spawnSync('node', [CLI_DIST, 'codegen', '--target', 'ts', '--features', 'app'], { cwd: wsParse, encoding: 'utf8' }).status).toBe(
+      0,
+    );
 
     // Introduce parse error: must emit E101 without spurious E523 against truncated ProgramEnv
     writeFileSync(join(wsParse, 'specs/good.canon'), 'canon 0.8\narea good\npub rule broken( = 1\n', 'utf8');
@@ -197,6 +199,9 @@ target = "typescript"
 
 [boundaries]
 banned_calls = [{ folders = ["src/"], patterns = ["Date.now"] }]
+
+[codegen.python]
+features = ["app"]
 `,
       'specs/mini.canon': `canon 0.8
 area mini
@@ -206,7 +211,9 @@ rule f(x: Int) -> Int
 `,
       'src/use_date.ts': 'export const t = Date.now();\n',
     });
-    expect(spawnSync('node', [CLI_DIST, 'codegen', '--target', 'python', '--features', 'app'], { cwd: wsPyTarget, encoding: 'utf8' }).status).toBe(0);
+    expect(
+      spawnSync('node', [CLI_DIST, 'codegen', '--target', 'python', '--features', 'app'], { cwd: wsPyTarget, encoding: 'utf8' }).status,
+    ).toBe(0);
     const pyCheck = spawnSync('node', [CLI_DIST, 'check', '--codegen', '--target', 'python', '--json'], {
       cwd: wsPyTarget,
       encoding: 'utf8',

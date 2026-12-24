@@ -1,6 +1,13 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { clauseMatchesTarget, type CanonConfig, type Diagnostic, type ObligationOutcome, type ProgramEnv, type WitnessFileInput } from '../core/index.ts';
+import {
+  clauseMatchesTarget,
+  type CanonConfig,
+  type Diagnostic,
+  type ObligationOutcome,
+  type ProgramEnv,
+  type WitnessFileInput,
+} from '../core/index.ts';
 
 export interface PythonAreasTestParams {
   readonly program: ProgramEnv;

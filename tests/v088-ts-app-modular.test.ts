@@ -699,7 +699,9 @@ rule open_door(req: DoorReq) -> Bool because "Door rejects active when elidable.
     writeFileSync(join(ws, 'src/core/filing/service.ts'), 'export const y = 1;\n', 'utf8');
     const origFilingRules = readFileSync(join(ws, 'src/core/filing/filing.rules.canon.ts'), 'utf8');
     writeFileSync(join(ws, 'src/core/filing/filing.rules.canon.ts'), `${origFilingRules}\n${longFn}`, 'utf8');
-    expect(spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app', '--check'], { cwd: ws, encoding: 'utf8' }).status).toBe(1);
+    expect(spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app', '--check'], { cwd: ws, encoding: 'utf8' }).status).toBe(
+      1,
+    );
     const chkTamper = spawnSync('bun', [BIN, 'check', '--no-cache', '--json'], { cwd: ws, encoding: 'utf8' });
     const tamperJson = JSON.parse(chkTamper.stdout) as readonly { code: string; file: string }[];
     expect(tamperJson.filter(d => d.code === 'W514').map(d => d.file)).toContain('src/core/filing/filing.rules.canon.ts');
@@ -730,7 +732,10 @@ rule open_door(req: DoorReq) -> Bool because "Door rejects active when elidable.
     expect({ status: partialChk.status, err: partialChk.stderr }).toEqual({ status: 0, err: '' });
 
     // 9. Explicit --out-dir overrides [codegen.ts] routing without double-nesting out_dir
-    const explicitOut = spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app', '--out-dir', 'custom-out'], { cwd: ws, encoding: 'utf8' });
+    const explicitOut = spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app', '--out-dir', 'custom-out'], {
+      cwd: ws,
+      encoding: 'utf8',
+    });
     expect({ status: explicitOut.status, err: explicitOut.stderr }).toEqual({ status: 0, err: '' });
     expect(existsSync(join(ws, 'custom-out/_runtime.canon.ts'))).toBe(true);
     expect(existsSync(join(ws, 'custom-out/metior.rules.canon.ts'))).toBe(true);
@@ -756,10 +761,14 @@ file_suffix = ".canon.ts"
     expect({ status: cgPruned.status, err: cgPruned.stderr }).toEqual({ status: 0, err: '' });
     const prunedLock = JSON.parse(readFileSync(join(ws, 'canon.lock.json'), 'utf8')) as { targets: Record<string, unknown> };
     expect(prunedLock.targets['ts-app']).toBeUndefined();
-    expect(spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app', '--check'], { cwd: ws, encoding: 'utf8' }).status).toBe(0);
+    expect(spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app', '--check'], { cwd: ws, encoding: 'utf8' }).status).toBe(
+      0,
+    );
     // Re-introducing a stale lock entry causes --check to exit 1 when outputs moved inside project.gen_dir
     writeFileSync(join(ws, 'canon.lock.json'), JSON.stringify({ version: 1, targets: { ts: { 'stale.ts': 'abc' } } }), 'utf8');
-    expect(spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app', '--check'], { cwd: ws, encoding: 'utf8' }).status).toBe(1);
+    expect(spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app', '--check'], { cwd: ws, encoding: 'utf8' }).status).toBe(
+      1,
+    );
   });
 
   test('avoids camelCase helper name collisions with _runtime and inlines where rules in split=["types"]', () => {

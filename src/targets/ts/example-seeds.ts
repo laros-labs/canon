@@ -4,16 +4,22 @@ import { resolveActionCallForState, type ActionCallLike, type OracleModuleLike, 
 import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
 import type { CanonValue } from '../../core/eval/values.ts';
 import { needsBoxedOption } from '../../core/ir/canonical.ts';
-import { verifyExamples } from '../../core/runtime/examples.ts';
+import { verifyExamples, type ExecutedExampleStep } from '../../core/runtime/examples.ts';
 import { createRuntimeInitialState } from '../../core/runtime/state.ts';
 import type { RuntimeState } from '../../core/runtime/types.ts';
 import { compareCodePoints } from '../../core/tokens.ts';
 import { unwrapType, type SemType } from '../../core/types.ts';
 
+export interface HydrateExampleTrace {
+  readonly initialState: OracleStateLike;
+  readonly steps: readonly ActionCallLike[];
+}
+
 export interface AreaExampleSeeds {
   readonly prefixes: readonly (readonly ActionCallLike[])[];
   readonly states: readonly OracleStateLike[];
   readonly hydrateStates: readonly OracleStateLike[];
+  readonly hydrateTraces: readonly HydrateExampleTrace[];
 }
 
 export interface AdaptiveCandidateBatch {
@@ -92,12 +98,7 @@ export function canonValueToOracleArg(val: CanonValue, semType: SemType): unknow
   }
 }
 
-function runtimeStateToOracleState(
-  rs: RuntimeState,
-  targetArea: AreaEnv,
-  program: ProgramEnv,
-  depth = 0,
-): OracleStateLike {
+function runtimeStateToOracleState(rs: RuntimeState, targetArea: AreaEnv, program: ProgramEnv, depth = 0): OracleStateLike {
   const atoms: Record<string, EntityHandle[]> = {};
   for (const [k, vals] of rs.atoms) {
     atoms[k] = vals.map(v => (v.kind === 'handle' ? (`${v.entityKind}#${v.id}` as EntityHandle) : (`${k}#${String(v)}` as EntityHandle)));
@@ -166,8 +167,30 @@ function collectSeedBaseStates(oracle: OracleModuleLike, worldsHint?: readonly O
   return out;
 }
 
+function executedStepsToActionCalls(
+  steps: readonly ExecutedExampleStep[],
+  area: AreaEnv,
+  oracle: OracleModuleLike,
+  allowEnv: boolean,
+): ActionCallLike[] {
+  const calls: ActionCallLike[] = [];
+  for (const st of steps) {
+    if (!allowEnv && (oracle.ACTION_META[st.action]?.isEnv ?? false)) break;
+    const callable = area.callables.get(st.action);
+    if (callable === undefined) break;
+    const args: Record<string, unknown> = {};
+    for (let i = 0; i < callable.params.length; i++) {
+      const p = callable.params[i]!;
+      const v = st.argVals[i];
+      if (v !== undefined) args[p.name] = canonValueToOracleArg(v, p.type);
+    }
+    calls.push({ action: st.action, args });
+  }
+  return calls;
+}
+
 /**
- * Extracts passing `example` step prefixes, replayed oracle states, and `given`-seeded hydrate states for fuzz runs.
+ * Extracts passing `example` step prefixes, replayed oracle states, and `given`-seeded hydrate states/traces for fuzz runs.
  */
 export function collectAreaExampleSeeds(
   area: AreaEnv,
@@ -177,28 +200,18 @@ export function collectAreaExampleSeeds(
   worldsHint?: readonly OracleStateLike[],
 ): AreaExampleSeeds {
   const initRes = createRuntimeInitialState(area, program);
-  if ('error' in initRes) return { prefixes: [], states: [], hydrateStates: [] };
+  if ('error' in initRes) return { prefixes: [], states: [], hydrateStates: [], hydrateTraces: [] };
 
-  const seedInfo = verifyExamples(area, program, [], initRes.state, { draft: true });
+  const seedInfo = verifyExamples(area, program, [], initRes.state, { draft: true, seedCollection: true });
   const rawTraces = seedInfo.exampleActionTraces ?? [];
   const customExamples = seedInfo.customSetupExamples ?? [];
-  if (rawTraces.length === 0 && customExamples.length === 0) return { prefixes: [], states: [], hydrateStates: [] };
+  if (rawTraces.length === 0 && customExamples.length === 0) {
+    return { prefixes: [], states: [], hydrateStates: [], hydrateTraces: [] };
+  }
 
   const rawTracesAsCalls: ActionCallLike[][] = [];
   for (const steps of rawTraces) {
-    const calls: ActionCallLike[] = [];
-    for (const st of steps) {
-      if (!allowEnv && (oracle.ACTION_META[st.action]?.isEnv ?? false)) break;
-      const callable = area.callables.get(st.action);
-      if (callable === undefined) break;
-      const args: Record<string, unknown> = {};
-      for (let i = 0; i < callable.params.length; i++) {
-        const p = callable.params[i]!;
-        const v = st.argVals[i];
-        if (v !== undefined) args[p.name] = canonValueToOracleArg(v, p.type);
-      }
-      calls.push({ action: st.action, args });
-    }
+    const calls = executedStepsToActionCalls(steps, area, oracle, allowEnv);
     if (calls.length > 0) rawTracesAsCalls.push(calls);
   }
 
@@ -247,28 +260,49 @@ export function collectAreaExampleSeeds(
 
   const hydrateStates: OracleStateLike[] = [];
   const seenHydrate = new Set<string>();
-  const pushHydrate = (rs: RuntimeState): void => {
-    if (hydrateStates.length >= 64) return;
+  const hydrateTraces: HydrateExampleTrace[] = [];
+  const seenHydrateTraces = new Set<string>();
+  const pushHydrate = (rs: RuntimeState): OracleStateLike | null => {
     try {
       const os = runtimeStateToOracleState(rs, area, program);
-      const hk = oracle.serializeCanonJson({ e: os.entities, s: os.state, i: os.imported ?? null });
-      if (!seenHydrate.has(hk)) {
-        seenHydrate.add(hk);
-        hydrateStates.push(os);
+      if (hydrateStates.length < 64) {
+        const hk = oracle.serializeCanonJson({ e: os.entities, s: os.state, i: os.imported ?? null });
+        if (!seenHydrate.has(hk)) {
+          seenHydrate.add(hk);
+          hydrateStates.push(os);
+        }
       }
+      return os;
     } catch {
-      // Skip non-convertible custom-setup state cleanly
+      return null;
     }
   };
   for (const ex of customExamples) {
-    pushHydrate(ex.initialState);
+    const initOs = pushHydrate(ex.initialState);
+    if (initOs !== null && hydrateTraces.length < 64 && ex.steps.length > 0) {
+      const calls = executedStepsToActionCalls(ex.steps, area, oracle, allowEnv);
+      if (calls.length > 0) {
+        const tk = oracle.serializeCanonJson({
+          e: initOs.entities,
+          s: initOs.state,
+          i: initOs.imported ?? null,
+          steps: calls.map(c => ({ a: c.action, args: c.args })),
+        });
+        if (!seenHydrateTraces.has(tk)) {
+          seenHydrateTraces.add(tk);
+          hydrateTraces.push({ initialState: initOs, steps: calls });
+        }
+      }
+    }
     for (const rs of ex.reachedStates) pushHydrate(rs);
-    if (hydrateStates.length >= 64) break;
+    if (hydrateStates.length >= 64 && hydrateTraces.length >= 64) break;
   }
 
   const prefixEntries = [...seenPrefixes.values()];
-  prefixEntries.sort((a, b) => (a.isFull !== b.isFull ? (a.isFull ? -1 : 1) : b.seq.length - a.seq.length || compareCodePoints(a.key, b.key)));
-  return { prefixes: prefixEntries.slice(0, 64).map(e => e.seq), states: states.slice(0, 64), hydrateStates };
+  prefixEntries.sort((a, b) =>
+    a.isFull !== b.isFull ? (a.isFull ? -1 : 1) : b.seq.length - a.seq.length || compareCodePoints(a.key, b.key),
+  );
+  return { prefixes: prefixEntries.slice(0, 64).map(e => e.seq), states: states.slice(0, 64), hydrateStates, hydrateTraces };
 }
 
 const UNIFORM_OFFSETS = Array.from({ length: 120 }, (_, i) => i) as [number, ...number[]];

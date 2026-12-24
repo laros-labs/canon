@@ -27,7 +27,8 @@ import { validatePlan } from './plan-validate.ts';
 import type { IrArea, IrExpr } from './types.ts';
 
 function dualFnv1aHex(input: string): string {
-  let h1 = 0x811c9dc5, h2 = 0x9e3779b1;
+  let h1 = 0x811c9dc5,
+    h2 = 0x9e3779b1;
   for (let i = 0; i < input.length; i++) {
     const ch = input.charCodeAt(i);
     h1 = Math.imul(h1 ^ ch, 0x01000193) >>> 0;
@@ -39,23 +40,41 @@ function dualFnv1aHex(input: string): string {
 function stableSerializeValue(val: CanonValue | undefined): unknown {
   if (val === undefined) return null;
   switch (val.kind) {
-    case 'int': return { kind: 'int', value: val.value.toString() };
-    case 'decimal': return { kind: 'decimal', mantissa: val.mantissa.toString(), scale: val.scale };
+    case 'int':
+      return { kind: 'int', value: val.value.toString() };
+    case 'decimal':
+      return { kind: 'decimal', mantissa: val.mantissa.toString(), scale: val.scale };
     case 'timestamp':
-    case 'duration': return { kind: val.kind, ticks: val.ticks.toString() };
+    case 'duration':
+      return { kind: val.kind, ticks: val.ticks.toString() };
     case 'interval':
       return { kind: 'interval', start: stableSerializeValue(val.start), end: stableSerializeValue(val.end) };
-    case 'option': return { kind: 'option', value: val.value === null ? null : stableSerializeValue(val.value) };
-    case 'result': return { kind: 'result', ok: val.ok, value: stableSerializeValue(val.value) };
+    case 'option':
+      return { kind: 'option', value: val.value === null ? null : stableSerializeValue(val.value) };
+    case 'result':
+      return { kind: 'result', ok: val.ok, value: stableSerializeValue(val.value) };
     case 'set':
     case 'list':
-    case 'tuple': return { kind: val.kind, elements: val.elements.map(stableSerializeValue) };
-    case 'map': return { kind: 'map', entries: val.entries.map(e => [stableSerializeValue(e.key), stableSerializeValue(e.value)]) };
+    case 'tuple':
+      return { kind: val.kind, elements: val.elements.map(stableSerializeValue) };
+    case 'map':
+      return { kind: 'map', entries: val.entries.map(e => [stableSerializeValue(e.key), stableSerializeValue(e.value)]) };
     case 'record':
-      return { kind: 'record', ...(val.typeName !== undefined ? { typeName: val.typeName } : {}), fields: val.fields.map(f => [f.name, stableSerializeValue(f.value)]) };
+      return {
+        kind: 'record',
+        ...(val.typeName !== undefined ? { typeName: val.typeName } : {}),
+        fields: val.fields.map(f => [f.name, stableSerializeValue(f.value)]),
+      };
     case 'union':
-      return { kind: 'union', typeName: val.typeName, variant: val.variant, ordinal: val.ordinal, args: val.args.map(stableSerializeValue) };
-    default: return val;
+      return {
+        kind: 'union',
+        typeName: val.typeName,
+        variant: val.variant,
+        ordinal: val.ordinal,
+        args: val.args.map(stableSerializeValue),
+      };
+    default:
+      return val;
   }
 }
 
@@ -66,7 +85,9 @@ function buildOrdinals(members: readonly string[]): Readonly<Record<string, numb
 }
 
 function findDeclSpan(area: AreaEnv, program: ProgramEnv, targetArea: string, name: string, fallback: Span): Span {
-  return program.areas.get(targetArea)?.types.get(name)?.span ?? area.types.get(name)?.span ?? area.importedTypes.get(name)?.span ?? fallback;
+  return (
+    program.areas.get(targetArea)?.types.get(name)?.span ?? area.types.get(name)?.span ?? area.importedTypes.get(name)?.span ?? fallback
+  );
 }
 
 function collectEnumOrders(rootArea: AreaEnv, program: ProgramEnv): ReadonlyMap<string, EnumOrderDescriptor> {
@@ -86,7 +107,10 @@ function collectEnumOrders(rootArea: AreaEnv, program: ProgramEnv): ReadonlyMap<
         const key = `${t.area}.${t.name}`;
         if (descriptors.has(key)) return;
         descriptors.set(key, {
-          key, area: t.area, name: t.name, isSubset: false,
+          key,
+          area: t.area,
+          name: t.name,
+          isSubset: false,
           members: Object.freeze([...t.members]),
           ordinals: buildOrdinals(t.members),
           source: { area: t.area, symbol: t.name, span: findDeclSpan(rootArea, program, t.area, t.name, fallbackSpan) },
@@ -99,28 +123,51 @@ function collectEnumOrders(rootArea: AreaEnv, program: ProgramEnv): ReadonlyMap<
         const parentKey = `${t.parentEnum.area}.${t.parentEnum.name}`;
         const parentType = program.areas.get(t.parentEnum.area)?.types.get(t.parentEnum.name)?.semType;
         if (parentType !== undefined) registerType(parentType, fallbackSpan);
-        const parentOrdinals = descriptors.get(parentKey)?.ordinals ?? (t.parentMembers !== undefined ? buildOrdinals(t.parentMembers) : undefined);
+        const parentOrdinals =
+          descriptors.get(parentKey)?.ordinals ?? (t.parentMembers !== undefined ? buildOrdinals(t.parentMembers) : undefined);
         const ordinals: Record<string, number> = Object.create(null) as Record<string, number>;
         for (let i = 0; i < t.members.length; i++) {
           const member = t.members[i]!;
           ordinals[member] = parentOrdinals !== undefined && Object.hasOwn(parentOrdinals, member) ? parentOrdinals[member]! : i;
         }
         descriptors.set(key, {
-          key, area: t.area, name: t.name, isSubset: true, parentKey,
+          key,
+          area: t.area,
+          name: t.name,
+          isSubset: true,
+          parentKey,
           members: Object.freeze([...t.members]),
           ordinals: Object.freeze(ordinals),
           source: { area: t.area, symbol: t.name, span: findDeclSpan(rootArea, program, t.area, t.name, fallbackSpan) },
         });
         return;
       }
-      case 'option': case 'set': case 'list': case 'interval': registerType(t.elem, fallbackSpan); return;
-      case 'result': registerType(t.ok, fallbackSpan); registerType(t.err, fallbackSpan); return;
-      case 'map': registerType(t.key, fallbackSpan); registerType(t.value, fallbackSpan); return;
-      case 'tuple': for (const el of t.elems) registerType(el, fallbackSpan); return;
-      case 'refined_alias': registerType(t.base, fallbackSpan); return;
+      case 'option':
+      case 'set':
+      case 'list':
+      case 'interval':
+        registerType(t.elem, fallbackSpan);
+        return;
+      case 'result':
+        registerType(t.ok, fallbackSpan);
+        registerType(t.err, fallbackSpan);
+        return;
+      case 'map':
+        registerType(t.key, fallbackSpan);
+        registerType(t.value, fallbackSpan);
+        return;
+      case 'tuple':
+        for (const el of t.elems) registerType(el, fallbackSpan);
+        return;
+      case 'refined_alias':
+        registerType(t.base, fallbackSpan);
+        return;
       case 'record': {
-        const walk = () => { for (const ft of t.fields.values()) registerType(ft, fallbackSpan); };
-        if (t.name !== undefined) once(`rec:${t.area ?? ''}::${t.name}`, walk); else walk();
+        const walk = () => {
+          for (const ft of t.fields.values()) registerType(ft, fallbackSpan);
+        };
+        if (t.name !== undefined) once(`rec:${t.area ?? ''}::${t.name}`, walk);
+        else walk();
         return;
       }
       case 'union':
@@ -132,12 +179,17 @@ function collectEnumOrders(rootArea: AreaEnv, program: ProgramEnv): ReadonlyMap<
         });
         return;
       case 'entity':
-        once(`entity:${t.area}::${t.name}`, () => { for (const fi of t.fields.values()) registerType(fi.type, fallbackSpan); });
+        once(`entity:${t.area}::${t.name}`, () => {
+          for (const fi of t.fields.values()) registerType(fi.type, fallbackSpan);
+        });
         return;
       case 'atom':
-        once(`atom:${t.area}::${t.name}`, () => { for (const ft of t.fields.values()) registerType(ft, fallbackSpan); });
+        once(`atom:${t.area}::${t.name}`, () => {
+          for (const ft of t.fields.values()) registerType(ft, fallbackSpan);
+        });
         return;
-      default: return;
+      default:
+        return;
     }
   };
 
@@ -179,7 +231,16 @@ function evalDefaultEntry(
     const value = evalIrExpr(expr, new Map(), irArea, area, program, undefined, 0, undefined, expectedType);
     return { id, ownerKind, ownerName, fieldName, expectedType, status: 'ok', value, source };
   } catch (err) {
-    return { id, ownerKind, ownerName, fieldName, expectedType, status: 'non_closed', error: err instanceof Error ? err.message : String(err), source };
+    return {
+      id,
+      ownerKind,
+      ownerName,
+      fieldName,
+      expectedType,
+      status: 'non_closed',
+      error: err instanceof Error ? err.message : String(err),
+      source,
+    };
   }
 }
 
@@ -195,11 +256,20 @@ function collectClosedDefaults(area: AreaEnv, irArea: IrArea, program: ProgramEn
     symbol: string,
     span: Span,
   ): void => {
-    entries.push(evalDefaultEntry(
-      `${area.areaName}:${ownerKind}:${ownerName}.${fieldName}`,
-      ownerKind, ownerName, fieldName, expectedType, buildExpr, irArea, area, program,
-      { area: area.areaName, symbol, span },
-    ));
+    entries.push(
+      evalDefaultEntry(
+        `${area.areaName}:${ownerKind}:${ownerName}.${fieldName}`,
+        ownerKind,
+        ownerName,
+        fieldName,
+        expectedType,
+        buildExpr,
+        irArea,
+        area,
+        program,
+        { area: area.areaName, symbol, span },
+      ),
+    );
   };
 
   for (const sf of irArea.stateFields) {
@@ -239,7 +309,15 @@ export function lowerExecution(area: AreaEnv, program: ProgramEnv): ExecutionPla
     schemaVersion: 1,
     areaName: area.areaName,
     enumOrders: [...enumOrders.values()].map(d => [d.key, d.isSubset, d.parentKey ?? null, d.members, d.ordinals]),
-    closedDefaults: closedDefaults.map(d => [d.id, d.ownerKind, d.ownerName, d.fieldName, d.status, stableSerializeValue(d.value), d.error ?? null]),
+    closedDefaults: closedDefaults.map(d => [
+      d.id,
+      d.ownerKind,
+      d.ownerName,
+      d.fieldName,
+      d.status,
+      stableSerializeValue(d.value),
+      d.error ?? null,
+    ]),
     usedOps: [...new Set(usedOps.map(u => u.op))].sort(compareCodePoints),
     hasGhostLeak,
     missingBindings: missingBindings.length,

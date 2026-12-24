@@ -50,12 +50,7 @@ function emitEntityReadMethods(
         `                        continue`,
       );
     }
-    lines.push(
-      `            out.append(_row)`,
-      `        out.sort(key=lambda _r: _r.${keyAttr})`,
-      `        return tuple(out)`,
-      '',
-    );
+    lines.push(`            out.append(_row)`, `        out.sort(key=lambda _r: _r.${keyAttr})`, `        return tuple(out)`, '');
   }
   for (const ac of ent.acyclics) {
     const fPy = pySafeIdent(ac.field);
@@ -100,18 +95,15 @@ function emitEntityReadMethods(
 /** Emits `<area>_inmemory_canon.py` (zero-dep `InMemory<Area>StorePort` with `asyncio.Lock` & snapshot isolation). */
 export function emitStoreInMemoryPy(meta: StoreAreaMeta, program: ProgramEnv): string {
   const txPlan = planTransaction(meta.area, program);
-  const initByField = new Map(
-    txPlan.stateInitializers
-      .filter(d => d.ownerKind === 'state')
-      .map(d => [d.fieldName, d] as const),
-  );
+  const initByField = new Map(txPlan.stateInitializers.filter(d => d.ownerKind === 'state').map(d => [d.fieldName, d] as const));
   const helperNameByKey = new Map(meta.helperTypes.map(h => [h.key, h.pyName] as const));
   const initStoreNeeds = new Set<string>();
   const fallback = (reason?: string): string[] => {
     initStoreNeeds.clear();
-    const msg = reason !== undefined && reason.length > 0
-      ? `Default state requires explicit initial_state: ${reason}`
-      : 'Default state requires explicit initial_state';
+    const msg =
+      reason !== undefined && reason.length > 0
+        ? `Default state requires explicit initial_state: ${reason}`
+        : 'Default state requires explicit initial_state';
     return [`    raise RuntimeError(${JSON.stringify(msg)})`];
   };
   let defaultStateLines: string[];
@@ -131,9 +123,7 @@ export function emitStoreInMemoryPy(meta: StoreAreaMeta, program: ProgramEnv): s
           `        ${sf.pyName}=${emitCanonValueToPy(entry.value, sf.field.type, helperNameByKey, initStoreNeeds, txPlan.enumOrders)},`,
         );
       }
-      defaultStateLines = failure !== undefined
-        ? fallback(failure)
-        : [`    return ${meta.stateRowClass}(`, ...evaluated, '    )'];
+      defaultStateLines = failure !== undefined ? fallback(failure) : [`    return ${meta.stateRowClass}(`, ...evaluated, '    )'];
     } catch (err) {
       defaultStateLines = fallback(err instanceof Error ? err.message : String(err));
     }
@@ -149,7 +139,9 @@ export function emitStoreInMemoryPy(meta: StoreAreaMeta, program: ProgramEnv): s
     ...meta.depEntities.flatMap(e => [e.rowClass, ...e.indexes.map(i => i.queryClass)]),
     ...meta.localEntities.flatMap(e => [e.rowClass, ...e.indexes.map(i => i.queryClass)]),
     ...meta.helperTypes.filter(h => h.sem.kind === 'record').map(h => h.pyName),
-    ...meta.helperTypes.filter(h => h.sem.kind === 'enum' || h.sem.kind === 'lattice' || h.sem.kind === 'subset').map(h => `${h.pyName}_ORDINAL`),
+    ...meta.helperTypes
+      .filter(h => h.sem.kind === 'enum' || h.sem.kind === 'lattice' || h.sem.kind === 'subset')
+      .map(h => `${h.pyName}_ORDINAL`),
   ];
   const uniqueImports = [...new Set(storeImports)];
   const lines: string[] = [
@@ -346,7 +338,9 @@ export function emitStoreInMemoryPy(meta: StoreAreaMeta, program: ProgramEnv): s
     '',
     '    def seed_rows(self, entity: str, rows: Iterable[Any]) -> None:',
     '        table = self._tables[entity]',
-    '        key_fields = {' + meta.localEntities.map(e => `${JSON.stringify(e.name)}: ${JSON.stringify(pySafeIdent(e.keyField))}`).join(', ') + '}',
+    '        key_fields = {' +
+      meta.localEntities.map(e => `${JSON.stringify(e.name)}: ${JSON.stringify(pySafeIdent(e.keyField))}`).join(', ') +
+      '}',
     '        kf = key_fields[entity]',
     '        for row in rows:',
     '            table[getattr(row, kf)] = row',

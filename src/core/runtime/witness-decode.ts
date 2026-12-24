@@ -30,23 +30,12 @@ export {
 };
 
 /** Canonical reason codes returned by witness envelope decoding. */
-export type WitnessDecodeReason =
-  | 'ok'
-  | 'invalid_version'
-  | 'arity_mismatch'
-  | 'domain_violation'
-  | 'malformed_payload'
-  | 'unknown_handle';
+export type WitnessDecodeReason = 'ok' | 'invalid_version' | 'arity_mismatch' | 'domain_violation' | 'malformed_payload' | 'unknown_handle';
 
 /** Discriminated decode result carrying exact failure reason and field path. */
 export type WitnessDecodeResult<T> =
   | { readonly ok: true; readonly reason: 'ok'; readonly value: T }
-  | {
-      readonly ok: false;
-      readonly reason: Exclude<WitnessDecodeReason, 'ok'>;
-      readonly message: string;
-      readonly path?: string;
-    };
+  | { readonly ok: false; readonly reason: Exclude<WitnessDecodeReason, 'ok'>; readonly message: string; readonly path?: string };
 
 /** Strictly validated v1 witness envelope. */
 export interface DecodedWitnessEnvelope {
@@ -106,14 +95,8 @@ export const WITNESS_DECODE_CONTRACT: WitnessDecodeContract = Object.freeze({
 const SUPPORTED_MODES: ReadonlySet<string> = new Set(['pure', 'any', 'reachable']);
 const SUPPORTED_KINDS: ReadonlySet<string> = new Set(WITNESS_DECODE_CONTRACT.supportedKinds);
 
-function fail(
-  reason: Exclude<WitnessDecodeReason, 'ok'>,
-  message: string,
-  path?: string,
-): WitnessDecodeResult<DecodedWitnessEnvelope> {
-  return path !== undefined
-    ? { ok: false, reason, message, path }
-    : { ok: false, reason, message };
+function fail(reason: Exclude<WitnessDecodeReason, 'ok'>, message: string, path?: string): WitnessDecodeResult<DecodedWitnessEnvelope> {
+  return path !== undefined ? { ok: false, reason, message, path } : { ok: false, reason, message };
 }
 
 function readNonEmptyString(
@@ -135,11 +118,7 @@ export function decodeWitnessEnvelope(raw: unknown): WitnessDecodeResult<Decoded
   const obj = raw as Record<string, unknown>;
 
   if (typeof obj['version'] !== 'number' || obj['version'] !== WITNESS_DECODE_CONTRACT.schemaVersion) {
-    return fail(
-      'invalid_version',
-      `Witness envelope version must strictly equal ${WITNESS_DECODE_CONTRACT.schemaVersion}.`,
-      'version',
-    );
+    return fail('invalid_version', `Witness envelope version must strictly equal ${WITNESS_DECODE_CONTRACT.schemaVersion}.`, 'version');
   }
 
   const rawKind = obj['kind'];
@@ -217,9 +196,8 @@ export function decodeWitness(input: DecodeWitnessInput): DecodedWitnessReport {
   let handlesLive = input.handlesLive ?? true;
 
   if (!envRes.ok) {
-    const rawObj = input.raw !== null && typeof input.raw === 'object' && !Array.isArray(input.raw)
-      ? (input.raw as Record<string, unknown>)
-      : undefined;
+    const rawObj =
+      input.raw !== null && typeof input.raw === 'object' && !Array.isArray(input.raw) ? (input.raw as Record<string, unknown>) : undefined;
     const versionMatches = envRes.reason !== 'invalid_version' && rawObj?.['version'] === WITNESS_DECODE_CONTRACT.schemaVersion;
     const fingerprintMatches = rawObj?.['guardFingerprint'] === input.expectedFingerprint;
     const identityMatches = rawObj?.['area'] === input.expectedArea && rawObj?.['law'] === input.expectedLaw;
@@ -301,15 +279,7 @@ export function decodeWitness(input: DecodeWitnessInput): DecodedWitnessReport {
     }
   }
 
-  const flags = {
-    fingerprintMatches,
-    versionMatches,
-    identityMatches,
-    arityMatches,
-    argsInDomain,
-    handlesLive,
-    traceLegal,
-  };
+  const flags = { fingerprintMatches, versionMatches, identityMatches, arityMatches, argsInDomain, handlesLive, traceLegal };
   const disposition = classifyCachedWitness(
     flags.fingerprintMatches,
     flags.versionMatches,

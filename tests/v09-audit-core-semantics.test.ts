@@ -6,15 +6,8 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { checkFile, checkProgram } from '../src/core/checker.ts';
 import { resolveVariantCodecOptions, type CodecOptions } from '../src/core/config-codec.ts';
-import {
-  addDecimal,
-  CanonDecimalError,
-  mulDecimal,
-  parseDecimalFixed,
-  subDecimal,
-  sumDecimals,
-} from '../src/core/eval/decimal.ts';
-import { evalIrRule, type CanonValue } from '../src/core/evaluator.ts';
+import { addDecimal, CanonDecimalError, mulDecimal, parseDecimalFixed, subDecimal, sumDecimals } from '../src/core/eval/decimal.ts';
+import { evalIrRule } from '../src/core/evaluator.ts';
 import { lowerProgram, stripGhostIr } from '../src/core/ir/index.ts';
 import { parse } from '../src/core/parser.ts';
 import { generatePythonAppCode } from '../src/targets/python/index.ts';
@@ -38,13 +31,7 @@ function parseAndCheck(source: string, file = 'demo.canon') {
   const parsed = parse(source, file, { checkFileName: false });
   const checked = parsed.ast ? checkFile({ file, ast: parsed.ast }) : null;
   const diags = [...parsed.diagnostics, ...(checked?.diagnostics ?? [])];
-  return {
-    parsed,
-    checked,
-    diags,
-    errors: diags.filter(d => d.severity === 'error'),
-    codes: diags.map(d => d.code),
-  };
+  return { parsed, checked, diags, errors: diags.filter(d => d.severity === 'error'), codes: diags.map(d => d.code) };
 }
 
 function checkClean(source: string, file = 'demo.canon') {
@@ -197,10 +184,7 @@ qres = demo_app.run_demo_query(res.next_state, demo_app.QueryInput("get_count", 
 assert qres.result.ok and qres.result.value == 5, qres
 print("OK")
 `;
-      const out = execFileSync('python3', ['-c', driver], {
-        env: { ...process.env, PYTHONPATH: dir },
-        encoding: 'utf8',
-      }).trim();
+      const out = execFileSync('python3', ['-c', driver], { env: { ...process.env, PYTHONPATH: dir }, encoding: 'utf8' }).trim();
       expect(out).toBe('OK');
     }
   });
@@ -250,7 +234,10 @@ pub rule pick_max(xs: List<Option<Int>>) -> Option<Option<Int>> because "Select 
       expect((err as CanonDecimalError).code).toBe('overflow');
     }
 
-    const overflowCheck = parse(`canon 0.9\narea demo\npub rule dbl(x: Decimal(38, 2)) -> Decimal(38, 2) because "Double decimal." = x + x`, 'demo.canon');
+    const overflowCheck = parse(
+      `canon 0.9\narea demo\npub rule dbl(x: Decimal(38, 2)) -> Decimal(38, 2) because "Double decimal." = x + x`,
+      'demo.canon',
+    );
     expect(overflowCheck.ast).not.toBeNull();
     expect(checkProgram([{ file: 'demo.canon', ast: overflowCheck.ast! }]).diagnostics.some(d => d.code === 'E329')).toBe(true);
 
@@ -266,9 +253,9 @@ pub rule total(xs: List<Decimal(10, 2)>) -> Decimal(38, 2) because "Decimal sum 
     const area = program.areaOrder[0]!;
     const dblRule = irArea.rulesByName.get('dbl')!;
 
-    expect(() =>
-      evalIrRule(dblRule, [{ kind: 'decimal', mantissa: max38.mantissa, scale: 2 }], irArea, area, program, 0),
-    ).toThrow(/overflow/i);
+    expect(() => evalIrRule(dblRule, [{ kind: 'decimal', mantissa: max38.mantissa, scale: 2 }], irArea, area, program, 0)).toThrow(
+      /overflow/i,
+    );
 
     const dir = makeTempDir('canon-audit-16-');
     const tsCode = generateTsAppCode(area, program, undefined, 'camel');
@@ -363,13 +350,7 @@ type U = | d(Duration) | n(Int)
       option: 'null',
       extra_keys: 'reject',
       variants: {
-        alpha: {
-          tag_field: 'type',
-          tag: 'a',
-          fields: ['alpha_key'],
-          field_options: { alpha_key: 'omit' },
-          extra_keys: 'strip',
-        },
+        alpha: { tag_field: 'type', tag: 'a', fields: ['alpha_key'], field_options: { alpha_key: 'omit' }, extra_keys: 'strip' },
       },
     };
     const merged = resolveVariantCodecOptions(base, 'alpha', ['user_id']);

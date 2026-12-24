@@ -1,8 +1,8 @@
-import { collectAreaHandleDecls, needsBoxedOption } from '../../../core/ir/canonical.ts';
+import { collectAreaHandleDecls } from '../../../core/ir/canonical.ts';
 import { lowerExpr } from '../../../core/ir/lower-expr.ts';
 import type { IrStateField } from '../../../core/ir/types.ts';
 import type { IrAssumeEntry } from '../../../core/runtime/assumes.ts';
-import { unwrapType, type SemType } from '../../../core/types.ts';
+import { unwrapType } from '../../../core/types.ts';
 import { cloneCompileCtx, type CompileContext, type LocalAtomInfo, type LocalEntityInfo } from './context.ts';
 import { compileIrExpr } from './expr.ts';
 import { resolveTypeNameTS, sanitizeIdent, typeKey, type OrderedTypeEntry } from './names.ts';
@@ -177,11 +177,7 @@ export function buildTypeDeclItems(orderedTypes: readonly OrderedTypeEntry[], ba
       items.push({ exported: td.exported, name: td.tsName, lines: recLines });
       if (u.where !== undefined) {
         const ownerArea = baseCtx.program.areas.get(td.areaName) ?? baseCtx.area;
-        const whereIr = lowerExpr(
-          u.where,
-          { area: ownerArea, program: baseCtx.program, vars: new Map(), selfType: u },
-          { kind: 'bool' },
-        );
+        const whereIr = lowerExpr(u.where, { area: ownerArea, program: baseCtx.program, vars: new Map(), selfType: u }, { kind: 'bool' });
         const pred = compileIrExpr(whereIr, cloneCompileCtx(baseCtx, { vars: new Map([['self', 'v_self']]), selfType: u }));
         items.push({
           exported: td.exported,
@@ -386,8 +382,11 @@ export function emitCreateInitialState(
 
 /** Emits `AreaOracleState`, `ProjectedAreaState`, `EvalCtx`, state equality, and `createInitialState`. */
 export function emitStateAndInit(
-  lines: string[], localAtoms: readonly LocalAtomInfo[], localEntities: readonly LocalEntityInfo[],
-  stateFields: readonly IrStateField[], baseCtx: CompileContext,
+  lines: string[],
+  localAtoms: readonly LocalAtomInfo[],
+  localEntities: readonly LocalEntityInfo[],
+  stateFields: readonly IrStateField[],
+  baseCtx: CompileContext,
 ): void {
   emitStateTypes(lines, localAtoms, localEntities, stateFields, baseCtx);
   emitStateHelpers(lines, localEntities);

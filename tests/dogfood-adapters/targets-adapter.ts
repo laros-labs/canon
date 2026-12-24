@@ -1,23 +1,8 @@
-import type { EntityHandle, InitHandles, QueryHandles, SpecAdapter, StepHandles } from '../../src/core/adapter.ts';
+import { createCanonTypescriptSpecAdapter, type EntityHandle } from './gen/canon_typescript.adapter.canon.ts';
 import { checkProgram, DEFAULT_CANON_CONFIG, parse } from '../../src/core/index.ts';
 import { tsTargetPlugin } from '../../src/targets/ts/index.ts';
 
 type CloneFileH = EntityHandle<'CloneFile'>;
-
-type TargetActionCall =
-  | { readonly action: 'add_clone_file'; readonly args: Readonly<Record<string, never>> }
-  | { readonly action: 'add_unique_file'; readonly args: Readonly<Record<string, never>> }
-  | { readonly action: 'set_pair_allowlist'; readonly args: { readonly a: CloneFileH; readonly b: CloneFileH } }
-  | { readonly action: 'clear_allowlist'; readonly args: Readonly<Record<string, never>> };
-
-type TargetActionOutcome =
-  | { readonly action: 'add_clone_file'; readonly result: CloneFileH }
-  | { readonly action: 'add_unique_file'; readonly result: CloneFileH }
-  | { readonly action: 'set_pair_allowlist'; readonly result: undefined }
-  | { readonly action: 'clear_allowlist'; readonly result: undefined };
-
-type TargetQueryCall = { readonly query: 'has_clone_warning'; readonly args: Readonly<Record<string, never>> };
-type TargetQueryOutcome = { readonly query: 'has_clone_warning'; readonly result: boolean };
 
 interface CloneFileRow {
   readonly fnName: string;
@@ -72,79 +57,63 @@ async function withMutex<T>(drv: TargetDriver, fn: () => Promise<T>): Promise<T>
   }
 }
 
-export const targetAnalyzerAdapter: SpecAdapter<
-  TargetDriver,
-  {
-    readonly atoms: Readonly<Record<string, never>>;
-    readonly entities: {
-      readonly CloneFile: ReadonlyMap<CloneFileH, { readonly identical: boolean; readonly in_allowlist_pair: boolean }>;
-    };
-    readonly state: Readonly<Record<string, never>>;
-  },
-  TargetActionCall,
-  TargetActionOutcome,
-  TargetQueryCall,
-  TargetQueryOutcome
-> = {
+export const targetAnalyzerAdapter = createCanonTypescriptSpecAdapter<TargetDriver>({
   name: 'target_analyzer',
-  async init(): Promise<TargetDriver> {
+  init(): TargetDriver {
     return { files: new Map(), nextSeq: 1, lock: Promise.resolve() };
   },
-  async hydrate(state, handles: InitHandles): Promise<TargetDriver> {
-    const files = new Map<string, CloneFileRow>();
+  hydrate(drv, state, handles): void {
+    drv.files.clear();
     let seq = 1;
     for (const [h, row] of state.entities.CloneFile.entries()) {
       const idNum = seq++;
       const rid = `file-${idNum}`;
       handles.bind(h, rid);
-      files.set(rid, {
+      drv.files.set(rid, {
         fnName: `cloneFn${idNum}`,
         path: `src/f_${idNum}.ts`,
         identical: row.identical,
         inAllowlistPair: row.in_allowlist_pair,
       });
     }
-    return { files, nextSeq: seq + 5, lock: Promise.resolve() };
+    drv.nextSeq = seq + 5;
   },
-  async step(drv: TargetDriver, call: TargetActionCall, handles: StepHandles): Promise<TargetActionOutcome> {
-    return withMutex(drv, async () => {
-      switch (call.action) {
-        case 'add_clone_file':
-        case 'add_unique_file': {
-          const idNum = drv.nextSeq++;
-          const rid = `file-${idNum}`;
-          drv.files.set(rid, {
-            fnName: `cloneFn${idNum}`,
-            path: `src/f_${idNum}.ts`,
-            identical: call.action === 'add_clone_file',
-            inAllowlistPair: false,
-          });
-          return { action: call.action, result: handles.created('CloneFile', rid) };
-        }
-        case 'set_pair_allowlist': {
-          const rowA = drv.files.get(handles.toReal(call.args.a))!;
-          const rowB = drv.files.get(handles.toReal(call.args.b))!;
-          rowA.inAllowlistPair = true;
-          rowB.inAllowlistPair = true;
-          return { action: 'set_pair_allowlist', result: undefined };
-        }
-        case 'clear_allowlist': {
-          for (const row of drv.files.values()) row.inAllowlistPair = false;
-          return { action: 'clear_allowlist', result: undefined };
-        }
-      }
-    });
+  actions: {
+    add_clone_file: (drv, _args, handles) =>
+      withMutex(drv, async () => {
+        const idNum = drv.nextSeq++;
+        const rid = `file-${idNum}`;
+        drv.files.set(rid, { fnName: `cloneFn${idNum}`, path: `src/f_${idNum}.ts`, identical: true, inAllowlistPair: false });
+        return handles.created('CloneFile', rid);
+      }),
+    add_unique_file: (drv, _args, handles) =>
+      withMutex(drv, async () => {
+        const idNum = drv.nextSeq++;
+        const rid = `file-${idNum}`;
+        drv.files.set(rid, { fnName: `cloneFn${idNum}`, path: `src/f_${idNum}.ts`, identical: false, inAllowlistPair: false });
+        return handles.created('CloneFile', rid);
+      }),
+    set_pair_allowlist: (drv, args, handles) =>
+      withMutex(drv, async () => {
+        const rowA = drv.files.get(handles.toReal(args.a))!;
+        const rowB = drv.files.get(handles.toReal(args.b))!;
+        rowA.inAllowlistPair = true;
+        rowB.inAllowlistPair = true;
+        return undefined;
+      }),
+    clear_allowlist: drv =>
+      withMutex(drv, async () => {
+        for (const row of drv.files.values()) row.inAllowlistPair = false;
+        return undefined;
+      }),
   },
-  async query(drv: TargetDriver): Promise<TargetQueryOutcome> {
-    return withMutex(drv, async () => ({ query: 'has_clone_warning', result: hasW515(drv) }));
-  },
-  async project(drv: TargetDriver, handles: QueryHandles) {
+  queries: { has_clone_warning: drv => withMutex(drv, async () => hasW515(drv)) },
+  project(drv, handles) {
     const CloneFile = new Map<CloneFileH, { readonly identical: boolean; readonly in_allowlist_pair: boolean }>();
     for (const [rid, row] of drv.files.entries()) {
-      const h = handles.toSpec('CloneFile', rid) as CloneFileH | undefined;
+      const h = handles.toSpec('CloneFile', rid);
       if (h !== undefined) CloneFile.set(h, { identical: row.identical, in_allowlist_pair: row.inAllowlistPair });
     }
     return { entities: { CloneFile }, state: {} };
   },
-  async teardown(): Promise<void> {},
-};
+});

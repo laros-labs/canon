@@ -23,7 +23,11 @@
       "src/targets/python/canon_python.rules.canon.ts": "290113e6d727a470cfe9598bb829021a218d7cea3ad5951092f2e07453d60fd3",
       "src/targets/python/canon_python.types.canon.ts": "5ff88937d9ba7bc6b6ac95803e4d6a169a8735a2145fb8eeff01d5f12b7602c8",
       "src/targets/ts/canon_typescript.rules.canon.ts": "0e7a8dc936ebc9a8d698d3dcb96c4232fbd6d4163e7b37216636a3424d215d57",
-      "src/targets/ts/canon_typescript.types.canon.ts": "0acbae6924d2b905db85b9fdef1e8c8e8ea87779e2475a2286e5e89b5244b8f2"
+      "src/targets/ts/canon_typescript.types.canon.ts": "0acbae6924d2b905db85b9fdef1e8c8e8ea87779e2475a2286e5e89b5244b8f2",
+      "tests/dogfood-adapters/gen/canon_cli_workspace.adapter.canon.ts": "821896aa6c1954825db71cff3e9dafe5666415272ec3eb2b79f7547dffab4fbf",
+      "tests/dogfood-adapters/gen/canon_registry.adapter.canon.ts": "85c2d4eeff4c6a8651d641920c9a0798301e38f24ba1986cbb949bfab02674a5",
+      "tests/dogfood-adapters/gen/canon_task.adapter.canon.ts": "5862e8863c941f1a1f77d033c72d440ac41f5eb53cb4809476d4b9992dd9b673",
+      "tests/dogfood-adapters/gen/canon_typescript.adapter.canon.ts": "44f231e9e2e34368b97b0b64f7e00fd4767f69eb12f3ae60c51d8a159dd301bf"
     }
   }
 }

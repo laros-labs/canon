@@ -1,19 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import { planValidationOutcome, targetFeatureAllowed } from '../../src/core/canon_core.rules.canon.ts';
 import { checkProgram } from '../../src/core/checker.ts';
-import {
-  buildTargetCapabilities,
-  deriveSupportMatrix,
-  OPERATION_INVENTORY,
-} from '../../src/core/ir/operation-inventory.ts';
+import { buildTargetCapabilities, deriveSupportMatrix, OPERATION_INVENTORY } from '../../src/core/ir/operation-inventory.ts';
 import { lowerExecution } from '../../src/core/ir/plan-execution.ts';
 import { planTransaction } from '../../src/core/ir/plan-transaction.ts';
-import type {
-  OperationId,
-  TargetFamily,
-  TargetFeature,
-  ValidationGateOutcome,
-} from '../../src/core/ir/plan-types.ts';
+import type { OperationId, TargetFamily, TargetFeature, ValidationGateOutcome } from '../../src/core/ir/plan-types.ts';
 import { validatePlan } from '../../src/core/ir/plan-validate.ts';
 import { resolveWirePlan } from '../../src/core/ir/plan-wire.ts';
 import { parse } from '../../src/core/parser.ts';
@@ -107,28 +98,29 @@ describe('Canon 0.9 Consolidation T1 — Core plans & capability matrix', () => 
         }
       }
     }
-    expect(seen).toEqual(new Set<ValidationGateOutcome>([
-      'gate_ok',
-      'gate_unsupported_op',
-      'gate_invalid_default',
-      'gate_ghost_leak',
-      'gate_missing_binding',
-    ]));
+    expect(seen).toEqual(
+      new Set<ValidationGateOutcome>(['gate_ok', 'gate_unsupported_op', 'gate_invalid_default', 'gate_ghost_leak', 'gate_missing_binding']),
+    );
 
     const caps = buildTargetCapabilities('fam_python', ['feat_app', 'feat_pydantic']);
-    const diagRes = validatePlan({
-      schemaVersion: 1,
-      areaName: 'demo',
-      semanticHash: 'v1:1234567812345678',
-      enumOrders: new Map(),
-      closedDefaults: [],
-      usedOps: [{
-        op: 'nonexistent_op' as OperationId,
-        source: { area: 'demo', symbol: 'foo', span: { start: { line: 4, col: 2, offset: 12 }, end: { line: 4, col: 5, offset: 15 } } },
-      }],
-      hasGhostLeak: false,
-      missingBindings: [],
-    }, caps);
+    const diagRes = validatePlan(
+      {
+        schemaVersion: 1,
+        areaName: 'demo',
+        semanticHash: 'v1:1234567812345678',
+        enumOrders: new Map(),
+        closedDefaults: [],
+        usedOps: [
+          {
+            op: 'nonexistent_op' as OperationId,
+            source: { area: 'demo', symbol: 'foo', span: { start: { line: 4, col: 2, offset: 12 }, end: { line: 4, col: 5, offset: 15 } } },
+          },
+        ],
+        hasGhostLeak: false,
+        missingBindings: [],
+      },
+      caps,
+    );
     expect(diagRes.ok).toBe(false);
     expect(diagRes.outcome).toBe('gate_unsupported_op');
     expect(diagRes.diagnostics[0]?.target).toBe('fam_python');

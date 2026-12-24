@@ -22,13 +22,7 @@ import type { ClosedDefaultEntry, PlanSourceRef, WirePlan } from '../plan-types.
 import { checkTaggedUnionCollisions, checkUntaggedUnionShapes } from './checks.ts';
 import { findClosedDefault, resolveFieldDefaultDisposition } from './defaults.ts';
 import { buildWireShape, resolveIntervalCompareStrategyForType, wireShapeOfVariant } from './shape.ts';
-import type {
-  ResolvedWireEdge,
-  ResolvedWireField,
-  ResolvedWireVariant,
-  WireIntervalDescriptor,
-  WirePlanDiagnostic,
-} from './types.ts';
+import type { ResolvedWireEdge, ResolvedWireField, ResolvedWireVariant, WireIntervalDescriptor, WirePlanDiagnostic } from './types.ts';
 
 export * from './types.ts';
 export * from './shape.ts';
@@ -149,16 +143,9 @@ function resolveFields(
  * recursive `WireShape`s, `E312`/`E313`/`E315` validation, interval strategies,
  * and Core-evaluated `ClosedDefaultEntry` values.
  */
-export function resolveWirePlan(
-  area: AreaEnv,
-  program: ProgramEnv,
-  manifestCodec?: CodecOptions,
-  targetId = 'typescript',
-): WirePlan {
+export function resolveWirePlan(area: AreaEnv, program: ProgramEnv, manifestCodec?: CodecOptions, targetId = 'typescript'): WirePlan {
   const execution = lowerExecution(area, program);
-  const resolvedDefaults = execution.closedDefaults.filter(
-    d => d.ownerKind === 'record' || d.ownerKind === 'union_variant',
-  );
+  const resolvedDefaults = execution.closedDefaults.filter(d => d.ownerKind === 'record' || d.ownerKind === 'union_variant');
   const meta = resolveAreaAppCodec(area, manifestCodec, targetId, program);
   const edgeMap = new Map<string, { readonly symbol: string; readonly source: PlanSourceRef }>();
   const edges: ResolvedWireEdge[] = [];
@@ -194,7 +181,11 @@ export function resolveWirePlan(
         const configuredFields = nf === undefined && vCfg?.fields !== undefined ? [...vCfg.fields] : [];
         const vOpts =
           nf !== undefined
-            ? resolveVariantCodecOptions(opts, vn, nf.map(f => f.name))
+            ? resolveVariantCodecOptions(
+                opts,
+                vn,
+                nf.map(f => f.name),
+              )
             : configuredFields.length > 0
               ? resolveVariantCodecOptions(opts, vn, configuredFields)
               : resolveVariantCodecOptions(opts, vn);
@@ -207,7 +198,13 @@ export function resolveWirePlan(
               : [];
         const resolvedFields = resolveFields(rawFields, 'union_variant', `${decl.name.name}::${vn}`, resolvedDefaults, meta, vOpts);
         for (const rf of resolvedFields) {
-          collectIntervalDescriptors(`${decl.name.name}.${vn}.${rf.canonName}`, rf.type, codecForType(rf.type, meta, vOpts), intervals, seenIntervals);
+          collectIntervalDescriptors(
+            `${decl.name.name}.${vn}.${rf.canonName}`,
+            rf.type,
+            codecForType(rf.type, meta, vOpts),
+            intervals,
+            seenIntervals,
+          );
         }
         variants.push({
           name: vn,
@@ -260,38 +257,19 @@ export function resolveWirePlan(
 
   for (const entry of area.types.values()) {
     if (entry.codecOpts !== undefined || isCodecTypeKind(entry.semType.kind)) {
-      edgeMap.set(entry.name, {
-        symbol: entry.name,
-        source: { area: area.areaName, symbol: entry.name, span: entry.span },
-      });
+      edgeMap.set(entry.name, { symbol: entry.name, source: { area: area.areaName, symbol: entry.name, span: entry.span } });
     }
   }
   for (const clause of area.spec.area.clauses) {
     if (clause.kind === 'binds_schema') {
-      const symbol =
-        clause.target.area !== undefined
-          ? `${clause.target.area.name}.${clause.target.name.name}`
-          : clause.target.name.name;
+      const symbol = clause.target.area !== undefined ? `${clause.target.area.name}.${clause.target.name.name}` : clause.target.name.name;
       if (!edgeMap.has(symbol)) {
-        edgeMap.set(symbol, {
-          symbol,
-          source: { area: area.areaName, symbol, span: clause.span },
-        });
+        edgeMap.set(symbol, { symbol, source: { area: area.areaName, symbol, span: clause.span } });
       }
     }
   }
 
-  const codecEdges = [...edgeMap.keys()]
-    .sort(compareCodePoints)
-    .map(key => edgeMap.get(key)!);
+  const codecEdges = [...edgeMap.keys()].sort(compareCodePoints).map(key => edgeMap.get(key)!);
 
-  return {
-    schemaVersion: 1,
-    areaName: area.areaName,
-    resolvedDefaults,
-    codecEdges,
-    edges,
-    diagnostics,
-    intervals,
-  };
+  return { schemaVersion: 1, areaName: area.areaName, resolvedDefaults, codecEdges, edges, diagnostics, intervals };
 }

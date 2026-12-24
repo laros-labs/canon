@@ -248,10 +248,22 @@ area demo
     const changedMode = base.replace('[pure]', '[reachable]');
 
     const fBase = computeLawGuardFingerprint(compileArea(base, 'demo.canon').irArea.laws[0]!, compileArea(base, 'demo.canon').irArea);
-    const fFmt = computeLawGuardFingerprint(compileArea(reformatted, 'demo.canon').irArea.laws[0]!, compileArea(reformatted, 'demo.canon').irArea);
-    const fGuard = computeLawGuardFingerprint(compileArea(changedGuard, 'demo.canon').irArea.laws[0]!, compileArea(changedGuard, 'demo.canon').irArea);
-    const fCons = computeLawGuardFingerprint(compileArea(changedConsequent, 'demo.canon').irArea.laws[0]!, compileArea(changedConsequent, 'demo.canon').irArea);
-    const fMode = computeLawGuardFingerprint(compileArea(changedMode, 'demo.canon').irArea.laws[0]!, compileArea(changedMode, 'demo.canon').irArea);
+    const fFmt = computeLawGuardFingerprint(
+      compileArea(reformatted, 'demo.canon').irArea.laws[0]!,
+      compileArea(reformatted, 'demo.canon').irArea,
+    );
+    const fGuard = computeLawGuardFingerprint(
+      compileArea(changedGuard, 'demo.canon').irArea.laws[0]!,
+      compileArea(changedGuard, 'demo.canon').irArea,
+    );
+    const fCons = computeLawGuardFingerprint(
+      compileArea(changedConsequent, 'demo.canon').irArea.laws[0]!,
+      compileArea(changedConsequent, 'demo.canon').irArea,
+    );
+    const fMode = computeLawGuardFingerprint(
+      compileArea(changedMode, 'demo.canon').irArea.laws[0]!,
+      compileArea(changedMode, 'demo.canon').irArea,
+    );
 
     expect(fFmt).toBe(fBase);
     expect(fGuard).not.toBe(fBase);
@@ -271,11 +283,7 @@ area demo
       stateOrigin: 'reached',
       guardFingerprint: 'v1:1234567890abcdef',
       seed: 42,
-      trace: {
-        version: '0.8',
-        area: 'billing',
-        steps: [{ action: 'charge', args: { n: { $int: '5' } } }],
-      },
+      trace: { version: '0.8', area: 'billing', steps: [{ action: 'charge', args: { n: { $int: '5' } } }] },
       guardStepIndex: 0,
       minimalityVerified: true,
     };
@@ -284,7 +292,9 @@ area demo
     expect(parsed).toEqual(witness);
     expect(checkWitnessCacheFreshness(parsed, 'v1:1234567890abcdef')).toBe('fresh');
     expect(checkWitnessCacheFreshness(parsed, 'v1:deadbeefdeadbeef')).toBe('stale_spec');
-    expect(witnessFileNameForObligation(witness.obligationId)).toMatch(/^billing_global_cond_adapter_observed_live_pg\.[0-9a-f]{8}\.witness\.json$/);
+    expect(witnessFileNameForObligation(witness.obligationId)).toMatch(
+      /^billing_global_cond_adapter_observed_live_pg\.[0-9a-f]{8}\.witness\.json$/,
+    );
 
     expect(() => parseCoverageWitnessJson('{bad', 'bad.json')).toThrow();
     expect(() => parseCoverageWitnessJson(JSON.stringify({ ...witness, version: 2 }), 'v2.json')).toThrow();
@@ -513,11 +523,7 @@ area acct
         stateOrigin: 'reached',
         guardFingerprint: 'v1:0000000000000000',
         seed: 7,
-        trace: {
-          version: '0.8',
-          area: 'acct',
-          steps: [{ action: 'deposit', args: { n: { $int: '10' } } }],
-        },
+        trace: { version: '0.8', area: 'acct', steps: [{ action: 'deposit', args: { n: { $int: '10' } } }] },
       },
       headProgram: sHead.program,
       baseSpecFiles: [{ path: 'acct.canon', content: statefulBase }],
@@ -573,7 +579,14 @@ area mathx
 `;
     const trivialHead = compileArea(headTrivialNewLaw, 'mathx.canon');
     const trivialRes = evaluateTransplantedLawWitnessRepro({
-      entry: { kind: 'law', area: 'mathx', lawName: 'always_true', witnessPath: 'w.json', target: { kind: 'spec' }, span: trivialHead.irArea.laws[0]!.span },
+      entry: {
+        kind: 'law',
+        area: 'mathx',
+        lawName: 'always_true',
+        witnessPath: 'w.json',
+        target: { kind: 'spec' },
+        span: trivialHead.irArea.laws[0]!.span,
+      },
       witness: { ...witness, law: 'always_true', pureArgs: [{ $int: '3' }] },
       headProgram: trivialHead.program,
       baseSpecFiles: [{ path: 'mathx.canon', content: baseNoLaw }],
@@ -584,7 +597,14 @@ area mathx
 
     const realHead = compileArea(headRealNewLaw, 'mathx.canon');
     const realRes = evaluateTransplantedLawWitnessRepro({
-      entry: { kind: 'law', area: 'mathx', lawName: 'helper_positive', witnessPath: 'w.json', target: { kind: 'spec' }, span: realHead.irArea.laws[0]!.span },
+      entry: {
+        kind: 'law',
+        area: 'mathx',
+        lawName: 'helper_positive',
+        witnessPath: 'w.json',
+        target: { kind: 'spec' },
+        span: realHead.irArea.laws[0]!.span,
+      },
       witness: { ...witness, law: 'helper_positive', pureArgs: [{ $int: '3' }] },
       headProgram: realHead.program,
       baseSpecFiles: [{ path: 'mathx.canon', content: baseNoLaw }],

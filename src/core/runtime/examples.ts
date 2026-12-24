@@ -19,6 +19,7 @@ export interface VerifyExampleOptions {
   readonly callExternalFn?: StateReaderHooks['callExternalFn'];
   readonly onlyExampleNames?: ReadonlySet<string>;
   readonly draft?: boolean;
+  readonly seedCollection?: boolean;
 }
 
 export interface ExecutedExampleStep {
@@ -168,11 +169,14 @@ export function verifySingleExample(
   const executedSteps: ExecutedExampleStep[] = [];
   const reachableStates: RuntimeState[] = [];
   const validStates: RuntimeState[] = [curState];
+  const seedCollection = options?.seedCollection === true;
   const temporalMem = initExampleTemporalMemory(curState, irArea, area, program, callExt);
-  const initLawRes = checkInitialExampleLaws(curState, temporalMem.values, ex, irArea, area, program, callExt);
-  if (!initLawRes.ok) {
-    addDiag(diags, 'E401', exFile, ex.span, initLawRes.message, { area: area.areaName });
-    return failOut();
+  if (!seedCollection) {
+    const initLawRes = checkInitialExampleLaws(curState, temporalMem.values, ex, irArea, area, program, callExt);
+    if (!initLawRes.ok) {
+      addDiag(diags, 'E401', exFile, ex.span, initLawRes.message, { area: area.areaName });
+      return failOut();
+    }
   }
   for (const stmt of ex.stmts) {
     const hooks = makeStateReaderHooks(curState, area, undefined, callExt);
@@ -294,26 +298,28 @@ export function verifySingleExample(
       }
       curState = res.nextState;
       advanceExampleTemporalMemory(temporalMem, prevState, curState, irArea, area, program, callExt);
-      const stepLawRes = checkStepExampleLaws(
-        prevState,
-        curState,
-        callEntry.name,
-        argVals,
-        outcomeVal,
-        temporalMem.values,
-        ex,
-        irArea,
-        area,
-        program,
-        callEntry.kind,
-        callEntry.area,
-        callExt,
-      );
-      if (!stepLawRes.ok) {
-        addDiag(diags, 'E401', exFile, stmt.span, stepLawRes.message, { area: area.areaName });
-        return failOut();
+      if (!seedCollection) {
+        const stepLawRes = checkStepExampleLaws(
+          prevState,
+          curState,
+          callEntry.name,
+          argVals,
+          outcomeVal,
+          temporalMem.values,
+          ex,
+          irArea,
+          area,
+          program,
+          callEntry.kind,
+          callEntry.area,
+          callExt,
+        );
+        if (!stepLawRes.ok) {
+          addDiag(diags, 'E401', exFile, stmt.span, stepLawRes.message, { area: area.areaName });
+          return failOut();
+        }
       }
-    } else if (stmt.kind === 'expect') {
+    } else if (stmt.kind === 'expect' && !seedCollection) {
       try {
         const res = evalIrExpr(stmt.expr, env, irArea, area, program, undefined, 0, hooks, { kind: 'bool' });
         if (res.kind !== 'bool' || !res.value) {

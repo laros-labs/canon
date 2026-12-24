@@ -1,24 +1,14 @@
 import { describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
-import {
-  cachedWitnessReplayOutcome,
-  classifyCachedWitness,
-} from '../../src/core/runtime/canon_witnesses.rules.canon.ts';
-import {
-  evaluateGuardReproVerdict,
-  taskReproWitnessDomainStatus,
-} from '../../src/core/task/canon_task.rules.canon.ts';
+import { cachedWitnessReplayOutcome, classifyCachedWitness } from '../../src/core/runtime/canon_witnesses.rules.canon.ts';
+import { evaluateGuardReproVerdict, taskReproWitnessDomainStatus } from '../../src/core/task/canon_task.rules.canon.ts';
 import { evalIrRule } from '../../src/core/evaluator.ts';
 import { getOrLowerArea } from '../../src/core/ir/lower.ts';
 import { generatePythonAppCode } from '../../src/targets/python/app-emitter.ts';
 import { generateTsAppCode } from '../../src/targets/ts/app-emitter.ts';
 import { liveAuditBugRepro } from '../dogfood-adapters/audit-bugs-01-12-binds.ts';
-import {
-  liveCoreClosedDefaultPilot,
-  livePyPilotCase,
-  liveTsPilotCase,
-} from '../dogfood-adapters/consolidation-t1-binds.ts';
+import { liveCoreClosedDefaultPilot, livePyPilotCase, liveTsPilotCase } from '../dogfood-adapters/consolidation-t1-binds.ts';
 import { livePyIsolationCase, liveTsIsolationCase } from '../dogfood-adapters/consolidation-t1a-binds.ts';
 import {
   liveF03GuardReproVerdict,
@@ -56,42 +46,29 @@ law fails_always [pure] because "Must always fail." {
     bad_add(x) == x + 1
 }
 `;
-    withTempWorkspace(
-      'gate-g1',
-      {
-        'canon.toml': `[project]\nspecs_dir = "specs"\n`,
-        'specs/g1_inv.canon': failingSpec,
-      },
-      dir => {
-        const plain = runSrcCli(['test', '--seed', '7'], dir);
-        const flagged = runSrcCli(['test', '--seed', '7', '--no-witness-cache', '--quiet-warnings', '--json'], dir);
-        expect(plain.status).toBe(1);
-        expect(flagged.status).toBe(1);
-        expect(`${plain.stdout}\n${plain.stderr}`).toContain('fails_always');
-        const parsed = JSON.parse(flagged.stdout) as { diagnostics?: { message?: string }[] };
-        expect(JSON.stringify(parsed)).toContain('fails_always');
-      },
-    );
+    withTempWorkspace('gate-g1', { 'canon.toml': `[project]\nspecs_dir = "specs"\n`, 'specs/g1_inv.canon': failingSpec }, dir => {
+      const plain = runSrcCli(['test', '--seed', '7'], dir);
+      const flagged = runSrcCli(['test', '--seed', '7', '--no-witness-cache', '--quiet-warnings', '--json'], dir);
+      expect(plain.status).toBe(1);
+      expect(flagged.status).toBe(1);
+      expect(`${plain.stdout}\n${plain.stderr}`).toContain('fails_always');
+      const parsed = JSON.parse(flagged.stdout) as { diagnostics?: { message?: string }[] };
+      expect(JSON.stringify(parsed)).toContain('fails_always');
+    });
 
     expect(liveF18ClassifyCachedWitness(false, true, true, true, true, true, true)).toBe(
       classifyCachedWitness(false, true, true, true, true, true, true),
     );
     expect(liveF18ClassifyCachedWitness(true, true, true, true, true, true, true)).toBe('witness_replay_ok');
-    expect(liveF18CachedWitnessReplay('witness_replay_ok', false, true)).toBe(
-      cachedWitnessReplayOutcome('witness_replay_ok', false, true),
-    );
+    expect(liveF18CachedWitnessReplay('witness_replay_ok', false, true)).toBe(cachedWitnessReplayOutcome('witness_replay_ok', false, true));
     expect(liveF18CachedWitnessReplay('witness_invalid_rescan', true, false)).toBe(
       cachedWitnessReplayOutcome('witness_invalid_rescan', true, false),
     );
   });
 
   test('G2: coverage honesty — positive guard-hit evidence required for covered across Core and Python', () => {
-    expect(liveF03GuardReproVerdict(true, true, true, false, true)).toBe(
-      evaluateGuardReproVerdict(true, true, true, false, true),
-    );
-    expect(liveF03GuardReproVerdict(true, true, true, false, false)).toBe(
-      evaluateGuardReproVerdict(true, true, true, false, false),
-    );
+    expect(liveF03GuardReproVerdict(true, true, true, false, true)).toBe(evaluateGuardReproVerdict(true, true, true, false, true));
+    expect(liveF03GuardReproVerdict(true, true, true, false, false)).toBe(evaluateGuardReproVerdict(true, true, true, false, false));
     expect(liveAuditBugRepro('bug07_py_coverage_fabricated_hit')).toBe(true);
     expect(livePyCoverageHonesty('verified_positive_hit')).toBe('claim_covered');
   });
@@ -123,9 +100,7 @@ law fails_always [pure] because "Must always fail." {
       for (const hasDups of [false, true]) {
         for (const isRev of [false, true]) {
           for (const isSub of [false, true]) {
-            expect(liveTsF09EnumSetOrder(viaToSet, hasDups, isRev, isSub)).toBe(
-              livePyF09EnumSetOrder(viaToSet, hasDups, isRev, isSub),
-            );
+            expect(liveTsF09EnumSetOrder(viaToSet, hasDups, isRev, isSub)).toBe(livePyF09EnumSetOrder(viaToSet, hasDups, isRev, isSub));
           }
         }
       }

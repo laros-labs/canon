@@ -34,12 +34,7 @@ describe('stripRedirectionsAndCheck FD duplication', () => {
   });
 
   test('still flags real file redirections to protected paths', () => {
-    for (const cmd of [
-      'echo hi > specs/a.canon',
-      'echo hi 2> specs/a.canon',
-      'echo hi &> specs/a.canon',
-      'echo hi >& specs/a.canon',
-    ]) {
+    for (const cmd of ['echo hi > specs/a.canon', 'echo hi 2> specs/a.canon', 'echo hi &> specs/a.canon', 'echo hi >& specs/a.canon']) {
       expect(stripRedirectionsAndCheck(cmd, isProtected).blockedTarget, cmd).toBe('specs/a.canon');
     }
   });

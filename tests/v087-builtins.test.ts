@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -360,9 +360,9 @@ example "nested schema inside Map/Option rejects bad value"
         timeout: 30000,
       });
       expect(bogusCodegen.status).toBe(2);
-      expect(bogusCodegen.stderr).toContain('ts-app');
-      expect(bogusCodegen.stderr).toContain('python-app');
+      expect(bogusCodegen.stderr).toContain('ts');
       expect(bogusCodegen.stderr).toContain('python');
+      expect(bogusCodegen.stderr).toContain('json-schema');
 
       {
         const pyBin = resolvePythonBin({ requireModules: ['hypothesis'] });
@@ -428,7 +428,7 @@ example "labeled widening and disambiguated terminal pass"
         'utf8',
       );
 
-      // Case-insensitive --target TS and --target TS-APP succeed
+      // Case-insensitive --target TS and --target TS --features app succeed
       const upperTs = spawnSync(process.execPath, [BIN, 'codegen', '--target', 'TS', '--out-dir', 'out', 'specs/term_lbl_hint.canon'], {
         cwd: dir,
         encoding: 'utf8',
@@ -438,7 +438,7 @@ example "labeled widening and disambiguated terminal pass"
       expect(upperTs.status).toBe(0);
       const upperApp = spawnSync(
         process.execPath,
-        [BIN, 'codegen', '--target', 'TS-APP', '--out-dir', 'out', 'specs/term_lbl_hint.canon'],
+        [BIN, 'codegen', '--target', 'TS', '--features', 'app', '--out-dir', 'out', 'specs/term_lbl_hint.canon'],
         { cwd: dir, encoding: 'utf8', timeout: 30000 },
       );
       expect(upperApp.status).toBe(0);

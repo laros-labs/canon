@@ -3,11 +3,7 @@
  */
 
 import { codecForType, pascalAreaName } from '../../../core/app-codec.ts';
-import {
-  resolveUnionVariantWireTag,
-  resolveVariantCodecOptions,
-  type CodecOptions,
-} from '../../../core/config-codec.ts';
+import { resolveUnionVariantWireTag, resolveVariantCodecOptions, type CodecOptions } from '../../../core/config-codec.ts';
 import type { NamedVariantField, SemType } from '../../../core/types.ts';
 import { pyFieldIdent } from './context.ts';
 import { pyStr } from './pydantic-refinements.ts';
@@ -62,7 +58,11 @@ export function emitPydanticUnionDecl(
       const nf = u.namedVariants?.get(vn);
       if (nf !== undefined) {
         const vModel = vModelFor(vn);
-        const vOpts = resolveVariantCodecOptions(opts, vn, nf.map(f => f.name));
+        const vOpts = resolveVariantCodecOptions(
+          opts,
+          vn,
+          nf.map(f => f.name),
+        );
         deps.emitModelFieldsAndValidators(
           lines,
           vModel,
@@ -115,7 +115,8 @@ export function emitPydanticUnionDecl(
       `type ${pyName} = Annotated[${branchTypes.join(' | ')}, WrapValidator(${valFn})]`,
     );
     const items = candidateMeta.map(c => {
-      const litVal = c.isLiteral !== undefined ? (typeof c.isLiteral === 'boolean' ? (c.isLiteral ? 'True' : 'False') : pyStr(c.isLiteral)) : 'None';
+      const litVal =
+        c.isLiteral !== undefined ? (typeof c.isLiteral === 'boolean' ? (c.isLiteral ? 'True' : 'False') : pyStr(c.isLiteral)) : 'None';
       return `(${pyStr(c.name)}, TypeAdapter(${c.typeExpr}), ${litVal})`;
     });
     state.deferredAdapters.push(`${adapterVar}: tuple[tuple[str, Any, Any], ...] = (${items.join(', ')}${items.length === 1 ? ',' : ''})`);
@@ -134,7 +135,9 @@ export function emitPydanticUnionDecl(
     state.usedTypingImports.add('Literal');
     const tagAttr = pyFieldIdent(tagField);
     const tagLit = typeof tagVal === 'boolean' ? (tagVal ? 'True' : 'False') : pyStr(tagVal);
-    const leading = [{ pyName: tagAttr, wireKey: tagField, ann: `Literal[${tagLit}]`, ...(tagAttr !== tagField ? { alias: tagField } : {}) }];
+    const leading = [
+      { pyName: tagAttr, wireKey: tagField, ann: `Literal[${tagLit}]`, ...(tagAttr !== tagField ? { alias: tagField } : {}) },
+    ];
     const vModel = vModelFor(vn);
     const nf = u.namedVariants?.get(vn);
     const mFields =
@@ -147,7 +150,14 @@ export function emitPydanticUnionDecl(
             : opts.content_field !== undefined && argTs.length === 1
               ? [{ name: opts.content_field, type: argTs[0]! }]
               : [{ name: opts.content_field ?? 'args', type: { kind: 'tuple', elems: argTs } as SemType }];
-    const vOpts = nf !== undefined ? resolveVariantCodecOptions(opts, vn, nf.map(f => f.name)) : opts;
+    const vOpts =
+      nf !== undefined
+        ? resolveVariantCodecOptions(
+            opts,
+            vn,
+            nf.map(f => f.name),
+          )
+        : opts;
     deps.emitModelFieldsAndValidators(lines, vModel, mFields, vOpts, state, deps.modelExtraConfig(false, vOpts), leading, unionDepthSpec);
     lines.push('');
     branchTypes.push(vModel);

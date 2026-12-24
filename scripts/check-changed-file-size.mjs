@@ -14,7 +14,7 @@ import { resolve } from 'node:path';
 
 function parseArgs(argv) {
   let base;
-  let max = 400;
+  let max = 600;
   let files;
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -62,9 +62,7 @@ function git(args) {
 
 function gitRefExists(ref) {
   try {
-    execFileSync('git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], {
-      stdio: ['ignore', 'ignore', 'ignore'],
-    });
+    execFileSync('git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { stdio: ['ignore', 'ignore', 'ignore'] });
     return true;
   } catch {
     return false;

@@ -263,6 +263,7 @@ ExampleDecl     ::= "example" StringLit
 
 GivenStmt       ::= "given" Ident ":" TypeRef ("{" FieldInitList? "}")?
                   | "given" Ident "=" (CreateExpr | Expr)
+                  | "given" (Ident "::")? "state" "." Ident "=" Expr
 
 ExampleRunStmt  ::= "let" Ident (":" TypeExpr)? "=" Expr
                   | "step" (StepBind "=")? Ident "(" ArgList? ")"

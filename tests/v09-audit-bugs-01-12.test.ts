@@ -271,10 +271,7 @@ law hit_zero [reachable] because "Reachable check." {
   test('BUG 12: malformed member canon.toml exits 2 cleanly in both human and --json modes', () => {
     withTempWorkspace(
       'audit-bug12',
-      {
-        'canon.toml': `[workspace]\nmembers = ["packages/*"]\n`,
-        'packages/bad/canon.toml': `[project\nbroken =`,
-      },
+      { 'canon.toml': `[workspace]\nmembers = ["packages/*"]\n`, 'packages/bad/canon.toml': `[project\nbroken =` },
       dir => {
         const human = runSrcCli(['check'], dir);
         expect(human.status).toBe(2);

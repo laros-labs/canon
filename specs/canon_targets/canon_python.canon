@@ -11,9 +11,9 @@ area canon_python
   binds fn live_py_interval_ok(c: PyDurationIntervalCase) -> Bool = "../../tests/dogfood-adapters/v09-track1-wire-binds.ts"::livePyIntervalOk
   binds fn live_py_union_discriminator(s: PyTaggedUnionShape, use_pydantic: Bool) -> String = "../../tests/dogfood-adapters/v09-track1-wire-binds.ts"::livePyUnionDiscriminator
   binds fn live_py_default_value(d: PyDefaultCase, use_pydantic: Bool) -> String = "../../tests/dogfood-adapters/v09-track1-wire-binds.ts"::livePyDefaultValue
-  binds fn live_py_store_parity_case(c: PyStoreParityCase) -> Bool = "../../tests/dogfood-adapters/v09-track3-binds.ts"::livePyStoreParityCase
+  binds fn live_py_store_config_ok(has_reads: Bool) -> Bool = "../../tests/dogfood-adapters/v09-track3-binds.ts"::livePyStoreConfigOk
   binds fn live_py_store_ghost_witness(has_ghost_entity: Bool, has_ghost_state: Bool) -> Bool = "../../tests/dogfood-adapters/v09-track3-binds.ts"::livePyStoreGhostWitness
-  binds fn live_py_track4_case(c: PyTrack4ParityCase) -> Bool = "../../tests/dogfood-adapters/v09-track4-binds.ts"::livePyTrack4Case
+  binds fn live_py_adapter_contract_ok(is_keyed: Bool, has_ghost_entity: Bool, has_ghost_state: Bool) -> Bool = "../../tests/dogfood-adapters/v09-track4-binds.ts"::livePyAdapterContractOk
   binds fn live_py_pilot_case(c: PyPilotCase) -> Bool = "../../tests/dogfood-adapters/consolidation-t1-binds.ts"::livePyPilotCase
   binds fn live_py_pilot_no_local_eval() -> Bool = "../../tests/dogfood-adapters/consolidation-t1-binds.ts"::livePyPilotNoLocalEval
   binds fn live_py_isolation_case(c: PyIsolationCase) -> Bool = "../../tests/dogfood-adapters/consolidation-t1a-binds.ts"::livePyIsolationCase

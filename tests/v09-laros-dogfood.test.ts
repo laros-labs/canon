@@ -20,11 +20,17 @@ const REPO_ROOT = resolve(import.meta.dirname, '..');
 function compileSpecs(files: readonly { readonly file: string; readonly source: string }[]) {
   const inputs = files.map(f => {
     const res = parse(f.source, f.file, { checkFileName: false });
-    expect(res.diagnostics.filter(d => d.severity === 'error'), res.diagnostics.map(d => `${d.code}:${d.message}`).join('\n')).toHaveLength(0);
+    expect(
+      res.diagnostics.filter(d => d.severity === 'error'),
+      res.diagnostics.map(d => `${d.code}:${d.message}`).join('\n'),
+    ).toHaveLength(0);
     return { file: f.file, ast: res.ast! };
   });
   const checked = checkProgram(inputs, { skipRuntimeChecks: true });
-  expect(checked.diagnostics.filter(d => d.severity === 'error'), checked.diagnostics.map(d => `${d.code}:${d.message}`).join('\n')).toHaveLength(0);
+  expect(
+    checked.diagnostics.filter(d => d.severity === 'error'),
+    checked.diagnostics.map(d => `${d.code}:${d.message}`).join('\n'),
+  ).toHaveLength(0);
   return checked.program;
 }
 
@@ -44,10 +50,7 @@ pub rule check_named(v: NamedExcl) -> Bool because "Returns true for non-empty t
   }
 `;
     const program = compileSpecs([{ file: 'p01.canon', source: src }]);
-    const emitted = compileTsFamily(program, {
-      features: ['app', 'zod'],
-      codegen: { runtime: 'inline', file_suffix: '.canon.ts' },
-    });
+    const emitted = compileTsFamily(program, { features: ['app', 'zod'], codegen: { runtime: 'inline', file_suffix: '.canon.ts' } });
     const zodFile = emitted.find(f => f.path.endsWith('.zod.canon.ts'))!;
     const appFile = emitted.find(f => f !== zodFile && f.path.endsWith('.ts') && !f.path.endsWith('_runtime.canon.ts'))!;
     expect(zodFile.content).toContain('WireSchema');
@@ -78,10 +81,7 @@ pub record Stamp {
 }
 `;
     const program = compileSpecs([{ file: 'p02.canon', source: src }]);
-    const emitted = compileTsFamily(program, {
-      features: ['app'],
-      codegen: { runtime: 'inline', file_suffix: '.canon.ts' },
-    });
+    const emitted = compileTsFamily(program, { features: ['app'], codegen: { runtime: 'inline', file_suffix: '.canon.ts' } });
     const appFile = emitted.find(f => f.path.endsWith('.ts') && !f.path.endsWith('_runtime.canon.ts'))!;
     const res = runTsGeneratedModule(
       toRec(emitted),
@@ -150,9 +150,16 @@ law reaches_one [reachable] because "Reachable from init without hydrate." {
         endpoint: { module: { value: './mem.ts', span: emptySpan }, exportName: { name: 'memAdapter', span: emptySpan }, span: emptySpan },
         adapter: {
           name: 'mem_no_hydrate',
-          async init() { return { phase: 0n }; },
-          async step(d: { phase: bigint }) { d.phase += 1n; return { action: 'advance', result: undefined }; },
-          async project(d: { phase: bigint }) { return { entities: {}, state: { phase: d.phase } }; },
+          async init() {
+            return { phase: 0n };
+          },
+          async step(d: { phase: bigint }) {
+            d.phase += 1n;
+            return { action: 'advance', result: undefined };
+          },
+          async project(d: { phase: bigint }) {
+            return { entities: {}, state: { phase: d.phase } };
+          },
         },
       };
       const ctx: AreaRunnerContext = {
@@ -211,10 +218,7 @@ pub rule make_outcome(flag: Bool, x: PosInt) -> Outcome because "Builds Outcome 
   = if flag then ok_val(x) else err_msg("non-positive")
 `;
     const program = compileSpecs([{ file: 'p12_union.canon', source: src }]);
-    const emitted = compileTsFamily(program, {
-      features: ['app'],
-      codegen: { runtime: 'inline', file_suffix: '.canon.ts' },
-    });
+    const emitted = compileTsFamily(program, { features: ['app'], codegen: { runtime: 'inline', file_suffix: '.canon.ts' } });
     const appFile = emitted.find(f => f.path.endsWith('.ts') && !f.path.endsWith('_runtime.canon.ts'))!;
     const res = runTsGeneratedModule(
       toRec(emitted),
@@ -237,10 +241,7 @@ pub record Window {
 }
 `;
     const program = compileSpecs([{ file: 'p13_set_enum.canon', source: src }]);
-    const emitted = compileTsFamily(program, {
-      features: ['app', 'zod'],
-      codegen: { runtime: 'inline', file_suffix: '.canon.ts' },
-    });
+    const emitted = compileTsFamily(program, { features: ['app', 'zod'], codegen: { runtime: 'inline', file_suffix: '.canon.ts' } });
     const zodFile = emitted.find(f => f.path.endsWith('.zod.canon.ts'))!;
     expect(zodFile.content).toContain('readonly ("day" | "month")[]');
     const res = runTsGeneratedModule(

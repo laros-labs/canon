@@ -171,10 +171,7 @@ function diagMatchesObligation(diag: Diagnostic, ob: LawObligation): boolean {
   return !/\bon adapter ['"]/i.test(diag.message) && !/\bAdapter ['"]/.test(diag.message);
 }
 
-function findAdapterCrashDiag(
-  diagnostics: readonly Diagnostic[],
-  ob: LawObligation,
-): Diagnostic | undefined {
+function findAdapterCrashDiag(diagnostics: readonly Diagnostic[], ob: LawObligation): Diagnostic | undefined {
   if (ob.context !== 'adapter_observed' || ob.adapter === undefined) return undefined;
   return diagnostics.find(d => {
     if (!ADAPTER_CRASH_CODES.has(d.code)) return false;
@@ -225,9 +222,7 @@ export function buildPythonAreaCoverageReport(opts: PyCoverageReportOptions): Py
   for (const ob of obligations) {
     let freshCached: CoverageWitnessFile | null = null;
     let witnessPath: string | undefined;
-    const cacheAbs = witnessCacheDir !== undefined
-      ? join(witnessCacheDir, witnessFileNameForObligation(ob.id))
-      : undefined;
+    const cacheAbs = witnessCacheDir !== undefined ? join(witnessCacheDir, witnessFileNameForObligation(ob.id)) : undefined;
 
     if (cacheAbs !== undefined && existsSync(cacheAbs)) {
       try {
@@ -244,29 +239,29 @@ export function buildPythonAreaCoverageReport(opts: PyCoverageReportOptions): Py
       }
     }
 
-    const missingCap = ob.adapter !== undefined
-      ? missingCapabilitiesByAdapter?.[ob.adapter]?.[ob.law]
-      : undefined;
+    const missingCap = ob.adapter !== undefined ? missingCapabilitiesByAdapter?.[ob.adapter]?.[ob.law] : undefined;
     const failDiag = allDiags.find(d => diagMatchesObligation(d, ob));
     const adapterCrashDiag = findAdapterCrashDiag(allDiags, ob);
-    const vacObs = (vacuousLaws ?? []).find(vl =>
-      vl.law === ob.law && (ob.context === 'model_only' ? vl.adapter === undefined : vl.adapter === ob.adapter),
+    const vacObs = (vacuousLaws ?? []).find(
+      vl => vl.law === ob.law && (ob.context === 'model_only' ? vl.adapter === undefined : vl.adapter === ob.adapter),
     );
-    const failWitness = failDiag !== undefined && diagnostics !== undefined
-      ? (failedWitnesses ?? []).find(fw =>
-          diagnostics[fw.diagIndex] === failDiag
-          && (ob.adapter === undefined || fw.adapter === ob.adapter),
-        )
-      : undefined;
+    const failWitness =
+      failDiag !== undefined && diagnostics !== undefined
+        ? (failedWitnesses ?? []).find(
+            fw => diagnostics[fw.diagIndex] === failDiag && (ob.adapter === undefined || fw.adapter === ob.adapter),
+          )
+        : undefined;
     const covEvidence = coverageWitnessData?.[ob.id];
-    const adapterWasExecuted = ob.context !== 'adapter_observed'
-      || (ob.adapter !== undefined && (executedAdapters === undefined || executedAdapters.includes(ob.adapter)));
+    const adapterWasExecuted =
+      ob.context !== 'adapter_observed' ||
+      (ob.adapter !== undefined && (executedAdapters === undefined || executedAdapters.includes(ob.adapter)));
     const modelWasExecuted = ob.context !== 'model_only' || executedModel !== false;
-    const hitObs = (lawHits ?? []).find(lh =>
-      lh.law === ob.law
-      && (ob.context === 'model_only'
-        ? lh.context === 'model_only' && lh.adapter === undefined
-        : lh.context === 'adapter_observed' && lh.adapter === ob.adapter),
+    const hitObs = (lawHits ?? []).find(
+      lh =>
+        lh.law === ob.law &&
+        (ob.context === 'model_only'
+          ? lh.context === 'model_only' && lh.adapter === undefined
+          : lh.context === 'adapter_observed' && lh.adapter === ob.adapter),
     );
     const positiveHits = hitObs !== undefined && hitObs.hits > 0 ? hitObs.hits : 0;
     const hasRealCovEvidence = covEvidence !== undefined && (covEvidence.trace !== undefined || covEvidence.pureArgs !== undefined);
@@ -296,9 +291,10 @@ export function buildPythonAreaCoverageReport(opts: PyCoverageReportOptions): Py
     } else if ((ob.mode === 'pure' && hasPureDecodeErr) || (ob.context === 'adapter_observed' && ob.mode === 'pure')) {
       status = 'unsupported';
       attempts = 0;
-      message = ob.context === 'adapter_observed'
-        ? 'Pure laws are verified in model_only context, not adapter_observed.'
-        : 'Pure law evaluation aborted on wire decode error.';
+      message =
+        ob.context === 'adapter_observed'
+          ? 'Pure laws are verified in model_only context, not adapter_observed.'
+          : 'Pure law evaluation aborted on wire decode error.';
     } else if (vacObs !== undefined) {
       status = 'budget_exhausted';
       guardHits = 0;
@@ -307,9 +303,10 @@ export function buildPythonAreaCoverageReport(opts: PyCoverageReportOptions): Py
     } else if (!hasRunResults) {
       status = 'budget_exhausted';
       attempts = 0;
-      message = freshCached !== null
-        ? 'Cached witness found but not re-verified against current execution.'
-        : 'No Python execution results supplied for this obligation.';
+      message =
+        freshCached !== null
+          ? 'Cached witness found but not re-verified against current execution.'
+          : 'No Python execution results supplied for this obligation.';
     } else if (!adapterWasExecuted) {
       status = 'budget_exhausted';
       attempts = 0;
@@ -380,11 +377,5 @@ export function buildPythonAreaCoverageReport(opts: PyCoverageReportOptions): Py
     });
   }
 
-  return {
-    report: buildCoverageReport(outcomes),
-    obligations,
-    cacheHits,
-    staleCacheCount,
-    writtenWitnessPaths,
-  };
+  return { report: buildCoverageReport(outcomes), obligations, cacheHits, staleCacheCount, writtenWitnessPaths };
 }

@@ -1,11 +1,6 @@
 import type { Expr } from '../ast.ts';
 import { decimalFoldClosed } from '../canon_core.rules.canon.ts';
-import {
-  asDecimalType,
-  decimalLiteralPrecision,
-  isValidDecimalParams,
-  MAX_DECIMAL_PRECISION,
-} from '../checker/decimal-check.ts';
+import { asDecimalType, decimalLiteralPrecision, isValidDecimalParams, MAX_DECIMAL_PRECISION } from '../checker/decimal-check.ts';
 import { extractConstInt } from '../env.ts';
 import { pow10 } from '../eval/decimal.ts';
 import { isSubtype, lub, unwrapType, type SemType } from '../types.ts';
@@ -40,14 +35,7 @@ export function lowerDecimalLit(expr: Extract<Expr, { kind: 'decimal' }>, expect
     scale = hintU.scale;
     precision = hintU.precision;
   }
-  return {
-    kind: 'decimal',
-    raw: expr.raw,
-    mantissa,
-    scale,
-    type: { kind: 'decimal', precision, scale },
-    span: expr.span,
-  };
+  return { kind: 'decimal', raw: expr.raw, mantissa, scale, type: { kind: 'decimal', precision, scale }, span: expr.span };
 }
 
 function unwrapLambda(expr: Expr): Extract<Expr, { kind: 'lambda' }> | null {
@@ -103,7 +91,8 @@ export function tryLowerCombinator(
   const elemType: SemType = listU.kind === 'list' ? listU.elem : { kind: 'error' };
 
   if (comb === 'list_fold') {
-    const init = args[1] !== undefined ? lowerExpr(args[1], ctx, expectedHint) : { kind: 'unit' as const, type: { kind: 'error' as const }, span };
+    const init =
+      args[1] !== undefined ? lowerExpr(args[1], ctx, expectedHint) : { kind: 'unit' as const, type: { kind: 'error' as const }, span };
     const lam = args[2] !== undefined ? unwrapLambda(args[2]) : null;
     const accParam = lam?.params[0]?.name.name ?? '_acc';
     const itemParam = lam?.params[1]?.name.name ?? '_x';
@@ -153,19 +142,7 @@ export function tryLowerCombinator(
       }
       outType = curAcc;
     }
-    return {
-      kind: 'combinator',
-      combinator: comb,
-      list,
-      elemType,
-      init,
-      accParam,
-      accType: outType,
-      itemParam,
-      body,
-      type: outType,
-      span,
-    };
+    return { kind: 'combinator', combinator: comb, list, elemType, init, accParam, accType: outType, itemParam, body, type: outType, span };
   }
 
   const lam = args[1] !== undefined ? unwrapLambda(args[1]) : null;
@@ -195,7 +172,12 @@ export function tryLowerCombinator(
   }
 
   const bodyHint: SemType | undefined =
-    comb === 'list_filter' || comb === 'list_any' || comb === 'list_all' || comb === 'list_count' || comb === 'list_find' || comb === 'list_partition'
+    comb === 'list_filter' ||
+    comb === 'list_any' ||
+    comb === 'list_all' ||
+    comb === 'list_count' ||
+    comb === 'list_find' ||
+    comb === 'list_partition'
       ? { kind: 'bool' }
       : undefined;
   const body = lam !== null ? lowerExpr(lam.body, bodyCtx, bodyHint) : { kind: 'unit' as const, type: { kind: 'error' as const }, span };
@@ -226,7 +208,13 @@ export function tryLowerCombinator(
       if (comb !== 'list_find') keyType = body.type;
       break;
     case 'list_partition':
-      type = { kind: 'tuple', elems: [{ kind: 'list', elem: elemType }, { kind: 'list', elem: elemType }] };
+      type = {
+        kind: 'tuple',
+        elems: [
+          { kind: 'list', elem: elemType },
+          { kind: 'list', elem: elemType },
+        ],
+      };
       break;
     case 'list_dedup_by':
       keyType = body.type;
@@ -357,7 +345,8 @@ export function lowerV09BuiltinCall<C>(
         const eu = unwrapType(it.elem);
         if (eu.kind === 'int' || (eu.kind === 'refined' && eu.base === 'int')) return { args, type: { kind: 'int' } };
         if (eu.kind === 'timestamp') return { args, type: { kind: 'duration' } };
-        if (eu.kind === 'decimal') return { args, type: { kind: 'decimal', precision: Math.min(MAX_DECIMAL_PRECISION, eu.precision + 1), scale: eu.scale } };
+        if (eu.kind === 'decimal')
+          return { args, type: { kind: 'decimal', precision: Math.min(MAX_DECIMAL_PRECISION, eu.precision + 1), scale: eu.scale } };
       }
       return { args, type: expectedHint ?? { kind: 'error' } };
     }

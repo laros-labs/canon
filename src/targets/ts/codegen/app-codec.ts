@@ -76,10 +76,7 @@ export function compileCodecConvertExpr(
           ? `parseCanonDecimalNumber(${expr}, ${u.precision}, ${u.scale})`
           : `parseCanonDecimalFixed(${expr}, ${u.precision}, ${u.scale})`;
       }
-      const fmt =
-        wireCtx.decimalRuntime === 'metior'
-          ? `formatCanonDecimal(${expr}, ${u.scale})`
-          : `formatCanonDecimal(${expr})`;
+      const fmt = wireCtx.decimalRuntime === 'metior' ? `formatCanonDecimal(${expr}, ${u.scale})` : `formatCanonDecimal(${expr})`;
       return isNum ? `Number(${fmt})` : fmt;
     }
     case 'interval': {
@@ -104,14 +101,10 @@ export function compileCodecConvertExpr(
       return (opts.duration_int ?? opts.int) === 'bigint' ? expr : dir === 'to' ? `_fromSafeNum(${expr})` : `_toSafeNum(${expr})`;
     case 'timestamp':
       if (opts.temporal === 'temporal_api') {
-        return dir === 'to'
-          ? `BigInt((${expr}).epochMilliseconds)`
-          : `Temporal.Instant.fromEpochMilliseconds(Number(${expr}))`;
+        return dir === 'to' ? `BigInt((${expr}).epochMilliseconds)` : `Temporal.Instant.fromEpochMilliseconds(Number(${expr}))`;
       }
       if (opts.temporal === 'iso_string') {
-        return dir === 'to'
-          ? `BigInt(Date.parse(${expr}))`
-          : `new Date(Number(${expr})).toISOString()`;
+        return dir === 'to' ? `BigInt(Date.parse(${expr}))` : `new Date(Number(${expr})).toISOString()`;
       }
       if (opts.wire === 'bytes') {
         return dir === 'to' ? `BigInt(new TextDecoder().decode(${expr}))` : `new TextEncoder().encode(String(${expr}))`;
@@ -348,7 +341,18 @@ export function compileDecodeValueExpr(
           fields.push(`${tsObjPropKey(wk)}: ${subDec(ownRead, ft, `_jp(_rp, ${JSON.stringify(wk)})`, fOpts)}`);
         });
         if (rest !== undefined) {
-          const body = compileRestRecordDecodeBody('_ro', '_rp', errsVar, rest, fixedWireKeys, fields, wireCtx, meta, opts, compileDecodeValueExpr);
+          const body = compileRestRecordDecodeBody(
+            '_ro',
+            '_rp',
+            errsVar,
+            rest,
+            fixedWireKeys,
+            fields,
+            wireCtx,
+            meta,
+            opts,
+            compileDecodeValueExpr,
+          );
           return `((_rr, _rp): ${wRecT} => { const _ro = _dObj(_rr, _rp, ${errsVar}); if (_ro === null) return {} as ${wRecT}; ${body} ${omitStmts.join(' ')} return _out as unknown as ${wRecT}; })(${rawExpr}, ${pathExpr})`;
         }
         if (omitStmts.length > 0) {

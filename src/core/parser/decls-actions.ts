@@ -205,13 +205,7 @@ export function parseEffectStmt(p: ParserCursor): EffectStmt | null {
     if (p.matchKw('in')) {
       const iter = parseExpr(p, false);
       const effects = parseEffectBlock(p);
-      return {
-        kind: 'for_each_in',
-        item,
-        iter,
-        effects,
-        span: makeSpan(start, p.prev().span.end),
-      };
+      return { kind: 'for_each_in', item, iter, effects, span: makeSpan(start, p.prev().span.end) };
     }
     p.expectPunct(':');
     const entityRef = parseTypeRef(p, 'pascal');

@@ -1,8 +1,8 @@
 import type { AreaEnv, ProgramEnv } from '../env.ts';
 import { extractLinearIntBounds } from '../ir/canonical.ts';
 import { getOrLowerArea } from '../ir/lower.ts';
-import type { IrArea, IrCallTarget, IrExpr, IrPreEffect, IrQuery } from '../ir/types.ts';
-import { unwrapType, type SemType } from '../types.ts';
+import type { IrArea, IrCallTarget, IrPreEffect, IrQuery } from '../ir/types.ts';
+import { unwrapType } from '../types.ts';
 import { enumerateFiniteValues } from './enumerate.ts';
 import type { EvalIrExprFn } from './hints.ts';
 import { resolveIrExprForPureEval } from './ir-cache.ts';
