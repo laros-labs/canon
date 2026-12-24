@@ -1,10 +1,11 @@
 import type { Expr } from '../ast.ts';
 import type { AreaEnv, ProgramEnv } from '../env.ts';
 import type { SemType } from '../types.ts';
-import { getOrLowerArea } from './lower.ts';
+import { getOrLowerArea, lowerProgram } from './lower.ts';
 import { lowerExpr } from './lower-expr.ts';
 import { createIrWalker } from './name-walk.ts';
-import type { IrArea, IrExpr, IrQuery, IrRule } from './types.ts';
+import { stripGhostIr } from './strip-ghost.ts';
+import type { IrArea, IrExpr, IrProgram, IrQuery, IrRule } from './types.ts';
 import { visitIrExpr, visitIrOutcome } from './visit.ts';
 
 export interface OrderedTypeEntry {
@@ -137,15 +138,24 @@ export function buildNameTables(
     if (allocated !== null) queriesToEmit.push({ irQuery, ...allocated });
   };
 
+  const isGhostStripped = irArea !== getOrLowerArea(area, program);
+  let strippedProgram: IrProgram | undefined;
+  const loweredForArea = (ownerArea: AreaEnv): IrArea => {
+    if (ownerArea.areaName === area.areaName) return irArea;
+    if (!isGhostStripped) return getOrLowerArea(ownerArea, program);
+    if (strippedProgram === undefined) strippedProgram = stripGhostIr(lowerProgram(program));
+    return strippedProgram.areas.get(ownerArea.areaName) ?? getOrLowerArea(ownerArea, program);
+  };
+
   for (const r of irArea.rules) registerRule(r, true);
   for (const c of area.importedCallables.values()) {
     if (c.kind === 'rule' || c.kind === 'grid') {
       const ownerArea = program.areas.get(c.area);
-      const irRule = ownerArea !== undefined ? getOrLowerArea(ownerArea, program).rulesByName.get(c.name) : undefined;
+      const irRule = ownerArea !== undefined ? loweredForArea(ownerArea).rulesByName.get(c.name) : undefined;
       if (irRule !== undefined) registerRule(irRule, false);
     } else if (c.kind === 'query') {
       const ownerArea = program.areas.get(c.area);
-      const irQuery = ownerArea !== undefined ? getOrLowerArea(ownerArea, program).queriesByName.get(c.name) : undefined;
+      const irQuery = ownerArea !== undefined ? loweredForArea(ownerArea).queriesByName.get(c.name) : undefined;
       if (irQuery !== undefined) registerQuery(irQuery, false);
     }
   }
@@ -208,7 +218,7 @@ export function buildNameTables(
   const enqueueCallable = (kind: 'rule' | 'query', areaName: string, fnName: string): void => {
     const ownerArea = program.areas.get(areaName);
     if (ownerArea === undefined) return;
-    const lowered = getOrLowerArea(ownerArea, program);
+    const lowered = loweredForArea(ownerArea);
     const isLocal = ownerArea.areaName === area.areaName;
     if (kind === 'rule') {
       const r = lowered.rulesByName.get(fnName);

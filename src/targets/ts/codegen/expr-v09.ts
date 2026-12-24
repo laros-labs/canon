@@ -89,8 +89,7 @@ export function compileCombinatorExpr(
     case 'list_find': {
       const resU = unwrapType(expr.type);
       const boxed = resU.kind === 'option' && needsBoxedOption(resU.elem);
-      const raw = `list_find(${listCode}, ${itemLambda})`;
-      return boxed ? `((_f) => _f === null ? canonNone<${itemTs}>() : canonSome(_f))(${raw})` : raw;
+      return `${boxed ? 'list_find_boxed' : 'list_find'}(${listCode}, ${itemLambda})`;
     }
     case 'list_partition':
       return `list_partition(${listCode}, ${itemLambda})`;
@@ -107,17 +106,16 @@ export function compileCombinatorExpr(
     case 'list_sort_by': {
       const keys =
         expr.sortKeys ?? [{ direction: 'asc' as const, expr: expr.body, keyType: expr.keyType ?? expr.body.type, span: expr.span }];
+      const keyExprs = keys.map(sk => compileExpr(sk.expr, itemCtx, PREC_LOWEST));
+      const keyTypes = keys.map(sk => resolveTypeNameTS(sk.keyType, ctx));
+      const keyTupleCode = `[${keyExprs.join(', ')}]`;
+      const voidSortItem = hasIdentUsage(keyTupleCode, itemVar) ? '' : `void ${itemVar}; `;
       const keyChecks = keys.map((sk, idx) => {
-        const kCodeA = compileExpr(sk.expr, cloneCompileCtx(ctx, { vars: new Map(ctx.vars).set(expr.itemParam, '_sa'), varTypes: new Map(ctx.varTypes).set(expr.itemParam, expr.elemType) }), PREC_LOWEST);
-        const kCodeB = compileExpr(sk.expr, cloneCompileCtx(ctx, { vars: new Map(ctx.vars).set(expr.itemParam, '_sb'), varTypes: new Map(ctx.varTypes).set(expr.itemParam, expr.elemType) }), PREC_LOWEST);
         const cmpFn = compareFnExprForType(sk.keyType, ctx);
         const signed = sk.direction === 'desc' ? `-_c${idx}` : `_c${idx}`;
-        return `{ const _c${idx} = (${cmpFn})(${kCodeA}, ${kCodeB}); if (_c${idx} !== 0) return ${signed}; }`;
+        return `{ const _c${idx} = (${cmpFn})(_ka[${idx}], _kb[${idx}]); if (_c${idx} !== 0) return ${signed}; }`;
       });
-      const usesA = keyChecks.some(c => hasIdentUsage(c, '_sa'));
-      const usesB = keyChecks.some(c => hasIdentUsage(c, '_sb'));
-      const voids = `${usesA ? '' : 'void _sa; '}${usesB ? '' : 'void _sb; '}`;
-      return `list_sort_by(${listCode}, (_sa: ${itemTs}, _sb: ${itemTs}): number => { ${voids}${keyChecks.join(' ')} return 0; })`;
+      return `list_sort_by(${listCode}, (${itemVar}: ${itemTs}): readonly [${keyTypes.join(', ')}] => { ${voidSortItem}return ${keyTupleCode}; }, (_ka, _kb): number => { ${keyChecks.join(' ')} return 0; })`;
     }
     case 'list_min_by':
     case 'list_max_by': {
@@ -125,8 +123,7 @@ export function compileCombinatorExpr(
       const keyCmp = compareFnExprForType(keyT, ctx);
       const resU = unwrapType(expr.type);
       const boxed = resU.kind === 'option' && needsBoxedOption(resU.elem);
-      const raw = `${expr.combinator}(${listCode}, ${itemLambda}, ${keyCmp})`;
-      return boxed ? `((_m) => _m === null ? canonNone<${itemTs}>() : canonSome(_m))(${raw})` : raw;
+      return `${boxed ? `${expr.combinator}_boxed` : expr.combinator}(${listCode}, ${itemLambda}, ${keyCmp})`;
     }
   }
 }

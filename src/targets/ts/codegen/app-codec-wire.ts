@@ -4,6 +4,7 @@ import { formatDecimal, parseDecimalLiteral, pow10 } from '../../../core/eval/de
 import {
   resolveFieldOptionMode,
   resolveUnionVariantWireTag,
+  resolveVariantCodecOptions,
   resolveWireFieldName,
   resolveWireMemberName,
   type CodecOptions,
@@ -149,16 +150,17 @@ export function compileWireDefaultExpr(
           const wireTag = vCfg?.tag ?? resolveUnionVariantWireTag(vn, uOpts);
           props.push(`${tsObjPropKey(tagField)}: ${wireVariantTagLiteral(wireTag)}`);
         }
-        nfList.forEach((nf, i) => {
-          const wk = uOpts.variants?.[vn]?.fields?.[i] ?? resolveWireFieldName(nf.name, uOpts);
+        const vOpts = resolveVariantCodecOptions(uOpts, vn, nfList.map(f => f.name));
+        nfList.forEach(nf => {
+          const wk = resolveWireFieldName(nf.name, vOpts);
           const fExpr = initMap.get(nf.name) ?? nf.defaultValue;
           if (fExpr === undefined) return;
-          const fMode = resolveFieldOptionMode(nf.name, wk, uOpts);
+          const fMode = resolveFieldOptionMode(nf.name, wk, vOpts);
           const uf = unwrapType(nf.type);
           const fOpts: CodecOptions =
             uf.kind === 'option' && !needsBoxedOption(uf.elem)
-              ? { ...uOpts, option: fMode }
-              : uOpts;
+              ? { ...vOpts, option: fMode }
+              : vOpts;
           props.push(`${tsObjPropKey(wk)}: ${compileWireDefaultExpr(fExpr, nf.type, meta, fOpts)}`);
         });
         return `{ ${props.join(', ')} }`;
@@ -186,13 +188,13 @@ export function resolveNamedVariantKeys(
   namedFields: readonly NamedVariantField[],
   opts: CodecOptions,
 ): readonly ResolvedVariantField[] {
-  const vCfg = opts.variants?.[vn];
-  return namedFields.map((nf, i) => {
-    const wk = vCfg?.fields?.[i] ?? resolveWireFieldName(nf.name, opts);
+  const vOpts = resolveVariantCodecOptions(opts, vn, namedFields.map(f => f.name));
+  return namedFields.map(nf => {
+    const wk = resolveWireFieldName(nf.name, vOpts);
     const uf = unwrapType(nf.type);
     const isOpt = uf.kind === 'option' && !needsBoxedOption(uf.elem);
-    const fMode = isOpt ? resolveFieldOptionMode(nf.name, wk, opts) : (opts.option ?? 'null');
-    const fOpts: CodecOptions = isOpt ? { ...opts, option: fMode } : opts;
+    const fMode = isOpt ? resolveFieldOptionMode(nf.name, wk, vOpts) : (vOpts.option ?? 'null');
+    const fOpts: CodecOptions = isOpt ? { ...vOpts, option: fMode } : vOpts;
     return { nf, wk, isOpt, fMode, fOpts };
   });
 }
@@ -240,19 +242,21 @@ export function compileUntaggedShapeCheckExpr(
   wireTag: string | boolean,
   meta: AppCodecMeta,
   opts: CodecOptions,
+  variantName?: string,
 ): string {
   if (namedFields !== undefined) {
+    const vOpts = variantName !== undefined ? resolveVariantCodecOptions(opts, variantName, namedFields.map(f => f.name)) : opts;
     const fieldChecks: string[] = [];
     const allowedKeys: string[] = [];
-    const wireReqDefs = opts.wire_require_defaults === true;
+    const wireReqDefs = vOpts.wire_require_defaults === true;
     const objCast = `(${valExpr} as Record<string, unknown>)`;
     for (const nf of namedFields) {
-      const wk = resolveWireFieldName(nf.name, opts);
+      const wk = resolveWireFieldName(nf.name, vOpts);
       allowedKeys.push(wk);
       const uf = unwrapType(nf.type);
       const isOpt = uf.kind === 'option' && !needsBoxedOption(uf.elem);
-      const fMode = isOpt ? resolveFieldOptionMode(nf.name, wk, opts) : (opts.option ?? 'null');
-      const fOpts: CodecOptions = isOpt ? { ...opts, option: fMode } : opts;
+      const fMode = isOpt ? resolveFieldOptionMode(nf.name, wk, vOpts) : (vOpts.option ?? 'null');
+      const fOpts: CodecOptions = isOpt ? { ...vOpts, option: fMode } : vOpts;
       const hasP = tsHasOwnProp(valExpr, wk);
       const vChk = compileScalarShapeCheck(tsPropAccess(objCast, wk), nf.type, meta, fOpts);
       if (isWireFieldRequired(isOpt, fMode, nf.defaultValue !== undefined, wireReqDefs)) {
@@ -263,7 +267,7 @@ export function compileUntaggedShapeCheckExpr(
     }
     const base = `typeof ${valExpr} === 'object' && ${valExpr} !== null && !Array.isArray(${valExpr})`;
     const extraCheck =
-      (opts.extra_keys ?? 'reject') === 'reject'
+      (vOpts.extra_keys ?? 'reject') === 'reject'
         ? `Object.keys(${valExpr}).every((_k) => ${JSON.stringify(allowedKeys)}.includes(_k))`
         : '';
     return [base, ...fieldChecks, ...(extraCheck ? [extraCheck] : [])].join(' && ');

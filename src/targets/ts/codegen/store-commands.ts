@@ -8,11 +8,13 @@
  */
 
 import { DEFAULT_ACYCLIC_HOPS } from '../../../core/checker/store-plan.ts';
+import { needsBoxedOption } from '../../../core/ir/canonical.ts';
 import type { IrAction, IrExpr, IrQuery, IrRule, ResolvedAccessPath } from '../../../core/ir/types.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import { sanitizeIdent, typeKey } from './names.ts';
 import {
   cloneCmdCtx,
+  collectStoreReachable,
   compilePatCondition,
   emitBatchBuilder,
   emitStoreEffects,
@@ -21,10 +23,11 @@ import {
 } from './store-batch-emit.ts';
 import {
   collectStoreEnumOrdinals,
+  compileStoreBuiltin,
   compileStoreCombinator,
   compileStoreMapOf,
+  findStoreEntityPlan,
   storeCmpCallExpr,
-  storeCmpFnExpr,
 } from './store-combinators-emit.ts';
 import {
   camelIdent,
@@ -34,7 +37,6 @@ import {
   storeIntUsesBigInt,
   storeTypeToTS,
   type StoreAreaPlan,
-  type StoreEntityPlan,
 } from './store-types.ts';
 
 function nextTemp(ctx: CmdCtx, pfx = '_t'): string {
@@ -42,14 +44,7 @@ function nextTemp(ctx: CmdCtx, pfx = '_t'): string {
   return `${pfx}${ctx.tmp.value}`;
 }
 
-function findEntityPlan(plan: StoreAreaPlan, area: string, entity: string): { readonly ent: StoreEntityPlan; readonly depPrefix: string } | undefined {
-  if (area === plan.area.areaName) {
-    const local = plan.entitiesByName.get(entity);
-    return local !== undefined ? { ent: local, depPrefix: '' } : undefined;
-  }
-  const dep = plan.depEntitiesByKey.get(typeKey(area, entity));
-  return dep !== undefined ? { ent: dep, depPrefix: pascalIdent(dep.area) } : undefined;
-}
+const findEntityPlan = findStoreEntityPlan;
 
 function intLit(n: bigint | number, usesBigInt: boolean): string {
   return usesBigInt ? `${BigInt(n)}n` : `${Number(n)}`;
@@ -90,106 +85,7 @@ function compileAccessPathRowsExpr(ap: ResolvedAccessPath, ctx: CmdCtx): string 
 }
 
 function compileBuiltin(name: string, args: readonly IrExpr[], resultType: SemType, ctx: CmdCtx): string {
-  const resU = unwrapType(resultType);
-  switch (name) {
-    case 'next_seq': {
-      const a0 = args[0];
-      if (a0 !== undefined && a0.kind === 'state_field') return `(await _batch.nextSeq(${JSON.stringify(a0.field)}))`;
-      throw new Error('next_seq target must be a state field');
-    }
-    case 'scan_all': {
-      const a0 = args[0];
-      const u = a0 !== undefined ? unwrapType(a0.type) : undefined;
-      if (u?.kind === 'entity') {
-        const info = findEntityPlan(ctx.plan, u.area, u.name);
-        if (info !== undefined) return `(await _batch.listAll${info.depPrefix}${info.ent.pascal}()).map(_r => _r.${info.ent.keyField})`;
-      }
-      return '[]';
-    }
-    case 'some': return compileExpr(args[0]!, ctx);
-    case 'ok': return `ok(${compileExpr(args[0]!, ctx)})`;
-    case 'err': return `err(${compileExpr(args[0]!, ctx)})`;
-    case 'is_ok': return `(${compileExpr(args[0]!, ctx)}).ok`;
-    case 'is_err': return `!(${compileExpr(args[0]!, ctx)}).ok`;
-    case 'size':
-    case 'count':
-      return ctx.usesBigInt ? `BigInt((${compileExpr(args[0]!, ctx)}).length)` : `(${compileExpr(args[0]!, ctx)}).length`;
-    case 'len': {
-      const at = unwrapType(args[0]!.type);
-      const inner = at.kind === 'string' ? `[...(${compileExpr(args[0]!, ctx)})].length` : `(${compileExpr(args[0]!, ctx)}).length`;
-      return ctx.usesBigInt ? `BigInt(${inner})` : inner;
-    }
-    case 'is_empty': return `((${compileExpr(args[0]!, ctx)}).length === 0)`;
-    case 'contains': return `(${compileExpr(args[0]!, ctx)}).some(_el => storeValuesEqual(_el, ${compileExpr(args[1]!, ctx)}))`;
-    case 'concat': return `[...(${compileExpr(args[0]!, ctx)}), ...(${compileExpr(args[1]!, ctx)})]`;
-    case 'to_set': return `dedupSortBy(${compileExpr(args[0]!, ctx)}, _x => _x)`;
-    case 'to_list':
-      return unwrapType(args[0]!.type).kind === 'set' ? `dedupSortBy(${compileExpr(args[0]!, ctx)}, _x => _x)` : compileExpr(args[0]!, ctx);
-    case 'first': return `((_xs) => _xs.length > 0 ? _xs[0]! : null)(${compileExpr(args[0]!, ctx)})`;
-    case 'last': return `((_xs) => _xs.length > 0 ? _xs[_xs.length - 1]! : null)(${compileExpr(args[0]!, ctx)})`;
-    case 'list_take': {
-      const nCode = ctx.usesBigInt ? `Number(${compileExpr(args[1]!, ctx)})` : compileExpr(args[1]!, ctx);
-      return `(${compileExpr(args[0]!, ctx)}).slice(0, Math.max(0, ${nCode}))`;
-    }
-    case 'unwrap_or': return `(${compileExpr(args[0]!, ctx)} ?? ${compileExpr(args[1]!, ctx)})`;
-    case 'min': return `((_a, _b) => ${storeCmpCallExpr(args[0]!.type, '_a', '_b', ctx.plan)} <= 0 ? _a : _b)(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)})`;
-    case 'max': return `((_a, _b) => ${storeCmpCallExpr(args[0]!.type, '_a', '_b', ctx.plan)} >= 0 ? _a : _b)(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)})`;
-    case 'sum':
-      return resU.kind === 'decimal'
-        ? `sumCanonDecimals(${compileExpr(args[0]!, ctx)}, ${resU.scale})`
-        : `(${compileExpr(args[0]!, ctx)}).reduce((_a, _b) => _a + _b, ${intLit(0, ctx.usesBigInt)})`;
-    case 'next': return compileExpr(args[0]!, cloneCmdCtx(ctx, undefined, undefined, true));
-    case 'round_decimal':
-    case 'round':
-      return `roundCanonDecimal(${compileExpr(args[0]!, ctx)}, Number(${compileExpr(args[1]!, ctx)}), ${compileExpr(args[2]!, ctx)} as CanonRoundingMode)`;
-    case 'div_decimal':
-    case 'div':
-      return `divCanonDecimal(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)}, Number(${compileExpr(args[2]!, ctx)}), ${compileExpr(args[3]!, ctx)} as CanonRoundingMode)`;
-    case 'fit_decimal':
-      return `fitCanonDecimal(${compileExpr(args[0]!, ctx)}, Number(${compileExpr(args[1]!, ctx)}), Number(${compileExpr(args[2]!, ctx)}))`;
-    case 'decimal_from_int':
-      return `decimalFromInt(BigInt(${compileExpr(args[0]!, ctx)}), Number(${compileExpr(args[1]!, ctx)}))`;
-    case 'abs_decimal':
-      return `absCanonDecimal(${compileExpr(args[0]!, ctx)})`;
-    case 'abs':
-      return isDecimalType(args[0]!.type) ? `absCanonDecimal(${compileExpr(args[0]!, ctx)})` : `((_n) => _n < ${intLit(0, ctx.usesBigInt)} ? -_n : _n)(${compileExpr(args[0]!, ctx)})`;
-    case 'neg':
-      return isDecimalType(args[0]!.type) ? `negCanonDecimal(${compileExpr(args[0]!, ctx)})` : `(-(${compileExpr(args[0]!, ctx)}))`;
-    case 'interval_of': {
-      const elT = resU.kind === 'interval' ? resU.elem : args[0]!.type;
-      return `intervalOf(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)}, ${storeCmpFnExpr(elT, ctx.plan)})`;
-    }
-    case 'interval_is_empty': {
-      const iT = unwrapType(args[0]!.type);
-      return `intervalIsEmpty(${compileExpr(args[0]!, ctx)}, ${storeCmpFnExpr(iT.kind === 'interval' ? iT.elem : args[0]!.type, ctx.plan)})`;
-    }
-    case 'interval_overlaps':
-    case 'interval_contains':
-    case 'interval_adjacent': {
-      const iT = unwrapType(args[0]!.type);
-      const fn = name === 'interval_overlaps' ? 'intervalOverlaps' : name === 'interval_contains' ? 'intervalContains' : 'intervalAdjacent';
-      return `${fn}(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)}, ${storeCmpFnExpr(iT.kind === 'interval' ? iT.elem : args[0]!.type, ctx.plan)})`;
-    }
-    case 'interval_contains_elem': {
-      const iT = unwrapType(args[0]!.type);
-      return `intervalContainsElem(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)}, ${storeCmpFnExpr(iT.kind === 'interval' ? iT.elem : args[1]!.type, ctx.plan)})`;
-    }
-    case 'interval_intersect': {
-      const iT = unwrapType(args[0]!.type);
-      return `intervalIntersect(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)}, ${storeCmpFnExpr(iT.kind === 'interval' ? iT.elem : args[0]!.type, ctx.plan)})`;
-    }
-    case 'interval_span': {
-      const iT = unwrapType(args[0]!.type);
-      const eu = iT.kind === 'interval' ? unwrapType(iT.elem) : undefined;
-      const arg = compileExpr(args[0]!, ctx);
-      if (eu?.kind === 'decimal') return `intervalSpanDecimal(${arg})`;
-      if (eu?.kind === 'timestamp') return `intervalSpanTimestamp(${arg})`;
-      return `intervalSpanInt({ start: BigInt((${arg}).start), end: BigInt((${arg}).end) })`;
-    }
-    case 'subset_of':
-      return `(${compileExpr(args[0]!, ctx)}).every(_x => (${compileExpr(args[1]!, ctx)}).some(_y => storeValuesEqual(_x, _y)))`;
-    default: return 'undefined';
-  }
+  return compileStoreBuiltin(name, args, resultType, ctx, compileExpr, intLit);
 }
 
 function compileExpr(expr: IrExpr, ctx: CmdCtx): string {
@@ -202,7 +98,10 @@ function compileExpr(expr: IrExpr, ctx: CmdCtx): string {
         ? `parseCanonDecimalLiteral(${JSON.stringify(expr.raw)})`
         : `makeCanonDecimal(${expr.mantissa === 0n ? '0n' : `${expr.mantissa}n`}, ${expr.scale})`;
     case 'string': return JSON.stringify(expr.value);
-    case 'none': return 'null';
+    case 'none': {
+      const u = unwrapType(expr.type);
+      return u.kind === 'option' && needsBoxedOption(u.elem) ? 'canonNone()' : 'null';
+    }
     case 'paren': return `(${compileExpr(expr.inner, ctx)})`;
     case 'labeled': return compileExpr(expr.expr, ctx);
     case 'local': return ctx.vars.get(expr.name) ?? vIdent(expr.name);
@@ -253,12 +152,20 @@ function compileExpr(expr: IrExpr, ctx: CmdCtx): string {
         case '*': return isDec ? `mulCanonDecimal(${l}, ${r})` : `((${l}) * (${r}))`;
         case 'div': return ctx.usesBigInt ? `((${l}) / (${r}))` : `Math.trunc((${l}) / (${r}))`;
         case 'mod': return `((${l}) % (${r}))`;
-        case 'in': return `(${r}).some(_el => storeValuesEqual(${l}, _el))`;
-        case 'not in': return `!(${r}).some(_el => storeValuesEqual(${l}, _el))`;
+        case 'in': return `((_lv: unknown, _rv: readonly unknown[]) => _rv.some(_el => storeValuesEqual(_lv, _el)))(${l}, ${r})`;
+        case 'not in': return `((_lv: unknown, _rv: readonly unknown[]) => !_rv.some(_el => storeValuesEqual(_lv, _el)))(${l}, ${r})`;
         case 'union': return `dedupSortBy([...(${l}), ...(${r})], _x => _x)`;
-        case 'inter': return `dedupSortBy((${l}).filter(_x => (${r}).some(_y => storeValuesEqual(_x, _y))), _x => _x)`;
-        case 'diff': return `dedupSortBy((${l}).filter(_x => !(${r}).some(_y => storeValuesEqual(_x, _y))), _x => _x)`;
-        case '..': return `Array.from({ length: Math.max(0, Number((${r}) - (${l})) + 1) }, (_, _i) => (${l}) + ${ctx.usesBigInt ? 'BigInt(_i)' : '_i'})`;
+        case 'inter':
+        case 'diff': {
+          const lu = unwrapType(expr.leftType);
+          const elTs = lu.kind === 'set' || lu.kind === 'list' ? storeTypeToTS(lu.elem, ctx.plan) : 'unknown';
+          const neg = expr.op === 'diff' ? '!' : '';
+          return `((_lv: readonly (${elTs})[], _rv: readonly unknown[]) => dedupSortBy(_lv.filter(_x => ${neg}_rv.some(_y => storeValuesEqual(_x, _y))), _x => _x))(${l}, ${r})`;
+        }
+        case '..': {
+          const numT = ctx.usesBigInt ? 'bigint' : 'number';
+          return `((_lv: ${numT}, _rv: ${numT}) => Array.from({ length: Math.max(0, Number(_rv - _lv) + 1) }, (_, _i) => _lv + ${ctx.usesBigInt ? 'BigInt(_i)' : '_i'}))(${l}, ${r})`;
+        }
       }
       break;
     }
@@ -275,7 +182,7 @@ function compileExpr(expr: IrExpr, ctx: CmdCtx): string {
       const arms = expr.arms.map(arm => {
         const b = new Map<string, string>();
         const bt = new Map<string, SemType>();
-        const cond = compilePatCondition(arm.pattern, sv, ctx, b, bt);
+        const cond = compilePatCondition(arm.pattern, sv, ctx, b, bt, expr.scrutinee.type);
         return `if (${cond}) return ${compileExpr(arm.expr, cloneCmdCtx(ctx, b, bt))};`;
       });
       return `(await (async () => { const ${sv} = ${compileExpr(expr.scrutinee, ctx)}; ${arms.join(' ')} throw new Error("Non-exhaustive match"); })())`;
@@ -339,8 +246,11 @@ function compileExpr(expr: IrExpr, ctx: CmdCtx): string {
     case 'call': {
       if (expr.target.kind === 'builtin') return compileBuiltin(expr.target.name, expr.args, expr.type, ctx);
       const argsCode = expr.args.map(a => compileExpr(a, ctx));
-      if (expr.target.kind === 'rule' || expr.target.kind === 'grid' || expr.target.kind === 'query') {
+      if (expr.target.kind === 'rule' || expr.target.kind === 'grid') {
         return `(await ${camelIdent(expr.target.name)}(_batch${argsCode.length > 0 ? ', ' + argsCode.join(', ') : ''}))`;
+      }
+      if (expr.target.kind === 'query') {
+        return `(await _query_${camelIdent(expr.target.name)}(_batch${argsCode.length > 0 ? ', ' + argsCode.join(', ') : ''}))`;
       }
       if (expr.target.kind === 'union_variant') {
         return argsCode.length === 0 ? `{ kind: ${JSON.stringify(expr.target.name)} as const }` : `{ kind: ${JSON.stringify(expr.target.name)} as const, args: [${argsCode.join(', ')}] as const }`;
@@ -351,25 +261,27 @@ function compileExpr(expr: IrExpr, ctx: CmdCtx): string {
   }
 }
 
-function emitQueryFn(lines: string[], q: IrQuery, plan: StoreAreaPlan): void {
+function emitQueryFn(lines: string[], q: IrQuery, plan: StoreAreaPlan, isExported: boolean): void {
   const usesBigInt = storeIntUsesBigInt(plan.area.areaName, undefined, plan.cfg);
   const vars = new Map<string, string>();
   const varTypes = new Map<string, SemType>();
   const paramDecls = q.params.map(p => { const vn = vIdent(p.name); vars.set(p.name, vn); varTypes.set(p.name, p.type); return `${vn}: ${storeTypeToTS(p.type, plan)}`; });
+  const paramNames = q.params.map(p => vIdent(p.name));
   const retTs = storeTypeToTS(q.returnType, plan);
   const outTs = q.errorType.kind !== 'never' ? `CanonResult<${retTs}, ${storeTypeToTS(q.errorType, plan)}>` : retTs;
   const ctx: CmdCtx = { plan, vars, varTypes, inNext: false, usesBigInt, tmp: { value: 0 } };
-  lines.push(`export async function ${camelIdent(q.name)}(portOrTx: ${plan.pascal}StorePort | ${plan.pascal}StoreTx${paramDecls.length > 0 ? ', ' + paramDecls.join(', ') : ''}): Promise<${outTs}> {`);
-  lines.push(`  const _exec = async (tx: ${plan.pascal}StoreTx): Promise<${outTs}> => {`);
-  lines.push('    const _batch = new SimultaneousBatchBuilder(tx);');
-  for (const req of q.requires) lines.push(`    if (!(${compileExpr(req, ctx)})) throw new SpecPreconditionError(${JSON.stringify(`Precondition failed in query ${q.name}`)});`);
+  lines.push(`async function _query_${camelIdent(q.name)}(_batch: SimultaneousBatchBuilder${paramDecls.length > 0 ? ', ' + paramDecls.join(', ') : ''}): Promise<${outTs}> {`);
+  for (const req of q.requires) lines.push(`  if (!(${compileExpr(req, ctx)})) throw new SpecPreconditionError(${JSON.stringify(`Precondition failed in query ${q.name}`)});`);
   for (const pe of q.preEffects) {
-    if (pe.kind === 'let_expr') { const vn = vIdent(pe.name); lines.push(`    const ${vn} = ${compileExpr(pe.value, ctx)};`); vars.set(pe.name, vn); varTypes.set(pe.name, pe.type); }
-    else if (pe.kind === 'refuse') lines.push(`    if (${compileExpr(pe.condition, ctx)}) return err(${compileExpr(pe.errorExpr, ctx)});`);
+    if (pe.kind === 'let_expr') { const vn = vIdent(pe.name); lines.push(`  const ${vn} = ${compileExpr(pe.value, ctx)};`); vars.set(pe.name, vn); varTypes.set(pe.name, pe.type); }
+    else if (pe.kind === 'refuse') lines.push(`  if (${compileExpr(pe.condition, ctx)}) return err(${compileExpr(pe.errorExpr, ctx)});`);
   }
   const retVal = q.returnExpr !== undefined ? compileExpr(q.returnExpr, ctx) : 'undefined';
-  lines.push(`    return ${q.errorType.kind !== 'never' ? `ok(${retVal})` : retVal};`);
-  lines.push('  };');
+  lines.push(`  return ${q.errorType.kind !== 'never' ? `ok(${retVal})` : retVal};`);
+  lines.push('}', '');
+  if (!isExported) return;
+  lines.push(`export async function ${camelIdent(q.name)}(portOrTx: ${plan.pascal}StorePort | ${plan.pascal}StoreTx${paramDecls.length > 0 ? ', ' + paramDecls.join(', ') : ''}): Promise<${outTs}> {`);
+  lines.push(`  const _exec = (tx: ${plan.pascal}StoreTx): Promise<${outTs}> => _query_${camelIdent(q.name)}(new SimultaneousBatchBuilder(tx)${paramNames.length > 0 ? ', ' + paramNames.join(', ') : ''});`);
   lines.push(`  return "transact" in portOrTx ? portOrTx.transact(_exec) : _exec(portOrTx);`);
   lines.push('}', '');
 }
@@ -461,6 +373,8 @@ export function emitStoreCommandsFile(plan: StoreAreaPlan, storeImportPath: stri
   }
   const actions = pubOnly ? plan.irArea.actions.filter(a => pubActions.has(a.name)) : plan.irArea.actions;
   const queries = pubOnly ? plan.irArea.queries.filter(q => pubQueries.has(q.name)) : plan.irArea.queries;
+  const exportedQueryNames = new Set(queries.map(q => q.name));
+  const reachable = pubOnly ? collectStoreReachable(plan.irArea, actions, queries) : { rules: plan.irArea.rules.filter(r => !r.isGhost), queries: plan.irArea.queries };
 
   const storeImports = new Set<string>([`${plan.pascal}MutationBatch`, `${plan.pascal}StorePort`, `${plan.pascal}StoreTx`]);
   if (plan.physicalStateFields.length > 0) storeImports.add(`${plan.pascal}StateRow`);
@@ -479,10 +393,20 @@ export function emitStoreCommandsFile(plan: StoreAreaPlan, storeImportPath: stri
     else if (u.kind === 'map') { addAlias(u.key); addAlias(u.value); }
     else if (u.kind === 'tuple') for (const el of u.elems) addAlias(el);
   };
-  for (const q of queries) { for (const p of q.params) addAlias(p.type); addAlias(q.returnType); addAlias(q.errorType); }
+  for (const r of reachable.rules) { for (const p of r.params) addAlias(p.type); addAlias(r.returnType); }
+  for (const q of reachable.queries) { for (const p of q.params) addAlias(p.type); addAlias(q.returnType); addAlias(q.errorType); }
   for (const a of actions) { for (const p of a.params) addAlias(p.type); addAlias(a.returnType); addAlias(a.errorType); }
 
-  const rtImports = ['DuplicateEffectWriteError', 'SpecPreconditionError', 'compareStoreValues', 'dedupSortBy', 'err', 'ok', 'storeKeyTag', 'storeValuesEqual'];
+  const bodyLines: string[] = [];
+  emitBatchBuilder(bodyLines, plan);
+  for (const r of reachable.rules) emitHelperRule(bodyLines, r, plan);
+  for (const q of reachable.queries) emitQueryFn(bodyLines, q, plan, exportedQueryNames.has(q.name));
+  for (const a of actions) emitActionFn(bodyLines, a, plan);
+  const bodyText = bodyLines.join('\n').trimEnd() + '\n';
+
+  const needsBoxedOpt = plan.usesBoxedOption || bodyText.includes('canonSome(') || bodyText.includes('canonNone()') || bodyText.includes('CanonOption<');
+  const rtImports = ['DuplicateEffectWriteError', 'SpecPreconditionError', 'SpecUniqueConstraintError', 'compareStoreValues', 'dedupSortBy', 'err', 'ok', 'storeKeyTag', 'storeValuesEqual'];
+  if (needsBoxedOpt) rtImports.push('canonSome', 'canonNone');
   if (plan.usesDecimal) {
     rtImports.push('parseCanonDecimalLiteral', 'addCanonDecimal', 'subCanonDecimal', 'mulCanonDecimal', 'negCanonDecimal', 'absCanonDecimal', 'divCanonDecimal', 'roundCanonDecimal', 'fitCanonDecimal', 'decimalFromInt', 'sumCanonDecimals');
     if (plan.decimalRuntime === 'builtin') rtImports.push('makeCanonDecimal');
@@ -491,9 +415,10 @@ export function emitStoreCommandsFile(plan: StoreAreaPlan, storeImportPath: stri
     rtImports.push('intervalOf', 'intervalIsEmpty', 'intervalOverlaps', 'intervalContainsElem', 'intervalContains', 'intervalAdjacent', 'intervalIntersect', 'intervalSpanInt', 'intervalSpanTimestamp');
     if (plan.usesDecimal) rtImports.push('intervalSpanDecimal');
   }
+  const typeImportExtras = needsBoxedOpt ? ', CanonOption, CanonResult' : ', CanonResult';
   const lines: string[] = [
     `// Generated by Canon — ${plan.area.areaName} StorePort commands (do not edit).`,
-    `import type { ${[...storeImports].join(', ')}, CanonResult } from ${JSON.stringify(storeImportPath)};`,
+    `import type { ${[...storeImports].join(', ')}${typeImportExtras} } from ${JSON.stringify(storeImportPath)};`,
     `import { ${rtImports.join(', ')} } from ${JSON.stringify(runtimeImportPath)};`,
   ];
   const ordConsts = collectStoreEnumOrdinals(plan).map(o => o.constName);
@@ -503,10 +428,5 @@ export function emitStoreCommandsFile(plan: StoreAreaPlan, storeImportPath: stri
   if (plan.usesDecimal && plan.decimalRuntime === 'metior') lines.push("import type { Dec } from '@laros/metior/decimal';");
   else if (plan.usesDecimal) lines.push(`import type { CanonDecimal } from ${JSON.stringify(runtimeImportPath)};`);
   lines.push('');
-
-  emitBatchBuilder(lines, plan);
-  for (const r of plan.irArea.rules) if (!r.isGhost) emitHelperRule(lines, r, plan);
-  for (const q of queries) emitQueryFn(lines, q, plan);
-  for (const a of actions) emitActionFn(lines, a, plan);
-  return lines.join('\n').trimEnd() + '\n';
+  return lines.join('\n') + bodyText;
 }

@@ -3,7 +3,9 @@
  * effect lowering, and pattern condition compilation).
  */
 
-import type { IrEffect, IrExpr, IrPat, ResolvedAccessPath } from '../../../core/ir/types.ts';
+import { needsBoxedOption } from '../../../core/ir/canonical.ts';
+import type { IrAction, IrArea, IrEffect, IrExpr, IrPat, IrPreEffect, IrQuery, IrRule, ResolvedAccessPath } from '../../../core/ir/types.ts';
+import { visitIrEffect, visitIrExpr, visitIrOutcome } from '../../../core/ir/visit.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import { sanitizeIdent } from './names.ts';
 import {
@@ -48,22 +50,27 @@ export function compilePatCondition(
   ctx: CmdCtx,
   bindings: Map<string, string>,
   bindTypes: Map<string, SemType>,
+  scrutType?: SemType,
 ): string {
+  const scrutU = scrutType !== undefined ? unwrapType(scrutType) : undefined;
+  const isBoxedOpt = scrutU?.kind === 'option' && needsBoxedOption(scrutU.elem);
   switch (pat.kind) {
     case 'wildcard':
       return 'true';
     case 'paren':
-      return compilePatCondition(pat.inner, scrutVar, ctx, bindings, bindTypes);
+      return compilePatCondition(pat.inner, scrutVar, ctx, bindings, bindTypes, scrutType);
     case 'bool':
       return `(${scrutVar} === ${pat.value ? 'true' : 'false'})`;
     case 'none':
-      return `(${scrutVar} === null)`;
+      return isBoxedOpt ? `(${scrutVar}.tag === "none")` : `(${scrutVar} === null)`;
     case 'binder':
       bindings.set(pat.name, scrutVar);
       bindTypes.set(pat.name, pat.type);
       return 'true';
     case 'some':
-      return `(${scrutVar} !== null && ${compilePatCondition(pat.inner, scrutVar, ctx, bindings, bindTypes)})`;
+      return isBoxedOpt
+        ? `(${scrutVar}.tag === "some" && ${compilePatCondition(pat.inner, `(${scrutVar}).value`, ctx, bindings, bindTypes, scrutU.elem)})`
+        : `(${scrutVar} !== null && ${compilePatCondition(pat.inner, scrutVar, ctx, bindings, bindTypes, scrutU?.kind === 'option' ? scrutU.elem : undefined)})`;
     case 'ok':
     case 'err': {
       const want = pat.kind === 'ok' ? 'true' : 'false';
@@ -189,6 +196,78 @@ export function emitStoreEffects(
   }
 }
 
+export function collectStoreReachable(
+  irArea: IrArea,
+  rootActions: readonly IrAction[],
+  rootQueries: readonly IrQuery[],
+): { readonly rules: readonly IrRule[]; readonly queries: readonly IrQuery[] } {
+  const rulesByName = new Map(irArea.rules.filter(r => !r.isGhost).map(r => [r.name, r] as const));
+  const queriesByName = new Map(irArea.queries.map(q => [q.name, q] as const));
+  const needRules = new Set<string>();
+  const needQueries = new Set<string>();
+  const queue: (
+    | { readonly kind: 'rule'; readonly rule: IrRule }
+    | { readonly kind: 'query'; readonly query: IrQuery }
+  )[] = [];
+  const onNode = (node: IrExpr): void => {
+    if (node.kind !== 'call') return;
+    if ((node.target.kind === 'rule' || node.target.kind === 'grid') && rulesByName.has(node.target.name) && !needRules.has(node.target.name)) {
+      needRules.add(node.target.name);
+      queue.push({ kind: 'rule', rule: rulesByName.get(node.target.name)! });
+    } else if (node.target.kind === 'query' && queriesByName.has(node.target.name) && !needQueries.has(node.target.name)) {
+      needQueries.add(node.target.name);
+      queue.push({ kind: 'query', query: queriesByName.get(node.target.name)! });
+    }
+  };
+  const walkPre = (pes: readonly IrPreEffect[]): void => {
+    for (const pe of pes) {
+      if (pe.kind === 'let_expr') visitIrExpr(pe.value, onNode);
+      else if (pe.kind === 'refuse') { visitIrExpr(pe.condition, onNode); visitIrExpr(pe.errorExpr, onNode); }
+      else if (pe.kind === 'create') {
+        if (pe.when !== undefined) visitIrExpr(pe.when, onNode);
+        for (const f of pe.fields) visitIrExpr(f.value, onNode);
+      } else if (pe.kind === 'create_each') {
+        visitIrExpr(pe.iter, onNode);
+        for (const f of pe.fields) visitIrExpr(f.value, onNode);
+      } else if (pe.kind === 'choose') {
+        if (pe.domain.kind === 'in') visitIrExpr(pe.domain.iter, onNode);
+        if (pe.where !== undefined) visitIrExpr(pe.where, onNode);
+      }
+    }
+  };
+  for (const q of rootQueries) {
+    needQueries.add(q.name);
+    queue.push({ kind: 'query', query: q });
+  }
+  for (const a of rootActions) {
+    for (const req of a.requires) visitIrExpr(req, onNode);
+    walkPre(a.preEffects);
+    for (const eff of a.effects) visitIrEffect(eff, onNode);
+    if (a.returnExpr !== undefined) visitIrExpr(a.returnExpr, onNode);
+  }
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    if (cur.kind === 'query') {
+      for (const req of cur.query.requires) visitIrExpr(req, onNode);
+      walkPre(cur.query.preEffects);
+      if (cur.query.returnExpr !== undefined) visitIrExpr(cur.query.returnExpr, onNode);
+    } else if (cur.rule.body.kind === 'expr') {
+      visitIrExpr(cur.rule.body.expr, onNode);
+    } else {
+      for (const sk of cur.rule.body.skips) visitIrExpr(sk.condition, onNode);
+      for (const br of cur.rule.body.branches) {
+        if (br.condition !== undefined) visitIrExpr(br.condition, onNode);
+        visitIrOutcome(br.outcome, onNode);
+      }
+      if (cur.rule.body.otherwise !== undefined) visitIrOutcome(cur.rule.body.otherwise, onNode);
+    }
+  }
+  return {
+    rules: irArea.rules.filter(r => !r.isGhost && needRules.has(r.name)),
+    queries: irArea.queries.filter(q => needQueries.has(q.name)),
+  };
+}
+
 export function emitBatchBuilder(lines: string[], plan: StoreAreaPlan): void {
   const usesBigInt = storeIntUsesBigInt(plan.area.areaName, undefined, plan.cfg);
   const oneLit = usesBigInt ? '1n' : '1';
@@ -262,6 +341,17 @@ export function emitBatchBuilder(lines: string[], plan: StoreAreaPlan): void {
       lines.push('  }');
       lines.push(`  create${ent.pascal}(row: ${rT}): void {`);
       lines.push(`    const kt = storeKeyTag(row.${ent.keyField});`);
+      lines.push(`    if (this._creates_${ent.pascal}.has(kt) && !this._deletedCreated_${ent.pascal}.has(kt)) throw new SpecUniqueConstraintError(\`Duplicate ${ent.name} key \${kt}\`);`);
+      lines.push(`    if (!this._deletes_${ent.pascal}.has(kt) && !this._deletedCreated_${ent.pascal}.has(kt) && this._cache_${ent.pascal}.has(kt)) throw new SpecUniqueConstraintError(\`Duplicate ${ent.name} key \${kt}\`);`);
+      for (const idx of ent.indexes.filter(i => i.kind === 'unique')) {
+        const uv = `_uk_${sanitizeIdent(idx.name)}`;
+        const rowTuple = `[${idx.fields.map(f => `row.${f}`).join(', ')}]`;
+        const erTuple = `[${idx.fields.map(f => `_er.${f}`).join(', ')}]`;
+        const effTuple = `[${idx.fields.map(f => `_eff.${f}`).join(', ')}]`;
+        lines.push(`    const ${uv} = storeKeyTag(${rowTuple});`);
+        lines.push(`    for (const _er of this._creates_${ent.pascal}.values()) if (storeKeyTag(${erTuple}) === ${uv}) throw new SpecUniqueConstraintError(\`Duplicate ${ent.name}.${idx.name} unique value \${${uv}}\`);`);
+        lines.push(`    for (const [_ek, _er] of this._cache_${ent.pascal}) { if (this._creates_${ent.pascal}.has(_ek) || this._deletes_${ent.pascal}.has(_ek) || this._deletedCreated_${ent.pascal}.has(_ek)) continue; const _eff = this._updates_${ent.pascal}.get(_ek)?.after ?? _er; if (storeKeyTag(${effTuple}) === ${uv}) throw new SpecUniqueConstraintError(\`Duplicate ${ent.name}.${idx.name} unique value \${${uv}}\`); }`);
+      }
       lines.push(`    this._deletedCreated_${ent.pascal}.delete(kt);`);
       lines.push(`    this._creates_${ent.pascal}.set(kt, row);`);
       lines.push(`    this._cache_${ent.pascal}.set(kt, row);`);
@@ -281,7 +371,7 @@ export function emitBatchBuilder(lines: string[], plan: StoreAreaPlan): void {
       lines.push('  }');
       lines.push(`  async delete${ent.pascal}(key: ${kT}): Promise<void> {`);
       lines.push(`    const kt = storeKeyTag(key);`);
-      lines.push(`    if (this._creates_${ent.pascal}.has(kt)) { this._creates_${ent.pascal}.delete(kt); this._deletedCreated_${ent.pascal}.add(kt); return; }`);
+      lines.push(`    if (this._creates_${ent.pascal}.has(kt)) { this._creates_${ent.pascal}.delete(kt); this._cache_${ent.pascal}.delete(kt); this._deletedCreated_${ent.pascal}.add(kt); return; }`);
       lines.push(`    const before = (await this.get${ent.pascal}Row(key))!;`);
       lines.push(`    this._deletes_${ent.pascal}.set(kt, { key, before });`);
       lines.push('  }');

@@ -62,7 +62,7 @@ export function emitZodTemporalWireExpr(
   if (kind === 'timestamp') {
     return 'z.iso.datetime()';
   }
-  return 'z.string().regex(/^-?P(?:\\d+Y)?(?:\\d+M)?(?:\\d+D)?(?:T(?:\\d+H)?(?:\\d+M)?(?:\\d+(?:\\.\\d+)?S)?)?$/)';
+  return 'z.string().regex(/^[+-]?P(?:\\d+D)?(?:T(?:\\d+H)?(?:\\d+M)?(?:\\d+(?:\\.\\d+)?S)?)?$/).check((ctx) => { if (_canonParseIsoDurationMs(ctx.value) === null) ctx.issues.push({ code: "custom", message: "Invalid ISO-8601 duration", input: ctx.value }); })';
 }
 
 /** Emits TS type string for `Decimal(P, S)` on either wire or domain surface. */
@@ -163,10 +163,10 @@ export function zodIntervalWireCmpExpr(elem: SemType, opts: CodecOptions): strin
       : '_canonCmpDecStr';
   }
   if (u.kind === 'timestamp' && (opts.temporal === 'iso_string' || opts.temporal === 'temporal_api')) {
-    return '((a: string, b: string) => Date.parse(a) - Date.parse(b))';
+    return '((a: string, b: string) => { const pa = Date.parse(a); const pb = Date.parse(b); return pa < pb ? -1 : pa > pb ? 1 : 0; })';
   }
   if (u.kind === 'duration' && (opts.temporal === 'iso_string' || opts.temporal === 'temporal_api')) {
-    return '_canonCmpCodePoint';
+    return '((a: string, b: string) => { const pa = _canonParseIsoDurationMs(a); const pb = _canonParseIsoDurationMs(b); if (pa === null || pb === null) return 0; return pa < pb ? -1 : pa > pb ? 1 : 0; })';
   }
   if (u.kind === 'timestamp' && opts.wire === 'string') {
     return '((a: string, b: string) => BigInt(a) < BigInt(b) ? -1 : BigInt(a) > BigInt(b) ? 1 : 0)';
@@ -193,8 +193,27 @@ export function appendZodV09Helpers(
     readonly usesDecimalCmpStr: boolean;
     readonly usesDecimalNumConv: boolean;
     readonly usesCodePointCmp: boolean;
+    readonly usesIsoDurationParse?: boolean;
   },
 ): void {
+  if (flags.usesIsoDurationParse) {
+    lines.push(
+      'function _canonParseIsoDurationMs(s: string): bigint | null {',
+      '  const m = /^([+-])?P(?:(\\d+)D)?(?:T(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+)(?:\\.(\\d+))?S)?)?$/.exec(s);',
+      '  if (!m) return null;',
+      '  const [, sign, d, h, min, sec, frac] = m;',
+      '  if (!d && !h && !min && !sec) return null;',
+      '  if (s.includes("T") && !h && !min && !sec) return null;',
+      '  let ms = BigInt(d ?? "0") * 86400000n + BigInt(h ?? "0") * 3600000n + BigInt(min ?? "0") * 60000n + BigInt(sec ?? "0") * 1000n;',
+      '  if (frac) {',
+      '    if (frac.length > 3 && /[^0]/.test(frac.slice(3))) return null;',
+      '    ms += BigInt(frac.slice(0, 3).padEnd(3, "0"));',
+      '  }',
+      '  return sign === "-" ? -ms : ms;',
+      '}',
+      '',
+    );
+  }
   if (flags.usesCodePointCmp) {
     lines.push(
       'function _canonCmpCodePoint(a: string, b: string): number {',

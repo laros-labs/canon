@@ -4,6 +4,32 @@ All notable changes to `@laros/canon` will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0-next2] - 2026-12-24 (unreleased)
+
+### Fixed (release audit stabilization — 22 findings)
+
+- **Verification & subprocess integrity (#1, #4, #5, #6, #7, #8, #13)**:
+  - Transitively hash local and imported rule/grid/query/action/effect IR bodies and type refinements in `computeLawGuardFingerprint`, and always run fresh directed + random falsification search after warm-cache replay (never concealing regressions; overwriting stale `kind: "failure"` witnesses once passing).
+  - Throw explicit errors when a subprocess adapter `project()` returns an unmapped entity row, and key created handles by `(kind, realId)` with `{ $handle: { kind, id } }` references so ordinary strings and cross-kind IDs are never conflated.
+  - Gate `at`/temporal/state-quantified laws cleanly as `unsupported` in directed search while keeping `next`/`unchanged`/`unchanged_all`/`hasStepQuantifier` enabled for `[reachable]` laws (fixing `canon test --area canon_registry --seed 41 --runs 5` crash).
+  - Canonicalize equality-alias classes via union-find with type-intersection validation for mixed refined types (`for any z, a: Int: z == a implies z == a`), validate all directed-search candidates with `checkValueMatchesType` (no `""` for `String(format: email)`), and serialize `CoverageReport` JSON with a shared BigInt-safe `{ $int }` replacer.
+- **Ghost erasure, decimals & collection semantics (#3, #14, #15, #16, #17, #22)**:
+  - Reject `next_seq(...)` in every erased ghost RHS/initializer (`E320`), erase ghost-only and cascading `let` bindings in `stripGhostIr` (rebuilding `queriesByName` and keeping stripped IR in `name-tables.ts`), preserve `some(none)` for nested `Option<Option<T>>` in `list_find`/`list_min_by`/`list_max_by`, enforce exact `|mantissa| < 10^38` overflow checks across Core/TS/Metior/Python, match omitted `temporal` default (`number`, or `string` for `Timestamp` with `wire: "string"`) in untagged disjointness, and switch TS `list_sort_by` to a Schwartzian transform (evaluating keys strictly once per element).
+- **StorePort & adapter factories (#2, #9, #10, #11, #12)**:
+  - Reject duplicate staged creates and unique collisions (`SpecUniqueConstraintError`) with rollback in both TS and Python `StorePort`, implement missing standard builtins and throw explicitly on unsupported builtins (zero silent `undefined`/`None`), hoist async reads out of sync `.some()`/`.every()`/`.filter()` callbacks, emit transitive private helper queries/rules/grids under `pub_only = true` (including `choose` and grid `skips`), and skip already-bound custom DB atom IDs in `_bindAtoms` / `_bind_atoms`.
+- **Wire schemas & cross-target parity (#18, #19, #20, #21)**:
+  - Parse/order ISO-8601 `Duration` strings numerically (`PT2H < PT10H`) via `_canonParseIsoDurationMs` in TS Zod 4 (zero missing `_canonCmpCodePoint` helper) and align Python `python-app` / `py-pydantic` ISO `Duration` codecs with TS.
+  - Export and apply `resolveVariantCodecOptions` across untagged disjointness, `ts-app`, `ts-zod`, `python-app`, and `py-pydantic` for `variants.<name>.fields` overrides, and narrow untagged union payloads in `ts-zod` codecs so `Decimal` variants pass `tsc --strict --declaration`.
+
+## [0.9.0-next1] - 2026-12-23
+
+### Added
+
+- **Track 1 — Named-field & untagged exclusive unions (`ts-zod`, `py-pydantic`)**: Named union variants with defaults and `let` binders, `union_style: "untagged_exclusive"` static disjointness (`E311`–`E313`), transform-free Zod 4 `*WireSchema` + `*Codec` (`--target ts-zod`), and Pydantic v2 models (`--target py-pydantic`).
+- **Track 2 — `ghost` erasure, combinators, `Decimal(P, S)` & `Interval<T>`**: Compile-time `ghost` taint analysis (`E310`, `E320`) and `stripGhostIr`, 15 total `list_*` combinators + `|>` pipe operator (`E109`, `E322`–`E327`), exact `bigint` / `decimal.Decimal` `Decimal(P, S)` (`E328`–`E330`, plus opt-in `decimal_runtime = "metior"`), `Interval<T>` Allen helpers, and record-level `where` (`E314`).
+- **Track 3 — Keyed entities, access indexes & `StorePort` (`ts-store`, `py-store`)**: Contextual `key`/`index`/`unique`/`acyclic` entity clauses, `for each x in <list_or_set>`, `next_seq`, `scan_all`, CNF index-prefix matching (`E420`–`E427`, `W431`), declaration-derived `StorePort`, simultaneous command runners, `InMemory<Area>StorePort`, and Track 4B `AdapterHooks` with conditional `ghostWitnesses`.
+- **Track 4 — Automated conditional-law verification, adapter factories & reuse checks**: Obligation discovery (`model_only` vs `adapter_observed`), directed boundary/threshold & BFS law search, witness cache & delta-debugging shrinker with guard-step minimality, `repro { law ... witness ... }` in `canon task verify`, general `ts-adapter` / `py-adapter` factories, JSON-lines subprocess adapter pilot, `--coverage-report` / `--witness-cache` / `--no-witness-cache`, and 4 contract-reuse follow-up detectors (records/unions, enum maps, lattice ranks, Zod schemas).
+
 ## [0.8.10] - 2026-12-21
 
 ### Added

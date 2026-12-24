@@ -1,6 +1,6 @@
 import { codecForType, wireEnumMembers, type AppCodecMeta } from '../../../core/app-codec.ts';
 import type { Expr } from '../../../core/ast.ts';
-import { resolveFieldOptionMode, resolveUnionVariantWireTag, resolveWireFieldName, resolveWireMemberName, type CodecOptions } from '../../../core/config-codec.ts';
+import { resolveFieldOptionMode, resolveUnionVariantWireTag, resolveVariantCodecOptions, resolveWireFieldName, resolveWireMemberName, type CodecOptions } from '../../../core/config-codec.ts';
 import { formatDecimal, pow10 } from '../../../core/eval/decimal.ts';
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
@@ -120,7 +120,7 @@ export function wireTypePy(t: SemType, wireCtx: PyCompileContext, opts: CodecOpt
     case 'interval':
       return 'dict[str, Any]';
     case 'duration':
-      return opts.temporal === 'temporal_api' ? '_td' : 'int';
+      return opts.temporal === 'temporal_api' ? '_td' : opts.temporal === 'iso_string' ? 'str' : 'int';
     case 'timestamp':
       if (opts.temporal === 'temporal_api') return '_dt';
       if (opts.temporal === 'epoch_ms') return 'int';
@@ -207,9 +207,8 @@ export function compilePyCodecConvertExpr(
       return `(lambda _iv: {"start": ${sConv}, "end": ${eConv}})(${expr})`;
     }
     case 'duration':
-      if (opts.temporal === 'temporal_api') {
-        return dir === 'to' ? `int(round(${expr}.total_seconds() * 1000))` : `_td(milliseconds=int(${expr}))`;
-      }
+      if (opts.temporal === 'temporal_api') return dir === 'to' ? `int(round(${expr}.total_seconds() * 1000))` : `_td(milliseconds=int(${expr}))`;
+      if (opts.temporal === 'iso_string') return dir === 'to' ? `_canon_parse_iso_duration_ms(${expr})` : `_canon_format_iso_duration_ms(${expr})`;
       return expr;
     case 'timestamp':
       if (opts.temporal === 'temporal_api') {
@@ -354,9 +353,9 @@ export function compilePyDecodeValueExpr(
       return `_d_interval(${rawExpr}, ${pathExpr}, ${errsVar}, ${decElem}, ${cmpExpr}, ${toDomainExpr})`;
     }
     case 'duration':
-      return opts.temporal === 'temporal_api'
-        ? `_d_dur_dt(${rawExpr}, ${pathExpr}, ${errsVar})`
-        : `_d_int(${rawExpr}, ${pathExpr}, ${errsVar})`;
+      if (opts.temporal === 'temporal_api') return `_d_dur_dt(${rawExpr}, ${pathExpr}, ${errsVar})`;
+      if (opts.temporal === 'iso_string') return `_d_dur_iso_with(${rawExpr}, ${pathExpr}, ${errsVar}, DecodeError)`;
+      return `_d_int(${rawExpr}, ${pathExpr}, ${errsVar})`;
     case 'timestamp':
       if (opts.temporal === 'temporal_api') return `_d_ts_dt(${rawExpr}, ${pathExpr}, ${errsVar})`;
       if (opts.temporal === 'iso_string') return `_d_ts_iso(${rawExpr}, ${pathExpr}, ${errsVar})`;
@@ -547,14 +546,15 @@ export function compilePyDefaultWireExpr(expr: Expr, t: SemType, opts: CodecOpti
         pairs.push(`${JSON.stringify(tagField)}: ${pyLit(tagVal)}`);
       }
       if (nfList !== undefined) {
+        const vOpts = resolveVariantCodecOptions(uOpts, leaf, nfList.map(f => f.name));
         for (const nf of nfList) {
           const valExpr = initMap.get(nf.name) ?? nf.defaultValue;
           if (valExpr === undefined) continue;
-          const wk = resolveWireFieldName(nf.name, uOpts);
-          const fOpts = codecForType(nf.type, meta, uOpts);
+          const wk = resolveWireFieldName(nf.name, vOpts);
+          const fOpts = codecForType(nf.type, meta, vOpts);
           const dv = compilePyDefaultWireExpr(valExpr, nf.type, fOpts, meta);
           const uf = unwrapType(nf.type);
-          const fMode = resolveFieldOptionMode(nf.name, wk, uOpts);
+          const fMode = resolveFieldOptionMode(nf.name, wk, vOpts);
           if (uf.kind === 'option' && !needsBoxedOption(uf.elem) && (fMode === 'omit' || fMode === 'undefined') && dv === 'None') continue;
           pairs.push(`${JSON.stringify(wk)}: ${dv}`);
         }

@@ -3,11 +3,12 @@
  * Canon's TypeScript StorePort codegen (`ts-store`).
  */
 
+import { needsBoxedOption } from '../../../core/ir/canonical.ts';
 import type { IrCombinatorExpr, IrExpr } from '../../../core/ir/types.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import { sanitizeIdent, typeKey } from './names.ts';
 import { cloneCmdCtx, vIdent, type CmdCtx } from './store-batch-emit.ts';
-import { storeTypeToTS, type StoreAreaPlan } from './store-types.ts';
+import { pascalIdent, storeTypeToTS, type StoreAreaPlan, type StoreEntityPlan } from './store-types.ts';
 
 export interface StoreEnumOrdinalInfo {
   readonly constName: string;
@@ -98,6 +99,209 @@ export function storeCmpCallExpr(t: SemType, left: string, right: string, plan: 
   return `compareStoreValues(${left}, ${right})`;
 }
 
+export function findStoreEntityPlan(plan: StoreAreaPlan, area: string, entity: string): { readonly ent: StoreEntityPlan; readonly depPrefix: string } | undefined {
+  if (area === plan.area.areaName) {
+    const local = plan.entitiesByName.get(entity);
+    return local !== undefined ? { ent: local, depPrefix: '' } : undefined;
+  }
+  const dep = plan.depEntitiesByKey.get(typeKey(area, entity));
+  return dep !== undefined ? { ent: dep, depPrefix: pascalIdent(dep.area) } : undefined;
+}
+
+/** Compiles a Canon builtin call for TypeScript StorePort codegen; throws on unsupported builtins. */
+export function compileStoreBuiltin(
+  name: string,
+  args: readonly IrExpr[],
+  resultType: SemType,
+  ctx: CmdCtx,
+  compileExpr: (e: IrExpr, c: CmdCtx) => string,
+  intLit: (n: bigint | number, usesBigInt: boolean) => string,
+): string {
+  const resU = unwrapType(resultType);
+  const isDec = (t: SemType): boolean => unwrapType(t).kind === 'decimal';
+  switch (name) {
+    case 'next_seq': {
+      const a0 = args[0];
+      if (a0 !== undefined && a0.kind === 'state_field') return `(await _batch.nextSeq(${JSON.stringify(a0.field)}))`;
+      throw new Error('next_seq target must be a state field');
+    }
+    case 'scan_all':
+    case 'instances': {
+      const u = args[0] !== undefined ? unwrapType(args[0].type) : undefined;
+      if (u?.kind === 'entity') {
+        const info = findStoreEntityPlan(ctx.plan, u.area, u.name);
+        if (info !== undefined) return `(await _batch.listAll${info.depPrefix}${info.ent.pascal}()).map(_r => _r.${info.ent.keyField})`;
+      }
+      return '[]';
+    }
+    case 'live': {
+      const u = args[0] !== undefined ? unwrapType(args[0].type) : undefined;
+      if (u?.kind === 'entity') {
+        const info = findStoreEntityPlan(ctx.plan, u.area, u.name);
+        if (info !== undefined) return `((await _batch.get${info.depPrefix}${info.ent.pascal}Row(${compileExpr(args[0]!, ctx)})) !== undefined)`;
+      }
+      return 'false';
+    }
+    case 'some': {
+      const v = compileExpr(args[0]!, ctx);
+      return resU.kind === 'option' && needsBoxedOption(resU.elem) ? `canonSome(${v})` : v;
+    }
+    case 'ok': return `ok(${compileExpr(args[0]!, ctx)})`;
+    case 'err': return `err(${compileExpr(args[0]!, ctx)})`;
+    case 'is_ok': return `(${compileExpr(args[0]!, ctx)}).ok`;
+    case 'is_err': return `!(${compileExpr(args[0]!, ctx)}).ok`;
+    case 'size':
+    case 'count':
+      return ctx.usesBigInt ? `BigInt((${compileExpr(args[0]!, ctx)}).length)` : `(${compileExpr(args[0]!, ctx)}).length`;
+    case 'len': {
+      const at = unwrapType(args[0]!.type);
+      const inner = at.kind === 'string' || (at.kind === 'refined' && at.base === 'string') ? `[...(${compileExpr(args[0]!, ctx)})].length` : `(${compileExpr(args[0]!, ctx)}).length`;
+      return ctx.usesBigInt ? `BigInt(${inner})` : inner;
+    }
+    case 'is_empty': return `((${compileExpr(args[0]!, ctx)}).length === 0)`;
+    case 'contains': {
+      const at = unwrapType(args[0]!.type);
+      if (at.kind === 'string' || (at.kind === 'refined' && at.base === 'string')) return `(${compileExpr(args[0]!, ctx)}).includes(${compileExpr(args[1]!, ctx)})`;
+      return `((_xs: readonly unknown[], _el: unknown) => _xs.some(_y => storeValuesEqual(_y, _el)))(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)})`;
+    }
+    case 'starts_with': return `(${compileExpr(args[0]!, ctx)}).startsWith(${compileExpr(args[1]!, ctx)})`;
+    case 'ends_with': return `(${compileExpr(args[0]!, ctx)}).endsWith(${compileExpr(args[1]!, ctx)})`;
+    case 'concat_str': return `((${compileExpr(args[0]!, ctx)}) + (${compileExpr(args[1]!, ctx)}))`;
+    case 'trim': return `(${compileExpr(args[0]!, ctx)}).trim()`;
+    case 'lower_ascii': return `(${compileExpr(args[0]!, ctx)}).toLowerCase()`;
+    case 'upper_ascii': return `(${compileExpr(args[0]!, ctx)}).toUpperCase()`;
+    case 'timestamp_of':
+    case 'duration_of':
+    case 'ticks_of':
+      return compileExpr(args[0]!, ctx);
+    case 'concat': return `[...(${compileExpr(args[0]!, ctx)}), ...(${compileExpr(args[1]!, ctx)})]`;
+    case 'flatten': return `(${compileExpr(args[0]!, ctx)}).flat()`;
+    case 'union_all': return `dedupSortBy((${compileExpr(args[0]!, ctx)}).flat(), _x => _x)`;
+    case 'slice': {
+      const s = ctx.usesBigInt ? `Number(${compileExpr(args[1]!, ctx)})` : compileExpr(args[1]!, ctx);
+      const e = ctx.usesBigInt ? `Number(${compileExpr(args[2]!, ctx)})` : compileExpr(args[2]!, ctx);
+      return `(${compileExpr(args[0]!, ctx)}).slice(Math.max(0, ${s}), Math.max(0, ${e}))`;
+    }
+    case 'to_set': return `dedupSortBy(${compileExpr(args[0]!, ctx)}, _x => _x)`;
+    case 'to_list':
+      return unwrapType(args[0]!.type).kind === 'set' ? `dedupSortBy(${compileExpr(args[0]!, ctx)}, _x => _x)` : compileExpr(args[0]!, ctx);
+    case 'first':
+    case 'last': {
+      const boxed = resU.kind === 'option' && needsBoxedOption(resU.elem);
+      const elTs = resU.kind === 'option' ? storeTypeToTS(resU.elem, ctx.plan) : 'unknown';
+      const idxExpr = name === 'first' ? '_xs[0]!' : '_xs[_xs.length - 1]!';
+      return `((_xs: readonly (${elTs})[]) => _xs.length > 0 ? ${boxed ? `canonSome(${idxExpr})` : idxExpr} : ${boxed ? 'canonNone()' : 'null'})(${compileExpr(args[0]!, ctx)})`;
+    }
+    case 'nth': {
+      const boxed = resU.kind === 'option' && needsBoxedOption(resU.elem);
+      const elTs = resU.kind === 'option' ? storeTypeToTS(resU.elem, ctx.plan) : 'unknown';
+      const iCode = ctx.usesBigInt ? `Number(${compileExpr(args[1]!, ctx)})` : compileExpr(args[1]!, ctx);
+      return `((_xs: readonly (${elTs})[], _i: number) => _i >= 0 && _i < _xs.length ? ${boxed ? 'canonSome(_xs[_i]!)' : '_xs[_i]!'} : ${boxed ? 'canonNone()' : 'null'})(${compileExpr(args[0]!, ctx)}, ${iCode})`;
+    }
+    case 'list_take': {
+      const nCode = ctx.usesBigInt ? `Number(${compileExpr(args[1]!, ctx)})` : compileExpr(args[1]!, ctx);
+      return `(${compileExpr(args[0]!, ctx)}).slice(0, Math.max(0, ${nCode}))`;
+    }
+    case 'map_empty': return '[]';
+    case 'get': {
+      const boxed = resU.kind === 'option' && needsBoxedOption(resU.elem);
+      const vTs = resU.kind === 'option' ? storeTypeToTS(resU.elem, ctx.plan) : 'unknown';
+      return `((_m: readonly (readonly [unknown, ${vTs}])[], _k: unknown) => { const _e = _m.find(_p => storeValuesEqual(_p[0], _k)); return _e !== undefined ? ${boxed ? 'canonSome(_e[1])' : '_e[1]'} : ${boxed ? 'canonNone()' : 'null'}; })(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)})`;
+    }
+    case 'put': {
+      const kTs = storeTypeToTS(args[1]!.type, ctx.plan);
+      const vTs = storeTypeToTS(args[2]!.type, ctx.plan);
+      return `((_m: readonly (readonly [${kTs}, ${vTs}])[], _k: ${kTs}, _v: ${vTs}): readonly (readonly [${kTs}, ${vTs}])[] => [..._m.filter(_p => !storeValuesEqual(_p[0], _k)), [_k, _v] as const].sort((_a, _b) => ${storeCmpCallExpr(args[1]!.type, '_a[0]', '_b[0]', ctx.plan)}))(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)}, ${compileExpr(args[2]!, ctx)})`;
+    }
+    case 'remove': {
+      const mU = unwrapType(args[0]!.type);
+      const kTs = mU.kind === 'map' ? storeTypeToTS(mU.key, ctx.plan) : 'unknown';
+      const vTs = mU.kind === 'map' ? storeTypeToTS(mU.value, ctx.plan) : 'unknown';
+      return `((_m: readonly (readonly [${kTs}, ${vTs}])[], _k: unknown) => _m.filter(_p => !storeValuesEqual(_p[0], _k)))(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)})`;
+    }
+    case 'keys': return `dedupSortBy((${compileExpr(args[0]!, ctx)}).map(_p => _p[0]), _x => _x)`;
+    case 'values': return `dedupSortBy((${compileExpr(args[0]!, ctx)}).map(_p => _p[1]), _x => _x)`;
+    case 'entries': return compileExpr(args[0]!, ctx);
+    case 'unwrap_or': {
+      const optU = unwrapType(args[0]!.type);
+      const fbTs = storeTypeToTS(resultType, ctx.plan);
+      if (optU.kind === 'option' && needsBoxedOption(optU.elem)) {
+        return `((_o: CanonOption<${fbTs}>, _fb: ${fbTs}) => _o.tag === "some" ? _o.value : _fb)(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)})`;
+      }
+      return `(${compileExpr(args[0]!, ctx)} ?? ${compileExpr(args[1]!, ctx)})`;
+    }
+    case 'min':
+    case 'max': {
+      const aTs = storeTypeToTS(args[0]!.type, ctx.plan);
+      const op = name === 'min' ? '<= 0' : '>= 0';
+      return `((_a: ${aTs}, _b: ${aTs}) => ${storeCmpCallExpr(args[0]!.type, '_a', '_b', ctx.plan)} ${op} ? _a : _b)(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)})`;
+    }
+    case 'min_of':
+    case 'max_of': {
+      const elTs = storeTypeToTS(resultType, ctx.plan);
+      const op = name === 'min_of' ? '<= 0' : '>= 0';
+      return `((_xs: readonly (${elTs})[], _def: ${elTs}) => _xs.length === 0 ? _def : _xs.reduce((_a, _b) => ${storeCmpCallExpr(resultType, '_a', '_b', ctx.plan)} ${op} ? _a : _b))(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)})`;
+    }
+    case 'sum':
+      return resU.kind === 'decimal'
+        ? `sumCanonDecimals(${compileExpr(args[0]!, ctx)}, ${resU.scale})`
+        : `(${compileExpr(args[0]!, ctx)}).reduce((_a, _b) => _a + _b, ${intLit(0, ctx.usesBigInt)})`;
+    case 'next': return compileExpr(args[0]!, cloneCmdCtx(ctx, undefined, undefined, true));
+    case 'round_decimal':
+    case 'round':
+      return `roundCanonDecimal(${compileExpr(args[0]!, ctx)}, Number(${compileExpr(args[1]!, ctx)}), ${compileExpr(args[2]!, ctx)} as CanonRoundingMode)`;
+    case 'div_decimal':
+    case 'div':
+      return `divCanonDecimal(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)}, Number(${compileExpr(args[2]!, ctx)}), ${compileExpr(args[3]!, ctx)} as CanonRoundingMode)`;
+    case 'fit_decimal':
+      return `fitCanonDecimal(${compileExpr(args[0]!, ctx)}, Number(${compileExpr(args[1]!, ctx)}), Number(${compileExpr(args[2]!, ctx)}))`;
+    case 'decimal_from_int':
+      return `decimalFromInt(BigInt(${compileExpr(args[0]!, ctx)}), Number(${compileExpr(args[1]!, ctx)}))`;
+    case 'abs_decimal':
+      return `absCanonDecimal(${compileExpr(args[0]!, ctx)})`;
+    case 'abs':
+      return isDec(args[0]!.type) ? `absCanonDecimal(${compileExpr(args[0]!, ctx)})` : `((_n: ${ctx.usesBigInt ? 'bigint' : 'number'}) => _n < ${intLit(0, ctx.usesBigInt)} ? -_n : _n)(${compileExpr(args[0]!, ctx)})`;
+    case 'neg':
+      return isDec(args[0]!.type) ? `negCanonDecimal(${compileExpr(args[0]!, ctx)})` : `(-(${compileExpr(args[0]!, ctx)}))`;
+    case 'interval_of': {
+      const elT = resU.kind === 'interval' ? resU.elem : args[0]!.type;
+      return `intervalOf(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)}, ${storeCmpFnExpr(elT, ctx.plan)})`;
+    }
+    case 'interval_is_empty': {
+      const iT = unwrapType(args[0]!.type);
+      return `intervalIsEmpty(${compileExpr(args[0]!, ctx)}, ${storeCmpFnExpr(iT.kind === 'interval' ? iT.elem : args[0]!.type, ctx.plan)})`;
+    }
+    case 'interval_overlaps':
+    case 'interval_contains':
+    case 'interval_adjacent': {
+      const iT = unwrapType(args[0]!.type);
+      const fn = name === 'interval_overlaps' ? 'intervalOverlaps' : name === 'interval_contains' ? 'intervalContains' : 'intervalAdjacent';
+      return `${fn}(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)}, ${storeCmpFnExpr(iT.kind === 'interval' ? iT.elem : args[0]!.type, ctx.plan)})`;
+    }
+    case 'interval_contains_elem': {
+      const iT = unwrapType(args[0]!.type);
+      return `intervalContainsElem(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)}, ${storeCmpFnExpr(iT.kind === 'interval' ? iT.elem : args[1]!.type, ctx.plan)})`;
+    }
+    case 'interval_intersect': {
+      const iT = unwrapType(args[0]!.type);
+      return `intervalIntersect(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)}, ${storeCmpFnExpr(iT.kind === 'interval' ? iT.elem : args[0]!.type, ctx.plan)})`;
+    }
+    case 'interval_span': {
+      const iT = unwrapType(args[0]!.type);
+      const eu = iT.kind === 'interval' ? unwrapType(iT.elem) : undefined;
+      const arg = compileExpr(args[0]!, ctx);
+      if (eu?.kind === 'decimal') return `intervalSpanDecimal(${arg})`;
+      if (eu?.kind === 'timestamp') return `intervalSpanTimestamp(${arg})`;
+      return `intervalSpanInt({ start: BigInt((${arg}).start), end: BigInt((${arg}).end) })`;
+    }
+    case 'disjoint':
+      return `((_a: readonly unknown[], _b: readonly unknown[]) => !_a.some(_x => _b.some(_y => storeValuesEqual(_x, _y))))(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)})`;
+    case 'subset_of':
+      return `((_a: readonly unknown[], _b: readonly unknown[]) => _a.every(_x => _b.some(_y => storeValuesEqual(_x, _y))))(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)})`;
+    default: throw new Error(`Unsupported builtin "${name}" in StorePort codegen`);
+  }
+}
+
 /** Compiles all 14 Canon `list_*` combinators into async sequential TypeScript expressions. */
 export function compileStoreCombinator(
   expr: IrCombinatorExpr,
@@ -130,8 +334,12 @@ export function compileStoreCombinator(
     }
     case 'list_count':
       return `(await (async () => { let _c = ${intLit(0, ctx.usesBigInt)}; for (const ${iv} of ${listExpr}) { if (${bodyExpr}) _c += ${intLit(1, ctx.usesBigInt)}; } return _c; })())`;
-    case 'list_find':
-      return `(await (async () => { for (const ${iv} of ${listExpr}) { if (${bodyExpr}) return ${iv}; } return null; })())`;
+    case 'list_find': {
+      const boxed = needsBoxedOption(expr.elemType);
+      const hit = boxed ? `canonSome(${iv})` : iv;
+      const miss = boxed ? 'canonNone()' : 'null';
+      return `(await (async () => { for (const ${iv} of ${listExpr}) { if (${bodyExpr}) return ${hit}; } return ${miss}; })())`;
+    }
     case 'list_fold': {
       const accVar = vIdent(expr.accParam ?? '_acc');
       const fSub = cloneCmdCtx(
@@ -166,7 +374,9 @@ export function compileStoreCombinator(
       const keyT = expr.keyType ?? expr.body.type;
       const cmp = storeCmpFnExpr(keyT, ctx.plan);
       const cmpOp = expr.combinator === 'list_min_by' ? '< 0' : '> 0';
-      return `(await (async () => { let _has = false; let _best!: ${itemTs}; let _bestK: unknown; for (const ${iv} of ${listExpr}) { const _k = ${bodyExpr}; if (!_has || (${cmp})(_k, _bestK) ${cmpOp}) { _has = true; _best = ${iv}; _bestK = _k; } } return _has ? _best : null; })())`;
+      const boxed = needsBoxedOption(expr.elemType);
+      const outExpr = boxed ? '_has ? canonSome(_best) : canonNone()' : '_has ? _best : null';
+      return `(await (async () => { let _has = false; let _best!: ${itemTs}; let _bestK: unknown; for (const ${iv} of ${listExpr}) { const _k = ${bodyExpr}; if (!_has || (${cmp})(_k, _bestK) ${cmpOp}) { _has = true; _best = ${iv}; _bestK = _k; } } return ${outExpr}; })())`;
     }
   }
 }

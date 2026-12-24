@@ -52,17 +52,29 @@ def _canon_abs_decimal(a: _Decimal) -> _Decimal:
     with _localcontext(_CANON_DEC_CTX):
         return _canon_norm_dec(abs(a))
 
+_CANON_DEC_MAX_MANT = 10 ** 38
+
+def _canon_check_dec_overflow(v: _Decimal) -> _Decimal:
+    if not v.is_finite():
+        raise ValueError(f'Decimal {v} is not finite.')
+    if v.is_zero():
+        return v
+    mant, _ = _canon_dec_to_int_exp(v)
+    if abs(mant) >= _CANON_DEC_MAX_MANT:
+        raise ValueError(f'Decimal {_canon_format_decimal(v)} exceeds precision 38.')
+    return v
+
 def _canon_add_decimal(a: _Decimal, b: _Decimal) -> _Decimal:
     with _localcontext(_CANON_DEC_CTX):
-        return _canon_norm_dec(a + b)
+        return _canon_check_dec_overflow(_canon_norm_dec(a + b))
 
 def _canon_sub_decimal(a: _Decimal, b: _Decimal) -> _Decimal:
     with _localcontext(_CANON_DEC_CTX):
-        return _canon_norm_dec(a - b)
+        return _canon_check_dec_overflow(_canon_norm_dec(a - b))
 
 def _canon_mul_decimal(a: _Decimal, b: _Decimal) -> _Decimal:
     with _localcontext(_CANON_DEC_CTX):
-        return _canon_norm_dec(a * b)
+        return _canon_check_dec_overflow(_canon_norm_dec(a * b))
 
 def _canon_decimal_from_int(n: int, scale: int) -> _Decimal:
     if isinstance(scale, bool) or not isinstance(scale, int) or scale < 0 or scale > 38:
@@ -164,8 +176,8 @@ def _canon_sum_decimal(xs: Any, scale: int) -> _Decimal:
             aligned = _canon_norm_dec(el.quantize(q))
             if aligned != el:
                 raise ValueError(f'Cannot align {_canon_format_decimal(el)} to scale {scale}.')
-            total += aligned
-        return _canon_norm_dec(total)
+            total = _canon_check_dec_overflow(_canon_norm_dec(total + aligned))
+        return _canon_check_dec_overflow(_canon_norm_dec(total))
 
 def _canon_format_decimal(val: _Decimal, scale: int | None = None) -> str:
     with _localcontext(_CANON_DEC_CTX):
@@ -403,4 +415,41 @@ def _canon_to_epoch_ms(val: _dt | int) -> int:
 
 def _canon_from_epoch_ms(ms: int) -> _dt:
     return _dt.fromtimestamp(int(ms) / 1000.0, tz=_tz.utc)
+
+_CANON_ISO_DUR_RE = re.compile(r'^([+-])?P(?:(\\d+)D)?(?:T(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+)(?:\\.(\\d+))?S)?)?$')
+
+def _canon_parse_iso_duration_ms(raw: Any) -> int:
+    if isinstance(raw, bool) or not isinstance(raw, str):
+        raise ValueError(f'Expected ISO-8601 duration str, got {type(raw).__name__}.')
+    m = _CANON_ISO_DUR_RE.fullmatch(raw)
+    if m is None:
+        raise ValueError(f'Invalid ISO duration: {raw!r}')
+    sign, d, h, mn, sec, frac = m.groups()
+    if d is None and h is None and mn is None and sec is None:
+        raise ValueError(f'Invalid ISO duration: {raw!r}')
+    if 'T' in raw and h is None and mn is None and sec is None:
+        raise ValueError(f'Invalid ISO duration: {raw!r}')
+    ms = int(d or '0') * 86400000 + int(h or '0') * 3600000 + int(mn or '0') * 60000 + int(sec or '0') * 1000
+    if frac is not None:
+        if len(frac) > 3 and any(ch != '0' for ch in frac[3:]):
+            raise ValueError(f'Invalid ISO duration: {raw!r}')
+        ms += int(frac[:3].ljust(3, '0'))
+    return -ms if sign == '-' else ms
+
+def _canon_format_iso_duration_ms(ms: int) -> str:
+    if isinstance(ms, bool) or not isinstance(ms, int):
+        raise ValueError(f'Expected integer duration ms, got {type(ms).__name__}.')
+    neg = ms < 0
+    mag = -ms if neg else ms
+    sec, rem = divmod(mag, 1000)
+    body = f'PT{sec}S' if rem == 0 else f"PT{sec}.{f'{rem:03d}'.rstrip('0')}S"
+    return f'-{body}' if neg else body
+
+def _d_dur_iso_with(raw: Any, path: str, errs: list[Any], err_cls: type[Any]) -> str:
+    try:
+        _canon_parse_iso_duration_ms(raw)
+        return raw
+    except ValueError as _e:
+        errs.append(err_cls(path, str(_e)))
+        return 'PT0S'
 `;

@@ -1,4 +1,6 @@
-import { toPascal, type StoreAreaMeta } from './store-types.ts';
+import type { IrAction, IrArea, IrExpr, IrPat, IrPreEffect, IrQuery, IrRule } from '../../../core/ir/types.ts';
+import { visitIrEffect, visitIrExpr, visitIrOutcome } from '../../../core/ir/visit.ts';
+import { entityKeyStr, pySafeIdent, toPascal, type StoreAreaMeta } from './store-types.ts';
 
 /** Stdlib-only Python runtime helpers for `<area>_commands_canon.py` (exact prec=76 Decimal, Interval, Map, ordering). */
 export const PY_STORE_COMMANDS_RUNTIME = `
@@ -203,12 +205,101 @@ class _DescKey:
         return other.val == self.val
 `;
 
+/** Compiles an IR pattern into a Python boolean condition and collects variable bindings. */
+export function compilePatternCondPy(pat: IrPat, target: string, bindings: Map<string, string>): string {
+  switch (pat.kind) {
+    case 'wildcard': case 'in_subset': case 'set': return 'True';
+    case 'paren': return compilePatternCondPy(pat.inner, target, bindings);
+    case 'bool': return `(isinstance(${target}, bool) and ${target} is ${pat.value ? 'True' : 'False'})`;
+    case 'none': return `(${target} is None)`;
+    case 'binder': bindings.set(pat.name, target); return 'True';
+    case 'some': { const inner = compilePatternCondPy(pat.inner, target, bindings); return inner === 'True' ? `(${target} is not None)` : `(${target} is not None and ${inner})`; }
+    case 'ok': case 'err': return `(isinstance(${target}, dict) and ${target}.get("ok") is ${pat.kind === 'ok' ? 'True' : 'False'} and ${compilePatternCondPy(pat.inner, `${target}["value"]`, bindings)})`;
+    case 'tuple': { const ps = pat.elements.map((el, i) => compilePatternCondPy(el, `${target}[${i}]`, bindings)); return ps.length === 0 ? 'True' : `(${ps.join(' and ')})`; }
+    case 'record': { const ps = pat.fieldPats.map(fp => compilePatternCondPy(fp.pattern, `${target}.${pySafeIdent(fp.name)}`, bindings)); return ps.length === 0 ? 'True' : `(${ps.join(' and ')})`; }
+    case 'variant': {
+      if (pat.targetKind === 'enum') return `(${target} == ${JSON.stringify(pat.variantName)})`;
+      const ps = pat.args.map((a, i) => compilePatternCondPy(a, `${target}.args[${i}]`, bindings));
+      const head = `(isinstance(${target}, CanonVariant) and ${target}.kind == ${JSON.stringify(pat.variantName)})`;
+      return ps.length === 0 ? head : `(${head} and ${ps.join(' and ')})`;
+    }
+    case 'any_of': return `(${pat.items.map(it => compilePatternCondPy(it, target, bindings)).join(' or ')})`;
+  }
+}
+
+/** Computes transitive closure of local non-ghost rules/grids and helper queries called by exported commands. */
+export function collectPyStoreReachable(
+  irArea: IrArea,
+  rootActions: readonly IrAction[],
+  rootQueries: readonly IrQuery[],
+): { readonly rules: readonly IrRule[]; readonly queries: readonly IrQuery[] } {
+  const ruleMap = new Map(irArea.rules.filter(r => !r.isGhost).map(r => [r.name, r] as const));
+  const queryMap = new Map(irArea.queries.map(q => [q.name, q] as const));
+  const seenR = new Set<string>(), seenQ = new Set<string>();
+  const pendingR: IrRule[] = [], pendingQ: IrQuery[] = [...rootQueries];
+  for (const q of rootQueries) seenQ.add(q.name);
+  const record = (node: IrExpr): void => {
+    if (node.kind !== 'call') return;
+    const nm = node.target.name;
+    if ((node.target.kind === 'rule' || node.target.kind === 'grid') && ruleMap.has(nm) && !seenR.has(nm)) {
+      seenR.add(nm); pendingR.push(ruleMap.get(nm)!);
+    } else if (node.target.kind === 'query' && queryMap.has(nm) && !seenQ.has(nm)) {
+      seenQ.add(nm); pendingQ.push(queryMap.get(nm)!);
+    }
+  };
+  const walkPre = (pes: readonly IrPreEffect[]): void => {
+    for (const pe of pes) {
+      if (pe.kind === 'let_expr') visitIrExpr(pe.value, record);
+      else if (pe.kind === 'refuse') { visitIrExpr(pe.condition, record); visitIrExpr(pe.errorExpr, record); }
+      else if (pe.kind === 'create') { if (pe.when) visitIrExpr(pe.when, record); for (const f of pe.fields) visitIrExpr(f.value, record); }
+      else if (pe.kind === 'create_each') { visitIrExpr(pe.iter, record); for (const f of pe.fields) visitIrExpr(f.value, record); }
+      else if (pe.kind === 'choose') { if (pe.domain.kind === 'in') visitIrExpr(pe.domain.iter, record); if (pe.where) visitIrExpr(pe.where, record); }
+    }
+  };
+  for (const a of rootActions) {
+    for (const req of a.requires) visitIrExpr(req, record);
+    walkPre(a.preEffects);
+    for (const eff of a.effects) visitIrEffect(eff, record);
+    if (a.returnExpr) visitIrExpr(a.returnExpr, record);
+  }
+  while (pendingQ.length > 0 || pendingR.length > 0) {
+    const q = pendingQ.pop();
+    if (q !== undefined) {
+      for (const req of q.requires) visitIrExpr(req, record);
+      walkPre(q.preEffects);
+      if (q.returnExpr) visitIrExpr(q.returnExpr, record);
+      continue;
+    }
+    const r = pendingR.pop()!;
+    if (r.body.kind === 'expr') visitIrExpr(r.body.expr, record);
+    else {
+      for (const sk of r.body.skips) visitIrExpr(sk.condition, record);
+      for (const br of r.body.branches) { if (br.condition) visitIrExpr(br.condition, record); visitIrOutcome(br.outcome, record); }
+      if (r.body.otherwise) visitIrOutcome(r.body.otherwise, record);
+    }
+  }
+  return {
+    rules: irArea.rules.filter(r => !r.isGhost && seenR.has(r.name)),
+    queries: irArea.queries.filter(q => seenQ.has(q.name)),
+  };
+}
+
 /** Emits the `SimultaneousBatchBuilder` class supporting in-place create-then-update and `next_seq` rollback. */
 export function emitBatchBuilderClass(lines: string[], meta: StoreAreaMeta): void {
   const batchCls = `${meta.pascalArea}MutationBatch`;
+  const uniqueIdxEntries = meta.localEntities
+    .map(e => {
+      const us = e.indexes.filter(i => i.kind === 'unique').map(i => `(${JSON.stringify(i.name)}, (${i.fields.map(f => JSON.stringify(pySafeIdent(f))).join(', ')}${i.fields.length === 1 ? ',' : ''}))`);
+      return us.length > 0 ? `${JSON.stringify(e.name)}: (${us.join(', ')}${us.length === 1 ? ',' : ''})` : null;
+    })
+    .filter((x): x is string => x !== null);
+  const cacheKeyEntries = meta.localEntities.map(e => `${JSON.stringify(e.name)}: ${JSON.stringify(entityKeyStr(e.area, e.name))}`);
   lines.push(`
 class SimultaneousBatchBuilder:
     """Pre-state snapshot cache and simultaneous WriteBatch builder."""
+    _UNIQUE_INDEXES: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {${uniqueIdxEntries.join(', ')}}
+    _CACHE_KEYS: dict[str, str] = {${cacheKeyEntries.join(', ')}}
+
     def __init__(self, tx: ${meta.pascalArea}StoreTx) -> None:
         self.tx = tx
         self._row_cache: dict[tuple[str, Any], Any] = {}
@@ -216,6 +307,7 @@ class SimultaneousBatchBuilder:
         self._creates: dict[str, dict[Any, Any]] = {}
         self._updates: dict[str, dict[Any, tuple[Any, dict[str, Any]]]] = {}
         self._deletes: dict[str, dict[Any, Any]] = {}
+        self._deleted_created: dict[str, set[Any]] = {}
         self._written_fields: set[tuple[str, Any, str]] = set()
         self._state_patch: dict[str, Any] = {}
         self._written_state: set[str] = set()
@@ -239,7 +331,30 @@ class SimultaneousBatchBuilder:
         return None if val is _MISSING else val
 
     def stage_create(self, entity: str, key: Any, row: Any) -> None:
-        self._creates.setdefault(entity, {})[key] = row
+        ent_creates = self._creates.setdefault(entity, {})
+        ent_del_created = self._deleted_created.get(entity)
+        ent_dels = self._deletes.get(entity, {})
+        if key in ent_creates and (ent_del_created is None or key not in ent_del_created):
+            raise SpecUniqueConstraintError(f"Duplicate {entity} key {key!r}")
+        ck_prefix = self._CACHE_KEYS.get(entity, entity)
+        if key not in ent_dels and (ent_del_created is None or key not in ent_del_created):
+            if self._row_cache.get((ck_prefix, key), _MISSING) is not _MISSING:
+                raise SpecUniqueConstraintError(f"Duplicate {entity} key {key!r}")
+        ent_upds = self._updates.get(entity, {})
+        for idx_name, idx_fields in self._UNIQUE_INDEXES.get(entity, ()):
+            uval = tuple(getattr(row, fn) for fn in idx_fields)
+            for er in ent_creates.values():
+                if tuple(getattr(er, fn) for fn in idx_fields) == uval:
+                    raise SpecUniqueConstraintError(f"Duplicate {entity}.{idx_name} unique value {uval!r}")
+            for (ck_ent, ek), er in self._row_cache.items():
+                if ck_ent != ck_prefix or er is _MISSING or ek in ent_creates or ek in ent_dels or (ent_del_created is not None and ek in ent_del_created):
+                    continue
+                eff = _dc_replace(er, **ent_upds[ek][1]) if ek in ent_upds else er
+                if tuple(getattr(eff, fn) for fn in idx_fields) == uval:
+                    raise SpecUniqueConstraintError(f"Duplicate {entity}.{idx_name} unique value {uval!r}")
+        if ent_del_created is not None:
+            ent_del_created.discard(key)
+        ent_creates[key] = row
 
     def stage_update(self, entity: str, key: Any, field: str, value: Any, before_row: Any) -> None:
         wk = (entity, key, field)
@@ -256,6 +371,11 @@ class SimultaneousBatchBuilder:
         ent_upds[key][1][field] = value
 
     def stage_delete(self, entity: str, key: Any, before_row: Any) -> None:
+        ent_creates = self._creates.get(entity)
+        if ent_creates is not None and key in ent_creates:
+            del ent_creates[key]
+            self._deleted_created.setdefault(entity, set()).add(key)
+            return
         self._deletes.setdefault(entity, {})[key] = before_row
 
     def stage_state(self, field: str, value: Any) -> None:
@@ -274,7 +394,7 @@ class SimultaneousBatchBuilder:
         return val
 
     def read_after_entity(self, entity: str, key: Any, before_row: Any) -> Any:
-        if key in self._deletes.get(entity, {}):
+        if key in self._deletes.get(entity, {}) or key in self._deleted_created.get(entity, set()):
             return None
         if key in self._creates.get(entity, {}):
             return self._creates[entity][key]

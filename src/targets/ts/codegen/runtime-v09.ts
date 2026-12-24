@@ -182,13 +182,13 @@ export const V09_DECIMAL_RUNTIME_BLOCKS: readonly RuntimeHelperSpec[] = [
   },
   {
     name: 'addCanonDecimal',
-    deps: ['CanonDecimal', 'makeCanonDecimal', '_decPow10'],
+    deps: ['CanonDecimal', 'CanonDecimalError', 'makeCanonDecimal', '_decPow10'],
     lines: [
       'export function addCanonDecimal(a: CanonDecimal, b: CanonDecimal): CanonDecimal {',
-      '  if (a.scale === b.scale) return makeCanonDecimal(a.mantissa + b.mantissa, a.scale);',
-      '  return a.scale < b.scale',
-      '    ? makeCanonDecimal(a.mantissa * _decPow10(b.scale - a.scale) + b.mantissa, b.scale)',
-      '    : makeCanonDecimal(a.mantissa + b.mantissa * _decPow10(a.scale - b.scale), a.scale);',
+      '  const s = a.scale >= b.scale ? a.scale : b.scale;',
+      '  const m = a.scale === b.scale ? a.mantissa + b.mantissa : a.scale < b.scale ? a.mantissa * _decPow10(b.scale - a.scale) + b.mantissa : a.mantissa + b.mantissa * _decPow10(a.scale - b.scale);',
+      "  if ((m < 0n ? -m : m) >= _decPow10(38)) throw new CanonDecimalError('overflow', `Decimal addition overflow: result exceeds precision 38 at scale ${s}.`);",
+      '  return makeCanonDecimal(m, s);',
       '}',
     ],
   },
@@ -199,10 +199,12 @@ export const V09_DECIMAL_RUNTIME_BLOCKS: readonly RuntimeHelperSpec[] = [
   },
   {
     name: 'mulCanonDecimal',
-    deps: ['CanonDecimal', 'makeCanonDecimal'],
+    deps: ['CanonDecimal', 'CanonDecimalError', 'makeCanonDecimal', '_decPow10'],
     lines: [
       'export function mulCanonDecimal(a: CanonDecimal, b: CanonDecimal): CanonDecimal {',
-      '  return makeCanonDecimal(a.mantissa * b.mantissa, a.scale + b.scale);',
+      '  const m = a.mantissa * b.mantissa;',
+      "  if ((m < 0n ? -m : m) >= _decPow10(38)) throw new CanonDecimalError('overflow', `Decimal multiplication overflow: result exceeds precision 38.`);",
+      '  return makeCanonDecimal(m, a.scale + b.scale);',
       '}',
     ],
   },
@@ -307,6 +309,7 @@ export const V09_DECIMAL_RUNTIME_BLOCKS: readonly RuntimeHelperSpec[] = [
       '      total += val.mantissa / f;',
       '    }',
       '  }',
+      '  if ((total < 0n ? -total : total) >= _decPow10(38)) throw new CanonDecimalError(\'overflow\', `Decimal sum overflow: result exceeds precision 38 at scale ${scale}.`);',
       '  return makeCanonDecimal(total, scale);',
       '}',
     ],
@@ -462,15 +465,8 @@ export const V09_LIST_RUNTIME_BLOCKS: readonly RuntimeHelperSpec[] = [
       '}',
     ],
   },
-  {
-    name: 'list_find',
-    deps: [],
-    lines: [
-      'export function list_find<T>(xs: readonly T[], pred: (x: T) => boolean): T | null {',
-      '  for (const x of xs) if (pred(x)) return x; return null;',
-      '}',
-    ],
-  },
+  { name: 'list_find', deps: [], lines: ['export function list_find<T>(xs: readonly T[], pred: (x: T) => boolean): T | null { for (const x of xs) if (pred(x)) return x; return null; }'] },
+  { name: 'list_find_boxed', deps: ['CanonOption', 'canonSome', 'canonNone'], lines: ['export function list_find_boxed<T>(xs: readonly T[], pred: (x: T) => boolean): CanonOption<T> { for (const x of xs) if (pred(x)) return canonSome(x); return canonNone<T>(); }'] },
   {
     name: 'list_partition',
     deps: [],
@@ -519,39 +515,11 @@ export const V09_LIST_RUNTIME_BLOCKS: readonly RuntimeHelperSpec[] = [
       '}',
     ],
   },
-  {
-    name: 'list_sort_by',
-    deps: [],
-    lines: [
-      'export function list_sort_by<T>(xs: readonly T[], cmpItem: (a: T, b: T) => number): readonly T[] {',
-      '  return xs.map((item, idx) => ({ item, idx })).sort((a, b) => { const c = cmpItem(a.item, b.item); return c !== 0 ? c : a.idx - b.idx; }).map((d) => d.item);',
-      '}',
-    ],
-  },
-  {
-    name: 'list_min_by',
-    deps: [],
-    lines: [
-      'export function list_min_by<T, K>(xs: readonly T[], keyFn: (x: T) => K, keyCmp: (a: K, b: K) => number = canonCompare): T | null {',
-      '  if (xs.length === 0) return null;',
-      '  let best = xs[0]!; let bestK = keyFn(best);',
-      '  for (let i = 1; i < xs.length; i++) { const x = xs[i]!; const k = keyFn(x); if (keyCmp(k, bestK) < 0) { best = x; bestK = k; } }',
-      '  return best;',
-      '}',
-    ],
-  },
-  {
-    name: 'list_max_by',
-    deps: [],
-    lines: [
-      'export function list_max_by<T, K>(xs: readonly T[], keyFn: (x: T) => K, keyCmp: (a: K, b: K) => number = canonCompare): T | null {',
-      '  if (xs.length === 0) return null;',
-      '  let best = xs[0]!; let bestK = keyFn(best);',
-      '  for (let i = 1; i < xs.length; i++) { const x = xs[i]!; const k = keyFn(x); if (keyCmp(k, bestK) > 0) { best = x; bestK = k; } }',
-      '  return best;',
-      '}',
-    ],
-  },
+  { name: 'list_sort_by', deps: [], lines: ['export function list_sort_by<T, K extends readonly unknown[]>(xs: readonly T[], keyFn: (item: T) => K, cmpKeys: (a: K, b: K) => number): readonly T[] { return xs.map((item, idx) => ({ item, idx, keys: keyFn(item) })).sort((a, b) => { const c = cmpKeys(a.keys, b.keys); return c !== 0 ? c : a.idx - b.idx; }).map((d) => d.item); }'] },
+  { name: 'list_min_by', deps: [], lines: ['export function list_min_by<T, K>(xs: readonly T[], keyFn: (x: T) => K, keyCmp: (a: K, b: K) => number = canonCompare): T | null { if (xs.length === 0) return null; let best = xs[0]!; let bestK = keyFn(best); for (let i = 1; i < xs.length; i++) { const x = xs[i]!; const k = keyFn(x); if (keyCmp(k, bestK) < 0) { best = x; bestK = k; } } return best; }'] },
+  { name: 'list_min_by_boxed', deps: ['CanonOption', 'canonSome', 'canonNone', 'canonCompare'], lines: ['export function list_min_by_boxed<T, K>(xs: readonly T[], keyFn: (x: T) => K, keyCmp: (a: K, b: K) => number = canonCompare): CanonOption<T> { if (xs.length === 0) return canonNone<T>(); let best = xs[0]!; let bestK = keyFn(best); for (let i = 1; i < xs.length; i++) { const x = xs[i]!; const k = keyFn(x); if (keyCmp(k, bestK) < 0) { best = x; bestK = k; } } return canonSome(best); }'] },
+  { name: 'list_max_by', deps: [], lines: ['export function list_max_by<T, K>(xs: readonly T[], keyFn: (x: T) => K, keyCmp: (a: K, b: K) => number = canonCompare): T | null { if (xs.length === 0) return null; let best = xs[0]!; let bestK = keyFn(best); for (let i = 1; i < xs.length; i++) { const x = xs[i]!; const k = keyFn(x); if (keyCmp(k, bestK) > 0) { best = x; bestK = k; } } return best; }'] },
+  { name: 'list_max_by_boxed', deps: ['CanonOption', 'canonSome', 'canonNone', 'canonCompare'], lines: ['export function list_max_by_boxed<T, K>(xs: readonly T[], keyFn: (x: T) => K, keyCmp: (a: K, b: K) => number = canonCompare): CanonOption<T> { if (xs.length === 0) return canonNone<T>(); let best = xs[0]!; let bestK = keyFn(best); for (let i = 1; i < xs.length; i++) { const x = xs[i]!; const k = keyFn(x); if (keyCmp(k, bestK) > 0) { best = x; bestK = k; } } return canonSome(best); }'] },
 ];
 
 export const V09_ALL_RUNTIME_BLOCKS: readonly RuntimeHelperSpec[] = [

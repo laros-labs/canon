@@ -2,6 +2,7 @@ import { codecForType, codecForTypeEntry, wireEnumMembers, type AppCodecMeta } f
 import {
   resolveFieldOptionMode,
   resolveUnionVariantWireTag,
+  resolveVariantCodecOptions,
   resolveWireFieldName,
   type CodecFieldOptionMode,
   type CodecOptions,
@@ -497,7 +498,8 @@ function emitPydanticUnionDecl(
       const nf = u.namedVariants?.get(vn);
       if (nf !== undefined) {
         const vModel = vModelFor(vn);
-        emitModelFieldsAndValidators(lines, vModel, nf.map(f => ({ name: f.name, type: f.type, defaultExpr: f.defaultValue })), opts, state, extraMode, [], unionDepthSpec);
+        const vOpts = resolveVariantCodecOptions(opts, vn, nf.map(f => f.name));
+        emitModelFieldsAndValidators(lines, vModel, nf.map(f => ({ name: f.name, type: f.type, defaultExpr: f.defaultValue })), vOpts, state, modelExtraConfig(true, vOpts), [], unionDepthSpec);
         lines.push('');
         branchTypes.push(vModel);
         candidateMeta.push({ name: vn, typeExpr: vModel });
@@ -573,7 +575,8 @@ function emitPydanticUnionDecl(
             : opts.content_field !== undefined && argTs.length === 1
               ? [{ name: opts.content_field, type: argTs[0]! }]
               : [{ name: opts.content_field ?? 'args', type: { kind: 'tuple', elems: argTs } as SemType }];
-    emitModelFieldsAndValidators(lines, vModel, mFields, opts, state, extraMode, leading, unionDepthSpec);
+    const vOpts = nf !== undefined ? resolveVariantCodecOptions(opts, vn, nf.map(f => f.name)) : opts;
+    emitModelFieldsAndValidators(lines, vModel, mFields, vOpts, state, modelExtraConfig(false, vOpts), leading, unionDepthSpec);
     lines.push('');
     branchTypes.push(vModel);
   }

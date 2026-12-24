@@ -87,15 +87,98 @@ function mapArgsWithHandles(val: unknown, handles: Pick<StepHandles, 'toReal'>):
   return val;
 }
 
-function mapCreatedIds(val: unknown, created: ReadonlyMap<string, EntityHandle>): unknown {
-  if (typeof val === 'string' && created.has(val)) return created.get(val)!;
-  if (Array.isArray(val)) return val.map(v => mapCreatedIds(v, created));
+const createdKey = (kind: string, realId: string): string => `${kind}\0${realId}`;
+
+interface CreatedHandleRef {
+  readonly kind: string;
+  readonly realId: string;
+  readonly handle: EntityHandle;
+}
+
+function resolveHandleRef(
+  val: unknown,
+  createdByKind: ReadonlyMap<string, EntityHandle>,
+  handles: Pick<StepHandles, 'toSpec'>,
+  adapterName: string,
+): EntityHandle | undefined {
+  if (val === null || typeof val !== 'object' || Array.isArray(val)) return undefined;
+  const rec = val as Record<string, unknown>;
+  const keys = Object.keys(rec);
+  if (keys.length !== 1 || keys[0] !== '$handle') return undefined;
+  const ref = rec['$handle'];
+  if (ref === null || typeof ref !== 'object' || Array.isArray(ref)) {
+    throw new Error(`Subprocess "${adapterName}" returned malformed $handle reference: ${JSON.stringify(val)}.`);
+  }
+  const refRec = ref as Record<string, unknown>;
+  const kind = refRec['kind'];
+  const id = refRec['id'];
+  if (typeof kind !== 'string' || typeof id !== 'string') {
+    throw new Error(`Subprocess "${adapterName}" returned malformed $handle reference: ${JSON.stringify(val)}.`);
+  }
+  const resolved = createdByKind.get(createdKey(kind, id)) ?? handles.toSpec(kind, id);
+  if (resolved === undefined) {
+    throw new Error(`Subprocess "${adapterName}" returned unmapped $handle reference ${kind}("${id}").`);
+  }
+  return resolved;
+}
+
+function mapCreatedIds(
+  val: unknown,
+  createdByKind: ReadonlyMap<string, EntityHandle>,
+  createdList: readonly CreatedHandleRef[],
+  handles: Pick<StepHandles, 'toSpec'>,
+  adapterName: string,
+  isTopLevel = true,
+): unknown {
+  // Single unambiguous top-level realId string compatibility (e.g. `open_account() -> Account`).
+  if (isTopLevel && typeof val === 'string' && createdList.length === 1 && createdList[0]!.realId === val) {
+    return createdList[0]!.handle;
+  }
+  const handleRef = resolveHandleRef(val, createdByKind, handles, adapterName);
+  if (handleRef !== undefined) return handleRef;
+  if (Array.isArray(val)) {
+    return val.map(v => mapCreatedIds(v, createdByKind, createdList, handles, adapterName, false));
+  }
   if (val !== null && typeof val === 'object') {
     const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(val as Record<string, unknown>)) out[k] = mapCreatedIds(v, created);
+    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+      out[k] = mapCreatedIds(v, createdByKind, createdList, handles, adapterName, false);
+    }
     return out;
   }
   return val;
+}
+
+function registerCreatedHandles(
+  rawCreated: unknown,
+  handles: StepHandles,
+): { readonly byKind: Map<string, EntityHandle>; readonly list: CreatedHandleRef[] } {
+  const byKind = new Map<string, EntityHandle>();
+  const list: CreatedHandleRef[] = [];
+  const record = (kind: string, realId: string): void => {
+    const handle = handles.created(kind, realId);
+    byKind.set(createdKey(kind, realId), handle);
+    list.push({ kind, realId, handle });
+  };
+  if (Array.isArray(rawCreated)) {
+    for (const item of rawCreated) {
+      if (item !== null && typeof item === 'object') {
+        const c = item as Record<string, unknown>;
+        if (typeof c['kind'] === 'string' && typeof c['realId'] === 'string') {
+          record(c['kind'], c['realId']);
+        }
+      }
+    }
+  } else if (rawCreated !== null && typeof rawCreated === 'object') {
+    for (const [kind, ids] of Object.entries(rawCreated as Record<string, unknown>)) {
+      if (Array.isArray(ids)) {
+        for (const realId of ids) {
+          if (typeof realId === 'string') record(kind, realId);
+        }
+      }
+    }
+  }
+  return { byKind, list };
 }
 
 interface PendingRpc {
@@ -267,17 +350,7 @@ export function createSubprocessSpecAdapter(
         op: 'apply', ...(driver.driverId !== undefined ? { driver: driver.driverId } : {}),
         action: call.action, args: encodeProtocolValue(mapArgsWithHandles(call.args, handles)),
       });
-      const createdMap = new Map<string, EntityHandle>();
-      if (Array.isArray(res['created'])) {
-        for (const item of res['created']) {
-          if (item !== null && typeof item === 'object') {
-            const c = item as Record<string, unknown>;
-            if (typeof c['kind'] === 'string' && typeof c['realId'] === 'string') {
-              createdMap.set(c['realId'], handles.created(c['kind'], c['realId']));
-            }
-          }
-        }
-      }
+      const created = registerCreatedHandles(res['created'], handles);
       if (res['chose'] !== null && typeof res['chose'] === 'object' && !Array.isArray(res['chose'])) {
         for (const [k, v] of Object.entries(res['chose'] as Record<string, unknown>)) handles.chose(k, decodeProtocolValue(v));
       }
@@ -285,7 +358,7 @@ export function createSubprocessSpecAdapter(
         if ('value' in res) return { action: call.action, result: { ok: false, value: decodeProtocolValue(res['value']) } };
         throw new Error(`Subprocess "${opts.name}" apply "${call.action}" error: ${String(res['error'] ?? JSON.stringify(res))}`);
       }
-      const decoded = mapCreatedIds(decodeProtocolValue(res['value']), createdMap);
+      const decoded = mapCreatedIds(decodeProtocolValue(res['value']), created.byKind, created.list, handles, opts.name);
       const result = opts.fallibleActions?.has(call.action) || res['isResult'] === true ? { ok: true, value: decoded } : decoded;
       return { action: call.action, result };
     },
@@ -316,7 +389,10 @@ export function createSubprocessSpecAdapter(
         if (rows !== null && typeof rows === 'object') {
           for (const [rid, row] of Object.entries(rows)) {
             const h = handles.toSpec(kind, rid) ?? (isEntityHandle(rid) ? rid : undefined);
-            if (h !== undefined) m.set(h, decodeProtocolValue(row));
+            if (h === undefined) {
+              throw new Error(`Subprocess "${opts.name}" projected unexpected unmapped ${kind} row "${rid}".`);
+            }
+            m.set(h, decodeProtocolValue(row));
           }
         }
         entities[kind] = m;

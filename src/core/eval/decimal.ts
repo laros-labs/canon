@@ -130,16 +130,30 @@ export const negDecimal = (a: CanonDecimal): CanonDecimal => makeDec(-a.mantissa
 export const absDecimal = (a: CanonDecimal): CanonDecimal =>
   makeDec(a.mantissa < 0n ? -a.mantissa : a.mantissa, a.scale);
 
+const MAX_DECIMAL_MANTISSA = 10n ** BigInt(MAX_DECIMAL_PRECISION);
+
+function assertDecimalPrecision(mantissa: bigint, scale: number, op: string): CanonDecimal {
+  const norm = normZero(mantissa);
+  const mag = norm < 0n ? -norm : norm;
+  if (mag >= MAX_DECIMAL_MANTISSA) {
+    throw new CanonDecimalError(
+      'overflow',
+      `Decimal ${op} overflow: result exceeds maximum precision ${MAX_DECIMAL_PRECISION} at scale ${scale}.`,
+    );
+  }
+  return { kind: 'decimal', mantissa: norm, scale };
+}
+
 export function addDecimal(a: CanonDecimal, b: CanonDecimal): CanonDecimal {
-  if (a.scale === b.scale) return makeDec(a.mantissa + b.mantissa, a.scale);
+  if (a.scale === b.scale) return assertDecimalPrecision(a.mantissa + b.mantissa, a.scale, 'addition');
   return a.scale < b.scale
-    ? makeDec(a.mantissa * pow10(b.scale - a.scale) + b.mantissa, b.scale)
-    : makeDec(a.mantissa + b.mantissa * pow10(a.scale - b.scale), a.scale);
+    ? assertDecimalPrecision(a.mantissa * pow10(b.scale - a.scale) + b.mantissa, b.scale, 'addition')
+    : assertDecimalPrecision(a.mantissa + b.mantissa * pow10(a.scale - b.scale), a.scale, 'addition');
 }
 
 export const subDecimal = (a: CanonDecimal, b: CanonDecimal): CanonDecimal => addDecimal(a, negDecimal(b));
 export const mulDecimal = (a: CanonDecimal, b: CanonDecimal): CanonDecimal =>
-  makeDec(a.mantissa * b.mantissa, a.scale + b.scale);
+  assertDecimalPrecision(a.mantissa * b.mantissa, a.scale + b.scale, 'multiplication');
 
 export function roundBigIntRatio(num: bigint, den: bigint, mode: RoundingMode): bigint {
   if (den === 0n) throw new CanonDecimalError('div_by_zero', 'Decimal division by zero.');
@@ -232,5 +246,5 @@ export function sumDecimals(values: readonly CanonDecimal[], scale: number): Can
       total += val.mantissa / factor;
     }
   }
-  return makeDec(total, scale);
+  return assertDecimalPrecision(total, scale, 'sum');
 }

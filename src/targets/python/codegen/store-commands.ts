@@ -1,7 +1,7 @@
 import type { ProgramEnv } from '../../../core/env.ts';
-import type { IrAction, IrEffect, IrExpr, IrPat, IrPreEffect, IrQuery, IrRule, ResolvedAccessPath } from '../../../core/ir/types.ts';
+import type { IrAction, IrEffect, IrExpr, IrPreEffect, IrQuery, IrRule, ResolvedAccessPath } from '../../../core/ir/types.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
-import { emitBatchBuilderClass, PY_STORE_COMMANDS_RUNTIME } from './store-commands-runtime.ts';
+import { collectPyStoreReachable, compilePatternCondPy, emitBatchBuilderClass, PY_STORE_COMMANDS_RUNTIME } from './store-commands-runtime.ts';
 import { entityKeyStr, pySafeIdent, pyStoreType, toPascal, toSnake, type StoreAreaMeta, type StoreEntityMeta } from './store-types.ts';
 
 interface CmdCtx {
@@ -74,40 +74,19 @@ function emitAccessPathFetch(lines: string[], pad: string, ap: ResolvedAccessPat
   return { rowsVar, ent };
 }
 
-function compilePatternCond(pat: IrPat, target: string, bindings: Map<string, string>): string {
-  switch (pat.kind) {
-    case 'wildcard': case 'in_subset': case 'set': return 'True';
-    case 'paren': return compilePatternCond(pat.inner, target, bindings);
-    case 'bool': return `(isinstance(${target}, bool) and ${target} is ${pat.value ? 'True' : 'False'})`;
-    case 'none': return `(${target} is None)`;
-    case 'binder': bindings.set(pat.name, target); return 'True';
-    case 'some': { const inner = compilePatternCond(pat.inner, target, bindings); return inner === 'True' ? `(${target} is not None)` : `(${target} is not None and ${inner})`; }
-    case 'ok': case 'err': return `(isinstance(${target}, dict) and ${target}.get("ok") is ${pat.kind === 'ok' ? 'True' : 'False'} and ${compilePatternCond(pat.inner, `${target}["value"]`, bindings)})`;
-    case 'tuple': { const ps = pat.elements.map((el, i) => compilePatternCond(el, `${target}[${i}]`, bindings)); return ps.length === 0 ? 'True' : `(${ps.join(' and ')})`; }
-    case 'record': { const ps = pat.fieldPats.map(fp => compilePatternCond(fp.pattern, `${target}.${pySafeIdent(fp.name)}`, bindings)); return ps.length === 0 ? 'True' : `(${ps.join(' and ')})`; }
-    case 'variant': {
-      if (pat.targetKind === 'enum') return `(${target} == ${JSON.stringify(pat.variantName)})`;
-      const ps = pat.args.map((a, i) => compilePatternCond(a, `${target}.args[${i}]`, bindings));
-      const head = `(isinstance(${target}, CanonVariant) and ${target}.kind == ${JSON.stringify(pat.variantName)})`;
-      return ps.length === 0 ? head : `(${head} and ${ps.join(' and ')})`;
-    }
-    case 'any_of': return `(${pat.items.map(it => compilePatternCond(it, target, bindings)).join(' or ')})`;
-  }
-}
-
 function compileBuiltinAsync(lines: string[], pad: string, name: string, args: readonly IrExpr[], ctx: CmdCtx, ap?: ResolvedAccessPath): string {
   const c = (e: IrExpr) => compileExprAsync(lines, pad, e, ctx);
   switch (name) {
     case 'next_seq':
       if (args[0]?.kind === 'state_field') { const tmp = nextTmp(ctx, '_seq'); lines.push(`${pad}${tmp} = await _batch.next_seq(${JSON.stringify(args[0].field)})`); return tmp; }
-      return '0';
+      throw new Error('next_seq target must be a state field');
     case 'next': return args[0] !== undefined ? compileExprAsync(lines, pad, args[0], { ...ctx, inNext: true }) : 'None';
     case 'some': case '__unwrap_some': return args[0] !== undefined ? c(args[0]) : 'None';
     case 'ok': return `{"ok": True, "value": ${args[0] !== undefined ? c(args[0]) : 'None'}}`;
     case 'err': return `{"ok": False, "value": ${args[0] !== undefined ? c(args[0]) : 'None'}}`;
     case 'is_ok': return `(isinstance(_r := (${c(args[0]!)}), dict) and _r.get("ok") is True)`;
     case 'is_err': return `(isinstance(_r := (${c(args[0]!)}), dict) and _r.get("ok") is False)`;
-    case 'unwrap_or': { const o = c(args[0]!), fb = c(args[1]!); return `(${o} if (${o}) is not None else (${fb}))`; }
+    case 'unwrap_or': { const tv = nextTmp(ctx, '_opt'); lines.push(`${pad}${tv} = ${c(args[0]!)}`); return `(${tv} if ${tv} is not None else (${c(args[1]!)}))`; }
     case 'to_set': return `_canon_to_set(${c(args[0]!)})`;
     case 'to_list': return `_canon_to_list(${c(args[0]!)})`;
     case 'size': case 'count': case 'len': return `len(${c(args[0]!)})`;
@@ -116,11 +95,14 @@ function compileBuiltinAsync(lines: string[], pad: string, name: string, args: r
       const colU = unwrapType(args[0]!.type), elU = colU.kind === 'set' || colU.kind === 'list' ? unwrapType(colU.elem) : undefined;
       return elU?.kind === 'decimal' ? `_canon_sum_decimal(${c(args[0]!)}, ${elU.scale})` : `sum(${c(args[0]!)}, 0)`;
     }
-    case 'first': { const xs = c(args[0]!); return `(${xs}[0] if len(${xs}) > 0 else None)`; }
-    case 'last': { const xs = c(args[0]!); return `(${xs}[-1] if len(${xs}) > 0 else None)`; }
-    case 'nth': { const xs = c(args[0]!), i = c(args[1]!); return `(${xs}[${i}] if 0 <= (${i}) < len(${xs}) else None)`; }
+    case 'first': { const tv = nextTmp(ctx, '_xs'); lines.push(`${pad}${tv} = ${c(args[0]!)}`); return `(${tv}[0] if len(${tv}) > 0 else None)`; }
+    case 'last': { const tv = nextTmp(ctx, '_xs'); lines.push(`${pad}${tv} = ${c(args[0]!)}`); return `(${tv}[-1] if len(${tv}) > 0 else None)`; }
+    case 'nth': { const tv = nextTmp(ctx, '_xs'), iv = nextTmp(ctx, '_idx'); lines.push(`${pad}${tv} = ${c(args[0]!)}`, `${pad}${iv} = ${c(args[1]!)}`); return `(${tv}[${iv}] if 0 <= ${iv} < len(${tv}) else None)`; }
     case 'slice': return `(${c(args[0]!)})[max(0, ${c(args[1]!)}):max(0, ${c(args[2]!)})]`;
     case 'flatten': return `tuple(_y for _x in (${c(args[0]!)}) for _y in _x)`;
+    case 'union_all': return `_canon_to_set(_y for _x in (${c(args[0]!)}) for _y in _x)`;
+    case 'disjoint': return `(not any(_x in (${c(args[1]!)}) for _x in (${c(args[0]!)})))`;
+    case 'subset_of': return `all(_x in (${c(args[1]!)}) for _x in (${c(args[0]!)}))`;
     case 'contains': return `((${c(args[1]!)}) in (${c(args[0]!)}))`;
     case 'starts_with': return `(${c(args[0]!)}).startswith(${c(args[1]!)})`;
     case 'ends_with': return `(${c(args[0]!)}).endswith(${c(args[1]!)})`;
@@ -129,8 +111,16 @@ function compileBuiltinAsync(lines: string[], pad: string, name: string, args: r
     case 'trim': return `(${c(args[0]!)}).strip()`;
     case 'lower_ascii': return `(${c(args[0]!)}).lower()`;
     case 'upper_ascii': return `(${c(args[0]!)}).upper()`;
+    case 'timestamp_of': case 'duration_of': case 'ticks_of': return c(args[0]!);
+    case 'abs': return unwrapType(args[0]!.type).kind === 'decimal' ? `_canon_abs_decimal(${c(args[0]!)})` : `abs(${c(args[0]!)})`;
+    case 'neg': return unwrapType(args[0]!.type).kind === 'decimal' ? `_canon_neg_decimal(${c(args[0]!)})` : `(-(${c(args[0]!)}))`;
     case 'min': return `min(${c(args[0]!)}, ${c(args[1]!)})`;
     case 'max': return `max(${c(args[0]!)}, ${c(args[1]!)})`;
+    case 'min_of': case 'max_of': {
+      const fn = name === 'min_of' ? 'min' : 'max', tv = nextTmp(ctx, '_xs'), om = ordMapForType(args[1]!.type, ctx);
+      lines.push(`${pad}${tv} = ${c(args[0]!)}`);
+      return `(${fn}(${tv}${om !== null ? `, key=lambda _x: ${om}[_x]` : ''}) if len(${tv}) > 0 else (${c(args[1]!)}))`;
+    }
     case 'list_take': return `tuple((${c(args[0]!)})[:max(0, ${c(args[1]!)})])`;
     case 'round_decimal': return `_canon_round_decimal(${c(args[0]!)}, ${c(args[1]!)}, ${c(args[2]!)})`;
     case 'div_decimal': return `_canon_div_decimal(${c(args[0]!)}, ${c(args[1]!)}, ${c(args[2]!)}, ${c(args[3]!)})`;
@@ -180,7 +170,7 @@ function compileBuiltinAsync(lines: string[], pad: string, name: string, args: r
       lines.push(`${pad}${rv} = await _batch.read_entity(${JSON.stringify(ent.name)}, ${kv}, lambda _kv=${kv}: _tx.get_${ent.methodPrefix}_by_key(_kv), cache_key=${JSON.stringify(entityKeyStr(ent.area, ent.name))})`);
       return `(${rv} is not None)`;
     }
-    default: return 'None';
+    default: throw new Error(`Unsupported builtin "${name}" in StorePort codegen`);
   }
 }
 
@@ -244,12 +234,12 @@ function compileCombinatorAsync(lines: string[], pad: string, expr: Extract<IrEx
     return `tuple(_it for _, _it in sorted(${pairs}, key=lambda _p: _p[0]))`;
   }
   if (kind === 'list_min_by' || kind === 'list_max_by') {
-    const bk = nextTmp(ctx, '_bk'), om = ordMapForType(expr.keyType ?? expr.body.type, ctx);
-    lines.push(`${pad}${outVar}: Any = None; ${bk}: Any = None`, `${pad}for ${itVar} in (${xsCode}):`);
+    const bk = nextTmp(ctx, '_bk'), hasV = nextTmp(ctx, '_has'), om = ordMapForType(expr.keyType ?? expr.body.type, ctx);
+    lines.push(`${pad}${hasV} = False; ${outVar}: Any = None; ${bk}: Any = None`, `${pad}for ${itVar} in (${xsCode}):`);
     const kv = compileExprAsync(lines, bPad, expr.body, subCtx);
     const cmpVal = om !== null ? `${om}[${kv}]` : kv;
     const bestVal = om !== null ? `${om}[${bk}]` : bk;
-    lines.push(`${bPad}if ${outVar} is None or (${cmpVal}) ${kind === 'list_max_by' ? '>' : '<'} (${bestVal}): ${outVar} = ${itVar}; ${bk} = ${kv}`);
+    lines.push(`${bPad}if not ${hasV} or (${cmpVal}) ${kind === 'list_max_by' ? '>' : '<'} (${bestVal}): ${hasV} = True; ${outVar} = ${itVar}; ${bk} = ${kv}`);
     return outVar;
   }
   const init = kind === 'list_all' ? 'True' : kind === 'list_any' ? 'False' : kind === 'list_count' ? '0' : kind === 'list_find' ? 'None' : '[]';
@@ -354,7 +344,7 @@ function compileExprAsync(lines: string[], pad: string, expr: IrExpr, ctx: CmdCt
       const scrVar = nextTmp(ctx, '_m'), resVar = nextTmp(ctx, '_mr');
       lines.push(`${pad}${scrVar} = ${compileExprAsync(lines, pad, expr.scrutinee, ctx)}`, `${pad}${resVar}: Any = None`);
       for (let i = 0; i < expr.arms.length; i++) {
-        const arm = expr.arms[i]!, bindings = new Map<string, string>(), cond = compilePatternCond(arm.pattern, scrVar, bindings);
+        const arm = expr.arms[i]!, bindings = new Map<string, string>(), cond = compilePatternCondPy(arm.pattern, scrVar, bindings);
         lines.push(`${pad}${i === 0 ? 'if' : 'elif'} ${cond}:`);
         let subCtx = ctx;
         for (const [bn, be] of bindings) { const bv = nextTmp(ctx, `_${pySafeIdent(bn)}`); lines.push(`${pad}    ${bv} = ${be}`); subCtx = withVar(subCtx, bn, bv); }
@@ -512,7 +502,7 @@ function emitRuleHelper(lines: string[], r: IrRule, ctx0: CmdCtx): void {
   lines.push(r.body.otherwise?.kind === 'expr' ? `    return ${compileExprAsync(lines, '    ', r.body.otherwise.expr, ctx)}` : '    return None', '');
 }
 
-function emitQuery(lines: string[], q: IrQuery, fnName: string, ctx0: CmdCtx): void {
+function emitQuery(lines: string[], q: IrQuery, fnName: string, ctx0: CmdCtx, isExported: boolean): void {
   const pNames = q.params.map(p => pySafeIdent(`v_${p.name}`)), pDecls = q.params.map((p, i) => `${pNames[i]!}: ${pyStoreType(p.type, ctx0.program, ctx0.helperNameByKey, 'physical')}`);
   const impl = `_query_${fnName}`;
   lines.push(`async def ${impl}(_batch: SimultaneousBatchBuilder${pDecls.length > 0 ? ', ' + pDecls.join(', ') : ''}) -> Any:`, '    _tx = _batch.tx', '    _pre_state = await _batch.read_state()');
@@ -522,6 +512,7 @@ function emitQuery(lines: string[], q: IrQuery, fnName: string, ctx0: CmdCtx): v
   ctx = emitPreEffects(lines, '    ', q.preEffects, ctx);
   const ret = q.returnExpr !== undefined ? compileExprAsync(lines, '    ', q.returnExpr, ctx) : 'None';
   lines.push(q.errorType.kind !== 'never' ? `    return {"ok": True, "value": ${ret}}` : `    return ${ret}`, '');
+  if (!isExported) return;
   lines.push(`async def ${fnName}(port_or_tx: ${ctx0.meta.pascalArea}StorePort | ${ctx0.meta.pascalArea}StoreTx${pDecls.length > 0 ? ', ' + pDecls.join(', ') : ''}) -> Any:`,
     '    if hasattr(port_or_tx, "transact"):',
     `        return await port_or_tx.transact(lambda _t: ${impl}(SimultaneousBatchBuilder(_t)${pNames.length > 0 ? ', ' + pNames.join(', ') : ''}))`,
@@ -546,7 +537,7 @@ function emitAction(lines: string[], a: IrAction, fnName: string, ctx0: CmdCtx):
 export function emitStoreCommandsPy(meta: StoreAreaMeta, program: ProgramEnv, pubOnly = true): string {
   const helperNameByKey = new Map(meta.helperTypes.map(h => [h.key, h.pyName] as const));
   const imports = [...new Set([
-    'CanonInterval', 'CanonVariant', 'DuplicateEffectWriteError', 'RangeBound', 'SpecPreconditionError',
+    'CanonInterval', 'CanonVariant', 'DuplicateEffectWriteError', 'RangeBound', 'SpecPreconditionError', 'SpecUniqueConstraintError',
     meta.stateRowClass, `${meta.pascalArea}MutationBatch`, `${meta.pascalArea}StorePort`, `${meta.pascalArea}StoreTx`,
     ...meta.depEntities.flatMap(e => [e.rowClass, ...e.indexes.map(i => i.queryClass)]),
     ...meta.localEntities.flatMap(e => [e.rowClass, `${toPascal(e.name)}Create`, `${toPascal(e.name)}Update`, `${toPascal(e.name)}Delete`, ...e.indexes.map(i => i.queryClass)]),
@@ -567,9 +558,13 @@ export function emitStoreCommandsPy(meta: StoreAreaMeta, program: ProgramEnv, pu
   emitBatchBuilderClass(lines, meta);
   const mkCtx = (): CmdCtx => ({ meta, program, helperNameByKey, vars: new Map(), knownRows: new Map(), tmp: { n: 0 }, inNext: false, stateVar: '_pre_state' });
   const exported: string[] = [];
-  for (const r of meta.irArea.rules.filter(r => !r.isGhost)) emitRuleHelper(lines, r, mkCtx());
-  for (const q of meta.irArea.queries.filter(q => !pubOnly || isPubDecl(meta, 'QueryDecl', q.name))) { const fn = toSnake(q.name); exported.push(fn); emitQuery(lines, q, fn, mkCtx()); }
-  for (const a of meta.irArea.actions.filter(a => !pubOnly || isPubDecl(meta, 'ActionDecl', a.name))) { const fn = toSnake(a.name); exported.push(fn); emitAction(lines, a, fn, mkCtx()); }
+  const expQueries = meta.irArea.queries.filter(q => !pubOnly || isPubDecl(meta, 'QueryDecl', q.name));
+  const expActions = meta.irArea.actions.filter(a => !pubOnly || isPubDecl(meta, 'ActionDecl', a.name));
+  const expQNames = new Set(expQueries.map(q => q.name));
+  const reachable = pubOnly ? collectPyStoreReachable(meta.irArea, expActions, expQueries) : { rules: meta.irArea.rules.filter(r => !r.isGhost), queries: meta.irArea.queries };
+  for (const r of reachable.rules) emitRuleHelper(lines, r, mkCtx());
+  for (const q of reachable.queries) { const fn = toSnake(q.name), isExp = expQNames.has(q.name); if (isExp) exported.push(fn); emitQuery(lines, q, fn, mkCtx(), isExp); }
+  for (const a of expActions) { const fn = toSnake(a.name); exported.push(fn); emitAction(lines, a, fn, mkCtx()); }
   lines.push(`__all__ = [${exported.map(s => JSON.stringify(s)).join(', ')}]`, '');
   return lines.join('\n');
 }

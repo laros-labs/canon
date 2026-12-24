@@ -1,11 +1,6 @@
 import type { EnumCompanionNames } from './enum-companion-names.ts';
 import { codecForType, codecForTypeEntry, wireEnumMembers, type AppCodecMeta } from '../../../core/app-codec.ts';
-import {
-  resolveFieldOptionMode,
-  resolveUnionVariantWireTag,
-  resolveWireFieldName,
-  type CodecOptions,
-} from '../../../core/config-codec.ts';
+import { resolveFieldOptionMode, resolveUnionVariantWireTag, resolveVariantCodecOptions, resolveWireFieldName, type CodecOptions } from '../../../core/config-codec.ts';
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
 import type { OrderedTypeEntry } from '../../../core/ir/name-tables.ts';
 import { unwrapType, type NamedVariantField, type SemType } from '../../../core/types.ts';
@@ -116,8 +111,8 @@ function emitWireUnionDecl(
     const vCfg = opts.variants?.[vn];
     if (isUntagged) {
       if (namedFields !== undefined) {
-        const props = resolveNamedVariantKeys(vn, namedFields, opts).map(({ nf, wk }) =>
-          formatWireVariantField(nf.name, wk, nf.type, nf.defaultValue !== undefined, wireCtx, opts),
+        const props = resolveNamedVariantKeys(vn, namedFields, opts).map(({ nf, wk, fOpts }) =>
+          formatWireVariantField(nf.name, wk, nf.type, nf.defaultValue !== undefined, wireCtx, fOpts),
         );
         branches.push(`{ ${props.join('; ')} }`);
       } else if (argTs.length === 0) {
@@ -132,8 +127,8 @@ function emitWireUnionDecl(
     const { tagField, wireTag } = resolveUnionTagMeta(vn, namedFields !== undefined, opts);
     const tagProp = `readonly ${tsTypePropKey(tagField)}: ${wireVariantTagLiteral(wireTag)}`;
     if (namedFields !== undefined) {
-      const fProps = resolveNamedVariantKeys(vn, namedFields, opts).map(({ nf, wk }) =>
-        formatWireVariantField(nf.name, wk, nf.type, nf.defaultValue !== undefined, wireCtx, opts),
+      const fProps = resolveNamedVariantKeys(vn, namedFields, opts).map(({ nf, wk, fOpts }) =>
+        formatWireVariantField(nf.name, wk, nf.type, nf.defaultValue !== undefined, wireCtx, fOpts),
       );
       branches.push(`{ ${[tagProp, ...fProps].join('; ')} }`);
     } else if (vCfg !== undefined) {
@@ -333,7 +328,7 @@ function emitNamedObjDecodeStmts(
 ): { readonly checks: readonly string[]; readonly props: readonly string[] } {
   const resolved = resolveNamedVariantKeys(vn, namedFields, opts);
   const wireReqDefs = opts.wire_require_defaults === true;
-  const extraMode = opts.extra_keys ?? 'reject';
+  const extraMode = resolveVariantCodecOptions(opts, vn, namedFields.map(f => f.name)).extra_keys ?? 'reject';
   const checks: string[] = [];
   if (extraMode === 'reject') {
     const allowed = [...extraAllowedKeys, ...resolved.map(r => r.wk)];
@@ -430,7 +425,7 @@ function emitUnionHelpers(
     const vCfg = opts.variants?.[vn];
     if (isUntagged) {
       const wireTag = resolveUnionVariantWireTag(vn, opts);
-      const cond = compileUntaggedShapeCheckExpr('v', argTs, namedFields, wireTag, meta, opts);
+      const cond = compileUntaggedShapeCheckExpr('v', argTs, namedFields, wireTag, meta, opts, vn);
       if (namedFields !== undefined) {
         const args = emitNamedObjToInternalArgs(vn, namedFields, wireCtx, oracleCtx, meta, opts);
         toLines.push(`  if (${cond}) return { kind: ${JSON.stringify(vn)}, args: [${args.join(', ')}] } as ${oName};`);
@@ -522,7 +517,7 @@ function emitUnionHelpers(
         decLines.push('    if (_vo !== null) {');
         const { checks, props } = emitNamedObjDecodeStmts(vn, namedFields, '_vo', '_ve', [], wireCtx, meta, opts, '      ');
         decLines.push(...checks);
-        const spread = opts.extra_keys === 'passthrough' ? '..._vo, ' : '';
+        const spread = resolveVariantCodecOptions(opts, vn, namedFields.map(f => f.name)).extra_keys === 'passthrough' ? '..._vo, ' : '';
         decLines.push(`      const _vv = { ${spread}${props.join(', ')} } as ${wName};`);
         decLines.push(`      if (_ve.length === 0) _matches.push({ name: ${JSON.stringify(vn)}, val: _vv });`);
         decLines.push('    }');
@@ -565,7 +560,7 @@ function emitUnionHelpers(
     if (namedFields !== undefined) {
       const { checks, props } = emitNamedObjDecodeStmts(vn, namedFields, 'obj', 'errs', [tagField], wireCtx, meta, opts, '    ');
       decLines.push(...checks);
-      const spread = opts.extra_keys === 'passthrough' ? '...obj, ' : '';
+      const spread = resolveVariantCodecOptions(opts, vn, namedFields.map(f => f.name)).extra_keys === 'passthrough' ? '...obj, ' : '';
       decLines.push(`    return { ${spread}${tsObjPropKey(tagField)}: ${wireVariantTagLiteral(wireTag)}, ${props.join(', ')} } as ${wName};`);
     } else if (vCfg !== undefined) {
       const props = [`${tsObjPropKey(tagField)}: ${wireVariantTagLiteral(wireTag)}`];

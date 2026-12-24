@@ -385,7 +385,18 @@ function emitFactoryAndReplay(lines: string[], plan: AdapterAreaPlan): void {
     lines.push(`  const dispatch = async (driver: Driver, call: ${plan.pascal}ActionCall, handles: StepHandles): Promise<${plan.pascal}ActionOutcome> => {\n    switch (call.action) {\n${cases}\n    }\n  };`);
   }
   lines.push(`  const _bindAtoms = (atoms: object, handles: InitHandles): void => {
-    for (const list of Object.values(atoms)) if (Array.isArray(list)) for (const h of list) if (typeof h === "string" && handles.toSpec(h.split("#")[0] ?? h, h) === undefined) handles.bind(h as EntityHandle, h);
+    for (const list of Object.values(atoms)) if (Array.isArray(list)) for (const h of list) {
+      if (typeof h !== "string") continue;
+      const kind = h.split("#")[0] ?? h;
+      let alreadyBound = false;
+      try {
+        const real = handles.toReal(h as EntityHandle);
+        if (typeof real === "string" && real.length > 0 && handles.toSpec(kind, real) === h) alreadyBound = true;
+      } catch {
+        alreadyBound = false;
+      }
+      if (!alreadyBound) handles.bind(h as EntityHandle, h);
+    }
   };`);
   lines.push(`  return {\n    name: hooks.name ?? ${JSON.stringify(`${plan.area.areaName}-adapter`)},\n    ...(hooks.supportsEnvActions !== undefined ? { supportsEnvActions: hooks.supportsEnvActions } : {}),\n    capabilities,\n    async init(atoms, handles, _imported, worldSeed) {`);
   lines.push(`      const driver = await hooks.init(worldSeed, atoms, handles);\n      _bindAtoms(atoms, handles);\n      return driver;\n    },\n    step: dispatch,\n    apply: dispatch,`);

@@ -1,5 +1,5 @@
 import { codecForType, type AppCodecMeta } from '../../../core/app-codec.ts';
-import { resolveFieldOptionMode, resolveUnionVariantWireTag, type CodecOptions } from '../../../core/config-codec.ts';
+import { resolveFieldOptionMode, resolveUnionVariantWireTag, resolveVariantCodecOptions, type CodecOptions } from '../../../core/config-codec.ts';
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
 import { unwrapType, type NamedVariantField, type SemType } from '../../../core/types.ts';
 import type { PyCompileContext } from './context.ts';
@@ -106,8 +106,9 @@ function emitPyUntaggedUnionHelpers(
     const namedFields = u.namedVariants?.get(vn);
     lines.push(`def ${fn}(raw: Any, path: str) -> tuple[bool, Any, list[DecodeError]]:`, '    _ve: list[DecodeError] = []');
     if (namedFields !== undefined) {
+      const vOpts = resolveVariantCodecOptions(opts, vn, namedFields.map(f => f.name));
       lines.push('    if not isinstance(raw, dict): return (False, None, [DecodeError(path, "Expected object/dict")])');
-      const outVar = emitPyNamedFieldDecodeBlock(lines, '    ', 'raw', '_ve', namedFields, wireCtx, meta, opts, [], true);
+      const outVar = emitPyNamedFieldDecodeBlock(lines, '    ', 'raw', '_ve', namedFields, wireCtx, meta, vOpts, [], true);
       lines.push(`    return (len(_ve) == 0, ${outVar}, _ve)`);
     } else if (argTs.length === 0) {
       const wTag = resolveUnionVariantWireTag(vn, opts);
@@ -149,7 +150,8 @@ function emitPyUntaggedUnionHelpers(
   for (const [vn, argTs] of variants) {
     const nfList = u.namedVariants?.get(vn);
     if (nfList !== undefined) {
-      const args = nfList.map(nf => compilePyCodecConvertExpr(`_dv.get(${JSON.stringify(resolveWireFieldName(nf.name, opts))})`, nf.type, wireCtx, meta, codecForType(nf.type, meta, opts), 'to', oracleCtx));
+      const vOpts = resolveVariantCodecOptions(opts, vn, nfList.map(f => f.name));
+      const args = nfList.map(nf => compilePyCodecConvertExpr(`_dv.get(${JSON.stringify(resolveWireFieldName(nf.name, vOpts))})`, nf.type, wireCtx, meta, codecForType(nf.type, meta, vOpts), 'to', oracleCtx));
       lines.push(`    if _vn == ${JSON.stringify(vn)}: return CanonVariant(${JSON.stringify(vn)}, (${args.join(', ')}${args.length === 1 ? ',' : ''}))`);
     } else if (argTs.length === 0) {
       lines.push(`    if _vn == ${JSON.stringify(vn)}: return CanonVariant(${JSON.stringify(vn)}, ())`);
@@ -165,11 +167,12 @@ function emitPyUntaggedUnionHelpers(
     const nfList = u.namedVariants?.get(vn);
     lines.push(`    if v.kind == ${JSON.stringify(vn)}:`);
     if (nfList !== undefined) {
+      const vOpts = resolveVariantCodecOptions(opts, vn, nfList.map(f => f.name));
       const tuples = nfList.map((nf, i) => {
-        const wk = resolveWireFieldName(nf.name, opts);
+        const wk = resolveWireFieldName(nf.name, vOpts);
         const uf = unwrapType(nf.type);
-        const omitNone = uf.kind === 'option' && !needsBoxedOption(uf.elem) && resolveFieldOptionMode(nf.name, wk, opts) === 'omit';
-        return `(${JSON.stringify(wk)}, ${compilePyCodecConvertExpr(`v.args[${i}]`, nf.type, wireCtx, meta, codecForType(nf.type, meta, opts), 'from', oracleCtx)}, ${omitNone ? 'True' : 'False'})`;
+        const omitNone = uf.kind === 'option' && !needsBoxedOption(uf.elem) && resolveFieldOptionMode(nf.name, wk, vOpts) === 'omit';
+        return `(${JSON.stringify(wk)}, ${compilePyCodecConvertExpr(`v.args[${i}]`, nf.type, wireCtx, meta, codecForType(nf.type, meta, vOpts), 'from', oracleCtx)}, ${omitNone ? 'True' : 'False'})`;
       });
       lines.push(`        return {_k: _v for _k, _v, _om in (${tuples.join(', ')}${tuples.length === 1 ? ',' : ''}) if not (_om and _v is None)}`);
     } else if (argTs.length === 0) {
@@ -207,9 +210,10 @@ export function emitPyUnionHelpers(
     const namedFields = u.namedVariants?.get(vn);
     const cond = pyTagCond('v', spec.tagField, spec.tag);
     if (namedFields !== undefined) {
+      const vOpts = resolveVariantCodecOptions(opts, vn, namedFields.map(f => f.name));
       const args = namedFields.map(nf => {
-        const wk = resolveWireFieldName(nf.name, opts);
-        const fOpts = codecForType(nf.type, meta, opts);
+        const wk = resolveWireFieldName(nf.name, vOpts);
+        const fOpts = codecForType(nf.type, meta, vOpts);
         const hasDef = nf.defaultValue !== undefined && !wireRequireDefaults;
         const access = hasDef
           ? `(v[${JSON.stringify(wk)}] if ${JSON.stringify(wk)} in v else ${compilePyDefaultWireExpr(nf.defaultValue!, nf.type, fOpts, meta)})`
@@ -240,11 +244,12 @@ export function emitPyUnionHelpers(
     const namedFields = u.namedVariants?.get(vn);
     lines.push(`    if v.kind == ${JSON.stringify(vn)}:`);
     if (namedFields !== undefined) {
+      const vOpts = resolveVariantCodecOptions(opts, vn, namedFields.map(f => f.name));
       const tuples = namedFields.map((nf, i) => {
-        const wk = resolveWireFieldName(nf.name, opts);
-        const fOpts = codecForType(nf.type, meta, opts);
+        const wk = resolveWireFieldName(nf.name, vOpts);
+        const fOpts = codecForType(nf.type, meta, vOpts);
         const uf = unwrapType(nf.type);
-        const omitNone = uf.kind === 'option' && !needsBoxedOption(uf.elem) && resolveFieldOptionMode(nf.name, wk, opts) === 'omit';
+        const omitNone = uf.kind === 'option' && !needsBoxedOption(uf.elem) && resolveFieldOptionMode(nf.name, wk, vOpts) === 'omit';
         const conv = compilePyCodecConvertExpr(`v.args[${i}]`, nf.type, wireCtx, meta, fOpts, 'from', oracleCtx);
         return `(${JSON.stringify(wk)}, ${conv}, ${omitNone ? 'True' : 'False'})`;
       });
@@ -281,7 +286,8 @@ export function emitPyUnionHelpers(
     const namedFields = u.namedVariants?.get(vn);
     lines.push(`    if ${pyTagCond('obj', spec.tagField, spec.tag)}:`);
     if (namedFields !== undefined) {
-      const outVar = emitPyNamedFieldDecodeBlock(lines, '        ', 'obj', 'errs', namedFields, wireCtx, meta, opts, [`${JSON.stringify(spec.tagField)}: ${pyLit(spec.tag)}`], checkTaggedExtra, spec.tagField);
+      const vOpts = resolveVariantCodecOptions(opts, vn, namedFields.map(f => f.name));
+      const outVar = emitPyNamedFieldDecodeBlock(lines, '        ', 'obj', 'errs', namedFields, wireCtx, meta, vOpts, [`${JSON.stringify(spec.tagField)}: ${pyLit(spec.tag)}`], checkTaggedExtra || vOpts.extra_keys !== undefined, spec.tagField);
       lines.push(`        return ${outVar}`);
     } else if (vCfg !== undefined) {
       const items = [`${JSON.stringify(vCfg.tag_field)}: ${pyLit(vCfg.tag)}`];

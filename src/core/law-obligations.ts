@@ -115,7 +115,7 @@ export function extractAreaLawObligations(
   for (const irLaw of irArea.laws) {
     const plan = analyzeLawAntecedent(irLaw, area.areaName, opts?.sourceText);
     if (plan === null) continue;
-    const guardFingerprint = computeLawGuardFingerprint(irLaw, irArea);
+    const guardFingerprint = computeLawGuardFingerprint(irLaw, irArea, program);
 
     if (includeModel && irLaw.adapters.length === 0) {
       out.push({
@@ -220,7 +220,12 @@ export function formatCoverageReportHuman(report: CoverageReport): string {
   return lines.join('\n');
 }
 
+/** Serializes a coverage payload to stable JSON, encoding BigInts as `{ $int: "..." }`. */
+export function serializeCoverageJson(value: unknown, space = 2): string {
+  return `${JSON.stringify(value, (_k, v: unknown) => (typeof v === 'bigint' ? { $int: v.toString() } : v), space)}\n`;
+}
+
 /** Renders a stable JSON serialization of a `CoverageReport`. */
 export function formatCoverageReportJson(report: CoverageReport): string {
-  return `${JSON.stringify(report, null, 2)}\n`;
+  return serializeCoverageJson(report, 2);
 }

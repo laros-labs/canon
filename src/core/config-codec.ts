@@ -23,6 +23,10 @@ export interface CodecVariantConfig {
   readonly tag_field: string;
   readonly tag: string | boolean;
   readonly fields?: readonly string[];
+  readonly field_options?: Readonly<Record<string, CodecFieldOptionMode>>;
+  readonly field_case?: CodecFieldCase;
+  readonly option?: CodecOptionMode;
+  readonly extra_keys?: CodecExtraKeysMode;
 }
 
 export interface CodecOptions {
@@ -156,6 +160,44 @@ function asBoolLit(e: Expr): boolean | undefined {
   return u.kind === 'bool' ? u.value : undefined;
 }
 
+/**
+ * Merges variant-level codec overrides (`opts.variants?.[variantName]`) over base `CodecOptions`.
+ * When `fieldNames` is supplied, positional `vCfg.fields` entries map by index into `CodecOptions.fields`.
+ */
+export function resolveVariantCodecOptions(
+  opts: CodecOptions,
+  variantName: string,
+  fieldNames?: readonly string[],
+): CodecOptions {
+  const vCfg = opts.variants?.[variantName];
+  if (vCfg === undefined) return opts;
+  let mergedFields: Record<string, string> | undefined = opts.fields !== undefined ? { ...opts.fields } : undefined;
+  if (vCfg.fields !== undefined && fieldNames !== undefined) {
+    mergedFields = mergedFields ?? {};
+    for (let i = 0; i < fieldNames.length; i += 1) {
+      const override = vCfg.fields[i];
+      if (override !== undefined) mergedFields[fieldNames[i]!] = override;
+    }
+  }
+  const hasOverride =
+    mergedFields !== undefined ||
+    vCfg.field_options !== undefined ||
+    vCfg.field_case !== undefined ||
+    vCfg.option !== undefined ||
+    vCfg.extra_keys !== undefined;
+  if (!hasOverride) return opts;
+  return {
+    ...opts,
+    ...(mergedFields !== undefined ? { fields: mergedFields } : {}),
+    ...(vCfg.field_options !== undefined
+      ? { field_options: { ...(opts.field_options ?? {}), ...vCfg.field_options } }
+      : {}),
+    ...(vCfg.field_case !== undefined ? { field_case: vCfg.field_case } : {}),
+    ...(vCfg.option !== undefined ? { option: vCfg.option } : {}),
+    ...(vCfg.extra_keys !== undefined ? { extra_keys: vCfg.extra_keys } : {}),
+  };
+}
+
 /** Resolves the wire discriminator tag for a union variant, respecting `variants` and `strip_prefix`. */
 export function resolveUnionVariantWireTag(
   variantName: string,
@@ -224,8 +266,12 @@ function parseVariantsOrEnumMap(
   const rawVariants: Array<{
     readonly name: string;
     readonly tagField?: string;
-    readonly tag: string | boolean;
+    readonly tag?: string | boolean;
     readonly fields?: readonly string[];
+    readonly field_options?: Readonly<Record<string, CodecFieldOptionMode>>;
+    readonly field_case?: CodecFieldCase;
+    readonly option?: CodecOptionMode;
+    readonly extra_keys?: CodecExtraKeysMode;
   }> = [];
   const enumVariants: Record<string, string> = {};
   for (const vf of u.fields) {
@@ -244,6 +290,10 @@ function parseVariantsOrEnumMap(
     let tagField: string | undefined;
     let tag: string | boolean | undefined;
     let fields: string[] | undefined;
+    let field_options: Readonly<Record<string, CodecFieldOptionMode>> | undefined;
+    let field_case: CodecFieldCase | undefined;
+    let option: CodecOptionMode | undefined;
+    let extra_keys: CodecExtraKeysMode | undefined;
     for (const sub of vu.fields) {
       if (sub.name.name === 'tag_field') tagField = asStrLit(sub.value);
       else if (sub.name.name === 'tag') tag = asStrOrBoolLit(sub.value);
@@ -253,21 +303,52 @@ function parseVariantsOrEnumMap(
           const parsed = lu.elements.map(asStrLit).filter((s): s is string => s !== undefined);
           if (parsed.length === lu.elements.length) fields = parsed;
         }
+      } else if (sub.name.name === 'field_options') {
+        const m = parseFieldOptionMap(sub.value);
+        if (m !== undefined && Object.keys(m.fieldOptions).length > 0) field_options = m.fieldOptions;
+      } else if (sub.name.name === 'field_case') {
+        const v = asStrLit(sub.value);
+        if (v === 'preserve' || v === 'camel') field_case = v;
+      } else if (sub.name.name === 'option') {
+        const v = asStrLit(sub.value);
+        if (v === 'null' || v === 'undefined' || v === 'omit' || v === 'nullish') option = v;
+      } else if (sub.name.name === 'extra_keys') {
+        const v = asStrLit(sub.value);
+        if (v === 'reject' || v === 'strip' || v === 'passthrough') extra_keys = v;
       }
     }
-    if (tag !== undefined) {
+    if (
+      tag !== undefined ||
+      fields !== undefined ||
+      field_options !== undefined ||
+      field_case !== undefined ||
+      option !== undefined ||
+      extra_keys !== undefined
+    ) {
       rawVariants.push({
         name: vf.name.name,
         ...(tagField !== undefined ? { tagField } : {}),
-        tag,
+        ...(tag !== undefined ? { tag } : {}),
         ...(fields !== undefined ? { fields } : {}),
+        ...(field_options !== undefined ? { field_options } : {}),
+        ...(field_case !== undefined ? { field_case } : {}),
+        ...(option !== undefined ? { option } : {}),
+        ...(extra_keys !== undefined ? { extra_keys } : {}),
       });
     }
   }
   const variants: Record<string, CodecVariantConfig> = {};
   for (const rv of rawVariants) {
     const resolvedTagField = rv.tagField ?? defaultTagField ?? '';
-    variants[rv.name] = { tag_field: resolvedTagField, tag: rv.tag, ...(rv.fields !== undefined ? { fields: rv.fields } : {}) };
+    variants[rv.name] = {
+      tag_field: resolvedTagField,
+      tag: rv.tag ?? rv.name,
+      ...(rv.fields !== undefined ? { fields: rv.fields } : {}),
+      ...(rv.field_options !== undefined ? { field_options: rv.field_options } : {}),
+      ...(rv.field_case !== undefined ? { field_case: rv.field_case } : {}),
+      ...(rv.option !== undefined ? { option: rv.option } : {}),
+      ...(rv.extra_keys !== undefined ? { extra_keys: rv.extra_keys } : {}),
+    };
   }
   return {
     ...(Object.keys(variants).length > 0 ? { variants } : {}),

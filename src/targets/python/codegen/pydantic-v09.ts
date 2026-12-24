@@ -113,6 +113,21 @@ export function emitPydanticIntervalType(
   state.usedPydanticImports.add('model_validator');
   state.usedPydanticImports.add('PydanticCustomError');
   const eu = elemType !== undefined ? unwrapType(elemType) : undefined;
+  if (eu !== undefined && eu.kind === 'duration' && opts?.temporal === 'iso_string') {
+    state.usedTypingImports.add('Annotated');
+    state.usedPydanticImports.add('AfterValidator');
+    state.usedHelpers.add('iso_duration');
+    state.usedHelpers.add('interval_duration_iso');
+    return '_CanonIntervalDurationIso';
+  }
+  if (eu !== undefined && eu.kind === 'timestamp' && opts?.temporal === 'iso_string') {
+    state.usedStdlibImports.add('datetime_utc');
+    state.usedTypingImports.add('Annotated');
+    state.usedPydanticImports.add('AfterValidator');
+    state.usedHelpers.add('iso_datetime');
+    state.usedHelpers.add('interval_timestamp_iso');
+    return '_CanonIntervalTimestampIso';
+  }
   if (eu !== undefined && (eu.kind === 'enum' || eu.kind === 'subset' || eu.kind === 'lattice')) {
     const wireMems = wireEnumMembers(eu, opts !== undefined ? codecForType(eu, state.meta, opts) : state.meta.areaCodec);
     const key = `interval_enum:${eu.area}::${eu.name}:${wireMems.join(',')}`;
@@ -148,7 +163,19 @@ export function emitPydanticTimestampType(opts: CodecOptions, state: PydanticEmi
 export function emitPydanticDurationType(opts: CodecOptions, state: PydanticEmitState): string {
   if (opts.temporal === 'temporal_api') {
     state.usedStdlibImports.add('datetime_utc');
-    return 'timedelta';
+    state.usedTypingImports.add('Annotated');
+    state.usedTypingImports.add('Any');
+    state.usedPydanticImports.add('BeforeValidator');
+    state.usedPydanticImports.add('PlainSerializer');
+    state.usedHelpers.add('iso_duration');
+    state.usedHelpers.add('iso_duration_td');
+    return 'Annotated[timedelta, BeforeValidator(_parse_iso_duration_td), PlainSerializer(_fmt_iso_duration_td, return_type=str, when_used="json")]';
+  }
+  if (opts.temporal === 'iso_string') {
+    state.usedTypingImports.add('Annotated');
+    state.usedPydanticImports.add('AfterValidator');
+    state.usedHelpers.add('iso_duration');
+    return 'Annotated[str, AfterValidator(_check_iso_duration)]';
   }
   return 'int';
 }
@@ -283,6 +310,72 @@ export function emitPydanticV09HelpersBlock(lines: string[], usedHelpers: Readon
       '    try: datetime.fromisoformat(v[:-1] + "+00:00" if v.endswith("Z") else v)',
       '    except Exception as _e: raise ValueError(f"Invalid ISO-8601 datetime: {v!r}") from _e',
       '    return v',
+      '',
+    );
+  }
+  if (usedHelpers.has('iso_duration')) {
+    lines.push(
+      'import re as _dur_re',
+      '_CANON_ISO_DUR_RE = _dur_re.compile(r"^([+-])?P(?:(\\d+)D)?(?:T(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+)(?:\\.(\\d+))?S)?)?$")',
+      'def _parse_iso_duration_ms(v: str) -> int:',
+      '    if not isinstance(v, str): raise ValueError(f"Expected ISO-8601 duration str, got {type(v).__name__}")',
+      '    _m = _CANON_ISO_DUR_RE.fullmatch(v)',
+      '    if _m is None: raise ValueError(f"Invalid ISO-8601 duration: {v!r}")',
+      '    _s, _d, _h, _mn, _sec, _frac = _m.groups()',
+      '    if _d is None and _h is None and _mn is None and _sec is None: raise ValueError(f"Invalid ISO-8601 duration: {v!r}")',
+      '    if "T" in v and _h is None and _mn is None and _sec is None: raise ValueError(f"Invalid ISO-8601 duration: {v!r}")',
+      '    _ms = int(_d or "0") * 86400000 + int(_h or "0") * 3600000 + int(_mn or "0") * 60000 + int(_sec or "0") * 1000',
+      '    if _frac is not None:',
+      '        if len(_frac) > 3 and any(_c != "0" for _c in _frac[3:]): raise ValueError(f"Invalid ISO-8601 duration: {v!r}")',
+      '        _ms += int(_frac[:3].ljust(3, "0"))',
+      '    return -_ms if _s == "-" else _ms',
+      'def _check_iso_duration(v: str) -> str:',
+      '    _parse_iso_duration_ms(v)',
+      '    return v',
+      'def _fmt_iso_duration_ms(ms: int) -> str:',
+      '    _neg = ms < 0; _mag = -ms if _neg else ms; _sec, _rem = divmod(_mag, 1000)',
+      '    _body = f"PT{_sec}S" if _rem == 0 else f"PT{_sec}.{f\'{_rem:03d}\'.rstrip(\'0\')}S"',
+      '    return f"-{_body}" if _neg else _body',
+      '',
+    );
+  }
+  if (usedHelpers.has('iso_duration_td')) {
+    lines.push(
+      'def _parse_iso_duration_td(v: Any) -> timedelta:',
+      '    if isinstance(v, timedelta): return v',
+      '    return timedelta(milliseconds=_parse_iso_duration_ms(v))',
+      'def _fmt_iso_duration_td(v: timedelta) -> str:',
+      '    return _fmt_iso_duration_ms((v.days * 86400 + v.seconds) * 1000 + v.microseconds // 1000)',
+      '',
+    );
+  }
+  if (usedHelpers.has('interval_duration_iso')) {
+    lines.push(
+      'class _CanonIntervalDurationIso(BaseModel):',
+      '    model_config = ConfigDict(frozen=True, extra="forbid")',
+      '    start: Annotated[str, AfterValidator(_check_iso_duration)]',
+      '    end: Annotated[str, AfterValidator(_check_iso_duration)]',
+      '    @model_validator(mode="after")',
+      '    def _check_ordered(self) -> _CanonIntervalDurationIso:',
+      '        if _parse_iso_duration_ms(self.start) > _parse_iso_duration_ms(self.end):',
+      '            raise PydanticCustomError("invalid_interval", "Interval start must be <= end", {})',
+      '        return self',
+      '',
+    );
+  }
+  if (usedHelpers.has('interval_timestamp_iso')) {
+    lines.push(
+      'class _CanonIntervalTimestampIso(BaseModel):',
+      '    model_config = ConfigDict(frozen=True, extra="forbid")',
+      '    start: Annotated[str, AfterValidator(_check_iso_datetime)]',
+      '    end: Annotated[str, AfterValidator(_check_iso_datetime)]',
+      '    @model_validator(mode="after")',
+      '    def _check_ordered(self) -> _CanonIntervalTimestampIso:',
+      '        _ps = datetime.fromisoformat(self.start[:-1] + "+00:00" if self.start.endswith("Z") else self.start)',
+      '        _pe = datetime.fromisoformat(self.end[:-1] + "+00:00" if self.end.endswith("Z") else self.end)',
+      '        if _ps > _pe:',
+      '            raise PydanticCustomError("invalid_interval", "Interval start must be <= end", {})',
+      '        return self',
       '',
     );
   }

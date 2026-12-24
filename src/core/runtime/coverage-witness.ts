@@ -3,9 +3,11 @@
  * order-preserving delta-debugging trace shrinker. Zero Node/Bun/TypeScript imports.
  */
 
+import type { ProgramEnv } from '../env.ts';
+import { getOrLowerArea } from '../ir/lower.ts';
 import type { StateOrigin } from '../law-obligations.ts';
 import { unwrapTopImplies } from '../ir/temporal.ts';
-import type { IrArea, IrExpr, IrLaw, IrPat, IrQuantItem } from '../ir/types.ts';
+import type { IrAction, IrArea, IrEffect, IrExpr, IrLaw, IrOutcome, IrPat, IrPreEffect, IrQuantItem, IrQuery, IrRule } from '../ir/types.ts';
 import type { SemType } from '../types.ts';
 import { parseCanonicalTraceJson, type CanonicalTrace } from './witness-replay.ts';
 
@@ -40,40 +42,77 @@ function dualFnv1aHex(input: string): string {
   return `v1:${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
 }
 
-function stableTypeSig(t: SemType): string {
+interface FingerprintContext {
+  readonly refs: Set<string>;
+  readonly typeDefs: Map<string, unknown>;
+  readonly seenTypes: Set<string>;
+}
+
+function stripAstNodeForHash(node: unknown): unknown {
+  if (typeof node === 'bigint') return { $int: node.toString() };
+  if (node === null || typeof node !== 'object') return node;
+  if (Array.isArray(node)) return node.map(stripAstNodeForHash);
+  const rec = node as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const k of Object.keys(rec).sort()) {
+    if (k === 'span' || rec[k] === undefined) continue;
+    out[k] = stripAstNodeForHash(rec[k]);
+  }
+  return out;
+}
+
+function stableTypeSig(t: SemType, ctx?: FingerprintContext): string {
   switch (t.kind) {
     case 'decimal': return `decimal(${t.precision},${t.scale})`;
-    case 'refined': return `refined(${t.base},${t.min},${t.max})`;
+    case 'refined':
+      return `refined(${t.base},${t.min},${t.max},${t.alphabet ?? ''},${t.format ?? ''},${t.sample !== undefined ? t.sample.join('\0') : ''})`;
     case 'enum': case 'lattice': case 'record': case 'union': case 'atom': case 'entity': case 'opaque':
       return `${t.kind}:${t.area}.${t.name}`;
-    case 'subset': return `subset:${t.area}.${t.name}`;
-    case 'refined_alias': return `alias:${t.area}.${t.name}`;
-    case 'option': case 'list': case 'set': case 'interval': return `${t.kind}(${stableTypeSig(t.elem)})`;
-    case 'result': return `result(${stableTypeSig(t.ok)},${stableTypeSig(t.err)})`;
-    case 'map': return `map(${stableTypeSig(t.key)},${stableTypeSig(t.value)})`;
-    case 'tuple': return `tuple(${t.elems.map(stableTypeSig).join(',')})`;
+    case 'subset':
+      return `subset:${t.area}.${t.name}[${t.parentEnum.area}.${t.parentEnum.name}:{${[...t.members].sort().join(',')}}]`;
+    case 'refined_alias': {
+      const key = `${t.area}.${t.name}`;
+      if (ctx !== undefined && !ctx.seenTypes.has(key)) {
+        ctx.seenTypes.add(key);
+        ctx.typeDefs.set(key, {
+          b: stableTypeSig(t.base, ctx),
+          w: stripAstNodeForHash(t.where),
+        });
+      }
+      return `alias:${key}`;
+    }
+    case 'option': case 'list': case 'set': case 'interval': return `${t.kind}(${stableTypeSig(t.elem, ctx)})`;
+    case 'result': return `result(${stableTypeSig(t.ok, ctx)},${stableTypeSig(t.err, ctx)})`;
+    case 'map': return `map(${stableTypeSig(t.key, ctx)},${stableTypeSig(t.value, ctx)})`;
+    case 'tuple': return `tuple(${t.elems.map(el => stableTypeSig(el, ctx)).join(',')})`;
     default: return t.kind;
   }
 }
 
-function stripIrPatForHash(pat: IrPat): unknown {
+function addRef(ctx: FingerprintContext, kind: string, area: string | undefined, name: string, fallbackArea: string): void {
+  const effArea = area !== undefined && area.length > 0 ? area : fallbackArea;
+  ctx.refs.add(`${kind}:${effArea}:${name}`);
+}
+
+function stripIrPatForHash(pat: IrPat, ctx: FingerprintContext): unknown {
   switch (pat.kind) {
-    case 'paren': return stripIrPatForHash(pat.inner);
+    case 'paren': return stripIrPatForHash(pat.inner, ctx);
     case 'wildcard': case 'none': return { k: pat.kind };
     case 'bool': return { k: 'bool', v: pat.value };
-    case 'in_subset': return { k: 'in_subset', s: stableTypeSig(pat.subset) };
-    case 'binder': return { k: 'binder', n: pat.name, ...(pat.subset ? { s: stableTypeSig(pat.subset) } : {}) };
-    case 'some': case 'ok': case 'err': return { k: pat.kind, i: stripIrPatForHash(pat.inner) };
+    case 'in_subset': return { k: 'in_subset', s: stableTypeSig(pat.subset, ctx) };
+    case 'binder': return { k: 'binder', n: pat.name, ...(pat.subset ? { s: stableTypeSig(pat.subset, ctx) } : {}) };
+    case 'some': case 'ok': case 'err': return { k: pat.kind, i: stripIrPatForHash(pat.inner, ctx) };
     case 'set': return { k: 'set', items: [...pat.items].sort() };
-    case 'tuple': return { k: 'tuple', els: pat.elements.map(stripIrPatForHash) };
-    case 'record': return { k: 'record', t: pat.typeName ?? '', f: pat.fieldPats.map(fp => [fp.name, stripIrPatForHash(fp.pattern)]) };
-    case 'variant': return { k: 'variant', t: pat.typeName ?? '', v: pat.variantName, a: pat.args.map(stripIrPatForHash) };
-    case 'any_of': return { k: 'any_of', i: pat.items.map(stripIrPatForHash) };
+    case 'tuple': return { k: 'tuple', els: pat.elements.map(el => stripIrPatForHash(el, ctx)) };
+    case 'record': return { k: 'record', t: pat.typeName ?? '', f: pat.fieldPats.map(fp => [fp.name, stripIrPatForHash(fp.pattern, ctx)]) };
+    case 'variant': return { k: 'variant', t: pat.typeName ?? '', v: pat.variantName, a: pat.args.map(a => stripIrPatForHash(a, ctx)) };
+    case 'any_of': return { k: 'any_of', i: pat.items.map(it => stripIrPatForHash(it, ctx)) };
   }
 }
 
-function stripIrExprForHash(expr: IrExpr, refs: Set<string>): unknown {
-  const h = (e: IrExpr): unknown => stripIrExprForHash(e, refs);
+function stripIrExprForHash(expr: IrExpr, ctx: FingerprintContext, ownerArea: string): unknown {
+  const h = (e: IrExpr): unknown => stripIrExprForHash(e, ctx, ownerArea);
+  stableTypeSig(expr.type, ctx);
   switch (expr.kind) {
     case 'paren': return h(expr.inner);
     case 'labeled': return h(expr.expr);
@@ -89,11 +128,18 @@ function stripIrExprForHash(expr: IrExpr, refs: Set<string>): unknown {
     case 'unary': return { k: 'un', op: expr.op, x: h(expr.operand) };
     case 'binary': return { k: 'bin', op: expr.op, l: h(expr.left), r: h(expr.right) };
     case 'if': return { k: 'if', c: h(expr.cond), t: h(expr.thenExpr), e: h(expr.elseExpr) };
-    case 'let': return { k: 'let', n: expr.name, v: h(expr.value), b: h(expr.body) };
+    case 'let':
+      return {
+        k: 'let',
+        n: expr.name,
+        ...(expr.declaredType ? { dt: stableTypeSig(expr.declaredType, ctx) } : {}),
+        v: h(expr.value),
+        b: h(expr.body),
+      };
     case 'match':
-      return { k: 'match', bp: expr.byPriority, s: h(expr.scrutinee), a: expr.arms.map(arm => [stripIrPatForHash(arm.pattern), h(arm.expr)]) };
+      return { k: 'match', bp: expr.byPriority, s: h(expr.scrutinee), a: expr.arms.map(arm => [stripIrPatForHash(arm.pattern, ctx), h(arm.expr)]) };
     case 'call':
-      refs.add(`${expr.target.kind}:${expr.target.area ?? ''}:${expr.target.name}`);
+      addRef(ctx, expr.target.kind, expr.target.area, expr.target.name, ownerArea);
       return { k: 'call', tk: expr.target.kind, ta: expr.target.area ?? '', tn: expr.target.name, a: expr.args.map(h) };
     case 'builtin': return { k: 'bi', n: expr.name, a: expr.args.map(h) };
     case 'ctor_ref': return { k: 'ctor', ck: expr.ctorKind, t: expr.typeName, m: expr.memberOrVariant, o: expr.ordinal };
@@ -131,21 +177,119 @@ function stripIrExprForHash(expr: IrExpr, refs: Set<string>): unknown {
   }
 }
 
-function stripQuantForHash(q: IrQuantItem, refs: Set<string>): unknown {
-  if (q.kind === 'vars') {
-    return { k: 'vars', d: q.domainKind, n: q.names, t: stableTypeSig(q.varType), ...(q.permExpr ? { p: stripIrExprForHash(q.permExpr, refs) } : {}) };
+function stripOutcomeForHash(o: IrOutcome, ctx: FingerprintContext, ownerArea: string): unknown {
+  return o.kind === 'hole' ? { k: 'hole', q: o.question ?? '' } : { k: 'expr', e: stripIrExprForHash(o.expr, ctx, ownerArea) };
+}
+
+function stripPreEffectForHash(pe: IrPreEffect, ctx: FingerprintContext, ownerArea: string): unknown {
+  const h = (e: IrExpr): unknown => stripIrExprForHash(e, ctx, ownerArea);
+  switch (pe.kind) {
+    case 'let_expr':
+      return { k: 'let_expr', n: pe.name, t: stableTypeSig(pe.type, ctx), v: h(pe.value), ...(pe.declaredType ? { dt: stableTypeSig(pe.declaredType, ctx) } : {}) };
+    case 'create':
+      return { k: 'create', n: pe.name, ea: pe.entityArea, en: pe.entityName, f: pe.fields.map(fi => [fi.name, stableTypeSig(fi.fieldType, ctx), h(fi.value)]), ...(pe.when ? { w: h(pe.when) } : {}) };
+    case 'create_each':
+      return { k: 'create_each', n: pe.name, i: pe.item, it: h(pe.iter), ck: pe.collectionKind, en: pe.entityName, f: pe.fields.map(fi => [fi.name, stableTypeSig(fi.fieldType, ctx), h(fi.value)]) };
+    case 'choose':
+      return { k: 'choose', n: pe.name, b: pe.binderName, t: stableTypeSig(pe.itemType, ctx), d: pe.domain.kind === 'type' ? stableTypeSig(pe.domain.domainType, ctx) : h(pe.domain.iter), ...(pe.where ? { w: h(pe.where) } : {}) };
+    case 'refuse':
+      return { k: 'refuse', c: h(pe.condition), e: h(pe.errorExpr) };
   }
-  if (q.actionName !== undefined) refs.add(`action:${q.actionArea ?? ''}:${q.actionName}`);
-  for (const tgt of q.targets ?? []) refs.add(`${tgt.kind}:${tgt.area}:${tgt.name}`);
+}
+
+function stripEffectForHash(ef: IrEffect, ctx: FingerprintContext, ownerArea: string): unknown {
+  const h = (e: IrExpr): unknown => stripIrExprForHash(e, ctx, ownerArea);
+  switch (ef.kind) {
+    case 'assign_state': return { k: 'asg_s', f: ef.field, t: stableTypeSig(ef.fieldType, ctx), v: h(ef.value) };
+    case 'assign_entity': return { k: 'asg_e', tv: ef.targetVar, en: ef.entityName, f: ef.field, t: stableTypeSig(ef.fieldType, ctx), v: h(ef.value) };
+    case 'destroy': return { k: 'destroy', tv: ef.targetVar, en: ef.entityName };
+    case 'block': return { k: 'block', b: ef.bindings.map(bi => [bi.name, stableTypeSig(bi.type, ctx), h(bi.value)]), e: ef.effects.map(x => stripEffectForHash(x, ctx, ownerArea)) };
+    case 'if': return { k: 'if', c: h(ef.condition), t: ef.thenEffects.map(x => stripEffectForHash(x, ctx, ownerArea)), e: (ef.elseEffects ?? []).map(x => stripEffectForHash(x, ctx, ownerArea)) };
+    case 'for_each': return { k: 'for_each', i: ef.item, ea: ef.entityArea, en: ef.entityName, w: ef.where ? h(ef.where) : null, e: ef.effects.map(x => stripEffectForHash(x, ctx, ownerArea)) };
+    case 'for_each_in': return { k: 'for_each_in', i: ef.item, t: stableTypeSig(ef.itemType, ctx), it: h(ef.iter), e: ef.effects.map(x => stripEffectForHash(x, ctx, ownerArea)) };
+    case 'ghost_block': return { k: 'ghost_block', e: ef.effects.map(x => stripEffectForHash(x, ctx, ownerArea)) };
+    case 'hole': return { k: 'hole', q: ef.question ?? '' };
+  }
+}
+
+function stripRuleForHash(r: IrRule, ctx: FingerprintContext): unknown {
+  return {
+    k: r.sourceKind,
+    p: r.purity,
+    bp: r.byPriority,
+    params: r.params.map(p => [p.name, stableTypeSig(p.type, ctx)]),
+    rt: stableTypeSig(r.returnType, ctx),
+    body: r.body.kind === 'expr'
+      ? { k: 'expr', e: stripIrExprForHash(r.body.expr, ctx, r.area) }
+      : {
+          k: 'cases',
+          skips: r.body.skips.map(s => stripIrExprForHash(s.condition, ctx, r.area)),
+          branches: r.body.branches.map(b => ({
+            pats: (b.patterns ?? []).map(p => stripIrPatForHash(p, ctx)),
+            cond: b.condition ? stripIrExprForHash(b.condition, ctx, r.area) : null,
+            out: stripOutcomeForHash(b.outcome, ctx, r.area),
+          })),
+          other: r.body.otherwise ? stripOutcomeForHash(r.body.otherwise, ctx, r.area) : null,
+        },
+  };
+}
+
+function stripQueryForHash(q: IrQuery, ctx: FingerprintContext): unknown {
+  return {
+    k: 'query',
+    params: q.params.map(p => [p.name, stableTypeSig(p.type, ctx)]),
+    rt: stableTypeSig(q.returnType, ctx),
+    et: stableTypeSig(q.errorType, ctx),
+    req: q.requires.map(e => stripIrExprForHash(e, ctx, q.area)),
+    pre: q.preEffects.map(pe => stripPreEffectForHash(pe, ctx, q.area)),
+    ret: q.returnExpr ? stripIrExprForHash(q.returnExpr, ctx, q.area) : null,
+  };
+}
+
+function stripActionForHash(a: IrAction, ctx: FingerprintContext): unknown {
+  return {
+    k: 'action',
+    env: a.isEnv,
+    params: a.params.map(p => [p.name, stableTypeSig(p.type, ctx)]),
+    rt: stableTypeSig(a.returnType, ctx),
+    et: stableTypeSig(a.errorType, ctx),
+    req: a.requires.map(e => stripIrExprForHash(e, ctx, a.area)),
+    pre: a.preEffects.map(pe => stripPreEffectForHash(pe, ctx, a.area)),
+    cr: a.createdEntities,
+    hc: a.hasChoose,
+    eff: a.effects.map(ef => stripEffectForHash(ef, ctx, a.area)),
+    ret: a.returnExpr ? stripIrExprForHash(a.returnExpr, ctx, a.area) : null,
+  };
+}
+
+function stripQuantForHash(q: IrQuantItem, ctx: FingerprintContext, ownerArea: string): unknown {
+  if (q.kind === 'vars') {
+    return {
+      k: 'vars',
+      d: q.domainKind,
+      n: q.names,
+      t: stableTypeSig(q.varType, ctx),
+      ...(q.permExpr ? { p: stripIrExprForHash(q.permExpr, ctx, ownerArea) } : {}),
+    };
+  }
+  if (q.actionName !== undefined) addRef(ctx, 'action', q.actionArea, q.actionName, ownerArea);
+  for (const tgt of q.targets ?? []) addRef(ctx, tgt.kind, tgt.area, tgt.name, ownerArea);
   return {
     k: 'step',
     a: q.actionArea ?? '',
     n: q.actionName ?? '',
-    args: (q.args ?? []).map(ar => [ar.name, ar.paramName, stableTypeSig(ar.type)]),
-    targets: (q.targets ?? []).map(t => [t.kind, t.area, t.name, stableTypeSig(t.resultType)]),
+    args: (q.args ?? []).map(ar => [ar.name, ar.paramName, stableTypeSig(ar.type, ctx)]),
+    targets: (q.targets ?? []).map(t => [t.kind, t.area, t.name, stableTypeSig(t.resultType, ctx)]),
     rv: q.resultVar ?? '',
-    rt: q.resultType ? stableTypeSig(q.resultType) : '',
+    rt: q.resultType ? stableTypeSig(q.resultType, ctx) : '',
   };
+}
+
+function resolveIrAreaByName(areaName: string, irArea: IrArea, program?: ProgramEnv): IrArea | undefined {
+  if (areaName === irArea.areaName || areaName.length === 0) return irArea;
+  if (program === undefined) return undefined;
+  const env = program.areas.get(areaName);
+  return env !== undefined ? getOrLowerArea(env, program) : undefined;
 }
 
 function canonicalizeForJson(value: unknown): unknown {
@@ -162,26 +306,62 @@ function canonicalizeForJson(value: unknown): unknown {
 
 /**
  * Pure deterministic semantic fingerprint of a law's guard, quantifiers, mode,
- * antecedent/consequent structure, and referenced action/rule names.
+ * antecedent/consequent structure, and transitively referenced local/imported
+ * rule, grid, query, action, effect, and type-refinement definitions.
  * Comments and whitespace do not affect the fingerprint.
- * When `irArea` is supplied, its name scopes `areaScope` (referenced rule bodies are not hashed).
  */
-export function computeLawGuardFingerprint(irLaw: IrLaw, irArea?: IrArea): string {
-  const refs = new Set<string>();
+export function computeLawGuardFingerprint(irLaw: IrLaw, irArea?: IrArea, program?: ProgramEnv): string {
+  const ctx: FingerprintContext = { refs: new Set(), typeDefs: new Map(), seenTypes: new Set() };
+  const ownerArea = irArea?.areaName ?? irLaw.area;
   const topImp = unwrapTopImplies(irLaw.body);
-  const payload = {
+  const basePayload = {
     mode: irLaw.mode,
     inductive: irLaw.inductive,
     steps: irLaw.steps ?? null,
     adapters: [...irLaw.adapters].sort(),
     tagTargets: [...irLaw.tagTargets].sort(),
-    quantifiers: irLaw.quantifiers.map(q => stripQuantForHash(q, refs)),
-    where: irLaw.where !== undefined ? stripIrExprForHash(irLaw.where, refs) : null,
-    antecedent: topImp !== null ? stripIrExprForHash(topImp.antecedent, refs) : null,
-    consequent: stripIrExprForHash(topImp !== null ? topImp.consequent : irLaw.body, refs),
-    refs: [...refs].sort(),
+    quantifiers: irLaw.quantifiers.map(q => stripQuantForHash(q, ctx, ownerArea)),
+    where: irLaw.where !== undefined ? stripIrExprForHash(irLaw.where, ctx, ownerArea) : null,
+    antecedent: topImp !== null ? stripIrExprForHash(topImp.antecedent, ctx, ownerArea) : null,
+    consequent: stripIrExprForHash(topImp !== null ? topImp.consequent : irLaw.body, ctx, ownerArea),
     areaScope: irArea !== undefined ? irArea.areaName : '',
   };
+
+  const defBodies: Record<string, unknown> = {};
+  if (irArea !== undefined) {
+    const visitedDefs = new Set<string>();
+    const pending = [...ctx.refs];
+    while (pending.length > 0) {
+      const refKey = pending.shift()!;
+      if (visitedDefs.has(refKey)) continue;
+      visitedDefs.add(refKey);
+      const sep1 = refKey.indexOf(':');
+      const sep2 = refKey.indexOf(':', sep1 + 1);
+      const rKind = refKey.slice(0, sep1);
+      const rArea = refKey.slice(sep1 + 1, sep2);
+      const rName = refKey.slice(sep2 + 1);
+      const targetArea = resolveIrAreaByName(rArea, irArea, program);
+      if (targetArea === undefined) continue;
+      const before = ctx.refs.size;
+      if (rKind === 'rule' || rKind === 'grid') {
+        const rule = targetArea.rulesByName.get(rName);
+        if (rule !== undefined) defBodies[refKey] = stripRuleForHash(rule, ctx);
+      } else if (rKind === 'query') {
+        const query = targetArea.queriesByName.get(rName);
+        if (query !== undefined) defBodies[refKey] = stripQueryForHash(query, ctx);
+      } else if (rKind === 'action') {
+        const action = targetArea.actions.find(a => a.name === rName);
+        if (action !== undefined) defBodies[refKey] = stripActionForHash(action, ctx);
+      }
+      if (ctx.refs.size > before) {
+        for (const r of ctx.refs) if (!visitedDefs.has(r)) pending.push(r);
+      }
+    }
+  }
+
+  const typeDefs: Record<string, unknown> = {};
+  for (const [k, v] of ctx.typeDefs) typeDefs[k] = v;
+  const payload = { ...basePayload, refs: [...ctx.refs].sort(), defBodies, typeDefs };
   return dualFnv1aHex(JSON.stringify(canonicalizeForJson(payload)));
 }
 

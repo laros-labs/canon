@@ -138,9 +138,13 @@ export function evalIrBinary(
       const l = ev(expr.left),
         r = ev(expr.right);
       if (l.kind === 'decimal' && r.kind === 'decimal') {
-        if (expr.op === '+') return addDecimal(l, r);
-        if (expr.op === '-') return subDecimal(l, r);
-        if (expr.op === '*') return mulDecimal(l, r);
+        try {
+          if (expr.op === '+') return addDecimal(l, r);
+          if (expr.op === '-') return subDecimal(l, r);
+          if (expr.op === '*') return mulDecimal(l, r);
+        } catch (err) {
+          throw new EvalAbortError(err instanceof Error ? err.message : String(err));
+        }
         throw new EvalAbortError(`Operator "${expr.op}" is not allowed on Decimal values.`);
       }
       if (expr.op === '+') {

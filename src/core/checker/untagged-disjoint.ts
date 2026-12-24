@@ -4,6 +4,7 @@ import type { WireOptionMode } from '../canon_core.types.canon.ts';
 import {
   resolveFieldOptionMode,
   resolveUnionVariantWireTag,
+  resolveVariantCodecOptions,
   resolveWireFieldName,
   resolveWireMemberName,
   type CodecFieldOptionMode,
@@ -91,12 +92,19 @@ function wireShapeOfType(t: SemType, meta: AppCodecMeta, ownerOpts: CodecOptions
       return { kind: 'null', nullable: true };
     case 'bool':
       return { kind: 'bool' };
-    case 'timestamp': {
-      const tsOpts = isVariantRoot ? ownerOpts : codecForType(u, meta, meta.areaCodec);
-      return tsOpts.wire === 'string' ? { kind: 'string' } : { kind: 'number' };
+    case 'timestamp':
+    case 'duration': {
+      const tOpts = isVariantRoot ? ownerOpts : codecForType(u, meta, meta.areaCodec);
+      const isStringWire =
+        tOpts.temporal === 'iso_string' ||
+        tOpts.temporal === 'temporal_api' ||
+        (u.kind === 'timestamp' && tOpts.temporal === undefined && tOpts.wire === 'string');
+      if (isStringWire) return { kind: 'string' };
+      return u.kind === 'duration' && intRangeRaw !== null
+        ? { kind: 'number', intRange: { min: intRangeRaw.min, max: intRangeRaw.max } }
+        : { kind: 'number' };
     }
     case 'int':
-    case 'duration':
       return intRangeRaw !== null ? { kind: 'number', intRange: { min: intRangeRaw.min, max: intRangeRaw.max } } : { kind: 'number' };
     case 'decimal': {
       const dOpts = isVariantRoot ? ownerOpts : codecForType(u, meta, meta.areaCodec);
@@ -170,10 +178,15 @@ function wireShapeOfVariant(
   opts: CodecOptions,
 ): WireShape {
   if (namedFields !== undefined) {
+    const vOpts = resolveVariantCodecOptions(
+      opts,
+      variantName,
+      namedFields.map(f => f.name),
+    );
     return buildObjectShape(
       namedFields.map(f => ({ name: f.name, type: f.type, hasDefault: f.defaultValue !== undefined })),
       meta,
-      opts,
+      vOpts,
       0,
     );
   }
@@ -185,7 +198,8 @@ function wireShapeOfVariant(
     return { kind: 'string', closedLiterals: new Set([tagVal]) };
   }
   if (argTypes.length === 1) {
-    return wireShapeOfType(argTypes[0]!, meta, opts, 1, true);
+    const vOpts = resolveVariantCodecOptions(opts, variantName);
+    return wireShapeOfType(argTypes[0]!, meta, vOpts, 1, true);
   }
   return { kind: 'array', fixedLen: argTypes.length };
 }

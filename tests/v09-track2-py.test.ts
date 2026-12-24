@@ -371,11 +371,16 @@ assert fr2.ok is False, fr2
 fr3 = m.fit_it("99999.000")
 assert fr3.ok is False, fr3
 
-# 19x19 rule + direct 38x38 runtime product (prec=76!)
+# 19x19 rule passes while 38-digit * 2 enforces 38-digit overflow (#16/#21)
 assert m.wide_prod("9" * 19, "2") == "2"
 big = m._Decimal("9" * 38)
-prod76 = m._canon_mul_decimal(big, m._Decimal("2"))
-assert m._canon_div_decimal(prod76, big, 0, "trunc") == m._Decimal("2")
+try:
+    m._canon_mul_decimal(big, m._Decimal("2"))
+    raise AssertionError("Expected 38-digit overflow on big * 2")
+except ValueError:
+    pass
+# Direct division on 38-digit values remains exact
+assert m._canon_div_decimal(big, big, 0, "trunc") == m._Decimal("1")
 
 # Strict fixed-scale parser rejects bad literals
 for bad in ["1e2", "NaN", "Infinity", "-Infinity", "+1.00", "1.2", "1.234", "1000.00", 1.23, True]:

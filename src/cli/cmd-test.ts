@@ -7,6 +7,7 @@ import {
   formatCoverageReportHuman,
   formatDiagnosticsJson,
   resolveWorkspaceTargets,
+  serializeCoverageJson,
   type Diagnostic,
   type ObligationOutcome,
   type WitnessFileInput,
@@ -330,7 +331,7 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
   const coverageReport = coverageEnabled ? buildCoverageReport(obligationOutcomes) : undefined;
   if (json) {
     if (coverageReport !== undefined) {
-      console.log(JSON.stringify({ diagnostics: emittedDiags, coverageReport }, null, 2));
+      console.log(serializeCoverageJson({ diagnostics: emittedDiags, coverageReport }).trimEnd());
     } else {
       console.log(formatDiagnosticsJson(emittedDiags));
     }

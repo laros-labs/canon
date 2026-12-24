@@ -22,6 +22,8 @@ import { UnresolvedHoleError, type CanonValue, type StateReaderHooks } from '../
 import type { IrArea, IrExpr, IrLaw } from '../../core/ir/types.ts';
 import { classifyConjunctOutcome, type LawAntecedentPlan, type LawConjunctCoverageDetail } from '../../core/law-coverage.ts';
 import type { StateOrigin } from '../../core/law-obligations.ts';
+import { checkValueMatchesType } from '../../core/runtime/state.ts';
+import { resolveStringSamplePool } from '../../core/string-formats.ts';
 import { deserializeCanonJsonValue, type CanonicalTraceStep } from '../../core/runtime/witness-replay.ts';
 import { makeActionTraceStep } from '../../core/runtime/witness-trace.ts';
 import { compareCodePoints } from '../../core/tokens.ts';
@@ -211,9 +213,11 @@ function buildCandidates(
   seed: number,
 ): CanonValue[] {
   const u = unwrapType(vType);
+  const hooks = makeOracleStateHooks(oracleState, area, program);
   const out: CanonValue[] = [];
   const seen = new Set<string>();
   const push = (v: CanonValue): void => {
+    if (!checkValueMatchesType(v, vType, area, program, hooks).ok) return;
     const key = JSON.stringify(v, (_k, val) => (typeof val === 'bigint' ? { $int: val.toString() } : val));
     if (!seen.has(key)) { seen.add(key); out.push(v); }
   };
@@ -227,9 +231,12 @@ function buildCandidates(
     for (const d of hints.decimals) if (d.scale === u.scale) push({ kind: 'decimal', mantissa: d.mantissa, scale: u.scale });
     push({ kind: 'decimal', mantissa: 0n, scale: u.scale });
   } else if (u.kind === 'string' || (u.kind === 'refined' && u.base === 'string')) {
-    const min = u.kind === 'refined' ? Math.max(0, u.min) : 0;
-    const max = u.kind === 'refined' ? u.max : Infinity;
-    for (const s of [...hints.strings, '', 'a']) if (s.length >= min && s.length <= max) push({ kind: 'string', value: s });
+    const curated = u.kind === 'refined' ? resolveStringSamplePool(u) : undefined;
+    if (curated !== undefined) {
+      for (const s of [...curated, ...hints.strings]) push({ kind: 'string', value: s });
+    } else {
+      for (const s of [...hints.strings, '', 'a']) push({ kind: 'string', value: s });
+    }
   } else if (u.kind === 'bool' || u.kind === 'enum' || u.kind === 'lattice' || u.kind === 'subset') {
     const fin = enumerateFiniteValues(vType, area, program, { allowOpaqueLeaf: false, maxSize: 64 });
     if (fin !== null) for (const v of fin) push(v);
@@ -323,13 +330,38 @@ export function searchPureOrAnyLawWitness(params: {
   const budget = Math.max(64, runs * 2);
   const st0 = targetStates[0]!;
   const pools = vars.map((v, i) => buildCandidates(v.type, hints, oracle, st0, area, program, Math.min(24, Math.max(8, runs)), (seed + i * 31) | 0));
-  const eqTarget = new Map<number, number>();
+  const hooks0 = makeOracleStateHooks(st0, area, program, callExternalFn);
+  const parent = vars.map((_, i) => i);
+  const find = (x: number): number => { while (parent[x] !== x) { parent[x] = parent[parent[x]!]!; x = parent[x]!; } return x; };
   for (const [a, b] of hints.eqPairs) {
     const ia = vars.findIndex(v => v.name === a);
     const ib = vars.findIndex(v => v.name === b);
     if (ia >= 0 && ib >= 0 && ia !== ib) {
-      const merged = [...pools[ia]!, ...pools[ib]!];
-      pools[ia] = merged; pools[ib] = merged; eqTarget.set(ib, ia);
+      const [ra, rb] = [find(ia), find(ib)];
+      if (ra !== rb) parent[ra < rb ? rb : ra] = ra < rb ? ra : rb;
+    }
+  }
+  const eqMembers = new Map<number, number[]>();
+  for (let i = 0; i < vars.length; i++) {
+    const r = find(i);
+    const list = eqMembers.get(r) ?? [];
+    list.push(i);
+    eqMembers.set(r, list);
+  }
+  const eqTarget = new Map<number, number>();
+  const activeClassPools = new Map<number, CanonValue[]>();
+  for (const [root, members] of eqMembers) {
+    if (members.length < 2) continue;
+    const seen = new Set<string>();
+    const valid: CanonValue[] = [];
+    for (const m of members) for (const v of pools[m]!) {
+      if (!members.every(j => checkValueMatchesType(v, vars[j]!.type, area, program, hooks0).ok)) continue;
+      const key = JSON.stringify(v, (_k, val) => (typeof val === 'bigint' ? { $int: val.toString() } : val));
+      if (!seen.has(key)) { seen.add(key); valid.push(v); }
+    }
+    if (valid.length > 0) {
+      activeClassPools.set(root, valid);
+      for (const m of members) if (m !== root) eqTarget.set(m, root);
     }
   }
 
@@ -341,6 +373,7 @@ export function searchPureOrAnyLawWitness(params: {
   } else if (pools.every(p => p.length > 0)) {
     const maxPerVar = Math.max(2, Math.min(8, Math.ceil(Math.pow(budget, 1 / Math.max(1, vars.length - eqTarget.size)))));
     const trimmed = pools.map(p => p.slice(0, maxPerVar));
+    const trimmedClass = new Map([...activeClassPools.entries()].map(([k, v]) => [k, v.slice(0, maxPerVar)]));
     let used = 0;
     const dfs = (idx: number, acc: CanonValue[]): LawSearchResult | null => {
       if (used >= budget) return null;
@@ -349,7 +382,7 @@ export function searchPureOrAnyLawWitness(params: {
       if (aliasIdx !== undefined) {
         acc.push(acc[aliasIdx]!); const f = dfs(idx + 1, acc); acc.pop(); return f;
       }
-      for (const cand of trimmed[idx]!) {
+      for (const cand of trimmedClass.get(idx) ?? trimmed[idx]!) {
         acc.push(cand); const f = dfs(idx + 1, acc); acc.pop(); if (f !== null) return f;
       }
       return null;
@@ -363,9 +396,14 @@ export function searchPureOrAnyLawWitness(params: {
     for (let r = 0; r < Math.max(16, runs); r++) {
       const st = targetStates[r % targetStates.length]!;
       const tuple: CanonValue[] = [];
+      const aliasedDraw = r % 2 === 0;
       for (let i = 0; i < vars.length; i++) {
         const aliasIdx = eqTarget.get(i);
-        tuple.push(aliasIdx !== undefined && r % 2 === 0 ? tuple[aliasIdx]! : pools[i]![nextIdx(pools[i]!.length)]!);
+        if (aliasedDraw && aliasIdx !== undefined) tuple.push(tuple[aliasIdx]!);
+        else {
+          const src = aliasedDraw ? (activeClassPools.get(i) ?? pools[i]!) : pools[i]!;
+          tuple.push(src[nextIdx(src.length)]!);
+        }
       }
       const randFail = tryCandidate(st, tuple);
       if (randFail !== null) return randFail;

@@ -181,9 +181,10 @@ function checkIrEffectsGhostTaint(
         checkIrEffectsGhostTaint(eff.effects, area, program, diags, localTaint, 'ghost');
         break;
       case 'assign_state': {
-        checkNoNextSeqInGhost(eff.value, area, diags, pcTaint);
+        const isTargetGhost = isGhostStateField(area, program, area.areaName, eff.field);
+        checkNoNextSeqInGhost(eff.value, area, diags, isTargetGhost ? 'ghost' : pcTaint);
         const valTaint = irExprTaint(eff.value, area, program, localTaint);
-        if (!isGhostStateField(area, program, area.areaName, eff.field)) {
+        if (!isTargetGhost) {
           if (pcTaint === 'ghost') {
             reportLeak(diags, area, eff.span, `Ghost control flow cannot mutate runtime field "state.${eff.field}".`);
           } else if (valTaint === 'ghost') {
@@ -193,9 +194,10 @@ function checkIrEffectsGhostTaint(
         break;
       }
       case 'assign_entity': {
-        checkNoNextSeqInGhost(eff.value, area, diags, pcTaint);
+        const isTargetGhost = isGhostEntityField(area, program, area.areaName, eff.entityName, eff.field);
+        checkNoNextSeqInGhost(eff.value, area, diags, isTargetGhost ? 'ghost' : pcTaint);
         const valTaint = irExprTaint(eff.value, area, program, localTaint);
-        if (!isGhostEntityField(area, program, area.areaName, eff.entityName, eff.field)) {
+        if (!isTargetGhost) {
           if (pcTaint === 'ghost') {
             reportLeak(diags, area, eff.span, `Ghost control flow cannot mutate runtime field "${eff.entityName}.${eff.field}".`);
           } else if (valTaint === 'ghost') {
@@ -212,8 +214,9 @@ function checkIrEffectsGhostTaint(
       case 'block': {
         const nextTaint = new Map(localTaint);
         for (const b of eff.bindings) {
-          checkNoNextSeqInGhost(b.value, area, diags, pcTaint);
-          nextTaint.set(b.name, irExprTaint(b.value, area, program, nextTaint));
+          const bt = irExprTaint(b.value, area, program, nextTaint);
+          checkNoNextSeqInGhost(b.value, area, diags, taintJoin(pcTaint, bt));
+          nextTaint.set(b.name, bt);
         }
         checkIrEffectsGhostTaint(eff.effects, area, program, diags, nextTaint, pcTaint);
         break;
@@ -255,11 +258,15 @@ function checkPreEffectsGhostTaint(
 ): void {
   for (const pe of preEffects) {
     if (pe.kind === 'let_expr') {
-      localTaint.set(pe.name, irExprTaint(pe.value, area, program, localTaint));
+      const vt = irExprTaint(pe.value, area, program, localTaint);
+      if (vt === 'ghost') checkNoNextSeqInGhost(pe.value, area, diags, 'ghost');
+      localTaint.set(pe.name, vt);
     } else if (pe.kind === 'create') {
       for (const f of pe.fields) {
+        const isTargetGhost = isGhostEntityField(area, program, pe.entityArea, pe.entityName, f.name);
+        if (isTargetGhost) checkNoNextSeqInGhost(f.value, area, diags, 'ghost');
         const ft = irExprTaint(f.value, area, program, localTaint);
-        if (ft === 'ghost' && !isGhostEntityField(area, program, pe.entityArea, pe.entityName, f.name)) {
+        if (ft === 'ghost' && !isTargetGhost) {
           reportLeak(diags, area, f.value.span, `Cannot initialize runtime field "${pe.entityName}.${f.name}" with a ghost value.`);
         }
       }
@@ -274,8 +281,10 @@ function checkPreEffectsGhostTaint(
       const u = unwrapType(pe.entityType);
       const eArea = u.kind === 'entity' ? u.area : area.areaName;
       for (const f of pe.fields) {
+        const isTargetGhost = isGhostEntityField(area, program, eArea, pe.entityName, f.name);
+        if (isTargetGhost) checkNoNextSeqInGhost(f.value, area, diags, 'ghost');
         const ft = irExprTaint(f.value, area, program, localTaint);
-        if (ft === 'ghost' && !isGhostEntityField(area, program, eArea, pe.entityName, f.name)) {
+        if (ft === 'ghost' && !isTargetGhost) {
           reportLeak(diags, area, f.value.span, `Cannot initialize runtime field "${pe.entityName}.${f.name}" with a ghost value.`);
         }
       }
@@ -338,9 +347,12 @@ export function checkAreaGhostTaint(area: AreaEnv, program: ProgramEnv, diags: D
     }
   }
 
-  // Non-ghost state field initializers
+  // State field initializers
   for (const sf of irArea.stateFields) {
-    if (sf.isGhost) continue;
+    if (sf.isGhost) {
+      checkNoNextSeqInGhost(sf.init, area, diags, 'ghost');
+      continue;
+    }
     if (irExprTaint(sf.init, area, program, emptyTaint) === 'ghost') {
       reportLeak(diags, area, sf.init.span, `Non-ghost state field "${sf.name}" initializer cannot depend on ghost values.`);
     }
@@ -398,7 +410,11 @@ export function checkAreaGhostTaint(area: AreaEnv, program: ProgramEnv, diags: D
       }
     } else if (decl.kind === 'EntityDecl') {
       for (const f of decl.fields) {
-        if (f.isGhost || f.defaultValue === undefined) continue;
+        if (f.defaultValue === undefined) continue;
+        if (f.isGhost) {
+          checkNoNextSeqInGhost(lowerExpr(f.defaultValue, baseLowerCtx), area, diags, 'ghost');
+          continue;
+        }
         if (irExprTaint(lowerExpr(f.defaultValue, baseLowerCtx), area, program, emptyTaint) === 'ghost') {
           reportLeak(diags, area, f.defaultValue.span, `Non-ghost entity field "${decl.name.name}.${f.name.name}" default cannot depend on ghost values.`);
         }

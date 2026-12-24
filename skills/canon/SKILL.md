@@ -5,7 +5,7 @@ description: |
   Use when authoring `.canon` files, implementing TypeScript or Python `SpecAdapter` bindings, running `canon check`/`test`, or working under `canon hook pre-tool`.
 license: MIT
 metadata:
-  version: '0.8.9'
+  version: '0.9.0-next2'
 ---
 
 # Working with Canon (`@laros/canon`)
@@ -21,8 +21,8 @@ Install via `curl -fsSL https://github.com/laros-labs/canon/releases/latest/down
 
 ```bash
 canon check [--json] [--draft] [--target <id>] [--jobs <n>] [--no-cache] [--profile] [--ratchet] [--ratchet-update] [files...]
-canon test [--json] [--target <id>] [--area <name>] [--concurrency] [--runs <n>] [--seed <n>] [--replay-witnesses <path>] [--quiet-warnings]
-canon codegen [--out-dir <dir>] [--target ts-app,py-app] [--check] [files...]
+canon test [--json] [--target <id>] [--area <name>] [--concurrency] [--runs <n>] [--seed <n>] [--replay-witnesses <path>] [--coverage-report] [--witness-cache <dir> | --no-witness-cache] [--quiet-warnings]
+canon codegen [--out-dir <dir>] [--target ts-app,python-app,ts-zod,py-pydantic,ts-store,py-store,ts-adapter,py-adapter] [--check] [files...]
 canon exports [--file <path>]... [--area <name>]... [--json] # Barrel/area export catalog with JSDoc
 canon fmt [--check | --write] [files...]       # Canonical 2-space formatting & aligned grid columns
 canon diff [<base_ref>] [--json] [--strict]    # AST, grid_flips, and target code_surface diff
@@ -36,7 +36,8 @@ canon skill [print|install [--global] [--dir <path>]]
 
 Follow these rules closely — they eliminate almost every agent parse/check error:
 
-- **File header & casing (`E108`)**: Start files with `canon 0.8` and `area <file_stem>`, or split an area across multiple files with `fragment area <name>` (any filename stem; shares the primary's namespace, merged `state {}`, and adapter without `use` boilerplate; forbids header clauses `E101`; preserves diagnostics on the declaring fragment file and canonical `--seed` stability across file moves). Types (`enum`, `lattice`, `record`, `type`, `atom`, `entity`, `subset`, `partition`) are `PascalCase`; areas, rules, grids, actions, fields, variants, and variables are `snake_case`.
+- **File header & casing (`E108`)**: Start files with `canon 0.9` (or `canon 0.8`) and `area <file_stem>`, or split an area across multiple files with `fragment area <name>` (any filename stem; shares the primary's namespace, merged `state {}`, and adapter without `use` boilerplate; forbids header clauses `E101`; preserves diagnostics on the declaring fragment file and canonical `--seed` stability across file moves). Types (`enum`, `lattice`, `record`, `type`, `atom`, `entity`, `subset`, `partition`) are `PascalCase`; areas, rules, grids, actions, fields, variants, and variables are `snake_case`.
+- **Canon 0.9 additions**: Named union variants (`| by_id { record_id: String }`), `union_style: "untagged_exclusive"` (`E312`–`E313`), `ghost` fields/state/rules/blocks (`E310`, `E320`), `Decimal(P, S)` (`E328`–`E330`), `Interval<T>`, record-level `where` (`E314`), `|>` pipe operator + 15 total `list_*` combinators (`E109`, `E322`–`E327`), contextual entity `key`/`index`/`unique`/`acyclic` + `for each x in <expr>` + `next_seq` + `scan_all` (`E420`–`E427`, `W431`), and `repro { law <area>::<law> witness "<path>" on spec }` in task contracts.
 - **No semicolons between statements (`E101`)**: `action` and `example` bodies separate statements with newlines only. Semicolons appear _only_ inside expression-level `let x = e1; e2`.
 - **Reserved words (`E104`)**: Never name enum variants or bindings `ok` or `refuse` (or any of the 114 reserved keywords); they _are_ legal as record field names after `.` or before `:`.
 - **Rule bodies**: Expression rules use `= match x { | a => ... }` (2-space indent on `|` arms). Block rules `{ ... }` require `when cond => outcome` clauses.

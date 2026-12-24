@@ -2,6 +2,7 @@ import { codecForType, codecForTypeEntry, wireEnumMembers, type AppCodecMeta } f
 import {
   resolveFieldOptionMode,
   resolveUnionVariantWireTag,
+  resolveVariantCodecOptions,
   resolveWireFieldName,
   type CodecFieldOptionMode,
   type CodecOptions,
@@ -49,6 +50,7 @@ export interface ZodEmitState {
   usesDecimalCmpStr?: boolean;
   usesDecimalNumConv?: boolean;
   usesCodePointCmp?: boolean;
+  usesIsoDurationParse?: boolean;
   usesTemporalApi?: boolean;
 }
 
@@ -225,12 +227,14 @@ export function emitZodTypeExpr(t: SemType, state: ZodEmitState, opts: CodecOpti
       const elU = unwrapType(u.elem);
       if (elU.kind === 'decimal' && (elOpts.decimal ?? 'string') !== 'number') state.usesDecimalCmpStr = true;
       if (elU.kind === 'string' || (elU.kind === 'refined' && elU.base === 'string')) state.usesCodePointCmp = true;
+      if (elU.kind === 'duration' && (elOpts.temporal === 'iso_string' || elOpts.temporal === 'temporal_api')) state.usesIsoDurationParse = true;
       const cmpExpr = zodIntervalWireCmpExpr(u.elem, elOpts);
       return `z.strictObject({ start: ${elSchema}, end: ${elSchema} }).check((ctx) => { if ((${cmpExpr})(ctx.value.start, ctx.value.end) > 0) ctx.issues.push({ code: "custom", message: "Interval start must be <= end", input: ctx.value }); })`;
     }
     case 'duration': {
       const tExpr = emitZodTemporalWireExpr('duration', opts);
       if (tExpr !== null) {
+        state.usesIsoDurationParse = true;
         if (opts.temporal === 'temporal_api') state.usesTemporalApi = true;
         return tExpr;
       }
@@ -343,8 +347,9 @@ function emitZodUnionExpr(u: Extract<SemType, { kind: 'union' }>, state: ZodEmit
     const vCfg = opts.variants?.[vn];
     if (isUntagged) {
       if (nf !== undefined) {
+        const vOpts = resolveVariantCodecOptions(opts, vn, nf.map(f => f.name));
         branches.push(
-          `${objFn}({ ${nf.map((f, i) => formatZodField(f.name, vCfg?.fields?.[i] ?? resolveWireFieldName(f.name, opts), f.type, f.defaultValue, state, opts)).join(', ')} })`,
+          `${objectBuilderForExtraKeys(vOpts)}({ ${nf.map(f => formatZodField(f.name, resolveWireFieldName(f.name, vOpts), f.type, f.defaultValue, state, vOpts)).join(', ')} })`,
         );
       } else if (argTs.length === 0) {
         branches.push(`z.literal(${wireVariantTagLiteral(resolveUnionVariantWireTag(vn, opts))})`);
@@ -359,9 +364,10 @@ function emitZodUnionExpr(u: Extract<SemType, { kind: 'union' }>, state: ZodEmit
     tagFields.add(tagField);
     if (typeof wireTag !== 'string') allStringTags = false;
     const props = [`${tsObjPropKey(tagField)}: z.literal(${wireVariantTagLiteral(wireTag)})`];
+    const vOpts = nf !== undefined ? resolveVariantCodecOptions(opts, vn, nf.map(f => f.name)) : opts;
     if (nf !== undefined) {
-      nf.forEach((f, i) =>
-        props.push(formatZodField(f.name, vCfg?.fields?.[i] ?? resolveWireFieldName(f.name, opts), f.type, f.defaultValue, state, opts)),
+      nf.forEach(f =>
+        props.push(formatZodField(f.name, resolveWireFieldName(f.name, vOpts), f.type, f.defaultValue, state, vOpts)),
       );
     } else if (vCfg !== undefined) {
       argTs.forEach((at, i) =>
@@ -374,7 +380,7 @@ function emitZodUnionExpr(u: Extract<SemType, { kind: 'union' }>, state: ZodEmit
         `${tsObjPropKey(opts.content_field ?? 'args')}: z.tuple([${argTs.map(at => emitZodTypeExpr(at, state, codecForType(at, state.meta, opts))).join(', ')}])`,
       );
     }
-    branches.push(`${objFn}({ ${props.join(', ')} })`);
+    branches.push(`${objectBuilderForExtraKeys(vOpts)}({ ${props.join(', ')} })`);
   }
 
   if (branches.length === 0) return 'z.never()';
@@ -472,9 +478,10 @@ export function emitZodTypeTS(
       const branches = [...u.variants.entries()].map(([vn, argTs]) => {
         const nf = u.namedVariants?.get(vn);
         const vCfg = opts.variants?.[vn];
+        const vOpts = nf !== undefined ? resolveVariantCodecOptions(opts, vn, nf.map(f => f.name)) : opts;
         if (isUntagged) {
           if (nf !== undefined) {
-            return `{ ${nf.map((f, i) => formatTsField(f.name, vCfg?.fields?.[i] ?? resolveWireFieldName(f.name, opts), f.type, f.defaultValue !== undefined, state, opts, mode)).join('; ')} }`;
+            return `{ ${nf.map(f => formatTsField(f.name, resolveWireFieldName(f.name, vOpts), f.type, f.defaultValue !== undefined, state, vOpts, mode)).join('; ')} }`;
           }
           if (argTs.length === 0) return wireVariantTagLiteral(resolveUnionVariantWireTag(vn, opts));
           return argTs.length === 1 ? rec(argTs[0]!) : `readonly [${argTs.map(a => rec(a)).join(', ')}]`;
@@ -482,10 +489,10 @@ export function emitZodTypeTS(
         const { tagField, wireTag } = resolveUnionTagMeta(vn, nf !== undefined, opts);
         const props = [`readonly ${tsTypePropKey(tagField)}: ${wireVariantTagLiteral(wireTag)}`];
         if (nf !== undefined) {
-          nf.forEach((f, i) => {
-            const key = mode === 'domain' ? f.name : (vCfg?.fields?.[i] ?? resolveWireFieldName(f.name, opts));
+          nf.forEach(f => {
+            const key = mode === 'domain' ? f.name : resolveWireFieldName(f.name, vOpts);
             const hasDef = mode === 'wire' && f.defaultValue !== undefined;
-            props.push(formatTsField(f.name, key, f.type, hasDef, state, opts, mode));
+            props.push(formatTsField(f.name, key, f.type, hasDef, state, vOpts, mode));
           });
         } else if (vCfg !== undefined && mode === 'wire') {
           argTs.forEach((a, i) => props.push(`readonly ${tsTypePropKey(vCfg.fields?.[i] ?? resolveWireFieldName(`arg${i}`, opts))}: ${rec(a)}`));
