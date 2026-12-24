@@ -20,12 +20,14 @@ export function analyzeTsBoundaries(ctx: TargetAnalysisContext): readonly Diagno
   const seen = new Set<string>();
   const ownedFolders = buildOwnedFolders(ctx);
 
-  checkImportBoundaries(ctx, ws, ownedFolders, seen, diags);
-  checkExtendedBoundaries({ ctx, ws, ownedFolders, seen, diags });
-  diags.push(...checkImportCyclesAndBarrels(ctx, ws));
-  checkBannedCalls(ctx, ws, seen, diags);
-  if (ctx.program.areaOrder.some(a => a.ownsEnums.size > 0)) {
-    checkOwnedEnumBranching(ctx, ws, ownedFolders.prefixesByArea, diags);
+  if (ctx.skipImportBoundaries !== true) {
+    checkImportBoundaries(ctx, ws, ownedFolders, seen, diags);
+    checkExtendedBoundaries({ ctx, ws, ownedFolders, seen, diags });
+    diags.push(...checkImportCyclesAndBarrels(ctx, ws));
+    checkBannedCalls(ctx, ws, seen, diags);
+    if (ctx.program.areaOrder.some(a => a.ownsEnums.size > 0)) {
+      checkOwnedEnumBranching(ctx, ws, ownedFolders.prefixesByArea, diags);
+    }
   }
   if (
     ctx.program.areaOrder.some(a =>

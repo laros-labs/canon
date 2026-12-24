@@ -1,16 +1,15 @@
 import type { Diagnostic } from '../diagnostics.ts';
 import { addDiag, fileForSpan, type AreaEnv, type ProgramEnv } from '../env.ts';
-import { defaultPlaceholderValue } from '../eval/enumerate.ts';
 import { evalIrExpr } from '../eval/ir-exec.ts';
 import { formatCanonValue, isExternalCallAbort, isUnresolvedHoleAbort, type CanonValue, type StateReaderHooks } from '../eval/values.ts';
 import { getOrLowerArea } from '../ir/lower.ts';
 import type { IrArea, IrExample } from '../ir/types.ts';
-import { formatSemType, unwrapType } from '../types.ts';
 import { evaluateRuntimeAssumes } from './assumes.ts';
 import { exampleUsesExternalBindsFn, exprUsesExternalBindsFn, irExprUsesExternalBindsFn } from './example-external.ts';
+import { applyExampleGivens } from './example-given.ts';
 import { advanceExampleTemporalMemory, checkInitialExampleLaws, checkStepExampleLaws, initExampleTemporalMemory } from './example-laws.ts';
 import { validateImportedRuntimeStates } from './imported-seed.ts';
-import { checkValueMatchesType, cloneRuntimeState, createRuntimeInitialState, evalIrCreateExpr, validatePostState } from './state.ts';
+import { checkValueMatchesType, cloneRuntimeState, createRuntimeInitialState, validatePostState } from './state.ts';
 import { runRuntimeAction, stepRuntimeQuery } from './step.ts';
 import { makeStateReaderHooks, type RuntimeState } from './types.ts';
 
@@ -27,12 +26,19 @@ export interface ExecutedExampleStep {
   readonly argVals: readonly CanonValue[];
 }
 
+export interface CustomSetupExampleSeed {
+  readonly initialState: RuntimeState;
+  readonly steps: readonly ExecutedExampleStep[];
+  readonly reachedStates: readonly RuntimeState[];
+}
+
 export interface SingleExampleTraceResult {
   readonly ok: boolean;
   readonly skippedW411: boolean;
   readonly hasCustomSetup: boolean;
   readonly executedActions: readonly string[];
   readonly executedSteps?: readonly ExecutedExampleStep[];
+  readonly setupState?: RuntimeState;
   readonly reachableStates: readonly RuntimeState[];
   readonly validStates?: readonly RuntimeState[];
 }
@@ -44,6 +50,7 @@ export interface ExampleSeedInfo {
   readonly exampleProvenActions: ReadonlySet<string>;
   readonly executedExamples: readonly string[];
   readonly exampleActionTraces?: readonly (readonly ExecutedExampleStep[])[];
+  readonly customSetupExamples?: readonly CustomSetupExampleSeed[];
 }
 
 function warnSkippedExample(diags: Diagnostic[], area: AreaEnv, ex: IrExample): void {
@@ -88,7 +95,6 @@ export function verifySingleExample(
   }
   const state = initialState === undefined ? init.state : cloneRuntimeState(init.state, true, true);
   const env = new Map<string, CanonValue>();
-  const atomCursor = new Map<string, number>();
   let hasCustomSetup = false;
 
   const handleAbort = (
@@ -118,131 +124,16 @@ export function verifySingleExample(
     return { ok: false, skippedW411: false, hasCustomSetup, executedActions: [], reachableStates: [], validStates: [] };
   };
 
-  for (const g of ex.givens) {
-    const hooks = makeStateReaderHooks(state, area, undefined, callExt);
-    if (g.kind === 'typed') {
-      const u = unwrapType(g.type);
-      if (u.kind === 'atom') {
-        const idx = atomCursor.get(u.name) ?? 1;
-        atomCursor.set(u.name, idx + 1);
-        const list = state.atoms.get(u.name) ?? [];
-        if (idx > list.length) {
-          addDiag(diags, 'E402', exFile, g.span, `Example "${ex.name}" exceeds atom bound for "${u.name}".`, { area: area.areaName });
-          return { ok: false, skippedW411: false, hasCustomSetup, executedActions: [], reachableStates: [] };
-        }
-        if (g.fields !== undefined && g.fields.length > 0) {
-          hasCustomSetup = true;
-          const customFields = new Map(state.atomFields.get(u.name)?.get(idx) ?? []);
-          for (const fInit of g.fields) {
-            try {
-              customFields.set(
-                fInit.name,
-                evalIrExpr(fInit.value, env, irArea, area, program, undefined, 0, hooks, u.fields.get(fInit.name)),
-              );
-            } catch (err) {
-              return handleAbort(
-                err,
-                fInit.span,
-                `Given atom field "${fInit.name}" error: ${err instanceof Error ? err.message : String(err)}`,
-              );
-            }
-          }
-          state.atomFields.get(u.name)?.set(idx, customFields);
-        }
-        env.set(g.name, list[idx - 1]!);
-      } else if (u.kind === 'entity') {
-        hasCustomSetup = true;
-        const targetState = u.area === area.areaName ? state : state.imported?.get(u.area);
-        const pool = targetState?.entities.get(u.name);
-        if (pool === undefined || pool.live.size >= pool.bound) {
-          addDiag(diags, 'E402', exFile, g.span, `Example "${ex.name}" exceeds entity bound for "${u.name}".`, { area: area.areaName });
-          return { ok: false, skippedW411: false, hasCustomSetup, executedActions: [], reachableStates: [] };
-        }
-        const id = pool.nextId++;
-        const fields = new Map<string, CanonValue>();
-        const initMap = new Map((g.fields ?? []).map(f => [f.name, f] as const));
-        for (const [fName, fInfo] of u.fields) {
-          const fInit = initMap.get(fName);
-          let fv: CanonValue | null;
-          if (fInit !== undefined) {
-            try {
-              fv = evalIrExpr(fInit.value, env, irArea, area, program, undefined, 0, hooks, fInfo.type);
-            } catch (err) {
-              return handleAbort(
-                err,
-                fInit.span,
-                `Given entity field "${fName}" error: ${err instanceof Error ? err.message : String(err)}`,
-              );
-            }
-          } else {
-            fv = defaultPlaceholderValue(fInfo.type, area, program, targetState!);
-          }
-          if (fv === null) {
-            addDiag(diags, 'E407', exFile, g.span, `Cannot initialize field "${fName}" of entity "${u.name}" in given "${g.name}".`, {
-              area: area.areaName,
-            });
-            return { ok: false, skippedW411: false, hasCustomSetup, executedActions: [], reachableStates: [] };
-          }
-          fields.set(fName, fv);
-        }
-        pool.live.set(id, fields);
-        env.set(g.name, { kind: 'handle', entityKind: u.name, id });
-      } else if (u.kind === 'record' && g.fields !== undefined) {
-        const fields: { name: string; value: CanonValue }[] = [];
-        for (const [fName, fType] of u.fields) {
-          const fInit = g.fields.find(fi => fi.name === fName);
-          if (fInit !== undefined) {
-            try {
-              fields.push({ name: fName, value: evalIrExpr(fInit.value, env, irArea, area, program, undefined, 0, hooks, fType) });
-            } catch (err) {
-              return handleAbort(
-                err,
-                fInit.span,
-                `Given record field "${fName}" error: ${err instanceof Error ? err.message : String(err)}`,
-              );
-            }
-          }
-        }
-        env.set(g.name, { kind: 'record', ...(u.name !== undefined ? { typeName: u.name } : {}), fields });
-      } else {
-        const v = defaultPlaceholderValue(g.type, area, program, state);
-        if (v === null) {
-          addDiag(diags, 'E402', exFile, g.span, `Cannot synthesize value for given "${g.name}" (${formatSemType(g.type)}).`, {
-            area: area.areaName,
-          });
-          return { ok: false, skippedW411: false, hasCustomSetup, executedActions: [], reachableStates: [] };
-        }
-        env.set(g.name, v);
-      }
-    } else if (g.kind === 'create') {
-      hasCustomSetup = true;
-      const targetState = g.entityArea === area.areaName ? state : state.imported?.get(g.entityArea);
-      const pool = targetState?.entities.get(g.entityName);
-      if (targetState === undefined || pool === undefined || pool.live.size >= pool.bound) {
-        addDiag(diags, 'E402', exFile, g.span, `Example "${ex.name}" exceeds entity bound for "${g.entityName}".`, { area: area.areaName });
-        return { ok: false, skippedW411: false, hasCustomSetup, executedActions: [], reachableStates: [] };
-      }
-      let res: ReturnType<typeof evalIrCreateExpr>;
-      try {
-        res = evalIrCreateExpr(g.entityName, g.fields, g.span, new Map(), env, irArea, area, program, targetState, hooks);
-      } catch (err) {
-        return handleAbort(err, g.span, `Given create evaluation error: ${err instanceof Error ? err.message : String(err)}`);
-      }
-      if ('error' in res) {
-        addDiag(diags, 'E407', exFile, g.span, res.error, { area: area.areaName });
-        return { ok: false, skippedW411: false, hasCustomSetup, executedActions: [], reachableStates: [] };
-      }
-      pool.live.set(res.instance.id, res.instance.fields);
-      pool.nextId = res.instance.id + 1;
-      env.set(g.name, { kind: 'handle', entityKind: res.instance.entityKind, id: res.instance.id });
-    } else {
-      try {
-        env.set(g.name, evalIrExpr(g.value, env, irArea, area, program, undefined, 0, hooks));
-      } catch (err) {
-        return handleAbort(err, g.span, `Given evaluation error: ${err instanceof Error ? err.message : String(err)}`);
-      }
+  const givenRes = applyExampleGivens(ex, exFile, state, env, irArea, area, program, diags, callExt);
+  hasCustomSetup = givenRes.hasCustomSetup;
+  if (!givenRes.ok) {
+    if (givenRes.abort !== undefined) {
+      return handleAbort(givenRes.abort.err, givenRes.abort.span, givenRes.abort.message);
     }
+    return { ok: false, skippedW411: false, hasCustomSetup, executedActions: [], reachableStates: [] };
   }
+
+  const setupState = hasCustomSetup ? cloneRuntimeState(state, true, true) : undefined;
 
   const failOut = (): SingleExampleTraceResult => ({
     ok: false,
@@ -448,7 +339,8 @@ export function verifySingleExample(
     skippedW411: false,
     hasCustomSetup,
     executedActions: ok ? executedActions : [],
-    executedSteps: ok && !hasCustomSetup ? executedSteps : [],
+    executedSteps: ok ? executedSteps : [],
+    ...(ok && setupState !== undefined ? { setupState } : {}),
     reachableStates: ok && !hasCustomSetup ? reachableStates : [],
     validStates: ok ? validStates : [],
   };
@@ -469,6 +361,7 @@ export function verifyExamples(
   const exampleProvenActions = new Set<string>();
   const executedExamples: string[] = [];
   const exampleActionTraces: (readonly ExecutedExampleStep[])[] = [];
+  const customSetupExamples: CustomSetupExampleSeed[] = [];
 
   for (const ex of irArea.examples) {
     if (options?.onlyExampleNames !== undefined && !options.onlyExampleNames.has(ex.name)) continue;
@@ -479,13 +372,28 @@ export function verifyExamples(
     if (!tr.hasCustomSetup && tr.executedSteps !== undefined && tr.executedSteps.length > 0) {
       exampleActionTraces.push(tr.executedSteps);
     }
+    if (tr.hasCustomSetup && tr.setupState !== undefined) {
+      customSetupExamples.push({
+        initialState: tr.setupState,
+        steps: tr.executedSteps ?? [],
+        reachedStates: tr.validStates !== undefined ? tr.validStates.slice(1) : [],
+      });
+    }
     for (const a of tr.executedActions) {
       exampleProvenActions.add(a);
       if (!tr.hasCustomSetup) s0ReachableActions.add(a);
     }
     if (!tr.hasCustomSetup) s0ReachableStates.push(...tr.reachableStates);
   }
-  return { s0ReachableActions, s0ReachableStates, allValidStates, exampleProvenActions, executedExamples, exampleActionTraces };
+  return {
+    s0ReachableActions,
+    s0ReachableStates,
+    allValidStates,
+    exampleProvenActions,
+    executedExamples,
+    exampleActionTraces,
+    customSetupExamples,
+  };
 }
 
 export const verifyAreaExamples = verifyExamples;

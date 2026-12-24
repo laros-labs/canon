@@ -136,7 +136,8 @@ export function isSubtype(sub: SemType, sup: SemType): boolean {
     sup.min === 0 &&
     sup.max === Number.MAX_SAFE_INTEGER &&
     sup.alphabet === undefined &&
-    sup.format === undefined
+    sup.format === undefined &&
+    sup.pattern === undefined
   ) {
     return true;
   }
@@ -150,6 +151,7 @@ export function isSubtype(sub: SemType, sup: SemType): boolean {
       if (!rangeOk) return false;
       if (sub.base === 'int') return true;
       if (sup.format !== undefined && sub.format !== sup.format) return false;
+      if (sup.pattern !== undefined && sub.pattern !== sup.pattern) return false;
       return alphabetSubsumes(sub.alphabet ?? 'utf8', sup.alphabet ?? 'utf8');
     }
     return false;
@@ -275,6 +277,7 @@ export function lub(a: SemType, b: SemType): SemType | null {
   if (a.kind === 'refined' && b.kind === 'refined' && a.base === b.base) {
     const alphabet = lubAlphabet(a.alphabet, b.alphabet);
     const format = a.base === 'string' && a.format !== undefined && a.format === b.format ? a.format : undefined;
+    const pattern = a.base === 'string' && a.pattern !== undefined && a.pattern === b.pattern ? a.pattern : undefined;
     return {
       kind: 'refined',
       base: a.base,
@@ -282,6 +285,7 @@ export function lub(a: SemType, b: SemType): SemType | null {
       max: Math.max(a.max, b.max),
       ...(alphabet !== undefined ? { alphabet } : {}),
       ...(format !== undefined ? { format } : {}),
+      ...(pattern !== undefined ? { pattern } : {}),
     };
   }
 

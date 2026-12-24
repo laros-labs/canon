@@ -25,6 +25,21 @@ function resolveEnumMembers(t: Extract<SemType, { kind: 'enum' | 'lattice' | 'su
   return t.members;
 }
 
+function resolveEnumIntValues(
+  t: Extract<SemType, { kind: 'enum' | 'lattice' | 'subset' }>,
+  program: ProgramEnv,
+): ReadonlyMap<string, number> | undefined {
+  if (t.intValues !== undefined) return t.intValues;
+  if (t.kind === 'subset') {
+    const parent = program.areas.get(t.parentEnum.area)?.types.get(t.parentEnum.name);
+    if (parent !== undefined) {
+      const pu = unwrapType(parent.semType);
+      if (pu.kind === 'enum' && pu.intValues !== undefined) return pu.intValues;
+    }
+  }
+  return undefined;
+}
+
 function toWireInt(bv: bigint, opts: CodecOptions, label: string): bigint | number {
   if (opts.int !== 'number') return bv;
   const n = Number(bv);
@@ -80,8 +95,15 @@ export function oracleToWireValue(val: unknown, type: SemType, opts: CodecOption
       return opts.wire === 'bytes' && typeof val === 'string' ? UTF8_ENCODER.encode(val) : val;
     case 'enum':
     case 'lattice':
-    case 'subset':
+    case 'subset': {
+      const intVals = resolveEnumIntValues(u, program);
+      if (intVals !== undefined && typeof val === 'string') {
+        const iv = intVals.get(val);
+        if (iv === undefined) throw new AdapterDiagnosticError('E506', `Unknown numeric enum member "${val}" for ${label}.`);
+        return iv;
+      }
       return typeof val === 'string' ? resolveWireMemberName(val, opts) : val;
+    }
     case 'option': {
       const boxed = needsBoxedOption(u.elem);
       if (isOracleNone(val, u)) {
@@ -208,6 +230,17 @@ export function wireToOracleValue(raw: unknown, type: SemType, ctx: WireDecodeCo
     case 'enum':
     case 'lattice':
     case 'subset': {
+      const intVals = resolveEnumIntValues(u, program);
+      if (intVals !== undefined) {
+        if (typeof raw !== 'number' || !Number.isSafeInteger(raw)) {
+          throw new AdapterDiagnosticError('E506', `Expected integer for numeric enum ${label}, got ${typeof raw}.`);
+        }
+        const found = resolveEnumMembers(u, program).find(m => intVals.get(m) === raw);
+        if (found === undefined) {
+          throw new AdapterDiagnosticError('E506', `Integer ${raw} is not a valid member of numeric enum ${label}.`);
+        }
+        return found;
+      }
       if (typeof raw !== 'string') {
         throw new AdapterDiagnosticError('E506', `Expected enum string for ${label}, got ${typeof raw}.`);
       }

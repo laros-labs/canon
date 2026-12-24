@@ -11,7 +11,15 @@ import type { StateOrigin } from '../law-obligations.ts';
 import { unwrapTopImplies } from '../ir/temporal.ts';
 import type { IrAction, IrArea, IrEffect, IrExpr, IrLaw, IrOutcome, IrPat, IrPreEffect, IrQuantItem, IrQuery, IrRule } from '../ir/types.ts';
 import type { SemType } from '../types.ts';
-import { parseCanonicalTraceJson, type CanonicalTrace } from './witness-replay.ts';
+import { type CanonicalTrace } from './witness-replay.ts';
+
+export {
+  checkGuardStepNecessity,
+  checkGuardStepNecessityAsync,
+  parseCoverageWitnessJson,
+  shrinkTracePreservingPredicate,
+  shrinkTraceSync,
+} from './coverage-witness-shrink.ts';
 
 export interface CoverageWitnessFile {
   readonly version: 1;
@@ -67,7 +75,7 @@ function stableTypeSig(t: SemType, ctx?: FingerprintContext): string {
   switch (t.kind) {
     case 'decimal': return `decimal(${t.precision},${t.scale})`;
     case 'refined':
-      return `refined(${t.base},${t.min},${t.max},${t.alphabet ?? ''},${t.format ?? ''},${t.sample !== undefined ? t.sample.join('\0') : ''})`;
+      return `refined(${t.base},${t.min},${t.max},${t.alphabet ?? ''},${t.format ?? ''},${t.pattern ?? ''},${t.sample !== undefined ? t.sample.join('\0') : ''})`;
     case 'enum': case 'lattice': case 'record': case 'union': case 'atom': case 'entity': case 'opaque':
       return `${t.kind}:${t.area}.${t.name}`;
     case 'subset':
@@ -372,73 +380,6 @@ export function serializeCoverageWitnessJson(w: CoverageWitnessFile): string {
   return `${JSON.stringify(canonicalizeForJson(w), null, 2)}\n`;
 }
 
-/** Strictly parses and validates a `CoverageWitnessFile` JSON payload. */
-export function parseCoverageWitnessJson(raw: string, path = '<witness>'): CoverageWitnessFile {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch (err) {
-    throw new Error(`Invalid coverage witness JSON in "${path}": ${err instanceof Error ? err.message : String(err)}`);
-  }
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error(`Coverage witness "${path}" must be a JSON object.`);
-  }
-  const obj = parsed as Record<string, unknown>;
-  const fail = (msg: string): never => {
-    throw new Error(`Invalid coverage witness "${path}": ${msg}`);
-  };
-  if (obj['version'] !== 1) fail(`expected version 1, got ${JSON.stringify(obj['version'])}.`);
-  if (obj['kind'] !== 'coverage' && obj['kind'] !== 'failure') fail(`expected kind "coverage" or "failure".`);
-  const reqStr = (k: string): string => {
-    const v = obj[k];
-    if (typeof v !== 'string' || v.length === 0) throw new Error(`Invalid coverage witness "${path}": missing or empty string field "${k}".`);
-    return v;
-  };
-  const mode = reqStr('mode');
-  if (mode !== 'pure' && mode !== 'any' && mode !== 'reachable') fail(`invalid mode "${mode}".`);
-  const stateOrigin = reqStr('stateOrigin');
-  if (stateOrigin !== 'constructed' && stateOrigin !== 'reached') fail(`invalid stateOrigin "${stateOrigin}".`);
-  const seed = obj['seed'];
-  if (typeof seed !== 'number' || !Number.isInteger(seed)) fail('field "seed" must be an integer.');
-  const optNonNegInt = (k: string): number | undefined => {
-    const v = obj[k];
-    if (v === undefined) return undefined;
-    if (typeof v !== 'number' || !Number.isInteger(v) || v < 0) fail(`field "${k}" must be a non-negative integer.`);
-    return v as number;
-  };
-  if (obj['adapter'] !== undefined && typeof obj['adapter'] !== 'string') fail('field "adapter" must be a string.');
-  if (obj['inputsFingerprint'] !== undefined && typeof obj['inputsFingerprint'] !== 'string') fail('field "inputsFingerprint" must be a string.');
-  if (obj['pureArgs'] !== undefined && !Array.isArray(obj['pureArgs'])) fail('field "pureArgs" must be an array.');
-  if (obj['minimalityVerified'] !== undefined && typeof obj['minimalityVerified'] !== 'boolean') fail('field "minimalityVerified" must be a boolean.');
-  const missingStepIndex = optNonNegInt('missingStepIndex');
-  const guardStepIndex = optNonNegInt('guardStepIndex');
-  const trace = obj['trace'] !== undefined ? parseCanonicalTraceJson(JSON.stringify(obj['trace']), `${path}#trace`) : undefined;
-  if (trace !== undefined && guardStepIndex !== undefined && guardStepIndex >= trace.steps.length) {
-    fail(`field "guardStepIndex" (${guardStepIndex}) out of bounds for trace of length ${trace.steps.length}.`);
-  }
-  if (trace !== undefined && missingStepIndex !== undefined && missingStepIndex >= trace.steps.length) {
-    fail(`field "missingStepIndex" (${missingStepIndex}) out of bounds for trace of length ${trace.steps.length}.`);
-  }
-  return {
-    version: 1,
-    kind: obj['kind'] as 'coverage' | 'failure',
-    obligationId: reqStr('obligationId'),
-    area: reqStr('area'),
-    law: reqStr('law'),
-    mode: mode as IrLaw['mode'],
-    ...(obj['adapter'] !== undefined ? { adapter: obj['adapter'] as string } : {}),
-    stateOrigin: stateOrigin as StateOrigin,
-    guardFingerprint: reqStr('guardFingerprint'),
-    seed: seed as number,
-    ...(obj['pureArgs'] !== undefined ? { pureArgs: obj['pureArgs'] as readonly unknown[] } : {}),
-    ...(trace !== undefined ? { trace } : {}),
-    ...(missingStepIndex !== undefined ? { missingStepIndex } : {}),
-    ...(guardStepIndex !== undefined ? { guardStepIndex } : {}),
-    ...(obj['minimalityVerified'] !== undefined ? { minimalityVerified: obj['minimalityVerified'] as boolean } : {}),
-    ...(obj['inputsFingerprint'] !== undefined ? { inputsFingerprint: obj['inputsFingerprint'] as string } : {}),
-  };
-}
-
 /** Checks whether a cached witness matches the expected law guard fingerprint. */
 export function checkWitnessCacheFreshness(w: CoverageWitnessFile, expectedFingerprint: string): 'fresh' | 'stale_spec' {
   const verdict: WitnessCacheStatus = witnessCacheVerdict(true, w.guardFingerprint === expectedFingerprint, true);
@@ -449,63 +390,4 @@ export function checkWitnessCacheFreshness(w: CoverageWitnessFile, expectedFinge
 export function witnessFileNameForObligation(obligationId: string): string {
   const safe = obligationId.replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^_+|_+$/g, '') || 'obligation';
   return `${safe}.${dualFnv1aHex(obligationId).slice(3, 11)}.witness.json`;
-}
-
-/** Synchronous order-preserving delta-debugging trace shrinker. */
-export function shrinkTraceSync<T>(steps: readonly T[], testFn: (candidate: readonly T[]) => boolean): readonly T[] {
-  if (steps.length === 0) return steps;
-  if (testFn([])) return [];
-  if (!testFn(steps)) return steps;
-  let cur: readonly T[] = [...steps];
-  for (let chunk = Math.max(1, Math.floor(cur.length / 2)); chunk >= 1 && cur.length > 0; ) {
-    let removed = false;
-    for (let i = 0; i < cur.length; i += chunk) {
-      const candidate = [...cur.slice(0, i), ...cur.slice(i + chunk)];
-      if (testFn(candidate)) { cur = candidate; removed = true; i -= chunk; }
-    }
-    if (!removed) { if (chunk === 1) break; chunk = Math.max(1, Math.floor(chunk / 2)); }
-  }
-  return cur;
-}
-
-/** Async order-preserving delta-debugging trace shrinker preserving `testFn`. */
-export async function shrinkTracePreservingPredicate<T>(
-  steps: readonly T[],
-  testFn: (candidate: readonly T[]) => boolean | Promise<boolean>,
-): Promise<readonly T[]> {
-  if (steps.length === 0) return steps;
-  if (await testFn([])) return [];
-  if (!(await testFn(steps))) return steps;
-  let cur: readonly T[] = [...steps];
-  for (let chunk = Math.max(1, Math.floor(cur.length / 2)); chunk >= 1 && cur.length > 0; ) {
-    let removed = false;
-    for (let i = 0; i < cur.length; i += chunk) {
-      const candidate = [...cur.slice(0, i), ...cur.slice(i + chunk)];
-      if (await testFn(candidate)) { cur = candidate; removed = true; i -= chunk; }
-    }
-    if (!removed) { if (chunk === 1) break; chunk = Math.max(1, Math.floor(chunk / 2)); }
-  }
-  return cur;
-}
-
-/** Returns `true` iff dropping `steps[guardStepIndex]` stops `hitsGuard` from holding. */
-export function checkGuardStepNecessity<T>(
-  steps: readonly T[],
-  guardStepIndex: number,
-  hitsGuard: (candidate: readonly T[]) => boolean,
-): boolean {
-  if (guardStepIndex < 0 || guardStepIndex >= steps.length) return false;
-  if (!hitsGuard(steps)) return false;
-  return !hitsGuard([...steps.slice(0, guardStepIndex), ...steps.slice(guardStepIndex + 1)]);
-}
-
-/** Async counterpart of `checkGuardStepNecessity` for async adapter predicates. */
-export async function checkGuardStepNecessityAsync<T>(
-  steps: readonly T[],
-  guardStepIndex: number,
-  hitsGuard: (candidate: readonly T[]) => boolean | Promise<boolean>,
-): Promise<boolean> {
-  if (guardStepIndex < 0 || guardStepIndex >= steps.length) return false;
-  if (!(await hitsGuard(steps))) return false;
-  return !(await hitsGuard([...steps.slice(0, guardStepIndex), ...steps.slice(guardStepIndex + 1)]));
 }

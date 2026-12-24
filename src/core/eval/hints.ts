@@ -155,7 +155,15 @@ export function resolveUnresolvedConstructor(
   if (c.kind === 'enum_member') {
     const members = c.type.kind === 'enum' ? c.type.members : [];
     const ordinal = members.indexOf(c.name);
-    return { kind: 'enum', area: c.area, name: c.enumName, member: c.name, ordinal: ordinal >= 0 ? ordinal : 0 };
+    const intValue = c.type.kind === 'enum' ? c.type.intValues?.get(c.name) : undefined;
+    return {
+      kind: 'enum',
+      area: c.area,
+      name: c.enumName,
+      member: c.name,
+      ordinal: ordinal >= 0 ? ordinal : 0,
+      ...(intValue !== undefined ? { intValue } : {}),
+    };
   }
   if (c.kind === 'lattice_rung') {
     const members = c.type.kind === 'lattice' ? c.type.members : [];

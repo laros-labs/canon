@@ -57,7 +57,15 @@ export function synthBinaryExpr(expr: Extract<Expr, { kind: 'binary' }>, ctx: Ch
     case '>=': {
       const lt = unwrapType(ops.synthExpr(expr.left, ctx));
       const rt = unwrapType(
-        ops.synthExpr(expr.right, ctx, lt.kind === 'lattice' || (lt.kind === 'set' && lt.elem.kind !== 'never') ? lt : undefined),
+        ops.synthExpr(
+          expr.right,
+          ctx,
+          lt.kind === 'lattice' ||
+            ((lt.kind === 'enum' || lt.kind === 'subset') && lt.intValues !== undefined) ||
+            (lt.kind === 'set' && lt.elem.kind !== 'never')
+            ? lt
+            : undefined,
+        ),
       );
       if (lt.kind === 'error' || rt.kind === 'error') return { kind: 'bool' };
       const lIsInt = lt.kind === 'int' || (lt.kind === 'refined' && lt.base === 'int');
@@ -68,6 +76,16 @@ export function synthBinaryExpr(expr: Extract<Expr, { kind: 'binary' }>, ctx: Ch
         return { kind: 'bool' };
       }
       if (lt.kind === 'lattice' && rt.kind === 'lattice' && lt.area === rt.area && lt.name === rt.name) {
+        return { kind: 'bool' };
+      }
+      const numEnumOwner = (t: SemType): { area: string; name: string } | undefined => {
+        if (t.kind === 'enum' && t.intValues !== undefined) return { area: t.area, name: t.name };
+        if (t.kind === 'subset' && t.intValues !== undefined) return t.parentEnum;
+        return undefined;
+      };
+      const lo = numEnumOwner(lt);
+      const ro = numEnumOwner(rt);
+      if (lo !== undefined && ro !== undefined && lo.area === ro.area && lo.name === ro.name) {
         return { kind: 'bool' };
       }
       if (lt.kind === 'set' && rt.kind === 'set' && lub(lt, rt) !== null) {

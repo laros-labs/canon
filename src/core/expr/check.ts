@@ -1,6 +1,6 @@
 import type { Expr } from '../ast.ts';
 import { extractConstInt, resolveConstructor } from '../env.ts';
-import { matchesStringFormat } from '../string-formats.ts';
+import { matchesPattern, matchesStringFormat } from '../string-formats.ts';
 import { formatSemType, isSubtype, unwrapType, type SemType } from '../types.ts';
 import { decimalLiteralFitsTarget } from '../checker/decimal-check.ts';
 import { synthNullaryCtorRef } from './calls.ts';
@@ -42,6 +42,10 @@ export function checkExprImpl(expr: Expr, expected: SemType, ctx: CheckContext, 
       }
       if (effExpected.format !== undefined && !matchesStringFormat(expr.value, effExpected.format)) {
         diag(ctx, 'E205', expr.span, `String literal does not conform to format "${effExpected.format}".`);
+        return { kind: 'error' };
+      }
+      if (effExpected.pattern !== undefined && !matchesPattern(expr.value, effExpected.pattern)) {
+        diag(ctx, 'E205', expr.span, `String literal does not conform to pattern ${JSON.stringify(effExpected.pattern)}.`);
         return { kind: 'error' };
       }
       return expected;

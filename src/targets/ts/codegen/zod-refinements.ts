@@ -10,9 +10,10 @@ import {
   isSelfExpr as isSelf,
   unwrapParen,
 } from '../../../core/refinement-atoms.ts';
+import { isValidEcma262Pattern } from '../../../core/string-formats.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
-import { zodRefinementLowerMode } from '../canon_typescript.rules.canon.ts';
-import type { RefinementLowerMode } from '../canon_typescript.types.canon.ts';
+import { zodRefinementLowerMode, zodStringPatternAction } from '../canon_typescript.rules.canon.ts';
+import type { RefinementLowerMode, ZodPatternAction } from '../canon_typescript.types.canon.ts';
 import { tsPropAccess } from './app-rewrite.ts';
 
 export interface ZodRefinementResult {
@@ -116,15 +117,19 @@ function tryLowerStructuralConjunct(expr: Expr, baseType: SemType, opts: CodecOp
   return null;
 }
 
-function splitAndConjuncts(expr: Expr, out: Expr[] = []): Expr[] {
+export function splitLogicalChain(expr: Expr, op: 'and' | 'or', out: Expr[] = []): Expr[] {
   const u = unwrapParen(expr);
-  if (u.kind === 'binary' && u.op === 'and') {
-    splitAndConjuncts(u.left, out);
-    splitAndConjuncts(u.right, out);
+  if (u.kind === 'binary' && u.op === op) {
+    splitLogicalChain(u.left, op, out);
+    splitLogicalChain(u.right, op, out);
     return out;
   }
   out.push(u);
   return out;
+}
+
+export function splitAndConjuncts(expr: Expr, out: Expr[] = []): Expr[] {
+  return splitLogicalChain(expr, 'and', out);
 }
 
 function isDecimalExpr(e: Expr, baseType: SemType): boolean {
@@ -220,6 +225,14 @@ function compileResidualExpr(
         case '<=':
         case '>':
         case '>=': {
+          if ((u.op === '==' || u.op === '!=') && (opts.option === 'omit' || opts.option === 'undefined' || opts.option === 'nullish')) {
+            const lNone = unwrapParen(u.left).kind === 'none';
+            const rNone = unwrapParen(u.right).kind === 'none';
+            if (lNone !== rNone) {
+              const other = lNone ? r : l;
+              return u.op === '==' ? `(${other} === null || ${other} === undefined)` : `(${other} !== null && ${other} !== undefined)`;
+            }
+          }
           if (decStr && (isDecimalExpr(u.left, baseType) || isDecimalExpr(u.right, baseType))) {
             if (flags !== undefined) flags.usesDecimalCmpStr = true;
             const jsOp = u.op === '==' ? '===' : u.op === '!=' ? '!==' : u.op;
@@ -264,6 +277,7 @@ function compileResidualExpr(
       const a0 = u.args[0] !== undefined ? rec(u.args[0]) : null;
       const a1 = u.args[1] !== undefined ? rec(u.args[1]) : null;
       if (a0 === null) return null;
+      if (name === 'some' && u.args.length === 1) return a0;
       if (name === 'len' || name === 'size') return `${a0}.length`;
       if (name === 'is_empty') return `(${a0}.length === 0)`;
       if (name === 'trim') return `${a0}.trim()`;
@@ -348,6 +362,14 @@ export function buildZodRefinedPrimitive(
   if (u.min > 0) expr += `.min(${u.min})`;
   if (u.max < Number.MAX_SAFE_INTEGER) expr += `.max(${u.max})`;
   if (u.format === 'slug') expr += `.regex(${SLUG_RX})`;
+  const hasPat = u.pattern !== undefined;
+  const patAction: ZodPatternAction = zodStringPatternAction(hasPat, hasPat && isValidEcma262Pattern(u.pattern!));
+  if (patAction === 'zod_reject_invalid_pattern') {
+    throw new Error(`Invalid ECMA-262 regex pattern in String(pattern: ...): ${JSON.stringify(u.pattern)}`);
+  }
+  if (patAction === 'zod_emit_pattern_regex') {
+    expr += `.regex(new RegExp(${JSON.stringify(u.pattern)}, "u"))`;
+  }
   if (u.alphabet === 'digits') expr += `.regex(${DIGITS_RX})`;
   else if (u.alphabet === 'hex') expr += `.regex(${HEX_RX})`;
   else if (u.alphabet === 'ascii_printable') expr += `.regex(${ASCII_RX})`;

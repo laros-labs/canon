@@ -1,0 +1,39 @@
+canon 0.9
+
+fragment area canon_targets
+
+-- Direct first-class JSON Schema Draft 2020-12 emitter (--target json-schema, E338 / W339).
+pub enum JsonSchemaStrictMode = js_mode_best_effort | js_mode_strict
+
+pub enum JsonSchemaRecursionMode = js_rec_unroll | js_rec_cyclic_ref
+
+pub enum JsonSchemaResidualAction = js_residual_none | js_residual_emit_x_meta | js_residual_error_e338
+
+pub rule json_schema_residual_action(mode: JsonSchemaStrictMode, has_residual: Bool) -> JsonSchemaResidualAction
+  because "Unrepresentable JSON Schema residuals emit nothing when absent, x-canon metadata in best-effort mode, and E338 in strict mode."
+  = if not has_residual then js_residual_none else if mode == js_mode_strict then js_residual_error_e338 else js_residual_emit_x_meta
+
+pub rule resolve_json_schema_recursion(explicit_cyclic: Bool, max_depth: Int) -> JsonSchemaRecursionMode
+  because "Recursive types unroll in JSON Schema when not explicitly cyclic and max_depth <= 8; otherwise they emit cyclic $ref definitions."
+  = if not explicit_cyclic and max_depth <= 8 then js_rec_unroll else js_rec_cyclic_ref
+
+law json_schema_residual_action_sound [pure]
+  because "json_schema_residual_action emits none iff no residual exists, E338 iff strict with residual, and x-meta iff best-effort with residual."
+{
+  for any mode: JsonSchemaStrictMode, has_residual: Bool:
+    ((json_schema_residual_action(mode, has_residual) == js_residual_none) == (not has_residual)) and ((json_schema_residual_action(mode, has_residual) == js_residual_error_e338) == (has_residual and mode == js_mode_strict)) and ((json_schema_residual_action(mode, has_residual) == js_residual_emit_x_meta) == (has_residual and mode == js_mode_best_effort))
+}
+
+law resolve_json_schema_recursion_sound [pure]
+  because "resolve_json_schema_recursion unrolls iff not explicit_cyclic and max_depth <= 8, emitting cyclic $ref otherwise."
+{
+  for any explicit_cyclic: Bool, depth: Int(min: 0, max: 16):
+    (resolve_json_schema_recursion(explicit_cyclic, depth) == js_rec_unroll) == (not explicit_cyclic and depth <= 8)
+}
+
+example "T8 direct JSON Schema residual and recursion policies"
+  because "Verifies residual handling across modes and recursion unroll boundary at depth 8 vs 9."
+{
+  expect json_schema_residual_action(js_mode_best_effort, false) == js_residual_none and json_schema_residual_action(js_mode_strict, false) == js_residual_none and json_schema_residual_action(js_mode_best_effort, true) == js_residual_emit_x_meta and json_schema_residual_action(js_mode_strict, true) == js_residual_error_e338
+  expect resolve_json_schema_recursion(false, 0) == js_rec_unroll and resolve_json_schema_recursion(false, 8) == js_rec_unroll and resolve_json_schema_recursion(false, 9) == js_rec_cyclic_ref and resolve_json_schema_recursion(true, 2) == js_rec_cyclic_ref
+}

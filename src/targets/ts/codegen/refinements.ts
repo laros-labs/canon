@@ -73,6 +73,7 @@ export function compileRuntimeRefinementCheck(valExpr: string, t: SemType, label
       if (t.alphabet === 'hex') checks.push(`/^[0-9a-fA-F]*$/.test(${valExpr})`);
       if (t.alphabet === 'ascii_printable') checks.push(`/^[\\x20-\\x7e]*$/.test(${valExpr})`);
       if (t.format !== undefined) checks.push(`checkStringFormat(${valExpr}, ${JSON.stringify(t.format)})`);
+      if (t.pattern !== undefined) checks.push(`new RegExp(${JSON.stringify(t.pattern)}, "u").test(${valExpr})`);
     }
     if (checks.length === 0) return null;
     return `checkRefinement(${checks.join(' && ')}, ${JSON.stringify(`Refinement failed on ${label}`)});`;

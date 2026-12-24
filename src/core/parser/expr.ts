@@ -183,7 +183,16 @@ function parseSet(p: ParserCursor, allowBrace: boolean): Expr {
 function parseRange(p: ParserCursor, allowBrace: boolean): Expr {
   const left = parseAdd(p, allowBrace);
   if (p.matchPunct('..')) {
-    const right = parseAdd(p, allowBrace);
+    const dotSpan = p.prev().span;
+    const right: Expr =
+      p.atPunct(')') || p.atPunct(',')
+        ? {
+            kind: 'int',
+            raw: String(Number.MAX_SAFE_INTEGER),
+            value: String(Number.MAX_SAFE_INTEGER),
+            span: makeSpan(dotSpan.end, dotSpan.end),
+          }
+        : parseAdd(p, allowBrace);
     return { kind: 'binary', op: '..', left, right, span: makeSpan(left.span.start, right.span.end) };
   }
   return left;

@@ -13,7 +13,7 @@ export type CanonValue =
   | { readonly kind: 'timestamp'; readonly ticks: bigint }
   | { readonly kind: 'duration'; readonly ticks: bigint }
   | { readonly kind: 'string'; readonly value: string }
-  | { readonly kind: 'enum'; readonly area: string; readonly name: string; readonly member: string; readonly ordinal: number }
+  | { readonly kind: 'enum'; readonly area: string; readonly name: string; readonly member: string; readonly ordinal: number; readonly intValue?: number }
   | { readonly kind: 'lattice'; readonly area: string; readonly name: string; readonly member: string; readonly ordinal: number }
   | { readonly kind: 'option'; readonly value: CanonValue | null }
   | { readonly kind: 'result'; readonly ok: boolean; readonly value: CanonValue }
@@ -170,6 +170,9 @@ export function compareCanonValues(a: CanonValue, b: CanonValue): number {
       if (areaCmp !== 0) return areaCmp;
       const nameCmp = cmpCodePoint(a.name, ob.name);
       if (nameCmp !== 0) return nameCmp;
+      if (a.kind === 'enum' && ob.kind === 'enum' && a.intValue !== undefined && ob.intValue !== undefined) {
+        return a.intValue - ob.intValue;
+      }
       return a.ordinal - ob.ordinal;
     }
     case 'option': {

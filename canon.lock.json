@@ -8,8 +8,8 @@
       "src/cli/canon_cli_workspace.rules.canon.ts": "6c25ec129bf4081c521a0e712da5c54532d0f1482ce8f012e5937e82a3535d27",
       "src/cli/canon_cli_workspace.types.canon.ts": "6f36f74a1b5f219d30a403a1cf9fd663337a7f72a9729a0f5b87630088aaeb0b",
       "src/core/_runtime.canon.ts": "3853d3cae7625687307994b25da5387a7f8c8463beea73c911159905491b281f",
-      "src/core/canon_core.rules.canon.ts": "43473e0ea063fdef26393773021b17a85e11c1d2f13b67ba4776a5025fe93710",
-      "src/core/canon_core.types.canon.ts": "8e3c223118a4da6f7c094625a7d9b3aa468a18f33ce9d04da70fb22d0c7050d3",
+      "src/core/canon_core.rules.canon.ts": "b2d54d7313be39fd2e4f5bbc4be61d862c5c60c24c8c71f2c2b2c0c466eb8830",
+      "src/core/canon_core.types.canon.ts": "4b81cf06a9197764768bbcc1f9e1782b74b20eebe1ccd07cbe256d0eee216e2d",
       "src/core/canon_guardrails.rules.canon.ts": "b835b0c61c9a9109edce380cee47f0016c7b92a1d7e2d4838c85a03bca35ec8f",
       "src/core/canon_guardrails.types.canon.ts": "b09e9c0ddd45e356270ce5d8039acde2546cbe61e448af3d5b09cda5acafeeb1",
       "src/core/canon_registry.rules.canon.ts": "df9ee9480aaefa99e468a4b3d0598b8d5cbaaf28cf544c1f610000054860989f",
@@ -18,11 +18,12 @@
       "src/core/task/canon_task.rules.canon.ts": "c3b6283dff75aa4e19a950470cd896243c2b8b8544156b74695c31584a7e0c47",
       "src/core/task/canon_task.types.canon.ts": "26c6c193bd7b4cf0a9337923bb5444bfceda6403297e81a566edffcc431e23a2",
       "src/targets/_runtime.canon.ts": "502fb9a8482c0602662bdde01206c5172847cca04311dfe61d66f5295cecec53",
-      "src/targets/canon_targets.rules.canon.ts": "8f6d48f327ada8122958258517e87c3fdaee4672265e17bb5172f6192a7a933c",
+      "src/targets/canon_targets.rules.canon.ts": "a7d60144c563480b879dacf952dd23ab3a0045e577e4d7d6fb9c05c2e2fef814",
+      "src/targets/canon_targets.types.canon.ts": "2cc4cb0d07e1ec2434508d7973745182df7db9ddf97acb1467fbcc5bf0ae47e7",
       "src/targets/python/canon_python.rules.canon.ts": "290113e6d727a470cfe9598bb829021a218d7cea3ad5951092f2e07453d60fd3",
       "src/targets/python/canon_python.types.canon.ts": "5ff88937d9ba7bc6b6ac95803e4d6a169a8735a2145fb8eeff01d5f12b7602c8",
-      "src/targets/ts/canon_typescript.rules.canon.ts": "01ff50aa563438b2f644ac8eb6d60801d2809f86d438a62dbb846d9c01197069",
-      "src/targets/ts/canon_typescript.types.canon.ts": "54f23045354239d9139e8f6de9568d8fda7092cf940df7e00c84585c73416e22"
+      "src/targets/ts/canon_typescript.rules.canon.ts": "0e7a8dc936ebc9a8d698d3dcb96c4232fbd6d4163e7b37216636a3424d215d57",
+      "src/targets/ts/canon_typescript.types.canon.ts": "0acbae6924d2b905db85b9fdef1e8c8e8ea87779e2475a2286e5e89b5244b8f2"
     }
   }
 }

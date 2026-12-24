@@ -369,6 +369,11 @@ async function runCodegenSingle(args: readonly string[]): Promise<number> {
     const { pythonFamilyEmitter } = await import('../targets/python/family.ts');
     registry.register(pythonFamilyEmitter);
   }
+  const lowerTargets = new Set(effectiveTargets.map(t => t.trim().toLowerCase()));
+  if ((parsed.listTargets || lowerTargets.has('json-schema') || lowerTargets.has('jsonschema')) && !registry.has('json-schema')) {
+    const { jsonSchemaEmitter } = await import('../targets/json-schema/emitter.ts');
+    registry.register(jsonSchemaEmitter);
+  }
   const targetOptions = buildCodegenTargetOptions(cfgRes.config, parsed.usedExplicitOutDir, parsed.usedExplicitFiles);
   return executeCodegen({ ...parsed, targets: effectiveTargets }, registry, loadedIds, targetOptions);
 }

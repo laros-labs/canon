@@ -29,9 +29,17 @@ export function formatLatticeDecl(d: LatticeDecl): string {
 }
 
 export function formatEnumDecl(d: EnumDecl, cc: CommentCursor): string {
+  const backing = d.backingType !== undefined ? `: ${d.backingType}` : '';
+  const variantText = d.variants
+    .map((v, i) => {
+      const val = d.variantValues?.[i];
+      return val !== undefined ? `${v.name} = ${val}` : v.name;
+    })
+    .join(' | ');
+  const codecSuffix = d.codecOpts !== undefined ? ` codec ${formatCodecOpts(d.codecOpts, '', cc)}` : '';
   const lines: string[] = [
     suffixTrailing(
-      `enum ${d.name.name} = ${d.variants.map(v => v.name).join(' | ')}`,
+      `enum ${d.name.name}${backing} = ${variantText}${d.subDecls.length === 0 ? codecSuffix : ''}`,
       cc.takeSameLineTrailing(d.variants[d.variants.length - 1]!.span.end.line),
     ),
   ];
@@ -56,6 +64,9 @@ export function formatEnumDecl(d: EnumDecl, cc: CommentCursor): string {
       lines.push(suffixTrailing('  }', cc.takeSameLineTrailing(sub.span.end.line)));
     }
   }
+  if (d.subDecls.length > 0 && d.codecOpts !== undefined) {
+    lines.push(codecSuffix.trimStart());
+  }
   return lines.join('\n');
 }
 
@@ -66,14 +77,22 @@ function formatFieldDeclLine(f: FieldDecl, indent: string): string {
 export function formatRecordDecl(d: RecordDecl, cc: CommentCursor): string {
   const head = formatRecGenericHeader('record', d.name.name, d.isRec, d.typeParams, d.maxDepth);
   const whereSuffix = d.where !== undefined ? ` where ${formatExpr(d.where, '', cc)}` : '';
-  if (d.fields.length === 0) {
+  if (d.fields.length === 0 && (d.mixins === undefined || d.mixins.length === 0) && d.restField === undefined) {
     const codecSuffix = d.codecOpts !== undefined ? ` codec ${formatCodecOpts(d.codecOpts, '', cc)}` : '';
     return `${head} {}${whereSuffix}${codecSuffix}`;
   }
   const lines: string[] = [`${head} {`];
+  for (const m of d.mixins ?? []) {
+    appendComments(lines, cc.takeLeading(m.span.start.offset), '  ');
+    lines.push(suffixTrailing(`  ...${formatTypeExpr(m.target, '  ')}`, cc.takeSameLineTrailing(m.span.end.line)));
+  }
   for (const f of d.fields) {
     appendComments(lines, cc.takeLeading(f.span.start.offset), '  ');
     lines.push(suffixTrailing(formatFieldDeclLine(f, '  '), cc.takeSameLineTrailing(f.span.end.line)));
+  }
+  if (d.restField !== undefined) {
+    appendComments(lines, cc.takeLeading(d.restField.span.start.offset), '  ');
+    lines.push(suffixTrailing(`  ..${d.restField.name.name}: ${formatTypeExpr(d.restField.type, '  ')}`, cc.takeSameLineTrailing(d.restField.span.end.line)));
   }
   appendComments(lines, cc.takeLeading(d.where?.span.start.offset ?? d.codecOpts?.span.start.offset ?? d.span.end.offset), '  ');
   const codecSuffix = d.codecOpts !== undefined ? ` codec ${formatCodecOpts(d.codecOpts, '', cc)}` : '';
@@ -89,10 +108,11 @@ export function formatTypeDecl(d: TypeDecl, cc?: CommentCursor): string {
   if (d.def.kind === 'union') {
     const vs = d.def.variants.map(v => {
       if (v.namedFields !== undefined) {
+        const ms = (v.mixins ?? []).map(m => `...${formatTypeExpr(m.target)}`);
         const nfs = v.namedFields.map(
           nf => `${nf.name.name}: ${formatTypeExpr(nf.type)}${nf.defaultValue !== undefined ? ` = ${formatExpr(nf.defaultValue)}` : ''}`,
         );
-        return `${v.name.name} { ${nfs.join(', ')} }`;
+        return `${v.name.name} { ${[...ms, ...nfs].join(', ')} }`;
       }
       return v.payload.length === 0 ? v.name.name : `${v.name.name}(${v.payload.map(p => formatTypeExpr(p)).join(', ')})`;
     });

@@ -70,6 +70,8 @@ export interface TsFamilyCodegenConfig {
   readonly store_file_suffix?: string;
   readonly adapter_file_suffix?: string;
   readonly pub_only?: boolean;
+  readonly json_schema_ids?: boolean;
+  readonly one_of?: boolean;
 }
 
 export interface PythonFamilyCodegenConfig {
@@ -81,6 +83,8 @@ export interface PythonFamilyCodegenConfig {
   readonly store_file_suffix?: string;
   readonly adapter_file_suffix?: string;
   readonly pub_only?: boolean;
+  readonly json_schema_ids?: boolean;
+  readonly one_of?: boolean;
 }
 
 const VALID_SPLIT_KINDS = new Set<TsAppSplitKind>(DEFAULT_TS_APP_SPLITS);
@@ -110,6 +114,8 @@ const ALLOWED_TS_FAMILY_KEYS = new Set([
   'store_file_suffix',
   'adapter_file_suffix',
   'pub_only',
+  'json_schema_ids',
+  'one_of',
 ]);
 
 const ALLOWED_PYTHON_FAMILY_KEYS = new Set([
@@ -121,6 +127,8 @@ const ALLOWED_PYTHON_FAMILY_KEYS = new Set([
   'store_file_suffix',
   'adapter_file_suffix',
   'pub_only',
+  'json_schema_ids',
+  'one_of',
 ]);
 
 function parseFeatureList<F extends string>(
@@ -221,6 +229,9 @@ export function parseTsFamilyCodegenConfig(raw: TomlValue): TsFamilyCodegenConfi
   const enumStripPrefix =
     t.enum_strip_prefix !== undefined ? readTomlScalar(t.enum_strip_prefix, `${section}.enum_strip_prefix`, 'boolean', false) : undefined;
   const pubOnly = t.pub_only !== undefined ? readTomlScalar(t.pub_only, `${section}.pub_only`, 'boolean', false) : undefined;
+  const jsonSchemaIds =
+    t.json_schema_ids !== undefined ? readTomlScalar(t.json_schema_ids, `${section}.json_schema_ids`, 'boolean', false) : undefined;
+  const oneOf = t.one_of !== undefined ? readTomlScalar(t.one_of, `${section}.one_of`, 'boolean', false) : undefined;
   const areas = parseAreasTable(t.areas, `${section}.areas`);
   const imports = parseImportsTable(t.imports, `${section}.imports`);
   const enumPrefixes = parseEnumPrefixesTable(t.enum_prefixes, `${section}.enum_prefixes`);
@@ -250,6 +261,8 @@ export function parseTsFamilyCodegenConfig(raw: TomlValue): TsFamilyCodegenConfi
     ...(storeFileSuffix !== undefined ? { store_file_suffix: storeFileSuffix } : {}),
     ...(adapterFileSuffix !== undefined ? { adapter_file_suffix: adapterFileSuffix } : {}),
     ...(pubOnly !== undefined ? { pub_only: pubOnly } : {}),
+    ...(jsonSchemaIds !== undefined ? { json_schema_ids: jsonSchemaIds } : {}),
+    ...(oneOf !== undefined ? { one_of: oneOf } : {}),
   };
 }
 

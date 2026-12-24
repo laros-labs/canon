@@ -260,6 +260,15 @@ export function checkV06Builtin(
       }
       return { kind: 'int' };
     }
+    case 'value_of': {
+      if (!requireArity(1)) return { kind: 'int' };
+      const t = unwrapType(ops.synthExpr(args[0]!, ctx));
+      const isNumericEnum = (t.kind === 'enum' || t.kind === 'subset' || t.kind === 'lattice') && t.intValues !== undefined;
+      if (t.kind !== 'error' && !isNumericEnum) {
+        diag(ctx, 'E205', args[0]!.span, `"value_of" expects a numeric enum (: Int), got ${formatSemType(t)}.`);
+      }
+      return { kind: 'int' };
+    }
     case 'values': {
       if (!requireArity(1)) return { kind: 'error' };
       const t = unwrapType(ops.synthExpr(args[0]!, ctx));

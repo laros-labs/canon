@@ -292,9 +292,10 @@ export function compilePyDecodeValueExpr(
             : u.alphabet === 'ascii_printable'
               ? JSON.stringify('^[\\x20-\\x7e]*$')
               : 'None';
-      return u.base === 'int'
-        ? `_d_ref_int(${rawExpr}, ${pathExpr}, ${errsVar}, ${u.min}, ${u.max})`
-        : `_d_ref_str(${rawExpr}, ${pathExpr}, ${errsVar}, ${u.min}, ${u.max}, ${rx}${u.format !== undefined ? `, ${JSON.stringify(u.format)}` : ''})`;
+      if (u.base === 'int') return `_d_ref_int(${rawExpr}, ${pathExpr}, ${errsVar}, ${u.min}, ${u.max})`;
+      const fmtArg = u.format !== undefined ? JSON.stringify(u.format) : 'None';
+      const tail = u.pattern !== undefined ? `, ${fmtArg}, ${JSON.stringify(u.pattern)}` : u.format !== undefined ? `, ${fmtArg}` : '';
+      return `_d_ref_str(${rawExpr}, ${pathExpr}, ${errsVar}, ${u.min}, ${u.max}, ${rx}${tail})`;
     }
     case 'enum':
     case 'lattice':

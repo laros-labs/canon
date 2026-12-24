@@ -99,7 +99,7 @@ export function resolveAreaAppCodec(
         const cur = byTypeName.get(key) ?? owningCodec;
         let next = cur;
         const u = unwrapType(t.semType);
-        if (u.kind === 'enum' || u.kind === 'lattice') {
+        if ((u.kind === 'enum' && u.intValues === undefined) || u.kind === 'lattice') {
           const hasExplicitVariant = cur.enum_variants !== undefined && u.members.some(m => Object.hasOwn(cur.enum_variants!, m));
           if (!hasExplicitVariant) {
             const explicitPrefix = Object.hasOwn(enumPrefixes, key)

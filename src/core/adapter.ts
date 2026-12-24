@@ -46,7 +46,8 @@ export interface SpecAdapter<
 > {
   readonly name: string;
   readonly supportsEnvActions?: boolean;
-  init(atoms: OracleState['atoms'], handles: InitHandles, imported?: OracleState['imported']): Promise<Driver>;
+  readonly capabilities?: Readonly<Record<string, unknown>>;
+  init(atoms: OracleState['atoms'], handles: InitHandles, imported?: OracleState['imported'], worldSeed?: number): Promise<Driver>;
   step(driver: Driver, call: ActionCall, handles: StepHandles): Promise<ActionOutcome>;
   query?(driver: Driver, call: QueryCall, handles: QueryHandles): Promise<QueryOutcome>;
   project?(driver: Driver, handles: QueryHandles): Promise<Pick<OracleState, 'entities' | 'state'>>;

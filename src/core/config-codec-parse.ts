@@ -11,6 +11,8 @@ import type {
   CodecFieldCase,
   CodecFieldOptionMode,
   CodecIntMode,
+  CodecJsonSchemaMode,
+  CodecJsonSchemaRecursionMode,
   CodecOptionMode,
   CodecOptions,
   CodecTemporalMode,
@@ -216,6 +218,8 @@ export function parseAstCodecOpts(opts: CodecOpts | undefined): CodecOptions {
   let wire_require_defaults: boolean | undefined;
   let decimal: CodecDecimalMode | undefined;
   let temporal: CodecTemporalMode | undefined;
+  let json_schema: CodecJsonSchemaMode | undefined;
+  let json_schema_recursion: CodecJsonSchemaRecursionMode | undefined;
 
   for (const f of opts.fields) {
     switch (f.name.name) {
@@ -271,7 +275,7 @@ export function parseAstCodecOpts(opts: CodecOpts | undefined): CodecOptions {
       }
       case 'union_style': {
         const v = asStrLit(f.value);
-        if (v === 'tagged' || v === 'external' || v === 'untagged_exclusive') union_style = v;
+        if (v === 'tagged' || v === 'external' || v === 'untagged_exclusive' || v === 'untagged') union_style = v;
         break;
       }
       case 'tag_field':
@@ -301,6 +305,16 @@ export function parseAstCodecOpts(opts: CodecOpts | undefined): CodecOptions {
         if (v === 'iso_string' || v === 'epoch_ms' || v === 'temporal_api') temporal = v;
         break;
       }
+      case 'json_schema': {
+        const v = asStrLit(f.value);
+        if (v === 'best_effort' || v === 'strict') json_schema = v;
+        break;
+      }
+      case 'json_schema_recursion': {
+        const v = asStrLit(f.value);
+        if (v === 'unroll' || v === 'cyclic_ref') json_schema_recursion = v;
+        break;
+      }
     }
   }
   return {
@@ -320,6 +334,8 @@ export function parseAstCodecOpts(opts: CodecOpts | undefined): CodecOptions {
     ...(wire_require_defaults !== undefined ? { wire_require_defaults } : {}),
     ...(decimal !== undefined ? { decimal } : {}),
     ...(temporal !== undefined ? { temporal } : {}),
+    ...(json_schema !== undefined ? { json_schema } : {}),
+    ...(json_schema_recursion !== undefined ? { json_schema_recursion } : {}),
   };
 }
 

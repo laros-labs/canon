@@ -1,8 +1,8 @@
 # Diagnostic Codes
 
-Look up compiler diagnostics for syntax, types, and decisions and find the fields emitted in JSON.
+Look up compiler diagnostics for syntax, types, decisions, codecs, and boundaries, and find the fields emitted in JSON.
 
-`canon check --json` and `canon test --json` emit arrays of diagnostic objects when reporting diagnostics. Each object has `code`, `severity`, `file`, `span`, and `message`. The `area`, `because`, and `hint` fields are optional. A span has `start` and `end` positions with one-based `line` and `col` and a zero-based UTF-16 `offset`.
+`canon check --json` and `canon test --json` emit arrays of diagnostic objects when reporting diagnostics. Each object has `code`, `severity`, `file`, `span`, and `message`. The `area`, `because`, and `hint` fields are optional. A span has `start` and `end` positions with one-based `line` and `col` and a zero-based UTF-16 `offset`. Source-line echoing is suppressed for `E527` secret-scan findings.
 
 Use the exit status to distinguish failed checks from CLI errors. See [CLI and Manifest](./cli-and-manifest.md#exit-status).
 
@@ -37,7 +37,7 @@ Use the exit status to distinguish failed checks from CLI errors. See [CLI and M
 | `E212` | Impure in pure context                                                    |
 | `E213` | Temporal outside reachable                                                |
 | `E214` | Action called inside an expression                                        |
-| `E215` | Duplicate field assign                                                    |
+| `E215` | Duplicate field assign or conflicting `next_seq(state.<field>)`           |
 | `E216` | Cross area mutation                                                       |
 | `E217` | Rationale policy violation                                                |
 | `E218` | Unqualified state in hyperproperty                                        |
@@ -54,70 +54,98 @@ Use the exit status to distinguish failed checks from CLI errors. See [CLI and M
 | `E229` | Reads area cycle                                                          |
 | `W230` | Return reads a mutated field without `next`                               |
 
-## Decision coverage
+## Decision coverage, codecs, and 0.9 types
 
-| Code   | Meaning                                |
-| ------ | -------------------------------------- |
-| `E301` | Non-finite or oversized grid parameter |
-| `E302` | Incomplete domain                      |
-| `E303` | Overlapping clauses                    |
-| `E304` | Dead clause                            |
-| `E305` | Unresolved draft hole                  |
-| `E306` | Rule coverage cannot be decided        |
-| `W307` | Wildcard absorbed new variant          |
-| `W309` | Filter refinement may starve           |
+| Code   | Meaning                                                                                     |
+| ------ | ------------------------------------------------------------------------------------------- |
+| `E301` | Non-finite or oversized grid parameter                                                      |
+| `E302` | Incomplete domain                                                                           |
+| `E303` | Overlapping clauses                                                                         |
+| `E304` | Dead clause                                                                                 |
+| `E305` | Unresolved draft hole                                                                       |
+| `E306` | Rule coverage cannot be decided                                                             |
+| `W307` | Wildcard absorbed new variant                                                               |
+| `W309` | Filter refinement may starve                                                                |
+| `E310` | `ghost` rule declared `pub`                                                                 |
+| `E311` | Functional `with` update applied to a multi-variant union (match the variant first)         |
+| `E312` | Overlapping untagged exclusive union wire shapes (`WirePlan` disjointness check)            |
+| `E313` | Non-strict untagged exclusive union branch cannot be discriminated unambiguously            |
+| `E314` | Invalid record `where` refinement predicate                                                 |
+| `E315` | Tagged union discriminator collision across named or positional variants                    |
+| `E320` | Observable code reads, returns, or branches on `ghost` state, fields, or rules              |
+| `E322` | Lambda `fn(...) => ...` used outside a built-in `list_*` combinator lambda slot             |
+| `E323` | Non-lambda argument passed to a combinator lambda slot                                      |
+| `E324` | `list_dedup_by` / `list_group_by` key type does not satisfy `Eq` (and `Keyable`)            |
+| `E325` | Key or interval element type does not satisfy `Ord`                                         |
+| `E326` | `asc(...)` or `desc(...)` used outside a `list_sort_by` key lambda                          |
+| `E327` | `to_list(s)` requires an `Ord` element type in exported or effect runtime code              |
+| `E328` | Invalid `Decimal(P, S)` precision/scale or non-literal scale argument                       |
+| `E329` | Unclosed `list_fold` accumulator or unsupported `Decimal` arithmetic/widening               |
+| `E330` | Raw `/` operator used on `Decimal` (use `div_decimal(num, den, scale, mode)`)               |
+| `E331` | Structural mixin target is not a record, or variant mixin record has a `where` clause       |
+| `E332` | Cyclic structural mixin graph                                                               |
+| `E333` | Mixed-in field name collides with a prior mixin or local field                              |
+| `E334` | String enum assigns an integer backing value (add `: Int`)                                  |
+| `E335` | Numeric enum member is missing an explicit integer backing value                            |
+| `E336` | Duplicate integer backing value in a numeric enum                                           |
+| `E337` | String codec option (`enum_variants` or `strip_prefix`) applied to a numeric enum           |
+| `E338` | Predicate cannot be lowered to JSON Schema under `json_schema: "strict"`                    |
+| `W339` | Advisory warning for residual JSON Schema predicates under `json_schema: "best_effort"`     |
 
 `W308` is reserved for solver uncertainty.
 
 ## State and verification
 
-| Code   | Meaning                                                 |
-| ------ | ------------------------------------------------------- |
-| `E401` | Example failed                                          |
-| `E402` | Example called an action whose requirements failed      |
-| `E403` | Generated Python law failed or could not decode a value |
-| `E404` | Required construct outside the static Alloy subset      |
-| `E405` | Dead action                                             |
-| `W406` | Vacuous law                                             |
-| `E407` | Dangling entity reference                               |
-| `E408` | Assume references mutable state                         |
-| `E410` | Atom bound exceeded                                     |
-| `W411` | Example requires an external function during testing    |
-| `W412` | Possibly dead action                                    |
-| `W413` | Law outside the static Alloy subset                     |
-| `W414` | Draft statement hole hit                                |
-| `W415` | Cartesian law quantifier product                        |
+| Code   | Meaning                                                                                     |
+| ------ | ------------------------------------------------------------------------------------------- |
+| `E401` | Example failed                                                                              |
+| `E402` | Example called an action whose requirements failed                                          |
+| `E403` | Generated Python law failed or could not decode a value                                     |
+| `E404` | Required construct outside the static Alloy subset                                          |
+| `E405` | Dead action                                                                                 |
+| `W406` | Vacuous law                                                                                 |
+| `E407` | Dangling entity reference                                                                   |
+| `E408` | Assume references mutable state                                                             |
+| `E410` | Atom bound exceeded during verification                                                     |
+| `W411` | Example requires an external function during testing                                        |
+| `W412` | Possibly dead action                                                                        |
+| `W413` | Law outside the static Alloy subset                                                         |
+| `W414` | Draft statement hole hit                                                                    |
+| `W415` | Cartesian law quantifier product                                                            |
+| `E426` | Unindexed `instances(...)` scan in a `StorePort` spec (use an index or `scan_all(...)`)     |
+| `W431` | Explicit full scan `scan_all(...)` in `StorePort` code                                      |
 
 ## Bindings and boundaries
 
-| Code            | Meaning                                                                                                                          |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `E501`          | Missing bound export                                                                                                             |
-| `E502`          | Bound schema shape mismatch                                                                                                      |
-| `W503`          | Schema refinement could not be verified                                                                                          |
-| `E504`          | Unauthorized area import                                                                                                         |
-| `E505`          | Foreign enum branching (outside owning area and `[boundaries] enum_branch_allow`)                                                |
-| `E506`          | Oracle mismatch (checked before `E509` on adapter steps so returned errors surface directly)                                     |
-| `E507`          | Impure rule bind                                                                                                                 |
-| `E508`          | Unbound owned enum                                                                                                               |
-| `E509`          | Unmapped or mismatched entity/atom handle (reported after `E506` outcome comparison)                                             |
-| `E510`          | Missing adapter capability                                                                                                       |
-| `E511`          | Sibling boundary violation                                                                                                       |
-| `E512`          | Package boundary violation                                                                                                       |
-| `E513`          | Banned call violation                                                                                                            |
-| `W514`          | File size exceeded (source, test, spec, or bound adapter; error on `--ratchet` regression)                                       |
-| `W515`          | Duplicate or near-duplicate AST skeleton (source, spec, or bound adapter; error on `--ratchet` regression)                       |
-| `E516`          | Circular import cycle (`[boundaries] no_cycles`, boolean or scoped `{ folders?, except? }`)                                      |
-| `E517`          | Non-barrel cross-area import (`[boundaries] barrel`, string, scoped table, or array of rules)                                    |
-| `W518` / `E518` | Unused `pub` rule, grid, action, query, or type with zero callers under `caller_roots` (companions are not independent subjects) |
-| `E519`          | Unowned source file under `[boundaries] require_owned`                                                                           |
-| `E520`          | Disallowed file extension under `[boundaries] require_extensions`                                                                |
-| `E521`          | Test file or framework import outside `[hygiene].test_patterns`                                                                  |
-| `E522`          | Forbidden or disallowed import under `[boundaries] forbid_imports` or `allow_imports` (including banned dynamic imports)         |
-| `E523`          | Missing, stale, or invalid generated codegen artifact or `canon.lock.json` (`canon check --codegen`)                             |
-| `W524`          | Custom `--emitter` target in `canon.lock.json` skipped by built-in `canon check --codegen`                                       |
-| `W525`          | Handwritten TypeScript literal union or string enum duplicates a generated contract type                                         |
-| `W526`          | Handwritten TypeScript member array duplicates a generated enum, subset, or lattice member list                                  |
+| Code            | Meaning                                                                                                                                              |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `E501`          | Missing bound export                                                                                                                                 |
+| `E502`          | Bound schema shape mismatch                                                                                                                          |
+| `W503`          | Schema refinement could not be verified                                                                                                              |
+| `E504`          | Unauthorized area import                                                                                                                             |
+| `E505`          | Foreign enum branching (outside owning area and `[boundaries] enum_branch_allow`)                                                                    |
+| `E506`          | Oracle mismatch (checked before `E509` on adapter steps so returned errors surface directly)                                                         |
+| `E507`          | Impure rule bind                                                                                                                                     |
+| `E508`          | Unbound owned enum                                                                                                                                   |
+| `E509`          | Unmapped or mismatched entity/atom handle (reported after `E506` outcome comparison)                                                                 |
+| `E510`          | Missing adapter capability                                                                                                                           |
+| `E511`          | Sibling boundary violation                                                                                                                           |
+| `E512`          | Package boundary violation                                                                                                                           |
+| `E513`          | Banned call violation                                                                                                                                |
+| `W514`          | File size exceeded (source, test, spec, or bound adapter; error on `--ratchet` regression)                                                           |
+| `W515`          | Duplicate or near-duplicate AST skeleton (source, spec, or bound adapter; error on `--ratchet` regression)                                           |
+| `E516`          | Circular import cycle (`[boundaries] no_cycles`, boolean or scoped `{ folders?, except? }`)                                                          |
+| `E517`          | Non-barrel cross-area import (`[boundaries] barrel`, string, scoped table, or array of rules)                                                        |
+| `W518` / `E518` | Unused `pub` rule, grid, action, query, or type with zero callers under `caller_roots` (Zod companion imports satisfy usage; companions are not subjects) |
+| `E519`          | Unowned source file under `[boundaries] require_owned`                                                                                               |
+| `E520`          | Disallowed file extension under `[boundaries] require_extensions`                                                                                    |
+| `E521`          | Test file or framework import outside `[hygiene].test_patterns`                                                                                      |
+| `E522`          | Forbidden or disallowed import under `[boundaries] forbid_imports` or `allow_imports` (including banned dynamic imports)                             |
+| `E523`          | Missing, stale, orphaned, or invalid generated codegen artifact or `canon.lock.json` (`canon check --codegen`)                                       |
+| `W524`          | Custom `--emitter` target in `canon.lock.json` skipped by built-in `canon check --codegen`                                                           |
+| `W525`          | Handwritten TypeScript literal union or string enum duplicates a generated contract type (Zod companion imports recognized)                          |
+| `W526`          | Handwritten TypeScript member array or inline `z.enum([...])` duplicates a generated enum/subset/lattice (`*Wire`/`*Domain` type annotations exempt) |
+| `E527`          | Secret or forbidden filename detected by `@laros/celo/ci` when `[hygiene] scan_secrets = true` (masked preview and 64-hex SHA-256 fingerprint only)  |
 
 ## Governance and tasks
 

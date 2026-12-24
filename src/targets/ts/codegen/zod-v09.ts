@@ -184,6 +184,9 @@ export function zodIntervalWireCmpExpr(elem: SemType, opts: CodecOptions): strin
     return '_canonCmpCodePoint';
   }
   if (u.kind === 'enum' || u.kind === 'subset' || u.kind === 'lattice') {
+    if (u.intValues !== undefined) {
+      return '((a: number, b: number) => a - b)';
+    }
     const members = wireEnumMembers(u, opts);
     return `((a: string, b: string) => ${JSON.stringify(members)}.indexOf(a) - ${JSON.stringify(members)}.indexOf(b))`;
   }
@@ -211,8 +214,10 @@ export function appendZodV09Helpers(
       '  if (typeof v === "number") return Object.is(v, -0) ? "n:0" : `n:${String(v)}`;',
       '  if (typeof v === "string") {',
       '    if (mode === "decimal" && /^-?[0-9]+(?:\\.[0-9]+)?$/.test(v)) {',
-      '      const _n = v.includes(".") ? v.replace(/\\.?0+$/, "") : v;',
-      '      return `num:${_n === "-0" ? "0" : _n}`;',
+      '      const _neg = v.startsWith("-");',
+      '      const _abs = (_neg ? v.slice(1) : v).replace(/^0+(?=\\d)/, "");',
+      '      const _n = _abs.includes(".") ? _abs.replace(/\\.?0+$/, "") : _abs;',
+      '      return `num:${_n === "0" ? "0" : `${_neg ? "-" : ""}${_n}`}`;',
       '    }',
       '    if (mode === "timestamp" && /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}/.test(v) && (v.endsWith("Z") || /[+-]\\d{2}:\\d{2}$/.test(v))) {',
       '      const _ms = Date.parse(v);',
@@ -237,7 +242,7 @@ export function appendZodV09Helpers(
       '    if (typeof _o["epochNanoseconds"] === "bigint") return `ts:${(_o["epochNanoseconds"] as bigint).toString()}`;',
       '    if (mode === "decimal" && typeof _o["toString"] === "function" && _o["toString"] !== Object.prototype.toString) {',
       '      const _ds = String(_o);',
-      '      if (/^-?[0-9]+(?:\\.[0-9]+)?$/.test(_ds)) { const _n = _ds.includes(".") ? _ds.replace(/\\.?0+$/, "") : _ds; return `num:${_n === "-0" ? "0" : _n}`; }',
+      '      if (/^-?[0-9]+(?:\\.[0-9]+)?$/.test(_ds)) { const _neg = _ds.startsWith("-"); const _abs = (_neg ? _ds.slice(1) : _ds).replace(/^0+(?=\\d)/, ""); const _n = _abs.includes(".") ? _abs.replace(/\\.?0+$/, "") : _abs; return `num:${_n === "0" ? "0" : `${_neg ? "-" : ""}${_n}`}`; }',
       '    }',
       '    const _ks = Object.keys(_o).sort();',
       '    return `{${_ks.map((_k) => `${JSON.stringify(_k)}:${_canonMapKey(_o[_k])}`).join(",")}}`;',

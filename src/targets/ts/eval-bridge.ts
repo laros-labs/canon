@@ -9,7 +9,7 @@ import { irExprUsesTemporalOrStateRefs } from '../../core/ir/temporal.ts';
 import type { IrArea, IrExpr, IrQuantItem } from '../../core/ir/types.ts';
 import { makeStateReaderHooks, type RuntimeEntityPool, type RuntimeState } from '../../core/runtime/types.ts';
 import { finiteCardinality, unwrapType, type SemType } from '../../core/types.ts';
-import { wireToCanonValue } from './codec-marshal.ts';
+import { oracleToCanonValue } from './codec-marshal.ts';
 import { safeSample } from './runner-utils.ts';
 
 /** Converts an `OracleStateLike` snapshot into a `RuntimeState` for Core IR evaluation. */
@@ -20,7 +20,7 @@ export function oracleStateToRuntimeState(oracleState: OracleStateLike, area: Ar
     const elemType: SemType = tEntry?.semType ?? { kind: 'atom', area: area.areaName, name: k, fields: new Map() };
     atoms.set(
       k,
-      handles.map(h => wireToCanonValue(h, elemType, {}, area, program)),
+      handles.map(h => oracleToCanonValue(h, elemType, area, program)),
     );
   }
 
@@ -36,7 +36,7 @@ export function oracleStateToRuntimeState(oracleState: OracleStateLike, area: Ar
           const id = Number(String(h).split('#')[1] ?? 1);
           const rowObj = (row ?? {}) as Record<string, unknown>;
           const m = new Map<string, CanonValue>();
-          for (const [fn, ft] of fieldsSchema) m.set(fn, wireToCanonValue(rowObj[fn], ft, {}, area, program));
+          for (const [fn, ft] of fieldsSchema) m.set(fn, oracleToCanonValue(rowObj[fn], ft, area, program));
           outRows.set(id, m);
         }
       }
@@ -55,7 +55,7 @@ export function oracleStateToRuntimeState(oracleState: OracleStateLike, area: Ar
         const id = Number(String(h).split('#')[1] ?? 1);
         const rowObj = (row ?? {}) as Record<string, unknown>;
         const m = new Map<string, CanonValue>();
-        for (const [fn, fi] of fieldsSchema) m.set(fn, wireToCanonValue(rowObj[fn], fi.type, {}, area, program));
+        for (const [fn, fi] of fieldsSchema) m.set(fn, oracleToCanonValue(rowObj[fn], fi.type, area, program));
         live.set(id, m);
       }
     }
@@ -65,7 +65,7 @@ export function oracleStateToRuntimeState(oracleState: OracleStateLike, area: Ar
   const irArea = getOrLowerArea(area, program);
   const stateMap = new Map<string, CanonValue>();
   for (const sf of irArea.stateFields) {
-    stateMap.set(sf.name, wireToCanonValue(oracleState.state[sf.name], sf.type, {}, area, program));
+    stateMap.set(sf.name, oracleToCanonValue(oracleState.state[sf.name], sf.type, area, program));
   }
 
   let imported: Map<string, RuntimeState> | undefined;
@@ -262,7 +262,7 @@ function buildFallbackLawArbitrary(
         : undefined;
   if (named !== undefined && oracle.arbitraries[named] !== undefined) {
     const arb = oracle.arbitraries[named]!(oracleState) as fc.Arbitrary<unknown>;
-    return arb.map(raw => wireToCanonValue(raw, vType, {}, area, program));
+    return arb.map(raw => oracleToCanonValue(raw, vType, area, program));
   }
   const u = unwrapType(vType);
   if (u.kind === 'int') return fc.bigInt({ min: -1000n, max: 1000n }).map(value => ({ kind: 'int', value }));
@@ -314,17 +314,17 @@ export function sampleLawVarValues(
   if (u.kind === 'entity') {
     const src = u.area === area.areaName ? oracleState.entities : (oracleState.imported?.[u.area] as OracleStateLike | undefined)?.entities;
     const pool = src?.[u.name];
-    return pool instanceof Map ? [...pool.keys()].map(h => wireToCanonValue(h, vType, {}, area, program)) : [];
+    return pool instanceof Map ? [...pool.keys()].map(h => oracleToCanonValue(h, vType, area, program)) : [];
   }
   if (u.kind === 'atom') {
     const src = u.area === area.areaName ? oracleState.atoms : (oracleState.imported?.[u.area] as OracleStateLike | undefined)?.atoms;
     const list = src?.[u.name] ?? [];
-    return list.map(h => wireToCanonValue(h, vType, {}, area, program));
+    return list.map(h => oracleToCanonValue(h, vType, area, program));
   }
   const named = vType.kind === 'refined_alias' ? vType.name : 'name' in u ? (u as { readonly name?: string }).name : undefined;
   if (named !== undefined && oracle.arbitraries[named] !== undefined) {
     const arb = oracle.arbitraries[named]!(oracleState) as fc.Arbitrary<unknown>;
-    return safeSample(arb, numRuns, seed).map(raw => wireToCanonValue(raw, vType, {}, area, program));
+    return safeSample(arb, numRuns, seed).map(raw => oracleToCanonValue(raw, vType, area, program));
   }
   const finite = enumerateFiniteValues(vType, area, program, { allowOpaqueLeaf: false, maxSize: numRuns });
   if (finite !== null) return finite;

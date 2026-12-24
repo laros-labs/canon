@@ -7,10 +7,10 @@ Use generated oracles and adapters to compare a live implementation with its Can
 Save a minimal stateful spec as `specs/counter.canon`.
 
 ```canon
-canon 0.8
+canon 0.9
 
 area counter
-  binds adapter memory = "../tests/counter.adapter.ts"::counterAdapter
+  binds adapter memory = "../tests/counter.adapter.ts"::counterAdapter with { int: "number" }
 
 type Step = Int where self >= 1 and self <= 5
 
@@ -72,7 +72,11 @@ specs/counter.canon:4:26: error: Adapter "memory" outcome mismatch on "increment
   hint: Trace: increment({"delta":{"$int":"1"}})
 ```
 
-Beyond stateful adapter fuzzing, `canon test` verifies `binds schema` types against Zod, Standard Schema, or Pydantic v2 definitions, runs `[pure]` laws and `binds fn` exports, checks `[any]` state laws and `[reachable]` temporal properties (`once`, `historically`, `next(...)`), runs identical sequences against multiple `binds adapter` targets as twin checks, and tests overlapping action pairs for linearizability under `--concurrency`. Use `--area`, `--adapter`, `--all`, `--runs`, `--seed`, `--draft`, `--replay-witnesses`, and `--quiet-warnings` (repo-wide `W514`/`W515` warnings stay silenced by default in `canon test`) to focus or reproduce runs. Declaration and oracle ordering is canonicalized by symbol name so moving declarations between `fragment area` files preserves seed exploration deterministically.
+Beyond stateful adapter fuzzing, `canon test` verifies `binds schema` types against Zod 4, Standard Schema, or Pydantic v2 definitions, runs `[pure]` laws and `binds fn` exports, checks `[any]` state laws and `[reachable]` temporal properties (`once`, `historically`, `next(...)`), runs identical sequences against multiple `binds adapter` targets as twin checks, and tests overlapping action pairs for linearizability under `--concurrency`.
+
+Use `--area`, `--adapter`, `--all`, `--runs`, `--seed`, `--draft`, `--replay-witnesses`, `--coverage-report`, `--witness-cache <dir>`, `--no-witness-cache`, and `--quiet-warnings` (repo-wide `W514`/`W515` warnings stay silenced by default in `canon test`) to focus or reproduce runs. Narrowing `canon test --area <name>` skips workspace-wide cross-area ownership/import checks while keeping `binds schema`, `binds fn`, and `binds adapter` checks (`E501`/`E502`/`W503`/`E510`) active for the selected area. Declaration and oracle ordering is canonicalized by symbol name so moving declarations between `fragment area` files preserves seed exploration deterministically.
+
+When a bound adapter lacks `hydrate()`, `[reachable]` search replays only `init()`-rooted `example` prefixes (keeping full example traces ahead of sub-prefixes so long traces never evict shorter complete examples). When `hydrate()` is implemented or the area has `reads` dependencies, cross-area `given`-seeded examples and sampled imported worlds feed constructed fallback search with `stateOrigin: "constructed"`, calling `hydrate()` whenever local or imported entities differ from initial state.
 
 ## Implement an adapter
 
@@ -80,18 +84,26 @@ Beyond stateful adapter fuzzing, `canon test` verifies `binds schema` types agai
 
 Import `SpecAdapter` from `@laros/canon`. Its type parameters describe the driver, oracle state, and action and query inputs and outputs. TypeScript adapter methods return promises.
 
-| Method                            | Contract                                                    |
-| --------------------------------- | ----------------------------------------------------------- |
-| `init(atoms, handles, imported?)` | Create the driver and bind existing atoms.                  |
-| `step(driver, call, handles)`     | Invoke an action and return its outcome.                    |
-| `query(driver, call, handles)`    | Optionally probe the driver without advancing state.        |
-| `project(driver, handles)`        | Optionally report the current entities and singleton state. |
-| `hydrate(state, handles)`         | Optionally initialize a driver from an oracle snapshot.     |
-| `teardown(driver)`                | Optionally release driver resources.                        |
+| Method                                          | Contract                                                                        |
+| ------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `init(atoms, handles, imported?, worldSeed?)`     | Create the driver, receive optional `imported` state and `worldSeed`, bind atoms. |
+| `step(driver, call, handles)`                     | Invoke an action and return its outcome.                                        |
+| `query(driver, call, handles)`                    | Optionally probe the driver without advancing state.                            |
+| `project(driver, handles)`                        | Optionally report the current entities and singleton state.                     |
+| `hydrate(state, handles)`                         | Optionally initialize a driver from a full `OracleState` snapshot (incl. `imported`). |
+| `teardown(driver)`                                | Optionally release driver resources.                                            |
 
 An action outcome has an `action` name and either a `result` on success or an `error` on refusal. A `Unit` action can omit `result`.
 
-`InitHandles` exposes `bind(handle, realId)`, `toReal(handle)`, and `toSpec(kind, realId)` so `init` and `hydrate` can register existing atoms and entities. `StepHandles` adds `created(kind, realId)` and `chose(varName, realValue)` so optimistic allocations and `choose` witness choices match the oracle. Read-only `query` and `project` calls receive `QueryHandles` (`toReal` and `toSpec`), and adapters that handle `env action` transitions set `supportsEnvActions: true`.
+`InitHandles` exposes `bind(handle, realId)`, `toReal(handle)`, and generic `toSpec<K extends string>(kind: K, realId: string): EntityHandle<K> | undefined` so `init` and `hydrate` can register existing atoms and entities with full handle-kind narrowing. `StepHandles` adds `created<K extends string>(kind: K, realId: string): EntityHandle<K>` and `chose<T>(varName: string, realValue: T)` so optimistic allocations and `choose` witness choices match the oracle. Read-only `query` and `project` calls receive `QueryHandles` (`toReal` and generic `toSpec<K>`), and adapters that handle `env action` transitions set `supportsEnvActions: true`.
+
+When using `[codegen.ts]` with `features = ["adapter"]`, Canon generates `create<Area>SpecAdapter<Driver, RawAudit>(hooks)` (note: `pub_only = true` applies to `app` and `zod` surfaces and is excluded from `adapter` generation):
+
+- `hooks.init(worldSeed, atoms, handles, imported)` creates your driver with optional `worldSeed` and `imported` upstream states.
+- `hooks.hydrate(driver, state, handles)` forwards the full `OracleState` (including `state.imported`) after re-binding atoms and calling `hooks.init`.
+- `hooks.ghostWitnesses` (`GhostWitnesses<Driver = unknown, RawAudit = unknown>`) passes trailing `(driver, handles)` into `read<Entity>Ghost(row, handle, audit, driver, handles)` and `readStateGhost(..., audit, driver, handles)` so ghost observation hooks can query live driver state and translate handles without global singletons.
+
+For fast stateful twin testing without writing a custom harness first, `[codegen.ts]` / `[codegen.python]` with `features = ["store"]` emit `InMemory<Area>StorePort` (with `key`, `index`, `unique`, `acyclic`, and transaction semantics matching Core) so you can cross-check your production `StorePort` or `SpecAdapter` directly against an in-memory twin.
 
 In TypeScript workspaces that run unused-export checks such as `knip`, `canon test` writes `<gen_dir>/canon-binds.gen.ts` referencing every bound export. Under Bun, bound TypeScript modules load natively; under Node.js 22+, they are transpiled in-process while preserving `import.meta.url`, `import.meta.dirname`, and `import.meta.filename`.
 
@@ -113,23 +125,28 @@ Before `--concurrency` runs overlapping action pairs, Canon calls `hydrate` on a
 
 Use [wire codecs](./reference/wire-codecs.md) to map field names, optional values, integers, and tagged unions to the implementation's representation. In mixed TypeScript/Python repositories, suffix `binds fn`, `binds schema`, or `binds adapter` with `for typescript` or `for python` and select targets via `[project].targets` or `--target <id>`. See [bound law input products](./reference/state-and-laws.md#bound-law-input-products) to keep generated test domains compact.
 
-## Generate application contracts (`ts` & `python` with `features = ["app"]`)
+## Generate application contracts (`ts`, `python`, and `json-schema`)
 
-To consume strict boundary validators, pure decision functions, and immutable state transitions directly in application code without `fast-check` or `hypothesis` dependencies, run `canon codegen` with `--target ts --features app` (`<area>.contract.gen.ts`) or `--target python --features app` (`<area>_contract.py`):
+To consume strict boundary validators, Zod 4 / Pydantic v2 schemas, pure decision functions, and immutable state transitions directly in application code without `fast-check` or `hypothesis` dependencies, run `canon codegen` with Option A unified targets:
 
 ```bash
-canon codegen --target ts,python --features app --out-dir gen specs/
+canon codegen --target ts,python --features app,zod,pydantic --out-dir gen specs/
+canon codegen --target json-schema --out-dir gen/schemas specs/
 ```
 
-Each generated module exports:
+Each generated `app` module exports:
 
 - **Wire types & `DecodeResult` validators**: `decode<Type>` / `assert<Type>` in TypeScript (`decode_<type>` / `assert_<type>` in Python) honoring `[codec]`, area `codec with { ... }`, and per-type `binds schema` rules.
 - **Discriminated action & query envelopes**: `ActionInput`, `ActionOutcome`, `QueryInput`, `QueryOutcome`, `decodeActionInput` / `decode_action_input`, `decodeQueryInput` / `decode_query_input`, `<Area>Handlers`, and `dispatch<Area>Action` / `dispatch_<area>_action`.
 - **Pure decisions & immutable state engine**: wire-ergonomic wrappers for pure `rule`/`grid` callables plus `createInitial*State`, `canRun*Action`, `step*Action`, `run*Query`, and `check*Invariants`.
 
-For TypeScript monorepos, configuring `[codegen.ts]` with `features = ["app"]` in `canon.toml` emits modular split files (`_runtime<file_suffix>`, `<area>.types<file_suffix>`, `<area>.rules<file_suffix>`, `<area>.transitions<file_suffix>` for pure row-level DB transitions, and `<area>.machine<file_suffix>`, defaulting to `.gen.ts` or e.g. `.canon.ts`) directly into per-area package directories (`[codegen.ts.areas]` / `runtime_roots` / `[codegen.ts.imports]`), with optional `pub` visibility filtering (`pub rule` / `pub grid` / `pub type` / `pub enum` / `pub record` / `pub action` / `pub query` + `exports = "auto" | "pub_only"`, keeping unmarked transitively referenced types so `tsc --strict` stays green), `caller_roots` / `unused_pub` (`W518`/`E518`) / `unused_pub_ignore_areas`, `function_case = "camel"`, `enum_strip_prefix` / `[codegen.ts.enum_prefixes]`, `bigint_types` / `bigint_areas`, and root `canon.lock.json` SHA-256 verification via `canon codegen --target ts --check` and `canon check`.
+For TypeScript monorepos, configuring `[codegen.ts]` in `canon.toml` with `features = ["app", "zod"]` (or per-area `[codegen.ts.area_features]`) emits modular split files (`_runtime<file_suffix>`, `<area>.types<file_suffix>`, `<area>.rules<file_suffix>`, `<area>.transitions<file_suffix>` for pure row-level DB transitions, `<area>.zod<file_suffix>`, and `<area>.machine<file_suffix>`) directly into per-area package directories (`[codegen.ts.areas]` / `runtime_roots` / `[codegen.ts.imports]`), with:
 
-For boundary and hygiene CI enforcement in the same `canon check` run, configure `[boundaries]` (boolean or scoped `no_cycles` for `E516`, string/table/array `barrel` for `E517`, `enum_branch_allow` for `E505`, and `allow_imports` for `E522`), `[codegen.ts]` unused-`pub` detection (`unused_pub` / `caller_roots` / `unused_pub_ignore_areas` for `W518`/`E518`), and downward-only `canon check --ratchet` / `--ratchet-update` against `[hygiene]` line budgets (`max_spec_lines`, `max_adapter_lines`) and AST clone detection (`W514`/`W515`).
+- **Visibility filtering**: `pub` modifiers + `exports = "auto" | "pub_only"` (note: `pub_only` omits unused private `*Schema` aliases and does not filter `adapter` generation).
+- **JSON Schema 2020-12**: `json_schema_ids = true`, `one_of = true`, `union_style = "untagged" | "untagged_exclusive"`, and direct `--target json-schema` with `json_schema = "strict"`.
+- **Runtime & naming controls**: `decimal_runtime = "builtin" | "metior"`, `function_case = "camel"`, `enum_strip_prefix` / `[codegen.ts.enum_prefixes]`, `bigint_types` / `bigint_areas`, and root `canon.lock.json` SHA-256 verification via `canon codegen --target ts --check` and `canon check`.
+
+For boundary and hygiene CI enforcement in the same `canon check` run, configure `[boundaries]` (boolean or scoped `no_cycles` for `E516`, string/table/array `barrel` for `E517`, `enum_branch_allow` for `E505`, and `allow_imports` for `E522`), `[codegen.ts]` unused-`pub` detection (`unused_pub` / `caller_roots` / `unused_pub_ignore_areas` for `W518`/`E518`, recognizing `*.zod.canon.ts` imports), inline `z.enum` / `*Wire` / `*Domain` duplicate checks (`W525`/`W526`), `[hygiene]` secret scanning (`scan_secrets = true`), and downward-only `canon check --ratchet` / `--ratchet-update` against line budgets (`max_spec_lines`, `max_adapter_lines`) and AST clone detection (`W514`/`W515`).
 
 ## Replay counterexamples
 

@@ -180,7 +180,8 @@ export function resolveWirePlan(
 
     if (decl.def.kind === 'union' && entry.semType.kind === 'union') {
       const u = entry.semType;
-      const isUntagged = opts.union_style === 'untagged_exclusive';
+      const isUntaggedExclusive = opts.union_style === 'untagged_exclusive';
+      const isUntagged = isUntaggedExclusive || opts.union_style === 'untagged';
       const hasNamed = u.namedVariants !== undefined && u.namedVariants.size > 0;
       const defaultDisc = taggedUnionDefaultDiscriminator(hasNamed) === 'disc_tag' ? 'tag' : 'kind';
       const variants: ResolvedWireVariant[] = [];
@@ -220,7 +221,7 @@ export function resolveWirePlan(
         });
       }
 
-      if (isUntagged) {
+      if (isUntaggedExclusive) {
         diagnostics.push(
           ...checkUntaggedUnionShapes(
             area.areaName,
@@ -231,7 +232,7 @@ export function resolveWirePlan(
             decl.name.span,
           ),
         );
-      } else {
+      } else if (!isUntagged) {
         diagnostics.push(...checkTaggedUnionCollisions(area.areaName, decl.name.name, u, opts, file, decl.name.span));
       }
 
@@ -240,7 +241,7 @@ export function resolveWirePlan(
         area: area.areaName,
         kind: u.kind,
         effectiveCodec: opts,
-        unionStyle: isUntagged ? 'untagged_exclusive' : 'tagged',
+        unionStyle: isUntaggedExclusive ? 'untagged_exclusive' : isUntagged ? 'untagged' : 'tagged',
         variants,
         source: { area: area.areaName, symbol: decl.name.name, span: entry.span },
       });

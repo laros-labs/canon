@@ -268,6 +268,19 @@ export function evalV06Builtin(
       if (td.kind !== 'timestamp' && td.kind !== 'duration') throw new EvalAbortError('ticks_of expects Timestamp or Duration.');
       return { kind: 'int', value: td.ticks };
     }
+    case 'value_of': {
+      const v = ev(args[0]!);
+      if (v.kind === 'enum' && v.intValue !== undefined) {
+        return { kind: 'int', value: BigInt(v.intValue) };
+      }
+      if (v.kind === 'enum' || v.kind === 'lattice') {
+        const rawT = (program.areas.get(v.area) ?? area).types.get(v.name)?.semType;
+        const u = rawT !== undefined ? unwrapType(rawT) : undefined;
+        const iv = u !== undefined && (u.kind === 'enum' || u.kind === 'lattice') ? u.intValues?.get(v.member) : undefined;
+        if (iv !== undefined) return { kind: 'int', value: BigInt(iv) };
+      }
+      throw new EvalAbortError(`value_of expects a numeric enum (: Int), got ${v.kind}.`);
+    }
     case 'values': {
       const m = ev(args[0]!);
       if (m.kind !== 'map') throw new EvalAbortError(`values expects Map, got ${m.kind}.`);

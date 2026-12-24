@@ -21,7 +21,9 @@ Use this checklist for human spec PR reviews, automated review passes, or `canon
 
 ## 3. Types, Refinements, and Domain Modeling
 
-- **Make invalid states unrepresentable.** Prefer `enum`, `subset`, `partition`, `lattice`, tagged unions (`type U = a(T) | b`), and refined aliases (`type Cents = Int where self >= 0`) over unconstrained `Int` or `String` fields.
+- **Make invalid states unrepresentable.** Prefer `enum`, numeric `enum Name: Int = | m = 64` (with `value_of` and `E334`–`E337`), `subset`, `partition`, `lattice`, tagged or named-field unions (`type U = a { x: T } | b`), and refined aliases (`type Cents = Int where self >= 0`, `String(len: 1.., pattern: "...")`, `Decimal(P, S)`, `Interval<T>`) over unconstrained `Int` or `String` fields.
+- **Reuse shapes with structural mixins (`...MixIn`).** Share repeated record or union-variant fields and their conjoined `where` predicates via mixins (`E331`–`E333`) instead of copy-pasting fields across declarations.
+- **Model catchall objects with `..rest: Map<K, V>(len: ...)`.** Use flat catchall fields for extensible JSON objects and check that fixed keys do not collide with `rest` keys. Under `--target json-schema` with `json_schema = "strict"`, verify every refinement lowers without residual `E338` errors.
 - **Model monotonic floors with `lattice` and `join_over`.** Privacy tiers, severity levels, and permission floors belong in a `lattice` with `join_over` rather than manual integer comparisons.
 - **Traverse alias/parent chains with `terminal`.** Use `terminal(x in start: step_expr)` for linked optional lookups with automatic cycle detection (`none` on cycle) instead of hand-unrolling fixed-hop `match` pyramids.
 - **Pick tight `bound` values.** Keep `atom` and `entity` bounds small (typically 2–4) so exhaustive checks and property runs stay fast without starving multi-entity scenarios (`bound 3` covers chains like `a -> b -> c` and cycles `c -> a`).
@@ -40,6 +42,7 @@ Use this checklist for human spec PR reviews, automated review passes, or `canon
 - **Verify `next(...)` in action returns (`W230`).** Any `return` expression reading a field modified earlier in the same action must wrap it in `next(...)` (for example `return next(state.n)`), otherwise it reads pre-state.
 - **Verify state preservation on refusal.** Keep `refuse when` guards before state mutations so refused calls never leave partial updates behind.
 - **Do not over-constrain `assume`.** Overly narrow `assume` blocks silently exclude valid reachable/hydrated states and hide bugs. Put guaranteed domain properties in `invariant` instead. See [State and Laws](./reference/state-and-laws.md).
+- **Keep `ghost` state strictly non-interfering (`E320`).** `ghost` fields, `ghost var` state, `ghost rule` helpers, and `ghost { ... }` blocks may observe physical state and update ghost variables, but must never influence physical preconditions, refusals, mutations, or return values.
 - **Write structural `invariant` blocks.** Stateful areas should assert global invariants that must hold after every step (referential integrity, conservation, monotonicity, uniqueness), not only per-action return expectations.
 
 ## 6. Laws, Examples, and Exploration Health
@@ -50,6 +53,7 @@ Use this checklist for human spec PR reviews, automated review passes, or `canon
   - `[pure]` for stateless algebraic properties (idempotence, commutativity, monotonicity, round-trips).
   - `[any]` for invariants and rules evaluated from any hydrated valid state.
   - `[reachable]` for multi-step histories reachable from initial state and live stateful adapter fuzzing.
+- **Verify `hydrate()` and cross-area `given` coverage.** For `reads` areas whose `[reachable]` laws depend on upstream state, implement `hydrate(state, handles)` so directed BFS can seed cross-area `given` states under `stateOrigin: "constructed"` and verify them live (use `canon test --coverage-report` to spot `budget_exhausted` obligations).
 - **Keep `example` blocks grounded (`E205`).** Use `example` for readable regression traces and bug `repro` steps. Only `action` and `query` calls use `step`; call pure `rule` and `grid` functions directly inside `expect` or `let`.
 
 ## 7. Live Bindings, Adapters, and Codecs
@@ -58,17 +62,17 @@ Use this checklist for human spec PR reviews, automated review passes, or `canon
 - **Separate adapter authoring from implementation under `canon task`.** Keep `SpecAdapter` files out of the implementation agent's `allow_code` scope so implementation edits cannot adjust `project()` to mask discrepancies. See [Task Workflow](./TASK_WORKFLOW.md).
 - **Implement `project()` whenever possible.** Action return values alone miss silent state drift. `project()` compares real state against oracle state after every step and is required whenever a single step creates 2+ entities of one kind. See [Testing and Adapters](./TESTING_AND_ADAPTERS.md).
 - **Enforce handle discipline (`E509` / `E510`).** Call `handles.created(kind, realId)` in exact creation order, and bind every local entity in `state.entities` during `hydrate` with `handles.bind(h, realId)`.
-- **Verify explicit wire codecs.** Set `[codec]`, `area codec with { ... }`, or `binds ... with { ... }` explicitly (`int = "number"` for JSON/Python `int`, `field_case = "camel"` for camelCase JS APIs, explicit `option` mode), and verify cross-area imported types retain their expected codec. See [Wire Codecs](./reference/wire-codecs.md).
+- **Verify explicit wire codecs and `pub_only` surfaces.** Set `[codec]`, `area codec with { ... }`, or `binds ... with { ... }` explicitly (`int = "number"` for JSON/Python `int`, `field_case = "camel"` for camelCase JS APIs, explicit `option` mode), verify cross-area imported types retain their expected codec, and watch for unused `pub` exports (`W518`/`E518`) plus inline duplicate `z.enum` / `*Wire` / `*Domain` literals (`W525`/`W526`). See [Wire Codecs](./reference/wire-codecs.md).
 
 ## 8. Hygiene, Provenance, and Diff Review
 
 - **Write informative `because` rationales.** Each `because "..."` should document the domain rationale (and provenance tags such as `["ADR-012"]` when applicable) rather than restating the symbol name.
 - **Enforce line and clone ratchets (`W514` / `W515`).** Keep `.canon` specs and `SpecAdapter` files at or below 400 lines (`[hygiene] max_spec_lines` and `max_adapter_lines`) and run `canon check --ratchet` in CI so size and duplicate AST skeletons never regress.
-- **Require clean formatting and clean verification gates.** Before approving, confirm all gates pass with no unexplained warnings (`W230`, `W307`, `W309`, `W406`, `W415`, `W503`, `W514`, `W515`; see [Diagnostic Codes](./reference/diagnostics.md) and [CLI and Manifest](./reference/cli-and-manifest.md)):
+- **Require clean formatting and clean verification gates.** Before approving, confirm all gates pass with no unexplained warnings (`W230`, `W307`, `W309`, `W406`, `W415`, `W503`, `W514`, `W515`, `W518`, `W525`, `W526`; see [Diagnostic Codes](./reference/diagnostics.md) and [CLI and Manifest](./reference/cli-and-manifest.md)):
 
 ```bash
 canon fmt --check
 canon check --ratchet
-canon test
+canon test --coverage-report
 canon diff --strict
 ```

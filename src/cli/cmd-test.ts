@@ -205,6 +205,7 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
     contents,
     targets: cliTargets,
     skipHygiene: true,
+    skipImportBoundaries: isNarrowed,
   });
   if (!targetRes.ok) {
     console.error(`canon test: ${targetRes.error}`);

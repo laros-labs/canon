@@ -155,11 +155,20 @@ export function wireTypeTS(t: SemType, wireCtx: CompileContext, opts: CodecOptio
     case 'subset':
     case 'union':
       return wireCtx.tsNameByKey.get(typeKey(u.area, u.name)) ?? sanitizeIdent(u.name);
-    case 'record':
+    case 'record': {
       if (u.area !== undefined && u.name !== undefined) {
         return wireCtx.tsNameByKey.get(typeKey(u.area, u.name)) ?? sanitizeIdent(u.name);
       }
-      return `{ ${[...u.fields.entries()].map(([fn, ft]) => formatWireRecordField(fn, ft, wireCtx, opts)).join('; ')} }`;
+      const rest = u.restField;
+      const entries = [...u.fields.entries()].filter(([fn]) => rest === undefined || fn !== rest.name);
+      if (rest !== undefined) {
+        const restSig = `{ readonly [key: string]: ${wireTypeTS(rest.valueType, wireCtx, opts)} }`;
+        if (entries.length === 0) return restSig;
+        const fixedObj = `{ ${entries.map(([fn, ft]) => formatWireRecordField(fn, ft, wireCtx, opts)).join('; ')} }`;
+        return `${fixedObj} & ${restSig}`;
+      }
+      return `{ ${entries.map(([fn, ft]) => formatWireRecordField(fn, ft, wireCtx, opts)).join('; ')} }`;
+    }
     case 'option':
       if (needsBoxedOption(u.elem)) {
         return `({ readonly tag: 'none' } | { readonly tag: 'some'; readonly value: ${wireTypeTS(u.elem, wireCtx, opts)} })`;
@@ -218,6 +227,9 @@ export function tsAppIntervalWireCmpExpr(elem: SemType, opts: CodecOptions): str
     return 'compareCodePoints';
   }
   if (u.kind === 'enum' || u.kind === 'subset' || u.kind === 'lattice') {
+    if (u.intValues !== undefined) {
+      return '((a: number, b: number) => a - b)';
+    }
     const members = wireEnumMembers(u, opts);
     return `((a: string, b: string) => ${JSON.stringify(members)}.indexOf(a) - ${JSON.stringify(members)}.indexOf(b))`;
   }

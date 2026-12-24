@@ -50,7 +50,7 @@ export function resolveRequestedCodegenTargets(
       pushUnique(custom.id);
       continue;
     }
-    const available = [...new Set(['ts', 'python', ...registry.list().map(e => e.id)])].join(', ');
+    const available = [...new Set(['ts', 'python', 'json-schema', ...registry.list().map(e => e.id)])].join(', ');
     return { ok: false, error: `canon codegen: unknown target "${t}". Available target(s): ${available}` };
   }
   return { ok: true, ids };
@@ -168,6 +168,10 @@ export function buildCodegenTargetOptions(
       codec: config.codec,
       ...(pyCodegen !== undefined ? { codegen: pyCodegen } : {}),
       ...(needsFallbackDir(rawPy) ? { defaultOutDir: config.project.gen_dir } : {}),
+    },
+    'json-schema': {
+      codec: config.codec,
+      ...(usedExplicitOutDir ? {} : { defaultOutDir: config.project.gen_dir }),
     },
   };
 }

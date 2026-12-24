@@ -8,7 +8,7 @@ See [Language and Types](./language-and-types.md), [Decision Grids](./decision-g
 
 ```ebnf
 SpecFile        ::= VersionHeader AreaHeader UseDecl* Decl*
-VersionHeader   ::= "canon" "0" "." ("5" | "6" | "7" | "8")
+VersionHeader   ::= "canon" "0" "." ("5" | "6" | "7" | "8" | "9")
 
 AreaHeader      ::= "area" Ident AreaClause*
                   | "fragment" "area" Ident                      (* companion fragment file; no header clauses *)
@@ -58,34 +58,41 @@ LatticeDecl     ::= "lattice" Ident "=" Ident ("<" Ident)+
                   | "lattice" Ident "{" LatticeChain ("," LatticeChain)* ","? "}" (* partial-order Hasse chains *)
 LatticeChain    ::= Ident ("<" Ident)+
 
-EnumDecl        ::= "enum" Ident "=" Ident ("|" Ident)* EnumSubDecl*
+EnumDecl        ::= "enum" Ident (":" "Int")? "=" "|"? EnumVariant ("|" EnumVariant)* CodecOpts? EnumSubDecl*
+EnumVariant     ::= Ident ("=" IntLit)?                          (* integer value required iff ": Int" *)
 EnumSubDecl     ::= "subset" Ident "=" Ident ("|" Ident)*
                   | "partition" Ident "{" SubsetBind ("," SubsetBind)* ","? "}"
 SubsetBind      ::= Ident "=" Ident ("|" Ident)*
 
-TypeDecl        ::= "record" Ident TypeParams? "{" FieldDecl* "}"
-                  | "rec" "record" Ident TypeParams? "depth" IntLit "{" FieldDecl* "}"
-                  | "type" Ident TypeParams? "=" TypeDef
-                  | "rec" "type" Ident TypeParams? "depth" IntLit "=" TypeDef
+TypeDecl        ::= "record" Ident TypeParams? "{" RecordMember* "}" ("where" Expr)? CodecOpts?
+                  | "rec" "record" Ident TypeParams? "depth" IntLit "{" RecordMember* "}" ("where" Expr)? CodecOpts?
+                  | "type" Ident TypeParams? "=" TypeDef CodecOpts?
+                  | "rec" "type" Ident TypeParams? "depth" IntLit "=" TypeDef CodecOpts?
 OpaqueDecl      ::= "opaque" "type" Ident
 TypeParams      ::= "<" Ident ("," Ident)* ">"                     (* compile-time monomorphized *)
 
-TypeDef         ::= VariantDecl ("|" VariantDecl)+               (* tagged union, >= 2 variants *)
+RecordMember    ::= "..." TypeRef ("<" TypeExpr ("," TypeExpr)* ">")? ","?  (* structural mixin *)
+                  | ".." FieldName ":" "Map" "<" TypeExpr "," TypeExpr ">" GenBounds? ","? (* open catchall *)
+                  | "ghost"? FieldDecl
+
+TypeDef         ::= "|"? VariantDecl ("|" VariantDecl)+          (* tagged or named-field union, >= 2 variants *)
                   | TypeExpr ("where" Expr)?                     (* domain refinement over `self` *)
 
-FieldDecl       ::= FieldName ":" TypeExpr ","?
+FieldDecl       ::= FieldName ":" TypeExpr ("=" Expr)? ","?
 TypeRef         ::= (Ident "::")? Ident
 QualifiedName   ::= Ident ("::" Ident ("::" Ident)?)?
 
 TypeExpr        ::= PrimaryType "?"?
                   | TypeRef "in" "{" Ident ("," Ident)* "}"      (* inline finite enum subset *)
 
-PrimaryType     ::= TypeRef ("<" TypeExpr ("," TypeExpr)* ">")? GenBounds?
+PrimaryType     ::= "Decimal" "(" IntLit "," IntLit ")"
+                  | "Interval" "<" TypeExpr ">"
+                  | TypeRef ("<" TypeExpr ("," TypeExpr)* ">")? GenBounds?
                   | "{" FieldDecl+ "}"
                   | "(" TypeExpr ("," TypeExpr)* ")"
 
-GenBounds       ::= "(" FieldInitList ")"                        (* Contextual keys: len: a..b, alphabet: ascii_printable|utf8|digits|hex *)
-VariantDecl     ::= Ident ("(" TypeExpr ("," TypeExpr)* ")")?
+GenBounds       ::= "(" FieldInitList ")"                        (* len: a..b | a.., pattern: "...", alphabet: ..., format: ..., sample: [...] *)
+VariantDecl     ::= Ident ("{" RecordMember* "}" | "(" TypeExpr ("," TypeExpr)* ")")?
 ParamList       ::= Param ("," Param)*
 Param           ::= Ident ":" TypeExpr
 ```
@@ -96,13 +103,17 @@ Param           ::= Ident ":" TypeExpr
 Expr            ::= LetExpr
                   | IfExpr
                   | MatchExpr
-                  | ImpliesExpr
+                  | PipeExpr
 
 LetExpr         ::= "let" Ident (":" TypeExpr)? "=" Expr ";" Expr
 IfExpr          ::= "if" Expr "then" Expr "else" Expr
 MatchExpr       ::= "match" ("by" "priority")? HeaderExpr "{" MatchArm+ "}"
 MatchArm        ::= "|" Pattern "=>" Expr
+Pattern         ::= ("tuple" "(" PatternList ")" | VariantPat | Literal | Ident | "_")
+VariantPat      ::= QualifiedName ("{" PatField ("," PatField)* ("," "..")? "}" | "(" PatternList ")")?
+PatField        ::= FieldName (":" Pattern)?                     (* omitted ": Pattern" puns the field name *)
 
+PipeExpr        ::= ImpliesExpr ("|>" ImpliesExpr)*              (* left-to-right pipeline *)
 QuantifiedExpr  ::= ("all" | "exists") "(" Ident "in" Expr ":" Expr ")"
 ImpliesExpr     ::= OrExpr ("implies" ImpliesExpr)?              (* right-associative *)
 OrExpr          ::= AndExpr ("or" AndExpr)*
@@ -112,7 +123,7 @@ NotExpr         ::= "not" NotExpr | CmpExpr
 CmpExpr         ::= SetExpr (CmpOp SetExpr)?                     (* non-associative *)
 CmpOp           ::= "==" | "!=" | "<" | "<=" | ">" | ">=" | "in" | "not" "in"
 SetExpr         ::= RangeExpr (("union" | "inter" | "diff") RangeExpr)*
-RangeExpr       ::= AddExpr (".." AddExpr)?
+RangeExpr       ::= AddExpr (".." AddExpr?)?                     (* open-ended "a.." in GenBounds *)
 AddExpr         ::= MulExpr (("+" | "-") MulExpr)*
 MulExpr         ::= UnaryExpr (("*" | "div" | "mod") UnaryExpr)*
 UnaryExpr       ::= "-" UnaryExpr | PostfixExpr
@@ -126,7 +137,9 @@ PostfixOp       ::= "." (FieldName | IntLit)                       (* `.0`, `.1`
 A block header (`HeaderExpr`) is an `ImpliesExpr` with postfix record updates and named record literals disabled at the outer level. Wrap a record literal, update, or expression-level `if`, `let`, or `match` in parentheses to use it before a block.
 
 ```ebnf
-ArgList         ::= Expr ("," Expr)*
+ArgList         ::= ArgItem ("," ArgItem)*
+ArgItem         ::= LambdaExpr | Expr
+LambdaExpr      ::= "fn" "(" ParamList? ")" "=>" Expr            (* combinator lambda slots only, E322 *)
 FieldInitList   ::= FieldInit ("," FieldInit)* ","?
 FieldInit       ::= FieldName ":" Expr
 MapEntry        ::= Expr "->" Expr
@@ -149,7 +162,8 @@ PrimaryNoBraceExpr ::= Literal
                   | "[" Expr "for" Ident "in" Expr ("where" Expr)? "]"
                   | "(" Expr ("," Expr)* ")"                       (* 1 = group, >=2 = tuple *)
 
-BuiltinCall     ::= ("some" | "ok" | "err" | "is_ok" | "is_err" | "live" | "instances"
+BuiltinCall     ::= ("some" | "ok" | "err" | "is_ok" | "is_err" | "live" | "instances" | "scan_all"
+                    | "next_seq" | "value_of" | "asc" | "desc"
                     | "bottom" | "top" | "at" | "next" | "once" | "historically"
                     | "map_empty" | "unchanged")
                     "(" ArgList? ")"
@@ -163,10 +177,15 @@ Literal         ::= IntLit | StringLit | BoolLit
 
 ```ebnf
 AtomDecl        ::= "atom" Ident ("bound" IntLit)? ("{" FieldDecl* "}")?
-EntityDecl      ::= "entity" Ident ("bound" IntLit)? "{" EntityField* "}"
-EntityField     ::= ("static" | "var")? FieldName ":" TypeExpr ("=" Expr)? ","? (* omitted mutability defaults to static *)
+EntityDecl      ::= "entity" Ident ("bound" IntLit)? "{" EntityMember* "}"
+EntityMember    ::= EntityConstraint
+                  | ("ghost" | "static" | "var")* FieldName ":" TypeExpr ("=" Expr)? ","?
+EntityConstraint ::= "key" "(" FieldName ("," FieldName)* ")"
+                  | "index" "(" FieldName ("," FieldName)* ")"
+                  | "unique" "(" FieldName ("," FieldName)* ")"
+                  | "acyclic" "(" FieldName ")"
 StateDecl       ::= "state" "{" StateField+ "}"
-StateField      ::= FieldName ":" TypeExpr "=" Expr ","?
+StateField      ::= "ghost"? FieldName ":" TypeExpr "=" Expr ","?
 
 AssumeDecl      ::= "assume" Ident Because "{" Expr "}"
 InvariantDecl   ::= "invariant" Ident ("[" "inductive" "]")? Because "{" Expr "}"
@@ -176,15 +195,15 @@ CheckStmt       ::= "let" Ident (":" TypeExpr)? "=" Expr
                   | RefuseClause
                   | "check" QualifiedName "(" ArgList? ")"
 
-EffectDecl      ::= "effect" Ident "(" ParamList? ")" Because "{" EffectStmt* "}"
+EffectDecl      ::= "ghost"? "effect" Ident "(" ParamList? ")" Because "{" EffectStmt* "}"
 
-QueryDecl       ::= ("@" Ident)* "query" Ident "(" ParamList? ")"
+QueryDecl       ::= ("@" Ident)* "ghost"? "query" Ident "(" ParamList? ")"
                     ("->" TypeExpr)? ("!" TypeExpr)?
                     Because "{" QueryBody "}"
 QueryBody       ::= RequiresClause* (CheckCallStmt | NonAllocLetStmt | RefuseClause)* ReturnStmt?
 NonAllocLetStmt ::= "let" Ident (":" TypeExpr)? "=" Expr
 
-ActionDecl      ::= "env"? ("@" Ident)* "action" Ident "(" ParamList? ")"
+ActionDecl      ::= "env"? ("@" Ident)* "ghost"? "action" Ident "(" ParamList? ")"
                     ("->" TypeExpr)?
                     ("!" TypeExpr)?
                     Because

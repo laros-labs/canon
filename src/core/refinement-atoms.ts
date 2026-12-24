@@ -64,3 +64,18 @@ export function flipComparisonOp(op: ComparisonOp): ComparisonOp {
   if (op === '>=') return '<=';
   return '==';
 }
+
+export function unwrapSomeExpr(expr: Expr): Expr | null {
+  const e = unwrapParen(expr);
+  if (e.kind === 'builtin' && e.name === 'some' && e.args.length === 1) return e.args[0]!;
+  if (
+    e.kind === 'call' &&
+    e.args.length === 1 &&
+    e.callee.kind === 'ref' &&
+    e.callee.name.segments.length === 1 &&
+    e.callee.name.segments[0]!.name === 'some'
+  ) {
+    return e.args[0]!;
+  }
+  return null;
+}

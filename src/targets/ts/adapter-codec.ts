@@ -98,8 +98,9 @@ export function wrapAdapterWithCodec(raw: AnySpecAdapter, area: AreaEnv, program
   return {
     name: raw.name,
     ...(raw.supportsEnvActions !== undefined ? { supportsEnvActions: raw.supportsEnvActions } : {}),
-    init(atoms, handles, imported) {
-      return raw.init(atoms, handles, imported !== undefined ? marshalImported(imported, opts, program) : undefined);
+    ...(raw.capabilities !== undefined ? { capabilities: raw.capabilities } : {}),
+    init(atoms, handles, imported, worldSeed) {
+      return raw.init(atoms, handles, imported !== undefined ? marshalImported(imported, opts, program) : undefined, worldSeed);
     },
     ...(typeof raw.hydrate === 'function'
       ? {

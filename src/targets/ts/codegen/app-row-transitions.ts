@@ -242,16 +242,27 @@ function emitSingleRowTransition(
   }
 
   const createdEntries: string[] = [];
+  const createdOmitStmts: string[] = [];
   for (const cv of an.createdVars) {
     const vn = vName(cv.varName);
     const wk = resolveWireFieldName(cv.varName, meta.areaCodec);
     const sp = entGroups.get(typeKey(cv.entityArea, cv.entityName))!;
     const conv = `_fieldsToRow_${sp.converterSuffix}(nextEntities.${cv.entityName}.get(${vn})!)`;
-    createdEntries.push(cv.conditional ? `...(${vn} !== null ? { ${tsObjPropKey(wk)}: ${conv} } : {})` : `${tsObjPropKey(wk)}: ${conv}`);
+    if (cv.conditional) {
+      createdOmitStmts.push(`if (${vn} !== null) _created[${JSON.stringify(wk)}] = ${conv};`);
+    } else {
+      createdEntries.push(`${tsObjPropKey(wk)}: ${conv}`);
+    }
   }
 
   const retObjParts = [`ok: true`, `patches: { ${patchEntries.join(', ')} }`];
-  if (createdEntries.length > 0) retObjParts.push(`created: { ${createdEntries.join(', ')} }`);
+  if (createdOmitStmts.length > 0) {
+    body.push(`  const _created: Record<string, unknown> = { ${createdEntries.join(', ')} };`);
+    for (const cs of createdOmitStmts) body.push(`  ${cs}`);
+    retObjParts.push(`created: _created`);
+  } else if (createdEntries.length > 0) {
+    retObjParts.push(`created: { ${createdEntries.join(', ')} }`);
+  }
   if (an.destroyedParams.length > 0) {
     const dList = an.destroyedParams.map(pn => {
       const ep = epByParam.get(pn)!;

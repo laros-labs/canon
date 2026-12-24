@@ -322,7 +322,7 @@ export async function runLawObligations(ctx: AreaRunnerContext, opts: RunLawObli
     // 3. Fresh directed BFS for [reachable].
     const allowEnv = bound === undefined || bound.adapter.supportsEnvActions === true;
     const supportsHydrate = bound === undefined || typeof bound.adapter.hydrate === 'function';
-    const allowConstructed = opts.allowConstructedFallback === true && supportsHydrate;
+    const allowConstructed = opts.allowConstructedFallback !== false && supportsHydrate && (area.transitiveReadsAreas.size > 0 || bound !== undefined);
     let sr: ReturnType<typeof searchReachableLawWitness>;
     try {
       sr = searchReachableLawWitness({ irLaw, plan: ob.plan, irArea, area, program, oracle, seed, maxDepth, maxNodes, allowEnv, supportsHydrate, allowConstructed, ...(callExternalFn !== undefined ? { callExternalFn } : {}) });

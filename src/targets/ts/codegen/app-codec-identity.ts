@@ -59,6 +59,9 @@ function classifyCodecProps(t: SemType, meta: AppCodecMeta, opts: CodecOptions, 
     case 'enum':
     case 'lattice':
     case 'subset': {
+      if (u.intValues !== undefined) {
+        return { isBrandedHandle: false, requiresSorting: false, representationMatches: false };
+      }
       const tOpts = codecForType(u, meta, opts);
       const wireMems = wireEnumMembers(u, tOpts);
       const matches = u.members.length === wireMems.length && u.members.every((m, i) => m === wireMems[i]);

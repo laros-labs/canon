@@ -357,10 +357,17 @@ export function compilePyExpr(expr: IrExpr, ctx: PyCompileContext): string {
       return compilePyBuiltin(expr.name, expr.args, expr.type, ctx, compilePyExpr, expr);
     case 'call':
       return compilePyCallExpr(expr, ctx);
-    case 'ctor_ref':
-      return expr.ctorKind === 'enum' || expr.ctorKind === 'lattice'
-        ? JSON.stringify(expr.memberOrVariant)
-        : `CanonVariant(kind=${JSON.stringify(expr.memberOrVariant)})`;
+    case 'ctor_ref': {
+      if (expr.ctorKind === 'enum' || expr.ctorKind === 'lattice') {
+        const cu = unwrapType(expr.type);
+        if ((cu.kind === 'enum' || cu.kind === 'subset' || cu.kind === 'lattice') && cu.intValues !== undefined) {
+          const iv = cu.intValues.get(expr.memberOrVariant);
+          if (iv !== undefined) return String(iv);
+        }
+        return JSON.stringify(expr.memberOrVariant);
+      }
+      return `CanonVariant(kind=${JSON.stringify(expr.memberOrVariant)})`;
+    }
     case 'type_ref':
       return pyVar(expr.name);
     case 'unresolved':

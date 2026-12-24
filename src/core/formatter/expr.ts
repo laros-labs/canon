@@ -235,7 +235,13 @@ export function formatExpr(expr: Expr, indent = '', cc?: CommentCursor): string 
         return `${formatChild(expr.left, p + 1, indent, cc)} implies ${formatChild(expr.right, p, indent, cc)}`;
       }
       if (expr.op === '..') {
-        return `${formatChild(expr.left, p + 1, indent, cc)}..${formatChild(expr.right, p + 1, indent, cc)}`;
+        const isOpenEnded =
+          expr.right.kind === 'int' &&
+          expr.right.raw === String(Number.MAX_SAFE_INTEGER) &&
+          expr.right.span.start.offset === expr.right.span.end.offset;
+        return isOpenEnded
+          ? `${formatChild(expr.left, p + 1, indent, cc)}..`
+          : `${formatChild(expr.left, p + 1, indent, cc)}..${formatChild(expr.right, p + 1, indent, cc)}`;
       }
       if (
         expr.op === '==' ||

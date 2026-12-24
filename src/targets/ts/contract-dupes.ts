@@ -334,7 +334,11 @@ export function analyzeTsContractDuplicates(
   });
   const contractTypeNames = new Set<string>();
   for (const c of index.contracts) {
-    for (const em of c.emissions) contractTypeNames.add(em.typeExport);
+    for (const em of c.emissions) {
+      contractTypeNames.add(em.typeExport);
+      contractTypeNames.add(`${em.typeExport}Wire`);
+      contractTypeNames.add(`${em.typeExport}Domain`);
+    }
   }
   const { test_patterns } = ctx.config.hygiene;
 
@@ -344,6 +348,7 @@ export function analyzeTsContractDuplicates(
     if (normPath.startsWith('node_modules/') || normPath.includes('/node_modules/')) continue;
     if (isGeneratedHygieneExempt(normPath, file.content, ctx.config, codegenDirs, lockMap)) continue;
     if (isGeneratedV09Suffix(normPath)) continue;
+    if (tsCfg?.zod_file_suffix !== undefined && normPath.endsWith(tsCfg.zod_file_suffix)) continue;
     if (test_patterns.some(pat => matchesGlobPattern(normPath, pat))) continue;
 
     const sf = sourceCache.get(normPath, file.content);
@@ -360,6 +365,6 @@ export function analyzeTsContractDuplicates(
         }
       }
     }
-    checkFileV09ContractDuplicates(file.path, normPath, sf, index, v09Index, allow, typeMode, memberMode, diags);
+    checkFileV09ContractDuplicates(file.path, normPath, sf, index, v09Index, allow, typeMode, memberMode, diags, tsCfg?.file_suffix, tsCfg?.zod_file_suffix);
   }
 }

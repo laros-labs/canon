@@ -65,6 +65,8 @@ const ZOD_SHARED_KEYS: readonly string[] = [
   'enum_prefixes',
   'decimal_runtime',
   'pub_only',
+  'json_schema_ids',
+  'one_of',
 ];
 
 const STORE_SHARED_KEYS: readonly string[] = [
@@ -77,6 +79,8 @@ const STORE_SHARED_KEYS: readonly string[] = [
   'decimal_runtime',
   'pub_only',
 ];
+
+const ADAPTER_SHARED_KEYS: readonly string[] = STORE_SHARED_KEYS.filter(k => k !== 'pub_only');
 
 export interface TsFamilyCompileOptions {
   readonly features?: readonly TsFeature[];
@@ -232,7 +236,7 @@ export function compileTsFamily(
         break;
       }
       case 'adapter': {
-        const adapterCodegen = pickDefined(rawCodegen, STORE_SHARED_KEYS);
+        const adapterCodegen = pickDefined(rawCodegen, ADAPTER_SHARED_KEYS);
         if (typeof rawCodegen?.adapter_file_suffix === 'string') {
           adapterCodegen.file_suffix = rawCodegen.adapter_file_suffix;
         }

@@ -178,7 +178,7 @@ export function searchReachableLawWitness(params: {
   };
 
   interface Node { root: OracleStateLike; state: OracleStateLike; mem: readonly boolean[]; trace: readonly CanonicalTraceStep[]; score: number; depth: number; seq: number; }
-  const runBfs = (roots: readonly OracleStateLike[], origin: StateOrigin): LawSearchResult | null => {
+  const runBfs = (roots: readonly OracleStateLike[], origin: StateOrigin, extraNodes: readonly Node[] = []): LawSearchResult | null => {
     const visited = new Set<string>();
     const frontier: Node[] = [];
     let seq = 0;
@@ -197,6 +197,12 @@ export function searchReachableLawWitness(params: {
         return { status: 'hit_ok', stateOrigin: origin, seed, attempts, guardHits: 1, conjuncts: buildConjunctDetails(plan, attempts, evalsCount, hitsCount), trace: [], initialState: root };
       }
       frontier.push({ root, state: root, mem: mem0, trace: [], score: initScore.score, depth: 0, seq: seq++ });
+    }
+    for (const node of extraNodes) {
+      const key = oracle.serializeCanonJson(node.state);
+      if (visited.has(key)) continue;
+      visited.add(key);
+      frontier.push({ ...node, seq: seq++ });
     }
     let expanded = 0;
     while (frontier.length > 0 && expanded < maxNodes) {
@@ -229,15 +235,56 @@ export function searchReachableLawWitness(params: {
   };
 
   const freshRoots: OracleStateLike[] = [oracle.createInitialState()];
-  const exRoots = allowHydrateRoots
-    ? collectAreaExampleSeeds(area, program, oracle, allowEnv, freshRoots).states
-    : [];
-  const reached = runBfs([...freshRoots, ...exRoots], 'reached');
+  const freshImportedRoots: OracleStateLike[] = [];
+  if (allowHydrateRoots && area.transitiveReadsAreas.size > 0) {
+    const baseLocal = freshRoots[0]!;
+    for (const w of safeSample(oracle.arbValidWorld() as fc.Arbitrary<OracleStateLike>, 4, seed)) {
+      freshImportedRoots.push({
+        ...baseLocal,
+        atoms: w.atoms,
+        ...(w.atomFields !== undefined ? { atomFields: w.atomFields } : {}),
+        ...(w.imported !== undefined ? { imported: w.imported } : {}),
+      });
+    }
+  }
+  const exSeeds = collectAreaExampleSeeds(area, program, oracle, allowEnv, freshRoots);
+  const prefixNodes: Node[] = [];
+  if (!allowHydrateRoots) {
+    const initRoot = freshRoots[0]!;
+    const initMem = oracle.initLawMemory(initRoot);
+    for (const prefix of exSeeds.prefixes) {
+      let curState = initRoot;
+      let curMem = initMem;
+      const curTrace: CanonicalTraceStep[] = [];
+      for (const call of prefix) {
+        if (!allowEnv && oracle.ACTION_META[call.action]?.isEnv === true) break;
+        if (!oracle.canRunAction(curState, call)) break;
+        let stepRes;
+        try { stepRes = oracle.stepAction(curState, call); } catch { break; }
+        const nextMem = oracle.advanceLawMemory(curMem, stepRes.nextState);
+        curTrace.push(makeActionTraceStep(call));
+        const stepHits: Record<string, number> = {};
+        const stepFail = oracle.checkStepLaws(curState, call, stepRes.nextState, stepRes.outcome, nextMem, { hits: stepHits });
+        const conj = scoreConj(curState, stepRes.nextState);
+        if (stepFail !== null && stepFail.law === irLaw.name) {
+          return { status: 'hit_failed', stateOrigin: 'reached', seed, attempts, guardHits: 1, conjuncts: buildConjunctDetails(plan, attempts, evalsCount, hitsCount), trace: [...curTrace], guardStepIndex: curTrace.length - 1, initialState: initRoot, counterexample: stepFail.witness, message: `Reachable law "${irLaw.name}" failed after ${curTrace.length} step(s)` };
+        }
+        if ((stepHits[irLaw.name] ?? 0) > 0) {
+          return { status: 'hit_ok', stateOrigin: 'reached', seed, attempts, guardHits: 1, conjuncts: buildConjunctDetails(plan, attempts, evalsCount, hitsCount), trace: [...curTrace], guardStepIndex: curTrace.length - 1, initialState: initRoot };
+        }
+        curState = stepRes.nextState;
+        curMem = nextMem;
+        prefixNodes.push({ root: initRoot, state: curState, mem: curMem, trace: [...curTrace], score: conj.score, depth: curTrace.length, seq: 0 });
+      }
+    }
+  }
+  const reached = runBfs(allowHydrateRoots ? [...freshRoots, ...exSeeds.states] : freshRoots, 'reached', prefixNodes);
   if (reached !== null) return reached;
   if (params.allowConstructed === true && allowHydrateRoots) {
     const built = safeSample(oracle.arbValidWorld() as fc.Arbitrary<OracleStateLike>, 8, seed);
-    if (built.length > 0) {
-      const cRes = runBfs(built, 'constructed');
+    const constructedRoots = [...exSeeds.hydrateStates, ...freshImportedRoots, ...built];
+    if (constructedRoots.length > 0) {
+      const cRes = runBfs(constructedRoots, 'constructed');
       if (cRes !== null) return cRes;
     }
   }

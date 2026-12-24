@@ -99,7 +99,7 @@ export function compileRowFieldFromInternalExpr(
   oracleCtx: CompileContext,
   meta: AppCodecMeta,
   opts: CodecOptions,
-): { readonly wk: string; readonly fMode?: string; readonly valueExpr: string; readonly spreadOmitExpr?: string } {
+): { readonly wk: string; readonly fMode?: string; readonly valueExpr: string; readonly omitStmt?: string } {
   const wk = resolveWireFieldName(fn, opts);
   const uf = unwrapType(ft);
   if (uf.kind === 'option' && !needsBoxedOption(uf.elem)) {
@@ -112,7 +112,7 @@ export function compileRowFieldFromInternalExpr(
         wk,
         fMode,
         valueExpr: `((_fo) => _fo === null ? undefined : ${innerConv})(${valExpr})`,
-        spreadOmitExpr: `...((_fo) => _fo === null ? {} : { ${tsObjPropKey(wk)}: ${innerConv} })(${valExpr})`,
+        omitStmt: `{ const _fo = ${valExpr}; if (_fo !== null) _out[${JSON.stringify(wk)}] = ${innerConv}; }`,
       };
     }
     return { wk, fMode, valueExpr: converted };
@@ -145,13 +145,22 @@ export function emitRowEntityConverters(
     lines.push('}');
   }
   if (spec.needsToRow) {
-    const fromProps = entries.map(([fn, ft]) => {
+    const fromProps: string[] = [];
+    const omitStmts: string[] = [];
+    for (const [fn, ft] of entries) {
       const conv = compileRowFieldFromInternalExpr(fn, ft, `f.${fn}`, wireCtx, oracleCtx, meta, opts);
-      return conv.spreadOmitExpr ?? `${tsObjPropKey(conv.wk)}: ${conv.valueExpr}`;
-    });
+      if (conv.omitStmt !== undefined) omitStmts.push(conv.omitStmt);
+      else fromProps.push(`${tsObjPropKey(conv.wk)}: ${conv.valueExpr}`);
+    }
     lines.push(`function _fieldsToRow_${spec.converterSuffix}(f: ${spec.oracleTypeName}_Fields): ${spec.rowTypeName} {`);
     if (entries.length === 0) lines.push('  void f;');
-    lines.push(`  return { ${fromProps.join(', ')} };`);
+    if (omitStmts.length > 0) {
+      lines.push(`  const _out: Record<string, unknown> = { ${fromProps.join(', ')} };`);
+      for (const s of omitStmts) lines.push(`  ${s}`);
+      lines.push(`  return _out as unknown as ${spec.rowTypeName};`);
+    } else {
+      lines.push(`  return { ${fromProps.join(', ')} };`);
+    }
     lines.push('}');
   }
   lines.push('');

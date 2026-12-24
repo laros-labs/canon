@@ -1,6 +1,6 @@
 ---
 title: Canon Overview
-description: Compile business rules into exhaustive specs, shrinking TypeScript and Python property tests, and ~12ms anti-bluff guardrails for coding agents.
+description: Compile business rules into exhaustive Canon 0.9 specs, shrinking TypeScript and Python property tests, direct Draft 2020-12 JSON Schema, and ~12ms anti-bluff guardrails for coding agents.
 ---
 
 # Canon Overview
@@ -23,7 +23,7 @@ Canon fixes the spec layer one high-risk module at a time:
 2. **Translate with a fast model, verify with the compiler.** Have a cheap model draft `.canon` from existing `.md` or code; `canon check` immediately flags missing input combinations, overlapping rules, and broken state invariants.
 3. **Force rationale with `because`.** Under Canon's rationale policy (`E217`), agents cannot silently invent business rules to appease the compiler—contradictions and hallucinated assumptions surface immediately during human or multi-model review.
 4. **Cut reasoning tokens and review loops.** Implementation agents code against emitted TypeScript/Python types and a compact, unambiguous spec instead of re-reading thousands of lines of prose.
-5. **Fuzz live code and lock the agent in a box.** `canon test` drives shrinking property tests (`fast-check` + Zod for TypeScript, `Hypothesis` + Pydantic for Python 3.12+), and `canon hook pre-tool` blocks spec weakening, adapter bypasses, and out-of-scope edits before disk mutation.
+5. **Fuzz live code and lock the agent in a box.** `canon test` drives shrinking property tests (`fast-check` + Zod 4 for TypeScript, `Hypothesis` + Pydantic v2 for Python 3.12+), `canon codegen --target json-schema` emits direct Draft 2020-12 JSON Schema, and `canon hook pre-tool` blocks spec weakening, adapter bypasses, and out-of-scope edits before disk mutation.
 
 Try a decision grid in the [Browser Playground](https://laros.systems/canon/#playground) with zero install, or read how Canon uncovered [4 real bugs in Python's `limits`](./case-studies/python-limits.md).
 
@@ -46,5 +46,5 @@ Try a decision grid in the [Browser Playground](https://laros.systems/canon/#pla
 
 ## Reference and architecture
 
-- [Canon Reference](./SPECIFICATION.md) — language syntax, refinements, decision grids, state machines, diagnostics, wire codecs, CLI, and task contracts.
-- [Canon Architecture](./ARCHITECTURE.md) — target-independent core, built-in TypeScript and Python plugins, and the pluggable `CanonEmitter` contract.
+- [Canon Reference](./SPECIFICATION.md) — Canon 0.9 language syntax, mixins, numeric enums, catchall `..rest` records, refinements, decision grids, state machines, diagnostics, wire codecs, CLI, and task contracts.
+- [Canon Architecture](./ARCHITECTURE.md) — target-independent Core IR plans, unified Option A TypeScript and Python backends, direct Draft 2020-12 JSON Schema emission, and the pluggable `CanonEmitter` contract.

@@ -132,6 +132,15 @@ export function compileV06BuiltinCall(
     case 'duration_of':
     case 'ticks_of':
       return compileExpr(args[0]!, ctx, parentPrec);
+    case 'value_of': {
+      const et = unwrapType(args[0]!.type);
+      if ((et.kind === 'enum' || et.kind === 'subset' || et.kind === 'lattice') && et.intValues !== undefined) {
+        const argCode = compileExpr(args[0]!, ctx, PREC_LOWEST);
+        const tbl = `({ ${et.members.map(m => `${JSON.stringify(m)}: ${et.intValues!.get(m)!}n`).join(', ')} } as Readonly<Record<string, bigint>>)`;
+        return `${tbl}[${argCode}]!`;
+      }
+      return compileExpr(args[0]!, ctx, parentPrec);
+    }
     case 'values': {
       const mt = unwrapType(args[0]!.type);
       const valT = mt.kind === 'map' ? mt.value : ({ kind: 'error' } as const);

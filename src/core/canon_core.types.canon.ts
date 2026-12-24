@@ -90,6 +90,16 @@ export const FOLD_ACC_RECHECK_VERDICT_MEMBERS: readonly ["fold_recheck_ok", "fol
 export function decodeFoldAccRecheckVerdict(raw: unknown): DecodeResult<FoldAccRecheckVerdict> { return _runDecoder(_dec_FoldAccRecheckVerdict, raw); }
 export function assertFoldAccRecheckVerdict(raw: unknown): FoldAccRecheckVerdict { return _runAsserter("FoldAccRecheckVerdict", decodeFoldAccRecheckVerdict, raw); }
 
+export type MixinCheckVerdict = "mixin_ok" | "mixin_reject_non_record" | "mixin_reject_cycle" | "mixin_reject_duplicate_field";
+export const MIXIN_CHECK_VERDICT_MEMBERS: readonly ["mixin_ok", "mixin_reject_non_record", "mixin_reject_cycle", "mixin_reject_duplicate_field"] = /* @__PURE__ */ Object.freeze(["mixin_ok", "mixin_reject_non_record", "mixin_reject_cycle", "mixin_reject_duplicate_field"] as const);
+export function decodeMixinCheckVerdict(raw: unknown): DecodeResult<MixinCheckVerdict> { return _runDecoder(_dec_MixinCheckVerdict, raw); }
+export function assertMixinCheckVerdict(raw: unknown): MixinCheckVerdict { return _runAsserter("MixinCheckVerdict", decodeMixinCheckVerdict, raw); }
+
+export type NumericEnumVerdict = "num_enum_ok" | "num_enum_reject_value_on_string" | "num_enum_reject_missing_value" | "num_enum_reject_duplicate_value" | "num_enum_reject_string_codec";
+export const NUMERIC_ENUM_VERDICT_MEMBERS: readonly ["num_enum_ok", "num_enum_reject_value_on_string", "num_enum_reject_missing_value", "num_enum_reject_duplicate_value", "num_enum_reject_string_codec"] = /* @__PURE__ */ Object.freeze(["num_enum_ok", "num_enum_reject_value_on_string", "num_enum_reject_missing_value", "num_enum_reject_duplicate_value", "num_enum_reject_string_codec"] as const);
+export function decodeNumericEnumVerdict(raw: unknown): DecodeResult<NumericEnumVerdict> { return _runDecoder(_dec_NumericEnumVerdict, raw); }
+export function assertNumericEnumVerdict(raw: unknown): NumericEnumVerdict { return _runAsserter("NumericEnumVerdict", decodeNumericEnumVerdict, raw); }
+
 export type StepCheckVerdict = "step_ok" | "step_err_e506" | "step_err_e509";
 export const STEP_CHECK_VERDICT_MEMBERS: readonly ["step_ok", "step_err_e506", "step_err_e509"] = /* @__PURE__ */ Object.freeze(["step_ok", "step_err_e506", "step_err_e509"] as const);
 export function decodeStepCheckVerdict(raw: unknown): DecodeResult<StepCheckVerdict> { return _runDecoder(_dec_StepCheckVerdict, raw); }
@@ -259,6 +269,8 @@ type _O_BranchErasureAction = "branch_keep" | "branch_erase_pure" | "branch_reje
 export type _O_DecimalBoundOutcome = "dec_fits" | "dec_overflow" | "dec_div_by_zero" | "dec_invalid_params";
 export type _O_FoldClosureVerdict = "fold_closed_ok" | "fold_reject_e329" | "fold_reject_scale_mismatch";
 type _O_FoldAccRecheckVerdict = "fold_recheck_ok" | "fold_recheck_reject_arg_type" | "fold_recheck_reject_not_closed";
+type _O_MixinCheckVerdict = "mixin_ok" | "mixin_reject_non_record" | "mixin_reject_cycle" | "mixin_reject_duplicate_field";
+type _O_NumericEnumVerdict = "num_enum_ok" | "num_enum_reject_value_on_string" | "num_enum_reject_missing_value" | "num_enum_reject_duplicate_value" | "num_enum_reject_string_codec";
 type _O_StepCheckVerdict = "step_ok" | "step_err_e506" | "step_err_e509";
 export type _O_WireOptionMode = "opt_null" | "opt_omit" | "opt_undefined" | "opt_nullish";
 type _O_UntaggedDisjointVerdict = "disjoint_ok" | "overlap_e312" | "non_strict_e313";
@@ -323,6 +335,10 @@ const _mapTo_FoldClosureVerdict: Readonly<Record<string, _O_FoldClosureVerdict>>
 function _dec_FoldClosureVerdict(raw: unknown, path: string, errs: DecodeError[]): FoldClosureVerdict { return _dEnum(raw, path, errs, _mapTo_FoldClosureVerdict, FOLD_CLOSURE_VERDICT_MEMBERS, "FoldClosureVerdict") as FoldClosureVerdict; }
 const _mapTo_FoldAccRecheckVerdict: Readonly<Record<string, _O_FoldAccRecheckVerdict>> = { fold_recheck_ok: "fold_recheck_ok", fold_recheck_reject_arg_type: "fold_recheck_reject_arg_type", fold_recheck_reject_not_closed: "fold_recheck_reject_not_closed" };
 function _dec_FoldAccRecheckVerdict(raw: unknown, path: string, errs: DecodeError[]): FoldAccRecheckVerdict { return _dEnum(raw, path, errs, _mapTo_FoldAccRecheckVerdict, FOLD_ACC_RECHECK_VERDICT_MEMBERS, "FoldAccRecheckVerdict") as FoldAccRecheckVerdict; }
+const _mapTo_MixinCheckVerdict: Readonly<Record<string, _O_MixinCheckVerdict>> = { mixin_ok: "mixin_ok", mixin_reject_non_record: "mixin_reject_non_record", mixin_reject_cycle: "mixin_reject_cycle", mixin_reject_duplicate_field: "mixin_reject_duplicate_field" };
+function _dec_MixinCheckVerdict(raw: unknown, path: string, errs: DecodeError[]): MixinCheckVerdict { return _dEnum(raw, path, errs, _mapTo_MixinCheckVerdict, MIXIN_CHECK_VERDICT_MEMBERS, "MixinCheckVerdict") as MixinCheckVerdict; }
+const _mapTo_NumericEnumVerdict: Readonly<Record<string, _O_NumericEnumVerdict>> = { num_enum_ok: "num_enum_ok", num_enum_reject_value_on_string: "num_enum_reject_value_on_string", num_enum_reject_missing_value: "num_enum_reject_missing_value", num_enum_reject_duplicate_value: "num_enum_reject_duplicate_value", num_enum_reject_string_codec: "num_enum_reject_string_codec" };
+function _dec_NumericEnumVerdict(raw: unknown, path: string, errs: DecodeError[]): NumericEnumVerdict { return _dEnum(raw, path, errs, _mapTo_NumericEnumVerdict, NUMERIC_ENUM_VERDICT_MEMBERS, "NumericEnumVerdict") as NumericEnumVerdict; }
 const _mapTo_StepCheckVerdict: Readonly<Record<string, _O_StepCheckVerdict>> = { step_ok: "step_ok", step_err_e506: "step_err_e506", step_err_e509: "step_err_e509" };
 function _dec_StepCheckVerdict(raw: unknown, path: string, errs: DecodeError[]): StepCheckVerdict { return _dEnum(raw, path, errs, _mapTo_StepCheckVerdict, STEP_CHECK_VERDICT_MEMBERS, "StepCheckVerdict") as StepCheckVerdict; }
 const _mapTo_WireOptionMode: Readonly<Record<string, _O_WireOptionMode>> = { opt_null: "opt_null", opt_omit: "opt_omit", opt_undefined: "opt_undefined", opt_nullish: "opt_nullish" };

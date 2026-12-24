@@ -1,8 +1,10 @@
 import type { Expr, FieldInit, TypeExpr } from './ast.ts';
 import type { Diagnostic, DiagnosticCode, Span } from './diagnostics.ts';
 import {
+  isValidEcma262Pattern,
   isValidStringFormat,
   matchesAlphabet,
+  matchesPattern,
   matchesStringFormat,
   resolveStringSamplePool,
   VALID_STRING_FORMATS,
@@ -69,6 +71,28 @@ function parseLenRange(area: AreaEnv, b: FieldInit, ownerLabel: string, diags: D
   return { min: n, max: n };
 }
 
+function parseCollectionLenBounds(
+  area: AreaEnv,
+  bounds: readonly FieldInit[] | undefined,
+  ownerLabel: 'List' | 'Map',
+  diags: Diagnostic[],
+): { readonly min: number; readonly max: number } | undefined {
+  if (bounds === undefined || bounds.length === 0) return undefined;
+  let lenBounds: { readonly min: number; readonly max: number } | undefined;
+  const seenKeys = new Set<string>();
+  for (const b of bounds) {
+    const key = uniqueBoundKey(seenKeys, b, ownerLabel, area, diags);
+    if (key === null) continue;
+    if (key === 'len') {
+      const parsed = parseLenRange(area, b, ownerLabel, diags);
+      if (parsed !== null) lenBounds = parsed;
+    } else {
+      areaDiag(diags, area, 'E205', b.span, `Unknown ${ownerLabel} bound "${key}"; expected "len".`);
+    }
+  }
+  return lenBounds;
+}
+
 function resolveIntBounds(area: AreaEnv, bounds: readonly FieldInit[], span: Span, diags: Diagnostic[]): SemType {
   let min: number | undefined;
   let max: number | undefined;
@@ -111,6 +135,7 @@ function resolveStringBounds(area: AreaEnv, bounds: readonly FieldInit[], span: 
   let maxLen = Number.MAX_SAFE_INTEGER;
   let alphabet: StringAlphabet | undefined;
   let format: StringFormat | undefined;
+  let pattern: string | undefined;
   let sample: string[] | undefined;
   let sampleSpan: Span | undefined;
   const seenKeys = new Set<string>();
@@ -135,6 +160,14 @@ function resolveStringBounds(area: AreaEnv, bounds: readonly FieldInit[], span: 
       } else {
         areaDiag(diags, area, 'E205', b.value.span, `Invalid String format; expected one of ${[...VALID_STRING_FORMATS].join(', ')}.`);
       }
+    } else if (key === 'pattern') {
+      if (b.value.kind !== 'string') {
+        areaDiag(diags, area, 'E205', b.value.span, 'String "pattern" bound must be a string literal.');
+      } else if (!isValidEcma262Pattern(b.value.value)) {
+        areaDiag(diags, area, 'E205', b.value.span, `Invalid String pattern regex ${JSON.stringify(b.value.value)}.`);
+      } else {
+        pattern = b.value.value;
+      }
     } else if (key === 'sample') {
       sampleSpan = b.value.span;
       if (b.value.kind !== 'list_lit' || b.value.elements.length === 0) {
@@ -153,7 +186,7 @@ function resolveStringBounds(area: AreaEnv, bounds: readonly FieldInit[], span: 
         if (ok) sample = [...new Set(vals)];
       }
     } else {
-      areaDiag(diags, area, 'E205', b.span, `Unknown String bound "${key}"; expected "len", "alphabet", "format", or "sample".`);
+      areaDiag(diags, area, 'E205', b.span, `Unknown String bound "${key}"; expected "len", "alphabet", "format", "pattern", or "sample".`);
     }
   }
   if (sample !== undefined) {
@@ -174,16 +207,19 @@ function resolveStringBounds(area: AreaEnv, bounds: readonly FieldInit[], span: 
       if (format !== undefined && !matchesStringFormat(s, format)) {
         areaDiag(diags, area, 'E205', sampleSpan ?? span, `String sample ${JSON.stringify(s)} fails format "${format}".`);
       }
+      if (pattern !== undefined && !matchesPattern(s, pattern)) {
+        areaDiag(diags, area, 'E205', sampleSpan ?? span, `String sample ${JSON.stringify(s)} fails pattern ${JSON.stringify(pattern)}.`);
+      }
     }
   } else if (format !== undefined) {
-    const pool = resolveStringSamplePool({ min: minLen, max: maxLen, alphabet, format });
+    const pool = resolveStringSamplePool({ min: minLen, max: maxLen, alphabet, format, pattern });
     if (pool !== undefined && pool.length === 0) {
       areaDiag(
         diags,
         area,
         'E205',
         span,
-        `String format "${format}" has no default samples matching len ${minLen}..${maxLen}${alphabet ? ` and alphabet "${alphabet}"` : ''}; specify "sample".`,
+        `String format "${format}" has no default samples matching len ${minLen}..${maxLen}${alphabet ? ` and alphabet "${alphabet}"` : ''}${pattern !== undefined ? ` and pattern ${JSON.stringify(pattern)}` : ''}; specify "sample".`,
       );
     }
   }
@@ -194,6 +230,7 @@ function resolveStringBounds(area: AreaEnv, bounds: readonly FieldInit[], span: 
     max: maxLen,
     ...(alphabet !== undefined ? { alphabet } : {}),
     ...(format !== undefined ? { format } : {}),
+    ...(pattern !== undefined ? { pattern } : {}),
     ...(sample !== undefined ? { sample } : {}),
   };
 }
@@ -254,24 +291,16 @@ export function resolveBuiltinType(
     case 'List': {
       if (!checkArgCount(1)) return { kind: 'error' };
       const elem = resolveArg(0);
-      if (bounds === undefined || bounds.length === 0) return { kind: 'list', elem };
-      let lenBounds: { readonly min: number; readonly max: number } | undefined;
-      const seenKeys = new Set<string>();
-      for (const b of bounds) {
-        const key = uniqueBoundKey(seenKeys, b, 'List', area, diags);
-        if (key === null) continue;
-        if (key === 'len') {
-          const parsed = parseLenRange(area, b, 'List', diags);
-          if (parsed !== null) lenBounds = parsed;
-        } else {
-          areaDiag(diags, area, 'E205', b.span, `Unknown List bound "${key}"; expected "len".`);
-        }
-      }
+      const lenBounds = parseCollectionLenBounds(area, bounds, 'List', diags);
       return lenBounds !== undefined ? { kind: 'list', elem, lenBounds } : { kind: 'list', elem };
     }
-    case 'Map':
-      checkNoBounds();
-      return checkArgCount(2) ? { kind: 'map', key: resolveArg(0), value: resolveArg(1) } : { kind: 'error' };
+    case 'Map': {
+      if (!checkArgCount(2)) return { kind: 'error' };
+      const key = resolveArg(0);
+      const value = resolveArg(1);
+      const lenBounds = parseCollectionLenBounds(area, bounds, 'Map', diags);
+      return lenBounds !== undefined ? { kind: 'map', key, value, lenBounds } : { kind: 'map', key, value };
+    }
     case 'RoundingMode':
       checkArgCount(0);
       checkNoBounds();

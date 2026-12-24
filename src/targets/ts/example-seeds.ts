@@ -1,16 +1,19 @@
 import * as fc from 'fast-check';
+import { type EntityHandle } from '../../core/adapter.ts';
 import { resolveActionCallForState, type ActionCallLike, type OracleModuleLike, type OracleStateLike } from '../../core/adapter-step.ts';
 import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
 import type { CanonValue } from '../../core/eval/values.ts';
 import { needsBoxedOption } from '../../core/ir/canonical.ts';
 import { verifyExamples } from '../../core/runtime/examples.ts';
 import { createRuntimeInitialState } from '../../core/runtime/state.ts';
+import type { RuntimeState } from '../../core/runtime/types.ts';
 import { compareCodePoints } from '../../core/tokens.ts';
 import { unwrapType, type SemType } from '../../core/types.ts';
 
 export interface AreaExampleSeeds {
   readonly prefixes: readonly (readonly ActionCallLike[])[];
   readonly states: readonly OracleStateLike[];
+  readonly hydrateStates: readonly OracleStateLike[];
 }
 
 export interface AdaptiveCandidateBatch {
@@ -89,6 +92,69 @@ export function canonValueToOracleArg(val: CanonValue, semType: SemType): unknow
   }
 }
 
+function runtimeStateToOracleState(
+  rs: RuntimeState,
+  targetArea: AreaEnv,
+  program: ProgramEnv,
+  depth = 0,
+): OracleStateLike {
+  const atoms: Record<string, EntityHandle[]> = {};
+  for (const [k, vals] of rs.atoms) {
+    atoms[k] = vals.map(v => (v.kind === 'handle' ? (`${v.entityKind}#${v.id}` as EntityHandle) : (`${k}#${String(v)}` as EntityHandle)));
+  }
+  const atomFields: Record<string, Map<EntityHandle, unknown>> = {};
+  for (const [k, rows] of rs.atomFields) {
+    const tEntry = targetArea.types.get(k) ?? targetArea.importedTypes.get(k);
+    const tU = tEntry !== undefined ? unwrapType(tEntry.semType) : undefined;
+    const fMap = tU?.kind === 'atom' ? tU.fields : undefined;
+    const out = new Map<EntityHandle, unknown>();
+    for (const [id, fields] of rows) {
+      const rec: Record<string, unknown> = {};
+      for (const [fn, fv] of fields) rec[fn] = canonValueToOracleArg(fv, fMap?.get(fn) ?? { kind: 'unit' });
+      out.set(`${k}#${id}` as EntityHandle, rec);
+    }
+    atomFields[k] = out;
+  }
+  const entities: Record<string, Map<EntityHandle, unknown>> = {};
+  const bounds: Record<string, number> = {};
+  const nextEntityIds: Record<string, number> = {};
+  for (const [ek, pool] of rs.entities) {
+    bounds[ek] = pool.bound;
+    nextEntityIds[ek] = pool.nextId;
+    const tEntry = targetArea.types.get(ek) ?? targetArea.importedTypes.get(ek);
+    const tU = tEntry !== undefined ? unwrapType(tEntry.semType) : undefined;
+    const fMap = tU?.kind === 'entity' ? tU.fields : undefined;
+    const out = new Map<EntityHandle, unknown>();
+    for (const [id, fields] of pool.live) {
+      const rec: Record<string, unknown> = {};
+      for (const [fn, fv] of fields) rec[fn] = canonValueToOracleArg(fv, fMap?.get(fn)?.type ?? { kind: 'unit' });
+      out.set(`${ek}#${id}` as EntityHandle, rec);
+    }
+    entities[ek] = out;
+  }
+  const state: Record<string, unknown> = {};
+  for (const [sn, sv] of rs.state) {
+    state[sn] = canonValueToOracleArg(sv, targetArea.stateFields.get(sn)?.type ?? { kind: 'unit' });
+  }
+  let imported: Record<string, unknown> | undefined;
+  if (rs.imported !== undefined && depth < 16) {
+    imported = {};
+    for (const [impName, impState] of rs.imported) {
+      const impArea = program.areas.get(impName);
+      if (impArea !== undefined) imported[impName] = runtimeStateToOracleState(impState, impArea, program, depth + 1);
+    }
+  }
+  return {
+    atoms,
+    ...(Object.keys(atomFields).length > 0 ? { atomFields } : {}),
+    entities,
+    state,
+    bounds,
+    nextEntityIds,
+    ...(imported !== undefined ? { imported } : {}),
+  };
+}
+
 function collectSeedBaseStates(oracle: OracleModuleLike, worldsHint?: readonly OracleStateLike[]): OracleStateLike[] {
   const out: OracleStateLike[] = [];
   if (worldsHint !== undefined && worldsHint.length > 0) out.push(...worldsHint.slice(0, 3));
@@ -101,7 +167,7 @@ function collectSeedBaseStates(oracle: OracleModuleLike, worldsHint?: readonly O
 }
 
 /**
- * Extracts passing `example` step prefixes and replayed oracle states for seeding fuzz runs.
+ * Extracts passing `example` step prefixes, replayed oracle states, and `given`-seeded hydrate states for fuzz runs.
  */
 export function collectAreaExampleSeeds(
   area: AreaEnv,
@@ -111,11 +177,12 @@ export function collectAreaExampleSeeds(
   worldsHint?: readonly OracleStateLike[],
 ): AreaExampleSeeds {
   const initRes = createRuntimeInitialState(area, program);
-  if ('error' in initRes) return { prefixes: [], states: [] };
+  if ('error' in initRes) return { prefixes: [], states: [], hydrateStates: [] };
 
   const seedInfo = verifyExamples(area, program, [], initRes.state, { draft: true });
   const rawTraces = seedInfo.exampleActionTraces ?? [];
-  if (rawTraces.length === 0) return { prefixes: [], states: [] };
+  const customExamples = seedInfo.customSetupExamples ?? [];
+  if (rawTraces.length === 0 && customExamples.length === 0) return { prefixes: [], states: [], hydrateStates: [] };
 
   const rawTracesAsCalls: ActionCallLike[][] = [];
   for (const steps of rawTraces) {
@@ -136,23 +203,25 @@ export function collectAreaExampleSeeds(
   }
 
   const baseStates = collectSeedBaseStates(oracle, worldsHint);
-  const seenPrefixes = new Set<string>();
-  const prefixEntries: { readonly key: string; readonly seq: ActionCallLike[] }[] = [];
+  const seenPrefixes = new Map<string, { readonly key: string; readonly seq: ActionCallLike[]; isFull: boolean }>();
   const states: OracleStateLike[] = [];
   const seenStates = new Set<string>();
 
-  const pushPrefix = (seq: ActionCallLike[]): void => {
+  const pushPrefix = (seq: ActionCallLike[], isFull: boolean): void => {
     const key = seq.map(c => `${c.action}:${oracle.serializeCanonJson(c.args)}`).join('|');
-    if (seenPrefixes.has(key)) return;
-    seenPrefixes.add(key);
-    prefixEntries.push({ key, seq });
+    const existing = seenPrefixes.get(key);
+    if (existing !== undefined) {
+      if (isFull) existing.isFull = true;
+      return;
+    }
+    seenPrefixes.set(key, { key, seq, isFull });
   };
 
   for (const calls of rawTracesAsCalls) {
-    pushPrefix(calls);
+    pushPrefix(calls, true);
     if (calls.length >= 3) {
       for (let len = calls.length - 1; len >= 2; len--) {
-        pushPrefix(calls.slice(0, len));
+        pushPrefix(calls.slice(0, len), false);
       }
     }
     for (const base of baseStates) {
@@ -172,12 +241,34 @@ export function collectAreaExampleSeeds(
           break;
         }
       }
-      if (states.length >= 24) break;
+      if (states.length >= 64) break;
     }
   }
 
-  prefixEntries.sort((a, b) => b.seq.length - a.seq.length || compareCodePoints(a.key, b.key));
-  return { prefixes: prefixEntries.slice(0, 16).map(e => e.seq), states: states.slice(0, 24) };
+  const hydrateStates: OracleStateLike[] = [];
+  const seenHydrate = new Set<string>();
+  const pushHydrate = (rs: RuntimeState): void => {
+    if (hydrateStates.length >= 64) return;
+    try {
+      const os = runtimeStateToOracleState(rs, area, program);
+      const hk = oracle.serializeCanonJson({ e: os.entities, s: os.state, i: os.imported ?? null });
+      if (!seenHydrate.has(hk)) {
+        seenHydrate.add(hk);
+        hydrateStates.push(os);
+      }
+    } catch {
+      // Skip non-convertible custom-setup state cleanly
+    }
+  };
+  for (const ex of customExamples) {
+    pushHydrate(ex.initialState);
+    for (const rs of ex.reachedStates) pushHydrate(rs);
+    if (hydrateStates.length >= 64) break;
+  }
+
+  const prefixEntries = [...seenPrefixes.values()];
+  prefixEntries.sort((a, b) => (a.isFull !== b.isFull ? (a.isFull ? -1 : 1) : b.seq.length - a.seq.length || compareCodePoints(a.key, b.key)));
+  return { prefixes: prefixEntries.slice(0, 64).map(e => e.seq), states: states.slice(0, 64), hydrateStates };
 }
 
 const UNIFORM_OFFSETS = Array.from({ length: 120 }, (_, i) => i) as [number, ...number[]];

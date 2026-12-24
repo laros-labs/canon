@@ -259,6 +259,17 @@ export function buildWireShape(
     case 'enum':
     case 'subset':
     case 'lattice': {
+      if (u.intValues !== undefined) {
+        const vals = u.members.flatMap(m => (u.intValues!.has(m) ? [u.intValues!.get(m)!] : []));
+        if (vals.length > 0) {
+          return {
+            kind: 'number',
+            scalarKind: 'ws_int',
+            closedValues: new Set(vals),
+            intRange: { min: Math.min(...vals), max: Math.max(...vals) },
+          };
+        }
+      }
       const ownFallback = meta.byAreaName?.get(u.area) ?? meta.areaCodec;
       const mOpts = codecForType(u, meta, ownFallback);
       return { kind: 'string', scalarKind: 'ws_string', closedLiterals: new Set(u.members.map(m => resolveWireMemberName(m, mOpts))) };
@@ -271,8 +282,32 @@ export function buildWireShape(
       return { kind: 'array', fixedLen: u.elems.length };
     case 'record': {
       const rOpts = u.name === undefined ? ownerOpts : codecForType(u, meta, meta.byAreaName?.get(u.area ?? '') ?? meta.areaCodec);
-      const list = [...u.fields.entries()].map(([name, type]) => ({ name, type, hasDefault: false }));
-      return buildObjectShape(list, meta, rOpts, depth);
+      const restName = u.restField?.name;
+      const list = [...u.fields.entries()]
+        .filter(([name]) => name !== restName)
+        .map(([name, type]) => ({ name, type, hasDefault: false }));
+      const base = buildObjectShape(list, meta, rOpts, depth);
+      if (u.restField === undefined) return base;
+      const restKeyU = unwrapType(u.restField.keyType);
+      const restKeyPattern = restKeyU.kind === 'refined' && restKeyU.base === 'string' ? restKeyU.pattern : undefined;
+      return {
+        ...base,
+        extraStrict: false,
+        ...(restKeyPattern !== undefined ? { restKeyPattern } : {}),
+      };
+    }
+    case 'union': {
+      const uOpts = codecForType(u, meta, meta.byAreaName?.get(u.area) ?? meta.areaCodec);
+      const alternatives: WireShape[] = [];
+      for (const [vn, argTs] of u.variants) {
+        const alt = wireShapeOfVariant(vn, argTs, u.namedVariants?.get(vn), meta, uOpts, depth + 1);
+        if (alt.kind === 'union' && !alt.nullable) {
+          alternatives.push(...alt.alternatives);
+        } else {
+          alternatives.push(alt);
+        }
+      }
+      return alternatives.length === 1 ? alternatives[0]! : { kind: 'union', alternatives };
     }
     case 'option': {
       if (needsBoxedOption(u.elem)) {
@@ -300,14 +335,16 @@ export function wireShapeOfVariant(
   namedFields: readonly NamedVariantField[] | undefined,
   meta: AppCodecMeta,
   opts: CodecOptions,
+  depth = 0,
 ): WireShape {
+  if (depth > MAX_WIRE_SHAPE_DEPTH) return { kind: 'unknown' };
   if (namedFields !== undefined) {
     const vOpts = resolveVariantCodecOptions(opts, variantName, namedFields.map(f => f.name));
     return buildObjectShape(
       namedFields.map(f => ({ name: f.name, type: f.type, hasDefault: f.defaultValue !== undefined })),
       meta,
       vOpts,
-      0,
+      depth,
     );
   }
   const vCfg = opts.variants?.[variantName];
@@ -317,7 +354,7 @@ export function wireShapeOfVariant(
       argTypes.map((type, i) => ({ name: vCfg.fields![i] ?? `arg${i}`, type, hasDefault: false })),
       meta,
       vOpts,
-      0,
+      depth,
     );
   }
   if (argTypes.length === 0) {
@@ -327,7 +364,7 @@ export function wireShapeOfVariant(
   }
   if (argTypes.length === 1) {
     const vOpts = resolveVariantCodecOptions(opts, variantName);
-    return buildWireShape(argTypes[0]!, meta, vOpts, 1, true);
+    return buildWireShape(argTypes[0]!, meta, vOpts, depth + 1, true);
   }
   return { kind: 'array', fixedLen: argTypes.length };
 }

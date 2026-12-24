@@ -80,7 +80,8 @@ export function reviveWitnessValueForType(raw: unknown, semType: SemType, area: 
       if (typeof val !== 'string') throw new Error(`Expected enum ${u.name} string, got ${typeof val}.`);
       const ordinal = u.members.indexOf(val);
       if (ordinal < 0) throw new Error(`Unknown member "${val}" for enum ${u.name}.`);
-      return { kind: 'enum', area: u.area, name: u.name, member: val, ordinal };
+      const intValue = u.intValues?.get(val);
+      return { kind: 'enum', area: u.area, name: u.name, member: val, ordinal, ...(intValue !== undefined ? { intValue } : {}) };
     }
     case 'subset': {
       if (typeof val !== 'string') throw new Error(`Expected subset ${u.name} string, got ${typeof val}.`);
@@ -95,7 +96,15 @@ export function reviveWitnessValueForType(raw: unknown, semType: SemType, area: 
       }
       const ordinal = pMems.indexOf(val);
       if (ordinal < 0) throw new Error(`Member "${val}" not found in parent enum ${u.parentEnum.area}.${u.parentEnum.name}.`);
-      return { kind: 'enum', area: u.parentEnum.area, name: u.parentEnum.name, member: val, ordinal };
+      const intValue = u.intValues?.get(val) ?? (pSem?.kind === 'enum' ? pSem.intValues?.get(val) : undefined);
+      return {
+        kind: 'enum',
+        area: u.parentEnum.area,
+        name: u.parentEnum.name,
+        member: val,
+        ordinal,
+        ...(intValue !== undefined ? { intValue } : {}),
+      };
     }
     case 'lattice': {
       if (typeof val !== 'string') throw new Error(`Expected lattice ${u.name} string, got ${typeof val}.`);

@@ -199,6 +199,7 @@ export function compilePyBuiltin(
     case 'timestamp_of':
     case 'duration_of':
     case 'ticks_of':
+    case 'value_of':
       return `int(${compileExpr(args[0]!, ctx)})`;
     case 'get': {
       const mt = unwrapType(args[0]!.type);

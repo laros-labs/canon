@@ -195,6 +195,7 @@ export function generatePythonPydanticCode(ctx: EmitContext): string {
     '',
   ];
   if (state.usedStdlibImports.has('datetime')) headerLines.push('from datetime import date as _date');
+  if (state.usedStdlibImports.has('enum')) headerLines.push('import enum');
   if (state.usedStdlibImports.has('datetime_utc')) headerLines.push('from datetime import datetime, timedelta');
   if (state.usedStdlibImports.has('decimal') || state.usedHelpers.has('decimal_core')) {
     headerLines.push('from decimal import Context as _DecContext, Decimal, InvalidOperation as _DecInvalidOp, localcontext as _localcontext', 'import re as _re');

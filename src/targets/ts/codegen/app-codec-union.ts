@@ -34,7 +34,7 @@ function emitNamedObjDecodeStmts(
   meta: AppCodecMeta,
   opts: CodecOptions,
   indent: string,
-): { readonly checks: readonly string[]; readonly props: readonly string[] } {
+): { readonly checks: readonly string[]; readonly props: readonly string[]; readonly omitAssigns: readonly string[] } {
   const resolved = resolveNamedVariantKeys(vn, namedFields, opts);
   const wireReqDefs = opts.wire_require_defaults === true;
   const extraMode = resolveVariantCodecOptions(opts, vn, namedFields.map(f => f.name)).extra_keys ?? 'reject';
@@ -46,6 +46,7 @@ function emitNamedObjDecodeStmts(
     );
   }
   const props: string[] = [];
+  const omitAssigns: string[] = [];
   for (const { nf, wk, isOpt, fMode, fOpts } of resolved) {
     const hasDef = nf.defaultValue !== undefined;
     const isReq = isWireFieldRequired(isOpt, fMode, hasDef, wireReqDefs);
@@ -57,42 +58,48 @@ function emitNamedObjDecodeStmts(
       props.push(`${tsObjPropKey(wk)}: ${hasProp} ? ${decRead} : (undefined as never)`);
     } else if (hasDef && !wireReqDefs) {
       if (isOpt && fMode === 'omit' && isNoneDefaultExpr(nf.defaultValue)) {
-        props.push(`...(${hasProp} ? { ${tsObjPropKey(wk)}: ${decRead} } : {})`);
+        omitAssigns.push(`if (${hasProp}) _out[${JSON.stringify(wk)}] = ${decRead};`);
       } else {
         const defExpr = compileTsClosedDefaultExpr(nf.defaultValue!, nf.type, meta, fOpts, `${vn}.${nf.name}`);
         props.push(`${tsObjPropKey(wk)}: ${hasProp} ? ${decRead} : ${defExpr}`);
       }
     } else if (isOpt && fMode === 'omit') {
-      props.push(`...(${hasProp} ? { ${tsObjPropKey(wk)}: ${decRead} } : {})`);
+      omitAssigns.push(`if (${hasProp}) _out[${JSON.stringify(wk)}] = ${decRead};`);
     } else {
       const fallback = fMode === 'undefined' ? 'undefined' : fMode === 'nullish' ? 'undefined' : 'null';
       props.push(`${tsObjPropKey(wk)}: ${hasProp} ? ${decRead} : ${fallback}`);
     }
   }
-  return { checks, props };
+  return { checks, props, omitAssigns };
 }
 
-function emitNamedObjFromInternalProps(
+function emitNamedObjFromInternalExpr(
   vn: string,
   namedFields: readonly NamedVariantField[],
+  prefixProps: readonly string[],
+  wName: string,
   wireCtx: CompileContext,
   oracleCtx: CompileContext,
   meta: AppCodecMeta,
   opts: CodecOptions,
-): string[] {
-  const props: string[] = [];
+): string {
+  const props: string[] = [...prefixProps];
+  const omitStmts: string[] = [];
   resolveNamedVariantKeys(vn, namedFields, opts).forEach(({ nf, wk, isOpt, fMode, fOpts }, i) => {
     const src = `v.args[${i}]`;
-    const conv = compileCodecConvertExpr(src, nf.type, wireCtx, meta, fOpts, 'from', oracleCtx);
     if (isOpt && fMode === 'omit') {
       const uf = unwrapType(nf.type);
-      const elemConv = compileCodecConvertExpr('_fo', uf.kind === 'option' ? uf.elem : nf.type, wireCtx, meta, codecForType(uf.kind === 'option' ? uf.elem : nf.type, meta, opts), 'from', oracleCtx);
-      props.push(`...((_fo) => _fo === null ? {} : { ${tsObjPropKey(wk)}: ${elemConv} })(${src})`);
+      const elemT = uf.kind === 'option' ? uf.elem : nf.type;
+      const elemConv = compileCodecConvertExpr('_fo', elemT, wireCtx, meta, codecForType(elemT, meta, opts), 'from', oracleCtx);
+      omitStmts.push(`{ const _fo = ${src}; if (_fo !== null) _out[${JSON.stringify(wk)}] = ${elemConv}; }`);
     } else {
-      props.push(`${tsObjPropKey(wk)}: ${conv}`);
+      props.push(`${tsObjPropKey(wk)}: ${compileCodecConvertExpr(src, nf.type, wireCtx, meta, fOpts, 'from', oracleCtx)}`);
     }
   });
-  return props;
+  if (omitStmts.length > 0) {
+    return `(() => { const _out: Record<string, unknown> = { ${props.join(', ')} }; ${omitStmts.join(' ')} return _out as unknown as ${wName}; })()`;
+  }
+  return `{ ${props.join(', ')} }`;
 }
 
 function emitNamedObjToInternalArgs(
@@ -127,7 +134,7 @@ export function emitUnionHelpers(
   opts: CodecOptions,
 ): void {
   const variants = [...u.variants.entries()];
-  const isUntagged = opts.union_style === 'untagged_exclusive';
+  const isUntagged = opts.union_style === 'untagged_exclusive' || opts.union_style === 'untagged';
   const toLines = [`function _toI_${wName}(v: ${wName}): ${oName} {`];
   for (const [vn, argTs] of variants) {
     const namedFields = u.namedVariants?.get(vn);
@@ -178,8 +185,7 @@ export function emitUnionHelpers(
     const vCfg = opts.variants?.[vn];
     if (isUntagged) {
       if (namedFields !== undefined) {
-        const props = emitNamedObjFromInternalProps(vn, namedFields, wireCtx, oracleCtx, meta, opts);
-        fromLines.push(`    case ${JSON.stringify(vn)}: return { ${props.join(', ')} };`);
+        fromLines.push(`    case ${JSON.stringify(vn)}: return ${emitNamedObjFromInternalExpr(vn, namedFields, [], wName, wireCtx, oracleCtx, meta, opts)};`);
       } else if (argTs.length === 0) {
         fromLines.push(`    case ${JSON.stringify(vn)}: return ${wireVariantTagLiteral(resolveUnionVariantWireTag(vn, opts))};`);
       } else if (argTs.length === 1) {
@@ -192,8 +198,7 @@ export function emitUnionHelpers(
     }
     const { tagField, wireTag } = resolveUnionTagMeta(vn, u.namedVariants !== undefined && u.namedVariants.size > 0, opts);
     if (namedFields !== undefined) {
-      const props = [`${tsObjPropKey(tagField)}: ${wireVariantTagLiteral(wireTag)}`, ...emitNamedObjFromInternalProps(vn, namedFields, wireCtx, oracleCtx, meta, opts)];
-      fromLines.push(`    case ${JSON.stringify(vn)}: return { ${props.join(', ')} };`);
+      fromLines.push(`    case ${JSON.stringify(vn)}: return ${emitNamedObjFromInternalExpr(vn, namedFields, [`${tsObjPropKey(tagField)}: ${wireVariantTagLiteral(wireTag)}`], wName, wireCtx, oracleCtx, meta, opts)};`);
     } else if (vCfg?.fields !== undefined && vCfg.fields.length > 0 && argTs.length > 0) {
       const props = [`${tsObjPropKey(tagField)}: ${wireVariantTagLiteral(wireTag)}`];
       argTs.forEach((at, i) => {
@@ -222,10 +227,16 @@ export function emitUnionHelpers(
       decLines.push('  {', '    const _ve: DecodeError[] = [];');
       if (namedFields !== undefined) {
         decLines.push('    const _vo = _dObj(raw, path, _ve);', '    if (_vo !== null) {');
-        const { checks, props } = emitNamedObjDecodeStmts(vn, namedFields, '_vo', '_ve', [], wireCtx, meta, opts, '      ');
+        const { checks, props, omitAssigns } = emitNamedObjDecodeStmts(vn, namedFields, '_vo', '_ve', [], wireCtx, meta, opts, '      ');
         decLines.push(...checks);
         const spread = resolveVariantCodecOptions(opts, vn, namedFields.map(f => f.name)).extra_keys === 'passthrough' ? '..._vo, ' : '';
-        decLines.push(`      const _vv = { ${spread}${props.join(', ')} } as ${wName};`, `      if (_ve.length === 0) _matches.push({ name: ${JSON.stringify(vn)}, val: _vv });`, '    }');
+        if (omitAssigns.length > 0) {
+          decLines.push(`      const _out: Record<string, unknown> = { ${spread}${props.join(', ')} };`);
+          for (const oa of omitAssigns) decLines.push(`      ${oa}`);
+          decLines.push(`      const _vv = _out as unknown as ${wName};`, `      if (_ve.length === 0) _matches.push({ name: ${JSON.stringify(vn)}, val: _vv });`, '    }');
+        } else {
+          decLines.push(`      const _vv = { ${spread}${props.join(', ')} } as ${wName};`, `      if (_ve.length === 0) _matches.push({ name: ${JSON.stringify(vn)}, val: _vv });`, '    }');
+        }
       } else if (argTs.length === 0) {
         const lit = wireVariantTagLiteral(resolveUnionVariantWireTag(vn, opts));
         decLines.push(`    if (raw === ${lit}) _matches.push({ name: ${JSON.stringify(vn)}, val: ${lit} as ${wName} });`);
@@ -239,13 +250,22 @@ export function emitUnionHelpers(
       }
       decLines.push('  }');
     }
-    decLines.push(
-      '  if (_matches.length === 1) return _matches[0]!.val;',
-      `  if (_matches.length > 1) errs.push({ path, message: \`Ambiguous untagged union ${wName}: matched multiple variants (\${_matches.map((m) => m.name).join(', ')})\` });`,
-      `  else errs.push({ path, message: ${JSON.stringify(`Invalid untagged union ${wName}: matched no variants`)} });`,
-      `  return {} as ${wName};`,
-      '}',
-    );
+    if (opts.union_style === 'untagged_exclusive') {
+      decLines.push(
+        '  if (_matches.length === 1) return _matches[0]!.val;',
+        `  if (_matches.length > 1) errs.push({ path, message: \`Ambiguous untagged union ${wName}: matched multiple variants (\${_matches.map((m) => m.name).join(', ')})\` });`,
+        `  else errs.push({ path, message: ${JSON.stringify(`Invalid untagged union ${wName}: matched no variants`)} });`,
+        `  return {} as ${wName};`,
+        '}',
+      );
+    } else {
+      decLines.push(
+        '  if (_matches.length >= 1) return _matches[0]!.val;',
+        `  errs.push({ path, message: ${JSON.stringify(`Invalid untagged union ${wName}: matched no variants`)} });`,
+        `  return {} as ${wName};`,
+        '}',
+      );
+    }
     blocks.push({ name: `_dec_${wName}`, lines: decLines });
     return;
   }
@@ -262,10 +282,16 @@ export function emitUnionHelpers(
     const cond = `(${tsHasOwnProp('obj', tagField)} && obj[${JSON.stringify(tagField)}] === ${wireVariantTagLiteral(wireTag)})`;
     decLines.push(`  if (${cond}) {`);
     if (namedFields !== undefined) {
-      const { checks, props } = emitNamedObjDecodeStmts(vn, namedFields, 'obj', 'errs', [tagField], wireCtx, meta, opts, '    ');
+      const { checks, props, omitAssigns } = emitNamedObjDecodeStmts(vn, namedFields, 'obj', 'errs', [tagField], wireCtx, meta, opts, '    ');
       decLines.push(...checks);
       const spread = resolveVariantCodecOptions(opts, vn, namedFields.map(f => f.name)).extra_keys === 'passthrough' ? '...obj, ' : '';
-      decLines.push(`    return { ${spread}${tsObjPropKey(tagField)}: ${wireVariantTagLiteral(wireTag)}, ${props.join(', ')} } as ${wName};`);
+      if (omitAssigns.length > 0) {
+        decLines.push(`    const _out: Record<string, unknown> = { ${spread}${tsObjPropKey(tagField)}: ${wireVariantTagLiteral(wireTag)}, ${props.join(', ')} };`);
+        for (const oa of omitAssigns) decLines.push(`    ${oa}`);
+        decLines.push(`    return _out as unknown as ${wName};`);
+      } else {
+        decLines.push(`    return { ${spread}${tsObjPropKey(tagField)}: ${wireVariantTagLiteral(wireTag)}, ${props.join(', ')} } as ${wName};`);
+      }
     } else if (vCfg?.fields !== undefined && vCfg.fields.length > 0 && argTs.length > 0) {
       const props = [`${tsObjPropKey(tagField)}: ${wireVariantTagLiteral(wireTag)}`];
       argTs.forEach((at, i) => {

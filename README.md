@@ -69,7 +69,7 @@ canon skill install
 In `refund_policy.canon`, every combination of inputs must be accounted for, disjoint, and justified:
 
 ```canon
-canon 0.8
+canon 0.9
 
 area refund_policy
 
@@ -119,12 +119,17 @@ Coding agents love taking shortcuts when tests fail. Canon closes every escape h
 
 ## What You Get Out of One `.canon` File
 
-- **Rich Domain Types Without Turing-Complete Footguns:** Refinement types (`type Cents = Int where self >= 0`), bounded generators (`String(len: 1..16, alphabet: digits)`, `String(format: iana_timezone | iso_date | uuid | email | slug)`, `String(sample: ["UTC", "Europe/Madrid"])`), exhaustive `partition` groups, ordered `lattice` types, explicit cross-area `reads` graphs (enforced acyclic), and temporal `[reachable]` properties (`once`, `historically`, `next(...)`).
-- **TypeScript & Python Targets Out of the Box:**
-  - **TypeScript** (Bun & Node.js 22+): Emits static types, checks `binds schema` against Zod / Standard Schema, and runs shrinking `fast-check` suites.
-  - **Python 3.12+**: Emits types, checks `binds schema` against Pydantic v2, and runs shrinking `Hypothesis` suites.
+- **Rich Domain Types Without Turing-Complete Footguns:** Refinement types (`type Cents = Int where self >= 0`), `Decimal(P, S)`, `Interval<T>`, bounded generators (`String(len: 1.., pattern: "^[a-z]+$", format: iana_timezone | iso_date | uuid | email | slug, sample: ["UTC", "Europe/Madrid"])`), structural record & variant mixins (`...MixIn`), catchall records (`..extra: Map<String, String>(len: 1..)`), typed numeric enums (`enum BucketSize: Int = | b_64 = 64 | b_256 = 256` with `value_of`), exhaustive `partition` groups, ordered `lattice` types, compile-time `ghost` erasure, explicit cross-area `reads` graphs, `[workspace]` monorepos, `hygiene.scan_secrets` (`@laros/celo/ci`), and temporal `[reachable]` properties (`once`, `historically`, `next(...)`).
+- **Unified Codegen Targets Out of the Box:**
+
+| Target | Flags | Output |
+| :-- | :-- | :-- |
+| TypeScript | `--target ts --features app,zod,store,oracle,adapter` | Zero-`enum`-keyword strict TS contracts (`*WireSchema` + `*Codec`), Zod 4 schemas, `StorePort` + `InMemory`, shrinking `fast-check` oracles, `create<Area>SpecAdapter`. |
+| Python 3.12+ | `--target python --features app,pydantic,store,oracle,adapter` | Frozen dataclasses, `enum.IntEnum` rejecting `bool`, Pydantic v2 models with standalone validators, `StorePort` + `InMemory`, shrinking `Hypothesis` oracles. |
+| JSON Schema | `--target json-schema` (alias `jsonschema`) | Direct Draft 2020-12 schemas with sequential `grid`/`match`, `list_all`/`list_any`/`list_count`, `..rest` `propertyNames`, depth-unrolled `rec ... depth N` vs `cyclic_ref`, and `strict` (`E338`) vs `best_effort`. |
+
 - **Concurrency & Twin Testing:** Run identical action sequences across two implementations (e.g., an in-memory reference vs. live Postgres/Redis, or Python vs. TypeScript during a port) and test overlapping action pairs for linearizability with `canon test --concurrency`.
-- **Pluggable Emitter Contract:** Want Rust, Go, or Kotlin? Canon uses the same public Emitter API internally for its TypeScript and Python targets.
+- **Pluggable Emitter Contract:** Want Rust, Go, or Kotlin? Canon uses the same public Emitter API internally for its TypeScript, Python, and JSON Schema targets.
 
 ---
 

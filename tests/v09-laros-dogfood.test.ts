@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -278,6 +279,56 @@ celo = ["app"]
     expect(paths.some(p => p.includes('other') && p.includes('zod'))).toBe(true);
     for (const f of emitted.filter(x => x.path.includes('celo'))) {
       expect(f.content).not.toContain('zod');
+    }
+  });
+
+  test('pub_only Zod omits unused private *Schema alias and passes tsc --strict --noUnusedLocals', () => {
+    const src = `
+canon 0.9
+area p_zod_unused
+record Helper {
+  label: String
+}
+pub record PublicItem {
+  helper: Helper
+}
+`;
+    const program = compileSpecs([{ file: 'p_zod_unused.canon', source: src }]);
+    const emitted = compileTsFamily(program, {
+      features: ['zod'],
+      codegen: { pub_only: true, file_suffix: '.canon.ts', zod_file_suffix: '.zod.canon.ts' },
+    });
+    const zodFile = emitted.find(f => f.path.endsWith('.zod.canon.ts'))!;
+    expect(zodFile.content).toContain('const HelperWireSchema =');
+    expect(zodFile.content).not.toContain('const HelperSchema =');
+    expect(zodFile.content).toContain('export const PublicItemSchema = PublicItemWireSchema;');
+
+    const tmp = mkdtempSync(join(tmpdir(), 'canon-zod-unused-'));
+    try {
+      symlinkSync(join(REPO_ROOT, 'node_modules'), join(tmp, 'node_modules'));
+      const filePath = join(tmp, 'p_zod_unused.zod.canon.ts');
+      writeFileSync(filePath, zodFile.content, 'utf8');
+      const tscBin = join(REPO_ROOT, 'node_modules', '.bin', 'tsc');
+      const res = spawnSync(
+        tscBin,
+        [
+          '--noEmit',
+          '--strict',
+          '--noUnusedLocals',
+          '--target',
+          'ES2022',
+          '--module',
+          'ESNext',
+          '--moduleResolution',
+          'bundler',
+          '--skipLibCheck',
+          filePath,
+        ],
+        { encoding: 'utf8' },
+      );
+      expect(res.status, `${res.stdout}\n${res.stderr}`).toBe(0);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
     }
   });
 });

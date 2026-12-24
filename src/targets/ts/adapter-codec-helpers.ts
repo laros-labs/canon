@@ -18,6 +18,9 @@ export function compareOracleByType(
   if (a === b) return 0;
   const u = unwrapType(t);
   if (u.kind === 'enum' || u.kind === 'lattice' || u.kind === 'subset') {
+    if (u.intValues !== undefined) {
+      return (u.intValues.get(String(a)) ?? 0) - (u.intValues.get(String(b)) ?? 0);
+    }
     const mems = enumMembersOf(u);
     return mems.indexOf(String(a)) - mems.indexOf(String(b));
   }

@@ -57,11 +57,12 @@ export async function runTargetAnalysisChecks(params: {
   readonly targets?: readonly string[];
   readonly cache?: CheckCacheStore;
   readonly skipHygiene?: boolean;
+  readonly skipImportBoundaries?: boolean;
 }): Promise<
   | { readonly ok: true; readonly diagnostics: readonly Diagnostic[]; readonly cacheHits?: number; readonly cacheTotal?: number }
   | { readonly ok: false; readonly error: string }
 > {
-  const { hasConfigFile, program, config, workspaceRoot, contents, targets, cache, skipHygiene } = params;
+  const { hasConfigFile, program, config, workspaceRoot, contents, targets, cache, skipHygiene, skipImportBoundaries } = params;
   if (!shouldRunTargetAnalysis(hasConfigFile, program)) {
     return { ok: true, diagnostics: [] };
   }
@@ -83,7 +84,13 @@ export async function runTargetAnalysisChecks(params: {
         if (!contents.has(f.path)) contents.set(f.path, f.content);
       }
     }
-    const ctx = { program, config, workspaceRoot, files: targetFilesFound };
+    const ctx = {
+      program,
+      config,
+      workspaceRoot,
+      files: targetFilesFound,
+      ...(skipImportBoundaries === true ? { skipImportBoundaries: true } : {}),
+    };
     try {
       if (runBoundaries && plugin.analyzeBoundaries !== undefined) {
         const bKey = computeTargetBoundariesCacheKey(targetId, config, workspaceRoot, targetFilesFound, program);

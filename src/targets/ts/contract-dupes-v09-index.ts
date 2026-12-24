@@ -112,7 +112,7 @@ export function buildV09ContractMetaIndex(
           fieldSetKey: keyOfSorted(wireFields),
         };
         pushToMap(recordsByFieldSet, rec.fieldSetKey, rec);
-      } else if (u.kind === 'union' && u.variants.size >= 2 && opts.union_style !== 'untagged_exclusive') {
+      } else if (u.kind === 'union' && u.variants.size >= 2 && opts.union_style !== 'untagged_exclusive' && opts.union_style !== 'untagged') {
         const entries = [...u.variants.entries()];
         const hasNamed = u.namedVariants !== undefined && u.namedVariants.size > 0;
         const tagMetas = entries.map(([vn]) => resolveUnionTagMeta(vn, hasNamed, opts));

@@ -139,6 +139,10 @@ export function emitZodTypeTS(
     case 'enum':
     case 'subset':
     case 'lattice': {
+      if (u.intValues !== undefined) {
+        const vals = u.members.map(m => String(u.intValues!.get(m)!));
+        return vals.length > 0 ? vals.join(' | ') : 'never';
+      }
       const mems = wireEnumMembers(u, codecForType(u, state.meta, opts));
       return mems.length > 0 ? mems.map(m => JSON.stringify(m)).join(' | ') : 'never';
     }
@@ -162,10 +166,18 @@ export function emitZodTypeTS(
         : wrapReadonlyArray(wrapReadonlyTuple([rec(u.key), rec(u.value)]));
     case 'record': {
       const rOpts = u.area !== undefined && u.name !== undefined ? codecForTypeEntry(u.area, u.name, state.meta, opts) : opts;
-      return `{ ${[...u.fields.entries()].map(([fn, ft]) => formatTsField(fn, resolveWireFieldName(fn, rOpts), ft, false, state, rOpts, mode)).join('; ')} }`;
+      const rest = u.restField;
+      const entries = [...u.fields.entries()].filter(([fn]) => rest === undefined || fn !== rest.name);
+      if (rest !== undefined) {
+        const restSig = `{ readonly [key: string]: ${rec(rest.valueType)} }`;
+        if (entries.length === 0) return restSig;
+        const fixedObj = `{ ${entries.map(([fn, ft]) => formatTsField(fn, resolveWireFieldName(fn, rOpts), ft, false, state, rOpts, mode)).join('; ')} }`;
+        return `${fixedObj} & ${restSig}`;
+      }
+      return `{ ${entries.map(([fn, ft]) => formatTsField(fn, resolveWireFieldName(fn, rOpts), ft, false, state, rOpts, mode)).join('; ')} }`;
     }
     case 'union': {
-      const isUntagged = mode === 'wire' && opts.union_style === 'untagged_exclusive';
+      const isUntagged = mode === 'wire' && (opts.union_style === 'untagged_exclusive' || opts.union_style === 'untagged');
       const branches = [...u.variants.entries()].map(([vn, argTs]) => {
         const nf = u.namedVariants?.get(vn);
         const vCfg = opts.variants?.[vn];

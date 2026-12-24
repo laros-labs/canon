@@ -56,7 +56,14 @@ export function serializeSemType(t: SemType, seen: Set<SemType> = new Set()): Re
     case 'enum':
     case 'subset':
     case 'lattice':
-      return { kind: u.kind, area: u.area, name: u.name, ...(pyName !== undefined ? { pyName } : {}), members: [...u.members] };
+      return {
+        kind: u.kind,
+        area: u.area,
+        name: u.name,
+        ...(pyName !== undefined ? { pyName } : {}),
+        members: [...u.members],
+        ...(u.intValues !== undefined ? { intValues: Object.fromEntries(u.intValues) } : {}),
+      };
     case 'union': {
       const variants: Record<string, unknown[]> = {};
       for (const [vn, ats] of u.variants) variants[vn] = ats.map(at => serializeSemType(at, next));
@@ -116,6 +123,7 @@ export function canonValToJson(v: CanonValue): unknown {
     case 'duration':
       return Number(v.ticks);
     case 'enum':
+      return v.intValue !== undefined ? v.intValue : v.member;
     case 'lattice':
       return v.member;
     case 'handle':

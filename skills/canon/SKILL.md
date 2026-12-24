@@ -1,16 +1,16 @@
 ---
 name: canon
 description: |
-  Write, check, format, bind, and verify `.canon` specifications and `.canon/task.canon` contracts with `@laros/canon`.
-  Use when authoring `.canon` files, implementing TypeScript or Python `SpecAdapter` bindings, running `canon check`/`test`, or working under `canon hook pre-tool`.
+  Write, check, format, bind, generate, and verify `.canon` specifications and `.canon/task.canon` contracts with `@laros/canon`.
+  Use when authoring `.canon` files, implementing TypeScript or Python `SpecAdapter` bindings, running `canon check`/`test`/`codegen`, or working under `canon hook pre-tool`.
 license: MIT
 metadata:
-  version: '0.9.0-next2'
+  version: '0.9.0'
 ---
 
 # Working with Canon (`@laros/canon`)
 
-Canon specifies domain types, total decision grids, state transitions, and invariants in `.canon` files and checks live TypeScript and Python 3.12+ implementations against them.
+Canon specifies domain types, total decision grids, state transitions, wire codecs, JSON Schema Draft 2020-12 schemas, and invariants in `.canon` files and checks live TypeScript and Python 3.12+ implementations against them.
 
 Offline single-file reference built directly into the CLI binary (`canon docs`) or in any installed repo (`node_modules/@laros/canon/LLMS.md`).
 Hosted docs & LLM index: `https://docs.laros.systems/canon` · `https://docs.laros.systems/llms.txt`.
@@ -20,9 +20,9 @@ Hosted docs & LLM index: `https://docs.laros.systems/canon` · `https://docs.lar
 Install via `curl -fsSL https://github.com/laros-labs/canon/releases/latest/download/install.sh | sh`, `bun install -g @laros/canon` (or `npm i -g @laros/canon`), or invoke `bunx canon` / `./node_modules/.bin/canon`:
 
 ```bash
-canon check [--json] [--draft] [--target <id>] [--jobs <n>] [--no-cache] [--profile] [--ratchet] [--ratchet-update] [files...]
-canon test [--json] [--target <id>] [--area <name>] [--concurrency] [--runs <n>] [--seed <n>] [--replay-witnesses <path>] [--coverage-report] [--witness-cache <dir> | --no-witness-cache] [--quiet-warnings]
-canon codegen [--out-dir <dir>] [--target ts|python] [--features app,zod|pydantic,store,oracle,adapter] [--check] [files...]
+canon check [--json] [--draft] [--codegen] [--changed] [--target <id>] [-p <member>] [--jobs <n>] [--no-cache] [--profile] [--ratchet] [--ratchet-update] [files...]
+canon test [--json] [--draft] [--target <id>] [--area <name>]... [-p <member>] [--concurrency] [--runs <n>] [--seed <n>] [--replay-witnesses <path>] [--coverage-report] [--witness-cache <dir> | --no-witness-cache] [--quiet-warnings]
+canon codegen [--out-dir <dir>] [--target ts|python|json-schema] [--features app,zod|pydantic,store,oracle,adapter] [-p <member>] [--check] [files...]
 canon exports [--file <path>]... [--area <name>]... [--json] # Barrel/area export catalog with JSDoc
 canon fmt [--check | --write] [files...]       # Canonical 2-space formatting & aligned grid columns
 canon diff [<base_ref>] [--json] [--strict]    # AST, grid_flips, and target code_surface diff
@@ -32,22 +32,26 @@ canon docs [--skill | --review]                # Print offline LLMS.md, SKILL.md
 canon skill [print|install [--global] [--dir <path>]]
 ```
 
+Use unified Option A targets (`--target ts`, `--target python`) with composable `--features` (`app`, `zod`/`pydantic`, `store`, `oracle`, `adapter`), or `--target json-schema` (alias `jsonschema`) for direct Draft 2020-12 JSON Schema output. In `[workspace]` monorepos, target individual members with `-p <member>` / `--member <member>`.
+
 ## 2. `.canon` Syntax Rules & Common Traps
 
 Follow these rules closely — they eliminate almost every agent parse/check error:
 
-- **File header & casing (`E108`)**: Start files with `canon 0.9` (or `canon 0.8`) and `area <file_stem>`, or split an area across multiple files with `fragment area <name>` (any filename stem; shares the primary's namespace, merged `state {}`, and adapter without `use` boilerplate; forbids header clauses `E101`; preserves diagnostics on the declaring fragment file and canonical `--seed` stability across file moves). Types (`enum`, `lattice`, `record`, `type`, `atom`, `entity`, `subset`, `partition`) are `PascalCase`; areas, rules, grids, actions, fields, variants, and variables are `snake_case`.
-- **Canon 0.9 additions**: Named union variants (`| by_id { record_id: String }`), `union_style: "untagged_exclusive"` (`E312`–`E313`), `ghost` fields/state/rules/blocks (`E310`, `E320`), `Decimal(P, S)` (`E328`–`E330`), `Interval<T>`, record-level `where` (`E314`), `|>` pipe operator + 15 total `list_*` combinators (`E109`, `E322`–`E327`), contextual entity `key`/`index`/`unique`/`acyclic` + `for each x in <expr>` + `next_seq` + `scan_all` (`E420`–`E427`, `W431`), and `repro { law <area>::<law> witness "<path>" on spec }` in task contracts.
-- **No semicolons between statements (`E101`)**: `action` and `example` bodies separate statements with newlines only. Semicolons appear _only_ inside expression-level `let x = e1; e2`.
-- **Reserved words (`E104`)**: Never name enum variants or bindings `ok` or `refuse` (or any of the 114 reserved keywords); they _are_ legal as record field names after `.` or before `:`.
-- **Rule bodies**: Expression rules use `= match x { | a => ... }` (2-space indent on `|` arms). Block rules `{ ... }` require `when cond => outcome` clauses.
-- **`example` statements (`E205`)**: `step` only invokes an `action` or `query`. Evaluate pure `rule` or `grid` functions directly inside `expect` or `let`:
-  - Good: `expect decide_refund(pro, good) == instant_refund`
-  - Bad: `step r = decide_refund(pro, good)`
+- **File header & casing (`E108`)**: Start files with `canon 0.9` (or `canon 0.8`) and `area <file_stem>`, or split an area across files with `fragment area <name>` (any filename stem; shares namespace, merged `state {}`, and adapter without `use` boilerplate; forbids header clauses `E101`). Types are `PascalCase`; areas, rules, grids, actions, fields, variants, and variables are `snake_case`.
+- **Canon 0.9 language features**:
+  - **Mixins & catchall records**: `...MixIn` spreads on records and named union variants (conjoined `where`, `..rest` propagation, `E331`–`E333`); mixed fixed-keys + `..extra: Map<K, V>(len: 1..)` catchall records.
+  - **Typed numeric enums**: `enum BucketSize: Int = | b_64 = 64 | b_256 = 256` with subsets inheriting `intValues`, numeric `Ord` (`<`/`<=`/`>`/`>=`), `value_of(e) -> Int`, and `E334`–`E337` (forbidding `enum_variants`/`strip_prefix` on `: Int` enums). Zero-`enum`-keyword const maps in TS; `enum.IntEnum` rejecting `bool` in Python.
+  - **Strings, collections & numerics**: `String(len: 1.., pattern: "...", format: ..., alphabet: ..., sample: [...])`, `List<T>(len: 1..)`, `Map<K, V>(len: 1..)`, `Decimal(P, S)` (`E328`–`E330`), `Interval<T>`, named union variants (`| by_id { id: String = "" }`), `union_style: "tagged" | "external" | "untagged_exclusive" | "untagged"` (`E311`–`E313`, `E315`).
+  - **Direct JSON Schema options**: `codec with { json_schema: "best_effort" | "strict", json_schema_recursion: "unroll" | "cyclic_ref" }`. `strict` emits `E338` on unlowerable residuals; `best_effort` emits `x-canon-residual-refinements`. `rec ... depth N` unrolls up to depth 8 or switches to cyclic `$ref`.
+  - **State, `ghost`, combinators & StorePort**: `ghost` fields/state/rules/blocks (`E310`, `E320`), `|>` pipe + 15 total `list_*` combinators (`E109`, `E322`–`E327`), contextual entity `key`/`index`/`unique`/`acyclic` + `for each` + `next_seq` + `scan_all` (`E420`–`E427`, `W431`).
+- **No semicolons between statements (`E101`)**: `action` and `example` bodies separate statements with newlines only. Semicolons appear only inside expression-level `let x = e1; e2`.
+- **Reserved words (`E104`)**: Never name enum variants or bindings `ok` or `refuse` (or any of the 114 reserved keywords); they are legal as record field names after `.` or before `:`.
+- **Rule bodies**: Expression rules use `= match [by priority] x { | a => ... }` (2-space indent on `|` arms). Block rules `{ ... }` require `when cond => outcome` clauses.
+- **`example` statements (`E205`)**: `step` only invokes an `action` or `query`. Evaluate pure `rule` or `grid` functions directly inside `expect` or `let`.
 - **Action return state (`W230`)**: Field reads in `action` return expressions read pre-state unless wrapped in `next(...)` (`return next(state.total)`).
-- **Signed refined literals**: Negative literals like `-1` check directly against `Int where self >= -4` bounds.
-- **Avoid Cartesian `W415` blowups**: Do not stack unrelated quantified variables in one `law` (`for any a: A, b: B, c: C: ...`). Split independent checks into separate laws or dispatch over one scenario enum (`for any c: ScenarioCase: ...`). Disjoint products `> 256` and finite domains `> 1024` emit `W415`, and runtime evaluation joint-samples domains `> 1024`.
-- **Keep specs pure & discrete**: Keep floating-point math, byte crypto, regex/ICU engines, and IO behind `binds fn` or `SpecAdapter`.
+- **Avoid Cartesian `W415` blowups**: Split unrelated quantified variables into separate laws or dispatch over one scenario enum. Disjoint products `> 256` and finite domains `> 1024` emit `W415`.
+- **Secret scanning (`E527`)**: Enable `[hygiene] scan_secrets = true` (`@laros/celo/ci`) and run `canon check --changed` in CI; allowlist intentional fixtures only by 64-hex SHA-256 fingerprint in `allowlist_fingerprints`.
 
 ## 3. Binding Live Code (TypeScript & Python 3.12+)
 
@@ -63,15 +67,14 @@ area billing
   binds adapter memory = "../tests/billing.adapter.ts"::billingAdapter
 ```
 
-- **Codec precedence**: `binds ... with { ... }` > `area codec with { ... }` > `[codec]` in `canon.toml` (`field_case: "camel"`, `option: "omit" | "undefined" | "null" | "nullish"`, `int: "number" | "bigint"`, `variants` with optional union-level `tag_field`, `fields`).
-- **Python strict wire decoding**: Set `[codec] int = "number"` when using JSON/Python `int`. The Python runner rejects `float`, `str`, and `bool` for `Int`, and checks union variant payload arity strictly.
-- **String generator bounds**: Use `String(format: iana_timezone | iso_date | uuid | email | slug)` for domain-validated fuzzing/decoding or `String(sample: ["UTC", "Europe/Madrid"])` for custom generator pools (avoiding arbitrary Unicode crashes in live adapters).
-- **Handles (`E509` / `E510`)**:
-  - Outcome mismatches (`E506`) are reported before created-handle mismatches (`E509`) so returned adapter errors are never hidden behind missing handles.
-  - Unbound atoms in `init` default to their literal string (`"CommitSha#1"`).
-  - Actions creating instances must call `handles.created(kind, realId)` in exact creation order (`project` required when creating `2+` of one kind).
-  - In `hydrate`, bind every live local entity in `state.entities` with `handles.bind(h, realId)` (imported `reads` entities auto-bind if omitted).
-- **Automatic failure witnesses**: On TypeScript or Python adapter `E506`/`E509` failures, Canon shrinks the trace and writes a replayable `CanonicalTrace` witness to `<gen_dir>/witnesses/<area>.<adapter>.failure.witness.json`; replay any single `.json` file or witness directory via `canon test --replay-witnesses <path>`.
+- **Codec precedence**: `binds ... with` > `type codec with` > `area codec with` > `[codec]` in `canon.toml`.
+- **`*WireSchema` vs `*Codec`**: Use `*WireSchema` to validate raw wire JSON into `app` rules (`z.toJSONSchema()`-safe); use `*Codec` at `store`/domain boundaries.
+- **Python strict wire decoding**: Set `[codec] int = "number"` for JSON/Python `int`. Both Python runners and Pydantic `IntEnum` validators reject `bool`, `float`, and `str` for `Int` and numeric enums.
+- **Adapters & handles (`E506` / `E509` / `E510`)**:
+  - Prefer `create<Area>SpecAdapter` (`--features adapter`): `hooks.init(worldSeed, atoms, handles, imported)`, `hooks.hydrate(driver, state, handles)`, `GhostWitnesses<Driver, RawAudit>` receiving `(driver, handles)`, and generic `toSpec<K>`.
+  - `E506` (outcome mismatch) reports before `E509` (created handles). Call `handles.created(kind, realId)` in creation order; bind local entities with `handles.bind(h, realId)` in `hydrate`.
+  - Cross-area `given` examples seed `constructed` `hydrate()` runs without contaminating `s0` `[reachable]` coverage.
+  - Failures shrink to `<gen_dir>/witnesses/<area>.<adapter>.failure.witness.json`; replay via `canon test --replay-witnesses <path>`.
 
 ## 4. Working Inside a Locked Repo (`canon task`)
 
@@ -84,7 +87,7 @@ When `.agents/hooks.json` or `.claude/settings.json` runs `canon hook pre-tool`:
    canon task init feature "Short description" --area <area> --allow-spec "+rule <area>" --allow-code "owns(<area>), tests/"
    canon task init feature "Spec first" --area <area> --phase spec --blind-spec-reads
    ```
-   Syntax reminder: `--allow-spec` uses `+rule area`, `+example area`, `area::symbol`, `+area::symbol`, or `area::area_header` (not `area::+rule`). Use `--allow-weaken` for intentional contract weakening overrides, `canon task lock-spec` to freeze specs and unlock `allow_code` (`phase: code`), `canon task abort` to drop an active task contract, and `[hook] blind_spec_reads = true` in `canon.toml` to block reading owned code during `--phase spec`.
-3. **Separate adapter authoring from implementation**: Keep stateful `SpecAdapter` files outside the implementation agent's `allow_code` scope (blind-to-code adapter pattern) so implementation work cannot fudge `project()`.
-4. **Reuse before writing new helpers**: Run `canon task context` first to inspect matching `.canon` callables and target exports (`E709` / `W515` check against duplicate reimplementations).
-5. **Verify & finish**: Replace the scaffold `repro` placeholder with a failing `base` example, implement the fix, run `canon task verify`, then `canon task finish` before committing.
+   Syntax reminder: `--allow-spec` uses `+rule area`, `+example area`, `area::symbol`, `+area::symbol`, or `area::area_header`. Use `--allow-weaken` for intentional contract weakening, `canon task lock-spec` to freeze specs (`phase: code`), and `canon task abort` to drop an active contract.
+3. **Separate adapter authoring from implementation**: Keep stateful `SpecAdapter` files outside the implementation agent's `allow_code` scope (blind-to-code adapter pattern).
+4. **Reuse before writing new helpers**: Run `canon task context` first (`E709` / `W515` catch duplicate reimplementations).
+5. **Verify & finish**: Replace the scaffold `repro` placeholder with a failing `base` example, implement the fix, run `canon task verify`, then `canon task finish`.

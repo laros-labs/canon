@@ -169,7 +169,16 @@ export async function replayTraceOnAdapter(
   let active = false;
   try {
     const hasEntities = Object.values(initialState.entities).some(pool => pool instanceof Map && pool.size > 0);
-    let differsFromInit = hasEntities;
+    const hasImportedEntities =
+      initialState.imported !== undefined &&
+      Object.values(initialState.imported).some(
+        dep =>
+          typeof dep === 'object' &&
+          dep !== null &&
+          'entities' in dep &&
+          Object.values((dep as { entities?: Record<string, unknown> }).entities ?? {}).some(p => p instanceof Map && p.size > 0),
+      );
+    let differsFromInit = hasEntities || hasImportedEntities;
     if (!differsFromInit) {
       try {
         differsFromInit = !ctx.oracle.canonEq(initialState.state, ctx.oracle.createInitialState().state);

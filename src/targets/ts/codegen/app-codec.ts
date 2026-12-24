@@ -4,6 +4,11 @@ import { needsBoxedOption } from '../../../core/ir/canonical.ts';
 import { mapKeyModeSpec } from '../../../core/ir/wire-plan/defaults.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import { isIdentityCodec } from './app-codec-identity.ts';
+import {
+  compileRestRecordDecodeBody,
+  compileRestRecordToInternalExpr,
+  compileTsRecordFromInternalExpr as compileRecordFromInternal,
+} from './app-codec-rest.ts';
 import { formatWireRecordField, tsAppIntervalWireCmpExpr, wireOptionSuffix, wireTypeTS } from './app-codec-wire.ts';
 import { compareFnExprForType, type CompileContext } from './context.ts';
 import { typeKey } from './names.ts';
@@ -15,7 +20,7 @@ function optionDefaultExpr(mode: string): string {
   return mode === 'undefined' || mode === 'omit' ? 'undefined' : 'null';
 }
 
-/** Shared converter from internal oracle record value to wire object respecting `field_options` & `omit`. */
+/** Shared converter from internal oracle record value to wire object respecting `field_options`, `omit`, and `..rest`. */
 export function compileTsRecordFromInternalExpr(
   valExpr: string,
   u: Extract<SemType, { kind: 'record' }>,
@@ -24,34 +29,7 @@ export function compileTsRecordFromInternalExpr(
   meta: AppCodecMeta,
   opts: CodecOptions,
 ): string {
-  const entries = [...u.fields.entries()];
-  const props = entries.map(([fn, ft]) => {
-    const wk = resolveWireFieldName(fn, opts);
-    const uf = unwrapType(ft);
-    if (uf.kind === 'option' && !needsBoxedOption(uf.elem)) {
-      const fMode = resolveFieldOptionMode(fn, wk, opts);
-      const fieldOpts: CodecOptions = { ...opts, option: fMode };
-      const converted = compileCodecConvertExpr(`${valExpr}.${fn}`, ft, wireCtx, meta, fieldOpts, 'from', oracleCtx);
-      if (fMode === 'omit') {
-        const fieldRead = `${valExpr}.${fn}`;
-        const elemExpr = compileCodecConvertExpr(
-          isPurePropPathExpr(fieldRead) ? fieldRead : '_fo',
-          uf.elem,
-          wireCtx,
-          meta,
-          codecForType(uf.elem, meta, opts),
-          'from',
-          oracleCtx,
-        );
-        return isPurePropPathExpr(fieldRead)
-          ? `...(${fieldRead} === null ? {} : { ${tsObjPropKey(wk)}: ${elemExpr} })`
-          : `...((_fo) => _fo === null ? {} : { ${tsObjPropKey(wk)}: ${elemExpr} })(${fieldRead})`;
-      }
-      return `${tsObjPropKey(wk)}: ${converted}`;
-    }
-    return `${tsObjPropKey(wk)}: ${compileCodecConvertExpr(`${valExpr}.${fn}`, ft, wireCtx, meta, opts, 'from', oracleCtx)}`;
-  });
-  return `{ ${props.join(', ')} }`;
+  return compileRecordFromInternal(valExpr, u, wireCtx, oracleCtx, meta, opts, compileCodecConvertExpr);
 }
 
 function isPurePropPathExpr(expr: string): boolean {
@@ -165,8 +143,11 @@ export function compileCodecConvertExpr(
       if (fn !== undefined) return `${prefix}${fn}(${expr})`;
       if (u.kind === 'record') {
         if (dir === 'from') return `((_cv) => (${compileTsRecordFromInternalExpr('_cv', u, wireCtx, oCtx, meta, opts)}))(${expr})`;
-        const fields = [...u.fields.entries()].map(([f, ft]) => {
-          const wk = resolveWireFieldName(f, opts);
+        const rest = u.restField;
+        const fixedEntries = [...u.fields.entries()].filter(([f]) => rest === undefined || f !== rest.name);
+        const fixedWireKeys = fixedEntries.map(([f]) => resolveWireFieldName(f, opts));
+        const fields = fixedEntries.map(([f, ft], i) => {
+          const wk = fixedWireKeys[i]!;
           const uf = unwrapType(ft);
           const fOpts: CodecOptions =
             uf.kind === 'option' && !needsBoxedOption(uf.elem)
@@ -174,6 +155,9 @@ export function compileCodecConvertExpr(
               : codecForType(ft, meta, opts);
           return `${tsObjPropKey(f)}: ${recur(tsPropAccess('_cv', wk), ft, fOpts)}`;
         });
+        if (rest !== undefined) {
+          return `((_cv) => (${compileRestRecordToInternalExpr('_cv', rest, fixedWireKeys, fields, wireCtx, oCtx, meta, opts, compileCodecConvertExpr)}))(${expr})`;
+        }
         return `((_cv) => ({ ${fields.join(', ')} }))(${expr})`;
       }
       return expr;
@@ -323,11 +307,13 @@ export function compileDecodeValueExpr(
             : u.alphabet === 'ascii_printable'
               ? '/^[\\x20-\\x7e]*$/'
               : 'null';
+      const patArg = u.pattern !== undefined ? `, new RegExp(${JSON.stringify(u.pattern)}, "u")` : '';
+      const fmtArg = u.format !== undefined ? `, ${JSON.stringify(u.format)}` : patArg.length > 0 ? ', undefined' : '';
       return u.base === 'int'
         ? opts.int === 'bigint'
           ? `_dRefBigInt(${rawExpr}, ${pathExpr}, ${errsVar}, ${u.min}n, ${u.max}n)`
           : `_dRefNumInt(${rawExpr}, ${pathExpr}, ${errsVar}, ${u.min}n, ${u.max}n)`
-        : `_dRefStr(${rawExpr}, ${pathExpr}, ${errsVar}, ${u.min}, ${u.max}, ${rx}${u.format !== undefined ? `, ${JSON.stringify(u.format)}` : ''})`;
+        : `_dRefStr(${rawExpr}, ${pathExpr}, ${errsVar}, ${u.min}, ${u.max}, ${rx}${fmtArg}${patArg})`;
     }
     case 'enum':
     case 'lattice':
@@ -339,20 +325,35 @@ export function compileDecodeValueExpr(
       if (fn !== undefined) return `_dec_${fn}(${rawExpr}, ${pathExpr}, ${errsVar})`;
       if (u.kind === 'record') {
         const wRecT = wireTypeTS(u, wireCtx, opts);
-        const fields = [...u.fields.entries()].map(([fn2, ft]) => {
-          const wk = resolveWireFieldName(fn2, opts);
+        const rest = u.restField;
+        const fixedEntries = [...u.fields.entries()].filter(([fn2]) => rest === undefined || fn2 !== rest.name);
+        const fixedWireKeys = fixedEntries.map(([fn2]) => resolveWireFieldName(fn2, opts));
+        const fields: string[] = [];
+        const omitStmts: string[] = [];
+        fixedEntries.forEach(([fn2, ft], i) => {
+          const wk = fixedWireKeys[i]!;
           const uf = unwrapType(ft);
           const fOpts = codecForType(ft, meta, opts);
           const ownRead = `${tsHasOwnProp('_ro', wk)} ? ${tsPropAccess('_ro', wk)} : undefined`;
           if (uf.kind === 'option' && !needsBoxedOption(uf.elem)) {
             const fMode = resolveFieldOptionMode(fn2, wk, opts);
             const decExpr = `_dOpt(${ownRead}, _jp(_rp, ${JSON.stringify(wk)}), ${errsVar}, ${JSON.stringify(fMode)}, (_rv, _rp2) => ${subDec('_rv', uf.elem, '_rp2', codecForType(uf.elem, meta, opts))}) as (${wireTypeTS(uf.elem, wireCtx, fOpts)}${wireOptionSuffix(fMode)})`;
-            return fMode === 'omit'
-              ? `...((_ov) => (_ov === undefined || _ov === null ? {} : { ${tsObjPropKey(wk)}: _ov }))(${decExpr})`
-              : `${tsObjPropKey(wk)}: ${decExpr}`;
+            if (fMode === 'omit') {
+              omitStmts.push(`{ const _ov = ${decExpr}; if (_ov !== undefined && _ov !== null) _out[${JSON.stringify(wk)}] = _ov; }`);
+              return;
+            }
+            fields.push(`${tsObjPropKey(wk)}: ${decExpr}`);
+            return;
           }
-          return `${tsObjPropKey(wk)}: ${subDec(ownRead, ft, `_jp(_rp, ${JSON.stringify(wk)})`, fOpts)}`;
+          fields.push(`${tsObjPropKey(wk)}: ${subDec(ownRead, ft, `_jp(_rp, ${JSON.stringify(wk)})`, fOpts)}`);
         });
+        if (rest !== undefined) {
+          const body = compileRestRecordDecodeBody('_ro', '_rp', errsVar, rest, fixedWireKeys, fields, wireCtx, meta, opts, compileDecodeValueExpr);
+          return `((_rr, _rp): ${wRecT} => { const _ro = _dObj(_rr, _rp, ${errsVar}); if (_ro === null) return {} as ${wRecT}; ${body} ${omitStmts.join(' ')} return _out as unknown as ${wRecT}; })(${rawExpr}, ${pathExpr})`;
+        }
+        if (omitStmts.length > 0) {
+          return `((_rr, _rp): ${wRecT} => { const _ro = _dObj(_rr, _rp, ${errsVar}); if (_ro === null) return {} as ${wRecT}; const _out: Record<string, unknown> = { ${fields.join(', ')} }; ${omitStmts.join(' ')} return _out as unknown as ${wRecT}; })(${rawExpr}, ${pathExpr})`;
+        }
         return `((_rr, _rp): ${wRecT} => { const _ro = _dObj(_rr, _rp, ${errsVar}); if (_ro === null) return {} as ${wRecT}; return { ${fields.join(', ')} }; })(${rawExpr}, ${pathExpr})`;
       }
       return rawExpr;

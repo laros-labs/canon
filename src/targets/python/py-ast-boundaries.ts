@@ -118,6 +118,7 @@ def main():
   areas, code_areas, bounds = pl.get("areas", []), pl.get("codeAreas", {}), pl.get("boundaries", {})
   sibs, only_in, banned_rules = bounds.get("siblingsIsolated", []), bounds.get("onlyIn", []), bounds.get("bannedCalls", [])
   no_cycles, nc_rule = bool(bounds.get("noCycles")), bounds.get("noCyclesRule")
+  skip_import_bounds = bool(pl.get("skipImportBoundaries"))
   barrel, barrel_rules, test_pats = bounds.get("barrel"), bounds.get("barrelRules") or [], bounds.get("testPatterns", [])
   if not barrel_rules and barrel: barrel_rules = [{"file": barrel, "folders": [], "except": []}]
   m_scope = lambda p, pats: any(matches_owned(p, x) or matches_glob(p, x) for x in pats)
@@ -262,30 +263,31 @@ def main():
       return
     for ch in ast.iter_child_nodes(node): walk_imports(ch, fp, imp_area, in_tc)
   owned_enums = [(a["areaName"], oe["name"], oe["members"], area_prefixes.get(a["areaName"], [])) for a in areas for oe in a.get("ownsEnums", []) if oe.get("members")]
-  for fp in sorted(files):
-    if not fp.endswith(".py"): continue
-    tree = get_ast(fp)
-    if tree is None: continue
-    imp_area = owner_of(fp)
-    walk_imports(tree, fp, imp_area)
-    act_banned = {p for r in banned_rules if any(matches_folder(fp, f) for f in r.get("folders", [])) for p in r.get("patterns", [])}
-    if act_banned:
-      ms, ma = set(), {}; collect_bindings(tree.body, ms, ma)
-      for st in tree.body: scan_banned(st, fp, ms, ma, act_banned)
-    for oa, en, mems, apats in owned_enums:
-      if (imp_area == oa) or (imp_area is None and apats and any(matches_owned(fp, p) for p in apats)): continue
-      if any((r.get("enum") == en and (not r.get("area") or r["area"] == oa) and m_scope(fp, r.get("folders", [])) and not m_scope(fp, r.get("except", []))) for r in enum_allow): continue
-      chained = set()
-      for node in ast.walk(tree):
-        if isinstance(node, ast.Match):
-          sv, av = set(), []; [extract_pat_vals(c.pattern, sv, av) for c in node.cases]
-          if covers_enum(en, mems, sv, av): emit("E505", fp, *nspan(node), f'Foreign branching on owned enum "{oa}::{en}" outside area "{oa}".', area=oa)
-        elif isinstance(node, ast.If) and id(node) not in chained:
-          sv, av, cur = set(), [], node
-          while isinstance(cur, ast.If):
-            chained.add(id(cur)); extract_cmp_vals(cur.test, sv, av)
-            cur = cur.orelse[0] if len(cur.orelse) == 1 and isinstance(cur.orelse[0], ast.If) else None
-          if covers_enum(en, mems, sv, av): emit("E505", fp, *nspan(node), f'Foreign branching on owned enum "{oa}::{en}" outside area "{oa}".', area=oa)
+  if not skip_import_bounds:
+    for fp in sorted(files):
+      if not fp.endswith(".py"): continue
+      tree = get_ast(fp)
+      if tree is None: continue
+      imp_area = owner_of(fp)
+      walk_imports(tree, fp, imp_area)
+      act_banned = {p for r in banned_rules if any(matches_folder(fp, f) for f in r.get("folders", [])) for p in r.get("patterns", [])}
+      if act_banned:
+        ms, ma = set(), {}; collect_bindings(tree.body, ms, ma)
+        for st in tree.body: scan_banned(st, fp, ms, ma, act_banned)
+      for oa, en, mems, apats in owned_enums:
+        if (imp_area == oa) or (imp_area is None and apats and any(matches_owned(fp, p) for p in apats)): continue
+        if any((r.get("enum") == en and (not r.get("area") or r["area"] == oa) and m_scope(fp, r.get("folders", [])) and not m_scope(fp, r.get("except", []))) for r in enum_allow): continue
+        chained = set()
+        for node in ast.walk(tree):
+          if isinstance(node, ast.Match):
+            sv, av = set(), []; [extract_pat_vals(c.pattern, sv, av) for c in node.cases]
+            if covers_enum(en, mems, sv, av): emit("E505", fp, *nspan(node), f'Foreign branching on owned enum "{oa}::{en}" outside area "{oa}".', area=oa)
+          elif isinstance(node, ast.If) and id(node) not in chained:
+            sv, av, cur = set(), [], node
+            while isinstance(cur, ast.If):
+              chained.add(id(cur)); extract_cmp_vals(cur.test, sv, av)
+              cur = cur.orelse[0] if len(cur.orelse) == 1 and isinstance(cur.orelse[0], ast.If) else None
+            if covers_enum(en, mems, sv, av): emit("E505", fp, *nspan(node), f'Foreign branching on owned enum "{oa}::{en}" outside area "{oa}".', area=oa)
   def resolve_bind_file(mod_path, spec_file):
     mp, cands = mod_path.replace("\\", "/"), []
     if mp.startswith("./") or mp.startswith("../") or mp.endswith(".py"):
@@ -374,7 +376,7 @@ def main():
               miss, extra = [x for x in exp if x not in act], [x for x in act if x not in exp]
               emit("E502", sf, ln, cl, ln, cl, f'Python schema "{en}" for "{an}::{b["name"]}" mismatches Canon record fields (missing: {", ".join(miss)}; extra: {", ".join(extra)}).', area=an)
 
-  if no_cycles or nc_rule is not None:
+  if not skip_import_bounds and (no_cycles or nc_rule is not None):
     st, rep, stk = {}, set(), []
     def dfs(u):
       cur = st.get(u, 0)

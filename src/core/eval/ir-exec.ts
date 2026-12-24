@@ -1,8 +1,8 @@
 import type { Expr } from '../ast.ts';
-import { lookupCallable, lookupType, resolveConstructor, type AreaEnv, type CallableEntry, type ProgramEnv } from '../env.ts';
+import { lookupType, type AreaEnv, type ProgramEnv } from '../env.ts';
 import { getOrLowerArea } from '../ir/lower.ts';
 import type { IrArea, IrExpr, IrOutcome, IrRule } from '../ir/types.ts';
-import { BUILTIN_FUNCTION_NAMES, unwrapType, type SemType } from '../types.ts';
+import { unwrapType, type SemType } from '../types.ts';
 import { evalIrBuiltin } from './builtins.ts';
 import { evalClosureExpr, evalMapOfIrExpr, evalQuantifiedIrExpr } from './builtins-v06.ts';
 import { evalV08BuiltinIrExpr } from './builtins-v08.ts';
@@ -11,7 +11,7 @@ import { evalCombinatorExpr } from './eval-v09.ts';
 import { canonValueToSemTypeHint, isIrPotentiallyAmbiguous, resolveUnresolvedConstructor } from './hints.ts';
 import { evalIrBinary } from './ir-binary.ts';
 import { resolveIrExprForPureEval } from './ir-cache.ts';
-import { evalIrQueryExprCall } from './ir-query.ts';
+import { evalIrCall } from './ir-exec-call.ts';
 import { matchIrPattern } from './patterns.ts';
 import { checkValueMatchesType } from './refinement.ts';
 import { EvalAbortError, UnresolvedHoleError, makeCanonSet, type CanonValue, type StateReaderHooks } from './values.ts';
@@ -267,12 +267,21 @@ export function evalIrExpr(
     case 'builtin':
       return evalIrBuiltin(expr.name, expr.args, env, irArea, area, program, selfVal, depth, expectedHint, stateReader, evalIrExpr);
     case 'call':
-      return evalIrCall(expr, env, irArea, area, program, selfVal, depth, stateReader, expectedHint);
+      return evalIrCall(expr, env, irArea, area, program, selfVal, depth, stateReader, expectedHint, evalIrExpr, evalIrRule);
     case 'ctor_ref': {
       const u = unwrapType(expr.type);
       const ownerArea = u.kind === 'enum' || u.kind === 'lattice' ? u.area : irArea.areaName;
-      if (expr.ctorKind === 'enum')
-        return { kind: 'enum', area: ownerArea, name: expr.typeName, member: expr.memberOrVariant, ordinal: expr.ordinal };
+      if (expr.ctorKind === 'enum') {
+        const intValue = u.kind === 'enum' || u.kind === 'subset' ? u.intValues?.get(expr.memberOrVariant) : undefined;
+        return {
+          kind: 'enum',
+          area: ownerArea,
+          name: expr.typeName,
+          member: expr.memberOrVariant,
+          ordinal: expr.ordinal,
+          ...(intValue !== undefined ? { intValue } : {}),
+        };
+      }
       if (expr.ctorKind === 'lattice')
         return { kind: 'lattice', area: ownerArea, name: expr.typeName, member: expr.memberOrVariant, ordinal: expr.ordinal };
       return { kind: 'union', typeName: expr.typeName, variant: expr.memberOrVariant, ordinal: expr.ordinal, args: [] };
@@ -285,96 +294,6 @@ export function evalIrExpr(
     case 'hole':
       throw new UnresolvedHoleError(expr.question);
   }
-}
-
-function evalIrCall(
-  expr: Extract<IrExpr, { kind: 'call' }>,
-  env: ReadonlyMap<string, CanonValue>,
-  irArea: IrArea,
-  area: AreaEnv,
-  program: ProgramEnv,
-  selfVal: CanonValue | undefined,
-  depth: number,
-  stateReader: StateReaderHooks | undefined,
-  expectedHint: SemType | undefined,
-): CanonValue {
-  const ev = (e: IrExpr, hint?: SemType): CanonValue => evalIrExpr(e, env, irArea, area, program, selfVal, depth, stateReader, hint);
-  const t = expr.target;
-  if (t.kind === 'builtin') {
-    return evalIrBuiltin(t.name, expr.args, env, irArea, area, program, selfVal, depth, expectedHint, stateReader, evalIrExpr);
-  }
-  if (t.kind === 'union_variant') {
-    return {
-      kind: 'union',
-      typeName: t.typeName ?? '',
-      variant: t.name,
-      ordinal: t.ordinal ?? 0,
-      args: expr.args.map((a, i) => ev(a, t.paramTypes[i])),
-    };
-  }
-  if (t.kind === 'rule' || t.kind === 'grid') {
-    const ownerArea = t.area !== undefined ? (program.areas.get(t.area) ?? area) : area;
-    const ownerIrArea = getOrLowerArea(ownerArea, program);
-    const targetRule = ownerIrArea.rulesByName.get(t.name);
-    if (targetRule === undefined || (targetRule.purity !== 'pure' && stateReader === undefined)) {
-      throw new EvalAbortError(`Callable "${t.name}" is not a pure Canon rule/grid.`);
-    }
-    return evalIrRule(
-      targetRule,
-      expr.args.map((a, i) => ev(a, t.paramTypes[i])),
-      ownerIrArea,
-      ownerArea,
-      program,
-      depth + 1,
-      stateReader,
-    );
-  }
-  if (t.kind === 'query') {
-    return evalIrQueryExprCall(
-      t,
-      expr.args.map((a, i) => ev(a, t.paramTypes[i])),
-      area,
-      program,
-      depth,
-      stateReader,
-      evalIrExpr,
-    );
-  }
-  if (t.kind === 'binds_fn') {
-    if (stateReader?.callExternalFn !== undefined) {
-      const argVals = expr.args.map((a, i) => ev(a, t.paramTypes[i]));
-      return stateReader.callExternalFn(t.area ?? area.areaName, t.name, argVals);
-    }
-    throw new EvalAbortError(`Callable "${t.name}" is not a pure Canon rule/grid.`);
-  }
-  if (t.name !== '<expr>') {
-    const segs = t.name.split('::');
-    const qname = {
-      kind: 'qname' as const,
-      segments: segs.map(name => ({ kind: 'ident' as const, name, span: expr.span })),
-      span: expr.span,
-    };
-    const cl: CallableEntry | undefined = lookupCallable(area, program, qname).entry;
-    if (cl !== undefined) throw new EvalAbortError(`Callable "${cl.name}" is not a pure Canon rule/grid.`);
-    const ctor = resolveConstructor(area, program, qname, expectedHint);
-    if (ctor.entry?.kind === 'union_variant') {
-      const c = ctor.entry;
-      const variants = c.unionType.kind === 'union' ? [...c.unionType.variants.keys()] : [];
-      const ord = variants.indexOf(c.name);
-      return {
-        kind: 'union',
-        typeName: c.unionName,
-        variant: c.name,
-        ordinal: ord >= 0 ? ord : 0,
-        args: expr.args.map((a, i) => ev(a, c.argTypes[i])),
-      };
-    }
-    if (segs.length === 1 && BUILTIN_FUNCTION_NAMES.has(segs[0]!)) {
-      return evalIrBuiltin(segs[0]!, expr.args, env, irArea, area, program, selfVal, depth, expectedHint, stateReader, evalIrExpr);
-    }
-    throw new EvalAbortError(`Unresolved call "${t.name}".`);
-  }
-  throw new EvalAbortError('Unsupported non-ref callee in evaluator.');
 }
 
 /** Evaluates a Core IR rule/grid `IrOutcome` (aborting on unresolved `?` holes). */

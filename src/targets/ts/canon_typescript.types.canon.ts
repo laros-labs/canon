@@ -109,6 +109,31 @@ export const GENERATED_CONTRACT_VISIBILITY_MEMBERS: readonly ["contract_exported
 export function decodeGeneratedContractVisibility(raw: unknown): DecodeResult<GeneratedContractVisibility> { return _runDecoder(_dec_GeneratedContractVisibility, raw); }
 export function assertGeneratedContractVisibility(raw: unknown): GeneratedContractVisibility { return _runAsserter("GeneratedContractVisibility", decodeGeneratedContractVisibility, raw); }
 
+export type ZodPatternAction = "zod_emit_pattern_regex" | "zod_no_pattern" | "zod_reject_invalid_pattern";
+export const ZOD_PATTERN_ACTION_MEMBERS: readonly ["zod_emit_pattern_regex", "zod_no_pattern", "zod_reject_invalid_pattern"] = /* @__PURE__ */ Object.freeze(["zod_emit_pattern_regex", "zod_no_pattern", "zod_reject_invalid_pattern"] as const);
+export function decodeZodPatternAction(raw: unknown): DecodeResult<ZodPatternAction> { return _runDecoder(_dec_ZodPatternAction, raw); }
+export function assertZodPatternAction(raw: unknown): ZodPatternAction { return _runAsserter("ZodPatternAction", decodeZodPatternAction, raw); }
+
+export type JsonSchemaIdAction = "emit_schema_id" | "skip_schema_id";
+export const JSON_SCHEMA_ID_ACTION_MEMBERS: readonly ["emit_schema_id", "skip_schema_id"] = /* @__PURE__ */ Object.freeze(["emit_schema_id", "skip_schema_id"] as const);
+export function decodeJsonSchemaIdAction(raw: unknown): DecodeResult<JsonSchemaIdAction> { return _runDecoder(_dec_JsonSchemaIdAction, raw); }
+export function assertJsonSchemaIdAction(raw: unknown): JsonSchemaIdAction { return _runAsserter("JsonSchemaIdAction", decodeJsonSchemaIdAction, raw); }
+
+export type ZodUnionCombinator = "zod_never" | "zod_single" | "zod_xor" | "zod_discriminated_union" | "zod_union";
+export const ZOD_UNION_COMBINATOR_MEMBERS: readonly ["zod_never", "zod_single", "zod_xor", "zod_discriminated_union", "zod_union"] = /* @__PURE__ */ Object.freeze(["zod_never", "zod_single", "zod_xor", "zod_discriminated_union", "zod_union"] as const);
+export function decodeZodUnionCombinator(raw: unknown): DecodeResult<ZodUnionCombinator> { return _runDecoder(_dec_ZodUnionCombinator, raw); }
+export function assertZodUnionCombinator(raw: unknown): ZodUnionCombinator { return _runAsserter("ZodUnionCombinator", decodeZodUnionCombinator, raw); }
+
+export type WhereMetaShape = "meta_none" | "meta_set_unique_items" | "meta_dependent_required" | "meta_mutual_exclusion" | "meta_at_least_one_of" | "meta_forbidden_literal" | "meta_if_then";
+export const WHERE_META_SHAPE_MEMBERS: readonly ["meta_none", "meta_set_unique_items", "meta_dependent_required", "meta_mutual_exclusion", "meta_at_least_one_of", "meta_forbidden_literal", "meta_if_then"] = /* @__PURE__ */ Object.freeze(["meta_none", "meta_set_unique_items", "meta_dependent_required", "meta_mutual_exclusion", "meta_at_least_one_of", "meta_forbidden_literal", "meta_if_then"] as const);
+export function decodeWhereMetaShape(raw: unknown): DecodeResult<WhereMetaShape> { return _runDecoder(_dec_WhereMetaShape, raw); }
+export function assertWhereMetaShape(raw: unknown): WhereMetaShape { return _runAsserter("WhereMetaShape", decodeWhereMetaShape, raw); }
+
+export type RecordRestVerdict = "rest_ok" | "rest_reject_multiple" | "rest_reject_non_string_key" | "rest_reject_fixed_collision";
+export const RECORD_REST_VERDICT_MEMBERS: readonly ["rest_ok", "rest_reject_multiple", "rest_reject_non_string_key", "rest_reject_fixed_collision"] = /* @__PURE__ */ Object.freeze(["rest_ok", "rest_reject_multiple", "rest_reject_non_string_key", "rest_reject_fixed_collision"] as const);
+export function decodeRecordRestVerdict(raw: unknown): DecodeResult<RecordRestVerdict> { return _runDecoder(_dec_RecordRestVerdict, raw); }
+export function assertRecordRestVerdict(raw: unknown): RecordRestVerdict { return _runAsserter("RecordRestVerdict", decodeRecordRestVerdict, raw); }
+
 export type TsReadonlyPlacement = "ts_ro_emit" | "ts_ro_omit";
 export const TS_READONLY_PLACEMENT_MEMBERS: readonly ["ts_ro_emit", "ts_ro_omit"] = /* @__PURE__ */ Object.freeze(["ts_ro_emit", "ts_ro_omit"] as const);
 export function decodeTsReadonlyPlacement(raw: unknown): DecodeResult<TsReadonlyPlacement> { return _runDecoder(_dec_TsReadonlyPlacement, raw); }
@@ -151,6 +176,11 @@ type _O_ContractCloneSeverity = "sev_skip" | "sev_warn" | "sev_error";
 type _O_ContractMatchKind = "match_none" | "match_proper_subset" | "match_exact_set" | "match_exact_ordered";
 type _O_ContractCandidateVerdict = "candidate_report" | "candidate_allowlisted" | "candidate_ignored";
 type _O_GeneratedContractVisibility = "contract_exported" | "contract_omitted";
+type _O_ZodPatternAction = "zod_emit_pattern_regex" | "zod_no_pattern" | "zod_reject_invalid_pattern";
+type _O_JsonSchemaIdAction = "emit_schema_id" | "skip_schema_id";
+export type _O_ZodUnionCombinator = "zod_never" | "zod_single" | "zod_xor" | "zod_discriminated_union" | "zod_union";
+type _O_WhereMetaShape = "meta_none" | "meta_set_unique_items" | "meta_dependent_required" | "meta_mutual_exclusion" | "meta_at_least_one_of" | "meta_forbidden_literal" | "meta_if_then";
+type _O_RecordRestVerdict = "rest_ok" | "rest_reject_multiple" | "rest_reject_non_string_key" | "rest_reject_fixed_collision";
 type _O_TsReadonlyPlacement = "ts_ro_emit" | "ts_ro_omit";
 type _O_ZodOptionMode = "zod_opt_null" | "zod_opt_omit" | "zod_opt_undefined" | "zod_opt_nullish";
 type _O_ZodOptionCombinator = "zod_nullable" | "zod_exact_optional" | "zod_optional" | "zod_nullish";
@@ -196,6 +226,16 @@ const _mapTo_ContractCandidateVerdict: Readonly<Record<string, _O_ContractCandid
 function _dec_ContractCandidateVerdict(raw: unknown, path: string, errs: DecodeError[]): ContractCandidateVerdict { return _dEnum(raw, path, errs, _mapTo_ContractCandidateVerdict, CONTRACT_CANDIDATE_VERDICT_MEMBERS, "ContractCandidateVerdict") as ContractCandidateVerdict; }
 const _mapTo_GeneratedContractVisibility: Readonly<Record<string, _O_GeneratedContractVisibility>> = { contract_exported: "contract_exported", contract_omitted: "contract_omitted" };
 function _dec_GeneratedContractVisibility(raw: unknown, path: string, errs: DecodeError[]): GeneratedContractVisibility { return _dEnum(raw, path, errs, _mapTo_GeneratedContractVisibility, GENERATED_CONTRACT_VISIBILITY_MEMBERS, "GeneratedContractVisibility") as GeneratedContractVisibility; }
+const _mapTo_ZodPatternAction: Readonly<Record<string, _O_ZodPatternAction>> = { zod_emit_pattern_regex: "zod_emit_pattern_regex", zod_no_pattern: "zod_no_pattern", zod_reject_invalid_pattern: "zod_reject_invalid_pattern" };
+function _dec_ZodPatternAction(raw: unknown, path: string, errs: DecodeError[]): ZodPatternAction { return _dEnum(raw, path, errs, _mapTo_ZodPatternAction, ZOD_PATTERN_ACTION_MEMBERS, "ZodPatternAction") as ZodPatternAction; }
+const _mapTo_JsonSchemaIdAction: Readonly<Record<string, _O_JsonSchemaIdAction>> = { emit_schema_id: "emit_schema_id", skip_schema_id: "skip_schema_id" };
+function _dec_JsonSchemaIdAction(raw: unknown, path: string, errs: DecodeError[]): JsonSchemaIdAction { return _dEnum(raw, path, errs, _mapTo_JsonSchemaIdAction, JSON_SCHEMA_ID_ACTION_MEMBERS, "JsonSchemaIdAction") as JsonSchemaIdAction; }
+const _mapTo_ZodUnionCombinator: Readonly<Record<string, _O_ZodUnionCombinator>> = { zod_never: "zod_never", zod_single: "zod_single", zod_xor: "zod_xor", zod_discriminated_union: "zod_discriminated_union", zod_union: "zod_union" };
+function _dec_ZodUnionCombinator(raw: unknown, path: string, errs: DecodeError[]): ZodUnionCombinator { return _dEnum(raw, path, errs, _mapTo_ZodUnionCombinator, ZOD_UNION_COMBINATOR_MEMBERS, "ZodUnionCombinator") as ZodUnionCombinator; }
+const _mapTo_WhereMetaShape: Readonly<Record<string, _O_WhereMetaShape>> = { meta_none: "meta_none", meta_set_unique_items: "meta_set_unique_items", meta_dependent_required: "meta_dependent_required", meta_mutual_exclusion: "meta_mutual_exclusion", meta_at_least_one_of: "meta_at_least_one_of", meta_forbidden_literal: "meta_forbidden_literal", meta_if_then: "meta_if_then" };
+function _dec_WhereMetaShape(raw: unknown, path: string, errs: DecodeError[]): WhereMetaShape { return _dEnum(raw, path, errs, _mapTo_WhereMetaShape, WHERE_META_SHAPE_MEMBERS, "WhereMetaShape") as WhereMetaShape; }
+const _mapTo_RecordRestVerdict: Readonly<Record<string, _O_RecordRestVerdict>> = { rest_ok: "rest_ok", rest_reject_multiple: "rest_reject_multiple", rest_reject_non_string_key: "rest_reject_non_string_key", rest_reject_fixed_collision: "rest_reject_fixed_collision" };
+function _dec_RecordRestVerdict(raw: unknown, path: string, errs: DecodeError[]): RecordRestVerdict { return _dEnum(raw, path, errs, _mapTo_RecordRestVerdict, RECORD_REST_VERDICT_MEMBERS, "RecordRestVerdict") as RecordRestVerdict; }
 const _mapTo_TsReadonlyPlacement: Readonly<Record<string, _O_TsReadonlyPlacement>> = { ts_ro_emit: "ts_ro_emit", ts_ro_omit: "ts_ro_omit" };
 function _dec_TsReadonlyPlacement(raw: unknown, path: string, errs: DecodeError[]): TsReadonlyPlacement { return _dEnum(raw, path, errs, _mapTo_TsReadonlyPlacement, TS_READONLY_PLACEMENT_MEMBERS, "TsReadonlyPlacement") as TsReadonlyPlacement; }
 const _mapTo_ZodOptionMode: Readonly<Record<string, _O_ZodOptionMode>> = { zod_opt_null: "zod_opt_null", zod_opt_omit: "zod_opt_omit", zod_opt_undefined: "zod_opt_undefined", zod_opt_nullish: "zod_opt_nullish" };

@@ -22,7 +22,13 @@ export interface IntInterval {
 export type WireShape =
   | { readonly kind: 'null'; readonly nullable?: true }
   | { readonly kind: 'bool'; readonly scalarKind?: WireScalarKind; readonly closedValues?: ReadonlySet<boolean>; readonly nullable?: boolean }
-  | { readonly kind: 'number'; readonly scalarKind?: WireScalarKind; readonly intRange?: IntInterval; readonly nullable?: boolean }
+  | {
+      readonly kind: 'number';
+      readonly scalarKind?: WireScalarKind;
+      readonly intRange?: IntInterval;
+      readonly closedValues?: ReadonlySet<number>;
+      readonly nullable?: boolean;
+    }
   | { readonly kind: 'string'; readonly scalarKind?: WireScalarKind; readonly closedLiterals?: ReadonlySet<string>; readonly nullable?: boolean }
   | { readonly kind: 'bytes'; readonly scalarKind?: WireScalarKind; readonly nullable?: boolean }
   | { readonly kind: 'array'; readonly fixedLen?: number; readonly nullable?: boolean }
@@ -32,9 +38,11 @@ export type WireShape =
       readonly allKeys: ReadonlySet<string>;
       readonly fields: ReadonlyMap<string, WireShape>;
       readonly extraStrict: boolean;
+      readonly restKeyPattern?: string;
       readonly keyCollisions: readonly string[];
       readonly nullable?: boolean;
     }
+  | { readonly kind: 'union'; readonly alternatives: readonly WireShape[]; readonly nullable?: boolean }
   | { readonly kind: 'unknown'; readonly nullable?: boolean };
 
 export interface ResolvedWireField {
@@ -64,7 +72,7 @@ export interface ResolvedWireEdge {
   readonly area: string;
   readonly kind: SemType['kind'];
   readonly effectiveCodec: CodecOptions;
-  readonly unionStyle: 'tagged' | 'untagged_exclusive' | 'none';
+  readonly unionStyle: 'tagged' | 'untagged_exclusive' | 'untagged' | 'none';
   readonly variants: readonly ResolvedWireVariant[];
   readonly source: PlanSourceRef;
 }

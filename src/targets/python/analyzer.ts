@@ -213,6 +213,7 @@ export function analyzePythonBoundaries(ctx: TargetAnalysisContext): readonly Di
         testPatterns: ctx.config.hygiene.test_patterns,
       },
       codec: ctx.config.codec,
+      skipImportBoundaries: ctx.skipImportBoundaries === true,
     },
     pyBin,
   );

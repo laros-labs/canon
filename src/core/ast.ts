@@ -139,8 +139,11 @@ export interface EnumDecl {
   readonly kind: 'EnumDecl';
   readonly isPub?: boolean;
   readonly name: IdentNode;
+  readonly backingType?: 'Int';
   readonly variants: readonly IdentNode[];
+  readonly variantValues?: readonly (number | undefined)[];
   readonly subDecls: readonly EnumSubDecl[];
+  readonly codecOpts?: CodecOpts;
   readonly span: Span;
 }
 
@@ -162,6 +165,8 @@ export interface RecordDecl {
   readonly typeParams?: readonly IdentNode[];
   readonly maxDepth?: IntNode;
   readonly fields: readonly FieldDecl[];
+  readonly mixins?: readonly { readonly target: TypeExpr; readonly span: Span }[];
+  readonly restField?: FieldDecl;
   readonly where?: Expr;
   readonly codecOpts?: CodecOpts;
   readonly span: Span;
@@ -193,6 +198,7 @@ export interface VariantDecl {
   readonly name: IdentNode;
   readonly payload: readonly TypeExpr[];
   readonly namedFields?: readonly NamedVariantFieldDecl[];
+  readonly mixins?: readonly { readonly target: TypeExpr; readonly span: Span }[];
   readonly span: Span;
 }
 

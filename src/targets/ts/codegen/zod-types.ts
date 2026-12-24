@@ -1,8 +1,6 @@
-import { codecForType, codecForTypeEntry, wireEnumMembers, type AppCodecMeta } from '../../../core/app-codec.ts';
+import { codecForType, wireEnumMembers, type AppCodecMeta } from '../../../core/app-codec.ts';
 import {
   resolveFieldOptionMode,
-  resolveUnionVariantWireTag,
-  resolveVariantCodecOptions,
   resolveWireFieldName,
   type CodecFieldOptionMode,
   type CodecOptions,
@@ -13,21 +11,18 @@ import type { OrderedTypeEntry } from '../../../core/ir/name-tables.ts';
 import { unwrapType, type NamedVariantField, type SemType } from '../../../core/types.ts';
 import { tsZodWireSchemaPure, zodOptionCombinator } from '../canon_typescript.rules.canon.ts';
 import type { ZodOptionCombinator, ZodOptionMode } from '../canon_typescript.types.canon.ts';
-import {
-  isNoneDefaultExpr,
-  resolveUnionTagMeta,
-  wireVariantTagLiteral,
-} from './app-codec-wire.ts';
+import { isNoneDefaultExpr } from './app-codec-wire.ts';
 import { compileTsClosedDefaultExpr } from './default-value.ts';
 import { tsObjPropKey } from './app-rewrite.ts';
 import { screamingSnake } from './enum-companion-names.ts';
 import { typeKey } from './names.ts';
+import { emitZodCompositeExpr } from './zod-composite.ts';
+import { buildSetUniqueItemsMetaExpr } from './zod-json-schema-meta.ts';
 import { buildZodRefinedPrimitive } from './zod-refinements.ts';
 import { emitZodTypeTS, namedCodec, namedKeyOf, wrapReadonlyArray, wrapReadonlyTuple } from './zod-type-ts.ts';
 import {
   emitZodDecimalWireExpr,
   emitZodTemporalWireExpr,
-  lowerRecordWhereToZodCheck,
   zodIntervalWireCmpExpr,
   type TsZodDecimalRuntime,
 } from './zod-v09.ts';
@@ -42,6 +37,8 @@ export interface ZodEmitState {
   readonly meta: AppCodecMeta;
   readonly decimalRuntime?: TsZodDecimalRuntime;
   readonly enumMemberMap?: ReadonlyMap<string, string>;
+  readonly jsonSchemaIds?: boolean;
+  readonly oneOf?: boolean;
   usesUniqueItems: boolean;
   usesIanaTz: boolean;
   usesMaxDepth: boolean;
@@ -76,11 +73,6 @@ export function assertZodWireSchemaPure(schemaExpr: string, label: string): void
   if (!tsZodWireSchemaPure(/\.transform\s*\(/.test(schemaExpr))) {
     throw new Error(`ts-zod purity violation on ${label}: *WireSchema must not contain .transform()`);
   }
-}
-
-function objectBuilderForExtraKeys(opts: CodecOptions): 'z.strictObject' | 'z.looseObject' | 'z.object' {
-  const mode = opts.extra_keys ?? 'reject';
-  return mode === 'reject' ? 'z.strictObject' : mode === 'passthrough' ? 'z.looseObject' : 'z.object';
 }
 
 /** Collects all `area::type` keys directly referenced inside `t` without recursing through named decls. */
@@ -252,6 +244,13 @@ export function emitZodTypeExpr(t: SemType, state: ZodEmitState, opts: CodecOpti
     case 'enum':
     case 'subset':
     case 'lattice': {
+      if (u.intValues !== undefined) {
+        const vals = u.members.map(m => u.intValues!.get(m)!);
+        if (vals.length === 0) return 'z.never()';
+        return vals.length === 1
+          ? `z.literal(${vals[0]}).meta({ type: "integer" })`
+          : `z.literal([${vals.join(', ')}]).meta({ type: "integer" })`;
+      }
       const constName = state.membersByKey.get(typeKey(u.area, u.name));
       if (constName !== undefined) return `z.enum(${constName})`;
       const mems = wireEnumMembers(u, namedCodec(u, state, opts));
@@ -275,7 +274,7 @@ export function emitZodTypeExpr(t: SemType, state: ZodEmitState, opts: CodecOpti
     }
     case 'set':
       state.usesUniqueItems = true;
-      return `z.array(${emitZodTypeExpr(u.elem, state, namedCodec(u.elem, state, opts))}).check(_canonUniqueItems)`;
+      return `z.array(${emitZodTypeExpr(u.elem, state, namedCodec(u.elem, state, opts))}).check(_canonUniqueItems)${buildSetUniqueItemsMetaExpr()}`;
     case 'tuple':
       return `z.tuple([${u.elems.map(el => emitZodTypeExpr(el, state, codecForType(el, state.meta, opts))).join(', ')}])`;
     case 'map': {
@@ -288,22 +287,9 @@ export function emitZodTypeExpr(t: SemType, state: ZodEmitState, opts: CodecOpti
           : `(_ctx) => _canonUniqueMapKeys(_ctx, ${JSON.stringify(keyMode)})`;
       return `z.array(z.tuple([${emitZodTypeExpr(u.key, state, kOpts)}, ${emitZodTypeExpr(u.value, state, codecForType(u.value, state.meta, opts))}])).check(${checkExpr})`;
     }
-    case 'record': {
-      const rOpts = u.area !== undefined && u.name !== undefined ? codecForTypeEntry(u.area, u.name, state.meta, opts) : opts;
-      const fields = [...u.fields.entries()].map(([fn, ft]) =>
-        formatZodField(fn, resolveWireFieldName(fn, rOpts), ft, undefined, state, rOpts),
-      );
-      let expr = `${objectBuilderForExtraKeys(rOpts)}({ ${fields.join(', ')} })`;
-      if (u.where !== undefined) {
-        const w = lowerRecordWhereToZodCheck(u.where, u, rOpts, state.meta, u.name ?? 'Record', state.enumMemberMap);
-        if (w.usesIanaTz) state.usesIanaTz = true;
-        if (w.usesDecimalCmpStr) state.usesDecimalCmpStr = true;
-        expr += w.chains.join('');
-      }
-      return expr;
-    }
+    case 'record':
     case 'union':
-      return emitZodUnionExpr(u, state, opts);
+      return emitZodCompositeExpr(u, state, opts, emitZodTypeExpr, formatZodField);
     default:
       return 'z.unknown()';
   }
@@ -330,60 +316,4 @@ function formatZodField(
     }
   }
   return `${tsObjPropKey(wireField)}: ${schema}`;
-}
-
-function emitZodUnionExpr(u: Extract<SemType, { kind: 'union' }>, state: ZodEmitState, opts: CodecOptions): string {
-  const isUntagged = opts.union_style === 'untagged_exclusive';
-  const objFn = objectBuilderForExtraKeys(opts);
-  const branches: string[] = [];
-  const tagFields = new Set<string>();
-  let allStringTags = true;
-
-  for (const [vn, argTs] of u.variants) {
-    const nf = u.namedVariants?.get(vn);
-    const vCfg = opts.variants?.[vn];
-    if (isUntagged) {
-      if (nf !== undefined) {
-        const vOpts = resolveVariantCodecOptions(opts, vn, nf.map(f => f.name));
-        branches.push(
-          `${objectBuilderForExtraKeys(vOpts)}({ ${nf.map(f => formatZodField(f.name, resolveWireFieldName(f.name, vOpts), f.type, f.defaultValue, state, vOpts)).join(', ')} })`,
-        );
-      } else if (argTs.length === 0) {
-        branches.push(`z.literal(${wireVariantTagLiteral(resolveUnionVariantWireTag(vn, opts))})`);
-      } else if (argTs.length === 1) {
-        branches.push(emitZodTypeExpr(argTs[0]!, state, codecForType(argTs[0]!, state.meta, opts)));
-      } else {
-        branches.push(`z.tuple([${argTs.map(at => emitZodTypeExpr(at, state, codecForType(at, state.meta, opts))).join(', ')}])`);
-      }
-      continue;
-    }
-    const { tagField, wireTag } = resolveUnionTagMeta(vn, u.namedVariants !== undefined && u.namedVariants.size > 0, opts);
-    tagFields.add(tagField);
-    if (typeof wireTag !== 'string') allStringTags = false;
-    const props = [`${tsObjPropKey(tagField)}: z.literal(${wireVariantTagLiteral(wireTag)})`];
-    const vOpts = nf !== undefined ? resolveVariantCodecOptions(opts, vn, nf.map(f => f.name)) : opts;
-    if (nf !== undefined) {
-      nf.forEach(f =>
-        props.push(formatZodField(f.name, resolveWireFieldName(f.name, vOpts), f.type, f.defaultValue, state, vOpts)),
-      );
-    } else if (vCfg?.fields !== undefined && vCfg.fields.length > 0 && argTs.length > 0) {
-      argTs.forEach((at, i) =>
-        props.push(
-          `${tsObjPropKey(vCfg.fields![i] ?? resolveWireFieldName(`arg${i}`, opts))}: ${emitZodTypeExpr(at, state, codecForType(at, state.meta, opts))}`,
-        ),
-      );
-    } else if (argTs.length > 0) {
-      props.push(
-        `${tsObjPropKey(opts.content_field ?? 'args')}: z.tuple([${argTs.map(at => emitZodTypeExpr(at, state, codecForType(at, state.meta, opts))).join(', ')}])`,
-      );
-    }
-    branches.push(`${objectBuilderForExtraKeys(vOpts)}({ ${props.join(', ')} })`);
-  }
-
-  if (branches.length === 0) return 'z.never()';
-  if (isUntagged) return branches.length === 1 ? branches[0]! : `z.xor([${branches.join(', ')}])`;
-  if (tagFields.size === 1 && allStringTags && branches.length >= 2) {
-    return `z.discriminatedUnion(${JSON.stringify([...tagFields][0]!)}, [${branches.join(', ')}])`;
-  }
-  return branches.length === 1 ? branches[0]! : `z.union([${branches.join(', ')}])`;
 }

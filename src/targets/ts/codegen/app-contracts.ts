@@ -146,7 +146,9 @@ function emitEnvelopeDecoder(
   lines.push(`  switch (obj[${JSON.stringify(tagKey)}]) {`);
   for (const item of entries) {
     lines.push(`    case ${JSON.stringify(item.name)}: {`);
-    const props = item.params.map(p => {
+    const props: string[] = [];
+    const omitStmts: string[] = [];
+    for (const p of item.params) {
       const wk = resolveWireFieldName(p.name, meta.areaCodec);
       const po = codecForType(p.type, meta);
       const uf = unwrapType(p.type);
@@ -157,13 +159,22 @@ function emitEnvelopeDecoder(
           ...po,
           option: fMode,
         });
-        return fMode === 'omit'
-          ? `...((_ov) => (_ov === undefined || _ov === null ? {} : { ${tsObjPropKey(wk)}: _ov }))(${decExpr})`
-          : `${tsObjPropKey(wk)}: ${decExpr}`;
+        if (fMode === 'omit') {
+          omitStmts.push(`{ const _ov = ${decExpr}; if (_ov !== undefined && _ov !== null) _args[${JSON.stringify(wk)}] = _ov; }`);
+          continue;
+        }
+        props.push(`${tsObjPropKey(wk)}: ${decExpr}`);
+        continue;
       }
-      return `${tsObjPropKey(wk)}: ${compileDecodeValueExpr(readArg, p.type, JSON.stringify(`args.${wk}`), 'errs', wireCtx, meta, po)}`;
-    });
-    lines.push(`      const value: ${inputType} = { ${tagKey}: ${JSON.stringify(item.name)}, args: { ${props.join(', ')} } };`);
+      props.push(`${tsObjPropKey(wk)}: ${compileDecodeValueExpr(readArg, p.type, JSON.stringify(`args.${wk}`), 'errs', wireCtx, meta, po)}`);
+    }
+    if (omitStmts.length > 0) {
+      lines.push(`      const _args: Record<string, unknown> = { ${props.join(', ')} };`);
+      for (const s of omitStmts) lines.push(`      ${s}`);
+      lines.push(`      const value = { ${tagKey}: ${JSON.stringify(item.name)}, args: _args } as unknown as ${inputType};`);
+    } else {
+      lines.push(`      const value: ${inputType} = { ${tagKey}: ${JSON.stringify(item.name)}, args: { ${props.join(', ')} } };`);
+    }
     lines.push('      return errs.length === 0 ? { ok: true, value } : { ok: false, errors: errs };');
     lines.push('    }');
   }

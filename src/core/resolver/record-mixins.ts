@@ -1,0 +1,300 @@
+/**
+ * Pure Core structural record mixin resolver (`...MixIn`) for records and named union variants (T8).
+ *
+ * Consumes `checkRecordMixin` from `canon_core.rules.canon.ts` to enforce:
+ * - `E331`: mixin target must be a record
+ * - `E332`: mixin graph must be acyclic
+ * - `E333`: mixed-in field names must not collide with prior mixin or local fields
+ */
+
+import type { Expr, RecordDecl, TypeExpr } from '../ast.ts';
+import { checkRecordMixin } from '../canon_core.rules.canon.ts';
+import type { Diagnostic, Span } from '../diagnostics.ts';
+import { addDiag, fileForSpan, resolveTypeExpr, type AreaEnv, type ProgramEnv } from '../env.ts';
+import { formatSemType, unwrapType, type NamedVariantField, type SemType } from '../types.ts';
+import { withTypeParams } from './generics.ts';
+import { resolveRecordRestField } from './record-rest.ts';
+
+export interface MixinRefNode {
+  readonly target: TypeExpr;
+  readonly span: Span;
+}
+
+export interface MixinResolutionState {
+  readonly resolvedRecords: Set<string>;
+  readonly activeRecords: Set<string>;
+}
+
+export function createMixinResolutionState(): MixinResolutionState {
+  return { resolvedRecords: new Set(), activeRecords: new Set() };
+}
+
+function recordKey(areaName: string, recordName: string): string {
+  return `${areaName}::${recordName}`;
+}
+
+function conjoinWhere(prev: Expr | undefined, next: Expr | undefined, fallbackSpan: Span): Expr | undefined {
+  if (next === undefined) return prev;
+  if (prev === undefined) return next;
+  return { kind: 'binary', op: 'and', left: prev, right: next, span: fallbackSpan };
+}
+
+function lookupNamedTargetDecl(
+  area: AreaEnv,
+  program: ProgramEnv,
+  target: TypeExpr,
+): { targetArea: AreaEnv; name: string; semType: SemType; decl?: RecordDecl } | undefined {
+  if (target.kind !== 'named') return undefined;
+  const ref = target.ref;
+  if (ref.area !== undefined) {
+    const targetArea = program.areas.get(ref.area.name);
+    const entry = targetArea?.types.get(ref.name.name);
+    if (targetArea === undefined || entry === undefined) return undefined;
+    return {
+      targetArea,
+      name: ref.name.name,
+      semType: entry.semType,
+      ...(entry.decl.kind === 'RecordDecl' ? { decl: entry.decl } : {}),
+    };
+  }
+  const localEntry = area.types.get(ref.name.name);
+  if (localEntry !== undefined) {
+    return {
+      targetArea: area,
+      name: ref.name.name,
+      semType: localEntry.semType,
+      ...(localEntry.decl.kind === 'RecordDecl' ? { decl: localEntry.decl } : {}),
+    };
+  }
+  const imported = area.importedTypes.get(ref.name.name);
+  if (imported !== undefined) {
+    const targetArea = program.areas.get(imported.area);
+    const entry = targetArea?.types.get(imported.name);
+    if (targetArea !== undefined && entry !== undefined) {
+      return {
+        targetArea,
+        name: imported.name,
+        semType: entry.semType,
+        ...(entry.decl.kind === 'RecordDecl' ? { decl: entry.decl } : {}),
+      };
+    }
+  }
+  return undefined;
+}
+
+function resolveMixinTarget(
+  area: AreaEnv,
+  program: ProgramEnv,
+  mix: MixinRefNode,
+  ownerLabel: string,
+  state: MixinResolutionState,
+  diags: Diagnostic[],
+): Extract<SemType, { kind: 'record' }> | undefined {
+  const namedInfo = lookupNamedTargetDecl(area, program, mix.target);
+  if (namedInfo !== undefined) {
+    const u = unwrapType(namedInfo.semType);
+    const isRecord = u.kind === 'record';
+    const key = recordKey(namedInfo.targetArea.areaName, namedInfo.name);
+    const createsCycle = isRecord && state.activeRecords.has(key);
+    const verdict = checkRecordMixin(isRecord, createsCycle, false);
+    if (verdict === 'mixin_reject_non_record') {
+      addDiag(
+        diags,
+        'E331',
+        fileForSpan(area, mix.span),
+        mix.span,
+        `Mixin target "${namedInfo.name}" in ${ownerLabel} must be a record, got ${formatSemType(namedInfo.semType)}.`,
+        { area: area.areaName },
+      );
+      return undefined;
+    }
+    if (verdict === 'mixin_reject_cycle') {
+      addDiag(
+        diags,
+        'E332',
+        fileForSpan(area, mix.span),
+        mix.span,
+        `Cyclic record mixin involving "${namedInfo.name}" in ${ownerLabel}.`,
+        { area: area.areaName },
+      );
+      return undefined;
+    }
+    if (namedInfo.targetArea === area && namedInfo.decl !== undefined && !state.resolvedRecords.has(key)) {
+      resolveRecordDeclWithMixins(namedInfo.targetArea, program, namedInfo.decl, state, diags);
+    }
+  }
+
+  const resolved = unwrapType(resolveTypeExpr(area, program, mix.target, diags));
+  if (resolved.kind === 'error') return undefined;
+  if (resolved.kind !== 'record') {
+    checkRecordMixin(false, false, false);
+    addDiag(
+      diags,
+      'E331',
+      fileForSpan(area, mix.span),
+      mix.span,
+      `Mixin target in ${ownerLabel} must be a record, got ${formatSemType(resolved)}.`,
+      { area: area.areaName },
+    );
+    return undefined;
+  }
+  return resolved;
+}
+
+/** Resolves a `RecordDecl` including recursive `...MixIn` flattening, `where` conjunction, local fields, and `..rest`. */
+export function resolveRecordDeclWithMixins(
+  area: AreaEnv,
+  program: ProgramEnv,
+  decl: RecordDecl,
+  state: MixinResolutionState,
+  diags: Diagnostic[],
+): void {
+  const key = recordKey(area.areaName, decl.name.name);
+  if (state.resolvedRecords.has(key) || state.activeRecords.has(key)) return;
+  const entry = area.types.get(decl.name.name);
+  if (entry === undefined || entry.semType.kind !== 'record') return;
+
+  state.activeRecords.add(key);
+  try {
+    const recordSemType = entry.semType;
+    const fields = recordSemType.fields as Map<string, SemType>;
+    const mixedInFields = new Set<string>();
+    let combinedWhere: Expr | undefined;
+    let propagatedRest: Extract<SemType, { kind: 'record' }>['restField'] | undefined;
+
+    withTypeParams(area, decl.typeParams, () => {
+      for (const mix of decl.mixins ?? []) {
+        const target = resolveMixinTarget(area, program, mix, `record "${decl.name.name}"`, state, diags);
+        if (target === undefined) continue;
+        if (target.restField !== undefined) {
+          if (propagatedRest !== undefined) {
+            addDiag(
+              diags,
+              'E331',
+              fileForSpan(area, mix.span),
+              mix.span,
+              `Record "${decl.name.name}" cannot inherit more than one ".." rest field (already inherited "..${propagatedRest.name}").`,
+              { area: area.areaName },
+            );
+            continue;
+          }
+          propagatedRest = target.restField;
+        }
+        for (const [fName, fType] of target.fields) {
+          const dup = fields.has(fName);
+          if (checkRecordMixin(true, false, dup) === 'mixin_reject_duplicate_field') {
+            addDiag(
+              diags,
+              'E333',
+              fileForSpan(area, mix.span),
+              mix.span,
+              `Mixed-in field "${fName}" duplicates an existing field in record "${decl.name.name}".`,
+              { area: area.areaName },
+            );
+            continue;
+          }
+          fields.set(fName, fType);
+          mixedInFields.add(fName);
+        }
+        combinedWhere = conjoinWhere(combinedWhere, target.where, decl.where?.span ?? mix.span);
+      }
+
+      for (const f of decl.fields) {
+        if (fields.has(f.name.name)) {
+          if (mixedInFields.has(f.name.name) && checkRecordMixin(true, false, true) === 'mixin_reject_duplicate_field') {
+            addDiag(
+              diags,
+              'E333',
+              fileForSpan(area, f.name.span),
+              f.name.span,
+              `Field "${f.name.name}" in record "${decl.name.name}" duplicates a mixed-in field.`,
+              { area: area.areaName },
+            );
+          } else {
+            addDiag(
+              diags,
+              'E202',
+              fileForSpan(area, f.name.span),
+              f.name.span,
+              `Duplicate field "${f.name.name}" in record "${decl.name.name}".`,
+              { area: area.areaName },
+            );
+          }
+          continue;
+        }
+        fields.set(f.name.name, resolveTypeExpr(area, program, f.type, diags));
+      }
+
+      if (decl.restField !== undefined) {
+        if (propagatedRest !== undefined) {
+          addDiag(
+            diags,
+            'E331',
+            fileForSpan(area, decl.restField.span),
+            decl.restField.span,
+            `Record "${decl.name.name}" cannot declare a ".." rest field when a mixin already provides "..${propagatedRest.name}".`,
+            { area: area.areaName },
+          );
+        } else {
+          resolveRecordRestField(area, program, decl.name.name, recordSemType, fields, decl.restField, diags);
+        }
+      } else if (propagatedRest !== undefined) {
+        (recordSemType as { restField?: typeof propagatedRest }).restField = propagatedRest;
+      }
+    });
+
+    combinedWhere = conjoinWhere(combinedWhere, decl.where, decl.where?.span ?? decl.name.span);
+    if (combinedWhere !== undefined) {
+      (recordSemType as { where?: Expr }).where = combinedWhere;
+    }
+    state.resolvedRecords.add(key);
+  } finally {
+    state.activeRecords.delete(key);
+  }
+}
+
+/** Expands `...MixIn` spreads into a named union variant's field list before checking local fields. */
+export function expandNamedVariantMixins(
+  area: AreaEnv,
+  program: ProgramEnv,
+  mixins: readonly MixinRefNode[],
+  ownerLabel: string,
+  state: MixinResolutionState,
+  seenFields: Set<string>,
+  mixedInFields: Set<string>,
+  outFields: NamedVariantField[],
+  diags: Diagnostic[],
+): void {
+  for (const mix of mixins) {
+    const target = resolveMixinTarget(area, program, mix, ownerLabel, state, diags);
+    if (target === undefined) continue;
+    if (target.where !== undefined || target.restField !== undefined) {
+      addDiag(
+        diags,
+        'E331',
+        fileForSpan(area, mix.span),
+        mix.span,
+        `Mixin target in ${ownerLabel} cannot carry a "where" invariant or ".." rest field.`,
+        { area: area.areaName },
+      );
+      continue;
+    }
+    for (const [fName, fType] of target.fields) {
+      const dup = seenFields.has(fName);
+      if (checkRecordMixin(true, false, dup) === 'mixin_reject_duplicate_field') {
+        addDiag(
+          diags,
+          'E333',
+          fileForSpan(area, mix.span),
+          mix.span,
+          `Mixed-in field "${fName}" duplicates an existing field in ${ownerLabel}.`,
+          { area: area.areaName },
+        );
+        continue;
+      }
+      seenFields.add(fName);
+      mixedInFields.add(fName);
+      outFields.push({ name: fName, type: fType });
+    }
+  }
+}

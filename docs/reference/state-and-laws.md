@@ -4,14 +4,18 @@ Canon models transitions over bounded entity pools and checks properties of valu
 
 ## State model
 
-An `atom` is a static value with a bounded universe. An `entity` has a live instance set and can have mutable `var` fields. Fields are static by default. Singleton `state` fields have explicit initial values. An `assume` constrains the area's static world, and an `invariant` states a condition expected to hold in reachable state.
+An `atom` is a static value with a bounded universe. An `entity` has a live instance set and can have mutable `var` fields. Fields are static by default. Entities can declare `key`, `index`, `unique`, and `acyclic` constraints enforced across Core, TypeScript `StorePort`, and Python `StorePort` twins (use `scan_all` for bounded pool scans and `next_seq` for monotonic integer sequences). Singleton `state` fields have explicit initial values. An `assume` constrains the area's static world, and an `invariant` states a condition expected to hold in reachable state.
 
-Use `reads` to include read-only snapshots from another area. Examples can seed imported atoms and entities through `given` statements. Entity references in state must resolve to live instances.
+### Ghost state and non-interference
+
+Use `ghost` fields on entities, `ghost var` singleton state fields, `ghost rule` helpers, and `ghost { ... }` blocks inside actions to express specification-only observability (such as audit histories, logical timestamps, or monotonic counters) that does not exist in physical database schemas. Canon enforces strict non-interference (`E320`): physical preconditions, refusals, mutations, and return expressions cannot read `ghost` values. Generated `app` and `store` modules strip ghost state, while `create<Area>SpecAdapter` exposes `GhostWitnesses<Driver, RawAudit>` so live adapters can project ghost fields from real driver state and handles.
+
+Use `reads` to include read-only snapshots from another area. Examples can seed imported atoms and entities through `given` statements (including `given g: upstream::Gate { ready: true }` and qualified `given g = create upstream::Gate { ready: true }`). Entity references in state must resolve to live instances.
 
 ## Action execution
 
 1. Evaluate `requires` in the pre-state. A failed requirement disables the action.
-2. Run `let`, `check`, and `refuse when` in source order. Allocations are tentative. The first matching refusal discards them and returns an error with the original state. A `choose` with no valid candidates disables the action.
+2. Run `let`, `check`, and `refuse when` in source order. Allocations are tentative. The first matching refusal discards them and returns an error with the original state. `choose` evaluates candidates in canonical deterministic order across Core, TypeScript, and Python (first valid match in sorted domain order, or disabled when no valid candidate exists).
 3. Check capacity for any tentative allocations. In bounded runs, exceeding the entity bound disables the action at this point, after refusals have been handled.
 4. Commit creations, updates, and destruction together. Effect expressions read the pre-state and earlier bindings. Unassigned fields keep their values. Writing the same location twice is an error.
 5. Evaluate the return expression. Ordinary reads use the pre-state. Use `next(expr)` to read committed state, such as `return next(state.total)`.
@@ -24,7 +28,7 @@ Entity fields may declare a default with `= expression` for either `static` or `
 
 A `query` supports requirements, checks, local bindings, refusals, and return values. A query call preserves state. Use an `env action` for harness-controlled transitions such as advancing a synthetic clock. Adapter-backed runs support environment actions when the adapter advertises `supportsEnvActions`.
 
-## Law modes
+## Law modes and coverage honesty
 
 | Mode          | Checks                                                                                 |
 | ------------- | -------------------------------------------------------------------------------------- |
@@ -33,6 +37,15 @@ A `query` supports requirements, checks, local bindings, refusals, and return va
 | `[reachable]` | Properties along generated traces, including step outcomes and past temporal operators |
 
 Use `at(snapshot, expr)` to evaluate reads against a named snapshot. In a step law, `next(expr)` reads the post-state. `once` and `historically` include the current state. An `on @tag` target applies a law to tagged actions or queries with compatible parameter prefixes.
+
+Canon reports law verification honestly per obligation (`model_only` vs `adapter_observed` when running `canon test --coverage-report`), never treating vacuous non-hits or exhausted budgets as passing:
+
+- **`covered`**: requires positive guard-hit evidence plus a shrunk, minimality-verified witness (cached under `--witness-cache` unless `--no-witness-cache` is passed).
+- **`failed`**: a witness falsified the law or diverged on a bound adapter.
+- **`budget_exhausted`**: no qualifying witness was found within the configured BFS depth/node or sampling budget.
+- **`unsupported`** / **`missing_adapter_capability`**: the law uses an unsupported construct or targets an adapter lacking required `hydrate`/`project` hooks.
+
+For `[reachable]` laws, directed BFS searches from `s0` first (`stateOrigin: "reached"`), replaying `init()`-rooted `example` prefixes when an adapter lacks `hydrate()`. When `hydrate()` is supported (or an area declares `reads` dependencies), `given`-seeded custom-setup example states and sampled imported worlds are searched strictly under `stateOrigin: "constructed"` so unreachable `given` scenarios never impersonate `s0`-reachable coverage.
 
 For adapter-targeted snapshot laws, implement `hydrate` and `project`. Step laws require `hydrate` and can also require `project` when they read post-state. See [Testing and Adapters](../TESTING_AND_ADAPTERS.md).
 
@@ -45,7 +58,7 @@ See [Language Grammar](./grammar.md#state-actions-checks-and-queries).
 Canon warns with `W415` when independent quantifier groups produce more than 256 combinations or a finite Cartesian domain contains more than 1,024 tuples. TypeScript law evaluation can switch to joint sampling for large finite products. Split independent properties into separate laws, or enumerate related scenarios in a single case enum.
 
 ```canon
-canon 0.8
+canon 0.9
 
 area support_tiers
 

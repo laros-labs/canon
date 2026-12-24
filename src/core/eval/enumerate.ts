@@ -32,13 +32,18 @@ export function enumerateFiniteValues(
     case 'lattice':
       return t.members.map((member, ordinal) => ({ kind: 'lattice', area: t.area, name: t.name, member, ordinal }));
     case 'enum':
-      return t.members.map((member, ordinal) => ({ kind: 'enum', area: t.area, name: t.name, member, ordinal }));
+      return t.members.map((member, ordinal) => {
+        const intValue = t.intValues?.get(member);
+        return { kind: 'enum', area: t.area, name: t.name, member, ordinal, ...(intValue !== undefined ? { intValue } : {}) };
+      });
     case 'subset': {
       let parentMembers = t.parentMembers;
-      if (parentMembers === undefined) {
+      let parentIntValues = t.intValues;
+      if (parentMembers === undefined || parentIntValues === undefined) {
         const parentEntry = program.areas.get(t.parentEnum.area)?.types.get(t.parentEnum.name);
         if (parentEntry?.semType.kind === 'enum') {
-          parentMembers = parentEntry.semType.members;
+          parentMembers = parentMembers ?? parentEntry.semType.members;
+          parentIntValues = parentIntValues ?? parentEntry.semType.intValues;
         }
       }
       if (parentMembers === undefined) return null;
@@ -47,7 +52,15 @@ export function enumerateFiniteValues(
       for (let ordinal = 0; ordinal < parentMembers.length; ordinal++) {
         const m = parentMembers[ordinal]!;
         if (memberSet.has(m)) {
-          out.push({ kind: 'enum', area: t.parentEnum.area, name: t.parentEnum.name, member: m, ordinal });
+          const intValue = parentIntValues?.get(m);
+          out.push({
+            kind: 'enum',
+            area: t.parentEnum.area,
+            name: t.parentEnum.name,
+            member: m,
+            ordinal,
+            ...(intValue !== undefined ? { intValue } : {}),
+          });
         }
       }
       return out;

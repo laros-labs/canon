@@ -8,10 +8,12 @@ export type CodecOptionMode = 'null' | 'undefined' | 'omit' | 'nullish';
 export type CodecFieldOptionMode = 'null' | 'undefined' | 'omit' | 'nullish';
 export type CodecIntMode = 'bigint' | 'number';
 export type CodecWireMode = 'string' | 'bytes';
-export type CodecUnionStyle = 'tagged' | 'external' | 'untagged_exclusive';
+export type CodecUnionStyle = 'tagged' | 'external' | 'untagged_exclusive' | 'untagged';
 export type CodecExtraKeysMode = 'reject' | 'strip' | 'passthrough';
 export type CodecDecimalMode = 'string' | 'number';
 export type CodecTemporalMode = 'iso_string' | 'epoch_ms' | 'temporal_api';
+export type CodecJsonSchemaMode = 'best_effort' | 'strict';
+export type CodecJsonSchemaRecursionMode = 'unroll' | 'cyclic_ref';
 
 export interface ManifestCodecConfig {
   readonly field_case: CodecFieldCase;
@@ -19,6 +21,8 @@ export interface ManifestCodecConfig {
   readonly int: CodecIntMode;
   readonly decimal?: CodecDecimalMode;
   readonly temporal?: CodecTemporalMode;
+  readonly json_schema?: CodecJsonSchemaMode;
+  readonly json_schema_recursion?: CodecJsonSchemaRecursionMode;
 }
 
 export interface CodecVariantConfig {
@@ -54,6 +58,8 @@ export interface CodecOptions {
   readonly wire_require_defaults?: boolean;
   readonly decimal?: CodecDecimalMode;
   readonly temporal?: CodecTemporalMode;
+  readonly json_schema?: CodecJsonSchemaMode;
+  readonly json_schema_recursion?: CodecJsonSchemaRecursionMode;
 }
 
 export const DEFAULT_CODEC_CONFIG: ManifestCodecConfig = { field_case: 'preserve', option: 'null', int: 'number' };
@@ -230,6 +236,8 @@ export function mergeCodecOptions(...layers: readonly (CodecOptions | undefined)
   let wire_require_defaults: boolean | undefined;
   let decimal: CodecDecimalMode | undefined;
   let temporal: CodecTemporalMode | undefined;
+  let json_schema: CodecJsonSchemaMode | undefined;
+  let json_schema_recursion: CodecJsonSchemaRecursionMode | undefined;
 
   for (const layer of layers) {
     if (layer === undefined) continue;
@@ -251,6 +259,8 @@ export function mergeCodecOptions(...layers: readonly (CodecOptions | undefined)
     if (layer.wire_require_defaults !== undefined) wire_require_defaults = layer.wire_require_defaults;
     if (layer.decimal !== undefined) decimal = layer.decimal;
     if (layer.temporal !== undefined) temporal = layer.temporal;
+    if (layer.json_schema !== undefined) json_schema = layer.json_schema;
+    if (layer.json_schema_recursion !== undefined) json_schema_recursion = layer.json_schema_recursion;
   }
   return {
     ...(field_case !== undefined ? { field_case } : {}),
@@ -271,5 +281,7 @@ export function mergeCodecOptions(...layers: readonly (CodecOptions | undefined)
     ...(wire_require_defaults !== undefined ? { wire_require_defaults } : {}),
     ...(decimal !== undefined ? { decimal } : {}),
     ...(temporal !== undefined ? { temporal } : {}),
+    ...(json_schema !== undefined ? { json_schema } : {}),
+    ...(json_schema_recursion !== undefined ? { json_schema_recursion } : {}),
   };
 }

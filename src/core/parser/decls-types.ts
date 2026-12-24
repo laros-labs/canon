@@ -1,9 +1,4 @@
 import type {
-  AtomDecl,
-  EntityAcyclicDecl,
-  EntityDecl,
-  EntityField,
-  EntityIndexDecl,
   EnumDecl,
   EnumSubDecl,
   Expr,
@@ -13,19 +8,19 @@ import type {
   LatticeDecl,
   NamedVariantFieldDecl,
   RecordDecl,
-  StateDecl,
-  StateField,
   SubsetBind,
   TypeDecl,
   TypeExpr,
   VariantDecl,
 } from '../ast.ts';
-import type { Position } from '../diagnostics.ts';
+import type { Position, Span } from '../diagnostics.ts';
 import { makeSpan } from '../diagnostics.ts';
 import { parseExpr } from './expr.ts';
 import { parseCodecOpts } from './header.ts';
 import type { ParserCursor } from './state.ts';
 import { parseFieldDecl, parseOptionalTypeParams, parseTypeExpr } from './types.ts';
+
+export { parseAtomDecl, parseEntityDecl, parseStateDecl } from './decls-types-entities.ts';
 
 function parseLatticeChain(p: ParserCursor): IdentNode[] {
   const chain: IdentNode[] = [];
@@ -68,11 +63,40 @@ export function parseLatticeDecl(p: ParserCursor): LatticeDecl {
 export function parseEnumDecl(p: ParserCursor): EnumDecl {
   const start = p.expectKw('enum').span.start;
   const name = p.expectIdent('pascal', 'Enum name');
+  let backingType: 'Int' | undefined;
+  if (p.matchPunct(':')) {
+    const bt = p.expectIdent('pascal', 'Enum backing type');
+    if (bt.name !== 'Int') {
+      p.errorAt('E101', bt.span, `Unsupported enum backing type "${bt.name}"; only "Int" is supported.`);
+    } else {
+      backingType = 'Int';
+    }
+  }
   p.expectPunct('=');
+  p.matchPunct('|');
   const variants: IdentNode[] = [];
-  variants.push(p.expectContextualIdent('snake', 'Enum variant'));
-  while (p.matchPunct('|')) {
+  const rawValues: (number | undefined)[] = [];
+  let sawAnyValue = false;
+  const parseMember = (): void => {
     variants.push(p.expectContextualIdent('snake', 'Enum variant'));
+    if (p.matchPunct('=')) {
+      const neg = p.matchPunct('-');
+      const lit = p.expectInt();
+      sawAnyValue = true;
+      const rawBig = neg ? -BigInt(lit.value) : BigInt(lit.value);
+      if (rawBig > BigInt(Number.MAX_SAFE_INTEGER) || rawBig < BigInt(Number.MIN_SAFE_INTEGER)) {
+        p.errorAt('E101', lit.span, `Numeric enum value "${rawBig}" exceeds safe integer range.`);
+        rawValues.push(undefined);
+      } else {
+        rawValues.push(Number(rawBig));
+      }
+    } else {
+      rawValues.push(undefined);
+    }
+  };
+  parseMember();
+  while (p.matchPunct('|')) {
+    parseMember();
   }
   const subDecls: EnumSubDecl[] = [];
   while (p.atKw('subset') || p.atKw('partition')) {
@@ -106,7 +130,17 @@ export function parseEnumDecl(p: ParserCursor): EnumDecl {
       subDecls.push({ kind: 'partition', name: pName, arms, span: makeSpan(pStart, pEnd) });
     }
   }
-  return { kind: 'EnumDecl', name, variants, subDecls, span: makeSpan(start, p.prev().span.end) };
+  const codecOpts = p.matchKw('codec') ? parseCodecOpts(p) : undefined;
+  return {
+    kind: 'EnumDecl',
+    name,
+    ...(backingType !== undefined ? { backingType } : {}),
+    variants,
+    ...(sawAnyValue ? { variantValues: rawValues } : {}),
+    subDecls,
+    ...(codecOpts !== undefined ? { codecOpts } : {}),
+    span: makeSpan(start, p.prev().span.end),
+  };
 }
 
 function parseRecDepthClause(p: ParserCursor, recStart: Position | undefined, ownerLabel: string, anchor: IdentNode): IntNode | undefined {
@@ -130,9 +164,27 @@ export function parseRecordDecl(p: ParserCursor, recStart?: Position): RecordDec
   const maxDepth = parseRecDepthClause(p, recStart, 'record', name);
   p.expectPunct('{');
   const fields: FieldDecl[] = [];
+  const mixins: { readonly target: TypeExpr; readonly span: Span }[] = [];
+  let restField: FieldDecl | undefined;
   while (!p.atPunct('}') && !p.atEof()) {
     const before = p.pos;
-    fields.push(parseFieldDecl(p));
+    if (p.matchPunct('...')) {
+      const mixStart = p.prev().span.start;
+      const target = parseTypeExpr(p);
+      mixins.push({ target, span: makeSpan(mixStart, target.span.end) });
+      p.matchPunct(',');
+    } else if (p.matchPunct('..')) {
+      const restStart = p.prev().span.start;
+      const rf = parseFieldDecl(p);
+      const restDecl: FieldDecl = { ...rf, span: makeSpan(restStart, rf.span.end) };
+      if (restField !== undefined) {
+        p.errorAt('E101', restDecl.span, `Record "${name.name}" can declare at most one ".." rest field.`);
+      } else {
+        restField = restDecl;
+      }
+    } else {
+      fields.push(parseFieldDecl(p));
+    }
     if (p.pos === before) {
       p.advance();
     }
@@ -147,6 +199,8 @@ export function parseRecordDecl(p: ParserCursor, recStart?: Position): RecordDec
     ...(typeParams !== undefined ? { typeParams } : {}),
     ...(maxDepth !== undefined ? { maxDepth } : {}),
     fields,
+    ...(mixins.length > 0 ? { mixins } : {}),
+    ...(restField !== undefined ? { restField } : {}),
     ...(where !== undefined ? { where } : {}),
     ...(codecOpts !== undefined ? { codecOpts } : {}),
     span: makeSpan(start, codecOpts !== undefined ? codecOpts.span.end : where !== undefined ? where.span.end : end),
@@ -173,27 +227,41 @@ function looksLikeTaggedUnion(p: ParserCursor): boolean {
   return p.atPunct('|', offset);
 }
 
-function parseNamedVariantFields(p: ParserCursor): NamedVariantFieldDecl[] {
+function parseNamedVariantFields(p: ParserCursor): {
+  fields: NamedVariantFieldDecl[];
+  mixins: { readonly target: TypeExpr; readonly span: Span }[];
+} {
   const fields: NamedVariantFieldDecl[] = [];
+  const mixins: { readonly target: TypeExpr; readonly span: Span }[] = [];
   while (!p.atPunct('}') && !p.atEof()) {
     const before = p.pos;
-    const fName = p.expectFieldName(true);
-    p.expectPunct(':');
-    const fType = parseTypeExpr(p);
-    const defaultValue = p.matchPunct('=') ? parseExpr(p, true) : undefined;
-    const fEndLine = p.prev().span.end.line;
-    fields.push({
-      name: fName,
-      type: fType,
-      ...(defaultValue !== undefined ? { defaultValue } : {}),
-      span: makeSpan(fName.span.start, p.prev().span.end),
-    });
-    if (!p.matchPunct(',') && !p.atPunct('}') && !p.atEof() && p.peek().span.start.line === fEndLine) {
-      p.errorAt('E101', p.peek().span, `Expected "," or newline between named variant fields, got ${p.describeToken(p.peek())}.`);
+    if (p.matchPunct('...')) {
+      const mixStart = p.prev().span.start;
+      const target = parseTypeExpr(p);
+      const mEndLine = target.span.end.line;
+      mixins.push({ target, span: makeSpan(mixStart, target.span.end) });
+      if (!p.matchPunct(',') && !p.atPunct('}') && !p.atEof() && p.peek().span.start.line === mEndLine) {
+        p.errorAt('E101', p.peek().span, `Expected "," or newline after mixin spread, got ${p.describeToken(p.peek())}.`);
+      }
+    } else {
+      const fName = p.expectFieldName(true);
+      p.expectPunct(':');
+      const fType = parseTypeExpr(p);
+      const defaultValue = p.matchPunct('=') ? parseExpr(p, true) : undefined;
+      const fEndLine = p.prev().span.end.line;
+      fields.push({
+        name: fName,
+        type: fType,
+        ...(defaultValue !== undefined ? { defaultValue } : {}),
+        span: makeSpan(fName.span.start, p.prev().span.end),
+      });
+      if (!p.matchPunct(',') && !p.atPunct('}') && !p.atEof() && p.peek().span.start.line === fEndLine) {
+        p.errorAt('E101', p.peek().span, `Expected "," or newline between named variant fields, got ${p.describeToken(p.peek())}.`);
+      }
     }
     if (p.pos === before && !p.atEof()) p.advance();
   }
-  return fields;
+  return { fields, mixins };
 }
 
 function parseVariantDecl(p: ParserCursor): VariantDecl {
@@ -207,6 +275,7 @@ function parseVariantDecl(p: ParserCursor): VariantDecl {
   }
   let payload: TypeExpr[] = [];
   let namedFields: NamedVariantFieldDecl[] | undefined;
+  let mixins: { readonly target: TypeExpr; readonly span: Span }[] | undefined;
   if (p.matchPunct('(')) {
     payload = p.parseDelimited(')', () => parseTypeExpr(p), {
       trailingComma: false,
@@ -215,8 +284,10 @@ function parseVariantDecl(p: ParserCursor): VariantDecl {
     });
     p.expectPunct(')');
   } else if (p.matchPunct('{')) {
-    namedFields = parseNamedVariantFields(p);
-    if (namedFields.length === 0) {
+    const parsed = parseNamedVariantFields(p);
+    namedFields = parsed.fields;
+    if (parsed.mixins.length > 0) mixins = parsed.mixins;
+    if (namedFields.length === 0 && mixins === undefined) {
       p.errorAt('E101', p.peek().span, 'Named union variant braces cannot be empty; omit braces for a unit variant.');
     }
     p.expectPunct('}');
@@ -226,6 +297,7 @@ function parseVariantDecl(p: ParserCursor): VariantDecl {
     name,
     payload,
     ...(namedFields !== undefined ? { namedFields } : {}),
+    ...(mixins !== undefined ? { mixins } : {}),
     span: makeSpan(name.span.start, p.prev().span.end),
   };
 }
@@ -274,199 +346,4 @@ export function parseTypeDecl(p: ParserCursor, recStart?: Position): TypeDecl {
     ...(codecOpts !== undefined ? { codecOpts } : {}),
     span: makeSpan(start, p.prev().span.end),
   };
-}
-
-export function parseAtomDecl(p: ParserCursor): AtomDecl {
-  const start = p.expectKw('atom').span.start;
-  const name = p.expectIdent('pascal', 'Atom name');
-  let bound: IntNode | undefined;
-  if (p.matchKw('bound')) {
-    bound = p.expectInt();
-  }
-  const fields: FieldDecl[] = [];
-  let hasBraces = false;
-  if (p.matchPunct('{')) {
-    hasBraces = true;
-    while (!p.atPunct('}') && !p.atEof()) {
-      const before = p.pos;
-      fields.push(parseFieldDecl(p));
-      if (p.pos === before) {
-        p.advance();
-      }
-    }
-    p.expectPunct('}');
-  }
-  return { kind: 'AtomDecl', name, ...(bound !== undefined ? { bound } : {}), fields, hasBraces, span: makeSpan(start, p.prev().span.end) };
-}
-
-export function parseEntityDecl(p: ParserCursor): EntityDecl {
-  const start = p.expectKw('entity').span.start;
-  const name = p.expectIdent('pascal', 'Entity name');
-  let bound: IntNode | undefined;
-  if (p.matchKw('bound')) {
-    bound = p.expectInt();
-  }
-  p.expectPunct('{');
-  const fields: EntityField[] = [];
-  const keys: EntityField[] = [];
-  const indexes: EntityIndexDecl[] = [];
-  const acyclics: EntityAcyclicDecl[] = [];
-  while (!p.atPunct('}') && !p.atEof()) {
-    const before = p.pos;
-    const fStart = p.peek().span.start;
-    const tok0 = p.peek();
-    if (
-      tok0.kind === 'ident' &&
-      (tok0.text === 'index' || tok0.text === 'unique') &&
-      !p.atFieldColonAhead(1) &&
-      p.atContextualIdent(1) &&
-      p.atPunct('(', 2)
-    ) {
-      const idxKind = p.advance().text as 'index' | 'unique';
-      const idxName = p.expectContextualIdent('snake', `${idxKind} name`);
-      p.expectPunct('(');
-      const idxFields = p.atPunct(')')
-        ? []
-        : p.parseDelimited(')', () => p.expectFieldName(true), { trailingComma: true, allowEmpty: true });
-      const idxEnd = p.expectPunct(')').span.end;
-      p.matchPunct(',');
-      indexes.push({ kind: idxKind, name: idxName, fields: idxFields, span: makeSpan(fStart, idxEnd) });
-      if (p.pos === before) p.advance();
-      continue;
-    }
-    if (
-      tok0.kind === 'ident' &&
-      tok0.text === 'acyclic' &&
-      !p.atFieldColonAhead(1) &&
-      p.atContextualIdent(1) &&
-      !p.atPunct(':', 2)
-    ) {
-      p.advance();
-      const acField = p.expectFieldName(true);
-      let maxHops: IntNode | undefined;
-      let isNegative = false;
-      let acEnd = acField.span.end;
-      if (p.matchPunct('(')) {
-        const optName = p.expectContextualIdent('snake', 'acyclic option');
-        if (optName.name !== 'max_hops') {
-          p.errorAt('E101', optName.span, `Unknown acyclic option "${optName.name}"; expected "max_hops".`);
-        }
-        p.expectPunct(':');
-        if (p.matchPunct('-')) isNegative = true;
-        maxHops = p.expectInt();
-        acEnd = p.expectPunct(')').span.end;
-      }
-      p.matchPunct(',');
-      acyclics.push({
-        field: acField,
-        ...(maxHops !== undefined ? { maxHops } : {}),
-        ...(isNegative ? { isNegative: true } : {}),
-        span: makeSpan(fStart, acEnd),
-      });
-      if (p.pos === before) p.advance();
-      continue;
-    }
-    let isGhost = false;
-    if (!p.atFieldColonAhead() && p.matchKw('ghost')) {
-      isGhost = true;
-    }
-    let isKey = false;
-    const tokAfterGhost = p.peek();
-    if (
-      tokAfterGhost.kind === 'ident' &&
-      tokAfterGhost.text === 'key' &&
-      !p.atFieldColonAhead(1) &&
-      p.atContextualIdent(1) &&
-      p.atPunct(':', 2)
-    ) {
-      p.advance();
-      isKey = true;
-    }
-    let mutability: 'static' | 'var' = 'static';
-    let explicitMutability = false;
-    if (!isKey && !p.atFieldColonAhead() && p.matchKw('static')) {
-      mutability = 'static';
-      explicitMutability = true;
-    } else if (!isKey && !p.atFieldColonAhead() && p.matchKw('var')) {
-      mutability = 'var';
-      explicitMutability = true;
-    }
-    const fName = p.expectFieldName(true);
-    p.expectPunct(':');
-    const fType = parseTypeExpr(p);
-    const defaultValue = p.matchPunct('=') ? parseExpr(p, true) : undefined;
-    p.matchPunct(',');
-    const field: EntityField = {
-      ...(isGhost ? { isGhost: true } : {}),
-      ...(isKey ? { isKey: true } : {}),
-      mutability,
-      explicitMutability,
-      name: fName,
-      type: fType,
-      ...(defaultValue !== undefined ? { defaultValue } : {}),
-      span: makeSpan(fStart, defaultValue?.span.end ?? fType.span.end),
-    };
-    fields.push(field);
-    if (isKey) keys.push(field);
-    if (p.pos === before) {
-      p.advance();
-    }
-  }
-  const end = p.expectPunct('}').span.end;
-  return {
-    kind: 'EntityDecl',
-    name,
-    ...(bound !== undefined ? { bound } : {}),
-    fields,
-    ...(keys.length > 0 ? { keys } : {}),
-    ...(indexes.length > 0 ? { indexes } : {}),
-    ...(acyclics.length > 0 ? { acyclics } : {}),
-    span: makeSpan(start, end),
-  };
-}
-
-export function parseStateDecl(p: ParserCursor): StateDecl {
-  const start = p.expectKw('state').span.start;
-  p.expectPunct('{');
-  const fields: StateField[] = [];
-  if (!p.atPunct('}')) {
-    while (!p.atPunct('}') && !p.atEof()) {
-      const before = p.pos;
-      const fStart = p.peek().span.start;
-      let isGhost = false;
-      if (!p.atFieldColonAhead() && p.matchKw('ghost')) {
-        isGhost = true;
-      }
-      let mutability: 'static' | 'var' | undefined;
-      let explicitMutability = false;
-      if (!p.atFieldColonAhead() && p.matchKw('static')) {
-        mutability = 'static';
-        explicitMutability = true;
-      } else if (!p.atFieldColonAhead() && p.matchKw('var')) {
-        mutability = 'var';
-        explicitMutability = true;
-      }
-      const fName = p.expectFieldName(true);
-      p.expectPunct(':');
-      const type = parseTypeExpr(p);
-      p.expectPunct('=');
-      const init = parseExpr(p, true);
-      p.matchPunct(',');
-      fields.push({
-        ...(isGhost ? { isGhost: true } : {}),
-        ...(mutability !== undefined ? { mutability, explicitMutability } : {}),
-        name: fName,
-        type,
-        init,
-        span: makeSpan(fStart, init.span.end),
-      });
-      if (p.pos === before) {
-        p.advance();
-      }
-    }
-  } else {
-    p.errorAt('E101', p.peek().span, 'State block requires at least one field.');
-  }
-  const end = p.expectPunct('}').span.end;
-  return { kind: 'StateDecl', fields, span: makeSpan(start, end) };
 }

@@ -322,9 +322,13 @@ export function evalIrCreateExpr(
   program: ProgramEnv,
   state: RuntimeState,
   hooks: StateReaderHooks,
+  entityArea?: string,
 ): { instance: TentativeInstance } | { error: string } {
   const pool = state.entities.get(entityName);
-  const tEntry = area.types.get(entityName) ?? area.importedTypes.get(entityName);
+  const tEntry =
+    (entityArea !== undefined ? program.areas.get(entityArea)?.types.get(entityName) : undefined) ??
+    area.types.get(entityName) ??
+    area.importedTypes.get(entityName);
   const entSem = tEntry !== undefined ? unwrapType(tEntry.semType) : undefined;
   if (pool === undefined || entSem === undefined || entSem.kind !== 'entity') {
     return { error: `Unknown entity "${entityName}" in create.` };

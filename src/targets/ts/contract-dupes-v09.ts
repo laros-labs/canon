@@ -16,6 +16,7 @@ import {
   type TaggedUnionContractMeta,
   type V09ContractMetaIndex,
 } from './contract-dupes-v09-index.ts';
+import { checkZodInitializer } from './contract-dupes-v09-zod.ts';
 import {
   contractNameAffinity,
   DEFAULT_CONTRACT_MIN_MEMBERS,
@@ -24,25 +25,61 @@ import {
   type GeneratedContractIndex,
   type GeneratedFiniteContract,
 } from './contract-index.ts';
+import { DEFAULT_TS_APP_FILE_SUFFIX, DEFAULT_TS_ZOD_FILE_SUFFIX } from '../../core/config-codegen.ts';
+import { buildZodModuleRegexes } from './pub-caller-imports.ts';
 import { spanFromTsNode } from './ts-program.ts';
 
 export { buildV09ContractMetaIndex, isGeneratedV09Suffix, type V09ContractMetaIndex };
 
-function collectImportedSymbols(sf: ts.SourceFile): ReadonlySet<string> {
-  const imported = new Set<string>();
+interface ImportedBindingsInfo {
+  readonly symbols: ReadonlySet<string>;
+  readonly zodWildcardAreas: ReadonlySet<string>;
+  readonly zodSymbolsByArea: ReadonlyMap<string, ReadonlySet<string>>;
+}
+
+function collectImportedBindings(sf: ts.SourceFile, zodRxs: readonly RegExp[]): ImportedBindingsInfo {
+  const symbols = new Set<string>();
+  const zodWildcardAreas = new Set<string>();
+  const zodSymbolsByArea = new Map<string, Set<string>>();
   for (const stmt of sf.statements) {
     if (!ts.isImportDeclaration(stmt) || stmt.importClause === undefined) continue;
+    const spec = ts.isStringLiteral(stmt.moduleSpecifier) ? stmt.moduleSpecifier.text : '';
+    let zodArea: string | undefined;
+    for (const rx of zodRxs) {
+      const m = rx.exec(spec);
+      if (m !== null) { zodArea = m[1]; break; }
+    }
     const bindings = stmt.importClause.namedBindings;
-    if (bindings !== undefined && ts.isNamedImports(bindings)) {
-      for (const el of bindings.elements) imported.add(el.propertyName?.text ?? el.name.text);
+    if (bindings !== undefined && ts.isNamespaceImport(bindings) && zodArea !== undefined) {
+      zodWildcardAreas.add(zodArea);
+    } else if (bindings !== undefined && ts.isNamedImports(bindings)) {
+      for (const el of bindings.elements) {
+        const name = el.propertyName?.text ?? el.name.text;
+        symbols.add(name);
+        if (zodArea !== undefined) {
+          let set = zodSymbolsByArea.get(zodArea);
+          if (set === undefined) { set = new Set(); zodSymbolsByArea.set(zodArea, set); }
+          set.add(name);
+        }
+      }
     }
   }
-  return imported;
+  return { symbols, zodWildcardAreas, zodSymbolsByArea };
+}
+
+const ZOD_COMPANION_SUFFIXES = ['WireSchema', 'Schema', 'Codec', 'Wire', 'Domain'] as const;
+
+function hasZodCompanionForName(name: string, zodSyms: ReadonlySet<string> | undefined): boolean {
+  if (zodSyms === undefined) return false;
+  if (zodSyms.has(name)) return true;
+  return ZOD_COMPANION_SUFFIXES.some(sfx => zodSyms.has(`${name}${sfx}`));
 }
 
 function hasTypeImport(contract: GeneratedFiniteContract, imported: ReadonlySet<string>, hintTypeName?: string): boolean {
   if (hintTypeName !== undefined && imported.has(hintTypeName)) {
-    return contract.emissions.some(em => em.typeExport === hintTypeName);
+    return contract.emissions.some(
+      em => em.typeExport === hintTypeName || `${em.typeExport}Wire` === hintTypeName || `${em.typeExport}Domain` === hintTypeName,
+    );
   }
   return false;
 }
@@ -70,16 +107,20 @@ function collectParamTypeNames(fn: ts.FunctionDeclaration): ReadonlyMap<string, 
   return out;
 }
 
-function hasCompanionImport(contract: GeneratedFiniteContract, imported: ReadonlySet<string>): boolean {
+function hasCompanionImport(contract: GeneratedFiniteContract, info: ImportedBindingsInfo): boolean {
+  if (info.zodWildcardAreas.has(contract.area)) return true;
+  const zodSyms = info.zodSymbolsByArea.get(contract.area);
+  if (hasZodCompanionForName(contract.generatedName, zodSyms) || hasZodCompanionForName(contract.semanticName, zodSyms)) return true;
   for (const em of contract.emissions) {
-    if (em.membersExport !== undefined && imported.has(em.membersExport)) return true;
+    if (hasZodCompanionForName(em.typeExport, zodSyms)) return true;
+    if (em.membersExport !== undefined && info.symbols.has(em.membersExport)) return true;
     const comp = em.companions;
     if (comp === undefined) continue;
     if (
-      (comp.ordinal !== undefined && imported.has(comp.ordinal)) ||
-      (comp.join !== undefined && imported.has(comp.join)) ||
-      (comp.meet !== undefined && imported.has(comp.meet)) ||
-      (comp.leq !== undefined && imported.has(comp.leq))
+      (comp.ordinal !== undefined && info.symbols.has(comp.ordinal)) ||
+      (comp.join !== undefined && info.symbols.has(comp.join)) ||
+      (comp.meet !== undefined && info.symbols.has(comp.meet)) ||
+      (comp.leq !== undefined && info.symbols.has(comp.leq))
     ) {
       return true;
     }
@@ -226,69 +267,16 @@ function checkTypeDecls(stmt: ts.Statement, filePath: string, normPath: string, 
   }
 }
 
-function checkZodInitializer(
-  declName: string,
-  nameNode: ts.Node,
-  init: ts.Expression,
-  filePath: string,
-  normPath: string,
-  sf: ts.SourceFile,
-  v09: V09ContractMetaIndex,
-  allow: ReadonlySet<string>,
-  typeMode: ContractCloneMode,
-  diags: Diagnostic[],
-): boolean {
-  const zObj = isZodCall(init, 'object');
-  if (zObj !== null && zObj.arguments[0] !== undefined && ts.isObjectLiteralExpression(zObj.arguments[0])) {
-    const keys = zObj.arguments[0].properties.filter(ts.isPropertyAssignment).map(p => isPropertyNameText(p.name)).filter((k): k is string => k !== null);
-    const hit = matchRecord(declName, keys, v09);
-    if (hit !== undefined && !isExempt(allow, normPath, declName, hit.typeKey, v09)) {
-      emitDiag(diags, 'W525', filePath, normPath, sf, nameNode, declName, hit.typeKey, hit.area,
-        `Handwritten Zod object schema "${declName}" duplicates generated contract "${hit.typeKey}". Reuse the generated schema or bind it via binds schema.`,
-        typeMode, false);
-    }
-    return true;
-  }
-  const zEnum = isZodCall(init, 'enum');
-  if (zEnum !== null && zEnum.arguments[0] !== undefined && ts.isArrayLiteralExpression(zEnum.arguments[0])) {
-    const vals = zEnum.arguments[0].elements.map(getStringLiteralText).filter((v): v is string => v !== null);
-    const matches = v09.finiteByMembership.get(membershipKey(vals)) ?? [];
-    const hit = matches.find(c => contractNameAffinity(declName, c.generatedName) || contractNameAffinity(declName, c.semanticName))
-      ?? (vals.length >= DEFAULT_CONTRACT_MIN_MEMBERS && matches.length === 1 ? matches[0] : undefined);
-    if (hit !== undefined && !isExempt(allow, normPath, declName, hit.typeKey, v09)) {
-      emitDiag(diags, 'W525', filePath, normPath, sf, nameNode, declName, hit.typeKey, hit.area,
-        `Handwritten Zod enum schema "${declName}" duplicates generated contract "${hit.typeKey}". Reuse the generated schema or bind it via binds schema.`,
-        typeMode, false);
-    }
-    return true;
-  }
-  const zDisc = isZodCall(init, 'discriminatedUnion');
-  if (zDisc !== null && zDisc.arguments.length >= 2) {
-    const tagField = getStringLiteralText(zDisc.arguments[0]!);
-    const arr = zDisc.arguments[1]!;
-    if (tagField !== null && ts.isArrayLiteralExpression(arr)) {
-      const tags: string[] = [];
-      for (const el of arr.elements) {
-        const br = isZodCall(el, 'object');
-        if (br === null || br.arguments[0] === undefined || !ts.isObjectLiteralExpression(br.arguments[0])) return true;
-        const prop = br.arguments[0].properties.find(p => ts.isPropertyAssignment(p) && isPropertyNameText(p.name) === tagField);
-        if (prop === undefined || !ts.isPropertyAssignment(prop)) return true;
-        const zLit = isZodCall(prop.initializer, 'literal');
-        const lit = zLit?.arguments[0] !== undefined ? getStringLiteralText(zLit.arguments[0]) : null;
-        if (lit === null) return true;
-        tags.push(lit);
-      }
-      const hit = matchUnion(declName, tagField, tags, v09);
-      if (hit !== undefined && !isExempt(allow, normPath, declName, hit.typeKey, v09)) {
-        emitDiag(diags, 'W525', filePath, normPath, sf, nameNode, declName, hit.typeKey, hit.area,
-          `Handwritten Zod discriminatedUnion "${declName}" duplicates generated union "${hit.typeKey}". Reuse the generated schema or bind it via binds schema.`,
-          typeMode, false);
-      }
-    }
-    return true;
-  }
-  return false;
-}
+const ZOD_DUPE_CALLBACKS = {
+  isZodCall,
+  getStringLiteralText,
+  isPropertyNameText,
+  hasCompanionImport,
+  isExempt,
+  matchRecord,
+  matchUnion,
+  emitDiag,
+};
 
 /** Runs v0.9 contract reuse follow-up checks on a single TypeScript source file. */
 export function checkFileV09ContractDuplicates(
@@ -301,8 +289,12 @@ export function checkFileV09ContractDuplicates(
   typeMode: ContractCloneMode,
   memberMode: ContractCloneMode,
   diags: Diagnostic[],
+  fileSuffix: string = DEFAULT_TS_APP_FILE_SUFFIX,
+  zodFileSuffix?: string,
 ): void {
-  const imported = collectImportedSymbols(sf);
+  const zodRxs = buildZodModuleRegexes(fileSuffix, DEFAULT_TS_ZOD_FILE_SUFFIX, zodFileSuffix);
+  const info = collectImportedBindings(sf, zodRxs);
+  const imported = info.symbols;
 
   for (const stmt of sf.statements) {
     if (typeMode !== 'clone_mode_off') {
@@ -313,13 +305,16 @@ export function checkFileV09ContractDuplicates(
       for (const decl of stmt.declarationList.declarations) {
         if (!ts.isIdentifier(decl.name) || decl.initializer === undefined) continue;
         const declName = decl.name.text;
-        if (typeMode !== 'clone_mode_off' && checkZodInitializer(declName, decl.name, decl.initializer, filePath, normPath, sf, v09, allow, typeMode, diags)) {
+        if (
+          (typeMode !== 'clone_mode_off' || memberMode !== 'clone_mode_off') &&
+          checkZodInitializer(declName, decl.name, decl.initializer, info, filePath, normPath, sf, v09, allow, typeMode, memberMode, diags, ZOD_DUPE_CALLBACKS)
+        ) {
           continue;
         }
         if (memberMode === 'clone_mode_off') continue;
         if (ts.isArrowFunction(decl.initializer) || ts.isFunctionExpression(decl.initializer)) {
           const latOp = matchLatticeHelperFn(declName, decl, sf, v09);
-          if (latOp !== undefined && !hasCompanionImport(latOp, imported) && !isExempt(allow, normPath, declName, latOp.typeKey, v09)) {
+          if (latOp !== undefined && !hasCompanionImport(latOp, info) && !isExempt(allow, normPath, declName, latOp.typeKey, v09)) {
             emitDiag(diags, 'W526', filePath, normPath, sf, decl.name, declName, latOp.typeKey, latOp.area,
               `Handwritten lattice helper "${declName}" duplicates generated companion operations for "${latOp.typeKey}". Import and reuse the generated companion.`,
               memberMode, false);
@@ -329,7 +324,7 @@ export function checkFileV09ContractDuplicates(
         const objInfo = extractObjectLiteralKeysAndNumeric(decl.initializer);
         if (objInfo !== null) {
           const matches = v09.finiteByMembership.get(membershipKey(objInfo.keys)) ?? [];
-          const latHit = matches.find(c => c.kind === 'lattice' && !hasCompanionImport(c, imported));
+          const latHit = matches.find(c => c.kind === 'lattice' && !hasCompanionImport(c, info));
           const typeRef = decl.type !== undefined ? decl.type.getText(sf) : '';
           if (objInfo.allNumeric && latHit !== undefined && (objInfo.keys.length >= DEFAULT_CONTRACT_MIN_MEMBERS || typeRef.includes(latHit.generatedName) || contractNameAffinity(declName, latHit.generatedName))) {
             if (!isExempt(allow, normPath, declName, latHit.typeKey, v09)) {
@@ -339,7 +334,7 @@ export function checkFileV09ContractDuplicates(
             }
           } else {
             const recordKeyType = extractRecordKeyTypeName(decl.type);
-            const enumHit = matches.find(c => !hasCompanionImport(c, imported) && !hasTypeImport(c, imported, recordKeyType) && (objInfo.keys.length >= DEFAULT_CONTRACT_MIN_MEMBERS || typeRef.includes(c.generatedName)));
+            const enumHit = matches.find(c => !hasCompanionImport(c, info) && !hasTypeImport(c, imported, recordKeyType) && (objInfo.keys.length >= DEFAULT_CONTRACT_MIN_MEMBERS || typeRef.includes(c.generatedName)));
             const isRecordAnnotated = /^Readonly<\s*Record<|^Record</.test(typeRef.trim());
             const keyAllowed = enumHit !== undefined && recordKeyType !== undefined && isContractDuplicateAllowed(allow, normPath, recordKeyType, enumHit.typeKey);
             if (enumHit !== undefined && isRecordAnnotated && !keyAllowed && !isExempt(allow, normPath, declName, enumHit.typeKey, v09)) {
@@ -355,7 +350,7 @@ export function checkFileV09ContractDuplicates(
     if (memberMode !== 'clone_mode_off' && ts.isFunctionDeclaration(stmt) && stmt.name !== undefined && stmt.body !== undefined) {
       const fnName = stmt.name.text;
       const latOp = matchLatticeHelperFn(fnName, stmt, sf, v09);
-      if (latOp !== undefined && !hasCompanionImport(latOp, imported) && !isExempt(allow, normPath, fnName, latOp.typeKey, v09)) {
+      if (latOp !== undefined && !hasCompanionImport(latOp, info) && !isExempt(allow, normPath, fnName, latOp.typeKey, v09)) {
         emitDiag(diags, 'W526', filePath, normPath, sf, stmt.name, fnName, latOp.typeKey, latOp.area,
           `Handwritten lattice helper "${fnName}" duplicates generated companion operations for "${latOp.typeKey}". Import and reuse the generated companion.`,
           memberMode, false);
@@ -363,30 +358,30 @@ export function checkFileV09ContractDuplicates(
       const paramTypes = collectParamTypeNames(stmt);
       for (const bodyStmt of stmt.body.statements) {
         if (!ts.isSwitchStatement(bodyStmt)) continue;
-        const info = extractSwitchInfo(bodyStmt);
-        if (info === null) continue;
+        const switchInfo = extractSwitchInfo(bodyStmt);
+        if (switchInfo === null) continue;
         const scrutineeType = ts.isIdentifier(bodyStmt.expression) ? paramTypes.get(bodyStmt.expression.text) : undefined;
-        const matches = v09.finiteByMembership.get(membershipKey(info.cases)) ?? [];
-        const hit = matches.find(c => !hasCompanionImport(c, imported) && info.cases.length >= DEFAULT_CONTRACT_MIN_MEMBERS);
+        const matches = v09.finiteByMembership.get(membershipKey(switchInfo.cases)) ?? [];
+        const hit = matches.find(c => !hasCompanionImport(c, info) && switchInfo.cases.length >= DEFAULT_CONTRACT_MIN_MEMBERS);
         if (hit !== undefined && !isExempt(allow, normPath, fnName, hit.typeKey, v09)) {
-          const isLatRank = info.allReturnInt && hit.kind === 'lattice';
+          const isLatRank = switchInfo.allReturnInt && hit.kind === 'lattice';
           const allowedByParam = scrutineeType !== undefined && isContractDuplicateAllowed(allow, normPath, scrutineeType, hit.typeKey);
           const importedByParam = !isLatRank && hasTypeImport(hit, imported, scrutineeType);
           if (!allowedByParam && !importedByParam) {
             emitDiag(diags, 'W526', filePath, normPath, sf, bodyStmt.expression, fnName, hit.typeKey, hit.area,
               isLatRank
                 ? `Handwritten switch rank function "${fnName}" duplicates generated ordinal companion for "${hit.typeKey}".`
-                : `Handwritten switch mapping in "${fnName}" covers all ${info.cases.length} members of "${hit.typeKey}" without importing its generated companion.`,
+                : `Handwritten switch mapping in "${fnName}" covers all ${switchInfo.cases.length} members of "${hit.typeKey}" without importing its generated companion.`,
               memberMode, !isLatRank);
           }
           continue;
         }
-        const unionHit = info.cases.length >= 2 && ts.isPropertyAccessExpression(bodyStmt.expression)
-          ? matchUnion(fnName, bodyStmt.expression.name.text, info.cases, v09)
+        const unionHit = switchInfo.cases.length >= 2 && ts.isPropertyAccessExpression(bodyStmt.expression)
+          ? matchUnion(fnName, bodyStmt.expression.name.text, switchInfo.cases, v09)
           : undefined;
         if (unionHit !== undefined && !isExempt(allow, normPath, fnName, unionHit.typeKey, v09)) {
           emitDiag(diags, 'W526', filePath, normPath, sf, bodyStmt.expression, fnName, unionHit.typeKey, unionHit.area,
-            `Handwritten switch mapping in "${fnName}" covers all ${info.cases.length} variants of tagged union "${unionHit.typeKey}".`,
+            `Handwritten switch mapping in "${fnName}" covers all ${switchInfo.cases.length} variants of tagged union "${unionHit.typeKey}".`,
             memberMode, true);
         }
       }

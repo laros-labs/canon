@@ -10,7 +10,7 @@ except ImportError:
 const PY_PREAMBLE_HEAD = `from __future__ import annotations
 
 from dataclasses import dataclass, field, fields as _dc_fields, is_dataclass, replace as _dc_replace
-import functools
+import enum, functools
 import itertools
 import re
 from typing import Any, Callable, Generic, Literal, TypeAlias, TypeVar

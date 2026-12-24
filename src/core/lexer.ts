@@ -256,6 +256,14 @@ export function lex(source: string, file: string): LexResult {
       continue;
     }
 
+    // Three-character punctuator (`...` record mixin spread — must precede `..`)
+    if (offset + 2 < source.length && source.slice(offset, offset + 3) === '...') {
+      const start = pos();
+      advance(3);
+      tokens.push({ kind: 'punct', text: '...', span: makeSpan(start, pos()) });
+      continue;
+    }
+
     // Two-character punctuators
     if (offset + 1 < source.length) {
       const two = source.slice(offset, offset + 2);

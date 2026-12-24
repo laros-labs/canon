@@ -1,5 +1,5 @@
 import { codecForType, codecForTypeEntry, wireEnumMembers, type AppCodecMeta } from '../../../core/app-codec.ts';
-import { computeEnumCompanionNames, type EnumCompanionEntryInput, type EnumCompanionNames } from './enum-companion-names.ts';
+import { computeEnumCompanionNames, screamingSnake, type EnumCompanionEntryInput, type EnumCompanionNames } from './enum-companion-names.ts';
 import type { OrderedTypeEntry } from '../../../core/ir/name-tables.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import { tsAppLatticeOpStrategy } from '../canon_typescript.rules.canon.ts';
@@ -44,8 +44,21 @@ export function emitEnumCompanionLines(
 ): string[] {
   const lines: string[] = [];
   const wName = td.tsName;
-  const tupleLits = wireMems.map(m => JSON.stringify(m)).join(', ');
-  lines.push(`export const ${names.members}: readonly [${tupleLits}] = /* @__PURE__ */ Object.freeze([${tupleLits}] as const);`);
+  if (u.intValues !== undefined) {
+    const intMems = u.members.map(m => u.intValues!.get(m)!);
+    const tupleLits = intMems.join(', ');
+    if (u.kind !== 'subset') {
+      const mapName = screamingSnake(wName);
+      if (mapName !== wName && mapName !== names.members) {
+        const entries = u.members.map(m => `${tsObjPropKey(m)}: ${u.intValues!.get(m)!}`).join(', ');
+        lines.push(`export const ${mapName} = /* @__PURE__ */ Object.freeze({ ${entries} } as const);`);
+      }
+    }
+    lines.push(`export const ${names.members}: readonly [${tupleLits}] = /* @__PURE__ */ Object.freeze([${tupleLits}] as const);`);
+  } else {
+    const tupleLits = wireMems.map(m => JSON.stringify(m)).join(', ');
+    lines.push(`export const ${names.members}: readonly [${tupleLits}] = /* @__PURE__ */ Object.freeze([${tupleLits}] as const);`);
+  }
 
   if (u.kind !== 'lattice') return lines;
 

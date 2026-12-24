@@ -197,7 +197,7 @@ action log_entry(amount: Int) -> Entry
     const files = tsAdapterEmitter.emitProgram!(program, { codegen: { int: 'number' } });
     const code = files[0]!.content;
     expect(code).toContain('export interface LedgerGhostWitnesses');
-    expect(code).toContain('readonly ghostWitnesses: LedgerGhostWitnesses<RawAudit>;');
+    expect(code).toContain('readonly ghostWitnesses: LedgerGhostWitnesses<Driver, RawAudit>;');
     expect(code).toContain('readEntryGhost(');
     expect(code).toContain('readStateGhost(');
     expect(code).not.toContain('as unknown as');

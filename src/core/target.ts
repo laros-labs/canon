@@ -18,6 +18,7 @@ export interface TargetAnalysisContext {
   readonly config: CanonConfig;
   readonly workspaceRoot: string;
   readonly files: readonly SourceFileInput[];
+  readonly skipImportBoundaries?: boolean;
 }
 
 export interface ChangedSourceFile {

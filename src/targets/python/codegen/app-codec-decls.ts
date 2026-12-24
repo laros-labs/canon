@@ -63,6 +63,15 @@ export function emitPyAppCodecDecls(
       lines.push(`${wName}: TypeAlias = ${wireTypePy(td.semType.base, wireCtx, opts)}`);
     } else if (td.isAlias) {
       lines.push(`${wName}: TypeAlias = ${wireTypePy(td.semType, wireCtx, opts)}`);
+    } else if ((u.kind === 'enum' || u.kind === 'lattice' || u.kind === 'subset') && u.intValues !== undefined) {
+      const intMems = u.members.map(m => u.intValues!.get(m)!);
+      if (u.kind === 'enum') {
+        lines.push(`class ${wName}(enum.IntEnum):`);
+        if (u.members.length === 0) lines.push('    pass');
+        else for (const m of u.members) lines.push(`    ${m} = ${u.intValues.get(m)!}`);
+      } else {
+        lines.push(`${wName}: TypeAlias = ${intMems.length > 0 ? `Literal[${intMems.join(', ')}]` : 'Any'}`);
+      }
     } else if (u.kind === 'enum' || u.kind === 'lattice' || u.kind === 'subset') {
       const mems = wireEnumMembers(u, opts).map(m => JSON.stringify(m));
       lines.push(`${wName}: TypeAlias = ${mems.length > 0 ? `Literal[${mems.join(', ')}]` : 'Any'}`);
@@ -101,12 +110,8 @@ function emitPyWireRecordClass(
   opts: CodecOptions,
 ): void {
   const fields = [...u.fields.entries()];
-  lines.push('@dataclass(frozen=True)');
-  lines.push(`class ${wName}:`);
-  if (fields.length === 0) {
-    lines.push('    pass');
-    return;
-  }
+  let sawDefault = false;
+  let needsKwOnly = false;
   const hasTrailingDefault = fields.map(([, ft], idx) => {
     for (let j = idx; j < fields.length; j++) {
       const ufj = unwrapType(fields[j]![1]);
@@ -115,6 +120,16 @@ function emitPyWireRecordClass(
     const ufi = unwrapType(ft);
     return ufi.kind === 'option' && !needsBoxedOption(ufi.elem);
   });
+  for (const isDef of hasTrailingDefault) {
+    if (isDef) sawDefault = true;
+    else if (sawDefault) { needsKwOnly = true; break; }
+  }
+  lines.push(`@dataclass(frozen=True${needsKwOnly ? ', kw_only=True' : ''})`);
+  lines.push(`class ${wName}:`);
+  if (fields.length === 0) {
+    lines.push('    pass');
+    return;
+  }
   const pyFields = allocateUniquePyIdents(fields.map(([fn]) => resolveWireFieldName(fn, opts)));
   fields.forEach(([, ft], idx) => {
     const defSuffix = hasTrailingDefault[idx] ? ' = None' : '';
@@ -162,6 +177,15 @@ function emitPyTypeHelpers(
     );
     lines.push(
       `def _dec_${wName}(raw: Any, path: str, errs: list[DecodeError]) -> ${wName}: return ${compilePyDecodeValueExpr('raw', td.semType, 'path', 'errs', wireCtx, meta, opts, skipSelf)}`,
+    );
+  } else if ((u.kind === 'enum' || u.kind === 'lattice' || u.kind === 'subset') && u.intValues !== undefined) {
+    const intMems = u.members.map(m => u.intValues!.get(m)!);
+    const tupLit = `(${intMems.join(', ')}${intMems.length === 1 ? ',' : ''})`;
+    const retVal = u.kind === 'enum' ? `${wName}(_v)` : '_v';
+    lines.push(
+      `def _to_i_${wName}(v: ${wName}) -> ${oName}: return int(v)`,
+      `def _from_i_${wName}(v: ${oName}) -> ${wName}: return ${u.kind === 'enum' ? `${wName}(int(v))` : 'int(v)'}`,
+      `def _dec_${wName}(raw: Any, path: str, errs: list[DecodeError]) -> ${wName}: _v = _d_int_enum(raw, path, errs, ${tupLit}, ${JSON.stringify(td.origName)}); return ${retVal}`,
     );
   } else if (u.kind === 'enum' || u.kind === 'lattice' || u.kind === 'subset') {
     const canonMems = u.members;
@@ -277,6 +301,40 @@ function emitPyRecordHelpers(
   lines.push('    if obj is None: return None  # type: ignore[return-value]');
   if (fields.length === 0) {
     lines.push(`    return ${wName}()`);
+    return;
+  }
+  const rest = u.restField;
+  const fixedFields = rest !== undefined ? fields.filter(([fn]) => fn !== rest.name) : fields;
+  const fixedWireKeys = fixedFields.map(([fn]) => resolveWireFieldName(fn, opts));
+  if (rest !== undefined) {
+    const restIdx = fields.findIndex(([fn]) => fn === rest.name);
+    const restAttr = pyFields[restIdx]!;
+    const kOpts = codecForType(rest.keyType, meta, opts);
+    const vOpts = codecForType(rest.valueType, meta, opts);
+    const fixedSetLit = `(${fixedWireKeys.map(k => JSON.stringify(k)).join(', ')}${fixedWireKeys.length === 1 ? ',' : ''})`;
+    lines.push('    _rest_entries: list[tuple[Any, Any]] = []');
+    lines.push('    for _rk, _rv in obj.items():');
+    lines.push(`        if _rk in ${fixedSetLit}: continue`);
+    lines.push(`        _dk = ${compilePyDecodeValueExpr('_rk', rest.keyType, '_jp(path, str(_rk))', 'errs', wireCtx, meta, kOpts)}`);
+    lines.push(`        _dv = ${compilePyDecodeValueExpr('_rv', rest.valueType, '_jp(path, str(_rk))', 'errs', wireCtx, meta, vOpts)}`);
+    lines.push('        _rest_entries.append((_dk, _dv))');
+    const restDictDecs = fields.map(([fn, ft], idx) => {
+      if (fn === rest.name) return `${restAttr}=_rest_entries`;
+      const wk = resolveWireFieldName(fn, opts);
+      const attr = pyFields[idx];
+      const uf = unwrapType(ft);
+      const aliasName = fieldAliasMap?.get(fn);
+      const dec =
+        aliasName !== undefined
+          ? `_dec_${aliasName}(obj.get(${JSON.stringify(wk)}, _MISSING), _jp(path, ${JSON.stringify(wk)}), errs)`
+          : uf.kind === 'option' && !needsBoxedOption(uf.elem)
+          ? `_d_opt(obj.get(${JSON.stringify(wk)}, _MISSING), _jp(path, ${JSON.stringify(wk)}), errs, ${JSON.stringify(resolveFieldOptionMode(fn, wk, opts))}, lambda _rv, _rp: ${compilePyDecodeValueExpr('_rv', uf.elem, '_rp', 'errs', wireCtx, meta, codecForType(uf.elem, meta, opts))})`
+          : compilePyDecodeValueExpr(`obj.get(${JSON.stringify(wk)}, _MISSING)`, ft, `_jp(path, ${JSON.stringify(wk)})`, 'errs', wireCtx, meta, opts);
+      return `${attr}=${dec}`;
+    });
+    lines.push(`    _res = ${wName}(${restDictDecs.join(', ')})`);
+    emitWhereCheck('_res', '    ');
+    lines.push('    return _res');
     return;
   }
   const dictDecs = fields.map(([fn, ft], idx) => {

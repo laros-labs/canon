@@ -10,7 +10,7 @@ import type { OrderedTypeEntry } from '../../../core/ir/name-tables.ts';
 import { unwrapType, type NamedVariantField, type SemType } from '../../../core/types.ts';
 import { pyPydanticExtraForbid, pyPydanticRejectsExplicitNone } from '../canon_python.rules.canon.ts';
 import type { PyOptionMode } from '../canon_python.types.canon.ts';
-import { allocateUniquePyIdents, pyTypeKey } from './context.ts';
+import { allocateUniquePyIdents, pyFieldIdent, pyTypeKey } from './context.ts';
 import { compilePyClosedDefault } from './default-value.ts';
 import { compilePydanticResidualExpr, extractPydanticWhereConstraints, formatFieldConstraintArgs, pyStr, toScreamingSnake } from './pydantic-refinements.ts';
 import { semTypeToPydanticExpr } from './pydantic-type-expr.ts';
@@ -261,6 +261,39 @@ export function emitPydanticTypeDecl(lines: string[], td: OrderedTypeEntry, pyNa
     return;
   }
 
+  if ((u.kind === 'enum' || u.kind === 'subset' || u.kind === 'lattice') && u.intValues !== undefined) {
+    const intMems = u.members.map(m => u.intValues!.get(m)!);
+    const constName = `${pyName.startsWith('_') ? '_' : ''}${toScreamingSnake(pyName.replace(/^_+/, ''))}_MEMBERS`;
+    const tupLit = `(${intMems.join(', ')}${intMems.length === 1 ? ',' : ''})`;
+    lines.push(`${constName}: tuple[int, ...] = ${tupLit}`);
+    if (u.kind === 'enum') {
+      state.usedStdlibImports.add('enum');
+      state.usedTypingImports.add('Any');
+      lines.push(`class ${pyName}(enum.IntEnum):`);
+      if (u.members.length === 0) lines.push('    pass');
+      else for (const m of u.members) lines.push(`    ${pyFieldIdent(m)} = ${u.intValues.get(m)!}`);
+      lines.push(
+        '    @classmethod',
+        '    def __get_pydantic_core_schema__(cls, _src: Any, _handler: Any) -> Any:',
+        '        from pydantic_core import core_schema as _cs',
+        '        return _cs.no_info_before_validator_function(',
+        '            lambda _v: _v if (not isinstance(_v, bool) and isinstance(_v, int)) else (_ for _ in ()).throw(ValueError(f"Expected {cls.__name__} integer member")),',
+        '            _handler(cls),',
+        '        )',
+        '',
+      );
+    } else {
+      state.usedTypingImports.add('Annotated');
+      state.usedTypingImports.add('Literal');
+      state.usedPydanticImports.add('BeforeValidator');
+      lines.push(
+        `type ${pyName} = Annotated[Literal[${intMems.join(', ')}], BeforeValidator(lambda _v: _v if (not isinstance(_v, bool) and isinstance(_v, int) and _v in ${tupLit}) else (_ for _ in ()).throw(ValueError("Expected numeric enum member")))]`,
+        '',
+      );
+    }
+    return;
+  }
+
   if (u.kind === 'enum' || u.kind === 'subset' || u.kind === 'lattice') {
     const mems = wireEnumMembers(u, opts);
     const constName = `${pyName.startsWith('_') ? '_' : ''}${toScreamingSnake(pyName.replace(/^_+/, ''))}_MEMBERS`;
@@ -272,9 +305,34 @@ export function emitPydanticTypeDecl(lines: string[], td: OrderedTypeEntry, pyNa
   }
 
   if (u.kind === 'record') {
-    const fields = [...u.fields.entries()].map(([name, type]) => ({ name, type }));
+    const rest = u.restField;
+    const fields = [...u.fields.entries()]
+      .filter(([name]) => rest === undefined || name !== rest.name)
+      .map(([name, type]) => ({ name, type }));
     const depthSpec = maxDepth !== undefined ? { limit: maxDepth, classes: [pyName] } : undefined;
-    emitModelFieldsAndValidators(lines, pyName, fields, opts, state, modelExtraConfig(false, opts), [], depthSpec, state.recordFieldAliasByKey?.get(td.key));
+    const extraMode = rest !== undefined ? 'allow' : modelExtraConfig(false, opts);
+    emitModelFieldsAndValidators(lines, pyName, fields, opts, state, extraMode, [], depthSpec, state.recordFieldAliasByKey?.get(td.key));
+    if (rest !== undefined) {
+      const kPy = semTypeToPydanticExpr(rest.keyType, codecForType(rest.keyType, state.meta, opts), state);
+      const vPy = semTypeToPydanticExpr(rest.valueType, codecForType(rest.valueType, state.meta, opts), state);
+      state.usedPydanticImports.add('model_validator');
+      state.usedPydanticImports.add('TypeAdapter');
+      lines.push(
+        '    @model_validator(mode="after")',
+        `    def _check_rest_fields(self) -> ${pyName}:`,
+        '        _extra = self.model_extra or {}',
+        '        if _extra:',
+        `            _kad = TypeAdapter(${kPy})`,
+        `            _vad = TypeAdapter(${vPy})`,
+        '            for _ek, _ev in _extra.items():',
+        '                try:',
+        '                    _kad.validate_python(_ek)',
+        '                    _vad.validate_python(_ev)',
+        '                except Exception as _re_err:',
+        '                    raise ValueError(f"Invalid extra field {_ek!r}: {_re_err}") from _re_err',
+        '        return self',
+      );
+    }
     if (u.where !== undefined) emitPydanticRecordWhereValidator(lines, pyName, u.where, td.origName, state);
     lines.push('');
     return;

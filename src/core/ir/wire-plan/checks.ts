@@ -17,6 +17,7 @@ import {
   type CodecOptions,
 } from '../../config-codec.ts';
 import type { Span } from '../../diagnostics.ts';
+import { matchesPattern } from '../../string-formats.ts';
 import type { SemType } from '../../types.ts';
 import { checkScalarWireOverlap, MAX_WIRE_SHAPE_DEPTH } from './shape.ts';
 import type { WirePlanDiagnostic, WireShape } from './types.ts';
@@ -34,6 +35,7 @@ function placeholderForShape(s: WireShape | undefined): unknown {
     case 'bool':
       return s.closedValues !== undefined && s.closedValues.size > 0 ? [...s.closedValues][0]! : false;
     case 'number':
+      if (s.closedValues !== undefined && s.closedValues.size > 0) return [...s.closedValues][0]!;
       return s.intRange !== undefined && Number.isFinite(s.intRange.min) ? s.intRange.min : 0;
     case 'string':
       return s.closedLiterals !== undefined && s.closedLiterals.size > 0 ? [...s.closedLiterals][0]! : '<string>';
@@ -69,6 +71,19 @@ export function pairDisjointness(a: WireShape, b: WireShape, depth: number): 'di
   const bNull = b.kind === 'null' || b.nullable === true;
   if (aNull && bNull) return 'overlap_e312';
   if (a.kind === 'null' || b.kind === 'null') return 'disjoint_ok';
+  if (a.kind === 'union' || b.kind === 'union') {
+    const aAlts = a.kind === 'union' ? a.alternatives : [a];
+    const bAlts = b.kind === 'union' ? b.alternatives : [b];
+    let sawNonStrict = false;
+    for (const aa of aAlts) {
+      for (const bb of bAlts) {
+        const v = pairDisjointness(aa, bb, depth + 1);
+        if (v === 'overlap_e312') return 'overlap_e312';
+        if (v === 'non_strict_e313') sawNonStrict = true;
+      }
+    }
+    return sawNonStrict ? 'non_strict_e313' : 'disjoint_ok';
+  }
 
   // Scalar shapes delegate domain overlap directly to the Core spec rule.
   if (
@@ -91,6 +106,9 @@ export function pairDisjointness(a: WireShape, b: WireShape, depth: number): 'di
         : 'overlap_e312';
     }
     if (a.kind === 'number' && b.kind === 'number') {
+      if (a.closedValues !== undefined && b.closedValues !== undefined && !setsIntersect(a.closedValues, b.closedValues)) {
+        return 'disjoint_ok';
+      }
       if (a.intRange !== undefined && b.intRange !== undefined) {
         if (a.intRange.max < b.intRange.min || b.intRange.max < a.intRange.min) return 'disjoint_ok';
       }
@@ -104,6 +122,16 @@ export function pairDisjointness(a: WireShape, b: WireShape, depth: number): 'di
     return a.fixedLen !== undefined && b.fixedLen !== undefined && a.fixedLen !== b.fixedLen ? 'disjoint_ok' : 'overlap_e312';
   }
   if (a.kind === 'object' && b.kind === 'object') {
+    if (a.restKeyPattern !== undefined) {
+      for (const rk of b.reqKeys) {
+        if (!a.allKeys.has(rk) && !matchesPattern(rk, a.restKeyPattern)) return 'disjoint_ok';
+      }
+    }
+    if (b.restKeyPattern !== undefined) {
+      for (const rk of a.reqKeys) {
+        if (!b.allKeys.has(rk) && !matchesPattern(rk, b.restKeyPattern)) return 'disjoint_ok';
+      }
+    }
     const aReqSubBAll = [...a.reqKeys].every(k => b.allKeys.has(k));
     const bReqSubAAll = [...b.reqKeys].every(k => a.allKeys.has(k));
     const aHasExclReq = [...a.reqKeys].some(k => !b.allKeys.has(k));

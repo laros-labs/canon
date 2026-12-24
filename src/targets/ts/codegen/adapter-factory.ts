@@ -5,7 +5,8 @@
 
 import { codecForType, codecForTypeEntry, resolveAreaAppCodec, wireEnumMembers, type AppCodecMeta } from '../../../core/app-codec.ts';
 import type { TsFamilyCodegenConfig } from '../../../core/config-codegen.ts';
-import { resolveWireFieldName, resolveWireMemberName, type CodecOptions } from '../../../core/config-codec.ts';
+import { extractRawCodecOpts, parseAstCodecOpts, resolveWireMemberName, type CodecOptions } from '../../../core/config-codec.ts';
+import { clauseMatchesTarget } from '../../../core/target.ts';
 import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
 import type { IrAction, IrArea, IrQuery } from '../../../core/ir/types.ts';
@@ -95,8 +96,7 @@ function adapterTypeToTS(t: SemType, plan: AdapterAreaPlan, ownerArea = plan.are
         const n = plan.tsNameByKey.get(typeKey(t.area, t.name));
         if (n !== undefined) return n;
       }
-      const rOpts = t.area !== undefined && t.name !== undefined ? codecForTypeEntry(t.area, t.name, plan.meta) : plan.meta.byAreaName?.get(ownerArea) ?? plan.meta.areaCodec;
-      const fs = [...t.fields.entries()].map(([fn, ft]) => `readonly ${tsTypePropKey(resolveWireFieldName(fn, rOpts))}: ${adapterTypeToTS(ft, plan, t.area ?? ownerArea, useLocalAliases)}`);
+      const fs = [...t.fields.entries()].map(([fn, ft]) => `readonly ${tsTypePropKey(sanitizeIdent(fn))}: ${adapterTypeToTS(ft, plan, t.area ?? ownerArea, useLocalAliases)}`);
       return fs.length > 0 ? `{ ${fs.join('; ')} }` : 'Record<string, never>';
     }
     case 'union': {
@@ -122,8 +122,8 @@ function adapterTypeToTS(t: SemType, plan: AdapterAreaPlan, ownerArea = plan.are
     }
     case 'result': return `AdapterResult<${adapterTypeToTS(t.ok, plan, ownerArea, useLocalAliases)}, ${adapterTypeToTS(t.err, plan, ownerArea, useLocalAliases)}>`;
     case 'list': return `readonly (${adapterTypeToTS(t.elem, plan, ownerArea, useLocalAliases)})[]`;
-    case 'set': return `ReadonlySet<${adapterTypeToTS(t.elem, plan, ownerArea, useLocalAliases)}>`;
-    case 'map': return `ReadonlyMap<${adapterTypeToTS(t.key, plan, ownerArea, useLocalAliases)}, ${adapterTypeToTS(t.value, plan, ownerArea, useLocalAliases)}>`;
+    case 'set': return `readonly (${adapterTypeToTS(t.elem, plan, ownerArea, useLocalAliases)})[]`;
+    case 'map': return `readonly (readonly [${adapterTypeToTS(t.key, plan, ownerArea, useLocalAliases)}, ${adapterTypeToTS(t.value, plan, ownerArea, useLocalAliases)}])[]`;
   }
 }
 
@@ -183,6 +183,16 @@ function collectReferencedTypes(
   return { referencedTypes: [...refOut.values()], enumCodecs: [...enumOut.values()] };
 }
 
+function resolveBoundAdapterInt(area: AreaEnv): 'bigint' | 'number' | undefined {
+  for (const clause of area.header.clauses) {
+    if (clause.kind !== 'binds_adapter') continue;
+    if (!clauseMatchesTarget(clause.forTarget?.name, 'typescript')) continue;
+    const parsed = parseAstCodecOpts(extractRawCodecOpts(clause));
+    if (parsed.int === 'number' || parsed.int === 'bigint') return parsed.int;
+  }
+  return undefined;
+}
+
 function buildAreaPlan(area: AreaEnv, fullIrArea: IrArea, program: ProgramEnv, manifestCodec: CodecOptions | undefined, cfg: TsAdapterCodegenOptions | undefined): AdapterAreaPlan {
   const pubOnly = cfg?.pub_only === true;
   const pubSurface = collectAreaPubSurface(area);
@@ -202,7 +212,12 @@ function buildAreaPlan(area: AreaEnv, fullIrArea: IrArea, program: ProgramEnv, m
   const tables = buildNameTables(area, program, fullIrArea);
   const meta = resolveAreaAppCodec(area, manifestCodec, 'typescript', program, toCompatAppCfg(cfg));
   const { referencedTypes, enumCodecs } = collectReferencedTypes(area, fullIrArea, actions, queries, tables.tsNameByKey, meta, entities);
-  return { area, pascal: pascalIdent(area.areaName), atoms, entities, physicalStateFields, ghostStateFields, hasGhostFields, actions, queries, tsNameByKey: tables.tsNameByKey, meta, ...(cfg !== undefined ? { cfg } : {}), enumCodecs, referencedTypes };
+  const effectiveInt = resolveBoundAdapterInt(area) ?? cfg?.int ?? manifestCodec?.int;
+  const effectiveCfg: TsAdapterCodegenOptions | undefined =
+    cfg !== undefined || effectiveInt !== undefined
+      ? { ...(cfg ?? {}), ...(effectiveInt !== undefined ? { int: effectiveInt } : {}) }
+      : undefined;
+  return { area, pascal: pascalIdent(area.areaName), atoms, entities, physicalStateFields, ghostStateFields, hasGhostFields, actions, queries, tsNameByKey: tables.tsNameByKey, meta, ...(effectiveCfg !== undefined ? { cfg: effectiveCfg } : {}), enumCodecs, referencedTypes };
 }
 
 /** Emits `<area>.adapter.canon.ts` for a single Canon area (keyed or unkeyed, ghost or non-ghost). */

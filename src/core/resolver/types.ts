@@ -1,8 +1,11 @@
 import type { IdentNode, TypeExpr } from '../ast.ts';
+import { checkNumericEnumMember, checkRecordMixin } from '../canon_core.rules.canon.ts';
+import { extractRawCodecOpts, parseAstCodecOpts } from '../config-codec.ts';
 import type { Diagnostic, Span } from '../diagnostics.ts';
 import { addDiag, fileForSpan, resolveNamedTypeRef, resolveTypeExpr, type AreaEnv, type ProgramEnv } from '../env.ts';
 import { BUILTIN_FUNCTION_NAMES, BUILTIN_TYPE_NAMES, formatSemType, typeEquals, type SemEntityField, type SemType } from '../types.ts';
 import { withTypeParams } from './generics.ts';
+import { createMixinResolutionState, expandNamedVariantMixins, resolveRecordDeclWithMixins } from './record-mixins.ts';
 
 function resolveParams(
   area: AreaEnv,
@@ -48,6 +51,7 @@ export function resolveAreaAliases(area: AreaEnv, program: ProgramEnv, diags: Di
 
 export function resolveAreaTypesAndSigs(area: AreaEnv, program: ProgramEnv, diags: Diagnostic[]): void {
   const seenExternalBindFns = new Set<string>();
+  const mixinState = createMixinResolutionState();
   for (const clause of area.header.clauses) {
     if (clause.kind === 'owns_enum') {
       for (const e of clause.enums) {
@@ -97,6 +101,20 @@ export function resolveAreaTypesAndSigs(area: AreaEnv, program: ProgramEnv, diag
         addDiag(diags, 'E508', area.file, clause.target.span, `Invalid "binds schema" target "${clause.target.name.name}".`, {
           area: area.areaName,
         });
+      } else if (t.kind === 'enum' && t.intValues !== undefined) {
+        const raw = extractRawCodecOpts(clause);
+        const parsed = raw !== undefined ? parseAstCodecOpts(raw) : undefined;
+        const hasStr = parsed?.enum_variants !== undefined || parsed?.strip_prefix !== undefined;
+        if (hasStr && checkNumericEnumMember(true, true, false, true) === 'num_enum_reject_string_codec') {
+          addDiag(
+            diags,
+            'E337',
+            area.file,
+            raw?.span ?? clause.span,
+            `Numeric enum "${clause.target.name.name}" cannot use string codec options ("enum_variants" or "strip_prefix").`,
+            { area: area.areaName },
+          );
+        }
       }
     } else if (clause.kind === 'binds_fn' && clause.sig !== undefined) {
       const entry = area.callables.get(clause.name.name);
@@ -125,28 +143,7 @@ export function resolveAreaTypesAndSigs(area: AreaEnv, program: ProgramEnv, diag
   for (const decl of area.spec.decls) {
     switch (decl.kind) {
       case 'RecordDecl': {
-        const entry = area.types.get(decl.name.name);
-        if (entry === undefined || entry.semType.kind !== 'record') break;
-        const fields = entry.semType.fields as Map<string, SemType>;
-        if (decl.where !== undefined) {
-          (entry.semType as { where?: typeof decl.where }).where = decl.where;
-        }
-        withTypeParams(area, decl.typeParams, () => {
-          for (const f of decl.fields) {
-            if (fields.has(f.name.name)) {
-              addDiag(
-                diags,
-                'E202',
-                fileForSpan(area, f.name.span),
-                f.name.span,
-                `Duplicate field "${f.name.name}" in record "${decl.name.name}".`,
-                { area: area.areaName },
-              );
-              continue;
-            }
-            fields.set(f.name.name, resolveTypeExpr(area, program, f.type, diags));
-          }
-        });
+        resolveRecordDeclWithMixins(area, program, decl, mixinState, diags);
         break;
       }
 
@@ -231,17 +228,34 @@ export function resolveAreaTypesAndSigs(area: AreaEnv, program: ProgramEnv, diag
               if (seenVariants.has(v.name.name)) continue;
               seenVariants.add(v.name.name);
               let argTypes: readonly SemType[];
-              if (v.namedFields !== undefined) {
+              if (v.namedFields !== undefined || (v.mixins !== undefined && v.mixins.length > 0)) {
                 const seenFields = new Set<string>();
+                const mixedInFields = new Set<string>();
                 const nFields: import('../types.ts').NamedVariantField[] = [];
-                for (const nf of v.namedFields) {
+                if (v.mixins !== undefined && v.mixins.length > 0) {
+                  expandNamedVariantMixins(
+                    area,
+                    program,
+                    v.mixins,
+                    `variant "${v.name.name}" of union "${decl.name.name}"`,
+                    mixinState,
+                    seenFields,
+                    mixedInFields,
+                    nFields,
+                    diags,
+                  );
+                }
+                for (const nf of v.namedFields ?? []) {
                   if (seenFields.has(nf.name.name)) {
+                    const isMixDup = mixedInFields.has(nf.name.name) && checkRecordMixin(true, false, true) === 'mixin_reject_duplicate_field';
                     addDiag(
                       diags,
-                      'E202',
+                      isMixDup ? 'E333' : 'E202',
                       fileForSpan(area, nf.name.span),
                       nf.name.span,
-                      `Duplicate field "${nf.name.name}" in variant "${v.name.name}" of union "${decl.name.name}".`,
+                      isMixDup
+                        ? `Field "${nf.name.name}" in variant "${v.name.name}" of union "${decl.name.name}" duplicates a mixed-in field.`
+                        : `Duplicate field "${nf.name.name}" in variant "${v.name.name}" of union "${decl.name.name}".`,
                       { area: area.areaName },
                     );
                     continue;

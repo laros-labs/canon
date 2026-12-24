@@ -86,11 +86,35 @@ export function matchesStringFormat(value: string, format: StringFormat): boolea
   }
 }
 
+const PATTERN_REGEX_CACHE = new Map<string, RegExp>();
+
+/** Returns `true` when `pattern` compiles as a valid ECMA-262 unicode regex (`new RegExp(pattern, 'u')`). */
+export function isValidEcma262Pattern(pattern: string): boolean {
+  if (PATTERN_REGEX_CACHE.has(pattern)) return true;
+  try {
+    PATTERN_REGEX_CACHE.set(pattern, new RegExp(pattern, 'u'));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Tests `value` against a custom ECMA-262 unicode regex `pattern` (cached). */
+export function matchesPattern(value: string, pattern: string): boolean {
+  let re = PATTERN_REGEX_CACHE.get(pattern);
+  if (re === undefined) {
+    re = new RegExp(pattern, 'u');
+    PATTERN_REGEX_CACHE.set(pattern, re);
+  }
+  return re.test(value);
+}
+
 export interface StringRefinementLike {
   readonly min: number;
   readonly max: number;
   readonly alphabet?: StringAlphabet;
   readonly format?: StringFormat;
+  readonly pattern?: string;
   readonly sample?: readonly string[];
 }
 
@@ -102,6 +126,7 @@ export function resolveStringSamplePool(t: StringRefinementLike): readonly strin
     if (len < t.min || len > t.max) return false;
     if (t.alphabet !== undefined && !matchesAlphabet(s, t.alphabet)) return false;
     if (t.format !== undefined && !matchesStringFormat(s, t.format)) return false;
+    if (t.pattern !== undefined && !matchesPattern(s, t.pattern)) return false;
     return true;
   });
 }

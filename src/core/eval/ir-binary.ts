@@ -103,6 +103,17 @@ export function evalIrBinary(
                 : l.ticks >= r.ticks;
         return { kind: 'bool', value: v };
       }
+      if (l.kind === 'enum' && r.kind === 'enum' && l.intValue !== undefined && r.intValue !== undefined) {
+        const v =
+          expr.op === '<'
+            ? l.intValue < r.intValue
+            : expr.op === '<='
+              ? l.intValue <= r.intValue
+              : expr.op === '>'
+                ? l.intValue > r.intValue
+                : l.intValue >= r.intValue;
+        return { kind: 'bool', value: v };
+      }
       if (l.kind === 'lattice' && r.kind === 'lattice') {
         const rawT = (program.areas.get(l.area) ?? area).types.get(l.name);
         const lu = rawT !== undefined ? unwrapType(rawT.semType) : undefined;

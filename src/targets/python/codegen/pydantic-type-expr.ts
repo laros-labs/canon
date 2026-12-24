@@ -28,6 +28,15 @@ export function semTypeToPydanticExpr(t: SemType, opts: CodecOptions, state: Pyd
   const u = unwrapType(t);
   if (!skipNamedSelf && (u.kind === 'enum' || u.kind === 'lattice' || u.kind === 'subset' || u.kind === 'record' || u.kind === 'union' || u.kind === 'opaque' || u.kind === 'atom' || u.kind === 'entity')) {
     const named = typeRefName(u, state);
+    if ((u.kind === 'enum' || u.kind === 'lattice' || u.kind === 'subset') && u.intValues !== undefined) {
+      const intMems = u.members.map(m => u.intValues!.get(m)!);
+      const tupLit = `(${intMems.join(', ')}${intMems.length === 1 ? ',' : ''})`;
+      state.usedTypingImports.add('Annotated');
+      state.usedPydanticImports.add('BeforeValidator');
+      const basePy = named ?? `Literal[${intMems.join(', ')}]`;
+      const retExpr = named !== undefined && u.kind === 'enum' ? `${named}(_v)` : '_v';
+      return `Annotated[${basePy}, BeforeValidator(lambda _v: ${retExpr} if (not isinstance(_v, bool) and isinstance(_v, int) and _v in ${tupLit}) else (_ for _ in ()).throw(ValueError("Expected numeric enum member")))]`;
+    }
     if (named !== undefined) return named;
   }
   switch (u.kind) {
@@ -70,22 +79,29 @@ export function semTypeToPydanticExpr(t: SemType, opts: CodecOptions, state: Pyd
         state.usedHelpers.add('uuid_str');
         return 'Annotated[UUID, BeforeValidator(_coerce_uuid_str)]';
       }
+      const basePattern =
+        u.format !== undefined && u.format !== 'iana_timezone'
+          ? STRING_FORMAT_PATTERNS[u.format]
+          : u.alphabet === 'digits'
+            ? '^[0-9]*$'
+            : u.alphabet === 'hex'
+              ? '^[0-9a-fA-F]*$'
+              : u.alphabet === 'ascii_printable'
+                ? '^[\\x20-\\x7e]*$'
+                : undefined;
       const cArgs = formatFieldConstraintArgs({
         min_length: u.min > 0 ? u.min : undefined,
         max_length: u.max < Number.MAX_SAFE_INTEGER ? u.max : undefined,
-        pattern:
-          u.format !== undefined && u.format !== 'iana_timezone'
-            ? STRING_FORMAT_PATTERNS[u.format]
-            : u.alphabet === 'digits'
-              ? '^[0-9]*$'
-              : u.alphabet === 'hex'
-                ? '^[0-9a-fA-F]*$'
-                : u.alphabet === 'ascii_printable'
-                  ? '^[\\x20-\\x7e]*$'
-                  : undefined,
+        pattern: basePattern ?? u.pattern,
       });
       const metas = cArgs.length > 0 ? [`Field(${cArgs.join(', ')})`] : [];
       if (cArgs.length > 0) state.usedPydanticImports.add('Field');
+      if (u.pattern !== undefined && basePattern !== undefined) {
+        state.usedPydanticImports.add('AfterValidator');
+        metas.push(
+          `AfterValidator(lambda _v: _v if __import__("re").search(${pyStr(u.pattern)}, _v) is not None else (_ for _ in ()).throw(ValueError(${pyStr(`String failed pattern constraint ${u.pattern}`)})))`,
+        );
+      }
       if (u.format === 'iana_timezone') {
         state.usedStdlibImports.add('zoneinfo');
         state.usedPydanticImports.add('AfterValidator');
@@ -104,6 +120,14 @@ export function semTypeToPydanticExpr(t: SemType, opts: CodecOptions, state: Pyd
     case 'enum':
     case 'subset':
     case 'lattice': {
+      if (u.intValues !== undefined) {
+        const intMems = u.members.map(m => u.intValues!.get(m)!);
+        const tupLit = `(${intMems.join(', ')}${intMems.length === 1 ? ',' : ''})`;
+        state.usedTypingImports.add('Annotated');
+        state.usedTypingImports.add('Literal');
+        state.usedPydanticImports.add('BeforeValidator');
+        return `Annotated[Literal[${intMems.join(', ')}], BeforeValidator(lambda _v: _v if (not isinstance(_v, bool) and isinstance(_v, int) and _v in ${tupLit}) else (_ for _ in ()).throw(ValueError("Expected numeric enum member")))]`;
+      }
       const mems = wireEnumMembers(u, codecForType(u, state.meta, opts));
       if (mems.length === 0) {
         state.usedTypingImports.add('Any');

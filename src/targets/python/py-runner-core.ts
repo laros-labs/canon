@@ -63,13 +63,19 @@ def _wire_field(name: str, codec: dict) -> str:
 def _to_wire(val, sem_type, codec: dict):
     if _is_none(val): return None
     if _is_some(val): return _to_wire(_get(val, "value"), sem_type.get("elem") if isinstance(sem_type, dict) else None, codec)
+    if isinstance(val, enum.IntEnum): return int(val)
     if isinstance(val, enum.Enum): return (codec.get("enum_variants") or {}).get(s := (val.value if isinstance(val.value, str) else val.name), s)
     if hasattr(val, "model_dump"): return _to_json_safe(val.model_dump())
     t = _unwrap_type(sem_type) if isinstance(sem_type, dict) else None
     k = t.get("kind") if isinstance(t, dict) else None
     if k == "option": return _to_wire(val, t.get("elem"), codec)
     if k == "result": ok_v = bool(_get(val, "ok", default=True)); return {"ok": ok_v, "value": _to_wire(_get(val, "value", default=val), t["ok"] if ok_v else t["err"], codec)}
-    if k in ("enum", "subset", "lattice"): return (codec.get("enum_variants") or {}).get(str(val), str(val))
+    if k in ("enum", "subset", "lattice"):
+        iv = t.get("intValues")
+        if isinstance(iv, dict):
+            if isinstance(val, int) and not isinstance(val, bool): return int(val)
+            return iv.get(str(val), val)
+        return (codec.get("enum_variants") or {}).get(str(val), str(val))
     if k == "record":
         raw, out, fo = _extract_dict(val), {}, codec.get("field_options") or {}
         for fn, ft in (t.get("fields") or {}).items():
@@ -135,6 +141,17 @@ def _from_wire(val, sem_type, codec: dict, oracle_mod):
         if isinstance(val, str): return val
         raise _WireDecodeError(f"Expected str for {k}, got {type(val).__name__}.")
     if k in ("enum", "subset", "lattice"):
+        iv = t.get("intValues")
+        if isinstance(iv, dict):
+            if isinstance(val, enum.IntEnum): raw_int = int(val)
+            elif isinstance(val, int) and not isinstance(val, bool): raw_int = int(val)
+            else: raise _WireDecodeError(f"Expected int or IntEnum for {k}, got {type(val).__name__}.")
+            if raw_int not in iv.values(): raise _WireDecodeError(f"Invalid {k} integer member: {raw_int!r}.")
+            cls = getattr(oracle_mod, t.get("pyName", ""), None) if oracle_mod else None
+            if isinstance(cls, type) and issubclass(cls, enum.IntEnum):
+                try: return cls(raw_int)
+                except Exception: return raw_int
+            return raw_int
         if isinstance(val, enum.Enum): raw = val.value if isinstance(val.value, str) else val.name
         elif isinstance(val, str): raw = val
         else: raise _WireDecodeError(f"Expected str or Enum for {k}, got {type(val).__name__}.")

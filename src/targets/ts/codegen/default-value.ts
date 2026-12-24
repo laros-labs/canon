@@ -110,14 +110,14 @@ export function renderTsCanonValueDefault(
       const nfList = u.namedVariants?.get(vn);
       const wireTag = vCfg?.tag ?? resolveUnionVariantWireTag(vn, uOpts);
       if (nfList === undefined && val.args.length === 0) {
-        if (uOpts.union_style === 'untagged_exclusive') return variantTagLit(wireTag);
+        if (uOpts.union_style === 'untagged_exclusive' || uOpts.union_style === 'untagged') return variantTagLit(wireTag);
         const hasNamed = (u.namedVariants?.size ?? 0) > 0;
         const tagField = (vCfg?.tag_field ? vCfg.tag_field : undefined) ?? uOpts.tag_field ?? (hasNamed ? 'tag' : 'kind');
         return `{ ${tsObjPropKey(tagField)}: ${variantTagLit(wireTag)} }`;
       }
       if (nfList !== undefined) {
         const props: string[] = [];
-        if (uOpts.union_style !== 'untagged_exclusive') {
+        if (uOpts.union_style !== 'untagged_exclusive' && uOpts.union_style !== 'untagged') {
           const tagField = (vCfg?.tag_field ? vCfg.tag_field : undefined) ?? uOpts.tag_field ?? 'tag';
           props.push(`${tsObjPropKey(tagField)}: ${variantTagLit(wireTag)}`);
         }
@@ -136,7 +136,7 @@ export function renderTsCanonValueDefault(
         return `{ ${props.join(', ')} }`;
       }
       const argTs = u.variants.get(vn) ?? [];
-      if (uOpts.union_style === 'untagged_exclusive') {
+      if (uOpts.union_style === 'untagged_exclusive' || uOpts.union_style === 'untagged') {
         if (val.args.length === 1) return renderTsCanonValueDefault(val.args[0]!, argTs[0] ?? ({ kind: 'unit' } as SemType), meta, uOpts);
         return `[${val.args.map((a, i) => renderTsCanonValueDefault(a, argTs[i] ?? ({ kind: 'unit' } as SemType), meta, uOpts)).join(', ')}]`;
       }

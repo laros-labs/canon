@@ -10,6 +10,7 @@ import { appendZodV09Helpers, type TsZodDecimalRuntime } from './codegen/zod-v09
 import { emitCodecConvertExpr, emitTypeDepthHelper, wireDiffersFromDomain } from './codegen/zod-codec.ts';
 import { collectAreaPubSurface } from './codegen/app-modular-pub.ts';
 import { buildNameTables, typeKey } from './codegen/names.ts';
+import { buildJsonSchemaIdMetaExpr, buildWhereJsonSchemaMetaExpr } from './codegen/zod-json-schema-meta.ts';
 import { lowerWhereToZodChains } from './codegen/zod-refinements.ts';
 import {
   assertZodWireSchemaPure,
@@ -37,6 +38,8 @@ export interface TsZodCodegenOptions {
   readonly types_import_suffix?: string;
   readonly wire_only?: boolean;
   readonly decimal_runtime?: TsZodDecimalRuntime;
+  readonly json_schema_ids?: boolean;
+  readonly one_of?: boolean;
 }
 
 function toCompatAppCfg(cfg?: TsZodCodegenOptions): TsFamilyCodegenConfig | undefined {
@@ -124,6 +127,8 @@ export function generateTsZodCode(ctx: EmitContext): string {
     meta,
     decimalRuntime,
     enumMemberMap,
+    jsonSchemaIds: cfg?.json_schema_ids === true,
+    oneOf: cfg?.one_of === true,
     usesUniqueItems: false,
     usesIanaTz: false,
     usesMaxDepth: false,
@@ -161,8 +166,13 @@ export function generateTsZodCode(ctx: EmitContext): string {
     const isRec = recursiveKeys.has(k);
 
     if (!td.isAlias && (u.kind === 'enum' || u.kind === 'subset' || u.kind === 'lattice')) {
-      const wireMems = wireEnumMembers(u, opts);
-      declLines.push(`${exp}const ${membersByKey.get(k)!} = [${wireMems.map(m => JSON.stringify(m)).join(', ')}] as const;`);
+      if (u.intValues !== undefined) {
+        const vals = u.members.map(m => u.intValues!.get(m)!);
+        declLines.push(`${exp}const ${membersByKey.get(k)!} = [${vals.join(', ')}] as const;`);
+      } else {
+        const wireMems = wireEnumMembers(u, opts);
+        declLines.push(`${exp}const ${membersByKey.get(k)!} = [${wireMems.map(m => JSON.stringify(m)).join(', ')}] as const;`);
+      }
     }
 
     let schemaExpr: string;
@@ -171,7 +181,7 @@ export function generateTsZodCode(ctx: EmitContext): string {
       if (lowered.usesIanaTz) state.usesIanaTz = true;
       if (lowered.usesDecimalCmpStr) state.usesDecimalCmpStr = true;
       if (lowered.omittedCount > 0) declLines.push(`// Note: ${lowered.omittedCount} unsupported residual refinement clause(s) omitted for ${td.tsName}.`);
-      schemaExpr = `${emitZodTypeExpr(td.semType.base, state, opts, false)}${lowered.chains.join('')}`;
+      schemaExpr = `${emitZodTypeExpr(td.semType.base, state, opts, false)}${lowered.chains.join('')}${buildWhereJsonSchemaMetaExpr(td.aliasWhere, td.semType.base, opts, meta, enumMemberMap)}`;
     } else {
       schemaExpr = emitZodTypeExpr(td.semType, state, opts, !td.isAlias);
     }
@@ -183,12 +193,13 @@ export function generateTsZodCode(ctx: EmitContext): string {
 
     assertZodWireSchemaPure(schemaExpr, `${td.tsName}WireSchema`);
 
+    const idMeta = buildJsonSchemaIdMetaExpr(state.jsonSchemaIds === true, td.origName);
     declLines.push(`/** Wire-shape Zod schema for ${td.origName} — validates JSON/wire inputs before passing to pure app rules. */`);
     if (isRec) {
       typeLines.push(`${pubOnly ? 'export ' : exp}type ${td.tsName}Wire = ${emitZodTypeTS(td.semType, state, opts, 'wire', true)};`);
-      declLines.push(`${exp}const ${td.tsName}WireSchema: z.ZodType<${td.tsName}Wire> = z.lazy(() => ${schemaExpr});`);
+      declLines.push(`${exp}const ${td.tsName}WireSchema: z.ZodType<${td.tsName}Wire> = z.lazy(() => ${schemaExpr})${idMeta};`);
     } else {
-      declLines.push(`${exp}const ${td.tsName}WireSchema = ${schemaExpr};`);
+      declLines.push(`${exp}const ${td.tsName}WireSchema = ${schemaExpr}${idMeta};`);
     }
 
     if (!wireOnly) {
@@ -202,7 +213,7 @@ export function generateTsZodCode(ctx: EmitContext): string {
         declLines.push(
           `${exp}const ${td.tsName}Codec = z.codec(${td.tsName}WireSchema, z.custom<${dTypeName}>(), { decode: (_w: ${wTypeRef}): ${dTypeName} => ${decExpr} as ${dTypeName}, encode: (_d: ${dTypeName}): ${wTypeRef} => ${encExpr} as ${wTypeRef} });`,
         );
-      } else {
+      } else if (isExp) {
         declLines.push(`${exp}const ${td.tsName}Schema = ${td.tsName}WireSchema;`);
       }
     }

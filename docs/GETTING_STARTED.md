@@ -47,7 +47,7 @@ python3 -m venv .venv
 Save this spec as `specs/parcel_route.canon`.
 
 ```canon
-canon 0.8
+canon 0.9
 
 area parcel_route
 
@@ -82,16 +82,29 @@ Removing a row reports the exact uncovered input combination. Adding an overlapp
 
 ## Bind a TypeScript implementation
 
-Add `canon.toml` at the project root.
+Add `canon.toml` at the project root using Canon 0.9 Option A target tables (`[codegen.ts]`, `[codegen.python]`, and direct `--target json-schema` emission):
 
 ```toml
 [project]
+spec_version = "0.9"
 target = "typescript"
 specs_dir = "specs"
 gen_dir = "tests/.canon-gen"
+
+[codegen.ts]
+features = ["app", "zod"]
+pub_only = true # emit only pub symbols and their transitive type dependencies
 ```
 
-Create `src/parcel-route.ts`.
+For multi-package monorepos, declare a root `[workspace]` section with `members`, `exclude`, and `extends = "//"` in member manifests, then target packages with `canon check -p <member>` or `canon codegen -p <member>`.
+
+To emit standalone Draft 2020-12 JSON Schema directly from your specs without intermediate TypeScript or Zod files:
+
+```bash
+canon codegen --target json-schema --out-dir gen/schemas specs/
+```
+
+Add `src/parcel-route.ts`:
 
 ```ts
 export function routeParcel(parcelSize: 'small' | 'large', staffed: boolean): 'locker' | 'counter' {
@@ -108,7 +121,7 @@ area parcel_route
 
 ## Bind a Python implementation
 
-For Python, use `target = "python"` in the same manifest and create `src/parcel_route.py`. Canon looks for a local `.venv` if no interpreter is configured.
+For Python, set `target = "python"` (and configure `[codegen.python]` with `features = ["app", "pydantic"]` when generating modules) in the same manifest, then create `src/parcel_route.py`. Canon looks for a local `.venv` if no interpreter is configured.
 
 ```python
 from typing import Literal

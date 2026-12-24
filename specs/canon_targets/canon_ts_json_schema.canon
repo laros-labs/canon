@@ -1,0 +1,85 @@
+canon 0.9
+
+fragment area canon_typescript
+
+-- Feature 1: String(pattern: "...") validated statically (ECMA-262 regex) and lowered to .regex(new RegExp(pat, "u")).
+pub enum ZodPatternAction = zod_emit_pattern_regex | zod_no_pattern | zod_reject_invalid_pattern
+
+pub rule zod_string_pattern_action(has_pattern: Bool, valid_ecma262: Bool) -> ZodPatternAction
+  because "Feature 1: Emit .regex(new RegExp(pat, 'u')) when a valid ECMA-262 pattern is present, omit when absent, and reject invalid patterns."
+  = if not has_pattern then zod_no_pattern else if valid_ecma262 then zod_emit_pattern_regex else zod_reject_invalid_pattern
+
+-- Feature 2: [codegen.ts] json_schema_ids = true attaches .meta({ id: "<CanonTypeName>" }) to emitted *WireSchema.
+pub enum JsonSchemaIdAction = emit_schema_id | skip_schema_id
+
+pub rule should_emit_json_schema_id(json_schema_ids: Bool, has_type_name: Bool) -> JsonSchemaIdAction
+  because "Feature 2: Emit .meta({ id }) on *WireSchema iff json_schema_ids is enabled and the type has a canonical name."
+  = if json_schema_ids and has_type_name then emit_schema_id else skip_schema_id
+
+-- Feature 3: one_of = true / untagged exclusive unions emit z.xor([...]) -> JSON Schema "oneOf".
+pub enum ZodUnionCombinator = zod_never | zod_single | zod_xor | zod_discriminated_union | zod_union
+
+pub rule zod_union_combinator(is_untagged: Bool, one_of: Bool, single_string_tag: Bool, branch_count: Int) -> ZodUnionCombinator
+  because "Feature 3: Degenerate unions emit never/single; unions with >= 2 branches emit z.xor for untagged or one_of = true, discriminatedUnion for a single string tag, and z.union otherwise."
+  = if branch_count <= 0 then zod_never else if branch_count == 1 then zod_single else if is_untagged or one_of then zod_xor else if single_string_tag then zod_discriminated_union else zod_union
+
+-- Feature 4: Structural .meta(...) lowering for Set<T> (uniqueItems) and 5 decidable where shapes.
+pub enum WhereMetaShape = meta_none | meta_set_unique_items | meta_dependent_required | meta_mutual_exclusion | meta_at_least_one_of | meta_forbidden_literal | meta_if_then
+
+pub rule where_shape_emits_meta(shape: WhereMetaShape) -> Bool
+  because "Feature 4: Set<T> (uniqueItems) and each of the 5 decidable where shapes emit merged structural .meta(...) alongside .check(...); undecidable shapes emit no .meta(...) override."
+  = shape != meta_none
+
+-- Feature 5: Mixed fixed-keys + typed catchall ..rest: Map<K, V> records.
+pub enum RecordRestVerdict = rest_ok | rest_reject_multiple | rest_reject_non_string_key | rest_reject_fixed_collision
+
+pub rule record_rest_key_allowed(has_duplicate_rest: Bool, is_string_based: Bool, collides_with_fixed: Bool) -> RecordRestVerdict
+  because "Feature 5: Allow at most one ..rest: Map<K, V> catchall with String or refined String key that cannot collide with fixed wire keys."
+  = if has_duplicate_rest then rest_reject_multiple else if not is_string_based then rest_reject_non_string_key else if collides_with_fixed then rest_reject_fixed_collision else rest_ok
+
+law zod_string_pattern_action_sound [pure]
+  because "Feature 1: zod_string_pattern_action emits regex iff a valid ECMA-262 pattern is present and rejects invalid patterns."
+{
+  for any has_pat: Bool, valid: Bool:
+    ((zod_string_pattern_action(has_pat, valid) == zod_no_pattern) == (not has_pat)) and ((zod_string_pattern_action(has_pat, valid) == zod_emit_pattern_regex) == (has_pat and valid)) and ((zod_string_pattern_action(has_pat, valid) == zod_reject_invalid_pattern) == (has_pat and not valid))
+}
+
+law json_schema_id_gating [pure]
+  because "Feature 2: .meta({ id }) emission requires both json_schema_ids = true and a non-empty canonical type name."
+{
+  for any enabled: Bool, has_name: Bool:
+    (should_emit_json_schema_id(enabled, has_name) == emit_schema_id) == (enabled and has_name)
+}
+
+law zod_union_combinator_total_and_precedence [pure]
+  because "Feature 3: zod_union_combinator is total across branch counts and gives untagged/one_of strict precedence over single_string_tag for multi-branch unions."
+{
+  for any is_untagged: Bool, one_of: Bool, single_tag: Bool, n: Int(min: -1, max: 5):
+    ((n <= 0) implies zod_union_combinator(is_untagged, one_of, single_tag, n) == zod_never) and ((n == 1) implies zod_union_combinator(is_untagged, one_of, single_tag, n) == zod_single) and ((n >= 2 and (is_untagged or one_of)) implies zod_union_combinator(is_untagged, one_of, single_tag, n) == zod_xor) and ((n >= 2 and not is_untagged and not one_of and single_tag) implies zod_union_combinator(is_untagged, one_of, single_tag, n) == zod_discriminated_union) and ((n >= 2 and not is_untagged and not one_of and not single_tag) implies zod_union_combinator(is_untagged, one_of, single_tag, n) == zod_union)
+}
+
+law where_meta_shapes_supported [pure]
+  because "Feature 4: Set<T> uniqueItems and all 5 decidable where shapes emit structural JSON Schema .meta(...), while meta_none emits none."
+{
+  for any shape: WhereMetaShape:
+    where_shape_emits_meta(shape) == (shape != meta_none)
+}
+
+law rest_key_collision_and_domain_sound [pure]
+  because "Feature 5: Duplicate catchalls, non-string catchall keys, and keys colliding with fixed wire keys are always rejected."
+{
+  for any dup: Bool, is_str: Bool, collides: Bool:
+    ((record_rest_key_allowed(dup, is_str, collides) == rest_ok) == (not dup and is_str and not collides)) and (dup implies record_rest_key_allowed(dup, is_str, collides) == rest_reject_multiple) and ((not dup and not is_str) implies record_rest_key_allowed(dup, is_str, collides) == rest_reject_non_string_key) and ((not dup and is_str and collides) implies record_rest_key_allowed(dup, is_str, collides) == rest_reject_fixed_collision)
+}
+
+example "T7 JSON Schema lowering policies"
+  because "Verifies representative cases across String(pattern), json_schema_ids, z.xor oneOf, Set uniqueItems + 5 where .meta shapes, and ..rest catchall validation."
+{
+  expect zod_string_pattern_action(false, false) == zod_no_pattern and zod_string_pattern_action(true, true) == zod_emit_pattern_regex and zod_string_pattern_action(true, false) == zod_reject_invalid_pattern
+  expect should_emit_json_schema_id(true, true) == emit_schema_id and should_emit_json_schema_id(false, true) == skip_schema_id and should_emit_json_schema_id(true, false) == skip_schema_id
+  expect zod_union_combinator(false, false, false, 0) == zod_never and zod_union_combinator(true, true, true, 1) == zod_single
+  expect zod_union_combinator(true, false, true, 2) == zod_xor and zod_union_combinator(false, true, true, 3) == zod_xor
+  expect zod_union_combinator(false, false, true, 2) == zod_discriminated_union and zod_union_combinator(false, false, false, 2) == zod_union
+  expect where_shape_emits_meta(meta_set_unique_items) and where_shape_emits_meta(meta_dependent_required) and where_shape_emits_meta(meta_mutual_exclusion) and where_shape_emits_meta(meta_at_least_one_of) and where_shape_emits_meta(meta_forbidden_literal) and where_shape_emits_meta(meta_if_then) and not where_shape_emits_meta(meta_none)
+  expect record_rest_key_allowed(false, true, false) == rest_ok and record_rest_key_allowed(true, true, false) == rest_reject_multiple and record_rest_key_allowed(false, false, false) == rest_reject_non_string_key and record_rest_key_allowed(false, true, true) == rest_reject_fixed_collision
+}

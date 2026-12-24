@@ -1,7 +1,7 @@
 import type { Expr } from '../ast.ts';
 import type { AreaEnv, ProgramEnv } from '../env.ts';
 import type { RuntimeState } from '../runtime/types.ts';
-import { matchesStringFormat } from '../string-formats.ts';
+import { matchesPattern, matchesStringFormat } from '../string-formats.ts';
 import type { SemType, StringAlphabet } from '../types.ts';
 import { fitsDecimalPrecision } from './decimal.ts';
 import { compareCanonValues, formatCanonValue, isExternalCallAbort, type CanonValue, type StateReaderHooks } from './values.ts';
@@ -65,6 +65,9 @@ export function checkValueMatchesType(
         }
         if (curType.format !== undefined && !matchesStringFormat(curVal.value, curType.format)) {
           return { ok: false, message: `String fails format "${curType.format}".` };
+        }
+        if (curType.pattern !== undefined && !matchesPattern(curVal.value, curType.pattern)) {
+          return { ok: false, message: `String fails pattern ${JSON.stringify(curType.pattern)}.` };
         }
       }
       return { ok: true };
@@ -201,6 +204,12 @@ export function checkValueMatchesType(
         return { ok: true };
       case 'map':
         if (curVal.kind !== 'map') return { ok: false, message: `Expected Map, got ${curVal.kind}.` };
+        if (curType.lenBounds !== undefined) {
+          if (curVal.entries.length < curType.lenBounds.min)
+            return { ok: false, message: `Map length ${curVal.entries.length} is less than min ${curType.lenBounds.min}.` };
+          if (curVal.entries.length > curType.lenBounds.max)
+            return { ok: false, message: `Map length ${curVal.entries.length} exceeds max ${curType.lenBounds.max}.` };
+        }
         for (const entry of curVal.entries) {
           const kRes = check(entry.key, curType.key);
           if (!kRes.ok) return kRes;

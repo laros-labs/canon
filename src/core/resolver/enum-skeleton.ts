@@ -1,4 +1,6 @@
 import type { Decl, IdentNode } from '../ast.ts';
+import { checkNumericEnumMember } from '../canon_core.rules.canon.ts';
+import { parseAstCodecOpts } from '../config-codec.ts';
 import type { Diagnostic, Span } from '../diagnostics.ts';
 import { addDiag, fileForSpan, type AreaEnv, type ConstructorEntry, type PartitionArmInfo, type TypeDeclEntry } from '../env.ts';
 import type { SemType } from '../types.ts';
@@ -23,9 +25,16 @@ export function populateEnumSkeleton(
   addType: (name: string, entry: TypeDeclEntry) => boolean,
   diags: Diagnostic[],
 ): void {
+  const isIntBacked = decl.backingType === 'Int';
+  const parsedCodec = decl.codecOpts !== undefined ? parseAstCodecOpts(decl.codecOpts) : undefined;
+  const hasStringCodec = parsedCodec?.enum_variants !== undefined || parsedCodec?.strip_prefix !== undefined;
   const seenMembers = new Set<string>();
+  const seenIntVals = new Set<number>();
+  const intValues = isIntBacked ? new Map<string, number>() : undefined;
   const members: string[] = [];
-  for (const v of decl.variants) {
+  let reportedStringCodec = false;
+  for (let i = 0; i < decl.variants.length; i++) {
+    const v = decl.variants[i]!;
     if (seenMembers.has(v.name)) {
       addDiag(diags, 'E202', fileForSpan(area, v.span), v.span, `Duplicate enum variant "${v.name}" in enum "${decl.name.name}".`, {
         area: area.areaName,
@@ -34,9 +43,70 @@ export function populateEnumSkeleton(
     }
     seenMembers.add(v.name);
     members.push(v.name);
+
+    const rawVal = decl.variantValues?.[i];
+    const hasExplicitInt = rawVal !== undefined;
+    const isDupInt = hasExplicitInt && seenIntVals.has(rawVal);
+    const verdict = checkNumericEnumMember(isIntBacked, hasExplicitInt, isDupInt, hasStringCodec);
+    if (verdict === 'num_enum_reject_value_on_string') {
+      addDiag(
+        diags,
+        'E334',
+        fileForSpan(area, v.span),
+        v.span,
+        `String enum "${decl.name.name}" cannot assign integer value "${rawVal}" to member "${v.name}"; add ": Int" backing type.`,
+        { area: area.areaName },
+      );
+    } else if (verdict === 'num_enum_reject_missing_value') {
+      addDiag(
+        diags,
+        'E335',
+        fileForSpan(area, v.span),
+        v.span,
+        `Numeric enum "${decl.name.name}" requires an explicit integer value for member "${v.name}".`,
+        { area: area.areaName },
+      );
+    } else if (verdict === 'num_enum_reject_duplicate_value') {
+      addDiag(
+        diags,
+        'E336',
+        fileForSpan(area, v.span),
+        v.span,
+        `Duplicate integer value "${rawVal}" for member "${v.name}" in numeric enum "${decl.name.name}".`,
+        { area: area.areaName },
+      );
+    } else if (verdict === 'num_enum_reject_string_codec' && !reportedStringCodec) {
+      reportedStringCodec = true;
+      const errSpan = decl.codecOpts?.span ?? decl.name.span;
+      addDiag(
+        diags,
+        'E337',
+        fileForSpan(area, errSpan),
+        errSpan,
+        `Numeric enum "${decl.name.name}" cannot use string codec options ("enum_variants" or "strip_prefix").`,
+        { area: area.areaName },
+      );
+    }
+    if (hasExplicitInt) {
+      seenIntVals.add(rawVal);
+      intValues?.set(v.name, rawVal);
+    }
   }
-  const enumType: SemType = { kind: 'enum', area: area.areaName, name: decl.name.name, members };
-  addType(decl.name.name, { area: area.areaName, name: decl.name.name, semType: enumType, span: decl.name.span, decl });
+  const enumType: SemType = {
+    kind: 'enum',
+    area: area.areaName,
+    name: decl.name.name,
+    members,
+    ...(intValues !== undefined ? { intValues } : {}),
+  };
+  addType(decl.name.name, {
+    area: area.areaName,
+    name: decl.name.name,
+    semType: enumType,
+    span: decl.name.span,
+    decl,
+    ...(decl.codecOpts !== undefined ? { codecOpts: decl.codecOpts } : {}),
+  });
   for (const m of members) {
     registerConstructor(area.constructors, area.qualifiedConstructors, decl.name.name, {
       kind: 'enum_member',
@@ -73,6 +143,7 @@ export function populateEnumSkeleton(
       addDiag(diags, 'E222', fileForSpan(area, span), span, `Subset "${subName.name}" cannot be empty.`, { area: area.areaName });
     }
     const orderedMembers = members.filter(m => subSeen.has(m));
+    const subIntValues = intValues !== undefined ? new Map(orderedMembers.flatMap(m => (intValues.has(m) ? [[m, intValues.get(m)!] as const] : []))) : undefined;
     const subType: SemType = {
       kind: 'subset',
       area: area.areaName,
@@ -80,6 +151,7 @@ export function populateEnumSkeleton(
       parentEnum: { area: area.areaName, name: decl.name.name },
       members: orderedMembers,
       parentMembers: members,
+      ...(subIntValues !== undefined ? { intValues: subIntValues } : {}),
     };
     addType(subName.name, {
       area: area.areaName,

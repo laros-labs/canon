@@ -59,7 +59,9 @@ export function typeKeySegment(t: SemType): string {
     case 'refined_alias':
       return sanitizePart(t.name);
     case 'refined':
-      return t.base === 'int' ? `Int_${sanitizePart(`${t.min}_${t.max}`)}` : `Str_${t.min}_${t.max}_${t.alphabet ?? 'utf8'}`;
+      return t.base === 'int'
+        ? `Int_${sanitizePart(`${t.min}_${t.max}`)}`
+        : `Str_${t.min}_${t.max}_${t.alphabet ?? 'utf8'}${t.format !== undefined ? `_${t.format}` : ''}${t.pattern !== undefined ? `_${sanitizePart(t.pattern)}` : ''}`;
     case 'option':
       return `Opt_${typeKeySegment(t.elem)}_`;
     case 'list':
@@ -146,7 +148,7 @@ export function substituteSemType(t: SemType, subst: ReadonlyMap<string, SemType
         newArgs !== undefined && newArgs.length > 0 && baseName !== undefined ? mangleGenericName(baseName, newArgs) : t.name;
       const displayName =
         newArgs !== undefined && newArgs.length > 0 && baseName !== undefined
-          ? `${baseName}<${newArgs.map(formatSemType).join(', ')}>`
+          ? `${baseName}<${newArgs.map(a => formatSemType(a)).join(', ')}>`
           : t.displayName;
       const out: Extract<SemType, { kind: 'record' }> = {
         kind: 'record',
@@ -168,7 +170,7 @@ export function substituteSemType(t: SemType, subst: ReadonlyMap<string, SemType
       const baseName = t.genericBaseName ?? t.name;
       const concreteName = newArgs !== undefined && newArgs.length > 0 ? mangleGenericName(baseName, newArgs) : t.name;
       const displayName =
-        newArgs !== undefined && newArgs.length > 0 ? `${baseName}<${newArgs.map(formatSemType).join(', ')}>` : t.displayName;
+        newArgs !== undefined && newArgs.length > 0 ? `${baseName}<${newArgs.map(a => formatSemType(a)).join(', ')}>` : t.displayName;
       const variants = new Map<string, readonly SemType[]>();
       const namedVariants = t.namedVariants !== undefined ? new Map<string, readonly import('../types.ts').NamedVariantField[]>() : undefined;
       const out: Extract<SemType, { kind: 'union' }> = {
@@ -247,7 +249,7 @@ export function instantiateGenericType(
       kind: 'record',
       area: entry.area,
       name: mangleGenericName(entry.name, typeArgs),
-      displayName: `${entry.name}<${typeArgs.map(formatSemType).join(', ')}>`,
+      displayName: `${entry.name}<${typeArgs.map(a => formatSemType(a)).join(', ')}>`,
       genericBaseName: entry.name,
       typeArgs,
       ...(entry.isRec ? { isRec: true } : {}),
@@ -269,7 +271,7 @@ export function instantiateGenericType(
       kind: 'union',
       area: entry.area,
       name: mangleGenericName(entry.name, typeArgs),
-      displayName: `${entry.name}<${typeArgs.map(formatSemType).join(', ')}>`,
+      displayName: `${entry.name}<${typeArgs.map(a => formatSemType(a)).join(', ')}>`,
       genericBaseName: entry.name,
       typeArgs,
       ...(entry.isRec ? { isRec: true } : {}),

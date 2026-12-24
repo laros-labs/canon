@@ -125,6 +125,12 @@ export function compileBinaryIrExpr(
           expr.op === '<=' ? 'setSubset' : expr.op === '<' ? 'setStrictSubset' : expr.op === '>=' ? 'setSuperset' : 'setStrictSuperset';
         return `${helper}(${l}, ${r})`;
       }
+      if ((t.kind === 'enum' || t.kind === 'subset' || t.kind === 'lattice') && t.intValues !== undefined) {
+        const l = compileExpr(expr.left, ctx, PREC_LOWEST);
+        const r = compileExpr(expr.right, ctx, PREC_LOWEST);
+        const tbl = `({ ${t.members.map(m => `${JSON.stringify(m)}: ${t.intValues!.get(m)!}n`).join(', ')} } as Readonly<Record<string, bigint>>)`;
+        return wrapPrec(`${tbl}[${l}]! ${expr.op} ${tbl}[${r}]!`, PREC_REL, parentPrec);
+      }
       if (t.kind === 'lattice') {
         const l = compileExpr(expr.left, ctx, PREC_LOWEST);
         const r = compileExpr(expr.right, ctx, PREC_LOWEST);
