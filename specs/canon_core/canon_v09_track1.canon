@@ -6,6 +6,14 @@ pub enum WireOptionMode = opt_null | opt_omit | opt_undefined | opt_nullish
 
 pub enum UntaggedDisjointVerdict = disjoint_ok | overlap_e312 | non_strict_e313
 
+pub enum WirePrimitiveKind = wpk_string | wpk_number
+
+pub enum TemporalWireMode = temporal_omitted | temporal_iso_string | temporal_temporal_api | temporal_epoch_ms
+
+pub enum DecimalWireMode = dec_wire_string | dec_wire_number
+
+pub enum TaggedDiscriminator = disc_tag | disc_kind
+
 pub grid wire_key_required(is_optional: Bool, opt_mode: WireOptionMode, has_default: Bool, wire_require_defaults: Bool) -> Bool
   because "A wire object key is required unless it has a default (without wire_require_defaults) or is an optional field under omit, undefined, or nullish encoding."
 {
@@ -45,8 +53,45 @@ pub grid union_with_update_allowed(is_union: Bool) -> Bool
   | true     | => false   |
 }
 
-example "v0.9 track1 wire key requiredness and untagged disjointness"
-  because "Verify option modes, defaults, strict and non-strict extra_keys rules, and union with-update rejection."
+pub grid temporal_wire_kind(is_timestamp: Bool, mode: TemporalWireMode, legacy_wire_string: Bool) -> WirePrimitiveKind
+  because "Timestamp and Duration encode as String under iso_string or temporal_api (and legacy Timestamp wire: string when temporal is omitted), and as Number under epoch_ms or default omission."
+{
+  | is_timestamp | mode                  | legacy_wire_string | => kind       |
+  | _            | temporal_iso_string   | _                  | => wpk_string |
+  | _            | temporal_temporal_api | _                  | => wpk_string |
+  | _            | temporal_epoch_ms     | _                  | => wpk_number |
+  | true         | temporal_omitted      | true               | => wpk_string |
+  | true         | temporal_omitted      | false              | => wpk_number |
+  | false        | temporal_omitted      | _                  | => wpk_number |
+}
+
+pub grid decimal_wire_kind(mode: DecimalWireMode) -> WirePrimitiveKind
+  because "Decimal encodes as String under decimal: string and as Number under decimal: number."
+{
+  | mode            | => kind       |
+  | dec_wire_string | => wpk_string |
+  | dec_wire_number | => wpk_number |
+}
+
+pub grid tagged_union_default_discriminator(has_named_variant: Bool) -> TaggedDiscriminator
+  because "A tagged union uses one union-wide default discriminator: tag when any variant is named, and kind when all variants are positional or unit."
+{
+  | has_named_variant | => disc      |
+  | true              | => disc_tag  |
+  | false             | => disc_kind |
+}
+
+pub grid discriminator_collides(canon_name_matches: Bool, wire_name_matches: Bool) -> Bool
+  because "A named union variant field colliding with the effective discriminator by canon name or resolved wire name must be rejected (E315)."
+{
+  | canon_name_matches | wire_name_matches | => collides |
+  | false              | false             | => false    |
+  | true               | _                 | => true     |
+  | false              | true              | => true     |
+}
+
+example "v0.9 track1 wire key requiredness, disjointness, discriminators, and scalar wire kinds"
+  because "Verify option modes, defaults, extra_keys rules, union with-update rejection, temporal/decimal wire kinds, and discriminator collision rules."
 {
   expect wire_key_required(false, opt_omit, false, false)
   expect not wire_key_required(false, opt_null, true, false)
@@ -64,24 +109,84 @@ example "v0.9 track1 wire key requiredness and untagged disjointness"
   expect untagged_object_disjoint(true, true, false, false, false) == overlap_e312
   expect union_with_update_allowed(false)
   expect not union_with_update_allowed(true)
+  expect temporal_wire_kind(true, temporal_iso_string, false) == wpk_string
+  expect temporal_wire_kind(false, temporal_temporal_api, false) == wpk_string
+  expect temporal_wire_kind(true, temporal_epoch_ms, false) == wpk_number
+  expect temporal_wire_kind(false, temporal_epoch_ms, false) == wpk_number
+  expect temporal_wire_kind(true, temporal_omitted, true) == wpk_string
+  expect temporal_wire_kind(true, temporal_omitted, false) == wpk_number
+  expect decimal_wire_kind(dec_wire_string) == wpk_string
+  expect decimal_wire_kind(dec_wire_number) == wpk_number
+  expect tagged_union_default_discriminator(true) == disc_tag
+  expect tagged_union_default_discriminator(false) == disc_kind
+  expect not discriminator_collides(false, false)
+  expect discriminator_collides(true, false)
+  expect discriminator_collides(false, true)
 }
 
-enum UntaggedDisjointCase = strict_overlap | strict_disjoint | non_strict_sym_ok | non_strict_one_sided | camel_collision
+enum ExtraKeysMode = extra_reject | extra_strip | extra_passthrough
 
-grid untagged_disjoint_case_policy(c: UntaggedDisjointCase) -> UntaggedDisjointVerdict
-  because "Live untagged disjointness checker agrees with untagged_object_disjoint across option modes, extra_keys, and field_case."
+enum VariantOverrideMode = ov_none | ov_rename_collide | ov_opt_null_disjoint
+
+enum CoreDefaultExprKind = core_def_int_add | core_def_dec_neg | core_def_dec_scaled | core_def_bool_not | core_def_enum_member | core_def_opt_none
+
+grid core_default_expected(d: CoreDefaultExprKind) -> String
+  because "Canonical string representation of each closed constant named-variant default expression evaluated by Core."
 {
-  | c                    | => verdict         |
-  | strict_overlap       | => overlap_e312    |
-  | strict_disjoint      | => disjoint_ok     |
-  | non_strict_sym_ok    | => disjoint_ok     |
-  | non_strict_one_sided | => non_strict_e313 |
-  | camel_collision      | => overlap_e312    |
+  | d                    | => expected |
+  | core_def_int_add     | => "3"      |
+  | core_def_dec_neg     | => "-1.50"  |
+  | core_def_dec_scaled  | => "1.50"   |
+  | core_def_bool_not    | => "true"   |
+  | core_def_enum_member | => "active" |
+  | core_def_opt_none    | => "null"   |
 }
 
-law live_v09_core_disjoint_parity [pure]
-  because "Live checkAreaUntaggedUnions matches untagged_disjoint_case_policy for every Track 1 scenario."
+law live_untagged_symmetric_requiredness [pure]
+  because "Live checkProgram enforces wire_key_required and untagged_object_disjoint across every option mode, default flag, wire_require_defaults flag, and extra_keys mode."
 {
-  for any c: UntaggedDisjointCase:
-    live_v09_core_disjoint_case(c) == untagged_disjoint_case_policy(c)
+  for any opt: WireOptionMode, has_default: Bool, req_defaults: Bool, extra: ExtraKeysMode:
+    live_untagged_sym_verdict(opt, has_default, req_defaults, extra) == (untagged_object_disjoint(not wire_key_required(true, opt, has_default, req_defaults), not wire_key_required(true, opt, has_default, req_defaults), extra == extra_reject, wire_key_required(true, opt, has_default, req_defaults), wire_key_required(true, opt, has_default, req_defaults)))
+}
+
+law live_untagged_asymmetric_and_overrides [pure]
+  because "Live checkProgram evaluates extra_keys strictness, per-variant variants.*.fields renames, and per-variant option overrides."
+{
+  for any extra: ExtraKeysMode, ov: VariantOverrideMode:
+    live_untagged_asym_verdict(extra, ov) == (if ov == ov_rename_collide then overlap_e312 else if ov == ov_opt_null_disjoint then disjoint_ok else untagged_object_disjoint(true, false, extra == extra_reject, false, true))
+}
+
+law live_temporal_disjointness [pure]
+  because "Live checkProgram classifies Timestamp and Duration wire kinds according to temporal_wire_kind and rejects D1 collisions with E312."
+{
+  for any mode: TemporalWireMode, is_timestamp: Bool, peer_is_string: Bool:
+    live_temporal_e312(mode, is_timestamp, peer_is_string) == (temporal_wire_kind(is_timestamp, mode, false) == (if peer_is_string then wpk_string else wpk_number))
+}
+
+law live_decimal_disjointness [pure]
+  because "Live checkProgram classifies Decimal wire kind according to decimal_wire_kind and rejects D1 collisions with E312."
+{
+  for any dec: DecimalWireMode, peer_is_string: Bool:
+    live_decimal_e312(dec, peer_is_string) == (decimal_wire_kind(dec) == (if peer_is_string then wpk_string else wpk_number))
+}
+
+law live_union_with_update_e311 [pure]
+  because "Live checkProgram rejects expr with { ... } on multi-variant unions with E311 and permits it on records."
+{
+  for any is_union: Bool:
+    live_with_update_allowed(is_union) == union_with_update_allowed(is_union)
+}
+
+law live_tagged_discriminator_collision_e315 [pure]
+  because "Live checkProgram rejects named variant fields colliding with the effective discriminator by canon name or resolved wire name with E315."
+{
+  for any has_explicit_tag_field: Bool, collides_canon: Bool, collides_wire: Bool:
+    live_discriminator_collision_e315(has_explicit_tag_field, collides_canon, collides_wire) == discriminator_collides(collides_canon, collides_wire)
+}
+
+law live_core_default_expr_eval [pure]
+  because "Core evaluates closed constant default expressions on named union variant fields to exact typed values preserving Decimal scale."
+{
+  for any d: CoreDefaultExprKind:
+    live_core_default_value(d) == core_default_expected(d)
 }

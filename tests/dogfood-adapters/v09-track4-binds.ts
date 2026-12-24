@@ -1,3 +1,6 @@
+import { spawnSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {
   checkGuardStepNecessity,
   checkProgram,
@@ -16,12 +19,33 @@ import { subcommandUsage } from '../../src/cli/usage.ts';
 import { tsAdapterEmitter } from '../../src/targets/ts/adapter-emitter.ts';
 import { pythonAdapterEmitter } from '../../src/targets/python/adapter-emitter.ts';
 import { buildPythonAreaCoverageReport } from '../../src/targets/python/py-witness-out.ts';
+import { createMemoProbe, ROOT, withTempWorkspace } from './probe-helpers.ts';
 
 function checkInline(src: string, file = 'p.canon') {
   const parsed = parse(src, file, { checkFileName: false });
   if (parsed.ast === null) return { program: null, diagnostics: parsed.diagnostics };
   const checked = checkProgram([{ file, ast: parsed.ast }]);
   return { program: checked.program, diagnostics: [...parsed.diagnostics, ...checked.diagnostics] };
+}
+
+export function runLiveCanonTest(cwd: string, args: readonly string[]) {
+  const binPath = join(ROOT, 'src', 'cli', 'bin.ts');
+  const runtime = process.versions.bun !== undefined ? process.execPath : 'bun';
+  return spawnSync(runtime, [binPath, 'test', ...args], {
+    cwd,
+    encoding: 'utf8',
+    timeout: 45_000,
+    env: { ...process.env, NO_COLOR: '1' },
+  });
+}
+
+function parseJsonStdout(raw: string): { ok?: boolean; diagnostics?: readonly { code?: string }[]; coverageReport?: { obligations?: readonly { law?: string; status?: string; context?: string; adapter?: string }[] } } | null {
+  try {
+    const parsed = JSON.parse(raw.trim());
+    return Array.isArray(parsed) ? { diagnostics: parsed } : parsed;
+  } catch {
+    return null;
+  }
 }
 
 const ADAPTER_SAMPLE_GHOST = `canon 0.9
@@ -97,6 +121,117 @@ export function liveV09Track4CoreCase(c: string): boolean {
     default:
       return false;
   }
+}
+
+export const liveTrack4FingerprintAndCache = createMemoProbe((mutationKind: string): boolean => {
+  const baseSpec = `canon 0.9
+area fp_check
+record Payload { amount: Int }
+rule inner_ok(x: Int) -> Bool because "inner rule" = x >= 0
+rule outer_ok(p: Payload) -> Bool because "outer rule" = inner_ok(p.amount)
+law g [pure] because "transitive rule guard" {
+  for any p: Payload: p.amount == 42 implies outer_ok(p)
+}`;
+  const fpOf = (src: string): string | null => {
+    const res = checkInline(src, 'fp_check.canon');
+    if (!res.program) return null;
+    const ir = lowerProgram(res.program).areas.get('fp_check');
+    if (!ir || !ir.laws[0]) return null;
+    return computeLawGuardFingerprint(ir.laws[0], ir, res.program);
+  };
+  const baseFp = fpOf(baseSpec);
+  if (baseFp === null) return false;
+  switch (mutationKind) {
+    case 'comment_whitespace_only':
+      return fpOf(baseSpec.replace('area fp_check', 'area fp_check\n// added comment').replace('p.amount == 42', '  p.amount  ==  42  ')) === baseFp;
+    case 'direct_guard_change':
+      return fpOf(baseSpec.replace('p.amount == 42', 'p.amount == 43')) !== baseFp;
+    case 'helper_record_field_change':
+      return fpOf(baseSpec.replaceAll('amount', 'total')) !== baseFp;
+    case 'transitive_rule_change': {
+      const mutated = baseSpec.replace('= x >= 0', '= x < 0');
+      const mutatedFp = fpOf(mutated);
+      if (mutatedFp === null || mutatedFp === baseFp) return false;
+      const toml = `[project]\nspec_version = "0.9"\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n\n[verification]\nfc_runs = 30\n`;
+      return withTempWorkspace(
+        't4-warm-cache',
+        { 'canon.toml': toml, 'specs/fp_check.canon': baseSpec },
+        dir => {
+          const cacheDir = join(dir, '.wcache');
+          const passRun = runLiveCanonTest(dir, ['--coverage-report', '--witness-cache', cacheDir, '--json']);
+          if (passRun.status !== 0) return false;
+          writeFileSync(join(dir, 'specs', 'fp_check.canon'), mutated, 'utf8');
+          const failRun = runLiveCanonTest(dir, ['--witness-cache', cacheDir, '--json']);
+          const json = parseJsonStdout(failRun.stdout);
+          return failRun.status === 1 && (json?.diagnostics?.some(d => d.code === 'E506') ?? false);
+        },
+        true,
+      );
+    }
+    default:
+      return false;
+  }
+});
+
+export const liveTrack4DirectedSearch = createMemoProbe((kind: string): boolean => {
+  const toml = `[project]\nspec_version = "0.9"\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n\n[verification]\nfc_runs = 30\n`;
+  let specFile = 'specs/ds.canon';
+  let specSrc = '';
+  if (kind === 'email_format_guard') {
+    specFile = 'specs/email_ds.canon';
+    specSrc = `canon 0.9
+area email_ds
+law bad_email [pure] because "email guard must still be falsified honoring email format" {
+  for any e: String(format: email): e == "boom@example.com" implies false
+}`;
+  } else if (kind === 'reverse_alpha_eq_alias') {
+    specFile = 'specs/alias_ds.canon';
+    specSrc = `canon 0.9
+area alias_ds
+law bad_alias [pure] because "reverse-alphabetical equality alias must be falsified" {
+  for any z: Int(min: 0, max: 100000), a: Int(min: 0, max: 100000):
+    z == a and z == 77777 implies false
+}`;
+  } else {
+    return false;
+  }
+  return withTempWorkspace(
+    `t4-ds-${kind}`,
+    { 'canon.toml': toml, [specFile]: specSrc },
+    dir => {
+      const res = runLiveCanonTest(dir, ['--no-witness-cache', '--json']);
+      const json = parseJsonStdout(res.stdout);
+      return res.status === 1 && (json?.diagnostics?.some(d => d.code === 'E506') ?? false);
+    },
+    true,
+  );
+});
+
+const invarianceCache = new Map<string, boolean>();
+export function liveTrack4CliInvariance(disableCache: boolean, coverageReport: boolean): boolean {
+  const key = `${disableCache}|${coverageReport}`;
+  if (invarianceCache.has(key)) return invarianceCache.get(key)!;
+  const toml = `[project]\nspec_version = "0.9"\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n\n[verification]\nfc_runs = 30\n`;
+  const spec = `canon 0.9
+area sparse_gate1
+law sparse_fail [pure] because "sparse failing conditional law must fail regardless of cache or coverage flags" {
+  for any x: Int(min: 0, max: 1000000): x == 777777 implies x < 0
+}`;
+  const ok = withTempWorkspace(
+    `t4-inv-${disableCache ? 'nc' : 'wc'}-${coverageReport ? 'cr' : 'nr'}`,
+    { 'canon.toml': toml, 'specs/sparse_gate1.canon': spec },
+    dir => {
+      const args: string[] = ['--json'];
+      if (disableCache) args.push('--no-witness-cache');
+      if (coverageReport) args.push('--coverage-report');
+      const res = runLiveCanonTest(dir, args);
+      const json = parseJsonStdout(res.stdout);
+      return res.status === 1 && (json?.diagnostics?.some(d => d.code === 'E506') ?? false);
+    },
+    true,
+  );
+  invarianceCache.set(key, ok);
+  return ok;
 }
 
 export function liveTsTrack4Case(c: string): boolean {

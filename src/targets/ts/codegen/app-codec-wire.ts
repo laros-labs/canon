@@ -1,6 +1,6 @@
 import type { Expr } from '../../../core/ast-expr.ts';
 import { codecForType, wireEnumMembers, type AppCodecMeta } from '../../../core/app-codec.ts';
-import { formatDecimal, parseDecimalLiteral, pow10 } from '../../../core/eval/decimal.ts';
+import { addDecimal, cmpDecimal, fitDecimal, formatDecimal, mulDecimal, negDecimal, parseDecimalLiteral, pow10, subDecimal, type CanonDecimal } from '../../../core/eval/decimal.ts';
 import {
   resolveFieldOptionMode,
   resolveUnionVariantWireTag,
@@ -47,6 +47,104 @@ export function isWireFieldRequired(isOpt: boolean, fMode: string, hasDefault: b
   return true;
 }
 
+type ClosedConstVal =
+  | { readonly kind: 'bool'; readonly value: boolean }
+  | { readonly kind: 'int'; readonly value: bigint }
+  | { readonly kind: 'decimal'; readonly val: CanonDecimal }
+  | { readonly kind: 'string'; readonly value: string }
+  | { readonly kind: 'unit' }
+  | { readonly kind: 'none' };
+
+function asConstDecimal(v: ClosedConstVal): CanonDecimal | null {
+  if (v.kind === 'decimal') return v.val;
+  if (v.kind === 'int') return { kind: 'decimal', mantissa: v.value, scale: 0 };
+  return null;
+}
+
+function evalClosedConstScalar(expr: Expr): ClosedConstVal | null {
+  let e = expr;
+  while (e.kind === 'paren') e = e.inner;
+  switch (e.kind) {
+    case 'bool': return { kind: 'bool', value: e.value };
+    case 'int': return { kind: 'int', value: BigInt(e.value) };
+    case 'decimal': return { kind: 'decimal', val: parseDecimalLiteral(e.raw) };
+    case 'string': return { kind: 'string', value: e.value };
+    case 'unit': return { kind: 'unit' };
+    case 'none': return { kind: 'none' };
+    case 'unary': {
+      const ov = evalClosedConstScalar(e.operand);
+      if (ov === null) return null;
+      if (e.op === '-' && ov.kind === 'int') return { kind: 'int', value: -ov.value };
+      if (e.op === '-' && ov.kind === 'decimal') return { kind: 'decimal', val: negDecimal(ov.val) };
+      if (e.op === 'not' && ov.kind === 'bool') return { kind: 'bool', value: !ov.value };
+      throw new Error(`Unsupported unary default operator "${e.op}" on ${ov.kind}`);
+    }
+    case 'binary': {
+      const lv = evalClosedConstScalar(e.left);
+      if (lv === null) return null;
+      if (e.op === 'and' && lv.kind === 'bool') return !lv.value ? lv : (r => (r?.kind === 'bool' ? r : null))(evalClosedConstScalar(e.right));
+      if (e.op === 'or' && lv.kind === 'bool') return lv.value ? lv : (r => (r?.kind === 'bool' ? r : null))(evalClosedConstScalar(e.right));
+      if (e.op === 'implies' && lv.kind === 'bool') return !lv.value ? { kind: 'bool', value: true } : (r => (r?.kind === 'bool' ? r : null))(evalClosedConstScalar(e.right));
+      const rv = evalClosedConstScalar(e.right);
+      if (rv === null) return null;
+      if (lv.kind === 'int' && rv.kind === 'int') {
+        if (e.op === '+') return { kind: 'int', value: lv.value + rv.value };
+        if (e.op === '-') return { kind: 'int', value: lv.value - rv.value };
+        if (e.op === '*') return { kind: 'int', value: lv.value * rv.value };
+        if (e.op === 'div') { if (rv.value === 0n) throw new Error('Division by zero in default expression'); return { kind: 'int', value: lv.value / rv.value }; }
+        if (e.op === 'mod') { if (rv.value === 0n) throw new Error('Modulo by zero in default expression'); return { kind: 'int', value: lv.value % rv.value }; }
+        if (e.op === '==') return { kind: 'bool', value: lv.value === rv.value };
+        if (e.op === '!=') return { kind: 'bool', value: lv.value !== rv.value };
+        if (e.op === '<') return { kind: 'bool', value: lv.value < rv.value };
+        if (e.op === '<=') return { kind: 'bool', value: lv.value <= rv.value };
+        if (e.op === '>') return { kind: 'bool', value: lv.value > rv.value };
+        if (e.op === '>=') return { kind: 'bool', value: lv.value >= rv.value };
+      }
+      const ld = asConstDecimal(lv); const rd = asConstDecimal(rv);
+      if (ld !== null && rd !== null && (lv.kind === 'decimal' || rv.kind === 'decimal')) {
+        if (e.op === '+') return { kind: 'decimal', val: addDecimal(ld, rd) };
+        if (e.op === '-') return { kind: 'decimal', val: subDecimal(ld, rd) };
+        if (e.op === '*') return { kind: 'decimal', val: mulDecimal(ld, rd) };
+        const c = cmpDecimal(ld, rd);
+        if (e.op === '==') return { kind: 'bool', value: c === 0 };
+        if (e.op === '!=') return { kind: 'bool', value: c !== 0 };
+        if (e.op === '<') return { kind: 'bool', value: c < 0 };
+        if (e.op === '<=') return { kind: 'bool', value: c <= 0 };
+        if (e.op === '>') return { kind: 'bool', value: c > 0 };
+        if (e.op === '>=') return { kind: 'bool', value: c >= 0 };
+      }
+      if (lv.kind === 'string' && rv.kind === 'string') {
+        if (e.op === '+') return { kind: 'string', value: lv.value + rv.value };
+        if (e.op === '==') return { kind: 'bool', value: lv.value === rv.value };
+        if (e.op === '!=') return { kind: 'bool', value: lv.value !== rv.value };
+        if (e.op === '<') return { kind: 'bool', value: lv.value < rv.value };
+        if (e.op === '<=') return { kind: 'bool', value: lv.value <= rv.value };
+        if (e.op === '>') return { kind: 'bool', value: lv.value > rv.value };
+        if (e.op === '>=') return { kind: 'bool', value: lv.value >= rv.value };
+      }
+      if (lv.kind === 'bool' && rv.kind === 'bool') {
+        if (e.op === '==') return { kind: 'bool', value: lv.value === rv.value };
+        if (e.op === '!=') return { kind: 'bool', value: lv.value !== rv.value };
+      }
+      throw new Error(`Unsupported binary default operator "${e.op}" on (${lv.kind}, ${rv.kind})`);
+    }
+    case 'if': {
+      const cv = evalClosedConstScalar(e.cond);
+      if (cv === null || cv.kind !== 'bool') throw new Error('Default if-expression condition must evaluate to Bool');
+      return evalClosedConstScalar(cv.value ? e.thenExpr : e.elseExpr);
+    }
+    default:
+      return null;
+  }
+}
+
+function formatConstDecimalForField(val: CanonDecimal, u: SemType, opts: CodecOptions): string {
+  const fitted = u.kind === 'decimal' ? fitDecimal(val, u.precision, u.scale) : { ok: true as const, value: val };
+  if (!fitted.ok) throw new Error(fitted.error);
+  const txt = formatDecimal(fitted.value);
+  return (opts.decimal ?? 'string') === 'number' ? String(Number(txt)) : JSON.stringify(txt);
+}
+
 /** Evaluates a closed Canon default expression into a TypeScript/JS wire literal expression. */
 export function compileWireDefaultExpr(
   expr: Expr,
@@ -54,48 +152,36 @@ export function compileWireDefaultExpr(
   meta: AppCodecMeta,
   opts: CodecOptions,
 ): string {
-  const e = expr.kind === 'paren' ? expr.inner : expr;
+  let e = expr;
+  while (e.kind === 'paren') e = e.inner;
   const u = unwrapType(fieldType);
+  if (e.kind === 'if') {
+    const cv = evalClosedConstScalar(e.cond);
+    if (cv === null || cv.kind !== 'bool') throw new Error('Default if-expression condition must evaluate to Bool');
+    return compileWireDefaultExpr(cv.value ? e.thenExpr : e.elseExpr, fieldType, meta, opts);
+  }
+  const scalar = evalClosedConstScalar(e);
+  if (scalar !== null) {
+    switch (scalar.kind) {
+      case 'bool':
+        return scalar.value ? 'true' : 'false';
+      case 'int':
+        if (u.kind === 'decimal') return formatConstDecimalForField({ kind: 'decimal', mantissa: scalar.value * pow10(u.scale), scale: u.scale }, u, opts);
+        return opts.int === 'bigint' ? `${scalar.value}n` : scalar.value.toString();
+      case 'decimal':
+        return formatConstDecimalForField(scalar.val, u, opts);
+      case 'string':
+        return JSON.stringify(scalar.value);
+      case 'unit':
+        return 'undefined';
+      case 'none': {
+        if (u.kind === 'option' && needsBoxedOption(u.elem)) return "{ tag: 'none' }";
+        const mode = opts.option ?? 'null';
+        return mode === 'undefined' || mode === 'omit' ? 'undefined' : 'null';
+      }
+    }
+  }
   switch (e.kind) {
-    case 'bool':
-      return e.value ? 'true' : 'false';
-    case 'int':
-      return opts.int === 'bigint' ? `${e.value}n` : e.value;
-    case 'decimal': {
-      const targetScale = u.kind === 'decimal' ? u.scale : e.scale;
-      let mant = BigInt(e.unscaled);
-      let s = e.scale;
-      if (s < targetScale) { mant *= pow10(targetScale - s); s = targetScale; }
-      const txt = formatDecimal({ kind: 'decimal', mantissa: mant, scale: s });
-      return (opts.decimal ?? 'string') === 'number' ? String(Number(txt)) : JSON.stringify(txt);
-    }
-    case 'unary': {
-      let op = e.operand;
-      while (op.kind === 'paren') op = op.inner;
-      if (e.op === '-' && op.kind === 'int') {
-        return opts.int === 'bigint' ? `-${op.value}n` : `-${op.value}`;
-      }
-      if (e.op === '-' && op.kind === 'decimal') {
-        const targetScale = u.kind === 'decimal' ? u.scale : op.scale;
-        const parsed = parseDecimalLiteral(`-${op.raw}`);
-        let mant = parsed.mantissa;
-        let s = parsed.scale;
-        if (s < targetScale) { mant *= pow10(targetScale - s); s = targetScale; }
-        const txt = formatDecimal({ kind: 'decimal', mantissa: mant, scale: s });
-        return (opts.decimal ?? 'string') === 'number' ? String(Number(txt)) : JSON.stringify(txt);
-      }
-      if (e.op === 'not' && op.kind === 'bool') return op.value ? 'false' : 'true';
-      return 'undefined';
-    }
-    case 'string':
-      return JSON.stringify(e.value);
-    case 'unit':
-      return 'undefined';
-    case 'none': {
-      if (u.kind === 'option' && needsBoxedOption(u.elem)) return "{ tag: 'none' }";
-      const mode = opts.option ?? 'null';
-      return mode === 'undefined' || mode === 'omit' ? 'undefined' : 'null';
-    }
     case 'ref': {
       const seg = e.name.segments[e.name.segments.length - 1]?.name ?? '';
       const target = u.kind === 'option' ? unwrapType(u.elem) : u;
@@ -104,11 +190,9 @@ export function compileWireDefaultExpr(
       }
       if (target.kind === 'union') {
         const uOpts = namedTypeCodec(target, meta, opts);
-        const tag = resolveUnionVariantWireTag(seg, uOpts);
-        if (uOpts.union_style === 'untagged_exclusive') return wireVariantTagLiteral(tag);
-        const vCfg = uOpts.variants?.[seg];
-        const tagField = vCfg?.tag_field ?? (uOpts.tag_field ?? 'kind');
-        return `{ ${tsObjPropKey(tagField)}: ${wireVariantTagLiteral(tag)} }`;
+        if (uOpts.union_style === 'untagged_exclusive') return wireVariantTagLiteral(resolveUnionVariantWireTag(seg, uOpts));
+        const { tagField, wireTag } = resolveUnionTagMeta(seg, (target.namedVariants?.size ?? 0) > 0, uOpts);
+        return `{ ${tsObjPropKey(tagField)}: ${wireVariantTagLiteral(wireTag)} }`;
       }
       return JSON.stringify(seg);
     }
@@ -146,7 +230,7 @@ export function compileWireDefaultExpr(
         const props: string[] = [];
         if (uOpts.union_style !== 'untagged_exclusive') {
           const vCfg = uOpts.variants?.[vn];
-          const tagField = vCfg?.tag_field ?? uOpts.tag_field ?? 'tag';
+          const tagField = (vCfg?.tag_field ? vCfg.tag_field : undefined) ?? uOpts.tag_field ?? 'tag';
           const wireTag = vCfg?.tag ?? resolveUnionVariantWireTag(vn, uOpts);
           props.push(`${tsObjPropKey(tagField)}: ${wireVariantTagLiteral(wireTag)}`);
         }
@@ -165,12 +249,24 @@ export function compileWireDefaultExpr(
         });
         return `{ ${props.join(', ')} }`;
       }
-      return '{}';
+      throw new Error(`Unsupported named_variant_lit default on non-union type "${u.kind}"`);
     }
-    case 'paren':
-      return compileWireDefaultExpr(e.inner, fieldType, meta, opts);
+    case 'call':
+    case 'builtin': {
+      const callee = e.kind === 'builtin' ? e.name : e.callee.kind === 'ref' ? e.callee.name.segments[e.callee.name.segments.length - 1]?.name : undefined;
+      if (callee === 'some' && e.args.length === 1 && u.kind === 'option') {
+        const inner = compileWireDefaultExpr(e.args[0]!, u.elem, meta, opts);
+        return needsBoxedOption(u.elem) ? `{ tag: 'some', value: ${inner} }` : inner;
+      }
+      if (callee === 'none' && e.args.length === 0) {
+        if (u.kind === 'option' && needsBoxedOption(u.elem)) return "{ tag: 'none' }";
+        const mode = opts.option ?? 'null';
+        return mode === 'undefined' || mode === 'omit' ? 'undefined' : 'null';
+      }
+      throw new Error(`Unsupported default call expression "${callee ?? e.kind}"`);
+    }
     default:
-      return 'undefined';
+      throw new Error(`Unsupported closed default expression kind "${e.kind}"`);
   }
 }
 
@@ -202,13 +298,13 @@ export function resolveNamedVariantKeys(
 /** Computes union wire tag field and literal tag using legacy defaults when no named variants or tag options are set. */
 export function resolveUnionTagMeta(
   vn: string,
-  hasNamedFields: boolean,
+  unionHasNamed: boolean,
   opts: CodecOptions,
 ): { readonly tagField: string; readonly wireTag: string | boolean } {
   const vCfg = opts.variants?.[vn];
-  const useNewTag = vCfg !== undefined || hasNamedFields || opts.tag_field !== undefined || opts.strip_prefix !== undefined;
+  const useNewTag = vCfg !== undefined || unionHasNamed || opts.tag_field !== undefined || opts.strip_prefix !== undefined;
   return {
-    tagField: vCfg?.tag_field ?? (useNewTag ? (opts.tag_field ?? 'tag') : 'kind'),
+    tagField: (vCfg?.tag_field ? vCfg.tag_field : undefined) ?? (useNewTag ? (opts.tag_field ?? 'tag') : 'kind'),
     wireTag: vCfg?.tag ?? (useNewTag ? resolveUnionVariantWireTag(vn, opts) : vn),
   };
 }

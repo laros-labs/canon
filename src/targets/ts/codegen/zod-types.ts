@@ -234,7 +234,7 @@ export function emitZodTypeExpr(t: SemType, state: ZodEmitState, opts: CodecOpti
     case 'duration': {
       const tExpr = emitZodTemporalWireExpr('duration', opts);
       if (tExpr !== null) {
-        state.usesIsoDurationParse = true;
+        if (opts.temporal === 'iso_string' || opts.temporal === 'temporal_api') state.usesIsoDurationParse = true;
         if (opts.temporal === 'temporal_api') state.usesTemporalApi = true;
         return tExpr;
       }
@@ -360,7 +360,7 @@ function emitZodUnionExpr(u: Extract<SemType, { kind: 'union' }>, state: ZodEmit
       }
       continue;
     }
-    const { tagField, wireTag } = resolveUnionTagMeta(vn, nf !== undefined, opts);
+    const { tagField, wireTag } = resolveUnionTagMeta(vn, u.namedVariants !== undefined && u.namedVariants.size > 0, opts);
     tagFields.add(tagField);
     if (typeof wireTag !== 'string') allStringTags = false;
     const props = [`${tsObjPropKey(tagField)}: z.literal(${wireVariantTagLiteral(wireTag)})`];
@@ -468,7 +468,7 @@ export function emitZodTypeTS(
     case 'tuple':
       return `readonly [${u.elems.map(el => rec(el)).join(', ')}]`;
     case 'map':
-      return `readonly (readonly [${rec(u.key)}, ${rec(u.value)}])[]`;
+      return mode === 'domain' ? `ReadonlyMap<${rec(u.key)}, ${rec(u.value)}>` : `readonly (readonly [${rec(u.key)}, ${rec(u.value)}])[]`;
     case 'record': {
       const rOpts = u.area !== undefined && u.name !== undefined ? codecForTypeEntry(u.area, u.name, state.meta, opts) : opts;
       return `{ ${[...u.fields.entries()].map(([fn, ft]) => formatTsField(fn, resolveWireFieldName(fn, rOpts), ft, false, state, rOpts, mode)).join('; ')} }`;
@@ -486,7 +486,7 @@ export function emitZodTypeTS(
           if (argTs.length === 0) return wireVariantTagLiteral(resolveUnionVariantWireTag(vn, opts));
           return argTs.length === 1 ? rec(argTs[0]!) : `readonly [${argTs.map(a => rec(a)).join(', ')}]`;
         }
-        const { tagField, wireTag } = resolveUnionTagMeta(vn, nf !== undefined, opts);
+        const { tagField, wireTag } = resolveUnionTagMeta(vn, u.namedVariants !== undefined && u.namedVariants.size > 0, opts);
         const props = [`readonly ${tsTypePropKey(tagField)}: ${wireVariantTagLiteral(wireTag)}`];
         if (nf !== undefined) {
           nf.forEach(f => {

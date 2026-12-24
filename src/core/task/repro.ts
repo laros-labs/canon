@@ -1,4 +1,5 @@
 import type { ExampleDecl, LawDecl, SpecFile } from '../ast.ts';
+import { taskReproKindValid } from '../canon_core.rules.canon.ts';
 import { checkProgram } from '../checker.ts';
 import type { CanonConfig } from '../config.ts';
 import { makeDiagnostic, makeSpan, type Diagnostic } from '../diagnostics.ts';
@@ -13,7 +14,7 @@ import { visitIrExpr } from '../ir/visit.ts';
 import { parse } from '../parser.ts';
 import type { CoverageWitnessFile } from '../runtime/coverage-witness.ts';
 import { exampleUsesExternalBindsFn, verifySingleExample } from '../runtime/examples.ts';
-import { cloneRuntimeState, createRuntimeInitialState } from '../runtime/state.ts';
+import { checkValueMatchesType, cloneRuntimeState, createRuntimeInitialState } from '../runtime/state.ts';
 import { runRuntimeAction, stepRuntimeQuery } from '../runtime/step.ts';
 import { makeStateReaderHooks, type RuntimeState } from '../runtime/types.ts';
 import { deserializeCanonJsonValue } from '../runtime/witness-replay.ts';
@@ -121,48 +122,22 @@ export function evaluateTransplantedBaseRepro(params: {
   const tx = transplantHeadExampleIntoBase(entry.area, entry.exampleName, headArea, headExampleAst, baseSpecFiles);
   const parseErrs = tx.baseParseDiagnostics.filter(d => d.severity === 'error');
   if (parseErrs.length > 0) {
-    return {
-      kind: 'baseline_error',
-      diagnostic: makeDiagnostic(
-        'E703',
-        taskFile,
-        entry.span,
-        `Baseline spec parse error at "${shortSha}" prevents evaluating repro ${entry.area}::"${entry.exampleName}": ${parseErrs.map(d => d.message).join('; ')}`,
-        { area: entry.area },
-      ),
-    };
+    return { kind: 'baseline_error', diagnostic: makeDiagnostic('E703', taskFile, entry.span, `Baseline spec parse error at "${shortSha}" prevents evaluating repro ${entry.area}::"${entry.exampleName}": ${parseErrs.map(d => d.message).join('; ')}`, { area: entry.area }) };
   }
   const baseOnly = checkProgram(tx.baseOnlyInputs, { draft });
   const baseStaticErrs = baseOnly.diagnostics.filter(d => d.severity === 'error' && !d.code.startsWith('E4'));
   if (baseStaticErrs.length > 0) {
-    return {
-      kind: 'baseline_error',
-      diagnostic: makeDiagnostic(
-        'E703',
-        taskFile,
-        entry.span,
-        `Baseline spec check error at "${shortSha}" prevents evaluating repro ${entry.area}::"${entry.exampleName}": ${baseStaticErrs.map(d => d.message).join('; ')}`,
-        { area: entry.area },
-      ),
-    };
+    return { kind: 'baseline_error', diagnostic: makeDiagnostic('E703', taskFile, entry.span, `Baseline spec check error at "${shortSha}" prevents evaluating repro ${entry.area}::"${entry.exampleName}": ${baseStaticErrs.map(d => d.message).join('; ')}`, { area: entry.area }) };
   }
-  if (!tx.transplanted) {
-    return { kind: 'example_static_fail' };
-  }
+  if (!tx.transplanted) return { kind: 'example_static_fail' };
   const txChecked = checkProgram(tx.inputs, { draft });
-  if (
-    txChecked.diagnostics.some(
-      d => d.severity === 'error' && !d.code.startsWith('E4') && (d.area === entry.area || d.file === tx.targetFile),
-    )
-  ) {
+  if (txChecked.diagnostics.some(d => d.severity === 'error' && !d.code.startsWith('E4') && (d.area === entry.area || d.file === tx.targetFile))) {
     return { kind: 'example_static_fail' };
   }
   const baseArea = txChecked.program.areas.get(entry.area);
   const baseIr = baseArea !== undefined ? getOrLowerArea(baseArea, txChecked.program) : undefined;
   const baseIrEx = baseIr?.examples.find(e => e.name === entry.exampleName);
-  if (baseArea === undefined || baseIr === undefined || baseIrEx === undefined) {
-    return { kind: 'example_static_fail' };
-  }
+  if (baseArea === undefined || baseIr === undefined || baseIrEx === undefined) return { kind: 'example_static_fail' };
   return { kind: 'ready', program: txChecked.program, area: baseArea, irArea: baseIr, irEx: baseIrEx };
 }
 
@@ -177,9 +152,9 @@ export function verifySpecReproEntries(
 ): readonly Diagnostic[] {
   const diags: Diagnostic[] = [];
   for (const entry of contract.repro) {
-    if (entry.kind !== 'law' && entry.target.kind === 'spec') {
-      runSingleSpecRepro(entry, headProgram, baseSpecFiles, taskFile, diags, options);
-    }
+    const isLaw = entry.kind === 'law';
+    if (!taskReproKindValid(!isLaw, isLaw, isLaw && entry.witnessPath.length > 0)) continue;
+    if (!isLaw && entry.target.kind === 'spec') runSingleSpecRepro(entry, headProgram, baseSpecFiles, taskFile, diags, options);
   }
   return diags;
 }
@@ -222,55 +197,25 @@ function runSingleSpecRepro(
   const headExDiags: Diagnostic[] = [];
   const traceRes = verifySingleExample(headIrEx, headIr, headArea, headProgram, headExDiags, undefined, { draft });
   if (traceRes.skippedW411) {
-    diags.push(
-      makeDiagnostic(
-        'E708',
-        headExFile,
-        headExampleAst.span,
-        `Repro example ${entry.area}::"${entry.exampleName}" calls external "binds fn" and cannot be verified in pure spec-only mode.`,
-        { area: entry.area },
-      ),
-    );
+    diags.push(makeDiagnostic('E708', headExFile, headExampleAst.span, `Repro example ${entry.area}::"${entry.exampleName}" calls external "binds fn" and cannot be verified in pure spec-only mode.`, { area: entry.area }));
     return;
   }
   if (!traceRes.ok || headExDiags.some(d => d.severity === 'error')) {
     const detail = headExDiags.map(d => d.message).join('; ') || 'example failed';
-    diags.push(
-      makeDiagnostic(
-        'E708',
-        headExFile,
-        headExampleAst.span,
-        `Repro example ${entry.area}::"${entry.exampleName}" fails on HEAD: ${detail}`,
-        { area: entry.area },
-      ),
-    );
+    diags.push(makeDiagnostic('E708', headExFile, headExampleAst.span, `Repro example ${entry.area}::"${entry.exampleName}" fails on HEAD: ${detail}`, { area: entry.area }));
     return;
   }
 
-  const shortSha = 'base';
-  const baseEval = evaluateTransplantedBaseRepro({ entry, headArea, headExampleAst, baseSpecFiles, baseSha: shortSha, taskFile, draft });
-  if (baseEval.kind === 'baseline_error') {
-    diags.push(baseEval.diagnostic);
-    return;
-  }
+  const baseEval = evaluateTransplantedBaseRepro({ entry, headArea, headExampleAst, baseSpecFiles, baseSha: 'base', taskFile, draft });
+  if (baseEval.kind === 'baseline_error') { diags.push(baseEval.diagnostic); return; }
   let baseFailed = baseEval.kind === 'example_static_fail';
   if (baseEval.kind === 'ready') {
     const baseExDiags: Diagnostic[] = [];
-    const baseTrace = verifySingleExample(baseEval.irEx, baseEval.irArea, baseEval.area, baseEval.program, baseExDiags, undefined, {
-      draft,
-    });
+    const baseTrace = verifySingleExample(baseEval.irEx, baseEval.irArea, baseEval.area, baseEval.program, baseExDiags, undefined, { draft });
     baseFailed = !baseTrace.ok || baseExDiags.some(d => d.severity === 'error');
   }
   if (!baseFailed) {
-    diags.push(
-      makeDiagnostic(
-        'E707',
-        taskFile,
-        entry.span,
-        `Repro example ${entry.area}::"${entry.exampleName}" already passes on base (expected failure on base, pass on HEAD).`,
-        { area: entry.area },
-      ),
-    );
+    diags.push(makeDiagnostic('E707', taskFile, entry.span, `Repro example ${entry.area}::"${entry.exampleName}" already passes on base (expected failure on base, pass on HEAD).`, { area: entry.area }));
   }
 }
 
@@ -308,21 +253,36 @@ function reviveWitnessValueForType(raw: unknown, semType: SemType, area: AreaEnv
   const u = unwrapType(semType);
   if (u.kind === 'option') {
     if (val === null || val === undefined) return { kind: 'option', value: null };
+    if (typeof val === 'object' && !Array.isArray(val)) {
+      const r = val as Record<string, unknown>;
+      if (r['tag'] === 'none') return { kind: 'option', value: null };
+      if (r['tag'] === 'some') return { kind: 'option', value: reviveWitnessValueForType(r['value'], u.elem, area) };
+    }
     return { kind: 'option', value: reviveWitnessValueForType(val, u.elem, area) };
   }
   if (val === null || val === undefined) return { kind: 'unit' };
   if (typeof val === 'boolean') return { kind: 'bool', value: val };
-  if (typeof val === 'bigint') return { kind: 'int', value: val };
-  if (typeof val === 'number' && Number.isInteger(val)) return { kind: 'int', value: BigInt(val) };
+  if (typeof val === 'bigint' || (typeof val === 'number' && Number.isInteger(val))) {
+    const n = typeof val === 'bigint' ? val : BigInt(val);
+    if (u.kind === 'timestamp') return { kind: 'timestamp', ticks: n };
+    if (u.kind === 'duration') return { kind: 'duration', ticks: n };
+    return { kind: 'int', value: n };
+  }
   if (typeof val === 'string') {
     if (u.kind === 'decimal') return parseDecimalFixed(val, u.precision, u.scale);
     if (u.kind === 'enum') return { kind: 'enum', area: u.area, name: u.name, member: val, ordinal: Math.max(0, u.members.indexOf(val)) };
-    if (u.kind === 'lattice') return { kind: 'lattice', area: u.area, name: u.name, member: val, ordinal: Math.max(0, u.members.indexOf(val)) };
-    if (u.kind === 'entity') {
-      const m = /^([^#]+)#(\d+)$/.exec(val);
-      return { kind: 'handle', entityKind: m ? m[1]! : u.name, id: m ? Number(m[2]!) : 0 };
+    if (u.kind === 'subset') {
+      const pSem = area.types.get(u.parentEnum.name)?.semType;
+      const pMems = pSem?.kind === 'enum' ? pSem.members : u.members;
+      return { kind: 'enum', area: u.parentEnum.area, name: u.parentEnum.name, member: val, ordinal: Math.max(0, pMems.indexOf(val)) };
     }
-    if (u.kind === 'atom') return { kind: 'opaque_val', area: u.area, typeName: u.name, id: val };
+    if (u.kind === 'lattice') return { kind: 'lattice', area: u.area, name: u.name, member: val, ordinal: Math.max(0, u.members.indexOf(val)) };
+    if (u.kind === 'entity' || u.kind === 'atom') {
+      const m = /^([^#]+)#(\d+)$/.exec(val);
+      if (m === null) throw new Error(`Invalid ${u.kind} handle "${val}".`);
+      return { kind: 'handle', entityKind: m[1]!, id: Number(m[2]!) };
+    }
+    if (u.kind === 'opaque') return { kind: 'opaque_val', area: u.area, typeName: u.name, id: val };
     if (u.kind === 'union') {
       const vIdx = [...u.variants.keys()].indexOf(val);
       return { kind: 'union', typeName: u.name, variant: val, ordinal: Math.max(0, vIdx), args: [] };
@@ -330,46 +290,54 @@ function reviveWitnessValueForType(raw: unknown, semType: SemType, area: AreaEnv
     return { kind: 'string', value: val };
   }
   if (Array.isArray(val)) {
+    if (u.kind === 'map') {
+      const entries = val.map(p => (Array.isArray(p) ? { key: reviveWitnessValueForType(p[0], u.key, area), value: reviveWitnessValueForType(p[1], u.value, area) } : { key: { kind: 'unit' as const }, value: { kind: 'unit' as const } }));
+      return { kind: 'map', entries };
+    }
     const elemType: SemType = u.kind === 'list' || u.kind === 'set' ? u.elem : { kind: 'unit' };
     const elems = val.map((item, idx) => reviveWitnessValueForType(item, u.kind === 'tuple' ? (u.elems[idx] ?? { kind: 'unit' }) : elemType, area));
     return u.kind === 'set' ? { kind: 'set', elements: elems } : u.kind === 'tuple' ? { kind: 'tuple', elements: elems } : { kind: 'list', elements: elems };
   }
   if (typeof val === 'object') {
     const rec = val as Record<string, unknown>;
-    if (u.kind === 'decimal' && typeof rec['$decimal'] === 'string') return parseDecimalLiteral(rec['$decimal']);
-    if (u.kind === 'result' && typeof rec['ok'] === 'boolean') {
-      return { kind: 'result', ok: rec['ok'], value: reviveWitnessValueForType(rec['value'], rec['ok'] ? u.ok : u.err, area) };
-    }
-    if (u.kind === 'map') {
-      const entries = Object.entries(rec).map(([k, v]) => ({
-        key: reviveWitnessValueForType(k, u.key, area),
-        value: reviveWitnessValueForType(v, u.value, area),
-      }));
-      return { kind: 'map', entries };
-    }
+    if (u.kind === 'decimal' && typeof rec['$decimal'] === 'string') return parseDecimalFixed(rec['$decimal'], u.precision, u.scale);
+    if (u.kind === 'interval') return { kind: 'interval', start: reviveWitnessValueForType(rec['start'], u.elem, area), end: reviveWitnessValueForType(rec['end'], u.elem, area) };
+    if (u.kind === 'result' && typeof rec['ok'] === 'boolean') return { kind: 'result', ok: rec['ok'], value: reviveWitnessValueForType(rec['value'], rec['ok'] ? u.ok : u.err, area) };
+    if (u.kind === 'map') return { kind: 'map', entries: Object.entries(rec).map(([k, v]) => ({ key: reviveWitnessValueForType(k, u.key, area), value: reviveWitnessValueForType(v, u.value, area) })) };
     if (u.kind === 'union') {
       const vName = typeof rec['variant'] === 'string' ? rec['variant'] : typeof rec['tag'] === 'string' ? rec['tag'] : typeof rec['kind'] === 'string' ? rec['kind'] : '';
       const vIdx = [...u.variants.keys()].indexOf(vName);
-      const payloads = u.variants.get(vName) ?? [];
-      const rawArgs = Array.isArray(rec['args']) ? rec['args'] : [];
-      const args = payloads.map((pt, i) => reviveWitnessValueForType(rawArgs[i], pt, area));
+      const nf = u.namedVariants?.get(vName);
+      const args = nf !== undefined && !Array.isArray(rec['args'])
+        ? nf.map(f => reviveWitnessValueForType(rec[f.name], f.type, area))
+        : (u.variants.get(vName) ?? []).map((pt, i) => reviveWitnessValueForType(Array.isArray(rec['args']) ? rec['args'][i] : undefined, pt, area));
       return { kind: 'union', typeName: u.name, variant: vName, ordinal: Math.max(0, vIdx), args };
     }
-    if (u.kind === 'record') {
-      return { kind: 'record', typeName: u.name, fields: [...u.fields.entries()].map(([fn, ft]) => ({ name: fn, value: reviveWitnessValueForType(rec[fn], ft, area) })) };
-    }
+    if (u.kind === 'record') return { kind: 'record', typeName: u.name, fields: [...u.fields.entries()].map(([fn, ft]) => ({ name: fn, value: reviveWitnessValueForType(rec[fn], ft, area) })) };
     return { kind: 'record', fields: Object.entries(rec).map(([fn, fv]) => ({ name: fn, value: reviveWitnessValueForType(fv, { kind: 'unit' }, area) })) };
   }
   return { kind: 'unit' };
+}
+
+function reviveAndValidate(raw: unknown, semType: SemType, area: AreaEnv, program: ProgramEnv, label: string, hooks?: ReturnType<typeof makeStateReaderHooks>, state?: RuntimeState): { readonly value: CanonValue } | { readonly error: string } {
+  let value: CanonValue;
+  try {
+    value = reviveWitnessValueForType(raw, semType, area);
+  } catch (err) {
+    return { error: `Invalid witness ${label}: ${err instanceof Error ? err.message : String(err)}` };
+  }
+  const chk = checkValueMatchesType(value, semType, area, program, hooks, state);
+  return chk.ok ? { value } : { error: `Invalid witness ${label}: ${chk.message}` };
 }
 
 function hydratePools(
   target: Map<string, { live: Map<number, Map<string, CanonValue>>; nextId: number }>,
   rawPools: Readonly<Record<string, Readonly<Record<string, unknown>>>> | undefined,
   area: AreaEnv,
+  program: ProgramEnv,
   getFieldType: (kind: string, fn: string) => SemType,
   nextIds?: Readonly<Record<string, number>>,
-): void {
+): string | undefined {
   for (const [kind, rows] of Object.entries(rawPools ?? {})) {
     const pool = target.get(kind) ?? { live: new Map<number, Map<string, CanonValue>>(), nextId: 1 };
     target.set(kind, pool);
@@ -378,7 +346,11 @@ function hydratePools(
       if (!Number.isInteger(id)) continue;
       const fMap = new Map<string, CanonValue>();
       if (row !== null && typeof row === 'object' && !Array.isArray(row)) {
-        for (const [fn, fv] of Object.entries(row as Record<string, unknown>)) fMap.set(fn, reviveWitnessValueForType(fv, getFieldType(kind, fn), area));
+        for (const [fn, fv] of Object.entries(row as Record<string, unknown>)) {
+          const rev = reviveAndValidate(fv, getFieldType(kind, fn), area, program, `entity "${handle}.${fn}"`);
+          if ('error' in rev) return rev.error;
+          fMap.set(fn, rev.value);
+        }
       }
       pool.live.set(id, fMap);
       if (id >= pool.nextId) pool.nextId = id + 1;
@@ -388,6 +360,7 @@ function hydratePools(
     const pool = target.get(kind);
     if (pool !== undefined && Number.isInteger(n) && n > pool.nextId) pool.nextId = n;
   }
+  return undefined;
 }
 
 function evalLawWithWitness(
@@ -409,7 +382,7 @@ function evalLawWithWitness(
     if (q.kind === 'vars') for (const vn of q.names) varSpecs.push({ name: vn, type: q.varType });
   }
   if (varSpecs.length > 0 && witness.pureArgs === undefined) {
-    return { ok: false, guardHit: false, message: `Law "${irLaw.name}" expects ${varSpecs.length} pureArgs, but witness provides none.` };
+    return { ok: false, unsupported: true, guardHit: false, message: `Law "${irLaw.name}" expects ${varSpecs.length} pureArgs, but witness provides none.` };
   }
 
   let runtimeState: RuntimeState | undefined;
@@ -420,18 +393,16 @@ function evalLawWithWitness(
     if (witness.trace.initialState?.state !== undefined) {
       for (const [fn, rawVal] of Object.entries(witness.trace.initialState.state)) {
         const sf = area.stateFields.get(fn);
-        if (sf !== undefined) runtimeState.state.set(fn, reviveWitnessValueForType(rawVal, sf.type, area));
+        if (sf === undefined) continue;
+        const rev = reviveAndValidate(rawVal, sf.type, area, program, `state field "${fn}"`);
+        if ('error' in rev) return { ok: false, unsupported: true, guardHit: false, message: rev.error };
+        runtimeState.state.set(fn, rev.value);
       }
     }
-    const entityFieldType = (kind: string, fn: string): SemType => {
-      const t = area.types.get(kind)?.semType;
-      return t?.kind === 'entity' ? (t.fields.get(fn)?.type ?? { kind: 'unit' }) : { kind: 'unit' };
-    };
-    const atomFieldType = (kind: string, fn: string): SemType => {
-      const t = area.types.get(kind)?.semType;
-      return t?.kind === 'atom' ? (t.fields.get(fn) ?? { kind: 'unit' }) : { kind: 'unit' };
-    };
-    hydratePools(runtimeState.entities, witness.trace.initialState?.entities, area, entityFieldType, witness.trace.initialState?.nextEntityIds);
+    const entityFieldType = (kind: string, fn: string): SemType => area.types.get(kind)?.semType.kind === 'entity' ? ((area.types.get(kind)!.semType as Extract<SemType, { kind: 'entity' }>).fields.get(fn)?.type ?? { kind: 'unit' }) : { kind: 'unit' };
+    const atomFieldType = (kind: string, fn: string): SemType => area.types.get(kind)?.semType.kind === 'atom' ? ((area.types.get(kind)!.semType as Extract<SemType, { kind: 'atom' }>).fields.get(fn) ?? { kind: 'unit' }) : { kind: 'unit' };
+    const poolErr = hydratePools(runtimeState.entities, witness.trace.initialState?.entities, area, program, entityFieldType, witness.trace.initialState?.nextEntityIds);
+    if (poolErr !== undefined) return { ok: false, unsupported: true, guardHit: false, message: poolErr };
     if (runtimeState.atomFields !== undefined && witness.trace.atomFields !== undefined) {
       for (const [kind, rows] of Object.entries(witness.trace.atomFields)) {
         const pool = runtimeState.atomFields.get(kind) ?? new Map<number, ReadonlyMap<string, CanonValue>>();
@@ -439,38 +410,48 @@ function evalLawWithWitness(
         for (const [handle, row] of Object.entries(rows)) {
           const id = Number(handle.slice(handle.lastIndexOf('#') + 1));
           if (!Number.isInteger(id) || row === null || typeof row !== 'object' || Array.isArray(row)) continue;
-          pool.set(id, new Map(Object.entries(row as Record<string, unknown>).map(([fn, fv]) => [fn, reviveWitnessValueForType(fv, atomFieldType(kind, fn), area)])));
+          const afMap = new Map<string, CanonValue>();
+          for (const [fn, fv] of Object.entries(row as Record<string, unknown>)) {
+            const rev = reviveAndValidate(fv, atomFieldType(kind, fn), area, program, `atom "${handle}.${fn}"`);
+            if ('error' in rev) return { ok: false, unsupported: true, guardHit: false, message: rev.error };
+            afMap.set(fn, rev.value);
+          }
+          pool.set(id, afMap);
         }
       }
     }
-
     for (const step of witness.trace.steps) {
       const revArgsObj = (deserializeCanonJsonValue(step.args ?? {}) ?? {}) as Record<string, unknown>;
-      if (step.kind === 'query' || step.query !== undefined) {
-        const qName = step.query ?? step.action ?? '';
-        const qEntry = area.callables.get(qName);
-        if (qEntry === undefined || qEntry.kind !== 'query') return { ok: false, guardHit: false, message: `Unknown query "${qName}" in witness trace.` };
-        const res = stepRuntimeQuery(qEntry, qEntry.params.map(p => reviveWitnessValueForType(revArgsObj[p.name], p.type, area)), runtimeState, area, program);
-        if (res.status !== 'ok') return { ok: false, guardHit: false, message: `Query "${qName}" failed: ${res.status}` };
+      const stepHooks = makeStateReaderHooks(runtimeState, area);
+      const isQuery = step.kind === 'query' || step.query !== undefined;
+      const name = isQuery ? (step.query ?? step.action ?? '') : (step.action ?? '');
+      const entry = area.callables.get(name);
+      if (entry === undefined || entry.kind !== (isQuery ? 'query' : 'action')) return { ok: false, guardHit: false, message: `Unknown ${isQuery ? 'query' : 'action'} "${name}" in witness trace.` };
+      const vals: CanonValue[] = [];
+      for (const p of entry.params) {
+        const rev = reviveAndValidate(revArgsObj[p.name], p.type, area, program, `step arg "${name}.${p.name}"`, stepHooks, runtimeState);
+        if ('error' in rev) return { ok: false, unsupported: true, guardHit: false, message: rev.error };
+        vals.push(rev.value);
+      }
+      if (isQuery) {
+        const res = stepRuntimeQuery(entry as Extract<typeof entry, { kind: 'query' }>, vals, runtimeState, area, program);
+        if (res.status !== 'ok') return { ok: false, guardHit: false, message: `Query "${name}" failed: ${res.status}` };
         continue;
       }
-      const actName = step.action ?? '';
-      const actEntry = area.callables.get(actName);
-      if (actEntry === undefined || actEntry.kind !== 'action') return { ok: false, guardHit: false, message: `Unknown action "${actName}" in witness trace.` };
-      const res = runRuntimeAction(actEntry, actEntry.params.map(p => reviveWitnessValueForType(revArgsObj[p.name], p.type, area)), runtimeState, area, program);
-      if (res.status !== 'ok') return { ok: false, guardHit: false, message: `Action "${actName}" failed: ${res.status}` };
+      const res = runRuntimeAction(entry as Extract<typeof entry, { kind: 'action' }>, vals, runtimeState, area, program);
+      if (res.status !== 'ok') return { ok: false, guardHit: false, message: `Action "${name}" failed: ${res.status}` };
       runtimeState = res.nextState;
     }
   }
-
-  if (witness.pureArgs !== undefined) {
-    if (witness.pureArgs.length < varSpecs.length) {
-      return { ok: false, guardHit: false, message: `Expected ${varSpecs.length} pureArgs, got ${witness.pureArgs.length}.` };
-    }
-    for (let i = 0; i < varSpecs.length; i++) env.set(varSpecs[i]!.name, reviveWitnessValueForType(witness.pureArgs[i], varSpecs[i]!.type, area));
-  }
-
   const hooks = runtimeState !== undefined ? makeStateReaderHooks(runtimeState, area) : undefined;
+  if (witness.pureArgs !== undefined) {
+    if (witness.pureArgs.length !== varSpecs.length) return { ok: false, unsupported: true, guardHit: false, message: `Expected ${varSpecs.length} pureArgs, got ${witness.pureArgs.length}.` };
+    for (let i = 0; i < varSpecs.length; i++) {
+      const rev = reviveAndValidate(witness.pureArgs[i], varSpecs[i]!.type, area, program, `pureArg "${varSpecs[i]!.name}"`, hooks, runtimeState);
+      if ('error' in rev) return { ok: false, unsupported: true, guardHit: false, message: rev.error };
+      env.set(varSpecs[i]!.name, rev.value);
+    }
+  }
   const evalExpr = (expr: IrLaw['body']): CanonValue => evalIrExpr(expr, env, irArea, area, program, undefined, 0, hooks, { kind: 'bool' });
   try {
     if (irLaw.where !== undefined) {
@@ -516,6 +497,9 @@ export function evaluateTransplantedLawWitnessRepro(params: {
     diagnostic: makeDiagnostic(code, taskFile, entry.span, msg, { area: entry.area }),
   });
 
+  if (!taskReproKindValid(false, entry.lawName.length > 0, entry.witnessPath.length > 0)) {
+    return errDiag('head_error', 'E703', `Invalid law witness repro entry for "${entry.area}".`);
+  }
   if (witness.area !== entry.area || witness.law !== entry.lawName) {
     return errDiag('head_error', 'E703', `Repro witness "${entry.witnessPath}" targets ${witness.area}::${witness.law}, not ${entry.area}::${entry.lawName}.`);
   }
@@ -589,6 +573,9 @@ export function evaluateTransplantedLawWitnessRepro(params: {
 
   const baseRes = evalLawWithWitness(evalLaw, evalIr, evalArea, evalProgram, witness);
   if (!baseRes.ok) {
+    if (baseRes.unsupported) {
+      return errDiag('baseline_error', 'E703', `Repro witness "${entry.witnessPath}" is invalid or unsupported on base for ${entry.area}::${entry.lawName}: ${baseRes.message ?? 'unsupported witness'}`);
+    }
     return { kind: 'ready', baseFailed: true, headPassed: true, reason: baseRes.message ?? `Witness failed law ${entry.area}::${entry.lawName} on base.` };
   }
   return errDiag('already_passes_on_base', 'E707', `Repro law witness ${entry.area}::${entry.lawName} ("${entry.witnessPath}") already passes on base (expected failure on base, pass on HEAD).`);

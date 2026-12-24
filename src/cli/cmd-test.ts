@@ -16,7 +16,8 @@ import type { AreaRunnerContext, SuiteRunSummary } from '../targets/ts/runner-ty
 import { formatCliDiagnosticsHuman, formatCliUsageError, hasHelpFlag, parseCliWithNodeUtil, subcommandUsage } from './args.ts';
 import { runTargetAnalysisChecks } from './cmd-check.ts';
 import { withWorkspaceLockSlot } from './lockdir-node.ts';
-import { testEmitsDiagnostic, testEmitsHygieneCode } from './canon_cli.rules.canon.ts';
+import { coverageFlagOutcome, testEmitsDiagnostic, testEmitsHygieneCode, witnessCacheCliMode, witnessCacheCliValid } from './canon_cli.rules.canon.ts';
+import type { CoverageFlagOutcome, WitnessCacheCliMode } from './canon_cli.types.canon.ts';
 import { testExitCode } from './canon_cli_workspace.rules.canon.ts';
 import { executeTsAreasTestRun, parseTargetListFlag } from './target-select.ts';
 import { executePythonAreasTestRun } from './test-python.ts';
@@ -85,18 +86,20 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
   const coverageEnabled = parsed.values['coverage-report'] === true;
   const disableWitnessCache = parsed.values['no-witness-cache'] === true;
   const rawWitnessCache = parsed.values['witness-cache'];
-  if (typeof rawWitnessCache === 'string' && disableWitnessCache) {
+  const hasCustomCache = typeof rawWitnessCache === 'string';
+  if (!witnessCacheCliValid(hasCustomCache, disableWitnessCache)) {
     console.error(formatCliUsageError('test', '"--witness-cache" cannot be combined with "--no-witness-cache"'));
     return 2;
   }
-  if (typeof rawWitnessCache === 'string' && rawWitnessCache.trim().length === 0) {
+  if (hasCustomCache && rawWitnessCache.trim().length === 0) {
     console.error(formatCliUsageError('test', '"--witness-cache" requires a non-empty directory path'));
     return 2;
   }
-  const witnessCacheDir = disableWitnessCache
+  const cacheCliMode: WitnessCacheCliMode = witnessCacheCliMode(hasCustomCache, disableWitnessCache);
+  const witnessCacheDir = cacheCliMode === 'cache_disabled'
     ? undefined
-    : typeof rawWitnessCache === 'string'
-      ? resolve(cwd, rawWitnessCache.trim())
+    : cacheCliMode === 'cache_custom'
+      ? resolve(cwd, (rawWitnessCache as string).trim())
       : resolve(cfgRes.workspaceRoot, '.canon', 'witnesses');
 
   let cliRuns: number | undefined;
@@ -328,9 +331,10 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
   }
 
   const emittedDiags = allDiags.filter(shouldEmitTestDiag);
-  const coverageReport = coverageEnabled ? buildCoverageReport(obligationOutcomes) : undefined;
+  const covOutcome: CoverageFlagOutcome = coverageFlagOutcome(coverageEnabled, json);
+  const coverageReport = covOutcome !== 'skip_report' ? buildCoverageReport(obligationOutcomes) : undefined;
   if (json) {
-    if (coverageReport !== undefined) {
+    if (covOutcome === 'emit_json_report' && coverageReport !== undefined) {
       console.log(serializeCoverageJson({ diagnostics: emittedDiags, coverageReport }).trimEnd());
     } else {
       console.log(formatDiagnosticsJson(emittedDiags));
@@ -349,7 +353,7 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
         : '';
       console.log(`canon test: ${activeAreaNames.size} area(s), ${totalRuns} run(s)${concNote} ok`);
     }
-    if (coverageReport !== undefined) {
+    if (covOutcome === 'emit_human_report' && coverageReport !== undefined) {
       console.log(formatCoverageReportHuman(coverageReport));
     }
   }

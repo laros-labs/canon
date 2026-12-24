@@ -316,7 +316,7 @@ export function emitPydanticV09HelpersBlock(lines: string[], usedHelpers: Readon
   if (usedHelpers.has('iso_duration')) {
     lines.push(
       'import re as _dur_re',
-      '_CANON_ISO_DUR_RE = _dur_re.compile(r"^([+-])?P(?:(\\d+)D)?(?:T(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+)(?:\\.(\\d+))?S)?)?$")',
+      '_CANON_ISO_DUR_RE = _dur_re.compile(r"^(-)?P(?:(\\d+)D)?(?:T(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+)(?:\\.(\\d{1,3}))?S)?)?$")',
       'def _parse_iso_duration_ms(v: str) -> int:',
       '    if not isinstance(v, str): raise ValueError(f"Expected ISO-8601 duration str, got {type(v).__name__}")',
       '    _m = _CANON_ISO_DUR_RE.fullmatch(v)',
@@ -326,8 +326,7 @@ export function emitPydanticV09HelpersBlock(lines: string[], usedHelpers: Readon
       '    if "T" in v and _h is None and _mn is None and _sec is None: raise ValueError(f"Invalid ISO-8601 duration: {v!r}")',
       '    _ms = int(_d or "0") * 86400000 + int(_h or "0") * 3600000 + int(_mn or "0") * 60000 + int(_sec or "0") * 1000',
       '    if _frac is not None:',
-      '        if len(_frac) > 3 and any(_c != "0" for _c in _frac[3:]): raise ValueError(f"Invalid ISO-8601 duration: {v!r}")',
-      '        _ms += int(_frac[:3].ljust(3, "0"))',
+      '        _ms += int(_frac.ljust(3, "0"))',
       '    return -_ms if _s == "-" else _ms',
       'def _check_iso_duration(v: str) -> str:',
       '    _parse_iso_duration_ms(v)',

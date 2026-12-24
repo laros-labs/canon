@@ -5,6 +5,8 @@ area canon_witnesses
   binds fn live_witness_input(kind: WitnessInputKind) -> WitnessInputVerdict = "../../tests/dogfood-adapters/witness-binds.ts"::liveWitnessInput
   binds fn live_witness_init_strategy(has_init_state: Bool, has_live_entities: Bool, has_atom_fields: Bool, has_imported: Bool, has_hydrate: Bool) -> WitnessInitStrategy = "../../tests/dogfood-adapters/witness-binds.ts"::liveWitnessInitStrategy
   binds fn live_failure_witness_roundtrip(c: FailureWitnessCase) -> FailureWitnessVerdict = "../../tests/dogfood-adapters/witness-binds.ts"::liveFailureWitnessRoundtrip
+  binds fn live_py_coverage_honesty(s: PyCoverageScenario) -> PyCoverageClaim = "../../tests/dogfood-adapters/v09-track4-task-binds.ts"::livePyCoverageHonesty
+  binds fn live_subprocess_integrity(c: SubprocessIntegrityCase) -> Bool = "../../tests/dogfood-adapters/v09-track4-task-binds.ts"::liveSubprocessIntegrity
 
 enum WitnessInputKind = single_json_file | directory_with_json | empty_directory | missing_path | invalid_json_file
 
@@ -15,6 +17,12 @@ enum WitnessInitStrategy = use_hydrate | use_init | reject_e510
 enum FailureWitnessCase = ts_outcome_e506 | ts_projection_e506 | ts_query_e506 | ts_handle_e509 | ts_initial_law_e506 | py_outcome_e506
 
 enum FailureWitnessVerdict = witness_reproduces_failure | witness_failed
+
+enum PyCoverageScenario = impossible_guard_no_hit | skipped_after_prior_failure | crashed_adapter_run | verified_positive_hit
+
+enum PyCoverageClaim = claim_covered | claim_not_covered
+
+enum SubprocessIntegrityCase = unmapped_projected_row_fails | same_id_distinct_entity_kinds | plain_string_verbatim
 
 grid witness_input_policy(kind: WitnessInputKind) -> WitnessInputVerdict
   because "The --replay-witnesses flag accepts either a single JSON witness file or a directory containing JSON witnesses, rejecting empty directories with E506 and missing or malformed inputs as usage errors."
@@ -88,4 +96,37 @@ example "witness input loading, init strategy, and roundtrip expectations"
   expect witness_init_policy(true, false, false, false, false) == reject_e510
   expect failure_witness_policy(ts_outcome_e506) == witness_reproduces_failure
   expect failure_witness_policy(py_outcome_e506) == witness_reproduces_failure
+}
+
+grid py_coverage_honesty_policy(s: PyCoverageScenario) -> PyCoverageClaim
+  because "Release Gate #2: Python coverage requires positive execution and guard-hit evidence to report covered; impossible guards, skipped laws after failure, and crashed adapters must never be marked covered."
+{
+  | s                           | => claim             |
+  | impossible_guard_no_hit     | => claim_not_covered |
+  | skipped_after_prior_failure | => claim_not_covered |
+  | crashed_adapter_run         | => claim_not_covered |
+  | verified_positive_hit       | => claim_covered     |
+}
+
+law live_py_coverage_honesty_gate2 [pure]
+  because "Release Gate #2: live Python coverage reporting never marks impossible guards, skipped laws after earlier failure, or crashed runs as covered, and marks verified positive hits as covered."
+{
+  for any s: PyCoverageScenario:
+    live_py_coverage_honesty(s) == py_coverage_honesty_policy(s)
+}
+
+law live_subprocess_adapter_integrity [pure]
+  because "Subprocess adapter protocol fails on unmapped projected rows, keeps distinct entity kinds with equal real IDs separate, and preserves plain strings verbatim."
+{
+  for any c: SubprocessIntegrityCase:
+    live_subprocess_integrity(c)
+}
+
+example "python coverage honesty expectations"
+  because "Documents Release Gate #2 requirements for Python coverage reporting."
+{
+  expect py_coverage_honesty_policy(impossible_guard_no_hit) == claim_not_covered
+  expect py_coverage_honesty_policy(skipped_after_prior_failure) == claim_not_covered
+  expect py_coverage_honesty_policy(crashed_adapter_run) == claim_not_covered
+  expect py_coverage_honesty_policy(verified_positive_hit) == claim_covered
 }

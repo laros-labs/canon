@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
+import { obligationCountsAsCovered } from '../../core/canon_core.rules.canon.ts';
 import {
   buildCoverageReport,
   checkWitnessCacheFreshness,
@@ -33,6 +34,14 @@ export interface PyVacuousLawObs {
   readonly runs: number;
   readonly adapter?: string;
   readonly obs?: LawCoverageObservation | null;
+}
+
+export interface PyLawHitObs {
+  readonly law: string;
+  readonly context: 'model_only' | 'adapter_observed';
+  readonly adapter?: string;
+  readonly hits: number;
+  readonly runs: number;
 }
 
 /** Attaches structured W406 diagnostics from Python conditional law coverage observations. */
@@ -127,6 +136,7 @@ export interface PyCoverageReportOptions {
   readonly cliSeed?: number;
   readonly diagnostics?: readonly Diagnostic[];
   readonly vacuousLaws?: readonly PyVacuousLawObs[];
+  readonly lawHits?: readonly PyLawHitObs[];
   readonly failedWitnesses?: readonly RawPyFailedWitness[];
   readonly coverageWitnessData?: Readonly<Record<string, PyCoverageWitnessEvidence>>;
   readonly sourceText?: string;
@@ -191,6 +201,7 @@ export function buildPythonAreaCoverageReport(opts: PyCoverageReportOptions): Py
     cliSeed,
     diagnostics,
     vacuousLaws,
+    lawHits,
     failedWitnesses,
     coverageWitnessData,
     sourceText,
@@ -199,7 +210,7 @@ export function buildPythonAreaCoverageReport(opts: PyCoverageReportOptions): Py
   const effectiveBounds = opts.bounds ?? { runs: cliRuns ?? 100, maxSteps: 12 };
   const seed = cliSeed ?? 1;
   const allDiags = diagnostics ?? [];
-  const hasRunResults = diagnostics !== undefined || vacuousLaws !== undefined || failedWitnesses !== undefined;
+  const hasRunResults = diagnostics !== undefined || vacuousLaws !== undefined || failedWitnesses !== undefined || lawHits !== undefined;
   const obligations = extractAreaLawObligations(area, program, {
     ...(selectedAdapterIds !== undefined ? { adapters: selectedAdapterIds } : {}),
     ...(sourceText !== undefined ? { sourceText } : {}),
@@ -251,6 +262,15 @@ export function buildPythonAreaCoverageReport(opts: PyCoverageReportOptions): Py
     const adapterWasExecuted = ob.context !== 'adapter_observed'
       || (ob.adapter !== undefined && (executedAdapters === undefined || executedAdapters.includes(ob.adapter)));
     const modelWasExecuted = ob.context !== 'model_only' || executedModel !== false;
+    const hitObs = (lawHits ?? []).find(lh =>
+      lh.law === ob.law
+      && (ob.context === 'model_only'
+        ? lh.context === 'model_only' && lh.adapter === undefined
+        : lh.context === 'adapter_observed' && lh.adapter === ob.adapter),
+    );
+    const positiveHits = hitObs !== undefined && hitObs.hits > 0 ? hitObs.hits : 0;
+    const hasRealCovEvidence = covEvidence !== undefined && (covEvidence.trace !== undefined || covEvidence.pureArgs !== undefined);
+    const canMarkCovered = obligationCountsAsCovered(positiveHits > 0 || hasRealCovEvidence, failDiag === undefined, false);
 
     let status: ObligationStatus;
     let stateOrigin: StateOrigin | undefined;
@@ -298,14 +318,18 @@ export function buildPythonAreaCoverageReport(opts: PyCoverageReportOptions): Py
       status = 'budget_exhausted';
       attempts = 0;
       message = 'Model checks were not executed in this run.';
+    } else if (!canMarkCovered) {
+      status = 'budget_exhausted';
+      guardHits = 0;
+      attempts = hitObs?.runs ?? effectiveBounds.runs;
+      message = 'No positive guard-hit evidence recorded for this obligation.';
     } else {
       status = 'covered';
       stateOrigin = covEvidence?.stateOrigin ?? freshCached?.stateOrigin ?? (ob.mode === 'reachable' ? 'reached' : 'constructed');
-      guardHits = 1;
+      guardHits = positiveHits > 0 ? positiveHits : 1;
     }
 
     if (cacheAbs !== undefined && witnessCacheDir !== undefined) {
-      const hasRealCovEvidence = covEvidence !== undefined && (covEvidence.trace !== undefined || covEvidence.pureArgs !== undefined);
       const shouldWriteCoverage = status === 'covered' && freshCached === null && hasRealCovEvidence;
       const shouldWriteFailure = status === 'failed' && failWitness !== undefined;
       if (shouldWriteCoverage || shouldWriteFailure) {

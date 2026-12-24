@@ -47,18 +47,115 @@ example "ts-zod option combinator and wire purity rules"
   expect zod_refinement_lower_mode(false) == lower_custom_check
 }
 
-enum TsZodParityCase = option_combinators | wire_schema_no_transform | structural_and_xor
+enum IsoDurationVector = dur_pt2h | dur_pt1h2m3_5s | dur_neg_pt5s | dur_p1dt2h | dur_pt0s | dur_empty | dur_bare_p | dur_bare_pt | dur_p1dt | dur_p1y | dur_plus_pt1s | dur_pt1_0000s | dur_pt1_0001s | dur_abc
 
-grid ts_zod_parity_policy(c: TsZodParityCase) -> Bool
-  because "Live tsZodEmitter emits exact Zod 4 option combinators, transform-free wire schemas, and structural/xor lowering."
+grid iso_duration_expected_valid(d: IsoDurationVector) -> Bool
+  because "Canonical ISO duration grammar accepts optional leading '-', P + days and/or T + H/M/S (up to 3 fractional digits), rejecting empty, bare P/PT/P1DT, years/months, leading '+', and >3 fractional digits."
 {
-  | c | => pass |
-  | _ | => true |
+  | d              | => valid |
+  | dur_pt2h       | => true  |
+  | dur_pt1h2m3_5s | => true  |
+  | dur_neg_pt5s   | => true  |
+  | dur_p1dt2h     | => true  |
+  | dur_pt0s       | => true  |
+  | dur_empty      | => false |
+  | dur_bare_p     | => false |
+  | dur_bare_pt    | => false |
+  | dur_p1dt       | => false |
+  | dur_p1y        | => false |
+  | dur_plus_pt1s  | => false |
+  | dur_pt1_0000s  | => false |
+  | dur_pt1_0001s  | => false |
+  | dur_abc        | => false |
 }
 
-law live_ts_zod_parity [pure]
-  because "Live tsZodEmitter output satisfies ts_zod_parity_policy across every Track 1 scenario."
+enum DurationIntervalCase = iv_numeric_2h_10h_ok | iv_numeric_10h_2h_reject | iv_equal_ok | iv_neg_to_pos_ok
+
+grid duration_interval_expected_valid(c: DurationIntervalCase) -> Bool
+  because "Interval<Duration> enforces numeric duration ordering (PT2H < PT10H), rejecting reversed ranges like PT10H..PT2H."
 {
-  for any c: TsZodParityCase:
-    live_ts_zod_parity_case(c) == ts_zod_parity_policy(c)
+  | c                        | => valid |
+  | iv_numeric_2h_10h_ok     | => true  |
+  | iv_numeric_10h_2h_reject | => false |
+  | iv_equal_ok              | => true  |
+  | iv_neg_to_pos_ok         | => true  |
+}
+
+enum Gate5WireTarget = wt_ts_app | wt_ts_zod | wt_py_app | wt_py_pydantic
+
+enum Gate7DefaultTarget = dt_core | dt_ts_app | dt_ts_zod | dt_py_app | dt_py_pydantic
+
+enum Gate7DefaultCase = dvc_int_add | dvc_dec_neg | dvc_dec_scaled | dvc_bool_not | dvc_enum_member | dvc_opt_none
+
+grid gate7_default_expected(d: Gate7DefaultCase) -> String
+  because "Closed constant default expressions on named union variants evaluate identically across Core, ts-app, ts-zod, py-app, and py-pydantic."
+{
+  | d               | => expected |
+  | dvc_int_add     | => "3"      |
+  | dvc_dec_neg     | => "-1.50"  |
+  | dvc_dec_scaled  | => "1.50"   |
+  | dvc_bool_not    | => "true"   |
+  | dvc_enum_member | => "active" |
+  | dvc_opt_none    | => "null"   |
+}
+
+enum RecursiveCodecCase = rec_result_set_int | rec_map_str_set_int
+
+enum TaggedUnionShape = shape_all_positional | shape_mixed_named_positional | shape_all_named
+
+grid expected_union_discriminator(s: TaggedUnionShape) -> String
+  because "A tagged union uses tag as its default discriminator when any variant is named, and kind when all variants are positional or unit."
+{
+  | s                            | => disc   |
+  | shape_all_positional         | => "kind" |
+  | shape_mixed_named_positional | => "tag"  |
+  | shape_all_named              | => "tag"  |
+}
+
+law live_zod_option_and_wire_purity [pure]
+  because "Live Zod 4 schemas match zod_option_combinator at runtime and keep *WireSchema transform-free and z.toJSONSchema-compatible."
+{
+  for any m: ZodOptionMode:
+    live_zod_option_runtime_ok(m)
+}
+
+law live_gate5_iso_duration_closure [pure]
+  because "Gate #5: ts-app, ts-zod, py-app, and py-pydantic agree 100% on canonical ISO duration grammar, and every value accepted by ts-app/ts-zod passes into the generated ts-app identity rule without throwing."
+{
+  for any d: IsoDurationVector, t: Gate5WireTarget:
+    live_gate5_duration_ok(d, t) == iso_duration_expected_valid(d)
+}
+
+law live_gate5_interval_duration_ordering [pure]
+  because "Gate #5: Interval<Duration> enforces numeric ordering across live Zod 4 and Pydantic v2."
+{
+  for any c: DurationIntervalCase:
+    live_gate5_interval_ok(c) == duration_interval_expected_valid(c)
+}
+
+law live_gate5_recursive_zod_set_codec [pure]
+  because "Gate #5: Recursive Zod 4 codec conversion inside Result<Set<Int>, String> and Map<String, Set<Int>> yields real Set instances matching ReadonlySet under tsc --strict."
+{
+  for any rc: RecursiveCodecCase:
+    live_gate5_recursive_set_ok(rc)
+}
+
+law live_gate5_discriminator_consistency [pure]
+  because "Gate #5: Mixed named + positional, all-named, and all-positional tagged unions share one union-wide discriminator across ts-app, ts-zod, py-app, and py-pydantic."
+{
+  for any s: TaggedUnionShape, t: Gate5WireTarget:
+    live_gate5_union_discriminator(s, t) == expected_union_discriminator(s)
+}
+
+law live_gate5_untagged_decimal_strict_tsc [pure]
+  because "Gate #5: Untagged exclusive unions containing Decimal compile cleanly under tsc --strict --declaration and decode valid payloads."
+{
+  live_gate5_untagged_decimal_tsc_ok()
+}
+
+law live_gate7_default_equivalence [pure]
+  because "Gate #7: Named union variant defaults with closed constant expressions agree across Core, ts-app, ts-zod, py-app, and py-pydantic."
+{
+  for any d: Gate7DefaultCase, t: Gate7DefaultTarget:
+    live_gate7_default_value(d, t) == gate7_default_expected(d)
 }

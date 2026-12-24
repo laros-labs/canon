@@ -176,7 +176,7 @@ def _canon_sum_decimal(xs: Any, scale: int) -> _Decimal:
             aligned = _canon_norm_dec(el.quantize(q))
             if aligned != el:
                 raise ValueError(f'Cannot align {_canon_format_decimal(el)} to scale {scale}.')
-            total = _canon_check_dec_overflow(_canon_norm_dec(total + aligned))
+            total = _canon_norm_dec(total + aligned)
         return _canon_check_dec_overflow(_canon_norm_dec(total))
 
 def _canon_format_decimal(val: _Decimal, scale: int | None = None) -> str:
@@ -416,7 +416,7 @@ def _canon_to_epoch_ms(val: _dt | int) -> int:
 def _canon_from_epoch_ms(ms: int) -> _dt:
     return _dt.fromtimestamp(int(ms) / 1000.0, tz=_tz.utc)
 
-_CANON_ISO_DUR_RE = re.compile(r'^([+-])?P(?:(\\d+)D)?(?:T(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+)(?:\\.(\\d+))?S)?)?$')
+_CANON_ISO_DUR_RE = re.compile(r'^(-)?P(?:(\\d+)D)?(?:T(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+)(?:\\.(\\d{1,3}))?S)?)?$')
 
 def _canon_parse_iso_duration_ms(raw: Any) -> int:
     if isinstance(raw, bool) or not isinstance(raw, str):
@@ -431,9 +431,7 @@ def _canon_parse_iso_duration_ms(raw: Any) -> int:
         raise ValueError(f'Invalid ISO duration: {raw!r}')
     ms = int(d or '0') * 86400000 + int(h or '0') * 3600000 + int(mn or '0') * 60000 + int(sec or '0') * 1000
     if frac is not None:
-        if len(frac) > 3 and any(ch != '0' for ch in frac[3:]):
-            raise ValueError(f'Invalid ISO duration: {raw!r}')
-        ms += int(frac[:3].ljust(3, '0'))
+        ms += int(frac.ljust(3, '0'))
     return -ms if sign == '-' else ms
 
 def _canon_format_iso_duration_ms(ms: int) -> str:

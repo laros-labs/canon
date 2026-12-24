@@ -87,8 +87,8 @@ function compileBuiltinAsync(lines: string[], pad: string, name: string, args: r
     case 'is_ok': return `(isinstance(_r := (${c(args[0]!)}), dict) and _r.get("ok") is True)`;
     case 'is_err': return `(isinstance(_r := (${c(args[0]!)}), dict) and _r.get("ok") is False)`;
     case 'unwrap_or': { const tv = nextTmp(ctx, '_opt'); lines.push(`${pad}${tv} = ${c(args[0]!)}`); return `(${tv} if ${tv} is not None else (${c(args[1]!)}))`; }
-    case 'to_set': return `_canon_to_set(${c(args[0]!)})`;
-    case 'to_list': return `_canon_to_list(${c(args[0]!)})`;
+    case 'to_set': { const om = ordMapForType(args[0]!.type, ctx); return `_canon_to_set(${c(args[0]!)}${om !== null ? `, ${om}` : ''})`; }
+    case 'to_list': { const a0u = unwrapType(args[0]!.type); const om = a0u.kind === 'set' ? ordMapForType(a0u.elem, ctx) : null; return `_canon_to_list(${c(args[0]!)}${om !== null ? `, ${om}` : ''})`; }
     case 'size': case 'count': case 'len': return `len(${c(args[0]!)})`;
     case 'is_empty': return `(len(${c(args[0]!)}) == 0)`;
     case 'sum': {
@@ -296,7 +296,10 @@ function compileExprAsync(lines: string[], pad: string, expr: IrExpr, ctx: CmdCt
     }
     case 'record_update': return `_dc_replace(${compileExprAsync(lines, pad, expr.target, ctx)}, ${expr.fields.map(f => `${pySafeIdent(f.name)}=${compileExprAsync(lines, pad, f.value, ctx)}`).join(', ')})`;
     case 'list_lit': case 'tuple_lit': return tupleLit(expr.elements.map(e => compileExprAsync(lines, pad, e, ctx)));
-    case 'set_lit': return expr.elements.length === 0 ? '()' : `_canon_to_set(${tupleLit(expr.elements.map(e => compileExprAsync(lines, pad, e, ctx)))})`;
+    case 'set_lit': {
+      const su = unwrapType(expr.type), om = su.kind === 'set' ? ordMapForType(su.elem, ctx) : null;
+      return expr.elements.length === 0 ? '()' : `_canon_to_set(${tupleLit(expr.elements.map(e => compileExprAsync(lines, pad, e, ctx)))}${om !== null ? `, ${om}` : ''})`;
+    }
     case 'unary': {
       const o = compileExprAsync(lines, pad, expr.operand, ctx);
       if (expr.op === 'not') return `(not (${o}))`;
@@ -312,9 +315,10 @@ function compileExprAsync(lines: string[], pad: string, expr: IrExpr, ctx: CmdCt
       const l = compileExprAsync(lines, pad, expr.left, ctx), r = compileExprAsync(lines, pad, expr.right, ctx);
       if (expr.op === 'div') return `_div_int(${l}, ${r})`;
       if (expr.op === 'mod') return `_mod_int(${l}, ${r})`;
-      if (expr.op === 'union') return `_canon_to_set(tuple(${l}) + tuple(${r}))`;
-      if (expr.op === 'inter') return `_canon_to_set(_x for _x in (${l}) if _x in (${r}))`;
-      if (expr.op === 'diff') return `_canon_to_set(_x for _x in (${l}) if _x not in (${r}))`;
+      if (expr.op === 'union' || expr.op === 'inter' || expr.op === 'diff') {
+        const lu = unwrapType(expr.leftType), om = lu.kind === 'set' || lu.kind === 'list' ? ordMapForType(lu.elem, ctx) : null, os = om !== null ? `, ${om}` : '';
+        return expr.op === 'union' ? `_canon_to_set(tuple(${l}) + tuple(${r})${os})` : `_canon_to_set(_x for _x in (${l}) if _x ${expr.op === 'inter' ? 'in' : 'not in'} (${r})${os})`;
+      }
       if (expr.op === '..') return '()';
       if (expr.op === '+' || expr.op === '-' || expr.op === '*') {
         if (unwrapType(expr.leftType).kind === 'decimal' || unwrapType(expr.rightType).kind === 'decimal') {
@@ -370,7 +374,7 @@ function compileExprAsync(lines: string[], pad: string, expr: IrExpr, ctx: CmdCt
       lines.push(`${pad}${outVar}: list[Any] = []`);
       const { subCtx, bodyPad } = emitIndexedLoop(lines, pad, expr.item, expr.resolvedAccessPath, expr.iter, expr.where, ctx);
       lines.push(`${bodyPad}${outVar}.append(${compileExprAsync(lines, bodyPad, expr.expr, subCtx)})`);
-      return expr.kind === 'set_comp' ? `_canon_to_set(${outVar})` : `tuple(${outVar})`;
+      return expr.kind === 'set_comp' ? `_canon_to_set(${outVar}${ordMapForType(expr.expr.type, ctx) !== null ? `, ${ordMapForType(expr.expr.type, ctx)}` : ''})` : `tuple(${outVar})`;
     }
     case 'quantified': {
       const resVar = nextTmp(ctx, '_q'), isAll = expr.quantifier === 'all';
@@ -443,8 +447,8 @@ function emitPreEffects(lines: string[], pad: string, preEffects: readonly IrPre
         `${pad}    _batch.stage_create(${JSON.stringify(ent.name)}, ${rowVar}.${keyAttr}, ${rowVar})`,
         pe.collectionKind === 'set' ? `${pad}    ${bufVar}.append((${itemVar}, ${rowVar}.${keyAttr}))` : `${pad}    ${bufVar}.append(${rowVar}.${keyAttr})`,
       );
-      lines.push(`${pad}${vn} = tuple(sorted(${bufVar}, key=lambda _p: _p[0]))` + (pe.collectionKind === 'set' ? '' : ''));
-      if (pe.collectionKind !== 'set') lines[lines.length - 1] = `${pad}${vn} = tuple(${bufVar})`;
+      const ceOm = ordMapForType(pe.itemType, c);
+      lines.push(pe.collectionKind === 'set' ? `${pad}${vn} = tuple(sorted(${bufVar}, key=lambda _p: ${ceOm !== null ? `${ceOm}[_p[0]]` : '_p[0]'}))` : `${pad}${vn} = tuple(${bufVar})`);
       c = withVar(c, pe.name, vn);
     }
   }

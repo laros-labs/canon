@@ -16,7 +16,7 @@ grid adapter_supports_fresh_replay(has_init: Bool, has_teardown: Bool) -> Adapte
   | false    | false        | => replay_incomplete       |
 }
 
-grid adapter_requires_ghost_witness(has_ghost_entity: Bool, has_ghost_state: Bool) -> Bool
+pub grid adapter_requires_ghost_witness(has_ghost_entity: Bool, has_ghost_state: Bool) -> Bool
   because "Generated TS adapter hooks require ghostWitnesses iff any entity or state field is declared ghost."
 {
   | has_ghost_entity | has_ghost_state | => required |

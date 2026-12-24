@@ -2,15 +2,19 @@ canon 0.9
 
 fragment area canon_core
 
-enum TaintLevel = runtime | ghost_taint
+pub enum TaintLevel = runtime | ghost_taint
 
-enum GhostSink = runtime_expr | action_guard | action_return | runtime_mutation | ghost_context
+pub enum GhostSink = runtime_expr | action_guard | action_return | runtime_mutation | ghost_context
 
-rule taint_join(a: TaintLevel, b: TaintLevel) -> TaintLevel
+enum DecimalRoundMode = round_half_even | round_half_up | round_half_down | round_floor | round_ceil | round_trunc
+
+enum CombinatorCheck = nested_option_find_min_max | eager_sort_by_singleton_div_zero | fold_widens_subset_to_enum | unicode_codepoint_order | to_list_set_enum_decl_order | min_max_of_lazy_fallback
+
+pub rule taint_join(a: TaintLevel, b: TaintLevel) -> TaintLevel
   because "Ghost taint propagates monotonically across expressions and control flow."
   = if a == ghost_taint or b == ghost_taint then ghost_taint else runtime
 
-grid ghost_sink_allowed(level: TaintLevel, sink: GhostSink) -> Bool
+pub grid ghost_sink_allowed(level: TaintLevel, sink: GhostSink) -> Bool
   because "Ghost values may only flow into ghost contexts (invariants, laws, examples, ghost rules/fields/blocks), never into runtime expressions, guards, returns, or mutations."
 {
   | level       | sink             | => allowed |
@@ -22,7 +26,7 @@ grid ghost_sink_allowed(level: TaintLevel, sink: GhostSink) -> Bool
   | ghost_taint | runtime_mutation | => false   |
 }
 
-grid pub_ghost_allowed(is_pub: Bool, is_ghost: Bool) -> Bool
+pub grid pub_ghost_allowed(is_pub: Bool, is_ghost: Bool) -> Bool
   because "Ghost rules are specification-only and cannot be exported with pub (E310)."
 {
   | is_pub | is_ghost | => allowed |
@@ -31,9 +35,17 @@ grid pub_ghost_allowed(is_pub: Bool, is_ghost: Bool) -> Bool
   | false  | _        | => true    |
 }
 
-rule decimal_params_valid(p: Int, s: Int) -> Bool
+pub rule decimal_params_valid(p: Int, s: Int) -> Bool
   because "Fixed-point Decimal(P, S) requires 1 <= P <= 38 and 0 <= S <= P (E328)."
   = p >= 1 and p <= 38 and s >= 0 and s <= p
+
+pub rule decimal_add_precision_ok(p1: Int, s1: Int, p2: Int, s2: Int) -> Bool
+  because "Decimal addition and subtraction require promoted precision max(p1 - s1, p2 - s2) + 1 + max(s1, s2) <= 38 (E329)."
+  = (if (p1 - s1) >= (p2 - s2) then (p1 - s1) else (p2 - s2)) + 1 + (if s1 >= s2 then s1 else s2) <= 38
+
+pub rule decimal_mul_precision_ok(p1: Int, p2: Int) -> Bool
+  because "Decimal multiplication requires promoted precision p1 + p2 <= 38 (E329)."
+  = p1 + p2 <= 38
 
 law taint_join_commutative [pure]
   because "taint_join must be symmetric."
@@ -63,8 +75,22 @@ law ghost_blocks_all_runtime_sinks [pure]
     sink != ghost_context implies not ghost_sink_allowed(ghost_taint, sink)
 }
 
+law decimal_add_precision_commutative [pure]
+  because "Promoted addition precision check must be symmetric in its two Decimal(P, S) operands."
+{
+  for any p1: Int(min: 1, max: 38), s1: Int(min: 0, max: 38), p2: Int(min: 1, max: 38), s2: Int(min: 0, max: 38):
+    (s1 <= p1 and s2 <= p2) implies (decimal_add_precision_ok(p1, s1, p2, s2) == decimal_add_precision_ok(p2, s2, p1, s1))
+}
+
+law decimal_mul_precision_commutative [pure]
+  because "Promoted multiplication precision check must be symmetric in operand precisions."
+{
+  for any p1: Int(min: 1, max: 38), p2: Int(min: 1, max: 38):
+    decimal_mul_precision_ok(p1, p2) == decimal_mul_precision_ok(p2, p1)
+}
+
 example "v0.9 track2 taint, pub ghost, and decimal parameter policies"
-  because "Sanity-check ghost taint propagation, pub ghost rejection, and Decimal(P, S) bounds."
+  because "Sanity-check ghost taint propagation, pub ghost rejection, and Decimal(P, S) precision bounds."
 {
   expect taint_join(runtime, runtime) == runtime
   expect taint_join(runtime, ghost_taint) == ghost_taint
@@ -90,6 +116,11 @@ example "v0.9 track2 taint, pub ghost, and decimal parameter policies"
   expect not decimal_params_valid(39, 2)
   expect not decimal_params_valid(5, 6)
   expect not decimal_params_valid(5, -1)
+  expect decimal_add_precision_ok(10, 2, 10, 4)
+  expect not decimal_add_precision_ok(38, 0, 1, 0)
+  expect not decimal_add_precision_ok(30, 0, 10, 10)
+  expect decimal_mul_precision_ok(19, 19)
+  expect not decimal_mul_precision_ok(20, 19)
 }
 
 enum Track2ParityCase = pub_ghost_rule | ghost_in_guard | ghost_in_return | ghost_in_runtime_assign | ghost_in_ghost_block | decimal_valid_38_38 | decimal_bad_p39 | decimal_bad_s_gt_p
@@ -99,4 +130,59 @@ law live_v09_track2_parity [pure]
 {
   for any c: Track2ParityCase:
     live_v09_track2_case(c)
+}
+
+law live_ghost_sink_and_erasure_parity [pure]
+  because "Live ghost taint blocks every runtime sink while preserving non-ghost behavior and erasing cascading ghost-only lets in TS and Python without KeyError."
+{
+  for any sink: GhostSink:
+    live_ghost_sink_check(sink) == ghost_sink_allowed(ghost_taint, sink)
+}
+
+law live_ghost_erasure_targets_ok [pure]
+  because "Ghost-only and cascading let bindings, ghost assignment RHS next_seq rejection (E320), and stripGhostIr preservation hold across TS and Python."
+{
+  for any is_ts: Bool:
+    live_ghost_erasure_parity(is_ts)
+}
+
+law live_decimal_add_precision_parity [pure]
+  because "Live typechecker E329 for Decimal addition/subtraction matches decimal_add_precision_ok across operand precisions and scales."
+{
+  for any p1: Int(min: 1, max: 38), s1: Int(min: 0, max: 38), p2: Int(min: 1, max: 38), s2: Int(min: 0, max: 38):
+    (s1 <= p1 and s2 <= p2) implies (live_decimal_add_ok(p1, s1, p2, s2) == decimal_add_precision_ok(p1, s1, p2, s2))
+}
+
+law live_decimal_mul_precision_parity [pure]
+  because "Live typechecker E329 for Decimal multiplication matches decimal_mul_precision_ok across operand precisions, and Decimal division is rejected (E330)."
+{
+  for any p1: Int(min: 1, max: 38), p2: Int(min: 1, max: 38):
+    live_decimal_mul_ok(p1, p2) == decimal_mul_precision_ok(p1, p2)
+}
+
+law live_decimal_rounding_all_modes_parity [pure]
+  because "All six Decimal rounding modes agree across Core, TS, and Python on signed half-way and fractional values."
+{
+  for any mode: DecimalRoundMode, half_step: Int(min: -5, max: 5):
+    live_decimal_round_matches(mode, half_step)
+}
+
+law live_decimal_sum_final_overflow_parity [pure]
+  because "Decimal sum checks overflow only on the final total so Decimal(38, 0) [10^38 - 1, 1, -1] succeeds across Core, TS, and Python (bug C3)."
+{
+  live_decimal_sum_final_overflow_ok()
+}
+
+law live_interval_algebra_parity [pure]
+  because "Interval empty non-overlap, overlap symmetry, contains-implies-overlap, intersect-iff-overlap, and non-negative span hold across Core, TS, and Python."
+{
+  for any a_lo: Int(min: -3, max: 3), a_hi: Int(min: -3, max: 3), b_lo: Int(min: -3, max: 3), b_hi: Int(min: -3, max: 3):
+    (a_lo <= a_hi and b_lo <= b_hi) implies live_interval_laws_ok(a_lo, a_hi, b_lo, b_hi)
+}
+
+law live_combinator_semantics_parity [pure]
+  because "Total combinators preserve nested Option<Option<T>>, eager sort_by, accumulator widening on fold (#15), Unicode order, enum declaration order in to_list (#16), and lazy min_of/max_of fallback (C2)."
+{
+  for any c: CombinatorCheck:
+    live_combinator_check(c)
 }

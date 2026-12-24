@@ -1,5 +1,6 @@
 import type { IrAction, IrArea, IrExpr, IrPat, IrPreEffect, IrQuery, IrRule } from '../../../core/ir/types.ts';
 import { visitIrEffect, visitIrExpr, visitIrOutcome } from '../../../core/ir/visit.ts';
+import { unwrapType } from '../../../core/types.ts';
 import { entityKeyStr, pySafeIdent, toPascal, type StoreAreaMeta } from './store-types.ts';
 
 /** Stdlib-only Python runtime helpers for `<area>_commands_canon.py` (exact prec=76 Decimal, Interval, Map, ordering). */
@@ -86,7 +87,11 @@ def _canon_sum_decimal(xs: Any, scale: int) -> Decimal:
             aligned = _canon_norm_dec(el.quantize(q))
             if aligned != el:
                 raise ValueError(f"Cannot align {el} to scale {scale}.")
-            total += aligned
+            total = _canon_norm_dec(total + aligned)
+        if not total.is_zero():
+            mant, _ = _canon_dec_to_int_exp(total)
+            if abs(mant) >= 10 ** 38:
+                raise ValueError(f"Decimal {total} exceeds precision 38.")
         return _canon_norm_dec(total)
 
 def _canon_round_decimal(val: Decimal, scale: int, mode: str) -> Decimal:
@@ -174,15 +179,17 @@ def _div_int(a: int, b: int) -> int:
 def _mod_int(a: int, b: int) -> int:
     return a - _div_int(a, b) * b
 
-def _canon_to_list(xs: Any) -> tuple[Any, ...]:
-    return tuple(sorted(xs)) if isinstance(xs, (set, frozenset)) else tuple(xs)
+def _canon_to_list(xs: Any, ord_map: dict[str, int] | None = None) -> tuple[Any, ...]:
+    if isinstance(xs, (set, frozenset)):
+        return tuple(sorted(xs, key=lambda _x: ord_map[_x])) if ord_map is not None else tuple(sorted(xs))
+    return tuple(xs)
 
-def _canon_to_set(xs: Any) -> tuple[Any, ...]:
+def _canon_to_set(xs: Any, ord_map: dict[str, int] | None = None) -> tuple[Any, ...]:
     seen: list[Any] = []
     for x in xs:
         if x not in seen:
             seen.append(x)
-    return tuple(sorted(seen))
+    return tuple(sorted(seen, key=lambda _x: ord_map[_x])) if ord_map is not None else tuple(sorted(seen))
 
 def _map_get(m: Any, k: Any) -> Any:
     return next((mv for mk, mv in m if mk == k), None)
@@ -208,7 +215,16 @@ class _DescKey:
 /** Compiles an IR pattern into a Python boolean condition and collects variable bindings. */
 export function compilePatternCondPy(pat: IrPat, target: string, bindings: Map<string, string>): string {
   switch (pat.kind) {
-    case 'wildcard': case 'in_subset': case 'set': return 'True';
+    case 'wildcard': return 'True';
+    case 'in_subset': {
+      const su = unwrapType(pat.subset);
+      const mems = su.kind === 'subset' ? su.members : [];
+      return `(${target} in (${mems.map(m => JSON.stringify(m)).join(', ')}${mems.length === 1 ? ',' : ''}))`;
+    }
+    case 'set': {
+      const lit = pat.items.map(x => JSON.stringify(x)).join(', ');
+      return `(isinstance(${target}, (tuple, list, set, frozenset)) and frozenset(${target}) == frozenset([${lit}]))`;
+    }
     case 'paren': return compilePatternCondPy(pat.inner, target, bindings);
     case 'bool': return `(isinstance(${target}, bool) and ${target} is ${pat.value ? 'True' : 'False'})`;
     case 'none': return `(${target} is None)`;
@@ -303,6 +319,7 @@ class SimultaneousBatchBuilder:
     def __init__(self, tx: ${meta.pascalArea}StoreTx) -> None:
         self.tx = tx
         self._row_cache: dict[tuple[str, Any], Any] = {}
+        self._db_cache: dict[tuple[str, Any], Any] = {}
         self._state_cache: ${meta.stateRowClass} | None = None
         self._creates: dict[str, dict[Any, Any]] = {}
         self._updates: dict[str, dict[Any, tuple[Any, dict[str, Any]]]] = {}
@@ -319,6 +336,8 @@ class SimultaneousBatchBuilder:
         return self._state_cache
 
     def cache_row(self, cache_key: str, key: Any, row: Any) -> None:
+        if (cache_key, key) not in self._db_cache:
+            self._db_cache[(cache_key, key)] = row
         if (cache_key, key) not in self._row_cache:
             self._row_cache[(cache_key, key)] = row
 
@@ -326,35 +345,22 @@ class SimultaneousBatchBuilder:
         ck = (cache_key if cache_key is not None else entity, key)
         if ck not in self._row_cache:
             loaded = await loader()
-            self._row_cache[ck] = _MISSING if loaded is None else loaded
+            val0 = _MISSING if loaded is None else loaded
+            self._db_cache[ck] = val0
+            self._row_cache[ck] = val0
         val = self._row_cache[ck]
         return None if val is _MISSING else val
 
     def stage_create(self, entity: str, key: Any, row: Any) -> None:
         ent_creates = self._creates.setdefault(entity, {})
-        ent_del_created = self._deleted_created.get(entity)
-        ent_dels = self._deletes.get(entity, {})
-        if key in ent_creates and (ent_del_created is None or key not in ent_del_created):
+        if key in ent_creates:
             raise SpecUniqueConstraintError(f"Duplicate {entity} key {key!r}")
-        ck_prefix = self._CACHE_KEYS.get(entity, entity)
-        if key not in ent_dels and (ent_del_created is None or key not in ent_del_created):
-            if self._row_cache.get((ck_prefix, key), _MISSING) is not _MISSING:
-                raise SpecUniqueConstraintError(f"Duplicate {entity} key {key!r}")
-        ent_upds = self._updates.get(entity, {})
-        for idx_name, idx_fields in self._UNIQUE_INDEXES.get(entity, ()):
-            uval = tuple(getattr(row, fn) for fn in idx_fields)
-            for er in ent_creates.values():
-                if tuple(getattr(er, fn) for fn in idx_fields) == uval:
-                    raise SpecUniqueConstraintError(f"Duplicate {entity}.{idx_name} unique value {uval!r}")
-            for (ck_ent, ek), er in self._row_cache.items():
-                if ck_ent != ck_prefix or er is _MISSING or ek in ent_creates or ek in ent_dels or (ent_del_created is not None and ek in ent_del_created):
-                    continue
-                eff = _dc_replace(er, **ent_upds[ek][1]) if ek in ent_upds else er
-                if tuple(getattr(eff, fn) for fn in idx_fields) == uval:
-                    raise SpecUniqueConstraintError(f"Duplicate {entity}.{idx_name} unique value {uval!r}")
+        ent_del_created = self._deleted_created.get(entity)
         if ent_del_created is not None:
             ent_del_created.discard(key)
         ent_creates[key] = row
+        ck_prefix = self._CACHE_KEYS.get(entity, entity)
+        self._row_cache[(ck_prefix, key)] = row
 
     def stage_update(self, entity: str, key: Any, field: str, value: Any, before_row: Any) -> None:
         wk = (entity, key, field)
@@ -363,7 +369,10 @@ class SimultaneousBatchBuilder:
         self._written_fields.add(wk)
         staged_creates = self._creates.get(entity)
         if staged_creates is not None and key in staged_creates:
-            staged_creates[key] = _dc_replace(staged_creates[key], **{field: value})
+            updated = _dc_replace(staged_creates[key], **{field: value})
+            staged_creates[key] = updated
+            ck_prefix = self._CACHE_KEYS.get(entity, entity)
+            self._row_cache[(ck_prefix, key)] = updated
             return
         ent_upds = self._updates.setdefault(entity, {})
         if key not in ent_upds:
@@ -375,6 +384,11 @@ class SimultaneousBatchBuilder:
         if ent_creates is not None and key in ent_creates:
             del ent_creates[key]
             self._deleted_created.setdefault(entity, set()).add(key)
+            ck_prefix = self._CACHE_KEYS.get(entity, entity)
+            if (ck_prefix, key) in self._db_cache:
+                self._row_cache[(ck_prefix, key)] = self._db_cache[(ck_prefix, key)]
+            else:
+                self._row_cache.pop((ck_prefix, key), None)
             return
         self._deletes.setdefault(entity, {})[key] = before_row
 
@@ -409,6 +423,28 @@ class SimultaneousBatchBuilder:
         return bool(self._creates or self._updates or self._deletes or self._state_patch or self._seq_next)
 
     def build_batch(self) -> ${batchCls}:
+        for entity, ent_creates in self._creates.items():
+            ent_dels = self._deletes.get(entity, {})
+            ent_upds = self._updates.get(entity, {})
+            ck_prefix = self._CACHE_KEYS.get(entity, entity)
+            for key in ent_creates:
+                if key not in ent_dels and self._db_cache.get((ck_prefix, key), _MISSING) is not _MISSING:
+                    raise SpecUniqueConstraintError(f"Duplicate {entity} key {key!r}")
+            for idx_name, idx_fields in self._UNIQUE_INDEXES.get(entity, ()):
+                seen_u: set[Any] = set()
+                for (ck_ent, ek), er in self._db_cache.items():
+                    if ck_ent != ck_prefix or er is _MISSING or ek in ent_dels or ek in ent_creates:
+                        continue
+                    eff = _dc_replace(er, **ent_upds[ek][1]) if ek in ent_upds else er
+                    uval = tuple(getattr(eff, fn) for fn in idx_fields)
+                    if uval in seen_u:
+                        raise SpecUniqueConstraintError(f"Duplicate {entity}.{idx_name} unique value {uval!r}")
+                    seen_u.add(uval)
+                for eff in ent_creates.values():
+                    uval = tuple(getattr(eff, fn) for fn in idx_fields)
+                    if uval in seen_u:
+                        raise SpecUniqueConstraintError(f"Duplicate {entity}.{idx_name} unique value {uval!r}")
+                    seen_u.add(uval)
         st_patch = {**self._state_patch, **self._seq_next}
         return ${batchCls}(`);
   for (const ent of meta.localEntities) {

@@ -23,8 +23,11 @@ function resolveTaggedVariantSpec(
   opts: CodecOptions,
 ): { readonly tagField: string; readonly tag: string | boolean } {
   const vCfg = opts.variants?.[vn];
-  if (vCfg !== undefined) return { tagField: vCfg.tag_field, tag: vCfg.tag };
   const hasNamed = u.namedVariants !== undefined && u.namedVariants.size > 0;
+  if (vCfg !== undefined) {
+    const tagField = vCfg.tag_field || opts.tag_field || (hasNamed ? 'tag' : 'kind');
+    return { tagField, tag: vCfg.tag };
+  }
   if (hasNamed || opts.tag_field !== undefined || opts.strip_prefix !== undefined || opts.content_field !== undefined) {
     return { tagField: opts.tag_field ?? (hasNamed ? 'tag' : 'kind'), tag: resolveUnionVariantWireTag(vn, opts) };
   }
@@ -260,7 +263,7 @@ export function emitPyUnionHelpers(
         '        return _out',
       );
     } else if (vCfg !== undefined) {
-      const items = [`${JSON.stringify(vCfg.tag_field)}: ${pyLit(vCfg.tag)}`];
+      const items = [`${JSON.stringify(spec.tagField)}: ${pyLit(spec.tag)}`];
       argTs.forEach((at, i) => {
         const fn = vCfg.fields?.[i] ?? resolveWireFieldName(`arg${i}`, opts);
         items.push(`${JSON.stringify(fn)}: ${compilePyCodecConvertExpr(`v.args[${i}]`, at, wireCtx, meta, opts, 'from', oracleCtx)}`);
@@ -290,7 +293,7 @@ export function emitPyUnionHelpers(
       const outVar = emitPyNamedFieldDecodeBlock(lines, '        ', 'obj', 'errs', namedFields, wireCtx, meta, vOpts, [`${JSON.stringify(spec.tagField)}: ${pyLit(spec.tag)}`], checkTaggedExtra || vOpts.extra_keys !== undefined, spec.tagField);
       lines.push(`        return ${outVar}`);
     } else if (vCfg !== undefined) {
-      const items = [`${JSON.stringify(vCfg.tag_field)}: ${pyLit(vCfg.tag)}`];
+      const items = [`${JSON.stringify(spec.tagField)}: ${pyLit(spec.tag)}`];
       argTs.forEach((at, i) => {
         const fn = vCfg.fields?.[i] ?? resolveWireFieldName(`arg${i}`, opts);
         items.push(`${JSON.stringify(fn)}: ${compilePyDecodeValueExpr(`obj.get(${JSON.stringify(fn)}, _MISSING)`, at, `_jp(path, ${JSON.stringify(fn)})`, 'errs', wireCtx, meta, opts)}`);

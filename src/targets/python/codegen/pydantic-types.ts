@@ -555,7 +555,7 @@ function emitPydanticUnionDecl(
   const hasNamed = u.namedVariants !== undefined && u.namedVariants.size > 0;
   for (const [vn, argTs] of variants) {
     const vCfg = opts.variants?.[vn];
-    const tagField = vCfg?.tag_field ?? opts.tag_field ?? (hasNamed ? 'tag' : 'kind');
+    const tagField = (vCfg?.tag_field ? vCfg.tag_field : undefined) ?? opts.tag_field ?? (hasNamed ? 'tag' : 'kind');
     const tagVal = vCfg?.tag ?? resolveUnionVariantWireTag(vn, opts);
     tagFields.add(tagField);
     if (typeof tagVal !== 'string') allStringTags = false;

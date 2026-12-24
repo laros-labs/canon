@@ -131,7 +131,8 @@ export function buildV09ContractMetaIndex(
         pushToMap(recordsByFieldSet, rec.fieldSetKey, rec);
       } else if (u.kind === 'union' && u.variants.size >= 2 && opts.union_style !== 'untagged_exclusive') {
         const entries = [...u.variants.entries()];
-        const tagMetas = entries.map(([vn]) => resolveUnionTagMeta(vn, u.namedVariants?.has(vn) === true, opts));
+        const hasNamed = u.namedVariants !== undefined && u.namedVariants.size > 0;
+        const tagMetas = entries.map(([vn]) => resolveUnionTagMeta(vn, hasNamed, opts));
         const tagField = tagMetas[0]!.tagField;
         if (tagMetas.every(tm => tm.tagField === tagField)) {
           const wireTags = tagMetas.map(tm => String(tm.wireTag));

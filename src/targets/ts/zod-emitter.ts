@@ -117,7 +117,7 @@ function wireDiffersFromDomain(t: SemType, meta: AppCodecMeta, opts: CodecOption
     case 'tuple':
       return u.elems.some(e => wireDiffersFromDomain(e, meta, opts, seen));
     case 'map':
-      return wireDiffersFromDomain(u.key, meta, opts, seen) || wireDiffersFromDomain(u.value, meta, opts, seen);
+      return true;
     default:
       return false;
   }
@@ -183,6 +183,21 @@ function emitCodecConvertExpr(
       const elTs = u.elems.map(el => emitZodTypeTS(el, state, codecForType(el, state.meta, opts), mode));
       return `((_t: readonly [${elTs.join(', ')}]) => [${u.elems.map((el, i) => rec(`_t[${i}]`, el)).join(', ')}] as const)(${val} as readonly [${elTs.join(', ')}])`;
     }
+    case 'result': {
+      const mode = dir === 'decode' ? 'wire' : 'domain';
+      const okT = emitZodTypeTS(u.ok, state, codecForType(u.ok, state.meta, opts), mode);
+      const errT = emitZodTypeTS(u.err, state, codecForType(u.err, state.meta, opts), mode);
+      const rT = `({ readonly ok: true; readonly value: ${okT} } | { readonly ok: false; readonly value: ${errT} })`;
+      return `((_res: ${rT}) => _res.ok ? { ok: true as const, value: ${rec('_res.value', u.ok)} } : { ok: false as const, value: ${rec('_res.value', u.err)} })(${val} as ${rT})`;
+    }
+    case 'map': {
+      const mode = dir === 'decode' ? 'wire' : 'domain';
+      const kT = emitZodTypeTS(u.key, state, codecForType(u.key, state.meta, opts), mode);
+      const vT = emitZodTypeTS(u.value, state, codecForType(u.value, state.meta, opts), mode);
+      return dir === 'decode'
+        ? `new Map((${val} as readonly (readonly [${kT}, ${vT}])[]).map(([_k, _v]: readonly [${kT}, ${vT}]) => [${rec('_k', u.key)}, ${rec('_v', u.value)}] as const))`
+        : `[...(${val} as ReadonlyMap<${kT}, ${vT}>).entries()].map(([_k, _v]: readonly [${kT}, ${vT}]) => [${rec('_k', u.key)}, ${rec('_v', u.value)}] as const)`;
+    }
     case 'record': {
       const rOpts = u.area !== undefined && u.name !== undefined ? codecForTypeEntry(u.area, u.name, state.meta, state.meta.byAreaName?.get(u.area) ?? state.meta.areaCodec) : opts;
       const fields = [...u.fields.entries()].map(([fn, ft]) => {
@@ -198,7 +213,7 @@ function emitCodecConvertExpr(
       const branches = [...u.variants.entries()].map(([vn, argTs]) => {
         const nf = u.namedVariants?.get(vn);
         const vOpts = nf !== undefined ? resolveVariantCodecOptions(opts, vn, nf.map(f => f.name)) : opts;
-        const { tagField, wireTag } = resolveUnionTagMeta(vn, nf !== undefined, opts);
+        const { tagField, wireTag } = resolveUnionTagMeta(vn, u.namedVariants !== undefined && u.namedVariants.size > 0, opts);
         const tagLit = wireVariantTagLiteral(wireTag);
         const cKey = opts.content_field ?? 'args';
         if (dir === 'decode') {
@@ -333,7 +348,7 @@ function emitTypeDepthHelper(tsName: string, targetKey: string, u: Extract<SemTy
     const isUntagged = opts.union_style === 'untagged_exclusive';
     for (const [vn, argTs] of u.variants) {
       const nf = u.namedVariants?.get(vn);
-      const { tagField, wireTag } = resolveUnionTagMeta(vn, nf !== undefined, opts);
+      const { tagField, wireTag } = resolveUnionTagMeta(vn, u.namedVariants !== undefined && u.namedVariants.size > 0, opts);
       const checks: string[] = [];
       if (nf !== undefined) {
         const vOpts = resolveVariantCodecOptions(opts, vn, nf.map(f => f.name));

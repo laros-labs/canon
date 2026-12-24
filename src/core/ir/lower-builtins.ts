@@ -117,10 +117,21 @@ export function lowerBuiltinCall<C>(
     }
     case 'sum': {
       // Keep `sum([expr for x in set_expr where?])` direct in IR (no flattening) for Alloy bag sum.
-      const elemHint: SemType = hintU?.kind === 'duration' ? { kind: 'duration' } : { kind: 'int' };
+      const elemHint: SemType =
+        hintU?.kind === 'duration'
+          ? { kind: 'duration' }
+          : hintU?.kind === 'decimal'
+            ? hintU
+            : { kind: 'int' };
       const a0 = rawArgs[0] !== undefined ? lowerExpr(rawArgs[0], ctx, { kind: 'list', elem: elemHint }) : undefined;
       const u = a0 !== undefined ? unwrapType(a0.type) : undefined;
       const elemU = u !== undefined && (u.kind === 'set' || u.kind === 'list') ? unwrapType(u.elem) : undefined;
+      if (elemU?.kind === 'decimal') {
+        return { args: a0 !== undefined ? [a0] : [], type: { kind: 'decimal', precision: 38, scale: elemU.scale } };
+      }
+      if (elemU?.kind === 'never' && hintU?.kind === 'decimal') {
+        return { args: a0 !== undefined ? [a0] : [], type: { kind: 'decimal', precision: 38, scale: hintU.scale } };
+      }
       const retKind = elemU?.kind === 'duration' ? 'duration' : 'int';
       return { args: a0 !== undefined ? [a0] : [], type: { kind: retKind } };
     }

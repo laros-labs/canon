@@ -150,7 +150,15 @@ async function replayTraceOnAdapter(
   let active = false;
   try {
     const hasEntities = Object.values(initialState.entities).some(pool => pool instanceof Map && pool.size > 0);
-    if ((useHydrate || hasEntities) && typeof bound.adapter.hydrate === 'function') {
+    let differsFromInit = hasEntities;
+    if (!differsFromInit) {
+      try {
+        differsFromInit = !ctx.oracle.canonEq(initialState.state, ctx.oracle.createInitialState().state);
+      } catch {
+        differsFromInit = true;
+      }
+    }
+    if ((useHydrate || differsFromInit) && typeof bound.adapter.hydrate === 'function') {
       driver = await hydrateVerifiedDriver(bound.adapter, initialState, handles);
     } else {
       driver = await bound.adapter.init(initialState.atoms, handles.createInitHandles(initialState), initialState.imported);

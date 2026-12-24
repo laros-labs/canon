@@ -1,0 +1,24 @@
+canon 0.8
+
+fragment area canon_core
+
+example "oracle evaluation, abort severity, liveness, and owns specificity"
+  because "Canonical strings, integer division, example abort severity, and ownership weights agree with static policies."
+{
+  expect canonical_strings("𐀀", "") == ["", "𐀀"]
+  expect -7 div 3 == -2 and -7 mod 3 == -1
+  expect refinement_sampling_diagnostic(true, true) == none
+  expect refinement_sampling_diagnostic(true, false) == some("W309")
+  expect action_disposition(true, true, false) == refused
+  expect action_disposition(false, true, true) == disabled_by_requires
+  expect example_abort_verdict(unresolved_hole_abort, true, false) == skip_draft_hole_w414
+  expect example_abort_verdict(unresolved_hole_abort, false, false) == fail_example_e401
+  expect example_abort_verdict(unbound_external_fn_abort, false, false) == skip_external_fn_w411
+  expect example_abort_verdict(unbound_external_fn_abort, false, true) == example_step_ok
+  expect example_verdict_severity(skip_draft_hole_w414) == some(warning)
+  expect example_verdict_severity(fail_example_e401) == some(error)
+  expect action_liveness_verdict(true, false) == action_live
+  expect action_liveness_verdict(false, false) == dead_action_w412
+  expect owns_specificity_score(10, exact_file_pat) > owns_specificity_score(10, glob_pat)
+  expect owns_specificity_score(10, glob_pat) > owns_specificity_score(10, dir_prefix_pat)
+}

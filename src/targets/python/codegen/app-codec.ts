@@ -1,7 +1,8 @@
 import { codecForType, wireEnumMembers, type AppCodecMeta } from '../../../core/app-codec.ts';
 import type { Expr } from '../../../core/ast.ts';
 import { resolveFieldOptionMode, resolveUnionVariantWireTag, resolveVariantCodecOptions, resolveWireFieldName, resolveWireMemberName, type CodecOptions } from '../../../core/config-codec.ts';
-import { formatDecimal, pow10 } from '../../../core/eval/decimal.ts';
+import { pow10 } from '../../../core/eval/decimal.ts';
+import { evalPyClosedConstScalar, formatPyConstDecimalForField } from './pydantic-refinements.ts';
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import { pyCompareFnExprForType, pyFieldForType, pyFieldIdent, pyIdent, pyTypeKey, type PyCompileContext } from './context.ts';
@@ -208,7 +209,7 @@ export function compilePyCodecConvertExpr(
     }
     case 'duration':
       if (opts.temporal === 'temporal_api') return dir === 'to' ? `int(round(${expr}.total_seconds() * 1000))` : `_td(milliseconds=int(${expr}))`;
-      if (opts.temporal === 'iso_string') return dir === 'to' ? `_canon_parse_iso_duration_ms(${expr})` : `_canon_format_iso_duration_ms(${expr})`;
+      if (opts.temporal === 'iso_string') return dir === 'to' ? `(lambda _ds: _canon_parse_iso_duration_ms(_ds) if re.fullmatch(${PY_ISO_DUR_RX}, _ds) is not None else (_ for _ in ()).throw(ValueError(f'Invalid ISO duration: {_ds!r}')))(${expr})` : `_canon_format_iso_duration_ms(${expr})`;
       return expr;
     case 'timestamp':
       if (opts.temporal === 'temporal_api') {
@@ -354,7 +355,7 @@ export function compilePyDecodeValueExpr(
     }
     case 'duration':
       if (opts.temporal === 'temporal_api') return `_d_dur_dt(${rawExpr}, ${pathExpr}, ${errsVar})`;
-      if (opts.temporal === 'iso_string') return `_d_dur_iso_with(${rawExpr}, ${pathExpr}, ${errsVar}, DecodeError)`;
+      if (opts.temporal === 'iso_string') return `(lambda _rv: (${errsVar}.append(DecodeError(${pathExpr}, f'Invalid ISO duration: {_rv!r}')) or 'PT0S') if (isinstance(_rv, str) and re.fullmatch(${PY_ISO_DUR_RX}, _rv) is None) else _d_dur_iso_with(_rv, ${pathExpr}, ${errsVar}, DecodeError))(${rawExpr})`;
       return `_d_int(${rawExpr}, ${pathExpr}, ${errsVar})`;
     case 'timestamp':
       if (opts.temporal === 'temporal_api') return `_d_ts_dt(${rawExpr}, ${pathExpr}, ${errsVar})`;
@@ -436,87 +437,73 @@ export function compilePyDecodeValueExpr(
 
 export { resolveWireFieldName };
 
+const PY_ISO_DUR_RX = JSON.stringify('^(-)?P(?:(\\d+)D)?(?:T(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+)(?:\\.(\\d{1,3}))?S)?)?$');
+
 /** Compiles a Canon constant default expression into a Python wire literal expression. */
 export function compilePyDefaultWireExpr(expr: Expr, t: SemType, opts: CodecOptions, meta: AppCodecMeta): string {
   const u = unwrapType(t);
-  switch (expr.kind) {
-    case 'paren':
-      return compilePyDefaultWireExpr(expr.inner, t, opts, meta);
-    case 'unit':
-      return 'None';
-    case 'none':
-      return u.kind === 'option' && needsBoxedOption(u.elem) ? '{"tag": "none"}' : 'None';
-    case 'bool':
-      return expr.value ? 'True' : 'False';
-    case 'int':
-      if (u.kind === 'decimal') {
-        const formatted = formatDecimal({ kind: 'decimal', mantissa: BigInt(expr.value) * pow10(u.scale), scale: u.scale });
-        return opts.decimal === 'number' ? String(Number(formatted)) : JSON.stringify(formatted);
-      }
-      return String(expr.value);
-    case 'decimal': {
-      if (u.kind === 'decimal') {
-        const m = BigInt(expr.unscaled);
-        const diff = u.scale - expr.scale;
-        const mantissa = diff >= 0 ? m * pow10(diff) : m / pow10(-diff);
-        const formatted = formatDecimal({ kind: 'decimal', mantissa, scale: u.scale });
-        return opts.decimal === 'number' ? String(Number(formatted)) : JSON.stringify(formatted);
-      }
-      return opts.decimal === 'number' ? String(Number(expr.raw)) : JSON.stringify(expr.raw);
+  let e = expr;
+  while (e.kind === 'paren') e = e.inner;
+  if (e.kind === 'if') {
+    const cv = evalPyClosedConstScalar(e.cond);
+    if (cv === null || cv.kind !== 'bool') throw new Error('Default if-expression condition must evaluate to Bool');
+    return compilePyDefaultWireExpr(cv.value ? e.thenExpr : e.elseExpr, t, opts, meta);
+  }
+  const scalar = evalPyClosedConstScalar(e);
+  if (scalar !== null) {
+    switch (scalar.kind) {
+      case 'unit': return 'None';
+      case 'none': return u.kind === 'option' && needsBoxedOption(u.elem) ? '{"tag": "none"}' : 'None';
+      case 'bool': return scalar.value ? 'True' : 'False';
+      case 'int':
+        return u.kind === 'decimal'
+          ? formatPyConstDecimalForField({ kind: 'decimal', mantissa: scalar.value * pow10(u.scale), scale: u.scale }, u, opts)
+          : String(scalar.value);
+      case 'decimal': return formatPyConstDecimalForField(scalar.val, u, opts);
+      case 'string': return JSON.stringify(scalar.value);
     }
-    case 'string':
-      return JSON.stringify(expr.value);
-    case 'unary':
-      if (expr.op === '-' && expr.operand.kind === 'int') {
-        if (u.kind === 'decimal') {
-          const formatted = formatDecimal({ kind: 'decimal', mantissa: -BigInt(expr.operand.value) * pow10(u.scale), scale: u.scale });
-          return opts.decimal === 'number' ? String(Number(formatted)) : JSON.stringify(formatted);
-        }
-        return `(-${expr.operand.value})`;
-      }
-      if (expr.op === '-' && expr.operand.kind === 'decimal') {
-        if (u.kind === 'decimal') {
-          const m = -BigInt(expr.operand.unscaled);
-          const diff = u.scale - expr.operand.scale;
-          const mantissa = diff >= 0 ? m * pow10(diff) : m / pow10(-diff);
-          const formatted = formatDecimal({ kind: 'decimal', mantissa, scale: u.scale });
-          return opts.decimal === 'number' ? String(Number(formatted)) : JSON.stringify(formatted);
-        }
-        const negRaw = expr.operand.raw.startsWith('-') ? expr.operand.raw.slice(1) : `-${expr.operand.raw}`;
-        return opts.decimal === 'number' ? String(Number(negRaw)) : JSON.stringify(negRaw);
-      }
-      if (expr.op === 'not') return `(not ${compilePyDefaultWireExpr(expr.operand, { kind: 'bool' }, opts, meta)})`;
-      return 'None';
+  }
+  switch (e.kind) {
     case 'ref': {
-      const leaf = expr.name.segments[expr.name.segments.length - 1]?.name ?? '';
-      if (leaf === 'none' && expr.name.segments.length === 1) {
+      const leaf = e.name.segments[e.name.segments.length - 1]?.name ?? '';
+      if (leaf === 'none' && e.name.segments.length === 1) {
         return u.kind === 'option' && needsBoxedOption(u.elem) ? '{"tag": "none"}' : 'None';
       }
-      if (u.kind === 'enum' || u.kind === 'subset' || u.kind === 'lattice') {
-        return JSON.stringify(resolveWireMemberName(leaf, codecForType(u, meta, opts)));
+      const target = u.kind === 'option' ? unwrapType(u.elem) : u;
+      if (target.kind === 'enum' || target.kind === 'subset' || target.kind === 'lattice') {
+        return JSON.stringify(resolveWireMemberName(leaf, codecForType(target, meta, opts)));
+      }
+      if (target.kind === 'union') {
+        const uOpts = codecForType(target, meta, opts);
+        const vCfg = uOpts.variants?.[leaf];
+        const hasNamed = (target.namedVariants?.size ?? 0) > 0;
+        const tag = vCfg?.tag ?? resolveUnionVariantWireTag(leaf, uOpts);
+        if (uOpts.union_style === 'untagged_exclusive') return pyLit(tag);
+        const tagField = (vCfg?.tag_field ? vCfg.tag_field : undefined) ?? uOpts.tag_field ?? (hasNamed ? 'tag' : 'kind');
+        return `{${JSON.stringify(tagField)}: ${pyLit(tag)}}`;
       }
       return JSON.stringify(leaf);
     }
     case 'call':
     case 'builtin': {
-      const callee = expr.kind === 'builtin' ? expr.name : expr.callee.kind === 'ref' ? expr.callee.name.segments[expr.callee.name.segments.length - 1]?.name : undefined;
-      if (callee === 'some' && expr.args.length === 1 && u.kind === 'option') {
-        const inner = compilePyDefaultWireExpr(expr.args[0]!, u.elem, codecForType(u.elem, meta, opts), meta);
+      const callee = e.kind === 'builtin' ? e.name : e.callee.kind === 'ref' ? e.callee.name.segments[e.callee.name.segments.length - 1]?.name : undefined;
+      if (callee === 'some' && e.args.length === 1 && u.kind === 'option') {
+        const inner = compilePyDefaultWireExpr(e.args[0]!, u.elem, codecForType(u.elem, meta, opts), meta);
         return needsBoxedOption(u.elem) ? `{"tag": "some", "value": ${inner}}` : inner;
       }
-      if (callee === 'none' && expr.args.length === 0) {
+      if (callee === 'none' && e.args.length === 0) {
         return u.kind === 'option' && needsBoxedOption(u.elem) ? '{"tag": "none"}' : 'None';
       }
-      return 'None';
+      throw new Error(`Unsupported default call expression "${callee ?? e.kind}"`);
     }
     case 'list_lit':
     case 'set_lit': {
       const elemT = u.kind === 'list' || u.kind === 'set' ? u.elem : ({ kind: 'never' } as const);
       const elemOpts = codecForType(elemT, meta, opts);
-      return `[${expr.elements.map(el => compilePyDefaultWireExpr(el, elemT, elemOpts, meta)).join(', ')}]`;
+      return `[${e.elements.map(el => compilePyDefaultWireExpr(el, elemT, elemOpts, meta)).join(', ')}]`;
     }
     case 'tuple_lit': {
-      const items = expr.elements.map((el, i) => {
+      const items = e.elements.map((el, i) => {
         const et = u.kind === 'tuple' && i < u.elems.length ? u.elems[i]! : ({ kind: 'never' } as const);
         return compilePyDefaultWireExpr(el, et, codecForType(et, meta, opts), meta);
       });
@@ -525,7 +512,7 @@ export function compilePyDefaultWireExpr(expr: Expr, t: SemType, opts: CodecOpti
     case 'record_lit': {
       const rFallback = u.kind === 'record' && u.area !== undefined ? (meta.byAreaName?.get(u.area) ?? meta.areaCodec) : opts;
       const rOpts = codecForType(u, meta, rFallback);
-      const pairs = expr.fields.map(f => {
+      const pairs = e.fields.map(f => {
         const ft = u.kind === 'record' ? (u.fields.get(f.name.name) ?? ({ kind: 'never' } as const)) : ({ kind: 'never' } as const);
         const wk = resolveWireFieldName(f.name.name, rOpts);
         return `${JSON.stringify(wk)}: ${compilePyDefaultWireExpr(f.value, ft, codecForType(ft, meta, rOpts), meta)}`;
@@ -533,15 +520,15 @@ export function compilePyDefaultWireExpr(expr: Expr, t: SemType, opts: CodecOpti
       return `{${pairs.join(', ')}}`;
     }
     case 'named_variant_lit': {
-      const leaf = expr.name.segments[expr.name.segments.length - 1]?.name ?? '';
+      const leaf = e.name.segments[e.name.segments.length - 1]?.name ?? '';
       const uFallback = u.kind === 'union' ? (meta.byAreaName?.get(u.area) ?? meta.areaCodec) : opts;
       const uOpts = codecForType(u, meta, uFallback);
       const nfList = u.kind === 'union' ? u.namedVariants?.get(leaf) : undefined;
-      const initMap = new Map(expr.fields.map(f => [f.name.name, f.value] as const));
+      const initMap = new Map(e.fields.map(f => [f.name.name, f.value] as const));
       const pairs: string[] = [];
       if (uOpts.union_style !== 'untagged_exclusive') {
         const vCfg = uOpts.variants?.[leaf];
-        const tagField = vCfg?.tag_field ?? uOpts.tag_field ?? 'tag';
+        const tagField = (vCfg?.tag_field ? vCfg.tag_field : undefined) ?? uOpts.tag_field ?? 'tag';
         const tagVal = vCfg?.tag ?? resolveUnionVariantWireTag(leaf, uOpts);
         pairs.push(`${JSON.stringify(tagField)}: ${pyLit(tagVal)}`);
       }
@@ -559,7 +546,7 @@ export function compilePyDefaultWireExpr(expr: Expr, t: SemType, opts: CodecOpti
           pairs.push(`${JSON.stringify(wk)}: ${dv}`);
         }
       } else {
-        for (const f of expr.fields) {
+        for (const f of e.fields) {
           pairs.push(`${JSON.stringify(resolveWireFieldName(f.name.name, uOpts))}: ${compilePyDefaultWireExpr(f.value, { kind: 'never' }, uOpts, meta)}`);
         }
       }
@@ -570,11 +557,11 @@ export function compilePyDefaultWireExpr(expr: Expr, t: SemType, opts: CodecOpti
       const vt = u.kind === 'map' ? u.value : ({ kind: 'never' } as const);
       const kOpts = codecForType(kt, meta, opts);
       const vOpts = codecForType(vt, meta, opts);
-      return `[${expr.entries
+      return `[${e.entries
         .map(en => `(${compilePyDefaultWireExpr(en.key, kt, kOpts, meta)}, ${compilePyDefaultWireExpr(en.value, vt, vOpts, meta)})`)
         .join(', ')}]`;
     }
     default:
-      return 'None';
+      throw new Error(`Unsupported closed default expression kind "${e.kind}"`);
   }
 }

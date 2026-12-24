@@ -35,18 +35,103 @@ example "py-pydantic extra forbid and option null rejection"
   expect not py_pydantic_rejects_explicit_none(py_opt_nullish)
 }
 
-enum PyPydanticParityCase = extra_forbid_and_wrap | rejects_explicit_none_omit | field_constraints
+enum PyDurationVector = pdur_pt2h | pdur_pt1h2m3_5s | pdur_neg_pt5s | pdur_p1dt2h | pdur_pt0s | pdur_empty | pdur_bare_p | pdur_bare_pt | pdur_p1dt | pdur_p1y | pdur_plus_pt1s | pdur_pt1_0000s | pdur_pt1_0001s | pdur_abc
 
-grid py_pydantic_parity_policy(c: PyPydanticParityCase) -> Bool
-  because "Live pythonPydanticEmitter enforces extra='forbid', WrapValidator ambiguity guard, strict None rejection, and Field constraints."
+grid py_iso_duration_expected_valid(d: PyDurationVector) -> Bool
+  because "Pydantic v2 and py-app enforce the canonical ISO duration grammar (no +, no years/months, no empty P/PT/P1DT, at most 3 fractional seconds digits)."
 {
-  | c | => pass |
-  | _ | => true |
+  | d               | => valid |
+  | pdur_pt2h       | => true  |
+  | pdur_pt1h2m3_5s | => true  |
+  | pdur_neg_pt5s   | => true  |
+  | pdur_p1dt2h     | => true  |
+  | pdur_pt0s       | => true  |
+  | pdur_empty      | => false |
+  | pdur_bare_p     | => false |
+  | pdur_bare_pt    | => false |
+  | pdur_p1dt       | => false |
+  | pdur_p1y        | => false |
+  | pdur_plus_pt1s  | => false |
+  | pdur_pt1_0000s  | => false |
+  | pdur_pt1_0001s  | => false |
+  | pdur_abc        | => false |
 }
 
-law live_py_pydantic_parity [pure]
-  because "Live pythonPydanticEmitter output satisfies py_pydantic_parity_policy across every Track 1 scenario."
+enum PyDurationIntervalCase = piv_numeric_2h_10h_ok | piv_numeric_10h_2h_reject | piv_equal_ok | piv_neg_to_pos_ok
+
+grid py_duration_interval_expected_valid(c: PyDurationIntervalCase) -> Bool
+  because "Pydantic v2 Interval<Duration> enforces numeric duration ordering."
 {
-  for any c: PyPydanticParityCase:
-    live_py_pydantic_parity_case(c) == py_pydantic_parity_policy(c)
+  | c                         | => valid |
+  | piv_numeric_2h_10h_ok     | => true  |
+  | piv_numeric_10h_2h_reject | => false |
+  | piv_equal_ok              | => true  |
+  | piv_neg_to_pos_ok         | => true  |
+}
+
+enum PyTaggedUnionShape = pshape_all_positional | pshape_mixed_named_positional | pshape_all_named
+
+grid py_expected_union_discriminator(s: PyTaggedUnionShape) -> String
+  because "Python targets use tag when any variant is named and kind when all variants are positional or unit."
+{
+  | s                             | => disc   |
+  | pshape_all_positional         | => "kind" |
+  | pshape_mixed_named_positional | => "tag"  |
+  | pshape_all_named              | => "tag"  |
+}
+
+enum PyDefaultCase = pdvc_int_add | pdvc_dec_neg | pdvc_dec_scaled | pdvc_bool_not | pdvc_enum_member | pdvc_opt_none
+
+grid py_default_expected(d: PyDefaultCase) -> String
+  because "Python targets preserve exact evaluated values and Decimal scale for named union variant defaults."
+{
+  | d                | => expected |
+  | pdvc_int_add     | => "3"      |
+  | pdvc_dec_neg     | => "-1.50"  |
+  | pdvc_dec_scaled  | => "1.50"   |
+  | pdvc_bool_not    | => "true"   |
+  | pdvc_enum_member | => "active" |
+  | pdvc_opt_none    | => "null"   |
+}
+
+law live_py_option_none_runtime [pure]
+  because "Live Pydantic v2 models reject explicit JSON null iff py_pydantic_rejects_explicit_none holds."
+{
+  for any m: PyOptionMode:
+    live_py_rejects_explicit_none(m) == py_pydantic_rejects_explicit_none(m)
+}
+
+law live_py_extra_forbid_runtime [pure]
+  because "Live Pydantic v2 models reject unexpected keys iff py_pydantic_extra_forbid holds and enforce untagged exclusivity."
+{
+  for any is_untagged_exclusive: Bool, extra_keys_strict: Bool:
+    live_py_extra_key_rejected(is_untagged_exclusive, extra_keys_strict) == py_pydantic_extra_forbid(is_untagged_exclusive, extra_keys_strict)
+}
+
+law live_py_iso_duration_and_interval [pure]
+  because "Gate #5 (Python): live py-app and Pydantic v2 match py_iso_duration_expected_valid and enforce numeric Interval<Duration> ordering."
+{
+  for any d: PyDurationVector:
+    live_py_duration_ok(d, true) == py_iso_duration_expected_valid(d) and live_py_duration_ok(d, false) == py_iso_duration_expected_valid(d)
+}
+
+law live_py_interval_duration_ordering [pure]
+  because "Gate #5 (Python): live Pydantic v2 Interval<Duration> rejects reversed numeric durations like PT10H..PT2H."
+{
+  for any c: PyDurationIntervalCase:
+    live_py_interval_ok(c) == py_duration_interval_expected_valid(c)
+}
+
+law live_py_discriminator_consistency [pure]
+  because "Gate #5 (Python): live py-app and Pydantic v2 share one union-wide default discriminator."
+{
+  for any s: PyTaggedUnionShape:
+    live_py_union_discriminator(s, true) == py_expected_union_discriminator(s) and live_py_union_discriminator(s, false) == py_expected_union_discriminator(s)
+}
+
+law live_py_default_equivalence [pure]
+  because "Gate #7 (Python): live py-app and Pydantic v2 match canonical evaluated defaults including negative and scaled Decimal."
+{
+  for any d: PyDefaultCase:
+    live_py_default_value(d, true) == py_default_expected(d) and live_py_default_value(d, false) == py_default_expected(d)
 }

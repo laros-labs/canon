@@ -14,7 +14,7 @@ grid py_adapter_supports_fresh_replay(has_init: Bool, has_teardown: Bool) -> PyA
   | false    | false        | => py_replay_incomplete       |
 }
 
-grid py_adapter_requires_ghost_witness(has_ghost_entity: Bool, has_ghost_state: Bool) -> Bool
+pub grid py_adapter_requires_ghost_witness(has_ghost_entity: Bool, has_ghost_state: Bool) -> Bool
   because "Generated Python adapter hooks require ghost_witnesses iff at least one entity or state field is declared ghost."
 {
   | has_ghost_entity | has_ghost_state | => required |

@@ -353,7 +353,7 @@ def main():
     payload = json.loads(sys.stdin.read())
     for p in (payload["outGenDir"], payload["workspaceRoot"]):
         if p and p not in sys.path: sys.path.insert(0, p)
-    diags, crashes, tests_run, resolved_w411, hits, cov, vacuous_laws, failed_witnesses = [], [], 0, [], {}, {}, [], []
+    diags, crashes, tests_run, resolved_w411, hits, cov, vacuous_laws, law_hits, failed_witnesses = [], [], 0, [], {}, {}, [], [], []
     stats = {"actions_run": 0, "queries_run": 0, "states_evaluated": 0, "concurrency_trials": 0}
     try:
         _install_fresh_source_loader(payload["outGenDir"], payload["workspaceRoot"])
@@ -372,6 +372,8 @@ def main():
         if repro_mode not in ("witness-only", "binds-example-only"):
             law_ran, any_states = _run_laws(om, payload, hits, diags, stats, cov, vacuous_laws); tests_run += law_ran
             tests_run += _run_unbound_reachable_laws(om, payload, hits, diags, cov, vacuous_laws)
+            fc_runs_val = max(1, int(ver["fc_runs"]))
+            law_hits.extend({"law": _get(cl, "name"), "context": "model_only", "hits": int(hits[_get(cl, "name")]), "runs": fc_runs_val} for cl in (getattr(om, "CONDITIONAL_LAWS", ()) or ()) if not (_get(cl, "adapters") or []) and hits.get(_get(cl, "name"), 0) > 0)
         if repro_mode != "binds-example-only":
             tests_run += _replay_witnesses(om, payload.get("witnesses") or [], ad_cfgs, payload, diags, stats)
         if repro_mode not in ("witness-only", "binds-example-only"):
@@ -381,11 +383,13 @@ def main():
                 tests_run += ad_ran
                 if ad_ran > 0 and len(diags) == db:
                     vacuous_laws.extend({"law": _get(cl, "name"), "runs": ad_ran, "adapter": ad_cfg["name"], "obs": ad_cov.get(_get(cl, "name"))} for cl in (getattr(om, "CONDITIONAL_LAWS", ()) or ()) if _get(cl, "mode") == "reachable" and (not (_get(cl, "adapters") or []) or ad_cfg["name"] in _get(cl, "adapters")) and ad_hits.get(_get(cl, "name"), 0) == 0)
-            tests_run += _run_adapter_any_laws(om, ad_cfgs, any_states, payload, diags, stats, vacuous_laws)
+                if ad_ran > 0:
+                    law_hits.extend({"law": _get(cl, "name"), "context": "adapter_observed", "adapter": ad_cfg["name"], "hits": int(ad_hits[_get(cl, "name")]), "runs": ad_ran} for cl in (getattr(om, "CONDITIONAL_LAWS", ()) or ()) if _get(cl, "mode") == "reachable" and (not (_get(cl, "adapters") or []) or ad_cfg["name"] in _get(cl, "adapters")) and ad_hits.get(_get(cl, "name"), 0) > 0)
+            tests_run += _run_adapter_any_laws(om, ad_cfgs, any_states, payload, diags, stats, vacuous_laws, law_hits)
             if ver.get("concurrency"):
                 for ad_cfg in ad_cfgs: ct = _run_adapter_concurrency_tests(om, ad_cfg, payload, diags); tests_run += ct; stats["concurrency_trials"] += ct
             tests_run += _run_twin_adapters(om, ad_cfgs, payload, diags)
     except Exception as exc: crashes.append(f"{type(exc).__name__}: {exc}")
     finally: _close_runner_loop()
-    sys.stdout.write(json.dumps({"diagnostics": diags, "crashes": crashes, "testsRun": tests_run, "resolvedW411Examples": resolved_w411, "actionsRun": stats["actions_run"], "queriesRun": stats["queries_run"], "statesEvaluated": stats["states_evaluated"], "concurrencyTrials": stats["concurrency_trials"], "failedWitnesses": failed_witnesses, "vacuousLaws": vacuous_laws}))
+    sys.stdout.write(json.dumps({"diagnostics": diags, "crashes": crashes, "testsRun": tests_run, "resolvedW411Examples": resolved_w411, "actionsRun": stats["actions_run"], "queriesRun": stats["queries_run"], "statesEvaluated": stats["states_evaluated"], "concurrencyTrials": stats["concurrency_trials"], "failedWitnesses": failed_witnesses, "vacuousLaws": vacuous_laws, "lawHits": law_hits}))
 `;

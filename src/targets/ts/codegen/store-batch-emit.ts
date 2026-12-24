@@ -93,8 +93,10 @@ export function compilePatCondition(
       const parts = pat.items.map(it => compilePatCondition(it, scrutVar, ctx, bindings, bindTypes));
       return parts.length > 0 ? `(${parts.join(' || ')})` : 'false';
     }
-    case 'set':
-      return `(${JSON.stringify(pat.items)}.includes(${scrutVar}))`;
+    case 'set': {
+      const want = JSON.stringify(pat.items);
+      return `((_s: readonly unknown[], _w: readonly string[]) => { const _a = dedupSortBy(Array.isArray(_s) ? _s : Array.from(_s as Iterable<unknown>), _x => _x); return _a.length === _w.length && _w.every(_x => _a.some(_y => storeValuesEqual(_y, _x))); })(${scrutVar}, ${want})`;
+    }
     case 'in_subset': {
       const su = unwrapType(pat.subset);
       const mems = su.kind === 'subset' ? su.members : [];
@@ -303,11 +305,19 @@ export function emitBatchBuilder(lines: string[], plan: StoreAreaPlan): void {
     lines.push(`    return rows.map(r => { const t = storeKeyTag(r.${ent.keyField}); if (!this._cache_${tag}.has(t)) this._cache_${tag}.set(t, r); return this._cache_${tag}.get(t)!; });`);
     lines.push('  }');
     lines.push(`  async get${tag}ByKey(keys: readonly (${kT})[]): Promise<readonly ${rT}[]> {`);
-    lines.push(`    const missing = keys.filter(k => !this._cache_${tag}.has(storeKeyTag(k)));`);
+    if (isLocal) {
+      lines.push(`    const missing = keys.filter(k => { const t = storeKeyTag(k); return !this._creates_${ent.pascal}.has(t) && !this._cache_${tag}.has(t); });`);
+    } else {
+      lines.push(`    const missing = keys.filter(k => !this._cache_${tag}.has(storeKeyTag(k)));`);
+    }
     lines.push(`    if (missing.length > 0) this._seed_${tag}(await this.tx.${storeGetByKeyMethod(ent, depPrefix)}(missing));`);
     lines.push(`    const out: ${rT}[] = [];`);
     lines.push(`    const seen = new Set<string>();`);
-    lines.push(`    for (const k of keys) { const t = storeKeyTag(k); if (seen.has(t)) continue; seen.add(t); const r = this._cache_${tag}.get(t); if (r !== undefined) out.push(r); }`);
+    if (isLocal) {
+      lines.push(`    for (const k of keys) { const t = storeKeyTag(k); if (seen.has(t)) continue; seen.add(t); const r = this._creates_${ent.pascal}.get(t) ?? this._cache_${tag}.get(t); if (r !== undefined) out.push(r); }`);
+    } else {
+      lines.push(`    for (const k of keys) { const t = storeKeyTag(k); if (seen.has(t)) continue; seen.add(t); const r = this._cache_${tag}.get(t); if (r !== undefined) out.push(r); }`);
+    }
     lines.push(`    out.sort((a, b) => compareStoreValues(a.${ent.keyField}, b.${ent.keyField}));`);
     lines.push(`    return out;`);
     lines.push('  }');
@@ -341,20 +351,9 @@ export function emitBatchBuilder(lines: string[], plan: StoreAreaPlan): void {
       lines.push('  }');
       lines.push(`  create${ent.pascal}(row: ${rT}): void {`);
       lines.push(`    const kt = storeKeyTag(row.${ent.keyField});`);
-      lines.push(`    if (this._creates_${ent.pascal}.has(kt) && !this._deletedCreated_${ent.pascal}.has(kt)) throw new SpecUniqueConstraintError(\`Duplicate ${ent.name} key \${kt}\`);`);
-      lines.push(`    if (!this._deletes_${ent.pascal}.has(kt) && !this._deletedCreated_${ent.pascal}.has(kt) && this._cache_${ent.pascal}.has(kt)) throw new SpecUniqueConstraintError(\`Duplicate ${ent.name} key \${kt}\`);`);
-      for (const idx of ent.indexes.filter(i => i.kind === 'unique')) {
-        const uv = `_uk_${sanitizeIdent(idx.name)}`;
-        const rowTuple = `[${idx.fields.map(f => `row.${f}`).join(', ')}]`;
-        const erTuple = `[${idx.fields.map(f => `_er.${f}`).join(', ')}]`;
-        const effTuple = `[${idx.fields.map(f => `_eff.${f}`).join(', ')}]`;
-        lines.push(`    const ${uv} = storeKeyTag(${rowTuple});`);
-        lines.push(`    for (const _er of this._creates_${ent.pascal}.values()) if (storeKeyTag(${erTuple}) === ${uv}) throw new SpecUniqueConstraintError(\`Duplicate ${ent.name}.${idx.name} unique value \${${uv}}\`);`);
-        lines.push(`    for (const [_ek, _er] of this._cache_${ent.pascal}) { if (this._creates_${ent.pascal}.has(_ek) || this._deletes_${ent.pascal}.has(_ek) || this._deletedCreated_${ent.pascal}.has(_ek)) continue; const _eff = this._updates_${ent.pascal}.get(_ek)?.after ?? _er; if (storeKeyTag(${effTuple}) === ${uv}) throw new SpecUniqueConstraintError(\`Duplicate ${ent.name}.${idx.name} unique value \${${uv}}\`); }`);
-      }
+      lines.push(`    if (this._creates_${ent.pascal}.has(kt)) throw new SpecUniqueConstraintError(\`Duplicate ${ent.name} key \${kt}\`);`);
       lines.push(`    this._deletedCreated_${ent.pascal}.delete(kt);`);
       lines.push(`    this._creates_${ent.pascal}.set(kt, row);`);
-      lines.push(`    this._cache_${ent.pascal}.set(kt, row);`);
       lines.push('  }');
       lines.push(`  async assign${ent.pascal}Field<K extends Exclude<keyof ${rT}, ${JSON.stringify(ent.keyField)}>>(key: ${kT}, field: K, value: ${rT}[K]): Promise<void> {`);
       lines.push(`    const kt = storeKeyTag(key);`);
@@ -371,7 +370,7 @@ export function emitBatchBuilder(lines: string[], plan: StoreAreaPlan): void {
       lines.push('  }');
       lines.push(`  async delete${ent.pascal}(key: ${kT}): Promise<void> {`);
       lines.push(`    const kt = storeKeyTag(key);`);
-      lines.push(`    if (this._creates_${ent.pascal}.has(kt)) { this._creates_${ent.pascal}.delete(kt); this._cache_${ent.pascal}.delete(kt); this._deletedCreated_${ent.pascal}.add(kt); return; }`);
+      lines.push(`    if (this._creates_${ent.pascal}.has(kt)) { this._creates_${ent.pascal}.delete(kt); this._deletedCreated_${ent.pascal}.add(kt); return; }`);
       lines.push(`    const before = (await this.get${ent.pascal}Row(key))!;`);
       lines.push(`    this._deletes_${ent.pascal}.set(kt, { key, before });`);
       lines.push('  }');
@@ -416,6 +415,19 @@ export function emitBatchBuilder(lines: string[], plan: StoreAreaPlan): void {
   lines.push(`    return ${checks.length > 0 ? checks.join(' || ') : 'false'};`);
   lines.push('  }');
   lines.push(`  async buildBatch(): Promise<${plan.pascal}MutationBatch> {`);
+  for (const e of plan.entities) {
+    lines.push(`    for (const _kt of this._creates_${e.pascal}.keys()) {`);
+    lines.push(`      if (!this._deletes_${e.pascal}.has(_kt) && this._cache_${e.pascal}.has(_kt)) throw new SpecUniqueConstraintError(\`Duplicate ${e.name} key \${_kt}\`);`);
+    lines.push('    }');
+    for (const idx of e.indexes.filter(i => i.kind === 'unique')) {
+      const sVar = `_seen_${e.pascal}_${sanitizeIdent(idx.name)}`;
+      const tupleExpr = `[${idx.fields.map(f => `_eff.${f}`).join(', ')}]`;
+      lines.push(`    { const ${sVar} = new Set<string>();`);
+      lines.push(`      for (const [_ek, _er] of this._cache_${e.pascal}) { if (this._deletes_${e.pascal}.has(_ek)) continue; const _eff = this._updates_${e.pascal}.get(_ek)?.after ?? _er; const _ut = storeKeyTag(${tupleExpr}); if (${sVar}.has(_ut)) throw new SpecUniqueConstraintError(\`Duplicate ${e.name}.${idx.name} unique value \${_ut}\`); ${sVar}.add(_ut); }`);
+      lines.push(`      for (const _eff of this._creates_${e.pascal}.values()) { const _ut = storeKeyTag(${tupleExpr}); if (${sVar}.has(_ut)) throw new SpecUniqueConstraintError(\`Duplicate ${e.name}.${idx.name} unique value \${_ut}\`); ${sVar}.add(_ut); }`);
+      lines.push('    }');
+    }
+  }
   const parts: string[] = [];
   for (const e of plan.entities) {
     parts.push(`      ${e.name}: { creates: [...this._creates_${e.pascal}.values()], updates: [...this._updates_${e.pascal}.values()], deletes: [...this._deletes_${e.pascal}.values()] },`);

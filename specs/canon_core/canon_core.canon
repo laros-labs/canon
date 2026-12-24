@@ -26,10 +26,31 @@ area canon_core
   binds fn live_create_when_narrowing(pos: CreateWhenPosition) -> CreateWhenVerdict = "../../tests/dogfood-adapters/v088-core-binds.ts"::liveCreateWhenNarrowing
   binds fn live_refined_int_subtyping(pair: RefinedIntPair) -> SubtypeVerdict = "../../tests/dogfood-adapters/v088-core-binds.ts"::liveRefinedIntSubtyping
   binds fn live_fmt_effect_let(has_let_in_effect: Bool) -> FmtEffectVerdict = "../../tests/dogfood-adapters/v088-core-binds.ts"::liveFmtEffectLet
-  binds fn live_v09_core_disjoint_case(c: UntaggedDisjointCase) -> UntaggedDisjointVerdict = "../../tests/dogfood-adapters/v09-track1-binds.ts"::liveV09CoreDisjointCase
+  binds fn live_untagged_sym_verdict(opt: WireOptionMode, has_default: Bool, req_defaults: Bool, extra: ExtraKeysMode) -> UntaggedDisjointVerdict = "../../tests/dogfood-adapters/v09-track1-binds.ts"::liveUntaggedSymVerdict
+  binds fn live_untagged_asym_verdict(extra: ExtraKeysMode, ov: VariantOverrideMode) -> UntaggedDisjointVerdict = "../../tests/dogfood-adapters/v09-track1-binds.ts"::liveUntaggedAsymVerdict
+  binds fn live_temporal_e312(mode: TemporalWireMode, is_timestamp: Bool, peer_is_string: Bool) -> Bool = "../../tests/dogfood-adapters/v09-track1-binds.ts"::liveTemporalE312
+  binds fn live_decimal_e312(dec: DecimalWireMode, peer_is_string: Bool) -> Bool = "../../tests/dogfood-adapters/v09-track1-binds.ts"::liveDecimalE312
+  binds fn live_with_update_allowed(is_union: Bool) -> Bool = "../../tests/dogfood-adapters/v09-track1-binds.ts"::liveWithUpdateAllowed
+  binds fn live_discriminator_collision_e315(has_explicit_tag_field: Bool, collides_canon: Bool, collides_wire: Bool) -> Bool = "../../tests/dogfood-adapters/v09-track1-binds.ts"::liveDiscriminatorCollisionE315
+  binds fn live_core_default_value(d: CoreDefaultExprKind) -> String = "../../tests/dogfood-adapters/v09-track1-binds.ts"::liveCoreDefaultValue
   binds fn live_v09_track2_case(c: Track2ParityCase) -> Bool = "../../tests/dogfood-adapters/v09-track2-binds.ts"::liveV09Track2Case
+  binds fn live_ghost_sink_check(sink: GhostSink) -> Bool = "../../tests/dogfood-adapters/v09-track2-binds.ts"::liveGhostSinkCheck
+  binds fn live_ghost_erasure_parity(is_ts: Bool) -> Bool = "../../tests/dogfood-adapters/v09-track2-binds.ts"::liveGhostErasureParity
+  binds fn live_decimal_add_ok(p1: Int, s1: Int, p2: Int, s2: Int) -> Bool = "../../tests/dogfood-adapters/v09-track2-binds.ts"::liveDecimalAddOk
+  binds fn live_decimal_mul_ok(p1: Int, p2: Int) -> Bool = "../../tests/dogfood-adapters/v09-track2-binds.ts"::liveDecimalMulOk
+  binds fn live_decimal_round_matches(mode: DecimalRoundMode, half_step: Int) -> Bool = "../../tests/dogfood-adapters/v09-track2-binds.ts"::liveDecimalRoundMatches
+  binds fn live_decimal_sum_final_overflow_ok() -> Bool = "../../tests/dogfood-adapters/v09-track2-binds.ts"::liveDecimalSumFinalOverflowOk
+  binds fn live_interval_laws_ok(a_lo: Int, a_hi: Int, b_lo: Int, b_hi: Int) -> Bool = "../../tests/dogfood-adapters/v09-track2-binds.ts"::liveIntervalLawsOk
+  binds fn live_combinator_check(c: CombinatorCheck) -> Bool = "../../tests/dogfood-adapters/v09-track2-binds.ts"::liveCombinatorCheck
   binds fn live_v09_track3_case(c: Track3ParityCase) -> Bool = "../../tests/dogfood-adapters/v09-track3-binds.ts"::liveV09Track3Case
+  binds fn live_simultaneous_effect_case(c: SimultaneousEffectCase) -> Bool = "../../tests/dogfood-adapters/v09-track3-store-binds.ts"::liveSimultaneousEffectCase
+  binds fn live_gate3_create_destroy(pre: PreRowState) -> Bool = "../../tests/dogfood-adapters/v09-track3-store-binds.ts"::liveGate3CreateDestroy
+  binds fn live_gate3_tx_scenario(s: Gate3TxScenario) -> Bool = "../../tests/dogfood-adapters/v09-track3-store-binds.ts"::liveGate3TxScenario
+  binds fn live_gate4_role_auth(r: AuthRole) -> Bool = "../../tests/dogfood-adapters/v09-track3-store-binds.ts"::liveGate4RoleAuth
+  binds fn live_gate4_set_pattern(s: ExactSetPattern) -> Bool = "../../tests/dogfood-adapters/v09-track3-store-binds.ts"::liveGate4SetPattern
   binds fn live_v09_track4_case(c: Track4CoreParityCase) -> Bool = "../../tests/dogfood-adapters/v09-track4-binds.ts"::liveV09Track4CoreCase
+  binds fn live_track4_fingerprint_and_cache(m: FingerprintMutationKind) -> Bool = "../../tests/dogfood-adapters/v09-track4-binds.ts"::liveTrack4FingerprintAndCache
+  binds fn live_track4_directed_search(k: DirectedSearchKind) -> Bool = "../../tests/dogfood-adapters/v09-track4-binds.ts"::liveTrack4DirectedSearch
 
 lattice DiagnosticSeverity = warning < error
 
@@ -362,25 +383,4 @@ example "source and finite-decision contracts"
   expect not grid_domain_ok(true, 16_385, 16_385)
   expect not grid_domain_ok(true, 512, 65_537)
   expect not grid_domain_ok(false, 0, 0)
-}
-
-example "oracle evaluation, abort severity, liveness, and owns specificity"
-  because "Canonical strings, integer division, example abort severity, and ownership weights agree with static policies."
-{
-  expect canonical_strings("𐀀", "") == ["", "𐀀"]
-  expect -7 div 3 == -2 and -7 mod 3 == -1
-  expect refinement_sampling_diagnostic(true, true) == none
-  expect refinement_sampling_diagnostic(true, false) == some("W309")
-  expect action_disposition(true, true, false) == refused
-  expect action_disposition(false, true, true) == disabled_by_requires
-  expect example_abort_verdict(unresolved_hole_abort, true, false) == skip_draft_hole_w414
-  expect example_abort_verdict(unresolved_hole_abort, false, false) == fail_example_e401
-  expect example_abort_verdict(unbound_external_fn_abort, false, false) == skip_external_fn_w411
-  expect example_abort_verdict(unbound_external_fn_abort, false, true) == example_step_ok
-  expect example_verdict_severity(skip_draft_hole_w414) == some(warning)
-  expect example_verdict_severity(fail_example_e401) == some(error)
-  expect action_liveness_verdict(true, false) == action_live
-  expect action_liveness_verdict(false, false) == dead_action_w412
-  expect owns_specificity_score(10, exact_file_pat) > owns_specificity_score(10, glob_pat)
-  expect owns_specificity_score(10, glob_pat) > owns_specificity_score(10, dir_prefix_pat)
 }

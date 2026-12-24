@@ -11,6 +11,7 @@
  */
 
 import { unwrapType } from '../../../core/types.ts';
+import { adapterRequiresGhostWitness } from '../canon_typescript.rules.canon.ts';
 import {
   storeEntityKeyType,
   storeEntityRowType,
@@ -156,7 +157,11 @@ export function emitAdapterHooksFile(
   lines.push(`  readonly store: ${plan.pascal}StorePort;`);
   lines.push(`  inspectPhysicalRows(): Promise<${plan.pascal}RawRows>;`);
   lines.push(`  hydrateRows(rows: ${plan.pascal}RawRows): Promise<void>;`);
-  if (plan.hasGhostFields) {
+  const needsGhostWitness = adapterRequiresGhostWitness(
+    plan.entities.some(e => e.ghostFields.length > 0),
+    plan.ghostStateFields.length > 0,
+  );
+  if (needsGhostWitness) {
     lines.push(`  readonly ghostWitnesses: ${plan.pascal}GhostWitnesses<RawTxAudit>;`);
   }
   lines.push('}', '');

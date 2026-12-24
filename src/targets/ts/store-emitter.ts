@@ -104,7 +104,7 @@ export function generateTsStoreProgram(
     });
     files.push({
       path: storeAreaFilePath(dir, plan.area.areaName, inMemorySuffix),
-      content: emitInMemoryStoreFile(plan, storeImport, runtimeImport, depInMemoryImports),
+      content: emitInMemoryStoreFile(plan, storeImport, runtimeImport, depInMemoryImports, program),
     });
     files.push({
       path: storeAreaFilePath(dir, plan.area.areaName, adapterHooksSuffix),

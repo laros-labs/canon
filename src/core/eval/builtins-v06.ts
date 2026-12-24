@@ -161,7 +161,7 @@ export function evalV06Builtin(
         });
         return { kind: 'list', elements: sorted };
       }
-      return { kind: 'list', elements: s.elements };
+      return { kind: 'list', elements: [...s.elements].sort(compareCanonValues) };
     }
     case 'sum': {
       const col = ev(args[0]!);

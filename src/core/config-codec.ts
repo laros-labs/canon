@@ -23,6 +23,7 @@ export interface CodecVariantConfig {
   readonly tag_field: string;
   readonly tag: string | boolean;
   readonly fields?: readonly string[];
+  readonly field_map?: Readonly<Record<string, string>>;
   readonly field_options?: Readonly<Record<string, CodecFieldOptionMode>>;
   readonly field_case?: CodecFieldCase;
   readonly option?: CodecOptionMode;
@@ -179,6 +180,9 @@ export function resolveVariantCodecOptions(
       if (override !== undefined) mergedFields[fieldNames[i]!] = override;
     }
   }
+  if (vCfg.field_map !== undefined) {
+    mergedFields = { ...(mergedFields ?? {}), ...vCfg.field_map };
+  }
   const hasOverride =
     mergedFields !== undefined ||
     vCfg.field_options !== undefined ||
@@ -268,6 +272,7 @@ function parseVariantsOrEnumMap(
     readonly tagField?: string;
     readonly tag?: string | boolean;
     readonly fields?: readonly string[];
+    readonly field_map?: Readonly<Record<string, string>>;
     readonly field_options?: Readonly<Record<string, CodecFieldOptionMode>>;
     readonly field_case?: CodecFieldCase;
     readonly option?: CodecOptionMode;
@@ -290,6 +295,7 @@ function parseVariantsOrEnumMap(
     let tagField: string | undefined;
     let tag: string | boolean | undefined;
     let fields: string[] | undefined;
+    let field_map: Readonly<Record<string, string>> | undefined;
     let field_options: Readonly<Record<string, CodecFieldOptionMode>> | undefined;
     let field_case: CodecFieldCase | undefined;
     let option: CodecOptionMode | undefined;
@@ -302,6 +308,9 @@ function parseVariantsOrEnumMap(
         if (lu.kind === 'list_lit') {
           const parsed = lu.elements.map(asStrLit).filter((s): s is string => s !== undefined);
           if (parsed.length === lu.elements.length) fields = parsed;
+        } else if (lu.kind === 'record_lit') {
+          const mapped = parseFieldStringMap(lu);
+          if (mapped !== undefined && Object.keys(mapped).length > 0) field_map = mapped;
         }
       } else if (sub.name.name === 'field_options') {
         const m = parseFieldOptionMap(sub.value);
@@ -320,6 +329,7 @@ function parseVariantsOrEnumMap(
     if (
       tag !== undefined ||
       fields !== undefined ||
+      field_map !== undefined ||
       field_options !== undefined ||
       field_case !== undefined ||
       option !== undefined ||
@@ -330,6 +340,7 @@ function parseVariantsOrEnumMap(
         ...(tagField !== undefined ? { tagField } : {}),
         ...(tag !== undefined ? { tag } : {}),
         ...(fields !== undefined ? { fields } : {}),
+        ...(field_map !== undefined ? { field_map } : {}),
         ...(field_options !== undefined ? { field_options } : {}),
         ...(field_case !== undefined ? { field_case } : {}),
         ...(option !== undefined ? { option } : {}),
@@ -344,6 +355,7 @@ function parseVariantsOrEnumMap(
       tag_field: resolvedTagField,
       tag: rv.tag ?? rv.name,
       ...(rv.fields !== undefined ? { fields: rv.fields } : {}),
+      ...(rv.field_map !== undefined ? { field_map: rv.field_map } : {}),
       ...(rv.field_options !== undefined ? { field_options: rv.field_options } : {}),
       ...(rv.field_case !== undefined ? { field_case: rv.field_case } : {}),
       ...(rv.option !== undefined ? { option: rv.option } : {}),

@@ -2,18 +2,18 @@ canon 0.9
 
 fragment area canon_python
 
-enum PyStoreWitnessRequirement = py_witness_omitted | py_witness_optional | py_witness_required
+enum PyStoreWitnessRequirement = py_witness_omitted | py_witness_required
 
 enum PyStoreAccessMode = py_access_read_only | py_access_read_write
 
-grid py_ghost_witness_requirement(has_choose: Bool, has_ghost_state: Bool) -> PyStoreWitnessRequirement
-  because "Generated Python StorePort Protocols require ghost_witnesses only when an exported action depends on ghost state."
+grid py_ghost_witness_requirement(has_ghost_entity: Bool, has_ghost_state: Bool) -> PyStoreWitnessRequirement
+  because "Section 6: Generated Python StorePort adapter hooks require ghost_witnesses iff any entity or state field is declared ghost, and omit it when neither is ghost."
 {
-  | has_choose | has_ghost_state | => requirement          |
-  | false      | false           | => py_witness_omitted   |
-  | true       | false           | => py_witness_optional  |
-  | false      | true            | => py_witness_required  |
-  | true       | true            | => py_witness_required  |
+  | has_ghost_entity | has_ghost_state | => requirement         |
+  | false            | false           | => py_witness_omitted  |
+  | true             | false           | => py_witness_required |
+  | false            | true            | => py_witness_required |
+  | true             | true            | => py_witness_required |
 }
 
 grid py_store_protocol_access_mode(is_local_area: Bool, is_reads_dep: Bool) -> PyStoreAccessMode
@@ -30,6 +30,13 @@ rule py_store_protocol_read_only_for_reads(is_reads_dep: Bool) -> Bool
   because "Cross-area reads dependencies in Python StorePort Protocols must remain strictly read-only."
   = py_store_protocol_access_mode(false, is_reads_dep) == py_access_read_only
 
+law py_store_ghost_witness_biconditional [pure]
+  because "Python StorePort ghost_witnesses requirement is strictly true iff any entity or state field is ghost."
+{
+  for any has_ghost_entity: Bool, has_ghost_state: Bool:
+    (py_ghost_witness_requirement(has_ghost_entity, has_ghost_state) == py_witness_required) == (has_ghost_entity or has_ghost_state)
+}
+
 enum PyStoreParityCase = ghost_witness_required | ghost_witness_omitted | reads_dep_read_only
 
 law live_py_store_parity [pure]
@@ -37,4 +44,11 @@ law live_py_store_parity [pure]
 {
   for any c: PyStoreParityCase:
     live_py_store_parity_case(c)
+}
+
+law live_py_store_ghost_witness_equiv [pure]
+  because "Live pythonStoreEmitter requires ghost_witnesses iff any entity or state field is declared ghost across all 4 boolean combinations."
+{
+  for any has_ghost_entity: Bool, has_ghost_state: Bool:
+    live_py_store_ghost_witness(has_ghost_entity, has_ghost_state) == (py_ghost_witness_requirement(has_ghost_entity, has_ghost_state) == py_witness_required)
 }

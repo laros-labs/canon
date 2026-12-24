@@ -1,4 +1,5 @@
 import type { ProgramEnv } from '../../../core/env.ts';
+import { pyAdapterRequiresGhostWitness } from '../canon_python.rules.canon.ts';
 import {
   pySafeIdent,
   pyStoreType,
@@ -127,7 +128,11 @@ export function emitStoreAdapterHooksPy(meta: StoreAreaMeta, program: ProgramEnv
   lines.push(`    store: ${meta.pascalArea}StorePort`);
   lines.push('    inspect_physical_rows: Callable[[], Any]');
   lines.push(`    hydrate_rows: Callable[[dict[str, list[Any]], ${meta.stateRowClass}], Any]`);
-  if (meta.hasAnyGhost) {
+  const needsGhostWitness = pyAdapterRequiresGhostWitness(
+    meta.localEntities.some(e => e.ghostFields.length > 0),
+    meta.ghostStateFields.length > 0,
+  );
+  if (needsGhostWitness) {
     lines.push('    ghost_witnesses: Callable[[Any], Any]');
     lines.push('    seed_ghost_witness: Callable[[dict[str, dict[Any, Any]], Any], Any] | None = None');
   }

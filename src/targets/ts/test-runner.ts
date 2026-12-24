@@ -416,9 +416,12 @@ export async function runAdapterModelTests(ctx: AreaRunnerContext, bound: Loaded
     }
   }
 
-  if (ctx.collectCoverage === true || (ctx.witnessCacheDir !== undefined && ctx.disableWitnessCache !== true)) {
+  const hasAdapterCondLaws = (oracle.CONDITIONAL_LAWS ?? []).some(
+    cl => cl.mode !== 'pure' && (cl.adapters.length === 0 || cl.adapters.includes(adapter.name) || cl.adapters.includes(bound.specName)),
+  );
+  if (ctx.collectCoverage === true || hasAdapterCondLaws || (ctx.witnessCacheDir !== undefined && ctx.disableWitnessCache !== true)) {
     const obRes = await runLawObligations(ctx, {
-      ...(ctx.witnessCacheDir !== undefined ? { witnessCacheDir: ctx.witnessCacheDir } : {}),
+      ...(ctx.witnessCacheDir !== undefined && ctx.disableWitnessCache !== true ? { witnessCacheDir: ctx.witnessCacheDir } : {}),
       ...(ctx.disableWitnessCache !== undefined ? { disableWitnessCache: ctx.disableWitnessCache } : {}),
       includeModel: false,
       adapters: [bound.specName],

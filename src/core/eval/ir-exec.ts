@@ -216,7 +216,7 @@ export function evalIrExpr(
     case 'quantified':
       return evalQuantifiedIrExpr(expr, env, irArea, area, program, selfVal, depth, stateReader, evalIrExpr);
     case 'unary': {
-      const val = ev(expr.operand);
+      const val = ev(expr.operand, env, expr.op === '-' ? expectedHint : undefined);
       if (expr.op === 'not') {
         if (val.kind !== 'bool') throw new EvalAbortError('Unary not requires bool.');
         return { kind: 'bool', value: !val.value };

@@ -1,15 +1,7 @@
 import { checkProgram, EmitterRegistry, emitProgram, lowerProgram, parse } from '../../src/core/index.ts';
-import { tsStoreEmitter } from '../../src/targets/ts/store-emitter.ts';
 import { pythonStoreEmitter } from '../../src/targets/python/store-emitter.ts';
-
-function checkInline(src: string, file = 'p.canon') {
-  const parsed = parse(src, file, { checkFileName: false });
-  if (parsed.ast === null) {
-    return { program: null, diagnostics: parsed.diagnostics };
-  }
-  const checked = checkProgram([{ file, ast: parsed.ast }]);
-  return { program: checked.program, diagnostics: [...parsed.diagnostics, ...checked.diagnostics] };
-}
+import { tsStoreEmitter } from '../../src/targets/ts/store-emitter.ts';
+import { checkInline } from './v09-track2-binds.ts';
 
 function checkMulti(files: readonly { readonly file: string; readonly src: string }[]) {
   const units = files.map(f => {
@@ -69,21 +61,38 @@ export function liveV09Track3Case(c: string): boolean {
   }
 }
 
-function storeSampleProgram(withGhost: boolean) {
+function storeGhostProgram(hasGhostEntity: boolean, hasGhostState: boolean) {
+  const ghostEntField = hasGhostEntity ? '\n  ghost var seen: Bool = false' : '';
+  const ghostEntInit = hasGhostEntity ? ', seen: false' : '';
+  const ghostStateField = hasGhostState ? '\n  ghost var note: Int = 0' : '';
+  const stateBlock = ghostStateField ? `state {${ghostStateField}\n}` : '';
   const depSrc = `canon 0.9\narea tenancy\npub entity Tenant { key id: String }\npub action add_tenant(id: String) -> Unit because "create tenant row" { let t = create Tenant { id: id } }`;
-  const ghostLine = withGhost ? '\n  ghost var seen: Bool = false' : '';
-  const ghostInit = withGhost ? ', seen: false' : '';
-  const localSrc = `canon 0.9\narea items\nreads tenancy\nuse tenancy::{Tenant}\nentity Item {\n  key id: String\n  static tenant: Tenant\n  var price: Decimal(10, 2) = 0.00${ghostLine}\n  index by_tenant(tenant)\n}\npub action put(id: String, t: Tenant, p: Decimal(10, 2)) -> Unit ! String because "create item row" {\n  refuse when exists(x in instances(Item): x.id == id) => "dup"\n  let it = create Item { id: id, tenant: t, price: p${ghostInit} }\n}\npub query list_for(t: Tenant) -> List<Item> because "list tenant items" { return [x for x in instances(Item) where x.tenant == t] }`;
+  const localSrc = `canon 0.9\narea items\nreads tenancy\nuse tenancy::{Tenant}\n${stateBlock}\nentity Item {\n  key id: String\n  static tenant: Tenant\n  var price: Decimal(10, 2) = 0.00${ghostEntField}\n  index by_tenant(tenant)\n}\npub action put(id: String, t: Tenant, p: Decimal(10, 2)) -> Unit ! String because "create item row" {\n  refuse when exists(x in instances(Item): x.id == id) => "dup"\n  let it = create Item { id: id, tenant: t, price: p${ghostEntInit} }\n}\npub query list_for(t: Tenant) -> List<Item> because "list tenant items" { return [x for x in instances(Item) where x.tenant == t] }`;
   return checkMulti([
     { file: 'tenancy.canon', src: depSrc },
     { file: 'items.canon', src: localSrc },
   ]).program;
 }
 
+export function liveTsStoreGhostWitness(hasGhostEntity: boolean, hasGhostState: boolean): boolean {
+  const reg = new EmitterRegistry().register(tsStoreEmitter);
+  const program = storeGhostProgram(hasGhostEntity, hasGhostState);
+  const out = emitProgram(program, { registry: reg, targets: ['ts-store'] });
+  const hooksFile = out[0]?.files.find(f => f.path.includes('items.adapter-hooks.canon.ts'))?.content ?? '';
+  return hooksFile.includes('readonly ghostWitnesses:');
+}
+
+export function livePyStoreGhostWitness(hasGhostEntity: boolean, hasGhostState: boolean): boolean {
+  const reg = new EmitterRegistry().register(pythonStoreEmitter);
+  const program = storeGhostProgram(hasGhostEntity, hasGhostState);
+  const out = emitProgram(program, { registry: reg, targets: ['py-store'] });
+  const hooksFile = out[0]?.files.find(f => f.path.includes('items_adapter_hooks_canon.py'))?.content ?? '';
+  return hooksFile.includes('ghost_witnesses: Callable[[Any], Any]');
+}
+
 export function liveTsStoreParityCase(c: string): boolean {
   const reg = new EmitterRegistry().register(tsStoreEmitter);
-  const withGhost = c === 'ghost_witness_required';
-  const program = storeSampleProgram(withGhost);
+  const program = storeGhostProgram(c === 'ghost_witness_required', false);
   const opts = c === 'metior_decimal_runtime' ? { 'ts-store': { codegen: { pub_only: true, areas: {}, imports: {}, decimal_runtime: 'metior' } } } : undefined;
   const out = emitProgram(program, { registry: reg, targets: ['ts-store'], ...(opts ? { targetOptions: opts } : {}) });
   const files = out[0]?.files ?? [];
@@ -106,8 +115,7 @@ export function liveTsStoreParityCase(c: string): boolean {
 
 export function livePyStoreParityCase(c: string): boolean {
   const reg = new EmitterRegistry().register(pythonStoreEmitter);
-  const withGhost = c === 'ghost_witness_required';
-  const program = storeSampleProgram(withGhost);
+  const program = storeGhostProgram(c === 'ghost_witness_required', false);
   const out = emitProgram(program, { registry: reg, targets: ['py-store'] });
   const files = out[0]?.files ?? [];
   const storeFile = files.find(f => f.path.includes('items_store_canon.py'))?.content ?? '';

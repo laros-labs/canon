@@ -24,6 +24,7 @@ import { PY_RUNNER_WITNESS_SCRIPT } from './py-runner-witness.ts';
 import {
   attachPythonFailureWitnesses,
   attachPythonVacuousDiagnostics,
+  type PyLawHitObs,
   type PyVacuousLawObs,
   type RawPyFailedWitness,
 } from './py-witness-out.ts';
@@ -39,6 +40,7 @@ export interface PythonAreaTestSummary {
   readonly concurrencyTrials?: number;
   readonly failedWitnesses?: readonly RawPyFailedWitness[];
   readonly vacuousLaws?: readonly PyVacuousLawObs[];
+  readonly lawHits?: readonly PyLawHitObs[];
 }
 
 interface RawPyDiagnostic {
@@ -63,6 +65,7 @@ interface PyRunnerResponse {
   readonly concurrencyTrials?: number;
   readonly failedWitnesses?: readonly RawPyFailedWitness[];
   readonly vacuousLaws?: readonly PyVacuousLawObs[];
+  readonly lawHits?: readonly PyLawHitObs[];
 }
 
 const toPos = (p: Position | undefined): Position => ({ line: p?.line ?? 1, col: p?.col ?? 1, offset: p?.offset ?? 0 });
@@ -367,5 +370,8 @@ export async function runPythonAreaTests(params: {
     queriesRun: res.data.queriesRun ?? 0,
     statesEvaluated: res.data.statesEvaluated ?? 0,
     concurrencyTrials: res.data.concurrencyTrials ?? 0,
+    ...(res.data.failedWitnesses !== undefined ? { failedWitnesses: res.data.failedWitnesses } : {}),
+    ...(res.data.vacuousLaws !== undefined ? { vacuousLaws: res.data.vacuousLaws } : {}),
+    ...(res.data.lawHits !== undefined ? { lawHits: res.data.lawHits } : {}),
   };
 }

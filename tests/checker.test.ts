@@ -353,7 +353,7 @@ enum S = a | b
       `canon 0.8
 area sample
 enum S = a | b
-  subset Sub = a | ghost
+  subset Sub = a | missing_member
 `,
       'E222',
     );

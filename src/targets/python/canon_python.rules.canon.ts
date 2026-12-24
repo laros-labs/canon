@@ -2,6 +2,9 @@
 
 import type { PyOptionMode } from "./canon_python.types.canon.ts";
 
+export function pyAdapterRequiresGhostWitness(has_ghost_entity: boolean, has_ghost_state: boolean): boolean {
+  return has_ghost_entity || has_ghost_state;
+}
 export function pyPydanticExtraForbid(is_untagged_exclusive: boolean, extra_keys_strict: boolean): boolean {
   return is_untagged_exclusive || extra_keys_strict;
 }

@@ -45,6 +45,51 @@ export const UNTAGGED_DISJOINT_VERDICT_MEMBERS: readonly ["disjoint_ok", "overla
 export function decodeUntaggedDisjointVerdict(raw: unknown): DecodeResult<UntaggedDisjointVerdict> { return _runDecoder(_dec_UntaggedDisjointVerdict, raw); }
 export function assertUntaggedDisjointVerdict(raw: unknown): UntaggedDisjointVerdict { return _runAsserter("UntaggedDisjointVerdict", decodeUntaggedDisjointVerdict, raw); }
 
+export type WirePrimitiveKind = "wpk_string" | "wpk_number";
+export const WIRE_PRIMITIVE_KIND_MEMBERS: readonly ["wpk_string", "wpk_number"] = /* @__PURE__ */ Object.freeze(["wpk_string", "wpk_number"] as const);
+export function decodeWirePrimitiveKind(raw: unknown): DecodeResult<WirePrimitiveKind> { return _runDecoder(_dec_WirePrimitiveKind, raw); }
+export function assertWirePrimitiveKind(raw: unknown): WirePrimitiveKind { return _runAsserter("WirePrimitiveKind", decodeWirePrimitiveKind, raw); }
+
+export type TemporalWireMode = "temporal_omitted" | "temporal_iso_string" | "temporal_temporal_api" | "temporal_epoch_ms";
+export const TEMPORAL_WIRE_MODE_MEMBERS: readonly ["temporal_omitted", "temporal_iso_string", "temporal_temporal_api", "temporal_epoch_ms"] = /* @__PURE__ */ Object.freeze(["temporal_omitted", "temporal_iso_string", "temporal_temporal_api", "temporal_epoch_ms"] as const);
+export function decodeTemporalWireMode(raw: unknown): DecodeResult<TemporalWireMode> { return _runDecoder(_dec_TemporalWireMode, raw); }
+export function assertTemporalWireMode(raw: unknown): TemporalWireMode { return _runAsserter("TemporalWireMode", decodeTemporalWireMode, raw); }
+
+export type DecimalWireMode = "dec_wire_string" | "dec_wire_number";
+export const DECIMAL_WIRE_MODE_MEMBERS: readonly ["dec_wire_string", "dec_wire_number"] = /* @__PURE__ */ Object.freeze(["dec_wire_string", "dec_wire_number"] as const);
+export function decodeDecimalWireMode(raw: unknown): DecodeResult<DecimalWireMode> { return _runDecoder(_dec_DecimalWireMode, raw); }
+export function assertDecimalWireMode(raw: unknown): DecimalWireMode { return _runAsserter("DecimalWireMode", decodeDecimalWireMode, raw); }
+
+export type TaggedDiscriminator = "disc_tag" | "disc_kind";
+export const TAGGED_DISCRIMINATOR_MEMBERS: readonly ["disc_tag", "disc_kind"] = /* @__PURE__ */ Object.freeze(["disc_tag", "disc_kind"] as const);
+export function decodeTaggedDiscriminator(raw: unknown): DecodeResult<TaggedDiscriminator> { return _runDecoder(_dec_TaggedDiscriminator, raw); }
+export function assertTaggedDiscriminator(raw: unknown): TaggedDiscriminator { return _runAsserter("TaggedDiscriminator", decodeTaggedDiscriminator, raw); }
+
+export type TaintLevel = "runtime" | "ghost_taint";
+export const TAINT_LEVEL_MEMBERS: readonly ["runtime", "ghost_taint"] = /* @__PURE__ */ Object.freeze(["runtime", "ghost_taint"] as const);
+export function decodeTaintLevel(raw: unknown): DecodeResult<TaintLevel> { return _runDecoder(_dec_TaintLevel, raw); }
+export function assertTaintLevel(raw: unknown): TaintLevel { return _runAsserter("TaintLevel", decodeTaintLevel, raw); }
+
+export type GhostSink = "runtime_expr" | "action_guard" | "action_return" | "runtime_mutation" | "ghost_context";
+export const GHOST_SINK_MEMBERS: readonly ["runtime_expr", "action_guard", "action_return", "runtime_mutation", "ghost_context"] = /* @__PURE__ */ Object.freeze(["runtime_expr", "action_guard", "action_return", "runtime_mutation", "ghost_context"] as const);
+export function decodeGhostSink(raw: unknown): DecodeResult<GhostSink> { return _runDecoder(_dec_GhostSink, raw); }
+export function assertGhostSink(raw: unknown): GhostSink { return _runAsserter("GhostSink", decodeGhostSink, raw); }
+
+export type IndexKind = "idx_key" | "idx_unique" | "idx_secondary";
+export const INDEX_KIND_MEMBERS: readonly ["idx_key", "idx_unique", "idx_secondary"] = /* @__PURE__ */ Object.freeze(["idx_key", "idx_unique", "idx_secondary"] as const);
+export function decodeIndexKind(raw: unknown): DecodeResult<IndexKind> { return _runDecoder(_dec_IndexKind, raw); }
+export function assertIndexKind(raw: unknown): IndexKind { return _runAsserter("IndexKind", decodeIndexKind, raw); }
+
+export type AcyclicCheckVerdict = "acyclic_ok" | "acyclic_reject_e425";
+export const ACYCLIC_CHECK_VERDICT_MEMBERS: readonly ["acyclic_ok", "acyclic_reject_e425"] = /* @__PURE__ */ Object.freeze(["acyclic_ok", "acyclic_reject_e425"] as const);
+export function decodeAcyclicCheckVerdict(raw: unknown): DecodeResult<AcyclicCheckVerdict> { return _runDecoder(_dec_AcyclicCheckVerdict, raw); }
+export function assertAcyclicCheckVerdict(raw: unknown): AcyclicCheckVerdict { return _runAsserter("AcyclicCheckVerdict", decodeAcyclicCheckVerdict, raw); }
+
+export type WitnessCacheStatus = "cache_fresh" | "cache_stale_spec" | "cache_stale_inputs" | "cache_invalid";
+export const WITNESS_CACHE_STATUS_MEMBERS: readonly ["cache_fresh", "cache_stale_spec", "cache_stale_inputs", "cache_invalid"] = /* @__PURE__ */ Object.freeze(["cache_fresh", "cache_stale_spec", "cache_stale_inputs", "cache_invalid"] as const);
+export function decodeWitnessCacheStatus(raw: unknown): DecodeResult<WitnessCacheStatus> { return _runDecoder(_dec_WitnessCacheStatus, raw); }
+export function assertWitnessCacheStatus(raw: unknown): WitnessCacheStatus { return _runAsserter("WitnessCacheStatus", decodeWitnessCacheStatus, raw); }
+
 
 
 type _O_CheckOutcome = "clean" | "warnings_only" | "errors_present";
@@ -55,6 +100,15 @@ type _O_ActiveTarget = "typescript" | "python";
 type _O_StepCheckVerdict = "step_ok" | "step_err_e506" | "step_err_e509";
 type _O_WireOptionMode = "opt_null" | "opt_omit" | "opt_undefined" | "opt_nullish";
 type _O_UntaggedDisjointVerdict = "disjoint_ok" | "overlap_e312" | "non_strict_e313";
+type _O_WirePrimitiveKind = "wpk_string" | "wpk_number";
+type _O_TemporalWireMode = "temporal_omitted" | "temporal_iso_string" | "temporal_temporal_api" | "temporal_epoch_ms";
+type _O_DecimalWireMode = "dec_wire_string" | "dec_wire_number";
+type _O_TaggedDiscriminator = "disc_tag" | "disc_kind";
+type _O_TaintLevel = "runtime" | "ghost_taint";
+type _O_GhostSink = "runtime_expr" | "action_guard" | "action_return" | "runtime_mutation" | "ghost_context";
+export type _O_IndexKind = "idx_key" | "idx_unique" | "idx_secondary";
+export type _O_AcyclicCheckVerdict = "acyclic_ok" | "acyclic_reject_e425";
+type _O_WitnessCacheStatus = "cache_fresh" | "cache_stale_spec" | "cache_stale_inputs" | "cache_invalid";
 const _mapTo_CheckOutcome: Readonly<Record<string, _O_CheckOutcome>> = { clean: "clean", warnings_only: "warnings_only", errors_present: "errors_present" };
 function _dec_CheckOutcome(raw: unknown, path: string, errs: DecodeError[]): CheckOutcome { return _dEnum(raw, path, errs, _mapTo_CheckOutcome, CHECK_OUTCOME_MEMBERS, "CheckOutcome") as CheckOutcome; }
 const _mapTo_ActionLivenessVerdict: Readonly<Record<string, _O_ActionLivenessVerdict>> = { action_live: "action_live", dead_action_w412: "dead_action_w412" };
@@ -71,3 +125,21 @@ const _mapTo_WireOptionMode: Readonly<Record<string, _O_WireOptionMode>> = { opt
 function _dec_WireOptionMode(raw: unknown, path: string, errs: DecodeError[]): WireOptionMode { return _dEnum(raw, path, errs, _mapTo_WireOptionMode, WIRE_OPTION_MODE_MEMBERS, "WireOptionMode") as WireOptionMode; }
 const _mapTo_UntaggedDisjointVerdict: Readonly<Record<string, _O_UntaggedDisjointVerdict>> = { disjoint_ok: "disjoint_ok", overlap_e312: "overlap_e312", non_strict_e313: "non_strict_e313" };
 function _dec_UntaggedDisjointVerdict(raw: unknown, path: string, errs: DecodeError[]): UntaggedDisjointVerdict { return _dEnum(raw, path, errs, _mapTo_UntaggedDisjointVerdict, UNTAGGED_DISJOINT_VERDICT_MEMBERS, "UntaggedDisjointVerdict") as UntaggedDisjointVerdict; }
+const _mapTo_WirePrimitiveKind: Readonly<Record<string, _O_WirePrimitiveKind>> = { wpk_string: "wpk_string", wpk_number: "wpk_number" };
+function _dec_WirePrimitiveKind(raw: unknown, path: string, errs: DecodeError[]): WirePrimitiveKind { return _dEnum(raw, path, errs, _mapTo_WirePrimitiveKind, WIRE_PRIMITIVE_KIND_MEMBERS, "WirePrimitiveKind") as WirePrimitiveKind; }
+const _mapTo_TemporalWireMode: Readonly<Record<string, _O_TemporalWireMode>> = { temporal_omitted: "temporal_omitted", temporal_iso_string: "temporal_iso_string", temporal_temporal_api: "temporal_temporal_api", temporal_epoch_ms: "temporal_epoch_ms" };
+function _dec_TemporalWireMode(raw: unknown, path: string, errs: DecodeError[]): TemporalWireMode { return _dEnum(raw, path, errs, _mapTo_TemporalWireMode, TEMPORAL_WIRE_MODE_MEMBERS, "TemporalWireMode") as TemporalWireMode; }
+const _mapTo_DecimalWireMode: Readonly<Record<string, _O_DecimalWireMode>> = { dec_wire_string: "dec_wire_string", dec_wire_number: "dec_wire_number" };
+function _dec_DecimalWireMode(raw: unknown, path: string, errs: DecodeError[]): DecimalWireMode { return _dEnum(raw, path, errs, _mapTo_DecimalWireMode, DECIMAL_WIRE_MODE_MEMBERS, "DecimalWireMode") as DecimalWireMode; }
+const _mapTo_TaggedDiscriminator: Readonly<Record<string, _O_TaggedDiscriminator>> = { disc_tag: "disc_tag", disc_kind: "disc_kind" };
+function _dec_TaggedDiscriminator(raw: unknown, path: string, errs: DecodeError[]): TaggedDiscriminator { return _dEnum(raw, path, errs, _mapTo_TaggedDiscriminator, TAGGED_DISCRIMINATOR_MEMBERS, "TaggedDiscriminator") as TaggedDiscriminator; }
+const _mapTo_TaintLevel: Readonly<Record<string, _O_TaintLevel>> = { runtime: "runtime", ghost_taint: "ghost_taint" };
+function _dec_TaintLevel(raw: unknown, path: string, errs: DecodeError[]): TaintLevel { return _dEnum(raw, path, errs, _mapTo_TaintLevel, TAINT_LEVEL_MEMBERS, "TaintLevel") as TaintLevel; }
+const _mapTo_GhostSink: Readonly<Record<string, _O_GhostSink>> = { runtime_expr: "runtime_expr", action_guard: "action_guard", action_return: "action_return", runtime_mutation: "runtime_mutation", ghost_context: "ghost_context" };
+function _dec_GhostSink(raw: unknown, path: string, errs: DecodeError[]): GhostSink { return _dEnum(raw, path, errs, _mapTo_GhostSink, GHOST_SINK_MEMBERS, "GhostSink") as GhostSink; }
+const _mapTo_IndexKind: Readonly<Record<string, _O_IndexKind>> = { idx_key: "idx_key", idx_unique: "idx_unique", idx_secondary: "idx_secondary" };
+function _dec_IndexKind(raw: unknown, path: string, errs: DecodeError[]): IndexKind { return _dEnum(raw, path, errs, _mapTo_IndexKind, INDEX_KIND_MEMBERS, "IndexKind") as IndexKind; }
+const _mapTo_AcyclicCheckVerdict: Readonly<Record<string, _O_AcyclicCheckVerdict>> = { acyclic_ok: "acyclic_ok", acyclic_reject_e425: "acyclic_reject_e425" };
+function _dec_AcyclicCheckVerdict(raw: unknown, path: string, errs: DecodeError[]): AcyclicCheckVerdict { return _dEnum(raw, path, errs, _mapTo_AcyclicCheckVerdict, ACYCLIC_CHECK_VERDICT_MEMBERS, "AcyclicCheckVerdict") as AcyclicCheckVerdict; }
+const _mapTo_WitnessCacheStatus: Readonly<Record<string, _O_WitnessCacheStatus>> = { cache_fresh: "cache_fresh", cache_stale_spec: "cache_stale_spec", cache_stale_inputs: "cache_stale_inputs", cache_invalid: "cache_invalid" };
+function _dec_WitnessCacheStatus(raw: unknown, path: string, errs: DecodeError[]): WitnessCacheStatus { return _dEnum(raw, path, errs, _mapTo_WitnessCacheStatus, WITNESS_CACHE_STATUS_MEMBERS, "WitnessCacheStatus") as WitnessCacheStatus; }

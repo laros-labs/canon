@@ -8,6 +8,7 @@
  * Zero Node/Bun/TypeScript imports.
  */
 
+import { obligationCountsAsCovered } from './canon_core.rules.canon.ts';
 import type { AreaEnv, ProgramEnv } from './env.ts';
 import { getOrLowerArea } from './ir/lower.ts';
 import type { IrLaw } from './ir/types.ts';
@@ -163,9 +164,13 @@ export function buildCoverageReport(outcomes: readonly ObligationOutcome[]): Cov
   for (const o of outcomes) {
     switch (o.status) {
       case 'covered':
-        covered += 1;
-        if (o.context === 'model_only') modelOnlyCovered += 1;
-        else adapterObservedCovered += 1;
+        if (obligationCountsAsCovered(o.guardHits > 0, true, false)) {
+          covered += 1;
+          if (o.context === 'model_only') modelOnlyCovered += 1;
+          else adapterObservedCovered += 1;
+        } else {
+          budgetExhausted += 1;
+        }
         break;
       case 'failed':
         failed += 1;

@@ -3,6 +3,8 @@
  * order-preserving delta-debugging trace shrinker. Zero Node/Bun/TypeScript imports.
  */
 
+import { witnessCacheVerdict } from '../canon_core.rules.canon.ts';
+import type { WitnessCacheStatus } from '../canon_core.types.canon.ts';
 import type { ProgramEnv } from '../env.ts';
 import { getOrLowerArea } from '../ir/lower.ts';
 import type { StateOrigin } from '../law-obligations.ts';
@@ -439,7 +441,8 @@ export function parseCoverageWitnessJson(raw: string, path = '<witness>'): Cover
 
 /** Checks whether a cached witness matches the expected law guard fingerprint. */
 export function checkWitnessCacheFreshness(w: CoverageWitnessFile, expectedFingerprint: string): 'fresh' | 'stale_spec' {
-  return w.guardFingerprint === expectedFingerprint ? 'fresh' : 'stale_spec';
+  const verdict: WitnessCacheStatus = witnessCacheVerdict(true, w.guardFingerprint === expectedFingerprint, true);
+  return verdict === 'cache_fresh' ? 'fresh' : 'stale_spec';
 }
 
 /** Returns a deterministic, collision-resistant safe filename for an obligation witness. */

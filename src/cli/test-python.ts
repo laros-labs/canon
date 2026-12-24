@@ -123,6 +123,7 @@ export async function executePythonAreasTestRun(params: PythonAreasTestParams): 
         ...(cliSeed !== undefined ? { cliSeed } : {}),
         diagnostics: res.diagnostics,
         ...(res.vacuousLaws !== undefined ? { vacuousLaws: res.vacuousLaws } : {}),
+        ...(res.lawHits !== undefined ? { lawHits: res.lawHits } : {}),
         ...(res.failedWitnesses !== undefined ? { failedWitnesses: res.failedWitnesses } : {}),
       });
       onObligationOutcomes(cov.report.obligations);

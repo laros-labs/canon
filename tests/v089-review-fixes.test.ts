@@ -371,7 +371,7 @@ law a_vacuous_first [pure]
   because "Runs first and is vacuous."
 {
   for any x: Int:
-    x == 999999 implies x > 0
+    x > 0 and x < 0 implies x == 0
 }
 
 law b_fails_second [pure]
@@ -385,7 +385,7 @@ law c_vacuous_third [pure]
   because "Declared after b_fails_second so never executes."
 {
   for any x: Int:
-    x == 888888 implies x > 0
+    x > 1 and x < 1 implies x == 0
 }
 `,
     });

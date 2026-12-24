@@ -843,8 +843,8 @@ KeepPrefixed = ""
 `,
       'specs/metior.canon': `canon 0.8
 area metior
-record Interval { lo: Int, hi: Int }
-rule validate_time_interval(iv: Interval) -> Bool because "lo <= hi across extreme 64/128-bit bounds." = iv.lo <= iv.hi
+record TimeSpan { lo: Int, hi: Int }
+rule validate_time_interval(iv: TimeSpan) -> Bool because "lo <= hi across extreme 64/128-bit bounds." = iv.lo <= iv.hi
 `,
       'specs/claim_types.canon': `canon 0.8
 area claim_types

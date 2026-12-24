@@ -176,15 +176,23 @@ export function compileStoreBuiltin(
       return compileExpr(args[0]!, ctx);
     case 'concat': return `[...(${compileExpr(args[0]!, ctx)}), ...(${compileExpr(args[1]!, ctx)})]`;
     case 'flatten': return `(${compileExpr(args[0]!, ctx)}).flat()`;
-    case 'union_all': return `dedupSortBy((${compileExpr(args[0]!, ctx)}).flat(), _x => _x)`;
+    case 'union_all': {
+      const elT = resU.kind === 'set' || resU.kind === 'list' ? resU.elem : args[0]!.type;
+      return `dedupSortBy((${compileExpr(args[0]!, ctx)}).flat(), _x => _x, ${storeCmpFnExpr(elT, ctx.plan)})`;
+    }
     case 'slice': {
       const s = ctx.usesBigInt ? `Number(${compileExpr(args[1]!, ctx)})` : compileExpr(args[1]!, ctx);
       const e = ctx.usesBigInt ? `Number(${compileExpr(args[2]!, ctx)})` : compileExpr(args[2]!, ctx);
       return `(${compileExpr(args[0]!, ctx)}).slice(Math.max(0, ${s}), Math.max(0, ${e}))`;
     }
-    case 'to_set': return `dedupSortBy(${compileExpr(args[0]!, ctx)}, _x => _x)`;
-    case 'to_list':
-      return unwrapType(args[0]!.type).kind === 'set' ? `dedupSortBy(${compileExpr(args[0]!, ctx)}, _x => _x)` : compileExpr(args[0]!, ctx);
+    case 'to_set': {
+      const elT = resU.kind === 'set' ? resU.elem : args[0]!.type;
+      return `dedupSortBy(${compileExpr(args[0]!, ctx)}, _x => _x, ${storeCmpFnExpr(elT, ctx.plan)})`;
+    }
+    case 'to_list': {
+      const a0u = unwrapType(args[0]!.type);
+      return a0u.kind === 'set' ? `dedupSortBy(${compileExpr(args[0]!, ctx)}, _x => _x, ${storeCmpFnExpr(a0u.elem, ctx.plan)})` : compileExpr(args[0]!, ctx);
+    }
     case 'first':
     case 'last': {
       const boxed = resU.kind === 'option' && needsBoxedOption(resU.elem);
@@ -219,8 +227,16 @@ export function compileStoreBuiltin(
       const vTs = mU.kind === 'map' ? storeTypeToTS(mU.value, ctx.plan) : 'unknown';
       return `((_m: readonly (readonly [${kTs}, ${vTs}])[], _k: unknown) => _m.filter(_p => !storeValuesEqual(_p[0], _k)))(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)})`;
     }
-    case 'keys': return `dedupSortBy((${compileExpr(args[0]!, ctx)}).map(_p => _p[0]), _x => _x)`;
-    case 'values': return `dedupSortBy((${compileExpr(args[0]!, ctx)}).map(_p => _p[1]), _x => _x)`;
+    case 'keys': {
+      const mu = unwrapType(args[0]!.type);
+      const cmp = mu.kind === 'map' ? storeCmpFnExpr(mu.key, ctx.plan) : 'compareStoreValues';
+      return `dedupSortBy((${compileExpr(args[0]!, ctx)}).map(_p => _p[0]), _x => _x, ${cmp})`;
+    }
+    case 'values': {
+      const mu = unwrapType(args[0]!.type);
+      const cmp = mu.kind === 'map' ? storeCmpFnExpr(mu.value, ctx.plan) : 'compareStoreValues';
+      return `dedupSortBy((${compileExpr(args[0]!, ctx)}).map(_p => _p[1]), _x => _x, ${cmp})`;
+    }
     case 'entries': return compileExpr(args[0]!, ctx);
     case 'unwrap_or': {
       const optU = unwrapType(args[0]!.type);
@@ -240,7 +256,7 @@ export function compileStoreBuiltin(
     case 'max_of': {
       const elTs = storeTypeToTS(resultType, ctx.plan);
       const op = name === 'min_of' ? '<= 0' : '>= 0';
-      return `((_xs: readonly (${elTs})[], _def: ${elTs}) => _xs.length === 0 ? _def : _xs.reduce((_a, _b) => ${storeCmpCallExpr(resultType, '_a', '_b', ctx.plan)} ${op} ? _a : _b))(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)})`;
+      return `(await (async () => { const _xs: readonly (${elTs})[] = ${compileExpr(args[0]!, ctx)}; if (_xs.length === 0) return ${compileExpr(args[1]!, ctx)}; return _xs.reduce((_a, _b) => ${storeCmpCallExpr(resultType, '_a', '_b', ctx.plan)} ${op} ? _a : _b); })())`;
     }
     case 'sum':
       return resU.kind === 'decimal'

@@ -28,6 +28,7 @@ import {
   compileStoreMapOf,
   findStoreEntityPlan,
   storeCmpCallExpr,
+  storeCmpFnExpr,
 } from './store-combinators-emit.ts';
 import {
   camelIdent,
@@ -124,7 +125,11 @@ function compileExpr(expr: IrExpr, ctx: CmdCtx): string {
     case 'record_lit': return `{ ${expr.fields.map(f => `${f.name}: ${compileExpr(f.value, ctx)}`).join(', ')} }`;
     case 'record_update': return `{ ...(${compileExpr(expr.target, ctx)}), ${expr.fields.map(f => `${f.name}: ${compileExpr(f.value, ctx)}`).join(', ')} }`;
     case 'list_lit': return `[${expr.elements.map(e => compileExpr(e, ctx)).join(', ')}]`;
-    case 'set_lit': return `dedupSortBy([${expr.elements.map(e => compileExpr(e, ctx)).join(', ')}], _x => _x)`;
+    case 'set_lit': {
+      const su = unwrapType(expr.type);
+      const cmp = su.kind === 'set' ? storeCmpFnExpr(su.elem, ctx.plan) : 'compareStoreValues';
+      return `dedupSortBy([${expr.elements.map(e => compileExpr(e, ctx)).join(', ')}], _x => _x, ${cmp})`;
+    }
     case 'tuple_lit': return `([${expr.elements.map(e => compileExpr(e, ctx)).join(', ')}] as const)`;
     case 'ctor_ref':
       return expr.ctorKind === 'union_nullary'
@@ -154,13 +159,18 @@ function compileExpr(expr: IrExpr, ctx: CmdCtx): string {
         case 'mod': return `((${l}) % (${r}))`;
         case 'in': return `((_lv: unknown, _rv: readonly unknown[]) => _rv.some(_el => storeValuesEqual(_lv, _el)))(${l}, ${r})`;
         case 'not in': return `((_lv: unknown, _rv: readonly unknown[]) => !_rv.some(_el => storeValuesEqual(_lv, _el)))(${l}, ${r})`;
-        case 'union': return `dedupSortBy([...(${l}), ...(${r})], _x => _x)`;
+        case 'union': {
+          const lu = unwrapType(expr.leftType);
+          const cmp = lu.kind === 'set' || lu.kind === 'list' ? storeCmpFnExpr(lu.elem, ctx.plan) : 'compareStoreValues';
+          return `dedupSortBy([...(${l}), ...(${r})], _x => _x, ${cmp})`;
+        }
         case 'inter':
         case 'diff': {
           const lu = unwrapType(expr.leftType);
           const elTs = lu.kind === 'set' || lu.kind === 'list' ? storeTypeToTS(lu.elem, ctx.plan) : 'unknown';
+          const cmp = lu.kind === 'set' || lu.kind === 'list' ? storeCmpFnExpr(lu.elem, ctx.plan) : 'compareStoreValues';
           const neg = expr.op === 'diff' ? '!' : '';
-          return `((_lv: readonly (${elTs})[], _rv: readonly unknown[]) => dedupSortBy(_lv.filter(_x => ${neg}_rv.some(_y => storeValuesEqual(_x, _y))), _x => _x))(${l}, ${r})`;
+          return `((_lv: readonly (${elTs})[], _rv: readonly unknown[]) => dedupSortBy(_lv.filter(_x => ${neg}_rv.some(_y => storeValuesEqual(_x, _y))), _x => _x, ${cmp}))(${l}, ${r})`;
         }
         case '..': {
           const numT = ctx.usesBigInt ? 'bigint' : 'number';
@@ -205,7 +215,7 @@ function compileExpr(expr: IrExpr, ctx: CmdCtx): string {
       const iv = vIdent(expr.item);
       const outVar = nextTemp(ctx, '_out');
       const sub = cloneCmdCtx(ctx, new Map([[expr.item, iv]]), new Map([[expr.item, expr.itemType]]));
-      const finalExpr = expr.kind === 'set_comp' ? `dedupSortBy(${outVar}, _x => _x)` : outVar;
+      const finalExpr = expr.kind === 'set_comp' ? `dedupSortBy(${outVar}, _x => _x, ${storeCmpFnExpr(expr.expr.type, ctx.plan)})` : outVar;
       if (expr.resolvedAccessPath !== undefined) {
         const ap = expr.resolvedAccessPath;
         const keyF = findEntityPlan(ctx.plan, ap.area, ap.entity)?.ent.keyField ?? 'id';
@@ -323,14 +333,26 @@ function emitActionFn(lines: string[], act: IrAction, plan: StoreAreaPlan): void
       const vn = vIdent(pe.name);
       const iv = vIdent(pe.item);
       const rawIter = compileExpr(pe.iter, ctx);
-      const iterCode = pe.collectionKind === 'set' ? `dedupSortBy(${rawIter}, _x => _x)` : rawIter;
+      const iterCode = pe.collectionKind === 'set' ? `dedupSortBy(${rawIter}, _x => _x, ${storeCmpFnExpr(pe.itemType, plan)})` : rawIter;
       const sub = cloneCmdCtx(ctx, new Map([[pe.item, iv]]), new Map([[pe.item, pe.itemType]]));
-      lines.push(`    const ${vn}: (${storeEntityKeyType(ent)})[] = [];`);
-      lines.push(`    for (const ${iv} of ${iterCode}) {`);
-      lines.push(`      const _row_${vn} = { ${pe.fields.map(f => `${f.name}: ${compileExpr(f.value, sub)}`).join(', ')} };`);
-      lines.push(`      _batch.create${ent.pascal}(_row_${vn});`);
-      lines.push(`      ${vn}.push(_row_${vn}.${ent.keyField});`);
-      lines.push(`    }`);
+      if (pe.collectionKind === 'set') {
+        const keyTs = storeTypeToTS(pe.itemType, plan);
+        const valTs = storeEntityKeyType(ent);
+        lines.push(`    const ${vn}: (readonly [${keyTs}, ${valTs}])[] = [];`);
+        lines.push(`    for (const ${iv} of ${iterCode}) {`);
+        lines.push(`      const _row_${vn} = { ${pe.fields.map(f => `${f.name}: ${compileExpr(f.value, sub)}`).join(', ')} };`);
+        lines.push(`      _batch.create${ent.pascal}(_row_${vn});`);
+        lines.push(`      ${vn}.push([${iv}, _row_${vn}.${ent.keyField}] as const);`);
+        lines.push(`    }`);
+        lines.push(`    ${vn}.sort((_a, _b) => ${storeCmpCallExpr(pe.itemType, '_a[0]', '_b[0]', plan)});`);
+      } else {
+        lines.push(`    const ${vn}: (${storeEntityKeyType(ent)})[] = [];`);
+        lines.push(`    for (const ${iv} of ${iterCode}) {`);
+        lines.push(`      const _row_${vn} = { ${pe.fields.map(f => `${f.name}: ${compileExpr(f.value, sub)}`).join(', ')} };`);
+        lines.push(`      _batch.create${ent.pascal}(_row_${vn});`);
+        lines.push(`      ${vn}.push(_row_${vn}.${ent.keyField});`);
+        lines.push(`    }`);
+      }
       vars.set(pe.name, vn); varTypes.set(pe.name, pe.type);
     } else if (pe.kind === 'refuse') {
       lines.push(`    if (${compileExpr(pe.condition, ctx)}) return err(${compileExpr(pe.errorExpr, ctx)});`);

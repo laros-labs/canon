@@ -124,7 +124,7 @@ function emitWireUnionDecl(
       }
       continue;
     }
-    const { tagField, wireTag } = resolveUnionTagMeta(vn, namedFields !== undefined, opts);
+    const { tagField, wireTag } = resolveUnionTagMeta(vn, u.namedVariants !== undefined && u.namedVariants.size > 0, opts);
     const tagProp = `readonly ${tsTypePropKey(tagField)}: ${wireVariantTagLiteral(wireTag)}`;
     if (namedFields !== undefined) {
       const fProps = resolveNamedVariantKeys(vn, namedFields, opts).map(({ nf, wk, fOpts }) =>
@@ -442,7 +442,7 @@ function emitUnionHelpers(
       }
       continue;
     }
-    const { tagField, wireTag } = resolveUnionTagMeta(vn, namedFields !== undefined, opts);
+    const { tagField, wireTag } = resolveUnionTagMeta(vn, u.namedVariants !== undefined && u.namedVariants.size > 0, opts);
     const cond = `(${tsHasOwnProp('v', tagField)} && (v as Record<string, unknown>)[${JSON.stringify(tagField)}] === ${wireVariantTagLiteral(wireTag)})`;
     if (namedFields !== undefined) {
       const args = emitNamedObjToInternalArgs(vn, namedFields, wireCtx, oracleCtx, meta, opts);
@@ -481,7 +481,7 @@ function emitUnionHelpers(
       }
       continue;
     }
-    const { tagField, wireTag } = resolveUnionTagMeta(vn, namedFields !== undefined, opts);
+    const { tagField, wireTag } = resolveUnionTagMeta(vn, u.namedVariants !== undefined && u.namedVariants.size > 0, opts);
     if (namedFields !== undefined) {
       const props = [`${tsObjPropKey(tagField)}: ${wireVariantTagLiteral(wireTag)}`, ...emitNamedObjFromInternalProps(vn, namedFields, wireCtx, oracleCtx, meta, opts)];
       fromLines.push(`    case ${JSON.stringify(vn)}: return { ${props.join(', ')} };`);
@@ -554,7 +554,7 @@ function emitUnionHelpers(
   for (const [vn, argTs] of variants) {
     const namedFields = u.namedVariants?.get(vn);
     const vCfg = opts.variants?.[vn];
-    const { tagField, wireTag } = resolveUnionTagMeta(vn, namedFields !== undefined, opts);
+    const { tagField, wireTag } = resolveUnionTagMeta(vn, u.namedVariants !== undefined && u.namedVariants.size > 0, opts);
     const cond = `(${tsHasOwnProp('obj', tagField)} && obj[${JSON.stringify(tagField)}] === ${wireVariantTagLiteral(wireTag)})`;
     decLines.push(`  if (${cond}) {`);
     if (namedFields !== undefined) {

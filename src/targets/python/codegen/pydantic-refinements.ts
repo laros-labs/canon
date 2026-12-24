@@ -1,3 +1,4 @@
+import { addDecimal, cmpDecimal, fitDecimal, formatDecimal, mulDecimal, negDecimal, parseDecimalLiteral, pow10, subDecimal, type CanonDecimal } from '../../../core/eval/decimal.ts';
 import type { AppCodecMeta } from '../../../core/app-codec.ts';
 import { codecForType } from '../../../core/app-codec.ts';
 import type { Expr } from '../../../core/ast.ts';
@@ -237,6 +238,106 @@ export function compilePydanticResidualExpr(
   }
 }
 
+/** Evaluated scalar constant for closed default expressions in Python codegen. */
+export type PyClosedConstVal =
+  | { readonly kind: 'bool'; readonly value: boolean }
+  | { readonly kind: 'int'; readonly value: bigint }
+  | { readonly kind: 'decimal'; readonly val: CanonDecimal }
+  | { readonly kind: 'string'; readonly value: string }
+  | { readonly kind: 'unit' }
+  | { readonly kind: 'none' };
+
+function asPyConstDecimal(v: PyClosedConstVal): CanonDecimal | null {
+  if (v.kind === 'decimal') return v.val;
+  if (v.kind === 'int') return { kind: 'decimal', mantissa: v.value, scale: 0 };
+  return null;
+}
+
+/** Evaluates a closed scalar constant Canon expression (literals, unary, binary, if) using exact BigInt/Decimal arithmetic. */
+export function evalPyClosedConstScalar(expr: Expr): PyClosedConstVal | null {
+  const e = unwrapParen(expr);
+  switch (e.kind) {
+    case 'bool': return { kind: 'bool', value: e.value };
+    case 'int': return { kind: 'int', value: BigInt(e.value) };
+    case 'decimal': return { kind: 'decimal', val: parseDecimalLiteral(e.raw) };
+    case 'string': return { kind: 'string', value: e.value };
+    case 'unit': return { kind: 'unit' };
+    case 'none': return { kind: 'none' };
+    case 'unary': {
+      const ov = evalPyClosedConstScalar(e.operand);
+      if (ov === null) return null;
+      if (e.op === '-' && ov.kind === 'int') return { kind: 'int', value: -ov.value };
+      if (e.op === '-' && ov.kind === 'decimal') return { kind: 'decimal', val: negDecimal(ov.val) };
+      if (e.op === 'not' && ov.kind === 'bool') return { kind: 'bool', value: !ov.value };
+      throw new Error(`Unsupported unary default operator "${e.op}" on ${ov.kind}`);
+    }
+    case 'binary': {
+      const lv = evalPyClosedConstScalar(e.left);
+      if (lv === null) return null;
+      if (e.op === 'and' && lv.kind === 'bool') return !lv.value ? lv : (r => (r?.kind === 'bool' ? r : null))(evalPyClosedConstScalar(e.right));
+      if (e.op === 'or' && lv.kind === 'bool') return lv.value ? lv : (r => (r?.kind === 'bool' ? r : null))(evalPyClosedConstScalar(e.right));
+      if (e.op === 'implies' && lv.kind === 'bool') return !lv.value ? { kind: 'bool', value: true } : (r => (r?.kind === 'bool' ? r : null))(evalPyClosedConstScalar(e.right));
+      const rv = evalPyClosedConstScalar(e.right);
+      if (rv === null) return null;
+      if (lv.kind === 'int' && rv.kind === 'int') {
+        if (e.op === '+') return { kind: 'int', value: lv.value + rv.value };
+        if (e.op === '-') return { kind: 'int', value: lv.value - rv.value };
+        if (e.op === '*') return { kind: 'int', value: lv.value * rv.value };
+        if (e.op === 'div') { if (rv.value === 0n) throw new Error('Division by zero in default expression'); return { kind: 'int', value: lv.value / rv.value }; }
+        if (e.op === 'mod') { if (rv.value === 0n) throw new Error('Modulo by zero in default expression'); return { kind: 'int', value: lv.value % rv.value }; }
+        if (e.op === '==') return { kind: 'bool', value: lv.value === rv.value };
+        if (e.op === '!=') return { kind: 'bool', value: lv.value !== rv.value };
+        if (e.op === '<') return { kind: 'bool', value: lv.value < rv.value };
+        if (e.op === '<=') return { kind: 'bool', value: lv.value <= rv.value };
+        if (e.op === '>') return { kind: 'bool', value: lv.value > rv.value };
+        if (e.op === '>=') return { kind: 'bool', value: lv.value >= rv.value };
+      }
+      const ld = asPyConstDecimal(lv); const rd = asPyConstDecimal(rv);
+      if (ld !== null && rd !== null && (lv.kind === 'decimal' || rv.kind === 'decimal')) {
+        if (e.op === '+') return { kind: 'decimal', val: addDecimal(ld, rd) };
+        if (e.op === '-') return { kind: 'decimal', val: subDecimal(ld, rd) };
+        if (e.op === '*') return { kind: 'decimal', val: mulDecimal(ld, rd) };
+        const c = cmpDecimal(ld, rd);
+        if (e.op === '==') return { kind: 'bool', value: c === 0 };
+        if (e.op === '!=') return { kind: 'bool', value: c !== 0 };
+        if (e.op === '<') return { kind: 'bool', value: c < 0 };
+        if (e.op === '<=') return { kind: 'bool', value: c <= 0 };
+        if (e.op === '>') return { kind: 'bool', value: c > 0 };
+        if (e.op === '>=') return { kind: 'bool', value: c >= 0 };
+      }
+      if (lv.kind === 'string' && rv.kind === 'string') {
+        if (e.op === '+') return { kind: 'string', value: lv.value + rv.value };
+        if (e.op === '==') return { kind: 'bool', value: lv.value === rv.value };
+        if (e.op === '!=') return { kind: 'bool', value: lv.value !== rv.value };
+        if (e.op === '<') return { kind: 'bool', value: lv.value < rv.value };
+        if (e.op === '<=') return { kind: 'bool', value: lv.value <= rv.value };
+        if (e.op === '>') return { kind: 'bool', value: lv.value > rv.value };
+        if (e.op === '>=') return { kind: 'bool', value: lv.value >= rv.value };
+      }
+      if (lv.kind === 'bool' && rv.kind === 'bool') {
+        if (e.op === '==') return { kind: 'bool', value: lv.value === rv.value };
+        if (e.op === '!=') return { kind: 'bool', value: lv.value !== rv.value };
+      }
+      throw new Error(`Unsupported binary default operator "${e.op}" on (${lv.kind}, ${rv.kind})`);
+    }
+    case 'if': {
+      const cv = evalPyClosedConstScalar(e.cond);
+      if (cv === null || cv.kind !== 'bool') throw new Error('Default if-expression condition must evaluate to Bool');
+      return evalPyClosedConstScalar(cv.value ? e.thenExpr : e.elseExpr);
+    }
+    default:
+      return null;
+  }
+}
+
+/** Formats a constant `CanonDecimal` aligned to target `Decimal(P, S)` as a Python wire literal. */
+export function formatPyConstDecimalForField(val: CanonDecimal, u: SemType, opts: CodecOptions): string {
+  const fitted = u.kind === 'decimal' ? fitDecimal(val, u.precision, u.scale) : { ok: true as const, value: val };
+  if (!fitted.ok) throw new Error(fitted.error);
+  const txt = formatDecimal(fitted.value);
+  return opts.decimal === 'number' ? String(Number(txt)) : pyStr(txt);
+}
+
 /** Compiles a Canon default value AST expression into Pydantic `Field(...)` keyword arguments. */
 export function compilePydanticDefaultFieldArg(expr: Expr, t: SemType, opts: CodecOptions, meta: AppCodecMeta): string {
   const { code, mutable, needsValidate } = compileDefaultVal(expr, t, opts, meta);
@@ -252,30 +353,32 @@ function compileDefaultVal(
 ): { code: string; mutable: boolean; needsValidate?: boolean } {
   const e = unwrapParen(expr);
   const u = unwrapType(t);
-  switch (e.kind) {
-    case 'unit':
-      return { code: 'None', mutable: false };
-    case 'none':
-      return u.kind === 'option' && needsBoxedOption(u.elem)
-        ? { code: '{"tag": "none"}', mutable: true, needsValidate: true }
-        : { code: 'None', mutable: false };
-    case 'bool':
-      return { code: e.value ? 'True' : 'False', mutable: false };
-    case 'int':
-      return { code: String(e.value), mutable: false };
-    case 'decimal':
-      return { code: opts.decimal === 'number' ? String(Number(e.raw)) : pyStr(e.raw), mutable: false, needsValidate: true };
-    case 'string':
-      return { code: pyStr(e.value), mutable: false };
-    case 'unary': {
-      const opd = unwrapParen(e.operand);
-      if (e.op === '-' && opd.kind === 'int') return { code: `-${opd.value}`, mutable: false };
-      if (e.op === 'not') {
-        const inner = compileDefaultVal(e.operand, { kind: 'bool' }, opts, meta);
-        return { code: `(not ${inner.code})`, mutable: inner.mutable };
-      }
-      return { code: 'None', mutable: false };
+  if (e.kind === 'if') {
+    const cv = evalPyClosedConstScalar(e.cond);
+    if (cv === null || cv.kind !== 'bool') throw new Error('Default if-expression condition must evaluate to Bool');
+    return compileDefaultVal(cv.value ? e.thenExpr : e.elseExpr, t, opts, meta);
+  }
+  const scalar = evalPyClosedConstScalar(e);
+  if (scalar !== null) {
+    switch (scalar.kind) {
+      case 'unit': return { code: 'None', mutable: false };
+      case 'none':
+        return u.kind === 'option' && needsBoxedOption(u.elem)
+          ? { code: '{"tag": "none"}', mutable: true, needsValidate: true }
+          : { code: 'None', mutable: false };
+      case 'bool': return { code: scalar.value ? 'True' : 'False', mutable: false };
+      case 'int':
+        if (u.kind === 'decimal') {
+          const code = formatPyConstDecimalForField({ kind: 'decimal', mantissa: scalar.value * pow10(u.scale), scale: u.scale }, u, opts);
+          return { code, mutable: false, needsValidate: true };
+        }
+        return { code: String(scalar.value), mutable: false };
+      case 'decimal':
+        return { code: formatPyConstDecimalForField(scalar.val, u, opts), mutable: false, needsValidate: true };
+      case 'string': return { code: pyStr(scalar.value), mutable: false };
     }
+  }
+  switch (e.kind) {
     case 'ref': {
       const leaf = e.name.segments[e.name.segments.length - 1]?.name ?? '';
       if (leaf === 'none' && e.name.segments.length === 1) {
@@ -283,8 +386,19 @@ function compileDefaultVal(
           ? { code: '{"tag": "none"}', mutable: true, needsValidate: true }
           : { code: 'None', mutable: false };
       }
-      if (u.kind === 'enum' || u.kind === 'subset' || u.kind === 'lattice') {
-        return { code: pyStr(resolveWireMemberName(leaf, codecForType(u, meta, opts))), mutable: false };
+      const target = u.kind === 'option' ? unwrapType(u.elem) : u;
+      if (target.kind === 'enum' || target.kind === 'subset' || target.kind === 'lattice') {
+        return { code: pyStr(resolveWireMemberName(leaf, codecForType(target, meta, opts))), mutable: false };
+      }
+      if (target.kind === 'union') {
+        const uOpts = codecForType(target, meta, opts);
+        const vCfg = uOpts.variants?.[leaf];
+        const hasNamed = (target.namedVariants?.size ?? 0) > 0;
+        const tag = vCfg?.tag ?? resolveUnionVariantWireTag(leaf, uOpts);
+        const tagLit = typeof tag === 'boolean' ? (tag ? 'True' : 'False') : pyStr(tag);
+        if (uOpts.union_style === 'untagged_exclusive') return { code: tagLit, mutable: false };
+        const tagField = (vCfg?.tag_field ? vCfg.tag_field : undefined) ?? uOpts.tag_field ?? (hasNamed ? 'tag' : 'kind');
+        return { code: `{${pyStr(tagField)}: ${tagLit}}`, mutable: true, needsValidate: true };
       }
       return { code: pyStr(leaf), mutable: false };
     }
@@ -297,7 +411,12 @@ function compileDefaultVal(
           ? { code: `{"tag": "some", "value": ${inner.code}}`, mutable: true, needsValidate: true }
           : inner;
       }
-      return { code: 'None', mutable: false };
+      if (c?.name === 'none' && c.args.length === 0) {
+        return u.kind === 'option' && needsBoxedOption(u.elem)
+          ? { code: '{"tag": "none"}', mutable: true, needsValidate: true }
+          : { code: 'None', mutable: false };
+      }
+      throw new Error(`Unsupported default call expression "${c?.name ?? e.kind}"`);
     }
     case 'list_lit': {
       const et = u.kind === 'list' ? u.elem : ({ kind: 'never' } as const);
@@ -334,7 +453,7 @@ function compileDefaultVal(
       const pairs: string[] = [];
       if (uo.union_style !== 'untagged_exclusive') {
         const vCfg = uo.variants?.[leaf];
-        const tagField = vCfg?.tag_field ?? uo.tag_field ?? 'tag';
+        const tagField = (vCfg?.tag_field ? vCfg.tag_field : undefined) ?? uo.tag_field ?? 'tag';
         const tagVal = vCfg?.tag ?? resolveUnionVariantWireTag(leaf, uo);
         const lit = typeof tagVal === 'boolean' ? (tagVal ? 'True' : 'False') : pyStr(tagVal);
         pairs.push(`${pyStr(tagField)}: ${lit}`);
@@ -359,7 +478,7 @@ function compileDefaultVal(
       return { code: `{${pairs.join(', ')}}`, mutable: true, needsValidate: true };
     }
     default:
-      return { code: 'None', mutable: false };
+      throw new Error(`Unsupported closed default expression kind "${e.kind}"`);
   }
 }
 

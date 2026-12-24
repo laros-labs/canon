@@ -67,6 +67,7 @@ export type DiagnosticCode =
   | 'E312'
   | 'E313'
   | 'E314'
+  | 'E315'
   | 'E320'
   | 'E322'
   | 'E323'

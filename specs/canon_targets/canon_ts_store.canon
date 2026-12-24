@@ -2,20 +2,20 @@ canon 0.9
 
 fragment area canon_typescript
 
-enum TsStoreWitnessRequirement = ts_witness_omitted | ts_witness_optional | ts_witness_required
+enum TsStoreWitnessRequirement = ts_witness_omitted | ts_witness_required
 
-enum TsStoreDecimalRuntime = ts_decimal_bigint | ts_decimal_string
+enum TsStoreDecimalRuntime = ts_decimal_builtin | ts_decimal_metior
 
 enum TsStoreAccessMode = ts_access_read_only | ts_access_read_write
 
-grid ts_ghost_witness_requirement(has_choose: Bool, has_ghost_state: Bool) -> TsStoreWitnessRequirement
-  because "Generated TS StorePort adapters require ghostWitnesses only when a public action relies on ghost state, and keep choose witnesses optional or required per action contract."
+grid ts_ghost_witness_requirement(has_ghost_entity: Bool, has_ghost_state: Bool) -> TsStoreWitnessRequirement
+  because "Section 6: Generated TS StorePort adapter hooks require ghostWitnesses iff any entity or state field is declared ghost, and omit it when neither is ghost."
 {
-  | has_choose | has_ghost_state | => requirement          |
-  | false      | false           | => ts_witness_omitted   |
-  | true       | false           | => ts_witness_optional  |
-  | false      | true            | => ts_witness_required  |
-  | true       | true            | => ts_witness_required  |
+  | has_ghost_entity | has_ghost_state | => requirement         |
+  | false            | false           | => ts_witness_omitted  |
+  | true             | false           | => ts_witness_required |
+  | false            | true            | => ts_witness_required |
+  | true             | true            | => ts_witness_required |
 }
 
 grid ts_store_area_access_mode(is_local_area: Bool, is_reads_dep: Bool) -> TsStoreAccessMode
@@ -28,17 +28,31 @@ grid ts_store_area_access_mode(is_local_area: Bool, is_reads_dep: Bool) -> TsSto
   | true          | true         | => ts_access_read_write |
 }
 
-grid ts_store_decimal_runtime_mode(use_string_wire: Bool) -> TsStoreDecimalRuntime
-  because "TS StorePort selects string-encoded decimals for strict JSON wire compatibility or scaled bigint decimals for exact arithmetic."
+grid ts_store_decimal_runtime_mode(use_metior: Bool) -> TsStoreDecimalRuntime
+  because "TS StorePort defaults to built-in exact decimal runtime and enables @laros/metior/decimal only via explicit opt-in."
 {
-  | use_string_wire | => runtime           |
-  | true            | => ts_decimal_string |
-  | false           | => ts_decimal_bigint |
+  | use_metior | => runtime            |
+  | false      | => ts_decimal_builtin |
+  | true       | => ts_decimal_metior  |
 }
 
 rule ts_store_port_read_only_for_reads(is_reads_dep: Bool) -> Bool
   because "Cross-area reads dependencies must never emit write or delete methods on foreign StorePort interfaces."
   = ts_store_area_access_mode(false, is_reads_dep) == ts_access_read_only
+
+law ts_store_ghost_witness_biconditional [pure]
+  because "TS StorePort ghostWitnesses requirement is strictly true iff any entity or state field is ghost."
+{
+  for any has_ghost_entity: Bool, has_ghost_state: Bool:
+    (ts_ghost_witness_requirement(has_ghost_entity, has_ghost_state) == ts_witness_required) == (has_ghost_entity or has_ghost_state)
+}
+
+example "ts store decimal runtime defaults to builtin"
+  because "Confirm builtin decimal is the default and metior is opt-in."
+{
+  expect ts_store_decimal_runtime_mode(false) == ts_decimal_builtin
+  expect ts_store_decimal_runtime_mode(true) == ts_decimal_metior
+}
 
 enum TsStoreParityCase = ghost_witness_required | ghost_witness_omitted | reads_dep_read_only | metior_decimal_runtime
 
@@ -47,4 +61,11 @@ law live_ts_store_parity [pure]
 {
   for any c: TsStoreParityCase:
     live_ts_store_parity_case(c)
+}
+
+law live_ts_store_ghost_witness_equiv [pure]
+  because "Live tsStoreEmitter requires ghostWitnesses iff any entity or state field is declared ghost across all 4 boolean combinations."
+{
+  for any has_ghost_entity: Bool, has_ghost_state: Bool:
+    live_ts_store_ghost_witness(has_ghost_entity, has_ghost_state) == (ts_ghost_witness_requirement(has_ghost_entity, has_ghost_state) == ts_witness_required)
 }

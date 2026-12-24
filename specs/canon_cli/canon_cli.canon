@@ -17,6 +17,7 @@ area canon_cli
   binds fn live_hygiene_cache_case_norm(a: TargetCaseVariant, b: TargetCaseVariant) -> CacheKeyVerdict = "../../tests/dogfood-adapters/v088-cli-binds.ts"::liveHygieneCacheCaseNorm
   binds fn live_fc_runs_precedence(has_cli: Bool, has_adapter: Bool, has_area: Bool, has_global: Bool) -> FcRunsSource = "../../tests/dogfood-adapters/v089-test-ux-binds.ts"::liveFcRunsPrecedence
   binds fn live_classify_conjunct_outcome(attempts: Int, evals: Int, hits: Int) -> ConjunctOutcome = "../../tests/dogfood-adapters/v089-w406-binds.ts"::liveClassifyConjunctOutcome
+  binds fn live_track4_cli_invariance(disable_cache: Bool, coverage_report: Bool) -> Bool = "../../tests/dogfood-adapters/v09-track4-binds.ts"::liveTrack4CliInvariance
 
 use canon_core::{ CheckOutcome, DiagnosticSeverity, ExampleStepVerdict, example_verdict_severity }
 use canon_targets::{ HygieneVerdict, hygiene_severity }

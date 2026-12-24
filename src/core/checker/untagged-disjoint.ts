@@ -1,6 +1,19 @@
 import { codecForType, codecForTypeEntry, resolveAreaAppCodec, type AppCodecMeta } from '../app-codec.ts';
-import { untaggedObjectDisjoint, wireKeyRequired } from '../canon_core.rules.canon.ts';
-import type { WireOptionMode } from '../canon_core.types.canon.ts';
+import {
+  decimalWireKind,
+  discriminatorCollides,
+  taggedUnionDefaultDiscriminator,
+  temporalWireKind,
+  untaggedObjectDisjoint,
+  wireKeyRequired,
+} from '../canon_core.rules.canon.ts';
+import type {
+  DecimalWireMode,
+  TaggedDiscriminator,
+  TemporalWireMode,
+  WireOptionMode,
+  WirePrimitiveKind,
+} from '../canon_core.types.canon.ts';
 import {
   resolveFieldOptionMode,
   resolveUnionVariantWireTag,
@@ -49,6 +62,23 @@ function toWireOptionMode(mode: CodecFieldOptionMode): WireOptionMode {
   }
 }
 
+function toTemporalWireMode(mode: CodecOptions['temporal']): TemporalWireMode {
+  switch (mode) {
+    case 'iso_string':
+      return 'temporal_iso_string';
+    case 'temporal_api':
+      return 'temporal_temporal_api';
+    case 'epoch_ms':
+      return 'temporal_epoch_ms';
+    default:
+      return 'temporal_omitted';
+  }
+}
+
+function toDecimalWireMode(mode: CodecOptions['decimal']): DecimalWireMode {
+  return mode === 'number' ? 'dec_wire_number' : 'dec_wire_string';
+}
+
 function buildObjectShape(
   fields: readonly { readonly name: string; readonly type: SemType; readonly hasDefault: boolean }[],
   meta: AppCodecMeta,
@@ -95,11 +125,12 @@ function wireShapeOfType(t: SemType, meta: AppCodecMeta, ownerOpts: CodecOptions
     case 'timestamp':
     case 'duration': {
       const tOpts = isVariantRoot ? ownerOpts : codecForType(u, meta, meta.areaCodec);
-      const isStringWire =
-        tOpts.temporal === 'iso_string' ||
-        tOpts.temporal === 'temporal_api' ||
-        (u.kind === 'timestamp' && tOpts.temporal === undefined && tOpts.wire === 'string');
-      if (isStringWire) return { kind: 'string' };
+      const prim: WirePrimitiveKind = temporalWireKind(
+        u.kind === 'timestamp',
+        toTemporalWireMode(tOpts.temporal),
+        tOpts.temporal === undefined && tOpts.wire === 'string',
+      );
+      if (prim === 'wpk_string') return { kind: 'string' };
       return u.kind === 'duration' && intRangeRaw !== null
         ? { kind: 'number', intRange: { min: intRangeRaw.min, max: intRangeRaw.max } }
         : { kind: 'number' };
@@ -108,7 +139,8 @@ function wireShapeOfType(t: SemType, meta: AppCodecMeta, ownerOpts: CodecOptions
       return intRangeRaw !== null ? { kind: 'number', intRange: { min: intRangeRaw.min, max: intRangeRaw.max } } : { kind: 'number' };
     case 'decimal': {
       const dOpts = isVariantRoot ? ownerOpts : codecForType(u, meta, meta.areaCodec);
-      return dOpts.decimal === 'number' ? { kind: 'number' } : { kind: 'string' };
+      const prim: WirePrimitiveKind = decimalWireKind(toDecimalWireMode(dOpts.decimal));
+      return prim === 'wpk_number' ? { kind: 'number' } : { kind: 'string' };
     }
     case 'interval': {
       const elemShape = wireShapeOfType(u.elem, meta, ownerOpts, depth + 1, false);
@@ -309,10 +341,38 @@ export function checkAreaUntaggedUnions(
     const entry = area.types.get(decl.name.name);
     if (entry === undefined || entry.semType.kind !== 'union') continue;
     const opts = codecForTypeEntry(area.areaName, decl.name.name, meta);
-    if (opts.union_style !== 'untagged_exclusive') continue;
-
     const u = entry.semType;
     const file = fileForSpan(area, decl.name.span);
+    if (opts.union_style !== 'untagged_exclusive') {
+      const hasNamed = u.namedVariants !== undefined && u.namedVariants.size > 0;
+      const defaultDisc: TaggedDiscriminator = taggedUnionDefaultDiscriminator(hasNamed);
+      const defaultTagField = defaultDisc === 'disc_tag' ? 'tag' : 'kind';
+      for (const [vn] of u.variants) {
+        const nf = u.namedVariants?.get(vn);
+        if (nf === undefined || nf.length === 0) continue;
+        const vCfg = opts.variants?.[vn];
+        const tagField = (vCfg?.tag_field ? vCfg.tag_field : undefined) ?? opts.tag_field ?? defaultTagField;
+        const vOpts = resolveVariantCodecOptions(opts, vn, nf.map(f => f.name));
+        for (const f of nf) {
+          const wk = resolveWireFieldName(f.name, vOpts);
+          if (discriminatorCollides(f.name === tagField, wk === tagField)) {
+            addDiag(
+              diags,
+              'E315',
+              file,
+              decl.name.span,
+              `Tagged union "${decl.name.name}" variant "${vn}" field "${f.name}" (wire key "${wk}") collides with discriminator "${tagField}".`,
+              {
+                area: area.areaName,
+                hint: `Rename field "${f.name}" via codec fields: { ... } or set a different tag_field.`,
+              },
+            );
+          }
+        }
+      }
+      continue;
+    }
+
     const entries = [...u.variants.entries()].map(([name, argTypes]) => ({
       name,
       shape: wireShapeOfVariant(name, argTypes, u.namedVariants?.get(name), meta, opts),

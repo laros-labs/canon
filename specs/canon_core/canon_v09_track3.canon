@@ -2,7 +2,7 @@ canon 0.9
 
 fragment area canon_core
 
-enum IndexKind = idx_key | idx_unique | idx_secondary
+pub enum IndexKind = idx_key | idx_unique | idx_secondary
 
 enum ClauseMatchKind = match_none | match_eq | match_in | match_range
 
@@ -14,7 +14,17 @@ enum NextSeqTargetKind = seq_var_int | seq_static_int | seq_ghost_int | seq_non_
 
 enum NextSeqVerdict = next_seq_ok | next_seq_reject_e424 | next_seq_ghost_e320
 
-enum AcyclicCheckVerdict = acyclic_ok | acyclic_reject_e425
+pub enum AcyclicCheckVerdict = acyclic_ok | acyclic_reject_e425
+
+enum SimultaneousEffectCase = pre_state_snapshot_reads | duplicate_write_throws | next_seq_monotonic_no_mix
+
+enum PreRowState = empty_db | unread_existing_row | read_existing_row
+
+enum Gate3TxScenario = unique_transfer_delete | unique_transfer_update | dup_staged_create_reject | created_entity_self_update | non_literal_state_init | create_each_returns_map
+
+enum AuthRole = auth_owner | auth_staff | auth_guest
+
+enum ExactSetPattern = set_empty | set_a | set_a_b | set_b
 
 grid store_prefix_covers(c0: ClauseMatchKind, c1: ClauseMatchKind, is_explicit_scan_all: Bool) -> Bool
   because "A 2-column index prefix covers a predicate when column 0 is eq/in and column 1 is eq/in/range with at most one in clause, or when scan_all opts out."
@@ -45,7 +55,7 @@ grid store_index_tie_break(kind: IndexKind, has_eq_prefix: Bool, has_in_only: Bo
   | idx_secondary | _             | _           | => plan_by_index |
 }
 
-rule store_index_rank(kind: IndexKind) -> Int
+pub rule store_index_rank(kind: IndexKind) -> Int
   because "Primary key outranks unique indexes, which outrank secondary indexes during deterministic access-path selection."
   = match kind {
     | idx_key => 3
@@ -53,24 +63,24 @@ rule store_index_rank(kind: IndexKind) -> Int
     | idx_secondary => 1
   }
 
-rule store_prefer_candidate(rank_a: Int, eq_len_a: Int, order_a: Int, rank_b: Int, eq_len_b: Int, order_b: Int) -> Bool
+pub rule store_prefer_candidate(rank_a: Int, eq_len_a: Int, order_a: Int, rank_b: Int, eq_len_b: Int, order_b: Int) -> Bool
   because "Candidate A wins over B by higher rank (key > unique > index), then longer matched equality prefix, then earlier declaration order."
   = if rank_a != rank_b then rank_a > rank_b else if eq_len_a != eq_len_b then eq_len_a > eq_len_b else order_a < order_b
 
-rule acyclic_max_hops_valid(hops: Int) -> AcyclicCheckVerdict
+pub rule acyclic_max_hops_valid(hops: Int) -> AcyclicCheckVerdict
   because "Declared acyclic max_hops must lie within the inclusive 1..1024 bound to keep terminal traversals bounded and safe."
   = if hops >= 1 and hops <= 1024 then acyclic_ok else acyclic_reject_e425
 
 grid next_seq_validity(ctx: NextSeqContext, target: NextSeqTargetKind, in_ghost_pc: Bool) -> NextSeqVerdict
   because "next_seq is valid only on non-ghost var Int state fields inside runtime action or effect contexts outside combinator lambdas."
 {
-  | ctx                   | target         | in_ghost_pc | => verdict             |
-  | seq_action_pre        | seq_var_int    | false       | => next_seq_ok         |
-  | seq_action_effect     | seq_var_int    | false       | => next_seq_ok         |
-  | seq_effect            | seq_var_int    | false       | => next_seq_ok         |
-  | seq_action_pre        | seq_var_int    | true        | => next_seq_ghost_e320 |
-  | seq_action_effect     | seq_var_int    | true        | => next_seq_ghost_e320 |
-  | seq_effect            | seq_var_int    | true        | => next_seq_ghost_e320 |
+  | ctx                   | target         | in_ghost_pc | => verdict              |
+  | seq_action_pre        | seq_var_int    | false       | => next_seq_ok          |
+  | seq_action_effect     | seq_var_int    | false       | => next_seq_ok          |
+  | seq_effect            | seq_var_int    | false       | => next_seq_ok          |
+  | seq_action_pre        | seq_var_int    | true        | => next_seq_ghost_e320  |
+  | seq_action_effect     | seq_var_int    | true        | => next_seq_ghost_e320  |
+  | seq_effect            | seq_var_int    | true        | => next_seq_ghost_e320  |
   | seq_action_pre        | seq_static_int | _           | => next_seq_reject_e424 |
   | seq_action_pre        | seq_ghost_int  | _           | => next_seq_reject_e424 |
   | seq_action_pre        | seq_non_int    | _           | => next_seq_reject_e424 |
@@ -92,8 +102,7 @@ law key_outranks_unique_and_index [pure]
   because "Primary key lookups must never be shadowed by secondary or unique indexes regardless of declaration order."
 {
   for any eq_a, eq_b: Int(min: 0, max: 4), ord_a, ord_b: Int(min: 0, max: 4):
-    store_prefer_candidate(store_index_rank(idx_key), eq_a, ord_a, store_index_rank(idx_unique), eq_b, ord_b)
-      and store_prefer_candidate(store_index_rank(idx_unique), eq_a, ord_a, store_index_rank(idx_secondary), eq_b, ord_b)
+    store_prefer_candidate(store_index_rank(idx_key), eq_a, ord_a, store_index_rank(idx_unique), eq_b, ord_b) and store_prefer_candidate(store_index_rank(idx_unique), eq_a, ord_a, store_index_rank(idx_secondary), eq_b, ord_b)
 }
 
 law acyclic_bounds_reject_zero_and_overflow [pure]
@@ -110,4 +119,39 @@ law live_v09_track3_parity [pure]
 {
   for any c: Track3ParityCase:
     live_v09_track3_case(c)
+}
+
+law live_simultaneous_effect_parity [pure]
+  because "Simultaneous effect semantics (pre-state snapshot reads, DuplicateEffectWriteError on duplicate write, monotonic next_seq without mixing explicit assignment) hold across Core, TS StorePort, and Python StorePort."
+{
+  for any c: SimultaneousEffectCase:
+    live_simultaneous_effect_case(c)
+}
+
+law gate3_create_destroy_same_key_equiv [pure]
+  because "Release Gate #3: create + destroy of the same key in one action matches across Core, TS StorePort, and Python StorePort for empty, unread-existing, and read-existing pre-states (#1, C1)."
+{
+  for any pre: PreRowState:
+    live_gate3_create_destroy(pre)
+}
+
+law gate3_transactional_equiv [pure]
+  because "Release Gate #3: unique-value transfer, duplicate staged create rejection, same-action created entity self-update (#6), non-literal state init (#7), and create_each returning a map (#8) match across Core, TS StorePort, and Python StorePort."
+{
+  for any s: Gate3TxScenario:
+    live_gate3_tx_scenario(s)
+}
+
+law gate4_enum_subset_auth_equiv [pure]
+  because "Release Gate #4: match over subset Admin = owner | staff vs guest must deny guest consistently across Core, TS StorePort, and Python StorePort (P0 bug #2)."
+{
+  for any r: AuthRole:
+    live_gate4_role_auth(r)
+}
+
+law gate4_exact_set_pattern_equiv [pure]
+  because "Release Gate #4: exact set patterns ({}, {a}, {a, b}, {b}) must match identically across Core, TS StorePort, and Python StorePort (P1 bug #9)."
+{
+  for any s: ExactSetPattern:
+    live_gate4_set_pattern(s)
 }

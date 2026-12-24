@@ -14,6 +14,8 @@ area canon_task
   binds fn live_two_phase_access(phase: TaskAuthoringPhase, blind_spec_reads: Bool, access: ToolAccessKind) -> PhaseAccessVerdict = "../tests/dogfood-adapters/v088-task-binds.ts"::liveTwoPhaseAccess
   binds fn live_cross_area_move(move_kind: CrossAreaMoveKind, is_allow_weaken: Bool) -> AntiWeakeningVerdict = "../tests/dogfood-adapters/v088-task-binds.ts"::liveCrossAreaMove
   binds fn live_task_abort_verdict(target_kind: TaskAbortTarget, via_hook: Bool, unlocked: Bool) -> TaskAbortVerdict = "../tests/dogfood-adapters/v088-task-binds.ts"::liveTaskAbortVerdict
+  binds fn live_track4_law_witness_repro(c: WitnessDomainCase) -> WitnessReproVerdict = "../tests/dogfood-adapters/v09-track4-task-binds.ts"::liveTrack4LawWitnessRepro
+  binds fn live_track4_task_repro_syntax(c: TaskReproSyntaxCase) -> TaskReproSyntaxVerdict = "../tests/dogfood-adapters/v09-track4-task-binds.ts"::liveTrack4TaskReproSyntax
   binds adapter task_lifecycle = "../tests/dogfood-adapters/task-adapter.ts"::taskLifecycleAdapter
 
 use canon_core::DiagnosticSeverity

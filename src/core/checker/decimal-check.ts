@@ -1,4 +1,5 @@
 import type { Expr } from '../ast.ts';
+import { decimalAddPrecisionOk, decimalMulPrecisionOk, decimalParamsValid } from '../canon_core.rules.canon.ts';
 import type { Diagnostic, Span } from '../diagnostics.ts';
 import { addDiag, fileForSpan, type AreaEnv } from '../env-state.ts';
 import { extractConstInt } from '../env-resolve-builtins.ts';
@@ -8,7 +9,7 @@ import { formatSemType, lub, ROUNDING_MODE_TYPE, unwrapType, type SemType } from
 export const MAX_DECIMAL_PRECISION = 38;
 
 export function isValidDecimalParams(precision: number, scale: number): boolean {
-  return Number.isInteger(precision) && Number.isInteger(scale) && precision >= 1 && precision <= MAX_DECIMAL_PRECISION && scale >= 0 && scale <= precision;
+  return Number.isInteger(precision) && Number.isInteger(scale) && decimalParamsValid(precision, scale);
 }
 
 export function decimalLiteralIntDigits(unscaled: string, scale: number): number {
@@ -192,7 +193,7 @@ export function checkDecimalBinaryOp(
   if (op === '*') {
     const precision = ld.precision + rd.precision;
     const scale = ld.scale + rd.scale;
-    if (precision > MAX_DECIMAL_PRECISION || scale > MAX_DECIMAL_PRECISION) {
+    if (!decimalMulPrecisionOk(ld.precision, rd.precision) || scale > MAX_DECIMAL_PRECISION) {
       diag(
         ctx,
         'E329',
@@ -205,7 +206,16 @@ export function checkDecimalBinaryOp(
   }
   const scale = Math.max(ld.scale, rd.scale);
   const intDigits = Math.max(ld.precision - ld.scale, rd.precision - rd.scale) + 1;
-  const precision = Math.min(MAX_DECIMAL_PRECISION, intDigits + scale);
+  const precision = intDigits + scale;
+  if (!decimalAddPrecisionOk(ld.precision, ld.scale, rd.precision, rd.scale)) {
+    diag(
+      ctx,
+      'E329',
+      span,
+      `Decimal ${op === '+' ? 'addition' : 'subtraction'} overflows maximum precision 38: ${formatSemType(ld)} ${op} ${formatSemType(rt)} requires Decimal(${precision}, ${scale}).`,
+    );
+    return { kind: 'error' };
+  }
   return { kind: 'decimal', precision, scale };
 }
 
@@ -248,7 +258,11 @@ export function checkDecimalOrIntervalBuiltin(
       const scale = checkScaleArg(args[2]!, ctx, ops);
       ops.checkExpr(args[3]!, ROUNDING_MODE_TYPE, ctx);
       if (scale === null) return { kind: 'error' };
-      return { kind: 'decimal', precision: MAX_DECIMAL_PRECISION, scale };
+      const precision =
+        nd !== null && dd !== null
+          ? Math.min(MAX_DECIMAL_PRECISION, Math.max(1, (nd.precision - nd.scale) + dd.scale + scale + 1))
+          : MAX_DECIMAL_PRECISION;
+      return { kind: 'decimal', precision, scale };
     }
     case 'round_decimal': {
       if (!expectArity(3)) return { kind: 'error' };

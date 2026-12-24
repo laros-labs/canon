@@ -3,6 +3,9 @@
 import { _toSafeNum } from "../_runtime.canon.ts";
 import type { _O_EnumLikeKind, ArrayOrderMatch, CodecDir, CompanionNameChoice, ContractCandidateVerdict, ContractCloneMode, ContractCloneSeverity, ContractMatchKind, EnumLikeKind, EqualityStrategy, GeneratedContractVisibility, GridLoweringMode, ImportPathMode, InternalExportAction, LatticeOpStrategy, MemberArrayVerdict, OutRootMode, PubSurfaceKind, RefinementLowerMode, RuntimeShakeMode, UnusedPubMode, UnusedPubVerdict, ZodOptionCombinator, ZodOptionMode } from "./canon_typescript.types.canon.ts";
 
+export function adapterRequiresGhostWitness(has_ghost_entity: boolean, has_ghost_state: boolean): boolean {
+  return has_ghost_entity || has_ghost_state;
+}
 export function allowImportFails(in_rule: boolean, is_dynamic_blocked: boolean, is_local_inside: boolean, is_pkg_allowed: boolean): boolean {
   return in_rule && (is_dynamic_blocked || !is_local_inside && !is_pkg_allowed);
 }

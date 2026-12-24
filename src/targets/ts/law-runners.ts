@@ -415,9 +415,12 @@ export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunS
     }
   }
 
-  if (ctx.collectCoverage === true || (ctx.witnessCacheDir !== undefined && ctx.disableWitnessCache !== true)) {
+  const hasConditionalLaws = irArea.laws.some(
+    l => (l.mode === 'pure' || (l.mode === 'any' && l.adapters.length === 0) || (l.mode === 'reachable' && l.adapters.length === 0)) && isCondLaw(l, condMeta),
+  );
+  if (ctx.collectCoverage === true || hasConditionalLaws || (ctx.witnessCacheDir !== undefined && ctx.disableWitnessCache !== true)) {
     const obRes = await runLawObligations(ctx, {
-      ...(ctx.witnessCacheDir !== undefined ? { witnessCacheDir: ctx.witnessCacheDir } : {}),
+      ...(ctx.witnessCacheDir !== undefined && ctx.disableWitnessCache !== true ? { witnessCacheDir: ctx.witnessCacheDir } : {}),
       ...(ctx.disableWitnessCache !== undefined ? { disableWitnessCache: ctx.disableWitnessCache } : {}),
       includeModel: true,
       adapters: [],

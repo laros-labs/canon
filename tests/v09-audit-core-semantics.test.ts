@@ -250,10 +250,14 @@ pub rule pick_max(xs: List<Option<Int>>) -> Option<Option<Int>> because "Select 
       expect((err as CanonDecimalError).code).toBe('overflow');
     }
 
+    const overflowCheck = parse(`canon 0.9\narea demo\npub rule dbl(x: Decimal(38, 2)) -> Decimal(38, 2) because "Double decimal." = x + x`, 'demo.canon');
+    expect(overflowCheck.ast).not.toBeNull();
+    expect(checkProgram([{ file: 'demo.canon', ast: overflowCheck.ast! }]).diagnostics.some(d => d.code === 'E329')).toBe(true);
+
     const src = `canon 0.9
 area demo
-pub rule dbl(x: Decimal(38, 2)) -> Decimal(38, 2) because "Double decimal." = x + x
-pub rule sub_dec(a: Decimal(38, 2), b: Decimal(38, 2)) -> Decimal(38, 2) because "Sub decimal." = a - b
+pub rule dbl(x: Decimal(38, 2)) -> Decimal(38, 2) because "Double decimal." = sum([x, x])
+pub rule sub_dec(a: Decimal(38, 2), b: Decimal(38, 2)) -> Decimal(38, 2) because "Sub decimal." = sum([a, -b])
 pub rule total(xs: List<Decimal(10, 2)>) -> Decimal(38, 2) because "Fold sum." = list_fold(xs, 0.00, fn(acc, x) => acc + x)
 `;
     const program = checkClean(src);

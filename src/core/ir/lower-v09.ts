@@ -7,7 +7,7 @@ import {
 } from '../checker/decimal-check.ts';
 import { extractConstInt } from '../env.ts';
 import { pow10 } from '../eval/decimal.ts';
-import { unwrapType, type SemType } from '../types.ts';
+import { isSubtype, lub, unwrapType, type SemType } from '../types.ts';
 import type { LowerContext } from './lower-expr.ts';
 import type { IrCombinatorExpr, IrCombinatorKind, IrDecimalExpr, IrSortKeyComponent } from './types-v09.ts';
 import type { IrExpr } from './types.ts';
@@ -113,15 +113,27 @@ export function tryLowerCombinator(
         [itemParam, elemType],
       ]),
     );
-    const body = lam !== null ? lowerExpr(lam.body, bodyCtx, init.type) : { kind: 'unit' as const, type: { kind: 'error' as const }, span };
+    let body = lam !== null ? lowerExpr(lam.body, bodyCtx, init.type) : { kind: 'unit' as const, type: { kind: 'error' as const }, span };
     const initU = unwrapType(init.type);
     const bodyU = unwrapType(body.type);
-    const outType: SemType =
-      initU.kind === 'decimal' && bodyU.kind === 'decimal' && initU.scale === bodyU.scale
-        ? { kind: 'decimal', precision: Math.max(initU.precision, bodyU.precision), scale: initU.scale }
-        : init.type.kind !== 'error'
-          ? init.type
-          : body.type;
+    let outType: SemType;
+    if (initU.kind === 'decimal' && bodyU.kind === 'decimal' && initU.scale === bodyU.scale) {
+      outType = { kind: 'decimal', precision: Math.max(initU.precision, bodyU.precision), scale: initU.scale };
+    } else if (init.type.kind !== 'error' && body.type.kind !== 'error' && !isSubtype(body.type, init.type)) {
+      outType = lub(init.type, body.type) ?? init.type;
+    } else {
+      outType = init.type.kind !== 'error' ? init.type : body.type;
+    }
+    if (lam !== null && outType !== init.type && (!isSubtype(outType, init.type) || !isSubtype(init.type, outType))) {
+      const widenedCtx = subCtx(
+        ctx,
+        new Map<string, SemType>([
+          [accParam, outType],
+          [itemParam, elemType],
+        ]),
+      );
+      body = lowerExpr(lam.body, widenedCtx, outType);
+    }
     return {
       kind: 'combinator',
       combinator: comb,
@@ -265,10 +277,16 @@ export function lowerV09BuiltinCall<C>(
     }
     case 'div_decimal': {
       const args = rawArgs.map(a => lowerExpr(a, ctx));
+      const nd = args[0] !== undefined ? asDecimalType(args[0].type) : null;
+      const dd = args[1] !== undefined ? asDecimalType(args[1].type) : null;
       const scale = rawArgs[2] !== undefined ? extractConstInt(rawArgs[2]) : null;
+      const precision =
+        nd !== null && dd !== null && scale !== null
+          ? Math.min(MAX_DECIMAL_PRECISION, Math.max(1, nd.precision - nd.scale + dd.scale + scale + 1))
+          : MAX_DECIMAL_PRECISION;
       return {
         args,
-        type: scale !== null && scale >= 0 && scale <= MAX_DECIMAL_PRECISION ? { kind: 'decimal', precision: MAX_DECIMAL_PRECISION, scale } : { kind: 'error' },
+        type: scale !== null && scale >= 0 && scale <= MAX_DECIMAL_PRECISION ? { kind: 'decimal', precision, scale } : { kind: 'error' },
       };
     }
     case 'round_decimal': {

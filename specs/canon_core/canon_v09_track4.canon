@@ -8,47 +8,44 @@ enum EvidenceContext = ctx_model_only | ctx_adapter_observed
 
 enum StateOrigin = origin_constructed | origin_reached
 
-enum WitnessCacheStatus = cache_fresh | cache_stale_spec | cache_stale_inputs | cache_invalid
+pub enum WitnessCacheStatus = cache_fresh | cache_stale_spec | cache_stale_inputs | cache_invalid
 
-rule obligation_counts_as_covered(guard_hit: Bool, consequence_ok: Bool, stripped_still_hits: Bool) -> Bool
+enum FingerprintMutationKind = comment_whitespace_only | direct_guard_change | transitive_rule_change | helper_record_field_change
+
+enum DirectedSearchKind = email_format_guard | reverse_alpha_eq_alias
+
+pub rule obligation_counts_as_covered(guard_hit: Bool, consequence_ok: Bool, stripped_still_hits: Bool) -> Bool
   because "A conditional law obligation counts as covered only when the guard was hit, the consequence held, and stripping the guard step prevents the hit."
   = guard_hit and consequence_ok and not stripped_still_hits
 
-grid obligation_status_from_run(
-  supported: Bool,
-  has_adapter_cap: Bool,
-  run_failed: Bool,
-  guard_hit: Bool,
-  consequence_ok: Bool,
-  stripped_still_hits: Bool
-) -> ObligationStatus
+grid obligation_status_from_run(supported: Bool, has_adapter_cap: Bool, run_failed: Bool, guard_hit: Bool, consequence_ok: Bool, stripped_still_hits: Bool) -> ObligationStatus
   because "Classifies a law obligation run into one of the five explicit Track 4 statuses without conflating budget exhaustion or missing capabilities with coverage or impossibility."
 {
-  | supported | has_adapter_cap | run_failed | guard_hit | consequence_ok | stripped_still_hits | => status |
-  | false     | _               | _          | _         | _              | _                   | => ob_unsupported |
+  | supported | has_adapter_cap | run_failed | guard_hit | consequence_ok | stripped_still_hits | => status                        |
+  | false     | _               | _          | _         | _              | _                   | => ob_unsupported                |
   | true      | false           | _          | _         | _              | _                   | => ob_missing_adapter_capability |
-  | true      | true            | true       | _         | _              | _                   | => ob_failed |
-  | true      | true            | false      | true      | false          | _                   | => ob_failed |
-  | true      | true            | false      | true      | true           | false               | => ob_covered |
-  | true      | true            | false      | true      | true           | true                | => ob_budget_exhausted |
-  | true      | true            | false      | false     | _              | _                   | => ob_budget_exhausted |
+  | true      | true            | true       | _         | _              | _                   | => ob_failed                     |
+  | true      | true            | false      | true      | false          | _                   | => ob_failed                     |
+  | true      | true            | false      | true      | true           | false               | => ob_covered                    |
+  | true      | true            | false      | true      | true           | true                | => ob_budget_exhausted           |
+  | true      | true            | false      | false     | _              | _                   | => ob_budget_exhausted           |
 }
 
 rule evidence_contexts_disjoint(a: EvidenceContext, b: EvidenceContext) -> Bool
   because "Model-only coverage and adapter-observed coverage are distinct evidence contexts and must never be conflated."
   = a != b
 
-grid witness_cache_verdict(valid_json: Bool, fingerprint_match: Bool, inputs_match: Bool) -> WitnessCacheStatus
+pub grid witness_cache_verdict(valid_json: Bool, fingerprint_match: Bool, inputs_match: Bool) -> WitnessCacheStatus
   because "Cached coverage witnesses must fail validation on malformed JSON, invalidate on spec fingerprint drift, and report stale_inputs when input snapshots drift."
 {
-  | valid_json | fingerprint_match | inputs_match | => verdict |
-  | false      | _                 | _            | => cache_invalid |
-  | true       | false             | _            | => cache_stale_spec |
+  | valid_json | fingerprint_match | inputs_match | => verdict            |
+  | false      | _                 | _            | => cache_invalid      |
+  | true       | false             | _            | => cache_stale_spec   |
   | true       | true              | false        | => cache_stale_inputs |
-  | true       | true              | true         | => cache_fresh |
+  | true       | true              | true         | => cache_fresh        |
 }
 
-grid task_repro_kind_valid(is_example: Bool, has_law: Bool, has_witness: Bool) -> Bool
+pub grid task_repro_kind_valid(is_example: Bool, has_law: Bool, has_witness: Bool) -> Bool
   because "A task repro entry must be either an authored example or a law paired with a witness path, never mixed or half-specified."
 {
   | is_example | has_law | has_witness | => valid |
@@ -65,8 +62,7 @@ law covered_requires_minimal_guard_hit [pure]
   because "obligation_status_from_run reports ob_covered if and only if supported, capable, non-failing, and obligation_counts_as_covered holds."
 {
   for any supported, has_adapter_cap, run_failed, guard_hit, consequence_ok, stripped_still_hits: Bool:
-    (obligation_status_from_run(supported, has_adapter_cap, run_failed, guard_hit, consequence_ok, stripped_still_hits) == ob_covered)
-      == (supported and has_adapter_cap and not run_failed and obligation_counts_as_covered(guard_hit, consequence_ok, stripped_still_hits))
+    (obligation_status_from_run(supported, has_adapter_cap, run_failed, guard_hit, consequence_ok, stripped_still_hits) == ob_covered) == (supported and has_adapter_cap and not run_failed and obligation_counts_as_covered(guard_hit, consequence_ok, stripped_still_hits))
 }
 
 law budget_exhausted_not_covered [pure]
@@ -94,8 +90,7 @@ law fresh_witness_requires_all_checks [pure]
   because "A cached witness is cache_fresh only when JSON is valid, the guard fingerprint matches, and inputs match."
 {
   for any valid_json, fingerprint_match, inputs_match: Bool:
-    (witness_cache_verdict(valid_json, fingerprint_match, inputs_match) == cache_fresh)
-      == (valid_json and fingerprint_match and inputs_match)
+    (witness_cache_verdict(valid_json, fingerprint_match, inputs_match) == cache_fresh) == (valid_json and fingerprint_match and inputs_match)
 }
 
 law task_repro_kind_exclusive [pure]
@@ -137,9 +132,55 @@ example "v0.9 track4 obligation statuses, cache freshness, and repro kind polici
 
 enum Track4CoreParityCase = pure_law_model_only | reachable_separates_contexts | fingerprint_ignores_comments | guard_step_minimality | law_repro_parses_and_rejects_half
 
+rule state_origins_disjoint(a: StateOrigin, b: StateOrigin) -> Bool
+  because "Constructed witness states and reached execution states are distinct origins and must never be conflated."
+  = a != b
+
+law state_origins_irreflexive_and_symmetric [pure]
+  because "State origin disjointness is irreflexive and symmetric."
+{
+  for any a, b: StateOrigin:
+    not state_origins_disjoint(a, a) and state_origins_disjoint(a, b) == state_origins_disjoint(b, a)
+}
+
+law covered_requires_positive_guard_evidence [pure]
+  because "Release Gate #2: without a positive guard hit, no obligation run may be reported as ob_covered."
+{
+  for any supported, has_adapter_cap, run_failed, consequence_ok, stripped_still_hits: Bool:
+    obligation_status_from_run(supported, has_adapter_cap, run_failed, false, consequence_ok, stripped_still_hits) != ob_covered
+}
+
+law budget_exhausted_never_implies_impossibility [pure]
+  because "Exhausting search budget without hitting a guard yields ob_budget_exhausted rather than ob_failed or ob_covered, regardless of consequence_ok."
+{
+  for any consequence_ok, stripped_still_hits: Bool:
+    obligation_status_from_run(true, true, false, false, consequence_ok, stripped_still_hits) == ob_budget_exhausted
+}
+
+law warm_cache_cannot_mask_failure [pure]
+  because "A fresh falsification failure always produces ob_failed regardless of guard hit, consequence, or minimality outcome."
+{
+  for any guard_hit, consequence_ok, stripped_still_hits: Bool:
+    obligation_status_from_run(true, true, true, guard_hit, consequence_ok, stripped_still_hits) == ob_failed
+}
+
 law live_v09_track4_parity [pure]
   because "Live obligation extraction, guard fingerprinting, minimality checks, and law-witness repro parsing match Track 4 Core policies."
 {
   for any c: Track4CoreParityCase:
     live_v09_track4_case(c)
+}
+
+law live_fingerprint_and_warm_cache_soundness [pure]
+  because "Guard fingerprints ignore comments/whitespace, invalidate on direct, transitive-rule, and helper-record mutations, and warm-cache replay still catches E506 regressions after transitive drift."
+{
+  for any m: FingerprintMutationKind:
+    live_track4_fingerprint_and_cache(m)
+}
+
+law live_directed_search_honors_constraints [pure]
+  because "Directed search satisfies String(format: email) constraints and reverse-alphabetical equality aliases when falsifying sparse conditional laws."
+{
+  for any k: DirectedSearchKind:
+    live_track4_directed_search(k)
 }

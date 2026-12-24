@@ -242,7 +242,7 @@ def _ad_runs_seed(ver: dict, area: str, ad_name: str, spec_name: str):
     s = int(ver["cli_seed"]) if ver.get("cli_seed") is not None else int(ov.get("fc_seed", ver["fc_seed"]))
     return max(1, r), s, ov
 
-def _run_adapter_any_laws(om, ad_cfgs: list, any_states: list, payload: dict, diags: list, stats: dict | None = None, vacuous_laws: list | None = None) -> int:
+def _run_adapter_any_laws(om, ad_cfgs: list, any_states: list, payload: dict, diags: list, stats: dict | None = None, vacuous_laws: list | None = None, law_hits: list | None = None) -> int:
     any_meta = payload.get("anyLawsMeta") or []
     if not ad_cfgs or not any_meta or not callable(getattr(om, "check_any_laws", None)): return 0
     area, sf, ws, codec, ver, l_spans, l_files = payload["areaName"], payload["specFile"], payload["workspaceRoot"], payload["codec"], payload["verification"], (payload.get("lawSpans") or {}), (payload.get("lawFiles") or {})
@@ -331,10 +331,15 @@ def _run_adapter_any_laws(om, ad_cfgs: list, any_states: list, payload: dict, di
                     diags.append(_diag("E506", l_files.get(ln, lsf), l_spans.get(ln, ad_cfg["span"]), f"Step law '{ln}' failed on adapter '{ad.name}': {_to_json_safe(_get(fail, 'witness', default={}))}", area))
             except _RunnerDiagError as err: failed_step.add(lname); diags.append(_diag(err.code, l_files.get(err.law or lname, lsf), l_spans.get(err.law or lname, ad_cfg["span"]), err.message, area))
             except Exception as exc: failed_step.add(lname); diags.append(_diag("E506", lsf, l_spans.get(lname, ad_cfg["span"]), f"Adapter '{ad.name}' step-law '{lname}' error: {exc}", area))
-        if vacuous_laws is not None:
+        if vacuous_laws is not None or law_hits is not None:
             non_step_skip = set(runnable_non_step) if non_step_aborted else (set(runnable_non_step[runnable_non_step.index(non_step_fail_law):]) if non_step_fail_law in runnable_non_step else (set(runnable_non_step) if non_step_fail_law else set()))
             for ln in [s for s in runnable_non_step if s not in non_step_skip] + [s for s in runnable_step if s not in failed_step]:
-                if ln in cond_names and ad_hits.get(ln, 0) == 0: vacuous_laws.append({"law": ln, "runs": fc_runs, "adapter": ad.name, "obs": ad_cov.get(ln)})
+                if ln not in cond_names: continue
+                cnt = int(ad_hits.get(ln, 0))
+                if cnt > 0 and law_hits is not None:
+                    law_hits.append({"law": ln, "context": "adapter_observed", "adapter": ad_cfg["name"], "hits": cnt, "runs": fc_runs})
+                elif cnt == 0 and vacuous_laws is not None:
+                    vacuous_laws.append({"law": ln, "runs": fc_runs, "adapter": ad.name, "obs": ad_cov.get(ln)})
     return ran
 
 def _run_twin_adapters(om, ad_cfgs: list, payload: dict, diags: list) -> int:

@@ -10,6 +10,16 @@ export const CLI_EXIT_CODE_MEMBERS: readonly ["exit_ok", "exit_spec_failure", "e
 export function decodeCliExitCode(raw: unknown): DecodeResult<CliExitCode> { return _runDecoder(_dec_CliExitCode, raw); }
 export function assertCliExitCode(raw: unknown): CliExitCode { return _runAsserter("CliExitCode", decodeCliExitCode, raw); }
 
+export type WitnessCacheCliMode = "cache_default" | "cache_custom" | "cache_disabled";
+export const WITNESS_CACHE_CLI_MODE_MEMBERS: readonly ["cache_default", "cache_custom", "cache_disabled"] = /* @__PURE__ */ Object.freeze(["cache_default", "cache_custom", "cache_disabled"] as const);
+export function decodeWitnessCacheCliMode(raw: unknown): DecodeResult<WitnessCacheCliMode> { return _runDecoder(_dec_WitnessCacheCliMode, raw); }
+export function assertWitnessCacheCliMode(raw: unknown): WitnessCacheCliMode { return _runAsserter("WitnessCacheCliMode", decodeWitnessCacheCliMode, raw); }
+
+export type CoverageFlagOutcome = "emit_human_report" | "emit_json_report" | "skip_report";
+export const COVERAGE_FLAG_OUTCOME_MEMBERS: readonly ["emit_human_report", "emit_json_report", "skip_report"] = /* @__PURE__ */ Object.freeze(["emit_human_report", "emit_json_report", "skip_report"] as const);
+export function decodeCoverageFlagOutcome(raw: unknown): DecodeResult<CoverageFlagOutcome> { return _runDecoder(_dec_CoverageFlagOutcome, raw); }
+export function assertCoverageFlagOutcome(raw: unknown): CoverageFlagOutcome { return _runAsserter("CoverageFlagOutcome", decodeCoverageFlagOutcome, raw); }
+
 export type CheckCodegenVerdict = "codegen_skip" | "codegen_fresh" | "codegen_stale_e523";
 export const CHECK_CODEGEN_VERDICT_MEMBERS: readonly ["codegen_skip", "codegen_fresh", "codegen_stale_e523"] = /* @__PURE__ */ Object.freeze(["codegen_skip", "codegen_fresh", "codegen_stale_e523"] as const);
 export function decodeCheckCodegenVerdict(raw: unknown): DecodeResult<CheckCodegenVerdict> { return _runDecoder(_dec_CheckCodegenVerdict, raw); }
@@ -23,10 +33,16 @@ export function assertCodegenCustomEmitterVerdict(raw: unknown): CodegenCustomEm
 
 
 type _O_CliExitCode = "exit_ok" | "exit_spec_failure" | "exit_usage_or_block";
+type _O_WitnessCacheCliMode = "cache_default" | "cache_custom" | "cache_disabled";
+type _O_CoverageFlagOutcome = "emit_human_report" | "emit_json_report" | "skip_report";
 type _O_CheckCodegenVerdict = "codegen_skip" | "codegen_fresh" | "codegen_stale_e523";
 type _O_CodegenCustomEmitterVerdict = "custom_emitter_skip" | "custom_emitter_warn_w524";
 const _mapTo_CliExitCode: Readonly<Record<string, _O_CliExitCode>> = { exit_ok: "exit_ok", exit_spec_failure: "exit_spec_failure", exit_usage_or_block: "exit_usage_or_block" };
 function _dec_CliExitCode(raw: unknown, path: string, errs: DecodeError[]): CliExitCode { return _dEnum(raw, path, errs, _mapTo_CliExitCode, CLI_EXIT_CODE_MEMBERS, "CliExitCode") as CliExitCode; }
+const _mapTo_WitnessCacheCliMode: Readonly<Record<string, _O_WitnessCacheCliMode>> = { cache_default: "cache_default", cache_custom: "cache_custom", cache_disabled: "cache_disabled" };
+function _dec_WitnessCacheCliMode(raw: unknown, path: string, errs: DecodeError[]): WitnessCacheCliMode { return _dEnum(raw, path, errs, _mapTo_WitnessCacheCliMode, WITNESS_CACHE_CLI_MODE_MEMBERS, "WitnessCacheCliMode") as WitnessCacheCliMode; }
+const _mapTo_CoverageFlagOutcome: Readonly<Record<string, _O_CoverageFlagOutcome>> = { emit_human_report: "emit_human_report", emit_json_report: "emit_json_report", skip_report: "skip_report" };
+function _dec_CoverageFlagOutcome(raw: unknown, path: string, errs: DecodeError[]): CoverageFlagOutcome { return _dEnum(raw, path, errs, _mapTo_CoverageFlagOutcome, COVERAGE_FLAG_OUTCOME_MEMBERS, "CoverageFlagOutcome") as CoverageFlagOutcome; }
 const _mapTo_CheckCodegenVerdict: Readonly<Record<string, _O_CheckCodegenVerdict>> = { codegen_skip: "codegen_skip", codegen_fresh: "codegen_fresh", codegen_stale_e523: "codegen_stale_e523" };
 function _dec_CheckCodegenVerdict(raw: unknown, path: string, errs: DecodeError[]): CheckCodegenVerdict { return _dEnum(raw, path, errs, _mapTo_CheckCodegenVerdict, CHECK_CODEGEN_VERDICT_MEMBERS, "CheckCodegenVerdict") as CheckCodegenVerdict; }
 const _mapTo_CodegenCustomEmitterVerdict: Readonly<Record<string, _O_CodegenCustomEmitterVerdict>> = { custom_emitter_skip: "custom_emitter_skip", custom_emitter_warn_w524: "custom_emitter_warn_w524" };

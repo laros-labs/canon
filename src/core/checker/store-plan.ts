@@ -1,4 +1,6 @@
 import type { EntityDecl, EntityField } from '../ast.ts';
+import { acyclicMaxHopsValid, storeIndexRank, storePreferCandidate } from '../canon_core.rules.canon.ts';
+import type { AcyclicCheckVerdict, IndexKind } from '../canon_core.types.canon.ts';
 import type { Diagnostic, Span } from '../diagnostics.ts';
 import { addDiag, fileForSpan, type AreaEnv, type ProgramEnv } from '../env-state.ts';
 import { getOrLowerArea } from '../ir/lower.ts';
@@ -10,6 +12,25 @@ import { isOrdScalarType } from './decimal-check.ts';
 import { resolveAccessPathForPredicate, unwrapParensLabels } from './store-plan-match.ts';
 
 export { resolveAccessPathForPredicate } from './store-plan-match.ts';
+
+export function checkAcyclicMaxHops(hops: number): AcyclicCheckVerdict {
+  return acyclicMaxHopsValid(hops);
+}
+
+export function rankStoreIndexKind(kind: IndexKind): number {
+  return storeIndexRank(kind);
+}
+
+export function preferStoreIndexCandidate(
+  rankA: number,
+  eqLenA: number,
+  orderA: number,
+  rankB: number,
+  eqLenB: number,
+  orderB: number,
+): boolean {
+  return storePreferCandidate(rankA, eqLenA, orderA, rankB, eqLenB, orderB);
+}
 
 type EntitySem = Extract<SemType, { kind: 'entity' }>;
 export const MAX_ACYCLIC_HOPS = 1024;
@@ -87,7 +108,7 @@ function validateEntityDeclDecls(decl: EntityDecl, area: AreaEnv, diags: Diagnos
     }
     if (ac.maxHops !== undefined) {
       const hops = ac.isNegative ? -Number(ac.maxHops.value) : Number(ac.maxHops.value);
-      if (!Number.isInteger(hops) || hops < 1 || hops > MAX_ACYCLIC_HOPS) {
+      if (!Number.isInteger(hops) || checkAcyclicMaxHops(hops) !== 'acyclic_ok') {
         diagAt('E425', ac.maxHops.span, `acyclic max_hops must be between 1 and ${MAX_ACYCLIC_HOPS}, got ${hops}.`);
       }
     }

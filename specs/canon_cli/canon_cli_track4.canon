@@ -2,15 +2,15 @@ canon 0.9
 
 fragment area canon_cli
 
-enum WitnessCacheCliMode = cache_default | cache_custom | cache_disabled
+pub enum WitnessCacheCliMode = cache_default | cache_custom | cache_disabled
 
-enum CoverageFlagOutcome = emit_human_report | emit_json_report | skip_report
+pub enum CoverageFlagOutcome = emit_human_report | emit_json_report | skip_report
 
-rule witness_cache_cli_valid(has_cache_flag: Bool, has_no_cache_flag: Bool) -> Bool
+pub rule witness_cache_cli_valid(has_cache_flag: Bool, has_no_cache_flag: Bool) -> Bool
   because "Passing --witness-cache and --no-witness-cache together is contradictory and exits 2."
   = not (has_cache_flag and has_no_cache_flag)
 
-grid witness_cache_cli_mode(has_cache_flag: Bool, has_no_cache_flag: Bool) -> WitnessCacheCliMode
+pub grid witness_cache_cli_mode(has_cache_flag: Bool, has_no_cache_flag: Bool) -> WitnessCacheCliMode
   because "CLI witness cache flags resolve to disabled when --no-witness-cache is set, custom when --witness-cache is set, and default otherwise."
 {
   | has_cache_flag | has_no_cache_flag | => mode           |
@@ -19,7 +19,7 @@ grid witness_cache_cli_mode(has_cache_flag: Bool, has_no_cache_flag: Bool) -> Wi
   | false          | false             | => cache_default  |
 }
 
-grid coverage_flag_outcome(coverage_report: Bool, json_output: Bool) -> CoverageFlagOutcome
+pub grid coverage_flag_outcome(coverage_report: Bool, json_output: Bool) -> CoverageFlagOutcome
   because "The --coverage-report flag emits coverageReport inside JSON output with --json, prints a human report without --json, and skips reporting otherwise."
 {
   | coverage_report | json_output | => outcome           |
@@ -61,4 +61,18 @@ example "coverage report flag formatting outcomes"
   expect not coverage_flag_emits_report(skip_report)
   expect coverage_flag_emits_report(emit_human_report)
   expect coverage_flag_emits_report(emit_json_report)
+}
+
+law cache_and_coverage_orthogonal_policy [pure]
+  because "Witness cache mode selection and coverage report formatting are independent CLI decisions."
+{
+  for any has_cache: Bool, has_no_cache: Bool, coverage_report: Bool, json_output: Bool:
+    witness_cache_cli_valid(has_cache, has_no_cache) == (not (has_cache and has_no_cache)) and coverage_flag_emits_report(coverage_flag_outcome(coverage_report, json_output)) == coverage_report and witness_cache_enabled(witness_cache_cli_mode(has_cache, has_no_cache)) == (not has_no_cache)
+}
+
+law live_verification_invariance_gate1 [pure]
+  because "Release Gate #1: toggling --no-witness-cache and --coverage-report must never change whether a sparse failing conditional law fails canon test."
+{
+  for any disable_cache: Bool, coverage_report: Bool:
+    live_track4_cli_invariance(disable_cache, coverage_report)
 }

@@ -308,7 +308,7 @@ pub rule id_dur(d: Duration) -> Duration
 
 pub rule dbl(x: Decimal(38, 2)) -> Decimal(38, 2)
   because "Double 38-digit decimal"
-  = x + x
+  = sum([x, x])
 `;
     const program = checkSpec(src, 'dur_mat.canon');
     const area = program.areas.get('dur_mat')!;
