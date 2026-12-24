@@ -1,7 +1,8 @@
 /**
- * Out-of-process JSON-lines subprocess adapter protocol client (pilot).
+ * Out-of-process JSON-lines subprocess adapter protocol client.
  * Implements `SpecAdapter` over `node:child_process` `spawn` stdin/stdout JSON-lines
- * with `hello` negotiation, `{ $int: "..." }` bigints, timeouts, and clean teardown.
+ * with `hello` negotiation, `{ $int: "..." }` bigints, tagged `{ $handle: ... }` refs,
+ * strict projection key integrity, timeouts, and clean teardown.
  */
 
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
@@ -14,6 +15,18 @@ import {
   type StepHandles,
 } from '../../core/adapter.ts';
 import type { ActionCallLike, OracleStateLike, QueryCallLike } from '../../core/adapter-step.ts';
+import type { SemType } from '../../core/types.ts';
+import {
+  decodeProjectedEntities,
+  decodeProtocolValue,
+  encodeProtocolValue,
+  registerCreatedHandles,
+  translateInboundProtocolValue,
+  translateOutboundProtocolValue,
+} from './protocol-codec.ts';
+import { wrapOutboundArgsWithSchemas } from './protocol-schema-wrap.ts';
+
+export { decodeProtocolValue, encodeProtocolValue, makeTaggedHandleRef } from './protocol-codec.ts';
 
 export const PROTOCOL_VERSION = 1;
 
@@ -31,6 +44,10 @@ export interface SubprocessAdapterOptions {
   readonly timeoutMs?: number;
   readonly fallibleActions?: ReadonlySet<string>;
   readonly fallibleQueries?: ReadonlySet<string>;
+  /** Optional parameter schemas per action for F10-safe wrapping of entity-typed args. */
+  readonly actionParamSchemas?: Readonly<Record<string, Readonly<Record<string, SemType>>>>;
+  /** Optional parameter schemas per query for F10-safe wrapping of entity-typed args. */
+  readonly queryParamSchemas?: Readonly<Record<string, Readonly<Record<string, SemType>>>>;
 }
 
 export interface SubprocessDriver {
@@ -41,144 +58,6 @@ export interface SubprocessDriver {
   closed: boolean;
   request(msg: Readonly<Record<string, unknown>>): Promise<Record<string, unknown>>;
   close(): Promise<void>;
-}
-
-/** Encodes Canon runtime values for JSON-lines RPC (`bigint` -> `{ $int: "..." }`). */
-export function encodeProtocolValue(val: unknown): unknown {
-  if (typeof val === 'bigint') return { $int: val.toString() };
-  if (val === null || typeof val !== 'object') return val;
-  if (Array.isArray(val)) return val.map(encodeProtocolValue);
-  if (val instanceof Map) {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of val) if (v !== undefined) out[String(k)] = encodeProtocolValue(v);
-    return out;
-  }
-  if (val instanceof Set) return [...val].map(encodeProtocolValue);
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(val as Record<string, unknown>)) if (v !== undefined) out[k] = encodeProtocolValue(v);
-  return out;
-}
-
-/** Decodes JSON-lines RPC payloads back into JS values (`{ $int: "..." }` -> `bigint`). */
-export function decodeProtocolValue(raw: unknown): unknown {
-  if (raw === null || typeof raw !== 'object') return raw;
-  if (Array.isArray(raw)) return raw.map(decodeProtocolValue);
-  const rec = raw as Record<string, unknown>;
-  const keys = Object.keys(rec);
-  if (keys.length === 1 && keys[0] === '$int' && typeof rec['$int'] === 'string') return BigInt(rec['$int']);
-  const out: Record<string, unknown> = {};
-  for (const k of keys) out[k] = decodeProtocolValue(rec[k]);
-  return out;
-}
-
-const isEntityHandle = (val: unknown): val is EntityHandle =>
-  typeof val === 'string' && /^[A-Za-z_][A-Za-z0-9_]*#[1-9][0-9]*$/.test(val);
-
-function mapArgsWithHandles(val: unknown, handles: Pick<StepHandles, 'toReal'>): unknown {
-  if (isEntityHandle(val)) {
-    try { return handles.toReal(val); } catch { return val; }
-  }
-  if (Array.isArray(val)) return val.map(v => mapArgsWithHandles(v, handles));
-  if (val !== null && typeof val === 'object') {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(val as Record<string, unknown>)) if (v !== undefined) out[k] = mapArgsWithHandles(v, handles);
-    return out;
-  }
-  return val;
-}
-
-const createdKey = (kind: string, realId: string): string => `${kind}\0${realId}`;
-
-interface CreatedHandleRef {
-  readonly kind: string;
-  readonly realId: string;
-  readonly handle: EntityHandle;
-}
-
-function resolveHandleRef(
-  val: unknown,
-  createdByKind: ReadonlyMap<string, EntityHandle>,
-  handles: Pick<StepHandles, 'toSpec'>,
-  adapterName: string,
-): EntityHandle | undefined {
-  if (val === null || typeof val !== 'object' || Array.isArray(val)) return undefined;
-  const rec = val as Record<string, unknown>;
-  const keys = Object.keys(rec);
-  if (keys.length !== 1 || keys[0] !== '$handle') return undefined;
-  const ref = rec['$handle'];
-  if (ref === null || typeof ref !== 'object' || Array.isArray(ref)) {
-    throw new Error(`Subprocess "${adapterName}" returned malformed $handle reference: ${JSON.stringify(val)}.`);
-  }
-  const refRec = ref as Record<string, unknown>;
-  const kind = refRec['kind'];
-  const id = refRec['id'];
-  if (typeof kind !== 'string' || typeof id !== 'string') {
-    throw new Error(`Subprocess "${adapterName}" returned malformed $handle reference: ${JSON.stringify(val)}.`);
-  }
-  const resolved = createdByKind.get(createdKey(kind, id)) ?? handles.toSpec(kind, id);
-  if (resolved === undefined) {
-    throw new Error(`Subprocess "${adapterName}" returned unmapped $handle reference ${kind}("${id}").`);
-  }
-  return resolved;
-}
-
-function mapCreatedIds(
-  val: unknown,
-  createdByKind: ReadonlyMap<string, EntityHandle>,
-  createdList: readonly CreatedHandleRef[],
-  handles: Pick<StepHandles, 'toSpec'>,
-  adapterName: string,
-  isTopLevel = true,
-): unknown {
-  // Single unambiguous top-level realId string compatibility (e.g. `open_account() -> Account`).
-  if (isTopLevel && typeof val === 'string' && createdList.length === 1 && createdList[0]!.realId === val) {
-    return createdList[0]!.handle;
-  }
-  const handleRef = resolveHandleRef(val, createdByKind, handles, adapterName);
-  if (handleRef !== undefined) return handleRef;
-  if (Array.isArray(val)) {
-    return val.map(v => mapCreatedIds(v, createdByKind, createdList, handles, adapterName, false));
-  }
-  if (val !== null && typeof val === 'object') {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
-      out[k] = mapCreatedIds(v, createdByKind, createdList, handles, adapterName, false);
-    }
-    return out;
-  }
-  return val;
-}
-
-function registerCreatedHandles(
-  rawCreated: unknown,
-  handles: StepHandles,
-): { readonly byKind: Map<string, EntityHandle>; readonly list: CreatedHandleRef[] } {
-  const byKind = new Map<string, EntityHandle>();
-  const list: CreatedHandleRef[] = [];
-  const record = (kind: string, realId: string): void => {
-    const handle = handles.created(kind, realId);
-    byKind.set(createdKey(kind, realId), handle);
-    list.push({ kind, realId, handle });
-  };
-  if (Array.isArray(rawCreated)) {
-    for (const item of rawCreated) {
-      if (item !== null && typeof item === 'object') {
-        const c = item as Record<string, unknown>;
-        if (typeof c['kind'] === 'string' && typeof c['realId'] === 'string') {
-          record(c['kind'], c['realId']);
-        }
-      }
-    }
-  } else if (rawCreated !== null && typeof rawCreated === 'object') {
-    for (const [kind, ids] of Object.entries(rawCreated as Record<string, unknown>)) {
-      if (Array.isArray(ids)) {
-        for (const realId of ids) {
-          if (typeof realId === 'string') record(kind, realId);
-        }
-      }
-    }
-  }
-  return { byKind, list };
 }
 
 interface PendingRpc {
@@ -326,7 +205,11 @@ export function createSubprocessSpecAdapter(
     async init(atoms: OracleStateLike['atoms'], handles: InitHandles, imported?: OracleStateLike['imported']): Promise<SubprocessDriver> {
       const { driver } = await negotiateSession(opts);
       try {
-        const res = await driver.request({ op: 'init', atoms: encodeProtocolValue(atoms), ...(imported !== undefined ? { imported: encodeProtocolValue(imported) } : {}) });
+        const res = await driver.request({
+          op: 'init',
+          atoms: encodeProtocolValue(translateOutboundProtocolValue('proto_init', atoms, handles, opts.name)),
+          ...(imported !== undefined ? { imported: encodeProtocolValue(translateOutboundProtocolValue('proto_init', imported, handles, opts.name)) } : {}),
+        });
         if (res['ok'] !== true) throw new Error(`Subprocess "${opts.name}" init failed: ${String(res['error'] ?? JSON.stringify(res))}`);
         bindReturnedHandles(res['boundAtoms'], handles);
         return typeof res['driver'] === 'string' ? { ...driver, driverId: res['driver'] } : driver;
@@ -337,7 +220,10 @@ export function createSubprocessSpecAdapter(
       const { driver, caps } = await negotiateSession(opts);
       try {
         if (!caps.hydrate) throw new AdapterDiagnosticError('E510', `Subprocess "${opts.name}" does not advertise hydrate capability.`);
-        const res = await driver.request({ op: 'hydrate', state: encodeProtocolValue(state) });
+        const res = await driver.request({
+          op: 'hydrate',
+          state: encodeProtocolValue(translateOutboundProtocolValue('proto_hydrate', state, handles, opts.name)),
+        });
         if (res['ok'] !== true) throw new Error(`Subprocess "${opts.name}" hydrate failed: ${String(res['error'] ?? JSON.stringify(res))}`);
         bindReturnedHandles(res['boundAtoms'], handles);
         bindReturnedHandles(res['boundEntities'], handles);
@@ -348,17 +234,27 @@ export function createSubprocessSpecAdapter(
     async step(driver: SubprocessDriver, call: ActionCallLike, handles: StepHandles): Promise<unknown> {
       const res = await driver.request({
         op: 'apply', ...(driver.driverId !== undefined ? { driver: driver.driverId } : {}),
-        action: call.action, args: encodeProtocolValue(mapArgsWithHandles(call.args, handles)),
+        action: call.action,
+        args: encodeProtocolValue(
+          wrapOutboundArgsWithSchemas('proto_apply', call.args, opts.actionParamSchemas?.[call.action], handles, opts.name),
+        ),
       });
       const created = registerCreatedHandles(res['created'], handles);
       if (res['chose'] !== null && typeof res['chose'] === 'object' && !Array.isArray(res['chose'])) {
-        for (const [k, v] of Object.entries(res['chose'] as Record<string, unknown>)) handles.chose(k, decodeProtocolValue(v));
+        for (const [k, v] of Object.entries(res['chose'] as Record<string, unknown>)) {
+          handles.chose(k, translateInboundProtocolValue('proto_apply', decodeProtocolValue(v), created.byKind, handles, opts.name));
+        }
       }
       if (res['ok'] === false) {
-        if ('value' in res) return { action: call.action, result: { ok: false, value: decodeProtocolValue(res['value']) } };
+        if ('value' in res) {
+          return {
+            action: call.action,
+            result: { ok: false, value: translateInboundProtocolValue('proto_apply', decodeProtocolValue(res['value']), created.byKind, handles, opts.name) },
+          };
+        }
         throw new Error(`Subprocess "${opts.name}" apply "${call.action}" error: ${String(res['error'] ?? JSON.stringify(res))}`);
       }
-      const decoded = mapCreatedIds(decodeProtocolValue(res['value']), created.byKind, created.list, handles, opts.name);
+      const decoded = translateInboundProtocolValue('proto_apply', decodeProtocolValue(res['value']), created.byKind, handles, opts.name);
       const result = opts.fallibleActions?.has(call.action) || res['isResult'] === true ? { ok: true, value: decoded } : decoded;
       return { action: call.action, result };
     },
@@ -367,13 +263,21 @@ export function createSubprocessSpecAdapter(
       if (!driver.capabilities.query) throw new AdapterDiagnosticError('E510', `Subprocess "${opts.name}" does not advertise query capability.`);
       const res = await driver.request({
         op: 'query', ...(driver.driverId !== undefined ? { driver: driver.driverId } : {}),
-        query: call.query, args: encodeProtocolValue(mapArgsWithHandles(call.args, handles)),
+        query: call.query,
+        args: encodeProtocolValue(
+          wrapOutboundArgsWithSchemas('proto_query', call.args, opts.queryParamSchemas?.[call.query], handles, opts.name),
+        ),
       });
       if (res['ok'] === false) {
-        if ('value' in res) return { query: call.query, result: { ok: false, value: decodeProtocolValue(res['value']) } };
+        if ('value' in res) {
+          return {
+            query: call.query,
+            result: { ok: false, value: translateInboundProtocolValue('proto_query', decodeProtocolValue(res['value']), undefined, handles, opts.name) },
+          };
+        }
         throw new Error(`Subprocess "${opts.name}" query "${call.query}" error: ${String(res['error'] ?? JSON.stringify(res))}`);
       }
-      const decoded = decodeProtocolValue(res['value']);
+      const decoded = translateInboundProtocolValue('proto_query', decodeProtocolValue(res['value']), undefined, handles, opts.name);
       const result = opts.fallibleQueries?.has(call.query) || res['isResult'] === true ? { ok: true, value: decoded } : decoded;
       return { query: call.query, result };
     },
@@ -383,21 +287,9 @@ export function createSubprocessSpecAdapter(
       if (res['ok'] !== true) throw new Error(`Subprocess "${opts.name}" project failed: ${String(res['error'] ?? JSON.stringify(res))}`);
       const rawProj = (res['state'] ?? {}) as Record<string, unknown>;
       const rawEntities = (rawProj['entities'] ?? {}) as Record<string, Record<string, unknown>>;
-      const entities: Record<string, ReadonlyMap<EntityHandle, unknown>> = {};
-      for (const [kind, rows] of Object.entries(rawEntities)) {
-        const m = new Map<EntityHandle, unknown>();
-        if (rows !== null && typeof rows === 'object') {
-          for (const [rid, row] of Object.entries(rows)) {
-            const h = handles.toSpec(kind, rid) ?? (isEntityHandle(rid) ? rid : undefined);
-            if (h === undefined) {
-              throw new Error(`Subprocess "${opts.name}" projected unexpected unmapped ${kind} row "${rid}".`);
-            }
-            m.set(h, decodeProtocolValue(row));
-          }
-        }
-        entities[kind] = m;
-      }
-      return { entities, state: (decodeProtocolValue(rawProj['state'] ?? {}) ?? {}) as Readonly<Record<string, unknown>> };
+      const entities = decodeProjectedEntities(rawEntities, handles, opts.name);
+      const state = (translateInboundProtocolValue('proto_projection', decodeProtocolValue(rawProj['state'] ?? {}), undefined, handles, opts.name) ?? {}) as Readonly<Record<string, unknown>>;
+      return { entities, state };
     },
 
     async teardown(driver: SubprocessDriver): Promise<void> {

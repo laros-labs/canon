@@ -58,3 +58,57 @@ example "task track4 witness validity and repro exclusivity"
   expect task_repro_syntax_policy(witness_only_rejected) == repro_syntax_e703
   expect task_repro_syntax_policy(mixed_example_and_law_rejected) == repro_syntax_e703
 }
+
+pub enum ReproGuardOutcome = repro_guard_verified_red_to_green | repro_guard_lost | repro_guard_base_not_red | repro_guard_head_still_red | repro_guard_invalid_witness
+
+pub rule evaluate_guard_repro_verdict(witness_valid: Bool, base_guard_hit: Bool, base_failed: Bool, head_guard_hit: Bool, head_passed: Bool) -> ReproGuardOutcome
+  because "F03 (G6): A valid bugfix witness must fail on base with its guard true and pass on HEAD with its guard still true; losing the guard reports repro_guard_lost and never red-to-green."
+  = if not witness_valid then repro_guard_invalid_witness else if not base_failed or not base_guard_hit then repro_guard_base_not_red else if not head_passed then repro_guard_head_still_red else if not head_guard_hit then repro_guard_lost else repro_guard_verified_red_to_green
+
+pub enum TaskReproDomainStatus = task_repro_domain_ok | task_repro_reject_e703
+
+pub rule task_repro_witness_domain_status(fingerprint_matches: Bool, args_in_domain: Bool, handles_live: Bool, target_matches: Bool) -> TaskReproDomainStatus
+  because "F18 (G6): Task repro validation rejects out-of-domain, non-live-handle, or wrong-target witness values with E703 regardless of whether the cached fingerprint matches."
+  = if args_in_domain and handles_live and target_matches then task_repro_domain_ok else task_repro_reject_e703
+
+law f03_guard_lost_never_red_to_green [pure]
+  because "F03 (G6): Red-to-green verification requires a valid witness failing under the guard on base and passing under the same guard on HEAD; dropping guard eligibility always reports repro_guard_lost."
+{
+  for any w: Bool, bg: Bool, bf: Bool, hg: Bool, hp: Bool:
+    ((evaluate_guard_repro_verdict(w, bg, bf, hg, hp) == repro_guard_verified_red_to_green) == (w and bg and bf and hg and hp)) and ((w and bg and bf and hp and not hg) implies evaluate_guard_repro_verdict(w, bg, bf, hg, hp) == repro_guard_lost) and ((not w) implies evaluate_guard_repro_verdict(w, bg, bf, hg, hp) == repro_guard_invalid_witness)
+}
+
+law f18_task_repro_rejects_invalid_domain_regardless_of_fingerprint [pure]
+  because "F18 (G6): Task repro domain validation depends strictly on domain membership, handle liveness, and target match, rejecting invalid witnesses with E703 even when fingerprints match."
+{
+  for any fp: Bool, in_dom: Bool, is_live: Bool, tgt: Bool:
+    (task_repro_witness_domain_status(fp, in_dom, is_live, tgt) == task_repro_witness_domain_status(not fp, in_dom, is_live, tgt)) and ((not in_dom or not is_live or not tgt) implies task_repro_witness_domain_status(fp, in_dom, is_live, tgt) == task_repro_reject_e703) and ((in_dom and is_live and tgt) implies task_repro_witness_domain_status(fp, in_dom, is_live, tgt) == task_repro_domain_ok)
+}
+
+example "T2 bugfix guard-lost and E703 domain validation contracts"
+  because "Documents F03 guard-lost rejection vs true repair and F18 E703 rejection with retained fingerprint."
+{
+  expect evaluate_guard_repro_verdict(true, true, true, false, true) == repro_guard_lost
+  expect evaluate_guard_repro_verdict(true, true, true, true, true) == repro_guard_verified_red_to_green
+  expect evaluate_guard_repro_verdict(true, true, true, true, false) == repro_guard_head_still_red
+  expect evaluate_guard_repro_verdict(true, false, true, true, true) == repro_guard_base_not_red
+  expect evaluate_guard_repro_verdict(false, true, true, true, true) == repro_guard_invalid_witness
+  expect task_repro_witness_domain_status(true, false, true, true) == task_repro_reject_e703
+  expect task_repro_witness_domain_status(true, true, false, true) == task_repro_reject_e703
+  expect task_repro_witness_domain_status(true, true, true, false) == task_repro_reject_e703
+  expect task_repro_witness_domain_status(true, true, true, true) == task_repro_domain_ok
+}
+
+law live_f03_guard_lost_matches [pure]
+  because "F03 (G6): Live bugfix repro evaluation matches evaluate_guard_repro_verdict across all witness validity, base/head guard-hit, and outcome combinations."
+{
+  for any w: Bool, bg: Bool, bf: Bool, hg: Bool, hp: Bool:
+    live_f03_guard_repro_verdict(w, bg, bf, hg, hp) == evaluate_guard_repro_verdict(w, bg, bf, hg, hp)
+}
+
+law live_f18_task_repro_domain_matches [pure]
+  because "F18 (G6): Live task repro validation matches task_repro_witness_domain_status, rejecting out-of-domain, non-live, or wrong-target witnesses with E703 regardless of fingerprint."
+{
+  for any fp: Bool, in_dom: Bool, is_live: Bool, tgt: Bool:
+    live_f18_task_repro_domain_status(fp, in_dom, is_live, tgt) == task_repro_witness_domain_status(fp, in_dom, is_live, tgt)
+}

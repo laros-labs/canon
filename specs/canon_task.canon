@@ -16,6 +16,8 @@ area canon_task
   binds fn live_task_abort_verdict(target_kind: TaskAbortTarget, via_hook: Bool, unlocked: Bool) -> TaskAbortVerdict = "../tests/dogfood-adapters/v088-task-binds.ts"::liveTaskAbortVerdict
   binds fn live_track4_law_witness_repro(c: WitnessDomainCase) -> WitnessReproVerdict = "../tests/dogfood-adapters/v09-track4-task-binds.ts"::liveTrack4LawWitnessRepro
   binds fn live_track4_task_repro_syntax(c: TaskReproSyntaxCase) -> TaskReproSyntaxVerdict = "../tests/dogfood-adapters/v09-track4-task-binds.ts"::liveTrack4TaskReproSyntax
+  binds fn live_f03_guard_repro_verdict(witness_valid: Bool, base_guard_hit: Bool, base_failed: Bool, head_guard_hit: Bool, head_passed: Bool) -> ReproGuardOutcome = "../tests/dogfood-adapters/consolidation-t2-binds.ts"::liveF03GuardReproVerdict
+  binds fn live_f18_task_repro_domain_status(fingerprint_matches: Bool, args_in_domain: Bool, handles_live: Bool, target_matches: Bool) -> TaskReproDomainStatus = "../tests/dogfood-adapters/consolidation-t2-binds.ts"::liveF18TaskReproDomainStatus
   binds adapter task_lifecycle = "../tests/dogfood-adapters/task-adapter.ts"::taskLifecycleAdapter
 
 use canon_core::DiagnosticSeverity

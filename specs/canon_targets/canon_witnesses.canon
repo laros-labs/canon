@@ -7,6 +7,11 @@ area canon_witnesses
   binds fn live_failure_witness_roundtrip(c: FailureWitnessCase) -> FailureWitnessVerdict = "../../tests/dogfood-adapters/witness-binds.ts"::liveFailureWitnessRoundtrip
   binds fn live_py_coverage_honesty(s: PyCoverageScenario) -> PyCoverageClaim = "../../tests/dogfood-adapters/v09-track4-task-binds.ts"::livePyCoverageHonesty
   binds fn live_subprocess_integrity(c: SubprocessIntegrityCase) -> Bool = "../../tests/dogfood-adapters/v09-track4-task-binds.ts"::liveSubprocessIntegrity
+  binds fn live_f18_classify_cached_witness(fingerprint_matches: Bool, version_matches: Bool, identity_matches: Bool, arity_matches: Bool, args_in_domain: Bool, handles_live: Bool, trace_legal: Bool) -> CachedWitnessDisposition = "../../tests/dogfood-adapters/consolidation-t2-binds.ts"::liveF18ClassifyCachedWitness
+  binds fn live_f18_cached_witness_replay(disposition: CachedWitnessDisposition, guard_hit: Bool, law_holds: Bool) -> CachedWitnessReplayOutcome = "../../tests/dogfood-adapters/consolidation-t2-binds.ts"::liveF18CachedWitnessReplay
+  binds fn live_f02_resolve_projection_key(is_known_db_id: Bool, is_known_handle: Bool, same_target_handle: Bool) -> ProjectionKeyKind = "../../tests/dogfood-adapters/consolidation-t2-binds.ts"::liveF02ResolveProjectionKey
+  binds fn live_f02_check_projection_pair(same_entity_kind: Bool, first_key: ProjectionKeyKind, second_key: ProjectionKeyKind, same_canonical_handle: Bool) -> ProjectionBatchVerdict = "../../tests/dogfood-adapters/consolidation-t2-binds.ts"::liveF02CheckProjectionPair
+  binds fn live_f10_protocol_translation_action(channel: ProtocolChannel, role: ProtocolValueRole, is_mapped_handle_spelling: Bool) -> ProtocolTranslationAction = "../../tests/dogfood-adapters/consolidation-t2-binds.ts"::liveF10ProtocolTranslationAction
 
 enum WitnessInputKind = single_json_file | directory_with_json | empty_directory | missing_path | invalid_json_file
 
@@ -129,4 +134,130 @@ example "python coverage honesty expectations"
   expect py_coverage_honesty_policy(skipped_after_prior_failure) == claim_not_covered
   expect py_coverage_honesty_policy(crashed_adapter_run) == claim_not_covered
   expect py_coverage_honesty_policy(verified_positive_hit) == claim_covered
+}
+
+pub enum CachedWitnessDisposition = witness_replay_ok | witness_invalid_rescan
+
+pub enum CachedWitnessReplayOutcome = replay_credit_covered | replay_repro_e506 | replay_invalid_fresh_search
+
+pub rule classify_cached_witness(fingerprint_matches: Bool, version_matches: Bool, identity_matches: Bool, arity_matches: Bool, args_in_domain: Bool, handles_live: Bool, trace_legal: Bool) -> CachedWitnessDisposition
+  because "F18 (G1, G6): Cached witness decoding accepts a replay witness only when fingerprint, version, identity, arity, argument domains, handle liveness, and trace legality all hold."
+  = if fingerprint_matches and version_matches and identity_matches and arity_matches and args_in_domain and handles_live and trace_legal then witness_replay_ok else witness_invalid_rescan
+
+pub rule cached_witness_replay_outcome(disposition: CachedWitnessDisposition, guard_hit: Bool, law_holds: Bool) -> CachedWitnessReplayOutcome
+  because "F18 (G1, G2, G6): Invalid cached witnesses and unhit guards always trigger a fresh search (never E506 or coverage credit); hit guards yield E506 when the law fails or coverage credit when it holds."
+  = if disposition == witness_invalid_rescan then replay_invalid_fresh_search else if not guard_hit then replay_invalid_fresh_search else if not law_holds then replay_repro_e506 else replay_credit_covered
+
+pub enum ProjectionKeyKind = proj_key_db_id | proj_key_handle | proj_key_unknown | proj_key_ambiguous
+
+pub enum ProjectionBatchVerdict = proj_accept | proj_reject_unknown_id | proj_reject_ambiguous_key | proj_reject_duplicate_canonical_id
+
+pub rule resolve_projection_key(is_known_db_id: Bool, is_known_handle: Bool, same_target_handle: Bool) -> ProjectionKeyKind
+  because "F02 (G2, G6): Protocol projection keys classify as ambiguous when a key matches both a known database ID and a known handle for different targets, otherwise known handle, known database ID, or unknown ID."
+  = if is_known_db_id and is_known_handle and not same_target_handle then proj_key_ambiguous else if is_known_handle then proj_key_handle else if is_known_db_id then proj_key_db_id else proj_key_unknown
+
+pub rule check_projection_pair(same_entity_kind: Bool, first_key: ProjectionKeyKind, second_key: ProjectionKeyKind, same_canonical_handle: Bool) -> ProjectionBatchVerdict
+  because "F02 (G2, G6): Protocol projection rejects ambiguous dual-mapped keys, rejects unknown IDs, and rejects duplicate canonical handles within the same entity kind regardless of key order or spelling, while allowing equal DB IDs in distinct entity kinds."
+  = if first_key == proj_key_ambiguous or second_key == proj_key_ambiguous then proj_reject_ambiguous_key else if first_key == proj_key_unknown or second_key == proj_key_unknown then proj_reject_unknown_id else if same_entity_kind and same_canonical_handle then proj_reject_duplicate_canonical_id else proj_accept
+
+pub enum ProtocolChannel = proto_init | proto_hydrate | proto_apply | proto_query | proto_projection
+
+pub enum ProtocolValueRole = val_plain_string | val_entity_ref | val_nested_result_ok | val_nested_result_err
+
+pub enum ProtocolTranslationAction = action_preserve_string | action_translate_ref | action_translate_nested_payload
+
+pub rule protocol_translation_action(channel: ProtocolChannel, role: ProtocolValueRole, is_mapped_handle_spelling: Bool) -> ProtocolTranslationAction
+  because "F10 (G2, G5, G6): Across init, hydrate, apply, query, and projection, plain strings are preserved verbatim even when matching a mapped DB ID spelling, tagged entity references are translated, and nested Result/error payloads translate recursively."
+  = match role {
+    | val_plain_string => action_preserve_string
+    | val_entity_ref => action_translate_ref
+    | val_nested_result_ok => action_translate_nested_payload
+    | val_nested_result_err => action_translate_nested_payload
+  }
+
+law f18_invalid_witness_never_e506_or_credit [pure]
+  because "F18 (G1, G2, G6): Any cached witness failing domain or structural validation, or missing guard-hit evidence, triggers fresh search and never yields E506 or coverage credit."
+{
+  for any fp: Bool, ver: Bool, id_ok: Bool, arity: Bool, in_dom: Bool, is_live: Bool, legal: Bool, guard_hit: Bool, law_holds: Bool:
+    ((not (fp and ver and id_ok and arity and in_dom and is_live and legal)) implies (classify_cached_witness(fp, ver, id_ok, arity, in_dom, is_live, legal) == witness_invalid_rescan and cached_witness_replay_outcome(classify_cached_witness(fp, ver, id_ok, arity, in_dom, is_live, legal), guard_hit, law_holds) == replay_invalid_fresh_search)) and ((cached_witness_replay_outcome(classify_cached_witness(fp, ver, id_ok, arity, in_dom, is_live, legal), guard_hit, law_holds) == replay_credit_covered) == (fp and ver and id_ok and arity and in_dom and is_live and legal and guard_hit and law_holds)) and ((cached_witness_replay_outcome(classify_cached_witness(fp, ver, id_ok, arity, in_dom, is_live, legal), guard_hit, law_holds) == replay_repro_e506) == (fp and ver and id_ok and arity and in_dom and is_live and legal and guard_hit and not law_holds))
+}
+
+law f02_resolve_projection_key_rejects_ambiguity [pure]
+  because "F02 (G2, G6): Projection key classification rejects dual-mapped ambiguity and classifies known handles, known DB IDs, and unknown IDs deterministically."
+{
+  for any is_db: Bool, is_h: Bool, same_tgt: Bool:
+    ((is_db and is_h and not same_tgt) implies resolve_projection_key(is_db, is_h, same_tgt) == proj_key_ambiguous) and ((is_db and not is_h) implies resolve_projection_key(is_db, is_h, same_tgt) == proj_key_db_id) and ((not is_db and is_h) implies resolve_projection_key(is_db, is_h, same_tgt) == proj_key_handle) and ((not is_db and not is_h) implies resolve_projection_key(is_db, is_h, same_tgt) == proj_key_unknown)
+}
+
+law f02_projection_rejects_alias_collision_both_orders [pure]
+  because "F02 (G2, G6): Projection pair validation is order-independent, rejects ambiguous and unknown IDs, rejects DB-ID/handle collisions inside one entity kind, and permits equal DB IDs across distinct entity kinds."
+{
+  for any same_kind: Bool, k1: ProjectionKeyKind, k2: ProjectionKeyKind, same_handle: Bool:
+    (check_projection_pair(same_kind, k1, k2, same_handle) == check_projection_pair(same_kind, k2, k1, same_handle)) and ((k1 == proj_key_ambiguous or k2 == proj_key_ambiguous) implies check_projection_pair(same_kind, k1, k2, same_handle) == proj_reject_ambiguous_key) and ((k1 != proj_key_ambiguous and k2 != proj_key_ambiguous and (k1 == proj_key_unknown or k2 == proj_key_unknown)) implies check_projection_pair(same_kind, k1, k2, same_handle) == proj_reject_unknown_id) and ((k1 != proj_key_ambiguous and k2 != proj_key_ambiguous and k1 != proj_key_unknown and k2 != proj_key_unknown and same_kind and same_handle) implies check_projection_pair(same_kind, k1, k2, same_handle) == proj_reject_duplicate_canonical_id) and ((k1 != proj_key_ambiguous and k2 != proj_key_ambiguous and k1 != proj_key_unknown and k2 != proj_key_unknown and not same_kind) implies check_projection_pair(same_kind, k1, k2, same_handle) == proj_accept)
+}
+
+law f10_protocol_preserves_strings_and_translates_refs [pure]
+  because "F10 (G2, G5, G6): Protocol translation behaves uniformly across all five channels, preserving plain strings even when their text matches a mapped DB ID, translating tagged entity refs, and recursively translating nested Result payloads."
+{
+  for any ch: ProtocolChannel, role: ProtocolValueRole, mapped: Bool:
+    (protocol_translation_action(ch, role, mapped) == protocol_translation_action(proto_init, role, mapped)) and ((role == val_plain_string) implies protocol_translation_action(ch, role, mapped) == action_preserve_string) and ((role == val_entity_ref) implies protocol_translation_action(ch, role, mapped) == action_translate_ref) and ((role == val_nested_result_ok or role == val_nested_result_err) implies protocol_translation_action(ch, role, mapped) == action_translate_nested_payload)
+}
+
+example "T2 witness replay, projection integrity, and tagged ref contracts"
+  because "Documents F18, F02, and F10 boundary cases under Gates G1, G2, G5, and G6."
+{
+  expect classify_cached_witness(true, true, true, true, false, true, true) == witness_invalid_rescan
+  expect cached_witness_replay_outcome(witness_invalid_rescan, true, false) == replay_invalid_fresh_search
+  expect cached_witness_replay_outcome(witness_invalid_rescan, true, true) == replay_invalid_fresh_search
+  expect cached_witness_replay_outcome(witness_replay_ok, false, false) == replay_invalid_fresh_search
+  expect cached_witness_replay_outcome(witness_replay_ok, false, true) == replay_invalid_fresh_search
+  expect cached_witness_replay_outcome(witness_replay_ok, true, true) == replay_credit_covered
+  expect cached_witness_replay_outcome(witness_replay_ok, true, false) == replay_repro_e506
+  expect resolve_projection_key(true, true, false) == proj_key_ambiguous
+  expect resolve_projection_key(true, true, true) == proj_key_handle
+  expect resolve_projection_key(true, false, false) == proj_key_db_id
+  expect resolve_projection_key(false, false, false) == proj_key_unknown
+  expect check_projection_pair(true, proj_key_ambiguous, proj_key_handle, false) == proj_reject_ambiguous_key
+  expect check_projection_pair(true, proj_key_db_id, proj_key_handle, true) == proj_reject_duplicate_canonical_id
+  expect check_projection_pair(true, proj_key_handle, proj_key_db_id, true) == proj_reject_duplicate_canonical_id
+  expect check_projection_pair(true, proj_key_unknown, proj_key_handle, false) == proj_reject_unknown_id
+  expect check_projection_pair(false, proj_key_db_id, proj_key_db_id, false) == proj_accept
+  expect protocol_translation_action(proto_query, val_plain_string, true) == action_preserve_string
+  expect protocol_translation_action(proto_projection, val_entity_ref, true) == action_translate_ref
+  expect protocol_translation_action(proto_apply, val_nested_result_err, true) == action_translate_nested_payload
+}
+
+law live_f18_cached_witness_decode_matches [pure]
+  because "F18 (G1, G6): Live cached witness decoding matches classify_cached_witness across all fingerprint, version, identity, arity, domain, liveness, and trace-legality combinations."
+{
+  for any fp: Bool, ver: Bool, id_ok: Bool, arity: Bool, in_dom: Bool, is_live: Bool, legal: Bool:
+    live_f18_classify_cached_witness(fp, ver, id_ok, arity, in_dom, is_live, legal) == classify_cached_witness(fp, ver, id_ok, arity, in_dom, is_live, legal)
+}
+
+law live_f18_cached_witness_replay_matches [pure]
+  because "F18 (G1, G2, G6): Live cached witness replay outcome matches cached_witness_replay_outcome across disposition, guard-hit, and law-outcome combinations."
+{
+  for any d: CachedWitnessDisposition, guard_hit: Bool, law_holds: Bool:
+    live_f18_cached_witness_replay(d, guard_hit, law_holds) == cached_witness_replay_outcome(d, guard_hit, law_holds)
+}
+
+law live_f02_resolve_projection_key_matches [pure]
+  because "F02 (G2, G6): Live projection key resolution matches resolve_projection_key including rejection of ambiguous dual-mapped keys."
+{
+  for any is_db: Bool, is_h: Bool, same_tgt: Bool:
+    live_f02_resolve_projection_key(is_db, is_h, same_tgt) == resolve_projection_key(is_db, is_h, same_tgt)
+}
+
+law live_f02_check_projection_pair_matches [pure]
+  because "F02 (G2, G6): Live protocol projection validation matches check_projection_pair across entity kinds, key classes, order, and canonical handle equality."
+{
+  for any same_kind: Bool, k1: ProjectionKeyKind, k2: ProjectionKeyKind, same_handle: Bool:
+    live_f02_check_projection_pair(same_kind, k1, k2, same_handle) == check_projection_pair(same_kind, k1, k2, same_handle)
+}
+
+law live_f10_protocol_translation_matches [pure]
+  because "F10 (G2, G5, G6): Live protocol value translation matches protocol_translation_action across all five channels, value roles, and mapped handle spellings."
+{
+  for any ch: ProtocolChannel, role: ProtocolValueRole, mapped: Bool:
+    live_f10_protocol_translation_action(ch, role, mapped) == protocol_translation_action(ch, role, mapped)
 }

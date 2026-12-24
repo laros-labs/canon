@@ -291,7 +291,7 @@ action deposit(acc: Account, amount: Int) -> Int
   return next_bal
 }
 `;
-    const { tmp, oracle } = await compileAndLoadArea(spec, 'vault.canon');
+    const { tmp, oracle, ctx } = await compileAndLoadArea(spec, 'vault.canon');
     const pyServer = `
 import json, sys
 
@@ -337,9 +337,9 @@ for line in sys.stdin:
             seq += 1
             rid = f"py-acc-{seq}"
             accounts[rid] = 0
-            out = {"ok": True, "value": rid, "created": [{"kind": "Account", "realId": rid}]}
+            out = {"ok": True, "value": {"$handle": {"kind": "Account", "id": rid}}, "created": [{"kind": "Account", "realId": rid}]}
         elif act == "deposit":
-            rid = args["acc"]
+            rid = args["acc"]["$handle"]["id"]
             amt = args["amount"]
             accounts[rid] += amt
             out = {"ok": True, "value": enc(accounts[rid])}
@@ -349,7 +349,7 @@ for line in sys.stdin:
         q = req.get("query")
         args = req.get("args", {})
         if q == "get_balance":
-            out = {"ok": True, "value": enc(accounts[args["acc"]])}
+            out = {"ok": True, "value": enc(accounts[args["acc"]["$handle"]["id"]])}
         else:
             out = {"ok": False, "error": f"unknown query {q}"}
     elif op == "project":
@@ -372,10 +372,13 @@ for line in sys.stdin:
     expect(encodeProtocolValue({ amount: huge })).toEqual({ amount: { $int: huge.toString() } });
     expect(decodeProtocolValue({ amount: { $int: huge.toString() } })).toEqual({ amount: huge });
 
+    const accountSemType = ctx.area.types.get('Account')!.semType;
     const adapter = createSubprocessSpecAdapter({
       name: 'py-vault',
       command: ['python3', pyPath],
       timeoutMs: 5000,
+      actionParamSchemas: { deposit: { acc: accountSemType } },
+      queryParamSchemas: { get_balance: { acc: accountSemType } },
     });
 
     const handles = new HandleTable();

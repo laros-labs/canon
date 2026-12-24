@@ -30,6 +30,16 @@ export const DUPLICATE_PROMOTION_VERDICT_MEMBERS: readonly ["duplicate_warn_w515
 export function decodeDuplicatePromotionVerdict(raw: unknown): DecodeResult<DuplicatePromotionVerdict> { return _runDecoder(_dec_DuplicatePromotionVerdict, raw); }
 export function assertDuplicatePromotionVerdict(raw: unknown): DuplicatePromotionVerdict { return _runAsserter("DuplicatePromotionVerdict", decodeDuplicatePromotionVerdict, raw); }
 
+export type ReproGuardOutcome = "repro_guard_verified_red_to_green" | "repro_guard_lost" | "repro_guard_base_not_red" | "repro_guard_head_still_red" | "repro_guard_invalid_witness";
+export const REPRO_GUARD_OUTCOME_MEMBERS: readonly ["repro_guard_verified_red_to_green", "repro_guard_lost", "repro_guard_base_not_red", "repro_guard_head_still_red", "repro_guard_invalid_witness"] = /* @__PURE__ */ Object.freeze(["repro_guard_verified_red_to_green", "repro_guard_lost", "repro_guard_base_not_red", "repro_guard_head_still_red", "repro_guard_invalid_witness"] as const);
+export function decodeReproGuardOutcome(raw: unknown): DecodeResult<ReproGuardOutcome> { return _runDecoder(_dec_ReproGuardOutcome, raw); }
+export function assertReproGuardOutcome(raw: unknown): ReproGuardOutcome { return _runAsserter("ReproGuardOutcome", decodeReproGuardOutcome, raw); }
+
+export type TaskReproDomainStatus = "task_repro_domain_ok" | "task_repro_reject_e703";
+export const TASK_REPRO_DOMAIN_STATUS_MEMBERS: readonly ["task_repro_domain_ok", "task_repro_reject_e703"] = /* @__PURE__ */ Object.freeze(["task_repro_domain_ok", "task_repro_reject_e703"] as const);
+export function decodeTaskReproDomainStatus(raw: unknown): DecodeResult<TaskReproDomainStatus> { return _runDecoder(_dec_TaskReproDomainStatus, raw); }
+export function assertTaskReproDomainStatus(raw: unknown): TaskReproDomainStatus { return _runAsserter("TaskReproDomainStatus", decodeTaskReproDomainStatus, raw); }
+
 
 
 type _O_TaskMode = "bugfix" | "feature" | "refactor";
@@ -37,6 +47,8 @@ type _O_ReproRequiredMode = "bugfix";
 type _O_ExplicitFeatureMode = "feature";
 type _O_SpecLockedMode = "refactor";
 type _O_DuplicatePromotionVerdict = "duplicate_warn_w515" | "duplicate_error_e709";
+type _O_ReproGuardOutcome = "repro_guard_verified_red_to_green" | "repro_guard_lost" | "repro_guard_base_not_red" | "repro_guard_head_still_red" | "repro_guard_invalid_witness";
+type _O_TaskReproDomainStatus = "task_repro_domain_ok" | "task_repro_reject_e703";
 const _mapTo_TaskMode: Readonly<Record<string, _O_TaskMode>> = { bugfix: "bugfix", feature: "feature", refactor: "refactor" };
 function _dec_TaskMode(raw: unknown, path: string, errs: DecodeError[]): TaskMode { return _dEnum(raw, path, errs, _mapTo_TaskMode, TASK_MODE_MEMBERS, "TaskMode") as TaskMode; }
 const _mapTo_ReproRequiredMode: Readonly<Record<string, _O_ReproRequiredMode>> = { bugfix: "bugfix" };
@@ -47,3 +59,7 @@ const _mapTo_SpecLockedMode: Readonly<Record<string, _O_SpecLockedMode>> = { ref
 function _dec_SpecLockedMode(raw: unknown, path: string, errs: DecodeError[]): SpecLockedMode { return _dEnum(raw, path, errs, _mapTo_SpecLockedMode, SPEC_LOCKED_MODE_MEMBERS, "SpecLockedMode") as SpecLockedMode; }
 const _mapTo_DuplicatePromotionVerdict: Readonly<Record<string, _O_DuplicatePromotionVerdict>> = { duplicate_warn_w515: "duplicate_warn_w515", duplicate_error_e709: "duplicate_error_e709" };
 function _dec_DuplicatePromotionVerdict(raw: unknown, path: string, errs: DecodeError[]): DuplicatePromotionVerdict { return _dEnum(raw, path, errs, _mapTo_DuplicatePromotionVerdict, DUPLICATE_PROMOTION_VERDICT_MEMBERS, "DuplicatePromotionVerdict") as DuplicatePromotionVerdict; }
+const _mapTo_ReproGuardOutcome: Readonly<Record<string, _O_ReproGuardOutcome>> = { repro_guard_verified_red_to_green: "repro_guard_verified_red_to_green", repro_guard_lost: "repro_guard_lost", repro_guard_base_not_red: "repro_guard_base_not_red", repro_guard_head_still_red: "repro_guard_head_still_red", repro_guard_invalid_witness: "repro_guard_invalid_witness" };
+function _dec_ReproGuardOutcome(raw: unknown, path: string, errs: DecodeError[]): ReproGuardOutcome { return _dEnum(raw, path, errs, _mapTo_ReproGuardOutcome, REPRO_GUARD_OUTCOME_MEMBERS, "ReproGuardOutcome") as ReproGuardOutcome; }
+const _mapTo_TaskReproDomainStatus: Readonly<Record<string, _O_TaskReproDomainStatus>> = { task_repro_domain_ok: "task_repro_domain_ok", task_repro_reject_e703: "task_repro_reject_e703" };
+function _dec_TaskReproDomainStatus(raw: unknown, path: string, errs: DecodeError[]): TaskReproDomainStatus { return _dEnum(raw, path, errs, _mapTo_TaskReproDomainStatus, TASK_REPRO_DOMAIN_STATUS_MEMBERS, "TaskReproDomainStatus") as TaskReproDomainStatus; }

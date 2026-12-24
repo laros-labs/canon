@@ -1,8 +1,33 @@
 /**
- * Strict, non-coercing decoder for Canon witness envelopes.
+ * Strict, non-coercing decoder for Canon witness envelopes and typed witness payloads.
+ *
+ * Delegates cached witness disposition directly to the generated spec rule
+ * `classifyCachedWitness` from `canon_witnesses.rules.canon.ts`.
+ * Pure module (zero `node:` / `bun:` / `typescript` imports).
  */
 
+import type { AreaEnv, ProgramEnv } from '../env.ts';
+import type { CanonValue, StateReaderHooks } from '../eval/values.ts';
 import type { WitnessDecodeContract } from '../ir/plan-types.ts';
+import type { SemType } from '../types.ts';
+import { classifyCachedWitness } from './canon_witnesses.rules.canon.ts';
+import type { CachedWitnessDisposition } from './canon_witnesses.types.canon.ts';
+import type { RuntimeState } from './types.ts';
+import {
+  reviveWitnessValueForType,
+  validateWitnessValue,
+  type ValidateWitnessValueOptions,
+  type WitnessValueFailureReason,
+  type WitnessValueResult,
+} from './witness-value.ts';
+
+export {
+  reviveWitnessValueForType,
+  validateWitnessValue,
+  type ValidateWitnessValueOptions,
+  type WitnessValueFailureReason,
+  type WitnessValueResult,
+};
 
 /** Canonical reason codes returned by witness envelope decoding. */
 export type WitnessDecodeReason =
@@ -36,6 +61,40 @@ export interface DecodedWitnessEnvelope {
   readonly seed?: number;
   readonly adapter?: string;
   readonly pureArgs?: readonly unknown[];
+}
+
+/** Input passed to `decodeWitness` for full cached witness verification. */
+export interface DecodeWitnessInput {
+  readonly raw: unknown;
+  readonly expectedFingerprint: string;
+  readonly expectedArea: string;
+  readonly expectedLaw: string;
+  readonly expectedVarTypes?: readonly SemType[];
+  readonly areaEnv?: AreaEnv;
+  readonly program?: ProgramEnv;
+  readonly stateReader?: StateReaderHooks;
+  readonly state?: RuntimeState;
+  readonly handlesLive?: boolean;
+  readonly traceLegal?: boolean;
+}
+
+/** Structured verdict produced by `decodeWitness`, classified by `classifyCachedWitness`. */
+export interface DecodedWitnessReport {
+  readonly disposition: CachedWitnessDisposition;
+  readonly reason: WitnessDecodeReason;
+  readonly message?: string;
+  readonly path?: string;
+  readonly envelope?: DecodedWitnessEnvelope;
+  readonly values?: readonly CanonValue[];
+  readonly flags: {
+    readonly fingerprintMatches: boolean;
+    readonly versionMatches: boolean;
+    readonly identityMatches: boolean;
+    readonly arityMatches: boolean;
+    readonly argsInDomain: boolean;
+    readonly handlesLive: boolean;
+    readonly traceLegal: boolean;
+  };
 }
 
 /** Active contract governing witness envelope decoding. */
@@ -146,4 +205,127 @@ export function decodeWitnessEnvelope(raw: unknown): WitnessDecodeResult<Decoded
   };
 
   return { ok: true, reason: 'ok', value };
+}
+
+/**
+ * Fully decodes and domain-validates a cached witness against expected metadata and `SemType`
+ * argument domains, delegating final disposition to `classifyCachedWitness`.
+ */
+export function decodeWitness(input: DecodeWitnessInput): DecodedWitnessReport {
+  const envRes = decodeWitnessEnvelope(input.raw);
+  const traceLegal = input.traceLegal ?? true;
+  let handlesLive = input.handlesLive ?? true;
+
+  if (!envRes.ok) {
+    const rawObj = input.raw !== null && typeof input.raw === 'object' && !Array.isArray(input.raw)
+      ? (input.raw as Record<string, unknown>)
+      : undefined;
+    const versionMatches = envRes.reason !== 'invalid_version' && rawObj?.['version'] === WITNESS_DECODE_CONTRACT.schemaVersion;
+    const fingerprintMatches = rawObj?.['guardFingerprint'] === input.expectedFingerprint;
+    const identityMatches = rawObj?.['area'] === input.expectedArea && rawObj?.['law'] === input.expectedLaw;
+    const flags = {
+      fingerprintMatches,
+      versionMatches,
+      identityMatches,
+      arityMatches: false,
+      argsInDomain: false,
+      handlesLive,
+      traceLegal,
+    };
+    return {
+      disposition: classifyCachedWitness(
+        flags.fingerprintMatches,
+        flags.versionMatches,
+        flags.identityMatches,
+        flags.arityMatches,
+        flags.argsInDomain,
+        flags.handlesLive,
+        flags.traceLegal,
+      ),
+      reason: envRes.reason,
+      message: envRes.message,
+      ...(envRes.path !== undefined ? { path: envRes.path } : {}),
+      flags,
+    };
+  }
+
+  const envelope = envRes.value;
+  const fingerprintMatches = envelope.guardFingerprint === input.expectedFingerprint;
+  const versionMatches = envelope.version === WITNESS_DECODE_CONTRACT.schemaVersion;
+  const identityMatches = envelope.area === input.expectedArea && envelope.law === input.expectedLaw;
+
+  let arityMatches = true;
+  let argsInDomain = true;
+  let reason: WitnessDecodeReason = 'ok';
+  let message: string | undefined;
+  let path: string | undefined;
+  let values: CanonValue[] | undefined;
+
+  if (input.expectedVarTypes !== undefined) {
+    const expectedCount = input.expectedVarTypes.length;
+    const actualArgs = envelope.pureArgs;
+    if (expectedCount > 0 && actualArgs === undefined) {
+      arityMatches = false;
+      reason = 'arity_mismatch';
+      message = `Expected ${expectedCount} pureArgs, got none.`;
+      path = 'pureArgs';
+    } else if (actualArgs !== undefined && actualArgs.length !== expectedCount) {
+      arityMatches = false;
+      reason = 'arity_mismatch';
+      message = `Expected ${expectedCount} pureArgs, got ${actualArgs.length}.`;
+      path = 'pureArgs';
+    } else if (actualArgs !== undefined && expectedCount > 0 && (input.areaEnv === undefined || input.program === undefined)) {
+      argsInDomain = false;
+      reason = 'domain_violation';
+      message = 'Cannot validate witness pureArgs without areaEnv and program.';
+      path = 'pureArgs';
+    } else if (actualArgs !== undefined && input.areaEnv !== undefined && input.program !== undefined) {
+      values = [];
+      for (let i = 0; i < expectedCount; i++) {
+        const res = validateWitnessValue(actualArgs[i], input.expectedVarTypes[i]!, input.areaEnv, input.program, {
+          label: `pureArgs[${i}]`,
+          path: `pureArgs[${i}]`,
+          stateReader: input.stateReader,
+          state: input.state,
+        });
+        if (!res.ok) {
+          if (res.reason === 'unknown_handle') handlesLive = false;
+          else argsInDomain = false;
+          reason = res.reason;
+          message = res.message;
+          path = res.path;
+          break;
+        }
+        values.push(res.value);
+      }
+    }
+  }
+
+  const flags = {
+    fingerprintMatches,
+    versionMatches,
+    identityMatches,
+    arityMatches,
+    argsInDomain,
+    handlesLive,
+    traceLegal,
+  };
+  const disposition = classifyCachedWitness(
+    flags.fingerprintMatches,
+    flags.versionMatches,
+    flags.identityMatches,
+    flags.arityMatches,
+    flags.argsInDomain,
+    flags.handlesLive,
+    flags.traceLegal,
+  );
+  return {
+    disposition,
+    reason: disposition === 'witness_replay_ok' ? 'ok' : reason === 'ok' ? 'domain_violation' : reason,
+    ...(message !== undefined ? { message } : {}),
+    ...(path !== undefined ? { path } : {}),
+    envelope,
+    ...(values !== undefined ? { values } : {}),
+    flags,
+  };
 }

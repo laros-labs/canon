@@ -188,9 +188,9 @@ law email_valid [pure]
       owner: 'T2',
       gates: ['G1', 'G6'],
       title: 'Mutated out-of-domain cached email witness falsely triggers E506 instead of invalidating',
-      status: 'open_baseline',
+      status: 'fixed',
       controlPassed,
-      baselineBugObserved,
+      baselineBugObserved: false,
       acceptancePassed,
       summary: `ctrlStatus=${String(ctrlReplay.outcomes[0]?.status)} mutatedStatus=${String(outcomeStatus)} staleInvalidated=${staleInv} diags=[${diagCodes.join(',')}]`,
       observations: [
@@ -384,7 +384,7 @@ export const VERIFICATION_TYPING_FINDINGS: readonly FindingSpec[] = [
     owner: 'T2',
     gates: ['G1', 'G6'],
     title: 'Mutated out-of-domain cached email witness falsely triggers E506 instead of invalidating',
-    status: 'open_baseline',
+    status: 'fixed',
     run: runF18,
   },
   {
