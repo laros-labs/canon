@@ -5,7 +5,6 @@
 import type { EntityIndexInfo, SemType } from '../../../core/types.ts';
 import { METIOR_TYPE_IMPORT_LINE } from './metior-runtime.ts';
 import { typeKey } from './names.ts';
-import { collectStoreEnumOrdinals } from './store-combinators-emit.ts';
 import {
   isOrdFieldType,
   pascalIdent,
@@ -132,11 +131,6 @@ export function emitStorePortFile(
     lines.push(`export type ${rt.tsName} = ${storeTypeToTS(rt.sem, plan, plan.area.areaName, true, rt.key)};`);
   }
   if (refTypes.length > 0) lines.push('');
-  const enumOrds = collectStoreEnumOrdinals(plan);
-  for (const eo of enumOrds) {
-    lines.push(`export const ${eo.constName}: Readonly<Record<string, number>> = { ${eo.members.map((m, i) => `${JSON.stringify(m)}: ${i}`).join(', ')} };`);
-  }
-  if (enumOrds.length > 0) lines.push('');
 
   for (const e of plan.entities) {
     lines.push(`export type ${storeEntityKeyType(e)} = ${storeTypeToTS(e.keyType, plan)};`);

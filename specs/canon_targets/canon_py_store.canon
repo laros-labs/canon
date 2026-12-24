@@ -52,3 +52,33 @@ law live_py_store_ghost_witness_equiv [pure]
   for any has_ghost_entity: Bool, has_ghost_state: Bool:
     live_py_store_ghost_witness(has_ghost_entity, has_ghost_state) == (py_ghost_witness_requirement(has_ghost_entity, has_ghost_state) == py_witness_required)
 }
+
+law live_py_f06_named_union_query_equiv [pure]
+  because "F06 (G3, G4): Live Python StorePort matches named union variants by field name and positional variants by args across primary, alternate, and nested patterns."
+{
+  for any layout: canon_core::UnionVariantLayout, is_other: Bool, is_nested: Bool:
+    live_py_f06_named_union_query(layout, is_other, is_nested)
+}
+
+enum SetOperandShape = set_shape_empty | set_shape_equal | set_shape_overlapping | set_shape_disjoint
+
+law live_py_f07_enum_set_algebra_equiv [pure]
+  because "F07 (G3, G4): Live Python StorePort compiles valid parenthesized enum set intersection and difference expressions preserving declaration order across empty, equal, overlapping, and disjoint operands."
+{
+  for any op: canon_core::SetAlgebraOp, shape: SetOperandShape:
+    live_py_f07_enum_set_algebra(op, shape)
+}
+
+law live_py_f08_choose_store_equiv [pure]
+  because "F08 (G3, Policy Decision 4): Live Python StorePort choose matches Core choose_semantics_outcome across dominating bindings, witness preservation/rejection, and empty domains without undefined variable errors."
+{
+  for any elig: Bool, has_w: Bool, w_ok: Bool, dom: Bool:
+    live_py_f08_choose_store(elig, has_w, w_ok, dom) == canon_core::choose_semantics_outcome(elig, has_w, w_ok, dom)
+}
+
+law live_py_f09_enum_set_order_equiv [pure]
+  because "F09 (G3, G4): Live Python StorePort enum sets preserve declaration order across all 16 combinations of to_list(to_set(...)), duplicates, reversed input, and subset/alias types."
+{
+  for any via_to_set: Bool, has_dups: Bool, is_rev: Bool, is_sub_or_alias: Bool:
+    live_py_f09_enum_set_order(via_to_set, has_dups, is_rev, is_sub_or_alias) == canon_core::set_element_order_basis(true)
+}

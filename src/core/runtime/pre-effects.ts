@@ -1,3 +1,4 @@
+import { chooseSemanticsOutcome } from '../canon_core.rules.canon.ts';
 import type { AreaEnv, ProgramEnv } from '../env.ts';
 import { evalClosureExpr } from '../eval/builtins-v06.ts';
 import { negDecimal } from '../eval/decimal.ts';
@@ -11,6 +12,7 @@ import { evalChooseCandidates } from '../eval/ir-query.ts';
 import { matchIrPattern } from '../eval/patterns.ts';
 import { canonValueEquals, EvalAbortError, makeCanonMap, makeCanonSet, type CanonValue, type StateReaderHooks } from '../eval/values.ts';
 import type { IrArea, IrExpr, IrPreEffect } from '../ir/types.ts';
+import { exprHasAllLocalsBound } from '../ir/tx-plan/analyze.ts';
 import { visitIrExpr } from '../ir/visit.ts';
 import type { SemType } from '../types.ts';
 import { checkValueMatchesType, evalIrCreateExpr } from './state.ts';
@@ -75,23 +77,47 @@ export function runRuntimePreEffects(
         break;
       }
       case 'choose': {
-        const cands = evalChooseCandidates(pe, stepEnv, irArea, area, program, 0, hooksWithTentative, evalIrExpr);
-        if (cands.length === 0) {
-          return { kind: 'disabled', detail: `Empty choose domain for "${pe.binderName}" in action "${actionName}".` };
+        const iterScope = new Set<string>(stepEnv.keys());
+        const iterOk = pe.domain.kind !== 'in' || exprHasAllLocalsBound(pe.domain.iter, iterScope);
+        const whereScope = new Set<string>(iterScope);
+        whereScope.add(pe.binderName);
+        const whereOk = pe.where === undefined || exprHasAllLocalsBound(pe.where, whereScope);
+        const hasDominatingBinding = iterOk && whereOk;
+        if (!hasDominatingBinding) {
+          const outcome = chooseSemanticsOutcome(false, false, false, false);
+          return {
+            kind: 'error',
+            code: 'eval_error',
+            message: `${outcome}: missing dominating binding for choose "${pe.binderName}" in action "${actionName}".`,
+          };
         }
+        const cands = evalChooseCandidates(pe, stepEnv, irArea, area, program, 0, hooksWithTentative, evalIrExpr);
+        const hasExplicitWitness = witnesses !== undefined && witnesses.has(pe.binderName);
+        const explicitWitness = hasExplicitWitness ? witnesses.get(pe.binderName) : undefined;
+        const witnessValid = explicitWitness !== undefined && cands.some(c => canonValueEquals(c, explicitWitness));
+        const outcome = chooseSemanticsOutcome(cands.length > 0, hasExplicitWitness, witnessValid, hasDominatingBinding);
         let picked: CanonValue;
-        if (witnesses !== undefined) {
-          const w = witnesses.get(pe.binderName);
-          if (w === undefined || !cands.some(c => canonValueEquals(c, w))) {
+        switch (outcome) {
+          case 'choose_disabled_no_write':
+            return { kind: 'disabled', detail: `Empty choose domain for "${pe.binderName}" in action "${actionName}".` };
+          case 'choose_reject_invalid_witness':
             return {
               kind: 'error',
               code: 'eval_error',
               message: `Invalid choose witness for "${pe.binderName}" in action "${actionName}".`,
             };
-          }
-          picked = w;
-        } else {
-          picked = cands[0]!;
+          case 'choose_reject_missing_binding':
+            return {
+              kind: 'error',
+              code: 'eval_error',
+              message: `Missing dominating binding for choose "${pe.binderName}" in action "${actionName}".`,
+            };
+          case 'choose_preserved_witness':
+            picked = explicitWitness!;
+            break;
+          case 'choose_selected_canonical':
+            picked = cands[0]!;
+            break;
         }
         if (pe.declaredType !== undefined) {
           const valid = checkValueMatchesType(picked, pe.declaredType, area, program, hooksWithTentative, preState);

@@ -155,3 +155,126 @@ law gate4_exact_set_pattern_equiv [pure]
   for any s: ExactSetPattern:
     live_gate4_set_pattern(s)
 }
+
+-- T5 Consolidation: F06 (named union match), F07 (enum set algebra), F08 (canonical choose), F09 (declaration-ordered enum sets)
+pub enum UnionVariantLayout = layout_named | layout_positional
+
+pub enum VariantFieldAccessMode = access_by_field_name | access_by_positional_args
+
+pub rule variant_field_access_mode(layout: UnionVariantLayout) -> VariantFieldAccessMode
+  because "F06 (G3, G4): Lowered union pattern projections carry explicit named vs positional variant access so named variants never read positional args."
+  = match layout {
+    | layout_named => access_by_field_name
+    | layout_positional => access_by_positional_args
+  }
+
+pub enum SetAlgebraOp = set_op_intersect | set_op_difference
+
+pub rule enum_set_op_needs_parens(in_call_arg: Bool, uses_generator_expr: Bool) -> Bool
+  because "F07 (G3, G4): Python enum set intersection and difference expressions using generator comprehensions inside call arguments must be parenthesized to compile validly."
+  = in_call_arg and uses_generator_expr
+
+pub enum ChooseOutcome = choose_selected_canonical | choose_preserved_witness | choose_disabled_no_write | choose_reject_invalid_witness | choose_reject_missing_binding
+
+pub enum ChooseOrderBasis = order_canonical_entity_key | order_scalar_ord
+
+pub grid choose_semantics_outcome(has_eligible_candidate: Bool, has_explicit_witness: Bool, witness_valid: Bool, has_dominating_binding: Bool) -> ChooseOutcome
+  because "F08 (G3, Policy Decision 4): choose requires dominating bindings, rejects explicit witnesses on empty domains or invalid witnesses, preserves valid explicit witnesses, disables actions without committing writes on empty domains with no witness, and otherwise picks the canonical first element."
+{
+  | has_eligible_candidate | has_explicit_witness | witness_valid | has_dominating_binding | => outcome                       |
+  | _                      | _                    | _             | false                  | => choose_reject_missing_binding |
+  | false                  | true                 | _             | true                   | => choose_reject_invalid_witness |
+  | true                   | true                 | false         | true                   | => choose_reject_invalid_witness |
+  | false                  | false                | _             | true                   | => choose_disabled_no_write      |
+  | true                   | true                 | true          | true                   | => choose_preserved_witness      |
+  | true                   | false                | _             | true                   | => choose_selected_canonical     |
+}
+
+pub rule choose_order_basis(is_keyed_entity: Bool) -> ChooseOrderBasis
+  because "F08 (G3, Policy Decision 4): Canonical choose selection orders keyed entities by canonical key order and scalar values by Canon Ord order, never by DB or host-language iteration order."
+  = if is_keyed_entity then order_canonical_entity_key else order_scalar_ord
+
+pub enum EnumSetOrderBasis = enum_order_declaration | enum_order_scalar_ord
+
+pub rule set_element_order_basis(is_enum_or_subset: Bool) -> EnumSetOrderBasis
+  because "F09 (G3, G4): Enum and subset set elements always iterate and materialize in declaration order; non-enum scalar sets use Canon Ord order."
+  = if is_enum_or_subset then enum_order_declaration else enum_order_scalar_ord
+
+enum EnumSetSourceKind = src_direct_literal | src_to_list_to_set | src_duplicate_input | src_type_alias | src_subset_enum | src_reversed_input
+
+law f06_variant_access_mode_exact [pure]
+  because "F06 (G3, G4): Named union variants always project by field name and never via positional args; positional variants always project via positional args."
+{
+  for any layout: UnionVariantLayout:
+    ((layout == layout_named) == (variant_field_access_mode(layout) == access_by_field_name)) and ((layout == layout_positional) == (variant_field_access_mode(layout) == access_by_positional_args))
+}
+
+law f07_enum_set_generator_call_arg_parenthesized [pure]
+  because "F07 (G3, G4): Python set-algebra generator expressions inside call arguments require enclosing parentheses."
+{
+  for any in_call: Bool, uses_gen: Bool:
+    enum_set_op_needs_parens(in_call, uses_gen) == (in_call and uses_gen)
+}
+
+law f08_choose_semantics_sound [pure]
+  because "F08 (G3, Policy Decision 4): choose requires dominating bindings, rejects explicit witnesses on empty domains or invalid witnesses, preserves valid explicit witnesses, disables empty domains with no witness without writes, and selects canonically otherwise."
+{
+  for any elig: Bool, has_w: Bool, w_ok: Bool, dom: Bool:
+    ((not dom) implies choose_semantics_outcome(elig, has_w, w_ok, dom) == choose_reject_missing_binding) and ((dom and has_w and (not elig or not w_ok)) implies choose_semantics_outcome(elig, has_w, w_ok, dom) == choose_reject_invalid_witness) and ((dom and not has_w and not elig) implies choose_semantics_outcome(elig, has_w, w_ok, dom) == choose_disabled_no_write) and ((dom and elig and has_w and w_ok) implies choose_semantics_outcome(elig, has_w, w_ok, dom) == choose_preserved_witness) and ((dom and elig and not has_w) implies choose_semantics_outcome(elig, has_w, w_ok, dom) == choose_selected_canonical)
+}
+
+law f09_enum_set_always_declaration_ordered [pure]
+  because "F09 (G3, G4): Enum and subset sets preserve declaration order while non-enum scalar sets use Canon Ord order."
+{
+  for any is_enum: Bool:
+    (is_enum implies set_element_order_basis(is_enum) == enum_order_declaration) and ((not is_enum) implies set_element_order_basis(is_enum) == enum_order_scalar_ord)
+}
+
+example "T5 StorePort policies: F06 union layout, F07 parens, F08 choose, F09 enum order"
+  because "Documents baseline T5 expectations under Policy Decision 4 and Gates G3 and G4."
+{
+  expect variant_field_access_mode(layout_named) == access_by_field_name
+  expect variant_field_access_mode(layout_positional) == access_by_positional_args
+  expect enum_set_op_needs_parens(true, true)
+  expect not enum_set_op_needs_parens(true, false)
+  expect not enum_set_op_needs_parens(false, true)
+  expect choose_semantics_outcome(true, false, false, true) == choose_selected_canonical
+  expect choose_semantics_outcome(false, false, false, true) == choose_disabled_no_write
+  expect choose_semantics_outcome(false, true, false, true) == choose_reject_invalid_witness
+  expect choose_semantics_outcome(false, true, true, true) == choose_reject_invalid_witness
+  expect choose_semantics_outcome(true, true, false, true) == choose_reject_invalid_witness
+  expect choose_semantics_outcome(true, true, true, true) == choose_preserved_witness
+  expect choose_semantics_outcome(true, false, false, false) == choose_reject_missing_binding
+  expect choose_order_basis(true) == order_canonical_entity_key
+  expect choose_order_basis(false) == order_scalar_ord
+  expect set_element_order_basis(true) == enum_order_declaration
+  expect set_element_order_basis(false) == enum_order_scalar_ord
+}
+
+law live_f06_union_match_store_equiv [pure]
+  because "F06 (G3, G4): Named union cmd_fetch { target_id: \"foo\" }, alternate variant, nested pattern, and positional control return expected values across Core, TS StorePort, and Python StorePort without reading positional args for named variants."
+{
+  for any layout: UnionVariantLayout, is_other: Bool, is_nested: Bool:
+    live_f06_union_match_store(layout, is_other, is_nested)
+}
+
+law live_f08_choose_semantics_equiv [pure]
+  because "F08 (G3, Policy Decision 4): Live choose semantics match choose_semantics_outcome across dominating bindings, witness preservation/rejection, and empty-domain disablement."
+{
+  for any elig: Bool, has_w: Bool, w_ok: Bool, dom: Bool:
+    live_f08_choose_semantics(elig, has_w, w_ok, dom) == choose_semantics_outcome(elig, has_w, w_ok, dom)
+}
+
+law live_f08_choose_canonical_order_equiv [pure]
+  because "F08 (G3, Policy Decision 4, Gate G3): Three-way Core, TS StorePort, and Python StorePort choose deduplicates by Canon semantic equality and orders keyed entities by canonical key order and scalars by Canon Ord order, independent of DB or host-language iteration order."
+{
+  for any is_keyed: Bool:
+    live_f08_choose_canonical_order(is_keyed) == choose_order_basis(is_keyed)
+}
+
+law live_f09_enum_set_order_equiv [pure]
+  because "F09 (G3, G4): Live enum sets produce declaration order across direct literals, to_list(to_set(...)), duplicates, type aliases, subset enums, and reversed inputs."
+{
+  for any s: EnumSetSourceKind:
+    live_f09_enum_set_order(s) == set_element_order_basis(true)
+}

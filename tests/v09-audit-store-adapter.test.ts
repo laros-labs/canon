@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { checkProgram } from '../src/core/checker.ts';
 import type { EmittedFile } from '../src/core/emitter.ts';
 import { getOrLowerArea, lowerProgram } from '../src/core/ir/lower.ts';
+import { planTransaction } from '../src/core/ir/plan-transaction.ts';
 import { parse } from '../src/core/parser.ts';
 import { tsStoreEmitter } from '../src/targets/ts/index.ts';
 import { emitGeneralAdapterFile } from '../src/targets/ts/codegen/adapter-factory.ts';
@@ -360,6 +361,7 @@ asyncio.run(main())
     expect(() =>
       compileStoreBuiltin('__unsupported_builtin__', [], { kind: 'int' }, {
         plan,
+        txPlan: planTransaction(area, program),
         vars: new Map(),
         varTypes: new Map(),
         inNext: false,
@@ -386,7 +388,7 @@ asyncio.run(main())
       ),
     };
     const tsPlan = collectStoreAreaPlan(area, badIr, badIr, program);
-    expect(() => emitStoreCommandsFile(tsPlan, './s', './r', false)).toThrow(
+    expect(() => emitStoreCommandsFile(tsPlan, './s', './r', false, program)).toThrow(
       'Unsupported builtin "__unsupported_builtin__" in StorePort codegen',
     );
     const pyMeta = collectStoreAreaMeta(area, badIr, badIr, program);

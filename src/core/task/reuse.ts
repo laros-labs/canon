@@ -192,6 +192,23 @@ export function verifyMustReuseCalls(
   return diags;
 }
 
+function areaTransitivelyDependsOn(fromArea: AreaEnv, targetName: string, program: ProgramEnv): boolean {
+  const seen = new Set<string>([fromArea.areaName]);
+  const queue: AreaEnv[] = [fromArea];
+  for (let i = 0; i < queue.length; i++) {
+    const cur = queue[i]!;
+    const deps = [...cur.spec.uses.map(u => u.area.name), ...cur.readsAreas, ...cur.transitiveReadsAreas];
+    for (const d of deps) {
+      if (d === targetName) return true;
+      if (seen.has(d)) continue;
+      seen.add(d);
+      const next = program.areas.get(d);
+      if (next !== undefined) queue.push(next);
+    }
+  }
+  return false;
+}
+
 /** Detects newly added `rule`/`check`/`grid`/`action`/`query` declarations reimplementing existing import-legal symbols (`E709`). */
 export function checkIrReimplementation(diff: CanonDiffReport, baseProgram: ProgramEnv, headProgram: ProgramEnv): readonly Diagnostic[] {
   const addedRuleKeys = new Set(
@@ -243,6 +260,7 @@ export function checkIrReimplementation(diff: CanonDiffReport, baseProgram: Prog
         if (headArea.importsOnly !== null && !headArea.importsOnly.has(ex.area.areaName) && ex.area.areaName !== areaName) {
           continue;
         }
+        if (ex.area.areaName !== areaName && areaTransitivelyDependsOn(ex.area, areaName, headProgram)) continue;
         if (newRuleCalls.has(ex.key)) continue;
         if (newRule.params.length !== ex.rule.params.length) continue;
         if (!typeEquals(unwrapType(newRule.returnType), unwrapType(ex.rule.returnType))) continue;
@@ -315,6 +333,7 @@ export function checkIrReimplementation(diff: CanonDiffReport, baseProgram: Prog
         if (ex.kind !== kind) continue;
         if (kind === 'action' && ex.area.areaName !== areaName) continue;
         if (headArea.importsOnly !== null && !headArea.importsOnly.has(ex.area.areaName) && ex.area.areaName !== areaName) continue;
+        if (ex.area.areaName !== areaName && areaTransitivelyDependsOn(ex.area, areaName, headProgram)) continue;
         if (decl.params.length !== ex.decl.params.length) continue;
         if (!typeEquals(unwrapType(decl.returnType), unwrapType(ex.decl.returnType))) continue;
         if (!decl.params.every((p, i) => typeEquals(unwrapType(p.type), unwrapType(ex.decl.params[i]!.type)))) continue;

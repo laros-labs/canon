@@ -6,97 +6,23 @@
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
 import type { IrCombinatorExpr, IrExpr } from '../../../core/ir/types.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
-import { sanitizeIdent, typeKey } from './names.ts';
+import { enumOrderCmpCallExpr, enumOrderCmpFnExpr } from '../shared/emit-value.ts';
+import { typeKey } from './names.ts';
 import { cloneCmdCtx, vIdent, type CmdCtx } from './store-batch-emit.ts';
 import { pascalIdent, storeTypeToTS, type StoreAreaPlan, type StoreEntityPlan } from './store-types.ts';
 
-export interface StoreEnumOrdinalInfo {
-  readonly constName: string;
-  readonly key: string;
-  readonly members: readonly string[];
+/** Emits a comparator function expression respecting Core's `TransactionPlan.enumOrders`. */
+export function txCmpFnExpr(elemType: SemType, ctx: CmdCtx): string {
+  return ctx.txPlan.setOrderBasisFor(elemType) === 'enum_order_declaration'
+    ? enumOrderCmpFnExpr(elemType, ctx.txPlan.enumOrders)
+    : 'compareStoreValues';
 }
 
-/** Collects all enum/lattice/subset ordinal tables referenced in `plan`. */
-export function collectStoreEnumOrdinals(plan: StoreAreaPlan): readonly StoreEnumOrdinalInfo[] {
-  const byKey = new Map<string, StoreEnumOrdinalInfo>();
-  const register = (area: string, name: string, members: readonly string[]): void => {
-    const k = typeKey(area, name);
-    if (byKey.has(k)) return;
-    const raw = plan.tsNameByKey.get(k) ?? sanitizeIdent(name);
-    byKey.set(k, { constName: `ORDINAL_${raw}`, key: k, members });
-  };
-  const walk = (t: SemType, seen = new Set<string>()): void => {
-    const u = unwrapType(t);
-    if (u.kind === 'enum' || u.kind === 'lattice') {
-      register(u.area, u.name, u.members);
-      return;
-    }
-    if (u.kind === 'subset') {
-      register(u.parentEnum.area, u.parentEnum.name, u.parentMembers ?? u.members);
-      return;
-    }
-    if (u.kind === 'option' || u.kind === 'list' || u.kind === 'set' || u.kind === 'interval') return walk(u.elem, seen);
-    if (u.kind === 'result') { walk(u.ok, seen); walk(u.err, seen); return; }
-    if (u.kind === 'map') { walk(u.key, seen); walk(u.value, seen); return; }
-    if (u.kind === 'tuple') { for (const el of u.elems) walk(el, seen); return; }
-    if (u.kind === 'record') {
-      const k = u.area && u.name ? `r:${typeKey(u.area, u.name)}` : undefined;
-      if (k && seen.has(k)) return;
-      if (k) seen.add(k);
-      for (const ft of u.fields.values()) walk(ft, seen);
-      return;
-    }
-    if (u.kind === 'union') {
-      const k = `u:${typeKey(u.area, u.name)}`;
-      if (seen.has(k)) return;
-      seen.add(k);
-      for (const [vn, ats] of u.variants) {
-        for (const ft of u.namedVariants?.get(vn)?.map(f => f.type) ?? ats) walk(ft, seen);
-      }
-    }
-  };
-  for (const e of plan.entities) for (const f of e.physicalFields) walk(f.sem.type);
-  for (const e of plan.depEntities) for (const f of e.physicalFields) walk(f.sem.type);
-  for (const sf of plan.physicalStateFields) walk(sf.type);
-  for (const a of plan.irArea.actions) {
-    for (const p of a.params) walk(p.type);
-    walk(a.returnType);
-    walk(a.errorType);
-  }
-  for (const q of plan.irArea.queries) {
-    for (const p of q.params) walk(p.type);
-    walk(q.returnType);
-    walk(q.errorType);
-  }
-  return [...byKey.values()];
-}
-
-/** Returns the emitted `ORDINAL_<Name>` constant name for an enum/lattice/subset type, or `undefined`. */
-export function enumOrdinalConstForType(t: SemType, plan: StoreAreaPlan): string | undefined {
-  const u = unwrapType(t);
-  if (u.kind === 'enum' || u.kind === 'lattice') {
-    const raw = plan.tsNameByKey.get(typeKey(u.area, u.name)) ?? sanitizeIdent(u.name);
-    return `ORDINAL_${raw}`;
-  }
-  if (u.kind === 'subset') {
-    const raw = plan.tsNameByKey.get(typeKey(u.parentEnum.area, u.parentEnum.name)) ?? sanitizeIdent(u.parentEnum.name);
-    return `ORDINAL_${raw}`;
-  }
-  return undefined;
-}
-
-/** Emits a comparator function expression `(a, b) => number` respecting enum/lattice declaration order. */
-export function storeCmpFnExpr(t: SemType, plan: StoreAreaPlan): string {
-  const ord = enumOrdinalConstForType(t, plan);
-  if (ord !== undefined) return `(_a: unknown, _b: unknown): number => (${ord}[_a as string] ?? 0) - (${ord}[_b as string] ?? 0)`;
-  return 'compareStoreValues';
-}
-
-/** Emits a comparison expression `< 0 | == 0 | > 0` respecting enum/lattice declaration order. */
-export function storeCmpCallExpr(t: SemType, left: string, right: string, plan: StoreAreaPlan): string {
-  const ord = enumOrdinalConstForType(t, plan);
-  if (ord !== undefined) return `((${ord}[${left} as string] ?? 0) - (${ord}[${right} as string] ?? 0))`;
-  return `compareStoreValues(${left}, ${right})`;
+/** Emits a comparison expression `< 0 | == 0 | > 0` respecting Core's `TransactionPlan.enumOrders`. */
+export function txCmpCallExpr(elemType: SemType, left: string, right: string, ctx: CmdCtx): string {
+  return ctx.txPlan.setOrderBasisFor(elemType) === 'enum_order_declaration'
+    ? enumOrderCmpCallExpr(elemType, left, right, ctx.txPlan.enumOrders)
+    : `compareStoreValues(${left}, ${right})`;
 }
 
 export function findStoreEntityPlan(plan: StoreAreaPlan, area: string, entity: string): { readonly ent: StoreEntityPlan; readonly depPrefix: string } | undefined {
@@ -178,7 +104,7 @@ export function compileStoreBuiltin(
     case 'flatten': return `(${compileExpr(args[0]!, ctx)}).flat()`;
     case 'union_all': {
       const elT = resU.kind === 'set' || resU.kind === 'list' ? resU.elem : args[0]!.type;
-      return `dedupSortBy((${compileExpr(args[0]!, ctx)}).flat(), _x => _x, ${storeCmpFnExpr(elT, ctx.plan)})`;
+      return `dedupSortBy((${compileExpr(args[0]!, ctx)}).flat(), _x => _x, ${txCmpFnExpr(elT, ctx)})`;
     }
     case 'slice': {
       const s = ctx.usesBigInt ? `Number(${compileExpr(args[1]!, ctx)})` : compileExpr(args[1]!, ctx);
@@ -187,11 +113,11 @@ export function compileStoreBuiltin(
     }
     case 'to_set': {
       const elT = resU.kind === 'set' ? resU.elem : args[0]!.type;
-      return `dedupSortBy(${compileExpr(args[0]!, ctx)}, _x => _x, ${storeCmpFnExpr(elT, ctx.plan)})`;
+      return `dedupSortBy(${compileExpr(args[0]!, ctx)}, _x => _x, ${txCmpFnExpr(elT, ctx)})`;
     }
     case 'to_list': {
       const a0u = unwrapType(args[0]!.type);
-      return a0u.kind === 'set' ? `dedupSortBy(${compileExpr(args[0]!, ctx)}, _x => _x, ${storeCmpFnExpr(a0u.elem, ctx.plan)})` : compileExpr(args[0]!, ctx);
+      return a0u.kind === 'set' ? `dedupSortBy(${compileExpr(args[0]!, ctx)}, _x => _x, ${txCmpFnExpr(a0u.elem, ctx)})` : compileExpr(args[0]!, ctx);
     }
     case 'first':
     case 'last': {
@@ -219,7 +145,7 @@ export function compileStoreBuiltin(
     case 'put': {
       const kTs = storeTypeToTS(args[1]!.type, ctx.plan);
       const vTs = storeTypeToTS(args[2]!.type, ctx.plan);
-      return `((_m: readonly (readonly [${kTs}, ${vTs}])[], _k: ${kTs}, _v: ${vTs}): readonly (readonly [${kTs}, ${vTs}])[] => [..._m.filter(_p => !storeValuesEqual(_p[0], _k)), [_k, _v] as const].sort((_a, _b) => ${storeCmpCallExpr(args[1]!.type, '_a[0]', '_b[0]', ctx.plan)}))(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)}, ${compileExpr(args[2]!, ctx)})`;
+      return `((_m: readonly (readonly [${kTs}, ${vTs}])[], _k: ${kTs}, _v: ${vTs}): readonly (readonly [${kTs}, ${vTs}])[] => [..._m.filter(_p => !storeValuesEqual(_p[0], _k)), [_k, _v] as const].sort((_a, _b) => ${txCmpCallExpr(args[1]!.type, '_a[0]', '_b[0]', ctx)}))(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)}, ${compileExpr(args[2]!, ctx)})`;
     }
     case 'remove': {
       const mU = unwrapType(args[0]!.type);
@@ -229,12 +155,12 @@ export function compileStoreBuiltin(
     }
     case 'keys': {
       const mu = unwrapType(args[0]!.type);
-      const cmp = mu.kind === 'map' ? storeCmpFnExpr(mu.key, ctx.plan) : 'compareStoreValues';
+      const cmp = mu.kind === 'map' ? txCmpFnExpr(mu.key, ctx) : 'compareStoreValues';
       return `dedupSortBy((${compileExpr(args[0]!, ctx)}).map(_p => _p[0]), _x => _x, ${cmp})`;
     }
     case 'values': {
       const mu = unwrapType(args[0]!.type);
-      const cmp = mu.kind === 'map' ? storeCmpFnExpr(mu.value, ctx.plan) : 'compareStoreValues';
+      const cmp = mu.kind === 'map' ? txCmpFnExpr(mu.value, ctx) : 'compareStoreValues';
       return `dedupSortBy((${compileExpr(args[0]!, ctx)}).map(_p => _p[1]), _x => _x, ${cmp})`;
     }
     case 'entries': return compileExpr(args[0]!, ctx);
@@ -250,13 +176,13 @@ export function compileStoreBuiltin(
     case 'max': {
       const aTs = storeTypeToTS(args[0]!.type, ctx.plan);
       const op = name === 'min' ? '<= 0' : '>= 0';
-      return `((_a: ${aTs}, _b: ${aTs}) => ${storeCmpCallExpr(args[0]!.type, '_a', '_b', ctx.plan)} ${op} ? _a : _b)(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)})`;
+      return `((_a: ${aTs}, _b: ${aTs}) => ${txCmpCallExpr(args[0]!.type, '_a', '_b', ctx)} ${op} ? _a : _b)(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)})`;
     }
     case 'min_of':
     case 'max_of': {
       const elTs = storeTypeToTS(resultType, ctx.plan);
       const op = name === 'min_of' ? '<= 0' : '>= 0';
-      return `(await (async () => { const _xs: readonly (${elTs})[] = ${compileExpr(args[0]!, ctx)}; if (_xs.length === 0) return ${compileExpr(args[1]!, ctx)}; return _xs.reduce((_a, _b) => ${storeCmpCallExpr(resultType, '_a', '_b', ctx.plan)} ${op} ? _a : _b); })())`;
+      return `(await (async () => { const _xs: readonly (${elTs})[] = ${compileExpr(args[0]!, ctx)}; if (_xs.length === 0) return ${compileExpr(args[1]!, ctx)}; return _xs.reduce((_a, _b) => ${txCmpCallExpr(resultType, '_a', '_b', ctx)} ${op} ? _a : _b); })())`;
     }
     case 'sum':
       return resU.kind === 'decimal'
@@ -281,26 +207,26 @@ export function compileStoreBuiltin(
       return isDec(args[0]!.type) ? `negCanonDecimal(${compileExpr(args[0]!, ctx)})` : `(-(${compileExpr(args[0]!, ctx)}))`;
     case 'interval_of': {
       const elT = resU.kind === 'interval' ? resU.elem : args[0]!.type;
-      return `intervalOf(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)}, ${storeCmpFnExpr(elT, ctx.plan)})`;
+      return `intervalOf(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)}, ${txCmpFnExpr(elT, ctx)})`;
     }
     case 'interval_is_empty': {
       const iT = unwrapType(args[0]!.type);
-      return `intervalIsEmpty(${compileExpr(args[0]!, ctx)}, ${storeCmpFnExpr(iT.kind === 'interval' ? iT.elem : args[0]!.type, ctx.plan)})`;
+      return `intervalIsEmpty(${compileExpr(args[0]!, ctx)}, ${txCmpFnExpr(iT.kind === 'interval' ? iT.elem : args[0]!.type, ctx)})`;
     }
     case 'interval_overlaps':
     case 'interval_contains':
     case 'interval_adjacent': {
       const iT = unwrapType(args[0]!.type);
       const fn = name === 'interval_overlaps' ? 'intervalOverlaps' : name === 'interval_contains' ? 'intervalContains' : 'intervalAdjacent';
-      return `${fn}(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)}, ${storeCmpFnExpr(iT.kind === 'interval' ? iT.elem : args[0]!.type, ctx.plan)})`;
+      return `${fn}(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)}, ${txCmpFnExpr(iT.kind === 'interval' ? iT.elem : args[0]!.type, ctx)})`;
     }
     case 'interval_contains_elem': {
       const iT = unwrapType(args[0]!.type);
-      return `intervalContainsElem(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)}, ${storeCmpFnExpr(iT.kind === 'interval' ? iT.elem : args[1]!.type, ctx.plan)})`;
+      return `intervalContainsElem(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)}, ${txCmpFnExpr(iT.kind === 'interval' ? iT.elem : args[1]!.type, ctx)})`;
     }
     case 'interval_intersect': {
       const iT = unwrapType(args[0]!.type);
-      return `intervalIntersect(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)}, ${storeCmpFnExpr(iT.kind === 'interval' ? iT.elem : args[0]!.type, ctx.plan)})`;
+      return `intervalIntersect(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)}, ${txCmpFnExpr(iT.kind === 'interval' ? iT.elem : args[0]!.type, ctx)})`;
     }
     case 'interval_span': {
       const iT = unwrapType(args[0]!.type);
@@ -372,13 +298,13 @@ export function compileStoreCombinator(
     case 'list_group_by': {
       const keyT = expr.keyType ?? expr.body.type;
       const keyTs = storeTypeToTS(keyT, ctx.plan);
-      const cmp = storeCmpFnExpr(keyT, ctx.plan);
+      const cmp = txCmpFnExpr(keyT, ctx);
       return `(await (async () => { const _groups = new Map<string, { readonly key: ${keyTs}; readonly items: (${itemTs})[] }>(); for (const ${iv} of ${listExpr}) { const _k = ${bodyExpr}; const _kt = storeKeyTag(_k); const _g = _groups.get(_kt); if (_g !== undefined) _g.items.push(${iv}); else _groups.set(_kt, { key: _k, items: [${iv}] }); } return [..._groups.values()].sort((_a, _b) => (${cmp})(_a.key, _b.key)).map(_g => [_g.key, _g.items] as const); })())`;
     }
     case 'list_sort_by': {
       const keys = expr.sortKeys ?? [{ direction: 'asc' as const, expr: expr.body, keyType: expr.keyType ?? expr.body.type, span: expr.span }];
       const keyCols = keys.map((sk, idx) => {
-        const cmp = storeCmpFnExpr(sk.keyType, ctx.plan);
+        const cmp = txCmpFnExpr(sk.keyType, ctx);
         const signed = sk.direction === 'desc' ? `-_c${idx}` : `_c${idx}`;
         return `{ const _c${idx} = (${cmp})(_a.k[${idx}], _b.k[${idx}]); if (_c${idx} !== 0) return ${signed}; }`;
       });
@@ -388,7 +314,7 @@ export function compileStoreCombinator(
     case 'list_min_by':
     case 'list_max_by': {
       const keyT = expr.keyType ?? expr.body.type;
-      const cmp = storeCmpFnExpr(keyT, ctx.plan);
+      const cmp = txCmpFnExpr(keyT, ctx);
       const cmpOp = expr.combinator === 'list_min_by' ? '< 0' : '> 0';
       const boxed = needsBoxedOption(expr.elemType);
       const outExpr = boxed ? '_has ? canonSome(_best) : canonNone()' : '_has ? _best : null';
@@ -408,7 +334,7 @@ export function compileStoreMapOf(
 ): string {
   const keyTs = storeTypeToTS(expr.keyType, ctx.plan);
   const valTs = storeTypeToTS(expr.valType, ctx.plan);
-  const cmp = storeCmpFnExpr(expr.keyType, ctx.plan);
+  const cmp = txCmpFnExpr(expr.keyType, ctx);
   const sortCode = `(entries: (readonly [${keyTs}, ${valTs}])[]): readonly (readonly [${keyTs}, ${valTs}])[] => { const _m = new Map<string, readonly [${keyTs}, ${valTs}]>(); for (const _p of entries) _m.set(storeKeyTag(_p[0]), _p); return [..._m.values()].sort((_a, _b) => (${cmp})(_a[0], _b[0])); }`;
   if (expr.comp !== undefined) {
     const c = expr.comp;

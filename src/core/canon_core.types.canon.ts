@@ -110,6 +110,36 @@ export const ACYCLIC_CHECK_VERDICT_MEMBERS: readonly ["acyclic_ok", "acyclic_rej
 export function decodeAcyclicCheckVerdict(raw: unknown): DecodeResult<AcyclicCheckVerdict> { return _runDecoder(_dec_AcyclicCheckVerdict, raw); }
 export function assertAcyclicCheckVerdict(raw: unknown): AcyclicCheckVerdict { return _runAsserter("AcyclicCheckVerdict", decodeAcyclicCheckVerdict, raw); }
 
+export type UnionVariantLayout = "layout_named" | "layout_positional";
+export const UNION_VARIANT_LAYOUT_MEMBERS: readonly ["layout_named", "layout_positional"] = /* @__PURE__ */ Object.freeze(["layout_named", "layout_positional"] as const);
+export function decodeUnionVariantLayout(raw: unknown): DecodeResult<UnionVariantLayout> { return _runDecoder(_dec_UnionVariantLayout, raw); }
+export function assertUnionVariantLayout(raw: unknown): UnionVariantLayout { return _runAsserter("UnionVariantLayout", decodeUnionVariantLayout, raw); }
+
+export type VariantFieldAccessMode = "access_by_field_name" | "access_by_positional_args";
+export const VARIANT_FIELD_ACCESS_MODE_MEMBERS: readonly ["access_by_field_name", "access_by_positional_args"] = /* @__PURE__ */ Object.freeze(["access_by_field_name", "access_by_positional_args"] as const);
+export function decodeVariantFieldAccessMode(raw: unknown): DecodeResult<VariantFieldAccessMode> { return _runDecoder(_dec_VariantFieldAccessMode, raw); }
+export function assertVariantFieldAccessMode(raw: unknown): VariantFieldAccessMode { return _runAsserter("VariantFieldAccessMode", decodeVariantFieldAccessMode, raw); }
+
+export type SetAlgebraOp = "set_op_intersect" | "set_op_difference";
+export const SET_ALGEBRA_OP_MEMBERS: readonly ["set_op_intersect", "set_op_difference"] = /* @__PURE__ */ Object.freeze(["set_op_intersect", "set_op_difference"] as const);
+export function decodeSetAlgebraOp(raw: unknown): DecodeResult<SetAlgebraOp> { return _runDecoder(_dec_SetAlgebraOp, raw); }
+export function assertSetAlgebraOp(raw: unknown): SetAlgebraOp { return _runAsserter("SetAlgebraOp", decodeSetAlgebraOp, raw); }
+
+export type ChooseOutcome = "choose_selected_canonical" | "choose_preserved_witness" | "choose_disabled_no_write" | "choose_reject_invalid_witness" | "choose_reject_missing_binding";
+export const CHOOSE_OUTCOME_MEMBERS: readonly ["choose_selected_canonical", "choose_preserved_witness", "choose_disabled_no_write", "choose_reject_invalid_witness", "choose_reject_missing_binding"] = /* @__PURE__ */ Object.freeze(["choose_selected_canonical", "choose_preserved_witness", "choose_disabled_no_write", "choose_reject_invalid_witness", "choose_reject_missing_binding"] as const);
+export function decodeChooseOutcome(raw: unknown): DecodeResult<ChooseOutcome> { return _runDecoder(_dec_ChooseOutcome, raw); }
+export function assertChooseOutcome(raw: unknown): ChooseOutcome { return _runAsserter("ChooseOutcome", decodeChooseOutcome, raw); }
+
+export type ChooseOrderBasis = "order_canonical_entity_key" | "order_scalar_ord";
+export const CHOOSE_ORDER_BASIS_MEMBERS: readonly ["order_canonical_entity_key", "order_scalar_ord"] = /* @__PURE__ */ Object.freeze(["order_canonical_entity_key", "order_scalar_ord"] as const);
+export function decodeChooseOrderBasis(raw: unknown): DecodeResult<ChooseOrderBasis> { return _runDecoder(_dec_ChooseOrderBasis, raw); }
+export function assertChooseOrderBasis(raw: unknown): ChooseOrderBasis { return _runAsserter("ChooseOrderBasis", decodeChooseOrderBasis, raw); }
+
+export type EnumSetOrderBasis = "enum_order_declaration" | "enum_order_scalar_ord";
+export const ENUM_SET_ORDER_BASIS_MEMBERS: readonly ["enum_order_declaration", "enum_order_scalar_ord"] = /* @__PURE__ */ Object.freeze(["enum_order_declaration", "enum_order_scalar_ord"] as const);
+export function decodeEnumSetOrderBasis(raw: unknown): DecodeResult<EnumSetOrderBasis> { return _runDecoder(_dec_EnumSetOrderBasis, raw); }
+export function assertEnumSetOrderBasis(raw: unknown): EnumSetOrderBasis { return _runAsserter("EnumSetOrderBasis", decodeEnumSetOrderBasis, raw); }
+
 export type WitnessCacheStatus = "cache_fresh" | "cache_stale_spec" | "cache_stale_inputs" | "cache_invalid";
 export const WITNESS_CACHE_STATUS_MEMBERS: readonly ["cache_fresh", "cache_stale_spec", "cache_stale_inputs", "cache_invalid"] = /* @__PURE__ */ Object.freeze(["cache_fresh", "cache_stale_spec", "cache_stale_inputs", "cache_invalid"] as const);
 export function decodeWitnessCacheStatus(raw: unknown): DecodeResult<WitnessCacheStatus> { return _runDecoder(_dec_WitnessCacheStatus, raw); }
@@ -138,6 +168,12 @@ type _O_TaintLevel = "runtime" | "ghost_taint";
 type _O_GhostSink = "runtime_expr" | "action_guard" | "action_return" | "runtime_mutation" | "ghost_context";
 export type _O_IndexKind = "idx_key" | "idx_unique" | "idx_secondary";
 export type _O_AcyclicCheckVerdict = "acyclic_ok" | "acyclic_reject_e425";
+type _O_UnionVariantLayout = "layout_named" | "layout_positional";
+type _O_VariantFieldAccessMode = "access_by_field_name" | "access_by_positional_args";
+type _O_SetAlgebraOp = "set_op_intersect" | "set_op_difference";
+type _O_ChooseOutcome = "choose_selected_canonical" | "choose_preserved_witness" | "choose_disabled_no_write" | "choose_reject_invalid_witness" | "choose_reject_missing_binding";
+type _O_ChooseOrderBasis = "order_canonical_entity_key" | "order_scalar_ord";
+type _O_EnumSetOrderBasis = "enum_order_declaration" | "enum_order_scalar_ord";
 type _O_WitnessCacheStatus = "cache_fresh" | "cache_stale_spec" | "cache_stale_inputs" | "cache_invalid";
 const _mapTo_CheckOutcome: Readonly<Record<string, _O_CheckOutcome>> = { clean: "clean", warnings_only: "warnings_only", errors_present: "errors_present" };
 function _dec_CheckOutcome(raw: unknown, path: string, errs: DecodeError[]): CheckOutcome { return _dEnum(raw, path, errs, _mapTo_CheckOutcome, CHECK_OUTCOME_MEMBERS, "CheckOutcome") as CheckOutcome; }
@@ -181,5 +217,17 @@ const _mapTo_IndexKind: Readonly<Record<string, _O_IndexKind>> = { idx_key: "idx
 function _dec_IndexKind(raw: unknown, path: string, errs: DecodeError[]): IndexKind { return _dEnum(raw, path, errs, _mapTo_IndexKind, INDEX_KIND_MEMBERS, "IndexKind") as IndexKind; }
 const _mapTo_AcyclicCheckVerdict: Readonly<Record<string, _O_AcyclicCheckVerdict>> = { acyclic_ok: "acyclic_ok", acyclic_reject_e425: "acyclic_reject_e425" };
 function _dec_AcyclicCheckVerdict(raw: unknown, path: string, errs: DecodeError[]): AcyclicCheckVerdict { return _dEnum(raw, path, errs, _mapTo_AcyclicCheckVerdict, ACYCLIC_CHECK_VERDICT_MEMBERS, "AcyclicCheckVerdict") as AcyclicCheckVerdict; }
+const _mapTo_UnionVariantLayout: Readonly<Record<string, _O_UnionVariantLayout>> = { layout_named: "layout_named", layout_positional: "layout_positional" };
+function _dec_UnionVariantLayout(raw: unknown, path: string, errs: DecodeError[]): UnionVariantLayout { return _dEnum(raw, path, errs, _mapTo_UnionVariantLayout, UNION_VARIANT_LAYOUT_MEMBERS, "UnionVariantLayout") as UnionVariantLayout; }
+const _mapTo_VariantFieldAccessMode: Readonly<Record<string, _O_VariantFieldAccessMode>> = { access_by_field_name: "access_by_field_name", access_by_positional_args: "access_by_positional_args" };
+function _dec_VariantFieldAccessMode(raw: unknown, path: string, errs: DecodeError[]): VariantFieldAccessMode { return _dEnum(raw, path, errs, _mapTo_VariantFieldAccessMode, VARIANT_FIELD_ACCESS_MODE_MEMBERS, "VariantFieldAccessMode") as VariantFieldAccessMode; }
+const _mapTo_SetAlgebraOp: Readonly<Record<string, _O_SetAlgebraOp>> = { set_op_intersect: "set_op_intersect", set_op_difference: "set_op_difference" };
+function _dec_SetAlgebraOp(raw: unknown, path: string, errs: DecodeError[]): SetAlgebraOp { return _dEnum(raw, path, errs, _mapTo_SetAlgebraOp, SET_ALGEBRA_OP_MEMBERS, "SetAlgebraOp") as SetAlgebraOp; }
+const _mapTo_ChooseOutcome: Readonly<Record<string, _O_ChooseOutcome>> = { choose_selected_canonical: "choose_selected_canonical", choose_preserved_witness: "choose_preserved_witness", choose_disabled_no_write: "choose_disabled_no_write", choose_reject_invalid_witness: "choose_reject_invalid_witness", choose_reject_missing_binding: "choose_reject_missing_binding" };
+function _dec_ChooseOutcome(raw: unknown, path: string, errs: DecodeError[]): ChooseOutcome { return _dEnum(raw, path, errs, _mapTo_ChooseOutcome, CHOOSE_OUTCOME_MEMBERS, "ChooseOutcome") as ChooseOutcome; }
+const _mapTo_ChooseOrderBasis: Readonly<Record<string, _O_ChooseOrderBasis>> = { order_canonical_entity_key: "order_canonical_entity_key", order_scalar_ord: "order_scalar_ord" };
+function _dec_ChooseOrderBasis(raw: unknown, path: string, errs: DecodeError[]): ChooseOrderBasis { return _dEnum(raw, path, errs, _mapTo_ChooseOrderBasis, CHOOSE_ORDER_BASIS_MEMBERS, "ChooseOrderBasis") as ChooseOrderBasis; }
+const _mapTo_EnumSetOrderBasis: Readonly<Record<string, _O_EnumSetOrderBasis>> = { enum_order_declaration: "enum_order_declaration", enum_order_scalar_ord: "enum_order_scalar_ord" };
+function _dec_EnumSetOrderBasis(raw: unknown, path: string, errs: DecodeError[]): EnumSetOrderBasis { return _dEnum(raw, path, errs, _mapTo_EnumSetOrderBasis, ENUM_SET_ORDER_BASIS_MEMBERS, "EnumSetOrderBasis") as EnumSetOrderBasis; }
 const _mapTo_WitnessCacheStatus: Readonly<Record<string, _O_WitnessCacheStatus>> = { cache_fresh: "cache_fresh", cache_stale_spec: "cache_stale_spec", cache_stale_inputs: "cache_stale_inputs", cache_invalid: "cache_invalid" };
 function _dec_WitnessCacheStatus(raw: unknown, path: string, errs: DecodeError[]): WitnessCacheStatus { return _dEnum(raw, path, errs, _mapTo_WitnessCacheStatus, WITNESS_CACHE_STATUS_MEMBERS, "WitnessCacheStatus") as WitnessCacheStatus; }

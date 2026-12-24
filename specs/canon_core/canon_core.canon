@@ -55,6 +55,10 @@ area canon_core
   binds fn live_plan_validation_gate(has_unsupported: Bool, has_invalid_default: Bool, has_ghost_leak: Bool, has_missing_binding: Bool) -> ValidationGateOutcome = "../../tests/dogfood-adapters/consolidation-t1-binds.ts"::livePlanValidationGate
   binds fn live_core_enum_order_pilot(s: PilotOrderScenario) -> Bool = "../../tests/dogfood-adapters/consolidation-t1-binds.ts"::liveCoreEnumOrderPilot
   binds fn live_core_closed_default_pilot(s: PilotDefaultScenario) -> Bool = "../../tests/dogfood-adapters/consolidation-t1-binds.ts"::liveCoreClosedDefaultPilot
+  binds fn live_f06_union_match_store(layout: UnionVariantLayout, is_other_variant: Bool, is_nested_pattern: Bool) -> Bool = "../../tests/dogfood-adapters/consolidation-t5-binds.ts"::liveF06UnionMatchStore
+  binds fn live_f08_choose_semantics(has_eligible_candidate: Bool, has_explicit_witness: Bool, witness_valid: Bool, has_dominating_binding: Bool) -> ChooseOutcome = "../../tests/dogfood-adapters/consolidation-t5-binds.ts"::liveF08ChooseSemantics
+  binds fn live_f08_choose_canonical_order(is_keyed_entity: Bool) -> ChooseOrderBasis = "../../tests/dogfood-adapters/consolidation-t5-binds.ts"::liveF08ChooseCanonicalOrder
+  binds fn live_f09_enum_set_order(source: EnumSetSourceKind) -> EnumSetOrderBasis = "../../tests/dogfood-adapters/consolidation-t5-binds.ts"::liveF09EnumSetOrder
 
 lattice DiagnosticSeverity = warning < error
 

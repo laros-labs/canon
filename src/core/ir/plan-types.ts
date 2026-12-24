@@ -6,22 +6,38 @@
  */
 
 import type {
+  ChooseOrderBasis,
+  ChooseOutcome,
+  EnumSetOrderBasis,
   OpCapabilityStatus,
   PlanLayer,
+  SetAlgebraOp,
   TargetFamily,
   TargetFeature,
+  UnionVariantLayout,
   ValidationGateOutcome,
+  VariantFieldAccessMode,
 } from '../canon_core.types.canon.ts';
 import type { Span } from '../diagnostics.ts';
 import type { CanonValue } from '../eval/values.ts';
 import type { SemType } from '../types.ts';
+import type { ChoosePlan, SetAlgebraPlan, UnionPatternProjectionPlan } from './tx-plan/types.ts';
 
 export type {
+  ChooseOrderBasis,
+  ChooseOutcome,
+  ChoosePlan,
+  EnumSetOrderBasis,
   OpCapabilityStatus,
   PlanLayer,
+  SetAlgebraOp,
+  SetAlgebraPlan,
   TargetFamily,
   TargetFeature,
+  UnionPatternProjectionPlan,
+  UnionVariantLayout,
   ValidationGateOutcome,
+  VariantFieldAccessMode,
 };
 
 /** Source location and optional import/alias chain attached to a lowered plan item. */
@@ -105,13 +121,28 @@ export interface WirePlan {
   readonly codecEdges: readonly { readonly symbol: string; readonly source: PlanSourceRef }[];
 }
 
-/** Store/transaction plan derived from `ExecutionPlan` state initializers and enum orders. */
+/** Store/transaction plan derived from `ExecutionPlan` state initializers, enum orders, and F06–F09 lowering. */
 export interface TransactionPlan {
   readonly schemaVersion: 1;
   readonly areaName: string;
   readonly stateInitializers: readonly ClosedDefaultEntry[];
   readonly enumOrders: ReadonlyMap<string, EnumOrderDescriptor>;
   readonly usesChoose: boolean;
+  readonly unionPatterns: readonly UnionPatternProjectionPlan[];
+  readonly chooses: readonly ChoosePlan[];
+  readonly setOps: readonly SetAlgebraPlan[];
+  readonly setOrderBasisFor: (elemType: SemType) => EnumSetOrderBasis;
+  readonly variantAccessModeFor: (
+    unionType: Extract<SemType, { kind: 'union' }> | undefined,
+    variantName: string,
+  ) => VariantFieldAccessMode;
+  readonly chooseOutcomeFor: (
+    hasEligibleCandidate: boolean,
+    hasExplicitWitness: boolean,
+    witnessValid: boolean,
+    hasDominatingBinding: boolean,
+  ) => ChooseOutcome;
+  readonly enumSetOpNeedsParens: (inCallArg: boolean, usesGeneratorExpr: boolean) => boolean;
 }
 
 /** Structured diagnostic produced by capability checks and `validatePlan`. */

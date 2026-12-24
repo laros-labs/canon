@@ -100,7 +100,7 @@ export function generateTsStoreProgram(
     });
     files.push({
       path: storeAreaFilePath(dir, plan.area.areaName, commandsSuffix),
-      content: emitStoreCommandsFile(plan, storeImport, runtimeImport, pubOnly),
+      content: emitStoreCommandsFile(plan, storeImport, runtimeImport, pubOnly, program),
     });
     files.push({
       path: storeAreaFilePath(dir, plan.area.areaName, inMemorySuffix),

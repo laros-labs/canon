@@ -41,6 +41,9 @@ area canon_typescript
   binds fn live_ts_pilot_no_local_eval() -> Bool = "../../tests/dogfood-adapters/consolidation-t1-binds.ts"::liveTsPilotNoLocalEval
   binds fn live_ts_isolation_case(c: TsIsolationCase) -> Bool = "../../tests/dogfood-adapters/consolidation-t1a-binds.ts"::liveTsIsolationCase
   binds fn live_ts_b01_impossible_code_no_ts2367() -> Bool = "../../tests/dogfood-adapters/consolidation-t1a-binds.ts"::liveTsB01ImpossibleCodeNoTs2367
+  binds fn live_ts_f06_named_union_query(layout: canon_core::UnionVariantLayout, is_other_variant: Bool, is_nested_pattern: Bool) -> Bool = "../../tests/dogfood-adapters/consolidation-t5-binds.ts"::liveTsF06NamedUnionQuery
+  binds fn live_ts_f08_choose_store(has_eligible_candidate: Bool, has_explicit_witness: Bool, witness_valid: Bool, has_dominating_binding: Bool) -> canon_core::ChooseOutcome = "../../tests/dogfood-adapters/consolidation-t5-binds.ts"::liveTsF08ChooseStore
+  binds fn live_ts_f09_enum_set_order(via_to_set: Bool, has_duplicates: Bool, is_reversed: Bool, is_subset_or_alias: Bool) -> canon_core::EnumSetOrderBasis = "../../tests/dogfood-adapters/consolidation-t5-binds.ts"::liveTsF09EnumSetOrder
   binds adapter target_analyzer = "../../tests/dogfood-adapters/targets-adapter.ts"::targetAnalyzerAdapter
 
 use canon_targets::{ BoundaryDiagnostic, ConcurrencyPoolState, ConcurrencyPoolVerdict, ImportKind, SchemaCheckResult, concurrency_pool_policy, effective_fc_seed, import_boundary_verdict }
