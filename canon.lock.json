@@ -8,8 +8,8 @@
       "src/cli/canon_cli_workspace.rules.canon.ts": "49cd17c055e5fd6923443d11741a03784bc12b4698d6cfc874113bc5b72a4d93",
       "src/cli/canon_cli_workspace.types.canon.ts": "a6fa97c16725f849bfd20ad7133c65f728b3702d9907736376080baffb85542e",
       "src/core/_runtime.canon.ts": "3853d3cae7625687307994b25da5387a7f8c8463beea73c911159905491b281f",
-      "src/core/canon_core.rules.canon.ts": "2f8cda254bd53e1f8824db2aadfc5bdf47e803e5fc04a45c16e831460afa8503",
-      "src/core/canon_core.types.canon.ts": "be2b2100931eb0fdbfba910c5dfc18a0684daeaabde11fd94fcbf5c52aaeee5b",
+      "src/core/canon_core.rules.canon.ts": "e045caa3e24001f6af1fdd462f2bff4b2ce641bb84f73de4a4a2383fecb89bbc",
+      "src/core/canon_core.types.canon.ts": "bb21c1719b0ec4ee0d3fce0536104c754b0342d79d72c27d9318f01548507bac",
       "src/core/canon_guardrails.rules.canon.ts": "e3853a11483e6251d39abe6c9b2fbaa361a38d568290c94e322d7264a2c76b57",
       "src/core/canon_guardrails.types.canon.ts": "2b89c6b8ac78db42178731345383bb0d0b4ef9ef9c28e7d2254486ce06ec79ec",
       "src/core/canon_registry.rules.canon.ts": "df9ee9480aaefa99e468a4b3d0598b8d5cbaaf28cf544c1f610000054860989f",
@@ -17,10 +17,10 @@
       "src/core/task/canon_task.types.canon.ts": "26a3cf66377fa2cf2a47ac11f310231872af67c83f1815f394cc0a394e395888",
       "src/targets/_runtime.canon.ts": "502fb9a8482c0602662bdde01206c5172847cca04311dfe61d66f5295cecec53",
       "src/targets/canon_targets.rules.canon.ts": "8f6d48f327ada8122958258517e87c3fdaee4672265e17bb5172f6192a7a933c",
-      "src/targets/python/canon_python.rules.canon.ts": "a305f44d4718422db0335a03007cda062e76c1bcfa784fae27a0074509649814",
-      "src/targets/python/canon_python.types.canon.ts": "68630323349e31db08be473718eace4b528ea6ae72e9a1dd8845d6c5c64b216a",
-      "src/targets/ts/canon_typescript.rules.canon.ts": "957ba7fcb83c01a6cb521d3e30450632d64a15495f5598d869fd0687d6472a61",
-      "src/targets/ts/canon_typescript.types.canon.ts": "2548c8dcd4ee346c368a5c1c4b1b853eaa6302fede1c37c62dd08c57c9de9398"
+      "src/targets/python/canon_python.rules.canon.ts": "290113e6d727a470cfe9598bb829021a218d7cea3ad5951092f2e07453d60fd3",
+      "src/targets/python/canon_python.types.canon.ts": "5ff88937d9ba7bc6b6ac95803e4d6a169a8735a2145fb8eeff01d5f12b7602c8",
+      "src/targets/ts/canon_typescript.rules.canon.ts": "01ff50aa563438b2f644ac8eb6d60801d2809f86d438a62dbb846d9c01197069",
+      "src/targets/ts/canon_typescript.types.canon.ts": "54f23045354239d9139e8f6de9568d8fda7092cf940df7e00c84585c73416e22"
     }
   }
 }

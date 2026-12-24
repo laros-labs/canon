@@ -55,6 +55,12 @@ area canon_core
   binds fn live_plan_validation_gate(has_unsupported: Bool, has_invalid_default: Bool, has_ghost_leak: Bool, has_missing_binding: Bool) -> ValidationGateOutcome = "../../tests/dogfood-adapters/consolidation-t1-binds.ts"::livePlanValidationGate
   binds fn live_core_enum_order_pilot(s: PilotOrderScenario) -> Bool = "../../tests/dogfood-adapters/consolidation-t1-binds.ts"::liveCoreEnumOrderPilot
   binds fn live_core_closed_default_pilot(s: PilotDefaultScenario) -> Bool = "../../tests/dogfood-adapters/consolidation-t1-binds.ts"::liveCoreClosedDefaultPilot
+  binds fn live_t4_f11_check_disjoint(a: WireScalarKind, b: WireScalarKind) -> WireShapeOverlap = "../../tests/dogfood-adapters/consolidation-t4-binds.ts"::liveT4F11CheckDisjoint
+  binds fn live_t4_f11_nested_override_e312(owner_is_str: Bool, has_override: Bool, var_is_str: Bool) -> Bool = "../../tests/dogfood-adapters/consolidation-t4-binds.ts"::liveT4F11NestedOverrideE312
+  binds fn live_t4_f12_check_positional(has_named: Bool, collides: Bool) -> PositionalVariantVerdict = "../../tests/dogfood-adapters/consolidation-t4-binds.ts"::liveT4F12CheckPositional
+  binds fn live_t4_f14_core_map_key_verdict(k: CoreMapKeyCase) -> MapKeyInsertVerdict = "../../tests/dogfood-adapters/consolidation-t4-binds.ts"::liveT4F14CoreMapKeyVerdict
+  binds fn live_t4_f15_core_default_ok(c: CoreDefaultCase) -> Bool = "../../tests/dogfood-adapters/consolidation-t4-binds.ts"::liveT4F15CoreDefaultOk
+  binds fn live_t4_f16_core_interval_strategy(kind: IntervalOrderKind) -> IntervalCompareStrategy = "../../tests/dogfood-adapters/consolidation-t4-binds.ts"::liveT4F16CoreIntervalStrategy
 
 lattice DiagnosticSeverity = warning < error
 

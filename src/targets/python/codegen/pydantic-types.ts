@@ -1,8 +1,6 @@
 import { codecForType, codecForTypeEntry, wireEnumMembers, type AppCodecMeta } from '../../../core/app-codec.ts';
 import {
   resolveFieldOptionMode,
-  resolveUnionVariantWireTag,
-  resolveVariantCodecOptions,
   resolveWireFieldName,
   type CodecFieldOptionMode,
   type CodecOptions,
@@ -12,9 +10,14 @@ import type { OrderedTypeEntry } from '../../../core/ir/name-tables.ts';
 import { unwrapType, type NamedVariantField, type SemType } from '../../../core/types.ts';
 import { pyPydanticExtraForbid, pyPydanticRejectsExplicitNone } from '../canon_python.rules.canon.ts';
 import type { PyOptionMode } from '../canon_python.types.canon.ts';
-import { allocateUniquePyIdents, pyFieldIdent, pyTypeKey } from './context.ts';
-import { compilePydanticResidualExpr, compilePydanticDefaultFieldArg, extractPydanticWhereConstraints, formatFieldConstraintArgs, pyStr, STRING_FORMAT_PATTERNS, toScreamingSnake } from './pydantic-refinements.ts';
-import { emitPydanticDecimalAliasDecl, emitPydanticDecimalType, emitPydanticDurationType, emitPydanticIntervalType, emitPydanticRecordWhereValidator, emitPydanticTimestampType } from './pydantic-v09.ts';
+import { allocateUniquePyIdents, pyTypeKey } from './context.ts';
+import { compilePyClosedDefault } from './default-value.ts';
+import { compilePydanticResidualExpr, extractPydanticWhereConstraints, formatFieldConstraintArgs, pyStr, toScreamingSnake } from './pydantic-refinements.ts';
+import { semTypeToPydanticExpr } from './pydantic-type-expr.ts';
+import { emitPydanticUnionDecl, pascalVariantSuffix } from './pydantic-union.ts';
+import { emitPydanticDecimalAliasDecl, emitPydanticRecordWhereValidator } from './pydantic-v09.ts';
+
+export { pascalVariantSuffix, semTypeToPydanticExpr };
 
 export interface PydanticEmitState {
   readonly meta: AppCodecMeta;
@@ -30,192 +33,6 @@ export interface PydanticEmitState {
   readonly deferredAdapters: string[];
   readonly maxDepthByKey: ReadonlyMap<string, number>;
   readonly recordFieldAliasByKey?: ReadonlyMap<string, ReadonlyMap<string, string>>;
-}
-
-function isUnhashableSetElem(t: SemType): boolean {
-  const u = unwrapType(t);
-  if (u.kind === 'list' || u.kind === 'set' || u.kind === 'map' || u.kind === 'record' || u.kind === 'union' || u.kind === 'result') {
-    return true;
-  }
-  if (u.kind === 'tuple') return u.elems.some(isUnhashableSetElem);
-  if (u.kind === 'option') return isUnhashableSetElem(u.elem);
-  return false;
-}
-
-export function pascalVariantSuffix(vn: string): string {
-  return vn
-    .split(/[^A-Za-z0-9]+/)
-    .filter(p => p.length > 0)
-    .map(p => p.charAt(0).toUpperCase() + p.slice(1))
-    .join('') || 'Variant';
-}
-
-function typeRefName(t: SemType, state: PydanticEmitState): string | undefined {
-  if ('area' in t && typeof t.area === 'string' && 'name' in t && typeof t.name === 'string') {
-    return state.nameByKey.get(pyTypeKey(t.area, t.name));
-  }
-  return undefined;
-}
-
-/** Converts a Canon `SemType` into a Pydantic v2 / Python 3.12+ type annotation string. */
-export function semTypeToPydanticExpr(t: SemType, opts: CodecOptions, state: PydanticEmitState, skipNamedSelf = false): string {
-  if (!skipNamedSelf && t.kind === 'refined_alias') {
-    const named = typeRefName(t, state);
-    if (named !== undefined) return named;
-  }
-  const u = unwrapType(t);
-  if (!skipNamedSelf && (u.kind === 'enum' || u.kind === 'lattice' || u.kind === 'subset' || u.kind === 'record' || u.kind === 'union' || u.kind === 'opaque' || u.kind === 'atom' || u.kind === 'entity')) {
-    const named = typeRefName(u, state);
-    if (named !== undefined) return named;
-  }
-  switch (u.kind) {
-    case 'unit':
-      return 'None';
-    case 'bool':
-      return 'bool';
-    case 'int': return 'int';
-    case 'duration': return emitPydanticDurationType(opts, state);
-    case 'timestamp': return emitPydanticTimestampType(opts, state);
-    case 'decimal': return emitPydanticDecimalType(u.precision, u.scale, opts, state);
-    case 'interval': return emitPydanticIntervalType(semTypeToPydanticExpr(u.elem, codecForType(u.elem, state.meta, opts), state), state, u.elem, opts);
-    case 'string':
-      return 'str';
-    case 'opaque':
-      return opts.wire === 'bytes' ? 'bytes' : 'str';
-    case 'atom':
-    case 'entity':
-      return 'str';
-    case 'refined': {
-      if (u.base === 'int') {
-        const cArgs = formatFieldConstraintArgs({
-          ge: Number.isFinite(u.min) && u.min > Number.MIN_SAFE_INTEGER ? u.min : undefined,
-          le: Number.isFinite(u.max) && u.max < Number.MAX_SAFE_INTEGER ? u.max : undefined,
-        });
-        if (cArgs.length === 0) return 'int';
-        state.usedTypingImports.add('Annotated');
-        state.usedPydanticImports.add('Field');
-        return `Annotated[int, Field(${cArgs.join(', ')})]`;
-      }
-      if (u.format === 'uuid' && state.wireUuid === 'native') {
-        state.usedStdlibImports.add('uuid');
-        state.usedTypingImports.add('Annotated');
-        state.usedPydanticImports.add('BeforeValidator');
-        state.usedHelpers.add('uuid_str');
-        return 'Annotated[UUID, BeforeValidator(_coerce_uuid_str)]';
-      }
-      const cArgs = formatFieldConstraintArgs({
-        min_length: u.min > 0 ? u.min : undefined,
-        max_length: u.max < Number.MAX_SAFE_INTEGER ? u.max : undefined,
-        pattern:
-          u.format !== undefined && u.format !== 'iana_timezone'
-            ? STRING_FORMAT_PATTERNS[u.format]
-            : u.alphabet === 'digits'
-              ? '^[0-9]*$'
-              : u.alphabet === 'hex'
-                ? '^[0-9a-fA-F]*$'
-                : u.alphabet === 'ascii_printable'
-                  ? '^[\\x20-\\x7e]*$'
-                  : undefined,
-      });
-      const metas = cArgs.length > 0 ? [`Field(${cArgs.join(', ')})`] : [];
-      if (cArgs.length > 0) state.usedPydanticImports.add('Field');
-      if (u.format === 'iana_timezone') {
-        state.usedStdlibImports.add('zoneinfo');
-        state.usedPydanticImports.add('AfterValidator');
-        state.usedHelpers.add('iana_timezone');
-        metas.push('AfterValidator(_check_iana_timezone)');
-      } else if (u.format === 'iso_date') {
-        state.usedStdlibImports.add('datetime');
-        state.usedPydanticImports.add('AfterValidator');
-        state.usedHelpers.add('iso_date');
-        metas.push('AfterValidator(_check_iso_date)');
-      }
-      if (metas.length === 0) return 'str';
-      state.usedTypingImports.add('Annotated');
-      return `Annotated[str, ${metas.join(', ')}]`;
-    }
-    case 'enum':
-    case 'subset':
-    case 'lattice': {
-      const mems = wireEnumMembers(u, codecForType(u, state.meta, opts));
-      if (mems.length === 0) {
-        state.usedTypingImports.add('Any');
-        return 'Any';
-      }
-      state.usedTypingImports.add('Literal');
-      return `Literal[${mems.map(pyStr).join(', ')}]`;
-    }
-    case 'option': {
-      const elemPy = semTypeToPydanticExpr(u.elem, codecForType(u.elem, state.meta, opts), state);
-      if (needsBoxedOption(u.elem)) {
-        state.usedTypingImports.add('Generic');
-        state.usedTypingImports.add('Literal');
-        state.usedTypingImports.add('TypeVar');
-        state.usedPydanticImports.add('BaseModel');
-        state.usedPydanticImports.add('ConfigDict');
-        state.usedHelpers.add('boxed_option');
-        return `_CanonBoxNone | _CanonBoxSome[${elemPy}]`;
-      }
-      return `${elemPy} | None`;
-    }
-    case 'list': {
-      const elemPy = semTypeToPydanticExpr(u.elem, codecForType(u.elem, state.meta, opts), state);
-      const args = formatFieldConstraintArgs({
-        min_length: u.lenBounds !== undefined && u.lenBounds.min > 0 ? u.lenBounds.min : undefined,
-        max_length: u.lenBounds !== undefined && u.lenBounds.max < Number.MAX_SAFE_INTEGER ? u.lenBounds.max : undefined,
-      });
-      if (args.length === 0) return `list[${elemPy}]`;
-      state.usedTypingImports.add('Annotated');
-      state.usedPydanticImports.add('Field');
-      return `Annotated[list[${elemPy}], Field(${args.join(', ')})]`;
-    }
-    case 'set': {
-      const elemPy = semTypeToPydanticExpr(u.elem, codecForType(u.elem, state.meta, opts), state);
-      state.usedTypingImports.add('Annotated');
-      state.usedPydanticImports.add('BeforeValidator');
-      if (isUnhashableSetElem(u.elem)) {
-        state.usedHelpers.add('unique_list_items');
-        return `Annotated[list[${elemPy}], BeforeValidator(_check_unique_list_items)]`;
-      }
-      state.usedHelpers.add('unique_items');
-      return `Annotated[frozenset[${elemPy}], BeforeValidator(_check_unique_items)]`;
-    }
-    case 'tuple': {
-      const inner =
-        u.elems.length === 0
-          ? 'tuple[()]'
-          : `tuple[${u.elems.map(et => semTypeToPydanticExpr(et, codecForType(et, state.meta, opts), state)).join(', ')}]`;
-      state.usedTypingImports.add('Annotated');
-      state.usedPydanticImports.add('BeforeValidator');
-      state.usedHelpers.add('list_to_tuple');
-      return `Annotated[${inner}, BeforeValidator(_coerce_list_to_tuple)]`;
-    }
-    case 'map': {
-      const kPy = semTypeToPydanticExpr(u.key, codecForType(u.key, state.meta, opts), state);
-      const vPy = semTypeToPydanticExpr(u.value, codecForType(u.value, state.meta, opts), state);
-      state.usedTypingImports.add('Annotated');
-      state.usedPydanticImports.add('BeforeValidator');
-      state.usedHelpers.add('list_to_tuple');
-      return `list[Annotated[tuple[${kPy}, ${vPy}], BeforeValidator(_coerce_list_to_tuple)]]`;
-    }
-    case 'result': {
-      const okPy = semTypeToPydanticExpr(u.ok, codecForType(u.ok, state.meta, opts), state);
-      const errPy = semTypeToPydanticExpr(u.err, codecForType(u.err, state.meta, opts), state);
-      state.usedTypingImports.add('Generic');
-      state.usedTypingImports.add('Literal');
-      state.usedTypingImports.add('TypeVar');
-      state.usedPydanticImports.add('BaseModel');
-      state.usedPydanticImports.add('ConfigDict');
-      state.usedHelpers.add('canon_result');
-      return `_CanonResultOk[${okPy}] | _CanonResultErr[${errPy}]`;
-    }
-    case 'record':
-      state.usedTypingImports.add('Any');
-      return 'dict[str, Any]';
-    default:
-      state.usedTypingImports.add('Any');
-      return 'Any';
-  }
 }
 
 /** Collects referenced type keys within a `SemType` for topological alias ordering. */
@@ -341,7 +158,7 @@ function emitModelFieldsAndValidators(
     const fieldArgs: string[] = [];
     if (needsAlias) fieldArgs.push(`alias=${pyStr(wk)}`);
     if (f.defaultExpr !== undefined && opts.wire_require_defaults !== true) {
-      fieldArgs.push(compilePydanticDefaultFieldArg(f.defaultExpr, f.type, fOpts, state.meta));
+      fieldArgs.push(compilePyClosedDefault(f.defaultExpr, f.type, fOpts, state.meta, 'field_arg', `${modelName}.${f.name}`));
     } else if (isUnboxedOpt && fMode !== 'null') {
       fieldArgs.push('default=None');
     }
@@ -464,127 +281,19 @@ export function emitPydanticTypeDecl(lines: string[], td: OrderedTypeEntry, pyNa
   }
 
   if (u.kind === 'union') {
-    emitPydanticUnionDecl(lines, td.key, pyName, u, opts, state, maxDepth);
+    emitPydanticUnionDecl(
+      lines,
+      td.key,
+      pyName,
+      u,
+      opts,
+      state,
+      { modelExtraConfig, semTypeToPydanticExpr, emitModelFieldsAndValidators },
+      maxDepth,
+    );
     lines.push('');
     return;
   }
 
   lines.push(`type ${pyName} = ${semTypeToPydanticExpr(u, opts, state, true)}`, '');
-}
-
-function emitPydanticUnionDecl(
-  lines: string[],
-  typeKey: string,
-  pyName: string,
-  u: Extract<SemType, { kind: 'union' }>,
-  opts: CodecOptions,
-  state: PydanticEmitState,
-  maxDepth?: number,
-): void {
-  const variants = [...u.variants.entries()];
-  const isUntagged = opts.union_style === 'untagged_exclusive';
-  const branchTypes: string[] = [];
-  const vNameMap = state.variantModelNamesByKey.get(typeKey);
-  const vModelFor = (vn: string) => vNameMap?.get(vn) ?? `${pyName}_${pascalVariantSuffix(vn)}`;
-  const allNamedVariantModels = variants
-    .filter(([vn]) => u.namedVariants?.get(vn) !== undefined || !isUntagged)
-    .map(([vn]) => vModelFor(vn));
-  const unionDepthSpec =
-    maxDepth !== undefined && allNamedVariantModels.length > 0 ? { limit: maxDepth, classes: allNamedVariantModels } : undefined;
-  if (isUntagged) {
-    const extraMode = modelExtraConfig(true, opts);
-    const candidateMeta: { readonly name: string; readonly typeExpr: string; readonly isLiteral?: string | boolean }[] = [];
-    for (const [vn, argTs] of variants) {
-      const nf = u.namedVariants?.get(vn);
-      if (nf !== undefined) {
-        const vModel = vModelFor(vn);
-        const vOpts = resolveVariantCodecOptions(opts, vn, nf.map(f => f.name));
-        emitModelFieldsAndValidators(lines, vModel, nf.map(f => ({ name: f.name, type: f.type, defaultExpr: f.defaultValue })), vOpts, state, modelExtraConfig(true, vOpts), [], unionDepthSpec);
-        lines.push('');
-        branchTypes.push(vModel);
-        candidateMeta.push({ name: vn, typeExpr: vModel });
-      } else if (argTs.length === 0) {
-        const wTag = resolveUnionVariantWireTag(vn, opts);
-        state.usedTypingImports.add('Literal');
-        const lit = typeof wTag === 'boolean' ? (wTag ? 'True' : 'False') : pyStr(wTag);
-        branchTypes.push(`Literal[${lit}]`);
-        candidateMeta.push({ name: vn, typeExpr: `Literal[${lit}]`, isLiteral: wTag });
-      } else if (argTs.length === 1) {
-        const aType = semTypeToPydanticExpr(argTs[0]!, codecForType(argTs[0]!, state.meta, opts), state);
-        branchTypes.push(aType);
-        candidateMeta.push({ name: vn, typeExpr: aType });
-      } else {
-        const tExpr = semTypeToPydanticExpr({ kind: 'tuple', elems: argTs }, opts, state);
-        branchTypes.push(tExpr);
-        candidateMeta.push({ name: vn, typeExpr: tExpr });
-      }
-    }
-    state.usedTypingImports.add('Annotated');
-    state.usedTypingImports.add('Any');
-    state.usedPydanticImports.add('WrapValidator');
-    state.usedPydanticImports.add('TypeAdapter');
-    state.usedPydanticImports.add('PydanticCustomError');
-    const cleanName = pyName.replace(/^_+/, '');
-    const adapterVar = `_ADAPTERS_${cleanName}`;
-    const valFn = `_validate_${cleanName}`;
-    lines.push(
-      `def ${valFn}(value: Any, handler: Any, info: Any) -> Any:`,
-      '    _matches: list[tuple[str, Any]] = []',
-      `    for _vname, _adapter, _lit in ${adapterVar}:`,
-      '        if _lit is not None:',
-      '            if type(value) is type(_lit) and value == _lit: _matches.append((_vname, value))',
-      '            continue',
-      '        try: _matches.append((_vname, _adapter.validate_python(value, strict=True)))',
-      '        except Exception: pass',
-      '    if len(_matches) == 1: return _matches[0][1]',
-      `    if len(_matches) > 1: raise PydanticCustomError("untagged_union_ambiguous", "Ambiguous untagged exclusive union ${pyName}: matched {matched}", {"matched": ", ".join(_m[0] for _m in _matches)})`,
-      `    raise PydanticCustomError("untagged_union_no_match", "No variant matched untagged exclusive union ${pyName}", {})`,
-      `type ${pyName} = Annotated[${branchTypes.join(' | ')}, WrapValidator(${valFn})]`,
-    );
-    const items = candidateMeta.map(c => {
-      const litVal = c.isLiteral !== undefined ? (typeof c.isLiteral === 'boolean' ? (c.isLiteral ? 'True' : 'False') : pyStr(c.isLiteral)) : 'None';
-      return `(${pyStr(c.name)}, TypeAdapter(${c.typeExpr}), ${litVal})`;
-    });
-    state.deferredAdapters.push(`${adapterVar}: tuple[tuple[str, Any, Any], ...] = (${items.join(', ')}${items.length === 1 ? ',' : ''})`);
-    return;
-  }
-
-  const tagFields = new Set<string>();
-  let allStringTags = true;
-  const extraMode = modelExtraConfig(false, opts);
-  const hasNamed = u.namedVariants !== undefined && u.namedVariants.size > 0;
-  for (const [vn, argTs] of variants) {
-    const vCfg = opts.variants?.[vn];
-    const tagField = (vCfg?.tag_field ? vCfg.tag_field : undefined) ?? opts.tag_field ?? (hasNamed ? 'tag' : 'kind');
-    const tagVal = vCfg?.tag ?? resolveUnionVariantWireTag(vn, opts);
-    tagFields.add(tagField);
-    if (typeof tagVal !== 'string') allStringTags = false;
-    state.usedTypingImports.add('Literal');
-    const tagAttr = pyFieldIdent(tagField);
-    const tagLit = typeof tagVal === 'boolean' ? (tagVal ? 'True' : 'False') : pyStr(tagVal);
-    const leading = [{ pyName: tagAttr, wireKey: tagField, ann: `Literal[${tagLit}]`, ...(tagAttr !== tagField ? { alias: tagField } : {}) }];
-    const vModel = vModelFor(vn);
-    const nf = u.namedVariants?.get(vn);
-    const mFields =
-      nf !== undefined
-        ? nf.map(f => ({ name: f.name, type: f.type, defaultExpr: f.defaultValue }))
-        : vCfg !== undefined
-          ? argTs.map((at, i) => ({ name: vCfg.fields?.[i] ?? `arg${i}`, type: at }))
-          : argTs.length === 0
-            ? []
-            : opts.content_field !== undefined && argTs.length === 1
-              ? [{ name: opts.content_field, type: argTs[0]! }]
-              : [{ name: opts.content_field ?? 'args', type: { kind: 'tuple', elems: argTs } as SemType }];
-    const vOpts = nf !== undefined ? resolveVariantCodecOptions(opts, vn, nf.map(f => f.name)) : opts;
-    emitModelFieldsAndValidators(lines, vModel, mFields, vOpts, state, modelExtraConfig(false, vOpts), leading, unionDepthSpec);
-    lines.push('');
-    branchTypes.push(vModel);
-  }
-  if (tagFields.size === 1 && allStringTags && branchTypes.length > 1) {
-    state.usedTypingImports.add('Annotated');
-    state.usedPydanticImports.add('Field');
-    lines.push(`type ${pyName} = Annotated[${branchTypes.join(' | ')}, Field(discriminator=${pyStr(pyFieldIdent([...tagFields][0]!))})]`);
-  } else {
-    lines.push(`type ${pyName} = ${branchTypes.join(' | ')}`);
-  }
 }

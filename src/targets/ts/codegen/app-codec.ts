@@ -1,6 +1,7 @@
 import { codecForType, codecForTypeEntry, resolveAreaAppCodec, type AppCodecMeta } from '../../../core/app-codec.ts';
 import { resolveFieldOptionMode, resolveWireFieldName, type CodecOptions } from '../../../core/config-codec.ts';
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
+import { mapKeyModeSpec } from '../../../core/ir/wire-plan/defaults.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import { isIdentityCodec } from './app-codec-identity.ts';
 import { formatWireRecordField, tsAppIntervalWireCmpExpr, wireOptionSuffix, wireTypeTS } from './app-codec-wire.ts';
@@ -376,8 +377,12 @@ export function compileDecodeValueExpr(
       const decs = u.elems.map((et, i) => `(_rv, _rp) => ${subDec('_rv', et, `_jpi(_rp, ${i})`)}`).join(', ');
       return `(_dTup(${rawExpr}, ${pathExpr}, ${errsVar}, [${decs}]) as ${wireTypeTS(u, wireCtx, opts)})`;
     }
-    case 'map':
-      return `_dMap(${rawExpr}, ${pathExpr}, ${errsVar}, (_rk, _rp) => ${subDec('_rk', u.key, '_rp')}, (_rv, _rp) => ${subDec('_rv', u.value, '_rp')})`;
+    case 'map': {
+      const kOpts = codecForType(u.key, meta, opts);
+      const keyMode = mapKeyModeSpec(u.key, meta, kOpts);
+      const modeArg = keyMode === 'default' ? '' : `, ${JSON.stringify(keyMode)}`;
+      return `_dMap(${rawExpr}, ${pathExpr}, ${errsVar}, (_rk, _rp) => ${subDec('_rk', u.key, '_rp', kOpts)}, (_rv, _rp) => ${subDec('_rv', u.value, '_rp')}${modeArg})`;
+    }
     default:
       return rawExpr;
   }

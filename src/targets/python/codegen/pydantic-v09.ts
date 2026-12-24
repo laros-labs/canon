@@ -128,6 +128,18 @@ export function emitPydanticIntervalType(
     state.usedHelpers.add('interval_timestamp_iso');
     return '_CanonIntervalTimestampIso';
   }
+  if (eu !== undefined && eu.kind === 'timestamp' && opts?.temporal === undefined && opts?.wire === 'bytes') {
+    state.usedTypingImports.add('Annotated');
+    state.usedPydanticImports.add('AfterValidator');
+    state.usedHelpers.add('interval_timestamp_bytes');
+    return '_CanonIntervalTimestampBytes';
+  }
+  if (eu !== undefined && eu.kind === 'timestamp' && opts?.temporal === undefined && opts?.wire === 'string') {
+    state.usedTypingImports.add('Annotated');
+    state.usedPydanticImports.add('AfterValidator');
+    state.usedHelpers.add('interval_timestamp_str');
+    return '_CanonIntervalTimestampStr';
+  }
   if (eu !== undefined && (eu.kind === 'enum' || eu.kind === 'subset' || eu.kind === 'lattice')) {
     const wireMems = wireEnumMembers(eu, opts !== undefined ? codecForType(eu, state.meta, opts) : state.meta.areaCodec);
     const key = `interval_enum:${eu.area}::${eu.name}:${wireMems.join(',')}`;

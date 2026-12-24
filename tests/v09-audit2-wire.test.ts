@@ -8,8 +8,8 @@ import { tsAppEmitter } from '../src/targets/ts/app-emitter.ts';
 import { tsZodEmitter } from '../src/targets/ts/zod-emitter.ts';
 import { pythonAppEmitter } from '../src/targets/python/app-emitter.ts';
 import { pythonPydanticEmitter } from '../src/targets/python/pydantic-emitter.ts';
-import { compileWireDefaultExpr } from '../src/targets/ts/codegen/app-codec-wire.ts';
-import { compilePydanticDefaultFieldArg } from '../src/targets/python/codegen/pydantic-refinements.ts';
+import { compileTsClosedDefaultExpr } from '../src/targets/ts/codegen/default-value.ts';
+import { compilePyClosedDefault } from '../src/targets/python/codegen/default-value.ts';
 import { compilePyDefaultWireExpr } from '../src/targets/python/codegen/app-codec.ts';
 import { linkZodIntoDir, resolveTscBin, runPython } from './helpers/runtime-env.ts';
 
@@ -87,8 +87,8 @@ describe('v0.9 audit2 wire parity fixes (#10-#14, E315, ov_rename_collide)', () 
     const span = { start: { line: 1, col: 1, offset: 0 }, end: { line: 1, col: 1, offset: 0 } };
     const badExpr = { kind: 'call' as const, callee: { kind: 'ref' as const, name: { segments: [{ name: 'unknown_fn', span }], span }, span }, args: [], span };
     const meta = { areaCodec: {}, byTypeName: new Map() };
-    expect(() => compileWireDefaultExpr(badExpr, { kind: 'int' }, meta, {})).toThrow();
-    expect(() => compilePydanticDefaultFieldArg(badExpr, { kind: 'int' }, {}, meta)).toThrow();
+    expect(() => compileTsClosedDefaultExpr(badExpr, { kind: 'int' }, meta, {})).toThrow();
+    expect(() => compilePyClosedDefault(badExpr, { kind: 'int' }, {}, meta, 'field_arg')).toThrow();
     expect(() => compilePyDefaultWireExpr(badExpr, { kind: 'int' }, { opts: {}, meta })).toThrow();
   });
 

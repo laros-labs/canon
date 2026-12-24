@@ -190,3 +190,198 @@ law live_core_default_expr_eval [pure]
   for any d: CoreDefaultExprKind:
     live_core_default_value(d) == core_default_expected(d)
 }
+
+pub enum WireScalarKind = ws_string | ws_int | ws_float | ws_bool | ws_bytes | ws_unit | ws_decimal_str | ws_decimal_num | ws_ts_iso | ws_ts_epoch | ws_dur_iso | ws_dur_ms
+
+pub enum WireScalarDomain = wsd_string | wsd_number | wsd_bool | wsd_bytes | wsd_unit
+
+pub enum WireShapeOverlap = wso_disjoint | wso_overlap_e312
+
+pub grid wire_scalar_domain(s: WireScalarKind) -> WireScalarDomain
+  because "Maps each resolved scalar wire encoding to its disjoint wire domain so untagged union overlap checks (F11) inspect effective encodings."
+{
+  | s              | => domain     |
+  | ws_string      | => wsd_string |
+  | ws_decimal_str | => wsd_string |
+  | ws_ts_iso      | => wsd_string |
+  | ws_dur_iso     | => wsd_string |
+  | ws_int         | => wsd_number |
+  | ws_float       | => wsd_number |
+  | ws_decimal_num | => wsd_number |
+  | ws_ts_epoch    | => wsd_number |
+  | ws_dur_ms      | => wsd_number |
+  | ws_bool        | => wsd_bool   |
+  | ws_bytes       | => wsd_bytes  |
+  | ws_unit        | => wsd_unit   |
+}
+
+pub rule wire_scalars_overlap(a: WireScalarKind, b: WireScalarKind) -> WireShapeOverlap
+  because "Two scalar wire shapes in an untagged exclusive union overlap (E312) iff their resolved effective wire domains coincide."
+  = if wire_scalar_domain(a) == wire_scalar_domain(b) then wso_overlap_e312 else wso_disjoint
+
+pub rule nested_override_effective_is_string(owner_is_str: Bool, has_variant_override: Bool, variant_is_str: Bool) -> Bool
+  because "Variant-level or field-level codec overrides take precedence over owner-level settings for untagged disjointness."
+  = if has_variant_override then variant_is_str else owner_is_str
+
+pub enum PositionalPayloadMode = pos_payload_args | pos_payload_named
+
+pub enum PositionalVariantVerdict = pos_verdict_ok | pos_verdict_e315
+
+pub grid resolve_positional_variant(has_named_fields: Bool, field_collides_disc: Bool) -> PositionalVariantVerdict
+  because "Positional variants with renamed payload fields encode by those names (never args) and reject discriminator collisions with E315 (F12)."
+{
+  | has_named_fields | field_collides_disc | => verdict          |
+  | false            | _                   | => pos_verdict_ok   |
+  | true             | false               | => pos_verdict_ok   |
+  | true             | true                | => pos_verdict_e315 |
+}
+
+pub rule positional_payload_mode(has_named_fields: Bool) -> PositionalPayloadMode
+  because "A positional variant uses named payload fields when configured and falls back to args otherwise."
+  = if has_named_fields then pos_payload_named else pos_payload_args
+
+pub enum MapKeyInsertVerdict = map_insert_ok | map_reject_duplicate
+
+pub grid map_key_insert_decision(already_seen: Bool, values_equal: Bool) -> MapKeyInsertVerdict
+  because "F14: duplicate semantic map keys are rejected after conversion and before native map construction, even when values agree."
+{
+  | already_seen | values_equal | => verdict              |
+  | false        | _            | => map_insert_ok        |
+  | true         | false        | => map_reject_duplicate |
+  | true         | true         | => map_reject_duplicate |
+}
+
+pub enum DefaultPresence = def_absent | def_explicit_value | def_explicit_null
+
+pub enum DefaultResolution = def_materialize | def_use_explicit | def_use_null | def_reject_null | def_missing_required | def_diag_non_closed
+
+pub rule resolve_wire_default(presence: DefaultPresence, has_default: Bool, is_closed: Bool, is_optional: Bool, opt_mode: WireOptionMode, wire_require_defaults: Bool) -> DefaultResolution
+  because "F15: WirePlan flags non-closed defaults, delegates requiredness to wire_key_required, separates nullability from omission per WireOptionMode, and materializes closed defaults when absent."
+  = if has_default and not is_closed then def_diag_non_closed else if presence == def_explicit_value then def_use_explicit else if presence == def_explicit_null then (if is_optional and (opt_mode == opt_null or opt_mode == opt_nullish) then def_use_null else def_reject_null) else if wire_key_required(is_optional, opt_mode, has_default, wire_require_defaults) then def_missing_required else if has_default then def_materialize else def_use_null
+
+pub enum IntervalOrderKind = io_numeric | io_duration_iso | io_timestamp_instant | io_timestamp_bytes
+
+pub enum IntervalCompareStrategy = cmp_numeric | cmp_duration_ms | cmp_timestamp_instant
+
+pub enum IntervalBoundRelation = ib_lt | ib_eq | ib_gt
+
+pub enum IntervalBoundVerdict = ib_accept | ib_reject_reversed
+
+pub grid wire_interval_compare_strategy(kind: IntervalOrderKind) -> IntervalCompareStrategy
+  because "F16: Wire intervals compare durations numerically and timestamps by decoded instant, never lexicographically."
+{
+  | kind                 | => strategy              |
+  | io_numeric           | => cmp_numeric           |
+  | io_duration_iso      | => cmp_duration_ms       |
+  | io_timestamp_instant | => cmp_timestamp_instant |
+  | io_timestamp_bytes   | => cmp_timestamp_instant |
+}
+
+pub grid interval_bound_verdict(rel: IntervalBoundRelation) -> IntervalBoundVerdict
+  because "Intervals permit lo <= hi and reject reversed bounds (lo > hi)."
+{
+  | rel   | => verdict            |
+  | ib_lt | => ib_accept          |
+  | ib_eq | => ib_accept          |
+  | ib_gt | => ib_reject_reversed |
+}
+
+enum CoreMapKeyCase = cmk_distinct | cmk_dup_diff_val | cmk_dup_same_val | cmk_dup_decimal_scale | cmk_dup_timestamp_offset
+
+enum CoreDefaultCase = cdc_len_str | cdc_arith | cdc_bool_short_circuit | cdc_neg_decimal | cdc_explicit_null_vs_absent | cdc_non_closed_ref
+
+law wire_scalar_overlap_symmetric_and_exact [pure]
+  because "F11: Scalar wire overlap is symmetric and matches effective domain equality."
+{
+  for any a: WireScalarKind, b: WireScalarKind:
+    wire_scalars_overlap(a, b) == wire_scalars_overlap(b, a) and (wire_scalars_overlap(a, b) == wso_overlap_e312) == (wire_scalar_domain(a) == wire_scalar_domain(b))
+}
+
+law positional_collision_iff_named_and_collides [pure]
+  because "F12: Positional variants emit E315 iff named payload fields are configured and collide with the discriminator."
+{
+  for any has_named: Bool, collides: Bool:
+    (resolve_positional_variant(has_named, collides) == pos_verdict_e315) == (has_named and collides)
+}
+
+law map_key_dup_rejected_even_if_equal [pure]
+  because "F14: Any already-seen semantic key is rejected regardless of whether values match."
+{
+  for any seen: Bool, eq: Bool:
+    (map_key_insert_decision(seen, eq) == map_reject_duplicate) == seen
+}
+
+law wire_default_non_closed_always_diagnosed [pure]
+  because "F15: Non-closed defaults always yield def_diag_non_closed and omission obeys wire_key_required for every WireOptionMode."
+{
+  for any p: DefaultPresence, hd: Bool, closed: Bool, opt: Bool, mode: WireOptionMode, req_def: Bool:
+    (resolve_wire_default(p, hd, closed, opt, mode, req_def) == def_diag_non_closed) == (hd and not closed) and ((p == def_absent and not (hd and not closed)) implies ((resolve_wire_default(p, hd, closed, opt, mode, req_def) == def_missing_required) == wire_key_required(opt, mode, hd, req_def)))
+}
+
+law interval_accepts_non_reversed_only [pure]
+  because "F16: Intervals accept lo <= hi and reject lo > hi."
+{
+  for any rel: IntervalBoundRelation:
+    (interval_bound_verdict(rel) == ib_accept) == (rel != ib_gt)
+}
+
+law live_t4_f11_untagged_disjoint_matches [pure]
+  because "F11: Live Core WirePlan untagged disjointness matches wire_scalars_overlap for all resolved scalar pairs."
+{
+  for any a: WireScalarKind, b: WireScalarKind:
+    live_t4_f11_check_disjoint(a, b) == wire_scalars_overlap(a, b)
+}
+
+law live_t4_f11_nested_override_matches [pure]
+  because "F11: Live Core checker applies variant-level codec overrides over owner codecs before emitting E312 at the declaring span."
+{
+  for any owner_is_str: Bool, has_override: Bool, var_is_str: Bool:
+    live_t4_f11_nested_override_e312(owner_is_str, has_override, var_is_str) == nested_override_effective_is_string(owner_is_str, has_override, var_is_str)
+}
+
+law live_t4_f12_positional_matches [pure]
+  because "F12: Live Core WirePlan/checker resolves positional payload fields without args and emits E315 on discriminator collision."
+{
+  for any has_named: Bool, collides: Bool:
+    live_t4_f12_check_positional(has_named, collides) == resolve_positional_variant(has_named, collides)
+}
+
+law live_t4_f14_core_map_keys_match [pure]
+  because "F14: Live Core semantic map key deduplication rejects duplicate keys after conversion."
+{
+  for any k: CoreMapKeyCase:
+    live_t4_f14_core_map_key_verdict(k) == (if k == cmk_distinct then map_insert_ok else map_reject_duplicate)
+}
+
+law live_t4_f15_core_defaults_hold [pure]
+  because "F15 (G7): Live Core ClosedDefaultEntry evaluates len(\"abc\"), arithmetic, short-circuiting, negative decimals, explicit null vs absent, and rejects non-closed defaults."
+{
+  for any c: CoreDefaultCase:
+    live_t4_f15_core_default_ok(c)
+}
+
+law live_t4_f16_core_interval_strategy_matches [pure]
+  because "F16: Live Core WirePlan attaches exact comparison strategies for numeric, ISO duration, ISO timestamp, and bytes timestamp intervals."
+{
+  for any kind: IntervalOrderKind:
+    live_t4_f16_core_interval_strategy(kind) == wire_interval_compare_strategy(kind)
+}
+
+example "Core WirePlan contracts (F11, F12, F14, F15, F16)"
+  because "Pin edge cases for untagged overlap, positional E315, duplicate map keys, closed defaults, WireOptionMode, and interval strategies."
+{
+  expect wire_scalars_overlap(ws_ts_iso, ws_string) == wso_overlap_e312 and wire_scalars_overlap(ws_decimal_num, ws_int) == wso_overlap_e312
+  expect wire_scalars_overlap(ws_decimal_str, ws_int) == wso_disjoint and wire_scalars_overlap(ws_ts_epoch, ws_string) == wso_disjoint
+  expect resolve_positional_variant(false, true) == pos_verdict_ok and resolve_positional_variant(true, false) == pos_verdict_ok
+  expect resolve_positional_variant(true, true) == pos_verdict_e315
+  expect map_key_insert_decision(false, false) == map_insert_ok and map_key_insert_decision(true, true) == map_reject_duplicate
+  expect resolve_wire_default(def_absent, true, true, false, opt_null, false) == def_materialize
+  expect resolve_wire_default(def_absent, true, true, false, opt_null, true) == def_missing_required
+  expect resolve_wire_default(def_explicit_value, true, false, true, opt_null, false) == def_diag_non_closed
+  expect resolve_wire_default(def_explicit_null, false, false, true, opt_null, false) == def_use_null
+  expect resolve_wire_default(def_absent, false, false, true, opt_null, false) == def_missing_required
+  expect resolve_wire_default(def_explicit_null, false, false, true, opt_omit, false) == def_reject_null
+  expect resolve_wire_default(def_absent, false, false, true, opt_omit, false) == def_use_null
+  expect wire_interval_compare_strategy(io_duration_iso) == cmp_duration_ms and wire_interval_compare_strategy(io_timestamp_bytes) == cmp_timestamp_instant
+  expect interval_bound_verdict(ib_lt) == ib_accept and interval_bound_verdict(ib_eq) == ib_accept and interval_bound_verdict(ib_gt) == ib_reject_reversed
+}

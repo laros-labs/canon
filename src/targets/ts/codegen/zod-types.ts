@@ -8,31 +8,31 @@ import {
   type CodecOptions,
 } from '../../../core/config-codec.ts';
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
+import { mapKeyModeSpec } from '../../../core/ir/wire-plan/defaults.ts';
 import type { OrderedTypeEntry } from '../../../core/ir/name-tables.ts';
 import { unwrapType, type NamedVariantField, type SemType } from '../../../core/types.ts';
 import { tsZodWireSchemaPure, zodOptionCombinator } from '../canon_typescript.rules.canon.ts';
 import type { ZodOptionCombinator, ZodOptionMode } from '../canon_typescript.types.canon.ts';
 import {
-  compileWireDefaultExpr,
   isNoneDefaultExpr,
-  isWireFieldRequired,
   resolveUnionTagMeta,
-  wireOptionSuffix,
   wireVariantTagLiteral,
 } from './app-codec-wire.ts';
-import { tsObjPropKey, tsTypePropKey } from './app-rewrite.ts';
+import { compileTsClosedDefaultExpr } from './default-value.ts';
+import { tsObjPropKey } from './app-rewrite.ts';
 import { screamingSnake } from './enum-companion-names.ts';
 import { typeKey } from './names.ts';
 import { buildZodRefinedPrimitive } from './zod-refinements.ts';
+import { emitZodTypeTS, namedCodec, namedKeyOf, wrapReadonlyArray, wrapReadonlyTuple } from './zod-type-ts.ts';
 import {
-  emitZodDecimalTS,
   emitZodDecimalWireExpr,
-  emitZodTemporalTS,
   emitZodTemporalWireExpr,
   lowerRecordWhereToZodCheck,
   zodIntervalWireCmpExpr,
   type TsZodDecimalRuntime,
 } from './zod-v09.ts';
+
+export { emitZodTypeTS, wrapReadonlyArray, wrapReadonlyTuple };
 
 export interface ZodEmitState {
   readonly tsNameByKey: ReadonlyMap<string, string>;
@@ -52,6 +52,7 @@ export interface ZodEmitState {
   usesCodePointCmp?: boolean;
   usesIsoDurationParse?: boolean;
   usesTemporalApi?: boolean;
+  usesMapDupCheck?: boolean;
 }
 
 export function toZodOptionMode(mode: CodecFieldOptionMode): ZodOptionMode {
@@ -77,23 +78,9 @@ export function assertZodWireSchemaPure(schemaExpr: string, label: string): void
   }
 }
 
-function namedCodec(t: SemType, state: ZodEmitState, fallback: CodecOptions): CodecOptions {
-  const u = unwrapType(t);
-  if ('area' in u && typeof u.area === 'string' && 'name' in u && typeof u.name === 'string') {
-    return codecForType(u, state.meta, state.meta.byAreaName?.get(u.area) ?? state.meta.areaCodec);
-  }
-  return codecForType(t, state.meta, fallback);
-}
-
 function objectBuilderForExtraKeys(opts: CodecOptions): 'z.strictObject' | 'z.looseObject' | 'z.object' {
   const mode = opts.extra_keys ?? 'reject';
   return mode === 'reject' ? 'z.strictObject' : mode === 'passthrough' ? 'z.looseObject' : 'z.object';
-}
-
-function namedKeyOf(t: SemType): string | undefined {
-  if (t.kind === 'refined_alias') return typeKey(t.area, t.name);
-  const u = unwrapType(t);
-  return 'area' in u && 'name' in u && u.area !== undefined && u.name !== undefined ? typeKey(u.area, u.name) : undefined;
 }
 
 /** Collects all `area::type` keys directly referenced inside `t` without recursing through named decls. */
@@ -246,7 +233,9 @@ export function emitZodTypeExpr(t: SemType, state: ZodEmitState, opts: CodecOpti
         if (opts.temporal === 'temporal_api') state.usesTemporalApi = true;
         return tExpr;
       }
-      if (opts.wire === 'bytes') return 'z.instanceof(Uint8Array)';
+      if (opts.wire === 'bytes') {
+        return `z.instanceof(Uint8Array).check((ctx) => { const _b = ctx.value; let _ok = _b.length > 0; const _st = _b[0] === 45 ? 1 : 0; if (_st >= _b.length) _ok = false; for (let _i = _st; _ok && _i < _b.length; _i++) { const _c = _b[_i]!; if (_c < 48 || _c > 57) _ok = false; } if (!_ok) ctx.issues.push({ code: "custom", message: "Expected integer ASCII timestamp bytes", input: ctx.value }); })`;
+      }
       if (opts.wire === 'string') return 'z.string().regex(/^-?\\d+$/)';
       return (opts.timestamp_int ?? opts.int) === 'bigint' ? 'z.bigint()' : 'z.int()';
     }
@@ -289,8 +278,16 @@ export function emitZodTypeExpr(t: SemType, state: ZodEmitState, opts: CodecOpti
       return `z.array(${emitZodTypeExpr(u.elem, state, namedCodec(u.elem, state, opts))}).check(_canonUniqueItems)`;
     case 'tuple':
       return `z.tuple([${u.elems.map(el => emitZodTypeExpr(el, state, codecForType(el, state.meta, opts))).join(', ')}])`;
-    case 'map':
-      return `z.array(z.tuple([${emitZodTypeExpr(u.key, state, codecForType(u.key, state.meta, opts))}, ${emitZodTypeExpr(u.value, state, codecForType(u.value, state.meta, opts))}]))`;
+    case 'map': {
+      state.usesMapDupCheck = true;
+      const kOpts = codecForType(u.key, state.meta, opts);
+      const keyMode = mapKeyModeSpec(u.key, state.meta, kOpts);
+      const checkExpr =
+        keyMode === 'default'
+          ? '_canonUniqueMapKeys'
+          : `(_ctx) => _canonUniqueMapKeys(_ctx, ${JSON.stringify(keyMode)})`;
+      return `z.array(z.tuple([${emitZodTypeExpr(u.key, state, kOpts)}, ${emitZodTypeExpr(u.value, state, codecForType(u.value, state.meta, opts))}])).check(${checkExpr})`;
+    }
     case 'record': {
       const rOpts = u.area !== undefined && u.name !== undefined ? codecForTypeEntry(u.area, u.name, state.meta, opts) : opts;
       const fields = [...u.fields.entries()].map(([fn, ft]) =>
@@ -328,7 +325,7 @@ function formatZodField(
     : emitZodTypeExpr(ft, state, codecForType(ft, state.meta, opts));
   if (defaultExpr !== undefined && opts.wire_require_defaults !== true) {
     if (!(isOpt && fMode === 'omit' && isNoneDefaultExpr(defaultExpr))) {
-      const defLit = compileWireDefaultExpr(defaultExpr, ft, state.meta, isOpt ? { ...opts, option: fMode } : opts);
+      const defLit = compileTsClosedDefaultExpr(defaultExpr, ft, state.meta, isOpt ? { ...opts, option: fMode } : opts, canonField);
       schema = `${schema}.default(${defLit})`;
     }
   }
@@ -369,10 +366,10 @@ function emitZodUnionExpr(u: Extract<SemType, { kind: 'union' }>, state: ZodEmit
       nf.forEach(f =>
         props.push(formatZodField(f.name, resolveWireFieldName(f.name, vOpts), f.type, f.defaultValue, state, vOpts)),
       );
-    } else if (vCfg !== undefined) {
+    } else if (vCfg?.fields !== undefined && vCfg.fields.length > 0 && argTs.length > 0) {
       argTs.forEach((at, i) =>
         props.push(
-          `${tsObjPropKey(vCfg.fields?.[i] ?? resolveWireFieldName(`arg${i}`, opts))}: ${emitZodTypeExpr(at, state, codecForType(at, state.meta, opts))}`,
+          `${tsObjPropKey(vCfg.fields![i] ?? resolveWireFieldName(`arg${i}`, opts))}: ${emitZodTypeExpr(at, state, codecForType(at, state.meta, opts))}`,
         ),
       );
     } else if (argTs.length > 0) {
@@ -389,140 +386,4 @@ function emitZodUnionExpr(u: Extract<SemType, { kind: 'union' }>, state: ZodEmit
     return `z.discriminatedUnion(${JSON.stringify([...tagFields][0]!)}, [${branches.join(', ')}])`;
   }
   return branches.length === 1 ? branches[0]! : `z.union([${branches.join(', ')}])`;
-}
-
-/** Emits a TypeScript type expression for either the wire (`*Wire`) or domain (`*Domain`) surface. */
-export function emitZodTypeTS(
-  t: SemType,
-  state: ZodEmitState,
-  opts: CodecOptions,
-  mode: 'wire' | 'domain',
-  skipNamedRef = false,
-): string {
-  const sfx = mode === 'domain' ? 'Domain' : 'Wire';
-  const rec = (st: SemType, so = namedCodec(st, state, opts)) => emitZodTypeTS(st, state, so, mode, false);
-  if (!skipNamedRef && t.kind === 'refined_alias') {
-    const k = typeKey(t.area, t.name);
-    const n = state.tsNameByKey.get(k);
-    if (n !== undefined) {
-      const keepRef = mode === 'domain' ? state.domainKeys?.has(k) : state.recursiveKeys.has(k);
-      return keepRef ? `${n}${sfx}` : emitZodTypeTS(t.base, state, opts, mode, false);
-    }
-    return emitZodTypeTS(t.base, state, opts, mode, true);
-  }
-  const u = unwrapType(t);
-  const k = !skipNamedRef ? namedKeyOf(u) : undefined;
-  if (k !== undefined && state.tsNameByKey.has(k)) {
-    const keepRef = mode === 'domain' ? state.domainKeys?.has(k) : state.recursiveKeys.has(k);
-    return keepRef ? `${state.tsNameByKey.get(k)!}${sfx}` : emitZodTypeTS(u, state, opts, mode, true);
-  }
-  switch (u.kind) {
-    case 'unit':
-      return 'undefined';
-    case 'bool':
-      return 'boolean';
-    case 'string':
-    case 'atom':
-    case 'entity':
-      return 'string';
-    case 'int':
-      return opts.int === 'bigint' ? 'bigint' : 'number';
-    case 'decimal':
-      return emitZodDecimalTS(u, opts, mode, state.decimalRuntime ?? 'builtin');
-    case 'interval':
-      return `Readonly<{ start: ${rec(u.elem)}; end: ${rec(u.elem)} }>`;
-    case 'duration': {
-      const tTs = emitZodTemporalTS('duration', opts, mode);
-      if (tTs !== null) return tTs;
-      return (opts.duration_int ?? opts.int) === 'bigint' ? 'bigint' : 'number';
-    }
-    case 'timestamp': {
-      const tTs = emitZodTemporalTS('timestamp', opts, mode);
-      if (tTs !== null) return tTs;
-      if (opts.wire === 'bytes') return 'Uint8Array';
-      if (opts.wire === 'string') return 'string';
-      return (opts.timestamp_int ?? opts.int) === 'bigint' ? 'bigint' : 'number';
-    }
-    case 'refined':
-      return u.base === 'int' ? (opts.int === 'bigint' ? 'bigint' : 'number') : 'string';
-    case 'opaque':
-      return opts.wire === 'bytes' ? 'Uint8Array' : 'string';
-    case 'enum':
-    case 'subset':
-    case 'lattice': {
-      const mems = wireEnumMembers(u, codecForType(u, state.meta, opts));
-      return mems.length > 0 ? mems.map(m => JSON.stringify(m)).join(' | ') : 'never';
-    }
-    case 'option': {
-      const inner = rec(u.elem);
-      return needsBoxedOption(u.elem)
-        ? `({ readonly tag: "none" } | { readonly tag: "some"; readonly value: ${inner} })`
-        : `(${inner}${wireOptionSuffix(opts.option ?? 'null')})`;
-    }
-    case 'result':
-      return `({ readonly ok: true; readonly value: ${rec(u.ok)} } | { readonly ok: false; readonly value: ${rec(u.err)} })`;
-    case 'list':
-      return `readonly (${rec(u.elem)})[]`;
-    case 'set':
-      return mode === 'domain' ? `ReadonlySet<${rec(u.elem)}>` : `readonly (${rec(u.elem)})[]`;
-    case 'tuple':
-      return `readonly [${u.elems.map(el => rec(el)).join(', ')}]`;
-    case 'map':
-      return mode === 'domain' ? `ReadonlyMap<${rec(u.key)}, ${rec(u.value)}>` : `readonly (readonly [${rec(u.key)}, ${rec(u.value)}])[]`;
-    case 'record': {
-      const rOpts = u.area !== undefined && u.name !== undefined ? codecForTypeEntry(u.area, u.name, state.meta, opts) : opts;
-      return `{ ${[...u.fields.entries()].map(([fn, ft]) => formatTsField(fn, resolveWireFieldName(fn, rOpts), ft, false, state, rOpts, mode)).join('; ')} }`;
-    }
-    case 'union': {
-      const isUntagged = mode === 'wire' && opts.union_style === 'untagged_exclusive';
-      const branches = [...u.variants.entries()].map(([vn, argTs]) => {
-        const nf = u.namedVariants?.get(vn);
-        const vCfg = opts.variants?.[vn];
-        const vOpts = nf !== undefined ? resolveVariantCodecOptions(opts, vn, nf.map(f => f.name)) : opts;
-        if (isUntagged) {
-          if (nf !== undefined) {
-            return `{ ${nf.map(f => formatTsField(f.name, resolveWireFieldName(f.name, vOpts), f.type, f.defaultValue !== undefined, state, vOpts, mode)).join('; ')} }`;
-          }
-          if (argTs.length === 0) return wireVariantTagLiteral(resolveUnionVariantWireTag(vn, opts));
-          return argTs.length === 1 ? rec(argTs[0]!) : `readonly [${argTs.map(a => rec(a)).join(', ')}]`;
-        }
-        const { tagField, wireTag } = resolveUnionTagMeta(vn, u.namedVariants !== undefined && u.namedVariants.size > 0, opts);
-        const props = [`readonly ${tsTypePropKey(tagField)}: ${wireVariantTagLiteral(wireTag)}`];
-        if (nf !== undefined) {
-          nf.forEach(f => {
-            const key = mode === 'domain' ? f.name : resolveWireFieldName(f.name, vOpts);
-            const hasDef = mode === 'wire' && f.defaultValue !== undefined;
-            props.push(formatTsField(f.name, key, f.type, hasDef, state, vOpts, mode));
-          });
-        } else if (vCfg !== undefined && mode === 'wire') {
-          argTs.forEach((a, i) => props.push(`readonly ${tsTypePropKey(vCfg.fields?.[i] ?? resolveWireFieldName(`arg${i}`, opts))}: ${rec(a)}`));
-        } else if (argTs.length > 0) {
-          props.push(`readonly ${tsTypePropKey(opts.content_field ?? 'args')}: readonly [${argTs.map(a => rec(a)).join(', ')}]`);
-        }
-        return `{ ${props.join('; ')} }`;
-      });
-      return branches.length > 0 ? branches.join(' | ') : 'never';
-    }
-    default:
-      return 'unknown';
-  }
-}
-
-function formatTsField(
-  canonField: string,
-  outKey: string,
-  ft: SemType,
-  hasDefault: boolean,
-  state: ZodEmitState,
-  opts: CodecOptions,
-  mode: 'wire' | 'domain',
-): string {
-  const uf = unwrapType(ft);
-  const isOpt = uf.kind === 'option' && !needsBoxedOption(uf.elem);
-  const fMode = isOpt ? resolveFieldOptionMode(canonField, outKey, opts) : (opts.option ?? 'null');
-  const q = mode === 'wire' && !isWireFieldRequired(isOpt, fMode, hasDefault, opts.wire_require_defaults === true) ? '?' : '';
-  const tsT = isOpt
-    ? `${emitZodTypeTS(uf.elem, state, codecForType(uf.elem, state.meta, opts), mode)}${wireOptionSuffix(fMode)}`
-    : emitZodTypeTS(ft, state, codecForType(ft, state.meta, opts), mode);
-  return `readonly ${tsTypePropKey(outKey)}${q}: ${tsT}`;
 }

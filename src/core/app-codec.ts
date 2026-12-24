@@ -9,6 +9,8 @@ export interface AppCodecMeta {
   readonly byTypeName: ReadonlyMap<string, CodecOptions>;
   readonly localAreaName?: string;
   readonly byAreaName?: ReadonlyMap<string, CodecOptions>;
+  readonly area?: AreaEnv;
+  readonly program?: ProgramEnv;
 }
 
 function areaMergedCodec(area: AreaEnv, manifestCodec: CodecOptions | undefined): CodecOptions {
@@ -130,7 +132,7 @@ export function resolveAreaAppCodec(
       byTypeName.set(key, { ...cur, enum_variants: { ...parentOpts.enum_variants, ...cur.enum_variants } });
     }
   }
-  return { areaCodec, byTypeName, localAreaName: area.areaName, byAreaName };
+  return { areaCodec, byTypeName, localAreaName: area.areaName, byAreaName, area, ...(program !== undefined ? { program } : {}) };
 }
 
 /** Resolves codec options for a (possibly imported) `area::type` entry, falling back to the owning area codec. */

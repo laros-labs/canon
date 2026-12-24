@@ -41,6 +41,11 @@ area canon_typescript
   binds fn live_ts_pilot_no_local_eval() -> Bool = "../../tests/dogfood-adapters/consolidation-t1-binds.ts"::liveTsPilotNoLocalEval
   binds fn live_ts_isolation_case(c: TsIsolationCase) -> Bool = "../../tests/dogfood-adapters/consolidation-t1a-binds.ts"::liveTsIsolationCase
   binds fn live_ts_b01_impossible_code_no_ts2367() -> Bool = "../../tests/dogfood-adapters/consolidation-t1a-binds.ts"::liveTsB01ImpossibleCodeNoTs2367
+  binds fn live_t4_ts_f12_positional_ok(has_named: Bool, collides: Bool) -> Bool = "../../tests/dogfood-adapters/consolidation-t4-binds.ts"::liveT4TsF12PositionalOk
+  binds fn live_t4_ts_f13_nested_ok(nt: TsNestedWireType) -> Bool = "../../tests/dogfood-adapters/consolidation-t4-binds.ts"::liveT4TsF13NestedOk
+  binds fn live_t4_ts_f14_map_dup_ok(k: TsMapKeyCase) -> Bool = "../../tests/dogfood-adapters/consolidation-t4-binds.ts"::liveT4TsF14MapDupOk
+  binds fn live_t4_ts_f15_default_ok(c: TsDefaultMatCase) -> Bool = "../../tests/dogfood-adapters/consolidation-t4-binds.ts"::liveT4TsF15DefaultOk
+  binds fn live_t4_ts_f16_interval_ok(c: TsIntervalCase) -> Bool = "../../tests/dogfood-adapters/consolidation-t4-binds.ts"::liveT4TsF16IntervalOk
   binds adapter target_analyzer = "../../tests/dogfood-adapters/targets-adapter.ts"::targetAnalyzerAdapter
 
 use canon_targets::{ BoundaryDiagnostic, ConcurrencyPoolState, ConcurrencyPoolVerdict, ImportKind, SchemaCheckResult, concurrency_pool_policy, effective_fc_seed, import_boundary_verdict }

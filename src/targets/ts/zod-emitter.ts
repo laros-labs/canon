@@ -220,6 +220,7 @@ export function generateTsZodCode(ctx: EmitContext): string {
     usesDecimalNumConv: state.usesDecimalNumConv === true,
     usesCodePointCmp: state.usesCodePointCmp === true,
     usesIsoDurationParse: state.usesIsoDurationParse === true,
+    usesMapDupCheck: state.usesMapDupCheck === true,
   });
   appendRuntimeHelpers(lines, state, depthHelpers);
   lines.push(...typeLines);
