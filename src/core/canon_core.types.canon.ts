@@ -55,6 +55,41 @@ export const VALIDATION_GATE_OUTCOME_MEMBERS: readonly ["gate_ok", "gate_unsuppo
 export function decodeValidationGateOutcome(raw: unknown): DecodeResult<ValidationGateOutcome> { return _runDecoder(_dec_ValidationGateOutcome, raw); }
 export function assertValidationGateOutcome(raw: unknown): ValidationGateOutcome { return _runAsserter("ValidationGateOutcome", decodeValidationGateOutcome, raw); }
 
+export type ErasedContextKind = "erased_ghost_branch" | "erased_ghost_condition" | "erased_ghost_init" | "erased_ghost_iterator" | "erased_ghost_arg" | "erased_ghost_assignment" | "runtime_context";
+export const ERASED_CONTEXT_KIND_MEMBERS: readonly ["erased_ghost_branch", "erased_ghost_condition", "erased_ghost_init", "erased_ghost_iterator", "erased_ghost_arg", "erased_ghost_assignment", "runtime_context"] = /* @__PURE__ */ Object.freeze(["erased_ghost_branch", "erased_ghost_condition", "erased_ghost_init", "erased_ghost_iterator", "erased_ghost_arg", "erased_ghost_assignment", "runtime_context"] as const);
+export function decodeErasedContextKind(raw: unknown): DecodeResult<ErasedContextKind> { return _runDecoder(_dec_ErasedContextKind, raw); }
+export function assertErasedContextKind(raw: unknown): ErasedContextKind { return _runAsserter("ErasedContextKind", decodeErasedContextKind, raw); }
+
+export type EffectKind = "effect_pure" | "effect_direct_observable" | "effect_transitive_observable";
+export const EFFECT_KIND_MEMBERS: readonly ["effect_pure", "effect_direct_observable", "effect_transitive_observable"] = /* @__PURE__ */ Object.freeze(["effect_pure", "effect_direct_observable", "effect_transitive_observable"] as const);
+export function decodeEffectKind(raw: unknown): DecodeResult<EffectKind> { return _runDecoder(_dec_EffectKind, raw); }
+export function assertEffectKind(raw: unknown): EffectKind { return _runAsserter("EffectKind", decodeEffectKind, raw); }
+
+export type GhostEffectVerdict = "ghost_effect_ok_erase" | "ghost_effect_ok_keep" | "ghost_effect_reject_e320";
+export const GHOST_EFFECT_VERDICT_MEMBERS: readonly ["ghost_effect_ok_erase", "ghost_effect_ok_keep", "ghost_effect_reject_e320"] = /* @__PURE__ */ Object.freeze(["ghost_effect_ok_erase", "ghost_effect_ok_keep", "ghost_effect_reject_e320"] as const);
+export function decodeGhostEffectVerdict(raw: unknown): DecodeResult<GhostEffectVerdict> { return _runDecoder(_dec_GhostEffectVerdict, raw); }
+export function assertGhostEffectVerdict(raw: unknown): GhostEffectVerdict { return _runAsserter("GhostEffectVerdict", decodeGhostEffectVerdict, raw); }
+
+export type BranchErasureAction = "branch_keep" | "branch_erase_pure" | "branch_reject_effectful";
+export const BRANCH_ERASURE_ACTION_MEMBERS: readonly ["branch_keep", "branch_erase_pure", "branch_reject_effectful"] = /* @__PURE__ */ Object.freeze(["branch_keep", "branch_erase_pure", "branch_reject_effectful"] as const);
+export function decodeBranchErasureAction(raw: unknown): DecodeResult<BranchErasureAction> { return _runDecoder(_dec_BranchErasureAction, raw); }
+export function assertBranchErasureAction(raw: unknown): BranchErasureAction { return _runAsserter("BranchErasureAction", decodeBranchErasureAction, raw); }
+
+export type DecimalBoundOutcome = "dec_fits" | "dec_overflow" | "dec_div_by_zero" | "dec_invalid_params";
+export const DECIMAL_BOUND_OUTCOME_MEMBERS: readonly ["dec_fits", "dec_overflow", "dec_div_by_zero", "dec_invalid_params"] = /* @__PURE__ */ Object.freeze(["dec_fits", "dec_overflow", "dec_div_by_zero", "dec_invalid_params"] as const);
+export function decodeDecimalBoundOutcome(raw: unknown): DecodeResult<DecimalBoundOutcome> { return _runDecoder(_dec_DecimalBoundOutcome, raw); }
+export function assertDecimalBoundOutcome(raw: unknown): DecimalBoundOutcome { return _runAsserter("DecimalBoundOutcome", decodeDecimalBoundOutcome, raw); }
+
+export type FoldClosureVerdict = "fold_closed_ok" | "fold_reject_e329" | "fold_reject_scale_mismatch";
+export const FOLD_CLOSURE_VERDICT_MEMBERS: readonly ["fold_closed_ok", "fold_reject_e329", "fold_reject_scale_mismatch"] = /* @__PURE__ */ Object.freeze(["fold_closed_ok", "fold_reject_e329", "fold_reject_scale_mismatch"] as const);
+export function decodeFoldClosureVerdict(raw: unknown): DecodeResult<FoldClosureVerdict> { return _runDecoder(_dec_FoldClosureVerdict, raw); }
+export function assertFoldClosureVerdict(raw: unknown): FoldClosureVerdict { return _runAsserter("FoldClosureVerdict", decodeFoldClosureVerdict, raw); }
+
+export type FoldAccRecheckVerdict = "fold_recheck_ok" | "fold_recheck_reject_arg_type" | "fold_recheck_reject_not_closed";
+export const FOLD_ACC_RECHECK_VERDICT_MEMBERS: readonly ["fold_recheck_ok", "fold_recheck_reject_arg_type", "fold_recheck_reject_not_closed"] = /* @__PURE__ */ Object.freeze(["fold_recheck_ok", "fold_recheck_reject_arg_type", "fold_recheck_reject_not_closed"] as const);
+export function decodeFoldAccRecheckVerdict(raw: unknown): DecodeResult<FoldAccRecheckVerdict> { return _runDecoder(_dec_FoldAccRecheckVerdict, raw); }
+export function assertFoldAccRecheckVerdict(raw: unknown): FoldAccRecheckVerdict { return _runAsserter("FoldAccRecheckVerdict", decodeFoldAccRecheckVerdict, raw); }
+
 export type StepCheckVerdict = "step_ok" | "step_err_e506" | "step_err_e509";
 export const STEP_CHECK_VERDICT_MEMBERS: readonly ["step_ok", "step_err_e506", "step_err_e509"] = /* @__PURE__ */ Object.freeze(["step_ok", "step_err_e506", "step_err_e509"] as const);
 export function decodeStepCheckVerdict(raw: unknown): DecodeResult<StepCheckVerdict> { return _runDecoder(_dec_StepCheckVerdict, raw); }
@@ -127,6 +162,13 @@ export type _O_TargetFeature = "feat_app" | "feat_zod" | "feat_pydantic" | "feat
 type _O_PlanLayer = "layer_execution" | "layer_wire" | "layer_transaction" | "layer_validation" | "layer_witness";
 type _O_OpCapabilityStatus = "cap_supported" | "cap_unsupported";
 type _O_ValidationGateOutcome = "gate_ok" | "gate_unsupported_op" | "gate_invalid_default" | "gate_ghost_leak" | "gate_missing_binding";
+type _O_ErasedContextKind = "erased_ghost_branch" | "erased_ghost_condition" | "erased_ghost_init" | "erased_ghost_iterator" | "erased_ghost_arg" | "erased_ghost_assignment" | "runtime_context";
+type _O_EffectKind = "effect_pure" | "effect_direct_observable" | "effect_transitive_observable";
+type _O_GhostEffectVerdict = "ghost_effect_ok_erase" | "ghost_effect_ok_keep" | "ghost_effect_reject_e320";
+type _O_BranchErasureAction = "branch_keep" | "branch_erase_pure" | "branch_reject_effectful";
+export type _O_DecimalBoundOutcome = "dec_fits" | "dec_overflow" | "dec_div_by_zero" | "dec_invalid_params";
+export type _O_FoldClosureVerdict = "fold_closed_ok" | "fold_reject_e329" | "fold_reject_scale_mismatch";
+type _O_FoldAccRecheckVerdict = "fold_recheck_ok" | "fold_recheck_reject_arg_type" | "fold_recheck_reject_not_closed";
 type _O_StepCheckVerdict = "step_ok" | "step_err_e506" | "step_err_e509";
 type _O_WireOptionMode = "opt_null" | "opt_omit" | "opt_undefined" | "opt_nullish";
 type _O_UntaggedDisjointVerdict = "disjoint_ok" | "overlap_e312" | "non_strict_e313";
@@ -159,6 +201,20 @@ const _mapTo_OpCapabilityStatus: Readonly<Record<string, _O_OpCapabilityStatus>>
 function _dec_OpCapabilityStatus(raw: unknown, path: string, errs: DecodeError[]): OpCapabilityStatus { return _dEnum(raw, path, errs, _mapTo_OpCapabilityStatus, OP_CAPABILITY_STATUS_MEMBERS, "OpCapabilityStatus") as OpCapabilityStatus; }
 const _mapTo_ValidationGateOutcome: Readonly<Record<string, _O_ValidationGateOutcome>> = { gate_ok: "gate_ok", gate_unsupported_op: "gate_unsupported_op", gate_invalid_default: "gate_invalid_default", gate_ghost_leak: "gate_ghost_leak", gate_missing_binding: "gate_missing_binding" };
 function _dec_ValidationGateOutcome(raw: unknown, path: string, errs: DecodeError[]): ValidationGateOutcome { return _dEnum(raw, path, errs, _mapTo_ValidationGateOutcome, VALIDATION_GATE_OUTCOME_MEMBERS, "ValidationGateOutcome") as ValidationGateOutcome; }
+const _mapTo_ErasedContextKind: Readonly<Record<string, _O_ErasedContextKind>> = { erased_ghost_branch: "erased_ghost_branch", erased_ghost_condition: "erased_ghost_condition", erased_ghost_init: "erased_ghost_init", erased_ghost_iterator: "erased_ghost_iterator", erased_ghost_arg: "erased_ghost_arg", erased_ghost_assignment: "erased_ghost_assignment", runtime_context: "runtime_context" };
+function _dec_ErasedContextKind(raw: unknown, path: string, errs: DecodeError[]): ErasedContextKind { return _dEnum(raw, path, errs, _mapTo_ErasedContextKind, ERASED_CONTEXT_KIND_MEMBERS, "ErasedContextKind") as ErasedContextKind; }
+const _mapTo_EffectKind: Readonly<Record<string, _O_EffectKind>> = { effect_pure: "effect_pure", effect_direct_observable: "effect_direct_observable", effect_transitive_observable: "effect_transitive_observable" };
+function _dec_EffectKind(raw: unknown, path: string, errs: DecodeError[]): EffectKind { return _dEnum(raw, path, errs, _mapTo_EffectKind, EFFECT_KIND_MEMBERS, "EffectKind") as EffectKind; }
+const _mapTo_GhostEffectVerdict: Readonly<Record<string, _O_GhostEffectVerdict>> = { ghost_effect_ok_erase: "ghost_effect_ok_erase", ghost_effect_ok_keep: "ghost_effect_ok_keep", ghost_effect_reject_e320: "ghost_effect_reject_e320" };
+function _dec_GhostEffectVerdict(raw: unknown, path: string, errs: DecodeError[]): GhostEffectVerdict { return _dEnum(raw, path, errs, _mapTo_GhostEffectVerdict, GHOST_EFFECT_VERDICT_MEMBERS, "GhostEffectVerdict") as GhostEffectVerdict; }
+const _mapTo_BranchErasureAction: Readonly<Record<string, _O_BranchErasureAction>> = { branch_keep: "branch_keep", branch_erase_pure: "branch_erase_pure", branch_reject_effectful: "branch_reject_effectful" };
+function _dec_BranchErasureAction(raw: unknown, path: string, errs: DecodeError[]): BranchErasureAction { return _dEnum(raw, path, errs, _mapTo_BranchErasureAction, BRANCH_ERASURE_ACTION_MEMBERS, "BranchErasureAction") as BranchErasureAction; }
+const _mapTo_DecimalBoundOutcome: Readonly<Record<string, _O_DecimalBoundOutcome>> = { dec_fits: "dec_fits", dec_overflow: "dec_overflow", dec_div_by_zero: "dec_div_by_zero", dec_invalid_params: "dec_invalid_params" };
+function _dec_DecimalBoundOutcome(raw: unknown, path: string, errs: DecodeError[]): DecimalBoundOutcome { return _dEnum(raw, path, errs, _mapTo_DecimalBoundOutcome, DECIMAL_BOUND_OUTCOME_MEMBERS, "DecimalBoundOutcome") as DecimalBoundOutcome; }
+const _mapTo_FoldClosureVerdict: Readonly<Record<string, _O_FoldClosureVerdict>> = { fold_closed_ok: "fold_closed_ok", fold_reject_e329: "fold_reject_e329", fold_reject_scale_mismatch: "fold_reject_scale_mismatch" };
+function _dec_FoldClosureVerdict(raw: unknown, path: string, errs: DecodeError[]): FoldClosureVerdict { return _dEnum(raw, path, errs, _mapTo_FoldClosureVerdict, FOLD_CLOSURE_VERDICT_MEMBERS, "FoldClosureVerdict") as FoldClosureVerdict; }
+const _mapTo_FoldAccRecheckVerdict: Readonly<Record<string, _O_FoldAccRecheckVerdict>> = { fold_recheck_ok: "fold_recheck_ok", fold_recheck_reject_arg_type: "fold_recheck_reject_arg_type", fold_recheck_reject_not_closed: "fold_recheck_reject_not_closed" };
+function _dec_FoldAccRecheckVerdict(raw: unknown, path: string, errs: DecodeError[]): FoldAccRecheckVerdict { return _dEnum(raw, path, errs, _mapTo_FoldAccRecheckVerdict, FOLD_ACC_RECHECK_VERDICT_MEMBERS, "FoldAccRecheckVerdict") as FoldAccRecheckVerdict; }
 const _mapTo_StepCheckVerdict: Readonly<Record<string, _O_StepCheckVerdict>> = { step_ok: "step_ok", step_err_e506: "step_err_e506", step_err_e509: "step_err_e509" };
 function _dec_StepCheckVerdict(raw: unknown, path: string, errs: DecodeError[]): StepCheckVerdict { return _dEnum(raw, path, errs, _mapTo_StepCheckVerdict, STEP_CHECK_VERDICT_MEMBERS, "StepCheckVerdict") as StepCheckVerdict; }
 const _mapTo_WireOptionMode: Readonly<Record<string, _O_WireOptionMode>> = { opt_null: "opt_null", opt_omit: "opt_omit", opt_undefined: "opt_undefined", opt_nullish: "opt_nullish" };

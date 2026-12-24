@@ -1,4 +1,5 @@
 import type { Expr } from '../ast.ts';
+import { decimalFoldClosed } from '../canon_core.rules.canon.ts';
 import {
   asDecimalType,
   decimalLiteralPrecision,
@@ -113,26 +114,44 @@ export function tryLowerCombinator(
         [itemParam, elemType],
       ]),
     );
-    let body = lam !== null ? lowerExpr(lam.body, bodyCtx, init.type) : { kind: 'unit' as const, type: { kind: 'error' as const }, span };
+    const bodyHint = unwrapType(init.type).kind === 'decimal' ? undefined : init.type;
+    let body = lam !== null ? lowerExpr(lam.body, bodyCtx, bodyHint) : { kind: 'unit' as const, type: { kind: 'error' as const }, span };
     const initU = unwrapType(init.type);
     const bodyU = unwrapType(body.type);
     let outType: SemType;
-    if (initU.kind === 'decimal' && bodyU.kind === 'decimal' && initU.scale === bodyU.scale) {
-      outType = { kind: 'decimal', precision: Math.max(initU.precision, bodyU.precision), scale: initU.scale };
+    if (initU.kind === 'decimal' && bodyU.kind === 'decimal') {
+      const closure = decimalFoldClosed(initU.precision, initU.scale, bodyU.precision, bodyU.scale);
+      if (closure !== 'fold_closed_ok') {
+        outType = { kind: 'error' };
+      } else if (init.type.kind !== 'error' && body.type.kind !== 'error' && !isSubtype(body.type, init.type)) {
+        outType = lub(init.type, body.type) ?? init.type;
+      } else {
+        outType = init.type;
+      }
     } else if (init.type.kind !== 'error' && body.type.kind !== 'error' && !isSubtype(body.type, init.type)) {
       outType = lub(init.type, body.type) ?? init.type;
     } else {
       outType = init.type.kind !== 'error' ? init.type : body.type;
     }
-    if (lam !== null && outType !== init.type && (!isSubtype(outType, init.type) || !isSubtype(init.type, outType))) {
-      const widenedCtx = subCtx(
-        ctx,
-        new Map<string, SemType>([
-          [accParam, outType],
-          [itemParam, elemType],
-        ]),
-      );
-      body = lowerExpr(lam.body, widenedCtx, outType);
+    if (lam !== null && outType.kind !== 'error') {
+      let curAcc: SemType = outType;
+      for (let iter = 0; iter < 8; iter++) {
+        if (isSubtype(curAcc, init.type) && isSubtype(init.type, curAcc)) break;
+        const widenedCtx = subCtx(
+          ctx,
+          new Map<string, SemType>([
+            [accParam, curAcc],
+            [itemParam, elemType],
+          ]),
+        );
+        const recheckHint = unwrapType(curAcc).kind === 'decimal' ? undefined : curAcc;
+        body = lowerExpr(lam.body, widenedCtx, recheckHint);
+        if (body.type.kind === 'error' || isSubtype(body.type, curAcc)) break;
+        const nextAcc = lub(curAcc, body.type);
+        if (nextAcc === null || (isSubtype(nextAcc, curAcc) && isSubtype(curAcc, nextAcc))) break;
+        curAcc = nextAcc;
+      }
+      outType = curAcc;
     }
     return {
       kind: 'combinator',

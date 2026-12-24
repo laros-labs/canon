@@ -55,6 +55,11 @@ area canon_core
   binds fn live_plan_validation_gate(has_unsupported: Bool, has_invalid_default: Bool, has_ghost_leak: Bool, has_missing_binding: Bool) -> ValidationGateOutcome = "../../tests/dogfood-adapters/consolidation-t1-binds.ts"::livePlanValidationGate
   binds fn live_core_enum_order_pilot(s: PilotOrderScenario) -> Bool = "../../tests/dogfood-adapters/consolidation-t1-binds.ts"::liveCoreEnumOrderPilot
   binds fn live_core_closed_default_pilot(s: PilotDefaultScenario) -> Bool = "../../tests/dogfood-adapters/consolidation-t1-binds.ts"::liveCoreClosedDefaultPilot
+  binds fn live_f01_ghost_effect_verdict(ctx: ErasedContextKind, eff: EffectKind) -> GhostEffectVerdict = "../../tests/dogfood-adapters/consolidation-t3-binds.ts"::liveF01GhostEffectVerdict
+  binds fn live_f04_core_decimal_bound(v: DecimalBoundVector) -> DecimalBoundOutcome = "../../tests/dogfood-adapters/consolidation-t3-binds.ts"::liveF04CoreDecimalBound
+  binds fn live_f05_decimal_fold_closed(p_acc: Int, s_acc: Int, p_body: Int, s_body: Int) -> FoldClosureVerdict = "../../tests/dogfood-adapters/consolidation-t3-binds.ts"::liveF05DecimalFoldClosed
+  binds fn live_f05_fold_body_shape(shape: FoldBodyShape) -> FoldClosureVerdict = "../../tests/dogfood-adapters/consolidation-t3-binds.ts"::liveF05FoldBodyShape
+  binds fn live_f19_fold_recheck(helper_accepts_widened: Bool, body_closed: Bool) -> FoldAccRecheckVerdict = "../../tests/dogfood-adapters/consolidation-t3-binds.ts"::liveF19FoldRecheck
 
 lattice DiagnosticSeverity = warning < error
 

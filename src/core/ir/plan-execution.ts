@@ -1,8 +1,9 @@
 /**
- * Target-independent ExecutionPlan lowering for Canon 0.9 Semantic Consolidation (T1).
+ * Target-independent ExecutionPlan lowering for Canon 0.9 Semantic Consolidation (T1/T3).
  *
- * Collects declaration-order enum/lattice/subset descriptors across reachable areas
- * and evaluates every closed default expression exactly once in Core.
+ * Collects declaration-order enum/lattice/subset descriptors across reachable areas,
+ * evaluates every closed default expression once in Core, populates full usedOps,
+ * and exposes `lowerAndValidateExecution` backed by `validatePlan`.
  */
 
 import type { Span } from '../diagnostics.ts';
@@ -13,9 +14,17 @@ import { compareCodePoints } from '../tokens.ts';
 import type { SemType } from '../types.ts';
 import { getOrLowerArea } from './lower.ts';
 import { lowerExpr, type LowerContext } from './lower-expr.ts';
-import type { ClosedDefaultEntry, EnumOrderDescriptor, ExecutionPlan, PlanOpUsage, PlanSourceRef } from './plan-types.ts';
-import type { IrArea, IrEffect, IrExpr, IrPreEffect, IrRuleBody } from './types.ts';
-import { visitIrEffect, visitIrExpr, visitIrOutcome } from './visit.ts';
+import { collectUsedOps, detectGhostLeak } from './plan-ops.ts';
+import type {
+  ClosedDefaultEntry,
+  EnumOrderDescriptor,
+  ExecutionPlan,
+  PlanSourceRef,
+  TargetCapabilitySet,
+  ValidationPlanResult,
+} from './plan-types.ts';
+import { validatePlan } from './plan-validate.ts';
+import type { IrArea, IrExpr } from './types.ts';
 
 function dualFnv1aHex(input: string): string {
   let h1 = 0x811c9dc5, h2 = 0x9e3779b1;
@@ -214,91 +223,12 @@ function collectClosedDefaults(area: AreaEnv, irArea: IrArea, program: ProgramEn
   return entries.sort((a, b) => compareCodePoints(a.id, b.id));
 }
 
-function detectGhostLeak(irArea: IrArea): boolean {
-  const ghostState = new Set(irArea.stateFields.filter(sf => sf.isGhost).map(sf => sf.name));
-  const ghostRules = new Set(irArea.rules.filter(r => r.isGhost).map(r => r.name));
-  if (ghostState.size === 0 && ghostRules.size === 0) return false;
-  let leaked = false;
-  const checkExpr = (expr: IrExpr): boolean | void => {
-    if (leaked) return false;
-    if (expr.kind === 'state_field' && expr.area === irArea.areaName && ghostState.has(expr.field)) { leaked = true; return false; }
-    if (expr.kind === 'call' && expr.target.kind === 'rule' && (expr.target.area ?? irArea.areaName) === irArea.areaName && ghostRules.has(expr.target.name)) { leaked = true; return false; }
-  };
-  const checkEffect = (effect: IrEffect): void => {
-    if (leaked || effect.kind === 'ghost_block') return;
-    if (effect.kind === 'assign_state' && ghostState.has(effect.field)) return;
-    visitIrEffect(effect, checkExpr);
-  };
-  const checkPreEffect = (pre: IrPreEffect): void => {
-    if (leaked) return;
-    switch (pre.kind) {
-      case 'let_expr':
-        visitIrExpr(pre.value, checkExpr);
-        return;
-      case 'create':
-        for (const f of pre.fields) visitIrExpr(f.value, checkExpr);
-        if (pre.when !== undefined) visitIrExpr(pre.when, checkExpr);
-        return;
-      case 'create_each':
-        visitIrExpr(pre.iter, checkExpr);
-        for (const f of pre.fields) visitIrExpr(f.value, checkExpr);
-        return;
-      case 'choose':
-        if (pre.domain.kind === 'in') visitIrExpr(pre.domain.iter, checkExpr);
-        if (pre.where !== undefined) visitIrExpr(pre.where, checkExpr);
-        return;
-      case 'refuse':
-        visitIrExpr(pre.condition, checkExpr);
-        visitIrExpr(pre.errorExpr, checkExpr);
-        return;
-      default: {
-        const _exhaustive: never = pre;
-        void _exhaustive;
-      }
-    }
-  };
-  const checkRuleBody = (body: IrRuleBody): void => {
-    if (leaked) return;
-    if (body.kind === 'expr') {
-      visitIrExpr(body.expr, checkExpr);
-      return;
-    }
-    for (const skip of body.skips) visitIrExpr(skip.condition, checkExpr);
-    for (const branch of body.branches) {
-      if (branch.condition !== undefined) visitIrExpr(branch.condition, checkExpr);
-      visitIrOutcome(branch.outcome, checkExpr);
-    }
-    if (body.otherwise !== undefined) visitIrOutcome(body.otherwise, checkExpr);
-  };
-  for (const sf of irArea.stateFields) if (!sf.isGhost) visitIrExpr(sf.init, checkExpr);
-  for (const rule of irArea.rules) {
-    if (!rule.isGhost) checkRuleBody(rule.body);
-  }
-  for (const query of irArea.queries) {
-    for (const req of query.requires) visitIrExpr(req, checkExpr);
-    for (const pre of query.preEffects) checkPreEffect(pre);
-    if (query.returnExpr !== undefined) visitIrExpr(query.returnExpr, checkExpr);
-  }
-  for (const action of irArea.actions) {
-    for (const req of action.requires) visitIrExpr(req, checkExpr);
-    for (const pre of action.preEffects) checkPreEffect(pre);
-    for (const eff of action.effects) checkEffect(eff);
-    if (action.returnExpr !== undefined) visitIrExpr(action.returnExpr, checkExpr);
-  }
-  return leaked;
-}
-
 /** Lowers `area` into a target-independent, deterministically hashed `ExecutionPlan`. */
 export function lowerExecution(area: AreaEnv, program: ProgramEnv): ExecutionPlan {
   const irArea = getOrLowerArea(area, program);
   const enumOrders = collectEnumOrders(area, program);
   const closedDefaults = collectClosedDefaults(area, irArea, program);
-  const usedOps: PlanOpUsage[] = [];
-
-  if (enumOrders.size > 0) usedOps.push({ op: 'enum_ordering', source: enumOrders.values().next().value!.source });
-  if (closedDefaults.length > 0) usedOps.push({ op: 'closed_default_eval', source: closedDefaults[0]!.source });
-  const chooseAction = irArea.actions.find(a => a.hasChoose);
-  if (chooseAction !== undefined) usedOps.push({ op: 'store_choose', source: { area: area.areaName, symbol: chooseAction.name, span: chooseAction.span } });
+  const usedOps = collectUsedOps(irArea, enumOrders, closedDefaults);
 
   const hasGhostLeak = detectGhostLeak(irArea);
   const missingBindings: readonly PlanSourceRef[] = [];
@@ -322,6 +252,17 @@ export function lowerExecution(area: AreaEnv, program: ProgramEnv): ExecutionPla
     hasGhostLeak,
     missingBindings,
   };
+}
+
+/** Lowers and validates an area's `ExecutionPlan` against target capabilities. */
+export function lowerAndValidateExecution(
+  area: AreaEnv,
+  program: ProgramEnv,
+  capabilities: TargetCapabilitySet,
+  opts?: { readonly requireClosedStateDefaults?: boolean },
+): { readonly plan: ExecutionPlan; readonly validation: ValidationPlanResult } {
+  const plan = lowerExecution(area, program);
+  return { plan, validation: validatePlan(plan, capabilities, opts) };
 }
 
 /** Looks up an `EnumOrderDescriptor` by exact `${area}.${name}` key. */

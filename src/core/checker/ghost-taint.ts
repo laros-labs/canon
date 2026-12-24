@@ -1,172 +1,24 @@
-import { ghostSinkAllowed, pubGhostAllowed, taintJoin } from '../canon_core.rules.canon.ts';
-import type { GhostSink, TaintLevel } from '../canon_core.types.canon.ts';
-import type { Diagnostic, Span } from '../diagnostics.ts';
+import { pubGhostAllowed, taintJoin } from '../canon_core.rules.canon.ts';
+import type { Diagnostic } from '../diagnostics.ts';
 import { addDiag, fileForSpan, type AreaEnv, type ProgramEnv } from '../env-state.ts';
 import { lowerEffects } from '../ir/lower-actions.ts';
 import { lowerExpr, type LowerContext } from '../ir/lower-expr.ts';
 import { getOrLowerArea } from '../ir/lower.ts';
-import type { IrEffect, IrExpr } from '../ir/types.ts';
-import { visitIrExpr } from '../ir/visit.ts';
+import type { IrEffect, IrPreEffect } from '../ir/types.ts';
 import { unwrapType } from '../types.ts';
+import {
+  checkNoEffectInErasedContext,
+  GHOST_SINK_CHECK,
+  irExprTaint,
+  isEffectsAllGhost,
+  isGhostAreaSymbol,
+  isGhostEntityField,
+  reportLeak,
+  type GhostTaintLevel,
+} from './ghost-taint-expr.ts';
 
-export type GhostTaintLevel = TaintLevel;
+export type { GhostTaintLevel };
 export { taintJoin };
-
-const GHOST_SINK_CHECK = (level: TaintLevel, sink: GhostSink): boolean => !ghostSinkAllowed(level, sink);
-
-function isGhostStateField(area: AreaEnv, program: ProgramEnv, targetAreaName: string | undefined, field: string): boolean {
-  const targetArea = targetAreaName !== undefined ? program.areas.get(targetAreaName) : area;
-  return targetArea?.stateFields.get(field)?.isGhost === true;
-}
-
-function isGhostEntityField(area: AreaEnv, program: ProgramEnv, entityArea: string | undefined, entityName: string | undefined, field: string): boolean {
-  if (entityName === undefined) return false;
-  const owner = entityArea !== undefined ? program.areas.get(entityArea) : area;
-  const t = owner?.types.get(entityName)?.semType ?? area.types.get(entityName)?.semType ?? area.importedTypes.get(entityName)?.semType;
-  if (t === undefined) return false;
-  const u = unwrapType(t);
-  return u.kind === 'entity' && u.fields.get(field)?.isGhost === true;
-}
-
-function isGhostRuleCall(area: AreaEnv, program: ProgramEnv, targetAreaName: string | undefined, ruleName: string): boolean {
-  const owner = targetAreaName !== undefined ? program.areas.get(targetAreaName) : area;
-  const c = owner?.callables.get(ruleName);
-  return c?.kind === 'rule' && c.isGhost === true;
-}
-
-function irExprTaint(
-  expr: IrExpr,
-  area: AreaEnv,
-  program: ProgramEnv,
-  localTaint: ReadonlyMap<string, GhostTaintLevel>,
-): GhostTaintLevel {
-  const rec = (e: IrExpr, lt: ReadonlyMap<string, GhostTaintLevel> = localTaint): GhostTaintLevel => irExprTaint(e, area, program, lt);
-
-  switch (expr.kind) {
-    case 'unit':
-    case 'bool':
-    case 'int':
-    case 'decimal':
-    case 'string':
-    case 'none':
-    case 'self':
-    case 'unchanged_all':
-    case 'ctor_ref':
-    case 'type_ref':
-    case 'unresolved':
-    case 'hole':
-      return 'runtime';
-    case 'local':
-      return localTaint.get(expr.name) ?? 'runtime';
-    case 'state_field':
-      return isGhostStateField(area, program, expr.area, expr.field) ? 'ghost_taint' : 'runtime';
-    case 'labeled':
-      return rec(expr.expr);
-    case 'paren':
-      return rec(expr.inner);
-    case 'field': {
-      const tt = rec(expr.target);
-      if (expr.targetKind === 'entity' && isGhostEntityField(area, program, expr.targetArea, expr.targetName, expr.field)) {
-        return 'ghost_taint';
-      }
-      return tt;
-    }
-    case 'tuple_proj':
-      return rec(expr.target);
-    case 'record_lit': {
-      let t: GhostTaintLevel = 'runtime';
-      for (const f of expr.fields) t = taintJoin(t, rec(f.value));
-      return t;
-    }
-    case 'record_update': {
-      let t = rec(expr.target);
-      for (const f of expr.fields) t = taintJoin(t, rec(f.value));
-      return t;
-    }
-    case 'set_lit':
-    case 'list_lit':
-    case 'tuple_lit': {
-      let t: GhostTaintLevel = 'runtime';
-      for (const el of expr.elements) t = taintJoin(t, rec(el));
-      return t;
-    }
-    case 'map_of': {
-      if (expr.comp !== undefined) {
-        let t = taintJoin(rec(expr.comp.iter), rec(expr.comp.key));
-        t = taintJoin(t, rec(expr.comp.value));
-        if (expr.comp.where !== undefined) t = taintJoin(t, rec(expr.comp.where));
-        return t;
-      }
-      let t: GhostTaintLevel = 'runtime';
-      for (const e of expr.entries) t = taintJoin(t, taintJoin(rec(e.key), rec(e.value)));
-      return t;
-    }
-    case 'set_comp':
-    case 'list_comp': {
-      let t = taintJoin(rec(expr.iter), rec(expr.expr));
-      if (expr.where !== undefined) t = taintJoin(t, rec(expr.where));
-      return t;
-    }
-    case 'closure':
-      return taintJoin(rec(expr.roots), rec(expr.step));
-    case 'terminal':
-      return taintJoin(rec(expr.start), rec(expr.step));
-    case 'join_over':
-    case 'quantified':
-      return taintJoin(rec(expr.iter), rec(expr.body));
-    case 'unary':
-      return rec(expr.operand);
-    case 'binary':
-      return taintJoin(rec(expr.left), rec(expr.right));
-    case 'if':
-      return taintJoin(rec(expr.cond), taintJoin(rec(expr.thenExpr), rec(expr.elseExpr)));
-    case 'let': {
-      const vt = rec(expr.value);
-      const next = new Map(localTaint);
-      next.set(expr.name, vt);
-      return taintJoin(vt, rec(expr.body, next));
-    }
-    case 'match': {
-      let t = rec(expr.scrutinee);
-      for (const arm of expr.arms) t = taintJoin(t, rec(arm.expr));
-      return t;
-    }
-    case 'builtin': {
-      let t: GhostTaintLevel = 'runtime';
-      for (const a of expr.args) t = taintJoin(t, rec(a));
-      return t;
-    }
-    case 'call': {
-      let t: GhostTaintLevel =
-        expr.target.kind === 'rule' && isGhostRuleCall(area, program, expr.target.area, expr.target.name) ? 'ghost_taint' : 'runtime';
-      for (const a of expr.args) t = taintJoin(t, rec(a));
-      return t;
-    }
-    case 'combinator': {
-      let t = rec(expr.list);
-      if (expr.init !== undefined) t = taintJoin(t, rec(expr.init));
-      if (expr.sortKeys !== undefined) {
-        for (const sk of expr.sortKeys) t = taintJoin(t, rec(sk.expr));
-      } else {
-        t = taintJoin(t, rec(expr.body));
-      }
-      return t;
-    }
-  }
-}
-
-function reportLeak(diags: Diagnostic[], area: AreaEnv, span: Span, message: string): void {
-  addDiag(diags, 'E320', fileForSpan(area, span), span, message, { area: area.areaName });
-}
-
-function checkNoNextSeqInGhost(expr: IrExpr, area: AreaEnv, diags: Diagnostic[], pcTaint: GhostTaintLevel): void {
-  if (pcTaint !== 'ghost_taint') return;
-  visitIrExpr(expr, node => {
-    if (node.kind === 'builtin' && node.name === 'next_seq') {
-      reportLeak(diags, area, node.span, 'Ghost control flow cannot call "next_seq(...)" because it mutates runtime state.');
-    }
-  });
-}
 
 function checkIrEffectsGhostTaint(
   effects: readonly IrEffect[],
@@ -176,14 +28,24 @@ function checkIrEffectsGhostTaint(
   localTaint: ReadonlyMap<string, GhostTaintLevel>,
   pcTaint: GhostTaintLevel,
 ): void {
+  const inGhost = pcTaint === 'ghost_taint';
   for (const eff of effects) {
     switch (eff.kind) {
       case 'ghost_block':
         checkIrEffectsGhostTaint(eff.effects, area, program, diags, localTaint, 'ghost_taint');
         break;
       case 'assign_state': {
-        const isTargetGhost = isGhostStateField(area, program, area.areaName, eff.field);
-        checkNoNextSeqInGhost(eff.value, area, diags, isTargetGhost ? 'ghost_taint' : pcTaint);
+        const isTargetGhost = isGhostAreaSymbol('state', area, program, area.areaName, eff.field);
+        if (isTargetGhost || inGhost) {
+          checkNoEffectInErasedContext(
+            eff.value,
+            isTargetGhost ? 'erased_ghost_assignment' : 'erased_ghost_branch',
+            area,
+            program,
+            diags,
+            isTargetGhost ? `ghost assignment to "state.${eff.field}"` : 'ghost control flow',
+          );
+        }
         const valTaint = irExprTaint(eff.value, area, program, localTaint);
         if (!isTargetGhost) {
           if (GHOST_SINK_CHECK(pcTaint, 'runtime_mutation')) {
@@ -196,7 +58,16 @@ function checkIrEffectsGhostTaint(
       }
       case 'assign_entity': {
         const isTargetGhost = isGhostEntityField(area, program, area.areaName, eff.entityName, eff.field);
-        checkNoNextSeqInGhost(eff.value, area, diags, isTargetGhost ? 'ghost_taint' : pcTaint);
+        if (isTargetGhost || inGhost) {
+          checkNoEffectInErasedContext(
+            eff.value,
+            isTargetGhost ? 'erased_ghost_assignment' : 'erased_ghost_branch',
+            area,
+            program,
+            diags,
+            isTargetGhost ? `ghost assignment to "${eff.entityName}.${eff.field}"` : 'ghost control flow',
+          );
+        }
         const valTaint = irExprTaint(eff.value, area, program, localTaint);
         if (!isTargetGhost) {
           if (GHOST_SINK_CHECK(pcTaint, 'runtime_mutation')) {
@@ -213,17 +84,40 @@ function checkIrEffectsGhostTaint(
         }
         break;
       case 'block': {
+        const blockAllGhost = inGhost || isEffectsAllGhost(eff.effects, area, program);
         const nextTaint = new Map(localTaint);
         for (const b of eff.bindings) {
           const bt = irExprTaint(b.value, area, program, nextTaint);
-          checkNoNextSeqInGhost(b.value, area, diags, taintJoin(pcTaint, bt));
+          if (blockAllGhost || bt === 'ghost_taint') {
+            checkNoEffectInErasedContext(
+              b.value,
+              'erased_ghost_init',
+              area,
+              program,
+              diags,
+              `ghost binding "${b.name}" initializer`,
+            );
+          }
           nextTaint.set(b.name, bt);
         }
         checkIrEffectsGhostTaint(eff.effects, area, program, diags, nextTaint, pcTaint);
         break;
       }
       case 'if': {
-        checkNoNextSeqInGhost(eff.condition, area, diags, pcTaint);
+        const allBranchesGhost =
+          inGhost ||
+          (isEffectsAllGhost(eff.thenEffects, area, program) &&
+            (eff.elseEffects === undefined || isEffectsAllGhost(eff.elseEffects, area, program)));
+        if (allBranchesGhost) {
+          checkNoEffectInErasedContext(
+            eff.condition,
+            'erased_ghost_condition',
+            area,
+            program,
+            diags,
+            'ghost branch condition',
+          );
+        }
         const nextPc = taintJoin(pcTaint, irExprTaint(eff.condition, area, program, localTaint));
         checkIrEffectsGhostTaint(eff.thenEffects, area, program, diags, localTaint, nextPc);
         if (eff.elseEffects !== undefined) {
@@ -232,13 +126,33 @@ function checkIrEffectsGhostTaint(
         break;
       }
       case 'for_each': {
-        if (eff.where !== undefined) checkNoNextSeqInGhost(eff.where, area, diags, pcTaint);
+        const bodyAllGhost = inGhost || isEffectsAllGhost(eff.effects, area, program);
+        if (eff.where !== undefined && bodyAllGhost) {
+          checkNoEffectInErasedContext(
+            eff.where,
+            'erased_ghost_iterator',
+            area,
+            program,
+            diags,
+            'ghost loop filter',
+          );
+        }
         const wt = eff.where !== undefined ? irExprTaint(eff.where, area, program, localTaint) : 'runtime';
         checkIrEffectsGhostTaint(eff.effects, area, program, diags, localTaint, taintJoin(pcTaint, wt));
         break;
       }
       case 'for_each_in': {
-        checkNoNextSeqInGhost(eff.iter, area, diags, pcTaint);
+        const bodyAllGhost = inGhost || isEffectsAllGhost(eff.effects, area, program);
+        if (bodyAllGhost) {
+          checkNoEffectInErasedContext(
+            eff.iter,
+            'erased_ghost_iterator',
+            area,
+            program,
+            diags,
+            'ghost loop iterator',
+          );
+        }
         const it = irExprTaint(eff.iter, area, program, localTaint);
         checkIrEffectsGhostTaint(eff.effects, area, program, diags, localTaint, taintJoin(pcTaint, it));
         break;
@@ -250,7 +164,7 @@ function checkIrEffectsGhostTaint(
 }
 
 function checkPreEffectsGhostTaint(
-  preEffects: readonly import('../ir/types.ts').IrPreEffect[],
+  preEffects: readonly IrPreEffect[],
   ownerName: string,
   area: AreaEnv,
   program: ProgramEnv,
@@ -260,12 +174,16 @@ function checkPreEffectsGhostTaint(
   for (const pe of preEffects) {
     if (pe.kind === 'let_expr') {
       const vt = irExprTaint(pe.value, area, program, localTaint);
-      if (vt === 'ghost_taint') checkNoNextSeqInGhost(pe.value, area, diags, 'ghost_taint');
+      if (vt === 'ghost_taint') {
+        checkNoEffectInErasedContext(pe.value, 'erased_ghost_init', area, program, diags, `ghost binding "${pe.name}" initializer`);
+      }
       localTaint.set(pe.name, vt);
     } else if (pe.kind === 'create') {
       for (const f of pe.fields) {
         const isTargetGhost = isGhostEntityField(area, program, pe.entityArea, pe.entityName, f.name);
-        if (isTargetGhost) checkNoNextSeqInGhost(f.value, area, diags, 'ghost_taint');
+        if (isTargetGhost) {
+          checkNoEffectInErasedContext(f.value, 'erased_ghost_init', area, program, diags, `ghost field "${pe.entityName}.${f.name}" initializer`);
+        }
         const ft = irExprTaint(f.value, area, program, localTaint);
         if (GHOST_SINK_CHECK(ft, 'runtime_mutation') && !isTargetGhost) {
           reportLeak(diags, area, f.value.span, `Cannot initialize runtime field "${pe.entityName}.${f.name}" with a ghost value.`);
@@ -283,7 +201,9 @@ function checkPreEffectsGhostTaint(
       const eArea = u.kind === 'entity' ? u.area : area.areaName;
       for (const f of pe.fields) {
         const isTargetGhost = isGhostEntityField(area, program, eArea, pe.entityName, f.name);
-        if (isTargetGhost) checkNoNextSeqInGhost(f.value, area, diags, 'ghost_taint');
+        if (isTargetGhost) {
+          checkNoEffectInErasedContext(f.value, 'erased_ghost_init', area, program, diags, `ghost field "${pe.entityName}.${f.name}" initializer`);
+        }
         const ft = irExprTaint(f.value, area, program, localTaint);
         if (GHOST_SINK_CHECK(ft, 'runtime_mutation') && !isTargetGhost) {
           reportLeak(diags, area, f.value.span, `Cannot initialize runtime field "${pe.entityName}.${f.name}" with a ghost value.`);
@@ -308,7 +228,6 @@ function checkPreEffectsGhostTaint(
 }
 
 export function checkAreaGhostTaint(area: AreaEnv, program: ProgramEnv, diags: Diagnostic[]): void {
-  // Always report E310 (`pub ghost rule`) directly from AST declarations
   for (const decl of area.spec.decls) {
     if (decl.kind === 'RuleDecl' && !pubGhostAllowed(Boolean(decl.isPub), Boolean(decl.isGhost))) {
       addDiag(diags, 'E310', fileForSpan(area, decl.span), decl.name.span, `Ghost rule "${decl.name.name}" cannot be declared "pub".`, {
@@ -321,9 +240,13 @@ export function checkAreaGhostTaint(area: AreaEnv, program: ProgramEnv, diags: D
   const emptyTaint = new Map<string, GhostTaintLevel>();
   const baseLowerCtx: LowerContext = { area, program, vars: new Map() };
 
-  // Non-ghost rules & grids
   for (const rule of irArea.rules) {
-    if (rule.isGhost) continue;
+    if (rule.isGhost) {
+      if (rule.body.kind === 'expr') {
+        checkNoEffectInErasedContext(rule.body.expr, 'erased_ghost_arg', area, program, diags, `ghost rule "${rule.name}"`);
+      }
+      continue;
+    }
     if (rule.body.kind === 'expr') {
       if (GHOST_SINK_CHECK(irExprTaint(rule.body.expr, area, program, emptyTaint), 'runtime_expr')) {
         reportLeak(diags, area, rule.body.expr.span, `Non-ghost ${rule.sourceKind} "${rule.name}" cannot read or return ghost values.`);
@@ -348,10 +271,9 @@ export function checkAreaGhostTaint(area: AreaEnv, program: ProgramEnv, diags: D
     }
   }
 
-  // State field initializers
   for (const sf of irArea.stateFields) {
     if (sf.isGhost) {
-      checkNoNextSeqInGhost(sf.init, area, diags, 'ghost_taint');
+      checkNoEffectInErasedContext(sf.init, 'erased_ghost_init', area, program, diags, `ghost state field "${sf.name}" initializer`);
       continue;
     }
     if (GHOST_SINK_CHECK(irExprTaint(sf.init, area, program, emptyTaint), 'runtime_expr')) {
@@ -359,7 +281,6 @@ export function checkAreaGhostTaint(area: AreaEnv, program: ProgramEnv, diags: D
     }
   }
 
-  // Queries
   for (const q of irArea.queries) {
     const lt = new Map<string, GhostTaintLevel>();
     for (const req of q.requires) {
@@ -373,7 +294,6 @@ export function checkAreaGhostTaint(area: AreaEnv, program: ProgramEnv, diags: D
     }
   }
 
-  // Actions
   for (const act of irArea.actions) {
     const lt = new Map<string, GhostTaintLevel>();
     for (const req of act.requires) {
@@ -388,7 +308,6 @@ export function checkAreaGhostTaint(area: AreaEnv, program: ProgramEnv, diags: D
     }
   }
 
-  // Standalone EffectDecl, CheckDecl, EntityDecl defaults, RecordDecl.where, TypeDecl (alias.where & variant defaults)
   for (const decl of area.spec.decls) {
     if (decl.kind === 'EffectDecl') {
       const c = area.callables.get(decl.name.name);
@@ -400,20 +319,19 @@ export function checkAreaGhostTaint(area: AreaEnv, program: ProgramEnv, diags: D
       if (c?.kind !== 'check') continue;
       const ctx: LowerContext = { area, program, vars: new Map(c.params.map(p => [p.name, p.type] as const)) };
       for (const pe of decl.preEffects) {
-        if (pe.kind === 'refuse') {
-          if (GHOST_SINK_CHECK(irExprTaint(lowerExpr(pe.clause.condition, ctx, { kind: 'bool' }), area, program, emptyTaint), 'action_guard')) {
-            reportLeak(diags, area, pe.clause.condition.span, `"refuse when" guard in check "${decl.name.name}" cannot reference ghost values.`);
-          }
-          if (GHOST_SINK_CHECK(irExprTaint(lowerExpr(pe.clause.errorExpr, ctx), area, program, emptyTaint), 'action_return')) {
-            reportLeak(diags, area, pe.clause.errorExpr.span, `"refuse" error payload in check "${decl.name.name}" cannot reference ghost values.`);
-          }
+        if (pe.kind !== 'refuse') continue;
+        if (GHOST_SINK_CHECK(irExprTaint(lowerExpr(pe.clause.condition, ctx, { kind: 'bool' }), area, program, emptyTaint), 'action_guard')) {
+          reportLeak(diags, area, pe.clause.condition.span, `"refuse when" guard in check "${decl.name.name}" cannot reference ghost values.`);
+        }
+        if (GHOST_SINK_CHECK(irExprTaint(lowerExpr(pe.clause.errorExpr, ctx), area, program, emptyTaint), 'action_return')) {
+          reportLeak(diags, area, pe.clause.errorExpr.span, `"refuse" error payload in check "${decl.name.name}" cannot reference ghost values.`);
         }
       }
     } else if (decl.kind === 'EntityDecl') {
       for (const f of decl.fields) {
         if (f.defaultValue === undefined) continue;
         if (f.isGhost) {
-          checkNoNextSeqInGhost(lowerExpr(f.defaultValue, baseLowerCtx), area, diags, 'ghost_taint');
+          checkNoEffectInErasedContext(lowerExpr(f.defaultValue, baseLowerCtx), 'erased_ghost_init', area, program, diags, `ghost entity field "${decl.name.name}.${f.name.name}" default`);
           continue;
         }
         if (GHOST_SINK_CHECK(irExprTaint(lowerExpr(f.defaultValue, baseLowerCtx), area, program, emptyTaint), 'runtime_expr')) {

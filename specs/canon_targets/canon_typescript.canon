@@ -41,8 +41,10 @@ area canon_typescript
   binds fn live_ts_pilot_no_local_eval() -> Bool = "../../tests/dogfood-adapters/consolidation-t1-binds.ts"::liveTsPilotNoLocalEval
   binds fn live_ts_isolation_case(c: TsIsolationCase) -> Bool = "../../tests/dogfood-adapters/consolidation-t1a-binds.ts"::liveTsIsolationCase
   binds fn live_ts_b01_impossible_code_no_ts2367() -> Bool = "../../tests/dogfood-adapters/consolidation-t1a-binds.ts"::liveTsB01ImpossibleCodeNoTs2367
+  binds fn live_f04_ts_decimal_bound(v: TsDecimalBoundCase) -> DecimalBoundOutcome = "../../tests/dogfood-adapters/consolidation-t3-binds.ts"::liveF04TsDecimalBound
   binds adapter target_analyzer = "../../tests/dogfood-adapters/targets-adapter.ts"::targetAnalyzerAdapter
 
+use canon_core::{ DecimalBoundOutcome }
 use canon_targets::{ BoundaryDiagnostic, ConcurrencyPoolState, ConcurrencyPoolVerdict, ImportKind, SchemaCheckResult, concurrency_pool_policy, effective_fc_seed, import_boundary_verdict }
 
 type BoundedSeed = Int where self >= 1 and self <= 8

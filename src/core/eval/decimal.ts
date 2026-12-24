@@ -3,6 +3,13 @@
  * Zero IEEE-754 floating-point operations are performed on decimal values.
  */
 
+import {
+  decimalDivResultFits,
+  decimalFromIntFits,
+  decimalUnscaledFits,
+} from '../canon_core.rules.canon.ts';
+import type { DecimalBoundOutcome } from '../canon_core.types.canon.ts';
+
 export type RoundingMode = 'half_even' | 'half_up' | 'half_down' | 'floor' | 'ceil' | 'trunc';
 
 export const ROUNDING_MODES: readonly RoundingMode[] = ['half_even', 'half_up', 'half_down', 'floor', 'ceil', 'trunc'] as const;
@@ -130,17 +137,24 @@ export const negDecimal = (a: CanonDecimal): CanonDecimal => makeDec(-a.mantissa
 export const absDecimal = (a: CanonDecimal): CanonDecimal =>
   makeDec(a.mantissa < 0n ? -a.mantissa : a.mantissa, a.scale);
 
-const MAX_DECIMAL_MANTISSA = 10n ** BigInt(MAX_DECIMAL_PRECISION);
+function decimalDigitCount(val: bigint): number {
+  if (val === 0n) return 0;
+  return (val < 0n ? -val : val).toString().length;
+}
+
+function throwForDecimalBound(outcome: DecimalBoundOutcome, message: string): void {
+  if (outcome === 'dec_overflow') throw new CanonDecimalError('overflow', message);
+  if (outcome === 'dec_div_by_zero') throw new CanonDecimalError('div_by_zero', message);
+  if (outcome === 'dec_invalid_params') throw new CanonDecimalError('invalid_scale', message);
+}
 
 function assertDecimalPrecision(mantissa: bigint, scale: number, op: string): CanonDecimal {
   const norm = normZero(mantissa);
-  const mag = norm < 0n ? -norm : norm;
-  if (mag >= MAX_DECIMAL_MANTISSA) {
-    throw new CanonDecimalError(
-      'overflow',
-      `Decimal ${op} overflow: result exceeds maximum precision ${MAX_DECIMAL_PRECISION} at scale ${scale}.`,
-    );
-  }
+  const outcome = decimalUnscaledFits(MAX_DECIMAL_PRECISION, scale, norm === 0n, decimalDigitCount(norm));
+  throwForDecimalBound(
+    outcome,
+    `Decimal ${op} overflow: result exceeds maximum precision ${MAX_DECIMAL_PRECISION} at scale ${scale}.`,
+  );
   return { kind: 'decimal', mantissa: norm, scale };
 }
 
@@ -178,9 +192,9 @@ export function roundBigIntRatio(num: bigint, den: bigint, mode: RoundingMode): 
 
 export function roundDecimal(val: CanonDecimal, scale: number, mode: RoundingMode): CanonDecimal {
   assertValidScale(scale);
-  if (scale === val.scale) return makeDec(val.mantissa, scale);
-  if (scale > val.scale) return makeDec(val.mantissa * pow10(scale - val.scale), scale);
-  return makeDec(roundBigIntRatio(val.mantissa, pow10(val.scale - scale), mode), scale);
+  if (scale === val.scale) return assertDecimalPrecision(val.mantissa, scale, 'rounding');
+  if (scale > val.scale) return assertDecimalPrecision(val.mantissa * pow10(scale - val.scale), scale, 'rounding');
+  return assertDecimalPrecision(roundBigIntRatio(val.mantissa, pow10(val.scale - scale), mode), scale, 'rounding');
 }
 
 export function divDecimal(
@@ -190,11 +204,21 @@ export function divDecimal(
   mode: RoundingMode,
 ): CanonDecimal {
   assertValidScale(scale);
-  if (den.mantissa === 0n) throw new CanonDecimalError('div_by_zero', 'Decimal division by zero.');
+  if (den.mantissa === 0n) {
+    throwForDecimalBound(
+      decimalDivResultFits(MAX_DECIMAL_PRECISION, scale, true, true, 0),
+      'Decimal division by zero.',
+    );
+  }
   const shift = scale + den.scale - num.scale;
   const scaledNum = shift >= 0 ? num.mantissa * pow10(shift) : num.mantissa;
   const scaledDen = shift >= 0 ? den.mantissa : den.mantissa * pow10(-shift);
-  return makeDec(roundBigIntRatio(scaledNum, scaledDen, mode), scale);
+  const q = roundBigIntRatio(scaledNum, scaledDen, mode);
+  throwForDecimalBound(
+    decimalDivResultFits(MAX_DECIMAL_PRECISION, scale, false, q === 0n, decimalDigitCount(q)),
+    `Decimal division overflow: result exceeds maximum precision ${MAX_DECIMAL_PRECISION} at scale ${scale}.`,
+  );
+  return makeDec(q, scale);
 }
 
 export function fitDecimal(
@@ -227,6 +251,10 @@ export function fitDecimal(
 
 export function decimalFromInt(val: bigint, scale: number): CanonDecimal {
   assertValidScale(scale);
+  throwForDecimalBound(
+    decimalFromIntFits(MAX_DECIMAL_PRECISION, scale, val === 0n, decimalDigitCount(val)),
+    `Decimal from_int overflow: result exceeds maximum precision ${MAX_DECIMAL_PRECISION} at scale ${scale}.`,
+  );
   return makeDec(val * pow10(scale), scale);
 }
 

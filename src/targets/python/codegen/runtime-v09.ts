@@ -23,7 +23,7 @@ from decimal import (
 `;
 
 export const PY_RUNTIME_V09_CODE = `
-_CANON_DEC_CTX = _DecContext(prec=76)
+_CANON_DEC_CTX = _DecContext(prec=80)
 _CANON_DEC_RE = re.compile(r'^-?[0-9]+(?:\\.[0-9]+)?$')
 _CANON_ROUND_MODES: dict[str, str] = {
     'half_even': ROUND_HALF_EVEN,
@@ -81,20 +81,20 @@ def _canon_mul_decimal(a: _Decimal, b: _Decimal) -> _Decimal:
 def _canon_decimal_from_int(n: int, scale: int) -> _Decimal:
     if isinstance(scale, bool) or not isinstance(scale, int) or scale < 0 or scale > 38:
         raise ValueError(f'Invalid decimal scale {scale}; expected 0..38.')
+    if abs(int(n)) * (10 ** scale) >= _CANON_DEC_MAX_MANT:
+        raise ValueError(f'Decimal from_int overflow: result exceeds precision 38 at scale {scale}.')
     with _localcontext(_CANON_DEC_CTX):
         return _canon_norm_dec(_Decimal(int(n)).quantize(_Decimal(1).scaleb(-scale)))
-
 def _canon_dec_from_mantissa(m: int, scale: int) -> _Decimal:
     with _localcontext(_CANON_DEC_CTX):
         return _canon_norm_dec(_Decimal(int(m)).scaleb(-scale))
-
 def _canon_round_decimal(val: _Decimal, scale: int, mode: str) -> _Decimal:
     if isinstance(scale, bool) or not isinstance(scale, int) or scale < 0 or scale > 38:
         raise ValueError(f'Invalid decimal scale {scale}; expected 0..38.')
     if mode not in _CANON_ROUND_MODES:
         raise ValueError(f'Invalid rounding mode: {mode!r}')
     with _localcontext(_CANON_DEC_CTX):
-        return _canon_norm_dec(val.quantize(_Decimal(1).scaleb(-scale), rounding=_CANON_ROUND_MODES[mode]))
+        return _canon_check_dec_overflow(_canon_norm_dec(val.quantize(_Decimal(1).scaleb(-scale), rounding=_CANON_ROUND_MODES[mode])))
 
 def _canon_round_ratio(num: int, den: int, mode: str) -> int:
     if den == 0:
@@ -148,6 +148,8 @@ def _canon_div_decimal(num: _Decimal, den: _Decimal, scale: int, mode: str) -> _
     else:
         scaled_num, scaled_den = n_int, d_int * (10 ** (-shift))
     q_int = _canon_round_ratio(scaled_num, scaled_den, mode)
+    if abs(q_int) >= _CANON_DEC_MAX_MANT:
+        raise ValueError(f'Decimal division overflow: result exceeds precision 38 at scale {scale}.')
     with _localcontext(_CANON_DEC_CTX):
         return _canon_norm_dec(_Decimal(q_int).scaleb(-scale))
 

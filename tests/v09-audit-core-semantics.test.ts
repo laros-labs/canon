@@ -258,7 +258,7 @@ pub rule pick_max(xs: List<Option<Int>>) -> Option<Option<Int>> because "Select 
 area demo
 pub rule dbl(x: Decimal(38, 2)) -> Decimal(38, 2) because "Double decimal." = sum([x, x])
 pub rule sub_dec(a: Decimal(38, 2), b: Decimal(38, 2)) -> Decimal(38, 2) because "Sub decimal." = sum([a, -b])
-pub rule total(xs: List<Decimal(10, 2)>) -> Decimal(38, 2) because "Fold sum." = list_fold(xs, 0.00, fn(acc, x) => acc + x)
+pub rule total(xs: List<Decimal(10, 2)>) -> Decimal(38, 2) because "Decimal sum aggregate." = sum(xs)
 `;
     const program = checkClean(src);
     const irProg = lowerProgram(program);

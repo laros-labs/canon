@@ -1,5 +1,6 @@
 import type { Expr, LambdaParam } from '../ast.ts';
-import type { Span } from '../diagnostics.ts';
+import { decimalFoldClosed, foldAccRecheckPolicy } from '../canon_core.rules.canon.ts';
+import type { Diagnostic, Span } from '../diagnostics.ts';
 import { resolveTypeExpr } from '../env.ts';
 import { cloneContext, diag, type CheckContext, type SynthOps } from '../expr/context.ts';
 import { containsNeverType, formatSemType, isSubtype, lub, unwrapType, type SemType } from '../types.ts';
@@ -165,16 +166,36 @@ export function checkCombinatorBuiltin(
     if (elem === null || lam === null) return { kind: 'error' };
     const innerCtx = bindLambdaParams(lam.params, [accInitT, elem], lam.span, ctx, name);
     if (innerCtx === null) return { kind: 'error' };
-    const stepT = ops.synthExpr(lam.body, innerCtx, accInitT);
+    const bodyHint = unwrapType(accInitT).kind === 'decimal' ? undefined : accInitT;
+    const stepT = ops.synthExpr(lam.body, innerCtx, bodyHint);
     if (accInitT.kind === 'error' || stepT.kind === 'error') return { kind: 'error' };
     const accU = unwrapType(accInitT);
     const stepU = unwrapType(stepT);
-    if (accU.kind === 'decimal' && stepU.kind === 'decimal' && accU.scale === stepU.scale) {
-      return { kind: 'decimal', precision: Math.max(accU.precision, stepU.precision), scale: accU.scale };
+    if (accU.kind === 'decimal' && stepU.kind === 'decimal') {
+      const closure = decimalFoldClosed(accU.precision, accU.scale, stepU.precision, stepU.scale);
+      if (closure === 'fold_reject_scale_mismatch') {
+        diag(
+          ctx,
+          'E205',
+          lam.body.span,
+          `list_fold Decimal scale mismatch: accumulator ${formatSemType(accU)} cannot accept step type ${formatSemType(stepU)}.`,
+        );
+        return { kind: 'error' };
+      }
+      if (closure === 'fold_reject_e329') {
+        diag(
+          ctx,
+          'E329',
+          lam.body.span,
+          `list_fold accumulator ${formatSemType(accU)} is not closed under step type ${formatSemType(stepU)}; unbounded Decimal precision widening is rejected. Use sum(...) for Decimal(38, S) totals or fit_decimal(..., P, S) within accumulator bounds.`,
+        );
+        return { kind: 'error' };
+      }
+      // Fall through so refined_alias over Decimal still triggers F19 widening recheck.
     }
     if (!isSubtype(stepT, accInitT)) {
-      const joined = lub(accInitT, stepT);
-      if (joined === null) {
+      let curAcc = lub(accInitT, stepT);
+      if (curAcc === null) {
         diag(
           ctx,
           'E205',
@@ -183,7 +204,78 @@ export function checkCombinatorBuiltin(
         );
         return { kind: 'error' };
       }
-      return joined;
+      for (let iter = 0; iter < 8; iter++) {
+        const recheckDiags: Diagnostic[] = [];
+        const baseRecheck = cloneContext(ctx, { inCombinatorLambda: true });
+        const recheckCtx: CheckContext = { ...baseRecheck, diags: recheckDiags };
+        const accParam = lam.params[0]!;
+        if (accParam.type !== undefined) {
+          const annT = resolveTypeExpr(ctx.area, ctx.program, accParam.type, recheckDiags);
+          if (annT.kind !== 'error' && !isSubtype(curAcc, annT)) {
+            diag(
+              recheckCtx,
+              'E205',
+              accParam.span,
+              `list_fold accumulator parameter "${accParam.name.name}" annotation ${formatSemType(annT)} does not accept widened accumulator type ${formatSemType(curAcc)}.`,
+            );
+          }
+        }
+        recheckCtx.locals.set(accParam.name.name, curAcc);
+        const elemParam = lam.params[1]!;
+        let elemBind = elem;
+        if (elemParam.type !== undefined) {
+          elemBind = resolveTypeExpr(ctx.area, ctx.program, elemParam.type, recheckDiags);
+        }
+        recheckCtx.locals.set(elemParam.name.name, elemBind);
+        const recheckHint = unwrapType(curAcc).kind === 'decimal' ? undefined : curAcc;
+        const recheckStepT = ops.synthExpr(lam.body, recheckCtx, recheckHint);
+        const helperOk = !recheckDiags.some(d => d.severity === 'error');
+        const reAccU = unwrapType(curAcc);
+        const reStepU = unwrapType(recheckStepT);
+        if (reAccU.kind === 'decimal' && reStepU.kind === 'decimal') {
+          const closure = decimalFoldClosed(reAccU.precision, reAccU.scale, reStepU.precision, reStepU.scale);
+          if (closure !== 'fold_closed_ok') {
+            ctx.diags.push(...recheckDiags);
+            diag(
+              ctx,
+              closure === 'fold_reject_scale_mismatch' ? 'E205' : 'E329',
+              lam.body.span,
+              closure === 'fold_reject_scale_mismatch'
+                ? `list_fold Decimal scale mismatch: widened accumulator ${formatSemType(reAccU)} cannot accept step type ${formatSemType(reStepU)}.`
+                : `list_fold widened accumulator ${formatSemType(reAccU)} is not closed under step type ${formatSemType(reStepU)}.`,
+            );
+            return { kind: 'error' };
+          }
+        }
+        const bodyClosed = recheckStepT.kind !== 'error' && isSubtype(recheckStepT, curAcc);
+        const verdict = foldAccRecheckPolicy(helperOk, bodyClosed);
+        if (verdict === 'fold_recheck_reject_arg_type') {
+          ctx.diags.push(...recheckDiags);
+          return { kind: 'error' };
+        }
+        if (verdict === 'fold_recheck_ok') {
+          return curAcc;
+        }
+        const nextAcc = lub(curAcc, recheckStepT);
+        if (nextAcc === null) {
+          ctx.diags.push(...recheckDiags);
+          diag(
+            ctx,
+            'E205',
+            lam.body.span,
+            `list_fold lambda return type ${formatSemType(recheckStepT)} is incompatible with widened accumulator type ${formatSemType(curAcc)}.`,
+          );
+          return { kind: 'error' };
+        }
+        curAcc = nextAcc;
+      }
+      diag(
+        ctx,
+        'E329',
+        lam.body.span,
+        `list_fold accumulator type failed to stabilize during widening recheck from ${formatSemType(accInitT)}.`,
+      );
+      return { kind: 'error' };
     }
     return accInitT;
   }

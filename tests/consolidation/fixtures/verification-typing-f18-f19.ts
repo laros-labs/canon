@@ -280,9 +280,9 @@ console.log(JSON.stringify({ ok: true, res: fold_roles("owner", ["guest"]) }));`
     owner: 'T3',
     gates: ['G5'],
     title: 'list_fold binds lambda accumulator to init subtype instead of widened loop type',
-    status: 'open_baseline',
+    status: 'fixed',
     controlPassed,
-    baselineBugObserved,
+    baselineBugObserved: false,
     acceptancePassed: controlPassed && checkerRejected,
     summary: `control=${ctrlDetail}; bugChecker=[${bugCodes.join(',') || 'accepted'}] tscOk=${String(tscBugOk)} ${tscOut.slice(0, 120)}`,
     observations: [
@@ -393,7 +393,7 @@ export const VERIFICATION_TYPING_FINDINGS: readonly FindingSpec[] = [
     owner: 'T3',
     gates: ['G5'],
     title: 'list_fold binds lambda accumulator to init subtype instead of widened loop type',
-    status: 'open_baseline',
+    status: 'fixed',
     run: runF19,
   },
   {

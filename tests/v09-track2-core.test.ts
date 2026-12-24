@@ -453,8 +453,12 @@ canon 0.9
 area demo
 
 rule total(prices: List<Decimal(10, 2)>) -> Decimal(12, 2)
-  because "list_fold with static scale S"
-  = list_fold(prices, 0.00, fn(acc, x) => acc + x)
+  because "list_fold with closed fit_decimal accumulator (F05)"
+  = let z: Decimal(12, 2) = 0.00;
+    list_fold(prices, z, fn(acc, x) => match fit_decimal(acc + x, 12, 2) {
+      | ok(let v) => v
+      | err(_) => acc
+    })
 
 rule sum_prices(prices: List<Decimal(10, 2)>) -> Decimal(38, 2)
   because "sum overload"
@@ -783,8 +787,12 @@ rule coerce() -> (Decimal(10, 2), Decimal(10, 2))
   = (let a: Decimal(10, 2) = 1.5; a, let b: Decimal(10, 2) = -1.5; b)
 
 rule fold_widen(xs: List<Decimal(8, 2)>) -> Decimal(8, 2)
-  because "list_fold widens literal accumulator precision"
-  = let t = list_fold(xs, 0.00, fn(acc, x) => acc + x); t
+  because "list_fold with closed fit_decimal accumulator (F05)"
+  = let z: Decimal(8, 2) = 0.00;
+    list_fold(xs, z, fn(acc, x) => match fit_decimal(acc + x, 8, 2) {
+      | ok(let v) => v
+      | err(_) => acc
+    })
 
 rule pipe_kw(x: Int) -> Bool
   because "pipe accepts keyword builtins"
