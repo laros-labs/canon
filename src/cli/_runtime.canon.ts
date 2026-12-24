@@ -12,6 +12,8 @@ export interface DecodeError { readonly path: string; readonly message: string; 
 
 export type DecodeResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly errors: readonly DecodeError[] };
 
+export function _toSafeNum(v: bigint): number { if (v < -9007199254740991n || v > 9007199254740991n) throw new RangeError(`Canon integer ${v} exceeds JS safe integer range`); return Number(v); }
+
 export function _dEnum(raw: unknown, path: string, errs: DecodeError[], mapTo: Readonly<Record<string, unknown>>, mems: readonly string[], label: string): string {
   if (typeof raw !== 'string' || !Object.prototype.hasOwnProperty.call(mapTo, raw)) { errs.push({ path, message: `Expected ${label} (${mems.join(' | ')})` }); return mems[0] ?? ''; }
   return raw;

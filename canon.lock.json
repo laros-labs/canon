@@ -2,11 +2,11 @@
   "version": 1,
   "targets": {
     "ts": {
-      "src/cli/_runtime.canon.ts": "193cb07fd8c28ce594ed69ec0fe15fa1e6881cdfc7d2cefb8e9f399c4830b13b",
+      "src/cli/_runtime.canon.ts": "3735b95d96307706e31a15a548a4f8b87ea41a2925820a4dd1ccc3eef5e1db3d",
       "src/cli/canon_cli.rules.canon.ts": "a25d2fc94e26cf33b827b306f1f6ece314c4807059c996436f5b816628b97cbb",
       "src/cli/canon_cli.types.canon.ts": "7aa28a71d2a63685770e536ec966f9b1c4ad6dfeae90616fe4e87ede32f181fc",
-      "src/cli/canon_cli_workspace.rules.canon.ts": "49cd17c055e5fd6923443d11741a03784bc12b4698d6cfc874113bc5b72a4d93",
-      "src/cli/canon_cli_workspace.types.canon.ts": "a6fa97c16725f849bfd20ad7133c65f728b3702d9907736376080baffb85542e",
+      "src/cli/canon_cli_workspace.rules.canon.ts": "6c25ec129bf4081c521a0e712da5c54532d0f1482ce8f012e5937e82a3535d27",
+      "src/cli/canon_cli_workspace.types.canon.ts": "6f36f74a1b5f219d30a403a1cf9fd663337a7f72a9729a0f5b87630088aaeb0b",
       "src/core/_runtime.canon.ts": "3853d3cae7625687307994b25da5387a7f8c8463beea73c911159905491b281f",
       "src/core/canon_core.rules.canon.ts": "43473e0ea063fdef26393773021b17a85e11c1d2f13b67ba4776a5025fe93710",
       "src/core/canon_core.types.canon.ts": "8e3c223118a4da6f7c094625a7d9b3aa468a18f33ce9d04da70fb22d0c7050d3",

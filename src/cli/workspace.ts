@@ -4,6 +4,7 @@ import { parseArgs } from 'node:util';
 import { DEFAULT_CANON_CONFIG, parseCanonConfig, type CanonConfig, type ChangedSourceFile, type SourceFileInput } from '../core/index.ts';
 import { toPosixPath } from '../core/paths.ts';
 import { bunGlobFilesSync } from './runtime-primitives.ts';
+import { resolveMemberExtendsConfig } from './workspace-members.ts';
 import {
   listGitTreeBlobs,
   parseGitNameStatusZ,
@@ -98,8 +99,11 @@ export function resolveCliWorkspaceConfig(args: readonly string[], cwd: string):
 
   const workspaceRoot = dirname(targetPath);
   try {
-    const config = parseCanonConfig(readFileSync(targetPath, 'utf8'));
-    return { ok: true, config, hasConfigFile: true, configFileName, workspaceRoot, restArgs };
+    const rawText = readFileSync(targetPath, 'utf8');
+    const parsedConfig = parseCanonConfig(rawText);
+    const extRes = resolveMemberExtendsConfig(targetPath, rawText, parsedConfig);
+    if (!extRes.ok) return fail(extRes.error, true, workspaceRoot);
+    return { ok: true, config: extRes.config, hasConfigFile: true, configFileName, workspaceRoot, restArgs };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     return fail(`Failed to parse config "${targetPath}": ${msg}`, true, workspaceRoot);

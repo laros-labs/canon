@@ -24,6 +24,7 @@ import { executePythonAreasTestRun } from './test-python.ts';
 import { loadAndSelectTestSpecs } from './test-selection.ts';
 import { collectWitnessFiles, validateLoadedWitnesses } from './witness-loader.ts';
 import { isPythonTargetId, resolveCliWorkspaceConfig } from './workspace.ts';
+import { maybeDispatchWorkspaceCommand } from './workspace-dispatch.ts';
 
 export interface CanonTestAreaRunnerHooks {
   readonly runAreaLaws?: (ctx: AreaRunnerContext) => Promise<SuiteRunSummary>;
@@ -36,7 +37,11 @@ export interface CanonTestAreaRunnerHooks {
 }
 
 /** Runs `canon test` across all checked spec areas and bound TS adapters. */
-export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunnerHooks): Promise<number> {
+export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunnerHooks, singleOnly = false): Promise<number> {
+  if (!singleOnly) {
+    const wsExit = await maybeDispatchWorkspaceCommand('test', args, a => runTest(a, hooks, true));
+    if (wsExit !== null) return wsExit;
+  }
   if (hasHelpFlag(args)) {
     console.log(subcommandUsage('test'));
     return 0;

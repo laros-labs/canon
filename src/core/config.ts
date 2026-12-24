@@ -10,6 +10,12 @@ import { DEFAULT_CODEGEN_CONFIG, parseManifestCodegenConfig, type CodegenConfig 
 import type { HookSpecLockMode } from './canon_guardrails.types.canon.ts';
 import { DEFAULT_BOUNDARIES_CONFIG, parseBoundariesConfig, type BoundariesConfig } from './config-boundaries.ts';
 import { DEFAULT_HYGIENE_CONFIG, parseHygieneConfig, type HygieneConfig } from './config-hygiene.ts';
+import {
+  parseMemberExtends,
+  parseWorkspaceConfig,
+  type MemberExtendsValue,
+  type WorkspaceConfig,
+} from './config-workspace.ts';
 import { asStringArray, asTable, assertKnownKeys, readTomlScalar } from './config-sections.ts';
 import { CanonConfigError, parseTomlDocument, type TomlValue } from './toml.ts';
 
@@ -17,6 +23,7 @@ export { CanonConfigError } from './toml.ts';
 export * from './config-boundaries.ts';
 export * from './config-codec.ts';
 export * from './config-hygiene.ts';
+export * from './config-workspace.ts';
 
 export interface ProjectConfig {
   readonly spec_version: string;
@@ -78,6 +85,8 @@ export interface CanonConfig {
   readonly hygiene: HygieneConfig;
   readonly governance: GovernanceConfig;
   readonly hook: HookConfig;
+  readonly workspace?: WorkspaceConfig;
+  readonly extends?: MemberExtendsValue;
 }
 
 export const RESERVED_CANON_CONFIG_KEYS = [
@@ -127,6 +136,8 @@ const ALLOWED_ROOT_KEYS = new Set([
   'hygiene',
   'governance',
   'hook',
+  'workspace',
+  'extends',
 ]);
 const ALLOWED_PROJECT_KEYS = new Set(['spec_version', 'specs_dir', 'gen_dir', 'target', 'targets', 'locales']);
 const ALLOWED_VERIFICATION_KEYS = new Set([
@@ -290,7 +301,23 @@ export function parseCanonConfig(source: string): CanonConfig {
   const blindSpecReads = readTomlScalar(hookT.blind_spec_reads, 'hook.blind_spec_reads', 'boolean', false);
   const hook: HookConfig = { spec_lock_mode: rawLockMode ?? 'deny', blind_spec_reads: blindSpecReads };
 
-  return { project, targets, codec, codegen, code_areas: codeAreas, verification, boundaries, hygiene, governance, hook };
+  const workspace = parseWorkspaceConfig(raw.workspace);
+  const extendsVal = parseMemberExtends(raw.extends);
+
+  return {
+    project,
+    targets,
+    codec,
+    codegen,
+    code_areas: codeAreas,
+    verification,
+    boundaries,
+    hygiene,
+    governance,
+    hook,
+    ...(workspace !== undefined ? { workspace } : {}),
+    ...(extendsVal !== undefined ? { extends: extendsVal } : {}),
+  };
 }
 
 /**

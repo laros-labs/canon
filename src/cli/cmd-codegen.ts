@@ -34,6 +34,7 @@ import { parseCliFeaturesFlag, resolveCliCodegenTarget, validateFeaturesForTarge
 import { expandExplicitSpecsWithWorkspaceDeps, type ParsedSpecEntry } from './test-selection.ts';
 import { tsAppCodegenCheckExit } from '../targets/ts/canon_typescript.rules.canon.ts';
 import { discoverCanonFiles, resolveCliWorkspaceConfig } from './workspace.ts';
+import { maybeDispatchWorkspaceCommand } from './workspace-dispatch.ts';
 
 export interface ParsedCodegenArgs {
   readonly outDir: string;
@@ -303,6 +304,11 @@ export function executeCodegen(
 
 /** Runs `canon codegen` (resolving config, loading unified target families, and emitting files). */
 export async function runCodegen(args: readonly string[]): Promise<number> {
+  const wsExit = await maybeDispatchWorkspaceCommand('codegen', args, runCodegenSingle);
+  return wsExit !== null ? wsExit : runCodegenSingle(args);
+}
+
+async function runCodegenSingle(args: readonly string[]): Promise<number> {
   if (hasHelpFlag(args)) {
     console.log(subcommandUsage('codegen'));
     return 0;

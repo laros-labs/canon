@@ -4,6 +4,12 @@ area canon_cli_workspace
   imports only canon_cli, canon_core, canon_registry, canon_targets
   reads canon_registry
   binds adapter cli_workspace = "../../tests/dogfood-adapters/cli-adapter.ts"::cliWorkspaceAdapter
+  binds fn live_workspace_validation(has_members: Bool, has_traversal: Bool, has_absolute_path: Bool, member_has_nested_workspace: Bool) -> WorkspaceValidationVerdict = "../../tests/dogfood-adapters/workspace-members-binds.ts"::liveWorkspaceValidation
+  binds fn live_workspace_exclude_filter(matched_members: Bool, matched_exclude: Bool) -> MemberFilterVerdict = "../../tests/dogfood-adapters/workspace-members-binds.ts"::liveWorkspaceExcludeFilter
+  binds fn live_member_extends(source: ExtendsSource, target_exists: Bool, has_cycle: Bool) -> MemberExtendsVerdict = "../../tests/dogfood-adapters/workspace-members-binds.ts"::liveMemberExtends
+  binds fn live_section_inheritance(section: ConfigSectionKey) -> Bool = "../../tests/dogfood-adapters/workspace-members-binds.ts"::liveSectionInheritance
+  binds fn live_member_selection(has_filter: Bool, matches_rel_posix_path: Bool, matches_basename: Bool) -> MemberSelectVerdict = "../../tests/dogfood-adapters/workspace-members-binds.ts"::liveMemberSelection
+  binds fn live_multi_member_exit(selection_valid: Bool, all_members_passed: Bool, has_usage_error: Bool) -> Int = "../../tests/dogfood-adapters/workspace-members-binds.ts"::liveMultiMemberExit
 
 use canon_registry::{ RegisteredEmitter, TargetName, is_registered_id }
 use canon_targets::effective_fc_seed
@@ -285,4 +291,103 @@ example "single-file test loads transitive deps and --adapter scopes active area
   expect should_test_area(true, false, false, true, true, false)
   expect should_test_area(true, true, true, false, false, false)
   expect not should_test_area(true, true, false, false, false, false)
+}
+
+pub enum MemberFilterVerdict = member_included | member_excluded | member_unmatched
+
+pub enum WorkspaceValidationVerdict = ws_valid | ws_reject_empty_members | ws_reject_traversal | ws_reject_absolute_path | ws_reject_nested_workspace
+
+pub rule validate_workspace_config(has_members: Bool, has_traversal: Bool, has_absolute_path: Bool, member_has_nested_workspace: Bool) -> WorkspaceValidationVerdict
+  because "Workspace manifests require non-empty relative member paths with no parent traversal or absolute paths, and forbid nested [workspace] tables."
+  = if not has_members then ws_reject_empty_members else if has_traversal then ws_reject_traversal else if has_absolute_path then ws_reject_absolute_path else if member_has_nested_workspace then ws_reject_nested_workspace else ws_valid
+
+pub rule workspace_member_included(matched_members: Bool, matched_exclude: Bool) -> MemberFilterVerdict
+  because "Workspace exclude patterns mark unmatched members member_unmatched, excluded members member_excluded, and retained members member_included."
+  = if not matched_members then member_unmatched else if matched_exclude then member_excluded else member_included
+
+pub enum ExtendsSource = ext_absent | ext_false | ext_workspace_root | ext_relative_path
+
+pub enum MemberExtendsVerdict = ext_inherit | ext_opt_out | ext_reject_missing_target | ext_reject_cycle
+
+pub rule resolve_member_extends(source: ExtendsSource, target_exists: Bool, has_cycle: Bool) -> MemberExtendsVerdict
+  because "Absent or false extends opt out; workspace-root ('//') or relative-path extends rejects missing targets or cycles and inherits otherwise."
+  = if source == ext_absent or source == ext_false then ext_opt_out else if not target_exists then ext_reject_missing_target else if has_cycle then ext_reject_cycle else ext_inherit
+
+pub enum ConfigSectionKey = sec_codec | sec_hygiene | sec_governance | sec_boundaries | sec_verification | sec_hook | sec_targets | sec_specs_dir | sec_gen_dir | sec_codegen
+
+pub rule config_section_inherits(section: ConfigSectionKey) -> Bool
+  because "Member extends inherits codec, hygiene, governance, boundaries, verification, hook, and targets while keeping specs_dir, gen_dir, and codegen member-local."
+  = section != sec_specs_dir and section != sec_gen_dir and section != sec_codegen
+
+pub enum MemberSelectVerdict = select_ok | select_all | select_reject_no_match
+
+pub rule select_workspace_members(has_filter: Bool, matches_rel_posix_path: Bool, matches_basename: Bool) -> MemberSelectVerdict
+  because "CLI -p/--member selects all members when omitted, matching members by relative POSIX path or basename, and rejects zero-match filters."
+  = if not has_filter then select_all else if matches_rel_posix_path or matches_basename then select_ok else select_reject_no_match
+
+pub rule multi_member_exit_code(selection_valid: Bool, all_members_passed: Bool, has_usage_error: Bool) -> Int
+  because "Multi-member runs exit 2 on invalid selection or usage error, 1 if any member fails, and 0 iff all selected members succeed."
+  = if not selection_valid or has_usage_error then 2 else if not all_members_passed then 1 else 0
+
+law member_extends_sound [pure]
+  because "resolve_member_extends opts out iff source is absent or false, rejects cycles/missing targets, and inherits otherwise."
+{
+  for any s: ExtendsSource, ex: Bool, c: Bool:
+    ((resolve_member_extends(s, ex, c) == ext_opt_out) == (s == ext_absent or s == ext_false)) and ((resolve_member_extends(s, ex, c) == ext_inherit) == (s != ext_absent and s != ext_false and ex and not c))
+}
+
+law multi_member_exit_sound [pure]
+  because "Multi-member exit code is 0 iff selection is valid, no usage error occurred, and all selected members passed."
+{
+  for any sv: Bool, all_ok: Bool, ue: Bool:
+    ((multi_member_exit_code(sv, all_ok, ue) == 0) == (sv and not ue and all_ok)) and ((multi_member_exit_code(sv, all_ok, ue) == 2) == (not sv or ue))
+}
+
+example "workspace validation, member extends, and CLI member selection"
+  because "Checks [workspace], exclude, extends, inheritance, -p/--member, and exit aggregation."
+{
+  expect validate_workspace_config(true, false, false, false) == ws_valid and validate_workspace_config(false, false, false, false) == ws_reject_empty_members and validate_workspace_config(true, true, false, false) == ws_reject_traversal and validate_workspace_config(true, false, true, false) == ws_reject_absolute_path and validate_workspace_config(true, false, false, true) == ws_reject_nested_workspace and workspace_member_included(true, false) == member_included and workspace_member_included(true, true) == member_excluded and workspace_member_included(false, false) == member_unmatched
+  expect resolve_member_extends(ext_absent, false, false) == ext_opt_out and resolve_member_extends(ext_false, true, false) == ext_opt_out and resolve_member_extends(ext_workspace_root, true, true) == ext_reject_cycle and resolve_member_extends(ext_relative_path, false, false) == ext_reject_missing_target and resolve_member_extends(ext_workspace_root, true, false) == ext_inherit and config_section_inherits(sec_codec) and not config_section_inherits(sec_codegen) and select_workspace_members(false, false, false) == select_all and select_workspace_members(true, true, false) == select_ok and select_workspace_members(true, false, true) == select_ok and select_workspace_members(true, false, false) == select_reject_no_match and multi_member_exit_code(true, true, false) == 0 and multi_member_exit_code(true, false, false) == 1
+}
+
+law live_workspace_validation_matches [pure]
+  because "Live [workspace] validation matches validate_workspace_config across all flag combinations."
+{
+  for any m: Bool, t: Bool, a: Bool, n: Bool:
+    live_workspace_validation(m, t, a, n) == validate_workspace_config(m, t, a, n)
+}
+
+law live_workspace_exclude_matches [pure]
+  because "Live exclude filtering matches workspace_member_included."
+{
+  for any in_m: Bool, in_ex: Bool:
+    live_workspace_exclude_filter(in_m, in_ex) == workspace_member_included(in_m, in_ex)
+}
+
+law live_member_extends_matches [pure]
+  because "Live member extends resolution matches resolve_member_extends across all ExtendsSource forms."
+{
+  for any s: ExtendsSource, ex: Bool, c: Bool:
+    live_member_extends(s, ex, c) == resolve_member_extends(s, ex, c)
+}
+
+law live_section_inheritance_matches [pure]
+  because "Live config inheritance matches config_section_inherits for all 10 sections."
+{
+  for any s: ConfigSectionKey:
+    live_section_inheritance(s) == config_section_inherits(s)
+}
+
+law live_member_selection_matches [pure]
+  because "Live -p/--member selection matches select_workspace_members across path and basename matches."
+{
+  for any hf: Bool, mp: Bool, mb: Bool:
+    live_member_selection(hf, mp, mb) == select_workspace_members(hf, mp, mb)
+}
+
+law live_multi_member_exit_matches [pure]
+  because "Live multi-member exit aggregation matches multi_member_exit_code."
+{
+  for any sv: Bool, all_ok: Bool, ue: Bool:
+    live_multi_member_exit(sv, all_ok, ue) == multi_member_exit_code(sv, all_ok, ue)
 }

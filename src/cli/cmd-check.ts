@@ -41,6 +41,7 @@ import { runWorkspaceSecretScan } from './secret-scan.ts';
 import { parseTargetListFlag } from './target-select.ts';
 import { expandExplicitSpecsWithWorkspaceDeps, type ParsedSpecEntry } from './test-selection.ts';
 import { discoverCanonFiles, resolveCliWorkspaceConfig } from './workspace.ts';
+import { maybeDispatchWorkspaceCommand } from './workspace-dispatch.ts';
 
 export {
   hasTargetBindingsOrOwnership,
@@ -78,6 +79,11 @@ export function finalizeCheckOutput(
 
 /** Runs `canon check` (parse, type/law check, optional target analysis, hygiene ratchet, and governance verify). */
 export async function runCheck(args: readonly string[]): Promise<number> {
+  const wsExit = await maybeDispatchWorkspaceCommand('check', args, runCheckSingle);
+  return wsExit !== null ? wsExit : runCheckSingle(args);
+}
+
+async function runCheckSingle(args: readonly string[]): Promise<number> {
   if (hasHelpFlag(args)) {
     console.log(subcommandUsage('check'));
     return 0;
