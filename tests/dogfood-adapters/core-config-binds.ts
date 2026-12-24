@@ -158,11 +158,21 @@ record Item { item_id: String }
         astOpts?.variants?.ok_tag?.tag === 'ok';
       return ok ? 'config_ok' : 'config_error';
     }
-    case 'unsupported_version_and_secrets': {
-      const badVer = expectThrowsConfigError('[project]\nspec_version = "0.6"\n');
-      const badSec = expectThrowsConfigError('[hygiene]\nscan_secrets = true\n');
-      return badVer && badSec ? 'config_error' : 'config_ok';
+    case 'unsupported_version':
+      return expectThrowsConfigError('[project]\nspec_version = "0.6"\n') ? 'config_error' : 'config_ok';
+    case 'secrets_enabled_ok': {
+      const fp = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+      const cfg = parseCanonConfig(
+        `[hygiene]\nscan_secrets = true\n[hygiene.secrets]\nignore_paths = ["fixtures/**"]\nallowlist_fingerprints = ["${fp}"]\n`,
+      );
+      return cfg.hygiene.scan_secrets === true && cfg.hygiene.secrets?.allowlist_fingerprints[0] === fp ? 'config_ok' : 'config_error';
     }
+    case 'secrets_bad_fingerprint':
+      return expectThrowsConfigError('[hygiene]\nscan_secrets = true\n[hygiene.secrets]\nallowlist_fingerprints = ["raw-secret"]\n')
+        ? 'config_error'
+        : 'config_ok';
+    case 'secrets_unknown_key':
+      return expectThrowsConfigError('[hygiene.secrets]\nunknown_key = true\n') ? 'config_error' : 'config_ok';
     default:
       throw new Error(`Unknown ConfigCase "${c}"`);
   }

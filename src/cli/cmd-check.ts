@@ -37,6 +37,7 @@ import {
   governanceVerifierCalled,
 } from './canon_cli.rules.canon.ts';
 import { checkWorkspaceCodegenFreshness, splitCheckAndCodegenTargets } from './codegen-check.ts';
+import { runWorkspaceSecretScan } from './secret-scan.ts';
 import { parseTargetListFlag } from './target-select.ts';
 import { expandExplicitSpecsWithWorkspaceDeps, type ParsedSpecEntry } from './test-selection.ts';
 import { discoverCanonFiles, resolveCliWorkspaceConfig } from './workspace.ts';
@@ -91,6 +92,7 @@ export async function runCheck(args: readonly string[]): Promise<number> {
     json: { type: 'boolean' },
     draft: { type: 'boolean' },
     codegen: { type: 'boolean' },
+    changed: { type: 'boolean' },
     jobs: { type: 'string' },
     profile: { type: 'boolean' },
     'no-cache': { type: 'boolean' },
@@ -106,6 +108,7 @@ export async function runCheck(args: readonly string[]): Promise<number> {
     return 2;
   }
   const codegenFlag = parsed.values.codegen === true;
+  const changedFlag = parsed.values.changed === true;
   const profile = parsed.values.profile === true || process.env.CANON_PROFILE === '1';
   const noCache = parsed.values['no-cache'] === true || process.env.CANON_NO_CACHE === '1';
   const tTotalStart = profile ? Date.now() : 0;
@@ -233,6 +236,18 @@ export async function runCheck(args: readonly string[]): Promise<number> {
   }
   const tHygieneStart = profile ? Date.now() : 0;
   allDiags.push(...analyzeCanonSpecHygiene(staticRes.program, cfgRes.config, contents));
+  if (cfgRes.config.hygiene.scan_secrets) {
+    const secretRes = await runWorkspaceSecretScan({
+      workspaceRoot,
+      hygiene: cfgRes.config.hygiene,
+      ...(changedFlag ? { changedBaseRef: 'HEAD' } : {}),
+    });
+    if (!secretRes.ok) {
+      console.error(`canon check: secret scan failed: ${secretRes.error}`);
+      return 2;
+    }
+    allDiags.push(...secretRes.diagnostics);
+  }
   const hygieneMs = profile ? Date.now() - tHygieneStart : 0;
 
   if (!targetRes.ok) {

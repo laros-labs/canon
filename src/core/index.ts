@@ -28,6 +28,7 @@ export * from './generated-lock.ts';
 export * from './hook.ts';
 export * from './hygiene-canon.ts';
 export * from './hygiene-ratchet.ts';
+export * from './hygiene-secrets.ts';
 export * from './law-coverage.ts';
 export * from './law-obligations.ts';
 export * from './ir/index.ts';

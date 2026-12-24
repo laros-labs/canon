@@ -129,6 +129,7 @@ export type DiagnosticCode =
   | 'W524'
   | 'W525'
   | 'W526'
+  | 'E527'
   | 'E601'
   | 'E602'
   | 'E603'
@@ -196,7 +197,8 @@ export function formatDiagnosticsHuman(diagnostics: readonly Diagnostic[], sourc
   const lines: string[] = [];
   for (const d of diagnostics) {
     lines.push(`${d.file}:${d.span.start.line}:${d.span.start.col}: ${d.severity} ${d.code}: ${d.message}`);
-    const src = sources?.get(d.file);
+    // Never echo raw source lines for E527 secret-scan findings even if the file is already loaded.
+    const src = d.code === 'E527' ? undefined : sources?.get(d.file);
     if (src !== undefined) {
       let srcLines = lineCache.get(d.file);
       if (srcLines === undefined) {
