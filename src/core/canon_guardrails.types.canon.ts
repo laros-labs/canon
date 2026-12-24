@@ -5,6 +5,11 @@ import { _dEnum, _runAsserter, _runDecoder } from "./_runtime.canon.ts";
 
 export type { DecodeError, DecodeResult };
 
+export type SecretScanOutcome = "secret_scan_skipped" | "secret_scan_clean" | "secret_scan_e527";
+export const SECRET_SCAN_OUTCOME_MEMBERS: readonly ["secret_scan_skipped", "secret_scan_clean", "secret_scan_e527"] = /* @__PURE__ */ Object.freeze(["secret_scan_skipped", "secret_scan_clean", "secret_scan_e527"] as const);
+export function decodeSecretScanOutcome(raw: unknown): DecodeResult<SecretScanOutcome> { return _runDecoder(_dec_SecretScanOutcome, raw); }
+export function assertSecretScanOutcome(raw: unknown): SecretScanOutcome { return _runAsserter("SecretScanOutcome", decodeSecretScanOutcome, raw); }
+
 export type RatchetBaselineState = "baseline_absent" | "baseline_present";
 export const RATCHET_BASELINE_STATE_MEMBERS: readonly ["baseline_absent", "baseline_present"] = /* @__PURE__ */ Object.freeze(["baseline_absent", "baseline_present"] as const);
 export function decodeRatchetBaselineState(raw: unknown): DecodeResult<RatchetBaselineState> { return _runDecoder(_dec_RatchetBaselineState, raw); }
@@ -42,6 +47,7 @@ export function assertHookWireVerdict(raw: unknown): HookWireVerdict { return _r
 
 
 
+type _O_SecretScanOutcome = "secret_scan_skipped" | "secret_scan_clean" | "secret_scan_e527";
 type _O_RatchetBaselineState = "baseline_absent" | "baseline_present";
 type _O_RatchetLineDelta = "delta_lower" | "delta_equal" | "delta_higher";
 type _O_RatchetVerdict = "pass_clean" | "pass_improved" | "fail_regression";
@@ -49,6 +55,8 @@ type _O_RatchetCloneRelation = "clone_absent" | "clone_exact_match" | "clone_new
 type _O_HookSpecLockMode = "deny" | "ask";
 type _O_HookHostFormat = "antigravity" | "claude";
 type _O_HookWireVerdict = "emit_allow" | "emit_agy_force_ask" | "emit_agy_deny" | "emit_claude_ask" | "emit_claude_deny";
+const _mapTo_SecretScanOutcome: Readonly<Record<string, _O_SecretScanOutcome>> = { secret_scan_skipped: "secret_scan_skipped", secret_scan_clean: "secret_scan_clean", secret_scan_e527: "secret_scan_e527" };
+function _dec_SecretScanOutcome(raw: unknown, path: string, errs: DecodeError[]): SecretScanOutcome { return _dEnum(raw, path, errs, _mapTo_SecretScanOutcome, SECRET_SCAN_OUTCOME_MEMBERS, "SecretScanOutcome") as SecretScanOutcome; }
 const _mapTo_RatchetBaselineState: Readonly<Record<string, _O_RatchetBaselineState>> = { baseline_absent: "baseline_absent", baseline_present: "baseline_present" };
 function _dec_RatchetBaselineState(raw: unknown, path: string, errs: DecodeError[]): RatchetBaselineState { return _dEnum(raw, path, errs, _mapTo_RatchetBaselineState, RATCHET_BASELINE_STATE_MEMBERS, "RatchetBaselineState") as RatchetBaselineState; }
 const _mapTo_RatchetLineDelta: Readonly<Record<string, _O_RatchetLineDelta>> = { delta_lower: "delta_lower", delta_equal: "delta_equal", delta_higher: "delta_higher" };

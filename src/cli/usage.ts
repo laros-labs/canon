@@ -3,7 +3,7 @@ export function usage(): string {
   return [
     'Usage:',
     '  canon [--help | -h] [--version | -V]',
-    '  canon check [--json] [--draft] [--codegen] [--jobs <n>] [--profile] [--no-cache] [--ratchet] [--ratchet-update] [--ratchet-file <path>] [--target <id>]... [--config <path>] [<files...>]',
+    '  canon check [--json] [--draft] [--codegen] [--changed] [--jobs <n>] [--profile] [--no-cache] [--ratchet] [--ratchet-update] [--ratchet-file <path>] [--target <id>]... [--config <path>] [<files...>]',
     '  canon fmt [--check] [--write] [--config <path>] [<files...>]',
     '  canon codegen [--config <path>] [--out-dir <dir>] [--target <id>]... [--features <list>]... [--emitter <module>]... [--list-targets] [--draft] [--check] [<files...>]',
     '  canon test [--json] [--draft] [--area <name>]... [--adapter <id>]... [--target <id>]... [--all] [--runs <n>] [--seed <n>] [--concurrency] [--replay-witnesses <path>] [--coverage-report] [--witness-cache <dir>] [--no-witness-cache] [--quiet-warnings] [--config <path>] [<files...>]',
@@ -21,12 +21,13 @@ export function usage(): string {
 const SUBCOMMAND_USAGE: Readonly<Record<string, readonly string[]>> = {
   check: [
     'Usage:',
-    '  canon check [--json] [--draft] [--codegen] [--jobs <n>] [--profile] [--no-cache] [--ratchet] [--ratchet-update] [--ratchet-file <path>] [--target <id>]... [--config <path>] [<files...>]',
+    '  canon check [--json] [--draft] [--codegen] [--changed] [--jobs <n>] [--profile] [--no-cache] [--ratchet] [--ratchet-update] [--ratchet-file <path>] [--target <id>]... [--config <path>] [<files...>]',
     '',
     'Options:',
     '  --json                  Emit diagnostics as JSON',
     '  --draft                 Allow unresolved ?holes (E305) during drafting',
     '  --codegen               Verify generated artifacts and canon.lock.json are up to date (E523 if stale)',
+    '  --changed               Scan only git-changed/untracked files when hygiene.scan_secrets is enabled',
     '  --jobs <n>              Parallel worker processes for area checks',
     '  --profile               Print phase and per-area timing breakdown to stderr',
     '  --no-cache              Disable .canon/cache incremental check cache',

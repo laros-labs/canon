@@ -102,10 +102,17 @@ describe('Shared Conformance Suite — P2 CLI/Scale, Case Study, and Release Tar
     expect(runCli(dir, ['fmt', '--check', 'specs/a.canon', 'specs/b.canon']).status).toBe(0);
   });
 
-  test('#11 Config rejects unsupported values, marks reserved keys, and emitProgram requires explicit registry cleanly', () => {
-    expect(() => parseCanonConfig('[hygiene]\nscan_secrets = true\n')).toThrow(/scan_secrets/);
+  test('#11 Config parses hygiene.scan_secrets, rejects invalid fingerprints/versions, and emitProgram requires explicit registry cleanly', () => {
+    const fp = 'abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789';
+    const secCfg = parseCanonConfig(
+      `[hygiene]\nscan_secrets = true\n[hygiene.secrets]\ndisabled_rules = ["slack-token"]\nallowlist_fingerprints = ["${fp}"]\n`,
+    );
+    expect(secCfg.hygiene.scan_secrets).toBe(true);
+    expect(secCfg.hygiene.secrets?.disabled_rules).toEqual(['slack-token']);
+    expect(secCfg.hygiene.secrets?.allowlist_fingerprints).toEqual([fp]);
+    expect(() => parseCanonConfig('[hygiene.secrets]\nallowlist_fingerprints = ["not-a-hash"]\n')).toThrow(/64-hex/);
     expect(() => parseCanonConfig('[project]\nspec_version = "0.6"\n')).toThrow(/spec_version/);
-    expect(RESERVED_CANON_CONFIG_KEYS).toContain('hygiene.scan_secrets');
+    expect(RESERVED_CANON_CONFIG_KEYS).not.toContain('hygiene.scan_secrets');
     expect(RESERVED_TS_TARGET_KEYS).toEqual([]);
     expect(RESERVED_PYTHON_TARGET_KEYS).toContain('test_runner');
 

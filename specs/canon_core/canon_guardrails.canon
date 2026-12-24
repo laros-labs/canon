@@ -14,6 +14,8 @@ area canon_guardrails
   binds fn live_spec_hygiene(lines_over_limit: Bool, has_clone_rules: Bool) -> SpecHygieneVerdict = "../../tests/dogfood-adapters/v087-core-binds.ts"::liveSpecHygiene
   binds fn live_hook_presentation(code: HookWireDecisionCode, mode: HookSpecLockMode, host: HookHostFormat) -> HookWireVerdict = "../../tests/dogfood-adapters/v087-core-binds.ts"::liveHookPresentation
   binds fn live_hook_config_parse(c: HookConfigInput) -> HookConfigOutcome = "../../tests/dogfood-adapters/v087-core-binds.ts"::liveHookConfigParse
+  binds fn live_secret_fingerprint_valid(raw: String) -> Bool = "../../tests/dogfood-adapters/core-secrets-binds.ts"::liveSecretFingerprintValid
+  binds fn live_secret_scan_outcome(enabled: Bool, is_forbidden_name: Bool, is_allowlisted: Bool, has_match: Bool) -> SecretScanOutcome = "../../tests/dogfood-adapters/core-secrets-binds.ts"::liveSecretScanOutcome
 
 enum ImportTargetKind = self_area | duplicate_area | known_area | unknown_area
 
@@ -29,7 +31,9 @@ enum HookUnlockState = locked | unlocked | malformed_decision_id
 
 enum HookDecision = allow_tool | block_spec_locked | block_no_verify | block_invalid_input
 
-enum ConfigCase = empty_defaults | full_toml | bad_test_runner | bad_project_runner | bad_boundaries_type | malformed_line | unknown_hygiene_key | unknown_section | dup_section | disabled_gov_preserved | proto_pollution | bom_and_bad_ints_floats | codec_toml_and_ast | unsupported_version_and_secrets
+enum ConfigCase = empty_defaults | full_toml | bad_test_runner | bad_project_runner | bad_boundaries_type | malformed_line | unknown_hygiene_key | unknown_section | dup_section | disabled_gov_preserved | proto_pollution | bom_and_bad_ints_floats | codec_toml_and_ast | unsupported_version | secrets_enabled_ok | secrets_bad_fingerprint | secrets_unknown_key
+
+pub enum SecretScanOutcome = secret_scan_skipped | secret_scan_clean | secret_scan_e527
 
 enum ConfigVerdict = config_ok | config_error
 
@@ -103,22 +107,29 @@ pub rule protected_spec_path(in_workspace: Bool, in_specs_dir: Bool, is_manifest
 grid config_parse_policy(c: ConfigCase) -> ConfigVerdict
   because "canon.toml and codec config parsing accept empty/full/BOM/codec TOML and throw CanonConfigError on invalid keys, bad integers/floats, duplicate headers, and prototype-pollution keys."
 {
-  | c                               | => verdict      |
-  | empty_defaults                  | => config_ok    |
-  | full_toml                       | => config_ok    |
-  | bad_test_runner                 | => config_error |
-  | bad_project_runner              | => config_error |
-  | bad_boundaries_type             | => config_error |
-  | malformed_line                  | => config_error |
-  | unknown_hygiene_key             | => config_error |
-  | unknown_section                 | => config_error |
-  | dup_section                     | => config_error |
-  | disabled_gov_preserved          | => config_ok    |
-  | proto_pollution                 | => config_error |
-  | bom_and_bad_ints_floats         | => config_error |
-  | codec_toml_and_ast              | => config_ok    |
-  | unsupported_version_and_secrets | => config_error |
+  | c                       | => verdict      |
+  | empty_defaults          | => config_ok    |
+  | full_toml               | => config_ok    |
+  | bad_test_runner         | => config_error |
+  | bad_project_runner      | => config_error |
+  | bad_boundaries_type     | => config_error |
+  | malformed_line          | => config_error |
+  | unknown_hygiene_key     | => config_error |
+  | unknown_section         | => config_error |
+  | dup_section             | => config_error |
+  | disabled_gov_preserved  | => config_ok    |
+  | proto_pollution         | => config_error |
+  | bom_and_bad_ints_floats | => config_error |
+  | codec_toml_and_ast      | => config_ok    |
+  | unsupported_version     | => config_error |
+  | secrets_enabled_ok      | => config_ok    |
+  | secrets_bad_fingerprint | => config_error |
+  | secrets_unknown_key     | => config_error |
 }
+
+pub rule secret_scan_verdict(enabled: Bool, is_forbidden_name: Bool, is_allowlisted: Bool, has_match: Bool) -> SecretScanOutcome
+  because "When hygiene.scan_secrets is enabled, forbidden filenames and content matches emit E527 unless suppressed by a 64-hex allowlist fingerprint."
+  = if not enabled then secret_scan_skipped else if is_allowlisted then secret_scan_clean else if is_forbidden_name or has_match then secret_scan_e527 else secret_scan_clean
 
 grid hook_firewall_policy(c: HookFirewallCase) -> HookDecision
   because "Adversarial hook firewall rules protect known.json, canon.toml, symlinks, shell wrappers, and --no-verify aliases while unlocking intentionally."
@@ -289,6 +300,26 @@ law live_hook_config_parity [pure]
     live_hook_config_parse(c) == hook_config_policy(c)
 }
 
+law secret_scan_disabled_always_skips [pure]
+  because "With hygiene.scan_secrets = false, secret scanning always skips with zero findings regardless of filename or content."
+{
+  for any fnm: Bool, alw: Bool, m: Bool:
+    secret_scan_verdict(false, fnm, alw, m) == secret_scan_skipped
+}
+
+law live_secret_scan_outcome_parity [pure]
+  because "Live workspace secret scanning matches secret_scan_verdict across enablement, forbidden filenames, allowlist fingerprints, and content matches."
+{
+  for any en: Bool, fnm: Bool, alw: Bool, m: Bool:
+    live_secret_scan_outcome(en, fnm, alw, m) == secret_scan_verdict(en, fnm, alw, m)
+}
+
+law live_secret_fingerprint_checks_sha256_hex [pure]
+  because "hygiene.secrets.allowlist_fingerprints accepts only 64-hex SHA-256 hashes and rejects raw secrets, short hashes, and non-hex strings."
+{
+  live_secret_fingerprint_valid("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef") and live_secret_fingerprint_valid("0123456789ABCDEF0123456789abcdef0123456789abcdef0123456789ABCDEF") and not live_secret_fingerprint_valid("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde") and not live_secret_fingerprint_valid("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdeg") and not live_secret_fingerprint_valid("not-a-sha256-hash")
+}
+
 example "pre-tool hook still blocks --no-verify and rejects invalid config"
   because "CANON_SPEC_UNLOCK permits spec authoring but never weakens commit hook enforcement."
 {
@@ -298,5 +329,10 @@ example "pre-tool hook still blocks --no-verify and rejects invalid config"
   expect pre_tool_hook_policy(edit_tool, unlocked, true, false) == allow_tool
   expect pre_tool_hook_policy(bash_tool, unlocked, false, true) == block_no_verify
   expect pre_tool_hook_policy(edit_tool, malformed_decision_id, false, false) == block_invalid_input
-  expect config_parse_policy(unsupported_version_and_secrets) == config_error
+  expect config_parse_policy(unsupported_version) == config_error
+  expect config_parse_policy(secrets_enabled_ok) == config_ok
+  expect config_parse_policy(secrets_bad_fingerprint) == config_error
+  expect secret_scan_verdict(false, true, false, true) == secret_scan_skipped
+  expect secret_scan_verdict(true, true, false, false) == secret_scan_e527
+  expect secret_scan_verdict(true, false, true, true) == secret_scan_clean
 }

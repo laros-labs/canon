@@ -9,12 +9,14 @@ import { DEFAULT_CODEC_CONFIG, parseManifestCodecConfig, type ManifestCodecConfi
 import { DEFAULT_CODEGEN_CONFIG, parseManifestCodegenConfig, type CodegenConfig } from './config-codegen.ts';
 import type { HookSpecLockMode } from './canon_guardrails.types.canon.ts';
 import { DEFAULT_BOUNDARIES_CONFIG, parseBoundariesConfig, type BoundariesConfig } from './config-boundaries.ts';
+import { DEFAULT_HYGIENE_CONFIG, parseHygieneConfig, type HygieneConfig } from './config-hygiene.ts';
 import { asStringArray, asTable, assertKnownKeys, readTomlScalar } from './config-sections.ts';
 import { CanonConfigError, parseTomlDocument, type TomlValue } from './toml.ts';
 
 export { CanonConfigError } from './toml.ts';
 export * from './config-boundaries.ts';
 export * from './config-codec.ts';
+export * from './config-hygiene.ts';
 
 export interface ProjectConfig {
   readonly spec_version: string;
@@ -51,25 +53,6 @@ export interface VerificationConfig {
   readonly adapters: Readonly<Record<string, AdapterVerificationConfig>>;
 }
 
-export type HygieneCloneMode = 'off' | 'warn' | 'error';
-
-export interface HygieneConfig {
-  readonly max_code_lines?: number;
-  readonly max_test_lines?: number;
-  readonly max_spec_lines?: number;
-  readonly max_adapter_lines?: number;
-  readonly test_patterns: readonly string[];
-  readonly scan_secrets: boolean;
-  readonly min_clone_nodes?: number;
-  readonly min_canon_clone_nodes?: number;
-  readonly near_clone_pct?: number;
-  readonly clone_allowlist?: readonly string[];
-  readonly contract_allowlist?: readonly string[];
-  readonly generated_type_clones?: HygieneCloneMode;
-  readonly generated_member_clones?: HygieneCloneMode;
-  readonly ratchet_file?: string;
-}
-
 export type { HookSpecLockMode };
 
 export interface HookConfig {
@@ -100,7 +83,6 @@ export interface CanonConfig {
 export const RESERVED_CANON_CONFIG_KEYS = [
   'project.locales',
   'targets.python.test_runner',
-  'hygiene.scan_secrets',
   'verification.alloy_steps',
   'verification.alloy_int_bitwidth',
   'verification.alloy_jar',
@@ -129,14 +111,7 @@ export const DEFAULT_CANON_CONFIG: CanonConfig = {
     adapters: {},
   },
   boundaries: DEFAULT_BOUNDARIES_CONFIG,
-  hygiene: {
-    test_patterns: ['tests/', '*.test.ts', '*.spec.ts', '.test.', '.spec.', '__tests__/'],
-    scan_secrets: false,
-    clone_allowlist: [],
-    contract_allowlist: [],
-    generated_type_clones: 'warn',
-    generated_member_clones: 'warn',
-  },
+  hygiene: DEFAULT_HYGIENE_CONFIG,
   governance: { enabled: false, require_decisions: false },
   hook: { spec_lock_mode: 'deny', blind_spec_reads: false },
 };
@@ -170,31 +145,8 @@ const ALLOWED_VERIFICATION_KEYS = new Set([
 ]);
 const ALLOWED_AREA_VERIFICATION_KEYS = new Set(['fc_runs']);
 const ALLOWED_ADAPTER_KEYS = new Set(['fc_runs', 'fc_seed', 'fc_max_steps', 'concurrency_trials']);
-const ALLOWED_HYGIENE_KEYS = new Set([
-  'max_code_lines',
-  'max_test_lines',
-  'max_spec_lines',
-  'max_adapter_lines',
-  'test_patterns',
-  'scan_secrets',
-  'min_clone_nodes',
-  'min_canon_clone_nodes',
-  'near_clone_pct',
-  'clone_allowlist',
-  'contract_allowlist',
-  'generated_type_clones',
-  'generated_member_clones',
-  'ratchet_file',
-]);
 const ALLOWED_GOVERNANCE_KEYS = new Set(['enabled', 'require_decisions', 'verify_cmd', 'max_hook_output_lines']);
 const ALLOWED_HOOK_KEYS = new Set(['spec_lock_mode', 'blind_spec_reads']);
-
-function readCloneMode(val: TomlValue | undefined, key: string): HygieneCloneMode {
-  const raw = readTomlScalar(val, key, 'opt_string');
-  if (raw === undefined) return 'warn';
-  if (raw === 'off' || raw === 'warn' || raw === 'error') return raw;
-  throw new CanonConfigError(`Expected "${key}" to be "off", "warn", or "error".`);
-}
 
 /** Parse and validate a `canon.toml` manifest string into a `CanonConfig`. */
 export function parseCanonConfig(source: string): CanonConfig {
@@ -312,44 +264,7 @@ export function parseCanonConfig(source: string): CanonConfig {
 
   const boundaries = parseBoundariesConfig(raw.boundaries);
 
-  const hygT = asTable(raw.hygiene, 'hygiene');
-  assertKnownKeys(hygT, ALLOWED_HYGIENE_KEYS, 'hygiene');
-  const maxCodeLines = readTomlScalar(hygT.max_code_lines, 'hygiene.max_code_lines', 'opt_pos_int');
-  const maxTestLines = readTomlScalar(hygT.max_test_lines, 'hygiene.max_test_lines', 'opt_pos_int');
-  const maxSpecLines = readTomlScalar(hygT.max_spec_lines, 'hygiene.max_spec_lines', 'opt_pos_int');
-  const maxAdapterLines = readTomlScalar(hygT.max_adapter_lines, 'hygiene.max_adapter_lines', 'opt_pos_int');
-  const minCloneNodes = readTomlScalar(hygT.min_clone_nodes, 'hygiene.min_clone_nodes', 'opt_pos_int');
-  const minCanonCloneNodes = readTomlScalar(hygT.min_canon_clone_nodes, 'hygiene.min_canon_clone_nodes', 'opt_pos_int');
-  const nearClonePct = readTomlScalar(hygT.near_clone_pct, 'hygiene.near_clone_pct', 'opt_pos_int');
-  if (nearClonePct !== undefined && (nearClonePct <= 50 || nearClonePct >= 100)) {
-    throw new CanonConfigError('Expected "hygiene.near_clone_pct" to be an integer between 51 and 99.');
-  }
-  const ratchetFile = readTomlScalar(hygT.ratchet_file, 'hygiene.ratchet_file', 'opt_string');
-  if (ratchetFile !== undefined && (ratchetFile.length === 0 || ratchetFile.includes('\0') || ratchetFile.split(/[\\/]/).includes('..'))) {
-    throw new CanonConfigError(`Invalid "hygiene.ratchet_file": expected a non-empty relative path without "..".`);
-  }
-  const scanSecrets = readTomlScalar(hygT.scan_secrets, 'hygiene.scan_secrets', 'boolean', false);
-  if (scanSecrets) {
-    throw new CanonConfigError(
-      'Unsupported "hygiene.scan_secrets = true": secret scanning is reserved and not yet implemented (set scan_secrets = false or omit it).',
-    );
-  }
-  const hygiene: HygieneConfig = {
-    ...(maxCodeLines !== undefined ? { max_code_lines: maxCodeLines } : {}),
-    ...(maxTestLines !== undefined ? { max_test_lines: maxTestLines } : {}),
-    ...(maxSpecLines !== undefined ? { max_spec_lines: maxSpecLines } : {}),
-    ...(maxAdapterLines !== undefined ? { max_adapter_lines: maxAdapterLines } : {}),
-    test_patterns: asStringArray(hygT.test_patterns, 'hygiene.test_patterns', DEFAULT_CANON_CONFIG.hygiene.test_patterns),
-    scan_secrets: scanSecrets,
-    ...(minCloneNodes !== undefined ? { min_clone_nodes: minCloneNodes } : {}),
-    ...(minCanonCloneNodes !== undefined ? { min_canon_clone_nodes: minCanonCloneNodes } : {}),
-    ...(nearClonePct !== undefined ? { near_clone_pct: nearClonePct } : {}),
-    clone_allowlist: asStringArray(hygT.clone_allowlist, 'hygiene.clone_allowlist', []),
-    contract_allowlist: asStringArray(hygT.contract_allowlist, 'hygiene.contract_allowlist', []),
-    generated_type_clones: readCloneMode(hygT.generated_type_clones, 'hygiene.generated_type_clones'),
-    generated_member_clones: readCloneMode(hygT.generated_member_clones, 'hygiene.generated_member_clones'),
-    ...(ratchetFile !== undefined ? { ratchet_file: ratchetFile } : {}),
-  };
+  const hygiene = parseHygieneConfig(raw.hygiene);
 
   const hasGov = raw.governance !== undefined;
   const govT = asTable(raw.governance, 'governance');
