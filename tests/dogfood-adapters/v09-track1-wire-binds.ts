@@ -1,17 +1,16 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { EmitterRegistry, emitProgram } from '../../src/core/index.ts';
 import { tsAppEmitter } from '../../src/targets/ts/app-emitter.ts';
 import { tsZodEmitter } from '../../src/targets/ts/zod-emitter.ts';
 import { pythonAppEmitter } from '../../src/targets/python/app-emitter.ts';
 import { pythonPydanticEmitter } from '../../src/targets/python/pydantic-emitter.ts';
 import { checkInline, evaluateCoreDefaults } from './v09-track1-binds.ts';
+import { linkZodIntoDir, resolveTscBin, runPython } from '../helpers/runtime-env.ts';
 
-const ZOD_PATH = '/home/marti/repos/laros/packages/metior/node_modules/zod';
-const UV_BIN = '/home/marti/.local/bin/uv';
-const TSC_BIN = resolve(import.meta.dirname, '..', '..', 'node_modules', '.bin', 'tsc');
+const TSC_BIN = resolveTscBin();
 
 const DURATION_LIST = [
   'PT2H', 'PT1H2M3.5S', '-PT5S', 'P1DT2H', 'PT0S',
@@ -125,10 +124,7 @@ interface WireCache {
 let wireCache: WireCache | null = null;
 
 function linkZod(dir: string): void {
-  const nm = join(dir, 'node_modules');
-  mkdirSync(nm, { recursive: true });
-  const target = join(nm, 'zod');
-  if (!existsSync(target) && existsSync(ZOD_PATH)) symlinkSync(ZOD_PATH, target, 'dir');
+  linkZodIntoDir(dir);
 }
 
 function writeTsConfig(dir: string, outDir: string): void {
@@ -400,7 +396,7 @@ print(json.dumps({
 `;
   const runFile = join(pyDir, 'run.py');
   writeFileSync(runFile, pyScript, 'utf8');
-  const res = spawnSync(UV_BIN, ['run', '--offline', '--with', 'pydantic>=2.7', 'python3', runFile], { encoding: 'utf8' });
+  const res = runPython([runFile], { requireModules: ['pydantic'] });
   if (res.status !== 0) return null;
   try { return JSON.parse(res.stdout.trim()) as PyRunResult; } catch { return null; }
 }

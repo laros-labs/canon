@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'bun:test';
 import { EmitterRegistry, checkProgram, emitProgram, parse } from '../src/core/index.ts';
 import { tsAppEmitter } from '../src/targets/ts/app-emitter.ts';
@@ -11,10 +11,9 @@ import { pythonPydanticEmitter } from '../src/targets/python/pydantic-emitter.ts
 import { compileWireDefaultExpr } from '../src/targets/ts/codegen/app-codec-wire.ts';
 import { compilePydanticDefaultFieldArg } from '../src/targets/python/codegen/pydantic-refinements.ts';
 import { compilePyDefaultWireExpr } from '../src/targets/python/codegen/app-codec.ts';
+import { linkZodIntoDir, resolveTscBin, runPython } from './helpers/runtime-env.ts';
 
-const ZOD_PATH = '/home/marti/repos/laros/packages/metior/node_modules/zod';
-const UV_BIN = '/home/marti/.local/bin/uv';
-const TSC_BIN = resolve(import.meta.dirname, '..', 'node_modules', '.bin', 'tsc');
+const TSC_BIN = resolveTscBin();
 
 const tmpDirs: string[] = [];
 const makeTmp = (prefix: string): string => {
@@ -34,10 +33,7 @@ function checkInline(src: string, file = 'p.canon') {
 }
 
 function linkZod(dir: string): void {
-  const nm = join(dir, 'node_modules');
-  mkdirSync(nm, { recursive: true });
-  const target = join(nm, 'zod');
-  if (!existsSync(target) && existsSync(ZOD_PATH)) symlinkSync(ZOD_PATH, target, 'dir');
+  linkZodIntoDir(dir);
 }
 
 function writeTsConfig(dir: string, outDir: string): void {
@@ -279,7 +275,7 @@ print(json.dumps({
 `;
     const runFile = join(dir, 'run.py');
     writeFileSync(runFile, pyScript, 'utf8');
-    const res = spawnSync(UV_BIN, ['run', '--offline', '--with', 'pydantic>=2.7', 'python3', runFile], { encoding: 'utf8' });
+    const res = runPython([runFile], { requireModules: ['pydantic'] });
     expect(res.status, res.stdout + res.stderr).toBe(0);
     const data = JSON.parse(res.stdout.trim());
     const expectedDur: Record<string, boolean> = {
@@ -336,8 +332,7 @@ console.log(JSON.stringify(out));`,
 
     const appMod = pyApp[0]!.slice(dir.length + 1).replace(/\.py$/, '');
     const pydMod = pyPyd[0]!.slice(dir.length + 1).replace(/\.py$/, '');
-    const runPy = spawnSync(UV_BIN, [
-      'run', '--offline', '--with', 'pydantic>=2.7', 'python3', '-c',
+    const runPy = runPython(['-c',
       `import json, importlib, sys
 from pydantic import TypeAdapter
 sys.path.insert(0, ${JSON.stringify(dir)})
@@ -348,7 +343,7 @@ print(json.dumps({
   "app": [app.decode_scunion({"tag": "d_and"}).value["v"], app.decode_scunion({"tag": "d_or"}).value["v"], app.decode_scunion({"tag": "d_imp"}).value["v"]],
   "pyd": [ad.validate_python({"tag": "d_and"}).v, ad.validate_python({"tag": "d_or"}).v, ad.validate_python({"tag": "d_imp"}).v],
 }))`,
-    ], { encoding: 'utf8' });
+    ]);
     expect(runPy.status, runPy.stderr).toBe(0);
     expect(JSON.parse(runPy.stdout.trim())).toEqual({ app: [false, true, true], pyd: [false, true, true] });
   });
@@ -408,8 +403,7 @@ console.log(JSON.stringify({
 
     const appMod = pyApp[0]!.slice(dir.length + 1).replace(/\.py$/, '');
     const pydMod = pyPyd[0]!.slice(dir.length + 1).replace(/\.py$/, '');
-    const runPy = spawnSync(UV_BIN, [
-      'run', '--offline', '--with', 'pydantic>=2.7', 'python3', '-c',
+    const runPy = runPython(['-c',
       `import json, importlib, sys
 from pydantic import TypeAdapter
 sys.path.insert(0, ${JSON.stringify(dir)})
@@ -423,7 +417,7 @@ print(json.dumps({
   "pydWrap": w_ad.validate_python({"tag": "wrap"}).item.model_dump(),
   "pydPop": m_ad.validate_python({"tag": "populated", "userId": "u1"}).model_dump(),
 }))`,
-    ], { encoding: 'utf8' });
+    ]);
     expect(runPy.status, runPy.stderr).toBe(0);
     expect(JSON.parse(runPy.stdout.trim())).toEqual({
       appWrap: { tag: 'empty' },

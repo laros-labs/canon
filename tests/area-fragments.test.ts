@@ -5,10 +5,11 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { checkProgram, diffPrograms, parse, resolveProgram, type CheckedFileInput, type Diagnostic } from '../src/core/index.ts';
 
+import { resolvePythonBin } from './helpers/runtime-env.ts';
+
 const ROOT = resolve(import.meta.dirname, '..');
 const BIN = join(ROOT, 'src/cli/bin.ts');
-const PY_BIN = existsSync('/tmp/canon-py-venv/bin/python3') ? '/tmp/canon-py-venv/bin/python3' : 'python3';
-const HAS_PY_DEPS = spawnSync(PY_BIN, ['-c', 'import hypothesis, pydantic'], { encoding: 'utf8' }).status === 0;
+const PY_BIN = resolvePythonBin({ requireModules: ['hypothesis', 'pydantic'] });
 
 const tempDirs: string[] = [];
 
@@ -472,12 +473,10 @@ law always_fails [pure]
     const tsDiags = parseJsonDiags(tsTest.stdout, tsTest.stderr);
     expect(tsDiags.some(d => d.code === 'E506' && d.file === 'specs/alpha/laws.canon')).toBe(true);
 
-    if (HAS_PY_DEPS) {
-      const pyTest = runCli(dir, ['test', '--target', 'python', '--json', '--runs', '5']);
-      expect(pyTest.status).toBe(1);
-      const pyDiags = parseJsonDiags(pyTest.stdout, pyTest.stderr);
-      expect(pyDiags.some(d => d.code === 'E506' && d.file === 'specs/alpha/laws.canon')).toBe(true);
-    }
+    const pyTest = runCli(dir, ['test', '--target', 'python', '--json', '--runs', '5']);
+    expect(pyTest.status).toBe(1);
+    const pyDiags = parseJsonDiags(pyTest.stdout, pyTest.stderr);
+    expect(pyDiags.some(d => d.code === 'E506' && d.file === 'specs/alpha/laws.canon')).toBe(true);
   });
 
   test('Rejects duplicate declarations/state fields across fragments, header clauses on fragments, and cross-area actions, while allowing idempotent cross-file uses and contextual fragment names', () => {

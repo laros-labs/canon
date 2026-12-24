@@ -7,9 +7,11 @@ import { CanonConfigError, checkProgram, parse, parseCanonConfig, type CheckedFi
 import { generatePythonOracleCode, pythonTargetPlugin } from '../src/targets/python/index.ts';
 import { tsTargetPlugin } from '../src/targets/ts/index.ts';
 
+import { resolvePythonBin } from './helpers/runtime-env.ts';
+
 const ROOT = resolve(import.meta.dirname, '..');
 const BIN = join(ROOT, 'src/cli/bin.ts');
-const PY_BIN = existsSync('/tmp/canon-py-venv/bin/python3') ? '/tmp/canon-py-venv/bin/python3' : 'python3';
+const PY_BIN = resolvePythonBin();
 
 const tempDirs: string[] = [];
 

@@ -9,6 +9,7 @@ import {
   generatePythonOracleCode,
   generatePythonPydanticCode,
 } from '../src/targets/python/index.ts';
+import { resolvePythonExec, runPython } from './helpers/runtime-env.ts';
 
 function checkSpec(source: string, file = 'py_v09_t2.canon') {
   const parsed = parse(source, file);
@@ -33,29 +34,13 @@ function withTempDir<T>(fn: (dir: string) => T): T {
 function compileAndRunPy(dir: string, filename: string, code: string, script: string): void {
   const modPath = join(dir, filename);
   writeFileSync(modPath, code, 'utf8');
-  const comp = spawnSync('python3', ['-m', 'py_compile', modPath], { encoding: 'utf8' });
+  const comp = runPython(['-m', 'py_compile', modPath]);
   expect(comp.stderr).toBe('');
   expect(comp.status).toBe(0);
-  const res = spawnSync('python3', ['-c', script, dir], { encoding: 'utf8' });
+  const res = runPython(['-c', script, dir]);
   expect(res.stderr).toBe('');
   expect(res.status).toBe(0);
 }
-
-function probePydantic(): { readonly cmd: string; readonly prefix: readonly string[]; readonly ok: boolean } {
-  const direct = spawnSync('python3', ['-c', 'import pydantic; print(pydantic.__version__)'], { encoding: 'utf8' });
-  if (direct.status === 0) return { cmd: 'python3', prefix: [], ok: true };
-  const uv = spawnSync(
-    '/home/marti/.local/bin/uv',
-    ['run', '--offline', '--with', 'pydantic>=2.7', 'python3', '-c', 'import pydantic; print(pydantic.__version__)'],
-    { encoding: 'utf8', timeout: 15_000 },
-  );
-  if (uv.status === 0) {
-    return { cmd: '/home/marti/.local/bin/uv', prefix: ['run', '--offline', '--with', 'pydantic>=2.7', 'python3'], ok: true };
-  }
-  return { cmd: 'python3', prefix: [], ok: false };
-}
-
-const PYDANTIC_ENV = probePydantic();
 
 describe('Canon 0.9 Track 2: python-app Decimal, Interval, Combinators & Ghost Erasure', () => {
   test('end-to-end span_ranking matches Core evaluator exact outputs with ghost erasure', () => {
@@ -545,19 +530,15 @@ entity E bound 2 {
     withTempDir(dir => {
       const modPath = join(dir, 'pyd_v09_schema.py');
       writeFileSync(modPath, pyCode, 'utf8');
-      const comp = spawnSync('python3', ['-m', 'py_compile', modPath], { encoding: 'utf8' });
+      const comp = runPython(['-m', 'py_compile', modPath]);
       expect(comp.stderr).toBe('');
       expect(comp.status).toBe(0);
 
-      if (!PYDANTIC_ENV.ok) {
-        console.warn('Skipping live Pydantic v2 runtime assertions (pydantic unavailable)');
-        return;
-      }
-
+      const pySpec = resolvePythonExec({ requireModules: ['pydantic'] });
       const rt = spawnSync(
-        PYDANTIC_ENV.cmd,
+        pySpec.cmd,
         [
-          ...PYDANTIC_ENV.prefix,
+          ...pySpec.prefix,
           '-c',
           `
 import sys
@@ -749,13 +730,13 @@ print("REV52_APP_OK")
 `,
       );
 
-      if (!PYDANTIC_ENV.ok) return;
       const modPath = join(dir, 'rev52_pyd.py');
       writeFileSync(modPath, pydanticCode, 'utf8');
+      const pySpec = resolvePythonExec({ requireModules: ['pydantic'] });
       const rt = spawnSync(
-        PYDANTIC_ENV.cmd,
+        pySpec.cmd,
         [
-          ...PYDANTIC_ENV.prefix,
+          ...pySpec.prefix,
           '-c',
           `
 import sys

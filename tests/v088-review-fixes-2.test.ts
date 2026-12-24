@@ -10,10 +10,11 @@ import { PY_RUNNER_WITNESS_SCRIPT } from '../src/targets/python/py-runner-witnes
 import { runPythonAreaTests } from '../src/targets/python/test-runner.ts';
 import { generateOracleCode } from '../src/targets/ts/emitter.ts';
 
+import { resolvePythonBin } from './helpers/runtime-env.ts';
+
 const ROOT = resolve(import.meta.dirname, '..');
 const BIN = join(ROOT, 'src/cli/bin.ts');
-const PY_BIN = existsSync('/tmp/canon-py-venv/bin/python3') ? '/tmp/canon-py-venv/bin/python3' : 'python3';
-const HAS_PY_DEPS = spawnSync(PY_BIN, ['-c', 'import hypothesis, pydantic'], { encoding: 'utf8' }).status === 0;
+const PY_BIN = resolvePythonBin({ requireModules: ['hypothesis', 'pydantic'] });
 const tempDirs: string[] = [];
 
 afterAll(() => {
@@ -33,7 +34,6 @@ function makeWs(prefix: string, files: Record<string, string>): string {
 
 describe('Canon 0.8.8 Opus round-2 fixes', () => {
   test('Python diamond reads witness replay aliases CanonRecord layers without TypeError', async () => {
-    if (!HAS_PY_DEPS) return;
     const leafSpec = `canon 0.8\narea leaf\nentity Box bound 2 { v: Int }\naction make_box() -> Box because "Create." { let b = create Box { v: 1 }\n return b }\n`;
     const midSpec = `canon 0.8\narea mid\n  reads leaf\nstate { tag: Int = 0 }\n`;
     const topSpec = `canon 0.8\narea top\n  reads leaf, mid\n  binds adapter mem for python = "../adapter.py"::adapter\nstate { n: Int = 0 }\naction bump() -> Int because "Inc." { state.n := state.n + 1\n return next(state.n) }\n`;
@@ -189,7 +189,7 @@ example "some execution" because "All fields populate accurately when p != none.
     expect(row.nested).toEqual({ ref: rh, matches_fb: true, via_rule: 'root' });
     expect(row.lbl).toBe('root');
 
-    if (HAS_PY_DEPS) {
+    {
       const pyCode = generatePythonOracleCode(chk.program.areaOrder[0]!, chk.program);
       const pyDir = makeWs('tree2-py', { 'tree2.py': pyCode });
       const pyRun = spawnSync(
@@ -227,7 +227,7 @@ example "widen bounded" because "Valid." { expect call_widen(25) == 25 }
     expect(rChecked.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
 
     // 2. Python witness replay with keyword field `from` serialized as `from_`, plus IntEnum before int in _to_trace_json
-    if (HAS_PY_DEPS) {
+    {
       const kwSpec = `canon 0.8
 area kw_rec
   binds adapter mem for python = "../adapter.py"::adapter

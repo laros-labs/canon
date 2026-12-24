@@ -22,13 +22,10 @@ afterAll(() => {
   }
 });
 
-function detectPythonWithHypothesis(): string | null {
-  const candidates = [process.env.CANON_PYTHON, 'python3'].filter((c): c is string => typeof c === 'string' && c.length > 0);
-  for (const py of candidates) {
-    const res = spawnSync(py, ['-c', 'import sys, hypothesis; assert sys.version_info >= (3, 12)'], { encoding: 'utf8' });
-    if (res.status === 0) return py;
-  }
-  return null;
+import { resolvePythonBin } from './helpers/runtime-env.ts';
+
+function detectPythonWithHypothesis(): string {
+  return resolvePythonBin({ requireModules: ['hypothesis'] });
 }
 
 describe('Standalone Bun Compiled / AOT Executable', () => {
@@ -265,9 +262,9 @@ describe('Standalone Bun Compiled / AOT Executable', () => {
       expect(aliasNodeTest.stderr).toContain('Failed to locate Canon TypeScript worker script');
     }
 
-    // Zero-node_modules Python workspace (when Python 3.12+ + hypothesis is installed)
+    // Zero-node_modules Python workspace
     const pyBin = detectPythonWithHypothesis();
-    if (pyBin !== null) {
+    {
       const wsPy = makeTempDir('canon-aot-ws-py-');
       mkdirSync(join(wsPy, 'sp'), { recursive: true });
       mkdirSync(join(wsPy, 'src'), { recursive: true });

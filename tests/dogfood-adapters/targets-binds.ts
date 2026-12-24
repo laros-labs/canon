@@ -142,17 +142,9 @@ export function liveAddedSurfaceMatch(): boolean {
   );
 }
 
-let cachedPyWireResults: ReadonlyMap<string, string> | null = null;
+import { resolvePythonBin } from '../helpers/runtime-env.ts';
 
-function resolvePythonBin(): string {
-  const envPy = process.env.CANON_PYTHON;
-  if (envPy !== undefined && envPy.length > 0 && existsSync(envPy)) return envPy;
-  const venvPy = '/tmp/canon-py-venv/bin/python3';
-  if (existsSync(venvPy)) return venvPy;
-  const localVenv = join(ROOT, '.venv', 'bin', 'python3');
-  if (existsSync(localVenv)) return localVenv;
-  return 'python3';
-}
+let cachedPyWireResults: ReadonlyMap<string, string> | null = null;
 
 function getPyWireResults(): ReadonlyMap<string, string> {
   if (cachedPyWireResults !== null) return cachedPyWireResults;

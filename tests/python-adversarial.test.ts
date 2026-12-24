@@ -4,10 +4,12 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statS
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
+import { resolvePythonBin } from './helpers/runtime-env.ts';
+
 const ROOT = resolve(import.meta.dirname, '..');
 const BIN = join(ROOT, 'src/cli/bin.ts');
 const DIST_BIN = join(ROOT, 'dist/cli/bin.js');
-const PY_BIN = existsSync('/tmp/canon-py-venv/bin/python3') ? '/tmp/canon-py-venv/bin/python3' : 'python3';
+const PY_BIN = resolvePythonBin();
 const tempDirs: string[] = [];
 
 afterAll(() => {

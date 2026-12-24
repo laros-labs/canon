@@ -23,10 +23,12 @@ import {
   type AreaRunnerContext,
 } from '../../src/targets/ts/index.ts';
 
+import { resolvePythonBin } from './runtime-env.ts';
+
 export const ROOT = resolve(import.meta.dirname, '..', '..');
 export const BIN = join(ROOT, 'src/cli/bin.ts');
 export const DIST_BIN = join(ROOT, 'dist/cli/bin.js');
-export const PY_BIN = existsSync('/tmp/canon-py-venv/bin/python3') ? '/tmp/canon-py-venv/bin/python3' : 'python3';
+export const PY_BIN = resolvePythonBin();
 
 const createdDirs: string[] = [];
 

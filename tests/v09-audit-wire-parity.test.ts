@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DEFAULT_CANON_CONFIG } from '../src/core/config.ts';
@@ -9,6 +9,7 @@ import { generatePythonAppCode } from '../src/targets/python/app-emitter.ts';
 import { generatePythonPydanticCode } from '../src/targets/python/pydantic-emitter.ts';
 import { generateTsAppCode } from '../src/targets/ts/app-emitter.ts';
 import { generateTsZodCode } from '../src/targets/ts/zod-emitter.ts';
+import { linkZodIntoDir, runPython } from './helpers/runtime-env.ts';
 
 function checkSpec(source: string, file = 'wire_audit.canon') {
   const parsed = parse(source, file);
@@ -21,10 +22,6 @@ function checkSpec(source: string, file = 'wire_audit.canon') {
   return checked.program;
 }
 
-const ZOD_PKG_DIR = '/home/marti/repos/laros/packages/metior/node_modules/zod';
-const HAS_ZOD = existsSync(ZOD_PKG_DIR);
-const UV_BIN = existsSync('/home/marti/.local/bin/uv') ? '/home/marti/.local/bin/uv' : 'uv';
-
 function withTempDir<T>(fn: (dir: string) => T): T {
   const dir = mkdtempSync(join(tmpdir(), 'canon-wire-audit-'));
   try {
@@ -35,11 +32,7 @@ function withTempDir<T>(fn: (dir: string) => T): T {
 }
 
 function linkZodAndCheckTsc(dir: string, files: Record<string, string>): void {
-  if (!HAS_ZOD) throw new Error(`Expected Zod 4 package at ${ZOD_PKG_DIR}`);
-  const nm = join(dir, 'node_modules');
-  spawnSync('mkdir', ['-p', nm], { encoding: 'utf8' });
-  const link = join(nm, 'zod');
-  if (!existsSync(link)) symlinkSync(ZOD_PKG_DIR, link);
+  linkZodIntoDir(dir);
   for (const [name, content] of Object.entries(files)) {
     writeFileSync(join(dir, name), content, 'utf8');
   }
@@ -80,11 +73,7 @@ function runPydanticPy(dir: string, pyModules: Record<string, string>, script: s
   }
   const scriptPath = join(dir, '_check.py');
   writeFileSync(scriptPath, script, 'utf8');
-  const res = spawnSync(
-    UV_BIN,
-    ['run', '--offline', '--with', 'pydantic>=2.7', 'python3', scriptPath],
-    { encoding: 'utf8', env: { ...process.env, PYTHONPATH: dir } },
-  );
+  const res = runPython([scriptPath], { env: { PYTHONPATH: dir }, requireModules: ['pydantic'] });
   if (res.status !== 0) {
     throw new Error(`Pydantic/Python check failed:\n${res.stdout}\n${res.stderr}`);
   }

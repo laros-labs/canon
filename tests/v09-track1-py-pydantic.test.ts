@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { checkProgram, DEFAULT_CANON_CONFIG, parse } from '../src/core/index.ts';
 import { generatePythonAppCode, generatePythonPydanticCode, pythonPydanticEmitter } from '../src/targets/python/index.ts';
+import { resolvePythonExec, runPython } from './helpers/runtime-env.ts';
 
 function checkSpec(source: string, file = 'py_v09.canon') {
   const parsed = parse(source, file);
@@ -18,18 +19,7 @@ function checkSpec(source: string, file = 'py_v09.canon') {
 }
 
 function runPy(code: string, args: readonly string[] = [], cwd?: string) {
-  return spawnSync('python3', ['-c', code, ...args], { encoding: 'utf8', cwd });
-}
-
-function probePydantic(): { readonly cmd: string; readonly prefix: readonly string[]; readonly ok: boolean } {
-  const direct = spawnSync('python3', ['-c', 'import pydantic; print(pydantic.__version__)'], { encoding: 'utf8' });
-  if (direct.status === 0) return { cmd: 'python3', prefix: [], ok: true };
-  const uv = spawnSync('uv', ['run', '--offline', '--with', 'pydantic>=2.7', 'python3', '-c', 'import pydantic; print(pydantic.__version__)'], {
-    encoding: 'utf8',
-    timeout: 15_000,
-  });
-  if (uv.status === 0) return { cmd: 'uv', prefix: ['run', '--offline', '--with', 'pydantic>=2.7', 'python3'], ok: true };
-  return { cmd: 'python3', prefix: [], ok: false };
+  return runPython(['-c', code, ...args], { cwd });
 }
 
 function withTempDir<T>(fn: (dir: string) => T): T {
@@ -40,8 +30,6 @@ function withTempDir<T>(fn: (dir: string) => T): T {
     rmSync(dir, { recursive: true, force: true });
   }
 }
-
-const PYDANTIC_ENV = probePydantic();
 
 describe('Canon 0.9 Track 1: python-app named & untagged unions', () => {
   test('tagged named-field union with tag_field, strip_prefix, field_case, option modes, and default filling', () => {
@@ -419,22 +407,18 @@ pub rec type Expr depth 2 =
       writeFileSync(modStr, pyStrCode, 'utf8');
       writeFileSync(modUuid, pyUuidCode, 'utf8');
 
-      const c1 = spawnSync('python3', ['-m', 'py_compile', modStr], { encoding: 'utf8' });
+      const c1 = runPython(['-m', 'py_compile', modStr]);
       expect(c1.stderr).toBe('');
       expect(c1.status).toBe(0);
-      const c2 = spawnSync('python3', ['-m', 'py_compile', modUuid], { encoding: 'utf8' });
+      const c2 = runPython(['-m', 'py_compile', modUuid]);
       expect(c2.stderr).toBe('');
       expect(c2.status).toBe(0);
 
-      if (!PYDANTIC_ENV.ok) {
-        console.warn('Skipping live Pydantic v2 runtime assertions (pydantic unavailable)');
-        return;
-      }
-
+      const pySpec = resolvePythonExec({ requireModules: ['pydantic'] });
       const rt = spawnSync(
-        PYDANTIC_ENV.cmd,
+        pySpec.cmd,
         [
-          ...PYDANTIC_ENV.prefix,
+          ...pySpec.prefix,
           '-c',
           `
 import sys
@@ -651,15 +635,15 @@ pub type ResVal = Result<Int, String>
     withTempDir(dir => {
       const modPath = join(dir, 'py_fixes_mod.py');
       writeFileSync(modPath, pyCode, 'utf8');
-      const comp = spawnSync('python3', ['-m', 'py_compile', modPath], { encoding: 'utf8' });
+      const comp = runPython(['-m', 'py_compile', modPath]);
       expect(comp.stderr).toBe('');
       expect(comp.status).toBe(0);
-      if (!PYDANTIC_ENV.ok) return;
 
+      const pySpec = resolvePythonExec({ requireModules: ['pydantic'] });
       const rt = spawnSync(
-        PYDANTIC_ENV.cmd,
+        pySpec.cmd,
         [
-          ...PYDANTIC_ENV.prefix,
+          ...pySpec.prefix,
           '-c',
           `
 import sys

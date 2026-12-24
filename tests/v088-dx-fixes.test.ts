@@ -7,10 +7,11 @@ import { checkProgram, parse, type ProgramEnv } from '../src/core/index.ts';
 import { generatePythonOracleCode } from '../src/targets/python/emitter.ts';
 import { generateOracleCode } from '../src/targets/ts/emitter.ts';
 
+import { resolvePythonBin } from './helpers/runtime-env.ts';
+
 const ROOT = resolve(import.meta.dirname, '..');
 const BIN = join(ROOT, 'src/cli/bin.ts');
-const PY_BIN = existsSync('/tmp/canon-py-venv/bin/python3') ? '/tmp/canon-py-venv/bin/python3' : 'python3';
-const HAS_PY_DEPS = spawnSync(PY_BIN, ['-c', 'import hypothesis, pydantic'], { encoding: 'utf8' }).status === 0;
+const PY_BIN = resolvePythonBin({ requireModules: ['hypothesis', 'pydantic'] });
 const tempDirs: string[] = [];
 
 afterAll(() => {
@@ -61,7 +62,6 @@ function checkPythonSyntax(program: ProgramEnv, prefix: string): void {
     writeFileSync(f, generatePythonOracleCode(area, program), 'utf8');
     pyFiles.push(f);
   }
-  if (!HAS_PY_DEPS) return;
   const compile = spawnSync(PY_BIN, ['-m', 'py_compile', ...pyFiles], { cwd: dir, encoding: 'utf8' });
   expect({ status: compile.status, err: compile.stderr }).toEqual({ status: 0, err: '' });
 }

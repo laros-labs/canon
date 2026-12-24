@@ -18,10 +18,11 @@ import { generatePythonOracleCode } from '../src/targets/python/emitter.ts';
 import { runPythonAreaTests } from '../src/targets/python/test-runner.ts';
 import { generateOracleCode } from '../src/targets/ts/emitter.ts';
 
+import { resolvePythonBin } from './helpers/runtime-env.ts';
+
 const ROOT = resolve(import.meta.dirname, '..');
 const BIN = join(ROOT, 'src/cli/bin.ts');
-const PY_BIN = existsSync('/tmp/canon-py-venv/bin/python3') ? '/tmp/canon-py-venv/bin/python3' : 'python3';
-const HAS_PY_DEPS = spawnSync(PY_BIN, ['-c', 'import hypothesis, pydantic'], { encoding: 'utf8' }).status === 0;
+const PY_BIN = resolvePythonBin({ requireModules: ['hypothesis', 'pydantic'] });
 const tempDirs: string[] = [];
 
 afterAll(() => {
@@ -321,7 +322,6 @@ example "some and none execution" because "Both p != none and p == none branches
   });
 
   test('Python witness replay decodes complex record/option args & fragment reachable law keeps fragment provenance', async () => {
-    if (!HAS_PY_DEPS) return;
     const primary = `canon 0.8
 area py_frag
   binds adapter mem for python = "../adapter.py"::adapter

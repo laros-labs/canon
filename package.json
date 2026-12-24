@@ -76,7 +76,9 @@
     "fmt": "bun fmt",
     "fmt:check": "bun fmt --check",
     "test": "bun test --parallel --timeout 30000",
-    "canon": "bun src/cli/bin.ts"
+    "canon": "bun src/cli/bin.ts",
+    "check:file-size": "node scripts/check-changed-file-size.mjs",
+    "consolidation:baseline": "bun tests/consolidation/run-baseline.ts"
   },
   "dependencies": {
     "fast-check": "^4.0.0",
@@ -84,7 +86,8 @@
   },
   "devDependencies": {
     "@types/bun": "^1.5.0",
-    "@types/node": "^26.6.11"
+    "@types/node": "^26.6.11",
+    "zod": "^4.0.0"
   },
   "directories": {
     "example": "examples",

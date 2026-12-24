@@ -7,9 +7,9 @@ This repository develops **Canon** (`@laros/canon`) and dogfoods its own `.canon
 Every non-trivial change (bugfix, feature, refactor) must run under a `.canon/task.canon` contract rather than bypassing the spec workflow:
 
 1. **Start a task contract**:
-   - Bugfix: create `.canon/task.canon` via `canon task start --mode bugfix ...` with a `repro { ... }` block (reproducing on an `example` or live `adapter`) and `allow_spec` / `allow_code` scopes.
-   - Feature: create `.canon/task.canon` via `canon task start --mode feature ...` with scoped `allow_spec` and `allow_code`.
-   - Refactor: create `.canon/task.canon` via `canon task start --mode refactor ...` (zero semantic spec diff enforced).
+   - Bugfix: create `.canon/task.canon` via `canon task init --mode bugfix ...` with a `repro { ... }` block (reproducing on an `example` or live `adapter`) and `allow_spec` / `allow_code` scopes.
+   - Feature: create `.canon/task.canon` via `canon task init --mode feature ...` with scoped `allow_spec` and `allow_code`.
+   - Refactor: create `.canon/task.canon` via `canon task init --mode refactor ...` (zero semantic spec diff enforced).
 2. **Respect the Pre-Tool Hook (`canon hook pre-tool`)**:
    - `.agents/hooks.json` (Antigravity) and `.claude/settings.json` (Claude Code) run `canon hook pre-tool` before file edits and shell commands.
    - `specs/*.canon` and `canon.toml` are locked during implementation unless an active `.canon/task.canon` explicitly authorizes the changed spec symbols in `allow_spec` (and `allow_weaken` when modifying existing contracts) or `CANON_SPEC_UNLOCK=1` / `--decision <id>` is intentionally set for spec authoring.
@@ -23,6 +23,7 @@ Every non-trivial change (bugfix, feature, refactor) must run under a `.canon/ta
 
 ## Spec-First Dogfooding Policy
 
+- See [docs/SEMANTIC_CONSOLIDATION.md](docs/SEMANTIC_CONSOLIDATION.md) for the approved Canon 0.9 semantic consolidation architecture, locked policy decisions, finding register (F01–F19), and track sequence.
 - The behavioral ground truth for Canon lives in `specs/*.canon` (`canon_core`, `canon_task`, `canon_witnesses`, `canon_targets`, `canon_cli`) wired to real implementations via `binds fn` and `binds adapter` in `tests/dogfood-adapters/`.
 - **Author specs directly from the approved brief (blind to `src/`)**: Write `.canon` contracts in a dedicated spec phase directly from the approved brief/roadmap before reading or editing `src/`, and verify a brief-to-spec traceability checklist with an independent reviewer before coding. Never retrofit specs by reading `src/`.
 - **No non-`pub` shadow specs with hand-written `src/` duplicates**: Shared brief decision grids, enums, and pure rules MUST be declared `pub` in `specs/*.canon` and consumed in `src/` via `canon codegen --target ts-app` (`*.canon.ts`). Never drop `pub` or add dummy prefixes (`ob_*`, `idx_*`, `ts_*`) to evade `E518` (`unused_pub`); wire the `src/` consumer during implementation.
@@ -35,7 +36,8 @@ Every non-trivial change (bugfix, feature, refactor) must run under a `.canon/ta
 
 ## Codebase Invariants
 
-- Every TypeScript source file under `src/**/*.ts` must stay **at or below 600 lines** (split cohesive helpers rather than exceeding 600 lines).
+- Every new or touched TypeScript source file under `src/**/*.ts` must stay **at or below 400 lines** (enforced in CI via `bun run check:file-size` / `node scripts/check-changed-file-size.mjs`). Split cohesive helpers by semantic responsibility rather than exceeding 400 lines.
+- `canon.toml` remains temporarily at `max_code_lines = 600` for untouched legacy files until the 67-file backlog recorded in [docs/CONSOLIDATION_BASELINE.md](docs/CONSOLIDATION_BASELINE.md) clears.
 - Keep `src/core/` 100% pure: **zero** `node:*`, `bun:*`, or `typescript` imports.
 - Keep `src/` portable across Node 22+ and Bun: **zero** `Bun.*` globals anywhere under `src/`.
 - Do not commit, push, tag, or publish unless explicitly requested.

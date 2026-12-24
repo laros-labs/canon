@@ -22,12 +22,10 @@ export function resolveCliBin(): { readonly cmd: string; readonly entry: string 
   return { cmd: 'bun', entry: join(ROOT, 'src', 'cli', 'bin.ts') };
 }
 
+import { resolvePythonBin } from '../helpers/runtime-env.ts';
+
 export function resolvePythonExec(): string {
-  const envPy = process.env.CANON_PYTHON;
-  if (envPy !== undefined && envPy.length > 0 && existsSync(envPy)) return envPy;
-  const venvPy = '/tmp/canon-py-venv/bin/python3';
-  if (existsSync(venvPy)) return venvPy;
-  return 'python3';
+  return resolvePythonBin();
 }
 
 export function withTempWorkspace<T>(

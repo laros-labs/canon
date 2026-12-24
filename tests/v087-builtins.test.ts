@@ -4,16 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { checkProgram, format, parse } from '../src/core/index.ts';
+import { resolvePythonBin } from './helpers/runtime-env.ts';
 
 const ROOT = join(import.meta.dir, '..');
 const BIN = join(ROOT, 'src/cli/bin.ts');
-const VENV_PY = '/tmp/canon-py-venv/bin/python3';
-
-function hasPythonHypothesis(): boolean {
-  if (!existsSync(VENV_PY)) return false;
-  const r = spawnSync(VENV_PY, ['-c', 'import hypothesis'], { encoding: 'utf8' });
-  return r.status === 0;
-}
 
 describe('0.8.7 Built-ins: terminal(...) and join_over(...)', () => {
   test('terminal and join_over parse, format idempotently, typecheck, and evaluate in core', () => {
@@ -157,11 +151,12 @@ law terminal_and_join_pure [pure]
       const tsRun = spawnSync(process.execPath, [BIN, 'test', '--runs', '5', '--json'], { cwd: dir, encoding: 'utf8', timeout: 30000 });
       expect(tsRun.status).toBe(0);
 
-      // Python oracle via CLI when pytest/hypothesis venv is present
-      if (hasPythonHypothesis()) {
+      // Python oracle via CLI using resolved Python with hypothesis
+      {
+        const pyBin = resolvePythonBin({ requireModules: ['hypothesis'] });
         writeFileSync(
           join(dir, 'canon.toml'),
-          `[project]\nspecs_dir = "specs"\ntarget = "python"\n[targets.python]\npython = "${VENV_PY}"\n`,
+          `[project]\nspecs_dir = "specs"\ntarget = "python"\n[targets.python]\npython = ${JSON.stringify(pyBin)}\n`,
           'utf8',
         );
         const pyRun = spawnSync(process.execPath, [BIN, 'test', '--runs', '5', '--json'], { cwd: dir, encoding: 'utf8', timeout: 30000 });
@@ -369,10 +364,11 @@ example "nested schema inside Map/Option rejects bad value"
       expect(bogusCodegen.stderr).toContain('python-app');
       expect(bogusCodegen.stderr).toContain('python');
 
-      if (hasPythonHypothesis()) {
+      {
+        const pyBin = resolvePythonBin({ requireModules: ['hypothesis'] });
         writeFileSync(
           join(dir, 'canon.toml'),
-          `[project]\nspecs_dir = "specs"\ntarget = "python"\n[targets.python]\npython = "${VENV_PY}"\n`,
+          `[project]\nspecs_dir = "specs"\ntarget = "python"\n[targets.python]\npython = ${JSON.stringify(pyBin)}\n`,
           'utf8',
         );
         const pyUpper = spawnSync(process.execPath, [BIN, 'test', '--area', 'terminal_lub', '--target', 'PY', '--runs', '3', '--json'], {
@@ -468,9 +464,8 @@ example "labeled widening and disambiguated terminal pass"
       mkdirSync(join(repo, 'specs'), { recursive: true });
       mkdirSync(join(repo, 'src'), { recursive: true });
 
-      const targetsToml = hasPythonHypothesis()
-        ? `[project]\nspecs_dir = "specs"\ntargets = ["typescript", "python"]\n[targets.python]\npython = "${VENV_PY}"\n[verification]\nfc_runs = 3\n`
-        : `[project]\nspecs_dir = "specs"\ntargets = ["typescript"]\n[verification]\nfc_runs = 3\n`;
+      const pyBin = resolvePythonBin({ requireModules: ['hypothesis'] });
+      const targetsToml = `[project]\nspecs_dir = "specs"\ntargets = ["typescript", "python"]\n[targets.python]\npython = ${JSON.stringify(pyBin)}\n[verification]\nfc_runs = 3\n`;
       writeFileSync(join(repo, 'canon.toml'), targetsToml, 'utf8');
       writeFileSync(
         join(repo, 'src/impl.ts'),

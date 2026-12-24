@@ -7,10 +7,11 @@ import { checkProgram, diffPrograms, parse, type CheckedFileInput } from '../src
 import { generatePythonOracleCode } from '../src/targets/python/emitter.ts';
 import { generateOracleCode } from '../src/targets/ts/emitter.ts';
 
+import { resolvePythonBin } from './helpers/runtime-env.ts';
+
 const ROOT = resolve(import.meta.dirname, '..');
 const BIN = join(ROOT, 'src/cli/bin.ts');
-const PY_BIN = existsSync('/tmp/canon-py-venv/bin/python3') ? '/tmp/canon-py-venv/bin/python3' : 'python3';
-const HAS_PY_DEPS = spawnSync(PY_BIN, ['-c', 'import hypothesis, pydantic'], { encoding: 'utf8' }).status === 0;
+const PY_BIN = resolvePythonBin({ requireModules: ['hypothesis', 'pydantic'] });
 
 const tempDirs: string[] = [];
 
@@ -335,7 +336,6 @@ export const gameAdapter = {
   }, 45_000);
 
   test('Python adapter failure emits CanonicalTrace witness and single-file replay fails on buggy and passes on fixed', () => {
-    if (!HAS_PY_DEPS) return;
     const spec = `canon 0.8
 area py_counter
   binds adapter mem for python = "./py_ad.py"::mem_adapter
