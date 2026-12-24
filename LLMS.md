@@ -18,7 +18,7 @@ Docs: https://docs.laros.systems/canon · Full online corpus: https://docs.laros
 | `canon task <init\|status\|context\|lock-spec\|verify\|finish\|abort> [--json] [--draft] [--all] [--task <path>]` | Manage `.canon/task.canon` contracts (`--mode`, `--area`, `--allow-spec`, `--allow-code`, `--allow-weaken`, `--phase <spec\|code>`, `--blind-spec-reads`, `--concurrency`). |
 | `canon hook pre-tool [--decision <id>] [--format <claude\|antigravity>] [--spec-lock-mode <deny\|ask>]` | `PreToolUse` guardrail for protected specs, active task scopes, heredoc-aware shell commands, and `--no-verify` blocks. |
 | `canon exports [--file <path>]... [--area <name>]... [--json]` | Catalog exported TypeScript declarations (following barrel re-exports, aliases, `.js` ESM specifiers, `export * as ns`, and `export default`) with compact signatures and leading JSDoc summaries. |
-| `canon docs [--skill \| --review]` | Print this offline `LLMS.md` reference (or `SKILL.md` / spec-reviewer checklist) directly from the `canon` binary. |
+| `canon docs [--full \| --list \| --skill \| --review \| <page>]` | Print offline docs from the `canon` binary: compact `LLMS.md` (default), entire `docs/` corpus (`--full`/`--all`), page slugs (`--list`), a single page (`<page>`), `SKILL.md` (`--skill`), or spec-reviewer checklist (`--review`). |
 | `canon skill [print\|install [--global] [--dir <path>]]` | Print or install `SKILL.md` into `.agents/skills/canon/` and `.claude/skills/canon/` (or `--global` in `$HOME`). |
 
 Exit codes: `0` ok (or Antigravity `{ decision: "allow" | "force_ask" | "deny" }` JSON) · `1` spec/test/fmt/strict-diff failure · `2` usage/syntax/blocked Claude hook · `3` runner crash.
@@ -123,3 +123,13 @@ scan_secrets = true                  # @laros/celo/ci secret scanning (E527)
 - Lifecycle: `canon task init [--phase spec --blind-spec-reads]` -> `canon task context` -> edit scoped specs -> `canon task lock-spec` -> implement scoped code -> `canon task verify` -> `canon task finish` (or `canon task abort`).
 - `allow_spec`: `area::symbol`, `+area::symbol`, `+rule area`, `+example area`, `area::area_header`.
 - `repro`: `example area::"name"` or `law area::name witness "<path>"` on `spec | binds | adapter("<id>")`.
+
+---
+
+## Offline Reference Pages
+
+The full `docs/` corpus is embedded in the `canon` binary:
+
+- `canon docs --full` (alias `--all`): print `LLMS.md` followed by every page listed in `docs/docs.manifest.json`.
+- `canon docs --list`: list all embedded page slugs and labels.
+- `canon docs <page>`: print one page by full slug or basename (e.g. `reference/language-and-types`, `reference/decision-grids`, `reference/built-in-functions`, `reference/state-and-laws`, `reference/grammar`, `reference/diagnostics`, `reference/wire-codecs`, `reference/cli-and-manifest`, `reference/task-contracts`, `testing-and-adapters`, `task-workflow`, `spec-review`, `architecture`, `getting-started`, `case-studies/python-limits`).

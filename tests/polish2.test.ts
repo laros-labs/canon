@@ -532,6 +532,22 @@ describe('Polish Wave 2 — §5 CLI & Packaging Polish', () => {
     expect(runCli(['docs', '--skill']).stdout.trimEnd()).toBe(EMBEDDED_SKILL_MD.trimEnd());
     expect(runCli(['docs', '--review']).stdout.trimEnd()).toBe(EMBEDDED_REVIEW_MD.trimEnd());
     expect(runCli(['docs', '--skill', '--review']).status).toBe(2);
+    const listRes = runCli(['docs', '--list']);
+    expect(listRes.status).toBe(0);
+    expect(listRes.stdout).toContain('reference/wire-codecs');
+    expect(listRes.stdout).toContain('reference/grammar');
+    expect(listRes.stdout).toContain('testing-and-adapters');
+    const wirePage = readFileSync(join(ROOT, 'docs/reference/wire-codecs.md'), 'utf8').trimEnd();
+    expect(runCli(['docs', 'wire-codecs']).status).toBe(0);
+    expect(runCli(['docs', 'wire-codecs']).stdout.trimEnd()).toBe(wirePage);
+    expect(runCli(['docs', 'reference/wire-codecs']).stdout.trimEnd()).toBe(wirePage);
+    const fullRes = runCli(['docs', '--full']);
+    expect(fullRes.status).toBe(0);
+    expect(fullRes.stdout).toContain(EMBEDDED_LLMS_MD.trimEnd());
+    expect(fullRes.stdout).toContain(readFileSync(join(ROOT, 'docs/reference/grammar.md'), 'utf8').trimEnd());
+    expect(fullRes.stdout).toContain(readFileSync(join(ROOT, 'docs/TESTING_AND_ADAPTERS.md'), 'utf8').trimEnd());
+    expect(runCli(['docs', '--full', '--skill']).status).toBe(2);
+    expect(runCli(['docs', 'nonexistent-page']).status).toBe(2);
 
     const tmpDir = mkdtempSync(join(tmpdir(), 'canon-cli-ux-'));
     try {

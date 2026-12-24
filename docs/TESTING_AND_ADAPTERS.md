@@ -10,7 +10,9 @@ Save a minimal stateful spec as `specs/counter.canon`.
 canon 0.9
 
 area counter
-  binds adapter memory = "../tests/counter.adapter.ts"::counterAdapter with { int: "number" }
+  binds adapter memory = "../tests/counter.adapter.ts"::counterAdapter with {
+    int: "number",
+  }
 
 type Step = Int where self >= 1 and self <= 5
 

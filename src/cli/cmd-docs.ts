@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { EMBEDDED_DOC_PAGES, type EmbeddedDocPage } from './embedded-docs-pages.ts';
 import { EMBEDDED_LLMS_MD } from './embedded-llms.ts';
 import { EMBEDDED_REVIEW_MD } from './embedded-review.ts';
 import { EMBEDDED_SKILL_MD } from './embedded-skill.ts';
@@ -8,13 +9,28 @@ import { EMBEDDED_SKILL_MD } from './embedded-skill.ts';
 function docsUsage(): string {
   return [
     'Usage:',
-    '  canon docs [--skill | --review]',
+    '  canon docs [--full | --list | --skill | --review | <page>]',
     '',
     'Options:',
-    '  --skill      Print SKILL.md instead of LLMS.md',
-    '  --review     Print SPEC_REVIEW.md (spec-reviewer checklist) instead of LLMS.md',
-    '  -h, --help   Show this help message',
+    '  --full, --all  Print LLMS.md followed by all embedded docs/ pages',
+    '  --list         List available embedded documentation page slugs',
+    '  --skill        Print SKILL.md instead of LLMS.md',
+    '  --review       Print SPEC_REVIEW.md (spec-reviewer checklist) instead of LLMS.md',
+    '  -h, --help     Show this help message',
   ].join('\n');
+}
+
+function findDocPage(query: string): EmbeddedDocPage | undefined {
+  const exact = EMBEDDED_DOC_PAGES.find(p => p.slug === query);
+  if (exact !== undefined) return exact;
+  const lower = query.toLowerCase();
+  const ci = EMBEDDED_DOC_PAGES.find(p => p.slug.toLowerCase() === lower);
+  if (ci !== undefined) return ci;
+  return EMBEDDED_DOC_PAGES.find(p => {
+    const slash = p.slug.lastIndexOf('/');
+    const base = slash >= 0 ? p.slug.slice(slash + 1) : p.slug;
+    return base.toLowerCase() === lower;
+  });
 }
 
 function skillUsage(): string {
@@ -37,25 +53,52 @@ function writeOutText(text: string): void {
   process.stdout.write(text.endsWith('\n') ? text : `${text}\n`);
 }
 
-/** Handles `canon docs [--skill | --review]` and alias `canon llms`. */
+/** Handles `canon docs [--full | --list | --skill | --review | <page>]` and alias `canon llms`. */
 export function runDocs(argv: readonly string[]): number {
-  let mode: 'llms' | 'skill' | 'review' | null = null;
+  let mode: 'llms' | 'full' | 'list' | 'skill' | 'review' | 'page' | null = null;
+  let pageQuery: string | null = null;
   for (const arg of argv) {
     if (arg === '--help' || arg === '-h') {
       console.log(docsUsage());
       return 0;
     }
-    if (arg === '--skill' || arg === '--review') {
-      const nextMode = arg === '--skill' ? 'skill' : 'review';
+    if (arg === '--skill' || arg === '--review' || arg === '--full' || arg === '--all' || arg === '--list') {
+      const nextMode = arg === '--skill' ? 'skill' : arg === '--review' ? 'review' : arg === '--list' ? 'list' : 'full';
       if (mode !== null && mode !== nextMode) {
-        console.error(`canon docs: "--skill" and "--review" cannot be combined\n${docsUsage()}`);
+        console.error(`canon docs: options and page arguments cannot be combined\n${docsUsage()}`);
         return 2;
       }
       mode = nextMode;
       continue;
     }
-    console.error(`canon docs: unknown option "${arg}"\n${docsUsage()}`);
-    return 2;
+    if (arg.startsWith('-')) {
+      console.error(`canon docs: unknown option "${arg}"\n${docsUsage()}`);
+      return 2;
+    }
+    if (mode !== null) {
+      console.error(`canon docs: options and page arguments cannot be combined\n${docsUsage()}`);
+      return 2;
+    }
+    mode = 'page';
+    pageQuery = arg;
+  }
+  if (mode === 'list') {
+    writeOutText(EMBEDDED_DOC_PAGES.map(p => `${p.slug} — ${p.label}`).join('\n'));
+    return 0;
+  }
+  if (mode === 'full') {
+    const sections = [EMBEDDED_LLMS_MD.trimEnd(), ...EMBEDDED_DOC_PAGES.map(p => p.content.trimEnd())];
+    writeOutText(sections.join('\n\n---\n\n'));
+    return 0;
+  }
+  if (mode === 'page') {
+    const found = findDocPage(pageQuery!);
+    if (found === undefined) {
+      console.error(`canon docs: unknown page "${pageQuery}". Run "canon docs --list" to see available pages.`);
+      return 2;
+    }
+    writeOutText(found.content);
+    return 0;
   }
   const text = mode === 'skill' ? EMBEDDED_SKILL_MD : mode === 'review' ? EMBEDDED_REVIEW_MD : EMBEDDED_LLMS_MD;
   writeOutText(text);

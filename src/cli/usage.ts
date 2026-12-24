@@ -10,7 +10,7 @@ export function usage(): string {
     '  canon task <init|status|context|lock-spec|verify|finish|abort> [--json] [--draft] [--all] [--task <path>] [--config <path>]',
     '  canon diff [<base_ref>] [--json] [--strict] [--config <path>]',
     '  canon hook pre-tool [--config <path>] [--decision <id>] [--format <claude|antigravity>] [--spec-lock-mode <deny|ask>]',
-    '  canon docs [--skill | --review]',
+    '  canon docs [--full | --list | --skill | --review | <page>]',
     '  canon exports [--file <path>]... [--area <name>]... [--json] [--config <path>]',
     '  canon skill [print | install [--global] [--dir <path>]]',
     '',

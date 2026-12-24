@@ -306,6 +306,67 @@ pub type NonEmptyMap = Map<String, Int> where size(self) >= 1 and size(self) <= 
     expect(rmDefs.NonEmptyMap?.maxItems).toBe(4);
     expect(rmDefs.NonEmptyMap?.minProperties).toBeUndefined();
     expect(rmDefs.NonEmptyMap?.maxProperties).toBeUndefined();
+
+    // Multiple conjoined implies clauses (including via mixin) and multiple contains clauses stay atomically paired
+    const coupledSrc = `
+canon 0.9
+area t8_coupled
+  codec with { field_case: "camel", option: "omit" }
+pub enum Stance = stance_proposed | stance_accepted
+  codec with { enum_variants: { stance_proposed: "proposed", stance_accepted: "accepted" } }
+record BaseImplies { a: Option<String>, b: Option<String> }
+  where self.a != none implies self.b == some("x")
+pub record MultiImplies {
+  ...BaseImplies
+  object_by: Option<String>
+  stance: Option<Stance>
+  xs: List<Int>
+} where (self.object_by != none implies self.stance == some(stance_proposed))
+    and list_any(self.xs, fn(x: Int) => x >= 10)
+    and list_count(self.xs, fn(x: Int) => x >= 1) >= 2
+    and (not list_any(self.xs, fn(x: Int) => x == 99))
+`;
+    const cChk = checkInlineSpec(coupledSrc, 't8_coupled.canon');
+    expect(cChk.errors).toEqual([]);
+    const cDoc = generateJsonSchemaForArea(cChk.program!.areas.get('t8_coupled')!, cChk.program!, { json_schema: 'strict' });
+    const mi = (cDoc.$defs as Record<string, Record<string, unknown>>).MultiImplies!;
+    expect(mi['x-canon-residual-refinements']).toBeUndefined();
+    // Every if/then pair lives inside the same schema object (no orphan { if } or { then } in allOf).
+    const allCondObjs = [mi, ...((mi.allOf as Record<string, unknown>[] | undefined) ?? [])].filter(o => 'if' in o || 'then' in o || 'else' in o);
+    expect(allCondObjs.length).toBe(2);
+    for (const cObj of allCondObjs) {
+      expect('if' in cObj && 'then' in cObj).toBe(true);
+    }
+    const evalIfThen = (obj: Record<string, unknown>, doc: Record<string, unknown>): boolean => {
+      const checkSub = (sub: Record<string, unknown>): boolean => {
+        if (Array.isArray(sub.required) && !sub.required.every(k => Object.hasOwn(doc, String(k)))) return false;
+        if (typeof sub.properties === 'object' && sub.properties !== null) {
+          for (const [pk, pv] of Object.entries(sub.properties as Record<string, Record<string, unknown>>)) {
+            if (Object.hasOwn(doc, pk) && 'const' in pv && doc[pk] !== pv.const) return false;
+          }
+        }
+        return true;
+      };
+      return !checkSub(obj.if as Record<string, unknown>) || checkSub(obj.then as Record<string, unknown>);
+    };
+    const validDoc = { a: 'yes', b: 'x', objectBy: 'alice', stance: 'proposed', xs: [1, 10] };
+    const badFirst = { a: 'yes', b: 'wrong', objectBy: 'alice', stance: 'proposed', xs: [1, 10] };
+    const badSecond = { a: 'yes', b: 'x', objectBy: 'alice', stance: 'accepted', xs: [1, 10] };
+    expect(allCondObjs.every(cObj => evalIfThen(cObj, validDoc))).toBe(true);
+    expect(allCondObjs.every(cObj => evalIfThen(cObj, badFirst))).toBe(false);
+    expect(allCondObjs.every(cObj => evalIfThen(cObj, badSecond))).toBe(false);
+    // Every contains clause on xs stays paired with its own minContains / maxContains.
+    const xsSchema = (mi.properties as Record<string, Record<string, unknown>>).xs!;
+    const allContainsObjs = [xsSchema, ...((xsSchema.allOf as Record<string, unknown>[] | undefined) ?? [])].filter(
+      o => 'contains' in o || 'minContains' in o || 'maxContains' in o,
+    );
+    expect(allContainsObjs.length).toBe(3);
+    for (const cObj of allContainsObjs) {
+      expect('contains' in cObj && ('minContains' in cObj || 'maxContains' in cObj)).toBe(true);
+    }
+    expect(allContainsObjs.some(o => o.minContains === 1 && (o.contains as Record<string, unknown>).minimum === 10)).toBe(true);
+    expect(allContainsObjs.some(o => o.minContains === 2 && (o.contains as Record<string, unknown>).minimum === 1)).toBe(true);
+    expect(allContainsObjs.some(o => o.maxContains === 0 && (o.contains as Record<string, unknown>).const === 99)).toBe(true);
   });
 
   test('CLI canon codegen --target json-schema writes valid parseable Draft 2020-12 schema file', () => {

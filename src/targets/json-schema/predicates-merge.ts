@@ -100,13 +100,40 @@ export function trivialBoolSchema(schema: JsonSchemaObj): boolean | null {
   return null;
 }
 
-/** Merges two JSON Schema fragments cleanly without overwriting colliding keywords. */
+const COUPLED_KEYWORD_GROUPS: readonly (readonly string[])[] = [
+  ['if', 'then', 'else'],
+  ['contains', 'minContains', 'maxContains'],
+];
+
+function pickKeywordGroup(obj: JsonSchemaObj, keys: readonly string[]): JsonSchemaObj | null {
+  const picked: JsonSchemaObj = {};
+  let found = false;
+  for (const k of keys) {
+    if (k in obj) {
+      picked[k] = obj[k];
+      found = true;
+    }
+  }
+  return found ? picked : null;
+}
+
+/** Merges two JSON Schema fragments cleanly without overwriting colliding or splitting coupled keywords. */
 export function mergeJsonSchemaFragments(base: JsonSchemaObj, extra: JsonSchemaObj): JsonSchemaObj {
   if (trivialBoolSchema(base) === true) return extra;
   if (trivialBoolSchema(extra) === true) return base;
   const out: JsonSchemaObj = { ...base };
   const allOfExtra: JsonSchemaObj[] = [];
+  const skipKeys = new Set<string>();
+  for (const group of COUPLED_KEYWORD_GROUPS) {
+    const outGroup = pickKeywordGroup(out, group);
+    const extraGroup = pickKeywordGroup(extra, group);
+    if (outGroup !== null && extraGroup !== null) {
+      for (const k of group) skipKeys.add(k);
+      if (JSON.stringify(outGroup) !== JSON.stringify(extraGroup)) allOfExtra.push(extraGroup);
+    }
+  }
   for (const [k, v] of Object.entries(extra)) {
+    if (skipKeys.has(k)) continue;
     if (k === 'allOf' && Array.isArray(v)) {
       allOfExtra.push(...(v as JsonSchemaObj[]));
       continue;

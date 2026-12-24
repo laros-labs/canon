@@ -28,7 +28,7 @@ canon fmt [--check | --write] [files...]       # Canonical 2-space formatting & 
 canon diff [<base_ref>] [--json] [--strict]    # AST, grid_flips, and target code_surface diff
 canon task <init|status|context|lock-spec|verify|finish|abort> # Scoped task contract workflow
 canon hook pre-tool [--format claude|antigravity]
-canon docs [--skill | --review]                # Print offline LLMS.md, SKILL.md, or review checklist
+canon docs [--full | --list | --skill | --review | <page>] # Print offline LLMS.md, full docs/, single page, SKILL.md, or review checklist
 canon skill [print|install [--global] [--dir <path>]]
 ```
 
