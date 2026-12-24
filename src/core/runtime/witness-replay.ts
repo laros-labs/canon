@@ -197,7 +197,7 @@ function reviveImportedStates(
   return isTopLevel ? relinkDiamondImported(out) : out;
 }
 
-function buildInitialTraceState(
+export function buildInitialTraceState(
   trace: CanonicalTrace,
   oracle: OracleModuleLike,
 ): { readonly state: OracleStateLike; readonly hasCustomLocalOrAtomState: boolean; readonly hasCustomImported: boolean } {

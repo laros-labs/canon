@@ -21,10 +21,10 @@ function emitOptionCheck(
   const oTs = resolveTypeNameTS(t, ctx);
   if (needsBoxedOption(t.elem)) {
     const inner = emitElem(`${v}.value`);
-    return inner !== null ? `{ const ${v}: ${oTs} = ${valExpr}; if (${v}.tag === 'some') { ${inner} } }` : null;
+    return inner !== null ? `{ const ${v} = (${valExpr}) as ${oTs}; if (${v}.tag === 'some') { ${inner} } }` : null;
   }
   const inner = emitElem(v);
-  return inner !== null ? `{ const ${v}: ${oTs} = ${valExpr}; if (${v} !== null) { ${inner} } }` : null;
+  return inner !== null ? `{ const ${v} = (${valExpr}) as ${oTs}; if (${v} !== null) { ${inner} } }` : null;
 }
 
 function emitResultCheck(
@@ -37,7 +37,7 @@ function emitResultCheck(
   const okChk = emitBranch(`${v}.value`, t.ok, true);
   const errChk = emitBranch(`${v}.value`, t.err, false);
   if (okChk === null && errChk === null) return null;
-  return `{ const ${v}: ${resolveTypeNameTS(t, ctx)} = ${valExpr}; if (${v}.ok) { ${okChk ?? ''} } else { ${errChk ?? ''} } }`;
+  return `{ const ${v} = (${valExpr}) as ${resolveTypeNameTS(t, ctx)}; if (${v}.ok) { ${okChk ?? ''} } else { ${errChk ?? ''} } }`;
 }
 
 function emitUnionSwitchCheck(
@@ -56,7 +56,7 @@ function emitUnionSwitchCheck(
     }
     if (argChecks.length > 0) cases.push(`case ${JSON.stringify(vn)}: { ${argChecks.join(' ')} break; }`);
   }
-  return cases.length > 0 ? `{ const ${v}: ${resolveTypeNameTS(t, ctx)} = ${valExpr}; switch (${v}.kind) { ${cases.join(' ')} } }` : null;
+  return cases.length > 0 ? `{ const ${v} = (${valExpr}) as ${resolveTypeNameTS(t, ctx)}; switch (${v}.kind) { ${cases.join(' ')} } }` : null;
 }
 
 /** Emits a runtime refinement check statement for `valExpr`, or `null` if unrefined. */

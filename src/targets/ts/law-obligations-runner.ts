@@ -26,6 +26,7 @@ import {
   type CoverageWitnessFile,
 } from '../../core/runtime/coverage-witness.ts';
 import { decodeWitness } from '../../core/runtime/witness-decode.ts';
+import { buildInitialTraceState } from '../../core/runtime/witness-replay.ts';
 import { buildFailureCanonicalTrace } from '../../core/runtime/witness-trace.ts';
 import {
   isUnsupportedEvalError,
@@ -199,7 +200,8 @@ export async function runLawObligations(ctx: AreaRunnerContext, opts: RunLawObli
           if (envCheck.disposition !== 'witness_replay_ok') {
             stats.staleInvalidated++;
           } else {
-            const s0 = oracle.createInitialState(w.trace.bounds);
+            const revived = buildInitialTraceState(w.trace, oracle);
+            const s0 = revived.state;
             const rep = replayOracleTraceForLaw(oracle, s0, w.trace.steps, ob.law);
             const decoded = decodeWitness({
               raw: cached.raw,
@@ -218,21 +220,27 @@ export async function runLawObligations(ctx: AreaRunnerContext, opts: RunLawObli
             }
             if (replayOutcome === 'replay_credit_covered') {
               const gIdx = w.guardStepIndex ?? rep.guardStepIndex;
-              const necessary = w.trace.steps.length === 0 || (await checkGuardStepNecessityAsync(w.trace.steps, gIdx, cand => replayOracleTraceForLaw(oracle, s0, cand, ob.law).hitGuard));
-              if (necessary) {
-                if (ob.context === 'adapter_observed' && bound !== undefined) {
-                  const adRes = await replayTraceOnAdapter(ctx, bound, s0, w.trace.steps, w.stateOrigin === 'constructed' && typeof bound.adapter.hydrate === 'function');
-                  if (!adRes.ok) {
-                    emitE506(irLaw, `Adapter "${bound.adapter.name}" diverged on cached witness for "${ob.law}": ${adRes.error}`);
-                    outcomes.push({ ...base, status: 'failed', stateOrigin: w.stateOrigin, witnessPath: relPath, guardHits: 1, attempts: 1, message: adRes.error });
-                    stats.hits++; continue;
-                  }
-                }
-                stats.hits++;
-                cachedPassKind = w.kind;
-                cachedPassOutcome = { ...base, status: 'covered', stateOrigin: w.stateOrigin, witnessPath: relPath, guardHits: 1, attempts: 1 };
-              } else {
+              const hasHydrate = bound === undefined || typeof bound.adapter.hydrate === 'function';
+              const needsHydrate = w.stateOrigin === 'constructed' || revived.hasCustomLocalOrAtomState;
+              if (ob.context === 'adapter_observed' && bound !== undefined && !hasHydrate && needsHydrate) {
                 stats.staleInvalidated++;
+              } else {
+                const necessary = w.trace.steps.length === 0 || (await checkGuardStepNecessityAsync(w.trace.steps, gIdx, cand => replayOracleTraceForLaw(oracle, s0, cand, ob.law).hitGuard));
+                if (necessary) {
+                  if (ob.context === 'adapter_observed' && bound !== undefined) {
+                    const adRes = await replayTraceOnAdapter(ctx, bound, s0, w.trace.steps, needsHydrate && hasHydrate);
+                    if (!adRes.ok) {
+                      emitE506(irLaw, `Adapter "${bound.adapter.name}" diverged on cached witness for "${ob.law}": ${adRes.error}`);
+                      outcomes.push({ ...base, status: 'failed', stateOrigin: w.stateOrigin, witnessPath: relPath, guardHits: 1, attempts: 1, message: adRes.error });
+                      stats.hits++; continue;
+                    }
+                  }
+                  stats.hits++;
+                  cachedPassKind = w.kind;
+                  cachedPassOutcome = { ...base, status: 'covered', stateOrigin: w.stateOrigin, witnessPath: relPath, guardHits: 1, attempts: 1 };
+                } else {
+                  stats.staleInvalidated++;
+                }
               }
             } else {
               stats.staleInvalidated++;
@@ -313,10 +321,11 @@ export async function runLawObligations(ctx: AreaRunnerContext, opts: RunLawObli
 
     // 3. Fresh directed BFS for [reachable].
     const allowEnv = bound === undefined || bound.adapter.supportsEnvActions === true;
-    const allowConstructed = opts.allowConstructedFallback === true && (bound === undefined || typeof bound.adapter.hydrate === 'function');
+    const supportsHydrate = bound === undefined || typeof bound.adapter.hydrate === 'function';
+    const allowConstructed = opts.allowConstructedFallback === true && supportsHydrate;
     let sr: ReturnType<typeof searchReachableLawWitness>;
     try {
-      sr = searchReachableLawWitness({ irLaw, plan: ob.plan, irArea, area, program, oracle, seed, maxDepth, maxNodes, allowEnv, allowConstructed, ...(callExternalFn !== undefined ? { callExternalFn } : {}) });
+      sr = searchReachableLawWitness({ irLaw, plan: ob.plan, irArea, area, program, oracle, seed, maxDepth, maxNodes, allowEnv, supportsHydrate, allowConstructed, ...(callExternalFn !== undefined ? { callExternalFn } : {}) });
     } catch (err) {
       if (isUnsupportedEvalError(err)) {
         outcomes.push({ ...base, status: 'unsupported', guardHits: 0, attempts: 0, message: err instanceof Error ? err.message : String(err) });

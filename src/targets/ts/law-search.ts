@@ -8,30 +8,28 @@
  *   (`stateOrigin: 'reached'`) for `[reachable]` laws; constructed worlds only on opt-in.
  */
 
-import type * as fc from 'fast-check';
-import {
-  buildFullPoolTemplateState,
-  resolveActionCallForState,
-  type ActionCallLike,
-  type OracleModuleLike,
-  type OracleStateLike,
-} from '../../core/adapter-step.ts';
+import type { OracleModuleLike, OracleStateLike } from '../../core/adapter-step.ts';
 import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
 import { enumerateFiniteValues } from '../../core/eval/enumerate.ts';
 import { UnresolvedHoleError, type CanonValue, type StateReaderHooks } from '../../core/eval/values.ts';
 import type { IrArea, IrExpr, IrLaw } from '../../core/ir/types.ts';
-import { classifyConjunctOutcome, type LawAntecedentPlan, type LawConjunctCoverageDetail } from '../../core/law-coverage.ts';
-import type { StateOrigin } from '../../core/law-obligations.ts';
+import type { LawAntecedentPlan } from '../../core/law-coverage.ts';
 import { checkValueMatchesType } from '../../core/runtime/state.ts';
 import { resolveStringSamplePool } from '../../core/string-formats.ts';
-import { deserializeCanonJsonValue, type CanonicalTraceStep } from '../../core/runtime/witness-replay.ts';
-import { makeActionTraceStep } from '../../core/runtime/witness-trace.ts';
 import { compareCodePoints } from '../../core/tokens.ts';
 import { unwrapType, type SemType } from '../../core/types.ts';
 import { canonValueToWire } from './codec-marshal.ts';
 import { evalLawIrExpr, makeOracleStateHooks, sampleLawVarValues } from './eval-bridge.ts';
-import { collectAreaExampleSeeds } from './example-seeds.ts';
-import { safeSample } from './runner-utils.ts';
+import {
+  buildConjunctDetails,
+  evalConjuncts,
+  replayOracleTraceForLaw,
+  searchReachableLawWitness,
+  type ConjunctEval,
+  type LawSearchResult,
+} from './law-search-reachable.ts';
+
+export { replayOracleTraceForLaw, searchReachableLawWitness, type LawSearchResult };
 
 export interface AntecedentSeedHints {
   readonly ints: readonly bigint[];
@@ -159,49 +157,6 @@ export function extractAntecedentSeeds(plan: LawAntecedentPlan): AntecedentSeedH
   return freezeHints(out);
 }
 
-interface ConjunctEval {
-  readonly fullHit: boolean;
-  readonly score: number;
-  readonly evals: readonly boolean[];
-  readonly hits: readonly boolean[];
-}
-
-function evalConjuncts(
-  plan: LawAntecedentPlan,
-  env: ReadonlyMap<string, CanonValue>,
-  irArea: IrArea,
-  area: AreaEnv,
-  program: ProgramEnv,
-  hooksPre: StateReaderHooks,
-  hooksPost?: StateReaderHooks,
-): ConjunctEval {
-  const evals: boolean[] = [];
-  const hits: boolean[] = [];
-  let score = 0;
-  for (const c of plan.conjuncts) {
-    evals.push(true);
-    const v = evalLawIrExpr(c.expr, env, irArea, area, program, hooksPre, hooksPost);
-    const ok = v.kind === 'bool' && v.value;
-    hits.push(ok);
-    if (!ok) {
-      while (evals.length < plan.conjuncts.length) { evals.push(false); hits.push(false); }
-      return { fullHit: false, score, evals, hits };
-    }
-    score++;
-  }
-  return { fullHit: true, score, evals, hits };
-}
-
-function buildConjunctDetails(plan: LawAntecedentPlan, attempts: number, evals: readonly number[], hits: readonly number[]): LawConjunctCoverageDetail[] {
-  return plan.conjuncts.map((c, i) => {
-    const ev = evals[i] ?? 0;
-    const h = hits[i] ?? 0;
-    const code = classifyConjunctOutcome(attempts, ev, h);
-    const status = code === 'conj_no_bindings' ? 'no_bindings' : code === 'conj_short_circuited' ? 'short_circuited' : code === 'conj_eval_false' ? 'always_false' : 'satisfied';
-    return { text: c.text, span: c.span, hits: h, evals: ev, status };
-  });
-}
-
 function buildCandidates(
   vType: SemType,
   hints: AntecedentSeedHints,
@@ -262,22 +217,6 @@ function buildCandidates(
   }
   for (const s of sampleLawVarValues(vType, oracle, oracleState, area, program, numRandom, seed)) push(s);
   return out;
-}
-
-export interface LawSearchResult {
-  readonly status: 'hit_ok' | 'hit_failed' | 'no_hit';
-  readonly stateOrigin: StateOrigin;
-  readonly seed: number;
-  readonly attempts: number;
-  readonly guardHits: number;
-  readonly conjuncts: readonly LawConjunctCoverageDetail[];
-  readonly witnessWireArgs?: readonly unknown[];
-  readonly witnessEnv?: ReadonlyMap<string, CanonValue>;
-  readonly counterexample?: unknown;
-  readonly trace?: readonly CanonicalTraceStep[];
-  readonly guardStepIndex?: number;
-  readonly initialState?: OracleStateLike;
-  readonly message?: string;
 }
 
 /** Directed witness search for `[pure]` and `[any]` conditional laws (boundaries + aliasing + random tail). */
@@ -417,156 +356,4 @@ export function searchPureOrAnyLawWitness(params: {
     ...(firstHitEnv !== undefined ? { witnessEnv: firstHitEnv } : {}),
     ...(firstHitState !== undefined ? { initialState: firstHitState } : {}),
   };
-}
-
-function collectEnabledCalls(
-  state: OracleStateLike, oracle: OracleModuleLike, area: AreaEnv, program: ProgramEnv,
-  allowEnv: boolean, seed: number, maxSteps: number,
-): ActionCallLike[] {
-  const out: ActionCallLike[] = [];
-  const seen = new Set<string>();
-  const add = (raw: ActionCallLike): void => {
-    const mapped = resolveActionCallForState(raw, state, area, program, oracle.canonEq);
-    if (!allowEnv && oracle.ACTION_META[mapped.action]?.isEnv === true) return;
-    if (!oracle.canRunAction(state, mapped)) return;
-    const key = `${mapped.action}:${oracle.serializeCanonJson(mapped.args)}`;
-    if (!seen.has(key)) { seen.add(key); out.push(mapped); }
-  };
-  if (oracle.arbActionByName !== undefined) {
-    for (const [ai, name] of Object.keys(oracle.arbActionByName).sort(compareCodePoints).entries()) {
-      if (oracle.canSampleAction?.[name]?.(state) === false) continue;
-      const fn = oracle.arbActionByName[name];
-      if (fn === undefined) continue;
-      try { for (const c of safeSample(fn(state) as fc.Arbitrary<ActionCallLike>, 6, (seed + ai * 17) | 0)) add(c); } catch { /* empty pool */ }
-    }
-  }
-  if (out.length === 0) {
-    try { for (const c of safeSample(oracle.arbActionCall(state) as fc.Arbitrary<ActionCallLike>, 12, seed)) add(c); }
-    catch {
-      try { for (const c of safeSample(oracle.arbActionCall(buildFullPoolTemplateState(state, maxSteps)) as fc.Arbitrary<ActionCallLike>, 12, seed)) add(c); }
-      catch { /* no actions */ }
-    }
-  }
-  return out;
-}
-
-/** Replays an action trace on the oracle to check whether `lawName`'s guard fired or failed. */
-export function replayOracleTraceForLaw(
-  oracle: OracleModuleLike, initialState: OracleStateLike, steps: readonly CanonicalTraceStep[], lawName: string,
-): { readonly hitGuard: boolean; readonly failed: boolean; readonly guardStepIndex: number; readonly valid: boolean } {
-  let cur = initialState;
-  let mem = oracle.initLawMemory(cur);
-  let hitGuard = false;
-  let guardStepIndex = -1;
-  const initHits: Record<string, number> = {};
-  const initFail = oracle.checkInitialLaws(cur, mem, { hits: initHits });
-  if ((initHits[lawName] ?? 0) > 0) { hitGuard = true; guardStepIndex = 0; }
-  if (initFail !== null && initFail.law === lawName) return { hitGuard: true, failed: true, guardStepIndex: 0, valid: true };
-  for (let i = 0; i < steps.length; i++) {
-    const st = steps[i]!;
-    const call: ActionCallLike = { action: st.action ?? '', args: (deserializeCanonJsonValue(st.args ?? {}) ?? {}) as Readonly<Record<string, unknown>> };
-    if (!oracle.canRunAction(cur, call)) return { hitGuard, failed: false, guardStepIndex, valid: false };
-    const stepRes = oracle.stepAction(cur, call);
-    const nextMem = oracle.advanceLawMemory(mem, stepRes.nextState);
-    const stepHits: Record<string, number> = {};
-    const fail = oracle.checkStepLaws(cur, call, stepRes.nextState, stepRes.outcome, nextMem, { hits: stepHits });
-    if ((stepHits[lawName] ?? 0) > 0 && !hitGuard) { hitGuard = true; guardStepIndex = i; }
-    if (fail !== null && fail.law === lawName) return { hitGuard: true, failed: true, guardStepIndex: i, valid: true };
-    cur = stepRes.nextState; mem = nextMem;
-  }
-  return { hitGuard, failed: false, guardStepIndex, valid: true };
-}
-
-/**
- * Bounded BFS + conjunct-progress priority search for `[reachable]` conditional laws.
- * Searches fresh worlds (`stateOrigin: 'reached'`) first; constructed worlds only on opt-in.
- */
-export function searchReachableLawWitness(params: {
-  readonly irLaw: IrLaw; readonly plan: LawAntecedentPlan; readonly irArea: IrArea; readonly area: AreaEnv;
-  readonly program: ProgramEnv; readonly oracle: OracleModuleLike; readonly seed: number;
-  readonly maxDepth: number; readonly maxNodes: number; readonly allowEnv: boolean;
-  readonly allowConstructed?: boolean; readonly callExternalFn?: StateReaderHooks['callExternalFn'];
-}): LawSearchResult {
-  const { irLaw, plan, irArea, area, program, oracle, seed, maxDepth, maxNodes, allowEnv, callExternalFn } = params;
-  const evalsCount = Array.from({ length: plan.conjuncts.length }, () => 0);
-  const hitsCount = Array.from({ length: plan.conjuncts.length }, () => 0);
-  let attempts = 0;
-
-  const scoreConj = (pre: OracleStateLike, next: OracleStateLike): ConjunctEval => {
-    attempts++;
-    try {
-      const r = evalConjuncts(plan, new Map(), irArea, area, program, makeOracleStateHooks(pre, area, program, callExternalFn), makeOracleStateHooks(next, area, program, callExternalFn));
-      for (let i = 0; i < plan.conjuncts.length; i++) {
-        if (r.evals[i]) evalsCount[i] = (evalsCount[i] ?? 0) + 1;
-        if (r.hits[i]) hitsCount[i] = (hitsCount[i] ?? 0) + 1;
-      }
-      return r;
-    } catch {
-      return { fullHit: false, score: 0, evals: plan.conjuncts.map(() => false), hits: plan.conjuncts.map(() => false) };
-    }
-  };
-
-  interface Node { root: OracleStateLike; state: OracleStateLike; mem: readonly boolean[]; trace: readonly CanonicalTraceStep[]; score: number; depth: number; seq: number; }
-  const runBfs = (roots: readonly OracleStateLike[], origin: StateOrigin): LawSearchResult | null => {
-    const visited = new Set<string>();
-    const frontier: Node[] = [];
-    let seq = 0;
-    for (const root of roots) {
-      const key = oracle.serializeCanonJson(root);
-      if (visited.has(key)) continue;
-      visited.add(key);
-      const mem0 = oracle.initLawMemory(root);
-      const initHits: Record<string, number> = {};
-      const initFail = oracle.checkInitialLaws(root, mem0, { hits: initHits });
-      const initScore = scoreConj(root, root);
-      if (initFail !== null && initFail.law === irLaw.name) {
-        return { status: 'hit_failed', stateOrigin: origin, seed, attempts, guardHits: 1, conjuncts: buildConjunctDetails(plan, attempts, evalsCount, hitsCount), trace: [], initialState: root, counterexample: initFail.witness, message: `Reachable law "${irLaw.name}" failed at initial state` };
-      }
-      if ((initHits[irLaw.name] ?? 0) > 0) {
-        return { status: 'hit_ok', stateOrigin: origin, seed, attempts, guardHits: 1, conjuncts: buildConjunctDetails(plan, attempts, evalsCount, hitsCount), trace: [], initialState: root };
-      }
-      frontier.push({ root, state: root, mem: mem0, trace: [], score: initScore.score, depth: 0, seq: seq++ });
-    }
-    let expanded = 0;
-    while (frontier.length > 0 && expanded < maxNodes) {
-      frontier.sort((a, b) => (b.score !== a.score ? b.score - a.score : a.depth !== b.depth ? a.depth - b.depth : a.seq - b.seq));
-      const node = frontier.shift()!;
-      if (node.depth >= maxDepth) continue;
-      expanded++;
-      for (const call of collectEnabledCalls(node.state, oracle, area, program, allowEnv, (seed + expanded * 131) | 0, maxDepth)) {
-        let stepRes;
-        try { stepRes = oracle.stepAction(node.state, call); } catch { continue; }
-        const nextMem = oracle.advanceLawMemory(node.mem, stepRes.nextState);
-        const nextTrace = [...node.trace, makeActionTraceStep(call)];
-        const stepHits: Record<string, number> = {};
-        const stepFail = oracle.checkStepLaws(node.state, call, stepRes.nextState, stepRes.outcome, nextMem, { hits: stepHits });
-        const conj = scoreConj(node.state, stepRes.nextState);
-        if (stepFail !== null && stepFail.law === irLaw.name) {
-          return { status: 'hit_failed', stateOrigin: origin, seed, attempts, guardHits: 1, conjuncts: buildConjunctDetails(plan, attempts, evalsCount, hitsCount), trace: nextTrace, guardStepIndex: nextTrace.length - 1, initialState: node.root, counterexample: stepFail.witness, message: `Reachable law "${irLaw.name}" failed after ${nextTrace.length} step(s)` };
-        }
-        if ((stepHits[irLaw.name] ?? 0) > 0) {
-          return { status: 'hit_ok', stateOrigin: origin, seed, attempts, guardHits: 1, conjuncts: buildConjunctDetails(plan, attempts, evalsCount, hitsCount), trace: nextTrace, guardStepIndex: nextTrace.length - 1, initialState: node.root };
-        }
-        const sk = oracle.serializeCanonJson(stepRes.nextState);
-        if (!visited.has(sk) && visited.size < maxNodes * 4) {
-          visited.add(sk);
-          frontier.push({ root: node.root, state: stepRes.nextState, mem: nextMem, trace: nextTrace, score: Math.max(node.score, conj.score), depth: node.depth + 1, seq: seq++ });
-        }
-      }
-    }
-    return null;
-  };
-
-  const freshRoots: OracleStateLike[] = [oracle.createInitialState()];
-  const { states: exRoots } = collectAreaExampleSeeds(area, program, oracle, allowEnv, freshRoots);
-  const reached = runBfs([...freshRoots, ...exRoots], 'reached');
-  if (reached !== null) return reached;
-  if (params.allowConstructed === true) {
-    const built = safeSample(oracle.arbValidWorld() as fc.Arbitrary<OracleStateLike>, 8, seed);
-    if (built.length > 0) {
-      const cRes = runBfs(built, 'constructed');
-      if (cRes !== null) return cRes;
-    }
-  }
-  return { status: 'no_hit', stateOrigin: 'reached', seed, attempts, guardHits: 0, conjuncts: buildConjunctDetails(plan, attempts, evalsCount, hitsCount) };
 }

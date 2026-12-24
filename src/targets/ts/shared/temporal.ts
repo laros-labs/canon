@@ -35,7 +35,15 @@ export const TS_FORMAT_ISO_DURATION_HELPER_LINES: readonly string[] = [
 
 export const TS_IS_ISO_TIMESTAMP_HELPER_LINES: readonly string[] = [
   'function _canonIsValidIsoTimestamp(s: string): boolean {',
-  '  return s.length > 0 && !Number.isNaN(Date.parse(s));',
+  '  const m = /^(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2}):(\\d{2})(?:\\.\\d+)?(Z|[+-](\\d{2}):(\\d{2}))$/.exec(s);',
+  '  if (!m) return false;',
+  '  const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);',
+  '  const h = Number(m[4]), mi = Number(m[5]), sec = Number(m[6]);',
+  '  if (mo < 1 || mo > 12 || h > 23 || mi > 59 || sec > 59) return false;',
+  '  if (m[8] !== undefined && (Number(m[8]) > 23 || Number(m[9]) > 59)) return false;',
+  '  const leap = y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0);',
+  '  const dim = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][mo - 1]!;',
+  '  return d >= 1 && d <= dim;',
   '}',
 ];
 

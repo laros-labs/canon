@@ -75,7 +75,8 @@ export function applyCliCodegenFeatures(
       if (id !== 'ts' && id !== 'python') continue;
       const prev = out[id] ?? {};
       const prevCodegen = (typeof prev.codegen === 'object' && prev.codegen !== null ? prev.codegen : {}) as Record<string, unknown>;
-      out[id] = { ...prev, features: cliFeatures, codegen: { ...prevCodegen, features: cliFeatures } };
+      const { area_features: _overrideAreaFeatures, ...restCodegen } = prevCodegen;
+      out[id] = { ...prev, features: cliFeatures, codegen: { ...restCodegen, features: cliFeatures } };
     }
   }
   return out;

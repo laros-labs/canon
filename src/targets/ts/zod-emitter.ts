@@ -183,6 +183,7 @@ export function generateTsZodCode(ctx: EmitContext): string {
 
     assertZodWireSchemaPure(schemaExpr, `${td.tsName}WireSchema`);
 
+    declLines.push(`/** Wire-shape Zod schema for ${td.origName} — validates JSON/wire inputs before passing to pure app rules. */`);
     if (isRec) {
       typeLines.push(`${pubOnly ? 'export ' : exp}type ${td.tsName}Wire = ${emitZodTypeTS(td.semType, state, opts, 'wire', true)};`);
       declLines.push(`${exp}const ${td.tsName}WireSchema: z.ZodType<${td.tsName}Wire> = z.lazy(() => ${schemaExpr});`);
@@ -197,6 +198,7 @@ export function generateTsZodCode(ctx: EmitContext): string {
         typeLines.push(`${pubOnly ? 'export ' : exp}type ${dTypeName} = ${emitZodTypeTS(td.semType, state, opts, 'domain', true)};`);
         const decExpr = emitCodecConvertExpr('_w', td.semType, state, opts, 'decode', true);
         const encExpr = emitCodecConvertExpr('_d', td.semType, state, opts, 'encode', true);
+        declLines.push(`/** Wire <-> domain Zod codec for ${td.origName} — decodes wire inputs into domain shapes for store/domain functions. */`);
         declLines.push(
           `${exp}const ${td.tsName}Codec = z.codec(${td.tsName}WireSchema, z.custom<${dTypeName}>(), { decode: (_w: ${wTypeRef}): ${dTypeName} => ${decExpr} as ${dTypeName}, encode: (_d: ${dTypeName}): ${wTypeRef} => ${encExpr} as ${wTypeRef} });`,
         );

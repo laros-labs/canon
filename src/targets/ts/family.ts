@@ -80,6 +80,7 @@ const STORE_SHARED_KEYS: readonly string[] = [
 
 export interface TsFamilyCompileOptions {
   readonly features?: readonly TsFeature[];
+  readonly area_features?: Readonly<Record<string, readonly TsFeature[]>>;
   readonly codec?: CodecOptions;
   readonly defaultOutDir?: string;
   readonly skipRuntimeShake?: boolean;
@@ -98,15 +99,15 @@ function pickDefined(
   return out;
 }
 
-function normalizeTsFeatures(raw: unknown): readonly TsFeature[] {
+function normalizeTsFeatures(raw: unknown, label = 'TypeScript target "features"'): readonly TsFeature[] {
   if (raw === undefined) return ['oracle'];
   if (!Array.isArray(raw) || raw.length === 0) {
-    throw new Error('TypeScript target "features" must be a non-empty array of: app, zod, store, oracle, adapter');
+    throw new Error(`${label} must be a non-empty array of: app, zod, store, oracle, adapter`);
   }
   const seen = new Set<TsFeature>();
   for (const item of raw) {
     if (typeof item !== 'string' || !Object.hasOwn(TS_FEATURE_TO_CORE, item)) {
-      throw new Error(`Unsupported feature "${String(item)}" for target "ts" (allowed: app, zod, store, oracle, adapter)`);
+      throw new Error(`Unsupported feature "${String(item)}" in ${label} for target "ts" (allowed: app, zod, store, oracle, adapter)`);
     }
     const feat = item as TsFeature;
     const coreFeat = TS_FEATURE_TO_CORE[feat];
@@ -116,6 +117,24 @@ function normalizeTsFeatures(raw: unknown): readonly TsFeature[] {
     seen.add(feat);
   }
   return CANONICAL_TS_FEATURE_ORDER.filter(f => seen.has(f));
+}
+
+function normalizeTsAreaFeatures(raw: unknown): ReadonlyMap<string, readonly TsFeature[]> {
+  const out = new Map<string, readonly TsFeature[]>();
+  if (raw === undefined) return out;
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    throw new Error('TypeScript target "area_features" must be a table mapping area names to feature arrays');
+  }
+  for (const [areaName, list] of Object.entries(raw as Record<string, unknown>)) {
+    if (list === undefined) continue;
+    out.set(areaName, normalizeTsFeatures(list, `TypeScript target "area_features.${areaName}"`));
+  }
+  return out;
+}
+
+function scopeProgramAreas(program: ProgramEnv, allowedAreas: ReadonlySet<string>): ProgramEnv {
+  if (allowedAreas.size === program.areaOrder.length) return program;
+  return { ...program, areaOrder: program.areaOrder.filter(a => allowedAreas.has(a.areaName)) };
 }
 
 function resolveAreaDir(areaName: string, defaultOutDir: string, areas: unknown): string {
@@ -139,14 +158,26 @@ export function compileTsFamily(
       : undefined
   ) as Readonly<Record<string, unknown>> | undefined;
 
-  const features = normalizeTsFeatures(opts.features ?? rawCodegen?.features);
-  const caps = buildTargetCapabilities('fam_ts', features.map(f => TS_FEATURE_TO_CORE[f]));
+  const defaultFeatures = normalizeTsFeatures(opts.features ?? rawCodegen?.features);
+  const areaOverrides = normalizeTsAreaFeatures(opts.area_features ?? rawCodegen?.area_features);
+  const areasByFeature = new Map<TsFeature, Set<string>>();
   for (const area of program.areaOrder) {
+    const areaFeatures = areaOverrides.get(area.areaName) ?? defaultFeatures;
+    const caps = buildTargetCapabilities('fam_ts', areaFeatures.map(f => TS_FEATURE_TO_CORE[f]));
     const { validation } = lowerAndValidateExecution(area, program, caps);
     if (validation.diagnostics.some(d => d.code === 'PLAN_UNSUPPORTED_OP' || d.code === 'PLAN_GHOST_LEAK' || d.code === 'PLAN_MISSING_BINDING')) {
       throw new Error(validation.diagnostics.map(d => `${d.code}: ${d.message}`).join('; '));
     }
+    for (const f of areaFeatures) {
+      let set = areasByFeature.get(f);
+      if (set === undefined) {
+        set = new Set<string>();
+        areasByFeature.set(f, set);
+      }
+      set.add(area.areaName);
+    }
   }
+  const features = CANONICAL_TS_FEATURE_ORDER.filter(f => (areasByFeature.get(f)?.size ?? 0) > 0);
   const codec = opts.codec;
   const defaultOutDir = typeof opts.defaultOutDir === 'string' ? opts.defaultOutDir : '';
   const skipRuntimeShake = opts.skipRuntimeShake === true;
@@ -162,6 +193,7 @@ export function compileTsFamily(
   };
 
   for (const feature of features) {
+    const featureProgram = scopeProgramAreas(program, areasByFeature.get(feature)!);
     switch (feature) {
       case 'app': {
         const appCodegen = pickDefined(rawCodegen, APP_ONLY_KEYS);
@@ -171,7 +203,7 @@ export function compileTsFamily(
           ...(codec !== undefined ? { codec } : {}),
           ...(Object.keys(appCodegen).length > 0 ? { codegen: appCodegen } : {}),
         };
-        for (const f of tsAppEmitter.emitProgram!(program, appOpts)) pushUnique(f);
+        for (const f of tsAppEmitter.emitProgram!(featureProgram, appOpts)) pushUnique(f);
         break;
       }
       case 'zod': {
@@ -184,7 +216,7 @@ export function compileTsFamily(
           ...(codec !== undefined ? { codec } : {}),
           ...(Object.keys(zodCodegen).length > 0 ? { codegen: zodCodegen } : {}),
         };
-        for (const f of tsZodEmitter.emitProgram!(program, zodOpts)) pushUnique(f);
+        for (const f of tsZodEmitter.emitProgram!(featureProgram, zodOpts)) pushUnique(f);
         break;
       }
       case 'store': {
@@ -196,7 +228,7 @@ export function compileTsFamily(
           defaultOutDir,
           ...(Object.keys(storeCodegen).length > 0 ? { codegen: storeCodegen } : {}),
         };
-        for (const f of tsStoreEmitter.emitProgram!(program, storeOpts)) pushUnique(f);
+        for (const f of tsStoreEmitter.emitProgram!(featureProgram, storeOpts)) pushUnique(f);
         break;
       }
       case 'adapter': {
@@ -209,14 +241,14 @@ export function compileTsFamily(
           ...(codec !== undefined ? { codec } : {}),
           ...(Object.keys(adapterCodegen).length > 0 ? { codegen: adapterCodegen } : {}),
         };
-        for (const f of tsAdapterEmitter.emitProgram!(program, adapterOpts)) pushUnique(f);
+        for (const f of tsAdapterEmitter.emitProgram!(featureProgram, adapterOpts)) pushUnique(f);
         break;
       }
       case 'oracle': {
         const oracleOutDir = typeof rawCodegen?.out_dir === 'string' ? rawCodegen.out_dir : defaultOutDir;
-        for (const area of program.areaOrder) {
+        for (const area of featureProgram.areaOrder) {
           const dir = resolveAreaDir(area.areaName, oracleOutDir, rawCodegen?.areas);
-          for (const f of tsOracleEmitter.emitArea!({ area, program })) {
+          for (const f of tsOracleEmitter.emitArea!({ area, program: featureProgram })) {
             pushUnique({ path: dir.length > 0 ? `${dir}/${f.path}` : f.path, content: f.content });
           }
         }

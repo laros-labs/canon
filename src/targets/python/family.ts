@@ -22,6 +22,7 @@ export type PyFeature = 'app' | 'pydantic' | 'store' | 'oracle' | 'adapter';
 
 export interface PyFamilyCompileOptions {
   readonly features?: readonly PyFeature[];
+  readonly area_features?: Readonly<Record<string, readonly PyFeature[]>>;
   readonly out_dir?: string;
   readonly areas?: Readonly<Record<string, string>>;
   readonly codec?: unknown;
@@ -56,19 +57,40 @@ const FOREIGN_FEATURE_TO_CORE: Readonly<Record<string, TargetFeature>> = {
   zod: 'feat_zod',
 };
 
-function normalizePyFeatures(raw?: readonly PyFeature[]): readonly PyFeature[] {
+function normalizePyFeatures(raw?: readonly PyFeature[], label = 'target "python"'): readonly PyFeature[] {
   const input = raw === undefined ? (['oracle'] as const) : raw;
+  if (!Array.isArray(input) || input.length === 0) {
+    throw new Error(`Expected non-empty feature list for ${label}. Valid features: ${CANONICAL_PY_FEATURE_ORDER.join(', ')}.`);
+  }
   const seen = new Set<PyFeature>();
   for (const feat of input) {
     const coreFeat = PY_FEATURE_TO_CORE[feat] ?? FOREIGN_FEATURE_TO_CORE[feat];
     if (coreFeat === undefined || !isTargetFeatureAllowed('fam_python', coreFeat)) {
       throw new Error(
-        `Feature "${String(feat)}" is not allowed for target "python". Valid features: ${CANONICAL_PY_FEATURE_ORDER.join(', ')}.`,
+        `Feature "${String(feat)}" is not allowed for ${label}. Valid features: ${CANONICAL_PY_FEATURE_ORDER.join(', ')}.`,
       );
     }
     seen.add(feat as PyFeature);
   }
   return CANONICAL_PY_FEATURE_ORDER.filter(f => seen.has(f));
+}
+
+function normalizePyAreaFeatures(raw: unknown): ReadonlyMap<string, readonly PyFeature[]> {
+  const out = new Map<string, readonly PyFeature[]>();
+  if (raw === undefined) return out;
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    throw new Error('Python target "area_features" must be a table mapping area names to feature arrays.');
+  }
+  for (const [areaName, list] of Object.entries(raw as Record<string, unknown>)) {
+    if (list === undefined) continue;
+    out.set(areaName, normalizePyFeatures(list as readonly PyFeature[], `target "python" area_features.${areaName}`));
+  }
+  return out;
+}
+
+function scopeProgramAreas(program: ProgramEnv, allowedAreas: ReadonlySet<string>): ProgramEnv {
+  if (allowedAreas.size === program.areaOrder.length) return program;
+  return { ...program, areaOrder: program.areaOrder.filter(a => allowedAreas.has(a.areaName)) };
 }
 
 function joinDir(dir: string, file: string): string {
@@ -96,25 +118,38 @@ export function compilePythonFamily(
   options?: PyFamilyCompileOptions | Readonly<Record<string, unknown>>,
 ): readonly EmittedFile[] {
   const opts = readFamilyOptions(options);
-  const features = normalizePyFeatures(opts.features);
-  const caps = buildTargetCapabilities('fam_python', features.map(f => PY_FEATURE_TO_CORE[f]!));
+  const defaultFeatures = normalizePyFeatures(opts.features);
+  const areaOverrides = normalizePyAreaFeatures(opts.area_features);
+  const areasByFeature = new Map<PyFeature, Set<string>>();
   for (const area of program.areaOrder) {
+    const areaFeatures = areaOverrides.get(area.areaName) ?? defaultFeatures;
+    const caps = buildTargetCapabilities('fam_python', areaFeatures.map(f => PY_FEATURE_TO_CORE[f]!));
     const { validation } = lowerAndValidateExecution(area, program, caps);
     if (validation.diagnostics.some(d => d.code === 'PLAN_UNSUPPORTED_OP' || d.code === 'PLAN_GHOST_LEAK' || d.code === 'PLAN_MISSING_BINDING')) {
       throw new Error(validation.diagnostics.map(d => `${d.code}: ${d.message}`).join('; '));
     }
+    for (const f of areaFeatures) {
+      let set = areasByFeature.get(f);
+      if (set === undefined) {
+        set = new Set<string>();
+        areasByFeature.set(f, set);
+      }
+      set.add(area.areaName);
+    }
   }
+  const features = CANONICAL_PY_FEATURE_ORDER.filter(f => (areasByFeature.get(f)?.size ?? 0) > 0);
   const defaultDir = opts.out_dir ?? opts.defaultOutDir ?? '';
   const files: EmittedFile[] = [];
 
   for (const feature of features) {
+    const featureProgram = scopeProgramAreas(program, areasByFeature.get(feature)!);
     switch (feature) {
       case 'oracle': {
-        for (const area of program.areaOrder) {
+        for (const area of featureProgram.areaOrder) {
           const dir = opts.areas?.[area.areaName] ?? defaultDir;
           files.push({
             path: joinDir(dir, `${pyModuleName(area.areaName)}.py`),
-            content: generatePythonOracleCode(area, program),
+            content: generatePythonOracleCode(area, featureProgram),
           });
         }
         break;
@@ -123,11 +158,11 @@ export function compilePythonFamily(
         // Pure stdlib app contracts depend only on codec config; never leak companion feature flags.
         const appOpts: Readonly<Record<string, unknown>> | undefined =
           opts.codec !== undefined ? { codec: opts.codec } : undefined;
-        for (const area of program.areaOrder) {
+        for (const area of featureProgram.areaOrder) {
           const dir = opts.areas?.[area.areaName] ?? defaultDir;
           files.push({
             path: joinDir(dir, pyModuleName(area.areaName).replace(/_oracle_gen$/, '_contract.py')),
-            content: generatePythonAppCode({ area, program, ...(appOpts !== undefined ? { options: appOpts } : {}) }),
+            content: generatePythonAppCode({ area, program: featureProgram, ...(appOpts !== undefined ? { options: appOpts } : {}) }),
           });
         }
         break;
@@ -147,7 +182,7 @@ export function compilePythonFamily(
           ...(opts.codec !== undefined ? { codec: opts.codec } : {}),
           ...(opts.defaultOutDir !== undefined ? { defaultOutDir: opts.defaultOutDir } : {}),
         };
-        files.push(...(pythonPydanticEmitter.emitProgram?.(program, pydanticOpts) ?? []));
+        files.push(...(pythonPydanticEmitter.emitProgram?.(featureProgram, pydanticOpts) ?? []));
         break;
       }
       case 'store': {
@@ -162,7 +197,7 @@ export function compilePythonFamily(
           codegen: storeCfg,
           ...(opts.defaultOutDir !== undefined ? { defaultOutDir: opts.defaultOutDir } : {}),
         };
-        files.push(...generatePythonStoreFiles(program, storeOpts));
+        files.push(...generatePythonStoreFiles(featureProgram, storeOpts));
         break;
       }
       case 'adapter': {
@@ -175,7 +210,7 @@ export function compilePythonFamily(
           codegen: adapterCfg,
           ...(opts.defaultOutDir !== undefined ? { defaultOutDir: opts.defaultOutDir } : {}),
         };
-        files.push(...generatePythonAdapterProgram(program, adapterOpts));
+        files.push(...generatePythonAdapterProgram(featureProgram, adapterOpts));
         break;
       }
     }

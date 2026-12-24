@@ -47,6 +47,7 @@ const FEATURE_TO_TARGET_FEATURE: Readonly<Record<string, TargetFeature>> = Objec
 
 export interface TsFamilyCodegenConfig {
   readonly features?: readonly TsFeatureName[];
+  readonly area_features?: Readonly<Record<string, readonly TsFeatureName[]>>;
   readonly out_dir?: string;
   readonly runtime?: TsAppRuntimeMode;
   readonly split?: readonly TsAppSplitKind[];
@@ -73,6 +74,7 @@ export interface TsFamilyCodegenConfig {
 
 export interface PythonFamilyCodegenConfig {
   readonly features?: readonly PyFeatureName[];
+  readonly area_features?: Readonly<Record<string, readonly PyFeatureName[]>>;
   readonly out_dir?: string;
   readonly areas: Readonly<Record<string, string>>;
   readonly pydantic_file_suffix?: string;
@@ -85,6 +87,7 @@ const VALID_SPLIT_KINDS = new Set<TsAppSplitKind>(DEFAULT_TS_APP_SPLITS);
 
 const ALLOWED_TS_FAMILY_KEYS = new Set([
   'features',
+  'area_features',
   'out_dir',
   'runtime',
   'split',
@@ -111,6 +114,7 @@ const ALLOWED_TS_FAMILY_KEYS = new Set([
 
 const ALLOWED_PYTHON_FAMILY_KEYS = new Set([
   'features',
+  'area_features',
   'out_dir',
   'areas',
   'pydantic_file_suffix',
@@ -121,14 +125,14 @@ const ALLOWED_PYTHON_FAMILY_KEYS = new Set([
 
 function parseFeatureList<F extends string>(
   raw: TomlValue | undefined,
-  section: string,
+  label: string,
   family: TargetFamily,
   allowedNames: readonly F[],
 ): readonly F[] | undefined {
   if (raw === undefined) return undefined;
-  const items = asStringArray(raw, `${section}.features`, []);
+  const items = asStringArray(raw, label, []);
   if (items.length === 0) {
-    throw new CanonConfigError(`Expected "${section}.features" to contain at least one feature.`);
+    throw new CanonConfigError(`Expected "${label}" to contain at least one feature.`);
   }
   const deduped: F[] = [];
   for (const item of items) {
@@ -136,12 +140,31 @@ function parseFeatureList<F extends string>(
     const mapped = Object.hasOwn(FEATURE_TO_TARGET_FEATURE, trimmed) ? FEATURE_TO_TARGET_FEATURE[trimmed] : undefined;
     if (mapped === undefined || !isTargetFeatureAllowed(family, mapped)) {
       throw new CanonConfigError(
-        `Invalid "${section}.features" entry ${JSON.stringify(item)}: expected one of ${allowedNames.map(n => `"${n}"`).join(', ')}.`,
+        `Invalid "${label}" entry ${JSON.stringify(item)}: expected one of ${allowedNames.map(n => `"${n}"`).join(', ')}.`,
       );
     }
     if (!deduped.includes(trimmed as F)) deduped.push(trimmed as F);
   }
   return deduped;
+}
+
+function parseAreaFeaturesTable<F extends string>(
+  raw: TomlValue | undefined,
+  section: string,
+  family: TargetFamily,
+  allowedNames: readonly F[],
+): Readonly<Record<string, readonly F[]>> | undefined {
+  if (raw === undefined) return undefined;
+  const t = asTable(raw, section);
+  const out: Record<string, readonly F[]> = Object.create(null) as Record<string, readonly F[]>;
+  for (const [areaName, rawList] of Object.entries(t)) {
+    const key = areaName.trim();
+    if (key.length === 0) {
+      throw new CanonConfigError(`Expected non-empty area name in "${section}".`);
+    }
+    out[key] = parseFeatureList(rawList, `${section}.${key}`, family, allowedNames)!;
+  }
+  return out;
 }
 
 /** Parses and validates `[codegen.ts]` in `canon.toml`. */
@@ -150,7 +173,8 @@ export function parseTsFamilyCodegenConfig(raw: TomlValue): TsFamilyCodegenConfi
   const t = asTable(raw, section);
   assertKnownKeys(t, ALLOWED_TS_FAMILY_KEYS, section);
 
-  const features = parseFeatureList(t.features, section, 'fam_ts', TS_FEATURE_NAMES);
+  const features = parseFeatureList(t.features, `${section}.features`, 'fam_ts', TS_FEATURE_NAMES);
+  const areaFeatures = parseAreaFeaturesTable(t.area_features, `${section}.area_features`, 'fam_ts', TS_FEATURE_NAMES);
   const rawOutDir = readTomlScalar(t.out_dir, `${section}.out_dir`, 'opt_string');
   const outDir = rawOutDir !== undefined ? validateSafeRelDir(rawOutDir, `${section}.out_dir`) : undefined;
   const runtime = parseEnumOption(t, section, 'runtime', ['shared', 'inline'] as const);
@@ -203,6 +227,7 @@ export function parseTsFamilyCodegenConfig(raw: TomlValue): TsFamilyCodegenConfi
 
   return {
     ...(features !== undefined ? { features } : {}),
+    ...(areaFeatures !== undefined ? { area_features: areaFeatures } : {}),
     ...(outDir !== undefined ? { out_dir: outDir } : {}),
     ...(runtime !== undefined ? { runtime } : {}),
     ...(split !== undefined ? { split } : {}),
@@ -234,7 +259,8 @@ export function parsePythonFamilyCodegenConfig(raw: TomlValue): PythonFamilyCode
   const t = asTable(raw, section);
   assertKnownKeys(t, ALLOWED_PYTHON_FAMILY_KEYS, section);
 
-  const features = parseFeatureList(t.features, section, 'fam_python', PY_FEATURE_NAMES);
+  const features = parseFeatureList(t.features, `${section}.features`, 'fam_python', PY_FEATURE_NAMES);
+  const areaFeatures = parseAreaFeaturesTable(t.area_features, `${section}.area_features`, 'fam_python', PY_FEATURE_NAMES);
   const rawOutDir = readTomlScalar(t.out_dir, `${section}.out_dir`, 'opt_string');
   const outDir = rawOutDir !== undefined ? validateSafeRelDir(rawOutDir, `${section}.out_dir`) : undefined;
   const areas = parseAreasTable(t.areas, `${section}.areas`);
@@ -245,6 +271,7 @@ export function parsePythonFamilyCodegenConfig(raw: TomlValue): PythonFamilyCode
 
   return {
     ...(features !== undefined ? { features } : {}),
+    ...(areaFeatures !== undefined ? { area_features: areaFeatures } : {}),
     ...(outDir !== undefined ? { out_dir: outDir } : {}),
     areas,
     ...(pydanticFileSuffix !== undefined ? { pydantic_file_suffix: pydanticFileSuffix } : {}),

@@ -196,9 +196,14 @@ export function buildCodecHelperBlocks(): readonly NamedHelperBlock[] {
       ],
     },
     {
-      name: '_dMap',
+      name: '_DMapKeyMode',
       lines: [
-        'type _DMapKeyMode = "default" | "decimal" | "timestamp" | { readonly tuple: readonly _DMapKeyMode[] } | { readonly list: _DMapKeyMode };',
+        'export type _DMapKeyMode = "default" | "decimal" | "timestamp" | { readonly tuple: readonly _DMapKeyMode[] } | { readonly list: _DMapKeyMode };',
+      ],
+    },
+    {
+      name: '_dMapKey',
+      lines: [
         'function _dMapKey(v: unknown, mode: _DMapKeyMode = "default"): string {',
         '  if (typeof v === "bigint") return `b:${v.toString()}`;',
         '  if (typeof v === "number") return Object.is(v, -0) ? "n:0" : `n:${String(v)}`;',
@@ -225,6 +230,11 @@ export function buildCodecHelperBlocks(): readonly NamedHelperBlock[] {
         '  }',
         '  return JSON.stringify(v);',
         '}',
+      ],
+    },
+    {
+      name: '_dMap',
+      lines: [
         'function _dMap<K, V>(raw: unknown, path: string, errs: DecodeError[], decK: (v: unknown, p: string) => K, decV: (v: unknown, p: string) => V, mode: _DMapKeyMode = "default"): readonly (readonly [K, V])[] {',
         "  if (!Array.isArray(raw)) { errs.push({ path, message: 'Expected array of [key, value] pairs' }); return []; }",
         '  const seen = new Map<string, number>();',

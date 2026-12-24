@@ -21,11 +21,43 @@ import { typeKey } from './names.ts';
 import type { ZodEmitState } from './zod-types.ts';
 import { emitZodDecimalTS, emitZodTemporalTS } from './zod-v09.ts';
 
-/** Wraps `elemTypeTs` in `readonly ...[]`, parenthesizing whenever `elemTypeTs` starts with `readonly ` (prevents TS1354). */
+/** Returns true when `tsType` contains a `|` or `&` at top level (outside strings, `()`, `[]`, `{}`, `<>`). */
+function hasTopLevelUnionOrIntersection(tsType: string): boolean {
+  let paren = 0;
+  let bracket = 0;
+  let brace = 0;
+  let angle = 0;
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < tsType.length; i++) {
+    const ch = tsType[i]!;
+    if (quote !== null) {
+      if (ch === '\\') {
+        i++;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === '(') paren++;
+    else if (ch === ')') paren = Math.max(0, paren - 1);
+    else if (ch === '[') bracket++;
+    else if (ch === ']') bracket = Math.max(0, bracket - 1);
+    else if (ch === '{') brace++;
+    else if (ch === '}') brace = Math.max(0, brace - 1);
+    else if (ch === '<') angle++;
+    else if (ch === '>' && tsType[i - 1] !== '=') angle = Math.max(0, angle - 1);
+    else if (paren === 0 && bracket === 0 && brace === 0 && angle === 0 && (ch === '|' || ch === '&')) return true;
+  }
+  return false;
+}
+
+/** Wraps `elemTypeTs` in `readonly ...[]`, parenthesizing nested `readonly ` (TS1354) and top-level unions/intersections. */
 export function wrapReadonlyArray(elemTypeTs: string): string {
   const alreadyReadonly = elemTypeTs.trimStart().startsWith('readonly ');
   const placement = tsReadonlyModifier(false, true, alreadyReadonly);
-  return placement === 'ts_ro_emit' ? `readonly ${elemTypeTs}[]` : `readonly (${elemTypeTs})[]`;
+  const wrapParens = placement !== 'ts_ro_emit' || hasTopLevelUnionOrIntersection(elemTypeTs);
+  return wrapParens ? `readonly (${elemTypeTs})[]` : `readonly ${elemTypeTs}[]`;
 }
 
 /** Wraps tuple elements in `readonly [...]` via `tsReadonlyModifier`. */
