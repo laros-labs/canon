@@ -30,7 +30,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
       - name: Determine release status and pin commit SHA
         id: plan
         env:
@@ -108,7 +108,7 @@ jobs:
           ref: ${{ needs.prepare.outputs.release_sha }}
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: '1.5'
@@ -271,7 +271,7 @@ jobs:
           ref: ${{ needs.prepare.outputs.release_sha }}
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: '1.5'

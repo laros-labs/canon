@@ -250,8 +250,10 @@ export function verifySingleExample(
       }
       if (callEntry.kind === 'action' && callEntry.area === area.areaName) {
         executedActions.push(callEntry.name);
-        if (res.status === 'ok') {
+        if (res.status === 'ok' || res.status === 'refused') {
           executedSteps.push({ action: callEntry.name, argVals });
+        }
+        if (res.status === 'ok') {
           validStates.push(res.nextState);
           if (!hasCustomSetup) reachableStates.push(res.nextState);
         }

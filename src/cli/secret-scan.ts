@@ -167,6 +167,13 @@ function runDiffSecretScan(
 export type WorkspaceSecretScanResult =
   { readonly ok: true; readonly diagnostics: readonly Diagnostic[] } | { readonly ok: false; readonly error: string };
 
+function formatSecretScanError(err: unknown): string {
+  if (err instanceof Error && err.name === 'CredentialRulesInvalid') {
+    return `@laros/celo failed to compile credential rules (${err.message}). Secret scanning via hygiene.scan_secrets requires Node 24+ or Bun (ES2025 RegExp modifiers).`;
+  }
+  return err instanceof Error ? err.message : String(err);
+}
+
 /** Synchronous workspace secret scan using a caller-supplied `@laros/celo/ci` module. */
 export function runWorkspaceSecretScanWithCelo(
   params: { readonly workspaceRoot: string; readonly hygiene: HygieneConfig; readonly changedBaseRef?: string },
@@ -175,18 +182,22 @@ export function runWorkspaceSecretScanWithCelo(
   if (!params.hygiene.scan_secrets) {
     return { ok: true, diagnostics: [] };
   }
-  const celoConfig = toCeloCiConfig(params.hygiene);
-  let findings: CeloCiFinding[];
-  if (params.changedBaseRef !== undefined) {
-    const diffScan = runDiffSecretScan(params.workspaceRoot, celoConfig, params.changedBaseRef, celo);
-    if (!diffScan.ok) return diffScan;
-    findings = diffScan.findings;
-  } else {
-    const candidates = collectCandidatePaths(params.workspaceRoot);
-    const inputs = buildScanInputs(params.workspaceRoot, candidates, celo);
-    findings = celo.scanFiles(inputs, celoConfig).findings;
+  try {
+    const celoConfig = toCeloCiConfig(params.hygiene);
+    let findings: CeloCiFinding[];
+    if (params.changedBaseRef !== undefined) {
+      const diffScan = runDiffSecretScan(params.workspaceRoot, celoConfig, params.changedBaseRef, celo);
+      if (!diffScan.ok) return diffScan;
+      findings = diffScan.findings;
+    } else {
+      const candidates = collectCandidatePaths(params.workspaceRoot);
+      const inputs = buildScanInputs(params.workspaceRoot, candidates, celo);
+      findings = celo.scanFiles(inputs, celoConfig).findings;
+    }
+    return { ok: true, diagnostics: findings.map(mapCeloFindingToDiagnostic) };
+  } catch (err) {
+    return { ok: false, error: formatSecretScanError(err) };
   }
-  return { ok: true, diagnostics: findings.map(mapCeloFindingToDiagnostic) };
 }
 
 /**
@@ -201,6 +212,10 @@ export async function runWorkspaceSecretScan(params: {
   if (!params.hygiene.scan_secrets) {
     return { ok: true, diagnostics: [] };
   }
-  const celo = await import('@laros/celo/ci');
-  return runWorkspaceSecretScanWithCelo(params, celo);
+  try {
+    const celo = await import('@laros/celo/ci');
+    return runWorkspaceSecretScanWithCelo(params, celo);
+  } catch (err) {
+    return { ok: false, error: formatSecretScanError(err) };
+  }
 }

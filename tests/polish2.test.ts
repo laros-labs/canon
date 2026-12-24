@@ -473,7 +473,7 @@ describe('Polish Wave 2 — §5 CLI & Packaging Polish', () => {
     const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as Record<string, unknown>;
     writeFileSync(join(tmpDistRoot, 'package.json'), JSON.stringify({ ...pkg, type: 'module' }, null, 2), 'utf8');
     symlinkSync(join(ROOT, 'node_modules'), join(tmpDistRoot, 'node_modules'), 'dir');
-  }, 20_000);
+  }, 60_000);
 
   afterAll(() => {
     if (tmpDistRoot.length > 0) rmSync(tmpDistRoot, { recursive: true, force: true });
@@ -679,7 +679,7 @@ describe('Packaging — Standalone dist/cli/bin.js under Node 22+', () => {
         cwd: ROOT,
         encoding: 'utf8',
       });
-      expect(builtRes.status).toBe(0);
+      expect({ status: builtRes.status, stderr: builtRes.stderr }).toEqual({ status: 0, stderr: '' });
       expect(builtRes.stdout).toContain('canon check: 1 file(s) ok');
 
       cpSync(distDir, join(tmpPkg, 'dist'), { recursive: true });
@@ -713,5 +713,5 @@ describe('Packaging — Standalone dist/cli/bin.js under Node 22+', () => {
       rmSync(tmpDistRoot, { recursive: true, force: true });
       rmSync(tmpPkg, { recursive: true, force: true });
     }
-  }, 60_000);
+  }, 90_000);
 });

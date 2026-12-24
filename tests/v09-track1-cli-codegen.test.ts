@@ -222,7 +222,7 @@ out_dir = "py/pydantic"
     expect(staleCheck.stdout).toContain('E523');
   });
 
-  test('routes areas-only fallback to gen_dir and bypasses lockfile on explicit --out-dir', () => {
+  test('routes areas-only fallback to gen_dir and scopes lockfile keys on explicit --out-dir', () => {
     const ws = makeTempWorkspace({
       'canon.toml': `[project]
 spec_version = "0.9"
@@ -277,6 +277,47 @@ out_dir = "py/pydantic"
     expect({ status: cgExplicit.status, err: cgExplicit.stderr }).toEqual({ status: 0, err: '' });
     expect(existsSync(join(explicitWs, 'tmp-out/billing.zod.canon.ts'))).toBe(true);
     expect(existsSync(join(explicitWs, 'tmp-out/billing_pydantic_canon.py'))).toBe(true);
-    expect(existsSync(join(explicitWs, GENERATED_LOCK_REL_PATH))).toBe(false);
+    const explicitLockPath = join(explicitWs, GENERATED_LOCK_REL_PATH);
+    expect(existsSync(explicitLockPath)).toBe(true);
+    const explicitLock = parseGeneratedLock(readFileSync(explicitLockPath, 'utf8'));
+    expect(Object.keys(explicitLock?.targets ?? {}).sort()).toEqual(['python:pydantic', 'ts:zod']);
+    expect(explicitLock?.targets.ts).toBeUndefined();
+    expect(explicitLock?.targets.python).toBeUndefined();
+    const checkExplicit = spawnSync('bun', [BIN, 'codegen', '--target', 'ts,python', '--out-dir', 'tmp-out', '--check'], {
+      cwd: explicitWs,
+      encoding: 'utf8',
+    });
+    expect({ status: checkExplicit.status, err: checkExplicit.stderr }).toEqual({ status: 0, err: '' });
+
+    const outsideWs = makeTempWorkspace({
+      'canon.toml': `[project]
+spec_version = "0.9"
+specs_dir = "specs"
+gen_dir = "gen"
+target = "typescript"
+
+[codegen.ts]
+features = ["zod"]
+out_dir = "src/zod"
+
+[codegen.python]
+features = ["pydantic"]
+out_dir = "py/pydantic"
+`,
+      'specs/billing.canon': sampleSpec,
+    });
+    const extOutDir = mkdtempSync(join(tmpdir(), 'canon-v09-ext-out-'));
+    try {
+      const cgOutside = spawnSync('bun', [BIN, 'codegen', '--target', 'ts,python', '--out-dir', extOutDir], {
+        cwd: outsideWs,
+        encoding: 'utf8',
+      });
+      expect({ status: cgOutside.status, err: cgOutside.stderr }).toEqual({ status: 0, err: '' });
+      expect(existsSync(join(extOutDir, 'billing.zod.canon.ts'))).toBe(true);
+      expect(existsSync(join(extOutDir, 'billing_pydantic_canon.py'))).toBe(true);
+      expect(existsSync(join(outsideWs, GENERATED_LOCK_REL_PATH))).toBe(false);
+    } finally {
+      rmSync(extOutDir, { recursive: true, force: true });
+    }
   });
 });

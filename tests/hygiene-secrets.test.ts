@@ -3,6 +3,8 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { DEFAULT_CANON_CONFIG } from '../src/core/config.ts';
+import { runWorkspaceSecretScanWithCelo, type CeloCiModule } from '../src/cli/secret-scan.ts';
 
 const BIN = resolve(import.meta.dir, '../src/cli/bin.ts');
 const tempDirs: string[] = [];
@@ -187,5 +189,27 @@ describe('hygiene.scan_secrets (@laros/celo/ci)', () => {
     const e527s = diags.filter(d => d.code === 'E527');
     expect(e527s.map(d => d.file).sort()).toEqual(['certs/new.p12', 'src/added.ts', 'src/old.ts']);
     expect(e527s.find(d => d.file === 'src/old.ts')?.span.start.line).toBe(2);
+  });
+
+  test('(g) catches CredentialRulesInvalid from @laros/celo and returns actionable Node 24+/Bun error', () => {
+    const dir = makeTempWorkspace({ 'specs/sample.canon': CLEAN_SPEC, 'src/app.ts': 'export const ok = 1;\n' });
+    const stubCelo: CeloCiModule = {
+      forbiddenName: () => undefined,
+      scanFiles: () => {
+        const err = new Error('Invalid regular expression flags');
+        err.name = 'CredentialRulesInvalid';
+        throw err;
+      },
+      scanUnifiedDiff: () => ({ findings: [] }) as unknown as ReturnType<CeloCiModule['scanUnifiedDiff']>,
+    };
+    const res = runWorkspaceSecretScanWithCelo(
+      { workspaceRoot: dir, hygiene: { ...DEFAULT_CANON_CONFIG.hygiene, scan_secrets: true } },
+      stubCelo,
+    );
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.error).toContain('Node 24+');
+      expect(res.error).toContain('Bun');
+    }
   });
 });

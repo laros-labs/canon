@@ -8,6 +8,7 @@ import type { AnySpecAdapter, OracleModuleLike } from '../src/core/adapter-step.
 import { checkProgram } from '../src/core/checker.ts';
 import { parseCanonConfig } from '../src/core/config.ts';
 import { parse } from '../src/core/parser.ts';
+import { verifyExamples } from '../src/core/runtime/examples.ts';
 import { generateOracleCode } from '../src/targets/ts/emitter.ts';
 import { runLawObligations } from '../src/targets/ts/law-obligations-runner.ts';
 
@@ -233,6 +234,221 @@ describe('hydrateTraces direct step replay for given-rooted examples', () => {
     const adapterOb = res.outcomes.find(o => o.law === 'exact_unlock_holds' && o.context === 'adapter_observed');
     expect(modelOb?.status).toBe('failed');
     expect(adapterOb?.status).toBe('failed');
+    expect(res.diagnostics.some(d => d.code === 'E506')).toBe(true);
+  });
+});
+
+const REFUSED_SPEC = (opts: { withGiven: boolean; lawBody: string }) => `canon 0.9
+area ref_replay
+binds adapter mem = "./mem.ts"::MemAdapter
+
+enum RefErr = bad_code
+
+entity Token bound 3 {
+  seq: Int
+  var used: Bool
+}
+
+state {
+  var next_seq: Int = 1
+  var approved: Bool = false
+}
+
+pub action issue_token() -> Token
+  because "Issues a token with the current sequence number and advances next_seq."
+{
+  let s = state.next_seq
+  let t = create Token { seq: s, used: false }
+  state.next_seq := s + 1
+  return t
+}
+
+pub action try_unlock(
+  a1: String,
+  a2: String,
+  a3: String,
+  a4: String,
+  a5: String,
+  a6: String,
+  a7: Int,
+  a8: Int,
+  a9: Int,
+  a10: Int,
+  a11: Int
+) -> Bool ! RefErr
+  because "Refuses with bad_code when the hard-to-guess magic tuple matches."
+{
+  refuse when a1 == "ref-1" and a2 == "ref-2" and a3 == "ref-3" and a4 == "ref-4" and a5 == "ref-5" and a6 == "ref-6" and a7 == 7001 and a8 == 7002 and a9 == 7003 and a10 == 7004 and a11 == 7005 => bad_code
+  state.approved := true
+  return true
+}
+
+law refused_step_law [reachable]
+  because "Checks behavior when try_unlock refuses on exact magic arguments."
+{
+  ${opts.lawBody}
+}
+
+example "refused_trace"
+  because "Records a passing setup step followed by a refused action step."
+{
+${opts.withGiven ? '  given tok = create Token { seq: 1, used: false }\n  given state.next_seq = 2\n' : ''}  step issue_token()
+  step err(e) = try_unlock("ref-1", "ref-2", "ref-3", "ref-4", "ref-5", "ref-6", 7001, 7002, 7003, 7004, 7005)
+  expect e == bad_code
+}
+`;
+
+function compileRefused(source: string, skipRuntimeChecks = false) {
+  const p = parse(source, 'ref_replay.canon', { checkFileName: false });
+  expect(p.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
+  const checked = checkProgram([{ file: 'ref_replay.canon', ast: p.ast! }], { skipRuntimeChecks });
+  expect(checked.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
+  return { area: checked.program.areas.get('ref_replay')!, program: checked.program, diags: checked.diagnostics };
+}
+
+async function runRefusedWithAdapter(source: string, withHydrate: boolean, skipRuntimeChecks = false) {
+  const { area, program, diags } = compileRefused(source, skipRuntimeChecks);
+  const tmp = mkdtempSync(join(tmpdir(), 'canon-ref-replay-'));
+  try {
+    symlinkSync(join(resolve(import.meta.dirname, '..'), 'node_modules'), join(tmp, 'node_modules'));
+    const oraclePath = join(tmp, 'ref_replay.oracle.ts');
+    writeFileSync(oraclePath, generateOracleCode(area, program), 'utf8');
+    const oracle = (await import(pathToFileURL(oraclePath).href)) as OracleModuleLike;
+    const cfg = parseCanonConfig('[project]\nspec_version = "0.9"\n[verification]\nfc_runs = 10\nfc_seed = 7\n');
+
+    const drv = { tokens: new Map<string, { seq: bigint; used: boolean }>(), nextSeq: 1n, approved: false };
+    const adapter: AnySpecAdapter = {
+      name: 'mem',
+      capabilities: { concurrency: false, hydrate: withHydrate, query: false },
+      async init() {
+        drv.tokens.clear();
+        drv.nextSeq = 1n;
+        drv.approved = false;
+        return drv;
+      },
+      ...(withHydrate
+        ? {
+            async hydrate(st: unknown, handles: { bind: (h: EntityHandle, rid: string) => void }) {
+              drv.tokens.clear();
+              const s = st as {
+                entities: { Token?: ReadonlyMap<EntityHandle, { seq: bigint; used: boolean }> };
+                state: { next_seq: bigint; approved: boolean };
+              };
+              drv.nextSeq = s.state.next_seq;
+              drv.approved = s.state.approved;
+              for (const [h, row] of s.entities.Token ?? []) {
+                const rid = `tok-${h.split('#')[1]}`;
+                handles.bind(h, rid);
+                drv.tokens.set(rid, { seq: row.seq, used: row.used });
+              }
+              return drv;
+            },
+          }
+        : {}),
+      async step(_d, call, handles) {
+        const c = call as { action: string; args: { a1?: string } };
+        if (c.action === 'issue_token') {
+          const rid = `tok-${drv.nextSeq}`;
+          drv.tokens.set(rid, { seq: drv.nextSeq, used: false });
+          drv.nextSeq += 1n;
+          return { action: 'issue_token', result: handles.created('Token', rid) };
+        }
+        if (c.args.a1 === 'ref-1') return { action: 'try_unlock', result: { ok: false, value: 'bad_code' } };
+        drv.approved = true;
+        return { action: 'try_unlock', result: { ok: true, value: true } };
+      },
+      async project(_d, handles) {
+        const Token = new Map<EntityHandle, { seq: bigint; used: boolean }>();
+        for (const [rid, row] of drv.tokens) {
+          const h = handles.toSpec('Token', rid);
+          if (h !== undefined) Token.set(h, { seq: row.seq, used: row.used });
+        }
+        return { entities: { Token }, state: { next_seq: drv.nextSeq, approved: drv.approved } };
+      },
+    };
+
+    const res = await runLawObligations({
+      area,
+      program,
+      config: cfg,
+      oracle,
+      oraclePath,
+      workspaceRoot: tmp,
+      boundAdapters: [
+        {
+          specName: 'mem',
+          exportName: 'MemAdapter',
+          moduleSpec: './mem.ts',
+          endpoint: { kind: 'symbol', name: 'MemAdapter' } as never,
+          adapter,
+        },
+      ],
+      cliRuns: 10,
+      cliSeed: 7,
+    });
+    return { res, diags };
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+describe('refused action steps preserved in example seed traces', () => {
+  const REF_OK_LAW = 'for any step -> res:\n    res == err(bad_code) implies next(state.approved) == state.approved';
+  const REF_BAD_LAW = 'for any step -> res:\n    res == err(bad_code) implies next(state.approved) == true';
+
+  test('verifyExamples records both ok and refused steps while keeping validStates/reachableStates ok-only', () => {
+    for (const withGiven of [false, true]) {
+      const { area, program } = compileRefused(REFUSED_SPEC({ withGiven, lawBody: REF_OK_LAW }));
+      const diags: ReturnType<typeof compileRefused>['diags'][number][] = [];
+      const seeds = verifyExamples(area, program, diags);
+      expect(diags.filter(d => d.severity === 'error')).toEqual([]);
+      if (!withGiven) {
+        expect(seeds.exampleActionTraces).toHaveLength(1);
+        expect(seeds.exampleActionTraces![0]!.map(s => s.action)).toEqual(['issue_token', 'try_unlock']);
+        expect(seeds.s0ReachableStates).toHaveLength(1);
+        expect(seeds.allValidStates).toHaveLength(2);
+      } else {
+        expect(seeds.customSetupExamples).toHaveLength(1);
+        expect(seeds.customSetupExamples![0]!.steps.map(s => s.action)).toEqual(['issue_token', 'try_unlock']);
+        expect(seeds.customSetupExamples![0]!.reachedStates).toHaveLength(1);
+        expect(seeds.allValidStates).toHaveLength(2);
+      }
+    }
+  });
+
+  test('covers init()-rooted refused step law for model_only and adapter_observed with stateOrigin reached', async () => {
+    const { res, diags } = await runRefusedWithAdapter(REFUSED_SPEC({ withGiven: false, lawBody: REF_OK_LAW }), false);
+    expect(diags.filter(d => d.code === 'W406')).toEqual([]);
+    expect(res.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
+    expect(res.report.summary.failed).toBe(0);
+    expect(res.report.summary.budgetExhausted).toBe(0);
+    for (const ctx of ['model_only', 'adapter_observed'] as const) {
+      const ob = res.outcomes.find(o => o.law === 'refused_step_law' && o.context === ctx);
+      expect(ob?.status).toBe('covered');
+      expect(ob?.guardHits).toBeGreaterThanOrEqual(1);
+      expect(ob?.stateOrigin).toBe('reached');
+    }
+  });
+
+  test('covers given-rooted refused step law for model_only and adapter_observed (hydrate) with stateOrigin constructed', async () => {
+    const { res, diags } = await runRefusedWithAdapter(REFUSED_SPEC({ withGiven: true, lawBody: REF_OK_LAW }), true);
+    expect(diags.filter(d => d.code === 'W406')).toEqual([]);
+    expect(res.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
+    expect(res.report.summary.failed).toBe(0);
+    expect(res.report.summary.budgetExhausted).toBe(0);
+    for (const ctx of ['model_only', 'adapter_observed'] as const) {
+      const ob = res.outcomes.find(o => o.law === 'refused_step_law' && o.context === ctx);
+      expect(ob?.status).toBe('covered');
+      expect(ob?.guardHits).toBeGreaterThanOrEqual(1);
+      expect(ob?.stateOrigin).toBe('constructed');
+    }
+  });
+
+  test('catches falsified refused-step [reachable] law with status failed and E506', async () => {
+    const { res } = await runRefusedWithAdapter(REFUSED_SPEC({ withGiven: false, lawBody: REF_BAD_LAW }), false, true);
+    const modelOb = res.outcomes.find(o => o.law === 'refused_step_law' && o.context === 'model_only');
+    expect(modelOb?.status).toBe('failed');
+    expect(res.report.summary.failed).toBeGreaterThanOrEqual(1);
     expect(res.diagnostics.some(d => d.code === 'E506')).toBe(true);
   });
 });
