@@ -1,3 +1,4 @@
+import { unlinkSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
@@ -26,6 +27,7 @@ import { codegenOutputDir } from './canon_cli.rules.canon.ts';
 import {
   applyCliCodegenFeatures,
   buildCodegenTargetOptions,
+  findOrphanedLockedFiles,
   isRoutedCodegenTarget,
   resolveRequestedCodegenTargets,
 } from './codegen-check.ts';
@@ -280,18 +282,24 @@ export function executeCodegen(
   };
 
   const lockWorkspaceRoot = parsed.usedExplicitOutDir ? undefined : parsed.workspaceRoot;
+  const orphans = findOrphanedLockedFiles(outputs, resolveFileOutPath, lockWorkspaceRoot, parsed.projectGenDir, parsed.usedExplicitFiles);
   if (parsed.check === true) {
-    const { checked, diffs } = verifyCodegenOutputs(outputs, resolveFileOutPath, lockWorkspaceRoot, parsed.projectGenDir, parsed.usedExplicitFiles);
+    const verified = verifyCodegenOutputs(outputs, resolveFileOutPath, lockWorkspaceRoot, parsed.projectGenDir, parsed.usedExplicitFiles);
+    const diffs = [...verified.diffs, ...orphans.map(p => `stale: ${p}`)];
     const code = tsAppCodegenCheckExit(diffs.some(d => d.startsWith('missing:')), diffs.some(d => d.startsWith('stale:')));
     if (code !== 0) {
       for (const d of diffs) console.error(d);
       console.error(`canon codegen --check: ${diffs.length} file(s) missing or stale.`);
       return code;
     }
-    console.log(`canon codegen --check: ${checked} file(s) up to date`);
+    console.log(`canon codegen --check: ${verified.checked} file(s) up to date`);
     return code;
   }
 
+  for (const orphanPath of orphans) {
+    unlinkSync(orphanPath);
+    console.log(`removed ${orphanPath}`);
+  }
   for (const outPath of writeCodegenOutputs(outputs, resolveFileOutPath, lockWorkspaceRoot, parsed.projectGenDir, parsed.usedExplicitFiles)) {
     console.log(`generated ${outPath}`);
   }

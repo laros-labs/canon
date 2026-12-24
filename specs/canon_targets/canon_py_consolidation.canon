@@ -51,3 +51,27 @@ law live_f04_py_decimal_bounds_match [pure]
   for any v: PyDecimalBoundCase:
     live_f04_py_decimal_bound(v) == expected_py_decimal_bound(v)
 }
+
+enum AuditBugCase = bug01_recursive_wire_plan | bug02_py_ts_subms_map_loss | bug03_py_dict_map_dups | bug04_py_dec38_map_keys | bug05_py_ts_offset_syntax | bug06_py_ts_overflow | bug07_py_coverage_fabricated_hit | bug09_ws_nested_packages | bug10_ws_json_output | bug11_ws_dot_selector
+
+law live_audit_bugs_01_12_hold [pure]
+  because "All 10 reproduced audit bugs (BUG 01-07, 09-11) hold under live WirePlan, Python runtime/coverage, and CLI workspace execution."
+{
+  for any c: AuditBugCase:
+    live_audit_bug_repro(c)
+}
+
+example "audit bugs 01-12 red-to-green repro"
+  because "Reproduces BUG 01-07 and BUG 09-11 against baseline and verifies all 10 pass after fixes."
+{
+  expect live_audit_bug_repro(bug01_recursive_wire_plan)
+  expect live_audit_bug_repro(bug02_py_ts_subms_map_loss)
+  expect live_audit_bug_repro(bug03_py_dict_map_dups)
+  expect live_audit_bug_repro(bug04_py_dec38_map_keys)
+  expect live_audit_bug_repro(bug05_py_ts_offset_syntax)
+  expect live_audit_bug_repro(bug06_py_ts_overflow)
+  expect live_audit_bug_repro(bug07_py_coverage_fabricated_hit)
+  expect live_audit_bug_repro(bug09_ws_nested_packages)
+  expect live_audit_bug_repro(bug10_ws_json_output)
+  expect live_audit_bug_repro(bug11_ws_dot_selector)
+}

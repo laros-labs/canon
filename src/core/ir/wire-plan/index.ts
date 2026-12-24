@@ -45,8 +45,23 @@ function collectIntervalDescriptors(
   opts: CodecOptions,
   out: WireIntervalDescriptor[],
   seen: Set<string>,
+  visitedTypes: Set<string> = new Set(),
+  visitedRefs: WeakSet<object> = new WeakSet(),
 ): void {
+  if (visitedRefs.has(t)) return;
+  visitedRefs.add(t);
+  if (t.kind === 'refined_alias') {
+    const aliasKey = `alias:${t.area}::${t.name}`;
+    if (visitedTypes.has(aliasKey)) return;
+    visitedTypes.add(aliasKey);
+    collectIntervalDescriptors(ownerName, t.base, opts, out, seen, visitedTypes, visitedRefs);
+    return;
+  }
   const u = unwrapType(t);
+  if (u !== t) {
+    if (visitedRefs.has(u)) return;
+    visitedRefs.add(u);
+  }
   if (u.kind === 'interval') {
     const key = `${ownerName}:${out.length}`;
     if (!seen.has(key)) {
@@ -56,17 +71,39 @@ function collectIntervalDescriptors(
     return;
   }
   if (u.kind === 'option' || u.kind === 'list' || u.kind === 'set') {
-    collectIntervalDescriptors(ownerName, u.elem, opts, out, seen);
+    collectIntervalDescriptors(ownerName, u.elem, opts, out, seen, visitedTypes, visitedRefs);
   } else if (u.kind === 'tuple') {
-    for (const el of u.elems) collectIntervalDescriptors(ownerName, el, opts, out, seen);
+    for (const el of u.elems) collectIntervalDescriptors(ownerName, el, opts, out, seen, visitedTypes, visitedRefs);
   } else if (u.kind === 'map') {
-    collectIntervalDescriptors(ownerName, u.key, opts, out, seen);
-    collectIntervalDescriptors(ownerName, u.value, opts, out, seen);
+    collectIntervalDescriptors(ownerName, u.key, opts, out, seen, visitedTypes, visitedRefs);
+    collectIntervalDescriptors(ownerName, u.value, opts, out, seen, visitedTypes, visitedRefs);
   } else if (u.kind === 'result') {
-    collectIntervalDescriptors(ownerName, u.ok, opts, out, seen);
-    collectIntervalDescriptors(ownerName, u.err, opts, out, seen);
+    collectIntervalDescriptors(ownerName, u.ok, opts, out, seen, visitedTypes, visitedRefs);
+    collectIntervalDescriptors(ownerName, u.err, opts, out, seen, visitedTypes, visitedRefs);
   } else if (u.kind === 'record') {
-    for (const ft of u.fields.values()) collectIntervalDescriptors(ownerName, ft, opts, out, seen);
+    if (u.name !== undefined) {
+      const recKey = `rec:${u.area ?? ''}::${u.name}`;
+      if (visitedTypes.has(recKey)) return;
+      visitedTypes.add(recKey);
+    }
+    for (const ft of u.fields.values()) collectIntervalDescriptors(ownerName, ft, opts, out, seen, visitedTypes, visitedRefs);
+  } else if (u.kind === 'union') {
+    const unionKey = `union:${u.area}::${u.name}`;
+    if (visitedTypes.has(unionKey)) return;
+    visitedTypes.add(unionKey);
+    for (const args of u.variants.values()) {
+      for (const arg of args) collectIntervalDescriptors(ownerName, arg, opts, out, seen, visitedTypes, visitedRefs);
+    }
+    if (u.namedVariants !== undefined) {
+      for (const fields of u.namedVariants.values()) {
+        for (const f of fields) collectIntervalDescriptors(ownerName, f.type, opts, out, seen, visitedTypes, visitedRefs);
+      }
+    }
+  } else if (u.kind === 'entity') {
+    const entityKey = `entity:${u.area}::${u.name}`;
+    if (visitedTypes.has(entityKey)) return;
+    visitedTypes.add(entityKey);
+    for (const fi of u.fields.values()) collectIntervalDescriptors(ownerName, fi.type, opts, out, seen, visitedTypes, visitedRefs);
   }
 }
 

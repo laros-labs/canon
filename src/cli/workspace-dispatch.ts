@@ -1,5 +1,5 @@
 import { basename, resolve } from 'node:path';
-import { parseArgs } from 'node:util';
+import { format, parseArgs } from 'node:util';
 import { toPosixPath } from '../core/paths.ts';
 import { formatCliUsageError, hasHelpFlag } from './args.ts';
 import { multiMemberExitCode } from './canon_cli_workspace.rules.canon.ts';
@@ -111,6 +111,83 @@ function hasRootLocalSpecs(workspaceRoot: string, specsDir: string, members: rea
   });
 }
 
+function prefixDiagnosticFile(diag: unknown, member: WorkspaceMember): unknown {
+  if (member.isRoot || typeof diag !== 'object' || diag === null || Array.isArray(diag)) return diag;
+  const rec = diag as Record<string, unknown>;
+  if (typeof rec.file !== 'string' || rec.file.length === 0) return diag;
+  const norm = toPosixPath(rec.file).replace(/^(?:\.\/)+/, '');
+  if (norm.startsWith('/') || /^[A-Za-z]:\//.test(norm) || norm.startsWith(`${member.relPath}/`)) return diag;
+  return { ...rec, file: `${member.relPath}/${norm}` };
+}
+
+function prefixJsonResultDiagnostics(parsed: unknown, member: WorkspaceMember): unknown {
+  if (Array.isArray(parsed)) return parsed.map(d => prefixDiagnosticFile(d, member));
+  if (typeof parsed === 'object' && parsed !== null) {
+    const rec = parsed as Record<string, unknown>;
+    if (Array.isArray(rec.diagnostics)) {
+      return { ...rec, diagnostics: rec.diagnostics.map(d => prefixDiagnosticFile(d, member)) };
+    }
+  }
+  return parsed;
+}
+
+async function captureMemberStdout<T>(fn: () => Promise<T>): Promise<{ readonly value: T; readonly stdout: string }> {
+  const chunks: string[] = [];
+  const origWrite = process.stdout.write.bind(process.stdout);
+  const origLog = console.log;
+  const intercept: typeof process.stdout.write = (chunk: string | Uint8Array): boolean => {
+    chunks.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'));
+    return true;
+  };
+  process.stdout.write = intercept;
+  console.log = (...args: unknown[]): void => {
+    chunks.push(`${format(...args)}\n`);
+  };
+  try {
+    const value = await fn();
+    return { value, stdout: chunks.join('') };
+  } finally {
+    console.log = origLog;
+    process.stdout.write = origWrite;
+  }
+}
+
+function emitAggregatedWorkspaceJson(
+  subcmd: WorkspaceDispatchCommand,
+  entries: readonly { readonly member: WorkspaceMember; readonly exitCode: number; readonly stdout: string }[],
+): void {
+  const parsedEntries = entries.map(e => {
+    const trimmed = e.stdout.trim();
+    if (trimmed.length === 0) return { member: e.member, exitCode: e.exitCode, result: null as unknown };
+    try {
+      return { member: e.member, exitCode: e.exitCode, result: prefixJsonResultDiagnostics(JSON.parse(trimmed), e.member) };
+    } catch {
+      return { member: e.member, exitCode: e.exitCode, result: null as unknown };
+    }
+  });
+  if (subcmd === 'check') {
+    const combined: unknown[] = [];
+    for (const entry of parsedEntries) {
+      if (Array.isArray(entry.result)) combined.push(...entry.result);
+    }
+    console.log(JSON.stringify(combined, null, 2));
+    return;
+  }
+  console.log(
+    JSON.stringify(
+      {
+        members: parsedEntries.map(e => ({
+          member: e.member.relPath,
+          exitCode: e.exitCode,
+          result: e.result,
+        })),
+      },
+      null,
+      2,
+    ),
+  );
+}
+
 /**
  * Dispatches `canon check`, `canon codegen`, or `canon test` across `[workspace]` members
  * when invoked at a workspace root. Returns `null` when normal single-package execution should run.
@@ -172,6 +249,7 @@ export async function maybeDispatchWorkspaceCommand(
   }
 
   const isJson = flagRes.restArgs.includes('--json');
+  const jsonEntries: { readonly member: WorkspaceMember; readonly exitCode: number; readonly stdout: string }[] = [];
   let allPassed = true;
   let hasUsageError = false;
   let crashed = false;
@@ -180,17 +258,26 @@ export async function maybeDispatchWorkspaceCommand(
     if (!isJson) console.log(`==> ${member.relPath}`);
     const prevCwd = process.cwd();
     let code: number;
+    let memberStdout = '';
     try {
       process.chdir(member.dir);
-      code = await runSingle(['--config', member.configPath, ...flagRes.restArgs]);
+      if (isJson) {
+        const cap = await captureMemberStdout(() => runSingle(['--config', member.configPath, ...flagRes.restArgs]));
+        code = cap.value;
+        memberStdout = cap.stdout;
+      } else {
+        code = await runSingle(['--config', member.configPath, ...flagRes.restArgs]);
+      }
     } finally {
       process.chdir(prevCwd);
     }
+    if (isJson) jsonEntries.push({ member, exitCode: code, stdout: memberStdout });
     if (code === 3) crashed = true;
     else if (code === 2) hasUsageError = true;
     else if (code !== 0) allPassed = false;
   }
 
+  if (isJson) emitAggregatedWorkspaceJson(subcmd, jsonEntries);
   if (crashed) return 3;
   return multiMemberExitCode(true, allPassed, hasUsageError);
 }

@@ -270,7 +270,7 @@ export function buildPythonAreaCoverageReport(opts: PyCoverageReportOptions): Py
     );
     const positiveHits = hitObs !== undefined && hitObs.hits > 0 ? hitObs.hits : 0;
     const hasRealCovEvidence = covEvidence !== undefined && (covEvidence.trace !== undefined || covEvidence.pureArgs !== undefined);
-    const canMarkCovered = obligationCountsAsCovered(positiveHits > 0 || hasRealCovEvidence, failDiag === undefined, false);
+    const canMarkCovered = obligationCountsAsCovered(positiveHits > 0, failDiag === undefined, false);
 
     let status: ObligationStatus;
     let stateOrigin: StateOrigin | undefined;
@@ -326,7 +326,7 @@ export function buildPythonAreaCoverageReport(opts: PyCoverageReportOptions): Py
     } else {
       status = 'covered';
       stateOrigin = covEvidence?.stateOrigin ?? freshCached?.stateOrigin ?? (ob.mode === 'reachable' ? 'reached' : 'constructed');
-      guardHits = positiveHits > 0 ? positiveHits : 1;
+      guardHits = positiveHits;
     }
 
     if (cacheAbs !== undefined && witnessCacheDir !== undefined) {

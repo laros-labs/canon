@@ -1,5 +1,5 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
 import {
   canonicalTargetId,
   createDefaultEmitterRegistry,
@@ -12,11 +12,12 @@ import {
   toPosixPath,
   type CanonConfig,
   type Diagnostic,
+  type EmittedFile,
   type EmitterRegistry,
   type ProgramEnv,
 } from '../core/index.ts';
 import { tsAppCodegenCheckExit, tsAppOutRootMode } from '../targets/ts/canon_typescript.rules.canon.ts';
-import { verifyCodegenOutputs } from './generated-lock.ts';
+import { buildTargetLockEntries, verifyCodegenOutputs } from './generated-lock.ts';
 import { resolveCliCodegenTarget } from './target-resolve.ts';
 
 /** Resolves CLI `--target` names against built-in Option A targets and custom registered emitters. */
@@ -80,6 +81,59 @@ export function applyCliCodegenFeatures(
     }
   }
   return out;
+}
+
+/** Returns absolute paths of previously locked files for active targets that are no longer emitted and still exist on disk. */
+export function findOrphanedLockedFiles(
+  outputs: readonly { readonly targetId: string; readonly files: readonly EmittedFile[] }[],
+  resolveFileOutPath: (targetId: string, relPath: string) => string,
+  workspaceRoot: string | undefined,
+  projectGenDir?: string,
+  partial = false,
+): readonly string[] {
+  if (partial || workspaceRoot === undefined) return [];
+  const lockPath = join(workspaceRoot, GENERATED_LOCK_REL_PATH);
+  if (!existsSync(lockPath)) return [];
+  const parsed = parseGeneratedLock(readFileSync(lockPath, 'utf8'));
+  if (parsed === null) return [];
+  const expectedLock = buildTargetLockEntries(outputs, resolveFileOutPath, workspaceRoot, projectGenDir);
+  const rootAbs = resolve(workspaceRoot);
+  let rootReal = rootAbs;
+  try {
+    rootReal = realpathSync(rootAbs);
+  } catch {
+    rootReal = rootAbs;
+  }
+  const orphans = new Set<string>();
+  for (const targetOut of outputs) {
+    const prevFiles = parsed.targets[targetOut.targetId];
+    if (prevFiles === undefined) continue;
+    const nextFiles = expectedLock[targetOut.targetId];
+    for (const relPath of Object.keys(prevFiles).sort()) {
+      if (relPath.length === 0 || relPath.startsWith('/') || /^[A-Za-z]:/.test(relPath) || relPath.includes('\0')) continue;
+      const absPath = resolve(rootAbs, relPath);
+      const normRel = toPosixPath(relative(rootAbs, absPath));
+      if (
+        normRel.length === 0 ||
+        normRel === '..' ||
+        normRel.startsWith('../') ||
+        /^[A-Za-z]:/.test(normRel) ||
+        normRel === GENERATED_LOCK_REL_PATH
+      ) {
+        continue;
+      }
+      if (nextFiles !== undefined && (Object.hasOwn(nextFiles, relPath) || Object.hasOwn(nextFiles, normRel))) continue;
+      try {
+        const parentRel = toPosixPath(relative(rootReal, realpathSync(dirname(absPath))));
+        if (parentRel === '..' || parentRel.startsWith('../') || /^[A-Za-z]:/.test(parentRel)) continue;
+        if (!lstatSync(absPath).isFile()) continue;
+      } catch {
+        continue;
+      }
+      orphans.add(absPath);
+    }
+  }
+  return [...orphans].sort();
 }
 
 /** Builds per-family emitter options with matching `out_dir`/`areas` routing semantics. */
@@ -272,13 +326,21 @@ export async function checkWorkspaceCodegenFreshness(params: {
   }
   const resolveFileOutPath = (targetId: string, relPath: string): string =>
     join(isRoutedCodegenTarget(targetId, targetOptions, false) ? workspaceRoot : defaultOutDir, relPath);
-  const { diffs } = verifyCodegenOutputs(
+  const verified = verifyCodegenOutputs(
     outputs,
     resolveFileOutPath,
     hasConfigFile ? workspaceRoot : undefined,
     config.project.gen_dir,
     usedExplicitFiles,
   );
+  const orphans = findOrphanedLockedFiles(
+    outputs,
+    resolveFileOutPath,
+    hasConfigFile ? workspaceRoot : undefined,
+    config.project.gen_dir,
+    usedExplicitFiles,
+  );
+  const diffs = [...verified.diffs, ...orphans.map(p => `stale: ${p}`)];
   if (diffs.length === 0) return diags;
   void tsAppCodegenCheckExit(
     diffs.some(d => d.startsWith('missing:')),

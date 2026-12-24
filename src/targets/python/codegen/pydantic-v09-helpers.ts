@@ -71,7 +71,7 @@ export function emitPydanticV09HelpersBlock(lines: string[], usedHelpers: Readon
       '',
     );
   }
-  const needsSharedTemporal = usedHelpers.has('iso_datetime') || usedHelpers.has('iso_duration');
+  const needsSharedTemporal = usedHelpers.has('iso_datetime') || usedHelpers.has('iso_duration') || usedHelpers.has('unique_map_keys');
   if (needsSharedTemporal) {
     lines.push(...PY_SHARED_TEMPORAL_HELPER_SRC.trimEnd().split('\n'), '');
   }
@@ -203,18 +203,26 @@ export function emitPydanticV09HelpersBlock(lines: string[], usedHelpers: Readon
   }
   if (usedHelpers.has('unique_map_keys')) {
     lines.push(
+      'def _canon_dec_key(d: Any) -> tuple[int, int, int]:',
+      '    if d.is_zero(): return (0, 0, 0)',
+      '    _t = d.as_tuple(); _digits = list(_t.digits)',
+      '    _exp = _t.exponent if isinstance(_t.exponent, int) else 0',
+      '    while _digits and _digits[-1] == 0: _digits.pop(); _exp += 1',
+      '    _mag = 0',
+      '    for _dg in _digits: _mag = _mag * 10 + _dg',
+      '    return (1 if _t.sign else 0, _mag, _exp)',
       'def _canon_map_key(v: Any, mode: Any = "default") -> Any:',
       '    if isinstance(v, bool): return ("b", v)',
       '    if isinstance(v, int): return ("i", v)',
       '    _tn = type(v).__name__',
-      '    if _tn == "Decimal": return ("d", v.normalize() if not v.is_zero() else type(v)(0))',
-      '    if _tn == "datetime": return ("ts", int(v.timestamp() * 1_000_000))',
+      '    if _tn == "Decimal": return ("d", _canon_dec_key(v))',
+      '    if _tn == "datetime": return ("ts", _canon_to_epoch_ms(v))',
       '    if isinstance(v, str):',
       '        if mode == "decimal":',
-      '            try: _dv = Decimal(v); return ("d", _dv.normalize() if not _dv.is_zero() else Decimal(0))',
+      '            try: return ("d", _canon_dec_key(Decimal(v)))',
       '            except Exception: pass',
       '        if mode == "timestamp":',
-      '            try: return ("ts", int(_canon_parse_iso_dt(v).timestamp() * 1_000_000))',
+      '            try: return ("ts", _canon_to_epoch_ms(_canon_parse_iso_dt(v)))',
       '            except Exception: pass',
       '        return ("s", v)',
       '    if isinstance(v, bytes): return ("bytes", v)',

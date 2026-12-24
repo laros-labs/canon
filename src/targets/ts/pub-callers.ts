@@ -1,11 +1,14 @@
-import ts from 'typescript';
 import { disambiguateAppContractTypeNames, pascalAreaName } from '../../core/app-codec.ts';
 import { getDeclName } from '../../core/ast.ts';
-import { DEFAULT_TS_APP_FILE_SUFFIX, toCamelFunctionName, type TsAppUnusedPubMode } from '../../core/config-codegen.ts';
+import {
+  DEFAULT_TS_APP_FILE_SUFFIX,
+  DEFAULT_TS_ZOD_FILE_SUFFIX,
+  toCamelFunctionName,
+  type TsAppUnusedPubMode,
+} from '../../core/config-codegen.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
-import type { AreaEnv } from '../../core/env.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
-import { callableKey, type OrderedTypeEntry } from '../../core/ir/name-tables.ts';
+import { callableKey } from '../../core/ir/name-tables.ts';
 import { matchesFolderPrefix, matchesGlobPattern, toPosixPath } from '../../core/paths.ts';
 import { getSpanFile } from '../../core/span-files.ts';
 import type { TargetAnalysisContext } from '../../core/target.ts';
@@ -17,26 +20,11 @@ import { collectAreaPubSurface, resolveTsAppExportFilter } from './codegen/app-m
 import { APP_CONTRACT_RESERVED_NAMES } from './codegen/app-rewrite.ts';
 import { analyzeRowLevelAction } from './codegen/app-row-analysis.ts';
 import { SHARED_RUNTIME_TYPES, SHARED_RUNTIME_VALUES } from './codegen/app-shared-runtime.ts';
-import type { EnumCompanionNames } from './codegen/enum-companion-names.ts';
 import { buildNameTables, sanitizeIdent, typeKey } from './codegen/names.ts';
 import { isGeneratedHygieneExempt } from './hygiene-lock.ts';
+import { buildGeneratedModuleRegex, buildZodModuleRegexes, isTypeDirectlyImported, recordSpecImports } from './pub-caller-imports.ts';
 import { computeReachableUsedTypes, type UsedPubSeed } from './pub-caller-reach.ts';
 import type { TsSourceCache } from './ts-source-cache.ts';
-
-function escapeRegex(raw: string): string {
-  return raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-function buildGeneratedModuleRegex(fileSuffix: string): RegExp {
-  const extMatch = /\.(ts|mts|cts|tsx)$/.exec(fileSuffix);
-  if (extMatch === null) {
-    return new RegExp(`(?:^|/)([A-Za-z0-9_]+)\\.(rules|transitions|contract|machine|types)${escapeRegex(fileSuffix)}$`);
-  }
-  const stem = fileSuffix.slice(0, extMatch.index);
-  const jsExt = extMatch[1] === 'mts' ? '.mjs' : extMatch[1] === 'cts' ? '.cjs' : extMatch[1] === 'tsx' ? '.jsx' : '.js';
-  const suffixAlt = `(?:${escapeRegex(fileSuffix)}|${escapeRegex(stem + jsExt)}|${escapeRegex(stem)})`;
-  return new RegExp(`(?:^|/)([A-Za-z0-9_]+)\\.(rules|transitions|contract|machine|types)${suffixAlt}$`);
-}
 
 function resolveUnusedPubVerdict(
   mode: TsAppUnusedPubMode,
@@ -45,107 +33,6 @@ function resolveUnusedPubVerdict(
 ): 'unused_pub_ok' | 'unused_pub_w518' | 'unused_pub_e518' {
   const mapped = mode === 'off' ? 'unused_pub_off' : mode === 'warn' ? 'unused_pub_warn' : 'unused_pub_error';
   return tsAppUnusedPubPolicy(mapped, areaIgnored, hasCaller);
-}
-
-function addToAreaSet(map: Map<string, Set<string>>, areaName: string, symbolName: string): void {
-  let set = map.get(areaName);
-  if (set === undefined) {
-    set = new Set<string>();
-    map.set(areaName, set);
-  }
-  set.add(symbolName);
-}
-
-function recordSpecImports(
-  filePath: string,
-  content: string,
-  modRx: RegExp,
-  areas: ReadonlyMap<string, AreaEnv>,
-  importedByArea: Map<string, Set<string>>,
-  wildcardKeys: Set<string>,
-  typeImportedByArea: Map<string, Set<string>>,
-  typeWildcardKeys: Set<string>,
-  sourceCache?: TsSourceCache,
-): void {
-  const sf =
-    sourceCache !== undefined ? sourceCache.get(filePath, content) : ts.createSourceFile(filePath, content, ts.ScriptTarget.Latest, false);
-  for (const stmt of sf.statements) {
-    if (ts.isImportDeclaration(stmt) && ts.isStringLiteral(stmt.moduleSpecifier)) {
-      const m = modRx.exec(stmt.moduleSpecifier.text);
-      if (m === null || !areas.has(m[1]!)) continue;
-      const areaName = m[1]!;
-      const kind = m[2]!;
-      const stmtTypeOnly = stmt.importClause?.isTypeOnly === true;
-      const bindings = stmt.importClause?.namedBindings;
-      if (bindings === undefined) continue;
-      if (ts.isNamespaceImport(bindings)) {
-        typeWildcardKeys.add(`${areaName}:${kind}`);
-        if (!stmtTypeOnly) wildcardKeys.add(`${areaName}:${kind}`);
-      } else if (ts.isNamedImports(bindings)) {
-        for (const el of bindings.elements) {
-          const sym = (el.propertyName ?? el.name).text;
-          addToAreaSet(typeImportedByArea, areaName, sym);
-          if (!stmtTypeOnly && !el.isTypeOnly) addToAreaSet(importedByArea, areaName, sym);
-        }
-      }
-    } else if (ts.isExportDeclaration(stmt) && stmt.moduleSpecifier !== undefined && ts.isStringLiteral(stmt.moduleSpecifier)) {
-      const m = modRx.exec(stmt.moduleSpecifier.text);
-      if (m === null || !areas.has(m[1]!)) continue;
-      const areaName = m[1]!;
-      const kind = m[2]!;
-      const stmtTypeOnly = stmt.isTypeOnly === true;
-      if (stmt.exportClause === undefined) {
-        typeWildcardKeys.add(`${areaName}:${kind}`);
-        if (!stmtTypeOnly) wildcardKeys.add(`${areaName}:${kind}`);
-      } else if (ts.isNamedExports(stmt.exportClause)) {
-        for (const el of stmt.exportClause.elements) {
-          const sym = (el.propertyName ?? el.name).text;
-          addToAreaSet(typeImportedByArea, areaName, sym);
-          if (!stmtTypeOnly && !el.isTypeOnly) addToAreaSet(importedByArea, areaName, sym);
-        }
-      }
-    }
-  }
-  const visitDynamic = (node: ts.Node): void => {
-    if (
-      ts.isCallExpression(node) &&
-      node.expression.kind === ts.SyntaxKind.ImportKeyword &&
-      node.arguments.length >= 1 &&
-      ts.isStringLiteralLike(node.arguments[0]!)
-    ) {
-      const m = modRx.exec(node.arguments[0].text);
-      if (m !== null && areas.has(m[1]!)) {
-        wildcardKeys.add(`${m[1]}:${m[2]}`);
-        typeWildcardKeys.add(`${m[1]}:${m[2]}`);
-      }
-    }
-    ts.forEachChild(node, visitDynamic);
-  };
-  visitDynamic(sf);
-}
-
-function isTypeDirectlyImported(
-  td: OrderedTypeEntry,
-  areaName: string,
-  typeImported: ReadonlySet<string> | undefined,
-  companions: ReadonlyMap<string, EnumCompanionNames>,
-): boolean {
-  if (typeImported === undefined) return false;
-  if (typeImported.has(td.tsName)) return true;
-  if (td.areaName === areaName && (typeImported.has(`decode${td.tsName}`) || typeImported.has(`assert${td.tsName}`))) {
-    return true;
-  }
-  const comp = companions.get(typeKey(td.areaName, td.origName));
-  if (comp === undefined) return false;
-  return (
-    typeImported.has(comp.members) ||
-    (comp.ordinal !== undefined && typeImported.has(comp.ordinal)) ||
-    (comp.bottom !== undefined && typeImported.has(comp.bottom)) ||
-    (comp.top !== undefined && typeImported.has(comp.top)) ||
-    (comp.join !== undefined && typeImported.has(comp.join)) ||
-    (comp.meet !== undefined && typeImported.has(comp.meet)) ||
-    (comp.leq !== undefined && typeImported.has(comp.leq))
-  );
 }
 
 interface AreaCallerState extends UsedPubSeed {
@@ -175,6 +62,7 @@ export function analyzeUnusedPubCallers(
   const fileSuffix = tsAppCfg?.file_suffix ?? DEFAULT_TS_APP_FILE_SUFFIX;
   const fnCase = tsAppCfg?.function_case ?? 'snake';
   const modRx = buildGeneratedModuleRegex(fileSuffix);
+  const zodRxs = buildZodModuleRegexes(fileSuffix, DEFAULT_TS_ZOD_FILE_SUFFIX, tsAppCfg?.zod_file_suffix);
 
   const importedByArea = new Map<string, Set<string>>();
   const wildcardKeys = new Set<string>();
@@ -189,6 +77,7 @@ export function analyzeUnusedPubCallers(
       file.path,
       file.content,
       modRx,
+      zodRxs,
       ctx.program.areas,
       importedByArea,
       wildcardKeys,
@@ -240,7 +129,8 @@ export function analyzeUnusedPubCallers(
       wildcardKeys.has(`${area.areaName}:contract`);
     const hasTypesWildcard = typeWildcardKeys.has(`${area.areaName}:types`);
     const hasContractWildcard = typeWildcardKeys.has(`${area.areaName}:contract`);
-    const hasTypeWildcard = hasTypesWildcard || hasContractWildcard;
+    const hasZodWildcard = typeWildcardKeys.has(`${area.areaName}:zod`);
+    const hasTypeWildcard = hasTypesWildcard || hasContractWildcard || hasZodWildcard;
     const hasMachineCaller =
       hasActionWildcard ||
       typeImported?.has(`${areaPascal}Handlers`) === true ||
@@ -282,6 +172,7 @@ export function analyzeUnusedPubCallers(
       if (td.areaName === area.areaName) localTypeTsNames.set(td.origName, td.tsName);
       const wildcardCovers =
         hasContractWildcard ||
+        hasZodWildcard ||
         (hasTypesWildcard && (tsAppCfg?.runtime === 'inline' || isLocallyEmittedModularType(td, area.areaName, ctx.program)));
       if (wildcardCovers || isTypeDirectlyImported(td, area.areaName, typeImported, companions)) directTypeKeys.add(k);
     }

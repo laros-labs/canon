@@ -48,8 +48,13 @@ const SECTION_KEY_MAP: readonly (readonly [ConfigSectionKey, string])[] = Object
   ['sec_codegen', 'codegen'],
 ]);
 
-function normalizeRelPattern(raw: string): string {
-  return toPosixPath(raw.trim()).replace(/^(?:\.\/)+/, '').replace(/\/+$/, '');
+function normalizeMemberSelector(raw: string): string {
+  const trimmed = raw.trim().replaceAll('\\', '/').replace(/\/+/g, '/');
+  if (trimmed.length === 0) return '';
+  const noTrail = trimmed.replace(/\/+$/, '');
+  if (noTrail.length === 0) return '';
+  const stripped = noTrail.replace(/^(?:\.\/)+/, '');
+  return stripped === '' || stripped === '.' ? '.' : stripped;
 }
 
 function canonicalPath(p: string): string {
@@ -59,6 +64,10 @@ function canonicalPath(p: string): string {
   } catch {
     return abs;
   }
+}
+
+function normalizeRelPattern(raw: string): string {
+  return toPosixPath(raw.trim()).replace(/^(?:\.\/)+/, '').replace(/\/+$/, '');
 }
 
 /** Matches a normalized relative POSIX directory path against a workspace glob pattern. */
@@ -127,7 +136,7 @@ export function discoverWorkspaceMembers(
   const members: WorkspaceMember[] = [];
   let nestedError: string | undefined;
 
-  const walk = (absDir: string, relDir: string): void => {
+  const walk = (absDir: string, relDir: string, insideIncludedMember = false): void => {
     if (nestedError !== undefined) return;
     let entries;
     try {
@@ -145,7 +154,7 @@ export function discoverWorkspaceMembers(
         const matchedMembers = ws.members.some(p => matchMemberGlob(rel, p));
         const matchedExclude = ws.exclude.some(p => matchMemberGlob(rel, p));
         const verdict: MemberFilterVerdict = workspaceMemberIncluded(matchedMembers, matchedExclude);
-        if (verdict === 'member_included') {
+        if (verdict === 'member_included' || (insideIncludedMember && !matchedExclude)) {
           let hasNested: boolean;
           try {
             const rawText = readFileSync(cfgPath, 'utf8');
@@ -159,11 +168,14 @@ export function discoverWorkspaceMembers(
             nestedError = `Nested [workspace] is not allowed in workspace member "${rel}" ("${rel}/canon.toml").`;
             return;
           }
-          members.push({ relPath: rel, name: entry.name, dir: abs, configPath: cfgPath });
-          continue;
         }
+        if (verdict === 'member_included') {
+          members.push({ relPath: rel, name: entry.name, dir: abs, configPath: cfgPath });
+        }
+        walk(abs, rel, insideIncludedMember || verdict === 'member_included');
+        continue;
       }
-      walk(abs, rel);
+      walk(abs, rel, insideIncludedMember);
     }
   };
 
@@ -278,16 +290,23 @@ export function filterWorkspaceMembers(
 ):
   | { readonly ok: true; readonly selected: readonly WorkspaceMember[]; readonly verdict: MemberSelectVerdict }
   | { readonly ok: false; readonly verdict: MemberSelectVerdict; readonly error: string } {
-  const filters = rawFilters.map(normalizeRelPattern).filter(f => f.length > 0);
-  if (filters.length === 0) {
+  if (rawFilters.length === 0) {
     const verdict = selectWorkspaceMembers(false, false, false);
     return { ok: true, selected: members, verdict };
+  }
+  const filters = rawFilters.map(normalizeMemberSelector);
+  if (filters.some(f => f.length === 0)) {
+    return {
+      ok: false,
+      verdict: 'select_reject_no_match',
+      error: 'Workspace member selector must not be empty.',
+    };
   }
 
   const selected: WorkspaceMember[] = [];
   const matchedFilters = new Set<string>();
   for (const member of members) {
-    const memberRel = normalizeRelPattern(member.relPath);
+    const memberRel = normalizeMemberSelector(member.relPath);
     const memberName = member.name || basename(member.dir);
     let matchesRel = false;
     let matchesBase = false;

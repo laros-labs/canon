@@ -205,6 +205,7 @@ export const livePyCoverageHonesty = createMemoProbe((scenario: string): string 
         workspaceRoot: '/tmp',
         executedModel: true,
         diagnostics: [],
+        lawHits: [{ law: 'cond_ok', context: 'model_only', hits: 1, runs: 5 }],
         coverageWitnessData: { [target.id]: { pureArgs: [2n], stateOrigin: 'constructed' } },
       });
       const ob = built.report.obligations.find(o => o.obligationId === target.id);

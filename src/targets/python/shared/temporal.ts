@@ -12,38 +12,63 @@ export const PY_ISO_DUR_RX = JSON.stringify(PY_ISO_DURATION_PATTERN);
 
 export const PY_SHARED_TEMPORAL_HELPER_PROVENANCE = 'src/targets/python/shared/temporal.ts';
 
+export const PY_ISO_TIMESTAMP_PATTERN =
+  '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:[01]\\d|2[0-3]):[0-5]\\d)$';
+
 export const PY_SHARED_TEMPORAL_HELPER_SRC = `import re as _canon_re
-from datetime import datetime as _canon_dt, timezone as _canon_tz
+from datetime import datetime as _canon_dt, timedelta as _canon_td, timezone as _canon_tz
 
 _CANON_ISO_DUR_RE = _canon_re.compile(r'${PY_ISO_DURATION_PATTERN}')
+_CANON_ISO_TS_RE = _canon_re.compile(r'${PY_ISO_TIMESTAMP_PATTERN}')
+_CANON_EPOCH_DT = _canon_dt(1970, 1, 1, tzinfo=_canon_tz.utc)
 
 def _canon_parse_iso_dt(raw: Any) -> _canon_dt:
     if isinstance(raw, _canon_dt):
         if raw.tzinfo is None or raw.utcoffset() is None:
             raise ValueError('Timestamp must include explicit UTC or timezone offset (Z or ±HH:MM).')
-        return raw.astimezone(_canon_tz.utc)
+        try:
+            return raw.astimezone(_canon_tz.utc)
+        except (OverflowError, OSError, ValueError) as exc:
+            raise ValueError(f'Timestamp out of representable UTC range: {exc}') from exc
     if not isinstance(raw, str):
         raise ValueError(f'Expected ISO-8601 timestamp str, got {type(raw).__name__}.')
+    if _CANON_ISO_TS_RE.fullmatch(raw) is None:
+        raise ValueError(f'Invalid ISO-8601 timestamp: {raw!r} (expected YYYY-MM-DDTHH:MM:SS[.frac](Z|±HH:MM)).')
     s = raw[:-1] + '+00:00' if raw.endswith('Z') else raw
-    parsed = _canon_dt.fromisoformat(s)
-    if parsed.tzinfo is None or parsed.utcoffset() is None:
-        raise ValueError('Timestamp must include explicit UTC or timezone offset (Z or ±HH:MM).')
-    return parsed.astimezone(_canon_tz.utc)
+    try:
+        parsed = _canon_dt.fromisoformat(s)
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            raise ValueError('Timestamp must include explicit UTC or timezone offset (Z or ±HH:MM).')
+        return parsed.astimezone(_canon_tz.utc)
+    except (OverflowError, OSError, ValueError) as exc:
+        raise ValueError(f'Invalid or out-of-range ISO-8601 timestamp {raw!r}: {exc}') from exc
+
+def _canon_from_epoch_ms(ms: int) -> _canon_dt:
+    try:
+        sec, rem = divmod(int(ms), 1000)
+        return _CANON_EPOCH_DT + _canon_td(seconds=sec, milliseconds=rem)
+    except (OverflowError, OSError, ValueError) as exc:
+        raise ValueError(f'Timestamp epoch ms out of representable range: {ms!r}') from exc
 
 def _canon_format_iso_dt(val: _canon_dt | int) -> str:
-    if isinstance(val, _canon_dt):
-        utc = val.astimezone(_canon_tz.utc) if val.tzinfo is not None else val.replace(tzinfo=_canon_tz.utc)
+    try:
+        if isinstance(val, _canon_dt):
+            utc = val.astimezone(_canon_tz.utc) if val.tzinfo is not None else val.replace(tzinfo=_canon_tz.utc)
+        else:
+            utc = _canon_from_epoch_ms(val)
         return utc.isoformat().replace('+00:00', 'Z')
-    return _canon_dt.fromtimestamp(int(val) / 1000.0, tz=_canon_tz.utc).isoformat().replace('+00:00', 'Z')
+    except (OverflowError, OSError, ValueError) as exc:
+        raise ValueError(f'Timestamp out of representable UTC range: {exc}') from exc
 
 def _canon_to_epoch_ms(val: _canon_dt | int) -> int:
     if isinstance(val, _canon_dt):
-        utc = val.astimezone(_canon_tz.utc) if val.tzinfo is not None else val.replace(tzinfo=_canon_tz.utc)
-        return int(round(utc.timestamp() * 1000))
+        try:
+            utc = val.astimezone(_canon_tz.utc) if val.tzinfo is not None else val.replace(tzinfo=_canon_tz.utc)
+        except (OverflowError, OSError, ValueError) as exc:
+            raise ValueError(f'Timestamp out of representable UTC range: {exc}') from exc
+        delta = utc - _CANON_EPOCH_DT
+        return (delta.days * 86400 + delta.seconds) * 1000 + delta.microseconds // 1000
     return int(val)
-
-def _canon_from_epoch_ms(ms: int) -> _canon_dt:
-    return _canon_dt.fromtimestamp(int(ms) / 1000.0, tz=_canon_tz.utc)
 
 def _canon_parse_iso_duration_ms(raw: Any) -> int:
     if isinstance(raw, bool) or not isinstance(raw, str):
