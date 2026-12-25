@@ -1,9 +1,9 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
+    branches: [main]
+  workflow_dispatch:
 
 jobs:
   check:
@@ -39,7 +39,7 @@ jobs:
       - run: bun run lint
       - run: bun run fmt:check
       - run: bun run build
-      - run: bun test --max-concurrency 4 --timeout 60000
+      - run: bun test --parallel --timeout 30000
       - run: node dist/cli/bin.js check
       - run: node dist/cli/bin.js test --seed 41 --quiet-warnings
       - run: node dist/cli/bin.js codegen --target ts --check
